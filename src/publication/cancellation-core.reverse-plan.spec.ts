@@ -632,6 +632,27 @@ describe('reversePlan and a template that moved', () => {
       expect(tx.$executeRaw).not.toHaveBeenCalled();
     });
 
+    /** A day's decision has taken this teacher off the row (keptOffRows reads it, once for the lessons). */
+    const keptOff = (teacherId: string) => tx.$queryRaw.mockResolvedValueOnce([{ lessonId: 'cl-1', teacherId, decision: 'CO_TEACHER', staffed: true }]);
+
+    it('keeps a co-teacher who holds a day whose lead a decision took off, where the lesson names nobody else to stand there', async () => {
+      const plan = await planOf();
+      keptOff('teacher-new');
+      await applyReinstatement(client(), 'EVENT', plan);
+      expect(tx.calendarLessonTeacher.deleteMany).toHaveBeenCalledWith({
+        where: { calendarLessonId: 'cl-1', role: 'ASSISTANT', calendarLesson: { teachers: { none: { role: 'SUBSTITUTE' }, some: { role: 'LEAD' } } } },
+      });
+      expect(written()).toEqual([]);
+    });
+
+    it('lets that co-teacher go when the lesson names another, who takes the place', async () => {
+      const plan = await planOf({ coTeacherId: 'teacher-beside' });
+      keptOff('teacher-new');
+      await applyReinstatement(client(), 'EVENT', plan);
+      expect(tx.calendarLessonTeacher.deleteMany).toHaveBeenCalledWith({ where: { calendarLessonId: 'cl-1', role: 'ASSISTANT', teacherId: { not: 'teacher-beside' }, ...UNHELD } });
+      expect(written()).toEqual([['teacher-beside', 'ASSISTANT', 'cl-1', 'teacher-beside']]);
+    });
+
     it('leaves the teachers alone when a guard kept the row from being written (it changed under the plan)', async () => {
       const plan = await planOf();
       tx.calendarLesson.updateMany.mockResolvedValue({ count: 0 });
