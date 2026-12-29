@@ -594,6 +594,30 @@ async function main(): Promise<void> {
     assert.deepEqual(await placements(post), []);
   });
 
+  await check('(gr-aq) en förlagd lektion som var skolans kommer tillbaka som skolans efter Ångra allt', async () => {
+    const s = await school('skolansforlagd');
+    const post = await s.post('7A', 'matte', s.A);
+    await placement(s, post, 1, '08:00');
+    const lesson = await laid(s, s.A, 1);
+    await owner.masterLesson.update({ where: { id: lesson }, data: { isGenerated: false } });
+    await layOut(s);
+    const { view, runId } = await run(s, monday(12));
+    assert.equal(view.status, 'DONE', `${view.status} ${view.errorCode}`);
+    assert.deepEqual(await placements(post), []);
+    assert.equal((await undo(s, runId)).status, 'UNDONE');
+    assert.equal((await placements(post)).length, 1);
+    assert.deepEqual(await lessonOf(lesson), { teacherId: s.A, isGenerated: false });
+  });
+
+  await check('(gr-ar) notisen nämner inte ämnet för ett kortsyskon som bara klipptes', async () => {
+    const s = await bigCard('syskonamne', 2, 1);
+    await owner.notification.deleteMany({ where: { schoolId: s.schoolId } });
+    const { view } = await run(s, monday(3));
+    assert.equal(view.status, 'DONE', `${view.status} ${view.errorCode}`);
+    const rows = await owner.notification.findMany({ where: { userId: s.B, type: 'SCHEDULE_CHANGED' }, select: { meta: true } });
+    assert.deepEqual(rows.map((row) => (row.meta as { subjectName: string }).subjectName.replace(`${s.slug} `, '')), ['spr0']);
+  });
+
   await check('(gr-q) en delad posts förläggningar följer läraren, och Ångra allt ger tillbaka dem', async () => {
     const s = await school('delad');
     const post = await s.post('7A', 'matte', s.A, { lessonsPerWeek: 3 });
@@ -793,6 +817,51 @@ async function main(): Promise<void> {
     const undone = await undo(s, runId);
     assert.equal(undone.status, 'UNDONE', `${undone.status} ${undone.errorCode}`);
     assert.deepEqual(await lessonOf(matteLesson), { teacherId: s.A, isGenerated: false });
+  });
+
+  await check('(gr-am) en påfyllning efter körningen är ingen publicering: en dag satt för hand står kvar efter Ångra allt', async () => {
+    const s = await school('pafylld');
+    await s.post('7A', 'matte', s.A);
+    await s.lesson('7A', 'matte', s.A, 1, '08:00', { roomId: s.rooms[0] });
+    await layOut(s);
+    const row = await owner.calendarLesson.findFirstOrThrow({ where: { schoolId: s.schoolId, date: day(monday(10)) } });
+    await owner.calendarLessonTeacher.updateMany({ where: { calendarLessonId: row.id }, data: { teacherId: s.B } });
+    const { runId } = await run(s, monday(1));
+    await owner.timetablePublication.create({ data: { schoolId: s.schoolId, academicYearId: s.yearId, kind: 'REFILL', outcome: 'PUBLISHED', publishMode: 'DRAFT', validFrom: day(monday(1)), validTo: day(monday(20)) } });
+    assert.equal((await undo(s, runId)).status, 'UNDONE');
+    assert.deepEqual(await onTheRow(row.id, s), ['LEAD:B']);
+  });
+
+  await check('(gr-an) en låst lektion som Generera lade förblir motorns, med låset, när den går över hel', async () => {
+    const { s, matteLesson } = await two('lastmotor');
+    await owner.masterLesson.update({ where: { id: matteLesson }, data: { isLocked: true } });
+    const { view } = await run(s, YEAR_START);
+    assert.equal(view.status, 'DONE', `${view.status} ${view.errorCode}`);
+    assert.deepEqual(await owner.masterLesson.findUniqueOrThrow({ where: { id: matteLesson }, select: { teacherId: true, isGenerated: true, isLocked: true } }), { teacherId: s.B, isGenerated: true, isLocked: true });
+  });
+
+  await check('(gr-ao) en lektion låst för hand efter körningen: Ångra allt ger läraren tillbaka men inte lektionen till motorn', async () => {
+    const { s, matteLesson } = await two('lastefter');
+    const { view, runId } = await run(s, YEAR_START);
+    assert.equal(view.status, 'DONE', `${view.status} ${view.errorCode}`);
+    await owner.masterLesson.update({ where: { id: matteLesson }, data: { isLocked: true } });
+    const undone = await undo(s, runId);
+    assert.equal(undone.status, 'UNDONE', `${undone.status} ${undone.errorCode}`);
+    assert.deepEqual(await lessonOf(matteLesson), { teacherId: s.A, isGenerated: false });
+  });
+
+  await check('(gr-ap) en rad som körningen skrev och som sedan ändrats för hand står kvar efter Ångra allt, också när läsåret publicerats sedan dess', async () => {
+    const s = await school('skrivenrad');
+    await s.post('7A', 'matte', s.A);
+    await s.lesson('7A', 'matte', s.A, 1, '08:00', { roomId: s.rooms[0] });
+    await layOut(s);
+    const { view, runId } = await run(s, monday(1));
+    assert.equal(view.status, 'DONE', `${view.status} ${view.errorCode}`);
+    const row = await owner.calendarLesson.findFirstOrThrow({ where: { schoolId: s.schoolId, date: day(monday(10)) } });
+    await owner.calendarLessonTeacher.create({ data: { schoolId: s.schoolId, calendarLessonId: row.id, teacherId: s.A, role: 'ASSISTANT' } });
+    await owner.timetablePublication.create({ data: { schoolId: s.schoolId, academicYearId: s.yearId, kind: 'PUBLISH', outcome: 'PUBLISHED', publishMode: 'DIRECT', validFrom: day(monday(1)), validTo: day(monday(20)) } });
+    assert.equal((await undo(s, runId)).status, 'UNDONE');
+    assert.deepEqual(await onTheRow(row.id, s), ['ASSISTANT:A', 'LEAD:B']);
   });
 
   await check('(gr-r) en förare som har tappat körningen skriver inget i den som en annan har tagit över', async () => {
