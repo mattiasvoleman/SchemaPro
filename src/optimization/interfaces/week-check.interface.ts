@@ -109,6 +109,17 @@ export interface OverPostView {
   shared: Array<{ className: string; dayOfWeek: number; startTime: string; endTime: string }>;
 }
 
+/**
+ * A post that a lesson of another class answers while none of the post's teachers holds it (samläsning): the post's own teacher gets that much less to teach.
+ * Information: nothing is refused, and no teacher is named.
+ */
+export interface OtherTeacherPostView {
+  groupName: string;
+  subjectName: string;
+  /** The shared lessons, under the class each is filed under. */
+  lessons: Array<{ className: string; dayOfWeek: number; startTime: string; endTime: string }>;
+}
+
 /** A post that changes teacher from a date ahead (an överlämning already made): a run lays the whole year with the teacher it has from then. */
 export interface HandoverPostView {
   groupName: string;
@@ -140,6 +151,8 @@ export interface WeekCheckView {
   besidePosts?: BesidePostView[];
   /** The posts whose class gets more lessons than they give, through a lesson of another class. Absent when there is none. */
   overPosts?: OverPostView[];
+  /** The posts answered by a shared lesson none of their teachers holds. Absent when there is none. */
+  otherTeacherPosts?: OtherTeacherPostView[];
   /** The posts that change teacher after today. Absent when there is none. */
   handovers?: HandoverPostView[];
   elapsedMs: number;

@@ -7340,6 +7340,33 @@ describe('OptimizationProxyService', () => {
         expect(payload.fixedLessons).toHaveLength(1);
       });
 
+      it('tells the check of a post that a shared lesson answers while none of its teachers holds it, and only when its teacher gets fewer lessons than it gives', async () => {
+        const OTHER = '99999999-aaaa-4aaa-8aaa-999999999999';
+        const groups = [
+          { id: GROUP_ID, gradeLevel: 7, kind: 'CLASS', halfOfId: null, replacesSubjectId: null, name: '7A' },
+          { id: EXTRA_GROUP_ID, gradeLevel: 7, kind: 'CLASS', halfOfId: null, replacesSubjectId: null, name: '7B' },
+        ];
+        const posts = () => both({ subject: { requiredRoomTypeId: null, name: 'Idrott' } }, { subject: { requiredRoomTypeId: null, name: 'Idrott' }, teacherId: OTHER });
+        const check = async (lessons: unknown[]) => {
+          arrange({ groups, requirements: posts(), lockedLessons: lessons });
+          const prepared = await service.prepareSchedule(tx as unknown as PrismaClient, ACADEMIC_YEAR, testUser());
+          if (!prepared.ready) throw new Error('refused');
+          return prepared.otherTeacherPosts;
+        };
+
+        // 7A's lesson by 7A's teacher counts for 7B's post too: 7B's teacher gets one of three less.
+        await expect(check([shared()])).resolves.toEqual([
+          { groupName: '7B', subjectName: 'Idrott', lessons: [{ className: '7A', dayOfWeek: 2, startTime: '08:00', endTime: '09:00' }] },
+        ]);
+        // 7B's teacher holds it beside 7A's: nobody is left short.
+        await expect(check([shared({ coTeacherId: OTHER })])).resolves.toEqual([]);
+        // 7B's own three lessons by its teacher already make what the post gives: the shared one takes nothing from the teacher.
+        const own = [3, 4, 5].map((dayOfWeek) => lockedLesson({ id: `own-${dayOfWeek}`, studentGroupId: EXTRA_GROUP_ID, teacherId: OTHER, dayOfWeek }));
+        await expect(check([shared(), ...own])).resolves.toEqual([]);
+        // A lesson that answers nothing of the post takes nothing either.
+        await expect(check([shared({ recurrence: 'ODD_WEEKS' })])).resolves.toEqual([]);
+      });
+
       it('gives the extra class no locked day of a lesson that answers nothing of its post (other weeks, part of the year), and its own class its day as before', async () => {
         const subject = { requiredRoomTypeId: null, maxLessonsPerDay: 1 };
         for (const window of [{ recurrence: 'ODD_WEEKS' }, { startDate: new Date('2026-08-18'), endDate: new Date('2026-12-18') }]) {
