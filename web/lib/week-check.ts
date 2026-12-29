@@ -81,6 +81,13 @@ export interface OverPost {
   shared: Array<{ className: string; dayOfWeek: number; startTime: string; endTime: string }>;
 }
 
+/** A post that a lesson of another class answers while none of the post's teachers holds it: its teacher gets that much less to teach. */
+export interface OtherTeacherPost {
+  groupName: string;
+  subjectName: string;
+  lessons: Array<{ className: string; dayOfWeek: number; startTime: string; endTime: string }>;
+}
+
 /** A post that changes teacher from a date ahead: a run lays the whole year with the teacher it has from then. */
 export interface HandoverPost {
   groupName: string;
@@ -104,6 +111,8 @@ export interface WeekCheckResult {
   besidePosts?: BesidePost[];
   /** Said, never asked about: it does not stop or question a run. Absent when there is none, and from a gateway that does not say. */
   overPosts?: OverPost[];
+  /** Said, never asked about, as `overPosts`. Absent when there is none, and from a gateway that does not say. */
+  otherTeacherPosts?: OtherTeacherPost[];
   /** The posts that change teacher after today. Absent when there is none, and from a gateway that does not say. */
   handovers?: HandoverPost[];
   elapsedMs: number;

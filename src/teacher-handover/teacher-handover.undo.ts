@@ -434,8 +434,11 @@ async function undoLessons(tx: PrismaClient, deps: StepDeps, run: HandoverRun, g
     const putBack = restoredTeachers.has(target) || item.wrote.a === null;
     const found = now.get(item.id);
     if (item.wrote.fp === true) {
-      // Written from its förläggning again only where it comes out whole and where the handover found it.
-      const asFound = whole && !!found && putBack && placeOf(found) === item.wrote.at;
+      // Written from its förläggning again only where it comes out whole and where the handover found it. A lesson a förläggning writes has its class alone: one that has got
+      // another class or named pupils since is not as it was found, and the next Generera would keep it for them and lay its förläggning beside it.
+      const first = rows.get(item.id);
+      const alone = !!first && first.extraGroups.length === 0 && first.participants.length === 0;
+      const asFound = whole && !!found && putBack && placeOf(found) === item.wrote.at && alone;
       placed.push({ lessonId: item.id, taken: { fp: true, pl: item.wrote.pl, bpl: item.wrote.bpl }, whole: asFound, generated: item.wrote.gen, leadId: found?.teacherId ?? null });
     }
     if (whole && item.wrote.gen && putBack && found && found.isLocked === (item.wrote.lk === true) && placeOf(found) === item.wrote.at) laid.push(item.id);

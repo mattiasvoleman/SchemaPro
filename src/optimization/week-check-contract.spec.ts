@@ -62,7 +62,7 @@ describe('Kontrollera veckan: the wire contract', () => {
   beforeEach(() => {
     jest.spyOn(Logger.prototype, 'log').mockImplementation(() => undefined);
     proxy = {
-      prepareSchedule: jest.fn(async () => ({ ready: true, payload, storedRules: null, anonMaps: {}, besidePosts: [], overPosts: [], handovers: [] }) as unknown as PrepareResult),
+      prepareSchedule: jest.fn(async () => ({ ready: true, payload, storedRules: null, anonMaps: {}, besidePosts: [], overPosts: [], otherTeacherPosts: [], handovers: [] }) as unknown as PrepareResult),
       callAiEngine: jest.fn(async () => reply()),
       realiseConflicts: jest.fn((conflicts: unknown) => conflicts ?? null),
     };
@@ -111,7 +111,7 @@ describe('Kontrollera veckan: the wire contract', () => {
       payload: { ...payload, requirements: [{ id: 'anon-9' }, { id: 'anon-1' }] },
       anonMaps: { requirementAnonMap: new Map([['post-a', 'anon-9'], ['post-b', 'anon-1']]) },
       besidePosts: [],
-      overPosts: [],
+      overPosts: [], otherTeacherPosts: [],
       handovers: [],
     } as unknown as PrepareResult);
     await service.check('44444444-4444-4444-8444-444444444444', user);

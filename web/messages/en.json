@@ -2732,6 +2732,11 @@
       "shared": "with {className} on {day} {start}–{end}",
       "body": "A shared lesson counts for every class that takes it, and Generate lays nothing more for the post. If the class should not get that many: remove one of its own lessons, take the class out of the shared lesson, or raise the number of lessons in the post."
     },
+    "otherTeacher": {
+      "title": "{count, plural, one {One timetable post gets a shared lesson with another teacher} other {# timetable posts get shared lessons with another teacher}}",
+      "entry": "{subject} for {group}: {lessons}",
+      "body": "Such a lesson counts for its post, so Generate lays none of its own for the post's teacher, who then teaches less than the post says. If the teacher should have it: add them as co-teacher on the shared lesson, if it has none already, or take the class out of it."
+    },
     "beside": {
       "title": "{count, plural, one {One timetable post gets more lessons than it gives in some weeks} other {# timetable posts get more lessons than they give in some weeks}}",
       "entry": "{subject} for {group}: {day} {start}–{end}, {weeks}",
@@ -2987,6 +2992,8 @@
       "ODD_WEEKS": "odd weeks",
       "EVEN_WEEKS": "even weeks"
     },
+    "waitingLabel": "Shared lessons under another class",
+    "waiting": "{subject} {className}: a shared lesson of {minutes} min is the brick under {under}, and counts for {className} once it is laid.",
     "parked": "On the parking",
     "block": "Placed with its block",
     "noTeacherBadge": "No teacher",

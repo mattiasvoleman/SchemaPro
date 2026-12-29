@@ -37,9 +37,21 @@ export interface TrayBrick {
   possibleTimes: number | null;
 }
 
+/** A lesson on the tray that is a brick under another class, which this class sits too (samläsning): it counts here when it is laid. */
+export interface TrayWaiting {
+  postId: string;
+  studentGroupId: string;
+  subjectId: string;
+  underGroupId: string;
+  lessonId: string;
+  minutes: number;
+}
+
 export interface BoardTray {
   academicYearId: string;
   bricks: TrayBrick[];
+  /** Absent when there is none, and from a gateway that does not send it. */
+  waiting?: TrayWaiting[];
   tally: { lessons: number; laid: number; placedByRow: number; left: number };
   /** `gradeSpan`: the years the group's pupils are in, as the gateway counts them for a year. Absent from a gateway that does not send it. */
   groups: Array<{ studentGroupId: string; left: number; gradeSpan?: { min: number; max: number } | null }>;
@@ -149,6 +161,12 @@ export function headFigures(tally: BoardTray["tally"]): { laid: number; of: numb
 /** The bricks of one class, or all of them with `null`; the gateway's order is kept (the longest first). */
 export function bricksOf(tray: BoardTray, groupId: string | null): TrayBrick[] {
   return groupId === null ? tray.bricks : tray.bricks.filter((brick) => brick.studentGroupId === groupId);
+}
+
+/** The lessons of other classes' bricks that count for one class, or for all of them with `null`. */
+export function waitingOf(tray: BoardTray, groupId: string | null): TrayWaiting[] {
+  const waiting = tray.waiting ?? [];
+  return groupId === null ? waiting : waiting.filter((entry) => entry.studentGroupId === groupId);
 }
 
 /** A key for a brick on the page: the part and which of its bricks it is, or the lesson it is. */
