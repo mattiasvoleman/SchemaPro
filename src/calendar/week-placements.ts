@@ -1,6 +1,6 @@
 import type { LessonRecurrence, PrismaClient } from '@prisma/client';
 import { readLunchYear, type LunchYearReads } from '../common/lunch-year-reads';
-import { teachingLessonOfRow, type PlacementLock } from '../common/placement-locks';
+import { pairsOf, ruledWeeksOf, teachingLessonOfRow, type PlacementLock } from '../common/placement-locks';
 import type { TeachingLesson } from '../common/teacher-day';
 
 /*
@@ -48,24 +48,34 @@ const says = (row: PlacementLock, lesson: WeekRow): boolean =>
   (row.window?.startDate ?? null) === day(lesson.startDate) &&
   (row.window?.endDate ?? null) === day(lesson.endDate);
 
+/** A week's lessons and the förläggningar in it, as lessons of the week. */
+export interface WeekWithRows<Lesson> {
+  week: Lesson[];
+  placed: Array<TeachingLesson & { teacherId: string | null; coTeacherId: string | null }>;
+}
+
 /**
- * A week's lessons and the förläggningar of `wanted`, each lesson counted once: `week` less the written lessons a row is counted for, and the rows as lessons of the week. A row that stands where
- * its written lesson does goes under the lesson's id, so that an edit of that lesson is told of what the row is part of.
+ * A week's lessons and the förläggningar of `wanted`, each lesson counted once, in each of the weeks a rule is held in (placement-locks.ts ruledWeeksOf) for a write of the lessons `changed`: one
+ * week where every written lesson says what its row says. A row that stands where its written lesson does goes under the lesson's id, so that an edit of that lesson is told of what the row is part
+ * of.
  */
-export async function weekWithRows<Lesson extends WeekRow>(
+export async function weeksWithRows<Lesson extends WeekRow>(
   tx: PrismaClient,
   of: { academicYearId: string; schoolId: string },
   week: readonly Lesson[],
   wanted: (row: PlacementLock) => boolean,
-): Promise<{ week: Lesson[]; placed: Array<TeachingLesson & { teacherId: string | null; coTeacherId: string | null }> }> {
-  const { placements, countedByRow } = await yearOf(tx, of.academicYearId, of.schoolId);
+  changed: readonly string[],
+): Promise<Array<WeekWithRows<Lesson>>> {
+  const { placements, countedByRow, apart } = await yearOf(tx, of.academicYearId, of.schoolId);
   const rows = placements.filter(wanted);
   const written = new Map(week.flatMap((lesson) => (countedByRow.has(lesson.id) ? [[countedByRow.get(lesson.id)!, lesson] as const] : [])));
-  return {
-    week: week.filter((lesson) => !countedByRow.has(lesson.id)),
-    placed: rows.map((row) => {
-      const lesson = written.get(row.id);
-      return { ...teachingLessonOfRow(row), ...(lesson && says(row, lesson) ? { id: lesson.id } : {}), teacherId: row.teacherId ?? null, coTeacherId: row.coTeacherId ?? null };
-    }),
-  };
+  return ruledWeeksOf(pairsOf(countedByRow, apart))(changed).map((ruled) => ({
+    week: week.filter((lesson) => !ruled.skips(lesson.id)),
+    placed: rows
+      .filter((row) => !ruled.skips(row.id))
+      .map((row) => {
+        const lesson = written.get(row.id);
+        return { ...teachingLessonOfRow(row), ...(lesson && says(row, lesson) ? { id: lesson.id } : {}), teacherId: row.teacherId ?? null, coTeacherId: row.coTeacherId ?? null };
+      }),
+  }));
 }

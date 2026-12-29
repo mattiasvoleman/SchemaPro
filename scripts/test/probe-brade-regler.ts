@@ -31,8 +31,8 @@
  *   (br-13) rasten som kräver en lektion före (L2c): med kravet på rasten stänger Möjliga tider och ett byte tider som RAST_BEFORE, en egen ändring och Flera på en gång varnar och Kontroll
  *           listar dagen, Lägg det som går lämnar en bricka som bara har tid efter rasten, och Ta in efter rasten på en tom dag är inaktuell (409) och skriver ingenting.
  *   (br-15) alla förläggningar räknas (L2e): de rader läsningen ger är de motorns förfrågan byggs av, med sal, utan sal och blockens, delade poster och datum; varje inskriven lektion räknas av
- *           sin rad, också en flyttad och en parkerad; dagstaket stänger en dag som bara förläggningar utan sal fyller, en lektion som blivit kvar när förläggningen flyttats räknas inte en gång
- *           till, och lunchregeln nekar en ändring som tar den sista rasten bredvid en förläggning utan sal.
+ *           sin rad, också en flyttad och en parkerad, men inte en överlämnad; dagstaket stänger en dag som bara förläggningar utan sal fyller, en lektion som blivit kvar när förläggningen
+ *           flyttats räknas på sin dag och raden på sin, och lunchregeln nekar en ändring som tar den sista rasten bredvid en förläggning utan sal.
  *
  * Ett steg som faller skriver sin FAIL-rad och körningen går vidare. Utgångskoden är 1 för varje FAIL. En egen skola, i läsåret 2095/96.
  */
@@ -787,6 +787,8 @@ async function everyRow(
   const ofBlock = await lesson(spa, spanska, e2, 3, '10:00', '11:00', { written: true });
   await lesson(a, ma, e1, 4, '08:00', '09:00', { written: true, extra: b });
   await lesson(b, biologi, e4, 3, '13:00', '14:00', { written: true });
+  // Written from a förläggning and since taken over by a person: a lock of its own, counted by no row (the odd weeks' förläggning is left without a lesson).
+  await owner.query(`UPDATE "MasterLessons" SET "isGenerated" = false WHERE id = $1`, [await lesson(a, ma, e1, 1, '13:00', '14:00', { written: true })]);
 
   const read = await prisma.withRls(admin, async (tx) => ({
     year: await readLunchYear(tx, { academicYearId: year, schoolId: s }),
@@ -813,6 +815,8 @@ async function everyRow(
     { [asItsRow]: `row:${r1}`, [behind]: `row:${r2}`, [onTray]: `row:${r4}`, [shares]: `row:${r6}`, [ofBlock]: `row:${blockRow}:${spanish}` },
     'and each written lesson is counted by its row: not the one with an extra class, nor the one whose post has no row',
   );
+  // A shared post's teacher, a block's row and a term post's dates read alike on both sides: only the moved lesson and the one on the tray are apart from their rows.
+  assert.deepEqual([...read.year.apart].sort(), [behind, onTray].sort());
 
   // Tuesday of 7A holds two förläggningar with no room: the day maximum (2) is full, for the board and for a hand edit.
   const hand = await lesson(a, kemi, e5, 3, '14:00', '15:00');
@@ -826,11 +830,13 @@ async function everyRow(
   assert.deepEqual(codesOf(full.warnings), ['DAY_CAP_PASSED']);
   assert.deepEqual(paramsOf(full.warnings, 'DAY_CAP_PASSED'), { className: 'L2E 7A', day: 2, count: 3, cap: 2 });
   await masters.update(hand, { dayOfWeek: 3, startTime: '14:00', endTime: '15:00' }, admin);
-  // Friday holds the lesson left behind by its förläggning, which counts on Tuesday and not here: a second lesson by hand fits under the maximum beside the first.
+  // Friday holds the lesson left behind by its förläggning: the board holds it there and the next Generera lays its förläggning on Tuesday. Both days count it, so a second lesson by hand
+  // fills Friday's maximum beside the first.
   await lesson(a, kemi, e5, 5, '08:00', '09:00');
-  assert.equal((await kindAt(hand, 5, 13 * 60)).startsWith('CLOSED'), false, await kindAt(hand, 5, 13 * 60));
-  const fits = await masters.update(hand, { dayOfWeek: 5, startTime: '13:00', endTime: '14:00' }, admin);
-  assert.deepEqual(codesOf(fits.warnings), []);
+  assert.equal(await kindAt(hand, 5, 13 * 60), 'CLOSED:DAY_CAP');
+  const past = await masters.update(hand, { dayOfWeek: 5, startTime: '13:00', endTime: '14:00' }, admin);
+  assert.deepEqual(codesOf(past.warnings), ['DAY_CAP_PASSED']);
+  assert.deepEqual(paramsOf(past.warnings, 'DAY_CAP_PASSED'), { className: 'L2E 7A', day: 5, count: 3, cap: 2 });
   await masters.update(hand, { dayOfWeek: 3, startTime: '14:00', endTime: '15:00' }, admin);
 
   // 7B's Friday holds a förläggning with no room 11:00-12:00: a lesson 12:00-13:00 takes the only break, and the edit is refused as Generera would be.

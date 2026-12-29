@@ -1,6 +1,7 @@
 import type { LessonRecurrence, Prisma, PrismaClient } from '@prisma/client';
 import { holdsTheYearExclusively, lockLunchDays } from '../optimization/regeneration-lock';
 import { classSpansOf, readLunchYear, type LunchYearReads } from '../common/lunch-year-reads';
+import { pairsOf, type Pair } from '../common/placement-locks';
 import { keptByGenerera } from '../optimization/preserved-lessons';
 import { SLOT_MINUTES } from '../common/solver-grid';
 import { corridorOfSpan, widestCorridor } from '../swaps/changeover';
@@ -141,6 +142,8 @@ export interface DayEntry extends CapLesson {
   groupIds: string[];
   startMinutes: number;
   endMinutes: number;
+  /** The pair the entry is one side of, when a förläggning is counted for a written lesson (common/placement-locks.ts). */
+  pair?: Pair;
 }
 
 /** The year's förläggningar, its school's hours and the written lessons a row is counted for (lunch-year-reads.ts), read once for `reads`. */
@@ -150,16 +153,19 @@ export function readRowsOfYear(tx: PrismaClient, input: { academicYearId: string
 }
 
 /**
- * The lessons a weekday holds, as "Max lektioner per dag" counts them: every lesson on the board that is not set aside and that no förläggning is counted for, and the day's förläggningar (the engine
- * holds each where its row says, common/placement-locks.ts). Read once for `reads` where the caller's laid lessons are not in the database (`once`), and again every time where it writes between judgements.
+ * The lessons a weekday holds, as "Max lektioner per dag" counts them: every lesson on the board that is not set aside, and the day's förläggningar (the engine holds each where its row says,
+ * common/placement-locks.ts). A written lesson and its row are both here, each with its `pair`: a week the rule is held in counts one of them (ruledWeeksOf). Read once for `reads` where the
+ * caller's laid lessons are not in the database (`once`), and again every time where it writes between judgements.
  */
 export async function readDayEntries(tx: PrismaClient, input: { academicYearId: string; schoolId: string; weekday: number }, reads: ConflictReads, once: boolean): Promise<DayEntry[]> {
   const { academicYearId, schoolId, weekday } = input;
   const readStanding = async () => tx.masterLesson.findMany({ where: { academicYearId, dayOfWeek: weekday, isParked: false }, select: STANDING });
   const rows = once ? await reads.once(`lunchLocks|${academicYearId}|${weekday}`, readStanding) : await readStanding();
-  const { placements, countedByRow } = await readRowsOfYear(tx, { academicYearId, schoolId }, reads);
+  const { placements, countedByRow, apart } = await readRowsOfYear(tx, { academicYearId, schoolId }, reads);
+  const pairs = new Map(pairsOf(countedByRow, apart).flatMap((pair) => [[pair.lessonId, pair], [pair.rowId, pair]] as const));
+  const paired = (id: string): { pair?: Pair } => (pairs.has(id) ? { pair: pairs.get(id)! } : {});
   const day = (date: Date | null | undefined): string | null => (date == null ? null : date.toISOString().slice(0, 10));
-  const entries = rows.filter((row) => !countedByRow.has(row.id)).map((row): DayEntry => ({
+  const entries = rows.map((row): DayEntry => ({
     id: row.id,
     groupIds: [...new Set([row.studentGroupId, ...row.extraGroups.map((extra) => extra.studentGroupId)])],
     startMinutes: hold(row.startTime),
@@ -167,10 +173,11 @@ export async function readDayEntries(tx: PrismaClient, input: { academicYearId: 
     startDate: day(row.startDate),
     endDate: day(row.endDate),
     recurrence: row.recurrence ?? null,
+    ...paired(row.id),
   }));
   for (const row of placements) {
     if (row.dayOfWeek !== weekday) continue;
-    entries.push({ id: row.id, groupIds: [...row.groupIds], startMinutes: row.startMinutes, endMinutes: row.endMinutes, startDate: row.window?.startDate ?? null, endDate: row.window?.endDate ?? null, recurrence: row.window?.recurrence ?? 'ALL_WEEKS' });
+    entries.push({ id: row.id, groupIds: [...row.groupIds], startMinutes: row.startMinutes, endMinutes: row.endMinutes, startDate: row.window?.startDate ?? null, endDate: row.window?.endDate ?? null, recurrence: row.window?.recurrence ?? 'ALL_WEEKS', ...paired(row.id) });
   }
   return entries;
 }

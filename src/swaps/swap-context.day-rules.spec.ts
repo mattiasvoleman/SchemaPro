@@ -260,3 +260,86 @@ describe('lärarens lunch and vila, on the board', () => {
     expect(weekRuleParams(context.weekRulesPassedBy([{ lesson: brick, to: slot(2, 530) }], new Set())!)).toEqual({ minutes: 960 });
   });
 });
+
+describe('g823: a lesson written from a förläggning, in a teacher’s week and a class’s day', () => {
+  const minutesADay = (maxTeachingMinutesPerDay: number) => new Map([['t9', { maxTeachingMinutesPerDay, maxTeachingDaysPerWeek: null, maxConsecutiveTeachingMinutes: null, consecutiveBreakMinutes: null }]]);
+  const written = lessonOf('W', 'c1', 1, 480, { teacherId: 't9' });
+  const brick = lessonOf('fill:k', 'c1', 1, 0, { teacherId: 't9', isGenerated: false });
+  // The förläggning moved to 10.00 since the lesson was written at 08.00: the row counts, the lesson does not.
+  const row = { id: 'row:p', dayOfWeek: 1, startMinutes: 600, endMinutes: 660, groupIds: ['c1'], subjectId: 's1', teacherId: 't9' };
+  const rows = { rasts: [], placementLocks: [row], countedByRow: new Map([['W', 'row:p']]) };
+
+  it('does not count the lesson beside its row when another arrives', () => {
+    const context = contextOf([written], { ...rows, teacherRules: minutesADay(120) }, [brick]);
+    expect(context.weekRulesPassedBy([{ lesson: brick, to: slot(1, 780) }], new Set())).toBeNull();
+  });
+
+  it('does not count the lesson where it is moved to', () => {
+    const context = contextOf([written], { ...rows, teacherRules: minutesADay(60) }, [brick]);
+    expect(context.weekRulesPassedBy([{ lesson: written, to: slot(1, 780) }], new Set(['W']))).toBeNull();
+    const day = contextOf([written, lessonOf('A', 'c1', 1, 720)], { ...rows, maxLessonsPerDay: 2 }, []);
+    expect(day.boardRefusal({ lesson: written, to: slot(1, 840) })).toBeNull();
+  });
+});
+
+describe('g823: a pinned förläggning and the corridor in the teacher’s lunch', () => {
+  const times = new Map([['t9', { lunch: { startMinutes: 660, endMinutes: 780, minutes: 30 }, restMinutes: null }]]);
+  const corridor = { min: 7, max: 7, day: null, start: 480, end: 1080, changeover: 5 };
+  const brick = lessonOf('fill:k', 'c1', 1, 0, { teacherId: 't9', isGenerated: false });
+  const row = { id: 'row:p', dayOfWeek: 1, startMinutes: 630, endMinutes: 690, groupIds: ['c1'], subjectId: 's1', teacherId: 't9' };
+
+  it('takes the corridor after a row the engine pins (no room, or a block’s), and none after a locked one', () => {
+    const answer = (pinned: boolean) => contextOf([], { rasts: [], teacherTimes: times, frames: [corridor], placementLocks: [{ ...row, ...(pinned ? { pinned: true } : {}) }] }, [brick]).boardRefusal({ lesson: brick, to: slot(1, 720) });
+    expect(answer(true)).toBe('TEACHER_LUNCH');
+    expect(answer(false)).toBeNull();
+  });
+});
+
+describe('a förläggning and the lesson written from it: the week on the board, and the week the next Generera lays', () => {
+  const ASKS = { ...RAST, requiresLessonBefore: true };
+  const rowAt = (day: number, start: number, over: Record<string, unknown> = {}) => ({ id: 'row:p', dayOfWeek: day, startMinutes: start, endMinutes: start + 60, groupIds: ['c1'], subjectId: 's1', teacherId: 't9', ...over });
+  const paired = (lessons: SwapLesson[], row: ReturnType<typeof rowAt>, over: Partial<SwapData> = {}, unplaced: SwapLesson[] = []) =>
+    contextOf(lessons, { rasts: [], lunch: null, placementLocks: [row], countedByRow: new Map([['W', 'row:p']]), apart: new Set(['W']), ...over }, unplaced);
+  const brick = (teacherId: string) => lessonOf('fill:k', 'c1', 1, 0, { teacherId, isGenerated: false });
+  const LOST = { groupId: 'c1', dayOfWeek: 2, rast: 'Rasten' };
+
+  it('asks the rast of the week Generera lays without the written lesson beside its row', () => {
+    // The row stands after the rast and the lesson written from it still before: moving the other lesson before the rast leaves Generera's day without one.
+    const [w, u] = [lessonOf('W', 'c1', 2, 480), lessonOf('U', 'c1', 2, 540)];
+    const context = paired([w, u], rowAt(2, 780), { rasts: [ASKS] });
+    expect(context.rastBeforeLost([{ lesson: u, to: slot(2, 840) }], new Set(['U']))).toEqual(LOST);
+  });
+
+  it('asks it without the written lesson where it is moved to: Generera lays the förläggning where its row says', () => {
+    const [w, u] = [lessonOf('W', 'c1', 2, 780), lessonOf('U', 'c1', 2, 480)];
+    const context = paired([w, u], rowAt(2, 840), { rasts: [ASKS] });
+    expect(context.rastBeforeLost([{ lesson: w, to: slot(2, 480) }, { lesson: u, to: slot(2, 900) }], new Set(['W', 'U']))).toEqual(LOST);
+  });
+
+  it('asks it of the week on the board too: moving the written lesson past the rast is told though its row stays before', () => {
+    const [w, e] = [lessonOf('W', 'c1', 2, 480), lessonOf('E', 'c1', 2, 630)];
+    const context = paired([w, e], rowAt(2, 480), { rasts: [ASKS], apart: new Set() });
+    expect(context.rastBeforeLost([{ lesson: w, to: slot(2, 720) }], new Set(['W']))).toEqual(LOST);
+  });
+
+  it('counts a lesson left behind on its own day, and its förläggning on the row’s', () => {
+    // Written on Monday, the förläggning moved to Tuesday since.
+    const context = paired([lessonOf('W', 'c1', 1, 480), lessonOf('A', 'c1', 1, 720), lessonOf('T', 'c1', 2, 720)], rowAt(2, 480), { maxLessonsPerDay: 2 }, [brick('t1')]);
+    expect(context.boardRefusal({ lesson: brick('t1'), to: slot(1, 840) })).toBe('DAY_CAP');
+    expect(context.boardRefusal({ lesson: brick('t1'), to: slot(2, 840) })).toBe('DAY_CAP');
+    expect(context.boardRefusal({ lesson: brick('t1'), to: slot(3, 840) })).toBeNull();
+  });
+
+  it('counts the lesson for the teacher who has it on the board and the förläggning for the one its row says', () => {
+    const rule = { maxTeachingMinutesPerDay: 60, maxTeachingDaysPerWeek: null, maxConsecutiveTeachingMinutes: null, consecutiveBreakMinutes: null };
+    const w = lessonOf('W', 'c1', 1, 480, { teacherId: 't8' });
+    const ask = (teacherId: string) => paired([w], rowAt(1, 480), { teacherRules: new Map([[teacherId, rule]]) }, [brick(teacherId)]).weekRulesPassedBy([{ lesson: brick(teacherId), to: slot(1, 780) }], new Set());
+    for (const teacherId of ['t8', 't9']) expect([teacherId, ask(teacherId)?.code]).toEqual([teacherId, 'TEACHER_DAY_MINUTES']);
+  });
+
+  it('counts a lesson and a förläggning of another length once in each week', () => {
+    const lessons = [lessonOf('W', 'c1', 1, 480), lessonOf('A', 'c1', 1, 720)];
+    const context = paired(lessons, rowAt(1, 480, { endMinutes: 520 }), { maxLessonsPerDay: 3 }, [brick('t1')]);
+    expect(context.boardRefusal({ lesson: brick('t1'), to: slot(1, 840) })).toBeNull();
+  });
+});

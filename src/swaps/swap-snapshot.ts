@@ -118,6 +118,8 @@ export interface SwapData {
   placementLocks: PlacementLock[];
   /** The written lessons a förläggning is counted for, lesson's id and row's (common/placement-locks.ts); absent where there is none. The rules count the row and not the lesson. */
   countedByRow?: ReadonlyMap<string, string>;
+  /** Those of them that do not say what their row says (common/placement-locks.ts apartOf). */
+  apart?: ReadonlySet<string>;
   /** The school's servings (lunchsittningar), read when the school has a lunch rule: with the classes' years, when each class eats (class-lunch.ts). */
   servings: SwapFrame[];
   /** The school's raster, which a proposal lays no lesson on (calendar/board-rasts.ts). Absent: none, as a world built by hand in a spec. */
@@ -416,7 +418,7 @@ export async function readSwapData(
     sittings,
     holds,
     placementLocks: rowReads?.placements ?? [],
-    ...(rowReads && rowReads.countedByRow.size > 0 ? { countedByRow: rowReads.countedByRow } : {}),
+    ...(rowReads && rowReads.countedByRow.size > 0 ? { countedByRow: rowReads.countedByRow, apart: rowReads.apart } : {}),
     servings: (lunchYear?.servings ?? []).map((row) => ({ min: row.minGrade, max: row.maxGrade, day: row.dayOfWeek, start: row.startMinutes, end: row.endMinutes })),
     teacherRules,
     postLimited,

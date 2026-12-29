@@ -1,4 +1,4 @@
-import { countedByRowOf, placedOfData, placementLockOfRow, rowParams, rowsBeside, type PlacementLock, type PlacementRow, type WrittenLesson } from './placement-locks';
+import { apartOf, countedByRowOf, pairsOf, placedOfData, placementLockOfRow, rowParams, rowsBeside, ruledWeeksOf, type PlacementLock, type PlacementRow, type WrittenLesson } from './placement-locks';
 
 /*
  * A lesson Generera wrote from a förläggning is counted by the row and not beside it (g819 L7: a förläggning moved after it was written was counted twice). Which row counts which lesson is
@@ -58,10 +58,22 @@ describe('countedByRowOf, which förläggning counts a written lesson', () => {
     expect(pairs([row('r', { startDate: new Date('2026-08-17'), endDate: new Date('2026-12-18') })], [written('l')])).toEqual(['l>r']);
   });
 
-  it('counts no lesson of another length, subject or class', () => {
-    expect(pairs([row('r', { minutes: 45 })], [written('l')])).toEqual([]);
+  it('counts no lesson of another subject or class', () => {
     expect(pairs([row('r', { subjectId: 'en' })], [written('l')])).toEqual([]);
     expect(pairs([row('r', { studentGroupId: '7b' })], [written('l')])).toEqual([]);
+  });
+
+  it('counts a lesson of another length too, and lets the length choose between rows that agree as much', () => {
+    expect(pairs([row('r', { minutes: 45 })], [written('l')])).toEqual(['l>r']);
+    expect(pairs([row('short', { dayOfWeek: 2, minutes: 45 }), row('long', { dayOfWeek: 3 })], [written('l')])).toEqual(['l>long']);
+    // The time the lesson stands at is asked before the length.
+    expect(pairs([row('here', { minutes: 45 }), row('there', { dayOfWeek: 3 })], [written('l')])).toEqual(['l>here']);
+  });
+
+  it('gives two rows of one time their own lessons by teacher, and by weeks', () => {
+    // A shared post's two teachers at once, and an odd and an even week's förläggning at one time: the day and the time alone choose the first of the two.
+    expect(pairs([row('annas'), row('bos', { teacherId: 'bo' })], [written('l', { teacherId: 'bo' })])).toEqual(['l>bos']);
+    expect(pairs([row('even', { recurrence: 'EVEN_WEEKS' }), row('odd', { recurrence: 'ODD_WEEKS' })], [written('l', { recurrence: 'ODD_WEEKS' })])).toEqual(['l>odd']);
   });
 
   it('leaves the lesson whose row is gone, and gives the row left to the lesson that says it', () => {
@@ -127,6 +139,40 @@ describe('countedByRowOf, which förläggning counts a written lesson', () => {
       const countOf = (values: ReadonlyArray<{ group: string }>, group: string) => values.filter((v) => v.group === group).length;
       expect(first).toHaveLength(['7a', '7b'].reduce((sum, group) => sum + Math.min(countOf(rowSlots, group), countOf(lessonSlots, group)), 0));
     }
+  });
+});
+
+describe('the two weeks a rule is held in', () => {
+  const apart = (patch: Partial<WrittenLesson>, over: Partial<PlacementRow> = {}): string[] => {
+    const rows = [row('r', over)];
+    const lessons = [written('l', patch)];
+    return [...apartOf(rows, lessons, countedByRowOf(rows, lessons))];
+  };
+
+  it('holds a lesson apart from its row when they do not say the same, and when it is on the tray', () => {
+    expect(apart({})).toEqual([]);
+    for (const patch of [{ dayOfWeek: 2 }, { startMinutes: 540, endMinutes: 600 }, { endMinutes: 520 }, { teacherId: 'bo' }, { coTeacherId: 'bo' }, { recurrence: 'ODD_WEEKS' }, { startDate: '2026-08-17' }, { parked: true }] as const) {
+      expect([patch, apart(patch)]).toEqual([patch, ['l']]);
+    }
+  });
+
+  const weeks = (isApart: boolean, changed: Array<string | null> = []) =>
+    ruledWeeksOf(pairsOf(new Map([['l', 'row:r']]), new Set(isApart ? ['l'] : [])))(changed).map((week) => [week.key, ...['l', 'row:r', 'other', 'row:s'].filter((id) => !week.skips(id))]);
+  const NEXT = ['NEXT', 'row:r', 'other', 'row:s'];
+  const NOW = ['NOW', 'l', 'other', 'row:s'];
+
+  it('asks the week Generera lays alone while every pair says the same and none is changed', () => {
+    expect(weeks(false)).toEqual([NEXT]);
+    expect(weeks(false, ['other', null])).toEqual([NEXT]);
+  });
+
+  it('asks the week on the board too when a pair does not say the same, or the change moves a lesson of one', () => {
+    expect(weeks(true)).toEqual([NEXT, NOW]);
+    expect(weeks(false, ['l'])).toEqual([NEXT, NOW]);
+  });
+
+  it('has one week at a school with no förläggning written in', () => {
+    expect(ruledWeeksOf(pairsOf(undefined, undefined))(['l']).map((week) => [week.key, week.skips('l')])).toEqual([['NEXT', false]]);
   });
 });
 
