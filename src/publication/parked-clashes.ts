@@ -34,18 +34,18 @@ export interface MeetingRow {
   studentIds: string[];
 }
 
-/** A parked lesson's row and another that meets it in time, on the days they do. */
-export interface MeetingPair {
-  parkedKey: string;
-  otherKey: string;
-  parked: MeetingRow;
-  other: MeetingRow;
+/** A line of the statement's answer: two rows alike that meet, a parked lesson's and another, on the days they do; or, where `key` is set, what the rows of that key are. */
+export interface MeetingLine {
+  key: string | null;
+  body: MeetingRow | null;
+  parkedKey: string | null;
+  otherKey: string | null;
   /** Where the other row stands in the parked row's room beside at least one more: the keys of all of them, the other's included. A shared room's seats are counted over the company. */
-  roomKeys: string[];
+  roomKeys: string[] | null;
   /** 1 for Monday. */
-  weekday: number;
+  weekday: number | null;
   /** YYYY-MM-DD, separated by spaces, the earliest first. */
-  dates: string;
+  dates: string | null;
 }
 
 export interface ParkedClashRange {
@@ -59,10 +59,12 @@ export interface ParkedClashRange {
 
 /**
  * One statement: each planned row ahead of a parked lesson with every row of its day that meets it in time, grouped to one line for each pair of rows alike, with the days gathered. Unlike rows are few beside
- * the days they stand on (a year of 300 parked lessons and 30 classes is hundreds of thousands of meetings), so the days come back as one string a line and nothing else is repeated.
+ * the days they stand on (a year of 300 parked lessons and 30 classes is hundreds of thousands of meetings), so what a row is comes back once and each pair's days as one string.
+ * No step joins one of the statement's own parts to another: the planner takes them for small and loops over one for every line of the other (nine minutes for 50 parked lessons, measured). What belongs to a
+ * row is looked up by its key, and what belongs to the parked row is carried along its partition.
  */
-export const readMeetingPairs = (tx: PrismaClient, range: ParkedClashRange): Promise<MeetingPair[]> =>
-  tx.$queryRaw<MeetingPair[]>(Prisma.sql`
+export const readMeetings = (tx: PrismaClient, range: ParkedClashRange): Promise<MeetingLine[]> =>
+  tx.$queryRaw<MeetingLine[]>(Prisma.sql`
     WITH parked AS (
       SELECT c."schoolId", c.id, c."date", c."startsAt", c."endsAt"
       FROM "CalendarLessons" c
@@ -70,51 +72,51 @@ export const readMeetingPairs = (tx: PrismaClient, range: ParkedClashRange): Pro
       WHERE m."academicYearId" = ${range.academicYearId}::uuid AND m."isParked" AND c.status <> 'CANCELLED'
         AND c."date" BETWEEN ${range.from}::date AND ${range.to}::date AND c."startsAt" > ${range.now}
     ),
-    met AS MATERIALIZED (
-      SELECT p.id AS "parkedId", o.id, o."date"
+    met AS (
+      SELECT o.id, o."date", o."masterLessonId", o."subjectId", o."studentGroupId", o."roomId", o."startsAt", o."endsAt", array_agg(p.id) AS "parkedIds"
       FROM parked p
       JOIN "CalendarLessons" o ON o."schoolId" = p."schoolId" AND o."date" = p."date" AND o."startsAt" < p."endsAt" AND o."endsAt" > p."startsAt" AND o.status <> 'CANCELLED'
+      GROUP BY o.id
     ),
-    facts AS MATERIALIZED (
-      SELECT o.id, o."roomId", jsonb_build_object(
-        'lesson', coalesce(o."masterLessonId"::text, 'activity:' || a."activityId"::text || ':' || o."studentGroupId"::text, o.id::text),
-        'parked', coalesce(m."isParked", false),
+    facts AS (
+      SELECT o.id, o."date", o."roomId", o."parkedIds", jsonb_build_object(
+        'lesson', coalesce(o."masterLessonId"::text, 'activity:' || (SELECT a."activityId"::text FROM "ScheduleActivityLessons" a WHERE a."calendarLessonId" = o.id) || ':' || o."studentGroupId"::text, o.id::text),
+        'parked', coalesce((SELECT m."isParked" FROM "MasterLessons" m WHERE m.id = o."masterLessonId"), false),
         'startTime', to_char(o."startsAt" AT TIME ZONE ${range.timezone}, 'HH24:MI'), 'endTime', to_char(o."endsAt" AT TIME ZONE ${range.timezone}, 'HH24:MI'),
-        'subjectId', o."subjectId"::text, 'subjectName', s.name, 'roomId', o."roomId"::text, 'studentGroupId', o."studentGroupId"::text, 'groupName', g.name,
+        'subjectId', o."subjectId"::text, 'subjectName', (SELECT s.name FROM "Subjects" s WHERE s.id = o."subjectId"), 'roomId', o."roomId"::text,
+        'studentGroupId', o."studentGroupId"::text, 'groupName', (SELECT g.name FROM "StudentGroups" g WHERE g.id = o."studentGroupId"),
         'extraGroupIds', ARRAY(SELECT x."studentGroupId"::text FROM "CalendarLessonGroups" x JOIN "StudentGroups" xg ON xg.id = x."studentGroupId" WHERE x."calendarLessonId" = o.id ORDER BY xg.name, xg.id),
         'extraGroupNames', ARRAY(SELECT xg.name FROM "CalendarLessonGroups" x JOIN "StudentGroups" xg ON xg.id = x."studentGroupId" WHERE x."calendarLessonId" = o.id ORDER BY xg.name, xg.id),
         'teacherIds', ARRAY(SELECT t."teacherId"::text FROM "CalendarLessonTeachers" t WHERE t."calendarLessonId" = o.id ORDER BY t."teacherId"),
         'studentIds', ARRAY(SELECT n."studentId"::text FROM "CalendarLessonStudents" n WHERE n."calendarLessonId" = o.id AND n."moveId" IS NULL ORDER BY n."studentId")
       ) AS body
-      FROM (SELECT DISTINCT id FROM met) d
-      JOIN "CalendarLessons" o ON o.id = d.id
-      LEFT JOIN "MasterLessons" m ON m.id = o."masterLessonId"
-      LEFT JOIN "ScheduleActivityLessons" a ON a."calendarLessonId" = o.id
-      JOIN "Subjects" s ON s.id = o."subjectId"
-      JOIN "StudentGroups" g ON g.id = o."studentGroupId"
+      FROM met o
     ),
-    keyed AS MATERIALIZED (SELECT id, "roomId", md5(body::text) AS key, body FROM facts),
-    beside AS MATERIALIZED (
-      SELECT x."parkedId", x."date", p.key AS "parkedKey", o.key AS "otherKey", coalesce(o."roomId" = p."roomId", false) AS "inRoom"
-      FROM met x
-      JOIN keyed p ON p.id = x."parkedId"
-      JOIN keyed o ON o.id = x.id
-      WHERE x.id <> x."parkedId"
+    keyed AS MATERIALIZED (SELECT id, "date", "roomId", "parkedIds", md5(body::text) AS key, body FROM facts),
+    beside AS (SELECT unnest("parkedIds") AS "parkedId", id, "date", "roomId", key FROM keyed),
+    carried AS (
+      SELECT "parkedId", id, "date", "roomId", key,
+        max(key) FILTER (WHERE id = "parkedId") OVER day AS "parkedKey",
+        max("roomId"::text) FILTER (WHERE id = "parkedId") OVER day AS "parkedRoom"
+      FROM beside
+      WINDOW day AS (PARTITION BY "parkedId")
     ),
-    company AS (SELECT "parkedId", array_agg("otherKey" ORDER BY "otherKey") AS keys FROM beside WHERE "inRoom" GROUP BY "parkedId" HAVING count(*) > 1),
+    seated AS (
+      SELECT "parkedId", id, "date", key, "parkedKey", "roomId"::text = "parkedRoom" AS "inRoom",
+        array_agg(key) FILTER (WHERE id <> "parkedId" AND "roomId"::text = "parkedRoom") OVER (PARTITION BY "parkedId" ORDER BY key ROWS BETWEEN UNBOUNDED PRECEDING AND UNBOUNDED FOLLOWING) AS company
+      FROM carried
+    ),
     grouped AS (
-      SELECT b."parkedKey", b."otherKey", CASE WHEN b."inRoom" THEN coalesce(c.keys, '{}'::text[]) ELSE '{}'::text[] END AS "roomKeys",
-        extract(isodow FROM b."date")::int AS weekday, string_agg(b."date"::text, ' ' ORDER BY b."date") AS dates
-      FROM beside b
-      LEFT JOIN company c ON c."parkedId" = b."parkedId"
+      SELECT "parkedKey", key AS "otherKey", CASE WHEN "inRoom" AND cardinality(company) > 1 THEN company ELSE '{}'::text[] END AS "roomKeys",
+        extract(isodow FROM "date")::int AS weekday, string_agg("date"::text, ' ' ORDER BY "date") AS dates
+      FROM seated
+      WHERE id <> "parkedId"
       GROUP BY 1, 2, 3, 4
-    ),
-    bodies AS (SELECT DISTINCT ON (key) key, body FROM keyed ORDER BY key)
-    SELECT g."parkedKey", g."otherKey", p.body AS parked, o.body AS other, g."roomKeys", g.weekday, g.dates
-    FROM grouped g
-    JOIN bodies p ON p.key = g."parkedKey"
-    JOIN bodies o ON o.key = g."otherKey"
-    ORDER BY split_part(g.dates, ' ', 1), g."parkedKey", g."otherKey"
+    )
+    SELECT NULL::text AS key, NULL::jsonb AS body, "parkedKey", "otherKey", "roomKeys", weekday, dates FROM grouped
+    UNION ALL
+    SELECT key, body, NULL, NULL, NULL, NULL, NULL FROM (SELECT DISTINCT ON (key) key, body FROM keyed ORDER BY key) unlike
+    ORDER BY dates, "parkedKey", "otherKey"
   `);
 
 const clockOf = (row: MeetingRow): string => `${row.startTime}–${row.endTime}`;
@@ -125,10 +127,14 @@ const textOf = (row: MeetingRow): string => `${row.subjectName} · ${[row.groupN
  * A year with no parked lesson is not asked (publications.service.ts).
  */
 export async function parkedClashFinding(tx: PrismaClient, user: AuthenticatedUser, range: ParkedClashRange): Promise<GateFinding> {
-  const pairs = await readMeetingPairs(tx, range);
+  const answer = await readMeetings(tx, range);
+  const rows = new Map(answer.flatMap((line) => (line.key === null ? [] : [[line.key, line.body!] as const])));
+  const pairs = answer.flatMap((line) =>
+    line.key !== null ? [] : [{ parkedKey: line.parkedKey!, otherKey: line.otherKey!, parked: rows.get(line.parkedKey!)!, other: rows.get(line.otherKey!)!, roomKeys: line.roomKeys!, weekday: line.weekday!, dates: line.dates! }],
+  );
   if (pairs.length === 0) return { code: 'PUB_PARKED_CLASHES', count: 0 };
-  const rows = new Map(pairs.flatMap((pair) => [[pair.parkedKey, pair.parked], [pair.otherKey, pair.other]] as const));
-  const people = await clashPeopleOf(tx, user, range.academicYearId, [...rows.values()]);
+  const meeting = new Map(pairs.flatMap((pair) => [[pair.parkedKey, pair.parked], [pair.otherKey, pair.other]] as const));
+  const people = await clashPeopleOf(tx, user, range.academicYearId, [...meeting.values()]);
   // One call for all of them, so that who shares pupils is worked out once: yearClashes compares lessons of one day only, and each pair gets a number of its own as its day, with the company of its room.
   const lessons = pairs.flatMap((pair, at) => {
     const company = [...pair.roomKeys];

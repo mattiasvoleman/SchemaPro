@@ -4,7 +4,7 @@
  */
 import type { PrismaClient } from '@prisma/client';
 import type { AuthenticatedUser } from '../auth/interfaces/authenticated-user.interface';
-import { parkedClashFinding, type MeetingPair, type MeetingRow, type ParkedClashRange } from './parked-clashes';
+import { parkedClashFinding, type MeetingLine, type MeetingRow, type ParkedClashRange } from './parked-clashes';
 import { clashPeopleOf } from './publication-gates.reader';
 
 jest.mock('./publication-gates.reader', () => ({
@@ -39,23 +39,36 @@ const parked = (over: Partial<MeetingRow> = {}): MeetingRow => row('idrott', { p
 const ma = (over: Partial<MeetingRow> = {}): MeetingRow => row('ma', { subjectName: 'Ma', ...over });
 const seventh = (letter: 'b' | 'c'): Partial<MeetingRow> => ({ studentGroupId: `7${letter}`, groupName: `7${letter.toUpperCase()}` });
 
-/** The pair as the statement gathers it: rows alike share a key, and `company` is the rows in the parked row's room where two or more stand beside it. */
-function pair(p: MeetingRow, o: MeetingRow, dates: string[] = [MONDAY], company: MeetingRow[] = []): MeetingPair {
+/** A pair as the statement gathers it, with what its rows are: rows alike share a key, and `company` is the rows in the parked row's room where two or more stand beside it. */
+interface Pair {
+  parked: MeetingRow;
+  other: MeetingRow;
+  dates: string[];
+  company: MeetingRow[];
+}
+const pair = (p: MeetingRow, o: MeetingRow, dates: string[] = [MONDAY], company: MeetingRow[] = []): Pair => ({ parked: p, other: o, dates, company });
+
+/** The statement's answer for these pairs: each unlike row once, and each pair by the keys. */
+function answerOf(pairs: Pair[]): MeetingLine[] {
   const key = (of: MeetingRow) => JSON.stringify(of);
-  return {
-    parkedKey: key(p),
-    otherKey: key(o),
-    parked: p,
-    other: o,
-    roomKeys: company.map(key),
-    weekday: new Date(`${dates[0]!}T00:00:00.000Z`).getUTCDay() || 7,
-    dates: dates.join(' '),
-  };
+  const nothing = { key: null, body: null, parkedKey: null, otherKey: null, roomKeys: null, weekday: null, dates: null };
+  const rows = new Map(pairs.flatMap((one) => [one.parked, one.other, ...one.company]).map((of) => [key(of), of] as const));
+  return [
+    ...pairs.map((one) => ({
+      ...nothing,
+      parkedKey: key(one.parked),
+      otherKey: key(one.other),
+      roomKeys: one.company.map(key),
+      weekday: new Date(`${one.dates[0]!}T00:00:00.000Z`).getUTCDay() || 7,
+      dates: one.dates.join(' '),
+    })),
+    ...[...rows].map(([of, body]) => ({ ...nothing, key: of, body })),
+  ];
 }
 
-const find = (pairs: MeetingPair[]) => parkedClashFinding({ $queryRaw: jest.fn(async () => pairs) } as unknown as PrismaClient, {} as AuthenticatedUser, RANGE);
+const find = (pairs: Pair[]) => parkedClashFinding({ $queryRaw: jest.fn(async () => answerOf(pairs)) } as unknown as PrismaClient, {} as AuthenticatedUser, RANGE);
 /** 'Elever mån 2 2096-08-13': the way, the weekday, the number of days and the first of them. */
-const lines = async (pairs: MeetingPair[]) =>
+const lines = async (pairs: Pair[]) =>
   (await find(pairs)).entries!.map((entry) => entry.label.replace(/^(\S+).*, (\S+)(?: \d\d:\d\d–\d\d:\d\d)?, (\d+) dag(?:ar)? fr\.o\.m\. (.*)$/, '$1 $2 $3 $4'));
 /** Classes of one pupil each, and a hall that holds `seats`. */
 const inHall = (seats: number) =>
@@ -64,8 +77,10 @@ const inHall = (seats: number) =>
 describe('parkedClashFinding', () => {
   beforeEach(() => jest.mocked(clashPeopleOf).mockClear());
 
-  it('says nothing, and reads nobody, where no pair came back', async () => {
+  it('says nothing, and reads nobody, where no pair came back, whatever rows the answer names', async () => {
     await expect(find([])).resolves.toEqual({ code: 'PUB_PARKED_CLASHES', count: 0 });
+    const alone = { $queryRaw: jest.fn(async () => [{ key: 'k', body: parked(), parkedKey: null, otherKey: null, roomKeys: null, weekday: null, dates: null }]) };
+    await expect(parkedClashFinding(alone as unknown as PrismaClient, {} as AuthenticatedUser, RANGE)).resolves.toEqual({ code: 'PUB_PARKED_CLASHES', count: 0 });
     expect(clashPeopleOf).not.toHaveBeenCalled();
   });
 
