@@ -1023,18 +1023,18 @@ describe('the statements for every run: what one statement for all of them still
   it('asks moveRows once, for the halves of every run that are to move, and tells of a lesson only when one of ITS halves was reached', async () => {
     // Run 2's later half is as the lesson the version holds (no other teacher): it is held and given to the first, and no row of it is moved.
     const worlds = runsOf(3, (k) => (k === 2 ? { teacherId: 't' } : {}));
-    const spy = jest.spyOn(restoreCalendar, 'moveRows').mockResolvedValue({ moved: 3, removed: 1, reached: ['b1'] });
+    const spy = jest.spyOn(restoreCalendar, 'moveRows').mockResolvedValue({ moved: 3, removed: 1, reached: ['b1'], leftOpen: 2 });
     const joined = await joinBandedHalves(armedTx() as never, worlds.flatMap((w) => w.year), worlds.map((w) => w.run), context);
     expect(spy).toHaveBeenCalledTimes(1);
     expect(spy.mock.calls[0]![1].map((move) => [move.from.id, move.to.id])).toEqual([['b0', 'b0'], ['b1', 'b1']]);
-    expect(joined.moves).toEqual({ moved: 3, removed: 1, reached: ['b1'] });
+    expect(joined.moves).toEqual({ moved: 3, removed: 1, reached: ['b1'], leftOpen: 2 });
     expect(joined.reachedBy.map((lesson) => lesson.id)).toEqual(['a1']);
     expect(joined.joined).toBe(3);
   });
 
   it('says the exemptions are kept before the first write, in both joins, and stamps what it writes with the API\'s clock: the rows, the ends and the bands', async () => {
     const worlds = runsOf(2);
-    jest.spyOn(restoreCalendar, 'moveRows').mockResolvedValue({ moved: 0, removed: 0, reached: [] });
+    jest.spyOn(restoreCalendar, 'moveRows').mockResolvedValue({ moved: 0, removed: 0, reached: [], leftOpen: 0 });
     const banded = armedTx();
     await joinBandedHalves(banded as never, worlds.flatMap((w) => w.year), worlds.map((w) => w.run), context);
     expect(sent(banded)[0]).toContain('app.keep_exemptions');
