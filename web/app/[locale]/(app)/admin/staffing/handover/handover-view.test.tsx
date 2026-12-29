@@ -166,6 +166,14 @@ describe("Överlämna", () => {
     expect(screen.getByRole("link", { name: "teacherHandover.manual.goDuties" })).toHaveAttribute("href", "/admin/staffing");
   });
 
+  it("says a lesson on a förläggning with its clock as it is (a clock is no date)", async () => {
+    state.answer["/api/v1/teacher-handovers/preview"] = () =>
+      preview({ notes: [{ code: "LESSON_ON_PLACEMENT", params: { subjectName: "Slöjd", groupName: "7B", day: 1, start: "10:00", placedSubject: "Matematik", placedClass: "7A" } }] });
+    show();
+    choose();
+    expect(await screen.findByText("teacherHandover.note.LESSON_ON_PLACEMENT(Slöjd|7B|1|10:00|Matematik|7A)")).toBeInTheDocument();
+  });
+
   it("checks again with only the ticked posts when one is unticked", async () => {
     show();
     choose();

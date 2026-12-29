@@ -452,10 +452,10 @@ function meetsRowAnew(kind: MasterLessonConflict['kind'], now: JudgedCandidate, 
 }
 
 /** A hit that the changeover alone makes, against a förläggning with a room: the engine lays none between two fixed lessons. A row it is sent as a pinned lesson (no room, a block's) it pads. */
-const changeoverAlone = (hit: MasterLessonConflict, row: PlacementLock): boolean => hit.corridorMinutes !== undefined && row.pinned !== true;
+export const changeoverAlone = (hit: MasterLessonConflict, row: PlacementLock): boolean => hit.corridorMinutes !== undefined && row.pinned !== true;
 
 /** One entry a förläggning a candidate meets, with the heaviest thing the two share (common/placement-locks.ts rowParams). */
-function rowParamsOf(
+export function rowParamsOf(
   hits: readonly MasterLessonConflict[],
   rows: ReadonlyMap<string, PlacementLock>,
   groups: ReadonlySet<string>,
