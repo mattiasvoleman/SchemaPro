@@ -39,6 +39,7 @@ const SITES: Record<string, number> = {
 /** Migrations that update the table without stamping the column, and why that is right. */
 const ONE_OFF: Record<string, string> = {
   '20261009090000_en_installd_lektion_vet_varfor': 'a one-off backfill of cancelCause on rows already cancelled: "the rows look untouched, which in substance they are" (its own header)',
+  '20270416090000_en_flyttad_lektion_minns_var_den_stod': 'a backfill of where an already moved row stood: the lesson itself is neither moved nor changed by it, and the feed shows none of the four columns',
 };
 
 /** The table as an SQL text can name it: quoted, with or without the schema before it (`public."CalendarLessons"` and `"public"."CalendarLessons"` are the same table). */

@@ -42,6 +42,7 @@ import { Role } from '../../src/auth/enums/role.enum';
 import type { AuthenticatedUser } from '../../src/auth/interfaces/authenticated-user.interface';
 import { CalendarLessonsService } from '../../src/calendar/calendar-lessons.service';
 import { CalendarService } from '../../src/calendar/calendar.service';
+import { movedFromAfter } from '../../src/calendar/moved-from';
 import { CoverService } from '../../src/cover/cover.service';
 import { LessonSplitService } from '../../src/calendar/lesson-split.service';
 import { MasterLessonsService } from '../../src/calendar/master-lessons.service';
@@ -300,7 +301,8 @@ async function main(): Promise<void> {
   /** A lesson moved to another day of its week, as a klasslärare's published change leaves it. */
   const moveRow = async (s: School, row: { id: string; date: string }, to: string, groupId: string) => {
     const startsAt = new Date(`${to}T12:00:00.000Z`);
-    await owner.calendarLesson.update({ where: { id: row.id }, data: { date: day(to), startsAt, endsAt: new Date(startsAt.getTime() + 3_600_000) } });
+    const at = { startsAt, endsAt: new Date(startsAt.getTime() + 3_600_000) };
+    await owner.calendarLesson.update({ where: { id: row.id }, data: { date: day(to), ...at, ...movedFromAfter(await owner.calendarLesson.findUniqueOrThrow({ where: { id: row.id } }), at) } });
     await owner.classTeacherChange.create({
       data: {
         schoolId: s.schoolId, academicYearId: s.yearId, studentGroupId: groupId, kind: 'OCCASION_MOVE', status: 'PUBLISHED', calendarLessonId: row.id,

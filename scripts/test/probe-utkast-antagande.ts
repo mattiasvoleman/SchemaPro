@@ -40,6 +40,7 @@ import { Role } from '../../src/auth/enums/role.enum';
 import type { AuthenticatedUser } from '../../src/auth/interfaces/authenticated-user.interface';
 import { CalendarService } from '../../src/calendar/calendar.service';
 import { MasterLessonsService } from '../../src/calendar/master-lessons.service';
+import { movedFromAfter } from '../../src/calendar/moved-from';
 import { ScheduleVersionsService } from '../../src/calendar/schedule-versions.service';
 import { createPgAdapter } from '../../src/database/pool-config';
 import { PrismaService } from '../../src/database/prisma.service';
@@ -621,7 +622,8 @@ async function main(): Promise<void> {
         await drafted(s, svc);
         const before = await rowsOf(s.wednesday);
         const row = await owner.calendarLesson.findUniqueOrThrow({ where: { id: before[3]!.id }, select: { id: true, date: true, startsAt: true, endsAt: true } });
-        await owner.calendarLesson.update({ where: { id: row.id }, data: { startsAt: new Date(row.startsAt.getTime() + 3 * 3600_000), endsAt: new Date(row.endsAt.getTime() + 3 * 3600_000) } });
+        const later = { startsAt: new Date(row.startsAt.getTime() + 3 * 3600_000), endsAt: new Date(row.endsAt.getTime() + 3 * 3600_000) };
+        await owner.calendarLesson.update({ where: { id: row.id }, data: { ...later, ...movedFromAfter(await owner.calendarLesson.findUniqueOrThrow({ where: { id: row.id } }), later) } });
         await owner.classTeacherChange.create({
           data: {
             schoolId: s.schoolId, academicYearId: s.yearId, studentGroupId: s.groupId, kind: 'OCCASION_MOVE', status: 'PUBLISHED', calendarLessonId: row.id,
@@ -645,7 +647,7 @@ async function main(): Promise<void> {
         const before = await rowsOf(s.wednesday);
         const row = await owner.calendarLesson.findUniqueOrThrow({ where: { id: before[3]!.id }, select: { id: true, date: true, startsAt: true, endsAt: true } });
         const moved = { startsAt: new Date(row.startsAt.getTime() + 3 * 3600_000), endsAt: new Date(row.endsAt.getTime() + 3 * 3600_000) };
-        await owner.calendarLesson.update({ where: { id: row.id }, data: { ...moved, status: 'CANCELLED', cancelCause: 'TEACHER_UNAVAILABLE' } });
+        await owner.calendarLesson.update({ where: { id: row.id }, data: { ...moved, ...movedFromAfter(await owner.calendarLesson.findUniqueOrThrow({ where: { id: row.id } }), moved), status: 'CANCELLED', cancelCause: 'TEACHER_UNAVAILABLE' } });
         await owner.classTeacherChange.create({
           data: {
             schoolId: s.schoolId, academicYearId: s.yearId, studentGroupId: s.groupId, kind: 'OCCASION_MOVE', status: 'PUBLISHED', calendarLessonId: row.id,
@@ -671,7 +673,7 @@ async function main(): Promise<void> {
         const before = await rowsOf(s.wednesday);
         const row = await owner.calendarLesson.findUniqueOrThrow({ where: { id: before[3]!.id }, select: { id: true, date: true, startsAt: true, endsAt: true } });
         const moved = { startsAt: new Date(row.startsAt.getTime() + 3 * 3600_000), endsAt: new Date(row.endsAt.getTime() + 3 * 3600_000) };
-        await owner.calendarLesson.update({ where: { id: row.id }, data: { ...moved, status: 'CANCELLED', cancelCause: 'TEACHER_UNAVAILABLE' } });
+        await owner.calendarLesson.update({ where: { id: row.id }, data: { ...moved, ...movedFromAfter(await owner.calendarLesson.findUniqueOrThrow({ where: { id: row.id } }), moved), status: 'CANCELLED', cancelCause: 'TEACHER_UNAVAILABLE' } });
         await owner.classTeacherChange.create({
           data: {
             schoolId: s.schoolId, academicYearId: s.yearId, studentGroupId: s.groupId, kind: 'OCCASION_MOVE', status: 'PUBLISHED', calendarLessonId: row.id,
@@ -693,7 +695,7 @@ async function main(): Promise<void> {
     const ts4MovedWithin = async (s: School, rowId: string, hours: number, status: 'CANCELLED' | 'COMPLETED' | 'SCHEDULED' = 'CANCELLED', publishedAt: Date = new Date()) => {
       const row = await owner.calendarLesson.findUniqueOrThrow({ where: { id: rowId }, select: { id: true, date: true, startsAt: true, endsAt: true } });
       const to = { startsAt: new Date(row.startsAt.getTime() + hours * 3600_000), endsAt: new Date(row.endsAt.getTime() + hours * 3600_000) };
-      await owner.calendarLesson.update({ where: { id: row.id }, data: { ...to, status, ...(status === 'CANCELLED' ? { cancelCause: 'TEACHER_UNAVAILABLE' as const } : {}) } });
+      await owner.calendarLesson.update({ where: { id: row.id }, data: { ...to, ...movedFromAfter(await owner.calendarLesson.findUniqueOrThrow({ where: { id: row.id } }), to), status, ...(status === 'CANCELLED' ? { cancelCause: 'TEACHER_UNAVAILABLE' as const } : {}) } });
       await owner.classTeacherChange.create({
         data: {
           schoolId: s.schoolId, academicYearId: s.yearId, studentGroupId: s.groupId, kind: 'OCCASION_MOVE', status: 'PUBLISHED', calendarLessonId: row.id,
@@ -785,7 +787,8 @@ async function main(): Promise<void> {
               baseSnapshot: { startsAt: row.startsAt.toISOString(), endsAt: row.endsAt.toISOString() }, publishedAt: new Date(),
             },
           });
-          await owner.calendarLesson.update({ where: { id: row.id }, data: { date: thursday, startsAt: new Date(row.startsAt.getTime() + 24 * 3600_000), endsAt: new Date(row.endsAt.getTime() + 24 * 3600_000) } });
+          const at = { startsAt: new Date(row.startsAt.getTime() + 24 * 3600_000), endsAt: new Date(row.endsAt.getTime() + 24 * 3600_000) };
+          await owner.calendarLesson.update({ where: { id: row.id }, data: { date: thursday, ...at, ...movedFromAfter(await owner.calendarLesson.findUniqueOrThrow({ where: { id: row.id } }), at) } });
           return { wednesday: row.date, thursday };
         };
         const weekOf = async (days: { wednesday: Date; thursday: Date }) =>
@@ -819,9 +822,10 @@ async function main(): Promise<void> {
             baseSnapshot: { startsAt: row.startsAt.toISOString(), endsAt: row.endsAt.toISOString() }, publishedAt: new Date(),
           },
         });
+        const at = { startsAt: new Date(row.startsAt.getTime() + 24 * 3600_000), endsAt: new Date(row.endsAt.getTime() + 24 * 3600_000) };
         await owner.calendarLesson.update({
           where: { id: row.id },
-          data: { date: thursday, startsAt: new Date(row.startsAt.getTime() + 24 * 3600_000), endsAt: new Date(row.endsAt.getTime() + 24 * 3600_000), status: 'CANCELLED', cancelCause: 'TEACHER_UNAVAILABLE' },
+          data: { date: thursday, ...at, ...movedFromAfter(await owner.calendarLesson.findUniqueOrThrow({ where: { id: row.id } }), at), status: 'CANCELLED', cancelCause: 'TEACHER_UNAVAILABLE' },
         });
         const again = await makeAgain(s, s.wednesday, { groupIds: [other.groupId] });
         await publishDraft(s, svc);
@@ -843,7 +847,8 @@ async function main(): Promise<void> {
           baseSnapshot: { startsAt: row.startsAt.toISOString(), endsAt: row.endsAt.toISOString() }, publishedAt,
         },
       });
-      await owner.calendarLesson.update({ where: { id: row.id }, data: { date: target, startsAt: new Date(row.startsAt.getTime() + days * 24 * 3600_000), endsAt: new Date(row.endsAt.getTime() + days * 24 * 3600_000) } });
+      const at = { startsAt: new Date(row.startsAt.getTime() + days * 24 * 3600_000), endsAt: new Date(row.endsAt.getTime() + days * 24 * 3600_000) };
+      await owner.calendarLesson.update({ where: { id: row.id }, data: { date: target, ...at, ...movedFromAfter(await owner.calendarLesson.findUniqueOrThrow({ where: { id: row.id } }), at) } });
     };
     const weeksWithTwo = async (masterId: string) => {
       const monday = (date: Date) => new Date(date.getTime() - ((date.getUTCDay() + 6) % 7) * 24 * 3600_000).toISOString().slice(0, 10);
@@ -899,7 +904,7 @@ async function main(): Promise<void> {
     const ts2MovedWithin = async (s: School, rowId: string, hours: number, status: 'CANCELLED' | 'COMPLETED' | 'SCHEDULED' = 'CANCELLED', publishedAt: Date = new Date()) => {
       const row = await owner.calendarLesson.findUniqueOrThrow({ where: { id: rowId }, select: { id: true, date: true, startsAt: true, endsAt: true } });
       const to = { startsAt: new Date(row.startsAt.getTime() + hours * 3600_000), endsAt: new Date(row.endsAt.getTime() + hours * 3600_000) };
-      await owner.calendarLesson.update({ where: { id: row.id }, data: { ...to, status, ...(status === 'CANCELLED' ? { cancelCause: 'TEACHER_UNAVAILABLE' as const } : {}) } });
+      await owner.calendarLesson.update({ where: { id: row.id }, data: { ...to, ...movedFromAfter(await owner.calendarLesson.findUniqueOrThrow({ where: { id: row.id } }), to), status, ...(status === 'CANCELLED' ? { cancelCause: 'TEACHER_UNAVAILABLE' as const } : {}) } });
       await owner.classTeacherChange.create({
         data: {
           schoolId: s.schoolId, academicYearId: s.yearId, studentGroupId: s.groupId, kind: 'OCCASION_MOVE', status: 'PUBLISHED', calendarLessonId: row.id,
@@ -945,9 +950,10 @@ async function main(): Promise<void> {
             baseSnapshot: { startsAt: row.startsAt.toISOString(), endsAt: row.endsAt.toISOString() }, publishedAt: new Date(),
           },
         });
+        const at = { startsAt: new Date(row.startsAt.getTime() + 24 * 3600_000), endsAt: new Date(row.endsAt.getTime() + 24 * 3600_000) };
         await owner.calendarLesson.update({
           where: { id: row.id },
-          data: { date: thursday, startsAt: new Date(row.startsAt.getTime() + 24 * 3600_000), endsAt: new Date(row.endsAt.getTime() + 24 * 3600_000), status: 'CANCELLED', cancelCause: 'TEACHER_UNAVAILABLE' },
+          data: { date: thursday, ...at, ...movedFromAfter(await owner.calendarLesson.findUniqueOrThrow({ where: { id: row.id } }), at), status: 'CANCELLED', cancelCause: 'TEACHER_UNAVAILABLE' },
         });
         const again = await ts2Remake(s.wednesday, { groupIds: [other.groupId], dayOfWeek: 4 });
         await publishDraft(s, svc);
@@ -1112,7 +1118,7 @@ async function main(): Promise<void> {
         const row = await owner.calendarLesson.findUniqueOrThrow({ where: { id: (await rowsOf(s.wednesday))[3]!.id }, select: { id: true, date: true, startsAt: true, endsAt: true } });
         const onB = shifted(row, 3);
         const onC = shifted(row, 5);
-        await owner.calendarLesson.update({ where: { id: row.id }, data: { ...onC, ...cancelled } });
+        await owner.calendarLesson.update({ where: { id: row.id }, data: { ...onC, ...movedFromAfter(await owner.calendarLesson.findUniqueOrThrow({ where: { id: row.id } }), onC), ...cancelled } });
         await published(s, row.id, row.date, row, Date.now() - 2000);
         await published(s, row.id, row.date, onB, Date.now() - 1000);
         const again = await makeAgain(s, s.wednesday, { groupIds: [other.groupId] });

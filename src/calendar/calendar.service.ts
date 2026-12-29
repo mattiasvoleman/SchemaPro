@@ -287,15 +287,12 @@ export class CalendarService {
     const existingKeys = new Set(
       existing.map((row) => `${row.masterLessonId}:${toDateString(row.date)}`),
     );
-    // A lesson a klasslärare has moved to another day is that week's lesson still (a published OCCASION_MOVE; its `date` is the one the row was moved from, stamped when the change
-    // was made): the day it was moved from has had its lesson, and a second one is not laid there.
+    // A lesson moved to another day for its date is that week's lesson still (movedFromDate, moved-from.ts): the day it was moved from has had its lesson, and a second one is not laid there.
     const movedAway = await tx.$queryRaw<Array<{ masterLessonId: string; date: string }>>(Prisma.sql`
-      SELECT c."masterLessonId", t."date"::text AS "date"
-        FROM "ClassTeacherChanges" t
-        JOIN "CalendarLessons" c ON c."id" = t."calendarLessonId" AND c."schoolId" = t."schoolId"
-       WHERE t."academicYearId" = ${dto.academicYearId}::uuid AND t."kind" = 'OCCASION_MOVE' AND t."status" = 'PUBLISHED'
-         AND t."date" >= ${fromDate}::date AND t."date" <= ${toDate}::date AND t."date" <> c."date"
-         AND c."masterLessonId" = ANY(${masterLessons.map((lesson) => lesson.id)}::uuid[])
+      SELECT "masterLessonId", "movedFromDate"::text AS "date"
+        FROM "CalendarLessons"
+       WHERE "masterLessonId" = ANY(${masterLessons.map((lesson) => lesson.id)}::uuid[])
+         AND "movedFromDate" >= ${fromDate}::date AND "movedFromDate" <= ${toDate}::date AND "movedFromDate" <> "date"
     `);
     for (const move of movedAway) existingKeys.add(`${move.masterLessonId}:${move.date}`);
 

@@ -89,6 +89,7 @@ import type { AuthenticatedUser } from '../../src/auth/interfaces/authenticated-
 import { CalendarService } from '../../src/calendar/calendar.service';
 import { isoWeekNumber } from '../../src/calendar/lesson-recurrence';
 import { MasterLessonsService } from '../../src/calendar/master-lessons.service';
+import { movedFromAfter } from '../../src/calendar/moved-from';
 import { ScheduleVersionsService } from '../../src/calendar/schedule-versions.service';
 import { createPgAdapter } from '../../src/database/pool-config';
 import { PrismaService } from '../../src/database/prisma.service';
@@ -1616,7 +1617,8 @@ async function main(): Promise<void> {
         await lay(s, svc, s.wednesday, 3, '10:00', '11:00');
         await publish(s, svc);
         const row = await owner.calendarLesson.findUniqueOrThrow({ where: { id: (await rowsUnder(s, s.wednesday))[3]!.id }, select: { id: true, date: true, startsAt: true, endsAt: true } });
-        await owner.calendarLesson.update({ where: { id: row.id }, data: { startsAt: new Date(row.startsAt.getTime() + 3 * 3600_000), endsAt: new Date(row.endsAt.getTime() + 3 * 3600_000) } });
+        const later = { startsAt: new Date(row.startsAt.getTime() + 3 * 3600_000), endsAt: new Date(row.endsAt.getTime() + 3 * 3600_000) };
+        await owner.calendarLesson.update({ where: { id: row.id }, data: { ...later, ...movedFromAfter(await owner.calendarLesson.findUniqueOrThrow({ where: { id: row.id } }), later) } });
         await owner.classTeacherChange.create({
           data: {
             schoolId: s.schoolId, academicYearId: s.yearId, studentGroupId: s.groupId, kind: 'OCCASION_MOVE', status: 'PUBLISHED', calendarLessonId: row.id,

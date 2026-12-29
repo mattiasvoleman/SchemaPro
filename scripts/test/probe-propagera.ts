@@ -48,6 +48,7 @@ import { createPgAdapter } from '../../src/database/pool-config';
 import { PrismaService } from '../../src/database/prisma.service';
 import { breakDaysOf, closuresByDateOf, type PublishClosure, type PublishDaysContext } from '../../src/calendar/publish-days';
 import { propagateTemplateChange, type PropagateOptions, type TemplateAfter, type TemplateBefore } from '../../src/calendar/propagate-template';
+import { movedFromAfter } from '../../src/calendar/moved-from';
 import { propagateTemplateChangeLegacy } from './legacy-propagate-template';
 
 const MARKER = 'probe-propagera';
@@ -221,7 +222,7 @@ async function main(): Promise<void> {
           const startsAt = new Date(row.startsAt.getTime() + (toNextDay ? 24 : 3) * 3600_000);
           const endsAt = new Date(row.endsAt.getTime() + (toNextDay ? 24 : 3) * 3600_000);
           const date = toNextDay ? addDays(row.date, 1) : row.date;
-          await owner.calendarLesson.update({ where: { id: row.id }, data: { date: new Date(`${date}T00:00:00.000Z`), startsAt, endsAt } });
+          await owner.calendarLesson.update({ where: { id: row.id }, data: { date: new Date(`${date}T00:00:00.000Z`), startsAt, endsAt, ...movedFromAfter(await owner.calendarLesson.findUniqueOrThrow({ where: { id: row.id } }), { startsAt, endsAt }) } });
           await owner.classTeacherChange.create({
             data: { schoolId: S, academicYearId: year.id, studentGroupId: group.id, kind: 'OCCASION_MOVE', status: 'PUBLISHED', calendarLessonId: row.id, date: new Date(`${row.date}T00:00:00.000Z`), targetDate: new Date(`${date}T00:00:00.000Z`), targetStart: new Date('1970-01-01T13:00:00Z'), targetEnd: new Date('1970-01-01T14:00:00Z'), baseVersion: 'x', baseSnapshot: {}, publishedAt: new Date() },
           });

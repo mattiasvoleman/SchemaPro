@@ -9735,3 +9735,29 @@ Revert the API first. Then `DROP TRIGGER "MasterLessons_tray_note_ends" ON "Mast
 ### 62.4 Tests
 
 `scripts/test/probe-aterstallning-direkt.ts` (t1) to (t22) and `scripts/test/probe-aterstallning-utkast.ts` (um) to (ur), through the services and a real database, in the Database job.
+
+## 64. A lesson moved for its date remembers where it stood (omgång 21, V1a)
+
+### 64.1 What it is
+
+`CalendarLessons` gets `movedFromDate`, `movedFromStartsAt`, `movedFromEndsAt` and `movedFromRoomId`: the date, hours and room a lesson had before it was first moved for its date. Empty: it is not moved. The first move sets them, later moves leave them, and a move back to the same date and hours clears them; a change of room alone sets nothing. A room deleted afterwards leaves `movedFromRoomId` empty and the rest as it was.
+
+The class teacher's published move writes them, and two readers ask them instead of `ClassTeacherChanges`: the publication (the day a lesson was moved from gets no second one) and the reading of a lesson's day work. No route, screen or feed shows them yet. The schedule maker's own move of one dated lesson is V1b.
+
+### 64.2 Deploy order and operations
+
+**Run the migration before the merge** (§20.2). `20270416090000_en_flyttad_lektion_minns_var_den_stod` adds the four columns, a check (date and both hours, or none of the four), a foreign key to `Rooms` that empties `movedFromRoomId` alone when the room goes, and a partial index. It then fills the rows of the moves already published: each moved lesson that still stands where its last published move put it gets the date, hours and room its first one found. `CalendarLessons` is locked `ACCESS EXCLUSIVE` and `Rooms` `SHARE ROW EXCLUSIVE` until the file commits; both are taken `NOWAIT` in a loop with a 30 s ceiling, and if they are not free the file stops with nothing changed (`prisma migrate resolve --rolled-back 20270416090000_en_flyttad_lektion_minns_var_den_stod`, then deploy again).
+
+The API after the release names the columns whenever it reads a calendar lesson, and without them answers `42703`; the API before it does not know them and keeps working.
+
+Before: `prisma migrate status` lists it as pending; the file's sha256, which Prisma records, is `2ce4775778fba3f36e26a06ee6bb698bd39a7db6e45345af5e8d7bd2ee5fabf1`. After: `SELECT column_name FROM information_schema.columns WHERE table_name = 'CalendarLessons' AND column_name LIKE 'movedFrom%'` gives four rows.
+
+**After the deploy, run the read query in the migration's header** (between the `läsfråga` marks, without the comment signs). Between the migration and the deploy the old API can publish a class teacher's move without the columns, or move a lesson back without clearing them. `0` and `0` are expected. Anything else: run the two statements between the `ifyllnad` marks again; they change no row that is already right.
+
+### 64.3 Rolling back
+
+Revert the API first. The moved lessons keep their new hours, and the reverted API reads the class teacher's records as before, so the columns may stay. To take them out: `ALTER TABLE "CalendarLessons" DROP COLUMN "movedFromDate", DROP COLUMN "movedFromStartsAt", DROP COLUMN "movedFromEndsAt", DROP COLUMN "movedFromRoomId"` (the check, the key and the index go with them), and `DELETE FROM "_prisma_migrations" WHERE migration_name = '20270416090000_en_flyttad_lektion_minns_var_den_stod'` if the file is to run again.
+
+### 64.4 Tests
+
+`scripts/test/probe-klasslarare.ts` (kl-y), through the services and a real database, in the Database job: a move, a second one, back, a new publication over the week, the migration's own statements and query (read from the file), the deleted room and the check. `src/calendar/moved-from.spec.ts`.

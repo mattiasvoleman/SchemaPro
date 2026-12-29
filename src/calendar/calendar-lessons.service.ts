@@ -16,6 +16,7 @@ import { toNioarigSpan, type GradeNumbering } from '../common/grade-numbering';
 import type { RosterViewer } from '../year-rollover/projected-rosters';
 import { settleFindings, type StaffingWarning } from '../staffing/staffing-checks';
 import { requireSchoolId } from '../common/utils/request-context';
+import { parseDateString } from '../common/utils/time';
 import { enterGrundschemaWrite } from '../publication/publish-mode';
 import {
   decisionsOn,
@@ -40,6 +41,7 @@ import { coverEmail, coverMeta, withdrawnEmail, withdrawnMeta, type NoticeLesson
 import { substituteNotedLessons } from '../lesson-log/substitute-noted';
 import type { AssignStore } from './assign-store';
 import { scopeOf } from './lesson-roster';
+import { movedFromAfter, type StandingLesson } from './moved-from';
 import { sharedRoomTakes } from './shared-room-day';
 import { lessonEmail, type LessonNoticeType } from './lesson-notices';
 import type {
@@ -873,6 +875,28 @@ export class CalendarLessonsService {
     this.logger.log(`Lesson room changed [lesson=${id}]`);
     const board = boardOf(lesson);
     return { updated, announce: () => this.boardChanged(board) };
+  }
+
+  /**
+   * The write of a lesson moved for its day, in the caller's transaction. The caller holds the row's lock and has judged the new time. The row keeps where it stood before its
+   * first move (moved-from.ts); a note is added to the lesson's own, not put in its place. Nobody is told here.
+   */
+  async moveIn(
+    tx: PrismaClient,
+    lesson: StandingLesson & { id: string; note: string | null },
+    to: { date: string; startsAt: Date; endsAt: Date; roomId: string | null; note?: string | null },
+  ): Promise<void> {
+    await tx.calendarLesson.update({
+      where: { id: lesson.id },
+      data: {
+        date: parseDateString(to.date),
+        startsAt: to.startsAt,
+        endsAt: to.endsAt,
+        roomId: to.roomId,
+        ...(to.note ? { note: lesson.note ? `${lesson.note} · ${to.note}` : to.note } : {}),
+        ...movedFromAfter(lesson, to),
+      },
+    });
   }
 
   /**
