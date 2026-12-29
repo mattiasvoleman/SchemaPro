@@ -76,6 +76,8 @@ const WRITTEN_KINDS = ['POST', 'LESSON', 'CALENDAR_ROW'];
 const HANDOVER_LEFT_KINDS = ['POST_LEFT', 'LESSON_LEFT', 'CALENDAR_ROW_LEFT'];
 const UNDO_LEFT_KINDS = ['UNDO_LEFT'];
 const LEFT_KINDS = [...HANDOVER_LEFT_KINDS, ...UNDO_LEFT_KINDS];
+/** Passes left with nobody because a day's decision keeps the successor off them: the run says how many. */
+const OPEN_KIND = 'CALENDAR_ROW_OPEN';
 
 /** How many of the leaving teacher's duties, shifts, classes and exams from the date are still theirs: a handover does not move them (beslut 2). */
 export interface Staying {
@@ -120,6 +122,8 @@ export interface HandoverRunView {
   leftList: 'HANDOVER' | 'UNDO';
   /** All of the list; `left` is the first LEFT_LISTED of it. */
   leftCount: number;
+  /** The passes the run left with no teacher because a day's decision keeps the successor off them (the cover board shows them open). 0 once *Ångra allt* has begun. */
+  openCount: number;
   left: HandoverLeft[];
   errorCode: string | null;
   error: string | null;
@@ -421,7 +425,7 @@ export class TeacherHandoverJobService implements OnModuleDestroy {
       }
 
       const items = await tx.teacherHandoverItem.findMany({
-        where: { handoverId: row.id, kind: { in: [...WRITTEN_KINDS, ...LEFT_KINDS] } },
+        where: { handoverId: row.id, kind: { in: [...WRITTEN_KINDS, ...LEFT_KINDS, OPEN_KIND] } },
         select: { kind: true, refId: true, reason: true },
         orderBy: [{ createdAt: 'asc' }, { id: 'asc' }],
       });
@@ -446,6 +450,7 @@ export class TeacherHandoverJobService implements OnModuleDestroy {
           written: { posts: count('POST'), lessons: count('LESSON'), rows: count('CALENDAR_ROW') },
           leftList: undoing ? 'UNDO' : 'HANDOVER',
           leftCount: left.length,
+          openCount: undoing ? 0 : count(OPEN_KIND),
           left: await this.named(tx, left.slice(0, LEFT_LISTED), row.fromTeacherId),
           errorCode: gone ? TEACHER_HANDOVER_ABANDONED : row.errorCode,
           error: gone ? TEACHER_HANDOVER_ERRORS[TEACHER_HANDOVER_ABANDONED]! : row.error,

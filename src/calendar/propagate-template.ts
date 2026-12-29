@@ -18,6 +18,8 @@ import {
   coTeacherChanged,
   coTeacherOf,
   followsNothing,
+  NOBODY_AWAY,
+  putsSomebody,
   teacherFollow,
   withoutRows,
   writeCollectedTeachers,
@@ -25,6 +27,7 @@ import {
   type TeacherWrites,
 } from './lesson-teacher-rows';
 import { reapplyActiveBatches } from '../publication/cancellation-batches.service';
+import { keptOffRows } from '../cover/cover-decisions';
 
 /**
  * THE ONE RULE BY WHICH A TEMPLATE CHANGE MOVES THE CALENDAR.
@@ -208,6 +211,8 @@ export interface PropagateResult {
    * klasslärare moved): the publication says it (PUB_DAY_OPS_LOST), and Direkt's edit does too, in `removedWithDayWork` of what it answers.
    */
   lostDayOperations: LostDayOperation[];
+  /** Direkt: the rows this change left with nobody because a day's decision keeps the new teacher off them (writeTeachersOfEdit). 0 when it left none, and in 'publish'. */
+  leftOpen: number;
 }
 
 /**
@@ -755,9 +760,12 @@ export async function propagateTemplateChange(
   // 'publish': the teacher assignments the rows are to lose and to get, and, with `teachersOnly`, the rows that lose or get any.
   let teachers: TeacherWrites = { rewrite: [], create: [] };
   let taught: string[] = [];
+  // Who a day's decision keeps off each row (teacherFollow): read once for all the rows, and only where the change puts somebody on one.
+  const keptAt = publishing && putsSomebody(before, after) ? await keptOffRows(tx, futureLessons.map((row) => row.id)) : null;
+  const awayFrom = (rowId: string) => keptAt?.get(rowId) ?? NOBODY_AWAY;
   for (const calendarLesson of futureLessons) {
     if (publishing && options.teachersOnly) {
-      const follow = teacherFollow((calendarLesson as PublishRow).teachers, before, after);
+      const follow = teacherFollow((calendarLesson as PublishRow).teachers, before, after, awayFrom(calendarLesson.id));
       if (!followsNothing(follow)) {
         addFollow(teachers, calendarLesson.id, follow);
         taught.push(calendarLesson.id);
@@ -848,7 +856,7 @@ export async function propagateTemplateChange(
     movedIds.push(row.id);
     if (closure !== null) cancelled++;
 
-    addFollow(teachers, row.id, teacherFollow(row.teachers, before, after));
+    addFollow(teachers, row.id, teacherFollow(row.teachers, before, after, awayFrom(row.id)));
   }
 
   // The rows this call writes or takes, held in id order before any is written (holdLessonRows), and a row somebody removed since it was read, which is not held, is
@@ -923,6 +931,7 @@ export async function propagateTemplateChange(
   if (writes.length > 0) {
     await writeRows(tx, writes, publishing ? { kind: 'publish', roomId: after.roomId } : { kind: 'update', roomId: after.roomId, keepRooms: options.onlyDrift === true });
   }
+  let leftOpen = 0;
   if (publishing) {
     if (options.teacherWrites) appendWrites(options.teacherWrites, teachers);
     else await writeCollectedTeachers(tx, schoolId, teachers);
@@ -932,15 +941,19 @@ export async function propagateTemplateChange(
     const written = new Set(writes.map((row) => row.id));
     const ids = coChanged ? futureLessons.map((row) => row.id).filter((id) => !removed.has(id) && !gone.has(id)) : [...written];
     if (ids.length > 0) {
-      const retaught = await writeTeachersOfEdit(
+      // Read with the rows held, so a decision made meanwhile is either read here or made after this has written.
+      const keptOff = putsSomebody(before, after) ? await keptOffRows(tx, ids) : new Map();
+      const taughtNow = await writeTeachersOfEdit(
         tx,
         schoolId,
         ids,
         after.teacherId !== before.teacherId ? { to: after.teacherId } : null,
         coChanged ? { to: coTeacherOf(after) ?? null } : null,
         after.teacherId !== null,
+        keptOff,
       );
-      moved += [...retaught].filter((id) => !written.has(id)).length;
+      moved += [...taughtNow.coChanged].filter((id) => !written.has(id)).length;
+      leftOpen = taughtNow.leftOpen;
     }
   }
 
@@ -985,5 +998,5 @@ export async function propagateTemplateChange(
     await reapplyActiveBatches(tx, schoolId, options.academicYearId, landedOn[0], landedOn[landedOn.length - 1], timezone);
   }
 
-  return { moved, removed: stale.length, cancelled, movedIds, lostDayOperations };
+  return { moved, removed: stale.length, cancelled, movedIds, lostDayOperations, leftOpen };
 }

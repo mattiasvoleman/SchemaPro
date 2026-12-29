@@ -21,10 +21,12 @@ import { parseRemoved, type RemovedTeacher } from './cover-decisions';
  *              cancelCause, so the board tells "Inställd (prao)" from its own)
  *   COVERED    a SUBSTITUTE decision, and a SUBSTITUTE row whose holder is
  *              not the absent person and has no ACTIVE absence overlapping
- *   HANDLED    a SUPERVISED_STUDY or CO_TEACHER decision
+ *   HANDLED    a SUPERVISED_STUDY decision, or a CO_TEACHER decision while
+ *              somebody else is still on the lesson
  *   OPEN       no decision — or a decision whose effect is gone (a SUBSTITUTE
  *              decision without a qualifying row, a CANCELLED decision on a
- *              lesson reinstated since): `decisionStale`, and a new decision
+ *              lesson reinstated since, a CO_TEACHER decision on a lesson
+ *              where nobody else is left): `decisionStale`, and a new decision
  *              replaces it in place
  *   passed     overlaid when the lesson has ended: nothing can be decided
  *
@@ -40,6 +42,8 @@ export interface PairFacts {
   decision: CoverDecisionKind | null;
   /** SUBSTITUTE rows whose holder is neither the absent person nor absent. */
   coveringSubstituteIds: readonly string[];
+  /** Somebody else than the absent person is on the lesson, in any role: what a CO_TEACHER decision rests on. */
+  othersOnLesson: boolean;
 }
 
 export interface DerivedStatus {
@@ -57,8 +61,10 @@ export function deriveStatus(facts: PairFacts, now: Date): DerivedStatus {
         ? { status: 'COVERED', decisionStale: false, passed }
         : { status: 'OPEN', decisionStale: true, passed };
     case 'SUPERVISED_STUDY':
-    case 'CO_TEACHER':
       return { status: 'HANDLED', decisionStale: false, passed };
+    case 'CO_TEACHER':
+      // A change of the lesson's teachers can take the one who took it over off the day, and nobody who is away is put back (teacherFollow): then nobody teaches it.
+      return facts.othersOnLesson ? { status: 'HANDLED', decisionStale: false, passed } : { status: 'OPEN', decisionStale: true, passed };
     case 'CANCELLED':
       return { status: 'OPEN', decisionStale: true, passed };
     default:
@@ -131,7 +137,13 @@ export function toBoardItem(row: PairRow, now: Date): BoardItem {
   const teachers = row.teachers ?? [];
   const covering = row.coveringSubstituteIds ?? [];
   const derived = deriveStatus(
-    { lessonStatus: row.lessonStatus, endsAt: row.endsAt, decision: row.decision, coveringSubstituteIds: covering },
+    {
+      lessonStatus: row.lessonStatus,
+      endsAt: row.endsAt,
+      decision: row.decision,
+      coveringSubstituteIds: covering,
+      othersOnLesson: teachers.some((teacher) => teacher.teacherId !== row.absentTeacherId),
+    },
     now,
   );
   const removed: RemovedTeacher[] = parseRemoved(row.removedTeachers);

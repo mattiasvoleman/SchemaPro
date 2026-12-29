@@ -5356,6 +5356,14 @@
     <span class="ui">Fortsätt ångra</span> kör klart den.
   </p>
   <p>
+    Har ett beslut om frånvaro (6.3) tagit efterträdaren av ett pass, sätts
+    efterträdaren inte på det igen. Står passet då utan lärare visar
+    vikarietavlan det som <span class="ui">Behöver vikarie</span>, och har
+    körningen skrivit passet direkt säger sidan hur många sådana den lämnade.
+    Var beslutet <em>Självstudier under tillsyn</em> står passet i stället kvar
+    som hanterat.
+  </p>
+  <p>
     <span class="ui">Ångra allt</span> går att välja i 30 dagar efter att
     körningen blev klar, och längre så länge datumet inte har kommit. Sidan
     visar till när.
@@ -10920,7 +10928,7 @@
       <tr><td class="k">Vikarie tillsatt</td><td>En vikarie håller lektionen. Står det <em>Vikarien är borttagen sedan beslutet</em> har någon tagit bort vikarien i efterhand, och lektionen behöver vikarie igen.</td></tr>
       <tr><td class="k">Inställd</td><td>Lektionen är inställd. Orsaken står under, till exempel <em>Läraren kan inte</em> eller en avbokning för prao.</td></tr>
       <tr><td class="k">Självstudier under tillsyn</td><td>Klassen har självstudier; lektionen står utan lärare och räknas som förlorad tid.</td></tr>
-      <tr><td class="k">Medläraren håller</td><td>En annan lärare på lektionen håller den ensam.</td></tr>
+      <tr><td class="k">Medläraren håller</td><td>En annan lärare på lektionen håller den ensam. Har lektionen ingen annan lärare kvar står den som <em>Behöver vikarie</em>, med orden <em>Ingen annan lärare är kvar på lektionen</em>.</td></tr>
       <tr><td class="k">Passerad utan beslut</td><td>Lektionen har hållits utan att något bestämdes. Den ändras inte i efterhand.</td></tr>
     </tbody>
   </table>
@@ -10968,6 +10976,18 @@
     Byter lektionen lärare i grundschemat efter ett beslut får den nya läraren
     dagen i den roll beslutet tömde, i utkastläget när bytet är publicerat. En
     dag som en vikarie har, eller som har närvaro, ändras inte.
+  </p>
+  <p>
+    Den som ett beslut har tagit bort från en lektion för sin egen frånvaro
+    läggs inte tillbaka på den så länge beslutet står kvar: inte av ett byte av
+    lärare, en publicering, en återställd version, en överlämning eller en
+    aktivitet som sparas igen, och inte heller som lektionens nya lärare eller
+    medlärare. Finns det då ingen lärare kvar står lektionen som
+    <em>Behöver vikarie</em>; var beslutet <em>Självstudier under tillsyn</em>
+    står den i stället kvar som hanterad. När du ändrar en lektion i
+    grundschemat och ändringen går ut direkt, och när en överlämning skriver
+    passen direkt, säger sidan hur många kommande pass som blev utan lärare.
+    Vill du ge hen dagen, ångra beslutet.
   </p>
   <p>
     Bocka i flera rader för att ställa in, ge självstudier eller ångra dem på

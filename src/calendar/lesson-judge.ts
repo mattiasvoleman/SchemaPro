@@ -3,10 +3,11 @@ import type { Breathe } from '../common/breather';
 import type { GradeNumbering } from '../common/grade-numbering';
 import { windowOf } from '../common/lunch-window';
 import { byPlace, isRowId, rowParams, type PlacedRows, type PlacementLock, type RowResource } from '../common/placement-locks';
-import { readOtherSchoolHolds, type OtherSchoolHold } from '../optimization/other-school-holds';
+import { readOtherSchoolHolds, type OtherSchoolHold, type OtherSchoolHolds } from '../optimization/other-school-holds';
 import { toNioarigSpan } from '../common/grade-numbering';
 import { gradeSpanOf, loadRosters } from '../optimization/room-eligibility';
 import { corridorOfSpan, widestCorridor } from '../swaps/changeover';
+import { memoOf } from './read-memo';
 import { batchOf, type WriteBatch } from './write-batch';
 import { boardCodeOf, boardFactsFrom, FRAME_SELECT, readBoardFacts, readBoardRaw, type BoardCode, type BoardFacts } from '../swaps/board-rules';
 import type { LunchBreakVerdict, LunchLanding, LunchWindow } from '../swaps/lunch-break';
@@ -333,6 +334,17 @@ const framesKey = (schoolId: string): string => `frames|${schoolId}`;
 /** The school's ramtider as the corridor and the board's facts read them, once for `facts`. */
 export function frameRowsOf(tx: PrismaClient, schoolId: string, facts: ConflictReads) {
   return facts.once(framesKey(schoolId), () => tx.frameTime.findMany({ where: { schoolId }, select: FRAME_SELECT }));
+}
+
+/**
+ * The other schools' holds on teachers and rooms, as the judges of a hand edit and of one of many ask them. A transaction that writes many lessons one by one (Ta in's batch, or
+ * the read memo of Flera på en gång and of a swap) reads them once: nothing it writes changes another school's lessons or a loan, and a read for each lesson is statements the
+ * mass edit's budget has no room for.
+ */
+export function holdsOfOtherSchools(tx: PrismaClient, world: { academicYearId: string; schoolId: string }, batch: WriteBatch | null = batchOf(tx)): Promise<OtherSchoolHolds> {
+  const read = () => readOtherSchoolHolds(tx, world.academicYearId, world.schoolId);
+  const kept = batch ?? memoOf(tx);
+  return kept ? kept.once(`holds|${world.academicYearId}|${world.schoolId}`, read) : read();
 }
 
 /**
@@ -838,7 +850,7 @@ export async function judgeLessons(
   // of any weeks meets it, and the judge is no looser than the engine.
   const holdItems = items.flatMap((item, index) => (item.stands && !holdsChanged(item.candidate, item.stands) ? [] : [index]));
   if (holdItems.length > 0) {
-    const holds = (batch ? await batch.once(`holds|${world.academicYearId}|${world.schoolId}`, () => readOtherSchoolHolds(tx, world.academicYearId, world.schoolId)) : await readOtherSchoolHolds(tx, world.academicYearId, world.schoolId)).holds;
+    const holds = (await holdsOfOtherSchools(tx, world, batch)).holds;
     if (holds.length > 0) {
       for (const index of holdItems) {
         const schools = holdSchools(holds, heldOf(items[index]!));

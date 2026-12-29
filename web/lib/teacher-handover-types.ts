@@ -215,6 +215,8 @@ export interface HandoverRunData {
   /** All of the list; `left` is its first rows, no more than the gateway lists. */
   leftCount: number;
   left: HandoverLeftRow[];
+  /** Passes the run left with no teacher because a day's decision keeps the successor off them: they are in neither list, and the cover board shows them. */
+  openCount: number;
   errorCode: string | null;
   error: string | null;
   errorParams: Record<string, string | number> | null;

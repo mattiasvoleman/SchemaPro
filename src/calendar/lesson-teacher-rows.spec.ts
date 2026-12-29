@@ -1,9 +1,11 @@
-import type { Prisma, PrismaClient } from '@prisma/client';
+import type { CoverDecisionKind, Prisma, PrismaClient } from '@prisma/client';
 import {
   addFollow,
   appendWrites,
   coTeacherChanged,
   followsNothing,
+  NOBODY_AWAY,
+  putsSomebody,
   teacherFollow,
   withoutRows,
   writeCollectedTeachers,
@@ -71,26 +73,52 @@ describe('teacherFollow: what a publication changes among one row\'s teachers', 
   ];
 
   it.each(cases)('%s', (_label, row, before, after, expected) => {
-    expect(applied(row, teacherFollow(row, before, after))).toEqual(expected);
+    expect(applied(row, teacherFollow(row, before, after, NOBODY_AWAY))).toEqual(expected);
+  });
+
+  // Somebody a day's decision took off the row for their own absence (the decision's `absentTeacherId`) is not put back on it, in any role.
+  const kept: Array<[string, TeacherRow[], ReturnType<typeof of>, ReturnType<typeof of>, string, string[]]> = [
+    ['the new lead is kept off: the old one goes as usual and the day is left without', [lead('a')], of('a'), of('b'), 'b', []],
+    ['and the co-teacher of the lesson still follows it', [lead('a'), co('c')], of('a', 'c'), of('b', 'd'), 'b', ['d:ASSISTANT']],
+    ['the new co-teacher is kept off: the one the lesson leaves goes, and nobody comes', [lead('a'), co('c')], of('a', 'c'), of('a', 'b'), 'b', ['a:LEAD']],
+    ['and on a day without its lead the co-teacher who holds it stays, for the new one cannot come', [co('c')], of('a', 'c'), of('a', 'b'), 'b', ['c:ASSISTANT']],
+    ['also when it is the new lead that cannot come', [co('c')], of('a', 'c'), of('b'), 'b', ['c:ASSISTANT']],
+    ['the new lead kept off while the lesson drops the co-teacher of a led day: nobody is left', [lead('a'), co('c')], of('a', 'c'), of('b'), 'b', []],
+    ['a swap where the one coming in as lead was removed: the old lead is the co-teacher and nobody leads', [lead('a')], of('a', 'b'), of('b', 'a'), 'b', ['a:ASSISTANT']],
+    ['one who is on the row all the same moves between its roles like anybody else', [lead('a'), co('b')], of('a', 'b'), of('b', 'a'), 'b', ['a:ASSISTANT', 'b:LEAD']],
+    ['somebody else away changes nothing', [lead('a')], of('a'), of('c'), 'b', ['c:LEAD']],
+    ['an unchanged lesson puts nobody back', [co('c')], of('b', 'c'), of('b', 'c'), 'b', ['c:ASSISTANT']],
+    ['and an unchanged co-teacher who was taken off stays off', [lead('a')], of('a', 'b'), of('a', 'b'), 'b', ['a:LEAD']],
+  ];
+
+  it.each(kept)('%s', (_label, row, before, after, away, expected) => {
+    expect(applied(row, teacherFollow(row, before, after, new Set([away])))).toEqual(expected);
+  });
+
+  it('asks who is kept off only where a change can put somebody on a row', () => {
+    expect(putsSomebody(of('a', 'b'), of('a', 'b'))).toBe(false);
+    expect(putsSomebody(of('a'), of('c'))).toBe(true);
+    expect(putsSomebody(of('a', 'b'), of('a', 'c'))).toBe(true);
+    expect(putsSomebody({ teacherId: 'a' }, { teacherId: 'a' })).toBe(false);
   });
 
   it('says nothing follows where nothing does', () => {
-    expect(followsNothing(teacherFollow([lead('a'), co('b')], of('a', 'b'), of('a', 'b')))).toBe(true);
-    expect(followsNothing(teacherFollow([sub('v')], of('a', 'b'), of('c', 'd')))).toBe(true);
-    expect(followsNothing(teacherFollow([lead('a'), co('b')], of('a', 'b'), of('a', 'c')))).toBe(false);
-    expect(followsNothing(teacherFollow([lead('a')], of('a'), of(null)))).toBe(false);
+    expect(followsNothing(teacherFollow([lead('a'), co('b')], of('a', 'b'), of('a', 'b'), NOBODY_AWAY))).toBe(true);
+    expect(followsNothing(teacherFollow([sub('v')], of('a', 'b'), of('c', 'd'), NOBODY_AWAY))).toBe(true);
+    expect(followsNothing(teacherFollow([lead('a'), co('b')], of('a', 'b'), of('a', 'c'), NOBODY_AWAY))).toBe(false);
+    expect(followsNothing(teacherFollow([lead('a')], of('a'), of(null), NOBODY_AWAY))).toBe(false);
     // A row that has nobody in a role the lesson drops is not counted as changed.
-    expect(followsNothing(teacherFollow([co('b')], of('a', 'b'), of(null, 'b')))).toBe(true);
-    expect(followsNothing(teacherFollow([co('b')], of('a', 'b'), of('a')))).toBe(true);
-    expect(followsNothing(teacherFollow([lead('a')], of('a', 'b'), of('a')))).toBe(true);
+    expect(followsNothing(teacherFollow([co('b')], of('a', 'b'), of(null, 'b'), NOBODY_AWAY))).toBe(true);
+    expect(followsNothing(teacherFollow([co('b')], of('a', 'b'), of('a'), NOBODY_AWAY))).toBe(true);
+    expect(followsNothing(teacherFollow([lead('a')], of('a', 'b'), of('a'), NOBODY_AWAY))).toBe(true);
   });
 });
 
 describe('the writes of many rows', () => {
   const collected = (): TeacherWrites => {
     const writes: TeacherWrites = { rewrite: [], create: [] };
-    addFollow(writes, 'r1', teacherFollow([lead('a'), co('b')], of('a', 'b'), of('b', 'a')));
-    addFollow(writes, 'r2', teacherFollow([lead('a'), co('b')], of('a', 'b'), of('a', 'c')));
+    addFollow(writes, 'r1', teacherFollow([lead('a'), co('b')], of('a', 'b'), of('b', 'a'), NOBODY_AWAY));
+    addFollow(writes, 'r2', teacherFollow([lead('a'), co('b')], of('a', 'b'), of('a', 'c'), NOBODY_AWAY));
     return writes;
   };
 
@@ -135,26 +163,29 @@ describe('the writes of many rows', () => {
 
   describe('writeTeachersOfEdit: Direkt', () => {
     const tx = () => ({ $executeRaw: jest.fn(), $queryRaw: jest.fn().mockResolvedValue([]) });
+    const nobody = new Map<string, Map<string, { decision: CoverDecisionKind; staffed: boolean }>>();
+    const keptOn = (row: string, teacherId: string, decision: CoverDecisionKind = 'CO_TEACHER', staffed = true) => new Map([[row, new Map([[teacherId, { decision, staffed }]])]]);
 
     it('writes the co-teacher alone in two statements, past every row a vikarie holds, and answers the rows that changed', async () => {
       const client = tx();
       client.$queryRaw.mockResolvedValueOnce([{ id: 'r1' }]).mockResolvedValueOnce([{ id: 'r1' }, { id: 'r2' }]);
-      const changed = await writeTeachersOfEdit(client as unknown as PrismaClient, 'school', ['r1', 'r2'], null, { to: 'c' }, true);
-      expect([...changed].sort()).toEqual(['r1', 'r2']);
+      const written = await writeTeachersOfEdit(client as unknown as PrismaClient, 'school', ['r1', 'r2'], null, { to: 'c' }, true, nobody);
+      expect([...written.coChanged].sort()).toEqual(['r1', 'r2']);
+      expect(written.leftOpen).toBe(0);
       expect(client.$executeRaw).not.toHaveBeenCalled();
       expect(client.$queryRaw).toHaveBeenCalledTimes(2);
     });
 
     it('takes the co-teacher off without putting one there', async () => {
       const client = tx();
-      await writeTeachersOfEdit(client as unknown as PrismaClient, 'school', ['r1'], null, { to: null }, true);
+      await writeTeachersOfEdit(client as unknown as PrismaClient, 'school', ['r1'], null, { to: null }, true, nobody);
       expect(client.$queryRaw).toHaveBeenCalledTimes(1);
       expect(client.$executeRaw).not.toHaveBeenCalled();
     });
 
     it('asks in every statement that writes for a register saved since the rows were read, and for a vikarie', async () => {
       const client = tx();
-      await writeTeachersOfEdit(client as unknown as PrismaClient, 'school', ['r1'], { to: 'd' }, { to: 'c' }, true);
+      await writeTeachersOfEdit(client as unknown as PrismaClient, 'school', ['r1'], { to: 'd' }, { to: 'c' }, true, nobody);
       const written = [...client.$queryRaw.mock.calls, ...client.$executeRaw.mock.calls].map(([statement]) => (statement as Prisma.Sql).strings.join('?'));
       expect(written).toHaveLength(4);
       for (const statement of written) {
@@ -166,7 +197,7 @@ describe('the writes of many rows', () => {
     it('keeps the co-teacher on a day without its lead, only when they are dropped with nobody in their place and the lesson keeps its lead', async () => {
       const statement = async (lead: { to: string | null } | null, co: { to: string | null }, lessonHasLead: boolean): Promise<string> => {
         const client = tx();
-        await writeTeachersOfEdit(client as unknown as PrismaClient, 'school', ['r1'], lead, co, lessonHasLead);
+        await writeTeachersOfEdit(client as unknown as PrismaClient, 'school', ['r1'], lead, co, lessonHasLead, nobody);
         return (client.$queryRaw.mock.calls[0]![0] as Prisma.Sql).strings.join('?');
       };
       const onlyWhereLed = /AND EXISTS \(SELECT 1 FROM "CalendarLessonTeachers" l WHERE l\."calendarLessonId" = t\."calendarLessonId" AND l\."role" = 'LEAD'\)/;
@@ -178,10 +209,37 @@ describe('the writes of many rows', () => {
 
     it('takes the lead off without putting one there, and names nobody to take beside', async () => {
       const client = tx();
-      await writeTeachersOfEdit(client as unknown as PrismaClient, 'school', ['r1'], { to: null }, null, false);
+      await writeTeachersOfEdit(client as unknown as PrismaClient, 'school', ['r1'], { to: null }, null, false, nobody);
       expect(sentBy(client)).toHaveLength(1);
       expect(sentBy(client)[0]!.strings.join('?')).not.toContain(`'ASSISTANT'`);
       expect(client.$queryRaw).not.toHaveBeenCalled();
+    });
+
+    it('puts nobody who is kept off a row on it, and counts the rows that are left with nobody', async () => {
+      const client = tx();
+      client.$queryRaw.mockResolvedValueOnce([{ open: 1 }]);
+      const written = await writeTeachersOfEdit(client as unknown as PrismaClient, 'school', ['r1', 'r2'], { to: 'b' }, null, true, keptOn('r1', 'b'));
+      const [removal, arrival] = sentBy(client);
+      expect(removal!.values).toContainEqual(['r1', 'r2']);
+      expect(arrival!.values).toContainEqual(['r2']);
+      expect(written.leftOpen).toBe(1);
+      expect((client.$queryRaw.mock.calls[0]![0] as Prisma.Sql).values).toEqual([['r1']]);
+    });
+
+    it('does not count a row nobody should teach, nor one that had nobody before', async () => {
+      for (const keptOff of [keptOn('r1', 'b', 'SUPERVISED_STUDY'), keptOn('r1', 'b', 'CO_TEACHER', false)]) {
+        const client = tx();
+        const written = await writeTeachersOfEdit(client as unknown as PrismaClient, 'school', ['r1'], { to: 'b' }, null, true, keptOff);
+        expect(client.$queryRaw).not.toHaveBeenCalled();
+        expect(written.leftOpen).toBe(0);
+      }
+    });
+
+    it('lets the co-teacher hold a day without its lead when the new one is kept off it', async () => {
+      const client = tx();
+      await writeTeachersOfEdit(client as unknown as PrismaClient, 'school', ['r1'], null, { to: 'c' }, true, keptOn('r1', 'c'));
+      const [removal] = client.$queryRaw.mock.calls;
+      expect((removal![0] as Prisma.Sql).strings.join('?')).toMatch(/AND \(EXISTS .*'LEAD'\) OR NOT \(t\."calendarLessonId" = ANY\(\?::uuid\[\]\)\)\)/s);
     });
   });
 });
