@@ -14,6 +14,7 @@ import { deviationsDigestOf, storedDeviationsOf } from './deviations';
 import type { StartCandidatesDto } from './dto/schedule-candidates.dto';
 import { TEACHER_CONSECUTIVE_TEACHING_NOT_KEPT } from './consecutive-wishes';
 import { TEACHER_FREE_DAY_WISH_NOT_KEPT, freeDayWishMessage } from './free-day-wishes';
+import { lockedRestNotes } from './locked-rest-notes';
 import type { AiEngineConflictAnalysis, AiEngineLunch } from './interfaces/ai-engine-payload.interface';
 import type { CandidateSolution, OptimizationProxyService, PreparedSchedule } from './optimization-proxy.service';
 import {
@@ -783,6 +784,18 @@ describe('ScheduleCandidatesService', () => {
 
         expect(stored.map((row) => row['notes'])).toEqual([[], []]);
         expect(run.draftNotes).toEqual([]);
+      });
+
+      it('says the nights the locks already break beside the draft and every applicable candidate, as Generera says them of its run', async () => {
+        const night = { ruleId: 'rule-rest', userId: TEACHER, minutes: 780, firstDay: 1, weeks: 'ALL' as const };
+        proxy.prepareSchedule.mockResolvedValue(prepared({ lockedRestNights: [night] }));
+        proxy.solveCandidate.mockResolvedValue(solved());
+        await startAndRun(dto({ count: 2 }));
+
+        const { category, code, params, message } = lockedRestNotes([night])[0]!;
+        const line = { category, code, params, message, resourceNames: [], subjectIds: [TEACHER] };
+        expect(stored.map((row) => row['notes'])).toEqual([[line], [line]]);
+        expect(run.draftNotes).toEqual([line]);
       });
 
       it('keeps the draft’s off a run that ends with nothing to apply', async () => {

@@ -229,7 +229,8 @@ export interface CandidateView {
   conflicts: StoredConflict[];
   /**
    * The free-day wishes the candidate's timetable breaks (free-day-wishes.ts),
-   * as Generera's notes: the teacher named beside each for every reader. Null
+   * as Generera's notes: the teacher named beside each for every reader. With them
+   * the nights its locks already break (locked-rest-notes.ts). Null
    * when it was not measured — a candidate with no timetable, or one stored
    * before 20261127090000; empty when every wish is kept.
    */
@@ -1176,9 +1177,12 @@ export class ScheduleCandidatesService implements OnModuleInit, OnModuleDestroy 
       // A limit on teaching in a row is HR data: a schemaförslag keeps the
       // hidden note for every reader (consecutive-wishes.ts), as it keeps the
       // hidden sentence for a post's days.
+      // The nights the school's own locks already break are the draft's, and every candidate keeps those locks: said beside each, as Generera says them of its run.
+      const lockedNights = lockedRestNotes(prepared.lockedRestNights);
       const draftNotes = hideConsecutiveNotes([
         ...unkeptFreeDayWishes(prepared.freeDayWishes, draftTimetable),
         ...unkeptConsecutiveWishes(prepared.consecutiveWishes, draftTimetable),
+        ...lockedNights,
       ]);
 
       const applicable: Array<{ ordinal: number; lessons: CandidateLesson[]; metrics: CandidateMetrics }> = [];
@@ -1231,6 +1235,7 @@ export class ScheduleCandidatesService implements OnModuleInit, OnModuleDestroy 
             : hideConsecutiveNotes([
                 ...unkeptFreeDayWishes(prepared.freeDayWishes, left),
                 ...unkeptConsecutiveWishes(prepared.consecutiveWishes, left),
+                ...lockedNights,
               ]);
         // What gave way, for a timetable the mode placed. A candidate of the
         // mode without its list cannot say that nothing gave way, and stored

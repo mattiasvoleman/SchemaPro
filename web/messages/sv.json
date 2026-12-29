@@ -10241,7 +10241,9 @@
       "candidate": "Förslag {ordinal}",
       "sameAs": "Samma som förslag {ordinal}",
       "withDeviations": "Med avsteg ({count})",
-      "applied": "Tillämpat"
+      "applied": "Tillämpat",
+      "nights": "Nätter som låsta lektioner redan bryter",
+      "nightsHint": "De kommer av lektioner som ligger fast och är desamma i alla förslag."
     },
     "row": {
       "unplaced": "Oplacerat",
