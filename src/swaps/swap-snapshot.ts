@@ -114,8 +114,12 @@ export interface SwapData {
   lunch: LunchRule | null;
   sittings: SwapSitting[];
   holds: OtherSchoolHold[];
-  /** The förläggningar with a room, which the engine is sent as locks of their own (placement-locks.ts): what the class lunch rule reads beside the lessons. Read when the school has a lunch rule; empty otherwise. */
+  /** The förläggningar, which the engine is sent as locks and pinned lessons of their own (placement-locks.ts): what the rules read beside the lessons. Read when the school has a lunch rule, a rast that asks for a lesson before it, or a rule on a post's or a teacher's week; empty otherwise. */
   placementLocks: PlacementLock[];
+  /** The written lessons a förläggning is counted for, lesson's id and row's (common/placement-locks.ts); absent where there is none. The rules count the row and not the lesson. */
+  countedByRow?: ReadonlyMap<string, string>;
+  /** Those of them that do not say what their row says (common/placement-locks.ts apartOf). */
+  apart?: ReadonlySet<string>;
   /** The school's servings (lunchsittningar), read when the school has a lunch rule: with the classes' years, when each class eats (class-lunch.ts). */
   servings: SwapFrame[];
   /** The school's raster, which a proposal lays no lesson on (calendar/board-rasts.ts). Absent: none, as a world built by hand in a spec. */
@@ -274,10 +278,10 @@ export async function readSwapData(
     replacesSubjectId: group.replacesSubjectId,
     gradeLevel: group.gradeLevel,
   }));
-  // The engine is sent the förläggningar with a room as locks of their own, not the lessons written from them (placement-locks.ts). Only the lunch rule reads them, so a school without one reads none.
+  // The engine holds every förläggning where its row says, and not the lesson written from it (placement-locks.ts).
   const lunch = lunchRuleOfSetting(lunchRow);
   // The same one statement as the judge's (lunch-year-reads.ts): the rows, and the school's servings with them, which the lunch rule reads and nothing else of the snapshot does.
-  // The förläggningar are read for the day cap as well: the engine counts them as the locks they are.
+  // The förläggningar are read for the day cap as well: the engine counts them as the lessons they are.
   const maxLessonsPerDay = lunchRow?.maxLessonsPerDayPerGroup ?? null;
   // A narrow reading comes here because a rast asks, so it takes the förläggningar in either case.
   const lunchYear = lunch === null && maxLessonsPerDay === null && !rastDays ? null : await readLunchYear(tx, { academicYearId, schoolId });
@@ -405,10 +409,10 @@ export async function readSwapData(
     minutesAfter: row.minutesAfter,
     distribution: effectiveDistribution(row, row.subject),
   }));
-  // A post's ämnesfördelning and a teacher's day count a förläggning that is not written in yet, as the day cap does. A school with a lunch rule or a day cap read them above; one with a rule
+  // A post's ämnesfördelning and a teacher's day count the förläggningar, as the day cap does. A school with a lunch rule or a day cap read them above; one with a rule
   // of either of these two and neither of those reads them here, and a school with none of the four reads nothing.
   const weekRules = hasWeekRules(snapshotPosts, teacherRules) || teacherTimes.size > 0;
-  const placed = lunchYear === null && (weekRules || asksALessonBefore(rastRows)) ? (await readLunchYear(tx, { academicYearId, schoolId })).placements : placementLocks;
+  const rowReads = lunchYear ?? (weekRules || asksALessonBefore(rastRows) ? await readLunchYear(tx, { academicYearId, schoolId }) : null);
 
   return {
     schoolId,
@@ -425,7 +429,8 @@ export async function readSwapData(
     lunch,
     sittings,
     holds,
-    placementLocks: placed,
+    placementLocks: rowReads?.placements ?? [],
+    ...(rowReads && rowReads.countedByRow.size > 0 ? { countedByRow: rowReads.countedByRow, apart: rowReads.apart } : {}),
     servings: (lunchYear?.servings ?? []).map((row) => ({ min: row.minGrade, max: row.maxGrade, day: row.dayOfWeek, start: row.startMinutes, end: row.endMinutes })),
     teacherRules,
     postLimited,
