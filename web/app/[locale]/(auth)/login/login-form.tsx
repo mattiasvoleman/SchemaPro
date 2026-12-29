@@ -11,6 +11,7 @@ import {
   providerHints,
   providerScopes,
 } from "@/lib/school-account";
+import { HANDBOOK_RETURN_COOKIE } from "@/lib/handbook";
 import { loadClient, warmClient } from "@/utils/supabase/load-client";
 
 export type LoginFormLabels = {
@@ -66,6 +67,7 @@ export function LoginForm({
   submitClassName,
   labels,
   schoolAccount,
+  handbook,
 }: {
   children: React.ReactNode;
   /** The locale root, which resolves the profile and redirects by role. */
@@ -73,6 +75,8 @@ export function LoginForm({
   submitClassName: string;
   labels: LoginFormLabels;
   schoolAccount?: SchoolAccountOption;
+  /** The handbook that asked for the sign-in (proxy.ts): its name and its locale's path. The #section is in the address bar. */
+  handbook?: { name: string; path: string };
 }) {
   const router = useRouter();
   const [error, setError] = useState<string | null>(null);
@@ -106,6 +110,9 @@ export function LoginForm({
       return;
     }
 
+    // A handbook is a document and not a page of the app: the browser goes there itself, to the section it was asked for.
+    if (handbook) return window.location.replace(`${handbook.path}${window.location.hash}`);
+
     router.replace(home);
     router.refresh();
   };
@@ -129,6 +136,8 @@ export function LoginForm({
       if (!provider) {
         failure = schoolAccount.labels.notFound;
       } else {
+        // The way back from the provider is /auth/callback, on the server, which sees no address of ours: a cookie takes the handbook there.
+        document.cookie = `${HANDBOOK_RETURN_COOKIE}=${handbook ? encodeURIComponent(`${handbook.name}${window.location.hash}`) : ""}; Path=/; Max-Age=${handbook ? 600 : 0}; SameSite=Lax`;
         const supabase = await loadClient();
         const scopes = providerScopes(provider);
         const { error: oauthError } = await supabase.auth.signInWithOAuth({

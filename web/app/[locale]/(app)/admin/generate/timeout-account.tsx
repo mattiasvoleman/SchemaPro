@@ -1,6 +1,8 @@
 "use client";
 
 import { useTranslations } from "next-intl";
+import { HandbookSectionLink } from "@/components/handbook-section-link";
+import { FIRST_SCHEDULE_SECTION } from "@/lib/handbook";
 import type { ConflictDetail, TimeoutReport } from "@/lib/queries";
 import { searchesOf, timeoutAccountOf, weekLoadThresholdOf, type TimeoutCause } from "./timeout-cause";
 
@@ -124,6 +126,8 @@ export function TimeoutAccount({ report, conflicts }: TimeoutAccountProps) {
           {account.causes.map((cause) => (
             <li key={cause.kind} className="max-w-prose">
               {t(`next.${cause.kind}` as never)}
+              {/* The one advice that names a section of the handbook (lib/handbook.test.ts holds which). */}
+              {cause.kind === "TIGHT_WEEK" ? <> <HandbookSectionLink section={FIRST_SCHEDULE_SECTION} /></> : null}
             </li>
           ))}
         </ul>

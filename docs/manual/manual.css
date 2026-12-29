@@ -178,3 +178,34 @@
   .phase .d { font-size: 8.8pt; color: var(--muted); line-height: 1.4; }
 
   .avoid { break-inside: avoid; }
+
+  /* ---------- på skärm ---------- */
+  /* Handboken i Rastra (/handbok). PDF:erna byggs med utskriftsläget och rörs inte av något här. */
+  @media screen {
+    html { background: #fff; }
+    body { max-width: 46rem; margin: 0 auto; padding: 1.5rem 1rem 4rem; font-size: 1.0625rem; overflow-wrap: anywhere; }
+    .cover { height: auto; gap: 2rem; margin-bottom: 2.5rem; }
+    .cover-main h1 { font-size: 2rem; }
+    .cover-main .sub { font-size: 1.15rem; }
+    .cover-lede, .lede, .check, .note, .warn { font-size: 1rem; }
+    .cover-mark, .cover-foot, .check .label, .warn .label, .note .label { font-size: .8rem; }
+    section.chapter { margin-top: 3rem; }
+    h2 { font-size: 1.5rem; }
+    h3 { font-size: 1.2rem; margin-top: 2rem; }
+    h4 { font-size: 1.05rem; }
+    h2, h3, section.chapter { scroll-margin-top: 1rem; }
+    code, .ui, .path { font-size: .9em; white-space: normal; }
+    a { color: var(--primary); }
+    .table-scroll { overflow-x: auto; margin: .75rem 0 1.25rem; }
+    table { margin: 0; font-size: .9rem; overflow-wrap: normal; }
+    thead th { font-size: .85rem; }
+    .phases { flex-wrap: wrap; }
+    .phase { min-width: 9rem; }
+    .phase .n, .phase .d { font-size: .85rem; }
+    .phase .t { font-size: 1rem; }
+    .toc.two-col > ol { column-count: 1; }
+    .toc > ol > li, .toc ol ol li { display: block; margin-bottom: .35rem; }
+    .toc > ol > li { font-size: 1.05rem; margin-bottom: .75rem; }
+    .toc ol ol { margin: .35rem 0 0 1rem; }
+    .toc ol ol li { font-size: 1rem; }
+  }
