@@ -694,13 +694,21 @@ async function teachersFollowTemplate(tx: PrismaClient, lessonId: string, teache
   // Nobody is beside themselves: a lesson that names one person for both is laid with them as lead (coTeacherOf).
   const beside = coTeacherId === teacherId ? null : coTeacherId;
   const unheld = { calendarLesson: { teachers: { none: { role: 'SUBSTITUTE' as const } } } };
-  await tx.calendarLessonTeacher.deleteMany({
-    where: { calendarLessonId: lessonId, role: 'LEAD', ...(teacherId ? { teacherId: { not: teacherId } } : {}), ...unheld },
-  });
-  // The co-teacher who is not the template's goes first: who takes over as lead may be that very person, and is on the row once
+  // A co-teacher who holds a day whose lead a decision took off stays on it where the lesson gives nobody to stand there instead, as in a publication and in Direkt (teacherFollow): the day
+  // would be left with nobody. Only on a row with no lead, so this is asked before the lead goes.
+  const holding = teacherId !== null && keptOff?.has(teacherId) === true && (beside === null || keptOff.has(beside));
+  // The co-teacher who is not the template's goes: who takes over as lead may be that very person, and is on the row once
   // (a lesson whose two teachers changed places was left with no lead).
   await tx.calendarLessonTeacher.deleteMany({
-    where: { calendarLessonId: lessonId, role: 'ASSISTANT', ...(beside ? { teacherId: { not: beside } } : {}), ...unheld },
+    where: {
+      calendarLessonId: lessonId,
+      role: 'ASSISTANT',
+      ...(beside ? { teacherId: { not: beside } } : {}),
+      calendarLesson: { teachers: { ...unheld.calendarLesson.teachers, ...(holding ? { some: { role: 'LEAD' as const } } : {}) } },
+    },
+  });
+  await tx.calendarLessonTeacher.deleteMany({
+    where: { calendarLessonId: lessonId, role: 'LEAD', ...(teacherId ? { teacherId: { not: teacherId } } : {}), ...unheld },
   });
   // Who a day's decision has taken off the lesson is not put back on it (keptOffRows, teacherFollow); the lesson's lead still goes, so the day is open.
   if (teacherId && !keptOff?.has(teacherId)) await putOnLesson(tx, lessonId, teacherId, 'LEAD');

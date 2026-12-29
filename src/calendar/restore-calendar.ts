@@ -6,7 +6,19 @@ import type { NotificationsService } from '../notifications/notifications.servic
 import { reapplyActiveBatches } from '../publication/cancellation-batches.service';
 import type { RecurrenceWindow } from './lesson-recurrence';
 import { exemptionsOf } from './lesson-exemption';
-import { addFollow, appendWrites, followsNothing, NOBODY_AWAY, teacherFollow, withoutRows, writeCollectedTeachers, type TeacherWrites } from './lesson-teacher-rows';
+import {
+  addFollow,
+  appendWrites,
+  coTeacherOf,
+  followsNothing,
+  NOBODY_AWAY,
+  teacherFollow,
+  withoutRows,
+  writeCollectedTeachers,
+  type LessonTeachers,
+  type TeacherFollow,
+  type TeacherWrites,
+} from './lesson-teacher-rows';
 import { DAY_WEIGHT, dayWorkOf, reconcilableRowsSql, standingDays, standsAt, twinsOf, type Arrival } from './propagate-template';
 import { isoWeekday } from './publish-days';
 
@@ -394,6 +406,8 @@ export interface MovableRow {
   teachers: ReadonlyArray<{ teacherId: string; role: string }>;
   /** Who a day's decision has taken off the row for their own absence (TeacherAbsenceCovers): the restore does not put them back (teacherFollow). Absent is nobody. */
   away?: ReadonlyArray<string> | null;
+  /** Of them, those whose decision is that nobody should teach the day (självstudier under tillsyn). Absent is nobody. */
+  studied?: ReadonlyArray<string> | null;
   /** The row has a note. Absent is none. */
   noted?: boolean;
 }
@@ -409,11 +423,24 @@ export interface MovePlan {
   landedOn: string[];
   /** Rows that change place or teachers, which is the rows the move reached. */
   moved: number;
+  /** Rows the move leaves with nobody because a day's decision keeps the new teacher off them: they are open now, as writeTeachersOfEdit says of a hand edit. */
+  leftOpen: string[];
   /** The rows that compete for one day that no row stays on (NO TWIN keeps the one that carries most of its day): what `extra` of planMoves is asked of. */
   rivals: string[];
 }
 
 const dateOrNull = (value: string | null): Date | null => (value ? new Date(`${value.slice(0, 10)}T00:00:00.000Z`) : null);
+
+/**
+ * Whether the row had somebody and has nobody once `follow` is written, because a day's decision keeps a teacher of the restored lesson off it. A day the decision
+ * says nobody should teach (självstudier under tillsyn) is not one left open, and a row that empties because the lesson names nobody is not the decision's doing.
+ */
+function leftWithNobody(row: MovableRow, follow: TeacherFollow, after: LessonTeachers): boolean {
+  const lead = follow.lead !== null || (!follow.dropLead && row.teachers.some((teacher) => teacher.role === 'LEAD'));
+  const beside = follow.assist !== null || row.teachers.some((teacher) => teacher.role === 'ASSISTANT' && !follow.unassist.includes(teacher.teacherId));
+  if (row.teachers.length === 0 || lead || beside || row.teachers.some((teacher) => teacher.role === 'SUBSTITUTE')) return false;
+  return [after.teacherId, coTeacherOf(after)].some((teacherId) => teacherId != null && (row.away?.includes(teacherId) ?? false) && !(row.studied?.includes(teacherId) ?? false));
+}
 
 /**
  * Where each row of a moved lesson goes: the rule of a template change that is carried to rows the school has been running its days on
@@ -443,7 +470,7 @@ export function planMoves(
 ): MovePlan {
   const { from: before, to: after } = moved;
   const window: RecurrenceWindow = { recurrence: after.recurrence, startDate: dateOrNull(after.startDate), endDate: dateOrNull(after.endDate) };
-  const plan: MovePlan = { writes: [], teachers: { rewrite: [], create: [] }, stale: [], landedOn: [], moved: 0, rivals: [] };
+  const plan: MovePlan = { writes: [], teachers: { rewrite: [], create: [] }, stale: [], landedOn: [], moved: 0, leftOpen: [], rivals: [] };
   const arriving: Arrival[] = [];
   const staying = new Set(standing);
   for (const row of rows) {
@@ -474,6 +501,7 @@ export function planMoves(
 
     const follow = teacherFollow(row.teachers, before, after, row.away ? new Set(row.away) : NOBODY_AWAY);
     if (!followsNothing(follow)) addFollow(plan.teachers, row.id, follow);
+    if (leftWithNobody(row, follow, after)) plan.leftOpen.push(row.id);
     if (changesPlace || !followsNothing(follow)) plan.moved += 1;
   }
   // NO TWIN: a row that changes day is taken, not carried, where the lesson has a row that stays on the day it would land on, or another row that carries more of its day (weight, with what dayWorkOf adds) or, of equals, stood earlier is carried there.
@@ -487,6 +515,7 @@ export function planMoves(
     if (twins.size > 0) {
       plan.writes = plan.writes.filter((write) => !twins.has(write.id));
       plan.teachers = withoutRows(plan.teachers, twins);
+      plan.leftOpen = plan.leftOpen.filter((id) => !twins.has(id));
       plan.stale.push(...arriving.filter((row) => twins.has(row.id)).map((row) => row.id));
       plan.landedOn = arriving.filter((row) => !twins.has(row.id)).map((row) => row.date);
       // Each of them changed day, so each was counted as moved once.
@@ -519,8 +548,8 @@ export async function moveRows(
   tx: PrismaClient,
   lessons: ReadonlyArray<MovedLesson>,
   context: MoveContext,
-): Promise<{ moved: number; removed: number; reached: string[] }> {
-  if (lessons.length === 0) return { moved: 0, removed: 0, reached: [] };
+): Promise<{ moved: number; removed: number; reached: string[]; leftOpen: number }> {
+  if (lessons.length === 0) return { moved: 0, removed: 0, reached: [], leftOpen: 0 };
   const lessonOf = new Map(lessons.map((lesson) => [lesson.to.id, lesson]));
   // Held again before they are read: a row that was cancelled when handWorkedRows took its hold, and reinstated since, is reconcilable now and held by nobody, and
   // the pause below would let a vikarie or a register onto it between the read and the writes. A statement of its own, so that the read is a new snapshot.
@@ -537,7 +566,8 @@ export async function moveRows(
     SELECT c."id", c."masterLessonId", c."date", c."startsAt", c."endsAt", c."roomId", (c."note" IS NOT NULL AND c."note" <> '') AS "noted",
            COALESCE((SELECT json_agg(json_build_object('teacherId', t."teacherId", 'role', t."role"))
                        FROM "CalendarLessonTeachers" t WHERE t."calendarLessonId" = c."id"), '[]'::json) AS "teachers",
-           (SELECT json_agg(d."absentTeacherId") FROM "TeacherAbsenceCovers" d WHERE d."calendarLessonId" = c."id") AS "away"
+           (SELECT json_agg(d."absentTeacherId") FROM "TeacherAbsenceCovers" d WHERE d."calendarLessonId" = c."id") AS "away",
+           (SELECT json_agg(d."absentTeacherId") FROM "TeacherAbsenceCovers" d WHERE d."calendarLessonId" = c."id" AND d."decision" = 'SUPERVISED_STUDY') AS "studied"
       FROM "CalendarLessons" c
      WHERE c."masterLessonId" = ANY(${[...lessonOf.keys()]}::uuid[])
        AND ${reconcilableRowsSql(context.now)}
@@ -556,6 +586,7 @@ export async function moveRows(
   const landedOn: string[] = [];
   const reached: string[] = [];
   let moved = 0;
+  let leftOpen = 0;
   // The days on which a moved lesson has a row that stays (NO TWIN): one statement for all the lessons, and none when no lesson changes weekday.
   const changesWeekday = [...rowsOf.keys()].filter((lessonId) => lessonOf.get(lessonId)!.from.dayOfWeek !== lessonOf.get(lessonId)!.to.dayOfWeek);
   const standing = await standingDays(tx, changesWeekday, context.now);
@@ -578,6 +609,7 @@ export async function moveRows(
     stale.push(...plan.stale);
     landedOn.push(...plan.landedOn);
     moved += plan.moved;
+    leftOpen += plan.leftOpen.length;
   }
 
   if (writes.length > 0) {
@@ -604,7 +636,7 @@ export async function moveRows(
     landedOn.sort();
     await reapplyActiveBatches(tx, context.schoolId, context.academicYearId, landedOn[0]!, landedOn[landedOn.length - 1]!, context.timezone);
   }
-  return { moved, removed: stale.length, reached };
+  return { moved, removed: stale.length, reached, leftOpen };
 }
 
 // ---------------------------------------------------------------------------------------------------------------------------------

@@ -20,7 +20,7 @@ import {
   type CoverWarning,
   type LessonForAction,
 } from '../calendar/calendar-lessons.service';
-import { coTeacherOf } from '../calendar/lesson-teacher-rows';
+import { coTeacherOf, teacherFollow } from '../calendar/lesson-teacher-rows';
 import { publishedTemplates } from '../publication/cancellation-core';
 import type { StaffingWarning } from '../staffing/staffing-checks';
 import {
@@ -715,6 +715,44 @@ export class CoverService {
       coHolds && nowTeach !== null && ledAgain ? staying.filter((t) => t.role === 'ASSISTANT' && t.teacherId !== nowTeach.coTeacherId).map((t) => t.teacherId) : [];
     const leaving = [...new Set([...promoted, ...stale])];
     if (otherRole === 'ASSISTANT') putOtherRole('ASSISTANT', leaving);
+    const reinstates =
+      decision.decision === 'CANCELLED' && lesson.status === 'CANCELLED' && lesson.cancelCause === 'TEACHER_UNAVAILABLE';
+    // THE ROW HAS ITS LESSON'S TEACHERS AGAIN. While a vikarie held it, or it was cancelled, no change of the lesson's teachers wrote it: a role this decision did not take may still name whom the
+    // lesson has left, or miss whom it has got, and a day could be left with nobody and no decision to say so. The undo that ends either of the two, the last decision on the lesson, leaves
+    // the row following the lesson of today, by the rule a publication and Direkt follow (teacherFollow). Every other undo leaves a teacher given for the day where they are. Not a lesson
+    // that has begun, which no change of the grundschema writes either.
+    let leadLeaves = false;
+    let followed = false;
+    const released = (substituteLeaves || reinstates) && decisions.length === 1 && ![...staying, ...put].some((t) => t.role === 'SUBSTITUTE');
+    if (released && nowTeach !== null && lesson.startsAt.getTime() > now.getTime()) {
+      const row = [...staying.filter((t) => !(t.role === 'ASSISTANT' && leaving.includes(t.teacherId))), ...put];
+      const on = (role: string) => row.find((t) => t.role === role)?.teacherId ?? null;
+      const follow = teacherFollow(row, { teacherId: on('LEAD'), coTeacherId: on('ASSISTANT') }, nowTeach, awayElsewhere);
+      followed = (follow.dropLead && on('LEAD') !== null) || follow.unassist.length > 0 || follow.lead !== null || follow.assist !== null;
+      // Whoever the follow takes off again is not put on; who stands on the row is taken off.
+      const notPut = (teacherId: string, role: string) => {
+        for (const list of [put, restore]) {
+          const at = list.findIndex((entry) => entry.teacherId === teacherId && entry.role === role);
+          if (at >= 0) list.splice(at, 1);
+        }
+      };
+      const lead = on('LEAD');
+      if (follow.dropLead && lead !== null) {
+        if (put.some((entry) => entry.role === 'LEAD')) notPut(lead, 'LEAD');
+        else leadLeaves = true;
+      }
+      for (const teacherId of follow.unassist) {
+        if (put.some((entry) => entry.teacherId === teacherId && entry.role === 'ASSISTANT')) notPut(teacherId, 'ASSISTANT');
+        else leaving.push(teacherId);
+      }
+      for (const [teacherId, role] of [[follow.lead, 'LEAD'], [follow.assist, 'ASSISTANT']] as const) {
+        if (teacherId === null) continue;
+        put.push({ teacherId, role });
+        // Somebody the decision took off is put back, and refused if they teach elsewhere then; anybody else is said (doubleBooked).
+        if (decision.removedTeachers.some((entry) => entry.teacherId === teacherId)) restore.push({ teacherId, role });
+      }
+      if (followed) effects.reassigned.push(lesson.id);
+    }
     await lockTeachers(tx, restore.map((row) => row.teacherId));
     const restoring = new Set(restore.map((row) => row.teacherId));
     for (const row of put) {
@@ -737,7 +775,9 @@ export class CoverService {
       }
       effects.doubleBooked.push({ lessonId: lesson.id, teacherId: row.teacherId });
     }
-    if (decision.removedTeachers.length > 0 && nowTeach !== null && nowTeach.teacherId === null && nowTeach.coTeacherId === null && staying.length === 0 && put.length === 0) {
+    // Nobody is left on the row, and the lesson has nobody to give it.
+    const emptied = put.length === 0 && staying.every((t) => leaving.includes(t.teacherId) || (leadLeaves && t.role === 'LEAD'));
+    if ((decision.removedTeachers.length > 0 || followed) && nowTeach !== null && nowTeach.teacherId === null && nowTeach.coTeacherId === null && emptied) {
       effects.untaught.push(lesson.id);
     }
 
@@ -750,8 +790,6 @@ export class CoverService {
         effects.notices.push({ kind: 'WITHDRAWN', userId: decision.substituteId!, lessonId: lesson.id });
       }
     }
-    const reinstates =
-      decision.decision === 'CANCELLED' && lesson.status === 'CANCELLED' && lesson.cancelCause === 'TEACHER_UNAVAILABLE';
     if (reinstates) {
       await this.calendarLessons.reinstateInTransaction(tx, lesson);
     }
@@ -760,6 +798,9 @@ export class CoverService {
     }
     if (leaving.length > 0) {
       await tx.calendarLessonTeacher.deleteMany({ where: { calendarLessonId: lesson.id, teacherId: { in: leaving }, role: 'ASSISTANT' } });
+    }
+    if (leadLeaves) {
+      await tx.calendarLessonTeacher.deleteMany({ where: { calendarLessonId: lesson.id, role: 'LEAD' } });
     }
     if (put.length > 0) {
       await tx.calendarLessonTeacher.createMany({

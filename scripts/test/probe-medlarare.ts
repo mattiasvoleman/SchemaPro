@@ -156,7 +156,7 @@ async function smallSchool(services: Services, key: string, mode: Mode, lessons:
   const absent = async (teacher: string, date: string) =>
     (await owner.teacherAbsence.findFirst({ where: { userId: id[teacher]!, status: 'ACTIVE', startsAt: { lt: new Date(`${date}T23:00:00Z`) }, endsAt: { gt: new Date(`${date}T00:00:00Z`) } } })) ??
     owner.teacherAbsence.create({ data: { schoolId: S, userId: id[teacher]!, startsAt: new Date(`${date}T00:00:00Z`), endsAt: new Date(`${date}T23:00:00Z`) } });
-  const decide = async (index: number, week: number, teacher: string, kind: 'SUBSTITUTE' | 'CO_TEACHER' | 'SUPERVISED_STUDY', substitute?: string) => {
+  const decide = async (index: number, week: number, teacher: string, kind: 'SUBSTITUTE' | 'CO_TEACHER' | 'SUPERVISED_STUDY' | 'CANCELLED', substitute?: string) => {
     const row = await rowAt(index, week);
     const absence = await absent(teacher, iso(row.date));
     await cover.decide(row.id, { absenceId: absence.id, kind, expected: 'OPEN', ...(substitute ? { substituteId: id[substitute]! } : {}) } as never, admin);
@@ -254,13 +254,13 @@ async function decisionsAndTeachers(services: Services): Promise<void> {
 }
 
 /** The restore, with the hand work it says it takes accepted. */
-async function restore(services: Services, versionId: string, admin: AuthenticatedUser): Promise<void> {
+async function restore(services: Services, versionId: string, admin: AuthenticatedUser): Promise<{ warnings?: Array<{ code: string; params: Record<string, unknown> }> }> {
   try {
-    await services.versions.restore(versionId, admin, {} as never);
+    return (await services.versions.restore(versionId, admin, {} as never)) as never;
   } catch (error) {
     const said = (error as { getResponse?: () => { params?: { handChanged?: number } } }).getResponse?.();
     if (said?.params?.handChanged === undefined) throw error;
-    await services.versions.restore(versionId, admin, { confirmHandChanged: said.params.handChanged } as never);
+    return (await services.versions.restore(versionId, admin, { confirmHandChanged: said.params.handChanged } as never)) as never;
   }
 }
 
@@ -360,6 +360,44 @@ async function decisionBeatsTheTemplate(services: Services): Promise<void> {
       assert.equal(await s.at(0, 1), 'W:S');
       assert.equal((await pairOf(s, 0, 1, 'B')).status, 'COVERED');
     });
+    await check(`${mode} mc-r: en ångrad vikarie efter ett lärarbyte ger passet lektionens lärare av i dag`, async () => {
+      const s = await smallSchool(services, 'r-vikarie', mode, [['A', 'B'], ['A', 'B']]);
+      await s.decide(0, 1, 'B', 'SUBSTITUTE', 'W');
+      await s.decide(1, 1, 'B', 'SUBSTITUTE', 'V');
+      // En ny huvudlärare utan medlärare, och en ny huvudlärare med en ny medlärare, medan vikarierna står.
+      await s.teach(0, { teacher: 'C', co: null });
+      await s.teach(1, { teacher: 'C', co: 'D' });
+      assert.deepEqual([await s.at(0, 1), await s.at(1, 1)], ['A:L+W:S', 'A:L+V:S']);
+      await s.undo(0, 1);
+      await s.undo(1, 1);
+      assert.deepEqual([await s.at(0, 1), await s.at(1, 1)], ['C:L', 'C:L+D:A']);
+    });
+    await check(`${mode} mc-r: en återställd version säger hur många pass som blev utan lärare`, async () => {
+      // Lektionerna är Bs i versionen; sedan får A dem med B som medlärare, och dagens beslut tar bort B.
+      const s = await smallSchool(services, 'r-antal', mode, [['B', null], ['B', null]]);
+      const saved = (await services.versions.create(s.year.id, 'Bs lektioner', s.admin)) as unknown as { id: string };
+      await s.teach(0, { teacher: 'A', co: 'B' });
+      await s.teach(1, { teacher: 'A', co: 'B' });
+      await s.decide(0, 1, 'B', 'CO_TEACHER');
+      await s.decide(1, 1, 'B', 'SUPERVISED_STUDY');
+      assert.deepEqual([await s.at(0, 1), await s.at(1, 1)], ['A:L', 'A:L']);
+      const answer = await restore(services, saved.id, s.admin);
+      // Direkt skriver kalendern här; ett självstudiepass ska stå utan lärare och räknas inte.
+      assert.deepEqual(
+        (answer.warnings ?? []).filter((w) => w.code === 'TEACHER_AWAY_PASSES_OPEN'),
+        mode === 'DIRECT' ? [{ code: 'TEACHER_AWAY_PASSES_OPEN', params: { count: 1 } }] : [],
+      );
+      await s.publish();
+      assert.deepEqual([await s.at(0, 1), await s.at(1, 1), await s.at(0, 2)], ['-', '-', 'B:L']);
+    });
+    await check(`${mode} mc-r: ett ångrat Ställ in efter ett lärarbyte ger passet lektionens lärare av i dag`, async () => {
+      const s = await smallSchool(services, 'r-installd', mode, [['A', 'B']]);
+      await s.decide(0, 1, 'A', 'CANCELLED');
+      await s.teach(0, { teacher: 'C', co: 'D' });
+      assert.equal(await s.at(0, 1), 'A:L+B:A');
+      await s.undo(0, 1);
+      assert.deepEqual([await s.at(0, 1), await s.at(0, 2)], ['C:L+D:A', 'C:L+D:A']);
+    });
   }
   await check('DIRECT mc-q: en ångrad avbokning av en flyttad lektion ger inte dagen den som är borta', async () => {
     const s = await smallSchool(services, 'q-avbokad', 'DIRECT', [['A', 'C']]);
@@ -371,6 +409,18 @@ async function decisionBeatsTheTemplate(services: Services): Promise<void> {
     await masters.update(s.ids[0]!, { startTime: '18:00', endTime: '19:00' } as never, s.admin);
     await batches.reverse(cancelled.batch.id, s.admin);
     assert.deepEqual([await s.at(0, 9), await s.at(0, 8)], ['A:L', 'A:L+C:A']);
+  });
+  await check('DIRECT mc-q: en ångrad avbokning av en flyttad lektion låter medläraren hålla dagen', async () => {
+    const s = await smallSchool(services, 'q-haller', 'DIRECT', [['A', 'C']]);
+    await s.decide(0, 9, 'A', 'CO_TEACHER');
+    await s.teach(0, { co: null });
+    assert.equal(await s.at(0, 9), 'C:A');
+    const group = await owner.studentGroup.findFirstOrThrow({ where: { schoolId: s.S } });
+    const selection = { academicYearId: s.year.id, name: `q-haller ${s.S}`, cause: 'EVENT' as const, fromDate: dateOf(1, 9), toDate: dateOf(5, 9), scope: 'GROUPS' as const, groupIds: [group.id] };
+    const cancelled = await batches.create({ ...selection, expectedDigest: (await batches.preview(selection, s.admin)).digest }, s.admin);
+    await masters.update(s.ids[0]!, { startTime: '18:00', endTime: '19:00' } as never, s.admin);
+    await batches.reverse(cancelled.batch.id, s.admin);
+    assert.deepEqual([await s.at(0, 9), await s.at(0, 8)], ['C:A', 'A:L']);
   });
 }
 
@@ -390,7 +440,7 @@ async function comparison(services: Services): Promise<void> {
       const draft = await smallSchool(services, `jf${world}`, 'DRAFT', lessons);
       const history: string[] = [];
       const WEEKS = [1, 2];
-      /** Rows whose lesson got other teachers while a vikarie held them: Ångra does not lay them again (followed up; two absences and a swap leave such a row without its lead until both are undone), so the rule about the lead is not asked of them. Both modes are still compared. */
+      /** Rows whose lesson got other teachers while a vikarie held them: they are laid again when the last decision is undone, not before (two absences and a swap can leave such a row without its lead until then), so the rule about the lead is not asked of them while a decision stands. Both modes are still compared. */
       const changedUnderVikarie = new Set<string>();
       /** Both schools' rows as words, and the rule about the lead, asked of each. */
       const compare = async () => {
@@ -409,7 +459,8 @@ async function comparison(services: Services): Promise<void> {
             for (const week of WEEKS) {
               const row = await s.rowAt(index, week);
               rows.push(`${index}/${week} ${s.shape(row.teachers)}`);
-              if (lesson.teacherId && !changedUnderVikarie.has(`${index}/${week}`) && !row.teachers.some((t) => t.role === 'LEAD' || t.role === 'SUBSTITUTE')) {
+              const waiting = changedUnderVikarie.has(`${index}/${week}`) && (await services.owner.teacherAbsenceCover.count({ where: { calendarLessonId: row.id } })) > 0;
+              if (lesson.teacherId && !waiting && !row.teachers.some((t) => t.role === 'LEAD' || t.role === 'SUBSTITUTE')) {
                 const tookIt = (await services.owner.teacherAbsenceCover.count({ where: { calendarLessonId: row.id, absentTeacherId: lesson.teacherId } })) > 0;
                 assert.ok(tookIt, `värld ${world}: lektion ${index} vecka ${week} saknar huvudlärare (${s.shape(row.teachers)}) utan beslut; ${history.join(' ; ')}`);
               }

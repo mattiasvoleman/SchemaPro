@@ -18,6 +18,7 @@ const LESSON_B = '45454545-4545-4545-8545-454545454545';
 const ABSENCE = '55555555-5555-4555-8555-555555555555';
 const A = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa';
 const B = 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb';
+const C = 'eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee';
 const S = 'cccccccc-cccc-4ccc-8ccc-cccccccccccc';
 const T = 'dddddddd-dddd-4ddd-8ddd-dddddddddddd';
 
@@ -546,6 +547,54 @@ describe('CoverService', () => {
       await cover.undo(LESSON, ABSENCE, testUser());
       expect(putOnTheDay()).toEqual([`${A}:LEAD`]);
       expect(tx.calendarLessonTeacher.deleteMany).not.toHaveBeenCalled();
+    });
+
+    /*
+     * THE ROW STOPPED FOLLOWING ITS LESSON while a vikarie held it or it was cancelled: the undo that ends that leaves it with the lesson's teachers of today (F4 of the review of #822).
+     */
+    const released = (now: { teacherId: string | null; coTeacherId: string | null }, teachers: Teacher[], overrides: Record<string, unknown>, lesson: Record<string, unknown> = {}) => {
+      world({ masterLessonId: 'm1', studentGroup: { academicYearId: 'y1' }, teachers, ...lesson }, [decision({ substituteId: S, ...overrides })]);
+      tx.masterLesson.findMany.mockResolvedValue([{ id: 'm1', ...now }]);
+    };
+    const vikarie = { teacherId: S, role: 'SUBSTITUTE' as const };
+    const takenOff = () => tx.calendarLessonTeacher.deleteMany.mock.calls.map(([args]: [{ where: Record<string, unknown> }]) => args.where);
+
+    it('gives the day a co-teacher the lesson got while the vikarie held it', async () => {
+      released({ teacherId: T, coTeacherId: B }, [vikarie], { removedTeachers: [lead(A)] });
+      expect((await cover.undo(LESSON, ABSENCE, testUser())).reassigned).toEqual([LESSON]);
+      expect(putOnTheDay()).toEqual([`${T}:LEAD`, `${B}:ASSISTANT`]);
+    });
+
+    it('gives the day its new lead when the co-teacher was taken off and is no longer the lesson’s: the day was left with nobody', async () => {
+      released({ teacherId: T, coTeacherId: null }, [vikarie], { removedTeachers: [co(B)] });
+      const answer = await cover.undo(LESSON, ABSENCE, testUser());
+      expect(putOnTheDay()).toEqual([`${T}:LEAD`]);
+      expect(answer).toMatchObject({ reassigned: [LESSON] });
+      expect(answer.untaught).toBeUndefined();
+    });
+
+    it('takes off the lead and the co-teacher the lesson has left, where the vikarie stood for one of the two', async () => {
+      released({ teacherId: T, coTeacherId: B }, [lead(A), vikarie], { absentTeacherId: C, removedTeachers: [co(C)] });
+      await cover.undo(LESSON, ABSENCE, testUser());
+      expect(takenOff()).toEqual([{ calendarLessonId: LESSON, teacherId: S, role: 'SUBSTITUTE' }, { calendarLessonId: LESSON, role: 'LEAD' }]);
+      expect(putOnTheDay()).toEqual([`${B}:ASSISTANT`, `${T}:LEAD`]);
+    });
+
+    it('gives a lesson that was cancelled its teachers of today when the cancellation is undone', async () => {
+      released({ teacherId: T, coTeacherId: null }, [lead(A), co(B)], { decision: 'CANCELLED', substituteId: null, removedTeachers: [] }, { status: 'CANCELLED', cancelCause: 'TEACHER_UNAVAILABLE' });
+      expect((await cover.undo(LESSON, ABSENCE, testUser())).reassigned).toEqual([LESSON]);
+      expect(takenOff()).toEqual([{ calendarLessonId: LESSON, teacherId: { in: [B] }, role: 'ASSISTANT' }, { calendarLessonId: LESSON, role: 'LEAD' }]);
+      expect(putOnTheDay()).toEqual([`${T}:LEAD`]);
+    });
+
+    it.each([
+      ['an avbokning holds the lesson cancelled', { status: 'CANCELLED', cancelCause: 'EVENT' }],
+      ['the lesson has begun', { status: 'CANCELLED', cancelCause: 'TEACHER_UNAVAILABLE', startsAt: new Date('2026-10-14T05:30:00.000Z'), endsAt: new Date('2026-10-14T06:30:00.000Z') }],
+    ])('leaves the teachers of a cancelled lesson where %s', async (_case, lesson) => {
+      released({ teacherId: T, coTeacherId: null }, [lead(A)], { decision: 'CANCELLED', substituteId: null, removedTeachers: [] }, lesson);
+      await cover.undo(LESSON, ABSENCE, testUser());
+      expect(takenOff()).toEqual([]);
+      expect(putOnTheDay()).toEqual([]);
     });
 
     it('does not tell a vikarie that the cover is withdrawn when they have the day anyway, the lesson being theirs since', async () => {
