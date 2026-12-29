@@ -685,6 +685,13 @@ jobs:
           DATABASE_URL: postgresql://app_authenticated:app_authenticated_local@localhost:5432/schemapro?schema=public&connection_limit=4
           PROBE_OWNER_URL: postgresql://postgres:postgres_local@localhost:5432/schemapro
         run: npx ts-node --transpile-only scripts/test/probe-medlarare.ts
+      # Handparkering och kalendern (PUB_PARKED_CLASHES): a lesson parked by hand keeps its published rows, and what is laid on their time is a second row. The publication says it on the rows as it
+      # would leave them, in Utkast and in Direkt, stops in a school that stops on clashes, and is rid of it once the card is on a free time or removed. It drops its schools.
+      - name: Parkerad krock probe
+        env:
+          DATABASE_URL: postgresql://app_authenticated:app_authenticated_local@localhost:5432/schemapro?schema=public&connection_limit=2
+          PROBE_OWNER_URL: postgresql://postgres:postgres_local@localhost:5432/schemapro
+        run: npx ts-node --transpile-only scripts/test/probe-parkerad-krock.ts
 
       # propagateTemplateChange skriver raderna som mängduttalanden (E9, satserna per rad): the old function (a copy of it as it was) and the new one run on the same random
       # worlds, each rolled back, and the whole tables of the school are compared row by row (a vikarie, a room for the day, a note, a log, attendance, a cancellation, a

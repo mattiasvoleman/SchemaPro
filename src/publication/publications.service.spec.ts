@@ -21,6 +21,8 @@ import {
   PUBLISH_WARNINGS_UNACKNOWLEDGED,
   PublicationsService,
 } from './publications.service';
+import * as parkedClashes from './parked-clashes';
+import { DEFAULT_GATE_POLICY } from './publication-gates';
 
 const YEAR_ID = '44444444-4444-4444-8444-444444444444';
 const SCHOOL_ID = '33333333-3333-4333-8333-333333333333';
@@ -449,6 +451,63 @@ describe('PublicationsService (DIRECT)', () => {
     const spring = await service.preview({ academicYearId: YEAR_ID, validFrom: '2027-01-11' }, testUser());
 
     expect(spring.gates.map((gate) => gate.code)).not.toContain('PUB_EXTRA_LESSONS');
+  });
+
+  describe('the rows of lessons parked by hand (PUB_PARKED_CLASHES, parked-clashes.ts)', () => {
+    let asked: jest.SpyInstance;
+    const withParked = () => tx.masterLesson.findMany.mockResolvedValue([lesson(), lesson({ id: '66666666-6666-4666-8666-666666666666', isParked: true })]);
+    const stopsOnClashes = () => tx.publicationSettings.findUnique.mockResolvedValue({ publishMode: 'DIRECT', gateClashes: 'REFUSE' });
+    const after = (mock: jest.Mock) => expect(asked.mock.invocationCallOrder[0]).toBeGreaterThan(mock.mock.invocationCallOrder[0]!);
+
+    beforeEach(() => {
+      asked = jest.spyOn(parkedClashes, 'parkedClashFinding').mockResolvedValue({ code: 'PUB_PARKED_CLASHES', count: 1, entries: [{ label: 'raden' }] });
+    });
+    afterEach(() => asked.mockRestore());
+
+    it('asks nothing of a year with no lesson parked', async () => {
+      const preview = await service.preview({ academicYearId: YEAR_ID }, testUser());
+      expect(asked).not.toHaveBeenCalled();
+      expect(preview.gates.map((gate) => gate.code)).not.toContain('PUB_PARKED_CLASHES');
+    });
+
+    it('asks the rows as the dry run has left them, inside the days of the publication, and follows the school’s choice for clashes', async () => {
+      withParked();
+      const warned = await service.preview({ academicYearId: YEAR_ID }, testUser());
+      expect(warned.gates.find((gate) => gate.code === 'PUB_PARKED_CLASHES')).toMatchObject({ severity: 'WARN', count: 1, items: [{ label: 'raden' }] });
+      after(calendar.materialise);
+      expect(asked).toHaveBeenCalledWith(tx, expect.anything(), { academicYearId: YEAR_ID, from: '2026-10-12', to: '2027-06-11', timezone: 'Europe/Stockholm', now: new Date('2026-10-12T08:00:00Z') });
+
+      stopsOnClashes();
+      const refused = await service.preview({ academicYearId: YEAR_ID }, testUser());
+      expect(refused.gates.find((gate) => gate.code === 'PUB_PARKED_CLASHES')).toMatchObject({ severity: 'REFUSE' });
+      expect(refused.refused).toBe(true);
+    });
+
+    it('refuses the publication in a school that stops on clashes', async () => {
+      withParked();
+      stopsOnClashes();
+      const error = await service.publish({ academicYearId: YEAR_ID, acknowledgeWarnings: true }, testUser()).catch((e: unknown) => e);
+      expect((error as ConflictException).getResponse()).toMatchObject({ code: PUBLISH_GATES_REFUSED });
+      expect(versions.snapshotInTransaction).not.toHaveBeenCalled();
+    });
+
+    it('is asked by the old route after it has written, which stops on it where the school does', async () => {
+      withParked();
+      stopsOnClashes();
+      const error = await service.legacyPublish({ academicYearId: YEAR_ID }, testUser()).catch((e: unknown) => e);
+      expect((error as ConflictException).getResponse()).toMatchObject({ code: PUBLISH_GATES_REFUSED });
+      after(calendar.materialise);
+      expect(versions.snapshotInTransaction).not.toHaveBeenCalled();
+      expect(created().map((row) => [row.kind, row.outcome])).toEqual([['LEGACY_PUBLISH', 'REFUSED']]);
+    });
+
+    it('lets the old route through where the school only warns of clashes, and logs the finding where it asked the checks at all', async () => {
+      withParked();
+      // A REFUSE of another check: the old route asks the checks only in a school that stops on something.
+      tx.publicationSettings.findUnique.mockResolvedValue({ ...DEFAULT_GATE_POLICY, publishMode: 'DIRECT', gateMissingRoom: 'REFUSE' });
+      await expect(service.legacyPublish({ academicYearId: YEAR_ID }, testUser())).resolves.toEqual(RESULT);
+      expect((created()[0]!.gates as Array<{ code: string; severity: string }>).find((gate) => gate.code === 'PUB_PARKED_CLASHES')).toMatchObject({ severity: 'WARN' });
+    });
   });
 
   describe('Bästa möjliga schema: PUB_DEVIATIONS', () => {

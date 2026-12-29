@@ -8169,6 +8169,7 @@
       "PUB_CALENDAR_REFUSED": "The calendar does not accept the publication: the database refused the dry run.",
       "PUB_CLASHES": "{count, plural, one {# clash} other {# clashes}} in the base timetable.",
       "PUB_PLACEMENT_CLASHES": "{count, plural, one {# clash} other {# clashes}} between a placed lesson and a lesson that Generera keeps. Generera refuses to run until {count, plural, one {it is} other {they are}} gone: move the lesson or the placed lesson.",
+      "PUB_PARKED_CLASHES": "{count, plural, one {# double booking in the calendar with a parked lesson} other {# double bookings in the calendar with parked lessons}}, which the board does not show. Put the parked lesson on a free time, or remove it.",
       "PUB_OTHER_SCHOOL": "{count, plural, one {# lesson clashes} other {# lessons clash}} with the huvudman's other schools: a shared teacher's lesson there, the travel included, or a room lent or borrowed.",
       "PUB_PARKED": "{count, plural, one {# parked lesson stays} other {# parked lessons stay}} in the calendar.",
       "PUB_UNPLACED": "{count, plural, one {# requirement has} other {# requirements have}} fewer lessons or minutes than planned.",
