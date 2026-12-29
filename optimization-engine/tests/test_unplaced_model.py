@@ -215,13 +215,83 @@ def test_a_block_is_laid_at_one_time_or_not_at_all():
     assert len(answer.lessons) == 6 and at[0] == at[1]
 
 
-def test_no_class_has_more_new_lessons_a_day_than_the_rule_says_and_standing_ones_are_not_counted():
-    request = week([post("maths", group="7a", teacher="t", lessons=10)], closes="12:00:00", rules={"maxLessonsPerDayPerGroup": 1}, fixedLessons=[fixed("monday", day=1, start="11:00:00", end="12:00:00", group="7a")])
+def monday(key: str = "monday", *, group: str = "7a", **more) -> dict:
+    return fixed(key, day=1, start="11:00:00", end="12:00:00", group=group, **more)
+
+
+@pytest.mark.parametrize(
+    ("standing", "laid"),
+    [
+        ([], 5),
+        ([monday()], 4),  # Monday's one lesson is the locked one
+        ([monday(group="other", extraGroupIds=[made_up("group/7a")])], 4),  # a lock counts for every class it names
+        ([monday(), monday("monday-again")], 4),  # locks alone over the number take the day and no more
+        ([monday(group="other")], 5),
+        ([monday(group="other", pupilGroupIds=[made_up("group/7a")])], 5),  # the number is about the class a lock names
+        ([fixed("saturday", day=6, start="11:00:00", end="12:00:00", group="7a")], 5),  # no day of the school week
+        ([fixed("evening", day=1, start="19:00:00", end="20:00:00", group="7a")], 4),  # by its day, not by its hours
+    ],
+)
+def test_no_class_has_more_lessons_a_day_than_the_rule_says_the_locked_ones_among_them(standing, laid):
+    rules = {"maxLessonsPerDayPerGroup": 1}
+    answer = lay(week([post("maths", group="7a", teacher="t", lessons=10)], closes="12:00:00", rules=rules, fixedLessons=standing))
+    assert len(answer.lessons) == laid and max(Counter(lesson.day_of_week for lesson in answer.lessons).values()) == 1
+    # The engine counts the same way: it lays exactly as many beside what stands.
+    wanted = week([post("maths", group="7a", teacher="t", lessons=laid)], closes="12:00:00", rules=rules, fixedLessons=standing)
+    assert SchedulerSolver(SETTINGS).solve(OptimizeScheduleRequest.model_validate(wanted)).status == "OPTIMAL"
+
+
+@pytest.mark.parametrize(("new", "stands", "laid"), [("ODD_WEEKS", "EVEN_WEEKS", 5), ("ODD_WEEKS", "ODD_WEEKS", 4), (None, "EVEN_WEEKS", 4)])
+def test_a_locked_lesson_counts_in_the_weeks_it_runs(new, stands, laid):
+    more = {} if new is None else {"recurrence": new}
+    request = week([post("maths", group="7a", teacher="t", lessons=10, **more)], closes="12:00:00", rules={"maxLessonsPerDayPerGroup": 1}, fixedLessons=[monday(recurrence=stands)])
+    assert placed(request) == laid
+
+
+def test_a_pinned_lesson_stays_beside_the_locked_ones_and_nothing_more_goes_that_day():
+    pins = [{"dayOfWeek": 1, "startTime": "08:00:00", "endTime": "09:00:00"}] + [None] * 9
+    request = week([post("maths", group="7a", teacher="t", lessons=10, pinnedLessons=pins)], closes="12:00:00", rules={"maxLessonsPerDayPerGroup": 1}, fixedLessons=[monday()])
     answer = lay(request)
     assert sorted(Counter(lesson.day_of_week for lesson in answer.lessons).values()) == [1, 1, 1, 1, 1]
-    # The engine counts the same way: it lays five lessons at one a day beside the one that stands on Monday.
-    engine = SchedulerSolver(SETTINGS).solve(OptimizeScheduleRequest.model_validate(week([post("maths", group="7a", teacher="t", lessons=5)], closes="12:00:00", rules={"maxLessonsPerDayPerGroup": 1}, fixedLessons=request["fixedLessons"])))
-    assert engine.status == "OPTIMAL"
+
+
+def test_pinned_lessons_over_the_number_are_refused_as_before():
+    pins = [{"dayOfWeek": 1, "startTime": "08:00:00", "endTime": "09:00:00"}, {"dayOfWeek": 1, "startTime": "09:00:00", "endTime": "10:00:00"}]
+    request = week([post("maths", group="7a", teacher="t", lessons=2, pinnedLessons=pins)], closes="12:00:00", rules={"maxLessonsPerDayPerGroup": 1})
+    with pytest.raises((UnplacedRefusal, InvalidScheduleInputError)):
+        lay(request)
+
+
+@pytest.mark.parametrize(("workers", "capped"), [(1, False), (2, True)])
+def test_one_step_of_several_workers_is_held_to_a_few_seconds(workers, capped, monkeypatch):
+    seconds: list[float] = []
+    built = unplaced._solver_of
+
+    def recorded(limit, *args):
+        seconds.append(limit)
+        return built(limit, *args)
+
+    monkeypatch.setattr(unplaced, "_solver_of", recorded)
+    exact = Week(SchedulerSolver(SETTINGS), OptimizeScheduleRequest.model_validate(week([post("maths", group="7a", teacher="t", lessons=7)], closes="09:00:00")))
+    _, done = unplaced.search(exact, unplaced.pins_only(exact), rounds=2, workers=workers, seed=0, deadline=unplaced.time.monotonic() + 100)
+    assert done == 2 and len(seconds) == 2
+    assert all(limit <= unplaced.STEP_SECONDS for limit in seconds) if capped else all(limit > unplaced.STEP_SECONDS for limit in seconds)
+
+
+@pytest.mark.parametrize(("said", "used"), [(None, unplaced.DEFAULT_WORKERS), (3, 3)])
+def test_the_number_of_workers_is_always_said(said, used, monkeypatch):
+    seen: list[int] = []
+
+    def recorded(week_, state, *, workers, **more):
+        seen.append(workers)
+        return state, 0
+
+    monkeypatch.setattr(unplaced, "search", recorded)
+    request = week([post("maths", group="7a", teacher="t", lessons=1)])
+    if said is not None:
+        request["search"] = {"workers": said}
+    unplaced.lay_what_fits(OptimizeScheduleRequest.model_validate(request), SETTINGS)
+    assert seen and set(seen) == {used}
 
 
 def test_the_lunch_is_kept_clear_of_new_and_standing_lessons():
@@ -627,7 +697,8 @@ def test_pinned_lessons_are_kept_and_the_rest_are_laid(oracle):
             continue
         answer = unplaced.lay_what_fits(request, SETTINGS, rounds=8, workers=1)
         assert answer.approved, f"seed {seed}: {answer.codes}"
-        assert len(answer.lessons) == sum(r.lessons_per_week for r in request.requirements), f"seed {seed}"
+        if not over_the_number(entry["request"], entry["lessons"]):
+            assert len(answer.lessons) == sum(r.lessons_per_week for r in request.requirements), f"seed {seed}"
         placed_at = Counter((e.requirement_id, e.day_of_week, e.start_time, e.room_id) for e in answer.lessons)
         anywhere = Counter((e.requirement_id, e.day_of_week, e.start_time) for e in answer.lessons)
         for requirement in request.requirements:
@@ -662,10 +733,28 @@ def test_the_oracle_has_weeks_of_every_kind(oracle):
     assert all(held.values()), held
 
 
+def over_the_number(request: OptimizeScheduleRequest, lessons: list[ScheduledLesson]) -> bool:
+    """Whether a class gets a lesson on a day where its locked lessons and the laid ones are more than the school's number, in an odd or an even week. The engine goes
+    over for a class that cannot fit, and lays a week again without the locks in the count; laying what fits leaves out instead, so it is not held to such a week.
+    """
+    most = request.rules.max_lessons_per_day_per_group if request.rules else None
+    if most is None:
+        return False
+    posts = {r.id: r for r in request.requirements}
+    for other in ("ODD_WEEKS", "EVEN_WEEKS"):
+        laid = Counter((posts[e.requirement_id].student_group_id, e.day_of_week) for e in lessons if posts[e.requirement_id].recurrence != other)
+        locked = Counter(
+            (group, held.day_of_week) for held in request.fixed_lessons if held.recurrence != other for group in {held.student_group_id, *held.extra_group_ids}
+        )
+        if any(count + locked[at] > most for at, count in laid.items()):
+            return True
+    return False
+
+
 def test_the_models_rows_accept_what_the_engine_laid(oracle):
     solver = SchedulerSolver(SETTINGS)
     for entry in oracle:
-        if entry["status"] not in ("OPTIMAL", "FEASIBLE"):
+        if entry["status"] not in ("OPTIMAL", "FEASIBLE") or over_the_number(entry["request"], entry["lessons"]):
             continue
         exact = Week(solver, entry["request"])
         state = unplaced.state_from(exact, entry["lessons"])
@@ -683,9 +772,10 @@ def test_every_answer_holds_the_engines_word_and_lays_all_where_the_engine_does(
         assert answer.approved, f"seed {seed}: {answer.codes}"
         wanted = sum(r.lessons_per_week for r in request.requirements)
         assert len(answer.lessons) + sum(answer.unplaced.values()) == wanted
-        if entry["status"] in ("OPTIMAL", "FEASIBLE"):
+        if entry["status"] in ("OPTIMAL", "FEASIBLE") and not over_the_number(request, entry["lessons"]):
             assert len(answer.lessons) == wanted, f"seed {seed}: the engine lays {wanted}, this {len(answer.lessons)}"
         assert independent(request, answer.lessons) == [], f"seed {seed}"
+        assert not over_the_number(request, answer.lessons), f"seed {seed}: more lessons a day than the number"
 
 
 def test_a_step_that_frees_a_few_lessons_keeps_every_rule_with_the_ones_that_stand(oracle):
@@ -693,7 +783,7 @@ def test_a_step_that_frees_a_few_lessons_keeps_every_rule_with_the_ones_that_sta
     solver = SchedulerSolver(SETTINGS)
     steps = 0
     for entry in oracle:
-        if entry["status"] not in ("OPTIMAL", "FEASIBLE"):
+        if entry["status"] not in ("OPTIMAL", "FEASIBLE") or over_the_number(entry["request"], entry["lessons"]):
             continue
         request, chance = entry["request"], random.Random(entry["seed"])
         exact = Week(solver, request)

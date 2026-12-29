@@ -25,6 +25,7 @@ from app.solver.pins import Pin, pinned_room_ids, slot_of
 from app.solver.scheduler_solver import (
     SchedulerSolver,
     _blocks_of,
+    _class_locks,
     _groups_sharing_students,
     _start_lattice,
     _start_step,
@@ -199,10 +200,7 @@ class Week:
                     constraint.day_of_week, constraint.start_time, constraint.end_time,
                 )
             except ValueError as off_grid:
-                raise InvalidScheduleInputError.of("INPUT_CONSTRAINT_TIME_OFF_GRID", {
-                    **self.solver._constraint_params(constraint),
-                    "slotMinutes": grid.slot_minutes,
-                }) from off_grid
+                raise self.solver._off_grid_refusal(constraint) from off_grid
             if (
                 constraint.kind == "UNAVAILABLE"
                 and constraint.resource_kind == "TEACHER"
@@ -358,6 +356,9 @@ class Week:
                 ]
         self.eating = list(dict.fromkeys(group for group, _ in self.lunch_domain))
         self.max_per_day = rules.max_lessons_per_day_per_group if rules is not None else None
+        #: Each class's locked lessons as (day index, weeks), as the engine counts them against a
+        #: day's maximum: every class a lock names, by its day and not by its hours.
+        self.locked = _class_locks(request.fixed_lessons, grid)
 
     def lunch_families(self, group: UUID) -> list[list[int]]:
         """The lessons a class's meal keeps clear of: its own, and those of each group that shares a

@@ -36,6 +36,13 @@ logger = logging.getLogger(__name__)
 
 #: One step's search, in CP-SAT's deterministic time.
 STEP_DETERMINISTIC = 2.0
+#: The longest one step may take with several workers, by the clock: the deterministic time does not
+#: bound them, and one step could take all that is left. With one worker it is left to the
+#: deterministic time alone, so that such a run can be repeated.
+STEP_SECONDS = 4.0
+#: The workers of a run that names none. Always said: CP-SAT's own choice may count the cores of
+#: the machine and not the limit of the container.
+DEFAULT_WORKERS = 8
 #: The rounds of one run; the pooled part of a two-part run takes this share of them.
 ROUNDS = 80
 POOLED_SHARE = 2 / 3
@@ -220,12 +227,15 @@ def build(
                         row = [interval(i, "pupils") for i in part] + [meal]
                         model.add_no_overlap(row).with_name("lunch")
 
-    # At most so many lessons of a class a day. Lessons that stand are not counted, as the engine
-    # does not count them (§35.27).
+    # At most so many lessons of a class a day, the school's locked lessons among them, as the
+    # engine counts them. A class that cannot fit is not let over, as Generera lets it: what does
+    # not fit is left out. Pinned lessons stand beside the locks up to the number itself (§35.27).
     day_literals: dict[int, list[cp_model.IntVar]] = {}
     if week.max_per_day is not None:
-        for members in week.by_class.values():
-            if len(members) <= week.max_per_day or not any(i in free for i in members):
+        for group, members in week.by_class.items():
+            locks = week.locked.get(group, [])
+            most = week.max_per_day
+            if len(members) + len(locks) <= most or not any(i in free for i in members):
                 continue
             for i in members:
                 if i in free and i not in day_literals:
@@ -237,15 +247,24 @@ def build(
                         on_day = model.add_linear_constraint(start[i], low, high)
                         on_day.with_name("day of a lesson").only_enforce_if(literal)
                     model.add(sum(day_literals[i]) == placed[i]).with_name("one day")
-            for _, part in week_parts(members, week.parity, capped=False):
+            cut = week_parts(
+                members, week.parity, others=[weeks for _, weeks in locks], capped=False,
+            )
+            for weeks, part in cut:
                 for d in range(week.days):
+                    locked = sum(1 for day, held in locks if day == d and meet(held, weeks))
+                    pins = sum(
+                        1 for i in part
+                        if lessons[i].pin is not None and lessons[i].pin // week.spd == d
+                    )
                     there = sum(
                         1 for i in part
                         if i not in free and i in state.placed
                         and state.placed[i][0] // week.spd == d
                     )
                     free_there = sum(day_literals[i][d] for i in part if i in free)
-                    model.add(free_there <= week.max_per_day - there).with_name("lessons per day")
+                    room = max(most - locked, min(pins, most))
+                    model.add(free_there <= room - there).with_name("lessons per day")
 
     weights = _weights(week)
     model.maximize(sum(weights[i] * placed[i] for i in sorted(free)))
@@ -412,14 +431,11 @@ def state_from(week: Week, lessons: list[ScheduledLesson]) -> State:
     return state
 
 
-def _solver_of(
-    seconds: float, workers: int | None, seed: int, deterministic: float,
-) -> cp_model.CpSolver:
+def _solver_of(seconds: float, workers: int, seed: int, deterministic: float) -> cp_model.CpSolver:
     solver = cp_model.CpSolver()
     solver.parameters.max_time_in_seconds = seconds
     solver.parameters.max_deterministic_time = deterministic
-    if workers is not None:  # otherwise CP-SAT's own: every core
-        solver.parameters.num_workers = workers
+    solver.parameters.num_workers = workers
     solver.parameters.random_seed = seed
     return solver
 
@@ -536,7 +552,7 @@ def search(
     state: State,
     *,
     rounds: int,
-    workers: int | None,
+    workers: int,
     seed: int,
     deadline: float,
     stop: Callable[[], bool] | None = None,
@@ -568,6 +584,8 @@ def search(
             now = sum(weights[i] for i in free if i in state.placed)
             model.add(sum(weights[i] * variables[0][i] for i in sorted(free)) >= now)
         left = max(1.0, deadline - time.monotonic())
+        if workers != 1:
+            left = min(left, STEP_SECONDS)
         solver = _solver_of(left, workers, chance.randrange(1 << 30), STEP_DETERMINISTIC)
         status = _solve_guarded(
             solver, model, what="laying what fits", request_id=week.request.request_id,
@@ -681,8 +699,8 @@ def lay_what_fits(
     options = request.search
     if seed is None:
         seed = options.seed if options and options.seed is not None else 0
-    if workers is None and options:
-        workers = options.workers
+    if workers is None:
+        workers = options.workers if options and options.workers is not None else DEFAULT_WORKERS
     # The clock that stops a run whatever its rounds say; a request's own can only shorten it.
     seconds = settings.solver_max_time_seconds
     if options and options.max_seconds is not None:
