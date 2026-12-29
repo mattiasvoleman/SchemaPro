@@ -1236,11 +1236,12 @@ def test_a_teachers_cap_reads_the_locks_of_each_term_beside_lessons_of_every_wee
 
 
 def test_a_teachers_rest_reads_the_locks_of_each_term_beside_lessons_of_every_week() -> None:
-    """An autumn lock Monday 19-20, a spring lock Tuesday 08-09, a rest of 13 hours, a lesson all year.
+    """An autumn lock Monday 19-20, a spring lock Tuesday 10-11, a rest of 16 hours, and a lesson all year that can lie Tuesday 11-12 only.
 
-    No week has both locks, so no night is twelve hours. The lesson is on
-    Monday at noon in both terms, which is what makes Monday a day the rest
-    rule reads.
+    No week has both locks, so no night is one the school's own two have broken:
+    the autumn is held to the whole rest, and 20:00 to 11:00 is an hour short of
+    it. With both locks all year the two break the night themselves (14 hours),
+    and the lesson after the morning lock makes it no shorter.
     """
     teacher, group = str(uuid4()), str(uuid4())
 
@@ -1250,16 +1251,15 @@ def test_a_teachers_rest_reads_the_locks_of_each_term_beside_lessons_of_every_we
 
     payload = _payload(
         [_requirement(group, 1, teacher=teacher)],
-        constraints=[ab._closed("STUDENT_GROUP", group, 1, "00:00:00", "12:00:00"),
-                     ab._closed("STUDENT_GROUP", group, 1, "13:00:00", "23:59:00"),
-                     ab._closed("STUDENT_GROUP", group, 2, "00:00:00", "23:59:00")],
-        teacherWorkRules=[{"id": str(uuid4()), "teacherId": teacher, "minDailyRestMinutes": 780}],
-        fixedLessons=[lock(1, "19:00:00", "20:00:00", AUTUMN), lock(2, "08:00:00", "09:00:00", SPRING)],
+        constraints=[ab._closed("STUDENT_GROUP", group, 1, "00:00:00", "23:59:00"),
+                     ab._closed("STUDENT_GROUP", group, 2, "00:00:00", "11:00:00"),
+                     ab._closed("STUDENT_GROUP", group, 2, "12:00:00", "23:59:00")],
+        teacherWorkRules=[{"id": str(uuid4()), "teacherId": teacher, "minDailyRestMinutes": 960}],
+        fixedLessons=[lock(1, "19:00:00", "20:00:00", AUTUMN), lock(2, "10:00:00", "11:00:00", SPRING)],
     )
     settings = _settings(hours=12, days="1,2")
-    response = _solve(payload, settings)
-    assert response.status in SOLVED
-    assert _solve(_all_year(payload), settings).status == "INFEASIBLE"
+    assert _solve(payload, settings).status == "INFEASIBLE"
+    assert _solve(_all_year(payload), settings).status in SOLVED
 
 
 def test_a_subject_of_the_autumn_is_held_to_its_edge_in_the_autumn_only() -> None:
