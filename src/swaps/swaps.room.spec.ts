@@ -699,6 +699,26 @@ describe('POST /swaps/pair: Byt plats, two marked lessons that each take the oth
     expect(told.map((warning) => [warning.params?.['postId'], warning.params?.['resource']])).toEqual([['post', 'GROUP'], ['hall', 'ROOM']]);
   });
 
+  it('tells a pair’s preview nothing of a changeover beside a förläggning with a room, which Generera does not ask (L4)', async () => {
+    const world = shortWorld();
+    const [a] = world.data.lessons as [SwapLesson];
+    const b = world.data.lessons.find((l) => l.dayOfWeek !== a.dayOfWeek)!;
+    world.data.frames = [{ min: 0, max: 12, day: null, start: 0, end: 1440, changeover: 10 }];
+    // Five minutes after the hour `a` is moved to ends.
+    const after = b.startMinutes + (a.endMinutes - a.startMinutes) + 5;
+    const row = (over: Record<string, unknown>) => ({ id: 'row:post:0', dayOfWeek: b.dayOfWeek, startMinutes: after, endMinutes: after + 60, groupIds: [a.studentGroupId], subjectId: 'idh', subjectName: 'Idrott', groupName: 'C1', postId: 'post', ...over });
+    const told = async (over: Record<string, unknown>) => {
+      world.data.placementLocks = [row(over)];
+      const { swaps } = service({ world });
+      (judgeLessons as jest.Mock).mockClear().mockImplementation(async (_tx: unknown, _masters: unknown, _world: unknown, items: readonly JudgeItem[]): Promise<LessonVerdict[]> => items.map(() => ({ ok: true, refusals: [], conflicts: [] }) as unknown as LessonVerdict));
+      const answer = await swaps.pair({ lessonId: a.id, otherLessonId: b.id }, user);
+      expect(answer.ok).toBe(true);
+      return (answer.warnings ?? []).filter((warning) => warning.code === 'LESSON_ON_PLACEMENT').length;
+    };
+    expect(await told({ roomId: 'elsewhere' })).toBe(0);
+    expect(await told({ pinned: true })).toBeGreaterThan(0);
+  });
+
   it('says what a swap costs, and what it would take out of the published calendar', async () => {
     const world = shortWorld();
     const { swaps } = service({ world });

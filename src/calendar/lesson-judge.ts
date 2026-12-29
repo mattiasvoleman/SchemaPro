@@ -451,6 +451,9 @@ function meetsRowAnew(kind: MasterLessonConflict['kind'], now: JudgedCandidate, 
   return named(now) !== named(was);
 }
 
+/** A hit that the changeover alone makes, against a förläggning with a room: the engine lays none between two fixed lessons. A row it is sent as a pinned lesson (no room, a block's) it pads. */
+const changeoverAlone = (hit: MasterLessonConflict, row: PlacementLock): boolean => hit.corridorMinutes !== undefined && row.pinned !== true;
+
 /** One entry a förläggning a candidate meets, with the heaviest thing the two share (common/placement-locks.ts rowParams). */
 function rowParamsOf(
   hits: readonly MasterLessonConflict[],
@@ -710,7 +713,10 @@ export async function judgeLessons(
     }
     // The förläggningar: a proposal is refused each row it lands on and a person's change is told of each, once a row and with the heaviest thing it shares. Asked of what the change touches, as
     // the corridor is: a lesson that stands against a row already may be given a room or a lock.
-    const onRows = (hits[index] ?? []).filter((hit) => onRow(hit) && (!item.stands || meetsRowAnew(hit.kind, item.candidate, item.stands)));
+    // A person's change is not told of a changeover Generera does not ask (changeoverAlone): it would take the lesson. A proposal of the machine's leaves it.
+    const onRows = (hits[index] ?? []).filter(
+      (hit) => onRow(hit) && (!item.stands || meetsRowAnew(hit.kind, item.candidate, item.stands)) && (options.proposal === true || !changeoverAlone(hit, rowsById.get(hit.masterLessonId!)!)),
+    );
     for (const params of rowParamsOf(onRows, rowsById, groups, item.candidate, world.academicYearId)) {
       if (options.proposal === true) refusals[index]!.push({ reason: 'PLACEMENT', params });
       else placedWarnings[index]!.push({ code: LESSON_ON_PLACEMENT, params });

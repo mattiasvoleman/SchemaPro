@@ -567,8 +567,11 @@ export class SwapContext {
   /**
    * The förläggningar a landing lands on (L2e): a row of the weekday that no lesson stands for, that holds the lesson's teacher, its room or its pupils at once, by the plain overlaps `inTheWay`
    * makes of a lesson (the corridor and the pupils' own minutes counted, a room several lessons may share left to the judge). A lesson written from a förläggning meets only the rows nothing is written from (rowsBeside).
+   *
+   * `kept`: what a person's own change is told, of a lesson Generera keeps. The engine lays no changeover between such a lesson and a förläggning with a room (both are fixed), so none is asked
+   * then; a row it is sent as a pinned lesson (no room, a block's) is padded as a lesson is. A proposal of the machine's asks the changeover of every row.
    */
-  rowsInTheWay({ lesson, to }: Landing): RowInTheWay[] {
+  rowsInTheWay({ lesson, to }: Landing, kept = false): RowInTheWay[] {
     const rows = this.placedByDay.get(to.dayOfWeek);
     if (rows === undefined) return [];
     const closed = this.closedWeeks;
@@ -576,22 +579,24 @@ export class SwapContext {
     const teachers = [lesson.teacherId, lesson.coTeacherId].filter((id): id is string => id !== null);
     const mine = this.buffer.get(lesson.id);
     const pupilStart = to.startMinutes - (mine?.before ?? 0);
-    const pupilEnd = to.endMinutes + (mine?.after ?? 0) + this.corridorOf(lesson);
+    const pupilEnd = to.endMinutes + (mine?.after ?? 0);
     const groups = [lesson.studentGroupId, ...lesson.extraGroupIds];
     const sharing = this.sharing;
     const held = new Set(groups.flatMap((groupId) => (sharing ? [groupId, ...(sharing.get(groupId) ?? [])] : [groupId])));
     return rows.flatMap((entry) => {
       const { row } = entry;
       if ((written && this.writtenRows.has(row.id)) || !weeksMeet(lesson, entry) || (closed !== null && meetOnlyInClosedWeeks(lesson, entry, closed, to.dayOfWeek))) return [];
-      const after = this.corridorOfGroup(row.groupIds[0]!);
-      const together = overlaps(to.startMinutes, to.endMinutes + this.corridorOf(lesson), row.startMinutes, row.endMinutes + after);
+      const padded = !kept || row.pinned === true;
+      const before = padded ? this.corridorOf(lesson) : 0;
+      const after = padded ? this.corridorOfGroup(row.groupIds[0]!) : 0;
+      const together = overlaps(to.startMinutes, to.endMinutes + before, row.startMinutes, row.endMinutes + after);
       const teacher = together && ((row.teacherId !== undefined && teachers.includes(row.teacherId)) || (row.coTeacherId !== undefined && teachers.includes(row.coTeacherId)));
       // A room has no corridor (the engine pads none): the plain overlap.
       const room =
         row.roomId !== undefined && lesson.roomId === row.roomId && !this.sharedRooms.has(row.roomId) && overlaps(to.startMinutes, to.endMinutes, row.startMinutes, row.endMinutes);
       const pupils =
         row.groupIds.some((groupId) => held.has(groupId)) &&
-        overlaps(pupilStart, pupilEnd, row.startMinutes - entry.buffer.before, row.endMinutes + entry.buffer.after + after);
+        overlaps(pupilStart, pupilEnd + before, row.startMinutes - entry.buffer.before, row.endMinutes + entry.buffer.after + after);
       if (!teacher && !room && !pupils) return [];
       const resource = teacher ? 'TEACHER' : room ? 'ROOM' : row.groupIds.some((groupId) => groups.includes(groupId)) ? 'GROUP' : 'PUPILS';
       return [{ row, resource, near: !overlaps(to.startMinutes, to.endMinutes, row.startMinutes, row.endMinutes) }];

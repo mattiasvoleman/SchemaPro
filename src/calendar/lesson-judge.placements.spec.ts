@@ -81,6 +81,22 @@ describe("the judge and the school's förläggningar", () => {
     ]);
   });
 
+  it('tells a person’s own change nothing of a changeover Generera does not ask, and refuses a proposal it all the same (L4)', async () => {
+    const corridor = (kind: MasterLessonConflict['kind']) => rowHit(kind, undefined, { corridorMinutes: 10 });
+    const judged = async (hits: MasterLessonConflict[], over: Partial<PlacementLock>, proposal = false) => {
+      answers = [hits];
+      const [verdict] = await judgeLessons(tx as never, masters as never, world([row(over)]), [item(530)], proposal ? { proposal } : {});
+      return verdict!;
+    };
+    const told = await judged([corridor('TEACHER'), corridor('GROUP')], { roomId: 'r9' });
+    expect([told.refusals, told.dayRules ?? []]).toEqual([[], []]);
+    expect((await judged([corridor('TEACHER')], { roomId: 'r9' }, true)).refusals).toEqual([{ reason: 'PLACEMENT', params: expect.objectContaining({ resource: 'TEACHER', near: 1 }) }]);
+    // A row the engine pins (no room, a block's) it pads, so the change is told.
+    expect((await judged([corridor('GROUP')], { pinned: true })).dayRules).toEqual([{ code: 'LESSON_ON_PLACEMENT', params: expect.objectContaining({ resource: 'GROUP', near: 1 }) }]);
+    // The pupils' own minutes are the engine's too: a plain hit beside the changeover's is told, as what it is.
+    expect((await judged([corridor('TEACHER'), rowHit('GROUP')], { roomId: 'r9' })).dayRules).toEqual([{ code: 'LESSON_ON_PLACEMENT', params: expect.objectContaining({ resource: 'GROUP' }) }]);
+  });
+
   it("refuses a proposal of the machine's a förläggning (PLACEMENT), and says no warning of it", async () => {
     answers = [[rowHit('ROOM')]];
     const [verdict] = await judgeLessons(tx as never, masters as never, world([row()]), [item(600)], { proposal: true });

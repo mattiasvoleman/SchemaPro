@@ -236,7 +236,7 @@ function placementsTakenByMoves(context: SwapContext, moves: readonly SwapMove[]
     const lesson = context.lessonById.get(move.lessonId)!;
     const landed = move.room ? { ...lesson, roomId: move.room.to } : lesson;
     return context
-      .rowsInTheWay({ lesson: landed, to: move.to })
+      .rowsInTheWay({ lesson: landed, to: move.to }, true)
       .map((found): DayRuleWarning => ({ code: LESSON_ON_PLACEMENT, params: rowParams(found.row, found.resource, found.near, context.data.academicYearId) }));
   });
 }

@@ -617,6 +617,25 @@ describe('rowsInTheWay: a förläggning holds its teacher, room and pupils as a 
     expect(found({ teacherId: 'T' }, slot(2, 600))).toEqual([]);
   });
 
+  it('asks no changeover beside a förläggning with a room of a lesson Generera keeps, and does beside one the engine pins (L4)', () => {
+    const frames = [{ min: 7, max: 9, day: null, start: 0, end: 1440, changeover: 10 }];
+    const at = (over: Partial<SwapData['placementLocks'][number]>, start: number, kept: boolean) => {
+      const ctx = context([mover], { frames, placementLocks: [row(over)] });
+      return ctx.rowsInTheWay(landing(ctx, slot(2, start)), kept).map((entry) => [entry.resource, entry.near]);
+    };
+    // The row is 9.00–10.00: a lesson of an hour from 7.55 ends five minutes before it, one from 10.05 starts five minutes after.
+    for (const start of [475, 605]) {
+      expect(at({ teacherId: 'T', groupIds: ['c1'], roomId: 'X' }, start, false)).toEqual([['TEACHER', true]]);
+      expect(at({ teacherId: 'T', groupIds: ['c1'], roomId: 'X' }, start, true)).toEqual([]);
+      expect(at({ teacherId: 'T', groupIds: ['c1'], pinned: true }, start, true)).toEqual([['TEACHER', true]]);
+      expect(at({ groupIds: ['c1'], roomId: 'X' }, start, true)).toEqual([]);
+    }
+    // What the two share by the clock is told either way.
+    expect(at({ teacherId: 'T', roomId: 'X' }, 540, true)).toEqual([['TEACHER', false]]);
+    const proposal = context([mover], { frames, placementLocks: [row({ teacherId: 'T', roomId: 'X' })] });
+    expect(proposal.boardRefusal(landing(proposal, slot(2, 475)))).toBe('PLACEMENT');
+  });
+
   it('refuses the proposal (PLACEMENT) and not a person’s own change, nor the lesson where it stands', () => {
     const ctx = context([mover], { placementLocks: [row({ groupIds: ['c1'] })] });
     expect(ctx.boardRefusal(landing(ctx, slot(2, 540)))).toBe('PLACEMENT');
