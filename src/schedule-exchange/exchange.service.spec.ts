@@ -74,6 +74,8 @@ function world(over: { lessons?: unknown[]; requirements?: unknown[]; blocks?: u
     // lockYearForImport: the setting it puts back, and the statements that set it and take the lock.
     $queryRaw: jest.fn().mockResolvedValue([{ previous: '0' }]),
     $executeRaw: jest.fn().mockResolvedValue(1),
+    // Asked under the year's lock: no handover of the year is going.
+    teacherHandover: { count: jest.fn().mockResolvedValue(0) },
     academicYear: {
       findUnique: jest.fn().mockResolvedValue({
         id: YEAR,
@@ -845,6 +847,15 @@ describe('ScheduleExchangeService.apply', () => {
     await expect(attempt).rejects.toBeInstanceOf(ConflictException);
     await expect(attempt).rejects.toMatchObject({ response: { code: IMPORT_PLAN_CHANGED } });
     expect(tx.masterLesson.createMany).not.toHaveBeenCalled();
+  });
+
+  it('refuses with 409 TEACHER_HANDOVER_ACTIVE while a handover of the year is going, writing nothing', async () => {
+    const { service, tx, files, plan } = await applied([base()]);
+    tx.teacherHandover.count.mockResolvedValue(1);
+    const attempt = service.apply({ academicYearId: YEAR, format: 'TABLE_CSV', files, fingerprint: plan.fingerprint }, user);
+    await expect(attempt).rejects.toMatchObject({ response: { code: 'TEACHER_HANDOVER_ACTIVE' } });
+    expect(tx.masterLesson.createMany).not.toHaveBeenCalled();
+    expect(tx.teachingRequirement.create).not.toHaveBeenCalled();
   });
 
   it('refuses with 409 IMPORT_HAS_REFUSALS while any row is refused, writing nothing at all', async () => {

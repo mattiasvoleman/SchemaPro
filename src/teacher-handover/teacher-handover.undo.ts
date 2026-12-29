@@ -231,10 +231,19 @@ async function followRows(tx: PrismaClient, run: HandoverRun, followed: Followed
   await holdRows(tx, found);
   const written = new Set((await tx.teacherHandoverItem.findMany({ where: { handoverId: run.runId, kind: 'CALENDAR_ROW', refId: { in: found } }, select: { refId: true } })).map((item) => item.refId));
   const rows = await tx.calendarLesson.findMany({ where: { ...where, id: { in: found.filter((id) => !written.has(id)) } }, select: { id: true, masterLessonId: true, teachers: { select: { teacherId: true, role: true } } } });
+  // A day somebody has decided about the leaving teacher's absence on keeps that decision: the leaving teacher is never put back on such a row, in any role. A row where the lead
+  // was taken off without a decision follows the hand edit's rule, as before.
+  const decided = new Set((await tx.teacherAbsenceCover.findMany({ where: { calendarLessonId: { in: found }, absentTeacherId: run.fromId }, select: { calendarLessonId: true } })).map((cover) => cover.calendarLessonId));
   const writes: TeacherWrites = { rewrite: [], create: [] };
   for (const row of rows) {
     const change = followed.get(row.masterLessonId!)!;
-    const follow = teacherFollow(row.teachers, change.before, change.after);
+    let after = change.after;
+    if (decided.has(row.id)) {
+      // Nobody leads the day: whoever the decision left on it holds it as they are.
+      if (!row.teachers.some((teacher) => teacher.role === 'LEAD')) continue;
+      after = { teacherId: after.teacherId === run.fromId ? null : after.teacherId, coTeacherId: after.coTeacherId === run.fromId ? null : after.coTeacherId };
+    }
+    const follow = teacherFollow(row.teachers, change.before, after);
     if (followsNothing(follow)) continue;
     addFollow(writes, row.id, follow);
     reached.add(row.masterLessonId!);

@@ -13,6 +13,8 @@ import { Role } from '../../src/auth/enums/role.enum';
 import type { AuthenticatedUser } from '../../src/auth/interfaces/authenticated-user.interface';
 import { BlockCardSplitService } from '../../src/calendar/block-card-split.service';
 import { CalendarService } from '../../src/calendar/calendar.service';
+import { CalendarLessonsService } from '../../src/calendar/calendar-lessons.service';
+import { CoverService } from '../../src/cover/cover.service';
 import { LessonSplitService } from '../../src/calendar/lesson-split.service';
 import { MasterLessonsService } from '../../src/calendar/master-lessons.service';
 import { ScheduleVersionsService } from '../../src/calendar/schedule-versions.service';
@@ -34,6 +36,10 @@ import { TeacherHandoverJobService, type HandoverRunView } from '../../src/teach
 import { TeacherHandoverService } from '../../src/teacher-handover/teacher-handover.service';
 import { TeacherHandoverSweep } from '../../src/teacher-handover/teacher-handover.sweep';
 import { TimplanCoverageService } from '../../src/timplan/timplan-coverage.service';
+import { TermHalvesService } from '../../src/resources/term-halves.service';
+import { BoardFillService } from '../../src/board-fill/board-fill.service';
+import { BoardTrayService } from '../../src/board-tray/board-tray.service';
+import { PossibleTimesService } from '../../src/calendar/possible-times.service';
 import { YearRolloverService } from '../../src/year-rollover/year-rollover.service';
 
 /** Every statement any connection sends, counted where the driver sends it. */
@@ -372,6 +378,9 @@ async function main(): Promise<void> {
       const undone = await undo(s, runId);
       assert.equal(undone.status, 'UNDONE');
       assert.equal(undone.leftCount, 0, JSON.stringify(undone.left));
+      // Och hela kortet är Genereras igen: ett syskon som blivit skolans för gott ger ett halvlåst kort.
+      const back = await generate(s);
+      assert.equal(back.asked, 2, `efter Ångra allt: ${JSON.stringify((back.detail as { conflicts?: { summary?: string } } | undefined)?.conflicts?.summary)}`);
     });
   }
 
@@ -683,6 +692,107 @@ async function main(): Promise<void> {
     assert.equal(answer, 'TEACHER_HANDOVER_ACTIVE');
     await copy();
     assert.equal(await owner.academicYear.count({ where: { predecessorId: s.yearId } }), 1);
+  });
+
+  await check('(gr-ag) terminsdelningen nekas medan körningen går', async () => {
+    const { s, matte } = await two('delning');
+    const slojd = await s.subject('slöjd');
+    let answer = '';
+    setHook(async (index) => {
+      if (index === 1) answer = await attempt(() => new TermHalvesService(api).split(matte, { subjects: [{ subjectId: slojd }], springStartDate: '2097-01-14' } as never, s.admin));
+    });
+    await run(s, monday(12));
+    assert.equal(answer, 'TEACHER_HANDOVER_ACTIVE');
+  });
+
+  await check('(gr-ah) Direkt, publicering, Ångra allt: en dag som medläraren redan hade tagit över får inte tillbaka den som slutar', async () => {
+    const s = await school('beslutaddag');
+    await s.post('7A', 'matte', s.A, { coTeacherId: s.B });
+    await s.lesson('7A', 'matte', s.A, 1, '08:00', { coTeacherId: s.B, roomId: s.rooms[0] });
+    await layOut(s);
+    const row = await owner.calendarLesson.findFirstOrThrow({ where: { schoolId: s.schoolId, date: day(monday(10)) } });
+    const absence = await owner.teacherAbsence.create({ data: { schoolId: s.schoolId, userId: s.A, startsAt: day(monday(10)), endsAt: new Date(`${monday(10)}T23:00:00Z`) } });
+    const live = { notifyMasterTimetableChanged: () => undefined, notifyLessonChanged: async () => undefined, notifyBoardChanged: () => undefined, notifyCalendarChanged: () => undefined } as unknown as RealtimeService;
+    await new CoverService(api, live, notifications, new CalendarLessonsService(api, live, notifications)).decide(row.id, { absenceId: absence.id, kind: 'CO_TEACHER', expected: 'OPEN' } as never, s.admin);
+    assert.deepEqual(await onTheRow(row.id, s), ['ASSISTANT:B']);
+    const { runId } = await run(s, monday(1));
+    await publications.legacyPublish({ academicYearId: s.yearId, fromDate: monday(2) }, s.admin);
+    await reach.acknowledge(s.admin);
+    assert.equal((await undo(s, runId)).status, 'UNDONE');
+    assert.deepEqual(await onTheRow(row.id, s), ['ASSISTANT:B'], 'den frånvarande står på passet igen');
+  });
+
+  await check('(gr-ai) Ta in nekas medan körningen går: två lärares lektioner skulle kunna läggas på samma tid, och det senare steget fick lämna den ena', async () => {
+    const s = await school('taIn');
+    await s.post('7A', 'matte', s.A, { lessonsPerWeek: 2 });
+    await s.post('7B', 'NO', s.A, { lessonsPerWeek: 2 });
+    await s.lesson('7A', 'matte', s.A, 1, '08:00', { roomId: s.rooms[0], isGenerated: true });
+    await s.lesson('7B', 'NO', s.A, 2, '08:00', { roomId: s.rooms[1], isGenerated: true });
+    await layOut(s);
+    const fill = new BoardFillService(api, new BoardTrayService(api, masters), masters, new PossibleTimesService(api, masters), versions);
+    const propose = () => fill.propose({ academicYearId: s.yearId, scope: 'SCHOOL' } as never, s.admin);
+    const take = (proposal: Awaited<ReturnType<typeof propose>>) =>
+      fill.apply({ academicYearId: s.yearId, basis: proposal.basis, items: proposal.placed.map((entry) => ({ key: entry.key, dayOfWeek: entry.dayOfWeek, startTime: `${String(Math.floor(entry.startMinutes / 60)).padStart(2, '0')}:${String(entry.startMinutes % 60).padStart(2, '0')}`, roomId: entry.roomId })) } as never, s.admin);
+    const before = await propose();
+    assert.equal(before.placed.length, 2, 'två brickor att ta in');
+    let between: string[] = [];
+    setHook(async (index) => {
+      if (index === 1) between = [await attempt(() => take(before)), await attempt(async () => take(await propose()))];
+    });
+    const { view } = await run(s, monday(12));
+    assert.equal(view.status, 'DONE', `${view.status} ${view.errorCode}`);
+    assert.deepEqual(between, ['TEACHER_HANDOVER_ACTIVE', 'TEACHER_HANDOVER_ACTIVE']);
+    // När körningen är klar är förslaget från före den för gammalt, och ett nytt läggs på efterträdaren.
+    assert.equal(await attempt(() => take(before)), 'BOARD_FILL_STALE');
+    await take(await propose());
+    const laid = await owner.masterLesson.findMany({ where: { academicYearId: s.yearId, startDate: null, endDate: null }, select: { teacherId: true } });
+    assert.deepEqual(laid.map((lesson) => lesson.teacherId), [s.B, s.B]);
+  });
+
+  await check('(gr-aj) ett blockkort ur en förläggning med salar där en årskurs har lov före datumet: Generera frågar efter körningen, och Ångra allt ger kortet tillbaka', async () => {
+    const s = await school('forlagdasalar');
+    await s.group('X', 8);
+    await owner.schoolBreak.create({ data: { schoolId: s.schoolId, academicYearId: s.yearId, name: 'prao', startDate: day(monday(0)), endDate: day(plusDays(monday(0), 4)), minGradeLevel: 8, maxGradeLevel: 8 } });
+    const block = (await owner.teachingBlock.create({ data: { schoolId: s.schoolId, academicYearId: s.yearId, name: `${s.slug} språk` } })).id;
+    const spanska = await s.post('7A', 'spanska', s.A, { blockId: block });
+    const tyska = await s.post('X', 'tyska', s.C, { blockId: block });
+    const placement = (await owner.teachingBlockPlacement.create({ data: { schoolId: s.schoolId, blockId: block, academicYearId: s.yearId, dayOfWeek: 4, startTime: time('13:00'), minutes: 60, recurrence: 'ALL_WEEKS' } })).id;
+    await owner.teachingBlockPlacementRoom.createMany({ data: [{ schoolId: s.schoolId, placementId: placement, requirementId: spanska, roomId: s.rooms[0]! }, { schoolId: s.schoolId, placementId: placement, requirementId: tyska, roomId: s.rooms[1]! }] });
+    const written = { isGenerated: true, isLocked: true, fromPlacement: true };
+    await s.lesson('7A', 'spanska', s.A, 4, '13:00', { roomId: s.rooms[0], ...written });
+    await s.lesson('X', 'tyska', s.C, 4, '13:00', { roomId: s.rooms[1], ...written });
+    await layOut(s);
+    assert.equal((await generate(s)).asked, 2);
+    const { view, runId } = await run(s, monday(1));
+    assert.equal(view.status, 'DONE', `${view.status} ${view.errorCode}`);
+    const answer = (await generate(s)).detail as { status?: string; conflicts?: { summary?: string } } | undefined;
+    assert.notEqual(answer?.status, 'INFEASIBLE', `Generera nekar: ${answer?.conflicts?.summary}`);
+    const undone = await undo(s, runId);
+    assert.equal(undone.status, 'UNDONE');
+    assert.equal(undone.leftCount, 0, JSON.stringify(undone.left));
+    assert.equal((await generate(s)).asked, 2);
+  });
+
+  await check('(gr-ak) en dag som före körningen satts på efterträdaren för hand står kvar efter Ångra allt, när inget har publicerats sedan dess', async () => {
+    const s = await school('handforut');
+    await s.post('7A', 'matte', s.A);
+    await s.lesson('7A', 'matte', s.A, 1, '08:00', { roomId: s.rooms[0] });
+    await layOut(s);
+    const row = await owner.calendarLesson.findFirstOrThrow({ where: { schoolId: s.schoolId, date: day(monday(10)) } });
+    await owner.calendarLessonTeacher.updateMany({ where: { calendarLessonId: row.id }, data: { teacherId: s.B } });
+    const { runId } = await run(s, monday(1));
+    assert.equal((await undo(s, runId)).status, 'UNDONE');
+    assert.deepEqual(await onTheRow(row.id, s), ['LEAD:B']);
+  });
+
+  await check('(gr-al) en lektion flyttad för hand efter körningen: Ångra allt ger läraren tillbaka men inte lektionen till motorn', async () => {
+    const { s, matteLesson } = await two('flyttad');
+    const { view, runId } = await run(s, YEAR_START);
+    assert.equal(view.status, 'DONE', `${view.status} ${view.errorCode}`);
+    await owner.masterLesson.update({ where: { id: matteLesson }, data: { dayOfWeek: 3 } });
+    const undone = await undo(s, runId);
+    assert.equal(undone.status, 'UNDONE', `${undone.status} ${undone.errorCode}`);
+    assert.deepEqual(await lessonOf(matteLesson), { teacherId: s.A, isGenerated: false });
   });
 
   await check('(gr-r) en förare som har tappat körningen skriver inget i den som en annan har tagit över', async () => {
