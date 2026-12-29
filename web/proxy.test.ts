@@ -255,4 +255,18 @@ describe("proxy", () => {
     expect(updateSession).toHaveBeenCalled();
     expect(response.headers.get("location")).toBe("https://schema.example.se/sv/login");
   });
+
+  it("sends a signed-out reader of a handbook to sign in with the handbook to come back to, and nothing else with it", async () => {
+    const location = async (path: string) => (await proxy(new NextRequest(`https://schema.example.se${path}`))).headers.get("location");
+    expect(await location("/sv/handbok/anvandare")).toBe("https://schema.example.se/sv/login?handbok=anvandare");
+    expect(await location("/en/handbok/larare")).toBe("https://schema.example.se/en/login?handbok=larare");
+    expect(await location("/sv/handbok/vardnadshavare?next=//elsewhere")).toBe("https://schema.example.se/sv/login?handbok=vardnadshavare");
+    expect(await location("/sv/handbok/nagot")).toBe("https://schema.example.se/sv/login");
+    expect(await location("/sv/admin/timetable?year=1")).toBe("https://schema.example.se/sv/login");
+  });
+
+  it("lets a signed-in reader to the handbook", async () => {
+    updateSession.mockResolvedValue({ sub: "someone" });
+    expect((await proxy(new NextRequest("https://schema.example.se/sv/handbok/anvandare"))).headers.get("location")).toBeNull();
+  });
 });

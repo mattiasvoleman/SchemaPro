@@ -53,13 +53,15 @@ interface AppShellProps {
    * a node, so that nothing of it is code in this module's chunk.
    */
   schoolName: React.ReactNode;
+  /** The link to the role's handbook, drawn by the (app) layout on the server as schoolName is; a pupil has none. */
+  help?: React.ReactNode;
   children: React.ReactNode;
 }
 
 /** The drawer's focusable elements, for the Tab wrap. */
 const FOCUSABLE = 'a[href], button:not([disabled]), [tabindex]:not([tabindex="-1"])';
 
-export function AppShell({ role, sections, userName, email, schoolName, children }: AppShellProps) {
+export function AppShell({ role, sections, userName, email, schoolName, help, children }: AppShellProps) {
   const t = useTranslations("nav");
   const tCommon = useTranslations("common");
   const tStatement = useTranslations("accessibilityStatement");
@@ -167,10 +169,11 @@ export function AppShell({ role, sections, userName, email, schoolName, children
       </nav>
 
       {/* The tillgänglighetsredogörelse, from every page, as Digg asks. */}
-      <div className="border-t border-sidebar-border px-5 py-3">
+      {/* The handbook beside it. A click on either shuts the drawer, by the frame around them. */}
+      <div className="flex flex-col items-start gap-2 border-t border-sidebar-border px-5 py-3" onClick={() => setMobileOpen(false)}>
+        {help}
         <Link
           href="/tillganglighet"
-          onClick={() => setMobileOpen(false)}
           className="text-xs text-muted-foreground underline underline-offset-4 hover:text-foreground"
         >
           {tStatement("link")}

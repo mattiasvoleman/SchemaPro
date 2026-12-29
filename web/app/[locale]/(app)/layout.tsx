@@ -2,6 +2,7 @@ import { NextIntlClientProvider } from "next-intl";
 import { getTranslations } from "next-intl/server";
 import { redirect } from "@/i18n/navigation";
 import { localePath } from "@/i18n/paths";
+import { handbookOfRole, handbookPath } from "@/lib/handbook";
 import { getSession } from "@/lib/auth";
 import { AppShell } from "@/components/layout/app-shell";
 import { navForRole } from "@/components/layout/role-nav";
@@ -53,6 +54,8 @@ export default async function AppLayout({
   const { profile, school, schools, namedSchool } = session;
   const t = await getTranslations("common");
   const tNav = await getTranslations("nav");
+  const tHandbook = await getTranslations("handbook");
+  const handbook = handbookOfRole(profile.role);
   // Roller i skolan: the admin pages this profile does not use, worked out
   // here on the server, each with the page that says why
   // (lib/admin-areas.ts ClosedPages). A style rule leaves them out of the
@@ -95,6 +98,14 @@ export default async function AppLayout({
             sections={navForRole(profile.role, profile.teaches === true)}
             userName={`${profile.firstName} ${profile.lastName}`}
             email={profile.email}
+            help={
+              handbook ? (
+                // A plain anchor in a tab of its own: the handbook is a document, which nothing should fetch before it is asked for.
+                <a href={localePath(locale, handbookPath(handbook))} target="_blank" rel="noopener" className="text-xs text-muted-foreground underline underline-offset-4 hover:text-foreground">
+                  {tHandbook("menu")}
+                </a>
+              ) : null
+            }
             schoolName={
               <SchoolSwitcher
                 schools={schools}

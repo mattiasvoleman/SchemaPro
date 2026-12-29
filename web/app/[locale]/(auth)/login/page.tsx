@@ -2,6 +2,7 @@ import Link from "next/link";
 import { OctagonX } from "lucide-react";
 import { getLocale, getTranslations } from "next-intl/server";
 import { localePath } from "@/i18n/paths";
+import { handbookReturn } from "@/lib/handbook";
 import { buttonVariants } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { labelClassName } from "@/components/ui/label-style";
@@ -50,7 +51,9 @@ export default async function LoginPage({
   const locale = await getLocale();
   const t = await getTranslations("auth");
   const tCommon = await getTranslations("common");
-  const { sso } = await searchParams;
+  const { sso, handbok } = await searchParams;
+  // Set by proxy.ts when a handbook asked for the sign-in; one of the three, or nothing.
+  const handbookPathAsked = handbookReturn(handbok);
   const reason = isSsoReason(sso) ? sso : null;
   const apiBase = process.env.NEXT_PUBLIC_API_BASE_URL;
   const enabled = apiBase !== undefined && apiBase !== "" && process.env.NEXT_PUBLIC_SCHOOL_ACCOUNTS === "on";
@@ -91,6 +94,7 @@ export default async function LoginPage({
         ) : null}
         <LoginForm
           home={localePath(locale, "/")}
+          handbook={handbookPathAsked ? { name: String(handbok), path: localePath(locale, handbookPathAsked) } : undefined}
           submitClassName={cn(buttonVariants({ className: "w-full" }))}
           labels={{
             signIn: t("signIn"),

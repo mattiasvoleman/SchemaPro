@@ -182,7 +182,11 @@ describe("TimeoutAccount", () => {
     const cause = screen.getByRole("heading", { name: `${NS}.causeTitle` }).parentElement as HTMLElement;
     const next = screen.getByRole("heading", { name: `${NS}.nextTitle` }).parentElement as HTMLElement;
     expect(within(cause).getByText(`${NS}.cause.TIGHT_WEEK`, { exact: false })).toBeInTheDocument();
-    expect(within(next).getByText(`${NS}.next.TIGHT_WEEK`)).toBeInTheDocument();
+    expect(within(next).getByText(`${NS}.next.TIGHT_WEEK`, { exact: false })).toBeInTheDocument();
+    // That advice names a section of the handbook, so it links there; no other advice does.
+    const handbook = within(next).getByRole("link", { name: "handbook.openSection(3.9)" });
+    expect(handbook).toHaveAttribute("href", "/sv/handbok/anvandare#s39");
+    expect(handbook).toHaveAttribute("target", "_blank");
   });
 
   it("lists the tight years in grade order with 'at least', and says the figures are lower limits", () => {
