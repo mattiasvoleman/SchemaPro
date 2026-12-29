@@ -1,10 +1,10 @@
 /**
- * PUB_PARKED_CLASHES: the lines made of the rows that meet a parked lesson's. The statement that reads the rows, the reads of who shares pupils and the whole way through a publication are
+ * PUB_PARKED_CLASHES: the lines made of the pairs of rows that meet. The statement that reads and groups the pairs, the reads of who shares pupils and the whole way through a publication are
  * scripts/test/probe-parkerad-krock.ts's, against a database.
  */
 import type { PrismaClient } from '@prisma/client';
 import type { AuthenticatedUser } from '../auth/interfaces/authenticated-user.interface';
-import { parkedClashFinding, type MeetingRow, type ParkedClashRange } from './parked-clashes';
+import { parkedClashFinding, type MeetingPair, type MeetingRow, type ParkedClashRange } from './parked-clashes';
 import { clashPeopleOf } from './publication-gates.reader';
 
 jest.mock('./publication-gates.reader', () => ({
@@ -15,14 +15,11 @@ jest.mock('./publication-gates.reader', () => ({
 const RANGE: ParkedClashRange = { academicYearId: 'year', from: '2096-08-13', to: '2097-06-11', timezone: 'Europe/Stockholm', now: new Date('2096-08-01T00:00:00.000Z') };
 const MONDAY = '2096-08-13';
 const NEXT_MONDAY = '2096-08-20';
+const TUESDAY = '2096-08-14';
 
-/** A row of `lesson` on `date`, as it meets the parked row of the same date; the parked lesson's own row is `parkedRow`. */
-function row(date: string, lesson: string, over: Partial<MeetingRow> = {}): MeetingRow {
+function row(lesson: string, over: Partial<MeetingRow> = {}): MeetingRow {
   return {
-    parkedRowId: `idrott@${date}`,
-    id: `${lesson}@${date}`,
-    date,
-    masterId: lesson,
+    lesson,
     parked: false,
     startTime: '08:00',
     endTime: '09:00',
@@ -38,77 +35,121 @@ function row(date: string, lesson: string, over: Partial<MeetingRow> = {}): Meet
     ...over,
   };
 }
-const parked = (date: string, over: Partial<MeetingRow> = {}): MeetingRow => row(date, 'idrott', { parked: true, subjectName: 'Idrott', ...over });
-const ma = (date: string, over: Partial<MeetingRow> = {}): MeetingRow => row(date, 'ma', { subjectName: 'Ma', ...over });
+const parked = (over: Partial<MeetingRow> = {}): MeetingRow => row('idrott', { parked: true, subjectName: 'Idrott', ...over });
+const ma = (over: Partial<MeetingRow> = {}): MeetingRow => row('ma', { subjectName: 'Ma', ...over });
+const seventh = (letter: 'b' | 'c'): Partial<MeetingRow> => ({ studentGroupId: `7${letter}`, groupName: `7${letter.toUpperCase()}` });
 
-const find = (rows: MeetingRow[]) => parkedClashFinding({ $queryRaw: jest.fn(async () => rows) } as unknown as PrismaClient, {} as AuthenticatedUser, RANGE);
+/** The pair as the statement gathers it: rows alike share a key, and `company` is the rows in the parked row's room where two or more stand beside it. */
+function pair(p: MeetingRow, o: MeetingRow, dates: string[] = [MONDAY], company: MeetingRow[] = []): MeetingPair {
+  const key = (of: MeetingRow) => JSON.stringify(of);
+  return {
+    parkedKey: key(p),
+    otherKey: key(o),
+    parked: p,
+    other: o,
+    roomKeys: company.map(key),
+    weekday: new Date(`${dates[0]!}T00:00:00.000Z`).getUTCDay() || 7,
+    dates: dates.join(' '),
+  };
+}
+
+const find = (pairs: MeetingPair[]) => parkedClashFinding({ $queryRaw: jest.fn(async () => pairs) } as unknown as PrismaClient, {} as AuthenticatedUser, RANGE);
+/** 'Elever mån 2 2096-08-13': the way, the weekday, the number of days and the first of them. */
+const lines = async (pairs: MeetingPair[]) =>
+  (await find(pairs)).entries!.map((entry) => entry.label.replace(/^(\S+).*, (\S+)(?: \d\d:\d\d–\d\d:\d\d)?, (\d+) dag(?:ar)? fr\.o\.m\. (.*)$/, '$1 $2 $3 $4'));
+/** Classes of one pupil each, and a hall that holds `seats`. */
+const inHall = (seats: number) =>
+  jest.mocked(clashPeopleOf).mockResolvedValueOnce({ studentGroupOf: [['s7a', '7a'], ['s7b', '7b'], ['s7c', '7c']], memberships: [], halves: [], sharedRooms: [{ roomId: 'hall', seats }] });
 
 describe('parkedClashFinding', () => {
   beforeEach(() => jest.mocked(clashPeopleOf).mockClear());
 
-  it('says nothing, and reads nobody, where no row or only the parked row itself came back', async () => {
+  it('says nothing, and reads nobody, where no pair came back', async () => {
     await expect(find([])).resolves.toEqual({ code: 'PUB_PARKED_CLASHES', count: 0 });
-    await expect(find([parked(MONDAY)])).resolves.toEqual({ code: 'PUB_PARKED_CLASHES', count: 0 });
     expect(clashPeopleOf).not.toHaveBeenCalled();
   });
 
-  it('counts the weeks of one pair on one line, with the number of days and the first of them, whatever order the rows came in', async () => {
-    const found = await find([ma(NEXT_MONDAY), parked(NEXT_MONDAY), parked(MONDAY), ma(MONDAY)]);
-    expect(found).toEqual({
+  it('counts the weeks of one pair on one line, with the number of days and the first of them', async () => {
+    await expect(find([pair(parked(), ma(), [MONDAY, NEXT_MONDAY])])).resolves.toEqual({
       code: 'PUB_PARKED_CLASHES',
       count: 1,
       entries: [{ label: 'Elever dubbelbokade: Ma · 7A och den parkerade Idrott · 7A, mån 08:00–09:00, 2 dagar fr.o.m. 2096-08-13', masterLessonId: 'idrott', groupId: '7a' }],
     });
   });
 
+  it('gathers the weeks that differ on the same line, a day counted once and the earliest named', async () => {
+    const substitute = ma({ teacherIds: ['vikarie'] });
+    await expect(lines([pair(parked(), substitute, [NEXT_MONDAY]), pair(parked(), ma(), [MONDAY, NEXT_MONDAY])])).resolves.toEqual(['Elever mån 2 2096-08-13']);
+  });
+
   it('says one day as one day', async () => {
-    const found = await find([parked(MONDAY), ma(MONDAY)]);
+    const found = await find([pair(parked(), ma())]);
     expect(found.entries![0]!.label).toMatch(/, 1 dag fr\.o\.m\. 2096-08-13$/);
   });
 
   it('gives both clocks where the two only overlap', async () => {
-    const found = await find([parked(MONDAY), ma(MONDAY, { startTime: '08:30', endTime: '09:30' })]);
+    const found = await find([pair(parked(), ma({ startTime: '08:30', endTime: '09:30' }))]);
     expect(found.entries![0]!.label).toBe('Elever dubbelbokade: Ma · 7A 08:30–09:30 och den parkerade Idrott · 7A 08:00–09:00, mån, 1 dag fr.o.m. 2096-08-13');
   });
 
+  it('keeps one line for each weekday and for each clock', async () => {
+    await expect(lines([pair(parked(), ma()), pair(parked(), ma(), [TUESDAY])])).resolves.toEqual(['Elever mån 1 2096-08-13', 'Elever tis 1 2096-08-14']);
+    await expect(find([pair(parked(), ma()), pair(parked(), ma({ startTime: '08:30', endTime: '09:30' }), [NEXT_MONDAY])])).resolves.toMatchObject({ count: 2 });
+  });
+
   it('names the teacher and the room each on a line, of two classes that share nothing else', async () => {
-    const found = await find([
-      parked(MONDAY, { teacherIds: ['t1'], roomId: 'hall' }),
-      ma(MONDAY, { teacherIds: ['t1'], roomId: 'hall', studentGroupId: '7b', groupName: '7B' }),
-    ]);
+    const found = await find([pair(parked({ teacherIds: ['t1'], roomId: 'hall' }), ma({ teacherIds: ['t1'], roomId: 'hall', ...seventh('b') }))]);
     expect(found.entries!.map((entry) => entry.label.split(':')[0])).toEqual(['Lärare dubbelbokad', 'Sal dubbelbokad']);
   });
 
   it('is silent of a row that meets it in time and in nothing else', async () => {
-    const found = await find([parked(MONDAY, { teacherIds: ['t1'], roomId: 'hall' }), ma(MONDAY, { teacherIds: ['t2'], roomId: 'sal', studentGroupId: '7b', groupName: '7B' })]);
+    const found = await find([pair(parked({ teacherIds: ['t1'], roomId: 'hall' }), ma({ teacherIds: ['t2'], roomId: 'sal', ...seventh('b') }))]);
     expect(found).toEqual({ code: 'PUB_PARKED_CLASHES', count: 0, entries: [] });
   });
 
   it('sees the second teacher and the extra class of a row, and names the shared lesson with both classes', async () => {
-    const found = await find([
-      parked(MONDAY, { teacherIds: ['t1', 't2'], studentGroupId: '7b', groupName: '7B' }),
-      ma(MONDAY, { teacherIds: ['t3', 't2'], extraGroupIds: ['7b'], extraGroupNames: ['7B'] }),
-    ]);
+    const found = await find([pair(parked({ teacherIds: ['t1', 't2'], ...seventh('b') }), ma({ teacherIds: ['t3', 't2'], extraGroupIds: ['7b'], extraGroupNames: ['7B'] }))]);
     expect(found.entries!.map((entry) => entry.label.split(',')[0])).toEqual(['Elever dubbelbokade: Ma · 7A + 7B och den parkerade Idrott · 7B', 'Lärare dubbelbokad: Ma · 7A + 7B och den parkerade Idrott · 7B']);
     expect(found.entries!.every((entry) => entry.groupId === '7b')).toBe(true);
   });
 
+  it('sees a teacher who is the third of a row, on either side', async () => {
+    await expect(lines([pair(parked({ teacherIds: ['t9'] }), ma({ ...seventh('b'), teacherIds: ['t1', 't2', 't9'] }))])).resolves.toEqual(['Lärare mån 1 2096-08-13']);
+    await expect(lines([pair(parked({ teacherIds: ['t1', 't2', 't9'] }), ma({ ...seventh('b'), teacherIds: ['t9'] }))])).resolves.toEqual(['Lärare mån 1 2096-08-13']);
+  });
+
+  it('sees a named pupil of a row', async () => {
+    jest.mocked(clashPeopleOf).mockResolvedValueOnce({ studentGroupOf: [['s1', '7b']], memberships: [], halves: [] });
+    await expect(lines([pair(parked({ studentIds: ['s1'] }), ma(seventh('b')))])).resolves.toEqual(['Elever mån 1 2096-08-13']);
+  });
+
   it('counts two parked lessons that meet once, from whichever of the two it was read', async () => {
-    const slojd = (parkedRowId: string) => row(MONDAY, 'slojd', { parkedRowId, parked: true, subjectName: 'Slöjd' });
-    const found = await find([parked(MONDAY), slojd(`idrott@${MONDAY}`), slojd(`slojd@${MONDAY}`), parked(MONDAY, { parkedRowId: `slojd@${MONDAY}` })]);
+    const slojd = row('slojd', { parked: true, subjectName: 'Slöjd' });
+    const found = await find([pair(parked(), slojd), pair(slojd, parked())]);
     expect(found.count).toBe(1);
     expect(found.entries![0]!.label).toMatch(/^Elever dubbelbokade: den parkerade (Slöjd · 7A och den parkerade Idrott|Idrott · 7A och den parkerade Slöjd) · 7A, mån 08:00–09:00, 1 dag /);
   });
 
-  it('keeps apart the weeks that differ, and adds their days where the pair is the same', async () => {
-    // The second Monday a third lesson meets it too: that week pairs as a cluster of its own, and the line of Ma takes both days.
-    const found = await find([parked(MONDAY), ma(MONDAY), parked(NEXT_MONDAY), ma(NEXT_MONDAY), row(NEXT_MONDAY, 'sv', { subjectName: 'Sv' })]);
-    expect(found.entries!.map((entry) => entry.label.replace(/^.*: (\S+) .*, (\d+) dag(ar)? fr\.o\.m\. (.*)$/, '$1 $2 $4'))).toEqual(['Ma 2 2096-08-13', 'Sv 1 2096-08-20']);
+  it('counts the seats of a shared room over all who stand in it, on the days they do', async () => {
+    const hall = { roomId: 'hall' };
+    const [p, m, sv] = [parked(hall), ma({ ...hall, ...seventh('b') }), row('sv', { subjectName: 'Sv', ...hall, ...seventh('c') })];
+    // Three classes of one pupil in two seats: each of the two beside the parked one is crowded.
+    inHall(2);
+    await expect(lines([pair(p, m, [MONDAY], [m, sv]), pair(p, sv, [MONDAY], [m, sv])])).resolves.toEqual(['Sal mån 1 2096-08-13', 'Sal mån 1 2096-08-13']);
+    // Two of them fit.
+    inHall(2);
+    await expect(lines([pair(p, m)])).resolves.toEqual([]);
   });
 
-  it('asks who shares pupils once, over the rows that met', async () => {
-    await find([parked(MONDAY), ma(MONDAY), parked(NEXT_MONDAY), ma(NEXT_MONDAY)]);
+  it('does not add the company of one day to that of another', async () => {
+    const hall = { roomId: 'hall' };
+    inHall(2);
+    await expect(lines([pair(parked(hall), ma({ ...hall, ...seventh('b') }), [MONDAY]), pair(parked(hall), row('sv', { ...hall, ...seventh('c') }), [NEXT_MONDAY])])).resolves.toEqual([]);
+  });
+
+  it('asks who shares pupils once, over the rows that are alike once', async () => {
+    await find([pair(parked(), ma()), pair(parked(), ma({ ...seventh('b') }), [NEXT_MONDAY])]);
     expect(clashPeopleOf).toHaveBeenCalledTimes(1);
-    expect(jest.mocked(clashPeopleOf).mock.calls[0]![3].map((lesson) => lesson.studentGroupId)).toEqual(['7a', '7a']);
+    expect(jest.mocked(clashPeopleOf).mock.calls[0]![3].map((lesson) => lesson.studentGroupId)).toEqual(['7a', '7a', '7b']);
   });
 });
