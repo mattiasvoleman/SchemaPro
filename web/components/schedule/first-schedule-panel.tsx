@@ -313,19 +313,26 @@ function StartForm({ mayMove, onMayMove, onStart, onBack, busy, writable, before
 
 type Words = ReturnType<typeof useTranslations>;
 
-const PHASES: Record<RunPhase, "phaseRounds" | "phasePasses" | "phaseRoom" | "phaseAgain"> = { ROUNDS: "phaseRounds", PASSES: "phasePasses", ROOM: "phaseRoom", AGAIN: "phaseAgain" };
+const PHASES: Record<RunPhase, "phaseRounds" | "phasePasses" | "phaseRoom" | "phaseAgain" | "phaseClassrooms"> = {
+  ROUNDS: "phaseRounds",
+  PASSES: "phasePasses",
+  ROOM: "phaseRoom",
+  AGAIN: "phaseAgain",
+  CLASSROOMS: "phaseClassrooms",
+};
 
 /** Where a going run is, in one sentence. */
 function phaseText(t: Words, run: FirstScheduleRun): string {
   if (run.status === "STOPPING") return t("stopping");
   if (run.status === "PENDING") return t("waiting");
-  if (run.phase === null) return t("starting");
+  // A phase this page does not know (the API is newer than the open tab) says what no phase says, never a key of the catalogue.
+  if (run.phase === null || !(run.phase in PHASES)) return t("starting");
   return t(PHASES[run.phase], { round: run.round, rounds: run.rounds, grade: run.roundGrade === null ? "none" : String(run.roundGrade), pass: run.pass });
 }
 
 /** What a screen reader is told of a going run: the phase, without the round that would be said every few seconds. */
 function spokenPhase(t: Words, run: FirstScheduleRun): string {
-  if (run.status !== "RUNNING" || run.phase === null) return phaseText(t, run);
+  if (run.status !== "RUNNING" || run.phase === null || !(run.phase in PHASES)) return phaseText(t, run);
   return t(`spoken.${run.phase}`);
 }
 

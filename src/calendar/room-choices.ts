@@ -139,7 +139,8 @@ export function roomChoicesOf(
   // The lessons that move with it land on this very time, each in its own room: a room one of them keeps is theirs, whoever
   // stood in it before. The judge holds the unit as one move and would refuse the two in one room.
   for (const sibling of subject.unit.members) {
-    if (sibling.id === member.id || sibling.roomId === null) continue;
+    // A shared room is taken by its seats and not by who stands in it: the judge has been asked, and `full` says when it has none left.
+    if (sibling.id === member.id || sibling.roomId === null || context.isSharedRoom(sibling.roomId)) continue;
     const landing = { dayOfWeek, startMinutes, endMinutes: startMinutes + lengthOf(sibling) };
     if (!(landing.startMinutes < to.endMinutes && to.startMinutes < landing.endMinutes)) continue;
     const row = rows.find((candidate) => candidate.roomId === sibling.roomId);

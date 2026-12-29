@@ -6,7 +6,9 @@ import type { TrayBrick } from '../board-tray/board-tray.service';
 import type { GrundschemaDigests } from '../calendar/grundschema-state';
 import type { SwapProposalView } from '../swaps/swaps.service';
 import { FIRST_SCHEDULE_GENERATE_RUNNING } from './first-schedule.codes';
-import { ConflictException } from '@nestjs/common';
+import { ConflictException, ForbiddenException, NotFoundException } from '@nestjs/common';
+import { LESSON_NOT_FOUND } from '../common/problems';
+import { DIRECT_REACH_UNANSWERED } from '../publication/direct-reach';
 import { PUBLISH_IN_PROGRESS } from '../publication/publish-mode';
 import { FIRST_SCHEDULE_LEASE_SECONDS, FirstScheduleWriter, frozenOf, JOB_PROPOSAL_MS, PUBLICATION_TRIES, RunGone, strangersBeside, waitedOutPublication, type RunControl, type RunState } from './first-schedule.writer';
 
@@ -59,7 +61,7 @@ function harness() {
   const swaps = { suggest: jest.fn(), apply: jest.fn() };
   const whatFits = { roomChoices: jest.fn() };
   const release = { handOverIn: jest.fn() };
-  const masters = { putFlagsBackIn: jest.fn() };
+  const masters = { putFlagsBackIn: jest.fn(), updateIn: jest.fn() };
   const writer = new FirstScheduleWriter(prisma as never, tray as never, fill as never, swaps as never, whatFits as never, release as never, masters as never);
   return { tx, prisma, tray, fill, swaps, whatFits, release, masters, writer };
 }
@@ -87,6 +89,10 @@ describe('strangersBeside', () => {
 
   it('is nobody’s doing when only the write’s own lessons differ', () => {
     expect(strangersBeside(before, digests('b', { kept: lesson('1'), moved: lesson('3'), laid: lesson('4') }), { laid: ['laid'], moved: ['moved'] })).toBe(false);
+  });
+
+  it('counts a lesson that was given a room among the write’s own', () => {
+    expect(strangersBeside(before, digests('b', { kept: lesson('1'), moved: lesson('x') }), { laid: [], moved: [], roomed: ['moved'] })).toBe(false);
   });
 
   it('sees a lesson the write did not name changed, removed or added', () => {
@@ -385,6 +391,99 @@ describe('the doors', () => {
     const doors = harness().writer.doorsFor(stateOf(), control());
     expect(doors.recover(new Error('x'))).toBeNull();
     expect(doors.now()).toBeGreaterThan(0);
+  });
+});
+
+describe('a room for what the run laid without one', () => {
+  const at = { lessonId: 'mine', dayOfWeek: 2, startMinutes: 485 };
+  const choices = { rooms: [{ state: 'BUSY', rank: 1, roomId: 'taken' }, { state: 'FREE', rank: 2, roomId: 'second' }, { state: 'FREE', rank: 1, roomId: 'best' }] };
+
+  function primed(before: GrundschemaDigests, after: GrundschemaDigests) {
+    const h = harness();
+    const answers = [rows(before), rows(after)];
+    h.tx.$queryRaw.mockImplementation(async (query: { strings: readonly string[] }) => (query.strings?.join('?').includes('WITH lesson') ? answers.shift() : []));
+    h.tx.$executeRaw.mockResolvedValue(1);
+    h.tx.optimizationJob.findMany.mockResolvedValue([]);
+    h.whatFits.roomChoices.mockResolvedValue(choices);
+    return h;
+  }
+
+  it('reads the run’s own lessons that stand without a room, in the week’s order, and nothing when it has none of its own', async () => {
+    const h = harness();
+    h.tx.masterLesson.findMany.mockResolvedValue([{ id: 'mine', dayOfWeek: 2, startTime: new Date('1970-01-01T08:05:00.000Z') }]);
+    await expect(h.writer.doorsFor(stateOf(), control()).roomless()).resolves.toEqual([]);
+    expect(h.tx.masterLesson.findMany).not.toHaveBeenCalled();
+    await expect(h.writer.doorsFor(stateOf({ own: new Map([['mine', 'd'], ['other', 'e']]) }), control()).roomless()).resolves.toEqual([at]);
+    expect(h.tx.masterLesson.findMany.mock.calls[0]![0]).toMatchObject({ where: { id: { in: ['mine', 'other'] }, roomId: null, isParked: false }, orderBy: [{ dayOfWeek: 'asc' }, { startTime: 'asc' }, { id: 'asc' }] });
+  });
+
+  it('writes the field’s best free room to the lesson as a machine’s proposal, and keeps the lesson as its own', async () => {
+    const before = digests('before', { mine: lesson('1') });
+    const h = primed(before, digests('after', { mine: lesson('2') }));
+    const state = stateOf({ own: new Map([['mine', '1']]) });
+    await expect(h.writer.doorsFor(state, control()).giveRoom(at)).resolves.toBe(true);
+    expect(h.whatFits.roomChoices).toHaveBeenCalledWith({ lessonId: 'mine', dayOfWeek: 2, startTime: '08:05' }, state.user);
+    expect(h.masters.updateIn).toHaveBeenCalledWith(h.tx, 'mine', { roomId: 'best' }, state.user, undefined, { proposal: true });
+    expect(state.own.get('mine')).toBe('2');
+    expect(state.boardState).toBe('after');
+    expect(state.moved).toBe(0);
+    expect(h.release.handOverIn).not.toHaveBeenCalled();
+  });
+
+  it('waits out a publication that holds the school’s lock', async () => {
+    const before = digests('before', { mine: lesson('1') });
+    const h = primed(before, digests('after', { mine: lesson('2') }));
+    // The first try was rolled back: the second one reads what stood before it again.
+    const answers = [rows(before), rows(before), rows(digests('after', { mine: lesson('2') }))];
+    h.tx.$queryRaw.mockImplementation(async (query: { strings: readonly string[] }) => (query.strings?.join('?').includes('WITH lesson') ? answers.shift() : []));
+    h.masters.updateIn.mockRejectedValueOnce(new ConflictException({ message: 'Publicering pågår.', code: PUBLISH_IN_PROGRESS }));
+    await expect(h.writer.doorsFor(stateOf({ own: new Map([['mine', '1']]) }), control()).giveRoom(at)).resolves.toBe(true);
+    expect(h.masters.updateIn).toHaveBeenCalledTimes(2);
+  });
+
+  it('writes nothing when no room is free and allowed', async () => {
+    const h = harness();
+    h.whatFits.roomChoices.mockResolvedValue({ rooms: [{ state: 'BUSY', rank: null, roomId: 'taken' }, { state: 'FREE', rank: null, roomId: 'not-allowed' }] });
+    await expect(h.writer.doorsFor(stateOf({ own: new Map([['mine', '1']]) }), control()).giveRoom(at)).resolves.toBe(false);
+    expect(h.masters.updateIn).not.toHaveBeenCalled();
+    expect(h.tx.optimizationJob.findMany).not.toHaveBeenCalled();
+  });
+
+  it('lets a lesson that has been taken away be, and ends on any other failure of the question', async () => {
+    const h = harness();
+    const door = h.writer.doorsFor(stateOf({ own: new Map([['mine', '1']]) }), control());
+    h.whatFits.roomChoices.mockRejectedValueOnce(new NotFoundException({ message: 'Master lesson not found.', code: LESSON_NOT_FOUND }));
+    await expect(door.giveRoom(at)).resolves.toBe(false);
+    h.whatFits.roomChoices.mockRejectedValueOnce(new Error('down'));
+    await expect(door.giveRoom(at)).rejects.toThrow('down');
+    expect(h.masters.updateIn).not.toHaveBeenCalled();
+  });
+
+  it('leaves a lesson somebody has written since: it is the school’s', async () => {
+    const h = primed(digests('before', { mine: lesson('another') }), digests('after', {}));
+    const state = stateOf({ own: new Map([['mine', '1']]) });
+    await expect(h.writer.doorsFor(state, control()).giveRoom(at)).resolves.toBe(false);
+    expect(h.masters.updateIn).not.toHaveBeenCalled();
+    expect(state.boardState).toBe('before');
+  });
+
+  it('leaves the rooms at a failure nobody answered with, and ends the run at a refusal or when the run is gone', () => {
+    const doors = harness().writer.doorsFor(stateOf(), control());
+    expect(doors.leaveRooms(new Error('Transaction already closed'))).toBe(true);
+    expect(doors.leaveRooms(new RunGone())).toBe(false);
+    expect(doors.leaveRooms(new ConflictException({ message: 'x', code: DIRECT_REACH_UNANSWERED }))).toBe(false);
+    expect(doors.leaveRooms(new ForbiddenException())).toBe(false);
+  });
+
+  it('writes nothing when the stop came while the field was asked', async () => {
+    const h = primed(digests('before', { mine: lesson('1') }), digests('after', { mine: lesson('2') }));
+    const signals = control();
+    h.whatFits.roomChoices.mockImplementation(async () => {
+      signals.stopping = true;
+      return choices;
+    });
+    await expect(h.writer.doorsFor(stateOf({ own: new Map([['mine', '1']]) }), signals).giveRoom(at)).resolves.toBe(false);
+    expect(h.masters.updateIn).not.toHaveBeenCalled();
   });
 });
 
