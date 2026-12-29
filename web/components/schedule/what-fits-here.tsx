@@ -123,7 +123,7 @@ function WhatFitsBody({ yearId, revision, dayOfWeek, startTime, subjectName, gro
         from: settledTime,
         to: result.lesson.endTime ?? "",
       };
-      savedToast(tEngine, result.noRoom ? tTray("laidNoRoom", where) : tTray("laid", where), result.lesson.warnings, undefined, undefined, undefined, placementWarningLink(result.lesson.warnings, tSwaps("showPlacement")));
+      savedToast(tEngine, result.noRoom ? tTray("laidNoRoom", where) : tTray("laid", where), result.lesson.warnings, undefined, undefined, (count) => tCommon("andMore", { count }), placementWarningLink(result.lesson.warnings, tSwaps("showPlacement")));
       for (const key of [TRAY_KEY, "masterLessons", "calendarLessons", "teacherLessons", "whatFits"]) void queryClient.invalidateQueries({ queryKey: [key] });
       onLaid();
     } catch (error) {

@@ -1,7 +1,7 @@
 import type { PrismaClient } from '@prisma/client';
 import { testUser } from '../../test/utils/prisma-mock';
 import { askedTimesOf } from '../calendar/board-rast-before';
-import { noteAskingRast, noteRuledWrite } from '../calendar/ruled-writes';
+import { noteAskingRast, noteRuledWrite, noteSchoolAsksBefore } from '../calendar/ruled-writes';
 import type { LessonWarning } from '../calendar/master-lessons.service';
 import { makeWorld } from './__fixtures__/swap-world';
 import { SwapContext } from './swap-context';
@@ -253,6 +253,88 @@ describe('a rast that asks for a lesson before it, asked of a write (L2c)', () =
     // Both answers occur often enough that the equality above says something.
     expect(reported).toBeGreaterThan(300);
     expect(skipped).toBeGreaterThan(100);
+  });
+
+  /** The lesson as a write that lifts it to the tray answers it: its time kept, and on the tray. */
+  const lifted = (of: SwapLesson): WrittenLesson => ({ ...written(of), isParked: true });
+
+  it('tells of the day a lift to the tray leaves without a lesson before the rast', async () => {
+    expect(await tell([later], [lifted(morning)], new Map([['m', slot(morning)]]))).toEqual([MONDAY_LOST]);
+    expect(readSwapData).toHaveBeenCalledWith(expect.anything(), user, base.data.academicYearId, { rastDays: [1] });
+  });
+
+  it('counts a lifted lesson as gone and never as arriving: a day it leaves empty is told nothing of', async () => {
+    // Monday held only the lesson after the rast, which is lifted while Tuesday's morning lesson moves ten minutes.
+    const tuesday = lesson('t', 2, 490, { endMinutes: 540 });
+    const from = new Map([
+      ['l', slot(later)],
+      ['t', { dayOfWeek: 2, startMinutes: 480, endMinutes: 530 }],
+    ]);
+    expect(await tell([tuesday], [lifted(later), written(tuesday)], from)).toEqual([]);
+  });
+
+  it('asks no week for a lesson lifted from after every rast that asks, or for an edit of a lesson that stays on the tray', async () => {
+    expect(await tell([morning], [lifted(later)], new Map([['l', slot(later)]]))).toEqual([]);
+    expect(await tell([later], [lifted(morning)], new Map())).toEqual([]);
+    expect(readSwapData).not.toHaveBeenCalled();
+  });
+
+  it.each<[string, Partial<SwapLesson>]>([
+    ['made odd weeks only', { recurrence: 'ODD_WEEKS' }],
+    ['given a last date', { endDate: '2026-12-18' }],
+    ['given a first date', { startDate: '2027-01-11' }],
+  ])('tells of the weeks that lack the lesson before the rast once it is %s where it stands', async (_name, over) => {
+    const now = { ...morning, ...over };
+    const stood = { ...slot(morning), recurrence: morning.recurrence, startDate: morning.startDate, endDate: morning.endDate, extraGroupIds: [] };
+    expect(await tell([now, later], [written(now)], new Map([['m', stood]]))).toEqual([MONDAY_LOST]);
+  });
+
+  it('tells of a class that is taken off the lesson that was its lesson before the rast', async () => {
+    const theirs = lesson('k', 1, 630, { studentGroupId: 'c2' });
+    const stood = { ...slot(morning), extraGroupIds: ['c2'] };
+    expect(await tell([morning, theirs], [written(morning)], new Map([['m', stood]]))).toEqual([{ code: 'NO_LESSON_BEFORE_RAST', params: { className: 'C2', day: 1, rast: 'Rasten' } }]);
+  });
+
+  it('tells of a lesson lifted from before a LATER rast that asks, though it starts after the first one ends', async () => {
+    const afternoonRast = { ...RAST, name: 'Fikan', startTime: new Date(Date.UTC(1970, 0, 1, 14, 0)), endTime: new Date(Date.UTC(1970, 0, 1, 14, 20)) };
+    const noon = lesson('n', 1, 720);
+    const late = lesson('z', 1, 870);
+    (readSwapData as jest.Mock).mockResolvedValue({ ...week([morning, late]), rasts: [RAST, afternoonRast] });
+    const said = await rastBeforeWarnings(askedOfThe(transaction(false), [RAST, afternoonRast]), user, base.data.academicYearId, [lifted(noon)], new Map([['n', slot(noon)]]));
+    expect(said).toEqual([{ code: 'NO_LESSON_BEFORE_RAST', params: { className: 'C1', day: 1, rast: 'Fikan' } }]);
+  });
+
+  it('puts a lesson lifted AND changed in one request back with the classes and weeks it had', async () => {
+    const theirs = lesson('k', 1, 630, { studentGroupId: 'c2' });
+    const withClass = { ...slot(morning), recurrence: 'ALL_WEEKS' as const, startDate: null, endDate: null, extraGroupIds: ['c2'] };
+    expect(await tell([theirs], [lifted(morning)], new Map([['m', withClass]]))).toEqual([{ code: 'NO_LESSON_BEFORE_RAST', params: { className: 'C2', day: 1, rast: 'Rasten' } }]);
+    const evenLater = { ...later, recurrence: 'EVEN_WEEKS' as const };
+    const allWeeks = { ...slot(morning), recurrence: 'ALL_WEEKS' as const, startDate: null, endDate: null, extraGroupIds: [] };
+    expect(await tell([evenLater], [{ ...lifted(morning), recurrence: 'ODD_WEEKS' }], new Map([['m', allWeeks]]))).toEqual([MONDAY_LOST]);
+  });
+
+  it('says every class and day a write leaves without a lesson before the rast, each once', async () => {
+    const theirs = lesson('k', 1, 630, { studentGroupId: 'c2' });
+    const shared = { ...morning, extraGroupIds: ['c2'] };
+    const tuesday = lesson('t', 2, 480);
+    const tuesdayLater = lesson('u', 2, 630);
+    const from = new Map([
+      ['m', slot(shared)],
+      ['t', slot(tuesday)],
+    ]);
+    const said = await tell([later, theirs, tuesdayLater], [{ ...lifted(shared), extraGroupIds: ['c2'] }, lifted(tuesday)], from);
+    expect(said.map(({ params }) => `${params['className']}|${params['day']}`).sort()).toEqual(['C1|1', 'C1|2', 'C2|1']);
+  });
+
+  // A lift and a change of weeks ask the judge nothing, so it may have read no rast: the write says whether the school has one.
+  it('asks the week of such a write where the school has a rast that asks, though the judge noted no times, and not otherwise', async () => {
+    const counted = transaction(false);
+    noteSchoolAsksBefore(counted);
+    expect(await tell([later], [lifted(morning)], new Map([['m', slot(morning)]]), counted)).toEqual([MONDAY_LOST]);
+    (readSwapData as jest.Mock).mockClear();
+    expect(await tell([later], [lifted(morning)], new Map([['m', slot(morning)]]), transaction(false))).toEqual([]);
+    expect(await tell([morning, later], [written(morning)], new Map([['m', slot(morning)]]), counted)).toEqual([]);
+    expect(readSwapData).not.toHaveBeenCalled();
   });
 
   it('is asked of a Ta in too, with no rule of a week written under, and said with the class and the rast', async () => {

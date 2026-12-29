@@ -211,6 +211,20 @@ describe("Vad kan ligga här?", () => {
     expect(toast.warning).toHaveBeenCalledWith("Lagd och låst: Svenska 7B Tisdag 09:30–10:30", expect.objectContaining({ description: expect.stringContaining("7A får ingen lunchrast på tisdag") }));
   });
 
+  it("says three of the classes and days in the toast, and counts the rest", async () => {
+    const warnings = [1, 2, 3, 4, 5].flatMap((day) => ["7A", "7B"].map((className) => ({ code: "LUNCH_BREAK_TAKEN", params: { noBreak: 1, className, day, minutes: 30, windowStart: "11:00", windowEnd: "13:00" } })));
+    gateway({ lay: () => ({ lesson: { id: "n1", dayOfWeek: 2, startTime: "09:30", endTime: "10:30", roomId: "r2", warnings }, noRoom: false }) });
+    toast.warning.mockClear();
+    const { onLaid } = show();
+    ask();
+    const rows = within(await screen.findByRole("list", { name: "2 brickor får plats" })).getAllByRole("listitem");
+    fireEvent.click(within(rows[0]!).getByRole("button", { name: "Lägg Svenska 7B Tisdag 09:30" }));
+    await waitFor(() => expect(onLaid).toHaveBeenCalled());
+    const { description } = toast.warning.mock.calls[0]![1];
+    expect(description.match(/får ingen lunchrast/g)).toHaveLength(3);
+    expect(description).toMatch(/och 7 till$/);
+  });
+
   it("lays a brick that would have no room with none, and the notice says so", async () => {
     gateway({ lay: () => ({ lesson: { id: "n1", dayOfWeek: 2, startTime: "09:30", endTime: "10:30", roomId: null }, noRoom: true }) });
     const { onLaid } = show();
