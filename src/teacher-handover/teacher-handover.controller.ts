@@ -6,11 +6,12 @@ import { Role } from '../auth/enums/role.enum';
 import type { AuthenticatedUser } from '../auth/interfaces/authenticated-user.interface';
 import { JwtAuthGuard } from '../auth/jwt-auth.guard';
 import { RolesGuard } from '../auth/roles.guard';
+import { HandoverHistoryQuery } from './dto/handover-history.query.dto';
 import { HandoverPreviewDto, HandoverRunQuery, HandoverStartDto } from './dto/handover-preview.dto';
 import { UpcomingHandoversQuery } from './dto/upcoming-handovers.query.dto';
 import type { HandoverPostView } from '../optimization/interfaces/week-check.interface';
-import { TeacherHandoverJobService, type HandoverRunView, type Staying } from './teacher-handover.job';
-import { TeacherHandoverService, type HandoverPreview } from './teacher-handover.service';
+import { TeacherHandoverJobService, type HandoverRead, type Staying } from './teacher-handover.job';
+import { TeacherHandoverService, type HandoverChange, type HandoverPreview } from './teacher-handover.service';
 
 /**
  * En ny lärare tar över (V2). The handover touches the tjänstefördelning (planering) and the grundschema (schemaläggning), so both areas are asked: the same person could not do the
@@ -35,6 +36,12 @@ export class TeacherHandoverController {
     return this.handovers.upcoming(query.academicYearId, user);
   }
 
+  /** `GET /api/v1/teacher-handovers/history?requirementId=` — the post's changes of teacher by a date: what the dialog that splits it into halves says. */
+  @Get('history')
+  history(@Query() query: HandoverHistoryQuery, @CurrentUser() user: AuthenticatedUser): Promise<{ changes: HandoverChange[] }> {
+    return this.handovers.postHistory(query.requirementId, user);
+  }
+
   /**
    * `POST /api/v1/teacher-handovers/preview` — try a handover: what would change hands, what clashes, what the successor's tjänst becomes, and what happens to the dated lessons. It
    * writes nothing (a POST because it takes a selection).
@@ -57,7 +64,7 @@ export class TeacherHandoverController {
 
   /** `GET /api/v1/teacher-handovers?academicYearId=` — the year's latest run, or `{ run: null }`: what is written, what was left, and whether it can be continued or undone. */
   @Get()
-  latest(@Query() query: HandoverRunQuery, @CurrentUser() user: AuthenticatedUser): Promise<{ run: HandoverRunView | null }> {
+  latest(@Query() query: HandoverRunQuery, @CurrentUser() user: AuthenticatedUser): Promise<HandoverRead> {
     return this.runs.latest(query.academicYearId, user);
   }
 

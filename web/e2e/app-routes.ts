@@ -72,6 +72,8 @@ const QUERY: Record<string, string> = {
   "/admin/years/rollover": `from=${YEAR.id}`,
   // As the staffing drawer links it: Anna's, this year.
   "/admin/staffing/uppdragsbeskrivning": `teacher=${TEACHERS.anna.id}&year=${YEAR.id}`,
+  // As the staffing drawer's Överlämna tjänsten links it: Anna leaving, this year.
+  "/admin/staffing/handover": `teacher=${TEACHERS.anna.id}&year=${YEAR.id}`,
   // As Min tjänst links it.
   "/teacher/tjanst/uppdragsbeskrivning": `year=${YEAR.id}`,
   // Grundschemat as the menu opens it; ?first=1, from Generera's time-limit card, opens Lägg ett första schema.
