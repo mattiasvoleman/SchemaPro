@@ -44,6 +44,9 @@
  *   sa-h  removing it puts the lessons ahead back, deletes the replacement
  *         lessons ahead, and the credits; one with attendance stays, with the
  *         lessons it replaced; a second removal is 409;
+ *   sa-k  saving an activity again puts nobody back on a replacement lesson
+ *         that a day's decision about their absence took them off, and leaves
+ *         somebody put back by hand;
  *
  * Imported by prisma-adapter-probe.ts, which hands in its `check`.
  */
@@ -54,6 +57,8 @@ import { Prisma, type PrismaClient } from '@prisma/client';
 import type { Client } from 'pg';
 import { AttendanceService } from '../../src/attendance/attendance.service';
 import { Role } from '../../src/auth/enums/role.enum';
+import { CalendarLessonsService } from '../../src/calendar/calendar-lessons.service';
+import { CoverService } from '../../src/cover/cover.service';
 import { deriveStatus } from '../../src/cover/cover-board';
 import { readPersonDays } from '../../src/cover/cover-context';
 import type { AuthenticatedUser } from '../../src/auth/interfaces/authenticated-user.interface';
@@ -620,6 +625,40 @@ export async function scheduleActivityChecks(owner: Client, api: PrismaService, 
       assert.ok(removedAt.removedAt);
       await assert.rejects(activities.remove(activity.id, admin), ConflictException);
       await assert.rejects(activities.update(activity.id, body(), admin), ConflictException);
+    });
+
+    await check('(sa-k) saved again, an activity puts nobody back on a replacement lesson that a day’s decision took them off; one put back by hand stays', async () => {
+      const date = (await one<{ d: string }>(`SELECT ($1::date + 8)::text AS d`, [monday])).d;
+      await lesson(date, '13:00', '13:45', matte, k7a);
+      const later = () => body({ name: 'Friluftsdag igen', fromDate: date, toDate: date, credits: [] });
+      const preview = await activities.preview(later(), admin);
+      const created = await activities.create({ ...later(), expectedDigest: preview.digest }, admin);
+      const [replacement] = await replacementsOf(created.activity.id);
+      const teachers = async () =>
+        (await all<{ teacherId: string; role: string }>(`SELECT "teacherId", role::text FROM "CalendarLessonTeachers" WHERE "calendarLessonId" = $1`, [replacement!.id]))
+          .map((row) => `${row.teacherId === bo.userId ? 'bo' : row.teacherId === anna.userId ? 'anna' : row.teacherId === dag.userId ? 'dag' : 'annan'}:${row.role}`)
+          .sort();
+      const saveAgain = async () => {
+        const next = await activities.updatePreview(created.activity.id, later(), admin);
+        await activities.update(created.activity.id, { ...later(), expectedDigest: next.digest }, admin);
+      };
+      assert.deepEqual(await teachers(), ['anna:ASSISTANT', 'bo:LEAD']);
+      const cover = new CoverService(api, realtime, notifications, new CalendarLessonsService(api, realtime, notifications));
+      const decide = async (who: AuthenticatedUser, kind: 'SUBSTITUTE' | 'SUPERVISED_STUDY', substituteId?: string) => {
+        const absence = await one<{ id: string }>(
+          `INSERT INTO "TeacherAbsences" ("schoolId", "userId", "startsAt", "endsAt") VALUES ($1, $2, $3::date, $3::date + interval '23 hours') RETURNING id`,
+          [s, who.userId, date],
+        );
+        await cover.decide(replacement!.id, { absenceId: absence.id, kind, expected: 'OPEN', ...(substituteId ? { substituteId } : {}) } as never, admin);
+      };
+      await decide(bo, 'SUBSTITUTE', dag.userId);
+      await decide(anna, 'SUPERVISED_STUDY');
+      assert.deepEqual(await teachers(), ['dag:SUBSTITUTE']);
+      await saveAgain();
+      assert.deepEqual(await teachers(), ['dag:SUBSTITUTE']);
+      await owner.query(`INSERT INTO "CalendarLessonTeachers" ("schoolId", "calendarLessonId", "teacherId", role) VALUES ($1, $2, $3, 'LEAD')`, [s, replacement!.id, bo.userId]);
+      await saveAgain();
+      assert.deepEqual(await teachers(), ['bo:LEAD', 'dag:SUBSTITUTE']);
     });
   } finally {
     await sweepScheduleActivitySchool(owner, marker);

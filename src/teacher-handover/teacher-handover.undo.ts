@@ -13,7 +13,7 @@ import { takeBackReleasesAfterHandChange } from '../staffing/engine-release-hand
 import { lockEmploymentsOf } from '../staffing/staffing-enforcement';
 import { rostersOfYear } from '../year-rollover/projected-rosters';
 import { handoverPost } from './handover-plan';
-import { rowRolesOf, sameRoles, type RowRoles } from './teacher-handover.rows';
+import { rowRolesOf, sameRoles, type RowRole, type RowRoles } from './teacher-handover.rows';
 import { advance, enterStep, holdRows, placeOf, ROW_SELECT, StepRefused, writeItems, writeRowRoles, type HandoverRun, type ItemWrite } from './teacher-handover.run';
 import type { StepDeps, StepOutcome } from './teacher-handover.step';
 import { putBackPlacements, type TakenPlacements } from './teacher-handover.placements';
@@ -183,6 +183,20 @@ async function undoPosts(tx: PrismaClient, run: HandoverRun, g: number, requirem
 
 // --------------------------------------------------------------------------------------------------------------------- dated rows
 
+/**
+ * Whether somebody else has since got a place that putting the row back would give one of the two: the lead or the second teacher's place where the run emptied it of
+ * both and the lesson's teachers have changed, or a vikarie on a row the run left with neither of them (the successor was away that day). The row is theirs now: putting
+ * the two back beside them would give it two leads, or two second teachers. A place one of the two still holds is not emptied: whoever stands beside them there
+ * was put there by hand and stays.
+ */
+function takenByAnother(teachers: ReadonlyArray<{ teacherId: string; role: RowRole }>, wrote: RowItemWrote, run: Pick<HandoverRun, 'fromId' | 'toId'>): boolean {
+  const emptied = [wrote.b.from, wrote.b.to].filter((role) => role === 'LEAD' || role === 'ASSISTANT').filter((role) => role !== wrote.a.from && role !== wrote.a.to);
+  const leftEmpty = wrote.a.from === null && wrote.a.to === null;
+  return teachers.some(
+    (teacher) => teacher.teacherId !== run.fromId && teacher.teacherId !== run.toId && (teacher.role === 'SUBSTITUTE' ? leftEmpty : emptied.includes(teacher.role)),
+  );
+}
+
 /** The rows the step wrote, put back where they still are as it left them and are not held. Returns the lessons of the grundschema whose rows were put back. */
 async function undoRows(tx: PrismaClient, run: HandoverRun, g: number, items: ItemWrite[]): Promise<Set<string>> {
   const written = (await tx.teacherHandoverItem.findMany({ where: { handoverId: run.runId, kind: 'CALENDAR_ROW' }, select: { refId: true, wrote: true } }))
@@ -200,8 +214,7 @@ async function undoRows(tx: PrismaClient, run: HandoverRun, g: number, items: It
     if (!row) continue;
     if (row.startsAt <= now || row._count.attendanceRecords > 0) items.push(left(row.id, 'HELD', g));
     else if (!sameRoles(rowRolesOf(row.teachers, run.fromId, run.toId), item.wrote.a)) items.push(left(row.id, 'ROW_CHANGED', g));
-    // A row the run left with neither of the two (the successor was away that day) that somebody has since been put to stand in on: it is theirs now.
-    else if (item.wrote.a.from === null && item.wrote.a.to === null && row.teachers.some((teacher) => teacher.role === 'SUBSTITUTE')) items.push(left(row.id, 'ROW_CHANGED', g));
+    else if (takenByAnother(row.teachers, item.wrote, run)) items.push(left(row.id, 'ROW_CHANGED', g));
     else {
       back.push({ id: row.id, roles: item.wrote.b });
       if (row.masterLessonId !== null) reached.add(row.masterLessonId);

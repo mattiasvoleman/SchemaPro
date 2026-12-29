@@ -14346,7 +14346,7 @@
       "stoppedAt": "It stopped at {subject} in {group}.",
       "written": "Written: {posts, plural, one {# post} other {# posts}}, {lessons, plural, one {# lesson} other {# lessons}} in the master timetable and {rows} in the calendar.",
       "undone": "The handover has been undone.",
-      "open": "{count, plural, one {# lesson has no teacher, because a decision about an absence says the successor is away that day. The cover board shows it as Needs cover.} other {# lessons have no teacher, because decisions about absences say the successor is away those days. The cover board shows them as Needs cover.}}",
+      "open": "{count, plural, one {The handover left # lesson without a teacher, because a decision about an absence said the successor was away that day. The cover board shows how it stands now.} other {The handover left # lessons without a teacher, because decisions about absences said the successor was away those days. The cover board shows how they stand now.}}",
       "calendarBehind": "The calendar still has the successor on lessons to come. Publish the master timetable to give it the earlier teacher back.",
       "undoUntil": "Undo everything can be chosen until {time}.",
       "publish": "Publish the master timetable and the calendar follows.",

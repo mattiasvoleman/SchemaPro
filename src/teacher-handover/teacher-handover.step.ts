@@ -551,8 +551,9 @@ async function writeGroupLessons(
   }
   if (successorLeads.size === 0) return;
   const dated = { gte: asDate(run.fromDate), lte: year.endDate };
-  // The rows the successor stood on before this step wrote any: they are not the handover's doing, and *Ångra allt* leaves them (followRows).
-  const stood = await tx.calendarLesson.findMany({ where: { date: dated, masterLessonId: { in: [...successorLeads.keys()] }, teachers: { some: { teacherId: run.toId } } }, select: { id: true } });
+  // The rows the successor stood on without the leaving teacher before this step wrote any: they are not the handover's doing, and *Ångra allt* leaves them
+  // (followRows). A row that had both is one the handover changes, here or at the next publication, and is followed back.
+  const stood = await tx.calendarLesson.findMany({ where: { date: dated, masterLessonId: { in: [...successorLeads.keys()] }, teachers: { some: { teacherId: run.toId } }, NOT: { teachers: { some: { teacherId: run.fromId } } } }, select: { id: true } });
   for (const row of stood) items.push({ kind: 'ROW_HAD', refId: row.id, wrote: { g } });
   const stoodInOn: Prisma.CalendarLessonWhereInput = mode === 'DIRECT' ? {} : { teachers: { some: { role: 'SUBSTITUTE' } } };
   const ids = await tx.calendarLesson.findMany({ where: { date: dated, masterLessonId: { in: [...successorLeads.keys()] }, ...stoodInOn }, select: { id: true } });

@@ -180,7 +180,7 @@ describe("Överlämningens ord", () => {
 
   // A pass the successor is kept off by a decision about an absence is nobody's: it is in neither list, so the page says it by itself, and no longer once the run is put back.
   it("says how many passes the run left with no teacher, and not once it is being put back", () => {
-    expect(runPanel({ openCount: 2 }).textContent).toContain("2 pass står utan lärare, eftersom efterträdaren är borta de dagarna enligt beslut om frånvaro.");
+    expect(runPanel({ openCount: 2 }).textContent).toContain("Överlämningen lämnade 2 pass utan lärare, eftersom beslut om frånvaro sade att efterträdaren var borta de dagarna. Vikarietavlan visar hur det står nu.");
     cleanup();
     expect(runPanel({ openCount: 0 }).textContent).not.toContain("utan lärare");
     cleanup();
