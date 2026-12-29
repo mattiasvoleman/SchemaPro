@@ -193,6 +193,11 @@ describe('dayRulesFindings, PUB_RAST_BEFORE', () => {
 
   beforeEach(() => {
     reading();
+    tx.studentGroup.findMany.mockResolvedValue([
+      { id: '7A', name: '7A', kind: 'CLASS', halfOfId: null },
+      { id: '7B', name: '7B', kind: 'CLASS', halfOfId: null },
+      { id: 'Sp7', name: 'Sp7', kind: 'TEACHING_GROUP', halfOfId: null },
+    ] as never);
     tx.user.findMany.mockResolvedValue([] as never);
     tx.studentGroupMember.findMany.mockResolvedValue([] as never);
   });
@@ -201,6 +206,11 @@ describe('dayRulesFindings, PUB_RAST_BEFORE', () => {
     given({ rasts: [ASKS], lessons: [before(), after(), after({ id: 'tue', day: 2 }), before({ id: 'wed', day: 3 })] });
     await expect(labels()).resolves.toEqual([['7A, tis: ingen lektion före Rasten', '7A']]);
     expect((await found())!.count).toBe(1);
+  });
+
+  it('asks every school day, Friday too', async () => {
+    given({ rasts: [ASKS], lessons: [after({ id: 'fri', day: 5 })] });
+    await expect(labels()).resolves.toEqual([['7A, fre: ingen lektion före Rasten', '7A']]);
   });
 
   it('is not asked of a school whose rasts ask for no lesson before them', async () => {

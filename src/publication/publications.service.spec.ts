@@ -888,6 +888,59 @@ describe('PublicationsService (DIRECT)', () => {
     expect(recordedReads(tx)).toEqual([{ kind: 'EMPLOYMENT', channel: 'WEB', ids: ['teacher-anna', 'teacher-bo'] }]);
   });
 
+  /**
+   * PUB_TEACHER_DAY's lines read from the post (L2d): a preview, a publication and the history each give a reader without HR-läs the sentence without the teacher, record the
+   * read all the same, and leave the stored row as it was judged.
+   */
+  describe('a line read from a teacher’s post is given by who reads it', () => {
+    const NAMED = 'Anna Ek: fler undervisningsdagar i veckan än tjänsten tillåter';
+    const UNNAMED = 'En lärare: fler undervisningsdagar i veckan än tjänsten tillåter (namnet visas för den som har HR-läs)';
+    const WITHOUT_HR = { adminProfile: 'SCHEMALAGGARE', hrRead: false } as const;
+    const dayLines = (gates: ReadonlyArray<{ code: string; items: unknown[] }>) => gates.find((gate) => gate.code === 'PUB_TEACHER_DAY')!.items;
+
+    beforeEach(() => {
+      tx.masterLesson.findMany.mockResolvedValue([lesson(), lesson({ id: 'm2', dayOfWeek: 3 })]);
+      const otherwise = tx.$queryRaw.getMockImplementation();
+      tx.$queryRaw.mockImplementation(((strings: TemplateStringsArray, ...values: unknown[]) =>
+        Array.isArray(strings) && strings.join('').includes('"TeacherEmployments" e')
+          ? Promise.resolve([
+              { teacherId: 'tea', teacherName: 'Anna Ek', maxTeachingMinutesPerDay: null, maxTeachingDaysPerWeek: 1, maxConsecutiveTeachingMinutes: null, consecutiveBreakMinutes: null },
+            ])
+          : ((otherwise as ((...args: unknown[]) => unknown) | undefined)?.(strings, ...values) ?? Promise.resolve([]))) as never);
+    });
+
+    const employmentReads = () => recordedReads(tx).filter((read) => read.kind === 'EMPLOYMENT');
+
+    it('names the teacher to one with HR-läs, in a preview and in a publication', async () => {
+      const preview = await service.preview({ academicYearId: YEAR_ID }, testUser());
+      expect(dayLines(preview.gates)).toEqual([{ label: NAMED, teacherId: 'tea', post: true }]);
+      const outcome = await service.publish({ academicYearId: YEAR_ID, acknowledgeWarnings: true }, testUser());
+      expect(dayLines(outcome.gates)).toEqual([{ label: NAMED, teacherId: 'tea', post: true }]);
+      expect(dayLines(outcome.publication.gates)).toEqual([{ label: NAMED, teacherId: 'tea', post: true }]);
+    });
+
+    it('names nobody to one without, records the read all the same, and stores what was judged', async () => {
+      const user = testUser(WITHOUT_HR);
+      const preview = await service.preview({ academicYearId: YEAR_ID }, user);
+      expect(dayLines(preview.gates)).toEqual([{ label: UNNAMED, post: true }]);
+      const outcome = await service.publish({ academicYearId: YEAR_ID, acknowledgeWarnings: true }, user);
+      expect(dayLines(outcome.gates)).toEqual([{ label: UNNAMED, post: true }]);
+      expect(dayLines(outcome.publication.gates)).toEqual([{ label: UNNAMED, post: true }]);
+      expect(employmentReads().map((read) => read.ids)).toEqual([['tea'], ['tea']]);
+      expect(dayLines(created()[0]!.gates as never)).toEqual([{ label: NAMED, teacherId: 'tea', post: true, unnamed: UNNAMED }]);
+    });
+
+    it('reads the history back by the same rule', async () => {
+      const gate = { code: 'PUB_TEACHER_DAY', severity: 'INFO', count: 1, items: [{ label: NAMED, teacherId: 'tea', post: true, unnamed: UNNAMED }], params: {} };
+      tx.timetablePublication.findMany.mockResolvedValue([
+        { ...storedRow({ kind: 'PUBLISH', outcome: 'PUBLISHED', publishMode: 'DIRECT', validFrom: day('2026-09-14'), validTo: day('2027-06-11'), gates: [gate] }), publishedAt: new Date('2026-09-10T08:00:00Z') },
+      ]);
+      expect(dayLines((await service.timeline(YEAR_ID, testUser())).publications[0]!.gates)).toEqual([{ label: NAMED, teacherId: 'tea', post: true }]);
+      expect(dayLines((await service.timeline(YEAR_ID, testUser(WITHOUT_HR))).publications[0]!.gates)).toEqual([{ label: UNNAMED, post: true }]);
+      expect(employmentReads().map((read) => read.ids)).toEqual([['tea'], ['tea']]);
+    });
+  });
+
   it('has the check of a post with more lessons in some week than it gives among the checks of a preview (PUB_EXTRA_LESSONS)', async () => {
     tx.masterLesson.findMany.mockResolvedValue([lesson(), lesson({ id: 'm2', dayOfWeek: 3, endDate: day('2026-12-18') })]);
     // The unstaffed check reads posts too: only the read of this check, which asks for the lessons a week, is answered.

@@ -10,6 +10,7 @@ import { runsBetween } from '../calendar/lesson-recurrence';
 import { readLunchBreakRule } from '../calendar/lunch-break-reads';
 import { ConflictReads } from '../calendar/conflict-reads';
 import { addDays, dayOf, parseDay, readClosedWeeks, readYearSchoolDays } from '../calendar/school-weeks';
+import { halfPairs, type GroupHalf } from '../common/class-halves';
 import { readLunchYear } from '../common/lunch-year-reads';
 import { readSharedMode, readSharedSeats } from '../common/shared-rooms.reader';
 import { distributionBreaches, effectiveDistribution, hasDistributionRule, type DistributionRule } from '../common/subject-distribution';
@@ -599,7 +600,13 @@ export async function dayRulesFindings(
     } catch (error) {
       if (!(error instanceof ConflictException)) throw error;
     }
-    const groupIds = [...new Set(lessons.flatMap((lesson) => lesson.groups.map((group) => group.id)))];
+    // The rule of a lesson before a rast is the CLASS's, as the generator asks it: every class of the year, whether or not a lesson names it. Its halves are read beside it, for who is in
+    // none of them is a question about all of them.
+    const yearGroups = asksALessonBefore(rasts) ? await tx.studentGroup.findMany({ where: { academicYearId }, select: { id: true, name: true, kind: true, halfOfId: true } }) : [];
+    const classes = yearGroups.filter((group) => group.kind === 'CLASS');
+    const groupIds = [
+      ...new Set([...lessons.flatMap((lesson) => lesson.groups.map((group) => group.id)), ...classes.map((group) => group.id), ...yearGroups.filter((group) => group.halfOfId !== null).map((group) => group.id)]),
+    ];
     const { spans, frames } = await readBoardFacts(tx, {
       academicYearId,
       schoolId,
@@ -621,12 +628,11 @@ export async function dayRulesFindings(
     findings.push({ code: 'PUB_RAST', count: entries.length, entries });
 
     if (asksALessonBefore(rasts)) {
-      const sharers = await sharersOfGroups(tx, basis, groupIds);
+      const sharers = await sharersOfGroups(tx, basis, groupIds, yearGroups);
       const lunch = lunchRuleOfSetting(await tx.lunchSetting.findUnique({ where: { schoolId }, select: { lunchEnabled: true, lunchStartTime: true, lunchEndTime: true, lunchMinutes: true } }));
       const servings = lunch === null ? [] : (await readLunchYear(tx, { academicYearId, schoolId })).servings.map((row) => ({ min: row.minGrade, max: row.maxGrade, day: row.dayOfWeek, start: row.startMinutes, end: row.endMinutes }));
-      const groupNames = new Map(lessons.flatMap((lesson) => lesson.groups.map((group) => [group.id, group.name] as const)));
       const missing: Array<{ groupId: string; name: string; day: number; rast: string }> = [];
-      for (const groupId of groupIds) {
+      for (const { id: groupId, name } of classes) {
         const span = spans.get(groupId);
         if (!span) continue;
         const members = sharers.get(groupId) ?? new Set([groupId]);
@@ -637,7 +643,7 @@ export async function dayRulesFindings(
             .filter((lesson) => lesson.day === weekday && lesson.groups.some((group) => members.has(group.id)))
             .map((lesson) => ({ id: lesson.id, dayOfWeek: lesson.day, startMinutes: lesson.start, endMinutes: lesson.end, recurrence: lesson.recurrence, startDate: lesson.startDate, endDate: lesson.endDate }));
           const lost = lessonBeforeLost(stretches, [], held, { startDate: range.from, endDate: range.to });
-          if (lost) missing.push({ groupId, name: groupNames.get(groupId)!, day: weekday, rast: lost.rast });
+          if (lost) missing.push({ groupId, name, day: weekday, rast: lost.rast });
         }
       }
       const rows = missing.sort((a, b) => a.name.localeCompare(b.name, 'sv') || a.day - b.day).map((found): GateEntry => ({ label: `${found.name}, ${WEEKDAY[found.day]}: ingen lektion före ${found.rast}`, groupId: found.groupId }));
@@ -676,29 +682,35 @@ export async function dayRulesFindings(
   return findings;
 }
 
-/** A post with a distribution rule of its own or of its subject ('D'), or a teacher with a rule of their day ('T'), as weekRulesFindings reads both in one statement. */
-interface WeekRuleRow {
-  kind: 'D' | 'T';
-  studentGroupId: string | null;
-  subjectId: string | null;
-  ownDistribution: boolean | null;
+/** A post with a distribution rule of its own or of its subject. */
+interface PostRuleRow {
+  studentGroupId: string;
+  subjectId: string;
+  ownDistribution: boolean;
   maxLessonsPerDay: number | null;
   minDaysBetween: number | null;
   subjectMaxLessonsPerDay: number | null;
   subjectMinDaysBetween: number | null;
-  teacherId: string | null;
-  teacherName: string | null;
+}
+
+/** A teacher of a written lesson with a rule of their day. */
+interface TeacherRuleRow {
+  teacherId: string;
+  teacherName: string;
   maxTeachingMinutesPerDay: number | null;
   maxTeachingDaysPerWeek: number | null;
   maxConsecutiveTeachingMinutes: number | null;
   consecutiveBreakMinutes: number | null;
 }
 
+const IN_A_ROW = 'längre undervisning i följd än tjänsten tillåter';
+const TOO_MANY_DAYS = 'fler undervisningsdagar i veckan än tjänsten tillåter';
+
 /**
  * PUB_DISTRIBUTION and PUB_TEACHER_DAY (L2d): the posts whose week breaks their ämnesfördelning, and the teachers whose week breaks a rule of their day, among the lessons this publication
  * writes. Week by week over the days of the range, by the two functions the warnings of a hand edit ask (distributionBreaches, teacherDayBreaches); a förläggning that no lesson stands for
  * is not written by a publication and is not counted, as the other checks of the list. No figure of a post is said, to any reader: the days and the stretch are HR's (the entry says `post`,
- * and the service records the read). The lessons are the publish's own, so the rules cost one statement.
+ * the service records the read, and gatesFor leaves the teacher out for a reader without HR-läs). The lessons are the publish's own, so the rules cost two statements.
  */
 export async function weekRulesFindings(tx: PrismaClient, academicYearId: string, lessons: readonly GateLesson[], range: { from: string; to: string }): Promise<GateFinding[]> {
   const from = new Date(`${range.from}T00:00:00.000Z`);
@@ -723,15 +735,15 @@ export async function weekRulesFindings(tx: PrismaClient, academicYearId: string
   if (written.length === 0) return [];
 
   const teacherIds = [...new Set(written.flatMap(({ lesson }) => [lesson.teacherId, lesson.coTeacherId]).filter((id): id is string => id !== null))];
-  const rows = await tx.$queryRaw<WeekRuleRow[]>`
-    SELECT 'D' AS "kind", r."studentGroupId"::text AS "studentGroupId", r."subjectId"::text AS "subjectId", r."ownDistribution", r."maxLessonsPerDay", r."minDaysBetween",
-           s."maxLessonsPerDay" AS "subjectMaxLessonsPerDay", s."minDaysBetween" AS "subjectMinDaysBetween", NULL::text AS "teacherId", NULL::text AS "teacherName",
-           NULL::int AS "maxTeachingMinutesPerDay", NULL::int AS "maxTeachingDaysPerWeek", NULL::int AS "maxConsecutiveTeachingMinutes", NULL::int AS "consecutiveBreakMinutes"
+  // Two statements: the posts are keyed by their class, and a statement that also named "Users" would read as a read of pupils' home classes (roster-readers.inventory.spec.ts).
+  const postRows = await tx.$queryRaw<PostRuleRow[]>`
+    SELECT r."studentGroupId"::text AS "studentGroupId", r."subjectId"::text AS "subjectId", r."ownDistribution", r."maxLessonsPerDay", r."minDaysBetween",
+           s."maxLessonsPerDay" AS "subjectMaxLessonsPerDay", s."minDaysBetween" AS "subjectMinDaysBetween"
       FROM "TeachingRequirements" r
       JOIN "Subjects" s ON s."id" = r."subjectId"
-     WHERE r."academicYearId" = ${academicYearId}::uuid AND (r."ownDistribution" OR s."maxLessonsPerDay" IS NOT NULL OR s."minDaysBetween" IS NOT NULL)
-    UNION ALL
-    SELECT 'T', NULL, NULL, NULL, NULL, NULL, NULL, NULL, u."id"::text, u."firstName" || ' ' || u."lastName",
+     WHERE r."academicYearId" = ${academicYearId}::uuid AND (r."ownDistribution" OR s."maxLessonsPerDay" IS NOT NULL OR s."minDaysBetween" IS NOT NULL)`;
+  const teacherRows = await tx.$queryRaw<TeacherRuleRow[]>`
+    SELECT u."id"::text AS "teacherId", u."firstName" || ' ' || u."lastName" AS "teacherName",
            w."maxTeachingMinutesPerDay", e."maxTeachingDaysPerWeek", e."maxConsecutiveTeachingMinutes", e."consecutiveBreakMinutes"
       FROM "Users" u
       LEFT JOIN "TeacherWorkRules" w ON w."userId" = u."id" AND w."maxTeachingMinutesPerDay" IS NOT NULL
@@ -740,20 +752,19 @@ export async function weekRulesFindings(tx: PrismaClient, academicYearId: string
      WHERE u."id" = ANY(${teacherIds}::uuid[]) AND (w."id" IS NOT NULL OR e."id" IS NOT NULL)`;
 
   const posts = new Map<string, DistributionRule>();
+  for (const row of postRows ?? []) {
+    const rule = effectiveDistribution(row, { maxLessonsPerDay: row.subjectMaxLessonsPerDay, minDaysBetween: row.subjectMinDaysBetween });
+    if (hasDistributionRule(rule)) posts.set(`${row.studentGroupId}|${row.subjectId}`, rule);
+  }
   const teachers: Array<{ id: string; name: string; rule: TeacherDayRule }> = [];
-  for (const row of rows ?? []) {
-    if (row.kind === 'D') {
-      const rule = effectiveDistribution(row, { maxLessonsPerDay: row.subjectMaxLessonsPerDay, minDaysBetween: row.subjectMinDaysBetween });
-      if (hasDistributionRule(rule)) posts.set(`${row.studentGroupId}|${row.subjectId}`, rule);
-    } else {
-      const rule: TeacherDayRule = {
-        maxTeachingMinutesPerDay: row.maxTeachingMinutesPerDay,
-        maxTeachingDaysPerWeek: row.maxTeachingDaysPerWeek,
-        maxConsecutiveTeachingMinutes: row.maxConsecutiveTeachingMinutes,
-        consecutiveBreakMinutes: row.consecutiveBreakMinutes,
-      };
-      if (hasTeacherDayRule(rule)) teachers.push({ id: row.teacherId!, name: row.teacherName!, rule });
-    }
+  for (const row of teacherRows ?? []) {
+    const rule: TeacherDayRule = {
+      maxTeachingMinutesPerDay: row.maxTeachingMinutesPerDay,
+      maxTeachingDaysPerWeek: row.maxTeachingDaysPerWeek,
+      maxConsecutiveTeachingMinutes: row.maxConsecutiveTeachingMinutes,
+      consecutiveBreakMinutes: row.consecutiveBreakMinutes,
+    };
+    if (hasTeacherDayRule(rule)) teachers.push({ id: row.teacherId, name: row.teacherName, rule });
   }
 
   const ofPost = new Map<string, typeof written>();
@@ -774,6 +785,7 @@ export async function weekRulesFindings(tx: PrismaClient, academicYearId: string
     }
   }
 
+  const unnamed = (what: string): string => `En lärare: ${what} (namnet visas för den som har HR-läs)`;
   const days: Array<{ name: string; entry: GateEntry }> = [];
   for (const { id, name, rule } of teachers) {
     const theirs = written.filter(({ lesson }) => lesson.teacherId === id || lesson.coTeacherId === id).map((one) => one.held);
@@ -782,8 +794,8 @@ export async function weekRulesFindings(tx: PrismaClient, academicYearId: string
         breach.kind === 'DAILY_CAP'
           ? { label: `${name}, ${WEEKDAY[breach.dayOfWeek]}: över arbetstidsregelns tak för undervisning per dag`, teacherId: id }
           : breach.kind === 'CONSECUTIVE'
-            ? { label: `${name}, ${WEEKDAY[breach.dayOfWeek]}: längre undervisning i följd än tjänsten tillåter`, teacherId: id, post: true }
-            : { label: `${name}: fler undervisningsdagar i veckan än tjänsten tillåter`, teacherId: id, post: true };
+            ? { label: `${name}, ${WEEKDAY[breach.dayOfWeek]}: ${IN_A_ROW}`, teacherId: id, post: true, unnamed: unnamed(IN_A_ROW) }
+            : { label: `${name}: ${TOO_MANY_DAYS}`, teacherId: id, post: true, unnamed: unnamed(TOO_MANY_DAYS) };
       days.push({ name, entry });
     }
   }
@@ -796,15 +808,23 @@ export async function weekRulesFindings(tx: PrismaClient, academicYearId: string
   ];
 }
 
-/** group -> itself and every group of `groupIds` that holds a pupil of it. */
-async function sharersOfGroups(tx: PrismaClient, basis: RosterBasis, groupIds: readonly string[]): Promise<Map<string, Set<string>>> {
+/** group -> itself, every group of `groupIds` that holds a pupil of it, and what the halves of a class add before its pupils are placed (class-halves.ts). */
+async function sharersOfGroups(tx: PrismaClient, basis: RosterBasis, groupIds: readonly string[], groups: readonly GroupHalf[]): Promise<Map<string, Set<string>>> {
   const { home, teaching } = await new ConflictReads().pupilsOf(tx, basis, groupIds);
   const groupsOf = new Map<string, Set<string>>();
-  const hold = (studentId: string, groupId: string) => (groupsOf.get(studentId) ?? groupsOf.set(studentId, new Set()).get(studentId)!).add(groupId);
+  const membersOf = new Map<string, Set<string>>();
+  const hold = (studentId: string, groupId: string) => {
+    (groupsOf.get(studentId) ?? groupsOf.set(studentId, new Set()).get(studentId)!).add(groupId);
+    (membersOf.get(groupId) ?? membersOf.set(groupId, new Set()).get(groupId)!).add(studentId);
+  };
   for (const row of home) if (row.studentGroupId) hold(row.id, row.studentGroupId);
   for (const row of teaching) hold(row.studentId, row.studentGroupId);
   const sharers = new Map<string, Set<string>>(groupIds.map((id) => [id, new Set([id])]));
-  for (const groups of groupsOf.values()) for (const one of groups) for (const other of groups) sharers.get(one)?.add(other);
+  for (const held of groupsOf.values()) for (const one of held) for (const other of held) sharers.get(one)?.add(other);
+  for (const [first, second] of halfPairs(groups, membersOf, groupsOf)) {
+    sharers.get(first)?.add(second);
+    sharers.get(second)?.add(first);
+  }
   return sharers;
 }
 

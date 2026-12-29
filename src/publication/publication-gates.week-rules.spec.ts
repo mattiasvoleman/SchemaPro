@@ -1,6 +1,6 @@
 import type { PrismaClient } from '@prisma/client';
 import { createTxMock, type TxMock } from '../../test/utils/prisma-mock';
-import { DEFAULT_GATE_POLICY, settleGates } from './publication-gates';
+import { DEFAULT_GATE_POLICY, gatesFor, settleGates } from './publication-gates';
 import { weekRulesFindings, type GateLesson } from './publication-gates.reader';
 
 /**
@@ -49,7 +49,9 @@ const teacher = (over: Record<string, unknown> = {}) => ({ ...EMPTY, kind: 'T', 
 
 let tx: TxMock;
 const ask = async (rules: unknown[], lessons: GateLesson[], range = RANGE) => {
-  tx.$queryRaw.mockResolvedValue(rules as never);
+  // Two statements: the posts' rules, and the teachers'. Each is answered its own rows.
+  tx.$queryRaw.mockImplementation(((strings: TemplateStringsArray) =>
+    Promise.resolve((rules as Array<{ kind: 'D' | 'T' }>).filter((row) => row.kind === (strings.join('').includes('"TeachingRequirements"') ? 'D' : 'T')))) as never);
   return weekRulesFindings(tx as unknown as PrismaClient, 'y26', lessons, range);
 };
 const labels = async (...given: Parameters<typeof ask>) => (await ask(...given)).map((finding) => [finding.code, (finding.entries ?? []).map((entry) => entry.label)]);
@@ -114,8 +116,8 @@ describe('weekRulesFindings, PUB_TEACHER_DAY', () => {
       [...long, lesson('c', { dayOfWeek: 2 })],
     );
     expect(days!.entries).toEqual([
-      { label: 'Anna Ek, mån: längre undervisning i följd än tjänsten tillåter', teacherId: 'anna', post: true },
-      { label: 'Anna Ek: fler undervisningsdagar i veckan än tjänsten tillåter', teacherId: 'anna', post: true },
+      { label: 'Anna Ek, mån: längre undervisning i följd än tjänsten tillåter', teacherId: 'anna', post: true, unnamed: 'En lärare: längre undervisning i följd än tjänsten tillåter (namnet visas för den som har HR-läs)' },
+      { label: 'Anna Ek: fler undervisningsdagar i veckan än tjänsten tillåter', teacherId: 'anna', post: true, unnamed: 'En lärare: fler undervisningsdagar i veckan än tjänsten tillåter (namnet visas för den som har HR-läs)' },
     ]);
     expect(JSON.stringify(days)).not.toMatch(/120|30|\b1\b/);
   });
@@ -128,10 +130,29 @@ describe('weekRulesFindings, PUB_TEACHER_DAY', () => {
     ]);
   });
 
-  it('asks the rules in one statement, of the teachers of the lessons written', async () => {
+  it('names a teacher for a limit of their post only to a reader with HR-läs, and puts those lines last for the others', async () => {
+    const findings = await ask(
+      [teacher({ maxTeachingDaysPerWeek: 1 }), teacher({ teacherId: 'bo', teacherName: 'Bo Ås', maxTeachingMinutesPerDay: 30 })],
+      [...long, lesson('c', { dayOfWeek: 2 })],
+    );
+    const items = settleGates(findings, DEFAULT_GATE_POLICY);
+    const shown = (showsHr: boolean) => gatesFor(items, showsHr).find((gate) => gate.code === 'PUB_TEACHER_DAY')!;
+    expect(shown(true).items).toEqual([
+      { label: 'Anna Ek: fler undervisningsdagar i veckan än tjänsten tillåter', teacherId: 'anna', post: true },
+      { label: 'Bo Ås, mån: över arbetstidsregelns tak för undervisning per dag', teacherId: 'bo' },
+    ]);
+    expect(shown(false).items).toEqual([
+      { label: 'Bo Ås, mån: över arbetstidsregelns tak för undervisning per dag', teacherId: 'bo' },
+      { label: 'En lärare: fler undervisningsdagar i veckan än tjänsten tillåter (namnet visas för den som har HR-läs)', post: true },
+    ]);
+    expect(shown(false).count).toBe(2);
+    expect(JSON.stringify(shown(false))).not.toMatch(/Anna|anna/);
+  });
+
+  it('asks the rules in two statements, the teachers’ of the teachers of the lessons written', async () => {
     await ask([], [...long, lesson('p', { teacherId: 'cia', isParked: true })]);
-    expect(tx.$queryRaw).toHaveBeenCalledTimes(1);
-    const [, ...values] = tx.$queryRaw.mock.calls[0] as unknown as [unknown, ...unknown[]];
+    expect(tx.$queryRaw).toHaveBeenCalledTimes(2);
+    const [, ...values] = tx.$queryRaw.mock.calls[1] as unknown as [unknown, ...unknown[]];
     expect(values).toContainEqual(['anna', 'bo']);
   });
 

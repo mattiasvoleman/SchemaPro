@@ -33,6 +33,7 @@ import { claimYearPublication, enterGrundschemaWrite, enterPublication } from '.
 import {
   DEFAULT_GATE_POLICY,
   GATE_POLICY_KEYS,
+  gatesFor,
   gateVerdict,
   refusesAnything,
   settleGates,
@@ -274,7 +275,7 @@ function toRow(row: StoredPublication): PublicationRow {
 const DRAFT_PUBLISH_TIMEOUT_MS = 240_000;
 const PUBLISH_TIMEOUT_MS = 120_000;
 
-/** The teachers the gates name for a limit of their post (PUB_TEACHER_DAY, HR data). */
+/** The teachers the gates name for a limit of their post (PUB_TEACHER_DAY, HR data). Asked of the gates as stored or judged: what a reader is given (gatesFor) may name nobody. */
 const postTeachersOf = (gates: readonly GateItem[]): string[] =>
   gates.filter((gate) => gate.code === 'PUB_TEACHER_DAY').flatMap((gate) => gate.items.flatMap((item) => (item.post && item.teacherId ? [item.teacherId] : [])));
 
@@ -392,7 +393,7 @@ export class PublicationsService {
       return {
         academicYearId,
         today,
-        publications,
+        publications: publications.map((publication) => ({ ...publication, gates: gatesFor(publication.gates, readsHr(user)) })),
         segments,
         validNow: now?.publicationId ?? null,
       };
@@ -441,7 +442,7 @@ export class PublicationsService {
       ),
     );
     await this.recordPostReads(user, preview.gates);
-    return preview;
+    return { ...preview, gates: gatesFor(preview.gates, readsHr(user)) };
   }
 
   async publish(dto: PublishTimetableDto, user: AuthenticatedUser): Promise<PublicationOutcome> {
@@ -517,7 +518,8 @@ export class PublicationsService {
       // Versioner open reads the list again on hearing of it (g520 L-7): only the administrators hear, for the staff room's timetable has not changed.
       if (attempt.mode === 'DRAFT') this.realtime.notifyMasterTimetableChanged(schoolId);
       else this.realtime.notifyMasterTimetableChanged(schoolId, { draft: true });
-      return attempt.outcome;
+      const { outcome } = attempt;
+      return { ...outcome, gates: gatesFor(outcome.gates, readsHr(user)), publication: { ...publication, gates: gatesFor(publication.gates, readsHr(user)) } };
     }
     if (attempt.kind === 'unacknowledged') {
       throw new ConflictException({

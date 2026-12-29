@@ -288,6 +288,17 @@ describe("Ta in", () => {
     expect(screen.getByRole("button", { name: /^Föreslå$/ })).toBeTruthy();
   });
 
+  it("says that a rule has changed, not the schedule, where the gateway says which", async () => {
+    apply.mockRejectedValue(new ApiError(409, "stale", "BOARD_FILL_STALE", { reason: "RULES" }));
+    view();
+    await screen.findByRole("option", { name: "7A (3 kvar)" });
+    pressed(/^Föreslå$/);
+    await screen.findByText(/Lade 2 av 3/);
+    pressed(/^Ta in i schemat$/);
+    expect(await screen.findByText("En regel, en rast eller en klasslista har ändrats sedan förslaget gjordes. Ingenting skrevs. Föreslå igen.")).toBeTruthy();
+    expect(fillPreview.get()).toBeNull();
+  });
+
   it("says a time the judge no longer lets through is that, and keeps nothing", async () => {
     apply.mockRejectedValue(new ApiError(409, "refused", "MASTER_LESSON_REFUSED"));
     view();

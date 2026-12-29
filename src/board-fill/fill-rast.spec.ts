@@ -106,6 +106,15 @@ describe('the single bricks of a school whose rast asks for a lesson before it',
     expect(plan.alsoCosted.map((brick) => brick.key).sort()).toEqual(['x', 'y']);
   });
 
+  it('names, among the bricks it weighed, one the judge refused while laying and the second round never asked of the judge', async () => {
+    // Z is free on Friday 08:00–09:00 alone and the judge refuses it there. The repair then moves Y into that hour, so the second round finds Z no free start and weighs nothing: the
+    // teacher's day was still counted, and that read of their post is recorded (EMPLOYMENT) from this list.
+    const world = worldWith({ constraints: [...onlyAfterTheRast('A', 5), ...[1, 2, 3, 4].map((day) => closed('Z', day)), closed('Z', 5, 540, 840)] });
+    const plan = await run(world, [...bricks(), brickOf('z', 'Z')], { judge: async (candidate) => candidate.brick.key !== 'z' });
+    expect(left(plan)).toEqual([['z', 'NO_FREE_START']]);
+    expect(plan.alsoCosted.map((brick) => brick.key).sort()).toEqual(['x', 'y', 'z']);
+  });
+
   it('gives the later brick back when nothing can be moved there, and asks it again with the requirement', async () => {
     const plan = await run(friday(), [brickOf('x', 'A')]);
     expect(plan.placed).toEqual([]);

@@ -1,6 +1,6 @@
 import type { PrismaClient } from '@prisma/client';
 import { capWeeksFor, capWeeksOfYear, dayCapPassed, isDatedLesson, type CapLesson, type CapWeek } from './board-day-cap';
-import { asksALessonBefore } from './board-rast-before';
+import { askedTimesOf } from './board-rast-before';
 import { rastBlocksOf, rastHit, rastTaken, type RastBlock } from './board-rasts';
 import type { ConflictReads } from './conflict-reads';
 import type { JudgeItem, JudgeWorld, LessonRefusalParams } from './lesson-judge';
@@ -89,7 +89,8 @@ export async function dayRulesOfItems(input: DayRuleInput): Promise<Map<number, 
   const rasts = await reads.rastsOfSchool(world.schoolId, async () =>
     tx.rast.findMany({ where: { schoolId: world.schoolId }, select: { name: true, minGradeLevel: true, maxGradeLevel: true, dayOfWeek: true, startTime: true, endTime: true, requiresLessonBefore: true } }),
   );
-  if (asksALessonBefore(rasts)) noteAskingRast(tx);
+  const asked = askedTimesOf(rasts);
+  if (asked !== null) noteAskingRast(tx, asked);
   const cap = input.capByCaller ? null : await dayCapOf(tx, world.schoolId, reads);
 
   const hits: Hit[] = [];

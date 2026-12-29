@@ -167,6 +167,8 @@ export interface GateEntry {
   teacherId?: string;
   /** The entry is read from the teacher's post (TeacherEmployments, HR): showing it is a read of theirs, recorded as EMPLOYMENT. */
   post?: true;
+  /** An entry read from the post, said without the teacher: what a reader without HR-läs is given (gatesFor). Stored with the publication, and never handed out. */
+  unnamed?: string;
   calendarLessonId?: string;
   from?: string;
   to?: string;
@@ -219,6 +221,18 @@ export function settleGates(findings: readonly GateFinding[], policy: GatePolicy
       SEVERITY_ORDER[a.severity] - SEVERITY_ORDER[b.severity] ||
       (ORDER.get(a.code) ?? 0) - (ORDER.get(b.code) ?? 0),
   );
+}
+
+/**
+ * The list as this reader is given it. A line read from a teacher's post says that the teacher has a limit on their days or on teaching in a row, so it names the teacher only to a
+ * reader with HR-läs (hr-visibility.ts readsHr); the others get the sentence without name, id or weekday, as the generator's notes are given (work-days.ts), after the named lines so
+ * that the place in the list says nothing of whose it is. The names are kept in the publication's row, so this is asked at every answer: a preview, a publication and the history.
+ */
+export function gatesFor(gates: readonly GateItem[], showsHr: boolean): GateItem[] {
+  return gates.map((gate) => {
+    const items = gate.items.map(({ unnamed, ...entry }): GateEntry => (showsHr || !entry.post ? entry : { label: unnamed ?? '', post: true }));
+    return { ...gate, items: showsHr ? items : [...items.filter((entry) => !entry.post), ...items.filter((entry) => entry.post)] };
+  });
 }
 
 export interface GateVerdict {

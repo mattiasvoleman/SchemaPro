@@ -223,7 +223,7 @@ export async function fillByMoving(
         const way = other && !other.closed && (own.closed || other.lessons.length < own.lessons.length) ? other : own;
         if (way.closed || way.lessons.length > movable || way.lessons.some((blocker) => context.unitOf.get(blocker.id)?.locked !== false)) continue;
         // A day that stays full with what stands there gone is no time to search ("Max lektioner per dag"): it would take the place of one that can be opened.
-        if (context.countedRefusal(context.landingsOf(unit, to), new Set([lesson.id, ...way.lessons.map((blocker) => blocker.id)])) !== null) continue;
+        if (context.countedRefusal(context.landingsOf(unit, to), new Set([lesson.id, ...way.lessons.map((blocker) => blocker.id)]), way.lessons.length === 0) !== null) continue;
         const costed = costOf(possible, subject, { dayOfWeek, startMinutes, rooms: new Map([[lesson.id, lesson.roomId]]), roomChanged: false });
         targets.push({ dayOfWeek, startMinutes, inTheWay: way.lessons.length, score: costed.score });
       }

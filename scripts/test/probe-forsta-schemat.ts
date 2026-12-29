@@ -21,6 +21,8 @@
  *   (fs-n) ändras brädet före varje annan skrivning läggs ändå allt; ändras det före varje skrivning slutar körningen med FIRST_SCHEDULE_BOARD_BUSY och går att fortsätta (M2);
  *   (fs-o) körningens version tas inte bort medan den går; är den borttagen efteråt går körningen inte att fortsätta (L2);
  *   (fs-p) panelens läsning säger att något har publicerats sedan körningens version sparades, också för en läsare, och inte av en påfyllning (L3).
+ *   (fs-q) en lektion körningen lagt utan sal får fältets bästa lediga på sin tid och står kvar som körningens; med alla salar stängda då blir den utan, och en lektion skolan
+ *          skrivit sedan körningen lämnas.
  *
  * Ett eget skolspår (slug `probe-forsta-schemat`) som tas bort.
  */
@@ -725,6 +727,60 @@ async function main() {
       assert.deepEqual(await of(), { [hand]: [false, false, false], [locked]: [false, true, false] });
       await service.undo(runId, {}, a.caller);
       assert.deepEqual(await content(), parked);
+    });
+
+    await check('(fs-q) a lesson the run laid with no room gets the best free one at its time and stays the run\u2019s; with every room closed it stays without; one the school has written is left', async () => {
+      await reset();
+      const version = await api.withRls(a.caller, (tx) => versions.snapshotInTransaction(tx, a.year, FIRST_SCHEDULE_VERSION_NAME, a.caller));
+      const runId = (
+        await q<{ id: string }>(
+          `INSERT INTO "FirstScheduleRuns" ("schoolId", "academicYearId", "status", "versionId", "boardState", "claimedBy") VALUES ($1, $2, 'RUNNING', $3, $4, 'probe') RETURNING id`,
+          [a.school, a.year, version.id, await state()],
+        )
+      )[0]!.id;
+      const run: RunState = { runId, attempt: 1, user: a.caller, academicYearId: a.year, versionId: version.id, mayMoveStanding: false, boardState: await state(), own: new Map(), frozen: new Set(), moved: 0, laid: 0, lessons: 27 };
+      const layBare = async (classKey: string, subject: string, day: number) => {
+        const brick = (await tray.trayOfYear(a.year, undefined, a.caller)).bricks.find((entry) => entry.studentGroupId === a.classId.get(classKey) && entry.subjectId === a.subjectId.get(subject))!;
+        const hooks = writer.writeOf(run);
+        const laid = await tray.lay(
+          { academicYearId: a.year, postId: brick.postId, teacherId: brick.teacherId, minutes: brick.minutes, partKey: brick.partKey, dayOfWeek: day, startTime: '11:00', roomId: null } as never,
+          a.caller,
+          hooks.write,
+        );
+        hooks.commit();
+        return laid.lesson.id;
+      };
+      const roomOf = async (id: string) => (await q<{ roomId: string | null }>(`SELECT "roomId"::text AS "roomId" FROM "MasterLessons" WHERE id = $1`, [id]))[0]!.roomId;
+      const doors = writer.doorsFor(run, { stopping: false, lost: false, interrupted: false });
+
+      const given = await layBare('7A', 'Svenska', 3);
+      const [lesson] = await doors.roomless();
+      assert.deepEqual(lesson, { lessonId: given, dayOfWeek: 3, startMinutes: 660 });
+      const digestBefore = run.own.get(given);
+      assert.equal(await doors.giveRoom(lesson!), true);
+      assert.notEqual(await roomOf(given), null, 'a room is written');
+      assert.ok(run.own.has(given) && run.own.get(given) !== digestBefore, 'still the run\u2019s, as it stands now');
+      assert.deepEqual(await doors.roomless(), []);
+      assert.equal((await runRow(runId))['othersWroteAt'], null);
+      assert.equal((await runRow(runId))['moved'], 0);
+
+      // Every room is closed on Thursday: nothing is taken, nothing written.
+      const closed = await layBare('8A', 'Engelska', 4);
+      for (const room of a.roomId.values()) {
+        await q(
+          `INSERT INTO "AvailabilityConstraints" ("schoolId", "resourceType", "roomId", "dayOfWeek", "startTime", "endTime", type, "updatedAt") VALUES ($1, 'ROOM', $2, 4, '10:00', '13:00', 'UNAVAILABLE', now())`,
+          [a.school, room],
+        );
+      }
+      assert.equal(await doors.giveRoom((await doors.roomless())[0]!), false);
+      assert.equal(await roomOf(closed), null);
+
+      // The school writes the lesson (its lock): it is the school's, and gets no room from the run.
+      await q(`DELETE FROM "AvailabilityConstraints" WHERE "schoolId" = $1`, [a.school]);
+      const [left] = await doors.roomless();
+      await masters.update(closed, { isLocked: true } as never, a.caller);
+      assert.equal(await doors.giveRoom(left!), false);
+      assert.equal(await roomOf(closed), null);
     });
   } finally {
     await owner.query(`DELETE FROM "Schools" WHERE slug = $1`, [SLUG]);

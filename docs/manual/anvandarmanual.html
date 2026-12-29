@@ -2303,9 +2303,10 @@
     vidare på, lägger brädet det åt dig. <span class="ui">Lägg ett första
     schema</span> lägger timplanens lektioner i en körning i bakgrunden: först
     årskurs för årskurs, den högsta först, sedan det som blev över i nya varv,
-    sedan görs plats för det som inte fick plats genom att lektioner flyttas, och
-    till sist går den igenom det som ligger kvar en gång till. Du trycker inte omgång för omgång och sidan behöver
-    inte vara öppen.
+    sedan görs plats för det som inte fick plats genom att lektioner flyttas,
+    därefter går den igenom det som ligger kvar en gång till, och till sist söker
+    den sal åt de lektioner den har lagt utan. Du trycker inte omgång för omgång
+    och sidan behöver inte vara öppen.
   </p>
   <p>
     <strong>Det här ska vara klart innan.</strong> Körningen lägger det
@@ -2318,7 +2319,10 @@
     <li><strong>Tjänster</strong> (4.3): en lektion utan lärare läggs inte.</li>
     <li><strong>Salar</strong> med kapacitet, och salstyp på de salar som ämnen
       kräver (3.3). En lektion får den bästa lediga salen. Passar ingen sal
-      klassen alls läggs den utan sal.</li>
+      klassen alls läggs den utan sal. En lektion kan också hamna utan sal för
+      att ingen var ledig just då: sist i körningen får den en, om någon har
+      blivit ledig på dess tid. Lektionen flyttas inte för det, och lektioner
+      som du själv har lagt utan sal rörs inte.</li>
     <li><strong>Ramtider</strong> under
       <span class="path">Planering › Ramtider</span>. Körningen lägger lektioner
       på de dagar och tider de anger. Har skolan inga ramtider alls lägger den
@@ -2354,7 +2358,8 @@
   </ol>
   <p>
     <strong>Medan den går</strong> säger panelen var den är (omgång, årskurs,
-    varv eller att den gör plats) och hur många lektioner som ligger av hur många,
+    varv, att den gör plats eller att den söker sal) och hur många lektioner som
+    ligger av hur många,
     och brädet läses om medan den skriver. Du kan lämna sidan, stänga panelen
     eller öppna den på en annan dator: körningen går vidare i tjänsten. Står det
     att den väntar på sin tur så kör tjänsten redan två körningar, och din börjar
@@ -9254,7 +9259,10 @@
     ingenting om något har ändrats sedan förslaget gjordes: <em>Schemat har
     ändrats sedan förslaget gjordes. Ingenting skrevs. Föreslå igen.</em> Samma besked
     får du om en lektion som skulle flyttas under tiden har blivit låst,
-    parkerats eller fått ett undantag. Släpps en
+    parkerats eller fått ett undantag. Är det i stället
+    en regel, en rast eller en klasslista som har ändrats, så att veckan med förslaget
+    inte längre går ihop, säger dialogen <em>En regel, en rast eller en klasslista har
+    ändrats sedan förslaget gjordes. Ingenting skrevs. Föreslå igen.</em> Släpps en
     tid som förslaget lade inte längre igenom säger dialogen <em>En tid som
     förslaget lade släpptes inte igenom nu. Ingenting skrevs. Föreslå igen.</em>
     Körs Generera eller en återställning just då nekas Ta in, och ingenting
@@ -10138,7 +10146,8 @@
       som lunchen, <span class="ui">Lunchrast, raster och högsta antalet
       lektioner per dag</span>),
       ämnenas fördelningsregler (4.1) och lärarnas dag (4.3) där veckan inte
-      håller dem,
+      håller dem (för gränserna ur tjänsten – dagar i veckan och undervisning i
+      följd – nämns läraren bara för den som har HR-läs),
       dagsändringar som försvinner,
       halvklasser som har lektioner men inga placerade elever (3.4), avsteg från
       skolans regler i det senast tillämpade schemaförslaget när du godtagit
