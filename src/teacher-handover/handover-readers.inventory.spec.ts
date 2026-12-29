@@ -105,7 +105,8 @@ const COUNTERS: Record<string, string> = {
   'src/requirement-placements/requirement-placements.service.ts': 'reads the history (DATED above)',
   'src/board-tray/board-tray.service.ts': 'reads the history (DATED above)',
   'src/calendar/master-lessons.service.ts': 'reads the history (DATED above)',
-  'src/requirement-placements/block-placement-judge.ts': 'takes the members’ locks from locksOf',
+  'src/requirement-placements/block-placement-judge.ts': 'takes the members’ locks from its caller',
+  'src/requirement-placements/block-placements.service.ts': 'takes the members’ kept lessons from requirement-placements’ keptOf, which reads the history',
   'src/publication/publication-gates.reader.ts': 'counts lessons a week; which half pairs with which does not change the count',
   'src/board-fill/fill-release-kept.ts': 'finds the lessons that run their weeks only together; a half before a date and the one after are found whatever their teachers',
 };

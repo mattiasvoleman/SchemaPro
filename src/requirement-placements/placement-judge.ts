@@ -91,6 +91,8 @@ export type PlacementRefusalReason =
   | 'PLACEMENT'
   | 'SCHOOL_DAY'
   | 'OVER_DEMAND'
+  /** Samläsning: over the demand only with lessons the post's class sits as an extra group, which it does not see under itself: `params.shared*` name the first of them. */
+  | 'OVER_DEMAND_SHARED'
   /**
    * A half of a pair names no room (20270213090000). Refused at the save by the fit (REQUIREMENT_PLACEMENTS_DO_NOT_FIT,
    * PAIR_ROOM), so only a row another writer stored reaches the judge with it: Generera's pre-flight and the week say it.
@@ -262,6 +264,21 @@ export interface PlacementDemand {
    * asked (sharedPlacementsFitBesideLocks: Bo's lock answers Bo's lesson).
    */
   taught?: { locked: TaughtLesson[]; placed: TaughtLesson[] };
+  /**
+   * Samläsning: the covering locks without the lessons that reach the post from another class (isSharedInto), and the first of those. Present only where one does; where the rows fit without
+   * them and not with them, the row is refused as OVER_DEMAND_SHARED.
+   */
+  shared?: { lockedMinutes: number[]; lockedTaught?: TaughtLesson[]; cause: SharedCause };
+}
+
+/** A lesson a post's class sits as an extra group, as a refusal names it. `more`: how many other such lessons the post counts. */
+export interface SharedCause {
+  /** The lesson's own class. */
+  studentGroupId: string;
+  dayOfWeek: number;
+  startTime: Date;
+  endTime: Date;
+  more: number;
 }
 
 /** The sentences findConflicts gives an AVAILABILITY hit, one per resource it names. */
@@ -354,24 +371,44 @@ export async function judgePlacements(
   };
 
   // 1. The school day, and 2. the post's demand: questions about the row alone.
-  const overDemand = new Set<string>();
+  /** The posts whose rows do not fit beside their locks, with the samläst lesson that is why where one is. */
+  const overDemand = new Map<string, SharedCause | null>();
   for (const [requirementId, post] of input.demand ?? []) {
-    const fits = post.taught
-      ? sharedPlacementsFitBesideLocks(
-          { ...post.post, teacherId: post.post.teacherId ?? null },
-          post.taught.locked,
-          post.taught.placed,
-        )
-      : placementsFitBesideLocks(post.post, post.lockedMinutes, post.placed);
-    if (!fits) overDemand.add(requirementId);
+    const fits = (lockedMinutes: number[], lockedTaught: TaughtLesson[]): boolean =>
+      post.taught
+        ? sharedPlacementsFitBesideLocks({ ...post.post, teacherId: post.post.teacherId ?? null }, lockedTaught, post.taught.placed)
+        : placementsFitBesideLocks(post.post, lockedMinutes, post.placed);
+    if (fits(post.lockedMinutes, post.taught?.locked ?? [])) continue;
+    overDemand.set(requirementId, post.shared && fits(post.shared.lockedMinutes, post.shared.lockedTaught ?? []) ? post.shared.cause : null);
   }
+  // Read only when a row is refused by a samläst lesson, to name it.
+  const causes = rows.flatMap((row) => (overDemand.get(row.requirementId) ? [{ cause: overDemand.get(row.requirementId)!, subjectId: row.subjectId }] : []));
+  const [causeClasses, causeSubjects] =
+    causes.length === 0
+      ? [[], []]
+      : await Promise.all([
+          tx.studentGroup.findMany({ where: { id: { in: [...new Set(causes.map((entry) => entry.cause.studentGroupId))] } }, select: { id: true, name: true } }),
+          tx.subject.findMany({ where: { id: { in: [...new Set(causes.map((entry) => entry.subjectId))] } }, select: { id: true, name: true } }),
+        ]);
+  const sharedParams = (cause: SharedCause, subjectId: string): PlacementParams => ({
+    sharedSubject: shortened(causeSubjects.find((subject) => subject.id === subjectId)?.name ?? '', NAME_LIMIT),
+    sharedClass: shortened(causeClasses.find((group) => group.id === cause.studentGroupId)?.name ?? '', NAME_LIMIT),
+    sharedDay: cause.dayOfWeek,
+    sharedStart: clockText(minutesOfTime(cause.startTime)),
+    sharedEnd: clockText(minutesOfTime(cause.endTime)),
+    sharedMore: cause.more,
+  });
   const open: number[] = [];
   rows.forEach((row, index) => {
     if (!insideSchoolDay(row)) refuse(index, 'SCHOOL_DAY');
     else if (row.pairWithoutRoom) refuse(index, 'PAIR_ROOM');
     else if (row.inBlock) refuse(index, 'BLOCK');
     else if (row.blockFit) refuse(index, 'BLOCK_FIT', { rule: row.blockFit });
-    else if (overDemand.has(row.requirementId)) refuse(index, 'OVER_DEMAND');
+    else if (overDemand.has(row.requirementId)) {
+      const cause = overDemand.get(row.requirementId);
+      if (cause) refuse(index, 'OVER_DEMAND_SHARED', sharedParams(cause, row.subjectId));
+      else refuse(index, 'OVER_DEMAND');
+    }
     else open.push(index);
   });
   if (open.length === 0) return verdicts;

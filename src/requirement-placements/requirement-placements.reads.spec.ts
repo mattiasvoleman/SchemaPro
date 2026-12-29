@@ -136,6 +136,9 @@ beforeEach(() => {
   (readOtherSchoolHolds as jest.Mock).mockReset().mockResolvedValue({ holds: [] });
 });
 
+/** The lessons of a post's class: its own, and those it is samläst in (lesson-posts.ts). */
+const ofClass = (studentGroupId: string) => [{ OR: [{ studentGroupId }, { extraGroups: { some: { studentGroupId } } }] }];
+
 describe('rowsKey in the answers on a post', () => {
   const user = testUser();
 
@@ -440,7 +443,7 @@ describe('locksOf takes the shape a block member has, and not a whole post row (
     expect(everyWeek).toEqual([{ minutes: 60, teacherId: TEACHER }]);
     // It asks the table for the lessons Generera keeps of the year, of this class and subject.
     expect(tx['masterLesson']!['findMany']).toHaveBeenCalledWith(
-      expect.objectContaining({ where: expect.objectContaining({ ...keptMastersWhere(YEAR), studentGroupId: GROUP, subjectId: SUBJECT }) }),
+      expect.objectContaining({ where: expect.objectContaining({ ...keptMastersWhere(YEAR), subjectId: SUBJECT, AND: ofClass(GROUP) }) }),
     );
   });
 });
@@ -552,12 +555,19 @@ describe('the dialog and the week read what Generera keeps the same way (review 
     await made.service.listOfPost(REQ, user);
     await made.service.replace(REQ, { placements: [input()] }, user);
     const reads = made.tx['masterLesson']!['findMany']!.mock.calls.map((call) => (call[0] as { where: Record<string, unknown> }).where);
-    const ofThePost = reads.filter((where) => where['studentGroupId'] !== undefined);
+    const ofThePost = reads.filter((where) => where['AND'] !== undefined);
     expect(ofThePost).toHaveLength(2);
     for (const where of ofThePost) {
       // A hand-built copy that kept two of the four arms, or dropped the subject, would be another week than Generera's.
-      expect(where).toEqual({ ...keptMastersWhere(YEAR), studentGroupId: GROUP, subjectId: SUBJECT });
+      expect(where).toEqual({ ...keptMastersWhere(YEAR), subjectId: SUBJECT, AND: ofClass(GROUP) });
     }
+  });
+
+  it('counts a kept lesson the post\'s class is samläst in, in the week and in the dialog alike', async () => {
+    const lessons = [keptLesson({ id: 'k-shared', studentGroupId: OTHER_GROUP, extraGroups: [{ studentGroupId: GROUP }] })];
+    const { week, dialog } = await askedByBoth(lessons);
+    expect(week.demand!.get(REQ)!.lockedMinutes).toEqual([60]);
+    expect(dialog.demand!.get(REQ)!.lockedMinutes).toEqual([60]);
   });
 
   it('counts a kept lesson of another class or another subject as nothing the post has, in the week and in the dialog alike', async () => {

@@ -121,10 +121,10 @@ function BreachList({ breaches }: { breaches: NamedBreach[] }) {
   );
 }
 
-/** A timplanspost's lessons in the grundschema, as the rule reads them: placed, not parked. */
+/** A timplanspost's lessons in the grundschema, as the rule reads them: those of its subject that its class sits (samläsning too), placed, not parked. */
 function weekOf(lessons: MasterLesson[], groupId: string, subjectId: string) {
   return lessons
-    .filter((lesson) => lesson.studentGroupId === groupId && lesson.subjectId === subjectId && !lesson.isParked)
+    .filter((lesson) => (lesson.studentGroupId === groupId || lesson.extraGroupIds.includes(groupId)) && lesson.subjectId === subjectId && !lesson.isParked)
     .map((lesson) => ({
       id: lesson.id,
       dayOfWeek: lesson.dayOfWeek,

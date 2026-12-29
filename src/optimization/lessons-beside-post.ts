@@ -69,11 +69,15 @@ export function besideInYear<T extends WeeklyLesson>(
 
 const DAY_MS = 86_400_000;
 
-/** A post's lessons beside it as the check before a run sends them: the class, the subject, and each lesson with the weeks it shares. No id and no teacher. */
+/**
+ * A post's lessons beside it as the check before a run sends them: the class, the subject, and each lesson with the weeks it shares. No id and no teacher.
+ * `filedUnder` names the class of a lesson that the post's class sits as an extra group (samläsning), which the class does not see under itself.
+ */
 export function besidePostView<T extends WeeklyLesson & { startTime: Date; endTime: Date }>(
   groupName: string,
   subjectName: string,
   beside: readonly { lesson: T; weeks: SharedWeeks }[],
+  filedUnder: (lesson: T) => string | undefined = () => undefined,
 ): BesidePostView {
   const day = (date: Date | null): string | null => (date ? date.toISOString().slice(0, 10) : null);
   return {
@@ -87,6 +91,7 @@ export function besidePostView<T extends WeeklyLesson & { startTime: Date; endTi
         recurrence: weeks.recurrence,
         from: day(weeks.from),
         to: day(weeks.to),
+        ...((className) => (className ? { className } : {}))(filedUnder(lesson)),
       }))
       .sort((a, b) => a.dayOfWeek - b.dayOfWeek || a.startTime.localeCompare(b.startTime) || (a.from ?? '').localeCompare(b.from ?? '')),
   };

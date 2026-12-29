@@ -10,6 +10,7 @@ import { PrismaService } from '../database/prisma.service';
 import type { TaughtLesson } from '../optimization/locked-coverage';
 import { judgeDemandOf } from '../optimization/post-demand';
 import { generatedMastersWhere, keptMastersWhere } from '../optimization/preserved-lessons';
+import { lessonsByPost, postKey } from '../common/lesson-posts';
 import { lockYearForGrundschemaEdit } from '../optimization/regeneration-lock';
 import { rostersOfYear } from '../year-rollover/projected-rosters';
 import type { ReplacePlacementsDto } from './dto/requirement-placements.dto';
@@ -25,6 +26,7 @@ import {
   boardPostOf,
   boardPostShape,
   coveringLocksOf,
+  sharedIntoLocksOf,
   keptViewOf,
   lessonsLeftOf,
   mealViewOf,
@@ -256,7 +258,7 @@ export const keptForCountOf = <T extends { startTime: Date; endTime: Date }>(les
 export function countedPostsOf(
   posts: readonly BoardPostRow[],
   rows: readonly StoredView[],
-  kept: readonly KeptForCount[],
+  byPost: ReadonlyMap<string, readonly KeptForCount[]>,
   blocks: Awaited<ReturnType<typeof loadBlocksOfYear>>,
 ) {
   const slotsOf = new Map<string, PlacementSlot[]>();
@@ -273,7 +275,9 @@ export function countedPostsOf(
   for (const block of blocks) {
     for (const [memberId, slots] of memberSlotsOfBlock(block, block.rows)) slotsOf.set(memberId, [...(slotsOf.get(memberId) ?? []), ...slots]);
   }
-  const locksByPost = new Map(posts.map((post) => [post.id, coveringLocksOf(boardPostShape(post), kept)]));
+  const locksByPost = new Map(
+    posts.map((post) => [post.id, coveringLocksOf(boardPostShape(post), byPost.get(postKey(post.studentGroupId, post.subjectId)) ?? [])]),
+  );
   return { slotsOf, keyedOfPost, locksByPost };
 }
 
@@ -502,8 +506,10 @@ export class RequirementPlacementsService {
     const kept = keptRows.map(keptForCountOf);
     const postById = new Map(posts.map((post) => [post.id, post]));
     // Överlämningen: the count reads a half before its date as the successor's place; the judge holds the rows against the lessons as they are (`kept`).
+    // A samläst lesson is counted under each class's post (lesson-posts.ts).
     const history = await readHandoverHistory(tx, posts);
-    const { slotsOf, keyedOfPost, locksByPost } = countedPostsOf(posts, rows, history.allAsNow(kept), blocks);
+    const byPost = lessonsByPost(kept, (lesson, studentGroupId) => history.seenAsNow(lesson, studentGroupId));
+    const { slotsOf, keyedOfPost, locksByPost } = countedPostsOf(posts, rows, byPost, blocks);
     const ofBlocks = blocks.map((block) => ({ block, ...judgedRowsOfBlock(block, block.rows) }));
 
     // The posts' rows first, then each block's, one row per lesson and member (judgedRowsOfBlock).
@@ -526,7 +532,8 @@ export class RequirementPlacementsService {
             demand: new Map(
               [...slotsOf].map(([postId, slots]) => {
                 const post = postById.get(postId)!;
-                return [postId, judgeDemandOf(post, locksByPost.get(postId) ?? [], placedByRowsOf(post, slots))] as const;
+                const shared = sharedIntoLocksOf(boardPostShape(post), byPost.get(postKey(post.studentGroupId, post.subjectId)) ?? []);
+                return [postId, judgeDemandOf(post, locksByPost.get(postId) ?? [], placedByRowsOf(post, slots), shared)] as const;
               }),
             ),
           });
@@ -703,7 +710,7 @@ export class RequirementPlacementsService {
       predecessorId: post.academicYear.predecessorId,
     });
     const beside = await this.besideOf(tx, post);
-    const locks = await this.locksOf(tx, post);
+    const kept = await this.keptOf(tx, post);
     const rows = slots.map((slot) => judgedRowOf(post, slot));
     const tooClose: TooClose[] = [];
     const verdicts = await judgePlacements(tx, this.masters, {
@@ -714,7 +721,7 @@ export class RequirementPlacementsService {
       basis,
       rows,
       beside,
-      demand: new Map([[post.id, judgeDemandOf(post, locks, placedByRowsOf(post, slots))]]),
+      demand: new Map([[post.id, judgeDemandOf(post, coveringLocksOf(post, kept), placedByRowsOf(post, slots), sharedIntoLocksOf(post, kept))]]),
     });
     return { verdicts, rows, beside, tooClose };
   }
@@ -746,7 +753,8 @@ export class RequirementPlacementsService {
     // every placed block's lessons), so a block with a lesson placed never reaches here, and a block with none adds no slot to
     // the count. Reading them cost a join over every member and row of the year for an answer they cannot change.
     const history = await readHandoverHistory(tx, posts);
-    const { slotsOf, locksByPost } = countedPostsOf(posts, rows, history.allAsNow(keptRows.map(keptForCountOf)), []);
+    const byPost = lessonsByPost(keptRows.map(keptForCountOf), (lesson, studentGroupId) => history.seenAsNow(lesson, studentGroupId));
+    const { slotsOf, locksByPost } = countedPostsOf(posts, rows, byPost, []);
     // The rows' key is a write's, and the count has no use for it.
     return lessonsLeftOf(posts.map((post) => boardPostOf(boardPostShape(post), locksByPost.get(post.id) ?? [], slotsOf.get(post.id) ?? [], '')));
   }
@@ -817,15 +825,37 @@ export class RequirementPlacementsService {
     tx: PrismaClient,
     post: Pick<BoardPost, 'studentGroupId' | 'subjectId' | 'recurrence' | 'startDate' | 'endDate'> & { academicYearId: string } & Partial<CountedPost>,
   ): Promise<TaughtLesson[]> {
+    return coveringLocksOf(post, await this.keptOf(tx, post));
+  }
+
+  /** The lessons Generera keeps of a post's subject that its class sits, as the count reads them (a half before a handover as the successor's place). */
+  async keptOf(
+    tx: PrismaClient,
+    post: Pick<BoardPost, 'studentGroupId' | 'subjectId'> & { academicYearId: string } & Partial<CountedPost>,
+  ) {
+    // The class's own lessons and those it is samläst in (lesson-posts.ts).
     const lessons = await tx.masterLesson.findMany({
-      where: { ...keptMastersWhere(post.academicYearId), studentGroupId: post.studentGroupId, subjectId: post.subjectId },
-      select: { studentGroupId: true, subjectId: true, dayOfWeek: true, startTime: true, endTime: true, recurrence: true, startDate: true, endDate: true, teacherId: true, coTeacherId: true },
+      where: {
+        ...keptMastersWhere(post.academicYearId),
+        subjectId: post.subjectId,
+        AND: [{ OR: [{ studentGroupId: post.studentGroupId }, { extraGroups: { some: { studentGroupId: post.studentGroupId } } }] }],
+      },
+      select: {
+        studentGroupId: true,
+        subjectId: true,
+        dayOfWeek: true,
+        startTime: true,
+        endTime: true,
+        recurrence: true,
+        startDate: true,
+        endDate: true,
+        teacherId: true,
+        coTeacherId: true,
+        extraGroups: { select: { studentGroupId: true } },
+      },
     });
     const history = post.id === undefined ? HandoverHistory.NONE : await readHandoverHistory(tx, [post as CountedPost]);
-    return coveringLocksOf(
-      post,
-      history.allAsNow(lessons).map((lesson) => ({ ...lesson, minutes: minutesOfClock(lesson.endTime) - minutesOfClock(lesson.startTime) })),
-    );
+    return lessons.map((lesson) => ({ ...history.seenAsNow(lesson, post.studentGroupId), minutes: minutesOfClock(lesson.endTime) - minutesOfClock(lesson.startTime) }));
   }
 }
 

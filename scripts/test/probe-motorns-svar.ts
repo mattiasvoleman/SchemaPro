@@ -227,7 +227,7 @@ export async function motornsSvarChecks(owner: Client, api: PrismaService, check
 
   /**
    * A school of its own: one year (2095/96, so every dated lesson lies ahead), two classes, three subjects, two rooms, two teachers, three pupils, a full administrator and an
-   * Expedition one, and four requirements of nine lessons a week, and one lesson by hand on a Friday that Generera leaves where it is. Every twin is planted from this,
+   * Expedition one, and four requirements of nine lessons a week, and one lesson by hand on a Friday that Generera leaves where it is. The lesson by hand is 7B's Svenska read with 7A too, so it answers one of 7A's two Svenska and eight are generated. Every twin is planted from this,
    * so that two of them are the same school and an engine that places by the request gives the same week to both.
    */
   const plant = async (letter: string, mode: 'DIRECT' | 'DRAFT' = 'DIRECT'): Promise<World> => {
@@ -488,7 +488,9 @@ export async function motornsSvarChecks(owner: Client, api: PrismaService, check
     };
     assert.equal(answer.version, 1);
     assert.equal(answer.academicYearId, w.year);
-    assert.equal(answer.lessons.length, 9, 'nine lessons a week were asked for');
+    assert.equal(answer.lessons.length, 8, 'eight: the hand lesson read with 7A answers one of 7A Svenska');
+    // Of the four posts (7A Matematik 3, 7A Svenska 2, 7B Matematik 2, 7B Engelska 2) only 7A Svenska is asked for one less: the lesson by hand is 7B Svenska, which 7A sits too.
+    assert.deepEqual(w.requirements.map((id) => answer.lessons.filter((lesson) => lesson.requirementId === id).length), [3, 1, 2, 2]);
     const asks = new Map(w.requirements.map((id) => [id, 0] as const));
     for (const lesson of answer.lessons) assert.ok(asks.has(lesson.requirementId), `a lesson names a requirement that is not the school's: ${lesson.requirementId}`);
     assert.ok(typeof answer.basis === 'string' && answer.basis.length > 0);
@@ -505,7 +507,7 @@ export async function motornsSvarChecks(owner: Client, api: PrismaService, check
   const uninterrupted = await run(twin);
   assert.equal(uninterrupted.status, 'SUCCEEDED', `the twin's run: ${JSON.stringify(uninterrupted)}`);
   const facit = await weekOf(twin.school);
-  assert.equal((facit['lessons'] ?? []).length, 10, 'nine generated lessons and the one by hand');
+  assert.equal((facit['lessons'] ?? []).length, 9, 'eight generated lessons and the one by hand');
   assert.equal((facit['extraClasses'] ?? []).length + (facit['pupilsNamed'] ?? []).length, 2, 'the lesson by hand keeps its extra class and its named pupil');
 
   /** A run whose write is ended at the database by the first statement `match` names; the world, the run and what is left in its row. */
@@ -550,7 +552,7 @@ export async function motornsSvarChecks(owner: Client, api: PrismaService, check
       assert.equal((before['extraClasses'] ?? []).length + (before['pupilsNamed'] ?? []).length, 2, 'the lesson by hand lost its extra class or its named pupil');
 
       const written = await candidates.applyKeptAnswer(job.id, w.admin);
-      assert.equal(written.lessonsCreated, 9);
+      assert.equal(written.lessonsCreated, 8);
       assert.deepEqual(await weekOf(w.school), facit, 'the answer written is not the week the uninterrupted run wrote');
       const after = await rowOf(job.id);
       assert.deepEqual([after.status, after.errorCode, after.kept, after.storedAt], ['SUCCEEDED', null, false, null], JSON.stringify(after));
@@ -572,7 +574,7 @@ export async function motornsSvarChecks(owner: Client, api: PrismaService, check
     assert.deepEqual([body.status, body.code], [409, 'KEPT_ANSWER_GONE'], JSON.stringify(body));
     assert.deepEqual(await weekOf(w.school), facit, 'two clicks wrote a week that is not the twin\'s');
     const lessons = await one<{ n: number }>(`SELECT count(*)::int AS n FROM "MasterLessons" WHERE "schoolId" = $1`, [w.school]);
-    assert.equal(lessons.n, 10);
+    assert.equal(lessons.n, 9);
     await refusedWith(candidates.applyKeptAnswer(job.id, w.admin), 409, 'KEPT_ANSWER_GONE');
   });
 
@@ -651,7 +653,7 @@ export async function motornsSvarChecks(owner: Client, api: PrismaService, check
     assert.equal(seenByTeacher, 0, 'a teacher can read the run');
     // The administrator still can.
     const written = await candidates.applyKeptAnswer(job.id, w.admin);
-    assert.equal(written.lessonsCreated, 9);
+    assert.equal(written.lessonsCreated, 8);
   });
 
   await check('(ma-i) no view of a run gives out the answer: not in get, not in list, not by any lesson, and a run still going says nothing of it', async () => {
@@ -769,7 +771,7 @@ export async function motornsSvarChecks(owner: Client, api: PrismaService, check
     const stillKept = await rowOf(second.jobId);
     assert.deepEqual([stillKept.status, stillKept.errorCode, stillKept.kept], ['FAILED', 'ENGINE_ANSWER_KEPT', true], `the dead write's own ending: ${JSON.stringify(stillKept)}`);
     const written = await candidates.applyKeptAnswer(second.jobId, writing.admin);
-    assert.equal(written.lessonsCreated, 9);
+    assert.equal(written.lessonsCreated, 8);
     assert.deepEqual(await weekOf(writing.school), facit);
   });
 
@@ -788,7 +790,7 @@ export async function motornsSvarChecks(owner: Client, api: PrismaService, check
     const done = await run(draftTwin);
     assert.equal(done.status, 'SUCCEEDED', JSON.stringify(done));
     const draftFacit = await weekOf(draftTwin.school);
-    assert.equal((draftFacit['lessons'] ?? []).length, 10);
+    assert.equal((draftFacit['lessons'] ?? []).length, 9);
     const { w, job } = await interrupted('r', /INSERT INTO "public"\."MasterLessons"/, 'in Utkast', 'DRAFT');
     assert.equal(job.errorCode, 'ENGINE_ANSWER_KEPT', JSON.stringify(job));
     // The school goes back to Direkt before the click: the answer was solved for a week that stays in Utkast.
@@ -798,7 +800,7 @@ export async function motornsSvarChecks(owner: Client, api: PrismaService, check
     assert.equal(((await weekOf(w.school))['lessons'] ?? []).length, 1);
     await owner.query(`UPDATE "PublicationSettings" SET "publishMode" = 'DRAFT' WHERE "schoolId" = $1`, [w.school]);
     const written = await candidates.applyKeptAnswer(job.id, w.admin);
-    assert.equal(written.lessonsCreated, 9);
+    assert.equal(written.lessonsCreated, 8);
     assert.deepEqual(await weekOf(w.school), draftFacit, 'Utkast: the answer written is not the week the uninterrupted run wrote');
   });
 
@@ -904,7 +906,7 @@ export async function motornsSvarChecks(owner: Client, api: PrismaService, check
   });
   await check('(ma-p3) a run that started from the school\'s schedule says what it did with it, as the uninterrupted run does: the source, the saved version\'s name, the counts', async () => {
     await sameRow('pc', { start: async () => ({ source: 'CURRENT' }) }, (facit) => {
-      assert.deepEqual((facit.row as { startedFrom: unknown }).startedFrom, { source: 'CURRENT', versionName: null, engine: 'USED', offered: 9, used: 9, held: 9, moved: 0, laid: 0, dropped: {} });
+      assert.deepEqual((facit.row as { startedFrom: unknown }).startedFrom, { source: 'CURRENT', versionName: null, engine: 'USED', offered: 8, used: 8, held: 8, moved: 0, laid: 0, dropped: {} });
     });
     await sameRow(
       'pd',
@@ -930,7 +932,7 @@ export async function motornsSvarChecks(owner: Client, api: PrismaService, check
           );
         },
       },
-      (facit) => assert.equal((facit.row as { lessonsGenerated: number }).lessonsGenerated, 8, 'eight lessons placed by the engine, the ninth is the förläggning'),
+      (facit) => assert.equal((facit.row as { lessonsGenerated: number }).lessonsGenerated, 7, 'seven placed by the engine, the eighth is the förläggning'),
     );
   });
   await check('(ma-p4) a wish changed since the engine answered is a school that changed: the answer is refused, so its notes cannot be read against another school\'s wishes', async () => {
@@ -1011,7 +1013,7 @@ export async function motornsSvarChecks(owner: Client, api: PrismaService, check
     assert.equal((await rowOf(job.id)).kept, true, 'the answer is still there to be written');
     assert.deepEqual([await calendarRows(w), await lessonIds(w)], [rows, masters]);
     await reach.acknowledge(w.admin, w.year);
-    assert.equal((await candidates.applyKeptAnswer(job.id, w.admin)).lessonsCreated, 9);
+    assert.equal((await candidates.applyKeptAnswer(job.id, w.admin)).lessonsCreated, 8);
     assert.ok((await calendarRows(w)) < rows);
   });
 
@@ -1119,7 +1121,7 @@ export async function motornsSvarChecks(owner: Client, api: PrismaService, check
       const job = await run(w);
       assert.deepEqual([job.status, job.errorCode, job.errorParams?.['cause'], job.answerKept], ['FAILED', 'ENGINE_ANSWER_KEPT', 'SCHEDULE_BUSY', true], JSON.stringify(job));
       await holder.query('ROLLBACK');
-      assert.equal((await candidates.applyKeptAnswer(job.id, w.admin)).lessonsCreated, 9);
+      assert.equal((await candidates.applyKeptAnswer(job.id, w.admin)).lessonsCreated, 8);
     } finally {
       await holder.query('ROLLBACK').catch(() => undefined);
       await holder.end();

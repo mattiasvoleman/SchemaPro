@@ -30,6 +30,7 @@ import {
 } from './block-placement-judge';
 import { blockRowKeyOf, sentLessonsOf, unchangedRowsOfBlock } from './block-placement-unchanged';
 import type { ReplaceBlockPlacementsDto } from './dto/block-placements.dto';
+import { coveringLocksOf, sharedIntoLocksOf } from './placement-board';
 import { clockText, judgePlacements, tooCloseVerdict, type JudgedPlacement, type TooClose } from './placement-judge';
 import { blockPlacementRefusedConflict, blockPlacementsStaleConflict } from './placement-refusal';
 import { RequirementPlacementsService } from './requirement-placements.service';
@@ -249,9 +250,9 @@ export class BlockPlacementsService {
     if (!year) throw new NotFoundException({ message: 'Läsåret finns inte.', code: ACADEMIC_YEAR_NOT_FOUND });
     const basis = await rostersOfYear(tx, user, block.academicYearId, { isActive: year.isActive, predecessorId: year.predecessorId });
     const beside: JudgedPlacement[] = await this.posts.besideOf(tx, { id: block.id, academicYearId: block.academicYearId }, block.id);
-    const locks = new Map(
+    const kept = new Map(
       await Promise.all(
-        block.members.map(async (member) => [member.id, await this.posts.locksOf(tx, { ...member, academicYearId: block.academicYearId })] as const),
+        block.members.map(async (member) => [member.id, await this.posts.keptOf(tx, { ...member, academicYearId: block.academicYearId })] as const),
       ),
     );
     const { judged, origins } = judgedRowsOfBlock(block, rows);
@@ -264,7 +265,11 @@ export class BlockPlacementsService {
       basis,
       rows: judged,
       beside,
-      demand: demandOfBlockMembers([{ block, rows }], (member) => locks.get(member.id) ?? []),
+      demand: demandOfBlockMembers(
+        [{ block, rows }],
+        (member) => coveringLocksOf(member, kept.get(member.id) ?? []),
+        (member) => sharedIntoLocksOf(member, kept.get(member.id) ?? []),
+      ),
     });
     // The judge's index is the place in `judged`; the answer's is the lesson's and the member's.
     const tooClose = near.map(

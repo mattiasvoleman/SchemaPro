@@ -15,6 +15,7 @@ import { readLunchYear } from '../common/lunch-year-reads';
 import type { PlacementLock } from '../common/placement-locks';
 import { keptByGenerera } from '../optimization/preserved-lessons';
 import { readSharedMode, readSharedSeats } from '../common/shared-rooms.reader';
+import { classesOf, isSharedInto, lessonsByPost, postKey } from '../common/lesson-posts';
 import { distributionBreaches, effectiveDistribution, hasDistributionRule, type DistributionRule } from '../common/subject-distribution';
 import { hasTeacherDayRule, teacherDayBreaches, type TeacherDayRule, type TeachingLesson } from '../common/teacher-day';
 import { teacherTimesBreaches, teacherTimesOf, type TeacherTimesRule } from '../common/teacher-times';
@@ -217,6 +218,63 @@ export async function extraLessonsFinding(
   }
   entries.sort((a, b) => a.label.localeCompare(b.label, 'sv'));
   return { code: 'PUB_EXTRA_LESSONS', count: entries.length, entries };
+}
+
+/**
+ * PUB_SHARED_OVER: a class that has more lessons of a subject in some week than its post gives, and among them a lesson it is read with another class for (samläsning,
+ * lesson-posts.ts). Nothing under the class says so, so it is named here, as the check before a run names it. Information: the school may mean it, and nothing is asked.
+ * No statement where no lesson has an extra class.
+ */
+export async function sharedOverFinding(
+  tx: PrismaClient,
+  year: { id: string; startDate: Date; endDate: Date },
+  lessons: readonly GateLesson[],
+): Promise<GateFinding> {
+  const none: GateFinding = { code: 'PUB_SHARED_OVER', count: 0, entries: [] };
+  const placed = lessons.filter((lesson) => !lesson.isParked);
+  const extraClasses = [...new Set(placed.flatMap((lesson) => lesson.extraGroupIds))];
+  if (extraClasses.length === 0) return none;
+  const posts = await tx.teachingRequirement.findMany({
+    where: { academicYearId: year.id, studentGroupId: { in: extraClasses } },
+    select: { studentGroupId: true, subjectId: true, lessonsPerWeek: true, recurrence: true, startDate: true, endDate: true, studentGroup: { select: { name: true } } },
+  });
+  const byPost = lessonsByPost(
+    placed.map((lesson) => ({
+      lesson,
+      studentGroupId: lesson.studentGroupId,
+      subjectId: lesson.subjectId,
+      extraGroupIds: lesson.extraGroupIds,
+      dayOfWeek: lesson.dayOfWeek,
+      recurrence: lesson.recurrence,
+      startDate: lesson.startDate === null ? null : parseDay(lesson.startDate),
+      endDate: lesson.endDate === null ? null : parseDay(lesson.endDate),
+    })),
+    (entry) => entry,
+    (entry) => classesOf(entry.studentGroupId, entry.extraGroupIds),
+  );
+  const entries: GateEntry[] = [];
+  for (const post of posts) {
+    const held = byPost.get(postKey(post.studentGroupId, post.subjectId)) ?? [];
+    const shared = held.filter((entry) => isSharedInto(entry, post));
+    // The most lessons in a week that one of the shared lessons runs in: odd and even weeks, and halves of the year, are told apart by the week.
+    const most = Math.max(0, ...shared.map((entry) => mostLessonsInAWeek(entry, held, post, year)));
+    if (most <= post.lessonsPerWeek) continue;
+    // The halves of a lesson cut from a week stand on the same class, day and time: named once.
+    const beside = [
+      ...new Set(
+        shared
+          .map(({ lesson }) => lesson)
+          .sort((a, b) => a.dayOfWeek - b.dayOfWeek || a.startTime.localeCompare(b.startTime))
+          .map((lesson) => `${lesson.groupName} ${WEEKDAY[lesson.dayOfWeek] ?? lesson.dayOfWeek} ${lesson.startTime}–${lesson.endTime}`),
+      ),
+    ];
+    entries.push({
+      label: `${shared[0]!.lesson.subjectName} · ${post.studentGroup.name}: ${most} lektioner i veckan, posten ger ${post.lessonsPerWeek} (samläst med ${beside.join(', ')})`,
+      groupId: post.studentGroupId,
+    });
+  }
+  entries.sort((a, b) => a.label.localeCompare(b.label, 'sv'));
+  return { code: 'PUB_SHARED_OVER', count: entries.length, entries };
 }
 
 /** The year's weekly UNAVAILABLE rules, read once for the checks that ask for them: the clashes, and the teachers' lunches (weekRulesFindings). */
@@ -766,6 +824,7 @@ interface PostRuleRow {
   minDaysBetween: number | null;
   subjectMaxLessonsPerDay: number | null;
   subjectMinDaysBetween: number | null;
+  groupName: string;
 }
 
 /** A teacher of a written lesson with a rule of their day. */
@@ -826,9 +885,10 @@ export async function weekRulesFindings(
   // Two statements: the posts are keyed by their class, and a statement that also named "Users" would read as a read of pupils' home classes (roster-readers.inventory.spec.ts).
   const postRows = await tx.$queryRaw<PostRuleRow[]>`
     SELECT r."studentGroupId"::text AS "studentGroupId", r."subjectId"::text AS "subjectId", r."ownDistribution", r."maxLessonsPerDay", r."minDaysBetween",
-           s."maxLessonsPerDay" AS "subjectMaxLessonsPerDay", s."minDaysBetween" AS "subjectMinDaysBetween"
+           s."maxLessonsPerDay" AS "subjectMaxLessonsPerDay", s."minDaysBetween" AS "subjectMinDaysBetween", g."name" AS "groupName"
       FROM "TeachingRequirements" r
       JOIN "Subjects" s ON s."id" = r."subjectId"
+      JOIN "StudentGroups" g ON g."id" = r."studentGroupId"
      WHERE r."academicYearId" = ${academicYearId}::uuid AND (r."ownDistribution" OR s."maxLessonsPerDay" IS NOT NULL OR s."minDaysBetween" IS NOT NULL)`;
   const teacherRows = await tx.$queryRaw<TeacherRuleRow[]>`
     SELECT u."id"::text AS "teacherId", u."firstName" || ' ' || u."lastName" AS "teacherName",
@@ -841,10 +901,10 @@ export async function weekRulesFindings(
             AND (e."maxTeachingDaysPerWeek" IS NOT NULL OR e."maxConsecutiveTeachingMinutes" IS NOT NULL)
      WHERE u."id" = ANY(${teacherIds}::uuid[]) AND (w."id" IS NOT NULL OR e."id" IS NOT NULL)`;
 
-  const posts = new Map<string, DistributionRule>();
+  const posts = new Map<string, { rule: DistributionRule; groupId: string; groupName: string }>();
   for (const row of postRows ?? []) {
     const rule = effectiveDistribution(row, { maxLessonsPerDay: row.subjectMaxLessonsPerDay, minDaysBetween: row.subjectMinDaysBetween });
-    if (hasDistributionRule(rule)) posts.set(`${row.studentGroupId}|${row.subjectId}`, rule);
+    if (hasDistributionRule(rule)) posts.set(`${row.studentGroupId}|${row.subjectId}`, { rule, groupId: row.studentGroupId, groupName: row.groupName });
   }
   const teachers: Array<{ id: string; name: string; rule: TeacherDayRule }> = [];
   const owed: Array<{ id: string; name: string; rule: TeacherTimesRule }> = [];
@@ -865,21 +925,24 @@ export async function weekRulesFindings(
     if (times !== null) owed.push({ id: row.teacherId, name: row.teacherName, rule: times });
   }
 
+  // A lesson counts in the post of every class that sits it (lesson-posts.ts), as the generator counts its day for each.
   const ofPost = new Map<string, typeof written>();
   for (const entry of written) {
-    const key = `${entry.lesson.studentGroupId}|${entry.lesson.subjectId}`;
-    if (posts.has(key)) (ofPost.get(key) ?? ofPost.set(key, []).get(key)!).push(entry);
+    for (const groupId of classesOf(entry.lesson.studentGroupId, entry.lesson.extraGroupIds)) {
+      const key = `${groupId}|${entry.lesson.subjectId}`;
+      if (posts.has(key)) (ofPost.get(key) ?? ofPost.set(key, []).get(key)!).push(entry);
+    }
   }
   const distribution: Array<{ name: string; entry: GateEntry }> = [];
   for (const [key, held] of ofPost) {
-    const { subjectName, groupName, studentGroupId } = held[0]!.lesson;
-    const name = `${subjectName} · ${groupName}`;
-    for (const breach of distributionBreaches(posts.get(key)!, held.map((one) => one.held))) {
+    const { rule, groupId, groupName } = posts.get(key)!;
+    const name = `${held[0]!.lesson.subjectName} · ${groupName}`;
+    for (const breach of distributionBreaches(rule, held.map((one) => one.held))) {
       const label =
         breach.kind === 'PER_DAY'
           ? `${name}, ${WEEKDAY[breach.dayOfWeek]}: ${breach.count} lektioner (högst ${breach.maxLessonsPerDay})`
           : `${name}: ${WEEKDAY[breach.firstDay]} och ${WEEKDAY[breach.secondDay]}, ${breach.minDaysBetween === 2 ? 'dagar i följd' : `mindre än ${breach.minDaysBetween} dagar isär`}`;
-      distribution.push({ name, entry: { label, groupId: studentGroupId } });
+      distribution.push({ name, entry: { label, groupId } });
     }
   }
 

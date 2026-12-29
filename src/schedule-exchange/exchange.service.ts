@@ -561,6 +561,7 @@ export class ScheduleExchangeService {
     const final: FinalLesson[] = ctx.existing
       .map((e) => ({
         groupId: e.groupId,
+        extraGroupIds: e.extraGroupIds,
         subjectId: e.subjectId,
         teacherId: e.teacherId,
         coTeacherId: e.coTeacherId,
@@ -574,6 +575,7 @@ export class ScheduleExchangeService {
       .concat(
         stays.map((l) => ({
           groupId: l.group.id,
+          extraGroupIds: l.extraGroups.map((g) => g.id),
           subjectId: l.subject.id,
           teacherId: l.teacherIds[0] ?? null,
           coTeacherId: l.teacherIds[1] ?? null,

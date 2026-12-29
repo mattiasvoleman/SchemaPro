@@ -1,4 +1,5 @@
 import { toNioarigSpan } from '../common/grade-numbering';
+import { classesOf } from '../common/lesson-posts';
 import { pairsOf, rowsBeside, ruledWeeksOf, teachingLessonOfRow, type PlacedRows, type PlacementLock, type RowResource, type RuledWeek } from '../common/placement-locks';
 import { hasDistributionRule, type DistributionRule } from '../common/subject-distribution';
 import { NO_TEACHER_DAY_RULE, type TeacherDayRule, type TeachingLesson } from '../common/teacher-day';
@@ -693,7 +694,8 @@ export class SwapContext {
 
   /**
    * The first post or teacher whose week the landings make worse (common/week-rules.ts), the lessons in `leaving` gone from where they stood, or null. A post's lessons are those of its
-   * class and subject; a teacher's those they lead or co-teach. A förläggning and the lesson written from it are counted once, in each of the weeks the rule is held in (placement-locks.ts).
+   * subject that its class sits, its own and those of another class it is read with (lesson-posts.ts); a teacher's those they lead or co-teach. A förläggning and the lesson written from it are
+   * counted once, in each of the weeks the rule is held in (placement-locks.ts).
    */
   weekRulesPassedBy(landings: readonly WeekLanding[], leaving: ReadonlySet<string>): WeekRuleBreach | null {
     if (landings.length === 0) return null;
@@ -716,9 +718,10 @@ export class SwapContext {
     for (const { lesson, to } of landings) {
       if (week.skips(lesson.id)) continue;
       const arrival = { ...teachingLessonOf(lesson, to), afterMinutes: this.corridorOfGroup(lesson.studentGroupId) };
-      const key = `${lesson.studentGroupId}:${lesson.subjectId}`;
-      if (facts.posts.has(key)) {
-        const entry = posts.get(key) ?? { groupId: lesson.studentGroupId, subjectId: lesson.subjectId, arriving: [] };
+      for (const groupId of classesOf(lesson.studentGroupId, lesson.extraGroupIds)) {
+        const key = `${groupId}:${lesson.subjectId}`;
+        if (!facts.posts.has(key)) continue;
+        const entry = posts.get(key) ?? { groupId, subjectId: lesson.subjectId, arriving: [] };
         entry.arriving.push(arrival);
         posts.set(key, entry);
       }
@@ -769,21 +772,21 @@ export class SwapContext {
       this.weekFactsByWeek.set(week.key, null);
       return null;
     }
-    const hold = (entry: TeacherTimesLesson, groupId: string, subjectId: string | undefined, teacherIds: ReadonlyArray<string | null>) => {
-      posts.get(`${groupId}:${subjectId}`)?.lessons.push(entry);
+    const hold = (entry: TeacherTimesLesson, groupIds: readonly string[], subjectId: string | undefined, teacherIds: ReadonlyArray<string | null>) => {
+      for (const groupId of groupIds) posts.get(`${groupId}:${subjectId}`)?.lessons.push(entry);
       for (const teacherId of new Set(teacherIds)) if (teacherId !== null) teachers.get(teacherId)?.lessons.push(entry);
     };
     // A lesson takes its corridor after it, as the generator pads the lessons it places. A förläggning with a room is sent as a lock, which it pads not; one with none, and a block's, is pinned and
     // padded as a lesson is (PlacementLock.pinned).
     for (const lesson of data.lessons) {
       if (week.skips(lesson.id)) continue;
-      hold({ ...teachingLessonOf(lesson, lesson), afterMinutes: this.corridorOfGroup(lesson.studentGroupId) }, lesson.studentGroupId, lesson.subjectId, [lesson.teacherId, lesson.coTeacherId]);
+      hold({ ...teachingLessonOf(lesson, lesson), afterMinutes: this.corridorOfGroup(lesson.studentGroupId) }, classesOf(lesson.studentGroupId, lesson.extraGroupIds), lesson.subjectId, [lesson.teacherId, lesson.coTeacherId]);
     }
     for (const row of data.placementLocks) {
       if (week.skips(row.id)) continue;
       const entry = teachingLessonOfRow(row);
       for (const groupId of row.groupIds) {
-        hold(row.pinned ? { ...entry, afterMinutes: this.corridorOfGroup(groupId) } : entry, groupId, row.subjectId, [row.teacherId ?? null, row.coTeacherId ?? null]);
+        hold(row.pinned ? { ...entry, afterMinutes: this.corridorOfGroup(groupId) } : entry, [groupId], row.subjectId, [row.teacherId ?? null, row.coTeacherId ?? null]);
       }
     }
     const facts = { posts, teachers };

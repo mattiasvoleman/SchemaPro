@@ -54,6 +54,7 @@ import {
   emptyHalfFinding,
   dayRulesFindings,
   weekRulesFindings,
+  sharedOverFinding,
   weeklyClosedOfYear,
   lunchBreakFinding,
   lunchFinding,
@@ -1030,6 +1031,7 @@ export class PublicationsService {
       await unstaffedFinding(tx, context.year.id),
       // The weeks this publication covers only: a lesson that ran its other weeks before the range, or after it, gives no week of it too many.
       await extraLessonsFinding(tx, { id: context.year.id, startDate: parseDay(context.validFrom), endDate: parseDay(context.validTo) }, context.lessons),
+      await sharedOverFinding(tx, { id: context.year.id, startDate: parseDay(context.validFrom), endDate: parseDay(context.validTo) }, context.lessons),
       await lunchFinding(tx, context.schoolId),
       await lunchBreakFinding(tx, user, context.year.id, context.schoolId, { from: context.validFrom, to: context.validTo }),
       ...(await dayRulesFindings(tx, user, context.year.id, context.schoolId, { from: context.validFrom, to: context.validTo })),

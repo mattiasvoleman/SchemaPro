@@ -1,11 +1,12 @@
 import type { ClassWarning, PlacementWarningView } from './placement-warnings';
 import type { LessonRecurrence } from '@prisma/client';
-import { coveringLessons, lessonKindOf, type TaughtLesson } from '../optimization/locked-coverage';
+import { coveringGroups, coveringLessons, lessonKindOf, type TaughtLesson } from '../optimization/locked-coverage';
 import { demandLeftOf } from '../optimization/post-demand';
 import { hasShares, lessonTeachersOf, type LessonShare } from '../common/lesson-shares';
+import { answersPost, isSharedInto } from '../common/lesson-posts';
 import type { LessonShape } from '../common/lesson-lengths';
 import { placedByRowsOf, type PlacementShape } from './placement-fit';
-import type { PlacementParams, PlacementRefusalReason } from './placement-judge';
+import type { PlacementParams, PlacementRefusalReason, SharedCause } from './placement-judge';
 import type { RequirementPlacementView } from './requirement-placements.service';
 
 /*
@@ -110,6 +111,8 @@ export interface KeptForCount {
   startDate: Date | null;
   endDate: Date | null;
   teacherId: string | null;
+  /** The classes the lesson is samläst with (lesson-posts.ts): it answers their posts too. */
+  extraGroups?: readonly { studentGroupId: string }[] | null;
   /** The lesson's length. */
   minutes: number;
 }
@@ -131,18 +134,43 @@ function tally(lessons: readonly TaughtLesson[]): Map<string, number> {
 /**
  * The lessons of `kept` that cover the post's weeks, each its length and
  * teacher: the post's locks as Generera reads them (coveringLessons over the
- * lessons of the post's class and subject: a lesson that runs the post's weeks
- * alone, and one lock for each chain of halves that run them between them).
+ * lessons that answer the post, its class's own and those it is samläst in:
+ * a lesson that runs the post's weeks alone, and one lock for each chain of
+ * halves that run them between them). `kept` is the post's own list where a
+ * handover reads differently per post (lessonsByPost).
  */
 export function coveringLocksOf(
   post: Pick<BoardPost, 'studentGroupId' | 'subjectId' | 'recurrence' | 'startDate' | 'endDate'>,
   kept: readonly KeptForCount[],
 ): TaughtLesson[] {
   return coveringLessons(
-    kept.filter((lesson) => lesson.studentGroupId === post.studentGroupId && lesson.subjectId === post.subjectId),
+    kept.filter((lesson) => answersPost(lesson, post)),
     post,
     (lesson) => lessonKindOf(lesson.minutes, lesson.teacherId),
   ).map((lesson) => ({ minutes: lesson.minutes, teacherId: lesson.teacherId }));
+}
+
+/**
+ * Samläsning: of the lessons that answer a post, those the post's class sits as an extra group (isSharedInto), which it does not see under itself: the post's covering locks without them, and
+ * the first of them by day and start, with how many more there are. Undefined where none answers. A förläggning refused only with them says so (OVER_DEMAND_SHARED).
+ */
+export function sharedIntoLocksOf(
+  post: Pick<BoardPost, 'studentGroupId' | 'subjectId' | 'recurrence' | 'startDate' | 'endDate'>,
+  kept: readonly (KeptForCount & { dayOfWeek: number; startTime: Date; endTime: Date })[],
+): { without: TaughtLesson[]; cause: SharedCause } | undefined {
+  const answering = coveringGroups(
+    kept.filter((lesson) => answersPost(lesson, post)),
+    post,
+    (lesson) => lessonKindOf(lesson.minutes, lesson.teacherId),
+  );
+  // One per lesson: the halves of a lesson answer together as one.
+  const into = answering
+    .flatMap((halves) => halves.filter((lesson) => isSharedInto(lesson, post)).slice(0, 1))
+    .sort((a, b) => a.dayOfWeek - b.dayOfWeek || a.startTime.getTime() - b.startTime.getTime() || (a.studentGroupId < b.studentGroupId ? -1 : 1));
+  const [first] = into;
+  if (!first) return undefined;
+  const cause: SharedCause = { studentGroupId: first.studentGroupId, dayOfWeek: first.dayOfWeek, startTime: first.startTime, endTime: first.endTime, more: into.length - 1 };
+  return { without: coveringLocksOf(post, kept.filter((lesson) => !isSharedInto(lesson, post))), cause };
 }
 
 /**

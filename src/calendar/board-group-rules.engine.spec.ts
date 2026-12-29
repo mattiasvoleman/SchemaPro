@@ -19,7 +19,8 @@ const REQUESTS = join(__dirname, '__fixtures__/board-group-rules-requests.json')
 interface World {
   halves: 'none' | 'empty' | 'placed';
   rasts: [number, number, number, number, boolean][];
-  locks: [number, number, number, string][];
+  /** [weekday, start, end, group, extra class...]. */
+  locks: Lock[];
   lay: [string, number];
   at: number;
   week: [string, number, number][];
@@ -28,7 +29,10 @@ interface World {
   cap?: number;
   lunch?: [number, number, number];
   spread?: number;
+  shared?: boolean;
 }
+
+type Lock = [number, number, number, string, ...string[]];
 
 /** A group's own subject; in a world of the distribution every group reads one. */
 const subjectOf = (world: World, group: string, post: number): string => (world.spread === undefined ? `subject-${group}-${post}` : 'subject-D');
@@ -53,8 +57,8 @@ type Where = { where?: Record<string, unknown> };
 const listed = (filter: unknown): string[] => (typeof filter === 'string' ? [filter] : ((filter as { in?: string[] } | undefined)?.in ?? []));
 
 /** The lessons of a week as their rows: [weekday, start, end, group]. */
-function lessonRows(world: World, lessons: readonly [number, number, number, string][]) {
-  return lessons.map(([dayOfWeek, start, end, group], at) => ({
+function lessonRows(world: World, lessons: readonly Lock[]) {
+  return lessons.map(([dayOfWeek, start, end, group, ...beside], at) => ({
     id: `lesson-${at}`,
     academicYearId: YEAR,
     subjectId: world.spread === undefined ? `subject-${group}` : 'subject-D',
@@ -73,19 +77,19 @@ function lessonRows(world: World, lessons: readonly [number, number, number, str
     isParked: false,
     fromPlacement: false,
     exemptFrom: [],
-    extraGroups: [],
+    extraGroups: beside.map((studentGroupId) => ({ studentGroupId, studentGroup: { name: studentGroupId, kind: 'CLASS', gradeLevel: null } })),
     participants: [],
     subject: { name: `Ämne ${group}` },
     studentGroup: { name: group },
     teacher: null,
     coTeacher: null,
     room: null,
-    _count: { extraGroups: 0, participants: 0 },
+    _count: { extraGroups: beside.length, participants: 0 },
   }));
 }
 
 /** The world as the database would hand it to any of the three readers. */
-function databaseOf(world: World, lessons: readonly [number, number, number, string][]) {
+function databaseOf(world: World, lessons: readonly Lock[]) {
   const tx = createTxMock();
   const members = membersOf(world.halves);
   const homeOf = new Map(Object.entries(HOME).flatMap(([group, pupils]) => pupils.map((pupil) => [pupil, group] as const)));
@@ -126,7 +130,7 @@ function databaseOf(world: World, lessons: readonly [number, number, number, str
   });
   tx['academicYear']!['findUnique']!.mockResolvedValue({ gradeNumbering: 'NIOARIG', startDate: new Date(`${RANGE.from}T00:00:00.000Z`), endDate: new Date(`${RANGE.to}T00:00:00.000Z`), isActive: true, predecessorId: null });
   // Where a post's locked lessons are of its subject (the distribution), they are lessons of its week: the post to lay has one more than them.
-  const locked = world.spread === undefined ? 0 : world.locks.filter(([, , , group]) => group === world.lay[0]).length;
+  const locked = world.spread === undefined ? 0 : world.locks.filter(([, , , ...of]) => of.includes(world.lay[0])).length;
   const posts = [[world.lay[0], 1 + locked, world.lay[1]] as const, ...world.week].map(([group, lessonsPerWeek, minutesPerLesson], at) => ({
     id: `post-${at}`,
     subjectId: subjectOf(world, group, at),
@@ -219,7 +223,7 @@ function withPostRules(world: World, tx: ReturnType<typeof databaseOf>) {
 }
 
 /** What the check before publication says of a week, about the four rules. */
-async function checked(world: World, lessons: readonly [number, number, number, string][]): Promise<string[]> {
+async function checked(world: World, lessons: readonly Lock[]): Promise<string[]> {
   const user = testUser();
   const posted = withPostRules(world, databaseOf(world, lessons)) as never;
   const findings = [
@@ -246,7 +250,7 @@ describe('the request about each school of the teaching groups’ oracle', () =>
   it('asks the rule of the classes alone, and pairs a half with its class whether or not it holds anyone', () => {
     const { requests } = JSON.parse(readFileSync(REQUESTS, 'utf8')) as { requests: { groups: unknown[]; groupConflicts: unknown[] }[] };
     const expected = worlds().map((world) => {
-      const taught = new Set([world.lay[0], ...world.week.map(([group]) => group), ...world.locks.map(([, , , group]) => group)]);
+      const taught = new Set([world.lay[0], ...world.week.map(([group]) => group), ...world.locks.flatMap(([, , , ...of]) => of)]);
       // The classes at school: by a lesson of their own, of a half, or of the teaching group their pupils sit in.
       const classes = [['6A', 'EV'], ['7A', 'EV'], ['7B', '7B1', '7B2', 'EV']].filter((groups) => groups.some((group) => taught.has(group))).length;
       // The teaching group with each of its three classes; each half that has a lesson with 7B, and with the teaching group of its class's unplaced pupil.
@@ -294,7 +298,7 @@ describe('the board, the check before publication and the engine, about whom a r
     for (const [at, world] of worlds().entries()) {
       if (!world.solved) continue;
       weeks += 1;
-      const rows = await checked(world, [...world.locks, ...world.solved.map(([day, start, end, post]): [number, number, number, string] => [day, start, end, world.week[post]![0]])]);
+      const rows = await checked(world, [...world.locks, ...world.solved.map(([day, start, end, post]): Lock => [day, start, end, world.week[post]![0]])]);
       if (rows.length > 0) found.push({ at, rows });
     }
     expect(found).toEqual([]);

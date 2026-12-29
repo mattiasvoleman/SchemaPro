@@ -159,6 +159,24 @@ export function judgeBlocks(
 export const BLOCK_PARTLY_LOCKED_SUMMARY = 'BLOCK_PARTLY_LOCKED_SUMMARY';
 export const BLOCK_PARTLY_LOCKED = 'BLOCK_PARTLY_LOCKED';
 export const BLOCK_SAME_TIMES_PARTLY_LOCKED = 'BLOCK_SAME_TIMES_PARTLY_LOCKED';
+/** Samläsning: a lesson the block counts is one a member's class sits as an extra group, which the school does not see under that class. */
+export const BLOCK_PARTLY_LOCKED_BY_SHARED = 'BLOCK_PARTLY_LOCKED_BY_SHARED';
+/** The value `other` takes for a block that is on no other block's times (a message's select needs the argument given). */
+const NO_OTHER_BLOCK = 'NONE';
+
+/** A samläst lesson a block counts, as the refusal names it: `forClass` sits it as an extra group of `sharedClass`'s lesson; `more` other such lessons. */
+export interface SharedLessonNamed {
+  forClass: string;
+  sharedSubject: string;
+  sharedClass: string;
+  sharedDay: number;
+  /** HH:MM. */
+  sharedStart: string;
+  sharedEnd: string;
+  sharedMore: number;
+}
+
+const DAY_NAMES: Readonly<Record<number, string>> = { 1: 'Monday', 2: 'Tuesday', 3: 'Wednesday', 4: 'Thursday', 5: 'Friday', 6: 'Saturday', 7: 'Sunday' };
 
 /**
  * The refusal, in the anonymous ids the payload was built with, so it goes
@@ -174,7 +192,7 @@ export function partlyLockedRefusal(
    * to place while `block` has none (LockedApartBlocks), said as such; the
    * summary counts the two as one, the block whose rest is still to place.
    */
-  blocks: readonly { block: string; members: string[]; locked: number; other?: string }[],
+  blocks: readonly { block: string; members: string[]; locked: number; other?: string; shared?: SharedLessonNamed }[],
 ): AiEngineConflictAnalysis {
   const count = blocks.length;
   const lessons = (locked: number) => (locked === 1 ? '1 lesson' : `${locked} lessons`);
@@ -184,7 +202,24 @@ export function partlyLockedRefusal(
       "while the rest of the block is still to be placed, and a block's lessons are placed together.",
     summaryCode: BLOCK_PARTLY_LOCKED_SUMMARY,
     summaryParams: { count },
-    conflicts: blocks.map(({ block, members, locked, other }): AiEngineConflictDetail => {
+    conflicts: blocks.map(({ block, members, locked, other, shared }): AiEngineConflictDetail => {
+      if (shared !== undefined) {
+        const more = shared.sharedMore > 0 ? ` (and ${shared.sharedMore} more)` : '';
+        return {
+          category: 'TEACHING_BLOCK',
+          code: BLOCK_PARTLY_LOCKED_BY_SHARED,
+          params: { block, locked, other: other ?? NO_OTHER_BLOCK, ...shared },
+          message:
+            `${block} has ${lessons(locked)} that Generera keeps while the rest of the block is still to be placed, among them a shared lesson that ${shared.forClass} already sits: ` +
+            `${shared.sharedSubject} with ${shared.sharedClass}, ${DAY_NAMES[shared.sharedDay] ?? shared.sharedDay} ${shared.sharedStart}–${shared.sharedEnd}${more}. ` +
+            `Take ${shared.forClass} out of the shared lesson, lock the rest of the block's lessons, or take ${shared.sharedSubject} for ${shared.forClass} out of the block.` +
+            (other !== undefined ? ` ${block} takes the same times as ${other}, which still has all of its lessons to place.` : ''),
+          requirementIds: members,
+          roomIds: [],
+          constraintIds: [],
+          resourceIds: other !== undefined ? [block, other] : [block],
+        };
+      }
       if (other !== undefined) {
         return {
           category: 'TEACHING_BLOCK',
