@@ -54,6 +54,8 @@
  *   (k-o)  the history that keeps a person without a key to Users (a guardian link that was
  *          cut, who set a mark) is in the extract, and the catalogue holds no person column
  *          without a key that the extract has not decided;
+ *   (k-v)  a publication's stored checks name a colleague for the limits of their post: the extract of the
+ *          administrator who published holds the publication and no file holds the colleague's name, id or address;
  *   (k-r)  a teacher named only in the json of a Generera run is in her extract with her own entries of it and a
  *          colleague's note about a limit on teaching in a row is not;
  *   (k-s)  a rektor who assessed teachers and an administrator who changed their posts get the act in their extract
@@ -82,17 +84,23 @@ import { PrismaClient } from '@prisma/client';
 import { Role } from '../../src/auth/enums/role.enum';
 import type { AuthenticatedUser } from '../../src/auth/interfaces/authenticated-user.interface';
 import { recordRead } from '../../src/access-log/access-log';
+import { CalendarService } from '../../src/calendar/calendar.service';
 import { MasterLessonsService } from '../../src/calendar/master-lessons.service';
+import { ScheduleVersionsService } from '../../src/calendar/schedule-versions.service';
 import { createPgAdapter } from '../../src/database/pool-config';
 import { PrismaService } from '../../src/database/prisma.service';
 import { FamilyReadsService } from '../../src/family/family-reads.service';
-import type { NotificationsService } from '../../src/notifications/notifications.service';
+import type { NotificationDeliveryService } from '../../src/notifications/notification-delivery.service';
+import { NotificationsService } from '../../src/notifications/notifications.service';
+import { PublicationsService } from '../../src/publication/publications.service';
 import type { RealtimeService } from '../../src/realtime/realtime.service';
 import { ScheduleExchangeService } from '../../src/schedule-exchange/exchange.service';
 import { SchoolExportJob } from '../../src/school-export/school-export.job';
 import { SubjectAccessService } from '../../src/school-export/subject-access.service';
 import { NAMED_IN_JSON, NOT_A_USER, SUBJECT_ACCESS, WITHOUT_KEY, WITHOUT_SCHOOL_COLUMN, tableFiles } from '../../src/school-export/person-tables';
 import { MAX_ORDERS_PER_DAY, SchoolExportService } from '../../src/school-export/school-export.service';
+import { StaffingLoadService } from '../../src/staffing/staffing-load.service';
+import { TimplanCoverageService } from '../../src/timplan/timplan-coverage.service';
 
 type Owner = PrismaClient;
 
@@ -1439,6 +1447,54 @@ async function main(): Promise<void> {
       assert.ok(takenPass[0]!['areaId'] && takenPass[0]!['date'] && takenPass[0]!['startsAt'] && takenPass[0]!['endsAt'], "the pass is the vikarie's own duty: where and when");
       for (const hidden of ['shiftId', 'absenceId', 'absentTeacherId']) assert.equal(takenPass[0]![hidden], '', `${hidden} is empty in the vikarie's pass`);
       for (const token of [away.id, sick.id, abs.registered.id, shift.id, lessonNote]) assert.deepEqual(everyFileHolds(substitute.files, token), [], `no file of the vikarie's extract holds ${token}`);
+    });
+
+    await check("(k-v) a publication's stored checks name a colleague for the limits of their post: the publisher's extract has the publication and no word of the colleague", async () => {
+      // L2d, GDPR art. 15.4. TimetablePublications.gates is kept with the names, and a reader without HR-läs is answered without them (gatesFor). The extract is not that answer.
+      const colleague = await owner.user.create({
+        data: { schoolId: a.schoolId, authId: randomUUID(), role: 'TEACHER', firstName: 'Gransvakt', lastName: 'Kontrollefternamn', email: `gransvakt@${a.slug}.example.com` },
+      });
+      cleanup.push(async () => void (await owner.user.deleteMany({ where: { id: colleague.id } })));
+      // One teaching day a week, an hour in a row and half an hour a day: two lessons back to back on Monday and one on Tuesday pass all three.
+      await owner.teacherEmployment.create({
+        data: {
+          schoolId: a.schoolId, userId: colleague.id, academicYearId: a.yearId, employmentPercent: 60, reductionPercent: 0, contractKind: 'FERIE', signature: `GV${tag.slice(0, 2)}`,
+          maxTeachingDaysPerWeek: 1, maxConsecutiveTeachingMinutes: 60, consecutiveBreakMinutes: 30,
+        },
+      });
+      await owner.teacherWorkRule.create({ data: { schoolId: a.schoolId, userId: colleague.id, maxTeachingMinutesPerDay: 30 } });
+      const subject = await owner.subject.findFirstOrThrow({ where: { schoolId: a.schoolId } });
+      const group = await owner.studentGroup.findFirstOrThrow({ where: { schoolId: a.schoolId } });
+      for (const [dayOfWeek, from, to] of [[1, '13:00', '14:00'], [1, '14:00', '15:00'], [2, '13:00', '14:00']] as const) {
+        await owner.masterLesson.create({
+          data: { schoolId: a.schoolId, academicYearId: a.yearId, subjectId: subject.id, studentGroupId: group.id, teacherId: colleague.id, dayOfWeek, startTime: time('1970-01-01', from), endTime: time('1970-01-01', to) },
+        });
+      }
+
+      const publisher = a.admins.SCHEMALAGGARE;
+      assert.equal(publisher.hrRead, false);
+      const quiet = { recipientsForLessons: async () => [], recipientsPerLesson: async () => [], notifyUsers: async () => 0 } as unknown as NotificationsService;
+      const Publications = PublicationsService as unknown as new (...args: unknown[]) => PublicationsService;
+      const publications = new Publications(
+        api, new CalendarService(api), new TimplanCoverageService(api), new StaffingLoadService(api), quiet, realtime,
+        new ScheduleVersionsService(api, new NotificationsService(api, { wants: () => false, emailConfigured: () => false } as unknown as NotificationDeliveryService)),
+      );
+      await publications.publish({ academicYearId: a.yearId, acknowledgeWarnings: true }, publisher);
+
+      // What was stored holds the colleague, or the search below proves nothing.
+      const stored = await owner.timetablePublication.findMany({ where: { schoolId: a.schoolId } });
+      assert.equal(stored.length, 1);
+      const gates = JSON.stringify(stored[0]!.gates);
+      for (const token of [colleague.id, 'Kontrollefternamn', 'fler undervisningsdagar', 'undervisning i följd', 'tak för undervisning per dag']) assert.ok(gates.includes(token), `the stored checks hold ${token}: ${gates}`);
+
+      const answer = await access.extract(a.admins.FULL, publisher.userId!, false);
+      const { dir, files } = unzip(Buffer.from(answer.contentBase64, 'base64'));
+      cleanup.push(async () => rmSync(dir, { recursive: true, force: true }));
+      assert.ok(files.get('data/person/timetablepublications.csv')!.toString('utf8').includes(stored[0]!.id), "the publisher's own publication is in the extract");
+      for (const [name, content] of files) {
+        const text = content.toString('utf8');
+        for (const token of [colleague.id, 'Gransvakt', 'Kontrollefternamn', `gransvakt@${a.slug}`]) assert.ok(!text.includes(token), `${name} holds a colleague's ${token}`);
+      }
     });
 
     await check('(k-j) only those who decide ask for one, and only about their own school', async () => {

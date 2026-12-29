@@ -34,6 +34,7 @@ import { teacherHandoverRunning, yearHasRunningHandover } from '../teacher-hando
 import {
   DEFAULT_GATE_POLICY,
   GATE_POLICY_KEYS,
+  gatesFor,
   gateVerdict,
   refusesAnything,
   settleGates,
@@ -50,6 +51,7 @@ import {
   blockSplitFinding,
   emptyHalfFinding,
   dayRulesFindings,
+  weekRulesFindings,
   lunchBreakFinding,
   lunchFinding,
   readGateLessons,
@@ -274,6 +276,10 @@ function toRow(row: StoredPublication): PublicationRow {
 const DRAFT_PUBLISH_TIMEOUT_MS = 240_000;
 const PUBLISH_TIMEOUT_MS = 120_000;
 
+/** The teachers an answer names for a limit of their post (PUB_TEACHER_DAY, HR data). Asked of the gates as the reader is given them (gatesFor): one without HR-läs is given no name. */
+const postTeachersOf = (gates: readonly GateItem[]): string[] =>
+  gates.filter((gate) => gate.code === 'PUB_TEACHER_DAY').flatMap((gate) => gate.items.flatMap((item) => (item.post && item.teacherId ? [item.teacherId] : [])));
+
 /**
  * Publicering: the validity-dated record of what was published, the school's
  * gate policy, and the gated publish itself (migration 20261011090000).
@@ -366,7 +372,7 @@ export class PublicationsService {
         orderBy: [{ publishedAt: 'asc' }, { id: 'asc' }],
         select: PUBLICATION_SELECT,
       });
-      const publications = rows.map(toRow);
+      const publications = rows.map(toRow).map((publication) => ({ ...publication, gates: gatesFor(publication.gates, readsHr(user)) }));
       // A refused publication keeps the gates it was refused with, and a
       // staffing gate names the teachers it stopped on with their minutes or
       // their missing behörighet: read back here, recorded as the preview
@@ -374,11 +380,12 @@ export class PublicationsService {
       await recordRead(
         tx,
         'EMPLOYMENT',
-        publications.flatMap((publication) =>
-          publication.gates
+        publications.flatMap((publication) => [
+          ...publication.gates
             .filter((gate) => gate.code === 'PUB_STAFFING_REFUSE')
             .flatMap((gate) => gate.items.map((item) => item.teacherId)),
-        ),
+          ...postTeachersOf(publication.gates),
+        ]),
         user.channel,
       );
       const segments = effectiveSegments(publications.filter(countsForValidity));
@@ -413,7 +420,7 @@ export class PublicationsService {
     const schoolId = requireSchoolId(user);
     const timeoutMs = await this.publishTimeout(schoolId, user);
     const external = await this.externalFindings(dto.academicYearId, schoolId, user);
-    return settle<PublicationPreview>(() =>
+    const preview = await settle<PublicationPreview>(() =>
       this.prisma.withRls(
         user,
         async (tx) => {
@@ -435,6 +442,9 @@ export class PublicationsService {
         { timeoutMs },
       ),
     );
+    const gates = gatesFor(preview.gates, readsHr(user));
+    await this.recordPostReads(user, gates);
+    return { ...preview, gates };
   }
 
   async publish(dto: PublishTimetableDto, user: AuthenticatedUser): Promise<PublicationOutcome> {
@@ -501,6 +511,9 @@ export class PublicationsService {
     );
 
     if (attempt.kind === 'published') {
+      // Only an answer that shows the lines is a read of them: a 409 below carries the checks' codes and nothing of a teacher.
+      const gates = gatesFor(attempt.outcome.gates, readsHr(user));
+      await this.recordPostReads(user, gates);
       const { publication } = attempt.outcome;
       this.logger.log(
         `Timetable published [publication=${publication.id}, ${publication.validFrom}..${publication.validTo}, created=${publication.created}, moved=${publication.moved}, removed=${publication.removed}]`,
@@ -509,7 +522,8 @@ export class PublicationsService {
       // Versioner open reads the list again on hearing of it (g520 L-7): only the administrators hear, for the staff room's timetable has not changed.
       if (attempt.mode === 'DRAFT') this.realtime.notifyMasterTimetableChanged(schoolId);
       else this.realtime.notifyMasterTimetableChanged(schoolId, { draft: true });
-      return attempt.outcome;
+      const { outcome } = attempt;
+      return { ...outcome, gates, publication: { ...publication, gates: gatesFor(publication.gates, readsHr(user)) } };
     }
     if (attempt.kind === 'unacknowledged') {
       throw new ConflictException({
@@ -979,6 +993,13 @@ export class PublicationsService {
     };
   }
 
+  /** Records the gates shown that name a teacher for a limit of their post, in a transaction of its own: a preview's is rolled back. */
+  private async recordPostReads(user: AuthenticatedUser, gates: readonly GateItem[]): Promise<void> {
+    const ids = postTeachersOf(gates);
+    if (ids.length === 0) return;
+    await this.prisma.withRls(user, (tx) => recordRead(tx as PrismaClient, 'EMPLOYMENT', ids, user.channel));
+  }
+
   private windowDto(context: PublishContext): PublishScheduleDto {
     return { academicYearId: context.year.id, fromDate: context.validFrom, toDate: context.validTo };
   }
@@ -1006,6 +1027,7 @@ export class PublicationsService {
       await lunchFinding(tx, context.schoolId),
       await lunchBreakFinding(tx, user, context.year.id, context.schoolId, { from: context.validFrom, to: context.validTo }),
       ...(await dayRulesFindings(tx, user, context.year.id, context.schoolId, { from: context.validFrom, to: context.validTo })),
+      ...(await weekRulesFindings(tx, context.year.id, context.lessons, { from: context.validFrom, to: context.validTo })),
       await blockSplitFinding(tx, context.year.id, context.lessons),
       await emptyHalfFinding(tx, context.year.id, context.lessons),
       await deviationsFinding(tx, context.year.id),
