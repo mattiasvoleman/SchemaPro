@@ -63,9 +63,26 @@ export function unwrittenRowsOf(year: Pick<LunchYearReads, 'placements' | 'count
     if (lessonId) used.add(lessonId);
     return !lessonId;
   });
-  // A lesson counted for a row, standing on the board at no row's place: the förläggning was moved from there.
-  const onBoard = new Set(written.map((lesson) => lesson.id));
-  const left = new Set([...year.countedByRow].filter(([lessonId]) => onBoard.has(lessonId) && !atARow.has(lessonId)).map(([, rowId]) => rowId));
+  /*
+   * A lesson counted for a row, standing on the board at no row's place: the förläggning was moved from there. As many of its post's cards as there are such lessons say so, the card the count
+   * names first. The count pairs by teachers and weeks before place, so for a post that has changed teacher or term since, it can name a row that a lesson already stands for.
+   * A row has one class (placementLockOfRow; a block gives one row for each member), so `groupIds[0]` is its post's.
+   */
+  const postKey = (groupId: string, subjectId: string): string => `${groupId}|${subjectId}`;
+  const onBoard = new Map(written.map((lesson) => [lesson.id, lesson]));
+  const behind = new Map<string, string[]>();
+  for (const [lessonId, rowId] of year.countedByRow) {
+    const lesson = onBoard.get(lessonId);
+    if (!lesson || atARow.has(lessonId)) continue;
+    const key = postKey(lesson.studentGroupId, lesson.subjectId);
+    behind.set(key, [...(behind.get(key) ?? []), rowId]);
+  }
+  const left = new Set<string>();
+  for (const [key, named] of behind) {
+    const cards = without.filter((row) => postKey(row.groupIds[0]!, row.subjectId!) === key);
+    cards.sort((a, b) => Number(named.includes(b.id)) - Number(named.includes(a.id)));
+    for (const row of cards.slice(0, named.length)) left.add(row.id);
+  }
   return without
     .map((row) => ({
       id: row.id,

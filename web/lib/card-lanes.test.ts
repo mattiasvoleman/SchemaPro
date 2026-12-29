@@ -31,6 +31,40 @@ function covering(lessons: Array<ReturnType<typeof at>>, cards: Array<ReturnType
 }
 
 describe("layBeside", () => {
+  const short = { id: "short", startMinutes: 480, endMinutes: 495 };
+  const next = { id: "next", startMinutes: 495, endMinutes: 540 };
+  /** The minute the card is drawn from, where a lesson's drawing reaches past its start; the grid's least card is 25 minutes high here. */
+  const clearOf = (lessons: Array<typeof short & { duty?: boolean }>, shortest = 25) => layBeside(layoutDay(lessons), [next], shortest)[1].get("next")!.clear;
+
+  it("starts a card under the drawing of a short lesson above it, which reaches past the lesson's end", () => {
+    expect(clearOf([short])).toBe(505);
+    // Not where the lesson is as long as the grid's least card, nor under a duty (drawn at its own length), nor where no least card is said.
+    expect(clearOf([{ ...short, startMinutes: 465 }])).toBeUndefined();
+    expect(clearOf([{ ...short, duty: true }])).toBeUndefined();
+    expect(clearOf([short], 0)).toBeUndefined();
+    // A lesson after the card, in its part of the column, is none above it.
+    expect(clearOf([{ id: "later", startMinutes: 540, endMinutes: 600 }])).toBeUndefined();
+  });
+
+  it("leaves a card where it is when the short lesson above it is in another part of the column", () => {
+    const early = (id: string, end: number) => ({ id, startMinutes: 420, endMinutes: end });
+    // Two lanes: the card's time is taken in the left one, so the card stands in the right one, and the short lesson is in the left.
+    const lessons = [early("a", 430), early("b", 440), short, { id: "beside", startMinutes: 495, endMinutes: 600 }];
+    expect(layBeside(layoutDay(lessons), [next], 25)[1].get("next")).toEqual({ left: 0.5, width: 0.5 });
+  });
+
+  it("counts a lesson that starts when a card ends, or ends when it starts, as at another time", () => {
+    expect(shares([at("before", 8, 9), at("after", 10, 11)], [at("card", 9, 10)])).toEqual({
+      lessons: { before: [0, 100], after: [0, 100] },
+      cards: { card: [0, 100] },
+    });
+    // Two cards that only touch are laid each by itself: the earlier one keeps the whole column though the later one shares it.
+    expect(shares([at("late", 9, 10)], [at("first", 8, 9), at("second", 9, 10)])).toEqual({
+      lessons: { late: [0, 50] },
+      cards: { first: [0, 100], second: [50, 50] },
+    });
+  });
+
   it("halves only the lesson of a card's time when the day has one lane, and leaves the others as wide as ever", () => {
     expect(shares([at("early", 8, 9), at("under", 9, 10), at("late", 13, 14)], [at("card", 9, 10)])).toEqual({
       lessons: { early: [0, 100], under: [0, 50], late: [0, 100] },

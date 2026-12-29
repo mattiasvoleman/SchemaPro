@@ -29,6 +29,7 @@ export default function PlacedLayer({ day, scale, cards, lanes }: PlacedLayerPro
         const at = card.dayOfWeek === day ? lanes.get(card.id) : undefined;
         if (!at) return null;
         const when = { lesson: card.label, day: tDays(String(day)), from: clockOf(card.startMinutes), to: clockOf(card.endMinutes) };
+        const from = at.clear ?? card.startMinutes;
         const weeks = [card.recurrence === "ODD_WEEKS" ? t("odd") : card.recurrence === "EVEN_WEEKS" ? t("even") : null, card.dated ? t("dated") : null].filter(Boolean).join(" · ");
         return (
           <div
@@ -37,8 +38,8 @@ export default function PlacedLayer({ day, scale, cards, lanes }: PlacedLayerPro
             aria-label={t("cardName", when)}
             className="absolute overflow-hidden rounded-sm border-2 border-dashed border-muted-foreground bg-background px-1 py-0.5 text-[0.6875rem] leading-tight text-foreground"
             style={{
-              top: `${(card.startMinutes - scale.startMinutes) * scale.pxPerMinute}px`,
-              height: `${Math.max(14, (card.endMinutes - card.startMinutes) * scale.pxPerMinute)}px`,
+              top: `${(from - scale.startMinutes) * scale.pxPerMinute}px`,
+              height: `${Math.max(14, (card.endMinutes - from) * scale.pxPerMinute)}px`,
               left: `calc(${at.left * 100}% + 1px)`,
               width: `calc(${at.width * 100}% - 3px)`,
             }}
@@ -49,8 +50,9 @@ export default function PlacedLayer({ day, scale, cards, lanes }: PlacedLayerPro
               </Link>{" "}
               <span className="font-semibold">{card.label}</span>
             </p>
-            <p className="truncate text-muted-foreground">{[card.teachers, card.room ?? t("roomByGenerera"), weeks].filter(Boolean).join(" · ")}</p>
+            {/* Second, so that a card as short as a 40-minute lesson still shows it. */}
             {card.moved ? <p className="truncate">{t("moved")}</p> : null}
+            <p className="truncate text-muted-foreground">{[card.teachers, card.room ?? t("roomByGenerera"), weeks].filter(Boolean).join(" · ")}</p>
             <span className="sr-only">
               {card.moved ? `${t("movedLong")} ` : ""}
               {t("notMovable")}

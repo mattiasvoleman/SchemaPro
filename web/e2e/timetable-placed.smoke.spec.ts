@@ -31,13 +31,13 @@ const TRAY = {
   placed: [row("free", {}), row("beside", { dayOfWeek: 1, startMinutes: 9 * 60 + 25, endMinutes: 10 * 60 + 25, moved: true })],
 };
 
-async function open(page: Page, baseURL: string, width: number, written: Array<Record<string, unknown>>) {
+async function open(page: Page, baseURL: string, width: number, written: Array<Record<string, unknown>>, placed: unknown[] = TRAY.placed) {
   await setScheme(page, "light", false);
   await page.setViewportSize({ width, height: 900 });
   await freezeClock(page);
   await signIn(page.context(), "admin", baseURL);
   const misses = watchStubMisses(page);
-  await page.route(`${STUB_ORIGIN}/api/v1/board-tray*`, (route) => route.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify(TRAY) }));
+  await page.route(`${STUB_ORIGIN}/api/v1/board-tray*`, (route) => route.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify({ ...TRAY, placed }) }));
   await page.route(`${STUB_ORIGIN}/api/v1/master-lessons/*`, async (route) => {
     if (route.request().method() !== "PATCH") return route.continue();
     written.push(route.request().postDataJSON() as Record<string, unknown>);
@@ -89,6 +89,32 @@ test("placed cards: beside the lesson of their time, the pointer passes through 
   await expect.poll(() => written.length).toBe(1);
   expect(written[0]).toMatchObject({ dayOfWeek: 5, startTime: "10:00", endTime: "11:00" });
   expect(misses, "misses").toEqual([]);
+});
+
+test("placed cards: a card of 40 minutes shows that its lesson moves there, and a card after a lesson of a quarter starts under that lesson's card", async ({ page, baseURL }) => {
+  // A quarter of an hour right before the free card of Friday, drawn taller than it is long.
+  const quarter = { ...MATH, id: "00000000-0000-4000-8000-00000000e2e5", dayOfWeek: 5, startTime: "09:45:00", endTime: "10:00:00", extraGroups: [], participants: [] };
+  await page.route(`${STUB_ORIGIN}/rest/v1/MasterLessons*`, async (route) => {
+    const answer = await route.fetch();
+    const rows = (await answer.json()) as unknown[];
+    await route.fulfill({ response: answer, json: [...rows, quarter] });
+  });
+  const forty = row("forty", { startMinutes: 13 * 60, endMinutes: 13 * 60 + 40, moved: true });
+  await open(page, baseURL!, 1280, [], [...TRAY.placed, forty]);
+
+  const short = page.getByRole("group", { name: /^Förläggning av timplansposten .*Fredag 13:00–13:40/ });
+  await short.scrollIntoViewIfNeeded();
+  const card = (await short.boundingBox())!;
+  const line = (await short.getByText("Flyttas hit vid Generera", { exact: true }).boundingBox())!;
+  expect(line.y + line.height).toBeLessThanOrEqual(card.y + card.height);
+
+  const free = page.getByRole("group", { name: /^Förläggning av timplansposten .*Fredag 10:00–11:00/ });
+  await free.scrollIntoViewIfNeeded();
+  const lesson = (await page.locator(`[data-lesson-id="${quarter.id}"]`).boundingBox())!;
+  const after = (await free.boundingBox())!;
+  expect(after.y).toBeGreaterThanOrEqual(lesson.y + lesson.height - 0.5);
+  const link = (await free.getByRole("link").boundingBox())!;
+  expect((await topAt(page, link.x + link.width / 2, link.y + 2)).link).toContain("visa förläggningen");
 });
 
 test("placed cards: a lesson dropped beside a card gets the time the pointer says", async ({ page, baseURL }) => {

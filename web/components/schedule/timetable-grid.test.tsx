@@ -141,6 +141,16 @@ describe("TimetableGrid behind: a layer the caller lays down in each column", ()
     expect(lanesOf(2)).toBeUndefined();
   });
 
+  it("starts the part of what stands after a short lesson where the lesson's card ends, which is after the lesson does", () => {
+    const behind = vi.fn((_day: number, _scale: { startMinutes: number; pxPerMinute: number }, _lanes?: ReadonlyMap<string, { clear?: number }>) => null);
+    // The hours set the scale; the quarter is drawn at the least height of a card.
+    const lessons = [makeLesson(), makeLesson({ id: "tue", dayOfWeek: 2, title: "Art" }), makeLesson({ id: "short", dayOfWeek: 3, startMinutes: 540, endMinutes: 555, title: "Music" })];
+    render(<TimetableGrid lessons={lessons} behind={behind} layOccupants={layBeside} occupants={[{ id: "next", dayOfWeek: 3, startMinutes: 555, endMinutes: 615 }]} />);
+    const [, scale, lanes] = behind.mock.calls.findLast((call) => call[0] === 3)!;
+    const drawn = screen.getByRole("button", { name: /Music/ }).style;
+    expect((lanes!.get("next")!.clear! - scale.startMinutes) * scale.pxPerMinute).toBeCloseTo(parseFloat(drawn.top) + parseFloat(drawn.height));
+  });
+
   it("is laid exactly as before when there is nothing to stand beside", () => {
     const lessons = [makeLesson(), makeLesson({ id: "twin", title: "Music" }), makeLesson({ id: "tue", dayOfWeek: 2, title: "Art" })];
     const drawn = (ui: React.ReactElement) => {

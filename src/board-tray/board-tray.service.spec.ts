@@ -154,6 +154,14 @@ describe('BoardTrayService: Att lägga', () => {
     expect(tray.tally).toMatchObject({ lessons: 2, laid: 1, placedByRow: 1, left: 0 });
   });
 
+  it('reads the cards of a year whose förläggningar are all of blocks', async () => {
+    tx['teachingBlock']!['findMany']!.mockResolvedValue([{ id: 'b-1', name: 'Språkval', sameTimesAsBlockId: null, sameTimes: [], requirements: [], placements: [] }]);
+    tx.$queryRaw.mockResolvedValue([
+      { kind: 'P', id: 'bp-1', dayOfWeek: 1, startTime: time('08:00'), endTime: null, minutes: 60, recurrence: 'ALL_WEEKS', studentGroupId: G7A, subjectId: MATH, teacherId: ANNA, coTeacherId: null, startDate: null, endDate: null, low: 1, high: null, numbering: null, roomId: null, subjectName: 'Matematik', groupName: '7A', postId: POST_MATH, blockId: 'b-1' },
+    ]);
+    expect((await service.trayOfYear(YEAR, undefined, testUser())).placed?.map((card) => card.blockId)).toEqual(['b-1']);
+  });
+
   it('lets a förläggning answer a lesson: it is placed, and no brick is left for it', async () => {
     rows = [{ id: 'r-1', requirementId: POST_MATH, dayOfWeek: 2, startTime: time('09:00'), minutes: 60, roomId: null, recurrence: 'ALL_WEEKS', teacherId: ANNA, room: null }];
     const tray = await service.trayOfYear(YEAR, undefined, testUser());

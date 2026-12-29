@@ -69,6 +69,18 @@ describe("PlacedLayer", () => {
     expect(screen.getByText("Moves here on Generera")).toBeInTheDocument();
   });
 
+  it("says that the lesson left behind moves here on its second line, which a card as short as a lesson of 40 minutes still shows", () => {
+    draw([card({ moved: true })]);
+    const lines = [...screen.getByRole("group").querySelectorAll("p")].map((line) => line.textContent);
+    expect(lines).toEqual(["Förlagd Matematik 7A", "Flyttas hit vid Generera", "Anna Ek · A101"]);
+  });
+
+  it("starts where the grid says the drawing of a lesson above it ends, and still ends where its row does", () => {
+    draw([card()], { lanes: new Map([["row:1", { left: 0, width: 1, clear: 490 }]]) });
+    const group = screen.getByRole("group", { name: "Förläggning av timplansposten Matematik 7A, Måndag 08:00–09:00" });
+    expect([group.style.top, group.style.height]).toEqual(["10px", "50px"]);
+  });
+
   it("draws the day's cards where the grid laid them, and no card it laid nowhere", () => {
     const cards = [card(), card({ id: "row:2", dayOfWeek: 2, label: "Svenska 7B" }), card({ id: "row:3", label: "Bild 7C" })];
     draw(cards, { lanes: new Map([["row:1", { left: 0.5, width: 0.5 }], ["row:2", { left: 0, width: 1 }]]) });

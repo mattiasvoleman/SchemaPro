@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { useSyncExternalStore } from "react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { NextIntlClientProvider } from "next-intl";
 import { ApiError } from "@/lib/api";
@@ -406,6 +407,35 @@ describe("laying a brick", () => {
     await waitFor(() => expect(placedCards.get()?.map((card) => [card.id, card.label, card.teachers])).toEqual([["row:1", "Matematik 7A", "Anna Ek"]]));
     view.unmount();
     expect(placedCards.get()).toBeNull();
+  });
+
+  // The page reads the store and draws the tray's button again at every word from it: only the store's "said once" stops that from going round.
+  it("can be read by the board that draws it without going round, and a failed read takes the cards back", async () => {
+    const placed = [{ id: "row:1", postId: "p1", blockId: null, studentGroupId: "g1", subjectId: "s1", teacherId: "t1", coTeacherId: null, roomId: null, dayOfWeek: 1, startMinutes: 480, endMinutes: 540, recurrence: "ALL_WEEKS" as const, startDate: null, endDate: null, moved: false }];
+    get.mockResolvedValue({ ...TRAY, placed });
+    const board = { groupById: groups, subjectById: subjects, teacherById: teachers, roomName: () => null, rosterIndex: { membersOf: new Map() }, groups: [], teachers: [], rooms: [] };
+    function Page({ revision }: { revision: number }) {
+      const cards = useSyncExternalStore(placedCards.subscribe, placedCards.get, () => null);
+      return (
+        <>
+          <output data-testid="cards">{cards?.length ?? 0}</output>
+          <TrayHead yearId="y1" revision={revision} open={false} onToggle={vi.fn()} board={board} />
+        </>
+      );
+    }
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const page = (revision: number) => (
+      <QueryClientProvider client={client}>
+        <NextIntlClientProvider locale="sv" messages={sv as never}>
+          <Page revision={revision} />
+        </NextIntlClientProvider>
+      </QueryClientProvider>
+    );
+    const view = render(page(1));
+    await waitFor(() => expect(screen.getByTestId("cards")).toHaveTextContent("1"));
+    get.mockRejectedValue(new ApiError(500, "boom", "SOMETHING"));
+    view.rerender(page(2));
+    await waitFor(() => expect(screen.getByTestId("cards")).toHaveTextContent("0"));
   });
 
   it("says three of the classes and days a laid lesson leaves without a lunch break, and counts the rest", async () => {

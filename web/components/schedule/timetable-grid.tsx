@@ -307,6 +307,8 @@ const DRAG_SNAP_MINUTES = 5;
 const SLOT_CLICK_SNAP_MINUTES = 15;
 const DRAG_THRESHOLD_PX = 5;
 const MIN_DURATION_MINUTES = 15;
+/** The least height a lesson's card is drawn with, so that its name can be read: a shorter lesson is drawn past its end. */
+const LESSON_MIN_PX = 28;
 const RESIZE_HANDLE_PX = 8;
 
 /**
@@ -481,7 +483,7 @@ const LessonCard = memo(function LessonCard({
   const top = (lesson.startMinutes - dayStartMinutes) * pxPerMinute;
   const length = (lesson.endMinutes - lesson.startMinutes) * pxPerMinute;
   // A duty is its own length, never into the next box (see `duty`).
-  const height = lesson.duty ? length : Math.max(28, length);
+  const height = lesson.duty ? length : Math.max(LESSON_MIN_PX, length);
   /*
    * WHAT THE BOX CAN HOLD, and what to do when it holds less
    * than the lesson has to say.
@@ -1022,14 +1024,14 @@ function TimetableGridInner({
       let laid = layoutDay(lessons.filter((lesson) => lesson.dayOfWeek === day));
       const theirs = occupants?.filter((entry) => entry.dayOfWeek === day);
       if (theirs?.length && layOccupants) {
-        const [beside, parts] = layOccupants(laid, theirs);
+        const [beside, parts] = layOccupants(laid, theirs, LESSON_MIN_PX / pxPerMinute);
         laid = beside;
         lanes.set(day, parts);
       }
       map.set(day, laid);
     }
     return [map, lanes] as const;
-  }, [lessons, occupants, layOccupants, dayCount]);
+  }, [lessons, occupants, layOccupants, dayCount, pxPerMinute]);
 
   const lessonById = useMemo(
     () => new Map(lessons.map((lesson) => [lesson.id, lesson])),
