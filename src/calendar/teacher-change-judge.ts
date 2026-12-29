@@ -5,7 +5,7 @@ import type { StaffingFinding, StaffingRole } from '../staffing/staffing-checks'
 import type { YearBounds } from '../staffing/teaching-weeks';
 import { lessonClashesOf } from '../supervision/lesson-clashes';
 import { ConflictReads } from './conflict-reads';
-import { availabilityResourceOf, corridorOfYear, gradeNumberingOf, holdsOfOtherSchools, lunchRefusalOf, type JudgeWorld, type LessonRefusalParams } from './lesson-judge';
+import { availabilityResourceOf, changeoverAlone, corridorOfYear, gradeNumberingOf, holdsOfOtherSchools, lunchRefusalOf, type JudgeWorld, type LessonRefusalParams } from './lesson-judge';
 import type { DayLesson, MasterLessonsService, MasterLessonConflict } from './master-lessons.service';
 import { readsOfTransaction } from './lunch-break-reads';
 
@@ -66,15 +66,12 @@ export interface TeacherChangeVerdict {
   onPlacements?: PlacementLock[];
 }
 
-/**
- * The rows the new teacher holds among `hits`. A kept lesson meets a row with a room by the clock alone: the engine lays no changeover between two fixed lessons, and pads a row it is sent as a
- * pinned lesson (no room, a block's).
- */
+/** The rows the new teacher holds among `hits`: a lesson that goes is kept, so no changeover is asked of it against a row with a room (lesson-judge.ts changeoverAlone). */
 function rowsOfTeacher(hits: readonly MasterLessonConflict[], rows: ReadonlyMap<string, PlacementLock>): PlacementLock[] {
   const found = new Set<PlacementLock>();
   for (const hit of hits) {
     const row = hit.kind === 'TEACHER' && hit.masterLessonId ? rows.get(hit.masterLessonId) : undefined;
-    if (row && (hit.corridorMinutes === undefined || row.pinned === true)) found.add(row);
+    if (row && !changeoverAlone(hit, row)) found.add(row);
   }
   return [...found];
 }

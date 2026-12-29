@@ -5340,8 +5340,12 @@
     lärarna. Poster och lektioner utan egen post kan du bocka ur. En lektion
     som krockar med något efterträdaren redan har står kvar hos den som lämnar.
     Är en sådan lektion förlagd nekar <span class="ui">Generera</span> så länge
-    den ligger kvar, och prövningen säger det. Säger prövningen att något
-    spärrar, går överlämningen inte att starta.
+    den ligger kvar, och prövningen säger det. Prövningen säger också när en
+    lektion som går över hamnar på en förläggning efterträdaren har, och när en
+    förläggning som följer med sin post hamnar på en lektion efterträdaren
+    redan har. Det nekar inget, men <span class="ui">Generera</span> vägrar så
+    länge de krockar. Säger prövningen att något spärrar, går överlämningen
+    inte att starta.
   </p>
   <p>
     <span class="ui">Starta överlämningen</span> frågar en gång till och kör
@@ -14668,6 +14672,9 @@
       lektion som flyttas eller läggs för hand väntar upp till fem sekunder och
       får annars beskedet att schemat skrivs om just nu. Försök igen en stund
       senare.</li>
+    <li>En rad som skulle hamna på en förläggning får en varning i
+      förhandsvisningen, med lektionen, klassen och tiden. Raden skrivs in ändå,
+      men <span class="ui">Generera</span> vägrar så länge de två krockar.</li>
     <li><strong>Lektionerna blir låsta</strong> och hör inte till Generera, så
       en ny körning lägger det som återstår runt dem (5.2).</li>
     <li><strong>Timplansposterna härleds.</strong> För varje klass och ämne som

@@ -817,6 +817,27 @@ async function refusalChecks(owner: Owner, exchange: ScheduleExchangeService, sc
     assert.ok(!JSON.stringify(p).includes('19121212'), 'the personnummer is in the answer');
     assert.ok(p.notes.some((n) => n.includes('Personnummer')));
   });
+
+  await check('(x-c) a lesson that lands on a förläggning is told of it, and refused nothing', async () => {
+    const abe = [{ short: 'ABE', name: null, email: null, id: null }];
+    // ABE teaches 8B Musik, and 7A has Engelska with no teacher: the hour of 7A Matematik's förläggning, once by the teacher and once by the class.
+    const rows = [row({ day: 1, start: '15:00', end: '16:00', teachers: abe }), row({ day: 1, start: '15:00', end: '16:00', group: '7A', subject: 'Engelska', teachers: [] })];
+    const said = (p: ImportPlan) => p.warnings.filter((warning) => warning.code === 'LESSON_ON_PLACEMENT');
+    assert.deepEqual(said(await plan(rows)), [], 'a year with no förläggning is told of none');
+    const maths = await owner.teachingRequirement.findFirstOrThrow({ where: { academicYearId: school.yearId, studentGroupId: school.names['7A']!, subject: { name: 'Matematik' } } });
+    const placement = await owner.teachingRequirementPlacement.create({ data: { schoolId: school.schoolId, requirementId: maths.id, dayOfWeek: 1, startTime: time('15:00'), minutes: 60 } });
+    try {
+      const p = await plan(rows);
+      assert.deepEqual([p.rows.map((r) => r.action), p.canApply], [['CREATE', 'CREATE'], true], JSON.stringify(p.rows.map((r) => r.refusals)));
+      // The file sorts its rows, so a warning is matched to its row by the row's label.
+      assert.deepEqual(
+        said(p).map((warning) => [p.rows.find((r) => r.ref === warning.params['ref'])!.label.includes('7A') ? '7A' : '8B', warning.params['resource'], warning.params['subjectName'], warning.params['className']]).sort(),
+        [['7A', 'GROUP', 'Matematik', '7A'], ['8B', 'TEACHER', 'Matematik', '7A']],
+      );
+    } finally {
+      await owner.teachingRequirementPlacement.delete({ where: { id: placement.id } });
+    }
+  });
 }
 
 // ---------------------------------------------------------------------------
