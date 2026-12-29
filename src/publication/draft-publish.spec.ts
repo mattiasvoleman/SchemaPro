@@ -208,8 +208,8 @@ describe('adoptedRowsFollowTheirLesson: the co-teacher', () => {
   const place = (coTeacherId: string | null, teacherId = 'lead'): LessonPlace => ({ roomId: null, teacherId, coTeacherId });
   const window = { schoolId: 'school', now: new Date('2026-10-01T06:00:00.000Z') };
 
-  /** The transaction. Answers the statements sent, as [first words, values]. */
-  const run = async (adopted: Array<{ id: string; was: LessonPlace; now: LessonPlace }>) => {
+  /** The transaction. Answers the statements sent, as [first words, values]. `keptOff` is who a day's decision has taken off a row. */
+  const run = async (adopted: Array<{ id: string; was: LessonPlace; now: LessonPlace }>, keptOff: Array<{ lessonId: string; teacherId: string }> = []) => {
     const sent: Array<{ head: string; text: string; values: unknown[] }> = [];
     const take = (query: { strings: readonly string[]; values: unknown[] }) => {
       const text = query.strings.join('?').trim().replace(/\s+/g, ' ');
@@ -217,10 +217,7 @@ describe('adoptedRowsFollowTheirLesson: the co-teacher', () => {
       return text;
     };
     const tx = {
-      $queryRaw: jest.fn(async (query: never) => {
-        take(query);
-        return [];
-      }),
+      $queryRaw: jest.fn(async (query: never) => (take(query).includes('"TeacherAbsenceCovers"') ? keptOff.map((row) => ({ ...row, decision: 'SUPERVISED_STUDY', staffed: false })) : [])),
       $executeRaw: jest.fn(async (query: never) => {
         take(query);
         return 0;
@@ -228,7 +225,8 @@ describe('adoptedRowsFollowTheirLesson: the co-teacher', () => {
       $executeRawUnsafe: jest.fn(async () => 0),
     };
     await adoptedRowsFollowTheirLesson(tx as never, window, adopted);
-    return sent.filter((statement) => statement.text.includes('CalendarLessonTeachers'));
+    // The writes of the rows' teachers, not the read of who a day's decision keeps off them.
+    return sent.filter((statement) => statement.text.includes('CalendarLessonTeachers') && !statement.text.startsWith('SELECT'));
   };
 
   it('takes the published co-teacher off and puts the new one wherever nobody stands beside', async () => {
@@ -245,6 +243,26 @@ describe('adoptedRowsFollowTheirLesson: the co-teacher', () => {
     // One given another for the day keeps them: the statement asks for an empty place.
     expect(given!.text).toContain(`s."role" IN ('ASSISTANT', 'SUBSTITUTE')`);
     expect(rest).toEqual([]);
+  });
+
+  it('puts neither the new lead nor the new co-teacher on a row a decision about their absence took them off', async () => {
+    const written = await run(
+      [
+        { id: 'lead-away', was: place('b', 'a'), now: place('c', 'next') },
+        { id: 'co-away', was: place('b', 'a'), now: place('c', 'next') },
+      ],
+      [
+        { lessonId: 'lead-away', teacherId: 'next' },
+        { lessonId: 'co-away', teacherId: 'c' },
+      ],
+    );
+    const inserts = written.filter((statement) => statement.head === 'INSERT INTO "CalendarLessonTeachers"');
+    expect(inserts).toHaveLength(2);
+    const [lead, co] = inserts;
+    expect(lead!.text).toContain(`'LEAD'`);
+    expect(lead!.values).toEqual(expect.arrayContaining([['co-away'], ['next']]));
+    expect(co!.text).toContain(`'ASSISTANT'`);
+    expect(co!.values).toEqual(expect.arrayContaining([['lead-away'], ['c']]));
   });
 
   it('asks that a lead stands on the row before it takes off a co-teacher dropped with nobody in their place, and only then', async () => {

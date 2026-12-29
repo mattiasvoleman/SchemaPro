@@ -274,6 +274,15 @@ export interface ExemptionEndedWarning {
   params: { rules: string };
 }
 
+/**
+ * Coming passes the change left with no teacher at all: a day's decision about a teacher's absence keeps the new one off them
+ * (lesson-teacher-rows.ts), and the cover board shows them as needing cover.
+ */
+export interface PassesLeftOpenWarning {
+  code: 'TEACHER_AWAY_PASSES_OPEN';
+  params: { count: number };
+}
+
 /** Which of the lesson's two teachers a Lärarens dag warning is about. */
 export type TeacherDayRole = 'LEAD' | 'CO_TEACHER';
 
@@ -365,6 +374,7 @@ export type LessonWarning =
   | DistributionWarning
   | ShareWarning
   | BlockSplitWarning
+  | PassesLeftOpenWarning
   | TeacherDayWarning
   | TravelWarning
   | LunchWarning
@@ -1433,15 +1443,16 @@ export class MasterLessonsService {
         updated.recurrence !== lesson.recurrence ||
         (updated.startDate?.getTime() ?? null) !== (lesson.startDate?.getTime() ?? null) ||
         (updated.endDate?.getTime() ?? null) !== (lesson.endDate?.getTime() ?? null);
-      const { moved: propagatedLessons, removed: removedByMove, lostDayOperations } =
+      const { moved: propagatedLessons, removed: removedByMove, lostDayOperations, leftOpen } =
         dto.propagate === false || mode === 'DRAFT'
-          ? { moved: 0, removed: 0, lostDayOperations: [] as LostDayOperation[] }
+          ? { moved: 0, removed: 0, lostDayOperations: [] as LostDayOperation[], leftOpen: 0 }
           : await propagateTemplateChange(tx, lesson, updated, {
               timezone: lesson.school.timezone,
               schoolId: lesson.school.id,
               academicYearId: lesson.academicYearId,
               ...(slotMoved ? {} : { onlyDrift: true }),
             });
+      if (leftOpen > 0) warnings.push({ code: 'TEACHER_AWAY_PASSES_OPEN', params: { count: leftOpen } });
       const removedCalendarLessons = removedByMove + trayTaken.removed;
       // WHO ELSE ATTENDS (E9, beslutet ~16:45): a published row carries its own copy of the extra classes and the named pupils (lesson-audience.ts), which
       // nothing rewrote: a class the edit gave the lesson never saw it, and a class it took off still did. The copy is carried to the rows that still bear the old

@@ -1,4 +1,5 @@
 import { createTxMock, type TxMock } from '../../test/utils/prisma-mock';
+import { beginReadMemo } from './read-memo';
 import { ConflictReads } from './conflict-reads';
 import { judgeLessons, knowYearGroups, type JudgeItem, type JudgeWorld } from './lesson-judge';
 import { beginBatch, endBatch } from './write-batch';
@@ -102,6 +103,18 @@ describe('the judge asked one brick at a time, with and without a batch', () => 
     // g-7a reads the week for every group; g-7b finds it; the unknown group is read for itself, as it always was.
     expect(weekGroups()).toEqual([[...GROUPS].sort()]);
     expect(groupsRead()).toEqual([['not-in-the-year']]);
+  });
+
+  // Flera på en gång and a swap write lessons one by one with no batch: their read memo keeps the holds for the transaction, and only them.
+  it('a transaction that writes many lessons and says so reads the holds once, and one that does not reads them for each', async () => {
+    beginReadMemo(tx);
+    await judgeLessons(tx as never, masters as never, WORLD, [item('g-7a', 1)]);
+    await judgeLessons(tx as never, masters as never, WORLD, [item('g-7b', 2)]);
+    expect(readOtherSchoolHolds).toHaveBeenCalledTimes(1);
+    const plain = createTxMock();
+    await judgeLessons(plain as never, masters as never, WORLD, [item('g-7a', 1)]);
+    await judgeLessons(plain as never, masters as never, WORLD, [item('g-7b', 2)]);
+    expect(readOtherSchoolHolds).toHaveBeenCalledTimes(3);
   });
 
   it('the facts of another weekday are another read, and the same weekday of the next transaction is read again', async () => {

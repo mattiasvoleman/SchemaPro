@@ -1,9 +1,11 @@
 import type { PrismaClient } from '@prisma/client';
 import { createTxMock, type TxMock } from '../../test/utils/prisma-mock';
+import { keptOffRows } from '../cover/cover-decisions';
 import { holdRowsForCarry, holdRowsOfLessons, readRowsAhead } from './hold-lesson-rows';
 
 /** A raw statement as the mock keeps it: a tagged template's parts and its values. */
-const statements = (tx: TxMock) => (tx.$executeRaw.mock.calls as unknown[][]).map(([strings, ...values]) => ({ text: (strings as string[]).join('?').replace(/\s+/g, ' ').trim(), values }));
+const statements = (tx: TxMock, method: '$executeRaw' | '$queryRaw' = '$executeRaw') =>
+  (tx[method].mock.calls as unknown[][]).map(([strings, ...values]) => ({ text: (strings as string[]).join('?').replace(/\s+/g, ' ').trim(), values }));
 const day = (iso: string) => new Date(`${iso}T00:00:00.000Z`);
 
 describe('holdRowsOfLessons', () => {
@@ -16,9 +18,10 @@ describe('holdRowsOfLessons', () => {
 
   it('holds the rows of the lessons that have not begun, in ascending id order, in one statement', async () => {
     await hold('DIRECT', ['b', 'a', 'b']);
-    const [sent, ...more] = statements(tx);
+    const [sent, ...more] = statements(tx, '$queryRaw');
     expect(more).toEqual([]);
-    expect(sent!.text).toBe('SELECT 1 FROM "CalendarLessons" c WHERE c."masterLessonId" = ANY(?::uuid[]) AND c."startsAt" > ?::timestamptz ORDER BY c."id" FOR NO KEY UPDATE');
+    expect(statements(tx)).toEqual([]);
+    expect(sent!.text).toBe('SELECT c."id" FROM "CalendarLessons" c WHERE c."masterLessonId" = ANY(?::uuid[]) AND c."startsAt" > ?::timestamptz ORDER BY c."id" FOR NO KEY UPDATE');
     expect(sent!.values).toEqual([['b', 'a'], NOW]);
   });
 
@@ -30,6 +33,19 @@ describe('holdRowsOfLessons', () => {
   ])('sends nothing for %s', async (_label, mode, ids) => {
     await hold(mode, ids);
     expect(statements(tx)).toEqual([]);
+    expect(statements(tx, '$queryRaw')).toEqual([]);
+  });
+
+  // The rows held are the ones the decisions are asked about once for all the lessons (keptOffRows): a lesson that asks for rows not held asks by itself.
+  it('lets the decisions of the rows it held be read once, and of any other row by itself', async () => {
+    tx.$queryRaw.mockResolvedValueOnce([{ id: 'r1' }, { id: 'r2' }]).mockResolvedValue([{ lessonId: 'r2', teacherId: 't', decision: 'SUBSTITUTE', staffed: true }]);
+    await hold('DIRECT', ['a', 'b']);
+    const asked = async (ids: string[]) => [...(await keptOffRows(tx as unknown as PrismaClient, ids))].map(([id, kept]) => [id, [...kept.keys()]]);
+    expect(await asked(['r1'])).toEqual([]);
+    expect(await asked(['r2'])).toEqual([['r2', ['t']]]);
+    expect(tx.$queryRaw).toHaveBeenCalledTimes(2);
+    await asked(['r2', 'another']);
+    expect(tx.$queryRaw).toHaveBeenCalledTimes(3);
   });
 });
 
