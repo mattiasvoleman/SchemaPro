@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { useTranslations } from "next-intl";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Inbox, X } from "lucide-react";
@@ -18,6 +18,7 @@ import {
   brickKey,
   brickSubject,
   fetchTray,
+  type BoardTray,
   headFigures,
   layBodyOf,
   layBrick,
@@ -28,6 +29,8 @@ import {
 import { askPossibleTimes, askRoomChoices, clockOf, costWords, type PossibleOption, type PossibleSubject, type PossibleTimes, type RoomChoice } from "@/lib/possible-times";
 import { roomWords } from "@/lib/room-words";
 import { placementWarningLink } from "@/components/schedule/placement-warning-link";
+import { placedCardsOf, type PlacedView } from "@/lib/placed-cards";
+import { placedCards } from "@/lib/placed-store";
 import { savedToast } from "@/lib/staffing-warnings";
 import { useLazyModule } from "@/lib/use-lazy-module";
 import { useHandWorkAsk } from "@/lib/use-hand-work-ask";
@@ -62,14 +65,27 @@ export function TrayHead({
   revision,
   open,
   onToggle,
+  board,
 }: {
   yearId: string;
   revision: number;
   open: boolean;
   onToggle: () => void;
+  /** What the board shows, so that the förläggningar no lesson stands for are drawn on it as it shows its lessons (L2e). */
+  board?: PlacedView;
 }) {
   const t = useTranslations("boardTray");
-  const { data: tray } = useTray(yearId, revision);
+  const { data: tray, isError } = useTray(yearId, revision);
+  /*
+   * The board's layer reads the cards from the store (placed-behind.tsx): they came with the tray, so nothing more is asked for them. The year's last read is kept while a new one is on its way, so
+   * that the lessons do not widen and narrow again at every change; another year's is never shown, not for one painted frame.
+   */
+  const held = useRef<{ year: string; rows?: BoardTray["placed"] }>({ year: "" });
+  useLayoutEffect(() => {
+    if (tray !== undefined || isError) held.current = { year: yearId, rows: tray?.placed };
+    placedCards.set(board && held.current.year === yearId ? placedCardsOf(held.current.rows, board, yearId) : null);
+  });
+  useEffect(() => () => placedCards.set(null), []);
   const figures = tray ? headFigures(tray.tally) : null;
   return (
     <>

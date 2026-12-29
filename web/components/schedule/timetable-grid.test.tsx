@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { createRef } from "react";
 import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
+import { layBeside } from "@/lib/card-lanes";
 import {
   TimetableGrid,
   type TimetableBand,
@@ -106,8 +107,8 @@ describe("TimetableGrid behind: a layer the caller lays down in each column", ()
     const behind = vi.fn((_day: number, _scale: { startMinutes: number; pxPerMinute: number }) => null);
     render(<TimetableGrid lessons={[makeLesson()]} behind={behind} />);
     expect(behind.mock.calls.map((call) => call[0])).toEqual([1, 2, 3, 4, 5]);
-    // The default window: 08:00 and 1.1 px a minute, as the lesson test below measures it.
-    expect(behind).toHaveBeenCalledWith(1, { startMinutes: 480, pxPerMinute: 1.1 });
+    // The default window: 08:00 and 1.1 px a minute, as the lesson test below measures it. No lanes: nothing was given to stand beside the lessons.
+    expect(behind).toHaveBeenCalledWith(1, { startMinutes: 480, pxPerMinute: 1.1 }, undefined);
   });
 
   it("is drawn in the column it was given for, and takes no lane from the lessons beside it", () => {
@@ -123,6 +124,41 @@ describe("TimetableGrid behind: a layer the caller lays down in each column", ()
     // The one lesson of the day keeps the whole column: a layer is not a lane.
     expect(lesson.style.width).toBe("calc(100% - 6px)");
     expect(screen.getAllByTestId("layer")).toHaveLength(1);
+  });
+
+  it("gives the layer the parts of the column that what stands beside the lessons has, and narrows only a lesson of its time", () => {
+    const behind = vi.fn((_day: number, _scale: unknown, _lanes?: ReadonlyMap<string, { left: number; width: number }>) => null);
+    const lessons = [makeLesson(), makeLesson({ id: "after", startMinutes: 660, endMinutes: 720, title: "Music" })];
+    render(<TimetableGrid lessons={lessons} behind={behind} layOccupants={layBeside} occupants={[{ id: "beside-it", dayOfWeek: 1, startMinutes: 540, endMinutes: 600 }, { id: "alone", dayOfWeek: 3, startMinutes: 540, endMinutes: 600 }]} />);
+    // Monday's lesson of the card's time keeps the left half; the later one is as wide as ever. The grid draws nothing for the card itself.
+    expect(screen.getAllByRole("button")).toHaveLength(2);
+    const lessonAt = (name: RegExp) => screen.getByRole("button", { name }).style;
+    expect([lessonAt(/Math/).left, lessonAt(/Math/).width]).toEqual(["calc(0% + 3px)", "calc(50% - 6px)"]);
+    expect(lessonAt(/Music/).width).toBe("calc(100% - 6px)");
+    const lanesOf = (day: number) => behind.mock.calls.findLast((call) => call[0] === day)![2];
+    expect(lanesOf(1)?.get("beside-it")).toEqual({ left: 0.5, width: 0.5 });
+    expect(lanesOf(3)?.get("alone")).toEqual({ left: 0, width: 1 });
+    expect(lanesOf(2)).toBeUndefined();
+  });
+
+  it("is laid exactly as before when there is nothing to stand beside", () => {
+    const lessons = [makeLesson(), makeLesson({ id: "twin", title: "Music" }), makeLesson({ id: "tue", dayOfWeek: 2, title: "Art" })];
+    const drawn = (ui: React.ReactElement) => {
+      const { container, unmount } = render(ui);
+      const html = container.innerHTML;
+      unmount();
+      return html;
+    };
+    const before = drawn(<TimetableGrid lessons={lessons} />);
+    expect(drawn(<TimetableGrid lessons={lessons} layOccupants={layBeside} />)).toBe(before);
+    expect(drawn(<TimetableGrid lessons={lessons} layOccupants={layBeside} occupants={[]} />)).toBe(before);
+  });
+
+  it("measures its hours and its days by them too", () => {
+    render(<TimetableGrid lessons={[makeLesson()]} layOccupants={layBeside} occupants={[{ id: "late", dayOfWeek: 6, startMinutes: 18 * 60, endMinutes: 19 * 60 }]} />);
+    // The last hour has no label of its own: a day that runs to 19 is labelled to 18.
+    expect(screen.getByText("18:00")).toBeInTheDocument();
+    expect(screen.getByText("saturday")).toBeInTheDocument();
   });
 
   it("is nothing when the caller gives none", () => {

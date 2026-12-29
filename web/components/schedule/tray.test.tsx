@@ -6,6 +6,7 @@ import { ApiError } from "@/lib/api";
 import type { BoardTray, TrayBrick } from "@/lib/board-tray";
 import type { PossibleTimes, RoomChoice } from "@/lib/possible-times";
 import { TrayHead, TrayPanel } from "./tray";
+import { placedCards } from "@/lib/placed-store";
 import sv from "@/messages/sv.json";
 import en from "@/messages/en.json";
 
@@ -373,6 +374,38 @@ describe("laying a brick", () => {
     await waitFor(() => expect(toast.warning).toHaveBeenCalledTimes(1));
     expect(toast.warning).toHaveBeenCalledWith("Lagd och låst: Matematik 7A Tisdag 09:00–10:00", expect.objectContaining({ description: expect.stringContaining("7A får ingen lunchrast på tisdag") }));
     expect(toast.success).not.toHaveBeenCalled();
+  });
+
+  it("keeps the year's cards while the tray is read again, and never shows another year's", async () => {
+    const placed = [{ id: "row:1", postId: "p1", blockId: null, studentGroupId: "g1", subjectId: "s1", teacherId: null, coTeacherId: null, roomId: null, dayOfWeek: 1, startMinutes: 480, endMinutes: 540, recurrence: "ALL_WEEKS" as const, startDate: null, endDate: null, moved: false }];
+    get.mockResolvedValue({ ...TRAY, placed });
+    const board = { groupById: groups, subjectById: subjects, teacherById: teachers, roomName: () => null, rosterIndex: { membersOf: new Map() }, groups: [], teachers: [], rooms: [] };
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const head = (yearId: string, revision: number) => (
+      <QueryClientProvider client={client}>
+        <NextIntlClientProvider locale="sv" messages={sv as never}>
+          <TrayHead yearId={yearId} revision={revision} open={false} onToggle={vi.fn()} board={board} />
+        </NextIntlClientProvider>
+      </QueryClientProvider>
+    );
+    const view = render(head("y1", 1));
+    await waitFor(() => expect(placedCards.get()?.map((card) => card.id)).toEqual(["row:1"]));
+    get.mockReturnValue(new Promise(() => {}));
+    view.rerender(head("y1", 2));
+    expect(placedCards.get()?.map((card) => card.id)).toEqual(["row:1"]);
+    view.rerender(head("y2", 2));
+    expect(placedCards.get()).toBeNull();
+    view.unmount();
+  });
+
+  it("hands the board the cards of the förläggningar no lesson stands for, and takes them back when it goes", async () => {
+    const placed = [{ id: "row:1", postId: "p1", blockId: null, studentGroupId: "g1", subjectId: "s1", teacherId: "t1", coTeacherId: null, roomId: null, dayOfWeek: 1, startMinutes: 480, endMinutes: 540, recurrence: "ALL_WEEKS" as const, startDate: null, endDate: null, moved: false }];
+    get.mockResolvedValue({ ...TRAY, placed });
+    const board = { groupById: groups, subjectById: subjects, teacherById: teachers, roomName: () => null, rosterIndex: { membersOf: new Map() }, groups: [], teachers: [], rooms: [] };
+    const { view } = show(<TrayHead yearId="y1" revision={1} open={false} onToggle={vi.fn()} board={board} />);
+    await waitFor(() => expect(placedCards.get()?.map((card) => [card.id, card.label, card.teachers])).toEqual([["row:1", "Matematik 7A", "Anna Ek"]]));
+    view.unmount();
+    expect(placedCards.get()).toBeNull();
   });
 
   it("lays without a room when none is chosen, and says so", async () => {

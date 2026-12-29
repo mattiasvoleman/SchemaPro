@@ -14,6 +14,7 @@ import {
 } from "react";
 import { useTranslations } from "next-intl";
 import { Asterisk, Check, Lock, TriangleAlert, X } from "lucide-react";
+import type { GridLanes, layBeside } from "@/lib/card-lanes";
 import { layoutDay } from "@/lib/day-lanes";
 import { useLazyModule } from "@/lib/use-lazy-module";
 import type { LessonCommand } from "./board-keys";
@@ -195,7 +196,13 @@ interface TimetableGridProps {
    * förläggningar's latest schedule). It is given the day, the minute the column starts at and the height of a minute, and is
    * not lessons: layoutDay would give every lesson beside it a lane of its own.
    */
-  behind?: (day: number, scale: { startMinutes: number; pxPerMinute: number }) => React.ReactNode;
+  behind?: (day: number, scale: { startMinutes: number; pxPerMinute: number }, lanes?: GridLanes) => React.ReactNode;
+  /**
+   * What stands beside the lessons without being one (the förläggningar's cards, L2e), and how it is laid beside them (lib/card-lanes.ts, handed in so that only the board carries it). The grid
+   * draws nothing for them: `behind` is given their parts of the day's column.
+   */
+  occupants?: ReadonlyArray<{ id: string; dayOfWeek: number; startMinutes: number; endMinutes: number }>;
+  layOccupants?: typeof layBeside;
   /** A movable band dropped at a new day and start (drag, or the arrow keys). */
   onBandMove?: (id: string, dayOfWeek: number, startMinutes: number) => void;
   /** A removable band's × pressed, or Delete on its grip. */
@@ -825,6 +832,8 @@ function TimetableGridInner({
   onBandRemove,
   bands,
   behind,
+  occupants,
+  layOccupants,
   board: boardProp,
   companion,
   onLessonCommand,
@@ -923,7 +932,7 @@ function TimetableGridInner({
   /** The meal picked up with a tap, where nothing drags (a phone): the next tap on a time puts it there. */
   const [pickedBandId, setPickedBandId] = useState<string | null>(null);
 
-  const includeWeekend = lessons.some((lesson) => lesson.dayOfWeek > 5);
+  const includeWeekend = lessons.some((lesson) => lesson.dayOfWeek > 5) || !!occupants?.some((entry) => entry.dayOfWeek > 5);
   const dayCount = includeWeekend ? 7 : 5;
   /*
    * The days that are drawn: all of them, or on a phone the one the person chose (today's, until they choose). A day is a column
@@ -969,10 +978,12 @@ function TimetableGridInner({
     const starts = [
       ...lessons.map((l) => l.startMinutes),
       ...(bands ?? []).map((b) => b.startMinutes),
+      ...(occupants ?? []).map((b) => b.startMinutes),
     ];
     const ends = [
       ...lessons.map((l) => l.endMinutes),
       ...(bands ?? []).map((b) => b.endMinutes),
+      ...(occupants ?? []).map((b) => b.endMinutes),
     ];
     const drawnTo = Math.ceil((drawnToMinutes ?? 0) / 60);
     if (starts.length === 0) return { startHour: 8, endHour: Math.max(16, drawnTo) };
@@ -980,7 +991,7 @@ function TimetableGridInner({
       startHour: Math.min(8, Math.floor(Math.min(...starts) / 60)),
       endHour: Math.max(16, drawnTo, Math.ceil(Math.max(...ends) / 60)),
     };
-  }, [lessons, bands, drawnToMinutes]);
+  }, [lessons, bands, occupants, drawnToMinutes]);
 
   /** The most common lesson length, which is what the grid is measured for. */
   const pxPerMinute = useMemo(() => {
@@ -1004,16 +1015,21 @@ function TimetableGridInner({
   const dayStartMinutes = startHour * 60;
   const dayEndMinutes = endHour * 60;
 
-  const byDay = useMemo(() => {
+  const [byDay, lanesByDay] = useMemo(() => {
     const map = new Map<number, PositionedLesson[]>();
+    const lanes = new Map<number, GridLanes>();
     for (let day = 1; day <= dayCount; day++) {
-      map.set(
-        day,
-        layoutDay(lessons.filter((lesson) => lesson.dayOfWeek === day)),
-      );
+      let laid = layoutDay(lessons.filter((lesson) => lesson.dayOfWeek === day));
+      const theirs = occupants?.filter((entry) => entry.dayOfWeek === day);
+      if (theirs?.length && layOccupants) {
+        const [beside, parts] = layOccupants(laid, theirs);
+        laid = beside;
+        lanes.set(day, parts);
+      }
+      map.set(day, laid);
     }
-    return map;
-  }, [lessons, dayCount]);
+    return [map, lanes] as const;
+  }, [lessons, occupants, layOccupants, dayCount]);
 
   const lessonById = useMemo(
     () => new Map(lessons.map((lesson) => [lesson.id, lesson])),
@@ -1691,7 +1707,7 @@ function TimetableGridInner({
                   />
                 ) : null}
 
-                {behind?.(day, { startMinutes: startHour * 60, pxPerMinute })}
+                {behind?.(day, { startMinutes: startHour * 60, pxPerMinute }, lanesByDay.get(day))}
                 {possible && holding ? <possible.PossibleDay day={day} scale={{ startMinutes: startHour * 60, pxPerMinute }} /> : null}
 
                 {/* Hour lines */}

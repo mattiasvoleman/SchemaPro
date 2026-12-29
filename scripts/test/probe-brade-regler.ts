@@ -723,6 +723,7 @@ async function everyRow(
   const { PrismaService } = await import('../../src/database/prisma.service');
   const { readLunchYear } = await import('../../src/common/lunch-year-reads');
   const { placedLessonRowsOf, blockPlacedLessonRowsOf } = await import('../../src/optimization/placed-lessons');
+  const { BoardTrayService } = await import('../../src/board-tray/board-tray.service');
   const prisma = app.get(PrismaService, { strict: false });
   const { schoolId: s, admin, person, subject, masters, possible, slotOf, codesOf, paramsOf, refusedFor } = given;
   const one = async <T extends object>(sql: string, params: unknown[] = []): Promise<T> => (await owner.query<T>(sql, params)).rows[0]!;
@@ -802,6 +803,7 @@ async function everyRow(
     ...blockPlacedLessonRowsOf(read.blocks as never, read.posts as never),
   ];
   const minute = (value: Date): number => value.getUTCHours() * 60 + value.getUTCMinutes();
+  const clock = (value: number): string => `${String(Math.floor(value / 60)).padStart(2, '0')}:${String(value % 60).padStart(2, '0')}`;
   const text = (value: Date | null): string => (value === null ? '' : value.toISOString().slice(0, 10));
   const said = (parts: ReadonlyArray<string | number | null | undefined>): string => parts.map((part) => part ?? '').join('|');
   assert.deepEqual(
@@ -817,6 +819,24 @@ async function everyRow(
   );
   // A shared post's teacher, a block's row and a term post's dates read alike on both sides: only the moved lesson and the one on the tray are apart from their rows.
   assert.deepEqual([...read.year.apart].sort(), [behind, onTray].sort());
+
+  // The cards the board draws (L2e): every förläggning but those a lesson on the board stands for just as it says. The moved one stands where the row now says; the one of the lesson on the tray is as one never written.
+  const tray = app.get(BoardTrayService, { strict: false });
+  const cards = async (who: AuthenticatedUser, groupId?: string) => (await tray.trayOfYear(year, groupId, who)).placed?.map((card) => [card.dayOfWeek, clock(card.startMinutes), card.studentGroupId, card.moved]);
+  assert.deepEqual(await cards(admin), [
+    [1, '10:00', b, false],
+    [2, '10:00', a, true],
+    [2, '13:00', a, false],
+    [3, '10:00', ty, false],
+    [4, '13:00', a, false],
+    [4, '14:00', a, false],
+    [5, '11:00', b, false],
+  ]);
+  // A class asked for does not narrow them: the board draws them in every view.
+  assert.deepEqual(await cards(admin, b), await cards(admin));
+  // The rows are a school administrator's: anyone else's read finds none, and so no card.
+  const teacher = (await person('l2e-reader', 'TEACHER')) as { id: string; authId: string };
+  assert.equal(await cards({ authId: teacher.authId, userId: teacher.id, schoolId: s, role: 'TEACHER', channel: 'WEB', hrRead: false } as never), undefined);
 
   // Tuesday of 7A holds two förläggningar with no room: the day maximum (2) is full, for the board and for a hand edit.
   const hand = await lesson(a, kemi, e5, 3, '14:00', '15:00');

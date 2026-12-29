@@ -72,7 +72,7 @@ export async function fetchGenerateRunning(academicYearId: string): Promise<bool
  */
 export async function invalidateAfterWriteIn(client: QueryClient): Promise<void> {
   await Promise.all(
-    [REQUIREMENT_PLACEMENTS_KEY, WRITE_IN_KEY, ["masterLessons"], ["calendarLessons"], ["dayLessons"], ["teacherLessons"], ["teacherAbsenceLessons"], ["lesson"], ["scheduleVersions"]].map((queryKey) =>
+    [REQUIREMENT_PLACEMENTS_KEY, WRITE_IN_KEY, ["masterLessons"], ["calendarLessons"], ["dayLessons"], ["teacherLessons"], ["teacherAbsenceLessons"], ["lesson"], ["scheduleVersions"], ["boardTray"]].map((queryKey) =>
       client.invalidateQueries({ queryKey }),
     ),
   );
