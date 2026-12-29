@@ -101,3 +101,79 @@ describe('BoardTrayService: a parked lesson is a brick only when, laid back, it 
     expect(await lessonIds()).toEqual(['parked-1', null]);
   });
 });
+
+/*
+ * EN PARKERAD SAMLÄST LEKTION RÄKNAS FÖR VARJE KLASS (samläsning, del 2). Den är en bricka, under klassen den ligger under; den andra klassens post ber om en bricka mindre och får en rad om den.
+ */
+describe('BoardTrayService: a parked lesson two classes sit', () => {
+  const G7B = '77777777-7777-4777-8777-777777777777';
+  const POST_B = 'dddddddd-dddd-4ddd-8ddd-dddddddddddd';
+  const BO = '55555555-5555-4555-8555-555555555555';
+  let service: BoardTrayService;
+  let tx: TxMock;
+  let posts: Row[];
+  let standing: Row[];
+  let aside: Row[];
+  const shared = (over: Row = {}) => parked({ extraGroups: [{ studentGroupId: G7B }], ...over });
+
+  beforeEach(() => {
+    tx = createTxMock();
+    service = new BoardTrayService(createPrismaMock(tx) as unknown as PrismaService, {} as never);
+    posts = [post(), post({ id: POST_B, studentGroupId: G7B, teacherId: BO })];
+    standing = [];
+    aside = [shared()];
+    tx['academicYear']!['findUnique']!.mockResolvedValue({ id: YEAR });
+    tx['teachingRequirement']!['findMany']!.mockImplementation(async () => posts);
+    tx['teachingRequirementPlacement']!['findMany']!.mockResolvedValue([]);
+    tx['masterLesson']!['findMany']!.mockImplementation(async (query: { where: { OR?: unknown } }) => (query.where.OR ? aside : standing));
+    tx['teachingBlock']!['findMany']!.mockResolvedValue([]);
+  });
+
+  const tray = (groupId?: string) => service.trayOfYear(YEAR, groupId, testUser());
+  const bricksBy = async (groupId?: string) => (await tray(groupId)).bricks.map((brick) => [brick.studentGroupId, brick.lessonId]);
+
+  it('is one brick under its own class, one brick fewer for the other class and one to lay less in all', async () => {
+    const read = await tray();
+
+    expect(read.bricks.map((brick) => [brick.studentGroupId, brick.lessonId]).sort()).toEqual([[G7A, 'parked-1'], [G7A, null], [G7B, null]].sort());
+    expect(read.waiting).toEqual([{ postId: POST_B, studentGroupId: G7B, subjectId: MATH, underGroupId: G7A, lessonId: 'parked-1', minutes: 60 }]);
+    // Each post still lacks two, and three lessons are to be laid: the shared one once.
+    expect(read.tally).toMatchObject({ lessons: 4, laid: 0, left: 3 });
+    expect(read.groups.map((group) => group.left)).toEqual([2, 2]);
+  });
+
+  it('says it in the other class’s own tray, where the class has a brick and a line', async () => {
+    const read = await tray(G7B);
+
+    expect(read.bricks.map((brick) => brick.lessonId)).toEqual([null]);
+    expect(read.waiting?.map((entry) => entry.underGroupId)).toEqual([G7A]);
+    await expect(bricksBy(G7A)).resolves.toEqual([[G7A, 'parked-1'], [G7A, null]]);
+    await expect(tray(G7A)).resolves.not.toHaveProperty('waiting');
+  });
+
+  it('counts for nothing where its own class has no lesson left, so that nobody is told to wait for a lesson no brick will lay', async () => {
+    standing = [2, 3].map((dayOfWeek) => parked({ id: `own-${dayOfWeek}`, isParked: false, isLocked: true, dayOfWeek }));
+    const read = await tray();
+
+    expect(read.bricks.map((brick) => [brick.studentGroupId, brick.lessonId])).toEqual([[G7B, null], [G7B, null]]);
+    expect(read).not.toHaveProperty('waiting');
+    expect(read.tally.left).toBe(2);
+  });
+
+  it('counts only where laid back it would answer the other post: not in other weeks', async () => {
+    aside = [shared({ recurrence: 'ODD_WEEKS' })];
+    const read = await tray();
+
+    expect(read).not.toHaveProperty('waiting');
+  });
+
+  it('takes the place of one brick and no more for each such lesson', async () => {
+    posts = [post({ lessonsPerWeek: 1 }), post({ id: POST_B, studentGroupId: G7B, teacherId: BO, lessonsPerWeek: 1 })];
+    aside = [shared(), shared({ id: 'parked-2', dayOfWeek: 2 })];
+    const read = await tray();
+
+    expect(read.bricks.map((brick) => [brick.studentGroupId, brick.lessonId])).toEqual([[G7A, 'parked-1']]);
+    expect(read.waiting?.map((entry) => entry.lessonId)).toEqual(['parked-1']);
+    expect(read.tally.left).toBe(1);
+  });
+});

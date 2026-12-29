@@ -2991,6 +2991,8 @@
       "ODD_WEEKS": "udda veckor",
       "EVEN_WEEKS": "jämna veckor"
     },
+    "waitingLabel": "Samlästa lektioner under en annan klass",
+    "waiting": "{subject} {className}: en samläst lektion på {minutes} min är brickan under {under} och räknas för {className} när den läggs.",
     "parked": "På parkeringen",
     "block": "Läggs med blocket",
     "noTeacherBadge": "Saknar lärare",

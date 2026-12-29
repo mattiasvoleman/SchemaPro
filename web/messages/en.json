@@ -2991,6 +2991,8 @@
       "ODD_WEEKS": "odd weeks",
       "EVEN_WEEKS": "even weeks"
     },
+    "waitingLabel": "Shared lessons under another class",
+    "waiting": "{subject} {className}: a shared lesson of {minutes} min is the brick under {under}, and counts for {className} once it is laid.",
     "parked": "On the parking",
     "block": "Placed with its block",
     "noTeacherBadge": "No teacher",

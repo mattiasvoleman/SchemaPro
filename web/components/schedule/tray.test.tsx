@@ -244,6 +244,21 @@ describe("the panel of Att lägga", () => {
     expect(await screen.findByRole("list")).toBeInTheDocument();
   });
 
+  it("says in the other class's tray that a shared lesson is the brick under its class, and not that the class has no brick left", async () => {
+    gateway({
+      tray: { ...TRAY, bricks: [brick({ lessonId: "l1" })], waiting: [{ postId: "p9", studentGroupId: "g2", subjectId: "s1", underGroupId: "g1", lessonId: "l1", minutes: 60 }], groups: [{ studentGroupId: "g1", left: 1 }, { studentGroupId: "g2", left: 1 }], tally: { lessons: 2, laid: 0, placedByRow: 0, left: 1 } },
+    });
+    panel();
+    const line = "Matematik 7B: en samläst lektion på 60 min är brickan under 7A och räknas för 7B när den läggs.";
+    expect(await screen.findByRole("list", { name: "Samlästa lektioner under en annan klass" })).toHaveTextContent(line);
+    const select = screen.getByRole("combobox", { name: "Klass" });
+    fireEvent.change(select, { target: { value: "g2" } });
+    expect(screen.getByText(line)).toBeInTheDocument();
+    expect(screen.queryByText("Klassen har inga brickor kvar.")).toBeNull();
+    fireEvent.change(select, { target: { value: "g1" } });
+    expect(screen.queryByText(line)).toBeNull();
+  });
+
   it("closes from its own button", async () => {
     gateway();
     const onClose = vi.fn();
