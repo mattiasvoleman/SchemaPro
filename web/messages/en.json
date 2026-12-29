@@ -10217,7 +10217,9 @@
       "candidate": "Proposal {ordinal}",
       "sameAs": "Same as proposal {ordinal}",
       "withDeviations": "With deviations ({count})",
-      "applied": "Applied"
+      "applied": "Applied",
+      "nights": "Nights that locked lessons already break",
+      "nightsHint": "They come from lessons that stay where they are, and are the same in every proposal."
     },
     "row": {
       "unplaced": "Unplaced",
