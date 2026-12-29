@@ -176,4 +176,80 @@ describe('BoardTrayService: a parked lesson two classes sit', () => {
     expect(read.waiting?.map((entry) => entry.lessonId)).toEqual(['parked-1']);
     expect(read.tally.left).toBe(1);
   });
+
+  it('takes nothing from a post whose own lessons on the tray are all it lacks: its own brick stands, and the figure is the bricks', async () => {
+    posts = [post(), post({ id: POST_B, studentGroupId: G7B, teacherId: BO, lessonsPerWeek: 1 })];
+    aside = [shared(), parked({ id: 'parked-b', studentGroupId: G7B, teacherId: BO, dayOfWeek: 3 })];
+    const read = await tray();
+
+    expect(read).not.toHaveProperty('waiting');
+    expect(read.bricks.filter((brick) => brick.studentGroupId === G7B).map((brick) => brick.lessonId)).toEqual(['parked-b']);
+    expect(read.tally.left).toBe(read.bricks.length);
+  });
+
+  it('takes the other teacher’s lesson of a shared post when its own teacher’s is already a brick on the tray', async () => {
+    const CARIN = '88888888-8888-4888-8888-888888888888';
+    posts = [post({ teacherId: BO }), post({ id: POST_B, studentGroupId: G7B, teacherId: BO, shares: [{ teacherId: CARIN, lessons: 1, minutes: 60 }] })];
+    aside = [shared({ teacherId: BO }), parked({ id: 'parked-b', studentGroupId: G7B, teacherId: BO, dayOfWeek: 3 })];
+    const read = await tray();
+
+    // 7B lacks two: its own parked lesson is one brick, the shared one is the other. No third.
+    expect(read.bricks.filter((brick) => brick.studentGroupId === G7B).map((brick) => brick.lessonId)).toEqual(['parked-b']);
+    expect(read.waiting?.map((entry) => entry.lessonId)).toEqual(['parked-1']);
+  });
+
+  // Two lessons of two other classes' posts into the same post: the second is counted on top of the first.
+  it('takes one brick for one lacking lesson where two other classes each have one of theirs on the tray', async () => {
+    const G7C = '12121212-1212-4121-8121-121212121212';
+    posts = [post({ lessonsPerWeek: 1 }), post({ id: 'eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee', studentGroupId: G7C, lessonsPerWeek: 1 }), post({ id: POST_B, studentGroupId: G7B, teacherId: BO, lessonsPerWeek: 1 })];
+    aside = [shared(), shared({ id: 'parked-3', studentGroupId: G7C, dayOfWeek: 3 })];
+    const read = await tray();
+
+    expect(read.waiting?.map((entry) => entry.lessonId)).toEqual(['parked-1']);
+    expect(read.tally.left).toBe(2);
+  });
+
+  it('says nothing of a post that is laid with its block: its brick is the block’s', async () => {
+    posts = [post(), post({ id: POST_B, studentGroupId: G7B, teacherId: BO, blockId: 'abababab-abab-4bab-8bab-abababababab' })];
+    const read = await tray();
+
+    expect(read).not.toHaveProperty('waiting');
+    expect(read.tally.left).toBe(4);
+  });
+
+  // A brick that no button lays makes nobody wait: the other class would wait for ever, so it asks its own.
+  it('asks its own brick where the shared lesson is of a teacherless part of a shared post, which no button lays', async () => {
+    const CARIN = '88888888-8888-4888-8888-888888888888';
+    posts = [post({ teacherId: null, shares: [{ teacherId: CARIN, lessons: 1, minutes: 60 }] }), post({ id: POST_B, studentGroupId: G7B, teacherId: BO, lessonsPerWeek: 1 })];
+    aside = [shared({ teacherId: null })];
+    const read = await tray();
+
+    expect(read.bricks.find((brick) => brick.lessonId === 'parked-1')).toMatchObject({ studentGroupId: G7A, cannotPlace: 'NO_TEACHER' });
+    expect(read).not.toHaveProperty('waiting');
+    expect(read.bricks.filter((brick) => brick.studentGroupId === G7B).map((brick) => brick.lessonId)).toEqual([null]);
+  });
+
+  const BLOCK = 'abababab-abab-4bab-8bab-abababababab';
+  const blockOfOne = (over: Row = {}): Row => ({ id: BLOCK, name: 'Språkval', sameTimesAsBlockId: null, sameTimes: [], placements: [], requirements: [post({ blockId: BLOCK })], ...over });
+
+  it('asks its own brick where the shared lesson is of a block that no card can be made of', async () => {
+    posts = [post({ blockId: BLOCK }), post({ id: POST_B, studentGroupId: G7B, teacherId: BO })];
+    // It takes another block's times: the generation places it, and no card does.
+    tx['teachingBlock']!['findMany']!.mockResolvedValue([blockOfOne({ sameTimesAsBlockId: 'cdcdcdcd-cdcd-4dcd-8dcd-cdcdcdcdcdcd' })]);
+    const read = await tray();
+
+    expect(read).not.toHaveProperty('waiting');
+    expect(read.bricks.filter((brick) => brick.studentGroupId === G7B).map((brick) => brick.lessonId)).toEqual([null, null]);
+    expect(await tray(G7B)).not.toHaveProperty('waiting');
+  });
+
+  it('waits for a block’s lesson that a card lays, in the class’s own tray as in the school’s', async () => {
+    posts = [post({ blockId: BLOCK }), post({ id: POST_B, studentGroupId: G7B, teacherId: BO })];
+    tx['teachingBlock']!['findMany']!.mockResolvedValue([blockOfOne()]);
+    const read = await tray();
+
+    expect(read.bricks.find((brick) => brick.lessonId === 'parked-1')).toHaveProperty('card');
+    expect(read.waiting?.map((entry) => entry.lessonId)).toEqual(['parked-1']);
+    expect((await tray(G7B)).waiting?.map((entry) => entry.lessonId)).toEqual(['parked-1']);
+  });
 });

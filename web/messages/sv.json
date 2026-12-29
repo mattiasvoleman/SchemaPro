@@ -2735,7 +2735,7 @@
     "otherTeacher": {
       "title": "{count, plural, one {En post får en samläst lektion med en annan lärare} other {# poster får samlästa lektioner med en annan lärare}}",
       "entry": "{subject} för {group}: {lessons}",
-      "body": "Lektionen räknas för posten, så Generera lägger ingen egen för postens lärare, som då undervisar mindre än posten säger. Ska läraren ha den: lägg in läraren som medlärare på den samlästa lektionen, eller ta bort klassen ur den."
+      "body": "En sådan lektion räknas för sin post, så Generera lägger ingen egen för postens lärare, som då undervisar mindre än posten säger. Ska läraren ha den: lägg in läraren som medlärare på den samlästa lektionen, om den inte redan har en, eller ta bort klassen ur den."
     },
     "beside": {
       "title": "{count, plural, one {En post får fler lektioner än den ger vissa veckor} other {# poster får fler lektioner än de ger vissa veckor}}",

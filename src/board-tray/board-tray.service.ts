@@ -426,18 +426,69 @@ export class BoardTrayService {
       groupId,
     );
 
+    const shapeOf = (view: BoardPostView): BoardPost => boardPostShape(posts.find((entry) => entry.id === view.id)!);
+    /** The bricks of one part of one post: its own parked lessons, the halves, and new ones for the rest less what the post waits for. */
+    const bricksOfPart = (view: BoardPostView, part: BoardPartView, shared: ReadonlyArray<{ lessonId: string }>): TrayBrick[] => {
+      // Of the post's own kind, and one that answers the post when it stands: the weeks it runs enclose the post's (lockCoversDemand, as the count
+      // reads a standing lesson). A parked lesson of every week beside a post of odd weeks is laid back as itself and answers nothing of the post,
+      // so the post would show the same brick again after the lay.
+      const shape = shapeOf(view);
+      const own = wholeParkedOf(parked, view, part, shape);
+      const taken = own.slice(0, part.left);
+      // A half cut from a lesson and set aside beside the halves that stand: laid back it completes the post's weeks, so it is the brick, with its own weeks, and no new
+      // lesson for the whole of them is asked for (halvesOnTheTray).
+      const rounds = halvesOf.get(view.id)?.get(partOf(part)) ?? [];
+      const halves = rounds.flat();
+      const partKey = createHash('sha256')
+        .update(JSON.stringify([view.id, part.teacherId, part.minutes, part.count, part.locked, part.placed, part.left, taken.map((lesson) => lesson.id), ...(halves.length > 0 ? [halves.map((lesson) => lesson.id)] : []), ...(shared.length > 0 ? [{ waiting: shared.map((entry) => entry.lessonId) }] : [])]))
+        .digest('hex')
+        .slice(0, 16);
+      const bricks: TrayBrick[] = [];
+      const brickOf = (nth: number, lesson: (KeptForCount & { id: string }) | undefined, ownWeeks: boolean): TrayBrick => ({
+        postId: view.id,
+        nth,
+        partKey,
+        lessonId: lesson?.id ?? null,
+        studentGroupId: view.studentGroupId,
+        subjectId: view.subjectId,
+        teacherId: part.teacherId,
+        coTeacherId: view.coTeacherId,
+        minutes: part.minutes,
+        // A half is of the post's own parity (halvesOnTheTray): what it has of its own are its dates.
+        recurrence: view.recurrence,
+        startDate: ownWeeks && lesson ? dayOf(lesson.startDate) : view.startDate,
+        endDate: ownWeeks && lesson ? dayOf(lesson.endDate) : view.endDate,
+        blockId: view.cannotPlace === 'BLOCK' ? (posts.find((post) => post.id === view.id)?.blockId ?? null) : null,
+        cannotPlace: view.cannotPlace ?? part.cannotPlace,
+        possibleTimes: null,
+      });
+      let nth = 0;
+      for (const lesson of taken) bricks.push(brickOf((nth += 1), lesson, false));
+      for (const lesson of halves) bricks.push(brickOf((nth += 1), lesson, true));
+      for (let more = part.left - taken.length - rounds.length - shared.length; more > 0; more -= 1) bricks.push(brickOf((nth += 1), undefined, false));
+      return bricks;
+    };
+
     // Samläsning: a lesson on the tray that is a brick under its own class counts for its other classes' posts too, which then ask one brick fewer of their own.
     const sharedRows = new Map(aside.filter((lesson) => lesson.isParked && lesson.extraGroups.length > 0).map((lesson) => [lesson.id, lesson]));
+    // The lesson each part offers as its brick. Only such a lesson: one that no post has a lesson left for stands on the parking of the page, and is nobody's brick.
+    const offeredBy = views.flatMap((view) => view.parts.flatMap((part) => wholeParkedOf(parked, view, part, shapeOf(view)).slice(0, part.left).map((lesson) => ({ view, part, id: lesson.id }))));
+    // Another class waits for it only if a button can lay it: not a shared post's lesson with no teacher, and a block's only as one of the block's cards (which lay it with the block's
+    // other posts). Else it would wait for ever, so it asks its own brick.
+    const inCards = new Set<string | null>();
+    if (offeredBy.some((entry) => entry.view.cannotPlace === 'BLOCK' && sharedRows.has(entry.id))) {
+      const ofBlocks = views.filter((view) => view.cannotPlace === 'BLOCK').flatMap((view) => view.parts.flatMap((part) => bricksOfPart(view, part, [])));
+      for (const card of await readBlockCards(tx, academicYearId, ofBlocks)) for (const brick of card.bricks) inCards.add(brick.lessonId);
+    }
     const waiting = waitingFor(
       posts.map(boardPostShape),
       views,
       slotsOf,
       covering,
-      [...sharedRows.values()].map(keptForCountOf),
+      parked,
       // As each post reads the lesson: a post that has changed teacher reads the half before the date as its successor's.
       (lessonId, studentGroupId) => keptForCountOf(seen(sharedRows.get(lessonId)!, studentGroupId)),
-      // Only a lesson some post offers as its brick: one that no post has a lesson left for stands on the parking of the page, and is nobody's brick.
-      new Set(views.flatMap((view) => view.parts.flatMap((part) => wholeParkedOf(parked, view, part, boardPostShape(posts.find((entry) => entry.id === view.id)!)).slice(0, part.left).map((lesson) => lesson.id)))),
+      new Set(offeredBy.filter((entry) => (entry.view.cannotPlace === null && entry.part.cannotPlace === null) || inCards.has(entry.id)).map((entry) => entry.id)),
       halvesOf,
     );
 
@@ -454,42 +505,7 @@ export class BoardTrayService {
         tally.left += part.left - shared.length;
         leftOfGroup.set(view.studentGroupId, (leftOfGroup.get(view.studentGroupId) ?? 0) + part.left);
         if (groupId !== undefined && view.studentGroupId !== groupId) continue;
-        // Of the post's own kind, and one that answers the post when it stands: the weeks it runs enclose the post's (lockCoversDemand, as the count
-        // reads a standing lesson). A parked lesson of every week beside a post of odd weeks is laid back as itself and answers nothing of the post,
-        // so the post would show the same brick again after the lay.
-        const shape = boardPostShape(posts.find((entry) => entry.id === view.id)!);
-        const own = wholeParkedOf(parked, view, part, shape);
-        const taken = own.slice(0, part.left);
-        // A half cut from a lesson and set aside beside the halves that stand: laid back it completes the post's weeks, so it is the brick, with its own weeks, and no new
-        // lesson for the whole of them is asked for (halvesOnTheTray).
-        const rounds = halvesOf.get(view.id)?.get(partOf(part)) ?? [];
-        const halves = rounds.flat();
-        const partKey = createHash('sha256')
-          .update(JSON.stringify([view.id, part.teacherId, part.minutes, part.count, part.locked, part.placed, part.left, taken.map((lesson) => lesson.id), ...(halves.length > 0 ? [halves.map((lesson) => lesson.id)] : []), ...(shared.length > 0 ? [{ waiting: shared.map((entry) => entry.lessonId) }] : [])]))
-          .digest('hex')
-          .slice(0, 16);
-        const brickOf = (nth: number, lesson: (KeptForCount & { id: string }) | undefined, ownWeeks: boolean): TrayBrick => ({
-          postId: view.id,
-          nth,
-          partKey,
-          lessonId: lesson?.id ?? null,
-          studentGroupId: view.studentGroupId,
-          subjectId: view.subjectId,
-          teacherId: part.teacherId,
-          coTeacherId: view.coTeacherId,
-          minutes: part.minutes,
-          // A half is of the post's own parity (halvesOnTheTray): what it has of its own are its dates.
-          recurrence: view.recurrence,
-          startDate: ownWeeks && lesson ? dayOf(lesson.startDate) : view.startDate,
-          endDate: ownWeeks && lesson ? dayOf(lesson.endDate) : view.endDate,
-          blockId: view.cannotPlace === 'BLOCK' ? (posts.find((post) => post.id === view.id)?.blockId ?? null) : null,
-          cannotPlace: view.cannotPlace ?? part.cannotPlace,
-          possibleTimes: null,
-        });
-        let nth = 0;
-        for (const lesson of taken) bricks.push(brickOf((nth += 1), lesson, false));
-        for (const lesson of halves) bricks.push(brickOf((nth += 1), lesson, true));
-        for (let more = part.left - taken.length - rounds.length - shared.length; more > 0; more -= 1) bricks.push(brickOf((nth += 1), undefined, false));
+        bricks.push(...bricksOfPart(view, part, shared));
       }
     }
     // The longest lessons first, then in a fixed order, so that a brick keeps its place from one read to the next.
@@ -651,18 +667,16 @@ function waitingFor(
       .filter((lesson) => offered.has(lesson.id) && lesson.subjectId === view.subjectId && isSharedInto(lesson, view) && classesAnswered(lesson).includes(view.studentGroupId))
       .sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
     if (candidates.length === 0) return;
-    let standing: readonly KeptForCount[] = covering.get(postKey(shape.studentGroupId, shape.subjectId)) ?? [];
-    let current = view;
+    // Counted on top of what stands AND of the lessons on the tray that are bricks of this post already: the shared one takes only what those leave.
+    const own = view.parts.flatMap((part) => [...wholeParkedOf(parked, view, part, shape).slice(0, part.left), ...(halvesOf.get(view.id)?.get(partOf(part)) ?? []).flat()]);
+    let standing: readonly KeptForCount[] = [...(covering.get(postKey(shape.studentGroupId, shape.subjectId)) ?? []), ...own];
+    let current = own.length === 0 ? view : boardPostOf(shape, coveringLocksOf(shape, standing), slotsOf.get(view.id) ?? [], '');
     for (const lesson of candidates) {
       const asSeen = seenFor(lesson.id, view.studentGroupId);
       const next = boardPostOf(shape, coveringLocksOf(shape, [...standing, asSeen]), slotsOf.get(view.id) ?? [], '');
       if (leftIn(next) !== leftIn(current) - 1) continue;
       const part = current.parts.find((entry) => (next.parts.find((other) => partOf(other) === partOf(entry))?.left ?? 0) === entry.left - 1);
       if (!part) continue;
-      // The bricks of the part that are lessons already (its own on the tray) are not replaced: only a lesson not yet laid anywhere is.
-      const own = wholeParkedOf(parked, view, part, shape).length + (halvesOf.get(view.id)?.get(partOf(part))?.length ?? 0);
-      const taken = found.filter((entry) => entry.postId === view.id && entry.part === partOf(part)).length;
-      if ((view.parts.find((entry) => partOf(entry) === partOf(part))?.left ?? 0) - own - taken <= 0) continue;
       found.push({ postId: view.id, studentGroupId: view.studentGroupId, subjectId: view.subjectId, underGroupId: lesson.studentGroupId, lessonId: lesson.id, minutes: lesson.minutes, part: partOf(part) });
       standing = [...standing, asSeen];
       current = next;

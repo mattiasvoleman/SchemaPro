@@ -7365,6 +7365,8 @@ describe('OptimizationProxyService', () => {
         await expect(check([shared(), ...own])).resolves.toEqual([]);
         // A lesson that answers nothing of the post takes nothing either.
         await expect(check([shared({ recurrence: 'ODD_WEEKS' })])).resolves.toEqual([]);
+        // Only a lesson two classes sit is said: the class's own lesson held by another teacher is nobody's samläsning.
+        await expect(check([lockedLesson({ id: 'own-x', studentGroupId: EXTRA_GROUP_ID, teacherId: '77777777-aaaa-4aaa-8aaa-777777777777', dayOfWeek: 3 })])).resolves.toEqual([]);
       });
 
       it('gives the extra class no locked day of a lesson that answers nothing of its post (other weeks, part of the year), and its own class its day as before', async () => {

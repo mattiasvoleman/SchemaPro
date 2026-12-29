@@ -629,6 +629,22 @@ async function main(): Promise<void> {
     assert.equal((await lessonOf(lesson)).teacherId, s.A);
   });
 
+  await check('(gr-aw) elever som namngetts för hand efter körningen: Ångra allt gör inte lektionen förlagd igen', async () => {
+    const s = await school('namngivnaefter');
+    const post = await s.post('7A', 'matte', s.A);
+    await placement(s, post, 1, '08:00');
+    const lesson = await laid(s, s.A, 1);
+    await layOut(s);
+    const { view, runId } = await run(s, monday(12));
+    assert.equal(view.status, 'DONE', `${view.status} ${view.errorCode}`);
+    const halves = await owner.masterLesson.findMany({ where: { OR: [{ id: lesson }, { splitOfId: lesson }] }, select: { id: true } });
+    assert.equal(halves.length, 2);
+    for (const half of halves) await masters.update(half.id, { studentIds: [s.pupils[1]!] } as never, s.admin);
+    assert.equal((await undo(s, runId)).status, 'UNDONE');
+    assert.equal((await owner.masterLesson.findUniqueOrThrow({ where: { id: lesson }, select: { fromPlacement: true } })).fromPlacement, false);
+    assert.deepEqual(await placements(post), []);
+  });
+
   await check('(gr-ar) notisen nämner inte ämnet för ett kortsyskon som bara klipptes', async () => {
     const s = await bigCard('syskonamne', 2, 1);
     await owner.notification.deleteMany({ where: { schoolId: s.schoolId } });
