@@ -448,7 +448,42 @@ describe('planMoves: where the rows of a lesson that was moved go', () => {
 
   it('writes nothing for a row that is where the restored lesson puts it, and says it reached none', () => {
     const plan = planMoves([monday('r1', '2026-11-09')], moved({}, {}), STOCKHOLM, NOW);
-    expect(plan).toEqual({ writes: [], teachers: NONE, stale: [], landedOn: [], moved: 0, rivals: [] });
+    expect(plan).toEqual({ writes: [], teachers: NONE, stale: [], landedOn: [], moved: 0, leftOpen: [], rivals: [] });
+  });
+
+  describe('the rows the move leaves with nobody, because a day’s decision keeps the restored teacher off them', () => {
+    const lead = (teacherId: string) => ({ teacherId, role: 'LEAD' });
+    /** The lesson goes back to teacher-2; the decision on the day took teacher-2 off it. */
+    const back = (over: Partial<TemplateFields> = {}) => moved({}, { teacherId: 'teacher-2', ...over });
+    const taken = (over: Partial<MovableRow> = {}) => monday('r1', '2026-11-09', { away: ['teacher-2'], ...over });
+    const openOf = (row: MovableRow, lesson = back()) => planMoves([row], lesson, STOCKHOLM, NOW).leftOpen;
+
+    it('names the row whose lead goes and whose new lead is kept off it', () => {
+      expect(openOf(taken())).toEqual(['r1']);
+    });
+
+    it('names the row whose lead and co-teacher both go', () => {
+      const both = taken({ teachers: [lead('teacher-1'), { teacherId: 'teacher-3', role: 'ASSISTANT' }] });
+      expect(openOf(both, moved({ teacherId: 'teacher-1', coTeacherId: 'teacher-3' }, { teacherId: 'teacher-2', coTeacherId: null }))).toEqual(['r1']);
+    });
+
+    it.each([
+      ['the day is to be studied without a teacher', taken({ studied: ['teacher-2'] }), back()],
+      ['a vikarie holds it', taken({ teachers: [lead('teacher-1'), { teacherId: 'teacher-3', role: 'SUBSTITUTE' }] }), back()],
+      ['nobody was on it before', taken({ teachers: [] }), back()],
+      ['the decision took somebody else off it', taken({ away: ['teacher-9'] }), back()],
+      ['a co-teacher of the restored lesson stands on it', taken(), back({ coTeacherId: 'teacher-3' })],
+      ['the co-teacher it had holds the day', taken({ teachers: [{ teacherId: 'teacher-3', role: 'ASSISTANT' }] }), moved({ teacherId: 'teacher-1', coTeacherId: 'teacher-3' }, { teacherId: 'teacher-2' })],
+      ['the restored lesson names nobody', taken(), moved({}, { teacherId: null })],
+    ])('not the row where %s', (_why, row, lesson) => {
+      expect(openOf(row, lesson)).toEqual([]);
+    });
+
+    it('not a row that is removed: beside a row of the lesson that stays on the day', () => {
+      const thursday = taken({ id: 'twin', date: new Date('2026-11-12T00:00:00Z'), startsAt: new Date('2026-11-12T07:00:00Z'), endsAt: new Date('2026-11-12T08:00:00Z') });
+      const plan = planMoves([thursday], moved({ dayOfWeek: 4 }, { dayOfWeek: 3, teacherId: 'teacher-2' }), STOCKHOLM, NOW, new Set(['2026-11-11']));
+      expect([plan.stale, plan.leftOpen]).toEqual([['twin'], []]);
+    });
   });
 
   describe('the room', () => {

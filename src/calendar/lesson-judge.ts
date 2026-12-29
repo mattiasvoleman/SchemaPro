@@ -2,6 +2,7 @@ import type { LessonRecurrence, PrismaClient } from '@prisma/client';
 import type { Breathe } from '../common/breather';
 import type { GradeNumbering } from '../common/grade-numbering';
 import { windowOf } from '../common/lunch-window';
+import { byPlace, isRowId, rowParams, type PlacedRows, type PlacementLock, type RowResource } from '../common/placement-locks';
 import { readOtherSchoolHolds, type OtherSchoolHold, type OtherSchoolHolds } from '../optimization/other-school-holds';
 import { toNioarigSpan } from '../common/grade-numbering';
 import { gradeSpanOf, loadRosters } from '../optimization/room-eligibility';
@@ -15,7 +16,7 @@ import { ConflictException } from '@nestjs/common';
 import { CURRENT, rostersOfYear, type RosterBasis, type RosterViewer } from '../year-rollover/projected-rosters';
 import { lunchRuleOfSetting } from '../swaps/swap-snapshot';
 import { ConflictReads } from './conflict-reads';
-import { DAY_CAP_PASSED, dayRulesOfItems, LESSON_ON_RAST, type DayRuleWarning } from './day-rules-judge';
+import { DAY_CAP_PASSED, dayRulesOfItems, LESSON_ON_PLACEMENT, LESSON_ON_RAST, type DayRuleWarning } from './day-rules-judge';
 import { LUNCH_SETTING_SELECT, readLunchBreakRule, readStandingDays, readsOfTransaction } from './lunch-break-reads';
 import { exemptionsOf, isExemptable, type ExemptableRule } from './lesson-exemption';
 import type { DayLesson, MasterLessonConflict, MasterLessonsService } from './master-lessons.service';
@@ -92,7 +93,9 @@ export type LessonRefusalReason =
   | 'TEACHER_DAYS'
   | 'TEACHER_LUNCH'
   | 'TEACHER_DAILY_REST'
-  | 'OTHER_SCHOOL';
+  | 'OTHER_SCHOOL'
+  /** A förläggning holds the teacher, the room or the pupils then (common/placement-locks.ts): a proposal of the machine's is refused it, a person's own change is warned (LESSON_ON_PLACEMENT). */
+  | 'PLACEMENT';
 
 /** Flat, as the exception filter forwards it: strings and numbers only. */
 export type LessonRefusalParams = Record<string, string | number>;
@@ -318,6 +321,12 @@ export interface JudgeWorld {
   basis: RosterBasis;
   /** The year's numbering of its stages, when the caller has read the year already: spares the judge one statement. */
   gradeNumbering?: GradeNumbering;
+  /**
+   * The year's förläggningar (common/placement-locks.ts), held against every item beside the lessons: a proposal of the machine's is refused one (PLACEMENT) and a person's own change is told
+   * (LESSON_ON_PLACEMENT). A caller gives it where it knows the year has any (a count its own read carries, or rows it has read already), and it is asked once a call; absent, the clash
+   * rule is asked of the lessons alone, at the same statements as before.
+   */
+  placed?: () => Promise<PlacedRows>;
 }
 
 const framesKey = (schoolId: string): string => `frames|${schoolId}`;
@@ -431,6 +440,37 @@ function corridorChanged(kind: MasterLessonConflict['kind'], now: JudgedCandidat
   if (kind === 'TEACHER') return now.teacherId !== was.teacherId || (now.coTeacherId ?? null) !== (was.coTeacherId ?? null);
   const named = (entry: JudgedCandidate): string => [...new Set(entry.studentIds ?? [])].sort().join(',');
   return named(now) !== named(was);
+}
+
+/** Whether a change touches what a förläggning is met by: the hour, the weeks and the classes for every kind, and besides that the resource the two share. */
+function meetsRowAnew(kind: MasterLessonConflict['kind'], now: JudgedCandidate, was: JudgedCandidate): boolean {
+  if (placementChanged(now, was) || (now.recurrence ?? 'ALL_WEEKS') !== (was.recurrence ?? 'ALL_WEEKS')) return true;
+  if (kind === 'TEACHER') return now.teacherId !== was.teacherId || (now.coTeacherId ?? null) !== (was.coTeacherId ?? null);
+  if (kind === 'ROOM') return now.roomId !== was.roomId;
+  const named = (entry: JudgedCandidate): string => [...new Set(entry.studentIds ?? [])].sort().join(',');
+  return named(now) !== named(was);
+}
+
+/** A hit that the changeover alone makes, against a förläggning with a room: the engine lays none between two fixed lessons. A row it is sent as a pinned lesson (no room, a block's) it pads. */
+const changeoverAlone = (hit: MasterLessonConflict, row: PlacementLock): boolean => hit.corridorMinutes !== undefined && row.pinned !== true;
+
+/** One entry a förläggning a candidate meets, with the heaviest thing the two share (common/placement-locks.ts rowParams). */
+function rowParamsOf(
+  hits: readonly MasterLessonConflict[],
+  rows: ReadonlyMap<string, PlacementLock>,
+  groups: ReadonlySet<string>,
+  slot: { startMinutes: number; endMinutes: number },
+  academicYearId: string,
+): LessonRefusalParams[] {
+  const byRow = new Map<string, { resource: RowResource; near: boolean }>();
+  for (const hit of hits) {
+    const row = rows.get(hit.masterLessonId!)!;
+    const resource: RowResource = hit.kind === 'TEACHER' || hit.kind === 'ROOM' ? hit.kind : row.groupIds.some((id) => groups.has(id)) ? 'GROUP' : 'PUPILS';
+    const had = byRow.get(row.id);
+    if (had && CLASH_RANK[had.resource]! <= CLASH_RANK[resource]!) continue;
+    byRow.set(row.id, { resource, near: hit.corridorMinutes !== undefined || !overlaps(slot.startMinutes, slot.endMinutes, row.startMinutes, row.endMinutes) });
+  }
+  return [...byRow].map(([id, found]) => rowParams(rows.get(id)!, found.resource, found.near, academicYearId)).sort(byPlace);
 }
 
 /** Whether an edit puts a lesson on a day that is no school day: asked of an edit that changes the day (låt stå). */
@@ -629,7 +669,8 @@ export async function judgeLessons(
     return rows ? { frames: await rows } : {};
   };
 
-  // 1. The clash rule.
+  // 1. The clash rule, the förläggningar beside the lessons (L2e).
+  const placed = world.placed && items.some((item) => item.lockOnly !== true) ? await world.placed() : undefined;
   const hits: MasterLessonConflict[][] = [];
   for (const item of items) {
     await options.breathe?.();
@@ -648,14 +689,18 @@ export async function judgeLessons(
           ...(item.alongside ? { alongside: item.alongside } : {}),
           ...(factReads ? { reads: factReads } : {}),
           corridor,
+          ...(placed ? { placed } : {}),
         },
       ),
     );
   }
-  const named = await namesOf(tx, hits.flat(), items);
+  const rowsById = new Map((placed?.placements ?? []).map((row) => [row.id, row]));
+  const onRow = (hit: MasterLessonConflict): boolean => hit.masterLessonId !== undefined && isRowId(hit.masterLessonId);
+  const named = await namesOf(tx, hits.flat().filter((hit) => !onRow(hit)), items);
+  const placedWarnings: DayRuleWarning[][] = items.map(() => []);
   items.forEach((item, index) => {
     const groups = new Set([item.lesson.studentGroupId, ...(item.candidate.extraGroupIds ?? [])]);
-    const said = (hits[index] ?? []).filter((hit) => !hit.corridorMinutes || !item.stands || corridorChanged(hit.kind, item.candidate, item.stands));
+    const said = (hits[index] ?? []).filter((hit) => !onRow(hit) && (!hit.corridorMinutes || !item.stands || corridorChanged(hit.kind, item.candidate, item.stands)));
     const found = said.map((hit) => clashRefusalOf(hit, hit.masterLessonId === undefined ? undefined : named.get(hit.masterLessonId), groups, item.candidate));
     // Stable: among hits of one rank the first the rule gave stays first.
     found.sort((a, b) => (CLASH_RANK[a.reason] ?? 9) - (CLASH_RANK[b.reason] ?? 9));
@@ -665,6 +710,16 @@ export async function judgeLessons(
       if (seen.has(key)) continue;
       seen.add(key);
       refusals[index]!.push(refusal);
+    }
+    // The förläggningar: a proposal is refused each row it lands on and a person's change is told of each, once a row and with the heaviest thing it shares. Asked of what the change touches, as
+    // the corridor is: a lesson that stands against a row already may be given a room or a lock.
+    // A person's change is not told of a changeover Generera does not ask (changeoverAlone): it would take the lesson. A proposal of the machine's leaves it.
+    const onRows = (hits[index] ?? []).filter(
+      (hit) => onRow(hit) && (!item.stands || meetsRowAnew(hit.kind, item.candidate, item.stands)) && (options.proposal === true || !changeoverAlone(hit, rowsById.get(hit.masterLessonId!)!)),
+    );
+    for (const params of rowParamsOf(onRows, rowsById, groups, item.candidate, world.academicYearId)) {
+      if (options.proposal === true) refusals[index]!.push({ reason: 'PLACEMENT', params });
+      else placedWarnings[index]!.push({ code: LESSON_ON_PLACEMENT, params });
     }
   });
 
@@ -817,7 +872,7 @@ export async function judgeLessons(
     exemptable: found.length > 0 && found.every((refusal) => isExemptable(refusal.reason)),
     // Told of a write that goes through, and not of one the answer yes is given for: the person has said that about the lunch already.
     ...(found.length === 0 && !exempted[index]!.includes('LUNCH') && lunchTaken.has(index) ? { lunchTaken: lunchTaken.get(index)!, ...(lunchAlsoTaken.has(index) ? { lunchAlsoTaken: lunchAlsoTaken.get(index)! } : {}) } : {}),
-    ...(found.length === 0 && dayRules.has(index) ? { dayRules: dayRules.get(index)! } : {}),
+    ...(found.length === 0 && (dayRules.has(index) || placedWarnings[index]!.length > 0) ? { dayRules: [...placedWarnings[index]!, ...(dayRules.get(index) ?? [])] } : {}),
   }));
 }
 

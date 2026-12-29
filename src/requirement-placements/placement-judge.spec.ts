@@ -234,6 +234,29 @@ describe('judgePlacements', () => {
       expect((await judge(fakeTx(), [row()]))[0]?.ok).toBe(true);
       expect((await judge(fakeTx(), [row()], { demand: full }))[0]?.reason).toBe('OVER_DEMAND');
     });
+
+    const cause = { studentGroupId: G7B, dayOfWeek: 1, startTime: new Date('1970-01-01T10:00:00.000Z'), endTime: new Date('1970-01-01T11:00:00.000Z'), more: 1 };
+    const naming = () => {
+      const tx = fakeTx();
+      tx['studentGroup']!['findMany']!.mockResolvedValue([{ id: G7B, name: '7B' }]);
+      tx['subject']!['findMany']!.mockResolvedValue([{ id: IDROTT, name: 'Idrott' }]);
+      return tx;
+    };
+
+    it('names the samläst lesson where the rows would fit without it, since the class does not see it under itself', async () => {
+      const demand = new Map([['req-1', { post, lockedMinutes: [60, 60, 60], placed: [60], shared: { lockedMinutes: [60], cause } }]]);
+      expect((await judge(naming(), [row()], { demand }))[0]).toEqual({
+        index: 0,
+        ok: false,
+        reason: 'OVER_DEMAND_SHARED',
+        params: { sharedSubject: 'Idrott', sharedClass: '7B', sharedDay: 1, sharedStart: '10:00', sharedEnd: '11:00', sharedMore: 1 },
+      });
+    });
+
+    it('keeps the plain sentence where the rows do not fit without it either', async () => {
+      const demand = new Map([['req-1', { post, lockedMinutes: [60, 60, 60, 60], placed: [60], shared: { lockedMinutes: [60, 60, 60], cause } }]]);
+      expect((await judge(naming(), [row()], { demand }))[0]?.reason).toBe('OVER_DEMAND');
+    });
   });
 
   describe('the clash rule (findConflicts), against the lessons Generera keeps', () => {

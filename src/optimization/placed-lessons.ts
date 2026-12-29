@@ -662,7 +662,7 @@ function sentenceParams(params: PlacementVerdict['params']): Record<string, stri
   const subjectName = params?.['subjectName'];
   const other = [className, subjectName].filter((part) => typeof part === 'string' && part !== '').join(' ');
   if (other !== '') out['other'] = other;
-  for (const key of ['resource', 'schools'] as const) {
+  for (const key of ['resource', 'schools', 'sharedSubject', 'sharedClass', 'sharedDay', 'sharedStart', 'sharedEnd', 'sharedMore'] as const) {
     const value = params?.[key];
     if (typeof value === 'string' || typeof value === 'number') out[key] = value;
   }

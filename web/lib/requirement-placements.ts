@@ -73,6 +73,8 @@ export type PlacementRefusalReason =
   | "OTHER_SCHOOL"
   | "SCHOOL_DAY"
   | "OVER_DEMAND"
+  /** Samläsning: over the demand only with lessons the class sits as an extra group; `params.shared*` name the first of them. */
+  | "OVER_DEMAND_SHARED"
   // A half of a pair names no room; the post is in a parallel block (only a row another writer stored reaches the judge with them).
   | "PAIR_ROOM"
   | "BLOCK";

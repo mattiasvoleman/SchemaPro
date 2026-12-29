@@ -123,6 +123,7 @@ export class WeekCheckService {
     // What the run would lay in full beside lessons it does not count: said with the engine's answer and without it.
     const beside = {
       ...(prepared.besidePosts.length > 0 ? { besidePosts: prepared.besidePosts } : {}),
+      ...(prepared.overPosts.length > 0 ? { overPosts: prepared.overPosts } : {}),
       // And which posts change teacher ahead: a run lays the weeks before the date with the teacher from it.
       ...(prepared.handovers.length > 0 ? { handovers: prepared.handovers } : {}),
     };

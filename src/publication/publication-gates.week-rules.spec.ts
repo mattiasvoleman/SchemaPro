@@ -44,7 +44,7 @@ const EMPTY = {
   maxConsecutiveTeachingMinutes: null,
   consecutiveBreakMinutes: null,
 };
-const post = (over: Record<string, unknown> = {}) => ({ ...EMPTY, kind: 'D', studentGroupId: '7a', subjectId: 'ma', ownDistribution: false, ...over });
+const post = (over: Record<string, unknown> = {}) => ({ ...EMPTY, kind: 'D', studentGroupId: '7a', groupName: '7A', subjectId: 'ma', ownDistribution: false, ...over });
 const teacher = (over: Record<string, unknown> = {}) => ({ ...EMPTY, kind: 'T', teacherId: 'anna', teacherName: 'Anna Ek', ...over });
 
 let tx: TxMock;
@@ -110,6 +110,16 @@ describe('weekRulesFindings, PUB_DISTRIBUTION', () => {
   ] as const)('counts week by week over the range: %s', async (_, lessons, range, count) => {
     const [distribution] = await ask([post({ subjectMaxLessonsPerDay: 1 })], [...lessons], range);
     expect(distribution!.count).toBe(count);
+  });
+
+  it('counts a lesson in the post of every class that sits it, and names the post’s own class (samläsning)', async () => {
+    // 7B's own Monday lesson beside 7A's, which 7B is read with: two Monday lessons for 7B's post, one for 7A's.
+    const shared = lesson('a', { extraGroupIds: ['7b'] });
+    const [distribution] = await ask(
+      [post({ subjectMaxLessonsPerDay: 1 }), post({ studentGroupId: '7b', groupName: '7B', subjectMaxLessonsPerDay: 1 })],
+      [shared, lesson('b', { studentGroupId: '7b', groupName: '7B', startTime: '10:00', endTime: '11:00' })],
+    );
+    expect(distribution).toMatchObject({ count: 1, entries: [{ label: 'Matematik · 7B, mån: 2 lektioner (högst 1)', groupId: '7b' }] });
   });
 });
 

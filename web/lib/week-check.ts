@@ -68,7 +68,17 @@ export interface WeekCheckConflict {
 export interface BesidePost {
   groupName: string;
   subjectName: string;
-  lessons: Array<{ dayOfWeek: number; startTime: string; endTime: string; recurrence: "ALL_WEEKS" | "ODD_WEEKS" | "EVEN_WEEKS"; from: string | null; to: string | null }>;
+  /** `className` only on a lesson filed under another class, which the post's class sits too (samläsning). */
+  lessons: Array<{ dayOfWeek: number; startTime: string; endTime: string; recurrence: "ALL_WEEKS" | "ODD_WEEKS" | "EVEN_WEEKS"; from: string | null; to: string | null; className?: string }>;
+}
+
+/** A post whose class gets more lessons than it gives, some of them another class's lessons that it sits too (samläsning). */
+export interface OverPost {
+  groupName: string;
+  subjectName: string;
+  has: number;
+  gives: number;
+  shared: Array<{ className: string; dayOfWeek: number; startTime: string; endTime: string }>;
 }
 
 /** A post that changes teacher from a date ahead: a run lays the whole year with the teacher it has from then. */
@@ -92,6 +102,8 @@ export interface WeekCheckResult {
   skipped: WeekCheckSkipped[];
   /** Absent when there is none, and from a gateway that does not say. */
   besidePosts?: BesidePost[];
+  /** Said, never asked about: it does not stop or question a run. Absent when there is none, and from a gateway that does not say. */
+  overPosts?: OverPost[];
   /** The posts that change teacher after today. Absent when there is none, and from a gateway that does not say. */
   handovers?: HandoverPost[];
   elapsedMs: number;

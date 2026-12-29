@@ -7,6 +7,7 @@ import {
   boardPostOf as boardPostWithKey,
   boardPostShape,
   coveringLocksOf,
+  sharedIntoLocksOf,
   keptViewOf,
   lessonsLeftOf,
   mealViewOf,
@@ -353,5 +354,32 @@ describe('the views', () => {
         endDate: date('2026-12-20'),
       }),
     ).toEqual({ id: 'm-1', studentGroupId: GROUP, dayOfWeek: 2, startTime: '11:00', endTime: '11:30', startDate: null, endDate: '2026-12-20' });
+  });
+});
+
+describe('sharedIntoLocksOf (samläsning)', () => {
+  const unit = boardPostShape({ ...post(), lessonLengths: [] });
+  const at = (day: number, start: string, over: Partial<KeptForCount> = {}) => ({
+    ...kept(over),
+    dayOfWeek: day,
+    startTime: new Date(`1970-01-01T${start}:00.000Z`),
+    endTime: new Date(`1970-01-01T${start}:00.000Z`),
+  });
+  const shared = (day: number, start: string, over: Partial<KeptForCount> = {}) => at(day, start, { studentGroupId: 'g-7b', extraGroups: [{ studentGroupId: GROUP }], ...over });
+
+  it('is nothing for a post whose lessons are its class’s own', () => {
+    expect(sharedIntoLocksOf(unit, [at(1, '08:00'), at(2, '09:00', { studentGroupId: 'g-7b' })])).toBeUndefined();
+  });
+
+  it('names the first of the other class’s lessons by day and start, counts the rest, and gives the locks without them', () => {
+    const answer = sharedIntoLocksOf(unit, [at(1, '08:00', { minutes: 45 }), shared(3, '08:00'), shared(2, '13:00', { minutes: 40 })]);
+    expect(answer?.cause).toEqual({ studentGroupId: 'g-7b', dayOfWeek: 2, startTime: new Date('1970-01-01T13:00:00.000Z'), endTime: new Date('1970-01-01T13:00:00.000Z'), more: 1 });
+    expect(answer?.without).toEqual([{ minutes: 45, teacherId: ANNA }]);
+  });
+
+  it('leaves out a shared lesson that does not run the post’s weeks, and counts the two halves of one as one', () => {
+    expect(sharedIntoLocksOf(unit, [shared(1, '08:00', { recurrence: 'ODD_WEEKS' })])).toBeUndefined();
+    const halves = [shared(1, '08:00', { endDate: date('2026-11-01') }), shared(1, '08:00', { startDate: date('2026-11-02') })];
+    expect(sharedIntoLocksOf(unit, halves)?.cause.more).toBe(0);
   });
 });

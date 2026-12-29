@@ -145,7 +145,8 @@ export type HardCode =
   | 'TEACHER_LUNCH' // a teacher's lunch inside its window, as the work rule owes it
   | 'TEACHER_DAILY_REST' // the rest between a teacher's school days, as the work rule owes it
   | 'RAST_BEFORE' // a rast that asks for a lesson before it
-  | 'OTHER_SCHOOL'; // a shared teacher's lessons, a lent or borrowed room
+  | 'OTHER_SCHOOL' // a shared teacher's lessons, a lent or borrowed room
+  | 'PLACEMENT'; // a förläggning's teacher, room or pupils: a proposal lands on none
 
 export interface ParallelTouch extends ParallelLink {
   /** The unit member the link hangs on, as the move list names it. */

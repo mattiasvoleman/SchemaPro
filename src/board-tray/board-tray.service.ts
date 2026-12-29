@@ -24,6 +24,7 @@ import { loadBlocksOfYear } from '../requirement-placements/block-placement-judg
 import { BOARD_KEPT_SELECT, BOARD_POST_SELECT, VIEW_SELECT, countedPostsOf, keptForCountOf } from '../requirement-placements/requirement-placements.service';
 import { ACADEMIC_YEAR_NOT_FOUND, TEACHING_POST_NOT_FOUND } from '../common/problems';
 import { lessonsOfHalves } from '../common/halves';
+import { classesAnswered, lessonsByPost, postKey } from '../common/lesson-posts';
 import { lessonRefusedConflict } from '../calendar/lesson-refusal';
 import { broughtParams, logDaysRefusal, weekRulesBroughtByWrite } from '../swaps/week-rules-of-a-write';
 import { readHandoverHistory } from '../teacher-handover/handover-history.read';
@@ -361,8 +362,10 @@ export class BoardTrayService {
     ]);
     // Överlämningen: the count reads a half before its date as the successor's place (handover-history.ts). A lesson laid back keeps its own teacher.
     const history = await readHandoverHistory(tx, posts);
-    const standingNow = history.allAsNow(lessons.map(keptForCountOf));
-    const { slotsOf } = countedPostsOf(posts, rows, standingNow, blocks);
+    const seen = <T extends Parameters<typeof history.seenAsNow>[0]>(lesson: T, studentGroupId: string): T => history.seenAsNow(lesson, studentGroupId);
+    const standing = lessons.map(keptForCountOf);
+    // The rows' slots only: the lessons are counted below, when the ones the rows do not account for are known.
+    const { slotsOf } = countedPostsOf(posts, rows, new Map(), blocks);
     // A lesson Generera wrote from a förläggning is answered by its row (or its block's lesson). When the row has been taken away the lesson stays
     // until the next Generera (preserved-lessons.ts), and then it answers a lesson itself: the ones no slot of the post's class and subject
     // accounts for, time by time, are counted as standing lessons.
@@ -383,8 +386,14 @@ export class BoardTrayService {
       if (accounted > 0) slotLeft.set(key, accounted - 1);
       else orphans.push(...chain);
     }
-    const covering: KeptForCount[] = [...standingNow, ...history.allAsNow(orphans)];
-    const locksByPost = new Map(posts.map((post) => [post.id, coveringLocksOf(boardPostShape(post), covering)]));
+    // A lesson written from a förläggning answers its own class's post by its row. Opened to a second class since, it answers that class's post by itself.
+    const counted = new Set(orphans.map((lesson) => lesson.id));
+    const opened = aside.filter((lesson) => lesson.fromPlacement && lesson.extraGroups.length > 0 && !counted.has(lesson.id)).map(keptForCountOf);
+    const openedIds = new Set(opened.map((lesson) => lesson.id));
+    const covering = lessonsByPost([...standing, ...orphans, ...opened], seen, (lesson) =>
+      openedIds.has(lesson.id) ? classesAnswered(lesson).slice(1) : classesAnswered(lesson),
+    );
+    const locksByPost = new Map(posts.map((post) => [post.id, coveringLocksOf(boardPostShape(post), covering.get(postKey(post.studentGroupId, post.subjectId)) ?? [])]));
     const views = posts.map((post) => boardPostOf(boardPostShape(post), locksByPost.get(post.id) ?? [], slotsOf.get(post.id) ?? [], ''));
     // The lessons on the tray, by their kind: a part takes at most as many of them as it has lessons left.
     const parked = history.allAsNow(aside.filter((lesson) => lesson.isParked).map(keptForCountOf)).sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
@@ -516,7 +525,7 @@ export function halvesOnTheTray(
   shapes: readonly BoardPost[],
   views: readonly BoardPostView[],
   slotsOf: ReadonlyMap<string, Parameters<typeof boardPostOf>[2]>,
-  covering: readonly KeptForCount[],
+  covering: ReadonlyMap<string, readonly KeptForCount[]>,
   parked: readonly ParkedLesson[],
   groupId: string | undefined,
 ): Map<string, Map<string, ParkedLesson[][]>> {
@@ -533,8 +542,9 @@ export function halvesOnTheTray(
     // The chain is judged as Generera will read it once the half is laid: it keeps what is hand-made, locked or opened to a class, counts only that, and writes over the free lessons it wrote (it does not count them). A half that
     // completes its weeks only beside a free lesson of Generera's is no brick: laid back (locked), the tray would call the post answered and the next Generera would ask the engine for a whole lesson
     // again, beside the half. Such a half stays on the parking of the page and the brick is a new lesson, as before.
-    let standing: readonly KeptForCount[] = covering.filter(keptByGenerera);
-    let current = standing.length === covering.length ? first : boardPostOf(shape, coveringLocksOf(shape, standing), slotsOf.get(first.id) ?? [], '');
+    const answering = covering.get(postKey(shape.studentGroupId, shape.subjectId)) ?? [];
+    let standing: readonly KeptForCount[] = answering.filter(keptByGenerera);
+    let current = standing.length === answering.length ? first : boardPostOf(shape, coveringLocksOf(shape, standing), slotsOf.get(first.id) ?? [], '');
     const used = new Set<string>();
     for (const part of first.parts) {
       let want = part.left - Math.min(part.left, wholeParkedOf(parked, first, part, shape).length);

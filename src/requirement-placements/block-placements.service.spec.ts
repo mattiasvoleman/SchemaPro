@@ -126,7 +126,7 @@ function setup(world: World = {}) {
   const tx: TxMock = createTxMock();
   const prisma = createPrismaMock(tx) as unknown as PrismaService;
   const masters = { findConflicts: jest.fn().mockResolvedValue([]) };
-  const posts = { besideOf: jest.fn().mockResolvedValue([]), locksOf: jest.fn().mockResolvedValue([]) };
+  const posts = { besideOf: jest.fn().mockResolvedValue([]), keptOf: jest.fn().mockResolvedValue([]) };
   const state = { rows: world.rows ?? [], reads: 0 };
 
   tx['teachingBlock']!['findUnique']!.mockImplementation(async () => {
@@ -206,6 +206,24 @@ const clashing = (hits: Array<{ group: string; day: number; kind?: 'TEACHER' | '
     const hit = hits.find((one) => one.group === lesson.studentGroupId && one.day === candidate.dayOfWeek);
     return hit === undefined ? [] : [{ kind: hit.kind ?? 'TEACHER', message: 'x', masterLessonId: options.against[0]!.id }];
   };
+
+type Member = { id: string; studentGroupId: string; subjectId: string };
+
+/** A lesson of a member's own class and subject that Generera keeps, an hour on a day of the week, as `keptOf` reads one. */
+const keptFor = (post: Member, teacherId: string, dayOfWeek = 1) => ({
+  studentGroupId: post.studentGroupId,
+  subjectId: post.subjectId,
+  teacherId,
+  coTeacherId: null,
+  dayOfWeek,
+  startTime: new Date('1970-01-01T13:00:00.000Z'),
+  endTime: new Date('1970-01-01T14:00:00.000Z'),
+  minutes: 60,
+  recurrence: 'ALL_WEEKS',
+  startDate: null,
+  endDate: null,
+  extraGroups: [],
+});
 
 describe('BlockPlacementsService', () => {
   const user = testUser({ schoolId: 'the-callers-school' });
@@ -323,12 +341,10 @@ describe('BlockPlacementsService', () => {
 
     it('asks each member\'s covering locks and refuses the member whose locks already answer the lessons the block places (OVER_DEMAND)', async () => {
       const { masters, posts, tx, service } = setup({ rows: [storedRow('r-1')] });
-      posts.locksOf.mockImplementation(async (_tx: unknown, post: { id: string }) =>
-        post.id === A ? [{ minutes: 60, teacherId: 't-1' }, { minutes: 60, teacherId: 't-1' }] : [],
-      );
+      posts.keptOf.mockImplementation(async (_tx: unknown, post: Member) => (post.id === A ? [keptFor(post, 't-1'), keptFor(post, 't-1', 2)] : []));
       const answer = await service.listOfBlock(BLOCK, user);
-      expect(posts.locksOf).toHaveBeenCalledTimes(3);
-      expect(posts.locksOf).toHaveBeenCalledWith(tx, expect.objectContaining({ id: A, academicYearId: YEAR, studentGroupId: 'g-1', subjectId: 'sub-1', recurrence: 'ALL_WEEKS' }));
+      expect(posts.keptOf).toHaveBeenCalledTimes(3);
+      expect(posts.keptOf).toHaveBeenCalledWith(tx, expect.objectContaining({ id: A, academicYearId: YEAR, studentGroupId: 'g-1', subjectId: 'sub-1', recurrence: 'ALL_WEEKS' }));
       expect(answer.verdicts.map((verdict) => [verdict.requirementId, verdict.reason ?? 'ok'])).toEqual([[A, 'OVER_DEMAND'], [B, 'ok'], [C, 'ok']]);
       // The refused row is not asked the week.
       expect(masters.findConflicts).toHaveBeenCalledTimes(2);
@@ -624,7 +640,7 @@ describe('BlockPlacementsService', () => {
 
       it('refuses a member whose locks already answer the lessons the block places (OVER_DEMAND)', async () => {
         const { posts, tx, service } = setup();
-        posts.locksOf.mockImplementation(async (_tx: unknown, post: { id: string }) => (post.id === B ? [{ minutes: 60, teacherId: 't-2' }, { minutes: 60, teacherId: 't-2' }] : []));
+        posts.keptOf.mockImplementation(async (_tx: unknown, post: Member) => (post.id === B ? [keptFor(post, 't-2'), keptFor(post, 't-2', 2)] : []));
         await expect(service.replace(BLOCK, dto([input()]), user)).rejects.toMatchObject({ response: { params: { index: 0, requirementId: B, reason: 'OVER_DEMAND' } } });
         expect(tx['teachingBlockPlacement']!['deleteMany']).not.toHaveBeenCalled();
       });

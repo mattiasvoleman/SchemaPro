@@ -7,6 +7,7 @@ import { roomNeedsOf, type RoomNeeds } from '../optimization/room-eligibility';
 import { constraintsOfYear } from '../staffing/duty-slot-year';
 import { SwapContext } from '../swaps/swap-context';
 import { dayLessonOf, SwapReads } from '../swaps/swap-reads';
+import { placedOfData } from '../common/placement-locks';
 import { readSwapData, type SwapData } from '../swaps/swap-snapshot';
 import type { SoftCost, SwapLesson } from '../swaps/swap-types';
 import { judgeLessons, type JudgeItem, type JudgedCandidate, type LessonVerdict } from './lesson-judge';
@@ -686,7 +687,7 @@ export class PossibleTimesService {
     const verdicts = await judgeLessons(
       tx,
       this.masterLessons,
-      { academicYearId: data.academicYearId, schoolId: data.schoolId, basis: data.basis, gradeNumbering: data.gradeNumbering },
+      { academicYearId: data.academicYearId, schoolId: data.schoolId, basis: data.basis, gradeNumbering: data.gradeNumbering, ...placedOfData(data) },
       items,
       // A time or a room the system offers is a proposal: it takes no class's lunch break (lunch-break.ts).
       { reads, proposal: true },

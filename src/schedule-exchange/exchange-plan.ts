@@ -857,6 +857,8 @@ export function duplicateKey(l: ResolvedLesson): string {
 /** A lesson of the finished timetable, after the import: what a post is derived from. */
 export interface FinalLesson {
   groupId: string;
+  /** The other classes that sit it (samläsning). */
+  extraGroupIds: readonly string[];
   subjectId: string;
   teacherId: string | null;
   coTeacherId: string | null;
@@ -904,6 +906,10 @@ export function deriveRequirements(
   const plans: RequirementPlan[] = [];
   const pairs = new Map<string, FinalLesson[]>();
   for (const l of lessons) pushTo(pairs, `${l.groupId}|${l.subjectId}`, l);
+  // A lesson read with other classes is theirs too (common/lesson-posts.ts). It adds to the number and the lengths of their post's lessons, never a post of its own.
+  const readWith = new Map<string, FinalLesson[]>();
+  for (const l of lessons) for (const groupId of l.extraGroupIds) if (groupId !== l.groupId) pushTo(readWith, `${groupId}|${l.subjectId}`, l);
+  const windowOf = (l: FinalLesson): string => `${l.weeks}|${l.from ?? ''}|${l.to ?? ''}`;
   const existingByPair = new Map(ctx.requirements.map((r) => [`${r.groupId}|${r.subjectId}`, r]));
 
   for (const [pair, list] of [...pairs.entries()].sort(([a], [b]) => a.localeCompare(b))) {
@@ -914,7 +920,7 @@ export function deriveRequirements(
     const subject = idx.subjectsById.get(subjectId)!;
     const label = `${subject.name} för ${group.name}`;
     const existing = existingByPair.get(pair);
-    const windows = new Set(list.map((l) => `${l.weeks}|${l.from ?? ''}|${l.to ?? ''}`));
+    const windows = new Set(list.map(windowOf));
     const base = {
       groupId,
       groupName: group.name,
@@ -940,14 +946,16 @@ export function deriveRequirements(
       plans.push(skip());
       continue;
     }
-    const lengths = list.map((l) => l.endMin - l.startMin).sort((a, b) => b - a);
+    // What the class sits in the subject, in the weeks its own lessons run: the teachers and the block stay with its own.
+    const sits = list.concat((readWith.get(pair) ?? []).filter((l) => windows.has(windowOf(l))));
+    const lengths = sits.map((l) => l.endMin - l.startMin).sort((a, b) => b - a);
     // A post holds lessons of 15 to 240 minutes (TeachingRequirements_lesson_lengths_are_canonical).
     if (lengths.some((m) => m < 15 || m > 240)) {
       warnings.push({ code: 'REQ_LENGTH_OUT_OF_RANGE', params: { post: label }, detail: `${label}: en lektion är kortare än 15 eller längre än 240 minuter, vilket en timplanspost inte rymmer. Ingen post härleddes.` });
       plans.push(skip());
       continue;
     }
-    if (new Set(lengths).size > 3 || list.length > 40) {
+    if (new Set(lengths).size > 3 || sits.length > 40) {
       warnings.push({ code: 'REQ_TOO_MANY_LENGTHS', params: { post: label }, detail: `${label}: lektionerna har fler olika längder än en timplanspost rymmer (högst tre). Ingen post härleddes.` });
       plans.push(skip());
       continue;
@@ -972,7 +980,7 @@ export function deriveRequirements(
     const derived: RequirementPlan = {
       ...base,
       action: existing ? 'KEEP' : 'CREATE',
-      lessonsPerWeek: list.length,
+      lessonsPerWeek: sits.length,
       minutesPerLesson: lengths[0]!,
       lessonLengths: new Set(lengths).size > 1 ? lengths : [],
       teacherId: lead,

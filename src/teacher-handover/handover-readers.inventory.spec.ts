@@ -72,6 +72,7 @@ const POSTS: Record<string, { basis: Basis; why: string; proof?: string }> = {
   'src/calendar/hold-lesson-rows.ts': { basis: 'NONE', why: 'the lessons of the linked blocks, held before a card move' },
   'src/calendar/lunch-break-reads.ts': { basis: 'NONE', why: 'the posts’ dates, to know where the year changes' },
   'src/common/lunch-year-reads.ts': { basis: 'NONE', why: 'the förläggningar’s times and weeks' },
+  'src/common/placement-locks.ts': { basis: 'NONE', why: 'counts the posts that have a förläggning, to know whether the rows are read at all' },
   'src/intake/intake.service.ts': { basis: 'NONE', why: 'counts of posts, and of those with no teacher now' },
   'src/resources/academic-years.service.ts': { basis: 'NONE', why: 'posts a new year bound would strand, by their dates' },
   'src/resources/rooms.service.ts': { basis: 'NONE', why: 'the names on a room’s förläggningar' },
@@ -104,7 +105,8 @@ const COUNTERS: Record<string, string> = {
   'src/requirement-placements/requirement-placements.service.ts': 'reads the history (DATED above)',
   'src/board-tray/board-tray.service.ts': 'reads the history (DATED above)',
   'src/calendar/master-lessons.service.ts': 'reads the history (DATED above)',
-  'src/requirement-placements/block-placement-judge.ts': 'takes the members’ locks from locksOf',
+  'src/requirement-placements/block-placement-judge.ts': 'takes the members’ locks from its caller',
+  'src/requirement-placements/block-placements.service.ts': 'takes the members’ kept lessons from requirement-placements’ keptOf, which reads the history',
   'src/publication/publication-gates.reader.ts': 'counts lessons a week; which half pairs with which does not change the count',
   'src/board-fill/fill-release-kept.ts': 'finds the lessons that run their weeks only together; a half before a date and the one after are found whatever their teachers',
 };

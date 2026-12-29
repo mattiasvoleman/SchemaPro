@@ -1,4 +1,5 @@
 import type { DayLesson } from './master-lessons.service';
+import { answersPost } from '../common/lesson-posts';
 import { ConflictReads } from './conflict-reads';
 
 /*
@@ -65,9 +66,9 @@ export class WriteBatch extends ConflictReads {
     return year.filter((lesson) => lesson.dayOfWeek === dayOfWeek && !out.has(lesson.id)) as unknown as T;
   }
 
-  /** The lessons of a post (a class and a subject) as they stand, a parked lesson left out: what the distribution and the shares of a lesson are counted over. */
+  /** The lessons of a post (a subject as a class sits it, lesson-posts.ts) as they stand, a parked lesson left out: what the distribution and the shares of a lesson are counted over. */
   async postWeek(academicYearId: string, studentGroupId: string, subjectId: string, loadYear: () => Promise<StoredLesson[]>): Promise<StoredLesson[]> {
-    return (await this.lessonsOfYear(academicYearId, loadYear)).filter((lesson) => lesson.studentGroupId === studentGroupId && lesson.subjectId === subjectId);
+    return (await this.lessonsOfYear(academicYearId, loadYear)).filter((lesson) => answersPost(lesson, { studentGroupId, subjectId }));
   }
 
   /** The lessons the teachers lead or are medlärare on, a parked lesson left out: what a teacher's day is counted over. */

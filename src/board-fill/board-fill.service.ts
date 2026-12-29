@@ -33,6 +33,7 @@ import { hasWeekRules } from '../common/week-rules';
 import { SwapContext, weekRuleParams, type Landing } from '../swaps/swap-context';
 import { weekRulesBroughtByWrite, type WrittenLesson } from '../swaps/week-rules-of-a-write';
 import { classesWithoutBreakAmong } from '../swaps/lunch-break';
+import { placedOfData } from '../common/placement-locks';
 import { readSwapData, type SwapData } from '../swaps/swap-snapshot';
 import { frozenFor, type RunSearch, type RunWrite } from './run-options';
 import { dayLessonOf } from '../swaps/swap-reads';
@@ -406,7 +407,7 @@ export class BoardFillService {
         const reads = new FillReads(data.lessons);
         await breathe();
         await reads.warm(tx, data);
-        const judgeWorld = { academicYearId: data.academicYearId, schoolId: data.schoolId, basis: data.basis, gradeNumbering: data.gradeNumbering };
+        const judgeWorld = { academicYearId: data.academicYearId, schoolId: data.schoolId, basis: data.basis, gradeNumbering: data.gradeNumbering, ...placedOfData(data) };
 
         const world = { data, rooms: possible.rooms, wishes: possible.wishes, needsOf: possible.needsOf, ...(possible.lockedRoomsOf ? { lockedRoomsOf: possible.lockedRoomsOf } : {}), ...facts };
         const window = windowOfFrames(data);
@@ -723,7 +724,7 @@ export class BoardFillService {
     // let through standing for the next.
     const week = data.maxLessonsPerDay == null && !hasWeekRules(data.posts, data.teacherRules) && !asksALessonBefore(data.rasts) ? null : new SwapContext(held.length === 0 ? data : { ...data, lessons: [...data.lessons, ...held] });
     const accepted: Landing[] = [];
-    const judgeWorld = { academicYearId: data.academicYearId, schoolId: data.schoolId, basis: data.basis, gradeNumbering: data.gradeNumbering };
+    const judgeWorld = { academicYearId: data.academicYearId, schoolId: data.schoolId, basis: data.basis, gradeNumbering: data.gradeNumbering, ...placedOfData(data) };
     const placed: FillPlacedView[] = [];
     const refused: Array<{ brick: TrayBrick; refusals: Array<{ reason: string; params: Record<string, unknown> }> }> = [];
     // By key, as ever. Where a rast asks for a lesson before it, the earlier time first: a brick after the rast is one the day may not lose its lesson before it by, and is asked with the

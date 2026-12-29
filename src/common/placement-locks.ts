@@ -38,6 +38,13 @@ export interface PlacementLock {
   coTeacherId?: string;
   /** The weeks it runs in, absent for every week: the post's dates, and the row's odd or even weeks. */
   window?: { startDate: string | null; endDate: string | null; recurrence: LessonRecurrence };
+  /** The room the row names, absent where Generera chooses it. */
+  roomId?: string;
+  /** What a sentence about the row says (the clash rule's refusal and warning) and where its link goes: the post, and the block of a block's row. */
+  subjectName?: string;
+  groupName?: string;
+  postId?: string;
+  blockId?: string;
 }
 
 export interface PlacementRow {
@@ -53,6 +60,11 @@ export interface PlacementRow {
   coTeacherId?: string | null;
   startDate: Date | null;
   endDate: Date | null;
+  roomId?: string | null | undefined;
+  subjectName?: string | null | undefined;
+  groupName?: string | null | undefined;
+  postId?: string | null | undefined;
+  blockId?: string | null | undefined;
 }
 
 const minutesOf = (time: Date): number => time.getUTCHours() * 60 + time.getUTCMinutes();
@@ -231,6 +243,127 @@ export function ruledWeeksOf(pairs: readonly Pair[]): (changed?: Iterable<string
   };
 }
 
+/*
+ * THE CLASH RULE MEETS A FÖRLÄGGNING TOO (L2e). Generera refuses a week where a locked lesson and a förläggning hold one teacher, room, class or pupil at one time, so the clash rule
+ * (findConflicts) and the board's prune (swaps/swap-context.ts) are asked of the rows beside the lessons: a proposal of the machine's is not laid on one, and a person's own change that lands on
+ * one is told. The rows are those no lesson of the day stands for already, so that one förläggning is never met twice.
+ */
+
+/** The year's förläggningar and which of them each written lesson is counted by, as readLunchYear reads them. */
+export interface PlacedRows {
+  placements: readonly PlacementLock[];
+  countedByRow: ReadonlyMap<string, string>;
+}
+
+/**
+ * Whether a year has any förläggning, counted inside a statement that already reads the year (L2e): with none, nothing reads the rows, and a school without förläggningar sends no statement
+ * more.
+ */
+export const YEAR_PLACEMENT_COUNTS = {
+  teachingRequirements: { where: { placements: { some: {} } } },
+  teachingBlocks: { where: { placements: { some: {} } } },
+} as const;
+
+/** What a judge of a week held in memory holds every item against besides the lessons (calendar/lesson-judge.ts JudgeWorld.placed): the förläggningar it read, and nothing for a year that has none. */
+export function placedOfData(data: { placementLocks: readonly PlacementLock[]; countedByRow?: ReadonlyMap<string, string> | undefined }): { placed?: () => Promise<PlacedRows> } {
+  return data.placementLocks.length === 0 ? {} : { placed: async () => ({ placements: data.placementLocks, countedByRow: data.countedByRow ?? new Map() }) };
+}
+
+/** A row's id beside a lesson's (placementLockOfRow gives the prefix). */
+export const isRowId = (id: string): boolean => id.startsWith('row:');
+
+/** A lesson of the board as a row is held against it. */
+export interface StandingLesson {
+  id: string;
+  dayOfWeek: number;
+  startMinutes: number;
+  endMinutes: number;
+  recurrence: LessonRecurrence;
+  startDate: string | null;
+  endDate: string | null;
+  teacherId: string | null;
+  coTeacherId: string | null;
+  roomId: string | null;
+}
+
+/** Whether a lesson stands just where and as the row says. A lesson the row was moved from, or given another teacher or other weeks since, does not: the next Generera lays the row where it says. */
+export function standsAsRow(row: PlacementLock, lesson: StandingLesson): boolean {
+  return (
+    lesson.dayOfWeek === row.dayOfWeek &&
+    lesson.startMinutes === row.startMinutes &&
+    lesson.endMinutes === row.endMinutes &&
+    lesson.teacherId === (row.teacherId ?? null) &&
+    lesson.coTeacherId === (row.coTeacherId ?? null) &&
+    (row.roomId === undefined || lesson.roomId === row.roomId) &&
+    lesson.recurrence === (row.window?.recurrence ?? 'ALL_WEEKS') &&
+    lesson.startDate === (row.window?.startDate ?? null) &&
+    lesson.endDate === (row.window?.endDate ?? null)
+  );
+}
+
+/**
+ * The rows of a weekday that a candidate is held against beside the day's lessons `standing`, in the two weeks the other rules are held in (ruledWeeksOf): the lesson where it stands, the row where
+ * it says.
+ *
+ * A lesson written from a förläggning is in the week on the board alone, where a row stands only while no lesson is written from it. In the week Generera lays its own row is in its place, which no
+ * change of the lesson moves, so another pair's row is in no week beside it.
+ *
+ * Any other lesson is in both, and the week Generera lays has every row: it is held against all of them, but one that a standing lesson stands for just as it says (the clash rule meets it there,
+ * once).
+ */
+export function rowsBeside(placed: PlacedRows, dayOfWeek: number, candidateId: string | null, standing: Iterable<StandingLesson>): PlacementLock[] {
+  const rows = placed.placements.filter((row) => row.dayOfWeek === dayOfWeek);
+  if (rows.length === 0) return rows;
+  if (candidateId !== null && placed.countedByRow.has(candidateId)) {
+    const written = new Set(placed.countedByRow.values());
+    return rows.filter((row) => !written.has(row.id));
+  }
+  const byId = new Map(rows.map((row) => [row.id, row]));
+  const met = new Set<string>();
+  for (const lesson of standing) {
+    const rowId = placed.countedByRow.get(lesson.id);
+    const row = rowId === undefined ? undefined : byId.get(rowId);
+    if (row && standsAsRow(row, lesson)) met.add(row.id);
+  }
+  return met.size === 0 ? rows : rows.filter((row) => !met.has(row.id));
+}
+
+/** What a lesson and a row share, the heaviest first: the teacher (or medlärare), the room, the row's class, pupils of it. */
+export type RowResource = 'TEACHER' | 'ROOM' | 'GROUP' | 'PUPILS';
+
+/** A name in a warning's or a refusal's params: the exception filter drops the whole member past 200 characters. */
+const named = (text: string | undefined): string => (text === undefined ? '' : text.length <= 120 ? text : `${text.slice(0, 119)}…`);
+const clockOf = (minutes: number): string => `${String(Math.floor(minutes / 60)).padStart(2, '0')}:${String(minutes % 60).padStart(2, '0')}`;
+
+/**
+ * What the refusal PLACEMENT and the warning LESSON_ON_PLACEMENT say of a förläggning, flat: what the two share, its class, subject, day and hour, and the post (and block) its link goes to.
+ * `near`: the two share no minute, and it is the pupils' ombyte and dusch or the corridor between lessons that reaches.
+ */
+export function rowParams(row: PlacementLock, resource: RowResource, near: boolean, academicYearId: string): Record<string, string | number> {
+  return {
+    resource,
+    className: named(row.groupName),
+    subjectName: named(row.subjectName),
+    day: row.dayOfWeek,
+    start: clockOf(row.startMinutes),
+    end: clockOf(row.endMinutes),
+    ...(near ? { near: 1 } : {}),
+    postId: row.postId ?? '',
+    blockId: row.blockId ?? '',
+    academicYearId,
+  };
+}
+
+/** The order several rows are told in: by the day, the hour, then subject and class as Swedish sorts them. */
+export function byPlace(a: Record<string, string | number>, b: Record<string, string | number>): number {
+  return (
+    Number(a['day']) - Number(b['day']) ||
+    String(a['start']).localeCompare(String(b['start'])) ||
+    String(a['subjectName']).localeCompare(String(b['subjectName']), 'sv') ||
+    String(a['className']).localeCompare(String(b['className']), 'sv')
+  );
+}
+
 /** A row as the lock the lunch rule reads. */
 export function placementLockOfRow(row: PlacementRow): PlacementLock {
   const start = minutesOf(row.startTime);
@@ -245,6 +378,11 @@ export function placementLockOfRow(row: PlacementRow): PlacementLock {
     ...(row.subjectId ? { subjectId: row.subjectId } : {}),
     ...(row.teacherId ? { teacherId: row.teacherId } : {}),
     ...(row.coTeacherId ? { coTeacherId: row.coTeacherId } : {}),
+    ...(row.roomId ? { roomId: row.roomId } : {}),
+    ...(row.subjectName ? { subjectName: row.subjectName } : {}),
+    ...(row.groupName ? { groupName: row.groupName } : {}),
+    ...(row.postId ? { postId: row.postId } : {}),
+    ...(row.blockId ? { blockId: row.blockId } : {}),
     ...(row.startDate != null || row.endDate != null || row.recurrence !== 'ALL_WEEKS'
       ? { window: { startDate: dayOf(row.startDate), endDate: dayOf(row.endDate), recurrence: row.recurrence } }
       : {}),

@@ -35,8 +35,11 @@ import {
 } from "@/components/ui/dialog";
 import { Notice } from "@/components/ui/notice";
 import { apiErrorText } from "@/lib/api-error-text";
+import { placementLinkOfRefusal } from "@/lib/placement-link";
+import { Link } from "@/i18n/navigation";
 import { warningSentences, warningText } from "@/lib/staffing-warnings";
 import { DirectReachDeclined } from "@/lib/direct-reach";
+import { placementWarningLink } from "@/components/schedule/placement-warning-link";
 import { handWorkOf, releaseFill, RESTORE_CHANGED_SINCE, undoFill, type HandWork } from "@/lib/board-fill";
 import { markedBricks } from "@/lib/marked-bricks";
 
@@ -89,6 +92,17 @@ function useApplyProposal({ onApplied, guard, again, othersLeft, askHandWork }: 
   const tEngine = useTranslations("engineMessages");
   const { apply } = useSwaps();
   const message = (error: unknown) => (error instanceof Error ? apiErrorText(error, tCommon) : t("failed"));
+  /** Toastens text, med länken till förläggningen när svaret säger att en lektion lades på en (LESSON_ON_PLACEMENT). */
+  const withLink = (description: string, warnings: Parameters<typeof placementWarningLink>[0]) => {
+    const link = placementWarningLink(warnings, t("showPlacement"));
+    return link ? (
+      <>
+        {description} {link}
+      </>
+    ) : (
+      description
+    );
+  };
 
   /**
    * The same moves sent back: the apply's answer names them. What it says is what it did: the timetable's lessons stand on their old times and
@@ -110,7 +124,7 @@ function useApplyProposal({ onApplied, guard, again, othersLeft, askHandWork }: 
         .filter((part) => part !== null)
         .join(" ");
       const say = result.warnings?.length ? toast.warning : toast.success;
-      if (description) say(t("undone"), { description, duration: UNDO_TOAST_MS });
+      if (description) say(t("undone"), { description: withLink(description, result.warnings), duration: UNDO_TOAST_MS });
       else toast.success(t("undone"));
     } catch (error) {
       // Only a stale answer is "the timetable has changed": a lesson locked or a rule the moves back break are refused in their own words (g784).
@@ -201,7 +215,7 @@ function useApplyProposal({ onApplied, guard, again, othersLeft, askHandWork }: 
               }
             : null;
         toast.success(t(result.laid.noRoom ? "appliedAndLaidNoRoom" : "appliedAndLaid", { count: proposal.moves.length }), {
-          ...(description ? { description } : {}),
+          ...(description ? { description: withLink(description, result.warnings) } : {}),
           duration: UNDO_TOAST_MS,
           ...(takeBack
             ? { action: takeBack, ...(askLeftOver ? { cancel: askLeftOver } : {}) }
@@ -212,7 +226,7 @@ function useApplyProposal({ onApplied, guard, again, othersLeft, askHandWork }: 
         return;
       }
       (result.warnings?.length ? toast.warning : toast.success)(t("applied", { count: proposal.moves.length }), {
-        ...(description ? { description } : {}),
+        ...(description ? { description: withLink(description, result.warnings) } : {}),
         duration: UNDO_TOAST_MS,
         action: {
           label: t("undo"),
@@ -865,9 +879,15 @@ export function SwapProposals({ ask, labelOf, teacherName, roomName, onApplied, 
         ) : null}
         {found?.warnings && found.warnings.length > 0 ? (
           <Notice tone="warning" role={null}>
-            {found.warnings.map((warning, index) => (
-              <p key={index}>{warningText(tEngine, warning)}</p>
-            ))}
+            {found.warnings.map((warning, index) => {
+              const href = warning.code === "LESSON_ON_PLACEMENT" ? placementLinkOfRefusal(warning.params, String(warning.params.academicYearId)) : null;
+              return (
+                <p key={index}>
+                  {warningText(tEngine, warning)}
+                  {href ? <> <Link href={href} className="font-medium underline underline-offset-4">{t("showPlacement")}</Link></> : null}
+                </p>
+              );
+            })}
           </Notice>
         ) : null}
       </div>

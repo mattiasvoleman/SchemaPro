@@ -324,6 +324,14 @@ describe('readSwapData', () => {
       expect(data.servings).toEqual([]);
     });
 
+    it('reads the rows when only a block has a f\u00f6rl\u00e4ggning, which holds its hour as a post\u2019s does', async () => {
+      const placements = jest.fn(async () => [rowOf()]);
+      const teachingBlock = { findMany: jest.fn(async () => [{ id: 'b1', sameTimesAsBlockId: null, _count: { placements: 1 } }]) };
+      const data = await readSwapData(tx({ ...noLunch, ...noWeekRules, teachingBlock, $queryRaw: placements }) as never, user, YEAR);
+      expect(placements).toHaveBeenCalledTimes(1);
+      expect(data.placementLocks).toMatchObject([{ id: 'row:p1' }]);
+    });
+
     it('asks for none with only a teacher\u2019s wish for teaching in a row, which no proposal holds', async () => {
       const placements = jest.fn(async () => [rowOf()]);
       const wish = { findMany: jest.fn(async () => [{ userId: 't1', maxTeachingDaysPerWeek: null, maxConsecutiveTeachingMinutes: 180, consecutiveBreakMinutes: 20 }]) };

@@ -1,5 +1,6 @@
 import { addDays, dayOf, mondayOf, parseDay } from '../calendar/school-weeks';
 import { lengthPartsOf, lessonCountOf, type LessonShape } from '../common/lesson-lengths';
+import { postKey } from '../common/lesson-posts';
 import type { LessonShare } from '../common/lesson-shares';
 import type { HandoverPostView } from '../optimization/interfaces/week-check.interface';
 import { cutMondayFor, dayBefore, weekdayOf } from './handover-plan';
@@ -139,7 +140,7 @@ export interface PostNow {
   endDate?: string | Date | null;
 }
 
-const keyOf = (row: { studentGroupId: string; subjectId: string }): string => `${row.studentGroupId}:${row.subjectId}`;
+const keyOf = (row: { studentGroupId: string; subjectId: string }): string => postKey(row.studentGroupId, row.subjectId);
 
 /**
  * The year's history as the lessons' readers ask it. One post per class and subject (the timplanspost's own unique key), so a lesson finds its post by the
@@ -187,9 +188,10 @@ export class HandoverHistory {
    * The lesson with the teachers it counts as today: a half that ends before a handover's date (before the Monday it was cut at, cutMondayFor) names the
    * earlier version's teachers, and each is read as the same place on the post now. A lesson that runs on to the date, or has no end, is compared as it is:
    * one that still names the leaving teacher there is a lesson the post no longer asks for. The same object when nothing changes.
+   * `studentGroupId` names the class whose post is read, for a lesson two classes share (lesson-posts.ts): each post has its own history.
    */
-  seenAsNow<T extends LessonAsLaid>(lesson: T): T {
-    const found = this.posts.get(keyOf(lesson));
+  seenAsNow<T extends LessonAsLaid>(lesson: T, studentGroupId: string = lesson.studentGroupId): T {
+    const found = this.posts.get(postKey(studentGroupId, lesson.subjectId));
     if (!found || lesson.endDate == null) return lesson;
     const end = typeof lesson.endDate === 'string' ? lesson.endDate : dayOf(lesson.endDate);
     const { post, entries } = found;

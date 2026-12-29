@@ -73,7 +73,7 @@ describe('answeringTogether: the lessons that answer their post only between the
     expect(together([autumn({ isGenerated: true, isLocked: false }), spring()])).toEqual([]);
     // Locked, the machine's lesson is kept; so is one with a second class, whatever its flags.
     expect(together([autumn({ isGenerated: true }), spring()])).toEqual(['autumn', 'spring']);
-    expect(together([autumn({ isGenerated: true, isLocked: false, extraGroups: [{}] }), spring()])).toEqual(['autumn', 'spring']);
+    expect(together([autumn({ isGenerated: true, isLocked: false, extraGroups: [{ studentGroupId: '7C' }] }), spring()])).toEqual(['autumn', 'spring']);
   });
 
   it('are judged against the post’s own weeks: its period, its recurrence, and no other class’s or subject’s lesson completes a chain', () => {
@@ -86,5 +86,13 @@ describe('answeringTogether: the lessons that answer their post only between the
     expect(together([autumn(), spring({ studentGroupId: '7B' })])).toEqual([]);
     expect(together([autumn(), spring({ subjectId: 'sv' })])).toEqual([]);
     expect(together([autumn(), spring()], [])).toEqual([]);
+  });
+
+  it('counts a samläst lesson as one of each class’s post (lesson-posts.ts)', () => {
+    const autumnOfTwo = autumn({ extraGroups: [{ studentGroupId: '7B' }] });
+    expect(together([autumnOfTwo, spring()])).toEqual(['autumn', 'spring']);
+    // 7B’s own spring lesson and the autumn one it is samläst in run 7B’s weeks between them; 7A has no other half.
+    expect(together([autumnOfTwo, spring({ studentGroupId: '7B' })], [post({ studentGroupId: '7B' })])).toEqual(['autumn', 'spring']);
+    expect(together([autumnOfTwo, spring({ studentGroupId: '7B' })])).toEqual([]);
   });
 });
