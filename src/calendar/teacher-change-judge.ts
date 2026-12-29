@@ -272,7 +272,7 @@ export async function judgeTeacherChanges(
  */
 export async function rowsOnStandingLessons<T extends TeacherChangeLesson>(
   tx: PrismaClient,
-  masters: Pick<MasterLessonsService, 'findConflicts'>,
+  masters: Pick<MasterLessonsService, 'findConflicts' | 'readWholeDay'>,
   world: Pick<JudgeWorld, 'academicYearId' | 'schoolId' | 'basis'>,
   teacherId: string,
   lessons: readonly T[],
@@ -286,6 +286,8 @@ export async function rowsOnStandingLessons<T extends TeacherChangeLesson>(
     const endMinutes = minutes(lesson.endTime);
     const near = moving.filter((row) => row.dayOfWeek === lesson.dayOfWeek && row.startMinutes < endMinutes + 60 && startMinutes < row.endMinutes + 60);
     if (near.length === 0) continue;
+    // Each weekday is read once, not once a lesson (conflict-reads.ts readDayWhole).
+    await reads.readDayWhole(world.academicYearId, lesson.dayOfWeek, () => masters.readWholeDay(tx, world.academicYearId, lesson.dayOfWeek));
     const hits = await masters.findConflicts(
       tx,
       world.basis,
