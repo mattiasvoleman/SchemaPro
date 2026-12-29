@@ -174,6 +174,18 @@ describe('SwapsService.suggest: what it offers is what a brute force finds', () 
     expect(clashes(world.data.lessons)).toBe(false);
   });
 
+  it('says of a proposal that it holds the f\u00f6rl\u00e4ggningar only in a year that has one (L2e)', async () => {
+    const hardOf = async () => (await swaps.suggest({ lessonId: picked[0]!.id, limit: 20 }, user)).proposals.map((proposal) => proposal.hard.includes('PLACEMENT'));
+    const without = await hardOf();
+    expect(without.length).toBeGreaterThan(0);
+    expect(without).toEqual(without.map(() => false));
+    const row = { id: 'row:post:0', dayOfWeek: 5, startMinutes: 1400, endMinutes: 1430, groupIds: ['c9'] };
+    (readSwapData as jest.Mock).mockResolvedValue({ ...world.data, placementLocks: [row] });
+    const held = await hardOf();
+    expect(held.length).toBe(without.length);
+    expect(held).toEqual(held.map(() => true));
+  });
+
   it.each(picked.map((lesson, index) => [index, lesson.id] as const))('picked lesson %i: every swap and chain, and only those', async (_index, lessonId) => {
     const lesson = world.data.lessons.find((candidate) => candidate.id === lessonId)!;
     const offered = await swaps.suggest({ lessonId, limit: 100000 }, user);

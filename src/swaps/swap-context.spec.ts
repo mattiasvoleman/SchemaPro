@@ -673,4 +673,35 @@ describe('rowsInTheWay: a förläggning holds its teacher, room and pupils as a 
     const even = context([{ ...mover, recurrence: 'EVEN_WEEKS' }], { placementLocks: [odd] });
     expect(even.rowsInTheWay(landing(even, slot(2, 540)))).toEqual([]);
   });
+
+  it('meets no förläggning whose only common week is one nobody sits', () => {
+    const closedWeeks = { from: '2026-08-15', to: '2027-06-11', mondays: new Set(['2026-12-28']) };
+    const spring = row({ teacherId: 'T', window: { startDate: '2026-12-28', endDate: null, recurrence: 'ALL_WEEKS' } });
+    const lessons = [{ ...mover, endDate: '2027-01-01' }];
+    const school = context(lessons, { placementLocks: [spring] });
+    expect(school.rowsInTheWay(landing(school, slot(2, 540))).map((entry) => entry.resource)).toEqual(['TEACHER']);
+    const lov = new SwapContext({ ...base.data, lessons, posts: [], placementLocks: [spring] }, { closedWeeks });
+    expect(lov.rowsInTheWay(landing(lov, slot(2, 540)))).toEqual([]);
+  });
+
+  it('holds the pupils for their minutes before and after, the förläggning’s as the lesson’s', () => {
+    const post = (subjectId: string, minutesBefore: number, minutesAfter: number) => ({ studentGroupId: 'c1', subjectId, blockId: null, minutesBefore, minutesAfter, distribution: { maxLessonsPerDay: null, minDaysBetween: null } });
+    const at = (posts: SwapData['posts'], start: number) => {
+      const ctx = context([mover], { posts, placementLocks: [row({ groupIds: ['c1'] })] });
+      return ctx.rowsInTheWay(landing(ctx, slot(2, start))).map((entry) => [entry.resource, entry.near]);
+    };
+    // The förläggning is Idrott 9.00–10.00 and the mover Matematik, an hour: back to back nothing holds it without the minutes.
+    expect([at([], 480), at([], 600)]).toEqual([[], []]);
+    expect(at([post('idh', 0, 15)], 600)).toEqual([['GROUP', true]]);
+    expect(at([post('idh', 15, 0)], 480)).toEqual([['GROUP', true]]);
+    expect(at([post('s1', 15, 0)], 600)).toEqual([['GROUP', true]]);
+    expect(at([post('s1', 0, 15)], 480)).toEqual([['GROUP', true]]);
+  });
+
+  it('holds a class whose pupils sit in the förläggning’s teaching group', () => {
+    const rosters = { ...base.data.rosters, groupsByStudent: new Map([['p1', new Set(['c1', 'tg'])]]) };
+    const groups = [...base.data.groups, { id: 'tg', name: 'Spanska', kind: 'TEACHING_GROUP' as const, halfOfId: null, replacesSubjectId: null, gradeLevel: 7 }];
+    const ctx = context([mover], { rosters, groups, placementLocks: [row({ groupIds: ['tg'] })] });
+    expect(ctx.rowsInTheWay(landing(ctx, slot(2, 540))).map((entry) => [entry.resource, entry.near])).toEqual([['PUPILS', false]]);
+  });
 });

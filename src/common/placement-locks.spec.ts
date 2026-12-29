@@ -230,6 +230,15 @@ describe('the clash rule against a förläggning (L2e)', () => {
     expect(rowsBeside(placed([['l', laid.id]]), 2, null, [standing()])).toEqual([]);
   });
 
+  it('keeps a row whose lesson has been given another room or other weeks, and asks no room of a row that names none', () => {
+    const roomed = { ...laid, roomId: 'sal1' };
+    const beside = (lesson: Record<string, unknown>) => rowsBeside({ placements: [roomed], countedByRow: new Map([['l', roomed.id]]) }, 1, null, [standing(lesson)]);
+    expect(beside({ roomId: 'sal1' })).toEqual([]);
+    expect(beside({ roomId: 'sal2' })).toEqual([roomed]);
+    expect(beside({ roomId: 'sal1', recurrence: 'ODD_WEEKS' })).toEqual([roomed]);
+    expect(rowsBeside(placed([['l', laid.id]]), 1, null, [standing({ roomId: 'sal2' })])).toEqual([]);
+  });
+
   // THE TWO WEEKS. `gone` was moved on the timplan after it was written: its row stands where it says in the week Generera lays, its lesson where it was in the week on the board.
   it('holds a lesson written from a förläggning against the rows nothing is written from, and any other lesson against every row', () => {
     const rows = [laid, { ...laid, id: 'row:written' }, { ...laid, id: 'row:unwritten' }];
