@@ -8,8 +8,8 @@ export const HANDOVER_ACTIVE: TeacherHandoverStatus[] = ['PENDING', 'RUNNING', '
 /**
  * Whether a handover of the year is going: active and inside its lease. A run whose process is gone holds nothing off once the lease has run out, so a school is never
  * locked for longer than to the next sweep. Asked by every writer of the year's posts, lessons or calendar beside which a run would leave half of the year changed
- * (beslut 5): Generera, Lägg ett första schema, the candidates and their Verkställ, a restore of a version, the tjänsteförslag's Verkställ, a publication and a change
- * of publication mode. Hand edits are not refused: a step reads again under the locks.
+ * (beslut 5): Generera, Lägg ett första schema, the candidates and their Verkställ, a restore of a version, the tjänsteförslag's Verkställ, a publication, a change
+ * of publication mode and the copy of the year into the next. Hand edits are not refused: a step reads again under the locks.
  */
 export async function yearHasRunningHandover(tx: PrismaClient, academicYearId: string): Promise<boolean> {
   return (await tx.teacherHandover.count({ where: { academicYearId, status: { in: HANDOVER_ACTIVE }, leaseUntil: { gt: new Date() } } })) > 0;

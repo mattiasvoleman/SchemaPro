@@ -32,6 +32,8 @@ import { rostersOfYear } from './projected-rosters';
 import { staffNamedBy } from './rollover-staffing';
 import type { ExecuteActivationDto, ExecuteRolloverDto, RolloverOptionsDto } from './dto/year-rollover.dto';
 import { ACADEMIC_YEAR_NOT_FOUND } from '../common/problems';
+import { lockYearForGrundschemaEdit } from '../optimization/regeneration-lock';
+import { teacherHandoverRunning, yearHasRunningHandover } from '../teacher-handover/teacher-handover.running';
 
 /** The problem codes the rollover and the activation answer with, beside RolloverProblemCode. */
 export const YEAR_HAS_SUCCESSOR = 'YEAR_HAS_SUCCESSOR';
@@ -194,6 +196,10 @@ export class YearRolloverService {
           // tjänster the staff) wait for an SS12000 apply that holds them and
           // waits for these groups.
           await holdTheSchoolsPeople(tx, schoolId);
+          // A handover writes the year's posts step by step: copied in the middle of one, the new year would start half handed over. Asked under the year's claim,
+          // which a start takes alone, so that none begins beside the copy. A stopped or broken run holds nothing off: the school decides whether to finish it first.
+          await lockYearForGrundschemaEdit(tx, sourceYearId);
+          if (await yearHasRunningHandover(tx, sourceYearId)) throw teacherHandoverRunning();
           // The year, as every period writer reads it (FOR SHARE): a
           // year PATCH moving its dates, or an activation, waits for this
           // transaction, and this one for theirs.
