@@ -153,6 +153,7 @@ describe('ScheduleCandidatesService', () => {
       storedRules: null,
       freeDayWishes: [],
       consecutiveWishes: [],
+      lockedRestNights: [],
       keptTimetable: [],
       anonMaps: {
         requirementAnonMap: new Map([
@@ -2394,6 +2395,13 @@ describe('ScheduleCandidatesService', () => {
         expect.objectContaining({ code: TEACHER_FREE_DAY_WISH_NOT_KEPT, params: { day: 1 }, subjectIds: [TEACHER] }),
         expect.objectContaining({ code: TEACHER_CONSECUTIVE_TEACHING_NOT_KEPT, params: { day: 1, minutes: 45 }, subjectIds: [TEACHER] }),
       ]);
+    });
+
+    it('says beside them the nights the locked lessons already break, as a run that wrote its week itself does', async () => {
+      proxy.prepareSchedule.mockResolvedValue(prepared({ lockedRestNights: [{ ruleId: 'rule-teacher', userId: TEACHER, minutes: 660, firstDay: 1, weeks: 'ALL' }] }));
+      await service.applyKeptAnswer(JOB, user);
+      const data = (tx.optimizationJob.update.mock.calls[0] as [{ data: Record<string, unknown> }])[0].data;
+      expect(data['notes']).toEqual([expect.objectContaining({ code: 'TEACHER_REST_SHORT_BY_LOCKS', params: { day: 1, weeks: 'ALL', minutes: 660 }, subjectIds: [TEACHER] })]);
     });
 
     it('says the wishes the written week does not keep, read off the timetable the write left, and the run\'s start as it was kept (g635 F1)', async () => {

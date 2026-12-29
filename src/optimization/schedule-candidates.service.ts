@@ -27,6 +27,7 @@ import { changedParts, type BasisParts } from './candidate-basis';
 import { TEACHER_WORK_DAYS_HIDDEN, WORK_DAYS_HIDDEN_MESSAGE, isDaysBearing } from './work-days';
 import { hideConsecutiveNotes, unkeptConsecutiveWishes } from './consecutive-wishes';
 import { clockMinutes, timetableWith, unkeptFreeDayWishes, type TimedLesson } from './free-day-wishes';
+import { lockedRestNotes } from './locked-rest-notes';
 import { candidateMetricsOf, lessonCountOf, metricsViewOf, runUnplacedOf, type CandidateMetrics, type CandidateMetricsView, type RunUnplaced } from './candidate-metrics';
 import {
   acceptedDeviationsOf,
@@ -1968,6 +1969,7 @@ export class ScheduleCandidatesService implements OnModuleInit, OnModuleDestroy 
           const unkept = [
             ...unkeptFreeDayWishes(prepared.freeDayWishes, written.timetable),
             ...unkeptConsecutiveWishes(prepared.consecutiveWishes, written.timetable),
+            ...lockedRestNotes(prepared.lockedRestNights),
           ];
           // The run wrote its week now, and the answer is spent: the same transaction. Its row is what a run that wrote its week leaves (OptimizationJobsService.run):
           // no conflicts (an answer is kept only of a FEASIBLE or OPTIMAL run, and the engine sends none with one), the wishes it did not keep, and its start.

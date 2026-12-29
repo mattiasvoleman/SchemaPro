@@ -689,6 +689,8 @@ def _teacher_rest_problems(grid, request, lessons) -> list[str]:
     between them counted whole (a Monday and a Wednesday have two nights).
     Judged for a teacher with a lesson the solver placed, as the engine judges
     it, and then on every such pair of days, locked lessons counted like any.
+    A night two of the school's own locked lessons already break asks only
+    what they leave: the engine lays the week and makes that night no shorter.
 
     BY THE CLOCK, the lenient reading: the engine counts the rest in whole
     slots, rounded up, and a lock's end outward. THE WEEK IS THIS REQUEST'S, as
@@ -707,12 +709,14 @@ def _teacher_rest_problems(grid, request, lessons) -> list[str]:
         for teacher in _lesson_teachers(requirement, lesson):
             placed_on.add(teacher)
             busy[teacher][lesson.day_of_week].append((_clock(lesson.start_time), _clock(lesson.end_time)))
+    locked: dict = defaultdict(lambda: defaultdict(list))
     for fixed in request.fixed_lessons:
         span = (_clock(fixed.start_time), _clock(fixed.end_time))
         if span[1] <= span[0]:
             continue
         for teacher in {fixed.teacher_id, fixed.co_teacher_id} - {None}:
             busy[teacher][fixed.day_of_week].append(span)
+            locked[teacher][fixed.day_of_week].append(span)
 
     problems: list[str] = []
     days = list(grid.schedule_days)
@@ -723,11 +727,18 @@ def _teacher_rest_problems(grid, request, lessons) -> list[str]:
         for day, following in zip(days, days[1:]):
             if not week.get(day) or not week.get(following):
                 continue
-            rest = (following - day) * 24 * 60 - max(end for _, end in week[day]) + min(start for start, _ in week[following])
-            if rest < rule.min_daily_rest_minutes:
+            apart = (following - day) * 24 * 60
+            rest = apart - max(end for _, end in week[day]) + min(start for start, _ in week[following])
+            asked, left = rule.min_daily_rest_minutes, ""
+            mine = locked[rule.teacher_id]
+            if mine.get(day) and mine.get(following):
+                held = apart - max(end for _, end in mine[day]) + min(start for start, _ in mine[following])
+                if held < asked:
+                    asked, left = held, f", the two locked lessons leave {held}"
+            if rest < asked:
                 problems.append(
                     f"teacher work rule {rule.id}: {rest} minutes of rest between weekday {day} "
-                    f"and weekday {following}, its rule asks {rule.min_daily_rest_minutes}")
+                    f"and weekday {following}, its rule asks {rule.min_daily_rest_minutes}{left}")
     return problems
 
 
