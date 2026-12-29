@@ -165,8 +165,18 @@ export async function readSwapData(
    * Teachers whose day rules are read though none of their lessons stands (g567 L-9): the teachers of bricks on the tray, which a proposal lays. Without them a teacher whose lessons are all
    * out (a school filled from nothing) is ranked with no day limit, and his post is never read, so nothing of it is recorded as read.
    */
-  options: { alsoTeacherIds?: readonly string[] } = {},
+  options: {
+    alsoTeacherIds?: readonly string[];
+    /**
+     * Only what a rast that asks for a lesson before it is judged by (SwapContext.rastBeforeLost), of these weekdays: a hand edit asks nothing else, and waits for every statement. The rest of the
+     * world comes back empty, so a reader that asks it any other question is answered wrongly (swap-snapshot.rast-days.spec.ts holds the answer to the whole reading's).
+     */
+    rastDays?: readonly number[];
+  } = {},
 ): Promise<SwapData> {
+  const rastDays = options.rastDays;
+  /** A read the rast rule has no use for. */
+  const unasked = <T>(read: () => Promise<T[]>): Promise<T[]> => (rastDays ? Promise.resolve([]) : read());
   const year = await tx.academicYear.findUnique({
     where: { id: academicYearId },
     select: { id: true, schoolId: true, isActive: true, predecessorId: true, gradeNumbering: true, startDate: true, endDate: true },
@@ -178,7 +188,7 @@ export async function readSwapData(
   const [lessonRows, postRows, blockRows, groupRows, constraintRows, frameRows, lunchRow, sittingRows, rastRows] =
     await Promise.all([
       tx.masterLesson.findMany({
-        where: { academicYearId, isParked: false },
+        where: { academicYearId, isParked: false, ...(rastDays ? { dayOfWeek: { in: [...rastDays] } } : {}) },
         select: {
           id: true,
           subjectId: true,
@@ -196,14 +206,14 @@ export async function readSwapData(
           recurrence: true,
           startDate: true,
           endDate: true,
-          subject: { select: { name: true } },
-          studentGroup: { select: { name: true } },
+          // A name is a statement of its own, and the rast rule names a class by the year's groups.
+          ...(rastDays ? {} : { subject: { select: { name: true } }, studentGroup: { select: { name: true } } }),
           extraGroups: { select: { studentGroupId: true } },
           participants: { select: { studentId: true } },
         },
         orderBy: { id: 'asc' },
       }),
-      tx.teachingRequirement.findMany({
+      unasked(() => tx.teachingRequirement.findMany({
         where: { academicYearId },
         select: {
           studentGroupId: true,
@@ -221,16 +231,16 @@ export async function readSwapData(
           // How many förläggningar the post has: a count joined into this statement, so that a school without any reads no rows below and no statement more (L2e).
           _count: { select: { placements: true } },
         },
-      }),
-      tx.teachingBlock.findMany({
+      })),
+      unasked(() => tx.teachingBlock.findMany({
         where: { academicYearId },
         select: { id: true, sameTimesAsBlockId: true, _count: { select: { placements: true } } },
-      }),
+      })),
       tx.studentGroup.findMany({
         where: { academicYearId },
         select: { id: true, name: true, kind: true, halfOfId: true, replacesSubjectId: true, gradeLevel: true },
       }),
-      tx.availabilityConstraint.findMany({
+      unasked(() => tx.availabilityConstraint.findMany({
         where: { type: 'UNAVAILABLE', date: null, AND: [constraintsOfYear(academicYearId)] },
         select: {
           resourceType: true,
@@ -243,7 +253,7 @@ export async function readSwapData(
           startTime: true,
           endTime: true,
         },
-      }),
+      })),
       tx.frameTime.findMany({
         where: { school: { academicYears: { some: { id: academicYearId } } } },
         select: { minGradeLevel: true, maxGradeLevel: true, dayOfWeek: true, startTime: true, endTime: true, changeoverMinutes: true },
@@ -252,10 +262,10 @@ export async function readSwapData(
         where: { schoolId },
         select: { lunchEnabled: true, lunchStartTime: true, lunchEndTime: true, lunchMinutes: true, maxLessonsPerDayPerGroup: true },
       }),
-      tx.lunchSitting.findMany({
+      unasked(() => tx.lunchSitting.findMany({
         where: { academicYearId },
         select: { studentGroupId: true, dayOfWeek: true, startTime: true, endTime: true, startDate: true, endDate: true, isGenerated: true },
-      }),
+      })),
       tx.rast.findMany({
         where: { schoolId },
         select: { name: true, minGradeLevel: true, maxGradeLevel: true, dayOfWeek: true, startTime: true, endTime: true, requiresLessonBefore: true },
@@ -275,7 +285,9 @@ export async function readSwapData(
   // The same one statement as the judge's (lunch-year-reads.ts): the rows, and the school's servings with them, which the lunch rule reads and nothing else of the snapshot does.
   // The förläggningar are read for the day cap as well: the engine counts them as the lessons they are.
   const maxLessonsPerDay = lunchRow?.maxLessonsPerDayPerGroup ?? null;
-  const lunchYear = lunch === null && maxLessonsPerDay === null ? null : await readLunchYear(tx, { academicYearId, schoolId });
+  // A narrow reading comes here because a rast asks, so it takes the förläggningar in either case.
+  const lunchYear = lunch === null && maxLessonsPerDay === null && !rastDays ? null : await readLunchYear(tx, { academicYearId, schoolId });
+  const placementLocks = lunchYear?.placements ?? [];
   // The lessons that answer their post only together, which Lås upp keeps with the school (releaseKeptReason, CUT): the same rule over the same rows as the write's.
   const together = answeringTogether(lessonRows, postRows);
   const lessons: SwapLesson[] = lessonRows
@@ -283,9 +295,9 @@ export async function readSwapData(
     .map((row) => ({
       id: row.id,
       subjectId: row.subjectId,
-      subjectName: row.subject.name,
+      subjectName: row.subject?.name ?? '',
       studentGroupId: row.studentGroupId,
-      groupName: row.studentGroup.name,
+      groupName: row.studentGroup?.name ?? '',
       teacherId: row.teacherId,
       coTeacherId: row.coTeacherId,
       roomId: row.roomId,
@@ -324,13 +336,13 @@ export async function readSwapData(
 
   // The other schools' hold on this school's teachers and rooms: the shared
   // teacher's lessons elsewhere, a room lent out or borrowed.
-  const holds = (await readOtherSchoolHolds(tx, academicYearId, schoolId)).holds;
+  const holds = rastDays ? [] : (await readOtherSchoolHolds(tx, academicYearId, schoolId)).holds;
 
   // The teachers' day rules: the cap, the lunch and the rest are the work rule's,
   // every member of staff reads it; the day limit and the limit for teaching in a
   // row are the post's.
   const teacherIds = [...new Set([...lessons.flatMap((l) => [l.teacherId, l.coTeacherId]), ...(options.alsoTeacherIds ?? [])].filter((id): id is string => id !== null))];
-  const [workRules, posts] = teacherIds.length === 0
+  const [workRules, posts] = teacherIds.length === 0 || rastDays
     ? [[], []]
     : await Promise.all([
         tx.teacherWorkRule.findMany({
@@ -358,7 +370,11 @@ export async function readSwapData(
   // The class lunch rule cuts the läsår into periods by the dates of the world's locks and meals and of what lands (a lesson that is moved has its own window), so a world in which
   // something has dates is given the läsår's days and the breaks that close its weeks (one statement more, once: a world nothing is dated in asks as a year without periods).
   const sittings = sittingRows.map(sittingOf);
-  const dated = lessons.some((lesson) => lesson.startDate !== null || lesson.endDate !== null) || postRows.some((row) => row.startDate != null || row.endDate != null);
+  // A narrow reading has no posts to ask, and a förläggning's dates are its post's.
+  const dated =
+    lessons.some((lesson) => lesson.startDate !== null || lesson.endDate !== null) ||
+    postRows.some((row) => row.startDate != null || row.endDate != null) ||
+    (rastDays !== undefined && placementLocks.some((row) => row.window?.startDate != null || row.window?.endDate != null));
   const schoolDays: SchoolDays | undefined = dated
     ? { breaks: await tx.schoolBreak.findMany({ where: { academicYearId }, select: { startDate: true, endDate: true, minGradeLevel: true, maxGradeLevel: true } }), grades: groups.map((group) => group.gradeLevel) }
     : undefined;
