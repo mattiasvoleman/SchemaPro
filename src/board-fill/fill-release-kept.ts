@@ -15,6 +15,7 @@
 import type { RecurrenceWindow } from '../calendar/lesson-recurrence';
 import { coveringGroups, lessonKindOf } from '../optimization/locked-coverage';
 import { keptByGenerera } from '../optimization/preserved-lessons';
+import { lessonsByPost, postKey } from '../common/lesson-posts';
 
 /** A timplanspost's weeks. */
 export interface PostWeeks extends RecurrenceWindow {
@@ -34,7 +35,7 @@ export interface BoardLesson extends RecurrenceWindow {
   isGenerated: boolean;
   isLocked: boolean;
   fromPlacement: boolean;
-  extraGroups: readonly unknown[];
+  extraGroups: readonly { studentGroupId: string }[];
   participants: readonly unknown[];
 }
 
@@ -46,16 +47,13 @@ const minutesBetween = (start: Date, end: Date): number => (end.getUTCHours() - 
  * too, and a part whose other half is on the tray or removed is not. Let one of a group go and the rest no longer run the post's weeks. Read by the write and by the list that offers it.
  */
 export function answeringTogether(lessons: readonly BoardLesson[], posts: readonly PostWeeks[]): Set<string> {
-  const byPost = new Map<string, BoardLesson[]>();
-  for (const lesson of lessons) {
-    // `?.` as in releaseKeptReason: a spec's mock row may lack a list.
-    if (lesson.isParked === true || !keptByGenerera({ ...lesson, _count: { extraGroups: lesson.extraGroups?.length ?? 0, participants: lesson.participants?.length ?? 0 } })) continue;
-    const key = `${lesson.studentGroupId}:${lesson.subjectId}`;
-    byPost.set(key, [...(byPost.get(key) ?? []), lesson]);
-  }
+  // `?.` as in releaseKeptReason: a spec's mock row may lack a list. A samläst lesson is one of each class's post (lesson-posts.ts).
+  const byPost = lessonsByPost(
+    lessons.filter((lesson) => lesson.isParked !== true && keptByGenerera({ ...lesson, _count: { extraGroups: lesson.extraGroups?.length ?? 0, participants: lesson.participants?.length ?? 0 } })),
+  );
   const together = new Set<string>();
   for (const post of posts) {
-    const mine = byPost.get(`${post.studentGroupId}:${post.subjectId}`);
+    const mine = byPost.get(postKey(post.studentGroupId, post.subjectId));
     if (!mine) continue;
     for (const group of coveringGroups(mine, post, (lesson) => lessonKindOf(minutesBetween(lesson.startTime, lesson.endTime), lesson.teacherId))) {
       if (group.length > 1) for (const lesson of group) together.add(lesson.id);

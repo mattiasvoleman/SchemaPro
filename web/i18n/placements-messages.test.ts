@@ -27,6 +27,8 @@ const REASONS = [
   "OTHER_SCHOOL",
   "SCHOOL_DAY",
   "OVER_DEMAND",
+  // Samläsning: over the demand only with a lesson the class sits as an extra group.
+  "OVER_DEMAND_SHARED",
   // Salen blir valfri: a half of a pair names no room, and the post is in a parallel block.
   "PAIR_ROOM",
   "BLOCK",
@@ -71,6 +73,7 @@ const PARAMS: Record<(typeof REASONS)[number], Record<string, string | number>> 
   OTHER_SCHOOL: { schools: "Östra skolan" },
   SCHOOL_DAY: {},
   OVER_DEMAND: {},
+  OVER_DEMAND_SHARED: { sharedSubject: "Idrott", sharedClass: "7A", sharedDay: 1, sharedStart: "10:00", sharedEnd: "11:00", sharedMore: 0 },
   PAIR_ROOM: {},
   BLOCK: {},
   BLOCK_FIT: { rule: "LENGTH" },
@@ -173,7 +176,7 @@ describe("why a row cannot stand", () => {
   });
 
   it("is a sentence for every reason the engine's own refusal carries too", () => {
-    // PLACEMENT_CANNOT_STAND is selected on the same fourteen codes.
+    // PLACEMENT_CANNOT_STAND is selected on the same fifteen codes.
     const engineReasons = Object.keys(sv.requirements.placements.verdict).filter((code) => code !== "UNKNOWN");
     expect(engineReasons.sort()).toEqual([...REASONS].sort());
     for (const catalogue of [sv, en]) {
@@ -356,7 +359,8 @@ describe("the engine's refusals about placed lessons", () => {
 
   it.each([...REASONS, "SOMETHING_NEW"])("renders %s in both languages without a hole, in a room and in none", (reason) => {
     for (const room of [where.room, "ANY_ROOM"]) {
-      const values = { ...where, room, reason, other: "7B Matematik", schools: "Östra skolan", resource: "TEACHER" };
+      const samlast = { sharedSubject: "Idrott", sharedClass: "7A", sharedDay: 1, sharedStart: "10:00", sharedEnd: "11:00", sharedMore: 1 };
+      const values = { ...where, room, reason, other: "7B Matematik", schools: "Östra skolan", resource: "TEACHER", ...samlast };
       for (const engine of [svEngine, enEngine]) {
         const sentence = engine("PLACEMENT_CANNOT_STAND", values);
         expect(sentence).not.toMatch(/[{}]/);

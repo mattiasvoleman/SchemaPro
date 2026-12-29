@@ -3,6 +3,7 @@ import {
   teacherDayBreaches,
   type TeacherDayRule,
 } from '../common/teacher-day';
+import { classesOf } from '../common/lesson-posts';
 import { distributionBreaches, type DistributionRule } from '../common/subject-distribution';
 import {
   alternates,
@@ -240,13 +241,18 @@ export function buildSoftMeasure(input: SoftInput): SoftMeasure {
   // --- the posts' distribution rules and the teachers' day rules ----------
   const postLessons = new Map<string, string[]>();
   const postAbsent = new Map<string, string[]>();
+  /** The posts with a rule that a lesson is one of: its class's and each class's it is read with (lesson-posts.ts). */
+  const ruledPostsOf = (lesson: { studentGroupId: string; extraGroupIds: readonly string[]; subjectId: string }): string[] =>
+    classesOf(lesson.studentGroupId, lesson.extraGroupIds)
+      .map((groupId) => `${groupId}:${lesson.subjectId}`)
+      .filter((key) => input.distribution.has(key));
   for (const lesson of input.lessons) {
-    const key = `${lesson.studentGroupId}:${lesson.subjectId}`;
-    if (!input.distribution.has(key)) continue;
     const into = absent.has(lesson.id) ? postAbsent : postLessons;
-    const list = into.get(key);
-    if (list) list.push(lesson.id);
-    else into.set(key, [lesson.id]);
+    for (const key of ruledPostsOf(lesson)) {
+      const list = into.get(key);
+      if (list) list.push(lesson.id);
+      else into.set(key, [lesson.id]);
+    }
   }
   /** A post's lessons as the figures count them: the ones that stand, and the absent ones a move lays. */
   const countedOf = (
@@ -344,11 +350,7 @@ export function buildSoftMeasure(input: SoftInput): SoftMeasure {
 
       // Posts: the distribution of every post a moved lesson belongs to.
       const posts = new Set<string>();
-      for (const move of moves) {
-        const lesson = lessonById.get(move.lessonId)!;
-        const key = `${lesson.studentGroupId}:${lesson.subjectId}`;
-        if (input.distribution.has(key)) posts.add(key);
-      }
+      for (const move of moves) for (const key of ruledPostsOf(lessonById.get(move.lessonId)!)) posts.add(key);
       let distBefore = 0;
       let distAfter = 0;
       for (const key of posts) {

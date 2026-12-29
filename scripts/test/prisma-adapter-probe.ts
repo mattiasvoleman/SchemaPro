@@ -6034,7 +6034,10 @@ async function runChecks(
           // +2 since Klassens lunchrast i elevrymden (class-lunch.ts): whom the lesson is for decides which classes' break it can take, so it is asked as a move is. This lesson lies
           // outside the lunch window and next to no placed meal, so only the school's lunch rule (one SELECT) and the meals placed that weekday (one SELECT) are read.
           // +1 since Brädet håller rasterna (L2a): the school's rasts, one SELECT for the transaction (day-rules-judge.ts). The day's maximum is in the lunch rule's row, read already.
-          'PATCH a change of participants': 57,
+          // +1 since a shared lesson counts against every class's post (lesson-posts.ts): the class the edit gives the lesson has it in its post from now, so that post's ämnesfördelning
+          // is read, one SELECT per class that joins (one here). No statement this path already sends reads that class's post in the lesson's subject. A change of participants that
+          // gives the lesson no new class reads no post.
+          'PATCH a change of participants': 58,
         },
         JSON.stringify(sent, null, 1),
       );

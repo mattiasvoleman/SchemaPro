@@ -48,6 +48,7 @@ import {
   hasDistributionRule,
   type DistributionWarning,
 } from '../common/subject-distribution';
+import { classesAnswered } from '../common/lesson-posts';
 import { requirementName } from '../common/requirement-name';
 import { roomWarning, type RoomWarning } from './room-warning';
 import { roomRefusalOf, roomWasAllowed, type RoomRefusalKnown } from '../board-tray/lay-room';
@@ -178,6 +179,14 @@ interface PostLesson {
   studentGroupId: string;
   subjectId: string;
   isParked: boolean;
+  /** The extra classes that sit it: it is a lesson of their posts in the subject too (lesson-posts.ts). */
+  extraGroups: ReadonlyArray<{ studentGroupId: string }>;
+}
+
+/** A class that sits a lesson, with its post in the lesson's subject, or null where it has none. */
+interface ClassPost {
+  studentGroupId: string;
+  post: DistributionPost | null;
 }
 
 /** What the clash rule reads of a lesson of the day it holds a candidate against. */
@@ -737,14 +746,14 @@ export class MasterLessonsService {
 
       // Read after the write, from the week as it now stands: the new lesson
       // is in it, and a breach it is no part of is not this edit's to report.
-      const post = created.isParked ? null : await this.postOf(tx, created);
+      const posts = created.isParked ? [] : await this.postsOf(tx, created);
       const warnings: LessonWarning[] = [...lunchWarningsOf([verdict!]), ...dayRuleWarningsOf([verdict!])];
-      warnings.push(...(await this.distributionWarnings(tx, requireSchoolId(user), created, post)));
+      warnings.push(...(await this.distributionWarnings(tx, requireSchoolId(user), created, posts)));
       // The lesson a rast asks before it (board-rast-before.ts), of the week with this one in it; a proposal's write is asked of all its writes at once.
       if (!options?.proposal && !created.isParked) warnings.push(...(await rastBeforeWarnings(tx, user, dto.academicYearId, [result], new Map())));
       // Delade lektioner, from the same read: a lesson created by hand on a
       // shared post is somebody's, and may be one more than their share.
-      warnings.push(...(await this.shareWarnings(tx, created, post, null)));
+      warnings.push(...(await this.shareWarnings(tx, created, posts, null)));
       // A room the generator would not put the lesson in is told (E18c, g771): a hand may choose it, and is told that it did. A Ta in's rooms are none of a hand's: a brick's room is asked
       // `roomAllowed` and the school's LOCK rules by the lay, and a moved lesson's by the Ta in itself (BOARD_ROOM_NOT_ALLOWED), so it asks nothing here and pays no statement for it
       // (the budget spec and the adapter probe pin it).
@@ -1496,13 +1505,17 @@ export class MasterLessonsService {
       // asked only at a school with a share at all, counted inside the
       // school's statement (siteTravelTimes' way), so every other school
       // sends what it sent.
+      // Samläsning: a class the edit gives the lesson has it in its post from now, so its ämnesfördelning and shares are asked, the others' only when the week moves.
+      const joined = audienceAfter.groupIds.filter((groupId) => groupId !== updated.studentGroupId && !audienceBefore.groupIds.includes(groupId));
       const movesTheShares =
         lesson.school._count.teachingRequirementShares > 0 &&
-        (movesTheWeek || updated.teacherId !== lesson.teacherId);
-      if (movesTheWeek || movesTheShares) {
-        const post = updated.isParked ? null : await this.postOf(tx, updated);
-        if (movesTheWeek) warnings.push(...(await this.distributionWarnings(tx, requireSchoolId(user), updated, post)));
-        if (movesTheShares) warnings.push(...(await this.shareWarnings(tx, updated, post, lesson.teacherId)));
+        (movesTheWeek || updated.teacherId !== lesson.teacherId || joined.length > 0);
+      const spreadOf = movesTheWeek ? classesAnswered(updated) : joined;
+      const sharesOf = !movesTheShares ? [] : movesTheWeek || updated.teacherId !== lesson.teacherId ? classesAnswered(updated) : joined;
+      if (spreadOf.length > 0 || sharesOf.length > 0) {
+        const posts = updated.isParked ? [] : await this.postsOf(tx, updated, [...new Set([...spreadOf, ...sharesOf])]);
+        if (spreadOf.length > 0) warnings.push(...(await this.distributionWarnings(tx, requireSchoolId(user), updated, posts.filter((entry) => spreadOf.includes(entry.studentGroupId)))));
+        if (sharesOf.length > 0) warnings.push(...(await this.shareWarnings(tx, updated, posts.filter((entry) => sharesOf.includes(entry.studentGroupId)), lesson.teacherId)));
       }
       // The walks between sites, asked of an edit that can change who walks
       // where and when: the day, the times, the weeks, the room, the
@@ -2492,7 +2505,7 @@ export class MasterLessonsService {
    * an EXISTS on an indexed column, not a statement of its own. Null for a
    * post the caller cannot see, or a lesson no post answers.
    */
-  private async postOf(tx: PrismaClient, lesson: PostLesson): Promise<DistributionPost | null> {
+  private async postOf(tx: PrismaClient, lesson: Pick<PostLesson, 'academicYearId' | 'studentGroupId' | 'subjectId'>): Promise<DistributionPost | null> {
     // A Ta in asks for the post of each lesson it writes; the post (its rules, its names, whether its lessons are shared) is what nothing a Ta in writes changes (write-batch.ts).
     const batch = batchOf(tx);
     if (!batch) return this.readPost(tx, lesson);
@@ -2502,6 +2515,13 @@ export class MasterLessonsService {
       return new Map(rows.map((row) => [`${row.studentGroupId}|${row.subjectId}`, row]));
     });
     return posts.get(`${lesson.studentGroupId}|${lesson.subjectId}`) ?? null;
+  }
+
+  /** Each of the classes with its post in the lesson's subject, by postOf: one statement a class, and in a Ta in one for the year. */
+  private async postsOf(tx: PrismaClient, lesson: PostLesson, classes: readonly string[] = classesAnswered(lesson)): Promise<ClassPost[]> {
+    const posts: ClassPost[] = [];
+    for (const studentGroupId of classes) posts.push({ studentGroupId, post: await this.postOf(tx, { ...lesson, studentGroupId }) });
+    return posts;
   }
 
   private async readPosts(tx: PrismaClient, academicYearId: string): Promise<Array<DistributionPost & { studentGroupId: string; subjectId: string }>> {
@@ -2524,7 +2544,7 @@ export class MasterLessonsService {
        WHERE r."academicYearId" = ${academicYearId}::uuid`;
   }
 
-  private async readPost(tx: PrismaClient, lesson: PostLesson): Promise<DistributionPost | null> {
+  private async readPost(tx: PrismaClient, lesson: Pick<PostLesson, 'academicYearId' | 'studentGroupId' | 'subjectId'>): Promise<DistributionPost | null> {
     const [post] = await tx.$queryRaw<DistributionPost[]>`
       SELECT r."ownDistribution", r."maxLessonsPerDay", r."minDaysBetween",
              s."maxLessonsPerDay" AS "subjectMaxLessonsPerDay",
@@ -2562,34 +2582,43 @@ export class MasterLessonsService {
   private async shareWarnings(
     tx: PrismaClient,
     lesson: PostLesson & { teacherId: string | null; dayOfWeek: number; endDate: Date | null },
-    post: DistributionPost | null,
+    posts: readonly ClassPost[],
     previousTeacherId: string | null,
   ): Promise<ShareWarning[]> {
-    if (lesson.isParked || !post?.shared) return [];
+    const warnings: ShareWarning[] = [];
+    for (const { studentGroupId, post } of posts) {
+      if (!lesson.isParked && post?.shared) warnings.push(...(await this.shareWarningsOfPost(tx, lesson, studentGroupId, post, previousTeacherId)));
+    }
+    return warnings;
+  }
+
+  /** The shared post of `studentGroupId`, the lesson's own class or one it is read with. */
+  private async shareWarningsOfPost(
+    tx: PrismaClient,
+    lesson: PostLesson & { teacherId: string | null; dayOfWeek: number; endDate: Date | null },
+    studentGroupId: string,
+    post: DistributionPost,
+    previousTeacherId: string | null,
+  ): Promise<ShareWarning[]> {
     const shares = await storedSharesOf(tx, post.id);
     // A Ta in counts a post's week over the year it holds in memory (write-batch.ts), the lessons it has written included; a hand edit reads the post's lessons.
     const batch = batchOf(tx);
     const week = batch
-      ? await batch.postWeek(lesson.academicYearId, lesson.studentGroupId, lesson.subjectId, () => readYearLessons(tx, lesson.academicYearId))
+      ? await batch.postWeek(lesson.academicYearId, studentGroupId, lesson.subjectId, () => readYearLessons(tx, lesson.academicYearId))
       : await tx.masterLesson.findMany({
-          where: {
-            academicYearId: lesson.academicYearId,
-            studentGroupId: lesson.studentGroupId,
-            subjectId: lesson.subjectId,
-            isParked: false,
-          },
+          where: postLessonsWhere(lesson, studentGroupId),
           select: { id: true, teacherId: true, dayOfWeek: true, recurrence: true, startDate: true, endDate: true },
         });
     const name = requirementName(post.subjectName, post.groupName);
     // Överlämningen: a half before its date counts as the successor's place, in the week and as the teacher asked about.
     const history = post.handedOver
       ? new HandoverHistory(
-          [{ id: post.id, studentGroupId: lesson.studentGroupId, subjectId: lesson.subjectId, teacherId: post.teacherId, coTeacherId: post.coTeacherId }],
+          [{ id: post.id, studentGroupId, subjectId: lesson.subjectId, teacherId: post.teacherId, coTeacherId: post.coTeacherId }],
           await readHandoverEntries(tx, [post.id]),
         )
       : HandoverHistory.NONE;
     const asNow = (teacherId: string | null, row: { dayOfWeek: number; endDate: Date | null }): string | null =>
-      history.seenAsNow({ studentGroupId: lesson.studentGroupId, subjectId: lesson.subjectId, teacherId, dayOfWeek: row.dayOfWeek, endDate: row.endDate }).teacherId;
+      history.seenAsNow({ studentGroupId, subjectId: lesson.subjectId, teacherId, dayOfWeek: row.dayOfWeek, endDate: row.endDate }).teacherId;
     const teacherNow = asNow(lesson.teacherId, lesson);
     const previousNow = asNow(previousTeacherId, lesson);
     return shareBreaches(
@@ -2676,12 +2705,25 @@ export class MasterLessonsService {
     tx: PrismaClient,
     schoolId: string,
     lesson: PostLesson,
-    /** The post as postOf read it, when the edit has; absent, it is read here. */
-    read?: DistributionPost | null,
+    /** The posts as postsOf read them, when the edit has; absent, they are read here. */
+    read?: readonly ClassPost[],
   ): Promise<DistributionWarning[]> {
     if (lesson.isParked) return [];
-    const post = read !== undefined ? read : await this.postOf(tx, lesson);
-    if (!post) return [];
+    const warnings: DistributionWarning[] = [];
+    for (const { studentGroupId, post } of read ?? (await this.postsOf(tx, lesson))) {
+      if (post) warnings.push(...(await this.distributionWarningsOfPost(tx, schoolId, lesson, studentGroupId, post)));
+    }
+    return warnings;
+  }
+
+  /** The post of `studentGroupId`, the lesson's own class or one it is read with: its lessons are those of the subject that the class sits. */
+  private async distributionWarningsOfPost(
+    tx: PrismaClient,
+    schoolId: string,
+    lesson: PostLesson,
+    studentGroupId: string,
+    post: DistributionPost,
+  ): Promise<DistributionWarning[]> {
     const rule = effectiveDistribution(post, {
       maxLessonsPerDay: post.subjectMaxLessonsPerDay,
       minDaysBetween: post.subjectMinDaysBetween,
@@ -2691,14 +2733,9 @@ export class MasterLessonsService {
 
     const batch = batchOf(tx);
     const week = batch
-      ? await batch.postWeek(lesson.academicYearId, lesson.studentGroupId, lesson.subjectId, () => readYearLessons(tx, lesson.academicYearId))
+      ? await batch.postWeek(lesson.academicYearId, studentGroupId, lesson.subjectId, () => readYearLessons(tx, lesson.academicYearId))
       : await tx.masterLesson.findMany({
-          where: {
-            academicYearId: lesson.academicYearId,
-            studentGroupId: lesson.studentGroupId,
-            subjectId: lesson.subjectId,
-            isParked: false,
-          },
+          where: postLessonsWhere(lesson, studentGroupId),
           select: {
             id: true,
             dayOfWeek: true,
@@ -2716,7 +2753,7 @@ export class MasterLessonsService {
       tx,
       { academicYearId: lesson.academicYearId, schoolId },
       week,
-      (row) => row.subjectId === lesson.subjectId && row.groupIds.includes(lesson.studentGroupId),
+      (row) => row.subjectId === lesson.subjectId && row.groupIds.includes(studentGroupId),
       [lesson.id],
     );
     // Every breach asked about the lesson takes it in.
@@ -4177,6 +4214,11 @@ export function lessonIsPlaced(): ConflictException {
       'Lektionen är förlagd på timplanen och skrivs om därifrån vid varje Generera. Ändra förläggningen på timplansposten, eller för ett parallellt block på blocket, i stället.',
     code: LESSON_IS_PLACED,
   });
+}
+
+/** The lessons of a post: those of its subject that its class sits, its own and another class's read with it (lesson-posts.ts), the parked ones left out. */
+function postLessonsWhere(lesson: { academicYearId: string; subjectId: string }, studentGroupId: string): Prisma.MasterLessonWhereInput {
+  return { academicYearId: lesson.academicYearId, subjectId: lesson.subjectId, isParked: false, OR: [{ studentGroupId }, { extraGroups: { some: { studentGroupId } } }] };
 }
 
 /** The year's lessons that occupy something, as the clash rule reads a day's (DayLesson) and with the weekday: one statement, for a Ta in's batch (write-batch.ts). */

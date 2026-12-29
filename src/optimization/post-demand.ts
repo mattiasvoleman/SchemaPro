@@ -1,7 +1,7 @@
 import type { LessonShape } from '../common/lesson-lengths';
 import { lessonMinutesOf } from '../common/lesson-lengths';
 import { hasShares, lessonTeachersOf, type LessonShare } from '../common/lesson-shares';
-import type { PlacementDemand } from '../requirement-placements/placement-judge';
+import type { PlacementDemand, SharedCause } from '../requirement-placements/placement-judge';
 import { coverLockedLessons, coverLockedSharedLessons, type TaughtLesson } from './locked-coverage';
 import { withoutPlaced, withoutPlacedShared } from './placed-lessons';
 
@@ -105,12 +105,20 @@ export function demandLeftOf(
  * judged (review of #315, MEDEL-1). The locks are read as `demandLeftOf` reads
  * them, which is how the post's own count answers them first.
  */
-export function judgeDemandOf(post: DemandPost, covering: readonly TaughtLesson[], placed: DemandPlaced): PlacementDemand {
+export function judgeDemandOf(
+  post: DemandPost,
+  covering: readonly TaughtLesson[],
+  placed: DemandPlaced,
+  /** Samläsning: the covering locks without the lessons that reach the post from another class, and the first of those (sharedIntoLocksOf). */
+  shared?: { without: readonly TaughtLesson[]; cause: SharedCause },
+): PlacementDemand {
   const demand = demandLeftOf(post, covering, placed);
+  const bare = shared ? demandLeftOf(post, shared.without, placed) : undefined;
   return {
     post,
     lockedMinutes: demand.locks.map((lock) => lock.minutes),
     placed: [...(placed.minutes ?? [])],
     ...(demand.shared ? { taught: { locked: demand.locks, placed: [...(placed.taught ?? [])] } } : {}),
+    ...(shared && bare ? { shared: { lockedMinutes: bare.locks.map((lock) => lock.minutes), ...(bare.shared ? { lockedTaught: bare.locks } : {}), cause: shared.cause } } : {}),
   };
 }
