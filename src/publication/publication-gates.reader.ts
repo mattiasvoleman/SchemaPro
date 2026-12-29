@@ -13,6 +13,7 @@ import { addDays, dayOf, parseDay, readClosedWeeks, readYearSchoolDays } from '.
 import { halfPairs, type GroupHalf } from '../common/class-halves';
 import { readLunchYear } from '../common/lunch-year-reads';
 import { readSharedMode, readSharedSeats } from '../common/shared-rooms.reader';
+import { classesOf } from '../common/lesson-posts';
 import { distributionBreaches, effectiveDistribution, hasDistributionRule, type DistributionRule } from '../common/subject-distribution';
 import { hasTeacherDayRule, teacherDayBreaches, type TeacherDayRule, type TeachingLesson } from '../common/teacher-day';
 import { teacherTimesBreaches, teacherTimesOf, type TeacherTimesRule } from '../common/teacher-times';
@@ -702,6 +703,7 @@ interface PostRuleRow {
   minDaysBetween: number | null;
   subjectMaxLessonsPerDay: number | null;
   subjectMinDaysBetween: number | null;
+  groupName: string;
 }
 
 /** A teacher of a written lesson with a rule of their day. */
@@ -762,9 +764,10 @@ export async function weekRulesFindings(
   // Two statements: the posts are keyed by their class, and a statement that also named "Users" would read as a read of pupils' home classes (roster-readers.inventory.spec.ts).
   const postRows = await tx.$queryRaw<PostRuleRow[]>`
     SELECT r."studentGroupId"::text AS "studentGroupId", r."subjectId"::text AS "subjectId", r."ownDistribution", r."maxLessonsPerDay", r."minDaysBetween",
-           s."maxLessonsPerDay" AS "subjectMaxLessonsPerDay", s."minDaysBetween" AS "subjectMinDaysBetween"
+           s."maxLessonsPerDay" AS "subjectMaxLessonsPerDay", s."minDaysBetween" AS "subjectMinDaysBetween", g."name" AS "groupName"
       FROM "TeachingRequirements" r
       JOIN "Subjects" s ON s."id" = r."subjectId"
+      JOIN "StudentGroups" g ON g."id" = r."studentGroupId"
      WHERE r."academicYearId" = ${academicYearId}::uuid AND (r."ownDistribution" OR s."maxLessonsPerDay" IS NOT NULL OR s."minDaysBetween" IS NOT NULL)`;
   const teacherRows = await tx.$queryRaw<TeacherRuleRow[]>`
     SELECT u."id"::text AS "teacherId", u."firstName" || ' ' || u."lastName" AS "teacherName",
@@ -777,10 +780,10 @@ export async function weekRulesFindings(
             AND (e."maxTeachingDaysPerWeek" IS NOT NULL OR e."maxConsecutiveTeachingMinutes" IS NOT NULL)
      WHERE u."id" = ANY(${teacherIds}::uuid[]) AND (w."id" IS NOT NULL OR e."id" IS NOT NULL)`;
 
-  const posts = new Map<string, DistributionRule>();
+  const posts = new Map<string, { rule: DistributionRule; groupId: string; groupName: string }>();
   for (const row of postRows ?? []) {
     const rule = effectiveDistribution(row, { maxLessonsPerDay: row.subjectMaxLessonsPerDay, minDaysBetween: row.subjectMinDaysBetween });
-    if (hasDistributionRule(rule)) posts.set(`${row.studentGroupId}|${row.subjectId}`, rule);
+    if (hasDistributionRule(rule)) posts.set(`${row.studentGroupId}|${row.subjectId}`, { rule, groupId: row.studentGroupId, groupName: row.groupName });
   }
   const teachers: Array<{ id: string; name: string; rule: TeacherDayRule }> = [];
   const owed: Array<{ id: string; name: string; rule: TeacherTimesRule }> = [];
@@ -801,21 +804,24 @@ export async function weekRulesFindings(
     if (times !== null) owed.push({ id: row.teacherId, name: row.teacherName, rule: times });
   }
 
+  // A lesson counts in the post of every class that sits it (lesson-posts.ts), as the generator counts its day for each.
   const ofPost = new Map<string, typeof written>();
   for (const entry of written) {
-    const key = `${entry.lesson.studentGroupId}|${entry.lesson.subjectId}`;
-    if (posts.has(key)) (ofPost.get(key) ?? ofPost.set(key, []).get(key)!).push(entry);
+    for (const groupId of classesOf(entry.lesson.studentGroupId, entry.lesson.extraGroupIds)) {
+      const key = `${groupId}|${entry.lesson.subjectId}`;
+      if (posts.has(key)) (ofPost.get(key) ?? ofPost.set(key, []).get(key)!).push(entry);
+    }
   }
   const distribution: Array<{ name: string; entry: GateEntry }> = [];
   for (const [key, held] of ofPost) {
-    const { subjectName, groupName, studentGroupId } = held[0]!.lesson;
-    const name = `${subjectName} · ${groupName}`;
-    for (const breach of distributionBreaches(posts.get(key)!, held.map((one) => one.held))) {
+    const { rule, groupId, groupName } = posts.get(key)!;
+    const name = `${held[0]!.lesson.subjectName} · ${groupName}`;
+    for (const breach of distributionBreaches(rule, held.map((one) => one.held))) {
       const label =
         breach.kind === 'PER_DAY'
           ? `${name}, ${WEEKDAY[breach.dayOfWeek]}: ${breach.count} lektioner (högst ${breach.maxLessonsPerDay})`
           : `${name}: ${WEEKDAY[breach.firstDay]} och ${WEEKDAY[breach.secondDay]}, ${breach.minDaysBetween === 2 ? 'dagar i följd' : `mindre än ${breach.minDaysBetween} dagar isär`}`;
-      distribution.push({ name, entry: { label, groupId: studentGroupId } });
+      distribution.push({ name, entry: { label, groupId } });
     }
   }
 

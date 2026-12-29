@@ -23,10 +23,12 @@ export const postKey = (studentGroupId: string, subjectId: string): string => `$
 
 /** The classes whose post in the lesson's subject it answers: its own first, then each extra class, each once. */
 export function classesAnswered(lesson: LessonOfClasses): string[] {
-  const extra = lesson.extraGroups;
-  if (!extra || extra.length === 0) return [lesson.studentGroupId];
-  return [...new Set([lesson.studentGroupId, ...extra.map((entry) => entry.studentGroupId)])];
+  return classesOf(lesson.studentGroupId, lesson.extraGroups?.map((entry) => entry.studentGroupId) ?? []);
 }
+
+/** The same classes where the extra classes are held as bare ids, as the board and the check before publication hold them. */
+export const classesOf = (studentGroupId: string, extraGroupIds: readonly string[]): string[] =>
+  extraGroupIds.length === 0 ? [studentGroupId] : [...new Set([studentGroupId, ...extraGroupIds])];
 
 /** Whether the lesson is looked for under this post. */
 export function answersPost(lesson: LessonOfClasses, post: { studentGroupId: string; subjectId: string }): boolean {

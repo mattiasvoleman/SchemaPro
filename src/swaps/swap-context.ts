@@ -1,5 +1,6 @@
 import { toNioarigSpan } from '../common/grade-numbering';
 import { teachingLessonOfRow, unwrittenPlacements } from '../common/placement-locks';
+import { classesOf } from '../common/lesson-posts';
 import { hasDistributionRule, type DistributionRule } from '../common/subject-distribution';
 import { NO_TEACHER_DAY_RULE, type TeacherDayRule, type TeachingLesson } from '../common/teacher-day';
 import { teacherTimesWorsened, type ClosedTime, type TeacherTimesLesson, type TeacherTimesRule, type TeacherTimesWorse } from '../common/teacher-times';
@@ -615,7 +616,7 @@ export class SwapContext {
 
   /**
    * The first post or teacher whose week the landings make worse (common/week-rules.ts), the lessons in `leaving` gone from where they stood, or null. A post's lessons are those of its
-   * class and subject; a teacher's those they lead or co-teach. A förläggning with a room that is not written in as a lesson counts, as the generator counts it (it sends the row as a lock).
+   * subject that its class sits, its own and those of another class it is read with (lesson-posts.ts); a teacher's those they lead or co-teach. A förläggning with a room that is not written in as a lesson counts, as the generator counts it (it sends the row as a lock).
    */
   weekRulesPassedBy(landings: readonly WeekLanding[], leaving: ReadonlySet<string>): WeekRuleBreach | null {
     const facts = this.weekFacts();
@@ -624,9 +625,10 @@ export class SwapContext {
     const teachers = new Map<string, TeacherTimesLesson[]>();
     for (const { lesson, to } of landings) {
       const arrival = { ...teachingLessonOf(lesson, to), afterMinutes: this.corridorOfGroup(lesson.studentGroupId) };
-      const key = `${lesson.studentGroupId}:${lesson.subjectId}`;
-      if (facts.posts.has(key)) {
-        const entry = posts.get(key) ?? { groupId: lesson.studentGroupId, subjectId: lesson.subjectId, arriving: [] };
+      for (const groupId of classesOf(lesson.studentGroupId, lesson.extraGroupIds)) {
+        const key = `${groupId}:${lesson.subjectId}`;
+        if (!facts.posts.has(key)) continue;
+        const entry = posts.get(key) ?? { groupId, subjectId: lesson.subjectId, arriving: [] };
         entry.arriving.push(arrival);
         posts.set(key, entry);
       }
@@ -673,17 +675,16 @@ export class SwapContext {
       }),
     );
     if (posts.size === 0 && teachers.size === 0) return (this.weekFactsOfTheWorld = null);
-    const hold = (entry: TeacherTimesLesson, groupId: string, subjectId: string | undefined, teacherIds: ReadonlyArray<string | null>) => {
-      posts.get(`${groupId}:${subjectId}`)?.lessons.push(entry);
+    const hold = (entry: TeacherTimesLesson, groupIds: readonly string[], subjectId: string | undefined, teacherIds: ReadonlyArray<string | null>) => {
+      for (const groupId of groupIds) posts.get(`${groupId}:${subjectId}`)?.lessons.push(entry);
       for (const teacherId of new Set(teacherIds)) if (teacherId !== null) teachers.get(teacherId)?.lessons.push(entry);
     };
     // A lesson takes its corridor after it, as the generator pads the lessons it places; a förläggning is sent as a lock, which it pads not.
     for (const lesson of data.lessons) {
-      hold({ ...teachingLessonOf(lesson, lesson), afterMinutes: this.corridorOfGroup(lesson.studentGroupId) }, lesson.studentGroupId, lesson.subjectId, [lesson.teacherId, lesson.coTeacherId]);
+      hold({ ...teachingLessonOf(lesson, lesson), afterMinutes: this.corridorOfGroup(lesson.studentGroupId) }, classesOf(lesson.studentGroupId, lesson.extraGroupIds), lesson.subjectId, [lesson.teacherId, lesson.coTeacherId]);
     }
     for (const row of this.unwrittenPlacements()) {
-      const entry = teachingLessonOfRow(row);
-      for (const groupId of row.groupIds) hold(entry, groupId, row.subjectId, [row.teacherId ?? null, row.coTeacherId ?? null]);
+      hold(teachingLessonOfRow(row), row.groupIds, row.subjectId, [row.teacherId ?? null, row.coTeacherId ?? null]);
     }
     return (this.weekFactsOfTheWorld = { posts, teachers });
   }

@@ -98,6 +98,16 @@ describe('the soft costs of a set of moves', () => {
     expect(cost(measure.evaluate([move(b, 1, 720)]).costs, 'DISTRIBUTION').delta).toBe(0);
   });
 
+  it('counts a samläst lesson in the ämnesfördelning of every class that sits it', () => {
+    // 7B's own lesson, and 7A's that 7B is read with: two a day for 7B's post alone.
+    const a = lesson('a', 1, 480, { extraGroupIds: ['7B'] });
+    const b = lesson('b', 1, 600, { studentGroupId: '7B', groupName: '7B' });
+    const distribution = new Map([['7B:ma', { maxLessonsPerDay: 1, minDaysBetween: null }]]);
+    const measure = buildSoftMeasure(input([a, b], { distribution }));
+    expect(cost(measure.evaluate([move(a, 3, 480)]).costs, 'DISTRIBUTION')).toMatchObject({ before: 1, after: 0, delta: -1 });
+    expect(cost(measure.evaluate([move(b, 3, 600)]).costs, 'DISTRIBUTION')).toMatchObject({ before: 1, after: 0, delta: -1 });
+  });
+
   it('counts the breaches of a teacher’s day, never their figures', () => {
     const a = lesson('a', 1, 480);
     const b = lesson('b', 1, 540);
