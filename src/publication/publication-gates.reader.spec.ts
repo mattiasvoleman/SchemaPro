@@ -174,6 +174,13 @@ describe('PUB_PLACEMENT_CLASHES: förläggningar that meet a lesson Generera kee
     );
   });
 
+  it('names a lesson read with another class against that class’s förläggning, which Generera keeps whoever made it (samläsning)', async () => {
+    const read = gateLesson('s', '7A', 'MA', { isGenerated: true, isLocked: false, extraGroupIds: ['8B'] });
+    const [, found] = await find([read], [laid('row:p:0', '8B')]);
+    expect(found!.entries!.map((entry) => entry.masterLessonId)).toEqual(['s']);
+    expect(found!.entries![0]!.label).toContain('förlagd Idrott · 8B');
+  });
+
   it('leaves out a lesson Generera lays again, and two förläggningar that meet each other', async () => {
     const [, found] = await find(
       [gateLesson('g', '7A', 'MA', { isGenerated: true, isLocked: false })],

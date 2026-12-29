@@ -698,6 +698,15 @@ describe('rowsInTheWay: a förläggning holds its teacher, room and pupils as a 
     expect(at([post('s1', 0, 15)], 480)).toEqual([['GROUP', true]]);
   });
 
+  it('holds a lesson against a förläggning of any class it is read with (samläsning)', () => {
+    const read = { ...mover, extraGroupIds: ['c2'] };
+    const ctx = context([read], { placementLocks: [row({ groupIds: ['c2'] })] });
+    expect(ctx.rowsInTheWay(landing(ctx, slot(2, 540))).map((entry) => [entry.resource, entry.near])).toEqual([['GROUP', false]]);
+    expect(ctx.boardRefusal(landing(ctx, slot(2, 540)))).toBe('PLACEMENT');
+    const alone = context([mover], { placementLocks: [row({ groupIds: ['c2'] })] });
+    expect(alone.rowsInTheWay(landing(alone, slot(2, 540)))).toEqual([]);
+  });
+
   it('holds a class whose pupils sit in the förläggning’s teaching group', () => {
     const rosters = { ...base.data.rosters, groupsByStudent: new Map([['p1', new Set(['c1', 'tg'])]]) };
     const groups = [...base.data.groups, { id: 'tg', name: 'Spanska', kind: 'TEACHING_GROUP' as const, halfOfId: null, replacesSubjectId: null, gradeLevel: 7 }];

@@ -3075,6 +3075,14 @@ describe('MasterLessonsService', () => {
       expect(found.map((one) => [one.kind, (one as { masterLessonId?: string }).masterLessonId])).toEqual([['GROUP', 'row:post:0']]);
     });
 
+    // Samläsning: the lesson is of every class that sits it, and so it meets a förläggning of any of them.
+    it('meets a förläggning of an extra class the lesson is read with, and not without it', async () => {
+      const theirs = placed([laid({ groupIds: [TEACHING_GROUP_ID] })]);
+      expect(await service.findConflicts(tx as never, basis, identity, alone(), { placed: theirs })).toEqual([]);
+      const found = await service.findConflicts(tx as never, basis, identity, { ...alone(), extraGroupIds: [TEACHING_GROUP_ID] }, { placed: theirs });
+      expect(found.map((one) => [one.kind, (one as { masterLessonId?: string }).masterLessonId])).toEqual([['GROUP', 'row:post:0']]);
+    });
+
     it('meets the teacher and the room a förläggning holds, whatever class it is of', async () => {
       const found = await service.findConflicts(tx as never, basis, identity, candidate(), { placed: placed([laid({ groupIds: [TEACHING_GROUP_ID], teacherId: TEACHER_ID, roomId: ROOM_ID })]) });
       expect(kinds(found)).toEqual(['ROOM', 'TEACHER']);

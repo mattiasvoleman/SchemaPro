@@ -69,6 +69,13 @@ describe("the judge and the school's förläggningar", () => {
     masters.findConflicts.mockClear();
   });
 
+  it('tells of a förläggning of a class the lesson is read with as that class’s, not as some pupils’ (samläsning)', async () => {
+    answers = [[rowHit('GROUP')]];
+    const read = item(600, { candidate: { dayOfWeek: 1, startMinutes: 600, endMinutes: 660, teacherId: 'kim', roomId: 'r1', extraGroupIds: ['g-7b'] } });
+    const [verdict] = await judgeLessons(tx as never, masters as never, world([row({ groupIds: ['g-7b'], groupName: '7B' })]), [read]);
+    expect(verdict!.dayRules).toEqual([expect.objectContaining({ code: 'LESSON_ON_PLACEMENT', params: expect.objectContaining({ resource: 'GROUP', className: '7B' }) })]);
+  });
+
   it("warns a person's own change once for each förläggning, with the heaviest thing they share, and lets it through", async () => {
     answers = [[rowHit('GROUP'), rowHit('TEACHER'), rowHit('ROOM')]];
     const [verdict] = await judgeLessons(tx as never, masters as never, world([row()]), [item(600)]);
