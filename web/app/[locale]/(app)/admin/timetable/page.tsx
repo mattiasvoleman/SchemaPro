@@ -68,8 +68,9 @@ import { FilterBar } from "@/components/ui/filter-bar";
 import { LoadError } from "@/components/ui/load-error";
 import { Notice } from "@/components/ui/notice";
 import { Skeleton } from "@/components/ui/skeleton";
-import { boardBehind } from "@/components/schedule/board-behind";
-import { fillBehind } from "@/components/schedule/fill-behind";
+import { boardBehind, groupedBehind } from "@/components/schedule/board-behind";
+import { layBeside } from "@/lib/card-lanes";
+import { placedCards, placedOn } from "@/lib/placed-store";
 import { ViewControlsNative, ViewControlsSkeleton, type ViewControlsProps } from "@/components/schedule/view-controls-plain";
 import {
   RoomOptimizationDialog,
@@ -564,6 +565,8 @@ export default function TimetablePage() {
   }, []);
   // Att lägga: open or not (the panel's code arrives with the lesson dialogs' chunk, the head's with it), and whether the head failed to.
   const [trayOpen, setTrayOpen] = useState(false);
+  // The förläggningar no lesson stands for (L2e): the grid gives them lanes beside the lessons, and their layer draws them there.
+  const placed = useSyncExternalStore(placedCards.subscribe, placedCards.get, () => null);
   const [trayFailed, setTrayFailed] = useState(false);
   // Lägg ett första schema's panel (F1c): opened by its button, by the empty board's, by a run that is going, or by ?first=1 from Generera's time-out card.
   const [firstOpen, setFirstOpen] = useState(false);
@@ -1498,7 +1501,7 @@ export default function TimetablePage() {
         {shownYear && !trayFailed ? (
           <DialogLoadBoundary onError={() => setTrayFailed(true)}>
             <Suspense fallback={null}>
-              <TrayHead yearId={shownYear.id} revision={lessonsReadAt} open={trayOpen} onToggle={() => setTrayOpen((open) => !open)} />
+              <TrayHead yearId={shownYear.id} revision={lessonsReadAt} open={trayOpen} onToggle={() => setTrayOpen((open) => !open)} board={{ groupById, subjectById, teacherById, roomName: swapRoomName, rosterIndex, groups: groupFilters, teachers: teacherFilters, rooms: roomFilters, runs: week?.runs }} />
               <FillHead yearId={shownYear.id} revision={lessonsReadAt} groupById={groupById} subjectById={subjectById} roomName={swapRoomName} writable={!readOnly} guard={directReach.ask} declined={(error) => error instanceof DirectReachDeclined} onApplied={afterFill} onRestored={afterRestore} />
               <FirstScheduleHead yearId={shownYear.id} revision={lessonsReadAt} writable={!readOnly} open={firstOpen} onOpen={() => setFirstOpen(true)} onToggle={() => setFirstOpen((open) => !open)} onBoardChanged={afterSwap} />
             </Suspense>
@@ -1891,7 +1894,9 @@ export default function TimetablePage() {
                 onSlotClick={
                   lunchMode ? (day, minute) => void placeLunch(day, minute) : openCreate
                 }
-                behind={(day, scale) => fillBehind(day, scale, groupBy, board.key)}
+                behind={(day, scale, lanes) => groupedBehind(day, scale, groupBy, board.key, lanes)}
+                occupants={placedOn(placed, groupBy, board.key)}
+                layOccupants={layBeside}
                 bands={lunchBands}
                 onBandMove={(id, day, minute) => void moveLunch(id, day, minute)}
                 onBandRemove={(id) => void removeLunch(id)}
@@ -1918,6 +1923,8 @@ export default function TimetablePage() {
           onSelectMany={markMany}
           onSlotClick={lunchMode ? (day, minute) => void placeLunch(day, minute) : openCreate}
           behind={boardBehind}
+          occupants={placed ?? undefined}
+          layOccupants={layBeside}
           bands={lunchBands}
           onBandMove={(id, day, minute) => void moveLunch(id, day, minute)}
           onBandRemove={(id) => void removeLunch(id)}
