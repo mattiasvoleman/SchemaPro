@@ -37,6 +37,11 @@ export function placementRefusalText(reason: PlacementRefusalReason, params?: Pl
       return 'Lektionen ligger utanför skoldagen: måndag till fredag 08:00–18:00, på hel femminutersruta.';
     case 'OVER_DEMAND':
       return 'Postens lektioner är redan lagda av låsta lektioner i grundschemat. Ta bort en förläggning eller lås upp lektionen.';
+    case 'OVER_DEMAND_SHARED': {
+      const more = Number(params?.['sharedMore'] ?? 0);
+      const lessons = more > 0 ? ` (och ${more} ${more === 1 ? 'samläst lektion' : 'samlästa lektioner'} till)` : '';
+      return `Klassen får redan lektionen genom en samläst lektion, ${params?.['sharedSubject']} med ${params?.['sharedClass']} ${DAYS[Number(params?.['sharedDay'])] ?? ''} ${params?.['sharedStart']}–${params?.['sharedEnd']}${lessons}. Förläggningen kan tas bort.`;
+    }
     case 'PAIR_ROOM':
       return 'Udda och jämna veckor av samma längd är en lektion på två platser, och båda platserna måste ha en sal. Välj sal för båda halvorna, eller välj varje vecka och låt motorn välja sal.';
     case 'BLOCK':

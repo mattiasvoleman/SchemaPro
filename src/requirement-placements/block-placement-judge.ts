@@ -272,13 +272,15 @@ export function memberSlotsOfBlock(block: Pick<LoadedBlock, 'members'>, rows: re
 export function demandOfBlockMembers(
   blocks: readonly { block: Pick<LoadedBlock, 'members'>; rows: readonly BlockSlot[] }[],
   locksOf: (member: BlockMemberPost) => readonly TaughtLesson[],
+  /** Samläsning: what a member's locks are without the lessons that reach it from another class (sharedIntoLocksOf). */
+  sharedOf: (member: BlockMemberPost) => Parameters<typeof judgeDemandOf>[3] = () => undefined,
 ): Map<string, PlacementDemand> {
   const demand = new Map<string, PlacementDemand>();
   for (const { block, rows } of blocks) {
     if (rows.length === 0) continue;
     for (const member of block.members) {
       const slots = rows.map((row) => memberSlotOf(row, member.id));
-      demand.set(member.id, judgeDemandOf(member, [...locksOf(member)], placedByRowsOf(member, slots)));
+      demand.set(member.id, judgeDemandOf(member, [...locksOf(member)], placedByRowsOf(member, slots), sharedOf(member)));
     }
   }
   return demand;

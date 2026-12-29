@@ -56,3 +56,6 @@ export function lessonsByPost<T extends LessonOfClasses>(
   }
   return byPost;
 }
+
+/** A lesson under a post that is not its class's own: the post's class sits it as an extra group, and does not see it under itself. */
+export const isSharedInto = (lesson: { studentGroupId: string }, post: { studentGroupId: string }): boolean => lesson.studentGroupId !== post.studentGroupId;

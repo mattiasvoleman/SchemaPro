@@ -70,8 +70,9 @@ import {
   type PlacedLessonRow,
 } from './placed-lessons';
 import { judgedRowOf, judgePlacements, type PlacementDemand, type TooClose } from '../requirement-placements/placement-judge';
+import { sharedIntoLocksOf } from '../requirement-placements/placement-board';
 import { MasterLessonsService } from '../calendar/master-lessons.service';
-import { judgeBlocks, partlyLockedRefusal } from './parallel-blocks';
+import { judgeBlocks, partlyLockedRefusal, type SharedLessonNamed } from './parallel-blocks';
 import {
   BLOCK_MEMBERS_SHARE_TEACHER,
   BLOCK_SAME_TIMES_DIFFER,
@@ -86,7 +87,7 @@ import {
   type SameTimesRow,
 } from './same-times';
 import { canonicalShape } from '../common/lesson-lengths';
-import { lessonsByPost } from '../common/lesson-posts';
+import { isSharedInto, lessonsByPost } from '../common/lesson-posts';
 import {
   startLessonsOf,
   startOutcomeOf,
@@ -3950,7 +3951,10 @@ export class OptimizationProxyService {
       // Delade lektioner: the teacher of each lesson left, in remainingOf's order.
       if (demand.shared) teachersLeftOf.set(r.id, demand.left.map((lesson) => lesson.teacherId));
       const judgedOfPost = { minutes: judgedMinutes.get(r.id), taught: judgedTaught.get(r.id) };
-      if (judgedOfPost.minutes !== undefined) judgeDemandOfPost.set(r.id, judgeDemandOf(r, coveringLocks, judgedOfPost));
+      if (judgedOfPost.minutes !== undefined) {
+        const shared = sharedIntoLocksOf(r, kept.map((lesson) => ({ ...lesson, minutes: lessonMinutes(lesson.startTime, lesson.endTime) })));
+        judgeDemandOfPost.set(r.id, judgeDemandOf(r, coveringLocks, judgedOfPost, shared));
+      }
       if (demand.placed) {
         releasedOf.set(r.id, demand.afterLocks.map((lesson) => lesson.minutes));
         if (demand.shared) releasedTeachersOf.set(r.id, demand.afterLocks.map((lesson) => lesson.teacherId));
@@ -5251,6 +5255,30 @@ export class OptimizationProxyService {
     // refusals do. Every member is named, sent or not.
     // And two blocks on the same times one of which the school placed, the
     // two named, under the same summary.
+    // Samläsning: a lesson a member's class sits as an extra group is one the block counts, and the class does not see it under itself; the first of them is named.
+    const sharedOfBlock = (memberIds: readonly string[]): SharedLessonNamed | undefined => {
+      const into = memberIds
+        .flatMap((id) => {
+          const member = rowById.get(id)!;
+          return (preservedByDemand.get(demandOf.get(id) ?? '') ?? []).filter((lesson) => isSharedInto(lesson, member)).map((lesson) => ({ member, lesson }));
+        })
+        .sort((a, b) => a.lesson.dayOfWeek - b.lesson.dayOfWeek || a.lesson.startTime.getTime() - b.lesson.startTime.getTime() || (a.member.studentGroupId < b.member.studentGroupId ? -1 : 1));
+      const [first] = into;
+      if (!first) return undefined;
+      return {
+        forClass: nameById.get(first.member.studentGroupId) ?? '',
+        sharedSubject: first.member.subject?.name ?? '',
+        sharedClass: nameById.get(first.lesson.studentGroupId) ?? '',
+        sharedDay: first.lesson.dayOfWeek,
+        sharedStart: clockOf(first.lesson.startTime) ?? '',
+        sharedEnd: clockOf(first.lesson.endTime) ?? '',
+        sharedMore: new Set(into.map((entry) => entry.lesson.id)).size - 1,
+      };
+    };
+    const sharedNamed = (memberIds: readonly string[]) => {
+      const shared = sharedOfBlock(memberIds);
+      return shared ? { shared } : {};
+    };
     const blockRefusal =
       blocks.partlyLocked.length === 0 && blocks.lockedApart.length === 0
         ? null
@@ -5259,12 +5287,14 @@ export class OptimizationProxyService {
               block: anonId(blockAnonMap, block.blockId),
               members: block.memberIds.map((id) => anonId(requirementAnonMap, id)),
               locked: block.locked,
+              ...sharedNamed(block.memberIds),
             })),
             ...blocks.lockedApart.map((pair) => ({
               block: anonId(blockAnonMap, pair.blockId),
               other: anonId(blockAnonMap, pair.otherBlockId),
               members: pair.memberIds.map((id) => anonId(requirementAnonMap, id)),
               locked: pair.locked,
+              ...sharedNamed(pair.memberIds),
             })),
           ]);
 

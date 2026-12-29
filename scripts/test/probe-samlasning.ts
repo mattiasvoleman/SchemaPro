@@ -14,6 +14,9 @@
  *   (sl-d)  Håll resten lets go of the machine's lesson of the second class that the shared one now answers;
  *   (sl-e)  Lås upp leaves the class's spring lesson with the school: with the autumn it is samläst in, it runs the post's weeks;
  *   (sl-f)  Generera, with a real engine: neither class gets the shared lesson a second time.
+ *   (sl-g)  a school whose förläggningar stood before the shared lesson counted: Kontrollera veckan, Generera and the dialog refuse with the shared lesson named (OVER_DEMAND_SHARED);
+ *   (sl-h)  a block that counts a shared lesson one of its classes sits is refused with it named (BLOCK_PARTLY_LOCKED_BY_SHARED).
+ *           With an engine, both then run Generera once the school has done what the sentence says.
  *
  * A school of its own, planted and dropped by this probe.
  */
@@ -47,10 +50,11 @@ const WORLD: World = {
   classes: [
     { key: '7A', grade: 7 },
     { key: '7B', grade: 7 },
+    { key: '8A', grade: 8 },
   ],
-  teachers: ['Idrott', 'Matte', 'Slöjd'],
+  teachers: ['Idrott', 'Matte', 'Slöjd', 'Bild', 'Musik'],
   rooms: ['R1', 'R2', 'R3'],
-  subjects: ['Idrott', 'Matematik', 'Slöjd'],
+  subjects: ['Idrott', 'Matematik', 'Slöjd', 'Bild', 'Musik'],
   lessons: [
     // One Idrott lesson of both classes, on Mondays, and Slöjd in two halves of the year: the autumn of both classes, the spring of 7B alone.
     { key: 'shared', class: '7A', extra: ['7B'], subject: 'Idrott', teacher: 'Idrott', room: 'R1', day: 1, start: '10:00', minutes: 60 },
@@ -101,12 +105,26 @@ async function run(owner: Client, app: import('@nestjs/common').INestApplication
   const { BoardTrayService } = await import('../../src/board-tray/board-tray.service');
   const { RequirementPlacementsService } = await import('../../src/requirement-placements/requirement-placements.service');
   const { FillReleaseService } = await import('../../src/board-fill/fill-release.service');
+  const { WeekCheckService } = await import('../../src/optimization/week-check.service');
   const resolve = <T>(token: abstract new (...args: never[]) => T): T => app.get<T>(token as never, { strict: false });
   const api = resolve(Prisma) as PrismaService;
   const proxy = resolve(OptimizationProxyService);
   const tray = resolve(BoardTrayService);
   const week = resolve(RequirementPlacementsService);
   const release = resolve(FillReleaseService);
+  const weekCheck = resolve(WeekCheckService);
+  /** What Kontrollera veckan and then Generera say, each as its conflict lines with names. */
+  const refusals = async () => {
+    const checked = await weekCheck.check(year, w.caller);
+    const generated = await proxy.triggerScheduling(year, w.caller);
+    assert.equal(checked.verdict, 'IMPOSSIBLE', `Kontrollera veckan said ${checked.verdict}`);
+    assert.equal(generated.status, 'INFEASIBLE', `Generera answered ${generated.status}`);
+    return [checked.conflicts?.conflicts ?? [], generated.conflicts?.conflicts ?? []];
+  };
+  const runs = async () => {
+    const answer = await proxy.triggerScheduling(year, w.caller);
+    assert.ok(['OPTIMAL', 'FEASIBLE'].includes(answer.status), `Generera answered ${answer.status} ${JSON.stringify(answer.conflicts?.conflicts ?? '')}`);
+  };
 
   const w = await plant(owner, SLUG, WORLD);
   const year = w.year;
@@ -211,6 +229,68 @@ async function run(owner: Client, app: import('@nestjs/common').INestApplication
     const answer = await release.release({ academicYearId: year, lessonIds: [spring] }, w.caller);
     assert.equal(answer.released, 0);
     assert.deepEqual(answer.kept, [{ lessonId: spring, reason: 'CUT' }]);
+  });
+
+  await check('(sl-g) a förläggning saved before the shared lesson counted: Kontrollera veckan, Generera and the dialog name the lesson the class already gets', async () => {
+    const id = posts.get('7B Idrott')!;
+    for (const day of [3, 4]) {
+      await owner.query(
+        `INSERT INTO "TeachingRequirementPlacements" ("schoolId", "requirementId", "dayOfWeek", "startTime", minutes, recurrence, "updatedAt") VALUES ($1, $2, $3, '13:00', 60, 'ALL_WEEKS', now())`,
+        [w.school, id, day],
+      );
+    }
+    const named = { reason: 'OVER_DEMAND_SHARED', sharedSubject: 'Idrott', sharedClass: '7A', sharedDay: 1, sharedStart: '10:00', sharedEnd: '11:00', sharedMore: 0 };
+    try {
+      for (const lines of await refusals()) {
+        assert.deepEqual(lines.map((line) => line.code), ['PLACEMENT_CANNOT_STAND', 'PLACEMENT_CANNOT_STAND']);
+        for (const line of lines) for (const [key, value] of Object.entries(named)) assert.equal(line.params?.[key], value, `${key} is ${String(line.params?.[key])}`);
+      }
+      const listed = await week.listOfPost(id, w.caller);
+      assert.deepEqual(listed.verdicts.map((verdict) => [verdict.ok, verdict.reason, verdict.params?.['sharedClass']]), [[false, 'OVER_DEMAND_SHARED', '7A'], [false, 'OVER_DEMAND_SHARED', '7A']]);
+      if (engine) {
+        // The sentence says the förläggning can be removed: with one of the two gone, the week is laid.
+        await owner.query(`DELETE FROM "TeachingRequirementPlacements" WHERE "requirementId" = $1 AND "dayOfWeek" = 4`, [id]);
+        await runs();
+      }
+    } finally {
+      await owner.query(`DELETE FROM "TeachingRequirementPlacements" WHERE "requirementId" = $1`, [id]);
+      await owner.query(`DELETE FROM "MasterLessons" WHERE "academicYearId" = $1 AND "isGenerated"`, [year]);
+    }
+  });
+
+  await check('(sl-h) a block that counts a shared lesson one of its classes sits: Kontrollera veckan and Generera name it, and what the school can do', async () => {
+    const lesson = (
+      await owner.query<{ id: string }>(
+        `INSERT INTO "MasterLessons" ("schoolId", "academicYearId", "subjectId", "studentGroupId", "teacherId", "dayOfWeek", "startTime", "endTime", "isLocked", "isGenerated", recurrence, "updatedAt")
+         VALUES ($1, $2, $3, $4, $5, 5, '10:00', '11:00', false, false, 'ALL_WEEKS', now()) RETURNING id`,
+        [w.school, year, w.subjectId.get('Bild'), w.classId.get('8A'), w.teacherId.get('Bild')],
+      )
+    ).rows[0]!.id;
+    await owner.query(`INSERT INTO "MasterLessonGroups" ("schoolId", "masterLessonId", "studentGroupId") VALUES ($1, $2, $3)`, [w.school, lesson, w.classId.get('7B')]);
+    const block = (await owner.query<{ id: string }>(`INSERT INTO "TeachingBlocks" ("schoolId", "academicYearId", name, "updatedAt") VALUES ($1, $2, 'Estet', now()) RETURNING id`, [w.school, year])).rows[0]!.id;
+    await post('7B', 'Bild', 'Bild', 1);
+    await post('7A', 'Musik', 'Musik', 1);
+    const members = [posts.get('7B Bild')!, posts.get('7A Musik')!];
+    await owner.query(`UPDATE "TeachingRequirements" SET "blockId" = $2 WHERE id = ANY($1::uuid[])`, [members, block]);
+    try {
+      for (const lines of await refusals()) {
+        assert.deepEqual(lines.map((line) => line.code), ['BLOCK_PARTLY_LOCKED_BY_SHARED']);
+        const params = lines[0]!.params ?? {};
+        assert.deepEqual(
+          [params['block'], params['forClass'], params['sharedSubject'], params['sharedClass'], params['sharedDay'], params['sharedStart'], params['other']],
+          ['Estet', '7B', 'Bild', '8A', 5, '10:00', 'NONE'],
+        );
+      }
+      if (engine) {
+        // The sentence says to take the class out of the shared lesson: with that done, the block is laid.
+        await owner.query(`DELETE FROM "MasterLessonGroups" WHERE "masterLessonId" = $1`, [lesson]);
+        await runs();
+      }
+    } finally {
+      await owner.query(`DELETE FROM "TeachingRequirements" WHERE id = ANY($1::uuid[])`, [members]);
+      await owner.query(`DELETE FROM "TeachingBlocks" WHERE id = $1`, [block]);
+      await owner.query(`DELETE FROM "MasterLessons" WHERE id = $1 OR ("academicYearId" = $2 AND "isGenerated")`, [lesson, year]);
+    }
   });
 
   if (!engine) {

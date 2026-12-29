@@ -26,6 +26,7 @@ import {
   boardPostOf,
   boardPostShape,
   coveringLocksOf,
+  sharedIntoLocksOf,
   keptViewOf,
   lessonsLeftOf,
   mealViewOf,
@@ -531,7 +532,8 @@ export class RequirementPlacementsService {
             demand: new Map(
               [...slotsOf].map(([postId, slots]) => {
                 const post = postById.get(postId)!;
-                return [postId, judgeDemandOf(post, locksByPost.get(postId) ?? [], placedByRowsOf(post, slots))] as const;
+                const shared = sharedIntoLocksOf(boardPostShape(post), byPost.get(postKey(post.studentGroupId, post.subjectId)) ?? []);
+                return [postId, judgeDemandOf(post, locksByPost.get(postId) ?? [], placedByRowsOf(post, slots), shared)] as const;
               }),
             ),
           });
@@ -708,7 +710,7 @@ export class RequirementPlacementsService {
       predecessorId: post.academicYear.predecessorId,
     });
     const beside = await this.besideOf(tx, post);
-    const locks = await this.locksOf(tx, post);
+    const kept = await this.keptOf(tx, post);
     const rows = slots.map((slot) => judgedRowOf(post, slot));
     const tooClose: TooClose[] = [];
     const verdicts = await judgePlacements(tx, this.masters, {
@@ -719,7 +721,7 @@ export class RequirementPlacementsService {
       basis,
       rows,
       beside,
-      demand: new Map([[post.id, judgeDemandOf(post, locks, placedByRowsOf(post, slots))]]),
+      demand: new Map([[post.id, judgeDemandOf(post, coveringLocksOf(post, kept), placedByRowsOf(post, slots), sharedIntoLocksOf(post, kept))]]),
     });
     return { verdicts, rows, beside, tooClose };
   }
@@ -823,6 +825,14 @@ export class RequirementPlacementsService {
     tx: PrismaClient,
     post: Pick<BoardPost, 'studentGroupId' | 'subjectId' | 'recurrence' | 'startDate' | 'endDate'> & { academicYearId: string } & Partial<CountedPost>,
   ): Promise<TaughtLesson[]> {
+    return coveringLocksOf(post, await this.keptOf(tx, post));
+  }
+
+  /** The lessons Generera keeps of a post's subject that its class sits, as the count reads them (a half before a handover as the successor's place). */
+  async keptOf(
+    tx: PrismaClient,
+    post: Pick<BoardPost, 'studentGroupId' | 'subjectId'> & { academicYearId: string } & Partial<CountedPost>,
+  ) {
     // The class's own lessons and those it is samläst in (lesson-posts.ts).
     const lessons = await tx.masterLesson.findMany({
       where: {
@@ -845,10 +855,7 @@ export class RequirementPlacementsService {
       },
     });
     const history = post.id === undefined ? HandoverHistory.NONE : await readHandoverHistory(tx, [post as CountedPost]);
-    return coveringLocksOf(
-      post,
-      lessons.map((lesson) => ({ ...history.seenAsNow(lesson, post.studentGroupId), minutes: minutesOfClock(lesson.endTime) - minutesOfClock(lesson.startTime) })),
-    );
+    return lessons.map((lesson) => ({ ...history.seenAsNow(lesson, post.studentGroupId), minutes: minutesOfClock(lesson.endTime) - minutesOfClock(lesson.startTime) }));
   }
 }
 
