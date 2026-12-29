@@ -1,8 +1,10 @@
 import type { PrismaClient } from '@prisma/client';
 import { testUser } from '../../test/utils/prisma-mock';
+import { askedTimesOf } from '../calendar/board-rast-before';
 import { noteAskingRast, noteRuledWrite } from '../calendar/ruled-writes';
 import type { LessonWarning } from '../calendar/master-lessons.service';
 import { makeWorld } from './__fixtures__/swap-world';
+import { SwapContext } from './swap-context';
 import { readSwapData, type SwapData } from './swap-snapshot';
 import type { SwapLesson, SwapSlot } from './swap-types';
 import { broughtParams, rastBeforeWarnings, warnsOfWeekRules, weekRulesBroughtByWrite, type WrittenLesson } from './week-rules-of-a-write';
@@ -143,8 +145,8 @@ describe('a rast that asks for a lesson before it, asked of a write (L2c)', () =
   const morning = lesson('m', 1, 480);
   const later = lesson('l', 1, 630);
   const week = (lessons: SwapLesson[]): SwapData => ({ ...school(lessons), posts: [], teacherRules: new Map(), rasts: [RAST], lunch: null });
-  const askedOfThe = (tx = transaction(0, false)) => {
-    noteAskingRast(tx);
+  const askedOfThe = (tx = transaction(0, false), rasts: SwapData['rasts'] = [RAST]) => {
+    noteAskingRast(tx, askedTimesOf(rasts)!);
     return tx;
   };
   const MONDAY_LOST = { code: 'NO_LESSON_BEFORE_RAST', params: { className: 'C1', day: 1, rast: 'Rasten' } };
@@ -179,6 +181,88 @@ describe('a rast that asks for a lesson before it, asked of a write (L2c)', () =
 
   it('counts a lesson that stood nowhere as the write’s: laid after the rast on an empty day it is told of', async () => {
     expect(await tell([later], [written(later)], new Map())).toEqual([MONDAY_LOST]);
+  });
+
+  // A read of the week is some twenty statements: it is made only for a write that can have brought a day to miss its lesson.
+  it.each<[string, SwapLesson, SwapSlot | undefined, boolean]>([
+    ['a new lesson before the rast', lesson('n', 2, 480), undefined, false],
+    ['a new lesson that starts while the rast is on', lesson('n', 2, 605, { endMinutes: 665 }), undefined, false],
+    ['a new lesson from the minute the rast ends', lesson('n', 2, 620), undefined, true],
+    ['a lesson that did not move, after the rast', lesson('n', 2, 630), { dayOfWeek: 2, startMinutes: 630, endMinutes: 690 }, false],
+    ['a lesson that did not move, before the rast', lesson('n', 2, 480), { dayOfWeek: 2, startMinutes: 480, endMinutes: 540 }, false],
+    ['a lesson moved to before the rast from after it', lesson('n', 2, 480), { dayOfWeek: 2, startMinutes: 630, endMinutes: 690 }, false],
+    ['a lesson moved from before the rast to another day', lesson('n', 3, 480), { dayOfWeek: 2, startMinutes: 480, endMinutes: 540 }, true],
+    ['a lesson moved within the morning, which the rule does not look into', lesson('n', 2, 500), { dayOfWeek: 2, startMinutes: 480, endMinutes: 540 }, true],
+    ['a lesson made longer where it stands after the rast', lesson('n', 2, 630, { endMinutes: 720 }), { dayOfWeek: 2, startMinutes: 630, endMinutes: 690 }, false],
+    ['a lesson before the rast made so long that it reaches into it', lesson('n', 2, 540, { endMinutes: 610 }), { dayOfWeek: 2, startMinutes: 540, endMinutes: 600 }, true],
+    ['a lesson moved within the afternoon of its day', lesson('n', 2, 780), { dayOfWeek: 2, startMinutes: 630, endMinutes: 690 }, false],
+    ['a lesson moved from the afternoon to another day’s', lesson('n', 3, 780), { dayOfWeek: 2, startMinutes: 630, endMinutes: 690 }, true],
+    ['a lesson moved on its day from a time while the rast is on to after it', lesson('n', 2, 780), { dayOfWeek: 2, startMinutes: 605, endMinutes: 665 }, true],
+  ])('reads the week for %s: %s', async (_name, now, stood, reads) => {
+    (readSwapData as jest.Mock).mockClear().mockResolvedValue(week([now]));
+    await rastBeforeWarnings(askedOfThe(), user, base.data.academicYearId, [written(now)], new Map(stood ? [[now.id, stood]] : []));
+    expect(readSwapData).toHaveBeenCalledTimes(reads ? 1 : 0);
+  });
+
+  it('takes a rast that asks nothing into the afternoon it counts from: a lesson between the two rasts is not after every one', async () => {
+    const lunchtime = { ...RAST, name: 'Lunchrasten', requiresLessonBefore: false, startTime: new Date(Date.UTC(1970, 0, 1, 12, 0)), endTime: new Date(Date.UTC(1970, 0, 1, 12, 20)) };
+    (readSwapData as jest.Mock).mockClear().mockResolvedValue(week([lesson('n', 2, 780)]));
+    await rastBeforeWarnings(askedOfThe(transaction(0, false), [RAST, lunchtime]), user, base.data.academicYearId, [written(lesson('n', 2, 780))], new Map([['n', { dayOfWeek: 2, startMinutes: 630, endMinutes: 690 }]]));
+    expect(readSwapData).toHaveBeenCalledTimes(1);
+  });
+
+  it('counts a lesson before an AFTERNOON rast as one that can be taken away, though a morning rast asks too', async () => {
+    const afternoon = { ...RAST, name: 'Fikan', startTime: new Date(Date.UTC(1970, 0, 1, 14, 0)), endTime: new Date(Date.UTC(1970, 0, 1, 14, 20)) };
+    (readSwapData as jest.Mock).mockClear().mockResolvedValue(week([lesson('n', 3, 720)]));
+    // 12:00 is after the morning rast and before the afternoon one: moved away from there, the day may lack the lesson before Fikan.
+    await rastBeforeWarnings(askedOfThe(transaction(0, false), [RAST, afternoon]), user, base.data.academicYearId, [written(lesson('n', 3, 480))], new Map([['n', { dayOfWeek: 2, startMinutes: 720, endMinutes: 780 }]]));
+    expect(readSwapData).toHaveBeenCalledTimes(1);
+  });
+
+  // The gate may only save the read: over random weeks with several rasts and random writes, it never skips one the board would report.
+  it('never skips the week of a write the board would report, over random rasts, weeks and writes', async () => {
+    let state = 20261229;
+    const random = (below: number): number => {
+      state = (state * 1103515245 + 12345) % 2147483648;
+      return Math.floor((state / 2147483648) * below);
+    };
+    const time = (minutes: number) => new Date(Date.UTC(1970, 0, 1, Math.floor(minutes / 60), minutes % 60));
+    const startAt = () => 480 + 5 * random(84);
+    let reported = 0;
+    let skipped = 0;
+    for (let round = 0; round < 3000; round += 1) {
+      const rasts = Array.from({ length: 1 + random(3) }, (_, index) => {
+        const from = 540 + 5 * random(66);
+        return { name: `R${index}`, minGradeLevel: 7, maxGradeLevel: 7, dayOfWeek: random(3) === 0 ? 1 + random(2) : null, startTime: time(from), endTime: time(from + 5 + 5 * random(5)), requiresLessonBefore: index === 0 || random(2) === 0 };
+      });
+      const some = () => (random(2) === 0 ? 1 : 2);
+      const stoodBefore = Array.from({ length: 5 }, (_, index) => lesson(`l${index}`, some(), startAt(), { studentGroupId: random(3) === 0 ? 'c2' : 'c1', endMinutes: 0 })).map((entry) => ({ ...entry, endMinutes: entry.startMinutes + 30 + 5 * random(8) }));
+      // One or two of them written: moved (on its day or to another, or its length changed) or new.
+      const writes = stoodBefore.slice(0, 1 + random(2)).map((entry) => {
+        const start = startAt();
+        return { now: { ...entry, dayOfWeek: random(2) === 0 ? entry.dayOfWeek : some(), startMinutes: start, endMinutes: start + 30 + 5 * random(8) }, isNew: random(5) === 0 };
+      });
+      const byId = new Map(writes.map((write) => [write.now.id, write]));
+      const after = stoodBefore.map((entry) => byId.get(entry.id)?.now ?? entry);
+      const data: SwapData = { ...week(after), rasts, lunch: random(2) === 0 ? { start: 660, end: 780, minutes: 30 } : null };
+      const before = after.flatMap((entry) => {
+        const write = byId.get(entry.id);
+        return !write ? [entry] : write.isNew ? [] : [stoodBefore.find((old) => old.id === entry.id)!];
+      });
+      const direct = new SwapContext({ ...data, lessons: before }).rastBeforeLost(
+        writes.map((write) => ({ lesson: write.now, to: slot(write.now) })),
+        new Set(byId.keys()),
+      );
+      (readSwapData as jest.Mock).mockClear().mockResolvedValue(data);
+      const from = new Map(writes.filter((write) => !write.isNew).map((write) => [write.now.id, slot(stoodBefore.find((old) => old.id === write.now.id)!)]));
+      const said = await rastBeforeWarnings(askedOfThe(transaction(0, false), rasts), user, base.data.academicYearId, writes.map((write) => written(write.now)), from);
+      expect({ round, told: said.length > 0 }).toEqual({ round, told: direct !== null });
+      if (direct !== null) reported += 1;
+      else if ((readSwapData as jest.Mock).mock.calls.length === 0) skipped += 1;
+    }
+    // Both answers occur often enough that the equality above says something.
+    expect(reported).toBeGreaterThan(300);
+    expect(skipped).toBeGreaterThan(100);
   });
 
   it('is asked of a Ta in too, with no rule of a week written under, and said with the class and the rast', async () => {

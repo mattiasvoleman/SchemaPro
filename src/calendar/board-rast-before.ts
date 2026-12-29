@@ -89,6 +89,23 @@ function earliestMealEnd({ lunch, servings, years, dayOfWeek }: StretchInput): n
 export const firstAskedEnd = (rasts: readonly AskingRast[] | undefined): number =>
   Math.min(...(rasts ?? []).filter((rast) => rast.requiresLessonBefore === true).map((rast) => Math.min(up(minutesOf(rast.endTime)), DAY_END_MINUTES)));
 
+/**
+ * The times that decide whether a write can bring a day to miss its lesson before a rast: a lesson can only be one AFTER a rast that asks from `firstEnd`, can only have been one BEFORE such a
+ * rast while it started earlier than `lastStart`, and from `lastEnd` (the latest end of ANY rast, which the merged breaks do not pass) it is after every one that asks and before none. Each
+ * lies outside what the merged breaks and the engine's five minutes can make of the rows, never inside. Null when none asks.
+ */
+export interface AskedTimes {
+  firstEnd: number;
+  lastStart: number;
+  lastEnd: number;
+}
+
+export function askedTimesOf(rasts: readonly AskingRast[] | undefined): AskedTimes | null {
+  if (!asksALessonBefore(rasts)) return null;
+  const starts = rasts!.filter((rast) => rast.requiresLessonBefore === true).map((rast) => minutesOf(rast.startTime));
+  return { firstEnd: firstAskedEnd(rasts), lastStart: Math.max(...starts), lastEnd: Math.max(...rasts!.map((rast) => up(minutesOf(rast.endTime)))) };
+}
+
 /** The stretches the rasts ask a lesson of, that weekday: none on a day the frames close. */
 export function askedStretchesOf(input: StretchInput): AskedStretch[] {
   const { frame, lunch } = input;

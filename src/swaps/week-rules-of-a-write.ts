@@ -4,7 +4,7 @@ import { recordRead } from '../access-log/access-log';
 import type { AuthenticatedUser } from '../auth/interfaces/authenticated-user.interface';
 import { NO_LESSON_BEFORE_RAST, type DayRuleWarning } from '../calendar/day-rules-judge';
 import type { LessonWarning, MasterLessonResult } from '../calendar/master-lessons.service';
-import { wroteUnderWeekRules, wroteWhereARastAsks } from '../calendar/ruled-writes';
+import { askedTimesNoted, wroteUnderWeekRules } from '../calendar/ruled-writes';
 import type { PrismaService } from '../database/prisma.service';
 import { SwapContext, weekRuleParams, type RastBeforeBreach, type WeekLanding, type WeekRuleBreach } from './swap-context';
 import { readSwapData } from './swap-snapshot';
@@ -21,7 +21,8 @@ import type { SwapSlot } from './swap-types';
  * says whether the write as ONE move made any week worse. A warning is not an answer by itself either: the week may have broken the rule before, in a place the write made no worse.
  *
  * A RAST THAT ASKS FOR A LESSON BEFORE IT (board-rast-before.ts) is asked here too, of the same reading: it is about a whole day, and no write of one lesson can be asked it. The judge
- * notes a school that has one (ruled-writes.ts), and the week is read for it whether or not there is anything else to ask.
+ * notes the times of a school that has one (ruled-writes.ts), and the week is read for it, whether or not there is anything else to ask, when a written lesson can have brought a day to miss
+ * its lesson (mayLoseALessonBefore): a read of the whole year's week is some twenty statements, and a hand edit is one.
  */
 
 /** The warnings of a write that name a rule a proposal holds. Teaching in a row (TEACHER_CONSECUTIVE_*) is a wish and is none. */
@@ -50,6 +51,25 @@ export const broughtParams = (breach: BroughtByWrite): Record<string, string | n
   breach.code === 'RAST_BEFORE' ? { className: breach.className, rast: breach.rast } : weekRuleParams(breach);
 
 /**
+ * Whether the write can have brought a class's day to miss a lesson before a rast that asks for one, told from where its lessons stand and stood: one that moved, or stood nowhere, now starts
+ * where a lesson is one AFTER a rast, or one that moved started where it could have been the lesson BEFORE one. A lesson that moved within one day and was, and is, after every rast leaves that
+ * day as it was for this rule. So does any other write (the week before the write is this week with each moved lesson where it stood), and no week need be read to say so.
+ */
+function mayLoseALessonBefore(tx: PrismaClient, written: readonly WrittenLesson[], from: ReadonlyMap<string, SwapSlot>): boolean {
+  const asked = askedTimesNoted(tx);
+  if (asked === null) return false;
+  return written.some((lesson) => {
+    const to = slotOfWritten(lesson);
+    const stood = from.get(lesson.id);
+    if (stood && stood.dayOfWeek === to.dayOfWeek) {
+      if (stood.startMinutes === to.startMinutes && stood.endMinutes === to.endMinutes) return false;
+      if (stood.startMinutes >= asked.lastEnd && to.startMinutes >= asked.lastEnd) return false;
+    }
+    return to.startMinutes >= asked.firstEnd || (stood !== undefined && stood.startMinutes < asked.lastStart);
+  });
+}
+
+/**
  * The year as it stood before the write, and the written lessons as landings on it. `written` is every lesson the write laid or moved, as it stands now; `from` holds where each moved one
  * stood, and a lesson that stood nowhere has no entry.
  */
@@ -75,7 +95,7 @@ export async function weekRulesBroughtByWrite(
   written: readonly WrittenLesson[],
   from: ReadonlyMap<string, SwapSlot>,
 ): Promise<BroughtByWrite | null> {
-  const asks = wroteWhereARastAsks(tx);
+  const asks = mayLoseALessonBefore(tx, written, from);
   const ruled =
     wroteUnderWeekRules(tx) &&
     (warnsOfWeekRules(written) || (await tx.teachingRequirementPlacement.count({ where: { roomId: { not: null }, requirement: { academicYearId } } })) > 0);
@@ -88,7 +108,8 @@ export async function weekRulesBroughtByWrite(
 }
 
 /**
- * What a person's own edit is told when it leaves a class's day with no lesson before a rast that asks for one: the first such day. Silent, at no statement, where no rast asks.
+ * What a person's own edit is told when it leaves a class's day with no lesson before a rast that asks for one: the first such day. Silent, at no statement, where no rast asks and where the
+ * edit cannot have done it.
  */
 export async function rastBeforeWarnings(
   tx: PrismaClient,
@@ -97,7 +118,7 @@ export async function rastBeforeWarnings(
   written: readonly WrittenLesson[],
   from: ReadonlyMap<string, SwapSlot>,
 ): Promise<DayRuleWarning[]> {
-  if (!wroteWhereARastAsks(tx)) return [];
+  if (!mayLoseALessonBefore(tx, written, from)) return [];
   const { context, landings, ids } = await worldBeforeTheWrite(tx, user, academicYearId, written, from);
   const lost = context.rastBeforeLost(landings, ids);
   return lost === null ? [] : [{ code: NO_LESSON_BEFORE_RAST, params: { className: context.groupName(lost.groupId), day: lost.dayOfWeek, rast: lost.rast } }];
