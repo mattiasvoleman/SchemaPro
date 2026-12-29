@@ -109,7 +109,9 @@ describe('FillReleaseService: what it hands over', () => {
     expect(answer).toMatchObject({ released: 1, kept: [{ lessonId: id(2), reason: 'CUT' }] });
     expect(tx.masterLesson.updateMany).toHaveBeenCalledWith(expect.objectContaining({ where: { id: { in: [id(1)] }, academicYearId: YEAR } }));
     const where = { academicYearId: YEAR, studentGroupId: { in: ['g'] }, subjectId: { in: ['s'] } };
-    expect(tx.masterLesson.findMany).toHaveBeenCalledWith(expect.objectContaining({ where: { ...where, isParked: false } }));
+    // The lessons of the named posts' classes, their own and those they are samläst in; the posts themselves by class and subject.
+    const lessons = { academicYearId: YEAR, subjectId: { in: ['s'] }, isParked: false, OR: [{ studentGroupId: { in: ['g'] } }, { extraGroups: { some: { studentGroupId: { in: ['g'] } } } }] };
+    expect(tx.masterLesson.findMany).toHaveBeenCalledWith(expect.objectContaining({ where: lessons }));
     expect(tx.teachingRequirement.findMany).toHaveBeenCalledWith({ where, select: { studentGroupId: true, subjectId: true, recurrence: true, startDate: true, endDate: true } });
   });
 

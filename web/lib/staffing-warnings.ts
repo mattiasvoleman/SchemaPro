@@ -1,3 +1,4 @@
+import type { ReactNode } from "react";
 import { toast } from "sonner";
 import { ApiError } from "@/lib/api";
 import { engineMessage, type MessageLookup } from "@/lib/engine-message";
@@ -104,6 +105,8 @@ export function savedToast(
   removedFromCalendar?: number,
   /** "och N till": given where a write can warn of many classes, and then three sentences are said (warningSentences). */
   more?: (count: number) => string,
+  /** En länk dit varningen pekar (förläggningen en lektion lades på), ritad av sidan. Står bredvid upplåsningen när båda finns. */
+  link?: ReactNode,
 ): void {
   const action = lock ? { label: lock.unlock, onClick: lock.onUnlock } : undefined;
   const held = removedFromCalendar ? { duration: 12_000 } : undefined;
@@ -115,7 +118,7 @@ export function savedToast(
   }
   toast.warning(title, {
     description: [...(more ? warningSentences(t, more, warnings) : warnings.map((warning) => warningText(t, warning))), ...(lock ? [lock.text] : [])].join(" "),
-    ...(action ? { action } : {}),
+    ...(action ? { action, ...(link ? { cancel: link } : {}) } : link ? { action: link } : {}),
     duration: 12_000,
   });
 }

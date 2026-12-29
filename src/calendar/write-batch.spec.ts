@@ -5,7 +5,7 @@ const OTHER_YEAR = '00000000-0000-4000-8000-0000000000a2';
 
 /** A lesson of the year as the batch keeps it: only what the reads below tell apart is set. */
 function lesson(id: string, dayOfWeek: number, over: Partial<StoredLesson> = {}): StoredLesson {
-  return { id, dayOfWeek, studentGroupId: 'g1', subjectId: 's1', teacherId: 't1', coTeacherId: null, ...over } as StoredLesson;
+  return { id, dayOfWeek, studentGroupId: 'g1', subjectId: 's1', teacherId: 't1', coTeacherId: null, extraGroups: [], ...over } as unknown as StoredLesson;
 }
 
 const ids = (lessons: ReadonlyArray<{ id: string }>): string[] => lessons.map((entry) => entry.id).sort();
@@ -95,6 +95,17 @@ describe('WriteBatch (Ta in reads what is the same for every lesson once)', () =
       expect(ids(await batch.teachersWeek(YEAR, ['t2', 't3'], loadYear))).toEqual(['b', 'c']);
       expect(ids(await batch.teachersWeek(YEAR, [], loadYear))).toEqual([]);
       expect(loadYear).toHaveBeenCalledTimes(1);
+    });
+
+    it('counts a lesson in the post of every class that sits it (samläsning)', async () => {
+      const batch = new WriteBatch();
+      const loadYear = async () => [
+        lesson('own', 1),
+        lesson('read-with', 2, { studentGroupId: 'g2', extraGroups: [{ studentGroupId: 'g1' }] as StoredLesson['extraGroups'] }),
+        lesson('other-subject', 3, { studentGroupId: 'g2', subjectId: 's2', extraGroups: [{ studentGroupId: 'g1' }] as StoredLesson['extraGroups'] }),
+      ];
+      expect(ids(await batch.postWeek(YEAR, 'g1', 's1', loadYear))).toEqual(['own', 'read-with']);
+      expect(ids(await batch.postWeek(YEAR, 'g2', 's1', loadYear))).toEqual(['read-with']);
     });
   });
 

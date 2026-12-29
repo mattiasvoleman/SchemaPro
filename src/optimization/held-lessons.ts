@@ -1,5 +1,6 @@
 import type { RecurrenceWindow } from '../calendar/lesson-recurrence';
 import { lessonsOfHalves } from '../common/halves';
+import { lessonsByPost, postKey, type LessonOfClasses } from '../common/lesson-posts';
 import { lessonTeachersOf, type LessonShare } from '../common/lesson-shares';
 import { demandLeftOf } from './post-demand';
 import { coveringGroups, lessonKindOf } from './locked-coverage';
@@ -24,7 +25,7 @@ import { coveringGroups, lessonKindOf } from './locked-coverage';
  */
 
 /** A lesson of the week as this reads it: the machine's own (a candidate to hold) or one the school made (which holds its place of the post first). */
-export interface HoldLesson extends RecurrenceWindow {
+export interface HoldLesson extends RecurrenceWindow, LessonOfClasses {
   id: string;
   studentGroupId: string;
   subjectId: string;
@@ -67,8 +68,6 @@ export interface HoldChoice {
   releasedLessons: Partial<Record<HoldRelease, number>>;
 }
 
-const keyOf = (studentGroupId: string, subjectId: string): string => `${studentGroupId}:${subjectId}`;
-
 const inOrder = (a: HoldLesson, b: HoldLesson): number =>
   a.dayOfWeek - b.dayOfWeek || a.startMinutes - b.startMinutes || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0);
 
@@ -85,18 +84,20 @@ const liesInside = (first: HoldLesson, last: HoldLesson, post: HoldPost): boolea
 
 /**
  * Which of the machine's lessons to hold. `candidates` are the lessons Generera would replace (generatedMastersWhere), `byHand` the lessons it keeps (keptMastersWhere) and the posts
- * of the year; both lists in any order.
+ * of the year; both lists in any order. A lesson the school samläste answers each class's post (lesson-posts.ts), and `seen` is how one of its lessons reads for each (a post
+ * that has changed teacher); the candidates come read already.
  */
-export function chooseHeldLessons(candidates: readonly HoldLesson[], byHand: readonly HoldLesson[], posts: readonly HoldPost[]): HoldChoice {
-  const postOf = new Map(posts.map((post) => [keyOf(post.studentGroupId, post.subjectId), post]));
+export function chooseHeldLessons(
+  candidates: readonly HoldLesson[],
+  byHand: readonly HoldLesson[],
+  posts: readonly HoldPost[],
+  seen: (lesson: HoldLesson, studentGroupId: string) => HoldLesson = (lesson) => lesson,
+): HoldChoice {
+  const postOf = new Map(posts.map((post) => [postKey(post.studentGroupId, post.subjectId), post]));
   const candidateIds = new Set(candidates.map((lesson) => lesson.id));
   const held: string[] = [];
   const released = new Map<string, HoldRelease>();
-  const byKey = new Map<string, HoldLesson[]>();
-  for (const lesson of [...byHand, ...candidates]) {
-    const key = keyOf(lesson.studentGroupId, lesson.subjectId);
-    byKey.set(key, [...(byKey.get(key) ?? []), lesson]);
-  }
+  const byKey = lessonsByPost([...byHand, ...candidates], (lesson, studentGroupId) => (candidateIds.has(lesson.id) ? lesson : seen(lesson, studentGroupId)));
   for (const [key, lessons] of byKey) {
     const ours = lessons.filter((lesson) => candidateIds.has(lesson.id));
     if (ours.length === 0) continue;

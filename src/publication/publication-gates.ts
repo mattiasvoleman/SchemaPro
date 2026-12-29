@@ -18,6 +18,8 @@
 export const GATE_CODES = [
   'PUB_CALENDAR_REFUSED',
   'PUB_CLASHES',
+  // Förläggningar that meet a lesson Generera keeps (L2e): Generera refuses while one stands. Information: no column, and nothing is asked.
+  'PUB_PLACEMENT_CLASHES',
   'PUB_OTHER_SCHOOL',
   'PUB_PARKED',
   'PUB_UNPLACED',
@@ -27,6 +29,7 @@ export const GATE_CODES = [
   'PUB_STAFFING_REFUSE',
   'PUB_TIMPLAN',
   'PUB_EXTRA_LESSONS',
+  'PUB_SHARED_OVER',
   'PUB_BLOCK_SPLIT',
   'PUB_EXEMPTIONS',
   'PUB_EMPTY_HALF',
@@ -103,6 +106,7 @@ export const DEFAULT_GATE_POLICY: GatePolicy = Object.fromEntries(
 export const GATE_COLUMN: Record<GateCode, keyof GatePolicy | null> = {
   PUB_CALENDAR_REFUSED: null,
   PUB_CLASHES: 'gateClashes',
+  PUB_PLACEMENT_CLASHES: null,
   // Delade lokaler och lärare: a lesson that meets another school of the
   // huvudman. A column of its own: the school may stop on its own clashes
   // and only be warned about a timetable it cannot change itself.
@@ -116,6 +120,8 @@ export const GATE_COLUMN: Record<GateCode, keyof GatePolicy | null> = {
   PUB_TIMPLAN: 'gateTimplan',
   // A post with more lessons in some week than it gives, beside a lesson that runs other weeks than the post: warned always, stopped never. A column to stop on it would be a migration.
   PUB_EXTRA_LESSONS: null,
+  // A class with more lessons than its post gives through a lesson it shares with another class (samläsning): said, never asked about, as the check before a run says it.
+  PUB_SHARED_OVER: null,
   // A parallel block the school split by hand (Block i schemat): named, never
   // asked about — the board warned when it was split.
   PUB_BLOCK_SPLIT: null,

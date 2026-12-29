@@ -1,4 +1,5 @@
 import type { RoomNeeds } from '../optimization/room-eligibility';
+import { rowParams } from '../common/placement-locks';
 import { weekRuleParams, type InTheWay, type Landing, type SwapContext } from '../swaps/swap-context';
 import type { SoftCost, SwapLesson, SwapMove, SwapSlot, SwapUnit } from '../swaps/swap-types';
 
@@ -51,7 +52,7 @@ export const POSSIBLE_SCORE = {
  * The rules that close a stretch of start times. CHANGEOVER is the judge's own reason for the lesson's margins crossing the engine's day (08:00 to 18:00, changeover.ts marginPastTheDay), `params.resource`
  * DAY: no lesson stands in the way, so a start the margins close is named by the rule and not by a lesson.
  */
-export type ClosedCode = 'FRAME' | 'LUNCH' | 'GRADE_RULE' | 'RAST' | 'DAY_CAP' | 'RAST_BEFORE' | 'OTHER_SCHOOL' | 'DISTRIBUTION' | 'TEACHER_DAY_MINUTES' | 'TEACHER_DAYS' | 'TEACHER_LUNCH' | 'TEACHER_DAILY_REST' | 'AVAILABILITY' | 'CHANGEOVER';
+export type ClosedCode = 'FRAME' | 'LUNCH' | 'GRADE_RULE' | 'RAST' | 'DAY_CAP' | 'RAST_BEFORE' | 'OTHER_SCHOOL' | 'DISTRIBUTION' | 'TEACHER_DAY_MINUTES' | 'TEACHER_DAYS' | 'TEACHER_LUNCH' | 'TEACHER_DAILY_REST' | 'PLACEMENT' | 'AVAILABILITY' | 'CHANGEOVER';
 
 /** A weekly wish of the school: a time a resource would rather be free, or busy. */
 export interface WishRow {
@@ -234,6 +235,12 @@ function rastParamsAt(context: SwapContext, landing: Landing): Record<string, st
   return found ? { className: context.groupName(found.groupId), rast: found.rast.name } : {};
 }
 
+/** What a start closed by a förläggning says of why: the first that holds it, with the class, the subject and the hour it is placed. */
+function placementParamsAt(context: SwapContext, landing: Landing): Record<string, string | number> {
+  const [found] = context.rowsInTheWay(landing);
+  return found === undefined ? {} : rowParams(found.row, found.resource, found.near, context.data.academicYearId);
+}
+
 /** The prune's answer for one start. See the file's first paragraphs for what each answer means. */
 export function probeAt(
   world: PossibleWorld,
@@ -269,7 +276,7 @@ export function probeAt(
     }
     const board = context.boardRefusal(roomless, leaving, false, false);
     if (board !== null) {
-      const params = board === 'OTHER_SCHOOL' ? { schools: context.holdSchoolsAt(roomless).join(', ') } : board === 'LUNCH' ? lunchParamsAt(context, roomless, leaving) : board === 'RAST' ? rastParamsAt(context, roomless) : {};
+      const params = board === 'OTHER_SCHOOL' ? { schools: context.holdSchoolsAt(roomless).join(', ') } : board === 'LUNCH' ? lunchParamsAt(context, roomless, leaving) : board === 'RAST' ? rastParamsAt(context, roomless) : board === 'PLACEMENT' ? placementParamsAt(context, roomless) : {};
       closed = { kind: 'CLOSED', code: board, params };
       break;
     }
@@ -390,7 +397,9 @@ export function freeRoomFor(
 function closedByRoom(context: SwapContext, { way, landing }: { way: InTheWay; landing: Landing }): Probe | null {
   if (way.lessons.length > 0) return null;
   if (way.closures.includes('ROOM')) return { kind: 'CLOSED', code: 'AVAILABILITY', params: { resource: 'ROOM' } };
-  if (context.boardRefusal(landing, undefined, false, false) === 'OTHER_SCHOOL') return { kind: 'CLOSED', code: 'OTHER_SCHOOL', params: { schools: context.holdSchoolsAt(landing).join(', ') } };
+  const rule = context.boardRefusal(landing, undefined, false, false);
+  if (rule === 'OTHER_SCHOOL') return { kind: 'CLOSED', code: 'OTHER_SCHOOL', params: { schools: context.holdSchoolsAt(landing).join(', ') } };
+  if (rule === 'PLACEMENT') return { kind: 'CLOSED', code: 'PLACEMENT', params: placementParamsAt(context, landing) };
   return null;
 }
 

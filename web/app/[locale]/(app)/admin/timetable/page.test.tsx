@@ -1985,6 +1985,31 @@ describe("a re-teachered lesson under the staffing policy", () => {
     expect(toasts.success.mock.calls[0]).toEqual(["timetable.editSaved(3)"]);
   });
 
+  it("links the förläggning an own change laid the lesson on (LESSON_ON_PLACEMENT), alone or beside Lås upp, and on what Lås upp itself says", async () => {
+    const ON_PLACEMENT = { code: "LESSON_ON_PLACEMENT", params: { postId: "post-1", day: 2, start: "09:00", academicYearId: "y-next" } };
+    const linked = (element: { props: { href: string } }) => new URL(element.props.href, "https://rastra.invalid").searchParams;
+    noMutation.mutateAsync.mockResolvedValue({ id: "l-slojd", warnings: [ON_PLACEMENT] });
+    await saveSlojd();
+    await waitFor(() => expect(toasts.warning).toHaveBeenCalledTimes(1));
+    const alone = toasts.warning.mock.calls[0]![1];
+    expect(Object.fromEntries(linked(alone.action))).toMatchObject({ post: "post-1", day: "2", start: "09:00" });
+
+    cleanup();
+    toasts.warning.mockClear();
+    noMutation.mutateAsync.mockResolvedValue({ id: "l-slojd", warnings: [ON_PLACEMENT], lockedByMove: true });
+    await saveSlojd();
+    await waitFor(() => expect(toasts.warning).toHaveBeenCalledTimes(1));
+    const beside = toasts.warning.mock.calls[0]![1];
+    expect(beside.action.label).toBe("timetable.lockedByMove.unlock");
+    expect(linked(beside.cancel).get("post")).toBe("post-1");
+
+    toasts.warning.mockClear();
+    noMutation.mutateAsync.mockResolvedValue({ id: "l-slojd", warnings: [ON_PLACEMENT] });
+    beside.action.onClick();
+    await waitFor(() => expect(toasts.warning).toHaveBeenCalledTimes(1));
+    expect(linked(toasts.warning.mock.calls[0]![1].action).get("start")).toBe("09:00");
+  });
+
   it("says what the gateway said of Lås upp: a lesson given an exemption since loses it with its lock, and the toast says so beside the unlock (g554)", async () => {
     // Lås upp is a write like any other: the lesson may have been given Lägg ändå in the eight seconds the notice stood, and an exemption rests on the lock.
     noMutation.mutateAsync.mockResolvedValue({ id: "l-slojd", propagatedLessons: 1, lockedByMove: true });

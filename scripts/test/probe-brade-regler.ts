@@ -844,8 +844,8 @@ async function everyRow(
   const text = (value: Date | null): string => (value === null ? '' : value.toISOString().slice(0, 10));
   const said = (parts: ReadonlyArray<string | number | null | undefined>): string => parts.map((part) => part ?? '').join('|');
   assert.deepEqual(
-    read.year.placements.map((entry) => said([entry.dayOfWeek, entry.startMinutes, entry.endMinutes, entry.window?.recurrence ?? 'ALL_WEEKS', entry.window?.startDate, entry.window?.endDate, entry.groupIds.join(), entry.subjectId, entry.teacherId, entry.coTeacherId])).sort(),
-    sent.map((entry) => said([entry.dayOfWeek, minute(entry.startTime), minute(entry.endTime), entry.recurrence, text(entry.startDate), text(entry.endDate), entry.studentGroupId, entry.subjectId, entry.teacherId, entry.coTeacherId])).sort(),
+    read.year.placements.map((entry) => said([entry.dayOfWeek, entry.startMinutes, entry.endMinutes, entry.window?.recurrence ?? 'ALL_WEEKS', entry.window?.startDate, entry.window?.endDate, entry.groupIds.join(), entry.subjectId, entry.teacherId, entry.coTeacherId, entry.roomId])).sort(),
+    sent.map((entry) => said([entry.dayOfWeek, minute(entry.startTime), minute(entry.endTime), entry.recurrence, text(entry.startDate), text(entry.endDate), entry.studentGroupId, entry.subjectId, entry.teacherId, entry.coTeacherId, entry.roomId])).sort(),
     'the lessons the rules read are the lessons the engine is sent',
   );
   assert.equal(read.year.placements.length, 10);

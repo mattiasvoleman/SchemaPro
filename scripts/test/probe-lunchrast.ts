@@ -639,7 +639,7 @@ async function run(owner: Client, app: import('@nestjs/common').INestApplication
     await owner.query(`UPDATE "MasterLessons" SET "endDate" = '2095-10-28' WHERE "academicYearId" = $1 AND "startTime" = '11:00'`, [year]);
     const restored = await versions.restore(two.id, admin);
     assert.deepEqual(tells(restored), monday);
-    assert.equal(restored.warnings![0]!.params['periodMany'], 1, 'both periods are said, from the first of them');
+    assert.equal((restored.warnings![0]!.params as Record<string, unknown>)['periodMany'], 1, 'both periods are said, from the first of them');
 
     // Before, the break was gone November to January and three weeks of March; after, the whole year.
     await only(window);

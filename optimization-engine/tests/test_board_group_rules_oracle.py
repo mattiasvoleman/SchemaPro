@@ -5,7 +5,8 @@ pupils), holds Max lektioner per dag to every group's own lessons and ämnesför
 the whole way:
 
   * THE WORLDS are made here, seeded: 6A, 7A and 7B, a teaching group with a pupil of each, 7B's halves (none, without pupils, or with some placed), locked lessons of any of the
-    groups, one lesson to lay, posts for a whole week, and one of the four rules: the rasts of two stages, the daily maximum, the lunch window, or one subject's distribution.
+    groups, one lesson to lay, posts for a whole week, and one of the four rules: the rasts of two stages, the daily maximum, the lunch window, or one subject's distribution. The
+    distribution's worlds are of two kinds, the second with locked lessons read with more classes (samläsning).
   * THE REQUEST IS THE GATEWAY'S OWN, built by the proxy from database rows (board-group-rules-requests.json, written by src/calendar/board-group-rules.engine.spec.ts). Which groups
     are asked, who shares pupils with whom and which halves answer for their class are read there, not here.
   * THE ANSWERS ARE THE MODEL'S, solved: the weekdays on which the one lesson may lie at its hour, and one whole week of the posts, which the gateway's check before publication
@@ -155,18 +156,51 @@ def _distribution_case(rng: random.Random) -> dict:
     return {"halves": halves, "rasts": [], "locks": locks, "lay": [lay, 40], "at": rng.choice(LAID_AT), "week": week, "spread": spread}
 
 
+def _shared_case(rng: random.Random) -> dict:
+    """Samläsning under ämnesfördelningen: as _distribution_case, but a locked lesson may be read with a class or two more, and counts in each of their posts.
+
+    A lock is [weekday, start, end, group, extra class...]. The group to lay is a class, so that lessons of others are read with it; a half of 7B takes no 7B beside it.
+    """
+    halves = rng.choice(["none", "empty", "placed"])
+    groups = _groups(halves)
+    spread = rng.choice([1, 1, 2])
+    classes = ("6A", "7A", "7B")
+    lay = rng.choice(classes)
+    taken: set[tuple[int, int]] = set()
+    held: dict[tuple[int, str], int] = {}
+    locks = []
+    for _ in range(rng.randint(5, 14)):
+        day, slot = rng.choice(DAYS), rng.randrange(len(LOCK_SLOTS))
+        group = rng.choice(groups)
+        beside = [other for other in classes if other != group and not (group in ("7B1", "7B2") and other == "7B")]
+        extras = sorted(rng.sample(beside, rng.randint(1, 2))) if rng.random() < 0.6 else []
+        of = [group, *extras]
+        if (day, slot) in taken or any(held.get((day, one), 0) >= spread for one in of) or (lay in of and sum(held.get((other, lay), 0) >= spread for other in DAYS) >= 4):
+            continue
+        taken.add((day, slot))
+        for one in of:
+            held[(day, one)] = held.get((day, one), 0) + 1
+        start, minutes = LOCK_SLOTS[slot]
+        locks.append([day, start, start + minutes, *of])
+    room = {group: sum(spread - held.get((day, group), 0) for day in DAYS) for group in groups}
+    week = [[group, sum(group in lock[3:] for lock in locks) + min(rng.randint(1, 2), room[group]), 40] for group in groups if group != lay and room[group] > 0]
+    return {"halves": halves, "rasts": [], "locks": locks, "lay": [lay, 40], "at": rng.choice(LAID_AT), "week": week, "spread": spread, "shared": True}
+
+
 def _worlds() -> list[dict]:
     rng = random.Random(SEED)
     rasts = [_case(rng) for _ in range(CASES)]
     caps = random.Random(SEED + 1)
     lunches = random.Random(SEED + 2)
     spreads = random.Random(SEED + 3)
+    shared = random.Random(SEED + 4)
     return [
         *rasts,
         *WRITTEN,
         *(_cap_case(caps) for _ in range(RULE_CASES)),
         *(_lunch_case(lunches) for _ in range(RULE_CASES)),
         *(_distribution_case(spreads) for _ in range(RULE_CASES)),
+        *(_shared_case(shared) for _ in range(RULE_CASES)),
     ]
 
 
@@ -243,7 +277,7 @@ def _week(request: dict, held: list[list] | None) -> list[list] | None:
 def _dump(cases: list[dict]) -> str:
     about = (
         "A school with a teaching group of three classes and a class in halves, under one of four day rules: the weekdays the engine lets one lesson lie on at its hour (engine), and one week it lays of the posts (solved, "
-        "[weekday, start, end, post]). Written by optimization-engine/tests/test_board_group_rules_oracle.py (BOARD_GROUP_RULES_WRITE=1) and read by src/calendar/board-group-rules.engine.spec.ts."
+        "[weekday, start, end, post]). A locked lesson may be read with more classes (samläsning). Written by optimization-engine/tests/test_board_group_rules_oracle.py (BOARD_GROUP_RULES_WRITE=1) and read by src/calendar/board-group-rules.engine.spec.ts."
     )
     return f'{{"about":{json.dumps(about, ensure_ascii=False)},"cases":[\n' + ",\n".join(json.dumps(case, separators=(",", ":")) for case in cases) + "\n]}\n"
 
@@ -268,7 +302,7 @@ def test_the_fixture_is_what_the_engine_says(monkeypatch: pytest.MonkeyPatch) ->
         FIXTURE.write_text(_dump(cases), encoding="utf-8")
     assert FIXTURE.read_text(encoding="utf-8") == _dump(cases), "Run with BOARD_GROUP_RULES_WRITE=1 and ask the gateway again."
     # The worlds ask something: of each rule, days refused and days taken, and weeks that exist.
-    for kind, asked in (("rasts", lambda case: case["rasts"]), ("cap", lambda case: "cap" in case), ("lunch", lambda case: "lunch" in case), ("spread", lambda case: "spread" in case)):
+    for kind, asked in (("rasts", lambda case: case["rasts"]), ("cap", lambda case: "cap" in case), ("lunch", lambda case: "lunch" in case), ("spread", lambda case: "spread" in case), ("shared", lambda case: "shared" in case)):
         of_kind = [case for case in cases if asked(case)]
         refused = sum(len(DAYS) - len(case["engine"]) for case in of_kind)
         assert 10 < refused < len(of_kind) * len(DAYS) - 10, (kind, refused)

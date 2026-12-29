@@ -140,6 +140,13 @@ describe('a stretch a rule shuts', () => {
     expect(closedAt(world, 3, 540).kind).not.toBe('CLOSED');
   });
 
+  it('is a förläggning in the lesson’s room, when no other room is left, named PLACEMENT with what holds it (L2e)', () => {
+    const row = { id: 'row:post:0', dayOfWeek: 3, startMinutes: 540, endMinutes: 600, groupIds: ['c9'], roomId: mover.roomId!, subjectId: 'idh', subjectName: 'Idrott', groupName: 'C9', postId: 'post' };
+    const world = worldOf({ placementLocks: [row] }, ROOMS.filter((room) => room.id === mover.roomId));
+    expect(closedAt(world, 3, 540)).toEqual({ kind: 'CLOSED', code: 'PLACEMENT', params: expect.objectContaining({ resource: 'ROOM', className: 'C9', subjectName: 'Idrott', day: 3, start: '09:00', end: '10:00' }) });
+    expect(closedAt(world, 3, 660).kind).not.toBe('CLOSED');
+  });
+
   it("is the class's meal, named LUNCH", () => {
     const sittings = [{ studentGroupId: mover.studentGroupId, dayOfWeek: 4, startMinutes: 660, endMinutes: 690 }];
     const world = worldOf({ sittings });
@@ -769,6 +776,7 @@ describe('the words of a closed start', () => {
     TEACHER_DAYS: true,
     TEACHER_LUNCH: true,
     TEACHER_DAILY_REST: true,
+    PLACEMENT: true,
     AVAILABILITY: true,
     CHANGEOVER: true,
   };

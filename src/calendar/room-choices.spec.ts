@@ -221,6 +221,15 @@ describe('the room chooser, against a brute force on the hourly school', () => {
     expect(at(['r2'], new Map([['r2', [sibling]]]))).toMatchObject({ state: 'BUSY', shared: true, rank: null, occupants: 1, occupant: { lessonId: 'sibling', className: 'C2' } });
   });
 
+  it('shuts a room a förläggning holds then, though no lesson stands in it, and says that is why (L2e)', () => {
+    const lesson = { ...base.data.lessons.find((entry) => entry.dayOfWeek === 1)!, roomId: 'r1' };
+    const row = { id: 'row:post:0', dayOfWeek: 3, startMinutes: 540, endMinutes: 600, groupIds: ['c9'], roomId: 'r2', subjectId: 'idh', subjectName: 'Idrott', groupName: 'C9', postId: 'post' };
+    const world = worldOf({ lessons: [lesson], placementLocks: [row] });
+    const choices = roomChoicesOf(world, subjectOf(world, lesson), 3, 540);
+    expect(choices.find((choice) => choice.roomId === 'r2')).toMatchObject({ state: 'CLOSED', closedBy: 'PLACEMENT', rank: null, occupant: null });
+    expect(choices.filter((choice) => choice.roomId !== 'r2').map((choice) => choice.state)).toEqual(['FREE', 'FREE', 'FREE', 'FREE']);
+  });
+
   it('names the other school that holds a room, and does not say a hold is a lesson', () => {
     const lesson = base.data.lessons[0]!;
     const hold = { resourceKind: 'ROOM' as const, resourceId: 'r2', dayOfWeek: 4, startTime: '09:00', endTime: '10:00', schools: ['Södra skolan'], kind: 'ROOM_LENT' as const };

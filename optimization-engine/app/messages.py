@@ -1001,6 +1001,11 @@ MESSAGES: dict[str, str] = {
         "08:00–18:00} "
         "OVER_DEMAND {the post has no lesson of that length left once its locked lessons are "
         "counted} "
+        "OVER_DEMAND_SHARED {the class already gets this lesson through a shared lesson, "
+        "{sharedSubject} with {sharedClass} on {sharedDay, select, 1 {Monday} 2 {Tuesday} "
+        "3 {Wednesday} 4 {Thursday} 5 {Friday} 6 {Saturday} 7 {Sunday} other {day {sharedDay}}} "
+        "{sharedStart}–{sharedEnd}{sharedMore, plural, =0 {} one { (and # shared lesson more)} "
+        "other { (and # shared lessons more)}}, so the placement can be removed} "
         "other {it cannot stand there}}."
     ),
     # Sent by the GATEWAY too, beside the engine's line that names a placed lesson in the
@@ -1046,6 +1051,20 @@ MESSAGES: dict[str, str] = {
         "while {other}, which takes the same times in other weeks, still has all of its lessons "
         "to place. Lock the two blocks together, or unlock {block}. Blocks of one entry each have "
         "no block card: select the lessons of both with shift-click and lock them together."
+    ),
+    # Sent by the GATEWAY, about a block that counts a shared lesson one of its classes sits as
+    # an extra group (src/optimization/parallel-blocks.ts): the school does not see it under that
+    # class. `other` is the block on the same times, or NONE.
+    "BLOCK_PARTLY_LOCKED_BY_SHARED": (
+        "{block} has {locked, plural, one {# lesson} other {# lessons}} that Generera keeps while the "
+        "rest of the block is still to be placed, among them a shared lesson that {forClass} already "
+        "gets: {sharedSubject} with {sharedClass} on {sharedDay, select, 1 {Monday} 2 {Tuesday} "
+        "3 {Wednesday} 4 {Thursday} 5 {Friday} 6 {Saturday} 7 {Sunday} other {day {sharedDay}}} "
+        "{sharedStart}–{sharedEnd}{sharedMore, plural, =0 {} one { (and # shared lesson more)} "
+        "other { (and # shared lessons more)}}. Take {forClass} out of the shared lesson, lock the "
+        "block's other lessons, or take {sharedSubject} for {forClass} out of the block."
+        "{other, select, NONE {} other { {block} takes the same times as {other}, which still has "
+        "all of its lessons to place.}}"
     ),
     # Refused by the gateway before this engine is called, as a 400 like the
     # block sentences above. `block` takes the times of `other`.
@@ -1147,6 +1166,17 @@ MESSAGES: dict[str, str] = {
         "The lesson lies on a break of {className} {day, select, 1 {on Monday} 2 {on Tuesday} 3 "
         "{on Wednesday} 4 {on Thursday} 5 {on Friday} other {on day {day}}}: {rast} {start}–{end}. "
         "Generera lays no lesson on a break, but a locked lesson stays there."
+    ),
+    # Sent by the GATEWAY beside a hand edit, a move or a swap that lays a lesson on a
+    # förläggning (day-rules-judge.ts, placement-locks.ts rowParams): the board's proposals
+    # are refused it and a person's own change is told. A warning, never a refusal.
+    "LESSON_ON_PLACEMENT": (
+        "{resource, select, TEACHER {The teacher has} ROOM {The room has} PUPILS {Pupils of the "
+        "class have} other {The class has}} a placed lesson {near, select, 1 {so close that "
+        "changing clothes or the time between lessons does not fit} other {then}}: {subjectName} "
+        "with {className}, {day, select, 1 {Monday} 2 {Tuesday} 3 {Wednesday} 4 {Thursday} 5 "
+        "{Friday} other {day {day}}} {start}–{end}. Generera refuses as long as a lesson Generera "
+        "keeps clashes with a placed one: move one of them."
     ),
     # Sent by the GATEWAY beside a hand edit that leaves a class's day with a
     # lesson after a rast that asks for one before it, and none before it

@@ -71,6 +71,7 @@ const ready = (overrides: Record<string, unknown> = {}): PrepareResult =>
     storedRules: null,
     anonMaps,
     besidePosts: [],
+    overPosts: [],
     handovers: [],
     ...overrides,
   }) as unknown as PrepareResult;

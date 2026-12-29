@@ -970,6 +970,16 @@ describe('PublicationsService (DIRECT)', () => {
     expect(preview.needsAcknowledgement).toBe(true);
   });
 
+  it('has the check of a class with more lessons than its post gives through a shared lesson among the checks of a preview, as information (PUB_SHARED_OVER)', async () => {
+    tx.masterLesson.findMany.mockResolvedValue([lesson({ studentGroupId: 'other', studentGroup: { name: '7A' }, extraGroups: [{ studentGroupId: 'grp' }] }), lesson({ id: 'm2', dayOfWeek: 3 })]);
+    const post = { studentGroupId: 'grp', subjectId: 'sub', lessonsPerWeek: 1, recurrence: 'ALL_WEEKS', startDate: null, endDate: null, studentGroup: { name: '7B' } };
+    tx.teachingRequirement.findMany.mockImplementation((async ({ select }: { select: Record<string, unknown> }) => (select['studentGroup'] && select['lessonsPerWeek'] ? [post] : [])) as never);
+
+    const preview = await service.preview({ academicYearId: YEAR_ID }, testUser());
+
+    expect(preview.gates.find((gate) => gate.code === 'PUB_SHARED_OVER')).toMatchObject({ severity: 'INFO', count: 1 });
+  });
+
   it('answers the defaults for a school with no settings row', async () => {
     await expect(service.settings(testUser())).resolves.toMatchObject({
       publishMode: 'DIRECT',

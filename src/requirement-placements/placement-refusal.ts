@@ -37,6 +37,11 @@ export function placementRefusalText(reason: PlacementRefusalReason, params?: Pl
       return 'Lektionen ligger utanför skoldagen: måndag till fredag 08:00–18:00, på hel femminutersruta.';
     case 'OVER_DEMAND':
       return 'Postens lektioner är redan lagda av låsta lektioner i grundschemat. Ta bort en förläggning eller lås upp lektionen.';
+    case 'OVER_DEMAND_SHARED': {
+      const more = Number(params?.['sharedMore'] ?? 0);
+      const lessons = more > 0 ? ` (och ${more} ${more === 1 ? 'samläst lektion' : 'samlästa lektioner'} till)` : '';
+      return `Klassen får redan lektionen genom en samläst lektion, ${params?.['sharedSubject']} med ${params?.['sharedClass']} ${DAYS[Number(params?.['sharedDay'])] ?? ''} ${params?.['sharedStart']}–${params?.['sharedEnd']}${lessons}. Förläggningen kan tas bort.`;
+    }
     case 'PAIR_ROOM':
       return 'Udda och jämna veckor av samma längd är en lektion på två platser, och båda platserna måste ha en sal. Välj sal för båda halvorna, eller välj varje vecka och låt motorn välja sal.';
     case 'BLOCK':
@@ -90,6 +95,12 @@ export function placementRefusalText(reason: PlacementRefusalReason, params?: Pl
       return `Läraren skulle inte få sin lunch den dagen${params?.['minutes'] ? ` (${params['minutes']} minuter)` : ''}.`;
     case 'TEACHER_DAILY_REST':
       return `Läraren skulle få för kort vila mellan två skoldagar${params?.['minutes'] ? ` (${params['minutes']} minuter krävs)` : ''}.`;
+    case 'PLACEMENT': {
+      const who = ({ TEACHER: 'Läraren har', ROOM: 'Salen har', GROUP: 'Klassen har', PUPILS: 'Elever i klassen har' } as Record<string, string>)[String(params?.['resource'])] ?? 'Läraren, salen eller klassen har';
+      const when = params?.['near'] !== undefined ? 'så nära att ombytet eller tiden mellan lektionerna inte får plats' : 'då';
+      const which = params?.['className'] === undefined ? '' : `: ${params['subjectName']} ${params['className']} ${DAYS[Number(params['day'])] ?? ''} ${params['start']}–${params['end']}`;
+      return `${who} en förlagd lektion ${when}${which}.`;
+    }
     case 'OTHER_SCHOOL':
       return `Läraren eller salen är upptagen vid ${params?.['schools'] ?? 'en annan skola'} den här tiden.`;
   }

@@ -228,11 +228,13 @@ export async function readSwapData(
           maxLessonsPerDay: true,
           minDaysBetween: true,
           subject: { select: { maxLessonsPerDay: true, minDaysBetween: true } },
+          // How many förläggningar the post has: a count joined into this statement, so that a school without any reads no rows below and no statement more (L2e).
+          _count: { select: { placements: true } },
         },
       })),
       unasked(() => tx.teachingBlock.findMany({
         where: { academicYearId },
-        select: { id: true, sameTimesAsBlockId: true },
+        select: { id: true, sameTimesAsBlockId: true, _count: { select: { placements: true } } },
       })),
       tx.studentGroup.findMany({
         where: { academicYearId },
@@ -412,7 +414,9 @@ export async function readSwapData(
   // A post's ämnesfördelning and a teacher's day count the förläggningar, as the day cap does. A school with a lunch rule or a day cap read them above; one with a rule
   // of either of these two and neither of those reads them here, and a school with none of the four reads nothing.
   const weekRules = hasWeekRules(snapshotPosts, teacherRules) || teacherTimes.size > 0;
-  const rowReads = lunchYear ?? (weekRules || asksALessonBefore(rastRows) ? await readLunchYear(tx, { academicYearId, schoolId }) : null);
+  // And the clash rule holds every förläggning (L2e): a year that has any is read for that alone. The counts are absent in a mocked read, which has none.
+  const placed = [...postRows, ...blockRows].some((row) => (row._count?.placements ?? 0) > 0);
+  const rowReads = lunchYear ?? (weekRules || asksALessonBefore(rastRows) || placed ? await readLunchYear(tx, { academicYearId, schoolId }) : null);
 
   return {
     schoolId,
@@ -421,7 +425,7 @@ export async function readSwapData(
     basis,
     lessons,
     posts: snapshotPosts,
-    blocks: blockRows,
+    blocks: blockRows.map(({ id, sameTimesAsBlockId }) => ({ id, sameTimesAsBlockId })),
     groups,
     rosters,
     constraints: constraintRows.map(constraintOf),

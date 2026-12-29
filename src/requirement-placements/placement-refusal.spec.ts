@@ -37,6 +37,19 @@ describe('placementRefusalText', () => {
   });
 });
 
+describe('OVER_DEMAND_SHARED (samläsning)', () => {
+  const params = { sharedSubject: 'Idrott', sharedClass: '7A', sharedDay: 1, sharedStart: '10:00', sharedEnd: '11:00', sharedMore: 0 };
+
+  it('names the shared lesson the class already gets the hour from, and what can be done', () => {
+    expect(placementRefusalText('OVER_DEMAND_SHARED', params)).toBe('Klassen får redan lektionen genom en samläst lektion, Idrott med 7A måndag 10:00–11:00. Förläggningen kan tas bort.');
+  });
+
+  it('says how many more there are', () => {
+    expect(placementRefusalText('OVER_DEMAND_SHARED', { ...params, sharedMore: 1 })).toContain('(och 1 samläst lektion till)');
+    expect(placementRefusalText('OVER_DEMAND_SHARED', { ...params, sharedMore: 2 })).toContain('(och 2 samlästa lektioner till)');
+  });
+});
+
 describe('placementRefusedConflict', () => {
   it('is a 409 whose params are flat: the row\'s index, the reason and what the reason carries', () => {
     const conflict = placementRefusedConflict({ index: 2, ok: false, reason: 'TEACHER', params: other });

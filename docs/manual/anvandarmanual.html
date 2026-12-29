@@ -4626,6 +4626,21 @@
       föråldrade.</li>
   </ul>
   <p>
+    <strong>Förläggningen håller sin plats.</strong> En förläggning räknas som
+    en lektion redan innan den är inskriven i grundschemat: <em>Möjliga
+    tider</em>, byten och bytkedjor, <em>Gör plats</em> och <em>Lägg det som
+    går</em> lägger ingenting på den, varken för läraren, för salen eller för
+    eleverna. Halvklasser som går udda och jämna veckor delar tid som vanligt,
+    och blockets lektioner ligger parallellt. Flyttar eller lägger du själv en
+    lektion på en förläggning går det, men meddelandet säger vilken lektion det
+    gäller och länkar till den (<span class="ui">Visa förläggningen</span>; i
+    <span class="ui">Flera på en gång</span> står meddelandet utan länk):
+    <em>Generera</em> vägrar så länge en lektion som Generera behåller krockar
+    med en förläggning, så flytta en av dem. Kring en förläggning med sal
+    kräver <em>Generera</em> ingen växlingstid av en lektion den behåller, och
+    då sägs inget om den. Brädets förslag lämnar ändå växlingen.
+  </p>
+  <p>
     Har läsåret inget grundschema ännu har sidan <span class="ui">Grundschema</span>
     två åtgärder: <span class="ui">Generera schema</span> och
     <span class="ui">Lägg ut lektioner för hand</span>, som öppnar
@@ -7424,10 +7439,54 @@
     den andra slutar. Går den andra veckor, till exempel bara en termin eller
     bara udda veckor, fyller Generera posten utan att räkna den, och de veckor
     den går får klassen fler lektioner än posten ger. Svaret nämner då klass,
-    ämne, lektion och veckor, och <span class="ui">Generera schema</span> frågar
+    ämne, lektion och veckor, för en samläst lektion även klassen den ligger
+    under, och <span class="ui">Generera schema</span> frågar
     innan körningen startar. Vill du inte ha det så: ändra lektionens veckor
     eller postens, eller parkera lektionen. Har det redan hänt säger kontrollen
     före publiceringen det (5.6).
+  </p>
+  <p>
+    <strong>En samläst lektion räknas för varje klass.</strong> En lektion som
+    har en klass och en eller flera klasser till
+    (<em>Måste också vara ledig för</em> i dialogen som lägger till den) räknas
+    mot posten i ämnet för var och en av klasserna: har 7B en post i samma ämne
+    lägger Generera den inte en gång till för 7B. Samma villkor som för andra
+    lektioner gäller: lektionens längd, veckor och perioder ska passa posten,
+    och på en delad post läraren. Elever som lagts till en och en räknas inte
+    som en klass. Går en samläst lektion andra veckor än posten räknas den inte
+    mot den andra klassens post, varken i fördelningsreglerna eller i ett
+    parallellt block. Brickorna under <span class="ui">Att lägga</span>,
+    <span class="ui">Håll resten</span> och <span class="ui">Lås upp</span>
+    räknar likadant. Det gör ämnets fördelningsregler (4.1) också: lektionens
+    dag räknas i varje klass post, i brädets förslag, i varningarna när du
+    ändrar en lektion och i kontrollen före publicering.
+  </p>
+  <p>
+    Lektionen är lagd på den andra klassen. Den syns på brädet när du filtrerar
+    på 7B, men den står inte i 7B:s postdialog. En vecka kan därför nekas av en
+    lektion som du inte letar efter, och då namnger meningen den: ämne, den
+    andra klassen, dag och tid. Det sker i två fall, och
+    <span class="ui">Kontrollera veckan</span> säger det innan någon kör
+    Generera:
+  </p>
+  <ul>
+    <li><strong>En förläggning i 7B när den samlästa lektionen redan fyller
+      posten</strong> (<em>Klassen får redan lektionen genom en samläst
+      lektion …</em>). Ta bort förläggningen. Vill du att 7B ska ha en egen
+      lektion dessutom, höj postens antal lektioner eller ta bort 7B ur den
+      samlästa lektionen.</li>
+    <li><strong>Ett parallellt block med en post som den samlästa lektionen
+      svarar för</strong>. Blocket läggs som en helhet, så det räknas då som
+      delvis lagt. Ta bort klassen ur den samlästa lektionen, lås blockets
+      övriga lektioner, eller ta ämnet för klassen ur blocket.</li>
+  </ul>
+  <p>
+    Får en klass fler lektioner än posten ger och någon av dem är samläst under
+    en annan klass, säger <span class="ui">Kontrollera veckan</span> det: klass,
+    ämne, hur många lektioner klassen får, hur många posten ger och vilken
+    lektion som är samläst. Det är en upplysning: veckan går att generera, och
+    Generera lägger inget mer för posten. Kontrollen före publicering (5.6)
+    säger detsamma, räknat vecka för vecka, och varken varnar eller stoppar.
   </p>
   <p>
     Byter en timplanspost lärare från ett datum längre fram säger kontrollen
@@ -8335,8 +8394,10 @@
       lektionen där läggs den i den salen.</li>
     <li><strong>Randig ruta med ett ord</strong>, till exempel
       <em>Ramtid</em>, <em>Lunch</em>, <em>Årskursregel</em>, <em>Annan
-      skola</em>, <em>Skoldagens kant</em> eller <em>Inte tillgänglig</em>. En regel stänger tiden, vad
-      som än ligger där. En tid som skulle kräva <em>Lägg ändå</em> (nedan)
+      skola</em>, <em>Förlagd lektion</em>, <em>Skoldagens kant</em> eller <em>Inte tillgänglig</em>. En regel stänger tiden, vad
+      som än ligger där. <em>Förlagd lektion</em> är en förläggning (4.2) som
+      har läraren, salen eller eleverna då, också innan den är inskriven i
+      grundschemat. En tid som skulle kräva <em>Lägg ändå</em> (nedan)
       ritas som stängd och erbjuds aldrig här.</li>
     <li><strong>Ruta med ram och namn, till exempel <em>Matte 7A i
       vägen</em>.</strong> Precis en lektion som går att flytta håller tiden.
@@ -10266,12 +10327,16 @@
       skolans regler i det senast tillämpade schemaförslaget när du godtagit
       dem och inget publicerats sedan (5.9), och krockar
       med huvudmannens andra skolor: delade lärare och lånade eller utlånade
-      salar (2.5). Varje
+      salar (2.5). Förläggningar (4.2) som krockar med en lektion i
+      grundschemat som Generera behåller nämns som upplysning: publiceringen
+      stoppas inte, men Generera vägrar köra tills krocken är borta. Varje
       kontroll visar upp till 20 av de lektioner eller dagar den gäller.
       Lektioner i ett parallellt block som inte står på samma tider som resten
       av blocket nämns också, efter blockets namn. Det är bara information: det
       varnar inte och stoppar inte, eftersom ett schema med ett delat block
-      kan vara precis vad skolan vill. Likaså fördelningsreglerna och lärarens
+      kan vara precis vad skolan vill. Likaså en klass som någon vecka får fler
+      lektioner än posten ger genom en samläst lektion (5.2): raden namnger
+      klassen, ämnet och den samlästa lektionen. Likaså fördelningsreglerna och lärarens
       dag: de står som upplysning och går inte att ställa till att varna eller
       stoppa. De räknas vecka för vecka över publiceringens datum, på de
       lektioner den skriver, så en förläggning som ingen lektion står för räknas
@@ -10970,8 +11035,9 @@
     medlärare. Finns det då ingen lärare kvar står lektionen som
     <em>Behöver vikarie</em>; var beslutet <em>Självstudier under tillsyn</em>
     står den i stället kvar som hanterad. När du ändrar en lektion i
-    grundschemat och ändringen går ut direkt, och när en överlämning skriver
-    passen direkt, säger sidan hur många kommande pass som blev utan lärare.
+    grundschemat och ändringen går ut direkt, när en återställd version går ut
+    direkt och när en överlämning skriver passen direkt, säger sidan hur många
+    kommande pass som blev utan lärare.
     Vill du ge hen dagen, ångra beslutet.
   </p>
   <p>
@@ -14598,7 +14664,10 @@
       filen rör skapas en timplanspost av lektionerna: hur många i veckan, hur
       långa (<em>1 × 80 + 1 × 40</em> om de skiljer), läraren och medläraren,
       veckomönstret och perioden, och blocket om kolumnen <em>Block</em> nämner
-      ett och posternas lektioner och veckor stämmer. En post som redan finns
+      ett och posternas lektioner och veckor stämmer. En samläst lektion räknas
+      i varje klass post (5.2): posten för en klass med egna lektioner i ämnet
+      får också den samlästa i antal och längd, men lärare och block från
+      klassens egna. En post som redan finns
       ändras aldrig; skiljer den sig från lektionerna står det som en varning.
       Har lektionerna olika veckomönster eller perioder, fler än tre olika
       längder eller olika lärare härleds ingen post eller bara den vanligaste

@@ -511,6 +511,25 @@ describe('BoardFillService', () => {
     });
   });
 
+  it('gives the judge the year\u2019s f\u00f6rl\u00e4ggningar, in the board\u2019s own proposal and over the engine\u2019s places alike (L2e)', async () => {
+    const row = { id: 'row:post:0', dayOfWeek: 5, startMinutes: 900, endMinutes: 960, groupIds: ['c9'] };
+    const data = { ...world.data, lessons: [], posts: [], placementLocks: [row] };
+    (readSwapData as jest.Mock).mockResolvedValue(data);
+    const judged = () => Promise.all((judgeLessons as jest.Mock).mock.calls.map((call) => (call[2] as { placed?: () => Promise<unknown> }).placed?.()));
+    const rows = { placements: [row], countedByRow: new Map() };
+
+    await service.propose({ academicYearId: YEAR, scope: 'SCHOOL' }, asAdmin);
+    const proposed = await judged();
+    expect(proposed.length).toBeGreaterThan(0);
+    expect(proposed).toEqual(proposed.map(() => rows));
+
+    (judgeLessons as jest.Mock).mockClear();
+    await service.judgeLaid(tx as never, data, bricks, [{ key: keyOf(bricks[0]!), dayOfWeek: 2, startMinutes: 540, endMinutes: 600, roomId: null }]);
+    const laid = await judged();
+    expect(laid.length).toBeGreaterThan(0);
+    expect(laid).toEqual(laid.map(() => rows));
+  });
+
   describe('the places the engine laid (Fråga motorn) are held to "Max lektioner per dag" by the board', () => {
     const stands = (id: string, start: number): SwapLesson => ({ id, subjectId: SUBJECT, subjectName: 'Matematik', studentGroupId: 'c1', groupName: 'C1', teacherId: `t-${id}`, coTeacherId: null, roomId: null, dayOfWeek: 1, startMinutes: start, endMinutes: start + 60, recurrence: 'ALL_WEEKS', startDate: null, endDate: null, isLocked: false, isGenerated: true, extraGroupIds: [], studentIds: [] });
     const at = (entry: TrayBrick, dayOfWeek: number, startMinutes: number) => ({ key: keyOf(entry), dayOfWeek, startMinutes, endMinutes: startMinutes + 60, roomId: null });
