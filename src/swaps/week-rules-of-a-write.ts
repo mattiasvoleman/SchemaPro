@@ -71,11 +71,12 @@ function mayLoseALessonBefore(tx: PrismaClient, written: readonly WrittenLesson[
 
 /**
  * The year as it stood before the write, and the written lessons as landings on it. `written` is every lesson the write laid or moved, as it stands now; `from` holds where each moved one
- * stood, and a lesson that stood nowhere has no entry.
+ * stood, and a lesson that stood nowhere has no entry. `rastOnly` reads what the rast rule asks and no more, of the weekdays the write leaves and lands on.
  */
-async function worldBeforeTheWrite(tx: PrismaClient, user: AuthenticatedUser, academicYearId: string, written: readonly WrittenLesson[], from: ReadonlyMap<string, SwapSlot>) {
+async function worldBeforeTheWrite(tx: PrismaClient, user: AuthenticatedUser, academicYearId: string, written: readonly WrittenLesson[], from: ReadonlyMap<string, SwapSlot>, rastOnly: boolean) {
   const alsoTeacherIds = written.flatMap((lesson) => [lesson.teacherId, lesson.coTeacherId]).filter((id): id is string => id !== null);
-  const data = await readSwapData(tx, user, academicYearId, { alsoTeacherIds });
+  const rastDays = [...new Set([...written.map((lesson) => lesson.dayOfWeek), ...[...from.values()].map((slot) => slot.dayOfWeek)])];
+  const data = await readSwapData(tx, user, academicYearId, rastOnly ? { rastDays } : { alsoTeacherIds });
   const ids = new Set(written.map((lesson) => lesson.id));
   const before = data.lessons.flatMap((lesson) => {
     if (!ids.has(lesson.id)) return [lesson];
@@ -98,7 +99,7 @@ export async function weekRulesBroughtByWrite(
   const asks = mayLoseALessonBefore(tx, written, from);
   const ruled = wroteUnderWeekRules(tx) && warnsOfWeekRules(written);
   if (!ruled && !asks) return null;
-  const { context, landings, ids } = await worldBeforeTheWrite(tx, user, academicYearId, written, from);
+  const { context, landings, ids } = await worldBeforeTheWrite(tx, user, academicYearId, written, from, !ruled);
   const worse = ruled ? context.weekRulesPassedBy(landings, ids) : null;
   if (worse !== null) return worse;
   const lost = asks ? context.rastBeforeLost(landings, ids) : null;
@@ -117,7 +118,7 @@ export async function rastBeforeWarnings(
   from: ReadonlyMap<string, SwapSlot>,
 ): Promise<DayRuleWarning[]> {
   if (!mayLoseALessonBefore(tx, written, from)) return [];
-  const { context, landings, ids } = await worldBeforeTheWrite(tx, user, academicYearId, written, from);
+  const { context, landings, ids } = await worldBeforeTheWrite(tx, user, academicYearId, written, from, true);
   const lost = context.rastBeforeLost(landings, ids);
   return lost === null ? [] : [{ code: NO_LESSON_BEFORE_RAST, params: { className: context.groupName(lost.groupId), day: lost.dayOfWeek, rast: lost.rast } }];
 }
