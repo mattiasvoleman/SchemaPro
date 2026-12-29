@@ -21,11 +21,13 @@ describe('Får publiceras: the gates, settled by the school policy', () => {
     expect(gateVerdict(items).needsAcknowledgement).toBe(true);
   });
 
-  it('gives every policy column a check, and lets only the rasts’ two checks and the day’s maximum share the lunch’s', () => {
+  it('gives every policy column a check, and lets only the parked clashes share the clashes’, and the rasts’ two checks and the day’s maximum the lunch’s', () => {
     const columns = Object.values(GATE_COLUMN).filter((column) => column !== null);
     expect([...new Set(columns)].sort()).toEqual([...GATE_POLICY_KEYS].sort());
     const shared = Object.entries(GATE_COLUMN).filter(([, column]) => column !== null && columns.indexOf(column) !== columns.lastIndexOf(column));
     expect(shared).toEqual([
+      ['PUB_CLASHES', 'gateClashes'],
+      ['PUB_PARKED_CLASHES', 'gateClashes'],
       ['PUB_LUNCH_BREAK', 'gateLunchBreak'],
       ['PUB_RAST', 'gateLunchBreak'],
       ['PUB_DAY_CAP', 'gateLunchBreak'],
