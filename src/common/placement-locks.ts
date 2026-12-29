@@ -9,8 +9,9 @@ import type { TeachingLesson } from './teacher-day';
  * read as a lesson standing at its day, start and length, in its weeks and its post's dates, with its class, subject and teachers.
  *
  * The lesson Generera writes from a row stands in the grundschema, locked and marked `fromPlacement`, and is not one of the lessons it keeps (preserved-lessons.ts): the next Generera writes it
- * again from the row, so the engine never reads it. The row is counted for it, so it is not counted beside its row: countedByRowOf says which row each of them is counted by. A row that has not
- * been written in, or whose lesson is parked, counts where it stands; a lesson whose row is gone counts as the lesson on the board it is (the lunch rule, as before, counts no written lesson).
+ * again from the row, so the engine never reads it. The row is counted for it, so it is not counted beside its row: countedByRowOf says which row each of them is counted by. A lesson whose row
+ * is gone counts as the lesson on the board it is. Where a lesson no longer says what its row says (the förläggning was moved, the post changed teacher or length, the lesson was parked) the rules
+ * of a week and a day are held in two weeks, the one on the board and the one the next Generera lays (ruledWeeksOf); the class's lunch rule counts the rows, as locks, and no written lesson.
  *
  * THE ROWS AND THE WRITTEN LESSONS ARE READ IN ONE STATEMENT FOR THE WHOLE YEAR, by readLunchYear (lunch-year-reads.ts), with the school's other lunch reads: the judge asks in every school with
  * a lunch rule, and a change of many lessons has a budget of statements (mass-edit.dto.ts). This file holds the shape of a row, how it becomes a lock (placementLockOfRow) and the pairing.
@@ -24,6 +25,8 @@ import type { TeachingLesson } from './teacher-day';
 /** A förläggning as a lock of its weekday: the shape the lunch rule's locks have (swaps/lunch-break.ts, WindowedLock). */
 export interface PlacementLock {
   id: string;
+  /** Sent as a pinned lesson (no room, or a block's): the engine pads it with its class's corridor, as it does a lesson it places. */
+  pinned?: boolean;
   dayOfWeek: number;
   startMinutes: number;
   endMinutes: number;
@@ -39,6 +42,7 @@ export interface PlacementLock {
 
 export interface PlacementRow {
   id: string;
+  pinned?: boolean;
   dayOfWeek: number;
   startTime: Date;
   minutes: number;
@@ -88,6 +92,7 @@ export interface WrittenLesson {
 interface Held {
   dayOfWeek: number;
   startMinutes: number;
+  endMinutes: number;
   recurrence: LessonRecurrence;
   startDate: string | null;
   endDate: string | null;
@@ -102,6 +107,7 @@ const sameTeachersAndWeeks = (a: Held, b: Held): boolean =>
 const byContent = (a: Held, b: Held): number =>
   a.dayOfWeek - b.dayOfWeek ||
   a.startMinutes - b.startMinutes ||
+  a.endMinutes - b.endMinutes ||
   compare(a.recurrence, b.recurrence) ||
   compare(a.startDate ?? '', b.startDate ?? '') ||
   compare(a.endDate ?? '', b.endDate ?? '') ||
@@ -110,46 +116,54 @@ const byContent = (a: Held, b: Held): number =>
 
 const compare = (a: string, b: string): number => (a < b ? -1 : a > b ? 1 : 0);
 
+const heldOfRow = (row: PlacementLock): Held & { id: string } => ({
+  id: row.id,
+  dayOfWeek: row.dayOfWeek,
+  startMinutes: row.startMinutes,
+  endMinutes: row.endMinutes,
+  recurrence: row.window?.recurrence ?? 'ALL_WEEKS',
+  startDate: row.window?.startDate ?? null,
+  endDate: row.window?.endDate ?? null,
+  teacherId: row.teacherId ?? null,
+  coTeacherId: row.coTeacherId ?? null,
+});
+
+const sameLength = (a: Held, b: Held): boolean => a.endMinutes - a.startMinutes === b.endMinutes - b.startMinutes;
+const atTheSameTime = (a: Held, b: Held): boolean => a.dayOfWeek === b.dayOfWeek && a.startMinutes === b.startMinutes && sameTeachersAndWeeks(a, b);
+
+/** The order a row is chosen in: each agreement, and within it the row of the lesson's length first. */
+const AGREEMENTS: ReadonlyArray<(lesson: Held, row: Held) => boolean> = [atTheSameTime, sameTeachersAndWeeks, () => true].flatMap((agrees) => [
+  (lesson: Held, row: Held) => agrees(lesson, row) && sameLength(lesson, row),
+  agrees,
+]);
+
 /**
- * WHICH ROW EACH WRITTEN LESSON IS COUNTED BY (written lesson's id -> row's id). A lesson and a row go together only when they have the class, the subject and the length; then, in this order: a
- * row that says just what the lesson does, a row of the lesson's teachers and weeks (the förläggning was moved in time), any other. The teachers are no more than the order: a lesson left with a
- * teacher who has handed the post over is still the post's, and would otherwise be counted beside its row. Lessons on the board are served before those on the tray.
+ * WHICH ROW EACH WRITTEN LESSON IS COUNTED BY (written lesson's id -> row's id): the row the next Generera writes in the lesson's place. A lesson and a row go together when they have the class and
+ * the subject. Which of several is chosen by what they hold, in this order: a row that says the lesson's day, time, teachers and weeks (the förläggning stands where it did), a row of the lesson's
+ * teachers and weeks (it was moved in time), any other; within each of the three the row of the lesson's length first. The teachers are no more than the order: a lesson left with a teacher who has
+ * handed the post over is still the post's. Lessons on the board are served before those on the tray.
  */
 export function countedByRowOf(rows: readonly PlacementLock[], written: readonly WrittenLesson[]): Map<string, string> {
   const counted = new Map<string, string>();
   if (rows.length === 0 || written.length === 0) return counted;
-  const keyOf = (groupId: string, subjectId: string | undefined, minutes: number): string => `${groupId}|${subjectId ?? ''}|${minutes}`;
+  const keyOf = (groupId: string, subjectId: string | undefined): string => `${groupId}|${subjectId ?? ''}`;
   const open = new Map<string, Array<Held & { id: string }>>();
   for (const row of rows) {
-    const held: Held & { id: string } = {
-      id: row.id,
-      dayOfWeek: row.dayOfWeek,
-      startMinutes: row.startMinutes,
-      recurrence: row.window?.recurrence ?? 'ALL_WEEKS',
-      startDate: row.window?.startDate ?? null,
-      endDate: row.window?.endDate ?? null,
-      teacherId: row.teacherId ?? null,
-      coTeacherId: row.coTeacherId ?? null,
-    };
+    const held = heldOfRow(row);
     for (const groupId of row.groupIds) {
-      const key = keyOf(groupId, row.subjectId, row.endMinutes - row.startMinutes);
+      const key = keyOf(groupId, row.subjectId);
       const list = open.get(key);
       if (list) list.push(held);
       else open.set(key, [held]);
     }
   }
   for (const list of open.values()) list.sort(byContent);
-  const agreements: ReadonlyArray<(lesson: WrittenLesson, row: Held) => boolean> = [
-    (lesson, row) => lesson.dayOfWeek === row.dayOfWeek && lesson.startMinutes === row.startMinutes && sameTeachersAndWeeks(lesson, row),
-    sameTeachersAndWeeks,
-    () => true,
-  ];
   const ordered = [...written].sort(byContent);
   for (const parked of [false, true]) {
-    for (const agrees of agreements) {
+    for (const agrees of AGREEMENTS) {
       for (const lesson of ordered) {
         if (lesson.parked !== parked || counted.has(lesson.id)) continue;
-        const list = open.get(keyOf(lesson.groupId, lesson.subjectId, lesson.endMinutes - lesson.startMinutes));
+        const list = open.get(keyOf(lesson.groupId, lesson.subjectId));
         const at = list?.findIndex((row) => agrees(lesson, row)) ?? -1;
         if (at >= 0) counted.set(lesson.id, list!.splice(at, 1)[0]!.id);
       }
@@ -158,12 +172,57 @@ export function countedByRowOf(rows: readonly PlacementLock[], written: readonly
   return counted;
 }
 
+/** The written lessons that do not say what their row says: another day, time, length, teacher or weeks, or on the tray. */
+export function apartOf(rows: readonly PlacementLock[], written: readonly WrittenLesson[], countedByRow: ReadonlyMap<string, string>): Set<string> {
+  const apart = new Set<string>();
+  if (countedByRow.size === 0) return apart;
+  const rowById = new Map(rows.map((row) => [row.id, heldOfRow(row)]));
+  for (const lesson of written) {
+    const row = rowById.get(countedByRow.get(lesson.id) ?? '');
+    if (row && (lesson.parked || !(atTheSameTime(lesson, row) && sameLength(lesson, row)))) apart.add(lesson.id);
+  }
+  return apart;
+}
+
+/** A written lesson and the förläggning counted for it, and whether the two say different things. */
+export interface Pair {
+  lessonId: string;
+  rowId: string;
+  apart: boolean;
+}
+
+export const pairsOf = (countedByRow: ReadonlyMap<string, string> | undefined, apart: ReadonlySet<string> | undefined): Pair[] =>
+  [...(countedByRow ?? [])].map(([lessonId, rowId]) => ({ lessonId, rowId, apart: apart?.has(lessonId) === true }));
+
+/** A week a rule is held in: which lessons and förläggningar it does not count (by id; a row's is `row:…`). */
+export interface RuledWeek {
+  key: 'NEXT' | 'NOW';
+  skips(id: string): boolean;
+}
+
+/**
+ * THE TWO WEEKS A RULE IS HELD IN. NEXT is the week the next Generera lays: every förläggning where its row says, and the lessons no row is counted for. NOW is the week on the board: every lesson
+ * where it stands, with its own teacher and length, and the förläggningar no lesson is written from. A proposal of the computer's is refused, and a person's own change told, when it breaks a rule
+ * more than before in either.
+ *
+ * Where every pair says the same the two are one, and NEXT is asked alone. NOW is asked too when a pair does not (`apart`), or when the change itself moves a lesson of a pair (`changed`).
+ */
+export function ruledWeeksOf(pairs: readonly Pair[]): (changed?: Iterable<string | null>) => readonly RuledWeek[] {
+  const lessons = new Set(pairs.map((pair) => pair.lessonId));
+  const rows = new Set(pairs.map((pair) => pair.rowId));
+  const apart = pairs.some((pair) => pair.apart);
+  const next: RuledWeek = { key: 'NEXT', skips: (id) => lessons.has(id) };
+  const now: RuledWeek = { key: 'NOW', skips: (id) => rows.has(id) };
+  return (changed = []) => (apart || [...changed].some((id) => id !== null && lessons.has(id)) ? [next, now] : [next]);
+}
+
 /** A row as the lock the lunch rule reads. */
 export function placementLockOfRow(row: PlacementRow): PlacementLock {
   const start = minutesOf(row.startTime);
   return {
     // A prefix, so that a row is never taken for a lesson that leaves.
     id: `row:${row.id}`,
+    ...(row.pinned ? { pinned: true } : {}),
     dayOfWeek: row.dayOfWeek,
     startMinutes: start,
     endMinutes: start + row.minutes,

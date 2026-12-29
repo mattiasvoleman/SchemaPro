@@ -1,6 +1,6 @@
 import { Prisma, type LessonRecurrence, type PrismaClient } from '@prisma/client';
 import { toNioarigSpan, type GradeNumbering } from './grade-numbering';
-import { countedByRowOf, placementLockOfRow, type PlacementLock, type WrittenLesson } from './placement-locks';
+import { apartOf, countedByRowOf, placementLockOfRow, type PlacementLock, type WrittenLesson } from './placement-locks';
 
 /*
  * WHAT THE LUNCH RULE READS OF A SCHOOL'S YEAR BESIDES ITS LESSONS, IN ONE STATEMENT (E7a, stängda timmar och ramtid).
@@ -43,6 +43,8 @@ export interface LunchYearReads {
   placements: PlacementLock[];
   /** The written lessons a row is counted for: the lesson's id and the row's (countedByRowOf). Such a lesson is not counted beside the row. */
   countedByRow: ReadonlyMap<string, string>;
+  /** Those of them that do not say what their row says (apartOf): where the week on the board and the week the next Generera lays differ. */
+  apart: ReadonlySet<string>;
   reservations: ReservationRow[];
   frames: FrameRow[];
   /** The school's servings (lunchsittningar), school-wide: the years they hold (NIOARIG), the weekday (none: every teaching day) and the hours. */
@@ -76,14 +78,14 @@ export async function readLunchYear(tx: PrismaClient, input: { academicYearId: s
   const { academicYearId, schoolId } = input;
   const rows = await tx.$queryRaw<Row[]>(Prisma.sql`
     SELECT 'P' AS "kind", p."id"::text AS "id", p."dayOfWeek", p."startTime", NULL::time AS "endTime", p."minutes", p."recurrence"::text AS "recurrence",
-           r."studentGroupId"::text AS "studentGroupId", r."startDate", r."endDate", NULL::int AS "low", NULL::int AS "high", NULL::text AS "numbering", r."subjectId"::text AS "subjectId",
+           r."studentGroupId"::text AS "studentGroupId", r."startDate", r."endDate", (CASE WHEN p."roomId" IS NULL THEN 1 ELSE 0 END)::int AS "low", NULL::int AS "high", NULL::text AS "numbering", r."subjectId"::text AS "subjectId",
            (CASE WHEN EXISTS (SELECT 1 FROM "TeachingRequirementShares" d WHERE d."requirementId" = r."id") THEN p."teacherId" ELSE r."teacherId" END)::text AS "teacherId", r."coTeacherId"::text AS "coTeacherId"
       FROM "TeachingRequirementPlacements" p
       JOIN "TeachingRequirements" r ON r."id" = p."requirementId" AND r."schoolId" = p."schoolId"
      WHERE r."academicYearId" = ${academicYearId}::uuid
     UNION ALL
     SELECT 'P', bp."id"::text || ':' || r."id"::text, bp."dayOfWeek", bp."startTime", NULL::time, bp."minutes", bp."recurrence"::text,
-           r."studentGroupId"::text, r."startDate", r."endDate", NULL::int, NULL::int, NULL::text, r."subjectId"::text, r."teacherId"::text, r."coTeacherId"::text
+           r."studentGroupId"::text, r."startDate", r."endDate", 1, NULL::int, NULL::text, r."subjectId"::text, r."teacherId"::text, r."coTeacherId"::text
       FROM "TeachingBlockPlacements" bp
       JOIN "TeachingRequirements" r ON r."blockId" = bp."blockId" AND r."schoolId" = bp."schoolId"
      WHERE bp."academicYearId" = ${academicYearId}::uuid
@@ -115,7 +117,7 @@ export async function readLunchYear(tx: PrismaClient, input: { academicYearId: s
   const written: WrittenLesson[] = [];
   for (const row of rows ?? []) {
     if (row.kind === 'P') {
-      out.placements.push(placementLockOfRow({ id: row.id!, dayOfWeek: row.dayOfWeek!, startTime: row.startTime!, minutes: row.minutes!, recurrence: row.recurrence!, studentGroupId: row.studentGroupId!, ...(row.subjectId ? { subjectId: row.subjectId } : {}), teacherId: row.teacherId, coTeacherId: row.coTeacherId, startDate: row.startDate, endDate: row.endDate }));
+      out.placements.push(placementLockOfRow({ id: row.id!, dayOfWeek: row.dayOfWeek!, startTime: row.startTime!, minutes: row.minutes!, recurrence: row.recurrence!, studentGroupId: row.studentGroupId!, ...(row.subjectId ? { subjectId: row.subjectId } : {}), teacherId: row.teacherId, coTeacherId: row.coTeacherId, startDate: row.startDate, endDate: row.endDate, pinned: row.low === 1 }));
     } else if (row.kind === 'W') {
       // `low` is a frame's lowest year in an 'F' row and whether the lesson is on the tray in a 'W' row.
       written.push({
@@ -133,7 +135,8 @@ export async function readLunchYear(tx: PrismaClient, input: { academicYearId: s
       out.numbering = row.numbering;
     }
   }
-  return { ...out, countedByRow: countedByRowOf(out.placements, written) };
+  const countedByRow = countedByRowOf(out.placements, written);
+  return { ...out, countedByRow, apart: apartOf(out.placements, written, countedByRow) };
 }
 
 /**

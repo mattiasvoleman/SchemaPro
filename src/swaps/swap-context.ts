@@ -1,5 +1,5 @@
 import { toNioarigSpan } from '../common/grade-numbering';
-import { teachingLessonOfRow } from '../common/placement-locks';
+import { pairsOf, ruledWeeksOf, teachingLessonOfRow, type RuledWeek } from '../common/placement-locks';
 import { hasDistributionRule, type DistributionRule } from '../common/subject-distribution';
 import { NO_TEACHER_DAY_RULE, type TeacherDayRule, type TeachingLesson } from '../common/teacher-day';
 import { teacherTimesWorsened, type ClosedTime, type TeacherTimesLesson, type TeacherTimesRule, type TeacherTimesWorse } from '../common/teacher-times';
@@ -131,17 +131,19 @@ export class SwapContext {
   private readonly holdsByResource = new Map<string, OtherSchoolHold[]>();
   /** `years|weekday` -> the rasts those years may not be taught in (board-rasts.ts), made when first asked. */
   private readonly rastBlocks = new Map<string, RastBlock[]>();
-  /** `group|weekday` -> the förläggningar not written in as lessons: the engine counts each as a lesson of the day, so the day cap does too. */
-  private readonly rowsByGroupDay = new Map<string, CapLesson[]>();
+  /** `group|weekday` -> the förläggningar: the engine counts each as a lesson of the day, so the day cap does too. */
+  private readonly rowsByGroupDay = new Map<string, Array<CapLesson & { id: string }>>();
+  /** The weeks the rules of a week and a day are held in, for a change of these lessons (common/placement-locks.ts ruledWeeksOf). */
+  private readonly weeksOf: (changed?: Iterable<string | null>) => readonly RuledWeek[];
   private capWeeksOfTheYear: readonly CapWeek[] | null | undefined;
   /** Made when first asked; null at a school with no rule of either kind, which then pays nothing for them. */
-  private weekFactsOfTheWorld: WeekFacts | null | undefined;
+  private readonly weekFactsByWeek = new Map<RuledWeek['key'], WeekFacts | null>();
   /** Whether any rast asks for a lesson before it: without one nothing of that is asked. */
   private readonly asksBefore: boolean;
   /** `years|weekday` -> what the rasts ask of those years' day, made when first asked. */
   private readonly stretches = new Map<string, AskedStretch[]>();
-  /** `group|weekday` -> every lesson that stands there, the förläggningar not written in as lessons with them; made when first asked. */
-  private groupDays: Map<string, TeachingLesson[]> | null = null;
+  /** By week: `group|weekday` -> every lesson and förläggning the week holds there; made when first asked. */
+  private readonly groupDays = new Map<string, Map<string, TeachingLesson[]>>();
   /** The relation of pupils as the rosters give it, for the rast rule: made when first asked, at a school where the prune keeps none (`sharing`). */
   private pupilSharing: Map<string, string[]> | null = null;
   /** The pairs the halves add to it (class-halves.ts), and the year's classes: of the same rule, made with it. */
@@ -149,7 +151,7 @@ export class SwapContext {
   private classIds: ReadonlySet<string> | null = null;
   /** `group` -> the group and every group that holds a pupil of it, made when first asked. */
   private readonly sharerSets = new Map<string, ReadonlySet<string>>();
-  /** `group`, by weekday -> what stands there of the group and of those that share its pupils, each lesson once; made when first asked. */
+  /** `week|group`, by weekday -> what stands there of the group and of those that share its pupils, each lesson once; made when first asked. */
   private readonly sharedDays = new Map<string, TeachingLesson[][]>();
   /** The earliest a rast that asks for a lesson before it ends: a move that lands before it and takes nothing away loses none. */
   private readonly firstAskedEnd: number;
@@ -201,6 +203,7 @@ export class SwapContext {
     } = {},
   ) {
     this.closedWeeks = options.closedWeeks ?? null;
+    this.weeksOf = ruledWeeksOf(pairsOf(data.countedByRow, data.apart));
     this.asksBefore = asksALessonBefore(data.rasts);
     this.firstAskedEnd = firstAskedEnd(data.rasts);
     this.sharedRooms = options.sharedRooms ?? new Set();
@@ -247,7 +250,7 @@ export class SwapContext {
       for (const groupId of row.groupIds) {
         const key = `${groupId}|${row.dayOfWeek}`;
         const list = this.rowsByGroupDay.get(key) ?? [];
-        list.push({ startDate: row.window?.startDate ?? null, endDate: row.window?.endDate ?? null, recurrence });
+        list.push({ id: row.id, startDate: row.window?.startDate ?? null, endDate: row.window?.endDate ?? null, recurrence });
         this.rowsByGroupDay.set(key, list);
       }
     }
@@ -614,15 +617,28 @@ export class SwapContext {
 
   /**
    * The first post or teacher whose week the landings make worse (common/week-rules.ts), the lessons in `leaving` gone from where they stood, or null. A post's lessons are those of its
-   * class and subject; a teacher's those they lead or co-teach. Every förläggning counts where its row says, as the generator counts it, and the lesson written from it is not counted beside it (placement-locks.ts).
+   * class and subject; a teacher's those they lead or co-teach. A förläggning and the lesson written from it are counted once, in each of the weeks the rule is held in (placement-locks.ts).
    */
   weekRulesPassedBy(landings: readonly WeekLanding[], leaving: ReadonlySet<string>): WeekRuleBreach | null {
-    const facts = this.weekFacts();
-    if (facts === null || landings.length === 0) return null;
+    if (landings.length === 0) return null;
+    for (const week of this.weeksFor(landings, leaving)) {
+      const breach = this.weekRulesPassedIn(week, landings, leaving);
+      if (breach) return breach;
+    }
+    return null;
+  }
+
+  private weeksFor(landings: readonly WeekLanding[], leaving: ReadonlySet<string>): readonly RuledWeek[] {
+    return this.weeksOf([...landings.map(({ lesson }) => lesson.id), ...leaving]);
+  }
+
+  private weekRulesPassedIn(week: RuledWeek, landings: readonly WeekLanding[], leaving: ReadonlySet<string>): WeekRuleBreach | null {
+    const facts = this.weekFacts(week);
+    if (facts === null) return null;
     const posts = new Map<string, { groupId: string; subjectId: string; arriving: TeachingLesson[] }>();
     const teachers = new Map<string, TeacherTimesLesson[]>();
     for (const { lesson, to } of landings) {
-      if (this.countedByRow(lesson.id)) continue;
+      if (week.skips(lesson.id)) continue;
       const arrival = { ...teachingLessonOf(lesson, to), afterMinutes: this.corridorOfGroup(lesson.studentGroupId) };
       const key = `${lesson.studentGroupId}:${lesson.subjectId}`;
       if (facts.posts.has(key)) {
@@ -659,8 +675,9 @@ export class SwapContext {
     return null;
   }
 
-  private weekFacts(): WeekFacts | null {
-    if (this.weekFactsOfTheWorld !== undefined) return this.weekFactsOfTheWorld;
+  private weekFacts(week: RuledWeek): WeekFacts | null {
+    const made = this.weekFactsByWeek.get(week.key);
+    if (made !== undefined) return made;
     const { data } = this;
     const posts = new Map(
       data.posts.filter((post) => hasDistributionRule(post.distribution)).map((post) => [`${post.studentGroupId}:${post.subjectId}`, { rule: post.distribution, lessons: [] as TeachingLesson[] }]),
@@ -672,21 +689,30 @@ export class SwapContext {
         return [teacherId, { rule: data.teacherRules.get(teacherId) ?? NO_TEACHER_DAY_RULE, times, closed: times === null ? [] : this.closedTimesOf(teacherId), lessons: [] }];
       }),
     );
-    if (posts.size === 0 && teachers.size === 0) return (this.weekFactsOfTheWorld = null);
+    if (posts.size === 0 && teachers.size === 0) {
+      this.weekFactsByWeek.set(week.key, null);
+      return null;
+    }
     const hold = (entry: TeacherTimesLesson, groupId: string, subjectId: string | undefined, teacherIds: ReadonlyArray<string | null>) => {
       posts.get(`${groupId}:${subjectId}`)?.lessons.push(entry);
       for (const teacherId of new Set(teacherIds)) if (teacherId !== null) teachers.get(teacherId)?.lessons.push(entry);
     };
-    // A lesson takes its corridor after it, as the generator pads the lessons it places; a förläggning is sent as a lock, which it pads not.
+    // A lesson takes its corridor after it, as the generator pads the lessons it places. A förläggning with a room is sent as a lock, which it pads not; one with none, and a block's, is pinned and
+    // padded as a lesson is (PlacementLock.pinned).
     for (const lesson of data.lessons) {
-      if (this.countedByRow(lesson.id)) continue;
+      if (week.skips(lesson.id)) continue;
       hold({ ...teachingLessonOf(lesson, lesson), afterMinutes: this.corridorOfGroup(lesson.studentGroupId) }, lesson.studentGroupId, lesson.subjectId, [lesson.teacherId, lesson.coTeacherId]);
     }
     for (const row of data.placementLocks) {
+      if (week.skips(row.id)) continue;
       const entry = teachingLessonOfRow(row);
-      for (const groupId of row.groupIds) hold(entry, groupId, row.subjectId, [row.teacherId ?? null, row.coTeacherId ?? null]);
+      for (const groupId of row.groupIds) {
+        hold(row.pinned ? { ...entry, afterMinutes: this.corridorOfGroup(groupId) } : entry, groupId, row.subjectId, [row.teacherId ?? null, row.coTeacherId ?? null]);
+      }
     }
-    return (this.weekFactsOfTheWorld = { posts, teachers });
+    const facts = { posts, teachers };
+    this.weekFactsByWeek.set(week.key, facts);
+    return facts;
   }
 
   /** When the teacher is not there, week by week: their reservations and the other schools' holds. */
@@ -699,14 +725,6 @@ export class SwapContext {
       ...reserved,
       ...held.map((hold) => ({ dayOfWeek: hold.dayOfWeek, startMinutes: holdMinutes(hold.startTime), endMinutes: holdMinutes(hold.endTime) })),
     ];
-  }
-
-  /**
-   * Whether a förläggning is counted for the lesson (a lesson Generera wrote from one; common/placement-locks.ts): the rules count the row and not the lesson, wherever the lesson stands or lands.
-   * The clash rule reads the lesson, which stands where it stands.
-   */
-  private countedByRow(lessonId: string): boolean {
-    return this.data.countedByRow?.has(lessonId) === true;
   }
 
   /**
@@ -739,9 +757,21 @@ export class SwapContext {
 
   private *lossesBefore(landings: readonly WeekLanding[], leaving: ReadonlySet<string>): Generator<RastLoss, void> {
     if (!this.asksBefore || landings.length === 0) return;
+    const told = new Set<string>();
+    for (const week of this.weeksFor(landings, leaving)) {
+      for (const loss of this.lossesIn(week, landings, leaving)) {
+        const key = `${loss.groupId}|${loss.dayOfWeek}|${loss.stretch.from}|${loss.stretch.after}`;
+        if (told.has(key)) continue;
+        told.add(key);
+        yield loss;
+      }
+    }
+  }
+
+  private *lossesIn(week: RuledWeek, landings: readonly WeekLanding[], leaving: ReadonlySet<string>): Generator<RastLoss, void> {
     const gone: SwapLesson[] = [];
     for (const id of leaving) {
-      const lesson = this.unplacedIds.has(id) || this.countedByRow(id) ? undefined : this.lessonById.get(id);
+      const lesson = this.unplacedIds.has(id) ? undefined : this.lessonById.get(id);
       if (lesson) gone.push(lesson);
     }
     if (gone.length === 0 && landings.every(({ to }) => to.startMinutes < this.firstAskedEnd)) return;
@@ -763,14 +793,14 @@ export class SwapContext {
       if (stretches.length === 0) continue;
       const members = this.sharersOf(groupId);
       const holds = (lesson: { studentGroupId: string; extraGroupIds: readonly string[] }) => [lesson.studentGroupId, ...lesson.extraGroupIds].some((id) => members.has(id));
-      const arriving = landings.filter(({ lesson, to }) => to.dayOfWeek === dayOfWeek && !this.countedByRow(lesson.id) && holds(lesson));
+      const arriving = landings.filter(({ lesson, to }) => to.dayOfWeek === dayOfWeek && !week.skips(lesson.id) && holds(lesson));
       // A break is lost only by a lesson that arrives after it, or one that leaves the stretch before it: every other day is as it was.
       const asked = stretches.filter(
         (stretch) =>
           arriving.some(({ to }) => to.startMinutes >= stretch.after) ||
           gone.some((lesson) => lesson.dayOfWeek === dayOfWeek && lesson.startMinutes >= stretch.from && lesson.endMinutes <= stretch.to && holds(lesson)),
       );
-      const before = this.lessonsSharedDay(groupId, dayOfWeek);
+      const before = this.lessonsSharedDay(week, groupId, dayOfWeek);
       // A lesson that stays, runs every week and lies before the rast holds the stretch in each of them: the day need not be put together.
       const open = asked.filter((stretch) => !before.some((lesson) => !leaving.has(lesson.id) && runsEveryWeek(lesson) && liesBefore(stretch, lesson)));
       if (open.length === 0) continue;
@@ -782,13 +812,14 @@ export class SwapContext {
     }
   }
 
-  private lessonsSharedDay(groupId: string, dayOfWeek: number): readonly TeachingLesson[] {
-    let days = this.sharedDays.get(groupId);
-    if (!days) this.sharedDays.set(groupId, (days = []));
+  private lessonsSharedDay(week: RuledWeek, groupId: string, dayOfWeek: number): readonly TeachingLesson[] {
+    const key = `${week.key}|${groupId}`;
+    let days = this.sharedDays.get(key);
+    if (!days) this.sharedDays.set(key, (days = []));
     let found = days[dayOfWeek];
     if (!found) {
       const once = new Map<string, TeachingLesson>();
-      for (const member of this.sharersOf(groupId)) for (const lesson of this.lessonsOfGroupDay(member, dayOfWeek)) once.set(lesson.id, lesson);
+      for (const member of this.sharersOf(groupId)) for (const lesson of this.lessonsOfGroupDay(week, member, dayOfWeek)) once.set(lesson.id, lesson);
       days[dayOfWeek] = found = [...once.values()];
     }
     return found;
@@ -824,20 +855,21 @@ export class SwapContext {
     return found;
   }
 
-  private lessonsOfGroupDay(groupId: string, dayOfWeek: number): readonly TeachingLesson[] {
-    if (this.groupDays === null) {
-      const days = new Map<string, TeachingLesson[]>();
+  private lessonsOfGroupDay(week: RuledWeek, groupId: string, dayOfWeek: number): readonly TeachingLesson[] {
+    let days = this.groupDays.get(week.key);
+    if (!days) {
+      const held = new Map<string, TeachingLesson[]>();
       const hold = (group: string, entry: TeachingLesson) => {
         const key = `${group}|${entry.dayOfWeek}`;
-        const list = days.get(key);
+        const list = held.get(key);
         if (list) list.push(entry);
-        else days.set(key, [entry]);
+        else held.set(key, [entry]);
       };
-      for (const lesson of this.data.lessons) if (!this.countedByRow(lesson.id)) for (const group of [lesson.studentGroupId, ...lesson.extraGroupIds]) hold(group, teachingLessonOf(lesson, lesson));
-      for (const row of this.data.placementLocks) for (const group of row.groupIds) hold(group, teachingLessonOfRow(row));
-      this.groupDays = days;
+      for (const lesson of this.data.lessons) if (!week.skips(lesson.id)) for (const group of [lesson.studentGroupId, ...lesson.extraGroupIds]) hold(group, teachingLessonOf(lesson, lesson));
+      for (const row of this.data.placementLocks) if (!week.skips(row.id)) for (const group of row.groupIds) hold(group, teachingLessonOfRow(row));
+      this.groupDays.set(week.key, (days = held));
     }
-    return this.groupDays.get(`${groupId}|${dayOfWeek}`) ?? [];
+    return days.get(`${groupId}|${dayOfWeek}`) ?? [];
   }
 
   /** Whether the lesson stands at `to` already: a change that takes it nowhere (another room) lays it on nothing it did not lie on. */
@@ -885,9 +917,22 @@ export class SwapContext {
   dayCapPassedBy(landings: readonly Landing[], leaving: ReadonlySet<string>): DayCapBreach[] {
     const cap = this.data.maxLessonsPerDay ?? null;
     if (cap === null) return [];
+    const weeks = this.weeksFor(landings, leaving);
+    if (weeks.length === 1) return this.dayCapPassedIn(weeks[0]!, cap, landings, leaving);
+    const found = new Map<string, DayCapBreach>();
+    for (const week of weeks) {
+      for (const breach of this.dayCapPassedIn(week, cap, landings, leaving)) {
+        const key = `${breach.groupId}|${breach.dayOfWeek}`;
+        if ((found.get(key)?.count ?? 0) < breach.count) found.set(key, breach);
+      }
+    }
+    return [...found.values()];
+  }
+
+  private dayCapPassedIn(week: RuledWeek, cap: number, landings: readonly Landing[], leaving: ReadonlySet<string>): DayCapBreach[] {
     const arriving = new Map<string, { groupId: string; dayOfWeek: number; lessons: SwapLesson[] }>();
     for (const { lesson, to } of landings) {
-      if (this.countedByRow(lesson.id)) continue;
+      if (week.skips(lesson.id)) continue;
       for (const groupId of new Set([lesson.studentGroupId, ...lesson.extraGroupIds])) {
         const key = `${groupId}|${to.dayOfWeek}`;
         const entry = arriving.get(key) ?? { groupId, dayOfWeek: to.dayOfWeek, lessons: [] };
@@ -897,8 +942,8 @@ export class SwapContext {
     }
     const found: DayCapBreach[] = [];
     for (const [key, { groupId, dayOfWeek, lessons }] of arriving) {
-      const standing = (this.byGroupDay.get(key) ?? []).filter((lesson) => !this.countedByRow(lesson.id));
-      const rows = this.rowsByGroupDay.get(key) ?? [];
+      const standing = (this.byGroupDay.get(key) ?? []).filter((lesson) => !week.skips(lesson.id));
+      const rows = (this.rowsByGroupDay.get(key) ?? []).filter((row) => !week.skips(row.id));
       const after: CapLesson[] = [...standing.filter((lesson) => !leaving.has(lesson.id)), ...rows, ...lessons];
       if (after.length <= cap) continue;
       // The weeks of both sides: a dated lesson that leaves holds its own weeks in "before", and counted in every week it would hide the one that arrives (as the judge counts it, day-rules-judge.ts).
