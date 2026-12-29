@@ -16,6 +16,8 @@
 //   pf-k  ett pass utan sparat värde (inställt före kolumnen) släpps som förut
 //   pf-l  ett pass som skrivs inställt av en publicering, på en lärares spärr, sparar lektionens lärare
 //   pf-m  Fördela dagen sparar dem för alla pass i ett svep
+//   pf-n  lektionen byts ut medan passet är inställt: passet följer den lektion det står på när det släpps
+//   pf-o  lektionen tas bort medan passet är inställt: passet släpps med sina lärare, och det sparade töms
 //
 // Körs som de andra: DATABASE_URL (app_authenticated) och PROBE_OWNER_URL (ägaren). Skapar egna skolor (probe-passfoljer-*) och tar bort dem.
 import { strict as assert } from 'node:assert';
@@ -37,6 +39,7 @@ import { CancellationBatchesService } from '../../src/publication/cancellation-b
 import { DirectReachService } from '../../src/publication/direct-reach.service';
 import { DraftService } from '../../src/publication/draft.service';
 import { PublicationsService } from '../../src/publication/publications.service';
+import { moveRowsByDays } from '../../src/publication/split-band';
 import { StaffingLoadService } from '../../src/staffing/staffing-load.service';
 import { TimplanCoverageService } from '../../src/timplan/timplan-coverage.service';
 import { UsersService } from '../../src/users/users.service';
@@ -340,6 +343,42 @@ async function scenarios(services: Services, mode: Mode): Promise<void> {
     await s.teach(0, { teacher: 'C' });
     await s.undo(0, 1);
     assert.equal(await s.at(0, 1), 'C:L');
+  });
+
+  await check(`${mode} pf-n: lektionen byts ut medan passet är inställt, och passet följer den det står på`, async () => {
+    const s = await smallSchool(services, 'n', mode, [['A', null], ['B', null]]);
+    await s.cancel(0, 1);
+    const row = await s.rowAt(0, 1);
+    const read = () => owner.calendarLesson.findUniqueOrThrow({ where: { id: row.id }, include: { teachers: true } });
+    let taker = s.ids[1]!;
+    if (mode === 'DRAFT') {
+      // A new lesson at the same time in the draft, published: the publication gives the cancelled row to it.
+      await services.masters.remove(s.ids[0]!, s.admin);
+      await services.masters.create(
+        { academicYearId: s.year.id, subjectId: s.subject.id, studentGroupId: s.group.id, teacherId: s.id['C']!, dayOfWeek: 1, startTime: '08:00', endTime: '09:00' } as never,
+        s.admin,
+      );
+      await s.publish();
+      taker = (await owner.masterLesson.findFirstOrThrow({ where: { academicYearId: s.year.id, teacherId: s.id['C']! } })).id;
+    } else {
+      // The rows are given to another lesson, as a cut or a join of lessons gives them.
+      await owner.$transaction((tx) => moveRowsByDays(tx as never, [{ donorId: s.ids[0]!, takerId: taker, from: YEAR_START, to: YEAR_END }], new Date()));
+    }
+    assert.equal((await read()).masterLessonId, taker);
+    await services.calendarLessons.reinstate(row.id, s.admin);
+    const after = await read();
+    assert.deepEqual([s.shape(after.teachers), after.teachersWhenLeft], [mode === 'DRAFT' ? 'C:L' : 'B:L', null]);
+  });
+
+  await check(`${mode} pf-o: lektionen tas bort medan passet är inställt, och passet släpps med sina lärare`, async () => {
+    const s = await smallSchool(services, 'o', mode, [['A', null], ['B', null]]);
+    await s.cancel(0, 1);
+    const row = await s.rowAt(0, 1);
+    await services.masters.remove(s.ids[0]!, s.admin);
+    await s.publish();
+    await services.calendarLessons.reinstate(row.id, s.admin);
+    const after = await owner.calendarLesson.findUniqueOrThrow({ where: { id: row.id }, include: { teachers: true } });
+    assert.deepEqual([after.masterLessonId, s.shape(after.teachers), after.teachersWhenLeft], [null, 'A:L', null]);
   });
 }
 
