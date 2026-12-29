@@ -162,10 +162,15 @@ interface Measured {
  * over, of which the rows are 39 and 31 and the rest the phase's own messages, which move the gzip of the
  * document beside the catalog's. The ceiling is not raised for that rest, so the room is 1 352 and 1 355 B
  * where it was 1 536: a phase pays the room its text uses, and the next one finds what is left.
+ *
+ * Set again for the menus the handbook's link went into (about 140 B of the administrator's document; the
+ * rest of each step is what main had grown by since its line was last set), when the administrator's had 42 B
+ * of room left: admin 14 260 to 15 754, teacher 10 625 to 11 623, guardian 8 952 to 9 985, and the teaching
+ * administrator's, with two links, 15 254 to 16 089 (macOS, production build). The pupil's menu has no link.
  */
 const PAGES: Measured[] = [
-  { name: "admin", persona: "admin", url: "/sv/notifications", row: "/sv/admin/setup", measured: 14_260 },
-  { name: "teacher", persona: "teacher", url: "/sv/notifications", row: "/sv/teacher/attendance", measured: 10_625 },
+  { name: "admin", persona: "admin", url: "/sv/notifications", row: "/sv/admin/setup", measured: 15_754 },
+  { name: "teacher", persona: "teacher", url: "/sv/notifications", row: "/sv/teacher/attendance", measured: 11_623 },
 ];
 
 /**
@@ -183,7 +188,7 @@ const PAGES: Measured[] = [
  * beside the catalog.
  */
 const SMALL_MENUS: Measured[] = [
-  { name: "guardian", persona: "guardian", url: "/sv/notifications", row: "/sv/guardian/absence-watch", measured: 8_952 },
+  { name: "guardian", persona: "guardian", url: "/sv/notifications", row: "/sv/guardian/absence-watch", measured: 9_985 },
   { name: "student", persona: "student", url: "/sv/notifications", row: "/sv/student/attendance", measured: 8_729 },
 ];
 
@@ -245,7 +250,7 @@ const TEACHING_ADMIN_MENU: Measured[] = [
     // build (14 959 B), which is the seven rows with their texts and no icon of their own. The administrator's own
     // `rest` is 6 B over main's 14 953, the teacher's 1 B under and the pupil's and the guardian's 6 B and 7 B over:
     // the part's messages beside the catalog's gzip, not a row of theirs.
-    measured: 15_254,
+    measured: 16_089,
   },
 ];
 

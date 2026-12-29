@@ -26,6 +26,8 @@ import {
   type FirstScheduleRun,
   type RunPhase,
 } from "@/lib/first-schedule";
+import { HandbookSectionLink } from "@/components/handbook-section-link";
+import { FIRST_SCHEDULE_SECTION } from "@/lib/handbook";
 import { useFirstSchedule } from "@/lib/use-first-schedule";
 import { useHandWorkAsk } from "@/lib/use-hand-work-ask";
 
@@ -271,7 +273,9 @@ function Body({
           }}
         />
       ) : null}
-      <p className="max-w-prose text-xs text-muted-foreground">{t("help")}</p>
+      <p className="max-w-prose text-xs text-muted-foreground">
+        {t("help")} <HandbookSectionLink section={FIRST_SCHEDULE_SECTION} />
+      </p>
       {handWork.question}
     </div>
   );
