@@ -48,12 +48,14 @@ export function HandoverRunPanel({ run, writable, busy, onStop, onContinue, onUn
   const name = (teacher: HandoverRunData["fromTeacher"]) => teacher?.name ?? t("run.unnamed");
   const undoHalted = run.undoing && !active && !undone;
   const phase = t(`run.phase.${phaseOf(run)}`);
-  // A step refused for a tjänst or a behörighet carries a code of the engine's catalogue; where it stopped is in the params.
+  // A step refused for a tjänst or a behörighet carries a code of the engine's catalogue; where it stopped is in the params. A step can be refused by any of the gateway's codes
+  // and the row keeps few of their values: a sentence that cannot be filled is the run's general one, never the row's English.
+  const general = run.errorCode ? (problemSentence("TEACHER_HANDOVER_FAILED", null, tCommon) ?? run.error) : null;
   const error = !run.errorCode
     ? null
     : run.errorCode.startsWith("STAFF_")
-      ? engineMessage(tEngine, { code: run.errorCode, message: run.error ?? run.errorCode, params: run.errorParams ?? {} })
-      : (problemSentence(run.errorCode, run.errorParams, tCommon) ?? run.error);
+      ? engineMessage(tEngine, { code: run.errorCode, message: general ?? run.errorCode, params: run.errorParams ?? {} })
+      : (problemSentence(run.errorCode, run.errorParams, tCommon) ?? general);
   const { atGroup, atSubject } = run.errorParams ?? {};
   const wrote = run.written.posts + run.written.lessons + run.written.rows > 0;
   const byHand = BY_HAND.filter(([kind]) => run.staying[kind] > 0);

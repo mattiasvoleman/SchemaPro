@@ -80,6 +80,15 @@ describe("Överlämningens ord", () => {
     expect(panel.textContent).not.toContain("The run ended");
   });
 
+  // The row keeps neither the reason of a refused hand edit nor the figures a new code may need, and a code the page has no sentence for yet is the same case.
+  it.each(["MASTER_LESSON_REFUSED", "A_CODE_NOBODY_HAS_WORDED", "STAFF_A_CODE_NOBODY_HAS_WORDED"])("says the run's general sentence in Swedish for %s, and where it stopped", (errorCode) => {
+    const text = runPanel({ status: "FAILED", canContinue: true, errorCode, error: "The run ended on an error. What was handed over stands.", errorParams: { atGroup: "7A", atSubject: "Svenska" } }).textContent!;
+    expect(text).toContain("Körningen stannade på ett fel. Det som hann skrivas står kvar.");
+    expect(text).not.toContain("The run ended on an error");
+    expect(text).not.toContain(errorCode);
+    expect(text).toContain("7A");
+  });
+
   it.each(["TEACHER_HANDOVER_FAILED", "TEACHER_HANDOVER_ABANDONED", "TEACHER_HANDOVER_INTERRUPTED"])("says %s in Swedish", (errorCode) => {
     const panel = runPanel({ status: "FAILED", canContinue: true, errorCode, error: "The run stopped." });
     expect(panel.textContent).not.toContain("The run");
