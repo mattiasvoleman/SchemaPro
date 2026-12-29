@@ -37,11 +37,16 @@ export function answersPost(lesson: LessonOfClasses, post: { studentGroupId: str
 /**
  * The lessons under the post key of every class they answer, each list in the order the lessons were given. `seen` is how the lesson reads for one of its
  * posts: a post that has changed teacher reads the half before the date as its successor's (HandoverHistory.seenAsNow), and that is per post.
+ * `classes` narrows the classes a lesson is looked for under, for a reader that already counts its own class's post another way.
  */
-export function lessonsByPost<T extends LessonOfClasses>(lessons: readonly T[], seen: (lesson: T, studentGroupId: string) => T = (lesson) => lesson): Map<string, T[]> {
+export function lessonsByPost<T extends LessonOfClasses>(
+  lessons: readonly T[],
+  seen: (lesson: T, studentGroupId: string) => T = (lesson) => lesson,
+  classes: (lesson: T) => readonly string[] = classesAnswered,
+): Map<string, T[]> {
   const byPost = new Map<string, T[]>();
   for (const lesson of lessons) {
-    for (const studentGroupId of classesAnswered(lesson)) {
+    for (const studentGroupId of classes(lesson)) {
       const key = postKey(studentGroupId, lesson.subjectId);
       const counted = seen(lesson, studentGroupId);
       const list = byPost.get(key);

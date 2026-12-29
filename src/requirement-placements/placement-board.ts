@@ -3,6 +3,7 @@ import type { LessonRecurrence } from '@prisma/client';
 import { coveringLessons, lessonKindOf, type TaughtLesson } from '../optimization/locked-coverage';
 import { demandLeftOf } from '../optimization/post-demand';
 import { hasShares, lessonTeachersOf, type LessonShare } from '../common/lesson-shares';
+import { answersPost } from '../common/lesson-posts';
 import type { LessonShape } from '../common/lesson-lengths';
 import { placedByRowsOf, type PlacementShape } from './placement-fit';
 import type { PlacementParams, PlacementRefusalReason } from './placement-judge';
@@ -110,6 +111,8 @@ export interface KeptForCount {
   startDate: Date | null;
   endDate: Date | null;
   teacherId: string | null;
+  /** The classes the lesson is samläst with (lesson-posts.ts): it answers their posts too. */
+  extraGroups?: readonly { studentGroupId: string }[] | null;
   /** The lesson's length. */
   minutes: number;
 }
@@ -131,15 +134,17 @@ function tally(lessons: readonly TaughtLesson[]): Map<string, number> {
 /**
  * The lessons of `kept` that cover the post's weeks, each its length and
  * teacher: the post's locks as Generera reads them (coveringLessons over the
- * lessons of the post's class and subject: a lesson that runs the post's weeks
- * alone, and one lock for each chain of halves that run them between them).
+ * lessons that answer the post, its class's own and those it is samläst in:
+ * a lesson that runs the post's weeks alone, and one lock for each chain of
+ * halves that run them between them). `kept` is the post's own list where a
+ * handover reads differently per post (lessonsByPost).
  */
 export function coveringLocksOf(
   post: Pick<BoardPost, 'studentGroupId' | 'subjectId' | 'recurrence' | 'startDate' | 'endDate'>,
   kept: readonly KeptForCount[],
 ): TaughtLesson[] {
   return coveringLessons(
-    kept.filter((lesson) => lesson.studentGroupId === post.studentGroupId && lesson.subjectId === post.subjectId),
+    kept.filter((lesson) => answersPost(lesson, post)),
     post,
     (lesson) => lessonKindOf(lesson.minutes, lesson.teacherId),
   ).map((lesson) => ({ minutes: lesson.minutes, teacherId: lesson.teacherId }));

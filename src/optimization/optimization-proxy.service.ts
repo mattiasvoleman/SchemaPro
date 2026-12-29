@@ -2052,7 +2052,8 @@ export class OptimizationProxyService {
     } as const;
     const [candidates, byHand, requirements] = await Promise.all([
       tx.masterLesson.findMany({ where: generatedMastersWhere(academicYearId), select }),
-      tx.masterLesson.findMany({ where: keptMastersWhere(academicYearId), select }),
+      // Only the school's own lessons can have a second class (preserved-lessons.ts), which a lesson of the machine's never has.
+      tx.masterLesson.findMany({ where: keptMastersWhere(academicYearId), select: { ...select, extraGroups: { select: { studentGroupId: true } } } }),
       tx.teachingRequirement.findMany({
         where: { academicYearId },
         select: {
@@ -2073,8 +2074,9 @@ export class OptimizationProxyService {
         },
       }),
     ]);
-    const lessonOf = (row: (typeof candidates)[number]): HoldLesson => ({
+    const lessonOf = (row: (typeof candidates)[number] & { extraGroups?: { studentGroupId: string }[] }): HoldLesson => ({
       id: row.id,
+      ...(row.extraGroups && row.extraGroups.length > 0 ? { extraGroups: row.extraGroups } : {}),
       studentGroupId: row.studentGroupId,
       subjectId: row.subjectId,
       teacherId: row.teacherId ?? null,
@@ -2098,8 +2100,12 @@ export class OptimizationProxyService {
       endDate: row.endDate,
     }));
     const history = await readHandoverHistory(tx, requirements);
-    const asNow = (rows: typeof candidates) => rows.map((row) => history.seenAsNow(lessonOf(row)));
-    const choice = chooseHeldLessons(asNow(candidates), asNow(byHand), posts);
+    const choice = chooseHeldLessons(
+      candidates.map((row) => history.seenAsNow(lessonOf(row))),
+      byHand.map(lessonOf),
+      posts,
+      (lesson, studentGroupId) => history.seenAsNow(lesson, studentGroupId),
+    );
     return { ...choice, keyOf: new Map(candidates.map((row) => [row.id, `${row.studentGroupId}:${row.subjectId}`])) };
   }
 
