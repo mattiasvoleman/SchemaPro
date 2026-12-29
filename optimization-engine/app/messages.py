@@ -1156,8 +1156,8 @@ MESSAGES: dict[str, str] = {
         "class have} other {The class has}} a placed lesson {near, select, 1 {so close that "
         "changing clothes or the time between lessons does not fit} other {then}}: {subjectName} "
         "with {className}, {day, select, 1 {Monday} 2 {Tuesday} 3 {Wednesday} 4 {Thursday} 5 "
-        "{Friday} other {day {day}}} {start}–{end}. Generera refuses as long as a locked lesson "
-        "clashes with a placed one: move one of them."
+        "{Friday} other {day {day}}} {start}–{end}. Generera refuses as long as a lesson Generera "
+        "keeps clashes with a placed one: move one of them."
     ),
     # Sent by the GATEWAY beside a hand edit that leaves a class's day with a
     # lesson after a rast that asks for one before it, and none before it
