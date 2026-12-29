@@ -239,10 +239,11 @@ export function creditTargetsOf(
  * publish, a refill or a moved lesson has put into its days since. Never an
  * activity's replacement lesson, which stands in the cancelled ones' place.
  */
-export async function pendingLessons(tx: PrismaClient, row: BatchRow, timezone: string): Promise<SelectionCandidate[]> {
+export async function pendingLessons(tx: PrismaClient, schoolId: string, row: BatchRow, timezone: string): Promise<SelectionCandidate[]> {
   const selection = storedSelection(row);
   const rows = await tx.calendarLesson.findMany({
     where: {
+      schoolId,
       studentGroup: { is: { academicYearId: selection.academicYearId } },
       date: { gte: day(selection.fromDate), lte: day(selection.toDate) },
       batchLessons: { none: { batchId: row.id } },

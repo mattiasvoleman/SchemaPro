@@ -123,8 +123,8 @@ describe('the cover board', () => {
 
   it('the statement reads no reasonId and no note, and leaves WITHDRAWN absences out', () => {
     for (const scope of [
-      { kind: 'window' as const, from: '2026-10-14', to: '2026-10-14', winFrom: NOW, winTo: AHEAD },
-      { kind: 'absences' as const, ids: ['abs-a'] },
+      { schoolId: 'school-1', kind: 'window' as const, from: '2026-10-14', to: '2026-10-14', winFrom: NOW, winTo: AHEAD },
+      { schoolId: 'school-1', kind: 'absences' as const, ids: ['abs-a'] },
     ]) {
       const { sql } = pairsStatement(scope);
       expect(sql).not.toMatch(/reasonId|"note"/);

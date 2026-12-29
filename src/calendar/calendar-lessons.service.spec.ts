@@ -650,6 +650,7 @@ describe('CalendarLessonsService', () => {
       expect(tx.calendarLesson.findFirst).toHaveBeenCalledWith(
         expect.objectContaining({
           where: {
+            schoolId: testUser().schoolId,
             id: { not: LESSON_ID },
             status: { in: ['SCHEDULED', 'COMPLETED'] },
             startsAt: { lt: ENDS_AT },

@@ -191,9 +191,10 @@ export function summaryOf(items: readonly BoardItem[]): BoardSummary {
   return summary;
 }
 
-export type PairScope =
+export type PairScope = { schoolId: string } & (
   | { kind: 'window'; from: string; to: string; winFrom: Date; winTo: Date }
-  | { kind: 'absences'; ids: readonly string[] };
+  | { kind: 'absences'; ids: readonly string[] }
+);
 
 /**
  * The pairs, in one statement, run as the caller under RLS: an admin reads
@@ -221,7 +222,7 @@ export function pairsStatement(scope: PairScope): Prisma.Sql {
         FROM a
         JOIN "CalendarLessonTeachers" t ON t."teacherId" = a."userId"
         JOIN "CalendarLessons" cl ON cl."id" = t."calendarLessonId"
-       WHERE cl."status" IN ('SCHEDULED', 'CANCELLED', 'COMPLETED')
+       WHERE cl."schoolId" = ${scope.schoolId}::uuid AND cl."status" IN ('SCHEDULED', 'CANCELLED', 'COMPLETED')
          AND cl."startsAt" < a."endsAt" AND cl."endsAt" > a."startsAt"
          ${liveDates}
     ),
@@ -231,7 +232,7 @@ export function pairsStatement(scope: PairScope): Prisma.Sql {
         FROM "TeacherAbsenceCovers" d
         JOIN "TeacherAbsences" ta ON ta."id" = d."absenceId" AND ta."status" = 'ACTIVE'
         JOIN "CalendarLessons" cl ON cl."id" = d."calendarLessonId"
-       WHERE ${decisionScope}
+       WHERE cl."schoolId" = ${scope.schoolId}::uuid AND ${decisionScope}
     ),
     k AS (
       SELECT COALESCE(live."absenceId", dec."absenceId") AS "absenceId",

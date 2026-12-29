@@ -98,6 +98,7 @@ export function standingOf(rows: readonly ExamRow[], facts: Facts): StandingExam
 /** The lessons an activity could take on these dates, of any of these groups: SCHEDULED, not begun, no register, not a replacement lesson. */
 export async function readCancellableLessons(
   tx: PrismaClient,
+  schoolId: string,
   groupIds: readonly string[],
   from: string,
   to: string,
@@ -107,6 +108,7 @@ export async function readCancellableLessons(
   if (groupIds.length === 0) return [];
   const rows = await tx.calendarLesson.findMany({
     where: {
+      schoolId,
       date: { gte: dayDate(from), lte: dayDate(to) },
       status: 'SCHEDULED',
       startsAt: { gt: now },
@@ -142,6 +144,7 @@ export async function readCancellableLessons(
 /** Every teacher's day for each date, as Skolans dag reads it. */
 export async function readTeacherDays(
   tx: PrismaClient,
+  schoolId: string,
   teacherIds: readonly string[],
   dates: readonly string[],
   timezone: string,
@@ -150,6 +153,7 @@ export async function readTeacherDays(
   const out = new Map<string, Map<string, PersonDay>>();
   for (const date of dates) {
     const read = await readPersonDays(tx, {
+      schoolId,
       date,
       timezone,
       academicYearId,

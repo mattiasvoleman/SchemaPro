@@ -220,7 +220,7 @@ export class AnalysisService {
         range = { from, to };
         const rows = await tx.$queryRaw<SubstituteHoursRow[]>(
           substituteHoursStatement(
-            { academicYearId: query.academicYearId, yearStart: read.year.startDate, yearEnd: read.year.endDate, asOf: now },
+            { schoolId: requireSchoolId(user), academicYearId: query.academicYearId, yearStart: read.year.startDate, yearEnd: read.year.endDate, asOf: now },
             range,
             null,
           ),
@@ -337,7 +337,7 @@ export class AnalysisService {
       const partOfGroup = this.groupPartResolver(pupils.groups, audiences, parts, numbering);
 
       // Held teaching: statement E over the period, the lead and assistant rows of lessons that were held.
-      const window = { academicYearId: query.academicYearId, yearStart, yearEnd, asOf: now };
+      const window = { schoolId, academicYearId: query.academicYearId, yearStart, yearEnd, asOf: now };
       const spans = await readPublishedSpans(tx, window, null);
       const credits =
         spans.published === null ? [] : await tx.$queryRaw<StaffingCreditRow[]>(staffingCreditStatement(window, { from, to }, null, null));

@@ -302,14 +302,14 @@ export class ExamPlannerService {
     }
 
     const touched = [...new Set(exams.flatMap((exam) => [...exam.affected]))];
-    const lessons = await readCancellableLessons(tx, touched, first, last, timezone, now);
+    const lessons = await readCancellableLessons(tx, schoolId, touched, first, last, timezone, now);
     const dates = datesToRead(exams, today);
     const held = await markedIds(tx, schoolId);
     const teachers = (await tx.user.findMany({ where: { ...teacherWhere(), isActive: true }, select: { id: true } }))
       .map((teacher) => teacher.id)
       .filter((id) => !held.has(id))
       .sort();
-    const personDays = await readTeacherDays(tx, teachers, dates, timezone, dto.academicYearId);
+    const personDays = await readTeacherDays(tx, schoolId, teachers, dates, timezone, dto.academicYearId);
     const roomIds = skrivsalar.map((room) => room.roomId);
     const roomUses = await readRoomUses(tx, roomIds, dates, timezone);
     const loans = await readLoans(tx);
@@ -526,7 +526,7 @@ export class ExamPlannerService {
 
     // Free by the rules that found them, now.
     const slot: SlotSpan = { date: item.date, start: instantOf(item.date, start, timezone), end: instantOf(item.date, end, timezone) };
-    const days = await readTeacherDays(tx, teacherIds, [item.date], timezone, row.academicYearId);
+    const days = await readTeacherDays(tx, schoolId, teacherIds, [item.date], timezone, row.academicYearId);
     for (const id of teacherIds) {
       const personDay = days.get(item.date)?.get(id);
       if (!personDay || !teacherFreeFor(personDay, slot, exam.affected)) throw badExam(EXAM_PLACEMENT, 'En vakt är inte längre ledig.');

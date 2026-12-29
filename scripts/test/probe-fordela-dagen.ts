@@ -580,7 +580,7 @@ async function main(): Promise<void> {
         rebase = false;
       }
       if (r.chance(0.4)) items = r.some(items, items.length);
-      const basis = rebase ? await mine.api.withRls(world.admin, (tx) => basisOf(tx, DAY, TZ)) : proposal.basis;
+      const basis = rebase ? await mine.api.withRls(world.admin, (tx) => basisOf(tx, world.S, DAY, TZ)) : proposal.basis;
       return { items, basis, change };
     } finally {
       await owner.$disconnect();

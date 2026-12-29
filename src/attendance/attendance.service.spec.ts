@@ -1359,7 +1359,7 @@ describe('AttendanceService', () => {
       const [query] = tx.attendanceRecord.findMany.mock.calls[0] as [{ where: unknown; take: number }];
       expect(query.where).toEqual({
         student: { studentGroupId: PRIMARY_GROUP },
-        calendarLesson: { date: { gte: new Date('2026-09-01T00:00:00.000Z'), lte: new Date('2026-09-30T00:00:00.000Z') } },
+        calendarLesson: { schoolId: SCHOOL_ID, date: { gte: new Date('2026-09-01T00:00:00.000Z'), lte: new Date('2026-09-30T00:00:00.000Z') } },
         // UNKNOWN is a mark moved off a lesson (Elevens lektion för dagen), no mark at all.
         status: { not: 'UNKNOWN' },
       });

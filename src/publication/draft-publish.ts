@@ -858,13 +858,13 @@ export async function adoptedRowsFollowTheirLesson(
  */
 export async function releasePublishedPast(
   tx: PrismaClient,
-  window: Pick<DraftWindow, 'academicYearId' | 'masters' | 'now'>,
+  window: Pick<DraftWindow, 'schoolId' | 'academicYearId' | 'masters' | 'now'>,
 ): Promise<number> {
   const { count } = await tx.publicationPendingRemoval.deleteMany({
     where: {
       academicYearId: window.academicYearId,
       masterLessonId: { notIn: window.masters.map((master) => master.id) },
-      calendarLesson: { is: { startsAt: { lte: window.now } } },
+      calendarLesson: { is: { schoolId: window.schoolId, startsAt: { lte: window.now } } },
     },
   });
   return count;

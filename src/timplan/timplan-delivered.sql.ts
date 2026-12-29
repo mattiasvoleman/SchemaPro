@@ -79,6 +79,8 @@ import type {
  */
 
 export interface DeliveredWindow {
+  /** Whose calendar: the lessons are asked for by school and day, never by day alone. */
+  schoolId: string;
   academicYearId: string;
   yearStart: string;
   yearEnd: string;
@@ -213,7 +215,8 @@ export function deliveredLessons(window: DeliveredWindow, options: DeliveredOpti
       FROM "CalendarLessons" cl
       JOIN "StudentGroups" g ON g."id" = cl."studentGroupId"
       JOIN "Subjects" s ON s."id" = cl."subjectId"
-     WHERE g."academicYearId" = ${academicYearId}::uuid
+     WHERE cl."schoolId" = ${window.schoolId}::uuid
+       AND g."academicYearId" = ${academicYearId}::uuid
        ${counted}
        AND cl."date" BETWEEN ${from}::date AND ${to}::date${away}
   `;
@@ -317,7 +320,8 @@ export function horizonStatement(window: DeliveredWindow, published: PublishedKe
            MAX(cl."date")::text AS "lastDate"
       FROM "CalendarLessons" cl
       JOIN "StudentGroups" g ON g."id" = cl."studentGroupId"
-     WHERE g."academicYearId" = ${academicYearId}::uuid
+     WHERE cl."schoolId" = ${window.schoolId}::uuid
+       AND g."academicYearId" = ${academicYearId}::uuid
        AND cl."date" BETWEEN ${yearStart}::date AND ${yearEnd}::date
      GROUP BY GROUPING SETS ((cl."masterLessonId"), (cl."date"), ())
   `;
@@ -349,7 +353,8 @@ function publishedHorizonStatement(window: DeliveredWindow): Prisma.Sql {
         FROM "CalendarLessons" cl
         JOIN "StudentGroups" g ON g."id" = cl."studentGroupId"
         LEFT JOIN "PublicationPendingRemovals" ppr ON ppr."calendarLessonId" = cl."id"
-       WHERE g."academicYearId" = ${academicYearId}::uuid
+       WHERE cl."schoolId" = ${window.schoolId}::uuid
+         AND g."academicYearId" = ${academicYearId}::uuid
          AND cl."date" BETWEEN ${yearStart}::date AND ${yearEnd}::date
     )
     SELECT k."masterLessonId",

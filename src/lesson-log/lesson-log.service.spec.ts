@@ -394,7 +394,7 @@ describe('LessonLogService', () => {
       expect(tx.calendarLessonTeacher.findMany).toHaveBeenCalledWith({
         where: {
           teacherId: ME,
-          calendarLesson: { date: { gte: new Date('2026-10-19T00:00:00.000Z'), lte: new Date('2026-10-30T00:00:00.000Z') } },
+          calendarLesson: { schoolId: SCHOOL, date: { gte: new Date('2026-10-19T00:00:00.000Z'), lte: new Date('2026-10-30T00:00:00.000Z') } },
         },
         select: { calendarLessonId: true },
       });

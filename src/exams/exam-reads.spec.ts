@@ -151,7 +151,7 @@ describe('the lessons an activity could take', () => {
       },
     ]);
     const now = new Date('2030-07-01T00:00:00.000Z');
-    const lessons = await readCancellableLessons(tx as never, ['g7a', 'g7b'], '2030-07-08', '2030-07-12', 'Europe/Stockholm', now);
+    const lessons = await readCancellableLessons(tx as never, 'school-1', ['g7a', 'g7b'], '2030-07-08', '2030-07-12', 'Europe/Stockholm', now);
     expect(lessons).toEqual([
       { id: 'l1', date: '2030-07-09', start: 500, end: 560, subjectId: 'swe', groupIds: ['g7a', 'g7b'] },
       { id: 'l2', date: '2030-07-09', start: 1410, end: 1440, subjectId: 'swe', groupIds: ['g7a'] },
@@ -163,7 +163,7 @@ describe('the lessons an activity could take', () => {
 
   it('are none when no group is named', async () => {
     const tx = createTxMock();
-    expect(await readCancellableLessons(tx as never, [], '2030-07-08', '2030-07-12', 'UTC', new Date())).toEqual([]);
+    expect(await readCancellableLessons(tx as never, 'school-1', [], '2030-07-08', '2030-07-12', 'UTC', new Date())).toEqual([]);
     expect(tx.calendarLesson.findMany).not.toHaveBeenCalled();
   });
 });
