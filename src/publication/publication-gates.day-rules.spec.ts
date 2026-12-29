@@ -208,6 +208,11 @@ describe('dayRulesFindings, PUB_RAST_BEFORE', () => {
     expect((await found())!.count).toBe(1);
   });
 
+  it('asks every school day, Friday too', async () => {
+    given({ rasts: [ASKS], lessons: [after({ id: 'fri', day: 5 })] });
+    await expect(labels()).resolves.toEqual([['7A, fre: ingen lektion före Rasten', '7A']]);
+  });
+
   it('is not asked of a school whose rasts ask for no lesson before them', async () => {
     given({ rasts: [{ ...ASKS, requiresLessonBefore: false }], lessons: [after()] });
     await expect(ask()).resolves.toEqual([expect.objectContaining({ code: 'PUB_RAST', count: 0 })]);
