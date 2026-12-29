@@ -306,12 +306,14 @@ export class CalendarLessonsService {
     tx: PrismaClient,
     lesson: LessonForAction,
     dto: CancelLessonDto,
+    /** `remembered`: the caller has kept the lessons' teachers for all of its passes at once (the board's bulk). */
+    options: { remembered?: boolean } = {},
   ): Promise<LessonActionResult> {
     if (lesson.status !== 'SCHEDULED') {
       throw new BadRequestException({ message: 'Only scheduled lessons can be cancelled.', code: CALENDAR_LESSON_NOT_SCHEDULED });
     }
     // It stops following its lesson: what the lesson's teachers are now is kept, and released it follows from there (held-passes.ts).
-    await rememberLessonTeachers(tx, [lesson.id]);
+    if (!options.remembered) await rememberLessonTeachers(tx, [lesson.id]);
     return tx.calendarLesson.update({
       where: { id: lesson.id },
       // The cause is the category the timplan counts lost minutes by; the

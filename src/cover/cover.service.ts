@@ -21,7 +21,7 @@ import {
   type LessonForAction,
 } from '../calendar/calendar-lessons.service';
 import { coTeacherOf, keptTeachersOf } from '../calendar/lesson-teacher-rows';
-import { forgetKeptTeachers } from '../publication/held-passes';
+import { forgetKeptTeachers, rememberLessonTeachers } from '../publication/held-passes';
 import { planHeldUndo, type HeldUndoInput } from './held-undo';
 import { publishedTemplates } from '../publication/cancellation-core';
 import type { StaffingWarning } from '../staffing/staffing-checks';
@@ -433,6 +433,8 @@ export class CoverService {
         // batch is taken newest first per lesson, read here under the locks.
         items = newestFirstPerLesson(dto.items, decisions);
       }
+      // The passes a bulk cancel stops from following their lessons keep the teachers in one go, not one by one (held-passes.ts).
+      if (dto.action === 'CANCELLED') await rememberLessonTeachers(tx, lessonIds);
       const all = emptyEffects();
       for (const item of items) {
         try {
@@ -441,7 +443,7 @@ export class CoverService {
               ? await this.undoInTransaction(tx, { lessonId: item.lessonId, absenceId: item.absenceId }, user)
               : await this.decideInTransaction(
                   tx,
-                  { lessonId: item.lessonId, absenceId: item.absenceId, kind: dto.action, expected: item.expected },
+                  { lessonId: item.lessonId, absenceId: item.absenceId, kind: dto.action, expected: item.expected, remembered: true },
                   user,
                 );
           merge(all, one);
@@ -469,6 +471,8 @@ export class CoverService {
       kind: CoverDecisionKindValue;
       substituteId?: string;
       expected: CoverStatusValue;
+      /** The pass's lesson teachers are kept already (a bulk cancel keeps them for all at once). */
+      remembered?: boolean;
     },
     user: AuthenticatedUser,
     /** A vikarie's decision read and written elsewhere than `tx` (cover-store.ts): a day's apply, which decides SUBSTITUTE only. */
@@ -540,7 +544,7 @@ export class CoverService {
         // A lesson that has begun is not cancelled (as an avbokning never
         // cancels one): the class is in the room.
         if (lesson.startsAt.getTime() <= now.getTime()) throw started();
-        await this.calendarLessons.cancelInTransaction(tx, lesson, { cause: 'TEACHER_UNAVAILABLE' });
+        await this.calendarLessons.cancelInTransaction(tx, lesson, { cause: 'TEACHER_UNAVAILABLE' }, { remembered: args.remembered });
         effects.classNotices.push({
           lessonId: lesson.id,
           type: 'LESSON_CANCELLED',
