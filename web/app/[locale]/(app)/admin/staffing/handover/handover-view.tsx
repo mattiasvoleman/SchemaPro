@@ -1,11 +1,11 @@
 "use client";
 
-import { useId, useState } from "react";
+import { useEffect, useId, useRef, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useLocale, useTranslations } from "next-intl";
 import { toast } from "sonner";
 import { HandoverPreview } from "@/components/handover/handover-preview";
-import { HandoverRunPanel } from "@/components/handover/handover-run";
+import { HandoverEarlierList, HandoverRunPanel } from "@/components/handover/handover-run";
 import { Page } from "@/components/layout/page";
 import { PageHeader } from "@/components/layout/page-header";
 import { useReadOnly } from "@/components/profile-context";
@@ -33,6 +33,7 @@ import {
   stopHandover,
   undoHandover,
   upcomingKey,
+  weekdayInSentence,
   type HandoverChoice,
 } from "@/lib/teacher-handover";
 import { teachesLike } from "@/lib/teaching-staff";
@@ -66,7 +67,9 @@ export function HandoverView({ teacherId, yearId: linkedYearId }: { teacherId: s
   const [confirming, setConfirming] = useState(false);
   const date = picked ?? (year ? defaultDate(year.startDate.slice(0, 10), year.endDate.slice(0, 10)) : "");
 
-  const run = useHandoverRun(yearId);
+  const read = useHandoverRun(yearId);
+  const run = read.data?.run ?? null;
+  const earlier = read.data?.earlier ?? [];
   const upcoming = useQuery({ queryKey: upcomingKey(yearId ?? ""), queryFn: () => fetchUpcoming(yearId!), enabled: yearId !== null });
 
   const said = (error: unknown) => {
@@ -83,13 +86,27 @@ export function HandoverView({ teacherId, yearId: linkedYearId }: { teacherId: s
     setChecked(null);
   };
   const readRun = () => queryClient.invalidateQueries({ queryKey: handoverKey(yearId ?? "") });
+  // After *Starta*, *Fortsätt* and a question about a run, focus goes to the run's heading: what was pressed is gone or greyed by then. The heading of a year's first run is
+  // not there until the run has been read, so it is asked for and given when it comes.
+  const runHeading = useRef<HTMLSpanElement>(null);
+  const wantsRun = useRef(false);
+  const [, setAsked] = useState(0);
+  const toRun = () => {
+    wantsRun.current = true;
+    setAsked((times) => times + 1);
+  };
+  useEffect(() => {
+    if (!wantsRun.current || !runHeading.current) return;
+    wantsRun.current = false;
+    runHeading.current.focus();
+  });
   const start = useMutation({
     mutationFn: ({ choice, hash }: { choice: HandoverChoice; hash: string }) =>
       reach.ask(() => startHandover(choice, hash), { change: "teacherHandover", academicYearId: choice.academicYearId }),
     onSuccess: () => {
       toast.success(t("start.started"));
       forget();
-      void readRun();
+      void readRun().then(toRun);
     },
     onError: (error, { choice }) => {
       // What was checked is not what there is now: it is checked again, and the person starts again from what it says.
@@ -102,16 +119,21 @@ export function HandoverView({ teacherId, yearId: linkedYearId }: { teacherId: s
       void readRun();
     },
   });
-  const stop = useMutation({ mutationFn: (runId: string) => stopHandover(runId), onSuccess: readRun, onError: said });
+  // A refusal usually means the run is not as the page shows it (somebody else pressed first): it is read again.
+  const refusedRun = (error: unknown) => {
+    said(error);
+    void readRun();
+  };
+  const stop = useMutation({ mutationFn: (runId: string) => stopHandover(runId), onSuccess: readRun, onError: refusedRun });
   const resume = useMutation({
     mutationFn: (runId: string) => reach.ask(() => continueHandover(runId), { change: "teacherHandover", academicYearId: yearId! }),
-    onSuccess: readRun,
-    onError: said,
+    onSuccess: () => void readRun().then(toRun),
+    onError: refusedRun,
   });
   const undo = useMutation({
     mutationFn: (runId: string) => reach.ask(() => undoHandover(runId), { change: "teacherHandoverUndo", academicYearId: yearId! }),
     onSuccess: readRun,
-    onError: said,
+    onError: refusedRun,
   });
 
   const teachers = (people.data ?? []).filter(teachesLike);
@@ -120,7 +142,8 @@ export function HandoverView({ teacherId, yearId: linkedYearId }: { teacherId: s
   const base: HandoverChoice | null = yearId && leaving && toId && date ? { academicYearId: yearId, fromTeacherId: leaving, toTeacherId: toId, fromDate: date } : null;
   const choice = checked?.choice;
   const preview = checked?.preview;
-  const running = run.data ? isActive(run.data) : false;
+  const running = run ? isActive(run) : false;
+  const acting = stop.isPending || resume.isPending || undo.isPending;
 
   const fullName = (person: { firstName: string; lastName: string }) => `${person.firstName} ${person.lastName}`;
   const option = (person: (typeof teachers)[number]) => (
@@ -133,12 +156,21 @@ export function HandoverView({ teacherId, yearId: linkedYearId }: { teacherId: s
     <Page width="wide">
       <PageHeader title={t("title")} subtitle={t("subtitle")} back={{ href: "/admin/staffing", label: t("back") }} />
       {reach.question}
-      {years.isError || people.isError || run.isError ? (
+      {/* Always in the page, so that the answer to Pröva is read out when it comes. */}
+      <p className="sr-only" aria-live="polite" data-testid="handover-said">
+        {check.isPending
+          ? t("form.checking")
+          : preview
+            ? `${t("preview.summary", { posts: preview.summary.posts, lessons: preview.summary.lessonsGoing, date: periodDay(preview.fromDate, locale) })}${preview.canRun ? "" : ` ${t("preview.cannotRun")}`}`
+            : ""}
+      </p>
+      {/* A later read that fails leaves what was read on the page: the progress and *Stoppa* stay. */}
+      {(years.isError && !years.data) || (people.isError && !people.data) || (read.isError && !read.data) ? (
         <LoadError
           title={t("loadError")}
           headingLevel={2}
           action={
-            <Button variant="outline" onClick={() => void Promise.all([years.refetch(), people.refetch(), run.refetch()])}>
+            <Button variant="outline" onClick={() => void Promise.all([years.refetch(), people.refetch(), read.refetch()])}>
               {tCommon("retry")}
             </Button>
           }
@@ -151,15 +183,31 @@ export function HandoverView({ teacherId, yearId: linkedYearId }: { teacherId: s
         </Notice>
       ) : (
         <div className="space-y-6">
-          {run.data ? (
-            <SectionCard id="handover-run" title={t("run.heading")}>
+          {read.isError ? (
+            <Notice tone="warning">
+              <p>{t("stale")}</p>
+              <Button type="button" variant="outline" className="min-h-11 sm:min-h-9" onClick={() => void read.refetch()}>
+                {tCommon("retry")}
+              </Button>
+            </Notice>
+          ) : null}
+          {run ? (
+            <SectionCard
+              id="handover-run"
+              title={
+                <span ref={runHeading} tabIndex={-1}>
+                  {t("run.heading")}
+                </span>
+              }
+            >
               <HandoverRunPanel
-                run={run.data}
+                run={run}
                 writable={writable}
-                busy={stop.isPending || resume.isPending || undo.isPending}
+                busy={acting}
                 onStop={(runId) => stop.mutate(runId)}
                 onContinue={(runId) => resume.mutate(runId)}
                 onUndo={(runId) => undo.mutate(runId)}
+                onAsked={toRun}
               />
             </SectionCard>
           ) : null}
@@ -171,7 +219,7 @@ export function HandoverView({ teacherId, yearId: linkedYearId }: { teacherId: s
                 data-writes="PLANERING SCHEMALAGGNING"
                 onSubmit={(event) => {
                   event.preventDefault();
-                  if (base) ask(base);
+                  if (base && !check.isPending) ask(base);
                 }}
               >
                 <div className="grid gap-3 sm:grid-cols-2">
@@ -237,7 +285,7 @@ export function HandoverView({ teacherId, yearId: linkedYearId }: { teacherId: s
                   </div>
                 </div>
                 <p className="text-sm text-muted-foreground">{t("form.hint")}</p>
-                <Button type="submit" className="min-h-11 sm:min-h-9" disabled={!base || check.isPending}>
+                <Button type="submit" className="min-h-11 sm:min-h-9" disabled={!base} aria-disabled={check.isPending || !base}>
                   {check.isPending ? t("form.checking") : t("form.check")}
                 </Button>
               </form>
@@ -258,8 +306,9 @@ export function HandoverView({ teacherId, yearId: linkedYearId }: { teacherId: s
                   <p className="max-w-prose text-sm">{preview.mode === "DIRECT" ? t("start.direct") : t("start.draft")}</p>
                   <Button
                     type="button"
-                    className="min-h-11 sm:min-h-9"
-                    disabled={!preview.canRun || check.isPending || start.isPending || (preview.summary.posts === 0 && preview.summary.lessonsGoing === 0)}
+                    // Wraps: at 200 % text on a narrow phone the words are wider than the page.
+                    className="h-auto min-h-11 whitespace-normal py-2 sm:min-h-9"
+                    disabled={!preview.canRun || check.isPending || start.isPending || (preview.summary.posts === 0 && preview.summary.lessonsGoing === 0 && preview.calendar.manual === 0)}
                     onClick={() => setConfirming(true)}
                   >
                     {t("start.button")}
@@ -289,6 +338,21 @@ export function HandoverView({ teacherId, yearId: linkedYearId }: { teacherId: s
             </SectionCard>
           ) : null}
 
+          {earlier.length > 0 ? (
+            <SectionCard id="handover-earlier" title={t("earlier.heading")}>
+              <HandoverEarlierList
+                runs={earlier}
+                more={read.data?.earlierMore ?? false}
+                writable={writable}
+                busy={acting}
+                running={running}
+                onContinue={(runId) => resume.mutate(runId)}
+                onUndo={(runId) => undo.mutate(runId)}
+                onAsked={toRun}
+              />
+            </SectionCard>
+          ) : null}
+
           {upcoming.data && upcoming.data.length > 0 ? (
             <SectionCard id="handover-upcoming" title={t("upcoming.title")}>
               <ul className="list-disc space-y-1 pl-5 text-sm">
@@ -308,13 +372,16 @@ export function HandoverView({ teacherId, yearId: linkedYearId }: { teacherId: s
 function HandoverByHand({ preview }: { preview: HandoverPreviewView }) {
   const t = useTranslations("teacherHandover");
   const tDays = useTranslations("days");
+  const locale = useLocale();
   const groups = [
     { key: "duties", href: "/admin/staffing", link: t("manual.goDuties"), names: preview.duties.filter((duty) => duty.action !== "ENDED").map((duty) => duty.label) },
     {
       key: "shifts",
       href: "/admin/supervision",
       link: t("manual.goShifts"),
-      names: preview.shifts.filter((shift) => shift.action !== "ENDED").map((shift) => `${shift.areaName} ${tDays(String(shift.dayOfWeek))} ${shift.startTime}–${shift.endTime}`),
+      names: preview.shifts
+        .filter((shift) => shift.action !== "ENDED")
+        .map((shift) => `${shift.areaName} ${weekdayInSentence(tDays(String(shift.dayOfWeek)), locale)} ${shift.startTime}–${shift.endTime}`),
     },
     { key: "classes", href: "/admin/class-teachers", link: t("manual.goClasses"), names: preview.classes.map((row) => row.groupName) },
     { key: "exams", href: "/admin/activities/exams", link: t("manual.goExams"), names: preview.exams.map((exam) => exam.name) },

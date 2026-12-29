@@ -362,6 +362,9 @@
       "TEACHER_HANDOVER_NOT_FOUND": "Körningen finns inte.",
       "TEACHER_HANDOVER_NOT_UNDOABLE": "{reason, select, UNDONE {Överlämningen är redan ångrad} ACTIVE {Överlämningen pågår. Stoppa den först} NOTHING_WRITTEN {Överlämningen har inte skrivit något att ångra} TOO_LATE {Det har gått mer än 30 dagar sedan överlämningen blev klar, och datumet har passerat} other {Överlämningen har ändrats sedan du tryckte. Läs om sidan och försök igen}}.",
       "TEACHER_HANDOVER_OTHER_YEAR": "En post hör inte till läsåret. Läs om sidan och försök igen.",
+      "TEACHER_HANDOVER_ABANDONED": "Körningen stannade innan den var klar: servern startades om eller tappade bort den. Det som hann skrivas står kvar.",
+      "TEACHER_HANDOVER_FAILED": "Körningen stannade på ett fel. Det som hann skrivas står kvar.",
+      "TEACHER_HANDOVER_INTERRUPTED": "Servern startades om medan körningen gick. Det som hann skrivas står kvar.",
       "TEACHER_HANDOVER_PERSON_GONE": "{who, select, FROM {Den lärare som slutar} other {Efterträdaren}} finns inte kvar som aktiv lärare, så körningen kan inte gå vidare.",
       "TEACHER_HANDOVER_SAME_TEACHER": "Efterträdaren är samma person som den som slutar.",
       "TEACHER_HANDOVER_SELECTION_NOT_SUPPORTED": "Uppdrag, rastvaktspass, klasslärarskap och prov lämnas inte över av körningen ännu. Välj bort dem och pröva igen.",
@@ -1557,6 +1560,7 @@
         "title": "Posten har bytt lärare",
         "line": "Från {date}: {from} → {to}",
         "nobody": "ingen lärare",
+        "unread": "Det gick inte att läsa om posten har bytt lärare.",
         "keeps": "Veckorna före ett byte räknas kvar på den som hade posten då. När posten delas följer den historiken med till halvorna i ett av ämnena: det som den nuvarande läraren går vidare med."
       },
       "action": "Dela i halvklass …",
@@ -14208,6 +14212,7 @@
     "link": "Överlämna",
     "noYear": "Lägg in ett läsår först.",
     "loadError": "Det gick inte att läsa överlämningen.",
+    "stale": "Det gick inte att läsa om. Sidan visar det som lästes senast.",
     "form": {
       "heading": "Vad som lämnas över",
       "year": "Läsår",
@@ -14259,7 +14264,7 @@
       "becomesOrdinary": "{count, plural, one {# lektion där {name} redan vikarierar blir ordinarie.} other {# lektioner där {name} redan vikarierar blir ordinarie.}}",
       "otherSubstitute": "{count, plural, one {# lektion har en annan vikarie, som står kvar.} other {# lektioner har andra vikarier, som står kvar.}}",
       "passed": "{count, plural, one {# lektion har redan hållits och står kvar.} other {# lektioner har redan hållits och står kvar.}}",
-      "cancelled": "{count, plural, one {# inställd lektion står kvar.} other {# inställda lektioner står kvar.}}",
+      "cancelled": "{count, plural, one {# inställd lektion byter också lärare.} other {# inställda lektioner byter också lärare.}}",
       "busy": "{count, plural, one {# lektion står kvar, eftersom {name} har en annan lektion då.} other {# lektioner står kvar, eftersom {name} har andra lektioner då.}}",
       "busyRow": "{date} {start}–{end}: {subject} i {group}"
     },
@@ -14297,9 +14302,9 @@
       "title": "Starta överlämningen?",
       "body": "{posts, plural, =0 {Inga poster} one {# post} other {# poster}} och {lessons, plural, =0 {inga lektioner} one {# lektion} other {# lektioner}} går från {from} till {to} från {date}.",
       "direct": "Skolan publicerar i läget Direkt: elever och vårdnadshavare får en notis när en publicerad lektion byter lärare.",
-      "draft": "Skolan publicerar i läget Utkast: kalendern följer med när du publicerar nästa gång.",
+      "draft": "Skolan publicerar i läget Utkast: kalendern följer med när du publicerar nästa gång. Pass som redan har en vikarie ändras direkt.",
       "confirm": "Starta",
-      "changed": "Något har ändrats sedan prövningen. Pröva igen innan du startar.",
+      "changed": "Något har ändrats sedan prövningen. Sidan har prövat om: läs svaret och starta igen.",
       "started": "Överlämningen har startat."
     },
     "run": {
@@ -14314,6 +14319,7 @@
         "DONE": "Klart",
         "STOPPED": "Stoppad",
         "FAILED": "Gick inte klart",
+        "UNDO_HALTED": "Ångringen gick inte klart",
         "UNDONE": "Ångrad"
       },
       "progress": "Överlämningens framsteg",
@@ -14323,11 +14329,15 @@
       "stop": "Stoppa",
       "continue": "Fortsätt",
       "undo": "Ångra allt",
+      "continueUndo": "Fortsätt ångra",
       "undoTitle": "Ångra överlämningen?",
       "undoBody": "Den tidigare läraren sätts tillbaka på posterna, lektionerna och kalendern. Det som har ändrats för hand sedan körningen står kvar.",
       "undoConfirm": "Ångra allt",
+      "stoppedAt": "Den stannade vid {subject} i {group}.",
       "written": "Skrivet: {posts, plural, one {# post} other {# poster}}, {lessons, plural, one {# lektion} other {# lektioner}} i grundschemat och {rows} i kalendern.",
       "undone": "Överlämningen är ångrad.",
+      "calendarBehind": "Kalendern har kvar efterträdaren på kommande pass. Publicera grundschemat så får den tillbaka den tidigare läraren.",
+      "undoUntil": "Ångra allt går att välja till {time}.",
       "publish": "Publicera grundschemat så följer kalendern med.",
       "left": "Står kvar hos den som lämnar",
       "notBack": "Kunde inte läggas tillbaka",
@@ -14345,6 +14355,11 @@
         "classes": "{count, plural, one {# klasslärarskap} other {# klasslärarskap}}",
         "exams": "{count, plural, one {# prov} other {# prov}}"
       }
+    },
+    "earlier": {
+      "heading": "Tidigare överlämningar i år",
+      "waiting": "Vänta tills körningen som går är klar, sedan går de här att fortsätta och ångra.",
+      "more": "Bara de {count} senaste visas."
     },
     "reason": {
       "POST_GONE": "posten finns inte längre",
@@ -14376,7 +14391,7 @@
       "DATE_IN_PAST": "Datumet har passerat. Lektioner som har hållits står kvar på den som hade dem.",
       "PLANNED_LOAD_WHOLE_YEAR": "{posts, plural, one {# post saknar datum för bytet i den planerade tjänsten, så hela årets tid räknas på efterträdaren.} other {# poster saknar datum för bytet i den planerade tjänsten, så hela årets tid räknas på efterträdaren.}}",
       "CUT_LESSONS_KEPT": "{count, plural, one {# lektion delas vid datumet. Generera behåller båda delarna där de står.} other {# lektioner delas vid datumet. Generera behåller båda delarna där de står.}}",
-      "PLACED_LESSONS": "{count, plural, one {# förlagd lektion delas också. Generera eller Skriv in det före datumet skriver den hel.} other {# förlagda lektioner delas också. Generera eller Skriv in det före datumet skriver dem hela.}}",
+      "PLACED_LESSONS": "{count, plural, one {# förlagd lektion delas också. Kör du Generera före datumet, eller skriver in ett sparat Generera-svar, läggs den hel igen.} other {# förlagda lektioner delas också. Kör du Generera före datumet, eller skriver in ett sparat Generera-svar, läggs de hela igen.}}",
       "PLACED_LESSON_REFUSES_GENERATE": "{count, plural, one {# förlagd lektion står kvar hos den som lämnar. Generera nekas så länge den ligger kvar.} other {# förlagda lektioner står kvar hos den som lämnar. Generera nekas så länge de ligger kvar.}}",
       "BLOCK_LESSONS": "{count, plural, one {# lektion hör till ett block.} other {# lektioner hör till block.}}",
       "PARKED_LESSONS": "{count, plural, one {# parkerad lektion går med.} other {# parkerade lektioner går med.}}",
@@ -14384,7 +14399,7 @@
       "MANUAL_ROWS": "{count, plural, one {# lektion i kalendern har läraren lagts in på för hand. Den byts också.} other {# lektioner i kalendern har läraren lagts in på för hand. De byts också.}}",
       "LEAVING_SUBSTITUTES": "{count, plural, one {Den som lämnar vikarierar på # lektion efter datumet. Den behöver en ny vikarie.} other {Den som lämnar vikarierar på # lektioner efter datumet. De behöver nya vikarier.}}",
       "LEAVING_ABSENCES": "Den som lämnar har frånvaro inlagd från datumet.",
-      "DRAFT_ROWS_FOLLOW_PUBLISH": "Skolan publicerar i läget Utkast: kalendern följer med vid nästa publicering.",
+      "DRAFT_ROWS_FOLLOW_PUBLISH": "Skolan publicerar i läget Utkast: kalendern följer med vid nästa publicering. Pass som redan har en vikarie ändras direkt.",
       "DRAFT_BUSY_ROWS_FOLLOW_PUBLISH": "{count, plural, one {# lektion i kalendern får efterträdaren vid publiceringen trots att hen har en annan lektion då.} other {# lektioner i kalendern får efterträdaren vid publiceringen trots att hen har andra lektioner då.}}",
       "DIRECT_ASK": "Skolan publicerar i läget Direkt och har inte svarat på om ändringar får nå familjerna. Frågan ställs när du startar.",
       "SHARED_LESSONS": "Samlästa lektioner går med när någon av klassernas poster väljs.",
@@ -14394,7 +14409,7 @@
       "LUNCH_BREAK_TAKEN": "En klass får ingen lunchrast på papperet när lektionen blir skolans egen.",
       "POST_KEPT_SHARED": "{subject} i {group} står kvar: efterträdaren kan inte vara både andralärare och ha en andel av posten. Ändra andelarna först.",
       "CLASSES_KEPT": "{count, plural, one {# klasslärarskap står kvar: en administratör som undervisar kan inte vara klasslärare.} other {# klasslärarskap står kvar: en administratör som undervisar kan inte vara klasslärare.}}",
-      "ONE_NOTICE_PER_PERSON": "Varje berörd får högst en notis för hela överlämningen."
+      "ONE_NOTICE_PER_PERSON": "Elever och vårdnadshavare får högst en notis för överlämningen, och en till om den ångras. Lärarna får en notis varje gång körningen slutar, också efter Stoppa och Fortsätt."
     }
   }
 }

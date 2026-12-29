@@ -10,7 +10,7 @@ import { HandoverHistoryQuery } from './dto/handover-history.query.dto';
 import { HandoverPreviewDto, HandoverRunQuery, HandoverStartDto } from './dto/handover-preview.dto';
 import { UpcomingHandoversQuery } from './dto/upcoming-handovers.query.dto';
 import type { HandoverPostView } from '../optimization/interfaces/week-check.interface';
-import { TeacherHandoverJobService, type HandoverRunView, type Staying } from './teacher-handover.job';
+import { TeacherHandoverJobService, type HandoverRead, type Staying } from './teacher-handover.job';
 import { TeacherHandoverService, type HandoverChange, type HandoverPreview } from './teacher-handover.service';
 
 /**
@@ -64,7 +64,7 @@ export class TeacherHandoverController {
 
   /** `GET /api/v1/teacher-handovers?academicYearId=` — the year's latest run, or `{ run: null }`: what is written, what was left, and whether it can be continued or undone. */
   @Get()
-  latest(@Query() query: HandoverRunQuery, @CurrentUser() user: AuthenticatedUser): Promise<{ run: HandoverRunView | null }> {
+  latest(@Query() query: HandoverRunQuery, @CurrentUser() user: AuthenticatedUser): Promise<HandoverRead> {
     return this.runs.latest(query.academicYearId, user);
   }
 

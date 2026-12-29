@@ -2,6 +2,7 @@ import { api } from "@/lib/api";
 import type {
   HandoverChangeView,
   HandoverPreviewView,
+  HandoverReadData,
   HandoverRunData,
   HandoverStaying,
   HandoverUpcomingPost,
@@ -32,8 +33,11 @@ export interface HandoverChoice {
 /** The duties, rota shifts, klasslärarskap and exams are not moved yet (they are changed by hand, and the page lists them): the job refuses a selection of them, so none is chosen. */
 export const handoverBody = (choice: HandoverChoice) => ({ ...choice, dutyIds: [] as string[], supervisionShiftIds: [] as string[], classGroupIds: [] as string[], examIds: [] as string[] });
 
-export const fetchHandoverRun = (yearId: string): Promise<HandoverRunData | null> =>
-  api.get<{ run: HandoverRunData | null }>(`${base}?academicYearId=${encodeURIComponent(yearId)}`).then((answer) => answer.run);
+/** The web and the gateway are deployed apart: a gateway that does not send the earlier runs yet has none to list. */
+export const fetchHandoverRead = (yearId: string): Promise<HandoverReadData> =>
+  api
+    .get<Partial<HandoverReadData> & { run: HandoverRunData | null }>(`${base}?academicYearId=${encodeURIComponent(yearId)}`)
+    .then((answer) => ({ run: answer.run, earlier: answer.earlier ?? [], earlierMore: answer.earlierMore ?? false }));
 export const fetchUpcoming = (yearId: string): Promise<HandoverUpcomingPost[]> =>
   api.get<{ posts: HandoverUpcomingPost[] }>(`${base}/upcoming?academicYearId=${encodeURIComponent(yearId)}`).then((answer) => answer.posts);
 export const fetchHandoverChanges = (requirementId: string): Promise<HandoverChangeView[]> =>
@@ -60,7 +64,17 @@ export const HANDOVER_WRITES = [
   ["staffingLoad"],
   ["staffingUnstaffed"],
   ["staffingSuggestions"],
+  ["requirementPlacements"],
+  ["scheduleVersions"],
+  ["publicationTimeline"],
+  ["publicationState"],
+  ["publicationPreview"],
+  ["dayLessons"],
+  ["teacherLessons"],
+  ["teacherAbsenceLessons"],
+  ["coverBoard"],
   ["teacher-handover-upcoming"],
+  ["teacher-handover-history"],
 ] as const;
 
 /** The reasons a thing left by a run has a sentence for; anything else is said as OTHER. */
@@ -118,6 +132,9 @@ export const NOTE_CODES = [
   "ONE_NOTICE_PER_PERSON",
 ] as const;
 
-/** "4 jan. 14:05": when the run was started. */
+/** A weekday's name in the middle of a sentence: Swedish writes it small, English keeps the capital. */
+export const weekdayInSentence = (day: string, locale: string): string => (locale === "en" ? day : day.toLocaleLowerCase("sv-SE"));
+
+/** "4 jan. 14:05": when the run was started, or until when it can be undone. */
 export const startedInstant = (instant: string, locale: string): string =>
   new Intl.DateTimeFormat(locale === "en" ? "en-GB" : "sv-SE", { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" }).format(new Date(instant));

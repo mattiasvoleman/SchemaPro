@@ -226,9 +226,26 @@ export interface HandoverRunData {
   canUndo: boolean;
   /** Why `canUndo` is false although the run wrote something: a later handover has taken over what this one gave. */
   undoRefused: { code: string; params: Record<string, string | number>; message: string } | null;
+  /** The instant Ångra allt stops being offered; null before the run has finished and once it is being put back. */
+  undoUntil: string | null;
+  /** Utkast, after Ångra allt: passes still to come have the successor in the calendar until the grundschema is published again. */
+  calendarBehind: boolean;
   mode: HandoverMode;
   publishedSince: HandoverMode | null;
   staying: HandoverStaying;
+}
+
+/** An earlier run of the year that something can still be done about. */
+export type HandoverEarlierRun = Pick<
+  HandoverRunData,
+  "id" | "status" | "undoing" | "fromTeacher" | "toTeacher" | "fromDate" | "createdAt" | "canContinue" | "canUndo" | "undoRefused" | "undoUntil"
+>;
+
+/** GET /teacher-handovers: the run that goes or was worked on last, and the earlier ones. */
+export interface HandoverReadData {
+  run: HandoverRunData | null;
+  earlier: HandoverEarlierRun[];
+  earlierMore: boolean;
 }
 
 /** One change of teacher a post has had (GET /teacher-handovers/history). */

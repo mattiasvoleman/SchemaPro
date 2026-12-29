@@ -288,8 +288,9 @@ function TermHalvesForm({
   const lengthsInWords = useLengthsInWords();
   const queryClient = useQueryClient();
 
-  // A post that has changed teacher from a date (Överlämna): said before it is split, since the weeks before the date keep their teacher. A read that fails says nothing.
-  const handovers = useQuery({ queryKey: ["teacher-handover-history", requirement.id], queryFn: () => fetchHandoverChanges(requirement.id), staleTime: 30_000, retry: false });
+  // A post that has changed teacher from a date (Överlämna): said before it is split, since the weeks before the date keep their teacher. Asked at every opening, since a
+  // handover or its undo may have gone by since the last one; a read that fails says that it did.
+  const handovers = useQuery({ queryKey: ["teacher-handover-history", requirement.id], queryFn: () => fetchHandoverChanges(requirement.id), staleTime: 0, retry: false });
   const changes = Array.isArray(handovers.data) ? handovers.data : [];
 
   const theClass = groups.find((group) => group.id === requirement.studentGroupId);
@@ -661,6 +662,11 @@ function TermHalvesForm({
         </DialogDescription>
       </DialogHeader>
 
+      {handovers.isError ? (
+        <Notice tone="warning" role={null}>
+          <p>{t("handover.unread")}</p>
+        </Notice>
+      ) : null}
       {changes.length > 0 ? (
         <Notice role={null} title={t("handover.title")}>
           <ul className="list-disc pl-5">

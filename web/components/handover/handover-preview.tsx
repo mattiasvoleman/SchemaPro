@@ -3,9 +3,10 @@
 import { useLocale, useTranslations } from "next-intl";
 import { Notice } from "@/components/ui/notice";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
+import { engineMessage } from "@/lib/engine-message";
 import { periodDay } from "@/lib/period-note";
 import { problemSentence } from "@/lib/problem-sentences";
-import { NOTE_CODES } from "@/lib/teacher-handover";
+import { NOTE_CODES, weekdayInSentence } from "@/lib/teacher-handover";
 import type { HandoverConflictView, HandoverLessonRow, HandoverPreviewView } from "@/lib/teacher-handover-types";
 
 /*
@@ -25,6 +26,7 @@ export interface HandoverPreviewProps {
 export function HandoverPreview({ preview, checking, onPosts, onLessons }: HandoverPreviewProps) {
   const t = useTranslations("teacherHandover");
   const tCommon = useTranslations("common");
+  const tEngine = useTranslations("engineMessages");
   const tDays = useTranslations("days");
   const locale = useLocale();
   const to = `${preview.toTeacher.firstName} ${preview.toTeacher.lastName}`;
@@ -32,17 +34,21 @@ export function HandoverPreview({ preview, checking, onPosts, onLessons }: Hando
   const day = (value: string) => periodDay(value, locale);
 
   const when = (lesson: Pick<HandoverLessonRow, "dayOfWeek" | "startTime" | "endTime" | "recurrence">) => {
-    const at = t("when", { day: tDays(String(lesson.dayOfWeek)), start: lesson.startTime, end: lesson.endTime });
+    const at = t("when", { day: weekdayInSentence(tDays(String(lesson.dayOfWeek)), locale), start: lesson.startTime, end: lesson.endTime });
     return lesson.recurrence === "ALL_WEEKS" ? at : `${at}, ${t(`weeks.${lesson.recurrence}`)}`;
   };
   /** "has another lesson NO med 8B måndag 09:00–10:00" */
   const conflictText = (conflict: HandoverConflictView) => {
     const at =
-      conflict.dayOfWeek && conflict.startTime && conflict.endTime ? t("when", { day: tDays(String(conflict.dayOfWeek)), start: conflict.startTime, end: conflict.endTime }) : null;
+      conflict.dayOfWeek && conflict.startTime && conflict.endTime ? t("when", { day: weekdayInSentence(tDays(String(conflict.dayOfWeek)), locale), start: conflict.startTime, end: conflict.endTime }) : null;
     const what = [conflict.subjectName, conflict.groupName, conflict.areaName, conflict.label].filter(Boolean).join(", ");
     return t(`conflict.${conflict.kind}`, { detail: [what, at].filter(Boolean).join(", ") });
   };
-  const finding = (found: { code: string; params: Record<string, string | number> }) => problemSentence(found.code, found.params, tCommon) ?? found.code;
+  // The tjänst's and the behörighet's findings are in the engine's catalogue, as on every staffing page (lib/staffing-warnings.ts), not in common.codes.
+  const finding = (found: { code: string; params: Record<string, string | number> }) =>
+    found.code.startsWith("STAFF_")
+      ? engineMessage(tEngine, { code: found.code, message: found.code, params: found.params })
+      : (problemSentence(found.code, found.params, tCommon) ?? found.code);
 
   const posts = preview.posts;
   const chosenPosts = posts.filter((post) => post.selected).map((post) => post.requirementId);
@@ -83,7 +89,7 @@ export function HandoverPreview({ preview, checking, onPosts, onLessons }: Hando
           <Notice tone="destructive">
             <p>{t("preview.cannotRun")}</p>
           </Notice>
-        ) : preview.summary.posts === 0 && preview.summary.lessonsGoing === 0 ? (
+        ) : preview.summary.posts === 0 && preview.summary.lessonsGoing === 0 && preview.calendar.manual === 0 ? (
           <Notice>
             <p>{t("preview.nothing")}</p>
           </Notice>
@@ -125,9 +131,12 @@ export function HandoverPreview({ preview, checking, onPosts, onLessons }: Hando
                           type="checkbox"
                           className="size-4 shrink-0"
                           checked={post.selected}
-                          disabled={checking}
+                          aria-disabled={checking}
                           aria-label={t("preview.take", { subject: post.subjectName, group: post.groupName })}
-                          onChange={(event) => onPosts(tick(chosenPosts, post.requirementId, event.target.checked))}
+                          onChange={(event) => {
+                            // Not `disabled` while the choice is checked: a disabled box drops the keyboard's focus to the page.
+                            if (!checking) onPosts(tick(chosenPosts, post.requirementId, event.target.checked));
+                          }}
                         />
                       ) : null}
                       <span className="break-words">
@@ -168,9 +177,11 @@ export function HandoverPreview({ preview, checking, onPosts, onLessons }: Hando
                       type="checkbox"
                       className="size-4 shrink-0"
                       checked={lesson.selected}
-                      disabled={checking}
+                      aria-disabled={checking}
                       aria-label={t("preview.takeLesson", { subject: lesson.subjectName, group: lesson.groupName, when: when(lesson) })}
-                      onChange={(event) => onLessons(tick(chosenOutside, lesson.lessonId, event.target.checked))}
+                      onChange={(event) => {
+                        if (!checking) onLessons(tick(chosenOutside, lesson.lessonId, event.target.checked));
+                      }}
                     />
                   ) : null}
                   <span>
@@ -198,7 +209,7 @@ export function HandoverPreview({ preview, checking, onPosts, onLessons }: Hando
 
       <div className="space-y-2">
         <h3 className="text-sm font-semibold">{t("preview.calendar")}</h3>
-        {calendarLines.length === 0 ? (
+        {calendarLines.length === 0 && calendar.manual === 0 ? (
           <p className="text-sm text-muted-foreground">{t("preview.calendarNone")}</p>
         ) : (
           <ul className="list-disc space-y-1 pl-5 text-sm">

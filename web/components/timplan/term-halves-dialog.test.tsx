@@ -166,6 +166,17 @@ describe("TermHalvesDialog", () => {
     expect(state.get).toHaveBeenCalledWith("/api/v1/teacher-handovers/history?requirementId=r-sl");
   });
 
+  it("says when it could not read whether the post has changed teacher", async () => {
+    state.get.mockImplementation(async (url: string) => {
+      if (url.startsWith("/api/v1/teacher-handovers/history")) throw new Error("down");
+      return [];
+    });
+    renderDialog();
+
+    expect(await screen.findByText("handover.unread")).toBeInTheDocument();
+    expect(screen.queryByText("handover.keeps")).not.toBeInTheDocument();
+  });
+
   it("draws the four posts before anything is sent: each half one subject in the autumn and the other in the spring", () => {
     renderDialog();
 

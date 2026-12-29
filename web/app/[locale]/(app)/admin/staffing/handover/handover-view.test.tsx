@@ -1,7 +1,8 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { HandoverPreviewView, HandoverRunData } from "@/lib/teacher-handover-types";
+import { HANDOVER_WRITES, POLL_MS } from "@/lib/teacher-handover";
 import { HandoverView } from "./handover-view";
 
 const state = vi.hoisted(() => ({
@@ -11,13 +12,18 @@ const state = vi.hoisted(() => ({
   answer: {} as Record<string, (body: unknown) => unknown>,
   asked: [] as unknown[],
   toasts: [] as string[],
+  earlier: [] as unknown[],
+  gets: [] as string[],
+  readFails: false,
 }));
 
 vi.mock("@/lib/api", () => ({
   api: {
     get: vi.fn(async (url: string) => {
+      state.gets.push(url);
       if (url.startsWith("/api/v1/teacher-handovers/upcoming")) return { posts: [] };
-      return { run: state.run };
+      if (state.readFails) throw new Error("down");
+      return { run: state.run, earlier: state.earlier, earlierMore: false };
     }),
     post: vi.fn(async (url: string, body?: unknown) => {
       state.posts.push({ url, body });
@@ -26,7 +32,7 @@ vi.mock("@/lib/api", () => ({
   },
 }));
 vi.mock("@/lib/queries", () => ({
-  useAcademicYears: () => ({ data: [{ id: "y1", name: "2026/27", startDate: "2026-08-19", endDate: "2027-06-11", isActive: true }], isLoading: false, isError: false }),
+  useAcademicYears: () => ({ data: [{ id: "y1", name: "2026/27", startDate: "2026-08-19", endDate: "2027-06-11", isActive: true }, { id: "y2", name: "2027/28", startDate: "2027-08-18", endDate: "2028-06-09", isActive: false }], isLoading: false, isError: false }),
   usePeople: () => ({
     data: [
       { id: "from", firstName: "Anna", lastName: "Ek", role: "TEACHER", isActive: true },
@@ -97,7 +103,7 @@ const preview = (over: Partial<HandoverPreviewView> = {}): HandoverPreviewView =
 const run = (over: Partial<HandoverRunData> = {}): HandoverRunData => ({
   id: "run1", academicYearId: "y1", status: "DONE", undoing: false, fromTeacher: { id: "from", name: "Anna Ek" }, toTeacher: { id: "to", name: "Bo Alm" }, fromDate: "2027-01-11", total: 4, done: 4,
   written: { posts: 2, lessons: 3, rows: 12 }, leftList: "HANDOVER", leftCount: 1, left: [{ kind: "LESSON_LEFT", reason: "LESSON", subjectName: "Bild", groupName: "9C", date: null, dayOfWeek: null, startTime: null, generateRefused: false }], errorCode: null, error: null, errorParams: null,
-  createdAt: "2026-12-28T12:00:00.000Z", finishedAt: "2026-12-28T12:01:00.000Z", undoneAt: null, versionId: null, canContinue: false, canUndo: true, undoRefused: null, mode: "DRAFT", publishedSince: null,
+  createdAt: "2026-12-28T12:00:00.000Z", finishedAt: "2026-12-28T12:01:00.000Z", undoneAt: null, versionId: null, canContinue: false, canUndo: true, undoRefused: null, undoUntil: null, calendarBehind: false, mode: "DRAFT", publishedSince: null,
   staying: { duties: 1, shifts: 0, classes: 0, exams: 0 }, ...over,
 });
 
@@ -110,10 +116,20 @@ const show = () => {
   );
 };
 
+/** How many times the year's runs have been read. */
+const reads = () => state.gets.filter((url) => url.startsWith("/api/v1/teacher-handovers?")).length;
+const dialog = async () => screen.findByRole("dialog");
+
 const choose = () => {
   fireEvent.change(screen.getByLabelText("teacherHandover.form.to"), { target: { value: "to" } });
   fireEvent.click(screen.getByRole("button", { name: "teacherHandover.form.check" }));
 };
+
+beforeEach(() => {
+  state.earlier = [];
+  state.gets = [];
+  state.readFails = false;
+});
 
 describe("Överlämna", () => {
   beforeEach(() => {
@@ -280,5 +296,254 @@ describe("Överlämna", () => {
     expect(await screen.findByText("teacherHandover.run.phase.DONE")).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "teacherHandover.run.undo" })).not.toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "teacherHandover.form.check" })).not.toBeInTheDocument();
+  });
+});
+
+describe("Överlämna: knappen Starta och formuläret (granskningen av #815)", () => {
+  beforeEach(() => {
+    state.readOnly = false;
+    state.run = null;
+    state.posts = [];
+    state.asked = [];
+    state.toasts = [];
+    state.answer = { "/api/v1/teacher-handovers/preview": () => preview() };
+  });
+
+  const start = () => screen.getByRole("button", { name: "teacherHandover.start.button" });
+  const checkFirst = async (over: Partial<HandoverPreviewView> = {}) => {
+    state.answer["/api/v1/teacher-handovers/preview"] = () => preview(over);
+    show();
+    choose();
+    await screen.findByTestId("handover-summary");
+  };
+
+  it("cannot start what the check says is stopped", async () => {
+    await checkFirst({ canRun: false });
+    expect(start()).toBeDisabled();
+  });
+
+  it("cannot start when nothing goes over, and can when only hand-added rows do", async () => {
+    const summary = { ...preview().summary, posts: 0, lessonsGoing: 0 };
+    await checkFirst({ summary });
+    expect(start()).toBeDisabled();
+    cleanup();
+    await checkFirst({ summary, calendar: { ...preview().calendar, manual: 1 } });
+    expect(start()).toBeEnabled();
+  });
+
+  it("cannot start while a tick is being checked", async () => {
+    await checkFirst();
+    state.answer["/api/v1/teacher-handovers/preview"] = () => new Promise(() => {});
+    fireEvent.click(screen.getByRole("checkbox", { name: "teacherHandover.preview.take(NO|8B)" }));
+    await waitFor(() => expect(start()).toBeDisabled());
+  });
+
+  it("cannot be started twice while the first press is on its way", async () => {
+    state.answer["/api/v1/teacher-handovers"] = () => new Promise(() => {});
+    await checkFirst();
+    fireEvent.click(start());
+    const dialog = await screen.findByRole("alertdialog").catch(() => screen.getByRole("dialog"));
+    fireEvent.click(within(dialog).getByRole("button", { name: "teacherHandover.start.confirm" }));
+    await waitFor(() => expect(start()).toBeDisabled());
+  });
+
+  it("forgets the answer after the start", async () => {
+    state.answer["/api/v1/teacher-handovers"] = () => ({ runId: "run1", staying: { duties: 0, shifts: 0, classes: 0, exams: 0 } });
+    await checkFirst();
+    fireEvent.click(start());
+    const dialog = await screen.findByRole("alertdialog").catch(() => screen.getByRole("dialog"));
+    fireEvent.click(within(dialog).getByRole("button", { name: "teacherHandover.start.confirm" }));
+    await waitFor(() => expect(screen.queryByTestId("handover-summary")).not.toBeInTheDocument());
+  });
+
+  it("reads the run again when Stoppa is refused", async () => {
+    state.run = run({ status: "RUNNING", done: 1, canUndo: false, finishedAt: null });
+    state.answer["/api/v1/teacher-handovers/run1/stop"] = () => {
+      state.run = run();
+      throw Object.assign(new Error("refused"), { status: 409 });
+    };
+    show();
+    fireEvent.click(await screen.findByRole("button", { name: "teacherHandover.run.stop" }));
+    expect(await screen.findByText("teacherHandover.run.phase.DONE")).toBeInTheDocument();
+  });
+
+  it.each([
+    ["the successor", () => fireEvent.change(screen.getByLabelText("teacherHandover.form.to"), { target: { value: "" } })],
+    ["the date", () => fireEvent.change(screen.getByLabelText("teacherHandover.form.date"), { target: { value: "2027-02-01" } })],
+    ["the school year", () => fireEvent.change(screen.getByLabelText("teacherHandover.form.year"), { target: { value: "y2" } })],
+  ])("forgets the answer when %s is changed, so that the old choice is never started", async (_what, change) => {
+    await checkFirst();
+    change();
+    expect(screen.queryByTestId("handover-summary")).not.toBeInTheDocument();
+  });
+});
+
+describe("Överlämna: tidigare körningar, fokus och omläsningen", () => {
+  beforeEach(() => {
+    state.readOnly = false;
+    state.run = null;
+    state.posts = [];
+    state.asked = [];
+    state.toasts = [];
+    state.answer = { "/api/v1/teacher-handovers/preview": () => preview() };
+  });
+
+  const earlierRun = { id: "old", status: "DONE", undoing: false, fromTeacher: { id: "from", name: "Anna Ek" }, toTeacher: { id: "to", name: "Bo Alm" }, fromDate: "2026-10-05", createdAt: "2026-09-30T08:00:00.000Z", canContinue: false, canUndo: true, undoRefused: null, undoUntil: null };
+  const refuses = () => {
+    throw Object.assign(new Error("refused"), { status: 409, code: "SOMETHING" });
+  };
+
+  it("lists the earlier runs of the year under their own heading, and undoes the one pressed", async () => {
+    state.run = run({ canUndo: false });
+    state.earlier = [earlierRun];
+    show();
+    const card = await screen.findByRole("region", { name: "teacherHandover.earlier.heading" });
+    fireEvent.click(within(card).getByRole("button", { name: "teacherHandover.run.undo" }));
+    fireEvent.click(within(await dialog()).getByRole("button", { name: "teacherHandover.run.undoConfirm" }));
+    await waitFor(() => expect(state.posts).toEqual([{ url: "/api/v1/teacher-handovers/old/undo", body: undefined }]));
+    await waitFor(() => expect(screen.getByText("teacherHandover.run.heading")).toHaveFocus());
+  });
+
+  it("has no earlier section for a year without one", async () => {
+    state.run = run();
+    show();
+    await screen.findByText("teacherHandover.run.phase.DONE");
+    expect(screen.queryByRole("region", { name: "teacherHandover.earlier.heading" })).not.toBeInTheDocument();
+  });
+
+  it("gives focus to the run's heading once the first run of the year has started", async () => {
+    state.answer["/api/v1/teacher-handovers"] = () => {
+      state.run = run({ status: "RUNNING", done: 0, finishedAt: null, canUndo: false });
+      return { runId: "run1", staying: { duties: 0, shifts: 0, classes: 0, exams: 0 } };
+    };
+    show();
+    choose();
+    fireEvent.click(await screen.findByRole("button", { name: "teacherHandover.start.button" }));
+    fireEvent.click(within(await dialog()).getByRole("button", { name: "teacherHandover.start.confirm" }));
+    await waitFor(() => expect(screen.getByText("teacherHandover.run.heading")).toHaveFocus());
+  });
+
+  it("gives focus to the run's heading when the question about Ångra allt has closed, and back to the button when it was not answered", async () => {
+    state.run = run();
+    show();
+    const button = await screen.findByRole("button", { name: "teacherHandover.run.undo" });
+    button.focus();
+    fireEvent.click(button);
+    fireEvent.keyDown(await dialog(), { key: "Escape" });
+    await waitFor(() => expect(button).toHaveFocus());
+    fireEvent.click(button);
+    fireEvent.click(within(await dialog()).getByRole("button", { name: "teacherHandover.run.undoConfirm" }));
+    await waitFor(() => expect(screen.getByText("teacherHandover.run.heading")).toHaveFocus());
+  });
+
+  it("reads the run again when a start, a Stoppa or a Fortsätt is refused", async () => {
+    state.answer["/api/v1/teacher-handovers"] = refuses;
+    show();
+    choose();
+    fireEvent.click(await screen.findByRole("button", { name: "teacherHandover.start.button" }));
+    const before = reads();
+    fireEvent.click(within(await dialog()).getByRole("button", { name: "teacherHandover.start.confirm" }));
+    await waitFor(() => expect(reads()).toBeGreaterThan(before));
+  });
+
+  it.each([
+    ["stop", { status: "RUNNING" as const, canUndo: false, finishedAt: null }],
+    ["continue", { status: "STOPPED" as const, canContinue: true, canUndo: false }],
+  ])("reads the run again after %s, refused or not", async (verb, over) => {
+    state.run = run(over);
+    state.answer[`/api/v1/teacher-handovers/run1/${verb}`] = refuses;
+    show();
+    const button = await screen.findByRole("button", { name: `teacherHandover.run.${verb}` });
+    const before = reads();
+    fireEvent.click(button);
+    await waitFor(() => expect(reads()).toBeGreaterThan(before));
+    expect(state.posts).toEqual([{ url: `/api/v1/teacher-handovers/run1/${verb}`, body: undefined }]);
+  });
+
+  it("asks Direkt's question before Fortsätt", async () => {
+    state.run = run({ status: "STOPPED", canContinue: true, canUndo: false });
+    show();
+    fireEvent.click(await screen.findByRole("button", { name: "teacherHandover.run.continue" }));
+    await waitFor(() => expect(state.asked).toEqual([{ change: "teacherHandover", academicYearId: "y1" }]));
+  });
+
+  it.each([
+    ["before the year", new Date("2026-07-01T10:00:00Z"), "2026-08-19"],
+    ["after the year", new Date("2027-08-01T10:00:00Z"), "2027-06-11"],
+  ])("starts the date inside the year when today is %s", async (_when, today, date) => {
+    vi.useFakeTimers({ toFake: ["Date"], now: today });
+    try {
+      show();
+      choose();
+      await waitFor(() => expect(state.posts[0]).toBeDefined());
+      expect(state.posts[0]!.body).toEqual(expect.objectContaining({ fromDate: date }));
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("keeps the progress and Stoppa on the page when a later read fails, and says that it did", async () => {
+    state.run = run({ status: "RUNNING", done: 1, canUndo: false, finishedAt: null });
+    state.answer["/api/v1/teacher-handovers/run1/stop"] = () => undefined;
+    show();
+    await screen.findByRole("progressbar");
+    state.readFails = true;
+    fireEvent.click(screen.getByRole("button", { name: "teacherHandover.run.stop" }));
+    expect(await screen.findByText("teacherHandover.stale")).toBeInTheDocument();
+    expect(screen.getByRole("progressbar")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "teacherHandover.run.stop" })).toBeInTheDocument();
+    expect(screen.queryByText("teacherHandover.loadError")).not.toBeInTheDocument();
+  });
+
+  it("shows the load error when the run could never be read", async () => {
+    state.readFails = true;
+    show();
+    expect(await screen.findByText("teacherHandover.loadError")).toBeInTheDocument();
+    expect(screen.queryByText("teacherHandover.stale")).not.toBeInTheDocument();
+  });
+
+  it("reads again what a run writes as it writes, and not at the first read", async () => {
+    state.run = run({ status: "RUNNING", done: 1, written: { posts: 1, lessons: 1, rows: 0 }, canUndo: false, finishedAt: null });
+    state.answer["/api/v1/teacher-handovers/run1/stop"] = () => undefined;
+    const spy = vi.spyOn(QueryClient.prototype, "invalidateQueries");
+    try {
+      show();
+      await screen.findByRole("progressbar");
+      expect(spy).not.toHaveBeenCalled();
+    } finally {
+      spy.mockRestore();
+    }
+  });
+
+  it("reads again what was written when only the calendar's rows have moved", async () => {
+    state.run = run({ status: "RUNNING", done: 1, written: { posts: 1, lessons: 1, rows: 0 }, canUndo: false, finishedAt: null });
+    state.answer["/api/v1/teacher-handovers/run1/stop"] = () => undefined;
+    const spy = vi.spyOn(QueryClient.prototype, "invalidateQueries");
+    try {
+      show();
+      await screen.findByRole("progressbar");
+      state.run = run({ status: "RUNNING", done: 1, written: { posts: 1, lessons: 1, rows: 7 }, canUndo: false, finishedAt: null });
+      fireEvent.click(screen.getByRole("button", { name: "teacherHandover.run.stop" }));
+      await waitFor(() => {
+        const keys = spy.mock.calls.map(([filters]) => (filters as { queryKey: unknown[] }).queryKey[0]);
+        for (const key of HANDOVER_WRITES) expect(keys).toContain(key[0]);
+      });
+    } finally {
+      spy.mockRestore();
+    }
+  });
+
+  it("reads a going run again every few seconds", async () => {
+    state.run = run({ status: "RUNNING", done: 1, canUndo: false, finishedAt: null });
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    try {
+      show();
+      await screen.findByRole("progressbar");
+      const before = reads();
+      await vi.advanceTimersByTimeAsync(POLL_MS + 100);
+      await waitFor(() => expect(reads()).toBeGreaterThan(before));
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });
