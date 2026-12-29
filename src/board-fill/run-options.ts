@@ -21,6 +21,8 @@ export interface RunWritten {
   laid: readonly string[];
   /** The lessons that stood and were moved to make room. */
   moved: readonly string[];
+  /** The run's own lessons that were given a room where they stand. */
+  roomed?: readonly string[];
 }
 
 /** What the run's writes are made under. */

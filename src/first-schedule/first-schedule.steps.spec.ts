@@ -6,7 +6,7 @@ import type { SwapProposalView } from '../swaps/swaps.service';
 import { DIRECT_REACH_UNANSWERED, directReachUnanswered } from '../publication/direct-reach';
 import { recoverOf } from './first-schedule.recover';
 import { FIRST_SCHEDULE_BOARD_BUSY } from './first-schedule.codes';
-import { BOARD_CHANGED, CHANGED_PASSES, layableOf, leftoverOf, NOT_TRIED, partOf, runFirstSchedule, unitsOfRound, type BoardView, type FirstScheduleDoors, type MakeRoomAnswer, type StepAt } from './first-schedule.steps';
+import { BOARD_CHANGED, CHANGED_PASSES, GIVE_ROOMS_MS, layableOf, leftoverOf, NOT_TRIED, partOf, runFirstSchedule, unitsOfRound, type BoardView, type FirstScheduleDoors, type MakeRoomAnswer, type RoomlessLesson, type StepAt } from './first-schedule.steps';
 
 const brick = (over: Partial<TrayBrick> = {}): TrayBrick => ({
   postId: 'p1',
@@ -55,6 +55,14 @@ class School {
   takeFails: (attempt: number) => Error | null = () => null;
   private takes = 0;
   pending: TrayBrick[] = [];
+  /** The run's own lessons without a room. */
+  noRoom: RoomlessLesson[] = [];
+  /** What giving a room to a lesson does: a throw is a failure of the write, false is no room to take. */
+  roomFor: (lessonId: string, attempt: number) => boolean = () => true;
+  /** Whether a failure the last step does not know only leaves the rooms (FirstScheduleDoors.leaveRooms). */
+  leavesRooms = false;
+  readonly roomed: string[] = [];
+  private readonly roomTries = new Map<string, number>();
 
   constructor(bricks: TrayBrick[], readonly clock = { now: 0 }) {
     this.bricks = bricks;
@@ -101,7 +109,17 @@ class School {
       this.remove([entry]);
       return { laid: 1, moved: 0 };
     },
+    roomless: async () => this.noRoom,
+    giveRoom: async (lesson) => {
+      this.calls.push('giveRoom');
+      const attempt = (this.roomTries.get(lesson.lessonId) ?? 0) + 1;
+      this.roomTries.set(lesson.lessonId, attempt);
+      const given = this.roomFor(lesson.lessonId, attempt);
+      if (given) this.roomed.push(lesson.lessonId);
+      return given;
+    },
     recover: (failure) => (String(failure).includes('refused') ? 'REFUSED' : String(failure).includes('changed') ? 'CHANGED' : null),
+    leaveRooms: () => this.leavesRooms,
     stopAsked: () => this.stop,
     step: async (at) => {
       this.steps.push(at);
@@ -591,5 +609,109 @@ describe('what the run remembers of a part', () => {
     await runFirstSchedule(school.doors);
     // Once in the rounds, once in each phase that may move: not again in the second pass, which year 9 makes.
     expect(school.asked.filter((entry) => entry.keys.includes('g7:1'))).toHaveLength(3);
+  });
+});
+
+describe('a room for what was laid without one', () => {
+  const lesson = (lessonId: string): RoomlessLesson => ({ lessonId, dayOfWeek: 1, startMinutes: 480 });
+  const roomSteps = (school: School) => school.steps.filter((step) => step.phase === 'CLASSROOMS');
+
+  it('is asked last of all, once for each lesson, also when every brick was laid in the rounds', async () => {
+    const school = new School([brick()]);
+    school.noRoom = [lesson('l1'), lesson('l2')];
+    school.roomFor = (id) => id === 'l1';
+    const outcome = await runFirstSchedule(school.doors);
+    expect(outcome.ended).toBe('ALL_LAID');
+    expect(school.roomed).toEqual(['l1']);
+    expect(school.calls.slice(-2)).toEqual(['giveRoom', 'giveRoom']);
+    expect(roomSteps(school)).toEqual([
+      { phase: 'CLASSROOMS', pass: 1, round: 1, rounds: 2, grade: null },
+      { phase: 'CLASSROOMS', pass: 1, round: 2, rounds: 2, grade: null },
+    ]);
+  });
+
+  it('is asked when the tray has nothing to lay, as a continued run finds it', async () => {
+    const school = new School([]);
+    school.noRoom = [lesson('l1')];
+    await runFirstSchedule(school.doors);
+    expect(school.roomed).toEqual(['l1']);
+  });
+
+  it('is asked again when the board had changed, and left when the check says no', async () => {
+    const school = new School([]);
+    school.noRoom = [lesson('l1'), lesson('l2'), lesson('l3')];
+    school.roomFor = (id, attempt) => {
+      if (id === 'l1' && attempt === 1) throw new Error('changed');
+      if (id === 'l2') throw new Error('refused');
+      return true;
+    };
+    await runFirstSchedule(school.doors);
+    expect(school.roomed).toEqual(['l1', 'l3']);
+    expect(school.calls.filter((call) => call === 'giveRoom')).toHaveLength(4);
+  });
+
+  it('gives up a lesson whose write keeps finding the board changed, and goes on to the next', async () => {
+    const school = new School([]);
+    school.noRoom = [lesson('l1'), lesson('l2')];
+    school.roomFor = (id) => {
+      if (id === 'l1') throw new Error('changed');
+      return true;
+    };
+    await runFirstSchedule(school.doors);
+    expect(school.calls.filter((call) => call === 'giveRoom')).toHaveLength(CHANGED_PASSES + 2);
+    expect(school.roomed).toEqual(['l2']);
+  });
+
+  it('leaves the rest of the rooms at a failure it does not know, and the run keeps its outcome and its list', async () => {
+    const school = new School([brick(), brick({ nth: 2 })]);
+    school.fits = () => 1;
+    school.noRoom = [lesson('l1'), lesson('l2')];
+    school.roomFor = () => {
+      throw new Error('broken');
+    };
+    school.leavesRooms = true;
+    const before = new School([brick(), brick({ nth: 2 })]);
+    before.fits = () => 1;
+    const outcome = await runFirstSchedule(school.doors);
+    expect(outcome).toEqual(await runFirstSchedule(before.doors));
+    expect(school.calls.filter((call) => call === 'giveRoom')).toHaveLength(1);
+  });
+
+  it('throws a failure that ends the run', async () => {
+    const school = new School([]);
+    school.noRoom = [lesson('l1')];
+    school.roomFor = () => {
+      throw new Error('broken');
+    };
+    await expect(runFirstSchedule(school.doors)).rejects.toThrow('broken');
+  });
+
+  it('is not asked after a stop, and stops at its time', async () => {
+    const stopped = new School([]);
+    stopped.noRoom = [lesson('l1')];
+    stopped.stop = true;
+    await runFirstSchedule(stopped.doors);
+    expect(stopped.calls).toEqual([]);
+
+    const late = new School([]);
+    late.noRoom = [lesson('l1'), lesson('l2')];
+    late.roomFor = () => {
+      late.clock.now += GIVE_ROOMS_MS;
+      return true;
+    };
+    await runFirstSchedule(late.doors);
+    expect(late.roomed).toEqual(['l1']);
+  });
+
+  it('reads a stop between two lessons', async () => {
+    const school = new School([brick()]);
+    school.noRoom = [lesson('l1'), lesson('l2')];
+    school.roomFor = () => {
+      school.stop = true;
+      return true;
+    };
+    const outcome = await runFirstSchedule(school.doors);
+    expect(school.roomed).toEqual(['l1']);
+    expect(outcome.ended).toBe('ASKED');
   });
 });

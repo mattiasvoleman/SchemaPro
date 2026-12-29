@@ -325,14 +325,18 @@ export class WhatFitsService {
         shared.forEach((room, at) => {
           const own = unit.members.findIndex((member) => member.id === found.lesson.lesson.id);
           if (!verdicts[at]![own]!.refusals.some((refusal) => refusal.reason === 'ROOM')) return;
-          const sitting = data.lessons.filter(
-            (other) =>
-              other.roomId === room.id &&
-              other.dayOfWeek === dto.dayOfWeek &&
-              !unit.members.some((member) => member.id === other.id) &&
-              other.startMinutes < startMinutes + length &&
-              startMinutes < other.endMinutes,
-          );
+          const sitting = [
+            ...data.lessons.filter(
+              (other) =>
+                other.roomId === room.id &&
+                other.dayOfWeek === dto.dayOfWeek &&
+                !unit.members.some((member) => member.id === other.id) &&
+                other.startMinutes < startMinutes + length &&
+                startMinutes < other.endMinutes,
+            ),
+            // A lesson that moves with this one keeps its room and lands on this time: it takes seats there too.
+            ...unit.members.filter((member) => member.id !== found.lesson.lesson.id && member.roomId === room.id),
+          ];
           if (sitting.length > 0) full.set(room.id, sitting);
         });
       }
