@@ -1801,6 +1801,23 @@ describe('MasterLessonsService', () => {
         );
       });
 
+      it('counts the förläggning of the class the lesson is read with in that class’s post (samläsning)', async () => {
+        arrangeCreate();
+        const postRead = arrangeDistribution({ subject: {} }, [{ id: LESSON_ID, dayOfWeek: 1 }]);
+        postRead.mockImplementation((strings: unknown, ...values: unknown[]) =>
+          Promise.resolve(
+            isPostRead(strings) && values[1] === EXTRA_GROUP_ID
+              ? [{ ownDistribution: false, maxLessonsPerDay: null, minDaysBetween: null, subjectMaxLessonsPerDay: 1, subjectMinDaysBetween: null, subjectName: 'Idrott', groupName: '7B' }]
+              : [],
+          ),
+        );
+        arrangePlacements([placementRow({ studentGroupId: EXTRA_GROUP_ID })]);
+
+        await expect(service.create(createDto(), testUser())).resolves.toMatchObject({
+          warnings: [{ code: 'DISTRIBUTION_TOO_MANY_ON_DAY', params: { requirement: 'Idrott för 7B', day: 1, count: 2, maxPerDay: 1 } }],
+        });
+      });
+
       it('asks the post of each class that sits a lesson read with another class, over the lessons that class sits (samläsning)', async () => {
         arrangeCreate();
         const postRead = arrangeDistribution({ subject: {} }, []);

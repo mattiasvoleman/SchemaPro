@@ -357,3 +357,31 @@ describe('a förläggning and the lesson written from it: the week on the board,
     expect(context.boardRefusal({ lesson: brick('t1'), to: slot(1, 840) })).toBeNull();
   });
 });
+
+describe('a lesson two classes sit, in the post of the class it is read with (samläsning)', () => {
+  const postOf = (maxLessonsPerDay: number) => [{ studentGroupId: 'c2', subjectId: 's1', distribution: { maxLessonsPerDay, minDaysBetween: null } }] as never;
+  const shared = (day: number) => lessonOf('S', 'c1', day, 480, { extraGroupIds: ['c2'] });
+  const own = (id: string, day: number) => lessonOf(id, 'c2', day, 540);
+  const breach = (context: SwapContext, lesson: SwapLesson, to: SwapSlot) => context.weekRulesPassedBy([{ lesson, to }], new Set([lesson.id]));
+  const tooMany = (count: number, max: number) => ({ code: 'DISTRIBUTION', groupId: 'c2', subjectId: 's1', worse: { kind: 'PER_DAY', dayOfWeek: 2, count, max } });
+
+  it('counts it when it is the lesson that moves', () => {
+    const [s, x] = [shared(1), own('X', 2)];
+    expect(breach(contextOf([s, x], { rasts: [], posts: postOf(1) }), s, slot(2, 660))).toEqual(tooMany(2, 1));
+  });
+
+  it('counts it when it is the lesson that stands there', () => {
+    const [s, x] = [shared(2), own('X', 1)];
+    expect(breach(contextOf([s, x], { rasts: [], posts: postOf(1) }), x, slot(2, 660))).toEqual(tooMany(2, 1));
+  });
+
+  it.each([
+    ['the week the next Generera lays', 3, 2],
+    ['the week on the board', 2, 3],
+  ])('counts it in %s, where only that week is too full', (_week, writtenDay, rowDay) => {
+    const [s, x, w] = [shared(2), own('X', 4), own('W', writtenDay)];
+    const row = { id: 'row:p', dayOfWeek: rowDay, startMinutes: 780, endMinutes: 840, groupIds: ['c2'], subjectId: 's1', teacherId: 't9' };
+    const context = contextOf([s, x, w], { rasts: [], lunch: null, posts: postOf(2), placementLocks: [row], countedByRow: new Map([['W', 'row:p']]), apart: new Set(['W']) });
+    expect(breach(context, x, slot(2, 660))).toEqual(tooMany(3, 2));
+  });
+});
