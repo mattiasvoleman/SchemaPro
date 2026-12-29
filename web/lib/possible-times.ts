@@ -13,7 +13,7 @@ import { possibleOf, releasedOf } from "@/lib/possible-store";
  */
 
 export type PossibleKind = "FREE" | "CHANGE" | "CLOSED" | "IN_THE_WAY" | "CROWDED" | "STANDS";
-export type ClosedCode = "FRAME" | "LUNCH" | "GRADE_RULE" | "RAST" | "DAY_CAP" | "RAST_BEFORE" | "OTHER_SCHOOL" | "DISTRIBUTION" | "TEACHER_DAY_MINUTES" | "TEACHER_DAYS" | "AVAILABILITY" | "CHANGEOVER";
+export type ClosedCode = "FRAME" | "LUNCH" | "GRADE_RULE" | "RAST" | "DAY_CAP" | "RAST_BEFORE" | "OTHER_SCHOOL" | "DISTRIBUTION" | "TEACHER_DAY_MINUTES" | "TEACHER_DAYS" | "TEACHER_LUNCH" | "TEACHER_DAILY_REST" | "AVAILABILITY" | "CHANGEOVER";
 
 /** One stretch of start times with one answer: the first start and the last (inclusive), `stepMinutes` apart. */
 export interface PossibleRun {

@@ -83,6 +83,8 @@ export type PlacementRefusalReason =
   | 'DISTRIBUTION'
   | 'TEACHER_DAY_MINUTES'
   | 'TEACHER_DAYS'
+  | 'TEACHER_LUNCH'
+  | 'TEACHER_DAILY_REST'
   /** `params.schools`: the other schools by name, "Skola A, Skola B". */
   | 'OTHER_SCHOOL'
   | 'SCHOOL_DAY'

@@ -180,6 +180,8 @@ import {
   type TimedLesson,
 } from './free-day-wishes';
 import { unkeptConsecutiveWishes, type ConsecutiveWish } from './consecutive-wishes';
+import { lockedRestNotes, type LockedRestNight } from './locked-rest-notes';
+import { lockedNightsShort } from '../common/teacher-times';
 import { TRAVEL_TEACHERS_CODE } from './stored-conflicts';
 import { holdMessage, readOtherSchoolHolds, HOLD_CODES, type OtherSchoolHold } from './other-school-holds';
 import { pupilGapsOf } from './pupil-cohorts';
@@ -617,6 +619,8 @@ export interface PreparedSchedule {
   teacherAnonMap: ReadonlyMap<string, string>;
   /** Every free-day wish of the school's teachers, in real ids, for Generera's notes. Never sent. */
   freeDayWishes: FreeDayWish[];
+  /** The nights two locked lessons already leave short of a teacher's rest, said after the run (locked-rest-notes.ts). */
+  lockedRestNights: LockedRestNight[];
   /** The posts with lessons Generera keeps and does not count (lessons-beside-post.ts), for the check before a run. Never sent. */
   besidePosts: BesidePostView[];
   /** The posts whose class gets more lessons than they give through a lesson of another class, for the check before a run. Never sent. */
@@ -1933,6 +1937,7 @@ export class OptimizationProxyService {
           : [
               ...unkeptFreeDayWishes(prepared.freeDayWishes, written),
               ...unkeptConsecutiveWishes(prepared.consecutiveWishes, written),
+              ...lockedRestNotes(prepared.lockedRestNights),
             ],
       ...(start
         ? { startedFrom: this.startedFromOf(start, response, written !== null, fellBack.startLessons === true) }
@@ -2454,6 +2459,7 @@ export class OptimizationProxyService {
       anonMaps,
       teacherAnonMap: data.teacherAnonMap,
       freeDayWishes: data.freeDayWishes,
+      lockedRestNights: data.lockedRestNights,
       besidePosts: data.besidePosts,
       overPosts: data.overPosts,
       handovers: data.handovers,
@@ -3368,6 +3374,8 @@ export class OptimizationProxyService {
     storedRules: ScheduleRules | null;
     /** Every free-day wish of the school's teachers, in real ids. Never sent. */
     freeDayWishes: FreeDayWish[];
+    /** The nights two locked lessons already leave short of a teacher's rest, in real ids. Never sent: the engine is given the locks. */
+    lockedRestNights: LockedRestNight[];
     /** Every limit on teaching in a row the generator was asked to try to keep, in real ids. Never sent as such. */
     consecutiveWishes: ConsecutiveWish[];
     /**
@@ -5372,6 +5380,23 @@ export class OptimizationProxyService {
       // are read by persistMasterLessons, after its delete, as the timetable
       // it leaves. A schemaförslag, which writes nothing, reads them from
       // preservedRows (keptTimetable), which the basis holds still to apply.
+      // The nights the locks sent already break, for the line after the run (lockedRestNotes): read off the same lessons the engine is given as locks.
+      lockedRestNights: rawWorkRules.flatMap((rule): LockedRestNight[] => {
+        const minutes = rule.minDailyRestMinutes;
+        if (minutes === null) return [];
+        const locks = preservedLessons
+          .filter((lesson) => lesson.teacherId === rule.userId || lesson.coTeacherId === rule.userId)
+          .map((lesson) => ({
+            id: lesson.id,
+            dayOfWeek: lesson.dayOfWeek,
+            startMinutes: timeColumnMinutes(lesson.startTime),
+            endMinutes: timeColumnMinutes(lesson.endTime),
+            recurrence: lesson.recurrence,
+            startDate: dateColumnDay(lesson.startDate ?? null),
+            endDate: dateColumnDay(lesson.endDate ?? null),
+          }));
+        return lockedNightsShort(minutes, locks, yearSpan).map((night) => ({ ...night, ruleId: rule.id, userId: rule.userId, minutes }));
+      }),
       freeDayWishes: rawWorkRules.flatMap((rule): FreeDayWish[] =>
         rule.preferredFreeDayOfWeek === null
           ? []

@@ -15,7 +15,7 @@ import type { SoftCost, SwapLesson, SwapMove, SwapSlot, SwapUnit } from '../swap
  *   CLOSED      a rule shuts the stretch whatever else is there: the stage's ramtid (FRAME), the class's meal (LUNCH), a weekly
  *               rule on the årskurs (GRADE_RULE), a rast of the class's years (RAST), the day already at "Max lektioner per
  *               dag" (DAY_CAP), another school's hold on a shared teacher or a room (OTHER_SCHOOL), the post's
- *               ämnesfördelning or a teacher's day made worse (DISTRIBUTION, TEACHER_DAY_MINUTES, TEACHER_DAYS), or a
+ *               ämnesfördelning, a teacher's day, lunch or rest made worse (DISTRIBUTION, TEACHER_DAY_MINUTES, TEACHER_DAYS, TEACHER_LUNCH, TEACHER_DAILY_REST), or a
  *               weekly row that makes the teacher, the room or the class unavailable (AVAILABILITY). The board paints it hatched,
  *               once per stretch, with the rule's name.
  *   CANDIDATE   nothing holds the teacher, the class or (a free one is found for) the room: the judge is asked, and a yes makes
@@ -51,7 +51,7 @@ export const POSSIBLE_SCORE = {
  * The rules that close a stretch of start times. CHANGEOVER is the judge's own reason for the lesson's margins crossing the engine's day (08:00 to 18:00, changeover.ts marginPastTheDay), `params.resource`
  * DAY: no lesson stands in the way, so a start the margins close is named by the rule and not by a lesson.
  */
-export type ClosedCode = 'FRAME' | 'LUNCH' | 'GRADE_RULE' | 'RAST' | 'DAY_CAP' | 'RAST_BEFORE' | 'OTHER_SCHOOL' | 'DISTRIBUTION' | 'TEACHER_DAY_MINUTES' | 'TEACHER_DAYS' | 'AVAILABILITY' | 'CHANGEOVER';
+export type ClosedCode = 'FRAME' | 'LUNCH' | 'GRADE_RULE' | 'RAST' | 'DAY_CAP' | 'RAST_BEFORE' | 'OTHER_SCHOOL' | 'DISTRIBUTION' | 'TEACHER_DAY_MINUTES' | 'TEACHER_DAYS' | 'TEACHER_LUNCH' | 'TEACHER_DAILY_REST' | 'AVAILABILITY' | 'CHANGEOVER';
 
 /** A weekly wish of the school: a time a resource would rather be free, or busy. */
 export interface WishRow {

@@ -8,7 +8,7 @@ import { loadProblemCodes, problemCodeTable } from "@/lib/problem-code-loader";
  */
 
 /** The reasons of a refused hand edit that common.codes.MASTER_LESSON_REFUSED has words for (src/calendar/lesson-judge.ts LessonRefusalReason). */
-const REFUSAL_REASONS: ReadonlySet<string> = new Set(["SCHOOL_DAY", "TEACHER", "ROOM", "GROUP", "PUPILS", "AVAILABILITY", "CHANGEOVER", "FRAME", "LUNCH", "GRADE_RULE", "RAST", "DAY_CAP", "RAST_BEFORE", "DISTRIBUTION", "TEACHER_DAY_MINUTES", "TEACHER_DAYS", "OTHER_SCHOOL"]);
+const REFUSAL_REASONS: ReadonlySet<string> = new Set(["SCHOOL_DAY", "TEACHER", "ROOM", "GROUP", "PUPILS", "AVAILABILITY", "CHANGEOVER", "FRAME", "LUNCH", "GRADE_RULE", "RAST", "DAY_CAP", "RAST_BEFORE", "DISTRIBUTION", "TEACHER_DAY_MINUTES", "TEACHER_DAYS", "TEACHER_LUNCH", "TEACHER_DAILY_REST", "OTHER_SCHOOL"]);
 /** What holds the grundschema when a write gives up waiting, as common.codes.SCHEDULE_BUSY has words for it (src/optimization/regeneration-lock.ts ScheduleBusyBy). */
 const SCHEDULE_BUSY_BY: ReadonlySet<string> = new Set(["RUN", "LESSON", "EDIT", "OTHER"]);
 /** Why an exam's window is refused, as common.codes.EXAM_WINDOW has words for it (src/exams/exam-errors.ts ExamWindowReason). */

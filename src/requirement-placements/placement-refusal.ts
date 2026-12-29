@@ -91,6 +91,10 @@ export function placementRefusalText(reason: PlacementRefusalReason, params?: Pl
       return `Läraren skulle undervisa längre den dagen än arbetstidsregeln tillåter${params?.['cap'] ? ` (${params['cap']} minuter per dag)` : ''}.`;
     case 'TEACHER_DAYS':
       return 'Läraren skulle undervisa fler dagar i veckan än tjänsten tillåter.';
+    case 'TEACHER_LUNCH':
+      return `Läraren skulle inte få sin lunch den dagen${params?.['minutes'] ? ` (${params['minutes']} minuter)` : ''}.`;
+    case 'TEACHER_DAILY_REST':
+      return `Läraren skulle få för kort vila mellan två skoldagar${params?.['minutes'] ? ` (${params['minutes']} minuter krävs)` : ''}.`;
     case 'OTHER_SCHOOL':
       return `Läraren eller salen är upptagen vid ${params?.['schools'] ?? 'en annan skola'} den här tiden.`;
   }

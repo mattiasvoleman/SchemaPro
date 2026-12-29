@@ -7,6 +7,7 @@ import type { AuthenticatedUser } from '../auth/interfaces/authenticated-user.in
 import type { GradeNumbering } from '../common/grade-numbering';
 import type { DistributionRule } from '../common/subject-distribution';
 import type { TeacherDayRule } from '../common/teacher-day';
+import { teacherTimesOf, type TeacherTimesRule } from '../common/teacher-times';
 import { effectiveDistribution } from '../common/subject-distribution';
 import { hasWeekRules } from '../common/week-rules';
 import { answeringTogether, releaseKeptReason } from '../board-fill/fill-release-kept';
@@ -125,6 +126,8 @@ export interface SwapData {
   teacherRules: Map<string, TeacherDayRule>;
   /** The teachers whose rule includes a limit of their post (HR data). */
   postLimited: Set<string>;
+  /** The teachers who are owed a lunch or a rest between days (common/teacher-times.ts), from the work rule as every member of staff reads it. Absent: none, as a world built by hand in a spec. */
+  teacherTimes?: Map<string, TeacherTimesRule>;
   /**
    * The läsår's days and, when the world has a lesson or a meal with dates, the breaks that close its weeks: what the class lunch rule cuts the year into periods by (lunch-break.ts). Absent
    * in a world nothing is dated in: the rule asks it as a year without periods.
@@ -318,15 +321,19 @@ export async function readSwapData(
   // teacher's lessons elsewhere, a room lent out or borrowed.
   const holds = (await readOtherSchoolHolds(tx, academicYearId, schoolId)).holds;
 
-  // The teachers' day rules: the cap is the work rule's, every member of staff
-  // reads it; the day limit and the limit for teaching in a row are the post's.
+  // The teachers' day rules: the cap, the lunch and the rest are the work rule's,
+  // every member of staff reads it; the day limit and the limit for teaching in a
+  // row are the post's.
   const teacherIds = [...new Set([...lessons.flatMap((l) => [l.teacherId, l.coTeacherId]), ...(options.alsoTeacherIds ?? [])].filter((id): id is string => id !== null))];
   const [workRules, posts] = teacherIds.length === 0
     ? [[], []]
     : await Promise.all([
         tx.teacherWorkRule.findMany({
-          where: { userId: { in: teacherIds }, maxTeachingMinutesPerDay: { not: null } },
-          select: { userId: true, maxTeachingMinutesPerDay: true },
+          where: {
+            userId: { in: teacherIds },
+            OR: [{ maxTeachingMinutesPerDay: { not: null } }, { lunchMinutes: { not: null } }, { minDailyRestMinutes: { not: null } }],
+          },
+          select: { userId: true, maxTeachingMinutesPerDay: true, lunchMinutes: true, lunchStartTime: true, lunchEndTime: true, minDailyRestMinutes: true },
         }),
         tx.teacherEmployment.findMany({
           where: {
@@ -350,6 +357,16 @@ export async function readSwapData(
   const schoolDays: SchoolDays | undefined = dated
     ? { breaks: await tx.schoolBreak.findMany({ where: { academicYearId }, select: { startDate: true, endDate: true, minGradeLevel: true, maxGradeLevel: true } }), grades: groups.map((group) => group.gradeLevel) }
     : undefined;
+  const teacherTimes = new Map<string, TeacherTimesRule>();
+  for (const row of workRules) {
+    const times = teacherTimesOf({
+      lunchMinutes: row.lunchMinutes ?? null,
+      lunchStart: row.lunchStartTime ? minutesOfTime(row.lunchStartTime) : null,
+      lunchEnd: row.lunchEndTime ? minutesOfTime(row.lunchEndTime) : null,
+      restMinutes: row.minDailyRestMinutes ?? null,
+    });
+    if (times !== null) teacherTimes.set(row.userId, times);
+  }
   const postLimited = new Set<string>();
   for (const id of teacherIds) {
     const cap = workRules.find((row) => row.userId === id)?.maxTeachingMinutesPerDay ?? null;
@@ -375,7 +392,7 @@ export async function readSwapData(
   }));
   // A post's ämnesfördelning and a teacher's day count a förläggning that is not written in yet, as the day cap does. A school with a lunch rule or a day cap read them above; one with a rule
   // of either of these two and neither of those reads them here, and a school with none of the four reads nothing.
-  const weekRules = hasWeekRules(snapshotPosts, teacherRules);
+  const weekRules = hasWeekRules(snapshotPosts, teacherRules) || teacherTimes.size > 0;
   const placed = lunchYear === null && (weekRules || asksALessonBefore(rastRows)) ? (await readLunchYear(tx, { academicYearId, schoolId })).placements : placementLocks;
 
   return {
@@ -397,6 +414,7 @@ export async function readSwapData(
     servings: (lunchYear?.servings ?? []).map((row) => ({ min: row.minGrade, max: row.maxGrade, day: row.dayOfWeek, start: row.startMinutes, end: row.endMinutes })),
     teacherRules,
     postLimited,
+    teacherTimes,
     rasts: rastRows,
     maxLessonsPerDay,
     ...(dated ? { year: { startDate: year.startDate.toISOString().slice(0, 10), endDate: year.endDate.toISOString().slice(0, 10), ...(schoolDays ? { schoolDays } : {}) } } : {}),
