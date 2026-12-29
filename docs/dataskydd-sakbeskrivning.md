@@ -139,7 +139,7 @@ Schemat har nu **191 modeller**, sju fler än de 184 som avsnitt 3 och 6.2 byggd
 
 Koden håller en lista över varje tabell som kan ha en rad om en person: `SUBJECT_ACCESS` i `src/school-export/person-tables.ts`, en post för varje tabell i inventeringen över vad som följer med när en person tas bort, och ett prov (`person-tables.spec.ts`) faller när en tabell läggs till utan att någon bestämt vad som gäller. Den listan är det här dokumentets fullständiga svar på frågan vilka tabeller som bär uppgifter om en person; 3.1 och 3.2 beskriver innehållet bara för en del av dem. Tabellen nedan är gjord ur koden 2026-12-12 på `0ca2717a7`, med raden för `FixedCleaningDecisions` som P3b lade till och de tre raderna för överlämningen (20270413090000): **109 poster**, varav 8 har en egen fil i utdraget, 89 är rader som personen står i genom en kolumn eller en nyckel, 6 är avgjorda som utan person på raden (en), utan någon roll som kan läsa dem (tre) eller som redan har sina uppgifter i utdraget på annat håll (två: `OutboundNotices` och `PublishedLessons`), och 5 är personens eget konto, som namnges i README men inte tas med. Att en tabell står här säger att en rad i den kan handla om en person, inte att den håller en känslig uppgift: vad den håller står i schemat.
 
-Kolumnen *Beskriven i* är en sökning på tabellens namn i det här dokumentet (utom i den här tabellen och i avsnitt 14, som bara säger vad som lästs om): ett streck betyder att tabellen inte är beskriven med innehåll här (K1), vilket gäller 59 av 108. Hållningen till vad som tas ur andras utdrag står i 10.1. Provet i `src/docs-say-what-the-code-does.spec.ts` håller tabellen mot `SUBJECT_ACCESS`: varje tabell i koden står här, ingen annan, och antalet stämmer.
+Kolumnen *Beskriven i* är en sökning på tabellens namn i det här dokumentet (utom i den här tabellen och i avsnitt 14, som bara säger vad som lästs om): ett streck betyder att tabellen inte är beskriven med innehåll här (K1), vilket gäller 60 av 109. Hållningen till vad som tas ur andras utdrag står i 10.1. Provet i `src/docs-say-what-the-code-does.spec.ts` håller tabellen mot `SUBJECT_ACCESS`: varje tabell i koden står här, ingen annan, och antalet stämmer.
 
 | Tabell | Hur registerutdraget tar den | Beskriven i |
 |---|---|---|
@@ -154,7 +154,7 @@ Kolumnen *Beskriven i* är en sökning på tabellens namn i det här dokumentet 
 | `CalendarFeeds` | personens eget konto: namnges i README, tas inte med | – |
 | `CalendarLessonStudents` | rader: personen står i `studentId` | 3.1 |
 | `CalendarLessonTeachers` | rader: personen står i `teacherId` | – |
-| `CalendarLessons` | rader: i json: `teachersWhenLeft`, lektionens lärare som de var när passet ställdes in eller fick vikarie (delar av raden töms i andras utdrag) | – |
+| `CalendarLessons` | rader: i json: `teachersWhenLeft`, lektionens lärare, sparade när passet ställdes in eller fick vikarie (delar av raden töms i andras utdrag). Kolumnen kan läsas av dem som får läsa passet, också eleven; den säger inget nytt, eftersom lärarnas id redan står i elevens publicerade lektioner i grundschemat | – |
 | `CancellationBatches` | rader: personen står i `createdByUserId`, `reversedByUserId` | – |
 | `ClassTeacherAppointments` | rader: personen står i `userId`, `appointedByUserId` | 10.1, 13.3 |
 | `ClassTeacherChanges` | rader: personen står i `authorId`, `publishedByUserId` | – |

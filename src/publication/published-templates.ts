@@ -41,7 +41,9 @@ export const SLOT_SELECT = {
  * snapshot of the segment the date lies in (publication-validity.ts) — the
  * draft is not what is published. A row whose master was deleted in a draft
  * is keyed on its recorded id (PublicationPendingRemovals), as every
- * published-key reader keys it.
+ * published-key reader keys it. A teacher the snapshot names and who has been
+ * deleted since is nobody here, as the master's own key makes it
+ * (readPublishedMasters).
  */
 export async function publishedTemplates(
   tx: PrismaClient,
@@ -96,6 +98,14 @@ export async function publishedTemplates(
       bySegment.set(segment.publicationId, published);
     }
     out.set(row.id, published.get(key) ?? null);
+  }
+  // PublishedLessons holds no key to its teachers: written on a pass, or kept by one, the id of somebody who is gone would be refused, or stay.
+  const named = [...new Set([...out.values()].flatMap((t) => [t?.teacherId, t?.coTeacherId]).filter((id): id is string => Boolean(id)))];
+  if (named.length === 0) return out;
+  const people = new Set((await tx.user.findMany({ where: { id: { in: named } }, select: { id: true } })).map((person) => person.id));
+  const stillThere = (id: string | null | undefined) => (id && people.has(id) ? id : null);
+  for (const [rowId, template] of out) {
+    if (template) out.set(rowId, { ...template, teacherId: stillThere(template.teacherId), coTeacherId: stillThere(template.coTeacherId) });
   }
   return out;
 }

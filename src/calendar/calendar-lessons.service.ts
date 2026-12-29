@@ -1128,6 +1128,22 @@ export class CalendarLessonsService {
   }
 
   /**
+   * One teacher who is now on a lesson that goes ahead, told as Ångra tells it (LESSON_REINSTATED), and nobody else: the class is told nothing when the co-teacher takes the
+   * day (cover.service.ts, a pass that followed its lesson on that decision).
+   */
+  async notifyLessonTeacher(tx: PrismaClient, lessonId: string, teacherId: string, timezone: string, idempotencyKey: string): Promise<void> {
+    const lesson = await this.requireLesson(tx, lessonId);
+    await this.notifications.notifyUsers(tx, {
+      schoolId: lesson.schoolId,
+      userIds: [teacherId],
+      type: 'LESSON_REINSTATED',
+      meta: { subjectName: lesson.subject.name, startsAt: lesson.startsAt.toISOString() },
+      email: lessonEmail('LESSON_REINSTATED', { subjectName: lesson.subject.name, startsAt: lesson.startsAt }, timezone),
+      idempotencyKey: `${idempotencyKey}:${lessonId}:${teacherId}:ARRIVING`,
+    });
+  }
+
+  /**
    * In-app (and e-mail) notice about a lesson change. Fans out to everybody
    * on the lesson's roster (lesson-roster.ts: its classes, their teaching
    * groups and the pupils named on it), their guardians, and the teachers

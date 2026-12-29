@@ -578,6 +578,8 @@ describe('CoverService', () => {
       });
       tx.masterLesson.findMany.mockResolvedValue([{ id: 'm1', teacherId: A, coTeacherId: 'the-draft-says' }]);
       tx.publishedLesson.findMany.mockResolvedValue([{ masterLessonId: 'm1', teacherId: A, coTeacherId: T }]);
+      // The snapshot has no key to its teachers: they are asked for, and somebody gone would be nobody (published-templates.ts).
+      tx.user.findMany.mockResolvedValue([{ id: A }, { id: T }]);
       await cover.undo(LESSON, ABSENCE, testUser());
       expect(putOnTheDay()).toEqual([`${T}:ASSISTANT`]);
     });

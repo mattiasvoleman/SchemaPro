@@ -117,13 +117,16 @@ export interface Released {
   followed: ReadonlySet<string>;
   /** Those among them whose teachers the following wrote. */
   rewritten: ReadonlySet<string>;
+  /** Who the following put on a pass they were not on, by pass. */
+  arrived: ReadonlyMap<string, readonly string[]>;
 }
 
 /** Asked AFTER passes may have been released: those that now follow their lesson again follow it from what they kept, and forget it. */
 export async function followReleasedPasses(tx: PrismaClient, lessonIds: readonly string[]): Promise<Released> {
   const rows = await followingPasses(tx, lessonIds, Prisma.sql`AND c."teachersWhenLeft" IS NOT NULL`);
   const rewritten = new Set<string>();
-  if (rows.length === 0) return { followed: rewritten, rewritten };
+  const arrived = new Map<string, string[]>();
+  if (rows.length === 0) return { followed: rewritten, rewritten, arrived };
   const ids = rows.map((row) => row.id);
   const now = await lessonTeachersNow(tx, rows);
   const onRow = new Map<string, TeacherRow[]>();
@@ -148,10 +151,13 @@ export async function followReleasedPasses(tx: PrismaClient, lessonIds: readonly
     if (followsNothing(follow)) continue;
     addFollow(writes, row.id, follow);
     rewritten.add(row.id);
+    const were = new Set((onRow.get(row.id) ?? []).map((teacher) => teacher.teacherId));
+    const came = [follow.lead, follow.assist].filter((teacherId): teacherId is string => teacherId !== null && !were.has(teacherId));
+    if (came.length > 0) arrived.set(row.id, came);
   }
   await writeCollectedTeachers(tx, rows[0]!.schoolId, writes);
   await forgetKeptTeachers(tx, ids);
-  return { followed: new Set(ids), rewritten };
+  return { followed: new Set(ids), rewritten, arrived };
 }
 
 export async function forgetKeptTeachers(tx: PrismaClient, lessonIds: readonly string[]): Promise<void> {
@@ -159,6 +165,36 @@ export async function forgetKeptTeachers(tx: PrismaClient, lessonIds: readonly s
   await tx.$executeRaw(Prisma.sql`
     UPDATE "CalendarLessons" SET "teachersWhenLeft" = NULL, "updatedAt" = ${new Date().toISOString()}::timestamptz
      WHERE "id" = ANY(${[...lessonIds]}::uuid[]) AND "teachersWhenLeft" IS NOT NULL
+  `);
+}
+
+/** The parts of what a locked pass keeps that a write of its teachers moved; a part left out stands. */
+export interface KeptChange {
+  id: string;
+  lead?: string | null;
+  co?: string | null;
+}
+
+/**
+ * Whoever writes a lead or a co-teacher on a locked pass writes what it keeps for that role too, or the release would follow the lesson from a teacher the pass no longer has.
+ * A pass that keeps nothing is left as it is. `only` narrows the passes to those the caller's own statements wrote.
+ */
+export async function setKeptTeachers(tx: PrismaClient, changes: readonly KeptChange[], only: Prisma.Sql = Prisma.empty): Promise<void> {
+  if (changes.length === 0) return;
+  const ids = changes.map((change) => change.id);
+  await tx.$executeRaw(Prisma.sql`
+    UPDATE "CalendarLessons" c SET "teachersWhenLeft" = c."teachersWhenLeft"
+             || CASE WHEN v."setLead" THEN jsonb_build_object('lead', v."lead") ELSE '{}'::jsonb END
+             || CASE WHEN v."setCo" THEN jsonb_build_object('co', v."co") ELSE '{}'::jsonb END,
+           "updatedAt" = ${new Date().toISOString()}::timestamptz
+      FROM unnest(
+             ${ids}::uuid[],
+             ${changes.map((change) => change.lead !== undefined)}::boolean[],
+             ${changes.map((change) => change.lead ?? null)}::text[],
+             ${changes.map((change) => change.co !== undefined)}::boolean[],
+             ${changes.map((change) => change.co ?? null)}::text[]
+           ) AS v("id", "setLead", "lead", "setCo", "co")
+     WHERE c."id" = ANY(${ids}::uuid[]) AND c."id" = v."id" AND c."teachersWhenLeft" IS NOT NULL ${only}
   `);
 }
 

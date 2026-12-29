@@ -374,8 +374,6 @@ export async function loadDayStore(tx: PrismaClient, input: DayStoreInput): Prom
       }
       // The passes that get a vikarie, before any teacher is written (held-passes.ts keeps what each lesson's teachers are; one that had a vikarie already is left as it is).
       await rememberLessonTeachers(tx, on.filter((row) => row.role === 'SUBSTITUTE').map((row) => row.lessonId));
-      // The passes that get a vikarie, before any teacher is written (held-passes.ts keeps what each lesson's teachers are; one that had a vikarie already is left as it is).
-      await rememberLessonTeachers(tx, on.filter((row) => row.role === 'SUBSTITUTE').map((row) => row.lessonId));
       if (off.length > 0) {
         await tx.$executeRaw`
           DELETE FROM "CalendarLessonTeachers" AS t

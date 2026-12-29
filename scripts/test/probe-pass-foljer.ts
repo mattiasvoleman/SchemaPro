@@ -18,6 +18,20 @@
 //   pf-m  Fördela dagen sparar dem för alla pass i ett svep
 //   pf-n  lektionen byts ut medan passet är inställt: passet följer den lektion det står på när det släpps
 //   pf-o  lektionen tas bort medan passet är inställt: passet släpps med sina lärare, och det sparade töms
+//   pf-p  en sjuk vikarie ersätts av självstudier: passet släpps och följer, den som kommer på det får beskedet, och Ångra låser det igen
+//   pf-q  en sjuk vikarie försvinner när medläraren håller dagen: detsamma
+//   pf-r  tavlans massinställning sparar lärarna för passen
+//   pf-s  en medlärare som raderas tas ur det sparade
+//   pf-t  en vikarie som raderas från ett inställt pass släpper inte det
+//   pf-u  en ångrad vikarie på ett pass som förblir inställt ger platsen till den som har lektionen nu
+//   pf-v  två medlärare borta med varsin vikarie, medläraren byts: det nyaste beslutet går att ångra
+//   pf-w  ett pass med närvaro får tillbaka precis dem beslutet tog bort
+//   pf-x  ett inställt pass som adopteras av en ny lektion vid publiceringen (utkast) sparar den lektionens lärare
+//   pf-y  ett lärarbyte (överlämning) på ett inställt pass, och Ångra allt
+//   pf-z  ett lärarbyte gör passets vikarie ordinarie: det släpps, och Ångra allt låser det igen
+//   pf-å  en version återställs medan passet är inställt, och medan det har vikarie
+//   pf-ä  lektionen delas medan passet är inställt, och medan det har vikarie
+//   pf-ö  huvudläraren och medläraren har bytt plats medan passet är inställt: Ångra ger dem de nya platserna
 //
 // Körs som de andra: DATABASE_URL (app_authenticated) och PROBE_OWNER_URL (ägaren). Skapar egna skolor (probe-passfoljer-*) och tar bort dem.
 import { strict as assert } from 'node:assert';
@@ -29,6 +43,7 @@ import type { SupabaseAdminService } from '../../src/users/supabase-admin.servic
 import { CalendarLessonsService } from '../../src/calendar/calendar-lessons.service';
 import { CalendarService } from '../../src/calendar/calendar.service';
 import { MasterLessonsService } from '../../src/calendar/master-lessons.service';
+import { LessonSplitService } from '../../src/calendar/lesson-split.service';
 import { ScheduleVersionsService } from '../../src/calendar/schedule-versions.service';
 import { CoverService } from '../../src/cover/cover.service';
 import { CoverSuggestionsService } from '../../src/cover/cover-suggestions.service';
@@ -41,6 +56,9 @@ import { DraftService } from '../../src/publication/draft.service';
 import { PublicationsService } from '../../src/publication/publications.service';
 import { moveRowsByDays } from '../../src/publication/split-band';
 import { StaffingLoadService } from '../../src/staffing/staffing-load.service';
+import { TeacherHandoverJobService } from '../../src/teacher-handover/teacher-handover.job';
+import { TeacherHandoverService } from '../../src/teacher-handover/teacher-handover.service';
+import { TeacherHandoverSweep } from '../../src/teacher-handover/teacher-handover.sweep';
 import { TimplanCoverageService } from '../../src/timplan/timplan-coverage.service';
 import { UsersService } from '../../src/users/users.service';
 
@@ -83,6 +101,10 @@ interface Services {
   masters: MasterLessonsService;
   batches: CancellationBatchesService;
   users: UsersService;
+  splits: LessonSplitService;
+  versions: ScheduleVersionsService;
+  handovers: TeacherHandoverService;
+  jobs: TeacherHandoverJobService;
 }
 type Mode = 'DIRECT' | 'DRAFT';
 type Closure = { teacher: string; dayOfWeek: number; week: number };
@@ -107,7 +129,7 @@ async function smallSchool(services: Services, key: string, mode: Mode, lessons:
   const year = await owner.academicYear.create({ data: { schoolId: S, name: slug, startDate: day(YEAR_START), endDate: day(YEAR_END), gradeNumbering: 'NIOARIG', isActive: true } });
   const subject = await owner.subject.create({ data: { schoolId: S, name: `Ma ${slug}` } });
   const group = await owner.studentGroup.create({ data: { schoolId: S, academicYearId: year.id, name: `${slug} 7A`, kind: 'CLASS', gradeLevel: 7 } });
-  await person('Elev', 'STUDENT', { studentGroupId: group.id });
+  const pupil = await person('Elev', 'STUDENT', { studentGroupId: group.id });
   const room = await owner.room.create({ data: { schoolId: S, name: `${slug} sal`, capacity: 30 } });
   const ids: string[] = [];
   for (const [index, [teacher, co]] of lessons.entries()) {
@@ -170,7 +192,41 @@ async function smallSchool(services: Services, key: string, mode: Mode, lessons:
     await owner.calendarLessonTeacher.deleteMany({ where: { calendarLessonId: row.id, role: 'LEAD' } });
     await owner.calendarLessonTeacher.create({ data: { schoolId: S, calendarLessonId: row.id, teacherId: id[teacher]!, role: 'LEAD' } });
   };
-  return { S, admin, id, name, ids, year, subject, group, publish, rowAt, shape, at, kept, teach, decide, undo, cancel, reinstate, givenForTheDay, absent };
+  /** Another lesson of the teacher's at the same time as the pass, planted by the owner: they are busy then. */
+  const busy = async (teacher: string, index: number, week: number) => {
+    const row = await rowAt(index, week);
+    const other = await owner.calendarLesson.create({ data: { schoolId: S, subjectId: subject.id, studentGroupId: group.id, date: row.date, startsAt: row.startsAt, endsAt: row.endsAt, status: 'SCHEDULED' } });
+    await owner.calendarLessonTeacher.create({ data: { schoolId: S, calendarLessonId: other.id, teacherId: id[teacher]!, role: 'LEAD' } });
+  };
+  const register = async (index: number, week: number) =>
+    owner.attendanceRecord.create({ data: { schoolId: S, calendarLessonId: (await rowAt(index, week)).id, studentId: pupil.id, status: 'PRESENT' } });
+  /** Who is on a pass and what it keeps, by the pass itself: after a cut or an adoption it is another lesson's. */
+  const passNow = async (lessonId: string) => {
+    const row = await owner.calendarLesson.findUniqueOrThrow({ where: { id: lessonId }, include: { teachers: true } });
+    const value = row.teachersWhenLeft as { lead: string | null; co: string | null } | null;
+    return [shape(row.teachers), value === null ? null : `${name(value.lead)}/${name(value.co)}`];
+  };
+  const settled = async () => {
+    for (let waited = 0; services.jobs.running.length > 0; waited += 1) {
+      assert.ok(waited < 3000, 'the run did not end in 60 s');
+      await new Promise((resolve) => setTimeout(resolve, 20));
+    }
+    const { run } = await services.jobs.latest(year.id, admin);
+    assert.ok(run && (run.status === 'DONE' || run.status === 'UNDONE'), `${run?.status} ${run?.errorCode} ${JSON.stringify(run?.errorParams)}`);
+  };
+  /** A handover of the whole tjänst from one to the other, from the year's first day, run to its end. */
+  const handover = async (from: string, to: string) => {
+    const body = { academicYearId: year.id, fromTeacherId: id[from]!, toTeacherId: id[to]!, fromDate: YEAR_START };
+    const preview = await services.handovers.preview(body, admin);
+    const { runId } = await services.jobs.start({ ...body, hash: preview.hash }, admin);
+    await settled();
+    return runId;
+  };
+  const takeBack = async (runId: string) => {
+    await services.jobs.undo(runId, admin);
+    await settled();
+  };
+  return { S, admin, id, name, ids, year, subject, group, publish, rowAt, shape, at, kept, teach, decide, undo, cancel, reinstate, givenForTheDay, absent, busy, register, passNow, handover, takeBack };
 }
 
 /** The teachers among those told that a lesson goes ahead, by the probe's letters. */
@@ -181,7 +237,7 @@ async function toldTheyGoAhead(services: Services, s: Awaited<ReturnType<typeof 
 }
 
 async function scenarios(services: Services, mode: Mode): Promise<void> {
-  const { owner, batches, users, suggestions } = services;
+  const { owner, batches, users, suggestions, cover, splits, versions } = services;
 
   await check(`${mode} pf-a: Ta tillbaka efter ett lärarbyte ger passet de nya lärarna och säger det till dem`, async () => {
     const s = await smallSchool(services, 'a', mode, [['A', 'B']]);
@@ -380,6 +436,217 @@ async function scenarios(services: Services, mode: Mode): Promise<void> {
     const after = await owner.calendarLesson.findUniqueOrThrow({ where: { id: row.id }, include: { teachers: true } });
     assert.deepEqual([after.masterLessonId, s.shape(after.teachers), after.teachersWhenLeft], [null, 'A:L', null]);
   });
+
+  await check(`${mode} pf-p: en sjuk vikarie ersätts av självstudier, passet följer lektionen, och ångrat låser det igen med lärarna då`, async () => {
+    const s = await smallSchool(services, 'p', mode, [['A', null]]);
+    await s.decide(0, 1, 'A', 'SUBSTITUTE', 'V');
+    await s.teach(0, { teacher: 'D' });
+    await owner.notification.deleteMany({ where: { schoolId: s.S } });
+    await s.decide(0, 1, 'V', 'SUPERVISED_STUDY');
+    assert.deepEqual([await s.at(0, 1), await s.kept(0, 1)], ['D:L', null]);
+    // The new teacher is told once, and that it is self-study: not that the lesson goes ahead.
+    const told = await owner.notification.findMany({ where: { schoolId: s.S, userId: s.id['D']! }, select: { type: true } });
+    assert.deepEqual(told.map((notice) => notice.type), ['LESSON_SUPERVISED_STUDY']);
+    assert.equal(await owner.notification.count({ where: { schoolId: s.S, type: 'LESSON_REINSTATED' } }), 0);
+    await s.undo(0, 1);
+    assert.deepEqual([await s.at(0, 1), await s.kept(0, 1)], ['D:L+V:S', 'D/-']);
+    await s.teach(0, { teacher: 'E' });
+    await s.undo(0, 1);
+    assert.deepEqual([await s.at(0, 1), await s.kept(0, 1)], ['E:L', null]);
+  });
+
+  await check(`${mode} pf-q: en sjuk vikarie försvinner när medläraren håller dagen, och passet följer lektionen`, async () => {
+    const s = await smallSchool(services, 'q', mode, [['A', 'C']]);
+    await s.decide(0, 1, 'A', 'SUBSTITUTE', 'V');
+    await s.teach(0, { co: 'E' });
+    await owner.notification.deleteMany({ where: { schoolId: s.S } });
+    await s.decide(0, 1, 'V', 'CO_TEACHER');
+    assert.deepEqual([await s.at(0, 1), await s.kept(0, 1)], ['E:A', null]);
+    assert.deepEqual(await toldTheyGoAhead(services, s), ['E']);
+    assert.equal(await owner.notification.count({ where: { schoolId: s.S, type: 'LESSON_REINSTATED' } }), 1);
+    await s.undo(0, 1);
+    assert.deepEqual([await s.at(0, 1), await s.kept(0, 1)], ['E:A+V:S', 'A/E']);
+  });
+
+  await check(`${mode} pf-r: tavlans massinställning sparar lärarna för passen`, async () => {
+    const s = await smallSchool(services, 'r', mode, [['A', null], ['A', null]]);
+    const items = [];
+    for (const index of [0, 1]) {
+      const row = await s.rowAt(index, 1);
+      items.push({ lessonId: row.id, absenceId: (await s.absent('A', iso(row.date))).id, expected: 'OPEN' });
+    }
+    await cover.bulk({ action: 'CANCELLED', items } as never, s.admin);
+    assert.deepEqual([await s.kept(0, 1), await s.kept(1, 1)], ['A/-', 'A/-']);
+    await s.teach(0, { teacher: 'C' });
+    await s.undo(0, 1);
+    assert.equal(await s.at(0, 1), 'C:L');
+  });
+
+  await check(`${mode} pf-s: en lärare som raderas tas ur det sparade, och kommer inte tillbaka ur den publicerade lektionen`, async () => {
+    const s = await smallSchool(services, 's', mode, [['A', 'E'], ['A', null]]);
+    await s.cancel(0, 1);
+    await s.decide(1, 1, 'A', 'SUBSTITUTE', 'V');
+    await s.cancel(1, 1);
+    await s.teach(1, { teacher: 'D' });
+    await users.remove(s.id['E']!, s.admin);
+    await users.remove(s.id['D']!, s.admin);
+    assert.equal(await s.kept(0, 1), 'A/-');
+    // Nothing is published after the deletions: in utkast the published lessons still name both, and neither is put on a pass or kept by one.
+    await s.reinstate(0, 1);
+    assert.equal(await s.at(0, 1), 'A:L');
+    await s.cancel(0, 1);
+    assert.equal(await s.kept(0, 1), 'A/-');
+    // The lesson's teacher of now is somebody who is gone: the place is nobody's.
+    await s.undo(1, 1);
+    assert.deepEqual([await s.at(1, 1), await s.kept(1, 1)], ['-', '-/-']);
+  });
+
+  await check(`${mode} pf-t: en vikarie som raderas från ett inställt pass släpper inte det`, async () => {
+    const s = await smallSchool(services, 't', mode, [['A', null]]);
+    await s.decide(0, 1, 'A', 'SUBSTITUTE', 'F');
+    await s.cancel(0, 1);
+    await s.teach(0, { teacher: 'C' });
+    await users.remove(s.id['F']!, s.admin);
+    assert.deepEqual([await s.at(0, 1), await s.kept(0, 1)], ['-', 'A/-']);
+    await s.reinstate(0, 1);
+    assert.deepEqual([await s.at(0, 1), await s.kept(0, 1)], ['C:L', null]);
+  });
+
+  await check(`${mode} pf-u: en ångrad vikarie på ett inställt pass ger den som har lektionen nu, fast den förra är upptagen`, async () => {
+    const s = await smallSchool(services, 'u', mode, [['A', null]]);
+    await s.decide(0, 1, 'A', 'SUBSTITUTE', 'V');
+    await s.cancel(0, 1);
+    await s.teach(0, { teacher: 'D' });
+    await s.busy('A', 0, 1);
+    await s.undo(0, 1);
+    assert.deepEqual([await s.at(0, 1), await s.kept(0, 1)], ['D:L', 'D/-']);
+    await s.teach(0, { teacher: 'E' });
+    await s.reinstate(0, 1);
+    assert.deepEqual([await s.at(0, 1), await s.kept(0, 1)], ['E:L', null]);
+  });
+
+  await check(`${mode} pf-v: det nyaste av två vikariebeslut ångras fast lektionens nya medlärare är upptagen, och sedan det andra`, async () => {
+    const s = await smallSchool(services, 'v', mode, [['A', 'C']]);
+    await s.decide(0, 1, 'A', 'SUBSTITUTE', 'V');
+    await s.decide(0, 1, 'C', 'SUBSTITUTE', 'W');
+    await s.teach(0, { co: 'D' });
+    await s.busy('C', 0, 1);
+    await s.undo(0, 1);
+    assert.deepEqual([await s.at(0, 1), await s.kept(0, 1)], ['D:A+V:S', 'A/D']);
+    await s.undo(0, 1);
+    assert.deepEqual([await s.at(0, 1), await s.kept(0, 1)], ['A:L+D:A', null]);
+  });
+
+  await check(`${mode} pf-w: på ett pass med närvaro läggs precis de borttagna tillbaka`, async () => {
+    const s = await smallSchool(services, 'w', mode, [['A', 'C']]);
+    await s.decide(0, 1, 'A', 'SUBSTITUTE', 'V');
+    await s.teach(0, { teacher: 'B', co: 'D' });
+    await s.register(0, 1);
+    await s.undo(0, 1);
+    assert.deepEqual([await s.at(0, 1), await s.kept(0, 1)], ['A:L+C:A', null]);
+  });
+
+  await check(`${mode} pf-y: en överlämning flyttar det sparade på ett inställt pass, och Ångra allt flyttar det tillbaka`, async () => {
+    const s = await smallSchool(services, 'y', mode, [['A', null]]);
+    await s.cancel(0, 1);
+    const runId = await s.handover('A', 'D');
+    await s.publish();
+    // Utkast: the job writes no cancelled row, and the pass keeps what it kept until it is released.
+    assert.deepEqual([await s.at(0, 1), await s.kept(0, 1)], mode === 'DIRECT' ? ['D:L', 'D/-'] : ['A:L', 'A/-']);
+    await s.takeBack(runId);
+    await s.publish();
+    assert.deepEqual([await s.at(0, 1), await s.kept(0, 1)], ['A:L', 'A/-']);
+    await s.handover('A', 'D');
+    await s.publish();
+    await s.teach(0, { teacher: 'C' });
+    await s.reinstate(0, 1);
+    assert.deepEqual([await s.at(0, 1), await s.kept(0, 1)], ['C:L', null]);
+  });
+
+  await check(`${mode} pf-z: en överlämning gör passets vikarie ordinarie, och Ångra allt gör hen till vikarie igen`, async () => {
+    const s = await smallSchool(services, 'z', mode, [['A', null]]);
+    await s.decide(0, 1, 'A', 'SUBSTITUTE', 'D');
+    const runId = await s.handover('A', 'D');
+    assert.deepEqual([await s.at(0, 1), await s.kept(0, 1)], ['D:L', null]);
+    await s.takeBack(runId);
+    assert.deepEqual([await s.at(0, 1), await s.kept(0, 1)], ['D:S', 'A/-']);
+    await s.teach(0, { teacher: 'C' });
+    await s.undo(0, 1);
+    assert.deepEqual([await s.at(0, 1), await s.kept(0, 1)], ['C:L', null]);
+  });
+
+  await check(`${mode} pf-ö: huvudläraren och medläraren byter plats medan passet är inställt, och ångrandet ger dem de nya platserna`, async () => {
+    const s = await smallSchool(services, 'oe', mode, [['A', 'C']]);
+    await s.decide(0, 1, 'A', 'SUBSTITUTE', 'V');
+    await s.cancel(0, 1);
+    await s.teach(0, { teacher: 'C', co: 'A' });
+    await s.undo(0, 1);
+    assert.deepEqual([await s.at(0, 1), await s.kept(0, 1)], ['A:A+C:L', 'C/A']);
+    await s.reinstate(0, 1);
+    assert.deepEqual([await s.at(0, 1), await s.kept(0, 1)], ['A:A+C:L', null]);
+  });
+
+  for (const lock of ['inställt', 'vikarie'] as const) {
+    const leave = async (s: Awaited<ReturnType<typeof smallSchool>>, week: number, teacher: string) =>
+      lock === 'inställt' ? s.cancel(0, week) : s.decide(0, week, teacher, 'SUBSTITUTE', 'V');
+    const release = async (s: Awaited<ReturnType<typeof smallSchool>>, lessonId: string) => {
+      if (lock === 'inställt') await services.calendarLessons.reinstate(lessonId, s.admin);
+      else {
+        const newest = await owner.teacherAbsenceCover.findFirstOrThrow({ where: { calendarLessonId: lessonId } });
+        await cover.undo(lessonId, newest.absenceId, s.admin);
+      }
+    };
+
+    await check(`${mode} pf-å: en version återställs medan passet är låst (${lock}), och det följer den återställda lektionen när det släpps`, async () => {
+      const s = await smallSchool(services, `aa-${lock.slice(0, 1)}`, mode, [['A', null]]);
+      const version = await versions.create(s.year.id, 'A har lektionen', s.admin);
+      await s.teach(0, { teacher: 'D' });
+      await leave(s, 1, 'D');
+      const row = await s.rowAt(0, 1);
+      await versions.restore(version.id, s.admin);
+      await s.publish();
+      await release(s, row.id);
+      assert.deepEqual(await s.passNow(row.id), ['A:L', null]);
+    });
+
+    await check(`${mode} pf-ä: lektionen delas medan passet är låst (${lock}), och det följer delen det står på när det släpps`, async () => {
+      const s = await smallSchool(services, `ae-${lock.slice(0, 1)}`, mode, [['D', null]]);
+      await leave(s, 3, 'D');
+      const row = await s.rowAt(0, 3);
+      await splits.split(s.ids[0]!, { from: dateOf(1, 2), change: { teacherId: s.id['E']! } } as never, s.admin);
+      await s.publish();
+      await release(s, row.id);
+      assert.deepEqual(await s.passNow(row.id), ['E:L', null]);
+    });
+  }
+
+  if (mode === 'DRAFT') {
+    await check(`${mode} pf-x: ett inställt pass som en ny lektion tar över sparar dess lärare, och följer den sedan`, async () => {
+      const s = await smallSchool(services, 'x', mode, [['A', null]]);
+      await s.cancel(0, 1);
+      const row = await s.rowAt(0, 1);
+      await services.masters.remove(s.ids[0]!, s.admin);
+      await services.masters.create(
+        { academicYearId: s.year.id, subjectId: s.subject.id, studentGroupId: s.group.id, teacherId: s.id['B']!, dayOfWeek: 1, startTime: '08:00', endTime: '09:00' } as never,
+        s.admin,
+      );
+      await s.publish();
+      s.ids[0] = (await owner.masterLesson.findFirstOrThrow({ where: { academicYearId: s.year.id, teacherId: s.id['B']! } })).id;
+      assert.deepEqual(await s.passNow(row.id), ['B:L', 'B/-']);
+      await s.teach(0, { teacher: 'C' });
+      await services.calendarLessons.reinstate(row.id, s.admin);
+      assert.deepEqual(await s.passNow(row.id), ['C:L', null]);
+    });
+
+    await check(`${mode} pf-l: och publiceringen sparar den nya läraren när den i samma publicering ställer in passet`, async () => {
+      const s = await smallSchool(services, 'l3', mode, [['A', null]], [{ teacher: 'C', dayOfWeek: 2, week: 1 }]);
+      await services.masters.update(s.ids[0]!, { dayOfWeek: 2, teacherId: s.id['C']! } as never, s.admin);
+      await s.publish();
+      const row = await owner.calendarLesson.findFirstOrThrow({ where: { masterLessonId: s.ids[0]!, date: day(dateOf(2, 1)) } });
+      assert.equal(row.status, 'CANCELLED');
+      assert.deepEqual(row.teachersWhenLeft, { lead: s.id['C'], co: null });
+    });
+  }
 }
 
 async function main(): Promise<void> {
@@ -393,6 +660,9 @@ async function main(): Promise<void> {
   const cover = new CoverService(api, realtime as never, notifications, calendarLessons);
   const versions = new ScheduleVersionsService(api, notifications);
   const publications = new PublicationsService(api, calendar, new TimplanCoverageService(api), new StaffingLoadService(api), notifications, realtime as never, versions);
+  const masters = new MasterLessonsService(api, realtime as never, notifications);
+  const splits = new LessonSplitService(api, realtime as never, masters);
+  const handovers = new TeacherHandoverService(api, masters);
   const services: Services = {
     owner,
     api,
@@ -402,7 +672,11 @@ async function main(): Promise<void> {
     publications,
     drafts: new DraftService(api, calendar, versions, realtime as never),
     reach: new DirectReachService(api),
-    masters: new MasterLessonsService(api, realtime as never, notifications),
+    masters,
+    splits,
+    versions,
+    handovers,
+    jobs: new TeacherHandoverJobService(api, handovers, masters, splits, versions, notifications, new TeacherHandoverSweep(api)),
     batches: new CancellationBatchesService(api, realtime as never, notifications),
     users: new UsersService(api, { isConfigured: false } as unknown as SupabaseAdminService, notifications),
   };

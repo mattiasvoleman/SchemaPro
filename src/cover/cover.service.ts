@@ -21,7 +21,7 @@ import {
   type LessonForAction,
 } from '../calendar/calendar-lessons.service';
 import { coTeacherOf, keptTeachersOf } from '../calendar/lesson-teacher-rows';
-import { forgetKeptTeachers, rememberLessonTeachers } from '../publication/held-passes';
+import { followReleasedPasses, forgetKeptTeachers, rememberLessonTeachers, setKeptTeachers } from '../publication/held-passes';
 import { planHeldUndo, type HeldUndoInput } from './held-undo';
 import { publishedTemplates } from '../publication/cancellation-core';
 import type { StaffingWarning } from '../staffing/staffing-checks';
@@ -76,10 +76,13 @@ export const COVER_SUBSTITUTE_REQUIRED = 'COVER_SUBSTITUTE_REQUIRED';
  *   * a vikarie: LESSON_SUBSTITUTE, and a cancellation: LESSON_CANCELLED, as
  *     the old page tells them, to the class and the teachers who left;
  *   * självstudier: LESSON_SUPERVISED_STUDY, to the class and the teacher
- *     who left. The class used to read it only in the lesson's note;
- *   * the co-teacher takes it (CO_TEACHER): nothing. The lesson runs as
- *     planned with a teacher already on it, and a notice would tell every
- *     family that a teacher is away and nothing they need to act on;
+ *     who left. The class used to read it only in the lesson's note. When the
+ *     one who left was the pass's last vikarie, the pass follows its lesson
+ *     again, and whoever that puts on it is told with them;
+ *   * the co-teacher takes it (CO_TEACHER): nothing to the class. The lesson
+ *     runs as planned with a teacher already on it, and a notice would tell
+ *     every family that a teacher is away and nothing they need to act on.
+ *     Somebody the release of a pass puts on it is told alone (ArrivalNotice);
  *   * an undo that puts the lesson back as its timetable says, as far as the
  *     class was told (undoInTransaction): LESSON_REINSTATED, to the class and
  *     the teachers it puts back.
@@ -90,6 +93,14 @@ export interface ClassNotice {
   teacherIds: string[];
 }
 
+/** Somebody who came onto a pass that was released when the co-teacher took the day (releaseAfterDecision): told that it goes ahead, as at Ångra, and nobody else is. */
+export interface ArrivalNotice {
+  kind: 'ARRIVING';
+  userId: string;
+  lessonId: string;
+}
+export type CoverNotice = PendingNotice | ArrivalNotice;
+
 /** The decisions a class is told about; CO_TEACHER is not one (see ClassNotice). */
 const TOLD_THE_CLASS: ReadonlySet<CoverDecisionKind> = new Set(['SUBSTITUTE', 'CANCELLED', 'SUPERVISED_STUDY']);
 
@@ -97,7 +108,7 @@ const TOLD_THE_CLASS: ReadonlySet<CoverDecisionKind> = new Set(['SUBSTITUTE', 'C
 export interface CoverEffects {
   lessonIds: string[];
   dates: string[];
-  notices: PendingNotice[];
+  notices: CoverNotice[];
   classNotices: ClassNotice[];
   warnings: Array<StaffingWarning | CoverWarning>;
   /** A rastvaktspass's vikarier, booked or no longer needed (Rastvakt i vardagen, 20261210090000). */
@@ -568,11 +579,6 @@ export class CoverService {
           await tx.calendarLessonTeacher.deleteMany({ where: { calendarLessonId: lesson.id, teacherId: absence.userId } });
         }
         await tx.calendarLesson.update({ where: { id: lesson.id }, data: { note: SUPERVISED_STUDY_NOTE } });
-        effects.classNotices.push({
-          lessonId: lesson.id,
-          type: 'LESSON_SUPERVISED_STUDY',
-          teacherIds: removedAbsent.map((row) => row.teacherId),
-        });
         await writeDecision(tx, {
           schoolId,
           absenceId: absence.id,
@@ -584,6 +590,13 @@ export class CoverService {
           previousNote: lesson.note === SUPERVISED_STUDY_NOTE ? null : lesson.note,
           decidedByUserId,
           existing: state.decision,
+        });
+        // A vikarie who was away takes the pass's lock with them. Asked after the decision, which keeps them off. Whoever the release puts on the pass supervises it, and is told so with the class.
+        const arrived = absentRow?.role === 'SUBSTITUTE' ? await this.releaseAfterDecision(tx, lesson.id) : [];
+        effects.classNotices.push({
+          lessonId: lesson.id,
+          type: 'LESSON_SUPERVISED_STUDY',
+          teacherIds: [...removedAbsent.map((row) => row.teacherId), ...arrived],
         });
         return effects;
       }
@@ -611,9 +624,18 @@ export class CoverService {
           decidedByUserId,
           existing: state.decision,
         });
+        if (absentRow?.role === 'SUBSTITUTE') {
+          for (const userId of await this.releaseAfterDecision(tx, lesson.id)) effects.notices.push({ kind: 'ARRIVING', userId, lessonId: lesson.id });
+        }
         return effects;
       }
     }
+  }
+
+  /** A decision that took the pass's last vikarie off released it: it follows its lesson (held-passes.ts). Answers who that put on it, for the caller to tell. */
+  private async releaseAfterDecision(tx: PrismaClient, lessonId: string): Promise<readonly string[]> {
+    const { arrived } = await followReleasedPasses(tx, [lessonId]);
+    return arrived.get(lessonId) ?? [];
   }
 
   /**
@@ -768,6 +790,9 @@ export class CoverService {
       effects,
       reinstates,
       writeTeachers: async () => {
+        // A vikarie comes back to a pass that followed its lesson: it stops following again, and keeps the lesson's teachers as they are now (held-passes.ts). A pass that
+        // had a vikarie when this undo began has been locked all along, and keeps nothing new.
+        if (put.some((row) => row.role === 'SUBSTITUTE') && !teachers.some((t) => t.role === 'SUBSTITUTE')) await rememberLessonTeachers(tx, [lesson.id]);
         if (leaving.length > 0) {
           await tx.calendarLessonTeacher.deleteMany({ where: { calendarLessonId: lesson.id, teacherId: { in: leaving }, role: 'ASSISTANT' } });
         }
@@ -806,7 +831,9 @@ export class CoverService {
     // A person removed since has no row to make.
     const known = removedIds.length > 0 ? ((await tx.user.findMany({ where: { id: { in: removedIds } }, select: { id: true } })) ?? []) : [];
     const gone = new Set(removedIds.filter((id) => !known.some((person) => person.id === id)));
-    const plan = planHeldUndo({ ...args.plan, gone });
+    // A pass that has begun or has a register gets back exactly whom the decision took off.
+    const held = lesson.startsAt <= this.now() || (await tx.attendanceRecord.count({ where: { calendarLessonId: lesson.id } })) > 0;
+    const plan = planHeldUndo({ ...args.plan, gone, held });
     const onBefore = new Set(args.plan.teachers.map((t) => t.teacherId));
     const arriving = plan.on.map((row) => row.teacherId).filter((teacherId) => !onBefore.has(teacherId));
     await lockTeachers(tx, plan.restoring);
@@ -837,6 +864,8 @@ export class CoverService {
           });
         }
         if (plan.released) await forgetKeptTeachers(tx, [lesson.id]);
+        // Still locked, and a place went to the lesson's teacher of now: that one is what it keeps for the role, so that the release does not change it again.
+        else if (plan.kept) await setKeptTeachers(tx, [{ id: lesson.id, lead: plan.kept.teacherId, co: coTeacherOf(plan.kept) ?? null }]);
       },
       // Who is told that it goes ahead stands on the pass: not who the following took off.
       told: (decision.decision === 'CANCELLED' ? plan.after : plan.on).map((row) => row.teacherId),
@@ -980,7 +1009,10 @@ export class CoverService {
     const passNotices = settlePassNotices(effects.passNotices ?? []);
     if (notices.length > 0 || classNotices.length > 0 || closedRequests.length > 0 || passNotices.length > 0) {
       const timezone = await schoolTimezone(tx, schoolId);
-      await sendNotices(this.notifications, tx, schoolId, timezone, notices, key);
+      await sendNotices(this.notifications, tx, schoolId, timezone, notices.filter((notice): notice is PendingNotice => notice.kind !== 'ARRIVING'), key);
+      for (const notice of notices) {
+        if (notice.kind === 'ARRIVING') await this.calendarLessons.notifyLessonTeacher(tx, notice.lessonId, notice.userId, timezone, key);
+      }
       await sendPassNotices(this.notifications, tx, schoolId, timezone, passNotices, key);
       for (const notice of classNotices) {
         await this.calendarLessons.notifyLessonClass(tx, notice.lessonId, notice.type, notice.teacherIds, timezone, key);

@@ -153,10 +153,10 @@ export async function sendNotices(
  * and then withdrawn (or the other way round) for the same lesson is told
  * only the last word.
  */
-export function settleNotices(notices: readonly PendingNotice[]): PendingNotice[] {
-  const last = new Map<string, PendingNotice>();
+export function settleNotices<T extends { kind: string; userId: string; lessonId: string }>(notices: readonly T[]): T[] {
+  const last = new Map<string, T>();
   for (const notice of notices) last.set(`${notice.userId}:${notice.lessonId}`, notice);
-  const firstKind = new Map<string, PendingNotice['kind']>();
+  const firstKind = new Map<string, string>();
   for (const notice of notices) {
     const key = `${notice.userId}:${notice.lessonId}`;
     if (!firstKind.has(key)) firstKind.set(key, notice.kind);
