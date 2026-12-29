@@ -2,7 +2,7 @@ import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { createPrismaMock, createTxMock, testUser } from '../../test/utils/prisma-mock';
 import { OptimizationProxyService } from '../optimization/optimization-proxy.service';
-import { dayRulesFindings, lunchBreakFinding } from '../publication/publication-gates.reader';
+import { dayRulesFindings, lunchBreakFinding, readGateLessons, weekRulesFindings } from '../publication/publication-gates.reader';
 import { SwapContext } from '../swaps/swap-context';
 import { readSwapData } from '../swaps/swap-snapshot';
 import type { SwapLesson } from '../swaps/swap-types';
@@ -202,14 +202,33 @@ async function boardAllows(world: World): Promise<number[]> {
   });
 }
 
-/** What the check before publication says of a week, about the three rules. */
+/** The posts' rules as weekRulesFindings reads them: the subject's cap a day on each class or group that has a post of it, and no teacher with a rule of their day. */
+function withPostRules(world: World, tx: ReturnType<typeof databaseOf>) {
+  const groups = world.spread === undefined ? [] : [...new Set([world.lay[0], ...world.week.map(([group]) => group)])];
+  const rows = groups.map((studentGroupId) => ({
+    studentGroupId,
+    subjectId: 'subject-D',
+    ownDistribution: false,
+    maxLessonsPerDay: null,
+    minDaysBetween: null,
+    subjectMaxLessonsPerDay: world.spread,
+    subjectMinDaysBetween: null,
+  }));
+  tx.$queryRaw.mockImplementation(((strings: TemplateStringsArray) => Promise.resolve(strings.join('').includes('"TeachingRequirements" r') ? rows : [])) as never);
+  return tx;
+}
+
+/** What the check before publication says of a week, about the four rules. */
 async function checked(world: World, lessons: readonly [number, number, number, string][]): Promise<string[]> {
   const user = testUser();
+  const posted = withPostRules(world, databaseOf(world, lessons)) as never;
   const findings = [
     ...(await dayRulesFindings(databaseOf(world, lessons) as never, user, YEAR, user.schoolId!, RANGE)),
     await lunchBreakFinding(databaseOf(world, lessons) as never, user, YEAR, user.schoolId!, RANGE),
+    ...(await weekRulesFindings(posted, YEAR, await readGateLessons(posted, YEAR), RANGE)),
   ];
-  return findings.filter((finding) => ['PUB_RAST_BEFORE', 'PUB_DAY_CAP', 'PUB_LUNCH_BREAK'].includes(finding.code)).flatMap((finding) => (finding.entries ?? []).map((entry) => `${finding.code} ${entry.label}`));
+  const asked = ['PUB_RAST_BEFORE', 'PUB_DAY_CAP', 'PUB_LUNCH_BREAK', 'PUB_DISTRIBUTION'];
+  return findings.filter((finding) => asked.includes(finding.code)).flatMap((finding) => (finding.entries ?? []).map((entry) => `${finding.code} ${entry.label}`));
 }
 
 const worlds = (): World[] => (JSON.parse(readFileSync(WORLDS, 'utf8')) as { cases: World[] }).cases;
@@ -256,8 +275,7 @@ describe('the board, the check before publication and the engine, about whom a r
     const wrong: unknown[] = [];
     let refused = 0;
     for (const [at, world] of worlds().entries()) {
-      // The check before publication has no row for ämnesfördelningen here.
-      if (world.spread !== undefined || (await checked(world, world.locks)).length > 0) continue;
+      if ((await checked(world, world.locks)).length > 0) continue;
       const [group, minutes] = world.lay;
       for (const day of WEEKDAYS) {
         const rows = await checked(world, [...world.locks, [day, world.at, world.at + minutes, group]]);

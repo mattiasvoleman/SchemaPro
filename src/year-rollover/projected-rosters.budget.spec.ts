@@ -218,7 +218,7 @@ describe('the active year’s statement budget', () => {
     ]);
   });
 
-  it('the same drag where the new teacher has a cap and a day limit: 50 statements, three where a rule is (49 before Brädet håller rasterna, 48 before Klassens lunchrast, 38 before En domare med ord, 35 before Veckor utan skoldag’s three reads of the year’s lov, 34 before Behörighet som i ett annat ämne, 33 before Schemaförslag’s edit lock)', async () => {
+  it('the same drag where the new teacher has a cap and a day limit: 51 statements, four where a rule is (50 before the förläggningar no lesson stands for were counted, 49 before Brädet håller rasterna, 48 before Klassens lunchrast, 38 before En domare med ord, 35 before Veckor utan skoldag’s three reads of the year’s lov, 34 before Behörighet som i ett annat ämne, 33 before Schemaförslag’s edit lock)', async () => {
     // What a school that sets Lärarens dag pays on a drag: the teachers' caps,
     // their posts' day limits for the lesson's year, and their week — after
     // the ämnesfördelning's read, before the change log. Anna's week holds
@@ -256,12 +256,14 @@ describe('the active year’s statement budget', () => {
     );
     expect(updated.warnings).toEqual([]);
     const statements = statementsOf(world.calls);
-    expect(statements).toHaveLength(50);
-    expect(statements.slice(-5)).toEqual([
+    expect(statements).toHaveLength(51);
+    expect(statements.slice(-6)).toEqual([
       '$queryRaw.$queryRaw',
       'teacherWorkRule.findMany',
       'teacherEmployment.findMany',
       'masterLesson.findMany',
+      // The year's förläggningar with a room (week-placements.ts).
+      '$queryRaw.$queryRaw',
       'scheduleChangeLog.create',
     ]);
   });

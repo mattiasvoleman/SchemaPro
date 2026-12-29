@@ -8146,6 +8146,8 @@
       "PUB_RAST": "{count, plural, one {# lektion ligger} other {# lektioner ligger}} på en rast för klassens årskurs, låsta medräknade. Listan visar lektionen och rasten. Flytta lektionen{severity, select, REFUSE {} other {, eller publicera ändå}}.",
       "PUB_DAY_CAP": "{count, plural, one {# klassdag har} other {# klassdagar har}} fler lektioner än skolans högsta antal per dag. Listan visar klass, veckodag och antal. Flytta en lektion till en annan dag{severity, select, REFUSE {} other {, eller publicera ändå}}.",
       "PUB_RAST_BEFORE": "{count, plural, one {# klassdag saknar} other {# klassdagar saknar}} en lektion före en rast som kräver det, fast klassen har lektioner efter den. Listan visar klass, veckodag och rast. Lägg en lektion före rasten{severity, select, REFUSE {} other {, eller publicera ändå}}.",
+      "PUB_DISTRIBUTION": "{count, plural, one {# ställe} other {# ställen}} där ett ämnes fördelningsregel inte hålls: en post har fler lektioner en dag än regeln tillåter, eller lektionsdagar för tätt. Listan visar ämne, grupp och dag. Flytta en av lektionerna till en annan dag, eller ändra regeln på posten eller ämnet.",
+      "PUB_TEACHER_DAY": "{count, plural, one {# ställe} other {# ställen}} där en lärares dag går över en regel: undervisningen en dag, antalet undervisningsdagar eller undervisningen i följd. Listan visar lärare och dag för arbetstidsregelns tak. Gränserna ur tjänsten sägs inte här, och läraren nämns för dem bara för den som har HR-läs. Flytta en lektion, eller ge den en annan lärare. Har du inte HR-läs och en rad inte nämner någon lärare, be någon med HR-läs att öppna förhandsvisningen.",
       "PUB_NOTHING_TO_PUBLISH": "Det finns inget nytt att publicera."
     },
     "reviewTitle": "Publicera schemat",

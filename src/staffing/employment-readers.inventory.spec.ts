@@ -116,6 +116,10 @@ const CLASSIFIED: Record<string, { basis: Basis; why: string }> = {
     basis: 'POST',
     why: 'the signature a teacher is matched on in a timetable file and written as in one: the base row’s alone (userId and signature), so a period never changes it',
   },
+  'src/publication/publication-gates.reader.ts': {
+    basis: 'POST',
+    why: 'Kontroll’s PUB_TEACHER_DAY reads the days and the limit for teaching in a row of the posts of the teachers of the lessons a publication writes; no figure of the post (percent, reduction, target) and no period',
+  },
   'src/publication/public-links.service.ts': {
     basis: 'POST',
     why: 'whether a teacher has a signature, which is the base row’s alone',
@@ -341,6 +345,10 @@ const DAYS_READERS: Record<string, { use: DaysUse; why: string }> = {
   'src/swaps/swap-snapshot.ts': {
     use: 'WORDS',
     why: 'Byten och flyttar judges with the days and the limit for every reader alike and answers a COUNT of breaches per proposal: no figure, no teacher named, no weekday (swap-soft.ts); the read of the posts is a row in the läslogg (EMPLOYMENT)',
+  },
+  'src/publication/publication-gates.reader.ts': {
+    use: 'WORDS',
+    why: 'Kontroll’s PUB_TEACHER_DAY judges with the days and the limit for every reader alike and states no figure to anyone: a line read from the post names its teacher only with readsHr (publication-gates.ts gatesFor, asked at every answer), and the publications service records the read of the posts it names (EMPLOYMENT), also for the wording without a name',
   },
   'src/common/week-rules.ts': {
     use: 'SHAPE',

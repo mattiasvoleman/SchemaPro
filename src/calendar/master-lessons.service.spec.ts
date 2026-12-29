@@ -385,6 +385,40 @@ describe('MasterLessonsService', () => {
     return postRaw;
   };
 
+  /** A förläggning with a room as the lunch read's statement gives it: 7A's idrott, Monday 13.00, an hour, unless said otherwise. */
+  const placementRow = (over: Row = {}): Row => ({
+    kind: 'P',
+    id: '00000000-bbbb-4bbb-8bbb-0000000000c1',
+    dayOfWeek: 1,
+    startTime: t('13:00'),
+    endTime: null,
+    minutes: 60,
+    recurrence: 'ALL_WEEKS',
+    studentGroupId: GROUP_ID,
+    startDate: null,
+    endDate: null,
+    low: null,
+    high: null,
+    numbering: null,
+    subjectId: SUBJECT_ID,
+    teacherId: TEACHER_ID,
+    coTeacherId: null,
+    ...over,
+  });
+  /** Answers the read of the year's förläggningar and says how often it was asked (week-placements.ts). */
+  const arrangePlacements = (rows: Row[]) => {
+    const otherRaw = tx.$queryRaw;
+    let asked = 0;
+    Object.assign(tx, {
+      $queryRaw: jest.fn((first: unknown, ...values: unknown[]) => {
+        if (!(first as { strings?: string[] }).strings?.join('?').includes('FROM "TeachingRequirementPlacements" p')) return otherRaw(first, ...values);
+        asked += 1;
+        return Promise.resolve(rows);
+      }),
+    });
+    return () => asked;
+  };
+
   /**
    * Delade lektioner: 7A's idrott as a shared post — three lessons, Bo
    * (SHARE_TEACHER) takes one and the lesson's own teacher (TEACHER_ID) the
@@ -4311,6 +4345,69 @@ describe('MasterLessonsService', () => {
         expect(postRead.mock.calls.filter(([strings]) => isPostRead(strings))).toHaveLength(0);
       });
 
+      it('counts a förläggning with a room that no lesson stands for, as the board does', async () => {
+        arrangeUpdate({ isParked: true }, { isParked: false });
+        arrangeDistribution({ subject: { maxLessonsPerDay: 1 } }, [{ id: LESSON_ID, dayOfWeek: 1 }]);
+        arrangePlacements([placementRow()]);
+
+        const updated = await service.update(LESSON_ID, { isParked: false }, testUser());
+
+        expect(updated.warnings).toEqual([
+          { code: 'DISTRIBUTION_TOO_MANY_ON_DAY', params: { requirement: 'Idrott för 7A', day: 1, count: 2, maxPerDay: 1 } },
+        ]);
+      });
+
+      it.each([
+        ['written from it, the row is that lesson and no second one', true, []],
+        ['handed over, it is a lesson of its own beside the row', false, [{ code: 'DISTRIBUTION_TOO_MANY_ON_DAY', params: { requirement: 'Idrott för 7A', day: 1, count: 3, maxPerDay: 2 } }]],
+      ])('a lesson at the förläggning’s own hours: %s', async (_, isGenerated, warnings) => {
+        arrangeUpdate({ isParked: true }, { isParked: false });
+        arrangeDistribution({ subject: { maxLessonsPerDay: 2 } }, [
+          { id: OTHER_LESSON_ID, dayOfWeek: 1, startTime: t('13:00'), endTime: t('14:00'), fromPlacement: true, isGenerated },
+          { id: LESSON_ID, dayOfWeek: 1 },
+        ]);
+        arrangePlacements([placementRow()]);
+
+        await expect(service.update(LESSON_ID, { isParked: false }, testUser())).resolves.toMatchObject({ warnings });
+      });
+
+      it.each([
+        ['one with a second class is not the row’s', { fromPlacement: true, isGenerated: true, _count: { extraGroups: 1, participants: 0 } }],
+        ['one Generera laid that no förläggning wrote is not the row’s', { fromPlacement: false, isGenerated: true }],
+      ])('a lesson at the förläggning’s own hours: %s', async (_, written) => {
+        arrangeUpdate({ isParked: true }, { isParked: false });
+        arrangeDistribution({ subject: { maxLessonsPerDay: 2 } }, [
+          { id: OTHER_LESSON_ID, dayOfWeek: 1, startTime: t('13:00'), endTime: t('14:00'), ...written },
+          { id: LESSON_ID, dayOfWeek: 1 },
+        ]);
+        arrangePlacements([placementRow()]);
+
+        await expect(service.update(LESSON_ID, { isParked: false }, testUser())).resolves.toMatchObject({
+          warnings: [{ code: 'DISTRIBUTION_TOO_MANY_ON_DAY', params: { count: 3 } }],
+        });
+      });
+
+      it('a lesson of the even weeks does not stand for a förläggning of the odd ones', async () => {
+        arrangeUpdate({ isParked: true }, { isParked: false });
+        arrangeDistribution({ subject: { maxLessonsPerDay: 1 } }, [
+          { id: OTHER_LESSON_ID, dayOfWeek: 1, startTime: t('13:00'), endTime: t('14:00'), recurrence: 'EVEN_WEEKS', fromPlacement: true, isGenerated: true },
+          { id: LESSON_ID, dayOfWeek: 1, recurrence: 'ODD_WEEKS' },
+        ]);
+        arrangePlacements([placementRow({ recurrence: 'ODD_WEEKS' })]);
+
+        await expect(service.update(LESSON_ID, { isParked: false }, testUser())).resolves.toMatchObject({
+          warnings: [{ code: 'DISTRIBUTION_TOO_MANY_ON_DAY', params: { count: 2 } }],
+        });
+      });
+
+      it('counts no förläggning of another class or another subject', async () => {
+        arrangeUpdate({ isParked: true }, { isParked: false });
+        arrangeDistribution({ subject: { maxLessonsPerDay: 1 } }, [{ id: LESSON_ID, dayOfWeek: 1 }]);
+        arrangePlacements([placementRow({ studentGroupId: EXTRA_GROUP_ID }), placementRow({ id: 'p2', subjectId: OTHER_SUBJECT_ID })]);
+
+        await expect(service.update(LESSON_ID, { isParked: false }, testUser())).resolves.toMatchObject({ warnings: [] });
+      });
+
       it('a lesson put back from the tray onto a full Monday warns', async () => {
         arrangeUpdate({ isParked: true }, { isParked: false });
         arrangeDistribution({ subject: { maxLessonsPerDay: 1 } }, [
@@ -4544,11 +4641,51 @@ describe('MasterLessonsService', () => {
               recurrence: true,
               startDate: true,
               endDate: true,
+              // Which of them stand for a förläggning (week-placements.ts).
+              studentGroupId: true,
+              subjectId: true,
+              fromPlacement: true,
+              isGenerated: true,
+              _count: { select: { extraGroups: true, participants: true } },
             },
           },
         ]);
         // The cap is the work rule's, which all staff read: nothing to record.
         expect(recordedReads(tx)).toEqual([]);
+      });
+
+      it('counts the teacher’s förläggning that no lesson stands for, and reads the rows once for both rules', async () => {
+        arrangeEdit({ caps: 1 }, {}, TUESDAY);
+        arrangeDistribution({ subject: { maxLessonsPerDay: 1 } }, [{ id: LESSON_ID, dayOfWeek: 2 }]);
+        arrangeTeacherDay({
+          caps: [{ userId: TEACHER_ID, maxTeachingMinutesPerDay: 120 }],
+          week: [taught(LESSON_ID, 2, '10:00', '11:00')],
+        });
+        // The second row is another teacher's, and another class's: it is nobody's here.
+        const asked = arrangePlacements([
+          placementRow({ dayOfWeek: 2, minutes: 90 }),
+          placementRow({ id: 'p2', dayOfWeek: 2, minutes: 90, teacherId: NEW_TEACHER_ID, studentGroupId: EXTRA_GROUP_ID }),
+        ]);
+
+        const updated = await service.update(LESSON_ID, TUESDAY, scheduler());
+
+        expect(updated.warnings).toEqual([
+          { code: 'DISTRIBUTION_TOO_MANY_ON_DAY', params: { requirement: 'Idrott för 7A', day: 2, count: 2, maxPerDay: 1 } },
+          { code: 'TEACHER_DAY_TOO_LONG', params: { role: 'LEAD', requirement: 'Idrott för 7A', day: 2, minutes: 150, cap: 120 } },
+        ]);
+        expect(asked()).toBe(1);
+      });
+
+      it('counts the förläggning the teacher is only medlärare on', async () => {
+        arrangeEdit({ caps: 1 }, {}, TUESDAY);
+        arrangeTeacherDay({ caps: [{ userId: TEACHER_ID, maxTeachingMinutesPerDay: 120 }], week: [taught(LESSON_ID, 2, '10:00', '11:00')] });
+        arrangePlacements([placementRow({ dayOfWeek: 2, minutes: 90, teacherId: NEW_TEACHER_ID, coTeacherId: TEACHER_ID, studentGroupId: EXTRA_GROUP_ID })]);
+
+        const updated = await service.update(LESSON_ID, TUESDAY, scheduler());
+
+        expect(updated.warnings).toEqual([
+          { code: 'TEACHER_DAY_TOO_LONG', params: { role: 'LEAD', requirement: 'Idrott för 7A', day: 2, minutes: 150, cap: 120 } },
+        ]);
       });
 
       it('a long day the edit is no part of is not this save’s to repeat', async () => {

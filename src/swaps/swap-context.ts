@@ -1,5 +1,5 @@
 import { toNioarigSpan } from '../common/grade-numbering';
-import { placementKey } from '../common/placement-locks';
+import { teachingLessonOfRow, unwrittenPlacements } from '../common/placement-locks';
 import { hasDistributionRule, type DistributionRule } from '../common/subject-distribution';
 import type { TeacherDayRule, TeachingLesson } from '../common/teacher-day';
 import { distributionWorsened, holdsTeacherDay, teacherDayWorsened, type DistributionWorse, type TeacherDayWorse } from '../common/week-rules';
@@ -674,17 +674,10 @@ export class SwapContext {
 
   /** A förläggning with a room that is not on the board as the lesson written from it (the engine is sent the row in that lesson's place, placement-locks.ts). */
   private unwrittenPlacements(): PlacementLock[] {
-    const written = new Set(
-      this.data.lessons
-        .filter((lesson) => lesson.placedOnly === true)
-        .map((lesson) => `${lesson.dayOfWeek}|${placementKey(lesson.studentGroupId, lesson.subjectId, lesson.startMinutes, lesson.endMinutes, lesson.recurrence, lesson.startDate, lesson.endDate)}`),
+    return unwrittenPlacements(
+      this.data.placementLocks,
+      this.data.lessons.filter((lesson) => lesson.placedOnly === true),
     );
-    return this.data.placementLocks.flatMap((row) => {
-      const groupIds = row.groupIds.filter(
-        (groupId) => !written.has(`${row.dayOfWeek}|${placementKey(groupId, row.subjectId, row.startMinutes, row.endMinutes, row.window?.recurrence ?? 'ALL_WEEKS', row.window?.startDate, row.window?.endDate)}`),
-      );
-      return groupIds.length === 0 ? [] : [{ ...row, groupIds }];
-    });
   }
 
   /**
@@ -1027,19 +1020,6 @@ export class SwapContext {
     if (this.lunchBreakBroken(landings, leaving, own)) return 'LUNCH';
     return own ? null : this.countedRefusal(landings, leaving);
   }
-}
-
-/** A förläggning with a room that is not written in as a lesson, as the breach functions read it. */
-function teachingLessonOfRow(row: PlacementLock): TeachingLesson {
-  return {
-    id: row.id,
-    dayOfWeek: row.dayOfWeek,
-    startMinutes: row.startMinutes,
-    endMinutes: row.endMinutes,
-    recurrence: row.window?.recurrence ?? 'ALL_WEEKS',
-    startDate: row.window?.startDate ?? null,
-    endDate: row.window?.endDate ?? null,
-  };
 }
 
 /** A lesson where it stands or lands, as the breach functions read it. */

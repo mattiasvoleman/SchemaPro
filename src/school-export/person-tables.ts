@@ -315,7 +315,8 @@ export const SUBJECT_ACCESS: Readonly<Record<string, PersonTableDecision>> = {
   PublicTimetableLinks: dump(['targetTeacherId', 'targetStudentId', 'createdByUserId']),
   PublicTimetableHidden: dump(['targetStudentId']),
   TimplanStatementPublications: dump(['publishedByUserId']),
-  TimetablePublications: dump(['publishedByUserId']),
+  // `gates` names colleagues by name and id, some for a limit of their post (PUB_TEACHER_DAY, HR data kept for a reader with HR-läs): not the publisher's to take out (GDPR art. 15.4).
+  TimetablePublications: withHidden(dump(['publishedByUserId']), ['gates']),
   CancellationBatches: dump(['createdByUserId', 'reversedByUserId']),
   ScheduleActivities: dump(['createdByUserId', 'removedByUserId']),
   Exams: dump(['createdByUserId']),

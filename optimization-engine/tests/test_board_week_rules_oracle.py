@@ -5,11 +5,12 @@ hard rules of Generera. The board's proposals (the fill, Gör plats, the swaps, 
 src/common/week-rules.ts; this file is what holds that reading to the engine's.
 
   * THE WORLDS are made here, seeded: one post, one teacher, a few lessons already standing (some of the post, some of the teacher, some
-    co-taught, some every other week) and one lesson to lay.
-  * THE VERDICT IS THE ENGINE'S: the model built from the payload the gateway would send, the one lesson pinned to a day and solved.
-  * THE TWO ARE NOT THE SAME SENTENCE, and the gateway's test says which way they may differ: the engine reads the standing lessons with no
-    weeks (a lock of odd weeks and one of even weeks are two on the day, and their minutes are one day's), the board counts week by week.
-    The board may therefore allow more than the engine, and never less; with every lesson held every week the two answer alike.
+    co-taught, some every other week) and one lesson to lay. A few more are written, where the weeks decide.
+  * THE VERDICT IS THE ENGINE'S: the model built from the request the gateway's own builder makes of the world
+    (board-week-rules-requests.json, written by src/optimization/week-rules-request.engine.spec.ts), the one lesson pinned to a day and solved.
+  * THE TWO ARE NOT THE SAME SENTENCE in one place, and the gateway's test says which way they may differ: a post's lockedDays name weekdays
+    with no weeks (a lock of odd weeks and one of even weeks are two on the day), the board counts week by week. The teacher's day both read
+    week by week. The board may therefore allow more than the engine, and never less; with every lesson held every week the two answer alike.
   * THE FIXTURE (src/common/__fixtures__/board-week-rules-cases.json) is what both sides read: this file fails when the file is not what the
     engine says (BOARD_WEEK_RULES_WRITE=1 writes it), and src/swaps/week-rules.engine.spec.ts asks the gateway's rule about the same cases.
 """
@@ -19,9 +20,9 @@ from __future__ import annotations
 import json
 import os
 import random
-import uuid
 from pathlib import Path
 
+import pytest
 from ortools.sat.python import cp_model
 
 from app.config import Settings
@@ -29,6 +30,8 @@ from app.schemas.schedule import OptimizeScheduleRequest
 from app.solver.scheduler_solver import SchedulerSolver
 
 FIXTURE = Path(__file__).resolve().parents[2] / "src/common/__fixtures__/board-week-rules-cases.json"
+#: The gateway's request about each of the fixture's worlds, in the same order.
+REQUESTS = FIXTURE.with_name("board-week-rules-requests.json")
 SEED = 20261228
 CASES = 160
 DAYS = (1, 2, 3, 4, 5)
@@ -36,14 +39,6 @@ DAYS = (1, 2, 3, 4, 5)
 LAID_AT = 16 * 60
 #: Where the standing lessons lie: clear of the laid one, and of any lunch.
 WINDOWS = ((8 * 60, 10 * 60 + 30), (13 * 60 + 30, 16 * 60))
-
-
-def _clock(minutes: int) -> str:
-    return f"{minutes // 60:02d}:{minutes % 60:02d}:00"
-
-
-def _uuid(rng: random.Random) -> str:
-    return str(uuid.UUID(int=rng.getrandbits(128), version=4))
 
 
 def _case(rng: random.Random) -> dict:
@@ -67,58 +62,6 @@ def _case(rng: random.Random) -> dict:
     return {**rules, "minutes": rng.choice([40, 60, 80]), "locks": locks}
 
 
-def _weeks_of(locks: list[list]) -> list[list[int]]:
-    """The post's lockedWeekdays as the gateway reads them off the teacher's locks: each distinct week's set of weekdays."""
-    held = [lock for lock in locks if lock[5] != 0]
-    parities = ("O", "E") if any(lock[3] != "A" for lock in held) else ("A",)
-    sets = {tuple(sorted({lock[0] for lock in held if lock[3] in ("A", parity)})) for parity in parities}
-    return [list(days) for days in sorted(sets)]
-
-
-def _payload(case: dict, rng: random.Random) -> dict:
-    teacher, other, group, requirement = (_uuid(rng) for _ in range(4))
-    post: dict[str, object] = {
-        "id": requirement,
-        "subjectId": _uuid(rng),
-        "studentGroupId": group,
-        "teacherId": teacher,
-        "lessonsPerWeek": 1,
-        "minutesPerLesson": case["minutes"],
-        "studentGroupSize": 24,
-    }
-    if case["maxPerDay"] is not None:
-        post["maxLessonsPerDay"] = case["maxPerDay"]
-    if case["minDaysBetween"] is not None:
-        post["minDaysBetween"] = case["minDaysBetween"]
-    ruled = case["maxPerDay"] is not None or case["minDaysBetween"] is not None
-    locked_days = sorted(lock[0] for lock in case["locks"] if lock[4])
-    if ruled and locked_days:
-        post["lockedDays"] = locked_days
-    fixed = [
-        {
-            "id": _uuid(rng),
-            "teacherId": teacher if role == 1 else other,
-            "coTeacherId": teacher if role == 2 else None,
-            "studentGroupId": group if of_post else _uuid(rng),
-            "dayOfWeek": day,
-            "startTime": _clock(start),
-            "endTime": _clock(end),
-        }
-        for day, start, end, _weeks, of_post, role in case["locks"]
-    ]
-    return {
-        "requestId": _uuid(rng),
-        "academicYearId": _uuid(rng),
-        "requirements": [post],
-        "rooms": [{"id": _uuid(rng), "capacity": 30}],
-        "fixedLessons": fixed,
-        "teacherWorkRules": [] if case["cap"] is None else [{"id": _uuid(rng), "teacherId": teacher, "maxTeachingMinutesPerDay": case["cap"]}],
-        "teacherDayLimits": [] if case["days"] is None else [
-            {"id": _uuid(rng), "teacherId": teacher, "maxTeachingDaysPerWeek": case["days"], "lockedWeekdays": _weeks_of(case["locks"])}
-        ],
-    }
-
-
 def _allowed(payload: dict) -> list[int]:
     """The weekdays the engine lets the one lesson lie on."""
     settings = Settings(SOLVER_MAX_TIME_SECONDS=10.0, SCHEDULE_DAYS="1,2,3,4,5", SCHEDULE_DAY_END_MINUTES=1080)
@@ -139,13 +82,23 @@ def _allowed(payload: dict) -> list[int]:
     return allowed
 
 
-def _cases() -> list[dict]:
+#: Worlds where the weeks decide, which the seeded ones seldom reach: locks as [day, start, end, weeks, of the post, the teacher].
+WRITTEN = [
+    # The teacher's minutes are a week's own: an hour of odd Mondays and one of even Mondays leave Monday open under a cap of 100.
+    {"maxPerDay": None, "minDaysBetween": None, "cap": 100, "days": None, "minutes": 40,
+     "locks": [[1, 480, 540, "O", 0, 1], [1, 540, 600, "E", 0, 1]]},
+    # The post's locked weekdays have no weeks in the request: the same two hours, both of the post, are two lessons on Monday to the engine.
+    {"maxPerDay": 2, "minDaysBetween": None, "cap": None, "days": None, "minutes": 40,
+     "locks": [[1, 480, 540, "O", 1, 0], [1, 540, 600, "E", 1, 0]]},
+    # And the teacher's days are each week's own set: Monday and Tuesday odd, Monday and Wednesday even, two days a week.
+    {"maxPerDay": None, "minDaysBetween": None, "cap": None, "days": 2, "minutes": 40,
+     "locks": [[1, 480, 540, "A", 0, 1], [2, 480, 540, "O", 0, 1], [3, 480, 540, "E", 0, 1]]},
+]
+
+
+def _worlds() -> list[dict]:
     rng = random.Random(SEED)
-    cases = []
-    for _ in range(CASES):
-        case = _case(rng)
-        cases.append({**case, "engine": _allowed(_payload(case, rng))})
-    return cases
+    return [*(_case(rng) for _ in range(CASES)), *WRITTEN]
 
 
 def _dump(cases: list[dict]) -> str:
@@ -157,8 +110,17 @@ def _dump(cases: list[dict]) -> str:
 
 
 def test_the_fixture_is_what_the_engine_says() -> None:
-    cases = _cases()
-    if os.environ.get("BOARD_WEEK_RULES_WRITE") == "1":
+    """To write it anew: this test with BOARD_WEEK_RULES_WRITE=1 (the worlds), the gateway's spec with it (their requests), then this again."""
+    write = os.environ.get("BOARD_WEEK_RULES_WRITE") == "1"
+    worlds = _worlds()
+    held = [{key: value for key, value in case.items() if key != "engine"} for case in json.loads(FIXTURE.read_text(encoding="utf-8"))["cases"]]
+    if held != worlds:
+        if write:
+            FIXTURE.write_text(_dump([{**world, "engine": []} for world in worlds]), encoding="utf-8")
+        pytest.fail("The fixture holds other worlds than these. BOARD_WEEK_RULES_WRITE=1 here, then for src/optimization/week-rules-request.engine.spec.ts, then here again.")
+    requests = json.loads(REQUESTS.read_text(encoding="utf-8"))["requests"]
+    cases = [{**world, "engine": _allowed(request)} for world, request in zip(worlds, requests, strict=True)]
+    if write:
         FIXTURE.write_text(_dump(cases), encoding="utf-8")
     assert FIXTURE.read_text(encoding="utf-8") == _dump(cases), "Run with BOARD_WEEK_RULES_WRITE=1 and ask the gateway again."
     # Neither all yes nor all no: the worlds ask something of every rule.

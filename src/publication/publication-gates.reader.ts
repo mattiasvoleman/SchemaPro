@@ -13,6 +13,8 @@ import { addDays, dayOf, parseDay, readClosedWeeks, readYearSchoolDays } from '.
 import { halfPairs, type GroupHalf } from '../common/class-halves';
 import { readLunchYear } from '../common/lunch-year-reads';
 import { readSharedMode, readSharedSeats } from '../common/shared-rooms.reader';
+import { distributionBreaches, effectiveDistribution, hasDistributionRule, type DistributionRule } from '../common/subject-distribution';
+import { hasTeacherDayRule, teacherDayBreaches, type TeacherDayRule, type TeachingLesson } from '../common/teacher-day';
 import { clashPairs, yearClashes, type YearClashKind } from '../common/year-clashes';
 import { lessonsBesidePost, mostLessonsInAWeek, type SharedWeeks } from '../optimization/lessons-beside-post';
 import { coveringGroups, lessonKindOf } from '../optimization/locked-coverage';
@@ -678,6 +680,132 @@ export async function dayRulesFindings(
     findings.push({ code: 'PUB_DAY_CAP', count: entries.length, entries });
   }
   return findings;
+}
+
+/** A post with a distribution rule of its own or of its subject. */
+interface PostRuleRow {
+  studentGroupId: string;
+  subjectId: string;
+  ownDistribution: boolean;
+  maxLessonsPerDay: number | null;
+  minDaysBetween: number | null;
+  subjectMaxLessonsPerDay: number | null;
+  subjectMinDaysBetween: number | null;
+}
+
+/** A teacher of a written lesson with a rule of their day. */
+interface TeacherRuleRow {
+  teacherId: string;
+  teacherName: string;
+  maxTeachingMinutesPerDay: number | null;
+  maxTeachingDaysPerWeek: number | null;
+  maxConsecutiveTeachingMinutes: number | null;
+  consecutiveBreakMinutes: number | null;
+}
+
+const IN_A_ROW = 'längre undervisning i följd än tjänsten tillåter';
+const TOO_MANY_DAYS = 'fler undervisningsdagar i veckan än tjänsten tillåter';
+
+/**
+ * PUB_DISTRIBUTION and PUB_TEACHER_DAY (L2d): the posts whose week breaks their ämnesfördelning, and the teachers whose week breaks a rule of their day, among the lessons this publication
+ * writes. Week by week over the days of the range, by the two functions the warnings of a hand edit ask (distributionBreaches, teacherDayBreaches); a förläggning that no lesson stands for
+ * is not written by a publication and is not counted, as the other checks of the list. No figure of a post is said, to any reader: the days and the stretch are HR's (the entry says `post`,
+ * the service records the read, and gatesFor leaves the teacher out for a reader without HR-läs). The lessons are the publish's own, so the rules cost two statements.
+ */
+export async function weekRulesFindings(tx: PrismaClient, academicYearId: string, lessons: readonly GateLesson[], range: { from: string; to: string }): Promise<GateFinding[]> {
+  const from = new Date(`${range.from}T00:00:00.000Z`);
+  const to = new Date(`${range.to}T00:00:00.000Z`);
+  const date = (value: string | null): Date | null => (value === null ? null : new Date(`${value}T00:00:00.000Z`));
+  const written = lessons
+    .filter((lesson) => !lesson.isParked && runsBetween({ startDate: date(lesson.startDate), endDate: date(lesson.endDate), recurrence: lesson.recurrence }, lesson.dayOfWeek, from, to))
+    .map((lesson) => {
+      const [hours, mins] = [lesson.startTime, lesson.endTime].map((clockTime) => Number(clockTime.slice(0, 2)) * 60 + Number(clockTime.slice(3, 5)));
+      // Held to the range: a week before it or after it is not this publication's.
+      const held: TeachingLesson = {
+        id: lesson.id,
+        dayOfWeek: lesson.dayOfWeek,
+        startMinutes: hours!,
+        endMinutes: mins!,
+        recurrence: lesson.recurrence,
+        startDate: lesson.startDate !== null && lesson.startDate > range.from ? lesson.startDate : range.from,
+        endDate: lesson.endDate !== null && lesson.endDate < range.to ? lesson.endDate : range.to,
+      };
+      return { lesson, held };
+    });
+  if (written.length === 0) return [];
+
+  const teacherIds = [...new Set(written.flatMap(({ lesson }) => [lesson.teacherId, lesson.coTeacherId]).filter((id): id is string => id !== null))];
+  // Two statements: the posts are keyed by their class, and a statement that also named "Users" would read as a read of pupils' home classes (roster-readers.inventory.spec.ts).
+  const postRows = await tx.$queryRaw<PostRuleRow[]>`
+    SELECT r."studentGroupId"::text AS "studentGroupId", r."subjectId"::text AS "subjectId", r."ownDistribution", r."maxLessonsPerDay", r."minDaysBetween",
+           s."maxLessonsPerDay" AS "subjectMaxLessonsPerDay", s."minDaysBetween" AS "subjectMinDaysBetween"
+      FROM "TeachingRequirements" r
+      JOIN "Subjects" s ON s."id" = r."subjectId"
+     WHERE r."academicYearId" = ${academicYearId}::uuid AND (r."ownDistribution" OR s."maxLessonsPerDay" IS NOT NULL OR s."minDaysBetween" IS NOT NULL)`;
+  const teacherRows = await tx.$queryRaw<TeacherRuleRow[]>`
+    SELECT u."id"::text AS "teacherId", u."firstName" || ' ' || u."lastName" AS "teacherName",
+           w."maxTeachingMinutesPerDay", e."maxTeachingDaysPerWeek", e."maxConsecutiveTeachingMinutes", e."consecutiveBreakMinutes"
+      FROM "Users" u
+      LEFT JOIN "TeacherWorkRules" w ON w."userId" = u."id" AND w."maxTeachingMinutesPerDay" IS NOT NULL
+      LEFT JOIN "TeacherEmployments" e ON e."userId" = u."id" AND e."academicYearId" = ${academicYearId}::uuid
+            AND (e."maxTeachingDaysPerWeek" IS NOT NULL OR e."maxConsecutiveTeachingMinutes" IS NOT NULL)
+     WHERE u."id" = ANY(${teacherIds}::uuid[]) AND (w."id" IS NOT NULL OR e."id" IS NOT NULL)`;
+
+  const posts = new Map<string, DistributionRule>();
+  for (const row of postRows ?? []) {
+    const rule = effectiveDistribution(row, { maxLessonsPerDay: row.subjectMaxLessonsPerDay, minDaysBetween: row.subjectMinDaysBetween });
+    if (hasDistributionRule(rule)) posts.set(`${row.studentGroupId}|${row.subjectId}`, rule);
+  }
+  const teachers: Array<{ id: string; name: string; rule: TeacherDayRule }> = [];
+  for (const row of teacherRows ?? []) {
+    const rule: TeacherDayRule = {
+      maxTeachingMinutesPerDay: row.maxTeachingMinutesPerDay,
+      maxTeachingDaysPerWeek: row.maxTeachingDaysPerWeek,
+      maxConsecutiveTeachingMinutes: row.maxConsecutiveTeachingMinutes,
+      consecutiveBreakMinutes: row.consecutiveBreakMinutes,
+    };
+    if (hasTeacherDayRule(rule)) teachers.push({ id: row.teacherId, name: row.teacherName, rule });
+  }
+
+  const ofPost = new Map<string, typeof written>();
+  for (const entry of written) {
+    const key = `${entry.lesson.studentGroupId}|${entry.lesson.subjectId}`;
+    if (posts.has(key)) (ofPost.get(key) ?? ofPost.set(key, []).get(key)!).push(entry);
+  }
+  const distribution: Array<{ name: string; entry: GateEntry }> = [];
+  for (const [key, held] of ofPost) {
+    const { subjectName, groupName, studentGroupId } = held[0]!.lesson;
+    const name = `${subjectName} · ${groupName}`;
+    for (const breach of distributionBreaches(posts.get(key)!, held.map((one) => one.held))) {
+      const label =
+        breach.kind === 'PER_DAY'
+          ? `${name}, ${WEEKDAY[breach.dayOfWeek]}: ${breach.count} lektioner (högst ${breach.maxLessonsPerDay})`
+          : `${name}: ${WEEKDAY[breach.firstDay]} och ${WEEKDAY[breach.secondDay]}, ${breach.minDaysBetween === 2 ? 'dagar i följd' : `mindre än ${breach.minDaysBetween} dagar isär`}`;
+      distribution.push({ name, entry: { label, groupId: studentGroupId } });
+    }
+  }
+
+  const unnamed = (what: string): string => `En lärare: ${what} (namnet visas för den som har HR-läs)`;
+  const days: Array<{ name: string; entry: GateEntry }> = [];
+  for (const { id, name, rule } of teachers) {
+    const theirs = written.filter(({ lesson }) => lesson.teacherId === id || lesson.coTeacherId === id).map((one) => one.held);
+    for (const breach of teacherDayBreaches(rule, theirs)) {
+      const entry: GateEntry =
+        breach.kind === 'DAILY_CAP'
+          ? { label: `${name}, ${WEEKDAY[breach.dayOfWeek]}: över arbetstidsregelns tak för undervisning per dag`, teacherId: id }
+          : breach.kind === 'CONSECUTIVE'
+            ? { label: `${name}, ${WEEKDAY[breach.dayOfWeek]}: ${IN_A_ROW}`, teacherId: id, post: true, unnamed: unnamed(IN_A_ROW) }
+            : { label: `${name}: ${TOO_MANY_DAYS}`, teacherId: id, post: true, unnamed: unnamed(TOO_MANY_DAYS) };
+      days.push({ name, entry });
+    }
+  }
+
+  // By name; a post's or a teacher's own entries stay in the order of the week the functions gave them.
+  const sorted = (list: typeof days): GateEntry[] => list.sort((a, b) => a.name.localeCompare(b.name, 'sv')).map((found) => found.entry);
+  return [
+    { code: 'PUB_DISTRIBUTION', count: distribution.length, entries: sorted(distribution) },
+    { code: 'PUB_TEACHER_DAY', count: days.length, entries: sorted(days) },
+  ];
 }
 
 /** group -> itself, every group of `groupIds` that holds a pupil of it, and what the halves of a class add before its pupils are placed (class-halves.ts). */

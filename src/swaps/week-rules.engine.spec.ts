@@ -7,8 +7,9 @@ import type { SwapLesson } from './swap-types';
 
 /*
  * The board against the engine about one lesson and the days it may lie on (src/common/__fixtures__/board-week-rules-cases.json, written and held by
- * optimization-engine/tests/test_board_week_rules_oracle.py). The engine reads the standing lessons with no weeks; the board counts week by week. So the board
- * never refuses a day the engine takes, and where every lesson runs every week the two answer alike.
+ * optimization-engine/tests/test_board_week_rules_oracle.py, which asks it with the requests of src/optimization/week-rules-request.engine.spec.ts). The engine reads a
+ * post's locked weekdays with no weeks; the board counts week by week. So the board never refuses a day the engine takes, and where every lesson runs every week the two
+ * answer alike.
  */
 
 /** [day, start, end, weeks, of the post, the teacher: 0 not on it, 1 leads it, 2 co-teaches it] */

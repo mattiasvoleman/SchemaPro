@@ -86,6 +86,12 @@ Checks, all derived from the request:
                       to keep, so a stretch over a teacher's limit is never a
                       problem here: stretch_breaches counts them, for the
                       benchmark that measures how many the generator leaves
+    daily rest        a work rule's minDailyRestMinutes between a teacher's
+                      last lesson one school day and the first the next, locked
+                      lessons counted, see _teacher_rest_problems
+    rast before       a rast that asks for a lesson before it: a class still at
+                      school after it had one before it, unless none could lie
+                      there, see _rast_before_problems
     travel            Restid i generatorn: between two lessons one party
                       shares on one weekday, at least the school's minutes
                       for the pair of skolområden their rooms stand on — the
@@ -672,6 +678,190 @@ def _teacher_lunch_problems(grid, request, lessons) -> list[str]:
                     f"teacher work rule {rule.id}: no {rule.lunch_minutes}-minute lunch inside "
                     f"{rule.lunch_start_time[:5]}-{rule.lunch_end_time[:5]} on weekday {weekday} "
                     f"(longest gap {max(0, longest)} minutes)")
+    return problems
+
+
+def _teacher_rest_problems(grid, request, lessons) -> list[str]:
+    """A teacher's daily rest (a work rule's minDailyRestMinutes), re-read from the request.
+
+    Between the end of the last lesson a teacher is on one school day and the
+    start of the first the next, at least the rule's minutes, the calendar days
+    between them counted whole (a Monday and a Wednesday have two nights).
+    Judged for a teacher with a lesson the solver placed, as the engine judges
+    it, and then on every such pair of days, locked lessons counted like any.
+
+    BY THE CLOCK, the lenient reading: the engine counts the rest in whole
+    slots, rounded up, and a lock's end outward. THE WEEK IS THIS REQUEST'S, as
+    for the lunch above.
+    """
+    rules = [rule for rule in request.teacher_work_rules if rule.min_daily_rest_minutes is not None]
+    if not rules:
+        return []
+    req_by_id = {r.id: r for r in request.requirements}
+    busy: dict = defaultdict(lambda: defaultdict(list))
+    placed_on: set = set()
+    for lesson in lessons:
+        requirement = req_by_id.get(lesson.requirement_id)
+        if requirement is None:
+            continue
+        for teacher in _lesson_teachers(requirement, lesson):
+            placed_on.add(teacher)
+            busy[teacher][lesson.day_of_week].append((_clock(lesson.start_time), _clock(lesson.end_time)))
+    for fixed in request.fixed_lessons:
+        span = (_clock(fixed.start_time), _clock(fixed.end_time))
+        if span[1] <= span[0]:
+            continue
+        for teacher in {fixed.teacher_id, fixed.co_teacher_id} - {None}:
+            busy[teacher][fixed.day_of_week].append(span)
+
+    problems: list[str] = []
+    days = list(grid.schedule_days)
+    for rule in rules:
+        if rule.teacher_id not in placed_on:
+            continue
+        week = busy[rule.teacher_id]
+        for day, following in zip(days, days[1:]):
+            if not week.get(day) or not week.get(following):
+                continue
+            rest = (following - day) * 24 * 60 - max(end for _, end in week[day]) + min(start for start, _ in week[following])
+            if rest < rule.min_daily_rest_minutes:
+                problems.append(
+                    f"teacher work rule {rule.id}: {rest} minutes of rest between weekday {day} "
+                    f"and weekday {following}, its rule asks {rule.min_daily_rest_minutes}")
+    return problems
+
+
+def _asked_breaks(grid, request, low: int, high: int, weekday: int) -> list[tuple[int, int, bool]]:
+    """A class's breaks of one weekday as (start, end, asks for a lesson before it), in minutes of the day.
+
+    The request's rasts whose years overlap the class's. A row naming the
+    weekday replaces the every-day rows it overlaps. Each is cut to the grid
+    outward, rows that then overlap or touch are one break, and a break asks if
+    any of its rows does: without the same cutting, two rows a few minutes
+    apart would be two breaks here and one in the week the engine laid.
+    """
+    matching = [r for r in request.rasts if not (high < r.min_grade_level or low > r.max_grade_level)]
+    today = [r for r in matching if r.day_of_week == weekday]
+    rows = today + [
+        rast for rast in matching
+        if rast.day_of_week is None and not any(
+            _clock(rast.start_time) < _clock(named.end_time) and _clock(named.start_time) < _clock(rast.end_time)
+            for named in today
+        )
+    ]
+    slot, origin = grid.slot_minutes, grid.day_start_minutes
+    cut = []
+    for rast in rows:
+        start = max(origin + (_clock(rast.start_time) - origin) // slot * slot, origin)
+        end = min(origin - (-(_clock(rast.end_time) - origin) // slot) * slot, grid.day_end_minutes)
+        if end > start:
+            cut.append((start, end, rast.requires_lesson_before))
+    merged: list[tuple[int, int, bool]] = []
+    for start, end, asks in sorted(cut):
+        if merged and start <= merged[-1][1]:
+            first, last, asked = merged[-1]
+            merged[-1] = (first, max(last, end), asked or asks)
+        else:
+            merged.append((start, end, asks))
+    return merged
+
+
+def _frame_hours(grid, request, low: int, high: int, weekday: int) -> tuple[int, int] | None:
+    """The hours the ramtider leave a class that weekday, or None on a day they close: every row whose years overlap, one of the weekday or of every day."""
+    opens, closes = grid.day_start_minutes, grid.day_end_minutes
+    for frame in request.frame_times:
+        if high < frame.min_grade_level or low > frame.max_grade_level or frame.day_of_week not in (None, weekday):
+            continue
+        opens = max(opens, _clock(frame.start_time))
+        closes = min(closes, _clock(frame.end_time))
+    return (opens, closes) if closes > opens else None
+
+
+def _one_could_lie(grid, request, placed, weekday: int, opens: int, ends: int) -> bool:
+    """Whether some lesson the solver placed for the class is short enough for the stretch of that weekday, clear of what the school reserved for its teachers and its group."""
+    day_index = grid.day_index(weekday)
+    for requirement, lesson in placed:
+        taken = []
+        for constraint in request.constraints:
+            if constraint.kind != "UNAVAILABLE" or constraint.resource_kind == "ROOM" or not _reached_by(constraint, requirement, lesson):
+                continue
+            taken.extend(
+                (grid.day_start_minutes + first * grid.slot_minutes, grid.day_start_minutes + last * grid.slot_minutes)
+                for index, first, last in _recurring_windows(grid, constraint) if index == day_index
+            )
+        longest, reach = 0, opens
+        for start, end in sorted((max(opens, a), min(ends, b)) for a, b in taken if min(ends, b) > max(opens, a)):
+            longest = max(longest, start - reach)
+            reach = max(reach, end)
+        if max(longest, ends - reach) >= _clock(lesson.end_time) - _clock(lesson.start_time):
+            return True
+    return False
+
+
+def _rast_before_problems(grid, request, lessons) -> list[str]:
+    """Rasten som kräver en lektion före sig, re-read from the request's words.
+
+    A rast with requiresLessonBefore asks, of each class and school day, that
+    a class still at school after it had a lesson before it: one that lies
+    wholly between the break before it (or the frame's opening) and the rast.
+    The class's lessons are those of every group sharing a pupil with it, the
+    locked ones beside the placed. Asked only of a class with a lesson the
+    solver placed in this week.
+
+    WHERE NO LESSON CAN LIE BEFORE IT IS NO FAULT (#814). A lesson the school
+    locked after the rast keeps the class at school whatever the solver does: it
+    asks for a lesson before only if one of the class's placed lessons is short
+    enough for the stretch, clear of what the school reserved. A placed lesson
+    after the rast always asks.
+
+    LENIENT WHERE THE TWO COULD DIFFER: by the clock for the lessons and the
+    frame, the stretch not narrowed by the meal for what already lies in it, and,
+    when asking whether a lesson could, starting at the earliest the meal can end
+    wherever the engine places it. At lunch this is milder than the engine: it
+    misses a week the engine refuses rather than naming one the engine takes.
+    """
+    if not any(rast.requires_lesson_before for rast in request.rasts):
+        return []
+    partners = _sharing(request)
+    req_by_id = {r.id: r for r in request.requirements}
+    placed = [(req_by_id[lesson.requirement_id], lesson) for lesson in lessons if lesson.requirement_id in req_by_id]
+    rules = request.rules
+    lunch = None
+    if rules is not None and rules.lunch_start_time and rules.lunch_end_time and rules.lunch_minutes:
+        lunch = (_clock(rules.lunch_start_time), _clock(rules.lunch_end_time))
+
+    problems: list[str] = []
+    for group in request.groups:
+        low, high = group.min_grade_level, group.max_grade_level
+        if low is None or high is None:
+            continue
+        members = {group.id, *partners.get(group.id, ())}
+        own = [(requirement, lesson) for requirement, lesson in placed if requirement.student_group_id in members]
+        if not own:
+            continue
+        locks = [fixed for fixed in request.fixed_lessons if {fixed.student_group_id, *fixed.extra_group_ids} & members]
+        for weekday in grid.schedule_days:
+            hours = _frame_hours(grid, request, low, high, weekday)
+            if hours is None:
+                continue
+            breaks = _asked_breaks(grid, request, low, high, weekday)
+            today = [(_clock(one.start_time), _clock(one.end_time)) for _, one in own if one.day_of_week == weekday]
+            held = [(_clock(one.start_time), _clock(one.end_time)) for one in locks if one.day_of_week == weekday]
+            for start, end, asks in breaks:
+                if not asks:
+                    continue
+                opens = max([hours[0], *(other_end for _, other_end, _ in breaks if other_end <= start)])
+                if any(a >= opens and b <= start for a, b in today + held):
+                    continue
+                if not any(a >= end for a, _ in today):
+                    if not any(a >= end for a, _ in held):
+                        continue
+                    after_meal = lunch is not None and opens <= lunch[0] and lunch[1] <= start
+                    if not _one_could_lie(grid, request, own, weekday, lunch[0] + rules.lunch_minutes if after_meal else opens, start):
+                        continue
+                problems.append(
+                    f"group {group.id}: a lesson after the rast at {start // 60:02d}:{start % 60:02d} on weekday "
+                    f"{weekday} and none before it")
     return problems
 
 
@@ -1385,6 +1575,8 @@ def _validate_week(grid, request, lessons, classes=None) -> list[str]:
     problems.extend(_block_problems(request, lessons))
     problems.extend(_teacher_day_problems(request, lessons))
     problems.extend(_teacher_lunch_problems(grid, request, lessons))
+    problems.extend(_teacher_rest_problems(grid, request, lessons))
+    problems.extend(_rast_before_problems(grid, request, lessons))
     problems.extend(_travel_problems(request, lessons))
 
     rules = request.rules

@@ -6711,8 +6711,9 @@
     dem med en länk till klassens vecka. Det gäller också låsta lektioner:
     Generera flyttar dem inte och säger ingenting om en låst lektion på en rast, så
     det är där du hittar den. Rubriken och kontrollen räknar lektionerna på brädet;
-    en förläggning med sal som inte ligger där räknas ändå av förslagen, så en dag
-    kan vara full för dem utan att vara märkt. En förläggning utan sal, och ett
+    en förläggning med sal som inte ligger där räknas ändå av förslagen, och i
+    fördelningen och lärarens dag också av varningen när du ändrar själv, så en
+    dag kan vara full för dem utan att vara märkt. En förläggning utan sal, och ett
     blocks förläggning, räknar förslagen inte.
   </p>
 
@@ -10212,6 +10213,9 @@
       med en länk till klassens vecka; de varnar eller stoppar efter samma val
       som lunchen, <span class="ui">Lunchrast, raster och högsta antalet
       lektioner per dag</span>),
+      ämnenas fördelningsregler (4.1) och lärarnas dag (4.3) där veckan inte
+      håller dem (för gränserna ur tjänsten – dagar i veckan och undervisning i
+      följd – nämns läraren bara för den som har HR-läs),
       dagsändringar som försvinner,
       halvklasser som har lektioner men inga placerade elever (3.4), avsteg från
       skolans regler i det senast tillämpade schemaförslaget när du godtagit
@@ -10222,7 +10226,18 @@
       Lektioner i ett parallellt block som inte står på samma tider som resten
       av blocket nämns också, efter blockets namn. Det är bara information: det
       varnar inte och stoppar inte, eftersom ett schema med ett delat block
-      kan vara precis vad skolan vill.</li>
+      kan vara precis vad skolan vill. Likaså fördelningsreglerna och lärarens
+      dag: de står som upplysning och går inte att ställa till att varna eller
+      stoppa. De räknas vecka för vecka över publiceringens datum, på de
+      lektioner den skriver, så en förläggning som ingen lektion står för räknas
+      inte här. Raden om en lärare säger vilken regel det gäller men aldrig
+      gränsen ur tjänsten. Har du inte HR-läs nämner den inte läraren för en
+      sådan gräns: be någon med HR-läs att öppna förhandsvisningen. När en rad
+      namnger läraren för en gräns ur tjänsten skrivs det i läsloggen. Gränsen
+      för undervisning i följd är bara ett önskemål för Generera, som väger in
+      den när inställningen <em>Generatorn försöker hålla lärarnas
+      sammanhängande undervisning</em> är på och inte lovar att hålla den.
+      Raden kan därför gälla ett schema som Generera själv har lagt.</li>
   </ul>
   <p>
     En kontroll <em>varnar</em> eller <em>stoppar</em>, efter vad skolan valt
