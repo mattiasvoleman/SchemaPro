@@ -356,6 +356,7 @@ class TestTheGuaranteedLunch:
 class TestTheNightsRest:
     """Hours between the end of one teaching day and the start of the next."""
 
+    @pytest.mark.usefixtures("every_start")
     def test_eleven_hours_after_an_evening_lesson_holds_the_morning(self) -> None:
         """21:30 to 08:30 is eleven hours to the minute, and 08:25 is not.
 
@@ -372,6 +373,7 @@ class TestTheNightsRest:
             _solve(rested, [_at("20:30"), _at("08:25", 1)], **EVENING_WEEK)[0],
         ) == "INFEASIBLE"
 
+    @pytest.mark.usefixtures("every_start")
     def test_five_minutes_more_rest_moves_the_boundary_by_one_slot(self) -> None:
         # The same placement against 665 minutes: the rule is the number, not a
         # rounding of it, and a break of one slot is visible in the verdict.
