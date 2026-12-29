@@ -15,10 +15,10 @@ import type { SwapSlot } from './swap-types';
  *
  * Ta in and Gör plats write their lessons one at a time, and no write is refused for ämnesfördelningen or lärarens dag: a hand edit is warned (master-lessons.service.ts). A write of which no
  * lesson stands under such a rule (calendar/ruled-writes.ts) asks nothing, so a school without one sends the statements it sent. Among the lessons, the warnings say when there is something
- * to ask: every week a proposal makes worse holds a lesson it wrote, and the last such write sees all of the week's LESSONS that the finished week has, so it warns. They do not see a
- * förläggning with a room that is not written in as a lesson, which the board counts (swap-context.ts), so in a year that has any, no warning is no answer. When there is something to ask,
- * the week is read, the written lessons are taken back to where they stood (`from`; a lesson that stood nowhere is taken out), and the board's own count (SwapContext.weekRulesPassedBy)
- * says whether the write as ONE move made any week worse. A warning is not an answer by itself either: the week may have broken the rule before, in a place the write made no worse.
+ * to ask: every week a proposal makes worse holds a lesson it wrote, and the last such write sees all of the week that the finished week has, the förläggningar no lesson stands for with it
+ * (calendar/week-placements.ts), so it warns. When there is something to ask, the week is read, the written lessons are taken back to where they stood (`from`; a lesson that stood nowhere
+ * is taken out), and the board's own count (SwapContext.weekRulesPassedBy) says whether the write as ONE move made any week worse. A warning is not an answer by itself: the week may have
+ * broken the rule before, in a place the write made no worse.
  *
  * A RAST THAT ASKS FOR A LESSON BEFORE IT (board-rast-before.ts) is asked here too, of the same reading: it is about a whole day, and no write of one lesson can be asked it. The judge
  * notes a school that has one (ruled-writes.ts), and the week is read for it whether or not there is anything else to ask.
@@ -76,9 +76,7 @@ export async function weekRulesBroughtByWrite(
   from: ReadonlyMap<string, SwapSlot>,
 ): Promise<BroughtByWrite | null> {
   const asks = wroteWhereARastAsks(tx);
-  const ruled =
-    wroteUnderWeekRules(tx) &&
-    (warnsOfWeekRules(written) || (await tx.teachingRequirementPlacement.count({ where: { roomId: { not: null }, requirement: { academicYearId } } })) > 0);
+  const ruled = wroteUnderWeekRules(tx) && warnsOfWeekRules(written);
   if (!ruled && !asks) return null;
   const { context, landings, ids } = await worldBeforeTheWrite(tx, user, academicYearId, written, from);
   const worse = ruled ? context.weekRulesPassedBy(landings, ids) : null;

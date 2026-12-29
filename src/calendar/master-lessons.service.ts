@@ -86,6 +86,7 @@ import { readHandoverEntries } from '../teacher-handover/handover-history.read';
 import { storedSharesOf } from '../resources/requirement-shares';
 import { dayRuleWarningsOf, type DayRuleWarning } from './day-rules-judge';
 import { rastBeforeWarnings } from '../swaps/week-rules-of-a-write';
+import { unwrittenInWeek } from './week-placements';
 import { gradeNumberingOf, judgeLessons, lunchWarningsOf, placementChanged, type JudgedCandidate, type LessonJudgement, type LunchWarning, type MoveJudgement } from './lesson-judge';
 import { exemptionsOf, keepExemptions, type ExemptableRule } from './lesson-exemption';
 import { audienceChanged, audienceRecipients, audienceUnderLock, rewriteAudience, type Audience } from './lesson-audience';
@@ -718,7 +719,7 @@ export class MasterLessonsService {
       // is in it, and a breach it is no part of is not this edit's to report.
       const post = created.isParked ? null : await this.postOf(tx, created);
       const warnings: LessonWarning[] = [...lunchWarningsOf([verdict!]), ...dayRuleWarningsOf([verdict!])];
-      warnings.push(...(await this.distributionWarnings(tx, created, post)));
+      warnings.push(...(await this.distributionWarnings(tx, requireSchoolId(user), created, post)));
       // The lesson a rast asks before it (board-rast-before.ts), of the week with this one in it; a proposal's write is asked of all its writes at once.
       if (!options?.proposal && !created.isParked) warnings.push(...(await rastBeforeWarnings(tx, user, dto.academicYearId, [result], new Map())));
       // Delade lektioner, from the same read: a lesson created by hand on a
@@ -1387,7 +1388,8 @@ export class MasterLessonsService {
       // Written after the lesson's own write, which ends an earlier note (the database's trigger).
       if (backToTray && mode === 'DRAFT') await noteTrayRows(tx, lesson.academicYearId, [{ id, keeps: { weeks: dto.trayWeeks! } }]);
       // The lesson as the Ta in has made it: the year's lessons that are read afterwards have it there (or not at all, when it is parked and occupies nothing).
-      if (batch) await batch.wrote(updated.academicYearId, { ...(await dayLessonOf(tx, batch, updated)), isParked: updated.isParked });
+      // A lesson a förläggning wrote cannot be moved (assertPlacedLessonStands), so what the read said of it still holds: laid back from the tray it stands for its row again.
+      if (batch) await batch.wrote(updated.academicYearId, { ...(await dayLessonOf(tx, batch, { ...updated, fromPlacement: lesson.fromPlacement, isGenerated: lesson.isGenerated })), isParked: updated.isParked });
       // What the edit ended, said from the row as it is now (the trigger's say included), unless the request itself took it back.
       const lostRules = dto.exempt === undefined ? stored.filter((rule) => !exemptionsOf(updated.exemptFrom).includes(rule)) : [];
       if (lostRules.length > 0) warnings.push({ code: EXEMPTION_ENDED, params: { rules: lostRules.join(',') } });
@@ -1478,7 +1480,7 @@ export class MasterLessonsService {
         (movesTheWeek || updated.teacherId !== lesson.teacherId);
       if (movesTheWeek || movesTheShares) {
         const post = updated.isParked ? null : await this.postOf(tx, updated);
-        if (movesTheWeek) warnings.push(...(await this.distributionWarnings(tx, updated, post)));
+        if (movesTheWeek) warnings.push(...(await this.distributionWarnings(tx, requireSchoolId(user), updated, post)));
         if (movesTheShares) warnings.push(...(await this.shareWarnings(tx, updated, post, lesson.teacherId)));
       }
       // The walks between sites, asked of an edit that can change who walks
@@ -2089,7 +2091,7 @@ export class MasterLessonsService {
         removedCalendarLessons += removed;
         removedWithDayWork += lostDayOperations.length;
         if (dto.dayOfWeek !== lesson.dayOfWeek) {
-          warnings.push(...(await this.distributionWarnings(tx, updated)));
+          warnings.push(...(await this.distributionWarnings(tx, requireSchoolId(user), updated)));
         }
         movedMembers.push(updated);
         const after = toResult(updated);
@@ -2651,6 +2653,7 @@ export class MasterLessonsService {
    */
   private async distributionWarnings(
     tx: PrismaClient,
+    schoolId: string,
     lesson: PostLesson,
     /** The post as postOf read it, when the edit has; absent, it is read here. */
     read?: DistributionPost | null,
@@ -2675,19 +2678,43 @@ export class MasterLessonsService {
             subjectId: lesson.subjectId,
             isParked: false,
           },
-          select: { id: true, dayOfWeek: true, recurrence: true, startDate: true, endDate: true },
+          select: {
+            id: true,
+            dayOfWeek: true,
+            recurrence: true,
+            startDate: true,
+            endDate: true,
+            // Which of them stand for a förläggning (week-placements.ts).
+            studentGroupId: true,
+            subjectId: true,
+            startTime: true,
+            endTime: true,
+            fromPlacement: true,
+            isGenerated: true,
+            _count: { select: { extraGroups: true, participants: true } },
+          },
         });
     const name = requirementName(post.subjectName, post.groupName);
+    // A förläggning with a room that no lesson stands for counts as the board counts it: the next Generera lays it there.
+    const placed = await unwrittenInWeek(
+      tx,
+      { academicYearId: lesson.academicYearId, schoolId },
+      week,
+      (row) => row.subjectId === lesson.subjectId && row.groupIds.includes(lesson.studentGroupId),
+    );
     // Every breach asked about the lesson takes it in.
     return distributionBreaches(
       rule,
-      week.map((row) => ({
-        id: row.id,
-        dayOfWeek: row.dayOfWeek,
-        recurrence: row.recurrence,
-        startDate: toDateStringOrNull(row.startDate),
-        endDate: toDateStringOrNull(row.endDate),
-      })),
+      [
+        ...week.map((row) => ({
+          id: row.id,
+          dayOfWeek: row.dayOfWeek,
+          recurrence: row.recurrence,
+          startDate: toDateStringOrNull(row.startDate),
+          endDate: toDateStringOrNull(row.endDate),
+        })),
+        ...placed,
+      ],
       new Set([lesson.id]),
     ).map((breach) => distributionWarning(breach, name));
   }
@@ -2815,8 +2842,20 @@ export class MasterLessonsService {
             recurrence: true,
             startDate: true,
             endDate: true,
+            // Which of them stand for a förläggning (week-placements.ts).
+            studentGroupId: true,
+            subjectId: true,
+            fromPlacement: true,
+            isGenerated: true,
+            _count: { select: { extraGroups: true, participants: true } },
           },
         });
+    const placed = await unwrittenInWeek(
+      tx,
+      { academicYearId, schoolId: requireSchoolId(user) },
+      week,
+      (row) => rules.has(row.teacherId ?? '') || rules.has(row.coTeacherId ?? ''),
+    );
     const about = new Set(edited.map((lesson) => lesson.id));
     const told: Array<{ breach: TeacherDayBreach; role: TeacherDayRole; on: TeacherDayLesson[] }> = [];
     const postsTold: string[] = [];
@@ -2833,7 +2872,7 @@ export class MasterLessonsService {
           endDate: toDateStringOrNull(row.endDate),
         }));
       // Every breach asked about the edited lessons takes one of them in.
-      for (const breach of teacherDayBreaches(rule, lessons, about)) {
+      for (const breach of teacherDayBreaches(rule, [...lessons, ...placed.filter((row) => row.teacherId === teacherId || row.coTeacherId === teacherId)], about)) {
         const involved = edited.filter((lesson) => breach.lessonIds.includes(lesson.id));
         const led = involved.filter((lesson) => lesson.teacherId === teacherId);
         told.push(
@@ -4080,6 +4119,8 @@ export function readYearLessons(tx: PrismaClient, academicYearId: string): Promi
       recurrence: true,
       startDate: true,
       endDate: true,
+      fromPlacement: true,
+      isGenerated: true,
       subject: { select: { name: true } },
       extraGroups: { select: { studentGroupId: true } },
       participants: { select: { studentId: true } },
@@ -4107,6 +4148,8 @@ async function dayLessonOf(
     recurrence: LessonRecurrence;
     startDate: Date | null;
     endDate: Date | null;
+    fromPlacement?: boolean;
+    isGenerated?: boolean;
     extraGroups: Array<{ studentGroupId: string }>;
     participants: Array<{ studentId: string }>;
   },
@@ -4125,6 +4168,8 @@ async function dayLessonOf(
     recurrence: lesson.recurrence,
     startDate: lesson.startDate,
     endDate: lesson.endDate,
+    fromPlacement: lesson.fromPlacement ?? false,
+    isGenerated: lesson.isGenerated ?? false,
     subject: { name: subject?.name ?? '' },
     extraGroups: lesson.extraGroups.map((entry) => ({ studentGroupId: entry.studentGroupId })),
     participants: lesson.participants.map((entry) => ({ studentId: entry.studentId })),

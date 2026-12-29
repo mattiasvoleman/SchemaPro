@@ -31,8 +31,8 @@ import { ConflictReads } from './conflict-reads';
 
 const BATCHES = new WeakMap<object, WriteBatch>();
 
-/** A lesson of the year as the batch keeps it: the day's lessons as the clash rule reads them, with the day they stand on. */
-export type StoredLesson = DayLesson & { dayOfWeek: number };
+/** A lesson of the year as the batch keeps it: the day's lessons as the clash rule reads them, with the day they stand on, and whether it stands for a förläggning (week-placements.ts). */
+export type StoredLesson = DayLesson & { dayOfWeek: number; fromPlacement?: boolean; isGenerated?: boolean };
 
 export class WriteBatch extends ConflictReads {
   /** The year's lock is held EXCLUSIVE by this transaction (Ta in): the hand edit's share of it (lock_years_for_grundschema_edit) is a statement that waits for nothing. */
