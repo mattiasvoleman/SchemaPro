@@ -87,6 +87,8 @@ export type PlacementRefusalReason =
   | 'TEACHER_DAILY_REST'
   /** `params.schools`: the other schools by name, "Skola A, Skola B". */
   | 'OTHER_SCHOOL'
+  /** Another förläggning holds the teacher, the room or the pupils: said of a lesson the board proposes (lesson-judge.ts), never of a förläggning, whose own clashes this judge names by the reasons above. */
+  | 'PLACEMENT'
   | 'SCHOOL_DAY'
   | 'OVER_DEMAND'
   /** Samläsning: over the demand only with lessons the post's class sits as an extra group, which it does not see under itself: `params.shared*` name the first of them. */

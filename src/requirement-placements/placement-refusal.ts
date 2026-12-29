@@ -95,6 +95,12 @@ export function placementRefusalText(reason: PlacementRefusalReason, params?: Pl
       return `Läraren skulle inte få sin lunch den dagen${params?.['minutes'] ? ` (${params['minutes']} minuter)` : ''}.`;
     case 'TEACHER_DAILY_REST':
       return `Läraren skulle få för kort vila mellan två skoldagar${params?.['minutes'] ? ` (${params['minutes']} minuter krävs)` : ''}.`;
+    case 'PLACEMENT': {
+      const who = ({ TEACHER: 'Läraren har', ROOM: 'Salen har', GROUP: 'Klassen har', PUPILS: 'Elever i klassen har' } as Record<string, string>)[String(params?.['resource'])] ?? 'Läraren, salen eller klassen har';
+      const when = params?.['near'] !== undefined ? 'så nära att ombytet eller tiden mellan lektionerna inte får plats' : 'då';
+      const which = params?.['className'] === undefined ? '' : `: ${params['subjectName']} ${params['className']} ${DAYS[Number(params['day'])] ?? ''} ${params['start']}–${params['end']}`;
+      return `${who} en förlagd lektion ${when}${which}.`;
+    }
     case 'OTHER_SCHOOL':
       return `Läraren eller salen är upptagen vid ${params?.['schools'] ?? 'en annan skola'} den här tiden.`;
   }

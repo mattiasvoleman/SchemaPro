@@ -334,6 +334,19 @@ describe("laying a brick", () => {
     expect(screen.getByRole("heading", { name: "Att lägga" })).toHaveFocus();
   });
 
+  it("links to the förläggning the laid lesson lands on, beside the sentence that says so", async () => {
+    gateway({ lay: () => ({ lesson: { id: "n1", dayOfWeek: 2, startTime: "09:00", endTime: "10:00", roomId: "r1", warnings: [{ code: "LESSON_ON_PLACEMENT", params: { resource: "ROOM", className: "7A", subjectName: "Idrott", day: 2, start: "09:00", end: "10:00", postId: "post-1", blockId: "", academicYearId: "y1" } }] }, noRoom: false }) });
+    panel();
+    await screen.findByRole("list");
+    fireEvent.click(screen.getAllByRole("button", { name: /^Lägg Matematik 7A/ })[0]!);
+    fireEvent.click(await screen.findByRole("button", { name: /1\. Tisdag/ }));
+    await waitFor(() => expect(screen.getByRole("combobox", { name: "Sal" })).toHaveValue("r1"));
+    fireEvent.click(screen.getByRole("button", { name: "Lägg" }));
+    await waitFor(() => expect(toast.warning).toHaveBeenCalledTimes(1));
+    const { action } = toast.warning.mock.calls[0]![1];
+    expect([action.props.href, action.props.children]).toEqual(["/admin/placements?year=y1&post=post-1&day=2&start=09%3A00", "Visa förläggningen"]);
+  });
+
   it("says which class the laid lesson leaves without a lunch break, in the toast that says it is laid", async () => {
     gateway({ lay: () => ({ lesson: { id: "n1", dayOfWeek: 2, startTime: "09:00", endTime: "10:00", roomId: "r1", warnings: [{ code: "LUNCH_BREAK_TAKEN", params: { noBreak: 1, className: "7A", day: 2, minutes: 30, windowStart: "11:00", windowEnd: "13:00" } }] }, noRoom: false }) });
     panel();
