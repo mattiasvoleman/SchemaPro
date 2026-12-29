@@ -98,6 +98,11 @@ export function HandoverRunPanel({ run, writable, busy, onStop, onContinue, onUn
       ) : null}
       {!active && !undone && !undoHalted && wrote ? <p className="text-sm">{t("run.written", { ...run.written })}</p> : null}
       {undone ? <p className="text-sm">{t("run.undone")}</p> : null}
+      {!active && !undone && run.openCount > 0 ? (
+        <Notice tone="warning" role={null}>
+          <p>{t("run.open", { count: run.openCount })}</p>
+        </Notice>
+      ) : null}
       {run.calendarBehind ? (
         <Notice tone="warning" role={null}>
           <p>{t("run.calendarBehind")}</p>

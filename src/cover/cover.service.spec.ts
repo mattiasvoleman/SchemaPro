@@ -219,8 +219,19 @@ describe('CoverService', () => {
       expect(notifications.notifyUsers).toHaveBeenCalledWith(tx, expect.objectContaining({ userIds: [T], type: 'LESSON_COVER_WITHDRAWN' }));
     });
 
-    it('COVER_STALE when the status the admin saw is not the status now, with the current one', async () => {
+    it('a CO_TEACHER decision on a lesson nobody is left on is open: a vikarie can be decided over it', async () => {
       world({ teachers: [] }, [decision({ decision: 'CO_TEACHER', substituteId: null })]);
+
+      await cover.decide(LESSON, { absenceId: ABSENCE, kind: 'SUBSTITUTE', substituteId: S, expected: 'OPEN' }, testUser());
+
+      expect(tx.teacherAbsenceCover.update).toHaveBeenCalledWith({
+        where: { id: 'dec-1' },
+        data: expect.objectContaining({ decision: 'SUBSTITUTE', substituteId: S }),
+      });
+    });
+
+    it('COVER_STALE when the status the admin saw is not the status now, with the current one', async () => {
+      world({ teachers: [{ teacherId: B, role: 'ASSISTANT' }] }, [decision({ decision: 'CO_TEACHER', substituteId: null })]);
       const error = await cover
         .decide(LESSON, { absenceId: ABSENCE, kind: 'CANCELLED', expected: 'OPEN' }, testUser())
         .catch((e: unknown) => e);
@@ -457,7 +468,9 @@ describe('CoverService', () => {
       ['one person named for both is nobody beside the lead', { teacherId: A, coTeacherId: A }, [lead(A)], [co(B)], [], false],
       ['the lead has been changed: the day gets the new one', { teacherId: T, coTeacherId: B }, [co(B)], [lead(A)], [`${T}:LEAD`], true],
       ['the lesson has no lead any more, and the one beside holds the day already', { teacherId: null, coTeacherId: B }, [co(B)], [lead(A)], [], false],
-      ['the new lead stands beside on the day already: they are put there as its lead', { teacherId: B, coTeacherId: A }, [co(B)], [lead(A)], [`${B}:LEAD`], true],
+      ['the new lead stands beside on the day already: they are put there as its lead, and the one taken off in the role they have now', { teacherId: B, coTeacherId: A }, [co(B)], [lead(A)], [`${B}:LEAD`, `${A}:ASSISTANT`], true],
+      ['the one taken off as lead is the co-teacher now, beside another lead on the day: they come back in that role', { teacherId: T, coTeacherId: A }, [lead(T)], [lead(A)], [`${A}:ASSISTANT`], true],
+      ['the one taken off as co-teacher is the lead now: they come back in that role, and the new co-teacher with them', { teacherId: A, coTeacherId: T }, [], [co(A)], [`${T}:ASSISTANT`, `${A}:LEAD`], true],
       ['the two have changed places, both taken off: each comes back in the other role', { teacherId: B, coTeacherId: A }, [], [lead(A), co(B)], [`${B}:LEAD`, `${A}:ASSISTANT`], true],
       ['the one taken off has the day as lead already, after a change of places', { teacherId: B, coTeacherId: A }, [lead(B)], [co(B)], [`${A}:ASSISTANT`], true],
       ['another stands as co-teacher on the day, though the lesson still has the one taken off', { teacherId: A, coTeacherId: B }, [lead(A), co(T)], [co(B)], [], true],
@@ -468,6 +481,18 @@ describe('CoverService', () => {
       expect(putOnTheDay()).toEqual(put);
       expect(answer.reassigned).toEqual(said ? [LESSON] : undefined);
       expect(tx.teacherAbsenceCover.delete).toHaveBeenCalledWith({ where: { id: 'dec-1' } });
+    });
+
+    it('does not put on the day somebody another decision keeps off it, and says nothing of another having it', async () => {
+      world({ masterLessonId: 'm1', studentGroup: { academicYearId: 'y1' }, teachers: [] }, [
+        decision({ id: 'dec-0', absenceId: 'other', absentTeacherId: T, decision: 'SUPERVISED_STUDY', substituteId: null, removedTeachers: [co(T)], decidedAt: new Date('2026-10-13T11:00:00.000Z') }),
+        decision({ decision: 'SUPERVISED_STUDY', substituteId: null, removedTeachers: [lead(A)] }),
+      ]);
+      tx.masterLesson.findMany.mockResolvedValue([{ id: 'm1', teacherId: T, coTeacherId: null }]);
+      const answer = await cover.undo(LESSON, ABSENCE, testUser());
+      expect(putOnTheDay()).toEqual([]);
+      expect(answer.reassigned).toBeUndefined();
+      expect(answer.untaught).toBeUndefined();
     });
 
     it('puts whoever has the lesson now on the day also when they teach elsewhere then, and says who (the one put back is refused instead: COVER_UNDO_CLASH)', async () => {

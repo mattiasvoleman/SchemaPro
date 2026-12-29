@@ -22,8 +22,11 @@
 //         lektion då och när lektionen inte har någon lärare
 //   mc-o  Direkt: en version återställd ger raderna versionens huvudlärare och medlärare: efter ett platsbyte, ett byte av medlärare och en tillagd medlärare,
 //         och ett tillfälle med vikarie lämnas som det är
-//   mc-p  en slumpad jämförelse med fast frö: samma steg i Utkast (publicerat efter varje byte) och i Direkt ger samma rader, och en rad saknar huvudlärare
-//         bara när ett beslut som gäller har tagit bort just lektionens lärare
+//   mc-p  en slumpad jämförelse med fast frö: samma steg i Utkast (publicerat efter varje byte) och i Direkt ger samma rader, ingen står på en rad hen har
+//         tagits bort från för sin frånvaro, och en rad saknar huvudlärare bara när lektionens lärare är den som ett beslut håller borta
+//   mc-q  den som ett beslut har tagit bort för sin frånvaro sätts inte tillbaka: omkastade lärare, en återställd version, A → B → A och en ångrad avbokning
+//         av en flyttad lektion; ett pass ingen står på är obesatt på tavlan, i frånvarons antal och i Fördela dagen, ändringen säger hur många, och en
+//         vikarie kan sättas
 //
 // Körs som de andra: DATABASE_URL (app_authenticated) och PROBE_OWNER_URL (ägaren). Skapar egna skolor (probe-medlarare-*) och tar bort dem.
 import { strict as assert } from 'node:assert';
@@ -39,6 +42,8 @@ import { MassEditService } from '../../src/calendar/mass-edit.service';
 import { MasterLessonsService } from '../../src/calendar/master-lessons.service';
 import { ScheduleVersionsService } from '../../src/calendar/schedule-versions.service';
 import { CoverService } from '../../src/cover/cover.service';
+import { CoverSuggestionsService } from '../../src/cover/cover-suggestions.service';
+import { TeacherAbsencesService } from '../../src/cover/teacher-absences.service';
 import { createPgAdapter } from '../../src/database/pool-config';
 import { PrismaService } from '../../src/database/prisma.service';
 import { NotificationsService } from '../../src/notifications/notifications.service';
@@ -85,6 +90,9 @@ interface Services {
   reach: DirectReachService;
   masters: MasterLessonsService;
   versions: ScheduleVersionsService;
+  batches: CancellationBatchesService;
+  absences: TeacherAbsencesService;
+  suggestions: CoverSuggestionsService;
 }
 type Mode = 'DIRECT' | 'DRAFT';
 
@@ -134,15 +142,16 @@ async function smallSchool(services: Services, key: string, mode: Mode, lessons:
   const at = async (index: number, week: number) => shape((await rowAt(index, week)).teachers);
   /** The lesson's teachers changed, and published in Utkast. */
   const teach = async (index: number, change: { teacher?: string | null; co?: string | null }) => {
-    await masters.update(
+    const answer = (await masters.update(
       ids[index]!,
       {
         ...(change.teacher !== undefined ? { teacherId: change.teacher ? id[change.teacher]! : null } : {}),
         ...(change.co !== undefined ? { coTeacherId: change.co ? id[change.co]! : null } : {}),
       } as never,
       admin,
-    );
+    )) as unknown as { warnings: Array<{ code: string; params: Record<string, unknown> }> };
     await publish();
+    return answer;
   };
   const absent = async (teacher: string, date: string) =>
     (await owner.teacherAbsence.findFirst({ where: { userId: id[teacher]!, status: 'ACTIVE', startsAt: { lt: new Date(`${date}T23:00:00Z`) }, endsAt: { gt: new Date(`${date}T00:00:00Z`) } } })) ??
@@ -244,18 +253,19 @@ async function decisionsAndTeachers(services: Services): Promise<void> {
   }
 }
 
+/** The restore, with the hand work it says it takes accepted. */
+async function restore(services: Services, versionId: string, admin: AuthenticatedUser): Promise<void> {
+  try {
+    await services.versions.restore(versionId, admin, {} as never);
+  } catch (error) {
+    const said = (error as { getResponse?: () => { params?: { handChanged?: number } } }).getResponse?.();
+    if (said?.params?.handChanged === undefined) throw error;
+    await services.versions.restore(versionId, admin, { confirmHandChanged: said.params.handChanged } as never);
+  }
+}
+
 /** mc-o. */
 async function restoreAfterSwap(services: Services): Promise<void> {
-  /** The restore, with the hand work it says it takes accepted. */
-  const restore = async (versionId: string, admin: AuthenticatedUser) => {
-    try {
-      await services.versions.restore(versionId, admin, {} as never);
-    } catch (error) {
-      const said = (error as { getResponse?: () => { params?: { handChanged?: number } } }).getResponse?.();
-      if (said?.params?.handChanged === undefined) throw error;
-      await services.versions.restore(versionId, admin, { confirmHandChanged: said.params.handChanged } as never);
-    }
-  };
   const cases: Array<[string, [string, string | null], { teacher?: string; co?: string | null }, string, string]> = [
     ['platsbyte', ['A', 'B'], { teacher: 'B', co: 'A' }, 'A:A+B:L', 'A:L+B:A'],
     ['bytt-medlarare', ['A', 'B'], { co: 'C' }, 'A:L+C:A', 'A:L+B:A'],
@@ -271,10 +281,97 @@ async function restoreAfterSwap(services: Services): Promise<void> {
       // A day a vikarie holds is theirs, whatever the version says of the lesson.
       await s.decide(0, 3, change.teacher ?? 'A', 'SUBSTITUTE', 'V');
       const covered = await s.at(0, 3);
-      await restore(saved.id, s.admin);
+      await restore(services, saved.id, s.admin);
       assert.deepEqual([await s.at(0, 1), await s.at(0, 2), await s.at(0, 3)], [restored, restored, covered]);
     });
   }
+}
+
+/** mc-q: who a decision has taken off a row for their own absence is not put back by anything that follows the grundschema. */
+async function decisionBeatsTheTemplate(services: Services): Promise<void> {
+  const { owner, cover, absences, suggestions, batches, masters } = services;
+  const pairOf = async (s: Awaited<ReturnType<typeof smallSchool>>, index: number, week: number, teacher: string) => {
+    const row = await s.rowAt(index, week);
+    const board = await cover.board(iso(row.date), iso(row.date), s.admin);
+    const item = board.items.find((pair) => pair.lessonId === row.id && pair.absentTeacherId === s.id[teacher]);
+    assert.ok(item, `${teacher} står på tavlan för ${iso(row.date)}`);
+    return item;
+  };
+  for (const mode of ['DIRECT', 'DRAFT'] as const) {
+    for (const way of ['handändring', 'återställd version'] as const) {
+      await check(`${mode} mc-q: omkastade lärare genom ${way}: den borta sätts inte tillbaka, och Ångra ger dagen`, async () => {
+        const s = await smallSchool(services, `q-omkastat-${way === 'handändring' ? 'hand' : 'ver'}`, mode, [['C', 'A']]);
+        const saved = (await services.versions.create(s.year.id, 'före bytet', s.admin)) as unknown as { id: string };
+        await s.teach(0, { teacher: 'A', co: 'C' });
+        await s.decide(0, 1, 'A', 'CO_TEACHER');
+        assert.equal(await s.at(0, 1), 'C:A');
+        if (way === 'handändring') await s.teach(0, { teacher: 'C', co: 'A' });
+        else {
+          await restore(services, saved.id, s.admin);
+          await s.publish();
+        }
+        assert.deepEqual([await s.at(0, 1), await s.at(0, 2)], ['C:L', 'A:A+C:L']);
+        assert.equal((await pairOf(s, 0, 1, 'A')).status, 'HANDLED');
+        await s.undo(0, 1);
+        assert.equal(await s.at(0, 1), 'A:A+C:L');
+      });
+      await check(`${mode} mc-q: A → B → A genom ${way}: den borta sätts inte tillbaka i någon roll`, async () => {
+        const s = await smallSchool(services, `q-tillbaka-${way === 'handändring' ? 'hand' : 'ver'}`, mode, [['A', 'C'], ['A', 'C']]);
+        const saved = (await services.versions.create(s.year.id, 'före bytet', s.admin)) as unknown as { id: string };
+        await s.decide(0, 1, 'A', 'SUPERVISED_STUDY');
+        await s.decide(1, 1, 'C', 'SUPERVISED_STUDY');
+        await s.teach(0, { teacher: 'B' });
+        await s.teach(1, { co: 'D' });
+        assert.deepEqual([await s.at(0, 1), await s.at(1, 1)], ['B:L+C:A', 'A:L+D:A']);
+        if (way === 'handändring') {
+          await s.teach(0, { teacher: 'A' });
+          await s.teach(1, { co: 'C' });
+        } else {
+          await restore(services, saved.id, s.admin);
+          await s.publish();
+        }
+        assert.deepEqual([await s.at(0, 1), await s.at(1, 1)], ['C:A', 'A:L']);
+        assert.deepEqual([await s.at(0, 2), await s.at(1, 2)], ['A:L+C:A', 'A:L+C:A']);
+      });
+    }
+    await check(`${mode} mc-q: passet ingen står på är obesatt på tavlan, i frånvarons antal och i Fördela dagen, och en vikarie kan sättas`, async () => {
+      const s = await smallSchool(services, 'q-obesatt', mode, [['A', 'B'], ['A', 'B']]);
+      await s.decide(0, 1, 'B', 'CO_TEACHER');
+      await s.decide(1, 1, 'B', 'SUPERVISED_STUDY');
+      assert.deepEqual([await s.at(0, 1), await s.at(1, 1)], ['A:L', 'A:L']);
+      const answer = await s.teach(0, { teacher: 'B', co: null });
+      const other = await s.teach(1, { teacher: 'B', co: null });
+      assert.deepEqual([await s.at(0, 1), await s.at(1, 1), await s.at(0, 2)], ['-', '-', 'B:L']);
+      // The change says how many passes it left with nobody, where it wrote the calendar itself; a self-study day is meant to have nobody.
+      assert.deepEqual(
+        [answer.warnings.filter((w) => w.code === 'TEACHER_AWAY_PASSES_OPEN'), other.warnings.filter((w) => w.code === 'TEACHER_AWAY_PASSES_OPEN')],
+        [mode === 'DIRECT' ? [{ code: 'TEACHER_AWAY_PASSES_OPEN', params: { count: 1 } }] : [], []],
+      );
+      const emptied = await pairOf(s, 0, 1, 'B');
+      assert.deepEqual([emptied.status, emptied.decisionStale], ['OPEN', true]);
+      assert.equal((await pairOf(s, 1, 1, 'B')).status, 'HANDLED');
+      const row = await s.rowAt(0, 1);
+      const mine = await absences.list({ userId: s.id['B']! } as never, s.admin);
+      const counted = mine.find((absence) => absence.id === emptied.absenceId)!;
+      assert.deepEqual([counted.counts.open, counted.counts.handled], [1, 0], 'frånvarons antal');
+      const proposal = await suggestions.proposal(iso(row.date), [], s.admin);
+      assert.ok([...proposal.items, ...proposal.unassigned].some((entry) => entry.lessonId === row.id), 'Fördela dagen tar med passet');
+      await cover.decide(row.id, { absenceId: emptied.absenceId, kind: 'SUBSTITUTE', substituteId: s.id['W']!, expected: 'OPEN' } as never, s.admin);
+      assert.equal(await s.at(0, 1), 'W:S');
+      assert.equal((await pairOf(s, 0, 1, 'B')).status, 'COVERED');
+    });
+  }
+  await check('DIRECT mc-q: en ångrad avbokning av en flyttad lektion ger inte dagen den som är borta', async () => {
+    const s = await smallSchool(services, 'q-avbokad', 'DIRECT', [['A', 'C']]);
+    await s.decide(0, 9, 'C', 'SUPERVISED_STUDY');
+    assert.equal(await s.at(0, 9), 'A:L');
+    const group = await owner.studentGroup.findFirstOrThrow({ where: { schoolId: s.S } });
+    const selection = { academicYearId: s.year.id, name: `q-avbokad ${s.S}`, cause: 'EVENT' as const, fromDate: dateOf(1, 9), toDate: dateOf(5, 9), scope: 'GROUPS' as const, groupIds: [group.id] };
+    const cancelled = await batches.create({ ...selection, expectedDigest: (await batches.preview(selection, s.admin)).digest }, s.admin);
+    await masters.update(s.ids[0]!, { startTime: '18:00', endTime: '19:00' } as never, s.admin);
+    await batches.reverse(cancelled.batch.id, s.admin);
+    assert.deepEqual([await s.at(0, 9), await s.at(0, 8)], ['A:L', 'A:L+C:A']);
+  });
 }
 
 const WORLDS = 8;
@@ -298,6 +395,13 @@ async function comparison(services: Services): Promise<void> {
       /** Both schools' rows as words, and the rule about the lead, asked of each. */
       const compare = async () => {
         const said: string[][] = [];
+        // Nobody is on a row a decision has taken them off for their own absence, in any role.
+        for (const s of [direct, draft]) {
+          for (const cover of await services.owner.teacherAbsenceCover.findMany({ where: { schoolId: s.S }, select: { calendarLessonId: true, absentTeacherId: true } })) {
+            const back = await services.owner.calendarLessonTeacher.count({ where: { calendarLessonId: cover.calendarLessonId, teacherId: cover.absentTeacherId } });
+            assert.equal(back, 0, `värld ${world}: ${s.name(cover.absentTeacherId)} står på en rad hen är borta från; ${history.join(' ; ')}`);
+          }
+        }
         for (const s of [direct, draft]) {
           const rows: string[] = [];
           for (const index of lessons.keys()) {
@@ -306,8 +410,7 @@ async function comparison(services: Services): Promise<void> {
               const row = await s.rowAt(index, week);
               rows.push(`${index}/${week} ${s.shape(row.teachers)}`);
               if (lesson.teacherId && !changedUnderVikarie.has(`${index}/${week}`) && !row.teachers.some((t) => t.role === 'LEAD' || t.role === 'SUBSTITUTE')) {
-                const decisions = await services.owner.teacherAbsenceCover.findMany({ where: { calendarLessonId: row.id }, select: { removedTeachers: true } });
-                const tookIt = decisions.some((d) => (d.removedTeachers as Array<{ teacherId: string; role: string }>).some((t) => t.role === 'LEAD' && t.teacherId === lesson.teacherId));
+                const tookIt = (await services.owner.teacherAbsenceCover.count({ where: { calendarLessonId: row.id, absentTeacherId: lesson.teacherId } })) > 0;
                 assert.ok(tookIt, `värld ${world}: lektion ${index} vecka ${week} saknar huvudlärare (${s.shape(row.teachers)}) utan beslut; ${history.join(' ; ')}`);
               }
             }
@@ -666,9 +769,12 @@ async function main(): Promise<void> {
         );
       });
     }
-    const services = { owner, api, cover, publications, drafts, reach, masters, versions };
+    const absences = new TeacherAbsencesService(api, realtime as never, notifications, cover);
+    const suggestions = new CoverSuggestionsService(api, cover);
+    const services = { owner, api, cover, publications, drafts, reach, masters, versions, batches, absences, suggestions };
     await decisionsAndTeachers(services);
     await restoreAfterSwap(services);
+    await decisionBeatsTheTemplate(services);
     await comparison(services);
   } finally {
     await sweep();

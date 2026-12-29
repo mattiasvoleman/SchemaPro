@@ -1,4 +1,5 @@
 import type { PrismaClient } from '@prisma/client';
+import { askKeptOffOnce } from '../cover/cover-decisions';
 import type { PublishMode } from '../publication/publish-mode';
 
 /*
@@ -25,10 +26,11 @@ import type { PublishMode } from '../publication/publish-mode';
 export async function holdRowsOfLessons(tx: PrismaClient, mode: PublishMode, masterLessonIds: readonly string[], now: Date = new Date()): Promise<void> {
   const ids = [...new Set(masterLessonIds)];
   if (mode === 'DRAFT' || ids.length < 2) return;
-  await tx.$executeRaw`
-    SELECT 1 FROM "CalendarLessons" c
+  const held = await tx.$queryRaw<Array<{ id: string }>>`
+    SELECT c."id" FROM "CalendarLessons" c
      WHERE c."masterLessonId" = ANY(${ids}::uuid[]) AND c."startsAt" > ${now}::timestamptz
      ORDER BY c."id" FOR NO KEY UPDATE`;
+  askKeptOffOnce(tx, (held ?? []).map((row) => row.id));
 }
 
 /**
@@ -79,6 +81,7 @@ export async function holdRowsForCarry(
     await tx.$executeRaw`
       SELECT 1 FROM "CalendarLessons" WHERE "id" = ANY(${ids.slice(at, at + HOLD_CHUNK)}::uuid[]) ORDER BY "id" FOR NO KEY UPDATE`;
   }
+  askKeptOffOnce(tx, ids);
 }
 
 /** A statement of the carry's hold over this many ids, cut in ascending order, so that the chunks hold the rows in that order too (as lockRowsInIdOrder does). */

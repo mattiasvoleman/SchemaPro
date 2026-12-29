@@ -6,7 +6,7 @@ import type { NotificationsService } from '../notifications/notifications.servic
 import { reapplyActiveBatches } from '../publication/cancellation-batches.service';
 import type { RecurrenceWindow } from './lesson-recurrence';
 import { exemptionsOf } from './lesson-exemption';
-import { addFollow, appendWrites, followsNothing, teacherFollow, withoutRows, writeCollectedTeachers, type TeacherWrites } from './lesson-teacher-rows';
+import { addFollow, appendWrites, followsNothing, NOBODY_AWAY, teacherFollow, withoutRows, writeCollectedTeachers, type TeacherWrites } from './lesson-teacher-rows';
 import { DAY_WEIGHT, dayWorkOf, reconcilableRowsSql, standingDays, standsAt, twinsOf, type Arrival } from './propagate-template';
 import { isoWeekday } from './publish-days';
 
@@ -392,6 +392,8 @@ export interface MovableRow {
   endsAt: Date;
   roomId: string | null;
   teachers: ReadonlyArray<{ teacherId: string; role: string }>;
+  /** Who a day's decision has taken off the row for their own absence (TeacherAbsenceCovers): the restore does not put them back (teacherFollow). Absent is nobody. */
+  away?: ReadonlyArray<string> | null;
   /** The row has a note. Absent is none. */
   noted?: boolean;
 }
@@ -470,7 +472,7 @@ export function planMoves(
       arriving.push({ id: row.id, from: day, date: newDay, weight });
     } else staying.add(newDay);
 
-    const follow = teacherFollow(row.teachers, before, after);
+    const follow = teacherFollow(row.teachers, before, after, row.away ? new Set(row.away) : NOBODY_AWAY);
     if (!followsNothing(follow)) addFollow(plan.teachers, row.id, follow);
     if (changesPlace || !followsNothing(follow)) plan.moved += 1;
   }
@@ -530,11 +532,12 @@ export async function moveRows(
        ORDER BY c."id" FOR UPDATE OF c
     ) held
   `);
-  // Read in one statement with the teachers of each row: a Prisma relation read binds a parameter per row, and a year has tens of thousands.
+  // Read in one statement with the teachers of each row, and who a day's decision keeps off it: a Prisma relation read binds a parameter per row, and a year has tens of thousands.
   const rows = await tx.$queryRaw<Array<MovableRow & { masterLessonId: string }>>(Prisma.sql`
     SELECT c."id", c."masterLessonId", c."date", c."startsAt", c."endsAt", c."roomId", (c."note" IS NOT NULL AND c."note" <> '') AS "noted",
            COALESCE((SELECT json_agg(json_build_object('teacherId', t."teacherId", 'role', t."role"))
-                       FROM "CalendarLessonTeachers" t WHERE t."calendarLessonId" = c."id"), '[]'::json) AS "teachers"
+                       FROM "CalendarLessonTeachers" t WHERE t."calendarLessonId" = c."id"), '[]'::json) AS "teachers",
+           (SELECT json_agg(d."absentTeacherId") FROM "TeacherAbsenceCovers" d WHERE d."calendarLessonId" = c."id") AS "away"
       FROM "CalendarLessons" c
      WHERE c."masterLessonId" = ANY(${[...lessonOf.keys()]}::uuid[])
        AND ${reconcilableRowsSql(context.now)}

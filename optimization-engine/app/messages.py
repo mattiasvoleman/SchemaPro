@@ -1105,6 +1105,15 @@ MESSAGES: dict[str, str] = {
     # "Lägg ändå" for the stage's ramtid or the class's meal at the time it stood
     # at, and the edit moved it, took off its lock or put it on the tray. A
     # warning, never a refusal; `rules` is FRAME, LUNCH or FRAME,LUNCH.
+    # ---- Passes a change left with no teacher ----------------------------
+    # Said after a change of a lesson's teacher (master-lessons.service.ts): a
+    # decision about the new teacher's absence keeps them off those days.
+    "TEACHER_AWAY_PASSES_OPEN": (
+        "{count, plural, one {# coming lesson is left without a teacher, because a decision about an "
+        "absence says the teacher is away that day. The cover board shows it as Needs cover.} other {# "
+        "coming lessons are left without a teacher, because decisions about an absence say the teacher "
+        "is away those days. The cover board shows them as Needs cover.}}"
+    ),
     "EXEMPTION_ENDED": (
         "The lesson no longer stands against {rules, select, FRAME {the stage's time frame} LUNCH "
         "{the class's lunch} other {the stage's time frame and the class's lunch}} on purpose: the "

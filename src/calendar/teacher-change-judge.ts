@@ -1,11 +1,10 @@
 import type { PrismaClient } from '@prisma/client';
-import { readOtherSchoolHolds } from '../optimization/other-school-holds';
 import { batchedQualificationSource, lessonQualificationFindings } from '../staffing/staffing-enforcement';
 import type { StaffingFinding, StaffingRole } from '../staffing/staffing-checks';
 import type { YearBounds } from '../staffing/teaching-weeks';
 import { lessonClashesOf } from '../supervision/lesson-clashes';
 import { ConflictReads } from './conflict-reads';
-import { availabilityResourceOf, corridorOfYear, gradeNumberingOf, lunchRefusalOf, type JudgeWorld, type LessonRefusalParams } from './lesson-judge';
+import { availabilityResourceOf, corridorOfYear, gradeNumberingOf, holdsOfOtherSchools, lunchRefusalOf, type JudgeWorld, type LessonRefusalParams } from './lesson-judge';
 import type { DayLesson, MasterLessonsService, MasterLessonConflict } from './master-lessons.service';
 import { readsOfTransaction } from './lunch-break-reads';
 
@@ -88,7 +87,7 @@ export async function judgeTeacherChanges(
   const holds =
     newTeachers.length === 0
       ? []
-      : (await readOtherSchoolHolds(tx, world.academicYearId, world.schoolId)).holds.filter((hold) => hold.resourceKind === 'TEACHER' && newTeachers.includes(hold.resourceId));
+      : (await holdsOfOtherSchools(tx, world)).holds.filter((hold) => hold.resourceKind === 'TEACHER' && newTeachers.includes(hold.resourceId));
   const shifts =
     newTeachers.length === 0
       ? []

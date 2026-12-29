@@ -18,6 +18,8 @@ const time = (h: number, m = 0) => new Date(Date.UTC(1970, 0, 1, h, m));
 type Raw = { strings?: readonly string[]; values?: readonly unknown[] };
 /** The statement that holds the change's rows before any is written (holdLessonRows), and what a database that has every row answers it. */
 const isHold = (query: Raw) => /FOR NO KEY UPDATE/.test((query.strings ?? []).join('?'));
+/** Who a day's decision keeps off the rows (keptOffRows): asked where the change puts somebody on a row. */
+const isKeptOffRead = (query: Raw) => /FROM "TeacherAbsenceCovers" d/.test((query.strings ?? []).join('?'));
 const holdAnswer = (query: Raw) => (isHold(query) ? (query.values![0] as string[]).map((id) => ({ id })) : undefined);
 /** The read of the days the moving rows land on, for a row of the lesson that stays there (NO TWIN): sent only when a row changes day. */
 const isStandingRead = (query: Raw) => /SELECT DISTINCT to_char\("date", 'YYYY-MM-DD'\)/.test((query.strings ?? []).join('?'));
@@ -97,7 +99,7 @@ describe('propagateTemplateChange', () => {
     expect(lead[0]!.values).toEqual([['r1'], 'teacher-new']);
     expect(textOf(lead[0]!)).toContain("x.\"role\" = 'SUBSTITUTE'");
     expect(textOf(lead[1]!)).toContain("x.\"role\" = 'SUBSTITUTE'");
-    expect(result).toEqual({ moved: 1, removed: 0, cancelled: 0, movedIds: [], lostDayOperations: [] });
+    expect(result).toEqual({ moved: 1, removed: 0, cancelled: 0, movedIds: [], lostDayOperations: [], leftOpen: 0 });
   });
 
   it("'update' applies the avbokningar and activities in force to the days it moved a row onto (S7), when told the year", async () => {
@@ -135,7 +137,7 @@ describe('propagateTemplateChange', () => {
         { id: 'late', date: day('2026-10-20'), ...late },
       ]);
 
-      expect(result).toEqual({ moved: 1, removed: 0, cancelled: 0, movedIds: [], lostDayOperations: [] });
+      expect(result).toEqual({ moved: 1, removed: 0, cancelled: 0, movedIds: [], lostDayOperations: [], leftOpen: 0 });
       expect(rowsWritten(tx).rows).toEqual([{ id: 'late', date: '2026-10-20', startsAt: '2026-10-20T08:00:00.000Z', endsAt: '2026-10-20T09:00:00.000Z' }]);
       tx.$executeRaw.mockClear();
       tx.classTeacherChange.findMany.mockClear();
@@ -274,7 +276,7 @@ describe('propagateTemplateChange', () => {
       { calendarLessonId: 'note', date: '2026-10-28', substitute: false, roomChanged: false, note: false, lessonLog: true, ...NO_HANGING },
     ]);
     // Asked once for the notes and once for what else hangs on the rows, for the rows about to go, before they go (the rows are held first: one statement more).
-    const asks = tx.$queryRaw.mock.calls.map((call, index) => ({ query: call[0] as Raw, order: tx.$queryRaw.mock.invocationCallOrder[index]! })).filter((ask) => !isHold(ask.query));
+    const asks = tx.$queryRaw.mock.calls.map((call, index) => ({ query: call[0] as Raw, order: tx.$queryRaw.mock.invocationCallOrder[index]! })).filter((ask) => !isHold(ask.query) && !isKeptOffRead(ask.query));
     expect(asks).toHaveLength(2);
     expect([asks[0]!.query.strings!.join('?'), asks[0]!.query.values]).toEqual([
       'SELECT id FROM app.substitute_noted_lessons(?::uuid[]) AS id',
@@ -323,7 +325,7 @@ describe('propagateTemplateChange', () => {
     await run('publish', landing({}));
     expect(tx.calendarLesson.deleteMany).not.toHaveBeenCalled();
     // Nothing is asked of the notes or of what hangs on a row: the one row is held, and the day it moves to is asked for a row of the lesson that stays there (NO TWIN).
-    expect((tx.$queryRaw.mock.calls as Array<[Raw]>).filter(([query]) => !isHold(query) && !isStandingRead(query))).toEqual([]);
+    expect((tx.$queryRaw.mock.calls as Array<[Raw]>).filter(([query]) => !isHold(query) && !isStandingRead(query) && !isKeptOffRead(query))).toEqual([]);
   });
 
   it("'publish' writes a row that lands on the teacher's closure CANCELLED, as materialisation would", async () => {
@@ -612,7 +614,7 @@ describe('propagateTemplateChange, the rows it writes or takes are held first, i
     tx.calendarLesson.findMany.mockResolvedValue([{ id: 'r1', date: day('2026-10-13') }, { id: 'r2', date: day('2026-10-20') }, { id: 'r3', date: day('2026-10-27') }]);
     without('r2');
     const result = await propagateTemplateChange(tx as unknown as PrismaClient, before, after, { timezone: 'Europe/Stockholm', schoolId: 'school', now: NOW });
-    expect(result).toEqual({ moved: 2, removed: 0, cancelled: 0, movedIds: [], lostDayOperations: [] });
+    expect(result).toEqual({ moved: 2, removed: 0, cancelled: 0, movedIds: [], lostDayOperations: [], leftOpen: 0 });
     expect(rowsWritten(tx).rows.map((row) => row.id)).toEqual(['r1', 'r3']);
     const [removedLead, createdLead] = statementsLike(tx, /CalendarLessonTeachers/);
     expect(removedLead!.values).toEqual([['r1', 'r3'], 'teacher-new']);
@@ -847,7 +849,7 @@ describe('propagateTemplateChange, no row lands beside a row of the lesson that 
     const taken = ['plain', 'vikarie', 'pupil', 'noted'];
     expect(carryReads().map((query) => query.values)).toEqual([[OLD_ROOM, taken, taken]]);
     expect(hangingReads().map(askedOf)).toEqual([taken]);
-    const asked = (tx.$queryRaw.mock.calls as Array<[Raw]>).filter(([query]) => !isHold(query) && !isStandingRead(query));
+    const asked = (tx.$queryRaw.mock.calls as Array<[Raw]>).filter(([query]) => !isHold(query) && !isStandingRead(query) && !isKeptOffRead(query));
     expect(asked).toHaveLength(2);
     const readAt = tx.$queryRaw.mock.invocationCallOrder[(tx.$queryRaw.mock.calls as Array<[Raw]>).findIndex(([query]) => query === asked[0]![0])]!;
     expect(readAt).toBeLessThan(tx.calendarLesson.deleteMany.mock.invocationCallOrder[0]!);
