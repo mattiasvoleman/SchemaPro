@@ -360,6 +360,21 @@ describe("laying a brick", () => {
     expect(toast.success).not.toHaveBeenCalled();
   });
 
+  it("says three of the classes and days a laid lesson leaves without a lunch break, and counts the rest", async () => {
+    const warnings = [1, 2, 3, 4, 5].flatMap((day) => ["7A", "7B"].map((className) => ({ code: "LUNCH_BREAK_TAKEN", params: { noBreak: 1, className, day, minutes: 30, windowStart: "11:00", windowEnd: "13:00" } })));
+    gateway({ lay: () => ({ lesson: { id: "n1", dayOfWeek: 2, startTime: "09:00", endTime: "10:00", roomId: "r1", warnings }, noRoom: false }) });
+    panel();
+    await screen.findByRole("list");
+    fireEvent.click(screen.getAllByRole("button", { name: /^Lägg Matematik 7A/ })[0]!);
+    fireEvent.click(await screen.findByRole("button", { name: /1\. Tisdag/ }));
+    await waitFor(() => expect(screen.getByRole("combobox", { name: "Sal" })).toHaveValue("r1"));
+    fireEvent.click(screen.getByRole("button", { name: "Lägg" }));
+    await waitFor(() => expect(toast.warning).toHaveBeenCalledTimes(1));
+    const { description } = toast.warning.mock.calls[0]![1];
+    expect(description.match(/får ingen lunchrast/g)).toHaveLength(3);
+    expect(description).toMatch(/och 7 till$/);
+  });
+
   it("lays without a room when none is chosen, and says so", async () => {
     gateway({ lay: () => ({ lesson: { id: "n1", dayOfWeek: 1, startTime: "08:00", endTime: "09:00", roomId: null }, noRoom: true }) });
     panel();
