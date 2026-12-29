@@ -651,6 +651,24 @@ async function run(owner: Client, app: import('@nestjs/common').INestApplication
     const back = await masters.update(after, { dayOfWeek: 1, startTime: '10:00', endTime: '11:00' }, admin);
     assert.equal(warned(back.warnings), undefined);
 
+    // A lift to the tray takes a lesson away and lands nowhere, and a change of weeks moves nothing: both are asked. Each is put back before the next.
+    const MONDAY = { className: 'BR 7G', day: 1, rast: 'Förmiddagsrast' };
+    const away = await masters.update(before, { isParked: true }, admin);
+    assert.deepEqual(warned(away.warnings), MONDAY, 'a lone lift of the lesson before the break');
+    const home = await masters.update(before, { isParked: false, dayOfWeek: 1, startTime: '08:00', endTime: '09:00' }, admin);
+    assert.equal(warned(home.warnings), undefined, 'a lesson off the tray brings no day to lack it');
+    const odd = await masters.update(before, { recurrence: 'ODD_WEEKS' }, admin);
+    assert.deepEqual(warned(odd.warnings), MONDAY, 'the even weeks lack it');
+    assert.equal(warned((await masters.update(before, { recurrence: 'ALL_WEEKS' }, admin)).warnings), undefined);
+    const lift = { lessonId: before, patch: { isParked: true } };
+    const lone = await massEdit.edit({ items: [lift], dryRun: true } as never, admin);
+    assert.deepEqual(warned(lone.lessons[0]!.warnings), MONDAY, 'Flera på en gång, one lift alone');
+    // Monday holds the lesson after the break alone, and the lesson before it stands on Tuesday. Lifting Monday's leaves the day empty, and it is not counted as arriving there.
+    await masters.update(before, { dayOfWeek: 2 }, admin);
+    const emptied = await massEdit.edit({ items: [{ lessonId: after, patch: { isParked: true } }, { lessonId: before, patch: { startTime: '08:10', endTime: '09:10' } }], dryRun: true } as never, admin);
+    assert.deepEqual(emptied.lessons.map((lesson) => warned(lesson.warnings)), [undefined, undefined], 'an emptied day is told nothing of');
+    await masters.update(before, { dayOfWeek: 1, startTime: '08:00', endTime: '09:00' }, admin);
+
     // Each post in a subject the class has no lesson of: a standing lesson would be counted as the post's own, and leave no brick.
     const postOf = async (subjectId: string, teacherId: string) =>
       (

@@ -856,7 +856,7 @@ export class MassEditService {
 
     // The lessons that cannot go, set aside when that is what was asked (and in a write only: a dry run says how many, and parks nobody). Not a ring: set aside, the
     // lessons that only wait for each other would be taken off the timetable for a change that is possible as a swap. `KEEP` leaves them as they are.
-    const parked: Array<{ item: Item; refusal: Refusal }> = [];
+    const parked: Array<{ item: Item; refusal: Refusal; result: MasterLessonResult }> = [];
     if (onClash === 'PARK' && !dryRun) {
       for (const refused of outcome.refused.filter((entry) => !isLockOnly(entry.item.patch))) {
         // A card is not set aside either: its lessons would leave the block one by one (g535 L-7).
@@ -866,8 +866,8 @@ export class MassEditService {
         // the request (g563).
         if (byId.get(refused.item.lessonId)!.isParked) continue;
         // Nothing the page expected of it any more: the lesson is set aside as it stands now, which is what is read, not what the page saw.
-        await this.masters.updateIn(tx, refused.item.lessonId, { isParked: true }, user, told);
-        parked.push(refused);
+        const result = await this.masters.updateIn(tx, refused.item.lessonId, { isParked: true }, user, told, { rastByCaller: true });
+        parked.push({ ...refused, result });
       }
     }
 
@@ -898,12 +898,19 @@ export class MassEditService {
         if (!row.isParked) stood.set(lesson.id, { dayOfWeek: row.dayOfWeek, startMinutes: minutes(row.startTime), endMinutes: minutes(row.endTime) });
       }
     }
+    // The lessons set aside because they clashed are lifted by this request too.
+    for (const { item, result } of parked) {
+      const row = byId.get(item.lessonId)!;
+      written.push(result);
+      stood.set(result.id, { dayOfWeek: row.dayOfWeek, startMinutes: minutes(row.startTime), endMinutes: minutes(row.endTime) });
+    }
     if (written.length > 0) taken = [...taken, ...(await rastBeforeWarnings(tx, user, yearId, written, stood))];
 
     // The judge's own statements of the lunch and of the day cap give way to these, which are of the finished week; each is said on a lesson that stands on its day (a card's on its first).
     const holding = (warnings: readonly LessonWarning[]): LessonWarning[] =>
       warnings.filter((warning) => (lunchWorld === null || warning.code !== LUNCH_BREAK_TAKEN) && (cap === null || warning.code !== DAY_CAP_PASSED));
-    const takenBy = lessonsToSayBy(outcome.applied, byId, taken);
+    // A set-aside lesson landed nowhere, whatever it was asked to do: it is matched on the day it left.
+    const takenBy = lessonsToSayBy([...outcome.applied, ...parked.map(({ item }) => ({ item: { ...item, patch: {} } }))], byId, taken);
 
     const lessons: MassEditLessonOutcome[] = [
       ...outcome.applied.flatMap(({ item, result }): MassEditLessonOutcome[] => {
@@ -948,6 +955,8 @@ export class MassEditService {
           ...(refusal.params ? { params: refusal.params } : {}),
           ...(ring.has(item.lessonId) ? { ring: true as const } : {}),
           ...(item.card ? { card: true as const } : {}),
+          // A rast that lost its lesson to a set-aside one, where no applied lesson can say it.
+          ...(takenBy.has(lessonId) ? { warnings: takenBy.get(lessonId)! } : {}),
         })),
       ),
     ].sort((a, b) => order.get(a.lessonId)! - order.get(b.lessonId)!);

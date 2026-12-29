@@ -737,7 +737,7 @@ export class SwapContext {
   }
 
   private *lossesBefore(landings: readonly WeekLanding[], leaving: ReadonlySet<string>): Generator<RastLoss, void> {
-    if (!this.asksBefore || landings.length === 0) return;
+    if (!this.asksBefore) return;
     const gone: SwapLesson[] = [];
     for (const id of leaving) {
       const lesson = this.unplacedIds.has(id) ? undefined : this.lessonById.get(id);

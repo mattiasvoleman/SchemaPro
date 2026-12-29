@@ -3029,7 +3029,16 @@ describe('MasterLessonsService', () => {
         arrangeUpdate({}, { dayOfWeek: 2 });
         const saved = await service.update(LESSON_ID, { dayOfWeek: 2 }, testUser());
         expect(saved.warnings).toContainEqual(warning);
-        expect(askedOf()).toEqual([[YEAR_ID, [expect.objectContaining({ id: LESSON_ID, dayOfWeek: 2 })], new Map([[LESSON_ID, { dayOfWeek: 1, startMinutes: 600, endMinutes: 660 }]])]]);
+        // Its weeks and classes as they were, so that a change of them where the lesson stands is seen.
+        const stood = { dayOfWeek: 1, startMinutes: 600, endMinutes: 660, recurrence: 'ALL_WEEKS', startDate: null, endDate: null, extraGroupIds: [] };
+        expect(askedOf()).toEqual([[YEAR_ID, [expect.objectContaining({ id: LESSON_ID, dayOfWeek: 2 })], new Map([[LESSON_ID, stood]])]]);
+      });
+
+      it('asks a lift to the tray, with the lesson as it is there and where it stood', async () => {
+        arrangeUpdate({}, { isParked: true });
+        const saved = await service.update(LESSON_ID, { isParked: true }, testUser());
+        expect(saved.warnings).toContainEqual(warning);
+        expect(askedOf()).toEqual([[YEAR_ID, [expect.objectContaining({ id: LESSON_ID, isParked: true })], new Map([[LESSON_ID, expect.objectContaining({ dayOfWeek: 1, startMinutes: 600 })]])]]);
       });
 
       it('says a lesson taken out of the tray stood nowhere', async () => {
@@ -3038,14 +3047,14 @@ describe('MasterLessonsService', () => {
         expect(askedOf()).toEqual([[YEAR_ID, [expect.objectContaining({ id: LESSON_ID })], new Map()]]);
       });
 
-      it('asks nothing of a proposal, of a caller that asks the finished week itself, or of a lesson put in the tray', async () => {
+      it('asks nothing of a proposal, of a caller that asks the finished week itself, or of an edit of a lesson that stays in the tray', async () => {
         arrangeUpdate({}, { dayOfWeek: 2 });
         for (const options of [{ proposal: true }, { rastByCaller: true }]) {
           const saved = await service.update(LESSON_ID, { dayOfWeek: 2 }, testUser(), undefined, undefined, options);
           expect(saved.warnings).not.toContainEqual(warning);
         }
-        arrangeUpdate({}, { isParked: true });
-        await service.update(LESSON_ID, { isParked: true }, testUser());
+        arrangeUpdate({ isParked: true }, { isParked: true });
+        await service.update(LESSON_ID, { dayOfWeek: 2 }, testUser());
         expect(asked).not.toHaveBeenCalled();
       });
     });
@@ -4595,6 +4604,8 @@ describe('MasterLessonsService', () => {
           academicYears: expect.anything(),
           // Skolområden och restid's gate, counted in the same statement.
           siteTravelTimes: true,
+          // So is whether the school has a rast that asks for a lesson before it (L2c).
+          rasts: { where: { requiresLessonBefore: true } },
           // Delade lektioner's, likewise.
           teachingRequirementShares: true,
           teacherWorkRules: { where: WORK_RULE_FILTER },
