@@ -323,6 +323,14 @@ describe('readSwapData', () => {
       expect(placements).not.toHaveBeenCalled();
     });
 
+    it('reads the rows with only a teacher\u2019s rest to hold: a förläggning on no board ends an evening or starts a morning', async () => {
+      const placements = jest.fn(async () => [{ ...rowOf(), teacherId: 't1', coTeacherId: null }]);
+      const rest = { findMany: jest.fn(async () => [{ userId: 't1', maxTeachingMinutesPerDay: null, lunchMinutes: null, lunchStartTime: null, lunchEndTime: null, minDailyRestMinutes: 660 }]) };
+      const data = await readSwapData(tx({ ...noLunch, ...noWeekRules, teacherWorkRule: rest, $queryRaw: placements }) as never, user, YEAR);
+      expect(placements).toHaveBeenCalledTimes(1);
+      expect(data.placementLocks).toMatchObject([{ id: 'row:p1', teacherId: 't1' }]);
+    });
+
     it.each([
       ['a post\u2019s ämnesfördelning', { teacherWorkRule: noWeekRules.teacherWorkRule, teacherEmployment: noWeekRules.teacherEmployment }],
       ['a teacher\u2019s day rule', { teachingRequirement: noWeekRules.teachingRequirement }],
@@ -383,6 +391,17 @@ describe('readSwapData', () => {
     // t3 has a post but teaches no placed lesson: not asked about.
     expect(data.teacherRules.has('t3')).toBe(false);
     expect([...data.postLimited]).toEqual(['t1']);
+  });
+
+  it('reads a work rule that asks only a rest, and holds the board to it', async () => {
+    const findMany = jest.fn(async (_args: { where: { OR?: unknown[] } }) => [
+      { userId: 't1', maxTeachingMinutesPerDay: null, lunchMinutes: null, lunchStartTime: null, lunchEndTime: null, minDailyRestMinutes: 660 },
+    ]);
+    const data = await readSwapData(tx({ teacherWorkRule: { findMany } }) as never, user, YEAR);
+    // The statement's own filter has to let such a row through: a mock answers whatever is asked.
+    expect(findMany.mock.calls[0]![0].where.OR).toContainEqual({ minDailyRestMinutes: { not: null } });
+    expect(findMany.mock.calls[0]![0].where.OR).toContainEqual({ lunchMinutes: { not: null } });
+    expect(data.teacherTimes?.get('t1')).toEqual({ lunch: null, restMinutes: 660 });
   });
 
   it('asks the database nothing about teachers when no lesson has one', async () => {

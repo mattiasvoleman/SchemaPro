@@ -2631,7 +2631,7 @@
     "notesSupersededCompare": "Jämförelsen visar vilka önskemål förslaget inte håller.",
     "notesSupersededLink": "Till jämförelsen",
     "lockedNightsTitle": "Nätter som låsta lektioner redan bryter",
-    "lockedNightsHint": "Generera lade schemat och gjorde inte de här nätterna kortare. Flytta eller lås upp en av lektionerna om läraren ska få sin vila.",
+    "lockedNightsHint": "Generera lade schemat och gjorde inte de här nätterna kortare. Flytta en av lektionerna om läraren ska få sin vila; en förlagd lektion ändras i sin förläggning. Att låsa upp räcker bara för en lektion som Generera har lagt utan förläggning.",
     "firstScheduleOffer": "Du kan också låta brädet lägga ett första schema: det lägger lektion för lektion, säger hur långt det har kommit och kan stoppas och ångras.",
     "firstScheduleLink": "Lägg ett första schema",
     "toTheBoard": "Det motorn inte lade går att lägga på brädet: varje lektion som saknas ligger som en bricka i Att lägga, och där lägger Lägg det som går många på en gång medan Fråga motorn avgör en del som motorn kan bevisa.",

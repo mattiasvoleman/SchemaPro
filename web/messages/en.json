@@ -2631,7 +2631,7 @@
     "notesSupersededCompare": "The comparison shows which wishes the proposal does not keep.",
     "notesSupersededLink": "Go to the comparison",
     "lockedNightsTitle": "Nights the locked lessons already break",
-    "lockedNightsHint": "The week was laid without making these nights shorter. Move or unlock one of the lessons for the teacher to get their rest.",
+    "lockedNightsHint": "The week was laid without making these nights shorter. Move one of the lessons for the teacher to get their rest; a placed lesson is changed in its placement. Unlocking is enough only for a lesson that Generate laid without a placement.",
     "firstScheduleOffer": "You can also let the board lay a first timetable: it lays lesson by lesson, says how far it has come, and can be stopped and undone.",
     "firstScheduleLink": "Lay a first timetable",
     "toTheBoard": "What the engine did not lay can be laid on the board: every lesson that is missing sits as a brick in To place, where Fill what fits lays many at once and Ask the engine settles a selection it can prove.",
