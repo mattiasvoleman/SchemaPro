@@ -13,7 +13,7 @@ import { addDays, dayOf, parseDay, readClosedWeeks, readYearSchoolDays } from '.
 import { halfPairs, type GroupHalf } from '../common/class-halves';
 import { readLunchYear } from '../common/lunch-year-reads';
 import { readSharedMode, readSharedSeats } from '../common/shared-rooms.reader';
-import { classesOf } from '../common/lesson-posts';
+import { classesOf, isSharedInto, lessonsByPost, postKey } from '../common/lesson-posts';
 import { distributionBreaches, effectiveDistribution, hasDistributionRule, type DistributionRule } from '../common/subject-distribution';
 import { hasTeacherDayRule, teacherDayBreaches, type TeacherDayRule, type TeachingLesson } from '../common/teacher-day';
 import { teacherTimesBreaches, teacherTimesOf, type TeacherTimesRule } from '../common/teacher-times';
@@ -209,6 +209,58 @@ export async function extraLessonsFinding(
   }
   entries.sort((a, b) => a.label.localeCompare(b.label, 'sv'));
   return { code: 'PUB_EXTRA_LESSONS', count: entries.length, entries };
+}
+
+/**
+ * PUB_SHARED_OVER: a class that has more lessons of a subject in some week than its post gives, and among them a lesson it is read with another class for (samläsning,
+ * lesson-posts.ts). Nothing under the class says so, so it is named here, as the check before a run names it. Information: the school may mean it, and nothing is asked.
+ * No statement where no lesson has an extra class.
+ */
+export async function sharedOverFinding(
+  tx: PrismaClient,
+  year: { id: string; startDate: Date; endDate: Date },
+  lessons: readonly GateLesson[],
+): Promise<GateFinding> {
+  const none: GateFinding = { code: 'PUB_SHARED_OVER', count: 0, entries: [] };
+  const placed = lessons.filter((lesson) => !lesson.isParked);
+  const extraClasses = [...new Set(placed.flatMap((lesson) => lesson.extraGroupIds))];
+  if (extraClasses.length === 0) return none;
+  const posts = await tx.teachingRequirement.findMany({
+    where: { academicYearId: year.id, studentGroupId: { in: extraClasses } },
+    select: { studentGroupId: true, subjectId: true, lessonsPerWeek: true, recurrence: true, startDate: true, endDate: true, studentGroup: { select: { name: true } } },
+  });
+  const byPost = lessonsByPost(
+    placed.map((lesson) => ({
+      lesson,
+      studentGroupId: lesson.studentGroupId,
+      subjectId: lesson.subjectId,
+      extraGroupIds: lesson.extraGroupIds,
+      dayOfWeek: lesson.dayOfWeek,
+      recurrence: lesson.recurrence,
+      startDate: lesson.startDate === null ? null : parseDay(lesson.startDate),
+      endDate: lesson.endDate === null ? null : parseDay(lesson.endDate),
+    })),
+    (entry) => entry,
+    (entry) => classesOf(entry.studentGroupId, entry.extraGroupIds),
+  );
+  const entries: GateEntry[] = [];
+  for (const post of posts) {
+    const held = byPost.get(postKey(post.studentGroupId, post.subjectId)) ?? [];
+    const shared = held.filter((entry) => isSharedInto(entry, post));
+    // The most lessons in a week that one of the shared lessons runs in: odd and even weeks, and halves of the year, are told apart by the week.
+    const most = Math.max(0, ...shared.map((entry) => mostLessonsInAWeek(entry, held, post, year)));
+    if (most <= post.lessonsPerWeek) continue;
+    const beside = shared
+      .map(({ lesson }) => lesson)
+      .sort((a, b) => a.dayOfWeek - b.dayOfWeek || a.startTime.localeCompare(b.startTime))
+      .map((lesson) => `${lesson.groupName} ${WEEKDAY[lesson.dayOfWeek] ?? lesson.dayOfWeek} ${lesson.startTime}–${lesson.endTime}`);
+    entries.push({
+      label: `${shared[0]!.lesson.subjectName} · ${post.studentGroup.name}: ${most} lektioner i veckan, posten ger ${post.lessonsPerWeek} (samläst med ${beside.join(', ')})`,
+      groupId: post.studentGroupId,
+    });
+  }
+  entries.sort((a, b) => a.label.localeCompare(b.label, 'sv'));
+  return { code: 'PUB_SHARED_OVER', count: entries.length, entries };
 }
 
 /** The year's weekly UNAVAILABLE rules, read once for the checks that ask for them: the clashes, and the teachers' lunches (weekRulesFindings). */

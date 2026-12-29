@@ -1992,11 +1992,10 @@ describe('MasterLessonsService', () => {
         const postRead = arrangeShared(rows);
         // 7A's own post is unshared; the shared one is 7B's, which the new lesson is read with.
         const answer = postRead.getMockImplementation()!;
-        postRead.mockImplementation((strings: unknown, ...values: unknown[]) =>
+        postRead.mockImplementation(((strings: unknown, ...values: unknown[]) =>
           isPostRead(strings) && values[1] === EXTRA_GROUP_ID
             ? answer(strings, YEAR_ID, GROUP_ID, SUBJECT_ID).then((found) => (found as Row[]).map((row) => ({ ...row, groupName: '7B' })))
-            : Promise.resolve([]),
-        );
+            : Promise.resolve([])) as never);
         const clashScan = tx.masterLesson.findMany.getMockImplementation()!;
         tx.masterLesson.findMany.mockImplementation((query: Query = {}) =>
           query.where && 'subjectId' in query.where
@@ -4320,7 +4319,7 @@ describe('MasterLessonsService', () => {
       it('a class the edit gives the lesson is asked its post, and no other class is when the week did not move (samläsning)', async () => {
         arrangeUpdate({}, { extraGroups: [{ studentGroupId: EXTRA_GROUP_ID }] });
         const postRead = arrangeDistribution({ subject: {} }, []);
-        postRead.mockImplementation((strings: unknown, ...values: unknown[]) => {
+        postRead.mockImplementation(((strings: unknown, ...values: unknown[]) => {
           // The lists are read again under the lesson's row lock before they are written (audienceUnderLock).
           const text = ((strings as { strings?: readonly string[] }).strings ?? []).join('?');
           if (/FOR NO KEY UPDATE OF m/.test(text)) return Promise.resolve([{ id: LESSON_ID }]);
@@ -4330,7 +4329,7 @@ describe('MasterLessonsService', () => {
               ? [{ ownDistribution: false, maxLessonsPerDay: null, minDaysBetween: null, subjectMaxLessonsPerDay: 1, subjectMinDaysBetween: null, subjectName: 'Idrott', groupName: '7B' }]
               : [],
           );
-        });
+        }) as never);
         const clashScan = tx.masterLesson.findMany.getMockImplementation()!;
         tx.masterLesson.findMany.mockImplementation((query: Query = {}) =>
           query.where && 'subjectId' in query.where

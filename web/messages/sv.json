@@ -8150,6 +8150,7 @@
       "PUB_STAFFING_REFUSE": "Tjänstefördelningens stoppregler hittar {count, plural, one {# sak} other {# saker}}.",
       "PUB_TIMPLAN": "{count, plural, one {# rad} other {# rader}} i timplanen ligger under nivån.",
       "PUB_EXTRA_LESSONS": "{count, plural, one {# lektion går andra veckor än sin timplanspost, så att klassen vissa veckor har fler lektioner än posten ger. Ändra lektionens veckor eller postens, eller parkera lektionen.} other {# lektioner går andra veckor än sina timplansposter, så att klasser vissa veckor har fler lektioner än posterna ger. Ändra lektionernas veckor eller posternas, eller parkera lektionerna.}}",
+      "PUB_SHARED_OVER": "{count, plural, one {# post där klassen någon vecka får fler lektioner än posten ger} other {# poster där klassen någon vecka får fler lektioner än posten ger}}, genom en samläst lektion. Det är en upplysning. Ska klassen inte få så många: ta bort en av klassens egna lektioner, ta bort klassen ur den samlästa lektionen, eller höj postens antal lektioner.",
       "PUB_BLOCK_SPLIT": "{count, plural, one {# lektion står} other {# lektioner står}} inte på samma tider som resten av sitt parallella block.",
       "PUB_EXEMPTIONS": "{count, plural, one {# lektion står} other {# lektioner står}} utanför ramtiden eller över klassens lunch med flit: ett undantag som en administratör har gett och som gäller den tiden.",
       "PUB_EMPTY_HALF": "{count, plural, one {# halvklass har lektioner men inga placerade elever.} other {# halvklasser har lektioner men inga placerade elever.}}",
