@@ -49,17 +49,23 @@ describe('what a pass keeps of its lesson’s teachers', () => {
 });
 
 describe('rememberLessonTeachers', () => {
-  it('asks and writes nothing for no passes, and writes nothing when none follows its lesson', async () => {
+  it('asks nothing for no passes', async () => {
     const none = tx();
     await rememberLessonTeachers(none.client, []);
     expect(none.queried).toEqual([]);
-    await rememberLessonTeachers(none.client, ['1']);
-    expect(none.queried).toHaveLength(1);
-    expect(none.written).toEqual([]);
+  });
+
+  it('is one statement in a school in Direkt: the passes are read and keep their lesson’s teachers in it', async () => {
+    const world = tx([]);
+    await rememberLessonTeachers(world.client, ['1', '2']);
+    expect(world.queried).toHaveLength(1);
+    expect(world.queried[0]!.sql).toContain('UPDATE "CalendarLessons"');
+    expect(world.queried[0]!.sql).toContain('"updatedAt"');
+    expect(world.written).toEqual([]);
     expect(templates).not.toHaveBeenCalled();
   });
 
-  it('keeps the teachers each lesson is published with, in one statement for all, and nothing for a pass that is no lesson’s', async () => {
+  it('reads the passes of a school in utkast from the published snapshot, and keeps them in one statement, nothing for a pass that is no lesson’s', async () => {
     const world = tx([row('1'), row('2'), row('3', { academicYearId: 'z' })]);
     templates.mockImplementation(async (_tx, _school, year: string) => new Map(year === 'y' ? [['1', lesson('a', 'b')], ['2', null]] : [['3', lesson('c')]]));
     await rememberLessonTeachers(world.client, ['1', '2', '3']);

@@ -73,6 +73,7 @@ const DO_NOT_ASK: Record<string, string> = {
   'src/lesson-log/lesson-log.service.ts': 'one row',
   'src/optimization/room-optimization.service.ts': 'updates only: no key to a lesson is written',
   'src/publication/draft.service.ts': "the switch to Direkt lets go of the recorded rows that have begun: nothing hangs on a record, so nothing cascades (Kasta utkast writes in draft-discard.ts)",
+  'src/publication/held-passes.ts': 'updates only: the lesson teachers a pass keeps (a jsonb value), and no key to a lesson is written; the teacher rows of a release are lesson-teacher-rows.ts',
   'src/publication/schedule-activities.service.ts': "an activity removed or changed: its replacement lessons, and the rows whose template has moved, go by one DELETE each, which cascades by key (follow-up: the renewal right before them; reversePlan only reads)",
   'src/requirement-placements/placement-write-in.service.ts': "a förläggning's write-in removes the lessons it replaces with their dated rows, forty a lesson (follow-up: the same two removals as Generera's)",
   'src/resources/rooms.service.ts': 'one room: its rows are let go of by one statement for each key',

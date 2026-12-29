@@ -5874,7 +5874,10 @@ async function runChecks(
           // written (lockAbsent), so that removing one waits and does not
           // deadlock; with nobody away, as here, the absences' statement is
           // not sent.
-          'assign a substitute': 41,
+          // +1 since a released pass follows its lesson (20270415090000): before any row is touched, the pass keeps its lesson's teachers (held-passes.ts,
+          // rememberLessonTeachers). In Direkt that is one statement, whatever the number of passes: it reads the passes that follow, their published
+          // lesson and writes teachersWhenLeft. A school in utkast reads the publication's snapshot with statements of its own.
+          'assign a substitute': 42,
           // +1 each since Publicering: app.enter_grundschema_write, the shared
           // publication lock and the mode in one statement, first (below).
           // +1 since Halvklasser on a PATCH that meets another group's lesson

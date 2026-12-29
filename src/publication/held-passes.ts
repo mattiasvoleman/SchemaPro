@@ -36,20 +36,21 @@ interface PassRow {
   open: boolean;
 }
 
-/** The passes among these that follow their lesson: neither cancelled nor with a vikarie. */
-async function followingPasses(tx: PrismaClient, lessonIds: readonly string[], only: Prisma.Sql = Prisma.empty): Promise<PassRow[]> {
-  if (lessonIds.length === 0) return [];
-  return (
-    (await tx.$queryRaw<PassRow[]>(Prisma.sql`
+/** The passes among these that follow their lesson (neither cancelled nor with a vikarie), as a SELECT. */
+function followingSql(lessonIds: readonly string[], only: Prisma.Sql = Prisma.empty): Prisma.Sql {
+  return Prisma.sql`
       SELECT c."id", c."schoolId", c."date", c."masterLessonId", g."academicYearId", c."teachersWhenLeft" AS "kept",
              (c."startsAt" > ${new Date().toISOString()}::timestamptz AND NOT EXISTS (SELECT 1 FROM "AttendanceRecords" a WHERE a."calendarLessonId" = c."id")) AS "open"
         FROM "CalendarLessons" c
         JOIN "StudentGroups" g ON g."id" = c."studentGroupId"
        WHERE c."id" = ANY(${[...lessonIds]}::uuid[]) AND c."status" <> 'CANCELLED'
          AND NOT EXISTS (SELECT 1 FROM "CalendarLessonTeachers" x WHERE x."calendarLessonId" = c."id" AND x."role" = 'SUBSTITUTE')
-         ${only}
-    `)) ?? []
-  );
+         ${only}`;
+}
+
+async function followingPasses(tx: PrismaClient, lessonIds: readonly string[], only: Prisma.Sql = Prisma.empty): Promise<PassRow[]> {
+  if (lessonIds.length === 0) return [];
+  return (await tx.$queryRaw<PassRow[]>(followingSql(lessonIds, only))) ?? [];
 }
 
 /** The lesson's teachers now, as published for each row's date; null for a row that is no published lesson's. */
@@ -73,9 +74,31 @@ async function lessonTeachersNow(tx: PrismaClient, rows: readonly PassRow[]): Pr
 
 /**
  * Asked BEFORE the passes are cancelled or given a vikarie: those that still follow their lesson keep its teachers. The same statements for one pass as for a month of a school's.
+ *
+ * In Direkt the published lesson is the grundschema's own, so this is ONE statement: the passes are read and keep their master's teachers in it (the co-teacher nobody beside themselves,
+ * keptTeachersJson). A school in utkast gets its passes back from the same statement, and they are read from the published snapshot of their dates.
  */
 export async function rememberLessonTeachers(tx: PrismaClient, lessonIds: readonly string[]): Promise<void> {
-  const rows = await followingPasses(tx, lessonIds);
+  if (lessonIds.length === 0) return;
+  const stamp = new Date().toISOString();
+  const rows =
+    (await tx.$queryRaw<PassRow[]>(Prisma.sql`
+      WITH "following" AS (
+        SELECT f.*, app.school_publish_mode(f."schoolId") AS "mode" FROM (${followingSql(lessonIds)}) f
+      ), "direct" AS (
+        SELECT f."id",
+               CASE WHEN m."id" IS NULL THEN NULL
+                    ELSE jsonb_build_object('lead', m."teacherId", 'co', NULLIF(m."coTeacherId", m."teacherId")) END AS "kept"
+          FROM "following" f
+          LEFT JOIN "MasterLessons" m ON m."id" = COALESCE(f."masterLessonId", (SELECT p."masterLessonId" FROM "PublicationPendingRemovals" p WHERE p."calendarLessonId" = f."id"))
+         WHERE f."mode" = 'DIRECT'
+      ), "written" AS (
+        UPDATE "CalendarLessons" c SET "teachersWhenLeft" = d."kept", "updatedAt" = ${stamp}::timestamptz
+          FROM "direct" d
+         WHERE c."id" = d."id" AND c."teachersWhenLeft" IS DISTINCT FROM d."kept"
+      )
+      SELECT "id", "schoolId", "date", "masterLessonId", "academicYearId", "kept", "open" FROM "following" WHERE "mode" = 'DRAFT'
+    `)) ?? [];
   if (rows.length === 0) return;
   const now = await lessonTeachersNow(tx, rows);
   const kept = rows.map((row) => {
