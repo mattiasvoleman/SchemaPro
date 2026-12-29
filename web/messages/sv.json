@@ -14344,6 +14344,7 @@
       "stoppedAt": "Den stannade vid {subject} i {group}.",
       "written": "Skrivet: {posts, plural, one {# post} other {# poster}}, {lessons, plural, one {# lektion} other {# lektioner}} i grundschemat och {rows} i kalendern.",
       "undone": "Överlämningen är ångrad.",
+      "open": "{count, plural, one {# pass står utan lärare, eftersom efterträdaren är borta den dagen enligt ett beslut om frånvaro. Vikarietavlan visar det som Behöver vikarie.} other {# pass står utan lärare, eftersom efterträdaren är borta de dagarna enligt beslut om frånvaro. Vikarietavlan visar dem som Behöver vikarie.}}",
       "calendarBehind": "Kalendern har kvar efterträdaren på kommande pass. Publicera grundschemat så får den tillbaka den tidigare läraren.",
       "undoUntil": "Ångra allt går att välja till {time}.",
       "publish": "Publicera grundschemat så följer kalendern med.",

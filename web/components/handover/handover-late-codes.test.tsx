@@ -48,7 +48,7 @@ const inEnglish = en.common.codes.TEACHER_HANDOVER_TAKEN_OVER_LATER.replace("{po
 
 const run = (over: Partial<HandoverRunData> = {}): HandoverRunData => ({
   id: "r", academicYearId: "y", status: "DONE", undoing: false, fromTeacher: { id: "from", name: "Anna Ek" }, toTeacher: { id: "to", name: "Bo Alm" }, fromDate: "2027-01-11", total: 4, done: 4,
-  written: { posts: 1, lessons: 1, rows: 5 }, leftList: "HANDOVER", leftCount: 0, left: [], errorCode: null, error: null, errorParams: null,
+  written: { posts: 1, lessons: 1, rows: 5 }, openCount: 0, leftList: "HANDOVER", leftCount: 0, left: [], errorCode: null, error: null, errorParams: null,
   createdAt: "2026-12-28T12:00:00.000Z", finishedAt: "2026-12-28T12:01:00.000Z", undoneAt: null, versionId: null, canContinue: false, canUndo: false, undoRefused: null, undoUntil: null, calendarBehind: false, mode: "DIRECT", publishedSince: null,
   staying: { duties: 0, shifts: 0, classes: 0, exams: 0 }, ...over,
 });

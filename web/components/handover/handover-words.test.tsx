@@ -43,7 +43,7 @@ const preview = (over: Partial<HandoverPreviewView> = {}): HandoverPreviewView =
 
 const run = (over: Partial<HandoverRunData> = {}): HandoverRunData => ({
   id: "r", academicYearId: "y", status: "DONE", undoing: false, fromTeacher: { id: "from", name: "Anna Ek" }, toTeacher: { id: "to", name: "Bo Alm" }, fromDate: "2027-01-11", total: 4, done: 4,
-  written: { posts: 1, lessons: 1, rows: 5 }, leftList: "HANDOVER", leftCount: 0, left: [], errorCode: null, error: null, errorParams: null,
+  written: { posts: 1, lessons: 1, rows: 5 }, openCount: 0, leftList: "HANDOVER", leftCount: 0, left: [], errorCode: null, error: null, errorParams: null,
   createdAt: "2026-12-28T12:00:00.000Z", finishedAt: "2026-12-28T12:01:00.000Z", undoneAt: null, versionId: null, canContinue: false, canUndo: true, undoRefused: null, undoUntil: null, calendarBehind: false, mode: "DIRECT", publishedSince: null,
   staying: { duties: 0, shifts: 0, classes: 0, exams: 0 }, ...over,
 });
@@ -176,6 +176,15 @@ describe("Överlämningens ord", () => {
     expect(runPanel(refused).textContent).toContain("9C Bild");
     cleanup();
     expect(runPanel(refused, { writable: false }).textContent).not.toContain("9C Bild");
+  });
+
+  // A pass the successor is kept off by a decision about an absence is nobody's: it is in neither list, so the page says it by itself, and no longer once the run is put back.
+  it("says how many passes the run left with no teacher, and not once it is being put back", () => {
+    expect(runPanel({ openCount: 2 }).textContent).toContain("2 pass står utan lärare, eftersom efterträdaren är borta de dagarna enligt beslut om frånvaro.");
+    cleanup();
+    expect(runPanel({ openCount: 0 }).textContent).not.toContain("utan lärare");
+    cleanup();
+    expect(runPanel({ openCount: 1, status: "UNDONE", undoing: true, canUndo: false, leftList: "UNDO" }).textContent).not.toContain("utan lärare");
   });
 
   it("writes a weekday small in the middle of a sentence", () => {
