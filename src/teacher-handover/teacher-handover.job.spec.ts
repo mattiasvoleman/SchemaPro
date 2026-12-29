@@ -580,6 +580,7 @@ describe('the read of the latest run', () => {
     { kind: 'LESSON_LEFT', refId: LESSON, reason: 'CLASH' },
     { kind: 'CALENDAR_ROW_LEFT', refId: 'row2', reason: 'SUCCESSOR_BUSY' },
     { kind: 'UNDO_LEFT', refId: 'unknown', reason: null },
+    { kind: 'CALENDAR_ROW_OPEN', refId: 'row3', reason: null },
   ];
   const listed = (b: Built): void => {
     b.tx['teacherHandoverItem']!['findMany']!.mockResolvedValue(ITEMS);
@@ -599,6 +600,7 @@ describe('the read of the latest run', () => {
       written: { posts: 1, lessons: 1, rows: 1 },
       leftList: 'HANDOVER',
       leftCount: 2,
+      openCount: 1,
       canContinue: false,
       canUndo: true,
       undoRefused: null,
@@ -632,7 +634,8 @@ describe('the read of the latest run', () => {
     ['broken off', { status: 'FAILED', undoStartedAt: new Date(), errorCode: 'TEACHER_HANDOVER_INTERRUPTED' }],
   ])('lists only what could not be put back once Ångra allt is %s: what never moved is as it was', async (_name, row) => {
     const run = await read(row, listed);
-    expect(run).toMatchObject({ leftList: 'UNDO', leftCount: 1 });
+    // Ångra allt gives an open pass back to who had it, so it is not said once the undo has begun.
+    expect(run).toMatchObject({ leftList: 'UNDO', leftCount: 1, openCount: 0 });
     expect(run!.left).toEqual([{ kind: 'UNDO_LEFT', reason: 'UNKNOWN', subjectName: null, groupName: null, date: null, generateRefused: false }]);
   });
 

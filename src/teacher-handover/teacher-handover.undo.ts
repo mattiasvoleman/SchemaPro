@@ -1,10 +1,11 @@
 import type { PrismaClient } from '@prisma/client';
-import { addFollow, followsNothing, teacherFollow, writeCollectedTeachers, type LessonTeachers, type TeacherWrites } from '../calendar/lesson-teacher-rows';
+import { addFollow, followsNothing, NOBODY_AWAY, teacherFollow, writeCollectedTeachers, type LessonTeachers, type TeacherWrites } from '../calendar/lesson-teacher-rows';
 import { reconcilableLessons } from '../calendar/propagate-template';
 import { tellFamilies, type ToldLesson } from '../calendar/restore-calendar';
 import { judgeTeacherChanges, type TeacherChange } from '../calendar/teacher-change-judge';
 import type { LessonShare } from '../common/lesson-shares';
 import { TEACHER_HANDOVER_PERSON_GONE } from '../common/problems';
+import { keptOffRows } from '../cover/cover-decisions';
 import { lockApplyYearKey } from '../optimization/regeneration-lock';
 import { carryPlacementTeachers, type PostTeachersChange } from '../requirement-placements/placement-teachers';
 import { clearShares, insertShares, lockPostsForShares, SHARE_SELECT } from '../resources/requirement-shares';
@@ -199,6 +200,8 @@ async function undoRows(tx: PrismaClient, run: HandoverRun, g: number, items: It
     if (!row) continue;
     if (row.startsAt <= now || row._count.attendanceRecords > 0) items.push(left(row.id, 'HELD', g));
     else if (!sameRoles(rowRolesOf(row.teachers, run.fromId, run.toId), item.wrote.a)) items.push(left(row.id, 'ROW_CHANGED', g));
+    // A row the run left with neither of the two (the successor was away that day) that somebody has since been put to stand in on: it is theirs now.
+    else if (item.wrote.a.from === null && item.wrote.a.to === null && row.teachers.some((teacher) => teacher.role === 'SUBSTITUTE')) items.push(left(row.id, 'ROW_CHANGED', g));
     else {
       back.push({ id: row.id, roles: item.wrote.b });
       if (row.masterLessonId !== null) reached.add(row.masterLessonId);
@@ -229,21 +232,15 @@ async function followRows(tx: PrismaClient, run: HandoverRun, followed: Followed
   const found = (await tx.calendarLesson.findMany({ where, select: { id: true } })).map((row) => row.id);
   if (found.length === 0) return reached;
   await holdRows(tx, found);
-  const written = new Set((await tx.teacherHandoverItem.findMany({ where: { handoverId: run.runId, kind: 'CALENDAR_ROW', refId: { in: found } }, select: { refId: true } })).map((item) => item.refId));
-  const rows = await tx.calendarLesson.findMany({ where: { ...where, id: { in: found.filter((id) => !written.has(id)) } }, select: { id: true, masterLessonId: true, teachers: { select: { teacherId: true, role: true } } } });
-  // A day somebody has decided about the leaving teacher's absence on keeps that decision: the leaving teacher is never put back on such a row, in any role. A row where the lead
-  // was taken off without a decision follows the hand edit's rule, as before.
-  const decided = new Set((await tx.teacherAbsenceCover.findMany({ where: { calendarLessonId: { in: found }, absentTeacherId: run.fromId }, select: { calendarLessonId: true } })).map((cover) => cover.calendarLessonId));
+  // The rows the run wrote have their own items, and the rows the successor stood on before a step wrote (ROW_HAD) were theirs without the handover.
+  const theirs = new Set((await tx.teacherHandoverItem.findMany({ where: { handoverId: run.runId, kind: { in: ['CALENDAR_ROW', 'ROW_HAD'] }, refId: { in: found } }, select: { refId: true } })).map((item) => item.refId));
+  const rows = await tx.calendarLesson.findMany({ where: { ...where, id: { in: found.filter((id) => !theirs.has(id)) } }, select: { id: true, masterLessonId: true, teachers: { select: { teacherId: true, role: true } } } });
+  // Who a day's decision keeps off a row is not put back on it (teacherFollow): the leaving teacher's absence, or anybody else's.
+  const keptOff = await keptOffRows(tx, rows.map((row) => row.id));
   const writes: TeacherWrites = { rewrite: [], create: [] };
   for (const row of rows) {
     const change = followed.get(row.masterLessonId!)!;
-    let after = change.after;
-    if (decided.has(row.id)) {
-      // Nobody leads the day: whoever the decision left on it holds it as they are.
-      if (!row.teachers.some((teacher) => teacher.role === 'LEAD')) continue;
-      after = { teacherId: after.teacherId === run.fromId ? null : after.teacherId, coTeacherId: after.coTeacherId === run.fromId ? null : after.coTeacherId };
-    }
-    const follow = teacherFollow(row.teachers, change.before, after);
+    const follow = teacherFollow(row.teachers, change.before, change.after, keptOff.get(row.id) ?? NOBODY_AWAY);
     if (followsNothing(follow)) continue;
     addFollow(writes, row.id, follow);
     reached.add(row.masterLessonId!);

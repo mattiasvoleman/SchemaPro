@@ -9,6 +9,7 @@ import type { LessonShare } from '../common/lesson-shares';
 import { TEACHER_HANDOVER_OTHER_YEAR, TEACHER_HANDOVER_PERSON_GONE } from '../common/problems';
 import { todayInZone } from '../common/utils/time';
 import { schoolTimezone } from '../cover/cover-context';
+import { keptOffRows } from '../cover/cover-decisions';
 import { NotificationsService } from '../notifications/notifications.service';
 import { lockApplyYearKey } from '../optimization/regeneration-lock';
 import type { PublishMode } from '../publication/publish-mode';
@@ -550,6 +551,9 @@ async function writeGroupLessons(
   }
   if (successorLeads.size === 0) return;
   const dated = { gte: asDate(run.fromDate), lte: year.endDate };
+  // The rows the successor stood on before this step wrote any: they are not the handover's doing, and *Ångra allt* leaves them (followRows).
+  const stood = await tx.calendarLesson.findMany({ where: { date: dated, masterLessonId: { in: [...successorLeads.keys()] }, teachers: { some: { teacherId: run.toId } } }, select: { id: true } });
+  for (const row of stood) items.push({ kind: 'ROW_HAD', refId: row.id, wrote: { g } });
   const stoodInOn: Prisma.CalendarLessonWhereInput = mode === 'DIRECT' ? {} : { teachers: { some: { role: 'SUBSTITUTE' } } };
   const ids = await tx.calendarLesson.findMany({ where: { date: dated, masterLessonId: { in: [...successorLeads.keys()] }, ...stoodInOn }, select: { id: true } });
   const movingIds = new Set(successorLeads.keys());
@@ -613,16 +617,27 @@ async function applyRows(
     orderBy: [{ startsAt: 'asc' }, { id: 'asc' }],
   });
   const settled = settleRows(classified, theirs, run.toId);
-  const written = settled.going
+  const planned = settled.going
     .filter((entry) => writesRow(entry, run.fromId, run.toId))
-    .flatMap(({ row }): WrittenRow[] => {
+    .map(({ row }) => {
       const before = rowRolesOf(row.teachers, run.fromId, run.toId);
       const after = rowRolesAfter(before, {
         otherLead: hasOtherLead(row.teachers, run.fromId, run.toId),
         successorLeads: row.masterLessonId !== null && choice.successorLeads.get(row.masterLessonId) === true,
       });
-      return sameRoles(before, after) ? [] : [{ id: row.id, masterLessonId: row.masterLessonId, before, after }];
+      return { row, before, after };
     });
+  // A day's decision that took the successor off a row for their own absence keeps them off it (teacherFollow's rule), and the leaving teacher goes as they would.
+  // Asked only of the rows the step would put the successor on.
+  const keptOff = await keptOffRows(tx, planned.filter((entry) => entry.before.to === null && entry.after.to !== null).map((entry) => entry.row.id));
+  const written = planned.flatMap(({ row, before, after: would }): WrittenRow[] => {
+    const keptBy = keptOff.get(row.id)?.get(run.toId)?.decision;
+    const after = keptBy === undefined ? would : { ...would, to: null };
+    // Left with nobody, and not by a decision that nobody should teach it: the pass is open, and the run says how many (it is nobody's, so it is not in what is left).
+    const open = keptBy !== undefined && keptBy !== 'SUPERVISED_STUDY' && after.from === null && row.teachers.every((teacher) => teacher.teacherId === run.fromId || teacher.teacherId === run.toId);
+    if (open) items.push({ kind: 'CALENDAR_ROW_OPEN', refId: row.id, wrote: { g } });
+    return sameRoles(before, after) ? [] : [{ id: row.id, masterLessonId: row.masterLessonId, before, after }];
+  });
   await writeRowRoles(tx, run, written.map((row) => ({ id: row.id, roles: row.after })));
   for (const row of written) items.push({ kind: 'CALENDAR_ROW', refId: row.id, wrote: { g, b: { ...row.before }, a: { ...row.after } } });
   for (const { row } of settled.busy) items.push({ kind: 'CALENDAR_ROW_LEFT', refId: row.id, wrote: { g }, reason: 'SUCCESSOR_BUSY' });

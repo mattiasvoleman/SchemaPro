@@ -228,7 +228,8 @@ describe('adoptedRowsFollowTheirLesson: the co-teacher', () => {
       $executeRawUnsafe: jest.fn(async () => 0),
     };
     await adoptedRowsFollowTheirLesson(tx as never, window, adopted);
-    return sent.filter((statement) => statement.text.includes('CalendarLessonTeachers'));
+    // The writes of the rows' teachers, not the read of who a day's decision keeps off them.
+    return sent.filter((statement) => statement.text.includes('CalendarLessonTeachers') && !statement.text.startsWith('SELECT'));
   };
 
   it('takes the published co-teacher off and puts the new one wherever nobody stands beside', async () => {

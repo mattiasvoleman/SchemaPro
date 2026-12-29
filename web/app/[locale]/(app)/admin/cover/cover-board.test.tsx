@@ -365,6 +365,23 @@ describe("Vikarietavla", () => {
     );
   });
 
+  // A change of the lesson's teachers can leave a day with nobody, while the decision says the co-teacher takes it: the pair is open again, and the words
+  // are about the lesson, not about a vikarie that was never there.
+  it("says that no other teacher is left when the co-teacher's decision no longer holds, and offers a vikarie", async () => {
+    const emptied = pair({ decision: "CO_TEACHER", status: "OPEN", decisionStale: true, teachers: [] });
+    const answered = get.getMockImplementation()!;
+    get.mockImplementation(async (path: string) =>
+      path.startsWith("/api/v1/cover/board") ? { ...BOARD, items: [emptied], summary: { open: 1, covered: 0, cancelled: 0, handled: 0, passedOpen: 0 } } : answered(path),
+    );
+    renderBoard();
+    await screen.findByRole("cell", { name: "Matematik" });
+    const row = rowOf("Matematik");
+    expect(within(row).getByText("Ingen annan lärare är kvar på lektionen")).toBeInTheDocument();
+    expect(within(row).queryByText("Vikarien är borttagen sedan beslutet")).not.toBeInTheDocument();
+    expect(within(row).getByRole("button", { name: /Tillsätt vikarie/ })).toBeInTheDocument();
+    expect(within(row).queryByRole("button", { name: /Medläraren håller/ })).not.toBeInTheDocument();
+  });
+
   it("says a stale decision in words and reads the board again", async () => {
     post.mockRejectedValue(new ApiError(409, "Lektionen har ändrats sedan tavlan lästes.", "COVER_STALE", { current: "COVERED" }));
     const user = userEvent.setup();

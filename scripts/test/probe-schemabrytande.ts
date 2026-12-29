@@ -433,7 +433,7 @@ export async function scheduleActivityChecks(owner: Client, api: PrismaService, 
       assert.deepEqual(holding(eva).map((row) => row.id).sort(), [spanskaL, matteC].sort());
       // A cancelled lesson derives as CANCELLED, so the board offers no vikarie for it.
       for (const row of days.days.get(anna.userId!)!.lessons.filter((lesson) => lesson.id === matteA)) {
-        assert.equal(deriveStatus({ lessonStatus: row.status, endsAt: new Date(row.end), decision: null, coveringSubstituteIds: [] }, new Date(0)).status, 'CANCELLED');
+        assert.equal(deriveStatus({ lessonStatus: row.status, endsAt: new Date(row.end), decision: null, coveringSubstituteIds: [], othersOnLesson: true }, new Date(0)).status, 'CANCELLED');
       }
     });
 

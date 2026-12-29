@@ -104,6 +104,58 @@ export async function decisionsOn(tx: PrismaClient, lessonIds: readonly string[]
   return rows.filter((row) => row?.id).map(toRow);
 }
 
+/** One person a decision keeps off a lesson. */
+export interface KeptOff {
+  decision: CoverDecisionKind;
+  /** The lesson had a teacher, any, when this was read. */
+  staffed: boolean;
+}
+
+/** The rows a write of several lessons holds, and what was read of the decisions on them. */
+const TOGETHER = new WeakMap<object, { rows: ReadonlySet<string>; read?: Promise<ReadonlyMap<string, ReadonlyMap<string, KeptOff>>> }>();
+
+/**
+ * The rows a write of several lessons has just held (holdRowsOfLessons, holdRowsForCarry): the decisions on them are read once, together, when the first lesson asks, and
+ * not once for each lesson, which a mass edit's budget of statements has no room for. Read with the rows held, so a decision made meanwhile is read or comes after the
+ * write; and before any of their teachers are written, so 'not on the lesson' means what it did before the transaction.
+ */
+export function askKeptOffOnce(tx: object, heldRowIds: readonly string[]): void {
+  if (heldRowIds.length > 0) TOGETHER.set(tx, { rows: new Set(heldRowIds) });
+}
+
+/**
+ * Who the decisions have taken off each of these lessons for their own absence: a decision's `absentTeacherId`, where that person is not on the lesson now (nobody
+ * else: a vikarie a later decision replaced is not kept off, and somebody put back on by hand is not either). Every path that lets a row follow the grundschema
+ * reads it before it writes and does not put them back (teacherFollow). One statement, whatever the number of lessons, and none for none; a write of several lessons
+ * asks it once for all of them (askKeptOffOnce).
+ */
+export async function keptOffRows(tx: PrismaClient, lessonIds: readonly string[]): Promise<ReadonlyMap<string, ReadonlyMap<string, KeptOff>>> {
+  const together = TOGETHER.get(tx);
+  if (!together || !lessonIds.every((id) => together.rows.has(id))) return readKeptOff(tx, lessonIds);
+  together.read ??= readKeptOff(tx, [...together.rows]);
+  const all = await together.read;
+  return new Map(lessonIds.flatMap((id) => (all.has(id) ? [[id, all.get(id)!] as const] : [])));
+}
+
+async function readKeptOff(tx: PrismaClient, lessonIds: readonly string[]): Promise<ReadonlyMap<string, ReadonlyMap<string, KeptOff>>> {
+  const kept = new Map<string, Map<string, KeptOff>>();
+  if (lessonIds.length === 0) return kept;
+  const rows =
+    (await tx.$queryRaw<Array<{ lessonId: string; teacherId: string; decision: CoverDecisionKind; staffed: boolean }>>(Prisma.sql`
+      SELECT d."calendarLessonId" AS "lessonId", d."absentTeacherId" AS "teacherId", d."decision",
+             EXISTS (SELECT 1 FROM "CalendarLessonTeachers" x WHERE x."calendarLessonId" = d."calendarLessonId") AS "staffed"
+        FROM "TeacherAbsenceCovers" d
+       WHERE d."calendarLessonId" = ANY(${[...lessonIds]}::uuid[])
+         AND NOT EXISTS (SELECT 1 FROM "CalendarLessonTeachers" x WHERE x."calendarLessonId" = d."calendarLessonId" AND x."teacherId" = d."absentTeacherId")
+    `)) ?? [];
+  for (const row of rows) {
+    const onLesson = kept.get(row.lessonId) ?? new Map<string, KeptOff>();
+    onLesson.set(row.teacherId, { decision: row.decision, staffed: row.staffed });
+    kept.set(row.lessonId, onLesson);
+  }
+  return kept;
+}
+
 /**
  * Writes the decision for (absence, lesson): a new row, or the stale one
  * replaced in place (UNIQUE (absenceId, calendarLessonId)) with the rows it
