@@ -157,7 +157,7 @@ describe('the two weeks a rule is held in', () => {
   });
 
   const weeks = (isApart: boolean, changed: Array<string | null> = []) =>
-    ruledWeeksOf(pairsOf(new Map([['l', 'row:r']]), new Set(isApart ? ['l'] : [])))(changed).map((week) => [week.key, ...['l', 'row:r', 'other', 'row:s'].filter((id) => !week.skips(id))]);
+    ruledWeeksOf(pairsOf(new Map([['l', 'row:r']]), new Set(isApart ? ['l'] : [])))(changed).map((week) => [week.key.split(':')[0], ...['l', 'row:r', 'other', 'row:s'].filter((id) => !week.skips(id))]);
   const NEXT = ['NEXT', 'row:r', 'other', 'row:s'];
   const NOW = ['NOW', 'l', 'other', 'row:s'];
 
@@ -169,6 +169,30 @@ describe('the two weeks a rule is held in', () => {
   it('asks the week on the board too when a pair does not say the same, or the change moves a lesson of one', () => {
     expect(weeks(true)).toEqual([NEXT, NOW]);
     expect(weeks(false, ['l'])).toEqual([NEXT, NOW]);
+  });
+
+  it('counts a pair that says the same as its förläggning on the board too, unless the change moves its lesson', () => {
+    const asked = ruledWeeksOf(
+      pairsOf(
+        new Map([
+          ['same', 'row:a'],
+          ['gone', 'row:b'],
+        ]),
+        new Set(['gone']),
+      ),
+    );
+    const counted = (changed: string[]) => asked(changed).map((week) => ['same', 'row:a', 'gone', 'row:b'].filter((id) => !week.skips(id)));
+    expect(counted([])).toEqual([
+      ['row:a', 'row:b'],
+      ['row:a', 'gone'],
+    ]);
+    expect(counted(['same'])).toEqual([
+      ['row:a', 'row:b'],
+      ['same', 'gone'],
+    ]);
+    // What a caller has put together for one of them is not handed to the other.
+    expect(asked([])[1]!.key).not.toBe(asked(['same'])[1]!.key);
+    expect(asked(['same', 'same', 'other'])[1]!.key).toBe(asked(['same'])[1]!.key);
   });
 
   it('has one week at a school with no förläggning written in', () => {

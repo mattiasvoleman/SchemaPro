@@ -194,9 +194,9 @@ export interface Pair {
 export const pairsOf = (countedByRow: ReadonlyMap<string, string> | undefined, apart: ReadonlySet<string> | undefined): Pair[] =>
   [...(countedByRow ?? [])].map(([lessonId, rowId]) => ({ lessonId, rowId, apart: apart?.has(lessonId) === true }));
 
-/** A week a rule is held in: which lessons and förläggningar it does not count (by id; a row's is `row:…`). */
+/** A week a rule is held in: which lessons and förläggningar it does not count (by id; a row's is `row:…`). Two weeks with one `key` count the same, so a caller may keep what it has put together. */
 export interface RuledWeek {
-  key: 'NEXT' | 'NOW';
+  key: string;
   skips(id: string): boolean;
 }
 
@@ -205,15 +205,30 @@ export interface RuledWeek {
  * where it stands, with its own teacher and length, and the förläggningar no lesson is written from. A proposal of the computer's is refused, and a person's own change told, when it breaks a rule
  * more than before in either.
  *
- * Where every pair says the same the two are one, and NEXT is asked alone. NOW is asked too when a pair does not (`apart`), or when the change itself moves a lesson of a pair (`changed`).
+ * A pair that says the same is its förläggning in both weeks. The board lays a changeover after a lesson and none after a förläggning with a room, as the engine does; counted by the lesson on the
+ * board, a teacher's lunch would be answered differently once another pair, anywhere in the läsår, had come apart. NOW counts the lesson where the pair does not say the same (`apart`) or the
+ * change itself moves it (`changed`). Where there is neither, NOW is NEXT and is not asked.
  */
 export function ruledWeeksOf(pairs: readonly Pair[]): (changed?: Iterable<string | null>) => readonly RuledWeek[] {
   const lessons = new Set(pairs.map((pair) => pair.lessonId));
-  const rows = new Set(pairs.map((pair) => pair.rowId));
-  const apart = pairs.some((pair) => pair.apart);
+  const same = new Set(pairs.filter((pair) => !pair.apart).map((pair) => pair.lessonId));
+  const apart = same.size < lessons.size;
   const next: RuledWeek = { key: 'NEXT', skips: (id) => lessons.has(id) };
-  const now: RuledWeek = { key: 'NOW', skips: (id) => rows.has(id) };
-  return (changed = []) => (apart || [...changed].some((id) => id !== null && lessons.has(id)) ? [next, now] : [next]);
+  const made = new Map<string, RuledWeek>();
+  /** NOW for a change that moves these lessons, all of pairs that say the same. */
+  const now = (moved: readonly string[]): RuledWeek => {
+    const key = `NOW:${moved.join()}`;
+    let week = made.get(key);
+    if (!week) {
+      const skipped = new Set(pairs.map((pair) => (pair.apart || moved.includes(pair.lessonId) ? pair.rowId : pair.lessonId)));
+      made.set(key, (week = { key, skips: (id) => skipped.has(id) }));
+    }
+    return week;
+  };
+  return (changed = []) => {
+    const moved = [...new Set([...changed].filter((id): id is string => id !== null && same.has(id)))].sort();
+    return apart || moved.length > 0 ? [next, now(moved)] : [next];
+  };
 }
 
 /** A row as the lock the lunch rule reads. */

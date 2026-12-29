@@ -337,6 +337,20 @@ describe('a förläggning and the lesson written from it: the week on the board,
     for (const teacherId of ['t8', 't9']) expect([teacherId, ask(teacherId)?.code]).toEqual([teacherId, 'TEACHER_DAY_MINUTES']);
   });
 
+  it('answers about a teacher’s lunch alike whether or not another pair has come apart: a pair that says the same is its förläggning on the board too', () => {
+    const corridor = { min: 7, max: 7, day: null, start: 480, end: 1080, changeover: 10 };
+    const teacherTimes = new Map([['t9', { lunch: { startMinutes: 660, endMinutes: 720, minutes: 30 }, restMinutes: null }]]);
+    // The förläggning has a room, so the engine lays no corridor after it; the board lays one after the lesson written from it. 10.20 to 11.20, and a brick at 11.50 leaves the lunch its 30 minutes.
+    const lessons = [lessonOf('W', 'c1', 1, 620, { teacherId: 't9' }), lessonOf('V', 'c2', 2, 540, { teacherId: 't8' })];
+    const rows = [rowAt(1, 620), { ...rowAt(3, 540), id: 'row:v', groupIds: ['c2'], teacherId: 't8' }];
+    const ask = (apart: string[]) =>
+      contextOf(lessons, { rasts: [], lunch: null, teacherTimes, frames: [corridor], placementLocks: rows, countedByRow: new Map([['W', 'row:p'], ['V', 'row:v']]), apart: new Set(apart) }, [brick('t9')]).boardRefusal({
+        lesson: brick('t9'),
+        to: slot(1, 710, 40),
+      });
+    expect([ask([]), ask(['V'])]).toEqual([null, null]);
+  });
+
   it('counts a lesson and a förläggning of another length once in each week', () => {
     const lessons = [lessonOf('W', 'c1', 1, 480), lessonOf('A', 'c1', 1, 720)];
     const context = paired(lessons, rowAt(1, 480, { endMinutes: 520 }), { maxLessonsPerDay: 3 }, [brick('t1')]);
