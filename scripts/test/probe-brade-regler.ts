@@ -672,6 +672,27 @@ async function run(owner: Client, app: import('@nestjs/common').INestApplication
     assert.deepEqual(emptied.lessons.map((lesson) => warned(lesson.warnings)), [undefined, undefined], 'an emptied day is told nothing of');
     await masters.update(before, { dayOfWeek: 1, startTime: '08:00', endTime: '09:00' }, admin);
 
+    // Two classes lose the rast on the same day: Flera på en gång says one warning for each. A day's warnings stand on its first lesson of the request, as the lunch's do, and each names its class.
+    const g7k = (await one<{ id: string }>(`INSERT INTO "StudentGroups" ("schoolId", "academicYearId", name, kind, "gradeLevel", "updatedAt") VALUES ($1, $2, 'BR 7K', 'CLASS', 7, now()) RETURNING id`, [s, year])).id;
+    await person('pupil7k', 'STUDENT', undefined, g7k);
+    const t16 = await person('t16', 'TEACHER');
+    const insertOfK = async (from: string, to: string) =>
+      (
+        await one<{ id: string }>(
+          `INSERT INTO "MasterLessons" ("schoolId", "academicYearId", "subjectId", "studentGroupId", "teacherId", "dayOfWeek", "startTime", "endTime", "isLocked", "isGenerated", "updatedAt")
+           VALUES ($1, $2, $3, $4, $5, 1, $6, $7, false, false, now()) RETURNING id`,
+          [s, year, hemkunskap, g7k, t16.id, from, to],
+        )
+      ).id;
+    const beforeK = await insertOfK('08:00', '09:00');
+    const afterK = await insertOfK('10:00', '11:00');
+    const both = await massEdit.edit({ items: [lift, { lessonId: beforeK, patch: { isParked: true } }], dryRun: true } as never, admin);
+    assert.deepEqual(
+      both.lessons.flatMap((lesson) => (lesson.warnings ?? []).filter((warning) => warning.code === 'NO_LESSON_BEFORE_RAST').map((warning) => warning.params)),
+      [MONDAY, { ...MONDAY, className: 'BR 7K' }],
+    );
+    await owner.query(`DELETE FROM "MasterLessons" WHERE id = ANY($1::uuid[])`, [[beforeK, afterK]]);
+
     // Each post in a subject the class has no lesson of: a standing lesson would be counted as the post's own, and leave no brick.
     const postOf = async (subjectId: string, teacherId: string) =>
       (
