@@ -835,7 +835,7 @@ export class SwapContext {
   }
 
   private *lossesBefore(landings: readonly WeekLanding[], leaving: ReadonlySet<string>): Generator<RastLoss, void> {
-    if (!this.asksBefore || landings.length === 0) return;
+    if (!this.asksBefore) return;
     const told = new Set<string>();
     for (const week of this.weeksFor(landings, leaving)) {
       for (const loss of this.lossesIn(week, landings, leaving)) {

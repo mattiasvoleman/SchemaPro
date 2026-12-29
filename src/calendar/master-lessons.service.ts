@@ -77,7 +77,7 @@ import {
   type TeacherDayRule,
 } from '../common/teacher-day';
 import { holdsTeacherDay } from '../common/week-rules';
-import { noteRuledWrite } from './ruled-writes';
+import { noteRuledWrite, noteSchoolAsksBefore } from './ruled-writes';
 import { readsHr } from '../staffing/hr-visibility';
 import { recordRead } from '../access-log/access-log';
 import { EMPTY_SITE_MAP, hasTravel, readSiteMap, type SiteMap } from '../common/site-travel';
@@ -1043,6 +1043,10 @@ export class MasterLessonsService {
                   // Whether it has split a timplanspost's lessons between
                   // teachers (delade lektioner), for the same reason.
                   teachingRequirementShares: true,
+                  // Whether it has a rast that asks for a lesson before it
+                  // (rastBeforeWarnings), for the same reason: a lift to the
+                  // tray and a change of weeks or classes ask the judge nothing.
+                  rasts: { where: { requiresLessonBefore: true } },
                 },
               },
             },
@@ -1059,6 +1063,7 @@ export class MasterLessonsService {
       // SÄKERHETSNÄT (E9): what the page saw, held to the lesson as it is under the row lock. Before anything is asked of the judge, because
       // a lesson that is not as the page saw it is not the lesson the page asked about, and its no or yes would be about another lesson.
       if (dto.expected) lesson = await this.stillAsSeen(tx, id, lesson, dto.expected, dto, readLesson);
+      if (lesson.school._count.rasts > 0) noteSchoolAsksBefore(tx);
       // As on create. The same basis goes to the behörighet span below, so the
       // clash check and the warning read one set of pupils.
       const readRosters = () =>
@@ -1612,8 +1617,11 @@ export class MasterLessonsService {
       const before = toResult(lesson);
       const after = toResult(updated);
       // The lesson a rast asks before it (board-rast-before.ts), of the week as the PATCH leaves it against the week as it stood; a school with no such rast notes none and asks nothing.
-      if (!options?.proposal && !options?.rastByCaller && !updated.isParked) {
-        const stood = lesson.isParked ? [] : [[lesson.id, { dayOfWeek: lesson.dayOfWeek, startMinutes: toMinutes(lesson.startTime), endMinutes: toMinutes(lesson.endTime) }] as const];
+      // A lift to the tray is asked too; an edit of a lesson that stays there changes no day.
+      if (!options?.proposal && !options?.rastByCaller && !(lesson.isParked && updated.isParked)) {
+        const slot = { dayOfWeek: lesson.dayOfWeek, startMinutes: toMinutes(lesson.startTime), endMinutes: toMinutes(lesson.endTime) };
+        const { recurrence, startDate, endDate, extraGroupIds } = before;
+        const stood = lesson.isParked ? [] : [[lesson.id, { ...slot, recurrence, startDate, endDate, extraGroupIds }] as const];
         warnings.push(...(await rastBeforeWarnings(tx, user, lesson.academicYearId, [after], new Map(stood))));
       }
       await this.writeChangeLog(tx, {

@@ -654,6 +654,45 @@ async function run(owner: Client, app: import('@nestjs/common').INestApplication
     const back = await masters.update(after, { dayOfWeek: 1, startTime: '10:00', endTime: '11:00' }, admin);
     assert.equal(warned(back.warnings), undefined);
 
+    // A lift to the tray takes a lesson away and lands nowhere, and a change of weeks moves nothing: both are asked. Each is put back before the next.
+    const MONDAY = { className: 'BR 7G', day: 1, rast: 'Förmiddagsrast' };
+    const away = await masters.update(before, { isParked: true }, admin);
+    assert.deepEqual(warned(away.warnings), MONDAY, 'a lone lift of the lesson before the break');
+    const home = await masters.update(before, { isParked: false, dayOfWeek: 1, startTime: '08:00', endTime: '09:00' }, admin);
+    assert.equal(warned(home.warnings), undefined, 'a lesson off the tray brings no day to lack it');
+    const odd = await masters.update(before, { recurrence: 'ODD_WEEKS' }, admin);
+    assert.deepEqual(warned(odd.warnings), MONDAY, 'the even weeks lack it');
+    assert.equal(warned((await masters.update(before, { recurrence: 'ALL_WEEKS' }, admin)).warnings), undefined);
+    const lift = { lessonId: before, patch: { isParked: true } };
+    const lone = await massEdit.edit({ items: [lift], dryRun: true } as never, admin);
+    assert.deepEqual(warned(lone.lessons[0]!.warnings), MONDAY, 'Flera på en gång, one lift alone');
+    // Monday holds the lesson after the break alone, and the lesson before it stands on Tuesday. Lifting Monday's leaves the day empty, and it is not counted as arriving there.
+    await masters.update(before, { dayOfWeek: 2 }, admin);
+    const emptied = await massEdit.edit({ items: [{ lessonId: after, patch: { isParked: true } }, { lessonId: before, patch: { startTime: '08:10', endTime: '09:10' } }], dryRun: true } as never, admin);
+    assert.deepEqual(emptied.lessons.map((lesson) => warned(lesson.warnings)), [undefined, undefined], 'an emptied day is told nothing of');
+    await masters.update(before, { dayOfWeek: 1, startTime: '08:00', endTime: '09:00' }, admin);
+
+    // Two classes lose the rast on the same day: Flera på en gång says one warning for each. A day's warnings stand on its first lesson of the request, as the lunch's do, and each names its class.
+    const g7k = (await one<{ id: string }>(`INSERT INTO "StudentGroups" ("schoolId", "academicYearId", name, kind, "gradeLevel", "updatedAt") VALUES ($1, $2, 'BR 7K', 'CLASS', 7, now()) RETURNING id`, [s, year])).id;
+    await person('pupil7k', 'STUDENT', undefined, g7k);
+    const t16 = await person('t16', 'TEACHER');
+    const insertOfK = async (from: string, to: string) =>
+      (
+        await one<{ id: string }>(
+          `INSERT INTO "MasterLessons" ("schoolId", "academicYearId", "subjectId", "studentGroupId", "teacherId", "dayOfWeek", "startTime", "endTime", "isLocked", "isGenerated", "updatedAt")
+           VALUES ($1, $2, $3, $4, $5, 1, $6, $7, false, false, now()) RETURNING id`,
+          [s, year, hemkunskap, g7k, t16.id, from, to],
+        )
+      ).id;
+    const beforeK = await insertOfK('08:00', '09:00');
+    const afterK = await insertOfK('10:00', '11:00');
+    const both = await massEdit.edit({ items: [lift, { lessonId: beforeK, patch: { isParked: true } }], dryRun: true } as never, admin);
+    assert.deepEqual(
+      both.lessons.flatMap((lesson) => (lesson.warnings ?? []).filter((warning) => warning.code === 'NO_LESSON_BEFORE_RAST').map((warning) => warning.params)),
+      [MONDAY, { ...MONDAY, className: 'BR 7K' }],
+    );
+    await owner.query(`DELETE FROM "MasterLessons" WHERE id = ANY($1::uuid[])`, [[beforeK, afterK]]);
+
     // Each post in a subject the class has no lesson of: a standing lesson would be counted as the post's own, and leave no brick.
     const postOf = async (subjectId: string, teacherId: string) =>
       (
