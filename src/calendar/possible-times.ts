@@ -288,8 +288,9 @@ export function probeAt(
   // Ämnesfördelningen and the teachers' days the same way, and of the whole unit: none of them for a lesson that stands where it is asked (`standsAt` answered STANDS above).
   const worse = context.weekRulesPassedBy(landings, gone);
   if (worse !== null) return { kind: 'CLOSED', code: worse.code, params: weekRuleParams(worse) };
-  // And the lesson a rast asks before it, of the whole unit too: a class's afternoon lesson may not be what leaves a day with no lesson before the morning's rast.
-  const lost = context.rastBeforeLost(landings, gone);
+  // And the lesson a rast asks before it, of the whole unit too: a class's afternoon lesson may not be what leaves a day with no lesson before the morning's rast. Only where nothing is
+  // in the way: a lesson in the way, moved somewhere else before the rast, may be the lesson the rast asks for (countedRefusal).
+  const lost = blockers.size > 0 ? null : context.rastBeforeLost(landings, gone);
   if (lost !== null) return { kind: 'CLOSED', code: 'RAST_BEFORE', params: { className: context.groupName(lost.groupId), rast: lost.rast } };
   if (blockers.size > 0) return blockedBy(context, blockers.values());
 

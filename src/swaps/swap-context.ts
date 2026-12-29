@@ -687,10 +687,15 @@ export class SwapContext {
     });
   }
 
-  /** Why the landings, as ONE move, would not be a proposal's: the day's cap, a post's ämnesfördelning, a teacher's day or a lesson before a rast. Null when they bring none past. */
-  countedRefusal(landings: readonly Landing[], leaving: ReadonlySet<string>): 'DAY_CAP' | WeekRuleBreach['code'] | 'RAST_BEFORE' | null {
+  /**
+   * Why the landings, as ONE move, would not be a proposal's: the day's cap, a post's ämnesfördelning, a teacher's day or a lesson before a rast. Null when they bring none past.
+   *
+   * `whole` false: lessons in `leaving` are lifted and not yet put down (a look at what stands in a time's way). The counts only grow with what stands, so they are asked all the same.
+   * The lesson before a rast is not: a lifted lesson put down somewhere else before the rast may be that lesson, so it is asked of a whole move only.
+   */
+  countedRefusal(landings: readonly Landing[], leaving: ReadonlySet<string>, whole = true): 'DAY_CAP' | WeekRuleBreach['code'] | 'RAST_BEFORE' | null {
     if (this.dayCapPassedBy(landings, leaving).length > 0) return 'DAY_CAP';
-    return this.weekRulesPassedBy(landings, leaving)?.code ?? (this.rastBeforeLost(landings, leaving) === null ? null : 'RAST_BEFORE');
+    return this.weekRulesPassedBy(landings, leaving)?.code ?? (!whole || this.rastBeforeLost(landings, leaving) === null ? null : 'RAST_BEFORE');
   }
 
   /**
