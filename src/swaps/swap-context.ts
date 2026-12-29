@@ -138,6 +138,9 @@ export class SwapContext {
   private groupDays: Map<string, TeachingLesson[]> | null = null;
   /** The relation of pupils as the rosters give it, for the rast rule: made when first asked, at a school where the prune keeps none (`sharing`). */
   private pupilSharing: Map<string, string[]> | null = null;
+  /** The pairs the halves add to it (class-halves.ts), and the year's classes: of the same rule, made with it. */
+  private halfSharing: Map<string, string[]> | null = null;
+  private classIds: ReadonlySet<string> | null = null;
   /** `group` -> the group and every group that holds a pupil of it, made when first asked. */
   private readonly sharerSets = new Map<string, ReadonlySet<string>>();
   /** `group`, by weekday -> what stands there of the group and of those that share its pupils, each lesson once; made when first asked. */
@@ -724,7 +727,11 @@ export class SwapContext {
     };
     for (const { lesson, to } of landings) touch([lesson.studentGroupId, ...lesson.extraGroupIds], to.dayOfWeek);
     for (const lesson of gone) touch([lesson.studentGroupId, ...lesson.extraGroupIds], lesson.dayOfWeek);
+    const classes = (this.classIds ??= new Set(this.data.groups.filter((group) => group.kind === 'CLASS').map((group) => group.id)));
     for (const [dayOfWeek, groupIds] of touched) for (const groupId of groupIds) {
+      // The rule is the CLASS's, as the generator asks it (scheduler_solver.py `_add_rast_ordering_constraints` goes over `request.groups`, the classes): a teaching group's and a
+      // half's lessons count for the classes of their pupils, and neither is asked anything of its own.
+      if (!classes.has(groupId)) continue;
       const stretches = this.stretchesFor(groupId, dayOfWeek);
       if (stretches.length === 0) continue;
       const members = this.sharersOf(groupId);
@@ -760,12 +767,13 @@ export class SwapContext {
     return found;
   }
 
-  /** The group and every group that holds a pupil of it. */
+  /** The group and every group that holds a pupil of it, a class and its halves among them before anyone is placed (class-halves.ts): the generator's groupConflicts. */
   sharersOf(groupId: string): ReadonlySet<string> {
     let found = this.sharerSets.get(groupId);
     if (!found) {
       const sharing = this.sharing ?? (this.pupilSharing ??= sharingOf(this.data));
-      this.sharerSets.set(groupId, (found = new Set([groupId, ...(sharing.get(groupId) ?? [])])));
+      const halves = (this.halfSharing ??= pairedBy(this.data.rosters.halfPairs));
+      this.sharerSets.set(groupId, (found = new Set([groupId, ...(sharing.get(groupId) ?? []), ...(halves.get(groupId) ?? [])])));
     }
     return found;
   }
@@ -1052,6 +1060,16 @@ function asLandings(landings: readonly Landing[]) {
       ? { window: { startDate: lesson.startDate, endDate: lesson.endDate, recurrence: lesson.recurrence } }
       : {}),
   }));
+}
+
+/** group -> the groups it is paired with. */
+function pairedBy(pairs: readonly (readonly [string, string])[]): Map<string, string[]> {
+  const out = new Map<string, string[]>();
+  for (const [first, second] of pairs) {
+    out.set(first, [...(out.get(first) ?? []), second]);
+    out.set(second, [...(out.get(second) ?? []), first]);
+  }
+  return out;
 }
 
 /** group -> the other groups holding at least one of its pupils, from the rosters the clash rule reads. */

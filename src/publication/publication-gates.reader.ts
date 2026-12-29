@@ -10,6 +10,7 @@ import { runsBetween } from '../calendar/lesson-recurrence';
 import { readLunchBreakRule } from '../calendar/lunch-break-reads';
 import { ConflictReads } from '../calendar/conflict-reads';
 import { addDays, dayOf, parseDay, readClosedWeeks, readYearSchoolDays } from '../calendar/school-weeks';
+import { halfPairs, type GroupHalf } from '../common/class-halves';
 import { readLunchYear } from '../common/lunch-year-reads';
 import { readSharedMode, readSharedSeats } from '../common/shared-rooms.reader';
 import { clashPairs, yearClashes, type YearClashKind } from '../common/year-clashes';
@@ -597,7 +598,13 @@ export async function dayRulesFindings(
     } catch (error) {
       if (!(error instanceof ConflictException)) throw error;
     }
-    const groupIds = [...new Set(lessons.flatMap((lesson) => lesson.groups.map((group) => group.id)))];
+    // The rule of a lesson before a rast is the CLASS's, as the generator asks it: every class of the year, whether or not a lesson names it. Its halves are read beside it, for who is in
+    // none of them is a question about all of them.
+    const yearGroups = asksALessonBefore(rasts) ? await tx.studentGroup.findMany({ where: { academicYearId }, select: { id: true, name: true, kind: true, halfOfId: true } }) : [];
+    const classes = yearGroups.filter((group) => group.kind === 'CLASS');
+    const groupIds = [
+      ...new Set([...lessons.flatMap((lesson) => lesson.groups.map((group) => group.id)), ...classes.map((group) => group.id), ...yearGroups.filter((group) => group.halfOfId !== null).map((group) => group.id)]),
+    ];
     const { spans, frames } = await readBoardFacts(tx, {
       academicYearId,
       schoolId,
@@ -619,12 +626,11 @@ export async function dayRulesFindings(
     findings.push({ code: 'PUB_RAST', count: entries.length, entries });
 
     if (asksALessonBefore(rasts)) {
-      const sharers = await sharersOfGroups(tx, basis, groupIds);
+      const sharers = await sharersOfGroups(tx, basis, groupIds, yearGroups);
       const lunch = lunchRuleOfSetting(await tx.lunchSetting.findUnique({ where: { schoolId }, select: { lunchEnabled: true, lunchStartTime: true, lunchEndTime: true, lunchMinutes: true } }));
       const servings = lunch === null ? [] : (await readLunchYear(tx, { academicYearId, schoolId })).servings.map((row) => ({ min: row.minGrade, max: row.maxGrade, day: row.dayOfWeek, start: row.startMinutes, end: row.endMinutes }));
-      const groupNames = new Map(lessons.flatMap((lesson) => lesson.groups.map((group) => [group.id, group.name] as const)));
       const missing: Array<{ groupId: string; name: string; day: number; rast: string }> = [];
-      for (const groupId of groupIds) {
+      for (const { id: groupId, name } of classes) {
         const span = spans.get(groupId);
         if (!span) continue;
         const members = sharers.get(groupId) ?? new Set([groupId]);
@@ -635,7 +641,7 @@ export async function dayRulesFindings(
             .filter((lesson) => lesson.day === weekday && lesson.groups.some((group) => members.has(group.id)))
             .map((lesson) => ({ id: lesson.id, dayOfWeek: lesson.day, startMinutes: lesson.start, endMinutes: lesson.end, recurrence: lesson.recurrence, startDate: lesson.startDate, endDate: lesson.endDate }));
           const lost = lessonBeforeLost(stretches, [], held, { startDate: range.from, endDate: range.to });
-          if (lost) missing.push({ groupId, name: groupNames.get(groupId)!, day: weekday, rast: lost.rast });
+          if (lost) missing.push({ groupId, name, day: weekday, rast: lost.rast });
         }
       }
       const rows = missing.sort((a, b) => a.name.localeCompare(b.name, 'sv') || a.day - b.day).map((found): GateEntry => ({ label: `${found.name}, ${WEEKDAY[found.day]}: ingen lektion före ${found.rast}`, groupId: found.groupId }));
@@ -674,15 +680,23 @@ export async function dayRulesFindings(
   return findings;
 }
 
-/** group -> itself and every group of `groupIds` that holds a pupil of it. */
-async function sharersOfGroups(tx: PrismaClient, basis: RosterBasis, groupIds: readonly string[]): Promise<Map<string, Set<string>>> {
+/** group -> itself, every group of `groupIds` that holds a pupil of it, and what the halves of a class add before its pupils are placed (class-halves.ts). */
+async function sharersOfGroups(tx: PrismaClient, basis: RosterBasis, groupIds: readonly string[], groups: readonly GroupHalf[]): Promise<Map<string, Set<string>>> {
   const { home, teaching } = await new ConflictReads().pupilsOf(tx, basis, groupIds);
   const groupsOf = new Map<string, Set<string>>();
-  const hold = (studentId: string, groupId: string) => (groupsOf.get(studentId) ?? groupsOf.set(studentId, new Set()).get(studentId)!).add(groupId);
+  const membersOf = new Map<string, Set<string>>();
+  const hold = (studentId: string, groupId: string) => {
+    (groupsOf.get(studentId) ?? groupsOf.set(studentId, new Set()).get(studentId)!).add(groupId);
+    (membersOf.get(groupId) ?? membersOf.set(groupId, new Set()).get(groupId)!).add(studentId);
+  };
   for (const row of home) if (row.studentGroupId) hold(row.id, row.studentGroupId);
   for (const row of teaching) hold(row.studentId, row.studentGroupId);
   const sharers = new Map<string, Set<string>>(groupIds.map((id) => [id, new Set([id])]));
-  for (const groups of groupsOf.values()) for (const one of groups) for (const other of groups) sharers.get(one)?.add(other);
+  for (const held of groupsOf.values()) for (const one of held) for (const other of held) sharers.get(one)?.add(other);
+  for (const [first, second] of halfPairs(groups, membersOf, groupsOf)) {
+    sharers.get(first)?.add(second);
+    sharers.get(second)?.add(first);
+  }
   return sharers;
 }
 

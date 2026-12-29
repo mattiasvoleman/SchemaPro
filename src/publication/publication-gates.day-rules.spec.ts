@@ -193,6 +193,11 @@ describe('dayRulesFindings, PUB_RAST_BEFORE', () => {
 
   beforeEach(() => {
     reading();
+    tx.studentGroup.findMany.mockResolvedValue([
+      { id: '7A', name: '7A', kind: 'CLASS', halfOfId: null },
+      { id: '7B', name: '7B', kind: 'CLASS', halfOfId: null },
+      { id: 'Sp7', name: 'Sp7', kind: 'TEACHING_GROUP', halfOfId: null },
+    ] as never);
     tx.user.findMany.mockResolvedValue([] as never);
     tx.studentGroupMember.findMany.mockResolvedValue([] as never);
   });
