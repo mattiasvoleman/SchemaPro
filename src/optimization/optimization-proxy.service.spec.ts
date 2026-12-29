@@ -7293,6 +7293,75 @@ describe('OptimizationProxyService', () => {
       expect(result.conflicts?.summary).toBe('No room fits requirement Matematik för 4A.');
     });
 
+    describe('samläsning: a lesson two classes sit', () => {
+      const EXTRA_REQ_ID = '88888888-8888-4888-8888-888888888888';
+      const both = (own: Record<string, unknown> = {}, extra: Record<string, unknown> = {}) => [
+        requirement(own),
+        requirement({ id: EXTRA_REQ_ID, studentGroupId: EXTRA_GROUP_ID, ...extra }),
+      ];
+      const shared = (overrides: Record<string, unknown> = {}) => lockedLesson({ extraGroups: [{ studentGroupId: EXTRA_GROUP_ID }], ...overrides });
+
+      const sent = async (): Promise<AiEngineScheduleRequest> => {
+        echoEngine();
+        await service.triggerScheduling(ACADEMIC_YEAR, testUser());
+        return postedPayload();
+      };
+
+      it('asks one lesson fewer for each class’s post, and sends the lesson once', async () => {
+        arrange({ requirements: both(), lockedLessons: [shared()] });
+
+        const payload = await sent();
+
+        expect(payload.requirements.map((entry) => entry.lessonsPerWeek)).toEqual([2, 2]);
+        expect(payload.fixedLessons).toHaveLength(1);
+      });
+
+      it('counts it for the extra class only in the weeks the post runs, and only in its subject', async () => {
+        arrange({
+          requirements: both(),
+          lockedLessons: [
+            shared({ recurrence: 'ODD_WEEKS' }),
+            shared({ id: 'other-subject', subjectId: 'another-subject' }),
+          ],
+        });
+
+        const payload = await sent();
+
+        expect(payload.requirements.map((entry) => entry.lessonsPerWeek)).toEqual([3, 3]);
+      });
+
+      it('takes the lesson of the nearest length from the extra class’s post', async () => {
+        arrange({
+          requirements: both({}, { lessonsPerWeek: 2, minutesPerLesson: 80, lessonLengths: [80, 40] }),
+          lockedLessons: [shared()],
+        });
+
+        const payload = await sent();
+
+        // The locked 60 answers the 40 (a tie goes to the shorter): the 80 is left.
+        expect(payload.requirements[1]).toMatchObject({ lessonsPerWeek: 1, minutesPerLesson: 80 });
+      });
+
+      it('gives the weekday to the extra class’s day rules as to its own', async () => {
+        const subject = { requiredRoomTypeId: null, maxLessonsPerDay: 1 };
+        arrange({ requirements: both({ subject }, { subject }), lockedLessons: [shared({ dayOfWeek: 4 })] });
+
+        const payload = await sent();
+
+        expect(payload.requirements[0]).toMatchObject({ lockedDays: [4] });
+        expect(payload.requirements[1]).toMatchObject({ lockedDays: [4] });
+      });
+
+      it('asks the same of a class with no post of its own in the subject', async () => {
+        arrange({ requirements: [requirement()], lockedLessons: [shared()] });
+
+        const payload = await sent();
+
+        expect(payload.requirements).toHaveLength(1);
+        expect(payload.requirements[0]!.lessonsPerWeek).toBe(2);
+      });
+    });
+
     describe('ämnesfördelning', () => {
       const idrott = (subject: Record<string, unknown>, own: Record<string, unknown> = {}) =>
         requirement({

@@ -14,7 +14,6 @@ import { firstValueFrom, TimeoutError } from 'rxjs';
 import { timeout, catchError } from 'rxjs/operators';
 import type { AiEngineConfig } from '../config/configuration';
 import type { AuthenticatedUser } from '../auth/interfaces/authenticated-user.interface';
-import type { RecurrenceWindow } from '../calendar/lesson-recurrence';
 import type { ScheduleVersionsService } from '../calendar/schedule-versions.service';
 import { retryOnceIfBusyOrConflict } from '../database/pool-wait';
 import { PrismaService } from '../database/prisma.service';
@@ -87,6 +86,7 @@ import {
   type SameTimesRow,
 } from './same-times';
 import { canonicalShape } from '../common/lesson-lengths';
+import { lessonsByPost } from '../common/lesson-posts';
 import {
   startLessonsOf,
   startOutcomeOf,
@@ -3892,20 +3892,12 @@ export class OptimizationProxyService {
     // unambiguous. The lessons themselves rather than a count, because whether
     // any of them cancels anything is a question about the requirement's
     // period and cannot be answered until the requirement is in hand.
-    const preservedByDemand = new Map<
-      string,
-      (RecurrenceWindow & { id: string; dayOfWeek: number; startTime: Date; endTime: Date; teacherId: string | null })[]
-    >();
+    // A lesson of two classes answers both their posts (lesson-posts.ts): 7B's
+    // is not laid once more beside the lesson 7B already sits in with 7A.
     // Överlämningen: the half of a lesson before a handover's date is still the earlier teacher's, and answers the post as the successor's (handover-history.ts).
     // For the DEMAND only: the fixed lessons the engine plans around keep the teachers on their rows, who are the ones in those weeks.
     const history = await readHandoverHistory(tx, rawRequirements);
-    for (const lesson of preservedLessons) {
-      const key = `${lesson.studentGroupId}:${lesson.subjectId}`;
-      const counted = history.seenAsNow(lesson);
-      const forDemand = preservedByDemand.get(key);
-      if (forDemand) forDemand.push(counted);
-      else preservedByDemand.set(key, [counted]);
-    }
+    const preservedByDemand = lessonsByPost(preservedLessons, (lesson, studentGroupId) => history.seenAsNow(lesson, studentGroupId));
 
     // The lessons still to place, one length each (locked-coverage.ts): a
     // uniform requirement loses one lesson per covering lock, as it always

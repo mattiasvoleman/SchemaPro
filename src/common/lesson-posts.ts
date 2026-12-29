@@ -1,0 +1,53 @@
+/*
+ * WHICH POSTS A LESSON ANSWERS (samläsning).
+ *
+ * A timplanspost is a class (or group) and a subject. A lesson of 7A with 7B as its extra class is one lesson of 7A's post in the subject AND one of 7B's:
+ * both classes sit it, the timplan counts it for both and each post carries its share of the teacher's time. So whoever counts what a post still lacks looks
+ * for the lesson under both, or Generera lays it once more for 7B.
+ *
+ * The rule is only WHERE a lesson is looked for. Whether it then answers the post is the reader's own test, the same for both classes: the weeks and periods
+ * (lockCoversDemand, coveringGroups), the length (coverLockedLessons) and, on a post shared between teachers, the teacher (coverLockedSharedLessons).
+ *
+ * The pupils a lesson names one by one are no class and have no post here. A school where no lesson has an extra class gets the lists it got before.
+ */
+
+/** A lesson as this rule reads it. */
+export interface LessonOfClasses {
+  studentGroupId: string;
+  subjectId: string;
+  extraGroups?: readonly { studentGroupId: string }[] | null;
+}
+
+/** The key of a post, and of the lessons looked for under it. */
+export const postKey = (studentGroupId: string, subjectId: string): string => `${studentGroupId}:${subjectId}`;
+
+/** The classes whose post in the lesson's subject it answers: its own first, then each extra class, each once. */
+export function classesAnswered(lesson: LessonOfClasses): string[] {
+  const extra = lesson.extraGroups;
+  if (!extra || extra.length === 0) return [lesson.studentGroupId];
+  return [...new Set([lesson.studentGroupId, ...extra.map((entry) => entry.studentGroupId)])];
+}
+
+/** Whether the lesson is looked for under this post. */
+export function answersPost(lesson: LessonOfClasses, post: { studentGroupId: string; subjectId: string }): boolean {
+  if (lesson.subjectId !== post.subjectId) return false;
+  return lesson.studentGroupId === post.studentGroupId || (lesson.extraGroups?.some((entry) => entry.studentGroupId === post.studentGroupId) ?? false);
+}
+
+/**
+ * The lessons under the post key of every class they answer, each list in the order the lessons were given. `seen` is how the lesson reads for one of its
+ * posts: a post that has changed teacher reads the half before the date as its successor's (HandoverHistory.seenAsNow), and that is per post.
+ */
+export function lessonsByPost<T extends LessonOfClasses>(lessons: readonly T[], seen: (lesson: T, studentGroupId: string) => T = (lesson) => lesson): Map<string, T[]> {
+  const byPost = new Map<string, T[]>();
+  for (const lesson of lessons) {
+    for (const studentGroupId of classesAnswered(lesson)) {
+      const key = postKey(studentGroupId, lesson.subjectId);
+      const counted = seen(lesson, studentGroupId);
+      const list = byPost.get(key);
+      if (list) list.push(counted);
+      else byPost.set(key, [counted]);
+    }
+  }
+  return byPost;
+}
