@@ -367,6 +367,27 @@ describe("the comparison table", () => {
       expect(said).toHaveTextContent("Anna Ek");
     });
 
+    it("takes the nights out of the draft's count before the difference, and lists no wish under them; reads them off a candidate where the draft was not measured", () => {
+      const night = {
+        category: "AVAILABILITY",
+        code: "TEACHER_REST_SHORT_BY_LOCKS",
+        params: { day: 1, weeks: "ALL", minutes: 780 },
+        message: "Locked lessons leave …",
+        resourceNames: ["Anna Ek"],
+      };
+      const batch = { ...BATCH, candidates: [candidate(1, "KEEP", { notes: [night] })] };
+      state.overview = { latest: BATCH, batch, unplaced: null, draftNotes: [wish(1, ["Anna Ek"]), night] };
+      const { unmount } = render(<CandidatesPage />);
+      expect(wishesRow()[1]).toBe("scheduleCandidates.cell.wishes(0)scheduleCandidates.cell.delta(−scheduleCandidates.cell.wishCount(1))");
+      const said = () => screen.getByRole("heading", { name: "scheduleCandidates.table.nights" }).parentElement!;
+      expect(within(said()).getAllByRole("listitem")).toHaveLength(1);
+      unmount();
+
+      state.overview = { latest: BATCH, batch, unplaced: null, draftNotes: null };
+      render(<CandidatesPage />);
+      expect(within(said()).getAllByRole("listitem")).toHaveLength(1);
+    });
+
     it("counts each candidate's against the draft's, and names the teacher and the weekday under it", () => {
       state.overview = {
         latest: BATCH,
