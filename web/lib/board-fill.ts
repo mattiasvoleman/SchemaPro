@@ -294,8 +294,8 @@ export const BOARD_ROOM_NOT_ALLOWED = "BOARD_ROOM_NOT_ALLOWED";
 
 /** What a refused "Ta in" is, for the dialog to say and to offer the way on. */
 export type FillFailure =
-  /** The grundschema is not the one the proposal was made on: ask again. */
-  | { kind: "STALE" }
+  /** The grundschema is not the one the proposal was made on: ask again. `rules`: the lessons are, and a rule, a rast or a class list is not. */
+  | { kind: "STALE"; rules?: true }
   /** The judge refused a time it let through when the proposal was made (somebody laid something since): ask again. */
   | { kind: "REFUSED" }
   /**
@@ -308,7 +308,7 @@ export type FillFailure =
 
 export function fillFailureOf(error: unknown): FillFailure {
   if (!(error instanceof ApiError)) return { kind: "OTHER" };
-  if (error.code === BOARD_FILL_STALE) return { kind: "STALE" };
+  if (error.code === BOARD_FILL_STALE) return error.params?.["reason"] === "RULES" ? { kind: "STALE", rules: true } : { kind: "STALE" };
   if (error.code === MASTER_LESSON_REFUSED || error.code === BOARD_ROOM_NOT_ALLOWED) return { kind: "REFUSED" };
   if (error.status === 0 || error.status === 502 || error.status === 504) return { kind: "UNKNOWN" };
   return { kind: "OTHER" };

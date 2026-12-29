@@ -3186,6 +3186,7 @@
     "errors": {
       "proposeFailed": "The proposal could not be made. Try again.",
       "stale": "The schedule has changed since the proposal was made. Nothing was written. Propose again.",
+      "staleRules": "A rule, a break or a class list has changed since the proposal was made. Nothing was written. Propose again.",
       "refused": "A time the proposal laid is no longer let through. Nothing was written. Propose again.",
       "unknown": "The server's answer did not arrive, so it is not certain that the proposal was taken in. The board is read again: look at what stands, and propose again if something is missing.",
       "unknownRound": "No answer came from the server, so it is not certain that the round was taken in. The board is read again. If the round's bricks have left the tray it was taken in: go on to the next round. The version from before is in Versions.",

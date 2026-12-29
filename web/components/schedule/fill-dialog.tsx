@@ -785,7 +785,7 @@ export function FillDialog({ open, onClose, yearId, revision, groupById, subject
       // What the engine said of that week goes with it: "Ta in tar in det" is no sentence to leave beside a proposal that is gone.
       setAnswer(null);
       readBoardAgain();
-      setError({ text: found.kind === "STALE" ? t("errors.stale") : t("errors.refused"), stale: true });
+      setError({ text: found.kind === "STALE" ? (found.rules ? t("errors.staleRules") : t("errors.stale")) : t("errors.refused"), stale: true });
     } else {
       setError({ text: apiErrorText(failure, tCommon), stale: false });
     }

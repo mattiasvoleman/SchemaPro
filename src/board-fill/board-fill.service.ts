@@ -277,10 +277,47 @@ export function withOwn(lesson: SwapLesson, own: OwnOfLesson | undefined): SwapL
   };
 }
 
+/**
+ * The bricks on a day where their class has no lesson before a rast that asks for one, of all that stand in an answer of Fråga motorn, asked of them as Ta in asks what it writes. Taking one
+ * away can leave a later stretch of the day without its lesson before, so it is asked again until nothing is lost.
+ */
+export function unfedAfterARast(data: SwapData, taken: ReadonlyArray<{ brick: TrayBrick; landing: Landing }>): Array<{ brick: TrayBrick; className: string; rast: string }> {
+  const context = new SwapContext(data);
+  const found: Array<{ brick: TrayBrick; className: string; rast: string }> = [];
+  let left = [...taken];
+  for (;;) {
+    const landings = left.map((entry) => entry.landing);
+    const losses = context.rastLosses(landings, new Set(landings.map(({ lesson }) => lesson.id)));
+    const broken = left.flatMap((entry) => {
+      const { lesson, to } = entry.landing;
+      const loss = losses.find(
+        (other) => other.dayOfWeek === to.dayOfWeek && to.startMinutes >= other.stretch.after && [lesson.studentGroupId, ...lesson.extraGroupIds].some((id) => context.sharersOf(other.groupId).has(id)),
+      );
+      return loss ? [{ entry, loss }] : [];
+    });
+    if (broken.length === 0) return found;
+    for (const { entry, loss } of broken) found.push({ brick: entry.brick, className: context.groupName(loss.groupId), rast: loss.rast });
+    const gone = new Set(broken.map(({ entry }) => entry));
+    left = left.filter((entry) => !gone.has(entry));
+  }
+}
+
 export function stale(): ConflictException {
   return new ConflictException({
     message: 'Grundschemat har ändrats sedan förslaget gjordes. Läs om det och försök igen. Inget ändrades.',
     code: BOARD_FILL_STALE,
+  });
+}
+
+/**
+ * The same refusal where the finished week is what says no (the last check of Ta in). The year's lock is held from before the basis is compared, so no lesson has changed: a rule, a rast or
+ * a class list has, and `params.reason` lets the page say so.
+ */
+export function staleRules(): ConflictException {
+  return new ConflictException({
+    message: 'En regel, en rast eller en klasslista har ändrats sedan förslaget gjordes. Läs om det och försök igen. Inget ändrades.',
+    code: BOARD_FILL_STALE,
+    params: { reason: 'RULES' },
   });
 }
 
@@ -671,12 +708,15 @@ export class BoardFillService {
     const reads = new FillReads(data.lessons);
     await reads.warm(tx, data);
     const held: SwapLesson[] = [];
+    /** The bricks that stand in the answer, held or let through, each where it stands: what Ta in would write. */
+    const taken: Array<{ brick: TrayBrick; landing: Landing }> = [];
     for (const entry of standing) {
       const brick = byKey.get(entry.key);
       if (!brick) continue;
       const lesson = { ...withOwn(lessonOfBrick(brick), own.get(brick.lessonId ?? '')), dayOfWeek: entry.dayOfWeek, startMinutes: entry.startMinutes, endMinutes: entry.endMinutes, roomId: entry.roomId, isLocked: true, isGenerated: false };
       reads.add(lesson);
       held.push(lesson);
+      taken.push({ brick, landing: { lesson, to: { dayOfWeek: entry.dayOfWeek, startMinutes: entry.startMinutes, endMinutes: entry.endMinutes } } });
     }
     // "Max lektioner per dag", ämnesfördelningen, the teachers' days and the lesson a rast asks before it (OF_A_PROPOSAL): the week with the held bricks standing, and each laid one that was
     // let through standing for the next.
@@ -713,10 +753,15 @@ export class BoardFillService {
         continue;
       }
       accepted.push(landing);
+      taken.push({ brick, landing });
       reads.add({ ...lesson, dayOfWeek: entry.dayOfWeek, startMinutes: entry.startMinutes, endMinutes: entry.endMinutes, roomId: entry.roomId, isLocked: true, isGenerated: false });
       placed.push({ ...viewOf(brick), dayOfWeek: entry.dayOfWeek, startMinutes: entry.startMinutes, endMinutes: entry.endMinutes, roomId: entry.roomId, noRoom: entry.roomId === null, freeStarts: 0, rank: 1, costs: [] });
     }
-    return { placed, refused };
+    // A held brick was laid with the engine's bricks in mind: where the judge has refused one before a rast, what stood on it goes too. Without held bricks the order above has asked it.
+    const unfed = held.length > 0 && asksALessonBefore(data.rasts) ? unfedAfterARast(data, taken) : [];
+    for (const { brick, className, rast } of unfed) refused.push({ brick, refusals: [{ reason: 'RAST_BEFORE', params: { className, rast } }] });
+    const gone = new Set(unfed.map(({ brick }) => keyOf(brick)));
+    return { placed: placed.filter((entry) => !gone.has(entry.key)), refused };
   }
 
   private answer(
@@ -1005,9 +1050,9 @@ export class BoardFillService {
         const people = await this.masters.tellOnce(tx, requireSchoolId(user), told);
         endBatch(tx);
         // A day past the maximum now was not in the week the proposal read: someone else's lesson, or a maximum lowered since.
-        if (cap !== null && (await dayCapBrought(tx, capWorld, new ConflictReads(), heldBefore!, await readDays(), cap)).length > 0) throw stale();
+        if (cap !== null && (await dayCapBrought(tx, capWorld, new ConflictReads(), heldBefore!, await readDays(), cap)).length > 0) throw staleRules();
         // The same of ämnesfördelningen and the teachers' days: no write is refused for them, and a week made worse now was not so in the week the proposal read.
-        if ((await weekRulesBroughtByWrite(tx, user, dto.academicYearId, writes, stoodAt)) !== null) throw stale();
+        if ((await weekRulesBroughtByWrite(tx, user, dto.academicYearId, writes, stoodAt)) !== null) throw staleRules();
         await run?.record(tx, { laid: laid.map((entry) => entry.lessonId), moved: movedIds });
         // What this Ta in left the year as: the Ångra restores the version before it only while the year still holds this (grundschema-state.ts, g689 F1).
         return { academicYearId: dto.academicYearId, versionId, laid, moved: movedIds, told: people, after: await grundschemaState(tx, dto.academicYearId) };
