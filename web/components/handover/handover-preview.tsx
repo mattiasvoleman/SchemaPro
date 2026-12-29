@@ -7,6 +7,7 @@ import { engineMessage } from "@/lib/engine-message";
 import { periodDay } from "@/lib/period-note";
 import { problemSentence } from "@/lib/problem-sentences";
 import { NOTE_CODES, weekdayInSentence } from "@/lib/teacher-handover";
+import { useProblemCodes } from "@/lib/use-problem-codes";
 import type { HandoverConflictView, HandoverLessonRow, HandoverPreviewView } from "@/lib/teacher-handover-types";
 
 /*
@@ -24,6 +25,7 @@ export interface HandoverPreviewProps {
 }
 
 export function HandoverPreview({ preview, checking, onPosts, onLessons }: HandoverPreviewProps) {
+  useProblemCodes();
   const t = useTranslations("teacherHandover");
   const tCommon = useTranslations("common");
   const tEngine = useTranslations("engineMessages");

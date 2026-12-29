@@ -10,6 +10,7 @@ import { engineMessage } from "@/lib/engine-message";
 import { periodDay } from "@/lib/period-note";
 import { problemSentence } from "@/lib/problem-sentences";
 import { isActive, leftReason, startedInstant, weekdayInSentence } from "@/lib/teacher-handover";
+import { useProblemCodes } from "@/lib/use-problem-codes";
 import type { HandoverEarlierRun, HandoverRunData } from "@/lib/teacher-handover-types";
 
 /*
@@ -38,6 +39,7 @@ const BY_HAND = [
 ] as const;
 
 export function HandoverRunPanel({ run, writable, busy, onStop, onContinue, onUndo, onAsked }: HandoverRunPanelProps) {
+  useProblemCodes();
   const t = useTranslations("teacherHandover");
   const tCommon = useTranslations("common");
   const tEngine = useTranslations("engineMessages");
@@ -154,6 +156,7 @@ function phaseOf(run: Pick<HandoverRunData, "status" | "undoing">) {
 
 /** Why Ångra allt is not offered, or until when it is. */
 function HandoverUndoTerms({ run }: { run: Pick<HandoverRunData, "status" | "canUndo" | "undoRefused" | "undoUntil"> }) {
+  useProblemCodes();
   const t = useTranslations("teacherHandover");
   const tCommon = useTranslations("common");
   const locale = useLocale();
