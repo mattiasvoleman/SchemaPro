@@ -1,10 +1,11 @@
 import type { PrismaClient } from '@prisma/client';
+import { isRowId, type PlacementLock } from '../common/placement-locks';
 import { batchedQualificationSource, lessonQualificationFindings } from '../staffing/staffing-enforcement';
 import type { StaffingFinding, StaffingRole } from '../staffing/staffing-checks';
 import type { YearBounds } from '../staffing/teaching-weeks';
 import { lessonClashesOf } from '../supervision/lesson-clashes';
 import { ConflictReads } from './conflict-reads';
-import { availabilityResourceOf, corridorOfYear, gradeNumberingOf, holdsOfOtherSchools, lunchRefusalOf, type JudgeWorld, type LessonRefusalParams } from './lesson-judge';
+import { availabilityResourceOf, changeoverAlone, corridorOfYear, gradeNumberingOf, holdsOfOtherSchools, lunchRefusalOf, type JudgeWorld, type LessonRefusalParams } from './lesson-judge';
 import type { DayLesson, MasterLessonsService, MasterLessonConflict } from './master-lessons.service';
 import { readsOfTransaction } from './lunch-break-reads';
 
@@ -61,6 +62,18 @@ export interface TeacherChangeVerdict {
   obstacles: TeacherObstacle[];
   /** The class's break the lock would take on paper, as LUNCH_BREAK_TAKEN says it. */
   lunchTaken?: LessonRefusalParams;
+  /** The förläggningar the new teacher already holds then, of a lesson that goes: told, and never an obstacle (Generera refuses while the two stand). */
+  onPlacements?: PlacementLock[];
+}
+
+/** The rows the new teacher holds among `hits`: a lesson that goes is kept, so no changeover is asked of it against a row with a room (lesson-judge.ts changeoverAlone). */
+function rowsOfTeacher(hits: readonly MasterLessonConflict[], rows: ReadonlyMap<string, PlacementLock>): PlacementLock[] {
+  const found = new Set<PlacementLock>();
+  for (const hit of hits) {
+    const row = hit.kind === 'TEACHER' && hit.masterLessonId ? rows.get(hit.masterLessonId) : undefined;
+    if (row && !changeoverAlone(hit, row)) found.add(row);
+  }
+  return [...found];
 }
 
 const minutes = (time: Date): number => time.getUTCHours() * 60 + time.getUTCMinutes();
@@ -105,6 +118,9 @@ export async function judgeTeacherChanges(
       studentIds: lesson.participants.map((entry) => entry.studentId),
     })),
   );
+  // The year's förläggningar, where the caller gives them (Pröva): held beside the lessons, and told of the lessons that go.
+  const placed = world.placed && changes.some((change) => !change.parked && newTeachersOf(change).length > 0) ? await world.placed() : undefined;
+  const rowById = new Map((placed?.placements ?? []).map((row) => [row.id, row] as const));
   // Each weekday is read once, whole, and every later ask takes its own exclusions from it.
   const placedDays = new Set(changes.filter((change) => !change.parked && newTeachersOf(change).length > 0).map((change) => change.lesson.dayOfWeek));
   for (const weekday of placedDays) await reads.readDayWhole(world.academicYearId, weekday, () => masters.readWholeDay(tx, world.academicYearId, weekday));
@@ -149,10 +165,14 @@ export async function judgeTeacherChanges(
           startDate,
           endDate: lesson.endDate,
         },
-        { reads, corridor, excludeIds: sameDay.map((other) => other.id), alongside: sameDay },
+        { reads, corridor, excludeIds: sameDay.map((other) => other.id), alongside: sameDay, ...(placed ? { placed } : {}) },
       );
-      const mine = hits.filter((hit) => hit.kind === 'TEACHER' || (hit.kind === 'AVAILABILITY' && availabilityResourceOf(hit.message) === 'TEACHER'));
+      const mine = hits.filter(
+        (hit) => !(hit.masterLessonId && isRowId(hit.masterLessonId)) && (hit.kind === 'TEACHER' || (hit.kind === 'AVAILABILITY' && availabilityResourceOf(hit.message) === 'TEACHER')),
+      );
       hitsOf.set(index, mine);
+      const held = rowsOfTeacher(hits, rowById);
+      if (held.length > 0) verdict.onPlacements = held;
       for (const shift of shifts.filter((row) => theirs.includes(row.userId))) {
         const clashes = lessonClashesOf(
           { userId: shift.userId, dayOfWeek: shift.dayOfWeek, start: minutes(shift.startTime), end: minutes(shift.endTime), validFrom: day(shift.validFrom), validTo: day(shift.validTo) },
@@ -190,7 +210,10 @@ export async function judgeTeacherChanges(
 
     const stays = (hitsOf.get(index)?.length ?? 0) + verdict.obstacles.length > 0;
     verdict.ok = !stays;
-    if (stays) continue;
+    if (stays) {
+      delete verdict.onPlacements;
+      continue;
+    }
     if (!change.parked) moved.push({ ...lesson, teacherId: change.teacherId, coTeacherId: change.coTeacherId, startDate });
     if (!change.locks || change.parked) continue;
     // A lock takes the class's break from the whole lesson, as it stands now, and from the ones locked before it on that weekday.
@@ -241,4 +264,49 @@ export async function judgeTeacherChanges(
     verdicts[index]!.obstacles.unshift(...obstacles);
   }
   return verdicts;
+}
+
+/**
+ * The other way round: the förläggningar that go to the new teacher with their posts and that no lesson is written from, held against the lessons the teacher has already and Generera keeps.
+ * Asked only of a lesson whose hour is within an hour of one (the widest changeover a school can write), so a handover with none asks nothing.
+ */
+export async function rowsOnStandingLessons<T extends TeacherChangeLesson>(
+  tx: PrismaClient,
+  masters: Pick<MasterLessonsService, 'findConflicts' | 'readWholeDay'>,
+  world: Pick<JudgeWorld, 'academicYearId' | 'schoolId' | 'basis'>,
+  teacherId: string,
+  lessons: readonly T[],
+  moving: readonly PlacementLock[],
+): Promise<Array<{ lesson: T; row: PlacementLock }>> {
+  const reads = new ConflictReads();
+  const corridor = corridorOfYear(tx, world, reads);
+  const out: Array<{ lesson: T; row: PlacementLock }> = [];
+  for (const lesson of lessons) {
+    const startMinutes = minutes(lesson.startTime);
+    const endMinutes = minutes(lesson.endTime);
+    const near = moving.filter((row) => row.dayOfWeek === lesson.dayOfWeek && row.startMinutes < endMinutes + 60 && startMinutes < row.endMinutes + 60);
+    if (near.length === 0) continue;
+    // Each weekday is read once, not once a lesson (conflict-reads.ts readDayWhole).
+    await reads.readDayWhole(world.academicYearId, lesson.dayOfWeek, () => masters.readWholeDay(tx, world.academicYearId, lesson.dayOfWeek));
+    const hits = await masters.findConflicts(
+      tx,
+      world.basis,
+      { id: lesson.id, academicYearId: world.academicYearId, studentGroupId: lesson.studentGroupId, subjectId: lesson.subjectId },
+      {
+        dayOfWeek: lesson.dayOfWeek,
+        startMinutes,
+        endMinutes,
+        teacherId,
+        roomId: null,
+        extraGroupIds: [],
+        studentIds: [],
+        recurrence: lesson.recurrence,
+        startDate: lesson.startDate,
+        endDate: lesson.endDate,
+      },
+      { reads, corridor, placed: { placements: near, countedByRow: new Map() } },
+    );
+    for (const row of rowsOfTeacher(hits, new Map(near.map((entry) => [entry.id, entry])))) out.push({ lesson, row });
+  }
+  return out;
 }

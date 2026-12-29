@@ -10779,7 +10779,8 @@
         "REQ_CO_TEACHERS_DIFFER": "{post}: medlärare finns inte på alla lektioner. Posten fick ingen medlärare.",
         "BLOCK_MEMBERS_DIFFER": "Blocket {block}: posternas lektioner och veckor stämmer inte överens, så posterna lades utan block.",
         "TEACHER_NO_LONGER_ACTIVE": "Läraren {teacher} är inte längre aktiv men har kvar lektionen på {ref}. Den lämnas som den är.",
-        "ROOMS_NOT_ALLOWED": "{lessons, plural, one {En lektion i filen står} other {# lektioner i filen står}} i en sal som generatorn inte skulle välja. {kind, plural, =0 {} other {# av fel sort. }}{seats, plural, =0 {} other {# med för få platser. }}{years, plural, =0 {} other {# för andra årskurser. }}{lock, plural, =0 {} other {# mot skolans regler för salar. }}De importeras som filen har dem och är låsta, så Generera flyttar dem inte, och en sal som en annan post bara kan få kan göra nästa Generera omöjlig."
+        "ROOMS_NOT_ALLOWED": "{lessons, plural, one {En lektion i filen står} other {# lektioner i filen står}} i en sal som generatorn inte skulle välja. {kind, plural, =0 {} other {# av fel sort. }}{seats, plural, =0 {} other {# med för få platser. }}{years, plural, =0 {} other {# för andra årskurser. }}{lock, plural, =0 {} other {# mot skolans regler för salar. }}De importeras som filen har dem och är låsta, så Generera flyttar dem inte, och en sal som en annan post bara kan få kan göra nästa Generera omöjlig.",
+        "LESSON_ON_PLACEMENT": "{ref}: {resource, select, TEACHER {läraren har} ROOM {salen har} PUPILS {elever i klassen har} other {klassen har}} en förlagd lektion {near, select, 1 {så nära att ombytet eller tiden mellan lektionerna inte får plats} other {då}}: {subjectName} med {className}, {day, select, 1 {måndag} 2 {tisdag} 3 {onsdag} 4 {torsdag} 5 {fredag} other {dag {day}}} {start}–{end}. Generera vägrar så länge de krockar: flytta en av dem."
       },
       "posts": "{count, plural, one {# timplanspost skapas} other {# timplansposter skapas}}",
       "postsHint": "Härledda ur lektionerna. En timplanspost som redan finns ändras inte.",
@@ -14464,6 +14465,8 @@
       "DIRECT_ASK": "Skolan publicerar i läget Direkt och har inte svarat på om ändringar får nå familjerna. Frågan ställs när du startar.",
       "SHARED_LESSONS": "Samlästa lektioner går med när någon av klassernas poster väljs.",
       "TRAVEL_TIME_SHORT": "Efterträdaren får kort tid att gå mellan två byggnader.",
+      "LESSON_ON_PLACEMENT": "{subjectName} med {groupName} {day, select, 1 {på måndag} 2 {på tisdag} 3 {på onsdag} 4 {på torsdag} 5 {på fredag} other {dag {day}}} {start} {near, select, 1 {hamnar för efterträdaren så nära en förlagd lektion att tiden mellan lektionerna inte får plats} other {krockar för efterträdaren med en förlagd lektion}}: {placedSubject} med {placedClass} {placedStart}–{placedEnd}. Generera vägrar så länge de står så: flytta en av dem.",
+      "PLACEMENTS_CLASH": "Efterträdaren får två förlagda lektioner som krockar {day, select, 1 {på måndag} 2 {på tisdag} 3 {på onsdag} 4 {på torsdag} 5 {på fredag} other {dag {day}}}: {placedSubject} med {placedClass} {start}–{end} och {otherSubject} med {otherClass} {otherStart}–{otherEnd}. Generera vägrar så länge båda står: flytta en av dem.",
       "SUCCESSOR_ABSENT": "{count, plural, one {Efterträdaren är frånvarande vid # lektion från {first}. Den behöver en vikarie.} other {Efterträdaren är frånvarande vid # lektioner från {first}. De behöver vikarier.}}",
       "REFUSED_ON_WHOLE_YEAR": "Spärren bedömdes över hela läsåret, så den kan se annorlunda ut för den som får se hur tjänsten ändras under året.",
       "LUNCH_BREAK_TAKEN": "En klass får ingen lunchrast på papperet när lektionen blir skolans egen.",

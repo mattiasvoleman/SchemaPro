@@ -11,6 +11,9 @@ import { MasterLessonsService, type DayLesson } from '../calendar/master-lessons
 import type { VersionLesson } from '../calendar/schedule-versions.service';
 import { ConflictReads } from '../calendar/conflict-reads';
 import { exemptionsOf } from '../calendar/lesson-exemption';
+import { changeoverAlone, corridorOfYear, rowParamsOf, type JudgeWorld } from '../calendar/lesson-judge';
+import { readRowsOfYear } from '../calendar/lunch-break-reads';
+import { isRowId, YEAR_PLACEMENT_COUNTS } from '../common/placement-locks';
 import { loadRosters, gradeSpanOf, roomNeedsOf } from '../optimization/room-eligibility';
 import { roomReasonOf, type LayRoomReason } from '../board-tray/lay-room';
 import { roomLockRulesOf } from '../calendar/room-locks';
@@ -133,6 +136,8 @@ interface Loaded {
   ctx: PlanContext;
   /** What the pupils' basis and each group's years are read from (rostersOf). */
   year: { isActive: boolean; predecessorId: string | null };
+  /** The year has at least one förläggning: with none the import reads no rows. */
+  hasPlacements: boolean;
   schoolId: string;
   schoolName: string;
   mode: PublishMode;
@@ -441,6 +446,15 @@ export class ScheduleExchangeService {
     // The school's facts the clash rule reads, asked once for the whole file and not once per row.
     const reads = new ConflictReads();
     const accepted: Array<{ row: PlanRow; lesson: ResolvedLesson; fake: DayLesson }> = [];
+    // The förläggningar the lessons to be created stand on: said as a warning, and refused nothing (Generera refuses while the two stand).
+    const placed =
+      loaded.hasPlacements && resolved.some((r) => r !== null)
+        ? await readRowsOfYear(tx, { academicYearId: ctx.year.id, schoolId: loaded.schoolId }, reads)
+        : undefined;
+    const rowById = new Map((placed?.placements ?? []).map((lock) => [lock.id, lock] as const));
+    const onPlacements = new Map<PlanRow, Array<Record<string, string | number>>>();
+    // The corridor between two lessons, asked for the förläggningar only: Generera pads a lesson it keeps against a row without a room (changeoverAlone). The school's own lessons are refused as before.
+    const corridor = placed ? corridorOfYear(tx, { schoolId: loaded.schoolId, academicYearId: ctx.year.id, basis } as JudgeWorld, reads) : undefined;
     const existingLabel = (id: string): string => {
       const e = ctx.existing.find((x) => x.id === id);
       if (!e) return 'en annan lektion';
@@ -525,9 +539,15 @@ export class ScheduleExchangeService {
           startDate: r.from ? new Date(`${r.from}T00:00:00.000Z`) : null,
           endDate: r.to ? new Date(`${r.to}T00:00:00.000Z`) : null,
         },
-        { alongside: accepted.filter((a) => a.lesson.day === r.day).map((a) => a.fake), reads },
+        { alongside: accepted.filter((a) => a.lesson.day === r.day).map((a) => a.fake), reads, ...(placed ? { placed, corridor } : {}) },
       );
-      for (const c of conflicts) {
+      const onRows = conflicts.filter((c) => c.masterLessonId !== undefined && isRowId(c.masterLessonId) && !changeoverAlone(c, rowById.get(c.masterLessonId)!));
+      if (onRows.length > 0) {
+        const groups = new Set([r.group.id, ...r.extraGroups.map((g) => g.id)]);
+        onPlacements.set(row, rowParamsOf(onRows, rowById, groups, { startMinutes: r.startMin, endMinutes: r.endMin }, ctx.year.id));
+      }
+      // A row is never an obstacle, and a hit the corridor alone made is none either: the import has refused neither.
+      for (const c of conflicts.filter((hit) => hit.corridorMinutes === undefined && !(hit.masterLessonId !== undefined && isRowId(hit.masterLessonId)))) {
         const other = c.masterLessonId?.startsWith('import:')
           ? `${rows[Number(c.masterLessonId.slice(7))]?.ref ?? 'en tidigare rad'}`
           : c.masterLessonId
@@ -551,7 +571,6 @@ export class ScheduleExchangeService {
     //    that is left with no free stretch of the length. The row that tips it
     //    over (the last of the day, in file order) is the one refused.
     this.lunchPass(ctx, accepted);
-
     // 4. Timplansposter from the lessons the school will have.
     const stays = accepted.filter((a) => a.row.action === 'CREATE').map((a) => a.lesson);
     const unchangedRows = rows.filter((r) => r.action === 'UNCHANGED');
@@ -593,6 +612,17 @@ export class ScheduleExchangeService {
     const derived = deriveRequirements(final, ctx, touched);
     warnings.push(...derived.warnings);
     const { plans: requirements, newBlocks } = settleBlocks(derived.plans, ctx, warnings);
+    // The förläggningar last: only the first fifty warnings are shown, and those above say something of the whole file.
+    for (const [row, found] of onPlacements) {
+      if (row.action !== 'CREATE' || row.refusals.length > 0) continue;
+      for (const params of found) {
+        warnings.push({
+          code: 'LESSON_ON_PLACEMENT',
+          params: { ...params, ref: row.ref },
+          detail: `${row.ref}: lektionen krockar med en förlagd lektion (${params['subjectName']} med ${params['className']}, ${DAY_NAMES[Number(params['day'])]} ${params['start']}–${params['end']}). Generera vägrar så länge de krockar: flytta en av dem.`,
+        });
+      }
+    }
 
     // 5. Read the plan back.
     const unreadable = parsed.problems;
@@ -849,6 +879,8 @@ export class ScheduleExchangeService {
         predecessorId: true,
         gradeNumbering: true,
         school: { select: { name: true } },
+        // Whether the year has any förläggning: with none the import reads no rows.
+        _count: { select: YEAR_PLACEMENT_COUNTS },
       },
     });
     if (!year) throw new NotFoundException({ message: 'Läsåret finns inte.', code: ACADEMIC_YEAR_NOT_FOUND });
@@ -1008,6 +1040,7 @@ export class ScheduleExchangeService {
     return {
       ctx,
       year: { isActive: year.isActive, predecessorId: year.predecessorId },
+      hasPlacements: (year._count?.teachingRequirements ?? 0) + (year._count?.teachingBlocks ?? 0) > 0,
       schoolId: year.schoolId,
       schoolName: year.school.name,
       mode: await publishModeOf(tx, year.schoolId),
