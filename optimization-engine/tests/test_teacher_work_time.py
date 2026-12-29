@@ -32,6 +32,7 @@ from pydantic import ValidationError
 from app.config import Settings
 from app.exceptions import InvalidScheduleInputError
 from app.schemas.schedule import OptimizeScheduleRequest
+from app.solver import scheduler_solver
 from app.solver.scheduler_solver import SchedulerSolver
 
 #: 08:00-13:00. Five hours is four 60-minute lessons and an hour to eat in, so
@@ -450,6 +451,64 @@ class TestTheNightsRest:
         assert _reading(
             _solve(co_taught, [_at("08:30", 1)], **EVENING_WEEK)[0],
         ) == "FEASIBLE"
+
+
+    @pytest.fixture
+    def every_start(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        """A start every five minutes, so the boundary read is the rule's and not the lattice's (_start_step)."""
+        monkeypatch.setattr(scheduler_solver, "_start_step", lambda *_: 1)
+
+    @pytest.mark.usefixtures("every_start")
+    def test_a_lock_outside_the_grid_s_day_counts_by_its_own_times(self) -> None:
+        """An evening class until 22:00 on a day the grid closes at 18:00.
+
+        Cut to the grid it ended at 18:00, or was not there at all, and a
+        morning at 08:00 was taken for fourteen hours of rest where there were
+        ten.
+        """
+        for start in ("19:00:00", "17:00:00"):
+            evening = _payload(
+                rules=[_rule(minDailyRestMinutes=REST)],
+                lessons_per_week=1,
+                fixed_lessons=[_locked(start, "22:00:00")],
+            )
+
+            assert _reading(_solve(evening, [_at("08:55", 1)], SCHEDULE_DAYS="1,2")[0]) == "INFEASIBLE"
+            assert _reading(_solve(evening, [_at("09:00", 1)], SCHEDULE_DAYS="1,2")[0]) == "FEASIBLE"
+
+    @pytest.mark.usefixtures("every_start")
+    def test_a_lock_after_the_close_counts_beside_a_generated_lesson(self) -> None:
+        both = _payload(
+            rules=[_rule(minDailyRestMinutes=REST)],
+            lessons_per_week=2,
+            fixed_lessons=[_locked("19:00:00", "22:00:00")],
+        )
+
+        assert _reading(_solve(both, [_at("08:00"), _at("08:55", 1)], SCHEDULE_DAYS="1,2")[0]) == "INFEASIBLE"
+        assert _reading(_solve(both, [_at("08:00"), _at("09:00", 1)], SCHEDULE_DAYS="1,2")[0]) == "FEASIBLE"
+
+    @pytest.mark.usefixtures("every_start")
+    def test_a_lock_before_the_open_begins_the_morning_where_it_is(self) -> None:
+        early = _payload(
+            rules=[_rule(minDailyRestMinutes=725)],
+            lessons_per_week=1,
+            fixed_lessons=[_locked("06:00:00", "07:00:00", day_of_week=2)],
+        )
+
+        # 17:55 to 06:00 is twelve hours and five minutes, 18:00 to 06:00 twelve.
+        assert _reading(_solve(early, [_at("16:55")], SCHEDULE_DAYS="1,2")[0]) == "FEASIBLE"
+        assert _reading(_solve(early, [_at("17:00")], SCHEDULE_DAYS="1,2")[0]) == "INFEASIBLE"
+
+    def test_two_locks_outside_the_grid_that_break_the_rest_refuse_the_week(self) -> None:
+        # Nothing the solver places makes the night longer, and the refusal names the rule.
+        payload = _payload(
+            rules=[_rule(minDailyRestMinutes=REST)],
+            lessons_per_week=1,
+            fixed_lessons=[_locked("19:00:00", "22:00:00"), _locked("07:00:00", "08:00:00", day_of_week=2)],
+        )
+
+        assert _reading(_solve(payload, SCHEDULE_DAYS="1,2")[0]) == "INFEASIBLE"
+        assert "TEACHER_REST_CANNOT_BE_KEPT" in _conflict_codes(payload, SCHEDULE_DAYS="1,2")
 
 
 class TestWhatIsRefusedBeforeAnySolve:

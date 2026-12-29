@@ -5,7 +5,8 @@ THE BOARD HOLDS WHAT GENERERA HOLDS. A teacher's lunch inside its window and the
 to the engine's.
 
   * THE WORLDS are made here, seeded: one teacher with a lunch, a rest or both, a few lessons of theirs already standing (some co-taught, some
-    every other week), sometimes a weekly reservation, and one lesson to lay. A few more are written, where an edge decides.
+    every other week, in some schools before the day opens or in the evening), sometimes a weekly reservation, and one lesson to lay. A few more
+    are written, where an edge decides.
   * THE VERDICT IS THE ENGINE'S: the model built from the request the gateway's own builder makes of the world
     (board-teacher-times-requests.json, written by src/optimization/teacher-times-request.engine.spec.ts), the one lesson pinned to each place
     asked and solved.
@@ -40,6 +41,8 @@ DAYS = (1, 2, 3, 4, 5)
 #: Where a lesson of the teacher stands or is asked to lie: around the lunch, and at both ends of the day.
 STARTS = (8 * 60, 8 * 60 + 30, 10 * 60 + 40, 11 * 60, 11 * 60 + 20, 12 * 60, 12 * 60 + 30, 14 * 60, 16 * 60, 17 * 60)
 LENGTHS = (40, 60, 80)
+#: Lessons the grid's 08:00-18:00 does not hold, or not whole: before it opens, across its close, and in the evening.
+OUTSIDE = ((6 * 60 + 30, 7 * 60 + 30), (7 * 60, 7 * 60 + 50), (17 * 60, 19 * 60), (18 * 60, 20 * 60), (19 * 60, 21 * 60 + 30), (20 * 60, 22 * 60))
 
 
 def _overlaps(a: tuple[int, int], b: tuple[int, int]) -> bool:
@@ -66,6 +69,13 @@ def _case(rng: random.Random) -> dict:
         if any(lock[0] == o[0] and _weeks_meet(lock[3], o[3]) and _overlaps((lock[1], lock[2]), (o[1], o[2])) for o in locks):
             continue
         locks.append(lock)
+    # A school with evening classes, or an early lesson: they shorten the night by their own times.
+    if rng.random() < 0.35:
+        for _ in range(rng.randint(1, 3)):
+            start, end = rng.choice(OUTSIDE)
+            lock = [rng.choice(DAYS), start, end, "A" if weekly else rng.choice("AAOE")]
+            if not any(lock[0] == o[0] and _weeks_meet(lock[3], o[3]) and _overlaps((start, end), (o[1], o[2])) for o in locks):
+                locks.append(lock)
     # A weekly reservation of the teacher's, clear of their lessons: it takes the lunch and shortens no night.
     reserved: list[list] = []
     if rng.random() < 0.3:
@@ -99,6 +109,12 @@ WRITTEN = [
      "asked": [[2, 480], [2, 535], [2, 540], [1, 480], [3, 480]]},
     # The evening of the odd weeks shortens no morning of the even ones.
     {"lunch": None, "rest": 960, "minutes": 60, "locks": [[1, 960, 1020, "O"], [2, 720, 780, "E"]], "reserved": [], "asked": [[2, 480]]},
+    # An evening class until 22:00: 09:00 is the first morning of eleven hours.
+    {"lunch": None, "rest": 660, "minutes": 60, "locks": [[1, 1140, 1320, "A"]], "reserved": [], "asked": [[2, 480], [2, 535], [2, 540]]},
+    # One that began inside the day and ends the same.
+    {"lunch": None, "rest": 660, "minutes": 60, "locks": [[1, 1020, 1320, "A"]], "reserved": [], "asked": [[2, 535], [2, 540]]},
+    # A lesson from 07:00: fourteen hours before it the last lesson of the evening before has ended at 17:00.
+    {"lunch": None, "rest": 840, "minutes": 60, "locks": [[2, 420, 470, "A"]], "reserved": [], "asked": [[1, 960], [1, 965]]},
 ]
 
 

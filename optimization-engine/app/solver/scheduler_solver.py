@@ -15929,7 +15929,6 @@ class SchedulerSolver:
                     registry,
                     rule,
                     group,
-                    locked_busy,
                     day_vars,
                     teacher_days,
                     week_locks=week_locks,
@@ -16220,11 +16219,10 @@ class SchedulerSolver:
         registry: AssumptionRegistry,
         rule: AnonymousTeacherWorkRule,
         group: list[LessonDecision],
-        locked_busy: dict[tuple[UUID, int], list[tuple[int, int]]],
         day_vars: dict[str, cp_model.IntVar],
         teacher_days: dict[tuple[UUID, int], _TeacherDay],
         *,
-        week_locks: _TeacherWeekLocks | None = None,
+        week_locks: _TeacherWeekLocks,
     ) -> None:
         """Hours between the end of one teaching day and the start of the next.
 
@@ -16252,10 +16250,17 @@ class SchedulerSolver:
         two constants — which is a refusal the literal can name, rather than one
         nothing in the model would have made.
 
+        BY THE LOCK'S OWN TIMES, not clipped to the day the grid teaches: a
+        lesson locked until 20:00 ends the teacher's day at 20:00, and one
+        locked from 07:00 begins it at 07:00 (_teacher_locked_edges). The
+        clipped window keeps a generated lesson out of a lock's way; counted as
+        the night's edge it gave an evening class two hours of rest it took.
+
         A WEEK THE GRID CANNOT BREAK. With the engine's own 08:00-18:00 day the
-        closed night is fourteen hours, so eleven hours of rest can never bind:
-        the rule bites exactly where a school's configured day runs longer than
-        the night the rest asks for, which is why 660 minutes is a safe
+        closed night is fourteen hours, so eleven hours of rest can never bind
+        between two generated lessons: the rule bites where a school's
+        configured day runs longer than the night the rest asks for, or where a
+        lesson is locked outside the day, which is why 660 minutes is a safe
         suggestion for a grundskola and a real constraint for a school teaching
         into the evening. Stated here because a rule that holds vacuously is
         worth knowing about before somebody measures its cost and finds none.
@@ -16277,8 +16282,17 @@ class SchedulerSolver:
         weeks = week_parts(
             group,
             _parity,
-            others=week_locks.weeks(rule.teacher_id) if week_locks is not None else (),
+            others=week_locks.weeks(rule.teacher_id),
         )
+        edges_of = {
+            week: self._teacher_locked_edges(
+                [
+                    fixed for fixed in week_locks.of(rule.teacher_id)
+                    if week is None or meet(weeks_of(fixed), week)
+                ],
+            )
+            for week, _part in weeks
+        }
         bounds_of = {
             week: [
                 self._teacher_day_bounds(
@@ -16304,14 +16318,10 @@ class SchedulerSolver:
                 resource_ids=[rule.id],
             )
             for week, bounds in bounds_of.items():
-                busy = (
-                    locked_busy
-                    if week is None or week_locks is None
-                    else week_locks.busy(week)
-                )
+                edges = edges_of[week]
                 enforce = [literal]
                 ends = self._teacher_locked_edge(
-                    model, rule.teacher_id, day_index, bounds[day_index], busy,
+                    model, rule.teacher_id, day_index, bounds[day_index], edges,
                     latest=True,
                 )
                 if ends is None:
@@ -16319,7 +16329,7 @@ class SchedulerSolver:
                     enforce.append(bounds[day_index].works)
                 starts = self._teacher_locked_edge(
                     model, rule.teacher_id, day_index + 1, bounds[day_index + 1],
-                    busy, latest=False,
+                    edges, latest=False,
                 )
                 if starts is None:
                     starts = bounds[day_index + 1].first
@@ -16328,13 +16338,37 @@ class SchedulerSolver:
                     ends + rest_slots <= starts + _night_pad_slots(self._grid, day_index),
                 ).OnlyEnforceIf(enforce)
 
+    def _teacher_locked_edges(
+        self, fixed_lessons: list[FixedLesson],
+    ) -> dict[int, tuple[int, int]]:
+        """day index -> the first start and the last end of one teacher's locked lessons.
+
+        In absolute slots, by the lessons' own times rounded outward and NOT
+        clipped to the day the grid teaches: below the day's first slot for a
+        lesson before it, past its last for one after it. A lesson with no
+        length, or on a weekday the grid does not teach, gives no edge.
+        """
+        grid = self._grid
+        edges: dict[int, tuple[int, int]] = {}
+        for fixed in fixed_lessons:
+            if fixed.day_of_week not in grid.schedule_days:
+                continue
+            opens, closes = _fixed_lesson_offsets(fixed, grid)
+            if closes <= opens:
+                continue
+            day_index = grid.day_index(fixed.day_of_week)
+            base = day_index * grid.slots_per_day
+            start, end = edges.get(day_index, (base + opens, base + closes))
+            edges[day_index] = (min(start, base + opens), max(end, base + closes))
+        return edges
+
     def _teacher_locked_edge(
         self,
         model: cp_model.CpModel,
         teacher_id: UUID,
         day_index: int,
         bounds: _TeacherDay,
-        locked_busy: dict[tuple[UUID, int], list[tuple[int, int]]],
+        edges: dict[int, tuple[int, int]],
         *,
         latest: bool,
     ) -> cp_model.IntVar | None:
@@ -16346,24 +16380,26 @@ class SchedulerSolver:
         uses the day's own end and guards it with `works`, since a day with
         nothing locked may hold no lesson at all.
         """
-        windows = locked_busy.get((teacher_id, day_index))
-        if not windows:
+        if day_index not in edges:
             return None
+        start, end = edges[day_index]
+        lock = end if latest else start
         slots_per_day = self._grid.slots_per_day
         base = day_index * slots_per_day
         folded = model.NewIntVar(
-            base,
-            base + slots_per_day,
+            min(base, lock),
+            max(base + slots_per_day, lock),
             f"tlocked{'end' if latest else 'start'}_{teacher_id}_{day_index}",
         )
+        # A day with no generated lesson stands at the grid's edge
+        # (_teacher_day_bounds): an evening's last end at its open, a morning's
+        # first start at its close. A lock past that edge on the other side is
+        # folded under it, and either way the night is then a whole day or more,
+        # longer than any rest a rule may ask (1320 minutes).
         if latest:
-            model.AddMaxEquality(
-                folded, [bounds.last, max(end for _start, end in windows)],
-            )
+            model.AddMaxEquality(folded, [bounds.last, lock])
         else:
-            model.AddMinEquality(
-                folded, [bounds.first, min(start for start, _end in windows)],
-            )
+            model.AddMinEquality(folded, [bounds.first, lock])
         return folded
 
     def _add_stretch_objective(
@@ -17929,6 +17965,13 @@ def _clock_minutes(value: str) -> int:
     return hours * 60 + minutes
 
 
+def _fixed_lesson_offsets(fixed: FixedLesson, grid: TimeGrid) -> tuple[int, int]:
+    """A fixed lesson's [start, end) in slots from its day's first, rounded outward and not clipped: below 0 before the day opens, past its length after it closes."""
+    start = _hhmmss_to_minutes(fixed.start_time) - grid.day_start_minutes
+    end = _hhmmss_to_minutes(fixed.end_time) - grid.day_start_minutes
+    return start // grid.slot_minutes, -(-end // grid.slot_minutes)
+
+
 def _fixed_lesson_window(fixed: FixedLesson, grid: TimeGrid) -> tuple[int, int] | None:
     """Absolute slot window blocked by a fixed lesson, rounded outward.
 
@@ -18171,6 +18214,11 @@ def _start_step(request: OptimizeScheduleRequest, grid: TimeGrid) -> int:
         if window is not None:
             day_offset = window[0] // slots_per_day * slots_per_day
             values.extend((window[0] - day_offset, window[1] - day_offset))
+    # A teacher's rest is counted from a lock's own times, past the day's hours too (_teacher_locked_edges): those bound a start as `last` and `first` do.
+    if any(rule.min_daily_rest_minutes is not None for rule in request.teacher_work_rules):
+        for fixed in request.fixed_lessons:
+            if fixed.day_of_week in grid.schedule_days:
+                values.extend(_fixed_lesson_offsets(fixed, grid))
     for previous in request.previous_lessons:
         try:
             values.append(grid.parse_hhmmss(previous.start_time))
