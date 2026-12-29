@@ -40,7 +40,7 @@ import {
 } from './engine-timing';
 import { fromNioarig, toNioarig, toNioarigSpan, type GradeNumbering } from '../common/grade-numbering';
 import { dayNumberingOf, yearNumberingOf } from '../common/year-numbering';
-import { coveringGroups, lessonKindOf } from './locked-coverage';
+import { answeringOrOwn, coveringGroups, lessonKindOf } from './locked-coverage';
 import { besideInYear, besidePostView, lessonsBesidePost, type SharedWeeks, type WeeklyLesson } from './lessons-beside-post';
 import type { BesidePostView, HandoverPostView, OverPostView } from './interfaces/week-check.interface';
 import { demandLeftOf, judgeDemandOf } from './post-demand';
@@ -3917,6 +3917,7 @@ export class OptimizationProxyService {
     // For the DEMAND only: the fixed lessons the engine plans around keep the teachers on their rows, who are the ones in those weeks.
     const history = await readHandoverHistory(tx, rawRequirements);
     const preservedByDemand = lessonsByPost(preservedLessons, (lesson, studentGroupId) => history.seenAsNow(lesson, studentGroupId));
+    const kindOfPreserved = (lesson: (typeof preservedLessons)[number]): string => lessonKindOf(lessonMinutes(lesson.startTime, lesson.endTime), lesson.teacherId);
 
     // The lessons still to place, one length each (locked-coverage.ts): a
     // uniform requirement loses one lesson per covering lock, as it always
@@ -3940,17 +3941,22 @@ export class OptimizationProxyService {
     // lessonTeacherIds).
     const releasedTeachersOf = new Map<string, (string | null)[]>();
     // The kept lessons that run some of their post's weeks and answer none of it: the post is laid in full beside them, and the check before a run says so.
-    const besideOfPosts: { groupName: string; subjectName: string; beside: { lesson: WeeklyLesson & { startTime: Date; endTime: Date }; weeks: SharedWeeks }[] }[] = [];
+    const besideOfPosts: {
+      groupName: string;
+      subjectName: string;
+      studentGroupId: string;
+      beside: { lesson: WeeklyLesson & { studentGroupId: string; startTime: Date; endTime: Date }; weeks: SharedWeeks }[];
+    }[] = [];
     const overPosts: OverPostView[] = [];
     for (const r of rawRequirements) {
       // A förläggning never covers as a lock does: a pair of odd and even
       // rows is one lesson between them (placedMinutes, below).
       // Halvor av en lektion som delats från en vecka svarar posten tillsammans (coveringGroups).
       const kept = (preservedByDemand.get(`${r.studentGroupId}:${r.subjectId}`) ?? []).filter((lesson) => !placedIds.has(lesson.id));
-      const answering = coveringGroups(kept, r, (lesson) => lessonKindOf(lessonMinutes(lesson.startTime, lesson.endTime), lesson.teacherId));
+      const answering = coveringGroups(kept, r, kindOfPreserved);
       const covering = answering.map((group) => group[0]!);
       const beside = lessonsBesidePost(kept, answering, r);
-      if (beside.length > 0) besideOfPosts.push({ groupName: nameById.get(r.studentGroupId) ?? '', subjectName: r.subject?.name ?? '', beside });
+      if (beside.length > 0) besideOfPosts.push({ groupName: nameById.get(r.studentGroupId) ?? '', subjectName: r.subject?.name ?? '', studentGroupId: r.studentGroupId, beside });
       const over = overBySharing(covering, r);
       if (over) {
         overPosts.push({
@@ -3987,9 +3993,10 @@ export class OptimizationProxyService {
     }
     // The läsår's days are read only when there is such a lesson: one with no week of its own in the year gives no week too many.
     const daysOfYear = besideOfPosts.length > 0 ? await tx.academicYear.findUnique({ where: { id: academicYearId }, select: { startDate: true, endDate: true } }) : null;
-    const besidePosts: BesidePostView[] = besideOfPosts.flatMap(({ groupName, subjectName, beside }) => {
+    const besidePosts: BesidePostView[] = besideOfPosts.flatMap(({ groupName, subjectName, studentGroupId, beside }) => {
       const inYear = daysOfYear ? besideInYear(beside, daysOfYear) : beside;
-      return inYear.length > 0 ? [besidePostView(groupName, subjectName, inYear)] : [];
+      const filedUnder = (lesson: { studentGroupId: string }) => (isSharedInto(lesson, { studentGroupId }) ? (nameById.get(lesson.studentGroupId) ?? '') : undefined);
+      return inYear.length > 0 ? [besidePostView(groupName, subjectName, inYear, filedUnder)] : [];
     });
     // Överlämningen: the posts that change teacher ahead, by name. The school's day is read only for a year that has a handed-over post.
     let handovers: HandoverPostView[] = [];
@@ -3999,10 +4006,13 @@ export class OptimizationProxyService {
       handovers = handoverViews(history, today, (id) => nameById.get(id) ?? '', (id) => subjectNames.get(id) ?? '');
     }
     const demandOf = new Map(rawRequirements.map((r) => [r.id, `${r.studentGroupId}:${r.subjectId}`]));
+    const rowById = new Map(rawRequirements.map((r) => [r.id, r]));
+    // The lessons that hold a member's post back in its block (answeringOrOwn): what judgeBlocks counts and what the refusal may name.
+    const holding = (id: string) => answeringOrOwn(preservedByDemand.get(demandOf.get(id) ?? '') ?? [], rowById.get(id)!, kindOfPreserved);
     const blocks = judgeBlocks(
       rawRequirements,
       (id) => remainingOf.get(id)?.length ?? 0,
-      (id) => preservedByDemand.get(demandOf.get(id) ?? '')?.length ?? 0,
+      (id) => holding(id).length,
       links,
     );
 
@@ -4022,7 +4032,6 @@ export class OptimizationProxyService {
     const linkRowsOf = new Map<string, (typeof rawRequirements)[number][]>();
     let sameTimesRefusal: HttpException | null = null;
     const followerIds = new Set(links.map((link) => link.followerBlockId));
-    const rowById = new Map(rawRequirements.map((r) => [r.id, r]));
     // Halvklasser: a half's class, so one subject read by the halves in turn
     // can be held for the whole class (same-times.ts, holdsClass).
     const halfOfById = new Map(allGroups.map((group) => [group.id, group.halfOfId ?? null]));
@@ -4112,7 +4121,7 @@ export class OptimizationProxyService {
     const entryOf = (
       r: (typeof rawRequirements)[number],
       remainingLengths: readonly number[],
-      locks: readonly { dayOfWeek: number }[],
+      locks: NonNullable<ReturnType<typeof preservedByDemand.get>>,
       sent: boolean,
       // A shared post's lessons' teachers in remainingLengths' order, when not teachersLeftOf's (the released form).
       teachersOf?: readonly (string | null)[],
@@ -4193,8 +4202,9 @@ export class OptimizationProxyService {
         effectiveDistribution(r, r.subject),
         bySubject ? effectiveDistribution(bySubject, bySubject.subject) : null,
       );
+      // Samläsning: a lesson of another class that answers nothing of the post is no locked day of it (answeringOrOwn).
       const lockedDays = hasDistributionRule(rule)
-        ? locks.map((lesson) => lesson.dayOfWeek as DayOfWeek).sort((a, b) => a - b)
+        ? answeringOrOwn(locks, r, kindOfPreserved).map((lesson) => lesson.dayOfWeek as DayOfWeek).sort((a, b) => a - b)
         : [];
       heldWindowsOf.set(anonId(requirementAnonMap, r.id), [r, ...(linkRowsOf.get(r.id) ?? [])].map(windowOf));
       return [
@@ -5285,7 +5295,7 @@ export class OptimizationProxyService {
       const into = memberIds
         .flatMap((id) => {
           const member = rowById.get(id)!;
-          return (preservedByDemand.get(demandOf.get(id) ?? '') ?? []).filter((lesson) => isSharedInto(lesson, member)).map((lesson) => ({ member, lesson }));
+          return holding(id).filter((lesson) => isSharedInto(lesson, member)).map((lesson) => ({ member, lesson }));
         })
         .sort((a, b) => a.lesson.dayOfWeek - b.lesson.dayOfWeek || a.lesson.startTime.getTime() - b.lesson.startTime.getTime() || (a.member.studentGroupId < b.member.studentGroupId ? -1 : 1));
       const [first] = into;

@@ -70,7 +70,15 @@ function BesidePosts({ posts, limit }: { posts: BesidePost[]; limit?: number }) 
         <ul className="list-disc space-y-0.5 pl-5">
           {shown.map(({ post, lesson }, index) => (
             <li key={index}>
-              {t("beside.entry", { subject: post.subjectName, group: post.groupName, day: tDays(String(lesson.dayOfWeek)), start: lesson.startTime, end: lesson.endTime, weeks: weeks(lesson) })}
+              {t(lesson.className ? "beside.sharedEntry" : "beside.entry", {
+                subject: post.subjectName,
+                group: post.groupName,
+                day: tDays(String(lesson.dayOfWeek)),
+                start: lesson.startTime,
+                end: lesson.endTime,
+                weeks: weeks(lesson),
+                ...(lesson.className ? { className: lesson.className } : {}),
+              })}
             </li>
           ))}
         </ul>

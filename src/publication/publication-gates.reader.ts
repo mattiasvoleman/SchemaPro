@@ -250,10 +250,15 @@ export async function sharedOverFinding(
     // The most lessons in a week that one of the shared lessons runs in: odd and even weeks, and halves of the year, are told apart by the week.
     const most = Math.max(0, ...shared.map((entry) => mostLessonsInAWeek(entry, held, post, year)));
     if (most <= post.lessonsPerWeek) continue;
-    const beside = shared
-      .map(({ lesson }) => lesson)
-      .sort((a, b) => a.dayOfWeek - b.dayOfWeek || a.startTime.localeCompare(b.startTime))
-      .map((lesson) => `${lesson.groupName} ${WEEKDAY[lesson.dayOfWeek] ?? lesson.dayOfWeek} ${lesson.startTime}–${lesson.endTime}`);
+    // The halves of a lesson cut from a week stand on the same class, day and time: named once.
+    const beside = [
+      ...new Set(
+        shared
+          .map(({ lesson }) => lesson)
+          .sort((a, b) => a.dayOfWeek - b.dayOfWeek || a.startTime.localeCompare(b.startTime))
+          .map((lesson) => `${lesson.groupName} ${WEEKDAY[lesson.dayOfWeek] ?? lesson.dayOfWeek} ${lesson.startTime}–${lesson.endTime}`),
+      ),
+    ];
     entries.push({
       label: `${shared[0]!.lesson.subjectName} · ${post.studentGroup.name}: ${most} lektioner i veckan, posten ger ${post.lessonsPerWeek} (samläst med ${beside.join(', ')})`,
       groupId: post.studentGroupId,

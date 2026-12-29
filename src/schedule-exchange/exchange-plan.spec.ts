@@ -441,6 +441,11 @@ describe('deriveRequirements', () => {
     ]);
   });
 
+  it('counts a lesson once for its own class when that class also stands among the extra ones (samläsning)', () => {
+    const { plans } = deriveRequirements([fin({ extraGroupIds: ['g-7a'] })], context(), touched);
+    expect(plans.map((plan) => [plan.groupName, plan.lessonsPerWeek])).toEqual([['7A', 1]]);
+  });
+
   it('derives no post for a class that only sits another’s lesson, and leaves out one that runs other weeks than the class’s own (samläsning)', () => {
     const alone = deriveRequirements([fin({ extraGroupIds: ['g-7b'] })], context(), touched);
     expect(alone.plans.map((plan) => plan.groupName)).toEqual(['7A']);

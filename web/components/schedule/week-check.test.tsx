@@ -507,6 +507,15 @@ describe("the posts a run would lay in full beside lessons it does not count", (
     expect(screen.queryByRole("dialog")).toBeNull();
   });
 
+  it("names the class a shared lesson is filed under, so that the class that does not see it under itself can find it", () => {
+    const shared = [{ groupName: "7B", subjectName: "Matematik", lessons: [{ ...lesson, recurrence: "ODD_WEEKS" as const, className: "7A" }] }];
+    render(<WeekCheckPanel {...props(result({ skipped: [], besidePosts: shared }))} />);
+
+    expect(rows(screen.getByRole("region", { name: "weekCheck.title" }))).toEqual([
+      "weekCheck.beside.sharedEntry(Matematik|7B|days.2|10:00|11:00|weekCheck.beside.odd|7A)",
+    ]);
+  });
+
   it("asks about them before a run on a week that can be laid, in their own words and with the same rows", () => {
     render(<WeekCheckPanel {...props(result({ besidePosts }), { asking: true })} />);
     const dialog = screen.getByRole("dialog");

@@ -94,7 +94,8 @@ export interface AiEngineWeekCheckResponse {
 export interface BesidePostView {
   groupName: string;
   subjectName: string;
-  lessons: Array<{ dayOfWeek: number; startTime: string; endTime: string; recurrence: 'ALL_WEEKS' | 'ODD_WEEKS' | 'EVEN_WEEKS'; from: string | null; to: string | null }>;
+  /** `className` only on a lesson filed under another class, which the post's class sits too (samläsning). */
+  lessons: Array<{ dayOfWeek: number; startTime: string; endTime: string; recurrence: 'ALL_WEEKS' | 'ODD_WEEKS' | 'EVEN_WEEKS'; from: string | null; to: string | null; className?: string }>;
 }
 
 /** A post whose class gets more lessons than it gives, some of them lessons of another class that the class sits too (samläsning). Information: nothing is refused. */

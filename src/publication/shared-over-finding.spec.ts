@@ -64,6 +64,17 @@ describe('sharedOverFinding', () => {
     expect(tx.teachingRequirement.findMany).toHaveBeenCalledWith(expect.objectContaining({ where: { academicYearId: YEAR.id, studentGroupId: { in: ['7b'] } } }));
   });
 
+  it('names a shared lesson cut into halves of the year once: the halves stand on the same class, day and time', async () => {
+    const found = await finding([
+      shared({ id: 'autumn', endDate: '2026-12-18' }),
+      shared({ id: 'spring', startDate: '2027-01-11' }),
+      own('a', { dayOfWeek: 2 }),
+      own('b', { dayOfWeek: 3 }),
+    ]);
+
+    expect(found.entries!.map((entry) => entry.label)).toEqual(['Matematik · 7B: 3 lektioner i veckan, posten ger 2 (samläst med 7A mån 08:00–09:00)']);
+  });
+
   it.each([
     ['the class’s own and the shared lesson make what the post gives', [shared(), own('a', { dayOfWeek: 2 })]],
     ['the odd and the even week each hold what the post gives', [shared({ recurrence: 'ODD_WEEKS' }), own('a', { dayOfWeek: 2, recurrence: 'EVEN_WEEKS' }), own('b', { dayOfWeek: 3 })]],

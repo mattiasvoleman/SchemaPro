@@ -3782,6 +3782,30 @@ describe('OptimizationProxyService', () => {
       ]);
     });
 
+    it('names the class a lesson is filed under, where the post’s class sits it as an extra group, and not on the class’s own', async () => {
+      const other = '99999999-9999-4999-8999-999999999991';
+      arrange({
+        requirements: [
+          requirement({ subject: { requiredRoomTypeId: 'room-type-lab', name: 'Fysik' } }),
+          requirement({ id: '99999999-9999-4999-8999-999999999992', studentGroupId: other, subject: { requiredRoomTypeId: 'room-type-lab', name: 'Fysik' } }),
+        ],
+        groups: [
+          { id: GROUP_ID, gradeLevel: 7, kind: 'CLASS', halfOfId: null, replacesSubjectId: null, name: '7A' },
+          { id: other, gradeLevel: 7, kind: 'CLASS', halfOfId: null, replacesSubjectId: null, name: '7B' },
+        ],
+        lockedLessons: [lockedLesson({ recurrence: 'ODD_WEEKS', extraGroups: [{ studentGroupId: other }] })],
+      });
+
+      const prepared = await service.prepareSchedule(tx as unknown as PrismaClient, ACADEMIC_YEAR, testUser());
+
+      if (!prepared.ready) throw new Error('refused');
+      expect(prepared.besidePosts.map((post) => [post.groupName, post.lessons.map((lesson) => lesson.className)])).toEqual([
+        ['7A', [undefined]],
+        ['7B', ['7A']],
+      ]);
+      expect(prepared.besidePosts[0]!.lessons[0]).not.toHaveProperty('className');
+    });
+
     it('tells it nothing where every kept lesson covers its post, or is a half of one that does', async () => {
       arrange({
         lockedLessons: [
@@ -7316,6 +7340,102 @@ describe('OptimizationProxyService', () => {
         expect(payload.fixedLessons).toHaveLength(1);
       });
 
+      it('gives the extra class no locked day of a lesson that answers nothing of its post (other weeks, part of the year), and its own class its day as before', async () => {
+        const subject = { requiredRoomTypeId: null, maxLessonsPerDay: 1 };
+        for (const window of [{ recurrence: 'ODD_WEEKS' }, { startDate: new Date('2026-08-18'), endDate: new Date('2026-12-18') }]) {
+          http.post.mockClear();
+          arrange({ requirements: both({ subject }, { subject }), lockedLessons: [shared({ dayOfWeek: 4, ...window })] });
+
+          const payload = await sent();
+
+          expect(payload.requirements[0]).toMatchObject({ lessonsPerWeek: 3, lockedDays: [4] });
+          expect(payload.requirements[1]).toMatchObject({ lessonsPerWeek: 3 });
+          expect(payload.requirements[1]).not.toHaveProperty('lockedDays');
+        }
+      });
+
+      it('reads a lesson for each class by that class’s post’s own handover: a half before the date is the successor’s on the post that changed teacher', async () => {
+        const BO = '99999999-aaaa-4aaa-8aaa-999999999999';
+        const SUCCESSOR = '44444444-aaaa-4aaa-8aaa-444444444445';
+        const FROM = new Date('2026-11-02T00:00:00.000Z');
+        const UNTIL = new Date('2026-11-01T00:00:00.000Z');
+        // 7B's post: the lead two and the successor one, which was Bo's until the date. The lesson 7A and 7B sit is cut there: Bo's half, then the successor's.
+        arrange({
+          requirements: both({}, { shares: [{ teacherId: SUCCESSOR, lessons: 1, minutes: 60 }], _count: { handoverPosts: 1 } }),
+          lockedLessons: [shared({ id: 'before', teacherId: BO, endDate: UNTIL }), shared({ id: 'after', teacherId: SUCCESSOR, startDate: FROM })],
+        });
+        tx.teacherHandoverPost.findMany.mockResolvedValue([
+          { requirementId: EXTRA_REQ_ID, fromDate: FROM, fromTeacherId: BO, toTeacherId: SUCCESSOR, beforeTeacherId: TEACHER_ID, beforeCoTeacherId: null, shares: [{ teacherId: BO, lessons: 1, minutes: 60 }] },
+        ]);
+
+        const payload = await sent();
+
+        // The shared lesson is the successor's on 7B's post, so the two left are both the lead's and no teacher of a lesson is listed.
+        const post = payload.requirements[1]!;
+        expect(post.lessonsPerWeek).toBe(2);
+        expect(post.lessonTeacherIds).toBeUndefined();
+      });
+
+      it('lets go of the machine’s lesson that the school’s lesson answers on the other class’s handed-over post (Håll resten reads that lesson by that post’s history)', async () => {
+        const BO = '99999999-aaaa-4aaa-8aaa-999999999999';
+        const SUCCESSOR = '44444444-aaaa-4aaa-8aaa-444444444445';
+        const FROM = new Date('2026-11-02T00:00:00.000Z');
+        const UNTIL = new Date('2026-11-01T00:00:00.000Z');
+        arrange({
+          requirements: both({}, { shares: [{ teacherId: SUCCESSOR, lessons: 1, minutes: 60 }], _count: { handoverPosts: 1 } }),
+          lockedLessons: [shared({ id: 'before', teacherId: BO, endDate: UNTIL }), shared({ id: 'after', teacherId: SUCCESSOR, startDate: FROM })],
+          draftLessons: [lockedLesson({ id: 'machine', studentGroupId: EXTRA_GROUP_ID, teacherId: SUCCESSOR, dayOfWeek: 3 })],
+        });
+        tx.teacherHandoverPost.findMany.mockResolvedValue([
+          { requirementId: EXTRA_REQ_ID, fromDate: FROM, fromTeacherId: BO, toTeacherId: SUCCESSOR, beforeTeacherId: TEACHER_ID, beforeCoTeacherId: null, shares: [{ teacherId: BO, lessons: 1, minutes: 60 }] },
+        ]);
+
+        const prepared = await service.prepareSchedule(tx as unknown as PrismaClient, ACADEMIC_YEAR, testUser(), { holdGenerated: true });
+
+        if (!prepared.ready) throw new Error('refused');
+        // The successor's one lesson is answered already, so the machine's is one too many.
+        expect(prepared.heldIds).toEqual([]);
+        expect(prepared.released).toEqual({ MORE_THAN_ASKED: 1 });
+      });
+
+      describe('in a parallel block', () => {
+        const THIRD_CLASS = '77777777-cccc-4ccc-8ccc-777777777777';
+        const BLOCK = 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb';
+        const named = (id: string, name: string) => ({ id, name, gradeLevel: 7, kind: 'CLASS', halfOfId: null, replacesSubjectId: null });
+        // 7A and 7B read Spanska in a block; 7C's lesson of it is read with both.
+        const member = { subject: { requiredRoomTypeId: null, name: 'Spanska' }, blockId: BLOCK, lessonsPerWeek: 2 };
+        const arrangeBlock = (lesson: Record<string, unknown>) => {
+          arrange({
+            groups: [named(GROUP_ID, '7A'), named(EXTRA_GROUP_ID, '7B'), named(THIRD_CLASS, '7C')],
+            requirements: both(member, member),
+            lockedLessons: [lockedLesson({ studentGroupId: THIRD_CLASS, extraGroups: [{ studentGroupId: GROUP_ID }, { studentGroupId: EXTRA_GROUP_ID }], ...lesson })],
+          });
+          tx.teachingBlock.findMany.mockResolvedValue([{ id: BLOCK, name: 'Språkval', sameTimesAsBlockId: null }]);
+        };
+
+        it('names the shared lesson that makes the block partly laid, counted once though two members sit it', async () => {
+          arrangeBlock({});
+
+          const prepared = await service.prepareSchedule(tx as unknown as PrismaClient, ACADEMIC_YEAR, testUser());
+
+          expect(prepared).toMatchObject({ ready: false, refusalCode: 'BLOCK_PARTLY_LOCKED_SUMMARY' });
+          if (prepared.ready) return;
+          expect(prepared.refusal.conflicts?.conflicts[0]).toMatchObject({
+            code: 'BLOCK_PARTLY_LOCKED_BY_SHARED',
+            params: { block: 'Språkval', sharedClass: '7C', sharedSubject: 'Spanska', sharedMore: 0 },
+          });
+        });
+
+        it('lays the block whole beside a shared lesson that answers nothing of its posts (odd weeks)', async () => {
+          arrangeBlock({ recurrence: 'ODD_WEEKS' });
+
+          const payload = await sent();
+
+          expect(payload.requirements.map((entry) => entry.lessonsPerWeek)).toEqual([2, 2]);
+          expect(payload.requirements.every((entry) => entry.blockId !== undefined)).toBe(true);
+        });
+      });
+
       it('counts it for the extra class only in the weeks the post runs, and only in its subject', async () => {
         arrange({
           requirements: both(),
@@ -8248,6 +8368,25 @@ describe('OptimizationProxyService', () => {
         // Judged with the hand edit's rule before it was sent, and again by
         // the write's two reads of the fetch (the basis it is held to).
         expect(masters.findConflicts).toHaveBeenCalledTimes(3);
+      });
+
+      it('keeps another class’s lesson that the post’s class sits in the released post too, with its day in the day rules', async () => {
+        const EXTRA_POST = '88888888-8888-4888-8888-888888888888';
+        const subject = { requiredRoomTypeId: null, maxLessonsPerDay: 1 };
+        arrange({
+          requirements: [requirement({ subject }), requirement({ id: EXTRA_POST, studentGroupId: EXTRA_GROUP_ID, subject })],
+          // The judge of förläggningar names a lesson by its class and subject.
+          lockedLessons: [lockedLesson({ extraGroups: [{ studentGroupId: EXTRA_GROUP_ID }], studentGroup: { name: '7A' }, subject: { name: 'Idrott' } })],
+        });
+        placed([placement({ requirementId: EXTRA_POST })]);
+        echoEngine();
+
+        await service.triggerScheduling(ACADEMIC_YEAR, testUser());
+
+        const released = postedPayload().placements!.requirements;
+        expect(released).toHaveLength(1);
+        // The förläggning's Wednesday is not in the released post's days; the shared Tuesday lesson is.
+        expect(released[0]).toMatchObject({ lockedDays: [2], lessonsPerWeek: 2 });
       });
 
       it('releases only the posts that have a förläggning: a post with none is sent as it is and is not in the released week (review of #315, MEDEL-1)', async () => {

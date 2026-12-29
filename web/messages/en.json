@@ -2730,11 +2730,12 @@
       "title": "{count, plural, one {One timetable post gets more lessons than it gives} other {# timetable posts get more lessons than they give}}",
       "entry": "{subject} for {group}: {has, plural, one {# lesson} other {# lessons}}, the post gives {gives}. Shared {lessons}.",
       "shared": "with {className} on {day} {start}–{end}",
-      "body": "A shared lesson counts for both classes, and Generate lays nothing more for the post. If the class should not get that many: remove one of its own lessons, take the class out of the shared lesson, or raise the number of lessons in the post."
+      "body": "A shared lesson counts for every class that takes it, and Generate lays nothing more for the post. If the class should not get that many: remove one of its own lessons, take the class out of the shared lesson, or raise the number of lessons in the post."
     },
     "beside": {
       "title": "{count, plural, one {One timetable post gets more lessons than it gives in some weeks} other {# timetable posts get more lessons than they give in some weeks}}",
       "entry": "{subject} for {group}: {day} {start}–{end}, {weeks}",
+      "sharedEntry": "{subject} for {group}: {day} {start}–{end}, {weeks} (shared lesson, filed under {className})",
       "everyWeek": "every week",
       "odd": "odd weeks",
       "even": "even weeks",
