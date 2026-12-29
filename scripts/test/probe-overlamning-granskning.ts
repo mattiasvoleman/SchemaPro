@@ -609,6 +609,26 @@ async function main(): Promise<void> {
     assert.deepEqual(await lessonOf(lesson), { teacherId: s.A, isGenerated: false });
   });
 
+  await check('(gr-av) en klass som lagts till för hand efter körningen: Ångra allt gör inte lektionen förlagd igen', async () => {
+    const s = await school('extraklass');
+    const post = await s.post('7A', 'matte', s.A);
+    await placement(s, post, 1, '08:00');
+    const lesson = await laid(s, s.A, 1);
+    await layOut(s);
+    const { view, runId } = await run(s, monday(12));
+    assert.equal(view.status, 'DONE', `${view.status} ${view.errorCode}`);
+    // The run took the förläggning, so the lesson is an ordinary one and takes a class by hand. A lesson a förläggning writes takes none (LESSON_IS_PLACED): laid back, the next Generera would
+    // keep this lesson for its two classes and write the row beside it.
+    // On both halves, so that Ångra can put them together again.
+    const halves = await owner.masterLesson.findMany({ where: { OR: [{ id: lesson }, { splitOfId: lesson }] }, select: { id: true } });
+    assert.equal(halves.length, 2);
+    for (const half of halves) await masters.update(half.id, { extraGroupIds: [s.groups['7B']!] } as never, s.admin);
+    assert.equal((await undo(s, runId)).status, 'UNDONE');
+    assert.equal((await owner.masterLesson.findUniqueOrThrow({ where: { id: lesson }, select: { fromPlacement: true } })).fromPlacement, false);
+    assert.deepEqual(await placements(post), []);
+    assert.equal((await lessonOf(lesson)).teacherId, s.A);
+  });
+
   await check('(gr-ar) notisen nämner inte ämnet för ett kortsyskon som bara klipptes', async () => {
     const s = await bigCard('syskonamne', 2, 1);
     await owner.notification.deleteMany({ where: { schoolId: s.schoolId } });
