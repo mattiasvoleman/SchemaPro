@@ -258,7 +258,7 @@ export function pairsStatement(scope: PairScope): Prisma.Sql {
                                        AND o."startsAt" < cl."endsAt" AND o."endsAt" > cl."startsAt")
                   ORDER BY 1) AS "coveringSubstituteIds"
       FROM k
-      JOIN "CalendarLessons" cl ON cl."id" = k."lessonId"
+      JOIN "CalendarLessons" cl ON cl."schoolId" = ${scope.schoolId}::uuid AND cl."id" = k."lessonId"
       JOIN "TeacherAbsences" ta ON ta."id" = k."absenceId"
      ORDER BY cl."startsAt", cl."id", k."absentTeacherId"
   `;

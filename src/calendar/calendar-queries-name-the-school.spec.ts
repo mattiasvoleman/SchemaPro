@@ -16,7 +16,8 @@ import { pristine } from '../../test/utils/pristine-source';
  *
  * This reads src/ (not the specs) with TypeScript's parser and fails on
  *
- *  1. a SQL template naming "CalendarLessons" where a row of it is held to a day or a time, and neither to a school ("schoolId" of the same alias) nor to a key;
+ *  1. a SQL template naming "CalendarLessons" where a row of it is held to a day or a time, and neither to a school ("schoolId" of the same alias) nor to a key. Each FROM, JOIN and UPDATE of an alias
+ *     needs its own: a last join by id that sorts by the start otherwise lets the planner walk every school's lessons by their start (the absence board, 2026-12-29);
  *  2. a Prisma `where` on the calendar's lessons, on a call or through a relation, that names date, startsAt or endsAt and neither schoolId nor a key beside them;
  *  3. a `where` this cannot follow (a parameter, a value from elsewhere) and that names neither;
  *
@@ -254,14 +255,16 @@ export function sqlWithoutSchool(sql: string): string[] {
   const aliases = new Set(
     [...conditions.matchAll(/"CalendarLessons"(?:\s+(?:AS\s+)?([A-Za-z_]\w*))?/g)].map((match) => (match[1] && !NOT_ALIASES.includes(match[1].toUpperCase()) ? match[1] : '')),
   );
+  /** How many times a statement takes rows of the table under an alias. */
+  const uses = (alias: string) => [...conditions.matchAll(/(?:FROM|JOIN|UPDATE)\s+"CalendarLessons"(?:\s+(?:AS\s+)?([A-Za-z_]\w*))?/g)].filter((match) => (match[1] && !NOT_ALIASES.includes(match[1].toUpperCase()) ? match[1] : '') === alias).length;
   return [...aliases].filter((alias) => {
     const column = (name: string) => (alias ? `\\b${alias}\\."${name}"` : `(?<![.\\w])"${name}"`);
     const key = `(?:${KEYS.map(column).join('|')}|${alias ? `\\b${alias}\\.id\\b` : '(?<![.\\w"])id\\b'})`;
-    const keyed = new RegExp(`${key}\\s*(?:=\\s*(?:ANY\\s*\\(\\s*)?|IN\\s*\\(\\s*)\\$\\{`).test(conditions);
+    const keys = conditions.match(new RegExp(`${key}\\s*(?:=\\s*(?:ANY\\s*\\(\\s*)?|IN\\s*\\(\\s*)\\$\\{`, 'g'))?.length ?? 0;
     const time = `(?:${TIMES.map(column).join('|')})`;
     const held = new RegExp(`${time}\\s*(?:=|<|>|!=|BETWEEN\\b|IN\\b|IS\\s+DISTINCT)|(?:=|<|>)\\s*${time}`).test(conditions) || (alias === 'c' && TIME_FRAGMENTS.some((call) => sql.includes(call)));
-    const school = new RegExp(`${column('schoolId')}\\s*=|=\\s*${column('schoolId')}`).test(conditions);
-    return held && !school && !keyed;
+    const schools = conditions.match(new RegExp(`${column('schoolId')}\\s*=|=\\s*${column('schoolId')}`, 'g'))?.length ?? 0;
+    return held && schools + keys < Math.max(1, uses(alias));
   }).map((alias) => alias || '(no alias)');
 }
 
@@ -306,6 +309,8 @@ describe('every question of the calendar that filters on a day or a clock names 
       ['SQL with a day and no school', 'const f = () => sql`SELECT 1 FROM "CalendarLessons" c WHERE c."date" BETWEEN a AND b`;', ['f: SQL c']],
       ['SQL with the school', 'const f = () => sql`SELECT 1 FROM "CalendarLessons" c WHERE c."schoolId" = s AND c."date" = d`;', []],
       ['a join on the day, the school on the other alias only', 'const f = () => sql`SELECT 1 FROM "CalendarLessons" p JOIN "CalendarLessons" o ON o."date" = p."date" WHERE p."schoolId" = s`;', ['f: SQL o']],
+      ['each use of an alias names the school for itself', 'const f = () => sql`WITH k AS (SELECT c.id FROM "CalendarLessons" c WHERE c."schoolId" = s AND c."date" = d) SELECT 1 FROM k JOIN "CalendarLessons" c ON c.id = k.id ORDER BY c."startsAt"`;', ['f: SQL c']],
+      ['the school at each use', 'const f = () => sql`WITH k AS (SELECT c.id FROM "CalendarLessons" c WHERE c."schoolId" = s AND c."date" = d) SELECT 1 FROM k JOIN "CalendarLessons" c ON c."schoolId" = s AND c.id = k.id ORDER BY c."startsAt"`;', []],
       ['a fragment that holds the time', 'const f = () => sql`SELECT 1 FROM "CalendarLessons" c WHERE ${reconcilableRowsSql(now)}`;', ['f: SQL c']],
       ['an assignment is no condition', 'const f = () => sql`UPDATE "CalendarLessons" c SET "startsAt" = v.s FROM v WHERE c.id = v.id`;', []],
       ['a day read is no condition', 'const f = () => sql`SELECT c."date"::text FROM "CalendarLessons" c WHERE c.status = x`;', []],
