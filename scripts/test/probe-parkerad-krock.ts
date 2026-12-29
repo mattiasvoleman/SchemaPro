@@ -18,7 +18,10 @@
  *   (pk-h) en inställd rad på den andra sidan räknas inte, och rader som inte möts säger ingenting;
  *   (pk-i) lärare och sal sägs var för sig, också när tiderna bara går omlott, och ett år utan parkerade lektioner skickar ingen fråga;
  *   (pk-j) den äldre publiceringsvägen stannar på det också;
- *   (pk-k) bara kommande rader inom publiceringens dagar frågas.
+ *   (pk-k) bara kommande rader inom publiceringens dagar frågas;
+ *   (pk-l) en namngiven elev på den andra raden räknas, men inte den som bara är flyttad dit för dagen;
+ *   (pk-m) en aktivitets rader, utan lektion i grundschemat, är en rad per veckodag och inte en per dag;
+ *   (pk-n) i en delad sal räknas platserna över alla som står där samtidigt: var för sig ryms de, tillsammans inte.
  *
  * Varje i en skola för sig (slug <marker>-<n>), sopad före och efter. Läsåret ligger i 2096, så varje dag i det ligger framför.
  */
@@ -36,6 +39,7 @@ import { ScheduleVersionsService } from '../../src/calendar/schedule-versions.se
 import { createPgAdapter } from '../../src/database/pool-config';
 import { PrismaService } from '../../src/database/prisma.service';
 import { parkedClashFinding } from '../../src/publication/parked-clashes';
+import { ScheduleActivitiesService } from '../../src/publication/schedule-activities.service';
 import { NotificationsService } from '../../src/notifications/notifications.service';
 import type { NotificationDeliveryService } from '../../src/notifications/notification-delivery.service';
 import { DirectReachService } from '../../src/publication/direct-reach.service';
@@ -388,11 +392,87 @@ async function main(): Promise<void> {
       assert.equal(await daysWith({ ...year, to: '2096-08-27', now: new Date('2096-08-20T09:30:00.000Z') }), 1);
     });
 
+    await check('(pk-l) a pupil the other row names is counted, one only moved there for the day is not', async () => {
+      const s = await givenSchool(owner, 'l');
+      const idrott = await s.lesson(s.subjects.idrott, s.groups.a, s.teachers.t1, s.rooms.hall, 1, '08:00', '09:00');
+      const slojd = await s.lesson(s.subjects.slojd, s.groups.b, s.teachers.t3, s.rooms.sal, 2, '08:00', '09:00');
+      await published(s);
+      await park(s, idrott);
+      await move(s, slojd, slot(1, '08:00', '09:00'));
+      assert.equal(gateOf((await preview(s)).gates), undefined, '7B beside 7A’s parked lesson shares nothing with it');
+      const pupil = await owner.user.findFirstOrThrow({ where: { schoolId: s.schoolId, studentGroupId: s.groups.a }, select: { id: true } });
+      const rowOn = async (masterLessonId: string, date: string) => (await owner.calendarLesson.findFirstOrThrow({ where: { schoolId: s.schoolId, masterLessonId, date: day(date) }, select: { id: true } })).id;
+      const there = await rowOn(slojd, YEAR_START);
+      const named = await owner.calendarLessonStudent.create({ data: { schoolId: s.schoolId, calendarLessonId: there, studentId: pupil.id }, select: { id: true } });
+      const found = gateOf((await preview(s)).gates);
+      assert.ok(found, 'the named pupil');
+      assert.match(found!.items[0]!.label, /^Elever dubbelbokade: Slöjd · 7B och den parkerade Idrott · 7A, mån 08:00–09:00, 1 dag fr\.o\.m\. 2096-08-13$/);
+      const moved = await owner.lessonPupilMove.create({ data: { schoolId: s.schoolId, studentId: pupil.id, fromLessonId: await rowOn(idrott, YEAR_START), toLessonId: there }, select: { id: true } });
+      await owner.calendarLessonStudent.update({ where: { id: named.id }, data: { moveId: moved.id } });
+      assert.equal(gateOf((await preview(s)).gates), undefined, 'the arrival of a pupil moved for the day');
+    });
+
+    await check('(pk-m) the rows of an activity over two weeks are one line, of the days they meet', async () => {
+      const s = await givenSchool(owner, 'm');
+      const idrott = await s.lesson(s.subjects.idrott, s.groups.a, s.teachers.t1, s.rooms.hall, 1, '08:00', '09:00');
+      await s.lesson(s.subjects.slojd, s.groups.b, s.teachers.t3, s.rooms.sal, 1, '08:00', '09:00');
+      await published(s);
+      await park(s, idrott);
+      // 7B's activity on those two Mondays, held by the parked lesson's teacher: rows with no lesson of the grundschema. Its subject is one no timplan counts.
+      const theme = await owner.subject.create({ data: { schoolId: s.schoolId, name: 'Temadag', countsTowardTimplan: false } });
+      const quiet = new Proxy({}, { get: () => async () => [] });
+      const activities = new ScheduleActivitiesService(api, quiet as RealtimeService, notifications);
+      await activities.create(
+        {
+          academicYearId: s.yearId,
+          name: 'Friluftsdagar',
+          fromDate: YEAR_START,
+          toDate: '2096-08-20',
+          startTime: '08:00',
+          endTime: '09:00',
+          scope: 'GROUPS',
+          groupIds: [s.groups.b],
+          replacementSubjectId: theme.id,
+          teachers: [{ studentGroupId: s.groups.b, teacherId: s.teachers.t1, role: 'LEAD' }],
+          notify: false,
+        },
+        s.admin,
+      );
+      assert.equal(await owner.calendarLesson.count({ where: { schoolId: s.schoolId, masterLessonId: null, status: 'SCHEDULED' } }), 2, 'the activity’s two rows');
+      const found = gateOf((await preview(s)).gates);
+      assert.ok(found, 'no finding');
+      assert.deepEqual(found!.items.map((item) => item.label), ['Lärare dubbelbokad: Temadag · 7B och den parkerade Idrott · 7A, mån 08:00–09:00, 2 dagar fr.o.m. 2096-08-13']);
+    });
+
+    await check('(pk-n) a shared room’s seats are counted over all who stand in it at once', async () => {
+      const s = await givenSchool(owner, 'n');
+      await owner.room.update({ where: { id: s.rooms.hall }, data: { canBeShared: true, capacity: 2 } });
+      await owner.lunchSetting.create({
+        data: { schoolId: s.schoolId, lunchEnabled: false, lunchStartTime: time('11:00'), lunchEndTime: time('12:30'), lunchMinutes: 30, placementSharedMode: 'SOFT' },
+      });
+      const c = await owner.studentGroup.create({ data: { schoolId: s.schoolId, academicYearId: s.yearId, name: '7C', kind: 'CLASS', gradeLevel: 7 } });
+      await owner.user.create({ data: { schoolId: s.schoolId, authId: randomUUID(), role: 'STUDENT', firstName: 'ElevC', lastName: 'Krock', email: `elevc-${MARKER}-n@probe.example.com`, studentGroupId: c.id } });
+      const idrott = await s.lesson(s.subjects.idrott, s.groups.a, s.teachers.t1, s.rooms.hall, 1, '08:00', '09:00');
+      const slojd = await s.lesson(s.subjects.slojd, s.groups.b, s.teachers.t3, s.rooms.hall, 2, '08:00', '09:00');
+      const ma = await s.lesson(s.subjects.ma, c.id, s.teachers.t2, s.rooms.hall, 3, '08:00', '09:00');
+      await published(s);
+      await park(s, idrott);
+      await move(s, slojd, slot(1, '08:00', '09:00'));
+      assert.equal(gateOf((await preview(s)).gates), undefined, 'two of one pupil each fit two seats');
+      await move(s, ma, slot(1, '08:00', '09:00'));
+      const found = gateOf((await preview(s)).gates);
+      assert.ok(found, 'three do not');
+      assert.deepEqual(
+        found!.items.map((item) => item.label.replace(/, mån .*/, '')),
+        ['Sal dubbelbokad: Ma · 7C och den parkerade Idrott · 7A', 'Sal dubbelbokad: Slöjd · 7B och den parkerade Idrott · 7A'],
+      );
+    });
+
     /** What a write was told about parked lessons' rows. */
     const metBy = (answer: { warnings?: Array<{ code: string; params: unknown }> }) => (answer.warnings ?? []).filter((warning) => warning.code === 'PARKED_ROWS_MET').map((warning) => warning.params);
 
-    await check('(pk-l) Direkt: the move onto a parked lesson’s time says it at once, with the days; a move to a free time says nothing', async () => {
-      const { s, idrott, ma } = await twoLessons('l', 'DIRECT');
+    await check('(pk-o) Direkt: the move onto a parked lesson’s time says it at once, with the days; a move to a free time says nothing', async () => {
+      const { s, idrott, ma } = await twoLessons('o', 'DIRECT');
       await park(s, idrott);
       const onto = await move(s, ma, slot(1, '08:00', '09:00'));
       const mondays = await doubled(s, s.groups.a);
@@ -407,13 +487,13 @@ async function main(): Promise<void> {
       assert.deepEqual((metBy(all) as Array<{ kind: string }>).map((params) => params.kind).sort(), ['GROUP', 'ROOM', 'TEACHER']);
     });
 
-    await check('(pk-m) Utkast says nothing on the move (the publication asks), and a school that parks nothing sends no such statement', async () => {
-      const drafted_ = await twoLessons('m');
+    await check('(pk-p) Utkast says nothing on the move (the publication asks), and a school that parks nothing sends no such statement', async () => {
+      const drafted_ = await twoLessons('p');
       await park(drafted_.s, drafted_.idrott);
       const inUtkast = await sentDuring(() => move(drafted_.s, drafted_.ma, slot(1, '08:00', '09:00')));
       assert.deepEqual(metBy(inUtkast.result), []);
       assert.equal(inUtkast.asked, 0);
-      const none = await twoLessons('m2', 'DIRECT');
+      const none = await twoLessons('p2', 'DIRECT');
       const moved = await sentDuring(() => move(none.s, none.ma, slot(1, '10:00', '11:00')));
       assert.ok(moved.result.propagatedLessons >= 40);
       assert.equal(moved.asked, 0);
@@ -423,8 +503,8 @@ async function main(): Promise<void> {
       assert.equal((await sentDuring(() => move(none.s, none.ma, slot(2, '10:00', '11:00')))).asked, 1);
     });
 
-    await check('(pk-n) a swap (byt plats) in Direkt onto a parked lesson’s time says it', async () => {
-      const { s, idrott, ma } = await twoLessons('n', 'DIRECT');
+    await check('(pk-q) a swap (byt plats) in Direkt onto a parked lesson’s time says it', async () => {
+      const { s, idrott, ma } = await twoLessons('q', 'DIRECT');
       await park(s, idrott);
       const applied = await swaps.apply(
         { forBrick: true, moves: [{ lessonId: ma, from: { dayOfWeek: 2, startTime: '08:00', endTime: '09:00' }, to: { dayOfWeek: 1, startTime: '08:00', endTime: '09:00' } }] } as never,
@@ -435,8 +515,8 @@ async function main(): Promise<void> {
       assert.deepEqual(metBy(applied), [{ kind: 'GROUP', lesson: 'Idrott · 7A', count: mondays, date: YEAR_START }]);
     });
 
-    await check('(pk-o) Flera på en gång in Direkt: one statement for the request, said on the lesson that stands on the parked time; the question before says it too and writes nothing', async () => {
-      const s = await givenSchool(owner, 'o');
+    await check('(pk-r) Flera på en gång in Direkt: one statement for the request, said on the lesson that stands on the parked time; the question before says it too and writes nothing', async () => {
+      const s = await givenSchool(owner, 'r');
       const idrott = await s.lesson(s.subjects.idrott, s.groups.a, s.teachers.t1, s.rooms.hall, 1, '08:00', '09:00');
       const slojd = await s.lesson(s.subjects.slojd, s.groups.b, s.teachers.t3, s.rooms.sal2, 2, '08:00', '09:00');
       const ma = await s.lesson(s.subjects.ma, s.groups.a, s.teachers.t2, s.rooms.sal, 3, '08:00', '09:00');
@@ -464,6 +544,24 @@ async function main(): Promise<void> {
       const back = await mass.edit({ items: written.result.undo } as never, s.admin);
       assert.deepEqual(back.lessons.flatMap((lesson) => metBy(lesson)), []);
       assert.equal(await doubled(s, s.groups.a), 0);
+    });
+
+    await check('(pk-s) Direkt: a shared room’s last seat taken by a lesson that was not moved still counts, so the move that makes them one too many says it', async () => {
+      const s = await givenSchool(owner, 's');
+      await owner.room.update({ where: { id: s.rooms.hall }, data: { canBeShared: true, capacity: 2 } });
+      await owner.lunchSetting.create({
+        data: { schoolId: s.schoolId, lunchEnabled: false, lunchStartTime: time('11:00'), lunchEndTime: time('12:30'), lunchMinutes: 30, placementSharedMode: 'SOFT' },
+      });
+      const c = await owner.studentGroup.create({ data: { schoolId: s.schoolId, academicYearId: s.yearId, name: '7C', kind: 'CLASS', gradeLevel: 7 } });
+      await owner.user.create({ data: { schoolId: s.schoolId, authId: randomUUID(), role: 'STUDENT', firstName: 'ElevC', lastName: 'Krock', email: `elevc-${MARKER}-s@probe.example.com`, studentGroupId: c.id } });
+      const idrott = await s.lesson(s.subjects.idrott, s.groups.a, s.teachers.t1, s.rooms.hall, 1, '08:00', '09:00');
+      const slojd = await s.lesson(s.subjects.slojd, s.groups.b, s.teachers.t3, s.rooms.hall, 2, '08:00', '09:00');
+      const ma = await s.lesson(s.subjects.ma, c.id, s.teachers.t2, s.rooms.hall, 3, '08:00', '09:00');
+      await published(s);
+      await park(s, idrott);
+      assert.deepEqual(metBy(await move(s, slojd, slot(1, '08:00', '09:00'))), [], 'two of one pupil each fit two seats');
+      const third = metBy(await move(s, ma, slot(1, '08:00', '09:00'))) as Array<{ kind: string; lesson: string }>;
+      assert.deepEqual(third.map((params) => [params.kind, params.lesson]), [['ROOM', 'Idrott · 7A']], 'three do not');
     });
   } finally {
     await sweep();
