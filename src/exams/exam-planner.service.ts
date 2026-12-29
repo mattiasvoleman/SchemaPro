@@ -311,7 +311,7 @@ export class ExamPlannerService {
       .sort();
     const personDays = await readTeacherDays(tx, schoolId, teachers, dates, timezone, dto.academicYearId);
     const roomIds = skrivsalar.map((room) => room.roomId);
-    const roomUses = await readRoomUses(tx, roomIds, dates, timezone);
+    const roomUses = await readRoomUses(tx, schoolId, roomIds, dates, timezone);
     const loans = await readLoans(tx);
     const prior = new Map([...(await watchMinutes(tx, dto.academicYearId))].map(([id, entry]) => [id, entry.minutes]));
 
@@ -531,7 +531,7 @@ export class ExamPlannerService {
       const personDay = days.get(item.date)?.get(id);
       if (!personDay || !teacherFreeFor(personDay, slot, exam.affected)) throw badExam(EXAM_PLACEMENT, 'En vakt är inte längre ledig.');
     }
-    const uses = await readRoomUses(tx, [...seen], [item.date], timezone);
+    const uses = await readRoomUses(tx, schoolId, [...seen], [item.date], timezone);
     const loans = loanCheck(await readLoans(tx), timezone);
     for (const roomId of seen) {
       if (!roomFreeFor(roomId, uses.get(roomId), slot, exam.affected, loans)) throw conflictingExam(EXAM_ROOM_TAKEN, 'En sal är inte längre ledig.');

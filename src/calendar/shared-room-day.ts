@@ -48,6 +48,7 @@ export async function sharedRoomTakes(
   // lesson in the room over its hours, in one statement.
   const lessons = await tx.calendarLesson.findMany({
     where: {
+      schoolId,
       OR: [
         { id: lessonId },
         { id: { not: lessonId }, status: 'SCHEDULED', roomId, startsAt: { lt: endsAt }, endsAt: { gt: startsAt } },
@@ -107,7 +108,7 @@ export async function sharedRoomsTake(tx: PrismaClient, schoolId: string, asks: 
       FROM unnest(${asked.map((_, index) => index)}::int[], ${asked.map((ask) => ask.lessonId)}::uuid[], ${asked.map((ask) => ask.roomId)}::uuid[],
                   ${asked.map((ask) => ask.startsAt.toISOString())}::timestamptz[], ${asked.map((ask) => ask.endsAt.toISOString())}::timestamptz[])
            AS v("i", "lessonId", "roomId", "startsAt", "endsAt")
-      JOIN "CalendarLessons" l ON l."roomId" = v."roomId" AND l."status" = 'SCHEDULED' AND l."id" <> v."lessonId"
+      JOIN "CalendarLessons" l ON l."schoolId" = ${schoolId}::uuid AND l."roomId" = v."roomId" AND l."status" = 'SCHEDULED' AND l."id" <> v."lessonId"
                               AND l."startsAt" < v."endsAt" AND l."endsAt" > v."startsAt"`);
   const othersOf = new Map<number, string[]>();
   for (const pair of pairs) othersOf.set(pair.i, [...(othersOf.get(pair.i) ?? []), pair.id]);

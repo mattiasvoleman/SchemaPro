@@ -818,6 +818,7 @@ export class CalendarLessonsService {
 
       const clash = await tx.calendarLesson.findFirst({
         where: {
+          schoolId: lesson.schoolId,
           id: { not: id },
           status: 'SCHEDULED',
           roomId: dto.roomId,

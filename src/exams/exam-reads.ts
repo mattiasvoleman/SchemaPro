@@ -195,6 +195,7 @@ export const loanCheck =
 /** Each room's lessons, bookings and closures over the dates, for the rules that say whether it is free. */
 export async function readRoomUses(
   tx: PrismaClient,
+  schoolId: string,
   roomIds: readonly string[],
   dates: readonly string[],
   timezone: string,
@@ -206,7 +207,7 @@ export async function readRoomUses(
   const first = dates[0];
   const last = dates[dates.length - 1];
   const lessons = await tx.calendarLesson.findMany({
-    where: { roomId: { in: [...roomIds] }, date: { gte: dayDate(first), lte: dayDate(last) } },
+    where: { schoolId, roomId: { in: [...roomIds] }, date: { gte: dayDate(first), lte: dayDate(last) } },
     select: {
       id: true,
       date: true,

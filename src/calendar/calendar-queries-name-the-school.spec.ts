@@ -9,8 +9,9 @@ import { pristine } from '../../test/utils/pristine-source';
  * CalendarLessons has several SELECT policies joined by OR, so the school they all require gives the planner no index. A question without "schoolId" of its own and without another key that stays inside the
  * school can then be planned on (date) or (startsAt), which run over every school's rows: with 750 000 rows in another school a publication timed out at 120 s (the review of #834, 2026-12-29).
  *
- * A KEY IS AS GOOD AS THE SCHOOL: a filter held to values of the row's id, masterLessonId, roomId, studentGroupId or subjectId has an index of its own (CalendarLessons_pkey, _masterLessonId_idx,
- * _roomId_startsAt_idx, _studentGroupId_date_idx, _subjectId_schoolId_idx), and each of those belongs to one school. `not`, `notIn` and `null` hold to no key, and every arm of an OR needs one.
+ * TWO KEYS ARE AS GOOD AS THE SCHOOL: a filter held to values of the row's id or masterLessonId (CalendarLessons_pkey, _masterLessonId_idx) is a handful of rows of one school however it is planned.
+ * roomId, studentGroupId and subjectId are no keys, though each has an index and belongs to one school: asked for forty rooms at once, the planner read the whole table instead (prisma-adapter-probe under
+ * auto_explain, 750 000 rows in another school, 2026-12-29). `not`, `notIn` and `null` hold to no key, and every arm of an OR needs one.
  * In SQL a key counts where it is held to values handed in (`${...}`), not where it is joined to another table's column: the planner may then start in the lessons by their day.
  *
  * This reads src/ (not the specs) with TypeScript's parser and fails on
@@ -33,7 +34,6 @@ const SRC = join(ROOT, 'src');
  */
 const EXCEPTIONS: Record<string, string> = {
   'src/calendar/schedule-versions.service.ts unlaidOf: SQL c': 'asks, for each lesson named by id, whether it has a row ahead (masterLessonId)',
-  'src/calendar/shared-room-day.ts sharedRoomsTake: SQL l': 'the rows of the rooms asked about (roomId), at the times asked about',
   'src/calendar/tray-rows.ts endSettledTrayNotes: SQL c': 'asks, for each lesson of the year that carries a tray note, whether a row of it is left (masterLessonId)',
   'src/calendar/tray-rows.ts pendingTrayRows: SQL c': 'the rows of the parked lessons that carry a tray note (masterLessonId)',
   'src/calendar/tray-rows.ts rowsTrayWouldTake: SQL c': 'the rows of the lessons the tray holds (masterLessonId)',
@@ -41,7 +41,6 @@ const EXCEPTIONS: Record<string, string> = {
   'src/calendar/tray-rows.ts trayWouldTakeAny: SQL c': 'the rows of the lessons the tray holds (masterLessonId)',
   'src/publication/draft-publish.ts adoptedRowsFollowTheirLesson: SQL c': 'the adopted rows, each named by id',
   'src/publication/draft-publish.ts settleTrayNotes: SQL c': 'the rows of the lessons the tray holds (masterLessonId)',
-  'src/publication/room-taken.ts lessonsMeetingALesson: SQL l': 'the rows of the rooms asked about (roomId), at the times asked about',
   'src/publication/split-band.ts lessonsWithRowsOutsideTheirWeeks: SQL c': 'the rows of the lessons whose weeks are handed in (masterLessonId)',
   'src/publication/split-band.ts moveRowsByDays: SQL c': 'the rows of the donor lessons handed in (masterLessonId)',
   // The timplan's figures of a year or a period: every group of one year, by each group's index (studentGroupId). A school held to the lesson makes the planner read a second index beside it, which made the
@@ -52,7 +51,7 @@ const EXCEPTIONS: Record<string, string> = {
 };
 
 const TIMES = ['date', 'startsAt', 'endsAt'];
-const KEYS = ['id', 'masterLessonId', 'roomId', 'studentGroupId', 'subjectId'];
+const KEYS = ['id', 'masterLessonId'];
 const METHODS = ['findMany', 'findFirst', 'findFirstOrThrow', 'count', 'aggregate', 'groupBy', 'updateMany', 'deleteMany'];
 /** SQL fragments that hold the lessons' alias `c` to a time, written where the table is not named. */
 const TIME_FRAGMENTS = ['reconcilableRowsSql(', 'rewritableRowsSql('];
@@ -290,11 +289,13 @@ describe('every question of the calendar that filters on a day or a clock names 
       ['the school beside the day', 'const f = (tx) => tx.calendarLesson.findMany({ where: { schoolId, date: day } });', []],
       ['a key beside the day', 'const f = (tx) => tx.calendarLesson.findMany({ where: { masterLessonId: { in: ids }, date: day } });', []],
       ['a key refused is no key', 'const f = (tx) => tx.calendarLesson.findMany({ where: { id: { notIn: ids }, masterLessonId: null, roomId: { not: room }, date: day } });', ['f: Prisma']],
-      ['each arm of an OR held, by the school or by a key', 'const f = (tx) => tx.calendarLesson.findMany({ where: { date, OR: [{ roomId: room }, { schoolId }] } });', []],
-      ['one arm of an OR held to nothing', 'const f = (tx) => tx.calendarLesson.findMany({ where: { date, OR: [{ roomId: room }, { status }] } });', ['f: Prisma']],
+      ['each arm of an OR held, by the school or by a key', 'const f = (tx) => tx.calendarLesson.findMany({ where: { date, OR: [{ masterLessonId: lesson }, { schoolId }] } });', []],
+      ['one arm of an OR held to nothing', 'const f = (tx) => tx.calendarLesson.findMany({ where: { date, OR: [{ masterLessonId: lesson }, { status }] } });', ['f: Prisma']],
+      ['a room, a class or a subject is no key', 'const f = (tx) => tx.calendarLesson.findMany({ where: { roomId: room, studentGroupId: group, subjectId: subject, date: day } });', ['f: Prisma']],
+      ['nor in SQL', 'const f = () => sql`SELECT 1 FROM "CalendarLessons" c WHERE c."roomId" = ANY(${rooms}::uuid[]) AND c."studentGroupId" = ${group} AND c."startsAt" > n`;', ['f: SQL c']],
       ['SQL with a key', 'const f = () => sql`SELECT 1 FROM "CalendarLessons" c WHERE c."masterLessonId" = ANY(${ids}::uuid[]) AND c."startsAt" > n`;', []],
       ['SQL by id', 'const f = () => sql`SELECT 1 FROM "CalendarLessons" c WHERE c.id IN (${ids}) AND c."startsAt" > n`;', []],
-      ['a key joined to another table is no key', 'const f = () => sql`SELECT 1 FROM "CalendarLessons" c JOIN "StudentGroups" g ON g.id = c."studentGroupId" WHERE c."date" = d`;', ['f: SQL c']],
+      ['a key joined to another table is no key', 'const f = () => sql`SELECT 1 FROM "CalendarLessons" c JOIN "MasterLessons" m ON m.id = c."masterLessonId" WHERE c."date" = d`;', ['f: SQL c']],
       ['a where held in a name, with a spread', 'function f(tx) { const where = { ...(x ? { date: day } : {}) }; return tx.calendarLesson.count({ where }); }', ['f: Prisma']],
       ['a where made by a helper', 'const by = (status) => ({ status, startsAt: { gt: now } }); const f = (tx) => tx.calendarLesson.findMany({ where: by(1) });', ['f: Prisma']],
       ['the school in one branch of an OR only', 'const f = (tx) => tx.calendarLesson.findMany({ where: { OR: [{ schoolId, date }, { startsAt }] } });', ['f: Prisma']],

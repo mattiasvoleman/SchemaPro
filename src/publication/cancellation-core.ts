@@ -646,7 +646,7 @@ export async function reversePlan(
   // slot. A lesson there is no taking when the room is a shared one that holds both classes' pupils (Delade salar): asked only
   // of those that found one, and a booking only of those that found no lesson that took the room.
   const asks: RoomAsk[] = placed.flatMap((p) => (p.roomId === null ? [] : [{ lessonId: p.lesson.id, roomId: p.roomId, startsAt: p.startsAt, endsAt: p.endsAt }]));
-  const meetsLesson = await lessonsMeetingALesson(tx, asks);
+  const meetsLesson = await lessonsMeetingALesson(tx, schoolId, asks);
   const shares = await sharedRoomsTake(tx, schoolId, asks.filter((ask) => meetsLesson.has(ask.lessonId)));
   const takenByLesson = (id: string) => meetsLesson.has(id) && !shares.has(id);
   const meetsBooking = await lessonsMeetingABooking(tx, asks.filter((ask) => !takenByLesson(ask.lessonId)));

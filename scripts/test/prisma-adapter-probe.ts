@@ -735,7 +735,7 @@ async function runChecks(
       await zoned.withRls(admin, async (tx) => {
         const read = await tx.calendarLesson.findUniqueOrThrow({ where: { id: first }, select: { startsAt: true, endsAt: true } });
         assert.equal(read.startsAt.toISOString(), '2097-01-14T08:00:00.000Z', 'an instant read is the one in the row');
-        const taken = await lessonsMeetingALesson(tx, [{ lessonId: first, roomId: room.id, startsAt: read.startsAt, endsAt: read.endsAt }]);
+        const taken = await lessonsMeetingALesson(tx, fixture.schoolId, [{ lessonId: first, roomId: room.id, startsAt: read.startsAt, endsAt: read.endsAt }]);
         assert.deepEqual([...taken], [], 'the lesson\'s own hours meet no other lesson in its room: the one after it starts where it ends');
       });
       // The write half: a Date written through a door is the instant it says (the adapter writes it as UTC wall clock, which a session of Stockholm would take as its own).
