@@ -723,6 +723,17 @@ MESSAGES: dict[str, str] = {
         "the new timetable gives them lessons that day. A wish is weighed against the rest of "
         "the week and gives way where keeping it would cost more."
     ),
+    # Sent by the GATEWAY after a run that worked: a night two of the school's
+    # own locked lessons already leave short of a teacher's rest. The week is
+    # laid and that night made no shorter (_add_teacher_rest), so it is a note
+    # beside a result; the teacher is named in resourceNames, as for a wish.
+    "TEACHER_REST_SHORT_BY_LOCKS": (
+        "Locked lessons leave a teacher less than the {minutes} minutes of rest their work rule "
+        "asks between {day, select, 1 {Monday and Tuesday} 2 {Tuesday and Wednesday} 3 {Wednesday "
+        "and Thursday} 4 {Thursday and Friday} other {day {day} and the next}}{weeks, select, ODD "
+        "{ in odd weeks} EVEN { in even weeks} other {}}. The week is laid, and that night was not "
+        "made shorter."
+    ),
     # Sent by the GATEWAY after a run that worked: a teacher the generator did
     # not manage to keep within their limit on teaching in a row (Sammanhängande
     # undervisning, 20261218090000). A note beside a result and never a refusal

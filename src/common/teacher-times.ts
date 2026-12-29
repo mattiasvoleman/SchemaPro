@@ -11,6 +11,8 @@ import { arrivingDays, firstWeek } from './week-rules';
  *          the corridor after it; a reservation and another school's hold take theirs. A day whose whole window is reserved owes no lunch.
  *   REST   from the end of a school day's last lesson to the start of the next school day's first. A reservation is not teaching and shortens no night; Friday to Monday is not asked.
  *
+ * A night two locked lessons already break is the generator's to leave as it stands (lockedNightsShort).
+ *
  * WHAT IS COUNTED IS WHAT IS MISSING: the minutes the longest free stretch falls short of the lunch, and the minutes a night falls short of the rest. A week that misses some already is
  * not locked by it; a proposal may not miss more, on any day of any real week. Two differences from the generator: a window narrower than the lunch owes the window (the generator refuses
  * the whole request), and weeks are told apart week by week, where the generator tells them apart by period and parity.
@@ -165,4 +167,33 @@ export function teacherTimesBreaches(rule: TeacherTimesRule, lessons: readonly T
     }
   }
   return [...found.values()].map(({ worse, lessonIds }) => ({ ...worse, lessonIds: [...lessonIds].sort() }));
+}
+
+/** A night that two locked lessons break on their own: the weeks it happens in, by the parity of the ISO week. */
+export interface LockedNightShort {
+  firstDay: number;
+  weeks: 'ALL' | 'ODD' | 'EVEN';
+}
+
+/**
+ * The nights on which `locks`, one teacher's locked lessons, leave less than the rest asked between themselves, in some real week. The generator lays such a week and makes the night no
+ * shorter (scheduler_solver.py `_add_teacher_rest`, `asked`), so the run says which nights they are. Every pair of locks that a week can hold counts: a week is short where some pair is.
+ */
+export function lockedNightsShort(restMinutes: number, locks: readonly TeachingLesson[], year?: YearSpan): LockedNightShort[] {
+  const taking = locks.filter((lesson) => lesson.endMinutes > lesson.startMinutes);
+  return SCHOOL_DAYS.slice(0, -1).flatMap((firstDay): LockedNightShort[] => {
+    let odd = false;
+    let even = false;
+    for (const evening of taking.filter((lesson) => lesson.dayOfWeek === firstDay)) {
+      for (const morning of taking.filter((lesson) => lesson.dayOfWeek === firstDay + 1)) {
+        if (MINUTES_PER_DAY + down(morning.startMinutes) - up(evening.endMinutes) >= up(restMinutes)) continue;
+        if (!weeksOf([evening, morning], year).some((week) => week.length === 2)) continue;
+        // One of the two sits in every other week only, or neither does.
+        const parity = [evening.recurrence, morning.recurrence].find((recurrence) => recurrence === 'ODD_WEEKS' || recurrence === 'EVEN_WEEKS');
+        odd ||= parity !== 'EVEN_WEEKS';
+        even ||= parity !== 'ODD_WEEKS';
+      }
+    }
+    return odd || even ? [{ firstDay, weeks: odd && even ? 'ALL' : odd ? 'ODD' : 'EVEN' }] : [];
+  });
 }

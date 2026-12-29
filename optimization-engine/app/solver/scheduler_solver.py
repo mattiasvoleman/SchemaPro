@@ -16247,8 +16247,12 @@ class SchedulerSolver:
         two IntVars on a day that has one, no new literal, and it also closes
         the case where BOTH ends are locked: the day is then certainly worked,
         so its `works` guard is dropped and the inequality is left to compare
-        two constants — which is a refusal the literal can name, rather than one
-        nothing in the model would have made.
+        two constants. Where those two already break the rest, the night is held
+        as they leave it (`asked` below): the school locked both, the rest of
+        the week is laid, and the gateway names the teacher and the night
+        (src/common/teacher-times.ts lockedNightsShort). A night the locks keep
+        but the lessons left cannot is still refused, and the literal names the
+        rule.
 
         BY THE LOCK'S OWN TIMES, not clipped to the day the grid teaches: a
         lesson locked until 20:00 ends the teacher's day at 20:00, and one
@@ -16283,6 +16287,10 @@ class SchedulerSolver:
             group,
             _parity,
             others=week_locks.weeks(rule.teacher_id),
+            # Never two weeks as one (no real teacher is large enough to reach
+            # the cap anyway): a union's locks could hold an evening of one week
+            # beside a morning of another, a broken night no week has.
+            capped=False,
         )
         edges_of = {
             week: self._teacher_locked_edges(
@@ -16320,6 +16328,13 @@ class SchedulerSolver:
             for week, bounds in bounds_of.items():
                 edges = edges_of[week]
                 enforce = [literal]
+                # The school's own two locked lessons may already break the
+                # night. It is then not refused and not made shorter: what is
+                # asked is what the two leave, so no placed lesson ends after
+                # the locked evening or starts before the locked morning.
+                asked = rest_slots
+                if day_index in edges and day_index + 1 in edges:
+                    asked = min(asked, edges[day_index + 1][0] + _night_pad_slots(self._grid, day_index) - edges[day_index][1])
                 ends = self._teacher_locked_edge(
                     model, rule.teacher_id, day_index, bounds[day_index], edges,
                     latest=True,
@@ -16335,7 +16350,7 @@ class SchedulerSolver:
                     starts = bounds[day_index + 1].first
                     enforce.append(bounds[day_index + 1].works)
                 model.Add(
-                    ends + rest_slots <= starts + _night_pad_slots(self._grid, day_index),
+                    ends + asked <= starts + _night_pad_slots(self._grid, day_index),
                 ).OnlyEnforceIf(enforce)
 
     def _teacher_locked_edges(
@@ -16391,15 +16406,20 @@ class SchedulerSolver:
             max(base + slots_per_day, lock),
             f"tlocked{'end' if latest else 'start'}_{teacher_id}_{day_index}",
         )
+        generated = bounds.last if latest else bounds.first
         # A day with no generated lesson stands at the grid's edge
         # (_teacher_day_bounds): an evening's last end at its open, a morning's
-        # first start at its close. A lock past that edge on the other side is
-        # folded under it, and either way the night is then a whole day or more,
-        # longer than any rest a rule may ask (1320 minutes).
-        if latest:
-            model.AddMaxEquality(folded, [bounds.last, lock])
+        # first start at its close. A lock past that edge on the other side
+        # (all of a day's locks over before it opens, or begun after it closes)
+        # would be folded under it, and the night measured from an edge no
+        # lesson stands at.
+        if lock < base if latest else lock > base + slots_per_day:
+            model.Add(folded == generated).OnlyEnforceIf(bounds.works)
+            model.Add(folded == lock).OnlyEnforceIf(bounds.works.Not())
+        elif latest:
+            model.AddMaxEquality(folded, [generated, lock])
         else:
-            model.AddMinEquality(folded, [bounds.first, lock])
+            model.AddMinEquality(folded, [generated, lock])
         return folded
 
     def _add_stretch_objective(

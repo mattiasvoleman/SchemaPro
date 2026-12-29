@@ -11063,6 +11063,39 @@ describe('OptimizationProxyService', () => {
         });
       });
 
+      describe('the nights the locked lessons already break', () => {
+        const at = (clock: string): Date => new Date(`1970-01-01T${clock}:00.000Z`);
+        // The teacher's, until 20:00 on Monday, and lockedLesson()'s from 08:00 on Tuesday: twelve hours between them.
+        const lateMonday = (more: Record<string, unknown> = {}) => lockedLesson({ id: 'locked-late', dayOfWeek: 1, startTime: at('19:00'), endTime: at('20:00'), ...more });
+        const notesOf = async (locks: ReturnType<typeof lockedLesson>[], minDailyRestMinutes: number | null) => {
+          arrange({ lockedLessons: locks, workRules: [workRule({ minDailyRestMinutes })] });
+          echoEngine();
+          return (await service.triggerScheduling(ACADEMIC_YEAR, testUser())).notes!;
+        };
+
+        it('says which night of whom, read off the locks the engine was given', async () => {
+          expect(await notesOf([lateMonday(), lockedLesson()], 13 * 60)).toEqual([
+            expect.objectContaining({
+              code: 'TEACHER_REST_SHORT_BY_LOCKS',
+              params: { day: 1, weeks: 'ALL', minutes: 780 },
+              resourceIds: [WORK_RULE_ID],
+              resourceNames: [],
+              subjectIds: [TEACHER_ID],
+            }),
+          ]);
+        });
+
+        it('counts a lock the teacher co-teaches, in the weeks it is there', async () => {
+          const notes = await notesOf([lateMonday({ teacherId: CO_TEACHER, coTeacherId: TEACHER_ID, recurrence: 'ODD_WEEKS' }), lockedLesson()], 13 * 60);
+          expect(notes.map((note) => note.params)).toEqual([{ day: 1, weeks: 'ODD', minutes: 780 }]);
+        });
+
+        it('says nothing where the locks keep the rest, or the rule asks none', async () => {
+          expect(await notesOf([lateMonday(), lockedLesson()], 12 * 60)).toEqual([]);
+          expect(await notesOf([lateMonday(), lockedLesson()], null)).toEqual([]);
+        });
+      });
+
       describe('the free-day wishes the run did not keep', () => {
         it('names a wish a generated lesson of theirs breaks', async () => {
           // The echo places every lesson on Monday.

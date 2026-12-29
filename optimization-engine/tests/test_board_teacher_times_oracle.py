@@ -10,8 +10,9 @@ to the engine's.
   * THE VERDICT IS THE ENGINE'S: the model built from the request the gateway's own builder makes of the world
     (board-teacher-times-requests.json, written by src/optimization/teacher-times-request.engine.spec.ts), the one lesson pinned to each place
     asked and solved.
-  * THE TWO ARE THE SAME SENTENCE where the standing week keeps the rules already. Where it does not, the engine refuses every place and the
-    board allows what takes nothing more: the gateway's test (src/swaps/teacher-times.engine.spec.ts) tells the two kinds apart.
+  * THE TWO ARE THE SAME SENTENCE where the standing week keeps the rules already, and where two locked lessons already break a night: both
+    let a lesson lie only where it makes that night no shorter. Where the standing week is short of a lunch, the engine refuses every place
+    and the board allows what takes nothing more: the gateway's test (src/swaps/teacher-times.engine.spec.ts) tells the kinds apart.
   * THE FIXTURE (src/common/__fixtures__/board-teacher-times-cases.json) is what both sides read: this file fails when the file is not what the
     engine says (BOARD_TEACHER_TIMES_WRITE=1 writes it).
 """
@@ -37,6 +38,8 @@ FIXTURE = Path(__file__).resolve().parents[2] / "src/common/__fixtures__/board-t
 REQUESTS = FIXTURE.with_name("board-teacher-times-requests.json")
 SEED = 20261229
 CASES = 120
+#: Worlds built round two locked lessons that leave a night short, or would in a week that never comes.
+NIGHT_CASES = 30
 DAYS = (1, 2, 3, 4, 5)
 #: Where a lesson of the teacher stands or is asked to lie: around the lunch, and at both ends of the day.
 STARTS = (8 * 60, 8 * 60 + 30, 10 * 60 + 40, 11 * 60, 11 * 60 + 20, 12 * 60, 12 * 60 + 30, 14 * 60, 16 * 60, 17 * 60)
@@ -115,12 +118,55 @@ WRITTEN = [
     {"lunch": None, "rest": 660, "minutes": 60, "locks": [[1, 1020, 1320, "A"]], "reserved": [], "asked": [[2, 535], [2, 540]]},
     # A lesson from 07:00: fourteen hours before it the last lesson of the evening before has ended at 17:00.
     {"lunch": None, "rest": 840, "minutes": 60, "locks": [[2, 420, 470, "A"]], "reserved": [], "asked": [[1, 960], [1, 965]]},
+    # Locked until 22:00 and from 10:00, twelve hours where fourteen are asked: the morning after may begin no earlier than 10:00, and the night after that one is held.
+    {"lunch": None, "rest": 840, "minutes": 60, "locks": [[1, 1260, 1320, "A"], [2, 600, 660, "A"], [2, 960, 1020, "A"]], "reserved": [],
+     "asked": [[2, 480], [2, 540], [2, 660], [1, 960], [3, 480], [3, 420], [4, 480]]},
+    # Locked until 17:00 and from 08:00, fifteen hours where sixteen are asked: the evening before may end no later than 17:00.
+    {"lunch": None, "rest": 960, "minutes": 60, "locks": [[1, 960, 1020, "A"], [2, 480, 540, "A"]], "reserved": [], "asked": [[1, 900], [1, 1020], [2, 540], [3, 480]]},
+    # Broken in the odd weeks alone: the even ones are held to the whole rest.
+    {"lunch": None, "rest": 960, "minutes": 60, "locks": [[1, 960, 1020, "O"], [2, 480, 540, "A"]], "reserved": [], "asked": [[1, 840], [1, 900], [1, 1020], [2, 540]]},
+    # An evening of the odd weeks and a morning of the even ones break nothing together.
+    {"lunch": None, "rest": 840, "minutes": 60, "locks": [[1, 1260, 1320, "O"], [2, 600, 660, "E"]], "reserved": [], "asked": [[2, 480], [2, 540], [2, 660], [1, 960]]},
+    # Twenty-one hours between the only two lessons where twenty-two are asked: nothing may come earlier on the second day.
+    {"lunch": None, "rest": 1320, "minutes": 60, "locks": [[1, 1260, 1320, "A"], [2, 1140, 1200, "A"]], "reserved": [],
+     "asked": [[1, 960], [2, 480], [2, 960], [2, 1020], [3, 480], [4, 480]]},
 ]
+
+
+def _places(minutes: int, locks: list[list], reserved: list[list]) -> list[list[int]]:
+    """Every start on every day where the teacher is neither taught nor reserved, inside the grid's day."""
+    return [
+        [day, start]
+        for day in DAYS
+        for start in STARTS
+        if start + minutes <= 18 * 60
+        and not any(o[0] == day and _overlaps((start, start + minutes), (o[1], o[2])) for o in locks)
+        and not any(o[0] == day and _overlaps((start, start + minutes), (o[1], o[2])) for o in reserved)
+    ]
+
+
+def _night_case(rng: random.Random) -> dict:
+    """An evening and a morning locked closer than the rest asks, in weeks that meet or not, and a few lessons more: whole nights beside it."""
+    rest = rng.choice([840, 960, 1020, 1200])
+    day = rng.choice(DAYS[:-1])
+    end = rng.choice([17 * 60, 18 * 60, 19 * 60, 21 * 60 + 30, 22 * 60])
+    latest = end + rest - 24 * 60
+    morning = rng.choice([start for start in (390, 480, 540, 600, 660, 720, 840, 960) if start < latest] or [390])
+    minutes = rng.choice(LENGTHS)
+    locks = [[day, end - 60, end, rng.choice("AAAOE")], [day + 1, morning, morning + 50, rng.choice("AAAOE")]]
+    for _ in range(rng.randint(0, 4)):
+        start, length = rng.choice(STARTS), rng.choice(LENGTHS)
+        lock = [rng.choice(DAYS), start, min(start + length, 18 * 60), rng.choice("AAAOE")]
+        if not any(lock[0] == o[0] and _weeks_meet(lock[3], o[3]) and _overlaps((lock[1], lock[2]), (o[1], o[2])) for o in locks):
+            locks.append(lock)
+    return {"lunch": None, "rest": rest, "minutes": minutes, "locks": locks, "reserved": [], "asked": _places(minutes, locks, [])}
 
 
 def _worlds() -> list[dict]:
     rng = random.Random(SEED)
-    return [*(_case(rng) for _ in range(CASES)), *WRITTEN]
+    seeded = [_case(rng) for _ in range(CASES)]
+    nights = random.Random(SEED + 1)
+    return [*seeded, *WRITTEN, *(_night_case(nights) for _ in range(NIGHT_CASES))]
 
 
 @pytest.fixture(autouse=True)

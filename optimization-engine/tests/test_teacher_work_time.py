@@ -501,16 +501,78 @@ class TestTheNightsRest:
         assert _reading(_solve(early, [_at("16:55")], SCHEDULE_DAYS="1,2")[0]) == "FEASIBLE"
         assert _reading(_solve(early, [_at("17:00")], SCHEDULE_DAYS="1,2")[0]) == "INFEASIBLE"
 
-    def test_two_locks_outside_the_grid_that_break_the_rest_refuse_the_week(self) -> None:
-        # Nothing the solver places makes the night longer, and the refusal names the rule.
+    def test_two_locks_that_already_break_a_night_do_not_refuse_the_week(self) -> None:
+        # The school locked both; the rest of the week is laid. Nine hours between them, where eleven are asked.
         payload = _payload(
             rules=[_rule(minDailyRestMinutes=REST)],
             lessons_per_week=1,
             fixed_lessons=[_locked("19:00:00", "22:00:00"), _locked("07:00:00", "08:00:00", day_of_week=2)],
         )
 
+        assert _reading(_solve(payload, SCHEDULE_DAYS="1,2")[0]) == "FEASIBLE"
+
+    @pytest.mark.usefixtures("every_start")
+    def test_a_broken_night_is_not_made_shorter(self) -> None:
+        # Locked until 18:00 and from 09:00: fifteen hours where seventeen are asked. No lesson may end after the one or start before the other.
+        broken = _payload(
+            rules=[_rule(minDailyRestMinutes=1020)],
+            lessons_per_week=1,
+            fixed_lessons=[_locked("17:00:00", "18:00:00"), _locked("09:00:00", "10:00:00", day_of_week=2)],
+        )
+
+        assert _reading(_solve(broken, [_at("08:00", 1)], SCHEDULE_DAYS="1,2")[0]) == "INFEASIBLE"
+        assert _reading(_solve(broken, [_at("10:00", 1)], SCHEDULE_DAYS="1,2")[0]) == "FEASIBLE"
+        assert _reading(_solve(broken, [_at("16:00")], SCHEDULE_DAYS="1,2")[0]) == "FEASIBLE"
+
+    @pytest.mark.usefixtures("every_start")
+    def test_the_evening_before_a_broken_night_ends_no_later_than_the_locked_one(self) -> None:
+        # Locked until 16:00 and from 08:40: 16 h 40 where seventeen hours are asked.
+        broken = _payload(
+            rules=[_rule(minDailyRestMinutes=1020)],
+            lessons_per_week=1,
+            fixed_lessons=[_locked("15:00:00", "16:00:00"), _locked("08:40:00", "09:40:00", day_of_week=2)],
+        )
+
+        assert _reading(_solve(broken, [_at("14:00")], SCHEDULE_DAYS="1,2")[0]) == "FEASIBLE"
+        assert _reading(_solve(broken, [_at("16:00")], SCHEDULE_DAYS="1,2")[0]) == "INFEASIBLE"
+
+    @pytest.mark.usefixtures("every_start")
+    def test_a_night_beside_a_broken_one_is_held_as_before(self) -> None:
+        # Monday to Tuesday is broken by the locks; Tuesday to Wednesday is not, and Wednesday waits its seventeen hours after 16:00.
+        payload = _payload(
+            rules=[_rule(minDailyRestMinutes=1020)],
+            lessons_per_week=1,
+            fixed_lessons=[
+                _locked("17:00:00", "18:00:00"),
+                _locked("08:00:00", "09:00:00", day_of_week=2),
+                _locked("15:00:00", "16:00:00", day_of_week=2),
+            ],
+        )
+
+        assert _reading(_solve(payload, [_at("08:55", 2)], SCHEDULE_DAYS="1,2,3")[0]) == "INFEASIBLE"
+        assert _reading(_solve(payload, [_at("09:00", 2)], SCHEDULE_DAYS="1,2,3")[0]) == "FEASIBLE"
+
+    def test_lessons_that_fit_nowhere_beside_a_night_the_locks_keep_are_refused_and_named(self) -> None:
+        # Twelve hours lie between the two locks, as asked. Tuesday's only free hours are before 10:00, which the rest forbids, and Monday is taken.
+        payload = _payload(
+            rules=[_rule(minDailyRestMinutes=720)],
+            lessons_per_week=1,
+            fixed_lessons=[_locked("08:00:00", "22:00:00"), _locked("10:00:00", "18:00:00", day_of_week=2)],
+        )
+
         assert _reading(_solve(payload, SCHEDULE_DAYS="1,2")[0]) == "INFEASIBLE"
         assert "TEACHER_REST_CANNOT_BE_KEPT" in _conflict_codes(payload, SCHEDULE_DAYS="1,2")
+
+    @pytest.mark.usefixtures("every_start")
+    def test_a_day_with_only_a_late_lock_is_measured_from_that_lock(self) -> None:
+        # Twenty-two hours: from 22:00 to 20:00 the next evening. The Tuesday holds no lesson the solver placed, and its night is not measured from the day's close.
+        payload = _payload(
+            rules=[_rule(minDailyRestMinutes=1320)],
+            lessons_per_week=1,
+            fixed_lessons=[_locked("21:00:00", "22:00:00"), _locked("20:00:00", "21:00:00", day_of_week=2)],
+        )
+
+        assert _reading(_solve(payload, [_at("08:00")], SCHEDULE_DAYS="1,2")[0]) == "FEASIBLE"
 
 
 class TestWhatIsRefusedBeforeAnySolve:
@@ -684,16 +746,17 @@ class TestTheRefusalNamesTheRuleAndNeverTheTeacher:
         assert "TEACHER_LUNCH_HAS_NOWHERE_TO_GO" in codes
 
     def test_a_rest_that_cannot_be_kept_names_its_own_rule(self) -> None:
-        # Both ends hand-placed: the night between two locked lessons is 10.5
-        # hours and the rule asks for 11. Nothing the solver chooses can help,
-        # and without the literal this would be an INFEASIBLE with an empty core
-        # — which reaches a school as "look at your rooms and teacher time".
+        # A locked evening and a locked morning eleven hours apart, as asked,
+        # and no place for the lesson left: Monday is taken whole, and Tuesday
+        # is free only before the rest has passed. Without the literal this
+        # would be an INFEASIBLE with an empty core — which reaches a school as
+        # "look at your rooms and teacher time".
         locked_night = _payload(
             rules=[_rule(minDailyRestMinutes=REST)],
             lessons_per_week=1,
             fixed_lessons=[
-                _locked("18:30:00", "21:30:00", day_of_week=1),
-                _locked("08:00:00", "11:00:00", day_of_week=2),
+                _locked("08:00:00", "21:30:00", day_of_week=1),
+                _locked("09:00:00", "21:30:00", day_of_week=2),
             ],
         )
         assert _refusal(locked_night, **EVENING_WEEK) is None

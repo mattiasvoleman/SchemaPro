@@ -1,4 +1,4 @@
-import { teacherTimesBreaches, teacherTimesOf, teacherTimesWorsened, type ClosedTime, type TeacherTimesLesson, type TeacherTimesRule } from './teacher-times';
+import { lockedNightsShort, teacherTimesBreaches, teacherTimesOf, teacherTimesWorsened, type ClosedTime, type TeacherTimesLesson, type TeacherTimesRule } from './teacher-times';
 
 const clock = (time: string): number => Number(time.slice(0, 2)) * 60 + Number(time.slice(3, 5));
 
@@ -147,5 +147,46 @@ describe('teacherTimesBreaches', () => {
     const odd = lesson(1, '16:00', '17:00', { recurrence: 'ODD_WEEKS' });
     const written = lesson(2, '08:00', '09:00', { recurrence: 'EVEN_WEEKS' });
     expect(told(REST, [odd, written], written)).toEqual([]);
+  });
+});
+
+describe('lockedNightsShort', () => {
+  const short = (locks: TeacherTimesLesson[], minutes = 16 * 60) => lockedNightsShort(minutes, locks);
+  const evening = (more: Partial<TeacherTimesLesson> = {}) => lesson(1, '18:00', '19:00', more);
+  const morning = (more: Partial<TeacherTimesLesson> = {}) => lesson(2, '08:00', '09:00', more);
+
+  it('names a night two locked lessons leave short, and none that they keep to the minute', () => {
+    expect(short([evening(), morning()])).toEqual([{ firstDay: 1, weeks: 'ALL' }]);
+    expect(short([evening(), morning()], 13 * 60)).toEqual([]);
+    expect(short([evening(), morning()], 13 * 60 + 1)).toEqual([{ firstDay: 1, weeks: 'ALL' }]);
+  });
+
+  it('takes the latest of the evening and the earliest of the morning, on the grid', () => {
+    // 19:01 ends at 19:05 and 07:59 begins at 07:55, as the engine rounds them: 770 minutes.
+    const locks = [lesson(1, '08:00', '09:00'), lesson(1, '18:00', '19:01'), lesson(2, '07:59', '09:00'), lesson(2, '15:00', '16:00')];
+    expect(short(locks, 770)).toEqual([]);
+    expect(short(locks, 775)).toEqual([{ firstDay: 1, weeks: 'ALL' }]);
+  });
+
+  it('says which weeks, and pairs no lesson of odd weeks with one of even', () => {
+    expect(short([evening({ recurrence: 'ODD_WEEKS' }), morning()])).toEqual([{ firstDay: 1, weeks: 'ODD' }]);
+    expect(short([evening(), morning({ recurrence: 'EVEN_WEEKS' })])).toEqual([{ firstDay: 1, weeks: 'EVEN' }]);
+    expect(short([evening({ recurrence: 'ODD_WEEKS' }), morning({ recurrence: 'EVEN_WEEKS' })])).toEqual([]);
+    expect(
+      short([evening({ recurrence: 'ODD_WEEKS' }), morning({ recurrence: 'ODD_WEEKS' }), evening({ recurrence: 'EVEN_WEEKS' }), morning({ recurrence: 'EVEN_WEEKS' })]),
+    ).toEqual([{ firstDay: 1, weeks: 'ALL' }]);
+  });
+
+  it('pairs no two lessons whose dates never meet in a week', () => {
+    const year = { startDate: '2026-08-17', endDate: '2027-06-11' };
+    const autumn = { startDate: '2026-08-17', endDate: '2026-12-18' };
+    const spring = { startDate: '2027-01-11', endDate: '2027-06-11' };
+    expect(lockedNightsShort(16 * 60, [evening(autumn), morning(spring)], year)).toEqual([]);
+    expect(lockedNightsShort(16 * 60, [evening(spring), morning(spring)], year)).toEqual([{ firstDay: 1, weeks: 'ALL' }]);
+  });
+
+  it('asks nothing across a weekend, of one day, or of a lesson with no length', () => {
+    expect(short([lesson(5, '18:00', '19:00'), lesson(1, '08:00', '09:00'), lesson(2, '18:00', '19:00'), lesson(2, '08:00', '09:00')])).toEqual([]);
+    expect(short([evening(), lesson(2, '08:00', '08:00')])).toEqual([]);
   });
 });

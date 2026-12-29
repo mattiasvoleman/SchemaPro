@@ -6283,10 +6283,16 @@
     säger, inom fönstret; en dag då en spärr täcker hela fönstret kräver
     ingen. Vilan räknas mellan två skoldagar intill varandra, inte från fredag
     till måndag, med lektionernas verkliga tider också före skoldagens början
-    och efter dess slut, till exempel en kvällskurs. Ligger två låsta lektioner
-    redan för tätt för en lärare som har lektioner kvar att lägga, kan
-    generatorn inte lägga veckan förrän en av dem flyttas, och säger vilken
-    regel det är. En ändring du gör för hand tillåts, men ger en varning, och
+    och efter dess slut, till exempel en kvällskurs. Ger två låsta lektioner
+    redan en lärare för kort vila en natt, lägger generatorn veckan ändå men
+    gör inte den natten kortare: ingen lektion den lägger slutar senare än den
+    låsta kvällen eller börjar tidigare än den låsta morgonen. Övriga nätter
+    hålls som vanligt. Efter körningen står det på Generera-sidan, under
+    <span class="ui">Nätter som låsta lektioner redan bryter</span>, vilka
+    lärare och nätter det gäller. Håller låsen vilan, men de lektioner som är
+    kvar att lägga inte får plats utan att bryta den, säger generatorn vilken
+    regel som står i vägen. En ändring du gör för hand tillåts, men ger en
+    varning, och
     kontrollen inför en publicering säger vilka dagar som saknar lunch eller
     vila, utan att stoppa något. Förslagen räknar också
     <span class="ui">Marginal mellan lektioner</span> efter en lektion (4.5) som
