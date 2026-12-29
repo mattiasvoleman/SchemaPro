@@ -94,7 +94,9 @@ import { lessonRefusalText, lessonRefusedConflict } from './lesson-refusal';
 import { changedSince, lessonChanged, type LessonAsStored } from './lesson-expectation';
 import type { JudgeLessonsDto } from './dto/judge-lessons.dto';
 import { marginPastTheDay, nearTheDaysEdge } from '../swaps/changeover';
-import { DAY_END_MINUTES } from '../common/solver-grid';
+import { DAY_END_MINUTES, minutesOf } from '../common/solver-grid';
+import { teacherTimesBreaches, teacherTimesOf, type ClosedTime, type TeacherTimesBreach, type TeacherTimesRule } from '../common/teacher-times';
+import { readOtherSchoolHolds } from '../optimization/other-school-holds';
 import { ConflictReads } from './conflict-reads';
 import { batchOf, type StoredLesson, type WriteBatch } from './write-batch';
 import { ACADEMIC_YEAR_NOT_FOUND, BLOCK_NOT_FOUND, EXEMPT_NEEDS_LOCK, EXEMPT_NOT_FOR_PLACED, EXEMPT_NOT_FOR_TRAY, LESSON_NOT_FOUND, REQUEST_NOT_VALID, TIME_ORDER } from '../common/problems';
@@ -324,7 +326,10 @@ export type TeacherDayWarning =
       code: 'TEACHER_WEEK_TOO_MANY_DAYS';
       params: { role: TeacherDayRole; requirement: string; days: number; max: number };
     }
-  | { code: 'TEACHER_WEEK_TOO_MANY_DAYS_HIDDEN'; params: { role: TeacherDayRole; requirement: string } };
+  | { code: 'TEACHER_WEEK_TOO_MANY_DAYS_HIDDEN'; params: { role: TeacherDayRole; requirement: string } }
+  /** The work rule's lunch and rest, which every member of staff reads (common/teacher-times.ts). `day` of a rest is the first of the two. */
+  | { code: 'TEACHER_LUNCH_TAKEN'; params: { role: TeacherDayRole; requirement: string; day: number; minutes: number } }
+  | { code: 'TEACHER_REST_TOO_SHORT'; params: { role: TeacherDayRole; requirement: string; day: number; minutes: number } };
 
 /**
  * Who wrote the lesson: the machine (Ta in) is refused what takes a class's break under either of the rule's questions, and told nothing; a person's own edit is refused what Generera would be
@@ -2789,14 +2794,14 @@ export class MasterLessonsService {
   ): Promise<TeacherDayWarning[]> {
     const asked = [...new Set([...teachers].filter((teacherId): teacherId is string => teacherId !== null))];
     if (asked.length === 0) return [];
-    // A Ta in reads the school's capped rules once and takes the teachers asked about out of them (the same rows the statement for these teachers would return).
+    // A Ta in reads the school's work rules that limit a day once and takes the teachers asked about out of them (the same rows the statement for these teachers would return).
     const batch = batchOf(tx);
     const workRules = gate.caps
       ? batch
-        ? (await batch.once('cappedRules', () => tx.teacherWorkRule.findMany({ where: { ...CAPPED }, select: { userId: true, maxTeachingMinutesPerDay: true } }))).filter((row) => asked.includes(row.userId))
+        ? (await batch.once('dayRules', () => tx.teacherWorkRule.findMany({ where: { ...LIMITS_A_DAY }, select: DAY_RULE_SELECT }))).filter((row) => asked.includes(row.userId))
         : await tx.teacherWorkRule.findMany({
-            where: { userId: { in: asked }, ...CAPPED },
-            select: { userId: true, maxTeachingMinutesPerDay: true },
+            where: { userId: { in: asked }, ...LIMITS_A_DAY },
+            select: DAY_RULE_SELECT,
           })
       : [];
     const posts = gate.posts
@@ -2825,10 +2830,20 @@ export class MasterLessonsService {
         ])
         .filter(([, rule]) => hasTeacherDayRule(rule)),
     );
-    if (rules.size === 0) return [];
-    if ([...rules.values()].some(holdsTeacherDay)) noteRuledWrite(tx);
+    const times = new Map<string, TeacherTimesRule>();
+    for (const row of workRules) {
+      const owed = teacherTimesOf({
+        lunchMinutes: row.lunchMinutes ?? null,
+        lunchStart: row.lunchStartTime ? toMinutes(row.lunchStartTime) : null,
+        lunchEnd: row.lunchEndTime ? toMinutes(row.lunchEndTime) : null,
+        restMinutes: row.minDailyRestMinutes ?? null,
+      });
+      if (owed !== null) times.set(row.userId, owed);
+    }
+    if (rules.size === 0 && times.size === 0) return [];
+    if (times.size > 0 || [...rules.values()].some(holdsTeacherDay)) noteRuledWrite(tx);
 
-    const ruled = [...rules.keys()];
+    const ruled = [...new Set([...rules.keys(), ...times.keys()])];
     const week = batch
       ? await batch.teachersWeek(academicYearId, ruled, () => readYearLessons(tx, academicYearId))
       : await tx.masterLesson.findMany({
@@ -2859,13 +2874,13 @@ export class MasterLessonsService {
       tx,
       { academicYearId, schoolId: requireSchoolId(user) },
       week,
-      (row) => rules.has(row.teacherId ?? '') || rules.has(row.coTeacherId ?? ''),
+      (row) => ruled.includes(row.teacherId ?? '') || ruled.includes(row.coTeacherId ?? ''),
     );
     const about = new Set(edited.map((lesson) => lesson.id));
-    const told: Array<{ breach: TeacherDayBreach; role: TeacherDayRole; on: TeacherDayLesson[] }> = [];
+    const told: Array<{ breach: TeacherDayBreach | TeacherTimesBreach; role: TeacherDayRole; on: TeacherDayLesson[] }> = [];
     const postsTold: string[] = [];
-    for (const [teacherId, rule] of rules) {
-      const lessons = week
+    const theirs = (teacherId: string) => [
+      ...week
         .filter((row) => row.teacherId === teacherId || row.coTeacherId === teacherId)
         .map((row) => ({
           id: row.id,
@@ -2875,17 +2890,25 @@ export class MasterLessonsService {
           recurrence: row.recurrence,
           startDate: toDateStringOrNull(row.startDate),
           endDate: toDateStringOrNull(row.endDate),
-        }));
+        })),
+      ...placed.filter((row) => row.teacherId === teacherId || row.coTeacherId === teacherId),
+    ];
+    const tell = (teacherId: string, breach: TeacherDayBreach | TeacherTimesBreach) => {
+      const involved = edited.filter((lesson) => breach.lessonIds.includes(lesson.id));
+      const led = involved.filter((lesson) => lesson.teacherId === teacherId);
+      told.push(led.length > 0 ? { breach, role: 'LEAD', on: led } : { breach, role: 'CO_TEACHER', on: involved });
+    };
+    for (const [teacherId, rule] of rules) {
       // Every breach asked about the edited lessons takes one of them in.
-      for (const breach of teacherDayBreaches(rule, [...lessons, ...placed.filter((row) => row.teacherId === teacherId || row.coTeacherId === teacherId)], about)) {
-        const involved = edited.filter((lesson) => breach.lessonIds.includes(lesson.id));
-        const led = involved.filter((lesson) => lesson.teacherId === teacherId);
-        told.push(
-          led.length > 0 ? { breach, role: 'LEAD', on: led } : { breach, role: 'CO_TEACHER', on: involved },
-        );
+      for (const breach of teacherDayBreaches(rule, theirs(teacherId), about)) {
+        tell(teacherId, breach);
         // A breach of either of the post's two limits is read from the post.
         if (breach.kind === 'WORK_DAYS' || breach.kind === 'CONSECUTIVE') postsTold.push(teacherId);
       }
+    }
+    const closed = await this.closedTimesOfLunches(tx, user, academicYearId, times, theirs, about);
+    for (const [teacherId, rule] of times) {
+      for (const breach of teacherTimesBreaches(rule, theirs(teacherId), closed.get(teacherId) ?? [], about)) tell(teacherId, breach);
     }
     const unnamed = told.flatMap(({ on }) => on.filter((lesson) => lesson.requirement === undefined));
     const names = unnamed.length > 0 ? await lessonNames(tx, unnamed) : new Map<string, string>();
@@ -2893,11 +2916,42 @@ export class MasterLessonsService {
     const warnings = new Map<string, TeacherDayWarning>();
     for (const { breach, role, on } of told) {
       const requirements = on.map((lesson) => lesson.requirement ?? names.get(lesson.id) ?? '');
-      const warning = teacherDayWarning(breach, role, requirements, showsHr);
+      const warning = breach.kind === 'LUNCH' || breach.kind === 'REST' ? teacherTimesWarning(breach, role, requirements) : teacherDayWarning(breach, role, requirements, showsHr);
       warnings.set(JSON.stringify(warning), warning);
     }
     await recordRead(tx, 'EMPLOYMENT', postsTold, user.channel);
     return [...warnings.values()];
+  }
+
+  /**
+   * When each teacher whose lunch a written lesson stands in is not there: their reservations and the other schools' holds, which take from the lunch or, over the whole window, owe
+   * none. Read only where a written lesson stands in a window, so an edit outside every lunch sends what it sent.
+   */
+  private async closedTimesOfLunches(
+    tx: PrismaClient,
+    user: AuthenticatedUser,
+    academicYearId: string,
+    times: ReadonlyMap<string, TeacherTimesRule>,
+    lessonsOf: (teacherId: string) => ReadonlyArray<{ id: string; startMinutes: number; endMinutes: number }>,
+    about: ReadonlySet<string>,
+  ): Promise<Map<string, ClosedTime[]>> {
+    const closed = new Map<string, ClosedTime[]>();
+    const asked = [...times]
+      .filter(([teacherId, { lunch }]) => lunch !== null && lessonsOf(teacherId).some((lesson) => about.has(lesson.id) && lesson.startMinutes < lunch.endMinutes && lesson.endMinutes > lunch.startMinutes))
+      .map(([teacherId]) => teacherId);
+    if (asked.length === 0) return closed;
+    const add = (teacherId: string, time: ClosedTime) => (closed.get(teacherId) ?? closed.set(teacherId, []).get(teacherId)!).push(time);
+    const reserved = await tx.availabilityConstraint.findMany({
+      where: { type: 'UNAVAILABLE', date: null, userId: { in: asked }, AND: [constraintsOfYear(academicYearId)] },
+      select: { userId: true, dayOfWeek: true, startTime: true, endTime: true },
+    });
+    for (const row of reserved ?? []) {
+      if (row.userId !== null && row.dayOfWeek !== null) add(row.userId, { dayOfWeek: row.dayOfWeek, startMinutes: toMinutes(row.startTime), endMinutes: toMinutes(row.endTime) });
+    }
+    for (const hold of (await readOtherSchoolHolds(tx, academicYearId, requireSchoolId(user))).holds) {
+      if (hold.resourceKind === 'TEACHER') add(hold.resourceId, { dayOfWeek: hold.dayOfWeek, startMinutes: minutesOf(hold.startTime), endMinutes: minutesOf(hold.endTime) });
+    }
+    return closed;
   }
 
   /** Lessons the Ångra of a removal of many put back under their own ids (MassEditService.createMany): the change log and the announcement a new lesson makes. */
@@ -4203,7 +4257,11 @@ export const LESSON_SELECT = {
 } as const;
 
 /** A work rule that holds a cap (Lärarens dag, 20261123090000). */
-const CAPPED = { maxTeachingMinutesPerDay: { not: null } };
+/** A work rule that limits a teacher's day: a cap on its teaching (Lärarens dag), a lunch it owes, or a rest to the next (common/teacher-times.ts). */
+const LIMITS_A_DAY = {
+  OR: [{ maxTeachingMinutesPerDay: { not: null } }, { lunchMinutes: { not: null } }, { minDailyRestMinutes: { not: null } }],
+};
+const DAY_RULE_SELECT = { userId: true, maxTeachingMinutesPerDay: true, lunchMinutes: true, lunchStartTime: true, lunchEndTime: true, minDailyRestMinutes: true } as const;
 /**
  * A post that holds a limit of either kind: a day limit (Lärarens dag,
  * 20261123090000) or a limit for teaching in a row (Sammanhängande
@@ -4235,7 +4293,7 @@ const POST_LIMITED = {
  */
 function teacherDayCounts(lessonId: string) {
   return {
-    teacherWorkRules: { where: CAPPED },
+    teacherWorkRules: { where: LIMITS_A_DAY },
     teacherEmployments: {
       where: { ...POST_LIMITED, academicYear: { is: { masterLessons: { some: { id: lessonId } } } } },
     },
@@ -4272,6 +4330,14 @@ async function lessonNames(tx: PrismaClient, lessons: readonly TeacherDayLesson[
  * Swedish sorts names: one lesson in a toast, the same one whatever order
  * they were read in.
  */
+/** The warning of a lunch or a night (common/teacher-times.ts): the work rule's, so worded alike for every reader. */
+export function teacherTimesWarning(breach: TeacherTimesBreach, role: TeacherDayRole, requirements: readonly string[]): TeacherDayWarning {
+  const [requirement] = [...requirements].sort((a, b) => a.localeCompare(b, 'sv'));
+  return breach.kind === 'LUNCH'
+    ? { code: 'TEACHER_LUNCH_TAKEN', params: { role, requirement, day: breach.dayOfWeek, minutes: breach.minutes } }
+    : { code: 'TEACHER_REST_TOO_SHORT', params: { role, requirement, day: breach.firstDay, minutes: breach.min } };
+}
+
 export function teacherDayWarning(
   breach: TeacherDayBreach,
   role: TeacherDayRole,

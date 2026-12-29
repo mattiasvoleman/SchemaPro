@@ -1,0 +1,168 @@
+"""Lärarens lunch och vila på brädet: the engine asked, place by place, where one lesson may be laid, for the gateway to be held to.
+
+THE BOARD HOLDS WHAT GENERERA HOLDS. A teacher's lunch inside its window and the rest between two school days are hard rules of Generera
+(_add_teacher_lunch, _add_teacher_rest). The board's proposals count them in src/common/teacher-times.ts; this file is what holds that reading
+to the engine's.
+
+  * THE WORLDS are made here, seeded: one teacher with a lunch, a rest or both, a few lessons of theirs already standing (some co-taught, some
+    every other week), sometimes a weekly reservation, and one lesson to lay. A few more are written, where an edge decides.
+  * THE VERDICT IS THE ENGINE'S: the model built from the request the gateway's own builder makes of the world
+    (board-teacher-times-requests.json, written by src/optimization/teacher-times-request.engine.spec.ts), the one lesson pinned to each place
+    asked and solved.
+  * THE TWO ARE THE SAME SENTENCE where the standing week keeps the rules already. Where it does not, the engine refuses every place and the
+    board allows what takes nothing more: the gateway's test (src/swaps/teacher-times.engine.spec.ts) tells the two kinds apart.
+  * THE FIXTURE (src/common/__fixtures__/board-teacher-times-cases.json) is what both sides read: this file fails when the file is not what the
+    engine says (BOARD_TEACHER_TIMES_WRITE=1 writes it).
+"""
+
+from __future__ import annotations
+
+import json
+import os
+import random
+from pathlib import Path
+
+import pytest
+from ortools.sat.python import cp_model
+
+from app.config import Settings
+from app.exceptions import InvalidScheduleInputError
+from app.schemas.schedule import OptimizeScheduleRequest
+from app.solver import scheduler_solver
+from app.solver.scheduler_solver import SchedulerSolver
+
+FIXTURE = Path(__file__).resolve().parents[2] / "src/common/__fixtures__/board-teacher-times-cases.json"
+#: The gateway's request about each of the fixture's worlds, in the same order.
+REQUESTS = FIXTURE.with_name("board-teacher-times-requests.json")
+SEED = 20261229
+CASES = 120
+DAYS = (1, 2, 3, 4, 5)
+#: Where a lesson of the teacher stands or is asked to lie: around the lunch, and at both ends of the day.
+STARTS = (8 * 60, 8 * 60 + 30, 10 * 60 + 40, 11 * 60, 11 * 60 + 20, 12 * 60, 12 * 60 + 30, 14 * 60, 16 * 60, 17 * 60)
+LENGTHS = (40, 60, 80)
+
+
+def _overlaps(a: tuple[int, int], b: tuple[int, int]) -> bool:
+    return a[0] < b[1] and b[0] < a[1]
+
+
+def _weeks_meet(a: str, b: str) -> bool:
+    return a == "A" or b == "A" or a == b
+
+
+def _case(rng: random.Random) -> dict:
+    weekly = rng.random() < 0.6
+    window = rng.choice([(11 * 60, 13 * 60), (11 * 60, 12 * 60 + 30), (10 * 60 + 30, 13 * 60 + 30)])
+    lunch = rng.choice([None, [*window, 20], [*window, 30], [*window, 40], [*window, 60]])
+    rest = rng.choice([None, None, 660, 840, 960, 1020])
+    if lunch is None and rest is None:
+        lunch = [*window, 30]
+    minutes = rng.choice(LENGTHS)
+    # [day, start, end, weeks]; no two of them overlap in a week they share.
+    locks: list[list] = []
+    for _ in range(rng.randint(1, 8)):
+        start, length = rng.choice(STARTS), rng.choice(LENGTHS)
+        lock = [rng.choice(DAYS), start, min(start + length, 18 * 60), "A" if weekly else rng.choice("AAOE")]
+        if any(lock[0] == o[0] and _weeks_meet(lock[3], o[3]) and _overlaps((lock[1], lock[2]), (o[1], o[2])) for o in locks):
+            continue
+        locks.append(lock)
+    # A weekly reservation of the teacher's, clear of their lessons: it takes the lunch and shortens no night.
+    reserved: list[list] = []
+    if rng.random() < 0.3:
+        day = rng.choice(DAYS)
+        start, end = rng.choice([(11 * 60, 11 * 60 + 40), (10 * 60, 14 * 60), (12 * 60, 13 * 60), (16 * 60, 18 * 60)])
+        if not any(o[0] == day and _overlaps((start, end), (o[1], o[2])) for o in locks):
+            reserved.append([day, start, end])
+    # The places asked, [day, start]: none where the teacher is taught or reserved already, which the rules are not about.
+    asked = []
+    for day in DAYS:
+        for start in STARTS:
+            span = (start, start + minutes)
+            if span[1] > 18 * 60:
+                continue
+            if any(o[0] == day and _overlaps(span, (o[1], o[2])) for o in locks):
+                continue
+            if any(o[0] == day and _overlaps(span, (o[1], o[2])) for o in reserved):
+                continue
+            asked.append([day, start])
+    return {"lunch": lunch, "rest": rest, "minutes": minutes, "locks": locks, "reserved": reserved, "asked": asked}
+
+
+#: Worlds where an edge decides, which the seeded ones seldom reach.
+WRITTEN = [
+    # The exact fit: a lunch of 30 between 11:30 and 12:00, and five minutes less.
+    {"lunch": [660, 780, 30], "rest": None, "minutes": 60, "locks": [[1, 630, 690, "A"]], "reserved": [], "asked": [[1, 720], [1, 715]]},
+    # A reservation over the whole window owes no lunch that day.
+    {"lunch": [660, 780, 30], "rest": None, "minutes": 60, "locks": [[1, 480, 540, "A"]], "reserved": [[1, 600, 840]], "asked": [[1, 540]]},
+    # Sixteen hours of rest after an evening that ends 17:00: 09:00 is the first morning, and Friday asks nothing of Monday.
+    {"lunch": None, "rest": 960, "minutes": 60, "locks": [[1, 960, 1020, "A"], [5, 960, 1020, "A"]], "reserved": [],
+     "asked": [[2, 480], [2, 535], [2, 540], [1, 480], [3, 480]]},
+    # The evening of the odd weeks shortens no morning of the even ones.
+    {"lunch": None, "rest": 960, "minutes": 60, "locks": [[1, 960, 1020, "O"], [2, 720, 780, "E"]], "reserved": [], "asked": [[2, 480]]},
+]
+
+
+def _worlds() -> list[dict]:
+    rng = random.Random(SEED)
+    return [*(_case(rng) for _ in range(CASES)), *WRITTEN]
+
+
+@pytest.fixture(autouse=True)
+def every_start(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The model asked about every start of the grid: the engine searches a coarser step where that loses no timetable (_start_step), and a pinned place may be off it."""
+    monkeypatch.setattr(scheduler_solver, "_start_step", lambda _request, _grid: 1)
+
+
+def _allowed(payload: dict, asked: list[list[int]]) -> list[int]:
+    """The indices of the places the engine lets the one lesson be laid at."""
+    settings = Settings(SOLVER_MAX_TIME_SECONDS=10.0, SCHEDULE_DAYS="1,2,3,4,5", SCHEDULE_DAY_END_MINUTES=1080)
+    request = OptimizeScheduleRequest.model_validate(payload)
+    try:
+        solver = SchedulerSolver(settings)
+        model, _registry, decisions, _plan, _lunches = solver._build_model(request, use_assumptions=False, include_objective=False)
+    except InvalidScheduleInputError:
+        # A week whose locks leave no lunch or no night is refused before it is built.
+        return []
+    cp = cp_model.CpSolver()
+    cp.parameters.num_workers = 1
+    cp.parameters.max_time_in_seconds = 10.0
+    allowed = []
+    for at, (weekday, start) in enumerate(asked):
+        pinned = model.Clone()
+        slot = (start - solver._grid.day_start_minutes) // solver._grid.slot_minutes
+        pinned.Add(pinned.GetIntVarFromProtoIndex(decisions[0].start.Index()) == DAYS.index(weekday) * solver._grid.slots_per_day + slot)
+        status = cp.StatusName(cp.Solve(pinned))
+        assert status in {"OPTIMAL", "FEASIBLE", "INFEASIBLE"}, status
+        if status != "INFEASIBLE":
+            allowed.append(at)
+    return allowed
+
+
+def _dump(cases: list[dict]) -> str:
+    about = (
+        "The places the engine lets one lesson be laid at, beside a teacher's standing lessons and under their lunch and rest. "
+        "Written by optimization-engine/tests/test_board_teacher_times_oracle.py (BOARD_TEACHER_TIMES_WRITE=1) and read by src/swaps/teacher-times.engine.spec.ts."
+    )
+    return json.dumps({"about": about, "seed": SEED, "cases": cases}, separators=(",", ":"), ensure_ascii=False) + "\n"
+
+
+def test_the_fixture_is_what_the_engine_says() -> None:
+    """To write it anew: this test with BOARD_TEACHER_TIMES_WRITE=1 (the worlds), the gateway's spec with it (their requests), then this again."""
+    write = os.environ.get("BOARD_TEACHER_TIMES_WRITE") == "1"
+    worlds = _worlds()
+    held = []
+    if FIXTURE.exists():
+        held = [{key: value for key, value in case.items() if key != "engine"} for case in json.loads(FIXTURE.read_text(encoding="utf-8"))["cases"]]
+    if held != worlds:
+        if write:
+            FIXTURE.write_text(_dump([{**world, "engine": []} for world in worlds]), encoding="utf-8")
+        pytest.fail("The fixture holds other worlds than these. BOARD_TEACHER_TIMES_WRITE=1 here, then for src/optimization/teacher-times-request.engine.spec.ts, then here again.")
+    requests = json.loads(REQUESTS.read_text(encoding="utf-8"))["requests"]
+    cases = [{**world, "engine": _allowed(request, world["asked"])} for world, request in zip(worlds, requests, strict=True)]
+    if write:
+        FIXTURE.write_text(_dump(cases), encoding="utf-8")
+    assert FIXTURE.read_text(encoding="utf-8") == _dump(cases), "Run with BOARD_TEACHER_TIMES_WRITE=1 and ask the gateway again."
+    # Neither all yes nor all no: the worlds ask something of both rules.
+    asked = sum(len(case["asked"]) for case in cases)
+    allowed = sum(len(case["engine"]) for case in cases)
+    assert asked // 8 < allowed < asked - asked // 8, (allowed, asked)

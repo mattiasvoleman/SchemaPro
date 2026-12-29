@@ -793,6 +793,18 @@ MESSAGES: dict[str, str] = {
         "now teaches on more days a week than their post allows. The days are shown to the "
         "principal, a full administrator and anyone with HR read access."
     ),
+    "TEACHER_LUNCH_TAKEN": (
+        "{role, select, CO_TEACHER {The co-teacher} other {The teacher}} of {requirement} now "
+        "has no {minutes}-minute lunch inside the window of their working-time rule on "
+        "{day, select, 1 {Monday} 2 {Tuesday} 3 {Wednesday} 4 {Thursday} 5 {Friday} "
+        "6 {Saturday} 7 {Sunday} other {day {day}}}."
+    ),
+    "TEACHER_REST_TOO_SHORT": (
+        "{role, select, CO_TEACHER {The co-teacher} other {The teacher}} of {requirement} now "
+        "rests less than the {minutes} minutes their working-time rule asks between "
+        "{day, select, 1 {Monday and Tuesday} 2 {Tuesday and Wednesday} "
+        "3 {Wednesday and Thursday} 4 {Thursday and Friday} other {day {day} and the next}}."
+    ),
 
     # ---- Ämnesfördelning: how a requirement's lessons spread ------------
     #

@@ -32,6 +32,8 @@ const WEEK_RULE_WARNINGS: ReadonlySet<LessonWarning['code']> = new Set<LessonWar
   'TEACHER_DAY_TOO_LONG',
   'TEACHER_WEEK_TOO_MANY_DAYS',
   'TEACHER_WEEK_TOO_MANY_DAYS_HIDDEN',
+  'TEACHER_LUNCH_TAKEN',
+  'TEACHER_REST_TOO_SHORT',
 ]);
 
 export type WrittenLesson = MasterLessonResult & { warnings?: readonly LessonWarning[] };

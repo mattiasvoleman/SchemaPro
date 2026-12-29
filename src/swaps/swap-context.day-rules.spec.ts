@@ -1,5 +1,5 @@
 import { makeWorld } from './__fixtures__/swap-world';
-import { SwapContext } from './swap-context';
+import { SwapContext, weekRuleParams } from './swap-context';
 import type { SwapData } from './swap-snapshot';
 import type { SwapLesson, SwapMove, SwapSlot } from './swap-types';
 
@@ -200,5 +200,46 @@ describe('a förläggning that is on no board, in a teacher’s week', () => {
     expect(inWeeks('ODD_WEEKS')).toBeNull();
     expect(inWeeks('EVEN_WEEKS')).toBe('TEACHER_DAYS');
     expect(inWeeks('ALL_WEEKS')).toBe('TEACHER_DAYS');
+  });
+});
+
+describe('lärarens lunch and vila, on the board', () => {
+  const owed = (lunch: boolean, restMinutes: number | null = null) =>
+    new Map([['t9', { lunch: lunch ? { startMinutes: 660, endMinutes: 780, minutes: 30 } : null, restMinutes }]]);
+  const morning = lessonOf('A', 'c1', 1, 630, { teacherId: 't9' });
+  const brick = lessonOf('fill:k', 'c1', 1, 0, { teacherId: 't9', isGenerated: false });
+  const asked = (over: Partial<SwapData>, lessons = [morning]) => contextOf(lessons, { rasts: [], ...over }, [brick]);
+
+  it('refuses a proposal that leaves the teacher no lunch in the window, and not a person’s own change', () => {
+    const context = asked({ teacherTimes: owed(true) });
+    // 11:30 to 12:00 is left of the window, then 11:30 to 11:55.
+    expect(context.boardRefusal({ lesson: brick, to: slot(1, 720) })).toBeNull();
+    expect(context.boardRefusal({ lesson: brick, to: slot(1, 715) })).toBe('TEACHER_LUNCH');
+    expect(context.boardRefusal({ lesson: brick, to: slot(1, 715) }, undefined, true)).toBeNull();
+    expect(context.weekRulesPassedBy([{ lesson: brick, to: slot(1, 715) }], new Set())).toEqual({
+      code: 'TEACHER_LUNCH',
+      teacherId: 't9',
+      worse: { kind: 'LUNCH', dayOfWeek: 1, minutes: 30 },
+    });
+  });
+
+  it('owes no lunch where the teacher’s weekly reservation or another school’s hold covers the window', () => {
+    const reserved = { resourceType: 'TEACHER', userId: 't9', roomId: null, studentGroupId: null, dayOfWeek: 1, startMinutes: 600, endMinutes: 840 };
+    expect(asked({ teacherTimes: owed(true), constraints: [reserved] as never }).weekRulesPassedBy([{ lesson: brick, to: slot(1, 715) }], new Set())).toBeNull();
+    const hold = { holdId: 'h', resourceKind: 'TEACHER' as const, resourceId: 't9', dayOfWeek: 1, startTime: '10:00', endTime: '14:00', schools: ['Östra'] };
+    expect(asked({ teacherTimes: owed(true), holds: [hold] as never }).weekRulesPassedBy([{ lesson: brick, to: slot(1, 715) }], new Set())).toBeNull();
+  });
+
+  it('takes the minutes the class’s corridor needs after a lesson from the lunch', () => {
+    const corridor = { min: 7, max: 7, day: null, start: 480, end: 1080, changeover: 5 };
+    const context = asked({ teacherTimes: owed(true), frames: [corridor] });
+    expect(context.boardRefusal({ lesson: brick, to: slot(1, 720) })).toBe('TEACHER_LUNCH');
+  });
+
+  it('refuses a proposal that cuts the night to the next school day, and says the rest the rule asks', () => {
+    const context = asked({ teacherTimes: owed(false, 960) }, [lessonOf('E', 'c1', 1, 960, { teacherId: 't9' })]);
+    expect(context.boardRefusal({ lesson: brick, to: slot(2, 540) })).toBeNull();
+    expect(context.boardRefusal({ lesson: brick, to: slot(2, 530) })).toBe('TEACHER_DAILY_REST');
+    expect(weekRuleParams(context.weekRulesPassedBy([{ lesson: brick, to: slot(2, 530) }], new Set())!)).toEqual({ minutes: 960 });
   });
 });

@@ -171,6 +171,42 @@ describe('weekRulesFindings, PUB_TEACHER_DAY', () => {
     expect(values).toContainEqual(['anna', 'bo']);
   });
 
+  describe('lärarens lunch and vila, from the work rule', () => {
+    const at = (time: string) => new Date(`1970-01-01T${time}:00.000Z`);
+    const lunchRule = { lunchMinutes: 30, lunchStartTime: at('11:00'), lunchEndTime: at('13:00') };
+    const over = [lesson('a', { startTime: '11:00', endTime: '12:40' }), lesson('b', { startTime: '12:40', endTime: '13:30' })];
+
+    it('says the day without a lunch and the night that is too short, named to every reader and read from no post', async () => {
+      tx.availabilityConstraint.findMany.mockResolvedValue([]);
+      const findings = await ask(
+        [teacher({ ...lunchRule, minDailyRestMinutes: 960 })],
+        [...over, lesson('c', { startTime: '16:00', endTime: '17:00' }), lesson('d', { dayOfWeek: 2 })],
+      );
+      const items = gatesFor(settleGates(findings, DEFAULT_GATE_POLICY), false).find((gate) => gate.code === 'PUB_TEACHER_DAY')!.items;
+      expect(items).toEqual([
+        { label: 'Anna Ek, mån: ingen lunch på 30 minuter inom arbetstidsregelns fönster', teacherId: 'anna' },
+        { label: 'Anna Ek: för kort vila mellan mån och tis (960 minuter krävs)', teacherId: 'anna' },
+      ]);
+    });
+
+    it('owes no lunch on a day the teacher’s reservation covers the window, and says nothing of another teacher’s', async () => {
+      const reserved = (userId: string) => ({ resourceType: 'TEACHER', userId, roomId: null, studentGroupId: null, dayOfWeek: 1, startTime: at('10:00'), endTime: at('14:00') });
+      tx.availabilityConstraint.findMany.mockResolvedValue([reserved('anna')]);
+      expect((await ask([teacher(lunchRule)], over))[1]!.count).toBe(0);
+      tx.availabilityConstraint.findMany.mockResolvedValue([reserved('bo')]);
+      expect((await ask([teacher(lunchRule)], over))[1]!.count).toBe(1);
+    });
+
+    it('reads the reservations only for a school with a lunch rule, and counts the lunch week by week', async () => {
+      tx.availabilityConstraint.findMany.mockResolvedValue([]);
+      await ask([teacher({ minDailyRestMinutes: 660 })], over);
+      expect(tx.availabilityConstraint.findMany).not.toHaveBeenCalled();
+      const apart = [lesson('a', { startTime: '11:00', endTime: '12:20', recurrence: 'ODD_WEEKS' }), lesson('b', { startTime: '11:40', endTime: '13:00', recurrence: 'EVEN_WEEKS' })];
+      expect((await ask([teacher(lunchRule)], apart))[1]!.count).toBe(0);
+      expect(tx.availabilityConstraint.findMany).toHaveBeenCalledTimes(1);
+    });
+  });
+
   it('asks nothing of a range that writes no lesson', async () => {
     await expect(ask([teacher({ maxTeachingMinutesPerDay: 30 })], [lesson('a', { startDate: '2027-03-01' })], { from: '2026-08-17', to: '2026-12-18' })).resolves.toEqual([]);
     expect(tx.$queryRaw).not.toHaveBeenCalled();
