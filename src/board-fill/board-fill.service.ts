@@ -47,6 +47,7 @@ import { planUnits } from './fill-units';
 import { cardsAmong } from './block-cards';
 import { ACADEMIC_YEAR_NOT_FOUND, REQUEST_NOT_VALID } from '../common/problems';
 import { BOARD_FILL_TIMED_OUT, BOARD_FILL_TOO_MANY } from '../common/problems';
+import { teacherHandoverRunning, yearHasRunningHandover } from '../teacher-handover/teacher-handover.running';
 
 export { BOARD_FILL_TIMED_OUT, BOARD_FILL_TOO_MANY };
 
@@ -842,6 +843,8 @@ export class BoardFillService {
         if (runs.some((run) => abandonedAt(run, new Date()) === null)) {
           throw new ConflictException({ message: 'Generera pågår för läsåret. Ta in när körningen är klar: annars kastas det schema den tar fram.', code: BOARD_FILL_GENERATE_RUNNING });
         }
+        // And a handover: between two of its steps the two teachers are still two, so a proposal can put a lesson of each at one time, which the next step must leave on the one leaving.
+        if (await yearHasRunningHandover(tx, dto.academicYearId)) throw teacherHandoverRunning();
         // From here to the end of the transaction what no lesson written here can change is read once (write-batch.ts): the hand edit's write is asked for a hundred lessons, and the
         // database is 17 ms away.
         beginBatch(tx, { exclusive: true });

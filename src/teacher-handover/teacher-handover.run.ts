@@ -62,8 +62,8 @@ export class StepRefused extends Error {
 }
 
 /** Where and when a lesson stood, as the items hold it: what tells a lesson nobody has moved since. No person is in it. */
-export const placeOf = (lesson: { dayOfWeek: number; startTime: Date; endTime: Date; roomId: string | null }): string =>
-  `${lesson.dayOfWeek}|${lesson.startTime.toISOString().slice(11, 16)}|${lesson.endTime.toISOString().slice(11, 16)}|${lesson.roomId ?? ''}`;
+export const placeOf = (lesson: { dayOfWeek: number; startTime: Date; endTime: Date; roomId: string | null; recurrence: string }): string =>
+  `${lesson.dayOfWeek}|${lesson.startTime.toISOString().slice(11, 16)}|${lesson.endTime.toISOString().slice(11, 16)}|${lesson.roomId ?? ''}|${lesson.recurrence}`;
 
 /** What the items table holds of a thing a step wrote or left. `wrote` names the step (`g`) and places on a row, never a person: the people are the run's. */
 export interface ItemWrite {

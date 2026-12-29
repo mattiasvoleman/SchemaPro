@@ -14137,12 +14137,14 @@
       "ROUNDS": "The run is laying the timplan’s lessons.",
       "PASSES": "The run is laying what was left over.",
       "ROOM": "The run is making room for what did not fit.",
-      "AGAIN": "The run is laying what was left over one last time."
+      "AGAIN": "The run is laying what was left over one last time.",
+      "CLASSROOMS": "The run is looking for a room for the lessons that have none."
     },
     "phaseRounds": "Laying round {round} of {rounds}{grade, select, none {} 0 {, the preschool class} other {, year {grade}}}.",
     "phasePasses": "Laying what was left, pass {pass}: round {round} of {rounds}{grade, select, none {} 0 {, the preschool class} other {, year {grade}}}.",
     "phaseRoom": "Making room for what did not fit: {round} of {rounds}.",
     "phaseAgain": "Laying what was left once more: round {round} of {rounds}{grade, select, none {} 0 {, the preschool class} other {, year {grade}}}.",
+    "phaseClassrooms": "Looking for a room for lessons without one: {round} of {rounds}.",
     "progressLabel": "Lessons laid",
     "laidOf": "{laid} of {total} lessons laid",
     "startedBy": "Started {time} by {name}.",

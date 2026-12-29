@@ -50,6 +50,11 @@ BEGIN
      WHERE i."handoverId" = run."id" AND i."kind" IN ('POST', 'LESSON', 'CALENDAR_ROW')
        AND (way = 'HANDOVER' OR i."wrote" ->> 'u' = 'true');
 
+    -- Ett anrop som band raden mellan frågan ovan och dess lås har redan sagt den: frågans ögonblicksbild såg det inte, den här satsen gör det.
+    SELECT (t."wrote" ->> 'n')::integer INTO said FROM "TeacherHandoverItems" t
+     WHERE t."handoverId" = run."id" AND t."kind" = CASE WHEN way = 'UNDO' THEN 'TOLD_UNDO' ELSE 'TOLD_HANDOVER' END;
+    IF coalesce(said, 0) >= written THEN CONTINUE; END IF;
+
     -- Ämnena i det som skrivits, som jobbets notis: ett kortsyskons lektion som bara klipptes (wrote.a = null) är ingen av de två lärarnas och nämns inte.
     SELECT left(string_agg(named."name", ', ' ORDER BY named."name"), 200) INTO subjects
       FROM (

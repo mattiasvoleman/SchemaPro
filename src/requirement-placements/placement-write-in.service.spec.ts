@@ -147,6 +147,13 @@ describe('PlacementWriteInService', () => {
     (requireDirectReachAnswered as jest.Mock).mockReset().mockResolvedValue(undefined);
   });
 
+  it('refuses while a handover of the year is going, asked under the year\'s lock and before anything is read or written', async () => {
+    existing = [existingOf()];
+    tx['teacherHandover']!['count']!.mockResolvedValue(1);
+    await expect(service.write(YEAR, user)).rejects.toMatchObject({ response: { code: 'TEACHER_HANDOVER_ACTIVE' } });
+    expect(order).toEqual(['mode', 'lock']);
+  });
+
   it('writes in the order a rewrite of the year takes: the mode, the year\'s lock, the reads, a restore point, the sweep, the replacing, the writing, the log', async () => {
     existing = [existingOf()];
     const result = await service.write(YEAR, user);

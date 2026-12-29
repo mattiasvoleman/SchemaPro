@@ -158,6 +158,17 @@ describe('TermHalvesService', () => {
   });
 
   describe('a class without halves', () => {
+    it('refuses while a handover of the year is going, asked under the year’s claim and before any row is locked', async () => {
+      tx.teacherHandover.count.mockResolvedValue(1);
+
+      await expect(service.split(POST, DTO, admin)).rejects.toMatchObject({ response: { code: 'TEACHER_HANDOVER_ACTIVE' } });
+
+      expect(tx.$executeRaw.mock.calls.map(([strings]) => (strings as TemplateStringsArray).join('?'))).toEqual(['SELECT app.lock_years_for_grundschema_edit(?::uuid[])']);
+      expect(tx.$queryRaw).not.toHaveBeenCalled();
+      expect(tx.studentGroup.createManyAndReturn).not.toHaveBeenCalled();
+      expect(tx.teachingRequirement.createManyAndReturn).not.toHaveBeenCalled();
+    });
+
     it('splits the class, writes one block per term and four posts that swap the subjects, and removes the class’s post', async () => {
       const result = await service.split(POST, DTO, admin);
 
