@@ -1,4 +1,4 @@
-import { Prisma, type PrismaClient } from '@prisma/client';
+import { Prisma, type CoverDecisionKind, type PrismaClient } from '@prisma/client';
 
 /**
  * A CALENDAR ROW'S TEACHERS, WHEN THE LESSON'S CHANGE.
@@ -10,7 +10,10 @@ import { Prisma, type PrismaClient } from '@prisma/client';
  *   - a teacher who becomes the lead and was listed as co-teacher on the row is listed once, as the lead. Without this a swap of the two, or the
  *     co-teacher taking over, left the row with no lead: the old one was removed and the new one, already on the row, was not added;
  *   - a co-teacher dropped from the lesson with nobody in their place stays on a day whose lead a decision took off (they may be holding it), and
- *     gives way there when the lesson names a co-teacher again.
+ *     gives way there when the lesson names a co-teacher again;
+ *   - somebody a day's decision has taken off the row for their own absence (the decision's `absentTeacherId`, TeacherAbsenceCovers) is not put back on it,
+ *     in any role, for as long as the decision is there: an undone decision is gone, and somebody put back on the row by hand moves between its roles like
+ *     anybody else. The lead the lesson is leaving goes as usual, so the day may be left with nobody: the board says that it is open (deriveStatus).
  *
  * The two give the same rows. A publication asks who the row has: one given for a day, another than the lesson was published with, stays. A role a day's
  * decision has emptied is the lesson's new teacher's in both, and stays empty while the lesson keeps its teacher in that role.
@@ -52,23 +55,41 @@ export interface TeacherFollow {
 export const followsNothing = (follow: TeacherFollow): boolean =>
   !follow.dropLead && follow.lead === null && follow.unassist.length === 0 && follow.assist === null;
 
-/** What a publication changes among the teachers of one row, `before` being the teachers the lesson was published with. */
-export function teacherFollow(teachers: ReadonlyArray<TeacherRow>, before: LessonTeachers, after: LessonTeachers): TeacherFollow {
+/** Who the day's decisions keep off one row: the teachers they name as absent (keptOffRows, cover-decisions.ts). */
+export interface Away {
+  has(teacherId: string): boolean;
+}
+
+/** A row no day's decision keeps anybody off. */
+export const NOBODY_AWAY: Away = new Set<string>();
+
+/** Whether a change of a lesson's teachers can put anybody on a row: only then are the rows' decisions worth reading. */
+export const putsSomebody = (before: LessonTeachers, after: LessonTeachers): boolean => after.teacherId !== before.teacherId || coTeacherChanged(before, after);
+
+/**
+ * What a publication changes among the teachers of one row, `before` being the teachers the lesson was published with and `away` who a day's decision keeps off
+ * the row (asked of every caller, so that none forgets it).
+ */
+export function teacherFollow(teachers: ReadonlyArray<TeacherRow>, before: LessonTeachers, after: LessonTeachers, away: Away): TeacherFollow {
   if (teachers.some((row) => row.role === 'SUBSTITUTE')) return { dropLead: false, lead: null, unassist: [], assist: null };
   const lead = teachers.find((row) => row.role === 'LEAD');
   // The lesson's new lead takes the published one's place, and a place nobody holds: a day whose lead a decision took off is the new one's, as Direkt writes it. Another lead given for the
   // day stays.
   const leadGoes = after.teacherId !== before.teacherId && (lead === undefined || lead.teacherId === before.teacherId);
   const dropLead = leadGoes && (lead !== undefined || before.teacherId === null);
-  const newLead = leadGoes ? after.teacherId : null;
+  // Somebody a day's decision has taken off is not put back on it (see the top). Who is on the row all the same is moved as anybody else.
+  const keptOff = (teacherId: string | null | undefined): boolean => teacherId != null && away.has(teacherId) && !teachers.some((row) => row.teacherId === teacherId);
+  const newLead = leadGoes && !keptOff(after.teacherId) ? after.teacherId : null;
+  // The lesson's co-teacher kept off is, for this row, a lesson that names nobody beside: the one the lesson leaves goes, or stays to hold the day.
+  const beside: LessonTeachers = keptOff(coTeacherOf(after)) ? { ...after, coTeacherId: null } : after;
   const assistants = teachers.filter((row) => row.role === 'ASSISTANT').map((row) => row.teacherId);
   const was = coTeacherOf(before);
   // The co-teacher by the same rule. Dropped with nobody in their place, the one who holds a day whose lead a decision took off stays on it, as a vikarie does: the day would be left with
   // nobody, and nothing would say so.
-  const holdsTheDay = lead === undefined && newLead === null && after.teacherId !== null && coTeacherOf(after) === null;
+  const holdsTheDay = lead === undefined && newLead === null && after.teacherId !== null && coTeacherOf(beside) === null;
   // And the one so held gives way when the lesson names a co-teacher again: on such a day, a lesson that had none beside has nobody else's to keep.
-  const heldOver = lead === undefined && was === null && coTeacherOf(after) != null;
-  const coFollows = coTeacherChanged(before, after) && !holdsTheDay && (assistants.length === 0 || heldOver || (was != null && assistants.includes(was)));
+  const heldOver = lead === undefined && was === null && coTeacherOf(beside) != null;
+  const coFollows = coTeacherChanged(before, beside) && !holdsTheDay && (assistants.length === 0 || heldOver || (was != null && assistants.includes(was)));
   const unassist = new Set<string>();
   if (coFollows && was != null && assistants.includes(was)) unassist.add(was);
   if (coFollows && heldOver) for (const held of assistants) unassist.add(held);
@@ -78,7 +99,7 @@ export function teacherFollow(teachers: ReadonlyArray<TeacherRow>, before: Lesso
     teachers.filter((row) => !(row.role === 'LEAD' && dropLead) && !(row.role === 'ASSISTANT' && unassist.has(row.teacherId))).map((row) => row.teacherId),
   );
   if (newLead !== null) stays.add(newLead);
-  const coTeacher = coFollows ? (coTeacherOf(after) ?? null) : null;
+  const coTeacher = coFollows ? (coTeacherOf(beside) ?? null) : null;
   return { dropLead, lead: newLead, unassist: [...unassist], assist: coTeacher !== null && !stays.has(coTeacher) ? coTeacher : null };
 }
 
@@ -165,10 +186,19 @@ const noRegister = (lessonId: Prisma.Sql) => Prisma.sql`NOT EXISTS (SELECT 1 FRO
 const OF_ASSIGNMENT = Prisma.sql`t."calendarLessonId"`;
 const OF_ROW = Prisma.sql`t."id"`;
 
+/** What Direkt's write of the teachers came to. */
+export interface TeachersWritten {
+  /** The rows whose co-teacher assignment changed, which an edit of the co-teacher alone counts as reached. */
+  coChanged: Set<string>;
+  /** The rows this write left with nobody because a day's decision keeps the new teacher off them: they are open now (the board says so). */
+  leftOpen: number;
+}
+
 /**
  * Direkt's edit, in set statements: the lesson's teachers written on `ids`, except where a vikarie holds the row. `lead` and `co` are given when that
- * one changed, with who it is now; `lessonHasLead` says whether the lesson has a teacher once written. Answers the rows whose co-teacher assignment
- * changed, which an edit of the co-teacher alone counts as reached.
+ * one changed, with who it is now; `lessonHasLead` says whether the lesson has a teacher once written. `keptOff` is who a day's decision has taken off each
+ * row (keptOffRows, read before this writes), and the rows end as teacherFollow would leave them: the one kept off is not put there, and a co-teacher holding a
+ * day that would be left with nobody stays.
  */
 export async function writeTeachersOfEdit(
   tx: PrismaClient,
@@ -177,17 +207,25 @@ export async function writeTeachersOfEdit(
   lead: { to: string | null } | null,
   co: { to: string | null } | null,
   lessonHasLead: boolean,
-): Promise<Set<string>> {
+  keptOff: ReadonlyMap<string, ReadonlyMap<string, { decision: CoverDecisionKind; staffed: boolean }>>,
+): Promise<TeachersWritten> {
   const coChanged = new Set<string>();
   const note = (rows: Array<{ id: string }> | undefined) => {
     for (const row of rows ?? []) coChanged.add(row.id);
   };
+  const keptFrom = (teacherId: string | null | undefined): string[] => (teacherId ? ids.filter((id) => keptOff.get(id)?.has(teacherId)) : []);
+  const [leadKept, coKept] = [keptFrom(lead?.to), keptFrom(co?.to)];
   if (co) {
-    // Dropped with nobody in their place, the co-teacher stays on a day whose lead a decision took off (teacherFollow says why).
-    const notHolding =
-      co.to === null && lead === null && lessonHasLead
-        ? Prisma.sql`AND EXISTS (SELECT 1 FROM "CalendarLessonTeachers" l WHERE l."calendarLessonId" = t."calendarLessonId" AND l."role" = 'LEAD')`
-        : Prisma.empty;
+    // Dropped with nobody in their place, the co-teacher stays on a day whose lead a decision took off (teacherFollow says why): where the row has no lead, gets no new
+    // one and gets nobody beside. A decision keeps the new one off as surely as a lesson that names nobody. 'every' is a condition every row meets, null one no row meets.
+    const noNewLead = lead === null ? 'every' : leadKept.length > 0 ? leadKept : null;
+    const nobodyBeside = co.to === null ? 'every' : coKept.length > 0 ? coKept : null;
+    let notHolding = Prisma.empty;
+    if (lessonHasLead && noNewLead !== null && nobodyBeside !== null) {
+      const hasLead = Prisma.sql`EXISTS (SELECT 1 FROM "CalendarLessonTeachers" l WHERE l."calendarLessonId" = t."calendarLessonId" AND l."role" = 'LEAD')`;
+      const elsewhere = [noNewLead, nobodyBeside].flatMap((rows) => (rows === 'every' ? [] : [Prisma.sql`OR NOT (t."calendarLessonId" = ANY(${rows}::uuid[]))`]));
+      notHolding = elsewhere.length === 0 ? Prisma.sql`AND ${hasLead}` : Prisma.sql`AND (${hasLead} ${Prisma.join(elsewhere, ' ')})`;
+    }
     for (const chunk of chunks(ids)) {
       note(
         await tx.$queryRaw<Array<{ id: string }>>(Prisma.sql`
@@ -209,8 +247,8 @@ export async function writeTeachersOfEdit(
     }
     if (lead.to !== null) {
       // Only where the row has no vikarie (assignSubstitute may replace every assignment with the one SUBSTITUTE, and a lead beside it put two
-      // teachers on a lesson one person held) and the new teacher no assignment of their own.
-      for (const chunk of chunks(ids)) {
+      // teachers on a lesson one person held), the new teacher no assignment of their own, and no day's decision has taken them off.
+      for (const chunk of chunks(ids.filter((id) => !leadKept.includes(id)))) {
         await tx.$executeRaw(Prisma.sql`
           INSERT INTO "CalendarLessonTeachers" ("schoolId", "calendarLessonId", "teacherId", "role")
           SELECT ${schoolId}::uuid, t."id", ${lead.to}::uuid, 'LEAD'::"TeacherAssignmentRole"
@@ -224,7 +262,7 @@ export async function writeTeachersOfEdit(
     }
   }
   if (co && co.to !== null) {
-    for (const chunk of chunks(ids)) {
+    for (const chunk of chunks(ids.filter((id) => !coKept.includes(id)))) {
       note(
         await tx.$queryRaw<Array<{ id: string }>>(Prisma.sql`
           INSERT INTO "CalendarLessonTeachers" ("schoolId", "calendarLessonId", "teacherId", "role")
@@ -239,5 +277,14 @@ export async function writeTeachersOfEdit(
       );
     }
   }
-  return coChanged;
+  // Open is a row that had a teacher and has nobody now because somebody was kept off it, unless the decision is that nobody should teach it (självstudier under tillsyn).
+  const keptFromRow = (teacherId: string | null | undefined, kept: readonly string[]) =>
+    kept.filter((id) => keptOff.get(id)!.get(teacherId!)!.staffed && keptOff.get(id)!.get(teacherId!)!.decision !== 'SUPERVISED_STUDY');
+  const emptied = [...new Set([...keptFromRow(lead?.to, leadKept), ...keptFromRow(co?.to, coKept)])];
+  if (emptied.length === 0) return { coChanged, leftOpen: 0 };
+  const [open] = await tx.$queryRaw<Array<{ open: number }>>(Prisma.sql`
+    SELECT count(*)::int AS "open" FROM unnest(${emptied}::uuid[]) AS t("id")
+     WHERE NOT EXISTS (SELECT 1 FROM "CalendarLessonTeachers" x WHERE x."calendarLessonId" = t."id")
+  `);
+  return { coChanged, leftOpen: open?.open ?? 0 };
 }

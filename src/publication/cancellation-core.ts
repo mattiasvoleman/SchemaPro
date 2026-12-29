@@ -1,4 +1,5 @@
 import { BadRequestException, ConflictException, NotFoundException } from '@nestjs/common';
+import { keptOffRows } from '../cover/cover-decisions';
 import { forBigKeyWrite } from '../database/plan-hygiene';
 import type { Prisma, PrismaClient } from '@prisma/client';
 import { insertInPieces } from '../common/insert-pieces';
@@ -689,7 +690,7 @@ export type ReversalPlan = Awaited<ReturnType<typeof reversePlan>>;
  * or the teacher has a row on it already. A lesson the template gives no teacher loses its LEAD, and one it gives no co-teacher its
  * ASSISTANT. One statement for each write, as the edit's.
  */
-async function teachersFollowTemplate(tx: PrismaClient, lessonId: string, teacherId: string | null, coTeacherId: string | null): Promise<void> {
+async function teachersFollowTemplate(tx: PrismaClient, lessonId: string, teacherId: string | null, coTeacherId: string | null, keptOff?: ReadonlyMap<string, unknown>): Promise<void> {
   // Nobody is beside themselves: a lesson that names one person for both is laid with them as lead (coTeacherOf).
   const beside = coTeacherId === teacherId ? null : coTeacherId;
   const unheld = { calendarLesson: { teachers: { none: { role: 'SUBSTITUTE' as const } } } };
@@ -701,8 +702,9 @@ async function teachersFollowTemplate(tx: PrismaClient, lessonId: string, teache
   await tx.calendarLessonTeacher.deleteMany({
     where: { calendarLessonId: lessonId, role: 'ASSISTANT', ...(beside ? { teacherId: { not: beside } } : {}), ...unheld },
   });
-  if (teacherId) await putOnLesson(tx, lessonId, teacherId, 'LEAD');
-  if (beside) await putOnLesson(tx, lessonId, beside, 'ASSISTANT');
+  // Who a day's decision has taken off the lesson is not put back on it (keptOffRows, teacherFollow); the lesson's lead still goes, so the day is open.
+  if (teacherId && !keptOff?.has(teacherId)) await putOnLesson(tx, lessonId, teacherId, 'LEAD');
+  if (beside && !keptOff?.has(beside)) await putOnLesson(tx, lessonId, beside, 'ASSISTANT');
 }
 
 /** One teacher written on one row, unless a vikarie holds it or they have a place on it already. */
@@ -740,7 +742,9 @@ export async function applyReinstatement(tx: PrismaClient, cause: BatchRow['caus
       data: { status: 'SCHEDULED', cancelCause: null, note },
     });
   }
-  // A lesson carried to the template's slot: the same guards, and the new date, hours and room with it, and the template's teachers.
+  // A lesson carried to the template's slot: the same guards, and the new date, hours and room with it, and the template's teachers. Read before any is written: who a
+  // day's decision keeps off each of them.
+  const keptOff = await keptOffRows(tx, plan.relocate.map((move) => move.id));
   for (const move of plan.relocate) {
     const { count } = await tx.calendarLesson.updateMany({
       where: { id: move.id, status: 'CANCELLED', cancelCause: cause, startsAt: { gt: new Date() }, attendanceRecords: { none: {} } },
@@ -754,7 +758,7 @@ export async function applyReinstatement(tx: PrismaClient, cause: BatchRow['caus
         note: move.previousNote,
       },
     });
-    if (count > 0) await teachersFollowTemplate(tx, move.id, move.leadId, move.coTeacherId);
+    if (count > 0) await teachersFollowTemplate(tx, move.id, move.leadId, move.coTeacherId, keptOff.get(move.id));
   }
   if (plan.templateMoved.length > 0) {
     await tx.calendarLesson.deleteMany({

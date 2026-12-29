@@ -149,7 +149,7 @@ describe('the hand edit\'s judge and the class that has no break', () => {
     });
   });
 
-  describe('a förläggning with a room is a lock as the engine is sent it, whether a lesson stands for it or not (g557 L-1 and L-7, g568 M-5)', () => {
+  describe('a förläggning is a lock as the engine is sent it, whether a lesson stands for it or not (g557 L-1 and L-7, g568 M-5, L2e)', () => {
     // 7A's own lock 11:00-11:30 and a förläggning of 7A 12:00-12:30: with the row the break 11:30-12:00 is all 7A has.
     const own = [{ id: 'l-7a', studentGroupId: '7A', startTime: time(11), endTime: time(11, 30), extraGroups: [] }];
     // A row as the read gives it: the förläggning joined to its post.
@@ -190,16 +190,17 @@ describe('the hand edit\'s judge and the class that has no break', () => {
       expect(verdict.refusals.map((refusal) => refusal.reason)).toEqual(['LUNCH']);
     });
 
-    it('reads the year\'s rows with a room, in one statement, whether or not any lesson was written from one', async () => {
+    it('reads the year\'s rows, a block\'s among them, and the lessons written from them, in one statement', async () => {
       const tx = withRows([]);
       await judge(tx, landing);
       const reads = rowReads(tx);
       expect(reads).toHaveLength(1);
       const sql = reads[0]!.strings.join('?').replace(/\s+/g, ' ');
       expect(sql).toContain('JOIN "TeachingRequirements" r ON r."id" = p."requirementId" AND r."schoolId" = p."schoolId"');
-      expect(sql).toContain('WHERE r."academicYearId" = ?::uuid AND p."roomId" IS NOT NULL');
-      // The same statement reads the school's own hours (lunch-year-reads.ts): the year, then the school three times (reservations, frames, servings), then the year's numbering.
-      expect(reads[0]!.values).toEqual([YEAR, SCHOOL, SCHOOL, SCHOOL, YEAR]);
+      expect(sql).toContain('WHERE r."academicYearId" = ?::uuid UNION ALL SELECT \'P\', bp."id"');
+      // The same statement reads the school's own hours (lunch-year-reads.ts): the year twice (the posts' rows and the blocks'), the written lessons by school and year, the school three times
+      // (reservations, frames, servings), and the year's numbering.
+      expect(reads[0]!.values).toEqual([YEAR, YEAR, SCHOOL, YEAR, SCHOOL, SCHOOL, SCHOOL, YEAR]);
     });
 
     it('reads no rows for a landing nowhere near the lunch window, nor at a school with no lunch rule', async () => {

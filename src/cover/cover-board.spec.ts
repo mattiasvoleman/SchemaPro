@@ -76,15 +76,24 @@ describe('the cover board', () => {
     });
 
     it('HANDLED for självstudier and the co-teacher', () => {
-      expect(toBoardItem(row({ decision: 'SUPERVISED_STUDY', isLive: false }), NOW).status).toBe('HANDLED');
-      expect(toBoardItem(row({ decision: 'CO_TEACHER', isLive: false }), NOW).status).toBe('HANDLED');
+      expect(toBoardItem(row({ decision: 'SUPERVISED_STUDY', isLive: false, teachers: [] }), NOW).status).toBe('HANDLED');
+      expect(toBoardItem(row({ decision: 'CO_TEACHER', isLive: false, teachers: [{ teacherId: 'B', role: 'ASSISTANT' }] }), NOW).status).toBe('HANDLED');
+    });
+
+    // A change of the lesson's teachers can leave a day with nobody (teacherFollow puts nobody who is away back), and a decision that the co-teacher takes it says
+    // nothing about a lesson nobody is on: it is open again. Självstudier is a decision that nobody teaches it, and stays.
+    it('a CO_TEACHER decision on a lesson nobody else is left on is OPEN and stale', () => {
+      for (const teachers of [null, [], [{ teacherId: 'A', role: 'LEAD' as const }]]) {
+        const item = toBoardItem(row({ decision: 'CO_TEACHER', isLive: false, teachers }), NOW);
+        expect([item.status, item.decisionStale]).toEqual(['OPEN', true]);
+      }
     });
 
     it('a SUBSTITUTE decision with no qualifying row left is OPEN and stale', () => {
       const item = toBoardItem(row({ decision: 'SUBSTITUTE', isLive: false, teachers: [], coveringSubstituteIds: [] }), NOW);
       expect([item.status, item.decisionStale]).toEqual(['OPEN', true]);
       // A CANCELLED decision on a lesson reinstated since: the same.
-      expect(deriveStatus({ lessonStatus: 'SCHEDULED', endsAt: AHEAD, decision: 'CANCELLED', coveringSubstituteIds: [] }, NOW)).toEqual({
+      expect(deriveStatus({ lessonStatus: 'SCHEDULED', endsAt: AHEAD, decision: 'CANCELLED', coveringSubstituteIds: [], othersOnLesson: true }, NOW)).toEqual({
         status: 'OPEN',
         decisionStale: true,
         passed: false,

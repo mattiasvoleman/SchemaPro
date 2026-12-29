@@ -5344,6 +5344,14 @@
     <span class="ui">Fortsätt ångra</span> kör klart den.
   </p>
   <p>
+    Har ett beslut om frånvaro (6.3) tagit efterträdaren av ett pass, sätts
+    efterträdaren inte på det igen. Står passet då utan lärare visar
+    vikarietavlan det som <span class="ui">Behöver vikarie</span>, och har
+    körningen skrivit passet direkt säger sidan hur många sådana den lämnade.
+    Var beslutet <em>Självstudier under tillsyn</em> står passet i stället kvar
+    som hanterat.
+  </p>
+  <p>
     <span class="ui">Ångra allt</span> går att välja i 30 dagar efter att
     körningen blev klar, och längre så länge datumet inte har kommit. Sidan
     visar till när.
@@ -6738,10 +6746,19 @@
     dem med en länk till klassens vecka. Det gäller också låsta lektioner:
     Generera flyttar dem inte och säger ingenting om en låst lektion på en rast, så
     det är där du hittar den. Rubriken och kontrollen räknar lektionerna på brädet;
-    en förläggning med sal som inte ligger där räknas ändå av förslagen, och i
-    fördelningen och lärarens dag också av varningen när du ändrar själv, så en
-    dag kan vara full för dem utan att vara märkt. En förläggning utan sal, och ett
-    blocks förläggning, räknar förslagen inte.
+    en förläggning som inte ligger där, med sal eller utan och också ett blocks,
+    räknas ändå av förslagen och av varningen när du ändrar själv, så en dag kan
+    vara full för dem utan att vara märkt.
+  </p>
+  <p>
+    En förläggning och lektionen som skrivits ur den räknas som en så länge de
+    säger samma sak. Gör de inte det längre (du har flyttat den ena, posten har
+    fått en annan lärare eller längd, eller lektionen ligger i brickorna) håller
+    förslagen och varningen reglerna i två veckor: veckan på brädet, med lektionen
+    där den står, och veckan nästa Generera lägger, med förläggningen där
+    förläggningen säger. Ett förslag får inte bryta mer mot en regel än förut i
+    någon av dem, och ändrar du själv får du en varning om det gör det. Klassens
+    lunchrast (5.3) räknar bara förläggningen.
   </p>
 
   <h3 id="s46"><span class="num">4.6</span>Rastvaktsschema</h3>
@@ -8586,7 +8603,7 @@
       varje vecka</em>.</li>
     <li><strong>Vad som räknas som låst.</strong> De lektioner Generera låter
       stå där de står: låsta lektioner, handlagda, de med en andra klass eller
-      namngivna elever, och förläggningarna med sal på timplanen. En förläggning med sal räknas där den står, i postens veckor, vare sig den är inskriven som lektion eller inte: en rad du flyttat efter inskrivningen räknas på sin nya tid, och lektionen som skrevs ur den räknas inte för sig. Förläggningar utan sal, och blockens förläggningar, räknas inte här; Generera håller dem på sin tid när den lägger veckan. En lektion
+      namngivna elever, och förläggningarna på timplanen, med sal eller utan och också blockens. En förläggning räknas där den står, i postens veckor, vare sig den är inskriven som lektion eller inte: en rad du flyttat efter inskrivningen räknas på sin nya tid, och lektionen som skrevs ur den räknas inte för sig. En lektion
       som Generera lagt och ingen rört tar ingen rast av Generera, för motorn lägger om
       den runt de låsta, men den finns i veckan som den står (<em>Två frågor</em>
       ovan). En lektion som du lägger, drar eller tar in blir låst, och räknas
@@ -10941,7 +10958,7 @@
       <tr><td class="k">Vikarie tillsatt</td><td>En vikarie håller lektionen. Står det <em>Vikarien är borttagen sedan beslutet</em> har någon tagit bort vikarien i efterhand, och lektionen behöver vikarie igen.</td></tr>
       <tr><td class="k">Inställd</td><td>Lektionen är inställd. Orsaken står under, till exempel <em>Läraren kan inte</em> eller en avbokning för prao.</td></tr>
       <tr><td class="k">Självstudier under tillsyn</td><td>Klassen har självstudier; lektionen står utan lärare och räknas som förlorad tid.</td></tr>
-      <tr><td class="k">Medläraren håller</td><td>En annan lärare på lektionen håller den ensam.</td></tr>
+      <tr><td class="k">Medläraren håller</td><td>En annan lärare på lektionen håller den ensam. Har lektionen ingen annan lärare kvar står den som <em>Behöver vikarie</em>, med orden <em>Ingen annan lärare är kvar på lektionen</em>.</td></tr>
       <tr><td class="k">Passerad utan beslut</td><td>Lektionen har hållits utan att något bestämdes. Den ändras inte i efterhand.</td></tr>
     </tbody>
   </table>
@@ -10989,6 +11006,18 @@
     Byter lektionen lärare i grundschemat efter ett beslut får den nya läraren
     dagen i den roll beslutet tömde, i utkastläget när bytet är publicerat. En
     dag som en vikarie har, eller som har närvaro, ändras inte.
+  </p>
+  <p>
+    Den som ett beslut har tagit bort från en lektion för sin egen frånvaro
+    läggs inte tillbaka på den så länge beslutet står kvar: inte av ett byte av
+    lärare, en publicering, en återställd version, en överlämning eller en
+    aktivitet som sparas igen, och inte heller som lektionens nya lärare eller
+    medlärare. Finns det då ingen lärare kvar står lektionen som
+    <em>Behöver vikarie</em>; var beslutet <em>Självstudier under tillsyn</em>
+    står den i stället kvar som hanterad. När du ändrar en lektion i
+    grundschemat och ändringen går ut direkt, och när en överlämning skriver
+    passen direkt, säger sidan hur många kommande pass som blev utan lärare.
+    Vill du ge hen dagen, ångra beslutet.
   </p>
   <p>
     Bocka i flera rader för att ställa in, ge självstudier eller ångra dem på

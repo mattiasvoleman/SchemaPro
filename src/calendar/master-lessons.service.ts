@@ -87,7 +87,7 @@ import { readHandoverEntries } from '../teacher-handover/handover-history.read';
 import { storedSharesOf } from '../resources/requirement-shares';
 import { dayRuleWarningsOf, type DayRuleWarning } from './day-rules-judge';
 import { rastBeforeWarnings } from '../swaps/week-rules-of-a-write';
-import { unwrittenInWeek } from './week-placements';
+import { weeksWithRows } from './week-placements';
 import { gradeNumberingOf, judgeLessons, lunchWarningsOf, placementChanged, type JudgedCandidate, type LessonJudgement, type LunchWarning, type MoveJudgement } from './lesson-judge';
 import { exemptionsOf, keepExemptions, type ExemptableRule } from './lesson-exemption';
 import { audienceChanged, audienceRecipients, audienceUnderLock, rewriteAudience, type Audience } from './lesson-audience';
@@ -283,6 +283,15 @@ export interface ExemptionEndedWarning {
   params: { rules: string };
 }
 
+/**
+ * Coming passes the change left with no teacher at all: a day's decision about a teacher's absence keeps the new one off them
+ * (lesson-teacher-rows.ts), and the cover board shows them as needing cover.
+ */
+export interface PassesLeftOpenWarning {
+  code: 'TEACHER_AWAY_PASSES_OPEN';
+  params: { count: number };
+}
+
 /** Which of the lesson's two teachers a Lärarens dag warning is about. */
 export type TeacherDayRole = 'LEAD' | 'CO_TEACHER';
 
@@ -374,6 +383,7 @@ export type LessonWarning =
   | DistributionWarning
   | ShareWarning
   | BlockSplitWarning
+  | PassesLeftOpenWarning
   | TeacherDayWarning
   | TravelWarning
   | LunchWarning
@@ -1437,15 +1447,16 @@ export class MasterLessonsService {
         updated.recurrence !== lesson.recurrence ||
         (updated.startDate?.getTime() ?? null) !== (lesson.startDate?.getTime() ?? null) ||
         (updated.endDate?.getTime() ?? null) !== (lesson.endDate?.getTime() ?? null);
-      const { moved: propagatedLessons, removed: removedByMove, lostDayOperations } =
+      const { moved: propagatedLessons, removed: removedByMove, lostDayOperations, leftOpen } =
         dto.propagate === false || mode === 'DRAFT'
-          ? { moved: 0, removed: 0, lostDayOperations: [] as LostDayOperation[] }
+          ? { moved: 0, removed: 0, lostDayOperations: [] as LostDayOperation[], leftOpen: 0 }
           : await propagateTemplateChange(tx, lesson, updated, {
               timezone: lesson.school.timezone,
               schoolId: lesson.school.id,
               academicYearId: lesson.academicYearId,
               ...(slotMoved ? {} : { onlyDrift: true }),
             });
+      if (leftOpen > 0) warnings.push({ code: 'TEACHER_AWAY_PASSES_OPEN', params: { count: leftOpen } });
       const removedCalendarLessons = removedByMove + trayTaken.removed;
       // WHO ELSE ATTENDS (E9, beslutet ~16:45): a published row carries its own copy of the extra classes and the named pupils (lesson-audience.ts), which
       // nothing rewrote: a class the edit gave the lesson never saw it, and a class it took off still did. The copy is carried to the rows that still bear the old
@@ -2731,38 +2742,38 @@ export class MasterLessonsService {
             recurrence: true,
             startDate: true,
             endDate: true,
-            // Which of them stand for a förläggning (week-placements.ts).
-            studentGroupId: true,
-            subjectId: true,
+            // What a förläggning is compared with (week-placements.ts).
             startTime: true,
             endTime: true,
-            fromPlacement: true,
-            isGenerated: true,
-            _count: { select: { extraGroups: true, participants: true } },
           },
         });
     const name = requirementName(post.subjectName, post.groupName);
-    // A förläggning with a room that no lesson stands for counts as the board counts it: the next Generera lays it there.
-    const placed = await unwrittenInWeek(
+    // A förläggning counts as the board counts it, and the lesson written from it is not counted beside it: in the week on the board and in the one the next Generera lays, where they differ.
+    const weeks = await weeksWithRows(
       tx,
       { academicYearId: lesson.academicYearId, schoolId },
       week,
       (row) => row.subjectId === lesson.subjectId && row.groupIds.includes(studentGroupId),
+      [lesson.id],
     );
     // Every breach asked about the lesson takes it in.
-    return distributionBreaches(
-      rule,
-      [
-        ...week.map((row) => ({
-          id: row.id,
-          dayOfWeek: row.dayOfWeek,
-          recurrence: row.recurrence,
-          startDate: toDateStringOrNull(row.startDate),
-          endDate: toDateStringOrNull(row.endDate),
-        })),
-        ...placed,
-      ],
-      new Set([lesson.id]),
+    return eachOnce(
+      weeks.map((counted) =>
+        distributionBreaches(
+          rule,
+          [
+            ...counted.week.map((row) => ({
+              id: row.id,
+              dayOfWeek: row.dayOfWeek,
+              recurrence: row.recurrence,
+              startDate: toDateStringOrNull(row.startDate),
+              endDate: toDateStringOrNull(row.endDate),
+            })),
+            ...counted.placed,
+          ],
+          new Set([lesson.id]),
+        ),
+      ),
     ).map((breach) => distributionWarning(breach, name));
   }
 
@@ -2899,25 +2910,20 @@ export class MasterLessonsService {
             recurrence: true,
             startDate: true,
             endDate: true,
-            // Which of them stand for a förläggning (week-placements.ts).
-            studentGroupId: true,
-            subjectId: true,
-            fromPlacement: true,
-            isGenerated: true,
-            _count: { select: { extraGroups: true, participants: true } },
           },
         });
-    const placed = await unwrittenInWeek(
+    const weeks = await weeksWithRows(
       tx,
       { academicYearId, schoolId: requireSchoolId(user) },
       week,
       (row) => ruled.includes(row.teacherId ?? '') || ruled.includes(row.coTeacherId ?? ''),
+      edited.map((lesson) => lesson.id),
     );
     const about = new Set(edited.map((lesson) => lesson.id));
     const told: Array<{ breach: TeacherDayBreach | TeacherTimesBreach; role: TeacherDayRole; on: TeacherDayLesson[] }> = [];
     const postsTold: string[] = [];
-    const theirs = (teacherId: string) => [
-      ...week
+    const theirsIn = (counted: (typeof weeks)[number], teacherId: string) => [
+      ...counted.week
         .filter((row) => row.teacherId === teacherId || row.coTeacherId === teacherId)
         .map((row) => ({
           id: row.id,
@@ -2928,8 +2934,9 @@ export class MasterLessonsService {
           startDate: toDateStringOrNull(row.startDate),
           endDate: toDateStringOrNull(row.endDate),
         })),
-      ...placed.filter((row) => row.teacherId === teacherId || row.coTeacherId === teacherId),
+      ...counted.placed.filter((row) => row.teacherId === teacherId || row.coTeacherId === teacherId),
     ];
+    const theirs = (teacherId: string) => weeks.flatMap((counted) => theirsIn(counted, teacherId));
     const tell = (teacherId: string, breach: TeacherDayBreach | TeacherTimesBreach) => {
       const involved = edited.filter((lesson) => breach.lessonIds.includes(lesson.id));
       const led = involved.filter((lesson) => lesson.teacherId === teacherId);
@@ -2937,7 +2944,7 @@ export class MasterLessonsService {
     };
     for (const [teacherId, rule] of rules) {
       // Every breach asked about the edited lessons takes one of them in.
-      for (const breach of teacherDayBreaches(rule, theirs(teacherId), about)) {
+      for (const breach of eachOnce(weeks.map((counted) => teacherDayBreaches(rule, theirsIn(counted, teacherId), about)))) {
         tell(teacherId, breach);
         // A breach of either of the post's two limits is read from the post.
         if (breach.kind === 'WORK_DAYS' || breach.kind === 'CONSECUTIVE') postsTold.push(teacherId);
@@ -2945,7 +2952,7 @@ export class MasterLessonsService {
     }
     const closed = await this.closedTimesOfLunches(tx, user, academicYearId, times, theirs, about);
     for (const [teacherId, rule] of times) {
-      for (const breach of teacherTimesBreaches(rule, theirs(teacherId), closed.get(teacherId) ?? [], about)) tell(teacherId, breach);
+      for (const breach of eachOnce(weeks.map((counted) => teacherTimesBreaches(rule, theirsIn(counted, teacherId), closed.get(teacherId) ?? [], about)))) tell(teacherId, breach);
     }
     const unnamed = told.flatMap(({ on }) => on.filter((lesson) => lesson.requirement === undefined));
     const names = unnamed.length > 0 ? await lessonNames(tx, unnamed) : new Map<string, string>();
@@ -4120,6 +4127,17 @@ const EXEMPTION_NEEDS_LOCK = 'exempt: an exemption is a locked lesson; isLocked 
 const EXEMPTION_NOT_FOR_TRAY = 'exempt: a lesson on the tray is given no exemption; put it back first.';
 /** A lesson Generera wrote from a förläggning stands as the post says, and no exemption is given it here. */
 const EXEMPTION_NOT_FOR_PLACED = 'exempt: a lesson Generera wrote from a förläggning is given no exemption; change the förläggning.';
+
+/** The breaches of several weeks, each day's (or pair of days') of a kind once: as the first week that has it says it. */
+function eachOnce<Breach extends { kind: string; dayOfWeek?: number; firstDay?: number; secondDay?: number }>(weeks: ReadonlyArray<readonly Breach[]>): Breach[] {
+  const told = new Set<string>();
+  return weeks.flatMap((breaches) => {
+    const keyOf = (breach: Breach) => `${breach.kind}|${breach.dayOfWeek ?? breach.firstDay ?? ''}|${breach.secondDay ?? ''}`;
+    const fresh = breaches.filter((breach) => !told.has(keyOf(breach)));
+    for (const breach of fresh) told.add(keyOf(breach));
+    return fresh;
+  });
+}
 
 /**
  * A lesson Generera wrote from a förläggning that nothing else keeps (preserved-lessons.ts): the engine is sent the row and never this lesson (placement-locks.ts), so where it stands, a put back
