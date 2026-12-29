@@ -587,3 +587,58 @@ describe('landingsClash: the pair, and the index, say the same', () => {
     expect(sameAnswers(new SwapContext({ ...base.data, lessons, posts: [] }, { closedWeeks: closed, sharedRooms: new Set(['HALL']) }))).toBeGreaterThan(100);
   });
 });
+
+describe('rowsInTheWay: a förläggning holds its teacher, room and pupils as a lesson does (L2e)', () => {
+  const row = (over: Partial<SwapData['placementLocks'][number]> = {}): SwapData['placementLocks'][number] => ({
+    id: 'row:post:0',
+    dayOfWeek: 2,
+    startMinutes: 540,
+    endMinutes: 600,
+    groupIds: ['c9'],
+    subjectId: 'idh',
+    subjectName: 'Idrott',
+    groupName: 'C9',
+    postId: 'post',
+    ...over,
+  });
+  const mover = lesson('mover', 'c1', 1, 480, { teacherId: 'T', roomId: 'R' });
+  const landing = (ctx: SwapContext, to: SwapSlot) => ({ lesson: ctx.lessonById.get('mover')!, to });
+  const found = (over: Partial<SwapData['placementLocks'][number]>, to = slot(2, 540)) => {
+    const ctx = context([mover], { placementLocks: [row(over)] });
+    return ctx.rowsInTheWay(landing(ctx, to)).map((entry) => [entry.resource, entry.near]);
+  };
+
+  it('finds the teacher, the room and the class, and nothing that shares none', () => {
+    expect(found({ teacherId: 'T' })).toEqual([['TEACHER', false]]);
+    expect(found({ roomId: 'R' })).toEqual([['ROOM', false]]);
+    expect(found({ groupIds: ['c1'] })).toEqual([['GROUP', false]]);
+    expect(found({})).toEqual([]);
+    expect(found({ teacherId: 'T' }, slot(3, 540))).toEqual([]);
+    expect(found({ teacherId: 'T' }, slot(2, 600))).toEqual([]);
+  });
+
+  it('refuses the proposal (PLACEMENT) and not a person’s own change, nor the lesson where it stands', () => {
+    const ctx = context([mover], { placementLocks: [row({ groupIds: ['c1'] })] });
+    expect(ctx.boardRefusal(landing(ctx, slot(2, 540)))).toBe('PLACEMENT');
+    expect(ctx.boardRefusal(landing(ctx, slot(2, 540)), new Set(), true)).toBeNull();
+    const standing = context([lesson('mover', 'c1', 2, 540, { teacherId: 'T', roomId: 'R' })], { placementLocks: [row({ groupIds: ['c1'] })] });
+    expect(standing.boardRefusal(landing(standing, slot(2, 540)))).toBeNull();
+  });
+
+  it('leaves out the förläggning the lesson is counted by, and one a standing lesson stands for as it says', () => {
+    const counted = new Map([['mover', 'row:post:0']]);
+    const ctx = context([mover], { placementLocks: [row({ groupIds: ['c1'] })], countedByRow: counted });
+    expect(ctx.rowsInTheWay(landing(ctx, slot(2, 540)))).toEqual([]);
+    const written = lesson('written', 'c9', 2, 540, { teacherId: 'T', roomId: 'W' });
+    const rows = [row({ teacherId: 'T', roomId: 'W' })];
+    const both = context([mover, written], { placementLocks: rows, countedByRow: new Map([['written', 'row:post:0']]) });
+    // The written lesson holds the time, and the mover meets it there: the row is not a second one.
+    expect(both.rowsInTheWay(landing(both, slot(2, 540)))).toEqual([]);
+  });
+
+  it('meets no förläggning of the other weeks', () => {
+    const odd = row({ teacherId: 'T', window: { startDate: null, endDate: null, recurrence: 'ODD_WEEKS' } });
+    const even = context([{ ...mover, recurrence: 'EVEN_WEEKS' }], { placementLocks: [odd] });
+    expect(even.rowsInTheWay(landing(even, slot(2, 540)))).toEqual([]);
+  });
+});

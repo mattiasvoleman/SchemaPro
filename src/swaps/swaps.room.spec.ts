@@ -662,6 +662,26 @@ describe('POST /swaps/pair: Byt plats, two marked lessons that each take the oth
     }
   });
 
+  // L2e: a förläggning is a lesson the board does not show: the person's own swap goes through onto one and is told which, and the link's post.
+  it('is told a förläggning the moves land a lesson on (LESSON_ON_PLACEMENT)', async () => {
+    const world = shortWorld();
+    const [a] = world.data.lessons as [SwapLesson];
+    const b = world.data.lessons.find((l) => l.dayOfWeek !== a.dayOfWeek)!;
+    world.data.placementLocks = [
+      { id: 'row:post:0', dayOfWeek: b.dayOfWeek, startMinutes: b.startMinutes, endMinutes: b.endMinutes, groupIds: [a.studentGroupId], subjectId: 'idh', subjectName: 'Idrott', groupName: 'C1', postId: 'post' },
+    ];
+    const { swaps } = service({ world });
+    (judgeLessons as jest.Mock).mockClear().mockImplementation(async (_tx: unknown, _masters: unknown, _world: unknown, items: readonly JudgeItem[]): Promise<LessonVerdict[]> => items.map(() => ({ ok: true, refusals: [], conflicts: [] }) as unknown as LessonVerdict));
+
+    const answer = await swaps.pair({ lessonId: a.id, otherLessonId: b.id }, user);
+
+    expect(answer.ok).toBe(true);
+    expect(answer.warnings).toContainEqual({
+      code: 'LESSON_ON_PLACEMENT',
+      params: expect.objectContaining({ resource: 'GROUP', className: 'C1', subjectName: 'Idrott', postId: 'post', blockId: '' }),
+    });
+  });
+
   it('says what a swap costs, and what it would take out of the published calendar', async () => {
     const world = shortWorld();
     const { swaps } = service({ world });

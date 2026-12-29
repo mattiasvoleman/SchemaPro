@@ -213,7 +213,7 @@ export const PROBLEM_CODES: Readonly<Record<string, readonly string[]>> = {
   MASS_EDIT_TIMED_OUT: ["seconds"],
   MASS_EDIT_TOO_MANY: ["max"],
   MASS_LOCK_TOO_LARGE: ["lessons", "units", "max"],
-  MASTER_LESSON_REFUSED: ["reason", "schools?", "resource?", "pupilTime?", "className?", "subjectName?", "day?", "start?", "end?", "noBreak?", "onMeal?", "minutes?", "withMinutes?", "windowStart?", "windowEnd?", "dated?", "periodFrom?", "periodTo?", "periodMany?", "merged?", "cut?", "also?", "board?", "bothWeeks?", "rast?", "cap?"],
+  MASTER_LESSON_REFUSED: ["reason", "schools?", "resource?", "pupilTime?", "className?", "subjectName?", "day?", "start?", "end?", "noBreak?", "onMeal?", "minutes?", "withMinutes?", "windowStart?", "windowEnd?", "dated?", "periodFrom?", "periodTo?", "periodMany?", "merged?", "cut?", "also?", "board?", "bothWeeks?", "rast?", "cap?", "near?"],
   MEAL_LETTER_NEEDS_ADDRESS_AND_HOUR: [],
   MERGE_GAP: [],
   MERGE_NOT_THE_SAME: ["field", "second", "more"],

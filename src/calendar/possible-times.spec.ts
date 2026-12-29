@@ -769,6 +769,7 @@ describe('the words of a closed start', () => {
     TEACHER_DAYS: true,
     TEACHER_LUNCH: true,
     TEACHER_DAILY_REST: true,
+    PLACEMENT: true,
     AVAILABILITY: true,
     CHANGEOVER: true,
   };

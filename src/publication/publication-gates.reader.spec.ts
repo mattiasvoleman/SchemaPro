@@ -5,7 +5,8 @@ import * as projectedRosters from '../year-rollover/projected-rosters';
 import type { PrismaClient } from '@prisma/client';
 import { createTxMock, testUser, type TxMock } from '../../test/utils/prisma-mock';
 import { PUPIL_LIST, WITH_SVA, WITHOUT, type PupilListSchool } from '../../test/utils/pupil-list';
-import { clashFinding, type GateLesson, lunchBreakFinding, mealStretches } from './publication-gates.reader';
+import { clashFinding, clashFindings, type GateLesson, lunchBreakFinding, mealStretches } from './publication-gates.reader';
+import type { PlacementLock } from '../common/placement-locks';
 
 /**
  * PUB_CLASHES over replacing groups (Ersättande grupper), with the reader's
@@ -123,6 +124,69 @@ describe('PUB_CLASHES with replacing groups', () => {
       where: { academicYearId: YEAR, replacesSubjectId: { not: null } },
       select: { id: true, replacesSubjectId: true, academicYearId: true },
     });
+  });
+});
+
+describe('PUB_PLACEMENT_CLASHES: förläggningar that meet a lesson Generera keeps (L2e)', () => {
+  let tx: TxMock;
+  const client = () => tx as unknown as PrismaClient;
+  const laid = (id: string, classId: string, over: Partial<PlacementLock> = {}): PlacementLock => ({
+    id,
+    dayOfWeek: 1,
+    startMinutes: 600,
+    endMinutes: 660,
+    groupIds: [classId],
+    subjectId: 'IDH',
+    subjectName: 'Idrott',
+    groupName: classId,
+    ...over,
+  });
+  const hand = (id: string, extra: Partial<GateLesson> = {}) => gateLesson(id, '7A', 'MA', { isGenerated: false, isLocked: false, ...extra });
+  const find = async (lessons: GateLesson[], rows: PlacementLock[]) => clashFindings(client(), testUser(), YEAR, lessons, undefined, rows);
+
+  beforeEach(() => {
+    tx = createTxMock();
+    tx.availabilityConstraint.findMany.mockResolvedValue([]);
+    tx.teachingRequirement.findMany.mockResolvedValue([]);
+    tx.academicYear.findUnique.mockResolvedValue({ isActive: true, predecessorId: null });
+    tx.studentGroup.findMany.mockResolvedValue([]);
+    tx.studentGroupMember.findMany.mockResolvedValue([]);
+    tx.user.findMany.mockResolvedValue([]);
+  });
+
+  it('is not answered at all where the year has none, and PUB_CLASHES is the same with them as without', async () => {
+    const lessons = [hand('a'), hand('b', { teacherId: 't-a', roomId: 'r-z' })];
+    const without = await find(lessons, []);
+    expect(without.map((finding) => finding.code)).toEqual(['PUB_CLASHES']);
+    const withRow = await find(lessons, [laid('row:p:0', '8B')]);
+    expect(withRow[0]).toEqual(without[0]);
+    expect(withRow[1]).toEqual({ code: 'PUB_PLACEMENT_CLASHES', count: 0, entries: [], info: true });
+  });
+
+  it('names the lesson that is kept and the förläggning it meets, by the class, teacher or room they share', async () => {
+    const [, found] = await find([hand('a', { teacherId: 'kim' })], [laid('row:p:0', '7A'), laid('row:q:0', '8B', { teacherId: 'kim' })]);
+    expect(found!.count).toBe(2);
+    expect(found!.entries!.map((entry) => [entry.masterLessonId, entry.label.includes('förlagd Idrott · 7A, mån 10:00–11:00'), entry.label.includes('förlagd Idrott · 8B')])).toEqual(
+      expect.arrayContaining([
+        ['a', true, false],
+        ['a', false, true],
+      ]),
+    );
+  });
+
+  it('leaves out a lesson Generera lays again, and two förläggningar that meet each other', async () => {
+    const [, found] = await find(
+      [gateLesson('g', '7A', 'MA', { isGenerated: true, isLocked: false })],
+      [laid('row:p:0', '7A'), laid('row:q:0', '7A', { subjectId: 'SV', subjectName: 'Svenska' })],
+    );
+    expect(found!.count).toBe(0);
+  });
+
+  it('keeps a locked lesson the machine laid, and one with pupils named on it', async () => {
+    const rows = [laid('row:p:0', '7A')];
+    expect((await find([gateLesson('g', '7A', 'MA', { isGenerated: true, isLocked: true })], rows))[1]!.count).toBe(1);
+    expect((await find([gateLesson('g', '7A', 'MA', { isGenerated: true, studentIds: ['p1'] })], rows))[1]!.count).toBe(1);
+    expect((await find([gateLesson('g', '7A', 'MA', { isGenerated: true, isLocked: true, fromPlacement: true })], rows))[1]!.count).toBe(0);
   });
 });
 

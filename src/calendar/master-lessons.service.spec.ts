@@ -2016,6 +2016,9 @@ describe('MasterLessonsService', () => {
                   teacherEmployments: {
                     where: { userId: { in: [TEACHER_ID] }, ...POST_FILTER },
                   },
+                  // Förläggningarna, räknade i samma sats (L2e).
+                  teachingRequirements: { where: { placements: { some: {} } } },
+                  teachingBlocks: { where: { placements: { some: {} } } },
                 },
               },
             }),
@@ -2051,6 +2054,9 @@ describe('MasterLessonsService', () => {
                   teacherEmployments: {
                     where: { userId: { in: [CO_TEACHER_ID] }, ...POST_FILTER },
                   },
+                  // Förläggningarna, räknade i samma sats (L2e).
+                  teachingRequirements: { where: { placements: { some: {} } } },
+                  teachingBlocks: { where: { placements: { some: {} } } },
                 },
               },
             }),
@@ -2975,6 +2981,31 @@ describe('MasterLessonsService', () => {
       // The template has a lesson at this hour with this class; on this date it was cancelled, so it is not given.
       sameDay([otherLesson({ studentGroupId: GROUP_ID, startTime: t('10:00'), endTime: t('11:00') })]);
       expect(await service.findConflicts(tx as never, basis, identity, candidate(), { against: [] })).toEqual([]);
+    });
+
+    // L2e: a förläggning is a lesson the rule meets beside the weekday's lessons; its id is no lesson's ("row:…").
+    const laid = (over: Record<string, unknown> = {}) => ({ id: 'row:post:0', dayOfWeek: 2, startMinutes: 600, endMinutes: 660, groupIds: [GROUP_ID], subjectId: OTHER_SUBJECT_ID, subjectName: 'Idrott', groupName: '7A', postId: 'post', ...over });
+    const placed = (rows: unknown[], counted: Array<[string, string]> = []) => ({ placements: rows, countedByRow: new Map(counted) }) as never;
+    const alone = () => candidate({ teacherId: null, roomId: null });
+
+    it('meets a förläggning of the class as it meets a lesson, and nothing where the year has none', async () => {
+      expect(await service.findConflicts(tx as never, basis, identity, alone(), {})).toEqual([]);
+      expect(await service.findConflicts(tx as never, basis, identity, alone(), { placed: placed([]) })).toEqual([]);
+      const found = await service.findConflicts(tx as never, basis, identity, alone(), { placed: placed([laid()]) });
+      expect(found.map((one) => [one.kind, (one as { masterLessonId?: string }).masterLessonId])).toEqual([['GROUP', 'row:post:0']]);
+    });
+
+    it('meets the teacher and the room a förläggning holds, whatever class it is of', async () => {
+      const found = await service.findConflicts(tx as never, basis, identity, candidate(), { placed: placed([laid({ groupIds: [TEACHING_GROUP_ID], teacherId: TEACHER_ID, roomId: ROOM_ID })]) });
+      expect(kinds(found)).toEqual(['ROOM', 'TEACHER']);
+    });
+
+    it('does not meet the förläggning the lesson itself was written from, nor one of the other weeks', async () => {
+      const own = { ...identity, id: 'l-1' };
+      expect(await service.findConflicts(tx as never, basis, own, alone(), { placed: placed([laid()], [['l-1', 'row:post:0']]) })).toEqual([]);
+      const odd = laid({ window: { startDate: null, endDate: null, recurrence: 'ODD_WEEKS' } });
+      expect(await service.findConflicts(tx as never, basis, identity, { ...alone(), recurrence: 'EVEN_WEEKS' }, { placed: placed([odd]) })).toEqual([]);
+      expect(kinds(await service.findConflicts(tx as never, basis, identity, { ...alone(), recurrence: 'ODD_WEEKS' }, { placed: placed([odd]) }))).toEqual(['GROUP']);
     });
 
     it('still asks the weekly unavailability of the teacher, the room and the class', async () => {
@@ -4602,6 +4633,9 @@ describe('MasterLessonsService', () => {
               academicYear: { is: { masterLessons: { some: { id: LESSON_ID } } } },
             },
           },
+          // Förläggningarna av lektionens år, för krockregeln (L2e).
+          requirementPlacements: { where: { requirement: { academicYear: { is: { masterLessons: { some: { id: LESSON_ID } } } } } } },
+          blockPlacements: { where: { block: { academicYear: { is: { masterLessons: { some: { id: LESSON_ID } } } } } } },
         });
       });
 

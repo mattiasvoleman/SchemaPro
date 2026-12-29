@@ -107,8 +107,10 @@ export function roomChoicesOf(
     const landing: Landing = { lesson: { ...member, teacherId: null, coTeacherId: null, studentGroupId: '', extraGroupIds: [], roomId: room.id }, to };
     const way = context.inTheWay(landing, vacating);
     const hold = context.boardRefusal(landing) === 'OTHER_SCHOOL';
+    // Asked of the rows themselves, and not of boardRefusal: a lesson that stands where it is asked has its room changed, and a förläggning holds a room then as at any time.
+    const placed = context.rowsInTheWay(landing).length > 0;
     const seated = full.get(room.id) ?? [];
-    const state: RoomChoice['state'] = way.closures.length > 0 || hold ? 'CLOSED' : way.lessons.length > 0 || seated.length > 0 ? 'BUSY' : 'FREE';
+    const state: RoomChoice['state'] = way.closures.length > 0 || hold || placed ? 'CLOSED' : way.lessons.length > 0 || seated.length > 0 ? 'BUSY' : 'FREE';
     const occupants = [...new Map([...way.lessons, ...seated].map((lesson) => [lesson.id, lesson])).values()].sort((a, b) => a.startMinutes - b.startMinutes || (a.id < b.id ? -1 : 1));
     const first = occupants[0];
     return {
@@ -131,8 +133,8 @@ export function roomChoicesOf(
           ? { lessonId: first.id, className: first.groupName, subjectName: first.subjectName, dayOfWeek: first.dayOfWeek, startMinutes: first.startMinutes, endMinutes: first.endMinutes, isLocked: first.isLocked }
           : null,
       occupants: state === 'BUSY' ? occupants.length : 0,
-      closedBy: state === 'CLOSED' ? (hold ? 'OTHER_SCHOOL' : 'AVAILABILITY') : null,
-      closedParams: state === 'CLOSED' ? (hold ? { schools: context.holdSchoolsAt(landing).join(', ') } : { resource: 'ROOM' }) : {},
+      closedBy: state === 'CLOSED' ? (hold ? 'OTHER_SCHOOL' : way.closures.length > 0 ? 'AVAILABILITY' : 'PLACEMENT') : null,
+      closedParams: state === 'CLOSED' ? (hold ? { schools: context.holdSchoolsAt(landing).join(', ') } : way.closures.length > 0 ? { resource: 'ROOM' } : {}) : {},
     };
   });
 

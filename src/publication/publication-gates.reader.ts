@@ -12,6 +12,8 @@ import { ConflictReads } from '../calendar/conflict-reads';
 import { addDays, dayOf, parseDay, readClosedWeeks, readYearSchoolDays } from '../calendar/school-weeks';
 import { halfPairs, type GroupHalf } from '../common/class-halves';
 import { readLunchYear } from '../common/lunch-year-reads';
+import type { PlacementLock } from '../common/placement-locks';
+import { keptByGenerera } from '../optimization/preserved-lessons';
 import { readSharedMode, readSharedSeats } from '../common/shared-rooms.reader';
 import { distributionBreaches, effectiveDistribution, hasDistributionRule, type DistributionRule } from '../common/subject-distribution';
 import { hasTeacherDayRule, teacherDayBreaches, type TeacherDayRule, type TeachingLesson } from '../common/teacher-day';
@@ -63,6 +65,9 @@ export interface GateLesson {
   trayRows?: unknown;
   /** Written from a förläggning: the school's own placed lesson of the post. */
   fromPlacement?: boolean;
+  /** With fromPlacement, the two that say whether Generera keeps the lesson (preserved-lessons.ts keptByGenerera). */
+  isGenerated?: boolean;
+  isLocked?: boolean;
   /** Undantag med flit: the rules of the board the lesson stands against on purpose. Absent is none. */
   exemptFrom?: string[];
   extraGroupIds: string[];
@@ -90,6 +95,8 @@ export async function readGateLessons(tx: PrismaClient, academicYearId: string):
       isParked: true,
       trayRows: true,
       fromPlacement: true,
+      isGenerated: true,
+      isLocked: true,
       exemptFrom: true,
       extraGroups: { select: { studentGroupId: true } },
       participants: { select: { studentId: true } },
@@ -114,6 +121,8 @@ export async function readGateLessons(tx: PrismaClient, academicYearId: string):
     isParked: row.isParked,
     ...(row.trayRows ? { trayRows: row.trayRows } : {}),
     fromPlacement: row.fromPlacement,
+    isGenerated: row.isGenerated,
+    isLocked: row.isLocked,
     exemptFrom: row.exemptFrom,
     extraGroupIds: row.extraGroups.map((entry) => entry.studentGroupId).sort(),
     studentIds: row.participants.map((entry) => entry.studentId).sort(),
@@ -249,9 +258,39 @@ export async function clashFinding(
   lessons: readonly GateLesson[],
   weekly = weeklyClosedOfYear(tx, academicYearId),
 ): Promise<GateFinding> {
+  return (await clashFindings(tx, user, academicYearId, lessons, weekly))[0]!;
+}
+
+/**
+ * PUB_CLASHES, and with the year's förläggningar PUB_PLACEMENT_CLASHES (L2e): the förlagda lessons that meet a lesson Generera keeps, by the same rule and on the same reads. A lesson
+ * Generera lays again is not listed (it moves by itself), and two förläggningar are the week of förläggningar's own question. Information only: the publish is not held for it.
+ */
+export async function clashFindings(
+  tx: PrismaClient,
+  user: AuthenticatedUser,
+  academicYearId: string,
+  lessons: readonly GateLesson[],
+  weekly = weeklyClosedOfYear(tx, academicYearId),
+  rows: readonly PlacementLock[] = [],
+): Promise<GateFinding[]> {
   const placed = lessons.filter((lesson) => !lesson.isParked);
-  if (placed.length === 0) return { code: 'PUB_CLASHES', count: 0 };
-  const groupIds = [...new Set(placed.flatMap((lesson) => [lesson.studentGroupId, ...lesson.extraGroupIds]))];
+  if (placed.length === 0) return [{ code: 'PUB_CLASHES', count: 0 }];
+  const beside = rows.map((row) => ({
+    id: row.id,
+    subjectId: row.subjectId!,
+    dayOfWeek: row.dayOfWeek,
+    startTime: clockOfMinutes(row.startMinutes),
+    endTime: clockOfMinutes(row.endMinutes),
+    teacherId: row.teacherId ?? null,
+    coTeacherId: row.coTeacherId ?? null,
+    roomId: row.roomId ?? null,
+    studentGroupId: row.groupIds[0]!,
+    extraGroupIds: row.groupIds.slice(1),
+    recurrence: row.window?.recurrence ?? ('ALL_WEEKS' as const),
+    startDate: row.window?.startDate ?? null,
+    endDate: row.window?.endDate ?? null,
+  }));
+  const groupIds = [...new Set([...placed.flatMap((lesson) => [lesson.studentGroupId, ...lesson.extraGroupIds]), ...rows.flatMap((row) => row.groupIds)])];
   const participantIds = [...new Set(placed.flatMap((lesson) => lesson.studentIds))];
 
   const constraints = await weekly();
@@ -325,15 +364,14 @@ export async function clashFinding(
   // their seats, while Skolregler hold the rule on. Read only when the year has
   // a lesson in a room at all, and then one setting and, with the rule on, one
   // room read; a school that never turned it on is asked nothing more.
-  const roomIds = [...new Set(placed.flatMap((lesson) => (lesson.roomId ? [lesson.roomId] : [])))];
+  const roomIds = [...new Set([...placed, ...beside].flatMap((lesson) => (lesson.roomId ? [lesson.roomId] : [])))];
   const sharedMode = roomIds.length === 0 ? 'OFF' : await readSharedMode(tx, { academicYearId });
   const sharedRooms = [...(await readSharedSeats(tx, sharedMode, roomIds))].map(([roomId, seats]) => ({ roomId, seats }));
 
   // The weeks of a lov no lesson is written in: two lessons that meet only there are no double booking, as the
   // board and the hand edit read them (school-weeks.ts). One query for a year with no break.
   const closedWeeks = await readClosedWeeks(tx, academicYearId);
-  const clashes = yearClashes({
-    lessons: placed,
+  const rules: Omit<Parameters<typeof yearClashes>[0], 'lessons'> = {
     constraints: constraints.map((row) => ({
       ...row,
       date: null,
@@ -347,21 +385,47 @@ export async function clashFinding(
     ...(replacing.length > 0 ? { replacing, academicYearId, kept } : {}),
     ...(sharedRooms.length > 0 ? { sharedRooms } : {}),
     ...(closedWeeks ? { closedWeeks: { from: closedWeeks.from, to: closedWeeks.to, mondays: [...closedWeeks.mondays] } } : {}),
-  });
-  const byId = new Map(placed.map((lesson) => [lesson.id, lesson]));
-  const pairs = clashPairs(clashes);
-  return {
-    code: 'PUB_CLASHES',
-    count: pairs.length,
-    entries: pairs.map((pair) => ({
-      label: `${KIND_LABEL[pair.kind]}: ${pair.lessonIds
-        .map((id) => byId.get(id))
-        .filter((lesson): lesson is GateLesson => Boolean(lesson))
-        .map(lessonLabel)
-        .join(' och ')}`,
-      masterLessonId: pair.lessonIds[0],
-    })),
   };
+  const byId = new Map(placed.map((lesson) => [lesson.id, lesson]));
+  const pairs = clashPairs(yearClashes({ lessons: placed, ...rules }));
+  const found: GateFinding[] = [
+    {
+      code: 'PUB_CLASHES',
+      count: pairs.length,
+      entries: pairs.map((pair) => ({
+        label: `${KIND_LABEL[pair.kind]}: ${pair.lessonIds
+          .map((id) => byId.get(id))
+          .filter((lesson): lesson is GateLesson => Boolean(lesson))
+          .map(lessonLabel)
+          .join(' och ')}`,
+        masterLessonId: pair.lessonIds[0],
+      })),
+    },
+  ];
+  if (rows.length === 0) return found;
+
+  const stays = new Set(
+    placed
+      .filter((lesson) =>
+        keptByGenerera({
+          isGenerated: lesson.isGenerated === true,
+          isLocked: lesson.isLocked === true,
+          fromPlacement: lesson.fromPlacement === true,
+          _count: { extraGroups: lesson.extraGroupIds.length, participants: lesson.studentIds.length },
+        }),
+      )
+      .map((lesson) => lesson.id),
+  );
+  const rowById = new Map(rows.map((row) => [row.id, row]));
+  const meeting = clashPairs(yearClashes({ lessons: [...placed, ...beside], ...rules })).flatMap((pair) => {
+    const row = pair.lessonIds.map((id) => rowById.get(id)).find((entry) => entry !== undefined);
+    const lessonId = pair.lessonIds.find((id) => !rowById.has(id));
+    if (row === undefined || lessonId === undefined || pair.lessonIds.length !== 2 || !stays.has(lessonId)) return [];
+    const laid = `${row.subjectName} · ${row.groupName}, ${WEEKDAY[row.dayOfWeek] ?? row.dayOfWeek} ${clockOfMinutes(row.startMinutes)}–${clockOfMinutes(row.endMinutes)}`;
+    return [{ label: `${KIND_LABEL[pair.kind]}: ${lessonLabel(byId.get(lessonId)!)} och förlagd ${laid}`, masterLessonId: lessonId }];
+  });
+  meeting.sort((a, b) => a.label.localeCompare(b.label, 'sv'));
+  return [...found, { code: 'PUB_PLACEMENT_CLASHES', count: meeting.length, entries: meeting, info: true }];
 }
 
 /** PUB_UNSTAFFED: the timplansposter with no teacher (the generate pre-flight's query). */

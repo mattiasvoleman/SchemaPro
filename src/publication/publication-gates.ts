@@ -18,6 +18,8 @@
 export const GATE_CODES = [
   'PUB_CALENDAR_REFUSED',
   'PUB_CLASHES',
+  // Förläggningar that meet a lesson Generera keeps (L2e): Generera refuses while one stands. Information: no column, and nothing is asked.
+  'PUB_PLACEMENT_CLASHES',
   'PUB_OTHER_SCHOOL',
   'PUB_PARKED',
   'PUB_UNPLACED',
@@ -103,6 +105,7 @@ export const DEFAULT_GATE_POLICY: GatePolicy = Object.fromEntries(
 export const GATE_COLUMN: Record<GateCode, keyof GatePolicy | null> = {
   PUB_CALENDAR_REFUSED: null,
   PUB_CLASHES: 'gateClashes',
+  PUB_PLACEMENT_CLASHES: null,
   // Delade lokaler och lärare: a lesson that meets another school of the
   // huvudman. A column of its own: the school may stop on its own clashes
   // and only be warned about a timetable it cannot change itself.

@@ -1,5 +1,5 @@
 import { toNioarigSpan } from '../common/grade-numbering';
-import { teachingLessonOfRow } from '../common/placement-locks';
+import { rowsBeside, teachingLessonOfRow, type PlacedRows, type PlacementLock, type RowResource } from '../common/placement-locks';
 import { hasDistributionRule, type DistributionRule } from '../common/subject-distribution';
 import { NO_TEACHER_DAY_RULE, type TeacherDayRule, type TeachingLesson } from '../common/teacher-day';
 import { teacherTimesWorsened, type ClosedTime, type TeacherTimesLesson, type TeacherTimesRule, type TeacherTimesWorse } from '../common/teacher-times';
@@ -51,7 +51,23 @@ const holdMinutes = (time: string): number => {
   return Number(h) * 60 + Number(m);
 };
 
+/** A förläggning as the prune holds it against a landing: its weeks, and the pupils' own minutes its post writes before and after. */
+interface PlacedRow {
+  row: PlacementLock;
+  recurrence: SwapLesson['recurrence'];
+  startDate: string | null;
+  endDate: string | null;
+  buffer: { before: number; after: number };
+}
+
 /** What stands in a landing's way (SwapContext.inTheWay). */
+/** A förläggning a landing lands on (SwapContext.rowsInTheWay): what the two share, the heaviest, and whether they share no minute. */
+export interface RowInTheWay {
+  row: PlacementLock;
+  resource: RowResource;
+  near: boolean;
+}
+
 export interface InTheWay {
   /** The lessons that hold its teacher, room or class at the new time, each once. */
   lessons: SwapLesson[];
@@ -133,6 +149,8 @@ export class SwapContext {
   private readonly rastBlocks = new Map<string, RastBlock[]>();
   /** `group|weekday` -> the förläggningar not written in as lessons: the engine counts each as a lesson of the day, so the day cap does too. */
   private readonly rowsByGroupDay = new Map<string, CapLesson[]>();
+  /** The förläggningar no lesson of their weekday stands for (common/placement-locks.ts rowsBeside), with their weeks and their pupils' own minutes: a proposal lands on none of them. */
+  private readonly placedByDay = new Map<number, PlacedRow[]>();
   private capWeeksOfTheYear: readonly CapWeek[] | null | undefined;
   /** Made when first asked; null at a school with no rule of either kind, which then pays nothing for them. */
   private weekFactsOfTheWorld: WeekFacts | null | undefined;
@@ -240,6 +258,20 @@ export class SwapContext {
       for (const groupId of [lesson.studentGroupId, ...lesson.extraGroupIds]) {
         push(this.byGroupDay, `${groupId}|${lesson.dayOfWeek}`, lesson);
       }
+    }
+
+    const placed: PlacedRows = { placements: data.placementLocks, countedByRow: data.countedByRow ?? new Map() };
+    for (const day of new Set(data.placementLocks.map((row) => row.dayOfWeek))) {
+      this.placedByDay.set(
+        day,
+        rowsBeside(placed, day, null, data.lessons.filter((lesson) => lesson.dayOfWeek === day)).map((row) => ({
+          row,
+          recurrence: row.window?.recurrence ?? 'ALL_WEEKS',
+          startDate: row.window?.startDate ?? null,
+          endDate: row.window?.endDate ?? null,
+          buffer: buffers.get(`${row.groupIds[0]}:${row.subjectId}`) ?? { before: 0, after: 0 },
+        })),
+      );
     }
 
     for (const row of data.maxLessonsPerDay == null ? [] : data.placementLocks) {
@@ -527,6 +559,40 @@ export class SwapContext {
   }
 
   /**
+   * The förläggningar a landing lands on (L2e): a row of the weekday that no lesson stands for, that holds the lesson's teacher, its room or its pupils at once, by the plain overlaps `inTheWay`
+   * makes of a lesson (the corridor and the pupils' own minutes counted, a room several lessons may share left to the judge). The row that counts the lesson itself is not in its way.
+   */
+  rowsInTheWay({ lesson, to }: Landing): RowInTheWay[] {
+    const rows = this.placedByDay.get(to.dayOfWeek);
+    if (rows === undefined) return [];
+    const closed = this.closedWeeks;
+    const own = this.data.countedByRow?.get(lesson.id);
+    const teachers = [lesson.teacherId, lesson.coTeacherId].filter((id): id is string => id !== null);
+    const mine = this.buffer.get(lesson.id);
+    const pupilStart = to.startMinutes - (mine?.before ?? 0);
+    const pupilEnd = to.endMinutes + (mine?.after ?? 0) + this.corridorOf(lesson);
+    const groups = [lesson.studentGroupId, ...lesson.extraGroupIds];
+    const sharing = this.sharing;
+    const held = new Set(groups.flatMap((groupId) => (sharing ? [groupId, ...(sharing.get(groupId) ?? [])] : [groupId])));
+    return rows.flatMap((entry) => {
+      const { row } = entry;
+      if (row.id === own || !weeksMeet(lesson, entry) || (closed !== null && meetOnlyInClosedWeeks(lesson, entry, closed, to.dayOfWeek))) return [];
+      const after = this.corridorOfGroup(row.groupIds[0]!);
+      const together = overlaps(to.startMinutes, to.endMinutes + this.corridorOf(lesson), row.startMinutes, row.endMinutes + after);
+      const teacher = together && ((row.teacherId !== undefined && teachers.includes(row.teacherId)) || (row.coTeacherId !== undefined && teachers.includes(row.coTeacherId)));
+      // A room has no corridor (the engine pads none): the plain overlap.
+      const room =
+        row.roomId !== undefined && lesson.roomId === row.roomId && !this.sharedRooms.has(row.roomId) && overlaps(to.startMinutes, to.endMinutes, row.startMinutes, row.endMinutes);
+      const pupils =
+        row.groupIds.some((groupId) => held.has(groupId)) &&
+        overlaps(pupilStart, pupilEnd, row.startMinutes - entry.buffer.before, row.endMinutes + entry.buffer.after + after);
+      if (!teacher && !room && !pupils) return [];
+      const resource = teacher ? 'TEACHER' : room ? 'ROOM' : row.groupIds.some((groupId) => groups.includes(groupId)) ? 'GROUP' : 'PUPILS';
+      return [{ row, resource, near: !overlaps(to.startMinutes, to.endMinutes, row.startMinutes, row.endMinutes) }];
+    });
+  }
+
+  /**
    * Whether two lessons, each at its own landing, hold the same teacher, room or class at once: `inTheWay`'s plain overlaps asked of
    * a PAIR instead of everything that stands (E5a, Gör plats: two units that both move must not land on each other, and the index
    * only knows where lessons stood). The pupils' own minutes before and after count, as there; the weekly rows are about one
@@ -598,6 +664,8 @@ export class SwapContext {
       // over the whole move (boardVerdict, the judge, fill-move.ts) or with what stands there gone (probeAt, fill-blockers.ts).
       (own || !countDay || this.dayCapPassedBy([{ lesson, to }], gone).length === 0 ? null : 'DAY_CAP') ??
       (this.holdsAt(lesson, to).length > 0 ? 'OTHER_SCHOOL' : null) ??
+      // A förläggning is held by the machine's proposals; a person's own change is told (placementsTakenByMoves, the judge).
+      (own || this.standsAt(lesson, to) || this.rowsInTheWay({ lesson, to }).length === 0 ? null : 'PLACEMENT') ??
       // The post's ämnesfördelning and the teachers' days, lunches and rests, held for the machine's proposals as the cap is, and over the whole move as the cap is (`countDay`).
       (own || !countDay || this.standsAt(lesson, to) ? null : (this.weekRulesPassedBy([{ lesson, to }], gone)?.code ?? null)) ??
       // The lesson a rast asks before it, asked of a landing only when it is the whole move. With others gone and not yet landed a day lacks what the next landing brings it: unlike the

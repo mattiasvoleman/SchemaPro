@@ -15,6 +15,7 @@ export type GateSeverity = "INFO" | "WARN" | "REFUSE";
 export const GATE_CODES = [
   "PUB_CALENDAR_REFUSED",
   "PUB_CLASHES",
+  "PUB_PLACEMENT_CLASHES",
   "PUB_OTHER_SCHOOL",
   "PUB_PARKED",
   "PUB_UNPLACED",

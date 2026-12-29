@@ -24,10 +24,12 @@ import { readYearSchoolDays } from './school-weeks';
 export const LESSON_ON_RAST = 'LESSON_ON_RAST';
 export const DAY_CAP_PASSED = 'DAY_CAP_PASSED';
 export const NO_LESSON_BEFORE_RAST = 'NO_LESSON_BEFORE_RAST';
+/** A person's own change that lands on a förläggning (lesson-judge.ts): Generera refuses the week until one of the two is moved. A proposal of the machine's is refused PLACEMENT instead. */
+export const LESSON_ON_PLACEMENT = 'LESSON_ON_PLACEMENT';
 
-/** What a person's own edit is told beside the write: it lays a lesson on a rast, brings a day past "Max lektioner per dag", or leaves a day with no lesson before a rast that asks for one. */
+/** What a person's own edit is told beside the write: it lays a lesson on a rast or a förläggning, brings a day past "Max lektioner per dag", or leaves a day with no lesson before a rast that asks for one. */
 export interface DayRuleWarning {
-  code: typeof LESSON_ON_RAST | typeof DAY_CAP_PASSED | typeof NO_LESSON_BEFORE_RAST;
+  code: typeof LESSON_ON_RAST | typeof DAY_CAP_PASSED | typeof NO_LESSON_BEFORE_RAST | typeof LESSON_ON_PLACEMENT;
   params: LessonRefusalParams;
 }
 

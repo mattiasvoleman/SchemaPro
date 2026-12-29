@@ -35,6 +35,8 @@ import {
 } from "@/components/ui/dialog";
 import { Notice } from "@/components/ui/notice";
 import { apiErrorText } from "@/lib/api-error-text";
+import { placementLinkOfRefusal } from "@/lib/placement-link";
+import { Link } from "@/i18n/navigation";
 import { warningSentences, warningText } from "@/lib/staffing-warnings";
 import { DirectReachDeclined } from "@/lib/direct-reach";
 import { handWorkOf, releaseFill, RESTORE_CHANGED_SINCE, undoFill, type HandWork } from "@/lib/board-fill";
@@ -865,9 +867,15 @@ export function SwapProposals({ ask, labelOf, teacherName, roomName, onApplied, 
         ) : null}
         {found?.warnings && found.warnings.length > 0 ? (
           <Notice tone="warning" role={null}>
-            {found.warnings.map((warning, index) => (
-              <p key={index}>{warningText(tEngine, warning)}</p>
-            ))}
+            {found.warnings.map((warning, index) => {
+              const href = warning.code === "LESSON_ON_PLACEMENT" ? placementLinkOfRefusal(warning.params, String(warning.params.academicYearId)) : null;
+              return (
+                <p key={index}>
+                  {warningText(tEngine, warning)}
+                  {href ? <> <Link href={href} className="font-medium underline underline-offset-4">{t("showPlacement")}</Link></> : null}
+                </p>
+              );
+            })}
           </Notice>
         ) : null}
       </div>

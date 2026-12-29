@@ -13,7 +13,7 @@ import { grundschemaState } from '../calendar/grundschema-state';
 import { propagateTemplateChange, type LostDayOperation } from '../calendar/propagate-template';
 import { holdRowsOfLessons } from '../calendar/hold-lesson-rows';
 import { clashRefusedConflict } from '../calendar/clash-refusal';
-import { DAY_CAP_PASSED, dayRuleWarningsOf, LESSON_ON_RAST, type DayRuleWarning } from '../calendar/day-rules-judge';
+import { DAY_CAP_PASSED, dayRuleWarningsOf, LESSON_ON_PLACEMENT, LESSON_ON_RAST, type DayRuleWarning } from '../calendar/day-rules-judge';
 import { judgeLessons, lunchParamsOf, lunchWarningsOf, type JudgeItem, type LunchWarning } from '../calendar/lesson-judge';
 import { lessonRefusalText } from '../calendar/lesson-refusal';
 import { isNewLesson, PossibleTimesService, STORED_LESSON_SELECT } from '../calendar/possible-times.service';
@@ -21,6 +21,7 @@ import { freeRoomFor, POSSIBLE_SCORE } from '../calendar/possible-times';
 import { exemptionKey, exemptionsOf } from '../calendar/lesson-exemption';
 import { ScheduleVersionsService } from '../calendar/schedule-versions.service';
 import { requireSchoolId } from '../common/utils/request-context';
+import { placedOfData, rowParams } from '../common/placement-locks';
 import { isWriteConflict, writeConflict } from '../common/utils/prisma-errors';
 import { parseTimeString } from '../common/utils/time';
 import { PrismaService } from '../database/prisma.service';
@@ -226,6 +227,19 @@ const WEEKDAY_MAX = 7;
 
 /** A clash `clashesOf` found: the rule's own hit, and what the refusal needs of the lesson it was found for. */
 type ClashOf = MasterLessonConflict & { requirement: string; groupIds: string[]; slot: SwapSlot };
+
+/**
+ * The förläggningar a person's own change brings a lesson onto (LESSON_ON_PLACEMENT): the swap's preview and apply say them as the judge says a hand edit's, from the board's week held in memory.
+ */
+function placementsTakenByMoves(context: SwapContext, moves: readonly SwapMove[]): DayRuleWarning[] {
+  return moves.flatMap((move) => {
+    const lesson = context.lessonById.get(move.lessonId)!;
+    const landed = move.room ? { ...lesson, roomId: move.room.to } : lesson;
+    return context
+      .rowsInTheWay({ lesson: landed, to: move.to })
+      .map((found): DayRuleWarning => ({ code: LESSON_ON_PLACEMENT, params: rowParams(found.row, found.resource, found.near, context.data.academicYearId) }));
+  });
+}
 
 /**
  * The rasts a person's own change brings a lesson onto, and the days it brings past "Max lektioner per dag" (LESSON_ON_RAST, DAY_CAP_PASSED): the preview's and the apply's one reading. A proposal
@@ -463,6 +477,7 @@ export class SwapsService {
     if (owed.some((times) => times.lunch !== null)) hard.push('TEACHER_LUNCH');
     if (owed.some((times) => times.restMinutes !== null)) hard.push('TEACHER_DAILY_REST');
     if (data.holds.length > 0) hard.push('OTHER_SCHOOL');
+    if (data.placementLocks.length > 0) hard.push('PLACEMENT');
     return {
       id: proposalId(proposal.moves),
       kind: proposal.kind,
@@ -719,7 +734,7 @@ export class SwapsService {
       const proposal = { ...view, removedCalendarLessons: removed[0] ?? 0 };
       await this.recordPostReads(tx, data, [proposal], user);
       // Read as the apply reads it (lunchTakenByMoves): the judge's verdicts name a class and a period once a lesson, and both moves landed can take more than either says (g789 LÅG 5).
-      const warnings = [...lunchTakenByMoves(context, moves), ...dayRulesTakenByMoves(context, moves)];
+      const warnings = [...lunchTakenByMoves(context, moves), ...placementsTakenByMoves(context, moves), ...dayRulesTakenByMoves(context, moves)];
       return { academicYearId, ok: true, proposal, refusals: [], ...(warnings.length > 0 ? { warnings } : {}) };
     });
   }
@@ -749,7 +764,7 @@ export class SwapsService {
   }
 
   private judgeWorld(data: SwapData) {
-    return { academicYearId: data.academicYearId, schoolId: data.schoolId, basis: data.basis, gradeNumbering: data.gradeNumbering };
+    return { academicYearId: data.academicYearId, schoolId: data.schoolId, basis: data.basis, gradeNumbering: data.gradeNumbering, ...placedOfData(data) };
   }
 
   /**
@@ -1075,7 +1090,7 @@ export class SwapsService {
         throw breaksBoardRule(board);
       }
       // A person's own change that goes through and takes a break of the week as it stands is told so (the pair's preview said it; this is the write's own answer).
-      const warnings = [...lunchTakenByMoves(context, moves), ...(own ? dayRulesTakenByMoves(context, moves) : [])];
+      const warnings = [...lunchTakenByMoves(context, moves), ...(own ? [...placementsTakenByMoves(context, moves), ...dayRulesTakenByMoves(context, moves)] : [])];
       // The write path's own rule, read from the database: the snapshot is the
       // search's, and this is the write.
       const conflicts = await this.clashesOf(tx, data, context, moves);
