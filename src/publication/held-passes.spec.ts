@@ -137,8 +137,10 @@ describe('a person who is deleted', () => {
 
   it('releases the passes they held as vikarie, asked for before the deletion', async () => {
     const world = tx([{ id: '1' }]);
-    expect(await passesHeldByVikaries(world.client, [])).toEqual([]);
-    expect(await passesHeldByVikaries(world.client, ['a'])).toEqual(['1']);
+    expect(await passesHeldByVikaries(world.client, 's', [])).toEqual([]);
+    expect(await passesHeldByVikaries(world.client, 's', ['a'])).toEqual(['1']);
     expect(world.queried).toHaveLength(1);
+    // The school is named, so that the passes of no other are read on the way.
+    expect(world.queried[0]!.values).toEqual(expect.arrayContaining(['s', ['a']]));
   });
 });

@@ -203,13 +203,13 @@ export async function forgetPersonInPasses(tx: PrismaClient, schoolId: string, u
  * Asked before people are deleted, for `followReleasedPasses` once they are gone: the passes ahead that they hold as vikarie. The deletion takes that row with it, and the pass is
  * released.
  */
-export async function passesHeldByVikaries(tx: PrismaClient, userIds: readonly string[]): Promise<string[]> {
+export async function passesHeldByVikaries(tx: PrismaClient, schoolId: string, userIds: readonly string[]): Promise<string[]> {
   if (userIds.length === 0) return [];
   const rows =
     (await tx.$queryRaw<Array<{ id: string }>>(Prisma.sql`
       SELECT c."id" FROM "CalendarLessonTeachers" t JOIN "CalendarLessons" c ON c."id" = t."calendarLessonId"
-       WHERE t."teacherId" = ANY(${[...userIds]}::uuid[]) AND t."role" = 'SUBSTITUTE' AND c."teachersWhenLeft" IS NOT NULL
-         AND c."startsAt" > ${new Date().toISOString()}::timestamptz
+       WHERE c."schoolId" = ${schoolId}::uuid AND t."teacherId" = ANY(${[...userIds]}::uuid[]) AND t."role" = 'SUBSTITUTE'
+         AND c."teachersWhenLeft" IS NOT NULL AND c."startsAt" > ${new Date().toISOString()}::timestamptz
     `)) ?? [];
   return rows.map((row) => row.id);
 }

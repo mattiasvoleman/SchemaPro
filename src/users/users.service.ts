@@ -1104,7 +1104,7 @@ export class UsersService {
         });
         if (running) throw registeredRunningExternalBookings(running.endDate.toISOString().slice(0, 10));
         // The lessons' teachers that the passes keep (held-passes.ts) are no key: their id leaves them here, and the passes they held as vikarie follow their lessons again.
-        const released = await passesHeldByVikaries(tx, [id]);
+        const released = await passesHeldByVikaries(tx, target.schoolId, [id]);
         await forgetPersonInPasses(tx, target.schoolId, [id]);
         await tx.user.delete({ where: { id } });
         await followReleasedPasses(tx, released);

@@ -840,6 +840,7 @@ export class CoverService {
     for (const teacherId of teacherIds) {
       const clash = await tx.calendarLesson.findFirst({
         where: {
+          schoolId: lesson.schoolId,
           id: { not: lesson.id },
           status: { in: ['SCHEDULED', 'COMPLETED'] },
           startsAt: { lt: lesson.endsAt },
