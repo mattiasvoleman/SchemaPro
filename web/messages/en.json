@@ -3263,12 +3263,14 @@
     "leftSummary": {
       "REFUSED": "{count} that the week does not hold",
       "NO_ROOM": "{count} with no room",
-      "BLOCK": "{count} in parallel blocks"
+      "BLOCK": "{count} in parallel blocks",
+      "PARKED": "{count} on the parking"
     },
     "left": {
       "REFUSED": "The week does not hold the row.",
       "NO_ROOM": "The row names no room. Only the engine chooses a room for a lesson that names none, so Generate lays it.",
-      "BLOCK": "A parallel block's placement is the engine's: a lock inside a block is a partly locked block, so Generate lays it."
+      "BLOCK": "A parallel block's placement is the engine's: a lock inside a block is a partly locked block, so Generate lays it.",
+      "PARKED": "The lesson written from this row is on the parking and is not in the timetable. Put it back from To place on the board."
     },
     "roomNotAllowed": {
       "SEATS": "The engine does not take the room: it has fewer seats than the class has pupils. Change the room, or place the row with no room.",

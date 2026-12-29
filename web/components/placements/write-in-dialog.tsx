@@ -34,7 +34,7 @@ export interface WriteInDialogProps {
 const ROOM_REASONS = ["SEATS", "TYPE", "YEARS", "LOCK"] as const;
 
 /** The reasons a förläggning is left (WriteInNotWritten), in the order the summary counts them. */
-const LEFT_REASONS = ["REFUSED", "NO_ROOM", "BLOCK"] as const;
+const LEFT_REASONS = ["REFUSED", "NO_ROOM", "BLOCK", "PARKED"] as const;
 
 export function WriteInDialog({ year, onClose, nameOf }: WriteInDialogProps) {
   const t = useTranslations("writeIn");
@@ -68,6 +68,7 @@ export function WriteInDialog({ year, onClose, nameOf }: WriteInDialogProps) {
   const sentenceOfLeft = (left: WriteInNotWritten): string => {
     if (left.reason === "NO_ROOM") return t("left.NO_ROOM");
     if (left.reason === "BLOCK") return t("left.BLOCK");
+    if (left.reason === "PARKED") return t("left.PARKED");
     const reason = left.verdict?.reason;
     if (reason === "BOARD_ROOM_NOT_ALLOWED") {
       const why = left.verdict?.params?.["reason"];

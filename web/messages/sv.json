@@ -3263,12 +3263,14 @@
     "leftSummary": {
       "REFUSED": "{count} som veckan inte håller",
       "NO_ROOM": "{count} utan sal",
-      "BLOCK": "{count} i parallella block"
+      "BLOCK": "{count} i parallella block",
+      "PARKED": "{count} på parkeringen"
     },
     "left": {
       "REFUSED": "Veckan håller inte raden.",
       "NO_ROOM": "Raden anger ingen sal. Bara motorn väljer sal åt en lektion som inte anger en, så Generera lägger den.",
-      "BLOCK": "Ett parallellt blocks förläggning är motorns: ett lås i ett block är ett delvis låst block, så Generera lägger den."
+      "BLOCK": "Ett parallellt blocks förläggning är motorns: ett lås i ett block är ett delvis låst block, så Generera lägger den.",
+      "PARKED": "Lektionen ur raden ligger på parkeringen och står inte i schemat. Lägg tillbaka den från Att lägga på brädet."
     },
     "roomNotAllowed": {
       "SEATS": "Motorn tar inte salen: den har färre platser än klassen har elever. Byt sal, eller förlägg raden utan sal.",
