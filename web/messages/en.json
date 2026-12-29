@@ -14450,6 +14450,7 @@
       "DIRECT_ASK": "The school publishes in Direct mode and has not said whether changes may reach families. You are asked when you start.",
       "SHARED_LESSONS": "Joint lessons go along when a post of any of the classes is chosen.",
       "TRAVEL_TIME_SHORT": "The successor has little time to walk between two buildings.",
+      "LESSON_ON_PLACEMENT": "{subjectName} with {groupName} {day, select, 1 {on Monday} 2 {on Tuesday} 3 {on Wednesday} 4 {on Thursday} 5 {on Friday} other {on day {day}}} at {start} clashes for the successor with a placed lesson, {placedSubject} with {placedClass}. Generera refuses while the two clash: move one of them.",
       "SUCCESSOR_ABSENT": "{count, plural, one {The successor is absent for # lesson from {first}. It needs a substitute.} other {The successor is absent for # lessons from {first}. They need substitutes.}}",
       "REFUSED_ON_WHOLE_YEAR": "The refusal was judged over the whole year, so it may read differently to somebody who may see how the position changes during it.",
       "LUNCH_BREAK_TAKEN": "A class would have no lunch break on paper once the lesson is the school's own.",

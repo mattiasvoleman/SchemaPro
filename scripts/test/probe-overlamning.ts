@@ -18,7 +18,9 @@
  *   (öv-g) bytestiden mellan två lektioner och en annan skolas upptagna tid prövas, och skrivningen nekar samma sak;
  *   (öv-h) ett pass med beslut på tavlan och en delad post som databasen vägrar sägs;
  *   (öv-i) stängd sal, stängd klass och lunchrast nekar inte (M2), lunchrasten sägs; behörighet med Vägra prövas också för en lektion utan post;
- *   (öv-j) ett slumpat prov: minst 200 lektioner där Prövas svar jämförs med vad "Byt lärare från en vecka" gör, med lov, perioder, udda och jämna veckor, bytestid och inställda rader.
+ *   (öv-j) ett slumpat prov: minst 200 lektioner där Prövas svar jämförs med vad "Byt lärare från en vecka" gör, med lov, perioder, udda och jämna veckor, bytestid och inställda rader;
+ *   (öv-l) förläggningar (L2e): en lektion som går över och hamnar på en förläggning hos efterträdaren sägs, och en förläggning som följer med sin post och hamnar på efterträdarens egen
+ *          lektion sägs; inget nekas, och utan förläggningar sägs ingenting.
  *
  * Skolspår med slug `probe-overlamning*` (och en huvudman) som tas bort.
  */
@@ -233,6 +235,7 @@ async function main() {
     await boardAndPost(owner, service);
     await teacherQuestionsOnly(owner, service, splits);
     await atRandom(owner, service, splits);
+    await placements(owner, service);
     console.log('probe-overlamning: ok');
   } finally {
     await removeSchools(owner).catch((error) => console.error('cleanup', error));
@@ -297,7 +300,7 @@ async function section(owner: Client, service: TeacherHandoverService, key: stri
   const T2 = planted.teacherId.get('T2')!;
   const admin = { ...planted.caller, adminProfile: 'FULL' } as AuthenticatedUser;
   const ask = (at = date) => service.preview({ academicYearId: planted.year, fromTeacherId: T1, toTeacherId: T2, fromDate: at }, admin);
-  return { ...planted, T1, T2, admin, ask, id: (lesson: string) => planted.lessonId.get(lesson)! };
+  return { ...planted, T1, T2, admin, ask, service, id: (lesson: string) => planted.lessonId.get(lesson)! };
 }
 
 /** The same login at a second school of the huvudman, busy there on Tuesdays at 10:00; both schools have marked it as shared. */
@@ -620,3 +623,56 @@ main().catch((error) => {
   console.error(error);
   process.exit(1);
 });
+
+/**
+ * (öv-l) T1 lämnar med 7A:s Matematik, förlagd måndag 10:00 och inte skriven. T2 har 7B:s NO förlagd måndag 13:00 och en egen 7B-lektion måndag 10:00. T1 har en handlagd 7A-lektion måndag
+ * 13:00 utan post. Efter bytet har T2 båda förläggningarna: T1:s lektion hamnar på T2:s, och T1:s förläggning på T2:s lektion.
+ */
+async function placements(owner: Client, service: TeacherHandoverService): Promise<void> {
+  const school = await section(owner, service, 'l', {
+    classes: [{ key: '7A', grade: 7 }, { key: '7B', grade: 7 }],
+    teachers: ['T1', 'T2'],
+    rooms: ['R1'],
+    subjects: ['Matematik', 'NO', 'Slöjd'],
+    lessons: [
+      { key: 'GOES', class: '7A', subject: 'Slöjd', teacher: 'T1', day: 1, start: '13:00', minutes: 60 },
+      { key: 'OWN', class: '7B', subject: 'Slöjd', teacher: 'T2', day: 1, start: '10:00', minutes: 60 },
+    ],
+    unavailable: [],
+    frames: [],
+    meals: [],
+  });
+  const post = async (group: string, subject: string, teacher: string): Promise<string> =>
+    (
+      await owner.query<{ id: string }>(
+        `INSERT INTO "TeachingRequirements" ("schoolId", "academicYearId", "studentGroupId", "subjectId", "teacherId", "lessonsPerWeek", "minutesPerLesson", "updatedAt") VALUES ($1, $2, $3, $4, $5, 1, 60, now()) RETURNING id`,
+        [school.school, school.year, school.classId.get(group), school.subjectId.get(subject), teacher],
+      )
+    ).rows[0]!.id;
+  const leaving = await post('7A', 'Matematik', school.T1);
+  const theirs = await post('7B', 'NO', school.T2);
+  const notesOf = async () => (await school.ask()).notes.filter((note) => note.code === 'LESSON_ON_PLACEMENT').map((note) => note.params);
+
+  assert.deepEqual(await notesOf(), [], 'a year with no förläggning is told of none');
+  const place = (requirement: string, start: string, room: string | null) =>
+    owner.query(`INSERT INTO "TeachingRequirementPlacements" ("schoolId", "requirementId", "dayOfWeek", "startTime", minutes, "roomId", "updatedAt") VALUES ($1, $2, 1, $3, 60, $4, now())`, [school.school, requirement, start, room]);
+  await place(leaving, '10:00', school.roomId.get('R1')!);
+  await place(theirs, '13:00', null);
+
+  const preview = await school.ask();
+  assert.equal(preview.canRun, true, 'a förläggning refuses nothing');
+  assert.equal(preview.lessons.find((entry) => entry.lessonId === school.id('GOES'))!.status, 'GOES', 'the lesson goes, and is told of');
+  assert.deepEqual(
+    preview.notes
+      .filter((note) => note.code === 'LESSON_ON_PLACEMENT')
+      .map(({ params }) => `${params['groupName']} ${params['subjectName']} ${params['start']} / ${params['placedClass']} ${params['placedSubject']}`)
+      .sort(),
+    ['7A Slöjd 13:00 / 7B NO', '7B Slöjd 10:00 / 7A Matematik'],
+  );
+
+  // A lesson Generera laid and may lay elsewhere is told nothing about, and the post that stays takes its förläggning with it.
+  await owner.query(`UPDATE "MasterLessons" SET "isGenerated" = true WHERE id = $1`, [school.id('OWN')]);
+  assert.deepEqual((await notesOf()).map((params) => params['start']), ['13:00']);
+  const kept = await school.service.preview({ academicYearId: school.year, fromTeacherId: school.T1, toTeacherId: school.T2, fromDate: FROM_DATE, requirementIds: [], lessonIds: [] }, school.admin);
+  assert.deepEqual(kept.notes.filter((note) => note.code === 'LESSON_ON_PLACEMENT'), [], 'nothing goes, so nothing lands');
+}
