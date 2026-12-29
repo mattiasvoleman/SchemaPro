@@ -155,8 +155,8 @@ export async function weekRulesBroughtByWrite(
 }
 
 /**
- * What a person's own edit is told when it leaves a class's day with no lesson before a rast that asks for one: the first such day. Silent, at no statement, where no rast asks and where the
- * edit cannot have done it.
+ * What a person's own edit is told when it leaves a class's day with no lesson before a rast that asks for one: every such class and day (the toast says three and counts
+ * the rest). Silent, at no statement, where no rast asks and where the edit cannot have done it.
  */
 export async function rastBeforeWarnings(
   tx: PrismaClient,
@@ -167,8 +167,12 @@ export async function rastBeforeWarnings(
 ): Promise<DayRuleWarning[]> {
   if (!mayLoseALessonBefore(tx, written, from)) return [];
   const { context, landings, ids } = await worldBeforeTheWrite(tx, user, academicYearId, written, from, true);
-  const lost = context.rastBeforeLost(landings, ids);
-  return lost === null ? [] : [{ code: NO_LESSON_BEFORE_RAST, params: { className: context.groupName(lost.groupId), day: lost.dayOfWeek, rast: lost.rast } }];
+  // Every class and day the write leaves without one, said once each (rastLosses has one entry for each stretch).
+  const said = new Map<string, DayRuleWarning>();
+  for (const { groupId, dayOfWeek, rast } of context.rastLosses(landings, ids)) {
+    said.set(`${groupId}|${dayOfWeek}|${rast}`, { code: NO_LESSON_BEFORE_RAST, params: { className: context.groupName(groupId), day: dayOfWeek, rast } });
+  }
+  return [...said.values()];
 }
 
 /**

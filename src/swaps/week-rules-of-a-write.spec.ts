@@ -295,6 +295,37 @@ describe('a rast that asks for a lesson before it, asked of a write (L2c)', () =
     expect(await tell([morning, theirs], [written(morning)], new Map([['m', stood]]))).toEqual([{ code: 'NO_LESSON_BEFORE_RAST', params: { className: 'C2', day: 1, rast: 'Rasten' } }]);
   });
 
+  it('tells of a lesson lifted from before a LATER rast that asks, though it starts after the first one ends', async () => {
+    const afternoonRast = { ...RAST, name: 'Fikan', startTime: new Date(Date.UTC(1970, 0, 1, 14, 0)), endTime: new Date(Date.UTC(1970, 0, 1, 14, 20)) };
+    const noon = lesson('n', 1, 720);
+    const late = lesson('z', 1, 870);
+    (readSwapData as jest.Mock).mockResolvedValue({ ...week([morning, late]), rasts: [RAST, afternoonRast] });
+    const said = await rastBeforeWarnings(askedOfThe(transaction(false), [RAST, afternoonRast]), user, base.data.academicYearId, [lifted(noon)], new Map([['n', slot(noon)]]));
+    expect(said).toEqual([{ code: 'NO_LESSON_BEFORE_RAST', params: { className: 'C1', day: 1, rast: 'Fikan' } }]);
+  });
+
+  it('puts a lesson lifted AND changed in one request back with the classes and weeks it had', async () => {
+    const theirs = lesson('k', 1, 630, { studentGroupId: 'c2' });
+    const withClass = { ...slot(morning), recurrence: 'ALL_WEEKS' as const, startDate: null, endDate: null, extraGroupIds: ['c2'] };
+    expect(await tell([theirs], [lifted(morning)], new Map([['m', withClass]]))).toEqual([{ code: 'NO_LESSON_BEFORE_RAST', params: { className: 'C2', day: 1, rast: 'Rasten' } }]);
+    const evenLater = { ...later, recurrence: 'EVEN_WEEKS' as const };
+    const allWeeks = { ...slot(morning), recurrence: 'ALL_WEEKS' as const, startDate: null, endDate: null, extraGroupIds: [] };
+    expect(await tell([evenLater], [{ ...lifted(morning), recurrence: 'ODD_WEEKS' }], new Map([['m', allWeeks]]))).toEqual([MONDAY_LOST]);
+  });
+
+  it('says every class and day a write leaves without a lesson before the rast, each once', async () => {
+    const theirs = lesson('k', 1, 630, { studentGroupId: 'c2' });
+    const shared = { ...morning, extraGroupIds: ['c2'] };
+    const tuesday = lesson('t', 2, 480);
+    const tuesdayLater = lesson('u', 2, 630);
+    const from = new Map([
+      ['m', slot(shared)],
+      ['t', slot(tuesday)],
+    ]);
+    const said = await tell([later, theirs, tuesdayLater], [{ ...lifted(shared), extraGroupIds: ['c2'] }, lifted(tuesday)], from);
+    expect(said.map(({ params }) => `${params['className']}|${params['day']}`).sort()).toEqual(['C1|1', 'C1|2', 'C2|1']);
+  });
+
   // A lift and a change of weeks ask the judge nothing, so it may have read no rast: the write says whether the school has one.
   it('asks the week of such a write where the school has a rast that asks, though the judge noted no times, and not otherwise', async () => {
     const counted = transaction(false);

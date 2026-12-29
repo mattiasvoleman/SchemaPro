@@ -738,10 +738,10 @@ export default function TimetablePage() {
       void undoableUpdate(lesson, { isParked: true })
         // P, and the dialog's Parkera, are not a drag: they set the whole lesson aside, and in a period that is said (g684 F8).
         // Of what the write says, the day left without a lesson before a rast that asks for one.
-        .then((result) => savedToast(tEngine, t(period ? "parkedAll" : "parked", { lesson: lessonName(lesson) }), result.warnings?.filter((warning) => warning.code === "NO_LESSON_BEFORE_RAST")))
+        .then((result) => savedToast(tEngine, t(period ? "parkedAll" : "parked", { lesson: lessonName(lesson) }), result.warnings?.filter((warning) => warning.code === "NO_LESSON_BEFORE_RAST"), undefined, undefined, (count) => tCommon("andMore", { count })))
         .catch(showError);
     },
-    [undoableUpdate, showError, t, tEngine, lessonName, period],
+    [undoableUpdate, showError, t, tEngine, tCommon, lessonName, period],
   );
 
   /**

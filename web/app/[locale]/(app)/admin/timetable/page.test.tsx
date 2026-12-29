@@ -6980,6 +6980,22 @@ describe("the board by week and by period (E6-3)", () => {
     expect(description).not.toContain("BLOCK_SPLIT");
   });
 
+  it("says three of the days a parked lesson leaves without one before a rast, and counts the rest", async () => {
+    const classes = ["7A", "7B", "7C", "7D", "7E", "8A", "8B", "8C", "9A", "9B"];
+    noMutation.mutateAsync.mockResolvedValue({
+      id: "l-slojd",
+      warnings: classes.map((className) => ({ code: "NO_LESSON_BEFORE_RAST", params: { className, day: 2, rast: "Rasten" } })),
+    });
+    toasts.warning.mockClear();
+    const { container } = render(<TimetablePage />);
+    await choose("2026-08-17");
+    fireEvent.keyDown(container.querySelector('[data-lesson-id="l-slojd"]')!, { key: "p" });
+    await waitFor(() => expect(toasts.warning).toHaveBeenCalledWith(expect.stringMatching(/^timetable\.parked/), expect.anything()));
+    const { description } = toasts.warning.mock.calls[0]![1] as { description: string };
+    expect(description.match(/NO_LESSON_BEFORE_RAST/g)).toHaveLength(3);
+    expect(description).toContain("common.andMore(7)");
+  });
+
   it("sets nothing aside in a period, and lays nothing in from the tray: the gateway cuts no parked lesson", async () => {
     state.lessons = [...LESSONS, { ...lesson("l-borta", "s-mu", "g-ma2", "14:00"), isParked: true }];
     toasts.error.mockClear();
