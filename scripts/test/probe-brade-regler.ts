@@ -455,11 +455,11 @@ async function run(owner: Client, app: import('@nestjs/common').INestApplication
     const distribution = row('PUB_DISTRIBUTION');
     assert.equal(distribution?.severity, 'INFO', JSON.stringify(preview.gates.map((entry) => entry.code)));
     assert.deepEqual(distribution!.items.filter((entry) => entry.groupId === g7c).map((entry) => entry.label), ['BR Slöjd · BR 7C, mån: 2 lektioner (högst 1)']);
-    const mine = row('PUB_TEACHER_DAY')?.items.filter((entry) => entry.teacherId === t8.id).map((entry) => [entry.label, entry.post ?? false]);
-    assert.deepEqual(mine, [
-      ['t8 Brade, mån: över arbetstidsregelns tak för undervisning per dag', false],
-      ['t8 Brade: fler undervisningsdagar i veckan än tjänsten tillåter', true],
-    ]);
+    // The cap is the work rule's, which all staff read, and names t8. The days are the post's: a schemaläggare has no HR-läs, so that line names nobody.
+    const items = row('PUB_TEACHER_DAY')?.items ?? [];
+    const mine = items.filter((entry) => entry.teacherId === t8.id).map((entry) => [entry.label, entry.post ?? false]);
+    assert.deepEqual(mine, [['t8 Brade, mån: över arbetstidsregelns tak för undervisning per dag', false]]);
+    assert.ok(items.some((entry) => entry.post && !entry.teacherId && entry.label === 'En lärare: fler undervisningsdagar i veckan än tjänsten tillåter (namnet visas för den som har HR-läs)'), JSON.stringify(items));
     assert.equal(await reads(), 1, 'the preview’s read of t8’s post was recorded, though the dry run is rolled back');
     await owner.query(`DELETE FROM "MasterLessons" WHERE id = $1`, [wednesday]);
     await masters.update(tuesday, { dayOfWeek: 2, startTime: '10:00', endTime: '11:00' }, admin);
