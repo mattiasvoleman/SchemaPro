@@ -10,6 +10,8 @@ the whole way:
     are asked, who shares pupils with whom and which halves answer for their class are read there, not here.
   * THE ANSWERS ARE THE MODEL'S, solved: the weekdays on which the one lesson may lie at its hour, and one whole week of the posts, which the gateway's check before publication
     must find nothing in.
+  * THE WEEK IS ONE OF MANY, and CP-SAT picks another on another machine. The held one is kept for as long as the model takes it, with every lesson pinned to its place; the
+    weekdays are the same everywhere and are compared as they stand.
   * THE FIXTURE (src/calendar/__fixtures__/board-group-rules-cases.json) is what both sides read. To write it anew: this test with BOARD_GROUP_RULES_WRITE=1 (the worlds), the
     gateway's spec with it (their requests), then this again (the answers).
 """
@@ -19,6 +21,7 @@ from __future__ import annotations
 import json
 import os
 import random
+from collections import Counter
 from pathlib import Path
 
 import pytest
@@ -171,14 +174,29 @@ def _settings() -> Settings:
     return Settings(SOLVER_MAX_TIME_SECONDS=10.0, SCHEDULE_DAYS="1,2,3,4,5", SCHEDULE_DAY_END_MINUTES=1080)
 
 
-def _solved(request: OptimizeScheduleRequest, pin: tuple[int, int] | None = None):
-    """The model of the request solved for any week that holds its rules: (solver, decisions, cp) or None where there is none. `pin` holds the first lesson at (day index, minutes)."""
+def _solved(request: OptimizeScheduleRequest, pin: tuple[int, int] | None = None, week: list[list] | None = None):
+    """The model of the request solved for any week that holds its rules: (solver, decisions, cp) or None where there is none. `pin` holds the first lesson at (day index, minutes),
+    `week` every lesson at the places of a week as _week writes it."""
     solver = SchedulerSolver(_settings())
     model, _registry, decisions, _plan, _lunches = solver._build_model(request, use_assumptions=False, include_objective=False)
     if pin is not None:
         day_index, minutes = pin
         slot = (minutes - solver._grid.day_start_minutes) // solver._grid.slot_minutes
         model.Add(decisions[0].start == day_index * solver._grid.slots_per_day + slot)
+    if week is not None:
+        grid = solver._grid
+        number = {requirement.id: at for at, requirement in enumerate(request.requirements)}
+        lessons = [(number[decision.lesson.requirement.id], decision.duration * grid.slot_minutes) for decision in decisions]
+        if Counter(lessons) != Counter((post, end - start) for _day, start, end, post in week):
+            return None
+        # A post's lessons are of one class and teacher and never overlap: as many places as lessons, each lesson on one of them, fills them all.
+        for decision, (post, minutes_long) in zip(decisions, lessons, strict=True):
+            places = [
+                DAYS.index(weekday) * grid.slots_per_day + (start - grid.day_start_minutes) // grid.slot_minutes
+                for weekday, start, end, of in week
+                if of == post and end - start == minutes_long
+            ]
+            model.AddLinearExpressionInDomain(decision.start, cp_model.Domain.FromValues(places))
     cp = cp_model.CpSolver()
     cp.parameters.num_workers = 1
     cp.parameters.max_time_in_seconds = 10.0
@@ -203,9 +221,11 @@ def _allowed(world: dict, request: dict) -> list[int]:
     return [day for index, day in enumerate(DAYS) if not _refused(lambda index=index: _solved(alone, (index, world["at"])))]
 
 
-def _week(request: dict) -> list[list] | None:
-    """One week of the other posts, [day, start, end, post] with the post's number among them, or None where the engine finds none."""
+def _week(request: dict, held: list[list] | None) -> list[list] | None:
+    """One week of the other posts, [day, start, end, post] with the post's number among them, or None where the engine finds none. The held week where the model still takes it."""
     whole = OptimizeScheduleRequest.model_validate({**request, "requirements": request["requirements"][1:]})
+    if held is not None and not _refused(lambda: _solved(whole, week=held)):
+        return held
     found: list = []
     if _refused(lambda: found.append(_solved(whole)) or found[0]):
         return None
@@ -239,7 +259,11 @@ def test_the_fixture_is_what_the_engine_says(monkeypatch: pytest.MonkeyPatch) ->
             FIXTURE.write_text(_dump([{**world, "engine": [], "solved": None} for world in worlds]), encoding="utf-8")
         pytest.fail("The fixture holds other worlds than these. BOARD_GROUP_RULES_WRITE=1 here, then for src/calendar/board-group-rules.engine.spec.ts, then here again.")
     requests = json.loads(REQUESTS.read_text(encoding="utf-8"))["requests"]
-    cases = [{**world, "engine": _allowed(world, request), "solved": _week(request)} for world, request in zip(worlds, requests, strict=True)]
+    standing = json.loads(FIXTURE.read_text(encoding="utf-8"))["cases"]
+    cases = [
+        {**world, "engine": _allowed(world, request), "solved": _week(request, None if write else case["solved"])}
+        for world, request, case in zip(worlds, requests, standing, strict=True)
+    ]
     if write:
         FIXTURE.write_text(_dump(cases), encoding="utf-8")
     assert FIXTURE.read_text(encoding="utf-8") == _dump(cases), "Run with BOARD_GROUP_RULES_WRITE=1 and ask the gateway again."
