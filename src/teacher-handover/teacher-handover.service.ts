@@ -6,7 +6,10 @@ import { lunchWarningsOf, type LessonRefusalParams } from '../calendar/lesson-ju
 import type { LessonWindow } from '../calendar/lesson-weeks';
 import { MasterLessonsService } from '../calendar/master-lessons.service';
 import { localMinutes } from '../class-teacher/dated-conflicts';
-import { judgeTeacherChanges, type TeacherChange, type TeacherObstacle } from '../calendar/teacher-change-judge';
+import { judgeTeacherChanges, rowsOnStandingLessons, type TeacherChange, type TeacherObstacle } from '../calendar/teacher-change-judge';
+import { ConflictReads } from '../calendar/conflict-reads';
+import { readRowsOfYear } from '../calendar/lunch-break-reads';
+import { readClosedWeeks } from '../calendar/school-weeks';
 import {
   ACADEMIC_YEAR_NOT_FOUND,
   DATE_INVALID,
@@ -17,6 +20,7 @@ import {
   TEACHER_HANDOVER_SUCCESSOR_NOT_TEACHER,
   TEACHER_NOT_FOUND,
 } from '../common/problems';
+import { YEAR_PLACEMENT_COUNTS } from '../common/placement-locks';
 import { todayInZone } from '../common/utils/time';
 import { requireSchoolId } from '../common/utils/request-context';
 import { PrismaService } from '../database/prisma.service';
@@ -53,7 +57,8 @@ import {
   twiceOnPost,
 } from './handover-plan';
 import { classifyDatedRows, holdsForSuccessor, joinsSuccessor, settleRows, type Booked } from './teacher-handover.rows';
-import { REFUSES_THE_PLACEMENT_TOO } from './teacher-handover.placements';
+import { REFUSES_THE_PLACEMENT_TOO, rowsTakenByCut } from './teacher-handover.placements';
+import { newRowClashes } from './row-clashes';
 
 /*
  * PRÖVA EN ÖVERLÄMNING (V2a): a teacher leaves, a successor takes over from a date. The answer says everything that would change and what stands in the way, and writes nothing: the
@@ -103,6 +108,10 @@ export type HandoverNoteCode =
   | 'DIRECT_ASK'
   /** Samlästa lessons follow when any of their classes' posts is chosen. */
   | 'SHARED_LESSONS'
+  /** A lesson and a förläggning the successor holds at one time: Generera refuses while the two stand. Told, and nothing is refused. */
+  | 'LESSON_ON_PLACEMENT'
+  /** Two förläggningar the successor holds at one time because a post goes over: Generera refuses while both stand. Told, and nothing is refused. */
+  | 'PLACEMENTS_CLASH'
   /** A walk between two buildings the successor would have too little time for: told, as the lesson's own edit tells it (the params are TRAVEL_TIME_SHORT's). */
   | 'TRAVEL_TIME_SHORT'
   /** Dated lessons from the date that fall in an absence of the successor's: they go over, and the school needs a vikarie. */
@@ -336,6 +345,7 @@ const asDay = (value: Date): string => value.toISOString().slice(0, 10);
 const asDayOrNull = (value: Date | null): string | null => (value === null ? null : asDay(value));
 const clock = (value: Date): string => value.toISOString().slice(11, 16);
 const minutesOf = (value: Date): number => value.getUTCHours() * 60 + value.getUTCMinutes();
+const clockOfMinutes = (minute: number): string => `${String(Math.floor(minute / 60)).padStart(2, '0')}:${String(minute % 60).padStart(2, '0')}`;
 const isDay = (value: string): boolean => {
   const parsed = new Date(`${value}T00:00:00.000Z`);
   return !Number.isNaN(parsed.getTime()) && asDay(parsed) === value;
@@ -416,7 +426,7 @@ export class TeacherHandoverService {
   /** Pröva's read in the caller's transaction: the start runs it again under the year's lock. */
   async readIn(tx: PrismaClient, dto: HandoverPreviewDto, user: AuthenticatedUser): Promise<HandoverPreview> {
     const schoolId = requireSchoolId(user);
-    const year = await tx.academicYear.findUnique({ where: { id: dto.academicYearId }, select: { id: true, startDate: true, endDate: true } });
+    const year = await tx.academicYear.findUnique({ where: { id: dto.academicYearId }, select: { id: true, startDate: true, endDate: true, _count: { select: YEAR_PLACEMENT_COUNTS } } });
     if (!year) throw new NotFoundException({ message: `Academic year ${dto.academicYearId} not found.`, code: ACADEMIC_YEAR_NOT_FOUND });
     const yearStart = asDay(year.startDate);
     const yearEnd = asDay(year.endDate);
@@ -615,12 +625,57 @@ export class TeacherHandoverService {
       // What the write takes over is the school's from then on, so a lesson Generera laid and nobody has taken over becomes one Generera keeps: a lock to the lunch rule.
       ...(lesson.isGenerated && !lesson.isLocked && !lesson.fromPlacement && lesson.extraGroups.length === 0 && lesson.participants.length === 0 ? { locks: true } : {}),
     }));
-    const verdicts = await judgeTeacherChanges(tx, this.masters, { academicYearId: dto.academicYearId, schoolId, basis, year: { startDate: yearStart, endDate: yearEnd } }, changes);
+    // The förläggningar as they will stand: those of the posts that go have the successor. Read only where the year has any.
+    const rowsOfYear =
+      (year._count?.teachingRequirements ?? 0) + (year._count?.teachingBlocks ?? 0) > 0 && (moving.length > 0 || movedPosts.size > 0)
+        ? await readRowsOfYear(tx, { academicYearId: dto.academicYearId, schoolId }, new ConflictReads())
+        : undefined;
+    const successorOf = (id: string | undefined): string | undefined => (id === fromTeacher.id ? toTeacher.id : id);
+    const rowsAfter = rowsOfYear && {
+      countedByRow: rowsOfYear.countedByRow,
+      placements: rowsOfYear.placements.map((row) =>
+        row.postId !== undefined && movedPosts.has(row.postId)
+          ? { ...row, ...(row.teacherId ? { teacherId: successorOf(row.teacherId)! } : {}), ...(row.coTeacherId ? { coTeacherId: successorOf(row.coTeacherId)! } : {}) }
+          : row,
+      ),
+    };
+    const world = { academicYearId: dto.academicYearId, schoolId, basis, year: { startDate: yearStart, endDate: yearEnd }, ...(rowsAfter ? { placed: async () => rowsAfter } : {}) };
+    const verdicts = await judgeTeacherChanges(tx, this.masters, world, changes);
+    // A förläggning that goes with its post, with no lesson written from it, may stand on a lesson the successor has already and Generera keeps.
+    // A row whose written lesson says something else (apart: the row or the lesson moved, or the lesson is parked) is said by no lesson: Generera holds the row.
+    const apart: ReadonlySet<string> = rowsOfYear?.apart ?? new Set();
+    const written = new Set([...(rowsAfter?.countedByRow ?? [])].filter(([lessonId]) => !apart.has(lessonId)).map(([, rowId]) => rowId));
+    const newToSuccessor = (rowsAfter?.placements ?? []).filter(
+      (row, index) => row !== rowsOfYear!.placements[index] && !written.has(row.id) && (row.teacherId === toTeacher.id || row.coTeacherId === toTeacher.id),
+    );
+    const onStanding = await rowsOnStandingLessons(
+      tx,
+      this.masters,
+      world,
+      toTeacher.id,
+      // The successor's own written lesson that is apart from its row is rewritten by Generera, so it stands nowhere.
+      successorLessons.filter((lesson) => !(lesson.fromPlacement && apart.has(lesson.id)) && !(lesson.isGenerated && !lesson.isLocked && !lesson.fromPlacement && lesson.extraGroups.length === 0 && lesson.participants.length === 0)),
+      newToSuccessor,
+    );
     verdicts.forEach((verdict, index) => {
       const { entry } = moving[index]!;
       entry.conflicts = verdict.obstacles.map(conflictOf);
       if (!verdict.ok) entry.status = 'CLASH';
     });
+    // Two förläggningar of the successor's at one time, that the handover makes (row-clashes.ts). A row that a cut takes away stands no more.
+    const gone = rowsTakenByCut(
+      rowsAfter?.placements ?? [],
+      moving.flatMap(({ lesson, entry }) => (lesson.fromPlacement && entry.cut === 'AT_WEEK' && entry.status === 'GOES' ? [lesson] : [])),
+      toTeacher.id,
+    );
+    const rowClashes = rowsAfter
+      ? await newRowClashes(
+          rowsOfYear!.placements.filter((row) => !gone.has(row.id)),
+          rowsAfter.placements.filter((row) => !gone.has(row.id)),
+          toTeacher.id,
+          () => readClosedWeeks(tx, dto.academicYearId),
+        )
+      : [];
     const lunchWarnings = lunchWarningsOf(verdicts.flatMap((verdict) => (verdict.ok && verdict.lunchTaken ? [{ lunchTaken: verdict.lunchTaken as LessonRefusalParams }] : [])));
     // The successor's own passes, which a duty or a pass taken over is held against.
     const shiftsOfSuccessor = (dayOfWeek: number, times: { startTime: Date; endTime: Date }, from: string | null, to: string | null): HandoverConflict[] =>
@@ -937,6 +992,35 @@ export class TeacherHandoverService {
     if (shared > 0) note('SHARED_LESSONS', { count: shared });
     for (const warning of lunchWarnings) note('LUNCH_BREAK_TAKEN', warning.params);
     for (const walk of walks) note('TRAVEL_TIME_SHORT', walk.params);
+    // A lesson and a förläggning of the successor's at one time, either way round: told, and nothing is refused.
+    const onPlacement = [...verdicts.flatMap((verdict, index) => (verdict.onPlacements ?? []).map((row) => ({ lesson: moving[index]!.lesson, row }))), ...onStanding];
+    for (const { lesson, row } of onPlacement) {
+      note('LESSON_ON_PLACEMENT', {
+        subjectName: lesson.subject.name,
+        groupName: lesson.studentGroup.name,
+        day: lesson.dayOfWeek,
+        start: clock(lesson.startTime),
+        placedSubject: row.subjectName ?? '',
+        placedClass: row.groupName ?? '',
+        placedStart: clockOfMinutes(row.startMinutes),
+        placedEnd: clockOfMinutes(row.endMinutes),
+        // 1 where the two do not share the clock: only the changeover between lessons does not fit.
+        near: minutesOf(lesson.startTime) < row.endMinutes && row.startMinutes < minutesOf(lesson.endTime) ? 0 : 1,
+      });
+    }
+    for (const { moved, other } of rowClashes) {
+      note('PLACEMENTS_CLASH', {
+        day: moved.dayOfWeek,
+        placedSubject: moved.subjectName ?? '',
+        placedClass: moved.groupName ?? '',
+        start: clockOfMinutes(moved.startMinutes),
+        end: clockOfMinutes(moved.endMinutes),
+        otherSubject: other.subjectName ?? '',
+        otherClass: other.groupName ?? '',
+        otherStart: clockOfMinutes(other.startMinutes),
+        otherEnd: clockOfMinutes(other.endMinutes),
+      });
+    }
     for (const post of posts) if (post.selected && post.status === 'ON_POST') note('POST_KEPT_SHARED', { group: post.groupName, subject: post.subjectName });
     const keptClasses = classes.filter((row) => row.selected && row.blocked !== null).length;
     if (keptClasses > 0) note('CLASSES_KEPT', { count: keptClasses });

@@ -98,11 +98,13 @@ export function HandoverPreview({ preview, checking, onPosts, onLessons }: Hando
         ) : null}
         {notes.length > 0 ? (
           <ul className="max-w-prose list-disc space-y-1 pl-5 text-sm">
-            {notes.map((note) => (
-              <li key={note.code + JSON.stringify(note.params)}>
+            {notes.map((note, index) => (
+              // Two rows of one post can give the same words twice: the place in the list is part of the key.
+              <li key={`${index}:${note.code}`}>
                 {t(`note.${note.code}`, {
                   ...note.params,
-                  ...(typeof note.params.start === "string" ? { start: day(note.params.start) } : {}),
+                  // A date is written out; LESSON_ON_PLACEMENT's `start` is a clock ("10:00") and is said as it is.
+                  ...(typeof note.params.start === "string" && /^\d{4}-/.test(note.params.start) ? { start: day(note.params.start) } : {}),
                   ...(typeof note.params.first === "string" ? { first: day(note.params.first) } : {}),
                 })}
               </li>

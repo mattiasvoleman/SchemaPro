@@ -24,3 +24,15 @@ export const noteAskingRast = (tx: object, times: AskedTimes): void => {
 
 /** The times of the rasts that ask, or null where the judge met none. */
 export const askedTimesNoted = (tx: object): AskedTimes | null => asking.get(tx) ?? null;
+
+/*
+ * And whether the school has a rast that asks at all, counted by the write inside the statement that reads its school (master-lessons.service.ts). A lift to the tray, and a change of a
+ * lesson's weeks, dates or classes where it stands, move nothing: the judge reads no rast for them and notes no times, and this says that the week is still to be asked.
+ */
+const asksAtAll = new WeakSet<object>();
+
+export const noteSchoolAsksBefore = (tx: object): void => {
+  asksAtAll.add(tx);
+};
+
+export const schoolAsksBefore = (tx: object): boolean => asksAtAll.has(tx);

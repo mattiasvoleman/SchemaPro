@@ -501,7 +501,7 @@ function BrickForm({
       const body = layBodyOf(brick, yearId, { dayOfWeek: Number(day), startTime: start, roomId: room, exempt: override?.exempt });
       const answer = await (guard ? guard(() => layBrick(body)) : layBrick(body));
       const where = { lesson, day: tDays(day), from: start, to: answer.lesson.endTime ?? "" };
-      savedToast(tEngine, answer.noRoom ? t("laidNoRoom", where) : t("laid", where), answer.lesson.warnings, undefined, undefined, undefined, placementWarningLink(answer.lesson.warnings, tSwaps("showPlacement")));
+      savedToast(tEngine, answer.noRoom ? t("laidNoRoom", where) : t("laid", where), answer.lesson.warnings, undefined, undefined, (count) => tCommon("andMore", { count }), placementWarningLink(answer.lesson.warnings, tSwaps("showPlacement")));
       for (const key of [TRAY_KEY, "masterLessons", "calendarLessons", "teacherLessons"]) void queryClient.invalidateQueries({ queryKey: [key] });
       onDone();
     } catch (error) {

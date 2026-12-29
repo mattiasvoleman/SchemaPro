@@ -12,6 +12,7 @@ jest.mock('../access-log/access-log', () => ({ ...jest.requireActual('../access-
 
 import { publishModeOf } from '../publication/publish-mode';
 import { recordRead } from '../access-log/access-log';
+import { YEAR_PLACEMENT_COUNTS } from '../common/placement-locks';
 
 /*
  * K3b (skiva 12 i nattens mutationsjobb, 2026-12-14): vad utbytestjänsten FRÅGAR databasen, och vad den gör av svaret.
@@ -120,6 +121,7 @@ describe('ScheduleExchangeService: the year it reads (readYear)', () => {
         predecessorId: true,
         gradeNumbering: true,
         school: { select: { name: true } },
+        _count: { select: YEAR_PLACEMENT_COUNTS },
       },
     });
   });
