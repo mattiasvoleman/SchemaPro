@@ -3,7 +3,7 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { WeekCheckPanel } from "@/components/schedule/week-check";
-import type { WeekCheckOutcome, WeekCheckResult } from "@/lib/week-check";
+import { warnsBeforeRun, type WeekCheckOutcome, type WeekCheckResult } from "@/lib/week-check";
 
 /** Message keys this build has no translation for; the next-intl stub below answers `.has` by it. */
 const untranslated = vi.hoisted(() => [] as string[]);
@@ -604,5 +604,30 @@ describe("the posts that change teacher from a date ahead", () => {
     const said = within(dialog).queryByText(/^weekCheck\.handover\.more/);
     if (more === null) expect(said).toBeNull();
     else expect(said).toHaveTextContent(more);
+  });
+});
+
+describe("the posts whose class gets more lessons than they give through another class's lesson", () => {
+  const overPosts: WeekCheckResult["overPosts"] = [
+    {
+      groupName: "7B",
+      subjectName: "Idrott",
+      has: 3,
+      gives: 2,
+      shared: [{ className: "7A", dayOfWeek: 1, startTime: "10:00", endTime: "11:00" }],
+    },
+  ];
+
+  it("says which post, how many it has and gives, and with whom the lesson is shared", () => {
+    render(<WeekCheckPanel {...props(result({ skipped: [], overPosts }))} />);
+    const region = screen.getByRole("region", { name: "weekCheck.title" });
+
+    expect(within(region).getByText("weekCheck.over.title(1)")).toBeInTheDocument();
+    expect(within(region).getByRole("listitem").textContent).toBe("weekCheck.over.entry(Idrott|7B|3|2|weekCheck.over.shared(7A|days.1|10:00|11:00))");
+    expect(within(region).getByText("weekCheck.over.body")).toBeInTheDocument();
+  });
+
+  it("is information only: it neither asks before a run nor makes a clean week one to warn about", () => {
+    expect(warnsBeforeRun(result({ overPosts, verdict: "OK" }))).toBe(false);
   });
 });

@@ -73,6 +73,7 @@ const PARAMS: Record<(typeof REASONS)[number], Record<string, string | number>> 
   OTHER_SCHOOL: { schools: "Östra skolan" },
   SCHOOL_DAY: {},
   OVER_DEMAND: {},
+  OVER_DEMAND_SHARED: { sharedSubject: "Idrott", sharedClass: "7A", sharedDay: 1, sharedStart: "10:00", sharedEnd: "11:00", sharedMore: 0 },
   PAIR_ROOM: {},
   BLOCK: {},
   BLOCK_FIT: { rule: "LENGTH" },

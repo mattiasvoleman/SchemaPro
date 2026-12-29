@@ -20,7 +20,7 @@ import { OwnTeachers } from "@/components/schedule/own-teachers";
 import { WeekCheckChoice } from "@/components/schedule/week-check-choice";
 import { engineMessage, type MessageLookup } from "@/lib/engine-message";
 import { periodDay } from "@/lib/period-note";
-import type { BesidePost, HandoverPost, WeekCheckOutcome, WeekCheckResult, WeekCheckYear } from "@/lib/week-check";
+import type { BesidePost, OverPost, HandoverPost, WeekCheckOutcome, WeekCheckResult, WeekCheckYear } from "@/lib/week-check";
 
 /*
  * Kontrollera veckan, drawn: the answer under the prerequisites, and the
@@ -76,6 +76,35 @@ function BesidePosts({ posts, limit }: { posts: BesidePost[]; limit?: number }) 
         </ul>
         {lines.length > shown.length ? <p>{t("beside.more", { count: lines.length - shown.length })}</p> : null}
         <p>{t("beside.body")}</p>
+      </div>
+    </Notice>
+  );
+}
+
+/** Posts whose class gets more lessons than they give through another class's lesson. Information: Generera is not asked about, and lays nothing more for them. */
+function OverPosts({ posts }: { posts: OverPost[] }) {
+  const t = useTranslations("weekCheck");
+  const tDays = useTranslations("days");
+  return (
+    <Notice tone="neutral" role={null}>
+      <div className="space-y-1 [overflow-wrap:anywhere]">
+        <p className="font-medium" role="status">{t("over.title", { count: posts.length })}</p>
+        <ul className="list-disc space-y-0.5 pl-5">
+          {posts.map((post, index) => (
+            <li key={index}>
+              {t("over.entry", {
+                subject: post.subjectName,
+                group: post.groupName,
+                has: post.has,
+                gives: post.gives,
+                lessons: post.shared
+                  .map((lesson) => t("over.shared", { className: lesson.className, day: tDays(String(lesson.dayOfWeek)), start: lesson.startTime, end: lesson.endTime }))
+                  .join(", "),
+              })}
+            </li>
+          ))}
+        </ul>
+        <p>{t("over.body")}</p>
       </div>
     </Notice>
   );
@@ -277,6 +306,7 @@ function Result({
       ) : null}
 
       {result.besidePosts?.length ? <BesidePosts posts={result.besidePosts} /> : null}
+      {result.overPosts?.length ? <OverPosts posts={result.overPosts} /> : null}
       {result.handovers?.length ? <Handovers posts={result.handovers} /> : null}
 
       {/* What the week would be if teachers could be chosen: only for a year the check counted tight, by a button. */}

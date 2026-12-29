@@ -2724,6 +2724,12 @@
     },
     "unavailable": "Kontrollen kunde inte köras just nu. Du kan ändå generera schemat.",
     "unavailableOlder": "Schemamotorn uppdateras och kan inte kontrollera veckan ännu. Försök igen om några minuter. Du kan ändå generera schemat.",
+    "over": {
+      "title": "{count, plural, one {En post får fler lektioner än den ger} other {# poster får fler lektioner än de ger}}",
+      "entry": "{subject} för {group}: {has, plural, one {# lektion} other {# lektioner}}, posten ger {gives}. Samläst {lessons}.",
+      "shared": "med {className} {day} {start}–{end}",
+      "body": "En samläst lektion räknas för båda klasserna, och Generera lägger inget mer för posten. Ska klassen inte få så många: ta bort en av klassens egna lektioner, ta bort klassen ur den samlästa lektionen, eller höj postens antal lektioner."
+    },
     "beside": {
       "title": "{count, plural, one {En post får fler lektioner än den ger vissa veckor} other {# poster får fler lektioner än de ger vissa veckor}}",
       "entry": "{subject} för {group}: {day} {start}–{end}, {weeks}",

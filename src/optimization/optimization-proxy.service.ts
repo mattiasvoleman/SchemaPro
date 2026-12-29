@@ -42,7 +42,7 @@ import { fromNioarig, toNioarig, toNioarigSpan, type GradeNumbering } from '../c
 import { dayNumberingOf, yearNumberingOf } from '../common/year-numbering';
 import { coveringGroups, lessonKindOf } from './locked-coverage';
 import { besideInYear, besidePostView, lessonsBesidePost, type SharedWeeks, type WeeklyLesson } from './lessons-beside-post';
-import type { BesidePostView, HandoverPostView } from './interfaces/week-check.interface';
+import type { BesidePostView, HandoverPostView, OverPostView } from './interfaces/week-check.interface';
 import { demandLeftOf, judgeDemandOf } from './post-demand';
 import { generatedMastersWhere, keptMastersWhere, PRESERVED_FROM_REGENERATION } from './preserved-lessons';
 import { chooseHeldLessons, type HoldChoice, type HoldLesson, type HoldPost } from './held-lessons';
@@ -87,7 +87,7 @@ import {
   type SameTimesRow,
 } from './same-times';
 import { canonicalShape } from '../common/lesson-lengths';
-import { isSharedInto, lessonsByPost } from '../common/lesson-posts';
+import { isSharedInto, lessonsByPost, overBySharing } from '../common/lesson-posts';
 import {
   startLessonsOf,
   startOutcomeOf,
@@ -619,6 +619,8 @@ export interface PreparedSchedule {
   freeDayWishes: FreeDayWish[];
   /** The posts with lessons Generera keeps and does not count (lessons-beside-post.ts), for the check before a run. Never sent. */
   besidePosts: BesidePostView[];
+  /** The posts whose class gets more lessons than they give through a lesson of another class, for the check before a run. Never sent. */
+  overPosts: OverPostView[];
   /** The posts that change teacher after today (handover-history.ts), for the check before a run. Never sent. */
   handovers: HandoverPostView[];
   /**
@@ -2453,6 +2455,7 @@ export class OptimizationProxyService {
       teacherAnonMap: data.teacherAnonMap,
       freeDayWishes: data.freeDayWishes,
       besidePosts: data.besidePosts,
+      overPosts: data.overPosts,
       handovers: data.handovers,
       consecutiveWishes: data.consecutiveWishes,
       // The förläggningar that are locks too: every candidate writes them where they stand. A pinned
@@ -3390,6 +3393,7 @@ export class OptimizationProxyService {
     preservedRows: PreservedLessonRow[];
     /** The posts with lessons Generera keeps and does not count (lessons-beside-post.ts). */
     besidePosts: BesidePostView[];
+    overPosts: OverPostView[];
     /** The posts that change teacher after today. */
     handovers: HandoverPostView[];
     /** The läsår's numbering, for the refusals that echo a class span (yearGrades). */
@@ -3929,6 +3933,7 @@ export class OptimizationProxyService {
     const releasedTeachersOf = new Map<string, (string | null)[]>();
     // The kept lessons that run some of their post's weeks and answer none of it: the post is laid in full beside them, and the check before a run says so.
     const besideOfPosts: { groupName: string; subjectName: string; beside: { lesson: WeeklyLesson & { startTime: Date; endTime: Date }; weeks: SharedWeeks }[] }[] = [];
+    const overPosts: OverPostView[] = [];
     for (const r of rawRequirements) {
       // A förläggning never covers as a lock does: a pair of odd and even
       // rows is one lesson between them (placedMinutes, below).
@@ -3938,6 +3943,18 @@ export class OptimizationProxyService {
       const covering = answering.map((group) => group[0]!);
       const beside = lessonsBesidePost(kept, answering, r);
       if (beside.length > 0) besideOfPosts.push({ groupName: nameById.get(r.studentGroupId) ?? '', subjectName: r.subject?.name ?? '', beside });
+      const over = overBySharing(covering, r);
+      if (over) {
+        overPosts.push({
+          groupName: nameById.get(r.studentGroupId) ?? '',
+          subjectName: r.subject?.name ?? '',
+          has: covering.length,
+          gives: r.lessonsPerWeek,
+          shared: over
+            .map((lesson) => ({ className: nameById.get(lesson.studentGroupId) ?? '', dayOfWeek: lesson.dayOfWeek, startTime: lesson.startTime.toISOString().slice(11, 16), endTime: lesson.endTime.toISOString().slice(11, 16) }))
+            .sort((a, b) => a.dayOfWeek - b.dayOfWeek || a.startTime.localeCompare(b.startTime)),
+        });
+      }
       // The post's lessons less the locks and then the förläggningar, counted in post-demand.ts: the figure the
       // week of förläggningar shows the school before a run is the one this sends.
       const coveringLocks = covering.map((lesson) => ({
@@ -5378,6 +5395,7 @@ export class OptimizationProxyService {
       teacherAnonMap,
       subjectAnonMap,
       besidePosts: besidePosts.sort((a, b) => a.groupName.localeCompare(b.groupName, 'sv') || a.subjectName.localeCompare(b.subjectName, 'sv')),
+      overPosts: overPosts.sort((a, b) => a.groupName.localeCompare(b.groupName, 'sv') || a.subjectName.localeCompare(b.subjectName, 'sv')),
       handovers,
       soleTeachers,
       requirementRows: rawRequirements.map((r) => ({

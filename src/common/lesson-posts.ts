@@ -57,5 +57,15 @@ export function lessonsByPost<T extends LessonOfClasses>(
   return byPost;
 }
 
-/** A lesson under a post that is not its class's own: the post's class sits it as an extra group, and does not see it under itself. */
+/** A lesson under a post that is not its class's own: the post's class sits it as an extra group. */
 export const isSharedInto = (lesson: { studentGroupId: string }, post: { studentGroupId: string }): boolean => lesson.studentGroupId !== post.studentGroupId;
+
+/**
+ * The lessons of other classes that a post's class sits, when the post answers more lessons than it gives: the class then gets more than the timplan asks,
+ * and nothing under the class says so. Null when it does not give too many, or does with its own class's lessons alone (that is nothing samläsning did).
+ */
+export function overBySharing<T extends { studentGroupId: string }>(answering: readonly T[], post: { studentGroupId: string; lessonsPerWeek: number }): T[] | null {
+  if (answering.length <= post.lessonsPerWeek) return null;
+  const shared = answering.filter((lesson) => isSharedInto(lesson, post));
+  return shared.length > 0 ? shared : null;
+}

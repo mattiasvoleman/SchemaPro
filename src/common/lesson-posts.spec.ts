@@ -1,5 +1,5 @@
 import { HandoverHistory } from '../teacher-handover/handover-history';
-import { answersPost, classesAnswered, lessonsByPost, postKey, type LessonOfClasses } from './lesson-posts';
+import { answersPost, classesAnswered, lessonsByPost, overBySharing, postKey, type LessonOfClasses } from './lesson-posts';
 
 interface Row extends LessonOfClasses {
   id: string;
@@ -95,5 +95,22 @@ describe('a school without samläsning', () => {
         list.forEach((lesson, index) => expect(now.get(key)![index]).toBe(lesson));
       }
     }
+  });
+});
+
+describe('overBySharing: a post that gives fewer lessons than its class gets, through another class’s lesson', () => {
+  const post = { studentGroupId: '7B', lessonsPerWeek: 2 };
+  const own = { studentGroupId: '7B' };
+  const shared = { studentGroupId: '7A' };
+
+  it('names the shared ones when the post answers more than it gives', () => {
+    expect(overBySharing([own, own, shared], post)).toEqual([shared]);
+    expect(overBySharing([shared, shared, shared], post)).toHaveLength(3);
+  });
+
+  it('is null when it does not give too many, and when only its own lessons do', () => {
+    expect(overBySharing([own, shared], post)).toBeNull();
+    expect(overBySharing([own, own, own], post)).toBeNull();
+    expect(overBySharing([], { ...post, lessonsPerWeek: 0 })).toBeNull();
   });
 });

@@ -17,6 +17,7 @@
  *   (sl-g)  a school whose förläggningar stood before the shared lesson counted: Kontrollera veckan, Generera and the dialog refuse with the shared lesson named (OVER_DEMAND_SHARED);
  *   (sl-h)  a block that counts a shared lesson one of its classes sits is refused with it named (BLOCK_PARTLY_LOCKED_BY_SHARED).
  *           With an engine, both then run Generera once the school has done what the sentence says.
+ *   (sl-i)  a class with its own lessons beside the shared one gets more than the post gives: the check before a run says which post, and nothing is refused.
  *
  * A school of its own, planted and dropped by this probe.
  */
@@ -290,6 +291,30 @@ async function run(owner: Client, app: import('@nestjs/common').INestApplication
       await owner.query(`DELETE FROM "TeachingRequirements" WHERE id = ANY($1::uuid[])`, [members]);
       await owner.query(`DELETE FROM "TeachingBlocks" WHERE id = $1`, [block]);
       await owner.query(`DELETE FROM "MasterLessons" WHERE id = $1 OR ("academicYearId" = $2 AND "isGenerated")`, [lesson, year]);
+    }
+  });
+
+  await check('(sl-i) two locked Idrott lessons of 7B’s own beside the shared one: the check before a run says 7B Idrott has three and gives two, and refuses nothing', async () => {
+    const before = await mondayAndTuesday();
+    for (const day of [3, 4]) {
+      await owner.query(
+        `INSERT INTO "MasterLessons" ("schoolId", "academicYearId", "subjectId", "studentGroupId", "teacherId", "roomId", "dayOfWeek", "startTime", "endTime", "isLocked", "isGenerated", recurrence, "updatedAt")
+         VALUES ($1, $2, $3, $4, $5, $6, $7, '13:00', '14:00', true, false, 'ALL_WEEKS', now())`,
+        [w.school, year, w.subjectId.get('Idrott'), w.classId.get('7B'), w.teacherId.get('Idrott'), w.roomId.get('R3'), day],
+      );
+    }
+    const expected = [{ groupName: '7B', subjectName: 'Idrott', has: 3, gives: 2, shared: [{ className: '7A', dayOfWeek: 1, startTime: '10:00', endTime: '11:00' }] }];
+    try {
+      const prepared = await prepare();
+      assert.ok(prepared.ready, `the week was refused: ${JSON.stringify(prepared.ready ? null : prepared.refusal)}`);
+      assert.deepEqual(prepared.overPosts, expected);
+      if (engine) {
+        const checked = await weekCheck.check(year, w.caller);
+        assert.notEqual(checked.verdict, 'IMPOSSIBLE');
+        assert.deepEqual(checked.overPosts, expected);
+      }
+    } finally {
+      await owner.query(`DELETE FROM "MasterLessons" WHERE "academicYearId" = $1 AND NOT (id = ANY($2::uuid[]))`, [year, before]);
     }
   });
 

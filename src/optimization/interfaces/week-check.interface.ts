@@ -97,6 +97,17 @@ export interface BesidePostView {
   lessons: Array<{ dayOfWeek: number; startTime: string; endTime: string; recurrence: 'ALL_WEEKS' | 'ODD_WEEKS' | 'EVEN_WEEKS'; from: string | null; to: string | null }>;
 }
 
+/** A post whose class gets more lessons than it gives, some of them lessons of another class that the class sits too (samläsning). Information: nothing is refused. */
+export interface OverPostView {
+  groupName: string;
+  subjectName: string;
+  /** The lessons that answer the post, and how many it gives. */
+  has: number;
+  gives: number;
+  /** Those of them filed under another class. */
+  shared: Array<{ className: string; dayOfWeek: number; startTime: string; endTime: string }>;
+}
+
 /** A post that changes teacher from a date ahead (an överlämning already made): a run lays the whole year with the teacher it has from then. */
 export interface HandoverPostView {
   groupName: string;
@@ -126,6 +137,8 @@ export interface WeekCheckView {
    * whatever the verdict: the verdict is about whether the week can be laid.
    */
   besidePosts?: BesidePostView[];
+  /** The posts whose class gets more lessons than they give, through a lesson of another class. Absent when there is none. */
+  overPosts?: OverPostView[];
   /** The posts that change teacher after today. Absent when there is none. */
   handovers?: HandoverPostView[];
   elapsedMs: number;

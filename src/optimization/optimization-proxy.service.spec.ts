@@ -7360,6 +7360,32 @@ describe('OptimizationProxyService', () => {
         expect(payload.requirements).toHaveLength(1);
         expect(payload.requirements[0]!.lessonsPerWeek).toBe(2);
       });
+
+      it('says which post gets more lessons than it gives through the other class’s lesson, for the check before a run', async () => {
+        const own = (id: string, dayOfWeek: number) => lockedLesson({ id, dayOfWeek, studentGroupId: EXTRA_GROUP_ID });
+        const named = (id: string, name: string) => ({ id, name, gradeLevel: 7, kind: 'CLASS', halfOfId: null, replacesSubjectId: null });
+        const subject = { requiredRoomTypeId: null, name: 'Idrott' };
+        arrange({
+          groups: [named(GROUP_ID, '7A'), named(EXTRA_GROUP_ID, '7B')],
+          requirements: both({ subject }, { subject, lessonsPerWeek: 2 }),
+          lockedLessons: [shared({ dayOfWeek: 1 }), own('own-1', 2), own('own-2', 3)],
+        });
+
+        const prepared = await service.prepareSchedule(tx as unknown as PrismaClient, ACADEMIC_YEAR, testUser());
+
+        if (!prepared.ready) throw new Error('refused');
+        expect(prepared.overPosts).toEqual([{ groupName: '7B', subjectName: 'Idrott', has: 3, gives: 2, shared: [{ className: '7A', dayOfWeek: 1, startTime: '08:00', endTime: '09:00' }] }]);
+      });
+
+      it('says nothing of a post that gets too many of its own lessons, or gets as many as it gives with the shared one', async () => {
+        const own = (id: string, dayOfWeek: number) => lockedLesson({ id, dayOfWeek, studentGroupId: EXTRA_GROUP_ID });
+        for (const lockedLessons of [[own('own-1', 2), own('own-2', 3), own('own-3', 4)], [shared(), own('own-1', 2)]]) {
+          arrange({ requirements: both({}, { lessonsPerWeek: 2 }), lockedLessons });
+          const prepared = await service.prepareSchedule(tx as unknown as PrismaClient, ACADEMIC_YEAR, testUser());
+          if (!prepared.ready) throw new Error('refused');
+          expect(prepared.overPosts).toEqual([]);
+        }
+      });
     });
 
     describe('ämnesfördelning', () => {
