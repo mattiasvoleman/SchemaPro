@@ -26,6 +26,7 @@ import {
 } from "@/lib/board-tray";
 import { askPossibleTimes, askRoomChoices, clockOf, costWords, type PossibleOption, type PossibleSubject, type PossibleTimes, type RoomChoice } from "@/lib/possible-times";
 import { roomWords } from "@/lib/room-words";
+import { placementWarningLink } from "@/components/schedule/placement-warning-link";
 import { savedToast } from "@/lib/staffing-warnings";
 import { useLazyModule } from "@/lib/use-lazy-module";
 import { useHandWorkAsk } from "@/lib/use-hand-work-ask";
@@ -489,7 +490,7 @@ function BrickForm({
       const body = layBodyOf(brick, yearId, { dayOfWeek: Number(day), startTime: start, roomId: room, exempt: override?.exempt });
       const answer = await (guard ? guard(() => layBrick(body)) : layBrick(body));
       const where = { lesson, day: tDays(day), from: start, to: answer.lesson.endTime ?? "" };
-      savedToast(tEngine, answer.noRoom ? t("laidNoRoom", where) : t("laid", where), answer.lesson.warnings);
+      savedToast(tEngine, answer.noRoom ? t("laidNoRoom", where) : t("laid", where), answer.lesson.warnings, undefined, undefined, undefined, placementWarningLink(answer.lesson.warnings, tSwaps("showPlacement")));
       for (const key of [TRAY_KEY, "masterLessons", "calendarLessons", "teacherLessons"]) void queryClient.invalidateQueries({ queryKey: [key] });
       onDone();
     } catch (error) {

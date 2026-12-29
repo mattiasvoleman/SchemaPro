@@ -273,6 +273,25 @@ describe("SwapDialog: apply", () => {
     );
   });
 
+  it("links to the förläggning an applied swap lands a lesson on, beside what the toast says", async () => {
+    swaps.apply.mutateAsync.mockResolvedValue({
+      propagatedLessons: 4,
+      removedCalendarLessons: 0,
+      versionId: "v-1",
+      undo: [{ lessonId: "l-a", from: slot(2, 600), to: slot(1, 480) }],
+      warnings: [{ code: "LESSON_ON_PLACEMENT", params: { resource: "ROOM", className: "7A", subjectName: "Idrott", day: 2, start: "09:00", end: "10:00", postId: "post-1", blockId: "", academicYearId: "y1" } }],
+    });
+    await opened();
+    const [swap] = screen.getAllByRole("listitem").filter((li) => within(li).queryByRole("heading", { name: /^swap/ }));
+    await userEvent.click(within(swap!).getByRole("button", { name: "apply" }));
+    await waitFor(() => expect(toast.warning).toHaveBeenCalled());
+    const { description } = (toast.warning as ReturnType<typeof vi.fn>).mock.calls[0]![1];
+    // The toast is sonner's to draw: what it is handed is the sentence with the link after it.
+    const [sentence, , link] = (description as { props: { children: [string, string, { props: { href: string; children: string } }] } }).props.children;
+    expect(sentence).toContain("calendarUpdated(4)");
+    expect([link.props.href, link.props.children]).toEqual(["/admin/placements?year=y1&post=post-1&day=2&start=09%3A00", "showPlacement"]);
+  });
+
   it("says after Tillämpa how many calendar lessons were removed, next to how many followed", async () => {
     swaps.apply.mutateAsync.mockResolvedValue({
       propagatedLessons: 4,
