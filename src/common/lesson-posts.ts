@@ -71,3 +71,16 @@ export function overBySharing<T extends { studentGroupId: string }>(answering: r
   const shared = answering.filter((lesson) => isSharedInto(lesson, post));
   return shared.length > 0 ? shared : null;
 }
+
+/**
+ * Whether a lesson is held by teachers none of whom is the post's: not the huvudlärare and, on a post shared between teachers, none of the shares'. A lesson
+ * nobody teaches is not another teacher's, and a post nobody teaches has no teacher to lose it. A medlärare of the lesson counts as holding it.
+ */
+export function heldByOtherTeacher(
+  lesson: { teacherId: string | null; coTeacherId?: string | null },
+  post: { teacherId: string | null; shares?: readonly { teacherId: string | null }[] | null },
+): boolean {
+  const ofPost = new Set([post.teacherId, ...(post.shares ?? []).map((share) => share.teacherId)].filter((id): id is string => id !== null));
+  const holders = [lesson.teacherId, lesson.coTeacherId].filter((id): id is string => id != null);
+  return ofPost.size > 0 && holders.length > 0 && !holders.some((id) => ofPost.has(id));
+}

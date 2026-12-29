@@ -640,3 +640,22 @@ describe("the posts whose class gets more lessons than they give through another
     expect(warnsBeforeRun(result({ overPosts, verdict: "OK" }))).toBe(false);
   });
 });
+
+describe("the posts a shared lesson answers without their teachers", () => {
+  const otherTeacherPosts: WeekCheckResult["otherTeacherPosts"] = [
+    { groupName: "7B", subjectName: "Idrott", lessons: [{ className: "7A", dayOfWeek: 1, startTime: "10:00", endTime: "11:00" }] },
+  ];
+
+  it("names the class, the subject and the shared lesson under the class it is filed under, without a teacher", () => {
+    render(<WeekCheckPanel {...props(result({ skipped: [], otherTeacherPosts }))} />);
+    const region = screen.getByRole("region", { name: "weekCheck.title" });
+
+    expect(within(region).getByText("weekCheck.otherTeacher.title(1)")).toBeInTheDocument();
+    expect(within(region).getByRole("listitem").textContent).toBe("weekCheck.otherTeacher.entry(Idrott|7B|weekCheck.over.shared(7A|days.1|10:00|11:00))");
+    expect(within(region).getByText("weekCheck.otherTeacher.body")).toBeInTheDocument();
+  });
+
+  it("is said and not asked about: a run is not held up by it", () => {
+    expect(warnsBeforeRun(result({ otherTeacherPosts, verdict: "OK" }))).toBe(false);
+  });
+});

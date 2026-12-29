@@ -69,6 +69,12 @@ interface Row {
   low: number | null;
   high: number | null;
   numbering: GradeNumbering | null;
+  /** 'P' rows alone: the room the row names (a block member's own, TeachingBlockPlacementRooms), and what a sentence and a link about the row say. */
+  roomId?: string | null;
+  subjectName?: string | null;
+  groupName?: string | null;
+  postId?: string | null;
+  blockId?: string | null;
 }
 
 const minutesOf = (time: Date): number => time.getUTCHours() * 60 + time.getUTCMinutes();
@@ -79,37 +85,43 @@ export async function readLunchYear(tx: PrismaClient, input: { academicYearId: s
   const rows = await tx.$queryRaw<Row[]>(Prisma.sql`
     SELECT 'P' AS "kind", p."id"::text AS "id", p."dayOfWeek", p."startTime", NULL::time AS "endTime", p."minutes", p."recurrence"::text AS "recurrence",
            r."studentGroupId"::text AS "studentGroupId", r."startDate", r."endDate", (CASE WHEN p."roomId" IS NULL THEN 1 ELSE 0 END)::int AS "low", NULL::int AS "high", NULL::text AS "numbering", r."subjectId"::text AS "subjectId",
-           (CASE WHEN EXISTS (SELECT 1 FROM "TeachingRequirementShares" d WHERE d."requirementId" = r."id") THEN p."teacherId" ELSE r."teacherId" END)::text AS "teacherId", r."coTeacherId"::text AS "coTeacherId"
+           (CASE WHEN EXISTS (SELECT 1 FROM "TeachingRequirementShares" d WHERE d."requirementId" = r."id") THEN p."teacherId" ELSE r."teacherId" END)::text AS "teacherId", r."coTeacherId"::text AS "coTeacherId",
+           p."roomId"::text AS "roomId", s."name" AS "subjectName", g."name" AS "groupName", r."id"::text AS "postId", NULL::text AS "blockId"
       FROM "TeachingRequirementPlacements" p
       JOIN "TeachingRequirements" r ON r."id" = p."requirementId" AND r."schoolId" = p."schoolId"
+      JOIN "Subjects" s ON s."id" = r."subjectId"
+      JOIN "StudentGroups" g ON g."id" = r."studentGroupId"
      WHERE r."academicYearId" = ${academicYearId}::uuid
     UNION ALL
     SELECT 'P', bp."id"::text || ':' || r."id"::text, bp."dayOfWeek", bp."startTime", NULL::time, bp."minutes", bp."recurrence"::text,
-           r."studentGroupId"::text, r."startDate", r."endDate", 1, NULL::int, NULL::text, r."subjectId"::text, r."teacherId"::text, r."coTeacherId"::text
+           r."studentGroupId"::text, r."startDate", r."endDate", 1, NULL::int, NULL::text, r."subjectId"::text, r."teacherId"::text, r."coTeacherId"::text,
+           (SELECT br."roomId"::text FROM "TeachingBlockPlacementRooms" br WHERE br."placementId" = bp."id" AND br."requirementId" = r."id"), s."name", g."name", r."id"::text, bp."blockId"::text
       FROM "TeachingBlockPlacements" bp
       JOIN "TeachingRequirements" r ON r."blockId" = bp."blockId" AND r."schoolId" = bp."schoolId"
+      JOIN "Subjects" s ON s."id" = r."subjectId"
+      JOIN "StudentGroups" g ON g."id" = r."studentGroupId"
      WHERE bp."academicYearId" = ${academicYearId}::uuid
     UNION ALL
     SELECT 'W', m."id"::text, m."dayOfWeek", m."startTime", m."endTime", NULL::int, m."recurrence"::text, m."studentGroupId"::text, m."startDate", m."endDate",
-           CASE WHEN m."isParked" THEN 1 ELSE 0 END, NULL::int, NULL::text, m."subjectId"::text, m."teacherId"::text, m."coTeacherId"::text
+           CASE WHEN m."isParked" THEN 1 ELSE 0 END, NULL::int, NULL::text, m."subjectId"::text, m."teacherId"::text, m."coTeacherId"::text, NULL::text, NULL::text, NULL::text, NULL::text, NULL::text
       FROM "MasterLessons" m
      WHERE m."schoolId" = ${schoolId}::uuid AND m."academicYearId" = ${academicYearId}::uuid AND m."fromPlacement" AND m."isGenerated"
        AND NOT EXISTS (SELECT 1 FROM "MasterLessonGroups" g WHERE g."masterLessonId" = m."id")
        AND NOT EXISTS (SELECT 1 FROM "MasterLessonStudents" t WHERE t."masterLessonId" = m."id")
     UNION ALL
-    SELECT 'R', c."id"::text, c."dayOfWeek", c."startTime", c."endTime", NULL::int, NULL::text, c."studentGroupId"::text, NULL::date, NULL::date, NULL::int, NULL::int, NULL::text, NULL::text, NULL::text, NULL::text
+    SELECT 'R', c."id"::text, c."dayOfWeek", c."startTime", c."endTime", NULL::int, NULL::text, c."studentGroupId"::text, NULL::date, NULL::date, NULL::int, NULL::int, NULL::text, NULL::text, NULL::text, NULL::text, NULL::text, NULL::text, NULL::text, NULL::text, NULL::text
       FROM "AvailabilityConstraints" c
      WHERE c."schoolId" = ${schoolId}::uuid AND c."resourceType" = 'STUDENT_GROUP' AND c."type" = 'UNAVAILABLE' AND c."date" IS NULL AND c."studentGroupId" IS NOT NULL
     UNION ALL
-    SELECT 'F', f."id"::text, f."dayOfWeek", f."startTime", f."endTime", f."changeoverMinutes", NULL::text, NULL::text, NULL::date, NULL::date, f."minGradeLevel", f."maxGradeLevel", NULL::text, NULL::text, NULL::text, NULL::text
+    SELECT 'F', f."id"::text, f."dayOfWeek", f."startTime", f."endTime", f."changeoverMinutes", NULL::text, NULL::text, NULL::date, NULL::date, f."minGradeLevel", f."maxGradeLevel", NULL::text, NULL::text, NULL::text, NULL::text, NULL::text, NULL::text, NULL::text, NULL::text, NULL::text
       FROM "FrameTimes" f
      WHERE f."schoolId" = ${schoolId}::uuid
     UNION ALL
-    SELECT 'S', v."id"::text, v."dayOfWeek", v."startTime", v."endTime", NULL::int, NULL::text, NULL::text, NULL::date, NULL::date, v."minGradeLevel", v."maxGradeLevel", NULL::text, NULL::text, NULL::text, NULL::text
+    SELECT 'S', v."id"::text, v."dayOfWeek", v."startTime", v."endTime", NULL::int, NULL::text, NULL::text, NULL::date, NULL::date, v."minGradeLevel", v."maxGradeLevel", NULL::text, NULL::text, NULL::text, NULL::text, NULL::text, NULL::text, NULL::text, NULL::text, NULL::text
       FROM "LunchServings" v
      WHERE v."schoolId" = ${schoolId}::uuid
     UNION ALL
-    SELECT 'N', y."id"::text, NULL::int, NULL::time, NULL::time, NULL::int, NULL::text, NULL::text, NULL::date, NULL::date, NULL::int, NULL::int, y."gradeNumbering"::text, NULL::text, NULL::text, NULL::text
+    SELECT 'N', y."id"::text, NULL::int, NULL::time, NULL::time, NULL::int, NULL::text, NULL::text, NULL::date, NULL::date, NULL::int, NULL::int, y."gradeNumbering"::text, NULL::text, NULL::text, NULL::text, NULL::text, NULL::text, NULL::text, NULL::text, NULL::text
       FROM "AcademicYears" y
      WHERE y."id" = ${academicYearId}::uuid
      ORDER BY 1, 2`);
@@ -117,7 +129,7 @@ export async function readLunchYear(tx: PrismaClient, input: { academicYearId: s
   const written: WrittenLesson[] = [];
   for (const row of rows ?? []) {
     if (row.kind === 'P') {
-      out.placements.push(placementLockOfRow({ id: row.id!, dayOfWeek: row.dayOfWeek!, startTime: row.startTime!, minutes: row.minutes!, recurrence: row.recurrence!, studentGroupId: row.studentGroupId!, ...(row.subjectId ? { subjectId: row.subjectId } : {}), teacherId: row.teacherId, coTeacherId: row.coTeacherId, startDate: row.startDate, endDate: row.endDate, pinned: row.low === 1 }));
+      out.placements.push(placementLockOfRow({ id: row.id!, dayOfWeek: row.dayOfWeek!, startTime: row.startTime!, minutes: row.minutes!, recurrence: row.recurrence!, studentGroupId: row.studentGroupId!, ...(row.subjectId ? { subjectId: row.subjectId } : {}), teacherId: row.teacherId, coTeacherId: row.coTeacherId, startDate: row.startDate, endDate: row.endDate, roomId: row.roomId, subjectName: row.subjectName, groupName: row.groupName, postId: row.postId, blockId: row.blockId, pinned: row.low === 1 }));
     } else if (row.kind === 'W') {
       // `low` is a frame's lowest year in an 'F' row and whether the lesson is on the tray in a 'W' row.
       written.push({

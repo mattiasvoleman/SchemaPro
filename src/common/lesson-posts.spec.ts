@@ -1,5 +1,5 @@
 import { HandoverHistory } from '../teacher-handover/handover-history';
-import { answersPost, classesAnswered, lessonsByPost, overBySharing, postKey, type LessonOfClasses } from './lesson-posts';
+import { answersPost, classesAnswered, lessonsByPost, heldByOtherTeacher, overBySharing, postKey, type LessonOfClasses } from './lesson-posts';
 
 interface Row extends LessonOfClasses {
   id: string;
@@ -112,5 +112,27 @@ describe('overBySharing: a post that gives fewer lessons than its class gets, th
     expect(overBySharing([own, shared], post)).toBeNull();
     expect(overBySharing([own, own, own], post)).toBeNull();
     expect(overBySharing([], { ...post, lessonsPerWeek: 0 })).toBeNull();
+  });
+});
+
+describe('heldByOtherTeacher: a lesson none of the post’s teachers holds', () => {
+  const post = { teacherId: 'lead', shares: [{ teacherId: 'share' }] };
+
+  it.each([
+    ['the lead', { teacherId: 'lead' }],
+    ['a share’s teacher', { teacherId: 'share' }],
+    ['a medlärare of the lesson who is the post’s', { teacherId: 'other', coTeacherId: 'lead' }],
+    ['nobody', { teacherId: null, coTeacherId: null }],
+  ])('is not held by another when %s holds it', (_, lesson) => {
+    expect(heldByOtherTeacher(lesson, post)).toBe(false);
+  });
+
+  it('is held by another when neither teacher of the lesson is the post’s', () => {
+    expect(heldByOtherTeacher({ teacherId: 'other', coTeacherId: 'another' }, post)).toBe(true);
+    expect(heldByOtherTeacher({ teacherId: 'share' }, { teacherId: 'lead' })).toBe(true);
+  });
+
+  it('has nobody to lose it on a post nobody teaches', () => {
+    expect(heldByOtherTeacher({ teacherId: 'other' }, { teacherId: null, shares: [] })).toBe(false);
   });
 });

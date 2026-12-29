@@ -1,4 +1,4 @@
-import { apartOf, countedByRowOf, pairsOf, placementLockOfRow, ruledWeeksOf, type PlacementLock, type PlacementRow, type WrittenLesson } from './placement-locks';
+import { apartOf, countedByRowOf, pairsOf, placedOfData, placementLockOfRow, rowParams, rowsBeside, ruledWeeksOf, type PlacementLock, type PlacementRow, type WrittenLesson } from './placement-locks';
 
 /*
  * A lesson Generera wrote from a förläggning is counted by the row and not beside it (g819 L7: a förläggning moved after it was written was counted twice). Which row counts which lesson is
@@ -197,5 +197,66 @@ describe('the two weeks a rule is held in', () => {
 
   it('has one week at a school with no förläggning written in', () => {
     expect(ruledWeeksOf(pairsOf(undefined, undefined))(['l']).map((week) => [week.key, week.skips('l')])).toEqual([['NEXT', false]]);
+  });
+});
+
+describe('the clash rule against a förläggning (L2e)', () => {
+  const laid = row('r', { dayOfWeek: 1, startTime: clock(8 * 60), teacherId: 'anna', subjectName: 'Matematik', groupName: '7A', postId: 'post' });
+  const standing = (over: Record<string, unknown> = {}) => ({
+    id: 'l',
+    dayOfWeek: 1,
+    startMinutes: 480,
+    endMinutes: 540,
+    recurrence: 'ALL_WEEKS' as const,
+    startDate: null,
+    endDate: null,
+    teacherId: 'anna',
+    coTeacherId: null,
+    roomId: null,
+    ...over,
+  });
+  const placed = (counted: Array<[string, string]>) => ({ placements: [laid], countedByRow: new Map(counted) });
+
+  it('leaves out the row the candidate is counted by', () => {
+    expect(rowsBeside(placed([['mine', laid.id]]), 1, 'mine', [])).toEqual([]);
+    expect(rowsBeside(placed([['mine', laid.id]]), 1, 'other', [])).toEqual([laid]);
+  });
+
+  it('leaves out a row a standing counted lesson stands for just as it says, and keeps it where the lesson says something else', () => {
+    expect(rowsBeside(placed([['l', laid.id]]), 1, null, [standing()])).toEqual([]);
+    expect(rowsBeside(placed([['l', laid.id]]), 1, null, [standing({ startMinutes: 600, endMinutes: 660 })])).toEqual([laid]);
+    expect(rowsBeside(placed([['l', laid.id]]), 1, null, [standing({ teacherId: 'bo' })])).toEqual([laid]);
+    expect(rowsBeside(placed([]), 1, null, [standing()])).toEqual([laid]);
+    expect(rowsBeside(placed([['l', laid.id]]), 2, null, [standing()])).toEqual([]);
+  });
+
+  it('keeps a row whose lesson has been given another room or other weeks, and asks no room of a row that names none', () => {
+    const roomed = { ...laid, roomId: 'sal1' };
+    const beside = (lesson: Record<string, unknown>) => rowsBeside({ placements: [roomed], countedByRow: new Map([['l', roomed.id]]) }, 1, null, [standing(lesson)]);
+    expect(beside({ roomId: 'sal1' })).toEqual([]);
+    expect(beside({ roomId: 'sal2' })).toEqual([roomed]);
+    expect(beside({ roomId: 'sal1', recurrence: 'ODD_WEEKS' })).toEqual([roomed]);
+    expect(rowsBeside(placed([['l', laid.id]]), 1, null, [standing({ roomId: 'sal2' })])).toEqual([]);
+  });
+
+  // THE TWO WEEKS. `gone` was moved on the timplan after it was written: its row stands where it says in the week Generera lays, its lesson where it was in the week on the board.
+  it('holds a lesson written from a förläggning against the rows nothing is written from, and any other lesson against every row', () => {
+    const rows = [laid, { ...laid, id: 'row:written' }, { ...laid, id: 'row:unwritten' }];
+    const counted = new Map([['mine', laid.id], ['gone', 'row:written']]);
+    const beside = (candidate: string | null) => rowsBeside({ placements: rows, countedByRow: counted }, 1, candidate, [standing({ id: 'gone', startMinutes: 600, endMinutes: 660 })]).map((entry) => entry.id);
+    expect(beside('mine')).toEqual(['row:unwritten']);
+    expect(beside('loose')).toEqual([laid.id, 'row:written', 'row:unwritten']);
+    expect(beside(null)).toEqual([laid.id, 'row:written', 'row:unwritten']);
+  });
+
+  it('says what the two share and where the link goes, flat, with long names cut and no block as an empty string', () => {
+    expect(rowParams(laid, 'TEACHER', false, 'year')).toEqual({ resource: 'TEACHER', className: '7A', subjectName: 'Matematik', day: 1, start: '08:00', end: '09:00', postId: 'post', blockId: '', academicYearId: 'year' });
+    const long = rowParams({ ...laid, subjectName: 'x'.repeat(200), blockId: 'block' }, 'GROUP', true, 'year');
+    expect([String(long['subjectName']).length, long['blockId'], long['near']]).toEqual([120, 'block', 1]);
+  });
+
+  it('gives a judge of a week held in memory nothing where the week has no förläggning', async () => {
+    expect(placedOfData({ placementLocks: [] })).toEqual({});
+    await expect(placedOfData({ placementLocks: [laid] }).placed!()).resolves.toEqual({ placements: [laid], countedByRow: new Map() });
   });
 });

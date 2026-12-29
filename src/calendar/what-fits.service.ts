@@ -308,6 +308,8 @@ export class WhatFitsService {
       // The rooms the school lets several lessons share are free to the prune whoever sits in them; the judge counts the pupils, so it is
       // asked of each of them, and one it refuses for its seats is a room a lesson sits in, not a free one.
       const full = new Map<string, SwapLesson[]>();
+      // En förläggning kan ensam eller tillsammans med lektionerna fylla platserna: domaren säger då PLACEMENT om salen, inte ROOM.
+      const held = new Set<string>();
       const shared = world.rooms.filter((room) => context.isSharedRoom(room.id));
       if (shared.length > 0) {
         const reads = new SwapReads(data.lessons);
@@ -324,7 +326,9 @@ export class WhatFitsService {
         const length = found.lesson.lesson.endMinutes - found.lesson.lesson.startMinutes;
         shared.forEach((room, at) => {
           const own = unit.members.findIndex((member) => member.id === found.lesson.lesson.id);
-          if (!verdicts[at]![own]!.refusals.some((refusal) => refusal.reason === 'ROOM')) return;
+          const { refusals } = verdicts[at]![own]!;
+          if (refusals.some((refusal) => refusal.reason === 'PLACEMENT' && refusal.params?.['resource'] === 'ROOM')) held.add(room.id);
+          if (!refusals.some((refusal) => refusal.reason === 'ROOM')) return;
           const sitting = [
             ...data.lessons.filter(
               (other) =>
@@ -340,7 +344,7 @@ export class WhatFitsService {
           if (sitting.length > 0) full.set(room.id, sitting);
         });
       }
-      const rooms = roomChoicesOf(world, subject, dto.dayOfWeek, startMinutes, full);
+      const rooms = roomChoicesOf(world, subject, dto.dayOfWeek, startMinutes, full, held);
       return { ...base, rooms, stats: { rooms: rooms.length, free: rooms.filter((room) => room.state === 'FREE').length, elapsedMs: Date.now() - started } };
     }, { timeoutMs: this.possible.transactionMs() });
   }

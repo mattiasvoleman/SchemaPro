@@ -2,8 +2,10 @@ import { BadRequestException, ConflictException } from '@nestjs/common';
 import * as accessLog from '../access-log/access-log';
 import { BoardTrayService } from '../board-tray/board-tray.service';
 import * as layRoom from '../board-tray/lay-room';
+import * as lessonJudge from '../calendar/lesson-judge';
 import * as roomLocks from '../calendar/room-locks';
 import { MasterLessonsService } from '../calendar/master-lessons.service';
+import { PossibleTimesService } from '../calendar/possible-times.service';
 import { holdLunchDays } from '../calendar/lunch-break-reads';
 import { propagateTemplateChange } from '../calendar/propagate-template';
 import { fakeTx, makeWorld, rowOf, SCHOOL, YEAR, type World } from './__fixtures__/swap-world';
@@ -648,6 +650,107 @@ describe('SwapsService.apply', () => {
     expect(outside).toBe(true);
     await expect(build(framed, tx).swaps.apply(request, user)).rejects.toMatchObject({ response: { code: SWAP_BREAKS_BOARD_RULE, rule: 'FRAME', params: { rule: 'FRAME' } } });
     expect(written).toHaveLength(0);
+  });
+});
+
+// L2e: a förläggning is held at an apply as the preview and the search hold it. A proposal they offered in a room the school shares, or over a lov, goes through.
+describe('SwapsService.apply and the förläggningar (L2e): the week is read as the search reads it', () => {
+  beforeEach(() => (propagateTemplateChange as jest.Mock).mockClear());
+  afterEach(() => jest.restoreAllMocks());
+
+  /** A proposed swap of a lesson in a room, and a förläggning that stands where the move lands: in its room, or with its teacher. */
+  async function besideARow(shares: 'ROOM' | 'TEACHER') {
+    const world = makeWorld({ seed: 7 });
+    const { lesson, swap } = await aGoodSwap(world);
+    const move = swap.moves.find((entry) => entry.lessonId === lesson.id)!;
+    const roomId = move.room?.to ?? lesson.roomId!;
+    expect(shares === 'ROOM' ? roomId : lesson.teacherId).toBeTruthy();
+    world.data.placementLocks = [
+      {
+        id: 'row:post:0',
+        dayOfWeek: move.to.dayOfWeek,
+        startMinutes: move.to.startMinutes,
+        endMinutes: move.to.endMinutes,
+        groupIds: ['another-class'],
+        subjectId: 'another-subject',
+        subjectName: 'Idrott',
+        groupName: 'C9',
+        postId: 'post',
+        ...(shares === 'ROOM' ? { roomId } : { teacherId: lesson.teacherId! }),
+      },
+    ];
+    const request = {
+      lessonId: lesson.id,
+      moves: swap.moves.map((entry) => ({
+        lessonId: entry.lessonId,
+        from: { dayOfWeek: entry.from.dayOfWeek, startTime: clockOf(entry.from.startMinutes), endTime: clockOf(entry.from.endMinutes) },
+        to: { dayOfWeek: entry.to.dayOfWeek, startTime: clockOf(entry.to.startMinutes), endTime: clockOf(entry.to.endMinutes) },
+        ...(entry.room ? { room: { from: entry.room.from, to: entry.room.to } } : {}),
+      })),
+    };
+    return { world, request, roomId };
+  }
+
+  const facts = (over: { sharedRooms?: ReadonlySet<string>; closedWeeks?: { from: string; to: string; mondays: ReadonlySet<string> } } = {}) =>
+    jest.spyOn(PossibleTimesService.prototype, 'worldFactsOf').mockResolvedValue({ closedWeeks: over.closedWeeks ?? null, sharedRooms: over.sharedRooms ?? new Set<string>() });
+
+  it('lets a proposal through into a room the school shares, though a förläggning is there: the seats are not the prune’s to count', async () => {
+    const { world, request, roomId } = await besideARow('ROOM');
+    const read = facts({ sharedRooms: new Set([roomId]) });
+    await expect(build(world, applyTx(world).tx).swaps.apply(request, user)).resolves.toMatchObject({ versionId: 'version-1' });
+    expect(read).toHaveBeenCalledTimes(1);
+  });
+
+  it('refuses the same move where the room is one lesson’s at a time', async () => {
+    const { world, request } = await besideARow('ROOM');
+    facts();
+    await expect(build(world, applyTx(world).tx).swaps.apply(request, user)).rejects.toMatchObject({ response: { code: SWAP_BREAKS_BOARD_RULE, rule: 'PLACEMENT' } });
+  });
+
+  it('lets a proposal through onto a förläggning it meets only in a week of lov, and refuses it in a week with school', async () => {
+    const { world, request } = await besideARow('TEACHER');
+    facts({ closedWeeks: { from: '2095-08-15', to: '2095-08-19', mondays: new Set(['2095-08-15']) } });
+    await expect(build(world, applyTx(world).tx).swaps.apply(request, user)).resolves.toMatchObject({ versionId: 'version-1' });
+    jest.restoreAllMocks();
+    facts();
+    await expect(build(world, applyTx(world).tx).swaps.apply(request, user)).rejects.toMatchObject({ response: { code: SWAP_BREAKS_BOARD_RULE, rule: 'PLACEMENT' } });
+  });
+
+  it('tells a Byt plats of the shared room a förläggning fills, as the judge says it, and asks the judge only where a move lands in one', async () => {
+    const { world, request, roomId } = await besideARow('ROOM');
+    const own = { ...request, alsoPicked: request.moves.map((move) => move.lessonId).filter((id) => id !== request.lessonId) };
+    const said = { code: 'LESSON_ON_PLACEMENT', params: { resource: 'ROOM', postId: 'post', day: 1, start: '08:00' } };
+    const judge = jest.spyOn(lessonJudge, 'judgeLessons').mockImplementation(async (_tx, _masters, _world, items) => items.map(() => ({ refusals: [], exempted: [], lunchByDay: [], dayRules: [said] })) as never);
+    facts({ sharedRooms: new Set([roomId]) });
+    const shared = await build(world, applyTx(world).tx).swaps.apply(own, user);
+    expect(shared.warnings?.filter((warning) => warning.code === 'LESSON_ON_PLACEMENT')).toEqual([said]);
+    expect(judge).toHaveBeenCalledTimes(1);
+
+    // The same pair where no room is shared: the board's own reading says the row, and the judge is not asked.
+    judge.mockClear();
+    jest.spyOn(PossibleTimesService.prototype, 'worldFactsOf').mockResolvedValue({ closedWeeks: null, sharedRooms: new Set<string>() });
+    const plain = await build(world, applyTx(world).tx).swaps.apply(own, user);
+    expect(plain.warnings?.filter((warning) => warning.code === 'LESSON_ON_PLACEMENT')).toHaveLength(1);
+    expect(judge).not.toHaveBeenCalled();
+  });
+
+  it('reads nothing beside the snapshot for a year with no förläggning', async () => {
+    const world = makeWorld({ seed: 7 });
+    const { lesson, swap } = await aGoodSwap(world);
+    const read = facts();
+    await build(world, applyTx(world).tx).swaps.apply(
+      {
+        lessonId: lesson.id,
+        moves: swap.moves.map((entry) => ({
+          lessonId: entry.lessonId,
+          from: { dayOfWeek: entry.from.dayOfWeek, startTime: clockOf(entry.from.startMinutes), endTime: clockOf(entry.from.endMinutes) },
+          to: { dayOfWeek: entry.to.dayOfWeek, startTime: clockOf(entry.to.startMinutes), endTime: clockOf(entry.to.endMinutes) },
+          ...(entry.room ? { room: { from: entry.room.from, to: entry.room.to } } : {}),
+        })),
+      },
+      user,
+    );
+    expect(read).not.toHaveBeenCalled();
   });
 });
 

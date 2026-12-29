@@ -71,7 +71,7 @@ const ready = (overrides: Record<string, unknown> = {}): PrepareResult =>
     storedRules: null,
     anonMaps,
     besidePosts: [],
-    overPosts: [],
+    overPosts: [], otherTeacherPosts: [],
     handovers: [],
     ...overrides,
   }) as unknown as PrepareResult;
@@ -423,6 +423,13 @@ describe('WeekCheckService', () => {
 
     it('sends no key at all for a school with none', async () => {
       await expect(service.check(YEAR_ID, user)).resolves.not.toHaveProperty('besidePosts');
+    });
+
+    it('passes on the posts a shared lesson answers without their teachers, and no key where there is none', async () => {
+      const otherTeacherPosts = [{ groupName: '7B', subjectName: 'Idrott', lessons: [{ className: '7A', dayOfWeek: 2, startTime: '08:00', endTime: '09:00' }] }];
+      await expect(service.check(YEAR_ID, user)).resolves.not.toHaveProperty('otherTeacherPosts');
+      proxy.prepareSchedule.mockResolvedValue(ready({ otherTeacherPosts }));
+      await expect(service.check(YEAR_ID, user)).resolves.toMatchObject({ otherTeacherPosts });
     });
   });
 });

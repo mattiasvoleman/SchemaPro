@@ -109,6 +109,19 @@ describe("what it asks for", () => {
     expect(document.querySelector("[data-fill-dialog]")).not.toBeNull();
   });
 
+  it("counts no lesson a class only waits for: it is another class's brick, and the year counts it once (samläsning)", async () => {
+    const waits = (studentGroupId: string, lessonId: string) => ({ postId: "p9", studentGroupId, subjectId: "s1", underGroupId: "g1", lessonId, minutes: 60 });
+    fetchTray.mockResolvedValue({ ...TRAY, waiting: [waits("g2", "l1"), waits("g3", "l2")], groups: [{ studentGroupId: "g1", left: 3 }, { studentGroupId: "g2", left: 2 }, { studentGroupId: "g3", left: 1 }] });
+    view();
+    expect(await screen.findByRole("option", { name: "7B (1 kvar)" })).toBeTruthy();
+    expect(screen.getByRole("option", { name: "7A (3 kvar)" })).toBeTruthy();
+    // 8A only waits: it has nothing to lay.
+    expect(screen.queryByRole("option", { name: /8A/ })).toBeNull();
+    fireEvent.click(screen.getByRole("radio", { name: "En årskurs" }));
+    expect(await screen.findByRole("option", { name: "Årskurs 7 (4 kvar)" })).toBeTruthy();
+    expect(screen.queryByRole("option", { name: /Årskurs 8/ })).toBeNull();
+  });
+
   it("takes at most the lower part of a phone's screen, so that a proposal cannot be taken in without the week being seen (g519 L-5)", async () => {
     view();
     await screen.findByRole("option", { name: "7A (3 kvar)" });

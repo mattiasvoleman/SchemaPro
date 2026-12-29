@@ -50,6 +50,7 @@ import {
 } from '../common/subject-distribution';
 import { classesAnswered } from '../common/lesson-posts';
 import { requirementName } from '../common/requirement-name';
+import { isRowId, rowsBeside, YEAR_PLACEMENT_COUNTS, type PlacedRows } from '../common/placement-locks';
 import { roomWarning, type RoomWarning } from './room-warning';
 import { roomRefusalOf, roomWasAllowed, type RoomRefusalKnown } from '../board-tray/lay-room';
 import { BLOCK_SPLIT, blockMoveOf, lessonMayHaveBlock, readLessonBlock, sameSlot, type BlockSlot } from './block-lessons';
@@ -89,6 +90,7 @@ import { dayRuleWarningsOf, type DayRuleWarning } from './day-rules-judge';
 import { rastBeforeWarnings } from '../swaps/week-rules-of-a-write';
 import { weeksWithRows } from './week-placements';
 import { gradeNumberingOf, judgeLessons, lunchWarningsOf, placementChanged, type JudgedCandidate, type LessonJudgement, type LunchWarning, type MoveJudgement } from './lesson-judge';
+import { readRowsOfYear, readsOfTransaction } from './lunch-break-reads';
 import { exemptionsOf, keepExemptions, type ExemptableRule } from './lesson-exemption';
 import { audienceChanged, audienceRecipients, audienceUnderLock, rewriteAudience, type Audience } from './lesson-audience';
 import { lessonRefusalText, lessonRefusedConflict } from './lesson-refusal';
@@ -208,6 +210,42 @@ const DAY_LESSON_SELECT = {
   extraGroups: { select: { studentGroupId: true } },
   participants: { select: { studentId: true } },
 } as const;
+
+/** The förläggningar of a weekday that a candidate is held against beside its lessons (common/placement-locks.ts rowsBeside), as lessons standing where each row says. None without rows. */
+function rowLessonsOf(placed: PlacedRows | undefined, dayOfWeek: number, candidateId: string | null, sameDay: readonly DayLesson[]): DayLesson[] {
+  if (placed === undefined || placed.placements.length === 0) return [];
+  const day = (value: Date | null): string | null => (value ? value.toISOString().slice(0, 10) : null);
+  const standing = sameDay.map((other) => ({
+    id: other.id,
+    dayOfWeek,
+    startMinutes: toMinutes(other.startTime),
+    endMinutes: toMinutes(other.endTime),
+    recurrence: other.recurrence,
+    startDate: day(other.startDate),
+    endDate: day(other.endDate),
+    teacherId: other.teacherId,
+    coTeacherId: other.coTeacherId,
+    roomId: other.roomId,
+  }));
+  const clock = (minutes: number): Date => new Date(Date.UTC(1970, 0, 1, 0, minutes));
+  const dateOf = (value: string | null | undefined): Date | null => (value ? new Date(`${value}T00:00:00.000Z`) : null);
+  return rowsBeside(placed, dayOfWeek, candidateId, standing).map((row) => ({
+    id: row.id,
+    teacherId: row.teacherId ?? null,
+    coTeacherId: row.coTeacherId ?? null,
+    roomId: row.roomId ?? null,
+    studentGroupId: row.groupIds[0]!,
+    subjectId: row.subjectId!,
+    startTime: clock(row.startMinutes),
+    endTime: clock(row.endMinutes),
+    recurrence: row.window?.recurrence ?? 'ALL_WEEKS',
+    startDate: dateOf(row.window?.startDate),
+    endDate: dateOf(row.window?.endDate),
+    subject: { name: row.subjectName ?? '' },
+    extraGroups: [],
+    participants: [],
+  }));
+}
 
 /** What a lesson nobody wrote a number for occupies outside itself: nothing. */
 const NO_BUFFER: PupilBuffer = { minutesBefore: 0, minutesAfter: 0 };
@@ -617,6 +655,7 @@ export class MasterLessonsService {
                 teacherEmployments: {
                   where: { userId: { in: teachers.filter((id): id is string => id !== null) }, ...POST_LIMITED },
                 },
+                ...YEAR_PLACEMENT_COUNTS,
               },
             },
           },
@@ -626,12 +665,15 @@ export class MasterLessonsService {
       const year = batch
         ? await (async () => {
             const row = await batch.once(`yearRow|${dto.academicYearId}`, () =>
-              tx.academicYear.findUnique({ where: { id: dto.academicYearId }, select: { id: true, schoolId: true, isActive: true, predecessorId: true, gradeNumbering: true } }),
+              tx.academicYear.findUnique({
+                where: { id: dto.academicYearId },
+                select: { id: true, schoolId: true, isActive: true, predecessorId: true, gradeNumbering: true, _count: { select: YEAR_PLACEMENT_COUNTS } },
+              }),
             );
             if (!row) return null;
             const limited = await batch.once(`postLimited|${row.id}`, () => tx.teacherEmployment.findMany({ where: { academicYearId: row.id, ...POST_LIMITED }, select: { userId: true } }));
             const own = new Set(teachers.filter((id): id is string => id !== null));
-            return { ...row, _count: { teacherEmployments: limited.filter((entry) => own.has(entry.userId)).length } };
+            return { ...row, _count: { ...row._count, teacherEmployments: limited.filter((entry) => own.has(entry.userId)).length } };
           })()
         : await readYear();
       if (!year) {
@@ -682,7 +724,13 @@ export class MasterLessonsService {
       const [verdict] = await judgeLessons(
         tx,
         this,
-        { academicYearId: dto.academicYearId, schoolId: year.schoolId, basis: rosters, gradeNumbering: year.gradeNumbering },
+        {
+          academicYearId: dto.academicYearId,
+          schoolId: year.schoolId,
+          basis: rosters,
+          gradeNumbering: year.gradeNumbering,
+          ...placedOfYear(tx, (year._count?.teachingRequirements ?? 0) + (year._count?.teachingBlocks ?? 0), dto.academicYearId, year.schoolId),
+        },
         [{ lesson: { id: null, studentGroupId: dto.studentGroupId, subjectId: dto.subjectId }, candidate, exempt: dto.exempt }],
         { forWrite: true, ...(options?.proposal === true ? { proposal: true } : {}), ...(options?.capByCaller === true ? { capByCaller: true } : {}) },
       );
@@ -823,7 +871,7 @@ export class MasterLessonsService {
             select: {
               id: true,
               _count: {
-                select: { academicYears: { where: { AND: [SETTLED_CURRENT, { masterLessons: { some: { id: ids[0] } } }] } } },
+                select: { academicYears: { where: { AND: [SETTLED_CURRENT, { masterLessons: { some: { id: ids[0] } } }] } }, ...placementCounts(ids[0]!) },
               },
             },
           },
@@ -907,7 +955,7 @@ export class MasterLessonsService {
       const verdicts = await judgeLessons(
         tx,
         this,
-        { academicYearId: leader.academicYearId, schoolId: leader.school.id, basis: rosters },
+        { academicYearId: leader.academicYearId, schoolId: leader.school.id, basis: rosters, ...placedOfYear(tx, placedCounted(leader.school._count), leader.academicYearId, leader.school.id) },
         judged.map((index) => {
           const { lesson, candidate, stands, exempt } = planned[index]!;
           return {
@@ -986,6 +1034,8 @@ export class MasterLessonsService {
                   // Lärarens dag's gate, in the same statement for the same
                   // reason (teacherDayCounts).
                   ...teacherDayCounts(id),
+                  // Whether the lesson's year has a förläggning, for the clash rule (placementCounts).
+                  ...placementCounts(id),
                   // Whether the school has a travel figure at all
                   // (Skolområden och restid): none, and the walks below ask
                   // nothing, in this statement and in no other.
@@ -1160,7 +1210,7 @@ export class MasterLessonsService {
         const [verdict] = await judgeLessons(
           tx,
           this,
-          { academicYearId: lesson.academicYearId, schoolId: lesson.school.id, basis: rosters },
+          { academicYearId: lesson.academicYearId, schoolId: lesson.school.id, basis: rosters, ...placedOfYear(tx, placedCounted(lesson.school._count), lesson.academicYearId, lesson.school.id) },
           [
             {
               lesson: {
@@ -1850,6 +1900,7 @@ export class MasterLessonsService {
                   where: { AND: [SETTLED_CURRENT, { masterLessons: { some: { id: dto.lessonIds[0] } } }] },
                 },
                 ...teacherDayCounts(dto.lessonIds[0]!),
+                ...placementCounts(dto.lessonIds[0]!),
                 // As in update(): no travel figure, no walk asked about.
                 siteTravelTimes: true,
               },
@@ -1988,7 +2039,7 @@ export class MasterLessonsService {
       const verdicts = await judgeLessons(
         tx,
         this,
-        { academicYearId: leader.academicYearId, schoolId: leader.school.id, basis: rosters },
+        { academicYearId: leader.academicYearId, schoolId: leader.school.id, basis: rosters, ...placedOfYear(tx, placedCounted(leader.school._count), leader.academicYearId, leader.school.id) },
         moving.map((lesson, index) => ({
           lesson: { id: lesson.id, studentGroupId: lesson.studentGroupId, subjectId: lesson.subjectId },
           candidate: {
@@ -3394,6 +3445,11 @@ export class MasterLessonsService {
        * (lesson-judge.ts) and the swaps' apply: the grid's own writers.
        */
       corridor?: () => Promise<(groupId: string) => number>;
+      /**
+       * The year's förläggningar (common/placement-locks.ts): a row of the weekday that no lesson of it stands for is held against the candidate by the same rule as a lesson, and its hits carry the
+       * row's id (`row:…`), which is no lesson's: the judge refuses a proposal of the machine's for them and tells a person's own change. Absent: the rule is the one it was.
+       */
+      placed?: PlacedRows;
     } = {},
   ): Promise<MasterLessonConflict[]> {
     const reads = options.reads ?? null;
@@ -3472,6 +3528,7 @@ export class MasterLessonsService {
       : [
           ...sameDay,
           ...(options.alongside ?? []).filter((other) => other.id !== lesson.id),
+          ...rowLessonsOf(options.placed, candidate.dayOfWeek, lesson.id, sameDay),
         ];
     // Also on an empty day when the candidate stands by the day's edge, for a writer of the grid: its own minutes may cross it (marginPastTheDay).
     const byTheEdge = options.corridor !== undefined && nearTheDaysEdge(candidate);
@@ -3707,26 +3764,33 @@ export class MasterLessonsService {
       if (seats !== null) {
         const pupilsOfLesson = (groups: Iterable<string>, subjectId: string, named: Iterable<string>): Set<string> =>
           new Set(lessonPupils({ ...scopeOf(groups, subjectId), named: [...named] }, membersOf, replacingOf).on);
-        const crowded = crowdedWith(
-          seats,
-          {
-            start: candidate.startMinutes,
-            end: candidate.endMinutes,
-            recurrence: candidateWeeks.recurrence,
-            pupils: pupilsOfLesson(candidateGroups, lesson.subjectId, candidateStudents),
-          },
-          roomMates.map((other) => ({
-            start: toMinutes(other.startTime),
-            end: toMinutes(other.endTime),
-            recurrence: other.recurrence,
-            pupils: pupilsOfLesson(
-              groupsAttending(other),
-              other.subjectId,
-              other.participants.map((entry) => entry.studentId),
+        const crowdOf = (mates: readonly DayLesson[]): string[] =>
+          [
+            ...crowdedWith(
+              seats,
+              {
+                start: candidate.startMinutes,
+                end: candidate.endMinutes,
+                recurrence: candidateWeeks.recurrence,
+                pupils: pupilsOfLesson(candidateGroups, lesson.subjectId, candidateStudents),
+              },
+              mates.map((other) => ({
+                start: toMinutes(other.startTime),
+                end: toMinutes(other.endTime),
+                recurrence: other.recurrence,
+                pupils: pupilsOfLesson(
+                  groupsAttending(other),
+                  other.subjectId,
+                  other.participants.map((entry) => entry.studentId),
+                ),
+              })),
             ),
-          })),
+          ].map((index) => mates[index]!.id);
+        // The lessons are counted without the förläggningar and the förläggningar with everything, so that a row never turns a lesson's own clash on for a person's change.
+        const lessonMates = roomMates.filter((other) => !isRowId(other.id));
+        roomCrowded = new Set(
+          lessonMates.length === roomMates.length ? crowdOf(roomMates) : [...crowdOf(lessonMates), ...crowdOf(roomMates).filter(isRowId)],
         );
-        roomCrowded = new Set([...crowded].map((index) => roomMates[index]!.id));
       }
     }
 
@@ -4359,6 +4423,31 @@ function teacherDayCounts(lessonId: string) {
     },
   };
 }
+
+/**
+ * Whether the edited lesson's year has any förläggning (L2e), counted inside the school's statement as teacherDayCounts is: with none, the clash rule reads no rows and sends no statement
+ * more. The year is the one holding the lesson, since the lesson is not read yet when the statement is built.
+ */
+function placementCounts(lessonId: string) {
+  const ofTheYear = { is: { masterLessons: { some: { id: lessonId } } } };
+  return {
+    requirementPlacements: { where: { requirement: { academicYear: ofTheYear } } },
+    blockPlacements: { where: { block: { academicYear: ofTheYear } } },
+  };
+}
+
+/** The clash rule's rows for a judge (lesson-judge.ts JudgeWorld.placed), read once for the transaction; nothing when the counts say the year has none. */
+function placedOfYear(
+  tx: PrismaClient,
+  counted: number,
+  academicYearId: string,
+  schoolId: string,
+): { placed?: () => Promise<PlacedRows> } {
+  return counted > 0 ? { placed: () => readRowsOfYear(tx, { academicYearId, schoolId }, readsOfTransaction(tx)) } : {};
+}
+
+/** The two counts of placementCounts, summed; 0 for a read that carries none (a mocked school). */
+const placedCounted = (count: { requirementPlacements?: number; blockPlacements?: number }): number => (count.requirementPlacements ?? 0) + (count.blockPlacements ?? 0);
 
 function teacherDayGateOf(count: { teacherWorkRules: number; teacherEmployments: number }): TeacherDayGate {
   return { caps: count.teacherWorkRules > 0, posts: count.teacherEmployments > 0 };
