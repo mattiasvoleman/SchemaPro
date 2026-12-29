@@ -1,4 +1,5 @@
 import type { PrismaClient } from '@prisma/client';
+import { keptOffRows } from '../cover/cover-decisions';
 import { KEY_PLAN_ROWS, renewKeyPlansForRemoval } from '../database/plan-hygiene';
 import { calendarLessonRosters, rostersOf } from '../calendar/lesson-roster';
 import { asDay, day } from './cancellation-core';
@@ -258,6 +259,8 @@ export async function syncReplacementsInTransaction(
       },
     },
   });
+  // Who a day's decision has taken off a replacement lesson is not put back on it (keptOffRows), as on a lesson of the grundschema.
+  const keptOff = await keptOffRows(tx, existing.map((row) => row.calendarLesson.id));
   const keyOf = (groupId: string, date: string) => `${groupId}|${date}`;
   const have = new Map(existing.map((row) => [keyOf(row.studentGroupId, asDay(row.date)), row]));
   const want = new Map(plan.map((entry) => [keyOf(entry.groupId, entry.date), entry]));
@@ -311,7 +314,7 @@ export async function syncReplacementsInTransaction(
         data: { startsAt: entry.startsAt, endsAt: entry.endsAt, note, subjectId: activity.replacementSubjectId },
       });
     }
-    const changedTeachers = await syncTeachers(tx, schoolId, lesson, wanted(entry.groupId));
+    const changedTeachers = await syncTeachers(tx, schoolId, lesson, wanted(entry.groupId).filter((teacher) => !keptOff.get(lesson.id)?.has(teacher.teacherId)));
     if (moved || lesson.note !== note || changedTeachers) result.updated.push(lesson.id);
   }
 

@@ -405,6 +405,8 @@ describe('MasterLessonsService', () => {
     coTeacherId: null,
     ...over,
   });
+  /** A lesson Generera wrote from that förläggning and nothing else keeps, as the same statement gives it (which of them are is the statement's to say). */
+  const writtenRow = (over: Row = {}): Row => placementRow({ kind: 'W', id: OTHER_LESSON_ID, endTime: t('14:00'), minutes: null, low: 0, ...over });
   /** Answers the read of the year's förläggningar and says how often it was asked (week-placements.ts). */
   const arrangePlacements = (rows: Row[]) => {
     const otherRaw = tx.$queryRaw;
@@ -1797,6 +1799,23 @@ describe('MasterLessonsService', () => {
             },
           }),
         );
+      });
+
+      it('counts the förläggning of the class the lesson is read with in that class’s post (samläsning)', async () => {
+        arrangeCreate();
+        const postRead = arrangeDistribution({ subject: {} }, [{ id: LESSON_ID, dayOfWeek: 1 }]);
+        postRead.mockImplementation((strings: unknown, ...values: unknown[]) =>
+          Promise.resolve(
+            isPostRead(strings) && values[1] === EXTRA_GROUP_ID
+              ? [{ ownDistribution: false, maxLessonsPerDay: null, minDaysBetween: null, subjectMaxLessonsPerDay: 1, subjectMinDaysBetween: null, subjectName: 'Idrott', groupName: '7B' }]
+              : [],
+          ),
+        );
+        arrangePlacements([placementRow({ studentGroupId: EXTRA_GROUP_ID })]);
+
+        await expect(service.create(createDto(), testUser())).resolves.toMatchObject({
+          warnings: [{ code: 'DISTRIBUTION_TOO_MANY_ON_DAY', params: { requirement: 'Idrott för 7B', day: 1, count: 2, maxPerDay: 1 } }],
+        });
       });
 
       it('asks the post of each class that sits a lesson read with another class, over the lessons that class sits (samläsning)', async () => {
@@ -4437,7 +4456,7 @@ describe('MasterLessonsService', () => {
         expect(postRead.mock.calls.filter(([strings]) => isPostRead(strings))).toHaveLength(0);
       });
 
-      it('counts a förläggning with a room that no lesson stands for, as the board does', async () => {
+      it('counts a förläggning that no lesson stands for, as the board does', async () => {
         arrangeUpdate({ isParked: true }, { isParked: false });
         arrangeDistribution({ subject: { maxLessonsPerDay: 1 } }, [{ id: LESSON_ID, dayOfWeek: 1 }]);
         arrangePlacements([placementRow()]);
@@ -4450,39 +4469,35 @@ describe('MasterLessonsService', () => {
       });
 
       it.each([
-        ['written from it, the row is that lesson and no second one', true, []],
-        ['handed over, it is a lesson of its own beside the row', false, [{ code: 'DISTRIBUTION_TOO_MANY_ON_DAY', params: { requirement: 'Idrott för 7A', day: 1, count: 3, maxPerDay: 2 } }]],
-      ])('a lesson at the förläggning’s own hours: %s', async (_, isGenerated, warnings) => {
+        ['written from it, the row is that lesson and no second one', [writtenRow()], []],
+        ['handed over, it is a lesson of its own beside the row', [], [{ code: 'DISTRIBUTION_TOO_MANY_ON_DAY', params: { requirement: 'Idrott för 7A', day: 1, count: 3, maxPerDay: 2 } }]],
+      ])('a lesson at the förläggning’s own hours: %s', async (_, written, warnings) => {
         arrangeUpdate({ isParked: true }, { isParked: false });
         arrangeDistribution({ subject: { maxLessonsPerDay: 2 } }, [
-          { id: OTHER_LESSON_ID, dayOfWeek: 1, startTime: t('13:00'), endTime: t('14:00'), fromPlacement: true, isGenerated },
+          { id: OTHER_LESSON_ID, dayOfWeek: 1, startTime: t('13:00'), endTime: t('14:00') },
           { id: LESSON_ID, dayOfWeek: 1 },
         ]);
-        arrangePlacements([placementRow()]);
+        arrangePlacements([placementRow(), ...written]);
 
         await expect(service.update(LESSON_ID, { isParked: false }, testUser())).resolves.toMatchObject({ warnings });
       });
 
-      it.each([
-        ['one with a second class is not the row’s', { fromPlacement: true, isGenerated: true, _count: { extraGroups: 1, participants: 0 } }],
-        ['one Generera laid that no förläggning wrote is not the row’s', { fromPlacement: false, isGenerated: true }],
-      ])('a lesson at the förläggning’s own hours: %s', async (_, written) => {
+      it('a lesson left behind by a förläggning that was moved after it was written is not counted beside it', async () => {
         arrangeUpdate({ isParked: true }, { isParked: false });
         arrangeDistribution({ subject: { maxLessonsPerDay: 2 } }, [
-          { id: OTHER_LESSON_ID, dayOfWeek: 1, startTime: t('13:00'), endTime: t('14:00'), ...written },
+          { id: OTHER_LESSON_ID, dayOfWeek: 1, startTime: t('08:00'), endTime: t('09:00') },
           { id: LESSON_ID, dayOfWeek: 1 },
         ]);
-        arrangePlacements([placementRow()]);
+        // Written at 08.00, and the förläggning moved to 13.00 since: Monday holds the row and the lesson put back, two.
+        arrangePlacements([placementRow(), writtenRow({ startTime: t('08:00'), endTime: t('09:00') })]);
 
-        await expect(service.update(LESSON_ID, { isParked: false }, testUser())).resolves.toMatchObject({
-          warnings: [{ code: 'DISTRIBUTION_TOO_MANY_ON_DAY', params: { count: 3 } }],
-        });
+        await expect(service.update(LESSON_ID, { isParked: false }, testUser())).resolves.toMatchObject({ warnings: [] });
       });
 
       it('a lesson of the even weeks does not stand for a förläggning of the odd ones', async () => {
         arrangeUpdate({ isParked: true }, { isParked: false });
         arrangeDistribution({ subject: { maxLessonsPerDay: 1 } }, [
-          { id: OTHER_LESSON_ID, dayOfWeek: 1, startTime: t('13:00'), endTime: t('14:00'), recurrence: 'EVEN_WEEKS', fromPlacement: true, isGenerated: true },
+          { id: OTHER_LESSON_ID, dayOfWeek: 1, startTime: t('13:00'), endTime: t('14:00'), recurrence: 'EVEN_WEEKS' },
           { id: LESSON_ID, dayOfWeek: 1, recurrence: 'ODD_WEEKS' },
         ]);
         arrangePlacements([placementRow({ recurrence: 'ODD_WEEKS' })]);
@@ -4733,12 +4748,6 @@ describe('MasterLessonsService', () => {
               recurrence: true,
               startDate: true,
               endDate: true,
-              // Which of them stand for a förläggning (week-placements.ts).
-              studentGroupId: true,
-              subjectId: true,
-              fromPlacement: true,
-              isGenerated: true,
-              _count: { select: { extraGroups: true, participants: true } },
             },
           },
         ]);

@@ -329,5 +329,6 @@ export async function propagateTemplateChangeLegacy(
     await reapplyActiveBatches(tx, schoolId, options.academicYearId, landedOn[0], landedOn[landedOn.length - 1], timezone);
   }
 
-  return { moved, removed: stale.length, cancelled, movedIds, lostDayOperations };
+  // probe-propagera's worlds hold no day decision (it asserts so), so nobody is kept off a row and nothing is left open for one.
+  return { moved, removed: stale.length, cancelled, movedIds, lostDayOperations, leftOpen: 0 };
 }

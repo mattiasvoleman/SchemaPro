@@ -453,7 +453,9 @@ export function CoverBoard({ initialDate, initialView }: { initialDate: string |
         <span className="block whitespace-normal text-xs text-muted-foreground">{t(`causes.${item.cancelCause}`)}</span>
       ) : null}
       {item.decisionStale ? (
-        <span className="block whitespace-normal text-xs text-muted-foreground">{t("decisionStale")}</span>
+        <span className="block whitespace-normal text-xs text-muted-foreground">
+          {t(item.decision === "CO_TEACHER" ? "decisionStaleCoTeacher" : "decisionStale")}
+        </span>
       ) : null}
       {item.outsideAbsence ? (
         <span className="block whitespace-normal text-xs text-muted-foreground">{t("outsideAbsence")}</span>

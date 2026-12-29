@@ -235,7 +235,8 @@ describe('CoverRequestsService', () => {
     });
 
     it('refuses a lesson that already has a vikarie or is handled', async () => {
-      pairRows = [pairRow({ decision: 'CO_TEACHER' })];
+      // Handled by the co-teacher, who is still on it.
+      pairRows = [pairRow({ decision: 'CO_TEACHER', isLive: false, teachers: [{ teacherId: BO, role: 'ASSISTANT' }] })];
       expect(await codeOf(service.create(dto(), admin))).toBe(COVER_REQUEST_LESSON_COVERED);
     });
 

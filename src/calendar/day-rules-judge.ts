@@ -1,10 +1,11 @@
 import type { PrismaClient } from '@prisma/client';
+import { pairsOf, ruledWeeksOf, type Pair, type RuledWeek } from '../common/placement-locks';
 import { capWeeksFor, capWeeksOfYear, dayCapPassed, isDatedLesson, type CapLesson, type CapWeek } from './board-day-cap';
 import { askedTimesOf } from './board-rast-before';
 import { rastBlocksOf, rastHit, rastTaken, type RastBlock } from './board-rasts';
 import type { ConflictReads } from './conflict-reads';
 import type { JudgeItem, JudgeWorld, LessonRefusalParams } from './lesson-judge';
-import { LUNCH_SETTING_SELECT, readDayEntries, type DayEntry } from './lunch-break-reads';
+import { LUNCH_SETTING_SELECT, readDayEntries, readRowsOfYear, type DayEntry } from './lunch-break-reads';
 import { noteAskingRast } from './ruled-writes';
 import { readYearSchoolDays } from './school-weeks';
 
@@ -122,20 +123,28 @@ export async function dayRulesOfItems(input: DayRuleInput): Promise<Map<number, 
       entriesOf.set(day, entries);
     }
     const leaving = new Set([...(item.lesson.id === null ? [] : [item.lesson.id]), ...(item.excludeIds ?? [])]);
+    // The pairs of the year and not of the day: the lesson moved may have its row on another day.
+    const { countedByRow, apart } = await readRowsOfYear(tx, { academicYearId: world.academicYearId, schoolId: world.schoolId }, input.held ?? reads);
+    const weeks = ruledWeeksOf(pairsOf(countedByRow, apart))([item.lesson.id, ...leaving, ...(item.alongside ?? []).map((other) => other.id)]);
     const landing: CapLesson = { startDate: dayText(candidate.startDate), endDate: dayText(candidate.endDate), recurrence: candidate.recurrence ?? null };
     for (const groupId of groups) {
-      const standing = entries.filter((entry) => entry.groupIds.includes(groupId));
-      const beside = (item.alongside ?? [])
-        .filter((other) => other.studentGroupId === groupId || other.extraGroups.some((extra) => extra.studentGroupId === groupId))
-        .map((other): CapLesson => ({ startDate: dayText(other.startDate), endDate: dayText(other.endDate), recurrence: other.recurrence }));
-      const after: CapLesson[] = [...standing.filter((entry) => !leaving.has(entry.id)), ...beside, landing];
-      if (after.length <= cap) continue;
-      const all = [...standing, ...after];
-      if (weeksOfTheYear === undefined && all.some(isDatedLesson)) {
-        const year = await reads.once(`lunchYear|${world.academicYearId}`, () => readYearSchoolDays(tx, world.academicYearId));
-        weeksOfTheYear = year ? capWeeksOfYear(year) : null;
+      let count: number | null = null;
+      for (const week of weeks) {
+        const standing = entries.filter((entry) => !week.skips(entry.id) && entry.groupIds.includes(groupId));
+        const beside = (item.alongside ?? [])
+          .filter((other) => !week.skips(other.id) && (other.studentGroupId === groupId || other.extraGroups.some((extra) => extra.studentGroupId === groupId)))
+          .map((other): CapLesson => ({ startDate: dayText(other.startDate), endDate: dayText(other.endDate), recurrence: other.recurrence }));
+        const lands = item.lesson.id === null || !week.skips(item.lesson.id);
+        const after: CapLesson[] = [...standing.filter((entry) => !leaving.has(entry.id)), ...beside, ...(lands ? [landing] : [])];
+        if (after.length <= cap) continue;
+        const all = [...standing, ...after];
+        if (weeksOfTheYear === undefined && all.some(isDatedLesson)) {
+          const year = await reads.once(`lunchYear|${world.academicYearId}`, () => readYearSchoolDays(tx, world.academicYearId));
+          weeksOfTheYear = year ? capWeeksOfYear(year) : null;
+        }
+        const held = dayCapPassed(standing, after, cap, day, capWeeksFor(all, () => weeksOfTheYear ?? null));
+        if (held !== null && (count === null || held > count)) count = held;
       }
-      const count = dayCapPassed(standing, after, cap, day, capWeeksFor(all, () => weeksOfTheYear ?? null));
       if (count !== null) hits.push({ index, groupId, count });
     }
   }
@@ -163,6 +172,30 @@ export async function readCapDays(tx: PrismaClient, world: Pick<JudgeWorld, 'aca
 }
 
 /**
+ * The weeks a rule is held in for a change that turned `before` into `after`, each state read by its own pairing. A lesson that does not stand in one as it stands in the other is moved.
+ */
+export function weeksOfChange(before: ReadonlyMap<number, DayEntry[]>, after: ReadonlyMap<number, DayEntry[]>): Array<{ before: RuledWeek; after: RuledWeek }> {
+  const read = (state: ReadonlyMap<number, DayEntry[]>) => {
+    const stands = new Map<string, string>();
+    const pairs: Pair[] = [];
+    for (const [day, entries] of state) {
+      for (const entry of entries) {
+        if (entry.pair) pairs.push(entry.pair);
+        stands.set(`${entry.id}|${day}|${entry.startMinutes}|${entry.endMinutes}|${entry.startDate}|${entry.endDate}|${entry.recurrence}|${entry.groupIds.join()}`, entry.id);
+      }
+    }
+    return { stands, pairs };
+  };
+  const had = read(before);
+  const has = read(after);
+  const moved = [[had, has], [has, had]].flatMap(([one, other]) => [...one!.stands].filter(([signature]) => !other!.stands.has(signature)).map(([, id]) => id));
+  const was = ruledWeeksOf(had.pairs)(moved);
+  const is = ruledWeeksOf(has.pairs)(moved);
+  // A state with one week has pairs that all say the same: its one week is both.
+  return Array.from({ length: Math.max(was.length, is.length) }, (_, at) => ({ before: was[at] ?? was[0]!, after: is[at] ?? is[0]! }));
+}
+
+/**
  * The days a change of many lessons brought past "Max lektioner per dag" (DAY_CAP_PASSED), asked of the finished week against the week as it stood and not of each lesson as it was written: a
  * swap of two days is no day brought past the cap, though the first of the two writes holds one too many for a moment.
  */
@@ -176,18 +209,23 @@ export async function dayCapBrought(
 ): Promise<DayRuleWarning[]> {
   let weeksOfTheYear: readonly CapWeek[] | null | undefined;
   const hits: Array<{ groupId: string; day: number; count: number }> = [];
+  const weeks = weeksOfChange(before, after);
   for (const [day, entries] of after) {
     const had = before.get(day) ?? [];
     for (const groupId of new Set(entries.flatMap((entry) => entry.groupIds))) {
-      const now = entries.filter((entry) => entry.groupIds.includes(groupId));
-      if (now.length <= cap) continue;
-      const was = had.filter((entry) => entry.groupIds.includes(groupId));
-      const all = [...was, ...now];
-      if (weeksOfTheYear === undefined && all.some(isDatedLesson)) {
-        const year = await reads.once(`lunchYear|${world.academicYearId}`, () => readYearSchoolDays(tx, world.academicYearId));
-        weeksOfTheYear = year ? capWeeksOfYear(year) : null;
+      let count: number | null = null;
+      for (const week of weeks) {
+        const now = entries.filter((entry) => !week.after.skips(entry.id) && entry.groupIds.includes(groupId));
+        if (now.length <= cap) continue;
+        const was = had.filter((entry) => !week.before.skips(entry.id) && entry.groupIds.includes(groupId));
+        const all = [...was, ...now];
+        if (weeksOfTheYear === undefined && all.some(isDatedLesson)) {
+          const year = await reads.once(`lunchYear|${world.academicYearId}`, () => readYearSchoolDays(tx, world.academicYearId));
+          weeksOfTheYear = year ? capWeeksOfYear(year) : null;
+        }
+        const held = dayCapPassed(was, now, cap, day, capWeeksFor(all, () => weeksOfTheYear ?? null));
+        if (held !== null && (count === null || held > count)) count = held;
       }
-      const count = dayCapPassed(was, now, cap, day, capWeeksFor(all, () => weeksOfTheYear ?? null));
       if (count !== null) hits.push({ groupId, day, count });
     }
   }

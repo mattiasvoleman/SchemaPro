@@ -11,6 +11,7 @@ import {
   reconcilableRowsSql,
 } from '../calendar/propagate-template';
 import { coTeacherOf, writeCollectedTeachers, type TeacherWrites } from '../calendar/lesson-teacher-rows';
+import { keptOffRows } from '../cover/cover-decisions';
 import { holdRowsForCarry, readRowsAhead } from '../calendar/hold-lesson-rows';
 import { isoWeekday } from '../calendar/publish-days';
 import type { GateEntry } from './publication-gates';
@@ -758,6 +759,9 @@ export async function adoptedRowsFollowTheirLesson(
   const coTeacher = adopted.filter((item) => item.was.coTeacherId !== item.now.coTeacherId);
   const room = adopted.filter((item) => item.was.roomId !== item.now.roomId);
   const stamp = new Date().toISOString();
+  // Who a day's decision has taken off a row is not put back on it (teacherFollow): a lesson that names them is, for that row, a lesson that names nobody there.
+  const keptOff = await keptOffRows(tx, [...new Set([...teacher, ...coTeacher].map((item) => item.id))]);
+  const keptFrom = (id: string, teacherId: string | null): boolean => teacherId !== null && keptOff.get(id)?.has(teacherId) === true;
   // The co-teacher by the lead's rule, its assignment taken off before the lead is given (whoever takes over as lead is then not on the row twice) and the new one put there
   // after it (whoever stops being lead is then free to be it). The statements that put someone there ask whether the place is empty, as teacherFollow does: the one taken off
   // here, and one a day's decision had emptied. Dropped with nobody in their place, a co-teacher stays on a row whose lead a decision took off (they may be holding it), and
@@ -765,7 +769,12 @@ export async function adoptedRowsFollowTheirLesson(
   await inChunks(coTeacher, (chunk) =>
     withoutNestedLoops(tx, () => {
       const ids = chunk.map((item) => item.id);
-      const holds = chunk.map((item) => item.now.coTeacherId === null && item.now.teacherId !== null && item.was.teacherId === item.now.teacherId);
+      const holds = chunk.map(
+        (item) =>
+          item.now.teacherId !== null &&
+          (item.now.coTeacherId === null || keptFrom(item.id, item.now.coTeacherId)) &&
+          (item.was.teacherId === item.now.teacherId || keptFrom(item.id, item.now.teacherId)),
+      );
       return tx.$executeRaw(Prisma.sql`
         DELETE FROM "CalendarLessonTeachers" t
          USING unnest(${ids}::uuid[], ${chunk.map((item) => item.was.coTeacherId)}::uuid[], ${holds}::boolean[]) AS v("id", "was", "holds"), "CalendarLessons" c
@@ -790,7 +799,7 @@ export async function adoptedRowsFollowTheirLesson(
            AND NOT EXISTS (SELECT 1 FROM "CalendarLessonTeachers" s WHERE s."calendarLessonId" = c."id" AND s."role" = 'SUBSTITUTE')
       `);
       // The new lead takes every place no lead holds (the statements below ask); another lead given for the day stays.
-      const give = chunk.filter((item) => item.now.teacherId !== null);
+      const give = chunk.filter((item) => item.now.teacherId !== null && !keptFrom(item.id, item.now.teacherId));
       if (give.length === 0) return;
       // Who takes over as lead is listed once: their co-teacher assignment goes (a lesson whose two teachers changed places has had it taken above).
       await tx.$executeRaw(Prisma.sql`
@@ -812,7 +821,7 @@ export async function adoptedRowsFollowTheirLesson(
       `);
     }),
   );
-  await inChunks(coTeacher.filter((item) => item.now.coTeacherId !== null), (chunk) =>
+  await inChunks(coTeacher.filter((item) => item.now.coTeacherId !== null && !keptFrom(item.id, item.now.coTeacherId)), (chunk) =>
     withoutNestedLoops(tx, () =>
       tx.$executeRaw(Prisma.sql`
         INSERT INTO "CalendarLessonTeachers" ("schoolId", "calendarLessonId", "teacherId", "role")
