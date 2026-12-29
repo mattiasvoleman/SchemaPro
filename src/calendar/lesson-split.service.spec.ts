@@ -117,6 +117,13 @@ describe('LessonSplitService', () => {
     expect(tx.masterLesson.update).not.toHaveBeenCalled();
   });
 
+  it('refuses a lesson on the tray also when many are cut at once (splitManyIn), and writes nothing', async () => {
+    tx.masterLesson.findMany.mockResolvedValue([lesson({ isParked: true })]);
+    await expect(service.splitManyIn(tx as never, [LESSON], '2026-11-02', user)).rejects.toMatchObject({ status: 409, response: expect.objectContaining({ code: 'SPLIT_PARKED' }) });
+    expect(tx.masterLesson.createMany).not.toHaveBeenCalled();
+    expect(tx.masterLesson.updateMany).not.toHaveBeenCalled();
+  });
+
   it('refuses a lesson that is a member of a parallel block, with the block named, and writes nothing (SPLIT_BLOCK)', async () => {
     world({
       block: [

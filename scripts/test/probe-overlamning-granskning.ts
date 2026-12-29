@@ -618,6 +618,24 @@ async function main(): Promise<void> {
     assert.deepEqual(rows.map((row) => (row.meta as { subjectName: string }).subjectName.replace(`${s.slug} `, '')), ['spr0']);
   });
 
+  await check('(gr-as) en klippt lektion har sina namngivna elever på båda halvorna', async () => {
+    const { s, matteLesson } = await two('namngivna');
+    await owner.masterLessonStudent.create({ data: { schoolId: s.schoolId, masterLessonId: matteLesson, studentId: s.pupils[0]! } });
+    const { view } = await run(s, monday(10));
+    assert.equal(view.status, 'DONE', `${view.status} ${view.errorCode}`);
+    const named = await owner.masterLessonStudent.findMany({ where: { schoolId: s.schoolId }, select: { masterLessonId: true } });
+    assert.equal(new Set(named.map((row) => row.masterLessonId)).size, 2);
+  });
+
+  await check('(gr-at) i Utkast står kalenderraderna kvar på den gamla halvan tills läsåret publiceras', async () => {
+    const { s, matteLesson } = await two('utkastrader');
+    const row = await owner.calendarLesson.findFirstOrThrow({ where: { masterLessonId: matteLesson, date: day(monday(12)) }, select: { id: true } });
+    await drafts.switchMode('DRAFT', s.admin);
+    const { view } = await run(s, monday(10));
+    assert.equal(view.status, 'DONE', `${view.status} ${view.errorCode}`);
+    assert.equal((await owner.calendarLesson.findUniqueOrThrow({ where: { id: row.id }, select: { masterLessonId: true } })).masterLessonId, matteLesson);
+  });
+
   await check('(gr-q) en delad posts förläggningar följer läraren, och Ångra allt ger tillbaka dem', async () => {
     const s = await school('delad');
     const post = await s.post('7A', 'matte', s.A, { lessonsPerWeek: 3 });
