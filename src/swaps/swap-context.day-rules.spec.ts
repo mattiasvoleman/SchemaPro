@@ -1,3 +1,4 @@
+import { countedByRowOf } from '../common/placement-locks';
 import { makeWorld } from './__fixtures__/swap-world';
 import { SwapContext, weekRuleParams } from './swap-context';
 import type { SwapData } from './swap-snapshot';
@@ -87,19 +88,28 @@ describe('"Max lektioner per dag", on the board', () => {
     expect(withRow.boardRefusal({ lesson: brick, to: slot(1, 660) })).toBe('DAY_CAP');
   });
 
-  it('counts a lesson written from a förläggning once with its row, and a row of another subject or term for itself', () => {
+  it('counts a lesson written from a förläggning once with its row, and a row of another subject for itself', () => {
     const autumn = { startDate: '2026-08-17', endDate: '2026-12-18' };
     const written = lessonOf('W', 'c1', 1, 540, { placedOnly: true, ...autumn });
     const rowOf = (subjectId: string, window: { startDate: string; endDate: string }) => ({ id: 'row:p', dayOfWeek: 1, startMinutes: 540, endMinutes: 600, groupIds: ['c1'], subjectId, window: { ...window, recurrence: 'ALL_WEEKS' as const } });
     const year = { startDate: '2026-08-17', endDate: '2027-06-11' };
-    const refusal = (row: ReturnType<typeof rowOf>) => contextOf([written], { maxLessonsPerDay: 2, rasts: [], placementLocks: [row], year }, [brick]).boardRefusal({ lesson: brick, to: slot(1, 660) });
+    const pairedWith = (row: ReturnType<typeof rowOf>) => ({
+      placementLocks: [row],
+      countedByRow: countedByRowOf([row], [{ id: 'W', dayOfWeek: 1, groupId: 'c1', subjectId: written.subjectId, startMinutes: 540, endMinutes: 600, recurrence: 'ALL_WEEKS', ...autumn, teacherId: written.teacherId, coTeacherId: null, parked: false }]),
+    });
+    const refusal = (row: ReturnType<typeof rowOf>) => contextOf([written], { maxLessonsPerDay: 2, rasts: [], ...pairedWith(row), year }, [brick]).boardRefusal({ lesson: brick, to: slot(1, 660) });
     expect(refusal(rowOf('s1', autumn))).toBeNull();
     expect(refusal(rowOf('s2', autumn))).toBe('DAY_CAP');
-    // The row of the spring term holds no day of the autumn's, so the brick, which runs every week, meets one of them at a time.
-    expect(refusal(rowOf('s1', { startDate: '2027-01-11', endDate: '2027-06-11' }))).toBeNull();
-    expect(
-      contextOf([written], { maxLessonsPerDay: 1, rasts: [], placementLocks: [rowOf('s1', { startDate: '2027-01-11', endDate: '2027-06-11' })], year }, [brick]).boardRefusal({ lesson: brick, to: slot(1, 660) }),
-    ).toBe('DAY_CAP');
+  });
+
+  it('counts a lesson left behind by a förläggning that was moved on the row’s day, and not on the day it stands', () => {
+    // Written on Monday 09.00, and the förläggning moved to Tuesday 09.00 since.
+    const written = lessonOf('W', 'c1', 1, 540, { placedOnly: true });
+    const row = { id: 'row:p', dayOfWeek: 2, startMinutes: 540, endMinutes: 600, groupIds: ['c1'], subjectId: written.subjectId };
+    const held = contextOf([a, written], { maxLessonsPerDay: 2, rasts: [], placementLocks: [row], countedByRow: new Map([['W', 'row:p']]) }, [brick]);
+    expect(held.boardRefusal({ lesson: brick, to: slot(1, 660) })).toBeNull();
+    const two = contextOf([a, written, lessonOf('B', 'c1', 2, 480)], { maxLessonsPerDay: 2, rasts: [], placementLocks: [row], countedByRow: new Map([['W', 'row:p']]) }, [brick]);
+    expect(two.boardRefusal({ lesson: brick, to: slot(2, 660) })).toBe('DAY_CAP');
   });
 
   it('refuses a set of two that together fill a day past it, though neither does alone, and not an own change', () => {

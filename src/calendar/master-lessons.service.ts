@@ -86,7 +86,7 @@ import { readHandoverEntries } from '../teacher-handover/handover-history.read';
 import { storedSharesOf } from '../resources/requirement-shares';
 import { dayRuleWarningsOf, type DayRuleWarning } from './day-rules-judge';
 import { rastBeforeWarnings } from '../swaps/week-rules-of-a-write';
-import { unwrittenInWeek } from './week-placements';
+import { weekWithRows } from './week-placements';
 import { gradeNumberingOf, judgeLessons, lunchWarningsOf, placementChanged, type JudgedCandidate, type LessonJudgement, type LunchWarning, type MoveJudgement } from './lesson-judge';
 import { exemptionsOf, keepExemptions, type ExemptableRule } from './lesson-exemption';
 import { audienceChanged, audienceRecipients, audienceUnderLock, rewriteAudience, type Audience } from './lesson-audience';
@@ -2694,19 +2694,14 @@ export class MasterLessonsService {
             recurrence: true,
             startDate: true,
             endDate: true,
-            // Which of them stand for a förläggning (week-placements.ts).
-            studentGroupId: true,
-            subjectId: true,
+            // What a förläggning is compared with (week-placements.ts).
             startTime: true,
             endTime: true,
-            fromPlacement: true,
-            isGenerated: true,
-            _count: { select: { extraGroups: true, participants: true } },
           },
         });
     const name = requirementName(post.subjectName, post.groupName);
-    // A förläggning with a room that no lesson stands for counts as the board counts it: the next Generera lays it there.
-    const placed = await unwrittenInWeek(
+    // A förläggning counts as the board counts it: the next Generera lays it where its row says, and the lesson written from it is not counted beside it.
+    const counted = await weekWithRows(
       tx,
       { academicYearId: lesson.academicYearId, schoolId },
       week,
@@ -2716,14 +2711,14 @@ export class MasterLessonsService {
     return distributionBreaches(
       rule,
       [
-        ...week.map((row) => ({
+        ...counted.week.map((row) => ({
           id: row.id,
           dayOfWeek: row.dayOfWeek,
           recurrence: row.recurrence,
           startDate: toDateStringOrNull(row.startDate),
           endDate: toDateStringOrNull(row.endDate),
         })),
-        ...placed,
+        ...counted.placed,
       ],
       new Set([lesson.id]),
     ).map((breach) => distributionWarning(breach, name));
@@ -2862,15 +2857,9 @@ export class MasterLessonsService {
             recurrence: true,
             startDate: true,
             endDate: true,
-            // Which of them stand for a förläggning (week-placements.ts).
-            studentGroupId: true,
-            subjectId: true,
-            fromPlacement: true,
-            isGenerated: true,
-            _count: { select: { extraGroups: true, participants: true } },
           },
         });
-    const placed = await unwrittenInWeek(
+    const counted = await weekWithRows(
       tx,
       { academicYearId, schoolId: requireSchoolId(user) },
       week,
@@ -2880,7 +2869,7 @@ export class MasterLessonsService {
     const told: Array<{ breach: TeacherDayBreach | TeacherTimesBreach; role: TeacherDayRole; on: TeacherDayLesson[] }> = [];
     const postsTold: string[] = [];
     const theirs = (teacherId: string) => [
-      ...week
+      ...counted.week
         .filter((row) => row.teacherId === teacherId || row.coTeacherId === teacherId)
         .map((row) => ({
           id: row.id,
@@ -2891,7 +2880,7 @@ export class MasterLessonsService {
           startDate: toDateStringOrNull(row.startDate),
           endDate: toDateStringOrNull(row.endDate),
         })),
-      ...placed.filter((row) => row.teacherId === teacherId || row.coTeacherId === teacherId),
+      ...counted.placed.filter((row) => row.teacherId === teacherId || row.coTeacherId === teacherId),
     ];
     const tell = (teacherId: string, breach: TeacherDayBreach | TeacherTimesBreach) => {
       const involved = edited.filter((lesson) => breach.lessonIds.includes(lesson.id));

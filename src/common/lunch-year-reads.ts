@@ -1,18 +1,19 @@
 import { Prisma, type LessonRecurrence, type PrismaClient } from '@prisma/client';
 import { toNioarigSpan, type GradeNumbering } from './grade-numbering';
-import { placementLockOfRow, type PlacementLock } from './placement-locks';
+import { countedByRowOf, placementLockOfRow, type PlacementLock, type WrittenLesson } from './placement-locks';
 
 /*
  * WHAT THE LUNCH RULE READS OF A SCHOOL'S YEAR BESIDES ITS LESSONS, IN ONE STATEMENT (E7a, stängda timmar och ramtid).
  *
  * The judge's lunch read (calendar/lunch-break-reads.ts) asks the engine's question of one weekday, and the engine counts three things besides the locked lessons that narrow where a class's break
- * may start: the förläggningar with a room, which it is sent as locks of their own (placement-locks.ts), a class's own reservations (an undated UNAVAILABLE row of the class), the school's
+ * may start: the förläggningar, which it is sent as locks and pinned lessons of their own (placement-locks.ts), a class's own reservations (an undated UNAVAILABLE row of the class), the school's
  * frames (ramtider) and its servings (lunchsittningar), read with the classes' years (class-lunch.ts). The judge used to read the first and, only when it had a refusal to make, the second. The second and the third change the
  * answer in both directions (a frame that ends inside the window turns a landing that was let through into a refusal), so they are read before it, and read with the first, in the one statement
  * the first was read in: a hand edit, which asks the judge in every school with a lunch rule, costs the same number of statements as before, which is what a change of many lessons has a budget for.
  *
  * What is read, as the engine is sent it (optimization-proxy.service.ts):
- *   - the rows of the year that name a room (the `P` branch of the statement, as placementLockOfRow reads a row);
+ *   - the year's förläggningar, with a room or without, and the blocks' as one row per member (the `P` branches of the statement, as placementLockOfRow reads a row);
+ *   - the lessons Generera wrote from a förläggning that nothing else keeps (`W`), so that each is counted by its row and not beside it (countedByRowOf);
  *   - the school's undated UNAVAILABLE rows of a group (`STUDENT_GROUP`; the engine leaves out those of a teacher or a room, of a year range, and any with a date, for lunch);
  *   - the school's frames and its servings, school-wide;
  *   - the year's numbering of its stages, which the classes' years are stated against (frames are in NIOARIG).
@@ -40,6 +41,8 @@ export interface FrameRow {
 
 export interface LunchYearReads {
   placements: PlacementLock[];
+  /** The written lessons a row is counted for: the lesson's id and the row's (countedByRowOf). Such a lesson is not counted beside the row. */
+  countedByRow: ReadonlyMap<string, string>;
   reservations: ReservationRow[];
   frames: FrameRow[];
   /** The school's servings (lunchsittningar), school-wide: the years they hold (NIOARIG), the weekday (none: every teaching day) and the hours. */
@@ -48,7 +51,7 @@ export interface LunchYearReads {
 }
 
 interface Row {
-  kind: 'P' | 'R' | 'F' | 'S' | 'N';
+  kind: 'P' | 'W' | 'R' | 'F' | 'S' | 'N';
   id: string | null;
   dayOfWeek: number | null;
   startTime: Date | null;
@@ -67,6 +70,7 @@ interface Row {
 }
 
 const minutesOf = (time: Date): number => time.getUTCHours() * 60 + time.getUTCMinutes();
+const dayOf = (date: Date | null): string | null => (date == null ? null : date.toISOString().slice(0, 10));
 
 export async function readLunchYear(tx: PrismaClient, input: { academicYearId: string; schoolId: string }): Promise<LunchYearReads> {
   const { academicYearId, schoolId } = input;
@@ -76,7 +80,20 @@ export async function readLunchYear(tx: PrismaClient, input: { academicYearId: s
            (CASE WHEN EXISTS (SELECT 1 FROM "TeachingRequirementShares" d WHERE d."requirementId" = r."id") THEN p."teacherId" ELSE r."teacherId" END)::text AS "teacherId", r."coTeacherId"::text AS "coTeacherId"
       FROM "TeachingRequirementPlacements" p
       JOIN "TeachingRequirements" r ON r."id" = p."requirementId" AND r."schoolId" = p."schoolId"
-     WHERE r."academicYearId" = ${academicYearId}::uuid AND p."roomId" IS NOT NULL
+     WHERE r."academicYearId" = ${academicYearId}::uuid
+    UNION ALL
+    SELECT 'P', bp."id"::text || ':' || r."id"::text, bp."dayOfWeek", bp."startTime", NULL::time, bp."minutes", bp."recurrence"::text,
+           r."studentGroupId"::text, r."startDate", r."endDate", NULL::int, NULL::int, NULL::text, r."subjectId"::text, r."teacherId"::text, r."coTeacherId"::text
+      FROM "TeachingBlockPlacements" bp
+      JOIN "TeachingRequirements" r ON r."blockId" = bp."blockId" AND r."schoolId" = bp."schoolId"
+     WHERE bp."academicYearId" = ${academicYearId}::uuid
+    UNION ALL
+    SELECT 'W', m."id"::text, m."dayOfWeek", m."startTime", m."endTime", NULL::int, m."recurrence"::text, m."studentGroupId"::text, m."startDate", m."endDate",
+           CASE WHEN m."isParked" THEN 1 ELSE 0 END, NULL::int, NULL::text, m."subjectId"::text, m."teacherId"::text, m."coTeacherId"::text
+      FROM "MasterLessons" m
+     WHERE m."schoolId" = ${schoolId}::uuid AND m."academicYearId" = ${academicYearId}::uuid AND m."fromPlacement" AND m."isGenerated"
+       AND NOT EXISTS (SELECT 1 FROM "MasterLessonGroups" g WHERE g."masterLessonId" = m."id")
+       AND NOT EXISTS (SELECT 1 FROM "MasterLessonStudents" t WHERE t."masterLessonId" = m."id")
     UNION ALL
     SELECT 'R', c."id"::text, c."dayOfWeek", c."startTime", c."endTime", NULL::int, NULL::text, c."studentGroupId"::text, NULL::date, NULL::date, NULL::int, NULL::int, NULL::text, NULL::text, NULL::text, NULL::text
       FROM "AvailabilityConstraints" c
@@ -94,10 +111,17 @@ export async function readLunchYear(tx: PrismaClient, input: { academicYearId: s
       FROM "AcademicYears" y
      WHERE y."id" = ${academicYearId}::uuid
      ORDER BY 1, 2`);
-  const out: LunchYearReads = { placements: [], reservations: [], frames: [], servings: [], numbering: null };
+  const out = { placements: [] as PlacementLock[], reservations: [] as ReservationRow[], frames: [] as FrameRow[], servings: [] as FrameRow[], numbering: null as GradeNumbering | null };
+  const written: WrittenLesson[] = [];
   for (const row of rows ?? []) {
     if (row.kind === 'P') {
       out.placements.push(placementLockOfRow({ id: row.id!, dayOfWeek: row.dayOfWeek!, startTime: row.startTime!, minutes: row.minutes!, recurrence: row.recurrence!, studentGroupId: row.studentGroupId!, ...(row.subjectId ? { subjectId: row.subjectId } : {}), teacherId: row.teacherId, coTeacherId: row.coTeacherId, startDate: row.startDate, endDate: row.endDate }));
+    } else if (row.kind === 'W') {
+      // `low` is a frame's lowest year in an 'F' row and whether the lesson is on the tray in a 'W' row.
+      written.push({
+        id: row.id!, dayOfWeek: row.dayOfWeek!, groupId: row.studentGroupId!, subjectId: row.subjectId!, startMinutes: minutesOf(row.startTime!), endMinutes: minutesOf(row.endTime!), recurrence: row.recurrence!,
+        startDate: dayOf(row.startDate), endDate: dayOf(row.endDate), teacherId: row.teacherId ?? null, coTeacherId: row.coTeacherId ?? null, parked: row.low === 1,
+      });
     } else if (row.kind === 'R') {
       out.reservations.push({ groupId: row.studentGroupId!, dayOfWeek: row.dayOfWeek, startMinutes: minutesOf(row.startTime!), endMinutes: minutesOf(row.endTime!) });
     } else if (row.kind === 'F') {
@@ -109,7 +133,7 @@ export async function readLunchYear(tx: PrismaClient, input: { academicYearId: s
       out.numbering = row.numbering;
     }
   }
-  return out;
+  return { ...out, countedByRow: countedByRowOf(out.placements, written) };
 }
 
 /**

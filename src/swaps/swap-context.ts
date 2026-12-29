@@ -1,5 +1,5 @@
 import { toNioarigSpan } from '../common/grade-numbering';
-import { teachingLessonOfRow, unwrittenPlacements } from '../common/placement-locks';
+import { teachingLessonOfRow } from '../common/placement-locks';
 import { hasDistributionRule, type DistributionRule } from '../common/subject-distribution';
 import { NO_TEACHER_DAY_RULE, type TeacherDayRule, type TeachingLesson } from '../common/teacher-day';
 import { teacherTimesWorsened, type ClosedTime, type TeacherTimesLesson, type TeacherTimesRule, type TeacherTimesWorse } from '../common/teacher-times';
@@ -16,7 +16,6 @@ import { corridorOfSpan, marginPastTheDay } from './changeover';
 import { lunchBreakRuleOfData, type LunchBreakRule } from './lunch-break';
 import { frameWindow, type GapConstraint, type GapSpan } from './swap-gaps';
 import { buildSoftMeasure, type SoftMeasure } from './swap-soft';
-import type { PlacementLock } from '../common/placement-locks';
 import type { SwapData } from './swap-snapshot';
 import { buildUnits, weeksMeet } from './swap-units';
 import type {
@@ -243,7 +242,7 @@ export class SwapContext {
       }
     }
 
-    for (const row of data.maxLessonsPerDay == null ? [] : this.unwrittenPlacements()) {
+    for (const row of data.maxLessonsPerDay == null ? [] : data.placementLocks) {
       const recurrence = row.window?.recurrence ?? 'ALL_WEEKS';
       for (const groupId of row.groupIds) {
         const key = `${groupId}|${row.dayOfWeek}`;
@@ -615,7 +614,7 @@ export class SwapContext {
 
   /**
    * The first post or teacher whose week the landings make worse (common/week-rules.ts), the lessons in `leaving` gone from where they stood, or null. A post's lessons are those of its
-   * class and subject; a teacher's those they lead or co-teach. A förläggning with a room that is not written in as a lesson counts, as the generator counts it (it sends the row as a lock).
+   * class and subject; a teacher's those they lead or co-teach. Every förläggning counts where its row says, as the generator counts it, and the lesson written from it is not counted beside it (placement-locks.ts).
    */
   weekRulesPassedBy(landings: readonly WeekLanding[], leaving: ReadonlySet<string>): WeekRuleBreach | null {
     const facts = this.weekFacts();
@@ -623,6 +622,7 @@ export class SwapContext {
     const posts = new Map<string, { groupId: string; subjectId: string; arriving: TeachingLesson[] }>();
     const teachers = new Map<string, TeacherTimesLesson[]>();
     for (const { lesson, to } of landings) {
+      if (this.countedByRow(lesson.id)) continue;
       const arrival = { ...teachingLessonOf(lesson, to), afterMinutes: this.corridorOfGroup(lesson.studentGroupId) };
       const key = `${lesson.studentGroupId}:${lesson.subjectId}`;
       if (facts.posts.has(key)) {
@@ -679,9 +679,10 @@ export class SwapContext {
     };
     // A lesson takes its corridor after it, as the generator pads the lessons it places; a förläggning is sent as a lock, which it pads not.
     for (const lesson of data.lessons) {
+      if (this.countedByRow(lesson.id)) continue;
       hold({ ...teachingLessonOf(lesson, lesson), afterMinutes: this.corridorOfGroup(lesson.studentGroupId) }, lesson.studentGroupId, lesson.subjectId, [lesson.teacherId, lesson.coTeacherId]);
     }
-    for (const row of this.unwrittenPlacements()) {
+    for (const row of data.placementLocks) {
       const entry = teachingLessonOfRow(row);
       for (const groupId of row.groupIds) hold(entry, groupId, row.subjectId, [row.teacherId ?? null, row.coTeacherId ?? null]);
     }
@@ -700,12 +701,12 @@ export class SwapContext {
     ];
   }
 
-  /** A förläggning with a room that is not on the board as the lesson written from it (the engine is sent the row in that lesson's place, placement-locks.ts). */
-  private unwrittenPlacements(): PlacementLock[] {
-    return unwrittenPlacements(
-      this.data.placementLocks,
-      this.data.lessons.filter((lesson) => lesson.placedOnly === true),
-    );
+  /**
+   * Whether a förläggning is counted for the lesson (a lesson Generera wrote from one; common/placement-locks.ts): the rules count the row and not the lesson, wherever the lesson stands or lands.
+   * The clash rule reads the lesson, which stands where it stands.
+   */
+  private countedByRow(lessonId: string): boolean {
+    return this.data.countedByRow?.has(lessonId) === true;
   }
 
   /**
@@ -740,7 +741,7 @@ export class SwapContext {
     if (!this.asksBefore || landings.length === 0) return;
     const gone: SwapLesson[] = [];
     for (const id of leaving) {
-      const lesson = this.unplacedIds.has(id) ? undefined : this.lessonById.get(id);
+      const lesson = this.unplacedIds.has(id) || this.countedByRow(id) ? undefined : this.lessonById.get(id);
       if (lesson) gone.push(lesson);
     }
     if (gone.length === 0 && landings.every(({ to }) => to.startMinutes < this.firstAskedEnd)) return;
@@ -762,7 +763,7 @@ export class SwapContext {
       if (stretches.length === 0) continue;
       const members = this.sharersOf(groupId);
       const holds = (lesson: { studentGroupId: string; extraGroupIds: readonly string[] }) => [lesson.studentGroupId, ...lesson.extraGroupIds].some((id) => members.has(id));
-      const arriving = landings.filter(({ lesson, to }) => to.dayOfWeek === dayOfWeek && holds(lesson));
+      const arriving = landings.filter(({ lesson, to }) => to.dayOfWeek === dayOfWeek && !this.countedByRow(lesson.id) && holds(lesson));
       // A break is lost only by a lesson that arrives after it, or one that leaves the stretch before it: every other day is as it was.
       const asked = stretches.filter(
         (stretch) =>
@@ -832,8 +833,8 @@ export class SwapContext {
         if (list) list.push(entry);
         else days.set(key, [entry]);
       };
-      for (const lesson of this.data.lessons) for (const group of [lesson.studentGroupId, ...lesson.extraGroupIds]) hold(group, teachingLessonOf(lesson, lesson));
-      for (const row of this.unwrittenPlacements()) for (const group of row.groupIds) hold(group, teachingLessonOfRow(row));
+      for (const lesson of this.data.lessons) if (!this.countedByRow(lesson.id)) for (const group of [lesson.studentGroupId, ...lesson.extraGroupIds]) hold(group, teachingLessonOf(lesson, lesson));
+      for (const row of this.data.placementLocks) for (const group of row.groupIds) hold(group, teachingLessonOfRow(row));
       this.groupDays = days;
     }
     return this.groupDays.get(`${groupId}|${dayOfWeek}`) ?? [];
@@ -886,6 +887,7 @@ export class SwapContext {
     if (cap === null) return [];
     const arriving = new Map<string, { groupId: string; dayOfWeek: number; lessons: SwapLesson[] }>();
     for (const { lesson, to } of landings) {
+      if (this.countedByRow(lesson.id)) continue;
       for (const groupId of new Set([lesson.studentGroupId, ...lesson.extraGroupIds])) {
         const key = `${groupId}|${to.dayOfWeek}`;
         const entry = arriving.get(key) ?? { groupId, dayOfWeek: to.dayOfWeek, lessons: [] };
@@ -895,7 +897,7 @@ export class SwapContext {
     }
     const found: DayCapBreach[] = [];
     for (const [key, { groupId, dayOfWeek, lessons }] of arriving) {
-      const standing = this.byGroupDay.get(key) ?? [];
+      const standing = (this.byGroupDay.get(key) ?? []).filter((lesson) => !this.countedByRow(lesson.id));
       const rows = this.rowsByGroupDay.get(key) ?? [];
       const after: CapLesson[] = [...standing.filter((lesson) => !leaving.has(lesson.id)), ...rows, ...lessons];
       if (after.length <= cap) continue;

@@ -1,41 +1,35 @@
 import type { LessonRecurrence, PrismaClient } from '@prisma/client';
-import { readLunchYear } from '../common/lunch-year-reads';
-import { teachingLessonOfRow, unwrittenPlacements, type PlacementLock } from '../common/placement-locks';
+import { readLunchYear, type LunchYearReads } from '../common/lunch-year-reads';
+import { teachingLessonOfRow, type PlacementLock } from '../common/placement-locks';
 import type { TeachingLesson } from '../common/teacher-day';
 
 /*
- * THE FÖRLÄGGNINGAR A WEEK HOLDS THOUGH NO LESSON STANDS FOR THEM, AS THE WARNINGS OF A WRITE COUNT THEM (L2d).
+ * THE FÖRLÄGGNINGAR A WEEK HOLDS, AS THE WARNINGS OF A WRITE COUNT THEM (L2d, L2e).
  *
- * The engine is sent every förläggning with a room as a lock (common/placement-locks.ts), and the board counts in a post's ämnesfördelning and a teacher's day those that no lesson on it was
- * written from (swaps/swap-context.ts). A warning of an edit that left them out said nothing of a day the next Generera finds full. They are read in the statement the lunch rule reads them in,
- * once a transaction: a Ta in and Flera på en gång write many lessons, and nothing that writes lessons writes a förläggning.
+ * The engine holds every förläggning where its row says (common/placement-locks.ts), and the board counts each in a post's ämnesfördelning and a teacher's day (swaps/swap-context.ts). A warning of an
+ * edit that left them out said nothing of a day the next Generera finds full. They are read in the statement the lunch rule reads them in, once a transaction: a Ta in and Flera på en gång write many
+ * lessons, and nothing that writes lessons writes a förläggning.
  */
 
-/** A lesson of the week the warning reads: enough to tell whether it stands for a förläggning. Its classes and pupils come as counts, or as the rows a Ta in's batch keeps. */
+/** A lesson of the week the warning reads. */
 export interface WeekRow {
+  id: string;
   dayOfWeek: number;
-  studentGroupId: string;
-  subjectId: string;
   startTime: Date;
   endTime: Date;
   recurrence: LessonRecurrence;
   startDate: Date | null;
   endDate: Date | null;
-  fromPlacement?: boolean;
-  isGenerated?: boolean;
-  _count?: { extraGroups: number; participants: number };
-  extraGroups?: readonly unknown[];
-  participants?: readonly unknown[];
 }
 
-const PLACEMENTS = new WeakMap<object, Map<string, Promise<PlacementLock[]>>>();
+const YEARS = new WeakMap<object, Map<string, Promise<LunchYearReads>>>();
 
-function placementsOfYear(tx: PrismaClient, academicYearId: string, schoolId: string): Promise<PlacementLock[]> {
-  let years = PLACEMENTS.get(tx);
-  if (!years) PLACEMENTS.set(tx, (years = new Map()));
+function yearOf(tx: PrismaClient, academicYearId: string, schoolId: string): Promise<LunchYearReads> {
+  let years = YEARS.get(tx);
+  if (!years) YEARS.set(tx, (years = new Map()));
   let answer = years.get(academicYearId);
   if (!answer) {
-    answer = readLunchYear(tx, { academicYearId, schoolId }).then((reads) => reads.placements);
+    answer = readLunchYear(tx, { academicYearId, schoolId });
     years.set(academicYearId, answer);
     answer.catch(() => years.delete(academicYearId));
   }
@@ -44,31 +38,34 @@ function placementsOfYear(tx: PrismaClient, academicYearId: string, schoolId: st
 
 const minutes = (time: Date): number => time.getUTCHours() * 60 + time.getUTCMinutes();
 const day = (date: Date | null): string | null => (date === null ? null : date.toISOString().slice(0, 10));
-const linked = (row: WeekRow): number => (row._count ? row._count.extraGroups + row._count.participants : (row.extraGroups?.length ?? 0) + (row.participants?.length ?? 0));
+
+/** Whether the row stands where the lesson written from it does, in the same weeks: then it is that lesson to whoever asks about it. Whose day it counts in is the row's say. */
+const says = (row: PlacementLock, lesson: WeekRow): boolean =>
+  row.dayOfWeek === lesson.dayOfWeek &&
+  row.startMinutes === minutes(lesson.startTime) &&
+  row.endMinutes === minutes(lesson.endTime) &&
+  (row.window?.recurrence ?? 'ALL_WEEKS') === lesson.recurrence &&
+  (row.window?.startDate ?? null) === day(lesson.startDate) &&
+  (row.window?.endDate ?? null) === day(lesson.endDate);
 
 /**
- * The förläggningar of `wanted` that none of the week's lessons stands for, each as a lesson of the week and with whose it is. `week` holds every lesson that could stand for one: a post's
- * week, or a teacher's.
+ * A week's lessons and the förläggningar of `wanted`, each lesson counted once: `week` less the written lessons a row is counted for, and the rows as lessons of the week. A row that stands where
+ * its written lesson does goes under the lesson's id, so that an edit of that lesson is told of what the row is part of.
  */
-export async function unwrittenInWeek(
+export async function weekWithRows<Lesson extends WeekRow>(
   tx: PrismaClient,
   of: { academicYearId: string; schoolId: string },
-  week: readonly WeekRow[],
+  week: readonly Lesson[],
   wanted: (row: PlacementLock) => boolean,
-): Promise<Array<TeachingLesson & { teacherId: string | null; coTeacherId: string | null }>> {
-  const rows = (await placementsOfYear(tx, of.academicYearId, of.schoolId)).filter(wanted);
-  if (rows.length === 0) return [];
-  const stands = week
-    .filter((lesson) => lesson.fromPlacement === true && lesson.isGenerated === true && linked(lesson) === 0)
-    .map((lesson) => ({
-      dayOfWeek: lesson.dayOfWeek,
-      studentGroupId: lesson.studentGroupId,
-      subjectId: lesson.subjectId,
-      startMinutes: minutes(lesson.startTime),
-      endMinutes: minutes(lesson.endTime),
-      recurrence: lesson.recurrence,
-      startDate: day(lesson.startDate),
-      endDate: day(lesson.endDate),
-    }));
-  return unwrittenPlacements(rows, stands).map((row) => ({ ...teachingLessonOfRow(row), teacherId: row.teacherId ?? null, coTeacherId: row.coTeacherId ?? null }));
+): Promise<{ week: Lesson[]; placed: Array<TeachingLesson & { teacherId: string | null; coTeacherId: string | null }> }> {
+  const { placements, countedByRow } = await yearOf(tx, of.academicYearId, of.schoolId);
+  const rows = placements.filter(wanted);
+  const written = new Map(week.flatMap((lesson) => (countedByRow.has(lesson.id) ? [[countedByRow.get(lesson.id)!, lesson] as const] : [])));
+  return {
+    week: week.filter((lesson) => !countedByRow.has(lesson.id)),
+    placed: rows.map((row) => {
+      const lesson = written.get(row.id);
+      return { ...teachingLessonOfRow(row), ...(lesson && says(row, lesson) ? { id: lesson.id } : {}), teacherId: row.teacherId ?? null, coTeacherId: row.coTeacherId ?? null };
+    }),
+  };
 }

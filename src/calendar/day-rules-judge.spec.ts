@@ -52,7 +52,7 @@ interface World {
   cap?: number | null;
   rasts?: unknown[];
   lessons?: Array<ReturnType<typeof row>>;
-  /** Förläggningar with a room, as readLunchYear's one statement answers them. */
+  /** Förläggningar, and the lessons written from them ('W'), as readLunchYear's one statement answers them. */
   placements?: Array<Record<string, unknown>>;
 }
 
@@ -213,24 +213,43 @@ describe('"Max lektioner per dag"', () => {
     expect(undated['academicYear']!['findUnique']).not.toHaveBeenCalled();
   });
 
-  it('counts a förläggning with a room, and a lesson written from one once: the two are one lesson of the day', async () => {
+  const writtenRow = (over: Record<string, unknown> = {}) => ({ kind: 'W', id: 'w', dayOfWeek: 1, startTime: clock(8), endTime: clock(9), recurrence: 'ALL_WEEKS', studentGroupId: '7A', subjectId: 's', startDate: null, endDate: null, low: 0, ...over });
+
+  it('counts a förläggning, and the lesson written from it once: the two are one lesson of the day', async () => {
     const placement = { kind: 'P', id: 'p', dayOfWeek: 1, startTime: clock(8), minutes: 60, recurrence: 'ALL_WEEKS', studentGroupId: '7A', subjectId: 's', startDate: null, endDate: null };
     const written = row('w', '7A', at(8), at(9), { fromPlacement: true });
     const full = item(at(11), at(12));
     expect(await dayCapOfItem(world({ cap: 2, lessons: [row('b', '7A', at(9), at(10))], placements: [placement] }), full)).toHaveLength(1);
-    expect(await dayCapOfItem(world({ cap: 2, lessons: [written], placements: [placement] }), full)).toEqual([]);
+    expect(await dayCapOfItem(world({ cap: 2, lessons: [written], placements: [placement, writtenRow()] }), full)).toEqual([]);
   });
 
-  it('counts a förläggning of another subject or another term as a lesson of its own, though the class, the hours and the weeks are the same', async () => {
+  it('counts a lesson left behind by a förläggning that was moved on the row’s day and not on its own', async () => {
+    const moved = { kind: 'P', id: 'p', dayOfWeek: 2, startTime: clock(10), minutes: 60, recurrence: 'ALL_WEEKS', studentGroupId: '7A', subjectId: 's', startDate: null, endDate: null };
+    const tx = world({ cap: 2, lessons: [row('w', '7A', at(8), at(9), { fromPlacement: true })], placements: [moved, writtenRow()] });
+    tx['masterLesson']!['findMany']!.mockImplementation(async (args: { where: { dayOfWeek: number } }) => (args.where.dayOfWeek === 1 ? [row('w', '7A', at(8), at(9), { fromPlacement: true })] : []));
+    const days = await readCapDays(tx as unknown as PrismaClient, WORLD, [1, 2], new ConflictReads());
+    expect([days.get(1)!.length, days.get(2)!.length]).toEqual([0, 1]);
+  });
+
+  it('adds nothing to a day when a lesson its förläggning is counted for is put back', async () => {
+    const placement = { kind: 'P', id: 'p', dayOfWeek: 1, startTime: clock(8), minutes: 60, recurrence: 'ALL_WEEKS', studentGroupId: '7A', subjectId: 's', startDate: null, endDate: null };
+    const world2 = () => world({ cap: 2, lessons: [row('b', '7A', at(9), at(10))], placements: [placement, writtenRow({ id: 'moving', low: 1 })] });
+    expect(await dayCapOfItem(world2(), item(at(8), at(9)))).toEqual([]);
+    // Another lesson lands on the same day and hour: it is one more.
+    expect(await dayCapOfItem(world2(), item(at(8), at(9), { lesson: { id: 'other', studentGroupId: '7A', subjectId: 's' } }))).toHaveLength(1);
+  });
+
+  it('counts a förläggning of another subject as a lesson of its own, though the class, the hours and the weeks are the same, and a post’s written lesson once though its dates were changed', async () => {
     const autumn = { startDate: new Date(Date.UTC(2026, 7, 17)), endDate: new Date(Date.UTC(2026, 11, 18)) };
     const spring = { startDate: new Date(Date.UTC(2027, 0, 11)), endDate: new Date(Date.UTC(2027, 5, 11)) };
     const rowOf = (subjectId: string, window: { startDate: Date; endDate: Date }) => ({ kind: 'P', id: `p-${subjectId}`, dayOfWeek: 1, startTime: clock(8), minutes: 60, recurrence: 'ALL_WEEKS', studentGroupId: '7A', subjectId, ...window });
     const written = row('w', '7A', at(8), at(9), { fromPlacement: true, ...autumn });
     const read = (placement: Record<string, unknown>) =>
-      readCapDays(world({ cap: 2, lessons: [written], placements: [placement] }) as unknown as PrismaClient, WORLD, [1], new ConflictReads()).then((days) => days.get(1)!.length);
+      readCapDays(world({ cap: 2, lessons: [written], placements: [placement, writtenRow(autumn)] }) as unknown as PrismaClient, WORLD, [1], new ConflictReads()).then((days) => days.get(1)!.length);
     expect(await read(rowOf('s', autumn))).toBe(1);
     expect(await read(rowOf('other', autumn))).toBe(2);
-    expect(await read(rowOf('s', spring))).toBe(2);
+    // A post is one class's one subject in a year: a row of its with other dates is the post's, moved on since the lesson was written.
+    expect(await read(rowOf('s', spring))).toBe(1);
   });
 
   it('reads the lessons of the weekday that are not parked', async () => {

@@ -2,34 +2,33 @@ import type { LessonRecurrence } from '@prisma/client';
 import type { TeachingLesson } from './teacher-day';
 
 /*
- * FÖRLÄGGNINGAR SOM LÅS, LÄSTA SOM MOTORN FÅR DEM (g557 L-1 och L-7, g568 M-5).
+ * FÖRLÄGGNINGAR SOM LÅS, LÄSTA SOM MOTORN FÅR DEM (g557 L-1 och L-7, g568 M-5, L2e).
  *
- * A förläggning (a row of TeachingRequirementPlacements) is a lock to the engine when it names a room: Generera sends the ROW as a fixed lesson, whether or not a lesson has been written from it, and
- * with the post's class and dates and the row's own day, start, length and weeks. Without a room it is a pinned lesson, which the engine places itself, and a block's förläggning is a table of its own
- * and always a pin (placed-lessons.ts, lockedRowsOf). The lesson Generera writes from a row stands in the grundschema, locked and marked `fromPlacement`, and is not one of the lessons it keeps
- * (preserved-lessons.ts): the next Generera writes it again from the row, so the engine never reads it.
+ * Generera holds every förläggning where its row says, whether or not a lesson has been written from it: a row with a room is sent as a fixed lesson, one without a room as a pinned lesson (the
+ * engine chooses the room and holds the lesson to the school's rules), and a block's förläggning (TeachingBlockPlacements) as a pinned lesson of every member (placed-lessons.ts). So each row is
+ * read as a lesson standing at its day, start and length, in its weeks and its post's dates, with its class, subject and teachers.
  *
- * The two readers of the lunch rule that the engine's request must agree with, the judge's database read (calendar/lunch-break-reads.ts) and the world in memory (swaps/swap-snapshot.ts), read
- * what the engine is sent: the lessons Generera keeps, and these rows. A lesson written from a förläggning and kept by nothing else is no lock of its own to either. So a row that is not written in
- * yet, was moved after its lesson was written, or whose lesson was parked, is a lock where the row stands; a lesson whose row is gone or has no room is none.
+ * The lesson Generera writes from a row stands in the grundschema, locked and marked `fromPlacement`, and is not one of the lessons it keeps (preserved-lessons.ts): the next Generera writes it
+ * again from the row, so the engine never reads it. The row is counted for it, so it is not counted beside its row: countedByRowOf says which row each of them is counted by. A row that has not
+ * been written in, or whose lesson is parked, counts where it stands; a lesson whose row is gone counts as the lesson on the board it is (the lunch rule, as before, counts no written lesson).
  *
- * THE ROWS ARE READ IN ONE STATEMENT FOR THE WHOLE YEAR, by readLunchYear (lunch-year-reads.ts), with the school's other lunch reads: the judge asks in every school with a lunch rule, and a change of many
- * lessons has a budget of statements (mass-edit.dto.ts). This file holds the shape of a row and how it becomes a lock (placementLockOfRow), which that statement's reader applies.
+ * THE ROWS AND THE WRITTEN LESSONS ARE READ IN ONE STATEMENT FOR THE WHOLE YEAR, by readLunchYear (lunch-year-reads.ts), with the school's other lunch reads: the judge asks in every school with
+ * a lunch rule, and a change of many lessons has a budget of statements (mass-edit.dto.ts). This file holds the shape of a row, how it becomes a lock (placementLockOfRow) and the pairing.
  *
- * ONLY AN ADMINISTRATOR READS THE ROWS (g618 L-4). The table's select policy is the school's SCHOOL_ADMIN alone (teaching_requirement_placements_admin_select, migration
- * 20270207090000_forlagda_poster), and a caller of another role reads NO rows and no error: the judge and the world would then miss these locks and let a lesson take a class's only break
- * that the engine then refuses the week for. Every route that reaches them is SCHOOL_ADMIN today (master-lessons, calendar, mass-edit, lesson-split, swaps, board-fill), so a route opened to
- * another role must read them as the administrator, or not reach them.
+ * ONLY AN ADMINISTRATOR READS THE ROWS (g618 L-4). The tables' select policies are the school's SCHOOL_ADMIN alone (teaching_requirement_placements_admin_select, migration
+ * 20270207090000_forlagda_poster, and teaching_block_placements_admin_select, 20270218090000), and a caller of another role reads NO rows and no error: the judge and the world would then miss
+ * these locks and let a lesson take a class's only break that the engine then refuses the week for. Every route that reaches them is SCHOOL_ADMIN today (master-lessons, calendar, mass-edit,
+ * lesson-split, swaps, board-fill), so a route opened to another role must read them as the administrator, or not reach them.
  */
 
-/** A förläggning with a room as a lock of its weekday: the shape the lunch rule's locks have (swaps/lunch-break.ts, WindowedLock). */
+/** A förläggning as a lock of its weekday: the shape the lunch rule's locks have (swaps/lunch-break.ts, WindowedLock). */
 export interface PlacementLock {
   id: string;
   dayOfWeek: number;
   startMinutes: number;
   endMinutes: number;
   groupIds: string[];
-  /** The post's subject, which with the weeks tells a lesson written from the row from a lesson of another one at the same time (the day maximum). */
+  /** The post's subject: a post is a class (or group) and a subject. */
   subjectId?: string;
   /** Whose lesson it is (the row's own teacher on a post that shares its lessons, else the post's), and the post's medlärare: a teacher's day counts the row. */
   teacherId?: string;
@@ -55,7 +54,7 @@ export interface PlacementRow {
 const minutesOf = (time: Date): number => time.getUTCHours() * 60 + time.getUTCMinutes();
 const dayOf = (date: Date | null): string | null => (date == null ? null : date.toISOString().slice(0, 10));
 
-/** A förläggning with a room that no lesson stands for, as the breach functions of a week read it. */
+/** A förläggning as the breach functions of a week read it. */
 export function teachingLessonOfRow(row: PlacementLock): TeachingLesson {
   return {
     id: row.id,
@@ -68,33 +67,95 @@ export function teachingLessonOfRow(row: PlacementLock): TeachingLesson {
   };
 }
 
-/** What a row and the lesson written from it share: the day, the class, the subject, the hours and the weeks. */
-export interface WrittenFromRow {
+/** A lesson Generera wrote from a förläggning that nothing else keeps: locked from it, generated, with no second class and no named pupils. */
+export interface WrittenLesson {
+  id: string;
   dayOfWeek: number;
-  studentGroupId: string;
+  groupId: string;
   subjectId: string;
   startMinutes: number;
   endMinutes: number;
   recurrence: LessonRecurrence;
   startDate: string | null;
   endDate: string | null;
+  teacherId: string | null;
+  coTeacherId: string | null;
+  /** On the tray: a row is given to the lessons on the board first. */
+  parked: boolean;
 }
 
+/** The weeks and the teachers of a row or a written lesson, and when in the week it stands. */
+interface Held {
+  dayOfWeek: number;
+  startMinutes: number;
+  recurrence: LessonRecurrence;
+  startDate: string | null;
+  endDate: string | null;
+  teacherId: string | null;
+  coTeacherId: string | null;
+}
+
+const sameTeachersAndWeeks = (a: Held, b: Held): boolean =>
+  a.teacherId === b.teacherId && a.coTeacherId === b.coTeacherId && a.recurrence === b.recurrence && a.startDate === b.startDate && a.endDate === b.endDate;
+
+/** The order the two sides are taken in: what they hold, never their ids, so that a school gets the same answer at every reading. */
+const byContent = (a: Held, b: Held): number =>
+  a.dayOfWeek - b.dayOfWeek ||
+  a.startMinutes - b.startMinutes ||
+  compare(a.recurrence, b.recurrence) ||
+  compare(a.startDate ?? '', b.startDate ?? '') ||
+  compare(a.endDate ?? '', b.endDate ?? '') ||
+  compare(a.teacherId ?? '', b.teacherId ?? '') ||
+  compare(a.coTeacherId ?? '', b.coTeacherId ?? '');
+
+const compare = (a: string, b: string): number => (a < b ? -1 : a > b ? 1 : 0);
+
 /**
- * The rows that no lesson on the board stands for, each with the classes it is still a lesson of its own for: `written` are the lessons that are their rows' and nothing else's (locked
- * from a förläggning, generated, with no second class and no named pupils). The board's world (swap-context.ts) and the warnings of a write (calendar/week-placements.ts) read them here.
+ * WHICH ROW EACH WRITTEN LESSON IS COUNTED BY (written lesson's id -> row's id). A lesson and a row go together only when they have the class, the subject and the length; then, in this order: a
+ * row that says just what the lesson does, a row of the lesson's teachers and weeks (the förläggning was moved in time), any other. The teachers are no more than the order: a lesson left with a
+ * teacher who has handed the post over is still the post's, and would otherwise be counted beside its row. Lessons on the board are served before those on the tray.
  */
-export function unwrittenPlacements(rows: readonly PlacementLock[], written: Iterable<WrittenFromRow>): PlacementLock[] {
-  const stands = new Set<string>();
-  for (const lesson of written) {
-    stands.add(`${lesson.dayOfWeek}|${placementKey(lesson.studentGroupId, lesson.subjectId, lesson.startMinutes, lesson.endMinutes, lesson.recurrence, lesson.startDate, lesson.endDate)}`);
+export function countedByRowOf(rows: readonly PlacementLock[], written: readonly WrittenLesson[]): Map<string, string> {
+  const counted = new Map<string, string>();
+  if (rows.length === 0 || written.length === 0) return counted;
+  const keyOf = (groupId: string, subjectId: string | undefined, minutes: number): string => `${groupId}|${subjectId ?? ''}|${minutes}`;
+  const open = new Map<string, Array<Held & { id: string }>>();
+  for (const row of rows) {
+    const held: Held & { id: string } = {
+      id: row.id,
+      dayOfWeek: row.dayOfWeek,
+      startMinutes: row.startMinutes,
+      recurrence: row.window?.recurrence ?? 'ALL_WEEKS',
+      startDate: row.window?.startDate ?? null,
+      endDate: row.window?.endDate ?? null,
+      teacherId: row.teacherId ?? null,
+      coTeacherId: row.coTeacherId ?? null,
+    };
+    for (const groupId of row.groupIds) {
+      const key = keyOf(groupId, row.subjectId, row.endMinutes - row.startMinutes);
+      const list = open.get(key);
+      if (list) list.push(held);
+      else open.set(key, [held]);
+    }
   }
-  return rows.flatMap((row) => {
-    const groupIds = row.groupIds.filter(
-      (groupId) => !stands.has(`${row.dayOfWeek}|${placementKey(groupId, row.subjectId, row.startMinutes, row.endMinutes, row.window?.recurrence ?? 'ALL_WEEKS', row.window?.startDate, row.window?.endDate)}`),
-    );
-    return groupIds.length === 0 ? [] : [{ ...row, groupIds }];
-  });
+  for (const list of open.values()) list.sort(byContent);
+  const agreements: ReadonlyArray<(lesson: WrittenLesson, row: Held) => boolean> = [
+    (lesson, row) => lesson.dayOfWeek === row.dayOfWeek && lesson.startMinutes === row.startMinutes && sameTeachersAndWeeks(lesson, row),
+    sameTeachersAndWeeks,
+    () => true,
+  ];
+  const ordered = [...written].sort(byContent);
+  for (const parked of [false, true]) {
+    for (const agrees of agreements) {
+      for (const lesson of ordered) {
+        if (lesson.parked !== parked || counted.has(lesson.id)) continue;
+        const list = open.get(keyOf(lesson.groupId, lesson.subjectId, lesson.endMinutes - lesson.startMinutes));
+        const at = list?.findIndex((row) => agrees(lesson, row)) ?? -1;
+        if (at >= 0) counted.set(lesson.id, list!.splice(at, 1)[0]!.id);
+      }
+    }
+  }
+  return counted;
 }
 
 /** A row as the lock the lunch rule reads. */
@@ -115,10 +176,3 @@ export function placementLockOfRow(row: PlacementRow): PlacementLock {
       : {}),
   };
 }
-
-/**
- * A lesson of a class by when it is held: its subject, hours, weeks (odd or even) and dates. A lesson written from a förläggning and the row it was written from have the same, so the two are
- * one lesson of the day; a row of another post at the same time has not.
- */
-export const placementKey = (groupId: string, subjectId: string | undefined, start: number, end: number, recurrence: string | null | undefined, from: string | null | undefined, to: string | null | undefined): string =>
-  `${groupId}|${subjectId ?? ''}|${start}|${end}|${recurrence ?? 'ALL_WEEKS'}|${from ?? ''}|${to ?? ''}`;

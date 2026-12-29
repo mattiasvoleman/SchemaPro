@@ -30,6 +30,9 @@
  *   (br-14) lärarens lunch och dygnsvila (L2d): Möjliga tider och ett byte stänger tider som TEACHER_LUNCH och TEACHER_DAILY_REST, en egen ändring varnar och Kontroll listar dem.
  *   (br-13) rasten som kräver en lektion före (L2c): med kravet på rasten stänger Möjliga tider och ett byte tider som RAST_BEFORE, en egen ändring och Flera på en gång varnar och Kontroll
  *           listar dagen, Lägg det som går lämnar en bricka som bara har tid efter rasten, och Ta in efter rasten på en tom dag är inaktuell (409) och skriver ingenting.
+ *   (br-15) alla förläggningar räknas (L2e): de rader läsningen ger är de motorns förfrågan byggs av, med sal, utan sal och blockens, delade poster och datum; varje inskriven lektion räknas av
+ *           sin rad, också en flyttad och en parkerad; dagstaket stänger en dag som bara förläggningar utan sal fyller, en lektion som blivit kvar när förläggningen flyttats räknas inte en gång
+ *           till, och lunchregeln nekar en ändring som tar den sista rasten bredvid en förläggning utan sal.
  *
  * Ett steg som faller skriver sin FAIL-rad och körningen går vidare. Utgångskoden är 1 för varje FAIL. En egen skola, i läsåret 2095/96.
  */
@@ -693,6 +696,155 @@ async function run(owner: Client, app: import('@nestjs/common').INestApplication
     await fill.apply(item(proposal.placed[0]!.dayOfWeek, clockOf(proposal.placed[0]!.startMinutes)), admin);
     assert.equal(await count(), 3);
   });
+
+  await check('(br-15) every förläggning counts where its row says, with a room or without and a block’s, as the engine is sent them, and the lesson written from it is not counted beside it', async () => {
+    await owner.query(`UPDATE "Rasts" SET "requiresLessonBefore" = false WHERE "schoolId" = $1`, [s]);
+    await everyRow(owner, app, { schoolId: s, admin, person, subject, masters, possible, slotOf, codesOf, paramsOf, refusedFor });
+  });
+}
+
+/** (br-15), in a läsår of its own. */
+async function everyRow(
+  owner: Client,
+  app: import('@nestjs/common').INestApplicationContext,
+  given: {
+    schoolId: string;
+    admin: AuthenticatedUser;
+    person: (label: string, role: string, adminProfile?: string, groupId?: string) => Promise<{ id: string }>;
+    subject: (name: string) => Promise<string>;
+    masters: import('../../src/calendar/master-lessons.service').MasterLessonsService;
+    possible: import('../../src/calendar/possible-times.service').PossibleTimesService;
+    slotOf: (id: string) => Promise<{ day: number; start: string; end: string }>;
+    codesOf: (warnings: ReadonlyArray<{ code?: string }> | undefined) => string[];
+    paramsOf: (warnings: ReadonlyArray<{ code?: string; params?: unknown }> | undefined, code: string) => unknown;
+    refusedFor: (promise: Promise<unknown>) => Promise<{ code: string; text: string }>;
+  },
+): Promise<void> {
+  const { PrismaService } = await import('../../src/database/prisma.service');
+  const { readLunchYear } = await import('../../src/common/lunch-year-reads');
+  const { placedLessonRowsOf, blockPlacedLessonRowsOf } = await import('../../src/optimization/placed-lessons');
+  const prisma = app.get(PrismaService, { strict: false });
+  const { schoolId: s, admin, person, subject, masters, possible, slotOf, codesOf, paramsOf, refusedFor } = given;
+  const one = async <T extends object>(sql: string, params: unknown[] = []): Promise<T> => (await owner.query<T>(sql, params)).rows[0]!;
+  const id = async (sql: string, params: unknown[]): Promise<string> => (await one<{ id: string }>(`${sql} RETURNING id`, params)).id;
+
+  const year = await id(`INSERT INTO "AcademicYears" ("schoolId", name, "startDate", "endDate", "isActive", "gradeNumbering", "updatedAt") VALUES ($1, 'Probe 2093/94', '2093-08-17', '2094-06-04', false, 'NIOARIG', now())`, [s]);
+  const group = (name: string, kind: string) => id(`INSERT INTO "StudentGroups" ("schoolId", "academicYearId", name, kind, "gradeLevel", "updatedAt") VALUES ($1, $2, $3, $4, 7, now())`, [s, year, name, kind]);
+  const [a, b, spa, ty] = [await group('L2E 7A', 'CLASS'), await group('L2E 7B', 'CLASS'), await group('L2E Spanska', 'TEACHING_GROUP'), await group('L2E Tyska', 'TEACHING_GROUP')];
+  await person('l2e-pupil-a', 'STUDENT', undefined, a);
+  await person('l2e-pupil-b', 'STUDENT', undefined, b);
+  const [e1, e2, e3, e4, e5] = [(await person('e1', 'TEACHER')).id, (await person('e2', 'TEACHER')).id, (await person('e3', 'TEACHER')).id, (await person('e4', 'TEACHER')).id, (await person('e5', 'TEACHER')).id];
+  const [ma, sv, spanska, tyska, biologi, kemi] = [await subject('L2E Matematik'), await subject('L2E Svenska'), await subject('L2E Spanska'), await subject('L2E Tyska'), await subject('L2E Biologi'), await subject('L2E Kemi')];
+  const room = await id(`INSERT INTO "Rooms" ("schoolId", name, "updatedAt") VALUES ($1, 'L2E-sal', now())`, [s]);
+  const block = await id(`INSERT INTO "TeachingBlocks" ("schoolId", "academicYearId", name, "updatedAt") VALUES ($1, $2, 'L2E Språk', now())`, [s, year]);
+  const post = (groupId: string, subjectId: string, teacherId: string, lessons: number, over: { co?: string; term?: [string, string]; block?: string } = {}) =>
+    id(
+      `INSERT INTO "TeachingRequirements" ("schoolId", "academicYearId", "subjectId", "studentGroupId", "teacherId", "coTeacherId", "lessonsPerWeek", "minutesPerLesson", recurrence, "startDate", "endDate", "blockId", "updatedAt")
+       VALUES ($1, $2, $3, $4, $5, $6, $7, 60, 'ALL_WEEKS'::"LessonRecurrence", $8, $9, $10, now())`,
+      [s, year, subjectId, groupId, teacherId, over.co ?? null, lessons, over.term?.[0] ?? null, over.term?.[1] ?? null, over.block ?? null],
+    );
+  const maths = await post(a, ma, e1, 4);
+  const swedish = await post(a, sv, e2, 1, { co: e3, term: ['2093-08-17', '2093-12-18'] });
+  const shared = await post(b, ma, e1, 4);
+  await owner.query(`INSERT INTO "TeachingRequirementShares" ("schoolId", "requirementId", "teacherId", lessons, minutes, "updatedAt") VALUES ($1, $2, $3, 1, 60, now())`, [s, shared, e4]);
+  const spanish = await post(spa, spanska, e2, 1, { block });
+  await post(ty, tyska, e3, 1, { block });
+  await post(b, biologi, e4, 1);
+  const row = (requirementId: string, day: number, at: string, over: { room?: string | null; teacher?: string; recurrence?: string } = {}) =>
+    id(
+      `INSERT INTO "TeachingRequirementPlacements" ("schoolId", "requirementId", "dayOfWeek", "startTime", minutes, "roomId", "teacherId", recurrence, "updatedAt") VALUES ($1, $2, $3, $4, 60, $5, $6, $7::"LessonRecurrence", now())`,
+      [s, requirementId, day, at, over.room ?? null, over.teacher ?? null, over.recurrence ?? 'ALL_WEEKS'],
+    );
+  const r1 = await row(maths, 1, '08:00', { room });
+  const r2 = await row(maths, 2, '10:00');
+  // An odd and an even row are a pair, which the table takes only together.
+  await owner.query(
+    `INSERT INTO "TeachingRequirementPlacements" ("schoolId", "requirementId", "dayOfWeek", "startTime", minutes, "roomId", recurrence, "updatedAt")
+     VALUES ($1, $2, 4, '13:00', 60, $3, 'ODD_WEEKS', now()), ($1, $2, 4, '14:00', 60, $3, 'EVEN_WEEKS', now())`,
+    [s, maths, room],
+  );
+  const r4 = await row(swedish, 2, '13:00');
+  await row(shared, 1, '10:00', { room, teacher: e1 });
+  const r6 = await row(shared, 2, '08:00', { teacher: e4 });
+  await row(shared, 5, '11:00', { teacher: e1 });
+  const blockRow = await id(`INSERT INTO "TeachingBlockPlacements" ("schoolId", "blockId", "academicYearId", "dayOfWeek", "startTime", minutes, "updatedAt") VALUES ($1, $2, $3, 3, '10:00', 60, now())`, [s, block, year]);
+  await owner.query(`INSERT INTO "TeachingBlockPlacementRooms" ("schoolId", "placementId", "requirementId", "roomId", "updatedAt") VALUES ($1, $2, $3, $4, now())`, [s, blockRow, spanish, room]);
+
+  const lesson = async (groupId: string, subjectId: string, teacherId: string, day: number, from: string, to: string, over: { written?: boolean; parked?: boolean; co?: string; term?: [string, string]; extra?: string } = {}) => {
+    const lessonId = await id(
+      `INSERT INTO "MasterLessons" ("schoolId", "academicYearId", "subjectId", "studentGroupId", "teacherId", "coTeacherId", "dayOfWeek", "startTime", "endTime", "startDate", "endDate", "isLocked", "isGenerated", "fromPlacement", "isParked", "updatedAt")
+       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $12, $12, $13, now())`,
+      [s, year, subjectId, groupId, teacherId, over.co ?? null, day, from, to, over.term?.[0] ?? null, over.term?.[1] ?? null, over.written ?? false, over.parked ?? false],
+    );
+    if (over.extra) await owner.query(`INSERT INTO "MasterLessonGroups" ("schoolId", "masterLessonId", "studentGroupId") VALUES ($1, $2, $3)`, [s, lessonId, over.extra]);
+    return lessonId;
+  };
+  const asItsRow = await lesson(a, ma, e1, 1, '08:00', '09:00', { written: true });
+  // Its förläggning was moved after it was written: it stands on Friday, the row on Tuesday.
+  const behind = await lesson(a, ma, e1, 5, '14:00', '15:00', { written: true });
+  const onTray = await lesson(a, sv, e2, 2, '13:00', '14:00', { written: true, parked: true, co: e3, term: ['2093-08-17', '2093-12-18'] });
+  const shares = await lesson(b, ma, e4, 2, '08:00', '09:00', { written: true });
+  const ofBlock = await lesson(spa, spanska, e2, 3, '10:00', '11:00', { written: true });
+  await lesson(a, ma, e1, 4, '08:00', '09:00', { written: true, extra: b });
+  await lesson(b, biologi, e4, 3, '13:00', '14:00', { written: true });
+
+  const read = await prisma.withRls(admin, async (tx) => ({
+    year: await readLunchYear(tx, { academicYearId: year, schoolId: s }),
+    single: await tx.teachingRequirementPlacement.findMany({ where: { requirement: { academicYearId: year } } }),
+    blocks: await tx.teachingBlockPlacement.findMany({ where: { academicYearId: year }, include: { block: { select: { sameTimesAsBlockId: true } }, rooms: true } }),
+    posts: await tx.teachingRequirement.findMany({ where: { academicYearId: year }, include: { shares: true } }),
+  }));
+  // The engine's own builders over the same rows: what the run sends as locks and pins (placed-lessons.ts).
+  const sent = [
+    ...placedLessonRowsOf(read.single as never, new Map(read.posts.map((entry) => [entry.id, entry])) as never),
+    ...blockPlacedLessonRowsOf(read.blocks as never, read.posts as never),
+  ];
+  const minute = (value: Date): number => value.getUTCHours() * 60 + value.getUTCMinutes();
+  const text = (value: Date | null): string => (value === null ? '' : value.toISOString().slice(0, 10));
+  const said = (parts: ReadonlyArray<string | number | null | undefined>): string => parts.map((part) => part ?? '').join('|');
+  assert.deepEqual(
+    read.year.placements.map((entry) => said([entry.dayOfWeek, entry.startMinutes, entry.endMinutes, entry.window?.recurrence ?? 'ALL_WEEKS', entry.window?.startDate, entry.window?.endDate, entry.groupIds.join(), entry.subjectId, entry.teacherId, entry.coTeacherId])).sort(),
+    sent.map((entry) => said([entry.dayOfWeek, minute(entry.startTime), minute(entry.endTime), entry.recurrence, text(entry.startDate), text(entry.endDate), entry.studentGroupId, entry.subjectId, entry.teacherId, entry.coTeacherId])).sort(),
+    'the lessons the rules read are the lessons the engine is sent',
+  );
+  assert.equal(read.year.placements.length, 10);
+  assert.deepEqual(
+    Object.fromEntries(read.year.countedByRow),
+    { [asItsRow]: `row:${r1}`, [behind]: `row:${r2}`, [onTray]: `row:${r4}`, [shares]: `row:${r6}`, [ofBlock]: `row:${blockRow}:${spanish}` },
+    'and each written lesson is counted by its row: not the one with an extra class, nor the one whose post has no row',
+  );
+
+  // Tuesday of 7A holds two förläggningar with no room: the day maximum (2) is full, for the board and for a hand edit.
+  const hand = await lesson(a, kemi, e5, 3, '14:00', '15:00');
+  const kindAt = async (lessonId: string, day: number, at: number): Promise<string> => {
+    const times = await possible.possibleTimes({ lessonId, days: [day], from: '08:00', to: '15:00', stepMinutes: 30 } as never, admin);
+    const found = times.days.find((entry) => entry.dayOfWeek === day)!.runs.find((entry) => entry.fromMinutes <= at && at <= entry.toMinutes);
+    return found ? `${found.kind}${found.code ? `:${found.code}` : ''}` : 'NOTHING';
+  };
+  assert.equal(await kindAt(hand, 2, 14 * 60), 'CLOSED:DAY_CAP');
+  const full = await masters.update(hand, { dayOfWeek: 2, startTime: '14:00', endTime: '15:00' }, admin);
+  assert.deepEqual(codesOf(full.warnings), ['DAY_CAP_PASSED']);
+  assert.deepEqual(paramsOf(full.warnings, 'DAY_CAP_PASSED'), { className: 'L2E 7A', day: 2, count: 3, cap: 2 });
+  await masters.update(hand, { dayOfWeek: 3, startTime: '14:00', endTime: '15:00' }, admin);
+  // Friday holds the lesson left behind by its förläggning, which counts on Tuesday and not here: a second lesson by hand fits under the maximum beside the first.
+  await lesson(a, kemi, e5, 5, '08:00', '09:00');
+  assert.equal((await kindAt(hand, 5, 13 * 60)).startsWith('CLOSED'), false, await kindAt(hand, 5, 13 * 60));
+  const fits = await masters.update(hand, { dayOfWeek: 5, startTime: '13:00', endTime: '14:00' }, admin);
+  assert.deepEqual(codesOf(fits.warnings), []);
+  await masters.update(hand, { dayOfWeek: 3, startTime: '14:00', endTime: '15:00' }, admin);
+
+  // 7B's Friday holds a förläggning with no room 11:00-12:00: a lesson 12:00-13:00 takes the only break, and the edit is refused as Generera would be.
+  await owner.query(`UPDATE "LunchSettings" SET "lunchEnabled" = true WHERE "schoolId" = $1`, [s]);
+  try {
+    const other = await lesson(b, kemi, e5, 4, '14:00', '15:00');
+    const refused = await refusedFor(masters.update(other, { dayOfWeek: 5, startTime: '12:00', endTime: '13:00' }, admin));
+    assert.equal(refused.code, 'MASTER_LESSON_REFUSED', refused.text || 'was let through');
+    assert.match(refused.text, /"reason":"LUNCH"/);
+    assert.equal((await slotOf(other)).day, 4, 'nothing was written');
+    assert.equal(await kindAt(other, 5, 12 * 60), 'CLOSED:LUNCH', await kindAt(other, 5, 12 * 60));
+  } finally {
+    await owner.query(`UPDATE "LunchSettings" SET "lunchEnabled" = false WHERE "schoolId" = $1`, [s]);
+  }
 }
 
 /** A seeded generator, so that a difference is the code's and never the data's. */
@@ -777,19 +929,24 @@ async function agreement(
         [s, year, subjectId, groupId, teacher, term[0], term[1]],
       )
     ).id;
-  const placed = async (requirementId: string, day: number, start: number) =>
-    owner.query(`INSERT INTO "TeachingRequirementPlacements" ("schoolId", "requirementId", "dayOfWeek", "startTime", minutes, "roomId", "updatedAt") VALUES ($1, $2, $3, $4, 60, $5, now())`, [s, requirementId, day, clock(start), room]);
+  const placed = async (requirementId: string, day: number, start: number, inRoom: string | null = room) =>
+    owner.query(`INSERT INTO "TeachingRequirementPlacements" ("schoolId", "requirementId", "dayOfWeek", "startTime", minutes, "roomId", "updatedAt") VALUES ($1, $2, $3, $4, 60, $5, now())`, [s, requirementId, day, clock(start), inRoom]);
   const whole = await post(groups[0]!, [null, null]);
   const autumn = await post(groups[1]!, ['2097-08-19', '2097-12-20']);
   for (const [requirementId, day, start] of [[whole, 1, 840], [whole, 2, 840], [whole, 3, 840], [autumn, 1, 900], [autumn, 2, 900]] as const) await placed(requirementId, day, start);
+  // And without a room (L2e): the engine holds those where they say too.
+  for (const [requirementId, day, start] of [[whole, 3, 960], [autumn, 3, 900]] as const) await placed(requirementId, day, start, null);
   await insert(groups[0]!, 1, 840, { fromPlacement: true });
+  // Written from the förläggning of Tuesday before it was moved: it stands on Wednesday, and its row counts on Tuesday.
+  await insert(groups[0]!, 3, 780, { fromPlacement: true });
 
   const cap = 2;
   const world = { academicYearId: year, schoolId: s };
   const weekdays = [1, 2, 3, 4, 5];
   const data = await prisma.withRls(admin, (tx) => readSwapData(tx, admin, year));
   assert.equal(data.maxLessonsPerDay, cap);
-  assert.equal(data.placementLocks.length, 5, 'the förläggningar are read');
+  assert.equal(data.placementLocks.length, 7, 'the förläggningar are read, with a room and without');
+  assert.equal(data.countedByRow?.size, 2, 'and the two written lessons are counted by their rows');
   const TRIALS = 150;
   let brought = 0;
   const differences: string[] = [];

@@ -1,7 +1,6 @@
 import type { LessonRecurrence, Prisma, PrismaClient } from '@prisma/client';
 import { holdsTheYearExclusively, lockLunchDays } from '../optimization/regeneration-lock';
-import { classSpansOf, readLunchYear } from '../common/lunch-year-reads';
-import { placementKey } from '../common/placement-locks';
+import { classSpansOf, readLunchYear, type LunchYearReads } from '../common/lunch-year-reads';
 import { keptByGenerera } from '../optimization/preserved-lessons';
 import { SLOT_MINUTES } from '../common/solver-grid';
 import { corridorOfSpan, widestCorridor } from '../swaps/changeover';
@@ -23,7 +22,7 @@ import { readYearSchoolDays } from './school-weeks';
  * (lesson-judge.ts) holds no world: it reads what a landing is judged on, a weekday at a time. This is that read, for the one weekday a landing is on:
  *
  *   - the school's lunch rule (the setting), and the home classes that eat (not their halves);
- *   - every lesson on the board that weekday (not parked) and the förläggningar with a room, which the engine is sent as locks of their own (placement-locks.ts), each with the weeks it runs in
+ *   - every lesson on the board that weekday (not parked) and the förläggningar, which the engine is sent as locks and pinned lessons of their own (placement-locks.ts), each with the weeks it runs in
  *     (its dates, and the odd or the even weeks): a lock is a lock in the periods the engine cuts the läsår into, and the rule asks the break of each period. Which of the lessons Generera keeps
  *     (preserved-lessons.ts) is told by lunch-break.ts `lockOf`, as the memory reader's is: the rule asks one question of the kept and one of all;
  *   - when something the weekday asks of has weeks of its own, what cuts the läsår besides it: the dated lessons of the other weekdays and the dated posts (readCut), and the läsår's days and breaks;
@@ -144,17 +143,23 @@ export interface DayEntry extends CapLesson {
   endMinutes: number;
 }
 
+/** The year's förläggningar, its school's hours and the written lessons a row is counted for (lunch-year-reads.ts), read once for `reads`. */
+export function readRowsOfYear(tx: PrismaClient, input: { academicYearId: string; schoolId: string }, reads: ConflictReads): Promise<LunchYearReads> {
+  const { academicYearId, schoolId } = input;
+  return reads.once(`lunchHours|${academicYearId}`, async () => readLunchYear(tx, { academicYearId, schoolId }));
+}
+
 /**
- * The lessons a weekday holds, as "Max lektioner per dag" counts them: every lesson on the board that is not set aside, and the förläggningar with a room that no lesson on the board stands for
- * (the engine counts each as the lock it is). Read once for `reads` where the caller's laid lessons are not in the database (`once`), and again every time where it writes between judgements.
+ * The lessons a weekday holds, as "Max lektioner per dag" counts them: every lesson on the board that is not set aside and that no förläggning is counted for, and the day's förläggningar (the engine
+ * holds each where its row says, common/placement-locks.ts). Read once for `reads` where the caller's laid lessons are not in the database (`once`), and again every time where it writes between judgements.
  */
 export async function readDayEntries(tx: PrismaClient, input: { academicYearId: string; schoolId: string; weekday: number }, reads: ConflictReads, once: boolean): Promise<DayEntry[]> {
   const { academicYearId, schoolId, weekday } = input;
   const readStanding = async () => tx.masterLesson.findMany({ where: { academicYearId, dayOfWeek: weekday, isParked: false }, select: STANDING });
   const rows = once ? await reads.once(`lunchLocks|${academicYearId}|${weekday}`, readStanding) : await readStanding();
-  const { placements } = await reads.once(`lunchHours|${academicYearId}`, async () => readLunchYear(tx, { academicYearId, schoolId }));
+  const { placements, countedByRow } = await readRowsOfYear(tx, { academicYearId, schoolId }, reads);
   const day = (date: Date | null | undefined): string | null => (date == null ? null : date.toISOString().slice(0, 10));
-  const entries = rows.map((row): DayEntry => ({
+  const entries = rows.filter((row) => !countedByRow.has(row.id)).map((row): DayEntry => ({
     id: row.id,
     groupIds: [...new Set([row.studentGroupId, ...row.extraGroups.map((extra) => extra.studentGroupId)])],
     startMinutes: hold(row.startTime),
@@ -163,18 +168,9 @@ export async function readDayEntries(tx: PrismaClient, input: { academicYearId: 
     endDate: day(row.endDate),
     recurrence: row.recurrence ?? null,
   }));
-  // A lesson written from a förläggning and kept by nothing else stands for its row: the two are one lesson of the day. Its subject and its weeks are its post's, so that a row of another
-  // post at the same time (the spring term's beside the autumn's) is a lesson of its own.
-  const written = new Set(
-    rows
-      .filter((row) => row.fromPlacement && row.isGenerated && row.extraGroups.length === 0 && (row._count?.participants ?? 0) === 0)
-      .map((row) => placementKey(row.studentGroupId, row.subjectId, hold(row.startTime), hold(row.endTime), row.recurrence, day(row.startDate), day(row.endDate))),
-  );
   for (const row of placements) {
     if (row.dayOfWeek !== weekday) continue;
-    const recurrence = row.window?.recurrence ?? 'ALL_WEEKS';
-    if (row.groupIds.every((groupId) => written.has(placementKey(groupId, row.subjectId, row.startMinutes, row.endMinutes, recurrence, row.window?.startDate, row.window?.endDate)))) continue;
-    entries.push({ id: row.id, groupIds: [...row.groupIds], startMinutes: row.startMinutes, endMinutes: row.endMinutes, startDate: row.window?.startDate ?? null, endDate: row.window?.endDate ?? null, recurrence });
+    entries.push({ id: row.id, groupIds: [...row.groupIds], startMinutes: row.startMinutes, endMinutes: row.endMinutes, startDate: row.window?.startDate ?? null, endDate: row.window?.endDate ?? null, recurrence: row.window?.recurrence ?? 'ALL_WEEKS' });
   }
   return entries;
 }
@@ -214,7 +210,7 @@ export async function readLunchBreakRule(
      */
     published?: { from: string; to: string };
     /**
-     * The förläggningar are not counted, the lessons of the board alone: what Skriv in förläggningarna asks of the week before and after it (L1b). A förläggning with a room is a lesson to
+     * The förläggningar are not counted, the lessons of the board alone: what Skriv in förläggningarna asks of the week before and after it (L1b). A förläggning is a lesson to
      * Generera and counted everywhere else, so with it in the "before" the lesson written from it would take nothing, though the week the school sees had its break until then.
      */
     lessonsOnly?: boolean;
@@ -264,13 +260,13 @@ export async function readLunchBreakRule(
   if (classes.length === 0) return null;
   const eating = new Set(classes.map((row) => row.id));
 
-  // Every lesson on the board that weekday, and the förläggningar with a room, each row a lock of its own whether or not a lesson stands for it (placement-locks.ts).
+  // Every lesson on the board that weekday, and the förläggningar, each row a lock of its own whether or not a lesson stands for it (placement-locks.ts).
   const readStanding = async () => tx.masterLesson.findMany({ where: { academicYearId, dayOfWeek: weekday, isParked: false }, select: STANDING });
   const rows = locksOnce ? await reads.once(`lunchLocks|${academicYearId}|${weekday}`, readStanding) : await readStanding();
   const standing = rows.filter(inRange);
   // The year's rows are read ONCE for the reads in hand, not once for every landing or weekday: a change of many lessons judges each of its lessons as a hand edit, and nothing that writes
   // lessons writes a förläggning. With them, in the same statement, the school's own hours: a class's reservations and the frames (lunch-year-reads.ts), which narrow where a break may start.
-  const yearReads = await reads.once(`lunchHours|${academicYearId}`, async () => readLunchYear(tx, { academicYearId, schoolId }));
+  const yearReads = await readRowsOfYear(tx, { academicYearId, schoolId }, reads);
   const placements = range || input.lessonsOnly ? [] : yearReads.placements.filter((row) => row.dayOfWeek === weekday);
   const reservations = yearReads.reservations.flatMap((row): ClassReservation[] =>
     eating.has(row.groupId) && (row.dayOfWeek === null || row.dayOfWeek === weekday) ? [{ classId: row.groupId, dayOfWeek: row.dayOfWeek, startMinutes: row.startMinutes, endMinutes: row.endMinutes }] : [],

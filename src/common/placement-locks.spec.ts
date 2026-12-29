@@ -1,0 +1,131 @@
+import { countedByRowOf, placementLockOfRow, type PlacementLock, type PlacementRow, type WrittenLesson } from './placement-locks';
+
+/*
+ * A lesson Generera wrote from a förläggning is counted by the row and not beside it (g819 L7: a förläggning moved after it was written was counted twice). Which row counts which lesson is
+ * asked here: by class, subject and length, and then by what the two say. Never by their ids.
+ */
+
+const clock = (minutes: number): Date => new Date(Date.UTC(1970, 0, 1, 0, minutes));
+
+const row = (id: string, patch: Partial<PlacementRow> = {}): PlacementLock =>
+  placementLockOfRow({
+    id,
+    dayOfWeek: 1,
+    startTime: clock(8 * 60),
+    minutes: 60,
+    recurrence: 'ALL_WEEKS',
+    studentGroupId: '7a',
+    subjectId: 'ma',
+    teacherId: 'anna',
+    startDate: null,
+    endDate: null,
+    ...patch,
+  });
+
+const written = (id: string, patch: Partial<WrittenLesson> = {}): WrittenLesson => ({
+  id,
+  dayOfWeek: 1,
+  groupId: '7a',
+  subjectId: 'ma',
+  startMinutes: 8 * 60,
+  endMinutes: 9 * 60,
+  recurrence: 'ALL_WEEKS',
+  startDate: null,
+  endDate: null,
+  teacherId: 'anna',
+  coTeacherId: null,
+  parked: false,
+  ...patch,
+});
+
+const pairs = (rows: readonly PlacementLock[], lessons: readonly WrittenLesson[]): string[] =>
+  [...countedByRowOf(rows, lessons)].map(([lesson, counted]) => `${lesson}>${counted.replace('row:', '')}`).sort();
+
+describe('countedByRowOf, which förläggning counts a written lesson', () => {
+  it('counts a lesson by the row that says what it does', () => {
+    expect(pairs([row('r')], [written('l')])).toEqual(['l>r']);
+  });
+
+  it('counts a lesson by its row though the förläggning was moved after it was written', () => {
+    expect(pairs([row('r', { dayOfWeek: 3, startTime: clock(10 * 60) })], [written('l')])).toEqual(['l>r']);
+  });
+
+  it('counts a lesson left with a teacher who has handed the post over', () => {
+    expect(pairs([row('r', { teacherId: 'bo' })], [written('l')])).toEqual(['l>r']);
+  });
+
+  it('counts a lesson though the post was given other dates', () => {
+    expect(pairs([row('r', { startDate: new Date('2026-08-17'), endDate: new Date('2026-12-18') })], [written('l')])).toEqual(['l>r']);
+  });
+
+  it('counts no lesson of another length, subject or class', () => {
+    expect(pairs([row('r', { minutes: 45 })], [written('l')])).toEqual([]);
+    expect(pairs([row('r', { subjectId: 'en' })], [written('l')])).toEqual([]);
+    expect(pairs([row('r', { studentGroupId: '7b' })], [written('l')])).toEqual([]);
+  });
+
+  it('leaves the lesson whose row is gone, and gives the row left to the lesson that says it', () => {
+    const lessons = [written('monday'), written('tuesday', { dayOfWeek: 2 })];
+    expect(pairs([row('r', { dayOfWeek: 2 })], lessons)).toEqual(['tuesday>r']);
+  });
+
+  it('gives each teacher of a shared post their own row when both förläggningar were moved', () => {
+    const rows = [row('annas', { dayOfWeek: 4 }), row('bos', { dayOfWeek: 3, teacherId: 'bo' })];
+    const lessons = [written('anna'), written('bo', { dayOfWeek: 2, teacherId: 'bo' })];
+    expect(pairs(rows, lessons)).toEqual(['anna>annas', 'bo>bos']);
+  });
+
+  it('gives a pair of odd and even weeks its own rows', () => {
+    const rows = [row('odd', { dayOfWeek: 5, recurrence: 'ODD_WEEKS' }), row('even', { recurrence: 'EVEN_WEEKS' })];
+    const lessons = [written('l-even', { recurrence: 'EVEN_WEEKS' }), written('l-odd', { recurrence: 'ODD_WEEKS' })];
+    expect(pairs(rows, lessons)).toEqual(['l-even>even', 'l-odd>odd']);
+  });
+
+  it('serves the board before the tray', () => {
+    // The row was moved back to where the lesson on the tray was; the one on the board is still the one a row must count, or it is counted beside the row.
+    const lessons = [written('tray', { parked: true }), written('board', { dayOfWeek: 2 })];
+    expect(pairs([row('r')], lessons)).toEqual(['board>r']);
+    expect(pairs([row('r'), row('s', { dayOfWeek: 2 })], lessons)).toEqual(['board>s', 'tray>r']);
+  });
+
+  it('counts each row once', () => {
+    expect(pairs([row('r')], [written('one'), written('two')])).toHaveLength(1);
+  });
+
+  it('answers the same whatever the order it reads in and whatever the ids are', () => {
+    let seed = 7;
+    const next = () => (seed = (seed * 48271) % 2147483647) / 2147483647;
+    const pick = <T>(values: readonly T[]): T => values[Math.floor(next() * values.length)]!;
+    const shuffled = <T>(values: readonly T[]): T[] => {
+      const out = [...values];
+      for (let at = out.length - 1; at > 0; at--) {
+        const other = Math.floor(next() * (at + 1));
+        [out[at], out[other]] = [out[other]!, out[at]!];
+      }
+      return out;
+    };
+    for (let round = 0; round < 400; round++) {
+      const slot = () => ({ day: pick([1, 2]), start: pick([480, 540]), teacher: pick(['anna', 'bo']), weeks: pick(['ALL_WEEKS', 'ODD_WEEKS'] as const), group: pick(['7a', '7b']) });
+      const rowSlots = Array.from({ length: 1 + Math.floor(next() * 4) }, slot);
+      const lessonSlots = Array.from({ length: 1 + Math.floor(next() * 4) }, () => ({ ...slot(), parked: next() < 0.2 }));
+      // What the paired say, not who they are: the ids are dealt again and the lists read in another order, and the same contents are paired.
+      const said = (rowIds: readonly number[], lessonIds: readonly number[]): string[] => {
+        const rows = rowSlots.map((s, at) => row(`${rowIds[at]}`, { dayOfWeek: s.day, startTime: clock(s.start), teacherId: s.teacher, recurrence: s.weeks, studentGroupId: s.group }));
+        const lessons = lessonSlots.map((s, at) =>
+          written(`${lessonIds[at]}`, { dayOfWeek: s.day, startMinutes: s.start, endMinutes: s.start + 60, teacherId: s.teacher, recurrence: s.weeks, groupId: s.group, parked: s.parked }),
+        );
+        const counted = countedByRowOf(shuffled(rows), shuffled(lessons));
+        return [...counted]
+          .map(([lessonId, rowId]) => `${JSON.stringify(lessonSlots[lessonIds.indexOf(Number(lessonId))])}>${JSON.stringify(rowSlots[rowIds.indexOf(Number(rowId.slice(4)))])}`)
+          .sort();
+      };
+      const rowIds = rowSlots.map((_, at) => at);
+      const lessonIds = lessonSlots.map((_, at) => at);
+      const first = said(rowIds, lessonIds);
+      expect(said(shuffled(rowIds), shuffled(lessonIds))).toEqual(first);
+      // Every lesson of a class is counted while the class has a row left.
+      const countOf = (values: ReadonlyArray<{ group: string }>, group: string) => values.filter((v) => v.group === group).length;
+      expect(first).toHaveLength(['7a', '7b'].reduce((sum, group) => sum + Math.min(countOf(rowSlots, group), countOf(lessonSlots, group)), 0));
+    }
+  });
+});

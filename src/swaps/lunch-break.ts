@@ -461,7 +461,7 @@ export function lunchBreakRuleOfData(data: SwapData): LunchBreakRule | null {
     names: new Map(data.groups.map((group) => [group.id, group.name])),
     corridorOfGroup: corridorsOfData(data),
     reach: classesOfGroups(data.rosters, data.groups.map((group) => group.id), eating),
-    // The lessons Generera keeps, and the förläggningar with a room, which are locks of their own whether a lesson stands for them or not (placement-locks.ts).
+    // The lessons Generera keeps, and the förläggningar, which are locks of their own whether a lesson stands for them or not (placement-locks.ts).
     locks: [
       ...data.lessons.flatMap((lesson) => {
         const lock = lockOf(lesson);

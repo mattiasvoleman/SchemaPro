@@ -4,7 +4,7 @@ import { askedTimesOf } from './board-rast-before';
 import { rastBlocksOf, rastHit, rastTaken, type RastBlock } from './board-rasts';
 import type { ConflictReads } from './conflict-reads';
 import type { JudgeItem, JudgeWorld, LessonRefusalParams } from './lesson-judge';
-import { LUNCH_SETTING_SELECT, readDayEntries, type DayEntry } from './lunch-break-reads';
+import { LUNCH_SETTING_SELECT, readDayEntries, readRowsOfYear, type DayEntry } from './lunch-break-reads';
 import { noteAskingRast } from './ruled-writes';
 import { readYearSchoolDays } from './school-weeks';
 
@@ -122,13 +122,16 @@ export async function dayRulesOfItems(input: DayRuleInput): Promise<Map<number, 
       entriesOf.set(day, entries);
     }
     const leaving = new Set([...(item.lesson.id === null ? [] : [item.lesson.id]), ...(item.excludeIds ?? [])]);
+    // A lesson a förläggning is counted for (a put back from the tray) adds nothing to its day: the row is counted already, wherever the lesson lands.
+    const { countedByRow } = await readRowsOfYear(tx, { academicYearId: world.academicYearId, schoolId: world.schoolId }, input.held ?? reads);
+    const byRow = (id: string | null): boolean => id !== null && countedByRow.has(id);
     const landing: CapLesson = { startDate: dayText(candidate.startDate), endDate: dayText(candidate.endDate), recurrence: candidate.recurrence ?? null };
     for (const groupId of groups) {
       const standing = entries.filter((entry) => entry.groupIds.includes(groupId));
       const beside = (item.alongside ?? [])
-        .filter((other) => other.studentGroupId === groupId || other.extraGroups.some((extra) => extra.studentGroupId === groupId))
+        .filter((other) => !byRow(other.id) && (other.studentGroupId === groupId || other.extraGroups.some((extra) => extra.studentGroupId === groupId)))
         .map((other): CapLesson => ({ startDate: dayText(other.startDate), endDate: dayText(other.endDate), recurrence: other.recurrence }));
-      const after: CapLesson[] = [...standing.filter((entry) => !leaving.has(entry.id)), ...beside, landing];
+      const after: CapLesson[] = [...standing.filter((entry) => !leaving.has(entry.id)), ...beside, ...(byRow(item.lesson.id) ? [] : [landing])];
       if (after.length <= cap) continue;
       const all = [...standing, ...after];
       if (weeksOfTheYear === undefined && all.some(isDatedLesson)) {
