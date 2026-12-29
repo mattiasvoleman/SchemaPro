@@ -9735,3 +9735,25 @@ Revert the API first. Then `DROP TRIGGER "MasterLessons_tray_note_ends" ON "Mast
 ### 62.4 Tests
 
 `scripts/test/probe-aterstallning-direkt.ts` (t1) to (t22) and `scripts/test/probe-aterstallning-utkast.ts` (um) to (ur), through the services and a real database, in the Database job.
+
+## 63. A pass that is released follows its lesson (omgång 21, follow-up of #826)
+
+### 63.1 What it is
+
+A pass (a lesson on a date) stops following its lesson when it is cancelled or given a vikarie: no publication writes its teachers after that. Until this release, the lesson's teachers were not kept, so taking it back guessed: *Ta tillbaka*, a reversed avbokning and *Ångra* on the vikarietavla left the old teachers on a pass whose lesson had changed teachers, or replaced somebody given for that day alone with the lesson's teacher.
+
+The pass now keeps the lesson's lead and co-teacher as they were when it stopped following (`CalendarLessons.teachersWhenLeft`, as published for the date). When it is released, neither cancelled nor with a vikarie, it follows the lesson from them as a publication does: who the lesson has lost goes, who it has now comes, and somebody given for that day stays. Then the value is emptied. A pass that was locked before this release has none and is released as before. A person who is deleted is taken out of the value in the deletion's own transaction. The register extract of a teacher includes it (`data/person/calendarlessons.csv`).
+
+### 63.2 Deploy order and operations
+
+**Run the migration before the merge** (§20.2). `20270415090000_ett_pass_minns_lektionens_larare` adds the nullable column `CalendarLessons.teachersWhenLeft`. No row changes, and no index, trigger or constraint is made. The lock on `CalendarLessons` is momentary and taken `NOWAIT` in a loop with a 30 s ceiling; if the table is not free the file stops with nothing changed (`prisma migrate resolve --rolled-back 20270415090000_ett_pass_minns_lektionens_larare`, then deploy again). The API after the release names the column whenever it reads or locks a calendar lesson, and without it answers `42703`; the API before it does not know the column and keeps working with it.
+
+Before: `prisma migrate status` lists it as pending after `20270414090000`; the file's sha256, which Prisma records, is `4b5aeb58e241b509e8c948b53cacf264dd23d96ac4881cab9d4d1badca01243c`. After, reading only: `SELECT data_type, is_nullable FROM information_schema.columns WHERE table_name = 'CalendarLessons' AND column_name = 'teachersWhenLeft'` gives `jsonb` and `YES`.
+
+### 63.3 Rolling back
+
+Revert the API first. Then `ALTER TABLE "CalendarLessons" DROP COLUMN "teachersWhenLeft"`, and `DELETE FROM "_prisma_migrations" WHERE migration_name = '20270415090000_ett_pass_minns_lektionens_larare'` if the file is to run again. A pass that was locked then behaves on release as before the release.
+
+### 63.4 Tests
+
+`scripts/test/probe-pass-foljer.ts`, through the services and a real database, in the Database job; `src/cover/held-undo.spec.ts` and `src/publication/held-passes.spec.ts`.

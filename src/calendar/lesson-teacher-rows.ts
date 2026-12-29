@@ -32,6 +32,18 @@ export interface TeacherRow {
   role: string;
 }
 
+/** What a pass keeps of its lesson when it stops following it ("teachersWhenLeft", publication/held-passes.ts): the lead and the one beside, nobody beside themselves. */
+export function keptTeachersJson(lesson: LessonTeachers): string {
+  return JSON.stringify({ lead: lesson.teacherId, co: coTeacherOf(lesson) ?? null });
+}
+
+export function keptTeachersOf(value: unknown): { teacherId: string | null; coTeacherId: string | null } | null {
+  if (value === null || typeof value !== 'object' || Array.isArray(value)) return null;
+  const { lead, co } = value as { lead?: unknown; co?: unknown };
+  const id = (part: unknown) => (typeof part === 'string' ? part : null);
+  return { teacherId: id(lead), coTeacherId: id(co) };
+}
+
 /** Who stands beside the lead: nobody when the lesson names one person for both, which is how its rows are laid. */
 export const coTeacherOf = (lesson: LessonTeachers): string | null | undefined =>
   lesson.coTeacherId !== null && lesson.coTeacherId === lesson.teacherId ? null : lesson.coTeacherId;
@@ -120,6 +132,15 @@ export function addFollow(writes: TeacherWrites, id: string, follow: TeacherFoll
   if (follow.lead !== null) writes.create.push({ id, teacherId: follow.lead });
   if (follow.unassist.length > 0) (writes.unassist ??= []).push(...follow.unassist.map((teacherId) => ({ id, teacherId })));
   if (follow.assist !== null) (writes.assist ??= []).push({ id, teacherId: follow.assist });
+}
+
+/** The teachers a row has once a follow is made. */
+export function rowsAfter(rows: ReadonlyArray<TeacherRow>, follow: TeacherFollow): TeacherRow[] {
+  const gone = new Set(follow.unassist);
+  const out = rows.filter((row) => !(row.role === 'LEAD' && follow.dropLead) && !(row.role === 'ASSISTANT' && gone.has(row.teacherId)));
+  if (follow.lead !== null) out.push({ teacherId: follow.lead, role: 'LEAD' });
+  if (follow.assist !== null) out.push({ teacherId: follow.assist, role: 'ASSISTANT' });
+  return out;
 }
 
 /** `from` added to `to`: what many lessons collected, written at once. */

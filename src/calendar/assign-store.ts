@@ -46,6 +46,8 @@ export interface AssignStore {
   recordEmploymentRead(userIds: readonly string[], channel: AccessChannel | null | undefined): Promise<void>;
   siteMap(schoolId: string): Promise<SiteMap>;
   /** Takes these teachers (null: every teacher) off the lesson. */
+  /** The pass stops following its lesson (held-passes.ts): asked before its teachers are touched. */
+  rememberTeachers(lesson: LessonForAction): Promise<void>;
   removeTeachers(lesson: LessonForAction, teacherIds: readonly string[] | null): Promise<void>;
   addSubstitute(lesson: LessonForAction, teacherId: string): Promise<void>;
   /** The lesson's note, when the caller gave one, and the lesson as it then is. */

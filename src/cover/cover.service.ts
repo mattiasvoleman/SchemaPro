@@ -20,7 +20,9 @@ import {
   type CoverWarning,
   type LessonForAction,
 } from '../calendar/calendar-lessons.service';
-import { coTeacherOf } from '../calendar/lesson-teacher-rows';
+import { coTeacherOf, keptTeachersOf } from '../calendar/lesson-teacher-rows';
+import { forgetKeptTeachers } from '../publication/held-passes';
+import { planHeldUndo, type HeldUndoInput } from './held-undo';
 import { publishedTemplates } from '../publication/cancellation-core';
 import type { StaffingWarning } from '../staffing/staffing-checks';
 import {
@@ -285,6 +287,9 @@ export const emptyEffects = (): CoverEffects => ({
  *      teacher apps (notifyLessonsChanged) and the admins' boards
  *      (cover_board_updated) — a rolled-back bulk has told nobody.
  */
+/** A lesson's two teachers, as the grundschema or a pass's kept value names them. */
+type Taught = { teacherId: string | null; coTeacherId: string | null };
+
 @Injectable()
 export class CoverService {
   private readonly logger = new Logger(CoverService.name);
@@ -655,7 +660,7 @@ export class CoverService {
       teachers.some((t) => t.teacherId === decision.substituteId && t.role === 'SUBSTITUTE') &&
       !decisions.some((row) => row.id !== decision.id && row.substituteId === decision.substituteId);
     const staying = teachers.filter((t) => !(substituteLeaves && t.teacherId === decision.substituteId));
-    const nowTeach = await this.teachersNow(tx, requireSchoolId(user), lesson);
+    const { now: nowTeach, kept } = await this.teachersNow(tx, requireSchoolId(user), lesson);
     const onLesson = new Set(staying.map((t) => t.teacherId));
     const taken = new Set(staying.map((t) => t.role as string));
     /** The rows to make: those put back, and those of who has the lesson now instead. */
@@ -665,6 +670,27 @@ export class CoverService {
     const promoted: string[] = [];
     // Somebody another decision keeps off the day is not given it by this one's undo (teacherFollow's rule: nothing that follows the grundschema puts them on it).
     const awayElsewhere = new Set(decisions.filter((row) => row.id !== decision.id && !onLesson.has(row.absentTeacherId)).map((row) => row.absentTeacherId));
+    const reinstates =
+      decision.decision === 'CANCELLED' && lesson.status === 'CANCELLED' && lesson.cancelCause === 'TEACHER_UNAVAILABLE';
+    if (kept) {
+      return this.undoHeld(tx, user, {
+        lesson,
+        decision,
+        decisions,
+        effects,
+        reinstates,
+        plan: {
+          teachers: teachers.map((t) => ({ teacherId: t.teacherId, role: t.role ?? 'LEAD' })),
+          substituteOut: substituteLeaves ? decision.substituteId : null,
+          removed: decision.removedTeachers,
+          absentTeacherId: decision.absentTeacherId,
+          awayElsewhere: new Set(decisions.filter((row) => row.id !== decision.id).map((row) => row.absentTeacherId)),
+          kept,
+          now: nowTeach,
+          staysCancelled: lesson.status === 'CANCELLED' && !reinstates,
+        },
+      });
+    }
     for (const row of decision.removedTeachers) {
       // A vikarie's row is no role of the lesson's: it comes back as it was.
       const lessonRole = row.role === 'LEAD' || row.role === 'ASSISTANT';
@@ -717,26 +743,7 @@ export class CoverService {
     if (otherRole === 'ASSISTANT') putOtherRole('ASSISTANT', leaving);
     await lockTeachers(tx, restore.map((row) => row.teacherId));
     const restoring = new Set(restore.map((row) => row.teacherId));
-    for (const row of put) {
-      const clash = await tx.calendarLesson.findFirst({
-        where: {
-          id: { not: lesson.id },
-          status: { in: ['SCHEDULED', 'COMPLETED'] },
-          startsAt: { lt: lesson.endsAt },
-          endsAt: { gt: lesson.startsAt },
-          teachers: { some: { teacherId: row.teacherId } },
-        },
-        select: { id: true },
-      });
-      if (!clash) continue;
-      if (restoring.has(row.teacherId)) {
-        throw new ConflictException({
-          message: 'Läraren undervisar på en annan lektion då och kan inte läggas tillbaka.',
-          code: COVER_UNDO_CLASH,
-        });
-      }
-      effects.doubleBooked.push({ lessonId: lesson.id, teacherId: row.teacherId });
-    }
+    await this.refuseOrSayClashes(tx, lesson, put.map((row) => row.teacherId), restoring, effects);
     if (decision.removedTeachers.length > 0 && nowTeach !== null && nowTeach.teacherId === null && nowTeach.coTeacherId === null && staying.length === 0 && put.length === 0) {
       effects.untaught.push(lesson.id);
     }
@@ -750,27 +757,140 @@ export class CoverService {
         effects.notices.push({ kind: 'WITHDRAWN', userId: decision.substituteId!, lessonId: lesson.id });
       }
     }
-    const reinstates =
-      decision.decision === 'CANCELLED' && lesson.status === 'CANCELLED' && lesson.cancelCause === 'TEACHER_UNAVAILABLE';
+    await this.closeUndo(tx, {
+      lesson,
+      decision,
+      decisions,
+      effects,
+      reinstates,
+      writeTeachers: async () => {
+        if (leaving.length > 0) {
+          await tx.calendarLessonTeacher.deleteMany({ where: { calendarLessonId: lesson.id, teacherId: { in: leaving }, role: 'ASSISTANT' } });
+        }
+        if (put.length > 0) {
+          await tx.calendarLessonTeacher.createMany({
+            data: put.map((row) => ({
+              schoolId: requireSchoolId(user),
+              calendarLessonId: lesson.id,
+              teacherId: row.teacherId,
+              role: row.role,
+            })),
+          });
+        }
+      },
+      // A cancellation removed nobody, and told the lesson's teachers.
+      told: [...put.map((row) => row.teacherId), ...(decision.decision === 'CANCELLED' ? staying.map((t) => t.teacherId) : [])],
+    });
+    return effects;
+  }
+
+  /** A pass that kept its lesson's teachers: what comes back and what the following changes, decided by planHeldUndo (held-undo.ts). */
+  private async undoHeld(
+    tx: PrismaClient,
+    user: AuthenticatedUser,
+    args: {
+      lesson: LessonForAction;
+      decision: DecisionRow;
+      decisions: readonly DecisionRow[];
+      effects: CoverEffects;
+      reinstates: boolean;
+      plan: Omit<HeldUndoInput, 'gone'>;
+    },
+  ): Promise<CoverEffects> {
+    const { lesson, decision, decisions, effects, reinstates } = args;
+    const removedIds = args.plan.removed.map((row) => row.teacherId);
+    // A person removed since has no row to make.
+    const known = removedIds.length > 0 ? ((await tx.user.findMany({ where: { id: { in: removedIds } }, select: { id: true } })) ?? []) : [];
+    const gone = new Set(removedIds.filter((id) => !known.some((person) => person.id === id)));
+    const plan = planHeldUndo({ ...args.plan, gone });
+    const onBefore = new Set(args.plan.teachers.map((t) => t.teacherId));
+    const arriving = plan.on.map((row) => row.teacherId).filter((teacherId) => !onBefore.has(teacherId));
+    await lockTeachers(tx, plan.restoring);
+    await this.refuseOrSayClashes(tx, lesson, arriving, new Set(plan.restoring), effects);
+    if (plan.reassigned) effects.reassigned.push(lesson.id);
+    const now = args.plan.now;
+    if (decision.removedTeachers.length > 0 && now !== null && now.teacherId === null && now.coTeacherId === null && plan.after.length === 0) {
+      effects.untaught.push(lesson.id);
+    }
+    const substituteOut = args.plan.substituteOut;
+    // Not told that the cover is withdrawn when they have the day anyway, as the lesson's teacher since.
+    if (substituteOut && !plan.after.some((row) => row.teacherId === substituteOut)) {
+      effects.notices.push({ kind: 'WITHDRAWN', userId: substituteOut, lessonId: lesson.id });
+    }
+    await this.closeUndo(tx, {
+      lesson,
+      decision,
+      decisions,
+      effects,
+      reinstates,
+      writeTeachers: async () => {
+        if (plan.off.length > 0) {
+          await tx.calendarLessonTeacher.deleteMany({ where: { calendarLessonId: lesson.id, teacherId: { in: plan.off } } });
+        }
+        if (plan.on.length > 0) {
+          await tx.calendarLessonTeacher.createMany({
+            data: plan.on.map((row) => ({ schoolId: requireSchoolId(user), calendarLessonId: lesson.id, teacherId: row.teacherId, role: row.role })),
+          });
+        }
+        if (plan.released) await forgetKeptTeachers(tx, [lesson.id]);
+      },
+      // Who is told that it goes ahead stands on the pass: not who the following took off.
+      told: (decision.decision === 'CANCELLED' ? plan.after : plan.on).map((row) => row.teacherId),
+    });
+    return effects;
+  }
+
+  /** Those who are put on the pass must not teach elsewhere then: one the decision took off is refused, anybody else is said (doubleBooked). */
+  private async refuseOrSayClashes(
+    tx: PrismaClient,
+    lesson: LessonForAction,
+    teacherIds: readonly string[],
+    restoring: ReadonlySet<string>,
+    effects: CoverEffects,
+  ): Promise<void> {
+    for (const teacherId of teacherIds) {
+      const clash = await tx.calendarLesson.findFirst({
+        where: {
+          id: { not: lesson.id },
+          status: { in: ['SCHEDULED', 'COMPLETED'] },
+          startsAt: { lt: lesson.endsAt },
+          endsAt: { gt: lesson.startsAt },
+          teachers: { some: { teacherId } },
+        },
+        select: { id: true },
+      });
+      if (!clash) continue;
+      if (restoring.has(teacherId)) {
+        throw new ConflictException({
+          message: 'Läraren undervisar på en annan lektion då och kan inte läggas tillbaka.',
+          code: COVER_UNDO_CLASH,
+        });
+      }
+      effects.doubleBooked.push({ lessonId: lesson.id, teacherId });
+    }
+  }
+
+  /** What every undo ends with: the lesson itself, the rows, the decision away, and the class told when it goes ahead as planned. */
+  private async closeUndo(
+    tx: PrismaClient,
+    args: {
+      lesson: LessonForAction;
+      decision: DecisionRow;
+      decisions: readonly DecisionRow[];
+      effects: CoverEffects;
+      reinstates: boolean;
+      writeTeachers: () => Promise<void>;
+      told: readonly string[];
+    },
+  ): Promise<void> {
+    const { lesson, decision, decisions, effects, reinstates } = args;
     if (reinstates) {
       await this.calendarLessons.reinstateInTransaction(tx, lesson);
     }
     if (decision.decision === 'SUPERVISED_STUDY' && lesson.note === SUPERVISED_STUDY_NOTE) {
       await tx.calendarLesson.update({ where: { id: lesson.id }, data: { note: decision.previousNote } });
     }
-    if (leaving.length > 0) {
-      await tx.calendarLessonTeacher.deleteMany({ where: { calendarLessonId: lesson.id, teacherId: { in: leaving }, role: 'ASSISTANT' } });
-    }
-    if (put.length > 0) {
-      await tx.calendarLessonTeacher.createMany({
-        data: put.map((row) => ({
-          schoolId: requireSchoolId(user),
-          calendarLessonId: lesson.id,
-          teacherId: row.teacherId,
-          role: row.role,
-        })),
-      });
-    }
+    await args.writeTeachers();
     await tx.teacherAbsenceCover.delete({ where: { id: decision.id } });
 
     // The class hears that the lesson goes ahead as planned when this undo
@@ -783,19 +903,8 @@ export class CoverService {
       (decision.decision !== 'CANCELLED' || reinstates) &&
       !decisions.some((row) => row.id !== decision.id && TOLD_THE_CLASS.has(row.decision as CoverDecisionKind));
     if (backAsPlanned) {
-      effects.classNotices.push({
-        lessonId: lesson.id,
-        type: 'LESSON_REINSTATED',
-        teacherIds: [
-          ...new Set([
-            ...put.map((row) => row.teacherId),
-            // A cancellation removed nobody, and told the lesson's teachers.
-            ...(decision.decision === 'CANCELLED' ? staying.map((t) => t.teacherId) : []),
-          ]),
-        ],
-      });
+      effects.classNotices.push({ lessonId: lesson.id, type: 'LESSON_REINSTATED', teacherIds: [...new Set(args.told)] });
     }
-    return effects;
   }
 
   /**
@@ -808,19 +917,20 @@ export class CoverService {
     tx: PrismaClient,
     schoolId: string,
     lesson: LessonForAction,
-  ): Promise<{ teacherId: string | null; coTeacherId: string | null } | null> {
+  ): Promise<{ now: Taught | null; kept: Taught | null }> {
     const row = await tx.calendarLesson.findUnique({
       where: { id: lesson.id },
-      select: { masterLessonId: true, studentGroup: { select: { academicYearId: true } } },
+      select: { masterLessonId: true, teachersWhenLeft: true, studentGroup: { select: { academicYearId: true } } },
     });
-    if (!row?.masterLessonId) return null;
+    const kept = keptTeachersOf(row?.teachersWhenLeft);
+    if (!row?.masterLessonId) return { now: null, kept };
     const templates = await publishedTemplates(tx, schoolId, row.studentGroup.academicYearId, [
       { id: lesson.id, date: lesson.date, masterLessonId: row.masterLessonId },
     ]);
     const template = templates.get(lesson.id);
-    if (!template) return null;
+    if (!template) return { now: null, kept };
     const teacherId = template.teacherId ?? null;
-    return { teacherId, coTeacherId: coTeacherOf({ teacherId, coTeacherId: template.coTeacherId ?? null }) ?? null };
+    return { now: { teacherId, coTeacherId: coTeacherOf({ teacherId, coTeacherId: template.coTeacherId ?? null }) ?? null }, kept };
   }
 
   /**

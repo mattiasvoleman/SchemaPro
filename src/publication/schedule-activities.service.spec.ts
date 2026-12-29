@@ -780,7 +780,8 @@ describe('ScheduleActivitiesService', () => {
     });
 
     it('does not in a DRAFT school, where the exclusive publish already orders the two', async () => {
-      tx.$queryRaw.mockResolvedValue([{ mode: 'DRAFT' }]);
+      // The question of the passes that are to keep their lessons' teachers (held-passes.ts) finds none here.
+      tx.$queryRaw.mockImplementation(async (statement: unknown) => (String((statement as { sql?: string }).sql).includes('teachersWhenLeft') ? [] : [{ mode: 'DRAFT' }]));
       await service.create(create(), user);
       expect(tryPublication).not.toHaveBeenCalled();
     });

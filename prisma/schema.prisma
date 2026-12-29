@@ -2966,6 +2966,9 @@ model CalendarLesson {
   /// Read only under status CANCELLED; reinstate() writes null. The free text
   /// stays in `note`. No CHECK ties it to the status (see the migration).
   cancelCause    LessonCancelCause?
+  /// The lesson's teachers when the pass stopped following it (cancelled or given
+  /// a vikarie): {lead, co}. NULL: it follows, or was locked before the column.
+  teachersWhenLeft Json?
   createdAt      DateTime     @default(now()) @db.Timestamptz(6)
   updatedAt      DateTime     @updatedAt @db.Timestamptz(6)
 

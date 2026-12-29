@@ -8,9 +8,9 @@ import { runsOn } from '../calendar/lesson-recurrence';
 import { sharedRoomsTake } from '../calendar/shared-room-day';
 import { isoWeekday, publishSkips, timeToString } from '../calendar/publish-days';
 import { landingContextOf } from './landing-context';
-import { effectiveSegments } from './publication-validity';
-import { snapshotRanges } from './published-grundschema';
 import { publishModeOf } from './publish-mode';
+import { publishedTemplates, SLOT_SELECT, type SlotTemplate } from './published-templates';
+import { followReleasedPasses, rememberLessonTeachers } from './held-passes';
 import { lessonsMeetingABooking, lessonsMeetingALesson, type RoomAsk } from './room-taken';
 import { selectLessons, type SelectionCandidate, type SelectionRule } from './cancellation-selection';
 import type { CancellationSelectionDto } from './dto/cancellation-batch.dto';
@@ -271,6 +271,8 @@ export async function cancelInto(
       (data) => tx.cancellationBatchLesson.createMany({ data }),
     ),
   );
+  // They stop following their lessons: what each lesson's teachers are now is kept (held-passes.ts).
+  await rememberLessonTeachers(tx, lessons.map((lesson) => lesson.id));
   const { count } = await tx.calendarLesson.updateMany({
     where: {
       id: { in: lessons.map((lesson) => lesson.id) },
@@ -287,98 +289,7 @@ export async function cancelInto(
   return count;
 }
 
-/** A template as the slot check reads it: the master's, or a snapshot's row. */
-export interface SlotTemplate {
-  dayOfWeek: number;
-  startTime: Date;
-  endTime: Date;
-  recurrence: Prisma.MasterLessonGetPayload<{ select: { recurrence: true } }>['recurrence'];
-  startDate: Date | null;
-  endDate: Date | null;
-  /** DIRECT only: a parked lesson has no slot to carry a lesson to. */
-  isParked?: boolean;
-  /** DIRECT only: when the master was last written, which tells a template moved after a batch from an exception that was there before it. */
-  updatedAt?: Date;
-  /** DIRECT only: the room the template gives its lessons, which a lesson carried to the template's slot takes with it. */
-  roomId?: string | null;
-  /** The template's teachers: DIRECT's LEAD goes with a lesson carried to the template's slot, and an undone cover decision asks both. */
-  teacherId?: string | null;
-  coTeacherId?: string | null;
-}
-
-export const SLOT_SELECT = {
-  dayOfWeek: true,
-  startTime: true,
-  endTime: true,
-  recurrence: true,
-  startDate: true,
-  endDate: true,
-} as const;
-
-/**
- * For each row, the published template it would run by on its date, or null
- * when its lesson no longer has one. DIRECT: the master itself. DRAFT: the
- * snapshot of the segment the date lies in (publication-validity.ts) — the
- * draft is not what is published. A row whose master was deleted in a draft
- * is keyed on its recorded id (PublicationPendingRemovals), as every
- * published-key reader keys it.
- */
-export async function publishedTemplates(
-  tx: PrismaClient,
-  schoolId: string,
-  academicYearId: string,
-  rows: ReadonlyArray<{ id: string; date: Date; masterLessonId: string | null }>,
-): Promise<Map<string, SlotTemplate | null>> {
-  const out = new Map<string, SlotTemplate | null>();
-  if (rows.length === 0) return out;
-  const pending = new Map(
-    (
-      await tx.publicationPendingRemoval.findMany({
-        where: { calendarLessonId: { in: rows.filter((row) => row.masterLessonId === null).map((row) => row.id) } },
-        select: { calendarLessonId: true, masterLessonId: true },
-      })
-    ).map((entry) => [entry.calendarLessonId, entry.masterLessonId]),
-  );
-  const keyOf = (row: (typeof rows)[number]) => row.masterLessonId ?? pending.get(row.id) ?? null;
-  const ids = [...new Set(rows.map(keyOf).filter((id): id is string => id !== null))];
-  if ((await publishModeOf(tx, schoolId)) === 'DIRECT') {
-    const masters = new Map(
-      (await tx.masterLesson.findMany({ where: { id: { in: ids } }, select: { id: true, isParked: true, updatedAt: true, roomId: true, teacherId: true, coTeacherId: true, ...SLOT_SELECT } })).map(
-        (master) => [master.id, master],
-      ),
-    );
-    for (const row of rows) {
-      const master = masters.get(keyOf(row) ?? '');
-      out.set(row.id, master ?? null);
-    }
-    return out;
-  }
-  const segments = effectiveSegments(await snapshotRanges(tx, academicYearId));
-  const bySegment = new Map<string, Map<string, SlotTemplate>>();
-  for (const row of rows) {
-    const date = asDay(row.date);
-    const segment = segments.find((entry) => entry.from <= date && date <= entry.to);
-    const key = keyOf(row);
-    if (!segment || key === null) {
-      out.set(row.id, null);
-      continue;
-    }
-    let published = bySegment.get(segment.publicationId);
-    if (!published) {
-      published = new Map(
-        (
-          await tx.publishedLesson.findMany({
-            where: { publicationId: segment.publicationId, masterLessonId: { in: ids } },
-            select: { masterLessonId: true, teacherId: true, coTeacherId: true, ...SLOT_SELECT },
-          })
-        ).map((lesson) => [lesson.masterLessonId, lesson]),
-      );
-      bySegment.set(segment.publicationId, published);
-    }
-    out.set(row.id, published.get(key) ?? null);
-  }
-  return out;
-}
+export { publishedTemplates, SLOT_SELECT, type SlotTemplate };
 
 /**
  * A cancelled lesson carried back to the template's slot of its own week (see relocationsOf): where it stood, where it goes, and the
@@ -753,6 +664,7 @@ export async function applyReinstatement(tx: PrismaClient, cause: BatchRow['caus
   // A lesson carried to the template's slot: the same guards, and the new date, hours and room with it, and the template's teachers. Read before any is written: who a
   // day's decision keeps off each of them.
   const keptOff = await keptOffRows(tx, plan.relocate.map((move) => move.id));
+  const carried: typeof plan.relocate = [];
   for (const move of plan.relocate) {
     const { count } = await tx.calendarLesson.updateMany({
       where: { id: move.id, status: 'CANCELLED', cancelCause: cause, startsAt: { gt: new Date() }, attendanceRecords: { none: {} } },
@@ -766,7 +678,13 @@ export async function applyReinstatement(tx: PrismaClient, cause: BatchRow['caus
         note: move.previousNote,
       },
     });
-    if (count > 0) await teachersFollowTemplate(tx, move.id, move.leadId, move.coTeacherId, keptOff.get(move.id));
+    if (count > 0) carried.push(move);
+  }
+  // Released, a pass that kept its lesson's teachers follows the lesson from them, as a publication would have (held-passes.ts); a pass carried to another slot that kept none
+  // gets the template's teachers, as before.
+  const { followed } = await followReleasedPasses(tx, [...plan.reinstate.map((lesson) => lesson.id), ...carried.map((move) => move.id)]);
+  for (const move of carried) {
+    if (!followed.has(move.id)) await teachersFollowTemplate(tx, move.id, move.leadId, move.coTeacherId, keptOff.get(move.id));
   }
   if (plan.templateMoved.length > 0) {
     await tx.calendarLesson.deleteMany({

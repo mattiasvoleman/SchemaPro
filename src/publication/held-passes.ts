@@ -1,0 +1,169 @@
+import { Prisma, type PrismaClient } from '@prisma/client';
+import {
+  addFollow,
+  followsNothing,
+  keptTeachersJson,
+  keptTeachersOf,
+  NOBODY_AWAY,
+  teacherFollow,
+  writeCollectedTeachers,
+  type LessonTeachers,
+  type TeacherRow,
+  type TeacherWrites,
+} from '../calendar/lesson-teacher-rows';
+import { keptOffRows } from '../cover/cover-decisions';
+import { publishedTemplates } from './published-templates';
+
+/**
+ * A PASS THAT IS RELEASED FOLLOWS ITS LESSON.
+ *
+ * A pass stops following its lesson when it is cancelled or given a vikarie: no publication writes its teachers after that. What the lesson's teachers were then, as published for
+ * the date, is kept on the row ("teachersWhenLeft"), and when the pass is released, neither cancelled nor with a vikarie, it follows the lesson from them as a publication would have
+ * (teacherFollow): who the lesson has lost goes, who it has now comes, and whoever stood there for the day alone stays. Then it is forgotten. Without it (a pass locked before the
+ * column, or no lesson of the grundschema's) a pass is released as before.
+ *
+ * A pass that is locked already keeps what it has: a second decision, or a cancellation over a vikarie, says nothing new about the lesson.
+ */
+
+interface PassRow {
+  id: string;
+  schoolId: string;
+  date: Date;
+  masterLessonId: string | null;
+  academicYearId: string;
+  kept: unknown;
+  /** Ahead and without a register: what a publication would still write (reconcilableLessons). */
+  open: boolean;
+}
+
+/** The passes among these that follow their lesson: neither cancelled nor with a vikarie. */
+async function followingPasses(tx: PrismaClient, lessonIds: readonly string[], only: Prisma.Sql = Prisma.empty): Promise<PassRow[]> {
+  if (lessonIds.length === 0) return [];
+  return (
+    (await tx.$queryRaw<PassRow[]>(Prisma.sql`
+      SELECT c."id", c."schoolId", c."date", c."masterLessonId", g."academicYearId", c."teachersWhenLeft" AS "kept",
+             (c."startsAt" > ${new Date().toISOString()}::timestamptz AND NOT EXISTS (SELECT 1 FROM "AttendanceRecords" a WHERE a."calendarLessonId" = c."id")) AS "open"
+        FROM "CalendarLessons" c
+        JOIN "StudentGroups" g ON g."id" = c."studentGroupId"
+       WHERE c."id" = ANY(${[...lessonIds]}::uuid[]) AND c."status" <> 'CANCELLED'
+         AND NOT EXISTS (SELECT 1 FROM "CalendarLessonTeachers" x WHERE x."calendarLessonId" = c."id" AND x."role" = 'SUBSTITUTE')
+         ${only}
+    `)) ?? []
+  );
+}
+
+/** The lesson's teachers now, as published for each row's date; null for a row that is no published lesson's. */
+async function lessonTeachersNow(tx: PrismaClient, rows: readonly PassRow[]): Promise<Map<string, LessonTeachers | null>> {
+  const byYear = new Map<string, PassRow[]>();
+  for (const row of rows) {
+    const of = byYear.get(row.academicYearId);
+    if (of) of.push(row);
+    else byYear.set(row.academicYearId, [row]);
+  }
+  const out = new Map<string, LessonTeachers | null>();
+  for (const [academicYearId, of] of byYear) {
+    const templates = await publishedTemplates(tx, of[0]!.schoolId, academicYearId, of);
+    for (const row of of) {
+      const template = templates.get(row.id);
+      out.set(row.id, template ? { teacherId: template.teacherId ?? null, coTeacherId: template.coTeacherId ?? null } : null);
+    }
+  }
+  return out;
+}
+
+/**
+ * Asked BEFORE the passes are cancelled or given a vikarie: those that still follow their lesson keep its teachers. The same statements for one pass as for a month of a school's.
+ */
+export async function rememberLessonTeachers(tx: PrismaClient, lessonIds: readonly string[]): Promise<void> {
+  const rows = await followingPasses(tx, lessonIds);
+  if (rows.length === 0) return;
+  const now = await lessonTeachersNow(tx, rows);
+  const kept = rows.map((row) => {
+    const lesson = now.get(row.id);
+    return lesson ? keptTeachersJson(lesson) : null;
+  });
+  await tx.$executeRaw(Prisma.sql`
+    UPDATE "CalendarLessons" c SET "teachersWhenLeft" = v."kept"::jsonb, "updatedAt" = ${new Date().toISOString()}::timestamptz
+      FROM unnest(${rows.map((row) => row.id)}::uuid[], ${kept}::text[]) AS v("id", "kept")
+     WHERE c."id" = v."id" AND c."teachersWhenLeft" IS DISTINCT FROM v."kept"::jsonb
+  `);
+}
+
+export interface Released {
+  /** The passes that had kept their lesson's teachers and now follow it. */
+  followed: ReadonlySet<string>;
+  /** Those among them whose teachers the following wrote. */
+  rewritten: ReadonlySet<string>;
+}
+
+/** Asked AFTER passes may have been released: those that now follow their lesson again follow it from what they kept, and forget it. */
+export async function followReleasedPasses(tx: PrismaClient, lessonIds: readonly string[]): Promise<Released> {
+  const rows = await followingPasses(tx, lessonIds, Prisma.sql`AND c."teachersWhenLeft" IS NOT NULL`);
+  const rewritten = new Set<string>();
+  if (rows.length === 0) return { followed: rewritten, rewritten };
+  const ids = rows.map((row) => row.id);
+  const now = await lessonTeachersNow(tx, rows);
+  const onRow = new Map<string, TeacherRow[]>();
+  const assigned =
+    (await tx.$queryRaw<Array<TeacherRow & { calendarLessonId: string }>>(Prisma.sql`
+      SELECT "calendarLessonId", "teacherId", "role" FROM "CalendarLessonTeachers" WHERE "calendarLessonId" = ANY(${ids}::uuid[])
+    `)) ?? [];
+  for (const { calendarLessonId, ...teacher } of assigned) {
+    const of = onRow.get(calendarLessonId);
+    if (of) of.push(teacher);
+    else onRow.set(calendarLessonId, [teacher]);
+  }
+  const keptOff = await keptOffRows(tx, ids);
+  const writes: TeacherWrites = { rewrite: [], create: [] };
+  for (const row of rows) {
+    // A pass that has begun or has a register keeps its teachers, as under a publication; what it kept is forgotten all the same.
+    if (!row.open) continue;
+    const before = keptTeachersOf(row.kept);
+    const after = now.get(row.id);
+    if (!before || !after) continue;
+    const follow = teacherFollow(onRow.get(row.id) ?? [], before, after, keptOff.get(row.id) ?? NOBODY_AWAY);
+    if (followsNothing(follow)) continue;
+    addFollow(writes, row.id, follow);
+    rewritten.add(row.id);
+  }
+  await writeCollectedTeachers(tx, rows[0]!.schoolId, writes);
+  await forgetKeptTeachers(tx, ids);
+  return { followed: new Set(ids), rewritten };
+}
+
+export async function forgetKeptTeachers(tx: PrismaClient, lessonIds: readonly string[]): Promise<void> {
+  if (lessonIds.length === 0) return;
+  await tx.$executeRaw(Prisma.sql`
+    UPDATE "CalendarLessons" SET "teachersWhenLeft" = NULL, "updatedAt" = ${new Date().toISOString()}::timestamptz
+     WHERE "id" = ANY(${[...lessonIds]}::uuid[]) AND "teachersWhenLeft" IS NOT NULL
+  `);
+}
+
+/** A person who is deleted leaves what the passes keep: their id becomes null, in the deletion's transaction, in one statement. */
+export async function forgetPersonInPasses(tx: PrismaClient, schoolId: string, userIds: readonly string[]): Promise<void> {
+  if (userIds.length === 0) return;
+  const gone = [...userIds];
+  await tx.$executeRaw(Prisma.sql`
+    UPDATE "CalendarLessons" SET "teachersWhenLeft" = jsonb_build_object(
+             'lead', CASE WHEN "teachersWhenLeft"->>'lead' = ANY(${gone}::text[]) THEN NULL ELSE "teachersWhenLeft"->>'lead' END,
+             'co', CASE WHEN "teachersWhenLeft"->>'co' = ANY(${gone}::text[]) THEN NULL ELSE "teachersWhenLeft"->>'co' END),
+           "updatedAt" = ${new Date().toISOString()}::timestamptz
+     WHERE "schoolId" = ${schoolId}::uuid AND "teachersWhenLeft" IS NOT NULL
+       AND ("teachersWhenLeft"->>'lead' = ANY(${gone}::text[]) OR "teachersWhenLeft"->>'co' = ANY(${gone}::text[]))
+  `);
+}
+
+/**
+ * Asked before people are deleted, for `followReleasedPasses` once they are gone: the passes ahead that they hold as vikarie. The deletion takes that row with it, and the pass is
+ * released.
+ */
+export async function passesHeldByVikaries(tx: PrismaClient, userIds: readonly string[]): Promise<string[]> {
+  if (userIds.length === 0) return [];
+  const rows =
+    (await tx.$queryRaw<Array<{ id: string }>>(Prisma.sql`
+      SELECT c."id" FROM "CalendarLessonTeachers" t JOIN "CalendarLessons" c ON c."id" = t."calendarLessonId"
+       WHERE t."teacherId" = ANY(${[...userIds]}::uuid[]) AND t."role" = 'SUBSTITUTE' AND c."teachersWhenLeft" IS NOT NULL
+         AND c."startsAt" > ${new Date().toISOString()}::timestamptz
+    `)) ?? [];
+  return rows.map((row) => row.id);
+}
