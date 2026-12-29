@@ -682,6 +682,23 @@ describe('POST /swaps/pair: Byt plats, two marked lessons that each take the oth
     });
   });
 
+  it('adds the judge’s word on a shared room a förläggning fills to the pair’s preview, once a row (M1, L1)', async () => {
+    const world = shortWorld();
+    const [a] = world.data.lessons as [SwapLesson];
+    const b = world.data.lessons.find((l) => l.dayOfWeek !== a.dayOfWeek)!;
+    world.data.placementLocks = [{ id: 'row:post:0', dayOfWeek: b.dayOfWeek, startMinutes: b.startMinutes, endMinutes: b.endMinutes, groupIds: [a.studentGroupId], subjectId: 'idh', subjectName: 'Idrott', groupName: 'C1', postId: 'post' }];
+    const { swaps } = service({ world });
+    const room = (postId: string) => ({ code: 'LESSON_ON_PLACEMENT', params: { resource: 'ROOM', postId, day: b.dayOfWeek, start: clock(b.startMinutes) } });
+    (judgeLessons as jest.Mock).mockClear().mockImplementation(async (_tx: unknown, _masters: unknown, _world: unknown, items: readonly JudgeItem[]): Promise<LessonVerdict[]> =>
+      items.map(() => ({ ok: true, refusals: [], conflicts: [], dayRules: [room('post'), room('hall')] }) as unknown as LessonVerdict));
+
+    const answer = await swaps.pair({ lessonId: a.id, otherLessonId: b.id }, user);
+
+    const told = (answer.warnings ?? []).filter((warning) => warning.code === 'LESSON_ON_PLACEMENT');
+    // The row the board already says is not said again; the shared room's own row is, once however many verdicts name it.
+    expect(told.map((warning) => [warning.params?.['postId'], warning.params?.['resource']])).toEqual([['post', 'GROUP'], ['hall', 'ROOM']]);
+  });
+
   it('says what a swap costs, and what it would take out of the published calendar', async () => {
     const world = shortWorld();
     const { swaps } = service({ world });

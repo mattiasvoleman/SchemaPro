@@ -88,6 +88,8 @@ export function roomChoicesOf(
   dayOfWeek: number,
   startMinutes: number,
   full: ReadonlyMap<string, readonly SwapLesson[]> = new Map(),
+  /** Delade salar en förläggning fyller: brädets gallring lämnar delade salar till domaren. */
+  held: ReadonlySet<string> = new Set(),
 ): RoomChoice[] {
   const { context } = world;
   const member = subject.lesson;
@@ -108,7 +110,7 @@ export function roomChoicesOf(
     const way = context.inTheWay(landing, vacating);
     const hold = context.boardRefusal(landing) === 'OTHER_SCHOOL';
     // Asked of the rows themselves, and not of boardRefusal: a lesson that stands where it is asked has its room changed, and a förläggning holds a room then as at any time.
-    const placed = context.rowsInTheWay(landing).length > 0;
+    const placed = held.has(room.id) || context.rowsInTheWay(landing).length > 0;
     const seated = full.get(room.id) ?? [];
     const state: RoomChoice['state'] = way.closures.length > 0 || hold || placed ? 'CLOSED' : way.lessons.length > 0 || seated.length > 0 ? 'BUSY' : 'FREE';
     const occupants = [...new Map([...way.lessons, ...seated].map((lesson) => [lesson.id, lesson])).values()].sort((a, b) => a.startMinutes - b.startMinutes || (a.id < b.id ? -1 : 1));

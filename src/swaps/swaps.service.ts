@@ -242,6 +242,16 @@ function placementsTakenByMoves(context: SwapContext, moves: readonly SwapMove[]
 }
 
 /**
+ * A room several lessons share is left to the judge by the prune (rowsInTheWay), so the förläggning that fills it is taken from the judge's verdicts: the warnings of its ROOM, beside the prune's own.
+ */
+function withSharedRoomRows(pruned: DayRuleWarning[], verdicts: ReadonlyArray<{ dayRules?: DayRuleWarning[] }>): DayRuleWarning[] {
+  const key = (warning: DayRuleWarning): string => `${warning.params?.['postId']}|${warning.params?.['day']}|${warning.params?.['start']}`;
+  const seen = new Set(pruned.map(key));
+  const judged = verdicts.flatMap((verdict) => verdict.dayRules ?? []).filter((warning) => warning.code === LESSON_ON_PLACEMENT && warning.params?.['resource'] === 'ROOM');
+  return [...pruned, ...judged.filter((warning) => !seen.has(key(warning)) && (seen.add(key(warning)), true))];
+}
+
+/**
  * The rasts a person's own change brings a lesson onto, and the days it brings past "Max lektioner per dag" (LESSON_ON_RAST, DAY_CAP_PASSED): the preview's and the apply's one reading. A proposal
  * that passed lays none (SwapContext.boardRefusal refuses it), so only an own change has anything to say.
  */
@@ -734,7 +744,7 @@ export class SwapsService {
       const proposal = { ...view, removedCalendarLessons: removed[0] ?? 0 };
       await this.recordPostReads(tx, data, [proposal], user);
       // Read as the apply reads it (lunchTakenByMoves): the judge's verdicts name a class and a period once a lesson, and both moves landed can take more than either says (g789 LÅG 5).
-      const warnings = [...lunchTakenByMoves(context, moves), ...placementsTakenByMoves(context, moves), ...dayRulesTakenByMoves(context, moves)];
+      const warnings = [...lunchTakenByMoves(context, moves), ...withSharedRoomRows(placementsTakenByMoves(context, moves), verdicts), ...dayRulesTakenByMoves(context, moves)];
       return { academicYearId, ok: true, proposal, refusals: [], ...(warnings.length > 0 ? { warnings } : {}) };
     });
   }
@@ -1067,7 +1077,8 @@ export class SwapsService {
       // together), after the year's lock and the rows held above, in ascending order, as a hand edit takes them (lunch-break-reads.ts holdLunchDays, g568).
       await holdLunchDays(tx, { academicYearId: leader.academicYearId, schoolId: leader.school.id }, [...dto.moves.map((move) => move.to.dayOfWeek), ...(dto.lay ? [dto.lay.dayOfWeek] : [])]);
       const data = await readSwapData(tx, user, leader.academicYearId);
-      const context = new SwapContext(data);
+      // A förläggning is held by the week's lov and by the rooms the school shares, as the preview and the search hold it: asked without them, a move they offered is refused here.
+      const context = data.placementLocks.length === 0 ? new SwapContext(data) : await this.possible.contextOf(tx, data, []);
       // Ångra: the lock a swap put on a lesson goes with the swap, so a request that takes the last move of a locked lesson back (where that move
       // found it, and that move was what locked it) is let move it and takes the lock off again. The undo is the same moves reversed.
       // One read of the log for the moved lessons: a lesson's lock is taken back by the swap's undo (L-2: a later room or teacher edit does not hide it), and a lesson somebody has unlocked
@@ -1090,7 +1101,10 @@ export class SwapsService {
         throw breaksBoardRule(board);
       }
       // A person's own change that goes through and takes a break of the week as it stands is told so (the pair's preview said it; this is the write's own answer).
-      const warnings = [...lunchTakenByMoves(context, moves), ...(own ? [...placementsTakenByMoves(context, moves), ...dayRulesTakenByMoves(context, moves)] : [])];
+      // A shared room filled by a förläggning is the judge's to say: asked only where a move lands in one.
+      const sharedLanding = own && data.placementLocks.length > 0 && moves.some((move) => context.isSharedRoom(move.room?.to ?? context.lessonById.get(move.lessonId)!.roomId ?? ''));
+      const verdicts = sharedLanding ? await judgeLessons(tx, this.masterLessons, this.judgeWorld(data), this.itemsOf(context, moves, new Set()), {}) : [];
+      const warnings = [...lunchTakenByMoves(context, moves), ...(own ? [...withSharedRoomRows(placementsTakenByMoves(context, moves), verdicts), ...dayRulesTakenByMoves(context, moves)] : [])];
       // The write path's own rule, read from the database: the snapshot is the
       // search's, and this is the write.
       const conflicts = await this.clashesOf(tx, data, context, moves);

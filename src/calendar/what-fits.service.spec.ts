@@ -239,6 +239,21 @@ describe('the room chooser, through the service', () => {
     expect(free || true).toBe(true);
   });
 
+  it('closes a shared room that a förläggning fills, for a lesson and for a brick, and says that is why (M1)', async () => {
+    jest.spyOn(PossibleTimesService.prototype, 'worldFactsOf').mockResolvedValue({ closedWeeks: null, sharedRooms: new Set(['r3', 'r4']) });
+    // r3: the judge says a förläggning holds the room's seats. r4: a förläggning holds the teacher there, which is no word on the room.
+    const held = (resource: string): LessonVerdict => ({ ...verdict(false), refusals: [{ reason: 'PLACEMENT', params: { resource } }] });
+    const judge = (items: readonly JudgeItem[]) => items.map((item) => (item.candidate.roomId === 'r3' ? held('ROOM') : item.candidate.roomId === 'r4' ? held('TEACHER') : verdict(true)));
+    for (const asked of [{ lessonId: world.data.lessons[0]!.id }, { brick: brick({ teacherId: 'tx1' }) }]) {
+      const answer = await choose(service(txOf(), judge), { ...asked, dayOfWeek: 5, startTime: '16:00' });
+      const rowOfRoom = (roomId: string) => answer.rooms.find((entry) => entry.roomId === roomId)!;
+      expect(rowOfRoom('r3')).toMatchObject({ state: 'CLOSED', closedBy: 'PLACEMENT', shared: true, rank: null });
+      expect(rowOfRoom('r4')).toMatchObject({ state: 'FREE', shared: true });
+      expect(answer.stats.free).toBe(ROOMS.length - 1);
+    }
+    jest.restoreAllMocks();
+  });
+
   it('lists the rooms for a brick, none of them its own', async () => {
     const answer = await choose(service(txOf()), { brick: brick({ teacherId: 'tx1' }), dayOfWeek: 5, startTime: '16:00' });
     expect(answer).toMatchObject({ lessonId: null, className: 'C1', startMinutes: 960, endMinutes: 960 + 60 });
