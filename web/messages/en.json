@@ -3292,6 +3292,18 @@
     "failed": "The placements could not be written in. Nothing changed. Try again.",
     "toTheBoard": "Open the board"
   },
+  "placedLayer": {
+    "placed": "Placed",
+    "cardName": "Placement of the curriculum entry {lesson}, {day} {from}–{to}",
+    "linkName": "Placed, show the placement: {lesson} {day} {from}",
+    "roomByGenerera": "room chosen by Generera",
+    "odd": "odd weeks",
+    "even": "even weeks",
+    "dated": "part of the year",
+    "moved": "Moves here on Generera",
+    "movedLong": "The lesson left behind moves here at the next Generera.",
+    "notMovable": "Cannot be dragged here. Change it in Place in the week."
+  },
   "fillLayer": {
     "proposed": "{lesson} {from}",
     "withoutRoom": "{lesson} {from}, no room",

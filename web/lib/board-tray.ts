@@ -47,8 +47,31 @@ export interface TrayWaiting {
   minutes: number;
 }
 
+/** A förläggning no lesson stands for (src/board-tray/unwritten-rows.ts): the board draws it as a card that cannot be moved there. */
+export interface TrayPlaced {
+  id: string;
+  postId: string;
+  blockId: string | null;
+  studentGroupId: string;
+  subjectId: string;
+  teacherId: string | null;
+  coTeacherId: string | null;
+  /** Null where Generera chooses the room. */
+  roomId: string | null;
+  dayOfWeek: number;
+  startMinutes: number;
+  endMinutes: number;
+  recurrence: LessonRecurrence;
+  startDate: string | null;
+  endDate: string | null;
+  /** A lesson written from it stands elsewhere on the board: the next Generera moves it here. */
+  moved: boolean;
+}
+
 export interface BoardTray {
   academicYearId: string;
+  /** Absent when there is none, and from a gateway that does not send it. */
+  placed?: TrayPlaced[];
   bricks: TrayBrick[];
   /** Absent when there is none, and from a gateway that does not send it. */
   waiting?: TrayWaiting[];

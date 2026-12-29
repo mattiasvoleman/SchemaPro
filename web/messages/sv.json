@@ -3292,6 +3292,18 @@
     "failed": "Det gick inte att skriva in förläggningarna. Ingenting ändrades. Försök igen.",
     "toTheBoard": "Öppna brädet"
   },
+  "placedLayer": {
+    "placed": "Förlagd",
+    "cardName": "Förläggning av timplansposten {lesson}, {day} {from}–{to}",
+    "linkName": "Förlagd, visa förläggningen: {lesson} {day} {from}",
+    "roomByGenerera": "sal vid Generera",
+    "odd": "udda veckor",
+    "even": "jämna veckor",
+    "dated": "del av året",
+    "moved": "Flyttas hit vid Generera",
+    "movedLong": "Lektionen som står kvar flyttas hit vid nästa Generera.",
+    "notMovable": "Går inte att dra här. Ändra den i Förlägg i veckan."
+  },
   "fillLayer": {
     "proposed": "{lesson} {from}",
     "withoutRoom": "{lesson} {from}, utan sal",
