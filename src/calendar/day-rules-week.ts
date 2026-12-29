@@ -3,10 +3,11 @@ import type { PrismaClient } from '@prisma/client';
 import type { AuthenticatedUser } from '../auth/interfaces/authenticated-user.interface';
 import { readBoardFacts } from '../swaps/board-rules';
 import { CURRENT, rostersOfYear, type RosterBasis } from '../year-rollover/projected-rosters';
+import type { RuledWeek } from '../common/placement-locks';
 import { capWeeksFor, capWeeksOfYear, isDatedLesson, runsInCapWeek, type CapWeek } from './board-day-cap';
 import { rastBlocksOf } from './board-rasts';
 import { ConflictReads } from './conflict-reads';
-import { dayCapBrought, dayCapOf, LESSON_ON_RAST, readCapDays, type DayRuleWarning } from './day-rules-judge';
+import { dayCapBrought, dayCapOf, LESSON_ON_RAST, readCapDays, weeksOfChange, type DayRuleWarning } from './day-rules-judge';
 import { gradeNumberingOf, SCHOOL_WEEKDAYS } from './lesson-judge';
 import { type DayEntry, readsOfTransaction, readStandingDays } from './lunch-break-reads';
 import type { RastRow } from './rasts-for-span';
@@ -98,11 +99,11 @@ async function rastsBrought(tx: PrismaClient, user: AuthenticatedUser, rules: We
     weekday: 1,
   });
 
-  const onRasts = (week: Week): OnRast[] => {
+  const onRasts = (week: Week, ruled: RuledWeek): OnRast[] => {
     const lying: OnRast[] = [];
     for (const [day, entries] of week) {
       const blocksOf = new Map<string, ReturnType<typeof rastBlocksOf>>();
-      for (const entry of entries) {
+      for (const entry of entries.filter((one) => !ruled.skips(one.id))) {
         for (const groupId of entry.groupIds) {
           let blocks = blocksOf.get(groupId);
           if (!blocks) {
@@ -120,23 +121,27 @@ async function rastsBrought(tx: PrismaClient, user: AuthenticatedUser, rules: We
     }
     return lying;
   };
-  const now = onRasts(after);
-  if (now.length === 0) return [];
-  const had = onRasts(before);
-
-  // Asked one week at a time, as the day cap is: an odd week's lesson on a rast is no reason to say nothing of the even week's, nor the autumn's of the spring's.
-  const lessons = [...had, ...now].map((lying) => lying.entry);
-  const year = lessons.some(isDatedLesson) ? await readYearSchoolDays(tx, rules.academicYearId) : null;
   const found = new Map<string, Taken>();
-  for (const week of capWeeksFor(lessons, () => (year ? capWeeksOfYear(year) : null))) {
-    const minutesBefore = minutesIn(had, week);
-    for (const lying of now) {
-      if (found.has(lying.key) || !runsInCapWeek(lying.entry, week, lying.taken.day)) continue;
-      const held = minutesBefore.get(lying.key);
-      for (let minute = lying.from; minute < lying.to; minute += 1) {
-        if (held?.has(minute)) continue;
-        found.set(lying.key, lying.taken);
-        break;
+  let year: Awaited<ReturnType<typeof readYearSchoolDays>> | undefined;
+  // Once for each week the rules are held in: a lesson and its förläggning say different things.
+  for (const ruled of weeksOfChange(before, after)) {
+    const now = onRasts(after, ruled.after);
+    if (now.length === 0) continue;
+    const had = onRasts(before, ruled.before);
+
+    // Asked one week at a time, as the day cap is: an odd week's lesson on a rast is no reason to say nothing of the even week's, nor the autumn's of the spring's.
+    const lessons = [...had, ...now].map((lying) => lying.entry);
+    if (year === undefined && lessons.some(isDatedLesson)) year = await readYearSchoolDays(tx, rules.academicYearId);
+    for (const week of capWeeksFor(lessons, () => (year ? capWeeksOfYear(year) : null))) {
+      const minutesBefore = minutesIn(had, week);
+      for (const lying of now) {
+        if (found.has(lying.key) || !runsInCapWeek(lying.entry, week, lying.taken.day)) continue;
+        const held = minutesBefore.get(lying.key);
+        for (let minute = lying.from; minute < lying.to; minute += 1) {
+          if (held?.has(minute)) continue;
+          found.set(lying.key, lying.taken);
+          break;
+        }
       }
     }
   }

@@ -1,10 +1,11 @@
 import type { PrismaClient } from '@prisma/client';
-import { addFollow, followsNothing, teacherFollow, writeCollectedTeachers, type LessonTeachers, type TeacherWrites } from '../calendar/lesson-teacher-rows';
+import { addFollow, followsNothing, NOBODY_AWAY, teacherFollow, writeCollectedTeachers, type LessonTeachers, type TeacherWrites } from '../calendar/lesson-teacher-rows';
 import { reconcilableLessons } from '../calendar/propagate-template';
 import { tellFamilies, type ToldLesson } from '../calendar/restore-calendar';
 import { judgeTeacherChanges, type TeacherChange } from '../calendar/teacher-change-judge';
 import type { LessonShare } from '../common/lesson-shares';
 import { TEACHER_HANDOVER_PERSON_GONE } from '../common/problems';
+import { keptOffRows } from '../cover/cover-decisions';
 import { lockApplyYearKey } from '../optimization/regeneration-lock';
 import { carryPlacementTeachers, type PostTeachersChange } from '../requirement-placements/placement-teachers';
 import { clearShares, insertShares, lockPostsForShares, SHARE_SELECT } from '../resources/requirement-shares';
@@ -12,7 +13,7 @@ import { takeBackReleasesAfterHandChange } from '../staffing/engine-release-hand
 import { lockEmploymentsOf } from '../staffing/staffing-enforcement';
 import { rostersOfYear } from '../year-rollover/projected-rosters';
 import { handoverPost } from './handover-plan';
-import { rowRolesOf, sameRoles, type RowRoles } from './teacher-handover.rows';
+import { rowRolesOf, sameRoles, type RowRole, type RowRoles } from './teacher-handover.rows';
 import { advance, enterStep, holdRows, placeOf, ROW_SELECT, StepRefused, writeItems, writeRowRoles, type HandoverRun, type ItemWrite } from './teacher-handover.run';
 import type { StepDeps, StepOutcome } from './teacher-handover.step';
 import { putBackPlacements, type TakenPlacements } from './teacher-handover.placements';
@@ -182,6 +183,20 @@ async function undoPosts(tx: PrismaClient, run: HandoverRun, g: number, requirem
 
 // --------------------------------------------------------------------------------------------------------------------- dated rows
 
+/**
+ * Whether somebody else has since got a place that putting the row back would give one of the two: the lead or the second teacher's place where the run emptied it of
+ * both and the lesson's teachers have changed, or a vikarie on a row the run left with neither of them (the successor was away that day). The row is theirs now: putting
+ * the two back beside them would give it two leads, or two second teachers. A place one of the two still holds is not emptied: whoever stands beside them there
+ * was put there by hand and stays.
+ */
+function takenByAnother(teachers: ReadonlyArray<{ teacherId: string; role: RowRole }>, wrote: RowItemWrote, run: Pick<HandoverRun, 'fromId' | 'toId'>): boolean {
+  const emptied = [wrote.b.from, wrote.b.to].filter((role) => role === 'LEAD' || role === 'ASSISTANT').filter((role) => role !== wrote.a.from && role !== wrote.a.to);
+  const leftEmpty = wrote.a.from === null && wrote.a.to === null;
+  return teachers.some(
+    (teacher) => teacher.teacherId !== run.fromId && teacher.teacherId !== run.toId && (teacher.role === 'SUBSTITUTE' ? leftEmpty : emptied.includes(teacher.role)),
+  );
+}
+
 /** The rows the step wrote, put back where they still are as it left them and are not held. Returns the lessons of the grundschema whose rows were put back. */
 async function undoRows(tx: PrismaClient, run: HandoverRun, g: number, items: ItemWrite[]): Promise<Set<string>> {
   const written = (await tx.teacherHandoverItem.findMany({ where: { handoverId: run.runId, kind: 'CALENDAR_ROW' }, select: { refId: true, wrote: true } }))
@@ -199,6 +214,7 @@ async function undoRows(tx: PrismaClient, run: HandoverRun, g: number, items: It
     if (!row) continue;
     if (row.startsAt <= now || row._count.attendanceRecords > 0) items.push(left(row.id, 'HELD', g));
     else if (!sameRoles(rowRolesOf(row.teachers, run.fromId, run.toId), item.wrote.a)) items.push(left(row.id, 'ROW_CHANGED', g));
+    else if (takenByAnother(row.teachers, item.wrote, run)) items.push(left(row.id, 'ROW_CHANGED', g));
     else {
       back.push({ id: row.id, roles: item.wrote.b });
       if (row.masterLessonId !== null) reached.add(row.masterLessonId);
@@ -229,21 +245,15 @@ async function followRows(tx: PrismaClient, run: HandoverRun, followed: Followed
   const found = (await tx.calendarLesson.findMany({ where, select: { id: true } })).map((row) => row.id);
   if (found.length === 0) return reached;
   await holdRows(tx, found);
-  const written = new Set((await tx.teacherHandoverItem.findMany({ where: { handoverId: run.runId, kind: 'CALENDAR_ROW', refId: { in: found } }, select: { refId: true } })).map((item) => item.refId));
-  const rows = await tx.calendarLesson.findMany({ where: { ...where, id: { in: found.filter((id) => !written.has(id)) } }, select: { id: true, masterLessonId: true, teachers: { select: { teacherId: true, role: true } } } });
-  // A day somebody has decided about the leaving teacher's absence on keeps that decision: the leaving teacher is never put back on such a row, in any role. A row where the lead
-  // was taken off without a decision follows the hand edit's rule, as before.
-  const decided = new Set((await tx.teacherAbsenceCover.findMany({ where: { calendarLessonId: { in: found }, absentTeacherId: run.fromId }, select: { calendarLessonId: true } })).map((cover) => cover.calendarLessonId));
+  // The rows the run wrote have their own items, and the rows the successor stood on before a step wrote (ROW_HAD) were theirs without the handover.
+  const theirs = new Set((await tx.teacherHandoverItem.findMany({ where: { handoverId: run.runId, kind: { in: ['CALENDAR_ROW', 'ROW_HAD'] }, refId: { in: found } }, select: { refId: true } })).map((item) => item.refId));
+  const rows = await tx.calendarLesson.findMany({ where: { ...where, id: { in: found.filter((id) => !theirs.has(id)) } }, select: { id: true, masterLessonId: true, teachers: { select: { teacherId: true, role: true } } } });
+  // Who a day's decision keeps off a row is not put back on it (teacherFollow): the leaving teacher's absence, or anybody else's.
+  const keptOff = await keptOffRows(tx, rows.map((row) => row.id));
   const writes: TeacherWrites = { rewrite: [], create: [] };
   for (const row of rows) {
     const change = followed.get(row.masterLessonId!)!;
-    let after = change.after;
-    if (decided.has(row.id)) {
-      // Nobody leads the day: whoever the decision left on it holds it as they are.
-      if (!row.teachers.some((teacher) => teacher.role === 'LEAD')) continue;
-      after = { teacherId: after.teacherId === run.fromId ? null : after.teacherId, coTeacherId: after.coTeacherId === run.fromId ? null : after.coTeacherId };
-    }
-    const follow = teacherFollow(row.teachers, change.before, after);
+    const follow = teacherFollow(row.teachers, change.before, change.after, keptOff.get(row.id) ?? NOBODY_AWAY);
     if (followsNothing(follow)) continue;
     addFollow(writes, row.id, follow);
     reached.add(row.masterLessonId!);
@@ -424,8 +434,11 @@ async function undoLessons(tx: PrismaClient, deps: StepDeps, run: HandoverRun, g
     const putBack = restoredTeachers.has(target) || item.wrote.a === null;
     const found = now.get(item.id);
     if (item.wrote.fp === true) {
-      // Written from its förläggning again only where it comes out whole and where the handover found it.
-      const asFound = whole && !!found && putBack && placeOf(found) === item.wrote.at;
+      // Written from its förläggning again only where it comes out whole and where the handover found it. A lesson a förläggning writes has its class alone: one that has got
+      // another class or named pupils since is not as it was found, and the next Generera would keep it for them and lay its förläggning beside it.
+      const first = rows.get(item.id);
+      const alone = !!first && first.extraGroups.length === 0 && first.participants.length === 0;
+      const asFound = whole && !!found && putBack && placeOf(found) === item.wrote.at && alone;
       placed.push({ lessonId: item.id, taken: { fp: true, pl: item.wrote.pl, bpl: item.wrote.bpl }, whole: asFound, generated: item.wrote.gen, leadId: found?.teacherId ?? null });
     }
     if (whole && item.wrote.gen && putBack && found && found.isLocked === (item.wrote.lk === true) && placeOf(found) === item.wrote.at) laid.push(item.id);

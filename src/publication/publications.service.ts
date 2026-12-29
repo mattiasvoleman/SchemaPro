@@ -12,6 +12,8 @@ import { recordRead } from '../access-log/access-log';
 import { PrismaService } from '../database/prisma.service';
 import { requireSchoolId } from '../common/utils/request-context';
 import { todayInZone } from '../common/utils/time';
+import { readLunchYear } from '../common/lunch-year-reads';
+import { YEAR_PLACEMENT_COUNTS } from '../common/placement-locks';
 import { CalendarService, publishWindow, type PublishResult } from '../calendar/calendar.service';
 import { ScheduleVersionsService } from '../calendar/schedule-versions.service';
 import type { PublishScheduleDto } from '../calendar/dto/publish-schedule.dto';
@@ -44,7 +46,7 @@ import {
 } from './publication-gates';
 import { parseDay } from '../calendar/school-weeks';
 import {
-  clashFinding,
+  clashFindings,
   exemptionFinding,
   extraLessonsFinding,
   lessonFindings,
@@ -52,6 +54,7 @@ import {
   emptyHalfFinding,
   dayRulesFindings,
   weekRulesFindings,
+  sharedOverFinding,
   weeklyClosedOfYear,
   lunchBreakFinding,
   lunchFinding,
@@ -919,13 +922,14 @@ export class PublicationsService {
   private async requireYear(
     tx: PrismaClient,
     academicYearId: string,
-  ): Promise<{ id: string; startDate: Date; endDate: Date; timezone: string }> {
+  ): Promise<{ id: string; startDate: Date; endDate: Date; timezone: string; placements: number }> {
     const year = await tx.academicYear.findUnique({
       where: { id: academicYearId },
-      select: { id: true, startDate: true, endDate: true, school: { select: { timezone: true } } },
+      select: { id: true, startDate: true, endDate: true, school: { select: { timezone: true } }, _count: { select: YEAR_PLACEMENT_COUNTS } },
     });
     if (!year) throw new NotFoundException({ message: 'Academic year not found.', code: ACADEMIC_YEAR_NOT_FOUND });
-    return { id: year.id, startDate: year.startDate, endDate: year.endDate, timezone: year.school.timezone };
+    const placements = (year._count?.teachingRequirements ?? 0) + (year._count?.teachingBlocks ?? 0);
+    return { id: year.id, startDate: year.startDate, endDate: year.endDate, timezone: year.school.timezone, placements };
   }
 
   /** The window, the policy, the mode and the digest, read once per attempt. */
@@ -1013,7 +1017,8 @@ export class PublicationsService {
   ): Promise<GateFinding[]> {
     const weekly = weeklyClosedOfYear(tx, context.year.id);
     const findings: GateFinding[] = [
-      await clashFinding(tx, user, context.year.id, context.lessons, weekly),
+      // The förläggningar, read only for a year that has one (L2e): the clash check names the ones that meet a lesson Generera keeps.
+      ...(await clashFindings(tx, user, context.year.id, context.lessons, weekly, context.year.placements > 0 ? (await readLunchYear(tx, { academicYearId: context.year.id, schoolId: context.schoolId })).placements : [])),
       await otherSchoolFinding(tx, context.schoolId, context.lessons, {
         from: context.validFrom,
         to: context.validTo,
@@ -1026,6 +1031,7 @@ export class PublicationsService {
       await unstaffedFinding(tx, context.year.id),
       // The weeks this publication covers only: a lesson that ran its other weeks before the range, or after it, gives no week of it too many.
       await extraLessonsFinding(tx, { id: context.year.id, startDate: parseDay(context.validFrom), endDate: parseDay(context.validTo) }, context.lessons),
+      await sharedOverFinding(tx, { id: context.year.id, startDate: parseDay(context.validFrom), endDate: parseDay(context.validTo) }, context.lessons),
       await lunchFinding(tx, context.schoolId),
       await lunchBreakFinding(tx, user, context.year.id, context.schoolId, { from: context.validFrom, to: context.validTo }),
       ...(await dayRulesFindings(tx, user, context.year.id, context.schoolId, { from: context.validFrom, to: context.validTo })),
@@ -1217,7 +1223,7 @@ function worstOverStretch(periods: readonly PeriodLoad[]): PeriodLoad | null {
 /** What one attempt reads before it judges or writes. */
 export interface PublishContext {
   schoolId: string;
-  year: { id: string; startDate: Date; endDate: Date; timezone: string; start: string; end: string };
+  year: { id: string; startDate: Date; endDate: Date; timezone: string; start: string; end: string; placements: number };
   mode: PublishModeName;
   policy: GatePolicy;
   validFrom: string;

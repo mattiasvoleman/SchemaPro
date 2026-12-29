@@ -558,8 +558,8 @@ export async function joinBandedHalves(
   current: readonly YearTemplate[],
   runs: readonly BandedRun[],
   context?: MoveContext,
-): Promise<{ current: YearTemplate[]; joined: number; moves: { moved: number; removed: number; reached: string[] }; reachedBy: Array<{ id: string } & TemplateFields> }> {
-  const moves = { moved: 0, removed: 0, reached: [] as string[] };
+): Promise<{ current: YearTemplate[]; joined: number; moves: { moved: number; removed: number; reached: string[]; leftOpen: number }; reachedBy: Array<{ id: string } & TemplateFields> }> {
+  const moves = { moved: 0, removed: 0, reached: [] as string[], leftOpen: 0 };
   const reachedBy: Array<{ id: string } & TemplateFields> = [];
   if (runs.length === 0) return { current: [...current], joined: 0, moves, reachedBy };
   await keepExemptions(tx);
@@ -575,6 +575,7 @@ export async function joinBandedHalves(
     );
     moves.moved += done.moved;
     moves.removed += done.removed;
+    moves.leftOpen += done.leftOpen;
     moves.reached.push(...done.reached);
     // The lesson told of is the one the halves have become, as the lesson that is restored.
     for (const run of runs) if (moving.some((entry) => entry.run === run && done.reached.includes(entry.half.id))) reachedBy.push({ id: run.first.id, ...run.whole });

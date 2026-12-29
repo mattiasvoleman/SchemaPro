@@ -67,7 +67,7 @@ export const placeOf = (lesson: { dayOfWeek: number; startTime: Date; endTime: D
 
 /** What the items table holds of a thing a step wrote or left. `wrote` names the step (`g`) and places on a row, never a person: the people are the run's. */
 export interface ItemWrite {
-  kind: 'GROUP' | 'HAND' | 'POST' | 'LESSON' | 'CALENDAR_ROW' | 'POST_LEFT' | 'LESSON_LEFT' | 'CALENDAR_ROW_LEFT' | 'UNDO_LEFT' | 'TOLD_HANDOVER' | 'TOLD_UNDO';
+  kind: 'GROUP' | 'HAND' | 'POST' | 'LESSON' | 'CALENDAR_ROW' | 'ROW_HAD' | 'POST_LEFT' | 'LESSON_LEFT' | 'CALENDAR_ROW_LEFT' | 'CALENDAR_ROW_OPEN' | 'UNDO_LEFT' | 'TOLD_HANDOVER' | 'TOLD_UNDO';
   refId: string;
   newRefId?: string | null;
   wrote: Prisma.InputJsonObject;

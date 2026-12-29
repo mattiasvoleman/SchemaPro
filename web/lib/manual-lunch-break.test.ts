@@ -115,7 +115,7 @@ describe("anvandarmanual 5.3, Klassens lunchrast: the two questions (L1)", () =>
 });
 
 describe("anvandarmanual 5.3, Klassens lunchrast: what the control counts and what it does not", () => {
-  it("counts what Generera keeps as a lock: the arms of PRESERVED_FROM_REGENERATION and a förläggning with a room, each named in the manual", () => {
+  it("counts what Generera keeps as a lock: the arms of PRESERVED_FROM_REGENERATION and a förläggning, each named in the manual", () => {
     for (const arm of ["{ isGenerated: false }", "{ isLocked: true, fromPlacement: false }", "{ extraGroups: { some: {} } }", "{ participants: { some: {} } }"]) expect(PRESERVED, arm).toContain(arm);
     // The judge reads every lesson of the weekday that is not parked and tells the ones Generera keeps by the same rule as the board in memory (lunch-break.ts isKept), and no lesson is kept for having
     // been written from a förläggning: the engine is sent the rows, and the judge reads them (g557 L-1 and L-7, g568 M-5).
@@ -127,9 +127,12 @@ describe("anvandarmanual 5.3, Klassens lunchrast: what the control counts and wh
     expect(READS).toContain("readLunchYear(tx, { academicYearId, schoolId }))");
     expect(READS).toContain("yearReads.placements.filter((row) => row.dayOfWeek === weekday)");
     expect(read("src", "swaps", "swap-snapshot.ts")).toContain("readLunchYear(tx, { academicYearId, schoolId })");
-    expect(read("src", "common", "lunch-year-reads.ts")).toContain('p."roomId" IS NOT NULL');
-    expect(SECTION).toContain("låsta lektioner, handlagda, de med en andra klass eller namngivna elever, och förläggningarna med sal på timplanen. En förläggning med sal räknas där den står, i postens veckor, vare sig den är inskriven som lektion eller inte");
-    expect(SECTION).toContain("Förläggningar utan sal, och blockens förläggningar, räknas inte här");
+    // Every förläggning, with a room or without, and a block's (L2e).
+    const rows = read("src", "common", "lunch-year-reads.ts");
+    expect(rows).not.toContain('p."roomId" IS NOT NULL');
+    expect(rows).toContain('FROM "TeachingBlockPlacements" bp');
+    expect(SECTION).toContain("låsta lektioner, handlagda, de med en andra klass eller namngivna elever, och förläggningarna på timplanen, med sal eller utan och också blockens. En förläggning räknas där den står, i postens veckor, vare sig den är inskriven som lektion eller inte");
+    expect(SECTION).not.toContain("räknas inte här");
     expect(SECTION).toContain("En lektion som Generera lagt och ingen rört tar ingen rast av Generera, för motorn lägger om den runt de låsta, men den finns i veckan som den står");
   });
 

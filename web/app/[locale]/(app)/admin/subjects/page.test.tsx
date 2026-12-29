@@ -574,6 +574,7 @@ describe("ämnesfördelning", () => {
     recurrence: "ALL_WEEKS",
     startDate: null,
     endDate: null,
+    extraGroupIds: [],
     ...extra,
   });
 
@@ -635,6 +636,20 @@ describe("ämnesfördelning", () => {
       expect(perDay()).toHaveAttribute("aria-invalid", "true");
       expect(screen.getByRole("button", { name: "save" })).toBeDisabled();
     }
+  });
+
+  it("counts a lesson read with another class for that class's post too (samläsning)", async () => {
+    state.subjects = [subject("s-1", "Idrott", "IDH")];
+    state.groups = [{ id: "g-7a", name: "7A" }];
+    state.requirements = [{ id: "r-7a", subjectId: "s-1", studentGroupId: "g-7a", ownDistribution: false }];
+    // 7A's own lesson, and 8A's on the same Monday that 7A is read with.
+    state.lessons = [lesson("l-1", 1), lesson("l-2", 1, { studentGroupId: "g-8a", extraGroupIds: ["g-7a"] })];
+    const user = userEvent.setup();
+    render(<SubjectsPage />);
+    await user.click(screen.getByRole("button", { name: "editNamed(Idrott)" }));
+    await user.type(perDay(), "1");
+
+    expect(screen.getAllByRole("listitem").map((item) => item.textContent)).toEqual(["breachPerDay(cellLabel(Idrott|7A)|2|1)"]);
   });
 
   it("lists what the grundschema already breaks under the rule as typed, and reads nothing before", async () => {

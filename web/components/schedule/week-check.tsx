@@ -20,7 +20,7 @@ import { OwnTeachers } from "@/components/schedule/own-teachers";
 import { WeekCheckChoice } from "@/components/schedule/week-check-choice";
 import { engineMessage, type MessageLookup } from "@/lib/engine-message";
 import { periodDay } from "@/lib/period-note";
-import type { BesidePost, HandoverPost, WeekCheckOutcome, WeekCheckResult, WeekCheckYear } from "@/lib/week-check";
+import type { BesidePost, OtherTeacherPost, OverPost, HandoverPost, WeekCheckOutcome, WeekCheckResult, WeekCheckYear } from "@/lib/week-check";
 
 /*
  * Kontrollera veckan, drawn: the answer under the prerequisites, and the
@@ -70,12 +70,76 @@ function BesidePosts({ posts, limit }: { posts: BesidePost[]; limit?: number }) 
         <ul className="list-disc space-y-0.5 pl-5">
           {shown.map(({ post, lesson }, index) => (
             <li key={index}>
-              {t("beside.entry", { subject: post.subjectName, group: post.groupName, day: tDays(String(lesson.dayOfWeek)), start: lesson.startTime, end: lesson.endTime, weeks: weeks(lesson) })}
+              {t(lesson.className ? "beside.sharedEntry" : "beside.entry", {
+                subject: post.subjectName,
+                group: post.groupName,
+                day: tDays(String(lesson.dayOfWeek)),
+                start: lesson.startTime,
+                end: lesson.endTime,
+                weeks: weeks(lesson),
+                ...(lesson.className ? { className: lesson.className } : {}),
+              })}
             </li>
           ))}
         </ul>
         {lines.length > shown.length ? <p>{t("beside.more", { count: lines.length - shown.length })}</p> : null}
         <p>{t("beside.body")}</p>
+      </div>
+    </Notice>
+  );
+}
+
+/** Posts whose class gets more lessons than they give through another class's lesson. Information: Generera is not asked about, and lays nothing more for them. */
+function OverPosts({ posts }: { posts: OverPost[] }) {
+  const t = useTranslations("weekCheck");
+  const tDays = useTranslations("days");
+  return (
+    <Notice tone="neutral" role={null}>
+      <div className="space-y-1 [overflow-wrap:anywhere]">
+        <p className="font-medium" role="status">{t("over.title", { count: posts.length })}</p>
+        <ul className="list-disc space-y-0.5 pl-5">
+          {posts.map((post, index) => (
+            <li key={index}>
+              {t("over.entry", {
+                subject: post.subjectName,
+                group: post.groupName,
+                has: post.has,
+                gives: post.gives,
+                lessons: post.shared
+                  .map((lesson) => t("over.shared", { className: lesson.className, day: tDays(String(lesson.dayOfWeek)), start: lesson.startTime, end: lesson.endTime }))
+                  .join(", "),
+              })}
+            </li>
+          ))}
+        </ul>
+        <p>{t("over.body")}</p>
+      </div>
+    </Notice>
+  );
+}
+
+/** Posts answered by a shared lesson that none of their teachers holds. Information, as OverPosts: Generera is not asked about. */
+function OtherTeacherPosts({ posts }: { posts: OtherTeacherPost[] }) {
+  const t = useTranslations("weekCheck");
+  const tDays = useTranslations("days");
+  return (
+    <Notice tone="neutral" role={null}>
+      <div className="space-y-1 [overflow-wrap:anywhere]">
+        <p className="font-medium" role="status">{t("otherTeacher.title", { count: posts.length })}</p>
+        <ul className="list-disc space-y-0.5 pl-5">
+          {posts.map((post, index) => (
+            <li key={index}>
+              {t("otherTeacher.entry", {
+                subject: post.subjectName,
+                group: post.groupName,
+                lessons: post.lessons
+                  .map((lesson) => t("over.shared", { className: lesson.className, day: tDays(String(lesson.dayOfWeek)), start: lesson.startTime, end: lesson.endTime }))
+                  .join(", "),
+              })}
+            </li>
+          ))}
+        </ul>
+        <p>{t("otherTeacher.body")}</p>
       </div>
     </Notice>
   );
@@ -277,6 +341,8 @@ function Result({
       ) : null}
 
       {result.besidePosts?.length ? <BesidePosts posts={result.besidePosts} /> : null}
+      {result.overPosts?.length ? <OverPosts posts={result.overPosts} /> : null}
+      {result.otherTeacherPosts?.length ? <OtherTeacherPosts posts={result.otherTeacherPosts} /> : null}
       {result.handovers?.length ? <Handovers posts={result.handovers} /> : null}
 
       {/* What the week would be if teachers could be chosen: only for a year the check counted tight, by a button. */}

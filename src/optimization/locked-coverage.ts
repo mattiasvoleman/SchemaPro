@@ -1,4 +1,5 @@
 import type { RecurrenceWindow } from '../calendar/lesson-recurrence';
+import { isSharedInto } from '../common/lesson-posts';
 
 /*
  * Which of a requirement's lessons the hand-placed ones already answer.
@@ -269,4 +270,19 @@ export function coveringGroups<T extends RecurrenceWindow>(
     }
   }
   return [...alone.map((lesson) => [lesson]), ...joined];
+}
+
+/**
+ * Samläsning: the lessons looked for under a post that may HOLD IT BACK — its own class's, and another class's only where it answers the post (coveringGroups:
+ * the weeks and periods; the length and, on a shared post, the teacher only decide which of the post's lessons it answers, so it answers one all the same). A
+ * lesson of another class that answers nothing of the post (odd weeks, part of the year) is no locked day of its ämnesfördelning and no laid lesson of its
+ * block: held against them it stopped a run that went before, and the sentence named only the post, under which that class does not see the lesson.
+ */
+export function answeringOrOwn<T extends RecurrenceWindow & { studentGroupId: string }>(
+  lessons: readonly T[],
+  post: RecurrenceWindow & { studentGroupId: string },
+  kindOf: (lesson: T) => string,
+): T[] {
+  const answered = new Set(coveringGroups(lessons, post, kindOf).flat());
+  return lessons.filter((lesson) => !isSharedInto(lesson, post) || answered.has(lesson));
 }

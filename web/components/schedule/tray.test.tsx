@@ -244,6 +244,21 @@ describe("the panel of Att lägga", () => {
     expect(await screen.findByRole("list")).toBeInTheDocument();
   });
 
+  it("says in the other class's tray that a shared lesson is the brick under its class, and not that the class has no brick left", async () => {
+    gateway({
+      tray: { ...TRAY, bricks: [brick({ lessonId: "l1" })], waiting: [{ postId: "p9", studentGroupId: "g2", subjectId: "s1", underGroupId: "g1", lessonId: "l1", minutes: 60 }], groups: [{ studentGroupId: "g1", left: 1 }, { studentGroupId: "g2", left: 1 }], tally: { lessons: 2, laid: 0, placedByRow: 0, left: 1 } },
+    });
+    panel();
+    const line = "Matematik 7B: en samläst lektion på 60 min är brickan under 7A och räknas för 7B när den läggs.";
+    expect(await screen.findByRole("list", { name: "Samlästa lektioner under en annan klass" })).toHaveTextContent(line);
+    const select = screen.getByRole("combobox", { name: "Klass" });
+    fireEvent.change(select, { target: { value: "g2" } });
+    expect(screen.getByText(line)).toBeInTheDocument();
+    expect(screen.queryByText("Klassen har inga brickor kvar.")).toBeNull();
+    fireEvent.change(select, { target: { value: "g1" } });
+    expect(screen.queryByText(line)).toBeNull();
+  });
+
   it("closes from its own button", async () => {
     gateway();
     const onClose = vi.fn();
@@ -334,6 +349,19 @@ describe("laying a brick", () => {
     expect(screen.getByRole("heading", { name: "Att lägga" })).toHaveFocus();
   });
 
+  it("links to the förläggning the laid lesson lands on, beside the sentence that says so", async () => {
+    gateway({ lay: () => ({ lesson: { id: "n1", dayOfWeek: 2, startTime: "09:00", endTime: "10:00", roomId: "r1", warnings: [{ code: "LESSON_ON_PLACEMENT", params: { resource: "ROOM", className: "7A", subjectName: "Idrott", day: 2, start: "09:00", end: "10:00", postId: "post-1", blockId: "", academicYearId: "y1" } }] }, noRoom: false }) });
+    panel();
+    await screen.findByRole("list");
+    fireEvent.click(screen.getAllByRole("button", { name: /^Lägg Matematik 7A/ })[0]!);
+    fireEvent.click(await screen.findByRole("button", { name: /1\. Tisdag/ }));
+    await waitFor(() => expect(screen.getByRole("combobox", { name: "Sal" })).toHaveValue("r1"));
+    fireEvent.click(screen.getByRole("button", { name: "Lägg" }));
+    await waitFor(() => expect(toast.warning).toHaveBeenCalledTimes(1));
+    const { action } = toast.warning.mock.calls[0]![1];
+    expect([action.props.href, action.props.children]).toEqual(["/admin/placements?year=y1&post=post-1&day=2&start=09%3A00", "Visa förläggningen"]);
+  });
+
   it("says which class the laid lesson leaves without a lunch break, in the toast that says it is laid", async () => {
     gateway({ lay: () => ({ lesson: { id: "n1", dayOfWeek: 2, startTime: "09:00", endTime: "10:00", roomId: "r1", warnings: [{ code: "LUNCH_BREAK_TAKEN", params: { noBreak: 1, className: "7A", day: 2, minutes: 30, windowStart: "11:00", windowEnd: "13:00" } }] }, noRoom: false }) });
     panel();
@@ -345,6 +373,21 @@ describe("laying a brick", () => {
     await waitFor(() => expect(toast.warning).toHaveBeenCalledTimes(1));
     expect(toast.warning).toHaveBeenCalledWith("Lagd och låst: Matematik 7A Tisdag 09:00–10:00", expect.objectContaining({ description: expect.stringContaining("7A får ingen lunchrast på tisdag") }));
     expect(toast.success).not.toHaveBeenCalled();
+  });
+
+  it("says three of the classes and days a laid lesson leaves without a lunch break, and counts the rest", async () => {
+    const warnings = [1, 2, 3, 4, 5].flatMap((day) => ["7A", "7B"].map((className) => ({ code: "LUNCH_BREAK_TAKEN", params: { noBreak: 1, className, day, minutes: 30, windowStart: "11:00", windowEnd: "13:00" } })));
+    gateway({ lay: () => ({ lesson: { id: "n1", dayOfWeek: 2, startTime: "09:00", endTime: "10:00", roomId: "r1", warnings }, noRoom: false }) });
+    panel();
+    await screen.findByRole("list");
+    fireEvent.click(screen.getAllByRole("button", { name: /^Lägg Matematik 7A/ })[0]!);
+    fireEvent.click(await screen.findByRole("button", { name: /1\. Tisdag/ }));
+    await waitFor(() => expect(screen.getByRole("combobox", { name: "Sal" })).toHaveValue("r1"));
+    fireEvent.click(screen.getByRole("button", { name: "Lägg" }));
+    await waitFor(() => expect(toast.warning).toHaveBeenCalledTimes(1));
+    const { description } = toast.warning.mock.calls[0]![1];
+    expect(description.match(/får ingen lunchrast/g)).toHaveLength(3);
+    expect(description).toMatch(/och 7 till$/);
   });
 
   it("lays without a room when none is chosen, and says so", async () => {

@@ -405,6 +405,8 @@ describe('MasterLessonsService', () => {
     coTeacherId: null,
     ...over,
   });
+  /** A lesson Generera wrote from that förläggning and nothing else keeps, as the same statement gives it (which of them are is the statement's to say). */
+  const writtenRow = (over: Row = {}): Row => placementRow({ kind: 'W', id: OTHER_LESSON_ID, endTime: t('14:00'), minutes: null, low: 0, ...over });
   /** Answers the read of the year's förläggningar and says how often it was asked (week-placements.ts). */
   const arrangePlacements = (rows: Row[]) => {
     const otherRaw = tx.$queryRaw;
@@ -504,7 +506,8 @@ describe('MasterLessonsService', () => {
     );
     const otherReads = tx.masterLesson.findMany.getMockImplementation()!;
     tx.masterLesson.findMany.mockImplementation((query: Query = {}) => {
-      if (!query.where || !('OR' in query.where)) return otherReads(query);
+      // The teacher's week is the read by either teacher column; a post's week is by either class column.
+      if (!query.where || !('OR' in query.where) || !('teacherId' in (query.where.OR as Row[])[0]!)) return otherReads(query);
       const [lead, co] = query.where.OR as [{ teacherId: { in: string[] } }, { coTeacherId: { in: string[] } }];
       const rest = Object.fromEntries(Object.entries(query.where).filter(([column]) => column !== 'OR'));
       return answerRows(
@@ -1776,6 +1779,7 @@ describe('MasterLessonsService', () => {
 
       it('reads the post and the week by the post’s own key, parked lessons left out', async () => {
         arrangeCreate();
+        tx.masterLesson.create.mockResolvedValue(lessonRecord({}));
         const postRead = arrangeDistribution({ subject: { maxLessonsPerDay: 1 } }, [
           { id: LESSON_ID, dayOfWeek: 1 },
         ]);
@@ -1789,9 +1793,60 @@ describe('MasterLessonsService', () => {
           expect.objectContaining({
             where: {
               academicYearId: YEAR_ID,
-              studentGroupId: GROUP_ID,
               subjectId: SUBJECT_ID,
               isParked: false,
+              OR: [{ studentGroupId: GROUP_ID }, { extraGroups: { some: { studentGroupId: GROUP_ID } } }],
+            },
+          }),
+        );
+      });
+
+      it('counts the förläggning of the class the lesson is read with in that class’s post (samläsning)', async () => {
+        arrangeCreate();
+        const postRead = arrangeDistribution({ subject: {} }, [{ id: LESSON_ID, dayOfWeek: 1 }]);
+        postRead.mockImplementation((strings: unknown, ...values: unknown[]) =>
+          Promise.resolve(
+            isPostRead(strings) && values[1] === EXTRA_GROUP_ID
+              ? [{ ownDistribution: false, maxLessonsPerDay: null, minDaysBetween: null, subjectMaxLessonsPerDay: 1, subjectMinDaysBetween: null, subjectName: 'Idrott', groupName: '7B' }]
+              : [],
+          ),
+        );
+        arrangePlacements([placementRow({ studentGroupId: EXTRA_GROUP_ID })]);
+
+        await expect(service.create(createDto(), testUser())).resolves.toMatchObject({
+          warnings: [{ code: 'DISTRIBUTION_TOO_MANY_ON_DAY', params: { requirement: 'Idrott för 7B', day: 1, count: 2, maxPerDay: 1 } }],
+        });
+      });
+
+      it('asks the post of each class that sits a lesson read with another class, over the lessons that class sits (samläsning)', async () => {
+        arrangeCreate();
+        const postRead = arrangeDistribution({ subject: {} }, []);
+        const rows = [{ id: LESSON_ID, dayOfWeek: 1 }, { id: 'own-7b', dayOfWeek: 1 }];
+        // The extra class has a rule and the other none; the read of its week answers that class's lessons with the shared one.
+        postRead.mockImplementation((strings: unknown, ...values: unknown[]) =>
+          Promise.resolve(
+            isPostRead(strings) && values[1] === EXTRA_GROUP_ID
+              ? [{ ownDistribution: false, maxLessonsPerDay: null, minDaysBetween: null, subjectMaxLessonsPerDay: 1, subjectMinDaysBetween: null, subjectName: 'Idrott', groupName: '7B' }]
+              : [],
+          ),
+        );
+        const clashScan = tx.masterLesson.findMany.getMockImplementation()!;
+        tx.masterLesson.findMany.mockImplementation((query: Query = {}) =>
+          query.where && 'subjectId' in query.where
+            ? Promise.resolve(rows.map((row) => ({ recurrence: 'ALL_WEEKS', startDate: null, endDate: null, ...row })))
+            : clashScan(query),
+        );
+
+        await expect(service.create(createDto(), testUser())).resolves.toMatchObject({
+          warnings: [{ code: 'DISTRIBUTION_TOO_MANY_ON_DAY', params: { requirement: 'Idrott för 7B', day: 1, count: 2, maxPerDay: 1 } }],
+        });
+        expect(tx.masterLesson.findMany).toHaveBeenCalledWith(
+          expect.objectContaining({
+            where: {
+              academicYearId: YEAR_ID,
+              subjectId: SUBJECT_ID,
+              isParked: false,
+              OR: [{ studentGroupId: EXTRA_GROUP_ID }, { extraGroups: { some: { studentGroupId: EXTRA_GROUP_ID } } }],
             },
           }),
         );
@@ -1946,14 +2001,41 @@ describe('MasterLessonsService', () => {
         );
       });
 
-      it('a post without a share sends nothing beyond the ämnesfördelning’s one read', async () => {
+      it('asks the shared post of a class the lesson is read with, over the lessons that class sits (samläsning)', async () => {
+        arrangeCreate();
+        const rows = [
+          { id: LESSON_ID, teacherId: TEACHER_ID, dayOfWeek: 1 },
+          { id: 'b7-2', teacherId: TEACHER_ID, dayOfWeek: 2 },
+          { id: 'b7-3', teacherId: TEACHER_ID, dayOfWeek: 3 },
+        ];
+        const postRead = arrangeShared(rows);
+        // 7A's own post is unshared; the shared one is 7B's, which the new lesson is read with.
+        const answer = postRead.getMockImplementation()!;
+        postRead.mockImplementation(((strings: unknown, ...values: unknown[]) =>
+          isPostRead(strings) && values[1] === EXTRA_GROUP_ID
+            ? answer(strings, YEAR_ID, GROUP_ID, SUBJECT_ID).then((found) => (found as Row[]).map((row) => ({ ...row, groupName: '7B' })))
+            : Promise.resolve([])) as never);
+        const clashScan = tx.masterLesson.findMany.getMockImplementation()!;
+        tx.masterLesson.findMany.mockImplementation((query: Query = {}) =>
+          query.where && 'subjectId' in query.where
+            ? Promise.resolve(rows.map((row) => ({ recurrence: 'ALL_WEEKS', startDate: null, endDate: null, ...row })))
+            : clashScan(query),
+        );
+
+        const created = await service.create(createDto(), testUser());
+
+        expect(created.warnings).toEqual([{ code: 'SHARE_LESSONS_DIFFER', params: { requirement: 'Idrott för 7B', role: 'LESSON', lessons: 3, share: 2 } }]);
+      });
+
+      it('a post without a share sends nothing beyond the ämnesfördelning’s one read a class', async () => {
         arrangeCreate();
         const postRead = arrangeDistribution({ subject: {} }, [{ id: LESSON_ID, teacherId: TEACHER_ID }], {
           shared: false,
         });
 
         await expect(service.create(createDto(), testUser())).resolves.toMatchObject({ warnings: [] });
-        expect(postRead.mock.calls.filter(([strings]) => isPostRead(strings))).toHaveLength(1);
+        // The created lesson is read with one more class, whose post is asked too.
+        expect(postRead.mock.calls.filter(([strings]) => isPostRead(strings))).toHaveLength(2);
         expect(tx.teachingRequirementShare.findMany).not.toHaveBeenCalled();
       });
     });
@@ -2014,6 +2096,9 @@ describe('MasterLessonsService', () => {
                   teacherEmployments: {
                     where: { userId: { in: [TEACHER_ID] }, ...POST_FILTER },
                   },
+                  // Förläggningarna, räknade i samma sats (L2e).
+                  teachingRequirements: { where: { placements: { some: {} } } },
+                  teachingBlocks: { where: { placements: { some: {} } } },
                 },
               },
             }),
@@ -2049,6 +2134,9 @@ describe('MasterLessonsService', () => {
                   teacherEmployments: {
                     where: { userId: { in: [CO_TEACHER_ID] }, ...POST_FILTER },
                   },
+                  // Förläggningarna, räknade i samma sats (L2e).
+                  teachingRequirements: { where: { placements: { some: {} } } },
+                  teachingBlocks: { where: { placements: { some: {} } } },
                 },
               },
             }),
@@ -2975,6 +3063,39 @@ describe('MasterLessonsService', () => {
       expect(await service.findConflicts(tx as never, basis, identity, candidate(), { against: [] })).toEqual([]);
     });
 
+    // L2e: a förläggning is a lesson the rule meets beside the weekday's lessons; its id is no lesson's ("row:…").
+    const laid = (over: Record<string, unknown> = {}) => ({ id: 'row:post:0', dayOfWeek: 2, startMinutes: 600, endMinutes: 660, groupIds: [GROUP_ID], subjectId: OTHER_SUBJECT_ID, subjectName: 'Idrott', groupName: '7A', postId: 'post', ...over });
+    const placed = (rows: unknown[], counted: Array<[string, string]> = []) => ({ placements: rows, countedByRow: new Map(counted) }) as never;
+    const alone = () => candidate({ teacherId: null, roomId: null });
+
+    it('meets a förläggning of the class as it meets a lesson, and nothing where the year has none', async () => {
+      expect(await service.findConflicts(tx as never, basis, identity, alone(), {})).toEqual([]);
+      expect(await service.findConflicts(tx as never, basis, identity, alone(), { placed: placed([]) })).toEqual([]);
+      const found = await service.findConflicts(tx as never, basis, identity, alone(), { placed: placed([laid()]) });
+      expect(found.map((one) => [one.kind, (one as { masterLessonId?: string }).masterLessonId])).toEqual([['GROUP', 'row:post:0']]);
+    });
+
+    // Samläsning: the lesson is of every class that sits it, and so it meets a förläggning of any of them.
+    it('meets a förläggning of an extra class the lesson is read with, and not without it', async () => {
+      const theirs = placed([laid({ groupIds: [TEACHING_GROUP_ID] })]);
+      expect(await service.findConflicts(tx as never, basis, identity, alone(), { placed: theirs })).toEqual([]);
+      const found = await service.findConflicts(tx as never, basis, identity, { ...alone(), extraGroupIds: [TEACHING_GROUP_ID] }, { placed: theirs });
+      expect(found.map((one) => [one.kind, (one as { masterLessonId?: string }).masterLessonId])).toEqual([['GROUP', 'row:post:0']]);
+    });
+
+    it('meets the teacher and the room a förläggning holds, whatever class it is of', async () => {
+      const found = await service.findConflicts(tx as never, basis, identity, candidate(), { placed: placed([laid({ groupIds: [TEACHING_GROUP_ID], teacherId: TEACHER_ID, roomId: ROOM_ID })]) });
+      expect(kinds(found)).toEqual(['ROOM', 'TEACHER']);
+    });
+
+    it('does not meet the förläggning the lesson itself was written from, nor one of the other weeks', async () => {
+      const own = { ...identity, id: 'l-1' };
+      expect(await service.findConflicts(tx as never, basis, own, alone(), { placed: placed([laid()], [['l-1', 'row:post:0']]) })).toEqual([]);
+      const odd = laid({ window: { startDate: null, endDate: null, recurrence: 'ODD_WEEKS' } });
+      expect(await service.findConflicts(tx as never, basis, identity, { ...alone(), recurrence: 'EVEN_WEEKS' }, { placed: placed([odd]) })).toEqual([]);
+      expect(kinds(await service.findConflicts(tx as never, basis, identity, { ...alone(), recurrence: 'ODD_WEEKS' }, { placed: placed([odd]) }))).toEqual(['GROUP']);
+    });
+
     it('still asks the weekly unavailability of the teacher, the room and the class', async () => {
       tx.availabilityConstraint.findMany.mockResolvedValue([{ resourceType: 'ROOM', startTime: t('10:30'), endTime: t('12:00') }]);
       const found = await service.findConflicts(tx as never, basis, identity, candidate(), { against: [] });
@@ -3029,7 +3150,16 @@ describe('MasterLessonsService', () => {
         arrangeUpdate({}, { dayOfWeek: 2 });
         const saved = await service.update(LESSON_ID, { dayOfWeek: 2 }, testUser());
         expect(saved.warnings).toContainEqual(warning);
-        expect(askedOf()).toEqual([[YEAR_ID, [expect.objectContaining({ id: LESSON_ID, dayOfWeek: 2 })], new Map([[LESSON_ID, { dayOfWeek: 1, startMinutes: 600, endMinutes: 660 }]])]]);
+        // Its weeks and classes as they were, so that a change of them where the lesson stands is seen.
+        const stood = { dayOfWeek: 1, startMinutes: 600, endMinutes: 660, recurrence: 'ALL_WEEKS', startDate: null, endDate: null, extraGroupIds: [] };
+        expect(askedOf()).toEqual([[YEAR_ID, [expect.objectContaining({ id: LESSON_ID, dayOfWeek: 2 })], new Map([[LESSON_ID, stood]])]]);
+      });
+
+      it('asks a lift to the tray, with the lesson as it is there and where it stood', async () => {
+        arrangeUpdate({}, { isParked: true });
+        const saved = await service.update(LESSON_ID, { isParked: true }, testUser());
+        expect(saved.warnings).toContainEqual(warning);
+        expect(askedOf()).toEqual([[YEAR_ID, [expect.objectContaining({ id: LESSON_ID, isParked: true })], new Map([[LESSON_ID, expect.objectContaining({ dayOfWeek: 1, startMinutes: 600 })]])]]);
       });
 
       it('says a lesson taken out of the tray stood nowhere', async () => {
@@ -3038,14 +3168,14 @@ describe('MasterLessonsService', () => {
         expect(askedOf()).toEqual([[YEAR_ID, [expect.objectContaining({ id: LESSON_ID })], new Map()]]);
       });
 
-      it('asks nothing of a proposal, of a caller that asks the finished week itself, or of a lesson put in the tray', async () => {
+      it('asks nothing of a proposal, of a caller that asks the finished week itself, or of an edit of a lesson that stays in the tray', async () => {
         arrangeUpdate({}, { dayOfWeek: 2 });
         for (const options of [{ proposal: true }, { rastByCaller: true }]) {
           const saved = await service.update(LESSON_ID, { dayOfWeek: 2 }, testUser(), undefined, undefined, options);
           expect(saved.warnings).not.toContainEqual(warning);
         }
-        arrangeUpdate({}, { isParked: true });
-        await service.update(LESSON_ID, { isParked: true }, testUser());
+        arrangeUpdate({ isParked: true }, { isParked: true });
+        await service.update(LESSON_ID, { dayOfWeek: 2 }, testUser());
         expect(asked).not.toHaveBeenCalled();
       });
     });
@@ -4253,6 +4383,33 @@ describe('MasterLessonsService', () => {
         ]);
       });
 
+      it('a class the edit gives the lesson is asked its post, and no other class is when the week did not move (samläsning)', async () => {
+        arrangeUpdate({}, { extraGroups: [{ studentGroupId: EXTRA_GROUP_ID }] });
+        const postRead = arrangeDistribution({ subject: {} }, []);
+        postRead.mockImplementation(((strings: unknown, ...values: unknown[]) => {
+          // The lists are read again under the lesson's row lock before they are written (audienceUnderLock).
+          const text = ((strings as { strings?: readonly string[] }).strings ?? []).join('?');
+          if (/FOR NO KEY UPDATE OF m/.test(text)) return Promise.resolve([{ id: LESSON_ID }]);
+          if (/"MasterLessonGroups" g WHERE g\."masterLessonId"/.test(text)) return Promise.resolve([{ groupIds: [], studentIds: [] }]);
+          return Promise.resolve(
+            isPostRead(strings) && values[1] === EXTRA_GROUP_ID
+              ? [{ ownDistribution: false, maxLessonsPerDay: null, minDaysBetween: null, subjectMaxLessonsPerDay: 1, subjectMinDaysBetween: null, subjectName: 'Idrott', groupName: '7B' }]
+              : [],
+          );
+        }) as never);
+        const clashScan = tx.masterLesson.findMany.getMockImplementation()!;
+        tx.masterLesson.findMany.mockImplementation((query: Query = {}) =>
+          query.where && 'subjectId' in query.where
+            ? Promise.resolve([LESSON_ID, 'own-7b'].map((id) => ({ id, dayOfWeek: 1, recurrence: 'ALL_WEEKS', startDate: null, endDate: null })))
+            : clashScan(query),
+        );
+
+        const updated = await service.update(LESSON_ID, { extraGroupIds: [EXTRA_GROUP_ID] }, testUser());
+
+        expect(updated.warnings).toEqual([{ code: 'DISTRIBUTION_TOO_MANY_ON_DAY', params: { requirement: 'Idrott för 7B', day: 1, count: 2, maxPerDay: 1 } }]);
+        expect(postRead.mock.calls.filter(([strings]) => isPostRead(strings)).map((call) => call[2])).toEqual([EXTRA_GROUP_ID]);
+      });
+
       it('an odd-week lesson moved to Monday is not told the even weeks’ Monday and Tuesday', async () => {
         // Under "not on consecutive days" the even weeks were over before the
         // edit; the lesson runs only in odd weeks, which hold no Tuesday.
@@ -4347,7 +4504,7 @@ describe('MasterLessonsService', () => {
         expect(postRead.mock.calls.filter(([strings]) => isPostRead(strings))).toHaveLength(0);
       });
 
-      it('counts a förläggning with a room that no lesson stands for, as the board does', async () => {
+      it('counts a förläggning that no lesson stands for, as the board does', async () => {
         arrangeUpdate({ isParked: true }, { isParked: false });
         arrangeDistribution({ subject: { maxLessonsPerDay: 1 } }, [{ id: LESSON_ID, dayOfWeek: 1 }]);
         arrangePlacements([placementRow()]);
@@ -4360,39 +4517,35 @@ describe('MasterLessonsService', () => {
       });
 
       it.each([
-        ['written from it, the row is that lesson and no second one', true, []],
-        ['handed over, it is a lesson of its own beside the row', false, [{ code: 'DISTRIBUTION_TOO_MANY_ON_DAY', params: { requirement: 'Idrott för 7A', day: 1, count: 3, maxPerDay: 2 } }]],
-      ])('a lesson at the förläggning’s own hours: %s', async (_, isGenerated, warnings) => {
+        ['written from it, the row is that lesson and no second one', [writtenRow()], []],
+        ['handed over, it is a lesson of its own beside the row', [], [{ code: 'DISTRIBUTION_TOO_MANY_ON_DAY', params: { requirement: 'Idrott för 7A', day: 1, count: 3, maxPerDay: 2 } }]],
+      ])('a lesson at the förläggning’s own hours: %s', async (_, written, warnings) => {
         arrangeUpdate({ isParked: true }, { isParked: false });
         arrangeDistribution({ subject: { maxLessonsPerDay: 2 } }, [
-          { id: OTHER_LESSON_ID, dayOfWeek: 1, startTime: t('13:00'), endTime: t('14:00'), fromPlacement: true, isGenerated },
+          { id: OTHER_LESSON_ID, dayOfWeek: 1, startTime: t('13:00'), endTime: t('14:00') },
           { id: LESSON_ID, dayOfWeek: 1 },
         ]);
-        arrangePlacements([placementRow()]);
+        arrangePlacements([placementRow(), ...written]);
 
         await expect(service.update(LESSON_ID, { isParked: false }, testUser())).resolves.toMatchObject({ warnings });
       });
 
-      it.each([
-        ['one with a second class is not the row’s', { fromPlacement: true, isGenerated: true, _count: { extraGroups: 1, participants: 0 } }],
-        ['one Generera laid that no förläggning wrote is not the row’s', { fromPlacement: false, isGenerated: true }],
-      ])('a lesson at the förläggning’s own hours: %s', async (_, written) => {
+      it('a lesson left behind by a förläggning that was moved after it was written is not counted beside it', async () => {
         arrangeUpdate({ isParked: true }, { isParked: false });
         arrangeDistribution({ subject: { maxLessonsPerDay: 2 } }, [
-          { id: OTHER_LESSON_ID, dayOfWeek: 1, startTime: t('13:00'), endTime: t('14:00'), ...written },
+          { id: OTHER_LESSON_ID, dayOfWeek: 1, startTime: t('08:00'), endTime: t('09:00') },
           { id: LESSON_ID, dayOfWeek: 1 },
         ]);
-        arrangePlacements([placementRow()]);
+        // Written at 08.00, and the förläggning moved to 13.00 since: Monday holds the row and the lesson put back, two.
+        arrangePlacements([placementRow(), writtenRow({ startTime: t('08:00'), endTime: t('09:00') })]);
 
-        await expect(service.update(LESSON_ID, { isParked: false }, testUser())).resolves.toMatchObject({
-          warnings: [{ code: 'DISTRIBUTION_TOO_MANY_ON_DAY', params: { count: 3 } }],
-        });
+        await expect(service.update(LESSON_ID, { isParked: false }, testUser())).resolves.toMatchObject({ warnings: [] });
       });
 
       it('a lesson of the even weeks does not stand for a förläggning of the odd ones', async () => {
         arrangeUpdate({ isParked: true }, { isParked: false });
         arrangeDistribution({ subject: { maxLessonsPerDay: 1 } }, [
-          { id: OTHER_LESSON_ID, dayOfWeek: 1, startTime: t('13:00'), endTime: t('14:00'), recurrence: 'EVEN_WEEKS', fromPlacement: true, isGenerated: true },
+          { id: OTHER_LESSON_ID, dayOfWeek: 1, startTime: t('13:00'), endTime: t('14:00'), recurrence: 'EVEN_WEEKS' },
           { id: LESSON_ID, dayOfWeek: 1, recurrence: 'ODD_WEEKS' },
         ]);
         arrangePlacements([placementRow({ recurrence: 'ODD_WEEKS' })]);
@@ -4595,6 +4748,8 @@ describe('MasterLessonsService', () => {
           academicYears: expect.anything(),
           // Skolområden och restid's gate, counted in the same statement.
           siteTravelTimes: true,
+          // So is whether the school has a rast that asks for a lesson before it (L2c).
+          rasts: { where: { requiresLessonBefore: true } },
           // Delade lektioner's, likewise.
           teachingRequirementShares: true,
           teacherWorkRules: { where: WORK_RULE_FILTER },
@@ -4604,6 +4759,9 @@ describe('MasterLessonsService', () => {
               academicYear: { is: { masterLessons: { some: { id: LESSON_ID } } } },
             },
           },
+          // Förläggningarna av lektionens år, för krockregeln (L2e).
+          requirementPlacements: { where: { requirement: { academicYear: { is: { masterLessons: { some: { id: LESSON_ID } } } } } } },
+          blockPlacements: { where: { block: { academicYear: { is: { masterLessons: { some: { id: LESSON_ID } } } } } } },
         });
       });
 
@@ -4643,12 +4801,6 @@ describe('MasterLessonsService', () => {
               recurrence: true,
               startDate: true,
               endDate: true,
-              // Which of them stand for a förläggning (week-placements.ts).
-              studentGroupId: true,
-              subjectId: true,
-              fromPlacement: true,
-              isGenerated: true,
-              _count: { select: { extraGroups: true, participants: true } },
             },
           },
         ]);

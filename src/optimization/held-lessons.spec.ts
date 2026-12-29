@@ -356,3 +356,23 @@ describe('chooseHeldLessons: lengths', () => {
     expect(releasedOf(choice)).toEqual({ [extra.id]: 'MORE_THAN_ASKED' });
   });
 });
+
+describe('chooseHeldLessons: a samläst lesson of the school answers each class’s post', () => {
+  it('lets go of the machine’s lesson of the other class that the school’s own lesson now answers', () => {
+    const shared = lesson({ id: 'shared', studentGroupId: 'g2', extraGroups: [{ studentGroupId: 'g1' }] });
+    const lessons = week();
+    const choice = chooseHeldLessons(lessons, [shared], [post(), post({ studentGroupId: 'g2', lessonsPerWeek: 1 })]);
+    expect(choice.held.sort()).toEqual([lessons[0]!.id, lessons[1]!.id].sort());
+    expect(releasedOf(choice)).toEqual({ [lessons[2]!.id]: 'MORE_THAN_ASKED' });
+  });
+
+  it('reads the school’s lesson for each post as `seen` says, and the machine’s as they came', () => {
+    const shared = lesson({ id: 'shared', studentGroupId: 'g2', teacherId: 'cilla', extraGroups: [{ studentGroupId: 'g1' }] });
+    const asked: string[] = [];
+    chooseHeldLessons(week(), [shared], [post()], (read, studentGroupId) => {
+      asked.push(`${read.id} ${studentGroupId}`);
+      return read;
+    });
+    expect(asked).toEqual(['shared g2', 'shared g1']);
+  });
+});

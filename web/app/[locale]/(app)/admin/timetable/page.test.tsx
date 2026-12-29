@@ -1985,6 +1985,31 @@ describe("a re-teachered lesson under the staffing policy", () => {
     expect(toasts.success.mock.calls[0]).toEqual(["timetable.editSaved(3)"]);
   });
 
+  it("links the förläggning an own change laid the lesson on (LESSON_ON_PLACEMENT), alone or beside Lås upp, and on what Lås upp itself says", async () => {
+    const ON_PLACEMENT = { code: "LESSON_ON_PLACEMENT", params: { postId: "post-1", day: 2, start: "09:00", academicYearId: "y-next" } };
+    const linked = (element: { props: { href: string } }) => new URL(element.props.href, "https://rastra.invalid").searchParams;
+    noMutation.mutateAsync.mockResolvedValue({ id: "l-slojd", warnings: [ON_PLACEMENT] });
+    await saveSlojd();
+    await waitFor(() => expect(toasts.warning).toHaveBeenCalledTimes(1));
+    const alone = toasts.warning.mock.calls[0]![1];
+    expect(Object.fromEntries(linked(alone.action))).toMatchObject({ post: "post-1", day: "2", start: "09:00" });
+
+    cleanup();
+    toasts.warning.mockClear();
+    noMutation.mutateAsync.mockResolvedValue({ id: "l-slojd", warnings: [ON_PLACEMENT], lockedByMove: true });
+    await saveSlojd();
+    await waitFor(() => expect(toasts.warning).toHaveBeenCalledTimes(1));
+    const beside = toasts.warning.mock.calls[0]![1];
+    expect(beside.action.label).toBe("timetable.lockedByMove.unlock");
+    expect(linked(beside.cancel).get("post")).toBe("post-1");
+
+    toasts.warning.mockClear();
+    noMutation.mutateAsync.mockResolvedValue({ id: "l-slojd", warnings: [ON_PLACEMENT] });
+    beside.action.onClick();
+    await waitFor(() => expect(toasts.warning).toHaveBeenCalledTimes(1));
+    expect(linked(toasts.warning.mock.calls[0]![1].action).get("start")).toBe("09:00");
+  });
+
   it("says what the gateway said of Lås upp: a lesson given an exemption since loses it with its lock, and the toast says so beside the unlock (g554)", async () => {
     // Lås upp is a write like any other: the lesson may have been given Lägg ändå in the eight seconds the notice stood, and an exemption rests on the lock.
     noMutation.mutateAsync.mockResolvedValue({ id: "l-slojd", propagatedLessons: 1, lockedByMove: true });
@@ -6960,6 +6985,40 @@ describe("the board by week and by period (E6-3)", () => {
     await waitFor(() => expect(noMutation.mutateAsync).toHaveBeenCalledWith(expect.objectContaining({ id: "l-slojd", isParked: true })));
     await waitFor(() => expect(toasts.success).toHaveBeenCalledWith(expect.stringMatching(/^timetable\.parkedAll/)));
     expect(splitSave.saveFrom).not.toHaveBeenCalled();
+  });
+
+  it("says the day a parked lesson leaves without one before a rast, and nothing else the write says", async () => {
+    noMutation.mutateAsync.mockResolvedValue({
+      id: "l-slojd",
+      warnings: [
+        { code: "NO_LESSON_BEFORE_RAST", params: { className: "7A", day: 2, rast: "Rasten" } },
+        { code: "BLOCK_SPLIT", params: { block: "Språkval" } },
+      ],
+    });
+    toasts.warning.mockClear();
+    const { container } = render(<TimetablePage />);
+    await choose("2026-08-17");
+    fireEvent.keyDown(container.querySelector('[data-lesson-id="l-slojd"]')!, { key: "p" });
+    await waitFor(() => expect(toasts.warning).toHaveBeenCalledWith(expect.stringMatching(/^timetable\.parked/), expect.anything()));
+    const { description } = toasts.warning.mock.calls[0]![1] as { description: string };
+    expect(description).toContain("NO_LESSON_BEFORE_RAST");
+    expect(description).not.toContain("BLOCK_SPLIT");
+  });
+
+  it("says three of the days a parked lesson leaves without one before a rast, and counts the rest", async () => {
+    const classes = ["7A", "7B", "7C", "7D", "7E", "8A", "8B", "8C", "9A", "9B"];
+    noMutation.mutateAsync.mockResolvedValue({
+      id: "l-slojd",
+      warnings: classes.map((className) => ({ code: "NO_LESSON_BEFORE_RAST", params: { className, day: 2, rast: "Rasten" } })),
+    });
+    toasts.warning.mockClear();
+    const { container } = render(<TimetablePage />);
+    await choose("2026-08-17");
+    fireEvent.keyDown(container.querySelector('[data-lesson-id="l-slojd"]')!, { key: "p" });
+    await waitFor(() => expect(toasts.warning).toHaveBeenCalledWith(expect.stringMatching(/^timetable\.parked/), expect.anything()));
+    const { description } = toasts.warning.mock.calls[0]![1] as { description: string };
+    expect(description.match(/NO_LESSON_BEFORE_RAST/g)).toHaveLength(3);
+    expect(description).toContain("common.andMore(7)");
   });
 
   it("sets nothing aside in a period, and lays nothing in from the tray: the gateway cuts no parked lesson", async () => {

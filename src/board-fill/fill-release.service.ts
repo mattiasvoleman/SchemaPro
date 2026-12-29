@@ -154,9 +154,11 @@ export class FillReleaseService {
 
   /** Which lessons of the named lessons' posts answer them only together (answeringTogether), from every lesson of those posts on the board and not from the named ones. */
   private async togetherAmong(tx: PrismaClient, academicYearId: string, named: ReadonlyArray<{ studentGroupId: string; subjectId: string }>): Promise<Set<string>> {
-    const where = { academicYearId, studentGroupId: { in: [...new Set(named.map((row) => row.studentGroupId))] }, subjectId: { in: [...new Set(named.map((row) => row.subjectId))] } };
+    const classes = [...new Set(named.map((row) => row.studentGroupId))];
+    const where = { academicYearId, studentGroupId: { in: classes }, subjectId: { in: [...new Set(named.map((row) => row.subjectId))] } };
+    // A post is answered by its class's own lessons and by those it is samläst in (lesson-posts.ts).
     const lessons = await tx.masterLesson.findMany({
-      where: { ...where, isParked: false },
+      where: { academicYearId, subjectId: where.subjectId, isParked: false, OR: [{ studentGroupId: where.studentGroupId }, { extraGroups: { some: { studentGroupId: where.studentGroupId } } }] },
       select: {
         id: true,
         studentGroupId: true,
@@ -170,7 +172,7 @@ export class FillReleaseService {
         isLocked: true,
         isGenerated: true,
         fromPlacement: true,
-        extraGroups: { select: { studentGroupId: true }, take: 1 },
+        extraGroups: { select: { studentGroupId: true } },
         participants: { select: { studentId: true }, take: 1 },
       },
     });

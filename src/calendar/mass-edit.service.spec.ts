@@ -169,6 +169,29 @@ describe('MassEditService', () => {
     }
   });
 
+  it('asks the rast of what PARK set aside too, with where it stood, and says it on the set-aside lesson when no lesson landed (L2c)', async () => {
+    const warning = { code: 'NO_LESSON_BEFORE_RAST' as const, params: { className: '7A', day: 2, rast: 'Rasten' } };
+    const spy = jest.spyOn(weekRulesOfAWrite, 'rastBeforeWarnings').mockResolvedValue([warning]);
+    try {
+      const away = { id: L1, dayOfWeek: 2, startTime: '08:00', endTime: '09:00', roomId: 'r1', teacherId: 't1', coTeacherId: null, isLocked: false, isParked: true };
+      // The change is refused and the parking is not.
+      const updateIn = jest.fn(async (_tx: unknown, _id: string, patch: Record<string, unknown>) => {
+        if (patch['isParked'] !== true) throw refused('TEACHER');
+        return away;
+      });
+      const { service, masters } = build([row(L1, 8)], updateIn);
+      const result = await service.edit(dto([{ lessonId: L1, patch: { teacherId: 't2' } }], { onClash: 'PARK' }), user);
+      // The parking's own write asks nothing: the request asks once, of the finished week.
+      expect(masters.updateIn.mock.calls[1]![5]).toEqual({ rastByCaller: true });
+      const [, , , written, stood] = spy.mock.calls[0]!;
+      expect(written).toEqual([away]);
+      expect(stood).toEqual(new Map([[L1, { dayOfWeek: 2, startMinutes: 480, endMinutes: 540 }]]));
+      expect(result.lessons).toEqual([expect.objectContaining({ lessonId: L1, status: 'PARKED', warnings: [warning] })]);
+    } finally {
+      spy.mockRestore();
+    }
+  });
+
   describe('the plans of the keys (E9, L-1, g580)', () => {
     const lessonIds = (n: number) => Array.from({ length: n }, (_, index) => `00000000-0000-4000-8000-0000000001${String(index).padStart(2, '0')}`);
     const discards = (tx: { $executeRaw: jest.Mock }) =>

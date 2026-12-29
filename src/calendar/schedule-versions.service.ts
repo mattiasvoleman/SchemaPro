@@ -45,6 +45,7 @@ import { putLessonsBack, type LessonAsHeld } from '../publication/draft-discard'
 import { dayRulesBrought, readRuleWeek, weekRulesOf } from './day-rules-week';
 import type { DayRuleWarning } from './day-rules-judge';
 import { lunchLackingOnBoard, lunchTakenBy, lunchWorldOf, SCHOOL_WEEKDAYS, type LunchWarning } from './lesson-judge';
+import type { PassesLeftOpenWarning } from './master-lessons.service';
 import { ACADEMIC_YEAR_NOT_FOUND, SCHEDULE_VERSION_NOT_FOUND, VERSION_SNAPSHOT_INVALID } from '../common/problems';
 
 /**
@@ -252,7 +253,7 @@ export interface RestoreResult {
    * What the restored week breaks and the week before it did not: class-days with no lunch break (LUNCH_BREAK_TAKEN), lessons on a rast
    * (LESSON_ON_RAST) and days past "Max lektioner per dag" (DAY_CAP_PASSED). Said, never refused; absent when there is nothing to say.
    */
-  warnings?: Array<LunchWarning | DayRuleWarning>;
+  warnings?: Array<LunchWarning | DayRuleWarning | PassesLeftOpenWarning>;
 }
 
 export interface ScheduleVersionSummary {
@@ -468,8 +469,10 @@ export class ScheduleVersionsService {
     let calendar: RestoredCalendar | undefined;
     let masters: DraftReplaced | undefined;
     let joinedHalves = 0;
+    // Passes the restore's move left with nobody because a day's decision keeps the new teacher off them (Direkt: Utkast writes no row).
+    let leftOpen = 0;
     if (mode === 'DIRECT') {
-      ({ joinedHalves, ...calendar } = await this.replaceCarryingCalendar(tx, version, rows, accepted));
+      ({ joinedHalves, leftOpen, ...calendar } = await this.replaceCarryingCalendar(tx, version, rows, accepted));
     } else {
       ({ joinedHalves, ...masters } = await this.replaceKeepingIds(tx, version, rows));
     }
@@ -498,7 +501,9 @@ export class ScheduleVersionsService {
       }${masters ? `, mastersKept=${masters.kept}, mastersMoved=${masters.moved}, mastersMade=${masters.made}, mastersRemoved=${masters.removed}` : ''}${joinedHalves > 0 ? `, joinedHalves=${joinedHalves}` : ''}]`,
     );
 
-    const warnings: Array<LunchWarning | DayRuleWarning> = [
+    const warnings: Array<LunchWarning | DayRuleWarning | PassesLeftOpenWarning> = [
+      // First: a pass with nobody is the one of these that is about today's calendar.
+      ...(leftOpen > 0 ? [{ code: 'TEACHER_AWAY_PASSES_OPEN' as const, params: { count: leftOpen } }] : []),
       ...(lunchWorld === null ? [] : lunchTakenBy(lackedBefore, await lunchLackingOnBoard(tx, lunchWorld, SCHOOL_WEEKDAYS))),
       ...(weekRules === null ? [] : await dayRulesBrought(tx, user, weekRules, weekBefore!, await readRuleWeek(tx, weekRules))),
     ];
@@ -532,7 +537,7 @@ export class ScheduleVersionsService {
     version: { id: string; schoolId: string; academicYearId: string; createdAt: Date },
     rows: ReadonlyArray<RestoreRow>,
     accepted: RestoreAcceptance,
-  ): Promise<RestoredCalendar & { joinedHalves: number }> {
+  ): Promise<RestoredCalendar & { joinedHalves: number; leftOpen: number }> {
     // The lessons are held since the restore began (replaceWithVersion), before they are read and before a row moves: a publication in Direkt takes no lock on the year (restore-calendar.ts).
     const read = await readYearLessons(tx, version.academicYearId);
     const { ownershipOf } = read;
@@ -636,7 +641,7 @@ export class ScheduleVersionsService {
     const lifted = pairing.from.flatMap((match, index) => (match !== null && !restored[index]!.isParked && currentOf.get(match.id)!.isParked ? [match.id] : []));
     const unlaid = await unlaidOf(tx, version.academicYearId, [...written.madeIds, ...lifted], now);
 
-    return { kept, ...counts, told, ...(unlaid > 0 ? { unlaid } : {}), joinedHalves: equal.joined + band.joined };
+    return { kept, ...counts, told, ...(unlaid > 0 ? { unlaid } : {}), joinedHalves: equal.joined + band.joined, leftOpen: moves.leftOpen + band.moves.leftOpen };
   }
 
   /**

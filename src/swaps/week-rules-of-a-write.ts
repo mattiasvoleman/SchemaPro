@@ -4,11 +4,11 @@ import { recordRead } from '../access-log/access-log';
 import type { AuthenticatedUser } from '../auth/interfaces/authenticated-user.interface';
 import { NO_LESSON_BEFORE_RAST, type DayRuleWarning } from '../calendar/day-rules-judge';
 import type { LessonWarning, MasterLessonResult } from '../calendar/master-lessons.service';
-import { askedTimesNoted, wroteUnderWeekRules } from '../calendar/ruled-writes';
+import { askedTimesNoted, schoolAsksBefore, wroteUnderWeekRules } from '../calendar/ruled-writes';
 import type { PrismaService } from '../database/prisma.service';
 import { SwapContext, weekRuleParams, type RastBeforeBreach, type WeekLanding, type WeekRuleBreach } from './swap-context';
 import { readSwapData } from './swap-snapshot';
-import type { SwapSlot } from './swap-types';
+import type { SwapLesson, SwapSlot } from './swap-types';
 
 /*
  * WHAT A WRITE OF A PROPOSAL MADE WORSE OF A POST'S OR A TEACHER'S WEEK, ASKED OF THE FINISHED WEEK.
@@ -53,29 +53,70 @@ export const broughtParams = (breach: BroughtByWrite): Record<string, string | n
   breach.code === 'RAST_BEFORE' ? { className: breach.className, rast: breach.rast } : weekRuleParams(breach);
 
 /**
- * Whether the write can have brought a class's day to miss a lesson before a rast that asks for one, told from where its lessons stand and stood: one that moved, or stood nowhere, now starts
- * where a lesson is one AFTER a rast, or one that moved started where it could have been the lesson BEFORE one. A lesson that moved within one day and was, and is, after every rast leaves that
- * day as it was for this rule. So does any other write (the week before the write is this week with each moved lesson where it stood), and no week need be read to say so.
+ * Where a written lesson stood before the write: its day and clock, and, where a person edits it, the weeks, dates and other classes it had, so that a change of those where the lesson stands
+ * is seen and undone in the week before.
  */
-function mayLoseALessonBefore(tx: PrismaClient, written: readonly WrittenLesson[], from: ReadonlyMap<string, SwapSlot>): boolean {
-  const asked = askedTimesNoted(tx);
-  if (asked === null) return false;
-  return written.some((lesson) => {
-    const to = slotOfWritten(lesson);
-    const stood = from.get(lesson.id);
-    if (stood && stood.dayOfWeek === to.dayOfWeek) {
-      if (stood.startMinutes === to.startMinutes && stood.endMinutes === to.endMinutes) return false;
-      if (stood.startMinutes >= asked.lastEnd && to.startMinutes >= asked.lastEnd) return false;
-    }
-    return to.startMinutes >= asked.firstEnd || (stood !== undefined && stood.startMinutes < asked.lastStart);
-  });
+export type StoodAt = SwapSlot & Partial<Pick<SwapLesson, 'recurrence' | 'startDate' | 'endDate' | 'extraGroupIds'>>;
+
+/** Whether the write changed which weeks or which classes the lesson is for. */
+function otherWeeksOrClasses(lesson: MasterLessonResult, stood: StoodAt): boolean {
+  return (
+    (stood.recurrence !== undefined && stood.recurrence !== lesson.recurrence) ||
+    (stood.startDate !== undefined && stood.startDate !== lesson.startDate) ||
+    (stood.endDate !== undefined && stood.endDate !== lesson.endDate) ||
+    (stood.extraGroupIds !== undefined && [...stood.extraGroupIds].sort().join() !== [...lesson.extraGroupIds].sort().join())
+  );
 }
 
 /**
- * The year as it stood before the write, and the written lessons as landings on it. `written` is every lesson the write laid or moved, as it stands now; `from` holds where each moved one
- * stood, and a lesson that stood nowhere has no entry. `rastOnly` reads what the rast rule asks and no more, of the weekdays the write leaves and lands on.
+ * Whether the write can have brought a class's day to miss a lesson before a rast that asks for one, told from where its lessons stand and stood: one that moved, or stood nowhere, now starts
+ * where a lesson is one AFTER a rast; one that moved or was lifted to the tray started where it could have been the lesson BEFORE one; or one stands in other weeks or for other classes than
+ * it did. A lesson that moved within one day and was, and is, after every rast leaves that day as it was for this rule. So does any other write (the week before the write is this week with
+ * each moved lesson where it stood), and no week need be read to say so. The times are the judge's (ruled-writes.ts); where it read no rast and the school has one that asks, none prunes.
  */
-async function worldBeforeTheWrite(tx: PrismaClient, user: AuthenticatedUser, academicYearId: string, written: readonly WrittenLesson[], from: ReadonlyMap<string, SwapSlot>, rastOnly: boolean) {
+function mayLoseALessonBefore(tx: PrismaClient, written: readonly WrittenLesson[], from: ReadonlyMap<string, StoodAt>): boolean {
+  const asked = askedTimesNoted(tx);
+  if (asked === null && !schoolAsksBefore(tx)) return false;
+  return written.some((lesson) => {
+    const stood = from.get(lesson.id);
+    // Lifted to the tray: a lesson is taken away and none arrives. One that was on the tray before is not the write's.
+    if (lesson.isParked) return stood !== undefined && (asked === null || stood.startMinutes < asked.lastStart);
+    if (stood && otherWeeksOrClasses(lesson, stood)) return true;
+    const to = slotOfWritten(lesson);
+    if (stood && stood.dayOfWeek === to.dayOfWeek) {
+      if (stood.startMinutes === to.startMinutes && stood.endMinutes === to.endMinutes) return false;
+      if (asked !== null && stood.startMinutes >= asked.lastEnd && to.startMinutes >= asked.lastEnd) return false;
+    }
+    return asked === null || to.startMinutes >= asked.firstEnd || (stood !== undefined && stood.startMinutes < asked.lastStart);
+  });
+}
+
+/** A lesson lifted to the tray, as it stood: no reading of the week holds it. */
+const liftedLessonOf = (lesson: MasterLessonResult, stood: StoodAt): SwapLesson => ({
+  id: lesson.id,
+  subjectId: lesson.subjectId,
+  subjectName: '',
+  studentGroupId: lesson.studentGroupId,
+  groupName: '',
+  teacherId: lesson.teacherId,
+  coTeacherId: lesson.coTeacherId,
+  roomId: lesson.roomId,
+  recurrence: lesson.recurrence,
+  startDate: lesson.startDate,
+  endDate: lesson.endDate,
+  extraGroupIds: lesson.extraGroupIds,
+  studentIds: lesson.studentIds,
+  isLocked: lesson.isLocked,
+  isGenerated: false,
+  ...stood,
+});
+
+/**
+ * The year as it stood before the write, and the written lessons as landings on it. `written` is every lesson the write laid, moved or lifted to the tray, as it is now; `from` holds where
+ * each stood, and a lesson that stood nowhere has no entry. A lifted lesson stands in the week before and lands nowhere. `rastOnly` reads what the rast rule asks and no more, of the weekdays
+ * the write leaves and lands on.
+ */
+async function worldBeforeTheWrite(tx: PrismaClient, user: AuthenticatedUser, academicYearId: string, written: readonly WrittenLesson[], from: ReadonlyMap<string, StoodAt>, rastOnly: boolean) {
   const alsoTeacherIds = written.flatMap((lesson) => [lesson.teacherId, lesson.coTeacherId]).filter((id): id is string => id !== null);
   const rastDays = [...new Set([...written.map((lesson) => lesson.dayOfWeek), ...[...from.values()].map((slot) => slot.dayOfWeek)])];
   const data = await readSwapData(tx, user, academicYearId, rastOnly ? { rastDays } : { alsoTeacherIds });
@@ -85,8 +126,13 @@ async function worldBeforeTheWrite(tx: PrismaClient, user: AuthenticatedUser, ac
     const stood = from.get(lesson.id);
     return stood ? [{ ...lesson, ...stood }] : [];
   });
+  const read = new Set(data.lessons.map((lesson) => lesson.id));
+  for (const lesson of written) {
+    const stood = lesson.isParked && !read.has(lesson.id) ? from.get(lesson.id) : undefined;
+    if (stood) before.push(liftedLessonOf(lesson, stood));
+  }
   const context = new SwapContext({ ...data, lessons: before });
-  const landings: WeekLanding[] = written.map((lesson) => ({ lesson, to: slotOfWritten(lesson) }));
+  const landings: WeekLanding[] = written.filter((lesson) => !lesson.isParked).map((lesson) => ({ lesson, to: slotOfWritten(lesson) }));
   return { context, landings, ids };
 }
 
@@ -96,7 +142,7 @@ export async function weekRulesBroughtByWrite(
   user: AuthenticatedUser,
   academicYearId: string,
   written: readonly WrittenLesson[],
-  from: ReadonlyMap<string, SwapSlot>,
+  from: ReadonlyMap<string, StoodAt>,
 ): Promise<BroughtByWrite | null> {
   const asks = mayLoseALessonBefore(tx, written, from);
   const ruled = wroteUnderWeekRules(tx) && warnsOfWeekRules(written);
@@ -109,20 +155,24 @@ export async function weekRulesBroughtByWrite(
 }
 
 /**
- * What a person's own edit is told when it leaves a class's day with no lesson before a rast that asks for one: the first such day. Silent, at no statement, where no rast asks and where the
- * edit cannot have done it.
+ * What a person's own edit is told when it leaves a class's day with no lesson before a rast that asks for one: every such class and day (the toast says three and counts
+ * the rest). Silent, at no statement, where no rast asks and where the edit cannot have done it.
  */
 export async function rastBeforeWarnings(
   tx: PrismaClient,
   user: AuthenticatedUser,
   academicYearId: string,
   written: readonly WrittenLesson[],
-  from: ReadonlyMap<string, SwapSlot>,
+  from: ReadonlyMap<string, StoodAt>,
 ): Promise<DayRuleWarning[]> {
   if (!mayLoseALessonBefore(tx, written, from)) return [];
   const { context, landings, ids } = await worldBeforeTheWrite(tx, user, academicYearId, written, from, true);
-  const lost = context.rastBeforeLost(landings, ids);
-  return lost === null ? [] : [{ code: NO_LESSON_BEFORE_RAST, params: { className: context.groupName(lost.groupId), day: lost.dayOfWeek, rast: lost.rast } }];
+  // Every class and day the write leaves without one, said once each (rastLosses has one entry for each stretch).
+  const said = new Map<string, DayRuleWarning>();
+  for (const { groupId, dayOfWeek, rast } of context.rastLosses(landings, ids)) {
+    said.set(`${groupId}|${dayOfWeek}|${rast}`, { code: NO_LESSON_BEFORE_RAST, params: { className: context.groupName(groupId), day: dayOfWeek, rast } });
+  }
+  return [...said.values()];
 }
 
 /**

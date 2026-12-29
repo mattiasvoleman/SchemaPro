@@ -3,7 +3,7 @@ import { testUser } from '../../test/utils/prisma-mock';
 import { askedTimesOf } from '../calendar/board-rast-before';
 import { noteAskingRast } from '../calendar/ruled-writes';
 import { readLunchYear } from '../common/lunch-year-reads';
-import { placementLockOfRow, type PlacementRow } from '../common/placement-locks';
+import { apartOf, countedByRowOf, placementLockOfRow, type PlacementRow, type WrittenLesson as FromRow } from '../common/placement-locks';
 import { loadRosters, type Rosters } from '../optimization/room-eligibility';
 import { SwapContext, type WeekLanding } from './swap-context';
 import { readSwapData, type SwapData } from './swap-snapshot';
@@ -146,6 +146,21 @@ function transaction(school: School) {
   return { tx: tx as unknown as PrismaClient, asked };
 }
 
+/** The year's rows as readLunchYear answers them: the förläggningar, the servings, and the lessons written from a förläggning paired with them (every weekday's, in either reading). */
+function rowsOf(school: School) {
+  const placements = school.placements.map(placementLockOfRow);
+  const written: FromRow[] = school.lessons
+    .filter((row) => row.fromPlacement && !row.extra && !row.named)
+    .map((row) => ({ id: row.id, dayOfWeek: row.day, groupId: row.group, subjectId: 'sub', startMinutes: row.start, endMinutes: row.end, recurrence: row.recurrence as FromRow['recurrence'], startDate: row.from, endDate: row.to, teacherId: null, coTeacherId: null, parked: row.parked === true }));
+  const countedByRow = countedByRowOf(placements, written);
+  return {
+    placements,
+    servings: school.serving ? [{ minGrade: 4, maxGrade: 6, dayOfWeek: null, startMinutes: school.serving, endMinutes: school.serving + 30 }] : [],
+    countedByRow,
+    apart: apartOf(placements, written, countedByRow),
+  };
+}
+
 /** The rosters of the groups that were asked for, and of no other: a group the reading leaves out has no pupils in it. */
 function rostersOf(groupIds: readonly string[]): Rosters {
   const held = new Map([...members].filter(([group]) => groupIds.includes(group)));
@@ -213,10 +228,7 @@ function made(seed: number) {
 
 async function both(school: School, written: Row[], from: ReadonlyMap<string, SwapSlot>) {
   (loadRosters as jest.Mock).mockImplementation(async (_tx: unknown, _basis: unknown, groupIds: string[]) => rostersOf(groupIds));
-  (readLunchYear as jest.Mock).mockImplementation(async () => ({
-    placements: school.placements.map(placementLockOfRow),
-    servings: school.serving ? [{ minGrade: 4, maxGrade: 6, dayOfWeek: null, startMinutes: school.serving, endMinutes: school.serving + 30 }] : [],
-  }));
+  (readLunchYear as jest.Mock).mockImplementation(async () => rowsOf(school));
   const rastDays = [...new Set([...written.map((row) => row.day), ...[...from.values()].map((slot) => slot.dayOfWeek)])];
   const whole = transaction(school);
   const narrow = transaction(school);
@@ -230,16 +242,19 @@ async function both(school: School, written: Row[], from: ReadonlyMap<string, Sw
 describe('readSwapData, only what a rast that asks for a lesson before it is judged by', () => {
   it('answers as the whole reading does over made-up schools, with weeks, dates and förläggningar', async () => {
     let found = 0;
+    let apart = 0;
     const differing: number[] = [];
     for (let seed = 1; seed <= 1500; seed++) {
       const { school, written, from } = made(seed);
       const answer = await both(school, written, from);
       if (answer.whole.join() !== answer.narrow.join()) differing.push(seed);
       if (answer.whole.length > 0) found++;
+      if (answer.whole.length > 0 && rowsOf(school).apart.size > 0) apart++;
     }
     expect(differing).toEqual([]);
     // The schools are no use if the rule never fires in them.
     expect(found).toBeGreaterThan(150);
+    expect(apart).toBeGreaterThan(10);
   });
 
   it('reads the day a lesson left as well as the day it came to, through the warning of a hand edit', async () => {
@@ -247,7 +262,7 @@ describe('readSwapData, only what a rast that asks for a lesson before it is jud
     const moved: Row = { id: 'a', group: 'c1', day: 1, start: 700, end: 740, recurrence: 'ALL_WEEKS', from: null, to: null, fromPlacement: false };
     const school: School = { lessons: [moved, { ...moved, id: 'b', day: 2 }], placements: [], posts: [], lunch: false, cap: null, rasts: [{ day: 2, start: 590 }] };
     (loadRosters as jest.Mock).mockResolvedValue(ROSTERS);
-    (readLunchYear as jest.Mock).mockResolvedValue({ placements: [], servings: [] });
+    (readLunchYear as jest.Mock).mockResolvedValue({ placements: [], servings: [], countedByRow: new Map(), apart: new Set() });
     const { tx } = transaction(school);
     noteAskingRast(tx, askedTimesOf([{ name: 'Rast', minGradeLevel: 4, maxGradeLevel: 6, dayOfWeek: 2, startTime: time(590), endTime: time(610), requiresLessonBefore: true }])!);
     const written = { id: 'a', dayOfWeek: 1, startTime: '11:40', endTime: '12:20', teacherId: null, coTeacherId: null, studentGroupId: 'c1', subjectId: 'sub', recurrence: 'ALL_WEEKS', startDate: null, endDate: null, extraGroupIds: [], studentIds: [] } as unknown as WrittenLesson;
@@ -274,7 +289,7 @@ describe('readSwapData, only what a rast that asks for a lesson before it is jud
   it('is the reading a hand edit’s warning makes', async () => {
     const moved: Row = { id: 'a', group: 'c1', day: 1, start: 700, end: 740, recurrence: 'ALL_WEEKS', from: null, to: null, fromPlacement: false };
     (loadRosters as jest.Mock).mockResolvedValue(ROSTERS);
-    (readLunchYear as jest.Mock).mockResolvedValue({ placements: [], servings: [] });
+    (readLunchYear as jest.Mock).mockResolvedValue({ placements: [], servings: [], countedByRow: new Map(), apart: new Set() });
     const { tx, asked } = transaction({ lessons: [moved], placements: [], posts: [], lunch: false, cap: null, rasts: [{ day: 1, start: 590 }] });
     noteAskingRast(tx, askedTimesOf([{ name: 'Rast', minGradeLevel: 4, maxGradeLevel: 6, dayOfWeek: 1, startTime: time(590), endTime: time(610), requiresLessonBefore: true }])!);
     const written = { id: 'a', dayOfWeek: 1, startTime: '11:40', endTime: '12:20', teacherId: null, coTeacherId: null, studentGroupId: 'c1', subjectId: 'sub', recurrence: 'ALL_WEEKS', startDate: null, endDate: null, extraGroupIds: [], studentIds: [] } as unknown as WrittenLesson;

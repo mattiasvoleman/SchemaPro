@@ -231,12 +231,17 @@ export function FillDialog({ open, onClose, yearId, revision, groupById, subject
 
   // The years each group's pupils are in, as the gateway counts them for a year: sent with the tray, a teaching group's from its members' classes (the group itself has no year).
   const spans = useMemo(() => new Map((tray?.groups ?? []).map((group) => [group.studentGroupId, spanOfGroup(group.gradeSpan, groupById.get(group.studentGroupId)?.gradeLevel)])), [tray, groupById]);
-  // The classes that have a brick left, and the years they are in, with their counts: what the gateway counts for each, read from the tray.
+  // The classes that have a brick left, and the years they are in, with their counts: what the gateway counts for each, read from the tray. A lesson a class waits for (samläsning) is a brick
+  // under another class and nothing to lay here, so it is taken from the class's count: a year then counts it once.
   const classes = useMemo(
     () =>
       (tray?.groups ?? [])
-        .filter((group) => group.left > 0)
-        .map((group) => ({ id: group.studentGroupId, name: groupById.get(group.studentGroupId)?.name ?? "", left: group.left }))
+        .map((group) => ({
+          id: group.studentGroupId,
+          name: groupById.get(group.studentGroupId)?.name ?? "",
+          left: group.left - (tray?.waiting ?? []).filter((entry) => entry.studentGroupId === group.studentGroupId).length,
+        }))
+        .filter((entry) => entry.left > 0)
         .sort((a, b) => a.name.localeCompare(b.name, "sv")),
     [tray, groupById],
   );

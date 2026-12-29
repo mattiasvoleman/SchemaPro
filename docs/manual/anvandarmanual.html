@@ -4626,6 +4626,21 @@
       föråldrade.</li>
   </ul>
   <p>
+    <strong>Förläggningen håller sin plats.</strong> En förläggning räknas som
+    en lektion redan innan den är inskriven i grundschemat: <em>Möjliga
+    tider</em>, byten och bytkedjor, <em>Gör plats</em> och <em>Lägg det som
+    går</em> lägger ingenting på den, varken för läraren, för salen eller för
+    eleverna. Halvklasser som går udda och jämna veckor delar tid som vanligt,
+    och blockets lektioner ligger parallellt. Flyttar eller lägger du själv en
+    lektion på en förläggning går det, men meddelandet säger vilken lektion det
+    gäller och länkar till den (<span class="ui">Visa förläggningen</span>; i
+    <span class="ui">Flera på en gång</span> står meddelandet utan länk):
+    <em>Generera</em> vägrar så länge en lektion som Generera behåller krockar
+    med en förläggning, så flytta en av dem. Kring en förläggning med sal
+    kräver <em>Generera</em> ingen växlingstid av en lektion den behåller, och
+    då sägs inget om den. Brädets förslag lämnar ändå växlingen.
+  </p>
+  <p>
     Har läsåret inget grundschema ännu har sidan <span class="ui">Grundschema</span>
     två åtgärder: <span class="ui">Generera schema</span> och
     <span class="ui">Lägg ut lektioner för hand</span>, som öppnar
@@ -5338,10 +5353,19 @@
     <span class="ui">Ångra allt</span> sätter tillbaka den tidigare läraren.
     Det som någon har ändrat för hand efter körningen rörs inte, och efter
     ångringen står det under <span class="ui">Kunde inte läggas tillbaka</span>
-    med skälet. Har en senare överlämning tagit över något av det körningen gav,
+    med skälet. En förlagd lektion förläggs inte heller igen om den efter
+    körningen har fått en klass till eller namngivna elever. Har en senare överlämning tagit över något av det körningen gav,
     ångrar du den senare först. Stannar ångringen innan den är klar står det
     <span class="ui">Ångringen gick inte klart</span>, och
     <span class="ui">Fortsätt ångra</span> kör klart den.
+  </p>
+  <p>
+    Har ett beslut om frånvaro (6.3) tagit efterträdaren av ett pass, sätts
+    efterträdaren inte på det igen. Står passet då utan lärare visar
+    vikarietavlan det som <span class="ui">Behöver vikarie</span>, och har
+    körningen skrivit passet direkt säger sidan hur många sådana den lämnade.
+    Var beslutet <em>Självstudier under tillsyn</em> står passet i stället kvar
+    som hanterat.
   </p>
   <p>
     <span class="ui">Ångra allt</span> går att välja i 30 dagar efter att
@@ -6357,11 +6381,18 @@
     låsta kvällen eller börjar tidigare än den låsta morgonen. Övriga nätter
     hålls som vanligt. Efter körningen står det på Generera-sidan, under
     <span class="ui">Nätter som låsta lektioner redan bryter</span>, vilka
-    lärare och nätter det gäller. Låsta är här alla lektioner som generatorn
+    lärare och nätter det gäller. I <span class="ui">Schemaförslag</span> står
+    samma sak under jämförelsen, en gång för alla förslag, och räknas inte
+    bland önskemålen. Låsta är här alla lektioner som generatorn
     behåller, också de handlagda och de förlagda. Ska läraren få sin vila
     flyttar du en av dem, och en förlagd lektion ändrar du i dess
     förläggning. Att låsa upp räcker bara för en lektion som generatorn har
-    lagt utan förläggning. Håller låsen vilan, men de lektioner som är
+    lagt utan förläggning. Ett fall känner generatorn inte: rör båda låsta
+    lektionernas datum samma vecka utan att båda hålls den veckan, till
+    exempel den ena till onsdagen och den andra från torsdagen, räknar den
+    natten som redan bruten, och kan lägga en lektion så att den natten blir
+    kortare än regeln. <span class="ui">Kontroll</span> visar den
+    före publiceringen. Håller låsen vilan, men de lektioner som är
     kvar att lägga inte får plats utan att bryta den, säger generatorn vilken
     regel som står i vägen. En ändring du gör för hand tillåts, men ger en
     varning, och
@@ -6725,9 +6756,10 @@
     eller en ny lektion som gör att klassen har lektioner efter rasten en dag
     men ingen före den föreslås inte. Sträckan räknas som Generera räknar den,
     från föregående rast, lunchen eller dagens början, och en lektion i en grupp
-    som delar klassens elever räknas. Ändrar du själv får du en varning, dock
-    inte när du tar bort eller parkerar en lektion. Kontrollen före publicering
-    listar alla sådana dagar.
+    som delar klassens elever räknas. Ändrar du själv får du en varning, också
+    när du parkerar en lektion eller ändrar vilka veckor, datum eller klasser
+    den har. När du tar bort en lektion får du ingen. Kontrollen före
+    publicering listar alla sådana dagar.
   </p>
   <p>
     Ändrar du själv går ändringen igenom med en varning, och varningen säger bara
@@ -6738,10 +6770,19 @@
     dem med en länk till klassens vecka. Det gäller också låsta lektioner:
     Generera flyttar dem inte och säger ingenting om en låst lektion på en rast, så
     det är där du hittar den. Rubriken och kontrollen räknar lektionerna på brädet;
-    en förläggning med sal som inte ligger där räknas ändå av förslagen, och i
-    fördelningen och lärarens dag också av varningen när du ändrar själv, så en
-    dag kan vara full för dem utan att vara märkt. En förläggning utan sal, och ett
-    blocks förläggning, räknar förslagen inte.
+    en förläggning som inte ligger där, med sal eller utan och också ett blocks,
+    räknas ändå av förslagen och av varningen när du ändrar själv, så en dag kan
+    vara full för dem utan att vara märkt.
+  </p>
+  <p>
+    En förläggning och lektionen som skrivits ur den räknas som en så länge de
+    säger samma sak. Gör de inte det längre (du har flyttat den ena, posten har
+    fått en annan lärare eller längd, eller lektionen ligger i brickorna) håller
+    förslagen och varningen reglerna i två veckor: veckan på brädet, med lektionen
+    där den står, och veckan nästa Generera lägger, med förläggningen där
+    förläggningen säger. Ett förslag får inte bryta mer mot en regel än förut i
+    någon av dem, och ändrar du själv får du en varning om det gör det. Klassens
+    lunchrast (5.3) räknar bara förläggningen.
   </p>
 
   <h3 id="s46"><span class="num">4.6</span>Rastvaktsschema</h3>
@@ -7406,10 +7447,62 @@
     den andra slutar. Går den andra veckor, till exempel bara en termin eller
     bara udda veckor, fyller Generera posten utan att räkna den, och de veckor
     den går får klassen fler lektioner än posten ger. Svaret nämner då klass,
-    ämne, lektion och veckor, och <span class="ui">Generera schema</span> frågar
+    ämne, lektion och veckor, för en samläst lektion även klassen den ligger
+    under, och <span class="ui">Generera schema</span> frågar
     innan körningen startar. Vill du inte ha det så: ändra lektionens veckor
     eller postens, eller parkera lektionen. Har det redan hänt säger kontrollen
     före publiceringen det (5.6).
+  </p>
+  <p>
+    <strong>En samläst lektion räknas för varje klass.</strong> En lektion som
+    har en klass och en eller flera klasser till
+    (<em>Måste också vara ledig för</em> i dialogen som lägger till den) räknas
+    mot posten i ämnet för var och en av klasserna: har 7B en post i samma ämne
+    lägger Generera den inte en gång till för 7B. Samma villkor som för andra
+    lektioner gäller: lektionens längd, veckor och perioder ska passa posten,
+    och på en delad post läraren. Elever som lagts till en och en räknas inte
+    som en klass. Går en samläst lektion andra veckor än posten räknas den inte
+    mot den andra klassens post, varken i fördelningsreglerna eller i ett
+    parallellt block. Brickorna under <span class="ui">Att lägga</span>,
+    <span class="ui">Håll resten</span> och <span class="ui">Lås upp</span>
+    räknar likadant. Det gör ämnets fördelningsregler (4.1) också: lektionens
+    dag räknas i varje klass post, i brädets förslag, i varningarna när du
+    ändrar en lektion och i kontrollen före publicering.
+  </p>
+  <p>
+    Lektionen är lagd på den andra klassen. Den syns på brädet när du filtrerar
+    på 7B, men den står inte i 7B:s postdialog. En vecka kan därför nekas av en
+    lektion som du inte letar efter, och då namnger meningen den: ämne, den
+    andra klassen, dag och tid. Det sker i två fall, och
+    <span class="ui">Kontrollera veckan</span> säger det innan någon kör
+    Generera:
+  </p>
+  <ul>
+    <li><strong>En förläggning i 7B när den samlästa lektionen redan fyller
+      posten</strong> (<em>Klassen får redan lektionen genom en samläst
+      lektion …</em>). Ta bort förläggningen. Vill du att 7B ska ha en egen
+      lektion dessutom, höj postens antal lektioner eller ta bort 7B ur den
+      samlästa lektionen.</li>
+    <li><strong>Ett parallellt block med en post som den samlästa lektionen
+      svarar för</strong>. Blocket läggs som en helhet, så det räknas då som
+      delvis lagt. Ta bort klassen ur den samlästa lektionen, lås blockets
+      övriga lektioner, eller ta ämnet för klassen ur blocket.</li>
+  </ul>
+  <p>
+    Får en klass fler lektioner än posten ger och någon av dem är samläst under
+    en annan klass, säger <span class="ui">Kontrollera veckan</span> det: klass,
+    ämne, hur många lektioner klassen får, hur många posten ger och vilken
+    lektion som är samläst. Det är en upplysning: veckan går att generera, och
+    Generera lägger inget mer för posten. Kontrollen före publicering (5.6)
+    säger detsamma, räknat vecka för vecka, och varken varnar eller stoppar.
+  </p>
+  <p>
+    Håller ingen av postens lärare en samläst lektion som räknas för posten,
+    och får de därför färre lektioner än posten ger, säger
+    <span class="ui">Kontrollera veckan</span> det: klass, ämne och vilken
+    lektion. Ska läraren ha den lägger du in läraren som medlärare på den
+    samlästa lektionen, om den inte redan har en medlärare, eller tar bort
+    klassen ur den.
   </p>
   <p>
     Byter en timplanspost lärare från ett datum längre fram säger kontrollen
@@ -8317,8 +8410,10 @@
       lektionen där läggs den i den salen.</li>
     <li><strong>Randig ruta med ett ord</strong>, till exempel
       <em>Ramtid</em>, <em>Lunch</em>, <em>Årskursregel</em>, <em>Annan
-      skola</em>, <em>Skoldagens kant</em> eller <em>Inte tillgänglig</em>. En regel stänger tiden, vad
-      som än ligger där. En tid som skulle kräva <em>Lägg ändå</em> (nedan)
+      skola</em>, <em>Förlagd lektion</em>, <em>Skoldagens kant</em> eller <em>Inte tillgänglig</em>. En regel stänger tiden, vad
+      som än ligger där. <em>Förlagd lektion</em> är en förläggning (4.2) som
+      har läraren, salen eller eleverna då, också innan den är inskriven i
+      grundschemat. En tid som skulle kräva <em>Lägg ändå</em> (nedan)
       ritas som stängd och erbjuds aldrig här.</li>
     <li><strong>Ruta med ram och namn, till exempel <em>Matte 7A i
       vägen</em>.</strong> Precis en lektion som går att flytta håller tiden.
@@ -8542,7 +8637,7 @@
       varje vecka</em>.</li>
     <li><strong>Vad som räknas som låst.</strong> De lektioner Generera låter
       stå där de står: låsta lektioner, handlagda, de med en andra klass eller
-      namngivna elever, och förläggningarna med sal på timplanen. En förläggning med sal räknas där den står, i postens veckor, vare sig den är inskriven som lektion eller inte: en rad du flyttat efter inskrivningen räknas på sin nya tid, och lektionen som skrevs ur den räknas inte för sig. Förläggningar utan sal, och blockens förläggningar, räknas inte här; Generera håller dem på sin tid när den lägger veckan. En lektion
+      namngivna elever, och förläggningarna på timplanen, med sal eller utan och också blockens. En förläggning räknas där den står, i postens veckor, vare sig den är inskriven som lektion eller inte: en rad du flyttat efter inskrivningen räknas på sin nya tid, och lektionen som skrevs ur den räknas inte för sig. En lektion
       som Generera lagt och ingen rört tar ingen rast av Generera, för motorn lägger om
       den runt de låsta, men den finns i veckan som den står (<em>Två frågor</em>
       ovan). En lektion som du lägger, drar eller tar in blir låst, och räknas
@@ -9788,7 +9883,9 @@
     varje lektion som saknas, de längsta först, med ämne och klass,
     lärare, längd och veckor. Under <span class="ui">Klass</span> väljer du en
     klass, och då visas bara den klassens brickor. En bricka kan ha ett märke:
-    <em>På parkeringen</em> (en parkerad lektion är en bricka som läggs tillbaka),
+    <em>På parkeringen</em> (en parkerad lektion är en bricka som läggs tillbaka; en
+    samläst står som bricka under den klass den ligger under, och den andra
+    klassen får en rad om den och en bricka mindre),
     <em>Läggs med blocket</em> (en lektion i ett parallellt block läggs med sitt
     block) eller <em>Saknar lärare</em>. De två sista går inte att lägga ensamma och har
     ingen knapp <span class="ui">Lägg …</span>. Den som bara får läsa
@@ -10248,12 +10345,16 @@
       skolans regler i det senast tillämpade schemaförslaget när du godtagit
       dem och inget publicerats sedan (5.9), och krockar
       med huvudmannens andra skolor: delade lärare och lånade eller utlånade
-      salar (2.5). Varje
+      salar (2.5). Förläggningar (4.2) som krockar med en lektion i
+      grundschemat som Generera behåller nämns som upplysning: publiceringen
+      stoppas inte, men Generera vägrar köra tills krocken är borta. Varje
       kontroll visar upp till 20 av de lektioner eller dagar den gäller.
       Lektioner i ett parallellt block som inte står på samma tider som resten
       av blocket nämns också, efter blockets namn. Det är bara information: det
       varnar inte och stoppar inte, eftersom ett schema med ett delat block
-      kan vara precis vad skolan vill. Likaså fördelningsreglerna och lärarens
+      kan vara precis vad skolan vill. Likaså en klass som någon vecka får fler
+      lektioner än posten ger genom en samläst lektion (5.2): raden namnger
+      klassen, ämnet och den samlästa lektionen. Likaså fördelningsreglerna och lärarens
       dag: de står som upplysning och går inte att ställa till att varna eller
       stoppa. De räknas vecka för vecka över publiceringens datum, på de
       lektioner den skriver, så en förläggning som ingen lektion står för räknas
@@ -10895,7 +10996,7 @@
       <tr><td class="k">Vikarie tillsatt</td><td>En vikarie håller lektionen. Står det <em>Vikarien är borttagen sedan beslutet</em> har någon tagit bort vikarien i efterhand, och lektionen behöver vikarie igen.</td></tr>
       <tr><td class="k">Inställd</td><td>Lektionen är inställd. Orsaken står under, till exempel <em>Läraren kan inte</em> eller en avbokning för prao.</td></tr>
       <tr><td class="k">Självstudier under tillsyn</td><td>Klassen har självstudier; lektionen står utan lärare och räknas som förlorad tid.</td></tr>
-      <tr><td class="k">Medläraren håller</td><td>En annan lärare på lektionen håller den ensam.</td></tr>
+      <tr><td class="k">Medläraren håller</td><td>En annan lärare på lektionen håller den ensam. Har lektionen ingen annan lärare kvar står den som <em>Behöver vikarie</em>, med orden <em>Ingen annan lärare är kvar på lektionen</em>.</td></tr>
       <tr><td class="k">Passerad utan beslut</td><td>Lektionen har hållits utan att något bestämdes. Den ändras inte i efterhand.</td></tr>
     </tbody>
   </table>
@@ -10943,6 +11044,19 @@
     Byter lektionen lärare i grundschemat efter ett beslut får den nya läraren
     dagen i den roll beslutet tömde, i utkastläget när bytet är publicerat. En
     dag som en vikarie har, eller som har närvaro, ändras inte.
+  </p>
+  <p>
+    Den som ett beslut har tagit bort från en lektion för sin egen frånvaro
+    läggs inte tillbaka på den så länge beslutet står kvar: inte av ett byte av
+    lärare, en publicering, en återställd version, en överlämning eller en
+    aktivitet som sparas igen, och inte heller som lektionens nya lärare eller
+    medlärare. Finns det då ingen lärare kvar står lektionen som
+    <em>Behöver vikarie</em>; var beslutet <em>Självstudier under tillsyn</em>
+    står den i stället kvar som hanterad. När du ändrar en lektion i
+    grundschemat och ändringen går ut direkt, när en återställd version går ut
+    direkt och när en överlämning skriver passen direkt, säger sidan hur många
+    kommande pass som blev utan lärare.
+    Vill du ge hen dagen, ångra beslutet.
   </p>
   <p>
     Bocka i flera rader för att ställa in, ge självstudier eller ångra dem på
@@ -14568,7 +14682,10 @@
       filen rör skapas en timplanspost av lektionerna: hur många i veckan, hur
       långa (<em>1 × 80 + 1 × 40</em> om de skiljer), läraren och medläraren,
       veckomönstret och perioden, och blocket om kolumnen <em>Block</em> nämner
-      ett och posternas lektioner och veckor stämmer. En post som redan finns
+      ett och posternas lektioner och veckor stämmer. En samläst lektion räknas
+      i varje klass post (5.2): posten för en klass med egna lektioner i ämnet
+      får också den samlästa i antal och längd, men lärare och block från
+      klassens egna. En post som redan finns
       ändras aldrig; skiljer den sig från lektionerna står det som en varning.
       Har lektionerna olika veckomönster eller perioder, fler än tre olika
       längder eller olika lärare härleds ingen post eller bara den vanligaste

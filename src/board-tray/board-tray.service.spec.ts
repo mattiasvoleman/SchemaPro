@@ -114,6 +114,26 @@ describe('BoardTrayService: Att lägga', () => {
     expect(where).toEqual({ academicYearId: YEAR, isParked: false, fromPlacement: false });
   });
 
+  it('counts a samläst lesson as laid for both classes’ posts, and one brick fewer of each (samläsning)', async () => {
+    posts = [post({ lessonsPerWeek: 2 }), post({ id: POST_KEM, studentGroupId: G7B, lessonsPerWeek: 2 })];
+    lessons = [lesson({ id: 'shared', isLocked: true, extraGroups: [{ studentGroupId: G7B }] })];
+    const tray = await service.trayOfYear(YEAR, undefined, testUser());
+    expect(tray.bricks.map((brick) => brick.studentGroupId).sort()).toEqual([G7A, G7B].sort());
+    expect(tray.tally).toMatchObject({ lessons: 4, laid: 2, left: 2 });
+  });
+
+  it('counts a lesson written from a förläggning and opened to a second class by its row for its own class, and by itself for the other', async () => {
+    posts = [post({ lessonsPerWeek: 1 }), post({ id: POST_KEM, studentGroupId: G7B, lessonsPerWeek: 1 })];
+    rows = [{ id: 'r-1', requirementId: POST_MATH, dayOfWeek: 1, startTime: time('08:00'), minutes: 60, roomId: null, recurrence: 'ALL_WEEKS', teacherId: ANNA, room: null }];
+    // The tray reads the standing lessons without the ones written from a förläggning, and those aside.
+    tx['masterLesson']!['findMany']!.mockImplementation(async ({ where }: { where: Row }) =>
+      where['fromPlacement'] === false ? [] : [lesson({ id: 'written', isLocked: true, isGenerated: true, fromPlacement: true, isParked: false, extraGroups: [{ studentGroupId: G7B }] })],
+    );
+    const tray = await service.trayOfYear(YEAR, undefined, testUser());
+    expect(tray.bricks).toEqual([]);
+    expect(tray.tally).toMatchObject({ lessons: 2, laid: 1, placedByRow: 1, left: 0 });
+  });
+
   it('lets a förläggning answer a lesson: it is placed, and no brick is left for it', async () => {
     rows = [{ id: 'r-1', requirementId: POST_MATH, dayOfWeek: 2, startTime: time('09:00'), minutes: 60, roomId: null, recurrence: 'ALL_WEEKS', teacherId: ANNA, room: null }];
     const tray = await service.trayOfYear(YEAR, undefined, testUser());

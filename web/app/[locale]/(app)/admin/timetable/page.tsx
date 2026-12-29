@@ -1,6 +1,6 @@
 "use client";
 
-import { Suspense, useCallback, useContext, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
+import { Suspense, useCallback, useContext, useEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
 import { QueryClientContext } from "@tanstack/react-query";
 import { useLocale, useTranslations } from "next-intl";
 import { Link } from "@/i18n/navigation";
@@ -153,6 +153,21 @@ export default function TimetablePage() {
     // editSaved says what moved along in its own words, so calendarSaid is asked of what is removed, what the rows carried and who the lessons are for, and not of the moved ones twice (g561, g565).
     calendarSaid(t, t("editSaved", { count: result.propagatedLessons ?? 0 }), { ...result, propagatedLessons: 0 });
   /**
+   * Säger ett svar med länken till förläggningen en egen ändring lade lektionen på (LESSON_ON_PLACEMENT, den första, som varningarnas mening säger). Hjälpfunktionen hämtas först när ett svar
+   * bär varningen, så sidans första laddning bär den inte; alla andra svar sägs direkt. Går den inte att hämta sägs meningen utan länk.
+   */
+  const withPlacementLink = (warnings: StaffingWarning[] | undefined, say: (link?: ReactNode) => void): void => {
+    const found = warnings?.find((warning) => warning.code === "LESSON_ON_PLACEMENT");
+    if (!found) return say();
+    void import("@/lib/placement-link").then(
+      ({ placementLinkOfRefusal }) => {
+        const href = placementLinkOfRefusal(found.params, shownYear?.isActive ? null : String(found.params.academicYearId));
+        say(href ? <Link href={href} className="ml-auto shrink-0 text-sm font-medium underline underline-offset-4">{t("showPlacement")}</Link> : undefined);
+      },
+      () => say(),
+    );
+  };
+  /**
    * The saved toast, or — when a new teacher drew the staffing policy's WARN,
    * or the move broke the post's ämnesfördelning — the same line as a warning
    * with the sentence under it, rendered from the engine catalogue so an
@@ -175,7 +190,7 @@ export default function TimetablePage() {
   ): void => {
     // Låset vid en flytt (E4): the move locked the lesson, said in sight with the button that takes the lock off again (a block card's own, when it gives it).
     const id = result.lockedByMove ? result.id : undefined;
-    savedToast(
+    withPlacementLink(result.warnings, (link) => savedToast(
       tEngine,
       title ?? editSavedMessage(result),
       result.warnings,
@@ -190,11 +205,12 @@ export default function TimetablePage() {
                   .mutateAsync({ id, isLocked: false })
                   // What the gateway said of the unlock is said too: a lesson that has been given an exemption since loses it with its lock (EXEMPTION_ENDED), and the toast
                   // that says "upplåst" and no more would leave the reader to find that out from a lesson that has moved (g554).
-                  .then((unlocked) => savedToast(tEngine, t("lockedByMove.unlocked", { count: 1 }), unlocked.warnings, undefined, undefined, more), showError),
+                  .then((unlocked) => withPlacementLink(unlocked.warnings, (unlockedLink) => savedToast(tEngine, t("lockedByMove.unlocked", { count: 1 }), unlocked.warnings, undefined, undefined, more, unlockedLink)), showError),
             }),
       result.removedCalendarLessons,
       more,
-    );
+      link,
+    ));
   };
   /** A delete that took dated lessons out of the calendar is held as long as a warning: they may carry a vikarie, a log or homework (g565 L-3). */
   const sayDeleted = (removed: number): void => {
@@ -737,10 +753,11 @@ export default function TimetablePage() {
     (lesson: MasterLesson) => {
       void undoableUpdate(lesson, { isParked: true })
         // P, and the dialog's Parkera, are not a drag: they set the whole lesson aside, and in a period that is said (g684 F8).
-        .then(() => toast.success(t(period ? "parkedAll" : "parked", { lesson: lessonName(lesson) })))
+        // Of what the write says, the day left without a lesson before a rast that asks for one.
+        .then((result) => savedToast(tEngine, t(period ? "parkedAll" : "parked", { lesson: lessonName(lesson) }), result.warnings?.filter((warning) => warning.code === "NO_LESSON_BEFORE_RAST"), undefined, undefined, (count) => tCommon("andMore", { count })))
         .catch(showError);
     },
-    [undoableUpdate, showError, t, lessonName, period],
+    [undoableUpdate, showError, t, tEngine, tCommon, lessonName, period],
   );
 
   /**
@@ -1206,7 +1223,7 @@ export default function TimetablePage() {
       });
       // A lesson placed by hand may break its subject's ämnesfördelning; it is
       // saved all the same, and the toast says which rule (savedToast).
-      savedToast(tEngine, t("created"), created.warnings, undefined, undefined, more);
+      withPlacementLink(created.warnings, (link) => savedToast(tEngine, t("created"), created.warnings, undefined, undefined, more, link));
       setCreating(null);
     } catch (error) {
       showError(error);

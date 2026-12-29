@@ -16263,6 +16263,15 @@ class SchedulerSolver:
         but the lessons left cannot is still refused, and the literal names the
         rule.
 
+        A PERIOD IS NOT A WEEK. Two dated locks whose windows touch one ISO week
+        without both lessons falling in it (an evening lock until a Wednesday, a
+        morning lock from the Thursday, or from that same Wednesday when the
+        morning is a Tuesday's) lie in one period, so the night reads as broken
+        and the rest asked is lowered, though no real week holds both: a lesson
+        may be laid that makes that night short. lockedNightsShort reads by dates
+        and names no such night; Kontroll shows it before publishing. The dates
+        are not in the request, only the periods.
+
         BY THE LOCK'S OWN TIMES, not clipped to the day the grid teaches: a
         lesson locked until 20:00 ends the teacher's day at 20:00, and one
         locked from 07:00 begins it at 07:00 (_teacher_locked_edges). The

@@ -165,3 +165,23 @@ describe('partlyLockedRefusal', () => {
     );
   });
 });
+
+describe('partlyLockedRefusal: a samläst lesson the block counts', () => {
+  const shared = { forClass: '7B', sharedSubject: 'Idrott', sharedClass: '7A', sharedDay: 1, sharedStart: '10:00', sharedEnd: '11:00', sharedMore: 0 };
+
+  it('has its own code and names the lesson, the class that already gets it, and what the school can do', () => {
+    const [line] = partlyLockedRefusal([{ block: 'B1', members: ['R1', 'R2'], locked: 1, shared }]).conflicts;
+    expect(line?.code).toBe('BLOCK_PARTLY_LOCKED_BY_SHARED');
+    expect(line?.params).toEqual({ block: 'B1', locked: 1, other: 'NONE', ...shared });
+    expect(line?.message).toContain('a shared lesson that 7B already sits: Idrott with 7A, Monday 10:00–11:00.');
+    expect(line?.message).toContain('Take 7B out of the shared lesson');
+    expect(line?.resourceIds).toEqual(['B1']);
+  });
+
+  it('says the block on the same times too', () => {
+    const [line] = partlyLockedRefusal([{ block: 'HT', other: 'VT', members: ['R1'], locked: 1, shared: { ...shared, sharedMore: 2 } }]).conflicts;
+    expect(line?.params).toMatchObject({ other: 'VT', sharedMore: 2 });
+    expect(line?.message).toContain('(and 2 more)');
+    expect(line?.message).toContain('takes the same times as VT');
+  });
+});

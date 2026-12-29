@@ -3095,6 +3095,7 @@ describe("ämnesfördelning on the timplanspost", () => {
     recurrence: "ALL_WEEKS",
     startDate: null,
     endDate: null,
+    extraGroupIds: [] as string[],
   });
   const own = () => screen.getByRole("switch", { name: "own" });
 

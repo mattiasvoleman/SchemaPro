@@ -1997,6 +1997,18 @@ describe('ScheduleVersionsService', () => {
           expect(tx.scheduleChangeLog.create).toHaveBeenCalledWith({ data: expect.objectContaining({ action: 'RESTORE', after: expect.objectContaining({ joinedHalves: joined }) }) });
         });
 
+        it('says the passes the banded halves left with nobody, a single one too', async () => {
+          const moves = { moved: 0, removed: 0, reached: [] as string[], leftOpen: 1 };
+          jest.spyOn(restoreHalves, 'joinBandedHalves').mockImplementation((async (_tx: unknown, current: unknown[]) => ({ current: [...current], joined: 1, moves, reachedBy: [] })) as never);
+          arrangeRestore([asVersionLesson(mondayRow()), asVersionLesson(fridayRow())]);
+          timetable([mondayRow(), fridayRow()]);
+          given({ mode: 'DIRECT' });
+
+          const result = await service.restore(VERSION_ID, testUser());
+
+          expect(result.warnings).toEqual([{ code: 'TEACHER_AWAY_PASSES_OPEN', params: { count: 1 } }]);
+        });
+
         it.each(['DRAFT', 'DIRECT'] as const)('says a version was restored when the transaction has committed, and says nothing of a restore the commit refused (g525 Obs 2), in %s', async (mode) => {
           arrangeRestore([asVersionLesson(mondayRow()), asVersionLesson(fridayRow())]);
           timetable([mondayRow(), fridayRow()]);

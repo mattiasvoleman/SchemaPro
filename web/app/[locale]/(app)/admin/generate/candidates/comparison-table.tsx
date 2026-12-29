@@ -9,7 +9,34 @@ import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@
 import type { IdleComparison, IdleSummary } from "@/lib/candidates/idle";
 import { deviationsOf, ranBestEffort } from "@/lib/candidates/deviations";
 import { isApplicable, signed, solverKey, variantLabel } from "@/lib/candidates/labels";
+import { engineMessage, type MessageLookup } from "@/lib/engine-message";
 import type { CandidateConflict, CandidateView, CandidatesUnplaced, PublishMode } from "@/lib/candidates/types";
+
+/** A night two locked lessons already leave short of a teacher's rest (the gateway's note, locked-rest-notes.ts). It is no wish that gave way: the table leaves it out. */
+const LOCKED_NIGHT = "TEACHER_REST_SHORT_BY_LOCKS";
+const wished = (notes: readonly CandidateConflict[]) => notes.filter((note) => note.code !== LOCKED_NIGHT);
+
+/** The nights the locks already break. They are the same in every timetable of a batch: said once, as the draft's notes name them, or a candidate's where the draft was not measured. */
+export function LockedNights({ draftNotes, candidates }: { draftNotes: readonly CandidateConflict[] | null; candidates: readonly CandidateView[] }) {
+  const t = useTranslations("scheduleCandidates");
+  const tEngine = useTranslations("engineMessages");
+  const nights = (draftNotes ?? candidates.find((candidate) => candidate.notes)?.notes ?? []).filter((note) => note.code === LOCKED_NIGHT);
+  if (nights.length === 0) return null;
+  return (
+    <div className="space-y-1 pt-4 text-sm">
+      <h3 className="font-semibold">{t("table.nights")}</h3>
+      <p className="max-w-prose text-muted-foreground">{t("table.nightsHint")}</p>
+      <ul className="list-disc space-y-1 pl-5">
+        {nights.map((note, index) => (
+          <li key={index}>
+            <p>{engineMessage(tEngine as unknown as MessageLookup, note)}</p>
+            {note.resourceNames && note.resourceNames.length > 0 ? <p className="font-medium">{note.resourceNames.join(", ")}</p> : null}
+          </li>
+        ))}
+      </ul>
+    </div>
+  );
+}
 
 /** Where the håltimmar stand: being computed, impossible (a read failed), or measured. */
 export type IdleState = { status: "loading" } | { status: "failed" } | ({ status: "ready" } & IdleComparison);
@@ -299,10 +326,10 @@ export function ComparisonTable({
             {t("row.wishes")}
             <Line muted>{t("row.wishesHint")}</Line>
           </TableHead>
-          <TableCell className="align-top">{draftNotes ? wishes(draftNotes, null) : unmeasured}</TableCell>
+          <TableCell className="align-top">{draftNotes ? wishes(wished(draftNotes), null) : unmeasured}</TableCell>
           {candidates.map((candidate) => (
             <TableCell key={candidate.id} className="align-top">
-              {!isApplicable(candidate) ? notApplicable : candidate.notes ? wishes(candidate.notes, draftNotes) : unmeasured}
+              {!isApplicable(candidate) ? notApplicable : candidate.notes ? wishes(wished(candidate.notes), draftNotes && wished(draftNotes)) : unmeasured}
             </TableCell>
           ))}
         </TableRow>

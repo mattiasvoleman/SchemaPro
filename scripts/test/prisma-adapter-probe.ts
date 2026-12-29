@@ -5910,7 +5910,10 @@ async function runChecks(
           // the lists of these three paths on the tree before the hold and on this one differ by that one line.
           // +1 on this one since växlingstiden (F1, changeover.ts): the new teacher's lesson stands within an hour of another, so the clash rule asks the school's ramtider whether a margin
           // holds between them (one SELECT, once for the transaction). A school whose ramtider write none stops there. The drags read the same rows for the board and send no more.
-          'PATCH a new teacher': 43,
+          // +1 on this one since a day's decision keeps the person it took off from being put back (20261231, keptOffRows): a PATCH that puts somebody on rows of the
+          // calendar asks, once for all of them and before it writes their teachers, which decisions name whom as away (one indexed SELECT of TeacherAbsenceCovers by
+          // lesson). A PATCH that changes no teacher, as the drags, asks nothing; a row that is left with nobody costs one count more, and only then.
+          'PATCH a new teacher': 44,
           // +1 each since Ämnesfördelning: a drag to another weekday asks the
           // lesson's timplanspost for its distribution rule (one indexed
           // SELECT), and stops there when the post has none, as here. A
@@ -6031,7 +6034,10 @@ async function runChecks(
           // +2 since Klassens lunchrast i elevrymden (class-lunch.ts): whom the lesson is for decides which classes' break it can take, so it is asked as a move is. This lesson lies
           // outside the lunch window and next to no placed meal, so only the school's lunch rule (one SELECT) and the meals placed that weekday (one SELECT) are read.
           // +1 since Brädet håller rasterna (L2a): the school's rasts, one SELECT for the transaction (day-rules-judge.ts). The day's maximum is in the lunch rule's row, read already.
-          'PATCH a change of participants': 57,
+          // +1 since a shared lesson counts against every class's post (lesson-posts.ts): the class the edit gives the lesson has it in its post from now, so that post's ämnesfördelning
+          // is read, one SELECT per class that joins (one here). No statement this path already sends reads that class's post in the lesson's subject. A change of participants that
+          // gives the lesson no new class reads no post.
+          'PATCH a change of participants': 58,
         },
         JSON.stringify(sent, null, 1),
       );

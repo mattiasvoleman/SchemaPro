@@ -14,6 +14,7 @@ import { Notice } from "@/components/ui/notice";
 import { apiErrorText } from "@/lib/api-error-text";
 import {
   bricksOf,
+  waitingOf,
   brickKey,
   brickSubject,
   fetchTray,
@@ -26,6 +27,7 @@ import {
 } from "@/lib/board-tray";
 import { askPossibleTimes, askRoomChoices, clockOf, costWords, type PossibleOption, type PossibleSubject, type PossibleTimes, type RoomChoice } from "@/lib/possible-times";
 import { roomWords } from "@/lib/room-words";
+import { placementWarningLink } from "@/components/schedule/placement-warning-link";
 import { savedToast } from "@/lib/staffing-warnings";
 import { useLazyModule } from "@/lib/use-lazy-module";
 import { useHandWorkAsk } from "@/lib/use-hand-work-ask";
@@ -154,6 +156,7 @@ export function TrayPanel({
   // The class a reader picked that has no brick left any more (the last one was laid) is the whole year again.
   const chosen = tray && groupId !== null && tray.groups.some((group) => group.studentGroupId === groupId && group.left > 0) ? groupId : null;
   const bricks = tray ? bricksOf(tray, chosen) : [];
+  const waiting = tray ? waitingOf(tray, chosen) : [];
   // E5b: the bricks marked for Lägg det som går, by their keys; a brick that is laid or changed since is marked no more. A block's brick and one with no teacher are laid by no proposal, and take no mark.
   // A mark is of the brick as it stands in its part: the part's key changes when a lesson of the part is laid, and the gateway numbers the bricks left again from one, so a mark by `brickKey` alone would
   // pass to the next brick of the part and the number marked would not fall (g683 F11).
@@ -246,7 +249,16 @@ export function TrayPanel({
           {t("failed")}
         </Notice>
       ) : null}
-      {tray && bricks.length === 0 ? <p className="mt-2 font-medium">{chosen === null ? t("empty") : t("emptyClass")}</p> : null}
+      {tray && bricks.length === 0 && waiting.length === 0 ? <p className="mt-2 font-medium">{chosen === null ? t("empty") : t("emptyClass")}</p> : null}
+      {waiting.length > 0 ? (
+        <ul className="mt-2 grid gap-1 text-muted-foreground [overflow-wrap:anywhere]" aria-label={t("waitingLabel")}>
+          {waiting.map((entry) => (
+            <li key={`${entry.lessonId}:${entry.studentGroupId}`}>
+              {t("waiting", { subject: names.subject(entry.subjectId), className: names.group(entry.studentGroupId), under: names.group(entry.underGroupId), minutes: entry.minutes })}
+            </li>
+          ))}
+        </ul>
+      ) : null}
       {tray && bricks.length > 0 ? (
         <ul className="mt-2 grid max-h-96 gap-1 overflow-y-auto" aria-label={t("listLabel", { count: bricks.length })}>
           {bricks.map((brick) => {
@@ -489,7 +501,7 @@ function BrickForm({
       const body = layBodyOf(brick, yearId, { dayOfWeek: Number(day), startTime: start, roomId: room, exempt: override?.exempt });
       const answer = await (guard ? guard(() => layBrick(body)) : layBrick(body));
       const where = { lesson, day: tDays(day), from: start, to: answer.lesson.endTime ?? "" };
-      savedToast(tEngine, answer.noRoom ? t("laidNoRoom", where) : t("laid", where), answer.lesson.warnings);
+      savedToast(tEngine, answer.noRoom ? t("laidNoRoom", where) : t("laid", where), answer.lesson.warnings, undefined, undefined, (count) => tCommon("andMore", { count }), placementWarningLink(answer.lesson.warnings, tSwaps("showPlacement")));
       for (const key of [TRAY_KEY, "masterLessons", "calendarLessons", "teacherLessons"]) void queryClient.invalidateQueries({ queryKey: [key] });
       onDone();
     } catch (error) {

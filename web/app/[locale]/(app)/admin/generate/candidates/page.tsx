@@ -64,7 +64,7 @@ import { DirectReachDeclined } from "@/lib/direct-reach";
 import { useDirectReachAsk } from "@/lib/use-direct-reach-ask";
 import { LunchLocksNote, PeriodNote } from "@/components/schedule/period-note";
 import { periodDatesOf } from "@/lib/period-note";
-import { ComparisonTable, type IdleState } from "./comparison-table";
+import { ComparisonTable, LockedNights, type IdleState } from "./comparison-table";
 import { DeviationList } from "./deviation-list";
 import { MovedLessons } from "./moved-lessons";
 import {
@@ -715,6 +715,7 @@ export default function CandidatesPage() {
                   void checkQuery.refetch();
                 }}
               />
+              <LockedNights draftNotes={overview?.draftNotes ?? null} candidates={candidates} />
             </SectionCard>
 
             {selected ? (
