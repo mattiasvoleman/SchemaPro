@@ -152,17 +152,18 @@ function made(seed: number) {
     const roll = next();
     if (roll < 0.6) return { recurrence: 'ALL_WEEKS', from: null, to: null };
     if (roll < 0.75) return { recurrence: pick(['ODD_WEEKS', 'EVEN_WEEKS']), from: null, to: null };
-    return { recurrence: pick(['ALL_WEEKS', 'ODD_WEEKS']), ...pick([{ from: '2026-08-17', to: '2026-12-18' }, { from: '2027-01-11', to: '2027-06-11' }]) };
+    return { recurrence: pick(['ALL_WEEKS', 'ODD_WEEKS']), ...pick([{ from: '2026-08-17', to: '2026-12-18' }, { from: '2027-01-11', to: '2027-06-11' }, { from: '2026-08-17', to: '2027-06-11' }]) };
   };
   const lessons: Row[] = Array.from({ length: 4 + Math.floor(next() * 7) }, (_, index) => {
     const start = pick(starts);
     return { id: `l${index}`, group: pick(['c1', 'c2', 'g1']), day: pick([1, 1, 2, 3]), start, end: start + 40, fromPlacement: false, ...weeks() };
   });
-  const posts = next() < 0.3 ? [{ startDate: '2026-08-17', endDate: '2026-12-18' }] : [];
   const placements: PlacementRow[] = Array.from({ length: Math.floor(next() * 4) }, (_, index) => {
     const held = weeks();
     return { id: `p${index}`, dayOfWeek: pick([1, 2, 3]), startTime: time(pick(starts)), minutes: 40, recurrence: held.recurrence as PlacementRow['recurrence'], studentGroupId: pick(['c1', 'c2', 'g1']), subjectId: 'sub', startDate: date(held.from), endDate: date(held.to) };
   });
+  // A dated row is a dated post's: a förläggning's dates are never its own.
+  const posts = placements.filter((row) => row.startDate !== null || row.endDate !== null).map((row) => ({ startDate: row.startDate!.toISOString().slice(0, 10), endDate: row.endDate!.toISOString().slice(0, 10) }));
   // Some rows have been written in: the lesson that covers its row.
   for (const [index, row] of placements.entries()) {
     if (next() < 0.4) lessons.push({ id: `w${index}`, group: row.studentGroupId, day: row.dayOfWeek, start: row.startTime.getUTCHours() * 60 + row.startTime.getUTCMinutes(), end: row.startTime.getUTCHours() * 60 + row.startTime.getUTCMinutes() + 40, recurrence: row.recurrence, from: row.startDate?.toISOString().slice(0, 10) ?? null, to: row.endDate?.toISOString().slice(0, 10) ?? null, fromPlacement: true });
@@ -220,19 +221,19 @@ describe('readSwapData, only what a rast that asks for a lesson before it is jud
   });
 
   it('gives a dated förläggning its year though it reads no post', async () => {
-    // Monday: the autumn's förläggning lies before the rast and the spring has none, so the lesson moved after the rast leaves the spring without one. Without the year the dates are not walked.
+    // A förläggning before the rast, dated from the läsår's first day to its last, so it holds the rast in every week there is. A lesson is moved to after the rast that day. Read without
+    // the year, the weeks before the läsår's first day are asked too, where the förläggning does not run, and the move is told of a rast it takes nothing from.
     const school: School = {
       lessons: [{ id: 'a', group: 'c1', day: 1, start: 700, end: 740, recurrence: 'ALL_WEEKS', from: null, to: null, fromPlacement: false }],
-      placements: [{ id: 'p', dayOfWeek: 1, startTime: time(480), minutes: 40, recurrence: 'ALL_WEEKS', studentGroupId: 'c1', subjectId: 'sub', startDate: date('2026-08-17'), endDate: date('2026-12-18') }],
-      posts: [{ startDate: '2026-08-17', endDate: '2026-12-18' }],
+      placements: [{ id: 'p', dayOfWeek: 1, startTime: time(480), minutes: 40, recurrence: 'ALL_WEEKS', studentGroupId: 'c1', subjectId: 'sub', startDate: date('2026-08-17'), endDate: date('2027-06-11') }],
+      posts: [{ startDate: '2026-08-17', endDate: '2027-06-11' }],
       lunch: false,
       cap: null,
       rasts: [{ day: 1, start: 590 }],
     };
     const answer = await both(school, school.lessons, new Map([['a', { dayOfWeek: 2, startMinutes: 700, endMinutes: 740 }]]));
-    expect(answer.whole).toHaveLength(1);
-    expect(answer.narrow).toEqual(answer.whole);
-    expect(answer.asked).toContain('schoolBreak');
+    expect(answer.whole).toEqual([]);
+    expect(answer.narrow).toEqual([]);
   });
 
   it('asks nothing of the posts, the blocks, the closed hours, the meals or the teachers', async () => {
