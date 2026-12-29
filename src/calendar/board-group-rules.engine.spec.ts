@@ -9,7 +9,7 @@ import type { SwapLesson } from '../swaps/swap-types';
 
 /*
  * WHOSE rule is it (optimization-engine/tests/test_board_group_rules_oracle.py): a school with a teaching group of three classes and a class in halves, under the rast that asks a lesson before it,
- * Max lektioner per dag or the lunch break. One set of database rows per world answers all three readers: the proxy that builds the generator's request, the board's snapshot and the check before publication. The engine is asked
+ * Max lektioner per dag, the lunch break or one subject's ämnesfördelning. One set of database rows per world answers all three readers: the proxy that builds the generator's request, the board's snapshot and the check before publication. The engine is asked
  * with the proxy's request, so which groups the rule is asked of is nowhere read off the board's own code. BOARD_GROUP_RULES_WRITE=1 writes the requests.
  */
 
@@ -27,7 +27,11 @@ interface World {
   solved: [number, number, number, number][] | null;
   cap?: number;
   lunch?: [number, number, number];
+  spread?: number;
 }
+
+/** A group's own subject; in a world of the distribution every group reads one. */
+const subjectOf = (world: World, group: string, post: number): string => (world.spread === undefined ? `subject-${group}-${post}` : 'subject-D');
 
 const YEAR = 'aaaaaaaa-0000-4000-8000-000000000000';
 const WEEKDAYS = [1, 2, 3, 4, 5];
@@ -49,11 +53,11 @@ type Where = { where?: Record<string, unknown> };
 const listed = (filter: unknown): string[] => (typeof filter === 'string' ? [filter] : ((filter as { in?: string[] } | undefined)?.in ?? []));
 
 /** The lessons of a week as their rows: [weekday, start, end, group]. */
-function lessonRows(lessons: readonly [number, number, number, string][]) {
+function lessonRows(world: World, lessons: readonly [number, number, number, string][]) {
   return lessons.map(([dayOfWeek, start, end, group], at) => ({
     id: `lesson-${at}`,
     academicYearId: YEAR,
-    subjectId: `subject-${group}`,
+    subjectId: world.spread === undefined ? `subject-${group}` : 'subject-D',
     studentGroupId: group,
     teacherId: `teacher-${at}`,
     coTeacherId: null,
@@ -112,7 +116,7 @@ function databaseOf(world: World, lessons: readonly [number, number, number, str
   tx['rast']!['findMany']!.mockResolvedValue(
     world.rasts.map(([minGradeLevel, maxGradeLevel, start, end, requiresLessonBefore], at) => ({ name: `Rast ${at + 1}`, minGradeLevel, maxGradeLevel, dayOfWeek: null, startTime: clock(start), endTime: clock(end), requiresLessonBefore })),
   );
-  const rows = lessonRows(lessons);
+  const rows = lessonRows(world, lessons);
   // The week's lessons are all locked and none has dates: a read of the unlocked, the machine-laid or the dated ones finds none, and a read of one weekday that day's.
   tx['masterLesson']!['findMany']!.mockImplementation(({ where }: Where) => {
     if (where?.['NOT'] !== undefined || where?.['isLocked'] === false || where?.['isGenerated'] === true || JSON.stringify(where?.['AND'] ?? '').includes('startDate')) return Promise.resolve([]);
@@ -121,9 +125,11 @@ function databaseOf(world: World, lessons: readonly [number, number, number, str
     return Promise.resolve(days ? rows.filter((row) => days.includes(row.dayOfWeek)) : rows);
   });
   tx['academicYear']!['findUnique']!.mockResolvedValue({ gradeNumbering: 'NIOARIG', startDate: new Date(`${RANGE.from}T00:00:00.000Z`), endDate: new Date(`${RANGE.to}T00:00:00.000Z`), isActive: true, predecessorId: null });
-  const posts = [[world.lay[0], 1, world.lay[1]] as const, ...world.week].map(([group, lessonsPerWeek, minutesPerLesson], at) => ({
+  // Where a post's locked lessons are of its subject (the distribution), they are lessons of its week: the post to lay has one more than them.
+  const locked = world.spread === undefined ? 0 : world.locks.filter(([, , , group]) => group === world.lay[0]).length;
+  const posts = [[world.lay[0], 1 + locked, world.lay[1]] as const, ...world.week].map(([group, lessonsPerWeek, minutesPerLesson], at) => ({
     id: `post-${at}`,
-    subjectId: `subject-${group}-${at}`,
+    subjectId: subjectOf(world, group, at),
     studentGroupId: group,
     teacherId: `post-teacher-${at}`,
     coTeacherId: null,
@@ -135,7 +141,7 @@ function databaseOf(world: World, lessons: readonly [number, number, number, str
     recurrence: 'ALL_WEEKS',
     startDate: null,
     endDate: null,
-    subject: { requiredRoomTypeId: null, name: `Ämne ${group}` },
+    subject: { requiredRoomTypeId: null, name: `Ämne ${group}`, maxLessonsPerDay: world.spread ?? null, minDaysBetween: null },
   }));
   tx['teachingRequirement']!['findMany']!.mockResolvedValue(posts);
   tx['room']!['findMany']!.mockResolvedValue(Array.from({ length: 8 }, (_, at) => ({ id: `room-${at}`, capacity: 30, roomTypeId: null, minGradeLevel: null, maxGradeLevel: null })));
@@ -161,13 +167,13 @@ function numbered(request: Record<string, unknown>): string {
   return JSON.stringify(request).replace(UUID, (id) => fixed.get(id) ?? fixed.set(id, `00000000-0000-4000-8000-${String(fixed.size + 1).padStart(12, '0')}`).get(id)!);
 }
 
-/** The weekdays the board's proposals let the one lesson lie on at the world's hour, by the three rules of a day. */
+/** The weekdays the board's proposals let the one lesson lie on at the world's hour, by the four rules of a day. */
 async function boardAllows(world: World): Promise<number[]> {
   const context = new SwapContext(await readSwapData(databaseOf(world, world.locks) as never, testUser(), YEAR));
   const [group, minutes] = world.lay;
   const lesson = (dayOfWeek: number): SwapLesson => ({
     id: 'new',
-    subjectId: `subject-${group}-0`,
+    subjectId: subjectOf(world, group, 0),
     subjectName: '',
     studentGroupId: group,
     groupName: group,
@@ -187,7 +193,12 @@ async function boardAllows(world: World): Promise<number[]> {
   });
   return WEEKDAYS.filter((dayOfWeek) => {
     const landings = [{ lesson: lesson(dayOfWeek), to: { dayOfWeek, startMinutes: world.at, endMinutes: world.at + minutes } }];
-    return context.rastBeforeLost(landings, new Set()) === null && context.dayCapPassedBy(landings, new Set()).length === 0 && !context.lunchBreakBroken(landings, new Set());
+    return (
+      context.rastBeforeLost(landings, new Set()) === null &&
+      context.dayCapPassedBy(landings, new Set()).length === 0 &&
+      !context.lunchBreakBroken(landings, new Set()) &&
+      context.weekRulesPassedBy(landings, new Set()) === null
+    );
   });
 }
 
@@ -245,7 +256,8 @@ describe('the board, the check before publication and the engine, about whom a r
     const wrong: unknown[] = [];
     let refused = 0;
     for (const [at, world] of worlds().entries()) {
-      if ((await checked(world, world.locks)).length > 0) continue;
+      // The check before publication has no row for ämnesfördelningen here.
+      if (world.spread !== undefined || (await checked(world, world.locks)).length > 0) continue;
       const [group, minutes] = world.lay;
       for (const day of WEEKDAYS) {
         const rows = await checked(world, [...world.locks, [day, world.at, world.at + minutes, group]]);

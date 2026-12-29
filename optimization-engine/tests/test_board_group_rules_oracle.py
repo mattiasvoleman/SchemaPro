@@ -1,11 +1,11 @@
 """WHOSE rule is it: the engine asked about a school with a teaching group of three classes and a class in halves, for the rules of a class's day.
 
 The engine asks a lesson before a rast and a lunch break of the request's `groups`, which are the classes (a teaching group's and a half's lessons count for the classes of their
-pupils), and holds Max lektioner per dag to every group's own lessons. An oracle of a rule's arithmetic gives both sides one group and cannot see who is asked, so this one goes
+pupils), holds Max lektioner per dag to every group's own lessons and ämnesfördelningen to each post's own (its group's lessons of its subject). An oracle of a rule's arithmetic gives both sides one group and cannot see who is asked, so this one goes
 the whole way:
 
   * THE WORLDS are made here, seeded: 6A, 7A and 7B, a teaching group with a pupil of each, 7B's halves (none, without pupils, or with some placed), locked lessons of any of the
-    groups, one lesson to lay, posts for a whole week, and one of the three rules: the rasts of two stages, the daily maximum, or the lunch window.
+    groups, one lesson to lay, posts for a whole week, and one of the four rules: the rasts of two stages, the daily maximum, the lunch window, or one subject's distribution.
   * THE REQUEST IS THE GATEWAY'S OWN, built by the proxy from database rows (board-group-rules-requests.json, written by src/calendar/board-group-rules.engine.spec.ts). Which groups
     are asked, who shares pupils with whom and which halves answer for their class are read there, not here.
   * THE ANSWERS ARE THE MODEL'S, solved: the weekdays on which the one lesson may lie at its hour, and one whole week of the posts, which the gateway's check before publication
@@ -33,7 +33,7 @@ FIXTURE = Path(__file__).resolve().parents[2] / "src/calendar/__fixtures__/board
 REQUESTS = FIXTURE.with_name("board-group-rules-requests.json")
 SEED = 20261229
 CASES = 80
-#: Worlds of the daily maximum, and as many of the lunch break.
+#: Worlds of the daily maximum, and as many of the lunch break and of the distribution.
 RULE_CASES = 24
 DAYS = (1, 2, 3, 4, 5)
 #: Where the locked lessons may start and how long they are: no two of them, and none of them and the laid lesson, share a minute.
@@ -126,12 +126,45 @@ def _lunch_case(rng: random.Random) -> dict:
     return {"halves": halves, "rasts": [], "locks": locks, "lay": [rng.choice(groups), 30], "at": at, "week": week, "lunch": [11 * 60, 12 * 60 + 30, 30]}
 
 
+def _distribution_case(rng: random.Random) -> dict:
+    """Ämnesfördelningen: every group reads one subject, at most `spread` lessons a day. The locked lessons are of any group, and only the laid group's are its post's.
+
+    A post's `lessonsPerWeek` here counts its locked lessons too, as a school writes it; the lesson to lay is the one its post has beside them.
+    """
+    halves = rng.choice(["none", "empty", "placed"])
+    groups = _groups(halves)
+    spread = rng.choice([1, 1, 2])
+    lay = rng.choice(groups)
+    taken: set[tuple[int, int]] = set()
+    held: dict[tuple[int, str], int] = {}
+    locks = []
+    for _ in range(rng.randint(5, 14)):
+        day, slot = rng.choice(DAYS), rng.randrange(len(LOCK_SLOTS))
+        group = lay if rng.random() < 0.4 else rng.choice(groups)
+        if (day, slot) in taken or held.get((day, group), 0) >= spread or (group == lay and sum(held.get((other, lay), 0) >= spread for other in DAYS) >= 4):
+            continue
+        taken.add((day, slot))
+        held[(day, group)] = held.get((day, group), 0) + 1
+        start, minutes = LOCK_SLOTS[slot]
+        locks.append([day, start, start + minutes, group])
+    room = {group: sum(spread - held.get((day, group), 0) for day in DAYS) for group in groups}
+    week = [[group, sum(lock[3] == group for lock in locks) + min(rng.randint(1, 2), room[group]), 40] for group in groups if group != lay and room[group] > 0]
+    return {"halves": halves, "rasts": [], "locks": locks, "lay": [lay, 40], "at": rng.choice(LAID_AT), "week": week, "spread": spread}
+
+
 def _worlds() -> list[dict]:
     rng = random.Random(SEED)
     rasts = [_case(rng) for _ in range(CASES)]
     caps = random.Random(SEED + 1)
     lunches = random.Random(SEED + 2)
-    return [*rasts, *WRITTEN, *(_cap_case(caps) for _ in range(RULE_CASES)), *(_lunch_case(lunches) for _ in range(RULE_CASES))]
+    spreads = random.Random(SEED + 3)
+    return [
+        *rasts,
+        *WRITTEN,
+        *(_cap_case(caps) for _ in range(RULE_CASES)),
+        *(_lunch_case(lunches) for _ in range(RULE_CASES)),
+        *(_distribution_case(spreads) for _ in range(RULE_CASES)),
+    ]
 
 
 def _settings() -> Settings:
@@ -189,7 +222,7 @@ def _week(request: dict) -> list[list] | None:
 
 def _dump(cases: list[dict]) -> str:
     about = (
-        "A school with a teaching group of three classes and a class in halves, under one of three day rules: the weekdays the engine lets one lesson lie on at its hour (engine), and one week it lays of the posts (solved, "
+        "A school with a teaching group of three classes and a class in halves, under one of four day rules: the weekdays the engine lets one lesson lie on at its hour (engine), and one week it lays of the posts (solved, "
         "[weekday, start, end, post]). Written by optimization-engine/tests/test_board_group_rules_oracle.py (BOARD_GROUP_RULES_WRITE=1) and read by src/calendar/board-group-rules.engine.spec.ts."
     )
     return f'{{"about":{json.dumps(about, ensure_ascii=False)},"cases":[\n' + ",\n".join(json.dumps(case, separators=(",", ":")) for case in cases) + "\n]}\n"
@@ -211,7 +244,7 @@ def test_the_fixture_is_what_the_engine_says(monkeypatch: pytest.MonkeyPatch) ->
         FIXTURE.write_text(_dump(cases), encoding="utf-8")
     assert FIXTURE.read_text(encoding="utf-8") == _dump(cases), "Run with BOARD_GROUP_RULES_WRITE=1 and ask the gateway again."
     # The worlds ask something: of each rule, days refused and days taken, and weeks that exist.
-    for kind, asked in (("rasts", lambda case: case["rasts"]), ("cap", lambda case: "cap" in case), ("lunch", lambda case: "lunch" in case)):
+    for kind, asked in (("rasts", lambda case: case["rasts"]), ("cap", lambda case: "cap" in case), ("lunch", lambda case: "lunch" in case), ("spread", lambda case: "spread" in case)):
         of_kind = [case for case in cases if asked(case)]
         refused = sum(len(DAYS) - len(case["engine"]) for case in of_kind)
         assert 10 < refused < len(of_kind) * len(DAYS) - 10, (kind, refused)
