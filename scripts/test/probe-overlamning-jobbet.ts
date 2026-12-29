@@ -574,7 +574,7 @@ async function main(): Promise<void> {
       const { body: again } = await startBody(s);
       const { runId } = await jobs.start(again, s.admin);
       await settled(s);
-      assert.deepEqual(await jobs.latest(s.yearId, stranger.admin), { run: null });
+      assert.deepEqual(await jobs.latest(s.yearId, stranger.admin), { run: null, earlier: [], earlierMore: false });
       await refused('another school stops', 'TEACHER_HANDOVER_NOT_FOUND', () => jobs.stop(runId, stranger.admin));
       await refused('another school undoes', 'TEACHER_HANDOVER_NOT_FOUND', () => jobs.undo(runId, stranger.admin));
       await refused('another school continues', 'TEACHER_HANDOVER_NOT_FOUND', () => jobs.continueRun(runId, stranger.admin));
@@ -608,7 +608,10 @@ async function main(): Promise<void> {
       const undone = await settled(s);
       assert.equal(undone.status, 'UNDONE', `${undone.errorCode}`);
       assert.equal(undone.publishedSince, 'DRAFT');
+      // The publication after the run gave the successor the rows, and the undo does not write them: the read says that the calendar is behind, until the next publication.
+      assert.equal(undone.calendarBehind, true, '(oj-i) the calendar has the successor after the undo and the read does not say it');
       await publications.publish({ academicYearId: s.yearId, acknowledgeWarnings: true }, s.admin);
+      assert.equal((await jobs.latest(s.yearId, s.admin)).run!.calendarBehind, false, '(oj-i) the read still says the calendar is behind after the publication');
       const back = await rowsOf(s);
       const then = new Map(was.map((row) => [row.id, row]));
       const now = new Map(back.map((row) => [row.id, row]));
@@ -718,6 +721,34 @@ async function main(): Promise<void> {
       assert.ok(own, '(oj-l) the lesson laid after the stop was not handed over');
       assert.equal((await owner.masterLesson.findUniqueOrThrow({ where: { id: own.newRefId ?? laid.id } })).teacherId, s.successor, '(oj-l) the lesson laid after the stop has not the successor');
       assert.deepEqual((await familyNoticesSince(s, since)).map((entry) => entry._count), [1, 1], '(oj-l) each pupil is told once');
+    });
+
+    await check('(oj-m) two handovers of one year: the earlier one is listed, undone from the list and read while and after it goes', async () => {
+      const { s } = await prepare('m', DATE);
+      const { body } = await startBody(s);
+      const first = (await jobs.start(body, s.admin)).runId;
+      assert.equal((await settled(s)).status, 'DONE');
+      // The third teacher leaves in the same week: the successor takes over from them too.
+      const other = await owner.teachingRequirement.findFirstOrThrow({ where: { id: { in: s.posts }, teacherId: { notIn: [s.leaving, s.successor] } }, select: { teacherId: true } });
+      const second = { academicYearId: s.yearId, fromTeacherId: other.teacherId!, toTeacherId: s.successor, fromDate: s.date, dutyIds: [], supervisionShiftIds: [], classGroupIds: [], examIds: [] };
+      const preview = await handovers.preview(second, s.admin);
+      const { runId: later } = await jobs.start({ ...second, hash: preview.hash }, s.admin);
+      assert.equal((await settled(s)).id, later);
+      const read = await jobs.latest(s.yearId, s.admin);
+      assert.deepEqual(read.earlier.map((run) => run.id), [first], '(oj-m) the first run is not listed');
+      assert.equal(read.earlierMore, false);
+      const listed = read.earlier[0]!;
+      assert.equal(listed.canContinue, false);
+      assert.ok(listed.canUndo || listed.undoRefused, '(oj-m) the first run can neither be undone nor says why not');
+      assert.ok(listed.undoUntil, '(oj-m) no last day for the first run');
+      if (listed.canUndo) {
+        await jobs.undo(first, s.admin);
+        const undone = await settled(s);
+        assert.equal(undone.id, first, '(oj-m) the run that was put back is not the one read');
+        assert.equal(undone.status, 'UNDONE', `${undone.errorCode}`);
+        const after = await jobs.latest(s.yearId, s.admin);
+        assert.deepEqual(after.earlier.map((run) => run.id), [later], '(oj-m) the later run is not in the list');
+      }
     });
   } finally {
     hook = null;

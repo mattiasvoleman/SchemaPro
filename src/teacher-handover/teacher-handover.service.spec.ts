@@ -1214,3 +1214,36 @@ describe('pröva en överlämning: without HR-läs the date says nothing about t
     expect(warned.notes).not.toContainEqual(note);
   });
 });
+
+describe('postHistory: the changes of teacher a post has had, by name', () => {
+  const change = (fromDate: string, fromTeacherId: string | null, toTeacherId: string | null) => ({
+    requirementId: 'r1', fromDate: new Date(`${fromDate}T00:00:00.000Z`), fromTeacherId, toTeacherId, beforeTeacherId: fromTeacherId, beforeCoTeacherId: null, shares: [],
+  });
+  const asked = (rows: unknown[], people: unknown[] = []) => {
+    const tx = { teacherHandoverPost: { findMany: jest.fn(async () => rows) }, user: { findMany: jest.fn(async () => people) } };
+    const prisma = { withRls: jest.fn(async (_user: unknown, fn: (tx: unknown) => unknown) => fn(tx)) } as unknown as PrismaService;
+    return { tx, run: () => new TeacherHandoverService(prisma, {} as MasterLessonsService).postHistory('r1', admin) };
+  };
+
+  it('names who left and who took over at each date, and leaves a person who is gone unnamed', async () => {
+    const { run } = asked(
+      [change('2026-10-12', FROM, TO), change('2027-02-01', TO, 'gone'), change('2027-03-01', null, FROM)],
+      [{ id: FROM, firstName: 'Anna', lastName: 'Ek' }, { id: TO, firstName: 'Bo', lastName: 'Lind' }],
+    );
+
+    await expect(run()).resolves.toEqual({
+      changes: [
+        { fromDate: '2026-10-12', from: 'Anna Ek', to: 'Bo Lind' },
+        { fromDate: '2027-02-01', from: 'Bo Lind', to: null },
+        { fromDate: '2027-03-01', from: null, to: 'Anna Ek' },
+      ],
+    });
+  });
+
+  it('asks for no names when the post has never changed teacher', async () => {
+    const { tx, run } = asked([]);
+
+    await expect(run()).resolves.toEqual({ changes: [] });
+    expect(tx.user.findMany).not.toHaveBeenCalled();
+  });
+});

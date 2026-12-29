@@ -11090,6 +11090,18 @@ describe('OptimizationProxyService', () => {
           expect(notes.map((note) => note.params)).toEqual([{ day: 1, weeks: 'ODD', minutes: 780 }]);
         });
 
+        it('says nothing of an evening and a morning that are never in the same week', async () => {
+          const day = (iso: string): Date => new Date(`${iso}T00:00:00.000Z`);
+          // The evening ends with the autumn and the morning begins with the spring: both are locks of the läsår, no week holds both.
+          expect(await notesOf([lateMonday({ startDate: null, endDate: day('2026-10-02') }), lockedLesson({ startDate: day('2026-11-02'), endDate: null })], 13 * 60)).toEqual([]);
+        });
+
+        it('says nothing of a week that was not laid: the line says the week is', async () => {
+          arrange({ lockedLessons: [lateMonday(), lockedLesson()], workRules: [workRule({ minDailyRestMinutes: 13 * 60 })] });
+          http.post.mockImplementation((_url: string, payload: any) => of({ data: { requestId: payload.requestId, status: 'INFEASIBLE', lessons: [] } }));
+          expect((await service.triggerScheduling(ACADEMIC_YEAR, testUser())).notes).toEqual([]);
+        });
+
         it('says nothing where the locks keep the rest, or the rule asks none', async () => {
           expect(await notesOf([lateMonday(), lockedLesson()], 12 * 60)).toEqual([]);
           expect(await notesOf([lateMonday(), lockedLesson()], null)).toEqual([]);

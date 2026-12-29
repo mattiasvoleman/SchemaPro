@@ -246,6 +246,13 @@ describe('lärarens lunch and vila, on the board', () => {
     expect(context.boardRefusal({ lesson: brick, to: slot(1, 720) })).toBe('TEACHER_LUNCH');
   });
 
+  it('takes the arriving lesson’s own corridor from the lunch, with no other lesson that day', () => {
+    const corridor = { min: 7, max: 7, day: null, start: 480, end: 1080, changeover: 5 };
+    const context = asked({ teacherTimes: owed(true), frames: [corridor] }, []);
+    // 11:25 to 12:30: 25 minutes before it, 30 after it, of which the corridor takes 5.
+    expect(context.boardRefusal({ lesson: brick, to: slot(1, 685, 65) })).toBe('TEACHER_LUNCH');
+  });
+
   it('refuses a proposal that cuts the night to the next school day, and says the rest the rule asks', () => {
     const context = asked({ teacherTimes: owed(false, 960) }, [lessonOf('E', 'c1', 1, 960, { teacherId: 't9' })]);
     expect(context.boardRefusal({ lesson: brick, to: slot(2, 540) })).toBeNull();
