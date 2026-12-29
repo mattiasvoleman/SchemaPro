@@ -1,5 +1,5 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { render, screen, within } from "@testing-library/react";
+import { render, screen, within, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { ApiError } from "@/lib/api";
@@ -174,6 +174,32 @@ describe("TermHalvesDialog", () => {
     renderDialog();
 
     expect(await screen.findByText("handover.unread")).toBeInTheDocument();
+    expect(screen.queryByText("handover.keeps")).not.toBeInTheDocument();
+  });
+
+  it("asks who had the post each time it opens, and never shows one post what was read for another", async () => {
+    let answer: () => Promise<unknown> = async () => ({ changes: [] });
+    state.get.mockImplementation(async (url: string) => (url.startsWith("/api/v1/teacher-handovers/history") ? answer() : []));
+    const asked = () => state.get.mock.calls.filter(([url]) => String(url).startsWith("/api/v1/teacher-handovers/history")).length;
+    const client = new QueryClient();
+    const open = (requirement: TeachingRequirement) =>
+      render(
+        <QueryClientProvider client={client}>
+          <TermHalvesDialog requirement={requirement} groups={classOnly} subjects={subjects} teachers={teachers} gradeSpans={SPANS} year={YEAR} onClose={() => {}} />
+        </QueryClientProvider>,
+      );
+
+    const first = open(post());
+    await waitFor(() => expect(asked()).toBe(1));
+    first.unmount();
+    // The post changes teacher between the two openings: the second one says it.
+    answer = async () => ({ changes: [{ fromDate: "2026-10-12", from: "Anna Ek", to: null }] });
+    const second = open(post());
+    expect(await screen.findByText("handover.keeps")).toBeInTheDocument();
+    second.unmount();
+
+    answer = () => new Promise(() => {});
+    open(post({ id: "r-other" }));
     expect(screen.queryByText("handover.keeps")).not.toBeInTheDocument();
   });
 

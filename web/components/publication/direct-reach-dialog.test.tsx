@@ -94,6 +94,12 @@ describe("DirectReachDialog", () => {
     expect(screen.getByRole("dialog").textContent).toContain("May also move");
   });
 
+  it.each(["teacherHandover", "teacherHandoverUndo"] as const)("says what a %s does in Direkt, not what a Generera does", (change) => {
+    mount({}, "sv", change);
+    expect(screen.getByRole("dialog").textContent).toContain(sv.directReach[change]);
+    expect(screen.getByRole("dialog").textContent).not.toContain(sv.directReach.regenerate);
+  });
+
   it("still asks without a period or an audience, and says no sentence about a period it was not sent", () => {
     // Unreachable with a gateway that asks only with a period (lib/direct-reach.ts): the dialog holds up all the same, and says nothing it does not know.
     mount({ period: null, audience: null });

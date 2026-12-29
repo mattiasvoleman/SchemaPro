@@ -237,6 +237,20 @@ describe("Prövningens rader", () => {
     expect(onLessons).toHaveBeenCalledWith(["l", "m"]);
   });
 
+  it("takes no tick while the choice is being checked again", () => {
+    const onPosts = vi.fn();
+    const post = { requirementId: "p", groupName: "7A", subjectName: "Matematik", lessonsPerWeek: 3, minutesPerWeek: 180, roles: ["LEAD" as const], successorRoles: [], placements: 0, selected: true, status: "GOES" as const, findings: [] };
+    const show = (checking: boolean) => shown(<HandoverPreview preview={preview({ posts: [post] })} checking={checking} onPosts={onPosts} onLessons={() => {}} />);
+
+    show(true);
+    fireEvent.click(screen.getByRole("checkbox", { name: /Matematik/ }));
+    expect(onPosts).not.toHaveBeenCalled();
+    cleanup();
+    show(false);
+    fireEvent.click(screen.getByRole("checkbox", { name: /Matematik/ }));
+    expect(onPosts).toHaveBeenCalledWith([]);
+  });
+
   it("writes a note's date as a date, and shows no note it has no sentence for", () => {
     const panel = previewPanel({ notes: [{ code: "DATE_BEFORE_YEAR", params: { start: "2026-08-19" } }, { code: "SOMETHING_NEW", params: {} }] });
     expect(panel.textContent).toContain("19 augusti");
