@@ -1,12 +1,14 @@
 """Lay as many lessons as go (M15 A1): what every field of a request means to it, and the refusal of
 what it does not build.
 
-Each field of the request and of the things in it is one of three. HELD: the model keeps the rule,
+Each field of the request and of the things in it, however deep, is one of three. HELD: the model keeps the rule,
 or reads the value. REFUSED: the school asked for a rule that the model does not build, so the run
 is refused with that rule's name; a lesson laid where the school may not have it would be worse than
 no lesson. IGNORED: nothing hard hangs on it (a wish, a hint, an id, or a value only a refused rule
-reads). The tables below name every field, and a test holds them against the schema: a field added
-to the schema, or a name spelled wrong here, falls it. See docs/DEPLOYMENT.md §35.27.
+reads). The tables below name every field, and a test walks the whole request and holds them against the
+schema: a field added to the schema, a value added to a field that takes one of a few, or a name
+spelled wrong here, falls it. What lies under a refused field has no table, since any value there
+refuses the run. See docs/DEPLOYMENT.md §35.27.
 
 """
 
@@ -23,10 +25,20 @@ from app.schemas.schedule import (
     AnonymousRoomPreference,
     AnonymousTeacherWorkRule,
     FixedLesson,
+    FixedLessonMargin,
     FrameTime,
+    ObjectiveWeights,
     OptimizeScheduleRequest,
     PinnedLesson,
+    PlacementLock,
+    Placements,
+    PreviousLesson,
+    PupilGapCohort,
+    PupilGaps,
+    Relaxation,
     ScheduleRules,
+    SearchOptions,
+    StartedLesson,
 )
 
 
@@ -80,7 +92,9 @@ FIELDS: dict[type, dict[str, Use]] = {
     #: ignored (unbuilt_rules).
     AnonymousConstraint: {
         "id": I, "resource_kind": H, "resource_id": H, "min_grade_level": R, "max_grade_level": R,
-        "day_of_week": H, "date": R, "start_time": H, "end_time": H, "kind": H,
+        # A row with a date is left out whole, as Generera's model leaves it: it acts at
+        # publishing, and one old row would otherwise refuse the school's every run.
+        "day_of_week": H, "date": I, "start_time": H, "end_time": H, "kind": H,
     },
     #: A lock of a room is held; a wish about one is a wish.
     AnonymousRoomPreference: {
@@ -93,6 +107,34 @@ FIELDS: dict[type, dict[str, Use]] = {
         "min_daily_rest_minutes": R, "max_teaching_minutes_per_day": R, "preferred_free_day": I,
         "max_consecutive_teaching_minutes": R, "consecutive_break_minutes": R,
     },
+    #: What steers a run; `probes` is Generera's.
+    SearchOptions: {"seed": H, "max_seconds": H, "probes": I, "workers": H},
+    # Under fields that are ignored whole: hints, wishes and what only a refused week's sentence
+    # reads.
+    PreviousLesson: {"requirement_id": I, "day_of_week": I, "start_time": I},
+    StartedLesson: {"requirement_id": I, "day_of_week": I, "start_time": I, "end_time": I},
+    ObjectiveWeights: {
+        "preferred_free": I, "preferred_busy": I, "disruption": I, "spread": I, "teacher_gap": I,
+        "room_preference": I,
+    },
+    PupilGaps: {"cohorts": I, "fixed_margins": I},
+    PupilGapCohort: {"group_ids": I, "fixed_lesson_ids": I, "home_group_id": I, "pupils": I},
+    FixedLessonMargin: {"fixed_lesson_id": I, "minutes_before": I, "minutes_after": I},
+    Relaxation: {"mode": I},
+    Placements: {"lessons": I, "requirements": I},
+    PlacementLock: {"fixed_lesson_id": I, "requirement_id": I},
+}
+
+#: The values of each field above that takes one of a few words: a new one could carry a rule.
+VALUES: dict[tuple[type, str], frozenset[str]] = {
+    (AnonymousConstraint, "kind"): frozenset({"UNAVAILABLE", "PREFERRED_FREE", "PREFERRED_BUSY"}),
+    (AnonymousConstraint, "resource_kind"): frozenset(
+        {"TEACHER", "ROOM", "STUDENT_GROUP", "GRADE_LEVEL"},
+    ),
+    (AnonymousRoomPreference, "kind"): frozenset({"WISH", "LOCK"}),
+    (AnonymousRequirement, "recurrence"): frozenset({"ODD_WEEKS", "EVEN_WEEKS"}),
+    (FixedLesson, "recurrence"): frozenset({"ODD_WEEKS", "EVEN_WEEKS"}),
+    (Relaxation, "mode"): frozenset({"BEST_EFFORT"}),
 }
 
 
@@ -121,7 +163,9 @@ def unbuilt_rules(request: OptimizeScheduleRequest) -> list[str]:
     for rule in request.teacher_work_rules:
         out += _refused(AnonymousTeacherWorkRule, rule, "teacher_work_rules.")
     for constraint in request.constraints:
-        if constraint.kind == "UNAVAILABLE":
+        # A closed time on one date is a wish to the engine's model (it acts at publishing): read
+        # as one here too.
+        if constraint.kind == "UNAVAILABLE" and constraint.date is None:
             if constraint.resource_kind != "TEACHER":
                 out.append(f"constraints.{constraint.resource_kind.lower()}")
             out += _refused(AnonymousConstraint, constraint, "constraints.")

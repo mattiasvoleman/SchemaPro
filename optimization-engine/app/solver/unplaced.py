@@ -20,6 +20,7 @@ import time
 from collections import Counter, defaultdict
 from collections.abc import Callable
 from dataclasses import dataclass
+from typing import Literal
 from uuid import UUID
 
 from ortools.sat.python import cp_model
@@ -27,12 +28,21 @@ from ortools.sat.python import cp_model
 from app.config import Settings
 from app.exceptions import InvalidScheduleInputError
 from app.schemas.schedule import OptimizeScheduleRequest, PinnedLesson, ScheduledLesson
-from app.solver.scheduler_solver import SchedulerSolver, _solve_guarded, pupil_key_of
+from app.solver.scheduler_solver import (
+    SchedulerSolver,
+    _lunch_window_is_set,
+    _solve_guarded,
+    pupil_key_of,
+)
 from app.solver.unplaced_fields import refuse_unbuilt
 from app.solver.unplaced_week import State, UnplacedRefusal, Week
 from app.solver.weeks import Weeks, meet, week_parts
 
 logger = logging.getLogger(__name__)
+
+#: Every lesson that has a start and a room is laid, the rounds ran out, the clock did, or the
+#: caller said stop.
+Ended = Literal["ALL_LAID", "ROUNDS", "CLOCK", "STOPPED"]
 
 #: One step's search, in CP-SAT's deterministic time.
 STEP_DETERMINISTIC = 2.0
@@ -48,13 +58,20 @@ ROUNDS = 80
 POOLED_SHARE = 2 / 3
 #: The longest the engine may take to check an answer.
 CHECK_SECONDS = 60.0
+#: Left of the clock for that check, so that it fits inside it when it can: about 4 ms a lesson and
+#: a second, and never more than a quarter of the clock.
+CHECK_RESERVE_SHARE = 0.25
+CHECK_RESERVE_SECONDS = 1.0
+CHECK_RESERVE_PER_LESSON = 0.004
 #: The engine's refusals that say no more than that not everything fits: here that is what is left
 #: out.
 WEEK_TOO_SMALL = frozenset({"ROOM_LOCK_WEEK_TOO_SMALL"})
 #: What the engine's check leaves out of the request: it asks about the placed lessons and no more.
+#: The weeks of each period go with `placements`: a run is refused every other mask of periods, and
+#: periodWeeks without one is not a request.
 NOT_CHECKED = frozenset({
     "requirements", "search", "deadline_seconds", "start_lessons", "relaxation", "placements",
-    "previous_lessons", "pupil_gaps",
+    "previous_lessons", "pupil_gaps", "period_weeks", "period_odd_weeks",
 })
 
 
@@ -66,6 +83,9 @@ class UnplacedAnswer:
     codes: list[str]  # why it did not
     rounds: int
     phases: int
+    #: Why the search ended. Only ALL_LAID and ROUNDS say that what is left out found no place:
+    #: after CLOCK or STOPPED more may have gone.
+    ended: Ended
 
 
 # ---- the model of one step ----------------------------------------------------------------------
@@ -346,17 +366,21 @@ def lunches_of(week: Week, state: State) -> dict[tuple, int]:
 # ---- rooms --------------------------------------------------------------------------------------
 
 
-def assign_rooms(week: Week, state: State) -> dict[int, int]:
+def assign_rooms(week: Week, state: State, held: dict[int, int] | None = None) -> dict[int, int]:
     """A room for each placed lesson, swept in start order, clear of the lessons already given it
     and of what stands in it. A pooled week can leave a lesson with none.
     """
-    rooms: dict[int, int] = {}
+    rooms: dict[int, int] = dict(held or {})
     taken: dict[int, list[tuple[int, int, Weeks | None]]] = defaultdict(list)
     for s in week.standing:
         if s.room is not None:
             taken[s.room].append((s.start, s.end, s.weeks))
+    for i, room in rooms.items():
+        start = state.placed[i][0]
+        taken[room].append((start, start + week.lessons[i].duration, week.parity(i)))
     order = sorted(
-        state.placed, key=lambda i: (state.placed[i][0], week.parity(i) is not None, i),
+        (i for i in state.placed if i not in rooms),
+        key=lambda i: (state.placed[i][0], week.parity(i) is not None, i),
     )
     for i in order:
         start, c = state.placed[i]
@@ -372,9 +396,9 @@ def assign_rooms(week: Week, state: State) -> dict[int, int]:
     return rooms
 
 
-def roomed(week: Week, state: State) -> dict[int, int]:
+def roomed(week: Week, state: State, held: dict[int, int] | None = None) -> dict[int, int]:
     """The placed lessons that have a room, a block's only with all of its halves."""
-    rooms = assign_rooms(week, state)
+    rooms = assign_rooms(week, state, held)
     # A block's k-th lessons stand together or not at all: one with no room takes the others with it.
     for peers in week.peers.values():
         if any(i in state.placed and i not in rooms for i in peers):
@@ -383,8 +407,10 @@ def roomed(week: Week, state: State) -> dict[int, int]:
     return rooms
 
 
-def lessons_of(week: Week, state: State) -> list[ScheduledLesson]:
-    rooms = roomed(week, state)
+def lessons_of(
+    week: Week, state: State, held: dict[int, int] | None = None,
+) -> list[ScheduledLesson]:
+    rooms = roomed(week, state, held)
     out = []
     for i, (start, _) in sorted(state.placed.items()):
         if i not in rooms:
@@ -415,7 +441,8 @@ def state_from(week: Week, lessons: list[ScheduledLesson]) -> State:
     for entry in lessons:
         begins = week.grid.parse_hhmmss(entry.start_time)
         start = week.grid.absolute_start(entry.day_of_week, begins)
-        duration = week.grid.parse_hhmmss(entry.end_time) - begins
+        # An end may be the grid's last instant, which parse_hhmmss reads as outside the day.
+        duration = week.grid.clamp_to_grid(entry.end_time) - begins
         i = pins.pop((entry.requirement_id, duration, start), None)
         if i is None:
             pool = waiting.get((entry.requirement_id, duration), [])
@@ -610,6 +637,17 @@ def search(
     return state, done
 
 
+def _ended(week: Week, state: State, done: int, rounds: int, deadline: float) -> Ended:
+    """Why a search ended: it leaves its loop for one of the four reasons and no other."""
+    if len(state.placed) >= len(week.placeable):
+        return "ALL_LAID"
+    if done >= rounds:
+        return "ROUNDS"
+    if time.monotonic() >= deadline:
+        return "CLOCK"
+    return "STOPPED"
+
+
 # ---- the engine's word --------------------------------------------------------------------------
 
 
@@ -645,7 +683,6 @@ def check_answer(
     kept = [
         requirement.model_copy(update={
             "lessons_per_week": len(at[requirement.id]),
-            "locked_days": [],
             "pinned_lessons": [
                 PinnedLesson(
                     day_of_week=lesson.day_of_week, start_time=lesson.start_time,
@@ -707,6 +744,10 @@ def lay_what_fits(
         seconds = min(seconds, options.max_seconds)
     if request.deadline_seconds is not None:
         seconds = min(seconds, request.deadline_seconds)
+    # The search ends early enough for the engine's check of its answer to fit inside the clock.
+    lessons_asked = sum(requirement.lessons_per_week for requirement in request.requirements)
+    reserve = CHECK_RESERVE_SECONDS + CHECK_RESERVE_PER_LESSON * lessons_asked
+    seconds -= min(seconds * CHECK_RESERVE_SHARE, reserve)
     deadline = began + seconds
 
     solver = SchedulerSolver(settings)
@@ -716,6 +757,10 @@ def lay_what_fits(
     except InvalidScheduleInputError as refused:
         if refused.code not in WEEK_TOO_SMALL:
             raise
+        # The count of the week refused before the lunch was asked about: ask it here, so that a
+        # school whose lunch cannot be held is told so with the engine's own code.
+        if request.rules is not None and _lunch_window_is_set(request.rules):
+            solver._verify_lunch(request, request.rules)
     exact = Week(solver, request)
     pooled = Week(solver, request, pooled=True)
     two_parts = len(pooled.room_classes) != len(exact.room_classes) and start is None
@@ -731,27 +776,47 @@ def lay_what_fits(
             raise InvalidScheduleInputError("The start breaks a rule of this week.")
 
     done = 0
+    parts: list[Ended] = []
     if two_parts:
         pooled_rounds = round(rounds * POOLED_SHARE)
+        pooled_deadline = began + seconds * POOLED_SHARE
         state, done = search(
             pooled, state, rounds=pooled_rounds, workers=workers, seed=seed,
-            deadline=began + seconds * POOLED_SHARE, stop=stop, on_better=on_better,
+            deadline=pooled_deadline, stop=stop, on_better=on_better,
         )
-        state = state_from(exact, lessons_of(pooled, state))
-        if not holds(exact, state):
+        parts.append(_ended(pooled, state, done, pooled_rounds, pooled_deadline))
+        # A pinned lesson without a room of its own must not be left to the sweep: take the pins'
+        # rooms from the exact week, which fits them all together, and give the others theirs
+        # around them.
+        anchored = pins_only(exact)
+        held = {i: room for i, room in roomed(exact, anchored).items() if i in state.placed}
+        state = state_from(exact, lessons_of(pooled, state, held))
+        left_out = any(i not in state.placed for i in anchored.placed)
+        if left_out or not holds(exact, state):
             logger.error(
                 "laying what fits: the pooled part's lessons break an exact row [requestId=%s]",
                 request.request_id,
             )
-            state = pins_only(exact)
+            state = anchored
         rounds -= pooled_rounds
     state, more = search(
         exact, state, rounds=rounds, workers=workers, seed=seed + 1, deadline=deadline, stop=stop,
         on_better=on_better,
     )
+    last = _ended(exact, state, more, rounds, deadline)
+    # A part the clock or the caller cut short left the other less to go on from: it counts too.
+    parts.append(last)
+    ended: Ended = last if last == "ALL_LAID" else next(
+        (why for why in ("STOPPED", "CLOCK") if why in parts), "ROUNDS",
+    )
 
     lessons = lessons_of(exact, state)
-    codes = check_answer(settings, request, lessons)
+    # A pinned lesson is never left out: whatever lost one, no answer is given.
+    given_rooms = roomed(exact, state)
+    lost = any(
+        lesson.pin is not None and i not in given_rooms for i, lesson in enumerate(exact.lessons)
+    )
+    codes = ["UNPLACED_PIN_MISSING"] if lost else check_answer(settings, request, lessons)
     if codes:
         logger.error(
             "laying what fits: the engine does not accept the answer [requestId=%s, codes=%s]",
@@ -766,5 +831,5 @@ def lay_what_fits(
     }
     return UnplacedAnswer(
         lessons=given, unplaced=unplaced, approved=not codes, codes=codes, rounds=done + more,
-        phases=2 if two_parts else 1,
+        phases=2 if two_parts else 1, ended=ended,
     )

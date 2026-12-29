@@ -9,19 +9,23 @@ from __future__ import annotations
 import hashlib
 import random
 import sys
+import typing
 import uuid
 from collections import Counter
+from enum import Enum
 from pathlib import Path
 
 import pytest
 from ortools.sat.python import cp_model
+from pydantic import BaseModel
 
 from app.config import Settings
 from app.exceptions import InvalidScheduleInputError
-from app.schemas.schedule import OptimizeScheduleRequest, PinnedLesson, ScheduledLesson
+from app.schemas.schedule import OptimizeScheduleRequest, PinnedLesson, ScheduledLesson, SearchOptions
 from app.solver import unplaced
+from app.solver import weeks as weeks_module
 from app.solver.scheduler_solver import SchedulerSolver
-from app.solver.unplaced_fields import FIELDS, UnplacedRuleNotBuilt, Use, unbuilt_rules
+from app.solver.unplaced_fields import FIELDS, VALUES, UnplacedRuleNotBuilt, Use, unbuilt_rules
 from app.solver.unplaced_week import UnplacedRefusal, Week
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "benchmarks"))
@@ -105,6 +109,8 @@ def test_more_lessons_beat_more_minutes_and_at_equal_count_the_longer_one_goes()
     assert [(lesson.requirement_id, lesson.start_time) for lesson in longest.lessons] == [(uuid.UUID(long["id"]), "08:00:00")]
     two_short = post("short", group="7a", teacher="u", lessons=2, minutes=45)
     assert Counter(lesson.requirement_id for lesson in lay(week([two_short, long], closes="10:00:00", **one_day)).lessons) == {uuid.UUID(two_short["id"]): 2}
+    longer = post("long", group="7a", teacher="t", lessons=1, minutes=120)  # more minutes than the two short ones together
+    assert Counter(lesson.requirement_id for lesson in lay(week([two_short, longer], closes="10:00:00", **one_day)).lessons) == {uuid.UUID(two_short["id"]): 2}
 
 
 @pytest.mark.parametrize(
@@ -377,6 +383,88 @@ def test_a_block_with_a_half_without_a_room_is_left_out_whole():
     assert unplaced.lessons_of(held, unplaced.State(placed={0: (0, c), 1: (0, c)})) == []
 
 
+@pytest.mark.parametrize(("locked", "pinned", "phases"), [(False, False, 1), (True, False, 2), (True, True, 2), (False, True, 1)])
+def test_a_lesson_that_ends_with_the_day_is_laid_and_gone_on_from(locked, pinned, phases):
+    closed = [closed_teacher("t", day, "08:00:00", "17:00:00" if day == 1 else "18:00:00") for day in WEEKDAYS]
+    taken = [fixed("x", day=2, start="10:00:00", end="11:00:00", roomId=made_up("room/0"))] if locked else []
+    pins = {"pinnedLessons": [{"dayOfWeek": 1, "startTime": "17:00:00", "endTime": "18:00:00"}]} if pinned else {}
+    request = week([post("maths", group="7a", teacher="t", lessons=1, **pins)], closes="18:00:00", rooms=2, constraints=closed, fixedLessons=taken)
+    answer = lay(request)
+    assert (answer.phases, days_of(answer)) == (phases, Counter({(1, "17:00"): 1}))
+    assert answer.lessons[0].end_time == "18:00:00"
+    assert days_of(lay(request, start=answer.lessons)) == Counter({(1, "17:00"): 1})
+
+
+def test_a_pinned_lesson_the_sweep_of_the_pooled_count_would_leave_without_a_room_keeps_its_place():
+    # Two like rooms, one of them taken 12-13. The three pinned lessons without a room fit only one way, and a sweep in start order does not find it.
+    pins = {"one": ("08:00:00", "11:00:00"), "two": ("09:00:00", "12:00:00"), "three": ("11:00:00", "14:00:00")}
+    posts = [post(name, group=name, teacher=name, lessons=1, minutes=180, pinnedLessons=[{"dayOfWeek": 1, "startTime": s, "endTime": e}]) for name, (s, e) in pins.items()]
+    taken = fixed("x", day=1, start="12:00:00", end="13:00:00", roomId=made_up("room/0"))
+    assert placed(week(posts, closes="17:00:00", rooms=2, fixedLessons=[taken]), rounds=0) == 3
+
+
+def test_an_answer_that_lost_a_pinned_lesson_is_not_given(monkeypatch, caplog):
+    pins = [{"dayOfWeek": 1, "startTime": "08:00:00", "endTime": "09:00:00"}, None]
+    request = week([post("maths", group="7a", teacher="t", lessons=2, pinnedLessons=pins)])
+    monkeypatch.setattr(unplaced, "search", lambda week_, state, **more: (unplaced.State(), 0))
+    answer = unplaced.lay_what_fits(OptimizeScheduleRequest.model_validate(request), SETTINGS, rounds=2, workers=1)
+    assert (answer.approved, answer.lessons, answer.codes, list(answer.unplaced.values())) == (False, [], ["UNPLACED_PIN_MISSING"], [2])
+    assert "UNPLACED_PIN_MISSING" in caplog.text
+
+
+def test_the_rows_of_shared_pupils_do_not_follow_the_ids():
+    def rows(salt: str) -> list[list[int]]:
+        posts = [post(f"{salt}{name}", group=f"{salt}{name}", teacher=None, lessons=2) for name in "abc"]
+        shared = [[made_up(f"group/{salt}a"), made_up(f"group/{salt}b")], [made_up(f"group/{salt}b"), made_up(f"group/{salt}c")]]
+        request = OptimizeScheduleRequest.model_validate(week(posts, groupConflicts=shared))
+        return Week(SchedulerSolver(SETTINGS), request).pupil_rows
+
+    assert all(rows(salt) == rows("") for salt in "pqrstuvwxyz")
+
+
+def renamed(value, salt: str):
+    """The request with every id a new one, the same id always the same new one."""
+    if isinstance(value, dict):
+        return {key: renamed(inner, salt) for key, inner in value.items()}
+    if isinstance(value, list):
+        return [renamed(inner, salt) for inner in value]
+    if isinstance(value, str) and len(value) == 36 and value.count("-") == 4:
+        return made_up(f"{salt}/{value}")
+    return value
+
+
+def crowded(seed: int) -> dict:
+    """Six to eight groups that share pupils this way and that, in short days: a week where the order the rows are built in shows in the answer."""
+    chance = random.Random(seed)
+    groups = [f"g{k}" for k in range(chance.choice([6, 7, 8]))]
+    conflicts = [[made_up(f"group/{a}"), made_up(f"group/{b}")] for i, a in enumerate(groups) for b in groups[i + 1 :] if chance.random() < 0.45]
+    posts = [post(f"p{k}", group=g, teacher=f"t{chance.randrange(5)}", lessons=chance.randint(2, 4), minutes=chance.choice([45, 60, 75])) for k, g in enumerate(groups + groups[:3])]
+    return week(posts, closes="12:00:00", rooms=4, groupConflicts=conflicts)
+
+
+@pytest.mark.parametrize(("drawing", "seed"), [("crowded", 19), ("crowded", 29), ("crowded", 34), ("drawn", 3), ("drawn", 11)])
+def test_the_same_week_with_new_ids_gives_the_same_answer(drawing, seed):
+    request = {"crowded": crowded, "drawn": drawn}[drawing](seed)
+
+    def laid(salt: str) -> tuple:
+        asked = renamed(request, salt)
+        posts, held = {entry["id"]: n for n, entry in enumerate(asked["requirements"])}, {entry["id"]: n for n, entry in enumerate(asked["rooms"])}
+        answer = unplaced.lay_what_fits(OptimizeScheduleRequest.model_validate(asked), SETTINGS, rounds=1, workers=1, seed=2)
+        return answer.approved, [(posts[str(entry.requirement_id)], held[str(entry.room_id)], entry.day_of_week, entry.start_time) for entry in answer.lessons]
+
+    first = laid("first")
+    assert first == laid("second") == laid("third")
+
+
+def test_a_closed_time_on_one_date_is_left_to_the_publishing_as_generate_leaves_it():
+    rows = [closed_teacher("t", 1, "08:00:00", "18:00:00", date="2030-01-07")]
+    rows += [{"id": made_up(f"dated/{kind}"), "resourceKind": kind, "resourceId": None if kind == "GRADE_LEVEL" else made_up(key), "date": "2030-01-07", "startTime": "08:00:00", "endTime": "18:00:00", "kind": "UNAVAILABLE",
+              **({"minGradeLevel": 7, "maxGradeLevel": 7} if kind == "GRADE_LEVEL" else {})} for kind, key in (("STUDENT_GROUP", "group/7a"), ("GRADE_LEVEL", ""), ("ROOM", "room/0"))]
+    request = week([post("maths", group="7a", teacher="t", lessons=5)], closes="09:00:00", rooms=1, constraints=rows)
+    assert unbuilt_rules(OptimizeScheduleRequest.model_validate(request)) == []
+    assert placed(request) == 5
+
+
 # ---- the same answer, going on from one, stopping -----------------------------------------------------------------------------------------------------------
 
 
@@ -471,6 +559,116 @@ def test_a_lock_too_small_for_its_lessons_is_laid_as_far_as_it_goes_and_other_re
     assert refused.value.code != "ROOM_LOCK_WEEK_TOO_SMALL"
 
 
+def test_the_weeks_of_the_periods_go_with_the_placements_when_the_answer_is_checked():
+    maths = post("maths", group="7a", teacher="t", lessons=1)
+    placements = {"lessons": [{"fixedLessonId": made_up("fixed/p"), "requirementId": maths["id"]}], "requirements": [{**maths, "periods": [True, False]}]}
+    request = week([maths], fixedLessons=[fixed("p", day=2, start="08:00:00", end="09:00:00")], placements=placements, periodWeeks=[3, 4])
+    assert placed(request) == 1
+
+
+@pytest.mark.parametrize(
+    ("frames", "standing", "code"),
+    [
+        (("08:00:00", "13:00:00"), [fixed("lunch", day=1, start="10:00:00", end="11:00:00", group="7a")], "LUNCH_LOCKED_LESSONS_LEAVE_NO_BREAK"),
+        (("12:00:00", "17:00:00"), [], "LUNCH_NO_SERVING_FOR_GROUP"),
+    ],
+)
+def test_a_lunch_that_cannot_be_held_is_said_with_the_engines_code_beside_a_lock_too_small(frames, standing, code):
+    music = post("music", group="7a", teacher="t", lessons=22, minutes=180)  # more hours than the room has in a week
+    lock = {"id": made_up("pref/music"), "subjectId": music["subjectId"], "roomIds": [made_up("room/1")], "kind": "LOCK"}
+    rules = {"lunchStartTime": "10:00:00", "lunchEndTime": "11:00:00", "lunchMinutes": 30}
+    request = week([music], opens=frames[0], closes=frames[1], roomPreferences=[lock], rules=rules, fixedLessons=standing, groups=[{"id": made_up("group/7a"), "minGradeLevel": 7, "maxGradeLevel": 7}])
+    with pytest.raises(InvalidScheduleInputError) as refused:
+        lay(request)
+    assert refused.value.code == code
+
+
+@pytest.mark.parametrize(
+    ("lessons", "more", "asked", "ended"),
+    [
+        (3, {}, {}, "ALL_LAID"),
+        (7, {}, {"rounds": 2}, "ROUNDS"),
+        (7, {"deadlineSeconds": 0.001}, {}, "CLOCK"),
+        (7, {}, {"stop": lambda: True}, "STOPPED"),
+    ],
+)
+def test_the_answer_says_why_the_search_ended(lessons, more, asked, ended):
+    answer = lay(week([post("maths", group="7a", teacher="t", lessons=lessons)], closes="09:00:00", **more), **asked)
+    assert answer.ended == ended
+
+
+def test_a_lesson_that_can_never_go_does_not_keep_a_run_from_being_all_laid():
+    closed = [closed_teacher("u", day, "08:00:00", "17:00:00") for day in WEEKDAYS]
+    answer = lay(week([post("maths", group="7a", teacher="t", lessons=2), post("english", group="7b", teacher="u", lessons=1)], constraints=closed))
+    assert (answer.ended, sum(answer.unplaced.values())) == ("ALL_LAID", 1)
+
+
+def test_the_parts_of_a_run_in_two_get_their_share_of_the_rounds_and_the_clock(monkeypatch):
+    seen: list[tuple] = []
+
+    def spy(week_, state, *, rounds, deadline, **more):
+        seen.append((week_.pooled, rounds, deadline))
+        return state, 0 if week_.pooled else rounds  # the pooled part cut short by the caller, the exact one spent its rounds
+
+    monkeypatch.setattr(unplaced, "search", spy)
+    monkeypatch.setattr(unplaced.time, "monotonic", lambda: 1000.0)
+    answer = lay({**parity_request(), "search": {"maxSeconds": 30}}, rounds=12)
+    share = 30 - (unplaced.CHECK_RESERVE_SECONDS + unplaced.CHECK_RESERVE_PER_LESSON * 5)
+    assert [(pooled, rounds) for pooled, rounds, _ in seen] == [(True, 8), (False, 4)]
+    assert [deadline for _, _, deadline in seen] == pytest.approx([1000 + share * unplaced.POOLED_SHARE, 1000 + share])
+    assert answer.ended == "STOPPED"  # a part cut short counts for the whole
+
+
+def test_a_pooled_part_that_breaks_an_exact_row_is_thrown_away_and_the_pins_are_begun_from(monkeypatch, caplog):
+    begun: list[tuple[bool, int]] = []
+    searched = unplaced.search
+
+    def spy(week_, state, **more):
+        begun.append((week_.pooled, len(state.placed)))
+        return searched(week_, state, **more)
+
+    monkeypatch.setattr(unplaced, "search", spy)
+    monkeypatch.setattr(unplaced, "holds", lambda *args, **more: False)
+    assert len(lay(parity_request()).lessons) == 4
+    assert begun == [(True, 0), (False, 0)]
+    assert "break an exact row" in caplog.text
+
+
+def test_the_search_takes_no_step_past_its_clock_and_gives_a_step_no_more_than_is_left(monkeypatch):
+    exact = Week(SchedulerSolver(SETTINGS), OptimizeScheduleRequest.model_validate(week([post("maths", group="7a", teacher="t", lessons=7)], closes="09:00:00")))
+    _, done = unplaced.search(exact, unplaced.pins_only(exact), rounds=3, workers=1, seed=0, deadline=unplaced.time.monotonic() - 1)
+    assert done == 0
+    limits: list[float] = []
+    built = unplaced._solver_of
+
+    def recorded(limit, *args):
+        limits.append(limit)
+        return built(limit, *args)
+
+    monkeypatch.setattr(unplaced, "_solver_of", recorded)
+    unplaced.search(exact, unplaced.pins_only(exact), rounds=2, workers=1, seed=0, deadline=unplaced.time.monotonic() + 3)
+    assert limits and all(limit <= 3 for limit in limits)
+
+
+def test_two_lessons_that_stand_at_once_in_one_room_take_one_room_of_the_pooled_count():
+    stands = [fixed("a", day=1, start="08:00:00", end="09:00:00", roomId=made_up("room/0")), fixed("b", day=1, start="08:30:00", end="09:30:00", group="third", roomId=made_up("room/0"))]
+    request = OptimizeScheduleRequest.model_validate(week([post("maths", group="7a", teacher="t", lessons=1)], rooms=2, fixedLessons=stands))
+    solver = SchedulerSolver(SETTINGS)
+    held = Week(solver, request, pooled=True)
+    assert [spans for spans in held.demand.values()] == [[(0, solver._grid.minutes_to_slots(90), None)]]
+
+
+def test_no_row_of_odd_and_even_weeks_is_ever_joined_whatever_its_size(monkeypatch):
+    # An engine row may join the parts of a very large one, which is stricter than the rule: here no row may, however small the limits are.
+    monkeypatch.setattr(weeks_module, "PART_LIMIT", 1)
+    monkeypatch.setattr(weeks_module, "ROW_LIMIT", 0)
+    posts = [post(name, group="7a", teacher="t", lessons=5, recurrence=parity) for name, parity in (("odd", "ODD_WEEKS"), ("even", "EVEN_WEEKS"))]
+    request = OptimizeScheduleRequest.model_validate(week(posts, closes="09:00:00", rooms=1, rules={"maxLessonsPerDayPerGroup": 1}))
+    exact = Week(SchedulerSolver(SETTINGS), request)
+    state, _ = unplaced.search(exact, unplaced.pins_only(exact), rounds=6, workers=1, seed=0, deadline=float("inf"))
+    assert len(state.placed) == 10
+
+
 def test_half_a_block_that_can_never_be_placed_is_not_searched_for():
     block = made_up("block/b")
     two = [post("slojd", group="7a", teacher="t", lessons=1, blockId=block), post("hem", group="7b", teacher="u", lessons=1, blockId=block, requiredRoomType="MUSIC")]
@@ -487,17 +685,49 @@ def test_the_clock_of_a_run_is_the_engines_budget_and_a_request_can_only_shorten
 
     monkeypatch.setattr(unplaced, "search", spy)
     monkeypatch.setattr(unplaced.time, "monotonic", lambda: 1000.0)
-    for more in ({}, {"search": {"maxSeconds": 7}}, {"search": {"maxSeconds": 600}}, {"deadlineSeconds": 12}):
+    for more in ({}, {"search": {"maxSeconds": 7}}, {"search": {"maxSeconds": 600}}, {"deadlineSeconds": 12}, {"deadlineSeconds": 2}):
         lay(week([post("maths", group="7a", teacher="t", lessons=1)], **more))
-    assert seen == [1030.0, 1007.0, 1030.0, 1012.0]
+    # The search ends early by what the check of its answer is given: a second and a little a lesson, and never more than a quarter of the clock.
+    check = unplaced.CHECK_RESERVE_SECONDS + unplaced.CHECK_RESERVE_PER_LESSON
+    assert seen == pytest.approx([1030 - check, 1007 - check, 1030 - check, 1012 - check, 1001.5])
 
 
 # ---- what is refused ----------------------------------------------------------------------------------------------------------------------------------------
 
 
+def reached() -> tuple[set[type], dict[tuple[type, str], frozenset[str]]]:
+    """The models a request holds under fields that are not refused, however deep, and the words of each field that takes one of a few."""
+    models, words, waiting = set(), {}, [OptimizeScheduleRequest]
+    while waiting:
+        model = waiting.pop()
+        if model in models:
+            continue
+        models.add(model)
+        for name, info in model.model_fields.items():
+            if FIELDS.get(model, {}).get(name) is Use.REFUSED:
+                continue
+            annotations = [info.annotation]
+            while annotations:
+                annotation = annotations.pop()
+                if isinstance(annotation, type) and issubclass(annotation, BaseModel):
+                    waiting.append(annotation)
+                elif isinstance(annotation, type) and issubclass(annotation, Enum):
+                    words[(model, name)] = frozenset(str(member.value) for member in annotation)
+                elif typing.get_origin(annotation) is typing.Literal:
+                    said = frozenset(value for value in typing.get_args(annotation) if isinstance(value, str))
+                    if said:
+                        words[(model, name)] = words.get((model, name), frozenset()) | said
+                else:
+                    annotations.extend(typing.get_args(annotation))
+    return models, words
+
+
 def test_every_field_of_the_request_is_named_and_no_other():
+    models, words = reached()
+    assert models == set(FIELDS), sorted(model.__name__ for model in models ^ set(FIELDS))
     for model, table in FIELDS.items():
         assert set(table) == set(model.model_fields), f"{model.__name__}: {set(table) ^ set(model.model_fields)}"
+    assert words == VALUES
 
 
 def rule(change, named):
@@ -515,15 +745,12 @@ def rule(change, named):
         rule(lambda r: r["requirements"][0].update(lessonLengths=[60]), "requirements.lesson_lengths"),
         rule(lambda r: r.update(fixedLessons=[fixed("x", day=1, start="08:00:00", end="09:00:00", periods=[True, False])]), "fixed_lessons.periods"),
         rule(lambda r: r.update(constraints=[{"id": made_up("c"), "resourceKind": "ROOM", "resourceId": made_up("room/0"), "dayOfWeek": 1, "startTime": "08:00:00", "endTime": "09:00:00", "kind": "UNAVAILABLE"}]), "constraints.room"),
-        rule(lambda r: r.update(constraints=[closed_teacher("t", None, "08:00:00", "09:00:00", date="2030-01-07")]), "constraints.date"),
         rule(lambda r: r.update(teacherWorkRules=[{"id": made_up("w"), "teacherId": made_up("teacher/t"), "maxTeachingMinutesPerDay": 300}]), "teacher_work_rules.max_teaching_minutes_per_day"),
     ],
 )
 def test_a_rule_the_model_does_not_build_is_refused_by_name(change, named):
     request = week([post("maths", group="7a", teacher="t", lessons=1)])
     change(request)
-    if request.get("constraints") and request["constraints"][0].get("date"):
-        request["constraints"][0].pop("dayOfWeek")
     parsed = OptimizeScheduleRequest.model_validate(request)
     assert unbuilt_rules(parsed) == [named]
     with pytest.raises(UnplacedRuleNotBuilt) as refused:
@@ -686,6 +913,8 @@ def test_the_oracle_sets_every_field_the_model_is_said_to_hold(oracle):
         walk(entry["request"])
         walk(entry["pinned"])
     for model, table in FIELDS.items():
+        if model is SearchOptions:  # what steers a run and no rule of a week: the tests of the clock and the workers read it
+            continue
         missing = {name for name, use in table.items() if use is Use.HELD} - seen[model]
         assert not missing, f"{model.__name__}: no drawn week sets {sorted(missing)}"
 

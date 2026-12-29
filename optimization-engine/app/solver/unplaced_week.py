@@ -203,6 +203,7 @@ class Week:
                 raise self.solver._off_grid_refusal(constraint) from off_grid
             if (
                 constraint.kind == "UNAVAILABLE"
+                and constraint.date is None
                 and constraint.resource_kind == "TEACHER"
                 and constraint.resource_id is not None
             ):
@@ -331,8 +332,14 @@ class Week:
         ]
         self.pupil_rows = [row for members in self.by_pupils.values() for row in by_week(members)]
         conflicts = list(self.request.group_conflicts or [])
-        for clique in cliques.cover(conflicts, set(self.by_pupils)):
-            self.pupil_rows.extend(by_week([i for group in clique for i in self.by_pupils[group]]))
+        # cover() sorts its pairs and breaks ties by the value it is given, and a request's ids are
+        # new with every call: give it each group's place in the request instead.
+        groups = list(dict.fromkeys([*self.by_pupils, *(g for pair in conflicts for g in pair)]))
+        place = {group: n for n, group in enumerate(groups)}
+        for clique in cliques.cover(
+            [(place[a], place[b]) for a, b in conflicts], {place[g] for g in self.by_pupils},
+        ):
+            self.pupil_rows.extend(by_week([i for n in clique for i in self.by_pupils[groups[n]]]))
 
     def _lunch(self) -> None:
         """The class lunch: the engine's own reading of the window, the frames and what stands."""
