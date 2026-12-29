@@ -85,6 +85,7 @@ import { HandoverHistory } from '../teacher-handover/handover-history';
 import { readHandoverEntries } from '../teacher-handover/handover-history.read';
 import { storedSharesOf } from '../resources/requirement-shares';
 import { dayRuleWarningsOf, type DayRuleWarning } from './day-rules-judge';
+import { rastBeforeWarnings } from '../swaps/week-rules-of-a-write';
 import { gradeNumberingOf, judgeLessons, lunchWarningsOf, placementChanged, type JudgedCandidate, type LessonJudgement, type LunchWarning, type MoveJudgement } from './lesson-judge';
 import { exemptionsOf, keepExemptions, type ExemptableRule } from './lesson-exemption';
 import { audienceChanged, audienceRecipients, audienceUnderLock, rewriteAudience, type Audience } from './lesson-audience';
@@ -332,6 +333,8 @@ export interface LessonWriteOptions {
   proposal?: boolean;
   /** A change of many lessons counts "Max lektioner per dag" over the finished week itself (mass-edit.service.ts). */
   capByCaller?: boolean;
+  /** And asks of the finished week whether a class is left with no lesson before a rast that asks for one (rastBeforeWarnings). */
+  rastByCaller?: boolean;
   /**
    * The caller has judged the change of teacher already and holds what that takes (the handover's job, teacher-change-judge.ts with forWrite): nothing is asked of the
    * judge or of the behörighet, and a lesson from a förläggning may change teacher. Only for a change of teacher, and only with `propagate: false`.
@@ -721,6 +724,8 @@ export class MasterLessonsService {
       const post = created.isParked ? null : await this.postOf(tx, created);
       const warnings: LessonWarning[] = [...lunchWarningsOf([verdict!]), ...dayRuleWarningsOf([verdict!])];
       warnings.push(...(await this.distributionWarnings(tx, created, post)));
+      // The lesson a rast asks before it (board-rast-before.ts), of the week with this one in it; a proposal's write is asked of all its writes at once.
+      if (!options?.proposal && !created.isParked) warnings.push(...(await rastBeforeWarnings(tx, user, dto.academicYearId, [result], new Map())));
       // Delade lektioner, from the same read: a lesson created by hand on a
       // shared post is somebody's, and may be one more than their share.
       warnings.push(...(await this.shareWarnings(tx, created, post, null)));
@@ -1525,6 +1530,11 @@ export class MasterLessonsService {
 
       const before = toResult(lesson);
       const after = toResult(updated);
+      // The lesson a rast asks before it (board-rast-before.ts), of the week as the PATCH leaves it against the week as it stood; a school with no such rast notes none and asks nothing.
+      if (!options?.proposal && !options?.rastByCaller && !updated.isParked) {
+        const stood = lesson.isParked ? [] : [[lesson.id, { dayOfWeek: lesson.dayOfWeek, startMinutes: toMinutes(lesson.startTime), endMinutes: toMinutes(lesson.endTime) }] as const];
+        warnings.push(...(await rastBeforeWarnings(tx, user, lesson.academicYearId, [after], new Map(stood))));
+      }
       await this.writeChangeLog(tx, {
         schoolId: lesson.school.id,
         academicYearId: lesson.academicYearId,
@@ -1764,13 +1774,13 @@ export class MasterLessonsService {
    * the one transaction, judged and locked and logged as the card's own move is. `told`: as updateIn's, the lessons whose published lessons moved or went are put on the
    * list and the classes are told once by the caller, and not once for each member here.
    */
-  async moveBlockCardIn(tx: PrismaClient, dto: MoveBlockCardDto, user: AuthenticatedUser, told?: MasterLessonResult[], reach?: { total: number }): Promise<MoveBlockCardResult> {
+  async moveBlockCardIn(tx: PrismaClient, dto: MoveBlockCardDto, user: AuthenticatedUser, told?: MasterLessonResult[], reach?: { total: number }, options?: LessonWriteOptions): Promise<MoveBlockCardResult> {
     const startTime = parseTimeString(dto.startTime);
     const endTime = parseTimeString(dto.endTime);
     if (toMinutes(startTime) >= toMinutes(endTime)) {
       throw new BadRequestException({ message: 'startTime must be before endTime.', code: TIME_ORDER });
     }
-    return this.moveBlockCardWork(dto, user, startTime, endTime, tx, told, reach);
+    return this.moveBlockCardWork(dto, user, startTime, endTime, tx, told, reach, options);
   }
 
   private moveBlockCardWork(
@@ -1782,6 +1792,7 @@ export class MasterLessonsService {
     told?: MasterLessonResult[],
     /** A caller that writes more than one card in its transaction adds up what they reach, and asks the school once itself (the card split, E6-5). */
     reach?: { total: number },
+    options?: LessonWriteOptions,
   ): Promise<MoveBlockCardResult> {
     return this.inTransaction(user, held, async (tx) => {
       const mode = await enterGrundschemaWrite(tx, requireSchoolId(user));
@@ -2136,6 +2147,11 @@ export class MasterLessonsService {
       }
 
       warnings.push(...(await this.travelWarnings(tx, rosters, sites, movedMembers)));
+      // The lesson a rast asks before it, of the whole card as one move: every lesson of it stood on the leader's time.
+      if (!sameSlot(landing, origin) && !options?.rastByCaller) {
+        const stood = { dayOfWeek: leader.dayOfWeek, startMinutes: toMinutes(leader.startTime), endMinutes: toMinutes(leader.endTime) };
+        warnings.push(...(await rastBeforeWarnings(tx, user, leader.academicYearId, results, new Map(results.map((moved) => [moved.id, stood])))));
+      }
 
       this.logger.log(
         `Block card moved [block=${blockId}, lessons=${lessons.length}, followed=${followers.length}, propagated=${propagatedLessons}, removed=${removedCalendarLessons}]`,

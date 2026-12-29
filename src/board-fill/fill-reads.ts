@@ -28,13 +28,17 @@ export class FillReads extends ConflictReads {
     else this.byDay.set(lesson.dayOfWeek, [row]);
   }
 
+  /** A lesson that no longer stands where it did: a brick of the proposal taken up again (fill-rast.ts), or a lesson on its way elsewhere. */
+  remove(lesson: SwapLesson): void {
+    const list = this.byDay.get(lesson.dayOfWeek);
+    if (!list) return;
+    const at = list.findIndex((row) => row.id === lesson.id);
+    if (at >= 0) list.splice(at, 1);
+  }
+
   /** A lesson of the school that the fill has moved: gone from where it stood, and in its new place and room. */
   relocate(before: SwapLesson, after: SwapLesson): void {
-    const list = this.byDay.get(before.dayOfWeek);
-    if (list) {
-      const at = list.findIndex((row) => row.id === before.id);
-      if (at >= 0) list.splice(at, 1);
-    }
+    this.remove(before);
     this.add(after);
   }
 

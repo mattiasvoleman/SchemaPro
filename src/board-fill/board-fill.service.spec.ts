@@ -537,6 +537,33 @@ describe('BoardFillService', () => {
       expect(answer.refused.map((entry) => entry.refusals.map((refusal) => refusal.reason))).toEqual([['FRAME', 'DAY_CAP']]);
     });
 
+    /*
+     * Fråga motorn with bricks held where the proposal put them (`hold`). The engine lays its bricks with the held ones in mind: the one before a rast may be what the held one after it
+     * stands on. Where the judge refuses that one, a proposal that kept the held brick would hold a day Ta in refuses (weekRulesBroughtByWrite).
+     */
+    const asking = { name: 'Rasten', minGradeLevel: 0, maxGradeLevel: 12, dayOfWeek: null, startTime: new Date('1970-01-01T10:00:00.000Z'), endTime: new Date('1970-01-01T10:20:00.000Z'), requiresLessonBefore: true };
+    const refusedByFrame = [{ ok: false, refusals: [{ reason: 'FRAME', params: {} }], exempted: [], exemptable: false }];
+
+    it('refuses a held brick after a rast when the judge refuses the engine’s brick before it, and says why', async () => {
+      bricks = two();
+      (judgeLessons as jest.Mock).mockResolvedValueOnce(refusedByFrame);
+      const answer = await service.judgeLaid(tx as never, { ...world.data, lessons: [], posts: [], rasts: [asking] }, bricks, [at(bricks[0]!, 1, 480)], [at(bricks[1]!, 1, 660)]);
+      expect(answer.placed).toEqual([]);
+      expect(answer.refused.map((entry) => [keyOf(entry.brick), entry.refusals.map((refusal) => refusal.reason)])).toEqual([
+        [keyOf(bricks[0]!), ['FRAME']],
+        [keyOf(bricks[1]!), ['RAST_BEFORE']],
+      ]);
+    });
+
+    it('keeps a held brick after a rast that another lesson stands before, and one before the rast', async () => {
+      bricks = two();
+      (judgeLessons as jest.Mock).mockResolvedValueOnce(refusedByFrame);
+      const fed = { ...world.data, lessons: [stands('L1', 540)], posts: [], rasts: [asking] };
+      await expect(service.judgeLaid(tx as never, fed, bricks, [at(bricks[0]!, 1, 480)], [at(bricks[1]!, 1, 660)])).resolves.toMatchObject({ refused: [{ brick: bricks[0] }] });
+      (judgeLessons as jest.Mock).mockResolvedValueOnce(refusedByFrame);
+      await expect(service.judgeLaid(tx as never, { ...fed, lessons: [] }, bricks, [at(bricks[0]!, 1, 660)], [at(bricks[1]!, 1, 480)])).resolves.toMatchObject({ refused: [{ brick: bricks[0] }] });
+    });
+
     it('counts no day for a school with no maximum', async () => {
       bricks = two();
       const data = { ...world.data, lessons: [stands('L1', 480), stands('L2', 540)], posts: [], maxLessonsPerDay: null };
@@ -865,7 +892,8 @@ describe('BoardFillService', () => {
           expect(asked.mock.invocationCallOrder[0]!).toBeGreaterThan(Math.max(...tray.writeBrick.mock.invocationCallOrder));
 
           asked.mockResolvedValue({ code: 'DISTRIBUTION' } as never);
-          await expect(go([{ lessonId: L1, dayOfWeek: 4, startTime: '10:00' }])).rejects.toMatchObject({ status: 409, response: { code: BOARD_FILL_STALE } });
+          // No lesson has changed (the year's lock is held from before the basis is compared): the answer says that a rule has.
+          await expect(go([{ lessonId: L1, dayOfWeek: 4, startTime: '10:00' }])).rejects.toMatchObject({ status: 409, response: { code: BOARD_FILL_STALE, params: { reason: 'RULES' } } });
         } finally {
           asked.mockRestore();
         }
@@ -974,7 +1002,7 @@ describe('BoardFillService', () => {
 
         it('is stale when the finished week holds a day past the maximum that the week before did not', async () => {
           brought.mockResolvedValue([{ code: 'DAY_CAP_PASSED', params: { className: 'C1', day: 3, count: 3, cap: 2 } }]);
-          await expect(go([{ lessonId: L1, dayOfWeek: 4, startTime: '10:00' }])).rejects.toMatchObject({ status: 409, response: { code: BOARD_FILL_STALE } });
+          await expect(go([{ lessonId: L1, dayOfWeek: 4, startTime: '10:00' }])).rejects.toMatchObject({ status: 409, response: { code: BOARD_FILL_STALE, params: { reason: 'RULES' } } });
         });
 
         it('counts a Ta in that moves nothing write by write, as a hand edit, and reads no day for it', async () => {

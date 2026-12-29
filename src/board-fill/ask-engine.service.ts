@@ -330,7 +330,9 @@ export class AskEngineService {
       { timeoutMs: askJudgeTimeoutMs(read2.laid.length) },
     );
     const refused = judged.refused.map((entry) => ({ brick: viewOf(entry.brick), refusals: entry.refusals }));
-    return this.answer(dto.academicYearId, basis, read.asked, 'LAID', response.status, judged.placed, read.left, refused, notAsked, [], [], heldAll.length, began, engineMs, [...holding.keys()], fixed);
+    // A held brick the judge's answer could not keep (judgeLaid) is not held: the page takes in what is named as held, and no more.
+    const unheld = new Set(judged.refused.map((entry) => keyOf(entry.brick)));
+    return this.answer(dto.academicYearId, basis, read.asked, 'LAID', response.status, judged.placed, read.left, refused, notAsked, [], [], heldAll.length, began, engineMs, [...holding.keys()].filter((key) => !unheld.has(key)), fixed);
   }
 
   /** The grundschema is the one the question was asked of (409 BOARD_FILL_STALE when it is not): read in a transaction of its own, with no lock. */

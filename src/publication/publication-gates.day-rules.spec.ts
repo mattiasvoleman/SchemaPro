@@ -170,3 +170,92 @@ describe('a range of one week counts the odd or the even lessons of that week on
     await expect(counts(odd)).resolves.toEqual({ PUB_RAST: 1 });
   });
 });
+
+/**
+ * PUB_RAST_BEFORE (L2c): a rast that asks for a lesson before it, asked of each class and weekday of what the range writes. The frame is 08:00-15:00 and the rast 10:00-10:20.
+ */
+describe('dayRulesFindings, PUB_RAST_BEFORE', () => {
+  const ASKS = { name: 'Rasten', minGradeLevel: 7, maxGradeLevel: 9, dayOfWeek: null, startTime: at('10:00'), endTime: at('10:20'), requiresLessonBefore: true };
+  const before = (over: Partial<LessonSeed> = {}): LessonSeed => ({ id: 'before', start: '08:00', end: '09:00', ...over });
+  const after = (over: Partial<LessonSeed> = {}): LessonSeed => ({ id: 'after', start: '10:20', end: '11:20', ...over });
+  const found = async (range = RANGE) => (await ask(range)).find((finding) => finding.code === 'PUB_RAST_BEFORE');
+  const labels = async (range = RANGE) => (await found(range))!.entries!.map((entry) => [entry.label, entry.groupId]);
+
+  const reading = (frames: unknown[] = [{ min: 0, max: 12, day: null, start: 8 * 60, end: 15 * 60 }]) =>
+    jest.spyOn(boardRules, 'readBoardFacts').mockResolvedValue({
+      spans: new Map([
+        ['7A', [7, 7]],
+        ['7B', [7, 7]],
+        ['Sp7', [7, 7]],
+      ]),
+      frames,
+    } as never);
+
+  beforeEach(() => {
+    reading();
+    tx.studentGroup.findMany.mockResolvedValue([
+      { id: '7A', name: '7A', kind: 'CLASS', halfOfId: null },
+      { id: '7B', name: '7B', kind: 'CLASS', halfOfId: null },
+      { id: 'Sp7', name: 'Sp7', kind: 'TEACHING_GROUP', halfOfId: null },
+    ] as never);
+    tx.user.findMany.mockResolvedValue([] as never);
+    tx.studentGroupMember.findMany.mockResolvedValue([] as never);
+  });
+
+  it('names the class and the day with a lesson after the rast and none before it, and no other day', async () => {
+    given({ rasts: [ASKS], lessons: [before(), after(), after({ id: 'tue', day: 2 }), before({ id: 'wed', day: 3 })] });
+    await expect(labels()).resolves.toEqual([['7A, tis: ingen lektion före Rasten', '7A']]);
+    expect((await found())!.count).toBe(1);
+  });
+
+  it('asks every school day, Friday too', async () => {
+    given({ rasts: [ASKS], lessons: [after({ id: 'fri', day: 5 })] });
+    await expect(labels()).resolves.toEqual([['7A, fre: ingen lektion före Rasten', '7A']]);
+  });
+
+  it('is not asked of a school whose rasts ask for no lesson before them', async () => {
+    given({ rasts: [{ ...ASKS, requiresLessonBefore: false }], lessons: [after()] });
+    await expect(ask()).resolves.toEqual([expect.objectContaining({ code: 'PUB_RAST', count: 0 })]);
+    expect(tx.studentGroupMember.findMany).not.toHaveBeenCalled();
+  });
+
+  it('counts a lesson before the rast of a group that shares a pupil with the class', async () => {
+    const lessons = [after(), before({ id: 'sp', group: 'Sp7' })];
+    given({ rasts: [ASKS], lessons });
+    await expect(labels()).resolves.toEqual([['7A, mån: ingen lektion före Rasten', '7A']]);
+    tx.user.findMany.mockResolvedValue([{ id: 'p1', studentGroupId: '7A' }] as never);
+    tx.studentGroupMember.findMany.mockResolvedValue([{ studentId: 'p1', studentGroupId: 'Sp7' }] as never);
+    await expect(labels()).resolves.toEqual([]);
+  });
+
+  it('asks the weeks of the range alone: a lesson before the rast in other weeks does not answer', async () => {
+    // ISO week 34 of 2026 (from 17 August) is even, week 35 odd.
+    given({ rasts: [ASKS], lessons: [after(), before({ recurrence: 'EVEN_WEEKS' })] });
+    await expect(labels({ from: '2026-08-17', to: '2026-08-21' })).resolves.toEqual([]);
+    await expect(labels({ from: '2026-08-24', to: '2026-08-28' })).resolves.toHaveLength(1);
+    // Over both, one of the two weeks misses it.
+    await expect(labels({ from: '2026-08-17', to: '2026-08-28' })).resolves.toHaveLength(1);
+    given({ rasts: [ASKS], lessons: [after(), before({ from: '2025-08-18', to: '2025-12-19' })] });
+    await expect(labels()).resolves.toHaveLength(1);
+  });
+
+  it('asks nothing of a day the frame closes', async () => {
+    reading([{ min: 0, max: 12, day: 1, start: 0, end: 0 }]);
+    given({ rasts: [ASKS], lessons: [after()] });
+    await expect(labels()).resolves.toEqual([]);
+  });
+
+  it('counts a lesson before the school’s lunch only when no lunch window lies in the stretch: else it starts when the class can have eaten', async () => {
+    const late = { ...ASKS, startTime: at('13:00'), endTime: at('13:15') };
+    const afternoon = after({ start: '13:15', end: '14:00' });
+    given({ rasts: [late], lessons: [before(), afternoon] });
+    await expect(labels()).resolves.toEqual([]);
+    // A 30-minute meal in 11:00-12:00: the stretch before the rast starts 11:30.
+    tx.lunchSetting.findUnique.mockResolvedValue({ maxLessonsPerDayPerGroup: null, lunchEnabled: true, lunchStartTime: at('11:00'), lunchEndTime: at('12:00'), lunchMinutes: 30 } as never);
+    tx.$queryRaw.mockResolvedValue([] as never);
+    await expect(labels()).resolves.toHaveLength(1);
+    given({ rasts: [late], lessons: [before({ start: '11:30', end: '12:30' }), afternoon] });
+    tx.lunchSetting.findUnique.mockResolvedValue({ maxLessonsPerDayPerGroup: null, lunchEnabled: true, lunchStartTime: at('11:00'), lunchEndTime: at('12:00'), lunchMinutes: 30 } as never);
+    await expect(labels()).resolves.toEqual([]);
+  });
+});

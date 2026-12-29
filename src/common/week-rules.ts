@@ -35,7 +35,7 @@ function arrivingDays(before: readonly TeachingLesson[], after: readonly Teachin
 }
 
 /** The first week of `before` and `after` together in which `worse` finds something. The weeks are those the two read together (teacher-day.ts weeksOf), inside the year when it is known. */
-function firstWeek<T>(
+export function firstWeek<T>(
   before: readonly TeachingLesson[],
   after: readonly TeachingLesson[],
   year: YearSpan | undefined,

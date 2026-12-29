@@ -1,6 +1,6 @@
 import type { PrismaClient } from '@prisma/client';
 import { readHomePupils, type HomeRow, type RosterBasis } from '../year-rollover/projected-rosters';
-import type { RastRow } from './rasts-for-span';
+import type { AskingRast } from './board-rast-before';
 
 /**
  * What `MasterLessonsService.findConflicts` reads from the database, kept for
@@ -144,7 +144,7 @@ export class ConflictReads {
   }
 
   /** The school's rasts, read once: by the judge (day-rules-judge.ts), or handed over by a caller whose snapshot of the board has read them already (the same fields). */
-  rastsOfSchool(schoolId: string, load: () => Promise<RastRow[]>): Promise<RastRow[]> {
+  rastsOfSchool(schoolId: string, load: () => Promise<AskingRast[]>): Promise<AskingRast[]> {
     return this.once(`rasts|${schoolId}`, load);
   }
 

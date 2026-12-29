@@ -25,8 +25,7 @@ import { BOARD_KEPT_SELECT, BOARD_POST_SELECT, VIEW_SELECT, countedPostsOf, kept
 import { ACADEMIC_YEAR_NOT_FOUND, TEACHING_POST_NOT_FOUND } from '../common/problems';
 import { lessonsOfHalves } from '../common/halves';
 import { lessonRefusedConflict } from '../calendar/lesson-refusal';
-import { weekRuleParams } from '../swaps/swap-context';
-import { logDaysRefusal, weekRulesBroughtByWrite } from '../swaps/week-rules-of-a-write';
+import { broughtParams, logDaysRefusal, weekRulesBroughtByWrite } from '../swaps/week-rules-of-a-write';
 import { readHandoverHistory } from '../teacher-handover/handover-history.read';
 
 /*
@@ -196,7 +195,7 @@ export class BoardTrayService {
         const worse = await weekRulesBroughtByWrite(tx, user, dto.academicYearId, [result.lesson], new Map());
         if (worse !== null) {
           if (worse.code === 'TEACHER_DAYS') shutByDays.add(worse.teacherId);
-          throw lessonRefusedConflict([{ verdict: { refusals: [{ reason: worse.code, params: weekRuleParams(worse) }] } }]);
+          throw lessonRefusedConflict([{ verdict: { refusals: [{ reason: worse.code, params: broughtParams(worse) }] } }]);
         }
       }
       await run?.record(tx, { laid: [result.lesson.id], moved: [] });

@@ -8,11 +8,12 @@ import { gradeSpanOf } from '../optimization/room-eligibility';
 import type { OtherSchoolHold } from '../optimization/other-school-holds';
 import { meetOnlyInClosedWeeks, type ClosedWeeks } from '../calendar/school-weeks';
 import { capWeeksFor, capWeeksOfYear, dayCapPassed, type CapLesson, type CapWeek } from '../calendar/board-day-cap';
+import { askedStretchesOf, asksALessonBefore, firstAskedEnd, lessonBeforeLost, liesBefore, runsEveryWeek, type AskedStretch } from '../calendar/board-rast-before';
 import { rastBlocksOf, rastHit, rastTaken, type RastBlock } from '../calendar/board-rasts';
 import { boardCodeOf, indexSittings, type BoardFacts } from './board-rules';
 import { corridorOfSpan, marginPastTheDay } from './changeover';
 import { lunchBreakRuleOfData, type LunchBreakRule } from './lunch-break';
-import type { GapConstraint, GapSpan } from './swap-gaps';
+import { frameWindow, type GapConstraint, type GapSpan } from './swap-gaps';
 import { buildSoftMeasure, type SoftMeasure } from './swap-soft';
 import type { PlacementLock } from '../common/placement-locks';
 import type { SwapData } from './swap-snapshot';
@@ -72,9 +73,21 @@ export type WeekRuleBreach =
 /** The flat params a breach is said with. The days a week are a limit of the teacher's post (HR data): no figure of it, for any reader. */
 export const weekRuleParams = (breach: WeekRuleBreach): Record<string, number> => (breach.code === 'TEACHER_DAY_MINUTES' ? { cap: breach.worse.cap } : {});
 
+/** A group whose day the landings leave without a lesson before a rast that asks for one (board-rast-before.ts). */
+export interface RastBeforeBreach {
+  groupId: string;
+  dayOfWeek: number;
+  rast: string;
+}
+
+/** A breach and the stretch that wants a lesson: what a repair needs to know where to put one (board-fill/fill-rast.ts). */
+export interface RastLoss extends RastBeforeBreach {
+  stretch: AskedStretch;
+}
+
 /** A lesson and where it goes, as much of it as the week's rules read: the board's landing, or a lesson a write has laid. */
 export interface WeekLanding {
-  lesson: Pick<SwapLesson, 'id' | 'teacherId' | 'coTeacherId' | 'studentGroupId' | 'subjectId' | 'recurrence' | 'startDate' | 'endDate'>;
+  lesson: Pick<SwapLesson, 'id' | 'teacherId' | 'coTeacherId' | 'studentGroupId' | 'extraGroupIds' | 'subjectId' | 'recurrence' | 'startDate' | 'endDate'>;
   to: SwapSlot;
 }
 
@@ -117,6 +130,23 @@ export class SwapContext {
   private capWeeksOfTheYear: readonly CapWeek[] | null | undefined;
   /** Made when first asked; null at a school with no rule of either kind, which then pays nothing for them. */
   private weekFactsOfTheWorld: WeekFacts | null | undefined;
+  /** Whether any rast asks for a lesson before it: without one nothing of that is asked. */
+  private readonly asksBefore: boolean;
+  /** `years|weekday` -> what the rasts ask of those years' day, made when first asked. */
+  private readonly stretches = new Map<string, AskedStretch[]>();
+  /** `group|weekday` -> every lesson that stands there, the förläggningar not written in as lessons with them; made when first asked. */
+  private groupDays: Map<string, TeachingLesson[]> | null = null;
+  /** The relation of pupils as the rosters give it, for the rast rule: made when first asked, at a school where the prune keeps none (`sharing`). */
+  private pupilSharing: Map<string, string[]> | null = null;
+  /** The pairs the halves add to it (class-halves.ts), and the year's classes: of the same rule, made with it. */
+  private halfSharing: Map<string, string[]> | null = null;
+  private classIds: ReadonlySet<string> | null = null;
+  /** `group` -> the group and every group that holds a pupil of it, made when first asked. */
+  private readonly sharerSets = new Map<string, ReadonlySet<string>>();
+  /** `group`, by weekday -> what stands there of the group and of those that share its pupils, each lesson once; made when first asked. */
+  private readonly sharedDays = new Map<string, TeachingLesson[][]>();
+  /** The earliest a rast that asks for a lesson before it ends: a move that lands before it and takes nothing away loses none. */
+  private readonly firstAskedEnd: number;
   private readonly gapConstraints: GapConstraint[];
   /** The lessons the school plans that stand nowhere yet (the constructor's `unplaced`). */
   private readonly unplacedIds: ReadonlySet<string>;
@@ -165,6 +195,8 @@ export class SwapContext {
     } = {},
   ) {
     this.closedWeeks = options.closedWeeks ?? null;
+    this.asksBefore = asksALessonBefore(data.rasts);
+    this.firstAskedEnd = firstAskedEnd(data.rasts);
     this.sharedRooms = options.sharedRooms ?? new Set();
     const unplaced = options.unplaced ?? [];
     const everyLesson = [...data.lessons, ...unplaced];
@@ -561,7 +593,10 @@ export class SwapContext {
       (own || !countDay || this.dayCapPassedBy([{ lesson, to }], gone).length === 0 ? null : 'DAY_CAP') ??
       (this.holdsAt(lesson, to).length > 0 ? 'OTHER_SCHOOL' : null) ??
       // The post's ämnesfördelning and the teachers' days, held for the machine's proposals as the cap is, and over the whole move as the cap is (`countDay`).
-      (own || !countDay || this.standsAt(lesson, to) ? null : (this.weekRulesPassedBy([{ lesson, to }], gone)?.code ?? null))
+      (own || !countDay || this.standsAt(lesson, to) ? null : (this.weekRulesPassedBy([{ lesson, to }], gone)?.code ?? null)) ??
+      // The lesson a rast asks before it, asked of a landing only when it is the whole move. With others gone and not yet landed a day lacks what the next landing brings it: unlike the
+      // counts above, taking lessons away breaks this one, so a longer move is asked it as one (countedRefusal).
+      (own || !countDay || this.standsAt(lesson, to) || [...gone].some((id) => id !== lesson.id) || this.rastBeforeLost([{ lesson, to }], gone) === null ? null : 'RAST_BEFORE')
     );
   }
 
@@ -631,15 +666,7 @@ export class SwapContext {
     };
     for (const lesson of data.lessons) hold(teachingLessonOf(lesson, lesson), lesson.studentGroupId, lesson.subjectId, [lesson.teacherId, lesson.coTeacherId]);
     for (const row of this.unwrittenPlacements()) {
-      const entry: TeachingLesson = {
-        id: row.id,
-        dayOfWeek: row.dayOfWeek,
-        startMinutes: row.startMinutes,
-        endMinutes: row.endMinutes,
-        recurrence: row.window?.recurrence ?? 'ALL_WEEKS',
-        startDate: row.window?.startDate ?? null,
-        endDate: row.window?.endDate ?? null,
-      };
+      const entry = teachingLessonOfRow(row);
       for (const groupId of row.groupIds) hold(entry, groupId, row.subjectId, [row.teacherId ?? null, row.coTeacherId ?? null]);
     }
     return (this.weekFactsOfTheWorld = { posts, teachers });
@@ -660,10 +687,135 @@ export class SwapContext {
     });
   }
 
-  /** Why the landings, as ONE move, would not be a proposal's: the day's cap, a post's ämnesfördelning or a teacher's day. Null when they bring none past. */
-  countedRefusal(landings: readonly Landing[], leaving: ReadonlySet<string>): 'DAY_CAP' | WeekRuleBreach['code'] | null {
+  /**
+   * Why the landings, as ONE move, would not be a proposal's: the day's cap, a post's ämnesfördelning, a teacher's day or a lesson before a rast. Null when they bring none past.
+   *
+   * `whole` false: lessons in `leaving` are lifted and not yet put down (a look at what stands in a time's way). The counts only grow with what stands, so they are asked all the same.
+   * The lesson before a rast is not: a lifted lesson put down somewhere else before the rast may be that lesson, so it is asked of a whole move only.
+   */
+  countedRefusal(landings: readonly Landing[], leaving: ReadonlySet<string>, whole = true): 'DAY_CAP' | WeekRuleBreach['code'] | 'RAST_BEFORE' | null {
     if (this.dayCapPassedBy(landings, leaving).length > 0) return 'DAY_CAP';
-    return this.weekRulesPassedBy(landings, leaving)?.code ?? null;
+    return this.weekRulesPassedBy(landings, leaving)?.code ?? (!whole || this.rastBeforeLost(landings, leaving) === null ? null : 'RAST_BEFORE');
+  }
+
+  /**
+   * The first group whose day the landings leave with no lesson before a rast that asks for one, the lessons in `leaving` gone from where they stood, or null. A group's day holds its own
+   * lessons and those of every group that shares a pupil with it, as the generator reads it (board-rast-before.ts). A later lesson can give what an earlier one took, so this is asked of
+   * a whole move and never landing by landing.
+   */
+  rastBeforeLost(landings: readonly WeekLanding[], leaving: ReadonlySet<string>): RastBeforeBreach | null {
+    const first = this.lossesBefore(landings, leaving).next();
+    if (first.done) return null;
+    const { groupId, dayOfWeek, rast } = first.value;
+    return { groupId, dayOfWeek, rast };
+  }
+
+  /** Every group's day the landings bring to miss a lesson before a rast, as one move: each with the stretch that wants it. */
+  rastLosses(landings: readonly WeekLanding[], leaving: ReadonlySet<string>): RastLoss[] {
+    return [...this.lossesBefore(landings, leaving)];
+  }
+
+  private *lossesBefore(landings: readonly WeekLanding[], leaving: ReadonlySet<string>): Generator<RastLoss, void> {
+    if (!this.asksBefore || landings.length === 0) return;
+    const gone: SwapLesson[] = [];
+    for (const id of leaving) {
+      const lesson = this.unplacedIds.has(id) ? undefined : this.lessonById.get(id);
+      if (lesson) gone.push(lesson);
+    }
+    if (gone.length === 0 && landings.every(({ to }) => to.startMinutes < this.firstAskedEnd)) return;
+    /** weekday -> the groups whose day the move can change. */
+    const touched = new Map<number, Set<string>>();
+    const touch = (groups: readonly string[], dayOfWeek: number) => {
+      let found = touched.get(dayOfWeek);
+      if (!found) touched.set(dayOfWeek, (found = new Set()));
+      for (const groupId of groups) for (const reached of this.sharersOf(groupId)) found.add(reached);
+    };
+    for (const { lesson, to } of landings) touch([lesson.studentGroupId, ...lesson.extraGroupIds], to.dayOfWeek);
+    for (const lesson of gone) touch([lesson.studentGroupId, ...lesson.extraGroupIds], lesson.dayOfWeek);
+    const classes = (this.classIds ??= new Set(this.data.groups.filter((group) => group.kind === 'CLASS').map((group) => group.id)));
+    for (const [dayOfWeek, groupIds] of touched) for (const groupId of groupIds) {
+      // The rule is the CLASS's, as the generator asks it (scheduler_solver.py `_add_rast_ordering_constraints` goes over `request.groups`, the classes): a teaching group's and a
+      // half's lessons count for the classes of their pupils, and neither is asked anything of its own.
+      if (!classes.has(groupId)) continue;
+      const stretches = this.stretchesFor(groupId, dayOfWeek);
+      if (stretches.length === 0) continue;
+      const members = this.sharersOf(groupId);
+      const holds = (lesson: { studentGroupId: string; extraGroupIds: readonly string[] }) => [lesson.studentGroupId, ...lesson.extraGroupIds].some((id) => members.has(id));
+      const arriving = landings.filter(({ lesson, to }) => to.dayOfWeek === dayOfWeek && holds(lesson));
+      // A break is lost only by a lesson that arrives after it, or one that leaves the stretch before it: every other day is as it was.
+      const asked = stretches.filter(
+        (stretch) =>
+          arriving.some(({ to }) => to.startMinutes >= stretch.after) ||
+          gone.some((lesson) => lesson.dayOfWeek === dayOfWeek && lesson.startMinutes >= stretch.from && lesson.endMinutes <= stretch.to && holds(lesson)),
+      );
+      const before = this.lessonsSharedDay(groupId, dayOfWeek);
+      // A lesson that stays, runs every week and lies before the rast holds the stretch in each of them: the day need not be put together.
+      const open = asked.filter((stretch) => !before.some((lesson) => !leaving.has(lesson.id) && runsEveryWeek(lesson) && liesBefore(stretch, lesson)));
+      if (open.length === 0) continue;
+      const after = [...before.filter((lesson) => !leaving.has(lesson.id)), ...arriving.map(({ lesson, to }) => teachingLessonOf(lesson, to))];
+      // Each stretch on its own, so that a day that loses the lesson before both its rasts is told of both.
+      for (const stretch of open) {
+        if (lessonBeforeLost([stretch], before, after, this.data.year)) yield { groupId, dayOfWeek, rast: stretch.rast, stretch };
+      }
+    }
+  }
+
+  private lessonsSharedDay(groupId: string, dayOfWeek: number): readonly TeachingLesson[] {
+    let days = this.sharedDays.get(groupId);
+    if (!days) this.sharedDays.set(groupId, (days = []));
+    let found = days[dayOfWeek];
+    if (!found) {
+      const once = new Map<string, TeachingLesson>();
+      for (const member of this.sharersOf(groupId)) for (const lesson of this.lessonsOfGroupDay(member, dayOfWeek)) once.set(lesson.id, lesson);
+      days[dayOfWeek] = found = [...once.values()];
+    }
+    return found;
+  }
+
+  /** The group and every group that holds a pupil of it, a class and its halves among them before anyone is placed (class-halves.ts): the generator's groupConflicts. */
+  sharersOf(groupId: string): ReadonlySet<string> {
+    let found = this.sharerSets.get(groupId);
+    if (!found) {
+      const sharing = this.sharing ?? (this.pupilSharing ??= sharingOf(this.data));
+      const halves = (this.halfSharing ??= pairedBy(this.data.rosters.halfPairs));
+      this.sharerSets.set(groupId, (found = new Set([groupId, ...(sharing.get(groupId) ?? []), ...(halves.get(groupId) ?? [])])));
+    }
+    return found;
+  }
+
+  private stretchesFor(groupId: string, dayOfWeek: number): AskedStretch[] {
+    const span = this.spans.get(groupId);
+    if (!span) return [];
+    const key = `${span[0]}-${span[1]}|${dayOfWeek}`;
+    let found = this.stretches.get(key);
+    if (!found) {
+      found = askedStretchesOf({
+        rasts: this.data.rasts ?? [],
+        years: { min: span[0], max: span[1] },
+        dayOfWeek,
+        frame: frameWindow(this.data.frames, span, dayOfWeek),
+        lunch: this.data.lunch,
+        servings: this.data.servings,
+      });
+      this.stretches.set(key, found);
+    }
+    return found;
+  }
+
+  private lessonsOfGroupDay(groupId: string, dayOfWeek: number): readonly TeachingLesson[] {
+    if (this.groupDays === null) {
+      const days = new Map<string, TeachingLesson[]>();
+      const hold = (group: string, entry: TeachingLesson) => {
+        const key = `${group}|${entry.dayOfWeek}`;
+        const list = days.get(key);
+        if (list) list.push(entry);
+        else days.set(key, [entry]);
+      };
+      for (const lesson of this.data.lessons) for (const group of [lesson.studentGroupId, ...lesson.extraGroupIds]) hold(group, teachingLessonOf(lesson, lesson));
+      for (const row of this.unwrittenPlacements()) for (const group of row.groupIds) hold(group, teachingLessonOfRow(row));
+      this.groupDays = days;
+    }
+    return this.groupDays.get(`${groupId}|${dayOfWeek}`) ?? [];
   }
 
   /** Whether the lesson stands at `to` already: a change that takes it nowhere (another room) lays it on nothing it did not lie on. */
@@ -877,6 +1029,19 @@ export class SwapContext {
   }
 }
 
+/** A förläggning with a room that is not written in as a lesson, as the breach functions read it. */
+function teachingLessonOfRow(row: PlacementLock): TeachingLesson {
+  return {
+    id: row.id,
+    dayOfWeek: row.dayOfWeek,
+    startMinutes: row.startMinutes,
+    endMinutes: row.endMinutes,
+    recurrence: row.window?.recurrence ?? 'ALL_WEEKS',
+    startDate: row.window?.startDate ?? null,
+    endDate: row.window?.endDate ?? null,
+  };
+}
+
 /** A lesson where it stands or lands, as the breach functions read it. */
 function teachingLessonOf(lesson: WeekLanding['lesson'], at: SwapSlot): TeachingLesson {
   return {
@@ -900,6 +1065,16 @@ function asLandings(landings: readonly Landing[]) {
       ? { window: { startDate: lesson.startDate, endDate: lesson.endDate, recurrence: lesson.recurrence } }
       : {}),
   }));
+}
+
+/** group -> the groups it is paired with. */
+function pairedBy(pairs: readonly (readonly [string, string])[]): Map<string, string[]> {
+  const out = new Map<string, string[]>();
+  for (const [first, second] of pairs) {
+    out.set(first, [...(out.get(first) ?? []), second]);
+    out.set(second, [...(out.get(second) ?? []), first]);
+  }
+  return out;
 }
 
 /** group -> the other groups holding at least one of its pupils, from the rosters the clash rule reads. */

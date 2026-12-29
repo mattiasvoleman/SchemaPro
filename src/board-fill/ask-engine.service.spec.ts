@@ -293,6 +293,14 @@ describe('AskEngineService', () => {
       expect(fill.judgeLaid.mock.calls[0]![4]).toEqual([{ key: keyOf(two[0]!), dayOfWeek: 2, startMinutes: 600, endMinutes: 660, roomId: null }]);
     });
 
+    it('says no longer held a brick the judge refuses after all: the page takes in what is named as held and no more', async () => {
+      proxy.callAiEngine.mockResolvedValue({ status: 'OPTIMAL', lessons: [heldLesson, laid(2, '10:00:00', '11:00:00'), laid(4, '09:00:00', '10:00:00')] });
+      fill.judgeLaid.mockResolvedValueOnce({ placed: [], refused: [{ brick: two[0]!, refusals: [{ reason: 'RAST_BEFORE', params: { className: 'C1', rast: 'Rasten' } }] }] });
+      const answer = await service.ask({ ...dto, hold }, asAdmin);
+      expect(answer.holding).toEqual([]);
+      expect(answer.refused.map((entry) => entry.brick.key)).toEqual([keyOf(two[0]!)]);
+    });
+
     it('names a held brick in the proof by its key, so that the page can say "the lessons the fill laid stand in the way"', async () => {
       const line = { code: 'PLACED_LESSON_IN_THE_WAY_ANY_ROOM', params: { requirement: ANON_POST, day: 2, start: '10:00', end: '11:00' } };
       proxy.callAiEngine.mockResolvedValue({ status: 'INFEASIBLE', lessons: [], conflicts: { summary: 's', summaryCode: 'S', summaryParams: {}, conflicts: [line] } });

@@ -49,8 +49,8 @@ describe("anvandarmanual 5.3, Lägg det som går: the choice to move lessons tha
     expect(sv.fillDialog.reasons.NO_ROOM).toContain("ingen ledig sal");
     expect(sv.fillDialog.reasons.JUDGE).toContain("inga tider som kontrollen släppte igenom");
     expect(MANUAL).toContain("de brickor som blev över av skälen ingen ledig tid, ingen ledig sal och inga tider som kontrollen släppte igenom");
-    expect(SERVICE.indexOf("await planFill(")).toBeGreaterThan(-1);
-    expect(SERVICE.indexOf("await fillByMoving(")).toBeGreaterThan(SERVICE.indexOf("await planFill("));
+    expect(SERVICE.indexOf("await planSingles(")).toBeGreaterThan(-1);
+    expect(SERVICE.indexOf("await fillByMoving(")).toBeGreaterThan(SERVICE.indexOf("await planSingles("));
   });
 
   it("says which lessons are never moved, as Ta in refuses them, and that a lesson that is moved is locked, as a hand edit locks it", () => {
