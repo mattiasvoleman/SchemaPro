@@ -354,6 +354,29 @@ MESSAGES: dict[str, str] = {
     # the groups that may never overlap with it fit the time the frames and the
     # locks leave them without the maximum and not with it — a count, no week
     # solved either way; 0, nothing could be measured.
+    # A timetable that came back with a class over the maximum on a day: only a
+    # day with a locked lesson can (_naming_days_over).
+    "GROUP_DAILY_MAXIMUM_PASSED_SUMMARY": (
+        "{gaveWay, select, 1 {With the locked lessons counted no timetable was found within "
+        "{maxPerDay} lessons a day, so the week is laid without them in the count. } other {}}"
+        "{count, plural, one {# class day is} other {# class days are}} over the maximum of "
+        "{maxPerDay} lessons a day. The locked lessons stay where they are."
+    ),
+    "GROUP_DAILY_MAXIMUM_UNCOUNTED_SUMMARY": (
+        "{count, plural, one {# class day is} other {# class days are}} over the maximum of "
+        "{maxPerDay} lessons a day. In a week of more than {limit} lessons to place, the locked "
+        "lessons are not counted toward the maximum. They stay where they are."
+    ),
+    "GROUP_DAILY_MAXIMUM_PASSED_NO_ROOM": (
+        "{day, select, 1 {Monday} 2 {Tuesday} 3 {Wednesday} 4 {Thursday} 5 {Friday} 6 {Saturday} 7 {Sunday} other {Day {day}}}: "
+        "{count, plural, one {# lesson} other {# lessons}}, {locked} of them locked. "
+        "At most {maxPerDay} a day is set, and the group's lessons do not fit within that beside its locked ones."
+    ),
+    "GROUP_DAILY_MAXIMUM_PASSED": (
+        "{day, select, 1 {Monday} 2 {Tuesday} 3 {Wednesday} 4 {Thursday} 5 {Friday} 6 {Saturday} 7 {Sunday} other {Day {day}}}: "
+        "{count, plural, one {# lesson} other {# lessons}}, {locked} of them locked. "
+        "At most {maxPerDay} a day is set."
+    ),
     "GROUP_DAILY_MAXIMUM_CANNOT_BE_KEPT": (
         "The school rules allow at most {maxPerDay, plural, one {# lesson} other {# lessons}} a "
         "day for each class and teaching group. {measured, select, 1 {That maximum is what "
@@ -700,6 +723,17 @@ MESSAGES: dict[str, str] = {
         "the new timetable gives them lessons that day. A wish is weighed against the rest of "
         "the week and gives way where keeping it would cost more."
     ),
+    # Sent by the GATEWAY after a run that worked: a night two of the school's
+    # own locked lessons already leave short of a teacher's rest. The week is
+    # laid and that night made no shorter (_add_teacher_rest), so it is a note
+    # beside a result; the teacher is named in resourceNames, as for a wish.
+    "TEACHER_REST_SHORT_BY_LOCKS": (
+        "Locked lessons leave a teacher less than the {minutes} minutes of rest their work rule "
+        "asks between {day, select, 1 {Monday and Tuesday} 2 {Tuesday and Wednesday} 3 {Wednesday "
+        "and Thursday} 4 {Thursday and Friday} other {day {day} and the next}}{weeks, select, ODD "
+        "{ in odd weeks} EVEN { in even weeks} other {}}. The week is laid, and that night was not "
+        "made shorter."
+    ),
     # Sent by the GATEWAY after a run that worked: a teacher the generator did
     # not manage to keep within their limit on teaching in a row (Sammanhängande
     # undervisning, 20261218090000). A note beside a result and never a refusal
@@ -769,6 +803,18 @@ MESSAGES: dict[str, str] = {
         "{role, select, CO_TEACHER {The co-teacher} other {The teacher}} of {requirement} "
         "now teaches on more days a week than their post allows. The days are shown to the "
         "principal, a full administrator and anyone with HR read access."
+    ),
+    "TEACHER_LUNCH_TAKEN": (
+        "{role, select, CO_TEACHER {The co-teacher} other {The teacher}} of {requirement} now "
+        "has no {minutes}-minute lunch inside the window of their working-time rule on "
+        "{day, select, 1 {Monday} 2 {Tuesday} 3 {Wednesday} 4 {Thursday} 5 {Friday} "
+        "6 {Saturday} 7 {Sunday} other {day {day}}}."
+    ),
+    "TEACHER_REST_TOO_SHORT": (
+        "{role, select, CO_TEACHER {The co-teacher} other {The teacher}} of {requirement} now "
+        "rests less than the {minutes} minutes their working-time rule asks between "
+        "{day, select, 1 {Monday and Tuesday} 2 {Tuesday and Wednesday} "
+        "3 {Wednesday and Thursday} 4 {Thursday and Friday} other {day {day} and the next}}."
     ),
 
     # ---- Ämnesfördelning: how a requirement's lessons spread ------------
@@ -1064,6 +1110,47 @@ MESSAGES: dict[str, str] = {
         "{the class's lunch} other {the stage's time frame and the class's lunch}} on purpose: the "
         "exemption was for the time it had, and ended when the time, the lock or the tray changed. "
         "Answer Add anyway again if it should stand there."
+    ),
+    # Sent by the GATEWAY beside a hand edit that takes a class's lunch break of the
+    # week as it stands and not of the lessons Generera keeps (lunch-break.ts): the
+    # engine would lay the unlocked lessons again, so the edit goes through. A
+    # warning, never a refusal; the refusal it would be is LUNCH_LOCKED_LESSONS_LEAVE_NO_BREAK.
+    "LUNCH_BREAK_TAKEN": (
+        "{noBreak, select, 1 {{className} has no lunch break {day, select, 1 {on Monday} 2 {on "
+        "Tuesday} 3 {on Wednesday} 4 {on Thursday} 5 {on Friday} other {on day {day}}}{dated, "
+        "select, 1 {{periodMany, select, 1 { from {periodFrom} (in several parts of the year)} "
+        "other { during {periodFrom}–{periodTo}}}} other {}}: the lessons of the day{also, select, "
+        "closed { and the class's closed hours} declared { and the frame time} served { and the "
+        "sittings} closed_declared { and the class's closed hours and the frame time} closed_served "
+        "{ and the class's closed hours and the sittings} declared_served { and the frame time and "
+        "the sittings} closed_declared_served { and the class's closed hours, the frame time and "
+        "the sittings} other {}} leave no {minutes} free minutes between {windowStart} and "
+        "{windowEnd}} other {{className} has a lesson on its lunch sitting{dated, select, 1 "
+        "{{periodMany, select, 1 { from {periodFrom} (in several parts of the year)} other { during "
+        "{periodFrom}–{periodTo}}}} other {}}}}. Generera may move the lessons that are not locked, "
+        "but in the week as it stands the class has no break."
+    ),
+    # Sent by the GATEWAY beside a hand edit that lays a lesson on a rast of the
+    # class's years, or brings a day past Max lektioner per dag (day-rules-judge.ts):
+    # the board's proposals are refused both and a person's own change is told.
+    # Warnings, never refusals.
+    "LESSON_ON_RAST": (
+        "The lesson lies on a break of {className} {day, select, 1 {on Monday} 2 {on Tuesday} 3 "
+        "{on Wednesday} 4 {on Thursday} 5 {on Friday} other {on day {day}}}: {rast} {start}–{end}. "
+        "Generera lays no lesson on a break, but a locked lesson stays there."
+    ),
+    # Sent by the GATEWAY beside a hand edit that leaves a class's day with a
+    # lesson after a rast that asks for one before it, and none before it
+    # (week-rules-of-a-write.ts). A warning, never a refusal.
+    "NO_LESSON_BEFORE_RAST": (
+        "{className} has a lesson after the break {rast} {day, select, 1 {on Monday} 2 {on Tuesday} "
+        "3 {on Wednesday} 4 {on Thursday} 5 {on Friday} other {on day {day}}} but none before it, "
+        "though the break requires one. Generera keeps the requirement when it lays the week."
+    ),
+    "DAY_CAP_PASSED": (
+        "{className} has {count, plural, one {# lesson} other {# lessons}} {day, select, 1 {on "
+        "Monday} 2 {on Tuesday} 3 {on Wednesday} 4 {on Thursday} 5 {on Friday} other {on day "
+        "{day}}}, more than the school's maximum of {cap} a day."
     ),
     # Sent by the GATEWAY beside a hand edit that leaves a teacher, or the pupils
     # of a lesson, less time between two lessons at different skolområden than

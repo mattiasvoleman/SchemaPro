@@ -65,12 +65,31 @@ export function placementRefusalText(reason: PlacementRefusalReason, params?: Pl
         const what = params['merged'] !== undefined ? 'sammanslagningen' : params['cut'] !== undefined ? 'delningen' : 'lektionen';
         // `also`: the class's own reservations and the stage's frame take part (class-lunch.ts `causes`), and are said with the lesson.
         const also = ({ closed: ' och klassens stängda timmar', declared: ' och ramtiden', served: ' och sittningarna', closed_declared: ' och klassens stängda timmar och ramtiden', closed_served: ' och klassens stängda timmar och sittningarna', declared_served: ' och ramtiden och sittningarna', closed_declared_served: ' och klassens stängda timmar, ramtiden och sittningarna' } as Record<string, string>)[String(params['also'])] ?? '';
-        return `${params['className']} får ingen lunchrast på ${DAYS[Number(params['day'])] ?? 'dagen'}${periodText(params)}: ${what}${also} lämnar inte ${params['minutes']} minuter ledigt mellan ${params['windowStart']} och ${params['windowEnd']}. Generera lägger inte om veckan så länge det är så, också med Lägg ändå.`;
+        return `${params['className']} får ingen lunchrast på ${DAYS[Number(params['day'])] ?? 'dagen'}${periodText(params)}: ${what}${also} lämnar inte ${params['minutes']} minuter ledigt mellan ${params['windowStart']} och ${params['windowEnd']}${
+          // `board`: only the week as it stands loses it, and the lesson was proposed by the system, which never takes a class's last break (lunch-break.ts).
+          params['board'] !== undefined ? ' när alla lektioner på brädet räknas, och ett förslag tar aldrig en klass sista rast' : '. Generera lägger inte om veckan så länge det är så, också med Lägg ändå'
+        }.`;
       }
       if (params?.['onMeal'] !== undefined) return `Lektionen ligger på lunchen för ${params['className']}${periodText(params)}.`;
       return 'Lektionen ligger på klassens lunch.';
     case 'GRADE_RULE':
       return 'Skolan har stängt den här tiden för klassens årskurs.';
+    case 'RAST':
+      return `${params?.['className'] ?? 'Klassen'} har rast då${params?.['rast'] ? ` (${params['rast']} ${params['start']}–${params['end']})` : ''}.`;
+    case 'DAY_CAP':
+      return `${params?.['className'] ?? 'Klassen'} har redan så många lektioner den dagen som skolan tillåter${params?.['cap'] ? ` (${params['cap']} per dag)` : ''}.`;
+    case 'RAST_BEFORE':
+      return `${params?.['className'] ?? 'Klassen'} skulle sakna en lektion före rasten${params?.['rast'] ? ` ${params['rast']}` : ''}.`;
+    case 'DISTRIBUTION':
+      return 'Ämnets fördelningsregel tillåter inte lektionen den dagen.';
+    case 'TEACHER_DAY_MINUTES':
+      return `Läraren skulle undervisa längre den dagen än arbetstidsregeln tillåter${params?.['cap'] ? ` (${params['cap']} minuter per dag)` : ''}.`;
+    case 'TEACHER_DAYS':
+      return 'Läraren skulle undervisa fler dagar i veckan än tjänsten tillåter.';
+    case 'TEACHER_LUNCH':
+      return `Läraren skulle inte få sin lunch den dagen${params?.['minutes'] ? ` (${params['minutes']} minuter)` : ''}.`;
+    case 'TEACHER_DAILY_REST':
+      return `Läraren skulle få för kort vila mellan två skoldagar${params?.['minutes'] ? ` (${params['minutes']} minuter krävs)` : ''}.`;
     case 'OTHER_SCHOOL':
       return `Läraren eller salen är upptagen vid ${params?.['schools'] ?? 'en annan skola'} den här tiden.`;
   }

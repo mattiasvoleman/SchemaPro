@@ -45,7 +45,7 @@
  * possible and a diff of two exports meaningful.
  *
  * CRC-32 comes from zlib.crc32 (Node 22.2 and later; the repo's engines field
- * is >= 22.12), so no table lives here.
+ * is >= 24), so no table lives here.
  */
 
 import { crc32, deflateRawSync, inflateRawSync } from 'node:zlib';

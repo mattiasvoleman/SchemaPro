@@ -20352,6 +20352,7 @@ INSERT INTO area_gates (tbl, ins, upd, del, rd) VALUES
   ('ExamSittings', '{DRIFT}', '{DRIFT}', '{DRIFT}', '{}'),
   ('Exams', '{DRIFT}', '{DRIFT}', '{DRIFT}', '{}'),
   ('ExternalBookings', '{DRIFT}', '{DRIFT}', '{DRIFT}', '{}'),
+  ('FirstScheduleRuns', '{SCHEMALAGGNING}', '{SCHEMALAGGNING}', '{SCHEMALAGGNING}', '{}'),
   ('FixedCleaningDecisions', '{}', '{}', '{}', '{}'),
   ('FixedCleaningSettings', '{DECIDES}', '{DECIDES}', '{}', '{}'),
   ('FrameTimes', '{PLANERING}', '{PLANERING}', '{PLANERING}', '{}'),
@@ -20452,6 +20453,10 @@ INSERT INTO area_gates (tbl, ins, upd, del, rd) VALUES
   ('TeacherEmploymentLogs', '{}', '{}', '{}', '{}'),
   ('TeacherEmploymentPeriods', '{DECIDES}', '{DECIDES}', '{DECIDES}', '{}'),
   ('TeacherEmployments', '{DECIDES}', '{DECIDES}', '{DECIDES}', '{}'),
+  ('TeacherHandoverItems', '{PLANERING,SCHEMALAGGNING}', '{PLANERING,SCHEMALAGGNING}', '{PLANERING,SCHEMALAGGNING}', '{}'),
+  ('TeacherHandoverPostShares', '{PLANERING,SCHEMALAGGNING}', '{PLANERING,SCHEMALAGGNING}', '{PLANERING,SCHEMALAGGNING}', '{}'),
+  ('TeacherHandoverPosts', '{PLANERING,SCHEMALAGGNING}', '{PLANERING,SCHEMALAGGNING}', '{PLANERING,SCHEMALAGGNING}', '{}'),
+  ('TeacherHandovers', '{PLANERING,SCHEMALAGGNING}', '{PLANERING,SCHEMALAGGNING}', '{PLANERING,SCHEMALAGGNING}', '{}'),
   ('TeacherPublicLabels', '{PUBLICERING}', '{PUBLICERING}', '{PUBLICERING}', '{}'),
   ('TeacherReportingDays', '{}', '{}', '{}', '{}'),
   ('TeacherSubjectQualifications', '{PLANERING}', '{PLANERING}', '{PLANERING}', '{}'),
@@ -61066,6 +61071,8 @@ INSERT INTO tl_want SELECT 'P', v.name, v.owner FROM (VALUES
     ('AssignmentScopeAssessments.assignment_scope_assessments_teacher_own_select', 'STAYS'),
     ('TeacherAbsenceReasons.teacher_absence_reasons_staff_select', 'STAYS'),
     ('TeacherDutySlots.teacher_duty_slots_teacher_own_select', 'STAYS'),
+    ('TeacherHandoverPostShares.teacher_handover_post_shares_staff_select', 'ADMIN_TOO'),
+    ('TeacherHandoverPosts.teacher_handover_posts_staff_select', 'ADMIN_TOO'),
     ('TeacherReportingDays.reporting_days_teacher_select', 'STAYS'),
     ('TeacherSubjectQualifications.teacher_subject_qualifications_staff_select', 'ADMIN_TOO'),
     ('TeacherWorkRules.teacher_work_rules_staff_select', 'ADMIN_TOO'),
@@ -61137,6 +61144,8 @@ INSERT INTO tl_want SELECT 'F', v.name, v.owner FROM (VALUES
     ('app.teaching_requirement_placement_teachers_fit()', 'STAYS'),
     ('app.teaching_requirement_placements_fit()', 'STAYS'),
     ('app.teaching_requirement_shares_fit()', 'STAYS'),
+    ('app.teacher_handover_notify()', 'STAYS'),
+    ('app.teacher_handover_sweep()', 'STAYS'),
     ('app.timetable_validity(p_from date, p_to date, p_year uuid)', 'ADMIN_TOO'),
     ('app.timetable_week_days(p_school uuid, p_kind "PublicScopeKind", p_target uuid, p_from date, p_tz text, p_display "TeacherDisplay", p_meals boolean, p_min_size integer)', 'STAYS'),
     ('sign_in.verdict(p_role "UserRole", p_provider "SignInProvider", p_entra_tenant_id uuid, p_google_hosted_domain text, p_sso_only_for_staff boolean, p_methods text[], p_identities jsonb, p_school_account_age interval)', 'ADMIN_TOO')) AS v(name, owner);
@@ -61164,6 +61173,8 @@ INSERT INTO tl_why VALUES
   ('F', 'app.public_timetable_embed(token_hash text)', 'TEACHER there is PublicScopeKind, the kind of public timetable, not a role'),
   ('F', 'app.push_targets(p_school uuid, p_users uuid[], p_type "NotificationType", p_required boolean)', 'TEACHER_ABSENCE_REPORTED is a notification type, not a role'),
   ('F', 'app.teacher_employment_logs_append_only()', 'TEACHER is in the text of the refusal, not in a test of the role'),
+  ('F', 'app.teacher_handover_notify()', 'TEACHER_HANDOVER_INTERRUPTED and TEACHER_HANDOVER_ABANDONED are error codes, not tests of the role'),
+  ('F', 'app.teacher_handover_sweep()', 'TEACHER_HANDOVER_ABANDONED is an error code, not a test of the role'),
   ('F', 'app.teaching_requirement_placement_teachers_fit()', 'TEACHER there is a reason code of a refusal, not a role'),
   ('F', 'app.teaching_requirement_placements_fit()', 'NO_TEACHER is a reason code of a refusal, not a role'),
   ('F', 'app.teaching_requirement_shares_fit()', 'TEACHER_ON_POST is a reason code of a refusal, not a role'),
@@ -71501,4 +71512,1365 @@ BEGIN
   RAISE NOTICE 'ut 608 (authenticated): % checks', current_setting('ut.checks');
 END $$;
 RESET ROLE;
+ROLLBACK;
+
+-- ---------------------------------------------------------------------------
+-- Section 609: publiceringens kontroll av lunchrasten
+-- (PublicationSettings."gateLunchBreak", 20270410090000).
+--
+-- PUB_LUNCH_BREAK (a class with no lunch break on a weekday in the week that
+-- is published) follows one policy column, WARN until the school chooses. In
+-- the matrix school, whose settings row the fixtures wrote naming nothing:
+--
+--   * the column is "PublishGateMode" NOT NULL DEFAULT 'WARN' with its comment,
+--     and each role holds on it what it holds on the gate before it;
+--   * every row reads WARN: no school chose anything by migrating;
+--   * the upsert the gateway writes sets it, an upsert that names another gate
+--     leaves it, REFUSE moves no other gate, and NULL or another value is
+--     refused;
+--   * an administrator without PUBLICERING reads it and is refused a change, a
+--     teacher reads no row, and another school's administrator neither reads
+--     nor reaches it.
+-- ---------------------------------------------------------------------------
+
+BEGIN;
+SELECT set_config('request.jwt.claims', json_build_object('sub', '00000000-0000-4000-8000-000000000105')::text, true);
+
+CREATE FUNCTION pg_temp.lb_refusal(statement text) RETURNS text LANGUAGE plpgsql AS $$
+DECLARE st text;
+BEGIN
+  EXECUTE statement;
+  RETURN 'none';
+EXCEPTION WHEN OTHERS THEN
+  GET STACKED DIAGNOSTICS st = RETURNED_SQLSTATE;
+  RETURN st;
+END $$;
+
+DO $$
+DECLARE
+  school uuid := app.current_school_id();
+  col record;
+  r record;
+  got text;
+BEGIN
+  IF app.current_user_role() IS DISTINCT FROM 'SCHOOL_ADMIN' OR NOT app.current_user_may('PUBLICERING', true)
+     OR (SELECT slug FROM "Schools" WHERE id = school) IS DISTINCT FROM 'rls-roller-school' THEN
+    RAISE EXCEPTION 'gate lunch break: expected the matrix school''s full administrator, who writes PUBLICERING';
+  END IF;
+
+  SELECT a.attnotnull AS not_null, format_type(a.atttypid, a.atttypmod) AS type_name,
+         pg_get_expr(d.adbin, d.adrelid) AS default_value, col_description(a.attrelid, a.attnum) AS comment
+    INTO col
+    FROM pg_attribute a
+    LEFT JOIN pg_attrdef d ON d.adrelid = a.attrelid AND d.adnum = a.attnum
+   WHERE a.attrelid = '"PublicationSettings"'::regclass AND a.attname = 'gateLunchBreak' AND NOT a.attisdropped;
+  IF col IS NULL OR NOT col.not_null OR col.type_name <> '"PublishGateMode"'
+     OR col.default_value IS DISTINCT FROM '''WARN''::"PublishGateMode"'
+     OR col.comment IS NULL OR col.comment NOT LIKE 'Publiceringen frågar om lunchrasten (20270410090000):%' THEN
+    RAISE EXCEPTION 'gate lunch break: PublicationSettings.gateLunchBreak is not "PublishGateMode" NOT NULL default WARN with its comment: %', row_to_json(col);
+  END IF;
+
+  FOR r IN
+    SELECT ro.rolname, p.privilege
+      FROM pg_roles ro
+      CROSS JOIN unnest(ARRAY['SELECT', 'INSERT', 'UPDATE', 'REFERENCES']) AS p(privilege)
+     WHERE ro.rolname IN ('app_authenticated', 'authenticated', 'anon', 'service_role')
+  LOOP
+    IF has_column_privilege(r.rolname, '"PublicationSettings"', 'gateLunchBreak', r.privilege)
+       IS DISTINCT FROM has_column_privilege(r.rolname, '"PublicationSettings"', 'gateDeviations', r.privilege) THEN
+      RAISE EXCEPTION 'gate lunch break: % holds % on gateLunchBreak as it does not on gateDeviations', r.rolname, r.privilege;
+    END IF;
+  END LOOP;
+
+  IF NOT EXISTS (SELECT 1 FROM "PublicationSettings" WHERE "schoolId" = school) THEN
+    RAISE EXCEPTION 'gate lunch break: the matrix school has no settings row; fixtures did not run';
+  END IF;
+  IF EXISTS (SELECT 1 FROM "PublicationSettings" WHERE "gateLunchBreak" <> 'WARN') THEN
+    RAISE EXCEPTION 'gate lunch break: a settings row reads a policy nobody chose';
+  END IF;
+
+  -- The gateway's write: INSERT … ON CONFLICT DO UPDATE with the gates the body named. No other gate moves.
+  UPDATE "PublicationSettings" SET "gateOtherSchool" = 'WARN', "gateDeviations" = 'WARN' WHERE "schoolId" = school;
+  INSERT INTO "PublicationSettings" ("schoolId", "gateLunchBreak") VALUES (school, 'REFUSE')
+  ON CONFLICT ("schoolId") DO UPDATE SET "gateLunchBreak" = EXCLUDED."gateLunchBreak";
+  IF NOT (SELECT "gateLunchBreak" = 'REFUSE' AND "gateOtherSchool" = 'WARN' AND "gateDeviations" = 'WARN'
+            FROM "PublicationSettings" WHERE "schoolId" = school) THEN
+    RAISE EXCEPTION 'gate lunch break: the upsert did not set REFUSE, or moved another gate';
+  END IF;
+  -- A body that names another gate leaves this one where it was.
+  INSERT INTO "PublicationSettings" ("schoolId", "gateDeviations") VALUES (school, 'REFUSE')
+  ON CONFLICT ("schoolId") DO UPDATE SET "gateDeviations" = EXCLUDED."gateDeviations";
+  IF NOT (SELECT "gateLunchBreak" = 'REFUSE' AND "gateDeviations" = 'REFUSE' FROM "PublicationSettings" WHERE "schoolId" = school) THEN
+    RAISE EXCEPTION 'gate lunch break: an upsert that names another gate moved this one';
+  END IF;
+
+  got := pg_temp.lb_refusal(format('UPDATE "PublicationSettings" SET "gateLunchBreak" = NULL WHERE "schoolId" = %L', school));
+  IF got <> '23502' THEN RAISE EXCEPTION 'gate lunch break: NULL was not refused by NOT NULL: %', got; END IF;
+  got := pg_temp.lb_refusal(format('UPDATE "PublicationSettings" SET "gateLunchBreak" = ''IGNORE'' WHERE "schoolId" = %L', school));
+  IF got <> '22P02' THEN RAISE EXCEPTION 'gate lunch break: a value outside the enum was not refused: %', got; END IF;
+  UPDATE "PublicationSettings" SET "gateLunchBreak" = 'WARN', "gateDeviations" = 'WARN' WHERE "schoolId" = school;
+END $$;
+SELECT set_config('app.lb_609_school', app.current_school_id()::text, true);
+
+-- Who writes it follows PUBLICERING, as the rest of the row does.
+DO $$
+DECLARE
+  who text;
+  n bigint;
+  msg text;
+  school uuid := current_setting('app.lb_609_school')::uuid;
+  writes boolean;
+  saw_writer boolean := false;
+  saw_reader boolean := false;
+BEGIN
+  FOREACH who IN ARRAY ARRAY[
+    '00000000-0000-4000-8000-000000000106', '00000000-0000-4000-8000-000000000107', '00000000-0000-4000-8000-000000000108',
+    '00000000-0000-4000-8000-000000000109', '00000000-0000-4000-8000-000000000110', '00000000-0000-4000-8000-000000000115'
+  ] LOOP
+    PERFORM set_config('request.jwt.claims', json_build_object('sub', who)::text, true);
+    IF app.current_user_role() <> 'SCHOOL_ADMIN' OR app.current_school_id() <> school THEN
+      RAISE EXCEPTION 'gate lunch break: % is not an administrator of the matrix school', who;
+    END IF;
+    writes := app.current_user_may('PUBLICERING', true);
+    IF (SELECT "gateLunchBreak" FROM "PublicationSettings" WHERE "schoolId" = school) IS DISTINCT FROM 'WARN' THEN
+      RAISE EXCEPTION 'gate lunch break: % does not read the row as it stands', who;
+    END IF;
+    BEGIN
+      UPDATE "PublicationSettings" SET "gateLunchBreak" = 'REFUSE' WHERE "schoolId" = school;
+      GET DIAGNOSTICS n = ROW_COUNT;
+      IF NOT writes THEN RAISE EXCEPTION 'gate lunch break: % set it without PUBLICERING', who; END IF;
+      IF n <> 1 THEN RAISE EXCEPTION 'gate lunch break: % with PUBLICERING reached % rows', who, n; END IF;
+      saw_writer := true;
+      UPDATE "PublicationSettings" SET "gateLunchBreak" = 'WARN' WHERE "schoolId" = school;
+    EXCEPTION WHEN insufficient_privilege THEN
+      GET STACKED DIAGNOSTICS msg = MESSAGE_TEXT;
+      IF writes THEN RAISE EXCEPTION 'gate lunch break: % with PUBLICERING was refused: %', who, msg; END IF;
+      IF msg NOT LIKE '%row-level security%' THEN RAISE EXCEPTION 'gate lunch break: % was refused by "%", not by row security', who, msg; END IF;
+      saw_reader := true;
+    END;
+  END LOOP;
+  IF NOT saw_writer OR NOT saw_reader THEN
+    RAISE EXCEPTION 'gate lunch break: the principals no longer cover both a writer (%) and a reader (%) of PUBLICERING', saw_writer, saw_reader;
+  END IF;
+  -- A teacher reads no settings row of the publish gates at all.
+  PERFORM set_config('request.jwt.claims', json_build_object('sub', '00000000-0000-4000-8000-000000000111')::text, true);
+  IF EXISTS (SELECT 1 FROM "PublicationSettings" WHERE "schoolId" = school) THEN
+    RAISE EXCEPTION 'gate lunch break: a teacher reads the publication settings';
+  END IF;
+END $$;
+
+-- Another school's administrator.
+SELECT set_config('request.jwt.claims', json_build_object('sub', :'admin_auth_id')::text, true);
+DO $$
+DECLARE
+  school uuid := current_setting('app.lb_609_school')::uuid;
+  n bigint;
+BEGIN
+  IF app.current_school_id() = school THEN RAISE EXCEPTION 'gate lunch break: the primary school''s administrator is in the matrix school'; END IF;
+  IF EXISTS (SELECT 1 FROM "PublicationSettings" WHERE "schoolId" = school) THEN
+    RAISE EXCEPTION 'gate lunch break: another school''s administrator reads this school''s settings';
+  END IF;
+  UPDATE "PublicationSettings" SET "gateLunchBreak" = 'REFUSE' WHERE "schoolId" = school;
+  GET DIAGNOSTICS n = ROW_COUNT;
+  IF n <> 0 THEN RAISE EXCEPTION 'gate lunch break: another school''s administrator reached this school''s policy'; END IF;
+END $$;
+ROLLBACK;
+
+-- ---------------------------------------------------------------------------
+-- Lägg ett första schema är ett jobb med lease (20270411090000), sections 610-614: the table FirstScheduleRuns, one row for each run of the board's own fill in the
+-- background, and the job door app.first_schedule_sweep(). The generic helpers are sections 550-553's (vo_tick, vo_expect, vo_true, vo_as, vo_did, vo_try, vo_case,
+-- vo_val, vo_src, vo_flat, vo_year, vo_plant, vo_shapes): made above and alive for the session.
+--
+--   610  the catalogue: columns, enum, keys, constraints by name and text, indexes with the active-run predicate, row security, the four arms, the privileges,
+--        no trigger, the comments, and the sweep's definition, rights and guard
+--   611  who reads and who writes, and the school boundary: two schools, every principal of the matrix school, PostgREST's role
+--   612  the constraints: every CHECK at its edge, NOT NULL, the defaults, one active run per year and what frees the place, and the write of a step that is
+--        conditioned on the attempt and the status
+--   613  the sweep: the guard under every setting a session can carry, then what it does as the job at every boundary of the lease, the three hours and the 30 days
+--   614  (rls-owner-checks.sql) the owner's side: the roles by name, the keys' ON UPDATE, the school and the year removed
+-- ---------------------------------------------------------------------------
+
+-- The statement that writes one run: a school and a year, and after them pairs of a column's name and the SQL for its value.
+CREATE FUNCTION pg_temp.fs_ins(p_school uuid, p_year uuid, VARIADIC p_kv text[] DEFAULT '{}') RETURNS text LANGUAGE plpgsql AS $f$
+DECLARE
+  cols text[] := ARRAY['schoolId', 'academicYearId'];
+  vals text[] := ARRAY[quote_literal(p_school), quote_literal(p_year)];
+  i integer;
+  at integer;
+BEGIN
+  FOR i IN 1 .. coalesce(cardinality(p_kv), 0) BY 2 LOOP
+    at := array_position(cols, p_kv[i]);
+    IF at IS NULL THEN
+      cols := cols || p_kv[i];
+      vals := vals || p_kv[i + 1];
+    ELSE
+      vals[at] := p_kv[i + 1];
+    END IF;
+  END LOOP;
+  RETURN 'INSERT INTO "FirstScheduleRuns" (' || (SELECT string_agg(quote_ident(c), ', ') FROM unnest(cols) c) || ') VALUES (' || array_to_string(vals, ', ') || ')';
+END $f$;
+CREATE FUNCTION pg_temp.fs_run(p_school uuid, p_year uuid, VARIADIC p_kv text[] DEFAULT '{}') RETURNS uuid LANGUAGE plpgsql AS $f$
+DECLARE rid uuid;
+BEGIN
+  EXECUTE pg_temp.fs_ins(p_school, p_year, VARIADIC p_kv) || ' RETURNING "id"' INTO rid;
+  RETURN rid;
+END $f$;
+-- A run planted with its heartbeat, its lease's end and its attempt's start each a time from now() (an interval as text).
+CREATE FUNCTION pg_temp.fs_at(p_school uuid, p_year uuid, p_status text, p_beat text, p_lease text, p_started text, VARIADIC p_kv text[] DEFAULT '{}') RETURNS uuid LANGUAGE plpgsql AS $f$
+BEGIN
+  RETURN pg_temp.fs_run(p_school, p_year, VARIADIC ARRAY['status', quote_literal(p_status), 'heartbeatAt', format('now() + interval %L', p_beat),
+                                                         'leaseUntil', format('now() + interval %L', p_lease), 'startedAt', format('now() + interval %L', p_started)] || p_kv);
+END $f$;
+-- The sweep as the job runs it: with no login. The administrator's claims are set aside while the door runs and set back after.
+CREATE FUNCTION pg_temp.fs_sweep() RETURNS integer LANGUAGE plpgsql VOLATILE AS $f$
+DECLARE
+  c text := coalesce(current_setting('request.jwt.claims', true), '');
+  s text := coalesce(current_setting('request.jwt.claim.sub', true), '');
+  n integer;
+BEGIN
+  PERFORM set_config('request.jwt.claims', '', true);
+  PERFORM set_config('request.jwt.claim.sub', '', true);
+  n := app.first_schedule_sweep();
+  PERFORM set_config('request.jwt.claims', c, true);
+  PERFORM set_config('request.jwt.claim.sub', s, true);
+  RETURN n;
+END $f$;
+
+-- ---------------------------------------------------------------------------
+-- Section 610: the catalogue as the migration wrote it (20270411090000).
+-- ---------------------------------------------------------------------------
+
+BEGIN;
+SELECT set_config('vo.checks', '0', true);
+DO $$
+DECLARE
+  tbl constant regclass := '"FirstScheduleRuns"'::regclass;
+  fn constant text := 'app.first_schedule_sweep()';
+  got text;
+  want text;
+  k record;
+  part record;
+  r text;
+  priv text;
+  src text;
+  guard constant text := $g$IF nullif(current_setting('request.jwt.claims', true), '') IS NOT NULL OR nullif(current_setting('request.jwt.claim.sub', true), '') IS NOT NULL THEN RAISE EXCEPTION 'Städningen av körningar av ett första schema tar ingen inloggning' USING ERRCODE = 'FS403'; END IF;$g$;
+BEGIN
+  SELECT string_agg(format('%s %s %s %s', a.attname, format_type(a.atttypid, a.atttypmod), CASE WHEN a.attnotnull THEN 'NN' ELSE 'N' END,
+                           coalesce(pg_get_expr(d.adbin, d.adrelid), '-')), E'\n' ORDER BY a.attnum) INTO got
+    FROM pg_attribute a LEFT JOIN pg_attrdef d ON d.adrelid = a.attrelid AND d.adnum = a.attnum
+   WHERE a.attrelid = tbl AND a.attnum > 0 AND NOT a.attisdropped;
+  want := E'id uuid NN gen_random_uuid()\nschoolId uuid NN -\nacademicYearId uuid NN -\n'
+       || E'status "FirstScheduleRunStatus" NN ''PENDING''::"FirstScheduleRunStatus"\nmayMoveStanding boolean NN false\ndrivenBy uuid[] NN ''{}''::uuid[]\nattempt integer NN 1\n'
+       || E'versionId uuid N -\nboardState text N -\nothersWroteAt timestamp(6) with time zone N -\nundoneAt timestamp(6) with time zone N -\n'
+       || E'ownLessons jsonb NN ''{}''::jsonb\nphase text N -\npass integer NN 0\nround integer NN 0\nrounds integer NN 0\nroundGrade integer N -\n'
+       || E'total integer NN 0\nlaid integer NN 0\nmoved integer NN 0\nleftover jsonb N -\nstopReason text N -\nerror text N -\nerrorCode text N -\n'
+       || E'errorParams jsonb N -\nclaimedBy text N -\nheartbeatAt timestamp(6) with time zone NN now()\n'
+       || E'leaseUntil timestamp(6) with time zone NN (now() + ''00:05:00''::interval)\ncreatedAt timestamp(6) with time zone NN now()\n'
+       || E'startedAt timestamp(6) with time zone NN now()\nfinishedAt timestamp(6) with time zone N -';
+  PERFORM pg_temp.vo_expect('610 columns', got, want);
+  PERFORM pg_temp.vo_expect('610 the status type: its labels, in order',
+    (SELECT string_agg(enumlabel, ',' ORDER BY enumsortorder) FROM pg_enum WHERE enumtypid = '"FirstScheduleRunStatus"'::regtype),
+    'PENDING,RUNNING,STOPPING,SUCCEEDED,STOPPED,FAILED');
+  PERFORM pg_temp.vo_true('610 the table and the columns that carry the contract are commented',
+    coalesce(obj_description(tbl, 'pg_class'), '') <> ''
+    AND (SELECT count(*) FROM pg_attribute a WHERE a.attrelid = tbl AND a.attname IN ('attempt', 'versionId', 'boardState', 'othersWroteAt', 'ownLessons', 'leftover', 'leaseUntil')
+                AND coalesce(col_description(tbl, a.attnum), '') <> '') = 7);
+
+  FOR k IN SELECT * FROM (VALUES
+      ('FirstScheduleRuns_schoolId_fkey',                'Schools',       'schoolId',               'id',          'c', 'c'),
+      ('FirstScheduleRuns_academicYearId_schoolId_fkey', 'AcademicYears', 'academicYearId,schoolId', 'id,schoolId', 'c', 'a')
+    ) v(name, ref, cols, refcols, del, upd) LOOP
+    SELECT format('%s>%s(%s) del %s upd %s %s', (SELECT string_agg(a.attname, ',' ORDER BY x.ord) FROM unnest(c.conkey) WITH ORDINALITY x(attnum, ord)
+                                                  JOIN pg_attribute a ON a.attrelid = c.conrelid AND a.attnum = x.attnum),
+                  c.confrelid::regclass::text, (SELECT string_agg(a.attname, ',' ORDER BY x.ord) FROM unnest(c.confkey) WITH ORDINALITY x(attnum, ord)
+                                                  JOIN pg_attribute a ON a.attrelid = c.confrelid AND a.attnum = x.attnum),
+                  c.confdeltype, c.confupdtype, CASE WHEN c.convalidated THEN 'validated' ELSE 'NOT VALID' END)
+      INTO got FROM pg_constraint c WHERE c.conrelid = tbl AND c.conname = k.name AND c.contype = 'f';
+    PERFORM pg_temp.vo_expect('610 key ' || k.name, got, format('%s>"%s"(%s) del %s upd %s validated', k.cols, k.ref, k.refcols, k.del, k.upd));
+  END LOOP;
+  PERFORM pg_temp.vo_expect('610 the table has those two keys and no other', (SELECT count(*) FROM pg_constraint WHERE conrelid = tbl AND contype = 'f')::text, '2');
+  -- No key to Users and one column that holds ids of persons: drivenBy, the administrators who pressed start or Fortsätt (claimedBy is a process's name).
+  PERFORM pg_temp.vo_expect('610 the columns of the table that name a person',
+    (SELECT string_agg(a.attname, ',' ORDER BY a.attnum) FROM pg_attribute a WHERE a.attrelid = tbl AND a.attnum > 0 AND NOT a.attisdropped AND a.attname ~* '(user|teacher|student|actor|by$|byid$)'),
+    'drivenBy,claimedBy');
+  PERFORM pg_temp.vo_expect('610 no key names the table', (SELECT count(*) FROM pg_constraint WHERE confrelid = tbl)::text, '0');
+
+  SELECT string_agg(conname || ' ' || contype::text, E'\n' ORDER BY conname COLLATE "C") INTO got FROM pg_constraint WHERE conrelid = tbl;
+  PERFORM pg_temp.vo_expect('610 the constraints by name', got,
+    E'FirstScheduleRuns_academicYearId_schoolId_fkey f\nFirstScheduleRuns_attempt_starts_at_one c\nFirstScheduleRuns_boardState_is_a_digest c\n'
+    || E'FirstScheduleRuns_claimedBy_is_short c\nFirstScheduleRuns_counters_are_not_negative c\nFirstScheduleRuns_errorCode_is_a_name c\n'
+    || E'FirstScheduleRuns_error_is_short c\nFirstScheduleRuns_failed_has_a_code c\nFirstScheduleRuns_finished_has_a_time c\n'
+    || E'FirstScheduleRuns_id_schoolId_key u\nFirstScheduleRuns_lease_follows_the_heartbeat c\nFirstScheduleRuns_leftover_is_a_list c\n'
+    || E'FirstScheduleRuns_ownLessons_is_an_object c\nFirstScheduleRuns_phase_is_a_name c\nFirstScheduleRuns_pkey p\nFirstScheduleRuns_schoolId_fkey f\n'
+    || E'FirstScheduleRuns_stopReason_is_a_name c\nFirstScheduleRuns_undone_has_ended_with_a_version c\nFirstScheduleRuns_version_has_its_board_state c');
+  PERFORM pg_temp.vo_expect('610 every constraint is validated and none is deferrable',
+    (SELECT count(*) FROM pg_constraint WHERE conrelid = tbl AND (NOT convalidated OR condeferrable))::text, '0');
+  FOR k IN SELECT * FROM (VALUES
+      ('FirstScheduleRuns_attempt_starts_at_one', 'CHECK attempt >= 1'),
+      ('FirstScheduleRuns_boardState_is_a_digest', 'CHECK "boardState" IS NULL OR "boardState" ~ ''^[0-9a-f]{32}$''::text'),
+      ('FirstScheduleRuns_claimedBy_is_short', 'CHECK "claimedBy" IS NULL OR char_length "claimedBy" >= 1 AND char_length "claimedBy" <= 100'),
+      ('FirstScheduleRuns_counters_are_not_negative', 'CHECK pass >= 0 AND round >= 0 AND rounds >= 0 AND total >= 0 AND laid >= 0 AND moved >= 0'),
+      ('FirstScheduleRuns_errorCode_is_a_name', 'CHECK "errorCode" IS NULL OR "errorCode" ~ ''^[A-Z][A-Z0-9_]{0,63}$''::text'),
+      ('FirstScheduleRuns_error_is_short', 'CHECK error IS NULL OR char_length error <= 2000'),
+      ('FirstScheduleRuns_failed_has_a_code', 'CHECK status <> ''FAILED''::"FirstScheduleRunStatus" OR "errorCode" IS NOT NULL'),
+      ('FirstScheduleRuns_finished_has_a_time', 'CHECK status = ANY ARRAY[''SUCCEEDED''::"FirstScheduleRunStatus", ''STOPPED''::"FirstScheduleRunStatus", ''FAILED''::"FirstScheduleRunStatus"] = "finishedAt" IS NOT NULL'),
+      ('FirstScheduleRuns_lease_follows_the_heartbeat', 'CHECK "leaseUntil" >= "heartbeatAt" AND "leaseUntil" <= "heartbeatAt" + ''01:00:00''::interval'),
+      ('FirstScheduleRuns_leftover_is_a_list', 'CHECK leftover IS NULL OR jsonb_typeof leftover = ''array''::text'),
+      ('FirstScheduleRuns_ownLessons_is_an_object', 'CHECK jsonb_typeof "ownLessons" = ''object''::text'),
+      ('FirstScheduleRuns_phase_is_a_name', 'CHECK phase IS NULL OR phase ~ ''^[A-Z][A-Z0-9_]{0,31}$''::text'),
+      ('FirstScheduleRuns_stopReason_is_a_name', 'CHECK "stopReason" IS NULL OR "stopReason" ~ ''^[A-Z][A-Z0-9_]{0,31}$''::text'),
+      ('FirstScheduleRuns_undone_has_ended_with_a_version', 'CHECK "undoneAt" IS NULL OR "finishedAt" IS NOT NULL AND "versionId" IS NOT NULL'),
+      ('FirstScheduleRuns_version_has_its_board_state', 'CHECK "versionId" IS NULL = "boardState" IS NULL')
+    ) v(name, def) LOOP
+    PERFORM pg_temp.vo_expect('610 check ' || k.name,
+      (SELECT pg_temp.vo_flat(pg_get_constraintdef(c.oid)) FROM pg_constraint c WHERE c.conrelid = tbl AND c.conname = k.name AND c.contype = 'c'), k.def);
+  END LOOP;
+
+  FOR k IN SELECT * FROM (VALUES
+      ('FirstScheduleRuns_pkey',                                  'id',                               true,  '-'),
+      ('FirstScheduleRuns_id_schoolId_key',                       'id,schoolId',                      true,  '-'),
+      ('FirstScheduleRuns_one_active_per_year',                   'schoolId,academicYearId',          true,
+         'status = ANY ARRAY[''PENDING''::"FirstScheduleRunStatus", ''RUNNING''::"FirstScheduleRunStatus", ''STOPPING''::"FirstScheduleRunStatus"]'),
+      ('FirstScheduleRuns_schoolId_academicYearId_createdAt_idx', 'schoolId,academicYearId,createdAt', false, '-'),
+      ('FirstScheduleRuns_finishedAt_idx',                        'finishedAt',                       false, '"finishedAt" IS NOT NULL')
+    ) v(name, cols, uniq, pred) LOOP
+    SELECT format('%s %s %s %s', (SELECT string_agg(a.attname, ',' ORDER BY x.ord) FROM unnest(i.indkey::int2[]) WITH ORDINALITY x(attnum, ord)
+                                  JOIN pg_attribute a ON a.attrelid = i.indrelid AND a.attnum = x.attnum),
+                  CASE WHEN i.indisunique THEN 'unique' ELSE 'plain' END, CASE WHEN i.indisvalid AND i.indisready THEN 'valid' ELSE 'INVALID' END,
+                  pg_temp.vo_flat(pg_get_expr(i.indpred, i.indrelid)))
+      INTO got FROM pg_index i WHERE i.indexrelid = to_regclass(format('public.%I', k.name)) AND i.indrelid = tbl;
+    PERFORM pg_temp.vo_expect('610 index ' || k.name, got, format('%s %s valid %s', k.cols, CASE WHEN k.uniq THEN 'unique' ELSE 'plain' END, k.pred));
+  END LOOP;
+  PERFORM pg_temp.vo_expect('610 the table has those five indexes and no other', (SELECT count(*) FROM pg_index WHERE indrelid = tbl)::text, '5');
+  PERFORM pg_temp.vo_expect('610 no trigger of its own on the table', (SELECT count(*) FROM pg_trigger WHERE tgrelid = tbl AND NOT tgisinternal)::text, '0');
+  PERFORM pg_temp.vo_expect('610 row security is on and not forced', (SELECT relrowsecurity::text || ' ' || relforcerowsecurity::text FROM pg_class WHERE oid = tbl), 'true false');
+
+  SELECT string_agg(policyname || ' ' || cmd || ' ' || roles::text || ' ' || permissive, '; ' ORDER BY policyname COLLATE "C") INTO got
+    FROM pg_policies WHERE schemaname = 'public' AND tablename = 'FirstScheduleRuns';
+  PERFORM pg_temp.vo_expect('610 arms', got,
+    'first_schedule_runs_admin_delete DELETE {app_authenticated} PERMISSIVE; first_schedule_runs_admin_insert INSERT {app_authenticated} PERMISSIVE; '
+    || 'first_schedule_runs_admin_select SELECT {app_authenticated} PERMISSIVE; first_schedule_runs_admin_update UPDATE {app_authenticated} PERMISSIVE');
+  FOR k IN SELECT * FROM pg_policies WHERE schemaname = 'public' AND tablename = 'FirstScheduleRuns' LOOP
+    got := coalesce(k.qual, '') || ' ' || coalesce(k.with_check, '');
+    FOR part IN SELECT * FROM (VALUES ('USING', k.qual), ('WITH CHECK', k.with_check)) v(kind, expr) WHERE expr IS NOT NULL LOOP
+      PERFORM pg_temp.vo_true('610 ' || k.policyname || ' ' || part.kind || ' keeps to the school', part.expr LIKE '%"schoolId" = ( SELECT app.current_school_id()%');
+      PERFORM pg_temp.vo_true('610 ' || k.policyname || ' ' || part.kind || ' is an administrator''s', part.expr LIKE '%current_user_role()%= ''SCHOOL_ADMIN''%');
+    END LOOP;
+    PERFORM pg_temp.vo_true('610 ' || k.policyname || ' names no teacher, pupil or guardian and no service or sync principal',
+      got !~ 'TEACHER|STUDENT|GUARDIAN|current_service_school_id|current_sync_school_id|is_service_key_lookup|current_service_key_id');
+    PERFORM pg_temp.vo_expect('610 ' || k.policyname || ' asks which area',
+      (SELECT coalesce(string_agg(DISTINCT m[1], ','), '') FROM regexp_matches(got, 'current_user_may\(''(\w+)''', 'g') m),
+      CASE WHEN k.cmd = 'SELECT' THEN '' ELSE 'SCHEMALAGGNING' END);
+    PERFORM pg_temp.vo_expect('610 ' || k.policyname || ' asks no area in USING unless it is the delete''s',
+      (coalesce(k.qual, '') LIKE '%current_user_may%')::text, (k.cmd = 'DELETE')::text);
+  END LOOP;
+
+  SELECT string_agg(g.who || '=' || g.privs, ';' ORDER BY g.who COLLATE "C") INTO got
+    FROM (SELECT coalesce(ro.rolname, 'PUBLIC')::text AS who, string_agg(a.privilege_type, ',' ORDER BY a.privilege_type COLLATE "C") AS privs
+            FROM pg_class c CROSS JOIN LATERAL aclexplode(c.relacl) a LEFT JOIN pg_roles ro ON ro.oid = a.grantee
+           WHERE c.oid = tbl AND a.grantee <> c.relowner GROUP BY 1) g;
+  want := 'app_authenticated=DELETE,INSERT,SELECT,UPDATE' || CASE WHEN EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'service_role') THEN ';service_role=SELECT' ELSE '' END;
+  PERFORM pg_temp.vo_expect('610 who holds what on the table (the owner aside)', got, want);
+  PERFORM pg_temp.vo_expect('610 no grant option and no column grant',
+    (SELECT count(*) FROM pg_class c CROSS JOIN LATERAL aclexplode(c.relacl) a WHERE c.oid = tbl AND a.is_grantable)::text
+    || ' ' || (SELECT count(*) FROM pg_attribute WHERE attrelid = tbl AND attacl IS NOT NULL)::text, '0 0');
+  FOREACH r IN ARRAY ARRAY['app_authenticated', 'authenticated', 'anon', 'service_role'] LOOP
+    CONTINUE WHEN NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = r);
+    FOREACH priv IN ARRAY ARRAY['SELECT', 'INSERT', 'UPDATE', 'DELETE', 'TRUNCATE', 'REFERENCES', 'TRIGGER'] LOOP
+      PERFORM pg_temp.vo_expect(format('610 %s holds %s on the table', r, priv), has_table_privilege(r, tbl, priv)::text,
+        (priv IN ('SELECT', 'INSERT', 'UPDATE', 'DELETE') AND r = 'app_authenticated' OR priv = 'SELECT' AND r = 'service_role')::text);
+    END LOOP;
+    IF current_setting('server_version_num')::int >= 170000 THEN
+      PERFORM pg_temp.vo_true(format('610 %s holds no MAINTAIN on the table', r), NOT has_table_privilege(r, tbl, 'MAINTAIN'));
+    END IF;
+  END LOOP;
+
+  PERFORM pg_temp.vo_expect('610 one function of that name', (SELECT count(*) FROM pg_proc WHERE proname = 'first_schedule_sweep')::text, '1');
+  SELECT format('%s %s %s %s [%s] (%s)', p.prosecdef::text, l.lanname, pg_get_function_result(p.oid), p.provolatile, array_to_string(p.proconfig, ','), pg_get_function_arguments(p.oid))
+    INTO got FROM pg_proc p JOIN pg_language l ON l.oid = p.prolang WHERE p.oid = fn::regprocedure;
+  PERFORM pg_temp.vo_expect('610 the sweep: definer, plpgsql, integer, volatile, its search path', got, 'true plpgsql integer v [search_path=public, pg_temp] ()');
+  PERFORM pg_temp.vo_expect('610 the sweep is owned by the table''s owner', (SELECT (p.proowner = c.relowner)::text FROM pg_proc p, pg_class c WHERE p.oid = fn::regprocedure AND c.oid = tbl), 'true');
+  SELECT string_agg(coalesce(ro.rolname, 'PUBLIC')::text || '=' || a.privilege_type || CASE WHEN a.is_grantable THEN '+' ELSE '' END, ';' ORDER BY coalesce(ro.rolname, 'PUBLIC')::text COLLATE "C")
+    INTO got FROM pg_proc p CROSS JOIN LATERAL aclexplode(p.proacl) a LEFT JOIN pg_roles ro ON ro.oid = a.grantee
+   WHERE p.oid = fn::regprocedure AND a.grantee <> p.proowner;
+  PERFORM pg_temp.vo_expect('610 who holds EXECUTE on the sweep (the owner aside)', got, 'app_authenticated=EXECUTE');
+  src := pg_temp.vo_src(fn);
+  PERFORM pg_temp.vo_true('610 the first statement of the sweep is the door''s guard', starts_with(substring(src FROM 'BEGIN (.*)$'), guard));
+  PERFORM pg_temp.vo_expect('610 both statements of the sweep skip the rows another transaction holds',
+    ((length(src) - length(replace(src, 'FOR UPDATE SKIP LOCKED', ''))) / length('FOR UPDATE SKIP LOCKED'))::text, '2');
+  RAISE NOTICE 'fs 610: % checks', current_setting('vo.checks');
+END $$;
+ROLLBACK;
+
+-- ---------------------------------------------------------------------------
+-- Section 611: who reads and who writes, and the school boundary.
+-- ---------------------------------------------------------------------------
+
+BEGIN;
+SELECT set_config('vo.checks', '0', true);
+SELECT set_config('app.test_fs_admin_a', :'admin_auth_id', true);
+DO $$
+DECLARE
+  ta jsonb;
+  tb jsonb;
+  sides jsonb;
+  side text;
+  m jsonb;
+  o jsonb;
+  mine uuid;
+  other uuid;
+  other_run uuid;
+  l text;
+BEGIN
+  ta := pg_temp.vo_plant(current_setting('app.test_fs_admin_a'), '611 a');
+  ta := ta || jsonb_build_object('run', pg_temp.fs_run((ta ->> 'school')::uuid, (ta ->> 'a')::uuid, 'status', $q$'RUNNING'$q$, 'claimedBy', $q$'api-1'$q$));
+  tb := pg_temp.vo_plant('00000000-0000-4000-8000-000000000006', '611 b');
+  tb := tb || jsonb_build_object('run', pg_temp.fs_run((tb ->> 'school')::uuid, (tb ->> 'a')::uuid, 'status', $q$'RUNNING'$q$));
+  IF (ta ->> 'school') = (tb ->> 'school') THEN RAISE EXCEPTION 'fs 611: both administrators are in the same school'; END IF;
+  sides := jsonb_build_object('a', ta, 'b', tb);
+  FOREACH side IN ARRAY ARRAY['a', 'b'] LOOP
+    m := sides -> side;
+    o := sides -> CASE side WHEN 'a' THEN 'b' ELSE 'a' END;
+    PERFORM pg_temp.vo_as(m ->> 'admin');
+    mine := (m ->> 'school')::uuid;
+    other := (o ->> 'school')::uuid;
+    other_run := (o ->> 'run')::uuid;
+    l := '611 ' || side || ' ';
+    PERFORM pg_temp.vo_expect(l || 'reads its own run', (SELECT count(*) FROM "FirstScheduleRuns" WHERE id = (m ->> 'run')::uuid)::text, '1');
+    PERFORM pg_temp.vo_expect(l || 'reads no other school''s row at all', (SELECT count(*) FROM "FirstScheduleRuns" WHERE "schoolId" <> mine)::text, '0');
+    PERFORM pg_temp.vo_expect(l || 'cannot read the other''s run by its id', (SELECT count(*) FROM "FirstScheduleRuns" WHERE id = other_run)::text, '0');
+    PERFORM pg_temp.vo_expect(l || 'UPDATE of the other''s run reaches none', pg_temp.vo_did(format($q$UPDATE "FirstScheduleRuns" SET "status" = 'STOPPING' WHERE id = %L$q$, other_run)), '0');
+    PERFORM pg_temp.vo_expect(l || 'DELETE of the other''s run reaches none', pg_temp.vo_did(format($q$DELETE FROM "FirstScheduleRuns" WHERE id = %L$q$, other_run)), '0');
+    PERFORM pg_temp.vo_expect(l || 'a row lock on the other''s run reaches none', pg_temp.vo_did(format($q$SELECT 1 FROM "FirstScheduleRuns" WHERE id = %L FOR UPDATE$q$, other_run)), '0');
+    PERFORM pg_temp.vo_expect(l || 'a blind bulk UPDATE reaches only its own', pg_temp.vo_did($q$UPDATE "FirstScheduleRuns" SET "claimedBy" = 'blind'$q$), '1');
+    -- A blind UPDATE (no WHERE, nothing read) asks no SELECT arm: the update arm's WITH CHECK alone keeps a row from being moved out.
+    PERFORM pg_temp.vo_expect(l || 'a blind UPDATE that moves every run it reaches to the other school',
+      pg_temp.vo_did(format($q$UPDATE "FirstScheduleRuns" SET "schoolId" = %L$q$, other)), '42501 rls');
+    PERFORM pg_temp.vo_case(l || 'INSERT with the other school''s schoolId and year', pg_temp.fs_ins(other, (o ->> 'b')::uuid), '42501 rls');
+    PERFORM pg_temp.vo_case(l || 'INSERT with the other school''s schoolId and its own year', pg_temp.fs_ins(other, (m ->> 'b')::uuid), '42501 rls');
+    PERFORM pg_temp.vo_case(l || 'INSERT on the other school''s year', pg_temp.fs_ins(mine, (o ->> 'b')::uuid), '23503 FirstScheduleRuns_academicYearId_schoolId_fkey');
+    PERFORM pg_temp.vo_expect(l || 'UPDATE moving its run to the other school', pg_temp.vo_did(format($q$UPDATE "FirstScheduleRuns" SET "schoolId" = %L WHERE id = %L$q$, other, m ->> 'run')), '42501 rls');
+    PERFORM pg_temp.vo_expect(l || 'UPDATE moving its run to the other school''s year',
+      pg_temp.vo_did(format($q$UPDATE "FirstScheduleRuns" SET "academicYearId" = %L WHERE id = %L$q$, o ->> 'b', m ->> 'run')), '23503 FirstScheduleRuns_academicYearId_schoolId_fkey');
+  END LOOP;
+  RAISE NOTICE 'fs 611 (two schools): % checks', current_setting('vo.checks');
+END $$;
+ROLLBACK;
+
+BEGIN;
+SELECT set_config('vo.checks', '0', true);
+DO $$
+DECLARE
+  p record;
+  t jsonb;
+  tb jsonb;
+  roller uuid;
+  other uuid;
+  ya uuid;
+  yb uuid;
+  run uuid;
+  l text;
+  full_sub constant text := '00000000-0000-4000-8000-000000000105';
+BEGIN
+  tb := pg_temp.vo_plant('00000000-0000-4000-8000-000000000006', '611 m other');
+  other := (tb ->> 'school')::uuid;
+  t := pg_temp.vo_plant(full_sub, '611 m');
+  roller := (t ->> 'school')::uuid;
+  ya := (t ->> 'a')::uuid;
+  yb := (t ->> 'b')::uuid;
+  run := pg_temp.fs_run(roller, ya, 'status', $q$'RUNNING'$q$);
+  FOR p IN SELECT * FROM (VALUES
+      -- sub, who, reads, locks, insert, update, delete
+      ('00000000-0000-4000-8000-000000000105', 'FULL',               1, '1', 'ok',        '1',         '1'),
+      ('00000000-0000-4000-8000-000000000106', 'REKTOR',             1, '1', 'ok',        '1',         '1'),
+      ('00000000-0000-4000-8000-000000000107', 'SCHEMALAGGARE',      1, '1', 'ok',        '1',         '1'),
+      ('00000000-0000-4000-8000-000000000109', 'SCHEMALAGGARE + HR', 1, '1', 'ok',        '1',         '1'),
+      ('00000000-0000-4000-8000-000000000108', 'EXPEDITION',         1, '1', '42501 rls', '42501 rls', '0'),
+      ('00000000-0000-4000-8000-000000000110', 'EXPEDITION + HR',    1, '1', '42501 rls', '42501 rls', '0'),
+      ('00000000-0000-4000-8000-000000000115', 'LASARE',             1, '1', '42501 rls', '42501 rls', '0'),
+      ('00000000-0000-4000-8000-000000000116', 'LASARE + HR',        1, '1', '42501 rls', '42501 rls', '0'),
+      ('00000000-0000-4000-8000-000000000111', 'a teacher',          0, '0', '42501 rls', '0',         '0'),
+      ('00000000-0000-4000-8000-000000000112', 'a pupil',            0, '0', '42501 rls', '0',         '0'),
+      ('00000000-0000-4000-8000-000000000113', 'a guardian',         0, '0', '42501 rls', '0',         '0')
+    ) v(sub, who, reads, locks, ins, upd, del) LOOP
+    PERFORM pg_temp.vo_as(p.sub);
+    l := '611 ' || p.who || ' ';
+    PERFORM pg_temp.vo_expect(l || 'is in the matrix school', app.current_school_id()::text, roller::text);
+    PERFORM pg_temp.vo_expect(l || 'reads', (SELECT count(*) FROM "FirstScheduleRuns" WHERE id = run)::text, p.reads::text);
+    PERFORM pg_temp.vo_expect(l || 'row lock', pg_temp.vo_did(format($q$SELECT 1 FROM "FirstScheduleRuns" WHERE id = %L FOR UPDATE$q$, run)), p.locks);
+    PERFORM pg_temp.vo_case(l || 'INSERT', pg_temp.fs_ins(roller, yb), p.ins);
+    IF p.ins = 'ok' THEN
+      PERFORM pg_temp.vo_as(full_sub);
+      DELETE FROM "FirstScheduleRuns" WHERE "academicYearId" = yb;
+      PERFORM pg_temp.vo_as(p.sub);
+    END IF;
+    PERFORM pg_temp.vo_expect(l || 'UPDATE of the heartbeat',
+      pg_temp.vo_did(format($q$UPDATE "FirstScheduleRuns" SET "heartbeatAt" = now(), "leaseUntil" = now() + interval '5 minutes' WHERE id = %L$q$, run)), p.upd);
+    PERFORM pg_temp.vo_expect(l || 'UPDATE that asks it to stop',
+      pg_temp.vo_did(format($q$UPDATE "FirstScheduleRuns" SET "status" = 'STOPPING' WHERE id = %L AND "status" = 'RUNNING'$q$, run)), CASE WHEN p.upd = '1' THEN '1' ELSE p.upd END);
+    IF p.upd = '1' THEN
+      PERFORM pg_temp.vo_as(full_sub);
+      UPDATE "FirstScheduleRuns" SET "status" = 'RUNNING' WHERE id = run;
+      PERFORM pg_temp.vo_as(p.sub);
+    END IF;
+    PERFORM pg_temp.vo_expect(l || 'UPDATE moving the run to the other school',
+      pg_temp.vo_did(format($q$UPDATE "FirstScheduleRuns" SET "schoolId" = %L WHERE id = %L$q$, other, run)), CASE WHEN p.reads = 1 THEN '42501 rls' ELSE '0' END);
+    PERFORM pg_temp.vo_expect(l || 'DELETE', pg_temp.vo_did(format($q$DELETE FROM "FirstScheduleRuns" WHERE id = %L$q$, run)), p.del);
+    IF p.del = '1' THEN
+      PERFORM pg_temp.vo_as(full_sub);
+      PERFORM pg_temp.vo_case(l || 'the full administrator puts it back', pg_temp.fs_ins(roller, ya, 'id', quote_literal(run), 'status', $q$'RUNNING'$q$), 'ok');
+    END IF;
+    PERFORM pg_temp.vo_as(full_sub);
+    PERFORM pg_temp.vo_expect(l || 'left the run where it was',
+      (SELECT format('%s %s %s', status, ("schoolId" = roller)::text, ("academicYearId" = ya)::text) FROM "FirstScheduleRuns" WHERE id = run), 'RUNNING true true');
+  END LOOP;
+
+  PERFORM pg_temp.vo_as('00000000-0000-4000-8000-000000000107');
+  SET LOCAL ROLE authenticated;
+  PERFORM pg_temp.vo_case('611 PostgREST''s role SELECT', $q$SELECT count(*) FROM "FirstScheduleRuns"$q$, '42501');
+  PERFORM pg_temp.vo_case('611 PostgREST''s role INSERT', pg_temp.fs_ins(roller, yb), '42501');
+  PERFORM pg_temp.vo_case('611 PostgREST''s role UPDATE', $q$UPDATE "FirstScheduleRuns" SET "status" = 'STOPPING'$q$, '42501');
+  PERFORM pg_temp.vo_case('611 PostgREST''s role DELETE', $q$DELETE FROM "FirstScheduleRuns"$q$, '42501');
+  PERFORM pg_temp.vo_case('611 PostgREST''s role SELECT of one column', $q$SELECT "ownLessons" FROM "FirstScheduleRuns"$q$, '42501');
+  SET LOCAL ROLE app_authenticated;
+  RAISE NOTICE 'fs 611 (the matrix school): % checks', current_setting('vo.checks');
+END $$;
+ROLLBACK;
+
+-- ---------------------------------------------------------------------------
+-- Section 612: the constraints, through the statements the gateway writes. Every CHECK at its edge, NOT NULL, the defaults, one active run per year and what frees the
+-- place, and the write of a step conditioned on the attempt it was started with: a run the sweep has given up, or one continued by a later attempt, takes no write.
+-- ---------------------------------------------------------------------------
+
+BEGIN;
+SELECT set_config('vo.checks', '0', true);
+DO $$
+DECLARE
+  t jsonb := pg_temp.vo_plant('00000000-0000-4000-8000-000000000105', '612');
+  s constant uuid := (t ->> 'school')::uuid;
+  y constant uuid := (t ->> 'a')::uuid;
+  n constant text := 'FirstScheduleRuns_';
+  fin constant text[] := ARRAY['status', $q$'SUCCEEDED'$q$, 'finishedAt', 'now()'];
+  ver constant text[] := ARRAY['versionId', 'gen_random_uuid()', 'boardState', $q$'0123456789abcdef0123456789abcdef'$q$];
+  c record;
+  st text;
+  fresh uuid;
+  y2 uuid;
+  rid uuid;
+  step constant text := $q$UPDATE "FirstScheduleRuns" SET "laid" = "laid" + 1 WHERE id = %L AND "attempt" = %s AND "status" IN ('RUNNING', 'STOPPING')$q$;
+BEGIN
+  PERFORM pg_temp.vo_case('612 attempt 0', pg_temp.fs_ins(s, y, VARIADIC fin || ARRAY['attempt', '0']), '23514 ' || n || 'attempt_starts_at_one');
+  PERFORM pg_temp.vo_case('612 a version without its board state', pg_temp.fs_ins(s, y, VARIADIC fin || ARRAY['versionId', 'gen_random_uuid()']), '23514 ' || n || 'version_has_its_board_state');
+  PERFORM pg_temp.vo_case('612 a board state without a version', pg_temp.fs_ins(s, y, VARIADIC fin || ARRAY['boardState', quote_literal(repeat('a', 32))]), '23514 ' || n || 'version_has_its_board_state');
+  PERFORM pg_temp.vo_case('612 control: both, and a version that is no row (it is not a key)', pg_temp.fs_ins(s, y, VARIADIC fin || ver), 'ok');
+  FOR c IN SELECT * FROM (VALUES ('31 digits', repeat('a', 31)), ('33 digits', repeat('a', 33)), ('upper case', repeat('A', 32)), ('not hex', repeat('g', 32)), ('empty', '')) v(what, val) LOOP
+    PERFORM pg_temp.vo_case('612 boardState, ' || c.what, pg_temp.fs_ins(s, y, VARIADIC fin || ARRAY['versionId', 'gen_random_uuid()', 'boardState', quote_literal(c.val)]), '23514 ' || n || 'boardState_is_a_digest');
+  END LOOP;
+  PERFORM pg_temp.vo_expect('612 control: grundschemaState''s own shape is a digest it takes',
+    pg_temp.vo_try(pg_temp.fs_ins(s, y, VARIADIC fin || ARRAY['versionId', 'gen_random_uuid()', 'boardState', 'md5(''x'')'])), 'ok');
+  PERFORM pg_temp.vo_case('612 undone without a version', pg_temp.fs_ins(s, y, VARIADIC fin || ARRAY['undoneAt', 'now()']), '23514 ' || n || 'undone_has_ended_with_a_version');
+  PERFORM pg_temp.vo_case('612 undone while active', pg_temp.fs_ins(s, y, VARIADIC ARRAY['status', $q$'RUNNING'$q$, 'undoneAt', 'now()'] || ver), '23514 ' || n || 'undone_has_ended_with_a_version');
+  PERFORM pg_temp.vo_case('612 control: undone, ended, with a version', pg_temp.fs_ins(s, y, VARIADIC fin || ver || ARRAY['undoneAt', 'now()', 'othersWroteAt', 'NULL']), 'ok');
+  FOR c IN SELECT * FROM (VALUES ('ownLessons', 'an array', '[]', 'ownLessons_is_an_object'), ('ownLessons', 'a string', '"x"', 'ownLessons_is_an_object'), ('ownLessons', 'a JSON null', 'null', 'ownLessons_is_an_object'),
+      ('leftover', 'an object', '{}', 'leftover_is_a_list'), ('leftover', 'a number', '1', 'leftover_is_a_list'), ('leftover', 'a JSON null', 'null', 'leftover_is_a_list')) v(col, what, val, con) LOOP
+    PERFORM pg_temp.vo_case('612 ' || c.col || ' as ' || c.what, pg_temp.fs_ins(s, y, VARIADIC fin || ARRAY[c.col, quote_literal(c.val) || '::jsonb']), '23514 ' || n || c.con);
+  END LOOP;
+  PERFORM pg_temp.vo_case('612 control: an object and a list', pg_temp.fs_ins(s, y, VARIADIC fin || ARRAY['ownLessons', $q$'{"a": "b"}'$q$, 'leftover', $q$'[{"count": 1}]'$q$]), 'ok');
+  FOR c IN SELECT * FROM (VALUES ('pass'), ('round'), ('rounds'), ('total'), ('laid'), ('moved')) v(col) LOOP
+    PERFORM pg_temp.vo_case('612 ' || c.col || ' below 0', pg_temp.fs_ins(s, y, VARIADIC fin || ARRAY[c.col, '-1']), '23514 ' || n || 'counters_are_not_negative');
+  END LOOP;
+  PERFORM pg_temp.vo_case('612 control: a grade below 0 is a grade (förskoleklass is 0 and the column is free)', pg_temp.fs_ins(s, y, VARIADIC fin || ARRAY['roundGrade', '0']), 'ok');
+  FOR c IN SELECT * FROM (VALUES ('phase', 'phase_is_a_name'), ('stopReason', 'stopReason_is_a_name')) v(col, con) LOOP
+    PERFORM pg_temp.vo_case('612 ' || c.col || ' in lower case', pg_temp.fs_ins(s, y, VARIADIC fin || ARRAY[c.col, $q$'rounds'$q$]), '23514 ' || n || c.con);
+    PERFORM pg_temp.vo_case('612 ' || c.col || ' of 33 characters', pg_temp.fs_ins(s, y, VARIADIC fin || ARRAY[c.col, quote_literal('A' || repeat('B', 32))]), '23514 ' || n || c.con);
+    PERFORM pg_temp.vo_case('612 control: ' || c.col || ' of 32 characters', pg_temp.fs_ins(s, y, VARIADIC fin || ARRAY[c.col, quote_literal('A' || repeat('B', 31))]), 'ok');
+  END LOOP;
+  PERFORM pg_temp.vo_case('612 errorCode in lower case', pg_temp.fs_ins(s, y, VARIADIC fin || ARRAY['errorCode', $q$'x'$q$]), '23514 ' || n || 'errorCode_is_a_name');
+  PERFORM pg_temp.vo_case('612 errorCode of 65 characters', pg_temp.fs_ins(s, y, VARIADIC fin || ARRAY['errorCode', quote_literal('A' || repeat('B', 64))]), '23514 ' || n || 'errorCode_is_a_name');
+  PERFORM pg_temp.vo_case('612 error of 2001 characters', pg_temp.fs_ins(s, y, VARIADIC fin || ARRAY['error', quote_literal(repeat('ä', 2001))]), '23514 ' || n || 'error_is_short');
+  PERFORM pg_temp.vo_case('612 control: error of 2000 characters', pg_temp.fs_ins(s, y, VARIADIC fin || ARRAY['error', quote_literal(repeat('ä', 2000))]), 'ok');
+  FOREACH st IN ARRAY ARRAY['SUCCEEDED', 'STOPPED', 'FAILED'] LOOP
+    PERFORM pg_temp.vo_case('612 ' || st || ' without a finishing time', pg_temp.fs_ins(s, y, 'status', quote_literal(st), 'errorCode', $q$'X'$q$), '23514 ' || n || 'finished_has_a_time');
+  END LOOP;
+  FOREACH st IN ARRAY ARRAY['PENDING', 'RUNNING', 'STOPPING'] LOOP
+    PERFORM pg_temp.vo_case('612 ' || st || ' with a finishing time', pg_temp.fs_ins(s, y, 'status', quote_literal(st), 'finishedAt', 'now()'), '23514 ' || n || 'finished_has_a_time');
+  END LOOP;
+  PERFORM pg_temp.vo_case('612 FAILED without a code', pg_temp.fs_ins(s, y, 'status', $q$'FAILED'$q$, 'finishedAt', 'now()'), '23514 ' || n || 'failed_has_a_code');
+  PERFORM pg_temp.vo_case('612 a lease a microsecond before the heartbeat',
+    pg_temp.fs_ins(s, y, VARIADIC fin || ARRAY['heartbeatAt', $q$'2031-01-01 10:00:00+00'$q$, 'leaseUntil', $q$'2031-01-01 09:59:59.999999+00'$q$]), '23514 ' || n || 'lease_follows_the_heartbeat');
+  PERFORM pg_temp.vo_case('612 a lease an hour and a microsecond after the heartbeat',
+    pg_temp.fs_ins(s, y, VARIADIC fin || ARRAY['heartbeatAt', $q$'2031-01-01 10:00:00+00'$q$, 'leaseUntil', $q$'2031-01-01 11:00:00.000001+00'$q$]), '23514 ' || n || 'lease_follows_the_heartbeat');
+  PERFORM pg_temp.vo_case('612 control: a lease of exactly an hour',
+    pg_temp.fs_ins(s, y, VARIADIC fin || ARRAY['heartbeatAt', $q$'2031-01-01 10:00:00+00'$q$, 'leaseUntil', $q$'2031-01-01 11:00:00+00'$q$]), 'ok');
+  PERFORM pg_temp.vo_case('612 claimedBy of 101 characters', pg_temp.fs_ins(s, y, VARIADIC fin || ARRAY['claimedBy', quote_literal(repeat('c', 101))]), '23514 ' || n || 'claimedBy_is_short');
+  PERFORM pg_temp.vo_case('612 claimedBy empty', pg_temp.fs_ins(s, y, VARIADIC fin || ARRAY['claimedBy', $q$''$q$]), '23514 ' || n || 'claimedBy_is_short');
+  FOR c IN SELECT * FROM (VALUES ('academicYearId'), ('status'), ('mayMoveStanding'), ('drivenBy'), ('attempt'), ('ownLessons'), ('pass'), ('round'), ('rounds'), ('total'), ('laid'), ('moved'),
+      ('heartbeatAt'), ('leaseUntil'), ('createdAt'), ('startedAt'), ('id')) v(col) LOOP
+    PERFORM pg_temp.vo_case('612 ' || c.col || ' NULL', pg_temp.fs_ins(s, y, VARIADIC fin || ARRAY[c.col, 'NULL']), '23502');
+  END LOOP;
+
+  fresh := pg_temp.vo_year('612 defaults');
+  PERFORM pg_temp.vo_case('612 a run with the two columns that must be given', pg_temp.fs_ins(s, fresh), 'ok');
+  PERFORM pg_temp.vo_expect('612 its defaults',
+    (SELECT format('%s %s %s %s %s %s %s %s %s %s %s', status, "mayMoveStanding", attempt, "ownLessons", "drivenBy", pass + round + rounds + total + laid + moved,
+                   ("versionId" IS NULL AND "boardState" IS NULL AND "othersWroteAt" IS NULL AND "undoneAt" IS NULL)::text, (leftover IS NULL AND "finishedAt" IS NULL)::text,
+                   ("heartbeatAt" = now() AND "startedAt" = now() AND "createdAt" = now())::text, ("leaseUntil" = now() + interval '5 minutes')::text, ("claimedBy" IS NULL)::text)
+       FROM "FirstScheduleRuns" WHERE "academicYearId" = fresh),
+    'PENDING f 1 {} {} 0 true true true true true');
+
+  PERFORM pg_temp.vo_case('612 a second active run in the year', pg_temp.fs_ins(s, fresh), '23505 ' || n || 'one_active_per_year');
+  PERFORM pg_temp.vo_case('612 a STOPPING one beside the PENDING', pg_temp.fs_ins(s, fresh, 'status', $q$'STOPPING'$q$), '23505 ' || n || 'one_active_per_year');
+  FOREACH st IN ARRAY ARRAY['SUCCEEDED', 'STOPPED', 'FAILED', 'SUCCEEDED'] LOOP
+    PERFORM pg_temp.vo_case('612 a ' || st || ' run beside the active one', pg_temp.fs_ins(s, fresh, 'status', quote_literal(st), 'finishedAt', 'now()', 'errorCode', $q$'X'$q$), 'ok');
+  END LOOP;
+  y2 := pg_temp.vo_year('612 stopping first');
+  rid := pg_temp.fs_run(s, y2, 'status', $q$'STOPPING'$q$);
+  PERFORM pg_temp.vo_case('612 RUNNING beside STOPPING', pg_temp.fs_ins(s, y2, 'status', $q$'RUNNING'$q$), '23505 ' || n || 'one_active_per_year');
+  UPDATE "FirstScheduleRuns" SET status = 'STOPPED', "finishedAt" = now() WHERE id = rid;
+  PERFORM pg_temp.vo_case('612 ... and once stopped the year takes a new run', pg_temp.fs_ins(s, y2, 'status', $q$'RUNNING'$q$), 'ok');
+  -- Fortsätt: the stopped run made active again is refused while the newer one holds the place.
+  PERFORM pg_temp.vo_expect('612 ... and the stopped one cannot be continued beside it',
+    pg_temp.vo_did(format($q$UPDATE "FirstScheduleRuns" SET status = 'PENDING', "finishedAt" = NULL, attempt = attempt + 1 WHERE id = %L$q$, rid)), '23505 ' || n || 'one_active_per_year');
+
+  -- The write of a step: conditioned on the attempt and on an active status, so it reaches the row only for the process that owns it.
+  fresh := pg_temp.vo_year('612 the fence');
+  rid := pg_temp.fs_run(s, fresh, 'status', $q$'RUNNING'$q$);
+  PERFORM pg_temp.vo_expect('612 the step of the attempt that runs', pg_temp.vo_did(format(step, rid, 1)), '1');
+  UPDATE "FirstScheduleRuns" SET status = 'STOPPING' WHERE id = rid;
+  PERFORM pg_temp.vo_expect('612 the step being written when a stop is asked still goes in', pg_temp.vo_did(format(step, rid, 1)), '1');
+  UPDATE "FirstScheduleRuns" SET status = 'FAILED', "errorCode" = 'FIRST_SCHEDULE_ABANDONED', "finishedAt" = now() WHERE id = rid;
+  PERFORM pg_temp.vo_expect('612 the step of a run that was given up takes no write', pg_temp.vo_did(format(step, rid, 1)), '0');
+  UPDATE "FirstScheduleRuns" SET status = 'RUNNING', "errorCode" = NULL, "finishedAt" = NULL, attempt = 2 WHERE id = rid;
+  PERFORM pg_temp.vo_expect('612 nor does it once the run is continued by a second attempt', pg_temp.vo_did(format(step, rid, 1)), '0');
+  PERFORM pg_temp.vo_expect('612 ... which writes', pg_temp.vo_did(format(step, rid, 2)), '1');
+  PERFORM pg_temp.vo_expect('612 three steps were written, no more', (SELECT laid::text FROM "FirstScheduleRuns" WHERE id = rid), '3');
+  RAISE NOTICE 'fs 612: % checks', current_setting('vo.checks');
+END $$;
+ROLLBACK;
+
+-- ---------------------------------------------------------------------------
+-- Section 613: the sweep, app.first_schedule_sweep(), the job's door.
+-- ---------------------------------------------------------------------------
+
+BEGIN;
+SELECT set_config('vo.checks', '0', true);
+DO $$
+BEGIN
+  PERFORM pg_temp.vo_shapes('613', 'SELECT app.first_schedule_sweep()::text', '{"door": "^[0-9]+$", "login": "^E:FS403$"}'::jsonb);
+  RAISE NOTICE 'fs 613 (the guard): % checks', current_setting('vo.checks');
+END $$;
+ROLLBACK;
+
+BEGIN;
+SELECT set_config('vo.checks', '0', true);
+DO $$
+DECLARE
+  tm jsonb;
+  tb jsonb;
+  sm uuid;
+  sb uuid;
+  ids jsonb := '{}';
+  rec record;
+  n integer;
+  yf uuid;
+  abandoned_text constant text := 'The run stopped before it finished: the service that ran it was restarted or lost.';
+  kept constant text[] := ARRAY['ownLessons', 'leftover', 'versionId', 'boardState', 'laid', 'moved', 'total', 'attempt', 'mayMoveStanding', 'claimedBy', 'startedAt'];
+  before jsonb;
+  after jsonb;
+BEGIN
+  tm := pg_temp.vo_plant('00000000-0000-4000-8000-000000000105', '613 m');
+  sm := (tm ->> 'school')::uuid;
+  n := pg_temp.fs_sweep();
+  yf := pg_temp.vo_year('613 finished');
+  ids := jsonb_build_object(
+    'm1_lease_ended', pg_temp.fs_at(sm, pg_temp.vo_year('613 m1'), 'RUNNING', '-20 minutes', '-10 minutes', '-29 minutes',
+        'ownLessons', $q$'{"a": "b"}'$q$, 'leftover', $q$'[{"count": 2}]'$q$, 'versionId', 'gen_random_uuid()', 'boardState', 'md5(''x'')', 'laid', '7', 'moved', '1', 'total', '9',
+        'attempt', '2', 'claimedBy', $q$'api-1'$q$),
+    'm2_stopping_lease_ended', pg_temp.fs_at(sm, pg_temp.vo_year('613 m2'), 'STOPPING', '-20 minutes', '-10 minutes', '-29 minutes'),
+    'm3_pending_never_taken', pg_temp.fs_at(sm, pg_temp.vo_year('613 m3'), 'PENDING', '-11 minutes', '-6 minutes', '-11 minutes'),
+    'm4_lease_ended_a_microsecond_ago', pg_temp.fs_at(sm, pg_temp.vo_year('613 m4'), 'RUNNING', '-5 minutes', '-1 microsecond', '-5 minutes'),
+    'm5_attempt_three_hours_and_a_microsecond_old', pg_temp.fs_at(sm, pg_temp.vo_year('613 m5'), 'RUNNING', '0 seconds', '5 minutes', '-3 hours -1 microsecond'),
+    'u1_live_lease', pg_temp.fs_at(sm, pg_temp.vo_year('613 u1'), 'RUNNING', '0 seconds', '5 minutes', '-10 minutes'),
+    'u2_lease_ends_now', pg_temp.fs_at(sm, pg_temp.vo_year('613 u2'), 'RUNNING', '-5 minutes', '0 seconds', '-5 minutes'),
+    'u3_attempt_exactly_three_hours_old', pg_temp.fs_at(sm, pg_temp.vo_year('613 u3'), 'STOPPING', '0 seconds', '5 minutes', '-3 hours'),
+    -- A run made days ago and continued just now: the three hours are the attempt's, not the row's.
+    'u4_made_days_ago_continued_now', pg_temp.fs_at(sm, pg_temp.vo_year('613 u4'), 'RUNNING', '0 seconds', '5 minutes', '0 seconds', 'createdAt', $q$now() - interval '6 days'$q$, 'attempt', '3'),
+    'k1_finished_29_days_ago', pg_temp.fs_run(sm, yf, 'status', $q$'SUCCEEDED'$q$, 'finishedAt', $q$now() - interval '29 days'$q$),
+    'k2_finished_exactly_30_days_ago', pg_temp.fs_run(sm, yf, 'status', $q$'STOPPED'$q$, 'finishedAt', $q$now() - interval '30 days'$q$),
+    'd1_finished_30_days_and_a_microsecond', pg_temp.fs_run(sm, yf, 'status', $q$'SUCCEEDED'$q$, 'finishedAt', $q$now() - interval '30 days 1 microsecond'$q$),
+    'd2_failed_a_year_ago', pg_temp.fs_run(sm, yf, 'status', $q$'FAILED'$q$, 'errorCode', $q$'X'$q$, 'finishedAt', $q$now() - interval '365 days'$q$));
+  -- The other school: the door has no school.
+  tb := pg_temp.vo_plant('00000000-0000-4000-8000-000000000006', '613 b');
+  sb := (tb ->> 'school')::uuid;
+  ids := ids || jsonb_build_object(
+    'b1_lease_ended', pg_temp.fs_at(sb, (tb ->> 'a')::uuid, 'RUNNING', '-20 minutes', '-10 minutes', '-29 minutes'),
+    'b2_old', pg_temp.fs_run(sb, (tb ->> 'b')::uuid, 'status', $q$'SUCCEEDED'$q$, 'finishedAt', $q$now() - interval '31 days'$q$));
+  PERFORM pg_temp.vo_as(tm ->> 'admin');
+  SELECT to_jsonb(r) INTO before FROM "FirstScheduleRuns" r WHERE id = (ids ->> 'm1_lease_ended')::uuid;
+
+  n := pg_temp.fs_sweep();
+  -- Six given up (m1-m5 and b1), three removed (d1, d2, b2).
+  PERFORM pg_temp.vo_expect('613 the count is the rows changed', n::text, '9');
+  FOR rec IN SELECT key, value FROM jsonb_each_text(ids) LOOP
+    PERFORM pg_temp.vo_as(CASE WHEN rec.key LIKE 'b%' THEN tb ->> 'admin' ELSE tm ->> 'admin' END);
+    PERFORM pg_temp.vo_expect('613 ' || rec.key,
+      coalesce((SELECT CASE WHEN status = 'FAILED' AND "errorCode" = 'FIRST_SCHEDULE_ABANDONED' THEN 'given up' ELSE 'as planted' END FROM "FirstScheduleRuns" WHERE id = rec.value::uuid), 'removed'),
+      CASE WHEN rec.key LIKE 'd%' OR rec.key = 'b2_old' THEN 'removed' WHEN rec.key LIKE 'm%' OR rec.key = 'b1_lease_ended' THEN 'given up' ELSE 'as planted' END);
+  END LOOP;
+  PERFORM pg_temp.vo_as(tm ->> 'admin');
+  SELECT to_jsonb(r) INTO after FROM "FirstScheduleRuns" r WHERE id = (ids ->> 'm1_lease_ended')::uuid;
+  PERFORM pg_temp.vo_expect('613 a run given up keeps what it had laid and what Ångra allt and Fortsätt need',
+    (SELECT string_agg(k || '=' || (after -> k)::text, ';' ORDER BY k) FROM unnest(kept) k), (SELECT string_agg(k || '=' || (before -> k)::text, ';' ORDER BY k) FROM unnest(kept) k));
+  PERFORM pg_temp.vo_expect('613 ... and says why, finished when its lease ended',
+    (SELECT format('%s %s', error, ("finishedAt" = "leaseUntil")::text) FROM "FirstScheduleRuns" WHERE id = (ids ->> 'm1_lease_ended')::uuid), abandoned_text || ' true');
+  PERFORM pg_temp.vo_expect('613 the one whose lease still held is finished now, not later',
+    (SELECT ("finishedAt" = now())::text FROM "FirstScheduleRuns" WHERE id = (ids ->> 'm5_attempt_three_hours_and_a_microsecond_old')::uuid), 'true');
+  PERFORM pg_temp.vo_expect('613 a second call changes nothing', pg_temp.fs_sweep()::text, '0');
+  RAISE NOTICE 'fs 613: % checks', current_setting('vo.checks');
+END $$;
+ROLLBACK;
+
+-- ---------------------------------------------------------------------------
+-- Ett ägarbyte har ett datum och ett jobb (20270413090000), sections 615-618: the four tables of a handover and its sweep. The generic helpers are sections 550-553's
+-- (vo_tick, vo_expect, vo_true, vo_as, vo_did, vo_try, vo_case, vo_val, vo_src, vo_flat, vo_year, vo_plant).
+--
+--   615  the catalogue: columns, enum, keys and constraints by name and text, indexes with the active-run predicate, row security, the sixteen arms, the privileges,
+--        no trigger, and the sweep's definition, rights and guard
+--   616  who reads and who writes, and the school boundary: two schools, every principal of the matrix school, PostgREST's role
+--   617  the constraints: every CHECK at its edge, the defaults, one active run per year and what frees the place, the post's date and the shares' NULL teachers
+--   618  the sweep: what it gives up and what it keeps, when the list of who drove it is emptied, at every boundary, and the login guard
+--   619  (rls-owner-checks.sql) the owner's side: the roles by name, the keys' actions, a person, a post, a run, a year and a school removed
+-- ---------------------------------------------------------------------------
+
+-- The statement that writes one row of one of the four tables: the base pairs (a column's name and the SQL for its value), and pairs that set or replace.
+CREATE FUNCTION pg_temp.th_ins(p_table text, p_base text[], VARIADIC p_kv text[] DEFAULT '{}') RETURNS text LANGUAGE plpgsql AS $f$
+DECLARE
+  cols text[] := '{}';
+  vals text[] := '{}';
+  kv text[] := p_base || p_kv;
+  i integer;
+  at integer;
+BEGIN
+  FOR i IN 1 .. coalesce(cardinality(kv), 0) BY 2 LOOP
+    at := array_position(cols, kv[i]);
+    IF at IS NULL THEN
+      cols := cols || kv[i];
+      vals := vals || kv[i + 1];
+    ELSE
+      vals[at] := kv[i + 1];
+    END IF;
+  END LOOP;
+  RETURN format('INSERT INTO %I (%s) VALUES (%s)', p_table, (SELECT string_agg(quote_ident(c), ', ') FROM unnest(cols) c), array_to_string(vals, ', '));
+END $f$;
+CREATE FUNCTION pg_temp.th_h(p_school uuid, p_year uuid) RETURNS text[] LANGUAGE sql AS $f$
+  SELECT ARRAY['schoolId', quote_literal(p_school), 'academicYearId', quote_literal(p_year), 'fromDate', quote_literal('2071-10-01')];
+$f$;
+CREATE FUNCTION pg_temp.th_p(p_school uuid, p_handover uuid, p_post uuid) RETURNS text[] LANGUAGE sql AS $f$
+  SELECT ARRAY['schoolId', quote_literal(p_school), 'handoverId', quote_literal(p_handover), 'requirementId', quote_literal(p_post), 'fromDate', quote_literal('2071-10-01')];
+$f$;
+CREATE FUNCTION pg_temp.th_s(p_school uuid, p_post uuid) RETURNS text[] LANGUAGE sql AS $f$
+  SELECT ARRAY['schoolId', quote_literal(p_school), 'handoverPostId', quote_literal(p_post), 'lessons', '2', 'minutes', '60'];
+$f$;
+CREATE FUNCTION pg_temp.th_i(p_school uuid, p_handover uuid) RETURNS text[] LANGUAGE sql AS $f$
+  SELECT ARRAY['schoolId', quote_literal(p_school), 'handoverId', quote_literal(p_handover), 'kind', quote_literal('POST'), 'refId', 'gen_random_uuid()'];
+$f$;
+-- A handover planted in a status, with the columns that status must have; the pairs after it set or replace any.
+CREATE FUNCTION pg_temp.th_run(p_school uuid, p_year uuid, p_status text, VARIADIC p_kv text[] DEFAULT '{}') RETURNS uuid LANGUAGE plpgsql AS $f$
+DECLARE
+  rid uuid;
+  base text[] := pg_temp.th_h(p_school, p_year) || ARRAY['status', quote_literal(p_status)];
+BEGIN
+  IF p_status IN ('DONE', 'STOPPED', 'FAILED', 'UNDOING', 'UNDONE') THEN base := base || ARRAY['finishedAt', 'now()']; END IF;
+  IF p_status = 'FAILED' THEN base := base || ARRAY['errorCode', quote_literal('X')]; END IF;
+  IF p_status IN ('UNDOING', 'UNDONE') THEN base := base || ARRAY['undoStartedAt', 'now()']; END IF;
+  IF p_status = 'UNDONE' THEN base := base || ARRAY['undoneAt', 'now()']; END IF;
+  EXECUTE pg_temp.th_ins('TeacherHandovers', base, VARIADIC p_kv) || ' RETURNING "id"' INTO rid;
+  RETURN rid;
+END $f$;
+-- As vo_did, but whatever the statement did is rolled back: a probe of what a principal may do that leaves the world as it was.
+CREATE FUNCTION pg_temp.th_would(p_stmt text) RETURNS text LANGUAGE plpgsql AS $f$
+DECLARE got text;
+BEGIN
+  BEGIN
+    got := pg_temp.vo_did(p_stmt);
+    RAISE EXCEPTION 'th' USING ERRCODE = 'TH000';
+  EXCEPTION WHEN SQLSTATE 'TH000' THEN
+    RETURN got;
+  END;
+END $f$;
+-- A school's handover with a post, a share and an item, planted as its administrator: two posts of its own (the second free for a second post row).
+CREATE FUNCTION pg_temp.th_world(t jsonb, p_label text) RETURNS jsonb LANGUAGE plpgsql AS $f$
+DECLARE
+  s uuid := (t ->> 'school')::uuid;
+  y uuid := (t ->> 'a')::uuid;
+  me uuid := (t ->> 'user')::uuid;
+  subj uuid;
+  grp uuid;
+  posts uuid[] := '{}';
+  req uuid;
+  other uuid;
+  h uuid;
+  p uuid;
+  i integer;
+BEGIN
+  INSERT INTO "Subjects" ("schoolId", name, code, "updatedAt") VALUES (s, 'th ' || p_label, 'TH' || upper(substr(md5(p_label), 1, 8)), now()) RETURNING id INTO subj;
+  FOR i IN 1 .. 2 LOOP
+    INSERT INTO "StudentGroups" ("schoolId", "academicYearId", name, "updatedAt") VALUES (s, y, 'th ' || p_label || ' ' || i, now()) RETURNING id INTO grp;
+    INSERT INTO "TeachingRequirements" ("schoolId", "academicYearId", "subjectId", "studentGroupId", "lessonsPerWeek", "minutesPerLesson", "updatedAt")
+    VALUES (s, y, subj, grp, 2, 60, now()) RETURNING id INTO req;
+    posts := posts || req;
+  END LOOP;
+  INSERT INTO "Users" ("schoolId", email, "firstName", "lastName", role, "authId", "isActive", "updatedAt")
+  VALUES (s, format('th-%s@example.invalid', md5(p_label)), 'Th', p_label, 'TEACHER', gen_random_uuid(), true, now()) RETURNING id INTO other;
+  h := pg_temp.th_run(s, y, 'RUNNING', 'fromTeacherId', quote_literal(me), 'toTeacherId', quote_literal(other));
+  EXECUTE pg_temp.th_ins('TeacherHandoverPosts', pg_temp.th_p(s, h, posts[1]), 'beforeTeacherId', quote_literal(me), 'fromTeacherId', quote_literal(me), 'toTeacherId', quote_literal(other)) || ' RETURNING "id"' INTO p;
+  EXECUTE pg_temp.th_ins('TeacherHandoverPostShares', pg_temp.th_s(s, p), 'teacherId', quote_literal(me));
+  EXECUTE pg_temp.th_ins('TeacherHandoverItems', pg_temp.th_i(s, h));
+  RETURN t || jsonb_build_object('h', h, 'p', p, 'req', posts[1], 'req2', posts[2], 'other', other);
+END $f$;
+-- The sweep as the job runs it: with no login.
+CREATE FUNCTION pg_temp.th_sweep() RETURNS integer LANGUAGE plpgsql VOLATILE AS $f$
+DECLARE
+  c text := coalesce(current_setting('request.jwt.claims', true), '');
+  s text := coalesce(current_setting('request.jwt.claim.sub', true), '');
+  n integer;
+BEGIN
+  PERFORM set_config('request.jwt.claims', '', true);
+  PERFORM set_config('request.jwt.claim.sub', '', true);
+  n := app.teacher_handover_sweep();
+  PERFORM set_config('request.jwt.claims', c, true);
+  PERFORM set_config('request.jwt.claim.sub', s, true);
+  RETURN n;
+END $f$;
+
+-- ---------------------------------------------------------------------------
+-- Section 615: the catalogue as the migration wrote it (20270413090000).
+-- ---------------------------------------------------------------------------
+
+BEGIN;
+SELECT set_config('vo.checks', '0', true);
+DO $$
+DECLARE
+  tables constant text[] := ARRAY['TeacherHandovers', 'TeacherHandoverPosts', 'TeacherHandoverPostShares', 'TeacherHandoverItems'];
+  fn constant text := 'app.teacher_handover_sweep()';
+  guard constant text := $g$IF nullif(current_setting('request.jwt.claims', true), '') IS NOT NULL OR nullif(current_setting('request.jwt.claim.sub', true), '') IS NOT NULL THEN RAISE EXCEPTION 'Städningen av överlämningar tar ingen inloggning' USING ERRCODE = 'TH403'; END IF;$g$;
+  t text;
+  tbl regclass;
+  got text;
+  want text;
+  r text;
+  priv text;
+  k record;
+  src text;
+BEGIN
+  FOR k IN SELECT * FROM (VALUES
+      ('TeacherHandovers', 'id uuid NN, schoolId uuid NN, academicYearId uuid NN, fromTeacherId uuid N, toTeacherId uuid N, fromDate date NN, status "TeacherHandoverStatus" NN, selection jsonb NN, versionId uuid N, phase text N, total integer NN, done integer NN, error text N, errorCode text N, errorParams jsonb N, drivenBy uuid[] NN, attempt integer NN, claimedBy text N, heartbeatAt timestamp(6) with time zone NN, leaseUntil timestamp(6) with time zone NN, createdAt timestamp(6) with time zone NN, startedAt timestamp(6) with time zone NN, finishedAt timestamp(6) with time zone N, undoStartedAt timestamp(6) with time zone N, undoneAt timestamp(6) with time zone N'),
+      ('TeacherHandoverPosts', 'id uuid NN, schoolId uuid NN, handoverId uuid NN, requirementId uuid NN, fromDate date NN, fromTeacherId uuid N, toTeacherId uuid N, beforeTeacherId uuid N, beforeCoTeacherId uuid N, createdAt timestamp(6) with time zone NN'),
+      ('TeacherHandoverPostShares', 'id uuid NN, schoolId uuid NN, handoverPostId uuid NN, teacherId uuid N, lessons integer NN, minutes integer NN'),
+      ('TeacherHandoverItems', 'id uuid NN, schoolId uuid NN, handoverId uuid NN, kind text NN, refId uuid NN, newRefId uuid N, wrote jsonb NN, reason text N, createdAt timestamp(6) with time zone NN')
+    ) v(tname, cols) LOOP
+    SELECT string_agg(format('%s %s %s', a.attname, format_type(a.atttypid, a.atttypmod), CASE WHEN a.attnotnull THEN 'NN' ELSE 'N' END), ', ' ORDER BY a.attnum) INTO got
+      FROM pg_attribute a WHERE a.attrelid = format('public.%I', k.tname)::regclass AND a.attnum > 0 AND NOT a.attisdropped;
+    PERFORM pg_temp.vo_expect('615 columns of ' || k.tname, got, k.cols);
+  END LOOP;
+  PERFORM pg_temp.vo_expect('615 the statuses', (SELECT string_agg(enumlabel, ',' ORDER BY enumsortorder) FROM pg_enum e JOIN pg_type y ON y.oid = e.enumtypid WHERE y.typname = 'TeacherHandoverStatus'),
+    'PENDING,RUNNING,STOPPING,DONE,STOPPED,FAILED,UNDOING,UNDONE');
+  PERFORM pg_temp.vo_expect('615 the defaults of a new run',
+    (SELECT string_agg(a.attname || '=' || pg_get_expr(d.adbin, d.adrelid), ';' ORDER BY a.attnum) FROM pg_attribute a JOIN pg_attrdef d ON d.adrelid = a.attrelid AND d.adnum = a.attnum
+      WHERE a.attrelid = '"TeacherHandovers"'::regclass AND a.attname IN ('status', 'attempt', 'leaseUntil', 'drivenBy', 'total', 'done', 'selection')),
+    E'status=\'PENDING\'::"TeacherHandoverStatus";selection=\'{}\'::jsonb;total=0;done=0;drivenBy=\'{}\'::uuid[];attempt=1;leaseUntil=(now() + \'00:05:00\'::interval)');
+
+  FOR k IN SELECT * FROM (VALUES
+      ('TeacherHandovers', 'TeacherHandovers_attempt_starts_at_one c CHECK attempt >= 1'),
+      ('TeacherHandovers', 'TeacherHandovers_claimedBy_is_short c CHECK "claimedBy" IS NULL OR char_length "claimedBy" >= 1 AND char_length "claimedBy" <= 100'),
+      ('TeacherHandovers', 'TeacherHandovers_counters_are_not_negative c CHECK total >= 0 AND done >= 0'),
+      ('TeacherHandovers', 'TeacherHandovers_errorCode_is_a_name c CHECK "errorCode" IS NULL OR "errorCode" ~ ''^[A-Z][A-Z0-9_]{0,63}$''::text'),
+      ('TeacherHandovers', 'TeacherHandovers_errorParams_is_an_object c CHECK "errorParams" IS NULL OR jsonb_typeof "errorParams" = ''object''::text'),
+      ('TeacherHandovers', 'TeacherHandovers_error_is_short c CHECK error IS NULL OR char_length error <= 2000'),
+      ('TeacherHandovers', 'TeacherHandovers_failed_has_a_code c CHECK status <> ''FAILED''::"TeacherHandoverStatus" OR "errorCode" IS NOT NULL'),
+      ('TeacherHandovers', 'TeacherHandovers_finished_has_a_time c CHECK status = ANY ARRAY[''DONE''::"TeacherHandoverStatus", ''STOPPED''::"TeacherHandoverStatus", ''FAILED''::"TeacherHandoverStatus", ''UNDOING''::"TeacherHandoverStatus", ''UNDONE''::"TeacherHandoverStatus"] = "finishedAt" IS NOT NULL'),
+      ('TeacherHandovers', 'TeacherHandovers_lease_follows_the_heartbeat c CHECK "leaseUntil" >= "heartbeatAt" AND "leaseUntil" <= "heartbeatAt" + ''01:00:00''::interval'),
+      ('TeacherHandovers', 'TeacherHandovers_not_the_same_person c CHECK "fromTeacherId" IS NULL OR "toTeacherId" IS NULL OR "fromTeacherId" <> "toTeacherId"'),
+      ('TeacherHandovers', 'TeacherHandovers_phase_is_a_name c CHECK phase IS NULL OR phase ~ ''^[A-Z][A-Z0-9_]{0,31}$''::text'),
+      ('TeacherHandovers', 'TeacherHandovers_selection_is_an_object c CHECK jsonb_typeof selection = ''object''::text'),
+      ('TeacherHandovers', 'TeacherHandovers_undo_is_remembered c CHECK status <> ALL ARRAY[''UNDOING''::"TeacherHandoverStatus", ''UNDONE''::"TeacherHandoverStatus"] OR "undoStartedAt" IS NOT NULL AND status <> ALL ARRAY[''PENDING''::"TeacherHandoverStatus", ''RUNNING''::"TeacherHandoverStatus", ''STOPPING''::"TeacherHandoverStatus", ''DONE''::"TeacherHandoverStatus"] OR "undoStartedAt" IS NULL'),
+      ('TeacherHandovers', 'TeacherHandovers_undone_has_a_time c CHECK status = ''UNDONE''::"TeacherHandoverStatus" = "undoneAt" IS NOT NULL'),
+      ('TeacherHandovers', 'TeacherHandovers_pkey p PRIMARY KEY id'),
+      ('TeacherHandovers', 'TeacherHandovers_id_schoolId_key u UNIQUE id, "schoolId"'),
+      ('TeacherHandovers', 'TeacherHandovers_id_schoolId_fromDate_key u UNIQUE id, "schoolId", "fromDate"'),
+      ('TeacherHandovers', 'TeacherHandovers_schoolId_fkey f FOREIGN KEY "schoolId" REFERENCES "Schools" id ON UPDATE CASCADE ON DELETE CASCADE'),
+      ('TeacherHandovers', 'TeacherHandovers_academicYearId_schoolId_fkey f FOREIGN KEY "academicYearId", "schoolId" REFERENCES "AcademicYears" id, "schoolId" ON DELETE CASCADE'),
+      ('TeacherHandovers', 'TeacherHandovers_fromTeacherId_schoolId_fkey f FOREIGN KEY "fromTeacherId", "schoolId" REFERENCES "Users" id, "schoolId" ON DELETE SET NULL "fromTeacherId"'),
+      ('TeacherHandovers', 'TeacherHandovers_toTeacherId_schoolId_fkey f FOREIGN KEY "toTeacherId", "schoolId" REFERENCES "Users" id, "schoolId" ON DELETE SET NULL "toTeacherId"'),
+      ('TeacherHandoverPosts', 'TeacherHandoverPosts_not_the_same_person c CHECK "fromTeacherId" IS NULL OR "toTeacherId" IS NULL OR "fromTeacherId" <> "toTeacherId"'),
+      ('TeacherHandoverPosts', 'TeacherHandoverPosts_pkey p PRIMARY KEY id'),
+      ('TeacherHandoverPosts', 'TeacherHandoverPosts_id_schoolId_key u UNIQUE id, "schoolId"'),
+      ('TeacherHandoverPosts', 'TeacherHandoverPosts_schoolId_fkey f FOREIGN KEY "schoolId" REFERENCES "Schools" id ON UPDATE CASCADE ON DELETE CASCADE'),
+      ('TeacherHandoverPosts', 'TeacherHandoverPosts_handoverId_schoolId_fromDate_fkey f FOREIGN KEY "handoverId", "schoolId", "fromDate" REFERENCES "TeacherHandovers" id, "schoolId", "fromDate" ON DELETE CASCADE'),
+      ('TeacherHandoverPosts', 'TeacherHandoverPosts_requirementId_schoolId_fkey f FOREIGN KEY "requirementId", "schoolId" REFERENCES "TeachingRequirements" id, "schoolId" ON DELETE CASCADE'),
+      ('TeacherHandoverPosts', 'TeacherHandoverPosts_fromTeacherId_schoolId_fkey f FOREIGN KEY "fromTeacherId", "schoolId" REFERENCES "Users" id, "schoolId" ON DELETE SET NULL "fromTeacherId"'),
+      ('TeacherHandoverPosts', 'TeacherHandoverPosts_toTeacherId_schoolId_fkey f FOREIGN KEY "toTeacherId", "schoolId" REFERENCES "Users" id, "schoolId" ON DELETE SET NULL "toTeacherId"'),
+      ('TeacherHandoverPosts', 'TeacherHandoverPosts_beforeTeacherId_schoolId_fkey f FOREIGN KEY "beforeTeacherId", "schoolId" REFERENCES "Users" id, "schoolId" ON DELETE SET NULL "beforeTeacherId"'),
+      ('TeacherHandoverPosts', 'TeacherHandoverPosts_beforeCoTeacherId_schoolId_fkey f FOREIGN KEY "beforeCoTeacherId", "schoolId" REFERENCES "Users" id, "schoolId" ON DELETE SET NULL "beforeCoTeacherId"'),
+      ('TeacherHandoverPostShares', 'TeacherHandoverPostShares_lessons_is_sane c CHECK lessons >= 1 AND lessons <= 39'),
+      ('TeacherHandoverPostShares', 'TeacherHandoverPostShares_minutes_is_sane c CHECK minutes >= 15 AND minutes <= 240 AND minutes % 5 = 0'),
+      ('TeacherHandoverPostShares', 'TeacherHandoverPostShares_pkey p PRIMARY KEY id'),
+      ('TeacherHandoverPostShares', 'TeacherHandoverPostShares_schoolId_fkey f FOREIGN KEY "schoolId" REFERENCES "Schools" id ON UPDATE CASCADE ON DELETE CASCADE'),
+      ('TeacherHandoverPostShares', 'TeacherHandoverPostShares_handoverPostId_schoolId_fkey f FOREIGN KEY "handoverPostId", "schoolId" REFERENCES "TeacherHandoverPosts" id, "schoolId" ON DELETE CASCADE'),
+      ('TeacherHandoverPostShares', 'TeacherHandoverPostShares_teacherId_schoolId_fkey f FOREIGN KEY "teacherId", "schoolId" REFERENCES "Users" id, "schoolId" ON DELETE SET NULL "teacherId"'),
+      ('TeacherHandoverItems', 'TeacherHandoverItems_kind_is_a_name c CHECK kind ~ ''^[A-Z][A-Z0-9_]{0,31}$''::text'),
+      ('TeacherHandoverItems', 'TeacherHandoverItems_reason_is_a_name c CHECK reason IS NULL OR reason ~ ''^[A-Z][A-Z0-9_]{0,63}$''::text'),
+      ('TeacherHandoverItems', 'TeacherHandoverItems_wrote_is_an_object c CHECK jsonb_typeof wrote = ''object''::text'),
+      ('TeacherHandoverItems', 'TeacherHandoverItems_pkey p PRIMARY KEY id'),
+      ('TeacherHandoverItems', 'TeacherHandoverItems_schoolId_fkey f FOREIGN KEY "schoolId" REFERENCES "Schools" id ON UPDATE CASCADE ON DELETE CASCADE'),
+      ('TeacherHandoverItems', 'TeacherHandoverItems_handoverId_schoolId_fkey f FOREIGN KEY "handoverId", "schoolId" REFERENCES "TeacherHandovers" id, "schoolId" ON DELETE CASCADE')
+    ) v(tname, line) LOOP
+    PERFORM pg_temp.vo_true('615 ' || split_part(k.line, ' ', 1), EXISTS (
+      SELECT 1 FROM pg_constraint c WHERE c.conrelid = format('public.%I', k.tname)::regclass AND c.contype <> 'n' AND c.convalidated AND NOT c.condeferrable
+        AND format('%s %s %s', c.conname, c.contype, pg_temp.vo_flat(pg_get_constraintdef(c.oid))) = k.line));
+  END LOOP;
+  PERFORM pg_temp.vo_expect('615 the four tables have those constraints and no other (not-null ones aside)',
+    (SELECT count(*) FROM pg_constraint c JOIN pg_class r ON r.oid = c.conrelid WHERE r.relname = ANY (tables) AND c.contype <> 'n')::text, '43');
+
+  SELECT string_agg(format('%s %s %s %s', i.relname, (SELECT string_agg(a.attname, ',' ORDER BY x.ord) FROM unnest(ix.indkey::int2[]) WITH ORDINALITY x(attnum, ord)
+                                                        JOIN pg_attribute a ON a.attrelid = ix.indrelid AND a.attnum = x.attnum),
+                           CASE WHEN ix.indisunique THEN 'unique' ELSE 'plain' END, CASE WHEN ix.indisvalid AND ix.indisready THEN 'valid' ELSE 'INVALID' END),
+                    '; ' ORDER BY i.relname COLLATE "C") INTO got
+    FROM pg_index ix JOIN pg_class i ON i.oid = ix.indexrelid JOIN pg_class r ON r.oid = ix.indrelid WHERE r.relname = ANY (tables);
+  want := 'TeacherHandoverItems_handoverId_kind_refId_key handoverId,kind,refId unique valid; TeacherHandoverItems_pkey id unique valid; TeacherHandoverItems_schoolId_idx schoolId plain valid; '
+    || 'TeacherHandoverPostShares_handoverPostId_teacherId_minutes_key handoverPostId,teacherId,minutes unique valid; TeacherHandoverPostShares_pkey id unique valid; '
+    || 'TeacherHandoverPostShares_schoolId_idx schoolId plain valid; TeacherHandoverPostShares_teacherId_idx teacherId plain valid; '
+    || 'TeacherHandoverPosts_beforeCoTeacherId_idx beforeCoTeacherId plain valid; TeacherHandoverPosts_beforeTeacherId_idx beforeTeacherId plain valid; '
+    || 'TeacherHandoverPosts_fromTeacherId_idx fromTeacherId plain valid; TeacherHandoverPosts_handoverId_requirementId_key handoverId,requirementId unique valid; '
+    || 'TeacherHandoverPosts_id_schoolId_key id,schoolId unique valid; TeacherHandoverPosts_pkey id unique valid; TeacherHandoverPosts_requirementId_fromDate_idx requirementId,fromDate plain valid; '
+    || 'TeacherHandoverPosts_schoolId_idx schoolId plain valid; TeacherHandoverPosts_toTeacherId_idx toTeacherId plain valid; TeacherHandovers_fromTeacherId_idx fromTeacherId plain valid; '
+    || 'TeacherHandovers_id_schoolId_fromDate_key id,schoolId,fromDate unique valid; TeacherHandovers_id_schoolId_key id,schoolId unique valid; '
+    || 'TeacherHandovers_one_active_per_year schoolId,academicYearId unique valid; TeacherHandovers_pkey id unique valid; '
+    || 'TeacherHandovers_schoolId_academicYearId_createdAt_idx schoolId,academicYearId,createdAt plain valid; TeacherHandovers_toTeacherId_idx toTeacherId plain valid';
+  PERFORM pg_temp.vo_expect('615 the indexes', got, want);
+  PERFORM pg_temp.vo_expect('615 one active run per year: the predicate',
+    (SELECT pg_temp.vo_flat(pg_get_expr(ix.indpred, ix.indrelid)) FROM pg_index ix WHERE ix.indexrelid = '"TeacherHandovers_one_active_per_year"'::regclass),
+    'status = ANY ARRAY[''PENDING''::"TeacherHandoverStatus", ''RUNNING''::"TeacherHandoverStatus", ''STOPPING''::"TeacherHandoverStatus", ''UNDOING''::"TeacherHandoverStatus"]');
+
+  SELECT string_agg(tablename || '.' || policyname || ' ' || cmd || ' ' || roles::text, '; ' ORDER BY tablename COLLATE "C", policyname COLLATE "C") INTO got
+    FROM pg_policies WHERE schemaname = 'public' AND tablename = ANY (tables);
+  PERFORM pg_temp.vo_expect('615 the sixteen arms', got,
+    'TeacherHandoverItems.teacher_handover_items_admin_delete DELETE {app_authenticated}; TeacherHandoverItems.teacher_handover_items_admin_insert INSERT {app_authenticated}; '
+    || 'TeacherHandoverItems.teacher_handover_items_admin_select SELECT {app_authenticated}; TeacherHandoverItems.teacher_handover_items_admin_update UPDATE {app_authenticated}; '
+    || 'TeacherHandoverPostShares.teacher_handover_post_shares_admin_delete DELETE {app_authenticated}; TeacherHandoverPostShares.teacher_handover_post_shares_admin_insert INSERT {app_authenticated}; '
+    || 'TeacherHandoverPostShares.teacher_handover_post_shares_admin_update UPDATE {app_authenticated}; TeacherHandoverPostShares.teacher_handover_post_shares_staff_select SELECT {app_authenticated}; '
+    || 'TeacherHandoverPosts.teacher_handover_posts_admin_delete DELETE {app_authenticated}; TeacherHandoverPosts.teacher_handover_posts_admin_insert INSERT {app_authenticated}; '
+    || 'TeacherHandoverPosts.teacher_handover_posts_admin_update UPDATE {app_authenticated}; TeacherHandoverPosts.teacher_handover_posts_staff_select SELECT {app_authenticated}; '
+    || 'TeacherHandovers.teacher_handovers_admin_delete DELETE {app_authenticated}; TeacherHandovers.teacher_handovers_admin_insert INSERT {app_authenticated}; '
+    || 'TeacherHandovers.teacher_handovers_admin_select SELECT {app_authenticated}; TeacherHandovers.teacher_handovers_admin_update UPDATE {app_authenticated}');
+  FOR k IN SELECT * FROM pg_policies WHERE schemaname = 'public' AND tablename = ANY (tables) LOOP
+    got := coalesce(k.qual, '') || ' ' || coalesce(k.with_check, '');
+    PERFORM pg_temp.vo_true('615 ' || k.policyname || ' keeps to the school', got LIKE '%"schoolId" = ( SELECT app.current_school_id()%');
+    PERFORM pg_temp.vo_true('615 ' || k.policyname || ' names no pupil or guardian and no service or sync principal',
+      got !~ 'STUDENT|GUARDIAN|current_service_school_id|current_sync_school_id|is_service_key_lookup|current_service_key_id');
+    PERFORM pg_temp.vo_expect('615 ' || k.policyname || ' names a teacher only for reading the posts and the shares',
+      (got LIKE '%TEACHER%')::text, (k.cmd = 'SELECT' AND k.tablename IN ('TeacherHandoverPosts', 'TeacherHandoverPostShares'))::text);
+    PERFORM pg_temp.vo_expect('615 ' || k.policyname || ' asks which areas',
+      (SELECT coalesce(string_agg(DISTINCT m[1], ',' ORDER BY m[1]), '') FROM regexp_matches(got, 'current_user_may\(''(\w+)''', 'g') m),
+      CASE WHEN k.cmd = 'SELECT' THEN '' ELSE 'PLANERING,SCHEMALAGGNING' END);
+    PERFORM pg_temp.vo_expect('615 ' || k.policyname || ' asks no area in USING unless it is the delete''s',
+      (coalesce(k.qual, '') LIKE '%current_user_may%')::text, (k.cmd = 'DELETE')::text);
+  END LOOP;
+
+  FOREACH t IN ARRAY tables LOOP
+    tbl := format('public.%I', t)::regclass;
+    PERFORM pg_temp.vo_expect('615 ' || t || ' row security is on and not forced', (SELECT relrowsecurity::text || ' ' || relforcerowsecurity::text FROM pg_class WHERE oid = tbl), 'true false');
+    PERFORM pg_temp.vo_expect('615 ' || t || ' has no trigger of its own', (SELECT count(*) FROM pg_trigger WHERE tgrelid = tbl AND NOT tgisinternal)::text, '0');
+    SELECT string_agg(g.who || '=' || g.privs, ';' ORDER BY g.who COLLATE "C") INTO got
+      FROM (SELECT coalesce(ro.rolname, 'PUBLIC')::text AS who, string_agg(a.privilege_type, ',' ORDER BY a.privilege_type COLLATE "C") AS privs
+              FROM pg_class c CROSS JOIN LATERAL aclexplode(c.relacl) a LEFT JOIN pg_roles ro ON ro.oid = a.grantee
+             WHERE c.oid = tbl AND a.grantee <> c.relowner GROUP BY 1) g;
+    want := 'app_authenticated=DELETE,INSERT,SELECT,UPDATE' || CASE WHEN EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'service_role') THEN ';service_role=SELECT' ELSE '' END;
+    PERFORM pg_temp.vo_expect('615 ' || t || ' who holds what (the owner aside)', got, want);
+    PERFORM pg_temp.vo_expect('615 ' || t || ' no grant option and no column grant',
+      (SELECT count(*) FROM pg_class c CROSS JOIN LATERAL aclexplode(c.relacl) a WHERE c.oid = tbl AND a.is_grantable)::text
+      || ' ' || (SELECT count(*) FROM pg_attribute WHERE attrelid = tbl AND attacl IS NOT NULL)::text, '0 0');
+    FOREACH r IN ARRAY ARRAY['app_authenticated', 'authenticated', 'anon', 'service_role'] LOOP
+      CONTINUE WHEN NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = r);
+      FOREACH priv IN ARRAY ARRAY['SELECT', 'INSERT', 'UPDATE', 'DELETE', 'TRUNCATE', 'REFERENCES', 'TRIGGER'] LOOP
+        PERFORM pg_temp.vo_expect(format('615 %s holds %s on %s', r, priv, t), has_table_privilege(r, tbl, priv)::text,
+          (priv IN ('SELECT', 'INSERT', 'UPDATE', 'DELETE') AND r = 'app_authenticated' OR priv = 'SELECT' AND r = 'service_role')::text);
+      END LOOP;
+      IF current_setting('server_version_num')::int >= 170000 THEN
+        PERFORM pg_temp.vo_true(format('615 %s holds no MAINTAIN on %s', r, t), NOT has_table_privilege(r, tbl, 'MAINTAIN'));
+      END IF;
+    END LOOP;
+  END LOOP;
+
+  PERFORM pg_temp.vo_expect('615 one function of that name', (SELECT count(*) FROM pg_proc WHERE proname = 'teacher_handover_sweep')::text, '1');
+  SELECT format('%s %s %s %s [%s] (%s)', p.prosecdef::text, l.lanname, pg_get_function_result(p.oid), p.provolatile, array_to_string(p.proconfig, ','), pg_get_function_arguments(p.oid))
+    INTO got FROM pg_proc p JOIN pg_language l ON l.oid = p.prolang WHERE p.oid = fn::regprocedure;
+  PERFORM pg_temp.vo_expect('615 the sweep: definer, plpgsql, integer, volatile, its search path', got, 'true plpgsql integer v [search_path=public, pg_temp] ()');
+  SELECT string_agg(coalesce(ro.rolname, 'PUBLIC')::text || '=' || a.privilege_type || CASE WHEN a.is_grantable THEN '+' ELSE '' END, ';' ORDER BY coalesce(ro.rolname, 'PUBLIC')::text COLLATE "C")
+    INTO got FROM pg_proc p CROSS JOIN LATERAL aclexplode(p.proacl) a LEFT JOIN pg_roles ro ON ro.oid = a.grantee
+   WHERE p.oid = fn::regprocedure AND a.grantee <> p.proowner;
+  PERFORM pg_temp.vo_expect('615 who holds EXECUTE on the sweep (the owner aside)', got, 'app_authenticated=EXECUTE');
+  src := pg_temp.vo_src(fn);
+  PERFORM pg_temp.vo_true('615 the first statement of the sweep is the door''s guard', starts_with(substring(src FROM 'BEGIN (.*)$'), guard));
+  PERFORM pg_temp.vo_expect('615 both statements of the sweep skip the rows another transaction holds',
+    ((length(src) - length(replace(src, 'FOR UPDATE SKIP LOCKED', ''))) / length('FOR UPDATE SKIP LOCKED'))::text, '2');
+  PERFORM pg_temp.vo_true('615 the sweep removes nothing', src !~* '\mDELETE\M|\mTRUNCATE\M');
+
+  -- The notices' door (20270414090000).
+  PERFORM pg_temp.vo_expect('615 one notice function of that name', (SELECT count(*) FROM pg_proc WHERE proname = 'teacher_handover_notify')::text, '1');
+  SELECT format('%s %s %s %s [%s] (%s)', p.prosecdef::text, l.lanname, pg_get_function_result(p.oid), p.provolatile, array_to_string(p.proconfig, ','), pg_get_function_arguments(p.oid))
+    INTO got FROM pg_proc p JOIN pg_language l ON l.oid = p.prolang WHERE p.oid = 'app.teacher_handover_notify()'::regprocedure;
+  PERFORM pg_temp.vo_expect('615 the notices: definer, plpgsql, the rows of the notices, volatile, its search path', got,
+    'true plpgsql TABLE(notification_id uuid, user_id uuid, school_id uuid, meta jsonb) v [search_path=public, pg_temp] ()');
+  SELECT string_agg(coalesce(ro.rolname, 'PUBLIC')::text || '=' || a.privilege_type || CASE WHEN a.is_grantable THEN '+' ELSE '' END, ';' ORDER BY coalesce(ro.rolname, 'PUBLIC')::text COLLATE "C")
+    INTO got FROM pg_proc p CROSS JOIN LATERAL aclexplode(p.proacl) a LEFT JOIN pg_roles ro ON ro.oid = a.grantee
+   WHERE p.oid = 'app.teacher_handover_notify()'::regprocedure AND a.grantee <> p.proowner;
+  PERFORM pg_temp.vo_expect('615 who holds EXECUTE on the notices (the owner aside)', got, 'app_authenticated=EXECUTE');
+  src := pg_temp.vo_src('app.teacher_handover_notify()');
+  PERFORM pg_temp.vo_true('615 the first statement of the notices is the door''s guard', substring(src FROM 'BEGIN (.*)$') ~ '^IF nullif\(current_setting\(''request\.jwt\.claims'', true\), ''''\) IS NOT NULL OR .* USING ERRCODE = ''TH403''; END IF;');
+  PERFORM pg_temp.vo_true('615 the notices skip the rows another transaction holds', src LIKE '%FOR UPDATE OF h SKIP LOCKED%');
+  PERFORM pg_temp.vo_true('615 the notices remove nothing', src !~* '\mDELETE\M|\mTRUNCATE\M');
+  RAISE NOTICE 'th 615: % checks', current_setting('vo.checks');
+END $$;
+ROLLBACK;
+
+-- ---------------------------------------------------------------------------
+-- Section 616: who reads and who writes, and the school boundary.
+-- ---------------------------------------------------------------------------
+
+BEGIN;
+SELECT set_config('vo.checks', '0', true);
+SELECT set_config('app.test_th_admin_a', :'admin_auth_id', true);
+DO $$
+DECLARE
+  ta jsonb;
+  tb jsonb;
+  sides jsonb;
+  side text;
+  m jsonb;
+  o jsonb;
+  mine uuid;
+  other uuid;
+  l text;
+  t text;
+BEGIN
+  ta := pg_temp.th_world(pg_temp.vo_plant(current_setting('app.test_th_admin_a'), '616 a'), '616 a');
+  tb := pg_temp.th_world(pg_temp.vo_plant('00000000-0000-4000-8000-000000000006', '616 b'), '616 b');
+  IF (ta ->> 'school') = (tb ->> 'school') THEN RAISE EXCEPTION 'th 616: both administrators are in the same school'; END IF;
+  sides := jsonb_build_object('a', ta, 'b', tb);
+  FOREACH side IN ARRAY ARRAY['a', 'b'] LOOP
+    m := sides -> side;
+    o := sides -> CASE side WHEN 'a' THEN 'b' ELSE 'a' END;
+    PERFORM pg_temp.vo_as(m ->> 'admin');
+    mine := (m ->> 'school')::uuid;
+    other := (o ->> 'school')::uuid;
+    l := '616 ' || side || ' ';
+    FOREACH t IN ARRAY ARRAY['TeacherHandovers', 'TeacherHandoverPosts', 'TeacherHandoverPostShares', 'TeacherHandoverItems'] LOOP
+      PERFORM pg_temp.vo_expect(l || t || ' reads its own row', pg_temp.vo_val(format('SELECT count(*)::text FROM %I WHERE "schoolId" = %L', t, mine)), '1');
+      PERFORM pg_temp.vo_expect(l || t || ' reads no other school''s row', pg_temp.vo_val(format('SELECT count(*)::text FROM %I WHERE "schoolId" <> %L', t, mine)), '0');
+      PERFORM pg_temp.vo_expect(l || t || ' UPDATE of the other''s rows reaches none', pg_temp.vo_did(format('UPDATE %I SET "schoolId" = "schoolId" WHERE "schoolId" = %L', t, other)), '0');
+      PERFORM pg_temp.vo_expect(l || t || ' DELETE of the other''s rows reaches none', pg_temp.vo_did(format('DELETE FROM %I WHERE "schoolId" = %L', t, other)), '0');
+      PERFORM pg_temp.vo_expect(l || t || ' a row lock on the other''s rows reaches none', pg_temp.vo_did(format('SELECT 1 FROM %I WHERE "schoolId" = %L FOR UPDATE', t, other)), '0');
+      PERFORM pg_temp.vo_expect(l || t || ' a blind UPDATE that moves every row it reaches to the other school', pg_temp.th_would(format('UPDATE %I SET "schoolId" = %L', t, other)), '42501 rls');
+    END LOOP;
+    PERFORM pg_temp.vo_case(l || 'a handover for the other school', pg_temp.th_ins('TeacherHandovers', pg_temp.th_h(other, (o ->> 'b')::uuid)), '42501 rls');
+    PERFORM pg_temp.vo_case(l || 'a post row for the other school', pg_temp.th_ins('TeacherHandoverPosts', pg_temp.th_p(other, (o ->> 'h')::uuid, (o ->> 'req2')::uuid)), '42501 rls');
+    PERFORM pg_temp.vo_case(l || 'a share for the other school', pg_temp.th_ins('TeacherHandoverPostShares', pg_temp.th_s(other, (o ->> 'p')::uuid), 'minutes', '45'), '42501 rls');
+    PERFORM pg_temp.vo_case(l || 'an item for the other school', pg_temp.th_ins('TeacherHandoverItems', pg_temp.th_i(other, (o ->> 'h')::uuid)), '42501 rls');
+    PERFORM pg_temp.vo_case(l || 'a handover on the other school''s year', pg_temp.th_ins('TeacherHandovers', pg_temp.th_h(mine, (o ->> 'b')::uuid)), '23503 TeacherHandovers_academicYearId_schoolId_fkey');
+    PERFORM pg_temp.vo_case(l || 'a post row on the other school''s handover', pg_temp.th_ins('TeacherHandoverPosts', pg_temp.th_p(mine, (o ->> 'h')::uuid, (m ->> 'req2')::uuid)), '23503 TeacherHandoverPosts_handoverId_schoolId_fromDate_fkey');
+    PERFORM pg_temp.vo_case(l || 'a post row on the other school''s post', pg_temp.th_ins('TeacherHandoverPosts', pg_temp.th_p(mine, (m ->> 'h')::uuid, (o ->> 'req2')::uuid)), '23503 TeacherHandoverPosts_requirementId_schoolId_fkey');
+    PERFORM pg_temp.vo_case(l || 'a share on the other school''s post row', pg_temp.th_ins('TeacherHandoverPostShares', pg_temp.th_s(mine, (o ->> 'p')::uuid), 'minutes', '45'), '23503 TeacherHandoverPostShares_handoverPostId_schoolId_fkey');
+    PERFORM pg_temp.vo_case(l || 'an item on the other school''s handover', pg_temp.th_ins('TeacherHandoverItems', pg_temp.th_i(mine, (o ->> 'h')::uuid)), '23503 TeacherHandoverItems_handoverId_schoolId_fkey');
+    PERFORM pg_temp.vo_case(l || 'a handover naming the other school''s teacher', pg_temp.th_ins('TeacherHandovers', pg_temp.th_h(mine, (m ->> 'b')::uuid), 'fromTeacherId', quote_literal(o ->> 'other')), '23503 TeacherHandovers_fromTeacherId_schoolId_fkey');
+    PERFORM pg_temp.vo_case(l || 'a share naming the other school''s teacher', pg_temp.th_ins('TeacherHandoverPostShares', pg_temp.th_s(mine, (m ->> 'p')::uuid), 'minutes', '45', 'teacherId', quote_literal(o ->> 'other')), '23503 TeacherHandoverPostShares_teacherId_schoolId_fkey');
+  END LOOP;
+  RAISE NOTICE 'th 616 (two schools): % checks', current_setting('vo.checks');
+END $$;
+ROLLBACK;
+
+BEGIN;
+SELECT set_config('vo.checks', '0', true);
+DO $$
+DECLARE
+  full_sub constant text := '00000000-0000-4000-8000-000000000105';
+  w jsonb;
+  p record;
+  t record;
+  roller uuid;
+  other_id uuid;
+  l text;
+  row_count text;
+BEGIN
+  other_id := (pg_temp.vo_plant('00000000-0000-4000-8000-000000000006', '616 m other') ->> 'school')::uuid;
+  w := pg_temp.th_world(pg_temp.vo_plant(full_sub, '616 m'), '616 m');
+  roller := (w ->> 'school')::uuid;
+  FOR p IN SELECT * FROM (VALUES
+      -- sub, who, kind: 'writer' writes both areas; 'reader' an administrator who reads but writes neither; 'teacher'; 'none' a pupil or a guardian
+      ('00000000-0000-4000-8000-000000000105', 'FULL', 'writer'),
+      ('00000000-0000-4000-8000-000000000106', 'REKTOR', 'writer'),
+      ('00000000-0000-4000-8000-000000000107', 'SCHEMALAGGARE', 'writer'),
+      ('00000000-0000-4000-8000-000000000109', 'SCHEMALAGGARE + HR', 'writer'),
+      ('00000000-0000-4000-8000-000000000108', 'EXPEDITION', 'reader'),
+      ('00000000-0000-4000-8000-000000000110', 'EXPEDITION + HR', 'reader'),
+      ('00000000-0000-4000-8000-000000000115', 'LASARE', 'reader'),
+      ('00000000-0000-4000-8000-000000000116', 'LASARE + HR', 'reader'),
+      ('00000000-0000-4000-8000-000000000111', 'a teacher', 'teacher'),
+      ('00000000-0000-4000-8000-000000000112', 'a pupil', 'none'),
+      ('00000000-0000-4000-8000-000000000113', 'a guardian', 'none')
+    ) v(sub, who, kind) LOOP
+    PERFORM pg_temp.vo_as(p.sub);
+    PERFORM pg_temp.vo_expect('616 ' || p.who || ' is in the matrix school', app.current_school_id()::text, roller::text);
+    -- The rows are the probe's own run: the fixtures' run of the matrix school (section 116) is beside it.
+    FOR t IN SELECT * FROM (VALUES
+        ('TeacherHandovers', false, format('"id" = %L', w ->> 'h')), ('TeacherHandoverPosts', true, format('"handoverId" = %L', w ->> 'h')),
+        ('TeacherHandoverPostShares', true, format('"handoverPostId" = %L', w ->> 'p')), ('TeacherHandoverItems', false, format('"handoverId" = %L', w ->> 'h'))
+      ) v(name, staff, mine) LOOP
+      l := '616 ' || p.who || ' ' || t.name || ' ';
+      row_count := CASE WHEN p.kind IN ('writer', 'reader') OR p.kind = 'teacher' AND t.staff THEN '1' ELSE '0' END;
+      PERFORM pg_temp.vo_expect(l || 'reads', pg_temp.vo_val(format('SELECT count(*)::text FROM %I WHERE %s', t.name, t.mine)), row_count);
+      PERFORM pg_temp.vo_expect(l || 'row lock', pg_temp.vo_did(format('SELECT 1 FROM %I WHERE %s FOR UPDATE', t.name, t.mine)),
+        CASE WHEN p.kind IN ('writer', 'reader') THEN '1' ELSE '0' END);
+      PERFORM pg_temp.vo_expect(l || 'UPDATE', pg_temp.th_would(format('UPDATE %I SET "schoolId" = "schoolId" WHERE %s', t.name, t.mine)),
+        CASE p.kind WHEN 'writer' THEN '1' WHEN 'reader' THEN '42501 rls' ELSE '0' END);
+      PERFORM pg_temp.vo_expect(l || 'UPDATE moving a row to the other school', pg_temp.th_would(format('UPDATE %I SET "schoolId" = %L WHERE %s', t.name, other_id, t.mine)),
+        CASE WHEN p.kind IN ('writer', 'reader') THEN '42501 rls' ELSE '0' END);
+      PERFORM pg_temp.vo_expect(l || 'DELETE', pg_temp.th_would(format('DELETE FROM %I WHERE %s', t.name, t.mine)),
+        CASE WHEN p.kind = 'writer' THEN '1' ELSE '0' END);
+    END LOOP;
+    l := '616 ' || p.who || ' ';
+    PERFORM pg_temp.vo_expect(l || 'INSERT a handover', pg_temp.th_would(pg_temp.th_ins('TeacherHandovers', pg_temp.th_h(roller, (w ->> 'b')::uuid))),
+      CASE WHEN p.kind = 'writer' THEN '1' ELSE '42501 rls' END);
+    PERFORM pg_temp.vo_expect(l || 'INSERT a post row', pg_temp.th_would(pg_temp.th_ins('TeacherHandoverPosts', pg_temp.th_p(roller, (w ->> 'h')::uuid, (w ->> 'req2')::uuid))),
+      CASE WHEN p.kind = 'writer' THEN '1' ELSE '42501 rls' END);
+    PERFORM pg_temp.vo_expect(l || 'INSERT a share', pg_temp.th_would(pg_temp.th_ins('TeacherHandoverPostShares', pg_temp.th_s(roller, (w ->> 'p')::uuid), 'minutes', '45')),
+      CASE WHEN p.kind = 'writer' THEN '1' ELSE '42501 rls' END);
+    PERFORM pg_temp.vo_expect(l || 'INSERT an item', pg_temp.th_would(pg_temp.th_ins('TeacherHandoverItems', pg_temp.th_i(roller, (w ->> 'h')::uuid))),
+      CASE WHEN p.kind = 'writer' THEN '1' ELSE '42501 rls' END);
+  END LOOP;
+
+  PERFORM pg_temp.vo_as('00000000-0000-4000-8000-000000000107');
+  SET LOCAL ROLE authenticated;
+  FOR t IN SELECT * FROM unnest(ARRAY['TeacherHandovers', 'TeacherHandoverPosts', 'TeacherHandoverPostShares', 'TeacherHandoverItems']) AS u(name) LOOP
+    PERFORM pg_temp.vo_case('616 PostgREST''s role ' || t.name || ' SELECT', format('SELECT count(*) FROM %I', t.name), '42501');
+    PERFORM pg_temp.vo_case('616 PostgREST''s role ' || t.name || ' INSERT', format('INSERT INTO %I ("schoolId") VALUES (%L)', t.name, roller), '42501');
+    PERFORM pg_temp.vo_case('616 PostgREST''s role ' || t.name || ' UPDATE', format('UPDATE %I SET "schoolId" = "schoolId"', t.name), '42501');
+    PERFORM pg_temp.vo_case('616 PostgREST''s role ' || t.name || ' DELETE', format('DELETE FROM %I', t.name), '42501');
+  END LOOP;
+  PERFORM pg_temp.vo_case('616 PostgREST''s role runs the sweep: no', 'SELECT app.teacher_handover_sweep()', '42501');
+  PERFORM pg_temp.vo_case('616 PostgREST''s role writes the notices: no', 'SELECT count(*) FROM app.teacher_handover_notify()', '42501');
+  SET LOCAL ROLE app_authenticated;
+  RAISE NOTICE 'th 616 (the matrix school): % checks', current_setting('vo.checks');
+END $$;
+ROLLBACK;
+
+-- ---------------------------------------------------------------------------
+-- Section 617: the constraints.
+-- ---------------------------------------------------------------------------
+
+BEGIN;
+SELECT set_config('vo.checks', '0', true);
+DO $$
+DECLARE
+  w jsonb := pg_temp.th_world(pg_temp.vo_plant('00000000-0000-4000-8000-000000000105', '617'), '617');
+  s constant uuid := (w ->> 'school')::uuid;
+  y constant uuid := (w ->> 'b')::uuid;
+  h constant uuid := (w ->> 'h')::uuid;
+  p constant uuid := (w ->> 'p')::uuid;
+  me constant uuid := (w ->> 'user')::uuid;
+  other constant uuid := (w ->> 'other')::uuid;
+  H_ constant text := 'TeacherHandovers_';
+  c record;
+  fresh uuid;
+  y2 uuid;
+BEGIN
+  -- Every probe is rolled back, so that the run's place on a year is free for the next.
+  FOR c IN SELECT * FROM (VALUES
+      ('the same person', 'RUNNING', ARRAY['fromTeacherId', quote_literal(me), 'toTeacherId', quote_literal(me)], '23514 ' || H_ || 'not_the_same_person'),
+      ('control: two persons', 'RUNNING', ARRAY['fromTeacherId', quote_literal(me), 'toTeacherId', quote_literal(other)], '1'),
+      ('control: no person', 'RUNNING', ARRAY[]::text[], '1'),
+      ('a selection that is a list', 'RUNNING', ARRAY['selection', quote_literal('[]')], '23514 ' || H_ || 'selection_is_an_object'),
+      ('a negative total', 'RUNNING', ARRAY['total', '-1'], '23514 ' || H_ || 'counters_are_not_negative'),
+      ('a negative done', 'RUNNING', ARRAY['done', '-1'], '23514 ' || H_ || 'counters_are_not_negative'),
+      ('attempt 0', 'RUNNING', ARRAY['attempt', '0'], '23514 ' || H_ || 'attempt_starts_at_one'),
+      ('a phase in lower case', 'RUNNING', ARRAY['phase', quote_literal('posts')], '23514 ' || H_ || 'phase_is_a_name'),
+      ('a phase of 33', 'RUNNING', ARRAY['phase', quote_literal('A' || repeat('B', 32))], '23514 ' || H_ || 'phase_is_a_name'),
+      ('control: a phase of 32', 'RUNNING', ARRAY['phase', quote_literal('A' || repeat('B', 31))], '1'),
+      ('an error code in lower case', 'RUNNING', ARRAY['errorCode', quote_literal('x')], '23514 ' || H_ || 'errorCode_is_a_name'),
+      ('an error of 2001', 'RUNNING', ARRAY['error', quote_literal(repeat('e', 2001))], '23514 ' || H_ || 'error_is_short'),
+      ('control: an error of 2000', 'RUNNING', ARRAY['error', quote_literal(repeat('e', 2000))], '1'),
+      ('error params that are a list', 'RUNNING', ARRAY['errorParams', quote_literal('[]')], '23514 ' || H_ || 'errorParams_is_an_object'),
+      ('claimedBy empty', 'RUNNING', ARRAY['claimedBy', quote_literal('')], '23514 ' || H_ || 'claimedBy_is_short'),
+      ('claimedBy of 101', 'RUNNING', ARRAY['claimedBy', quote_literal(repeat('a', 101))], '23514 ' || H_ || 'claimedBy_is_short'),
+      ('PENDING with a finish', 'PENDING', ARRAY['finishedAt', 'now()'], '23514 ' || H_ || 'finished_has_a_time'),
+      ('RUNNING with a finish', 'RUNNING', ARRAY['finishedAt', 'now()'], '23514 ' || H_ || 'finished_has_a_time'),
+      ('STOPPING with a finish', 'STOPPING', ARRAY['finishedAt', 'now()'], '23514 ' || H_ || 'finished_has_a_time'),
+      ('DONE without a finish', 'DONE', ARRAY['finishedAt', 'NULL'], '23514 ' || H_ || 'finished_has_a_time'),
+      ('STOPPED without a finish', 'STOPPED', ARRAY['finishedAt', 'NULL'], '23514 ' || H_ || 'finished_has_a_time'),
+      ('FAILED without a finish', 'FAILED', ARRAY['finishedAt', 'NULL'], '23514 ' || H_ || 'finished_has_a_time'),
+      ('UNDOING without the finish of the run', 'UNDOING', ARRAY['finishedAt', 'NULL'], '23514 ' || H_ || 'finished_has_a_time'),
+      ('UNDONE without the finish of the run', 'UNDONE', ARRAY['finishedAt', 'NULL'], '23514 ' || H_ || 'finished_has_a_time'),
+      ('FAILED without a code', 'FAILED', ARRAY['errorCode', 'NULL'], '23514 ' || H_ || 'failed_has_a_code'),
+      ('UNDONE without a time of the undo', 'UNDONE', ARRAY['undoneAt', 'NULL'], '23514 ' || H_ || 'undone_has_a_time'),
+      ('DONE with a time of an undo done', 'DONE', ARRAY['undoneAt', 'now()'], '23514 ' || H_ || 'undone_has_a_time'),
+      ('UNDOING without a start of the undo', 'UNDOING', ARRAY['undoStartedAt', 'NULL'], '23514 ' || H_ || 'undo_is_remembered'),
+      ('UNDONE without a start of the undo', 'UNDONE', ARRAY['undoStartedAt', 'NULL'], '23514 ' || H_ || 'undo_is_remembered'),
+      ('PENDING with an undo begun', 'PENDING', ARRAY['undoStartedAt', 'now()'], '23514 ' || H_ || 'undo_is_remembered'),
+      ('RUNNING with an undo begun', 'RUNNING', ARRAY['undoStartedAt', 'now()'], '23514 ' || H_ || 'undo_is_remembered'),
+      ('STOPPING with an undo begun', 'STOPPING', ARRAY['undoStartedAt', 'now()'], '23514 ' || H_ || 'undo_is_remembered'),
+      ('DONE with an undo begun', 'DONE', ARRAY['undoStartedAt', 'now()'], '23514 ' || H_ || 'undo_is_remembered'),
+      ('control: STOPPED with an undo begun', 'STOPPED', ARRAY['undoStartedAt', 'now()'], '1'),
+      ('control: FAILED with an undo begun', 'FAILED', ARRAY['undoStartedAt', 'now()'], '1'),
+      ('control: FAILED without one', 'FAILED', ARRAY[]::text[], '1'),
+      ('a lease before the heartbeat', 'RUNNING', ARRAY['leaseUntil', 'now() - interval ''1 second'''], '23514 ' || H_ || 'lease_follows_the_heartbeat'),
+      ('a lease over an hour after it', 'RUNNING', ARRAY['leaseUntil', 'now() + interval ''1 hour 1 second'''], '23514 ' || H_ || 'lease_follows_the_heartbeat'),
+      ('control: exactly an hour', 'RUNNING', ARRAY['leaseUntil', 'now() + interval ''1 hour'''], '1')
+    ) v(what, status, kv, want) LOOP
+    PERFORM pg_temp.vo_expect('617 ' || c.what, pg_temp.th_would(pg_temp.th_ins('TeacherHandovers', pg_temp.th_h(s, y) || ARRAY['status', quote_literal(c.status)]
+      || CASE WHEN c.status IN ('DONE', 'STOPPED', 'FAILED', 'UNDOING', 'UNDONE') THEN ARRAY['finishedAt', 'now()'] ELSE ARRAY[]::text[] END
+      || CASE WHEN c.status = 'FAILED' THEN ARRAY['errorCode', quote_literal('X')] ELSE ARRAY[]::text[] END
+      || CASE WHEN c.status IN ('UNDOING', 'UNDONE') THEN ARRAY['undoStartedAt', 'now()'] ELSE ARRAY[]::text[] END
+      || CASE WHEN c.status = 'UNDONE' THEN ARRAY['undoneAt', 'now()'] ELSE ARRAY[]::text[] END, VARIADIC c.kv)), c.want);
+  END LOOP;
+
+  -- One active run a year: PENDING, RUNNING, STOPPING and UNDOING each hold the place, a finished one frees it.
+  y2 := pg_temp.vo_year('617 one active');
+  fresh := pg_temp.th_run(s, y2, 'RUNNING');
+  FOR c IN SELECT unnest(ARRAY['PENDING', 'RUNNING', 'STOPPING', 'UNDOING']) AS status LOOP
+    PERFORM pg_temp.vo_expect('617 a second ' || c.status || ' in the year of an active run', pg_temp.th_would(pg_temp.th_ins('TeacherHandovers',
+      pg_temp.th_h(s, y2) || ARRAY['status', quote_literal(c.status)] || CASE WHEN c.status = 'UNDOING' THEN ARRAY['finishedAt', 'now()', 'undoStartedAt', 'now()'] ELSE ARRAY[]::text[] END)),
+      '23505 TeacherHandovers_one_active_per_year');
+  END LOOP;
+  PERFORM pg_temp.vo_expect('617 beside an active run a finished one is admitted', pg_temp.th_would(pg_temp.th_ins('TeacherHandovers', pg_temp.th_h(s, y2) || ARRAY['status', quote_literal('DONE'), 'finishedAt', 'now()'])), '1');
+  UPDATE "TeacherHandovers" SET status = 'DONE', "finishedAt" = now() WHERE id = fresh;
+  PERFORM pg_temp.vo_expect('617 once it has finished the place is free', pg_temp.th_would(pg_temp.th_ins('TeacherHandovers', pg_temp.th_h(s, y2) || ARRAY['status', quote_literal('RUNNING')])), '1');
+
+  -- The post's row: the date is the handover's, one row for a post in a handover, the same person refused.
+  PERFORM pg_temp.vo_case('617 a post row with another date than its handover''s', pg_temp.th_ins('TeacherHandoverPosts', pg_temp.th_p(s, h, (w ->> 'req2')::uuid), 'fromDate', quote_literal('2071-10-02')), '23503 TeacherHandoverPosts_handoverId_schoolId_fromDate_fkey');
+  PERFORM pg_temp.vo_case('617 the same post twice in one handover', pg_temp.th_ins('TeacherHandoverPosts', pg_temp.th_p(s, h, (w ->> 'req')::uuid)), '23505 TeacherHandoverPosts_handoverId_requirementId_key');
+  PERFORM pg_temp.vo_case('617 a post row from and to the same person', pg_temp.th_ins('TeacherHandoverPosts', pg_temp.th_p(s, h, (w ->> 'req2')::uuid), 'fromTeacherId', quote_literal(me), 'toTeacherId', quote_literal(me)), '23514 TeacherHandoverPosts_not_the_same_person');
+  PERFORM pg_temp.vo_case('617 a handover''s date is not moved under its posts', format('UPDATE "TeacherHandovers" SET "fromDate" = %L WHERE id = %L', '2071-11-05', h), '23503 TeacherHandoverPosts_handoverId_schoolId_fromDate_fkey');
+
+  -- The shares.
+  FOR c IN SELECT * FROM (VALUES
+      ('0 lessons', ARRAY['lessons', '0'], '23514 TeacherHandoverPostShares_lessons_is_sane'),
+      ('40 lessons', ARRAY['lessons', '40'], '23514 TeacherHandoverPostShares_lessons_is_sane'),
+      ('control: 39', ARRAY['lessons', '39', 'minutes', '45'], '1'),
+      ('10 minutes', ARRAY['minutes', '10'], '23514 TeacherHandoverPostShares_minutes_is_sane'),
+      ('245 minutes', ARRAY['minutes', '245'], '23514 TeacherHandoverPostShares_minutes_is_sane'),
+      ('62 minutes', ARRAY['minutes', '62'], '23514 TeacherHandoverPostShares_minutes_is_sane'),
+      ('control: 240', ARRAY['minutes', '240'], '1'),
+      ('the same teacher and length twice', ARRAY['teacherId', quote_literal(me)], '23505 TeacherHandoverPostShares_handoverPostId_teacherId_minutes_key'),
+      ('control: the same teacher, another length', ARRAY['teacherId', quote_literal(me), 'minutes', '45'], '1')
+    ) v(what, kv, want) LOOP
+    PERFORM pg_temp.vo_expect('617 a share with ' || c.what, pg_temp.th_would(pg_temp.th_ins('TeacherHandoverPostShares', pg_temp.th_s(s, p), VARIADIC c.kv)), c.want);
+  END LOOP;
+  -- Two teachers removed leave two shares of the same length with nobody: NULLS DISTINCT.
+  PERFORM pg_temp.vo_case('617 a share with nobody', pg_temp.th_ins('TeacherHandoverPostShares', pg_temp.th_s(s, p)), 'ok');
+  PERFORM pg_temp.vo_case('617 and another with nobody of the same length', pg_temp.th_ins('TeacherHandoverPostShares', pg_temp.th_s(s, p)), 'ok');
+
+  -- The items.
+  FOR c IN SELECT * FROM (VALUES
+      ('a kind in lower case', ARRAY['kind', quote_literal('post')], '23514 TeacherHandoverItems_kind_is_a_name'),
+      ('a reason in lower case', ARRAY['reason', quote_literal('x')], '23514 TeacherHandoverItems_reason_is_a_name'),
+      ('wrote that is a list', ARRAY['wrote', quote_literal('[]')], '23514 TeacherHandoverItems_wrote_is_an_object')
+    ) v(what, kv, want) LOOP
+    PERFORM pg_temp.vo_expect('617 an item with ' || c.what, pg_temp.th_would(pg_temp.th_ins('TeacherHandoverItems', pg_temp.th_i(s, h), VARIADIC c.kv)), c.want);
+  END LOOP;
+  PERFORM pg_temp.vo_case('617 an item of one kind and row', pg_temp.th_ins('TeacherHandoverItems', pg_temp.th_i(s, h), 'refId', quote_literal(me)), 'ok');
+  PERFORM pg_temp.vo_case('617 the same kind and row twice', pg_temp.th_ins('TeacherHandoverItems', pg_temp.th_i(s, h), 'refId', quote_literal(me)), '23505 TeacherHandoverItems_handoverId_kind_refId_key');
+  PERFORM pg_temp.vo_case('617 the same row as another kind', pg_temp.th_ins('TeacherHandoverItems', pg_temp.th_i(s, h), 'refId', quote_literal(me), 'kind', quote_literal('LESSON')), 'ok');
+  RAISE NOTICE 'th 617: % checks', current_setting('vo.checks');
+END $$;
+ROLLBACK;
+
+-- ---------------------------------------------------------------------------
+-- Section 618: the sweep, as the job runs it (no login), at every boundary.
+-- ---------------------------------------------------------------------------
+
+BEGIN;
+SELECT set_config('vo.checks', '0', true);
+DO $$
+BEGIN
+  PERFORM pg_temp.vo_shapes('618', 'SELECT app.teacher_handover_sweep()::text', '{"door": "^[0-9]+$", "login": "^E:TH403$"}'::jsonb);
+  PERFORM pg_temp.vo_shapes('618 notices', 'SELECT count(*)::text FROM app.teacher_handover_notify()', '{"door": "^[0-9]+$", "login": "^E:TH403$"}'::jsonb);
+  RAISE NOTICE 'th 618 (the guard): % checks', current_setting('vo.checks');
+END $$;
+ROLLBACK;
+
+BEGIN;
+SELECT set_config('vo.checks', '0', true);
+DO $$
+DECLARE
+  tm jsonb;
+  tb jsonb;
+  sm uuid;
+  sb uuid;
+  ids jsonb;
+  rec record;
+  n integer;
+  shared uuid;
+  who constant text := 'ARRAY[gen_random_uuid()]';
+  past constant text := quote_literal('2000-01-01');
+  long_ago text := 'now() - interval ''31 days''';
+  utc_today date := (now() AT TIME ZONE 'UTC')::date;
+BEGIN
+  tm := pg_temp.vo_plant('00000000-0000-4000-8000-000000000105', '618 m');
+  sm := (tm ->> 'school')::uuid;
+  n := pg_temp.th_sweep();
+  shared := pg_temp.vo_year('618 finished');
+  ids := jsonb_build_object(
+    'm1_lease_ended', pg_temp.th_run(sm, pg_temp.vo_year('618 m1'), 'RUNNING', 'heartbeatAt', 'now() - interval ''20 minutes''', 'leaseUntil', 'now() - interval ''10 minutes''', 'drivenBy', who),
+    'm2_stopping_lease_ended', pg_temp.th_run(sm, pg_temp.vo_year('618 m2'), 'STOPPING', 'heartbeatAt', 'now() - interval ''20 minutes''', 'leaseUntil', 'now() - interval ''10 minutes'''),
+    'm3_pending_never_taken', pg_temp.th_run(sm, pg_temp.vo_year('618 m3'), 'PENDING', 'heartbeatAt', 'now() - interval ''11 minutes''', 'leaseUntil', 'now() - interval ''6 minutes'''),
+    'm4_undoing_lease_ended', pg_temp.th_run(sm, pg_temp.vo_year('618 m4'), 'UNDOING', 'heartbeatAt', 'now() - interval ''20 minutes''', 'leaseUntil', 'now() - interval ''10 minutes''',
+        'finishedAt', 'now() - interval ''2 days''', 'undoStartedAt', 'now() - interval ''21 minutes'''),
+    'm5_lease_ended_a_microsecond_ago', pg_temp.th_run(sm, pg_temp.vo_year('618 m5'), 'RUNNING', 'heartbeatAt', 'now() - interval ''5 minutes''', 'leaseUntil', 'now() - interval ''1 microsecond'''),
+    'm6_attempt_three_hours_and_a_microsecond', pg_temp.th_run(sm, pg_temp.vo_year('618 m6'), 'RUNNING', 'startedAt', 'now() - interval ''3 hours 1 microsecond'''),
+    'u1_live_lease', pg_temp.th_run(sm, pg_temp.vo_year('618 u1'), 'RUNNING', 'startedAt', 'now() - interval ''10 minutes'''),
+    'u2_lease_ends_now', pg_temp.th_run(sm, pg_temp.vo_year('618 u2'), 'RUNNING', 'heartbeatAt', 'now() - interval ''5 minutes''', 'leaseUntil', 'now()'),
+    'u3_attempt_exactly_three_hours', pg_temp.th_run(sm, pg_temp.vo_year('618 u3'), 'STOPPING', 'startedAt', 'now() - interval ''3 hours'''),
+    'd1_done_long_past_emptied', pg_temp.th_run(sm, shared, 'DONE', 'finishedAt', long_ago, 'fromDate', past, 'drivenBy', who),
+    'd2_date_two_days_past_emptied', pg_temp.th_run(sm, shared, 'DONE', 'finishedAt', long_ago, 'fromDate', quote_literal(utc_today - 2), 'drivenBy', who),
+    'k3_date_yesterday_kept', pg_temp.th_run(sm, shared, 'DONE', 'finishedAt', long_ago, 'fromDate', quote_literal(utc_today - 1), 'drivenBy', who),
+    'k4_date_ahead_kept', pg_temp.th_run(sm, shared, 'DONE', 'finishedAt', long_ago, 'fromDate', quote_literal('2999-01-01'), 'drivenBy', who),
+    'k5_finished_exactly_30_days_kept', pg_temp.th_run(sm, shared, 'DONE', 'finishedAt', 'now() - interval ''30 days''', 'fromDate', past, 'drivenBy', who),
+    'd6_finished_30_days_and_a_microsecond', pg_temp.th_run(sm, shared, 'DONE', 'finishedAt', 'now() - interval ''30 days 1 microsecond''', 'fromDate', past, 'drivenBy', who),
+    'd7_undone_31_days_ago_emptied', pg_temp.th_run(sm, shared, 'UNDONE', 'finishedAt', 'now() - interval ''60 days''', 'undoStartedAt', long_ago, 'undoneAt', long_ago, 'fromDate', past, 'drivenBy', who),
+    'k8_undone_29_days_ago_kept', pg_temp.th_run(sm, shared, 'UNDONE', 'finishedAt', 'now() - interval ''60 days''', 'undoStartedAt', 'now() - interval ''29 days''', 'undoneAt', 'now() - interval ''29 days''', 'fromDate', past, 'drivenBy', who),
+    'd9_stopped_long_past_emptied', pg_temp.th_run(sm, shared, 'STOPPED', 'finishedAt', long_ago, 'fromDate', past, 'drivenBy', who),
+    'd10_failed_long_past_emptied', pg_temp.th_run(sm, shared, 'FAILED', 'finishedAt', long_ago, 'fromDate', past, 'drivenBy', who),
+    'd11_undo_broken_off_long_after_emptied', pg_temp.th_run(sm, shared, 'FAILED', 'finishedAt', 'now() - interval ''60 days''', 'undoStartedAt', 'now() - interval ''40 days''', 'fromDate', past, 'drivenBy', who),
+    'k12_stopped_29_days_ago_kept', pg_temp.th_run(sm, shared, 'STOPPED', 'finishedAt', 'now() - interval ''29 days''', 'fromDate', past, 'drivenBy', who),
+    'k13_failed_date_ahead_kept', pg_temp.th_run(sm, shared, 'FAILED', 'finishedAt', 'now() - interval ''60 days''', 'fromDate', quote_literal('2999-01-01'), 'drivenBy', who));
+  tb := pg_temp.vo_plant('00000000-0000-4000-8000-000000000006', '618 b');
+  sb := (tb ->> 'school')::uuid;
+  ids := ids || jsonb_build_object(
+    'b1_lease_ended', pg_temp.th_run(sb, (tb ->> 'a')::uuid, 'RUNNING', 'heartbeatAt', 'now() - interval ''20 minutes''', 'leaseUntil', 'now() - interval ''10 minutes'''),
+    'b2_done_long_past_emptied', pg_temp.th_run(sb, (tb ->> 'b')::uuid, 'DONE', 'finishedAt', long_ago, 'fromDate', past, 'drivenBy', who));
+
+  n := pg_temp.th_sweep();
+  -- Seven given up (m1-m6 and b1), eight emptied (d1, d2, d6, d7, d9, d10, d11, b2).
+  PERFORM pg_temp.vo_expect('618 the count is the rows changed, of both kinds', n::text, '15');
+  FOR rec IN SELECT key, value FROM jsonb_each_text(ids) LOOP
+    PERFORM pg_temp.vo_as(CASE WHEN rec.key LIKE 'b%' THEN tb ->> 'admin' ELSE tm ->> 'admin' END);
+    PERFORM pg_temp.vo_expect('618 ' || rec.key,
+      (SELECT format('%s %s', CASE WHEN status = 'FAILED' AND "errorCode" = 'TEACHER_HANDOVER_ABANDONED' THEN 'given-up' ELSE 'as-planted' END,
+                     CASE WHEN cardinality("drivenBy") > 0 THEN 'listed' ELSE 'empty' END) FROM "TeacherHandovers" WHERE id = rec.value::uuid),
+      CASE WHEN rec.key LIKE 'm%' OR rec.key = 'b1_lease_ended' THEN 'given-up ' || CASE WHEN rec.key = 'm1_lease_ended' THEN 'listed' ELSE 'empty' END
+           WHEN rec.key LIKE 'd%' OR rec.key = 'b2_done_long_past_emptied' THEN 'as-planted empty'
+           WHEN rec.key LIKE 'u%' THEN 'as-planted empty'
+           ELSE 'as-planted listed' END);
+  END LOOP;
+  PERFORM pg_temp.vo_as(tm ->> 'admin');
+  PERFORM pg_temp.vo_expect('618 a run given up keeps who drove it, and says why, finished when its lease ended',
+    (SELECT format('%s %s %s', cardinality("drivenBy"), error, ("finishedAt" = "leaseUntil")::text) FROM "TeacherHandovers" WHERE id = (ids ->> 'm1_lease_ended')::uuid),
+    '1 The run stopped before it finished: the service that ran it was restarted or lost. true');
+  PERFORM pg_temp.vo_expect('618 an undo given up stays an undo, with the finish of the run it undoes',
+    (SELECT format('%s %s', ("undoStartedAt" IS NOT NULL)::text, ("finishedAt" < now() - interval '1 day')::text) FROM "TeacherHandovers" WHERE id = (ids ->> 'm4_undoing_lease_ended')::uuid), 'true true');
+  PERFORM pg_temp.vo_expect('618 the one whose lease still held is finished now',
+    (SELECT ("finishedAt" = now())::text FROM "TeacherHandovers" WHERE id = (ids ->> 'm6_attempt_three_hours_and_a_microsecond')::uuid), 'true');
+  PERFORM pg_temp.vo_expect('618 a second call changes nothing', pg_temp.th_sweep()::text, '0');
+  RAISE NOTICE 'th 618: % checks', current_setting('vo.checks');
+END $$;
 ROLLBACK;

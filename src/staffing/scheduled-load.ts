@@ -41,7 +41,7 @@ export type SlotRequirement = Pick<
   LoadRequirement,
   'studentGroupId' | 'subjectId' | 'teacherId' | 'coTeacherId' | 'teacherLoadPercent' | 'coTeacherLoadPercent'
 > &
-  Partial<Pick<LoadRequirement, 'shares'>>;
+  Partial<Pick<LoadRequirement, 'shares' | 'id'>>;
 
 /** A teacher's place on a lesson: the master's lead, its co-teacher, or a vikarie. */
 export type LessonSlot = 'LEAD' | 'ASSISTANT' | 'SUBSTITUTE';
@@ -63,7 +63,12 @@ export function slotPercentOf(
   if (personId !== null) {
     let named = false;
     let sum = 0;
+    // One post, one line: an earlier version of a handed-over post (everyRequirement lists the post as it is first) that names the person again is the same post.
+    const counted = new Set<string>();
     for (const row of rows) {
+      if (row.id !== undefined && counted.has(row.id)) continue;
+      const before: number = sum;
+      const was: boolean = named;
       if (row.teacherId === personId) {
         named = true;
         sum += row.teacherLoadPercent;
@@ -76,6 +81,7 @@ export function slotPercentOf(
         named = true;
         sum += row.teacherLoadPercent;
       }
+      if (row.id !== undefined && (sum !== before || named !== was)) counted.add(row.id);
     }
     if (named) return sum;
   }

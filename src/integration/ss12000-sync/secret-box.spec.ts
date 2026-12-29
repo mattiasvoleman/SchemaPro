@@ -1,4 +1,4 @@
-import { makeTestTls } from '../../../test/utils/test-tls';
+import { makeRsaPair, makeTestTls } from '../../../test/utils/test-tls';
 import { SecretBox, SecretBoxError, aadOf, keyIdOf, secretValueProblem, type SecretBinding } from './secret-box';
 
 const KEY = Buffer.alloc(32, 1);
@@ -103,6 +103,15 @@ describe('SecretBox (AES-256-GCM, origin-bound)', () => {
       expect(secretValueProblem('CLIENT_KEY_PEM', '-----BEGIN PRIVATE KEY-----\nnope\n-----END PRIVATE KEY-----')).toBe('SS12000_KEY_PEM_INVALID');
       expect(secretValueProblem('CLIENT_CERT_PEM', 'not a certificate')).toBe('SS12000_CERT_PEM_INVALID');
       expect(secretValueProblem('CLIENT_SECRET', 'x'.repeat(16 * 1024 + 1))).toBe('SS12000_SECRET_TOO_LARGE');
+    });
+
+    it('refuses an RSA key or certificate too short to connect with, and takes one of 2048 bits', () => {
+      const short = makeRsaPair(1024);
+      expect(secretValueProblem('CLIENT_KEY_PEM', short.key)).toBe('SS12000_KEY_TOO_SHORT');
+      expect(secretValueProblem('CLIENT_CERT_PEM', short.cert)).toBe('SS12000_KEY_TOO_SHORT');
+      const enough = makeRsaPair(2048);
+      expect(secretValueProblem('CLIENT_KEY_PEM', enough.key)).toBeNull();
+      expect(secretValueProblem('CLIENT_CERT_PEM', enough.cert)).toBeNull();
     });
   });
 });

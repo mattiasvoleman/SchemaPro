@@ -5,6 +5,8 @@ import { Role } from '../auth/enums/role.enum';
 import { WRITE_CONFLICT } from '../common/utils/prisma-errors';
 import { BOARD_FILL_STALE } from './board-fill.service';
 import { BOARD_RELEASE_GENERATE_RUNNING, FillReleaseService } from './fill-release.service';
+import { lockYearForRegeneration } from '../optimization/regeneration-lock';
+import { enterGrundschemaWrite } from '../publication/publish-mode';
 
 jest.mock('../publication/publish-mode', () => ({ ...jest.requireActual('../publication/publish-mode'), enterGrundschemaWrite: jest.fn(async () => 'DIRECT') }));
 jest.mock('../optimization/regeneration-lock', () => ({ ...jest.requireActual('../optimization/regeneration-lock'), lockYearForRegeneration: jest.fn(async () => undefined) }));
@@ -30,14 +32,18 @@ const row = (n: number, over: Record<string, unknown> = {}) => ({
   exemptFrom: [] as string[],
   extraGroups: [] as unknown[],
   participants: [] as unknown[],
+  studentGroupId: 'g',
+  subjectId: 's',
   ...over,
 });
 
-function service(rows: ReturnType<typeof row>[], opts: { year?: boolean; runs?: unknown[] } = {}) {
+function service(rows: ReturnType<typeof row>[], opts: { year?: boolean; runs?: unknown[]; board?: unknown[]; posts?: unknown[] } = {}) {
   const tx = {
     academicYear: { findUnique: jest.fn(async () => (opts.year === false ? null : { id: YEAR })) },
     optimizationJob: { findMany: jest.fn(async () => opts.runs ?? []) },
-    masterLesson: { findMany: jest.fn(async () => rows), updateMany: jest.fn(async () => ({ count: 0 })) },
+    // The named lessons are read by id; every lesson of their posts on the board by class and subject.
+    masterLesson: { findMany: jest.fn(async (args: { where: { id?: unknown } }) => (args.where.id ? rows : (opts.board ?? []))), updateMany: jest.fn(async () => ({ count: 0 })) },
+    teachingRequirement: { findMany: jest.fn(async () => opts.posts ?? []) },
   };
   const prisma = { withRls: (_user: unknown, run: (tx: unknown) => unknown) => run(tx) };
   const masters = { handedOverIn: jest.fn(async () => undefined) };
@@ -89,6 +95,24 @@ describe('FillReleaseService: what it hands over', () => {
     expect(tx.masterLesson.updateMany).toHaveBeenCalledWith(expect.objectContaining({ where: { id: { in: [id(1)] }, academicYearId: YEAR } }));
   });
 
+  it('leaves every lesson that answers its post only together with another, asked of all the lessons of the named posts on the board', async () => {
+    const clock = (hour: number) => new Date(Date.UTC(1970, 0, 1, hour));
+    const stands = (n: number, startDate: Date | null, endDate: Date | null) => ({ ...row(n), teacherId: 't', startTime: clock(8), endTime: clock(9), recurrence: 'ALL_WEEKS', startDate, endDate });
+    const autumn = stands(2, null, new Date('2026-12-20T00:00:00.000Z'));
+    const spring = stands(3, new Date('2026-12-21T00:00:00.000Z'), null);
+    const { release, tx } = service([row(1), row(2)], {
+      board: [stands(1, null, null), autumn, spring],
+      posts: [{ studentGroupId: 'g', subjectId: 's', recurrence: 'ALL_WEEKS', startDate: null, endDate: null }],
+    });
+    // The spring's lesson is not named, and it is what makes the autumn's a part.
+    const answer = await release.release(ask([1, 2]), user);
+    expect(answer).toMatchObject({ released: 1, kept: [{ lessonId: id(2), reason: 'CUT' }] });
+    expect(tx.masterLesson.updateMany).toHaveBeenCalledWith(expect.objectContaining({ where: { id: { in: [id(1)] }, academicYearId: YEAR } }));
+    const where = { academicYearId: YEAR, studentGroupId: { in: ['g'] }, subjectId: { in: ['s'] } };
+    expect(tx.masterLesson.findMany).toHaveBeenCalledWith(expect.objectContaining({ where: { ...where, isParked: false } }));
+    expect(tx.teachingRequirement.findMany).toHaveBeenCalledWith({ where, select: { studentGroupId: true, subjectId: true, recurrence: true, startDate: true, endDate: true } });
+  });
+
   it('counts a lesson that is the machine’s and unlocked already, and writes nothing and makes no version when that is all there is', async () => {
     const { release, tx, masters, versions } = service([row(1, { isLocked: false, isGenerated: true }), row(2, { isLocked: false, isGenerated: true })]);
     const answer = await release.release(ask([1, 2]), user);
@@ -96,6 +120,34 @@ describe('FillReleaseService: what it hands over', () => {
     expect(tx.masterLesson.updateMany).not.toHaveBeenCalled();
     expect(versions.snapshotInTransaction).not.toHaveBeenCalled();
     expect(masters.handedOverIn).not.toHaveBeenCalled();
+  });
+});
+
+describe('FillReleaseService.handOverIn: the hand-over inside a write of a run (F1)', () => {
+  it('unlocks and hands over in the caller’s transaction by the same rule, with no version, no year lock and no question of Generera', async () => {
+    (lockYearForRegeneration as jest.Mock).mockClear();
+    const { release, tx, masters, versions } = service([row(1), row(2, { isLocked: false, isGenerated: true }), row(3, { participants: [{ studentId: 's' }] })]);
+    const handed = await release.handOverIn(tx as never, YEAR, [id(1), id(2), id(3)], user);
+    expect(handed).toEqual({ released: 1, already: 1, kept: [{ lessonId: id(3), reason: 'OTHERS' }] });
+    expect(versions.snapshotInTransaction).not.toHaveBeenCalled();
+    expect(lockYearForRegeneration).not.toHaveBeenCalled();
+    expect(tx.optimizationJob.findMany).not.toHaveBeenCalled();
+    expect(tx.masterLesson.updateMany).toHaveBeenCalledWith({ where: { id: { in: [id(1)] }, academicYearId: YEAR }, data: { isLocked: false, isGenerated: true } });
+    expect(masters.handedOverIn).toHaveBeenCalledWith(tx, SCHOOL, YEAR, [expect.objectContaining({ id: id(1) })], user, 'DIRECT');
+  });
+
+  it('announces the hand-over as the school publishes: a draft school’s as a draft', async () => {
+    (enterGrundschemaWrite as jest.Mock).mockResolvedValueOnce('DRAFT');
+    const { release, tx, masters } = service([row(1)]);
+    await release.handOverIn(tx as never, YEAR, [id(1)], user);
+    expect(masters.handedOverIn).toHaveBeenCalledWith(tx, SCHOOL, YEAR, [expect.objectContaining({ id: id(1) })], user, 'DRAFT');
+  });
+
+  it('is BOARD_FILL_STALE, with nothing written, when an id is no lesson of the year: the write it belongs to goes with it', async () => {
+    const { release, tx } = service([row(1)]);
+    const error = await release.handOverIn(tx as never, YEAR, [id(1), id(2)], user).catch((caught: unknown) => caught);
+    expect((error as ConflictException).getResponse()).toMatchObject({ code: BOARD_FILL_STALE });
+    expect(tx.masterLesson.updateMany).not.toHaveBeenCalled();
   });
 });
 

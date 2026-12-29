@@ -10,6 +10,7 @@ import { enterGrundschemaWrite } from '../publication/publish-mode';
 import type { RealtimeService } from '../realtime/realtime.service';
 import { roomRefusalsOf } from './placement-room-refusal';
 import { PlacementWriteInService } from './placement-write-in.service';
+import * as lunchReads from '../calendar/lunch-break-reads';
 import type { RequirementPlacementsService } from './requirement-placements.service';
 
 /*
@@ -146,6 +147,13 @@ describe('PlacementWriteInService', () => {
     (requireDirectReachAnswered as jest.Mock).mockReset().mockResolvedValue(undefined);
   });
 
+  it('refuses while a handover of the year is going, asked under the year\'s lock and before anything is read or written', async () => {
+    existing = [existingOf()];
+    tx['teacherHandover']!['count']!.mockResolvedValue(1);
+    await expect(service.write(YEAR, user)).rejects.toMatchObject({ response: { code: 'TEACHER_HANDOVER_ACTIVE' } });
+    expect(order).toEqual(['mode', 'lock']);
+  });
+
   it('writes in the order a rewrite of the year takes: the mode, the year\'s lock, the reads, a restore point, the sweep, the replacing, the writing, the log', async () => {
     existing = [existingOf()];
     const result = await service.write(YEAR, user);
@@ -170,6 +178,23 @@ describe('PlacementWriteInService', () => {
     expect(logged[1]!['after']).toMatchObject({ id: 'new-0', roomId: ROOM, isLocked: true, extraGroupIds: [], studentIds: [] });
     // Told after the commit, as a change of the master timetable.
     expect(realtime.notifyMasterTimetableChanged).toHaveBeenCalledWith(SCHOOL);
+  });
+
+  it('writes a whole school\'s lessons and their log in pieces of 250 (docs/DEPLOYMENT.md §5.5), every one once', async () => {
+    rows = Array.from({ length: 260 }, (_, n) => rowOf({ id: `row-${n}` }));
+    verdicts = rows.map((_, index) => ({ index, ok: true }));
+    tx['masterLesson']!['createManyAndReturn']!.mockImplementation(async (args: { data: Record<string, unknown>[] }) =>
+      args.data.map((data, index) => ({ id: `new-${index}-${args.data.length}`, isLocked: true, isParked: false, ...data })),
+    );
+
+    const result = await service.write(YEAR, user);
+
+    expect(result).toMatchObject({ lessonsWritten: 260 });
+    const lessons = tx['masterLesson']!['createManyAndReturn']!.mock.calls.map((call) => (call[0] as { data: unknown[] }).data.length);
+    const logs = tx['scheduleChangeLog']!['createMany']!.mock.calls.map((call) => (call[0] as { data: { masterLessonId: string }[] }).data);
+    expect(lessons).toEqual([250, 10]);
+    expect(logs.map((piece) => piece.length)).toEqual([250, 10]);
+    expect(new Set(logs.flat().map((entry) => entry.masterLessonId)).size).toBe(260);
   });
 
   describe('Direkt asks first (P5, beslut 8; granskaren g505, M-2)', () => {
@@ -343,6 +368,30 @@ describe('PlacementWriteInService', () => {
     expect(result.calendarLessonsRemoved).toBe(0);
     expect(regenerationSweepDay).not.toHaveBeenCalled();
     expect(realtime.notifyMasterTimetableChanged).toHaveBeenCalledWith(SCHOOL, { draft: true });
+  });
+
+  it('says which class-days the written lessons took the break of, by the week after against the week before, and none for a preview or a week that lacked it already (L1b)', async () => {
+    tx['lunchSetting']!['findUnique']!.mockResolvedValue({ lunchEnabled: true, lunchStartTime: time('11:00'), lunchEndTime: time('13:00'), lunchMinutes: 30 });
+    const lacking = (day: number, className: string) => ({ classId: className, className, dayOfWeek: day, kind: 'NO_BREAK' as const });
+    // 7B lacked its Tuesday break before; the written lessons take 7A's Monday.
+    const read = jest.spyOn(lunchReads, 'readLunchBreakRule').mockImplementation(async (_tx, input) => {
+      const written = order.includes('create');
+      return { rule: { startMinutes: 660, endMinutes: 780, minutes: 30 }, standingOnBoard: () => (input.weekday === 2 ? [lacking(2, '7B')] : input.weekday === 1 && written ? [lacking(1, '7A')] : []) } as never;
+    });
+    try {
+      const result = await service.write(YEAR, user);
+      expect(result.warnings).toEqual([{ code: 'LUNCH_BREAK_TAKEN', params: expect.objectContaining({ className: '7A', day: 1 }) }]);
+      // The week before is read before the version is taken and anything is written.
+      expect(read.mock.calls.map((call) => call[1].weekday)).toEqual([1, 2, 3, 4, 5, 1, 2, 3, 4, 5]);
+      // And both are asked of the lessons alone: a förläggning with a room counts as a lesson everywhere else, so the one written would take nothing.
+      expect(read.mock.calls.every((call) => call[1].lessonsOnly === true)).toBe(true);
+      order.length = 0;
+      read.mockClear();
+      expect((await service.preview(YEAR, user)).warnings).toBeUndefined();
+      expect(read).not.toHaveBeenCalled();
+    } finally {
+      read.mockRestore();
+    }
   });
 
   it('is a 404 for a year that is not the school\'s, before anything is locked', async () => {

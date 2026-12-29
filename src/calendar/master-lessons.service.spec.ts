@@ -19,8 +19,11 @@ import type { NotificationsService } from '../notifications/notifications.servic
 import type { CreateMasterLessonDto } from './dto/create-master-lesson.dto';
 import type { UpdateMasterLessonDto } from './dto/update-master-lesson.dto';
 import * as judgeModule from './lesson-judge';
+import * as weekRulesOfAWrite from '../swaps/week-rules-of-a-write';
+import { wroteUnderWeekRules } from './ruled-writes';
 import * as layRoom from '../board-tray/lay-room';
 import type { RoomRefusal } from '../board-tray/lay-room';
+import { rostersOfYear } from '../year-rollover/projected-rosters';
 import { MasterLessonsService, teacherDayWarning, LESSON_IS_PLACED } from './master-lessons.service';
 
 /** Monday. `remove`/`propagate` floor "today" to 2026-08-03T00:00:00Z. */
@@ -382,6 +385,40 @@ describe('MasterLessonsService', () => {
     return postRaw;
   };
 
+  /** A förläggning with a room as the lunch read's statement gives it: 7A's idrott, Monday 13.00, an hour, unless said otherwise. */
+  const placementRow = (over: Row = {}): Row => ({
+    kind: 'P',
+    id: '00000000-bbbb-4bbb-8bbb-0000000000c1',
+    dayOfWeek: 1,
+    startTime: t('13:00'),
+    endTime: null,
+    minutes: 60,
+    recurrence: 'ALL_WEEKS',
+    studentGroupId: GROUP_ID,
+    startDate: null,
+    endDate: null,
+    low: null,
+    high: null,
+    numbering: null,
+    subjectId: SUBJECT_ID,
+    teacherId: TEACHER_ID,
+    coTeacherId: null,
+    ...over,
+  });
+  /** Answers the read of the year's förläggningar and says how often it was asked (week-placements.ts). */
+  const arrangePlacements = (rows: Row[]) => {
+    const otherRaw = tx.$queryRaw;
+    let asked = 0;
+    Object.assign(tx, {
+      $queryRaw: jest.fn((first: unknown, ...values: unknown[]) => {
+        if (!(first as { strings?: string[] }).strings?.join('?').includes('FROM "TeachingRequirementPlacements" p')) return otherRaw(first, ...values);
+        asked += 1;
+        return Promise.resolve(rows);
+      }),
+    });
+    return () => asked;
+  };
+
   /**
    * Delade lektioner: 7A's idrott as a shared post — three lessons, Bo
    * (SHARE_TEACHER) takes one and the lesson's own teacher (TEACHER_ID) the
@@ -405,13 +442,15 @@ describe('MasterLessonsService', () => {
 
   /**
    * The rows a hand edit's warnings can come from, and the columns it reads of
-   * them. The work rule holds the cap alone (CAPPED); the post holds the other
-   * two limits, the days and the limit for teaching in a row (POST_LIMITED),
-   * HR data both. The gate counts the same filters inside the school's
-   * statement.
+   * them. The work rule limits a day by its cap, its lunch or its rest
+   * (LIMITS_A_DAY); the post holds two more limits, the days and the limit for
+   * teaching in a row (POST_LIMITED), HR data both. The gate counts the same
+   * filters inside the school's statement.
    */
-  const WORK_RULE_FILTER = { maxTeachingMinutesPerDay: { not: null } };
-  const WORK_RULE_SELECT = { userId: true, maxTeachingMinutesPerDay: true };
+  const WORK_RULE_FILTER = {
+    OR: [{ maxTeachingMinutesPerDay: { not: null } }, { lunchMinutes: { not: null } }, { minDailyRestMinutes: { not: null } }],
+  };
+  const WORK_RULE_SELECT = { userId: true, maxTeachingMinutesPerDay: true, lunchMinutes: true, lunchStartTime: true, lunchEndTime: true, minDailyRestMinutes: true };
   const POST_FILTER = {
     OR: [{ maxTeachingDaysPerWeek: { not: null } }, { maxConsecutiveTeachingMinutes: { not: null } }],
   };
@@ -512,6 +551,14 @@ describe('MasterLessonsService', () => {
   // create
   // -------------------------------------------------------------------
 
+  /** The params of the warning the judge gives a change that takes a class's lunch break of the week as it stands (L1). */
+  const BREAK_TAKEN = { noBreak: 1, className: '7A', day: 2, minutes: 30, windowStart: '11:00', windowEnd: '13:00' };
+  /** The judge as it is, with that warning on every verdict: what each write path does with it is what is asked here. */
+  const judgeThatWarns = () => {
+    const real = judgeModule.judgeLessons;
+    return jest.spyOn(judgeModule, 'judgeLessons').mockImplementation(async (...args) => (await real(...args)).map((verdict) => ({ ...verdict, lunchTaken: BREAK_TAKEN })));
+  };
+
   describe('create', () => {
     const createDto = (
       overrides: Partial<CreateMasterLessonDto> = {},
@@ -576,6 +623,39 @@ describe('MasterLessonsService', () => {
       expect(prisma.withRls).toHaveBeenCalledWith(user, expect.any(Function));
       expect(prisma.withSystemTransaction).not.toHaveBeenCalled();
       expect(prisma.withServicePrincipal).not.toHaveBeenCalled();
+    });
+
+    it('asks of a person’s own lesson whether it leaves a class with no lesson before a rast that asks for one, and not of a proposal (L2c)', async () => {
+      arrangeCreate();
+      const warning = { code: 'NO_LESSON_BEFORE_RAST' as const, params: { className: '7A', day: 1, rast: 'Rasten' } };
+      const asked = jest.spyOn(weekRulesOfAWrite, 'rastBeforeWarnings').mockResolvedValue([warning]);
+      try {
+        const saved = await service.create(createDto(), testUser());
+        expect(saved.warnings).toContainEqual(warning);
+        // The written lesson, which stood nowhere.
+        expect(asked.mock.calls.map((call) => call.slice(2))).toEqual([[YEAR_ID, [expect.objectContaining({ id: LESSON_ID })], new Map()]]);
+        asked.mockClear();
+        const proposed = await service.create(createDto(), testUser(), undefined, { proposal: true });
+        expect(proposed.warnings).not.toContainEqual(warning);
+        expect(asked).not.toHaveBeenCalled();
+      } finally {
+        asked.mockRestore();
+      }
+    });
+
+    it('says the judge’s lunch warning with the lesson it wrote, and asks the judge as of a proposal only when it is told to (L1)', async () => {
+      arrangeCreate();
+      const judged = judgeThatWarns();
+      try {
+        const saved = await service.create(createDto(), testUser());
+        expect(saved.warnings).toEqual([{ code: 'LUNCH_BREAK_TAKEN', params: BREAK_TAKEN }]);
+        expect(judged.mock.calls.map((call) => call[4])).toEqual([{ forWrite: true }]);
+        judged.mockClear();
+        await service.create(createDto(), testUser(), undefined, { proposal: true });
+        expect(judged.mock.calls.map((call) => call[4])).toEqual([{ forWrite: true, proposal: true }]);
+      } finally {
+        judged.mockRestore();
+      }
     });
 
     it('tells the others which lesson it made once the transaction has committed, and not inside it', async () => {
@@ -1814,6 +1894,18 @@ describe('MasterLessonsService', () => {
         });
       });
 
+      it.each([
+        ['a post with a rule that the lesson keeps', { maxLessonsPerDay: 5 }, true],
+        ['a post without one', {}, false],
+      ])('notes the transaction as one the board asks the finished week of, for %s', async (_what, subject, noted) => {
+        arrangeCreate();
+        arrangeDistribution({ subject }, [{ id: LESSON_ID, dayOfWeek: 1 }]);
+
+        await expect(service.create(createDto({ teacherId: null }), testUser())).resolves.toMatchObject({ warnings: [] });
+
+        expect(wroteUnderWeekRules(tx)).toBe(noted);
+      });
+
       it('reads no week at all for a post without a rule', async () => {
         arrangeCreate();
         arrangeDistribution({ subject: {} }, [MONDAY_AFTERNOON, { id: LESSON_ID, dayOfWeek: 1 }]);
@@ -2023,6 +2115,20 @@ describe('MasterLessonsService', () => {
 
         await expect(service.create(createDto(), testUser())).resolves.toMatchObject({ warnings: [] });
         expect(tx.teacherEmployment.findMany).not.toHaveBeenCalled();
+      });
+
+      it.each([
+        ['a cap of the day', { caps: [{ userId: TEACHER_ID, maxTeachingMinutesPerDay: 600 }] }, 0, true],
+        ['a limit of days', { limits: [{ userId: TEACHER_ID, maxTeachingDaysPerWeek: 5 }] }, 1, true],
+        ['the wish for teaching in a row alone, which no proposal holds', { limits: [{ userId: TEACHER_ID, maxConsecutiveTeachingMinutes: 600, consecutiveBreakMinutes: 30 }] }, 1, false],
+      ])('notes the transaction as one the board asks the finished week of, for a teacher with %s', async (_what, rules, posts, noted) => {
+        arrangeCreate();
+        arrangeYear(posts);
+        arrangeTeacherDay({ ...rules, week: [taught(LESSON_ID, 1, '08:00', '09:00')] });
+
+        await expect(service.create(createDto(), testUser())).resolves.toMatchObject({ warnings: [] });
+
+        expect(wroteUnderWeekRules(tx)).toBe(noted);
       });
 
       it('a lesson created without a teacher asks nothing about a teacher’s day', async () => {
@@ -2910,6 +3016,40 @@ describe('MasterLessonsService', () => {
       });
     };
 
+    describe('the lesson a rast asks before it (L2c)', () => {
+      const warning = { code: 'NO_LESSON_BEFORE_RAST' as const, params: { className: '7A', day: 2, rast: 'Rasten' } };
+      let asked: jest.SpyInstance;
+      beforeEach(() => {
+        asked = jest.spyOn(weekRulesOfAWrite, 'rastBeforeWarnings').mockResolvedValue([warning]);
+      });
+      afterEach(() => asked.mockRestore());
+      const askedOf = () => asked.mock.calls.map((call: unknown[]) => call.slice(2));
+
+      it('asks a change with the lesson as it now stands and where it stood', async () => {
+        arrangeUpdate({}, { dayOfWeek: 2 });
+        const saved = await service.update(LESSON_ID, { dayOfWeek: 2 }, testUser());
+        expect(saved.warnings).toContainEqual(warning);
+        expect(askedOf()).toEqual([[YEAR_ID, [expect.objectContaining({ id: LESSON_ID, dayOfWeek: 2 })], new Map([[LESSON_ID, { dayOfWeek: 1, startMinutes: 600, endMinutes: 660 }]])]]);
+      });
+
+      it('says a lesson taken out of the tray stood nowhere', async () => {
+        arrangeUpdate({ isParked: true }, { dayOfWeek: 2 });
+        await service.update(LESSON_ID, { dayOfWeek: 2, isParked: false }, testUser());
+        expect(askedOf()).toEqual([[YEAR_ID, [expect.objectContaining({ id: LESSON_ID })], new Map()]]);
+      });
+
+      it('asks nothing of a proposal, of a caller that asks the finished week itself, or of a lesson put in the tray', async () => {
+        arrangeUpdate({}, { dayOfWeek: 2 });
+        for (const options of [{ proposal: true }, { rastByCaller: true }]) {
+          const saved = await service.update(LESSON_ID, { dayOfWeek: 2 }, testUser(), undefined, undefined, options);
+          expect(saved.warnings).not.toContainEqual(warning);
+        }
+        arrangeUpdate({}, { isParked: true });
+        await service.update(LESSON_ID, { isParked: true }, testUser());
+        expect(asked).not.toHaveBeenCalled();
+      });
+    });
+
     describe('a room the generator would not use is told, never refused (E18c, g771)', () => {
       // What is a room's to say (seats, kind, years, the school's LOCK rules) is lay-room.spec's and the database probe's: here, what the service asks it, when, and how it says what it answers.
       const refusal = (reason: RoomRefusal['reason']): RoomRefusal => ({
@@ -3218,6 +3358,59 @@ describe('MasterLessonsService', () => {
             },
           },
         ]);
+      });
+
+      it('says the walk a new teacher of the lesson would have, before anything is written, and only the teacher’s', async () => {
+        arrangeSites();
+        // The day as stored: the lesson is somebody else's; as it would stand it is the teacher's, five minutes after their own at the other site.
+        const moving = { ...edited('10:05', '11:05'), teacherId: '00000000-aaaa-4aaa-8aaa-000000000009' };
+        sameDay([before(), moving]);
+        const stands = { id: LESSON_ID, academicYearId: moving.academicYearId, dayOfWeek: moving.dayOfWeek, roomId: ROOM_ID, isParked: false, teacherId: TEACHER_ID, coTeacherId: null, startDate: null };
+        const basis = await rostersOfYear(tx as never, testUser(), moving.academicYearId, { settledCurrent: true });
+
+        await expect(service.walksAfterTeacherChange(tx as never, basis, SCHOOL_ID, TEACHER_ID, [stands])).resolves.toEqual([
+          { code: 'TRAVEL_TIME_SHORT', params: { party: 'TEACHER', name: 'Anna Ek', from: 'Norra', to: 'Södra', minutes: 15, gap: 5, other: 'Math', time: '09:00–10:00', dayOfWeek: 1 } },
+        ]);
+        // Somebody else's change asks nothing of this teacher's walks, and no lessons ask nothing at all.
+        await expect(service.walksAfterTeacherChange(tx as never, basis, SCHOOL_ID, moving.teacherId, [stands])).resolves.toEqual([]);
+        tx.siteTravelTime.findMany.mockClear();
+        await expect(service.walksAfterTeacherChange(tx as never, basis, SCHOOL_ID, TEACHER_ID, [])).resolves.toEqual([]);
+        expect(tx.siteTravelTime.findMany).not.toHaveBeenCalled();
+      });
+
+      /** A lesson of the day as a change of teacher would leave it on the teacher. */
+      const standing = (row: { id: string; dayOfWeek: number; roomId: string }) => ({ id: row.id, academicYearId: YEAR_ID, dayOfWeek: row.dayOfWeek, roomId: row.roomId, isParked: false, teacherId: TEACHER_ID, coTeacherId: null, startDate: null });
+
+      it('says one walk once and with its day, also when both of its lessons change teacher', async () => {
+        arrangeSites();
+        const first = { ...before(), academicYearId: YEAR_ID, dayOfWeek: 1, isParked: false };
+        const second = { ...edited('10:05', '11:05'), dayOfWeek: 1, isParked: false };
+        // The same two subjects at the same times on Tuesday: another walk, told apart by its day.
+        const third = { ...first, id: '00000000-aaaa-4aaa-8aaa-0000000000b1', dayOfWeek: 2 };
+        const fourth = { ...second, id: '00000000-aaaa-4aaa-8aaa-0000000000b2', dayOfWeek: 2 };
+        sameDay([first, second, third, fourth]);
+        const basis = await rostersOfYear(tx as never, testUser(), YEAR_ID, { settledCurrent: true });
+
+        const walks = await service.walksAfterTeacherChange(tx as never, basis, SCHOOL_ID, TEACHER_ID, [first, second, third, fourth].map(standing));
+
+        const walk = { party: 'TEACHER', name: 'Anna Ek', from: 'Norra', to: 'Södra', minutes: 15, gap: 5, other: 'Svenska', time: '10:05–11:05' };
+        expect(walks.map((found) => found.params)).toEqual([
+          { ...walk, dayOfWeek: 1 },
+          { ...walk, dayOfWeek: 2 },
+        ]);
+      });
+
+      it('says nothing of the pupils’ walks, which stood before the change', async () => {
+        arrangeSites();
+        // Both lessons are the same class's, so its pupils walk the same way: that walk is not the new teacher's.
+        const theirs = { ...before(), studentGroupId: GROUP_ID };
+        const moving = { ...edited('10:05', '11:05'), teacherId: '00000000-aaaa-4aaa-8aaa-000000000009' };
+        sameDay([theirs, moving]);
+        const basis = await rostersOfYear(tx as never, testUser(), YEAR_ID, { settledCurrent: true });
+
+        const walks = await service.walksAfterTeacherChange(tx as never, basis, SCHOOL_ID, TEACHER_ID, [standing(moving)]);
+
+        expect(walks.map((found) => found.params.party)).toEqual(['TEACHER']);
       });
 
       it('says nothing when the gap holds the walk, the pair has no figure, or the edit moves no walk', async () => {
@@ -3540,6 +3733,22 @@ describe('MasterLessonsService', () => {
         arrangeUpdate({ isGenerated: true, isParked: true });
         await service.update(LESSON_ID, { recurrence: 'ODD_WEEKS' }, testUser());
         for (const call of judged.mock.calls) expect((call[3] as readonly { locks?: boolean }[])[0]!.locks).toBeUndefined();
+      } finally {
+        judged.mockRestore();
+      }
+    });
+
+    it('says the judge’s lunch warning with the lesson it moved, and asks the judge as of a proposal only when it is told to (L1)', async () => {
+      const judged = judgeThatWarns();
+      try {
+        arrangeUpdate({ isGenerated: true });
+        const saved = await service.update(LESSON_ID, { dayOfWeek: 3 }, testUser());
+        expect(saved.warnings).toContainEqual({ code: 'LUNCH_BREAK_TAKEN', params: BREAK_TAKEN });
+        expect(judged.mock.calls.map((call) => call[4])).toEqual([{ forWrite: true }]);
+        judged.mockClear();
+        arrangeUpdate({ isGenerated: true });
+        await service.update(LESSON_ID, { dayOfWeek: 3 }, testUser(), undefined, undefined, { proposal: true });
+        expect(judged.mock.calls.map((call) => call[4])).toEqual([{ forWrite: true, proposal: true }]);
       } finally {
         judged.mockRestore();
       }
@@ -4138,6 +4347,69 @@ describe('MasterLessonsService', () => {
         expect(postRead.mock.calls.filter(([strings]) => isPostRead(strings))).toHaveLength(0);
       });
 
+      it('counts a förläggning with a room that no lesson stands for, as the board does', async () => {
+        arrangeUpdate({ isParked: true }, { isParked: false });
+        arrangeDistribution({ subject: { maxLessonsPerDay: 1 } }, [{ id: LESSON_ID, dayOfWeek: 1 }]);
+        arrangePlacements([placementRow()]);
+
+        const updated = await service.update(LESSON_ID, { isParked: false }, testUser());
+
+        expect(updated.warnings).toEqual([
+          { code: 'DISTRIBUTION_TOO_MANY_ON_DAY', params: { requirement: 'Idrott för 7A', day: 1, count: 2, maxPerDay: 1 } },
+        ]);
+      });
+
+      it.each([
+        ['written from it, the row is that lesson and no second one', true, []],
+        ['handed over, it is a lesson of its own beside the row', false, [{ code: 'DISTRIBUTION_TOO_MANY_ON_DAY', params: { requirement: 'Idrott för 7A', day: 1, count: 3, maxPerDay: 2 } }]],
+      ])('a lesson at the förläggning’s own hours: %s', async (_, isGenerated, warnings) => {
+        arrangeUpdate({ isParked: true }, { isParked: false });
+        arrangeDistribution({ subject: { maxLessonsPerDay: 2 } }, [
+          { id: OTHER_LESSON_ID, dayOfWeek: 1, startTime: t('13:00'), endTime: t('14:00'), fromPlacement: true, isGenerated },
+          { id: LESSON_ID, dayOfWeek: 1 },
+        ]);
+        arrangePlacements([placementRow()]);
+
+        await expect(service.update(LESSON_ID, { isParked: false }, testUser())).resolves.toMatchObject({ warnings });
+      });
+
+      it.each([
+        ['one with a second class is not the row’s', { fromPlacement: true, isGenerated: true, _count: { extraGroups: 1, participants: 0 } }],
+        ['one Generera laid that no förläggning wrote is not the row’s', { fromPlacement: false, isGenerated: true }],
+      ])('a lesson at the förläggning’s own hours: %s', async (_, written) => {
+        arrangeUpdate({ isParked: true }, { isParked: false });
+        arrangeDistribution({ subject: { maxLessonsPerDay: 2 } }, [
+          { id: OTHER_LESSON_ID, dayOfWeek: 1, startTime: t('13:00'), endTime: t('14:00'), ...written },
+          { id: LESSON_ID, dayOfWeek: 1 },
+        ]);
+        arrangePlacements([placementRow()]);
+
+        await expect(service.update(LESSON_ID, { isParked: false }, testUser())).resolves.toMatchObject({
+          warnings: [{ code: 'DISTRIBUTION_TOO_MANY_ON_DAY', params: { count: 3 } }],
+        });
+      });
+
+      it('a lesson of the even weeks does not stand for a förläggning of the odd ones', async () => {
+        arrangeUpdate({ isParked: true }, { isParked: false });
+        arrangeDistribution({ subject: { maxLessonsPerDay: 1 } }, [
+          { id: OTHER_LESSON_ID, dayOfWeek: 1, startTime: t('13:00'), endTime: t('14:00'), recurrence: 'EVEN_WEEKS', fromPlacement: true, isGenerated: true },
+          { id: LESSON_ID, dayOfWeek: 1, recurrence: 'ODD_WEEKS' },
+        ]);
+        arrangePlacements([placementRow({ recurrence: 'ODD_WEEKS' })]);
+
+        await expect(service.update(LESSON_ID, { isParked: false }, testUser())).resolves.toMatchObject({
+          warnings: [{ code: 'DISTRIBUTION_TOO_MANY_ON_DAY', params: { count: 2 } }],
+        });
+      });
+
+      it('counts no förläggning of another class or another subject', async () => {
+        arrangeUpdate({ isParked: true }, { isParked: false });
+        arrangeDistribution({ subject: { maxLessonsPerDay: 1 } }, [{ id: LESSON_ID, dayOfWeek: 1 }]);
+        arrangePlacements([placementRow({ studentGroupId: EXTRA_GROUP_ID }), placementRow({ id: 'p2', subjectId: OTHER_SUBJECT_ID })]);
+
+        await expect(service.update(LESSON_ID, { isParked: false }, testUser())).resolves.toMatchObject({ warnings: [] });
+      });
+
       it('a lesson put back from the tray onto a full Monday warns', async () => {
         arrangeUpdate({ isParked: true }, { isParked: false });
         arrangeDistribution({ subject: { maxLessonsPerDay: 1 } }, [
@@ -4202,6 +4474,46 @@ describe('MasterLessonsService', () => {
 
         expect(shareWarnings(updated.warnings)).toEqual([]);
         expect(tx.teachingRequirementShare.findMany).toHaveBeenCalledTimes(1);
+      });
+
+      it('counts the half before a handover as the successor’s lesson, and without the row as somebody else’s (V2b1)', async () => {
+        // The share was Cilla's until the date and is Bo's from it, so her lesson on Fridays was cut in two. A lead's lesson that ends before the date is given to Bo.
+        const CILLA = '00000000-bbbb-4bbb-8bbb-0000000000c0';
+        const POST_ID = '00000000-bbbb-4bbb-8bbb-0000000000a0';
+        const UNTIL = new Date('2026-11-01T00:00:00.000Z');
+        const lessonsAsked = async (handedOver: boolean) => {
+          arrangeUpdate({ ...SHARING, endDate: UNTIL }, { teacherId: SHARE_TEACHER, endDate: UNTIL });
+          tx.teachingRequirementShare.findMany.mockResolvedValue([{ teacherId: SHARE_TEACHER, lessons: 1, minutes: 60 }]);
+          tx.teacherHandoverPost.findMany.mockResolvedValue([
+            {
+              requirementId: POST_ID,
+              fromDate: new Date('2026-11-02T00:00:00.000Z'),
+              fromTeacherId: CILLA,
+              toTeacherId: SHARE_TEACHER,
+              beforeTeacherId: TEACHER_ID,
+              beforeCoTeacherId: null,
+              shares: [{ teacherId: CILLA, lessons: 1, minutes: 60 }],
+            },
+          ]);
+          arrangeDistribution(
+            { subject: {} },
+            [
+              { id: LESSON_ID, teacherId: SHARE_TEACHER, dayOfWeek: 1, endDate: UNTIL },
+              { id: 'a2', teacherId: TEACHER_ID, dayOfWeek: 3 },
+              { id: 'b0', teacherId: CILLA, dayOfWeek: 5, endDate: UNTIL },
+              { id: 'b1', teacherId: SHARE_TEACHER, dayOfWeek: 5, startDate: new Date('2026-11-02T00:00:00.000Z') },
+            ],
+            { id: POST_ID, teacherId: TEACHER_ID, coTeacherId: null, lessonsPerWeek: 3, minutesPerLesson: 60, lessonLengths: [], shared: true, handedOver },
+          );
+          const updated = await service.update(LESSON_ID, { teacherId: SHARE_TEACHER }, testUser());
+          return shareWarnings(updated.warnings).map((warning) => (warning as { params?: { role?: string } }).params?.role);
+        };
+
+        // Without the row Bo has one of the post before the date, which is the share; the lead has one of two.
+        expect(await lessonsAsked(false)).toEqual(['PREVIOUS']);
+        expect(tx.teacherHandoverPost.findMany).not.toHaveBeenCalled();
+        // With it the earlier half is Bo's too: two, where the share is one.
+        expect(await lessonsAsked(true)).toEqual(['LESSON', 'PREVIOUS']);
       });
 
       it('a school without a share reads no post for a teacher change that moves nothing', async () => {
@@ -4331,11 +4643,91 @@ describe('MasterLessonsService', () => {
               recurrence: true,
               startDate: true,
               endDate: true,
+              // Which of them stand for a förläggning (week-placements.ts).
+              studentGroupId: true,
+              subjectId: true,
+              fromPlacement: true,
+              isGenerated: true,
+              _count: { select: { extraGroups: true, participants: true } },
             },
           },
         ]);
         // The cap is the work rule's, which all staff read: nothing to record.
         expect(recordedReads(tx)).toEqual([]);
+      });
+
+      it('a drag that leaves the teacher no lunch, or a night too short, saves and warns of each, from the work rule and no post', async () => {
+        arrangeEdit({ caps: 1 }, {}, TUESDAY);
+        arrangeTeacherDay({
+          caps: [{ userId: TEACHER_ID, lunchMinutes: 30, lunchStartTime: t('11:00'), lunchEndTime: t('13:00'), minDailyRestMinutes: 960 }],
+          week: [
+            taught(OTHER_LESSON_ID, 1, '16:00', '17:00'),
+            taught(LESSON_ID, 2, '08:00', '12:40'),
+          ],
+        });
+
+        const updated = await service.update(LESSON_ID, TUESDAY, scheduler());
+
+        expect(updated.warnings).toEqual([
+          { code: 'TEACHER_LUNCH_TAKEN', params: { role: 'LEAD', requirement: 'Idrott för 7A', day: 2, minutes: 30 } },
+          { code: 'TEACHER_REST_TOO_SHORT', params: { role: 'LEAD', requirement: 'Idrott för 7A', day: 1, minutes: 960 } },
+        ]);
+        // The reservations of the teacher whose lunch the lesson stands in: one statement, and nothing recorded.
+        expect(tx.availabilityConstraint.findMany).toHaveBeenCalledWith({
+          where: { type: 'UNAVAILABLE', date: null, userId: { in: [TEACHER_ID] }, AND: [expect.anything()] },
+          select: { userId: true, dayOfWeek: true, startTime: true, endTime: true },
+        });
+        expect(recordedReads(tx)).toEqual([]);
+      });
+
+      it('a lesson outside every lunch asks no reservation, and a day the teacher is reserved across owes none', async () => {
+        arrangeEdit({ caps: 1 }, {}, TUESDAY);
+        const rule = { userId: TEACHER_ID, lunchMinutes: 30, lunchStartTime: t('11:00'), lunchEndTime: t('13:00') };
+        arrangeTeacherDay({ caps: [rule], week: [taught(LESSON_ID, 2, '14:00', '15:00')] });
+        await expect(service.update(LESSON_ID, TUESDAY, testUser())).resolves.toMatchObject({ warnings: [] });
+        const asked = () => (tx.availabilityConstraint.findMany.mock.calls as Array<[Query]>).filter(([query]) => query.select?.userId === true && query.where?.userId !== undefined);
+        expect(asked()).toHaveLength(0);
+
+        arrangeTeacherDay({ caps: [rule], week: [taught(LESSON_ID, 2, '08:00', '12:40')] });
+        // The reservations answer the warnings' question alone: the judge's own reads of them are none of this test.
+        tx.availabilityConstraint.findMany.mockImplementation(((query: Query = {}) =>
+          Promise.resolve(query.where?.userId !== undefined ? [{ userId: TEACHER_ID, dayOfWeek: 2, startTime: t('10:00'), endTime: t('14:00') }] : [])) as never);
+        await expect(service.update(LESSON_ID, TUESDAY, testUser())).resolves.toMatchObject({ warnings: [] });
+        expect(asked()).toHaveLength(1);
+      });
+
+      it('counts the teacher’s förläggning that no lesson stands for, and reads the rows once for both rules', async () => {
+        arrangeEdit({ caps: 1 }, {}, TUESDAY);
+        arrangeDistribution({ subject: { maxLessonsPerDay: 1 } }, [{ id: LESSON_ID, dayOfWeek: 2 }]);
+        arrangeTeacherDay({
+          caps: [{ userId: TEACHER_ID, maxTeachingMinutesPerDay: 120 }],
+          week: [taught(LESSON_ID, 2, '10:00', '11:00')],
+        });
+        // The second row is another teacher's, and another class's: it is nobody's here.
+        const asked = arrangePlacements([
+          placementRow({ dayOfWeek: 2, minutes: 90 }),
+          placementRow({ id: 'p2', dayOfWeek: 2, minutes: 90, teacherId: NEW_TEACHER_ID, studentGroupId: EXTRA_GROUP_ID }),
+        ]);
+
+        const updated = await service.update(LESSON_ID, TUESDAY, scheduler());
+
+        expect(updated.warnings).toEqual([
+          { code: 'DISTRIBUTION_TOO_MANY_ON_DAY', params: { requirement: 'Idrott för 7A', day: 2, count: 2, maxPerDay: 1 } },
+          { code: 'TEACHER_DAY_TOO_LONG', params: { role: 'LEAD', requirement: 'Idrott för 7A', day: 2, minutes: 150, cap: 120 } },
+        ]);
+        expect(asked()).toBe(1);
+      });
+
+      it('counts the förläggning the teacher is only medlärare on', async () => {
+        arrangeEdit({ caps: 1 }, {}, TUESDAY);
+        arrangeTeacherDay({ caps: [{ userId: TEACHER_ID, maxTeachingMinutesPerDay: 120 }], week: [taught(LESSON_ID, 2, '10:00', '11:00')] });
+        arrangePlacements([placementRow({ dayOfWeek: 2, minutes: 90, teacherId: NEW_TEACHER_ID, coTeacherId: TEACHER_ID, studentGroupId: EXTRA_GROUP_ID })]);
+
+        const updated = await service.update(LESSON_ID, TUESDAY, scheduler());
+
+        expect(updated.warnings).toEqual([
+          { code: 'TEACHER_DAY_TOO_LONG', params: { role: 'LEAD', requirement: 'Idrott för 7A', day: 2, minutes: 150, cap: 120 } },
+        ]);
       });
 
       it('a long day the edit is no part of is not this save’s to repeat', async () => {
@@ -5620,6 +6012,18 @@ describe('MasterLessonsService', () => {
     });
   });
 
+  describe('handedOverIn (Lås upp of the machine’s placed lessons)', () => {
+    it('writes a whole school’s change log in pieces of 250 (docs/DEPLOYMENT.md §5.5), one row for each lesson', async () => {
+      const lessons = Array.from({ length: 260 }, (_, n) => ({ id: `lesson-${n}`, isLocked: true, isGenerated: false }));
+
+      await service.handedOverIn(tx as never, 'school-1', 'year-1', lessons, testUser(), 'DIRECT');
+
+      const pieces = tx.scheduleChangeLog.createMany.mock.calls.map((call) => (call[0] as { data: { masterLessonId: string }[] }).data);
+      expect(pieces.map((piece) => piece.length)).toEqual([250, 10]);
+      expect(pieces.flat().map((entry) => entry.masterLessonId)).toEqual(lessons.map((entry) => entry.id));
+    });
+  });
+
   describe('recreatedIn (the Ångra of Ta bort i mängd puts lessons back under their own ids, g683c)', () => {
     it('writes a CREATE entry for each lesson put back, read as it stands, and tells the school once, as the draft it is in Utkast', async () => {
       tx.masterLesson.findMany.mockResolvedValue([lessonRecord()]);
@@ -6067,6 +6471,46 @@ describe('MasterLessonsService', () => {
         arrangeCard([tyska({ fromPlacement: false }), franskaLesson({ fromPlacement: false })]);
         await expect(move()).resolves.toBeDefined();
         expect(tx.masterLesson.updateMany).toHaveBeenCalledTimes(1);
+      });
+
+      it('asks of the whole card as one move whether a class is left with no lesson before a rast that asks for one, and not of a card that stays or a caller that asks itself (L2c)', async () => {
+        const warning = { code: 'NO_LESSON_BEFORE_RAST' as const, params: { className: 'Ty7', day: 2, rast: 'Rasten' } };
+        const asked = jest.spyOn(weekRulesOfAWrite, 'rastBeforeWarnings').mockResolvedValue([warning]);
+        try {
+          arrangeCard([tyska({ fromPlacement: false }), franskaLesson({ fromPlacement: false })]);
+          const moved = await move();
+          expect(moved.warnings).toContainEqual(warning);
+          // Once for the card, with both its lessons as they now stand, and the time both stood on.
+          const stood = { dayOfWeek: 1, startMinutes: 600, endMinutes: 660 };
+          expect(asked.mock.calls.map((call) => call.slice(2))).toEqual([
+            [
+              YEAR_ID,
+              [expect.objectContaining({ id: LESSON_ID, dayOfWeek: 2, startTime: '09:00' }), expect.objectContaining({ id: FR_LESSON, dayOfWeek: 2, startTime: '09:00' })],
+              new Map([
+                [LESSON_ID, stood],
+                [FR_LESSON, stood],
+              ]),
+            ],
+          ]);
+          asked.mockClear();
+          await move({ dayOfWeek: 1, startTime: '10:00', endTime: '11:00' });
+          await service.moveBlockCardIn(tx as never, { lessonIds: [LESSON_ID, FR_LESSON], dayOfWeek: 2, startTime: '09:00', endTime: '10:00' } as never, testUser(), undefined, undefined, { rastByCaller: true });
+          expect(asked).not.toHaveBeenCalled();
+        } finally {
+          asked.mockRestore();
+        }
+      });
+
+      it('goes through with the judge’s lunch warning, said once for the card’s lessons (L1)', async () => {
+        const judged = judgeThatWarns();
+        try {
+          arrangeCard([tyska({ fromPlacement: false }), franskaLesson({ fromPlacement: false })]);
+          const moved = await move();
+          expect(moved.warnings).toContainEqual({ code: 'LUNCH_BREAK_TAKEN', params: BREAK_TAKEN });
+          expect(moved.warnings.filter((warning) => warning.code === 'LUNCH_BREAK_TAKEN')).toHaveLength(1);
+        } finally {
+          judged.mockRestore();
+        }
       });
 
       it('asks the judge as a caller that writes, so that a card moved into the lunch window takes the weekday\'s lunch lock beside a hand edit (g557 L-3, g568)', async () => {

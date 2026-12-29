@@ -128,6 +128,33 @@ describe('BoardTrayService: Att lägga', () => {
     expect(byTeacher).toEqual([[null, 'NO_TEACHER'], [ANNA, null], [ANNA, null]]);
   });
 
+  it('counts the half before a handover as the successor’s share, and without the row as somebody else’s lesson (V2b1)', async () => {
+    // Cilla had one of the two lessons until the date and Bo from it: the share is Bo's now, and Cilla's lesson was cut in two.
+    const CILLA = '12121212-1212-4121-8121-121212121212';
+    lessons = [
+      lesson({ id: 'before', teacherId: CILLA, endDate: new Date('2026-11-01T00:00:00.000Z') }),
+      lesson({ id: 'after', teacherId: BO, startDate: new Date('2026-11-02T00:00:00.000Z') }),
+    ];
+    tx['teacherHandoverPost']!['findMany']!.mockResolvedValue([
+      {
+        requirementId: POST_MATH,
+        fromDate: new Date('2026-11-02T00:00:00.000Z'),
+        fromTeacherId: CILLA,
+        toTeacherId: BO,
+        beforeTeacherId: ANNA,
+        beforeCoTeacherId: null,
+        shares: [{ teacherId: CILLA, lessons: 1, minutes: 60 }],
+      },
+    ]);
+    const shared = (handoverPosts: number) => [post({ lessonsPerWeek: 2, shares: [{ teacherId: BO, lessons: 1, minutes: 60 }], _count: { handoverPosts } })];
+    const teachers = async () => (await service.trayOfYear(YEAR, undefined, testUser())).bricks.map((brick) => brick.teacherId);
+    // Without the row the lesson is nobody's the post names, so it answers Anna's lesson and Bo's is the one left.
+    posts = shared(0);
+    expect(await teachers()).toEqual([BO]);
+    posts = shared(1);
+    expect(await teachers()).toEqual([ANNA]);
+  });
+
   it('says a lesson of a post in a parallel block is the block\'s: it is placed with the block', async () => {
     posts = [post({ id: POST_BLOCK, subjectId: KEM, blockId: 'ffffffff-ffff-4fff-8fff-ffffffffffff', lessonsPerWeek: 1, shares: [] })];
     const tray = await service.trayOfYear(YEAR, undefined, testUser());
@@ -217,6 +244,23 @@ describe('BoardTrayService: Att lägga', () => {
     ]);
     const ofClass = await service.trayOfYear(YEAR, G7A, testUser());
     expect(ofClass.bricks.map((brick) => brick.card)).toEqual([undefined, undefined]);
+  });
+
+  // The write a Ta in shares with a single lay. A Ta in that moves lessons counts "Max lektioner per dag" over the finished week itself: told so by the flag, or the judge counts the day with a
+  // lesson that is about to leave it and refuses what the board proposed.
+  it('hands the hand edit\'s write the caller\'s own count of the day maximum, for a new lesson and for one laid back from the tray, and only with a proposal', async () => {
+    const written = { id: 'laid', warnings: [] };
+    const masters = { createIn: jest.fn(async () => written), updateIn: jest.fn(async () => written) };
+    const writer = new BoardTrayService(createPrismaMock(tx) as unknown as PrismaService, masters as never);
+    const brick = { studentGroupId: G7A, subjectId: MATH, teacherId: ANNA, coTeacherId: null, minutes: 60, recurrence: 'ALL_WEEKS', startDate: null, endDate: null } as never;
+    const place = { academicYearId: YEAR, postId: POST_MATH, dayOfWeek: 2, startTime: '10:00', roomId: null, ownLessonIds: new Set(['parked-1']) };
+    for (const [how, lessonId] of [['createIn', undefined], ['updateIn', 'parked-1']] as const) {
+      for (const flags of [{ proposal: true, capByCaller: true }, { proposal: true }, { capByCaller: true }]) {
+        await writer.writeBrick(tx as never, brick, { ...place, ...flags, ...(lessonId ? { lessonId } : {}) }, testUser());
+      }
+      // createIn(tx, dto, user, options); updateIn(tx, id, dto, user, told, options).
+      expect(masters[how].mock.calls.map((call: unknown[]) => call[how === 'createIn' ? 3 : 5])).toEqual([{ proposal: true, capByCaller: true }, { proposal: true }, undefined]);
+    }
   });
 
   describe("the years of each group's pupils, by the rule a year of Lägg det som går is asked by (E15b)", () => {

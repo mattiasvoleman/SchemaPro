@@ -69,6 +69,18 @@ describe("a save from a week", () => {
     expect(calls.post).toHaveBeenLastCalledWith("/api/v1/master-lessons/merge", { firstId: "l-1", secondId: "l-3" });
   });
 
+  // What a way back or forward is told (a class without its lunch break) is said by the history, which can only say what the step hands back.
+  it("hands the history what the way back and the way forward were told", async () => {
+    const back = { code: "LUNCH_BREAK_TAKEN", params: { className: "7A" } };
+    const forward = { code: "LUNCH_BREAK_TAKEN", params: { className: "7B" } };
+    calls.post.mockResolvedValue(split("l-2"));
+    await saveFrom({ lesson: lesson(), from: "2026-11-02", patch, history, ask, queryClient, t, locale: "sv" });
+    calls.patch.mockResolvedValueOnce({ warnings: [back] });
+    await expect(steps[0]!.undo()).resolves.toMatchObject({ warnings: [back] });
+    calls.post.mockResolvedValueOnce(split("l-3", { changed: { id: "l-3", warnings: [forward] } }));
+    await expect(steps[0]!.redo()).resolves.toMatchObject({ warnings: [forward] });
+  });
+
   it("writes the lesson back and puts nothing together when nothing stood before the week", async () => {
     calls.post.mockResolvedValue(split("l-1", { before: null }));
     await saveFrom({ lesson: lesson(), from: "2026-11-02", patch, history, ask, queryClient, t, locale: "sv" });

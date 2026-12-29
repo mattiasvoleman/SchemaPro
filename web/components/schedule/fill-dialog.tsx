@@ -15,7 +15,7 @@ import { cn } from "@/lib/utils";
 import { apiErrorText } from "@/lib/api-error-text";
 import { engineMessage, type MessageLookup } from "@/lib/engine-message";
 import { ApiError } from "@/lib/api";
-import { applyFill, brickRefOfKey, FILL_MOVABLE_REASONS, releaseFill, ASK_MAX_BRICKS, ASK_SECONDS, ASK_WARN_BRICKS, askEngine, askFailureOf, clockOf, cancelAsk, FILL_LEFT_REASONS, FILL_MAX_BRICKS, shownReasonOf, FILL_MAY_MOVE_DEFAULT, FILL_MAY_MOVE_MAX, fillFailureOf, fillFigures, handWorkOf, heldByLocks, proposalOfAnswer, proposeFill, RESTORE_CHANGED_SINCE, undoFill, type AskAnswer, type AskRequest, type FillBlockedTime, type FillProposal, type FillReleased, type FillRequest, type FillScope, type FillUndone, type HandWork } from "@/lib/board-fill";
+import { applyFill, brickRefOfKey, FILL_MOVABLE_REASONS, releaseFill, ASK_MAX_BRICKS, ASK_SECONDS, ASK_WARN_BRICKS, askEngine, askFailureOf, clockOf, cancelAsk, FILL_LEFT_REASONS, FILL_MAX_BRICKS, shownReasonOf, stoppingRulesOf, FILL_MAY_MOVE_DEFAULT, FILL_MAY_MOVE_MAX, fillFailureOf, fillFigures, handWorkOf, heldByLocks, proposalOfAnswer, proposeFill, RESTORE_CHANGED_SINCE, undoFill, type AskAnswer, type AskRequest, type FillBlockedTime, type FillProposal, type FillReleased, type FillRequest, type FillScope, type FillUndone, type HandWork } from "@/lib/board-fill";
 import { fetchTray, type BoardTray, type TrayBrick } from "@/lib/board-tray";
 import { DIRECT_REACH_KEY, type DirectReach } from "@/lib/direct-reach";
 import { bricksOfRound, holdsYear, planRounds, spanOfGroup, type FillRound } from "@/lib/fill-rounds";
@@ -319,6 +319,20 @@ export function FillDialog({ open, onClose, yearId, revision, groupById, subject
     const active = document.activeElement;
     if (active === null || active === document.body) resultLine.current?.focus();
   }, [proposal]);
+  // Lås upp omgången: the button is disabled while it hands over, which takes the focus off it, and gone when it has. The focus goes to the round's own line, which says it was handed to the
+  // engine, or back to the button when the hand-over was refused (A11y-2), which after Lås upp omgångarna is that button and not the last round's own (A11y-3). Only when the focus was lost.
+  const roundLines = useRef(new Map<string, HTMLLIElement>());
+  const unlockButtons = useRef(new Map<string, HTMLButtonElement>());
+  const roundsButton = useRef<HTMLButtonElement>(null);
+  const [handedOverFor, setHandedOverFor] = useState<{ round: string; ofAll: boolean } | null>(null);
+  useEffect(() => {
+    if (handedOverFor === null || releasing !== null) return;
+    const active = document.activeElement;
+    const { round: of, ofAll } = handedOverFor;
+    // The button for all the rounds is gone when they are all handed over: then the last round's line says so.
+    if (active === null || active === document.body) ((ofAll ? roundsButton.current : null) ?? unlockButtons.current.get(of) ?? roundLines.current.get(of))?.focus();
+    setHandedOverFor(null);
+  }, [handedOverFor, releasing]);
   const askingEngineNow = phase === "engine";
   useEffect(() => {
     if (askingEngineNow) cancelAskButton.current?.focus();
@@ -675,7 +689,7 @@ export function FillDialog({ open, onClose, yearId, revision, groupById, subject
    */
   /** Why a hand-over was refused: a lesson of the round is gone (a hand edit or a Generera has taken it) is said of the round, not as the Ta in's "proposal" is. */
   const handOverReason = (failure: unknown): string => (failure instanceof ApiError && failure.code === "BOARD_FILL_STALE" ? t("handOverStale") : apiErrorText(failure, tCommon));
-  const handOverRound = async (entry: FillRun["taken"][number]): Promise<boolean> => {
+  const handOverRound = async (entry: FillRun["taken"][number], ofAll = false): Promise<boolean> => {
     setReleasing(entry.versionId);
     try {
       const handed = await releaseFill(yearId, entry.ids);
@@ -696,16 +710,20 @@ export function FillDialog({ open, onClose, yearId, revision, groupById, subject
       return false;
     } finally {
       setReleasing(null);
+      // For all the rounds the caller says where the focus goes, once, when the last has answered.
+      if (!ofAll) setHandedOverFor({ round: entry.versionId, ofAll });
     }
   };
 
   /** "Lås upp omgången" for what stands locked in the way: every round's lessons that are still the school's, one round after the other. A move is then allowed, and the reader asks again. */
   const unlockRounds = async () => {
     setMayMove(true);
-    let all = true;
-    for (const entry of unreleased) all = (await handOverRound(entry)) && all;
+    let refused: string | null = null;
+    for (const entry of unreleased) if (!(await handOverRound(entry, true))) refused ??= entry.versionId;
+    // Refused: the focus goes back to the button for all of them, and when a later round that went through has taken that button with it, to the button of the first round that was refused.
+    setHandedOverFor({ round: refused ?? unreleased.at(-1)!.versionId, ofAll: true });
     // The proposal on the screen was made with the lessons locked: it says "locked" of lessons that no longer are, and the unlock has changed the board it was made on. The reader asks again.
-    if (all) show(null);
+    if (refused === null) show(null);
   };
 
   /**
@@ -767,7 +785,7 @@ export function FillDialog({ open, onClose, yearId, revision, groupById, subject
       // What the engine said of that week goes with it: "Ta in tar in det" is no sentence to leave beside a proposal that is gone.
       setAnswer(null);
       readBoardAgain();
-      setError({ text: found.kind === "STALE" ? t("errors.stale") : t("errors.refused"), stale: true });
+      setError({ text: found.kind === "STALE" ? (found.rules ? t("errors.staleRules") : t("errors.stale")) : t("errors.refused"), stale: true });
     } else {
       setError({ text: apiErrorText(failure, tCommon), stale: false });
     }
@@ -1182,12 +1200,24 @@ export function FillDialog({ open, onClose, yearId, revision, groupById, subject
           <div className="grid gap-1 text-sm">
             <ul className="list-none text-muted-foreground">
               {run.taken.map((entry) => (
-                <li key={entry.versionId}>
+                <li
+                  key={entry.versionId}
+                  tabIndex={-1}
+                  ref={(element) => {
+                    if (element) roundLines.current.set(entry.versionId, element);
+                    else roundLines.current.delete(entry.versionId);
+                  }}
+                  className="rounded-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                >
                   {t(entry.at < run.planned ? "roundTaken" : "leftOverTaken", { at: entry.at + 1, laid: entry.laid, asked: entry.asked })}
                   {entry.released ? (
                     <span> {t("roundHandedOver")}</span>
                   ) : entry.ids.length > 0 ? (
                     <Button
+                      ref={(element) => {
+                        if (element) unlockButtons.current.set(entry.versionId, element);
+                        else unlockButtons.current.delete(entry.versionId);
+                      }}
                       type="button"
                       size="sm"
                       variant="ghost"
@@ -1303,7 +1333,7 @@ export function FillDialog({ open, onClose, yearId, revision, groupById, subject
                   {locked.ofRounds > 0 ? (
                     <Notice className="mt-1">
                       <p id="fill-unlock-rounds-hint">{proposal.placed.length === 0 && locked.ofRounds === proposal.left.length ? t("lockedAllInTheWay", { rounds: unreleased.length }) : t("lockedSomeInTheWay", { count: locked.ofRounds, rounds: unreleased.length })}</p>
-                      <Button type="button" size="sm" variant="outline" className="mt-1 min-h-11" onClick={() => void unlockRounds()} disabled={releasing !== null || restoring || phase !== "idle"} aria-describedby="fill-unlock-rounds-hint fill-hand-over-round-hint" data-writes="SCHEMALAGGNING DRIFT">
+                      <Button ref={roundsButton} type="button" size="sm" variant="outline" className="mt-1 min-h-11" onClick={() => void unlockRounds()} disabled={releasing !== null || restoring || phase !== "idle"} aria-describedby="fill-unlock-rounds-hint fill-hand-over-round-hint" data-writes="SCHEMALAGGNING DRIFT">
                         {releasing !== null ? <Loader2 className="animate-spin" /> : null}
                         {t("unlockRounds", { rounds: unreleased.length })}
                       </Button>
@@ -1342,6 +1372,8 @@ export function FillDialog({ open, onClose, yearId, revision, groupById, subject
                               ) : (
                                 t("leftLine", { lesson: labelOf(entry.subjectId, entry.studentGroupId), minutes: entry.minutes })
                               )}
+                              {/* Which rule shut the times the teacher and the class are free at: the room and the lessons in the way have their own words. */}
+                              {stoppingRulesOf(entry).length > 0 ? <p className={cn("text-xs", movable && "pl-6")}>{t("stoppedBy", { rules: stoppingRulesOf(entry).map((rule) => t(`stoppingRules.${rule}`)).join(", ") })}</p> : null}
                               {entry.inTheWay ? <p className={cn("text-xs", movable && "pl-6")}>{t("inTheWay", { times: entry.inTheWay.map(blockedText).join("; ") })}</p> : null}
                               {/* The whole chain for each of the times (E19): what has to move, and where to, asked of Gör plats when the reader asks. */}
                               {entry.inTheWay && trayBrickOf(entry)

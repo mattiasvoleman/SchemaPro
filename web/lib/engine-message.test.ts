@@ -255,3 +255,47 @@ describe("STAFF_TEACHER_OVER_SCOPE: the hours a reader reads", () => {
     expect(seen[0]).toEqual({ hours: "602,5", limit: "600" });
   });
 });
+
+/* A timetable that came back with a class over Max lektioner per dag: what the school reads, in both languages, from the real catalogues. */
+describe("the class-days over the maximum", () => {
+  const real = (locale: string, messages: typeof sv) =>
+    createTranslator({ locale, messages, namespace: "engineMessages" }) as unknown as MessageLookup;
+  const line = { code: "GROUP_DAILY_MAXIMUM_PASSED", message: "English", params: { day: 2, count: 6, locked: 1, maxPerDay: 5 } };
+  const summary = (count: number, gaveWay: number) =>
+    ({ code: "GROUP_DAILY_MAXIMUM_PASSED_SUMMARY", message: "English", params: { count, maxPerDay: 5, gaveWay } });
+
+  it("names the day and both counts", () => {
+    expect(engineMessage(real("sv", sv), line)).toBe("Tisdag: 6 lektioner, varav 1 låst. Högsta antal är 5 per dag.");
+    expect(engineMessage(real("en", en as typeof sv), line)).toBe("Tuesday: 6 lessons, 1 of them locked. At most 5 a day is set.");
+  });
+
+  it("says why a class that does not fit beside its locked lessons is over", () => {
+    const noRoom = (count: number, locked: number) => ({ ...line, code: "GROUP_DAILY_MAXIMUM_PASSED_NO_ROOM", params: { day: 2, count, locked, maxPerDay: 2 } });
+    expect(engineMessage(real("sv", sv), noRoom(3, 1))).toBe(
+      "Tisdag: 3 lektioner, varav 1 låst. Högsta antal är 2 per dag, och gruppens lektioner får inte plats inom det bredvid de låsta.",
+    );
+    expect(engineMessage(real("sv", sv), noRoom(4, 2))).toContain("varav 2 låsta.");
+    expect(engineMessage(real("en", en as typeof sv), noRoom(3, 1))).toBe(
+      "Tuesday: 3 lessons, 1 of them locked. At most 2 a day is set, and the group's lessons do not fit within that beside its locked ones.",
+    );
+  });
+
+  it("says when the week is laid without the locks in the count, and only then", () => {
+    expect(engineMessage(real("sv", sv), summary(2, 1))).toBe(
+      "Det hittades inget schema med de låsta lektionerna inräknade i antalet per dag, så veckan är lagd utan dem i räkningen. 2 klassdagar går över högsta antal lektioner per dag (5). De låsta lektionerna ligger kvar.",
+    );
+    expect(engineMessage(real("sv", sv), summary(1, 0))).toBe("1 klassdag går över högsta antal lektioner per dag (5). De låsta lektionerna ligger kvar.");
+    expect(engineMessage(real("en", en as typeof sv), summary(1, 0))).toBe("1 class day is over the maximum of 5 lessons a day. The locked lessons stay where they are.");
+    expect(engineMessage(real("en", en as typeof sv), summary(2, 1))).toContain("laid without them in the count. 2 class days are over");
+  });
+
+  it("says that a week is too large for the locks to be counted, with the size", () => {
+    const tooLarge = { code: "GROUP_DAILY_MAXIMUM_UNCOUNTED_SUMMARY", message: "English", params: { count: 3, maxPerDay: 5, limit: 1500 } };
+    expect(engineMessage(real("sv", sv), tooLarge)).toBe(
+      "3 klassdagar går över högsta antal lektioner per dag (5). I en vecka med fler än 1500 lektioner att lägga räknas de låsta lektionerna inte mot antalet. De låsta lektionerna ligger kvar.",
+    );
+    expect(engineMessage(real("en", en as typeof sv), tooLarge)).toBe(
+      "3 class days are over the maximum of 5 lessons a day. In a week of more than 1500 lessons to place, the locked lessons are not counted toward the maximum. They stay where they are.",
+    );
+  });
+});

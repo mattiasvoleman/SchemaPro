@@ -2,6 +2,7 @@ import { lockTables, type LockRow } from '../../test/utils/room-lock-rows';
 import { BadRequestException, NotFoundException } from '@nestjs/common';
 import { judgeLessons, type JudgeItem, type LessonVerdict } from '../calendar/lesson-judge';
 import { MasterLessonsService } from '../calendar/master-lessons.service';
+import { madeWorse, ruled } from './__fixtures__/ruled-world';
 import { fakeTx, makeWorld, rowOf, YEAR, type World } from './__fixtures__/swap-world';
 import { POSSIBLE_SCORE } from '../calendar/possible-times';
 import { SwapContext } from './swap-context';
@@ -102,6 +103,7 @@ function txFor({ world, parked = new Set(), placed = new Set(), exempt = new Set
     isGenerated: true,
     fromPlacement: placed.has(lesson.id),
     exemptFrom: exempt.has(lesson.id) ? ['FRAME'] : [],
+    school: { timezone: 'Europe/Stockholm' },
     studentGroup: { name: lesson.groupName },
     extraGroups: [],
     participants: [],
@@ -202,6 +204,40 @@ describe('POST /swaps/suggest with makeRoom: what has to move for a lesson to st
     expect(answer.makeRoom!.blockers).toEqual(expect.arrayContaining([expect.objectContaining({ lessonIds: [target.id], isLocked: true, groupName: target.groupName, subjectName: target.subjectName })]));
   });
 
+  it('in a run (F1), keeps a lesson frozen for it where it stands as a locked one, though nobody has locked it', async () => {
+    const plain = makeWorld({ seed: 7 });
+    const target = plain.data.lessons.find((l) => l.dayOfWeek === 2 && l.startMinutes === 540)!;
+    const picked = plain.data.lessons.find((l) => l.dayOfWeek === 4 && l.startMinutes === 600 && l.studentGroupId === target.studentGroupId)
+      ?? plain.data.lessons.find((l) => l.studentGroupId === target.studentGroupId && l.id !== target.id)!;
+    const { swaps } = service({ world: plain });
+    const ask = { lessonId: picked.id, makeRoom: { dayOfWeek: 2, startTime: '09:00' } };
+    // With no run the lesson in the way is moved; frozen for one, it is what stops the question.
+    expect((await swaps.suggest(ask, user)).proposals.length).toBeGreaterThan(0);
+    const answer = await swaps.suggest(ask, user, { frozen: new Set([target.id]) });
+    expect(answer.proposals).toEqual([]);
+    expect(answer.makeRoom!.stuck).toBe('LOCKED_IN_THE_WAY');
+    // It is frozen, not locked: nothing says the school could unlock it.
+    expect(answer.makeRoom!.blockers).toEqual(expect.arrayContaining([expect.objectContaining({ lessonIds: [target.id], isLocked: true, lockedLessonIds: [], releasableLessonIds: [] })]));
+    expect(target.isLocked).toBe(false);
+  });
+
+  it('in a run, never moves a frozen lesson at any depth', async () => {
+    const world = makeWorld({ seed: 11 });
+    const frozen = new Set(world.data.lessons.filter((_, index) => index % 4 === 0).map((l) => l.id));
+    const { swaps } = service({ world });
+    let seen = 0;
+    for (const picked of world.data.lessons.filter((l) => !frozen.has(l.id)).slice(0, 12)) {
+      for (const [dayOfWeek, startMinutes] of [[2, 600], [4, 540]] as const) {
+        const made = await swaps.suggest({ lessonId: picked.id, makeRoom: { dayOfWeek, startTime: clock(startMinutes), depth: 3 }, limit: 30 }, user, { frozen });
+        for (const proposal of made.proposals) {
+          seen += 1;
+          expect(proposal.moves.filter((move) => frozen.has(move.lessonId))).toEqual([]);
+        }
+      }
+    }
+    expect(seen).toBeGreaterThan(20);
+  }, 120_000);
+
   it('moves a lesson to an empty place and into a place another leaves, and never a locked one', async () => {
     const locked = makeWorld({ seed: 11 });
     locked.data.lessons = locked.data.lessons.map((l, index) => (index % 4 === 0 ? { ...l, isLocked: true } : l));
@@ -296,6 +332,16 @@ describe('POST /swaps/suggest with makeRoom: what has to move for a lesson to st
     expect(plain.makeRoom).toBeUndefined();
     expect(plain.proposals.every((proposal) => proposal.kind === 'SWAP' || proposal.kind === 'CHAIN')).toBe(true);
   });
+
+  it('asks the judge of every set as a proposal of the system’s, which takes no class’s lunch break (L1)', async () => {
+    const full = makeWorld({ seed: 7 });
+    const { swaps } = service({ world: full });
+    const answer = await swaps.suggest({ lessonId: full.data.lessons[0]!.id, makeRoom: { dayOfWeek: 3, startTime: '10:00', depth: 2 } }, user);
+    expect(answer.proposals.length).toBeGreaterThan(0);
+    const calls = (judgeLessons as jest.Mock).mock.calls;
+    expect(calls.length).toBeGreaterThan(0);
+    for (const call of calls) expect(call[4]).toMatchObject({ proposal: true });
+  }, 60_000);
 
   it('judges every proposal through E1’s judge, as one move, and reads the board’s facts through it once per call', async () => {
     const { swaps } = service({ world });
@@ -588,6 +634,34 @@ describe('POST /swaps/pair: Byt plats, two marked lessons that each take the oth
     expect(refused).toBeGreaterThan(5);
   }, 120_000);
 
+  // Read as the apply reads it, from the two moves landed together: the judge's verdicts name a class and a period once a lesson (g789 LÅG 5).
+  it('is the person’s own change: it goes through and is told what the moves take of the classes’ breaks, once for a class and a day (L1)', async () => {
+    const world = shortWorld();
+    const { swaps } = service({ world });
+    const [a] = world.data.lessons as [SwapLesson];
+    const b = world.data.lessons.find((l) => l.dayOfWeek !== a.dayOfWeek)!;
+
+    const quiet = await swaps.pair({ lessonId: a.id, otherLessonId: b.id }, user);
+    expect(quiet).not.toHaveProperty('warnings');
+
+    const rule = jest.spyOn(SwapContext.prototype, 'lunchBreakRule', 'get').mockReturnValue({ rule: { startMinutes: 660, endMinutes: 780, minutes: 30 } } as never);
+    const verdict = { kind: 'NO_BREAK', className: 'C1', dayOfWeek: 2 };
+    const taken = jest.spyOn(SwapContext.prototype, 'lunchTakenOnBoard').mockReturnValue([verdict, verdict] as never);
+    // Whatever these two would clash with in the generated world, they go here: the answer under test is what is said of one that does.
+    (judgeLessons as jest.Mock).mockClear().mockImplementation(async (_tx: unknown, _masters: unknown, _world: unknown, items: readonly JudgeItem[]): Promise<LessonVerdict[]> => items.map(() => ({ ok: true, refusals: [], conflicts: [] }) as unknown as LessonVerdict));
+    try {
+      const answer = await swaps.pair({ lessonId: a.id, otherLessonId: b.id }, user);
+      expect(answer.ok).toBe(true);
+      expect(answer.warnings).toEqual([{ code: 'LUNCH_BREAK_TAKEN', params: { noBreak: 1, className: 'C1', day: 2, minutes: 30, windowStart: '11:00', windowEnd: '13:00' } }]);
+      expect(taken.mock.calls[0]![0]).toEqual(answer.proposal!.moves);
+      // Not asked as a proposal: the two lessons are the ones the schemaläggare marked.
+      expect((judgeLessons as jest.Mock).mock.calls[0]![4]).not.toHaveProperty('proposal');
+    } finally {
+      taken.mockRestore();
+      rule.mockRestore();
+    }
+  });
+
   it('says what a swap costs, and what it would take out of the published calendar', async () => {
     const world = shortWorld();
     const { swaps } = service({ world });
@@ -753,5 +827,54 @@ describe('Gör plats offers a displaced lesson the school’s own start clocks, 
     }
     expect(asked).toBeGreaterThan(5);
     expect(elsewhere).toBeGreaterThan(0);
+  }, 120_000);
+});
+
+/*
+ * ÄMNESFÖRDELNINGEN AND LÄRARENS DAG over Byten and Gör plats (common/week-rules.ts), asked of the service: what it offers makes no week worse, by a count that knows nothing of it
+ * (__fixtures__/ruled-world.ts), and a school with no such rule is offered what it was.
+ */
+describe('POST /swaps/suggest under a school\u2019s rules for posts and teachers\u2019 days', () => {
+  const free = (world: World): World => ({ ...world, data: { ...world.data, posts: [], teacherRules: new Map() } });
+
+  it('offers exactly the swaps and chains that a school with no rules is offered, less those that make a week worse', async () => {
+    let offered = 0;
+    let shut = 0;
+    for (const seed of [2, 4, 9, 12]) {
+      const { world, rules } = ruled(seed);
+      for (const picked of world.data.lessons.filter((_, index) => index % 5 === 1)) {
+        const ask = { lessonId: picked.id, limit: 100000 };
+        const without = await service({ world: free(world) }).swaps.suggest(ask, user);
+        const answer = await service({ world }).swaps.suggest(ask, user);
+        expect([without.stats.truncated, answer.stats.truncated]).toEqual([false, false]);
+        const holds = without.proposals.filter((proposal) => madeWorse(rules, world.data.lessons, after(world, proposal.moves)).length === 0);
+        expect({ seed, lesson: picked.id, ids: answer.proposals.map((proposal) => proposal.id).sort() }).toEqual({ seed, lesson: picked.id, ids: holds.map((proposal) => proposal.id).sort() });
+        offered += answer.proposals.length;
+        shut += without.proposals.length - holds.length;
+      }
+    }
+    expect(offered).toBeGreaterThan(30);
+    expect(shut).toBeGreaterThan(30);
+  }, 120_000);
+
+  it('offers no way to make room that makes a week worse, though the same school with no rules is offered such ways', async () => {
+    let offered = 0;
+    let shut = 0;
+    for (const seed of [2, 4, 9, 12]) {
+      const { world, rules } = ruled(seed);
+      for (const picked of world.data.lessons.filter((_, index) => index % 7 === 2)) {
+        for (const [dayOfWeek, startMinutes] of [[1, 540], [3, 600], [5, 480]] as const) {
+          if (picked.dayOfWeek === dayOfWeek && picked.startMinutes === startMinutes) continue;
+          const ask = { lessonId: picked.id, makeRoom: { dayOfWeek, startTime: clock(startMinutes), depth: 2 }, limit: 30 };
+          const answer = await service({ world }).swaps.suggest(ask, user);
+          for (const proposal of answer.proposals) expect({ seed, moves: proposal.moves, worse: madeWorse(rules, world.data.lessons, after(world, proposal.moves)) }).toEqual({ seed, moves: proposal.moves, worse: [] });
+          offered += answer.proposals.length;
+          const without = await service({ world: free(world) }).swaps.suggest(ask, user);
+          shut += without.proposals.filter((proposal) => madeWorse(rules, world.data.lessons, after(world, proposal.moves)).length > 0).length;
+        }
+      }
+    }
+    expect(offered).toBeGreaterThan(10);
+    expect(shut).toBeGreaterThan(10);
   }, 120_000);
 });

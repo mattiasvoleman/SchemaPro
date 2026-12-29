@@ -82,6 +82,22 @@ afterEach(() => {
   fillPreview.set(null);
 });
 
+describe("the rule that shut a left brick's free times (L2a)", () => {
+  const withRules = { ...PROPOSAL, left: [{ ...brick("k3"), reason: "NO_FREE_START" as const, stoppedBy: ["RAST", "DAY_CAP", "A_NEWER_ONE"] }] };
+
+  it.each([
+    ["sv" as const, "De tider då lärare och klass är lediga stängs av: klassens rast, högsta antalet lektioner per dag."],
+    ["en" as const, null],
+  ])("says the rules under the brick (%s), in the order given, and no code the page has no word for", async (locale, words) => {
+    propose.mockResolvedValue(withRules);
+    view({}, locale);
+    fireEvent.click(await screen.findByRole("button", { name: locale === "sv" ? /^Föreslå$/ : /^Propose$/ }));
+    const line = words ?? en.fillDialog.stoppedBy.replace("{rules}", `${en.fillDialog.stoppingRules.RAST}, ${en.fillDialog.stoppingRules.DAY_CAP}`);
+    expect(await screen.findByText(line)).toBeTruthy();
+    expect(document.body.textContent).not.toContain("A_NEWER_ONE");
+  });
+});
+
 describe("what it asks for", () => {
   it("offers the classes that have a brick left with their counts, and the school, and draws no overlay: the board stays in view", async () => {
     view();
@@ -270,6 +286,17 @@ describe("Ta in", () => {
     expect(onClose).not.toHaveBeenCalled();
     expect(screen.queryByRole("button", { name: "Ta in i schemat" })).toBeNull();
     expect(screen.getByRole("button", { name: /^Föreslå$/ })).toBeTruthy();
+  });
+
+  it("says that a rule has changed, not the schedule, where the gateway says which", async () => {
+    apply.mockRejectedValue(new ApiError(409, "stale", "BOARD_FILL_STALE", { reason: "RULES" }));
+    view();
+    await screen.findByRole("option", { name: "7A (3 kvar)" });
+    pressed(/^Föreslå$/);
+    await screen.findByText(/Lade 2 av 3/);
+    pressed(/^Ta in i schemat$/);
+    expect(await screen.findByText("En regel, en rast eller en klasslista har ändrats sedan förslaget gjordes. Ingenting skrevs. Föreslå igen.")).toBeTruthy();
+    expect(fillPreview.get()).toBeNull();
   });
 
   it("says a time the judge no longer lets through is that, and keeps nothing", async () => {

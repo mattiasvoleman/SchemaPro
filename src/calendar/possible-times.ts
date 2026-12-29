@@ -1,5 +1,5 @@
 import type { RoomNeeds } from '../optimization/room-eligibility';
-import type { InTheWay, Landing, SwapContext } from '../swaps/swap-context';
+import { weekRuleParams, type InTheWay, type Landing, type SwapContext } from '../swaps/swap-context';
 import type { SoftCost, SwapLesson, SwapMove, SwapSlot, SwapUnit } from '../swaps/swap-types';
 
 /*
@@ -13,7 +13,9 @@ import type { SoftCost, SwapLesson, SwapMove, SwapSlot, SwapUnit } from '../swap
  *
  *   STANDS      where the lesson already stands.
  *   CLOSED      a rule shuts the stretch whatever else is there: the stage's ramtid (FRAME), the class's meal (LUNCH), a weekly
- *               rule on the årskurs (GRADE_RULE), another school's hold on a shared teacher or a room (OTHER_SCHOOL), or a
+ *               rule on the årskurs (GRADE_RULE), a rast of the class's years (RAST), the day already at "Max lektioner per
+ *               dag" (DAY_CAP), another school's hold on a shared teacher or a room (OTHER_SCHOOL), the post's
+ *               ämnesfördelning, a teacher's day, lunch or rest made worse (DISTRIBUTION, TEACHER_DAY_MINUTES, TEACHER_DAYS, TEACHER_LUNCH, TEACHER_DAILY_REST), or a
  *               weekly row that makes the teacher, the room or the class unavailable (AVAILABILITY). The board paints it hatched,
  *               once per stretch, with the rule's name.
  *   CANDIDATE   nothing holds the teacher, the class or (a free one is found for) the room: the judge is asked, and a yes makes
@@ -49,7 +51,7 @@ export const POSSIBLE_SCORE = {
  * The rules that close a stretch of start times. CHANGEOVER is the judge's own reason for the lesson's margins crossing the engine's day (08:00 to 18:00, changeover.ts marginPastTheDay), `params.resource`
  * DAY: no lesson stands in the way, so a start the margins close is named by the rule and not by a lesson.
  */
-export type ClosedCode = 'FRAME' | 'LUNCH' | 'GRADE_RULE' | 'OTHER_SCHOOL' | 'AVAILABILITY' | 'CHANGEOVER';
+export type ClosedCode = 'FRAME' | 'LUNCH' | 'GRADE_RULE' | 'RAST' | 'DAY_CAP' | 'RAST_BEFORE' | 'OTHER_SCHOOL' | 'DISTRIBUTION' | 'TEACHER_DAY_MINUTES' | 'TEACHER_DAYS' | 'TEACHER_LUNCH' | 'TEACHER_DAILY_REST' | 'AVAILABILITY' | 'CHANGEOVER';
 
 /** A weekly wish of the school: a time a resource would rather be free, or busy. */
 export interface WishRow {
@@ -219,9 +221,17 @@ export function prepare(world: PossibleWorld, subject: PossibleSubject): Prepare
  */
 function lunchParamsAt(context: SwapContext, landing: Landing, leaving: ReadonlySet<string>): Record<string, string | number> {
   const [found] = context.lunchVerdicts([landing], leaving);
+  // `board`: only the week as it stands loses the break, so the time is not suggested but a person may still lay the lesson there (the judge's proposal says the same).
+  const board: Record<string, number> = context.lunchVerdicts([landing], leaving, true).length === 0 ? { board: 1 } : {};
   // The part of the läsår it holds in, when the school has periods (the lesson's weeks): flat, as the board reads it.
   const period = found?.periodFrom !== undefined && found.periodTo !== undefined ? { dated: 1, periodFrom: found.periodFrom, periodTo: found.periodTo, ...((found.periodStretches ?? 1) > 1 ? { periodMany: 1 } : {}) } : {};
-  return found !== undefined && found.kind === 'NO_BREAK' ? { noBreak: 1, className: found.className, ...(found.also ? { also: found.also } : {}), ...period } : {};
+  return found !== undefined && found.kind === 'NO_BREAK' ? { noBreak: 1, className: found.className, ...(found.also ? { also: found.also } : {}), ...period, ...board, ...(found.bothWeeks ? { bothWeeks: 1 } : {}) } : {};
+}
+
+/** What a start closed by a rast says of why: whose it is, and which rast. */
+function rastParamsAt(context: SwapContext, landing: Landing): Record<string, string | number> {
+  const found = context.rastAt([landing.lesson.studentGroupId, ...landing.lesson.extraGroupIds], landing.to);
+  return found ? { className: context.groupName(found.groupId), rast: found.rast.name } : {};
 }
 
 /** The prune's answer for one start. See the file's first paragraphs for what each answer means. */
@@ -257,9 +267,10 @@ export function probeAt(
       closed = { kind: 'CLOSED', code: 'CHANGEOVER', params: { resource: 'DAY' } };
       break;
     }
-    const board = context.boardRefusal(roomless, leaving);
+    const board = context.boardRefusal(roomless, leaving, false, false);
     if (board !== null) {
-      closed = { kind: 'CLOSED', code: board, params: board === 'OTHER_SCHOOL' ? { schools: context.holdSchoolsAt(roomless).join(', ') } : board === 'LUNCH' ? lunchParamsAt(context, roomless, leaving) : {} };
+      const params = board === 'OTHER_SCHOOL' ? { schools: context.holdSchoolsAt(roomless).join(', ') } : board === 'LUNCH' ? lunchParamsAt(context, roomless, leaving) : board === 'RAST' ? rastParamsAt(context, roomless) : {};
+      closed = { kind: 'CLOSED', code: board, params };
       break;
     }
     const way = context.inTheWay(roomless, vacating);
@@ -270,6 +281,17 @@ export function probeAt(
     for (const other of way.lessons) blockers.set(other.id, other);
   }
   if (closed !== null) return closed;
+  // "Max lektioner per dag" is asked with what stands in the way gone, and of the whole unit at once: a day full of lessons the school can move is "a lesson in the way", not a shut start.
+  const gone = new Set([...leaving, ...blockers.keys()]);
+  const [full] = context.dayCapPassedBy(landings, gone);
+  if (full) return { kind: 'CLOSED', code: 'DAY_CAP', params: { className: context.groupName(full.groupId), cap: full.cap } };
+  // Ämnesfördelningen and the teachers' days the same way, and of the whole unit: none of them for a lesson that stands where it is asked (`standsAt` answered STANDS above).
+  const worse = context.weekRulesPassedBy(landings, gone);
+  if (worse !== null) return { kind: 'CLOSED', code: worse.code, params: weekRuleParams(worse) };
+  // And the lesson a rast asks before it, of the whole unit too: a class's afternoon lesson may not be what leaves a day with no lesson before the morning's rast. Only where nothing is
+  // in the way: a lesson in the way, moved somewhere else before the rast, may be the lesson the rast asks for (countedRefusal).
+  const lost = blockers.size > 0 ? null : context.rastBeforeLost(landings, gone);
+  if (lost !== null) return { kind: 'CLOSED', code: 'RAST_BEFORE', params: { className: context.groupName(lost.groupId), rast: lost.rast } };
   if (blockers.size > 0) return blockedBy(context, blockers.values());
 
   // The teacher and the class are free. The room: keep it if it is free, else the best free one that fits.
@@ -368,7 +390,7 @@ export function freeRoomFor(
 function closedByRoom(context: SwapContext, { way, landing }: { way: InTheWay; landing: Landing }): Probe | null {
   if (way.lessons.length > 0) return null;
   if (way.closures.includes('ROOM')) return { kind: 'CLOSED', code: 'AVAILABILITY', params: { resource: 'ROOM' } };
-  if (context.boardRefusal(landing) === 'OTHER_SCHOOL') return { kind: 'CLOSED', code: 'OTHER_SCHOOL', params: { schools: context.holdSchoolsAt(landing).join(', ') } };
+  if (context.boardRefusal(landing, undefined, false, false) === 'OTHER_SCHOOL') return { kind: 'CLOSED', code: 'OTHER_SCHOOL', params: { schools: context.holdSchoolsAt(landing).join(', ') } };
   return null;
 }
 

@@ -7,9 +7,11 @@ import type { BoardTrayService, TrayBrick } from '../board-tray/board-tray.servi
 import type { PrismaService } from '../database/prisma.service';
 import { judgeLessons } from '../calendar/lesson-judge';
 import { makeWorld } from '../swaps/__fixtures__/swap-world';
+import * as breather from '../common/breather';
 import { readSwapData } from '../swaps/swap-snapshot';
 import { BoardFillService } from './board-fill.service';
 import { fillByMoving } from './fill-move';
+import { FillReads } from './fill-reads';
 
 /*
  * A proposal ranks every start by a cost that counts a teacher's days and stretch against the limits of their post, which is HR data (access-log.ts: a teacher's
@@ -72,6 +74,58 @@ describe('BoardFillService.propose: the read of a teacher\'s post', () => {
   it('records an EMPLOYMENT read of the teachers whose posts carry a limit and whose bricks were costed, and of no one else', async () => {
     const proposal = await service.propose({ academicYearId: YEAR, scope: 'SCHOOL' }, user);
     expect(proposal.placed.length).toBe(2);
+    expect(recordedReads(tx)).toEqual([{ kind: 'EMPLOYMENT', channel: 'WEB', ids: [LIMITED] }]);
+  });
+
+  it('asks the judge with the proposal’s breather, for the bricks and for the moves: a set asked about at once is answered from memory, and would hold the event loop', async () => {
+    (fillByMoving as jest.Mock).mockImplementation(async (_world, _window, _laid, left, options) => {
+      await options.judge([[]], {}, new Set());
+      return { placed: [], moved: [], left, cut: false, stats: {} };
+    });
+    await service.propose({ academicYearId: YEAR, scope: 'SCHOOL', mayMove: { max: 3 } }, user);
+    const calls = (judgeLessons as jest.Mock).mock.calls as unknown[][];
+    // Two bricks asked one at a time, and the set of moves.
+    expect(calls.length).toBeGreaterThanOrEqual(3);
+    for (const call of calls) expect(call[4]).toHaveProperty('breathe', expect.any(Function));
+  });
+
+  it('gives the loop back between the steps that build the world, before any planner counts: those are the long stretches outside the loops', async () => {
+    const order: string[] = [];
+    const spy = jest.spyOn(breather, 'createBreather').mockReturnValue(async () => {
+      order.push('pause');
+    });
+    const possible = (service as unknown as { possible: { worldFactsOf: jest.Mock; worldOf: jest.Mock } }).possible;
+    possible.worldFactsOf.mockImplementation(async () => {
+      order.push('facts');
+      return { closedWeeks: null, sharedRooms: new Set<string>() };
+    });
+    possible.worldOf.mockImplementation(async () => {
+      order.push('world');
+      return { rooms: [], wishes: [], needsOf: () => null };
+    });
+    (FillReads.prototype.warm as jest.Mock).mockImplementation(async () => {
+      order.push('warm');
+    });
+    await service.propose({ academicYearId: YEAR, scope: 'SCHOOL' }, user);
+    spy.mockRestore();
+    expect(order.slice(0, 6)).toEqual(['pause', 'facts', 'pause', 'world', 'pause', 'warm']);
+  });
+
+  it('records the read of a teacher whose brick the limit of days shuts out of every free time: it was never costed, and the answer says why, with no figure', async () => {
+    // One teaching day a week, which is Monday (the lesson that stands), and the teacher is unavailable on Mondays: every free time is a second day.
+    const stands = { id: 'L1', subjectId: 's1', subjectName: 's1', studentGroupId: 'c2', groupName: 'C2', teacherId: LIMITED, coTeacherId: null, roomId: null, dayOfWeek: 1, startMinutes: 540, endMinutes: 600, recurrence: 'ALL_WEEKS', startDate: null, endDate: null, isLocked: true, isGenerated: false, extraGroupIds: [], studentIds: [] };
+    const monday = { resourceType: 'TEACHER', userId: LIMITED, roomId: null, studentGroupId: null, minGradeLevel: null, maxGradeLevel: null, dayOfWeek: 1, startMinutes: 0, endMinutes: 1440 };
+    (readSwapData as jest.Mock).mockResolvedValue({
+      ...world.data,
+      lessons: [stands],
+      posts: [],
+      constraints: [monday],
+      teacherRules: new Map([[LIMITED, { maxTeachingMinutesPerDay: null, maxTeachingDaysPerWeek: 1, maxConsecutiveTeachingMinutes: null, consecutiveBreakMinutes: null }]]),
+      postLimited: new Set([LIMITED]),
+    });
+    bricks.splice(0, bricks.length, brick());
+    const proposal = await service.propose({ academicYearId: YEAR, scope: 'SCHOOL' }, user);
+    expect(proposal.left).toMatchObject([{ reason: 'NO_FREE_START', stoppedBy: ['TEACHER_DAYS'] }]);
     expect(recordedReads(tx)).toEqual([{ kind: 'EMPLOYMENT', channel: 'WEB', ids: [LIMITED] }]);
   });
 

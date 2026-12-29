@@ -6,9 +6,10 @@
  * WARNs or REFUSEs. Every column defaults to WARN, and a WARN refuses
  * nothing — it asks for a deliberate "Publicera ändå" (acknowledgeWarnings) —
  * so a school that never opens the settings is refused nothing it can do
- * today. Two checks never follow the policy: PUB_CALENDAR_REFUSED is a
- * refusal the database already made in the dry run (fixed REFUSE), and the
- * INFO findings (nothing to publish, a range that replaces another cleanly,
+ * today. Some checks never follow the policy: PUB_CALENDAR_REFUSED is a
+ * refusal the database already made in the dry run (fixed REFUSE),
+ * PUB_EXTRA_LESSONS asks for the deliberate "Publicera ändå" and has no
+ * column (fixed WARN), and the INFO findings (nothing to publish, a range that replaces another cleanly,
  * a parallel block split by hand) are information and ask for nothing.
  *
  * PURE. The service collects the findings; this file settles them.
@@ -25,10 +26,17 @@ export const GATE_CODES = [
   'PUB_NO_ROOM',
   'PUB_STAFFING_REFUSE',
   'PUB_TIMPLAN',
+  'PUB_EXTRA_LESSONS',
   'PUB_BLOCK_SPLIT',
   'PUB_EXEMPTIONS',
   'PUB_EMPTY_HALF',
   'PUB_DEVIATIONS',
+  'PUB_LUNCH_BREAK',
+  'PUB_RAST',
+  'PUB_DAY_CAP',
+  'PUB_RAST_BEFORE',
+  'PUB_DISTRIBUTION',
+  'PUB_TEACHER_DAY',
   'PUB_RANGE_OVERLAP',
   'PUB_RANGE_GAP',
   'PUB_WEEK_SPLIT',
@@ -62,6 +70,7 @@ export interface GatePolicy {
   gateEmptyHalf: GateMode;
   gateOtherSchool: GateMode;
   gateDeviations: GateMode;
+  gateLunchBreak: GateMode;
 }
 
 export const GATE_POLICY_KEYS = [
@@ -82,6 +91,7 @@ export const GATE_POLICY_KEYS = [
   'gateEmptyHalf',
   'gateOtherSchool',
   'gateDeviations',
+  'gateLunchBreak',
 ] as const satisfies readonly (keyof GatePolicy)[];
 
 /** No row: every check WARNs. */
@@ -104,6 +114,8 @@ export const GATE_COLUMN: Record<GateCode, keyof GatePolicy | null> = {
   PUB_NO_ROOM: 'gateMissingRoom',
   PUB_STAFFING_REFUSE: 'gateStaffing',
   PUB_TIMPLAN: 'gateTimplan',
+  // A post with more lessons in some week than it gives, beside a lesson that runs other weeks than the post: warned always, stopped never. A column to stop on it would be a migration.
+  PUB_EXTRA_LESSONS: null,
   // A parallel block the school split by hand (Block i schemat): named, never
   // asked about — the board warned when it was split.
   PUB_BLOCK_SPLIT: null,
@@ -119,6 +131,18 @@ export const GATE_COLUMN: Record<GateCode, keyof GatePolicy | null> = {
   // on a clash and only be reminded of a deviation it accepted itself, or the
   // other way round.
   PUB_DEVIATIONS: 'gateDeviations',
+  // A class with no lunch break on a weekday in the week that is published, every lesson counted: not only the ones Generera keeps (lunch-break.ts). Its own column, beside gateLunch,
+  // which asks whether the school has a lunch rule at all.
+  PUB_LUNCH_BREAK: 'gateLunchBreak',
+  // Lessons on a rast, days over Max lektioner per dag, and days with no lesson before a rast that asks for one: they follow the lunch break's choice, being the other things the school's day
+  // must hold (no column of their own).
+  PUB_RAST: 'gateLunchBreak',
+  PUB_DAY_CAP: 'gateLunchBreak',
+  PUB_RAST_BEFORE: 'gateLunchBreak',
+  // Ämnesfördelningen and lärarens dag (L2d): Generera holds them, all but the stretch in a row, which it only tries to keep and only where the run asks it to; a hand edit is warned.
+  // So a publication names what stands against them. Information: no column, and nothing is asked.
+  PUB_DISTRIBUTION: null,
+  PUB_TEACHER_DAY: null,
   PUB_RANGE_OVERLAP: 'gateOverlap',
   PUB_RANGE_GAP: 'gateGap',
   PUB_WEEK_SPLIT: 'gateWeekSplit',
@@ -130,13 +154,22 @@ export const GATE_COLUMN: Record<GateCode, keyof GatePolicy | null> = {
   PUB_NOTHING_TO_PUBLISH: null,
 };
 
+/** The checks with no column that are not information. */
+const FIXED_SEVERITY: Partial<Record<GateCode, GateSeverity>> = { PUB_CALENDAR_REFUSED: 'REFUSE', PUB_EXTRA_LESSONS: 'WARN' };
+
 /** One thing a check names: a lesson, a requirement, a teacher, a date range. */
 export interface GateEntry {
   /** What the admin reads: "Matematik · 7B, mån 08:00", never a pupil. */
   label: string;
   masterLessonId?: string;
+  /** The class or group the entry is about: the page links it to that group's week on the board. */
+  groupId?: string;
   requirementId?: string;
   teacherId?: string;
+  /** The entry is read from the teacher's post (TeacherEmployments, HR): showing it is a read of theirs, recorded as EMPLOYMENT. */
+  post?: true;
+  /** An entry read from the post, said without the teacher: what a reader without HR-läs is given (gatesFor). Stored with the publication, and never handed out. */
+  unnamed?: string;
   calendarLessonId?: string;
   from?: string;
   to?: string;
@@ -175,13 +208,7 @@ export function settleGates(findings: readonly GateFinding[], policy: GatePolicy
   for (const finding of findings) {
     if (finding.count <= 0) continue;
     const column = GATE_COLUMN[finding.code];
-    const severity: GateSeverity = finding.info
-      ? 'INFO'
-      : column === null
-        ? finding.code === 'PUB_CALENDAR_REFUSED'
-          ? 'REFUSE'
-          : 'INFO'
-        : policy[column];
+    const severity: GateSeverity = finding.info ? 'INFO' : column === null ? (FIXED_SEVERITY[finding.code] ?? 'INFO') : policy[column];
     items.push({
       code: finding.code,
       severity,
@@ -195,6 +222,18 @@ export function settleGates(findings: readonly GateFinding[], policy: GatePolicy
       SEVERITY_ORDER[a.severity] - SEVERITY_ORDER[b.severity] ||
       (ORDER.get(a.code) ?? 0) - (ORDER.get(b.code) ?? 0),
   );
+}
+
+/**
+ * The list as this reader is given it. A line read from a teacher's post says that the teacher has a limit on their days or on teaching in a row, so it names the teacher only to a
+ * reader with HR-läs (hr-visibility.ts readsHr); the others get the sentence without name, id or weekday, as the generator's notes are given (work-days.ts), after the named lines so
+ * that the place in the list says nothing of whose it is. The names are kept in the publication's row, so this is asked at every answer: a preview, a publication and the history.
+ */
+export function gatesFor(gates: readonly GateItem[], showsHr: boolean): GateItem[] {
+  return gates.map((gate) => {
+    const items = gate.items.map(({ unnamed, ...entry }): GateEntry => (showsHr || !entry.post ? entry : { label: unnamed ?? '', post: true }));
+    return { ...gate, items: showsHr ? items : [...items.filter((entry) => !entry.post), ...items.filter((entry) => entry.post)] };
+  });
 }
 
 export interface GateVerdict {

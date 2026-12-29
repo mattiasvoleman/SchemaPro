@@ -29,6 +29,7 @@ const USERS: Record<string, string> = {
   'src/publication/draft-publish.ts': 'the publication of a draft: the rows taken',
   'src/optimization/optimization-proxy.service.ts': "Generera's write: the two removals",
   'src/calendar/schedule-versions.service.ts': 'a version restored: the replaced lessons and their rows',
+  'src/calendar/tray-rows.ts': 'many lessons laid back on the tray by a restore: the rows they may not keep, counted first',
   'src/calendar/mass-edit.service.ts': 'a mass change and a mass removal: both analyses and the plans, once before each loop',
   'src/resources/academic-years.service.ts': 'a year removed: the plans, and the analyses when enough goes with it',
   'src/resources/student-groups.service.ts': 'a class removed, one or many: the same',
@@ -59,9 +60,10 @@ const DO_NOT_ASK: Record<string, string> = {
   'src/calendar/block-card-split.service.ts': "a block's card cut or put together again (E6-5): updates of the lessons here, and the rows are moved as one lesson's cut and one card's move move them, at most BLOCK_SPLIT_CAP lessons",
   'src/calendar/calendar-lessons.service.ts': "one lesson's teacher: one row",
   'src/calendar/lesson-audience.ts': "a lesson's extra classes and named pupils: some dozens of rows for one lesson; the mass change renews once for many",
-  'src/calendar/lesson-split.service.ts': "one lesson cut or put together again: its forty dated rows are given another lesson by one statement (Dela lektion)",
+  'src/calendar/lesson-split.service.ts': "one lesson cut or put together again: its forty dated rows are given another lesson by one statement (Dela lektion). A handover's step cuts a card's lessons at once, some hundreds or a thousand rows by one statement, each checked against its new lesson (follow-up: the renewal right before it)",
+  'src/calendar/lesson-teacher-rows.ts': "the rows' teachers: a hand edit's are one lesson's, some dozens (the mass change renews once for many); a publication's are written once for all the lessons it moves, and can be thousands (follow-up: the renewal right before them)",
   'src/calendar/master-lessons.service.ts': "one lesson, a hand edit or a delete: its forty dated rows, each cascading by key; the mass change renews once for many",
-  'src/calendar/propagate-template.ts': "one lesson's LEAD rows and stale rows: some dozens; the mass change renews once for many",
+  'src/calendar/propagate-template.ts': "one lesson's stale rows: some dozens; the mass change renews once for many",
   'src/calendar/restore-calendar.ts': "sweepReplacedRows and moveRows: called by ScheduleVersionsService.replaceCarryingCalendar, which renews before them",
   'src/calendar/restore-halves.ts': "the halves a restore puts together, before the pairing: the later halves' rows are given to the first by one statement for all the chains, planned without nested loops (withoutNestedLoops) as the publication's band does it (g661)",
   'src/publication/split-band.ts': "the publication of a draft: the rows of the weeks of the halves a lesson was cut into are given to them by one statement, as a cut does it in Direkt (lesson-split.service.ts): the dozens of rows of each cut",
@@ -78,6 +80,10 @@ const DO_NOT_ASK: Record<string, string> = {
   'src/resources/subjects.service.ts': 'one subject: one statement for each key',
   'src/schedule-exchange/exchange.service.ts': 'writes lessons (templates) whose keys are to classes, subjects and people, not to a dated lesson',
   'src/swaps/swaps.service.ts': 'updates only: no key to a lesson is written',
+  'src/teacher-handover/teacher-handover.placements.ts': "a handover's step: the two flags of the lessons the step cut, and the förläggningar they were written from: a few rows",
+  'src/teacher-handover/teacher-handover.step.ts': "a handover's step: one flag (isGenerated) of the lessons of one group; no key to a lesson is written",
+  'src/teacher-handover/teacher-handover.undo.ts': "a handover's step back: the same flag given back, to one group's lessons; no key to a lesson is written",
+  'src/teacher-handover/teacher-handover.run.ts': "a handover's step: the teacher rows of one group's dated lessons (one post's year, a block card's posts together), two statements by the set: some hundreds of rows (follow-up if a step grows: the renewal right before them)",
   'src/users/users.service.ts': "a person removed: one cascade statement for each key of the person, read once each (a bulk removal is at most some hundreds of persons)",
 };
 
@@ -114,6 +120,7 @@ describe('the plans of the keys: who asks for them to be made again', () => {
       );
     expect({ ...calls('forBigKeyWrite') }).toEqual({
       'src/calendar/schedule-versions.service.ts': 1,
+      'src/calendar/tray-rows.ts': 1,
       'src/optimization/optimization-proxy.service.ts': 1,
       'src/publication/cancellation-core.ts': 1,
       'src/publication/draft-publish.ts': 1,

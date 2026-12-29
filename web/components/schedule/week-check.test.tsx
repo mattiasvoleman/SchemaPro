@@ -472,3 +472,137 @@ describe("the question before a run", () => {
     });
   });
 });
+
+describe("the posts a run would lay in full beside lessons it does not count", () => {
+  const lesson = { dayOfWeek: 2, startTime: "10:00", endTime: "11:00", recurrence: "ALL_WEEKS" as const, from: null, to: null };
+  const besidePosts: WeekCheckResult["besidePosts"] = [
+    {
+      groupName: "7A",
+      subjectName: "Matematik",
+      lessons: [
+        { ...lesson, recurrence: "ODD_WEEKS" },
+        { ...lesson, dayOfWeek: 4, recurrence: "EVEN_WEEKS", from: "2027-01-11", to: "2027-03-12" },
+        { ...lesson, from: "2027-01-11" },
+        { ...lesson, to: "2026-12-18" },
+        lesson,
+      ],
+    },
+  ];
+  const entry = (day: string, weeks: string) => `weekCheck.beside.entry(Matematik|7A|${day}|10:00|11:00|${weeks})`;
+  const rows = (within_: HTMLElement) => within(within_).getAllByRole("listitem").map((row) => row.textContent);
+
+  it("names each lesson with its class, subject, day, time and weeks, and says what to do", () => {
+    render(<WeekCheckPanel {...props(result({ skipped: [], besidePosts }))} />);
+    const region = screen.getByRole("region", { name: "weekCheck.title" });
+
+    expect(within(region).getByText("weekCheck.beside.title(1)")).toBeInTheDocument();
+    expect(rows(region)).toEqual([
+      entry("days.2", "weekCheck.beside.odd"),
+      entry("days.4", "weekCheck.beside.even, weekCheck.beside.span(11 januari 2027|12 mars 2027)"),
+      entry("days.2", "weekCheck.beside.from(11 januari 2027)"),
+      entry("days.2", "weekCheck.beside.to(18 december 2026)"),
+      entry("days.2", "weekCheck.beside.everyWeek"),
+    ]);
+    expect(within(region).getByText("weekCheck.beside.body")).toBeInTheDocument();
+    expect(screen.queryByRole("dialog")).toBeNull();
+  });
+
+  it("asks about them before a run on a week that can be laid, in their own words and with the same rows", () => {
+    render(<WeekCheckPanel {...props(result({ besidePosts }), { asking: true })} />);
+    const dialog = screen.getByRole("dialog");
+
+    expect(within(dialog).getByText("weekCheck.ask.titleBeside")).toBeInTheDocument();
+    expect(within(dialog).getByText("weekCheck.ask.bodyBeside")).toBeInTheDocument();
+    expect(rows(dialog)).toHaveLength(5);
+    expect(within(dialog).queryByText(/titleRefused|bodyImpossible/)).toBeNull();
+  });
+
+  it("cuts a long list in the question and says how many more, while the page has them all", () => {
+    const many = [{ ...besidePosts![0]!, lessons: Array.from({ length: 13 }, () => lesson) }];
+    render(<WeekCheckPanel {...props(result({ besidePosts: many }), { asking: true })} />);
+    const dialog = screen.getByRole("dialog");
+
+    expect(rows(dialog)).toHaveLength(10);
+    expect(within(dialog).getByText("weekCheck.beside.more(3)")).toBeInTheDocument();
+    expect(screen.getAllByText(entry("days.2", "weekCheck.beside.everyWeek"), { ignore: false })).toHaveLength(23);
+  });
+
+  it("shows them under a tight week's own question too", () => {
+    render(<WeekCheckPanel {...props(result({ verdict: "TIGHT", besidePosts }), { asking: true })} />);
+    const dialog = screen.getByRole("dialog");
+
+    expect(within(dialog).getByText("weekCheck.ask.titleTightPlain")).toBeInTheDocument();
+    expect(within(dialog).getByText("weekCheck.beside.title(1)")).toBeInTheDocument();
+  });
+
+  it("announces that posts get too many beside an answer that otherwise finds nothing, and not the list", () => {
+    render(<WeekCheckPanel {...props(result({ besidePosts }))} />);
+    const regions = screen.getAllByRole("status");
+
+    expect(regions.map((region) => region.textContent)).toContain("weekCheck.beside.title(1)");
+    for (const region of regions) expect(region.querySelector("li")).toBeNull();
+  });
+
+  it("draws nothing for a week with none", () => {
+    render(<WeekCheckPanel {...props(result({ besidePosts: [] }))} />);
+    expect(screen.queryByText(/weekCheck\.beside/)).toBeNull();
+  });
+});
+
+describe("the posts that change teacher from a date ahead", () => {
+  const handovers: WeekCheckResult["handovers"] = [{ groupName: "7A", subjectName: "Matematik", from: "2027-01-11" }];
+  const entry = "weekCheck.handover.entry(Matematik|7A|11 januari 2027)";
+
+  it("names each with its class, subject and date, and says what a run does with the weeks before", () => {
+    render(<WeekCheckPanel {...props(result({ skipped: [], handovers }))} />);
+    const region = screen.getByRole("region", { name: "weekCheck.title" });
+
+    expect(within(region).getByText("weekCheck.handover.title(1)")).toBeInTheDocument();
+    expect(within(region).getByText(entry)).toBeInTheDocument();
+    expect(within(region).getByText("weekCheck.handover.body")).toBeInTheDocument();
+    expect(screen.queryByRole("dialog")).toBeNull();
+  });
+
+  it("asks about them before a run on a week that can be laid", () => {
+    render(<WeekCheckPanel {...props(result({ handovers }), { asking: true })} />);
+    const dialog = screen.getByRole("dialog");
+
+    expect(within(dialog).getByText("weekCheck.ask.titleHandover")).toBeInTheDocument();
+    expect(within(dialog).getByText("weekCheck.ask.bodyHandover")).toBeInTheDocument();
+    expect(within(dialog).getByText(entry)).toBeInTheDocument();
+  });
+
+  it("keeps the question about too many lessons and shows these under it", () => {
+    const besidePosts: WeekCheckResult["besidePosts"] = [
+      { groupName: "7B", subjectName: "Engelska", lessons: [{ dayOfWeek: 2, startTime: "10:00", endTime: "11:00", recurrence: "ODD_WEEKS", from: null, to: null }] },
+    ];
+    render(<WeekCheckPanel {...props(result({ handovers, besidePosts }), { asking: true })} />);
+    const dialog = screen.getByRole("dialog");
+
+    expect(within(dialog).getByText("weekCheck.ask.titleBeside")).toBeInTheDocument();
+    expect(within(dialog).getByText("weekCheck.handover.title(1)")).toBeInTheDocument();
+  });
+
+  it("cuts a long list in the question and says how many more", () => {
+    const many = Array.from({ length: 13 }, (_, n) => ({ groupName: `7${n}`, subjectName: "Matematik", from: "2027-01-11" }));
+    render(<WeekCheckPanel {...props(result({ handovers: many }), { asking: true })} />);
+    const dialog = screen.getByRole("dialog");
+
+    expect(within(dialog).getAllByRole("listitem")).toHaveLength(10);
+    expect(within(dialog).getByText("weekCheck.handover.more(3)")).toBeInTheDocument();
+  });
+
+  it.each([
+    [10, null],
+    [11, "weekCheck.handover.more(1)"],
+  ])("lists ten and says nothing of more until there are more: %i posts", (count, more) => {
+    const many = Array.from({ length: count }, (_, n) => ({ groupName: `7${n}`, subjectName: "Matematik", from: "2027-01-11" }));
+    render(<WeekCheckPanel {...props(result({ handovers: many }), { asking: true })} />);
+    const dialog = screen.getByRole("dialog");
+
+    expect(within(dialog).getAllByRole("listitem")).toHaveLength(10);
+    const said = within(dialog).queryByText(/^weekCheck\.handover\.more/);
+    if (more === null) expect(said).toBeNull();
+    else expect(said).toHaveTextContent(more);
+  });
+});

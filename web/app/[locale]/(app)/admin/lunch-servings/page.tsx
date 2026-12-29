@@ -62,17 +62,16 @@ import {
   TableHeader,
   TableRow,
 } from "@/components/ui/table";
+import { withEnd, withStart, type FollowingClocks } from "@/lib/end-follows-start";
 import { apiErrorText } from "@/lib/api-error-text";
 
 /** The select's stand-in for `dayOfWeek: null`, which a Select cannot hold. */
 const EVERY_DAY = "all";
 
-interface ServingForm {
+interface ServingForm extends FollowingClocks {
   minGradeLevel: number;
   maxGradeLevel: number;
   dayOfWeek: string;
-  startTime: string;
-  endTime: string;
   seats: string;
 }
 
@@ -516,14 +515,14 @@ export default function LunchServingsPage() {
                 <Input
                   type="time"
                   value={form.startTime}
-                  onChange={(event) => setForm({ ...form, startTime: event.target.value })}
+                  onChange={(event) => setForm(withStart(form, event.target.value))}
                 />
               </FormField>
               <FormField id="sittning-slut" label={t("endTime")}>
                 <Input
                   type="time"
                   value={form.endTime}
-                  onChange={(event) => setForm({ ...form, endTime: event.target.value })}
+                  onChange={(event) => setForm(withEnd(form, event.target.value))}
                 />
               </FormField>
             </div>

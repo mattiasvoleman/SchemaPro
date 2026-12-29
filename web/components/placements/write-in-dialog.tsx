@@ -13,6 +13,7 @@ import { ApiError } from "@/lib/api";
 import { DirectReachDeclined } from "@/lib/direct-reach";
 import { fetchGenerateRunning, invalidateAfterWriteIn, fetchWriteInPreview, writeIn, writeInKey, type WriteInAnswer, type WriteInNotWritten } from "@/lib/placement-write-in";
 import { verdictSentence } from "@/lib/requirement-placement-text";
+import { warningText } from "@/lib/staffing-warnings";
 import { useDirectReachAsk } from "@/lib/use-direct-reach-ask";
 
 /*
@@ -37,6 +38,7 @@ const LEFT_REASONS = ["REFUSED", "NO_ROOM", "BLOCK"] as const;
 
 export function WriteInDialog({ year, onClose, nameOf }: WriteInDialogProps) {
   const t = useTranslations("writeIn");
+  const tEngine = useTranslations("engineMessages");
   const tCommon = useTranslations("common");
   const tPlacements = useTranslations("requirements.placements");
   const queryClient = useQueryClient();
@@ -139,6 +141,14 @@ export function WriteInDialog({ year, onClose, nameOf }: WriteInDialogProps) {
                 </p>
                 {written.lessonsReplaced > 0 && !onlyRemoves ? <p>{t("replaced", { count: written.lessonsReplaced })}</p> : null}
                 {written.calendarLessonsRemoved > 0 ? <Notice tone="warning">{t("calendarRemoved", { count: written.calendarLessonsRemoved })}</Notice> : null}
+                {/* No judge lays these lessons against a class's break, so the gateway says which classes the written week leaves without one (L1b). */}
+                {written.warnings?.length ? (
+                  <Notice tone="warning">
+                    {written.warnings.map((warning) => (
+                      <p key={JSON.stringify(warning.params)}>{warningText(tEngine, warning)}</p>
+                    ))}
+                  </Notice>
+                ) : null}
                 {written.safetyVersionId !== null ? <p>{t("restorePoint")}</p> : null}
               </>
             ) : nothingToWrite ? (

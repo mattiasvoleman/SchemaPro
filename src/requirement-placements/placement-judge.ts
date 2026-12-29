@@ -75,6 +75,16 @@ export type PlacementRefusalReason =
   | 'FRAME'
   | 'LUNCH'
   | 'GRADE_RULE'
+  /** A rast of the class's years, and "Max lektioner per dag": said of a lesson the board proposes (lesson-judge.ts), never of a förläggning, which this judge asks neither. */
+  | 'RAST'
+  | 'DAY_CAP'
+  | 'RAST_BEFORE'
+  /** The post's ämnesfördelning, a teacher's teaching minutes a day (`params.cap`) or days a week: said of a lesson the board proposes, as the two above. */
+  | 'DISTRIBUTION'
+  | 'TEACHER_DAY_MINUTES'
+  | 'TEACHER_DAYS'
+  | 'TEACHER_LUNCH'
+  | 'TEACHER_DAILY_REST'
   /** `params.schools`: the other schools by name, "Skola A, Skola B". */
   | 'OTHER_SCHOOL'
   | 'SCHOOL_DAY'

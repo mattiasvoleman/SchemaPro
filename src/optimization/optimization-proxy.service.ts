@@ -24,6 +24,8 @@ import { requireSchoolId } from '../common/utils/request-context';
 import { isWriteConflict } from '../common/utils/prisma-errors';
 import { todayInZone } from '../common/utils/time';
 import { schoolTimezone } from '../cover/cover-context';
+import { firstScheduleRunning, yearHasRunningFirstSchedule } from '../first-schedule/first-schedule.running';
+import { teacherHandoverRunning, yearHasRunningHandover } from '../teacher-handover/teacher-handover.running';
 import { gradeSpanOf, loadRosters, roomNeedsOf, type RoomNeeds } from './room-eligibility';
 import { EngineTimingService } from './engine-timing.service';
 import {
@@ -39,10 +41,14 @@ import {
 } from './engine-timing';
 import { fromNioarig, toNioarig, toNioarigSpan, type GradeNumbering } from '../common/grade-numbering';
 import { dayNumberingOf, yearNumberingOf } from '../common/year-numbering';
-import { coveringLessons, lessonKindOf } from './locked-coverage';
+import { coveringGroups, lessonKindOf } from './locked-coverage';
+import { besideInYear, besidePostView, lessonsBesidePost, type SharedWeeks, type WeeklyLesson } from './lessons-beside-post';
+import type { BesidePostView, HandoverPostView } from './interfaces/week-check.interface';
 import { demandLeftOf, judgeDemandOf } from './post-demand';
 import { generatedMastersWhere, keptMastersWhere, PRESERVED_FROM_REGENERATION } from './preserved-lessons';
 import { chooseHeldLessons, type HoldChoice, type HoldLesson, type HoldPost } from './held-lessons';
+import { handoverViews } from '../teacher-handover/handover-history';
+import { readHandoverHistory } from '../teacher-handover/handover-history.read';
 import { requirementName } from '../common/requirement-name';
 import {
   lockedRowsOf,
@@ -173,6 +179,8 @@ import {
   type TimedLesson,
 } from './free-day-wishes';
 import { unkeptConsecutiveWishes, type ConsecutiveWish } from './consecutive-wishes';
+import { lockedRestNotes, type LockedRestNight } from './locked-rest-notes';
+import { lockedNightsShort } from '../common/teacher-times';
 import { TRAVEL_TEACHERS_CODE } from './stored-conflicts';
 import { holdMessage, readOtherSchoolHolds, HOLD_CODES, type OtherSchoolHold } from './other-school-holds';
 import { pupilGapsOf } from './pupil-cohorts';
@@ -219,6 +227,7 @@ import type {
 import { constraintsOfYear } from '../staffing/duty-slot-year';
 import { rostersOfYear, type RosterBasis } from '../year-rollover/projected-rosters';
 import { ENGINE_UNAVAILABLE_CODE } from './run-failure';
+import { insertInPieces } from '../common/insert-pieces';
 
 /**
  * Masking proxy between NestJS and the Python AI engine.
@@ -609,6 +618,12 @@ export interface PreparedSchedule {
   teacherAnonMap: ReadonlyMap<string, string>;
   /** Every free-day wish of the school's teachers, in real ids, for Generera's notes. Never sent. */
   freeDayWishes: FreeDayWish[];
+  /** The nights two locked lessons already leave short of a teacher's rest, said after the run (locked-rest-notes.ts). */
+  lockedRestNights: LockedRestNight[];
+  /** The posts with lessons Generera keeps and does not count (lessons-beside-post.ts), for the check before a run. Never sent. */
+  besidePosts: BesidePostView[];
+  /** The posts that change teacher after today (handover-history.ts), for the check before a run. Never sent. */
+  handovers: HandoverPostView[];
   /**
    * Every limit on teaching in a row the generator was asked to try to keep
    * (the school has the switch on and the teacher's rule has both figures), in
@@ -1919,6 +1934,7 @@ export class OptimizationProxyService {
           : [
               ...unkeptFreeDayWishes(prepared.freeDayWishes, written),
               ...unkeptConsecutiveWishes(prepared.consecutiveWishes, written),
+              ...lockedRestNotes(prepared.lockedRestNights),
             ],
       ...(start
         ? { startedFrom: this.startedFromOf(start, response, written !== null, fellBack.startLessons === true) }
@@ -2045,9 +2061,13 @@ export class OptimizationProxyService {
       tx.teachingRequirement.findMany({
         where: { academicYearId },
         select: {
+          id: true,
           studentGroupId: true,
           subjectId: true,
           teacherId: true,
+          coTeacherId: true,
+          // Överlämningen: a half before its date counts as the successor's place (handover-history.ts).
+          _count: { select: { handoverPosts: true } },
           lessonsPerWeek: true,
           minutesPerLesson: true,
           lessonLengths: true,
@@ -2082,7 +2102,9 @@ export class OptimizationProxyService {
       startDate: row.startDate,
       endDate: row.endDate,
     }));
-    const choice = chooseHeldLessons(candidates.map(lessonOf), byHand.map(lessonOf), posts);
+    const history = await readHandoverHistory(tx, requirements);
+    const asNow = (rows: typeof candidates) => rows.map((row) => history.seenAsNow(lessonOf(row)));
+    const choice = chooseHeldLessons(asNow(candidates), asNow(byHand), posts);
     return { ...choice, keyOf: new Map(candidates.map((row) => [row.id, `${row.studentGroupId}:${row.subjectId}`])) };
   }
 
@@ -2428,6 +2450,9 @@ export class OptimizationProxyService {
       anonMaps,
       teacherAnonMap: data.teacherAnonMap,
       freeDayWishes: data.freeDayWishes,
+      lockedRestNights: data.lockedRestNights,
+      besidePosts: data.besidePosts,
+      handovers: data.handovers,
       consecutiveWishes: data.consecutiveWishes,
       // The förläggningar that are locks too: every candidate writes them where they stand. A pinned
       // lesson (a förläggning with no room) is in the answer, at its time, and is counted there.
@@ -2725,6 +2750,9 @@ export class OptimizationProxyService {
     const schoolId = requireSchoolId(user);
     const { academicYearId } = prepared;
     try {
+      // Both Tillämpa and *Skriv in det* replace the whole week: not while Lägg ett första schema holds the year (the caller holds the year's lock).
+      if (await yearHasRunningFirstSchedule(tx, academicYearId)) throw firstScheduleRunning();
+      if (await yearHasRunningHandover(tx, academicYearId)) throw teacherHandoverRunning();
       const version = await input.snapshot.versions.snapshotInTransaction(
         tx,
         academicYearId,
@@ -3336,6 +3364,8 @@ export class OptimizationProxyService {
     storedRules: ScheduleRules | null;
     /** Every free-day wish of the school's teachers, in real ids. Never sent. */
     freeDayWishes: FreeDayWish[];
+    /** The nights two locked lessons already leave short of a teacher's rest, in real ids. Never sent: the engine is given the locks. */
+    lockedRestNights: LockedRestNight[];
     /** Every limit on teaching in a row the generator was asked to try to keep, in real ids. Never sent as such. */
     consecutiveWishes: ConsecutiveWish[];
     /**
@@ -3359,6 +3389,10 @@ export class OptimizationProxyService {
     soleTeachers: Map<string, string | null>;
     /** The preserved, non-parked masters as read, without their named pupils. */
     preservedRows: PreservedLessonRow[];
+    /** The posts with lessons Generera keeps and does not count (lessons-beside-post.ts). */
+    besidePosts: BesidePostView[];
+    /** The posts that change teacher after today. */
+    handovers: HandoverPostView[];
     /** The läsår's numbering, for the refusals that echo a class span (yearGrades). */
     gradeNumbering: GradeNumbering;
     /** A day's läsår's numbering, for a dated årskursregel's echo (yearGrades). */
@@ -3434,6 +3468,8 @@ export class OptimizationProxyService {
         // anonymous id, and only for a block the engine can hold together —
         // see judgeBlocks.
         blockId: true,
+        // Överlämningen: how many versions of the post there were, for the lessons' teachers below.
+        _count: { select: { handoverPosts: true } },
         // Delade lektioner: the lessons other teachers take. Each lesson is
         // sent with its own teacher when the ones left to place have two or
         // more (lessonTeacherIds); a row nobody shares sends what it did.
@@ -3868,11 +3904,15 @@ export class OptimizationProxyService {
       string,
       (RecurrenceWindow & { id: string; dayOfWeek: number; startTime: Date; endTime: Date; teacherId: string | null })[]
     >();
+    // Överlämningen: the half of a lesson before a handover's date is still the earlier teacher's, and answers the post as the successor's (handover-history.ts).
+    // For the DEMAND only: the fixed lessons the engine plans around keep the teachers on their rows, who are the ones in those weeks.
+    const history = await readHandoverHistory(tx, rawRequirements);
     for (const lesson of preservedLessons) {
       const key = `${lesson.studentGroupId}:${lesson.subjectId}`;
+      const counted = history.seenAsNow(lesson);
       const forDemand = preservedByDemand.get(key);
-      if (forDemand) forDemand.push(lesson);
-      else preservedByDemand.set(key, [lesson]);
+      if (forDemand) forDemand.push(counted);
+      else preservedByDemand.set(key, [counted]);
     }
 
     // The lessons still to place, one length each (locked-coverage.ts): a
@@ -3896,15 +3936,17 @@ export class OptimizationProxyService {
     // Delade lektioner: the released lessons' teachers (the released entry's
     // lessonTeacherIds).
     const releasedTeachersOf = new Map<string, (string | null)[]>();
+    // The kept lessons that run some of their post's weeks and answer none of it: the post is laid in full beside them, and the check before a run says so.
+    const besideOfPosts: { groupName: string; subjectName: string; beside: { lesson: WeeklyLesson & { startTime: Date; endTime: Date }; weeks: SharedWeeks }[] }[] = [];
     for (const r of rawRequirements) {
       // A förläggning never covers as a lock does: a pair of odd and even
       // rows is one lesson between them (placedMinutes, below).
-      // Halvor av en lektion som delats från en vecka svarar posten tillsammans (coveringLessons).
-      const covering = coveringLessons(
-        (preservedByDemand.get(`${r.studentGroupId}:${r.subjectId}`) ?? []).filter((lesson) => !placedIds.has(lesson.id)),
-        r,
-        (lesson) => lessonKindOf(lessonMinutes(lesson.startTime, lesson.endTime), lesson.teacherId),
-      );
+      // Halvor av en lektion som delats från en vecka svarar posten tillsammans (coveringGroups).
+      const kept = (preservedByDemand.get(`${r.studentGroupId}:${r.subjectId}`) ?? []).filter((lesson) => !placedIds.has(lesson.id));
+      const answering = coveringGroups(kept, r, (lesson) => lessonKindOf(lessonMinutes(lesson.startTime, lesson.endTime), lesson.teacherId));
+      const covering = answering.map((group) => group[0]!);
+      const beside = lessonsBesidePost(kept, answering, r);
+      if (beside.length > 0) besideOfPosts.push({ groupName: nameById.get(r.studentGroupId) ?? '', subjectName: r.subject?.name ?? '', beside });
       // The post's lessons less the locks and then the förläggningar, counted in post-demand.ts: the figure the
       // week of förläggningar shows the school before a run is the one this sends.
       const coveringLocks = covering.map((lesson) => ({
@@ -3923,6 +3965,19 @@ export class OptimizationProxyService {
         releasedOf.set(r.id, demand.afterLocks.map((lesson) => lesson.minutes));
         if (demand.shared) releasedTeachersOf.set(r.id, demand.afterLocks.map((lesson) => lesson.teacherId));
       }
+    }
+    // The läsår's days are read only when there is such a lesson: one with no week of its own in the year gives no week too many.
+    const daysOfYear = besideOfPosts.length > 0 ? await tx.academicYear.findUnique({ where: { id: academicYearId }, select: { startDate: true, endDate: true } }) : null;
+    const besidePosts: BesidePostView[] = besideOfPosts.flatMap(({ groupName, subjectName, beside }) => {
+      const inYear = daysOfYear ? besideInYear(beside, daysOfYear) : beside;
+      return inYear.length > 0 ? [besidePostView(groupName, subjectName, inYear)] : [];
+    });
+    // Överlämningen: the posts that change teacher ahead, by name. The school's day is read only for a year that has a handed-over post.
+    let handovers: HandoverPostView[] = [];
+    if (!history.isEmpty) {
+      const today = todayInZone(await schoolTimezone(tx, schoolId)).toISOString().slice(0, 10);
+      const subjectNames = new Map(rawRequirements.map((r) => [r.subjectId, r.subject?.name ?? '']));
+      handovers = handoverViews(history, today, (id) => nameById.get(id) ?? '', (id) => subjectNames.get(id) ?? '');
     }
     const demandOf = new Map(rawRequirements.map((r) => [r.id, `${r.studentGroupId}:${r.subjectId}`]));
     const blocks = judgeBlocks(
@@ -5280,6 +5335,23 @@ export class OptimizationProxyService {
       // are read by persistMasterLessons, after its delete, as the timetable
       // it leaves. A schemaförslag, which writes nothing, reads them from
       // preservedRows (keptTimetable), which the basis holds still to apply.
+      // The nights the locks sent already break, for the line after the run (lockedRestNotes): read off the same lessons the engine is given as locks.
+      lockedRestNights: rawWorkRules.flatMap((rule): LockedRestNight[] => {
+        const minutes = rule.minDailyRestMinutes;
+        if (minutes === null) return [];
+        const locks = preservedLessons
+          .filter((lesson) => lesson.teacherId === rule.userId || lesson.coTeacherId === rule.userId)
+          .map((lesson) => ({
+            id: lesson.id,
+            dayOfWeek: lesson.dayOfWeek,
+            startMinutes: timeColumnMinutes(lesson.startTime),
+            endMinutes: timeColumnMinutes(lesson.endTime),
+            recurrence: lesson.recurrence,
+            startDate: dateColumnDay(lesson.startDate ?? null),
+            endDate: dateColumnDay(lesson.endDate ?? null),
+          }));
+        return lockedNightsShort(minutes, locks, yearSpan).map((night) => ({ ...night, ruleId: rule.id, userId: rule.userId, minutes }));
+      }),
       freeDayWishes: rawWorkRules.flatMap((rule): FreeDayWish[] =>
         rule.preferredFreeDayOfWeek === null
           ? []
@@ -5302,6 +5374,8 @@ export class OptimizationProxyService {
           : null,
       teacherAnonMap,
       subjectAnonMap,
+      besidePosts: besidePosts.sort((a, b) => a.groupName.localeCompare(b.groupName, 'sv') || a.subjectName.localeCompare(b.subjectName, 'sv')),
+      handovers,
       soleTeachers,
       requirementRows: rawRequirements.map((r) => ({
         id: r.id,
@@ -5911,6 +5985,11 @@ export class OptimizationProxyService {
       // SCHEDULE_BUSY. After the early return, so a run with nothing to write
       // waits for nobody.
       await lockYearForRegeneration(tx, academicYearId, SCHEDULE_BUSY);
+      // A start of Generera is refused beside a run of Lägg ett första schema, and a run beside a Generera run; `POST /optimization/trigger` keeps no run row,
+      // so the write asks again.
+      if (await yearHasRunningFirstSchedule(tx, academicYearId)) throw firstScheduleRunning();
+      // And a handover between two teachers, which this run would write over (V2b2).
+      if (await yearHasRunningHandover(tx, academicYearId)) throw teacherHandoverRunning();
 
       // The lost update the lock alone does not stop. The fetch was a minute
       // ago; if a lesson was locked, unlocked or deleted since, a candidate
@@ -6403,10 +6482,8 @@ export class OptimizationProxyService {
     });
     const lockedPreserved = preserved.length;
 
-    // One INSERT for the lot: no create carries a nested write.
-    if (written.length > 0) {
-      await tx.masterLesson.createMany({ data: written });
-    }
+    // Written in pieces (insert-pieces.ts): no create carries a nested write, and the rules on the lessons are judged row by row or at the COMMIT.
+    await insertInPieces(written, (data) => tx.masterLesson.createMany({ data }));
 
     /*
      * The sittings, in the same transaction and with the same all-or-nothing

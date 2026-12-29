@@ -211,7 +211,7 @@ async function main(): Promise<void> {
         }
       });
 
-      await check('(ld-7) a förläggning with a room is a lock on all three roads where the row stands, whatever the lesson written from it does, and a lesson whose row is gone or moved is none (g557 L-1, L-7, g568 M-5)', async () => {
+      await check('(ld-7) a förläggning with a room is a lock on all three roads where the row stands, whatever the lesson written from it does, and a lesson whose row is gone or moved is none to the engine (g557 L-1, L-7, g568 M-5; L1)', async () => {
         await reset();
         const roomType = (await one<{ id: string }>(`INSERT INTO "RoomTypes" ("schoolId", name, "updatedAt") VALUES ($1, 'LD Klassrum', now()) RETURNING id`, [school])).id;
         const room = (await one<{ id: string }>(`INSERT INTO "Rooms" ("schoolId", name, capacity, "roomTypeId", "updatedAt") VALUES ($1, 'LD Sal 1', 30, $2, now()) RETURNING id`, [school, roomType])).id;
@@ -236,11 +236,15 @@ async function main(): Promise<void> {
         const lessonAt = (start: string, parked = false) =>
           owner.query(`UPDATE "MasterLessons" SET "startTime" = $2::time, "endTime" = $2::time + interval '30 minutes', "isParked" = $3 WHERE id = $1`, [written, start, parked]);
         // The three roads' answers to "does X at Monday 11:30-12:00 leave 7A its break" (7A's lock 11:00-11:30 and the lesson from the förläggning 12:00-12:30 stand).
-        const judgeSays = async (): Promise<'refused' | 'ok'> => {
+        // 'warned' (L1): the move goes through, since Generera would not be refused, and says that the week as it stands leaves 7A no break.
+        const judgeSays = async (): Promise<'refused' | 'warned' | 'ok'> => {
           await reset();
-          const outcome = await outcomeOf(moveX());
+          let warned = false;
+          const outcome = await outcomeOf(moveX().then((answer) => void (warned = answer.warnings.some((warning) => warning.code === 'LUNCH_BREAK_TAKEN'))));
           await reset();
-          return outcome.ok ? 'ok' : outcome.code === 'MASTER_LESSON_REFUSED' ? 'refused' : (() => { throw new Error(outcome.text); })();
+          if (outcome.ok) return warned ? 'warned' : 'ok';
+          if (outcome.code !== 'MASTER_LESSON_REFUSED') throw new Error(outcome.text);
+          return 'refused';
         };
         const worldSays = async (): Promise<'refused' | 'ok'> => {
           const times = await possible.possibleTimes({ lessonId: x, days: [1], from: '11:00', to: '13:00', stepMinutes: 30 } as never, admin);
@@ -258,10 +262,15 @@ async function main(): Promise<void> {
         await row(true);
         assert.deepEqual([await judgeSays(), await worldSays(), await engineSays()], ['refused', 'refused', 'refused'], 'with the row behind it the lesson is a lock on all three roads: the break X would take is 7A\'s last');
         await row(false);
-        assert.deepEqual([await judgeSays(), await worldSays(), await engineSays()], ['ok', 'ok', 'ok'], 'with no row behind it the lesson is no lock on all three: X may take the break');
+        // With no row it is no lock to the engine. It is a lesson on the board all the same, and publishes: a proposal does not take the break from it, and a person's own move is told (L1).
+        assert.deepEqual([await judgeSays(), await worldSays(), await engineSays()], ['warned', 'refused', 'ok'], 'with no row behind it the lesson is no lock to the engine, and takes its time in the week as it stands');
         // The row is moved after the lesson was written: the engine is sent the row, so the lesson left at 12:00 is nothing and X may take 11:30.
         await row(true, '13:00');
-        assert.deepEqual([await judgeSays(), await worldSays(), await engineSays()], ['ok', 'ok', 'ok'], 'the row stands at 13:00: the lesson left at 12:00 is no lock');
+        assert.deepEqual([await judgeSays(), await worldSays(), await engineSays()], ['warned', 'refused', 'ok'], 'the row stands at 13:00: the lesson left at 12:00 is no lock, and stands on the board');
+        // Taken off the board, it takes nothing from anyone.
+        await lessonAt('12:00', true);
+        assert.deepEqual([await judgeSays(), await worldSays(), await engineSays()], ['ok', 'ok', 'ok'], 'the row stands at 13:00 and the lesson is on the tray: X may take the break');
+        await lessonAt('12:00');
         // And the lesson is moved, or parked, while the row stays at 12:00: the row is the lock all the same.
         await row(true);
         await lessonAt('13:00');

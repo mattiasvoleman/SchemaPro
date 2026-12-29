@@ -1,8 +1,10 @@
 import { Injectable, Logger, NotFoundException } from '@nestjs/common';
 import type { Prisma, PrismaClient } from '@prisma/client';
 import type { AuthenticatedUser } from '../auth/interfaces/authenticated-user.interface';
+import { lunchLackingOnBoard, lunchTakenBy, lunchWorldOf, SCHOOL_WEEKDAYS, type LunchWarning } from '../calendar/lesson-judge';
 import { toResult, type LessonRecord } from '../calendar/master-lessons.service';
 import { ScheduleVersionsService } from '../calendar/schedule-versions.service';
+import { insertInPieces } from '../common/insert-pieces';
 import { isWriteConflict, writeConflict } from '../common/utils/prisma-errors';
 import { requireSchoolId } from '../common/utils/request-context';
 import { PrismaService } from '../database/prisma.service';
@@ -17,6 +19,7 @@ import { planWriteIn, type NotWrittenRow, type WriteInPlan } from './placement-w
 import { tooCloseVerdict } from './placement-judge';
 import { RequirementPlacementsService } from './requirement-placements.service';
 import { ACADEMIC_YEAR_NOT_FOUND } from '../common/problems';
+import { teacherHandoverRunning, yearHasRunningHandover } from '../teacher-handover/teacher-handover.running';
 
 /** What Skriv in förläggningarna says: what it wrote (or would), what it replaced, and what it left and why. */
 export interface PlacementWriteInResult {
@@ -35,6 +38,8 @@ export interface PlacementWriteInResult {
   notWritten: NotWrittenRow[];
   /** The version taken before anything was replaced, to put back; null for a preview and for a write that changed nothing. */
   safetyVersionId: string | null;
+  /** The class-days that have no lunch break once the lessons are written and had one before (LUNCH_BREAK_TAKEN): absent when the write took none, and in a preview. */
+  warnings?: LunchWarning[];
 }
 
 /** The lessons an earlier run wrote from förläggningar, read as a regeneration reads the ones it replaces. */
@@ -138,10 +143,16 @@ export class PlacementWriteInService {
         if (!year) throw new NotFoundException({ message: 'Läsåret finns inte.', code: ACADEMIC_YEAR_NOT_FOUND });
         mode = await enterGrundschemaWrite(tx, schoolId);
         await lockYearForRegeneration(tx, academicYearId);
+        // It takes lessons away and writes them again: not between two steps of a handover.
+        if (await yearHasRunningHandover(tx, academicYearId)) throw teacherHandoverRunning();
         const { plan, existing } = await this.planOf(tx, user, academicYearId);
         if (plan.creates.length === 0 && plan.deleteIds.length === 0) {
           return this.resultOf(academicYearId, plan, { preview: false, calendarLessonsRemoved: 0, safetyVersionId: null });
         }
+
+        // No judge lays these lessons against a class's break (the rows were judged as förläggningar), so what the write takes of it is said by the lessons of the week after against those of the week before.
+        const lunchWorld = await lunchWorldOf(tx, user, academicYearId, schoolId);
+        const lackedBefore = lunchWorld === null ? [] : await lunchLackingOnBoard(tx, lunchWorld, SCHOOL_WEEKDAYS, true);
 
         // The restore point first, in this transaction: a refused write leaves no version of a change that never happened.
         const safety = await this.versions.snapshotInTransaction(tx, academicYearId, 'Före inskrivning av förläggningar', user);
@@ -158,11 +169,12 @@ export class PlacementWriteInService {
           // The year's regeneration lock is held, so these rows are as they were read; one gone is a draft that moved.
           if (count !== plan.deleteIds.length) throw writeConflict();
         }
-        const created = plan.creates.length === 0 ? [] : await tx.masterLesson.createManyAndReturn({ data: plan.creates, select: CREATED_SELECT });
+        // Written in pieces (common/insert-pieces.ts), the lessons as Generera's are: a whole school's förläggningar in one statement would hold the loop as its week did.
+        const created = (await insertInPieces(plan.creates, (data) => tx.masterLesson.createManyAndReturn({ data, select: CREATED_SELECT }))).flat();
 
         const replaced = existing.filter((lesson) => plan.deleteIds.includes(lesson.id));
-        await tx.scheduleChangeLog.createMany({
-          data: [
+        await insertInPieces(
+          [
             ...replaced.map((lesson) => ({
               schoolId,
               academicYearId,
@@ -180,11 +192,13 @@ export class PlacementWriteInService {
               after: toResult({ ...lesson, extraGroups: [], participants: [] } as LessonRecord) as unknown as Prisma.InputJsonValue,
             })),
           ],
-        });
+          (data) => tx.scheduleChangeLog.createMany({ data }),
+        );
         this.logger.log(
           `Förläggningar written to the grundschema [year=${academicYearId}, written=${created.length}, replaced=${plan.deleteIds.length}, notWritten=${plan.notWritten.length}, version=${safety.id}]`,
         );
-        return this.resultOf(academicYearId, plan, { preview: false, calendarLessonsRemoved, safetyVersionId: safety.id });
+        const warnings = lunchWorld === null ? [] : lunchTakenBy(lackedBefore, await lunchLackingOnBoard(tx, lunchWorld, SCHOOL_WEEKDAYS, true));
+        return { ...this.resultOf(academicYearId, plan, { preview: false, calendarLessonsRemoved, safetyVersionId: safety.id }), ...(warnings.length > 0 ? { warnings } : {}) };
       });
     } catch (error) {
       if (isWriteConflict(error)) throw writeConflict();
@@ -225,6 +239,7 @@ export class PlacementWriteInService {
       posts,
       blockRows: judged.ofBlocks.flatMap((entry) => entry.block.rows.map((row) => ({ id: row.id, blockId: entry.block.id }))),
       existing,
+      history: judged.history,
       roomRefusals,
     });
     return { plan, existing };

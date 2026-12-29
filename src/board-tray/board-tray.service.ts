@@ -1,6 +1,7 @@
 import { createHash } from 'node:crypto';
 import { readBlockCards } from '../board-fill/read-block-cards';
-import { ConflictException, Injectable, NotFoundException } from '@nestjs/common';
+import type { RunWrite } from '../board-fill/run-options';
+import { ConflictException, Injectable, Logger, NotFoundException } from '@nestjs/common';
 import type { PrismaClient } from '@prisma/client';
 import type { LessonRecurrence } from '@prisma/client';
 import type { AuthenticatedUser } from '../auth/interfaces/authenticated-user.interface';
@@ -9,7 +10,7 @@ import type { RoomLockRule } from '../calendar/room-locks';
 import { requireSchoolId } from '../common/utils/request-context';
 import { PrismaService } from '../database/prisma.service';
 import { lockCoversDemand } from '../optimization/locked-coverage';
-import { lockYearForGrundschemaEdit } from '../optimization/regeneration-lock';
+import { lockWeekRules, lockYearForGrundschemaEdit } from '../optimization/regeneration-lock';
 import { gradeSpanOf, loadRosters } from '../optimization/room-eligibility';
 import { enterGrundschemaWrite } from '../publication/publish-mode';
 import { REQUIREMENT_PLACEMENTS_STALE } from '../requirement-placements/placement-refusal';
@@ -22,6 +23,10 @@ import { boardPostOf, boardPostShape, coveringLocksOf, type BoardPartView, type 
 import { loadBlocksOfYear } from '../requirement-placements/block-placement-judge';
 import { BOARD_KEPT_SELECT, BOARD_POST_SELECT, VIEW_SELECT, countedPostsOf, keptForCountOf } from '../requirement-placements/requirement-placements.service';
 import { ACADEMIC_YEAR_NOT_FOUND, TEACHING_POST_NOT_FOUND } from '../common/problems';
+import { lessonsOfHalves } from '../common/halves';
+import { lessonRefusedConflict } from '../calendar/lesson-refusal';
+import { broughtParams, logDaysRefusal, weekRulesBroughtByWrite } from '../swaps/week-rules-of-a-write';
+import { readHandoverHistory } from '../teacher-handover/handover-history.read';
 
 /*
  * ATT LÄGGA (E4): the grundschema's tray. One BRICK for each lesson a timplanspost has left, counted as Generera counts it, with one exception: a lesson that was cut from a week and has a half
@@ -118,6 +123,8 @@ const clockOf = (minutes: number): string => `${String(Math.floor(minutes / 60))
 
 @Injectable()
 export class BoardTrayService {
+  private readonly logger = new Logger(BoardTrayService.name);
+
   constructor(
     private readonly prisma: PrismaService,
     private readonly masters: MasterLessonsService,
@@ -167,22 +174,50 @@ export class BoardTrayService {
    * transaction, could never answer differently, so there is none; probe-direkt-fragan.ts (i) holds it against a real database, and a lay that left the
    * hand edit's write would have to ask the question itself.
    */
-  async lay(dto: LayBrickDto, user: AuthenticatedUser): Promise<LayBrickResult> {
-    return this.prisma.withRls(user, (tx) => this.layIn(tx, dto, user));
+  async lay(dto: LayBrickDto, user: AuthenticatedUser, run?: RunWrite): Promise<LayBrickResult> {
+    // As a swap's (swaps.service.ts apply): a run's brick refused at a teacher's days has read the post, and the transaction that read it is rolled back.
+    const shutByDays = new Set<string>();
+    try {
+      return await this.layAlone(dto, user, shutByDays, run);
+    } catch (error) {
+      await logDaysRefusal(this.prisma, user, shutByDays, this.logger);
+      throw error;
+    }
+  }
+
+  private layAlone(dto: LayBrickDto, user: AuthenticatedUser, shutByDays: Set<string>, run?: RunWrite): Promise<LayBrickResult> {
+    return this.prisma.withRls(user, async (tx) => {
+      await run?.enter?.(tx);
+      // A run's Lägg (F1: the brick Gör plats found a free place for, with nothing to move) is the machine's choice, and takes no class's lunch break, as its other writes.
+      const result = await this.layIn(tx, dto, user, run !== undefined);
+      // The machine's brick makes no post's or teacher's week worse (week-rules.ts); a person's own lay is told of it, not refused.
+      if (run !== undefined) {
+        const worse = await weekRulesBroughtByWrite(tx, user, dto.academicYearId, [result.lesson], new Map());
+        if (worse !== null) {
+          if (worse.code === 'TEACHER_DAYS') shutByDays.add(worse.teacherId);
+          throw lessonRefusedConflict([{ verdict: { refusals: [{ reason: worse.code, params: broughtParams(worse) }] } }]);
+        }
+      }
+      await run?.record(tx, { laid: [result.lesson.id], moved: [] });
+      return result;
+    });
   }
 
   /**
    * `lay` inside a transaction the caller holds, with every check and lock `lay` makes and nothing else: the swap that makes room for a brick (E5a,
    * `forBrick`) writes its moves and lays the brick in ONE transaction, so that a lay refused for a stale part, a room that does not fit or Direkt's
-   * question takes the moves back with it and nobody is left with a timetable moved for a brick that was not laid (g514 L-7).
+   * question takes the moves back with it and nobody is left with a timetable moved for a brick that was not laid (g514 L-7). `proposal`: the place is the swap's proposal
+   * (Gör plats), not the person's own choice.
    */
-  async layIn(tx: PrismaClient, dto: LayBrickDto, user: AuthenticatedUser): Promise<LayBrickResult> {
+  async layIn(tx: PrismaClient, dto: LayBrickDto, user: AuthenticatedUser, proposal = false): Promise<LayBrickResult> {
     const year = await tx.academicYear.findUnique({ where: { id: dto.academicYearId }, select: { id: true } });
     if (!year) throw new NotFoundException({ message: 'Läsåret finns inte.', code: ACADEMIC_YEAR_NOT_FOUND });
     const post = await tx.teachingRequirement.findUnique({ where: { id: dto.postId }, select: { academicYearId: true } });
     if (!post || post.academicYearId !== dto.academicYearId) throw new NotFoundException({ message: 'Timplansposten finns inte i läsåret.', code: TEACHING_POST_NOT_FOUND });
     await enterGrundschemaWrite(tx, requireSchoolId(user));
     await lockYearForGrundschemaEdit(tx, dto.academicYearId);
+    // A proposal's brick takes its turn with the swaps (L2b, lockWeekRules): after the year's lock and before the post.
+    if (proposal) await lockWeekRules(tx, { academicYearId: dto.academicYearId });
     await lockPostForShares(tx, dto.postId);
 
     const bricks = (await this.trayIn(tx, dto.academicYearId, undefined)).bricks.filter(
@@ -218,6 +253,7 @@ export class BoardTrayService {
         lessonId: dto.lessonId,
         exempt: dto.exempt,
         ownLessonIds: new Set(bricks.flatMap((entry) => (entry.lessonId === null ? [] : [entry.lessonId]))),
+        ...(proposal ? { proposal: true } : {}),
       },
       user,
     );
@@ -250,9 +286,14 @@ export class BoardTrayService {
        * caller tells every person once for all of them (MasterLessonsService.tellOnce), as Flera på en gång does. Left out, the notice is written lesson by lesson.
        */
       told?: MasterLessonResult[];
+      /** The place is the machine's (Ta in, Gör plats): the write takes no class's lunch break (lunch-break.ts). Left out, it is the person's own lay, which is told. */
+      proposal?: boolean;
+      /** The caller counts "Max lektioner per dag" over the finished week itself (a Ta in that moves lessons). */
+      capByCaller?: boolean;
     },
     user: AuthenticatedUser,
   ): Promise<LayBrickResult> {
+    const options = at.proposal === true ? ({ proposal: true, ...(at.capByCaller === true ? { capByCaller: true } : {}) } as const) : undefined;
     const roomId = at.roomId;
     // A room the generator would not put the lesson in is refused as such, and "Utan sal" (no room) is the way to lay the brick all the same.
     // The room is asked the needs the proposal chose it for: a brick that is a lesson on the tray brings its other classes and its named pupils (g528 L-3).
@@ -271,6 +312,7 @@ export class BoardTrayService {
         { isParked: false, dayOfWeek: at.dayOfWeek, startTime: at.startTime, endTime, roomId, isLocked: true, exempt: at.exempt },
         user,
         at.told,
+        options,
       );
       return { lesson, noRoom: roomId === null };
     }
@@ -293,6 +335,7 @@ export class BoardTrayService {
         exempt: at.exempt,
       },
       user,
+      options,
     );
     return { lesson, noRoom: roomId === null };
   }
@@ -316,7 +359,10 @@ export class BoardTrayService {
       // The blocks with a lesson placed: a placed lesson of a block answers one lesson of each member.
       loadBlocksOfYear(tx, academicYearId, { onlyPlaced: true }),
     ]);
-    const { slotsOf } = countedPostsOf(posts, rows, lessons.map(keptForCountOf), blocks);
+    // Överlämningen: the count reads a half before its date as the successor's place (handover-history.ts). A lesson laid back keeps its own teacher.
+    const history = await readHandoverHistory(tx, posts);
+    const standingNow = history.allAsNow(lessons.map(keptForCountOf));
+    const { slotsOf } = countedPostsOf(posts, rows, standingNow, blocks);
     // A lesson Generera wrote from a förläggning is answered by its row (or its block's lesson). When the row has been taken away the lesson stays
     // until the next Generera (preserved-lessons.ts), and then it answers a lesson itself: the ones no slot of the post's class and subject
     // accounts for, time by time, are counted as standing lessons.
@@ -328,17 +374,20 @@ export class BoardTrayService {
       }
     }
     const orphans: Array<typeof aside[number] & { minutes: number }> = [];
-    for (const written of aside.filter((lesson) => lesson.fromPlacement).map(keptForCountOf)) {
-      const key = `${written.studentGroupId}|${written.subjectId}|${written.dayOfWeek}|${minutesOfTime(written.startTime)}|${written.minutes}`;
+    const slotOfWritten = (lesson: typeof aside[number] & { minutes: number }): string =>
+      `${lesson.studentGroupId}|${lesson.subjectId}|${lesson.dayOfWeek}|${minutesOfTime(lesson.startTime)}|${lesson.minutes}`;
+    // Two halves are one förläggning's lesson (a handover cuts it at its date): a chain takes one slot, and is counted as standing whole.
+    for (const chain of lessonsOfHalves(aside.filter((lesson) => lesson.fromPlacement).map(keptForCountOf), (lesson) => `${slotOfWritten(lesson)}|${lesson.recurrence}`)) {
+      const key = slotOfWritten(chain[0]!);
       const accounted = slotLeft.get(key) ?? 0;
       if (accounted > 0) slotLeft.set(key, accounted - 1);
-      else orphans.push(written);
+      else orphans.push(...chain);
     }
-    const covering: KeptForCount[] = [...lessons.map(keptForCountOf), ...orphans];
+    const covering: KeptForCount[] = [...standingNow, ...history.allAsNow(orphans)];
     const locksByPost = new Map(posts.map((post) => [post.id, coveringLocksOf(boardPostShape(post), covering)]));
     const views = posts.map((post) => boardPostOf(boardPostShape(post), locksByPost.get(post.id) ?? [], slotsOf.get(post.id) ?? [], ''));
     // The lessons on the tray, by their kind: a part takes at most as many of them as it has lessons left.
-    const parked = aside.filter((lesson) => lesson.isParked).map(keptForCountOf).sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
+    const parked = history.allAsNow(aside.filter((lesson) => lesson.isParked).map(keptForCountOf)).sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
     // The halves on the tray that, laid back beside the halves that stand, complete a post's weeks: by post and part, in rounds of the halves one lesson is made of.
     const halvesOf = halvesOnTheTray(
       posts.map(boardPostShape),

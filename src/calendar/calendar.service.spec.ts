@@ -5,6 +5,8 @@ import {
   NotFoundException,
 } from '@nestjs/common';
 import { createdLessons, lunchesWritten, rastsWritten } from '../../test/utils/set-writes';
+import * as breather from '../common/breather';
+import * as timeUtils from '../common/utils/time';
 import {
   createPrismaMock,
   createTxMock,
@@ -255,6 +257,48 @@ describe('CalendarService', () => {
   });
 
   describe('publish', () => {
+    it('gives the event loop back between the dates it lays, and waits for it', async () => {
+      // The walk converts every lesson, meal and rast of a date to the school's time zone, and a läsår is a couple of hundred dates: one stretch of it holds every other request of the API.
+      let pauses = 0;
+      let pending = false;
+      let notWaitedFor = false;
+      const spy = jest.spyOn(breather, 'createBreather').mockReturnValue(async () => {
+        notWaitedFor ||= pending;
+        pending = true;
+        await Promise.resolve();
+        pending = false;
+        pauses += 1;
+      });
+      arrangePublish();
+      arrangeYear({ startDate: day('2026-08-01'), endDate: day('2026-08-31') });
+
+      await service.publish({ academicYearId: YEAR_ID, fromDate: '2026-08-01', toDate: '2026-08-31' }, testUser());
+
+      expect(pauses).toBe(31);
+      expect(notWaitedFor).toBe(false);
+      spy.mockRestore();
+    });
+
+    it('converts each date\'s clock times once however many lessons share them, and gives every row a date of its own', async () => {
+      const convert = jest.spyOn(timeUtils, 'zonedTimeToUtc');
+      arrangePublish([template(), template({ id: 'another', studentGroupId: EXTRA_GROUP_ID })]);
+
+      await service.publish(dto({ toDate: '2026-08-17' }), testUser()); // two Mondays
+
+      const laid = createdLessons(tx);
+      expect(laid).toHaveLength(4);
+      // 09:00 and 10:00 of each of the two Mondays.
+      expect(convert).toHaveBeenCalledTimes(4);
+      expect(new Set(laid.map((lesson) => lesson.startsAt)).size).toBe(4);
+      expect(laid.map((lesson) => lesson.startsAt.toISOString()).sort()).toEqual([
+        '2026-08-10T09:00:00.000Z',
+        '2026-08-10T09:00:00.000Z',
+        '2026-08-17T09:00:00.000Z',
+        '2026-08-17T09:00:00.000Z',
+      ]);
+      convert.mockRestore();
+    });
+
     describe('lessons that do not run every week', () => {
       /** August 2026: w32 Mon = 08-03, w33 = 08-10, w34 = 08-17, w35 = 08-24. */
       const wholeMonth = { fromDate: '2026-08-01', toDate: '2026-08-31' };
@@ -1830,6 +1874,19 @@ describe('CalendarService', () => {
       const data = createdLessons(tx)[0]!;
       expect(data.teachers).toEqual({
         create: [{ teacherId: CO_TEACHER_ID, role: 'ASSISTANT' }],
+      });
+    });
+
+    it('lays a person once when the template names them as both teachers: the unique key would refuse the whole publication', async () => {
+      arrangePublish([template({ teacherId: CO_TEACHER_ID, coTeacherId: CO_TEACHER_ID })]);
+
+      await service.publish(
+        dto({ fromDate: '2026-08-10', toDate: '2026-08-10' }),
+        testUser(),
+      );
+
+      expect(createdLessons(tx)[0]!.teachers).toEqual({
+        create: [{ teacherId: CO_TEACHER_ID, role: 'LEAD' }],
       });
     });
 

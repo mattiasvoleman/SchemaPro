@@ -40,6 +40,8 @@ import { RequirementPlacementsModule } from './requirement-placements/requiremen
 import { UsersModule } from './users/users.module';
 import { CalendarModule } from './calendar/calendar.module';
 import { SwapsModule } from './swaps/swaps.module';
+import { FirstScheduleModule } from './first-schedule/first-schedule.module';
+import { TeacherHandoverModule } from './teacher-handover/teacher-handover.module';
 import { RoomBookingsModule } from './room-bookings/room-bookings.module';
 import { LocalModule } from './local/local.module';
 import { RealtimeModule } from './realtime/realtime.module';
@@ -162,6 +164,8 @@ import type { ThrottleConfig } from './config/configuration';
     UsersModule,
     CalendarModule,
     SwapsModule,
+    FirstScheduleModule,
+    TeacherHandoverModule,
     RoomBookingsModule,
     LocalModule,
     RealtimeModule,

@@ -98,6 +98,8 @@ const WEB_WORDS: Record<string, readonly (readonly [string, string])[]> = {
     ["Move the lesson or", "Move the placed lesson or"],
   ],
   PLACES_CANNOT_BE_KEPT: [[PLACES_TIP, ""]],
+  // The gateway says when lessons of the odd and of the even weeks are counted together (L1b): the sentence is the board's, and the engine's catalogue holds it without.
+  LUNCH_BREAK_TAKEN: [["{bothWeeks, select, 1 { (odd and even weeks are counted together, since the break is at the same time every week)} other {}}", ""]],
   // The gateway writes these two figures as text with the Swedish decimal comma ("602,5"), which is how the Swedish says them and which the
   // gateway's own Swedish sentence (a spec on its side) holds equal to the Swedish catalogue. lib/engine-message.ts gives each a numeric twin,
   // and the English says that as a number in its own language ("602.5 hours"). The engine's catalogue has the plain arguments.

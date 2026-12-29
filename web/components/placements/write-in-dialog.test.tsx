@@ -192,6 +192,16 @@ describe("the dialog of Skriv in förläggningarna", () => {
     expect(confirm()).toBeDisabled();
   });
 
+  it("says which classes the written week leaves without their lunch break (L1b)", async () => {
+    requests.write.mockResolvedValue(answer({ preview: false, safetyVersionId: "v-1", warnings: [{ code: "LUNCH_BREAK_TAKEN", params: { className: "7A", day: 3 } }] }));
+    renderDialog();
+    const user = userEvent.setup();
+    await screen.findByText("willWrite(12|5)");
+    expect(screen.queryByText(/^LUNCH_BREAK_TAKEN\(/)).toBeNull();
+    await user.click(confirm());
+    expect(await screen.findByText(/^LUNCH_BREAK_TAKEN\(.*7A/)).toBeInTheDocument();
+  });
+
   it("writes by the press, through the question of Direkt, once, and says what was written with the restore point and a way to the board", async () => {
     const { onClose } = renderDialog();
     const user = userEvent.setup();

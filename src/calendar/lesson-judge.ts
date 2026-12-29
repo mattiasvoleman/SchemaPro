@@ -1,4 +1,5 @@
 import type { LessonRecurrence, PrismaClient } from '@prisma/client';
+import type { Breathe } from '../common/breather';
 import type { GradeNumbering } from '../common/grade-numbering';
 import { windowOf } from '../common/lunch-window';
 import { readOtherSchoolHolds, type OtherSchoolHold } from '../optimization/other-school-holds';
@@ -9,9 +10,12 @@ import { batchOf, type WriteBatch } from './write-batch';
 import { boardCodeOf, boardFactsFrom, FRAME_SELECT, readBoardFacts, readBoardRaw, type BoardCode, type BoardFacts } from '../swaps/board-rules';
 import type { LunchBreakVerdict, LunchLanding, LunchWindow } from '../swaps/lunch-break';
 import type { SwapSlot } from '../swaps/swap-types';
-import type { RosterBasis } from '../year-rollover/projected-rosters';
-import type { ConflictReads } from './conflict-reads';
-import { readLunchBreakRule, readsOfTransaction } from './lunch-break-reads';
+import { ConflictException } from '@nestjs/common';
+import { CURRENT, rostersOfYear, type RosterBasis, type RosterViewer } from '../year-rollover/projected-rosters';
+import { lunchRuleOfSetting } from '../swaps/swap-snapshot';
+import { ConflictReads } from './conflict-reads';
+import { DAY_CAP_PASSED, dayRulesOfItems, LESSON_ON_RAST, type DayRuleWarning } from './day-rules-judge';
+import { LUNCH_SETTING_SELECT, readLunchBreakRule, readStandingDays, readsOfTransaction } from './lunch-break-reads';
 import { exemptionsOf, isExemptable, type ExemptableRule } from './lesson-exemption';
 import type { DayLesson, MasterLessonConflict, MasterLessonsService } from './master-lessons.service';
 
@@ -76,6 +80,17 @@ export type LessonRefusalReason =
   /** Only the corridor between two lessons (the ramtid's `changeoverMinutes`, F1): no overlap, and Generera keeps the minutes. */
   | 'CHANGEOVER'
   | BoardCode
+  /** A rast of the class's years, and "Max lektioner per dag": the machine's proposals are refused them, a person's own change is told (day-rules-judge.ts). */
+  | 'RAST'
+  | 'DAY_CAP'
+  /** A day left with no lesson before a rast that asks for one (board-rast-before.ts): the machine's proposals are refused it, a person's own change is warned. */
+  | 'RAST_BEFORE'
+  /** The post's ämnesfördelning, a teacher's day, lunch or rest made worse: the machine's proposals are refused it (common/week-rules.ts, teacher-times.ts), a person's own change is warned. */
+  | 'DISTRIBUTION'
+  | 'TEACHER_DAY_MINUTES'
+  | 'TEACHER_DAYS'
+  | 'TEACHER_LUNCH'
+  | 'TEACHER_DAILY_REST'
   | 'OTHER_SCHOOL';
 
 /** Flat, as the exception filter forwards it: strings and numbers only. */
@@ -100,6 +115,128 @@ export interface LessonVerdict {
    * the time is let through, and false when anything else (a clash, a closed årskurs, another school's time, the school day) refuses.
    */
   exemptable: boolean;
+  /**
+   * A person's own edit that takes a class's lunch break of the week as it stands and not of the lessons Generera keeps (lunch-break.ts): it goes through, and the edit says it. The params of
+   * the warning LUNCH_BREAK_TAKEN. Absent: it takes none, or the edit is refused or answered "Lägg ändå" for the lunch already, or it is a proposal of the machine's (refused, never warned).
+   */
+  lunchTaken?: LessonRefusalParams;
+  /** The other class-days the same lesson takes: a lesson of a group that sits in several classes can take more than one. Absent with one. */
+  lunchAlsoTaken?: LessonRefusalParams[];
+  /** A person's own edit that goes through and lays the lesson on a rast, or brings a day past "Max lektioner per dag": what the edit is told. A proposal is refused instead. */
+  dayRules?: DayRuleWarning[];
+}
+
+/** The warning a person's own edit is told when it takes a class's lunch break that Generera would not be refused for. */
+export const LUNCH_BREAK_TAKEN = 'LUNCH_BREAK_TAKEN';
+
+/** The edit takes a class's lunch break of the week as it stands, and not one Generera would be refused for: the params are the refusal LUNCH's. */
+export interface LunchWarning {
+  code: typeof LUNCH_BREAK_TAKEN;
+  params: LessonRefusalParams;
+}
+
+/** The lunch warnings of an edit, each class and day once: the members of a card take the same, and a break lacking in two periods is one statement. */
+export function lunchWarningsOf(verdicts: ReadonlyArray<{ lunchTaken?: LessonRefusalParams; lunchAlsoTaken?: readonly LessonRefusalParams[] }>): LunchWarning[] {
+  const seen = new Map<string, LunchWarning>();
+  for (const { lunchTaken, lunchAlsoTaken } of verdicts) {
+    for (const params of lunchTaken ? [lunchTaken, ...(lunchAlsoTaken ?? [])] : []) seen.set(JSON.stringify(params), { code: LUNCH_BREAK_TAKEN, params });
+  }
+  return oneAClassDay([...seen.values()]);
+}
+
+/*
+ * THE BREAK AFTER A CHANGE OF MANY LESSONS (L1b, g784 LÅG 5 and 6). A change that judges one lesson at a time, or none at all (a restore, a removal put back, the förläggningar written in), says
+ * of the class's break what the finished week says: the class-days that have none on the board, read with reads of their own, since the transaction's are of the week as it was.
+ */
+
+/** The days a school week has lessons on (the grundschema's: Monday to Friday, as the publication's check reads them). */
+export const SCHOOL_WEEKDAYS = [1, 2, 3, 4, 5] as const;
+
+const sameClassDay = (a: LessonRefusalParams, b: LessonRefusalParams): boolean => a['className'] === b['className'] && a['day'] === b['day'] && (a['noBreak'] === undefined) === (b['noBreak'] === undefined);
+
+/**
+ * One warning for each class and day: a class that lacks the break in two periods of the läsår is told once, from the first of its days on and "under several parts of the läsår" (`periodMany`),
+ * and once without dates when one of its statements holds every week.
+ */
+export function oneAClassDay(warnings: readonly LunchWarning[]): LunchWarning[] {
+  const groups: LunchWarning[][] = [];
+  for (const warning of warnings) {
+    const group = groups.find((found) => sameClassDay(found[0]!.params, warning.params));
+    if (group) group.push(warning);
+    else groups.push([warning]);
+  }
+  return groups.map((group) => {
+    const [first] = group as [LunchWarning];
+    if (group.every((entry) => JSON.stringify(entry.params) === JSON.stringify(first.params))) return first;
+    const undated = group.find((entry) => entry.params['periodFrom'] === undefined);
+    const { dated: _dated, periodFrom: _from, periodTo: _to, periodMany: _many, ...plain } = first.params;
+    if (undated) return { code: first.code, params: plain };
+    const starts = group.map((entry) => String(entry.params['periodFrom'])).sort();
+    const ends = group.map((entry) => String(entry.params['periodTo'])).sort();
+    return { code: first.code, params: { ...plain, dated: 1, periodFrom: starts[0]!, periodTo: ends[ends.length - 1]!, periodMany: 1 } };
+  });
+}
+
+/**
+ * The world such a read is asked of, or null at a school with no lunch rule, for which nothing more is asked. A year two steps ahead has no roster basis (R6): its classes are read as they stand,
+ * as the publication's check reads them, and no change is refused for this.
+ */
+export async function lunchWorldOf(tx: PrismaClient, viewer: RosterViewer, academicYearId: string, schoolId: string): Promise<JudgeWorld | null> {
+  const setting = await readsOfTransaction(tx).once(`lunchSetting|${schoolId}`, async () =>
+    tx.lunchSetting.findUnique({ where: { schoolId }, select: LUNCH_SETTING_SELECT }),
+  );
+  if (lunchRuleOfSetting(setting) === null) return null;
+  try {
+    return { academicYearId, schoolId, basis: await rostersOfYear(tx, viewer, academicYearId) };
+  } catch (error) {
+    if (!(error instanceof ConflictException)) throw error;
+    return { academicYearId, schoolId, basis: CURRENT };
+  }
+}
+
+/**
+ * A class-day that lacks the break, as the warning says it, and the weeks it lacks it in (the statement names only the first stretch of days of one period): the weeks of its period and how many
+ * school weeks the läsår has. Neither, in a läsår that is not cut into periods: what lacks there lacks every week.
+ */
+export type LunchLacking = LunchWarning & { weeks?: readonly number[]; schoolWeeks?: number };
+
+/** The class-days of these weekdays that have no break on the board, every lesson counted, locked or not: each as the warning LUNCH_BREAK_TAKEN says it, with its weeks. */
+export async function lunchLackingOnBoard(tx: PrismaClient, world: JudgeWorld, weekdays: Iterable<number>, lessonsOnly = false, reads = new ConflictReads()): Promise<LunchLacking[]> {
+  const lacking: LunchLacking[] = [];
+  const days = [...new Set(weekdays)].sort((a, b) => a - b);
+  if (days.length > 0) await readStandingDays(tx, reads, world.academicYearId, days);
+  for (const weekday of days) {
+    const rule = await readLunchBreakRule(tx, { academicYearId: world.academicYearId, schoolId: world.schoolId, basis: world.basis, weekday, groupIds: [], lessonsOnly }, reads, true);
+    if (rule === null) return [];
+    for (const verdict of rule.standingOnBoard()) {
+      if (verdict.dayOfWeek !== weekday) continue;
+      lacking.push({ code: LUNCH_BREAK_TAKEN, params: lunchParamsOf(verdict, rule.rule), ...(verdict.weeks ? { weeks: verdict.weeks, schoolWeeks: rule.schoolWeeksOnBoard() } : {}) });
+    }
+  }
+  return lacking;
+}
+
+/** What a change took: the class-days that lack the break after it and did not before. A class that had none already is blamed for nothing ("låt stå"). */
+export function lunchTakenBy(before: readonly LunchLacking[], after: readonly LunchLacking[]): LunchWarning[] {
+  const taken = after
+    .filter((now) => {
+      // Asked week by week: the two weeks may be cut into periods of their own, or one into none, and a period's first stretch says nothing of the rest of it.
+      const lacked = before.filter((was) => sameClassDay(was.params, now.params));
+      if (lacked.length === 0) return true;
+      if (lacked.some((was) => was.weeks === undefined)) return false;
+      const weeks = new Set(lacked.flatMap((was) => was.weeks ?? []));
+      return now.weeks === undefined ? weeks.size < (lacked[0]!.schoolWeeks ?? 0) : now.weeks.some((week) => !weeks.has(week));
+    })
+    .map(({ code, params }) => ({ code, params }));
+  return oneAClassDay(taken);
+}
+
+/** What the class's break says of a change: the refusal it is (LUNCH), or what the person is told beside the write. */
+export interface LunchAnswer {
+  refusal: LessonRefusal | null;
+  taken: LessonRefusalParams | null;
+  /** The class-days past the first that are taken (LessonVerdict.lunchAlsoTaken). */
+  also?: LessonRefusalParams[];
 }
 
 /** The läsande frågan's answer for one tänkt drag: the verdict, each reason with its sentence, and whether the lesson may be moved at all. */
@@ -216,6 +353,17 @@ export function corridorOfYear(tx: PrismaClient, world: JudgeWorld, facts: Confl
   return () => facts.once(`corridor|${world.academicYearId}`, read);
 }
 
+/**
+ * The items' own ids and those they set aside, each once, in ascending order. A list the items share is read once and not once an item: a version's 1 776 lessons all name the year's 1 776
+ * rows, and three million ids held the loop 0.1 s before the first lesson was asked (docs/DEPLOYMENT.md §5.5).
+ */
+function idsOfTheEdit(items: readonly JudgeItem[]): string[] {
+  const ids = new Set<string>();
+  for (const excluded of new Set(items.map((entry) => entry.excludeIds))) for (const id of excluded ?? []) ids.add(id);
+  for (const entry of items) if (entry.lesson.id !== null) ids.add(entry.lesson.id);
+  return [...ids].sort();
+}
+
 /** The order a person is told the reason in when a lesson breaks several (placement-judge.ts CLASH_RANK). */
 const CLASH_RANK: Readonly<Record<string, number>> = { TEACHER: 0, ROOM: 1, GROUP: 2, PUPILS: 3, AVAILABILITY: 4, CHANGEOVER: 5 };
 
@@ -230,7 +378,7 @@ const holdMinutes = (time: string): number => Number(time.slice(0, 2)) * 60 + Nu
 const overlaps = (a0: number, a1: number, b0: number, b1: number): boolean => a0 < b1 && b0 < a1;
 
 /** The sentences findConflicts gives an AVAILABILITY hit, one per resource it names. */
-function availabilityResourceOf(message: string): 'TEACHER' | 'ROOM' | 'GROUP' {
+export function availabilityResourceOf(message: string): 'TEACHER' | 'ROOM' | 'GROUP' {
   if (/\bteacher\b/i.test(message)) return 'TEACHER';
   if (/\broom\b/i.test(message)) return 'ROOM';
   return 'GROUP';
@@ -294,8 +442,10 @@ export function lunchParamsOf(verdict: LunchBreakVerdict, rule: { startMinutes: 
   const said: LessonRefusalParams = change === 'CUT' ? { cut: 1 } : change === 'MERGED' ? { merged: 1 } : {};
   // What takes part beside the locked lessons when they do not leave the class no break alone (class-lunch.ts `causes`): the class's own reservations, the stage's frame and its servings (`also`: closed, declared, served, and their combinations).
   const also: LessonRefusalParams = verdict.also !== undefined && verdict.also !== '' ? { also: verdict.also } : {};
+  // Lessons of the odd weeks and of the even weeks are counted together, and the sentence says so: each week on its own may have a break (g784 LÅG 3).
+  const bothWeeks: LessonRefusalParams = verdict.bothWeeks ? { bothWeeks: 1 } : {};
   return verdict.kind === 'NO_BREAK'
-    ? { noBreak: 1, className: verdict.className, day: verdict.dayOfWeek, minutes: rule.minutes, windowStart: clock(rule.startMinutes), windowEnd: clock(rule.endMinutes), ...also, ...period, ...said }
+    ? { noBreak: 1, className: verdict.className, day: verdict.dayOfWeek, minutes: rule.minutes, windowStart: clock(rule.startMinutes), windowEnd: clock(rule.endMinutes), ...also, ...period, ...said, ...bothWeeks }
     : { onMeal: 1, className: verdict.className, day: verdict.dayOfWeek, ...period, ...said };
 }
 
@@ -433,6 +583,18 @@ export async function judgeLessons(
      * writes under the exclusive year lock, leaves it out.
      */
     forWrite?: boolean;
+    /**
+     * The candidates are the machine's (the fill and Ta in, Gör plats and Byt plats, Möjliga tider): a class's break is refused under both of the rule's questions, and nothing is told.
+     * Left out, they are a person's own edit: refused when Generera would be, told when only the week as it stands loses it (lunch-break.ts).
+     */
+    proposal?: boolean;
+    /** The caller counts "Max lektioner per dag" itself, and the judge reads no day for it: a change of many lessons over the finished week, a proposal from the board's week (board-fill.service.ts). */
+    capByCaller?: boolean;
+    /**
+     * Gives the event loop back between items (common/breather.ts), for a caller that asks about many at once from memory: the awaits below are answered without a turn of the loop. A
+     * caller that writes leaves it out, so that its transaction is not stretched.
+     */
+    breathe?: Breathe;
   } = {},
 ): Promise<LessonVerdict[]> {
   // 0. The school day, a question about the day alone and the heaviest there is, as the förläggning asks it first. The engine reads
@@ -458,6 +620,7 @@ export async function judgeLessons(
   // 1. The clash rule.
   const hits: MasterLessonConflict[][] = [];
   for (const item of items) {
+    await options.breathe?.();
     if (item.lockOnly === true) {
       hits.push([]);
       continue;
@@ -497,12 +660,15 @@ export async function judgeLessons(
   // they stand against (an exemption named). EVERY rule a time breaks is answered, in the order FRAME, LUNCH, GRADE_RULE: an exemption for
   // the ramtid must not hide the lunch, and the refusal that is left says which of the two is still to be answered.
   const exempted: ExemptableRule[][] = items.map(() => []);
+  const lunchTaken = new Map<number, LessonRefusalParams>();
+  const lunchAlsoTaken = new Map<number, LessonRefusalParams[]>();
   const moved = items.map((item) => !item.stands || placementChanged(item.candidate, item.stands));
   const boardItems = items.flatMap((item, index) => (moved[index] || item.locks === true || (item.exempt?.length ?? 0) > 0 ? [index] : []));
+  const boardsOfDays = new Map<number, BoardFacts>();
   if (boardItems.length > 0) {
     const gradeNumbering = world.gradeNumbering ?? (await gradeNumberingOf(tx, world.academicYearId));
     const days = [...new Set(boardItems.map((index) => items[index]!.candidate.dayOfWeek))];
-    const boards = new Map<number, BoardFacts>();
+    const boards = boardsOfDays;
     for (const day of days) {
       const groupIds = [
         ...new Set(
@@ -553,14 +719,19 @@ export async function judgeLessons(
     // Ascending weekday, so that the weekday locks of a request with several are taken in the one order whoever asks (g557 L-3).
     const byWeekday = [...boardItems].sort((a, b) => items[a]!.candidate.dayOfWeek - items[b]!.candidate.dayOfWeek || a - b);
     // The lessons the edit moves: their rows are held before the first weekday lock, whatever weekday it is (regeneration-lock.ts lockLunchDays, g568).
-    const rowsOfTheEdit = [...new Set(items.flatMap((entry) => [...(entry.lesson.id === null ? [] : [entry.lesson.id]), ...(entry.excludeIds ?? [])]))].sort();
+    const rowsOfTheEdit = idsOfTheEdit(items);
     for (const index of byWeekday) {
+      await options.breathe?.();
       const item = items[index]!;
-      if ((!moved[index] && item.locks !== true) || item.loose === true) continue;
-      const found = await lunchRefusalOf(tx, world, item, { reads: options.reads, lunchReads, forWrite: options.forWrite === true, lockRows: rowsOfTheEdit });
-      if (found) lunchRefusals.set(index, found);
+      // A lesson that is no lock once written (`loose`) is nothing to Generera and on the board all the same, so it is asked when it moves and not when it only stands.
+      if (!moved[index] && (item.locks !== true || item.loose === true)) continue;
+      const answer = await lunchRefusalOf(tx, world, item, { reads: options.reads, lunchReads, forWrite: options.forWrite === true, lockRows: rowsOfTheEdit, proposal: options.proposal === true });
+      if (answer.refusal) lunchRefusals.set(index, answer.refusal);
+      if (answer.taken) lunchTaken.set(index, answer.taken);
+      if (answer.also) lunchAlsoTaken.set(index, answer.also);
     }
     for (const index of boardItems) {
+      await options.breathe?.();
       const item = items[index]!;
       const broken = brokenBoardRules(
         boards.get(item.candidate.dayOfWeek)!,
@@ -588,6 +759,31 @@ export async function judgeLessons(
     }
   }
 
+  // 2b. The rasts and the day cap, after the board's three: a proposal of the machine's is refused them and a person's own change is told (day-rules-judge.ts).
+  const dayRules = new Map<number, DayRuleWarning[]>();
+  if (boardItems.length > 0) {
+    const found = await dayRulesOfItems({
+      tx,
+      world,
+      items,
+      // A change of the weeks alone moves nothing and still brings the lesson to weeks it was not in: the day maximum of those weeks is asked (`placementChanged` reads the dates, not odd or even weeks).
+      indexes: boardItems.filter((index) => moved[index] || items[index]!.candidate.recurrence !== items[index]!.stands!.recurrence),
+      spansOf: (item) => boardsOfDays.get(item.candidate.dayOfWeek)!.spans,
+      reads: options.reads ?? readsOfTransaction(tx),
+      held: options.reads,
+      ...(options.capByCaller === true ? { capByCaller: true } : {}),
+      ...(options.proposal === true ? { proposal: true } : {}),
+    });
+    for (const [index, { rasts, dayCap }] of found) {
+      if (options.proposal === true) {
+        for (const params of rasts ?? []) refusals[index]!.push({ reason: 'RAST', params });
+        for (const params of dayCap ?? []) refusals[index]!.push({ reason: 'DAY_CAP', params });
+      } else {
+        dayRules.set(index, [...(rasts ?? []).map((params) => ({ code: LESSON_ON_RAST, params }) as const), ...(dayCap ?? []).map((params) => ({ code: DAY_CAP_PASSED, params }) as const)]);
+      }
+    }
+  }
+
   // 3. The other schools' hold on the teachers and the room. A hold has no weeks: the generator keeps
   // a shared teacher out of every week of the plan for a lesson elsewhere in odd weeks only, so a lesson
   // of any weeks meets it, and the judge is no looser than the engine.
@@ -607,6 +803,9 @@ export async function judgeLessons(
     refusals: found,
     exempted: exempted[index]!,
     exemptable: found.length > 0 && found.every((refusal) => isExemptable(refusal.reason)),
+    // Told of a write that goes through, and not of one the answer yes is given for: the person has said that about the lunch already.
+    ...(found.length === 0 && !exempted[index]!.includes('LUNCH') && lunchTaken.has(index) ? { lunchTaken: lunchTaken.get(index)!, ...(lunchAlsoTaken.has(index) ? { lunchAlsoTaken: lunchAlsoTaken.get(index)! } : {}) } : {}),
+    ...(found.length === 0 && dayRules.has(index) ? { dayRules: dayRules.get(index)! } : {}),
   }));
 }
 
@@ -620,8 +819,8 @@ export async function lunchRefusalOf(
   tx: PrismaClient,
   world: JudgeWorld,
   item: JudgeItem,
-  options: { reads?: ConflictReads | undefined; lunchReads: ConflictReads; forWrite: boolean; lockRows: readonly string[] },
-): Promise<LessonRefusal | null> {
+  options: { reads?: ConflictReads | undefined; lunchReads: ConflictReads; forWrite: boolean; lockRows: readonly string[]; proposal?: boolean },
+): Promise<LunchAnswer> {
   const groupIds = [item.lesson.studentGroupId, ...(item.candidate.extraGroupIds ?? [])];
   const alongside = (item.alongside ?? []).map((other) => ({
     id: other.id,
@@ -640,7 +839,7 @@ export async function lunchRefusalOf(
   // nothing there: it is asked of its own weekday and the lunch window, as an undated one is.
   const was = item.stands ? lunchWindowOf(item.stands) : undefined;
   const cutMoves = JSON.stringify(lunchWindowOf(item.candidate) ?? null) !== JSON.stringify(was ?? null) || alongside.some((other) => other.window !== undefined);
-  return lunchRefusalOfLandings(tx, world, { weekday: item.candidate.dayOfWeek, groupIds, landings: [landing, ...alongside], leaving, cutMoves }, options);
+  return lunchRefusalOfLandings(tx, world, { weekday: item.candidate.dayOfWeek, groupIds, landings: [landing, ...alongside], leaving, cutMoves, ...(item.loose === true ? { loose: true } : {}) }, options);
 }
 
 /**
@@ -660,9 +859,11 @@ export async function lunchRefusalOfLandings(
     cutMoves?: boolean;
     /** A lesson cut in two or three, or two halves put together: the refusal says so. */
     change?: 'CUT' | 'MERGED';
+    /** The lesson that lands is no lock once written (JudgeItem.loose): Generera is not asked of it. */
+    loose?: boolean;
   },
-  options: { reads?: ConflictReads | undefined; lunchReads: ConflictReads; forWrite: boolean; lockRows: readonly string[] },
-): Promise<LessonRefusal | null> {
+  options: { reads?: ConflictReads | undefined; lunchReads: ConflictReads; forWrite: boolean; lockRows: readonly string[]; proposal?: boolean },
+): Promise<LunchAnswer> {
   const datedLanding = input.landings.some((landing) => landing.window !== undefined);
   const rule = await readLunchBreakRule(
     tx,
@@ -680,12 +881,26 @@ export async function lunchRefusalOfLandings(
     options.lunchReads,
     options.reads !== undefined,
   );
-  if (rule === null) return null;
+  if (rule === null) return { refusal: null, taken: null };
   // The school's own hours are part of the rule (class-lunch.ts): a class closed the whole window on that weekday is owed no meal and is refused nothing, and one with a reservation or a frame in part of it
   // is asked with what is left. They are read with the rule, since they change the answer in both directions.
-  const found = rule.introducedBy(input.landings, input.leaving);
   // The class that lacks the break is named once: the first, by class and day.
-  return found[0] ? { reason: 'LUNCH', params: lunchParamsOf(found[0], rule.rule, input.change) } : null;
+  const paramsOf = (found: readonly LunchBreakVerdict[]): LessonRefusalParams | null => (found[0] ? lunchParamsOf(found[0], rule.rule, input.change) : null);
+  const refused = (params: LessonRefusalParams | null): LunchAnswer => ({ refusal: params ? { reason: 'LUNCH', params } : null, taken: null });
+  if (options.proposal === true) {
+    // A proposal is refused under either question. `board` tells its sentence which: a break that only the week as it stands loses is no refusal of Generera's.
+    const kept = paramsOf(rule.introducedBy(input.landings, input.leaving));
+    if (kept) return refused(kept);
+    const onBoard = paramsOf(rule.introducedOnBoard(input.landings, input.leaving));
+    return refused(onBoard && onBoard['noBreak'] !== undefined ? { ...onBoard, board: 1 } : onBoard);
+  }
+  if (input.loose !== true) {
+    const kept = paramsOf(rule.introducedBy(input.landings, input.leaving));
+    if (kept) return refused(kept);
+  }
+  // Every class the landing takes the break from: the rule has found them all, and the sentence is one a class.
+  const onBoard = rule.introducedOnBoard(input.landings, input.leaving);
+  return { refusal: null, taken: paramsOf(onBoard), ...(onBoard.length > 1 ? { also: onBoard.slice(1).map((found) => lunchParamsOf(found, rule.rule, input.change)) } : {}) };
 }
 
 const NO_MEALS: BoardFacts['sittings'] = new Map();

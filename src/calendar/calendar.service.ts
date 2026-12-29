@@ -10,6 +10,7 @@ import { Prisma, type LessonRecurrence, type PrismaClient } from '@prisma/client
 import type { AuthenticatedUser } from '../auth/interfaces/authenticated-user.interface';
 import { PrismaService } from '../database/prisma.service';
 import { claimYearPublication } from '../publication/publish-mode';
+import { teacherHandoverRunning, yearHasRunningHandover } from '../teacher-handover/teacher-handover.running';
 import { runsOn } from './lesson-recurrence';
 import {
   breakCoversGroup as breakCoversGrade,
@@ -29,6 +30,7 @@ import {
 import { rastsForSpan } from './rasts-for-span';
 import { writeLessons, writeLunches, writeRasts, type LessonInsert, type LunchUpsert, type RastInsert } from './materialise-writes';
 import { asModelError } from './materialise-refusals';
+import { createBreather } from '../common/breather';
 import { requireSchoolId } from '../common/utils/request-context';
 import { todayInZone, zonedTimeToUtc } from '../common/utils/time';
 import type { PublishScheduleDto } from './dto/publish-schedule.dto';
@@ -200,6 +202,7 @@ export class CalendarService {
       user,
       async (tx) => {
         await claimYearPublication(tx, schoolId, dto.academicYearId);
+        if (await yearHasRunningHandover(tx, dto.academicYearId)) throw teacherHandoverRunning();
         return this.materialise(tx, schoolId, dto);
       },
       { timeoutMs: 120_000 },
@@ -517,7 +520,18 @@ export class CalendarService {
       });
     }
 
+    // A läsår is a couple of hundred dates and every lesson, meal and rast of a date is converted to the school's time zone: given back between dates, or nobody else is answered meanwhile.
+    const breathe = createBreather();
+    // Many classes share the few clock times of a date (their lessons, meals and rasts): each pair is converted once. A date object of its own for every row.
+    const instants = new Map<string, number>();
+    const instantOf = (date: string, time: string): Date => {
+      const key = `${date} ${time}`;
+      let instant = instants.get(key);
+      if (instant === undefined) instants.set(key, (instant = zonedTimeToUtc(date, time, timezone).getTime()));
+      return new Date(instant);
+    };
     for (const date of iterateDates(fromDate, toDate)) {
+      await breathe();
       const weekday = isoWeekday(date);
 
       for (const { sitting, window } of sittingsByWeekday.get(weekday) ?? []) {
@@ -550,12 +564,8 @@ export class CalendarService {
          * key is what makes it idempotent, rather than an ordering this
          * loop would have to maintain.
          */
-        const startsAt = zonedTimeToUtc(
-          date,
-          timeToString(sitting.startTime),
-          timezone,
-        );
-        const endsAt = zonedTimeToUtc(date, timeToString(sitting.endTime), timezone);
+        const startsAt = instantOf(date, timeToString(sitting.startTime));
+        const endsAt = instantOf(date, timeToString(sitting.endTime));
         lunchRows.push({ studentGroupId: sitting.studentGroupId, date, startsAt, endsAt });
         lunchesCreated++;
       }
@@ -582,8 +592,8 @@ export class CalendarService {
         // Rasts are school-wide and NIOARIG (grade-numbering.ts): the class's
         // årskurs is read so.
         for (const rast of rastsForSpan(rasts, toNioarig(grade, year.gradeNumbering ?? 'NIOARIG')!, weekday)) {
-          const startsAt = zonedTimeToUtc(date, timeToString(rast.startTime), timezone);
-          const endsAt = zonedTimeToUtc(date, timeToString(rast.endTime), timezone);
+          const startsAt = instantOf(date, timeToString(rast.startTime));
+          const endsAt = instantOf(date, timeToString(rast.endTime));
           rastRows.push({ studentGroupId, name: rast.name, date, startsAt, endsAt });
           rastsCreated++;
         }
@@ -617,8 +627,8 @@ export class CalendarService {
           continue;
         }
 
-        const startsAt = zonedTimeToUtc(date, timeToString(template.startTime), timezone);
-        const endsAt = zonedTimeToUtc(date, timeToString(template.endTime), timezone);
+        const startsAt = instantOf(date, timeToString(template.startTime));
+        const endsAt = instantOf(date, timeToString(template.endTime));
 
         // A DRAFT publish never writes a lesson that has already begun
         // (Publicering): the past is not rewritten, and a row created there
@@ -678,7 +688,9 @@ export class CalendarService {
           cancelCause: blocked === null ? null : cancelCause,
           teachers: [
             ...(template.teacherId ? [{ teacherId: template.teacherId, role: 'LEAD' as const }] : []),
-            ...(template.coTeacherId ? [{ teacherId: template.coTeacherId, role: 'ASSISTANT' as const }] : []),
+            // A person has one place on a row: a lesson whose lead was set to its co-teacher (an edit that named the lead alone) is laid with the lead only.
+            // Both were written before, and the unique key refused the whole publication.
+            ...(template.coTeacherId && template.coTeacherId !== template.teacherId ? [{ teacherId: template.coTeacherId, role: 'ASSISTANT' as const }] : []),
           ],
           extraGroupIds: template.extraGroups.map((entry) => entry.studentGroupId),
           studentIds: template.participants.map((entry) => entry.studentId),

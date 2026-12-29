@@ -1,0 +1,29 @@
+- dialog "Lägg det som går":
+  - heading "Lägg det som går" [level=2]
+  - paragraph: "Lägger brickorna i Att lägga i tur och ordning på den bästa lediga tid de har, med en sal. Det är ett förslag: ingenting skrivs förrän du tar in det, och ingenting som ligger flyttas om du inte själv väljer det nedan."
+  - group "Vad ska läggas?":
+    - text: Vad ska läggas?
+    - radio "En klass"
+    - text: En klass
+    - radio "En årskurs"
+    - text: En årskurs
+    - radio "Hela skolan (201 kvar)" [checked]
+    - text: Hela skolan (201 kvar)
+    - paragraph: Ett förslag rymmer högst 160 brickor, eftersom Ta in skriver allt i ett steg som måste hinna före tidsgränsen. En årskurs och hela skolan går i omgångar när brickorna är fler.
+    - paragraph: "Omgång 2 av 2: årskurs 7, 120 brickor"
+    - checkbox "Får lektioner som redan ligger flyttas?"
+    - text: Får lektioner som redan ligger flyttas?
+    - paragraph: "Av: ingenting som ligger flyttas. På: en bricka som annars inte får plats läggs genom att det som står i vägen flyttas, i en kedja av högst två lektioner. En låst lektion flyttas aldrig, och bara lektioner som står ensamma."
+    - checkbox "Lämna lektionerna till motorn när de är lagda"
+    - text: Lämna lektionerna till motorn när de är lagda
+    - paragraph: "Av: det som läggs är dina lektioner och låsta, och Generera håller dem fast. På: de läggs olåsta och blir motorns, också de lektioner som flyttas för att få plats, så att nästa Generera kan utgå från dem (Årets grundschema som det är) i stället för att hålla dem; en körning från början byter ut dem."
+    - button "Föreslå omgång 2 av 2"
+    - button "Hoppa över omgången"
+    - button "Fråga motorn" [disabled]
+    - paragraph: Det är 120 brickor, och en fråga till motorn rymmer högst 80. Fråga om en klass eller en årskurs i taget, eller generera med Håll resten.
+  - list:
+    - listitem: "Omgång 1: lade 1 av 2. Lämnad till motorn."
+  - button "Ångra omgång 1"
+  - paragraph: Sätter tillbaka schemat som det var före omgången. Går bara så länge inget annat ändrats sedan dess.
+  - group: 1 bricka saknar lärare och läggs inte
+  - button "Stäng"

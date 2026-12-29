@@ -44,7 +44,7 @@ import type { LockedNote } from "@/lib/staffing-warnings";
 import { toast } from "sonner";
 import { api, ApiError } from "@/lib/api";
 import type { MessageLookup } from "@/lib/engine-message";
-import { warningText } from "@/lib/staffing-warnings";
+import { warningSentences } from "@/lib/staffing-warnings";
 import type { MasterLesson, StaffingWarning, TeachingBlock, TeachingRequirement } from "@/lib/types";
 import type { ScheduleHistory } from "@/lib/use-schedule-history";
 import { createClient } from "@/utils/supabase/client";
@@ -315,8 +315,8 @@ export function BlockHost({ academicYearId, lessons, requirements, actions, onKi
   // changes only with the cards, and handing it to the page cannot loop.
   const acts = useRef(actions);
   acts.current = actions;
-  const say = useRef({ t, tEngine, locale });
-  say.current = { t, tEngine, locale };
+  const say = useRef({ t, tCommon, tEngine, locale });
+  say.current = { t, tCommon, tEngine, locale };
   const [opened, setOpened] = useState<BlockCard | null>(null);
   const [splitting, setSplitting] = useState<{ card: BlockCard; lesson: MasterLesson; change: LessonChange } | null>(
     null,
@@ -408,11 +408,13 @@ export function BlockHost({ academicYearId, lessons, requirements, actions, onKi
                 // Låset vid en flytt (E4): the gateway locks the block the card was moved in, and the way back moves nothing it did not move, so the lock is
                 // taken off here, by the lessons the move locked, once the card is back where it stood.
                 const locked = result.lockedLessonIds ?? [];
-                await patchCard(moveBackOf(from, result));
+                const back = await patchCard(moveBackOf(from, result));
                 if (locked.length > 0) await unlockMoved(card.blockId, locked);
+                return back;
               },
               redo: async () => {
                 result = await patchCard(to);
+                return result;
               },
             });
             return result;
@@ -457,9 +459,10 @@ export function BlockHost({ academicYearId, lessons, requirements, actions, onKi
               label: "block-split",
               meta: { what: "block-split", name: card.name, from: period.from, to: period.to },
               refusedUndo: finalForCard,
-              undo: async () => void (await api.post("/api/v1/master-lessons/block-card/merge", result.undo).finally(invalidate)),
+              undo: () => api.post<SavedWrite>("/api/v1/master-lessons/block-card/merge", result.undo).finally(invalidate),
               redo: async () => {
                 result = await send();
+                return result;
               },
             });
             return result;
@@ -493,7 +496,7 @@ export function BlockHost({ academicYearId, lessons, requirements, actions, onKi
     const announce: BlockKit["announce"] = (before, result) => {
       if (!result.warnings?.some((warning) => warning.code === "BLOCK_SPLIT")) return false;
       toast.warning(acts.current.title(result), {
-        description: result.warnings.map((warning) => warningText(say.current.tEngine, warning)).join(" "),
+        description: warningSentences(say.current.tEngine, (count) => say.current.tCommon("andMore", { count }), result.warnings).join(" "),
         duration: 12_000,
         action: {
           label: say.current.t("moveBack"),

@@ -23,7 +23,7 @@
  * and deflate at level 6, so the same rows are the same bytes and an export
  * can be compared with another.
  *
- * CRC-32 is zlib.crc32 (Node 22.2 and later; the engines field is >= 22.12).
+ * CRC-32 is zlib.crc32 (Node 22.2 and later; the engines field is >= 24).
  */
 
 import { once } from 'node:events';

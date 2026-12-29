@@ -8,5 +8,6 @@ import { SwapsService } from './swaps.service';
   imports: [CalendarModule],
   controllers: [SwapsController],
   providers: [SwapsService],
+  exports: [SwapsService],
 })
 export class SwapsModule {}

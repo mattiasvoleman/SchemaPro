@@ -10,6 +10,7 @@ import type {
 import { ApiError } from "@/lib/api";
 import { DirectReachDeclined } from "@/lib/direct-reach";
 import { LESSON_IS_PLACED } from "@/lib/lesson-is-placed";
+import type { useHandWorkAsk } from "@/lib/use-hand-work-ask";
 import { seenOf } from "@/lib/lesson-expected";
 import { staffingRefusal, refusalText } from "@/lib/staffing-warnings";
 import type { MasterLesson } from "@/lib/types";
@@ -36,6 +37,8 @@ const undoOfAMove = new WeakSet<object>();
  * which lesson: the sentence that says what happened (lib/lesson-changed.ts) reads the lesson again and offers the change once more on what is there.
  */
 const changedLessons = new WeakMap<object, { lesson: MasterLesson; patch: Partial<LessonSnapshot> }>();
+/** The Ångra of a lift from the tray would take rows somebody has worked on (409): asked, and sent again with the count. */
+const TRAY_UNDO_LOSES_HAND_WORK = "TRAY_UNDO_LOSES_HAND_WORK";
 const isLessonChanged = (error: unknown): error is ApiError => error instanceof ApiError && error.code === "LESSON_CHANGED";
 
 /** A write that is asked nothing first: one function for every render, so the callbacks below keep their identity. */
@@ -59,6 +62,11 @@ export function useUndoableEdits(inputs: {
    * run as it is and the gateway's own guard answers 409 when it reached families unasked.
    */
   ask?: <T>(run: () => Promise<T>) => Promise<T>;
+  /**
+   * The question before an Ångra of a lift from the tray takes rows somebody has worked on (lib/use-hand-work-ask.tsx, whose `question` the page renders). Left
+   * out, the gateway's own refusal is told.
+   */
+  askHandWork?: ReturnType<typeof useHandWorkAsk>["ask"];
 }) {
   const { tEngine, t, tCommon, updateLesson, history, createLesson, deleteLesson } = inputs;
   const ask = inputs.ask ?? runAsIs;
@@ -67,7 +75,7 @@ export function useUndoableEdits(inputs: {
   const queryClient = useContext(QueryClientContext);
   // The change of a lesson that was refused is offered again from the toast (showError, which is made before undoableUpdate is).
   const offerAgain = useRef<(lesson: MasterLesson, patch: Partial<LessonSnapshot>) => Promise<unknown>>(async () => undefined);
-
+  const { askHandWork } = inputs;
   // -------------------------------------------------------------------
   // Undoable mutations
   // -------------------------------------------------------------------
@@ -133,6 +141,8 @@ export function useUndoableEdits(inputs: {
         const written = seenOf({ ...before, ...patch, ...result, exempt: undefined }, after);
         // And the redo, which writes the same snapshot, to what the lesson holds once the undo has put it back: what the page saw before.
         const sawBefore = seenOf(before, after);
+        // A lift from the tray is answered with the weeks the lesson had rows in (S2b), and the undo sends them back: the lesson keeps those rows and no others.
+        let trayWeeks = result.trayWeeks;
         push({
           label: "update",
           meta: { what: "update", lesson, patch },
@@ -140,15 +150,26 @@ export function useUndoableEdits(inputs: {
           // dropped from the history, so that the older steps are not shut behind them; the toast says so (t("undoRefused")).
           refusedUndo: (error) => error instanceof ApiError && (error.code === "MASTER_LESSON_REFUSED" || error.code === "LESSON_CHANGED"),
           undo: async () => {
+            const back = { id: lesson.id, ...before, expected: written, ...(trayWeeks ? { trayWeeks } : {}) };
             try {
-              await updateLesson.mutateAsync({ id: lesson.id, ...before, expected: written });
+              try {
+                return await updateLesson.mutateAsync(back);
+              } catch (error) {
+                if (!askHandWork || !(error instanceof ApiError && error.code === TRAY_UNDO_LOSES_HAND_WORK)) throw error;
+                const handChanged = Number(error.params?.["handChanged"] ?? 0);
+                // A no is an answer and no failure: nothing was taken back, and the step stays.
+                if (!(await askHandWork({ removed: Number(error.params?.["removed"] ?? 0), moved: 0, handChanged }, "undo"))) throw new DirectReachDeclined();
+                return await updateLesson.mutateAsync({ ...back, confirmHandChanged: handChanged });
+              }
             } catch (error) {
               if (typeof error === "object" && error !== null) undoOfAMove.add(error);
               throw error;
             }
           },
           redo: async () => {
-            await updateLesson.mutateAsync({ id: lesson.id, ...after, expected: sawBefore });
+            const again = await updateLesson.mutateAsync({ id: lesson.id, ...after, expected: sawBefore });
+            trayWeeks = again.trayWeeks;
+            return again;
           },
         });
         return result;
@@ -161,7 +182,7 @@ export function useUndoableEdits(inputs: {
         throw error;
       }
     },
-    [updateLesson, history, ask],
+    [updateLesson, history, ask, askHandWork],
   );
   offerAgain.current = undoableUpdate;
 
@@ -179,6 +200,7 @@ export function useUndoableEdits(inputs: {
           redo: async () => {
             const again = await createLesson.mutateAsync(input);
             ref.id = again.id;
+            return again;
           },
         });
         return created;
@@ -203,6 +225,7 @@ export function useUndoableEdits(inputs: {
               try {
                 const again = await createLesson.mutateAsync(input);
                 ref.id = again.id;
+                return again;
               } catch (error) {
                 if (typeof error === "object" && error !== null) undoOfAMove.add(error);
                 throw error;

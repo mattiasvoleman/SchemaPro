@@ -1,4 +1,5 @@
 import { BadRequestException, ConflictException, Injectable, NotFoundException } from '@nestjs/common';
+import type { PrismaClient } from '@prisma/client';
 import type { AuthenticatedUser } from '../auth/interfaces/authenticated-user.interface';
 import { grundschemaState } from '../calendar/grundschema-state';
 import { MasterLessonsService } from '../calendar/master-lessons.service';
@@ -10,7 +11,7 @@ import { abandonedAt } from '../optimization/generate-runs';
 import { lockYearForRegeneration, scheduleBusyUnnamed } from '../optimization/regeneration-lock';
 import { enterGrundschemaWrite, isLockTimeout } from '../publication/publish-mode';
 import { stale } from './board-fill.service';
-import { releaseKeptReason, type ReleaseKeptReason } from './fill-release-kept';
+import { answeringTogether, releaseKeptReason, type ReleaseKeptReason } from './fill-release-kept';
 import type { FillReleaseDto } from './dto/fill-release.dto';
 import { ACADEMIC_YEAR_NOT_FOUND, REQUEST_NOT_VALID } from '../common/problems';
 
@@ -28,7 +29,8 @@ import { ACADEMIC_YEAR_NOT_FOUND, REQUEST_NOT_VALID } from '../common/problems';
  * lesson, and no lesson stands anywhere else afterwards. What it gives away is what Generera may do with them: a run that begins from the start of the week replaces them.
  *
  * WHAT IS NOT HANDED OVER, and said by name: a lesson on the tray (it occupies nothing), one written from a förläggning (its post keeps it), one with an exemption (it stands
- * against a rule on purpose), and one with another class or named pupils (preserved-lessons.ts keeps those whatever their flags say, so the flags would change and nothing else).
+ * against a rule on purpose), one with another class or named pupils (preserved-lessons.ts keeps those whatever their flags say, so the flags would change and nothing else),
+ * and one of several that run their post's weeks between them, a cut lesson's parts above all (let one go and Generera lays the post's lesson again beside the rest).
  * A lesson that is already the machine's and unlocked is counted and left as it is.
  */
 
@@ -36,6 +38,9 @@ import { ACADEMIC_YEAR_NOT_FOUND, REQUEST_NOT_VALID } from '../common/problems';
 export const BOARD_RELEASE_GENERATE_RUNNING = 'BOARD_RELEASE_GENERATE_RUNNING';
 
 export type { ReleaseKeptReason };
+
+/** What a hand-over did with the lessons it was given. */
+export type FillHandOver = Pick<FillReleaseResult, 'released' | 'already' | 'kept'>;
 
 export interface FillReleaseResult {
   academicYearId: string;
@@ -83,39 +88,93 @@ export class FillReleaseService {
         throw new ConflictException({ message: 'Generera pågår för läsåret. Lås upp när körningen är klar: annars ändras vilka lektioner den ersätter.', code: BOARD_RELEASE_GENERATE_RUNNING });
       }
 
-      const rows = await tx.masterLesson.findMany({
-        where: { id: { in: dto.lessonIds }, academicYearId: dto.academicYearId },
-        select: {
-          id: true,
-          isLocked: true,
-          isGenerated: true,
-          isParked: true,
-          fromPlacement: true,
-          exemptFrom: true,
-          extraGroups: { select: { studentGroupId: true }, take: 1 },
-          participants: { select: { studentId: true }, take: 1 },
-        },
-      });
-      // A lesson that is gone (a hand edit removed it, a Generera replaced it) is not the omgång the dialog was shown: nothing is written.
-      if (rows.length !== dto.lessonIds.length) throw stale();
-
-      const kept: FillReleaseResult['kept'] = [];
-      const handedOver: typeof rows = [];
-      let already = 0;
-      for (const row of rows) {
-        // The rule is `releaseKeptReason`'s, which Gör plats reads too when it says which locked lessons the button hands over (E20).
-        const reason = releaseKeptReason(row);
-        if (reason !== null) kept.push({ lessonId: row.id, reason });
-        else if (!row.isLocked && row.isGenerated) already += 1;
-        else handedOver.push(row);
-      }
-      if (handedOver.length === 0) return { academicYearId: dto.academicYearId, versionId: null, released: 0, already, kept, after: await grundschemaState(tx, dto.academicYearId) };
-
       // Before the first write, in THIS transaction: a refused write leaves no version describing a change that never happened.
-      const version = await this.versions.snapshotInTransaction(tx, dto.academicYearId, dto.versionName?.trim() || 'Före överlämning till motorn', user);
-      await tx.masterLesson.updateMany({ where: { id: { in: handedOver.map((row) => row.id) }, academicYearId: dto.academicYearId }, data: { isLocked: false, isGenerated: true } });
-      await this.masters.handedOverIn(tx, requireSchoolId(user), dto.academicYearId, handedOver, user, mode);
-      return { academicYearId: dto.academicYearId, versionId: version.id, released: handedOver.length, already, kept, after: await grundschemaState(tx, dto.academicYearId) };
+      let versionId: string | null = null;
+      const handed = await this.handOver(tx, dto.academicYearId, dto.lessonIds, user, mode, async () => {
+        versionId = (await this.versions.snapshotInTransaction(tx, dto.academicYearId, dto.versionName?.trim() || 'Före överlämning till motorn', user)).id;
+      });
+      return { academicYearId: dto.academicYearId, versionId, ...handed, after: await grundschemaState(tx, dto.academicYearId) };
     });
+  }
+
+  /**
+   * The hand-over inside a write of a run (F1, `RunWrite.record`): the same lessons, the same rule of which are kept and the same lines in the change log as the button's, with no version of its
+   * own. The caller's transaction has written them: it has entered the grundschema write and holds the year's lock (Ta in exclusively, Gör plats and Lägg shared), so nothing is locked or asked here.
+   */
+  async handOverIn(tx: PrismaClient, academicYearId: string, lessonIds: readonly string[], user: AuthenticatedUser): Promise<FillHandOver> {
+    // The mode the change is announced in; the write's lock is the transaction's already.
+    const mode = await enterGrundschemaWrite(tx, requireSchoolId(user));
+    return this.handOver(tx, academicYearId, lessonIds, user, mode);
+  }
+
+  private async handOver(
+    tx: PrismaClient,
+    academicYearId: string,
+    lessonIds: readonly string[],
+    user: AuthenticatedUser,
+    mode: 'DIRECT' | 'DRAFT',
+    beforeWrite?: () => Promise<void>,
+  ): Promise<FillHandOver> {
+    const rows = await tx.masterLesson.findMany({
+      where: { id: { in: [...lessonIds] }, academicYearId },
+      select: {
+        id: true,
+        isLocked: true,
+        isGenerated: true,
+        isParked: true,
+        fromPlacement: true,
+        exemptFrom: true,
+        extraGroups: { select: { studentGroupId: true }, take: 1 },
+        participants: { select: { studentId: true }, take: 1 },
+        studentGroupId: true,
+        subjectId: true,
+      },
+    });
+    // A lesson that is gone (a hand edit removed it, a Generera replaced it) is not the omgång the dialog was shown: nothing is written.
+    if (rows.length !== lessonIds.length) throw stale();
+
+    const together = await this.togetherAmong(tx, academicYearId, rows);
+    const kept: FillReleaseResult['kept'] = [];
+    const handedOver: typeof rows = [];
+    let already = 0;
+    for (const row of rows) {
+      // The rule is `releaseKeptReason`'s, which Gör plats reads too when it says which locked lessons the button hands over (E20).
+      const reason = releaseKeptReason({ ...row, answersWithOthers: together.has(row.id) });
+      if (reason !== null) kept.push({ lessonId: row.id, reason });
+      else if (!row.isLocked && row.isGenerated) already += 1;
+      else handedOver.push(row);
+    }
+    if (handedOver.length === 0) return { released: 0, already, kept };
+
+    await beforeWrite?.();
+    await tx.masterLesson.updateMany({ where: { id: { in: handedOver.map((row) => row.id) }, academicYearId }, data: { isLocked: false, isGenerated: true } });
+    await this.masters.handedOverIn(tx, requireSchoolId(user), academicYearId, handedOver, user, mode);
+    return { released: handedOver.length, already, kept };
+  }
+
+  /** Which lessons of the named lessons' posts answer them only together (answeringTogether), from every lesson of those posts on the board and not from the named ones. */
+  private async togetherAmong(tx: PrismaClient, academicYearId: string, named: ReadonlyArray<{ studentGroupId: string; subjectId: string }>): Promise<Set<string>> {
+    const where = { academicYearId, studentGroupId: { in: [...new Set(named.map((row) => row.studentGroupId))] }, subjectId: { in: [...new Set(named.map((row) => row.subjectId))] } };
+    const lessons = await tx.masterLesson.findMany({
+      where: { ...where, isParked: false },
+      select: {
+        id: true,
+        studentGroupId: true,
+        subjectId: true,
+        teacherId: true,
+        startTime: true,
+        endTime: true,
+        recurrence: true,
+        startDate: true,
+        endDate: true,
+        isLocked: true,
+        isGenerated: true,
+        fromPlacement: true,
+        extraGroups: { select: { studentGroupId: true }, take: 1 },
+        participants: { select: { studentId: true }, take: 1 },
+      },
+    });
+    const posts = await tx.teachingRequirement.findMany({ where, select: { studentGroupId: true, subjectId: true, recurrence: true, startDate: true, endDate: true } });
+    return answeringTogether(lessons, posts);
   }
 }

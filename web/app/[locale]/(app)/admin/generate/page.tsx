@@ -760,6 +760,12 @@ export default function GeneratePage() {
    * gateway before them sends no field, which is none.
    */
   const notes = job?.notes ?? [];
+  /*
+   * Two locked lessons that already leave a night short are no wish that gave way: the run made the night no shorter, and says which
+   * it is under a heading of its own.
+   */
+  const lockedNights = notes.filter((note) => note.code === "TEACHER_REST_SHORT_BY_LOCKS");
+  const wishNotes = notes.filter((note) => note.code !== "TEACHER_REST_SHORT_BY_LOCKS");
   /**
    * A schemaförslag applied over the year since this run: the grundschema is
    * the candidate's now, and the notes describe a timetable that is gone — a
@@ -1342,6 +1348,16 @@ export default function GeneratePage() {
             </p>
           ) : null}
 
+          {/* The other way on after a time-out (F1c): the board lays the lessons one at a time, itself. */}
+          {solverStatus === "TIMEOUT" ? (
+            <p className="max-w-prose text-sm text-foreground" data-testid="generate-first-schedule" data-writes="SCHEMALAGGNING">
+              {t("firstScheduleOffer")}{" "}
+              <Link href={`${boardHref}${boardHref.includes("?") ? "&" : "?"}first=1`} className="font-medium underline underline-offset-4">
+                {t("firstScheduleLink")}
+              </Link>
+            </p>
+          ) : null}
+
           {offersBestEffort ? (
             <p className="max-w-prose text-sm text-foreground">
               {t("bestEffortOffer")}{" "}
@@ -1416,7 +1432,7 @@ export default function GeneratePage() {
             through engineText, so it reads in the reader's language and
             falls back to the gateway's English like every refusal above.
           */}
-          {job.status === "SUCCEEDED" && notes.length > 0 && appliedSince ? (
+          {job.status === "SUCCEEDED" && wishNotes.length > 0 && appliedSince ? (
             <section aria-labelledby="last-run-notes" className="space-y-2">
               <h3 id="last-run-notes" className="text-sm font-semibold">
                 {t("notesTitle")}
@@ -1437,7 +1453,7 @@ export default function GeneratePage() {
                 ) : null}
               </p>
             </section>
-          ) : job.status === "SUCCEEDED" && notes.length > 0 ? (
+          ) : job.status === "SUCCEEDED" && wishNotes.length > 0 ? (
             <section aria-labelledby="last-run-notes" className="space-y-2">
               <h3 id="last-run-notes" className="text-sm font-semibold">
                 {t("notesTitle")}
@@ -1454,7 +1470,25 @@ export default function GeneratePage() {
                   (a run stored before the names) draws nothing rather than
                   an empty line.
                 */}
-                {notes.map((note, index) => (
+                {wishNotes.map((note, index) => (
+                  <li key={index}>
+                    <p>{engineText(note)}</p>
+                    {note.resourceNames && note.resourceNames.length > 0 ? (
+                      <p className="font-medium">{note.resourceNames.join(", ")}</p>
+                    ) : null}
+                  </li>
+                ))}
+              </ul>
+            </section>
+          ) : null}
+          {job.status === "SUCCEEDED" && lockedNights.length > 0 && !appliedSince ? (
+            <section aria-labelledby="last-run-locked-nights" className="space-y-2">
+              <h3 id="last-run-locked-nights" className="text-sm font-semibold">
+                {t("lockedNightsTitle")}
+              </h3>
+              <p className="max-w-prose text-sm text-muted-foreground">{t("lockedNightsHint")}</p>
+              <ul className="list-disc space-y-1 pl-5 text-sm">
+                {lockedNights.map((note, index) => (
                   <li key={index}>
                     <p>{engineText(note)}</p>
                     {note.resourceNames && note.resourceNames.length > 0 ? (

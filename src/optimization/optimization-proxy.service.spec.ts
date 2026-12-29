@@ -1292,6 +1292,23 @@ describe('OptimizationProxyService', () => {
     });
   });
 
+  describe('persistMasterLessons — a whole school’s week', () => {
+    beforeEach(() => {
+      tx.teachingRequirement.findMany.mockResolvedValue([]);
+      tx.masterLesson.deleteMany.mockResolvedValue({ count: 0 });
+      tx.calendarLesson.deleteMany.mockResolvedValue({ count: 0 });
+      tx.school.findUnique.mockResolvedValue({ timezone: 'Europe/Stockholm' });
+    });
+
+    it('writes the lessons in pieces of 250 rows (docs/DEPLOYMENT.md §5.5), every one of them', async () => {
+      await persist({ status: 'OPTIMAL', lessons: Array.from({ length: 260 }, () => placement()) }, oneRequirement(260));
+
+      const sizes = (tx.masterLesson.createMany.mock.calls as [{ data: unknown[] }][]).map(([call]) => call.data.length);
+      expect(sizes).toEqual([250, 10]);
+      expect(written()).toHaveLength(260);
+    });
+  });
+
   describe("persistMasterLessons — the sweep starts on the school's today", () => {
     beforeEach(() => {
       tx.teachingRequirement.findMany.mockResolvedValue([]);
@@ -1494,6 +1511,23 @@ describe('OptimizationProxyService', () => {
 
       expect((error as HttpException).getStatus()).toBe(409);
       expect(bodyOf(error)).toMatchObject({ code: 'SCHEDULE_BUSY' });
+      expect(tx.calendarLesson.deleteMany).not.toHaveBeenCalled();
+      expect(tx.masterLesson.deleteMany).not.toHaveBeenCalled();
+      expect(tx.masterLesson.createMany).not.toHaveBeenCalled();
+    });
+
+    it('refuses 409 FIRST_SCHEDULE_RUNNING, asked under the year lock, while Lägg ett första schema holds the year', async () => {
+      tx.firstScheduleRun.count.mockResolvedValue(1);
+
+      const error = await persist({ status: 'FEASIBLE', lessons: [] }).catch((thrown: unknown) => thrown);
+
+      expect((error as HttpException).getStatus()).toBe(409);
+      expect(bodyOf(error)).toMatchObject({ code: 'FIRST_SCHEDULE_RUNNING' });
+      // A live lease alone holds the write off.
+      expect(tx.firstScheduleRun.count).toHaveBeenCalledWith({
+        where: { academicYearId: ACADEMIC_YEAR, status: { in: ['PENDING', 'RUNNING', 'STOPPING'] }, leaseUntil: { gt: expect.any(Date) } },
+      });
+      expect(tx.firstScheduleRun.count.mock.invocationCallOrder[0]!).toBeGreaterThan(tx.$executeRaw.mock.invocationCallOrder[1]!);
       expect(tx.calendarLesson.deleteMany).not.toHaveBeenCalled();
       expect(tx.masterLesson.deleteMany).not.toHaveBeenCalled();
       expect(tx.masterLesson.createMany).not.toHaveBeenCalled();
@@ -2930,6 +2964,34 @@ describe('OptimizationProxyService', () => {
         }),
       );
 
+    describe('a handed-over post (V2b1)', () => {
+      it('sends every fixed lesson with the teacher who has it in those weeks, not the successor the post is counted by', async () => {
+        const SUCCESSOR = '44444444-aaaa-4aaa-8aaa-444444444445';
+        const UNTIL = new Date('2026-11-01T00:00:00.000Z');
+        const FROM = new Date('2026-11-02T00:00:00.000Z');
+        // The leaver has the post's Tuesday until the date and another class's lesson at the same time from it: two different weeks, no clash.
+        arrange({
+          requirements: [requirement({ teacherId: SUCCESSOR, lessonsPerWeek: 2, _count: { handoverPosts: 1 } })],
+          lockedLessons: [
+            lockedLesson({ id: 'before', endDate: UNTIL }),
+            lockedLesson({ id: 'after', teacherId: SUCCESSOR, startDate: FROM }),
+            lockedLesson({ id: 'other', subjectId: '22222222-aaaa-4aaa-8aaa-222222222223', studentGroupId: EXTRA_GROUP_ID, startDate: FROM }),
+          ],
+        });
+        tx.teacherHandoverPost.findMany.mockResolvedValue([
+          { requirementId: REQ_ID, fromDate: FROM, fromTeacherId: TEACHER_ID, toTeacherId: SUCCESSOR, beforeTeacherId: TEACHER_ID, beforeCoTeacherId: null, shares: [] },
+        ]);
+        echoEngine();
+
+        await service.triggerScheduling(ACADEMIC_YEAR, testUser());
+
+        const [before, after, other] = postedPayload().fixedLessons!;
+        expect(before!.teacherId).not.toBe(after!.teacherId);
+        expect(before!.teacherId).toBe(other!.teacherId);
+        expect(postedPayload().requirements.map((entry) => entry.teacherId)).toEqual([after!.teacherId]);
+      });
+    });
+
     describe('Restid i generatorn', () => {
       const SITE_N = '55555555-aaaa-4aaa-8aaa-555555555551';
       const SITE_S = '55555555-aaaa-4aaa-8aaa-555555555552';
@@ -3660,6 +3722,80 @@ describe('OptimizationProxyService', () => {
       await service.triggerScheduling(ACADEMIC_YEAR, testUser());
 
       expect(postedPayload().requirements[0].lessonsPerWeek).toBe(3);
+    });
+
+    it('tells the check before a run which kept lessons it lays the post beside, and counts what it sends as before', async () => {
+      arrange({
+        requirements: [requirement({ subject: { requiredRoomTypeId: 'room-type-lab', name: 'Fysik' } })],
+        groups: [{ id: GROUP_ID, gradeLevel: 7, kind: 'CLASS', halfOfId: null, replacesSubjectId: null, name: '7A' }],
+        lockedLessons: [
+          // Every week: it covers, and one lesson fewer is sent.
+          lockedLesson(),
+          // The odd weeks only, and only the autumn: neither covers.
+          lockedLesson({ id: 'locked-2', dayOfWeek: 4, recurrence: 'ODD_WEEKS' }),
+          lockedLesson({ id: 'locked-3', dayOfWeek: 3, endDate: new Date('2025-12-19T00:00:00.000Z') }),
+        ],
+      });
+
+      const prepared = await service.prepareSchedule(tx as unknown as PrismaClient, ACADEMIC_YEAR, testUser());
+
+      if (!prepared.ready) throw new Error('refused');
+      expect(prepared.payload.requirements.map((entry) => entry.lessonsPerWeek)).toEqual([2]);
+      expect(prepared.besidePosts).toEqual([
+        {
+          groupName: '7A',
+          subjectName: 'Fysik',
+          lessons: [
+            { dayOfWeek: 3, startTime: '08:00', endTime: '09:00', recurrence: 'ALL_WEEKS', from: null, to: '2025-12-19' },
+            { dayOfWeek: 4, startTime: '08:00', endTime: '09:00', recurrence: 'ODD_WEEKS', from: null, to: null },
+          ],
+        },
+      ]);
+    });
+
+    it('names no lesson whose weeks lie outside the läsår, and the posts in the order of their names', async () => {
+      const other = '99999999-9999-4999-8999-999999999991';
+      arrange({
+        requirements: [
+          requirement({ subject: { requiredRoomTypeId: 'room-type-lab', name: 'Fysik' } }),
+          requirement({ id: '99999999-9999-4999-8999-999999999992', studentGroupId: other, subject: { requiredRoomTypeId: 'room-type-lab', name: 'Fysik' } }),
+        ],
+        groups: [
+          { id: GROUP_ID, gradeLevel: 7, kind: 'CLASS', halfOfId: null, replacesSubjectId: null, name: '7B' },
+          { id: other, gradeLevel: 7, kind: 'CLASS', halfOfId: null, replacesSubjectId: null, name: '7A' },
+        ],
+        lockedLessons: [
+          lockedLesson({ id: 'locked-1', dayOfWeek: 2, recurrence: 'ODD_WEEKS' }),
+          // After the läsår has ended.
+          lockedLesson({ id: 'locked-2', dayOfWeek: 4, startDate: new Date('2026-09-01T00:00:00.000Z') }),
+          lockedLesson({ id: 'locked-3', dayOfWeek: 5, studentGroupId: other, recurrence: 'EVEN_WEEKS' }),
+        ],
+      });
+      tx.academicYear.findUnique.mockResolvedValue({ startDate: new Date('2025-08-18T00:00:00.000Z'), endDate: new Date('2026-06-12T00:00:00.000Z') } as never);
+
+      const prepared = await service.prepareSchedule(tx as unknown as PrismaClient, ACADEMIC_YEAR, testUser());
+
+      if (!prepared.ready) throw new Error('refused');
+      expect(prepared.besidePosts.map((post) => [post.groupName, post.lessons.map((lesson) => lesson.dayOfWeek)])).toEqual([
+        ['7A', [5]],
+        ['7B', [2]],
+      ]);
+    });
+
+    it('tells it nothing where every kept lesson covers its post, or is a half of one that does', async () => {
+      arrange({
+        lockedLessons: [
+          lockedLesson(),
+          lockedLesson({ id: 'locked-2', dayOfWeek: 3, endDate: new Date('2025-12-18T00:00:00.000Z') }),
+          lockedLesson({ id: 'locked-3', dayOfWeek: 3, startDate: new Date('2025-12-19T00:00:00.000Z') }),
+        ],
+      });
+
+      const prepared = await service.prepareSchedule(tx as unknown as PrismaClient, ACADEMIC_YEAR, testUser());
+
+      if (!prepared.ready) throw new Error('refused');
+      expect(prepared.payload.requirements.map((entry) => entry.lessonsPerWeek)).toEqual([1]);
+      expect(prepared.besidePosts).toEqual([]);
     });
 
     it('lets a locked lesson matching the requirement period cancel a lesson', async () => {
@@ -5465,6 +5601,15 @@ describe('OptimizationProxyService', () => {
           ]),
         );
         expect(written()).toHaveLength(8);
+
+        // Tillämpa and *Skriv in det* come through here, and neither replaces the week while Lägg ett första schema holds the year: no version is saved either.
+        tx.masterLesson.createMany.mockClear();
+        (input.snapshot.versions.snapshotInTransaction as jest.Mock).mockClear();
+        tx.firstScheduleRun.count.mockResolvedValueOnce(1);
+        const held = await service.applyCandidateWrite(tx as unknown as PrismaClient, input).catch((thrown: unknown) => thrown);
+        expect(bodyOf(held)).toMatchObject({ code: 'FIRST_SCHEDULE_RUNNING' });
+        expect(input.snapshot.versions.snapshotInTransaction).not.toHaveBeenCalled();
+        expect(tx.masterLesson.createMany).not.toHaveBeenCalled();
 
         // A candidate stored without the spring is not the answer the demand asks for.
         tx.masterLesson.createMany.mockClear();
@@ -10915,6 +11060,51 @@ describe('OptimizationProxyService', () => {
 
           expect(days!.subjectIds).toEqual([]);
           expect(days!.params).toEqual({ limit: 'cccccccc-3333-4333-8333-cccccccccccc' });
+        });
+      });
+
+      describe('the nights the locked lessons already break', () => {
+        const at = (clock: string): Date => new Date(`1970-01-01T${clock}:00.000Z`);
+        // The teacher's, until 20:00 on Monday, and lockedLesson()'s from 08:00 on Tuesday: twelve hours between them.
+        const lateMonday = (more: Record<string, unknown> = {}) => lockedLesson({ id: 'locked-late', dayOfWeek: 1, startTime: at('19:00'), endTime: at('20:00'), ...more });
+        const notesOf = async (locks: ReturnType<typeof lockedLesson>[], minDailyRestMinutes: number | null) => {
+          arrange({ lockedLessons: locks, workRules: [workRule({ minDailyRestMinutes })] });
+          echoEngine();
+          return (await service.triggerScheduling(ACADEMIC_YEAR, testUser())).notes!;
+        };
+
+        it('says which night of whom, read off the locks the engine was given', async () => {
+          expect(await notesOf([lateMonday(), lockedLesson()], 13 * 60)).toEqual([
+            expect.objectContaining({
+              code: 'TEACHER_REST_SHORT_BY_LOCKS',
+              params: { day: 1, weeks: 'ALL', minutes: 780 },
+              resourceIds: [WORK_RULE_ID],
+              resourceNames: [],
+              subjectIds: [TEACHER_ID],
+            }),
+          ]);
+        });
+
+        it('counts a lock the teacher co-teaches, in the weeks it is there', async () => {
+          const notes = await notesOf([lateMonday({ teacherId: CO_TEACHER, coTeacherId: TEACHER_ID, recurrence: 'ODD_WEEKS' }), lockedLesson()], 13 * 60);
+          expect(notes.map((note) => note.params)).toEqual([{ day: 1, weeks: 'ODD', minutes: 780 }]);
+        });
+
+        it('says nothing of an evening and a morning that are never in the same week', async () => {
+          const day = (iso: string): Date => new Date(`${iso}T00:00:00.000Z`);
+          // The evening ends with the autumn and the morning begins with the spring: both are locks of the läsår, no week holds both.
+          expect(await notesOf([lateMonday({ startDate: null, endDate: day('2026-10-02') }), lockedLesson({ startDate: day('2026-11-02'), endDate: null })], 13 * 60)).toEqual([]);
+        });
+
+        it('says nothing of a week that was not laid: the line says the week is', async () => {
+          arrange({ lockedLessons: [lateMonday(), lockedLesson()], workRules: [workRule({ minDailyRestMinutes: 13 * 60 })] });
+          http.post.mockImplementation((_url: string, payload: any) => of({ data: { requestId: payload.requestId, status: 'INFEASIBLE', lessons: [] } }));
+          expect((await service.triggerScheduling(ACADEMIC_YEAR, testUser())).notes).toEqual([]);
+        });
+
+        it('says nothing where the locks keep the rest, or the rule asks none', async () => {
+          expect(await notesOf([lateMonday(), lockedLesson()], 12 * 60)).toEqual([]);
+          expect(await notesOf([lateMonday(), lockedLesson()], null)).toEqual([]);
         });
       });
 

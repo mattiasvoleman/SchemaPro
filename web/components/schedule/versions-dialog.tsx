@@ -32,6 +32,7 @@ import { problemSentence } from "@/lib/problem-sentences";
 import { useProblemCodes } from "@/lib/use-problem-codes";
 import { useRestoreCheck } from "@/lib/restore-check";
 import { useDirectReachAsk } from "@/lib/use-direct-reach-ask";
+import { firstSentences, warningText } from "@/lib/staffing-warnings";
 import { hasVisibleName, versionLabel } from "@/lib/version-name";
 import { aspectsOf, classOf, countsOf, diffLessons, KIND_ORDER, placeOf, type Aspect, type DiffEntry, type DiffLesson } from "@/lib/version-diff";
 import type { LessonRecurrence, MasterLesson, Person, Room, Subject } from "@/lib/types";
@@ -153,8 +154,15 @@ function RestoreCheckNotice({ versionId }: { versionId: string | null }) {
   }
   // An answer that is not the check's (a gateway that answers the route with something else) is no answer.
   if (!data || typeof data.breaking !== "number" || !Array.isArray(data.listed)) return null;
+  // The question says that the restore can be taken back, which is true of the lessons and not of the calendar rows this one takes (g799b).
+  const takes = data.takesCalendarLessons === true ? <p className="text-sm font-medium">{t("versionRestoreTakesCalendar")}</p> : null;
   if (data.breaking === 0) {
-    return <p className="text-sm text-muted-foreground">{t("versionRestoreCheckClean")}</p>;
+    return (
+      <>
+        {takes}
+        <p className="text-sm text-muted-foreground">{t("versionRestoreCheckClean")}</p>
+      </>
+    );
   }
   const named = Object.entries(data.byReason ?? {}).filter((entry): entry is [string, number] => typeof entry[1] === "number");
   named.sort((a, b) => {
@@ -163,6 +171,8 @@ function RestoreCheckNotice({ versionId }: { versionId: string | null }) {
   });
   const rules = named.map(([reason, count]) => t("versionRestoreCheckRule", { reason, count })).join(", ");
   return (
+    <>
+    {takes}
     <Notice tone="warning" title={t("versionRestoreCheckTitle", { breaking: data.breaking, asked: data.asked })}>
       <p>{t("versionRestoreCheckBody")}</p>
       {rules ? <p className="mt-1">{t("versionRestoreCheckRules", { rules })}</p> : null}
@@ -188,6 +198,7 @@ function RestoreCheckNotice({ versionId }: { versionId: string | null }) {
       </ul>
       {data.listed.length < data.breaking ? <p className="mt-2">{t("versionRestoreCheckMore", { count: data.breaking - data.listed.length })}</p> : null}
     </Notice>
+    </>
   );
 }
 
@@ -261,6 +272,8 @@ export function VersionsDialog({
 }: VersionsDialogProps) {
   const t = useTranslations("timetable");
   const tDays = useTranslations("days");
+  const tEngine = useTranslations("engineMessages");
+  const tCommon = useTranslations("common");
   const locale = useLocale();
   /** When a version was saved, in the app's language — not the browser's. */
   const savedAt = useMemo(
@@ -297,6 +310,8 @@ export function VersionsDialog({
   const [confirmingId, setConfirmingId] = useState<string | null>(null);
   /** The restore the gateway refused for the lessons somebody had worked on that it would take (409 RESTORE_LOSES_HAND_WORK), with its numbers: the second question. */
   const [handWork, setHandWork] = useState<{ id: string; removed: number; moved: number; handChanged: number; lapsed: number } | null>(null);
+  /** What the last restore was told of the week it put back, every sentence: the toast says three and is gone in twelve seconds. */
+  const [restoredWarnings, setRestoredWarnings] = useState<string[]>([]);
   /** The version a delete is asked about: nothing is deleted before the reader has said yes. */
   const [deletingId, setDeletingId] = useState<string | null>(null);
   // A comparison belongs to the läsår it was picked in. The dialog stays
@@ -314,6 +329,7 @@ export function VersionsDialog({
     setConfirmingId(null);
     setHandWork(null);
     setDeletingId(null);
+    setRestoredWarnings([]);
   }
   // A version that is deleted (here or in another tab) is no longer a comparison: its detail stays in the query cache, and the dialog would go on saying
   // "changes since" a version that is gone, or beside a list that already shows the grid.
@@ -375,12 +391,15 @@ export function VersionsDialog({
   const calendarText = (result: RestoreResult): string | undefined => {
     const moved = result.calendar?.moved ?? 0;
     const removed = result.calendar?.removed ?? 0;
-    if (moved === 0 && removed === 0) return undefined;
+    // A restore lays no row: the lessons it put on the board that the calendar does not have are the publication's to lay.
+    const unlaid = result.calendar?.unlaid ?? 0;
+    const waiting = unlaid > 0 ? t("versionRestoredUnlaid", { count: unlaid }) : "";
+    if (moved === 0 && removed === 0) return waiting || undefined;
     const kind = moved > 0 && removed > 0 ? "both" : moved > 0 ? "moved" : "removed";
     // And how many people were told of it (g531 L-4): the restore reaches pupils and guardians, and the one who restored is the one who wants to know how many.
     // A gateway from before the notice leaves `told` out, and none is said then.
     const told = result.calendar?.told ?? 0;
-    return [t("versionRestoredCalendar", { kind, moved, removed }), told > 0 ? t("versionRestoredTold", { count: told }) : ""].filter(Boolean).join(" ");
+    return [t("versionRestoredCalendar", { kind, moved, removed }), told > 0 ? t("versionRestoredTold", { count: told }) : "", waiting].filter(Boolean).join(" ");
   };
 
   /**
@@ -394,7 +413,15 @@ export function VersionsDialog({
       setConfirmingId(null);
       setHandWork(null);
       onRestored(); // full replace — the local command stack no longer applies
-      toast.success(t("versionRestored", { count: result.restoredLessons }), { description: calendarText(result) });
+      // A restore is judged by nobody, so the gateway says what the restored week breaks that the week before did not: lunch breaks, rasts and the most lessons a day.
+      // A lesson on a rast is said in words of its own here: the catalogue's sentence is about the one lesson a reader has just laid, and this is a whole week.
+      const warnings = [
+        ...new Set((result.warnings ?? []).map((warning) => (warning.code === "LESSON_ON_RAST" ? t("versionRestoredOnRast", warning.params) : warningText(tEngine, warning)))),
+      ];
+      const said = firstSentences(warnings, (count) => tCommon("andMore", { count }));
+      setRestoredWarnings(warnings);
+      if (said.length === 0) toast.success(t("versionRestored", { count: result.restoredLessons }), { description: calendarText(result) });
+      else toast.warning(t("versionRestored", { count: result.restoredLessons }), { description: [calendarText(result), ...said].filter(Boolean).join(" "), duration: 12_000 });
     } catch (error) {
       setConfirmingId(null);
       setHandWork(null);
@@ -669,7 +696,13 @@ export function VersionsDialog({
   );
 
   return (
-    <Dialog open={open} onOpenChange={onOpenChange}>
+    <Dialog
+      open={open}
+      onOpenChange={(next) => {
+        if (!next) setRestoredWarnings([]);
+        onOpenChange(next);
+      }}
+    >
       <DialogContent
         className="max-w-lg"
         // Escape lets a rename be, and only that: Radix listens on the document before the field does, so a field's own handler cannot keep the whole dialog from closing.
@@ -683,6 +716,16 @@ export function VersionsDialog({
           <DialogTitle>{t("versionsTitle")}</DialogTitle>
           <DialogDescription>{t("versionsBody")}</DialogDescription>
         </DialogHeader>
+        {restoredWarnings.length > 0 ? (
+          <div role="status" className="rounded-md border p-3 text-sm">
+            <p className="font-medium">{t("versionRestoredWarnings")}</p>
+            <ul tabIndex={0} aria-label={t("versionRestoredWarnings")} className="mt-1 max-h-40 space-y-1 overflow-y-auto">
+              {restoredWarnings.map((text) => (
+                <li key={text}>{text}</li>
+              ))}
+            </ul>
+          </div>
+        ) : null}
         {history ? <HistoryList history={history} subjectById={subjectById} teacherById={teacherById} roomById={roomById} groupLabel={groupLabel} showError={showError} /> : null}
         <div className="flex gap-2" data-writes="SCHEMALAGGNING">
           {/* Named for a screen reader: the placeholder is an example, and

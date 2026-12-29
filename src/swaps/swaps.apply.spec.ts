@@ -1,4 +1,5 @@
 import { BadRequestException, ConflictException } from '@nestjs/common';
+import * as accessLog from '../access-log/access-log';
 import { BoardTrayService } from '../board-tray/board-tray.service';
 import * as layRoom from '../board-tray/lay-room';
 import * as roomLocks from '../calendar/room-locks';
@@ -6,11 +7,15 @@ import { MasterLessonsService } from '../calendar/master-lessons.service';
 import { holdLunchDays } from '../calendar/lunch-break-reads';
 import { propagateTemplateChange } from '../calendar/propagate-template';
 import { fakeTx, makeWorld, rowOf, SCHOOL, YEAR, type World } from './__fixtures__/swap-world';
+import { SwapContext, type WeekRuleBreach } from './swap-context';
+import { isSwapOfTwo, movesOfUnit } from './swap-make-room';
 import { readSwapData } from './swap-snapshot';
 import type { SwapLesson, SwapMove } from './swap-types';
 import { SWAP_BREAKS_BOARD_RULE, SWAP_LOCKED, SWAP_SPLITS_PARALLEL, SWAP_STALE, SwapsService } from './swaps.service';
+import * as weekRules from './week-rules-of-a-write';
 
 jest.mock('./swap-snapshot', () => ({ readSwapData: jest.fn() }));
+jest.mock('../calendar/grundschema-state', () => ({ grundschemaState: jest.fn(async () => 'f'.repeat(32)) }));
 jest.mock('../calendar/lunch-break-reads', () => ({ ...jest.requireActual('../calendar/lunch-break-reads'), holdLunchDays: jest.fn(async () => undefined) }));
 jest.mock('../calendar/propagate-template', () => ({
   ...jest.requireActual('../calendar/propagate-template'),
@@ -168,6 +173,16 @@ describe('SwapsService.apply', () => {
   beforeEach(() => {
     (propagateTemplateChange as jest.Mock).mockClear();
     directReach.facts = [];
+  });
+
+  it('in a run (F1), offers no swap that moves a lesson frozen for it', async () => {
+    const { lesson, swap } = await aGoodSwap(world);
+    const other = swap.moves.find((move) => move.lessonId !== lesson.id)!.lessonId;
+    const { swaps } = build(world, applyTx(world).tx);
+    const movesOther = async (run?: { frozen: ReadonlySet<string> }) =>
+      (await swaps.suggest({ lessonId: lesson.id, limit: 50 }, user, run)).proposals.filter((proposal) => proposal.moves.some((move) => move.lessonId === other)).length;
+    expect(await movesOther()).toBeGreaterThan(0);
+    expect(await movesOther({ frozen: new Set([other]) })).toBe(0);
   });
 
   it('writes a proposal as one move: a safety version first, then every lesson, the calendar following, a log row each', async () => {
@@ -1000,6 +1015,60 @@ describe('SwapsService.apply: a swap of two marked lessons, and the moves that m
     expect(result.undo).toHaveLength(2);
   });
 
+  it('asks the lunch rule as of the person’s own change only for a pair of marked lessons, and as of a proposal otherwise (L1)', async () => {
+    const { lesson, swap } = await aGoodSwap(makeWorld({ seed: 7 }));
+    const partnerId = swap.moves.find((move) => move.lessonId !== lesson.id)!.lessonId;
+    const request = {
+      lessonId: lesson.id,
+      moves: swap.moves.map((move) => ({ lessonId: move.lessonId, from: { dayOfWeek: move.from.dayOfWeek, ...clock(move.from) }, to: { dayOfWeek: move.to.dayOfWeek, ...clock(move.to) } })),
+    };
+    const asked = jest.spyOn(SwapContext.prototype, 'boardVerdict');
+    try {
+      const world = makeWorld({ seed: 7 });
+      await build(world, applyTx(world).tx).swaps.apply({ ...request, alsoPicked: [partnerId] }, user);
+      expect(asked.mock.calls.map((call) => call[1])).toEqual([true]);
+      asked.mockClear();
+      await build(world, applyTx(world).tx).swaps.apply(request, user);
+      expect(asked.mock.calls.map((call) => call[1])).toEqual([false]);
+      // Naming a second lesson is not enough (g784 LÅG 7): the partner goes somewhere else than to the picked one's start, so the set is no swap of the two and is judged as a proposal.
+      asked.mockClear();
+      const elsewhere = {
+        ...request,
+        moves: request.moves.map((move) => (move.lessonId === partnerId ? { ...move, to: { dayOfWeek: move.to.dayOfWeek === 5 ? 4 : 5, startTime: move.to.startTime, endTime: move.to.endTime } } : move)),
+      };
+      await build(world, applyTx(world).tx)
+        .swaps.apply({ ...elsewhere, alsoPicked: [partnerId] }, user)
+        .catch(() => undefined);
+      expect(asked.mock.calls.map((call) => call[1])).toEqual([false]);
+      // The moves that make room for a brick are the machine's, whatever a request says was picked (g784 LÅG 10, W03).
+      asked.mockClear();
+      await build(world, applyTx(world).tx)
+        .swaps.apply({ ...request, alsoPicked: [partnerId], forBrick: true }, user)
+        .catch(() => undefined);
+      expect(asked.mock.calls.map((call) => call[1])).toEqual([false]);
+    } finally {
+      asked.mockRestore();
+    }
+  });
+
+  it('is a swap of two only as each takes the other’s start, with no third lesson and no other room', async () => {
+    const world = makeWorld({ seed: 7 });
+    const { lesson, swap } = await aGoodSwap(world);
+    const partnerId = swap.moves.find((move) => move.lessonId !== lesson.id)!.lessonId;
+    const { unitOf } = new SwapContext(world.data);
+    const moves = [...movesOfUnit(unitOf.get(lesson.id)!, unitOf.get(partnerId)!.slot), ...movesOfUnit(unitOf.get(partnerId)!, unitOf.get(lesson.id)!.slot)];
+    expect(isSwapOfTwo(unitOf, moves, lesson.id, partnerId)).toBe(true);
+    expect(isSwapOfTwo(unitOf, moves, partnerId, lesson.id)).toBe(true);
+    const third = world.data.lessons.find((l) => l.id !== lesson.id && l.id !== partnerId)!;
+    const stays = { dayOfWeek: third.dayOfWeek, startMinutes: third.startMinutes, endMinutes: third.endMinutes };
+    expect(isSwapOfTwo(unitOf, [...moves, { lessonId: third.id, from: stays, to: stays }], lesson.id, partnerId)).toBe(false);
+    expect(isSwapOfTwo(unitOf, moves.slice(1), lesson.id, partnerId)).toBe(false);
+    expect(isSwapOfTwo(unitOf, moves.map((move) => (move.lessonId === partnerId ? { ...move, room: { from: 'a', to: 'b' } } : move)), lesson.id, partnerId)).toBe(false);
+    expect(isSwapOfTwo(unitOf, moves.map((move) => (move.lessonId === partnerId ? { ...move, to: { ...move.to, startMinutes: move.to.startMinutes + 5 } } : move)), lesson.id, partnerId)).toBe(false);
+    expect(isSwapOfTwo(unitOf, moves, lesson.id, lesson.id)).toBe(false);
+    expect(isSwapOfTwo(unitOf, moves, lesson.id, 'no-such-lesson')).toBe(false);
+  });
+
   it('refuses a named lesson that is not among the moves, before anything is read', async () => {
     const world = makeWorld({ seed: 7 });
     const { lesson, swap } = await aGoodSwap(world);
@@ -1327,7 +1396,7 @@ describe('SwapsService.apply: a lesson that moves also changes room (E5a, Annan 
     const world = makeWorld({ seed: 7 });
     const [mover] = world.data.lessons as [SwapLesson];
     const made = withRooms(world);
-    const layIn = jest.spyOn(BoardTrayService.prototype, 'layIn').mockResolvedValue({ id: 'laid-1' } as never);
+    const layIn = jest.spyOn(BoardTrayService.prototype, 'layIn').mockResolvedValue({ lesson: { id: 'laid-1' }, noRoom: false } as never);
     const move = { lessonId: mover.id, from: { dayOfWeek: mover.dayOfWeek, ...clock(mover) }, to: { dayOfWeek: 5, startTime: '19:00', endTime: '20:00' }, room: { from: mover.roomId!, to: 'r6' } };
     const lay = { academicYearId: YEAR, postId: '11111111-1111-4111-8111-111111111111', minutes: 60, teacherId: null, partKey: 'abcdef0123456789', dayOfWeek: 3, startTime: '10:00', roomId: 'r5' };
     await build(world, made.tx).swaps.apply({ forBrick: true, lay, moves: [move] } as never, user);
@@ -1403,6 +1472,82 @@ describe('SwapsService.apply: the brick the moves made room for is laid in the s
   });
   afterEach(() => jest.restoreAllMocks());
 
+  it('answers what the year holds after a lay, which is what its Ångra asks the restore with; not for moves alone, and not in a run', async () => {
+    jest.spyOn(BoardTrayService.prototype, 'layIn').mockResolvedValue({ lesson: laidLesson, noRoom: false });
+    const apply = async (withLay: boolean, run?: never) => {
+      const world = makeWorld({ seed: 7 });
+      const [mover] = world.data.lessons as [SwapLesson];
+      const moves = [moveOf(mover, { dayOfWeek: 5, startMinutes: 19 * 60, endMinutes: 20 * 60 })];
+      const request = withLay ? { forBrick: true, lay, moves } : { lessonId: mover.id, moves };
+      return build(world, applyTx(world).tx).swaps.apply(request as never, user, run);
+    };
+    await expect(apply(true)).resolves.toMatchObject({ after: 'f'.repeat(32) });
+    await expect(apply(false)).resolves.not.toHaveProperty('after');
+    await expect(apply(true, { frozen: new Set(), versionId: 'version-of-the-run', record: jest.fn(async () => undefined) } as never)).resolves.not.toHaveProperty('after');
+  });
+
+  it('in a run (F1) saves no version of its own, answers with the run’s, and records the moved lessons and the laid brick after the lay, in the same transaction', async () => {
+    const world = makeWorld({ seed: 7 });
+    const [mover] = world.data.lessons as [SwapLesson];
+    const { tx, calls } = applyTx(world);
+    jest.spyOn(BoardTrayService.prototype, 'layIn').mockImplementation(async () => {
+      calls.push('lay');
+      return { lesson: laidLesson, noRoom: false };
+    });
+    const record = jest.fn(async () => void calls.push('record'));
+    const { swaps, snapshot } = build(world, tx);
+    const request = { forBrick: true, lay, moves: [moveOf(mover, { dayOfWeek: 5, startMinutes: 19 * 60, endMinutes: 20 * 60 })] };
+    const result = await swaps.apply(request as never, user, { frozen: new Set(), versionId: 'version-of-the-run', record });
+    expect(snapshot).not.toHaveBeenCalled();
+    expect(result.versionId).toBe('version-of-the-run');
+    expect(record).toHaveBeenCalledTimes(1);
+    expect(record).toHaveBeenCalledWith(tx, { laid: ['laid-1'], moved: [mover.id] });
+    expect(calls.indexOf('lay')).toBeLessThan(calls.indexOf('record'));
+  });
+
+  it('in a run (F1), records a write of moves alone too, and fails as a whole when the record fails', async () => {
+    const world = makeWorld({ seed: 7 });
+    const [mover] = world.data.lessons as [SwapLesson];
+    const request = { lessonId: mover.id, moves: [moveOf(mover, { dayOfWeek: 5, startMinutes: 19 * 60, endMinutes: 20 * 60 })] };
+    const record = jest.fn(async () => undefined);
+    const first = applyTx(world);
+    await build(world, first.tx).swaps.apply(request as never, user, { frozen: new Set(), versionId: 'version-of-the-run', record });
+    expect(record).toHaveBeenCalledWith(first.tx, { laid: [], moved: [mover.id] });
+    const failure = new Error('the run could not record');
+    const again = makeWorld({ seed: 7 });
+    const failing = jest.fn(async () => Promise.reject(failure));
+    await expect(build(again, applyTx(again).tx).swaps.apply(request as never, user, { frozen: new Set(), versionId: 'version-of-the-run', record: failing })).rejects.toBe(failure);
+  });
+
+  it('in a run, is SWAP_STALE for a move of a lesson frozen for it, and writes, lays and records nothing', async () => {
+    const world = makeWorld({ seed: 7 });
+    const [mover] = world.data.lessons as [SwapLesson];
+    const { tx, written } = applyTx(world);
+    const layIn = jest.spyOn(BoardTrayService.prototype, 'layIn').mockResolvedValue({ lesson: laidLesson, noRoom: false });
+    const record = jest.fn(async () => undefined);
+    const request = { forBrick: true, lay, moves: [moveOf(mover, { dayOfWeek: 5, startMinutes: 19 * 60, endMinutes: 20 * 60 })] };
+    await expect(build(world, tx).swaps.apply(request as never, user, { frozen: new Set([mover.id]), versionId: 'version-of-the-run', record })).rejects.toMatchObject({ response: { code: SWAP_STALE } });
+    expect(written).toHaveLength(0);
+    expect(layIn).not.toHaveBeenCalled();
+    expect(record).not.toHaveBeenCalled();
+  });
+
+  it('in a run, enters before it writes, and what the run refuses there writes, lays and records nothing', async () => {
+    const world = makeWorld({ seed: 7 });
+    const [mover] = world.data.lessons as [SwapLesson];
+    const { tx, written } = applyTx(world);
+    const layIn = jest.spyOn(BoardTrayService.prototype, 'layIn').mockResolvedValue({ lesson: laidLesson, noRoom: false });
+    const record = jest.fn(async () => undefined);
+    const refusal = new Error('Generera goes');
+    const enter = jest.fn(async () => Promise.reject(refusal));
+    const request = { forBrick: true, lay, moves: [moveOf(mover, { dayOfWeek: 5, startMinutes: 19 * 60, endMinutes: 20 * 60 })] };
+    await expect(build(world, tx).swaps.apply(request as never, user, { frozen: new Set(), versionId: 'version-of-the-run', enter, record })).rejects.toBe(refusal);
+    expect(enter).toHaveBeenCalledWith(tx);
+    expect(written).toHaveLength(0);
+    expect(layIn).not.toHaveBeenCalled();
+    expect(record).not.toHaveBeenCalled();
+  });
+
   it('writes the moves, then lays the brick through Att lägga’s own checks in the SAME transaction, and answers what was laid', async () => {
     const world = makeWorld({ seed: 7 });
     const [mover] = world.data.lessons as [SwapLesson];
@@ -1414,7 +1559,7 @@ describe('SwapsService.apply: the brick the moves made room for is laid in the s
     });
     const result = await build(world, tx).swaps.apply({ forBrick: true, lay, moves: [moveOf(mover, { dayOfWeek: 5, startMinutes: 19 * 60, endMinutes: 20 * 60 })] } as never, user);
     expect(layIn).toHaveBeenCalledTimes(1);
-    expect(layIn).toHaveBeenCalledWith(tx, lay, user);
+    expect(layIn).toHaveBeenCalledWith(tx, lay, user, true);
     // After the move it made room with, so that the hand edit's judge reads the room that was made.
     expect(calls.indexOf('write')).toBeGreaterThanOrEqual(0);
     expect(calls.indexOf('write')).toBeLessThan(calls.indexOf('lay'));
@@ -1486,4 +1631,158 @@ describe('SwapsService.apply: the brick the moves made room for is laid in the s
     expect(written).toHaveLength(0);
     expect(layIn).not.toHaveBeenCalled();
   });
+
+  const DAYS: WeekRuleBreach = { code: 'TEACHER_DAYS', teacherId: 't-shut', worse: { kind: 'WORK_DAYS', days: 4, max: 3 } };
+  const MINUTES: WeekRuleBreach = { code: 'TEACHER_DAY_MINUTES', teacherId: 't-shut', worse: { kind: 'DAILY_CAP', dayOfWeek: 5, minutes: 300, cap: 240 } };
+  const SPREAD: WeekRuleBreach = { code: 'DISTRIBUTION', groupId: 'c1', subjectId: 's1', worse: { kind: 'PER_DAY', dayOfWeek: 5, count: 2, max: 1 } };
+  const farAway = { dayOfWeek: 5, startMinutes: 19 * 60, endMinutes: 20 * 60 };
+  /** The teachers each read of a post named. */
+  const reads = (recorded: jest.SpyInstance) => recorded.mock.calls.map((call) => [call[1], [...(call[2] as Iterable<string>)]]);
+
+  it.each([DAYS, MINUTES, SPREAD])('asks the week of the moves and the brick as one, and takes the whole write back when it was made worse ($code)', async (breach) => {
+    jest.spyOn(BoardTrayService.prototype, 'layIn').mockResolvedValue({ lesson: laidLesson, noRoom: false });
+    const asked = jest.spyOn(weekRules, 'weekRulesBroughtByWrite').mockResolvedValue(breach);
+    const recorded = jest.spyOn(accessLog, 'recordRead').mockResolvedValue();
+    const world = makeWorld({ seed: 7 });
+    const [mover] = world.data.lessons as [SwapLesson];
+    const built = build(world, applyTx(world).tx);
+    await expect(built.swaps.apply({ forBrick: true, lay, moves: [moveOf(mover, farAway)] } as never, user)).rejects.toMatchObject({ response: { code: SWAP_BREAKS_BOARD_RULE, params: { rule: breach.code } } });
+    expect(asked.mock.calls[0]![3].map((written) => written.id)).toEqual([mover.id, 'laid-1']);
+    expect([...asked.mock.calls[0]![4].keys()]).toEqual([mover.id]);
+    // The number of days is the post's (HR data): a no that names it is a read, recorded beside the write that was taken back. Nothing else of the three is.
+    expect(reads(recorded)).toEqual(breach.code === 'TEACHER_DAYS' ? [['EMPLOYMENT', ['t-shut']]] : []);
+  });
+
+  /** The board's count refusing everything as `breach` would: what a school whose limit a move passes answers. */
+  const boardRefuses = (breach: WeekRuleBreach) =>
+    jest.spyOn(SwapContext.prototype, 'weekRulesPassedBy').mockImplementation(function (this: SwapContext) {
+      if (breach.code === 'TEACHER_DAYS') this.shutByDays.add(breach.teacherId);
+      return breach;
+    });
+
+  it.each([DAYS, MINUTES])('records the read when the board refuses the move itself at a teacher’s days, and only at the days ($code)', async (breach) => {
+    boardRefuses(breach);
+    const recorded = jest.spyOn(accessLog, 'recordRead').mockResolvedValue();
+    const world = makeWorld({ seed: 7 });
+    const [mover] = world.data.lessons as [SwapLesson];
+    const { tx, written } = applyTx(world);
+    await expect(build(world, tx).swaps.apply({ forBrick: true, moves: [moveOf(mover, farAway)] } as never, user)).rejects.toMatchObject({ response: { params: { rule: breach.code } } });
+    expect(written).toHaveLength(0);
+    expect(reads(recorded)).toEqual(breach.code === 'TEACHER_DAYS' ? [['EMPLOYMENT', ['t-shut']]] : []);
+  });
+
+  it.each([
+    ['a swap', {}],
+    ['room made', { makeRoom: { dayOfWeek: 2, startTime: '08:00' } }],
+  ])('records the read when the search for %s found nothing because a teacher’s days shut it', async (_what, ask) => {
+    boardRefuses(DAYS);
+    const recorded = jest.spyOn(accessLog, 'recordRead').mockResolvedValue();
+    const world = makeWorld({ seed: 7 });
+    const { tx } = applyTx(world);
+    // Gör plats reads the lesson with its names, which the apply's own reads do not.
+    Object.assign(tx.masterLesson, {
+      findUnique: jest.fn(async ({ where }: { where: { id: string } }) => {
+        const lesson = world.data.lessons.find((found) => found.id === where.id)!;
+        return { ...rowOf(lesson), isLocked: false, isParked: false, fromPlacement: false, subject: { name: lesson.subjectName }, studentGroup: { name: lesson.groupName }, extraGroups: [], participants: [] };
+      }),
+    });
+    const { swaps } = build(world, tx);
+    const found: unknown[] = [];
+    for (const lesson of world.data.lessons.slice(0, 6)) found.push(...(await swaps.suggest({ lessonId: lesson.id, ...ask } as never, user)).proposals);
+    expect(found).toEqual([]);
+    expect(reads(recorded)).toContainEqual(['EMPLOYMENT', ['t-shut']]);
+  });
 });
+
+
+/*
+ * Ångra of a proposed swap, where the week lacked a lunch break before the swap (g784). 7A's Monday window is 11:00-12:30 and the break 30 minutes. A lesson the generation laid and nobody has
+ * taken over (G) fills 11:00-12:00, so the break of the week as it stands hangs on 12:00-12:30, and Generera, which would lay G again, still has one.
+ */
+describe('SwapsService.apply: taking a swap back is the person\'s own change, and only that (L1)', () => {
+  const half = (startMinutes: number) => ({ dayOfWeek: 1, startMinutes, endMinutes: startMinutes + 30 });
+  const EIGHT = half(480);
+  const NINE = half(540);
+  const NOON = half(720);
+  const TWO = half(840);
+  const lessonAt = (id: string, slot: { dayOfWeek: number; startMinutes: number; endMinutes: number }, over: Partial<SwapLesson> = {}): SwapLesson => ({
+    id,
+    subjectId: 's1',
+    subjectName: 'Matematik',
+    studentGroupId: '7A',
+    groupName: '7A',
+    teacherId: `t-${id}`,
+    coTeacherId: null,
+    roomId: null,
+    ...slot,
+    recurrence: 'ALL_WEEKS',
+    startDate: null,
+    endDate: null,
+    isLocked: false,
+    isGenerated: true,
+    extraGroupIds: [],
+    studentIds: [],
+    ...over,
+  });
+  const logged = (slot: { startMinutes: number; endMinutes: number }, isLocked: boolean) => ({ dayOfWeek: 1, startTime: clockOf(slot.startMinutes), endTime: clockOf(slot.endMinutes), isLocked });
+  const moveOf = (lessonId: string, from: { dayOfWeek: number; startMinutes: number; endMinutes: number }, to: { dayOfWeek: number; startMinutes: number; endMinutes: number }) => ({
+    lessonId,
+    from: { dayOfWeek: from.dayOfWeek, startTime: clockOf(from.startMinutes), endTime: clockOf(from.endMinutes) },
+    to: { dayOfWeek: to.dayOfWeek, startTime: clockOf(to.startMinutes), endTime: clockOf(to.endMinutes) },
+  });
+
+  /** L stands at 08:00 where a swap put it and locked it; its log says where the swap found it. M stands at 14:00 and has no log. */
+  function afterTheSwap(found: { startMinutes: number; endMinutes: number }, lockedBefore = false) {
+    const lessons = [lessonAt('g', { dayOfWeek: 1, startMinutes: 660, endMinutes: 720 }), lessonAt('l', EIGHT, { isLocked: true }), lessonAt('m', TWO)];
+    const world = makeWorld({ seed: 3, classes: 0, perClass: 0, teachers: 1, rooms: 1, subjects: 1 });
+    world.data = {
+      ...world.data,
+      lessons,
+      posts: [],
+      blocks: [],
+      frames: [],
+      sittings: [],
+      constraints: [],
+      holds: [],
+      groups: [{ id: '7A', name: '7A', kind: 'CLASS', halfOfId: null, replacesSubjectId: null, gradeLevel: 7 }],
+      rosters: {
+        membersByGroup: new Map([['7A', new Set(['p1'])]]),
+        groupsByStudent: new Map([['p1', new Set(['7A'])]]),
+        homeMembers: [{ id: 'p1', studentGroupId: '7A' }],
+        homeClassOf: new Map([['p1', '7A']]),
+        gradeOfGroup: new Map([['7A', 7]]),
+        halfPairs: [],
+        unplacedShare: new Map(),
+      },
+      lunch: { start: 660, end: 750, minutes: 30 },
+    };
+    const log = (lessonId: string) => (lessonId === 'l' ? { action: 'UPDATE', before: logged(found, lockedBefore), after: logged(EIGHT, true) } : null);
+    return { world, ...applyTx(world, () => lessons, new Set(), new Map(), log) };
+  }
+
+  const lunchRefusal = { response: { code: SWAP_BREAKS_BOARD_RULE, params: { rule: 'LUNCH' } } };
+
+  it.each([
+    ['unlocked before the swap', false],
+    ['locked before the swap', true],
+  ])('lets a lesson go back to where the swap found it, though the week lacked the break then: %s', async (_name, lockedBefore) => {
+    const { world, tx, written } = afterTheSwap(NOON, lockedBefore);
+    await build(world, tx).swaps.apply({ lessonId: 'l', moves: [moveOf('l', EIGHT, NOON)] }, user);
+    expect(written).toHaveLength(1);
+  });
+
+  it('refuses the same move as LUNCH when the log does not say it is the way back', async () => {
+    // The swap found L at 09:00, so 12:00 is a new place for it.
+    const { world, tx, written } = afterTheSwap(NINE);
+    await expect(build(world, tx).swaps.apply({ lessonId: 'l', moves: [moveOf('l', EIGHT, NOON)] }, user)).rejects.toMatchObject(lunchRefusal);
+    expect(written).toHaveLength(0);
+  });
+
+  it('refuses, as LUNCH, one lesson taken back beside another moved into the window: the set is a proposal', async () => {
+    const { world, tx, written } = afterTheSwap(NINE);
+    const moves = [moveOf('l', EIGHT, NINE), moveOf('m', TWO, NOON)];
+    await expect(build(world, tx).swaps.apply({ lessonId: 'l', moves }, user)).rejects.toMatchObject(lunchRefusal);
+    expect(written).toHaveLength(0);
+  });
+});
+

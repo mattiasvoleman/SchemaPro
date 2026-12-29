@@ -238,6 +238,11 @@ export const SUBJECT_ACCESS: Readonly<Record<string, PersonTableDecision>> = {
   TeachingRequirementPlacements: dump(['teacherId']),
   // Släppt för motorn (20270226090000): who released a post, and when. The mark itself is the school's.
   TeachingRequirementReleases: dump(['releasedById']),
+  // Överlämningen (20270413090000): whom a teacher's posts and duties went to and from which date, and what a post was before. drivenBy (who pressed, a
+  // list with no key) is read as json: the administrator who pressed gets the run's row, and a colleague's id is taken out of another's.
+  TeacherHandovers: dump(['fromTeacherId', 'toTeacherId'], 'PEOPLE', [], ['drivenBy']),
+  TeacherHandoverPosts: dump(['fromTeacherId', 'toTeacherId', 'beforeTeacherId', 'beforeCoTeacherId']),
+  TeacherHandoverPostShares: dump(['teacherId']),
   MasterLessons: dump(['teacherId', 'coTeacherId']),
   Ss12000DutyLinks: dump(['userId']),
   SupervisionShifts: away(['userId']),
@@ -310,7 +315,8 @@ export const SUBJECT_ACCESS: Readonly<Record<string, PersonTableDecision>> = {
   PublicTimetableLinks: dump(['targetTeacherId', 'targetStudentId', 'createdByUserId']),
   PublicTimetableHidden: dump(['targetStudentId']),
   TimplanStatementPublications: dump(['publishedByUserId']),
-  TimetablePublications: dump(['publishedByUserId']),
+  // `gates` names colleagues by name and id, some for a limit of their post (PUB_TEACHER_DAY, HR data kept for a reader with HR-läs): not the publisher's to take out (GDPR art. 15.4).
+  TimetablePublications: withHidden(dump(['publishedByUserId']), ['gates']),
   CancellationBatches: dump(['createdByUserId', 'reversedByUserId']),
   ScheduleActivities: dump(['createdByUserId', 'removedByUserId']),
   Exams: dump(['createdByUserId']),

@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { HttpException, HttpStatus, Injectable, Logger } from '@nestjs/common';
 import type { PrismaClient } from '@prisma/client';
+import { recordRead } from '../access-log/access-log';
 import type { AuthenticatedUser } from '../auth/interfaces/authenticated-user.interface';
 import { clientGone } from '../common/utils/client-gone';
 import { requireSchoolId, requireUserId } from '../common/utils/request-context';
@@ -320,12 +321,18 @@ export class AskEngineService {
           const start = clockMinutes(entry.startTime);
           return { key: entry.key, dayOfWeek: entry.dayOfWeek, startMinutes: start, endMinutes: start + brick.minutes, roomId: entry.roomId ?? null };
         });
-        return this.fill.judgeLaid(tx, data, bricks, read2.laid, standingBricks);
+        const verdicts = await this.fill.judgeLaid(tx, data, bricks, read2.laid, standingBricks);
+        // A brick the limit of days refuses: the answer says so, and that is a read of the teacher's post.
+        const shutByDays = verdicts.refused.filter((entry) => entry.refusals.some((refusal) => refusal.reason === 'TEACHER_DAYS')).flatMap((entry) => [entry.brick.teacherId, entry.brick.coTeacherId]);
+        if (shutByDays.length > 0) await recordRead(tx, 'EMPLOYMENT', shutByDays.filter((id): id is string => id !== null && data.postLimited.has(id)), user.channel);
+        return verdicts;
       },
       { timeoutMs: askJudgeTimeoutMs(read2.laid.length) },
     );
     const refused = judged.refused.map((entry) => ({ brick: viewOf(entry.brick), refusals: entry.refusals }));
-    return this.answer(dto.academicYearId, basis, read.asked, 'LAID', response.status, judged.placed, read.left, refused, notAsked, [], [], heldAll.length, began, engineMs, [...holding.keys()], fixed);
+    // A held brick the judge's answer could not keep (judgeLaid) is not held: the page takes in what is named as held, and no more.
+    const unheld = new Set(judged.refused.map((entry) => keyOf(entry.brick)));
+    return this.answer(dto.academicYearId, basis, read.asked, 'LAID', response.status, judged.placed, read.left, refused, notAsked, [], [], heldAll.length, began, engineMs, [...holding.keys()].filter((key) => !unheld.has(key)), fixed);
   }
 
   /** The grundschema is the one the question was asked of (409 BOARD_FILL_STALE when it is not): read in a transaction of its own, with no lock. */

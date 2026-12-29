@@ -287,6 +287,14 @@ export const STUDENT_KEYS: readonly InventoryKey<StudentKeyKind>[] = [
   key('TeachingRequirementPlacements', ['teacherId', 'schoolId'], 'SET NULL', kept),
   // Släppt för motorn (20270226090000): who released a post. The post stays released, without them; that is the school's decision.
   key('TeachingRequirementReleases', ['releasedById', 'schoolId'], 'SET NULL', kept),
+  // Överlämningen (20270413090000): the run and the post's "before" stay, without the person.
+  key('TeacherHandovers', ['fromTeacherId', 'schoolId'], 'SET NULL', kept),
+  key('TeacherHandovers', ['toTeacherId', 'schoolId'], 'SET NULL', kept),
+  key('TeacherHandoverPosts', ['fromTeacherId', 'schoolId'], 'SET NULL', kept),
+  key('TeacherHandoverPosts', ['toTeacherId', 'schoolId'], 'SET NULL', kept),
+  key('TeacherHandoverPosts', ['beforeTeacherId', 'schoolId'], 'SET NULL', kept),
+  key('TeacherHandoverPosts', ['beforeCoTeacherId', 'schoolId'], 'SET NULL', kept),
+  key('TeacherHandoverPostShares', ['teacherId', 'schoolId'], 'SET NULL', kept),
   key('SupervisionCovers', ['decidedByUserId', 'schoolId'], 'SET NULL', kept),
   key('AckRequests', ['authorId', 'schoolId'], 'SET NULL', kept),
   // Klasslärarens schema (20270128090000): who appointed, who wrote a draft and who published it; the rows stay without them.
@@ -401,6 +409,9 @@ export const GROUP_BELOW: readonly BelowKey<GroupBelowKind>[] = [
     unlinked: 'a calendar lesson made from the grundschema is the group’s own, and goes by its own key (calendarLessons)',
   }),
   below('TeachingRequirements', 'TeachingRequirementShares', ['requirementId', 'schoolId'], 'CASCADE', onTheLessons),
+  // Överlämningen (20270413090000): what a post was before a handover's date goes with the post.
+  below('TeachingRequirements', 'TeacherHandoverPosts', ['requirementId', 'schoolId'], 'CASCADE', onTheLessons),
+  below('TeacherHandoverPosts', 'TeacherHandoverPostShares', ['handoverPostId', 'schoolId'], 'CASCADE', onTheLessons),
   // Förlagda poster (20270207090000): the day, time and room given to a post's lessons go with the post.
   below('TeachingRequirements', 'TeachingRequirementPlacements', ['requirementId', 'schoolId'], 'CASCADE', onTheLessons),
   // Släppt för motorn (20270226090000): the mark goes with the post.

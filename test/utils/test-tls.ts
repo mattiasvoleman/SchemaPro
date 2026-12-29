@@ -70,3 +70,12 @@ export function makeTestTls(): TestTls {
   };
   return cached;
 }
+
+/** A self-signed certificate for localhost and its RSA key of `bits` bits: 1024 is what OpenSSL's security level 2 (Node 24) refuses. */
+export function makeRsaPair(bits: number): { key: string; cert: string } {
+  const dir = mkdtempSync(join(tmpdir(), 'ss12000-rsa-'));
+  openssl(['genrsa', '-out', 'rsa.key', String(bits)], dir);
+  writeFileSync(join(dir, 'rsa.cnf'), ['[req]', 'distinguished_name = dn', 'prompt = no', '[dn]', 'CN = localhost', '[ext]', 'subjectAltName = DNS:localhost, IP:127.0.0.1', ''].join('\n'));
+  openssl(['req', '-new', '-x509', '-key', 'rsa.key', '-out', 'rsa.crt', '-days', '3650', '-config', 'rsa.cnf', '-extensions', 'ext'], dir);
+  return { key: readFileSync(join(dir, 'rsa.key'), 'utf8'), cert: readFileSync(join(dir, 'rsa.crt'), 'utf8') };
+}

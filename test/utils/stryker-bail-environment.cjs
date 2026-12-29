@@ -8,7 +8,7 @@
  * off by default, and of the tests that failed it reports the first). But Jest has no bail for a run started from code
  * (jest#11766), so Stryker's Jest runner (9.6.1) turns it off and every covering test is run for every mutant. The covering tests
  * of src/swaps/swap-make-room.ts take 63 s a mutant, which makes the file's 375 mutants at least 98 minutes for the four test
- * processes of a job that is cancelled at 90. Nearly all of it is one function, so it cannot be dealt in line ranges, and the dear
+ * processes of a job that was then cancelled at 90. Nearly all of it is one function, so it cannot be dealt in line ranges, and the dear
  * tests hold the answer to an exhaustive check, so they are not made smaller.
  *
  * THE VERDICT IS THE SAME, WITH TWO EXCEPTIONS (below). Stryker's runner calls a run an error when a spec crashed while it loaded, and otherwise the mutant is killed

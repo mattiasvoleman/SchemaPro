@@ -26,6 +26,7 @@ import { Input } from "@/components/ui/input";
 import { LoadError } from "@/components/ui/load-error";
 import { SectionCard } from "@/components/ui/section-card";
 import { Skeleton } from "@/components/ui/skeleton";
+import { withEnd, withStart, type FollowingClocks } from "@/lib/end-follows-start";
 import { apiErrorText } from "@/lib/api-error-text";
 
 /*
@@ -53,8 +54,9 @@ export default function TeacherRoomsPage() {
   // yesterday, and the date field would offer a day that has passed.
   const today = toDateString(new Date());
   const [date, setDate] = useState(today);
-  const [start, setStart] = useState("09:00");
-  const [end, setEnd] = useState("10:00");
+  // End follows Start (lib/end-follows-start.ts).
+  const [clocks, setClocks] = useState<FollowingClocks>({ startTime: "09:00", endTime: "10:00" });
+  const { startTime: start, endTime: end } = clocks;
   const [title, setTitle] = useState("");
   const [bookingRoomId, setBookingRoomId] = useState<string | null>(null);
   // The booking the confirmation is about stays set while the dialog closes,
@@ -181,7 +183,7 @@ export default function TeacherRoomsPage() {
             type="time"
             className="w-32 tabular-nums"
             value={start}
-            onChange={(e) => e.target.value && setStart(e.target.value)}
+            onChange={(e) => e.target.value && setClocks(withStart(clocks, e.target.value))}
           />
         </FilterField>
         <FilterField id="book-end" label={t("to")}>
@@ -192,7 +194,7 @@ export default function TeacherRoomsPage() {
             value={end}
             aria-invalid={!validWindow || undefined}
             aria-describedby={!validWindow ? "book-window-error" : undefined}
-            onChange={(e) => e.target.value && setEnd(e.target.value)}
+            onChange={(e) => e.target.value && setClocks(withEnd(clocks, e.target.value))}
           />
         </FilterField>
         <FilterField id="book-title" label={t("purpose")} className="min-w-48 flex-1">

@@ -33,6 +33,12 @@
  *           (utan sittningen sades ja); Möjliga tider stänger starten 11:30. En sittning av en annan årskurs eller en annan veckodag tar ingenting, en för kort för rasten räknas inte när klassen har en annan,
  *           och en klass vars sittning inte rymmer rasten alls får ingen skuld på lektionen ("låt stå");
  *   (lr-14) en sittning för veckodagen ersätter varje-dag-sittningen den dagen: tisdagens 11:00-11:40 gäller i stället för "alla dagar 12:00-12:30", så att lektionen som annars hade 12:00 kvar nekas.
+ *   (lr-16) Flera på en gång säger till om rasten som den står när HELA ändringen är gjord, inte om en som saknas mellan två av dess lektioner;
+ *   (lr-17) de vägar ingen domare går säger till: ett byte av två markerade, en återställd version, en ångrad massradering och Skriv in förläggningarna svarar med LUNCH_BREAK_TAKEN för dagen rasten försvann,
+ *           och ingen av dem skyller på en dag som redan saknade den;
+ *   (lr-19) rast som går i egna veckor sägs till om även när klassen redan saknade rast andra veckor;
+ *   (lr-15) de två läsarna av världen, den i minnet (byten) och den ur databasen (domaren, påfyllningen, publiceringen), svarar lika över slumpade skolor med datum och udda och jämna veckor
+ *           (probe-lunch-lasare.ts).
  *
  * Ett steg som faller skriver sin FAIL-rad och körningen går vidare. Utgångskoden är 1 för varje FAIL. En egen skola, i läsåret 2095/96.
  */
@@ -83,6 +89,11 @@ async function main(): Promise<void> {
     const app = await NestFactory.createApplicationContext(AppModule, { logger: ['error'] });
     try {
       await run(owner, app);
+      const { PrismaService } = await import('../../src/database/prisma.service');
+      const { readersAgree } = await import('./probe-lunch-lasare');
+      await check('(lr-15) the reader that holds the world in memory and the one that reads a weekday from the database answer alike, over random schools with dates and odd and even weeks (L1b)', async () => {
+        await readersAgree(owner, app.get(PrismaService));
+      });
     } finally {
       await app.close();
     }
@@ -108,6 +119,9 @@ async function run(owner: Client, app: import('@nestjs/common').INestApplication
   const { BoardTrayService } = await import('../../src/board-tray/board-tray.service');
   const { MassEditService } = await import('../../src/calendar/mass-edit.service');
   const { SwapsService } = await import('../../src/swaps/swaps.service');
+  const { ScheduleVersionsService } = await import('../../src/calendar/schedule-versions.service');
+  const { PlacementWriteInService } = await import('../../src/requirement-placements/placement-write-in.service');
+  const { PublicationsService } = await import('../../src/publication/publications.service');
   const resolve = <T>(token: abstract new (...args: never[]) => T): T => app.get<T>(token as never, { strict: false });
   const proxy = resolve(OptimizationProxyService);
   const masters = resolve(MasterLessonsService);
@@ -116,6 +130,9 @@ async function run(owner: Client, app: import('@nestjs/common').INestApplication
   const tray = resolve(BoardTrayService);
   const massEdit = resolve(MassEditService);
   const swaps = resolve(SwapsService);
+  const versions = resolve(ScheduleVersionsService);
+  const writeIn = resolve(PlacementWriteInService);
+  const publications = resolve(PublicationsService);
 
   const one = async <T extends object>(sql: string, params: unknown[] = []): Promise<T> => (await owner.query<T>(sql, params)).rows[0]!;
   const all = async <T extends object>(sql: string, params: unknown[] = []): Promise<T[]> => (await owner.query<T>(sql, params)).rows;
@@ -448,6 +465,188 @@ async function run(owner: Client, app: import('@nestjs/common').INestApplication
     const refused = await moveToTuesday('11:15', '11:45');
     assert.match(refused.text, /"also":"served"/, 'the Tuesday sitting is the only one that day, and the lesson takes its last start');
     await clearHours();
+  });
+
+  await check('(lr-16) Flera på en gång tells of the break that is gone when the whole change is done, not of one that is gone between two of its lessons (L1b, g784 LÅG 5)', async () => {
+    await clearHours();
+    await owner.query(`DELETE FROM "MasterLessons" WHERE "academicYearId" = $1 AND "dayOfWeek" IN (2, 3)`, [year]);
+    // 7A's Tuesday has its break 11:00-11:30 before a lesson 11:30-12:30 that the generation laid; another such lesson, Wednesday, is moved into that break and the first one away.
+    const generated = async (day: number, from: string, to: string) =>
+      (
+        await one<{ id: string }>(
+          `INSERT INTO "MasterLessons" ("schoolId", "academicYearId", "subjectId", "studentGroupId", "teacherId", "dayOfWeek", "startTime", "endTime", "isLocked", "isGenerated", "updatedAt")
+           VALUES ($1, $2, $3, $4, $5, $6, $7::time, $8::time, false, true, now()) RETURNING id`,
+          [s, year, matte, g7a, tMatteA.id, day, from, to],
+        )
+      ).id;
+    const away = await generated(2, '11:30', '12:30');
+    const inward = await generated(3, '11:00', '11:30');
+    const into = { lessonId: inward, patch: { dayOfWeek: 2, startTime: '11:00', endTime: '11:30' } };
+    const out = { lessonId: away, patch: { dayOfWeek: 3, startTime: '13:00', endTime: '14:00' } };
+    const told = (answer: { lessons: ReadonlyArray<{ warnings?: ReadonlyArray<{ code: string }> }> }): string[] => answer.lessons.flatMap((lesson) => (lesson.warnings ?? []).map((warning) => warning.code));
+    const alone = await massEdit.edit({ items: [into], dryRun: true } as never, admin);
+    assert.deepEqual(told(alone), ['LUNCH_BREAK_TAKEN'], 'moved in alone, the lesson takes the break of the week as it stands');
+    const asked = await massEdit.edit({ items: [into, out], dryRun: true } as never, admin);
+    assert.deepEqual([asked.going, told(asked)], [2, []], 'with the other lesson gone afterwards the question tells nothing');
+    const written = await massEdit.edit({ items: [into, out] } as never, admin);
+    assert.deepEqual([written.going, told(written)], [2, []], 'and neither does the write');
+    assert.equal((await lessonAt(inward)).day, 2, 'the change was written');
+  });
+
+  await check('(lr-17) the ways back and in that no judge goes tell of the break they took: a swap of two marked lessons, a version restored, a removal put back and Skriv in förläggningarna (L1b, g784 LÅG 6)', async () => {
+    await clearHours();
+    await owner.query(`DELETE FROM "MasterLessons" WHERE "academicYearId" = $1 AND "dayOfWeek" IN (2, 3, 4)`, [year]);
+    // 7A's Wednesday has one break, 11:00-11:30, before a lesson 11:30-12:30 that the generation laid.
+    const generated = async (day: number, from: string, to: string) =>
+      (
+        await one<{ id: string }>(
+          `INSERT INTO "MasterLessons" ("schoolId", "academicYearId", "subjectId", "studentGroupId", "teacherId", "dayOfWeek", "startTime", "endTime", "isLocked", "isGenerated", "updatedAt")
+           VALUES ($1, $2, $3, $4, $5, $6, $7::time, $8::time, false, true, now()) RETURNING id`,
+          [s, year, matte, g7a, tMatteA.id, day, from, to],
+        )
+      ).id;
+    await generated(3, '11:30', '12:30');
+    const short = await generated(3, '10:30', '11:00');
+    const long = await generated(4, '08:00', '09:00');
+    const tells = (answer: { warnings?: ReadonlyArray<{ code: string; params: Record<string, string | number> }> }): Array<[string, unknown, unknown]> =>
+      (answer.warnings ?? []).map((warning) => [warning.code, warning.params['className'], warning.params['day']]);
+    const wednesday: Array<[string, string, number]> = [['LUNCH_BREAK_TAKEN', 'LR 7A', 3]];
+    // A version of the week with its break, to restore to after the swap has taken it.
+    const withBreak = await versions.create(year, 'Probe med rast', admin);
+
+    // The swap of the two the person marked: the hour long lesson takes the short one's start, 10:30-11:30, and the class has no break left that Wednesday.
+    const at = async (id: string) => one<{ day: number; start: string; end: string }>(`SELECT "dayOfWeek" AS day, to_char("startTime", 'HH24:MI') AS start, to_char("endTime", 'HH24:MI') AS end FROM "MasterLessons" WHERE id = $1`, [id]);
+    const swapped = await swaps.apply(
+      {
+        lessonId: long,
+        alsoPicked: [short],
+        moves: [
+          { lessonId: long, from: { dayOfWeek: 4, startTime: '08:00', endTime: '09:00' }, to: { dayOfWeek: 3, startTime: '10:30', endTime: '11:30' } },
+          { lessonId: short, from: { dayOfWeek: 3, startTime: '10:30', endTime: '11:00' }, to: { dayOfWeek: 4, startTime: '08:00', endTime: '08:30' } },
+        ],
+      } as never,
+      admin,
+    );
+    assert.deepEqual(tells(swapped), wednesday, 'the apply says what the preview said');
+    assert.equal((await at(long)).start, '10:30', 'and the swap was written');
+    const without = await versions.create(year, 'Probe utan rast', admin);
+
+    // A version restored: to the week with the break it tells nothing (it takes nothing), and back to the week without it, it tells.
+    assert.deepEqual(tells(await versions.restore(withBreak.id, admin)), [], 'a restore that gives the break back tells nothing');
+    assert.deepEqual(tells(await versions.restore(without.id, admin)), wednesday, 'a restore that takes it tells');
+    assert.deepEqual(tells(await versions.restore(without.id, admin)), [], 'and a restore of a week that lacked it already blames nobody');
+
+    // A removal of the lesson that takes the break gives it back, and the Ångra of the removal takes it again.
+    const taking = (await one<{ id: string }>(`SELECT id FROM "MasterLessons" WHERE "academicYearId" = $1 AND "dayOfWeek" = 3 AND "startTime" = '10:30'`, [year])).id;
+    const removed = await massEdit.removeMany({ lessonIds: [taking] }, admin);
+    const back = await massEdit.createMany({ versionId: removed.versionId, lessonIds: [taking] }, admin);
+    assert.deepEqual(tells(back), wednesday, 'the lessons put back take the break, and the answer says so');
+
+    // Skriv in förläggningarna: a förläggning 11:15-12:15 of a post of 7A's own leaves 11:00-11:15 and 12:15-12:30, and no break of 30 minutes.
+    await owner.query(`DELETE FROM "MasterLessons" WHERE "academicYearId" = $1 AND "dayOfWeek" IN (3, 4)`, [year]);
+    const bild = await subject('LR Bild');
+    const pBild = await post(bild, g7a, tKemi.id, 1, 60);
+    await owner.query(
+      `INSERT INTO "TeachingRequirementPlacements" ("schoolId", "requirementId", "dayOfWeek", "startTime", minutes, "roomId", "updatedAt") VALUES ($1, $2, 3, '11:15', 60, $3, now())`,
+      [s, pBild, room],
+    );
+    const laid = await writeIn.write(year, admin);
+    assert.equal(laid.lessonsWritten, 1, 'the förläggning became a lesson');
+    assert.deepEqual(tells(laid), wednesday);
+  });
+
+  await check('(lr-18) the publication counts what has a date of its own in the range: a meal placed for the spring does not stand for the autumn, and a lesson of the odd weeks takes nothing from one even week (L1b, g784 LÅG 3 and 11)', async () => {
+    await clearHours();
+    await owner.query(`DELETE FROM "MasterLessons" WHERE "academicYearId" = $1`, [year]);
+    await owner.query(`DELETE FROM "TeachingRequirementPlacements" WHERE "schoolId" = $1`, [s]);
+    await owner.query(`DELETE FROM "LunchSittings" WHERE "academicYearId" = $1`, [year]);
+    const lay = async (day: number, from: string, to: string, recurrence: 'ALL_WEEKS' | 'ODD_WEEKS' | 'EVEN_WEEKS') =>
+      owner.query(
+        `INSERT INTO "MasterLessons" ("schoolId", "academicYearId", "subjectId", "studentGroupId", "teacherId", "dayOfWeek", "startTime", "endTime", recurrence, "isLocked", "isGenerated", "updatedAt")
+         VALUES ($1, $2, $3, $4, $5, $6, $7::time, $8::time, $9::"LessonRecurrence", false, true, now())`,
+        [s, year, matte, g7a, tMatteA.id, day, from, to, recurrence],
+      );
+    const named = async (validFrom: string, validTo: string): Promise<string[]> =>
+      (await publications.preview({ academicYearId: year, validFrom, validTo } as never, admin)).gates.find((gate) => gate.code === 'PUB_LUNCH_BREAK')?.items.map((item) => item.label) ?? [];
+    // Monday: the window filled all year, and a meal the school placed for 7A at 13:00 from 9 January.
+    await lay(1, '11:00', '12:30', 'ALL_WEEKS');
+    await owner.query(
+      `INSERT INTO "LunchSittings" ("schoolId", "academicYearId", "studentGroupId", "dayOfWeek", "startTime", "endTime", "startDate", "isGenerated", "updatedAt") VALUES ($1, $2, $3, 1, '13:00', '13:30', '2096-01-09', false, now())`,
+      [s, year, g7a],
+    );
+    assert.deepEqual(await named('2095-08-15', '2095-12-18'), ['LR 7A, mån'], 'the autumn has no meal of the spring');
+    assert.deepEqual(await named('2096-01-09', '2096-06-10'), [], 'the spring has its meal');
+    assert.deepEqual(await named('2095-08-15', '2096-06-10'), ['LR 7A, mån'], 'the whole year is asked in both');
+
+    // Tuesday: 11:00-11:45 in the odd weeks and 11:45-12:30 in the even ones. The meal is every week's, so the two are counted together where both are published.
+    await owner.query(`DELETE FROM "MasterLessons" WHERE "academicYearId" = $1`, [year]);
+    await owner.query(`DELETE FROM "LunchSittings" WHERE "academicYearId" = $1`, [year]);
+    await lay(2, '11:00', '11:45', 'ODD_WEEKS');
+    await lay(2, '11:45', '12:30', 'EVEN_WEEKS');
+    assert.deepEqual(await named('2095-08-15', '2096-06-10'), ['LR 7A, tis']);
+    // 15 August 2095 is the Monday of week 33, an odd week.
+    assert.deepEqual(await named('2095-08-15', '2095-08-21'), [], 'one odd week holds the odd lesson alone');
+    assert.deepEqual(await named('2095-08-22', '2095-08-28'), [], 'and one even week the even one alone');
+    assert.deepEqual(await named('2095-08-15', '2095-08-28'), ['LR 7A, tis'], 'two weeks hold both');
+
+    // A lesson that ends before the range, or starts after it, is not in it.
+    await owner.query(`DELETE FROM "MasterLessons" WHERE "academicYearId" = $1`, [year]);
+    await lay(3, '11:00', '12:30', 'ALL_WEEKS');
+    await owner.query(`UPDATE "MasterLessons" SET "startDate" = '2095-10-03', "endDate" = '2095-10-28' WHERE "academicYearId" = $1`, [year]);
+    assert.deepEqual(await named('2095-08-15', '2095-10-02'), [], 'before the lesson starts');
+    assert.deepEqual(await named('2095-10-29', '2096-06-10'), [], 'after it has ended');
+    assert.deepEqual(await named('2095-10-26', '2095-11-30'), ['LR 7A, ons'], 'its last Wednesday is in the range');
+    // A förläggning with a room is no lesson until one is written from it, and the publication writes none.
+    await owner.query(`DELETE FROM "MasterLessons" WHERE "academicYearId" = $1`, [year]);
+    await owner.query(
+      `INSERT INTO "TeachingRequirementPlacements" ("schoolId", "requirementId", "dayOfWeek", "startTime", minutes, "roomId", "updatedAt")
+       SELECT $1, id, 3, '11:15', 60, $2, now() FROM "TeachingRequirements" WHERE "academicYearId" = $3 AND "studentGroupId" = $4 AND "subjectId" = $5`,
+      [s, room, year, g7a, matte],
+    );
+    assert.deepEqual(await named('2095-08-15', '2096-06-10'), [], 'the förläggning alone takes no break of the publication');
+    await owner.query(`DELETE FROM "TeachingRequirementPlacements" WHERE "schoolId" = $1`, [s]);
+  });
+
+  await check('(lr-19) a break that goes in weeks of its own is told although the class lacked it in other weeks already: a restore whose week lacks it all year, in two periods, or in the weeks between two earlier stretches (L1b, g789 MEDEL 1)', async () => {
+    await clearHours();
+    const monday: Array<[string, string, number]> = [['LUNCH_BREAK_TAKEN', 'LR 7A', 1]];
+    const tells = (answer: { warnings?: ReadonlyArray<{ code: string; params: Record<string, string | number> }> }): Array<[string, unknown, unknown]> =>
+      (answer.warnings ?? []).map((warning) => [warning.code, warning.params['className'], warning.params['day']]);
+    const lay = (from: string, to: string, startDate: string | null = null, endDate: string | null = null) =>
+      owner.query(
+        `INSERT INTO "MasterLessons" ("schoolId", "academicYearId", "subjectId", "studentGroupId", "teacherId", "dayOfWeek", "startTime", "endTime", "startDate", "endDate", "isLocked", "isGenerated", "updatedAt")
+         VALUES ($1, $2, $3, $4, $5, 1, $6::time, $7::time, $8, $9, false, true, now())`,
+        [s, year, matte, g7a, tMatteA.id, from, to, startDate, endDate],
+      );
+    const only = async (make: () => Promise<unknown>) => {
+      await owner.query(`DELETE FROM "MasterLessons" WHERE "academicYearId" = $1`, [year]);
+      await make();
+    };
+    const window = () => lay('11:00', '12:30');
+
+    // The class lacks the break in the autumn alone; the version restored lacks it all year, one period.
+    await only(window);
+    const all = await versions.create(year, 'Probe hela året', admin);
+    await owner.query(`UPDATE "MasterLessons" SET "endDate" = '2095-10-28' WHERE "academicYearId" = $1`, [year]);
+    assert.deepEqual(tells(await versions.restore(all.id, admin)), monday, 'November to June are new');
+
+    // The version restored also has a dated lesson in the spring, so that the läsår has two periods.
+    await only(async () => {
+      await window();
+      await lay('13:00', '14:00', '2096-01-09');
+    });
+    const two = await versions.create(year, 'Probe två perioder', admin);
+    await owner.query(`UPDATE "MasterLessons" SET "endDate" = '2095-10-28' WHERE "academicYearId" = $1 AND "startTime" = '11:00'`, [year]);
+    const restored = await versions.restore(two.id, admin);
+    assert.deepEqual(tells(restored), monday);
+    assert.equal(restored.warnings![0]!.params['periodMany'], 1, 'both periods are said, from the first of them');
+
+    // Before, the break was gone November to January and three weeks of March; after, the whole year.
+    await only(window);
+    const whole = await versions.create(year, 'Probe mellan sträckor', admin);
+    await owner.query(`UPDATE "MasterLessons" SET "startDate" = '2095-11-07', "endDate" = '2096-01-27' WHERE "academicYearId" = $1`, [year]);
+    await lay('11:00', '12:30', '2096-03-12', '2096-03-30');
+    assert.deepEqual(tells(await versions.restore(whole.id, admin)), monday, 'the other weeks are new');
   });
 }
 

@@ -28,6 +28,9 @@ const result = (verdict: WeekCheckResult["verdict"]): WeekCheckOutcome => ({
 describe("warnsBeforeRun", () => {
   it.each([
     ["nothing found", result("OK"), false],
+    ["a week that can be laid and would hold too many lessons in some weeks", { kind: "result", result: { ...(result("OK") as Extract<WeekCheckOutcome, { kind: "result" }>).result, besidePosts: [{ groupName: "7A", subjectName: "Matematik", lessons: [] }] } } as WeekCheckOutcome, true],
+    ["an empty list of them", { kind: "result", result: { ...(result("OK") as Extract<WeekCheckOutcome, { kind: "result" }>).result, besidePosts: [] } } as WeekCheckOutcome, false],
+    ["a week that can be laid where a post changes teacher ahead", { kind: "result", result: { ...(result("OK") as Extract<WeekCheckOutcome, { kind: "result" }>).result, handovers: [{ groupName: "7A", subjectName: "Matematik", from: "2027-01-11" }] } } as WeekCheckOutcome, true],
     ["a tight week", result("TIGHT"), true],
     ["an impossible week", result("IMPOSSIBLE"), true],
     ["a payload refusal", { kind: "refused", code: "X", message: "m", params: null } as WeekCheckOutcome, true],

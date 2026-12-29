@@ -5,6 +5,7 @@ import { AxiosError } from 'axios';
 import { of, throwError } from 'rxjs';
 import { EngineTimingService } from './engine-timing.service';
 import { PRODUCTION_BODY } from './__fixtures__/engine-timing-body';
+import { createTxMock } from '../../test/utils/prisma-mock';
 import { OptimizationProxyService, type PreparedSchedule } from './optimization-proxy.service';
 import type { PrismaService } from '../database/prisma.service';
 import type { AuthenticatedUser } from '../auth/interfaces/authenticated-user.interface';
@@ -53,6 +54,7 @@ const prepared = (over: { requirements?: object[]; draft?: object[]; rows?: obje
     },
     freeDayWishes: [],
     consecutiveWishes: [],
+    lockedRestNights: [],
     demand: [],
     mirrors: [],
     requirementRows: over.rows ?? [
@@ -542,3 +544,41 @@ describe('OptimizationProxyService: Generera holds the rest (Håll resten)', () 
   });
 });
 
+
+describe('OptimizationProxyService: Håll resten on a handed-over post (V2b1)', () => {
+  const time = (value: string) => new Date(`1970-01-01T${value}:00.000Z`);
+  // Friday's lesson was Alf's until the date and is Bea's from it: two rows, one lesson of the post.
+  const half = (id: string, teacherId: string, dates: { startDate?: Date; endDate?: Date }) => ({
+    id,
+    studentGroupId: '7a',
+    subjectId: 'ma',
+    teacherId,
+    dayOfWeek: 5,
+    startTime: time('08:00'),
+    endTime: time('09:00'),
+    recurrence: 'ALL_WEEKS',
+    startDate: dates.startDate ?? null,
+    endDate: dates.endDate ?? null,
+  });
+
+  const chosen = async (handoverPosts: number) => {
+    const tx = createTxMock();
+    tx['masterLesson']!['findMany']!.mockImplementation(async ({ where }: { where: { OR?: unknown } }) =>
+      where.OR === undefined ? [half('before', 'alf', { endDate: new Date('2026-11-01') }), half('after', 'bea', { startDate: new Date('2026-11-02') })] : [],
+    );
+    tx['teachingRequirement']!['findMany']!.mockResolvedValue([
+      { id: 'post-1', studentGroupId: '7a', subjectId: 'ma', teacherId: 'bea', coTeacherId: null, _count: { handoverPosts }, lessonsPerWeek: 1, minutesPerLesson: 60, lessonLengths: [], shares: [], recurrence: 'ALL_WEEKS', startDate: null, endDate: null },
+    ]);
+    tx['teacherHandoverPost']!['findMany']!.mockResolvedValue([{ requirementId: 'post-1', fromDate: new Date('2026-11-02'), fromTeacherId: 'alf', toTeacherId: 'bea', beforeTeacherId: 'alf', beforeCoTeacherId: null, shares: [] }]);
+    const choose = (OptimizationProxyService.prototype as unknown as { chooseHeld(tx: unknown, academicYearId: string): Promise<{ held: string[]; released: Map<string, string> }> })['chooseHeld'];
+    const choice = await choose.call(null, tx, 'year-1');
+    return { held: [...choice.held].sort(), released: [...choice.released].sort() };
+  };
+
+  it('holds both halves with the row, and lets the earlier one go as another teacher’s without it', async () => {
+    expect(await chosen(1)).toEqual({ held: ['after', 'before'], released: [] });
+    const without = await chosen(0);
+    expect(without.released).toContainEqual(['before', 'TEACHER_CHANGED']);
+    expect(without.held).not.toContain('before');
+  });
+});

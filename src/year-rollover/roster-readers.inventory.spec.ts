@@ -463,6 +463,9 @@ describe('the roster-reader inventory', () => {
       // years for the frames, the raster and the lunch. The export reads the
       // lessons only and so asks for no basis.
       //
+      // En ny lärare (V2): the preview reads the pupils through the year's basis for the clash rule, the start runs the same
+      // read again before it inserts the run, and *Fortsätt* and *Ångra allt* launch the job whose steps judge with it.
+      //
       // Byten och flyttar (G1): the suggestion reads the year's pupils through
       // its basis for the clash rule, the pupils' håltimmar and the frames'
       // grade spans, and the apply asks the clash rule again under its row
@@ -517,6 +520,10 @@ describe('the roster-reader inventory', () => {
       // the three refusals a lesson is set aside for: mass-edit.service.spec.ts), so the transaction, the safety version and the year's lock are rolled
       // back with it and nothing is half done. The dry run reaches the same fetch and answers the same 409.
       //
+      // The two ways back that no judge lays (L1b): a removal of many lessons put back (MassEditController.restore) and a version restored (ScheduleVersionsController.restore) ask which classes
+      // have no lunch break on the week before and after, and read the year's rosters for that alone. They catch R6's 409 and read the classes as they stand (lesson-judge.ts lunchWorldOf), so they are
+      // listed because the walk reaches the fetch and not because they refuse; a school with no lunch rule asks nothing.
+      //
       // Skriv in förläggningarna (E4b) judges the year's förläggningar by the week's own call (RequirementPlacementsService.judgedYear, which reads
       // pupils through the year's basis as the hand edit's clash check does), for its preview and for its write, so a year two steps ahead
       // answers R6's 409 on both as the week of förläggningar does.
@@ -544,6 +551,13 @@ describe('the roster-reader inventory', () => {
       // and not in the request, which answers 202 once the run it is asked about has been checked. A year the fetch then refuses (two
       // steps ahead, with a run to ask about only because it was run before it was) ends the analysis as ENGINE_FAILED, written on the
       // run, and no 409 reaches the caller: the route is listed because the walk reaches the fetch, not because it answers R6's 409.
+      //
+      // Lägg ett första schema (F1b): the start reads the tray (as BoardTrayController.trayOfYear does, which catches R6's 409), and the run it starts lays in the background
+      // through Föreslå and Ta in, where a year two steps ahead ends the run with ROLLOVER_NOT_ACTIVATED as its code and no 409 reaches the caller. Fortsätt starts the same
+      // run, and Ångra allt restores a version, which catches it: all three are listed because the walk reaches the fetch and not because they refuse.
+      //
+      // Pröva en överlämning (V2a) reads the year's behörigheter and load as the tjänstefördelning does (readLoadInput) and asks the clash rule of each lesson, so a year two steps
+      // ahead answers R6's 409 there.
       expect(reached.map((entry) => entry.route).sort()).toEqual([
         'AnalysisController.costBasis',
         'AnalysisController.keyFigures',
@@ -570,6 +584,9 @@ describe('the roster-reader inventory', () => {
         'CoverController.decide',
         'CoverController.proposal',
         'CoverRequestsTeacherController.accept',
+        'FirstScheduleController.continueRun',
+        'FirstScheduleController.start',
+        'FirstScheduleController.undo',
         'ImportController.importRequirements',
         'LessonSplitController.merge',
         'LessonSplitController.mergeCard',
@@ -577,6 +594,7 @@ describe('the roster-reader inventory', () => {
         'LessonSplitController.splitCard',
         'LunchSittingsController.place',
         'MassEditController.edit',
+        'MassEditController.restore',
         'MasterLessonsController.create',
         'MasterLessonsController.judge',
         'MasterLessonsController.moveBlockCard',
@@ -604,6 +622,7 @@ describe('the roster-reader inventory', () => {
         'ScbFileController.file',
         'ScheduleExchangeController.apply',
         'ScheduleExchangeController.preview',
+        'ScheduleVersionsController.restore',
         'ScheduleVersionsController.restoreCheck',
         'StaffingLoadController.delivered',
         'StaffingLoadController.load',
@@ -616,6 +635,10 @@ describe('the roster-reader inventory', () => {
         'SwapsController.apply',
         'SwapsController.pair',
         'SwapsController.suggest',
+        'TeacherHandoverController.continueRun',
+        'TeacherHandoverController.preview',
+        'TeacherHandoverController.start',
+        'TeacherHandoverController.undo',
         'TeachingBlocksController.update',
         'TeachingRequirementsController.create',
         'TeachingRequirementsController.splitByTerm',

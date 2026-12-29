@@ -1,4 +1,4 @@
-import { LOG_WALK_ROWS, lockOfSwapTakenBack, unlockOfSwapStays, type LoggedRow } from './swap-lock-history';
+import { LOG_WALK_ROWS, lockOfSwapTakenBack, takesOnlyMovesBack, unlockOfSwapStays, type LoggedRow } from './swap-lock-history';
 
 // A swap moved a lesson from the Tuesday 09:00 (B) to the Wednesday 10:00 (A) and locked it; its undo moves it from A back to B.
 const A = { dayOfWeek: 3, startMinutes: 600, endMinutes: 660 };
@@ -77,5 +77,35 @@ describe('unlockOfSwapStays (g505 L-1)', () => {
 
   it('is no answer for an unlock of a place other than the one the request finds the lesson at', () => {
     expect(unlockOfSwapStays([update(at(B, true), at(B, false)), swapLock], undo)).toBe(false);
+  });
+});
+
+describe('takesOnlyMovesBack (L1, g784)', () => {
+  const back = (rows: LoggedRow[], move = undo) => takesOnlyMovesBack([{ lessonId: 'l', ...move }], new Map([['l', rows]]));
+  const lockedBefore = update(at(B, true), at(A, true));
+
+  it('is true of a move that reverses the last move of the lesson, locked before it or not, and whatever has kept the place since', () => {
+    expect(back([swapLock])).toBe(true);
+    expect(back([lockedBefore])).toBe(true);
+    expect(back([roomEdit, handUnlock, roomEdit, swapLock])).toBe(true);
+  });
+
+  it('is false of a move the log does not show as the way back', () => {
+    expect(back([])).toBe(false);
+    expect(back([roomEdit])).toBe(false);
+    expect(back([movedLater, swapLock])).toBe(false);
+    expect(back([swapLock], { from: A, to: { dayOfWeek: 5, startMinutes: 540, endMinutes: 600 } })).toBe(false);
+    expect(back([{ action: 'CREATE', before: null, after: at(A, true) }, swapLock])).toBe(false);
+  });
+
+  it(`gives up after ${LOG_WALK_ROWS} rows that keep the place`, () => {
+    expect(back([...Array.from({ length: LOG_WALK_ROWS - 1 }, () => roomEdit), swapLock])).toBe(true);
+    expect(back([...Array.from({ length: LOG_WALK_ROWS }, () => roomEdit), swapLock])).toBe(false);
+  });
+
+  it('asks every move that changes the time, and none that keeps it (the room alone)', () => {
+    const logs = new Map([['l', [swapLock]]]);
+    expect(takesOnlyMovesBack([{ lessonId: 'l', ...undo }, { lessonId: 'other', ...undo }], logs)).toBe(false);
+    expect(takesOnlyMovesBack([{ lessonId: 'l', ...undo }, { lessonId: 'other', from: B, to: B }], logs)).toBe(true);
   });
 });

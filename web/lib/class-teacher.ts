@@ -495,6 +495,9 @@ export interface ChangeForm {
   dayOfWeek: string;
   start: string;
   end: string;
+  /** What `end` follows `start` by in a move (lib/end-follows-start.ts); neither is sent. */
+  lengthMinutes?: number;
+  endByHand?: boolean;
   /** "" keeps the lesson's room; OCCASION_ROOM needs one. */
   roomId: string;
   /** TEMPLATE_SPLIT: where the first part ends. */

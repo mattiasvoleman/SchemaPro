@@ -748,14 +748,14 @@ test("a run is given the reporter that lists the specs covering each mutant, an 
 
 test('a slice is warned about from 60 minutes, and not before', () => {
   assert.equal(slowNote(4, 59.9), null);
-  assert.match(slowNote(4, 60), /^Slice 4 took 60 minutes of mutation testing.*cancelled at 90.*--deal/);
+  assert.match(slowNote(4, 60), /^Slice 4 took 60 minutes of mutation testing.*cancelled at 120.*--deal/);
 });
 
-test("the job's limit is the 90 minutes the warning names", () => {
+test("the job's limit is the 120 minutes the warning names", () => {
   const workflow = readFileSync(new URL('../.github/workflows/quality-gates.yml', import.meta.url), 'utf8');
   const job = workflow.slice(workflow.indexOf('\n  mutation:\n'), workflow.indexOf('\n  lighthouse:\n'));
-  assert.equal(/timeout-minutes: (\d+)/.exec(job)?.[1], '90');
-  assert.match(slowNote(0, 61), /cancelled at 90:/);
+  assert.equal(/timeout-minutes: (\d+)/.exec(job)?.[1], '120');
+  assert.match(slowNote(0, 61), /cancelled at 120:/);
 });
 
 test('a score a hair under the floor fails: the floor is not softened by a point', () => {
@@ -1532,6 +1532,8 @@ test('--remeasure refuses a run with an untested survivor and leaves the dealing
 test('the settings of a measurement are those that can move a verdict or a time: no comment, no threshold, no list of files, and any setting this script does not know', () => {
   const config = JSON.parse(readFileSync(new URL('../stryker.conf.json', import.meta.url), 'utf8'));
   assert.deepEqual(Object.keys(settingsOf(config)).sort(), ['concurrency', 'coverageAnalysis', 'ignoreStatic', 'jest', 'testRunner', 'testRunnerNodeArgs', 'timeoutFactor', 'timeoutMS']);
+  // The limit of the dry run is in the config and not here: a run that got past it measured the same whatever it was.
+  assert.equal(config.dryRunTimeoutMinutes, 15);
   assert.deepEqual(settingsOf({ timeoutFactor_comment: 'why', timeoutFactor: 3, thresholds: { break: 1 }, disableBail: true }), { timeoutFactor: 3, disableBail: true });
 });
 

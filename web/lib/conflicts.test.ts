@@ -2402,6 +2402,13 @@ describe("openSlotsFor", () => {
     });
   });
 
+  it("takes the length the window has kept when a field is empty, and never End minus midnight", () => {
+    const [kept] = openSlotsFor({ ...draft, endTime: "09:00", lengthMinutes: 40 }, context);
+    expect(kept!.endMinutes - kept!.startMinutes).toBe(40);
+    const [none] = openSlotsFor({ ...draft, endTime: "09:00" }, context);
+    expect(none!.endMinutes - none!.startMinutes).toBe(60);
+  });
+
   it("takes the length the dialog holds", () => {
     const [first] = openSlotsFor({ ...draft, startTime: "10:00", endTime: "11:20" }, context);
     expect(first!.endMinutes - first!.startMinutes).toBe(80);

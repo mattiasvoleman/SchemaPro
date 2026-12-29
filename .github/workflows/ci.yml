@@ -54,15 +54,16 @@ jobs:
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
 
-      # Node 22+: @supabase/supabase-js needs a native WebSocket global, which
-      # Node 20 lacks — createClient() throws at construction. Matches the
-      # runtime floor in package.json engines and the API Dockerfile.
+      # The Node the API's image runs (Dockerfile): a gate on another release proves
+      # another runtime than the one that ships. src/node-version.spec.ts holds every
+      # job, the image and package.json's engines to one major.
       - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5.0.0
         with:
-          node-version: 22
+          node-version: 24
           cache: npm
 
-      # Pin npm explicitly. Node 20 bundles npm 10, but npm 10 and 11 resolve
+      # Pin npm explicitly. Node 24 bundles npm 11, but which npm installs must not
+      # depend on the release setup-node resolves: npm 10 and 11 resolve
       # optional peer dependencies differently and produce mutually incompatible
       # lockfiles: an npm 11 lock fails npm 10 with "Missing @swc/helpers", and
       # an npm 10 lock fails npm 11 with "Missing @parcel/watcher-*". Whichever
@@ -193,9 +194,16 @@ jobs:
               }
             }
             for (const name of unresolved) problems.push("dist requires " + name + ", which is not in the image");
+            // What main.js imports of the gateway, and all that those import, on the Node of the image. main.js itself would start it. The configuration is read later, and there is none.
+            const imported = has("dist/main.js") ? [...fs.readFileSync("dist/main.js", "utf8").matchAll(/\brequire\(\s*"\.\/([^"]+)"\s*\)/g)].map((match) => match[1]) : [];
+            if (!imported.includes("app.module")) problems.push("dist/main.js does not import app.module");
+            for (const name of imported) {
+              try { require("./dist/" + name); } catch (error) { problems.push("dist/" + name + " does not load: " + String(error.message).split("\n")[0]); }
+            }
             if (process.getuid() === 0) problems.push("the image runs as root");
             if (problems.length > 0) { console.error(problems.join("\n")); process.exit(1); }
-            console.log("runtime stage: dist/main.js, production dependencies, no dev dependencies, user " + process.getuid());
+            console.log("runtime stage: dist/main.js, " + imported.length + " imports of it load on node " + process.versions.node + ", production dependencies, no dev dependencies, user " + process.getuid());
+            process.exit(0);
           '
 
       # The note above the FROM lines is what the nightly check reads (scripts/ci/pinned-runtimes.py): a digest moved without its note, or the note without the digest, would
@@ -301,20 +309,19 @@ jobs:
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
 
-      # Node 24, not 20 like the other jobs: the Vitest suite runs jsdom 30,
-      # whose undici 8 does an unguarded
+      # Node 24, as every other job. The Vitest suite needs 22.10 at the least:
+      # jsdom 30's undici 8 does an unguarded
       #   const { markAsUncloneable } = require('node:worker_threads')
-      # at import time. That binding only exists from Node 22.10, so on Node 20
-      # every jsdom worker dies with "webidl.util.markAsUncloneable is not a
-      # function" before a single test runs. 24 is the active LTS and the
-      # version the suite is developed against.
+      # at import time, and without it every jsdom worker dies with
+      # "webidl.util.markAsUncloneable is not a function" before a test runs.
       - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5.0.0
         with:
           node-version: 24
           cache: npm
           cache-dependency-path: web/package-lock.json
 
-      # Pin npm explicitly. Node 20 bundles npm 10, but npm 10 and 11 resolve
+      # Pin npm explicitly. Node 24 bundles npm 11, but which npm installs must not
+      # depend on the release setup-node resolves: npm 10 and 11 resolve
       # optional peer dependencies differently and produce mutually incompatible
       # lockfiles: an npm 11 lock fails npm 10 with "Missing @swc/helpers", and
       # an npm 10 lock fails npm 11 with "Missing @parcel/watcher-*". Whichever
@@ -367,11 +374,6 @@ jobs:
         run: npx playwright install --with-deps chromium
         working-directory: web
 
-      # §2: WCAG 2.1 AA, zero automated violations.
-      - name: Accessibility (axe-core)
-        run: npx playwright test --project=a11y
-        working-directory: web
-
       - name: Functional smoke
         run: npx playwright test --project=smoke
         working-directory: web
@@ -401,6 +403,57 @@ jobs:
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: web-playwright-report
+          path: web/playwright-report/
+          retention-days: 14
+
+  # WCAG 2.1 AA (§2), zero automated violations: the `a11y` project of web/playwright.config.ts, in three shards of its own (A11y-2: with every button pressed it was 38 of the web job's
+  # 65 minutes). `--shard` deals out the project's tests by their number, not their time, in the order of the files: the crawl of every page's buttons, which is most of the time, is three
+  # files, one in each shard's part of the list (web/e2e/overlays-crawl.ts, A11y-3). That the shards are together the whole project is Playwright's doing, and
+  # src/ci-a11y-shards.spec.ts holds that nothing here makes them less than that. The name begins with "Web — " as the job they came from: the merge chain reads the checks by their families.
+  a11y:
+    name: Web — accessibility (${{ matrix.shard }}/3)
+    runs-on: ubuntu-latest
+    # A limit for a hang. Two shards took 9 and 43 minutes with the whole crawl in the second (2026-12-25); the three are to stay under 30.
+    timeout-minutes: 60
+    strategy:
+      # Every shard reports: one that fails does not cancel the others.
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3]
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+
+      # Node 24 and npm 11, as in the web job (see there).
+      - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5.0.0
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+
+      - name: Pin npm
+        run: npm install -g npm@11
+
+      - name: Install dependencies
+        run: npm ci
+        working-directory: web
+
+      - name: Install Playwright browsers
+        run: npx playwright install --with-deps chromium
+        working-directory: web
+
+      # Playwright builds the app itself (playwright.config.ts: in CI mode its web server is `npm run build && npm run start`), so each shard tries a production build of this commit,
+      # as the one job did. Built here and not once in a job before: the shards start at once, and no build is carried between machines.
+      # --global-timeout is Playwright's own end of the run (50 minutes), before the job's, so that a hang is reported: a crawl test may take 22 minutes and is tried three times, and a job cut
+      # off at its limit may leave no report. One retry less would not do: the crawl's tests start late in the second shard.
+      - name: Accessibility (axe-core)
+        run: npx playwright test --project=a11y --shard=${{ matrix.shard }}/3 --global-timeout=3000000
+        working-directory: web
+
+      - name: Upload Playwright report
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: web-playwright-report-a11y-${{ matrix.shard }}
           path: web/playwright-report/
           retention-days: 14
 
@@ -478,15 +531,16 @@ jobs:
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
 
-      # Node 22+: @supabase/supabase-js needs a native WebSocket global, which
-      # Node 20 lacks — createClient() throws at construction. Matches the
-      # runtime floor in package.json engines and the API Dockerfile.
+      # The Node the API's image runs (Dockerfile): a gate on another release proves
+      # another runtime than the one that ships. src/node-version.spec.ts holds every
+      # job, the image and package.json's engines to one major.
       - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5.0.0
         with:
-          node-version: 22
+          node-version: 24
           cache: npm
 
-      # Pin npm explicitly. Node 20 bundles npm 10, but npm 10 and 11 resolve
+      # Pin npm explicitly. Node 24 bundles npm 11, but which npm installs must not
+      # depend on the release setup-node resolves: npm 10 and 11 resolve
       # optional peer dependencies differently and produce mutually incompatible
       # lockfiles: an npm 11 lock fails npm 10 with "Missing @swc/helpers", and
       # an npm 10 lock fails npm 11 with "Missing @parcel/watcher-*". Whichever
@@ -621,6 +675,16 @@ jobs:
           DATABASE_URL: postgresql://app_authenticated:app_authenticated_local@localhost:5432/schemapro?schema=public&connection_limit=2
           PROBE_OWNER_URL: postgresql://postgres:postgres_local@localhost:5432/schemapro
         run: npx ts-node --transpile-only scripts/test/probe-dela-lektion-aterstall.ts
+
+      # A CO-TEACHER changed, added or removed reaches the rows ahead (lesson-teacher-rows.ts), in Direkt and in Utkast with a publication: the swap and the
+      # promotion keep a lead, a vikarie's row and a marked one stand, the day's own room and a co-teacher taken off for the day too, Ångra, the split from a
+      # week, a lesson remade under a new id, and a co-teacher named as lead is on the row once, so the school can publish on. It builds its own schools
+      # (slug probe-medlarare-*) and drops them.
+      - name: Medlärare probe
+        env:
+          DATABASE_URL: postgresql://app_authenticated:app_authenticated_local@localhost:5432/schemapro?schema=public&connection_limit=4
+          PROBE_OWNER_URL: postgresql://postgres:postgres_local@localhost:5432/schemapro
+        run: npx ts-node --transpile-only scripts/test/probe-medlarare.ts
 
       # propagateTemplateChange skriver raderna som mängduttalanden (E9, satserna per rad): the old function (a copy of it as it was) and the new one run on the same random
       # worlds, each rolled back, and the whole tables of the school are compared row by row (a vikarie, a room for the day, a note, a log, attendance, a cancellation, a
@@ -773,6 +837,24 @@ jobs:
           DATABASE_URL: postgresql://app_authenticated:app_authenticated_local@localhost:5432/schemapro?schema=public&connection_limit=8
           PROBE_OWNER_URL: postgresql://postgres:postgres_local@localhost:5432/schemapro
         run: npx ts-node --transpile-only scripts/test/probe-utlaggning-samtidig.ts
+
+      # Lägg ett första schema (F1b) through the real services as the API role under row security: a whole run, Ångra allt, what a refusal leaves in the run's row, an
+      # administrator who loses the right to write mid-run, a restart, the flags of the lessons a run moves, and what the panel's read costs. Its own school
+      # (slug probe-forsta-schemat), dropped after. About 10 s.
+      - name: Första schemat probe
+        env:
+          DATABASE_URL: postgresql://app_authenticated:app_authenticated_local@localhost:5432/schemapro?schema=public&connection_limit=4
+          PROBE_OWNER_URL: postgresql://postgres:postgres_local@localhost:5432/schemapro
+        run: npx ts-node --transpile-only scripts/test/probe-forsta-schemat.ts
+
+      # *Ångra allt* of a first schedule in a school in Direkt (F1c, the review of #800): after a publication the restore asks the question of Direkt and goes through once it
+      # is answered; a moved lesson moves back in the calendar; a change with no log line leaves nothing to undo. Its own schools (slug probe-angra-allt-…), dropped after.
+      # About 5 s.
+      - name: Ångra allt i Direkt probe
+        env:
+          DATABASE_URL: postgresql://app_authenticated:app_authenticated_local@localhost:5432/schemapro?schema=public&connection_limit=4
+          PROBE_OWNER_URL: postgresql://postgres:postgres_local@localhost:5432/schemapro
+        run: npx ts-node --transpile-only scripts/test/probe-angra-allt-direkt.ts
 
       # Schemat som tabell och i öppna format (round 9, S0): the demo school's
       # and a högstadium's laid timetable out as CSV, Excel, Untis and aSc and
@@ -1008,15 +1090,16 @@ jobs:
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
 
-      # Node 22+: @supabase/supabase-js needs a native WebSocket global, which
-      # Node 20 lacks — createClient() throws at construction. Matches the
-      # runtime floor in package.json engines and the API Dockerfile.
+      # The Node the API's image runs (Dockerfile): a gate on another release proves
+      # another runtime than the one that ships. src/node-version.spec.ts holds every
+      # job, the image and package.json's engines to one major.
       - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5.0.0
         with:
-          node-version: 22
+          node-version: 24
           cache: npm
 
-      # Pin npm explicitly. Node 20 bundles npm 10, but npm 10 and 11 resolve
+      # Pin npm explicitly. Node 24 bundles npm 11, but which npm installs must not
+      # depend on the release setup-node resolves: npm 10 and 11 resolve
       # optional peer dependencies differently and produce mutually incompatible
       # lockfiles: an npm 11 lock fails npm 10 with "Missing @swc/helpers", and
       # an npm 10 lock fails npm 11 with "Missing @parcel/watcher-*". Whichever
@@ -1126,6 +1209,17 @@ jobs:
           PROBE_NO_ENGINE: '1'
         run: npx ts-node --transpile-only scripts/test/probe-lunchrast.ts
 
+      # Brädet håller rasterna och dagstaket (L2a): maskinens förslag (Möjliga tider, Gör plats, Lägg det som går) lägger aldrig på en rast och går aldrig över "Max lektioner per dag",
+      # en egen ändring går igenom med en varning, Flera på en gång räknar taket på den färdiga veckan och Kontroll före publicering visar båda. Ingen motor. Provet river sin skola.
+      - name: Brädets raster och dagstak probe
+        env:
+          DATABASE_URL: postgresql://app_authenticated:app_authenticated_local@localhost:5432/schemapro?schema=public&connection_limit=4
+          PROBE_OWNER_URL: postgresql://postgres:postgres_local@localhost:5432/schemapro
+          NODE_ENV: test
+          JWT_SECRET: test-secret-not-used-by-the-fake-guard
+          JWT_ISSUER: https://test.invalid/auth/v1
+        run: npx ts-node --transpile-only scripts/test/probe-brade-regler.ts
+
       # Klassens lunchrast och samtidiga ändringar (g557 L-3): två handredigeringar som var för sig lämnar en klass dess enda rast tog den tillsammans, eftersom årslåset är delat. Nu tar en
       # landning i lunchfönstret ett lås per läsår och veckodag: exakt en skrivs i varje runda (25 rundor per par), inget dödläge, och utanför fönstret tas inget lås. Provet river sin skola.
       - name: Lunchdagens lås probe
@@ -1160,6 +1254,43 @@ jobs:
           DATABASE_URL: postgresql://app_authenticated:app_authenticated_local@localhost:5432/schemapro?schema=public&connection_limit=8
           PROBE_OWNER_URL: postgresql://postgres:postgres_local@localhost:5432/schemapro
         run: npx ts-node --transpile-only scripts/test/probe-mangd.ts
+
+      # Pröva en överlämning (V2a) through the real service as the API role under row security: what goes over and what clashes (the clash rule itself, and the pass it
+      # does not read), that nothing is written but the läslogg's row, that another school gets a 404 and a schemaläggare without HR-läs no periods, and the statements it
+      # sends (a fixed part and a part a lesson). It drops its schools.
+      - name: Pröva överlämning probe
+        env:
+          DATABASE_URL: postgresql://app_authenticated:app_authenticated_local@localhost:5432/schemapro?schema=public&connection_limit=4
+          PROBE_OWNER_URL: postgresql://postgres:postgres_local@localhost:5432/schemapro
+        run: npx ts-node --transpile-only scripts/test/probe-overlamning.ts
+
+      # The handover's spread in the calendar (V2b2): the lesson is cut at the Monday of its first day from the date and the part from it changes teacher, through the
+      # hand edit's own writers. Over 48 random worlds, in Direkt and in Utkast, no row before the date changes teacher, at the change and when the first half is
+      # changed afterwards, and every row from the date that stands where the lesson lays it gets the successor. It builds its own schools
+      # (slug probe-overlamning-mallen-*) and drops them.
+      - name: Överlämningens spridning probe
+        env:
+          DATABASE_URL: postgresql://app_authenticated:app_authenticated_local@localhost:5432/schemapro?schema=public&connection_limit=2
+          PROBE_OWNER_URL: postgresql://postgres:postgres_local@localhost:5432/schemapro
+        run: npx ts-node --transpile-only scripts/test/probe-overlamning-mallen.ts
+
+      # The handover's job (V2b2): started with what the preview said, the same number of posts, lessons and rows written; Ångra allt puts every row back; a crash or Stoppa
+      # at any step, continued, comes to the same rows as a run without it; the other writers are refused while it runs; a teacher gone or another year's post stops the
+      # step. Real services as the API role under row security. It builds its own schools (slug probe-overlamning-jobbet-*) and drops them.
+      - name: Överlämningens jobb probe
+        env:
+          DATABASE_URL: postgresql://app_authenticated:app_authenticated_local@localhost:5432/schemapro?schema=public&connection_limit=4
+          PROBE_OWNER_URL: postgresql://postgres:postgres_local@localhost:5432/schemapro
+        run: npx ts-node --transpile-only scripts/test/probe-overlamning-jobbet.ts
+
+      # What the review of the job found and what its mutants showed unguarded: a block's card stays whole for Generera, Ångra allt survives a changed förläggning, the run's
+      # row carries no HR figure, a card is written in as many statements whatever its size, the post's and the employment's row locks, which families hear, and the other
+      # writers' refusals. It builds its own schools (slug probe-overlamning-granskning-*) and drops them.
+      - name: Överlämningens jobb, granskningens probe
+        env:
+          DATABASE_URL: postgresql://app_authenticated:app_authenticated_local@localhost:5432/schemapro?schema=public&connection_limit=4
+          PROBE_OWNER_URL: postgresql://postgres:postgres_local@localhost:5432/schemapro
+        run: npx ts-node --transpile-only scripts/test/probe-overlamning-granskning.ts
 
       # Radlåsen vid flera lektioner (g576 L-1): a swap, Flera på en gång, Ta bort av flera, a block card's move and cut and the publication of a draft hold the published rows of
       # all their lessons in id order before they write, so that a writer holding rows of two of them (a vikarie's decision, an absence) queues instead of a deadlock (40P01, 409).
@@ -1662,15 +1793,16 @@ jobs:
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
 
-      # Node 22+: @supabase/supabase-js needs a native WebSocket global, which
-      # Node 20 lacks — createClient() throws at construction. Matches the
-      # runtime floor in package.json engines and the API Dockerfile.
+      # The Node the API's image runs (Dockerfile): a gate on another release proves
+      # another runtime than the one that ships. src/node-version.spec.ts holds every
+      # job, the image and package.json's engines to one major.
       - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5.0.0
         with:
-          node-version: 22
+          node-version: 24
           cache: npm
 
-      # Pin npm explicitly. Node 20 bundles npm 10, but npm 10 and 11 resolve
+      # Pin npm explicitly. Node 24 bundles npm 11, but which npm installs must not
+      # depend on the release setup-node resolves: npm 10 and 11 resolve
       # optional peer dependencies differently and produce mutually incompatible
       # lockfiles: an npm 11 lock fails npm 10 with "Missing @swc/helpers", and
       # an npm 10 lock fails npm 11 with "Missing @parcel/watcher-*". Whichever
@@ -1766,11 +1898,12 @@ jobs:
 
       - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5.0.0
         with:
-          node-version: 20
+          node-version: 24
           cache: npm
           cache-dependency-path: mobile/package-lock.json
 
-      # Pin npm explicitly. Node 20 bundles npm 10, but npm 10 and 11 resolve
+      # Pin npm explicitly. Node 24 bundles npm 11, but which npm installs must not
+      # depend on the release setup-node resolves: npm 10 and 11 resolve
       # optional peer dependencies differently and produce mutually incompatible
       # lockfiles: an npm 11 lock fails npm 10 with "Missing @swc/helpers", and
       # an npm 10 lock fails npm 11 with "Missing @parcel/watcher-*". Whichever

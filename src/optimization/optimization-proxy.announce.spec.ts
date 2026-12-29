@@ -27,6 +27,7 @@ const PREPARED = {
   anonMaps: { requirementAnonMap: new Map(), groupAnonMap: new Map() },
   freeDayWishes: [],
   consecutiveWishes: [],
+  lockedRestNights: [],
   demand: [],
   mirrors: [],
   requirementRows: [],

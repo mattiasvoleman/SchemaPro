@@ -1,3 +1,5 @@
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
 import type { RoomNeeds } from '../optimization/room-eligibility';
 import { makeWorld } from '../swaps/__fixtures__/swap-world';
 import { SwapContext } from '../swaps/swap-context';
@@ -17,6 +19,7 @@ import {
   runsOf,
   startsOf,
   wishesOf,
+  type ClosedCode,
   type PossibleSubject,
   type PossibleWindow,
   type PossibleWorld,
@@ -296,6 +299,15 @@ describe('a start closed as LUNCH says which (g557 L-6)', () => {
     expect(at(probeStarts(world, subjectOf(world, mover), WINDOW), 1, 720)).toMatchObject({ params: { also: 'closed_declared_served' } });
     spy.mockReturnValue(verdict(undefined));
     expect(at(probeStarts(world, subjectOf(world, mover), WINDOW), 1, 720)).toEqual({ kind: 'CLOSED', code: 'LUNCH', params: { noBreak: 1, className: '7A' } });
+    spy.mockRestore();
+  });
+
+  it('marks a start that only the week as it stands refuses (`board`), and says when the odd and the even weeks are counted together (L1b)', () => {
+    const world = lunchWorld();
+    const found = { classId: '7A', className: '7A', dayOfWeek: 1, kind: 'NO_BREAK' as const, bothWeeks: true as const };
+    // `own` is Generera's question: it finds nothing, the proposal's (both questions) does.
+    const spy = jest.spyOn(world.context, 'lunchVerdicts').mockImplementation((_landings, _leaving, own) => (own ? [] : [found]));
+    expect(at(probeStarts(world, subjectOf(world, mover), WINDOW), 1, 720)).toEqual({ kind: 'CLOSED', code: 'LUNCH', params: { noBreak: 1, className: '7A', board: 1, bothWeeks: 1 } });
     spy.mockRestore();
   });
 });
@@ -738,5 +750,31 @@ describe('runs', () => {
       { dayOfWeek: 1, fromMinutes: 485, toMinutes: 485, kind: 'IN_THE_WAY', blockerId: 'b' },
       { dayOfWeek: 1, fromMinutes: 490, toMinutes: 495, kind: 'CROWDED', units: 3, locked: true },
     ]);
+  });
+});
+
+// A closed start is drawn with a word: Möjliga tider and Vad kan ligga här look up `boardPossible.closed.<code>`, and a code with no sentence shows as that key.
+describe('the words of a closed start', () => {
+  // Every ClosedCode, by name: tsc (test/tsconfig.json) refuses this record when the type has a code it lacks.
+  const every: Record<ClosedCode, true> = {
+    FRAME: true,
+    LUNCH: true,
+    GRADE_RULE: true,
+    RAST: true,
+    DAY_CAP: true,
+    RAST_BEFORE: true,
+    OTHER_SCHOOL: true,
+    DISTRIBUTION: true,
+    TEACHER_DAY_MINUTES: true,
+    TEACHER_DAYS: true,
+    TEACHER_LUNCH: true,
+    TEACHER_DAILY_REST: true,
+    AVAILABILITY: true,
+    CHANGEOVER: true,
+  };
+
+  it.each(['sv', 'en'])('are in the web catalogue for every code (%s)', (locale) => {
+    const catalogue = JSON.parse(readFileSync(join(__dirname, '..', '..', `web/messages/${locale}.json`), 'utf8')) as { boardPossible: { closed: Record<string, string> } };
+    expect(Object.keys(every).filter((code) => !catalogue.boardPossible.closed[code])).toEqual([]);
   });
 });

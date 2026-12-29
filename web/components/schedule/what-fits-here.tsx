@@ -6,6 +6,7 @@ import { useTranslations } from "next-intl";
 import { Loader2 } from "lucide-react";
 import { toast } from "sonner";
 import { apiErrorText } from "@/lib/api-error-text";
+import { savedToast } from "@/lib/staffing-warnings";
 import { fetchTray, layBodyOf, layBrick, layFailureOf, type TrayBrick } from "@/lib/board-tray";
 import { askWhatFits, candidatesKey, candidatesOf, readWhatFits, type FitAnswer, type WhatFits } from "@/lib/what-fits";
 import { Button } from "@/components/ui/button";
@@ -83,6 +84,7 @@ function WhatFitsBody({ yearId, revision, dayOfWeek, startTime, subjectName, gro
   const tPossible = useTranslations("boardPossible");
   const tDays = useTranslations("days");
   const tCommon = useTranslations("common");
+  const tEngine = useTranslations("engineMessages");
   const queryClient = useQueryClient();
   const [showAll, setShowAll] = useState(false);
   const [laying, setLaying] = useState<number | null>(null);
@@ -119,7 +121,7 @@ function WhatFitsBody({ yearId, revision, dayOfWeek, startTime, subjectName, gro
         from: settledTime,
         to: result.lesson.endTime ?? "",
       };
-      toast.success(result.noRoom ? tTray("laidNoRoom", where) : tTray("laid", where));
+      savedToast(tEngine, result.noRoom ? tTray("laidNoRoom", where) : tTray("laid", where), result.lesson.warnings);
       for (const key of [TRAY_KEY, "masterLessons", "calendarLessons", "teacherLessons", "whatFits"]) void queryClient.invalidateQueries({ queryKey: [key] });
       onLaid();
     } catch (error) {

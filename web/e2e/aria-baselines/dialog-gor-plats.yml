@@ -1,0 +1,47 @@
+- dialog "Gör plats":
+  - heading "Gör plats" [level=2]
+  - paragraph: Det som står i vägen flyttar till en tom plats eller till en plats en annan lektion lämnar, högst tre led, och en lektion vars sal är upptagen på den nya tiden kan få en annan ledig sal i stället för att något måste flytta ut. Ingen låst lektion flyttas.
+  - paragraph: "Det som står där: Svenska 7A"
+  - status
+  - status: 2 förslag, de bästa först
+  - list "Förslag som gör plats":
+    - listitem:
+      - 'heading "Gör plats : Matematik 7A, Svenska 7A" [level=3]'
+      - button "Visas på brädet"
+      - button "Tillämpa"
+      - list:
+        - listitem: Matematik 7A Onsdag 13:00–14:00 → Onsdag 10:45–11:45 (Vald)
+        - listitem: Svenska 7A Onsdag 10:40–11:40 → Fredag 08:10–09:10 (flyttas för att göra plats, nivå 1)
+      - paragraph: "Hårda regler som hålls: ingen dubbelbokning av lärare, sal eller elever, och inga stängda tider; ramtiderna; klassernas lunch"
+      - term: Elevernas håltimmar
+      - definition: 60 min → 30 min
+      - term: Lärarnas håltimmar
+      - definition: 0 min → 0 min
+      - term: Ämnesfördelning
+      - definition: inga brott → inga brott
+      - term: Lärarens dag
+      - definition: inga brott → inga brott
+      - term: Lektioner som flyttas
+      - definition: 2 lektioner
+    - listitem:
+      - 'heading "Gör plats : Matematik 7A, Svenska 7A" [level=3]'
+      - button "Visa på brädet"
+      - button "Tillämpa"
+      - list:
+        - listitem: Matematik 7A Onsdag 13:00–14:00 → Onsdag 10:45–11:45 (Vald)
+        - listitem: Svenska 7A Onsdag 10:40–11:40 → Tisdag 09:25–10:25 sal Sal 101 → Sal 102 (flyttas för att göra plats, nivå 1)
+      - paragraph: "Hårda regler som hålls: ingen dubbelbokning av lärare, sal eller elever, och inga stängda tider; ramtiderna; klassernas lunch"
+      - term: Elevernas håltimmar
+      - definition: 60 min → 90 min
+      - term: Lärarnas håltimmar
+      - definition: 0 min → 0 min
+      - term: Ämnesfördelning
+      - definition: inga brott → inga brott
+      - term: Lärarens dag
+      - definition: inga brott → inga brott
+      - term: Lektioner som flyttas
+      - definition: 2 lektioner
+  - paragraph: Förslagen prövar inte korridortiden i ramtiderna och inte restiden mellan skolområden.
+  - button "Tillbaka till tiderna"
+  - button "Avbryt"
+  - button "Stäng"

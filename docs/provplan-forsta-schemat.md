@@ -166,7 +166,7 @@ Det automatiska provet ger redan mycket: axe granskar sidan, och tillgänglighet
 
 Gör **hela avsnitt 2 (i demoskolan, 1.3) och 3 (i Provskolan, 1.5)** med skärmläsaren, med tangentbordet, och med skolorna i startläget. Det är en annan person och en annan körning än den vid brädet. Stanna efter sextio minuter, som där.
 
-**Det som är sparat som ett träd, och det som inte är det.** Brädets namn nedan är hämtade ur det sparade trädet (och ändras bara med det). Dialogerna och listorna för *Lägg det som går*, *Blev över* och *Gör plats* har **inget sparat träd** och har **inte** provats med en skärmläsare av någon, så för dem står inga ord i kolumnen *Ska höra*: skriv ner vad som sägs, ordagrant, och bedöm mot de tre sakerna under tabellen.
+**Det som är sparat som ett träd, och det som inte är det.** Brädets namn nedan är hämtade ur det sparade trädet (och ändras bara med det). Dialogerna för *Lägg det som går* och *Gör plats* har sparade träd (`web/e2e/aria-baselines/dialog-lagg-det-som-gar.yml`, `dialog-lagg-det-som-gar-forslag.yml`, `dialog-gor-plats.yml`), men varken de eller listan *Blev över* har provats med en skärmläsare av någon, så för dem står inga ord i kolumnen *Ska höra*: skriv ner vad som sägs, ordagrant, och bedöm mot de tre sakerna under tabellen.
 
 | Steg | Gör | Ska höra |
 | :-- | :-- | :-- |

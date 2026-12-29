@@ -78,6 +78,11 @@ export interface TimeoutReportView {
   configuredBudgetSeconds: number;
   /** How long the caller said it waits; null when it did not say. */
   callerWaitSeconds: number | null;
+  /**
+   * A first pass with the locked lessons counted toward the daily maximum went before this search and took this long (the engine's
+   * `_solve_around_the_locks`): `budgetSeconds` is then the second pass's alone, and no reader calls the clock short for it. Absent otherwise.
+   */
+  lockedPassSeconds?: number;
   stages: TimeoutStageTime[];
   /**
    * The seconds of the steps this gateway has no name for and left out of `stages`; absent when there were none. The steps
@@ -131,6 +136,8 @@ export function timeoutReportOf(value: unknown): TimeoutReportView | null {
   const callerWait = value.callerWaitSeconds === null || value.callerWaitSeconds === undefined ? null : secondsOf(value.callerWaitSeconds);
   if (totalSeconds === undefined || budgetSeconds === undefined || configuredBudgetSeconds === undefined) return null;
   if (callerWait === undefined) return null;
+  const lockedPass = value.lockedPassSeconds === null || value.lockedPassSeconds === undefined ? null : secondsOf(value.lockedPassSeconds);
+  if (lockedPass === undefined) return null;
   if (!Array.isArray(value.stages) || value.stages.length > MAX_STAGES) return null;
   if (!isRecord(value.search) || !Array.isArray(value.search.phases) || value.search.phases.length > MAX_PHASES) return null;
   if (value.weekLoadCut !== undefined && typeof value.weekLoadCut !== 'boolean') return null;
@@ -180,6 +187,7 @@ export function timeoutReportOf(value: unknown): TimeoutReportView | null {
     budgetSeconds,
     configuredBudgetSeconds,
     callerWaitSeconds: callerWait,
+    ...(lockedPass === null ? {} : { lockedPassSeconds: lockedPass }),
     stages,
     ...(otherSeconds > 0 ? { otherSeconds } : {}),
     search: { solutions, phases },

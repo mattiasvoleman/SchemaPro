@@ -76,8 +76,8 @@ describe('the timeouts of the workflows’ jobs', () => {
     expect(WORKFLOWS.every((file) => /\.ya?ml$/.test(file))).toBe(true);
   });
 
-  it('knows the jobs it counts: the nine of ci.yml are all read', () => {
-    expect([...timeoutsOf(readWorkflow('ci.yml')).keys()].sort()).toEqual(['api', 'api-image', 'mobile', 'rls', 'rls-probes', 'security', 'solver', 'solver-image', 'web']);
+  it('knows the jobs it counts: the ten of ci.yml are all read', () => {
+    expect([...timeoutsOf(readWorkflow('ci.yml')).keys()].sort()).toEqual(['a11y', 'api', 'api-image', 'mobile', 'rls', 'rls-probes', 'security', 'solver', 'solver-image', 'web']);
   });
 
   it('reads a limit only where a job states it: a step’s or a nested key’s is not the job’s', () => {

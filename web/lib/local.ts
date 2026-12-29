@@ -1,4 +1,5 @@
 import type { RoomBookingStatus } from "@/lib/types";
+import type { FollowingClocks } from "@/lib/end-follows-start";
 
 /*
  * LOKAL (K3): resurser, externa bokare and utnyttjande, as the web sees them.
@@ -631,7 +632,7 @@ export interface ExternalContactForm {
   note: string;
 }
 
-export interface ExternalForm extends ExternalContactForm {
+export interface ExternalForm extends ExternalContactForm, FollowingClocks {
   target: "ROOM" | "RESOURCE";
   roomId: string;
   resourceId: string;
@@ -640,8 +641,6 @@ export interface ExternalForm extends ExternalContactForm {
   everyOtherWeek: boolean;
   startDate: string;
   endDate: string;
-  startTime: string;
-  endTime: string;
   skipConflicts: boolean;
 }
 

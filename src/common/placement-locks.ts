@@ -1,4 +1,5 @@
 import type { LessonRecurrence } from '@prisma/client';
+import type { TeachingLesson } from './teacher-day';
 
 /*
  * FÖRLÄGGNINGAR SOM LÅS, LÄSTA SOM MOTORN FÅR DEM (g557 L-1 och L-7, g568 M-5).
@@ -28,6 +29,11 @@ export interface PlacementLock {
   startMinutes: number;
   endMinutes: number;
   groupIds: string[];
+  /** The post's subject, which with the weeks tells a lesson written from the row from a lesson of another one at the same time (the day maximum). */
+  subjectId?: string;
+  /** Whose lesson it is (the row's own teacher on a post that shares its lessons, else the post's), and the post's medlärare: a teacher's day counts the row. */
+  teacherId?: string;
+  coTeacherId?: string;
   /** The weeks it runs in, absent for every week: the post's dates, and the row's odd or even weeks. */
   window?: { startDate: string | null; endDate: string | null; recurrence: LessonRecurrence };
 }
@@ -39,12 +45,57 @@ export interface PlacementRow {
   minutes: number;
   recurrence: LessonRecurrence;
   studentGroupId: string;
+  subjectId?: string;
+  teacherId?: string | null;
+  coTeacherId?: string | null;
   startDate: Date | null;
   endDate: Date | null;
 }
 
 const minutesOf = (time: Date): number => time.getUTCHours() * 60 + time.getUTCMinutes();
 const dayOf = (date: Date | null): string | null => (date == null ? null : date.toISOString().slice(0, 10));
+
+/** A förläggning with a room that no lesson stands for, as the breach functions of a week read it. */
+export function teachingLessonOfRow(row: PlacementLock): TeachingLesson {
+  return {
+    id: row.id,
+    dayOfWeek: row.dayOfWeek,
+    startMinutes: row.startMinutes,
+    endMinutes: row.endMinutes,
+    recurrence: row.window?.recurrence ?? 'ALL_WEEKS',
+    startDate: row.window?.startDate ?? null,
+    endDate: row.window?.endDate ?? null,
+  };
+}
+
+/** What a row and the lesson written from it share: the day, the class, the subject, the hours and the weeks. */
+export interface WrittenFromRow {
+  dayOfWeek: number;
+  studentGroupId: string;
+  subjectId: string;
+  startMinutes: number;
+  endMinutes: number;
+  recurrence: LessonRecurrence;
+  startDate: string | null;
+  endDate: string | null;
+}
+
+/**
+ * The rows that no lesson on the board stands for, each with the classes it is still a lesson of its own for: `written` are the lessons that are their rows' and nothing else's (locked
+ * from a förläggning, generated, with no second class and no named pupils). The board's world (swap-context.ts) and the warnings of a write (calendar/week-placements.ts) read them here.
+ */
+export function unwrittenPlacements(rows: readonly PlacementLock[], written: Iterable<WrittenFromRow>): PlacementLock[] {
+  const stands = new Set<string>();
+  for (const lesson of written) {
+    stands.add(`${lesson.dayOfWeek}|${placementKey(lesson.studentGroupId, lesson.subjectId, lesson.startMinutes, lesson.endMinutes, lesson.recurrence, lesson.startDate, lesson.endDate)}`);
+  }
+  return rows.flatMap((row) => {
+    const groupIds = row.groupIds.filter(
+      (groupId) => !stands.has(`${row.dayOfWeek}|${placementKey(groupId, row.subjectId, row.startMinutes, row.endMinutes, row.window?.recurrence ?? 'ALL_WEEKS', row.window?.startDate, row.window?.endDate)}`),
+    );
+    return groupIds.length === 0 ? [] : [{ ...row, groupIds }];
+  });
+}
 
 /** A row as the lock the lunch rule reads. */
 export function placementLockOfRow(row: PlacementRow): PlacementLock {
@@ -56,8 +107,18 @@ export function placementLockOfRow(row: PlacementRow): PlacementLock {
     startMinutes: start,
     endMinutes: start + row.minutes,
     groupIds: [row.studentGroupId],
+    ...(row.subjectId ? { subjectId: row.subjectId } : {}),
+    ...(row.teacherId ? { teacherId: row.teacherId } : {}),
+    ...(row.coTeacherId ? { coTeacherId: row.coTeacherId } : {}),
     ...(row.startDate != null || row.endDate != null || row.recurrence !== 'ALL_WEEKS'
       ? { window: { startDate: dayOf(row.startDate), endDate: dayOf(row.endDate), recurrence: row.recurrence } }
       : {}),
   };
 }
+
+/**
+ * A lesson of a class by when it is held: its subject, hours, weeks (odd or even) and dates. A lesson written from a förläggning and the row it was written from have the same, so the two are
+ * one lesson of the day; a row of another post at the same time has not.
+ */
+export const placementKey = (groupId: string, subjectId: string | undefined, start: number, end: number, recurrence: string | null | undefined, from: string | null | undefined, to: string | null | undefined): string =>
+  `${groupId}|${subjectId ?? ''}|${start}|${end}|${recurrence ?? 'ALL_WEEKS'}|${from ?? ''}|${to ?? ''}`;

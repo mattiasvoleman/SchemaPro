@@ -84,6 +84,22 @@ describe('rearrangedLessons: the lessons a publication made again or took away u
     });
   });
 
+  it('reads each lesson a set number of times however many places changed: a week laid again, 400 lessons gone and 400 new', () => {
+    let reads = 0;
+    const counted = (id: string, minute: number): LaidLesson => {
+      const made = lesson(id, { startTime: new Date(Date.UTC(1970, 0, 1, 0, minute)), endTime: new Date(Date.UTC(1970, 0, 1, 0, minute + 1)) });
+      Object.defineProperty(made, 'subjectId', { enumerable: true, get: () => ((reads += 1), 'ma') });
+      return made;
+    };
+    const published = Array.from({ length: 400 }, (_, n) => counted(`old-${n}`, n));
+    const draft = Array.from({ length: 400 }, (_, n) => counted(`new-${n}`, 500 + n));
+
+    const result = rearrangedLessons(published, draft);
+
+    expect([result.gone.length, result.fresh.length]).toEqual([400, 400]);
+    expect(reads).toBeLessThan(20 * 800);
+  });
+
   it('says a lesson that only went', () => {
     expect(ids(rearrangedLessons([lesson('old'), lesson('kept', { dayOfWeek: 1 })], [lesson('kept', { dayOfWeek: 1 })]))).toEqual({ gone: ['old'], fresh: [] });
   });

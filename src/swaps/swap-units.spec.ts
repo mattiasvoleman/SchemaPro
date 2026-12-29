@@ -137,6 +137,15 @@ describe('buildUnits: what the school laid beside a lesson goes with it', () => 
     expect(units.get('a')!.locked).toBe(true);
     expect(units.get('b')!.id).toBe('a');
   });
+
+  it('marks a unit locked when ONE member is frozen for a run (F1), whichever of them it is', () => {
+    const blockOf = () => 'B';
+    for (const frozenId of ['a', 'b']) {
+      const units = buildUnits(['a', 'b'].map((id) => lesson(id, id === frozenId ? { frozen: true } : {})), relations({ blockOf }));
+      expect(units.get('a')).toBe(units.get('b'));
+      expect(units.get('a')!.locked).toBe(true);
+    }
+  });
 });
 
 describe('weeksMeet', () => {

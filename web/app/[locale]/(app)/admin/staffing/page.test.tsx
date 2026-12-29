@@ -466,6 +466,8 @@ describe("StaffingPage", () => {
       "href",
       "/admin/staffing/uppdragsbeskrivning?teacher=t-bo&year=y1",
     );
+    // The handover's page is opened for this teacher and for the year the drawer shows, which is not the active one when another is picked.
+    expect(dialog.getByRole("link", { name: "handover" })).toHaveAttribute("href", "/admin/staffing/handover?teacher=t-bo&year=y1");
     expect(historyAsked.at(-1)).toEqual(["t-bo", "y1", false]);
   });
 

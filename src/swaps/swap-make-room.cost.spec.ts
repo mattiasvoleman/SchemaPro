@@ -3,8 +3,9 @@ import type { SwapLesson, SwapMove, SwapSlot, SwapUnit } from './swap-types';
 
 /*
  * g514: COSTING THE SETS IS ONE STRETCH OF THE EVENT LOOP unless the search gives it back. On a school of six hundred lessons the 1 200 sets the
- * cap allows cost 0.25 to 1.1 s to cost (the judge is then asked of twelve), in which the API answers nobody else. The search now gives the loop
- * back every `costSlice` sets and stops costing at the time budget, like the judging after it.
+ * cap allows cost 0.25 to 1.1 s to cost (the judge is then asked of twelve), in which the API answers nobody else. The search asks its breather
+ * (common/breather.ts) before every set and stops costing at the time budget, like the judging after it; the budget is its own counting, not what it
+ * waited for other requests' turns.
  */
 
 const HOUR = 60;
@@ -72,15 +73,33 @@ function ask(over: Partial<MakeRoomInput> = {}): MakeRoomInput {
   };
 }
 
+/** A breather that does not turn the loop, and says it has waited `away()` milliseconds: what the clock of a test says of other requests. */
+const breather = (pause: () => void, away: () => number) =>
+  Object.assign(
+    async () => {
+      pause();
+    },
+    { away },
+  );
+
 describe('searchMakeRoom: costing the sets does not hold the event loop, and stops at the budget (g514)', () => {
-  it('gives the event loop back while it costs: something already waiting for it runs before the answer', async () => {
-    let ran = false;
-    setImmediate(() => {
-      ran = true;
-    });
-    const answer = await searchMakeRoom(ask({ costSlice: 4 }));
+  it('asks its breather before every set it costs: that is the one road that gives the loop back', async () => {
+    const order: string[] = [];
+    const answer = await searchMakeRoom(
+      ask({
+        breathe: async () => {
+          order.push('pause');
+        },
+        soft: (moves) => {
+          order.push('set');
+          return { costs: [], score: moves.length };
+        },
+      }),
+    );
     expect(answer.candidates).toBeGreaterThan(8);
-    expect(ran).toBe(true);
+    const before = order.flatMap((entry, at) => (entry === 'set' ? [order[at - 1]] : []));
+    expect(before).toHaveLength(answer.candidates);
+    expect(before.every((entry) => entry === 'pause')).toBe(true);
   });
 
   it('stops costing when the time is up, says so, and judges what it has costed', async () => {
@@ -90,6 +109,11 @@ describe('searchMakeRoom: costing the sets does not hold the event loop, and sto
         costSlice: 5,
         budgetMs: 12,
         now: () => clock.at,
+        // What the breather had waited before the search began is another's, and is not left out of this one.
+        breathe: breather(
+          () => {},
+          () => 1_000,
+        ),
         // Every set costs a millisecond of the clock.
         soft: (moves) => {
           clock.at += 1;
@@ -101,6 +125,62 @@ describe('searchMakeRoom: costing the sets does not hold the event loop, and sto
     expect(answer.candidates).toBe(15);
     expect(answer.truncated).toBe(true);
     expect(answer.judged).toBeGreaterThan(0);
+  });
+
+  it('does not count what it waited for other requests’ turns while it costed, up to twice the budget', async () => {
+    const clock = { at: 0 };
+    let away = 0;
+    let costing = false;
+    const answer = await searchMakeRoom(
+      ask({
+        costSlice: 5,
+        budgetMs: 12,
+        now: () => clock.at,
+        // Four milliseconds of others' work before every set but the first: by the fifth set 16, left out; by the tenth 36, of which 24 are.
+        breathe: breather(
+          () => {
+            if (!costing) return;
+            clock.at += 4;
+            away += 4;
+          },
+          () => away,
+        ),
+        soft: (moves) => {
+          costing = true;
+          clock.at += 1;
+          return { costs: [], score: moves.length };
+        },
+      }),
+    );
+    // 5 (left out: everything waited, so it would be 25 ms and stopped), 10 (36 ms waited, 24 left out: 26 ms spent, stopped), never 15 (which all the waiting left out would reach).
+    expect(answer.candidates).toBe(10);
+    expect(answer.truncated).toBe(true);
+  });
+
+  it('judges on while the time it has spent is its own waiting, up to the same cap', async () => {
+    const clock = { at: 0 };
+    let away = 0;
+    const answer = await searchMakeRoom(
+      ask({
+        chunk: 2,
+        limit: 1,
+        budgetMs: 50,
+        now: () => clock.at,
+        breathe: breather(
+          () => {},
+          () => away,
+        ),
+        // Every chunk is 40 ms of waiting for other requests, and nothing is taken, so that the judging goes on for as long as the time lets it.
+        judge: async (sets) => {
+          clock.at += 40;
+          away += 40;
+          return sets.map(() => false);
+        },
+      }),
+    );
+    // Four chunks of two: after the third 120 ms of which 100 are left out (20 spent), after the fourth 160 (60 spent, over 50). Without the cap it would judge every set, and counting the waiting two chunks.
+    expect(answer.judged).toBe(8);
+    expect(answer.truncated).toBe(true);
   });
 
   it('costs every set when there is time, and the answer is the same as with a slice larger than the list', async () => {

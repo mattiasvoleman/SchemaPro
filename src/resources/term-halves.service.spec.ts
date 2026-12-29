@@ -49,6 +49,7 @@ const TRA = '77777777-7777-4777-8777-777777777777';
 const ANNA = '88888888-8888-4888-8888-888888888881';
 const BO = '88888888-8888-4888-8888-888888888882';
 const CECILIA = '88888888-8888-4888-8888-888888888883';
+const DAVID = '88888888-8888-4888-8888-888888888884';
 const AUTUMN = '99999999-9999-4999-8999-999999999991';
 const SPRING = '99999999-9999-4999-8999-999999999992';
 const HEMKUNSKAP = '55555555-5555-4555-8555-555555555556';
@@ -157,6 +158,17 @@ describe('TermHalvesService', () => {
   });
 
   describe('a class without halves', () => {
+    it('refuses while a handover of the year is going, asked under the year’s claim and before any row is locked', async () => {
+      tx.teacherHandover.count.mockResolvedValue(1);
+
+      await expect(service.split(POST, DTO, admin)).rejects.toMatchObject({ response: { code: 'TEACHER_HANDOVER_ACTIVE' } });
+
+      expect(tx.$executeRaw.mock.calls.map(([strings]) => (strings as TemplateStringsArray).join('?'))).toEqual(['SELECT app.lock_years_for_grundschema_edit(?::uuid[])']);
+      expect(tx.$queryRaw).not.toHaveBeenCalled();
+      expect(tx.studentGroup.createManyAndReturn).not.toHaveBeenCalled();
+      expect(tx.teachingRequirement.createManyAndReturn).not.toHaveBeenCalled();
+    });
+
     it('splits the class, writes one block per term and four posts that swap the subjects, and removes the class’s post', async () => {
       const result = await service.split(POST, DTO, admin);
 
@@ -663,6 +675,105 @@ describe('TermHalvesService', () => {
     expect((error as ConflictException).getResponse()).toEqual(expect.objectContaining({ code: WRITE_CONFLICT }));
     expect(tx.teachingBlock.create).not.toHaveBeenCalled();
     expect(tx.teachingRequirement.createManyAndReturn).not.toHaveBeenCalled();
+  });
+
+  describe('a post that has been handed over (V2b)', () => {
+    /** Cecilia had the post before 1 March; the rows go with a removed post, so they are written again on the halves that keep its teacher. */
+    const row = {
+      schoolId: 'school',
+      handoverId: 'handover',
+      fromDate: day('2027-03-01'),
+      fromTeacherId: CECILIA,
+      toTeacherId: ANNA,
+      beforeTeacherId: CECILIA,
+      beforeCoTeacherId: null,
+      createdAt: new Date('2026-09-01T08:00:00.000Z'),
+      shares: [{ teacherId: DAVID, lessons: 1, minutes: 40 }],
+    };
+    const handedOver = (overrides: Record<string, unknown> = {}) => source({ _count: { shares: 0, handoverPosts: 1 }, ...overrides });
+    const written = () => tx.teacherHandoverPost.create.mock.calls.map(([args]) => (args as { data: Record<string, unknown> }).data);
+    /** The created posts' ids by their subject: what the split made, as the mock answered it. */
+    const madeFor = (subjectId: string) => {
+      const [{ data }] = tx.teachingRequirement.createManyAndReturn.mock.calls.at(-1) as [{ data: Record<string, unknown>[] }];
+      return data.flatMap((post, index) => (post.subjectId === subjectId ? [`created-${index}`] : []));
+    };
+    const staffed = (textile: string | null, wood: string | null) => ({ ...DTO, subjects: [{ subjectId: TEXTIL, teacherId: textile }, { subjectId: TRA, teacherId: wood }] });
+
+    beforeEach(() => {
+      givenPost(handedOver());
+      tx.teacherHandoverPost.findMany.mockResolvedValue([row]);
+    });
+
+    it('writes the history on both halves of the subject that goes on with the post’s teacher, with its shares and its own stamp', async () => {
+      await service.split(POST, DTO, admin);
+
+      expect(tx.teacherHandoverPost.findMany).toHaveBeenCalledWith(expect.objectContaining({ where: { requirementId: POST } }));
+      const { shares, ...fields } = row;
+      expect(written()).toEqual(madeFor(TEXTIL).map((requirementId) => ({ ...fields, requirementId, shares: { create: shares } })));
+      expect(madeFor(TEXTIL)).toHaveLength(2);
+      // Read before the post is removed, since its rows go with it.
+      expect(tx.teacherHandoverPost.findMany.mock.invocationCallOrder[0]!).toBeLessThan(tx.teachingRequirement.deleteMany.mock.invocationCallOrder[0]!);
+    });
+
+    it('follows the teacher and not the place in the list', async () => {
+      await service.split(POST, staffed(BO, ANNA), admin);
+
+      expect(written().map((data) => data.requirementId)).toEqual(madeFor(TRA));
+    });
+
+    it('carries the history to one subject also when both get new teachers: the earlier weeks stay with whoever had them', async () => {
+      tx.teacherHandoverPost.findMany.mockResolvedValue([{ ...row, beforeTeacherId: ANNA, shares: [] }]);
+
+      await service.split(POST, staffed(CECILIA, BO), admin);
+
+      expect(written().map((data) => data.requirementId)).toEqual(madeFor(TEXTIL));
+      expect(written().map((data) => data.beforeTeacherId)).toEqual([ANNA, ANNA]);
+    });
+
+    it('leaves a person of the earlier version who is staffed on the other subject out of it', async () => {
+      // Cecilia had the post before the date and takes the wood half the whole year.
+      await service.split(POST, staffed(ANNA, CECILIA), admin);
+
+      expect(written().map((data) => [data.beforeTeacherId, data.shares])).toEqual([
+        [null, { create: row.shares }],
+        [null, { create: row.shares }],
+      ]);
+    });
+
+    it('keeps the share of a person who is staffed on the other subject, without their name, so that the lead does not get the lessons', async () => {
+      // David had one of the lessons before the date and takes the wood half the whole year.
+      await service.split(POST, staffed(ANNA, DAVID), admin);
+
+      expect(written().map((data) => [data.beforeTeacherId, data.shares])).toEqual([
+        [CECILIA, { create: [{ teacherId: null, lessons: 1, minutes: 40 }] }],
+        [CECILIA, { create: [{ teacherId: null, lessons: 1, minutes: 40 }] }],
+      ]);
+    });
+
+    it('a post without a teacher hands its history to one subject only: the first', async () => {
+      givenPost(handedOver({ teacherId: null }));
+
+      await service.split(POST, staffed(null, null), admin);
+
+      expect(written().map((data) => data.requirementId)).toEqual(madeFor(TEXTIL));
+    });
+
+    it('a post without a teacher hands its history to its own subject when that is one of the two', async () => {
+      givenPost(handedOver({ teacherId: null, subjectId: TRA }));
+
+      await service.split(POST, staffed(null, null), admin);
+
+      expect(written().map((data) => data.requirementId)).toEqual(madeFor(TRA));
+    });
+
+    it('asks nothing of the history for a post that has none', async () => {
+      givenPost(source({ _count: { shares: 0, handoverPosts: 0 } }));
+
+      await service.split(POST, DTO, admin);
+
+      expect(tx.teacherHandoverPost.findMany).not.toHaveBeenCalled();
+      expect(tx.teacherHandoverPost.create).not.toHaveBeenCalled();
+    });
   });
 
   describe('the staffing policy', () => {

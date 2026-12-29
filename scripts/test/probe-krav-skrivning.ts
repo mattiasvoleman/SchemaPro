@@ -10,7 +10,8 @@
  *         two lesson scalars, and a split list of lengths when the file has the column), a teacher or none, loads, ombyte, the weeks, a
  *         period. The tables are equal, column by column, and a plan the database refuses (a period turned the wrong way, a stated
  *         figure out of its bounds) is refused by both. A write stamps `updatedAt`, which both do.
- *   kw-b  a plan of 300 new rows and 300 changed rows is two writing statements however many rows: one INSERT and one UPDATE (and the hold of the rows).
+ *   kw-b  a plan of 300 new rows and 300 changed rows is an INSERT for each CREATE_CHUNK of the new ones (two, common/insert-pieces.ts) and one UPDATE (and the hold of the rows), never
+ *         a statement for a row.
  *   kw-c  a row the writer changes late in a transaction is stamped with the API's clock at the write, as Prisma's update stamps it, and
  *         not with the start of the transaction (board-fill's basis is the last change of the year's rows). Only this process's clock is
  *         compared, so a database whose clock is off does not decide it.
@@ -33,6 +34,7 @@ import {
   createRequirements,
   updateRequirements,
   type CreatedRequirement,
+  CREATE_CHUNK,
   type UpdatableColumn,
   type UpdatedRequirement,
 } from '../../src/import/requirement-writes';
@@ -284,7 +286,7 @@ export async function kravWritesChecks(owner: Client, api: PrismaService, marker
       }
     });
 
-    await check('(kw-b) 300 new rows and 300 changed rows are two writing statements: one INSERT and one UPDATE (and the hold of the 300 rows)', async () => {
+    await check('(kw-b) 300 new rows and 300 changed rows are three writing statements: an INSERT for each CREATE_CHUNK new rows and one UPDATE (and the hold of the 300 rows)', async () => {
       await owner.query(`DELETE FROM "TeachingRequirements" WHERE "academicYearId" = $1`, [w.yearId]);
       // 300 pairs need more groups and subjects than the plans' pool: make them.
       const groups: string[] = [];
@@ -322,7 +324,8 @@ export async function kravWritesChecks(owner: Client, api: PrismaService, marker
           await createRequirements(tx, creates);
           await updateRequirements(tx, updates);
           // The statements the writer sent, counted before the transaction's own: the claims, then these.
-          assert.equal(sent.filter((text) => /^(INSERT|UPDATE)/i.test(text.trim())).length, 2, JSON.stringify(sent));
+          assert.equal(sent.filter((text) => /^(INSERT|UPDATE)/i.test(text.trim())).length, Math.ceil(creates.length / CREATE_CHUNK) + 1, JSON.stringify(sent));
+          assert.equal(Math.ceil(creates.length / CREATE_CHUNK), 2);
           // And the hold of the rows is one statement, however many rows (a hold for each row is 300 round trips to the production database).
           assert.equal(sent.filter((text) => /^SELECT "id" FROM "TeachingRequirements"/i.test(text.trim())).length, 1, JSON.stringify(sent));
           throw Object.assign(new Error('rolled back'), { [ROLLED_BACK]: [] });

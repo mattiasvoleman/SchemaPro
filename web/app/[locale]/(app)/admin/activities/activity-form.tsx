@@ -57,6 +57,7 @@ import { Input } from "@/components/ui/input";
 import { NativeSelect } from "@/components/ui/native-select";
 import { Notice } from "@/components/ui/notice";
 import { Textarea } from "@/components/ui/textarea";
+import { withEnd, withStart } from "@/lib/end-follows-start";
 import { personName, useErrorText } from "./activity-format";
 import { ActivityPreviewView } from "./activity-preview";
 import { useActivityPreview, useChangeActivity, useCreateActivity } from "./use-schedule-activities";
@@ -237,7 +238,7 @@ export function ActivityFormBody({
             type="time"
             aria-describedby={id("time-hint")}
             value={form.startTime}
-            onChange={(event) => update({ startTime: event.target.value })}
+            onChange={(event) => update(withStart(form, event.target.value))}
           />
         </FormField>
         <FormField id={id("end")} label={t("endTime")} optional error={has("time") ? t("problems.time") : undefined}>
@@ -245,7 +246,7 @@ export function ActivityFormBody({
             type="time"
             aria-describedby={id("time-hint")}
             value={form.endTime}
-            onChange={(event) => update({ endTime: event.target.value })}
+            onChange={(event) => update(withEnd(form, event.target.value))}
           />
         </FormField>
       </div>

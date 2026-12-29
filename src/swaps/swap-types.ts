@@ -33,6 +33,11 @@ export interface SwapLesson {
   isGenerated: boolean;
   extraGroupIds: string[];
   studentIds: string[];
+  /**
+   * A run of the school's own doors may not move this lesson, though nobody has locked it (board-fill/run-options.ts): its unit is locked to the searches, as with a lock. `isLocked` is left as it
+   * is, because the lunch rule reads it (lunch-break.ts). Never set by a read: only a run sets it.
+   */
+  frozen?: boolean;
   /** The lesson stands over its class's meal on purpose (Undantag med flit, LUNCH): the engine leaves it out when it asks whether a meal the school placed lies on a lock. */
   exemptFromLunch?: boolean;
   /**
@@ -45,7 +50,7 @@ export interface SwapLesson {
    * or named pupils. Absent when the hand-over would give it to the engine. Gör plats says it of the lessons that stand in the way, so that the button that hands them over is offered only
    * for the ones it can.
    */
-  releaseKept?: 'FROM_PLACEMENT' | 'EXEMPT' | 'OTHERS';
+  releaseKept?: 'FROM_PLACEMENT' | 'EXEMPT' | 'OTHERS' | 'CUT';
 }
 
 /** A day and a clock: where a unit stands, or where it is offered to stand. */
@@ -132,6 +137,14 @@ export type HardCode =
   | 'FRAME' // the stage's ramtid
   | 'LUNCH' // the class's meal
   | 'GRADE_RULE' // a weekly rule on whole årskurser
+  | 'RAST' // a rast of the class's years: a proposal lays no lesson on one
+  | 'DAY_CAP' // "Max lektioner per dag": a proposal brings no day past it
+  | 'DISTRIBUTION' // the post's ämnesfördelning: a proposal makes no week worse
+  | 'TEACHER_DAY_MINUTES' // a teacher's teaching minutes a day, as the work rule caps them
+  | 'TEACHER_DAYS' // a teacher's teaching days a week, a limit of their post (HR)
+  | 'TEACHER_LUNCH' // a teacher's lunch inside its window, as the work rule owes it
+  | 'TEACHER_DAILY_REST' // the rest between a teacher's school days, as the work rule owes it
+  | 'RAST_BEFORE' // a rast that asks for a lesson before it
   | 'OTHER_SCHOOL'; // a shared teacher's lessons, a lent or borrowed room
 
 export interface ParallelTouch extends ParallelLink {

@@ -11,6 +11,7 @@
 // current id.
 
 import { useCallback, useEffect, useRef, useState } from "react";
+import type { StaffingWarning } from "@/lib/types";
 
 /**
  * What a step was about, as data: the list of the session's steps says it in words (components/schedule/versions-dialog.tsx, which is fetched the first time
@@ -48,6 +49,12 @@ export interface HistoryLesson {
   endDate?: string | null;
 }
 
+/**
+ * What a step back or forward was told by its writes (a class left without its lunch break, a post's limit). A step hands back the answer of its write and the history says it (`told`), so that
+ * no step has to remember to: a step back is a change like any other.
+ */
+export type StepAnswer = { warnings?: readonly StaffingWarning[] } | null | undefined | void;
+
 /** Mutable holder so undo/redo closures survive id changes across recreates. */
 export interface IdRef {
   id: string;
@@ -62,8 +69,8 @@ export interface HistoryEntry {
   meta?: HistoryMeta;
   /** When it was taken (`push` says it): the list shows the clock. */
   at?: number;
-  undo: () => Promise<void>;
-  redo: () => Promise<void>;
+  undo: () => Promise<StepAnswer>;
+  redo: () => Promise<StepAnswer>;
   /**
    * Whether an error of `undo` is the gateway's final no (the judge refused to put the lesson back, E1): then the step is dropped, stays
    * as it is and cannot be redone, and the next undo takes the step before it. Left on top, a refusal that is the same every time would
@@ -133,7 +140,14 @@ function answeredInTime(writes: readonly Write[]): Promise<boolean> {
   return Promise.race([Promise.all(writes.map((write) => write.answered)).then(() => true), late]).finally(() => clearTimeout(timer));
 }
 
-export function useScheduleHistory(): ScheduleHistory {
+/** `told` is given the warnings a step's write drew, after the step is taken. A page whose steps write lessons gives it (schedule-history-answers.inventory.test.ts holds them to it). */
+export function useScheduleHistory(told?: (warnings: readonly StaffingWarning[]) => void): ScheduleHistory {
+  const say = useRef(told);
+  say.current = told;
+  const tell = (answer: StepAnswer) => {
+    const warnings = (answer as { warnings?: readonly StaffingWarning[] } | null | undefined)?.warnings;
+    if (warnings?.length) say.current?.(warnings);
+  };
   const undoStack = useRef<HistoryEntry[]>([]);
   const redoStack = useRef<HistoryEntry[]>([]);
   const working = useRef<"undo" | "redo" | null>(null);
@@ -224,7 +238,8 @@ export function useScheduleHistory(): ScheduleHistory {
         if (mine && writes.current.includes(mine)) throw new WriteUnanswered();
         return null;
       }
-      await entry.undo();
+      const answer = await entry.undo();
+      tell(answer);
       // Found and not popped: a write answered while this one was being taken back has put its step on top.
       undoStack.current = undoStack.current.filter((other) => other !== entry);
       if (cut.current.newest < pressed && cut.current.clears === clears) redoStack.current.push(entry);
@@ -258,7 +273,7 @@ export function useScheduleHistory(): ScheduleHistory {
       }
       entry = redoStack.current[redoStack.current.length - 1];
       if (!entry) return null;
-      await entry.redo();
+      tell(await entry.redo());
       redoStack.current.pop();
       if (cut.current.clears === clears) insert(entry, at);
       return entry;

@@ -23,7 +23,7 @@ import sv from "@/messages/sv.json";
 const get = vi.hoisted(() => vi.fn());
 const post = vi.hoisted(() => vi.fn());
 const del = vi.hoisted(() => vi.fn());
-const toast = vi.hoisted(() => ({ success: vi.fn(), error: vi.fn() }));
+const toast = vi.hoisted(() => ({ success: vi.fn(), error: vi.fn(), warning: vi.fn() }));
 vi.mock("@/lib/api", async (original) => ({ ...(await original<typeof import("@/lib/api")>()), api: { get, post, delete: del, patch: vi.fn() } }));
 vi.mock("sonner", () => ({ toast }));
 
@@ -102,6 +102,7 @@ beforeEach(() => {
   del.mockReset();
   toast.success.mockReset();
   toast.error.mockReset();
+  toast.warning.mockReset();
 });
 afterEach(cleanup);
 
@@ -223,6 +224,53 @@ describe("what the restore says it did", () => {
     await pressRestore();
     await waitFor(() => expect(toast.success).toHaveBeenCalledTimes(1));
     expect(toast.success).toHaveBeenCalledWith("2 lektioner återställdes från versionen", { description: "I kalendern flyttades 3 lektioner och 1 lektion togs bort." });
+  });
+
+  // A restore is judged by nobody, so the gateway says which classes the restored week leaves without their lunch break (L1b).
+  it("warns, with the sentence after what the calendar did, when the restored week leaves a class without its lunch break", async () => {
+    const warnings = [{ code: "LUNCH_BREAK_TAKEN", params: { noBreak: 1, className: "7A", day: 3, minutes: 30, windowStart: "11:00", windowEnd: "12:30" } }];
+    gateway([ANSWERED], () => ({ ...RESTORED, calendar: { kept: 40, moved: 3, removed: 1, handChanged: 0 }, warnings }));
+    await renderDialog();
+    await pressRestore();
+    await waitFor(() => expect(toast.warning).toHaveBeenCalledTimes(1));
+    expect(toast.warning).toHaveBeenCalledWith("2 lektioner återställdes från versionen", {
+      description: expect.stringMatching(/^I kalendern flyttades 3 lektioner och 1 lektion togs bort\. 7A får ingen lunchrast på onsdag/),
+      duration: 12_000,
+    });
+    expect(toast.success).not.toHaveBeenCalled();
+  });
+
+  // The catalogue's sentence is about the lesson a reader has just laid ("Lektionen ligger på en rast"), and tells of Generera: after a restore no lesson has been named (g816 F7).
+  it("names the class and the rast of a lesson the restored week lays on it", async () => {
+    const warnings = [{ code: "LESSON_ON_RAST", params: { className: "7A", day: 1, rast: "Förmiddagsrast", start: "09:40", end: "10:00" } }];
+    gateway([ANSWERED], () => ({ ...RESTORED, warnings }));
+    await renderDialog();
+    await pressRestore();
+    const list = await screen.findByRole("list", { name: "Det här gäller i schemat efter återställningen:" });
+    expect(within(list).getByRole("listitem")).toHaveTextContent(/^7A har en lektion på en rast på måndag: Förmiddagsrast 09:40–10:00\.$/);
+    expect((toast.warning.mock.calls[0]![1] as { description: string }).description).toContain("7A har en lektion på en rast på måndag");
+  });
+
+  // The toast says three and is gone in twelve seconds: the dialog keeps the whole list until it is closed (g789 LÅG 4).
+  it("says three sentences and how many more in the toast, and keeps them all in the dialog until it is closed", async () => {
+    const lunch = (className: string) => ({ code: "LUNCH_BREAK_TAKEN", params: { noBreak: 1, className, day: 3, minutes: 30, windowStart: "11:00", windowEnd: "12:30" } });
+    gateway([ANSWERED], () => ({ ...RESTORED, warnings: ["7A", "7B", "7C", "7D", "7E"].map(lunch) }));
+    const onOpenChange = vi.fn();
+    await renderDialog({ onOpenChange });
+    expect(screen.queryByRole("list", { name: "Det här gäller i schemat efter återställningen:" })).toBeNull();
+    await pressRestore();
+    await waitFor(() => expect(toast.warning).toHaveBeenCalledTimes(1));
+    const said = (toast.warning.mock.calls[0]![1] as { description: string }).description;
+    expect(said).toContain("7C får ingen lunchrast");
+    expect(said).not.toContain("7D får ingen lunchrast");
+    expect(said).toContain("och 2 till");
+
+    const list = screen.getByRole("list", { name: "Det här gäller i schemat efter återställningen:" });
+    expect(within(list).getAllByRole("listitem").map((item) => item.textContent!.slice(0, 2))).toEqual(["7A", "7B", "7C", "7D", "7E"]);
+
+    await userEvent.keyboard("{Escape}");
+    expect(onOpenChange).toHaveBeenCalledWith(false);
+    await waitFor(() => expect(screen.queryByRole("list", { name: "Det här gäller i schemat efter återställningen:" })).toBeNull());
   });
 
   // A count of none is not read out, and each count has its own singular (g527: the Swedish toast had neither plural nor zero).
@@ -401,6 +449,28 @@ describe("the two kinds of hand work, told apart by `lapsed` (g531 L-5)", () => 
     await renderDialog();
     await pressRestore();
     expect(await screen.findByRole("dialog", { name: "Flyttade elever släpps" })).toHaveTextContent("2 lektioner berörs");
+  });
+});
+
+describe("the lessons the restore put on the board that the calendar does not have (g799b)", () => {
+  it.each([
+    [{ moved: 0, removed: 0, unlaid: 1 }, "1 lektion på brädet finns inte i kalendern än. Publicera för att lägga ut den."],
+    [{ moved: 1, removed: 0, told: 2, unlaid: 3 }, "I kalendern flyttades 1 lektion. 2 personer fick besked. 3 lektioner på brädet finns inte i kalendern än. Publicera för att lägga ut dem."],
+  ])("says %j: %s", async (counts, said) => {
+    gateway([ANSWERED], () => ({ ...RESTORED, calendar: { kept: 40, handChanged: 0, ...counts } }));
+    await renderDialog();
+    await pressRestore();
+    await waitFor(() => expect(toast.success).toHaveBeenCalledTimes(1));
+    expect(toast.success).toHaveBeenCalledWith("2 lektioner återställdes från versionen", { description: said });
+  });
+
+  it("says it in English", async () => {
+    gateway([ANSWERED], () => ({ ...RESTORED, calendar: { kept: 40, moved: 0, removed: 0, handChanged: 0, unlaid: 2 } }));
+    await renderDialog({}, "en");
+    await userEvent.click(screen.getByRole("button", { name: "Restore “Före lovet”" }));
+    await userEvent.click(within(await screen.findByRole("dialog", { name: "Restore “Före lovet”?" })).getByRole("button", { name: "Restore" }));
+    await waitFor(() => expect(toast.success).toHaveBeenCalledTimes(1));
+    expect(toast.success).toHaveBeenCalledWith("2 lessons restored from snapshot", { description: "2 lessons on the board are not in the calendar yet. Publish to lay them out." });
   });
 });
 
@@ -668,6 +738,29 @@ describe("what the restore would break, in the question before it is confirmed (
     expect(await within(second).findByRole("status")).toHaveTextContent("Kontrollerar versionens lektioner");
     expect(within(second).queryByText("2 lektioner av 40 i versionen står mot reglerna")).toBeNull();
     expect(checksAsked()).toHaveLength(2);
+  });
+
+  const TAKES = "Återställningen tar bort publicerade lektioner ur kalendern. Tar du tillbaka den kommer de inte tillbaka förrän du publicerar igen, och det som ändrats på enskilda dagar (vikarie, sal, anteckning) kommer inte tillbaka alls.";
+
+  it.each([
+    ["no lesson breaks a rule", { breaking: 0, byReason: {}, listed: [] }, "Ingen av versionens lektioner står mot ramtid, lunch, tillgänglighet eller elevernas ombyte."],
+    ["lessons break rules", {}, "2 lektioner av 40 i versionen står mot reglerna"],
+  ])("says in the question that published lessons go, when the gateway says so and %s", async (_when, over, after) => {
+    gateway([ANSWERED], () => RESTORED, () => CHECK({ ...over, takesCalendarLessons: true }));
+    await renderDialog();
+    await userEvent.click(screen.getByRole("button", { name: "Återställ ”Före lovet”" }));
+    const asked = await question();
+    expect(await within(asked).findByText(TAKES)).toBeInTheDocument();
+    expect(within(asked).getByText(after)).toBeInTheDocument();
+  });
+
+  it.each([["takes no published lesson", { takesCalendarLessons: false }], ["is from before the field", {}]])("says nothing of the calendar in the question when the gateway %s", async (_when, over) => {
+    gateway([ANSWERED], () => RESTORED, () => CHECK({ breaking: 0, byReason: {}, listed: [], ...over }));
+    await renderDialog();
+    await userEvent.click(screen.getByRole("button", { name: "Återställ ”Före lovet”" }));
+    const asked = await question();
+    await within(asked).findByText("Ingen av versionens lektioner står mot ramtid, lunch, tillgänglighet eller elevernas ombyte.");
+    expect(within(asked).queryByText(TAKES)).toBeNull();
   });
 
   it("says that the version is too big for the check, with the two numbers, and that the restore goes on all the same (RESTORE_CHECK_TOO_MANY)", async () => {

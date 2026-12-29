@@ -284,6 +284,12 @@ describe('the rollover registry', () => {
       'ScheduleCandidate',
       // Lärarval F3 (20270227090000): a search made against the old year's week, kept a day.
       'StaffingSearchRun',
+      // Överlämningen (20270413090000): a handover and what a post was before its date stay with the year they changed.
+      'TeacherHandover',
+      'TeacherHandoverPost',
+      'TeacherHandoverPostShare',
+      'TeacherHandoverItem',
+      'FirstScheduleRun',
       'LessonLog',
       'LessonSubstituteNote',
       'SupervisionShift',

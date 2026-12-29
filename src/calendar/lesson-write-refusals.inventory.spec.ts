@@ -33,11 +33,15 @@ const WRITERS: Record<string, string> = {
   'src/swaps/swaps.service.ts': 'Byten och flyttar: apply',
   'src/calendar/schedule-versions.service.ts': 'restore of a version',
   'src/calendar/restore-halves.ts': 'a restore joins the halves of a cut lesson that the version holds as one (E6-2): the rows go to the first half, the others are deleted',
+  'src/calendar/tray-rows.ts': 'the note of what a lesson on the tray may keep of its calendar (trayRows, S2b): that column and no other, and no refusal of its own',
   'src/publication/draft-discard.ts': 'discard of a draft: the snapshot’s lessons put back by set statements (it throws no refusal of its own)',
   'src/optimization/room-optimization.service.ts': 'apply of a room proposal',
   'src/optimization/optimization-proxy.service.ts': 'Generera’s write-back and the candidate’s apply',
   'src/schedule-exchange/exchange.service.ts': 'the timetable import’s apply',
   'src/requirement-placements/placement-write-in.service.ts': 'Skriv in förläggningarna (E4b): the year’s förläggningar written as lessons, without the engine',
+  'src/teacher-handover/teacher-handover.placements.ts': 'a step of a handover or of *Ångra allt*: the two flags of a lesson whose förläggning is taken away or laid back; no refusal of its own',
+  'src/teacher-handover/teacher-handover.step.ts': 'a step of a handover (V2b2): the flag isGenerated of the lessons it changes; a step that will not be written is the run row’s code, no refusal of its own',
+  'src/teacher-handover/teacher-handover.undo.ts': 'a step of *Ångra allt* of a handover: the same flag, put back',
   'src/board-fill/fill-release.service.ts': 'Lås upp omgången (E13): the flags of the lessons a Ta in laid (unlocked, the machine’s), and nothing else; its two refusals are coded',
 };
 

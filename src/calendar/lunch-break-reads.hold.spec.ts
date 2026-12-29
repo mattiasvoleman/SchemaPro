@@ -6,7 +6,7 @@ import { holdLunchDays, markAsQuestion } from './lunch-break-reads';
 /*
  * BYT PLATS TAR VECKODAGENS LUNCHLÅS (g568): holdLunchDays, the swap's door to the weekday's lunch lock. The swap judges in memory and reads the world once, so it holds the weekdays its
  * lessons land on before the world is read. The swap's own spec mocks this function; the race itself is held by scripts/test/probe-lunchdagen.ts (ld-10). This holds what the function
- * decides over a fake database: whether the school has a lunch rule at all, which weekdays, how many statements, in what order, and for whom it takes none.
+ * decides over a fake database: whether the school has a lunch rule or a day maximum at all, which weekdays, how many statements, in what order, and for whom it takes none.
  */
 
 jest.mock('../optimization/regeneration-lock', () => ({ ...jest.requireActual('../optimization/regeneration-lock'), lockLunchDays: jest.fn(async () => undefined) }));
@@ -16,7 +16,7 @@ const OTHER_YEAR = '00000000-0000-4000-8000-000000000002';
 const SCHOOL = '00000000-0000-4000-8000-0000000000aa';
 const time = (hours: number, minutes = 0): Date => new Date(Date.UTC(1970, 0, 1, hours, minutes));
 
-function school(lunch: { lunchEnabled: boolean; lunchStartTime: Date; lunchEndTime: Date; lunchMinutes: number } | null) {
+function school(lunch: { lunchEnabled: boolean; lunchStartTime: Date; lunchEndTime: Date; lunchMinutes: number; maxLessonsPerDayPerGroup?: number | null } | null) {
   const tx = createTxMock();
   tx['lunchSetting']!['findUnique']!.mockResolvedValue(lunch);
   return tx;
@@ -34,8 +34,13 @@ describe('holdLunchDays', () => {
     expect(lockLunchDays).toHaveBeenCalledWith(tx, YEAR, [1, 3, 4]);
   });
 
-  it('takes nothing for a school with no lunch rule (not enabled, or a window that ends before it starts), and reads nothing but the setting', async () => {
-    for (const lunch of [null, { ...WITH_LUNCH, lunchEnabled: false }, { ...WITH_LUNCH, lunchEndTime: time(11) }]) {
+  it('takes them for a school with a day maximum and no lunch rule: two swaps that each take a day\'s last place would both be let through', async () => {
+    await hold(school({ ...WITH_LUNCH, lunchEnabled: false, maxLessonsPerDayPerGroup: 2 }), [2]);
+    expect(lockLunchDays).toHaveBeenCalledWith(expect.anything(), YEAR, [2]);
+  });
+
+  it('takes nothing for a school with no lunch rule (not enabled, or a window that ends before it starts) and no day maximum, and reads nothing but the setting', async () => {
+    for (const lunch of [null, { ...WITH_LUNCH, lunchEnabled: false }, { ...WITH_LUNCH, lunchEnabled: false, maxLessonsPerDayPerGroup: null }, { ...WITH_LUNCH, lunchEndTime: time(11) }]) {
       const tx = school(lunch);
       await hold(tx, [1, 2]);
       expect(lockLunchDays).not.toHaveBeenCalled();

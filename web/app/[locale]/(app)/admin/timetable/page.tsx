@@ -28,7 +28,7 @@ import { PlanningYearPicker, ProjectedRostersBanner } from "@/components/schedul
 import type { LessonCommand } from "@/components/schedule/board-keys";
 import { useConflictNotes } from "./use-conflict-notes";
 import type { MessageLookup } from "@/lib/engine-message";
-import { savedToast, type LockedNote } from "@/lib/staffing-warnings";
+import { savedToast, toastWarnings, type LockedNote } from "@/lib/staffing-warnings";
 import { calendarSaid } from "@/lib/calendar-said";
 import { FilterPicker } from "@/components/schedule/filter-picker";
 import { DialogLoadBoundary } from "@/components/schedule/dialog-load-boundary";
@@ -83,6 +83,8 @@ import {
   resetVersionsDialog,
   LessonTimePanel,
   resetLessonTimePanel,
+  FirstSchedulePanel,
+  resetFirstSchedulePanel,
   SelectionBar,
   resetSelectionBar,
   ViewControls,
@@ -98,6 +100,7 @@ import { useTimetableAddress } from "./use-timetable-address";
 import { AddressFollowsNavigation } from "./address-follows-navigation";
 import type { AddressColour } from "@/lib/timetable-address";
 import { useUndoableEdits } from "./use-undoable-edits";
+import { useHandWorkAsk } from "@/lib/use-hand-work-ask";
 import { useDirectReachAsk } from "@/lib/use-direct-reach-ask";
 import { DirectReachDeclined } from "@/lib/direct-reach";
 import { useLunchEdits } from "./use-lunch-edits";
@@ -109,6 +112,8 @@ export default function TimetablePage() {
   const tLunch = useTranslations("lunch");
   const tCommon = useTranslations("common");
   const tEngine = useTranslations("engineMessages") as unknown as MessageLookup;
+  /** "och N till", under a toast's three sentences (warningSentences). */
+  const more = (count: number) => tCommon("andMore", { count });
   const tDays = useTranslations("days");
   const tNav = useTranslations("nav");
   const reads = useTimetableReads();
@@ -185,9 +190,10 @@ export default function TimetablePage() {
                   .mutateAsync({ id, isLocked: false })
                   // What the gateway said of the unlock is said too: a lesson that has been given an exemption since loses it with its lock (EXEMPTION_ENDED), and the toast
                   // that says "upplåst" and no more would leave the reader to find that out from a lesson that has moved (g554).
-                  .then((unlocked) => savedToast(tEngine, t("lockedByMove.unlocked", { count: 1 }), unlocked.warnings), showError),
+                  .then((unlocked) => savedToast(tEngine, t("lockedByMove.unlocked", { count: 1 }), unlocked.warnings, undefined, undefined, more), showError),
             }),
       result.removedCalendarLessons,
+      more,
     );
   };
   /** A delete that took dated lessons out of the calendar is held as long as a warning: they may carry a vikarie, a log or homework (g565 L-3). */
@@ -199,7 +205,8 @@ export default function TimetablePage() {
   const updateLesson = useUpdateMasterLesson();
   const createLesson = useCreateMasterLesson();
   const deleteLesson = useDeleteMasterLesson();
-  const history = useScheduleHistory();
+  // A step back or forward is a change like any other: what its writes were told is said by the history (the lunch break a class is left without).
+  const history = useScheduleHistory((warnings) => toastWarnings(tEngine, more, warnings));
   const { peers, setEditing: setRemoteEditing } = useTimetableRealtime();
   // A reader (Läsbehörighet) gets the grid as a reading: no drag, no editor,
   // no presence saying it edits; the hover text is the lesson in full.
@@ -330,6 +337,7 @@ export default function TimetablePage() {
     TrayHead,
     TrayPanel,
     FillHead,
+    FirstScheduleHead,
   } = lazyDialogs;
   const [selectedIds, setSelectedIds] = useState<ReadonlySet<string>>(new Set());
   /*
@@ -413,7 +421,7 @@ export default function TimetablePage() {
   const {
     groupSections, lunchBands, audienceByLesson, filtered, groupLabel,
     shareLabelOf, toGridLesson, gridLessons, widestLanes, validateGridChange, parked,
-    lessonName, resourceBoards, everyWeek,
+    lessonName, resourceBoards, everyWeek, dayNotesFor,
   } = view;
   // In a period a drag is judged on the period's weeks, a block's card as its lessons moved together.
   const validateDrop = period
@@ -541,6 +549,15 @@ export default function TimetablePage() {
   // Att lägga: open or not (the panel's code arrives with the lesson dialogs' chunk, the head's with it), and whether the head failed to.
   const [trayOpen, setTrayOpen] = useState(false);
   const [trayFailed, setTrayFailed] = useState(false);
+  // Lägg ett första schema's panel (F1c): opened by its button, by the empty board's, by a run that is going, or by ?first=1 from Generera's time-out card.
+  const [firstOpen, setFirstOpen] = useState(false);
+  useEffect(() => {
+    const url = new URL(window.location.href);
+    if (url.searchParams.get("first") !== "1") return;
+    url.searchParams.delete("first");
+    window.history.replaceState(null, "", `${url.pathname}${url.search}${url.hash}`);
+    setFirstOpen(true);
+  }, []);
   const toggleLessonTime = () => {
     const open = !lessonTimeOpen;
     setLessonTimeOpen(open);
@@ -562,8 +579,12 @@ export default function TimetablePage() {
   const lunchMode = placingLunch && canPlaceLunch;
   const trayRef = useRef<HTMLDivElement>(null);
   const gridRef = useRef<TimetableGridHandle>(null);
+  /** The board's own box, which the first schedule's list of what was left scrolls to. */
+  const boardRef = useRef<HTMLDivElement>(null);
   // The question before a change in Direkt that reaches families (P5, beslut 8): asked around the first write, once.
   const directReach = useDirectReachAsk();
+  // The question before an Ångra takes rows somebody has worked on (S2b).
+  const handWork = useHandWorkAsk();
   // Optional, as in the undoable edits: only the change from a week reads it.
   const queryClient = useContext(QueryClientContext);
   const {
@@ -578,6 +599,7 @@ export default function TimetablePage() {
     deleteLesson,
     history,
     ask: directReach.ask,
+    askHandWork: handWork.ask,
   });
 
   /*
@@ -1184,7 +1206,7 @@ export default function TimetablePage() {
       });
       // A lesson placed by hand may break its subject's ämnesfördelning; it is
       // saved all the same, and the toast says which rule (savedToast).
-      savedToast(tEngine, t("created"), created.warnings);
+      savedToast(tEngine, t("created"), created.warnings, undefined, undefined, more);
       setCreating(null);
     } catch (error) {
       showError(error);
@@ -1461,6 +1483,7 @@ export default function TimetablePage() {
             <Suspense fallback={null}>
               <TrayHead yearId={shownYear.id} revision={lessonsReadAt} open={trayOpen} onToggle={() => setTrayOpen((open) => !open)} />
               <FillHead yearId={shownYear.id} revision={lessonsReadAt} groupById={groupById} subjectById={subjectById} roomName={swapRoomName} writable={!readOnly} guard={directReach.ask} declined={(error) => error instanceof DirectReachDeclined} onApplied={afterFill} onRestored={afterRestore} />
+              <FirstScheduleHead yearId={shownYear.id} revision={lessonsReadAt} writable={!readOnly} open={firstOpen} onOpen={() => setFirstOpen(true)} onToggle={() => setFirstOpen((open) => !open)} onBoardChanged={afterSwap} />
             </Suspense>
           </DialogLoadBoundary>
         ) : null}
@@ -1535,6 +1558,35 @@ export default function TimetablePage() {
           </span>
         ) : null}
       </FilterBar>
+
+      {firstOpen && shownYear ? (
+        <DialogLoadBoundary
+          onError={(error) => {
+            showError(error);
+            resetFirstSchedulePanel();
+            setFirstOpen(false);
+          }}
+        >
+          <Suspense fallback={null}>
+            <FirstSchedulePanel
+              key={shownYear.id}
+              yearId={shownYear.id}
+              yearName={shownYear.name}
+              writable={!readOnly}
+              groupById={groupById}
+              subjectById={subjectById}
+              onShowGroup={(groupId) => {
+                pickFilter(setGroupFilters)([groupId]);
+                // The board is under the panel's list, often far under it: the class's week is brought into view.
+                boardRef.current?.scrollIntoView({ block: "start" });
+              }}
+              onClose={() => setFirstOpen(false)}
+              guard={directReach.ask}
+              onRestored={afterRestore}
+            />
+          </Suspense>
+        </DialogLoadBoundary>
+      ) : null}
 
       {trayOpen && shownYear && !trayFailed ? (
         <DialogLoadBoundary onError={() => setTrayFailed(true)}>
@@ -1701,7 +1753,7 @@ export default function TimetablePage() {
         {besideSaid}
       </p>
       <div className={cn(besideLesson && "space-y-4 2xl:grid 2xl:grid-cols-[minmax(0,3fr)_minmax(0,2fr)] 2xl:items-start 2xl:gap-4 2xl:space-y-0")}>
-      <div className="min-w-0 space-y-4">
+      <div ref={boardRef} className="min-w-0 space-y-4">
       {isLoading || yearPending ? (
         <div aria-busy="true">
           <Skeleton className="h-96 w-full" />
@@ -1722,7 +1774,7 @@ export default function TimetablePage() {
         />
       ) : lessonsFailed && lessons === undefined ? (
         <LoadError title={t("loadFailed")} hint={t("loadFailedHint")} headingLevel={2} />
-      ) : !lessons || lessons.length === 0 ? (
+      ) : !lessons || (lessons.length === 0 && !proposalShown) ? (
         <EmptyState
           icon={CalendarDays}
           headingLevel={2}
@@ -1740,6 +1792,10 @@ export default function TimetablePage() {
                 >
                   {t("emptyAction")}
                 </Link>
+              </Button>
+              {/* The other way to a first week (F1c): the board's own, lesson by lesson, and it says as it goes. */}
+              <Button variant="outline" aria-expanded={firstOpen} aria-controls="first-schedule" onClick={() => setFirstOpen(true)} data-writes="SCHEMALAGGNING">
+                {t("emptyFirstSchedule")}
               </Button>
               {/* The week where lessons are laid by hand before Generera (Förlägg i veckan); Planering's. */}
               <Button asChild variant="outline" data-writes="PLANERING">
@@ -1803,6 +1859,7 @@ export default function TimetablePage() {
               <TimetableGrid
                 lessons={board.lessons}
                 dates={week?.dates}
+                dayNotes={groupBy === "group" ? dayNotesFor(board.key) : undefined}
                 editable={!readOnly}
                 board
                 onLessonCommand={handleLessonCommand}
@@ -1830,6 +1887,7 @@ export default function TimetablePage() {
           ref={gridRef}
           lessons={gridLessons}
           dates={week?.dates}
+          dayNotes={onlyGroup !== null ? dayNotesFor(onlyGroup) : undefined}
           editable={!readOnly}
           board
           onLessonCommand={handleLessonCommand}
@@ -1984,6 +2042,7 @@ export default function TimetablePage() {
         />
       ) : null}
       {directReach.question}
+      {handWork.question}
       <DialogLoadBoundary key={`lessons-${dialogsAttempt}`} onError={lessonDialogsFailed}>
         {confirmUsed && (
           <Suspense fallback={null}>

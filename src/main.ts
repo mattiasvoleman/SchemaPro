@@ -5,6 +5,7 @@ import { ConfigService } from '@nestjs/config';
 import { Logger } from '@nestjs/common';
 import { AppModule } from './app.module';
 import { configureHttpEdge } from './common/http-defaults';
+import { watchLoopStalls } from './common/loop-stall';
 import { StartupLogger } from './config/startup-logger';
 import { PrismaService } from './database/prisma.service';
 import { logRoundTrip, ROUND_TRIP_DELAY_MS } from './database/round-trip';
@@ -51,6 +52,9 @@ async function bootstrap(): Promise<void> {
   const logger = new Logger('Bootstrap');
   logger.log(`Rastra API running on port ${port} [${appConfig.nodeEnv}]`);
   logger.log(startup.startupSummary());
+
+  // A stall of the one process's event loop, more than a second, is one line, at most one a minute (common/loop-stall.ts). Started after the start, whose own work is not one.
+  watchLoopStalls(logger);
 
   // What a statement costs to the database and back, once, in the log (round-trip.ts). Not awaited, and everything that could fail is inside the query, whose failure is
   // one line: a throw here would end the process (below). The timer does not hold a process that is shutting down.

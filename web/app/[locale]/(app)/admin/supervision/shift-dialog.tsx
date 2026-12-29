@@ -31,6 +31,7 @@ import { Input } from "@/components/ui/input";
 import { Notice } from "@/components/ui/notice";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import type { ShiftBody } from "./use-supervision";
+import { withEnd, withStart } from "@/lib/end-follows-start";
 import { apiErrorText } from "@/lib/api-error-text";
 
 /** What a new pass starts from: a break's area, day and time, and a gap's dates. */
@@ -392,10 +393,10 @@ function ShiftForm({
         </FormField>
         <div className="grid gap-4 sm:grid-cols-2 [&>*]:min-w-0">
           <FormField id={fieldId("start")} label={t("start")} error={errors.start}>
-            <Input type="time" value={draft.startTime} onChange={(event) => change({ startTime: event.target.value })} />
+            <Input type="time" value={draft.startTime} onChange={(event) => change(withStart(draft, event.target.value))} />
           </FormField>
           <FormField id={fieldId("end")} label={t("end")} error={errors.end}>
-            <Input type="time" value={draft.endTime} onChange={(event) => change({ endTime: event.target.value })} />
+            <Input type="time" value={draft.endTime} onChange={(event) => change(withEnd(draft, event.target.value))} />
           </FormField>
           <FormField
             id={fieldId("from")}

@@ -6,6 +6,7 @@
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { api } from "@/lib/api";
 import type { LayAnswer, LayBody } from "@/lib/board-tray";
+import type { StaffingWarning } from "@/lib/types";
 
 export interface SwapSlot {
   dayOfWeek: number;
@@ -57,7 +58,7 @@ export interface SoftCost {
   delta: number;
 }
 
-export type HardCode = "CLASH" | "FRAME" | "LUNCH" | "GRADE_RULE" | "OTHER_SCHOOL";
+export type HardCode = "CLASH" | "FRAME" | "LUNCH" | "GRADE_RULE" | "RAST" | "DAY_CAP" | "RAST_BEFORE" | "DISTRIBUTION" | "TEACHER_DAY_MINUTES" | "TEACHER_DAYS" | "TEACHER_LUNCH" | "TEACHER_DAILY_REST" | "OTHER_SCHOOL";
 
 export interface ExternalTouch {
   kind: "SHARED_TEACHER" | "ROOM_LENT" | "ROOM_BORROWED";
@@ -161,6 +162,8 @@ export interface SwapPair {
   /** No swap to judge: a lesson on the tray or written from a förläggning, lessons that move as one, or stand at one start. */
   immovable?: "PARKED" | "PLACED" | "NOT_PLACED" | "SAME_UNIT" | "SAME_PLACE";
   immovableLessonId?: string;
+  /** What the swap takes of the week that Generera would not be refused for: said before the swap is chosen, and it goes through. */
+  warnings?: StaffingWarning[];
 }
 
 export interface SwapApplyResult {
@@ -178,11 +181,18 @@ export interface SwapApplyResult {
    * for. `rules` are the names, comma-joined. Ångra moves the lesson back and does not bring the exemption back.
    */
   exemptionsEnded?: Array<{ lessonId: string; rules: string }>;
+  /** A change of the person's own that takes a class's lunch break (LUNCH_BREAK_TAKEN, E7a/L1b), as the pair's preview said it. */
+  warnings?: StaffingWarning[];
   /**
    * Att lägga in the same transaction (E5a, g514 L-7): the lesson a `lay` of the request made, or the parked lesson it moved back. The gateway's
    * `apply` answers it only for a request that carried a `lay`, which is the apply of a proposal that makes room for a brick or a parked lesson.
    */
   laid?: LayAnswer;
+  /**
+   * With `laid`: what the year's grundschema holds after the write (F1c). Its Ångra restores `versionId` with it as `expectedState`, since the same moves reversed would
+   * land on the laid lesson; absent from a gateway from before it, and then no Ångra is offered.
+   */
+  after?: string;
 }
 
 /** The gateway's codes for a proposal it will not apply. */

@@ -3,13 +3,14 @@ import { forBigKeyWrite } from '../database/plan-hygiene';
 import { audienceChanged, rewriteAudience, rewriteCopies, withoutNestedLoops, type Audience, type CopyRewrite, type PreviousAudience } from '../calendar/lesson-audience';
 import { substituteNotedLessons } from '../lesson-log/substitute-noted';
 import { dayOperationsOf } from '../calendar/lost-day-operations';
+import { endSettledTrayNotes, outsideTrayKeepsSql, trayHoldsSql, type TrayHold, type TrayKeeps } from '../calendar/tray-rows';
 import {
   carriesDayOperation,
   propagateTemplateChange,
-  writeCollectedLeads,
-  type LeadWrites,
   type LostDayOperation,
+  reconcilableRowsSql,
 } from '../calendar/propagate-template';
+import { coTeacherOf, writeCollectedTeachers, type TeacherWrites } from '../calendar/lesson-teacher-rows';
 import { holdRowsForCarry, readRowsAhead } from '../calendar/hold-lesson-rows';
 import { isoWeekday } from '../calendar/publish-days';
 import type { GateEntry } from './publication-gates';
@@ -150,20 +151,26 @@ export async function carryDraft(tx: PrismaClient, window: DraftWindow): Promise
       snapshots.set(publicationId, await tx.publishedLesson.findMany({ where: { publicationId }, orderBy: { masterLessonId: 'asc' } }));
     }
   }
-  const carried = new Set<string>();
+  // The lessons on the tray a draft has noted rows of (S2b): their rows are held with the others and taken before the moves.
+  const holds = trayHoldsOfDraft(window.masters);
+  const carried = new Set<string>(holds.map((hold) => hold.id));
   for (const snapshot of snapshots.values()) {
     for (const band of bandedHalves(snapshot, window.masters)) carried.add(band.half.id).add(band.donorId);
     for (const { half, donor } of mergedBackHalves(snapshot, window.masters)) carried.add(half.masterLessonId).add(donor.id);
     for (const before of snapshot) {
       const after = byId.get(before.masterLessonId);
-      if (after && (slotChanged(before, after) || audienceChanged({ groupIds: before.extraGroupIds, studentIds: before.studentIds }, audienceOf(after)))) {
+      if (after && (slotChanged(before, after) || before.coTeacherId !== after.coTeacherId || audienceChanged({ groupIds: before.extraGroupIds, studentIds: before.studentIds }, audienceOf(after)))) {
         carried.add(before.masterLessonId);
       }
     }
   }
   await holdRowsForCarry(tx, { academicYearId: window.academicYearId, masterLessonIds: [...carried], from: window.validFrom, to: window.validTo, now: window.now });
-  // The lead teachers of the moved lessons, written once for all of them after the moves (a new teacher was two statements a lesson).
-  const leads: LeadWrites = { rewrite: [], create: [] };
+  const tray = await settleTrayNotes(tx, window, holds, segments);
+  carry.removed += tray.removed;
+  carry.lostDayOperations.push(...tray.lostDayOperations);
+  for (const id of tray.changedMasterIds) changed.add(id);
+  // The teacher assignments of the moved lessons, written once for all of them after the moves (a new teacher was two statements a lesson).
+  const teacherWrites: TeacherWrites = { rewrite: [], create: [] };
 
   for (const segment of segments) {
     const from = segment.from < window.validFrom ? window.validFrom : segment.from;
@@ -186,10 +193,11 @@ export async function carryDraft(tx: PrismaClient, window: DraftWindow): Promise
       for (const { half, donor } of back) {
         laid.delete(half.masterLessonId);
         const days = daysOfHalf(half, { from, to });
-        if (!gave.has(half.masterLessonId) || !days || !slotChanged({ ...half, startDate: donor.startDate, endDate: donor.endDate }, donor)) continue;
+        const teachersOnly = !slotChanged({ ...half, startDate: donor.startDate, endDate: donor.endDate }, donor);
+        if (!gave.has(half.masterLessonId) || !days || (teachersOnly && half.coTeacherId === donor.coTeacherId)) continue;
         const result = await propagateTemplateChange(
           tx,
-          { id: donor.id, dayOfWeek: half.dayOfWeek, teacherId: half.teacherId, roomId: half.roomId },
+          { id: donor.id, dayOfWeek: half.dayOfWeek, teacherId: half.teacherId, coTeacherId: half.coTeacherId, roomId: half.roomId },
           {
             dayOfWeek: donor.dayOfWeek,
             startTime: donor.startTime,
@@ -202,7 +210,7 @@ export async function carryDraft(tx: PrismaClient, window: DraftWindow): Promise
             startDate: donor.startDate,
             endDate: donor.endDate,
           },
-          { timezone: window.timezone, schoolId: window.schoolId, mode: 'publish', range: days, landing, now: window.now },
+          { timezone: window.timezone, schoolId: window.schoolId, mode: 'publish', range: days, landing, now: window.now, teachersOnly },
         );
         carry.moved += result.moved;
         carry.removed += result.removed;
@@ -233,19 +241,23 @@ export async function carryDraft(tx: PrismaClient, window: DraftWindow): Promise
       tx,
       published.flatMap((before) => {
         const after = byId.get(before.masterLessonId);
-        const moves = !!after && slotChanged(before, after) && !(onlyWeeks(before) && !toClean.has(after.id));
+        const moves = !!after && (before.coTeacherId !== after.coTeacherId || (slotChanged(before, after) && !(onlyWeeks(before) && !toClean.has(after.id))));
         return moves && !gaveBack.has(before.masterLessonId) ? [before.masterLessonId] : [];
       }),
       { from, to },
     );
     for (const before of published) {
       const after = byId.get(before.masterLessonId);
-      if (!after || !slotChanged(before, after)) continue;
+      if (!after) continue;
+      const newCoTeacher = before.coTeacherId !== after.coTeacherId;
+      if (!slotChanged(before, after) && !newCoTeacher) continue;
       const onlyItsWeeks = onlyWeeks(before);
-      if (onlyItsWeeks && !toClean.has(after.id)) continue;
+      // Nothing of the slot is to be written: it is as it was, or the lesson was only cut and no row lies outside its weeks. A new co-teacher is written then as well.
+      const teachersOnly = !slotChanged(before, after) || (onlyItsWeeks && !toClean.has(after.id));
+      if (teachersOnly && !newCoTeacher) continue;
       const result = await propagateTemplateChange(
         tx,
-        { id: before.masterLessonId, dayOfWeek: before.dayOfWeek, teacherId: before.teacherId, roomId: before.roomId },
+        { id: before.masterLessonId, dayOfWeek: before.dayOfWeek, teacherId: before.teacherId, coTeacherId: before.coTeacherId, roomId: before.roomId },
         {
           dayOfWeek: after.dayOfWeek,
           startTime: after.startTime,
@@ -266,16 +278,18 @@ export async function carryDraft(tx: PrismaClient, window: DraftWindow): Promise
           landing,
           now: window.now,
           ahead: ahead.get(before.masterLessonId),
-          leads: ahead.has(before.masterLessonId) ? leads : undefined,
+          teacherWrites: ahead.has(before.masterLessonId) ? teacherWrites : undefined,
+          teachersOnly,
         },
       );
       // A lesson that is cut at a week and has no other change has every row of its weeks written back as it was ('publish' writes the rows field by field and counts each): none of them
       // moved, and nobody is told that a cut changed their week. What it takes (a row outside every half's weeks) is counted and told as ever.
-      const moved = onlyItsWeeks ? 0 : result.moved;
+      const writtenBack = onlyItsWeeks && !newCoTeacher;
+      const moved = writtenBack ? 0 : result.moved;
       carry.moved += moved;
       carry.removed += result.removed;
       carry.cancelled += result.cancelled;
-      if (!onlyItsWeeks) carry.movedIds.push(...result.movedIds);
+      if (!writtenBack) carry.movedIds.push(...result.movedIds);
       carry.lostDayOperations.push(...result.lostDayOperations);
       if (moved + result.removed > 0) changed.add(after.id);
       if (crossesEdge(before.dayOfWeek, after.dayOfWeek) && !split.has(after.id)) {
@@ -321,9 +335,10 @@ export async function carryDraft(tx: PrismaClient, window: DraftWindow): Promise
     }
   }
 
-  await writeCollectedLeads(tx, window.schoolId, leads);
+  await writeCollectedTeachers(tx, window.schoolId, teacherWrites);
   const pending = await settlePendingRemovals(tx, window, segments);
   await releasePublishedPast(tx, window);
+  if (holds.length > 0) await endSettledTrayNotes(tx, window.academicYearId, window.now);
   carry.adopted = pending.adopted;
   carry.removed += pending.removed;
   carry.keptRows.push(...pending.keptRows);
@@ -427,6 +442,116 @@ export async function lockRowsInIdOrder(tx: PrismaClient, ids: readonly string[]
   });
 }
 
+/** The days of what a publication says, in date order, and the same day in id order: the answer is cut at twenty entries, and rows come out of a read in the order of their (random) ids. */
+const byDay = (a: { date: string; calendarLessonId: string }, b: { date: string; calendarLessonId: string }) =>
+  a.date < b.date ? -1 : a.date > b.date ? 1 : a.calendarLessonId < b.calendarLessonId ? -1 : a.calendarLessonId > b.calendarLessonId ? 1 : 0;
+
+/** A row a publication is about to take, with what says whether anyone worked with it. */
+interface TakenRow {
+  calendarLessonId: string;
+  date: string;
+  masterLessonId: string;
+  roomId: string | null;
+  substitute: boolean;
+  noted: boolean;
+  logged: boolean;
+}
+
+/**
+ * What the rows about to go carried (PUB_DAY_OPS_LOST says all of it, g549 L-1), read BEFORE they are taken. A note to the substitute counts as the lesson's log; the
+ * publisher learns only that one exists (app.substitute_noted_lessons). A changed room is judged against the room the lesson was published with: the snapshot of the
+ * publication that was valid on the day has it. The rest (pupil moves, absence decisions, open cover requests) hang on the row.
+ */
+async function lostWith(tx: PrismaClient, rows: readonly TakenRow[], segments: readonly ValiditySegment[]): Promise<LostDayOperation[]> {
+  const ids = rows.map((row) => row.calendarLessonId);
+  const sorted = [...rows].sort(byDay);
+  const noted = await substituteNotedLessons(tx, ids);
+  const also = await dayOperationsOf(tx, ids);
+  const publishedRooms = await publishedPlacesOf(tx, sorted, segments);
+  return sorted
+    .map((row): LostDayOperation => {
+      const published = publishedRooms.get(row.calendarLessonId);
+      const hanging = also.get(row.calendarLessonId);
+      return {
+        calendarLessonId: row.calendarLessonId,
+        date: row.date,
+        substitute: row.substitute,
+        note: row.noted,
+        lessonLog: row.logged || noted.has(row.calendarLessonId),
+        roomChanged: published !== undefined && published.roomId !== row.roomId,
+        pupilMove: hanging?.pupilMove ?? false,
+        absenceCover: hanging?.absenceCover ?? false,
+        coverRequest: hanging?.coverRequest ?? false,
+        dayMoved: hanging?.dayMoved ?? false,
+      };
+    })
+    .filter(carriesDayOperation);
+}
+
+/**
+ * The rows are taken as they were when they were READ, which may be seconds ago: a register saved for one of them since (it holds the row FOR SHARE while it saves, and the
+ * delete waits for it and then takes the register with the row, ON DELETE CASCADE), or a cancellation, makes it a row the publication may not take (the one rule, mayBeTaken).
+ * Asked again here, in the statement that deletes. A row that fails it stays, an orphan; the lesson is laid out beside it as for any row that was not taken.
+ * The rows go with what hangs on them (ON DELETE CASCADE: the teachers, the extra classes, the pupils, the notes, the activities), each by its key: the plans of those cascades
+ * are made against the tables as they are now (plan-hygiene.ts).
+ * The statement answers what it took: a row it passes over is neither counted as removed nor named among what was lost (PUB_DAY_OPS_LOST), since it stands (g624 F7).
+ */
+async function takeRows(tx: PrismaClient, ids: readonly string[], now: Date): Promise<Set<string>> {
+  const gone = new Set<string>();
+  await forBigKeyWrite(tx, ids.length, () =>
+    inChunks(ids, async (chunk) => {
+      const rows = await tx.$queryRaw<Array<{ id: string }>>(Prisma.sql`
+        DELETE FROM "CalendarLessons" c
+         WHERE c."id" = ANY(${chunk}::uuid[]) AND c."status" = 'SCHEDULED' AND c."startsAt" > ${now}
+           AND NOT EXISTS (SELECT 1 FROM "AttendanceRecords" a WHERE a."calendarLessonId" = c."id")
+        RETURNING c."id"
+      `);
+      for (const row of rows) gone.add(row.id);
+    }),
+  );
+  return gone;
+}
+
+/** The lessons on the tray that the draft has noted what they may keep of (tray-rows.ts). */
+function trayHoldsOfDraft(masters: readonly PublishedMaster[]): TrayHold[] {
+  return masters.flatMap((master) => (master.isParked && master.trayRows ? [{ id: master.id, keeps: master.trayRows as unknown as TrayKeeps }] : []));
+}
+
+/**
+ * THE TRAY (S2b). A restore of a version, or the board's Ångra, in Utkast has noted what a lesson on the tray may keep of its calendar (tray-rows.ts). The rows
+ * of the window outside it go now, as a row that nobody adopts goes: the families are told and the publication says what hung on them. Before the moves, so that a
+ * row that is taken is not moved.
+ */
+async function settleTrayNotes(
+  tx: PrismaClient,
+  window: DraftWindow,
+  holds: readonly TrayHold[],
+  segments: readonly ValiditySegment[],
+): Promise<{ removed: number; lostDayOperations: LostDayOperation[]; changedMasterIds: string[] }> {
+  if (holds.length === 0) return { removed: 0, lostDayOperations: [], changedMasterIds: [] };
+  const rows = await tx.$queryRaw<TakenRow[]>(Prisma.sql`
+    SELECT c."id" AS "calendarLessonId", c."masterLessonId" AS "masterLessonId", c."date"::text AS "date", c."roomId" AS "roomId",
+           (c."note" IS NOT NULL AND c."note" <> '') AS "noted",
+           EXISTS (SELECT 1 FROM "CalendarLessonTeachers" x WHERE x."calendarLessonId" = c."id" AND x."role" = 'SUBSTITUTE') AS "substitute",
+           EXISTS (SELECT 1 FROM "LessonLogs" l WHERE l."calendarLessonId" = c."id") AS "logged"
+      FROM "CalendarLessons" c
+      JOIN ${trayHoldsSql(holds)} ON c."masterLessonId" = t."id"
+     WHERE ${outsideTrayKeepsSql(Prisma.sql`t."keeps"`)}
+       AND c."date" >= ${window.validFrom}::date AND c."date" <= ${window.validTo}::date
+       AND ${reconcilableRowsSql(window.now)}
+  `);
+  if (rows.length === 0) return { removed: 0, lostDayOperations: [], changedMasterIds: [] };
+  const ids = rows.map((row) => row.calendarLessonId);
+  await lockRowsInIdOrder(tx, ids);
+  const lost = await lostWith(tx, rows, segments);
+  const gone = await takeRows(tx, ids, window.now);
+  return {
+    removed: gone.size,
+    lostDayOperations: lost.filter((operation) => gone.has(operation.calendarLessonId)),
+    changedMasterIds: [...new Set(rows.filter((row) => gone.has(row.calendarLessonId)).map((row) => row.masterLessonId))],
+  };
+}
+
 /**
  * Step 5, "adopt, then remove". A recorded row whose (date, start, end,
  * subject, group) is exactly one instance the current masters would
@@ -484,54 +609,19 @@ export async function settlePendingRemovals(
   const decision = decidePendingRows(rows, match, taken, window.now);
   // What the publication says (PUB_DAY_OPS_LOST, PUB_ROWS_KEPT) lists the days in date order, and the same day in id order: the answer is cut at twenty entries, and
   // the rows come out of the read in the order of their (random) ids, which is no order a reader can use and not the one the record was written in.
-  const byDay = (a: { date: string; calendarLessonId: string }, b: { date: string; calendarLessonId: string }) =>
-    a.date < b.date ? -1 : a.date > b.date ? 1 : a.calendarLessonId < b.calendarLessonId ? -1 : a.calendarLessonId > b.calendarLessonId ? 1 : 0;
   const keptRows: KeptRow[] = decision.adopt
     .filter((item) => item.kept)
     .map((item) => ({ calendarLessonId: item.calendarLessonId, date: item.date, masterLessonId: item.masterLessonId }))
     .sort(byDay);
   const remove = decision.remove.map((row) => row.calendarLessonId);
   const release = decision.release;
-  const removedOperations: Array<LostDayOperation & { masterLessonId: string; roomId: string | null }> = [...decision.remove].sort(byDay).map((row) => ({
-    calendarLessonId: row.calendarLessonId,
-    date: row.date,
-    substitute: row.substitute,
-    roomChanged: false,
-    note: row.noted,
-    lessonLog: row.logged,
-    pupilMove: false,
-    absenceCover: false,
-    coverRequest: false,
-    dayMoved: false,
-    masterLessonId: row.masterLessonId,
-    roomId: row.roomId,
-  }));
   const changedMasterIds = decision.changedMasterIds;
   await lockRowsInIdOrder(tx, [...decision.adopt.map((item) => item.calendarLessonId), ...decision.remove.map((row) => row.calendarLessonId)]);
-  // What the rows about to go carried (PUB_DAY_OPS_LOST says all of it, g549 L-1). A note to the substitute counts as the lesson's log; the publisher learns only
-  // that one exists (app.substitute_noted_lessons). A changed room is judged against the room the lesson was published with: the lesson's master is gone, the
-  // snapshot of the publication that was valid on the day still has it. The rest (pupil moves, absence decisions, open cover requests) hang on the row.
-  const noted = await substituteNotedLessons(tx, remove);
-  const also = await dayOperationsOf(tx, remove);
-  const publishedRooms = await publishedPlacesOf(tx, removedOperations, segments);
-  const lostDayOperations: LostDayOperation[] = removedOperations
-    .map((row): LostDayOperation => {
-      const published = publishedRooms.get(row.calendarLessonId);
-      const hanging = also.get(row.calendarLessonId);
-      return {
-        calendarLessonId: row.calendarLessonId,
-        date: row.date,
-        substitute: row.substitute,
-        note: row.note,
-        lessonLog: row.lessonLog || noted.has(row.calendarLessonId),
-        roomChanged: published !== undefined && published.roomId !== row.roomId,
-        pupilMove: hanging?.pupilMove ?? false,
-        absenceCover: hanging?.absenceCover ?? false,
-        coverRequest: hanging?.coverRequest ?? false,
-        dayMoved: hanging?.dayMoved ?? false,
-      };
-    })
-    .filter(carriesDayOperation);
+  const lostDayOperations = await lostWith(
+    tx,
+    decision.remove.map((row) => ({ calendarLessonId: row.calendarLessonId, date: row.date, masterLessonId: row.masterLessonId, roomId: row.roomId, substitute: row.substitute, noted: row.noted, logged: row.logged })),
+    segments,
+  );
   // The adoptions, as set statements (`updatedAt` as the client's own update would write it), then the release of the records, then the removal. A removed row
   // goes with what hangs on it (ON DELETE CASCADE), the record included.
   //
@@ -571,8 +661,8 @@ export async function settlePendingRemovals(
       const was = places.get(item.calendarLessonId);
       const master = mastersOf.get(item.masterLessonId);
       if (item.kept || !was || !master) return [];
-      const now = { roomId: master.roomId, teacherId: master.teacherId };
-      return was.roomId !== now.roomId || was.teacherId !== now.teacherId ? [{ id: item.calendarLessonId, was, now }] : [];
+      const now = { roomId: master.roomId, teacherId: master.teacherId, coTeacherId: coTeacherOf(master) ?? null };
+      return was.roomId !== now.roomId || was.teacherId !== now.teacherId || was.coTeacherId !== now.coTeacherId ? [{ id: item.calendarLessonId, was, now }] : [];
     });
     if (follow.length > 0) await adoptedRowsFollowTheirLesson(tx, window, follow);
   }
@@ -598,24 +688,7 @@ export async function settlePendingRemovals(
     keptRows.sort(byDay);
   }
   await inChunks(release, (chunk) => tx.$executeRaw(Prisma.sql`DELETE FROM "PublicationPendingRemovals" WHERE "calendarLessonId" = ANY(${chunk}::uuid[])`));
-  // The rows are taken as they were when they were READ, which may be seconds ago: a register saved for one of them since (it holds the row FOR SHARE while it saves, and the
-  // delete waits for it and then takes the register with the row, ON DELETE CASCADE), or a cancellation, makes it a row the publication may not take (the one rule, mayBeTaken).
-  // Asked again here, in the statement that deletes. A row that fails it stays, an orphan; the lesson is laid out beside it as for any row that was not taken.
-  // The rows go with what hangs on them (ON DELETE CASCADE: the teachers, the extra classes, the pupils, the notes, the activities), each by its key: the plans of those cascades
-  // are made against the tables as they are now (plan-hygiene.ts).
-  // The statement answers what it took: a row it passes over is neither counted as removed nor named among what was lost (PUB_DAY_OPS_LOST), since it stands (g624 F7).
-  const gone = new Set<string>();
-  await forBigKeyWrite(tx, remove.length, () =>
-    inChunks(remove, async (chunk) => {
-      const rows = await tx.$queryRaw<Array<{ id: string }>>(Prisma.sql`
-        DELETE FROM "CalendarLessons" c
-         WHERE c."id" = ANY(${chunk}::uuid[]) AND c."status" = 'SCHEDULED' AND c."startsAt" > ${window.now}
-           AND NOT EXISTS (SELECT 1 FROM "AttendanceRecords" a WHERE a."calendarLessonId" = c."id")
-        RETURNING c."id"
-      `);
-      for (const row of rows) gone.add(row.id);
-    }),
-  );
+  const gone = await takeRows(tx, remove, window.now);
   return {
     adopted: decision.adopt.length,
     removed: gone.size,
@@ -626,7 +699,7 @@ export async function settlePendingRemovals(
 }
 
 /**
- * The room and the teacher each row's lesson was PUBLISHED with, by row: the snapshot (PublishedLessons) of the publication that was valid on the row's day, for the master
+ * The room and the teachers each row's lesson was PUBLISHED with, by row: the snapshot (PublishedLessons) of the publication that was valid on the row's day, for the master
  * the row belonged to. A row whose lesson is not in a snapshot has no entry (nothing to compare with, so no change is claimed). One query per publication, over the
  * lessons and not the rows.
  */
@@ -634,7 +707,7 @@ async function publishedPlacesOf(
   tx: PrismaClient,
   rows: ReadonlyArray<{ calendarLessonId: string; date: string; masterLessonId: string }>,
   segments: readonly ValiditySegment[],
-): Promise<Map<string, { roomId: string | null; teacherId: string | null }>> {
+): Promise<Map<string, LessonPlace>> {
   const byPublication = new Map<string, Set<string>>();
   const publicationOf = new Map<string, string>();
   for (const row of rows) {
@@ -645,21 +718,28 @@ async function publishedPlacesOf(
     masters.add(row.masterLessonId);
     byPublication.set(segment.publicationId, masters);
   }
-  const places = new Map<string, { roomId: string | null; teacherId: string | null }>();
+  const places = new Map<string, LessonPlace>();
   for (const [publicationId, masterIds] of byPublication) {
     const lessons = await tx.publishedLesson.findMany({
       where: { publicationId, masterLessonId: { in: [...masterIds] } },
-      select: { masterLessonId: true, roomId: true, teacherId: true },
+      select: { masterLessonId: true, roomId: true, teacherId: true, coTeacherId: true },
     });
-    for (const lesson of lessons) places.set(`${publicationId}:${lesson.masterLessonId}`, { roomId: lesson.roomId, teacherId: lesson.teacherId });
+    for (const lesson of lessons) places.set(`${publicationId}:${lesson.masterLessonId}`, { roomId: lesson.roomId, teacherId: lesson.teacherId, coTeacherId: coTeacherOf(lesson) ?? null });
   }
-  const byRow = new Map<string, { roomId: string | null; teacherId: string | null }>();
+  const byRow = new Map<string, LessonPlace>();
   for (const row of rows) {
     const key = `${publicationOf.get(row.calendarLessonId)}:${row.masterLessonId}`;
     const place = places.get(key);
     if (place) byRow.set(row.calendarLessonId, place);
   }
   return byRow;
+}
+
+/** Where a lesson has a row stand and who teaches it: what an adopted row is compared by. */
+export interface LessonPlace {
+  roomId: string | null;
+  teacherId: string | null;
+  coTeacherId: string | null;
 }
 
 /**
@@ -672,28 +752,55 @@ async function publishedPlacesOf(
 export async function adoptedRowsFollowTheirLesson(
   tx: PrismaClient,
   window: Pick<DraftWindow, 'schoolId' | 'now'>,
-  adopted: ReadonlyArray<{ id: string; was: { roomId: string | null; teacherId: string | null }; now: { roomId: string | null; teacherId: string | null } }>,
+  adopted: ReadonlyArray<{ id: string; was: LessonPlace; now: LessonPlace }>,
 ): Promise<void> {
   const teacher = adopted.filter((item) => item.was.teacherId !== item.now.teacherId);
+  const coTeacher = adopted.filter((item) => item.was.coTeacherId !== item.now.coTeacherId);
   const room = adopted.filter((item) => item.was.roomId !== item.now.roomId);
   const stamp = new Date().toISOString();
+  // The co-teacher by the lead's rule, its assignment taken off before the lead is given (whoever takes over as lead is then not on the row twice) and the new one put there
+  // after it (whoever stops being lead is then free to be it). The statements that put someone there ask whether the place is empty, as teacherFollow does: the one taken off
+  // here, and one a day's decision had emptied. Dropped with nobody in their place, a co-teacher stays on a row whose lead a decision took off (they may be holding it), and
+  // gives way there when the lesson names one again (no `was`: whoever stands beside on a row without a lead).
+  await inChunks(coTeacher, (chunk) =>
+    withoutNestedLoops(tx, () => {
+      const ids = chunk.map((item) => item.id);
+      const holds = chunk.map((item) => item.now.coTeacherId === null && item.now.teacherId !== null && item.was.teacherId === item.now.teacherId);
+      return tx.$executeRaw(Prisma.sql`
+        DELETE FROM "CalendarLessonTeachers" t
+         USING unnest(${ids}::uuid[], ${chunk.map((item) => item.was.coTeacherId)}::uuid[], ${holds}::boolean[]) AS v("id", "was", "holds"), "CalendarLessons" c
+         WHERE t."calendarLessonId" = ANY(${ids}::uuid[]) AND t."calendarLessonId" = v."id" AND t."role" = 'ASSISTANT'
+           AND (t."teacherId" = v."was" OR (v."was" IS NULL AND NOT EXISTS (SELECT 1 FROM "CalendarLessonTeachers" h WHERE h."calendarLessonId" = t."calendarLessonId" AND h."role" = 'LEAD')))
+           AND c."id" = v."id" AND c."startsAt" > ${window.now}
+           AND NOT EXISTS (SELECT 1 FROM "AttendanceRecords" a WHERE a."calendarLessonId" = c."id")
+           AND NOT EXISTS (SELECT 1 FROM "CalendarLessonTeachers" s WHERE s."calendarLessonId" = c."id" AND s."role" = 'SUBSTITUTE')
+           AND (NOT v."holds" OR EXISTS (SELECT 1 FROM "CalendarLessonTeachers" l WHERE l."calendarLessonId" = c."id" AND l."role" = 'LEAD'))
+      `);
+    }),
+  );
   await inChunks(teacher, (chunk) =>
     withoutNestedLoops(tx, async () => {
       const ids = chunk.map((item) => item.id);
-      const freed = await tx.$queryRaw<Array<{ id: string }>>(Prisma.sql`
+      await tx.$executeRaw(Prisma.sql`
         DELETE FROM "CalendarLessonTeachers" t
          USING unnest(${ids}::uuid[], ${chunk.map((item) => item.was.teacherId)}::uuid[]) AS v("id", "was"), "CalendarLessons" c
          WHERE t."calendarLessonId" = ANY(${ids}::uuid[]) AND t."calendarLessonId" = v."id" AND t."role" = 'LEAD' AND t."teacherId" = v."was"
            AND c."id" = v."id" AND c."startsAt" > ${window.now}
            AND NOT EXISTS (SELECT 1 FROM "AttendanceRecords" a WHERE a."calendarLessonId" = c."id")
            AND NOT EXISTS (SELECT 1 FROM "CalendarLessonTeachers" s WHERE s."calendarLessonId" = c."id" AND s."role" = 'SUBSTITUTE')
-        RETURNING t."calendarLessonId" AS "id"
       `);
-      // A row that had no lead, of a lesson that had no teacher, is given the lesson's.
-      const bare = new Set(chunk.filter((item) => item.was.teacherId === null).map((item) => item.id));
-      const freedIds = new Set(freed.map((row) => row.id));
-      const give = chunk.filter((item) => item.now.teacherId !== null && (freedIds.has(item.id) || bare.has(item.id)));
+      // The new lead takes every place no lead holds (the statements below ask); another lead given for the day stays.
+      const give = chunk.filter((item) => item.now.teacherId !== null);
       if (give.length === 0) return;
+      // Who takes over as lead is listed once: their co-teacher assignment goes (a lesson whose two teachers changed places has had it taken above).
+      await tx.$executeRaw(Prisma.sql`
+        DELETE FROM "CalendarLessonTeachers" t
+         USING unnest(${give.map((item) => item.id)}::uuid[], ${give.map((item) => item.now.teacherId)}::uuid[]) AS v("id", "teacher"), "CalendarLessons" c
+         WHERE t."calendarLessonId" = ANY(${give.map((item) => item.id)}::uuid[]) AND t."calendarLessonId" = v."id" AND t."role" = 'ASSISTANT' AND t."teacherId" = v."teacher"
+           AND c."id" = v."id" AND c."startsAt" > ${window.now}
+           AND NOT EXISTS (SELECT 1 FROM "AttendanceRecords" a WHERE a."calendarLessonId" = c."id")
+           AND NOT EXISTS (SELECT 1 FROM "CalendarLessonTeachers" s WHERE s."calendarLessonId" = c."id" AND s."role" IN ('LEAD', 'SUBSTITUTE'))
+      `);
       await tx.$executeRaw(Prisma.sql`
         INSERT INTO "CalendarLessonTeachers" ("schoolId", "calendarLessonId", "teacherId", "role")
         SELECT ${window.schoolId}::uuid, v."id", v."teacher", 'LEAD'::"TeacherAssignmentRole"
@@ -704,6 +811,19 @@ export async function adoptedRowsFollowTheirLesson(
            AND NOT EXISTS (SELECT 1 FROM "CalendarLessonTeachers" s WHERE s."calendarLessonId" = c."id" AND (s."role" IN ('LEAD', 'SUBSTITUTE') OR s."teacherId" = v."teacher"))
       `);
     }),
+  );
+  await inChunks(coTeacher.filter((item) => item.now.coTeacherId !== null), (chunk) =>
+    withoutNestedLoops(tx, () =>
+      tx.$executeRaw(Prisma.sql`
+        INSERT INTO "CalendarLessonTeachers" ("schoolId", "calendarLessonId", "teacherId", "role")
+        SELECT ${window.schoolId}::uuid, v."id", v."teacher", 'ASSISTANT'::"TeacherAssignmentRole"
+          FROM unnest(${chunk.map((item) => item.id)}::uuid[], ${chunk.map((item) => item.now.coTeacherId)}::uuid[]) AS v("id", "teacher")
+          JOIN "CalendarLessons" c ON c."id" = v."id"
+         WHERE c."startsAt" > ${window.now}
+           AND NOT EXISTS (SELECT 1 FROM "AttendanceRecords" a WHERE a."calendarLessonId" = c."id")
+           AND NOT EXISTS (SELECT 1 FROM "CalendarLessonTeachers" s WHERE s."calendarLessonId" = c."id" AND (s."role" IN ('ASSISTANT', 'SUBSTITUTE') OR s."teacherId" = v."teacher"))
+      `),
+    ),
   );
   await inChunks(room, (chunk) =>
     withoutNestedLoops(tx, () =>

@@ -72,6 +72,10 @@ const CLASSIFIED: Record<string, { basis: Basis; why: string }> = {
     basis: 'PERIODS',
     why: 'the one reader of the report, the staffing checks and the picker: each post with its periods, under the post’s own arms',
   },
+  'src/teacher-handover/handover-load.ts': {
+    basis: 'PERIODS',
+    why: 'the two teachers’ figures before and after a handover, stretch by stretch as the report and the checks read them; a reader without HR-läs gets the matrix’s row',
+  },
   'src/staffing/teacher-load.ts': {
     basis: 'PERIODS',
     why: 'the report: a changing post judged stretch by stretch (stretchLoads), the year’s target and the annual block weighted over the stretches',
@@ -111,6 +115,10 @@ const CLASSIFIED: Record<string, { basis: Basis; why: string }> = {
   'src/schedule-exchange/exchange.service.ts': {
     basis: 'POST',
     why: 'the signature a teacher is matched on in a timetable file and written as in one: the base row’s alone (userId and signature), so a period never changes it',
+  },
+  'src/publication/publication-gates.reader.ts': {
+    basis: 'POST',
+    why: 'Kontroll’s PUB_TEACHER_DAY reads the days and the limit for teaching in a row of the posts of the teachers of the lessons a publication writes; no figure of the post (percent, reduction, target) and no period',
   },
   'src/publication/public-links.service.ts': {
     basis: 'POST',
@@ -337,6 +345,22 @@ const DAYS_READERS: Record<string, { use: DaysUse; why: string }> = {
   'src/swaps/swap-snapshot.ts': {
     use: 'WORDS',
     why: 'Byten och flyttar judges with the days and the limit for every reader alike and answers a COUNT of breaches per proposal: no figure, no teacher named, no weekday (swap-soft.ts); the read of the posts is a row in the läslogg (EMPLOYMENT)',
+  },
+  'src/publication/publication-gates.reader.ts': {
+    use: 'WORDS',
+    why: 'Kontroll’s PUB_TEACHER_DAY judges with the days and the limit for every reader alike and states no figure to anyone: a line read from the post names its teacher only with readsHr (publication-gates.ts gatesFor, asked at every answer), and the publications service records the read of the posts it names (EMPLOYMENT), also for the wording without a name',
+  },
+  'src/common/week-rules.ts': {
+    use: 'SHAPE',
+    why: 'says whether a proposed week breaks a day limit further than the week did, over limits handed to it; reads no post and words nothing for a reader',
+  },
+  'src/swaps/__fixtures__/ruled-world.ts': {
+    use: 'SHAPE',
+    why: 'a fixture of the board’s specs: draws day limits over a made-up school; nothing of the product reads it',
+  },
+  'src/swaps/swaps.service.ts': {
+    use: 'WORDS',
+    why: 'a swap proposal names TEACHER_DAYS among the rules it holds when a teacher of a lesson it moves has a day limit: the rule’s name alone, and the read of the post is logged (recordPostReads)',
   },
   'src/cover/cover-context.ts': {
     use: 'WORDS',

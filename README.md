@@ -47,8 +47,8 @@ teacher/student schedule views and offline-first attendance tracking.
   attendance queue in local SQLite with exponential-backoff sync, read-only
   schedule tab, notices, Krisläge (an alarm, and the roll call for a teacher),
   cover requests, and for guardians absence, leave and Kvittens.
-- **Database** (`prisma/`): multi-tenant schema (`prisma/schema.prisma`, 191
-  models on 2026-12-12); RLS enabled on every table (see “Security model”
+- **Database** (`prisma/`): multi-tenant schema (`prisma/schema.prisma`, 196
+  models on 2026-12-26); RLS enabled on every table (see “Security model”
   below).
 
 ## The core workflow
@@ -104,7 +104,7 @@ the demo school ([`docs/DEPLOYMENT.md`](docs/DEPLOYMENT.md) §37).
 
 ### Prerequisites
 
-- Node.js 22.12+ and npm 11 (`engines` in `package.json`); 11.10 or later for the seven-day rule on new versions (`docs/DEPLOYMENT.md` §10)
+- Node.js 24+ and npm 11 (`engines` in `package.json`); 11.10 or later for the seven-day rule on new versions (`docs/DEPLOYMENT.md` §10)
 - A [Supabase](https://supabase.com) project (Auth + Postgres)
 - Python 3.11+ (for the engine)
 

@@ -450,6 +450,10 @@ def strict_check(
     rule at that value, anything else only that none was found.
     """
     solver = SchedulerSolver(settings)
+    # AS GENERERA ANSWERS, NOT AS ITS FIRST PASS: the maximum of a day counts the locked lessons where a timetable can be
+    # had that way and not where none can (_solve_around_the_locks), so a week Generera would lay is one this build,
+    # which counts only the lessons it places, accepts.
+    solver._count_locks = False
     try:
         model, _, decisions, *_ = solver._build_model(request, use_assumptions=False, include_objective=False)  # noqa: SLF001
     except (InvalidScheduleInputError, SolverBuildError) as refusal:

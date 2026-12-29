@@ -920,6 +920,8 @@ export interface TimeoutReport {
   configuredBudgetSeconds: number;
   /** How long the caller said it waits; null when it did not say. */
   callerWaitSeconds: number | null;
+  /** A first pass with the locked lessons counted went before and took this long; `budgetSeconds` is then the second pass's alone. */
+  lockedPassSeconds?: number;
   stages: {
     stage: "PRECHECKS" | "START" | "BUILD" | "SITES" | "SEARCH_CLEAN" | "YEARS" | "SEARCH_CLONE" | "PROBE";
     seconds: number;
@@ -1128,6 +1130,16 @@ export interface UpdateMasterLessonInput {
    * has changed one of them since. Absent, the write is as it always was.
    */
   expected?: Record<string, unknown>;
+  /** The board's Ångra of a lift from the tray: the weeks the lift answered (`trayWeeks`), so that the lesson keeps only the rows it had then (S2b). */
+  trayWeeks?: TrayWeeks[];
+  /** The number of rows with hand work such an Ångra may take (409 TRAY_UNDO_LOSES_HAND_WORK). */
+  confirmHandChanged?: number;
+}
+
+/** A run of weeks with rows in the calendar, by the Mondays of its first and last. */
+export interface TrayWeeks {
+  from: string;
+  to: string;
 }
 
 export interface CreateMasterLessonInput {
@@ -1242,6 +1254,8 @@ export function useUpdateMasterLesson() {
           warnings?: StaffingWarning[];
           /** Låset vid en flytt (E4): the gateway locked the lesson this edit moved, or the next Generera lays it again. */
           lockedByMove?: true;
+          /** A lift from the tray: the weeks the lesson had rows in, which the Ångra of the lift sends back (S2b). */
+          trayWeeks?: TrayWeeks[];
         }
       >(
         `/api/v1/master-lessons/${id}`,
@@ -1491,7 +1505,12 @@ export function useScheduleVersions(academicYearId: string | null) {
 export interface RestoreResult {
   restoredLessons: number;
   safetyVersionId: string;
-  calendar?: { kept: number; moved: number; removed: number; handChanged: number; lapsed?: number; told?: number };
+  calendar?: { kept: number; moved: number; removed: number; handChanged: number; lapsed?: number; told?: number; unlaid?: number };
+  /**
+   * What the restored week breaks and the week before did not: class-days with no lunch break (LUNCH_BREAK_TAKEN), lessons on a rast (LESSON_ON_RAST) and
+   * days past "Max lektioner per dag" (DAY_CAP_PASSED).
+   */
+  warnings?: StaffingWarning[];
 }
 
 export function useScheduleVersionActions() {

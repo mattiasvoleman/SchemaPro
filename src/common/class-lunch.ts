@@ -101,6 +101,8 @@ export interface LunchLock {
    * every lesson, which is the stricter of the two, so that a week laid on the board is one the engine takes both ways. It takes no meal the school placed: that question stays the engine's, without it.
    */
   corridorMinutes?: number;
+  /** The weeks it runs in are the odd ones or the even ones. The arithmetic does not read it (the meal is every week's, `periods` says the rest); a verdict over both says so in its sentence. */
+  parity?: 'ODD' | 'EVEN';
 }
 
 /** A meal the school placed by hand: the class eats from `startMinutes`, on that weekday, every week. */
@@ -193,9 +195,17 @@ export interface ClassWithoutBreak {
    * school must not blame; it is here for the oracle, and this for the sentence. Present exactly when `causes` is.
    */
   also?: string;
+  /**
+   * Lessons of the odd weeks and of the even weeks are both in the window: they are counted together, since the meal is every week's, so each week on its own may well have a break. The sentence
+   * says it. Absent otherwise.
+   */
+  bothWeeks?: true;
   /** The period it holds in, counted from 0, in a world with periods; absent in a world without. */
   period?: number;
 }
+
+/** What `detailOf` says of a class-day: what a verdict carries besides whose and when. */
+export type LunchDetail = Pick<ClassWithoutBreak, 'kind' | 'causes' | 'also' | 'bothWeeks'>;
 
 /** The slots a lock takes on its day, rounded outward and clipped to the engine's day; null when it falls outside it. */
 function slotsOf(lock: LunchLock): [number, number] | null {
@@ -229,6 +239,7 @@ interface Reach {
   /** The slots after `last` that a break may not start in either (the lesson's corridor); a meal the school placed is not held to it. */
   corridor?: number;
   periods?: readonly boolean[];
+  parity?: 'ODD' | 'EVEN';
 }
 
 /** A meal the school placed for a class on a weekday: the slot it starts at (none for a meal that is only known to be dated) and the periods it holds in (absent: every period). */
@@ -295,7 +306,7 @@ export class ClassLunch {
       this.reaching.set(lock.dayOfWeek, byClass);
       for (const classId of this.classesOf(lock.groupIds)) {
         const list = byClass.get(classId) ?? [];
-        list.push({ id: lock.id, ...(lock.exempt === true ? { exempt: true } : {}), ...(lock.periods ? { periods: lock.periods } : {}), ...reach });
+        list.push({ id: lock.id, ...(lock.exempt === true ? { exempt: true } : {}), ...(lock.periods ? { periods: lock.periods } : {}), ...(lock.parity ? { parity: lock.parity } : {}), ...reach });
         byClass.set(classId, list);
       }
     }
@@ -446,7 +457,7 @@ export class ClassLunch {
   }
 
   /** What is the matter with a class on a weekday in a period over the given reaches (the locks that hold in it), if anything, and what takes part when the locks are not alone in it. */
-  private detailOf(classId: string, day: number, reaches: readonly Reach[], period: number | undefined): { kind: LunchBreakKind; causes?: string; also?: string } | null {
+  private detailOf(classId: string, day: number, reaches: readonly Reach[], period: number | undefined): LunchDetail | null {
     const narrowing = this.narrowingOf(classId, day);
     if (narrowing.exempt) return null;
     const meals = (this.placed.get(day)?.get(classId) ?? []).filter((meal) => holdsIn(meal.periods, period));
@@ -461,9 +472,16 @@ export class ClassLunch {
     // The school's own hours leave the class nowhere to eat: the engine refuses whatever lands, so no landing is the one that took the break.
     if (narrowing !== UNNARROWED && !this.hasStart([], narrowing)) return null;
     if (this.hasStart(reaches, narrowing)) return null;
-    if (!this.hasStart(reaches)) return { kind: 'NO_BREAK' };
+    const both = this.bothParities(reaches) ? { bothWeeks: true as const } : {};
+    if (!this.hasStart(reaches)) return { kind: 'NO_BREAK', ...both };
     const also = [narrowing.reservationReaches ? 'closed' : null, narrowing.frameCuts ? 'declared' : null, narrowing.servingCuts ? 'served' : null].filter((part) => part !== null).join('_');
-    return { kind: 'NO_BREAK', causes: ['locked', narrowing.reservationReaches ? 'closed' : null, narrowing.declared !== null ? 'declared' : null].filter((part) => part !== null).join('_'), also };
+    return { kind: 'NO_BREAK', causes: ['locked', narrowing.reservationReaches ? 'closed' : null, narrowing.declared !== null ? 'declared' : null].filter((part) => part !== null).join('_'), also, ...both };
+  }
+
+  /** Whether the locks that take a start of the window hold both one of the odd weeks and one of the even ones. */
+  private bothParities(reaches: readonly Reach[]): boolean {
+    const within = reaches.filter((reach) => reach.parity !== undefined && reach.first <= this.rule!.last && reach.last >= this.rule!.first);
+    return within.some((reach) => reach.parity === 'ODD') && within.some((reach) => reach.parity === 'EVEN');
   }
 
   /**
@@ -492,7 +510,7 @@ export class ClassLunch {
   }
 
   /** `verdictIn` with what takes part in a NO_BREAK that the locks do not cause alone (`causes`). */
-  detailIn(classId: string, day: number, period: number | undefined): { kind: LunchBreakKind; causes?: string; also?: string } | null {
+  detailIn(classId: string, day: number, period: number | undefined): LunchDetail | null {
     if (this.rule === null) return null;
     return this.detailOf(classId, day, this.reachesIn(day, classId, period), period);
   }
@@ -512,7 +530,7 @@ export class ClassLunch {
       for (const classId of classes) {
         for (const period of this.periods()) {
           const detail = this.detailOf(classId, day, this.reachesIn(day, classId, period), period);
-          if (detail !== null) found.push({ classId, dayOfWeek: day, kind: detail.kind, ...(detail.causes === undefined ? {} : { causes: detail.causes, also: detail.also }), ...(period === undefined ? {} : { period }) });
+          if (detail !== null) found.push({ classId, dayOfWeek: day, ...detail, ...(period === undefined ? {} : { period }) });
         }
       }
     }
@@ -536,7 +554,7 @@ export class ClassLunch {
         const reach = this.reachOf(landing);
         if (reach === null) continue;
         this.checkMask(landing.periods, 'a landing');
-        for (const classId of this.classesOf(landing.groupIds)) arriving.set(classId, [...(arriving.get(classId) ?? []), { id: landing.id, ...(landing.periods ? { periods: landing.periods } : {}), ...reach }]);
+        for (const classId of this.classesOf(landing.groupIds)) arriving.set(classId, [...(arriving.get(classId) ?? []), { id: landing.id, ...(landing.periods ? { periods: landing.periods } : {}), ...(landing.parity ? { parity: landing.parity } : {}), ...reach }]);
       }
       for (const [classId, added] of arriving) {
         for (const period of this.periods()) {
@@ -545,7 +563,7 @@ export class ClassLunch {
           const standing = this.reachesIn(day, classId, period);
           const before = this.detailOf(classId, day, standing, period);
           const after = this.detailOf(classId, day, [...standing.filter((reach) => reach.id === undefined || !leaving.has(reach.id)), ...addedHere], period);
-          if (after !== null && after.kind !== before?.kind) found.push({ classId, dayOfWeek: day, kind: after.kind, ...(after.causes === undefined ? {} : { causes: after.causes, also: after.also }), ...(period === undefined ? {} : { period }) });
+          if (after !== null && after.kind !== before?.kind) found.push({ classId, dayOfWeek: day, ...after, ...(period === undefined ? {} : { period }) });
         }
       }
     }

@@ -40,10 +40,20 @@ export interface FillPlaced extends FillBrickView {
 export const FILL_LEFT_REASONS = ["NO_FREE_START", "NO_ROOM", "JUDGE", "TIME", "LOCK_NO_ROOM", "BLOCK", "NO_TEACHER"] as const;
 export type FillLeftReason = (typeof FILL_LEFT_REASONS)[number];
 
+/** The board rules `stoppedBy` names that the page has words for (the gateway's HardCode without CLASH; board-fill.contract.test.ts). */
+export const FILL_STOPPING_RULES = ["FRAME", "LUNCH", "GRADE_RULE", "RAST", "DAY_CAP", "RAST_BEFORE", "OTHER_SCHOOL", "DISTRIBUTION", "TEACHER_DAY_MINUTES", "TEACHER_DAYS", "TEACHER_LUNCH", "TEACHER_DAILY_REST"] as const;
+export type FillStoppingRule = (typeof FILL_STOPPING_RULES)[number];
+
+/** The rules of a left brick the page has a word for: a newer gateway's rule is left out and not said as a key. */
+export const stoppingRulesOf = (entry: { stoppedBy?: string[] }): FillStoppingRule[] =>
+  (entry.stoppedBy ?? []).filter((rule): rule is FillStoppingRule => (FILL_STOPPING_RULES as readonly string[]).includes(rule));
+
 export interface FillLeft extends FillBrickView {
   reason: FillLeftReason;
   /** With the reason TIME only: the brick was tried, and the time ran out before the rest of its starts were. Absent for a brick the time ran out before it was begun on. */
   tried?: boolean;
+  /** With the reason NO_FREE_START: the rules that shut the times the teacher and the classes are free at, the one that shuts most first (FILL_STOPPING_RULES). */
+  stoppedBy?: string[];
   /** With a reason a move can help against: the times of the week the fewest lessons hold, and what each of them holds (E15). Absent when a rule shuts every time, nothing holds any, or from an older gateway. */
   inTheWay?: FillBlockedTime[];
 }
@@ -139,7 +149,7 @@ export interface FillReleased {
   /** The lessons handed over now, and the ones that were the machine's and unlocked already. */
   released: number;
   already: number;
-  /** The lessons left as they were (on the tray, from a förläggning, with an exemption, or with other classes or named pupils). */
+  /** The lessons left as they were (on the tray, from a förläggning, with an exemption, with other classes or named pupils, or sharing its post's weeks with another lesson). */
   kept: Array<{ lessonId: string; reason: string }>;
   /** What this left the year as: the Ångra of the round before it restores only while the year still holds this. */
   after: string;
@@ -284,8 +294,8 @@ export const BOARD_ROOM_NOT_ALLOWED = "BOARD_ROOM_NOT_ALLOWED";
 
 /** What a refused "Ta in" is, for the dialog to say and to offer the way on. */
 export type FillFailure =
-  /** The grundschema is not the one the proposal was made on: ask again. */
-  | { kind: "STALE" }
+  /** The grundschema is not the one the proposal was made on: ask again. `rules`: the lessons are, and a rule, a rast or a class list is not. */
+  | { kind: "STALE"; rules?: true }
   /** The judge refused a time it let through when the proposal was made (somebody laid something since): ask again. */
   | { kind: "REFUSED" }
   /**
@@ -298,7 +308,7 @@ export type FillFailure =
 
 export function fillFailureOf(error: unknown): FillFailure {
   if (!(error instanceof ApiError)) return { kind: "OTHER" };
-  if (error.code === BOARD_FILL_STALE) return { kind: "STALE" };
+  if (error.code === BOARD_FILL_STALE) return error.params?.["reason"] === "RULES" ? { kind: "STALE", rules: true } : { kind: "STALE" };
   if (error.code === MASTER_LESSON_REFUSED || error.code === BOARD_ROOM_NOT_ALLOWED) return { kind: "REFUSED" };
   if (error.status === 0 || error.status === 502 || error.status === 504) return { kind: "UNKNOWN" };
   return { kind: "OTHER" };

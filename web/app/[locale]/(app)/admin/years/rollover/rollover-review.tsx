@@ -33,6 +33,11 @@ const HISTORY = new Set([
   "ScheduleChangeLog",
   "OptimizationJob",
   "TeacherEmploymentLog",
+  // Överlämningar (20270413090000): a teacher's posts given to another from a date are that year's history.
+  "TeacherHandover",
+  "TeacherHandoverPost",
+  "TeacherHandoverPostShare",
+  "TeacherHandoverItem",
 ]);
 
 /**

@@ -68,7 +68,7 @@ const without = (list: string[], ...names: string[]) => list.filter((entry) => !
 describe("what this test reads (a parse that finds nothing would pass everything below)", () => {
   it("finds the interfaces it compares", () => {
     expect(fields(SERVICE, "SwapSuggestion").length).toBeGreaterThanOrEqual(8);
-    expect(fields(SERVICE, "SwapPair").length).toBe(6);
+    expect(fields(SERVICE, "SwapPair").length).toBe(7);
     expect(fields(SERVICE, "SwapApplyResult").length).toBeGreaterThan(7);
     expect(fields(TYPES, "SwapProposal").length).toBeGreaterThan(7);
     expect(fields(WEB, "SwapSuggestion").length).toBeGreaterThanOrEqual(8);

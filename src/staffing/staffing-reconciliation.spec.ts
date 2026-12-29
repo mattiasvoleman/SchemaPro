@@ -112,6 +112,11 @@ const row = (result: ReturnType<typeof buildReconciliation>, userId: string) =>
   result.teachers.find((teacher) => teacher.userId === userId)!;
 
 describe('buildReconciliation', () => {
+  it('gives no line for a post whose teacher of today has no day of it (ended before a handover)', () => {
+    const result = buildReconciliation(base({ requirements: [{ ...requirement, coTeacherId: null, noDays: true }], masters: [], credits: [], employmentUserIds: [] }));
+    expect(result.teachers).toEqual([]);
+  });
+
   it('planned and scheduled agree for a schedule that went to plan, each role at its percentage', () => {
     const result = buildReconciliation(base());
     expect(row(result, ANNA)).toMatchObject({ planned: 360, scheduled: 360 });

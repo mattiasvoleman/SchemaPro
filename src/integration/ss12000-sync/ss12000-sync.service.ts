@@ -23,6 +23,7 @@ import { sourceErrorCode, sqlStateOf } from './errors';
 import { fetchRoster, type FetchedRoster } from './fetch-plan';
 import { basisHash, readLocalSlice } from './local-slice';
 import { Ss12000Outbound, Ss12000Secrets } from './ss12000-sync.providers';
+import { insertInPieces } from '../../common/insert-pieces';
 
 /** The cursors trail the provider's clock by this much: writes in flight there, and clock skew. */
 export const CURSOR_OVERLAP_MS = 10 * 60 * 1000;
@@ -295,9 +296,7 @@ export class Ss12000SyncService {
             autoApplicable: change.autoApplicable,
             protectedIdentity: change.protectedIdentity,
           }));
-          for (let at = 0; at < rows.length; at += 1000) {
-            await tx.ss12000SyncChange.createMany({ data: rows.slice(at, at + 1000) });
-          }
+          await insertInPieces(rows, (data) => tx.ss12000SyncChange.createMany({ data }));
           // Nothing to apply and nothing to resolve — at most notes (a pupil
           // enrolled from next month, a group spanning two läsår): the run is
           // NO_CHANGES and the cursors move, or a standing note would keep

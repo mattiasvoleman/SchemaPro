@@ -326,6 +326,20 @@ describe("a move, typed", () => {
     expect(previews()).toEqual([]);
   });
 
+  it("keeps the lesson's length when Start moves, and says the other length beside End when the person writes one", async () => {
+    await openMove();
+    const [start, end] = [screen.getByLabelText("Från"), screen.getByLabelText("Till")];
+    fireEvent.change(start, { target: { value: "13:00" } });
+    expect(end).toHaveValue("14:00");
+    expect(screen.queryByText(/min, var/)).not.toBeInTheDocument();
+    fireEvent.change(end, { target: { value: "13:40" } });
+    expect(end).toHaveAccessibleDescription("40 min, var 60");
+    // Written by hand: it stays, and the length said follows the two clocks.
+    fireEvent.change(start, { target: { value: "12:00" } });
+    expect(end).toHaveValue("13:40");
+    expect(end).toHaveAccessibleDescription("100 min, var 60");
+  });
+
   it("says in the live check what publishing would take out of the calendar, in a warning and not in the green of 'can be published'", async () => {
     await openMove();
     state.preview = () => ({ state: "OK", removes: { lessons: 2, withLog: 1, withDayWork: 1 } });
@@ -672,7 +686,7 @@ describe("a draft being edited", () => {
     fireEvent.change(screen.getByLabelText("Från"), { target: { value: "10:30" } });
 
     // Somebody else saved in the meantime: the draft is at revision 3, with another end.
-    const theirs = draft({ rev: 3, targetEnd: "11:30" });
+    const theirs = draft({ rev: 3, targetEnd: "11:45" });
     api.patch.mockImplementationOnce(async () => {
       withDrafts([theirs]);
       throw new ApiError(409, "Utkastet har ändrats", "CLASS_TEACHER_REV");
@@ -680,7 +694,8 @@ describe("a draft being edited", () => {
     await user.click(screen.getByRole("button", { name: "Spara ändringarna" }));
     expect(api.patch.mock.calls[0]).toEqual([
       `${CLASS}/changes/d-1`,
-      { rev: 2, targetDate: "2026-11-04", targetStart: "10:30", targetEnd: "11:00", targetRoomId: null, note: "" },
+      // Till followed Från: the draft keeps its hour.
+      { rev: 2, targetDate: "2026-11-04", targetStart: "10:30", targetEnd: "11:30", targetRoomId: null, note: "" },
     ]);
 
     expect(await screen.findByText("Någon annan har ändrat utkastet")).toBeInTheDocument();
@@ -692,7 +707,7 @@ describe("a draft being edited", () => {
     await user.click(mine);
     await waitFor(() => expect(api.patch).toHaveBeenCalledTimes(2));
     // Over their draft, at the revision that is now theirs.
-    expect(api.patch.mock.calls[1]![1]).toMatchObject({ rev: 3, targetStart: "10:30" });
+    expect(api.patch.mock.calls[1]![1]).toMatchObject({ rev: 3, targetStart: "10:30", targetEnd: "11:30" });
   });
 
   it("can take the other writer's draft in place of what was typed", async () => {

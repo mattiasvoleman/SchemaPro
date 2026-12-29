@@ -1,14 +1,22 @@
 import { toNioarigSpan } from '../common/grade-numbering';
-import { hasDistributionRule } from '../common/subject-distribution';
+import { teachingLessonOfRow, unwrittenPlacements } from '../common/placement-locks';
+import { hasDistributionRule, type DistributionRule } from '../common/subject-distribution';
+import { NO_TEACHER_DAY_RULE, type TeacherDayRule, type TeachingLesson } from '../common/teacher-day';
+import { teacherTimesWorsened, type ClosedTime, type TeacherTimesLesson, type TeacherTimesRule, type TeacherTimesWorse } from '../common/teacher-times';
+import { distributionWorsened, holdsTeacherDay, teacherDayWorsened, type DistributionWorse, type TeacherDayWorse } from '../common/week-rules';
 import { pupilCohortsOf, lockMarginOf } from '../optimization/pupil-cohorts';
 import { gradeSpanOf } from '../optimization/room-eligibility';
 import type { OtherSchoolHold } from '../optimization/other-school-holds';
 import { meetOnlyInClosedWeeks, type ClosedWeeks } from '../calendar/school-weeks';
+import { capWeeksFor, capWeeksOfYear, dayCapPassed, type CapLesson, type CapWeek } from '../calendar/board-day-cap';
+import { askedStretchesOf, asksALessonBefore, firstAskedEnd, lessonBeforeLost, liesBefore, runsEveryWeek, type AskedStretch } from '../calendar/board-rast-before';
+import { rastBlocksOf, rastHit, rastTaken, type RastBlock } from '../calendar/board-rasts';
 import { boardCodeOf, indexSittings, type BoardFacts } from './board-rules';
 import { corridorOfSpan, marginPastTheDay } from './changeover';
 import { lunchBreakRuleOfData, type LunchBreakRule } from './lunch-break';
-import type { GapConstraint, GapSpan } from './swap-gaps';
+import { frameWindow, type GapConstraint, type GapSpan } from './swap-gaps';
 import { buildSoftMeasure, type SoftMeasure } from './swap-soft';
+import type { PlacementLock } from '../common/placement-locks';
 import type { SwapData } from './swap-snapshot';
 import { buildUnits, weeksMeet } from './swap-units';
 import type {
@@ -57,6 +65,53 @@ export interface Landing {
   to: SwapSlot;
 }
 
+/** What the landings make worse of a post's ämnesfördelning, a teacher's day (common/week-rules.ts) or their lunch and rest (common/teacher-times.ts), by the board's code for it. */
+export type WeekRuleBreach =
+  | { code: 'DISTRIBUTION'; groupId: string; subjectId: string; worse: DistributionWorse }
+  | { code: 'TEACHER_DAY_MINUTES'; teacherId: string; worse: Extract<TeacherDayWorse, { kind: 'DAILY_CAP' }> }
+  | { code: 'TEACHER_DAYS'; teacherId: string; worse: Extract<TeacherDayWorse, { kind: 'WORK_DAYS' }> }
+  | { code: 'TEACHER_LUNCH'; teacherId: string; worse: Extract<TeacherTimesWorse, { kind: 'LUNCH' }> }
+  | { code: 'TEACHER_DAILY_REST'; teacherId: string; worse: Extract<TeacherTimesWorse, { kind: 'REST' }> };
+
+/** The flat params a breach is said with. The days a week are a limit of the teacher's post (HR data): no figure of it, for any reader. The others are the work rule's, which every member of staff reads. */
+export const weekRuleParams = (breach: WeekRuleBreach): Record<string, number> => {
+  if (breach.code === 'TEACHER_DAY_MINUTES') return { cap: breach.worse.cap };
+  if (breach.code === 'TEACHER_LUNCH') return { minutes: breach.worse.minutes };
+  return breach.code === 'TEACHER_DAILY_REST' ? { minutes: breach.worse.min } : {};
+};
+
+/** A group whose day the landings leave without a lesson before a rast that asks for one (board-rast-before.ts). */
+export interface RastBeforeBreach {
+  groupId: string;
+  dayOfWeek: number;
+  rast: string;
+}
+
+/** A breach and the stretch that wants a lesson: what a repair needs to know where to put one (board-fill/fill-rast.ts). */
+export interface RastLoss extends RastBeforeBreach {
+  stretch: AskedStretch;
+}
+
+/** A lesson and where it goes, as much of it as the week's rules read: the board's landing, or a lesson a write has laid. */
+export interface WeekLanding {
+  lesson: Pick<SwapLesson, 'id' | 'teacherId' | 'coTeacherId' | 'studentGroupId' | 'extraGroupIds' | 'subjectId' | 'recurrence' | 'startDate' | 'endDate'>;
+  to: SwapSlot;
+}
+
+/** The posts with a distribution rule and the teachers with a hard limit of their day or a lunch or rest, and the lessons each of them has standing. */
+interface WeekFacts {
+  posts: Map<string, { rule: DistributionRule; lessons: TeachingLesson[] }>;
+  teachers: Map<string, { rule: TeacherDayRule; times: TeacherTimesRule | null; closed: ClosedTime[]; lessons: TeacherTimesLesson[] }>;
+}
+
+/** A group whose day the landings bring past "Max lektioner per dag", and how many it would hold. */
+export interface DayCapBreach {
+  groupId: string;
+  dayOfWeek: number;
+  count: number;
+  cap: number;
+}
+
 export class SwapContext {
   readonly unitOf: ReadonlyMap<string, SwapUnit>;
   readonly soft: SoftMeasure;
@@ -75,6 +130,30 @@ export class SwapContext {
   /** What FRAME, LUNCH and GRADE_RULE are judged on (board-rules.ts, the judge G5 asks too). */
   private readonly board: BoardFacts;
   private readonly holdsByResource = new Map<string, OtherSchoolHold[]>();
+  /** `years|weekday` -> the rasts those years may not be taught in (board-rasts.ts), made when first asked. */
+  private readonly rastBlocks = new Map<string, RastBlock[]>();
+  /** `group|weekday` -> the förläggningar not written in as lessons: the engine counts each as a lesson of the day, so the day cap does too. */
+  private readonly rowsByGroupDay = new Map<string, CapLesson[]>();
+  private capWeeksOfTheYear: readonly CapWeek[] | null | undefined;
+  /** Made when first asked; null at a school with no rule of either kind, which then pays nothing for them. */
+  private weekFactsOfTheWorld: WeekFacts | null | undefined;
+  /** Whether any rast asks for a lesson before it: without one nothing of that is asked. */
+  private readonly asksBefore: boolean;
+  /** `years|weekday` -> what the rasts ask of those years' day, made when first asked. */
+  private readonly stretches = new Map<string, AskedStretch[]>();
+  /** `group|weekday` -> every lesson that stands there, the förläggningar not written in as lessons with them; made when first asked. */
+  private groupDays: Map<string, TeachingLesson[]> | null = null;
+  /** The relation of pupils as the rosters give it, for the rast rule: made when first asked, at a school where the prune keeps none (`sharing`). */
+  private pupilSharing: Map<string, string[]> | null = null;
+  /** The pairs the halves add to it (class-halves.ts), and the year's classes: of the same rule, made with it. */
+  private halfSharing: Map<string, string[]> | null = null;
+  private classIds: ReadonlySet<string> | null = null;
+  /** `group` -> the group and every group that holds a pupil of it, made when first asked. */
+  private readonly sharerSets = new Map<string, ReadonlySet<string>>();
+  /** `group`, by weekday -> what stands there of the group and of those that share its pupils, each lesson once; made when first asked. */
+  private readonly sharedDays = new Map<string, TeachingLesson[][]>();
+  /** The earliest a rast that asks for a lesson before it ends: a move that lands before it and takes nothing away loses none. */
+  private readonly firstAskedEnd: number;
   private readonly gapConstraints: GapConstraint[];
   /** The lessons the school plans that stand nowhere yet (the constructor's `unplaced`). */
   private readonly unplacedIds: ReadonlySet<string>;
@@ -93,8 +172,8 @@ export class SwapContext {
    */
   private readonly sharing: ReadonlyMap<string, readonly string[]> | null;
   /**
-   * The engine's refusal of a class with no break, asked of a landing (lunch-break.ts): null at a school with no lunch rule. The locked lessons of the world are its
-   * locks, and a lesson that lands is one.
+   * The class's break, asked of a landing as a proposal of the machine asks it (lunch-break.ts `introducedByProposal`): null at a school with no lunch rule. Every lesson of the world
+   * counts, and a lesson that lands is one Generera keeps.
    */
   private readonly lunchRule: LunchBreakRule | null;
 
@@ -123,6 +202,8 @@ export class SwapContext {
     } = {},
   ) {
     this.closedWeeks = options.closedWeeks ?? null;
+    this.asksBefore = asksALessonBefore(data.rasts);
+    this.firstAskedEnd = firstAskedEnd(data.rasts);
     this.sharedRooms = options.sharedRooms ?? new Set();
     const unplaced = options.unplaced ?? [];
     const everyLesson = [...data.lessons, ...unplaced];
@@ -159,6 +240,16 @@ export class SwapContext {
       if (lesson.roomId !== null) push(this.byRoomDay, `${lesson.roomId}|${lesson.dayOfWeek}`, lesson);
       for (const groupId of [lesson.studentGroupId, ...lesson.extraGroupIds]) {
         push(this.byGroupDay, `${groupId}|${lesson.dayOfWeek}`, lesson);
+      }
+    }
+
+    for (const row of data.maxLessonsPerDay == null ? [] : this.unwrittenPlacements()) {
+      const recurrence = row.window?.recurrence ?? 'ALL_WEEKS';
+      for (const groupId of row.groupIds) {
+        const key = `${groupId}|${row.dayOfWeek}`;
+        const list = this.rowsByGroupDay.get(key) ?? [];
+        list.push({ startDate: row.window?.startDate ?? null, endDate: row.window?.endDate ?? null, recurrence });
+        this.rowsByGroupDay.set(key, list);
       }
     }
 
@@ -321,7 +412,8 @@ export class SwapContext {
     for (const landing of this.landingsOf(unit, to)) {
       if (!this.freeOfLessons(landing, vacating)) return false;
       if (this.pastTheDay(landing)) return false;
-      if (this.boardRefusal(landing, leaving) !== null) return false;
+      // The day maximum is the whole move's: a chain takes lessons off the day this one lands on, and every chain the prune lets through is asked as one move (boardVerdict).
+      if (this.boardRefusal(landing, leaving, false, false) !== null) return false;
     }
     return true;
   }
@@ -495,45 +587,372 @@ export class SwapContext {
    * GRADE_RULE (a weekly row on whole årskurser) and OTHER_SCHOOL (a shared
    * teacher's lessons elsewhere, a room lent out or borrowed).
    */
-  boardRefusal({ lesson, to }: Landing, leaving?: ReadonlySet<string>): Exclude<HardCode, 'CLASH'> | null {
+  boardRefusal({ lesson, to }: Landing, leaving?: ReadonlySet<string>, own = false, countDay = true): Exclude<HardCode, 'CLASH'> | null {
     const groups = [lesson.studentGroupId, ...lesson.extraGroupIds];
+    const gone = leaving ?? new Set([lesson.id]);
     return (
       boardCodeOf(this.board, groups, to, { startDate: lesson.startDate, endDate: lesson.endDate }) ??
-      (this.lunchBreakBroken([{ lesson, to }], leaving ?? new Set([lesson.id])) ? 'LUNCH' : null) ??
-      (this.holdsAt(lesson, to).length > 0 ? 'OTHER_SCHOOL' : null)
+      (this.lunchBreakBroken([{ lesson, to }], gone, own) ? 'LUNCH' : null) ??
+      // The rasts and the day cap are held by the machine's proposals; a person's own change is told instead (rastAt, dayCapPassedBy).
+      (own || this.standsAt(lesson, to) || this.rastAt(groups, to) === null ? null : 'RAST') ??
+      // `countDay` false: the caller moves other lessons out of the way, or asks what stands there, and one landing alone cannot say how full the day is once they are gone. It counts the day itself,
+      // over the whole move (boardVerdict, the judge, fill-move.ts) or with what stands there gone (probeAt, fill-blockers.ts).
+      (own || !countDay || this.dayCapPassedBy([{ lesson, to }], gone).length === 0 ? null : 'DAY_CAP') ??
+      (this.holdsAt(lesson, to).length > 0 ? 'OTHER_SCHOOL' : null) ??
+      // The post's ämnesfördelning and the teachers' days, lunches and rests, held for the machine's proposals as the cap is, and over the whole move as the cap is (`countDay`).
+      (own || !countDay || this.standsAt(lesson, to) ? null : (this.weekRulesPassedBy([{ lesson, to }], gone)?.code ?? null)) ??
+      // The lesson a rast asks before it, asked of a landing only when it is the whole move. With others gone and not yet landed a day lacks what the next landing brings it: unlike the
+      // counts above, taking lessons away breaks this one, so a longer move is asked it as one (countedRefusal).
+      (own || !countDay || this.standsAt(lesson, to) || [...gone].some((id) => id !== lesson.id) || this.rastBeforeLost([{ lesson, to }], gone) === null ? null : 'RAST_BEFORE')
     );
   }
 
   /**
-   * Whether the lessons that land leave a class without the break the engine requires of it, which it did not lack before (the engine's LUNCH_LOCKED_LESSONS_LEAVE_NO_BREAK
-   * and LUNCH_PLACEMENT_COLLIDES, in the pupils' space). `leaving` are the lessons that move: gone from where they stood. A lesson that is no lock (a lesson Generera laid and
-   * nobody has taken over, which is only a lock once it lands) takes nothing from where it stands. A lesson with dates lands in its own periods and takes the break of a class
-   * in no other (class-lunch.ts, lunch-break.ts).
+   * The teachers whose limit of days a count of this world has stopped something at. The number is the post's (HR data), so whoever is told of it has read that much, and the service that
+   * answers records the read (week-rules-of-a-write.ts logDaysRefusal, swaps.service.ts). The minutes a day are a work rule every member of staff reads, and are not kept here.
    */
-  lunchBreakBroken(landings: readonly Landing[], leaving: ReadonlySet<string>): boolean {
-    return this.lunchVerdicts(landings, leaving).length > 0;
+  readonly shutByDays = new Set<string>();
+
+  /**
+   * The first post or teacher whose week the landings make worse (common/week-rules.ts), the lessons in `leaving` gone from where they stood, or null. A post's lessons are those of its
+   * class and subject; a teacher's those they lead or co-teach. A förläggning with a room that is not written in as a lesson counts, as the generator counts it (it sends the row as a lock).
+   */
+  weekRulesPassedBy(landings: readonly WeekLanding[], leaving: ReadonlySet<string>): WeekRuleBreach | null {
+    const facts = this.weekFacts();
+    if (facts === null || landings.length === 0) return null;
+    const posts = new Map<string, { groupId: string; subjectId: string; arriving: TeachingLesson[] }>();
+    const teachers = new Map<string, TeacherTimesLesson[]>();
+    for (const { lesson, to } of landings) {
+      const arrival = { ...teachingLessonOf(lesson, to), afterMinutes: this.corridorOfGroup(lesson.studentGroupId) };
+      const key = `${lesson.studentGroupId}:${lesson.subjectId}`;
+      if (facts.posts.has(key)) {
+        const entry = posts.get(key) ?? { groupId: lesson.studentGroupId, subjectId: lesson.subjectId, arriving: [] };
+        entry.arriving.push(arrival);
+        posts.set(key, entry);
+      }
+      for (const teacherId of new Set([lesson.teacherId, lesson.coTeacherId])) {
+        if (teacherId === null || !facts.teachers.has(teacherId)) continue;
+        const list = teachers.get(teacherId) ?? [];
+        list.push(arrival);
+        teachers.set(teacherId, list);
+      }
+    }
+    const year = this.data.year;
+    for (const [key, { groupId, subjectId, arriving }] of posts) {
+      const { rule, lessons } = facts.posts.get(key)!;
+      const worse = distributionWorsened(rule, lessons, [...lessons.filter((lesson) => !leaving.has(lesson.id)), ...arriving], year);
+      if (worse) return { code: 'DISTRIBUTION', groupId, subjectId, worse };
+    }
+    for (const [teacherId, arriving] of teachers) {
+      const { rule, times, closed, lessons } = facts.teachers.get(teacherId)!;
+      const after = [...lessons.filter((lesson) => !leaving.has(lesson.id)), ...arriving];
+      const worse = teacherDayWorsened(rule, lessons, after, year);
+      if (worse?.kind === 'DAILY_CAP') return { code: 'TEACHER_DAY_MINUTES', teacherId, worse };
+      if (worse) {
+        this.shutByDays.add(teacherId);
+        return { code: 'TEACHER_DAYS', teacherId, worse };
+      }
+      const missed = times === null ? null : teacherTimesWorsened(times, lessons, after, closed, year);
+      if (missed?.kind === 'LUNCH') return { code: 'TEACHER_LUNCH', teacherId, worse: missed };
+      if (missed) return { code: 'TEACHER_DAILY_REST', teacherId, worse: missed };
+    }
+    return null;
+  }
+
+  private weekFacts(): WeekFacts | null {
+    if (this.weekFactsOfTheWorld !== undefined) return this.weekFactsOfTheWorld;
+    const { data } = this;
+    const posts = new Map(
+      data.posts.filter((post) => hasDistributionRule(post.distribution)).map((post) => [`${post.studentGroupId}:${post.subjectId}`, { rule: post.distribution, lessons: [] as TeachingLesson[] }]),
+    );
+    const held = new Set([...data.teacherRules].filter(([, rule]) => holdsTeacherDay(rule)).map(([teacherId]) => teacherId));
+    const teachers: WeekFacts['teachers'] = new Map(
+      [...new Set([...held, ...(data.teacherTimes?.keys() ?? [])])].map((teacherId) => {
+        const times = data.teacherTimes?.get(teacherId) ?? null;
+        return [teacherId, { rule: data.teacherRules.get(teacherId) ?? NO_TEACHER_DAY_RULE, times, closed: times === null ? [] : this.closedTimesOf(teacherId), lessons: [] }];
+      }),
+    );
+    if (posts.size === 0 && teachers.size === 0) return (this.weekFactsOfTheWorld = null);
+    const hold = (entry: TeacherTimesLesson, groupId: string, subjectId: string | undefined, teacherIds: ReadonlyArray<string | null>) => {
+      posts.get(`${groupId}:${subjectId}`)?.lessons.push(entry);
+      for (const teacherId of new Set(teacherIds)) if (teacherId !== null) teachers.get(teacherId)?.lessons.push(entry);
+    };
+    // A lesson takes its corridor after it, as the generator pads the lessons it places; a förläggning is sent as a lock, which it pads not.
+    for (const lesson of data.lessons) {
+      hold({ ...teachingLessonOf(lesson, lesson), afterMinutes: this.corridorOfGroup(lesson.studentGroupId) }, lesson.studentGroupId, lesson.subjectId, [lesson.teacherId, lesson.coTeacherId]);
+    }
+    for (const row of this.unwrittenPlacements()) {
+      const entry = teachingLessonOfRow(row);
+      for (const groupId of row.groupIds) hold(entry, groupId, row.subjectId, [row.teacherId ?? null, row.coTeacherId ?? null]);
+    }
+    return (this.weekFactsOfTheWorld = { posts, teachers });
+  }
+
+  /** When the teacher is not there, week by week: their reservations and the other schools' holds. */
+  private closedTimesOf(teacherId: string): ClosedTime[] {
+    const reserved = this.data.constraints.flatMap((row) =>
+      row.resourceType === 'TEACHER' && row.userId === teacherId && row.dayOfWeek !== null ? [{ dayOfWeek: row.dayOfWeek, startMinutes: row.startMinutes, endMinutes: row.endMinutes }] : [],
+    );
+    const held = this.data.holds.filter((hold) => hold.resourceKind === 'TEACHER' && hold.resourceId === teacherId);
+    return [
+      ...reserved,
+      ...held.map((hold) => ({ dayOfWeek: hold.dayOfWeek, startMinutes: holdMinutes(hold.startTime), endMinutes: holdMinutes(hold.endTime) })),
+    ];
+  }
+
+  /** A förläggning with a room that is not on the board as the lesson written from it (the engine is sent the row in that lesson's place, placement-locks.ts). */
+  private unwrittenPlacements(): PlacementLock[] {
+    return unwrittenPlacements(
+      this.data.placementLocks,
+      this.data.lessons.filter((lesson) => lesson.placedOnly === true),
+    );
+  }
+
+  /**
+   * Why the landings, as ONE move, would not be a proposal's: the day's cap, a post's ämnesfördelning, a teacher's day or a lesson before a rast. Null when they bring none past.
+   *
+   * `whole` false: lessons in `leaving` are lifted and not yet put down (a look at what stands in a time's way). The counts only grow with what stands, so they are asked all the same.
+   * The lesson before a rast is not: a lifted lesson put down somewhere else before the rast may be that lesson, so it is asked of a whole move only.
+   */
+  countedRefusal(landings: readonly Landing[], leaving: ReadonlySet<string>, whole = true): 'DAY_CAP' | WeekRuleBreach['code'] | 'RAST_BEFORE' | null {
+    if (this.dayCapPassedBy(landings, leaving).length > 0) return 'DAY_CAP';
+    return this.weekRulesPassedBy(landings, leaving)?.code ?? (!whole || this.rastBeforeLost(landings, leaving) === null ? null : 'RAST_BEFORE');
+  }
+
+  /**
+   * The first group whose day the landings leave with no lesson before a rast that asks for one, the lessons in `leaving` gone from where they stood, or null. A group's day holds its own
+   * lessons and those of every group that shares a pupil with it, as the generator reads it (board-rast-before.ts). A later lesson can give what an earlier one took, so this is asked of
+   * a whole move and never landing by landing.
+   */
+  rastBeforeLost(landings: readonly WeekLanding[], leaving: ReadonlySet<string>): RastBeforeBreach | null {
+    const first = this.lossesBefore(landings, leaving).next();
+    if (first.done) return null;
+    const { groupId, dayOfWeek, rast } = first.value;
+    return { groupId, dayOfWeek, rast };
+  }
+
+  /** Every group's day the landings bring to miss a lesson before a rast, as one move: each with the stretch that wants it. */
+  rastLosses(landings: readonly WeekLanding[], leaving: ReadonlySet<string>): RastLoss[] {
+    return [...this.lossesBefore(landings, leaving)];
+  }
+
+  private *lossesBefore(landings: readonly WeekLanding[], leaving: ReadonlySet<string>): Generator<RastLoss, void> {
+    if (!this.asksBefore || landings.length === 0) return;
+    const gone: SwapLesson[] = [];
+    for (const id of leaving) {
+      const lesson = this.unplacedIds.has(id) ? undefined : this.lessonById.get(id);
+      if (lesson) gone.push(lesson);
+    }
+    if (gone.length === 0 && landings.every(({ to }) => to.startMinutes < this.firstAskedEnd)) return;
+    /** weekday -> the groups whose day the move can change. */
+    const touched = new Map<number, Set<string>>();
+    const touch = (groups: readonly string[], dayOfWeek: number) => {
+      let found = touched.get(dayOfWeek);
+      if (!found) touched.set(dayOfWeek, (found = new Set()));
+      for (const groupId of groups) for (const reached of this.sharersOf(groupId)) found.add(reached);
+    };
+    for (const { lesson, to } of landings) touch([lesson.studentGroupId, ...lesson.extraGroupIds], to.dayOfWeek);
+    for (const lesson of gone) touch([lesson.studentGroupId, ...lesson.extraGroupIds], lesson.dayOfWeek);
+    const classes = (this.classIds ??= new Set(this.data.groups.filter((group) => group.kind === 'CLASS').map((group) => group.id)));
+    for (const [dayOfWeek, groupIds] of touched) for (const groupId of groupIds) {
+      // The rule is the CLASS's, as the generator asks it (scheduler_solver.py `_add_rast_ordering_constraints` goes over `request.groups`, the classes): a teaching group's and a
+      // half's lessons count for the classes of their pupils, and neither is asked anything of its own.
+      if (!classes.has(groupId)) continue;
+      const stretches = this.stretchesFor(groupId, dayOfWeek);
+      if (stretches.length === 0) continue;
+      const members = this.sharersOf(groupId);
+      const holds = (lesson: { studentGroupId: string; extraGroupIds: readonly string[] }) => [lesson.studentGroupId, ...lesson.extraGroupIds].some((id) => members.has(id));
+      const arriving = landings.filter(({ lesson, to }) => to.dayOfWeek === dayOfWeek && holds(lesson));
+      // A break is lost only by a lesson that arrives after it, or one that leaves the stretch before it: every other day is as it was.
+      const asked = stretches.filter(
+        (stretch) =>
+          arriving.some(({ to }) => to.startMinutes >= stretch.after) ||
+          gone.some((lesson) => lesson.dayOfWeek === dayOfWeek && lesson.startMinutes >= stretch.from && lesson.endMinutes <= stretch.to && holds(lesson)),
+      );
+      const before = this.lessonsSharedDay(groupId, dayOfWeek);
+      // A lesson that stays, runs every week and lies before the rast holds the stretch in each of them: the day need not be put together.
+      const open = asked.filter((stretch) => !before.some((lesson) => !leaving.has(lesson.id) && runsEveryWeek(lesson) && liesBefore(stretch, lesson)));
+      if (open.length === 0) continue;
+      const after = [...before.filter((lesson) => !leaving.has(lesson.id)), ...arriving.map(({ lesson, to }) => teachingLessonOf(lesson, to))];
+      // Each stretch on its own, so that a day that loses the lesson before both its rasts is told of both.
+      for (const stretch of open) {
+        if (lessonBeforeLost([stretch], before, after, this.data.year)) yield { groupId, dayOfWeek, rast: stretch.rast, stretch };
+      }
+    }
+  }
+
+  private lessonsSharedDay(groupId: string, dayOfWeek: number): readonly TeachingLesson[] {
+    let days = this.sharedDays.get(groupId);
+    if (!days) this.sharedDays.set(groupId, (days = []));
+    let found = days[dayOfWeek];
+    if (!found) {
+      const once = new Map<string, TeachingLesson>();
+      for (const member of this.sharersOf(groupId)) for (const lesson of this.lessonsOfGroupDay(member, dayOfWeek)) once.set(lesson.id, lesson);
+      days[dayOfWeek] = found = [...once.values()];
+    }
+    return found;
+  }
+
+  /** The group and every group that holds a pupil of it, a class and its halves among them before anyone is placed (class-halves.ts): the generator's groupConflicts. */
+  sharersOf(groupId: string): ReadonlySet<string> {
+    let found = this.sharerSets.get(groupId);
+    if (!found) {
+      const sharing = this.sharing ?? (this.pupilSharing ??= sharingOf(this.data));
+      const halves = (this.halfSharing ??= pairedBy(this.data.rosters.halfPairs));
+      this.sharerSets.set(groupId, (found = new Set([groupId, ...(sharing.get(groupId) ?? []), ...(halves.get(groupId) ?? [])])));
+    }
+    return found;
+  }
+
+  private stretchesFor(groupId: string, dayOfWeek: number): AskedStretch[] {
+    const span = this.spans.get(groupId);
+    if (!span) return [];
+    const key = `${span[0]}-${span[1]}|${dayOfWeek}`;
+    let found = this.stretches.get(key);
+    if (!found) {
+      found = askedStretchesOf({
+        rasts: this.data.rasts ?? [],
+        years: { min: span[0], max: span[1] },
+        dayOfWeek,
+        frame: frameWindow(this.data.frames, span, dayOfWeek),
+        lunch: this.data.lunch,
+        servings: this.data.servings,
+      });
+      this.stretches.set(key, found);
+    }
+    return found;
+  }
+
+  private lessonsOfGroupDay(groupId: string, dayOfWeek: number): readonly TeachingLesson[] {
+    if (this.groupDays === null) {
+      const days = new Map<string, TeachingLesson[]>();
+      const hold = (group: string, entry: TeachingLesson) => {
+        const key = `${group}|${entry.dayOfWeek}`;
+        const list = days.get(key);
+        if (list) list.push(entry);
+        else days.set(key, [entry]);
+      };
+      for (const lesson of this.data.lessons) for (const group of [lesson.studentGroupId, ...lesson.extraGroupIds]) hold(group, teachingLessonOf(lesson, lesson));
+      for (const row of this.unwrittenPlacements()) for (const group of row.groupIds) hold(group, teachingLessonOfRow(row));
+      this.groupDays = days;
+    }
+    return this.groupDays.get(`${groupId}|${dayOfWeek}`) ?? [];
+  }
+
+  /** Whether the lesson stands at `to` already: a change that takes it nowhere (another room) lays it on nothing it did not lie on. */
+  private standsAt(lesson: SwapLesson, to: SwapSlot): boolean {
+    const now = this.unplacedIds.has(lesson.id) ? undefined : this.lessonById.get(lesson.id);
+    return now !== undefined && now.dayOfWeek === to.dayOfWeek && now.startMinutes === to.startMinutes && now.endMinutes === to.endMinutes;
+  }
+
+  /**
+   * The first rast a lesson of these groups lies on at `to`, or null: each group's rasts are those of its own years, matched as the engine matches a requirement's group (board-rasts.ts).
+   * A group whose years are unknown is reached by none, as by no frame.
+   */
+  rastAt(groups: readonly string[], to: SwapSlot): { groupId: string; rast: RastBlock } | null {
+    for (const groupId of groups) {
+      const rast = rastHit(this.rastBlocksFor(groupId, to.dayOfWeek), to.startMinutes, to.endMinutes);
+      if (rast) return { groupId, rast };
+    }
+    return null;
+  }
+
+  /** For a person's own change: every class of the lesson the move lays on a rast, or on more of one, than it had (rastTaken). */
+  rastsTakenBy(lesson: SwapLesson, to: SwapSlot): Array<{ groupId: string; rast: RastBlock }> {
+    const now = this.unplacedIds.has(lesson.id) ? undefined : this.lessonById.get(lesson.id);
+    const before = now && now.dayOfWeek === to.dayOfWeek ? now : null;
+    return [...new Set([lesson.studentGroupId, ...lesson.extraGroupIds])].flatMap((groupId) => {
+      const rast = rastTaken(this.rastBlocksFor(groupId, to.dayOfWeek), to, before);
+      return rast ? [{ groupId, rast }] : [];
+    });
+  }
+
+  private rastBlocksFor(groupId: string, dayOfWeek: number): RastBlock[] {
+    const rasts = this.data.rasts;
+    const span = this.spans.get(groupId);
+    if (!rasts || rasts.length === 0 || !span) return [];
+    const key = `${span[0]}-${span[1]}|${dayOfWeek}`;
+    let blocks = this.rastBlocks.get(key);
+    if (!blocks) this.rastBlocks.set(key, (blocks = rastBlocksOf(rasts, { min: span[0], max: span[1] }, dayOfWeek)));
+    return blocks;
+  }
+
+  /**
+   * The groups whose day the landings bring past the cap (board-day-cap.ts), the lessons in `leaving` gone from where they stood. A lesson counts for every group it is for. Empty when
+   * the school has no cap, and for a day that passes it and gains nothing: it locks nothing.
+   */
+  dayCapPassedBy(landings: readonly Landing[], leaving: ReadonlySet<string>): DayCapBreach[] {
+    const cap = this.data.maxLessonsPerDay ?? null;
+    if (cap === null) return [];
+    const arriving = new Map<string, { groupId: string; dayOfWeek: number; lessons: SwapLesson[] }>();
+    for (const { lesson, to } of landings) {
+      for (const groupId of new Set([lesson.studentGroupId, ...lesson.extraGroupIds])) {
+        const key = `${groupId}|${to.dayOfWeek}`;
+        const entry = arriving.get(key) ?? { groupId, dayOfWeek: to.dayOfWeek, lessons: [] };
+        entry.lessons.push(lesson);
+        arriving.set(key, entry);
+      }
+    }
+    const found: DayCapBreach[] = [];
+    for (const [key, { groupId, dayOfWeek, lessons }] of arriving) {
+      const standing = this.byGroupDay.get(key) ?? [];
+      const rows = this.rowsByGroupDay.get(key) ?? [];
+      const after: CapLesson[] = [...standing.filter((lesson) => !leaving.has(lesson.id)), ...rows, ...lessons];
+      if (after.length <= cap) continue;
+      // The weeks of both sides: a dated lesson that leaves holds its own weeks in "before", and counted in every week it would hide the one that arrives (as the judge counts it, day-rules-judge.ts).
+      const before: CapLesson[] = [...standing, ...rows];
+      const count = dayCapPassed(before, after, cap, dayOfWeek, this.capWeeks([...before, ...after]));
+      if (count !== null) found.push({ groupId, dayOfWeek, count, cap });
+    }
+    return found;
+  }
+
+  private capWeeks(lessons: readonly CapLesson[]): readonly CapWeek[] {
+    return capWeeksFor(lessons, () => {
+      if (this.capWeeksOfTheYear === undefined) {
+        const year = this.data.year;
+        this.capWeeksOfTheYear = year ? capWeeksOfYear({ span: { startDate: year.startDate, endDate: year.endDate }, schoolDays: year.schoolDays }) : null;
+      }
+      return this.capWeeksOfTheYear;
+    });
+  }
+
+  /**
+   * Whether the lessons that land take a class's lunch break, which it did not lack before: the break as the week stands, with every lesson counted, locked or not, and the engine's own
+   * refusal (LUNCH_LOCKED_LESSONS_LEAVE_NO_BREAK and LUNCH_PLACEMENT_COLLIDES, in the pupils' space). `leaving` are the lessons that move: gone from where they stood. A lesson with
+   * dates lands in its own periods and takes the break of a class in no other (class-lunch.ts, lunch-break.ts).
+   */
+  lunchBreakBroken(landings: readonly Landing[], leaving: ReadonlySet<string>, own = false): boolean {
+    return this.lunchVerdicts(landings, leaving, own).length > 0;
   }
 
   /** The classes and days those landings leave without a break, named, and the period of the läsår when the world has periods: what the judge says in its sentence. */
-  lunchVerdicts(landings: readonly Landing[], leaving: ReadonlySet<string>) {
+  lunchVerdicts(landings: readonly Landing[], leaving: ReadonlySet<string>, own = false) {
     if (this.lunchRule === null || landings.length === 0) return [];
-    return this.lunchRule.introducedBy(
-      landings.map(({ lesson, to }) => ({
-        id: lesson.id,
-        groupIds: [lesson.studentGroupId, ...lesson.extraGroupIds],
-        slot: { dayOfWeek: to.dayOfWeek, startMinutes: to.startMinutes, endMinutes: to.endMinutes },
-        // The weeks it runs in are the lesson's own: a move changes the hour and not the weeks.
-        ...(lesson.startDate !== null || lesson.endDate !== null || (lesson.recurrence !== undefined && lesson.recurrence !== 'ALL_WEEKS')
-          ? { window: { startDate: lesson.startDate, endDate: lesson.endDate, recurrence: lesson.recurrence } }
-          : {}),
-      })),
-      leaving,
-    );
+    // What this context proposes is the machine's (the swap search, Gör plats, Möjliga tider, the fill): it takes no class's break on the board, and none Generera would be refused for. `own`: a
+    // Byt plats of two lessons the person marked, their own edit, held to what Generera would be refused for and told the rest (the pair's preview).
+    const asked = asLandings(landings);
+    return own ? this.lunchRule.introducedBy(asked, leaving) : this.lunchRule.introducedByProposal(asked, leaving);
+  }
+
+  /** What the moves, all landed, take of the week as it stands: what a person's own change is told beside the write (lesson-judge.ts LUNCH_BREAK_TAKEN). A proposal that passed takes nothing. */
+  lunchTakenOnBoard(moves: readonly SwapMove[]) {
+    if (this.lunchRule === null) return [];
+    const landings = moves.flatMap((move): Landing[] => {
+      const lesson = this.standingAt(move);
+      return lesson ? [{ lesson, to: move.to }] : [];
+    });
+    return this.lunchRule.introducedOnBoard(asLandings(landings), new Set(moves.map((move) => move.lessonId)));
   }
 
   /** The rule the engine's lunch refusal is, for a caller that names the class and the figures (the judge's sentence). */
   get lunchBreakRule(): LunchBreakRule | null {
     return this.lunchRule;
+  }
+
+  /** The group's name, for a sentence that says whose rast or whose day it is. */
+  groupName(groupId: string): string {
+    return this.data.groups.find((group) => group.id === groupId)?.name ?? '';
   }
 
   /** A room the school lets several lessons share while their pupils fit: the prune does not hold a lesson in it, the judge counts. */
@@ -600,21 +1019,70 @@ export class SwapContext {
     return lesson && move.room ? { ...lesson, roomId: move.room.to } : lesson;
   }
 
+  /**
+   * Whether the moves, as ONE move, bring no day past "Max lektioner per dag" and make no post's or teacher's week worse: every lesson they take is gone from where it stood and stands where it
+   * lands. A search that moves lessons out of the way asks this of a whole set, never of one landing (the day is often full until the set's other lessons have left it).
+   */
+  wholeMoveHolds(moves: readonly SwapMove[]): boolean {
+    const landings = moves.flatMap((move) => {
+      const lesson = this.lessonById.get(move.lessonId);
+      return lesson ? [{ lesson, to: move.to }] : [];
+    });
+    return this.countedRefusal(landings, new Set(moves.map((move) => move.lessonId))) === null;
+  }
+
   /** The first board rule any of the moves breaks, or null. */
-  boardVerdict(moves: readonly SwapMove[]): Exclude<HardCode, 'CLASH'> | null {
+  boardVerdict(moves: readonly SwapMove[], own = false): Exclude<HardCode, 'CLASH'> | null {
     const leaving = new Set(moves.map((move) => move.lessonId));
     const landings: Landing[] = [];
     for (const move of moves) {
       const lesson = this.standingAt(move);
       if (!lesson) continue;
       // Each landing as its own, with every lesson of the set gone from where it stood...
-      const refusal = this.boardRefusal({ lesson, to: move.to }, leaving);
+      const refusal = this.boardRefusal({ lesson, to: move.to }, leaving, own);
       if (refusal !== null) return refusal;
       landings.push({ lesson, to: move.to });
     }
-    // ...and the set as one: a class whose break two of the landings take between them is refused by neither alone.
-    return landings.length > 1 && this.lunchBreakBroken(landings, leaving) ? 'LUNCH' : null;
+    // ...and the set as one: a class whose break two of the landings take between them, or whose day two of them fill past the cap or a rule, is refused by neither alone.
+    if (landings.length < 2) return null;
+    if (this.lunchBreakBroken(landings, leaving, own)) return 'LUNCH';
+    return own ? null : this.countedRefusal(landings, leaving);
   }
+}
+
+/** A lesson where it stands or lands, as the breach functions read it. */
+function teachingLessonOf(lesson: WeekLanding['lesson'], at: SwapSlot): TeachingLesson {
+  return {
+    id: lesson.id,
+    dayOfWeek: at.dayOfWeek,
+    startMinutes: at.startMinutes,
+    endMinutes: at.endMinutes,
+    recurrence: lesson.recurrence,
+    startDate: lesson.startDate,
+    endDate: lesson.endDate,
+  };
+}
+
+/** The landings as the lunch rule asks them: who the lesson is for, where it comes to stand, and the weeks it runs in, which are the lesson's own (a move changes the hour and not the weeks). */
+function asLandings(landings: readonly Landing[]) {
+  return landings.map(({ lesson, to }) => ({
+    id: lesson.id,
+    groupIds: [lesson.studentGroupId, ...lesson.extraGroupIds],
+    slot: { dayOfWeek: to.dayOfWeek, startMinutes: to.startMinutes, endMinutes: to.endMinutes },
+    ...(lesson.startDate !== null || lesson.endDate !== null || (lesson.recurrence !== undefined && lesson.recurrence !== 'ALL_WEEKS')
+      ? { window: { startDate: lesson.startDate, endDate: lesson.endDate, recurrence: lesson.recurrence } }
+      : {}),
+  }));
+}
+
+/** group -> the groups it is paired with. */
+function pairedBy(pairs: readonly (readonly [string, string])[]): Map<string, string[]> {
+  const out = new Map<string, string[]>();
+  for (const [first, second] of pairs) {
+    out.set(first, [...(out.get(first) ?? []), second]);
+    out.set(second, [...(out.get(second) ?? []), first]);
+  }
+  return out;
 }
 
 /** group -> the other groups holding at least one of its pupils, from the rosters the clash rule reads. */

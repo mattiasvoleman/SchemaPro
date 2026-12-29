@@ -85,6 +85,7 @@ export const PUBLICATION_SETTINGS: PublicationSettings = {
   gateEmptyHalf: "WARN",
   gateOtherSchool: "WARN",
   gateDeviations: "WARN",
+  gateLunchBreak: "WARN",
 };
 
 // --- Lessons as the gateway names them ----------------------------------------------

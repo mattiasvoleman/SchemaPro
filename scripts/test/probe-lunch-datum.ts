@@ -39,6 +39,7 @@ import 'reflect-metadata';
 import { Client } from 'pg';
 import type { AuthenticatedUser } from '../../src/auth/interfaces/authenticated-user.interface';
 import { plant, type World } from './probe-domaren';
+import { withoutTheBookingRule } from './booking-rule';
 
 const SHARD = process.env['PROBE_SHARD'] ?? 'a';
 const SLUG = `probe-lunch-datum-${SHARD}`;
@@ -634,33 +635,36 @@ async function main(): Promise<void> {
             );
           }
           // The förläggningar: the row (unless it was taken away), and the lesson written from it as the state says. A pair's two rows are written in one statement, which is when the trigger counts them.
-          for (const placed of spec.rows) {
-            const post = spec.posts[placed.post]!;
-            // The two rows of a pair name one room (the judge refuses a pair of two): that of the pair's first row.
-            const roomOf = (one: RowSpec) => planted.roomId.get(`P${spec.rows.findIndex((other) => other.post === one.post && other.lesson === one.lesson)}`);
-            const room = placed.state === 'pin' ? null : roomOf(placed);
-            if (placed.state !== 'orphan' && placed.recurrence !== 'EVEN_WEEKS') {
-              const together = spec.rows.filter((other) => other.post === placed.post && other.lesson === placed.lesson);
-              const values = together.map((one) => [planted.school, postId[one.post], one.day, clock(one.start), spec.posts[one.post]!.minutes, one.state === 'pin' ? null : roomOf(one), one.recurrence]);
-              await owner.query(
-                `INSERT INTO "TeachingRequirementPlacements" ("schoolId", "requirementId", "dayOfWeek", "startTime", minutes, "roomId", recurrence, "updatedAt")
-                 VALUES ${values.map((_, i) => `($${i * 7 + 1}, $${i * 7 + 2}, $${i * 7 + 3}, $${i * 7 + 4}, $${i * 7 + 5}, $${i * 7 + 6}, $${i * 7 + 7}::"LessonRecurrence", now())`).join(', ')}`,
-                values.flat(),
-              );
+          // A förläggning's lesson may stand on another lesson's hour, which the booking rule (D1) refuses: these worlds are states of the tables, and `plant` turned the rule on again when it was done.
+          await withoutTheBookingRule((statement) => owner.query(statement), async () => {
+            for (const placed of spec.rows) {
+              const post = spec.posts[placed.post]!;
+              // The two rows of a pair name one room (the judge refuses a pair of two): that of the pair's first row.
+              const roomOf = (one: RowSpec) => planted.roomId.get(`P${spec.rows.findIndex((other) => other.post === one.post && other.lesson === one.lesson)}`);
+              const room = placed.state === 'pin' ? null : roomOf(placed);
+              if (placed.state !== 'orphan' && placed.recurrence !== 'EVEN_WEEKS') {
+                const together = spec.rows.filter((other) => other.post === placed.post && other.lesson === placed.lesson);
+                const values = together.map((one) => [planted.school, postId[one.post], one.day, clock(one.start), spec.posts[one.post]!.minutes, one.state === 'pin' ? null : roomOf(one), one.recurrence]);
+                await owner.query(
+                  `INSERT INTO "TeachingRequirementPlacements" ("schoolId", "requirementId", "dayOfWeek", "startTime", minutes, "roomId", recurrence, "updatedAt")
+                   VALUES ${values.map((_, i) => `($${i * 7 + 1}, $${i * 7 + 2}, $${i * 7 + 3}, $${i * 7 + 4}, $${i * 7 + 5}, $${i * 7 + 6}, $${i * 7 + 7}::"LessonRecurrence", now())`).join(', ')}`,
+                  values.flat(),
+                );
+              }
+              if (placed.state === 'unwritten') continue;
+              const writtenId = (
+                await q<{ id: string }>(
+                  `INSERT INTO "MasterLessons" ("schoolId", "academicYearId", "subjectId", "studentGroupId", "teacherId", "roomId", "dayOfWeek", "startTime", "endTime", "isLocked", "isGenerated", "fromPlacement", "isParked", recurrence, "startDate", "endDate", "updatedAt")
+                   VALUES ($1, $2, $3, $4, $5, $6, $7, $8::time, $9::time, true, $14, true, $10, $11::"LessonRecurrence", $12::date, $13::date, now()) RETURNING id`,
+                  [planted.school, planted.year, planted.subjectId.get(`Z${placed.post}`), planted.classId.get(post.klass), planted.teacherId.get(`P${placed.post}`), room ?? roomOf(placed), placed.lessonDay, clock(placed.lessonStart), clock(placed.lessonStart + post.minutes), placed.state === 'parked', placed.recurrence, post.weeks.startDate, post.weeks.endDate, placed.state !== 'handed'],
+                )
+              )[0]!.id;
+              if (placed.state === 'extra') {
+                const other = spec.classes.find((key) => key !== post.klass)!;
+                await owner.query(`INSERT INTO "MasterLessonGroups" ("schoolId", "masterLessonId", "studentGroupId") VALUES ($1, $2, $3)`, [planted.school, writtenId, planted.classId.get(other)]);
+              }
             }
-            if (placed.state === 'unwritten') continue;
-            const writtenId = (
-              await q<{ id: string }>(
-                `INSERT INTO "MasterLessons" ("schoolId", "academicYearId", "subjectId", "studentGroupId", "teacherId", "roomId", "dayOfWeek", "startTime", "endTime", "isLocked", "isGenerated", "fromPlacement", "isParked", recurrence, "startDate", "endDate", "updatedAt")
-                 VALUES ($1, $2, $3, $4, $5, $6, $7, $8::time, $9::time, true, $14, true, $10, $11::"LessonRecurrence", $12::date, $13::date, now()) RETURNING id`,
-                [planted.school, planted.year, planted.subjectId.get(`Z${placed.post}`), planted.classId.get(post.klass), planted.teacherId.get(`P${placed.post}`), room ?? roomOf(placed), placed.lessonDay, clock(placed.lessonStart), clock(placed.lessonStart + post.minutes), placed.state === 'parked', placed.recurrence, post.weeks.startDate, post.weeks.endDate, placed.state !== 'handed'],
-              )
-            )[0]!.id;
-            if (placed.state === 'extra') {
-              const other = spec.classes.find((key) => key !== post.klass)!;
-              await owner.query(`INSERT INTO "MasterLessonGroups" ("schoolId", "masterLessonId", "studentGroupId") VALUES ($1, $2, $3)`, [planted.school, writtenId, planted.classId.get(other)]);
-            }
-          }
+          });
           await owner.query(`INSERT INTO "LunchSettings" ("schoolId", "lunchEnabled", "lunchStartTime", "lunchEndTime", "lunchMinutes", "updatedAt") VALUES ($1, true, $2, $3, $4, now())`, [planted.school, clock(spec.window[0]), clock(spec.window[1]), spec.minutes]);
           for (const [from, to] of spec.breaks) {
             await owner.query(`INSERT INTO "SchoolBreaks" ("schoolId", "academicYearId", name, "startDate", "endDate", "updatedAt") VALUES ($1, $2, 'Lov', $3, $4, now())`, [planted.school, planted.year, from, to]);
@@ -885,69 +889,72 @@ async function main(): Promise<void> {
             }
           }
 
-          for (const scenario of scenarios) {
-            const undo: Array<() => Promise<void>> = [];
-            for (const op of scenario.ops) {
-              if (op.op === 'update') {
-                const before = (await q<{ row: object }>(`SELECT to_jsonb(l) AS row FROM "MasterLessons" l WHERE id = $1`, [op.id]))[0]!.row;
-                const columns = Object.keys(op.set);
-                await owner.query(`UPDATE "MasterLessons" SET ${columns.map((column, at) => `"${column}" = $${at + 2}${column === 'recurrence' ? '::"LessonRecurrence"' : column.endsWith('Time') ? '::time' : column.endsWith('Date') ? '::date' : ''}`).join(', ')} WHERE id = $1`, [op.id, ...columns.map((column) => (op.set as Record<string, unknown>)[column])]);
-                undo.push(async () => void (await owner.query(`UPDATE "MasterLessons" SET ${columns.map((column, at) => `"${column}" = $${at + 2}${column === 'recurrence' ? '::"LessonRecurrence"' : column.endsWith('Time') ? '::time' : column.endsWith('Date') ? '::date' : ''}`).join(', ')} WHERE id = $1`, [op.id, ...columns.map((column) => (before as Record<string, unknown>)[column])])));
-              } else if (op.op === 'insert') {
-                const made = (
-                  await q<{ id: string }>(
-                    `INSERT INTO "MasterLessons" ("schoolId", "academicYearId", "subjectId", "studentGroupId", "teacherId", "dayOfWeek", "startTime", "endTime", "isLocked", "isGenerated", recurrence, "startDate", "endDate", "updatedAt")
-                     SELECT "schoolId", "academicYearId", "subjectId", "studentGroupId", "teacherId", $2, $3::time, $4::time, true, false, $5::"LessonRecurrence", $6::date, $7::date, now() FROM "MasterLessons" WHERE id = $1 RETURNING id`,
-                    [idOf(op.like), op.row.dayOfWeek, op.row.startTime, op.row.endTime, op.row.recurrence, op.row.startDate, op.row.endDate],
-                  )
-                )[0]!.id;
-                undo.push(async () => void (await owner.query(`DELETE FROM "MasterLessons" WHERE id = $1`, [made])));
-              } else {
-                const before = (await q<{ row: object }>(`SELECT to_jsonb(l) AS row FROM "MasterLessons" l WHERE id = $1`, [op.id]))[0]!.row;
-                await owner.query(`DELETE FROM "MasterLessons" WHERE id = $1`, [op.id]);
-                undo.push(async () => void (await owner.query(`INSERT INTO "MasterLessons" SELECT * FROM jsonb_populate_record(null::"MasterLessons", $1::jsonb)`, [before])));
+          // The changes put lessons of one class or teacher on one hour too, and the undo puts them back.
+          await withoutTheBookingRule((statement) => owner.query(statement), async () => {
+            for (const scenario of scenarios) {
+              const undo: Array<() => Promise<void>> = [];
+              for (const op of scenario.ops) {
+                if (op.op === 'update') {
+                  const before = (await q<{ row: object }>(`SELECT to_jsonb(l) AS row FROM "MasterLessons" l WHERE id = $1`, [op.id]))[0]!.row;
+                  const columns = Object.keys(op.set);
+                  await owner.query(`UPDATE "MasterLessons" SET ${columns.map((column, at) => `"${column}" = $${at + 2}${column === 'recurrence' ? '::"LessonRecurrence"' : column.endsWith('Time') ? '::time' : column.endsWith('Date') ? '::date' : ''}`).join(', ')} WHERE id = $1`, [op.id, ...columns.map((column) => (op.set as Record<string, unknown>)[column])]);
+                  undo.push(async () => void (await owner.query(`UPDATE "MasterLessons" SET ${columns.map((column, at) => `"${column}" = $${at + 2}${column === 'recurrence' ? '::"LessonRecurrence"' : column.endsWith('Time') ? '::time' : column.endsWith('Date') ? '::date' : ''}`).join(', ')} WHERE id = $1`, [op.id, ...columns.map((column) => (before as Record<string, unknown>)[column])])));
+                } else if (op.op === 'insert') {
+                  const made = (
+                    await q<{ id: string }>(
+                      `INSERT INTO "MasterLessons" ("schoolId", "academicYearId", "subjectId", "studentGroupId", "teacherId", "dayOfWeek", "startTime", "endTime", "isLocked", "isGenerated", recurrence, "startDate", "endDate", "updatedAt")
+                       SELECT "schoolId", "academicYearId", "subjectId", "studentGroupId", "teacherId", $2, $3::time, $4::time, true, false, $5::"LessonRecurrence", $6::date, $7::date, now() FROM "MasterLessons" WHERE id = $1 RETURNING id`,
+                      [idOf(op.like), op.row.dayOfWeek, op.row.startTime, op.row.endTime, op.row.recurrence, op.row.startDate, op.row.endDate],
+                    )
+                  )[0]!.id;
+                  undo.push(async () => void (await owner.query(`DELETE FROM "MasterLessons" WHERE id = $1`, [made])));
+                } else {
+                  const before = (await q<{ row: object }>(`SELECT to_jsonb(l) AS row FROM "MasterLessons" l WHERE id = $1`, [op.id]))[0]!.row;
+                  await owner.query(`DELETE FROM "MasterLessons" WHERE id = $1`, [op.id]);
+                  undo.push(async () => void (await owner.query(`INSERT INTO "MasterLessons" SELECT * FROM jsonb_populate_record(null::"MasterLessons", $1::jsonb)`, [before])));
+                }
+              }
+              let after: Says | null;
+              const skippedBefore = row.skipped;
+              try {
+                after = await engineSays();
+              } finally {
+                // The undo, last first.
+                for (const step of undo.reverse()) await step();
+              }
+              if (after === null) {
+                // A change that leaves a förläggning unable to stand (a lesson laid on it) is refused by Generera before the engine, with its own sentence: no lunch answer to compare with.
+                if (row.skipped !== undefined && row.skipped.startsWith('prepare:')) {
+                  row.unasked += 1;
+                  if (skippedBefore === undefined) delete row.skipped;
+                }
+                continue;
+              }
+              const engineAll = introducedOf(after, engineBefore);
+              if ([...engineAll.values()].some((value) => value.includes(':'))) row.hours.introducedNarrowed += 1;
+              // A change of the weeks of a lesson on one weekday can move the periods, and the engine takes a lock of the odd or the even weeks out of a period that has no week of its parity on every weekday at
+              // once: a class can lose its break on ANOTHER weekday than the one the lesson is on. The judge asks the weekday of the landing (its locks are the ones it holds and reads); what the engine says of the
+              // others is counted and said, and not asked of it.
+              const landingDays = new Set(scenario.landings.map((landing) => landing.day));
+              const engineIntroduced: Says = new Map([...engineAll].filter(([key]) => landingDays.has(Number(key.split('|')[1]))));
+              const elsewhere = engineAll.size - engineIntroduced.size;
+              if (elsewhere > 0) {
+                crossWeekday.push(`school ${number} "${scenario.name}": the engine takes the break on another weekday too: ${show(new Map([...engineAll].filter(([key]) => !landingDays.has(Number(key.split('|')[1])))))}`);
+              }
+              const judgeVerdicts = await judgeIntroduced(scenario);
+              if (process.env['PROBE_DEBUG'] === '1') console.log(`DEBUG judge ${scenario.name}: ${JSON.stringify(judgeVerdicts)}`);
+              const judge = saysOf(judgeVerdicts, classOf, schoolWeeks);
+              const worldSays = saysOf(await worldIntroduced(scenario), classOf, schoolWeeks);
+              const agree = same(judge, engineIntroduced) && same(worldSays, engineIntroduced);
+              row.scenarios.push({ name: scenario.name, kind: scenario.kind, engine: engineIntroduced.size, judge: judge.size, world: worldSays.size, agree });
+              if (!agree) {
+                fail(
+                  `change "${scenario.name}" (${scenario.kind})`,
+                  `${same(judge, engineIntroduced) ? '' : `judge only ${show(only(judge, engineIntroduced))}, engine only ${show(only(engineIntroduced, judge))} | `}${same(worldSays, engineIntroduced) ? '' : `world only ${show(only(worldSays, engineIntroduced))}, engine only ${show(only(engineIntroduced, worldSays))} | `}(engine says ${show(engineIntroduced)})\n  landings ${JSON.stringify(scenario.landings)}`,
+                );
               }
             }
-            let after: Says | null;
-            const skippedBefore = row.skipped;
-            try {
-              after = await engineSays();
-            } finally {
-              // The undo, last first.
-              for (const step of undo.reverse()) await step();
-            }
-            if (after === null) {
-              // A change that leaves a förläggning unable to stand (a lesson laid on it) is refused by Generera before the engine, with its own sentence: no lunch answer to compare with.
-              if (row.skipped !== undefined && row.skipped.startsWith('prepare:')) {
-                row.unasked += 1;
-                if (skippedBefore === undefined) delete row.skipped;
-              }
-              continue;
-            }
-            const engineAll = introducedOf(after, engineBefore);
-            if ([...engineAll.values()].some((value) => value.includes(':'))) row.hours.introducedNarrowed += 1;
-            // A change of the weeks of a lesson on one weekday can move the periods, and the engine takes a lock of the odd or the even weeks out of a period that has no week of its parity on every weekday at
-            // once: a class can lose its break on ANOTHER weekday than the one the lesson is on. The judge asks the weekday of the landing (its locks are the ones it holds and reads); what the engine says of the
-            // others is counted and said, and not asked of it.
-            const landingDays = new Set(scenario.landings.map((landing) => landing.day));
-            const engineIntroduced: Says = new Map([...engineAll].filter(([key]) => landingDays.has(Number(key.split('|')[1]))));
-            const elsewhere = engineAll.size - engineIntroduced.size;
-            if (elsewhere > 0) {
-              crossWeekday.push(`school ${number} "${scenario.name}": the engine takes the break on another weekday too: ${show(new Map([...engineAll].filter(([key]) => !landingDays.has(Number(key.split('|')[1])))))}`);
-            }
-            const judgeVerdicts = await judgeIntroduced(scenario);
-            if (process.env['PROBE_DEBUG'] === '1') console.log(`DEBUG judge ${scenario.name}: ${JSON.stringify(judgeVerdicts)}`);
-            const judge = saysOf(judgeVerdicts, classOf, schoolWeeks);
-            const worldSays = saysOf(await worldIntroduced(scenario), classOf, schoolWeeks);
-            const agree = same(judge, engineIntroduced) && same(worldSays, engineIntroduced);
-            row.scenarios.push({ name: scenario.name, kind: scenario.kind, engine: engineIntroduced.size, judge: judge.size, world: worldSays.size, agree });
-            if (!agree) {
-              fail(
-                `change "${scenario.name}" (${scenario.kind})`,
-                `${same(judge, engineIntroduced) ? '' : `judge only ${show(only(judge, engineIntroduced))}, engine only ${show(only(engineIntroduced, judge))} | `}${same(worldSays, engineIntroduced) ? '' : `world only ${show(only(worldSays, engineIntroduced))}, engine only ${show(only(engineIntroduced, worldSays))} | `}(engine says ${show(engineIntroduced)})\n  landings ${JSON.stringify(scenario.landings)}`,
-              );
-            }
-          }
+          });
         } finally {
           await owner.query(`DELETE FROM "Schools" WHERE slug = $1`, [SLUG]).catch((error: unknown) => console.error('sweep:', error));
         }

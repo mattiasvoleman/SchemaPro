@@ -164,7 +164,8 @@ export function buildUnits(lessons: readonly SwapLesson[], relations: UnitRelati
         (x, y) => (x.lessonId < y.lessonId ? -1 : x.lessonId > y.lessonId ? 1 : x.viaLessonId < y.viaLessonId ? -1 : 1),
       ),
       slot: slotOf(members[0]!),
-      locked: members.some((member) => member.isLocked),
+      // Also a lesson the run at hand may not move (F1): the searches move no member of a locked unit.
+      locked: members.some((member) => member.isLocked || member.frozen === true),
     };
     for (const member of members) units.set(member.id, unit);
   }

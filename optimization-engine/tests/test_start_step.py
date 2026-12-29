@@ -267,6 +267,12 @@ SOURCES: list[tuple[str, Callable[[dict], None], int]] = [
      lambda p: _append(p, "teacherWorkRules", _work_rule(p, lunchMinutes=20)), 10),
     ("a teacher's rest of 650 minutes",
      lambda p: _append(p, "teacherWorkRules", _work_rule(p, minDailyRestMinutes=650)), 10),
+    # A rest is counted from a lock's own times, past the day's hours too: the
+    # lock below is nothing to the grid's day (it clips away), and only the rest
+    # compares a start with its end at 19:10.
+    ("a teacher's rest and a lesson of theirs locked after the close until 19:10",
+     lambda p: (_append(p, "fixedLessons", _locked(p, "18:30", "19:10")),
+                _append(p, "teacherWorkRules", _work_rule(p))), 10),
     ("last term's lesson at 09:10",
      lambda p: _append(p, "previousLessons", {
          "requirementId": p["requirements"][0]["id"], "dayOfWeek": 1, "startTime": "09:10:00",

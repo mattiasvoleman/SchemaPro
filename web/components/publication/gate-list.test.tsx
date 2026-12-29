@@ -73,6 +73,26 @@ describe("the check PUB_DEVIATIONS", () => {
   });
 });
 
+describe("the check PUB_LUNCH_BREAK", () => {
+  it("is a code the web knows, with the policy column the gateway names for it", () => {
+    expect(GATE_CODES).toContain("PUB_LUNCH_BREAK");
+    expect(GATE_POLICY_KEYS).toContain("gateLunchBreak");
+    expect(GATE_OF_POLICY.gateLunchBreak).toBe("PUB_LUNCH_BREAK");
+  });
+
+  it("says the class-days in Swedish and in English, the classes and days listed", () => {
+    const swedish = renderGates("sv", [gate("PUB_LUNCH_BREAK", "WARN", 2, ["7A, mån", "8B, tors"])]);
+    const text = screen.getByRole("list", { name: "Kontroller" }).textContent ?? "";
+    expect(text).toContain("2 klassdagar har ingen lunchrast i schemat som publiceras");
+    const inner = within(screen.getByRole("list", { name: "Kontroller" })).getAllByRole("list")[0]!;
+    expect(within(inner).getAllByRole("listitem").map((item) => item.textContent)).toEqual(["7A, mån", "8B, tors"]);
+    swedish.unmount();
+
+    renderGates("en", [gate("PUB_LUNCH_BREAK", "REFUSE", 1)]);
+    expect(screen.getByRole("list", { name: "Checks" }).textContent).toContain("1 class day has no lunch break in the timetable being published");
+  });
+});
+
 describe("a check the page does not know", () => {
   // A newer gateway answering a page that has not been reloaded: next-intl would show the raw key `publishing.gates.PUB_FROM_THE_FUTURE`.
   const unknown = gate("PUB_FROM_THE_FUTURE" as GateCode, "INFO", 3, ["Matematik · 7B"]);
@@ -114,5 +134,58 @@ describe.each([
     const policy = publishing(messages).policy;
     const settable = GATE_POLICY_KEYS.map((key) => GATE_OF_POLICY[key]);
     expect(settable.filter((code) => typeof policy[code] !== "string")).toEqual([]);
+  });
+});
+
+describe("the checks PUB_RAST and PUB_DAY_CAP (L2a)", () => {
+  const found: GateItem = {
+    code: "PUB_RAST",
+    severity: "WARN",
+    count: 1,
+    items: [{ label: "Matematik · 7A, mån 09:00", groupId: "g 1" }],
+    params: {},
+  };
+
+  it("links each class's lesson to that class's week in the year checked, in a new tab, and says which entry the link is for", () => {
+    render(
+      <NextIntlClientProvider locale="sv" messages={sv} timeZone="Europe/Stockholm">
+        <GateList gates={[found]} yearId="y1" />
+      </NextIntlClientProvider>,
+    );
+    const link = screen.getByRole("link", { name: /Visa klassens vecka/ });
+    expect(link.getAttribute("href")).toMatch(/\/admin\/timetable\?view=resources&group=g%201&year=y1$/);
+    expect(link.getAttribute("target")).toBe("_blank");
+    expect(link.textContent).toContain("Matematik · 7A, mån 09:00, öppnas i en ny flik");
+  });
+
+  it("names both codes and draws no link for an entry that is no class's", () => {
+    for (const code of ["PUB_RAST", "PUB_DAY_CAP"]) {
+      expect(GATE_CODES).toContain(code);
+      expect(Object.keys(publishing(sv).gates)).toContain(code);
+      expect(Object.keys(publishing(en).gates)).toContain(code);
+    }
+    renderGates("sv", [gate("PUB_DAY_CAP", "WARN", 1, ["7A, mån: 8 lektioner (högst 7)"])]);
+    expect(screen.queryByRole("link")).toBeNull();
+  });
+});
+
+// "Or publish anyway" is true only of a warning: a school that refuses on the check offers no such thing (g805 F10).
+describe.each([
+  ["PUB_LUNCH_BREAK", "Flytta en lektion ur lunchtiden", "Move a lesson out of the lunch time"],
+  ["PUB_RAST", "Flytta lektionen", "Move the lesson"],
+  ["PUB_DAY_CAP", "Flytta en lektion till en annan dag", "Move a lesson to another day"],
+] as const)("what %s says to do", (code, swedish, english) => {
+  it.each([
+    ["sv", "Kontroller", swedish, `${swedish}, eller publicera ändå.`],
+    ["en", "Checks", english, `${english}, or publish anyway.`],
+  ] as const)("follows the level in %s", (locale, list, alone, anyway) => {
+    const warned = renderGates(locale, [gate(code, "WARN", 1)]);
+    expect(screen.getByRole("list", { name: list }).textContent).toContain(anyway);
+    warned.unmount();
+
+    renderGates(locale, [gate(code, "REFUSE", 1)]);
+    const text = screen.getByRole("list", { name: list }).textContent ?? "";
+    expect(text).toContain(`${alone}.`);
+    expect(text).not.toMatch(/publicera ändå|publish anyway/);
   });
 });

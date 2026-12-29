@@ -56,6 +56,9 @@ interface Row {
   minutes: number | null;
   recurrence: LessonRecurrence | null;
   studentGroupId: string | null;
+  subjectId?: string | null;
+  teacherId?: string | null;
+  coTeacherId?: string | null;
   startDate: Date | null;
   endDate: Date | null;
   low: number | null;
@@ -69,31 +72,32 @@ export async function readLunchYear(tx: PrismaClient, input: { academicYearId: s
   const { academicYearId, schoolId } = input;
   const rows = await tx.$queryRaw<Row[]>(Prisma.sql`
     SELECT 'P' AS "kind", p."id"::text AS "id", p."dayOfWeek", p."startTime", NULL::time AS "endTime", p."minutes", p."recurrence"::text AS "recurrence",
-           r."studentGroupId"::text AS "studentGroupId", r."startDate", r."endDate", NULL::int AS "low", NULL::int AS "high", NULL::text AS "numbering"
+           r."studentGroupId"::text AS "studentGroupId", r."startDate", r."endDate", NULL::int AS "low", NULL::int AS "high", NULL::text AS "numbering", r."subjectId"::text AS "subjectId",
+           (CASE WHEN EXISTS (SELECT 1 FROM "TeachingRequirementShares" d WHERE d."requirementId" = r."id") THEN p."teacherId" ELSE r."teacherId" END)::text AS "teacherId", r."coTeacherId"::text AS "coTeacherId"
       FROM "TeachingRequirementPlacements" p
       JOIN "TeachingRequirements" r ON r."id" = p."requirementId" AND r."schoolId" = p."schoolId"
      WHERE r."academicYearId" = ${academicYearId}::uuid AND p."roomId" IS NOT NULL
     UNION ALL
-    SELECT 'R', c."id"::text, c."dayOfWeek", c."startTime", c."endTime", NULL::int, NULL::text, c."studentGroupId"::text, NULL::date, NULL::date, NULL::int, NULL::int, NULL::text
+    SELECT 'R', c."id"::text, c."dayOfWeek", c."startTime", c."endTime", NULL::int, NULL::text, c."studentGroupId"::text, NULL::date, NULL::date, NULL::int, NULL::int, NULL::text, NULL::text, NULL::text, NULL::text
       FROM "AvailabilityConstraints" c
      WHERE c."schoolId" = ${schoolId}::uuid AND c."resourceType" = 'STUDENT_GROUP' AND c."type" = 'UNAVAILABLE' AND c."date" IS NULL AND c."studentGroupId" IS NOT NULL
     UNION ALL
-    SELECT 'F', f."id"::text, f."dayOfWeek", f."startTime", f."endTime", f."changeoverMinutes", NULL::text, NULL::text, NULL::date, NULL::date, f."minGradeLevel", f."maxGradeLevel", NULL::text
+    SELECT 'F', f."id"::text, f."dayOfWeek", f."startTime", f."endTime", f."changeoverMinutes", NULL::text, NULL::text, NULL::date, NULL::date, f."minGradeLevel", f."maxGradeLevel", NULL::text, NULL::text, NULL::text, NULL::text
       FROM "FrameTimes" f
      WHERE f."schoolId" = ${schoolId}::uuid
     UNION ALL
-    SELECT 'S', v."id"::text, v."dayOfWeek", v."startTime", v."endTime", NULL::int, NULL::text, NULL::text, NULL::date, NULL::date, v."minGradeLevel", v."maxGradeLevel", NULL::text
+    SELECT 'S', v."id"::text, v."dayOfWeek", v."startTime", v."endTime", NULL::int, NULL::text, NULL::text, NULL::date, NULL::date, v."minGradeLevel", v."maxGradeLevel", NULL::text, NULL::text, NULL::text, NULL::text
       FROM "LunchServings" v
      WHERE v."schoolId" = ${schoolId}::uuid
     UNION ALL
-    SELECT 'N', y."id"::text, NULL::int, NULL::time, NULL::time, NULL::int, NULL::text, NULL::text, NULL::date, NULL::date, NULL::int, NULL::int, y."gradeNumbering"::text
+    SELECT 'N', y."id"::text, NULL::int, NULL::time, NULL::time, NULL::int, NULL::text, NULL::text, NULL::date, NULL::date, NULL::int, NULL::int, y."gradeNumbering"::text, NULL::text, NULL::text, NULL::text
       FROM "AcademicYears" y
      WHERE y."id" = ${academicYearId}::uuid
      ORDER BY 1, 2`);
   const out: LunchYearReads = { placements: [], reservations: [], frames: [], servings: [], numbering: null };
   for (const row of rows ?? []) {
     if (row.kind === 'P') {
-      out.placements.push(placementLockOfRow({ id: row.id!, dayOfWeek: row.dayOfWeek!, startTime: row.startTime!, minutes: row.minutes!, recurrence: row.recurrence!, studentGroupId: row.studentGroupId!, startDate: row.startDate, endDate: row.endDate }));
+      out.placements.push(placementLockOfRow({ id: row.id!, dayOfWeek: row.dayOfWeek!, startTime: row.startTime!, minutes: row.minutes!, recurrence: row.recurrence!, studentGroupId: row.studentGroupId!, ...(row.subjectId ? { subjectId: row.subjectId } : {}), teacherId: row.teacherId, coTeacherId: row.coTeacherId, startDate: row.startDate, endDate: row.endDate }));
     } else if (row.kind === 'R') {
       out.reservations.push({ groupId: row.studentGroupId!, dayOfWeek: row.dayOfWeek, startMinutes: minutesOf(row.startTime!), endMinutes: minutesOf(row.endTime!) });
     } else if (row.kind === 'F') {

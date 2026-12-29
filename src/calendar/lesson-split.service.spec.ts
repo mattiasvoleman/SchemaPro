@@ -117,6 +117,13 @@ describe('LessonSplitService', () => {
     expect(tx.masterLesson.update).not.toHaveBeenCalled();
   });
 
+  it('refuses a lesson on the tray also when many are cut at once (splitManyIn), and writes nothing', async () => {
+    tx.masterLesson.findMany.mockResolvedValue([lesson({ isParked: true })]);
+    await expect(service.splitManyIn(tx as never, [LESSON], '2026-11-02', user)).rejects.toMatchObject({ status: 409, response: expect.objectContaining({ code: 'SPLIT_PARKED' }) });
+    expect(tx.masterLesson.createMany).not.toHaveBeenCalled();
+    expect(tx.masterLesson.updateMany).not.toHaveBeenCalled();
+  });
+
   it('refuses a lesson that is a member of a parallel block, with the block named, and writes nothing (SPLIT_BLOCK)', async () => {
     world({
       block: [
@@ -268,7 +275,7 @@ describe('LessonSplitService', () => {
         return { id: NEW, dayOfWeek: 2, propagatedLessons: 4, warnings: [] };
       });
       const result = await service.split(LESSON, { from: '2026-11-02', change: { dayOfWeek: 2 } }, user);
-      expect(updateIn).toHaveBeenCalledWith(tx, NEW, { dayOfWeek: 2, isLocked: true }, user, undefined);
+      expect(updateIn).toHaveBeenCalledWith(tx, NEW, { dayOfWeek: 2, isLocked: true }, user, undefined, undefined);
       expect(order).toEqual(['rows', 'change']);
       expect(result.middle).toMatchObject({ id: NEW, dayOfWeek: 2 });
       expect(result.changed).toMatchObject({ propagatedLessons: 4 });
@@ -279,7 +286,7 @@ describe('LessonSplitService', () => {
       tx.masterLesson.findUnique.mockResolvedValue(lesson({ startDate: new Date('2026-11-04T00:00:00.000Z') }));
       tx.masterLesson.findUniqueOrThrow.mockResolvedValue(lesson({ startDate: new Date('2026-11-04T00:00:00.000Z') }));
       await service.split(LESSON, { from: '2026-11-02', change: { dayOfWeek: 2 } }, user);
-      expect(updateIn).toHaveBeenCalledWith(tx, LESSON, { dayOfWeek: 2, isLocked: true }, user, undefined);
+      expect(updateIn).toHaveBeenCalledWith(tx, LESSON, { dayOfWeek: 2, isLocked: true }, user, undefined, undefined);
       // The lesson itself is the part, and it is no longer Generera's (g684 F3).
       expect(tx.masterLesson.update).toHaveBeenCalledWith({ where: { id: LESSON }, data: { isGenerated: false }, select: { id: true } });
       expect(tx.masterLesson.create).not.toHaveBeenCalled();
@@ -296,7 +303,7 @@ describe('LessonSplitService', () => {
     it('locks the part and makes it somebody\'s, whatever the change said of the lock, and says the lock it put on as a move says it (g684 F3)', async () => {
       cut();
       const result = await service.split(LESSON, { from: '2026-11-02', change: { teacherId: 't-2', isLocked: false } }, user);
-      expect(updateIn).toHaveBeenCalledWith(tx, NEW, { teacherId: 't-2', isLocked: true }, user, undefined);
+      expect(updateIn).toHaveBeenCalledWith(tx, NEW, { teacherId: 't-2', isLocked: true }, user, undefined, undefined);
       expect(tx.masterLesson.update).toHaveBeenCalledWith({ where: { id: NEW }, data: { isGenerated: false }, select: { id: true } });
       expect(result.changed).toMatchObject({ lockedByMove: true });
     });
@@ -362,7 +369,7 @@ describe('LessonSplitService', () => {
     const refusal = { reason: 'LUNCH', params: { noBreak: 1, className: '7A', day: 3, minutes: 30, windowStart: '11:00', windowEnd: '12:30', cut: 1 } };
     let asked: jest.SpyInstance;
     beforeEach(() => {
-      asked = jest.spyOn(judgeModule, 'lunchRefusalOfLandings').mockResolvedValue(null);
+      asked = jest.spyOn(judgeModule, 'lunchRefusalOfLandings').mockResolvedValue({ refusal: null, taken: null });
       jest.spyOn(rosterModule, 'rostersOfYear').mockResolvedValue({} as never);
     });
     afterEach(() => jest.restoreAllMocks());
@@ -402,7 +409,7 @@ describe('LessonSplitService', () => {
 
     it('is refused, and nothing is written, when the break says no to the cut', async () => {
       arrangeCut();
-      asked.mockResolvedValue(refusal);
+      asked.mockResolvedValue({ refusal, taken: null });
       await expect(service.split(LESSON, { from: '2026-11-02' }, user)).rejects.toMatchObject({ status: 409, response: expect.objectContaining({ code: 'MASTER_LESSON_REFUSED', params: expect.objectContaining({ reason: 'LUNCH', cut: 1 }) }) });
       expect(tx.masterLesson.create).not.toHaveBeenCalled();
       expect(tx.masterLesson.update).not.toHaveBeenCalled();
@@ -441,7 +448,7 @@ describe('LessonSplitService', () => {
 
     it('is refused, and nothing is written, when the break says no to the merge', async () => {
       arrangeMerge();
-      asked.mockResolvedValue({ ...refusal, params: { ...refusal.params, cut: undefined, merged: 1 } });
+      asked.mockResolvedValue({ refusal: { ...refusal, params: { ...refusal.params, cut: undefined, merged: 1 } }, taken: null });
       await expect(service.merge({ firstId: LESSON, secondId: OTHER }, user)).rejects.toMatchObject({ status: 409, response: expect.objectContaining({ code: 'MASTER_LESSON_REFUSED' }) });
       expect(tx.masterLesson.update).not.toHaveBeenCalled();
       expect(tx.masterLesson.delete).not.toHaveBeenCalled();

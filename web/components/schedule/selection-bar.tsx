@@ -10,7 +10,7 @@ import { ConfirmDialog } from "@/components/ui/confirm-dialog";
 import { api, ApiError } from "@/lib/api";
 import { lockUnits, MASS_DELETE_CAP, MASS_EDIT_CAPS, MASS_EDIT_MAX_LOCK_UNITS, wholeBlock, type MassCappedKind, type MassKind } from "@/lib/mass-edit";
 import { useLazyModule } from "@/lib/use-lazy-module";
-import type { MasterLesson } from "@/lib/types";
+import type { MasterLesson, StaffingWarning } from "@/lib/types";
 import type { ScheduleHistory } from "@/lib/use-schedule-history";
 
 /*
@@ -149,10 +149,12 @@ export function SelectionBar({
           // A no to putting them back (a colleague has used a time, or changed them) is the same the next time: the step goes, as a single lesson's does. Its sentence names the version that has them.
           refusedUndo: (error) => error instanceof ApiError && /^RESTORE_/.test(error.code ?? ""),
           undo: async () => {
-            await api.post("/api/v1/master-lessons/bulk/restore", { versionId: removed.versionId, lessonIds });
+            const back = await api.post<{ warnings?: StaffingWarning[] }>("/api/v1/master-lessons/bulk/restore", { versionId: removed.versionId, lessonIds });
             refresh();
             // Back in the grundschema, but not in the calendar: said when published lessons left it with them.
             if (removed.removedCalendarLessons > 0) toast.info(t("bulkRestoredNotPublished", { count: removed.removedCalendarLessons }));
+            // No judge puts a removed lesson back, so the gateway says which classes the put-back leaves without their lunch break (L1b): the history says it.
+            return back;
           },
           redo: async () => {
             await remove();

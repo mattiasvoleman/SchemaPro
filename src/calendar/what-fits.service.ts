@@ -265,9 +265,10 @@ export class WhatFitsService {
           return entry.index;
         });
 
-      // A teacher's day counted against a limit of their post is a read of that post.
-      const limited = accepted.flatMap(({ subject }) => subject.unit.members.flatMap((member) => [member.teacherId, member.coTeacherId])).filter((id): id is string => id !== null && data.postLimited.has(id));
-      if (fits.length > 0) await recordRead(tx, 'EMPLOYMENT', limited, user.channel);
+      // A teacher's day counted against a limit of their post is a read of that post, and so is a start the limit of days shuts.
+      const shutByDays = entries.filter((entry) => answers[entry.index]!.code === 'TEACHER_DAYS').flatMap((entry) => context.unitOf.get(entry.lesson.id)?.members ?? [entry.lesson]);
+      const limited = [...accepted.flatMap(({ subject }) => subject.unit.members), ...shutByDays].flatMap((member) => [member.teacherId, member.coTeacherId]).filter((id): id is string => id !== null && data.postLimited.has(id));
+      if (fits.length > 0 || shutByDays.length > 0) await recordRead(tx, 'EMPLOYMENT', limited, user.channel);
 
       return {
         academicYearId: dto.academicYearId,
@@ -324,14 +325,18 @@ export class WhatFitsService {
         shared.forEach((room, at) => {
           const own = unit.members.findIndex((member) => member.id === found.lesson.lesson.id);
           if (!verdicts[at]![own]!.refusals.some((refusal) => refusal.reason === 'ROOM')) return;
-          const sitting = data.lessons.filter(
-            (other) =>
-              other.roomId === room.id &&
-              other.dayOfWeek === dto.dayOfWeek &&
-              !unit.members.some((member) => member.id === other.id) &&
-              other.startMinutes < startMinutes + length &&
-              startMinutes < other.endMinutes,
-          );
+          const sitting = [
+            ...data.lessons.filter(
+              (other) =>
+                other.roomId === room.id &&
+                other.dayOfWeek === dto.dayOfWeek &&
+                !unit.members.some((member) => member.id === other.id) &&
+                other.startMinutes < startMinutes + length &&
+                startMinutes < other.endMinutes,
+            ),
+            // A lesson that moves with this one keeps its room and lands on this time: it takes seats there too.
+            ...unit.members.filter((member) => member.id !== found.lesson.lesson.id && member.roomId === room.id),
+          ];
           if (sitting.length > 0) full.set(room.id, sitting);
         });
       }

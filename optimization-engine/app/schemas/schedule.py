@@ -2368,6 +2368,9 @@ class TimeoutReport(CamelModel):
     #: year: a year with no row in `conflicts` was NOT counted, which is not the
     #: same as being under the tight threshold.
     week_load_cut: bool = Field(default=False, alias="weekLoadCut")
+    #: A FIRST PASS WENT BEFORE, with the locked lessons counted toward the daily maximum, and took this long, builds
+    #: included; `budgetSeconds` is then the second pass's alone. A reader must not call the clock short for it.
+    locked_pass_seconds: float | None = Field(default=None, alias="lockedPassSeconds", ge=0)
 
 
 class OptimizeScheduleResponse(CamelModel):

@@ -172,15 +172,23 @@ async function main(): Promise<void> {
     }
 
     /**
+     * Every backend has reported what it read. The owner's, that laid the school, by being ended (they open again on the next query). Not the API's: its ONE connection, and the
+     * plans it keeps, are the state the probe is about. It is asked to report: a backend that reported less than a second ago keeps the rest for up to ten, so that a step
+     * before the measured one that took under a second was counted as the measured one's (the publication before *kasta-utkast*, main's CI 2026-12-28).
+     */
+    async function reported(): Promise<void> {
+      await api!.$executeRaw`SELECT pg_stat_force_next_flush()`;
+      await owner!.$disconnect();
+      await sleep(1500);
+    }
+
+    /**
      * The tuples of the key tables read so far by a scan that is not one of a key: the sequential ones (seq_tup_read) and the rows an index or a bitmap scan fetched
      * (idx_tup_fetch), from the statistics (read once the connections are idle: the backend reports on its way to idle). A check by key fetches one row; the plans this
      * is about read the school's rows, or the table's, for each check.
      */
     async function seqTuples(): Promise<Record<string, number>> {
-      // The owner's backends that laid the school keep what they read until they report it, which can be after the reading below: ending them reports it (they open again on the next query). Not
-      // the API's: its ONE connection, and the plans it keeps, are the state the probe is about.
-      await owner!.$disconnect();
-      await sleep(1500);
+      await reported();
       const rows = await owner!.$queryRawUnsafe<Array<{ relname: string; n: bigint }>>(
         `SELECT relname, seq_tup_read + coalesce(idx_tup_fetch, 0) AS n FROM pg_stat_user_tables WHERE relname = ANY($1::text[])`,
         TABLES,
@@ -189,8 +197,7 @@ async function main(): Promise<void> {
     }
     /** The blocks of one table and its indexes read so far (from the file or the cache): what a tuple count does not see, an index read through for each lesson that goes. */
     async function blocksOf(table: string): Promise<number> {
-      await owner!.$disconnect();
-      await sleep(1500);
+      await reported();
       const [row] = await owner!.$queryRawUnsafe<Array<{ n: bigint }>>(
         `SELECT coalesce(heap_blks_read,0) + coalesce(heap_blks_hit,0) + coalesce(idx_blks_read,0) + coalesce(idx_blks_hit,0) AS n FROM pg_statio_user_tables WHERE relname = $1`,
         table,

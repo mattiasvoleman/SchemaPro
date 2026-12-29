@@ -59,6 +59,7 @@ import { SectionCard } from "@/components/ui/section-card";
 import { Skeleton } from "@/components/ui/skeleton";
 import { useScheduleCandidates, useStartCandidates } from "../use-schedule-candidates";
 import { ApplyDialog } from "./apply-dialog";
+import { useHandoverQuestion } from "../handover-posts";
 import { DirectReachDeclined } from "@/lib/direct-reach";
 import { useDirectReachAsk } from "@/lib/use-direct-reach-ask";
 import { LunchLocksNote, PeriodNote } from "@/components/schedule/period-note";
@@ -69,6 +70,7 @@ import { MovedLessons } from "./moved-lessons";
 import {
   useApplyCandidate,
   useCandidateCheck,
+  useUpcomingHandovers,
   useCandidateLessons,
   useDiscardCandidates,
   useOriginMasters,
@@ -360,11 +362,15 @@ export default function CandidatesPage() {
   /** Direkt: "Tillämpa" takes published lessons off the calendar, and the school is asked first (g502 L-7). */
   const reach = useDirectReachAsk();
   const [applying, setApplying] = useState<CandidateView | null>(null);
+  const upcoming = useUpcomingHandovers(yearId, applying !== null);
   const applyReasonRef = useRef<HTMLDivElement | null>(null);
   const [discardOpen, setDiscardOpen] = useState(false);
 
   const errorText = (error: unknown, route: "start" | "apply" | "discard") =>
     t(requestErrorKey(error instanceof ApiError ? error : null, route));
+
+  /** *Uppdatera förslagen* is a start like the generate page's, and asks what it asks. */
+  const handovers = useHandoverQuestion(yearId);
 
   const refresh = async () => {
     if (!year || !batch) return;
@@ -484,7 +490,7 @@ export default function CandidatesPage() {
         tone="warning"
         title={t("stale.title")}
         action={
-          <Button size="sm" data-writes="SCHEMALAGGNING" onClick={refresh} disabled={start.isPending}>
+          <Button size="sm" data-writes="SCHEMALAGGNING" onClick={() => void handovers.ask(refresh)} disabled={start.isPending || handovers.checking}>
             <RefreshCw aria-hidden="true" className={start.isPending ? "animate-spin" : undefined} />
             {start.isPending ? t("stale.refreshing") : t("stale.refresh")}
           </Button>
@@ -940,6 +946,9 @@ export default function CandidatesPage() {
         checking={checkQuery.fetchStatus !== "idle"}
         checkFailed={checkQuery.isError}
         onRetryCheck={() => void checkQuery.refetch()}
+        handovers={upcoming.data ?? []}
+        // As the check: a read paused offline holds the confirm too.
+        handoversPending={upcoming.fetchStatus !== "idle"}
         deviations={applying ? deviationsToAccept(applying, check) : []}
         onCloseAutoFocus={(event) => {
           // The opener is disabled whenever a reason is shown (a failed or
@@ -954,6 +963,7 @@ export default function CandidatesPage() {
         onOpenChange={(open) => (open ? undefined : setApplying(null))}
         onConfirm={confirmApply}
       />
+      {handovers.question}
       <ConfirmDialog
         open={discardOpen}
         onOpenChange={setDiscardOpen}

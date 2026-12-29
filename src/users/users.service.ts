@@ -47,6 +47,7 @@ import {
 import { STUDENT_KEYS, countByKind, grownSince, type StudentKeyKind } from '../common/removal-inventory';
 import { holdTheSchoolsPeople, lockGroups } from '../common/lock-order';
 import type { BulkUpdateStudentsDto, CreateUserDto, UpdateUserDto } from './dto/user.dto';
+import { insertInPieces } from '../common/insert-pieces';
 import { INVITATIONS_NOT_CONFIGURED, INVITATION_EMAIL_FAILED, PERSON_HAS_STAFF_ROWS, PERSON_RECORDED_TIMPLAN_DECISION, REQUEST_NOT_VALID, STUDENT_GROUP_NOT_FOUND } from '../common/problems';
 import { ADMIN_PROFILE_ADMIN_ONLY, HR_READ_ADMIN_ROLES, HR_READ_ROLES, STUDENTS_ONLY_IN_GROUPS } from '../common/kept-sentences';
 import { ADDRESS_CHANGED_WHILE_INVITING, ADDRESS_OF_AN_INVITED_PERSON, ADDRESS_REQUIRED, ADULT_DATE_OUT_OF_RANGE, INVITATION_RATE_LIMITED, PERSON_HAS_NO_ADDRESS } from '../common/problems';
@@ -469,7 +470,7 @@ export class UsersService {
 
   /**
    * Many people made as `create` makes them with no invitation (sendInvitation false: a catalogue row with a placeholder login nobody can sign in with, invitedAt NULL), in ONE
-   * transaction and one statement for each 500: what a file of pupils or teachers does (E5a, the review of the time limits: a transaction and five statements for each row was 42 s
+   * transaction and one statement for each piece of them (insert-pieces.ts): what a file of pupils or teachers does (E5a, the review of the time limits: a transaction and five statements for each row was 42 s
    * for 500 rows at 17 ms). The refusals `create` makes before it writes are made here in the same order and with the same errors: a pupil's class that is not a class (the classes of
    * the whole file asked for in one statement, and answered for each pupil of it), a person with no address who may not be without one. A person whose address (or any other unique key) the school already
    * holds is KNOWN: the statement does not write it (ON CONFLICT DO NOTHING), which is what the Conflict `create` answered was, and the caller says it is already registered. The
@@ -537,9 +538,10 @@ export class UsersService {
           return x === y ? (a.id < b.id ? -1 : 1) : x === null ? 1 : y === null ? -1 : x < y ? -1 : 1;
         });
       const wrote = new Set<string>();
-      for (let at = 0; at < writing.length; at += UNINVITED_BATCH) {
-        const written = await tx.user.createManyAndReturn({
-          data: writing.slice(at, at + UNINVITED_BATCH).map((person) => ({
+      // Written in pieces (common/insert-pieces.ts): 500 new teachers in one statement held the loop 0.12-0.19 s.
+      const written = await insertInPieces(writing, (part) =>
+        tx.user.createManyAndReturn({
+          data: part.map((person) => ({
             id: person.id,
             schoolId,
             // A placeholder that matches no Supabase identity, as `create` gives a person nobody has invited.
@@ -555,9 +557,9 @@ export class UsersService {
           })),
           skipDuplicates: true,
           select: { id: true },
-        });
-        for (const row of written) wrote.add(row.id);
-      }
+        }),
+      );
+      for (const rows of written) for (const row of rows) wrote.add(row.id);
       return people.map((person, index): UninvitedOutcome => {
         if (refused.has(index)) return { outcome: 'REFUSED', error: refused.get(index) };
         return wrote.has(person.id) ? { outcome: 'CREATED' } : { outcome: 'KNOWN' };

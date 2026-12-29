@@ -1,11 +1,14 @@
 import { ConflictException, NotFoundException } from '@nestjs/common';
 import { createPrismaMock, createTxMock, testUser, type TxMock } from '../../test/utils/prisma-mock';
+import { recordRead } from '../access-log/access-log';
 import type { MasterLessonsService } from '../calendar/master-lessons.service';
 import type { PrismaService } from '../database/prisma.service';
 import { lockYearForGrundschemaEdit } from '../optimization/regeneration-lock';
 import { enterGrundschemaWrite } from '../publication/publish-mode';
 import { REQUIREMENT_PLACEMENTS_STALE } from '../requirement-placements/placement-refusal';
 import { lockPostForShares } from '../resources/requirement-shares';
+import type { WeekRuleBreach } from '../swaps/swap-context';
+import { weekRulesBroughtByWrite } from '../swaps/week-rules-of-a-write';
 import { BoardTrayService } from './board-tray.service';
 import type { LayBrickDto } from './dto/lay-brick.dto';
 
@@ -23,6 +26,8 @@ import type { LayBrickDto } from './dto/lay-brick.dto';
 jest.mock('../publication/publish-mode', () => ({ ...jest.requireActual('../publication/publish-mode'), enterGrundschemaWrite: jest.fn() }));
 jest.mock('../optimization/regeneration-lock', () => ({ ...jest.requireActual('../optimization/regeneration-lock'), lockYearForGrundschemaEdit: jest.fn() }));
 jest.mock('../resources/requirement-shares', () => ({ ...jest.requireActual('../resources/requirement-shares'), lockPostForShares: jest.fn() }));
+jest.mock('../access-log/access-log', () => ({ ...jest.requireActual('../access-log/access-log'), recordRead: jest.fn() }));
+jest.mock('../swaps/week-rules-of-a-write', () => ({ ...jest.requireActual('../swaps/week-rules-of-a-write'), weekRulesBroughtByWrite: jest.fn() }));
 
 const YEAR = '99999999-9999-4999-8999-999999999999';
 const SCHOOL = '33333333-3333-4333-8333-333333333333';
@@ -79,6 +84,7 @@ const lesson = (over: Row = {}): Row => ({
 describe('BoardTrayService: lägg en bricka', () => {
   let service: BoardTrayService;
   let tx: TxMock;
+  let prisma: ReturnType<typeof createPrismaMock>;
   let masters: { createIn: jest.Mock; updateIn: jest.Mock };
   let posts: Row[];
   let standing: Row[];
@@ -108,7 +114,10 @@ describe('BoardTrayService: lägg en bricka', () => {
         return { id: 'parked-1', isLocked: true, warnings: [] };
       }),
     };
-    service = new BoardTrayService(createPrismaMock(tx) as unknown as PrismaService, masters as unknown as MasterLessonsService);
+    prisma = createPrismaMock(tx);
+    service = new BoardTrayService(prisma as unknown as PrismaService, masters as unknown as MasterLessonsService);
+    (weekRulesBroughtByWrite as jest.Mock).mockReset().mockResolvedValue(null);
+    (recordRead as jest.Mock).mockReset();
     posts = [post()];
     standing = [];
     aside = [];
@@ -124,6 +133,70 @@ describe('BoardTrayService: lägg en bricka', () => {
     });
     (lockYearForGrundschemaEdit as jest.Mock).mockReset().mockImplementation(async () => void order.push('year'));
     (lockPostForShares as jest.Mock).mockReset().mockImplementation(async () => void order.push('post'));
+  });
+
+  it('in a run (F1) lays it as the machine’s choice and records it in the same transaction; with no run it is the person’s own choice', async () => {
+    const layIn = jest.spyOn(service, 'layIn');
+    const record = jest.fn(async () => undefined);
+    await service.lay(request({ partKey: await keyNow() }), testUser(), { frozen: new Set(), versionId: 'version-of-the-run', record });
+    expect(layIn.mock.calls[0]![3]).toBe(true);
+    expect(record).toHaveBeenCalledTimes(1);
+    expect(record).toHaveBeenCalledWith(tx, { laid: ['laid'], moved: [] });
+    standing = [];
+    await service.lay(request({ partKey: await keyNow() }), testUser());
+    expect(layIn.mock.calls[1]![3]).toBe(false);
+    expect(record).toHaveBeenCalledTimes(1);
+  });
+
+  const days: WeekRuleBreach = { code: 'TEACHER_DAYS', teacherId: ANNA, worse: { kind: 'WORK_DAYS', days: 4, max: 3 } };
+  const run = () => ({ frozen: new Set<string>(), versionId: 'version-of-the-run', record: jest.fn(async () => undefined) });
+
+  it('asks the week of a run’s brick and not of a person’s own lay: a teacher’s days refuse the one and not the other', async () => {
+    (weekRulesBroughtByWrite as jest.Mock).mockResolvedValue(days);
+    await expect(service.lay(request({ partKey: await keyNow() }), testUser())).resolves.toMatchObject({ lesson: { id: 'laid' } });
+    expect(weekRulesBroughtByWrite).not.toHaveBeenCalled();
+    standing = [];
+    const refused = run();
+    await expect(service.lay(request({ partKey: await keyNow() }), testUser(), refused)).rejects.toBeInstanceOf(ConflictException);
+    expect(weekRulesBroughtByWrite).toHaveBeenCalledTimes(1);
+    expect(refused.record).not.toHaveBeenCalled();
+  });
+
+  it('records the read of the post when a run’s brick is refused at a teacher’s days, in a transaction of its own: the lay’s is rolled back', async () => {
+    (weekRulesBroughtByWrite as jest.Mock).mockResolvedValue(days);
+    const partKey = await keyNow();
+    prisma.withRls.mockClear();
+    await expect(service.lay(request({ partKey }), testUser(), run())).rejects.toBeInstanceOf(ConflictException);
+    expect(prisma.withRls).toHaveBeenCalledTimes(2);
+    expect(recordRead).toHaveBeenCalledWith(tx, 'EMPLOYMENT', new Set([ANNA]), testUser().channel);
+  });
+
+  it('records nothing for a no that names no number of the post: the minutes a day are a work rule, a post’s spread is none of a teacher’s', async () => {
+    for (const breach of [
+      { code: 'TEACHER_DAY_MINUTES', teacherId: ANNA, worse: { kind: 'DAILY_CAP', dayOfWeek: 2, minutes: 300, cap: 240 } },
+      { code: 'DISTRIBUTION', groupId: G7A, subjectId: MATH, worse: { kind: 'PER_DAY', dayOfWeek: 2, count: 2, max: 1 } },
+    ] as WeekRuleBreach[]) {
+      (weekRulesBroughtByWrite as jest.Mock).mockResolvedValue(breach);
+      standing = [];
+      await expect(service.lay(request({ partKey: await keyNow() }), testUser(), run())).rejects.toBeInstanceOf(ConflictException);
+    }
+    expect(recordRead).not.toHaveBeenCalled();
+  });
+
+  it('in a run (F1) enters before it lays, and what the run refuses there lays and records nothing', async () => {
+    const refusal = new Error('Generera goes');
+    const record = jest.fn(async () => undefined);
+    const run = { frozen: new Set<string>(), versionId: 'version-of-the-run', enter: jest.fn(async () => Promise.reject(refusal)), record };
+    await expect(service.lay(request({ partKey: await keyNow() }), testUser(), run)).rejects.toBe(refusal);
+    expect(run.enter).toHaveBeenCalledWith(tx);
+    expect(masters.createIn).not.toHaveBeenCalled();
+    expect(record).not.toHaveBeenCalled();
+  });
+
+  it('in a run (F1) fails as a whole when the record fails: the lay and the record are one transaction', async () => {
+    const failure = new Error('the run could not record');
+    const record = jest.fn(async () => Promise.reject(failure));
+    await expect(service.lay(request({ partKey: await keyNow() }), testUser(), { frozen: new Set(), versionId: 'version-of-the-run', record })).rejects.toBe(failure);
   });
 
   it('lays a brick as a locked lesson of the post: its class, subject, teacher, medlärare and weeks, the minute it was asked for and the room it was given', async () => {
@@ -218,6 +291,22 @@ describe('BoardTrayService: lägg en bricka', () => {
     expect(masters.updateIn.mock.calls[0]![1]).toBe('parked-1');
     expect(masters.updateIn.mock.calls[0]![2]).toEqual({ isParked: false, dayOfWeek: 2, startTime: '10:00', endTime: '11:00', roomId: ROOM, isLocked: true });
     expect(result).toMatchObject({ lesson: { id: 'parked-1' }, noRoom: false });
+  });
+
+  it('writes the brick as a proposal only when the place is the machine’s (Gör plats): a person’s own lay is told of a lunch break it takes, not refused (L1)', async () => {
+    // A new lesson (createIn: tx, dto, user, options).
+    await service.lay(request({ partKey: await keyNow() }), testUser());
+    expect(masters.createIn.mock.calls[0]![3]).toBeUndefined();
+    standing = [];
+    await service.layIn(tx as never, request({ partKey: await keyNow(), dayOfWeek: 3 }), testUser(), true);
+    expect(masters.createIn.mock.calls[1]![3]).toEqual({ proposal: true });
+
+    // A lesson on the tray moved back (updateIn: tx, id, dto, user, told, options).
+    standing = [];
+    aside = [lesson({ id: 'parked-1', isParked: true, startTime: time('13:00'), endTime: time('14:00') })];
+    const parkedKey = async (): Promise<string> => (await tray()).bricks.find((entry) => entry.lessonId === 'parked-1')!.partKey;
+    await service.layIn(tx as never, request({ partKey: await parkedKey(), lessonId: 'parked-1' }), testUser(), true);
+    expect(masters.updateIn.mock.calls[0]![5]).toEqual({ proposal: true });
   });
 
   it('refuses a lesson that is not one of the part\'s parked ones: another post\'s lesson is no brick of this part', async () => {

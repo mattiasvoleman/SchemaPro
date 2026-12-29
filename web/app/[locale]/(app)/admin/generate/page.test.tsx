@@ -756,6 +756,31 @@ describe("a refusal that names classes", () => {
   });
 });
 
+describe("a timetable with a class over the daily maximum", () => {
+  it("shows the summary, each class-day's line and the class under it, on a run that succeeded", () => {
+    state.job = {
+      id: "job-20",
+      status: "SUCCEEDED",
+      solverStatus: "OPTIMAL",
+      lessonsGenerated: 40,
+      conflictSummary: "2 class days are over the maximum.",
+      conflictSummaryCode: "GROUP_DAILY_MAXIMUM_PASSED_SUMMARY",
+      conflictSummaryParams: { count: 2, maxPerDay: 5, gaveWay: 0 },
+      conflicts: [
+        { category: "REQUIREMENT_DEMAND", code: "GROUP_DAILY_MAXIMUM_PASSED", message: "x", params: { maxPerDay: 5, day: 2, count: 6, locked: 1 }, resourceNames: ["7A"] },
+        { category: "REQUIREMENT_DEMAND", code: "GROUP_DAILY_MAXIMUM_PASSED", message: "x", params: { maxPerDay: 5, day: 4, count: 7, locked: 7 }, resourceNames: ["8B"] },
+      ],
+      createdAt: "2026-12-25T10:00:00.000Z",
+    };
+    render(<GeneratePage />);
+
+    expect(screen.getByText("engineMessages.GROUP_DAILY_MAXIMUM_PASSED_SUMMARY(2|5|0)")).toBeInTheDocument();
+    expect(screen.getAllByText(/engineMessages\.GROUP_DAILY_MAXIMUM_PASSED\(/)).toHaveLength(2);
+    expect(screen.getByText("7A")).toBeInTheDocument();
+    expect(screen.getByText("8B")).toBeInTheDocument();
+  });
+});
+
 /*
  * Lärarens dag: a refusal over a post's days names the post by its id
  * (`limit`), which no screen resolves. For a reader with HR-läs the gateway
@@ -1354,6 +1379,41 @@ describe("wishes a finished run could not keep", () => {
     render(<GeneratePage />);
 
     expect(screen.getByText("The wish could not be kept.")).toBeInTheDocument();
+  });
+
+  describe("nights the locked lessons already break", () => {
+    const NIGHT = {
+      category: "AVAILABILITY",
+      code: "TEACHER_REST_SHORT_BY_LOCKS",
+      params: { day: 1, weeks: "ALL", minutes: 660 },
+      message: "Locked lessons leave a teacher too little rest.",
+      resourceNames: ["Eva Ek"],
+    };
+    const nightSentence = "engineMessages.TEACHER_REST_SHORT_BY_LOCKS(1|ALL|660)";
+
+    it("are listed under their own heading with the teacher, apart from the wishes", () => {
+      state.job = laid({ notes: [WISH, NIGHT] });
+      render(<GeneratePage />);
+
+      const nights = screen.getByRole("region", { name: "generate.lockedNightsTitle" });
+      expect(within(nights).getByText(nightSentence).nextElementSibling).toHaveTextContent("Eva Ek");
+      expect(within(nights).getByText("generate.lockedNightsHint")).toBeInTheDocument();
+      expect(within(nights).queryByText(SENTENCE)).toBeNull();
+      expect(within(screen.getByRole("region", { name: "generate.notesTitle" })).queryByText(nightSentence)).toBeNull();
+    });
+
+    it("bring no heading of wishes when they are all there is, and are gone once a schemaförslag has been applied", () => {
+      state.job = laid({ notes: [NIGHT] });
+      const { unmount } = render(<GeneratePage />);
+      expect(screen.queryByText("generate.notesTitle")).toBeNull();
+      expect(screen.getByRole("region", { name: "generate.lockedNightsTitle" })).toBeInTheDocument();
+      unmount();
+
+      state.job = laid({ notes: [NIGHT], supersededBy: { appliedAt: "2026-10-17T10:05:00.000Z", ordinal: 2, variant: "TEACHER_GAPS", runId: "run-1" } });
+      render(<GeneratePage />);
+      expect(screen.queryByText("generate.lockedNightsTitle")).toBeNull();
+      expect(screen.queryByText("generate.notesTitle")).toBeNull();
+    });
   });
 
   it("says nothing for a run that kept every wish, or a gateway that sends no notes", () => {

@@ -205,6 +205,22 @@ describe('the room chooser, against a brute force on the hourly school', () => {
     expect(full.filter((choice) => choice.rank !== null).map((choice) => choice.rank)).toEqual([1, 2, 3, 4]);
   });
 
+  it('leaves a shared room free that a lesson moving with it keeps, until the judge says its seats are taken (g817)', () => {
+    const lesson = base.data.lessons[0]!;
+    const mover: SwapLesson = { ...lesson, id: 'mover', studentGroupId: 'c1', groupName: 'C1', teacherId: 'ta', roomId: null, subjectId: 's1', dayOfWeek: 2, startMinutes: 480, endMinutes: 540 };
+    const sibling: SwapLesson = { ...mover, id: 'sibling', studentGroupId: 'c2', groupName: 'C2', subjectName: 'Idrott', teacherId: 'tb', roomId: 'r2', subjectId: 's2' };
+    const post = (studentGroupId: string, subjectId: string) => ({ studentGroupId, subjectId, blockId: 'B1', minutesBefore: 0, minutesAfter: 0, distribution: { maxLessonsPerDay: null, minDaysBetween: null } });
+    const data = { ...base.data, lessons: [mover, sibling], blocks: [{ id: 'B1', sameTimesAsBlockId: null }], posts: [post('c1', 's1'), post('c2', 's2')] };
+    const at = (shared: string[], full: ReadonlyMap<string, readonly SwapLesson[]> = new Map()) => {
+      const world: PossibleWorld = { context: new SwapContext(data, { sharedRooms: new Set(shared) }), rooms: ROOMS, wishes: [], needsOf: () => NEEDS };
+      return roomChoicesOf(world, subjectOf(world, mover), 2, 480, full).find((choice) => choice.roomId === 'r2')!;
+    };
+    expect(at([])).toMatchObject({ state: 'BUSY', shared: false, occupants: 1, occupant: { lessonId: 'sibling' } });
+    expect(at(['r2'])).toMatchObject({ state: 'FREE', shared: true, occupants: 0, occupant: null });
+    expect(at(['r2']).rank).not.toBeNull();
+    expect(at(['r2'], new Map([['r2', [sibling]]]))).toMatchObject({ state: 'BUSY', shared: true, rank: null, occupants: 1, occupant: { lessonId: 'sibling', className: 'C2' } });
+  });
+
   it('names the other school that holds a room, and does not say a hold is a lesson', () => {
     const lesson = base.data.lessons[0]!;
     const hold = { resourceKind: 'ROOM' as const, resourceId: 'r2', dayOfWeek: 4, startTime: '09:00', endTime: '10:00', schools: ['Södra skolan'], kind: 'ROOM_LENT' as const };

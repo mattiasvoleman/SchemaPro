@@ -104,6 +104,18 @@ describe("Boka resurs, the teacher's page", () => {
     expect(availabilityCalls()[1]).toMatch(/T11%3A30%3A00\.000Z$/);
   });
 
+  it("moves the end with the start, and asks what is free for the window that stands", async () => {
+    renderPage();
+    await screen.findByRole("button", { name: "Boka Surfplattor klass 7" });
+    const [start, end] = [screen.getByLabelText("Från"), screen.getByLabelText("Till")];
+    fireEvent.change(start, { target: { value: "13:00" } });
+    expect(end).toHaveValue("14:00");
+    await waitFor(() => expect(availabilityCalls().at(-1)).toMatch(/T13%3A00%3A00\.000Z&to=\d{4}-\d{2}-\d{2}T14%3A00%3A00\.000Z$/));
+    fireEvent.change(end, { target: { value: "15:30" } });
+    fireEvent.change(start, { target: { value: "12:00" } });
+    expect(end).toHaveValue("15:30");
+  });
+
   it("is in English too", async () => {
     renderPage("en");
     expect(await screen.findByRole("heading", { level: 1, name: "Book resource" })).toBeInTheDocument();
@@ -124,6 +136,7 @@ describe("Boka resurs, the teacher's page", () => {
     const [path, body] = api.post.mock.calls[0] as [string, Record<string, unknown>];
     expect(path).toBe("/api/v1/resource-bookings");
     expect(body).toMatchObject({ resourceId: "r-1", title: "NO-lektion", quantity: 12 });
+    expect(Object.keys(body).sort()).toEqual(["endsAt", "quantity", "resourceId", "startsAt", "title"]);
     expect(String(body.startsAt)).toMatch(/T09:00:00\.000Z$/);
     expect(String(body.endsAt)).toMatch(/T10:00:00\.000Z$/);
     expect(toast.success).toHaveBeenCalledWith("Resurs bokad");

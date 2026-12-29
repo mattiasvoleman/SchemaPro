@@ -16,7 +16,7 @@ import en from "@/messages/en.json";
 
 const get = vi.hoisted(() => vi.fn());
 const post = vi.hoisted(() => vi.fn());
-const toast = vi.hoisted(() => ({ success: vi.fn(), error: vi.fn() }));
+const toast = vi.hoisted(() => ({ success: vi.fn(), error: vi.fn(), warning: vi.fn() }));
 vi.mock("@/lib/api", async (original) => ({ ...(await original<typeof import("@/lib/api")>()), api: { get, post } }));
 vi.mock("sonner", () => ({ toast }));
 
@@ -135,6 +135,7 @@ beforeEach(() => {
   post.mockReset();
   toast.success.mockReset();
   toast.error.mockReset();
+  toast.warning.mockReset();
 });
 afterEach(cleanup);
 
@@ -331,6 +332,19 @@ describe("laying a brick", () => {
     // The form is gone, and the focus is on the panel's heading, not lost.
     expect(screen.queryByRole("form")).toBeNull();
     expect(screen.getByRole("heading", { name: "Att lägga" })).toHaveFocus();
+  });
+
+  it("says which class the laid lesson leaves without a lunch break, in the toast that says it is laid", async () => {
+    gateway({ lay: () => ({ lesson: { id: "n1", dayOfWeek: 2, startTime: "09:00", endTime: "10:00", roomId: "r1", warnings: [{ code: "LUNCH_BREAK_TAKEN", params: { noBreak: 1, className: "7A", day: 2, minutes: 30, windowStart: "11:00", windowEnd: "13:00" } }] }, noRoom: false }) });
+    panel();
+    await screen.findByRole("list");
+    fireEvent.click(screen.getAllByRole("button", { name: /^Lägg Matematik 7A/ })[0]!);
+    fireEvent.click(await screen.findByRole("button", { name: /1\. Tisdag/ }));
+    await waitFor(() => expect(screen.getByRole("combobox", { name: "Sal" })).toHaveValue("r1"));
+    fireEvent.click(screen.getByRole("button", { name: "Lägg" }));
+    await waitFor(() => expect(toast.warning).toHaveBeenCalledTimes(1));
+    expect(toast.warning).toHaveBeenCalledWith("Lagd och låst: Matematik 7A Tisdag 09:00–10:00", expect.objectContaining({ description: expect.stringContaining("7A får ingen lunchrast på tisdag") }));
+    expect(toast.success).not.toHaveBeenCalled();
   });
 
   it("lays without a room when none is chosen, and says so", async () => {

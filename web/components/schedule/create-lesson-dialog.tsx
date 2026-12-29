@@ -17,6 +17,7 @@
 import { useState } from "react";
 import { useTranslations } from "next-intl";
 import { Loader2, Lock, Sparkles } from "lucide-react";
+import { searchedLength, withEnd, withProposedTime, withStart } from "@/lib/end-follows-start";
 import type { OpenSlotMatch } from "@/lib/placement-search";
 import type { LessonRecurrence, Person, Room, StudentGroup, Subject } from "@/lib/types";
 import { RecurrenceFields } from "@/components/schedule/recurrence-fields";
@@ -59,6 +60,9 @@ export interface CreateDraft {
   recurrence: LessonRecurrence;
   startDate: string;
   endDate: string;
+  /** What End follows Start by (lib/end-follows-start.ts). */
+  lengthMinutes?: number;
+  endByHand?: boolean;
 }
 
 function minutesToHHMM(minutes: number): string {
@@ -121,13 +125,13 @@ export function CreateLessonDialog({
 
   const applySlot = (match: OpenSlotMatch) => {
     if (!draft) return;
-    onDraftChange({
-      ...draft,
-      dayOfWeek: String(match.dayOfWeek),
-      startTime: minutesToHHMM(match.startMinutes),
-      endTime: minutesToHHMM(match.endMinutes),
-      teacherId: match.teacherId,
-    });
+    onDraftChange(
+      withProposedTime(
+        { ...draft, dayOfWeek: String(match.dayOfWeek), teacherId: match.teacherId },
+        match.startMinutes,
+        match.endMinutes,
+      ),
+    );
   };
 
   const toggleExtraGroup = (groupId: string) => {
@@ -332,7 +336,7 @@ export function CreateLessonDialog({
                 size="sm"
                 variant="outline"
                 onClick={onSearchSlots}
-                disabled={!draft.subjectId || !draft.studentGroupId}
+                disabled={!draft.subjectId || !draft.studentGroupId || searchedLength(draft) === null}
               >
                 {t("slotFinderSearch")}
               </Button>
@@ -406,7 +410,7 @@ export function CreateLessonDialog({
                 type="time"
                 value={draft.startTime}
                 onChange={(e) =>
-                  onDraftChange({ ...draft, startTime: e.target.value })
+                  onDraftChange(withStart(draft, e.target.value))
                 }
               />
             </div>
@@ -417,7 +421,7 @@ export function CreateLessonDialog({
                 type="time"
                 value={draft.endTime}
                 onChange={(e) =>
-                  onDraftChange({ ...draft, endTime: e.target.value })
+                  onDraftChange(withEnd(draft, e.target.value))
                 }
               />
             </div>

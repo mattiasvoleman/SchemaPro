@@ -1,4 +1,5 @@
 import { costOf, lockLeavesNoRoom, prepare, probeAt, roomsByFit, type PossibleSubject, type PossibleWorld, type RoomFact } from '../calendar/possible-times';
+import { createBreather, type Breathe } from '../common/breather';
 import { SwapContext } from '../swaps/swap-context';
 import type { SwapData } from '../swaps/swap-snapshot';
 import type { SoftCost, SwapLesson, SwapUnit } from '../swaps/swap-types';
@@ -34,6 +35,8 @@ export interface CardOptions {
   /** Told of a block when all its cards are laid, before the next block is asked about. */
   onPlaced?: (placed: readonly FillPlaced[]) => void;
   now?: () => number;
+  /** As FillOptions.breathe: the proposal's own, so that its stretches are measured from one clock. */
+  breathe?: Breathe;
 }
 
 export interface CardPlan {
@@ -139,7 +142,7 @@ interface CardTime {
 
 type CardOutcome = { placed: FillPlaced[]; lessons: SwapLesson[] } | { reason: FillLeftReason };
 
-async function layCard(world: FillWorld, card: FillCard, standing: readonly SwapLesson[], blockSoFar: readonly FillPlaced[], window: Window, points: readonly number[] | null, options: CardOptions): Promise<CardOutcome> {
+async function layCard(world: FillWorld, card: FillCard, standing: readonly SwapLesson[], blockSoFar: readonly FillPlaced[], window: Window, points: readonly number[] | null, options: CardOptions, breathe: Breathe): Promise<CardOutcome> {
   const members = card.bricks;
   const possible = worldWith(world, standing, members.map((brick) => brick.lesson));
   const asked = members.map((brick) => {
@@ -154,6 +157,7 @@ async function layCard(world: FillWorld, card: FillCard, standing: readonly Swap
   let withoutRooms = 0;
   for (const dayOfWeek of window.days) {
     for (const startMinutes of startTimesOf(points, window, options.stepMinutes, length)) {
+      await breathe();
       if (!asked.every((member) => probeAt(possible, member.subject, member.prepared, dayOfWeek, startMinutes).kind === 'CANDIDATE')) continue;
       const to = { dayOfWeek, startMinutes, endMinutes: startMinutes + length };
       const free = asked.map((member) =>
@@ -181,6 +185,7 @@ async function layCard(world: FillWorld, card: FillCard, standing: readonly Swap
   times.sort((a, b) => a.score - b.score || a.dayOfWeek - b.dayOfWeek || a.startMinutes - b.startMinutes);
 
   for (let index = 0; index < Math.min(times.length, options.judgeTries ?? 6); index += 1) {
+    await breathe();
     const time = times[index]!;
     const lessons = members.map((brick, at) => laid(brick, time.dayOfWeek, time.startMinutes, time.rooms[at]!));
     // What stands between members is the same at every time (a teacher, a pupil in two of them): when the first time shows it, no time will do.
@@ -205,8 +210,10 @@ async function layCard(world: FillWorld, card: FillCard, standing: readonly Swap
 /** Lays the blocks one at a time, the ones with the most posts and the most minutes first, each whole or not at all. */
 export async function planCards(world: FillWorld, cards: readonly FillCard[], window: Window, options: CardOptions): Promise<CardPlan> {
   const now = options.now ?? Date.now;
+  const breathe = options.breathe ?? createBreather();
   const began = now();
   const points = options.starts === 'POINTS' ? pointsOf(world.data, window) : null;
+  await breathe();
   const blocks = new Map<string, FillCard[]>();
   for (const card of cards) blocks.set(card.blockId, [...(blocks.get(card.blockId) ?? []), card]);
   const posts = (of: readonly FillCard[]): number => Math.max(...of.map((card) => card.bricks.length));
@@ -238,7 +245,8 @@ export async function planCards(world: FillWorld, cards: readonly FillCard[], wi
     const lessons: SwapLesson[] = [];
     let stopped: FillLeftReason | null = null;
     for (const card of inTurn) {
-      const outcome = await layCard(world, card, [...result.standing, ...lessons], placed, window, points, options);
+      await breathe();
+      const outcome = await layCard(world, card, [...result.standing, ...lessons], placed, window, points, options, breathe);
       if ('reason' in outcome) {
         stopped = outcome.reason;
         break;

@@ -52,13 +52,13 @@ const catalogue = (name: string) => Object.assign((key: string) => `${name} says
 
 const queryClient = new QueryClient();
 
-function setup(overrides: Partial<Parameters<typeof useUndoableEdits>[0]> = {}) {
+function setup(overrides: Partial<Parameters<typeof useUndoableEdits>[0]> = {}, told?: Parameters<typeof useScheduleHistory>[0]) {
   const updateLesson = { mutateAsync: vi.fn().mockResolvedValue({ propagatedLessons: 1 }) };
   const createLesson = { mutateAsync: vi.fn().mockResolvedValue({ id: "new-1" }) };
   const deleteLesson = { mutateAsync: vi.fn().mockResolvedValue({ removedCalendarLessons: 0 }) };
   const view = renderHook(
     (props: { tEngine: never }) => {
-      const history = useScheduleHistory();
+      const history = useScheduleHistory(told);
       const edits = useUndoableEdits({
         t: echo,
         tCommon: echo,
@@ -713,5 +713,95 @@ describe("an undone delete that the judge refuses (E9, granskaren g521)", () => 
     createLesson.mutateAsync.mockRejectedValueOnce(new Error("network"));
     await act(async () => void (await view.result.current.edits.doUndo()));
     expect(view.result.current.history.steps().done.map((step) => step.label)).toEqual(["delete"]);
+  });
+});
+
+describe("what a step back or forward is told (L1b): a class left without its lunch break", () => {
+  const lunch = { code: "LUNCH_BREAK_TAKEN", params: { className: "7A", day: 2 } };
+  // The history says them (use-schedule-history.ts `told`, the page's toast): a step hands back what its write was told.
+
+  it("hands the history the gateway's warning after an undo and after a redo of a move, and nothing when there is none", async () => {
+    const told = vi.fn();
+    const { view, updateLesson } = setup({}, told);
+    await act(async () => void (await view.result.current.edits.undoableUpdate(lesson, { dayOfWeek: 3 })));
+    updateLesson.mutateAsync.mockResolvedValueOnce({ propagatedLessons: 0, warnings: [lunch] });
+    await act(async () => void (await view.result.current.history.undo()));
+    expect(told).toHaveBeenCalledExactlyOnceWith([lunch]);
+
+    told.mockClear();
+    await act(async () => void (await view.result.current.history.redo()));
+    expect(told).not.toHaveBeenCalled();
+
+    updateLesson.mutateAsync.mockResolvedValueOnce({ propagatedLessons: 0, warnings: [] });
+    await act(async () => void (await view.result.current.history.undo()));
+    expect(told).not.toHaveBeenCalled();
+    updateLesson.mutateAsync.mockResolvedValueOnce({ propagatedLessons: 0, warnings: [lunch] });
+    await act(async () => void (await view.result.current.history.redo()));
+    expect(told).toHaveBeenCalledExactlyOnceWith([lunch]);
+  });
+
+  it("hands it on for a lesson made again by the undo of a delete, and by the redo of a create", async () => {
+    const told = vi.fn();
+    const { view, createLesson } = setup({}, told);
+    await act(async () => void (await view.result.current.edits.undoableDelete(lesson)));
+    createLesson.mutateAsync.mockResolvedValueOnce({ id: "again", warnings: [lunch] });
+    await act(async () => void (await view.result.current.history.undo()));
+    expect(told).toHaveBeenCalledExactlyOnceWith([lunch]);
+
+    told.mockClear();
+    await act(async () => void (await view.result.current.edits.undoableCreate({ studentGroupId: "g" } as never)));
+    await act(async () => void (await view.result.current.history.undo()));
+    createLesson.mutateAsync.mockResolvedValueOnce({ id: "once-more", warnings: [lunch] });
+    await act(async () => void (await view.result.current.history.redo()));
+    expect(told).toHaveBeenCalledExactlyOnceWith([lunch]);
+  });
+});
+
+describe("the Ångra of a lift from the tray (S2b)", () => {
+  const parked = { ...lesson, isParked: true } as MasterLesson;
+  const weeks = [{ from: "2096-08-13", to: "2096-10-15" }];
+  const takes = new ApiError(409, "takes", "TRAY_UNDO_LOSES_HAND_WORK", { removed: 4, handChanged: 1 });
+
+  async function lifted(askHandWork: Parameters<typeof useUndoableEdits>[0]["askHandWork"]) {
+    const made = setup({ askHandWork });
+    made.updateLesson.mutateAsync.mockResolvedValueOnce({ id: "l-1", isParked: false, trayWeeks: weeks });
+    await act(async () => void (await made.view.result.current.edits.undoableUpdate(parked, { isParked: false })));
+    return made;
+  }
+
+  it("sends back the weeks the lift was answered with, and the ones of a redo's lift after it", async () => {
+    const { view, updateLesson } = await lifted(vi.fn());
+    await act(async () => void (await view.result.current.history.undo()));
+    expect(updateLesson.mutateAsync).toHaveBeenLastCalledWith(expect.objectContaining({ isParked: true, trayWeeks: weeks }));
+
+    updateLesson.mutateAsync.mockResolvedValueOnce({ id: "l-1", isParked: false, trayWeeks: [] });
+    await act(async () => void (await view.result.current.history.redo()));
+    await act(async () => void (await view.result.current.history.undo()));
+    expect(updateLesson.mutateAsync).toHaveBeenLastCalledWith(expect.objectContaining({ isParked: true, trayWeeks: [] }));
+  });
+
+  it("asks before hand work goes, and says the number the question named", async () => {
+    const askHandWork = vi.fn().mockResolvedValue(true);
+    const { view, updateLesson } = await lifted(askHandWork);
+    updateLesson.mutateAsync.mockRejectedValueOnce(takes);
+    await act(async () => void (await view.result.current.history.undo()));
+    expect(askHandWork).toHaveBeenCalledExactlyOnceWith({ removed: 4, moved: 0, handChanged: 1 }, "undo");
+    expect(updateLesson.mutateAsync).toHaveBeenLastCalledWith(expect.objectContaining({ isParked: true, trayWeeks: weeks, confirmHandChanged: 1 }));
+  });
+
+  it("writes nothing on a no, and keeps the step", async () => {
+    const { view, updateLesson } = await lifted(vi.fn().mockResolvedValue(false));
+    updateLesson.mutateAsync.mockRejectedValueOnce(takes);
+    await act(async () => void (await view.result.current.edits.doUndo()));
+    expect(updateLesson.mutateAsync).toHaveBeenCalledTimes(2);
+    expect(toasts.error).not.toHaveBeenCalled();
+    expect(view.result.current.history.canUndo).toBe(true);
+  });
+
+  it("sends no weeks for a change that was no lift", async () => {
+    const { view, updateLesson } = setup();
+    await act(async () => void (await view.result.current.edits.undoableUpdate(lesson, { dayOfWeek: 3 })));
+    await act(async () => void (await view.result.current.history.undo()));
+    expect(updateLesson.mutateAsync.mock.calls.at(-1)![0]).not.toHaveProperty("trayWeeks");
   });
 });

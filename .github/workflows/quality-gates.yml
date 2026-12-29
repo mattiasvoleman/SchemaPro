@@ -103,7 +103,7 @@ jobs:
       # Node 24, as in ci.yml's web job: the two workflows build and test the
       # same package, so a version that differs here gates code on a runtime
       # the pull-request gate never proved. Change them together.
-      # web/package.json requires Node >=22.10 (jsdom 30's undici needs
+      # web/package.json asks for Node 24 (jsdom 30's undici needs 22.10 or later:
       # node:worker_threads' markAsUncloneable), and 24 is what the suite is
       # developed against.
       - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5.0.0
@@ -151,7 +151,7 @@ jobs:
   # Which slices this run takes, as a matrix for the job below: tonight's one
   # on the schedule, the ones asked for on a dispatch, or all of them. The
   # script's plan mode imports nothing and reads the number of slices from the
-  # checked-in dealing, but the script as a whole wants Node 22 (fs.globSync),
+  # checked-in dealing, but the script as a whole wants Node 22 or later (fs.globSync),
   # so the job sets it up as the mutation job does.
   #
   # The inputs reach the script through env, never pasted into its text: an
@@ -171,7 +171,7 @@ jobs:
           persist-credentials: false
       - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5.0.0
         with:
-          node-version: 22
+          node-version: 24
       # pipefail: a plan that fails must fail the step, and not leave `slices`
       # empty for the next job's matrix to choke on.
       - name: Plan
@@ -200,7 +200,12 @@ jobs:
     needs: mutation-plan
     runs-on: ubuntu-latest
     if: (github.event_name == 'schedule' || inputs.run_mutation) && !inputs.latency_floor && !inputs.corpus_only
-    timeout-minutes: 90
+    # 90 until 2026-12-25. The slices were dealt on 2026-11-30 at about 55 minutes each, and the specs have
+    # grown since: of the seven nights from 18 to 24 December three took 67 to 75 minutes and four were
+    # cancelled at 90 (slices 17, 18, 21 and 22). 120 is the longest a job may have (src/workflow-timeouts.spec.ts).
+    # Slices 10 (cancelled on the 12th), 21 and 22 are expected to pass 120 too, so they need a new dealing and
+    # not only this (docs/verification-baseline.md).
+    timeout-minutes: 120
     strategy:
       fail-fast: false
       # A night is one slice. A dispatch of 'all' is as many jobs as there are
@@ -217,24 +222,23 @@ jobs:
         with:
           persist-credentials: false
 
-      # Node 22, as in ci.yml's API jobs: the two workflows build and test the
+      # Node 24, as in ci.yml's API jobs: the two workflows build and test the
       # same package, so a version that differs here gates code on a runtime
-      # the pull-request gate never proved. Change them together.
-      # @supabase/supabase-js 2.110 requires Node >=22 (package.json engines
-      # say the same) because it needs a native WebSocket global, and
-      # SupabaseAdminService calls createClient() in its constructor.
+      # the pull-request gate never proved (src/node-version.spec.ts holds them
+      # to one major).
       #
       # On Node 20 this job failed every night from 2026-08-09 in Stryker's
       # initial test run ("Node.js detected but native WebSocket not found")
-      # and never reached a mutant.
+      # and never reached a mutant. On Node 22 it grew slower with every mutant
+      # from jest 30 (2026-12-08) on: docs/verification-baseline.md says why.
       - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5.0.0
         with:
-          node-version: 22
+          node-version: 24
           cache: npm
 
-      # Pin npm explicitly. Node 22 still bundles npm 10 (10.9.9 in the runner's
-      # 22.24.0), and npm 10 and 11 resolve optional peer dependencies
-      # differently and produce mutually incompatible lockfiles: an npm 11 lock
+      # Pin npm explicitly. Node 24 bundles npm 11, but which npm installs must not
+      # depend on the release setup-node resolves: npm 10 and 11 resolve optional peer
+      # dependencies differently and produce mutually incompatible lockfiles: an npm 11 lock
       # fails npm 10 with "Missing @swc/helpers", and an npm 10 lock fails
       # npm 11 with "Missing @parcel/watcher-*". Whichever npm generates the
       # committed lock must be the one CI installs with.
@@ -289,7 +293,7 @@ jobs:
       # Node 24, as in ci.yml's web job: the two workflows build and test the
       # same package, so a version that differs here gates code on a runtime
       # the pull-request gate never proved. Change them together.
-      # web/package.json requires Node >=22.10 (jsdom 30's undici needs
+      # web/package.json asks for Node 24 (jsdom 30's undici needs 22.10 or later:
       # node:worker_threads' markAsUncloneable), and 24 is what the suite is
       # developed against.
       - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5.0.0
@@ -412,6 +416,11 @@ jobs:
           python-version: '3.12'
           cache: pip
           cache-dependency-path: optimization-engine/requirements-dev.txt
+
+      # The verdict is a Node script: without this step it runs on whichever Node the runner's image has.
+      - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5.0.0
+        with:
+          node-version: 24
 
       # One OR-Tools for both trees: this tree's requirements. The floor's engine code runs
       # on it too, so the comparison is of the engine's code and not of two installs.
@@ -560,20 +569,18 @@ jobs:
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
 
-      # Node 22, as in ci.yml's API jobs: the two workflows build and test the
+      # Node 24, as in ci.yml's API jobs: the two workflows build and test the
       # same package, so a version that differs here gates code on a runtime
-      # the pull-request gate never proved. Change them together.
-      # @supabase/supabase-js 2.110 requires Node >=22 (package.json engines
-      # say the same) because it needs a native WebSocket global, and
-      # SupabaseAdminService calls createClient() in its constructor.
+      # the pull-request gate never proved (src/node-version.spec.ts holds them
+      # to one major).
       - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5.0.0
         with:
-          node-version: 22
+          node-version: 24
           cache: npm
 
-      # Pin npm explicitly. Node 22 still bundles npm 10 (10.9.9 in the runner's
-      # 22.24.0), and npm 10 and 11 resolve optional peer dependencies
-      # differently and produce mutually incompatible lockfiles: an npm 11 lock
+      # Pin npm explicitly. Node 24 bundles npm 11, but which npm installs must not
+      # depend on the release setup-node resolves: npm 10 and 11 resolve optional peer
+      # dependencies differently and produce mutually incompatible lockfiles: an npm 11 lock
       # fails npm 10 with "Missing @swc/helpers", and an npm 10 lock fails
       # npm 11 with "Missing @parcel/watcher-*". Whichever npm generates the
       # committed lock must be the one CI installs with.
@@ -668,7 +675,7 @@ jobs:
   # A job that meets its time limit is `cancelled` and not failed, and if nothing
   # else failed, so is the whole run. Whoever looks for failed runs does not see
   # it. Seven nightly runs from 11 to 30 November 2026 ended that way, each with
-  # the mutation job cut at its 90 minutes. A run with both a failed and a
+  # the mutation job cut at 90 minutes, its limit then. A run with both a failed and a
   # cancelled job is a failure (46323975660 is one). So this job needs all the
   # others (scripts/mutation-slice.test.mjs holds it to that), starts only if one
   # of them was cancelled, and fails. On other runs it is skipped and takes no

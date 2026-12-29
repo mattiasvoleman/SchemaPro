@@ -289,8 +289,8 @@ async function main() {
 
     await check('(as-l) a lesson that another writer gave a room between the read of the rooms and the row lock is SWAP_STALE: the room it keeps now was not held, and the apply that gives that room is not raced (g532)', async () => {
       // A stands in R1 and X in R2, both on Tuesday 09:00. A writer holds A's and X's rows, gives A the room R3 and commits late: A's apply has read R1 as the room it
-      // stands in (and holds R1), X's apply gives R3 on Wednesday 09:00 (and holds R2 and R3). Neither waits for the other's room lock, and both are let through the
-      // row locks at once: without the check after the row lock both write, and R3 holds two lessons on Wednesday 09:00.
+      // stands in (and holds R1), X's apply gives R3 on Wednesday 09:00 (and holds R2 and R3). Neither waits for the other's room lock: without the check after the
+      // row lock A's apply writes with a room it does not hold.
       const from = { dayOfWeek: 2, startTime: '09:00', endTime: '10:00' };
       const at = { dayOfWeek: 3, startTime: '09:00', endTime: '10:00' };
       const holder = new Client({ connectionString: process.env['PROBE_OWNER_URL'] });
@@ -300,12 +300,28 @@ async function main() {
         await holder.query('BEGIN');
         await holder.query(`SELECT 1 FROM "MasterLessons" WHERE id = ANY($1::uuid[]) ORDER BY id FOR UPDATE`, [[lessonA, lessonX]]);
         await holder.query(`UPDATE "MasterLessons" SET "roomId" = $2 WHERE id = $1`, [lessonA, r3]);
-        const racing = Promise.allSettled([
-          swaps.apply({ lessonId: lessonA, moves: [{ lessonId: lessonA, from, to: at }] } as never, a.caller),
-          swaps.apply({ lessonId: lessonX, moves: [{ lessonId: lessonX, from, to: at, room: { from: r2, to: r3 } }] } as never, a.caller),
-        ]);
-        // Both are at their row locks behind the holder's.
-        await new Promise((resolve) => setTimeout(resolve, 700));
+        const holderPid = (await holder.query<{ pid: number }>('SELECT pg_backend_pid() AS pid')).rows[0]!.pid;
+        /** Seen, not assumed: as many sessions wait, for the holder or for one that waits for it. */
+        const waiting = async (wanted: number) => {
+          const deadline = Date.now() + 8_000;
+          for (;;) {
+            const rows = await q<{ n: number }>(
+              `WITH RECURSIVE behind AS (SELECT $1::int AS pid UNION SELECT a.pid FROM pg_stat_activity a JOIN behind b ON b.pid = ANY(pg_blocking_pids(a.pid)) WHERE a.datname = current_database())
+               SELECT count(*)::int - 1 AS n FROM behind`,
+              [holderPid],
+            );
+            if (rows[0]!.n >= wanted) return;
+            assert.ok(Date.now() < deadline, `${wanted} applies wait behind the holder, ${rows[0]!.n} did within 8 s`);
+            await new Promise((resolve) => setTimeout(resolve, 25));
+          }
+        };
+        // A's apply first, to its row lock behind the holder; then X's, which waits for its turn behind A's (the week rules' turn, lockWeekRules). Started together, X's came first now and then:
+        // A's then read the room the writer had given it, held it, and was refused as a double booking, which is as right and not what this asks (main's CI, 2026-12-28).
+        const first = swaps.apply({ lessonId: lessonA, moves: [{ lessonId: lessonA, from, to: at }] } as never, a.caller);
+        first.catch(() => undefined);
+        await waiting(1);
+        const racing = Promise.allSettled([first, swaps.apply({ lessonId: lessonX, moves: [{ lessonId: lessonX, from, to: at, room: { from: r2, to: r3 } }] } as never, a.caller)]);
+        await waiting(2);
         await holder.query('COMMIT');
         const outcomes = await racing;
         const refused = outcomes.filter((outcome) => outcome.status === 'rejected');

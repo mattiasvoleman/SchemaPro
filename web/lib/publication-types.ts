@@ -23,10 +23,17 @@ export const GATE_CODES = [
   "PUB_NO_ROOM",
   "PUB_STAFFING_REFUSE",
   "PUB_TIMPLAN",
+  "PUB_EXTRA_LESSONS",
   "PUB_BLOCK_SPLIT",
   "PUB_EXEMPTIONS",
   "PUB_EMPTY_HALF",
   "PUB_DEVIATIONS",
+  "PUB_LUNCH_BREAK",
+  "PUB_RAST",
+  "PUB_DAY_CAP",
+  "PUB_RAST_BEFORE",
+  "PUB_DISTRIBUTION",
+  "PUB_TEACHER_DAY",
   "PUB_RANGE_OVERLAP",
   "PUB_RANGE_GAP",
   "PUB_WEEK_SPLIT",
@@ -57,6 +64,7 @@ export const GATE_POLICY_KEYS = [
   "gateEmptyHalf",
   "gateOtherSchool",
   "gateDeviations",
+  "gateLunchBreak",
 ] as const;
 export type GatePolicyKey = (typeof GATE_POLICY_KEYS)[number];
 export type GatePolicy = Record<GatePolicyKey, GateMode>;
@@ -80,6 +88,7 @@ export const GATE_OF_POLICY: Record<GatePolicyKey, GateCode> = {
   gateEmptyHalf: "PUB_EMPTY_HALF",
   gateOtherSchool: "PUB_OTHER_SCHOOL",
   gateDeviations: "PUB_DEVIATIONS",
+  gateLunchBreak: "PUB_LUNCH_BREAK",
 };
 
 export type TeacherDisplay = "NONE" | "SIGNATURE" | "NAME";
@@ -142,6 +151,8 @@ export interface GateEntry {
   /** What the admin reads: "Matematik · 7B, mån 08:00", never a pupil. */
   label: string;
   masterLessonId?: string;
+  /** The class or group the entry is about: the list links to its week on the board. */
+  groupId?: string;
   requirementId?: string;
   teacherId?: string;
   calendarLessonId?: string;
