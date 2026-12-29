@@ -7352,6 +7352,49 @@ describe('OptimizationProxyService', () => {
         expect(payload.requirements[1]).toMatchObject({ lockedDays: [4] });
       });
 
+      it('counts it on the extra class’s shared post by teacher as a lesson of that class’s own', async () => {
+        // 7B's post: the lead two of 60 and Bo one. What is left of each part tells which lesson was taken as laid.
+        const BO = '99999999-aaaa-4aaa-8aaa-999999999999';
+        const CECILIA = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa';
+        const leftOf7B = async (lesson: Record<string, unknown>) => {
+          arrange({ requirements: both({}, { shares: [{ teacherId: BO, lessons: 1, minutes: 60 }] }), lockedLessons: [lesson] });
+          const prepared = await service.prepareSchedule(tx as unknown as PrismaClient, ACADEMIC_YEAR, testUser());
+          if (!prepared.ready) throw new Error('refused');
+          const post = prepared.payload.requirements[1]!;
+          return { lessons: post.lessonsPerWeek, byAnother: post.lessonTeacherIds?.map((teacher) => teacher !== post.teacherId) ?? null };
+        };
+
+        const shares = [];
+        for (const teacherId of [TEACHER_ID, BO, CECILIA]) {
+          const samlast = await leftOf7B(shared({ teacherId }));
+          expect(samlast).toEqual(await leftOf7B(lockedLesson({ teacherId, studentGroupId: EXTRA_GROUP_ID })));
+          shares.push(samlast);
+        }
+
+        // The lead's lesson leaves one of each; Bo's leaves the lead's two (one teacher, so no list); one by a teacher the post does not name takes a lead's.
+        expect(shares).toEqual([
+          { lessons: 2, byAnother: [false, true] },
+          { lessons: 2, byAnother: null },
+          { lessons: 2, byAnother: [false, true] },
+        ]);
+      });
+
+      it('counts a half class that is an extra group on the half’s post, not on its class’s', async () => {
+        const OTHER_CLASS = '77777777-bbbb-4bbb-8bbb-777777777777';
+        const WHOLE_REQ_ID = '99999999-bbbb-4bbb-8bbb-999999999999';
+        const group = (id: string, name: string, kind: string, halfOfId: string | null) => ({ id, name, gradeLevel: 7, kind, halfOfId, replacesSubjectId: null });
+        arrange({
+          groups: [group(GROUP_ID, '7A', 'CLASS', null), group(OTHER_CLASS, '7B', 'CLASS', null), group(EXTRA_GROUP_ID, '7B:1', 'TEACHING_GROUP', OTHER_CLASS)],
+          requirements: [...both(), requirement({ id: WHOLE_REQ_ID, studentGroupId: OTHER_CLASS })],
+          lockedLessons: [shared()],
+        });
+
+        const payload = await sent();
+
+        // 7A, 7B:1, 7B in the order they were given.
+        expect(payload.requirements.map((entry) => entry.lessonsPerWeek)).toEqual([2, 2, 3]);
+      });
+
       it('asks the same of a class with no post of its own in the subject', async () => {
         arrange({ requirements: [requirement()], lockedLessons: [shared()] });
 
