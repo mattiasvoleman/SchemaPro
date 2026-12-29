@@ -851,6 +851,33 @@ async function everyRow(
   } finally {
     await owner.query(`UPDATE "LunchSettings" SET "lunchEnabled" = false WHERE "schoolId" = $1`, [s]);
   }
+
+  // A parked written lesson put back on a day the board already holds two lessons of. Its förläggning fills the day in the week Generera lays, before and after: only the week on the board has one more.
+  const c = await group('L2E 7C', 'CLASS');
+  await person('l2e-pupil-c', 'STUDENT', undefined, c);
+  const e6 = (await person('e6', 'TEACHER')).id;
+  const [fysik, teknik] = [await subject('L2E Fysik'), await subject('L2E Teknik')];
+  await row(await post(c, fysik, e6, 1), 1, '08:00');
+  const back = await lesson(c, fysik, e6, 1, '08:00', '09:00', { written: true });
+  await lesson(c, teknik, e6, 1, '10:00', '11:00');
+  await lesson(c, teknik, e6, 1, '13:00', '14:00');
+  assert.deepEqual(codesOf((await masters.update(back, { isParked: true }, admin)).warnings), []);
+  const putBack = await masters.update(back, { isParked: false, dayOfWeek: 1, startTime: '08:00', endTime: '09:00' }, admin);
+  assert.deepEqual(codesOf(putBack.warnings), ['DAY_CAP_PASSED']);
+  assert.deepEqual(paramsOf(putBack.warnings, 'DAY_CAP_PASSED'), { className: 'L2E 7C', day: 1, count: 3, cap: 2 });
+
+  // A restored version puts a written lesson on the rast while its förläggning stands before it: only the week on the board has a lesson there. The lesson is moved with SQL, as no hand may.
+  const { ScheduleVersionsService } = await import('../../src/calendar/schedule-versions.service');
+  const versions = app.get(ScheduleVersionsService, { strict: false });
+  const d = await group('L2E 7D', 'CLASS');
+  await person('l2e-pupil-d', 'STUDENT', undefined, d);
+  await row(await post(d, fysik, e6, 1), 2, '08:00');
+  const over = await lesson(d, fysik, e6, 2, '09:00', '10:00', { written: true });
+  const onRast = (await versions.create(year, 'L2E på rasten', admin)).id;
+  await owner.query(`UPDATE "MasterLessons" SET "startTime" = '08:00', "endTime" = '09:00' WHERE id = $1`, [over]);
+  const restored = await versions.restore(onRast, admin);
+  assert.equal((await slotOf(over)).start, '09:00');
+  assert.deepEqual(codesOf(restored.warnings).filter((code) => code === 'LESSON_ON_RAST'), ['LESSON_ON_RAST']);
 }
 
 /** A seeded generator, so that a difference is the code's and never the data's. */
