@@ -17,15 +17,19 @@
  *   (sl-g)  a school whose förläggningar stood before the shared lesson counted: Kontrollera veckan, Generera and the dialog refuse with the shared lesson named (OVER_DEMAND_SHARED);
  *   (sl-h)  a block that counts a shared lesson one of its classes sits is refused with it named (BLOCK_PARTLY_LOCKED_BY_SHARED).
  *           With an engine, both then run Generera once the school has done what the sentence says.
- *   (sl-i)  a class with its own lessons beside the shared one gets more than the post gives: the check before a run says which post, and nothing is refused.
+ *   (sl-i)  a class with its own lessons beside the shared one gets more than the post gives: the check before a run and the one before a publication say which post, and
+ *           nothing is refused.
  *
  * A school of its own, planted and dropped by this probe.
  */
 import { strict as assert } from 'node:assert';
 import 'reflect-metadata';
 import { HttpException } from '@nestjs/common';
+import type { PrismaClient } from '@prisma/client';
 import { Client } from 'pg';
+import { parseDay } from '../../src/calendar/school-weeks';
 import type { PrismaService } from '../../src/database/prisma.service';
+import { readGateLessons, sharedOverFinding } from '../../src/publication/publication-gates.reader';
 import { plant, type World } from './probe-domaren';
 
 const SLUG = 'probe-samlasning';
@@ -313,6 +317,13 @@ async function run(owner: Client, app: import('@nestjs/common').INestApplication
         assert.notEqual(checked.verdict, 'IMPOSSIBLE');
         assert.deepEqual(checked.overPosts, expected);
       }
+      // The check before a publication says the same, read as the API role, and asks nothing.
+      const range = (await owner.query<{ from: string; to: string }>(`SELECT to_char("startDate", 'YYYY-MM-DD') AS "from", to_char("endDate", 'YYYY-MM-DD') AS "to" FROM "AcademicYears" WHERE id = $1`, [year])).rows[0]!;
+      const published = await api.withRls(w.caller, async (tx) => {
+        const client = tx as PrismaClient;
+        return sharedOverFinding(client, { id: year, startDate: parseDay(range.from), endDate: parseDay(range.to) }, await readGateLessons(client, year));
+      });
+      assert.deepEqual(published.entries, [{ label: 'Idrott · 7B: 3 lektioner i veckan, posten ger 2 (samläst med 7A mån 10:00–11:00)', groupId: w.classId.get('7B') }]);
     } finally {
       await owner.query(`DELETE FROM "MasterLessons" WHERE "academicYearId" = $1 AND NOT (id = ANY($2::uuid[]))`, [year, before]);
     }
