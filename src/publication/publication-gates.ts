@@ -139,7 +139,8 @@ export const GATE_COLUMN: Record<GateCode, keyof GatePolicy | null> = {
   PUB_RAST: 'gateLunchBreak',
   PUB_DAY_CAP: 'gateLunchBreak',
   PUB_RAST_BEFORE: 'gateLunchBreak',
-  // Ämnesfördelningen and lärarens dag (L2d): Generera holds both and a hand edit is warned, so a publication names what stands against them. Information: no column, and nothing is asked.
+  // Ämnesfördelningen and lärarens dag (L2d): Generera holds them, all but the stretch in a row, which it only tries to keep and only where the run asks it to; a hand edit is warned.
+  // So a publication names what stands against them. Information: no column, and nothing is asked.
   PUB_DISTRIBUTION: null,
   PUB_TEACHER_DAY: null,
   PUB_RANGE_OVERLAP: 'gateOverlap',

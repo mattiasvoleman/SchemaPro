@@ -202,9 +202,10 @@ import { Prisma, type PrismaClient } from '@prisma/client';
  *     sentences, and a pupil verdict's sentence ("En elev i 7A ...") names
  *     no pupil. The teachers a REFUSE staffing check stops on are named,
  *     and recorded (EMPLOYMENT), and so are the teachers whose week goes over
- *     a limit of their post (PUB_TEACHER_DAY): named to a reader with HR-läs,
- *     said without a name to one without (publication-gates.ts gatesFor), and
- *     recorded either way, from the history too;
+ *     a limit of their post (PUB_TEACHER_DAY): named to a reader with HR-läs
+ *     and recorded then, from the history too; said without a name to one
+ *     without (publication-gates.ts gatesFor), and nothing is recorded, nor
+ *     for a refused publication, whose answer carries the codes alone;
  *   - a write's echo: POST /users answers with the row its caller just
  *     typed. PATCH /users/:id answers with the whole row, fields the caller
  *     did not send among them, so it is recorded (PEOPLE). PUT

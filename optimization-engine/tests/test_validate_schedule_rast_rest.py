@@ -122,6 +122,12 @@ class TestTheRastThatAsksForALesson:
         away = _payload(self.posts, rasts=[_rast("09:40", "10:00")], fixedLessons=locks, constraints=[_away(TOVE, "08:00", "09:40")])
         assert _rast_lines(away, lessons) == []
 
+    def test_the_stretch_after_the_meal_starts_where_the_meal_can_end_first(self) -> None:
+        # Twenty minutes of lunch somewhere in 10:30-12:30, the rast at 13:00: a lesson could lie from 10:50, not only from where the window ends.
+        rules = {"lunchStartTime": "10:30:00", "lunchEndTime": "12:30:00", "lunchMinutes": 20}
+        payload = _payload(self.posts, rasts=[_rast("13:00", "13:15")], fixedLessons=[_lock("14:00", "15:00")], rules=rules)
+        assert _rast_lines(payload, [_lesson(MATHS, "08:00", "09:00", 2)]) == [f"group {CLASS_7A}: a lesson after the rast at 13:00 on weekday 1 and none before it"]
+
     def test_a_day_the_frames_close_is_not_asked(self) -> None:
         # Two frames that share no hour: Monday has none left.
         frames = [

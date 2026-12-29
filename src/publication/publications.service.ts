@@ -276,7 +276,7 @@ function toRow(row: StoredPublication): PublicationRow {
 const DRAFT_PUBLISH_TIMEOUT_MS = 240_000;
 const PUBLISH_TIMEOUT_MS = 120_000;
 
-/** The teachers the gates name for a limit of their post (PUB_TEACHER_DAY, HR data). Asked of the gates as stored or judged: what a reader is given (gatesFor) may name nobody. */
+/** The teachers an answer names for a limit of their post (PUB_TEACHER_DAY, HR data). Asked of the gates as the reader is given them (gatesFor): one without HR-läs is given no name. */
 const postTeachersOf = (gates: readonly GateItem[]): string[] =>
   gates.filter((gate) => gate.code === 'PUB_TEACHER_DAY').flatMap((gate) => gate.items.flatMap((item) => (item.post && item.teacherId ? [item.teacherId] : [])));
 
@@ -372,7 +372,7 @@ export class PublicationsService {
         orderBy: [{ publishedAt: 'asc' }, { id: 'asc' }],
         select: PUBLICATION_SELECT,
       });
-      const publications = rows.map(toRow);
+      const publications = rows.map(toRow).map((publication) => ({ ...publication, gates: gatesFor(publication.gates, readsHr(user)) }));
       // A refused publication keeps the gates it was refused with, and a
       // staffing gate names the teachers it stopped on with their minutes or
       // their missing behörighet: read back here, recorded as the preview
@@ -394,7 +394,7 @@ export class PublicationsService {
       return {
         academicYearId,
         today,
-        publications: publications.map((publication) => ({ ...publication, gates: gatesFor(publication.gates, readsHr(user)) })),
+        publications,
         segments,
         validNow: now?.publicationId ?? null,
       };
@@ -442,8 +442,9 @@ export class PublicationsService {
         { timeoutMs },
       ),
     );
-    await this.recordPostReads(user, preview.gates);
-    return { ...preview, gates: gatesFor(preview.gates, readsHr(user)) };
+    const gates = gatesFor(preview.gates, readsHr(user));
+    await this.recordPostReads(user, gates);
+    return { ...preview, gates };
   }
 
   async publish(dto: PublishTimetableDto, user: AuthenticatedUser): Promise<PublicationOutcome> {
@@ -509,8 +510,10 @@ export class PublicationsService {
       ),
     );
 
-    await this.recordPostReads(user, attempt.kind === 'published' ? attempt.outcome.gates : attempt.gates);
     if (attempt.kind === 'published') {
+      // Only an answer that shows the lines is a read of them: a 409 below carries the checks' codes and nothing of a teacher.
+      const gates = gatesFor(attempt.outcome.gates, readsHr(user));
+      await this.recordPostReads(user, gates);
       const { publication } = attempt.outcome;
       this.logger.log(
         `Timetable published [publication=${publication.id}, ${publication.validFrom}..${publication.validTo}, created=${publication.created}, moved=${publication.moved}, removed=${publication.removed}]`,
@@ -520,7 +523,7 @@ export class PublicationsService {
       if (attempt.mode === 'DRAFT') this.realtime.notifyMasterTimetableChanged(schoolId);
       else this.realtime.notifyMasterTimetableChanged(schoolId, { draft: true });
       const { outcome } = attempt;
-      return { ...outcome, gates: gatesFor(outcome.gates, readsHr(user)), publication: { ...publication, gates: gatesFor(publication.gates, readsHr(user)) } };
+      return { ...outcome, gates, publication: { ...publication, gates: gatesFor(publication.gates, readsHr(user)) } };
     }
     if (attempt.kind === 'unacknowledged') {
       throw new ConflictException({
@@ -855,7 +858,6 @@ export class PublicationsService {
       this.realtime.notifyMasterTimetableChanged(schoolId, { draft: true });
       return attempt.result;
     }
-    await this.recordPostReads(user, attempt.gates);
     const refusedRow = await this.logRefusal(
       user,
       schoolId,
@@ -991,7 +993,7 @@ export class PublicationsService {
     };
   }
 
-  /** Records the gates shown that name a teacher for a limit of their post, in a transaction of its own: a preview's is rolled back, and so is a refused publication's. */
+  /** Records the gates shown that name a teacher for a limit of their post, in a transaction of its own: a preview's is rolled back. */
   private async recordPostReads(user: AuthenticatedUser, gates: readonly GateItem[]): Promise<void> {
     const ids = postTeachersOf(gates);
     if (ids.length === 0) return;

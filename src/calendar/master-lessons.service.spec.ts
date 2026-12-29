@@ -4371,6 +4371,35 @@ describe('MasterLessonsService', () => {
         await expect(service.update(LESSON_ID, { isParked: false }, testUser())).resolves.toMatchObject({ warnings });
       });
 
+      it.each([
+        ['one with a second class is not the row’s', { fromPlacement: true, isGenerated: true, _count: { extraGroups: 1, participants: 0 } }],
+        ['one Generera laid that no förläggning wrote is not the row’s', { fromPlacement: false, isGenerated: true }],
+      ])('a lesson at the förläggning’s own hours: %s', async (_, written) => {
+        arrangeUpdate({ isParked: true }, { isParked: false });
+        arrangeDistribution({ subject: { maxLessonsPerDay: 2 } }, [
+          { id: OTHER_LESSON_ID, dayOfWeek: 1, startTime: t('13:00'), endTime: t('14:00'), ...written },
+          { id: LESSON_ID, dayOfWeek: 1 },
+        ]);
+        arrangePlacements([placementRow()]);
+
+        await expect(service.update(LESSON_ID, { isParked: false }, testUser())).resolves.toMatchObject({
+          warnings: [{ code: 'DISTRIBUTION_TOO_MANY_ON_DAY', params: { count: 3 } }],
+        });
+      });
+
+      it('a lesson of the even weeks does not stand for a förläggning of the odd ones', async () => {
+        arrangeUpdate({ isParked: true }, { isParked: false });
+        arrangeDistribution({ subject: { maxLessonsPerDay: 1 } }, [
+          { id: OTHER_LESSON_ID, dayOfWeek: 1, startTime: t('13:00'), endTime: t('14:00'), recurrence: 'EVEN_WEEKS', fromPlacement: true, isGenerated: true },
+          { id: LESSON_ID, dayOfWeek: 1, recurrence: 'ODD_WEEKS' },
+        ]);
+        arrangePlacements([placementRow({ recurrence: 'ODD_WEEKS' })]);
+
+        await expect(service.update(LESSON_ID, { isParked: false }, testUser())).resolves.toMatchObject({
+          warnings: [{ code: 'DISTRIBUTION_TOO_MANY_ON_DAY', params: { count: 2 } }],
+        });
+      });
+
       it('counts no förläggning of another class or another subject', async () => {
         arrangeUpdate({ isParked: true }, { isParked: false });
         arrangeDistribution({ subject: { maxLessonsPerDay: 1 } }, [{ id: LESSON_ID, dayOfWeek: 1 }]);
@@ -4645,6 +4674,18 @@ describe('MasterLessonsService', () => {
           { code: 'TEACHER_DAY_TOO_LONG', params: { role: 'LEAD', requirement: 'Idrott för 7A', day: 2, minutes: 150, cap: 120 } },
         ]);
         expect(asked()).toBe(1);
+      });
+
+      it('counts the förläggning the teacher is only medlärare on', async () => {
+        arrangeEdit({ caps: 1 }, {}, TUESDAY);
+        arrangeTeacherDay({ caps: [{ userId: TEACHER_ID, maxTeachingMinutesPerDay: 120 }], week: [taught(LESSON_ID, 2, '10:00', '11:00')] });
+        arrangePlacements([placementRow({ dayOfWeek: 2, minutes: 90, teacherId: NEW_TEACHER_ID, coTeacherId: TEACHER_ID, studentGroupId: EXTRA_GROUP_ID })]);
+
+        const updated = await service.update(LESSON_ID, TUESDAY, scheduler());
+
+        expect(updated.warnings).toEqual([
+          { code: 'TEACHER_DAY_TOO_LONG', params: { role: 'LEAD', requirement: 'Idrott för 7A', day: 2, minutes: 150, cap: 120 } },
+        ]);
       });
 
       it('a long day the edit is no part of is not this save’s to repeat', async () => {

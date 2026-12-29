@@ -80,6 +80,21 @@ describe('weekRulesFindings, PUB_DISTRIBUTION', () => {
     ]);
   });
 
+  it('counts a week cut by the range as the publication writes it: the days outside the range are no lessons of it', async () => {
+    // Tuesday to the Monday after: no week of the publication holds both the Monday and the Tuesday lesson.
+    const [distribution] = await ask(
+      [post({ ownDistribution: true, minDaysBetween: 2 })],
+      [lesson('a', { dayOfWeek: 1 }), lesson('b', { dayOfWeek: 2 })],
+      { from: '2026-08-18', to: '2026-08-24' },
+    );
+    expect(distribution).toMatchObject({ count: 0 });
+  });
+
+  it('holds the subject’s days apart for a post with no rule of its own', async () => {
+    const [distribution] = await ask([post({ subjectMinDaysBetween: 2 })], [lesson('a', { dayOfWeek: 2 }), lesson('b', { dayOfWeek: 3 })]);
+    expect(distribution).toMatchObject({ count: 1 });
+  });
+
   it('links each entry to the group’s week', async () => {
     const [distribution] = await ask([post({ subjectMaxLessonsPerDay: 1 })], [lesson('a'), lesson('b', { startTime: '10:00', endTime: '11:00' })]);
     expect(distribution).toMatchObject({ count: 1, entries: [{ groupId: '7a' }] });

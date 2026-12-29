@@ -815,8 +815,10 @@ def _rast_before_problems(grid, request, lessons) -> list[str]:
     after the rast always asks.
 
     LENIENT WHERE THE TWO COULD DIFFER: by the clock for the lessons and the
-    frame, the stretch not narrowed by the meal for what already lies in it, and
-    narrowed by the whole lunch window when asking whether a lesson could.
+    frame, the stretch not narrowed by the meal for what already lies in it, and,
+    when asking whether a lesson could, starting at the earliest the meal can end
+    wherever the engine places it. At lunch this is milder than the engine: it
+    misses a week the engine refuses rather than naming one the engine takes.
     """
     if not any(rast.requires_lesson_before for rast in request.rasts):
         return []
@@ -855,7 +857,7 @@ def _rast_before_problems(grid, request, lessons) -> list[str]:
                     if not any(a >= end for a, _ in held):
                         continue
                     after_meal = lunch is not None and opens <= lunch[0] and lunch[1] <= start
-                    if not _one_could_lie(grid, request, own, weekday, lunch[1] if after_meal else opens, start):
+                    if not _one_could_lie(grid, request, own, weekday, lunch[0] + rules.lunch_minutes if after_meal else opens, start):
                         continue
                 problems.append(
                     f"group {group.id}: a lesson after the rast at {start // 60:02d}:{start % 60:02d} on weekday "

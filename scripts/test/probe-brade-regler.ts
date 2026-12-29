@@ -26,7 +26,7 @@
  *   (br-11) två förslag i samma ögonblick kan inte tillsammans gå över lärarens dagar: två byten, och körningens bricka bredvid ett byte, åtta omgångar var. Var för sig håller de tre dagar,
  *           tillsammans vore det fyra: veckoreglerna har ett lås per läsår (lockWeekRules), så exakt ett skrivs, det andra nekas, och läsloggen har en rad för tjänsten som nejet lästes ur.
  *   (br-12) en återställd version som lägger en lektion på rasten och för en dag över taket säger båda i svaret och nekas inte; en återställning som inte för in något nytt säger ingenting.
- *   (br-10) (L2d) also: a hand edit's warning counts a förläggning no lesson stands for, and Kontroll has PUB_DISTRIBUTION and PUB_TEACHER_DAY with the read of the post recorded
+ *   (br-10) (L2d) also: a hand edit's warning counts a förläggning no lesson stands for, and Kontroll has PUB_DISTRIBUTION and PUB_TEACHER_DAY, the read of the post recorded only for a reader with HR-läs
  *   (br-13) rasten som kräver en lektion före (L2c): med kravet på rasten stänger Möjliga tider och ett byte tider som RAST_BEFORE, en egen ändring och Flera på en gång varnar och Kontroll
  *           listar dagen, Lägg det som går lämnar en bricka som bara har tid efter rasten, och Ta in efter rasten på en tom dag är inaktuell (409) och skriver ingenting.
  *
@@ -455,12 +455,19 @@ async function run(owner: Client, app: import('@nestjs/common').INestApplication
     const distribution = row('PUB_DISTRIBUTION');
     assert.equal(distribution?.severity, 'INFO', JSON.stringify(preview.gates.map((entry) => entry.code)));
     assert.deepEqual(distribution!.items.filter((entry) => entry.groupId === g7c).map((entry) => entry.label), ['BR Slöjd · BR 7C, mån: 2 lektioner (högst 1)']);
-    // The cap is the work rule's, which all staff read, and names t8. The days are the post's: a schemaläggare has no HR-läs, so that line names nobody.
-    const items = row('PUB_TEACHER_DAY')?.items ?? [];
-    const mine = items.filter((entry) => entry.teacherId === t8.id).map((entry) => [entry.label, entry.post ?? false]);
-    assert.deepEqual(mine, [['t8 Brade, mån: över arbetstidsregelns tak för undervisning per dag', false]]);
-    assert.ok(items.some((entry) => entry.post && !entry.teacherId && entry.label === 'En lärare: fler undervisningsdagar i veckan än tjänsten tillåter (namnet visas för den som har HR-läs)'), JSON.stringify(items));
-    assert.equal(await reads(), 1, 'the preview’s read of t8’s post was recorded, though the dry run is rolled back');
+    const mine = (from: typeof preview) => from.gates.find((entry) => entry.code === 'PUB_TEACHER_DAY')?.items.filter((entry) => entry.teacherId === t8.id).map((entry) => [entry.label, entry.post ?? false]);
+    // A reader without HR-läs: the line read from the post names nobody, and carries no id.
+    const lines = row('PUB_TEACHER_DAY')!.items;
+    assert.deepEqual(mine(preview), [['t8 Brade, mån: över arbetstidsregelns tak för undervisning per dag', false]]);
+    assert.ok(lines.some((entry) => entry.post === true && entry.teacherId === undefined && entry.label.startsWith('En lärare: fler undervisningsdagar')), JSON.stringify(lines));
+    assert.ok(!JSON.stringify(lines.filter((entry) => entry.post)).includes('t8'), JSON.stringify(lines));
+    assert.equal(await reads(), 0, 'nothing was read of anyone: no line named a teacher for their post');
+    // And one with HR-läs is told whose it is, which is a read of t8's post, recorded though the dry run is rolled back.
+    assert.deepEqual(mine(await publications.preview({ academicYearId: year } as never, { ...other, hrRead: true } as AuthenticatedUser)), [
+      ['t8 Brade, mån: över arbetstidsregelns tak för undervisning per dag', false],
+      ['t8 Brade: fler undervisningsdagar i veckan än tjänsten tillåter', true],
+    ]);
+    assert.equal(await reads(), 1, 'the preview that named t8 was recorded');
     await owner.query(`DELETE FROM "MasterLessons" WHERE id = $1`, [wednesday]);
     await masters.update(tuesday, { dayOfWeek: 2, startTime: '10:00', endTime: '11:00' }, admin);
   });

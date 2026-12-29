@@ -889,8 +889,8 @@ describe('PublicationsService (DIRECT)', () => {
   });
 
   /**
-   * PUB_TEACHER_DAY's lines read from the post (L2d): a preview, a publication and the history each give a reader without HR-läs the sentence without the teacher, record the
-   * read all the same, and leave the stored row as it was judged.
+   * PUB_TEACHER_DAY's lines read from the post (L2d): a preview, a publication and the history each give a reader without HR-läs the sentence without the teacher, record
+   * nothing (nothing was read of anyone), and leave the stored row as it was judged.
    */
   describe('a line read from a teacher’s post is given by who reads it', () => {
     const NAMED = 'Anna Ek: fler undervisningsdagar i veckan än tjänsten tillåter';
@@ -919,15 +919,31 @@ describe('PublicationsService (DIRECT)', () => {
       expect(dayLines(outcome.publication.gates)).toEqual([{ label: NAMED, teacherId: 'tea', post: true }]);
     });
 
-    it('names nobody to one without, records the read all the same, and stores what was judged', async () => {
+    it('names nobody to one without, records nothing, and stores what was judged', async () => {
       const user = testUser(WITHOUT_HR);
       const preview = await service.preview({ academicYearId: YEAR_ID }, user);
       expect(dayLines(preview.gates)).toEqual([{ label: UNNAMED, post: true }]);
       const outcome = await service.publish({ academicYearId: YEAR_ID, acknowledgeWarnings: true }, user);
       expect(dayLines(outcome.gates)).toEqual([{ label: UNNAMED, post: true }]);
       expect(dayLines(outcome.publication.gates)).toEqual([{ label: UNNAMED, post: true }]);
-      expect(employmentReads().map((read) => read.ids)).toEqual([['tea'], ['tea']]);
+      expect(employmentReads()).toEqual([]);
       expect(dayLines(created()[0]!.gates as never)).toEqual([{ label: NAMED, teacherId: 'tea', post: true, unnamed: UNNAMED }]);
+    });
+
+    it('records the teacher once for each answer that names them', async () => {
+      await service.preview({ academicYearId: YEAR_ID }, testUser());
+      await service.publish({ academicYearId: YEAR_ID, acknowledgeWarnings: true }, testUser());
+      expect(employmentReads().map((read) => read.ids)).toEqual([['tea'], ['tea']]);
+    });
+
+    // A 409 carries the checks' codes alone: nothing was shown of anyone, to a reader with HR-läs either.
+    it('records nothing for a publication that asks to be acknowledged, or is refused', async () => {
+      tx.masterLesson.findMany.mockResolvedValue([lesson({ roomId: null }), lesson({ id: 'm2', dayOfWeek: 3, roomId: null })]);
+      await expect(service.publish({ academicYearId: YEAR_ID }, testUser())).rejects.toMatchObject({ response: { code: 'PUBLISH_WARNINGS_UNACKNOWLEDGED' } });
+      tx.publicationSettings.findUnique.mockResolvedValue({ publishMode: 'DIRECT', gateMissingRoom: 'REFUSE' });
+      await expect(service.publish({ academicYearId: YEAR_ID, acknowledgeWarnings: true }, testUser())).rejects.toMatchObject({ response: { code: 'PUBLISH_GATES_REFUSED' } });
+      await expect(service.legacyPublish({ academicYearId: YEAR_ID }, testUser())).rejects.toMatchObject({ response: { code: 'PUBLISH_GATES_REFUSED' } });
+      expect(employmentReads()).toEqual([]);
     });
 
     it('reads the history back by the same rule', async () => {
@@ -936,8 +952,9 @@ describe('PublicationsService (DIRECT)', () => {
         { ...storedRow({ kind: 'PUBLISH', outcome: 'PUBLISHED', publishMode: 'DIRECT', validFrom: day('2026-09-14'), validTo: day('2027-06-11'), gates: [gate] }), publishedAt: new Date('2026-09-10T08:00:00Z') },
       ]);
       expect(dayLines((await service.timeline(YEAR_ID, testUser())).publications[0]!.gates)).toEqual([{ label: NAMED, teacherId: 'tea', post: true }]);
+      expect(employmentReads().map((read) => read.ids)).toEqual([['tea']]);
       expect(dayLines((await service.timeline(YEAR_ID, testUser(WITHOUT_HR))).publications[0]!.gates)).toEqual([{ label: UNNAMED, post: true }]);
-      expect(employmentReads().map((read) => read.ids)).toEqual([['tea'], ['tea']]);
+      expect(employmentReads().map((read) => read.ids)).toEqual([['tea']]);
     });
   });
 
