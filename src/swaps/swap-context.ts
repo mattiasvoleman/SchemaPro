@@ -60,7 +60,6 @@ interface PlacedRow {
   buffer: { before: number; after: number };
 }
 
-/** What stands in a landing's way (SwapContext.inTheWay). */
 /** A förläggning a landing lands on (SwapContext.rowsInTheWay): what the two share, the heaviest, and whether they share no minute. */
 export interface RowInTheWay {
   row: PlacementLock;
@@ -68,6 +67,7 @@ export interface RowInTheWay {
   near: boolean;
 }
 
+/** What stands in a landing's way (SwapContext.inTheWay). */
 export interface InTheWay {
   /** The lessons that hold its teacher, room or class at the new time, each once. */
   lessons: SwapLesson[];
@@ -151,6 +151,8 @@ export class SwapContext {
   private readonly rowsByGroupDay = new Map<string, Array<CapLesson & { id: string }>>();
   /** The förläggningar no lesson of their weekday stands for (common/placement-locks.ts rowsBeside), with their weeks and their pupils' own minutes: a proposal lands on none of them. */
   private readonly placedByDay = new Map<number, PlacedRow[]>();
+  /** The rows a lesson is written from: none of them stands beside a lesson that is itself written from one (rowsBeside). */
+  private readonly writtenRows: ReadonlySet<string>;
   /** The weeks the rules of a week and a day are held in, for a change of these lessons (common/placement-locks.ts ruledWeeksOf). */
   private readonly weeksOf: (changed?: Iterable<string | null>) => readonly RuledWeek[];
   private capWeeksOfTheYear: readonly CapWeek[] | null | undefined;
@@ -264,6 +266,7 @@ export class SwapContext {
     }
 
     const placed: PlacedRows = { placements: data.placementLocks, countedByRow: data.countedByRow ?? new Map() };
+    this.writtenRows = new Set(placed.countedByRow.values());
     for (const day of new Set(data.placementLocks.map((row) => row.dayOfWeek))) {
       this.placedByDay.set(
         day,
@@ -563,13 +566,13 @@ export class SwapContext {
 
   /**
    * The förläggningar a landing lands on (L2e): a row of the weekday that no lesson stands for, that holds the lesson's teacher, its room or its pupils at once, by the plain overlaps `inTheWay`
-   * makes of a lesson (the corridor and the pupils' own minutes counted, a room several lessons may share left to the judge). The row that counts the lesson itself is not in its way.
+   * makes of a lesson (the corridor and the pupils' own minutes counted, a room several lessons may share left to the judge). A lesson written from a förläggning meets only the rows nothing is written from (rowsBeside).
    */
   rowsInTheWay({ lesson, to }: Landing): RowInTheWay[] {
     const rows = this.placedByDay.get(to.dayOfWeek);
     if (rows === undefined) return [];
     const closed = this.closedWeeks;
-    const own = this.data.countedByRow?.get(lesson.id);
+    const written = this.data.countedByRow?.has(lesson.id) === true;
     const teachers = [lesson.teacherId, lesson.coTeacherId].filter((id): id is string => id !== null);
     const mine = this.buffer.get(lesson.id);
     const pupilStart = to.startMinutes - (mine?.before ?? 0);
@@ -579,7 +582,7 @@ export class SwapContext {
     const held = new Set(groups.flatMap((groupId) => (sharing ? [groupId, ...(sharing.get(groupId) ?? [])] : [groupId])));
     return rows.flatMap((entry) => {
       const { row } = entry;
-      if (row.id === own || !weeksMeet(lesson, entry) || (closed !== null && meetOnlyInClosedWeeks(lesson, entry, closed, to.dayOfWeek))) return [];
+      if ((written && this.writtenRows.has(row.id)) || !weeksMeet(lesson, entry) || (closed !== null && meetOnlyInClosedWeeks(lesson, entry, closed, to.dayOfWeek))) return [];
       const after = this.corridorOfGroup(row.groupIds[0]!);
       const together = overlaps(to.startMinutes, to.endMinutes + this.corridorOf(lesson), row.startMinutes, row.endMinutes + after);
       const teacher = together && ((row.teacherId !== undefined && teachers.includes(row.teacherId)) || (row.coTeacherId !== undefined && teachers.includes(row.coTeacherId)));

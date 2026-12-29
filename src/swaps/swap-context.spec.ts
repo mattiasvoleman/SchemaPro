@@ -636,6 +636,19 @@ describe('rowsInTheWay: a förläggning holds its teacher, room and pupils as a 
     expect(both.rowsInTheWay(landing(both, slot(2, 540)))).toEqual([]);
   });
 
+  it('holds a lesson written from a förläggning against the unwritten rows alone, and any other lesson against a row whose lesson has left it', () => {
+    const rows = [row({ teacherId: 'T' }), row({ id: 'row:other:0', teacherId: 'T', startMinutes: 660, endMinutes: 720 }), row({ id: 'row:unwritten:0', teacherId: 'T', startMinutes: 780, endMinutes: 840 })];
+    // `left` was written from row:other:0 and the row has moved since: the lesson stands on Friday.
+    const left = lesson('left', 'c9', 5, 660, { teacherId: 'T' });
+    const counted = new Map([['mover', 'row:post:0'], ['left', 'row:other:0']]);
+    const written = context([mover, left], { placementLocks: rows, countedByRow: counted });
+    expect(written.rowsInTheWay(landing(written, slot(2, 660)))).toEqual([]);
+    expect(written.rowsInTheWay(landing(written, slot(2, 780))).map((entry) => entry.row.id)).toEqual(['row:unwritten:0']);
+    const loose = context([mover, left], { placementLocks: rows, countedByRow: new Map([['left', 'row:other:0']]) });
+    expect(loose.rowsInTheWay(landing(loose, slot(2, 660))).map((entry) => entry.row.id)).toEqual(['row:other:0']);
+    expect(loose.boardRefusal(landing(loose, slot(2, 660)))).toBe('PLACEMENT');
+  });
+
   it('meets no förläggning of the other weeks', () => {
     const odd = row({ teacherId: 'T', window: { startDate: null, endDate: null, recurrence: 'ODD_WEEKS' } });
     const even = context([{ ...mover, recurrence: 'EVEN_WEEKS' }], { placementLocks: [odd] });

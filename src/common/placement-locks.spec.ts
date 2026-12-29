@@ -206,6 +206,16 @@ describe('the clash rule against a förläggning (L2e)', () => {
     expect(rowsBeside(placed([['l', laid.id]]), 2, null, [standing()])).toEqual([]);
   });
 
+  // THE TWO WEEKS. `gone` was moved on the timplan after it was written: its row stands where it says in the week Generera lays, its lesson where it was in the week on the board.
+  it('holds a lesson written from a förläggning against the rows nothing is written from, and any other lesson against every row', () => {
+    const rows = [laid, { ...laid, id: 'row:written' }, { ...laid, id: 'row:unwritten' }];
+    const counted = new Map([['mine', laid.id], ['gone', 'row:written']]);
+    const beside = (candidate: string | null) => rowsBeside({ placements: rows, countedByRow: counted }, 1, candidate, [standing({ id: 'gone', startMinutes: 600, endMinutes: 660 })]).map((entry) => entry.id);
+    expect(beside('mine')).toEqual(['row:unwritten']);
+    expect(beside('loose')).toEqual([laid.id, 'row:written', 'row:unwritten']);
+    expect(beside(null)).toEqual([laid.id, 'row:written', 'row:unwritten']);
+  });
+
   it('says what the two share and where the link goes, flat, with long names cut and no block as an empty string', () => {
     expect(rowParams(laid, 'TEACHER', false, 'year')).toEqual({ resource: 'TEACHER', className: '7A', subjectName: 'Matematik', day: 1, start: '08:00', end: '09:00', postId: 'post', blockId: '', academicYearId: 'year' });
     const long = rowParams({ ...laid, subjectName: 'x'.repeat(200), blockId: 'block' }, 'GROUP', true, 'year');

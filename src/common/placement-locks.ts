@@ -287,22 +287,30 @@ export function standsAsRow(row: PlacementLock, lesson: StandingLesson): boolean
 }
 
 /**
- * The rows of a weekday that a candidate is held against beside the day's lessons `standing`: all of them but the row the candidate itself is counted by (it is that förläggning) and a row that a
- * standing lesson counted by it stands for just as it says (the clash rule meets it there).
+ * The rows of a weekday that a candidate is held against beside the day's lessons `standing`, in the two weeks the other rules are held in (ruledWeeksOf): the lesson where it stands, the row where
+ * it says.
+ *
+ * A lesson written from a förläggning is in the week on the board alone, where a row stands only while no lesson is written from it. In the week Generera lays its own row is in its place, which no
+ * change of the lesson moves, so another pair's row is in no week beside it.
+ *
+ * Any other lesson is in both, and the week Generera lays has every row: it is held against all of them, but one that a standing lesson stands for just as it says (the clash rule meets it there,
+ * once).
  */
 export function rowsBeside(placed: PlacedRows, dayOfWeek: number, candidateId: string | null, standing: Iterable<StandingLesson>): PlacementLock[] {
   const rows = placed.placements.filter((row) => row.dayOfWeek === dayOfWeek);
   if (rows.length === 0) return rows;
-  const skip = new Set<string>();
-  const own = candidateId === null ? undefined : placed.countedByRow.get(candidateId);
-  if (own !== undefined) skip.add(own);
+  if (candidateId !== null && placed.countedByRow.has(candidateId)) {
+    const written = new Set(placed.countedByRow.values());
+    return rows.filter((row) => !written.has(row.id));
+  }
   const byId = new Map(rows.map((row) => [row.id, row]));
+  const met = new Set<string>();
   for (const lesson of standing) {
     const rowId = placed.countedByRow.get(lesson.id);
     const row = rowId === undefined ? undefined : byId.get(rowId);
-    if (row && standsAsRow(row, lesson)) skip.add(row.id);
+    if (row && standsAsRow(row, lesson)) met.add(row.id);
   }
-  return skip.size === 0 ? rows : rows.filter((row) => !skip.has(row.id));
+  return met.size === 0 ? rows : rows.filter((row) => !met.has(row.id));
 }
 
 /** What a lesson and a row share, the heaviest first: the teacher (or medlärare), the room, the row's class, pupils of it. */
