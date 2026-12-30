@@ -3,7 +3,7 @@
  * another child's or another week's.
  */
 import React from 'react';
-import { RefreshControl, Text, TouchableOpacity } from 'react-native';
+import { ActivityIndicator, RefreshControl, Text, TouchableOpacity } from 'react-native';
 import TestRenderer, { act } from 'react-test-renderer';
 import { translatorFor } from '../../i18n';
 import { ApiError } from '../../services/api';
@@ -41,9 +41,9 @@ const weekOf = (studentId: string, subject: string, from = '2026-10-19', isoWeek
 });
 
 type Tree = TestRenderer.ReactTestRenderer;
-const screen = (studentId: string) => (
+const screen = (studentId: string, reload?: () => Promise<void>) => (
   <AppThemeProvider>
-    <FamilyWeek studentId={studentId} title="Schema" subtitle="Veckan" />
+    <FamilyWeek studentId={studentId} title="Schema" subtitle="Veckan" reload={reload} />
   </AppThemeProvider>
 );
 const settle = () => act(async () => new Promise<void>((resolve) => setTimeout(resolve, 0)));
@@ -66,10 +66,10 @@ const press = async (tree: Tree, label: string) => {
   });
   await settle();
 };
-const drawn = async (studentId = 'ella'): Promise<Tree> => {
+const drawn = async (studentId = 'ella', reload?: () => Promise<void>): Promise<Tree> => {
   let tree!: Tree;
   await act(async () => {
-    tree = TestRenderer.create(screen(studentId));
+    tree = TestRenderer.create(screen(studentId, reload));
   });
   await settle();
   return tree;
@@ -130,6 +130,67 @@ describe('a week that cannot be read again', () => {
     await press(tree, '›');
     expect(texts(tree)).not.toContain('Matematik');
     expect(texts(tree)).toContain(t('childSchedule.loadError'));
+    await act(async () => tree.unmount());
+  });
+});
+
+describe('a pull still out when the reader moves on', () => {
+  /** A reload that answers when told to, and a pull begun against it. */
+  const held = () => {
+    let answer!: () => void;
+    const reload = () => new Promise<void>((resolve) => (answer = resolve));
+    const begin = async (tree: Tree) => {
+      let pulled!: Promise<void>;
+      await act(async () => {
+        pulled = tree.root.findByType(RefreshControl).props.onRefresh();
+      });
+      return async () => {
+        await act(async () => {
+          answer();
+          await pulled;
+        });
+        await settle();
+      };
+    };
+    return { reload, begin };
+  };
+
+  it('leaves the other child’s week there, and stops spinning', async () => {
+    read.mockImplementation(async (id) => weekOf(id, id === 'ella' ? 'Matematik' : 'Slöjd'));
+    const { reload, begin } = held();
+    const tree = await drawn('ella', reload);
+    const finish = await begin(tree);
+    await act(async () => tree.update(screen('liam', reload)));
+    await settle();
+    await finish();
+    expect(texts(tree)).toContain('Slöjd');
+    expect(texts(tree)).not.toContain('Matematik');
+    expect(tree.root.findByType(RefreshControl).props.refreshing).toBe(false);
+    expect(tree.root.findAllByType(ActivityIndicator)).toHaveLength(0);
+    await act(async () => tree.unmount());
+  });
+
+  it('leaves the week stepped to, not the one pulled', async () => {
+    read.mockImplementation(async (id, week) => (week ? weekOf(id, 'Slöjd', week, '2026-W44') : weekOf(id, 'Matematik')));
+    const { reload, begin } = held();
+    const tree = await drawn('ella', reload);
+    await press(tree, t('childSchedule.week'));
+    const finish = await begin(tree);
+    await press(tree, '›');
+    await finish();
+    expect(texts(tree)).toContain('Slöjd');
+    expect(texts(tree)).not.toContain('Matematik');
+    expect(tree.root.findByType(RefreshControl).props.refreshing).toBe(false);
+    await act(async () => tree.unmount());
+  });
+
+  it('reads the week again when the reader stayed', async () => {
+    const { reload, begin } = held();
+    const tree = await drawn('ella', reload);
+    const finish = await begin(tree);
+    read.mockImplementation(async (id) => weekOf(id, 'Engelska'));
+    await finish();
+    expect(texts(tree)).toContain('Engelska');
     await act(async () => tree.unmount());
   });
 });

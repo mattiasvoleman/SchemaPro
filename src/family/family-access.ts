@@ -38,6 +38,12 @@ export async function assertMayActForStudent(
   throw new ForbiddenException({ message: 'This role cannot report absences.', code: FAMILY_ROLE_CANNOT_REPORT });
 }
 
+/** Has the pupil come of age? The database's answer: the day itself is read by administrators alone (PupilAdultDates). */
+export async function pupilIsOfAge(tx: PrismaClient, studentId: string): Promise<boolean> {
+  const [pupil] = await tx.$queryRaw<Array<{ ofAge: boolean }>>`SELECT app.leave_pupil_of_age(${studentId}::uuid) AS "ofAge"`;
+  return pupil?.ofAge === true;
+}
+
 /** The pupil's school, as the caller reads the pupil; 404 when they cannot. */
 export async function schoolIdOf(tx: PrismaClient, studentId: string): Promise<string> {
   const student = await tx.user.findUnique({
