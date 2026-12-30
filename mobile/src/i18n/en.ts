@@ -69,6 +69,7 @@ export const en: Messages = {
     emptyBody: 'Published lessons for the next {count} days will appear here.',
     openA11y: 'Open {subject} for attendance',
     loadError: 'The schedule could not be loaded.',
+    substitute: 'Substitute',
     passTitle: 'Break duty',
     passCover: 'Substitute',
     passHandedOver: 'A substitute takes it',
@@ -248,8 +249,6 @@ export const en: Messages = {
   },
   studentSchedule: {
     title: 'My schedule',
-    empty_one: 'Nothing in the next day',
-    empty_other: 'Nothing in the next {count} days',
   },
   childSchedule: {
     title: 'Schedule for {name}',
@@ -260,6 +259,8 @@ export const en: Messages = {
     previousWeek: 'Previous week',
     nextWeek: 'Next week',
     substitute: 'Substitute',
+    topic: 'Topic',
+    homework: 'Homework',
     emptyToday: 'Nothing on the schedule today.',
     emptyDay: 'Nothing on the schedule.',
     emptyWeek: 'Nothing on the schedule this week.',

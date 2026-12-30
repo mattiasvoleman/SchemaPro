@@ -244,6 +244,28 @@ describe('FamilyScheduleService', () => {
     expect(staffCalls[0][0]).toMatchObject({ values: [['l-home', 'l-tg', 'l-extra', 'l-named']] });
   });
 
+  describe('a pupil asks about their own week', () => {
+    const pupil = testUser({ role: 'STUDENT' as never, userId: CHILD });
+
+    it('answers it, under the pupil’s own principal', async () => {
+      tx.calendarLesson.findMany.mockResolvedValue([lesson('l-own', '2026-10-13')]);
+      staffRows = [{ lesson_id: 'l-own', substitute: true, labels: [] }];
+
+      const result = await service.week({ studentId: CHILD, week: '2026-10-13' }, pupil);
+
+      expect(prisma.withRls.mock.calls[0]![0]).toBe(pupil);
+      expect(result.lessons.map((l) => [l.id, l.substitute, l.teachers])).toEqual([['l-own', true, []]]);
+    });
+
+    it('answers any other id with the 404 of a stranger, and reads nothing', async () => {
+      const error = await service.week({ studentId: OTHER }, pupil).catch((e: unknown) => e);
+
+      expect(error).toBeInstanceOf(NotFoundException);
+      expect((error as NotFoundException).getResponse()).toEqual({ message: 'Eleven finns inte.', code: STUDENT_NOT_FOUND });
+      expect(prisma.withRls).not.toHaveBeenCalled();
+    });
+  });
+
   describe('Elevens lektion för dagen: the child was moved to a parallel lesson for a day', () => {
     // 7A's matematik is the child's own at 08:00; a parallel lesson of 8B at the same time is where they were moved
     // (a named row, the move's arrival). The guardian's arm on the lessons knows nothing of the move: it returns both.

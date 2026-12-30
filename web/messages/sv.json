@@ -8333,7 +8333,7 @@
     "teacherLocked": "Välj först hur läraren visas, nedan.",
     "noneShown": "Ingen sorts schema visas just nu. Välj Lista eller Fritext-ID för minst en sort.",
     "teacherDisplay": "Läraren visas som",
-    "teacherDisplayHint": "Signaturen är skolans egen (tjänsten för läsåret) och hittas aldrig på. En lärare utan signatur visas inte. Samma val gäller schemat som inloggade vårdnadshavare ser för sina barn.",
+    "teacherDisplayHint": "Signaturen är skolans egen (tjänsten för läsåret) och hittas aldrig på. En lärare utan signatur visas inte. Samma val gäller schemat som inloggade elever och vårdnadshavare ser.",
     "teachersUnnamed": "Lärare kan inte visas när läraren inte visas med signatur eller namn. Välj signatur eller namn, eller sätt Lärare till Av.",
     "display": {
       "NONE": "Visas inte",
