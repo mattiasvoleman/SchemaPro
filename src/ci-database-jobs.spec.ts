@@ -1,13 +1,13 @@
-import { readFileSync } from 'node:fs';
+import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 
 /*
- * The database probes run in two jobs since #619 (rls and rls-probes in .github/workflows/ci.yml), and each sets up a database of its
+ * The database probes run in two jobs since #619 (rls and rls-probes in .github/workflows/ci.yml) and in three since #845 (rls-long), and each sets up a database of its
  * own the same way: the same env, the same steps up to and with the RLS assertions (checkout, Node, npm, the install, the client, the
  * database, the migrations and the seed, the assertions whose fixtures the probes act in), and the same two steps at the end (the
  * database's log, the tear-down). Nothing in Actions keeps two copies of a step alike, so a bump of a pinned action, a new env value
- * or a changed seed in one job would pass in the other unseen, and the two halves would then test different setups (g619 LÅG 5).
- * This holds the copies to each other as text: a change to one fails here until the other has it too.
+ * or a changed seed in one job would pass in the others unseen, and they would then test different setups (g619 LÅG 5).
+ * This holds the copies to each other as text: a change to one fails here until the others have it too.
  */
 
 /**
@@ -80,7 +80,7 @@ function header(lines: string[]): string[] {
 /** The job's own `name:` line, wherever it stands among the job's keys. */
 const name = (lines: string[]): string => lines.find((line) => line.startsWith('    name:')) ?? '(no name)';
 
-describe('the two database jobs set up their databases alike (g619 LÅG 5)', () => {
+describe('the first two database jobs set up their databases alike (g619 LÅG 5)', () => {
   const first = job('rls');
   const second = job('rls-probes');
 
@@ -147,8 +147,8 @@ describe('a failure names the job it is about (g625 F6)', () => {
 });
 
 /*
- * ci.yml says to split again when a half passes 40 minutes on a slow runner. A third half is named "Database — …" too, and is held to the first
- * as the second is, whatever its key: found by its name, so that this does not wait for someone to add the key to a list.
+ * ci.yml says to split again when a job passes 40 minutes on a slow runner. The third (rls-long), and any after it, is named "Database — …" too, and is held to the
+ * first as the second is, whatever its key: found by its name, so that this does not wait for someone to add the key to a list.
  */
 describe('every job named "Database — …" is set up as the first is', () => {
   // The keys of the jobs named "Database — …": the job's `name:` stands between its key and the next line at the keys' indent or less.
@@ -159,8 +159,8 @@ describe('every job named "Database — …" is set up as the first is', () => {
     return WORKFLOW.slice(index, end < 0 ? undefined : end).some((other) => /^ {4}name: Database — /.test(other)) ? [key] : [];
   });
 
-  it('finds the two there are (the pattern is not vacuous)', () => {
-    expect(database).toEqual(expect.arrayContaining(['rls', 'rls-probes']));
+  it('finds the three there are (the pattern is not vacuous)', () => {
+    expect(database).toEqual(expect.arrayContaining(['rls', 'rls-probes', 'rls-long']));
   });
 
   for (const key of database.filter((candidate) => candidate !== 'rls' && candidate !== 'rls-probes')) {
@@ -169,11 +169,63 @@ describe('every job named "Database — …" is set up as the first is', () => {
       const further = job(key);
       const limit = (lines: string[]) => lines.filter((line) => line.startsWith('    timeout-minutes:'));
       expect(limit(further)).toEqual(limit(first));
-      expect(between(further, '    env:', '    steps:')).toEqual(between(first, '    env:', '    steps:'));
+      expect(header(further)).toEqual(header(first));
       expect(setup(further)).toEqual(setup(first));
       expect(tail(further)).toEqual(tail(first));
     });
   }
+
+  it('runs each step in one of them: one moved to another job is not left in the first', () => {
+    // Every step between the setup and the log: the e2e runs too, whose names do not end in "probe".
+    const steps = database.flatMap((key) => {
+      const lines = job(key);
+      return lines.slice(lines.indexOf('      - name: RLS policy assertions') + 1, lines.indexOf('      - name: Database logs')).filter((line) => /^ {6}- name: /.test(line));
+    });
+    expect(steps.length).toBeGreaterThan(90);
+    expect(steps.filter((line, at) => steps.indexOf(line) !== at)).toEqual([]);
+  });
+
+  /** The probes no job runs, and why it is so: they need the real engine, or are an oracle too slow for a gate. */
+  const BY_HAND = [
+    'probe-att-lagga-motor.ts',
+    'probe-forlagg-block-motor.ts',
+    'probe-forlagg-block-varldar.ts',
+    'probe-forlagg-bradet.ts',
+    'probe-forlagg-par-motor.ts',
+    'probe-forlagg-tillbaka-motor.ts',
+    'probe-forlagg-utan-sal.ts',
+    'probe-forlagg-veckan-skriv.ts',
+    'probe-fraga-motorn-lunch.ts',
+    'probe-fraga-motorn-varldar.ts',
+    'probe-hall-resten-motor.ts',
+    'probe-lunch-datum.ts',
+    'probe-schema-som-start-motor.ts',
+    'probe-skriv-in-motor.ts',
+    'probe-ta-in-orakel.ts',
+    'probe-undantag-motor.ts',
+    'probe-vaxlingstid.ts',
+  ];
+
+  it('runs every probe there is but those run by hand: a step lost in a move, or a probe no step was written for, is found here', () => {
+    const folder = join(__dirname, '..', 'scripts', 'test');
+    // What the jobs' steps name (a comment names nothing), and what those files take in: the adapter probe runs many sections that are files of their own.
+    const reached = new Set<string>();
+    const waiting = database.flatMap((key) => job(key).filter((line) => !/^\s*#/.test(line)).flatMap((line) => [...line.matchAll(/scripts\/test\/([\w-]+\.ts)/g)].map((found) => found[1]!)));
+    for (let file = waiting.pop(); file !== undefined; file = waiting.pop()) {
+      if (reached.has(file) || !existsSync(join(folder, file))) continue;
+      reached.add(file);
+      const source = readFileSync(join(folder, file), 'utf8');
+      waiting.push(...[...source.matchAll(/(?:from|import\(|require\()\s*'\.\/([\w-]+)'/g)].map((found) => `${found[1]!}.ts`));
+    }
+    const probes = readdirSync(folder).filter((file) => /^probe-.*\.ts$|-probe\.ts$/.test(file));
+    expect(probes.length).toBeGreaterThan(150);
+    expect(probes.filter((file) => !reached.has(file)).sort()).toEqual(BY_HAND);
+  });
+
+  it('runs the four e2e files that need a database', () => {
+    const text = database.flatMap((key) => job(key).filter((line) => /^\s*run:/.test(line))).join('\n');
+    for (const file of ['huvudman-gets', 'skyddad-identitet', 'skyddad-identitet-synk', 'schemavisaren-lagen']) expect(text).toContain(`test/${file}.e2e-spec.ts`);
+  });
 });
 
 /*

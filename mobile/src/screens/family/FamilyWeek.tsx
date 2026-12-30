@@ -90,7 +90,10 @@ export function FamilyWeek({ studentId, title, subtitle, selector, reload }: Fam
     }
   }, [studentId, week, t]);
 
+  // The read of the child and week on screen now, for a pull begun before the reader moved on.
+  const onScreen = useRef(loadWeek);
   useEffect(() => {
+    onScreen.current = loadWeek;
     setSchedule(null);
     setError(null);
     void loadWeek();
@@ -99,7 +102,8 @@ export function FamilyWeek({ studentId, title, subtitle, selector, reload }: Fam
   const onRefresh = useCallback(async () => {
     setIsRefreshing(true);
     await reload?.();
-    await loadWeek();
+    // Another child or week chosen meanwhile has been asked for already: reading the one left would take its place.
+    if (onScreen.current === loadWeek) await loadWeek();
     setIsRefreshing(false);
   }, [reload, loadWeek]);
 

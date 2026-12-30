@@ -7,6 +7,7 @@ import {
   NotFoundException,
 } from '@nestjs/common';
 import type { Prisma } from '@prisma/client';
+import { Role } from '../auth/enums/role.enum';
 import type { AuthenticatedUser } from '../auth/interfaces/authenticated-user.interface';
 import { PrismaService } from '../database/prisma.service';
 import { requireUserId } from '../common/utils/request-context';
@@ -14,13 +15,15 @@ import { parseTimeString } from '../common/utils/time';
 import { parseUtcDate, toDateString } from '../calendar/publish-days';
 import { readSchoolDayBasis, schoolDaysOf } from './school-days';
 import type { CreateAbsenceReportDto, CreateGuardianLinkDto } from './dto/family.dto';
-import { absenceReportRemoval, assertMayActForStudent, schoolIdOf, schoolToday } from './family-access';
+import { absenceReportRemoval, assertMayActForStudent, pupilIsOfAge, schoolIdOf, schoolToday } from './family-access';
 import {
   ABSENCE_ALREADY_REPORTED,
   ABSENCE_ONLY_REPORTER,
   ABSENCE_REPORT_NOT_FOUND,
   ABSENCE_REPORT_NO_SCHOOL_DAY,
+  ABSENCE_REPORT_PAST,
   ABSENCE_REPORT_TOO_LONG,
+  FAMILY_PUPIL_NOT_OF_AGE,
   GUARDIAN_LINK_NOT_FOUND,
   REQUEST_NOT_VALID,
 } from '../common/problems';
@@ -136,7 +139,17 @@ export class FamilyService {
     if (several && (parseUtcDate(until).getTime() - parseUtcDate(dto.date).getTime()) / 86_400_000 >= ABSENCE_REPORT_SPAN_DAYS_MAX) throw tooLong();
     return this.prisma.withRls(user, async (tx) => {
       await assertMayActForStudent(tx, dto.studentId, user);
+      // A pupil reports their own absence from the day they are of age (absence_reports_student_insert asks the same):
+      // said here as a 403 with a code, not as the database's 42501.
+      if (user.role === Role.STUDENT && !(await pupilIsOfAge(tx, dto.studentId))) {
+        throw new ForbiddenException({ message: 'Only the guardian and a pupil of age report absence.', code: FAMILY_PUPIL_NOT_OF_AGE });
+      }
       const schoolId = await schoolIdOf(tx, dto.studentId);
+      // A day before today at the pupil's school is reported to the school: a guardian and a pupil report from today on, the administrator any day.
+      // `date` is the first of several, so a report that begins before today is refused whole and nothing is written.
+      if (user.role !== Role.SCHOOL_ADMIN && parseUtcDate(dto.date) < (await schoolToday(tx, schoolId))) {
+        throw new BadRequestException({ message: 'That day has passed: contact the school to report it.', code: ABSENCE_REPORT_PAST });
+      }
       if (several) return this.createForSchoolDays(tx, schoolId, reportedById, dto, until);
 
       const report = await tx.absenceReport.create({
