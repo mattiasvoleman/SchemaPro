@@ -331,8 +331,9 @@ describe('FamilyService', () => {
       expect(tx.absenceReport.create).not.toHaveBeenCalled();
     });
 
-    it('lets a student report for themselves without a guardianship lookup', async () => {
+    it('lets a pupil of age report for themselves without a guardianship lookup', async () => {
       arrangeStudent();
+      tx.$queryRaw.mockResolvedValue([{ ofAge: true }]);
       const user = testUser({
         role: Role.STUDENT,
         userId: STUDENT_ID,
@@ -347,6 +348,35 @@ describe('FamilyService', () => {
           data: expect.objectContaining({ reportedById: STUDENT_ID }),
         }),
       );
+    });
+
+    it('refuses a pupil who is not of age, by the database’s answer, and writes nothing', async () => {
+      // The day itself is PupilAdultDates', which the pupil does not read: the database answers yes or no, and no for a
+      // pupil with no day on record (rls-policies.sql section 35 holds where the line goes).
+      arrangeStudent();
+      for (const answer of [[{ ofAge: false }], []]) {
+        tx.$queryRaw.mockResolvedValue(answer);
+        for (const dto of [reportDto(), { ...reportDto(), date: '2027-03-04', endDate: '2027-03-08' }]) {
+          await expect(
+            service.createAbsenceReport(dto as any, testUser({ role: Role.STUDENT, userId: STUDENT_ID, schoolId: SCHOOL_ID })),
+          ).rejects.toMatchObject({ status: 403, response: { code: 'FAMILY_PUPIL_NOT_OF_AGE' } });
+        }
+      }
+      const [strings, ...values] = tx.$queryRaw.mock.calls[0] as unknown as [TemplateStringsArray, ...unknown[]];
+      expect(strings.join('?')).toContain('app.leave_pupil_of_age(?::uuid)');
+      expect(values).toEqual([STUDENT_ID]);
+      expect(tx.absenceReport.create).not.toHaveBeenCalled();
+    });
+
+    it('asks no age of a guardian or an administrator', async () => {
+      arrangeStudent();
+      tx.guardianStudent.findFirst.mockResolvedValue({ id: LINK_ID });
+
+      await service.createAbsenceReport(reportDto() as any, guardianUser());
+      await service.createAbsenceReport(reportDto() as any, testUser());
+
+      expect(tx.$queryRaw).not.toHaveBeenCalled();
+      expect(tx.absenceReport.create).toHaveBeenCalledTimes(2);
     });
 
     it('forbids a student reporting for another student', async () => {
@@ -548,6 +578,71 @@ describe('FamilyService', () => {
       await expect(
         service.removeAbsenceReport(REPORT_ID, testUser()),
       ).rejects.toThrow(new NotFoundException('Absence report not found.'));
+    });
+  });
+
+  // -----------------------------------------------------------------------
+  // createAbsenceReport for a day that has passed (A1b)
+  // -----------------------------------------------------------------------
+
+  describe('createAbsenceReport for a day that has passed', () => {
+    const OTHER_SCHOOL_ID = '88888888-8888-4888-8888-888888888888';
+    const on = (date: string, extra: Record<string, string> = {}) => ({ studentId: STUDENT_ID, date, type: 'SICK', ...extra });
+    const pupil = () => testUser({ role: Role.STUDENT, userId: STUDENT_ID, schoolId: SCHOOL_ID });
+    const passed = { status: 400, response: { code: 'ABSENCE_REPORT_PAST' } };
+    /** The pupil's school's zone, and another one for any other school. */
+    const arrangeZones = (pupils = 'Europe/Stockholm', others = 'Europe/Stockholm') =>
+      tx.school.findUnique.mockImplementation(({ where }: any) => Promise.resolve({ timezone: where?.id === SCHOOL_ID ? pupils : others }));
+
+    beforeEach(() => {
+      arrangeStudentRow();
+      arrangeZones();
+      tx.guardianStudent.findFirst.mockResolvedValue({ id: LINK_ID });
+      tx.$queryRaw.mockResolvedValue([{ ofAge: true }]);
+      tx.absenceReport.create.mockResolvedValue({ id: REPORT_ID });
+    });
+
+    it('refuses a guardian and a pupil yesterday, writing nothing, and takes today', async () => {
+      for (const user of [guardianUser(), pupil()]) {
+        await expect(service.createAbsenceReport(on('2026-08-06') as any, user)).rejects.toMatchObject(passed);
+      }
+      expect(tx.absenceReport.create).not.toHaveBeenCalled();
+      for (const user of [guardianUser(), pupil()]) await service.createAbsenceReport(on('2026-08-07') as any, user);
+      expect(tx.absenceReport.create).toHaveBeenCalledTimes(2);
+    });
+
+    it('takes a day that has passed from the administrator', async () => {
+      await service.createAbsenceReport(on('2026-02-02') as any, testUser());
+      expect(tx.absenceReport.create).toHaveBeenCalledTimes(1);
+      expect(tx.school.findUnique).not.toHaveBeenCalled();
+    });
+
+    it.each([
+      { at: '00:30 in summer time', now: '2026-08-06T22:30:00.000Z', today: '2026-08-07', yesterday: '2026-08-06' },
+      { at: '00:30 in winter time', now: '2026-12-07T23:30:00.000Z', today: '2026-12-08', yesterday: '2026-12-07' },
+      { at: '23:30 in summer time', now: '2026-08-07T21:30:00.000Z', today: '2026-08-07', yesterday: '2026-08-06' },
+      { at: '23:30 in winter time', now: '2026-12-08T22:30:00.000Z', today: '2026-12-08', yesterday: '2026-12-07' },
+    ])('draws the line at the school’s midnight, at $at in Stockholm', async ({ now, today, yesterday }) => {
+      jest.setSystemTime(new Date(now));
+      await expect(service.createAbsenceReport(on(yesterday) as any, guardianUser())).rejects.toMatchObject(passed);
+      await service.createAbsenceReport(on(today) as any, guardianUser());
+      expect(tx.absenceReport.create).toHaveBeenCalledTimes(1);
+    });
+
+    it('takes the day of the pupil’s school, not of the school the guardian’s account is in', async () => {
+      // 00:30 in Stockholm is still the day before in Reykjavík, where this pupil goes.
+      jest.setSystemTime(new Date('2026-08-06T22:30:00.000Z'));
+      arrangeZones('Atlantic/Reykjavik', 'Europe/Stockholm');
+      await service.createAbsenceReport(on('2026-08-06') as any, testUser({ role: Role.GUARDIAN, userId: GUARDIAN_ID, schoolId: OTHER_SCHOOL_ID }));
+      expect(tx.school.findUnique).toHaveBeenCalledWith({ where: { id: SCHOOL_ID }, select: { timezone: true } });
+      expect(tx.absenceReport.create).toHaveBeenCalledTimes(1);
+    });
+
+    it('refuses the whole of a report of several days that begins before today: the year is not read and no row is written', async () => {
+      await expect(service.createAbsenceReport(on('2026-08-06', { endDate: '2026-08-11' }) as any, guardianUser())).rejects.toMatchObject(passed);
+      expect(tx.academicYear.findMany).not.toHaveBeenCalled();
+      expect(tx.absenceReport.createManyAndReturn).not.toHaveBeenCalled();
+      expect(tx.absenceReport.create).not.toHaveBeenCalled();
     });
   });
 

@@ -66,6 +66,7 @@ export function reportAbsence(input: AbsenceReportInput): Promise<AbsenceReporte
 /** The sentence for a refused report: the gateway's code where the reader can act on it. */
 export function reportErrorKey(error: unknown): MessageKey {
   const code = error instanceof ApiError ? error.code : undefined;
+  if (code === 'ABSENCE_REPORT_PAST') return 'guardian.passedDay';
   if (code === 'ABSENCE_REPORT_TOO_LONG') return 'guardian.tooLong';
   if (code === 'ABSENCE_REPORT_NO_SCHOOL_DAY') return 'guardian.noSchoolDay';
   if (code === 'ABSENCE_ALREADY_REPORTED') return 'guardian.alreadyAll';

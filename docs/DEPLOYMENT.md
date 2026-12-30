@@ -9764,6 +9764,34 @@ Revert the API first. Then `ALTER TABLE "CalendarLessons" DROP COLUMN "teachersW
 
 `scripts/test/probe-pass-foljer.ts`, through the services and a real database, in the Database job; `src/cover/held-undo.spec.ts`, `src/cover/held-undo.twin.spec.ts` (which also runs every sequence of steps up to `UNDO_DEPTH`, 3 unless set), `src/cover/undo-inputs.spec.ts`, `src/cover/unkept-undo.spec.ts`, `src/cover/cover.service.spec.ts` and `src/publication/held-passes.spec.ts`.
 
+## 64. Only a guardian and a pupil of age report absence, and from today on (A1b)
+
+### 64.1 What it is
+
+- **A pupil's own report** asks that the pupil is of age (*Myndig från*, §55): `403 FAMILY_PUPIL_NOT_OF_AGE` from the API, and the insert arm on `AbsenceReports` asks the same. A pupil with no date is not of age.
+- **A guardian and a pupil report from the school's today on:** `400 ABSENCE_REPORT_PAST`. The first day decides for a report of several. The administrator reports any day. The web and the app then read the children again, set the date to today and say so.
+- **Every client writes `AbsenceReports` through the API**, so the arms that write a report of one's own (the pupil's and the guardian's insert, the reporter's delete) belong to the API's role, `app_authenticated`.
+
+### 64.2 Deploy order and operations
+
+**Run the migration before the merge** (§20.2). `prisma migrate status` lists `20270417090000_en_elevs_franvaroanmalan_kraver_myndighet` as pending although the later-stamped `20270418090000` is applied; `migrate deploy` applies it all the same, and the two share no object. It changes three policies and writes no row. The lock on `AbsenceReports` is `ACCESS EXCLUSIVE`, momentary and taken `NOWAIT` in a loop with a 30 s ceiling; if it is not free the file stops with nothing changed (`prisma migrate resolve --rolled-back 20270417090000_en_elevs_franvaroanmalan_kraver_myndighet`, then deploy again).
+
+**Between the migration and the merge** the API before the release keeps working for a guardian, the administrator and a pupil of age. A report that a pupil who is not of age files themself is refused by the policy (a 500 there; no pupil has a form for it). The API of this release on a database without the migration holds both rules itself. An app built before the release shows its general sentence for a day that has passed.
+
+Before: the file's sha256, which Prisma records, is `773bca0be1c33f38fbd180c8297cd079e5fe3ba03f3d5ddeae4eccf4248dda6a`. After: `SELECT policyname, roles::text FROM pg_policies WHERE tablename = 'AbsenceReports' AND policyname IN ('absence_reports_student_insert', 'absence_reports_guardian_insert', 'absence_reports_reporter_delete')` gives `{app_authenticated}` three times.
+
+### 64.3 Rolling back
+
+The gateway, the web and the app can be rolled back and the policies can stay: they answer the API before the release as above.
+
+### 64.4 What is not done
+
+A pupil of age has no absence form, on the web or in the app, and their guardian reports for them as before.
+
+### 64.5 Tests
+
+Sections 33, 35 and 127 of `scripts/test/rls-policies.sql`; `src/family/family.service.spec.ts`; `test/portal.e2e-spec.ts`; the guardian page's test on the web and `schoolDay.test.tsx` in the app.
+
 ## 65. A lesson moved for its date remembers where it stood (omgång 21, V1a)
 
 ### 65.1 What it is
@@ -9778,7 +9806,7 @@ The class teacher's published move writes them. Whatever has to know that a less
 
 The API after the release names the columns whenever it reads a calendar lesson, and without them answers `42703`; the API before it does not know them and keeps working.
 
-Before: `prisma migrate status` lists it as pending; the file's sha256, which Prisma records, is `2ce4775778fba3f36e26a06ee6bb698bd39a7db6e45345af5e8d7bd2ee5fabf1`. After: `SELECT column_name FROM information_schema.columns WHERE table_name = 'CalendarLessons' AND column_name LIKE 'movedFrom%'` gives four rows.
+Before: `prisma migrate status` lists it as pending, although `20270417090000` and `20270418090000`, later by name, may be in the database already; `migrate deploy` applies it all the same, and it changes nothing they made. The file's sha256, which Prisma records, is `2ce4775778fba3f36e26a06ee6bb698bd39a7db6e45345af5e8d7bd2ee5fabf1`. After: `SELECT column_name FROM information_schema.columns WHERE table_name = 'CalendarLessons' AND column_name LIKE 'movedFrom%'` gives four rows.
 
 **After the deploy, run the read query in the migration's header** (between the `läsfråga` marks, without the comment signs). Between the migration and the deploy the old API can publish a class teacher's move without the columns, or move a lesson back without clearing them. `0` and `0` are expected. Anything else: run the two statements between the `ifyllnad` marks again; they change no row that is already right.
 

@@ -24,7 +24,7 @@ import {
   type RecordLeaveDelegationDto,
   type RecordLeavePolicyDto,
 } from './dto/family.dto';
-import { assertMayActForStudent, schoolIdOf } from './family-access';
+import { assertMayActForStudent, pupilIsOfAge, schoolIdOf } from './family-access';
 import { consentNoticeEntries, deliverConsentNotices, deliverLeaveNotices, tellNewMentors, type ConsentNoticeRow, type LeaveNoticeRow } from './leave-notices';
 import { readSchoolDayBasis, schoolDaysOf } from './school-days';
 import { LEAVE_REQUEST_NOT_FOUND } from '../common/problems';
@@ -259,12 +259,6 @@ function refusalOfState(state: string | null, days: number | null): BadRequestEx
     default:
       return null;
   }
-}
-
-/** Has the pupil come of age? The database's answer: the day itself is read by administrators alone (PupilAdultDates). */
-async function pupilIsOfAge(tx: PrismaClient, studentId: string): Promise<boolean> {
-  const [pupil] = await tx.$queryRaw<Array<{ ofAge: boolean }>>`SELECT app.leave_pupil_of_age(${studentId}::uuid) AS "ofAge"`;
-  return pupil?.ofAge === true;
 }
 
 /**

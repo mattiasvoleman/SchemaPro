@@ -137,6 +137,7 @@ describe('reportAbsence', () => {
 describe('reportErrorKey', () => {
   it('names the sentence for each refusal a reader can act on, and the plain one for the rest', () => {
     const refused = (code?: string) => reportErrorKey(new ApiError(400, 'refused', code));
+    expect(refused('ABSENCE_REPORT_PAST')).toBe('guardian.passedDay');
     expect(refused('ABSENCE_REPORT_TOO_LONG')).toBe('guardian.tooLong');
     expect(refused('ABSENCE_REPORT_NO_SCHOOL_DAY')).toBe('guardian.noSchoolDay');
     expect(refused('ABSENCE_ALREADY_REPORTED')).toBe('guardian.alreadyAll');
