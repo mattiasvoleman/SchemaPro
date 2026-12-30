@@ -525,6 +525,57 @@
     "SCHOOL_ADMIN": "Administrator",
     "GUARDIAN": "Guardian"
   },
+  "dayMove": {
+    "title": "Move the lesson",
+    "backTitle": "Move the lesson back",
+    "description": "{lesson} is moved this time only. The timetable template is not changed, and the move takes effect at once.",
+    "day": "Day",
+    "start": "Starts",
+    "end": "Ends",
+    "room": "Room",
+    "noRoom": "No room",
+    "roomNotSaved": "No room from before the move is kept. Choose the room.",
+    "sameTime": "Choose another day or time. To change only the room, use Change room.",
+    "endBeforeStart": "The end time must be after the start time.",
+    "checking": "Checking the new time…",
+    "free": "The time works.",
+    "stopsTitle": "The lesson cannot be moved there",
+    "rulesTitle": "The move breaks rules that may be passed",
+    "noticesTitle": "This also happens",
+    "move": "Move",
+    "moveAnyway": "Move anyway",
+    "moved": "The lesson is moved, and those it concerns are told.",
+    "undo": "Undo",
+    "undone": "The lesson stands where it did again.",
+    "undoBlocked": "The move could not be undone.",
+    "stop": {
+      "with": "{reason}: {subject} {className}, {start}–{end}",
+      "TEACHER": "The teacher has another lesson then",
+      "ROOM": "The room is taken then",
+      "GROUP": "The class has another lesson then",
+      "AVAILABILITY": "The teacher, the room or the class is not available then",
+      "BREAK": "The time falls in a break or a holiday",
+      "BOOKING": "The room is booked then",
+      "FRAME": "The time is outside the stage's frame hours",
+      "LUNCH": "The time falls on the class's lunch",
+      "GRADE_RULE": "The time is closed for the class's year",
+      "EXCEPTION": "The time is closed that day",
+      "CHANGEOVER": "The margin between the lessons becomes too small",
+      "DAY": "Changing, showering or the margin runs past the edge of the school day",
+      "SUBSTITUTE_ABSENT": "The lesson's substitute is absent then",
+      "OTHER_SCHOOL_TEACHER": "The teacher is busy at {schools} then, travel time counted",
+      "OTHER_SCHOOL_LENT": "The room is lent to {schools} then",
+      "OTHER_SCHOOL_BORROWED": "The room is borrowed and the loan does not cover that time"
+    },
+    "rule": {
+      "FRAME": "The time is outside the stage's frame hours.",
+      "LUNCH": "The time falls on the class's lunch."
+    },
+    "notice": {
+      "BECOMES_OPEN": "The teacher is absent then, so the lesson becomes an open lesson.",
+      "LEAVES_ABSENCE": "The lesson leaves the teacher's absence. What was decided about it for the absence no longer holds."
+    }
+  },
   "lessonStatus": {
     "SCHEDULED": "Scheduled",
     "CANCELLED": "Cancelled",

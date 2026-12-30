@@ -525,6 +525,57 @@
     "SCHOOL_ADMIN": "Administratör",
     "GUARDIAN": "Vårdnadshavare"
   },
+  "dayMove": {
+    "title": "Flytta lektionen",
+    "backTitle": "Flytta tillbaka lektionen",
+    "description": "{lesson} flyttas bara den här gången. Grundschemat ändras inte, och flytten gäller direkt.",
+    "day": "Dag",
+    "start": "Börjar",
+    "end": "Slutar",
+    "room": "Sal",
+    "noRoom": "Ingen sal",
+    "roomNotSaved": "Ingen sal före flytten finns sparad. Välj salen.",
+    "sameTime": "Välj en annan dag eller tid. Vill du bara byta sal använder du Byt sal.",
+    "endBeforeStart": "Sluttiden måste vara efter starttiden.",
+    "checking": "Prövar den nya tiden…",
+    "free": "Tiden går bra.",
+    "stopsTitle": "Lektionen kan inte flyttas dit",
+    "rulesTitle": "Flytten bryter mot regler som får passeras",
+    "noticesTitle": "Det här händer också",
+    "move": "Flytta",
+    "moveAnyway": "Flytta ändå",
+    "moved": "Lektionen är flyttad och besked går ut till dem den rör.",
+    "undo": "Ångra",
+    "undone": "Lektionen står där den stod igen.",
+    "undoBlocked": "Flytten kunde inte ångras.",
+    "stop": {
+      "with": "{reason}: {subject} {className}, {start}–{end}",
+      "TEACHER": "Läraren har en annan lektion då",
+      "ROOM": "Salen är upptagen då",
+      "GROUP": "Klassen har en annan lektion då",
+      "AVAILABILITY": "Läraren, salen eller klassen är inte tillgänglig då",
+      "BREAK": "Tiden ligger i en rast eller ett lov",
+      "BOOKING": "Salen är bokad då",
+      "FRAME": "Tiden ligger utanför stadiets ramtid",
+      "LUNCH": "Tiden ligger på klassens lunch",
+      "GRADE_RULE": "Tiden är stängd för klassens årskurs",
+      "EXCEPTION": "Tiden är stängd den dagen",
+      "CHANGEOVER": "Marginalen mellan lektionerna blir för liten",
+      "DAY": "Ombyte, dusch eller marginalen går över skoldagens kant",
+      "SUBSTITUTE_ABSENT": "Vikarien på lektionen är frånvarande då",
+      "OTHER_SCHOOL_TEACHER": "Läraren är upptagen på {schools} då, restiden inräknad",
+      "OTHER_SCHOOL_LENT": "Salen är utlånad till {schools} då",
+      "OTHER_SCHOOL_BORROWED": "Salen är inlånad och lånet gäller inte den tiden"
+    },
+    "rule": {
+      "FRAME": "Tiden ligger utanför stadiets ramtid.",
+      "LUNCH": "Tiden ligger på klassens lunch."
+    },
+    "notice": {
+      "BECOMES_OPEN": "Läraren är frånvarande då, så lektionen blir ett öppet pass.",
+      "LEAVES_ABSENCE": "Lektionen lämnar lärarens frånvaro. Det som bestämdes om den för frånvaron gäller inte längre."
+    }
+  },
   "lessonStatus": {
     "SCHEDULED": "Schemalagd",
     "CANCELLED": "Inställd",
