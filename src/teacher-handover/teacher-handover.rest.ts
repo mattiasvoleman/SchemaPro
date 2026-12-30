@@ -138,19 +138,20 @@ export interface Invigilation {
 
 /**
  * What stands in the way of the successor's tentamensvakt at the sittings already booked, by exam: their own other vakt, their own dated lesson, their weekly unavailability, at the booked
- * time. A sitting with no booking has no time yet, and the planner asks everything when it books.
+ * time. A sitting with no booking has no time yet, and the planner asks everything when it books. Their week is read here and not handed in: the preview and the run ask the same, whatever
+ * else the leaving teacher has.
  */
 async function examConflictsOf(
   tx: PrismaClient,
   args: {
     schoolId: string;
+    academicYearId: string;
     invigilations: readonly Invigilation[];
     fromId: string;
     toId: string;
     fromDate: string;
     timezone: string;
     times: ReadonlyMap<string, { startsAt: Date; endsAt: Date }>;
-    unavailable: (dayOfWeek: number, times: { startTime: Date; endTime: Date }) => HandoverConflict[];
   },
 ): Promise<Map<string, HandoverConflict[]>> {
   const out = new Map<string, HandoverConflict[]>();
@@ -158,6 +159,7 @@ async function examConflictsOf(
   const leaving = args.invigilations.filter((row) => row.teacherId === args.fromId && row.sitting.bookingId !== null && timeOf.has(row.sitting.bookingId));
   const ahead = leaving.filter((row) => localDateOf(timeOf.get(row.sitting.bookingId!)!.startsAt, args.timezone) >= args.fromDate);
   if (ahead.length === 0) return out;
+  const unavailable = unavailableAmong(await readWeeklyUnavailable(tx, args.academicYearId, args.toId));
   const theirs = args.invigilations.filter((row) => row.teacherId === args.toId && row.sitting.bookingId !== null && timeOf.has(row.sitting.bookingId));
   const spans = ahead.map((row) => timeOf.get(row.sitting.bookingId!)!);
   const lessons = await tx.calendarLesson.findMany({
@@ -184,7 +186,7 @@ async function examConflictsOf(
       ...lessons
         .filter(overlaps)
         .map((lesson): HandoverConflict => ({ kind: 'LESSON', subjectName: lesson.subject.name, groupName: lesson.studentGroup.name, startDate: date, startTime: wall(lesson.startsAt, args.timezone).clock, endTime: wall(lesson.endsAt, args.timezone).clock })),
-      ...args.unavailable(weekdayOf(date), { startTime: wall(span.startsAt, args.timezone).time, endTime: wall(span.endsAt, args.timezone).time }).map((hit) => ({ ...hit, startDate: date })),
+      ...unavailable(weekdayOf(date), { startTime: wall(span.startsAt, args.timezone).time, endTime: wall(span.endsAt, args.timezone).time }).map((hit) => ({ ...hit, startDate: date })),
     ];
     out.set(row.examId, [...(out.get(row.examId) ?? []), ...found]);
   }
@@ -230,7 +232,6 @@ export async function readExamFacts(
     toId: string;
     fromDate: string;
     timezone: string;
-    unavailable: (dayOfWeek: number, times: { startTime: Date; endTime: Date }) => HandoverConflict[];
   },
 ): Promise<ExamFact[]> {
   const rows = await tx.examInvigilator.findMany({
@@ -248,7 +249,7 @@ export async function readExamFacts(
   const bookings = bookingIds.length === 0 ? [] : await tx.roomBooking.findMany({ where: { id: { in: bookingIds } }, select: { id: true, startsAt: true, endsAt: true } });
   const times = new Map(bookings.map((booking) => [booking.id, booking]));
   const theirs = new Set(rows.filter((row) => row.teacherId === args.toId).map((row) => row.examId));
-  const conflicts = await examConflictsOf(tx, { schoolId: args.schoolId, invigilations: rows, fromId: args.fromId, toId: args.toId, fromDate: args.fromDate, timezone: args.timezone, times, unavailable: args.unavailable });
+  const conflicts = await examConflictsOf(tx, { schoolId: args.schoolId, academicYearId: args.academicYearId, invigilations: rows, fromId: args.fromId, toId: args.toId, fromDate: args.fromDate, timezone: args.timezone, times });
   const successorCannot = (await markedIds(tx, args.schoolId)).has(args.toId);
   return mine.map((row): ExamFact => {
     const exam = row.sitting.exam;

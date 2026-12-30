@@ -16,9 +16,7 @@ import {
   passesMeet,
   readExamFacts,
   readSubstituteCovers,
-  readWeeklyUnavailable,
   shiftPrint,
-  unavailableAmong,
   type HandoverRest,
 } from './teacher-handover.rest';
 import type { HandoverRun, ItemWrite } from './teacher-handover.run';
@@ -251,8 +249,7 @@ async function writeClasses(tx: PrismaClient, run: HandoverRun, g: number, ids: 
 async function writeExams(tx: PrismaClient, run: HandoverRun, g: number, ids: HandoverRest['exams'], timezone: string, items: ItemWrite[]): Promise<void> {
   if (ids.length === 0) return;
   await tx.$queryRaw`SELECT "id" FROM "Exams" WHERE "id" = ANY(${ids}::uuid[]) ORDER BY "id" FOR NO KEY UPDATE`;
-  const unavailable = unavailableAmong(await readWeeklyUnavailable(tx, run.academicYearId, run.toId));
-  const facts = await readExamFacts(tx, { schoolId: run.schoolId, academicYearId: run.academicYearId, fromId: run.fromId, toId: run.toId, fromDate: run.fromDate, timezone, unavailable });
+  const facts = await readExamFacts(tx, { schoolId: run.schoolId, academicYearId: run.academicYearId, fromId: run.fromId, toId: run.toId, fromDate: run.fromDate, timezone });
   for (const examId of ids) {
     const fact = facts.find((candidate) => candidate.examId === examId);
     if (!fact) {

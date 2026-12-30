@@ -844,7 +844,6 @@ export class TeacherHandoverService {
       toId: toTeacher.id,
       fromDate,
       timezone,
-      unavailable: unavailableOfSuccessor,
     });
     const chosenExams = chosen(dto.examIds, examFacts.map((fact) => fact.examId));
     const exams: HandoverExam[] = examFacts.map((fact) => ({

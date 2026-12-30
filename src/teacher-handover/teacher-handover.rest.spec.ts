@@ -136,14 +136,13 @@ describe('the successor’s weekly unavailability', () => {
 describe('the exams the leaving teacher watches', () => {
   const FROM = 'from';
   const TO = 'to';
-  const args = (unavailable: () => never[] = () => []) => ({
+  const args = () => ({
     schoolId: 's',
     academicYearId: 'y',
     fromId: FROM,
     toId: TO,
     fromDate: '2027-03-01',
     timezone: ZONE,
-    unavailable,
   });
   const row = (teacherId: string, examId: string, bookingId: string | null, over: Record<string, unknown> = {}) => ({
     teacherId,
@@ -201,9 +200,10 @@ describe('the exams the leaving teacher watches', () => {
     const tx = createTxMock();
     tx['examInvigilator']!['findMany']!.mockResolvedValue([row(FROM, 'e1', 'b1')]);
     tx['roomBooking']!['findMany']!.mockResolvedValue([{ id: 'b1', startsAt: instant('2027-03-09T09:00'), endsAt: instant('2027-03-09T10:00') }]);
-    const unavailable = jest.fn(() => [{ kind: 'UNAVAILABLE' as const, dayOfWeek: 2, startTime: '10:00', endTime: '11:00' }]);
-    const facts = await read(tx, args(unavailable as never));
-    expect(unavailable).toHaveBeenCalledWith(2, { startTime: time('10:00'), endTime: time('11:00') });
-    expect(facts[0]).toMatchObject({ status: 'LEFT', blocked: 'SUCCESSOR_BUSY' });
+    // 9 March 2027 is a Tuesday, and the sitting is 10:00 to 11:00 in Stockholm.
+    tx['availabilityConstraint']!['findMany']!.mockResolvedValue([{ dayOfWeek: 2, startTime: time('10:30'), endTime: time('12:00') }]);
+    const facts = await read(tx);
+    expect(tx['availabilityConstraint']!['findMany']).toHaveBeenCalledWith(expect.objectContaining({ where: expect.objectContaining({ userId: TO, type: 'UNAVAILABLE', date: null }) }));
+    expect(facts[0]).toMatchObject({ status: 'LEFT', blocked: 'SUCCESSOR_BUSY', conflicts: [{ kind: 'UNAVAILABLE', dayOfWeek: 2, startTime: '10:30', endTime: '12:00', startDate: '2027-03-09' }] });
   });
 });
