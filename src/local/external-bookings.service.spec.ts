@@ -532,14 +532,15 @@ describe('ExternalBookingsService', () => {
         // Asked for after the days were written, and no more than a handful.
         const at = tx.$queryRaw.mock.calls.findIndex((call) => rawSql(call).includes('late lessons'));
         expect(tx.roomBooking.createMany.mock.invocationCallOrder[0]!).toBeLessThan(tx.$queryRaw.mock.invocationCallOrder[at]!);
-        expect(tx.$queryRaw.mock.calls[at]!.slice(1)).toEqual([expect.any(Array), expect.any(Array), ROOM_ID, 5, 5]);
+        expect(tx.$queryRaw.mock.calls[at]!.slice(1)).toEqual([expect.any(Array), expect.any(Array), SCHOOL_ID, ROOM_ID, 5, 5]);
       });
 
       it('is asked for with the room and the days that were written, and no others', async () => {
         await create();
 
         const asked = tx.$queryRaw.mock.calls.find((call) => rawSql(call).includes('late lessons'))!;
-        const [starts, , room] = asked.slice(1) as [string[], string[], string];
+        const [starts, , school, room] = asked.slice(1) as [string[], string[], string, string];
+        expect(school).toBe(SCHOOL_ID);
         const written = (tx.roomBooking.createMany.mock.calls[0]![0] as { data: Array<{ startsAt: Date }> }).data.map((row) => row.startsAt.toISOString());
         expect(room).toBe(ROOM_ID);
         expect(starts).toEqual(written);

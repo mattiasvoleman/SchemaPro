@@ -76,7 +76,7 @@ export class UtilisationService {
       );
 
       const targets: UtilisationTarget[] = [];
-      if (kind !== 'RESOURCE') targets.push(...(await this.rooms(tx, start, end)));
+      if (kind !== 'RESOURCE') targets.push(...(await this.rooms(tx, requireSchoolId(user), start, end)));
       if (kind !== 'ROOM') targets.push(...(await this.resources(tx, start, end)));
 
       const open = { start: minutesOfClock(openFrom), end: minutesOfClock(openTo) };
@@ -95,12 +95,12 @@ export class UtilisationService {
   }
 
   /** Every room, with what holds it: lessons that hold their time, and bookings that are approved. */
-  private async rooms(tx: PrismaClient, start: Date, end: Date): Promise<UtilisationTarget[]> {
+  private async rooms(tx: PrismaClient, schoolId: string, start: Date, end: Date): Promise<UtilisationTarget[]> {
     const rooms = await tx.room.findMany({ orderBy: { name: 'asc' }, select: { id: true, name: true, minGradeLevel: true, maxGradeLevel: true } });
     const held = new Map<string, HeldInterval[]>(rooms.map((room) => [room.id, []]));
     const overlap = { startsAt: { lt: end }, endsAt: { gt: start } };
     const lessons = await tx.calendarLesson.findMany({
-      where: { roomId: { not: null }, status: { in: ['SCHEDULED', 'COMPLETED'] }, ...overlap },
+      where: { schoolId, roomId: { not: null }, status: { in: ['SCHEDULED', 'COMPLETED'] }, ...overlap },
       select: { roomId: true, startsAt: true, endsAt: true },
     });
     for (const lesson of lessons) held.get(lesson.roomId as string)?.push({ start: lesson.startsAt.getTime(), end: lesson.endsAt.getTime(), quantity: 1 });

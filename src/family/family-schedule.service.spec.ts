@@ -213,6 +213,7 @@ describe('FamilyScheduleService', () => {
     await run('2026-10-13');
     const args = tx.calendarLesson.findMany.mock.calls[0][0];
     expect(args.where).toEqual({
+      schoolId: guardian.schoolId,
       date: { gte: day('2026-10-12'), lte: day('2026-10-18') },
       status: { in: ['SCHEDULED', 'COMPLETED', 'CANCELLED'] },
       OR: [

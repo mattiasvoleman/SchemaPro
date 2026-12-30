@@ -130,7 +130,7 @@ export class PlacementWriteInService {
    */
   private async wouldSweep(tx: PrismaClient, schoolId: string, academicYearId: string, ids: string[]): Promise<number> {
     if (ids.length === 0 || (await publishModeOf(tx, schoolId)) === 'DRAFT') return 0;
-    return tx.calendarLesson.count({ where: calendarSweepWhere({ kind: 'IDS', ids }, academicYearId, await regenerationSweepDay(tx, schoolId)) });
+    return tx.calendarLesson.count({ where: calendarSweepWhere(schoolId, { kind: 'IDS', ids }, academicYearId, await regenerationSweepDay(tx, schoolId)) });
   }
 
   async write(academicYearId: string, user: AuthenticatedUser): Promise<PlacementWriteInResult> {
@@ -160,7 +160,7 @@ export class PlacementWriteInService {
         const { count: calendarLessonsRemoved } =
           sweepFrom === null || plan.deleteIds.length === 0
             ? { count: 0 }
-            : await tx.calendarLesson.deleteMany({ where: calendarSweepWhere({ kind: 'IDS', ids: plan.deleteIds }, academicYearId, sweepFrom) });
+            : await tx.calendarLesson.deleteMany({ where: calendarSweepWhere(schoolId, { kind: 'IDS', ids: plan.deleteIds }, academicYearId, sweepFrom) });
         // Direkt: the dated lessons taken off the published calendar are families' own (P5, beslut 8). The first write that reaches them in a published
         // period is asked of the school, once; the throw rolls the whole write back (the restore point included), so nothing has changed and nothing is lost.
         await requireDirectReachAnswered(tx, { academicYearId, mode, reached: calendarLessonsRemoved });

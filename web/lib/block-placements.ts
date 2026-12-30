@@ -93,6 +93,7 @@ export function saveBlockPlacements(
 
 /** After a write: the week's board, the marks and every read of a post's or a block's lessons are read again. */
 export function invalidateBlockPlacements(client: QueryClient): Promise<void> {
+  void client.invalidateQueries({ queryKey: ["boardTray"] });
   return client.invalidateQueries({ queryKey: REQUIREMENT_PLACEMENTS_KEY });
 }
 

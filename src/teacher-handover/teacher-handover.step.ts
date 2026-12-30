@@ -615,7 +615,7 @@ async function applyRows(
     everything: choice.everything,
   });
   const theirs: Booked[] = await tx.calendarLesson.findMany({
-    where: { date: { gte: asDate(run.fromDate), lte: year.endDate }, status: { in: ['SCHEDULED', 'COMPLETED'] }, teachers: { some: { teacherId: run.toId } } },
+    where: { schoolId: run.schoolId, date: { gte: asDate(run.fromDate), lte: year.endDate }, status: { in: ['SCHEDULED', 'COMPLETED'] }, teachers: { some: { teacherId: run.toId } } },
     select: { id: true, date: true, startsAt: true, endsAt: true, subjectId: true, studentGroupId: true },
     orderBy: [{ startsAt: 'asc' }, { id: 'asc' }],
   });
@@ -682,6 +682,7 @@ async function writeHandRows(tx: PrismaClient, run: HandoverRun, g: number, item
   ]);
   const ids = await tx.calendarLesson.findMany({
     where: {
+      schoolId: run.schoolId,
       date: { gte: asDate(run.fromDate), lte: year.endDate },
       teachers: { some: { teacherId: run.fromId } },
       OR: [{ masterLessonId: null }, { masterLessonId: { notIn: [...known] } }],

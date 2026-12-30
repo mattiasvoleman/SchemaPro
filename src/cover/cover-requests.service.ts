@@ -222,7 +222,7 @@ export class CoverRequestsService {
       }
       await lockLessons(tx, pairs.map((pair) => pair.lessonId));
 
-      const items = await readPairs(tx, pairs, now);
+      const items = await readPairs(tx, schoolId, pairs, now);
       const lessons = pairs.map((pair) => {
         const item = items.get(pairKey(pair));
         if (!item) {
@@ -257,7 +257,7 @@ export class CoverRequestsService {
 
       // The colleagues the hard rules of cover would not put in front of the
       // class are not asked: the question would only be refused as a yes.
-      const breaks = await ruleBreaks(tx, lessons, recipientIds, timezone);
+      const breaks = await ruleBreaks(tx, schoolId, lessons, recipientIds, timezone);
       const firstBreak = breaks[0];
       if (firstBreak) {
         const item = lessons.find((lesson) => lesson.lessonId === firstBreak.lessonId)!;
@@ -632,7 +632,7 @@ export class CoverRequestsService {
 
     const now = this.cover.now();
     const timezone = await schoolTimezone(tx, schoolId);
-    const items = await readPairs(tx, pairs, now);
+    const items = await readPairs(tx, schoolId, pairs, now);
     const lessons: BoardItem[] = [];
     for (const pair of pairs) {
       const item = items.get(pairKey(pair));
@@ -643,7 +643,7 @@ export class CoverRequestsService {
     }
 
     // The yes is judged by the rules of cover as the question was.
-    const breaks = await ruleBreaks(tx, lessons, [teacherId], timezone);
+    const breaks = await ruleBreaks(tx, schoolId, lessons, [teacherId], timezone);
     const broken = breaks[0];
     if (broken) {
       const item = lessons.find((lesson) => lesson.lessonId === broken.lessonId)!;
@@ -885,8 +885,8 @@ function dedupePairs(pairs: readonly Pair[]): Pair[] {
 }
 
 /** The board's own reading of the pairs (cover-board.ts), keyed by absence and lesson. */
-async function readPairs(tx: PrismaClient, pairs: readonly Pair[], now: Date): Promise<Map<string, BoardItem>> {
-  const rows = (await tx.$queryRaw<PairRow[]>(pairsStatement({ kind: 'absences', ids: [...new Set(pairs.map((pair) => pair.absenceId))] }))) ?? [];
+async function readPairs(tx: PrismaClient, schoolId: string, pairs: readonly Pair[], now: Date): Promise<Map<string, BoardItem>> {
+  const rows = (await tx.$queryRaw<PairRow[]>(pairsStatement({ schoolId, kind: 'absences', ids: [...new Set(pairs.map((pair) => pair.absenceId))] }))) ?? [];
   const wanted = new Set(pairs.map(pairKey));
   const items = new Map<string, BoardItem>();
   for (const row of rows) {
@@ -914,6 +914,7 @@ function refuseUnaskable(item: BoardItem, now: Date, timezone: string): void {
 /** Every (colleague, lesson) the hard rules of cover refuse, the first of each colleague, in lesson order. */
 async function ruleBreaks(
   tx: PrismaClient,
+  schoolId: string,
   lessons: readonly BoardItem[],
   userIds: readonly string[],
   timezone: string,
@@ -928,7 +929,7 @@ async function ruleBreaks(
       where: { studentGroups: { some: { id: dayItems[0]!.studentGroupId } } },
       select: { id: true },
     });
-    const read = await readPersonDays(tx, { date, timezone, academicYearId: year?.id ?? null, userIds });
+    const read = await readPersonDays(tx, { schoolId, date, timezone, academicYearId: year?.id ?? null, userIds });
     for (const userId of [...userIds].sort()) {
       if (refused.has(userId)) continue;
       const day = read.days.get(userId);

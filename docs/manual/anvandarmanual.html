@@ -141,6 +141,12 @@
     innan timplansposterna finns, och ett schema bör inte publiceras innan det
     granskats. Följ kapitlen i tur och ordning första gången.
   </p>
+  <p>
+    Samma manual finns i Rastra: länken <span class="ui">Handbok</span> längst ned
+    i menyn öppnar den senaste i en egen flik. Lärarens och vårdnadshavarens meny
+    öppnar deras egna. En administratör som också undervisar har båda, som
+    <span class="ui">Handbok för administratörer</span> och <span class="ui">Handbok för lärare</span>.
+  </p>
 
   <h3 id="s11"><span class="num">1.1</span>Konventioner</h3>
   <table>
@@ -4592,7 +4598,9 @@
   <h4>Grundschemat</h4>
   <p>
     Att spara en förläggning ändrar inte grundschemat. Ändringen gäller vid
-    nästa Generera, och dialogen säger det. Generera skriver varje förläggning
+    nästa Generera, och dialogen säger det. Fram till dess visar brädet
+    förläggningen som ett kort (<em>Förlagt som inte står i grundschemat än</em>,
+    5.3). Generera skriver varje förläggning
     som en <strong>låst lektion</strong> i grundschemat och märker den som sin
     egen. Därför gäller:
   </p>
@@ -9042,7 +9050,8 @@
     <span class="ui">Parkering</span>. Dra en lektion dit — eller välj
     <span class="ui">Parkera</span> i lektionens dialog — så lyfts den ut ur
     schemat tillfälligt. En parkerad lektion upptar ingen tid, publiceras inte
-    och skickas inte till motorn, så platsen den stod på är fri för den andra.
+    och skickas inte till motorn, så platsen den stod på är fri för den andra
+    på brädet.
     Dra sedan tillbaka den från parkeringen till schemat, eller välj
     <span class="ui">Sätt tillbaka</span> för att lägga den där den stod.
     Båda kontrolleras mot resten av schemat som vilken flytt som helst, och
@@ -9051,8 +9060,11 @@
   <div class="note">
     <span class="label">Parkeringen är ett arbetsläge, inte en förvaring</span>
     <p>
-      En lektion som ligger kvar på parkeringen vid publicering hamnar inte i
-      elevernas kalender. Töm parkeringen innan du publicerar.
+      En lektion som ligger kvar på parkeringen vid publicering får inga nya
+      lektioner i kalendern. Har den redan publicerats ligger de gamla kvar tills
+      du lägger tillbaka den eller tar bort den, fast brädet visar tiden som fri.
+      Läggs något annat där, säger kontrollen före publicering det (5.6). Töm
+      parkeringen innan du publicerar.
     </p>
   </div>
   <h4>Lås lektioner inför omgenerering</h4>
@@ -9897,6 +9909,27 @@
     med knappen i avsnittet om att lägga det som går, ovan.
   </p>
   <p>
+    <strong>Förlagt som inte står i grundschemat än.</strong> En förläggning
+    som ingen lektion i grundschemat står för ritas på brädet som ett eget kort,
+    på dagen och tiden den säger: streckad kant och ordet <em>Förlagd</em>, med
+    ämne och klass, lärare, sal (eller <em>sal vid Generera</em>) och veckor.
+    Det gäller en förläggning som Generera inte har skrivit än, en vars lektion
+    ligger på parkeringen och en vars dag, tid, längd eller veckor ändrats sedan
+    Generera skrev den; byte av lärare, sal eller periodens datum ger inget kort.
+    I det sista fallet står den gamla lektionen kvar där den var, och kortet säger
+    <em>Flyttas hit vid Generera</em>. Kortet går inte att dra, markera eller
+    ändra på brädet: ordet <em>Förlagd</em> är en länk till förläggningen i
+    <span class="ui">Förlägg i veckan</span>. En lektion på samma tid står
+    bredvid kortet, så att båda syns, och går att dra som vanligt. Den är bara
+    smalare när det behövs för att kortet ska få plats. Korten följer
+    brädets filter och vald vecka eller period, och i vyerna per klass, lärare
+    och sal ritas de på den tavla de hör till, ett kort utan sal på tavlan
+    <span class="ui">Utan sal</span>. En tavla finns bara för den som redan har en lektion, och innan
+    grundschemat har någon lektion alls ritas inget bräde och därmed inga kort.
+    Vyn bredvid brädet och översikten har inga kort. <span class="ui">Skriv
+    ut</span> tar med korten; kalenderfilen och PDF:en har bara lektionerna.
+  </p>
+  <p>
     <span class="ui">Lägg …</span> under en bricka öppnar en form. Överst står
     <em>Möjliga tider</em>, de bästa först, var och en med vad den gör med veckan
     i övrigt (till exempel <em>färre håltimmar för eleverna</em>), och ett tryck på
@@ -10349,7 +10382,12 @@
       skolans regler i det senast tillämpade schemaförslaget när du godtagit
       dem och inget publicerats sedan (5.9), och krockar
       med huvudmannens andra skolor: delade lärare och lånade eller utlånade
-      salar (2.5). Förläggningar (4.2) som krockar med en lektion i
+      salar (2.5). En lektion som parkerats för hand har kvar sina publicerade
+      lektioner i kalendern, och brädet ser dem inte. Möter de en annan lektion
+      samma dag och tid (samma lärare, sal eller elever), nämner kontrollen det
+      med antalet dagar och den första: lägg den parkerade lektionen på en ledig
+      tid eller ta bort den. Den kontrollen varnar eller stoppar efter samma val
+      som krockarna. Förläggningar (4.2) som krockar med en lektion i
       grundschemat som Generera behåller nämns som upplysning: publiceringen
       stoppas inte, men Generera vägrar köra tills krocken är borta. Varje
       kontroll visar upp till 20 av de lektioner eller dagar den gäller.

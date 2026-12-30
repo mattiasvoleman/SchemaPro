@@ -239,10 +239,11 @@ export function creditTargetsOf(
  * publish, a refill or a moved lesson has put into its days since. Never an
  * activity's replacement lesson, which stands in the cancelled ones' place.
  */
-export async function pendingLessons(tx: PrismaClient, row: BatchRow, timezone: string): Promise<SelectionCandidate[]> {
+export async function pendingLessons(tx: PrismaClient, schoolId: string, row: BatchRow, timezone: string): Promise<SelectionCandidate[]> {
   const selection = storedSelection(row);
   const rows = await tx.calendarLesson.findMany({
     where: {
+      schoolId,
       studentGroup: { is: { academicYearId: selection.academicYearId } },
       date: { gte: day(selection.fromDate), lte: day(selection.toDate) },
       batchLessons: { none: { batchId: row.id } },
@@ -556,7 +557,7 @@ export async function reversePlan(
   // slot. A lesson there is no taking when the room is a shared one that holds both classes' pupils (Delade salar): asked only
   // of those that found one, and a booking only of those that found no lesson that took the room.
   const asks: RoomAsk[] = placed.flatMap((p) => (p.roomId === null ? [] : [{ lessonId: p.lesson.id, roomId: p.roomId, startsAt: p.startsAt, endsAt: p.endsAt }]));
-  const meetsLesson = await lessonsMeetingALesson(tx, asks);
+  const meetsLesson = await lessonsMeetingALesson(tx, schoolId, asks);
   const shares = await sharedRoomsTake(tx, schoolId, asks.filter((ask) => meetsLesson.has(ask.lessonId)));
   const takenByLesson = (id: string) => meetsLesson.has(id) && !shares.has(id);
   const meetsBooking = await lessonsMeetingABooking(tx, asks.filter((ask) => !takenByLesson(ask.lessonId)));

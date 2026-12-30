@@ -20,6 +20,9 @@ export const GATE_CODES = [
   'PUB_CLASHES',
   // Förläggningar that meet a lesson Generera keeps (L2e): Generera refuses while one stands. Information: no column, and nothing is asked.
   'PUB_PLACEMENT_CLASHES',
+  // A lesson parked by hand keeps the rows it was published with, and the judge, the database's rule and the materialising read placed lessons only: what is laid on their time is a
+  // second row in the calendar (parked-clashes.ts). Read on the rows as the publication would leave them.
+  'PUB_PARKED_CLASHES',
   'PUB_OTHER_SCHOOL',
   'PUB_PARKED',
   'PUB_UNPLACED',
@@ -107,6 +110,8 @@ export const GATE_COLUMN: Record<GateCode, keyof GatePolicy | null> = {
   PUB_CALENDAR_REFUSED: null,
   PUB_CLASHES: 'gateClashes',
   PUB_PLACEMENT_CLASHES: null,
+  // A double booking like any other, though only the calendar holds it: it follows the school's choice for clashes.
+  PUB_PARKED_CLASHES: 'gateClashes',
   // Delade lokaler och lärare: a lesson that meets another school of the
   // huvudman. A column of its own: the school may stop on its own clashes
   // and only be warned about a timetable it cannot change itself.

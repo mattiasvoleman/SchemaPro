@@ -867,7 +867,7 @@ describe('pröva en överlämning: nobody is put on two dated lessons at once', 
       { date: '2027-01-18', startTime: '08:00', endTime: '09:00', subjectName: 'Matematik', groupName: '7A', conflicts: [{ kind: 'LESSON', subjectName: 'NO', groupName: '8A', startDate: '2027-01-18', startTime: '08:30', endTime: '09:30' }] },
     ]);
     // The rows the vikarie rule asks of: held or to be held, any role.
-    expect(tx.calendarLesson.findMany).toHaveBeenCalledWith(expect.objectContaining({ where: { date: { gte: day('2027-01-11'), lte: day('2027-06-11') }, status: { in: ['SCHEDULED', 'COMPLETED'] }, teachers: { some: { teacherId: TO } } } }));
+    expect(tx.calendarLesson.findMany).toHaveBeenCalledWith(expect.objectContaining({ where: { schoolId: 'school', date: { gte: day('2027-01-11'), lte: day('2027-06-11') }, status: { in: ['SCHEDULED', 'COMPLETED'] }, teachers: { some: { teacherId: TO } } } }));
   });
 
   it('takes a row whose times only touch the successor’s, or are on another day', async () => {

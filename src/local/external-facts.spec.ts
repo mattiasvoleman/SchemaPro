@@ -4,6 +4,7 @@ import { rawSql } from '../../test/utils/locking-read';
 import { readLateLessons, readResourceFacts, readRoomFacts, readStatics } from './external-facts';
 
 const ROOM_ID = '44444444-4444-4444-8444-444444444441';
+const SCHOOL_ID = '55555555-5555-4555-8555-555555555551';
 const RESOURCE_ID = '55555555-5555-4555-8555-555555555551';
 
 describe('the facts a series is checked against', () => {
@@ -132,7 +133,7 @@ describe('the facts a series is checked against', () => {
         { kind: 'CLOSED', startsAt: null, endsAt: null, label: 'Städning', date: null, dow: 2, smin: 1080, emin: 1140 },
       ]);
 
-      const facts = await readRoomFacts(client(), ROOM_ID, spans, '2027-02-01', '2027-06-30');
+      const facts = await readRoomFacts(client(), SCHOOL_ID, ROOM_ID, spans, '2027-02-01', '2027-06-30');
 
       expect(facts).toEqual({
         lessons: [{ start: Date.parse('2027-02-02T16:00:00.000Z'), end: Date.parse('2027-02-02T17:30:00.000Z'), label: 'Idrott 7A' }],
@@ -146,12 +147,13 @@ describe('the facts a series is checked against', () => {
     });
 
     it('hands the spans as arrays of instants, and the room and the period where they are asked', async () => {
-      await readRoomFacts(client(), ROOM_ID, spans, '2027-02-01', '2027-06-30');
+      await readRoomFacts(client(), SCHOOL_ID, ROOM_ID, spans, '2027-02-01', '2027-06-30');
 
       const call = tx.$queryRaw.mock.calls[0]!;
       expect(call.slice(1)).toEqual([
         ['2027-02-02T17:00:00.000Z', '2027-02-09T17:00:00.000Z'],
         ['2027-02-02T19:00:00.000Z', '2027-02-09T19:00:00.000Z'],
+        SCHOOL_ID,
         ROOM_ID,
         ROOM_ID,
         ROOM_ID,
@@ -168,7 +170,7 @@ describe('the facts a series is checked against', () => {
         { kind: 'CLOSED', startsAt: null, endsAt: null, label: null, date: '2027-02-09', dow: null, smin: null, emin: null },
       ]);
 
-      const facts = await readRoomFacts(client(), ROOM_ID, spans, '2027-02-01', '2027-06-30');
+      const facts = await readRoomFacts(client(), SCHOOL_ID, ROOM_ID, spans, '2027-02-01', '2027-06-30');
 
       expect(facts.lessons[0]!.label).toBe('');
       expect(facts.closures).toEqual([{ date: '2027-02-09', dayOfWeek: null, start: 0, end: 0, reason: '' }]);
@@ -177,7 +179,7 @@ describe('the facts a series is checked against', () => {
     it('answers nothing held for a room nothing holds', async () => {
       tx.$queryRaw.mockResolvedValue([]);
 
-      await expect(readRoomFacts(client(), ROOM_ID, spans, '2027-02-01', '2027-06-30')).resolves.toEqual({
+      await expect(readRoomFacts(client(), SCHOOL_ID, ROOM_ID, spans, '2027-02-01', '2027-06-30')).resolves.toEqual({
         lessons: [],
         bookings: [],
         activities: [],
@@ -198,7 +200,7 @@ describe('the facts a series is checked against', () => {
     it('asks for nothing more when no lesson landed: one statement, and an empty answer', async () => {
       tx.$queryRaw.mockResolvedValue([]);
 
-      await expect(readLateLessons(client(), ROOM_ID, spans, 5)).resolves.toEqual([]);
+      await expect(readLateLessons(client(), SCHOOL_ID, ROOM_ID, spans, 5)).resolves.toEqual([]);
 
       expect(tx.$queryRaw).toHaveBeenCalledTimes(1);
     });
@@ -206,10 +208,10 @@ describe('the facts a series is checked against', () => {
     it('hands the days as arrays of instants, then the room and the limit, to a probe of the room’s index for each day', async () => {
       tx.$queryRaw.mockResolvedValue([]);
 
-      await readLateLessons(client(), ROOM_ID, spans, 5);
+      await readLateLessons(client(), SCHOOL_ID, ROOM_ID, spans, 5);
 
       const call = tx.$queryRaw.mock.calls[0]!;
-      expect(call.slice(1)).toEqual([['2027-02-02T17:00:00.000Z', '2027-02-09T17:00:00.000Z'], ['2027-02-02T19:00:00.000Z', '2027-02-09T19:00:00.000Z'], ROOM_ID, 5, 5]);
+      expect(call.slice(1)).toEqual([['2027-02-02T17:00:00.000Z', '2027-02-09T17:00:00.000Z'], ['2027-02-02T19:00:00.000Z', '2027-02-09T19:00:00.000Z'], SCHOOL_ID, ROOM_ID, 5, 5]);
       const sql = rawSql(call);
       expect(sql).toContain('late lessons');
       expect(sql).toContain('CROSS JOIN LATERAL');
@@ -225,7 +227,7 @@ describe('the facts a series is checked against', () => {
         { kind: 'G', id: GROUP_ID, name: '7A' },
       ]);
 
-      await expect(readLateLessons(client(), ROOM_ID, spans, 5)).resolves.toEqual([{ startsAt: found.startsAt, endsAt: found.endsAt, lesson: 'Idrott 7A' }]);
+      await expect(readLateLessons(client(), SCHOOL_ID, ROOM_ID, spans, 5)).resolves.toEqual([{ startsAt: found.startsAt, endsAt: found.endsAt, lesson: 'Idrott 7A' }]);
 
       expect(tx.$queryRaw).toHaveBeenCalledTimes(2);
       expect(tx.$queryRaw.mock.calls[1]!.slice(1)).toEqual([[SUBJECT_ID], [GROUP_ID]]);
@@ -243,7 +245,7 @@ describe('the facts a series is checked against', () => {
           { kind: 'G', id: GROUP_ID, name: '7A' },
         ]);
 
-      const lessons = await readLateLessons(client(), ROOM_ID, spans, 5);
+      const lessons = await readLateLessons(client(), SCHOOL_ID, ROOM_ID, spans, 5);
 
       expect(lessons.map((lesson) => lesson.lesson)).toEqual(['7A', 'Idrott', '']);
       expect(tx.$queryRaw.mock.calls[1]!.slice(1)).toEqual([[SUBJECT_ID], [GROUP_ID]]);

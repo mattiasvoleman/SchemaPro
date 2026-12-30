@@ -3292,6 +3292,18 @@
     "failed": "Det gick inte att skriva in förläggningarna. Ingenting ändrades. Försök igen.",
     "toTheBoard": "Öppna brädet"
   },
+  "placedLayer": {
+    "placed": "Förlagd",
+    "cardName": "Förläggning av timplansposten {lesson}, {day} {from}–{to}",
+    "linkName": "Förlagd, visa förläggningen: {lesson} {day} {from}",
+    "roomByGenerera": "sal vid Generera",
+    "odd": "udda veckor",
+    "even": "jämna veckor",
+    "dated": "del av året",
+    "moved": "Flyttas hit vid Generera",
+    "movedLong": "Lektionen som står kvar flyttas hit vid nästa Generera.",
+    "notMovable": "Går inte att dra här. Ändra den i Förlägg i veckan."
+  },
   "fillLayer": {
     "proposed": "{lesson} {from}",
     "withoutRoom": "{lesson} {from}, utan sal",
@@ -8157,6 +8169,7 @@
       "PUB_CALENDAR_REFUSED": "Kalendern tar inte emot publiceringen: databasen vägrade i provkörningen.",
       "PUB_CLASHES": "{count, plural, one {# krock} other {# krockar}} i grundschemat.",
       "PUB_PLACEMENT_CLASHES": "{count, plural, one {# krock} other {# krockar}} mellan en förlagd lektion och en lektion som Generera behåller. Generera vägrar köra tills {count, plural, one {krocken} other {krockarna}} är borta: flytta lektionen eller förläggningen.",
+      "PUB_PARKED_CLASHES": "{count, plural, one {# dubbelbokning i kalendern med en parkerad lektion} other {# dubbelbokningar i kalendern med parkerade lektioner}}, som brädet inte visar. Lägg den parkerade lektionen på en ledig tid, eller ta bort den.",
       "PUB_OTHER_SCHOOL": "{count, plural, one {# lektion krockar} other {# lektioner krockar}} med huvudmannens andra skolor: en delad lärares lektion där, med restiden, eller en sal som är utlånad eller lånad.",
       "PUB_PARKED": "{count, plural, one {# parkerad lektion ligger} other {# parkerade lektioner ligger}} kvar i kalendern.",
       "PUB_UNPLACED": "{count, plural, one {# timplanspost har} other {# timplansposter har}} färre lektioner eller minuter än planerat.",
@@ -14462,5 +14475,11 @@
       "CLASSES_KEPT": "{count, plural, one {# klasslärarskap står kvar: en administratör som undervisar kan inte vara klasslärare.} other {# klasslärarskap står kvar: en administratör som undervisar kan inte vara klasslärare.}}",
       "ONE_NOTICE_PER_PERSON": "Elever och vårdnadshavare får högst en notis för överlämningen, och en till om den ångras. Lärarna får en notis varje gång körningen slutar, också efter Stoppa och Fortsätt."
     }
+  },
+  "handbook": {
+    "menu": "Handbok",
+    "menuAdmin": "Handbok för administratörer",
+    "menuTeacher": "Handbok för lärare",
+    "openSection": "Öppna avsnitt {section} i handboken"
   }
 }
