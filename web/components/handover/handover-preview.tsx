@@ -1,12 +1,13 @@
 "use client";
 
 import { useLocale, useTranslations } from "next-intl";
+import { HandoverRest } from "@/components/handover/handover-rest";
 import { Notice } from "@/components/ui/notice";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { engineMessage } from "@/lib/engine-message";
 import { periodDay } from "@/lib/period-note";
 import { problemSentence } from "@/lib/problem-sentences";
-import { NOTE_CODES, weekdayInSentence } from "@/lib/teacher-handover";
+import { NOTE_CODES, restList, weekdayInSentence } from "@/lib/teacher-handover";
 import { useProblemCodes } from "@/lib/use-problem-codes";
 import type { HandoverConflictView, HandoverLessonRow, HandoverPreviewView } from "@/lib/teacher-handover-types";
 
@@ -22,9 +23,13 @@ export interface HandoverPreviewProps {
   /** Null when the person may not start a handover: the ticks are then shown and not changed. */
   onPosts: ((requirementIds: string[]) => void) | null;
   onLessons: ((lessonIds: string[]) => void) | null;
+  onDuties: ((dutyIds: string[]) => void) | null;
+  onShifts: ((shiftIds: string[]) => void) | null;
+  onClasses: ((groupIds: string[]) => void) | null;
+  onExams: ((examIds: string[]) => void) | null;
 }
 
-export function HandoverPreview({ preview, checking, onPosts, onLessons }: HandoverPreviewProps) {
+export function HandoverPreview({ preview, checking, onPosts, onLessons, onDuties, onShifts, onClasses, onExams }: HandoverPreviewProps) {
   useProblemCodes();
   const t = useTranslations("teacherHandover");
   const tCommon = useTranslations("common");
@@ -75,12 +80,14 @@ export function HandoverPreview({ preview, checking, onPosts, onLessons }: Hando
     { name: to, set: preview.load.successor },
   ];
   const findings = preview.load.fromDateFindings;
+  const also = restList(preview, locale, (kind, count) => t(`run.staying.${kind}`, { count }));
 
   return (
     <div className="space-y-6" aria-busy={checking}>
       <div className="space-y-2">
         <p className="text-sm font-medium" data-testid="handover-summary">
           {t("preview.summary", { posts: preview.summary.posts, lessons: preview.summary.lessonsGoing, date: day(preview.fromDate) })}
+          {also ? ` ${t("preview.also", { list: also })}` : ""}
         </p>
         {preview.summary.lessonsClashing > 0 ? (
           <Notice tone="warning" role={null}>
@@ -91,7 +98,7 @@ export function HandoverPreview({ preview, checking, onPosts, onLessons }: Hando
           <Notice tone="destructive">
             <p>{t("preview.cannotRun")}</p>
           </Notice>
-        ) : preview.summary.posts === 0 && preview.summary.lessonsGoing === 0 && preview.calendar.manual === 0 ? (
+        ) : preview.summary.posts === 0 && preview.summary.lessonsGoing === 0 && preview.calendar.manual === 0 && !also ? (
           <Notice>
             <p>{t("preview.nothing")}</p>
           </Notice>
@@ -210,6 +217,8 @@ export function HandoverPreview({ preview, checking, onPosts, onLessons }: Hando
           </ul>
         </div>
       ) : null}
+
+      <HandoverRest preview={preview} checking={checking} conflictText={conflictText} onDuties={onDuties} onShifts={onShifts} onClasses={onClasses} onExams={onExams} />
 
       <div className="space-y-2">
         <h3 className="text-sm font-semibold">{t("preview.calendar")}</h3>
