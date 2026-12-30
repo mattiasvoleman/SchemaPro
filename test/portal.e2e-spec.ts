@@ -95,6 +95,15 @@ describe('Portal and platform surfaces (e2e)', () => {
       expect(refused.body).toMatchObject({ code: 'ABSENCE_REPORT_TOO_LONG', params: { max: 5 } });
     });
 
+    it('refuses a single day that is no date, before anything is written', async () => {
+      harness.tx['absenceReport']!['create']!.mockClear();
+      // 30 February was written as 2 March, and month 13 answered 500.
+      for (const date of ['2027-02-30', '2027-13-01']) {
+        await request(http()).post('/api/v1/absence-reports').set('x-test-user', guardian()).send({ studentId: STUDENT_ID, date, type: 'SICK' }).expect(400);
+      }
+      expect(harness.tx['absenceReport']!['create']).not.toHaveBeenCalled();
+    });
+
     it('rejects an absence type outside the three the form offers', async () => {
       await request(http())
         .post('/api/v1/absence-reports')

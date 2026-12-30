@@ -37,6 +37,7 @@ export class CreateAbsenceReportDto {
   studentId!: string;
 
   @Matches(DATE, { message: 'date must be YYYY-MM-DD.' })
+  @IsDateString({ strict: true })
   date!: string;
 
   /** The last day, when the report is for several; absent or `date` for one. */

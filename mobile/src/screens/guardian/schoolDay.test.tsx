@@ -307,11 +307,44 @@ describe('GuardianHomeScreen', () => {
       expect(dayOf(tree, UNTIL)).toBe('2099-01-01');
     });
 
+    it('refuses a part of a day that ends when it starts', async () => {
+      tree = await render(GuardianHomeScreen);
+      await press(tree, t('guardian.partOfDay'));
+      await set(tree, t('guardian.toTime'), '08:00');
+      await press(tree, t('guardian.submit'));
+      expect(reportAbsence).not.toHaveBeenCalled();
+    });
+
+    it('offers no last day before the first one picked', async () => {
+      tree = await render(GuardianHomeScreen);
+      await pick(tree, FIRST, '2099-03-02');
+      expect(dayField(tree, UNTIL).props.min).toBe('2099-03-02');
+    });
+
+    it('offers a child of age no button to the leave form when the gateway refuses the span', async () => {
+      jest.mocked(fetchChildren).mockResolvedValue([{ ...ELLA, ofAge: true }]);
+      jest.mocked(reportAbsence).mockRejectedValue(new ApiError(400, 'refused', 'ABSENCE_REPORT_TOO_LONG', { max: 5 }));
+      tree = await render(GuardianHomeScreen);
+      await pick(tree, UNTIL, '2099-01-20');
+      await press(tree, t('guardian.submit'));
+      expect(Alert.alert).toHaveBeenLastCalledWith(t('guardian.alertTitle'), t('guardian.tooLong'), undefined);
+    });
+
     it('takes the last day along when the first is moved past it', async () => {
       tree = await render(GuardianHomeScreen);
       await pick(tree, UNTIL, '2099-01-07');
       await pick(tree, FIRST, '2099-02-02');
       expect(dayOf(tree, UNTIL)).toBe('2099-02-02');
+    });
+
+    it('forgets a last day the first is moved past, so it does not come back with the first', async () => {
+      tree = await render(GuardianHomeScreen);
+      await pick(tree, UNTIL, '2099-01-07');
+      await pick(tree, FIRST, '2099-02-02');
+      await pick(tree, FIRST, '2099-01-01');
+      expect(dayOf(tree, UNTIL)).toBe('2099-01-01');
+      await press(tree, t('guardian.submit'));
+      expect(reportAbsence).toHaveBeenLastCalledWith({ studentId: 'c1', date: '2099-01-01', type: 'SICK' });
     });
 
     it('says the limit, leads to the leave tab, and offers the way again when the gateway refuses the span', async () => {
@@ -380,6 +413,14 @@ describe('LeaveRequestsScreen', () => {
     await type(tree, REASON, 'Resa');
     await press(tree, t('leave.submit'));
     expect(requestLeave).toHaveBeenLastCalledWith({ studentId: 'c2', startDate: '2000-02-01', endDate: '2000-02-09', reason: 'Resa' });
+  });
+
+  it('forgets a last day the first is moved past, so it does not come back with the first', async () => {
+    tree = await render(LeaveRequestsScreen);
+    await pick(tree, TO, '2099-01-05');
+    await pick(tree, FROM, '2099-03-06');
+    await pick(tree, FROM, '2099-01-01');
+    expect([dayOf(tree, FROM), dayOf(tree, TO)]).toEqual(['2099-01-01', '2099-01-01']);
   });
 
   it("offers no first day before the child's today, and no last day before the first", async () => {

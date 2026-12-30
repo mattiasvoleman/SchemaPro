@@ -370,7 +370,11 @@ export default function GuardianPage() {
                   id="absence-date"
                   min={reportToday}
                   value={reportDate}
-                  onChange={(value) => setDate(value)}
+                  onChange={(value) => {
+                    setDate(value);
+                    // A last day the first is moved past is forgotten, so it does not come back when the first is moved back.
+                    setUntil((last) => (last !== null && value > last ? null : last));
+                  }}
                 />
               </FormField>
               <FormField id="absence-until" label={t("until")}>
@@ -507,7 +511,8 @@ export default function GuardianPage() {
           <PurgedNotice kind="ABSENCE_REPORTS" />
         </SectionCard>
 
-        <SectionCard id="leave-request" title={t("leaveTitle")} description={t("leaveBody")}>
+        {/* The report form's link lands here: clear of the sticky header. */}
+        <SectionCard id="leave-request" className="scroll-mt-20" title={t("leaveTitle")} description={t("leaveBody")}>
           {ofAgeNames.length > 0 ? (
             <p className="mb-4 text-sm text-muted-foreground">{t("leaveChildrenOfAge", { count: ofAgeNames.length, names: ofAgeNames.join(", ") })}</p>
           ) : null}

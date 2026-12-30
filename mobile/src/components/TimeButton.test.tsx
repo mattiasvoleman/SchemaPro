@@ -63,4 +63,16 @@ describe('TimeButton', () => {
     expect(tree.root.findAllByType(Modal)).toHaveLength(0);
     await act(async () => tree.unmount());
   });
+
+  it('keeps the minutes when another hour is tapped', async () => {
+    let tree!: Tree;
+    await act(async () => {
+      tree = TestRenderer.create(<Held />);
+    });
+    await press(tree, t('picker.fieldA11y', { label: 'Borta från', value: '08:00' }));
+    await press(tree, t('picker.minuteA11y', { minute: '45' }));
+    await press(tree, t('picker.hourA11y', { hour: '13' }));
+    expect(seen).toHaveBeenLastCalledWith('13:45');
+    await act(async () => tree.unmount());
+  });
 });

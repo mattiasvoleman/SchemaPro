@@ -618,12 +618,29 @@ describe("a report of several days (A1)", () => {
     expect(field("absence-until").value).toBe("2099-03-02");
   });
 
+  it("sends the times of a part of one day", async () => {
+    render(<GuardianPage />);
+    await userEvent.click(screen.getByRole("switch"));
+    await send();
+    expect(state.reportAbsence).toHaveBeenLastCalledWith({ studentId: "c-1", date: "2099-03-02", startTime: "08:00", endTime: "12:00", type: "SICK" });
+  });
+
   it("follows the first day when it is moved past the last", () => {
     render(<GuardianPage />);
     fireEvent.change(field("absence-until"), { target: { value: "2099-03-04" } });
     fireEvent.change(field("absence-date"), { target: { value: "2099-03-09" } });
     expect(field("absence-until").value).toBe("2099-03-09");
     expect(screen.queryByText("guardian.severalDays")).toBeNull();
+  });
+
+  it("forgets a last day the first is moved past, so it does not come back with the first", async () => {
+    render(<GuardianPage />);
+    fireEvent.change(field("absence-until"), { target: { value: "2099-03-04" } });
+    fireEvent.change(field("absence-date"), { target: { value: "2099-03-09" } });
+    fireEvent.change(field("absence-date"), { target: { value: "2099-03-02" } });
+    expect(field("absence-until").value).toBe("2099-03-02");
+    await send();
+    expect(state.reportAbsence).toHaveBeenLastCalledWith({ studentId: "c-1", date: "2099-03-02", type: "SICK" });
   });
 
   it("says the limit with the way to the leave form, which a child of age has not here", () => {

@@ -165,6 +165,11 @@ export function LeaveRequestsScreen(): React.JSX.Element {
   const startDate = startInput ?? today;
   // The last day follows the first where it would fall before it.
   const endDate = endInput !== null && endInput > startDate ? endInput : startDate;
+  // A last day the first is moved past is forgotten, so it does not come back when the first is moved back.
+  const pickFirstDay = useCallback((value: string): void => {
+    setStartDate(value);
+    setEndDate((last) => (last !== null && value > last ? null : last));
+  }, []);
 
   const contactMode: LeaveContactMode = policy.contact !== 'OFF' ? policy.contact : contactAsked ? 'REQUIRED' : 'OFF';
 
@@ -327,7 +332,7 @@ export function LeaveRequestsScreen(): React.JSX.Element {
                 </TouchableOpacity>
               ))}
             </View>
-            <DateButton label={t('leave.from')} value={startDate} min={today} onChange={setStartDate} />
+            <DateButton label={t('leave.from')} value={startDate} min={today} onChange={pickFirstDay} />
             <DateButton label={t('leave.to')} value={endDate} min={startDate} onChange={setEndDate} />
             {/* The school's minimum, in words, where the days are chosen. */}
             {policy.minDaysAhead !== null ? (

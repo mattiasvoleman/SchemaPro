@@ -164,7 +164,7 @@ export const en: Messages = {
     reportedDays_other: 'Absence reported for {count} school days.',
     alreadyReported_one: '{count} day was already reported and was not changed.',
     alreadyReported_other: '{count} days were already reported and were not changed.',
-    tooLong: 'A report covers at most five school days. If the absence is planned and longer, apply for leave. If the child is still ill, report again.',
+    tooLong: 'A report covers at most five school days. Planned absence that is longer is a leave request. If the pupil is still ill, report again.',
     noSchoolDay: 'There is no school day in the period.',
     alreadyAll: 'Every school day in the period is already reported.',
     reportFailed: 'The absence could not be reported.',

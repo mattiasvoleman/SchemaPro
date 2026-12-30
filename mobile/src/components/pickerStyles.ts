@@ -1,6 +1,6 @@
 import { makeStyles } from '../theme/ThemeContext';
 
-/** What the date and the time picker share: the field that opens them, the sheet over the screen and its buttons. Every target is at least 44 points. */
+/** What the date and the time picker share: the field that opens them, the sheet over the screen and its buttons. Every target is at least 44 points tall; across, the calendar's seven days are narrower than that on a screen 320 points wide (about 38). */
 export const usePickerStyles = makeStyles((c) => ({
   label: { color: c.textMuted, fontSize: 12, marginBottom: 6, marginTop: 10 },
   field: {

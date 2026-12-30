@@ -36,7 +36,7 @@
       "ABSENCE_ONLY_REPORTER": "Bara den som anmälde frånvaron kan ta bort anmälan.",
       "ABSENCE_REPORT_NOT_FOUND": "Frånvaroanmälan finns inte längre.",
       "ABSENCE_REPORT_NO_SCHOOL_DAY": "Det finns ingen skoldag i perioden.",
-      "ABSENCE_REPORT_TOO_LONG": "En anmälan gäller högst {max} skoldagar. Är frånvaron planerad och längre ansöker du om ledighet. Är barnet fortfarande sjukt anmäler du igen.",
+      "ABSENCE_REPORT_TOO_LONG": "En anmälan gäller högst {max} skoldagar. Planerad frånvaro som är längre är en ledighetsansökan. Är eleven fortfarande sjuk anmäler du igen.",
       "ABSENCE_STATS_TOO_SLOW": "Statistiken tog för lång tid att räkna fram just nu. Försök igen om en stund, eller välj en kortare period.",
       "ABSENCE_WATCH_LIMIT_NOT_FOUND": "Gränsen finns inte.",
       "ACADEMIC_YEAR_ENDS_TOO_LATE": "Läsåret fortsätter i {name} och måste sluta innan det börjar ({date}).",

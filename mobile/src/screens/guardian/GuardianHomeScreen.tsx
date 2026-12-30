@@ -94,6 +94,11 @@ export function GuardianHomeScreen(): React.JSX.Element {
   const reportDate = date ?? todayFor(selectedChild);
   const reportUntil = until !== null && until > reportDate ? until : reportDate;
   const several = reportUntil > reportDate;
+  // A last day the first is moved past is forgotten, so it does not come back when the first is moved back.
+  const pickFirstDay = useCallback((value: string): void => {
+    setDate(value);
+    setUntil((last) => (last !== null && value > last ? null : last));
+  }, []);
   const router = useRouter();
   // A child of age applies for their own leave: no way there from their report.
   const mayApplyForLeave = children.some((child) => child.id === selectedChild && !child.ofAge);
@@ -219,7 +224,7 @@ export function GuardianHomeScreen(): React.JSX.Element {
                 ))}
               </View>
 
-              <DateButton label={t('guardian.from')} value={reportDate} min={todayFor(selectedChild)} onChange={setDate} />
+              <DateButton label={t('guardian.from')} value={reportDate} min={todayFor(selectedChild)} onChange={pickFirstDay} />
               <DateButton label={t('guardian.until')} value={reportUntil} min={reportDate} onChange={setUntil} />
               <Text style={styles.hint}>{t('guardian.spanHint')}</Text>
               {mayApplyForLeave ? (
@@ -238,7 +243,7 @@ export function GuardianHomeScreen(): React.JSX.Element {
                       accessibilityRole="button"
                       accessibilityState={{ selected: partOfDay === part }}
                       onPress={() => setPartOfDay(part)}
-                      style={[styles.chip, partOfDay === part && styles.chipActive]}
+                      style={[styles.chip, styles.dayChip, partOfDay === part && styles.chipActive]}
                     >
                       <Text style={[styles.chipText, partOfDay === part && styles.chipTextActive]}>
                         {part ? t('guardian.partOfDay') : t('guardian.wholeDay')}
@@ -371,6 +376,7 @@ const useStyles = makeStyles((c) => ({
   link: { minHeight: 44, justifyContent: 'center', alignSelf: 'flex-start' },
   linkText: { color: c.text, fontWeight: '600', textDecorationLine: 'underline' },
   dayPart: { marginTop: 10 },
+  dayChip: { minHeight: 44, justifyContent: 'center' },
   times: { flexDirection: 'row', gap: 8 },
   time: { flex: 1 },
   submit: {

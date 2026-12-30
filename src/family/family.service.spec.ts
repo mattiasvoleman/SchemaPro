@@ -606,6 +606,12 @@ describe('FamilyService', () => {
       expect(tx.absenceReport.createManyAndReturn).toHaveBeenCalledTimes(1);
     });
 
+    it('counts the period’s school days against the limit, also those reported already', async () => {
+      tx.absenceReport.findMany.mockResolvedValue([{ date: at('2026-08-24') }]);
+      await expect(service.createAbsenceReport(several({ date: '2026-08-24', endDate: '2026-08-31' }) as any, guardianUser())).rejects.toMatchObject(code('ABSENCE_REPORT_TOO_LONG'));
+      expect(tx.absenceReport.createManyAndReturn).not.toHaveBeenCalled();
+    });
+
     it('looks at 31 calendar days at most, and refuses a longer period before reading anything', async () => {
       tx.schoolBreak.findMany.mockResolvedValue([lov('2026-10-01', '2026-10-28')]);
       await service.createAbsenceReport(several({ date: '2026-09-30', endDate: '2026-10-30' }) as any, guardianUser());
