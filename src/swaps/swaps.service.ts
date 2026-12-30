@@ -1229,7 +1229,7 @@ export class SwapsService {
 
       // As a hand edit: the rows the moves wrote in Direkt may stand on those of a lesson parked by hand, and so may those of a parked lesson the brick put back (the page says this answer's
       // warnings and not the laid lesson's). A run's moves are no one's hand.
-      if (run === undefined && (propagatedLessons > 0 || laid !== undefined) && leader.school._count.masterLessons > 0) {
+      if (run === undefined && mode !== 'DRAFT' && (propagatedLessons > 0 || laid !== undefined) && leader.school._count.masterLessons > 0) {
         const written = [...moves.map((move) => move.lessonId), ...(laid ? [laid.lesson.id] : [])];
         warnings.push(...(await parkedRowsWarnings(tx, user, { academicYearId: leader.academicYearId, movedLessonIds: written })));
       }

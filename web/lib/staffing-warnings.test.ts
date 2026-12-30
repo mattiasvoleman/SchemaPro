@@ -4,7 +4,7 @@ import { ApiError } from "@/lib/api";
 import type { MessageLookup } from "@/lib/engine-message";
 import en from "@/messages/en.json";
 import sv from "@/messages/sv.json";
-import { STAFFING_CODES, refusalText, savedToast, staffingRefusal, warningText } from "./staffing-warnings";
+import { STAFFING_CODES, refusalText, savedToast, staffingRefusal, warningSentences, warningText } from "./staffing-warnings";
 
 const toasts = vi.hoisted(() => ({ success: vi.fn(), warning: vi.fn() }));
 vi.mock("sonner", () => ({ toast: toasts }));
@@ -188,5 +188,57 @@ describe("savedToast", () => {
     expect(title).toBe("Vikarie tillsatt");
     expect(options.description).toContain('"role":"SUBSTITUTE"');
     expect(options.duration).toBeGreaterThan(4000);
+  });
+});
+
+describe("the three sentences of a toast, and the explanation of a parked lesson", () => {
+  const t = createTranslator({ locale: "sv", messages: sv, namespace: "engineMessages" }) as unknown as MessageLookup;
+  const more = (count: number) => `och ${count} till`;
+  const why = "brädet visar dess tid som ledig";
+  const parked = (lesson: string, explain?: "yes" | "no", kind = "GROUP") => ({
+    code: "PARKED_ROWS_MET",
+    params: { kind, lesson, count: 2, date: "2026-08-17", ...(explain ? { explain } : {}) },
+  });
+  const other = (subject: string) => ({ code: "STAFF_TEACHER_NOT_QUALIFIED", params: { role: "LEAD", subject, grades: "5" } });
+  const said = (warnings: Parameters<typeof warningSentences>[2]) => warningSentences(t, more, warnings);
+
+  it("gives the explaining sentence the third place when three others stand before it, and counts the rest as before", () => {
+    const texts = said([other("Bild"), other("Musik"), other("Slöjd"), parked("Idrott · 7A", "yes")]);
+    expect(texts).toHaveLength(4);
+    expect(texts[0]).toContain("Bild");
+    expect(texts[1]).toContain("Musik");
+    expect(texts[2]).toContain(why);
+    expect(texts[3]).toBe("och 1 till");
+  });
+
+  it("does the same of four parked sentences where the one that explains comes last", () => {
+    const texts = said([parked("Bild · 7A", "no"), parked("Musik · 7A", "no"), parked("Slöjd · 7A", "no"), parked("Idrott · 7A", "yes")]);
+    expect(texts.slice(0, 3).map((text) => text.includes(why))).toEqual([false, false, true]);
+    expect(texts[2]).toContain("Idrott · 7A");
+    expect(texts[3]).toBe("och 1 till");
+  });
+
+  it("moves nothing when one of the three already explains, or when nothing is cut", () => {
+    const kept = said([parked("Bild · 7A", "yes"), parked("Musik · 7A", "no"), parked("Slöjd · 7A", "no"), parked("Idrott · 7A", "yes")]);
+    expect(kept[2]).toContain("Slöjd · 7A");
+    const all = said([other("Bild"), parked("Idrott · 7A", "yes"), other("Musik")]);
+    expect(all).toHaveLength(3);
+    expect(all[2]).toContain("Musik");
+  });
+
+  it.each([
+    ["the one that explains first", ["yes", "no"] as const],
+    ["the one that explains last", ["no", "yes"] as const],
+  ])("makes one sentence of two that differ only in the explanation, the one that explains: %s", (_case, order) => {
+    const texts = said([parked("Idrott · 7A + 7B", order[0]), other("Bild"), parked("Idrott · 7A + 7B", order[1])]);
+    expect(texts).toHaveLength(2);
+    expect(texts[0]).toContain(why);
+    expect(texts[1]).toContain("Bild");
+  });
+
+  it("reads a sentence from an older gateway, without `explain`, as one that explains", () => {
+    const texts = said([other("Bild"), other("Musik"), other("Slöjd"), parked("Idrott · 7A")]);
+    expect(texts[2]).toContain(why);
+    expect(said([parked("Idrott · 7A"), parked("Idrott · 7A", "no")])).toHaveLength(1);
   });
 });
