@@ -26,10 +26,16 @@ export interface MovedFrom {
 export const NOT_MOVED: MovedFrom = { movedFromDate: null, movedFromStartsAt: null, movedFromEndsAt: null, movedFromRoomId: null };
 
 /**
- * The same in the SET list of a raw UPDATE, for the writers that give a row its lesson's time (a template change and a publication, propagate-template.ts;
- * a restore of a version, restore-calendar.ts): a row that stands on its lesson's time again is not moved. A writer that leaves the time leaves the columns.
+ * For the SET list of a raw UPDATE of `"CalendarLessons" c`, in the writers that give a row its lesson's time (a template change and a publication, propagate-template.ts; a restore of
+ * a version, restore-calendar.ts). `date` is the day the statement writes. A row written on the day it was moved from stands on its lesson's time again and is not moved. A row written on
+ * another day (a change on a Direct school writes the hour where the row stands) stays moved from there: the publication lays no second lesson on the day it left. A writer that leaves
+ * the time leaves the columns.
  */
-export const CLEAR_MOVED_FROM = Prisma.sql`"movedFromDate" = NULL, "movedFromStartsAt" = NULL, "movedFromEndsAt" = NULL, "movedFromRoomId" = NULL`;
+export const clearMovedFromOn = (date: Prisma.Sql) => Prisma.sql`
+  "movedFromDate" = CASE WHEN c."movedFromDate" = ${date} THEN NULL ELSE c."movedFromDate" END,
+  "movedFromStartsAt" = CASE WHEN c."movedFromDate" = ${date} THEN NULL ELSE c."movedFromStartsAt" END,
+  "movedFromEndsAt" = CASE WHEN c."movedFromDate" = ${date} THEN NULL ELSE c."movedFromEndsAt" END,
+  "movedFromRoomId" = CASE WHEN c."movedFromDate" = ${date} THEN NULL ELSE c."movedFromRoomId" END`;
 
 /** The four columns of `lesson` once it stands from `startsAt` to `endsAt`. */
 export function movedFromAfter(lesson: StandingLesson, to: { startsAt: Date; endsAt: Date }): MovedFrom {

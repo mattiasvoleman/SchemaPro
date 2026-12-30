@@ -21,7 +21,7 @@ import {
 } from './lesson-teacher-rows';
 import { DAY_WEIGHT, dayWorkOf, reconcilableRowsSql, standingDays, standsAt, twinsOf, type Arrival } from './propagate-template';
 import { isoWeekday } from './publish-days';
-import { CLEAR_MOVED_FROM } from './moved-from';
+import { clearMovedFromOn } from './moved-from';
 
 /**
  * ÅTERSTÄLLNING I DIREKT: VAD SOM HÄNDER MED DE PUBLICERADE LEKTIONERNA (E9, g520 M-3, g522 M-4 och M-5).
@@ -616,7 +616,7 @@ export async function moveRows(
     await tx.$executeRaw(Prisma.sql`
       UPDATE "CalendarLessons" c
          SET "date" = u."date", "startsAt" = u."startsAt", "endsAt" = u."endsAt", "roomId" = NULLIF(u."roomId", '')::uuid,
-             ${CLEAR_MOVED_FROM}, "updatedAt" = ${new Date().toISOString()}::timestamptz
+             ${clearMovedFromOn(Prisma.sql`u."date"`)}, "updatedAt" = ${new Date().toISOString()}::timestamptz
         FROM unnest(
                ${writes.map((write) => write.id)}::uuid[],
                ${writes.map((write) => write.date)}::date[],

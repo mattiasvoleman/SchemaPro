@@ -29,7 +29,7 @@ import {
 } from './lesson-teacher-rows';
 import { reapplyActiveBatches } from '../publication/cancellation-batches.service';
 import { keptOffRows } from '../cover/cover-decisions';
-import { CLEAR_MOVED_FROM } from './moved-from';
+import { clearMovedFromOn } from './moved-from';
 
 /**
  * THE ONE RULE BY WHICH A TEMPLATE CHANGE MOVES THE CALENDAR.
@@ -616,7 +616,7 @@ function takenDays(rows: readonly AheadRow[], days: readonly string[], away: rea
  * SEQUENCE, is made from this column (calendar-feed/ics.ts: "written on the API's clock by whatever moves or cancels it"), and a transaction that has been open for the judge, the
  * locks and the reads of a long edit would otherwise stamp a move with a time before the cancellation another writer committed meanwhile.
  *
- * Every row written here gets its lesson's time, so it is no longer marked as moved for its date (CLEAR_MOVED_FROM).
+ * Every row written here gets its lesson's time; one written on the day it was moved from is no longer marked as moved (clearMovedFromOn).
  *
  *  - 'update': the date, the clock and the room on every row. Without `keepRooms` the room is the template's (a slot that moved); with it (an edit that moved nothing,
  *    only the rows that have come apart) the room is left alone.
@@ -641,7 +641,7 @@ async function writeRows(
       await tx.$executeRaw(Prisma.sql`
         UPDATE "CalendarLessons" c
            SET "date" = v."date", "startsAt" = v."startsAt", "endsAt" = v."endsAt",
-               "roomId" = ${mode.keepRooms ? Prisma.sql`c."roomId"` : Prisma.sql`${mode.roomId}::uuid`}, ${CLEAR_MOVED_FROM}, "updatedAt" = ${stamp}::timestamptz
+               "roomId" = ${mode.keepRooms ? Prisma.sql`c."roomId"` : Prisma.sql`${mode.roomId}::uuid`}, ${clearMovedFromOn(Prisma.sql`v."date"`)}, "updatedAt" = ${stamp}::timestamptz
           FROM unnest(${ids}::uuid[], ${dates}::date[], ${starts}::timestamptz[], ${ends}::timestamptz[]) AS v("id", "date", "startsAt", "endsAt")
          WHERE c."id" = ANY(${ids}::uuid[]) AND c."id" = v."id"
       `);
@@ -658,7 +658,7 @@ async function writeRows(
              "note" = CASE WHEN v."cause" IS NULL THEN c."note" ELSE v."note" END,
              "cancelCause" = CASE WHEN v."cause" IS NULL THEN c."cancelCause" ELSE v."cause"::"LessonCancelCause" END,
              "teachersWhenLeft" = CASE WHEN v."keeps" THEN ${mode.kept}::jsonb ELSE c."teachersWhenLeft" END,
-             ${CLEAR_MOVED_FROM},
+             ${clearMovedFromOn(Prisma.sql`v."date"`)},
              "updatedAt" = ${stamp}::timestamptz
         FROM unnest(${ids}::uuid[], ${dates}::date[], ${starts}::timestamptz[], ${ends}::timestamptz[], ${follows}::boolean[], ${causes}::text[], ${notes}::text[], ${chunk.map((row) => row.keeps)}::boolean[])
              AS v("id", "date", "startsAt", "endsAt", "follows", "cause", "note", "keeps")

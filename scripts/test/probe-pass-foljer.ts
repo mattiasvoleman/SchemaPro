@@ -41,6 +41,7 @@
 //   pf-K  ett tillfälle på ett datum lektionen inte går (flyttat av en klasslärare): ångrandet ger exakt dem beslutet tog bort (K1c, K2c), och ett släpp följer inte
 //   pf-V  ett pass flyttat inom dagen (CalendarLessons.movedFrom*) ställs in eller får vikarie och släpps: det står kvar på den nya tiden och minns den gamla, en ändring av
 //         lektionen som inte flyttar något lämnar det, och när lektionens tid skrivs på det är det inte längre flyttat
+//   pf-W  ett pass flyttat till en annan dag: ändras lektionens tid och läggs kalendern ut igen, får klassen ingen andra lektion på den gamla dagen
 //
 // När alla beslut är ångrade och passet är återställt har det samma lärare som ett pass utan beslut hade haft: lektionens lärare nu. Samma regel prövas utan databas på
 // slumpade följder i src/cover/held-undo.twin.spec.ts, som också säger vilka två fall den inte gäller.
@@ -696,6 +697,21 @@ async function scenarios(services: Services, mode: Mode): Promise<void> {
       [iso(after.date), after.startsAt.getTime() - row.startsAt.getTime(), after.movedFromDate, after.movedFromStartsAt, after.movedFromEndsAt, after.movedFromRoomId],
       [dateOf(1, 1), 2 * 3_600_000, null, null, null, null],
       'the lesson’s new hour is written on the pass, and it is not moved any more',
+    );
+  });
+
+  await check(`${mode} pf-W: ett pass flyttat till en annan dag får ingen andra lektion på den gamla när lektionens tid ändras och kalendern läggs ut igen`, async () => {
+    const s = await smallSchool(services, 'vg', mode, [['A', null]]);
+    const row = await s.rowAt(0, 1);
+    await movedTo(row.id, 1);
+    await services.masters.update(s.ids[0]!, { startTime: '10:00', endTime: '11:00' } as never, s.admin);
+    await s.publish();
+    if (mode === 'DIRECT') await services.publications.legacyPublish({ academicYearId: s.year.id, fromDate: YEAR_START, toDate: PUBLISHED_TO } as never, s.admin);
+    const week = await owner.calendarLesson.findMany({ where: { masterLessonId: s.ids[0]!, date: { gte: day(dateOf(1, 1)), lte: day(dateOf(5, 1)) } }, orderBy: { startsAt: 'asc' } });
+    // Direkt writes the hour on the pass where it stands, so it is still moved from the Monday; a publication in Utkast lays it on the Monday again.
+    assert.deepEqual(
+      week.map((pass) => [pass.id, iso(pass.date), pass.movedFromDate && iso(pass.movedFromDate)]),
+      mode === 'DIRECT' ? [[row.id, dateOf(2, 1), dateOf(1, 1)]] : [[row.id, dateOf(1, 1), null]],
     );
   });
 
