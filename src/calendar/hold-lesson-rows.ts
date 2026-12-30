@@ -92,8 +92,14 @@ export interface AheadRow {
   id: string;
   date: Date;
   startsAt: Date;
+  endsAt: Date;
   roomId: string | null;
   note: string | null;
+  /** Where the lesson stood before it was moved for its date (moved-from.ts, movedRowUnder); all null: not moved. */
+  movedFromDate: Date | null;
+  movedFromStartsAt: Date | null;
+  movedFromEndsAt: Date | null;
+  movedFromRoomId: string | null;
   teachers: { teacherId: string; role: string }[];
   _count: { lessonLogs: number };
   /** SCHEDULED and without attendance (reconcilableLessons, which also asks that it has not begun). */
@@ -116,9 +122,27 @@ export async function readRowsAhead(tx: PrismaClient, masterLessonIds: readonly 
   const ids = [...byLesson.keys()];
   for (let at = 0; at < ids.length; at += AHEAD_CHUNK) {
     const rows = await tx.$queryRaw<
-      Array<{ id: string; masterLessonId: string; date: string; startsAt: Date; status: string; roomId: string | null; note: string | null; logs: number; attended: boolean; teacherIds: string[]; roles: string[] }>
+      Array<{
+        id: string;
+        masterLessonId: string;
+        date: string;
+        startsAt: Date;
+        endsAt: Date;
+        status: string;
+        roomId: string | null;
+        note: string | null;
+        movedFromDate: string | null;
+        movedFromStartsAt: Date | null;
+        movedFromEndsAt: Date | null;
+        movedFromRoomId: string | null;
+        logs: number;
+        attended: boolean;
+        teacherIds: string[];
+        roles: string[];
+      }>
     >`
-      SELECT c."id", c."masterLessonId", c."date"::text AS "date", c."startsAt", c."status"::text AS "status", c."roomId", c."note",
+      SELECT c."id", c."masterLessonId", c."date"::text AS "date", c."startsAt", c."endsAt", c."status"::text AS "status", c."roomId", c."note",
+             c."movedFromDate"::text AS "movedFromDate", c."movedFromStartsAt", c."movedFromEndsAt", c."movedFromRoomId",
              (SELECT count(*)::int FROM "LessonLogs" l WHERE l."calendarLessonId" = c."id") AS "logs",
              EXISTS (SELECT 1 FROM "AttendanceRecords" a WHERE a."calendarLessonId" = c."id") AS "attended",
              ARRAY(SELECT t."teacherId"::text FROM "CalendarLessonTeachers" t WHERE t."calendarLessonId" = c."id" ORDER BY t."teacherId") AS "teacherIds",
@@ -131,8 +155,13 @@ export async function readRowsAhead(tx: PrismaClient, masterLessonIds: readonly 
         id: row.id,
         date: new Date(`${row.date}T00:00:00.000Z`),
         startsAt: row.startsAt,
+        endsAt: row.endsAt,
         roomId: row.roomId,
         note: row.note,
+        movedFromDate: row.movedFromDate === null ? null : new Date(`${row.movedFromDate}T00:00:00.000Z`),
+        movedFromStartsAt: row.movedFromStartsAt,
+        movedFromEndsAt: row.movedFromEndsAt,
+        movedFromRoomId: row.movedFromRoomId,
         teachers: row.teacherIds.map((teacherId, index) => ({ teacherId, role: row.roles[index]! })),
         _count: { lessonLogs: row.logs },
         reconcilable: row.status === 'SCHEDULED' && !row.attended,

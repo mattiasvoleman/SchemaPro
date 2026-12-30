@@ -13,6 +13,7 @@ import {
   type MovedLesson,
   type TemplateFields,
 } from './restore-calendar';
+import { NOT_MOVED } from './moved-from';
 
 const A = '00000000-0000-4000-8000-00000000000a';
 const B = '00000000-0000-4000-8000-00000000000b';
@@ -297,6 +298,7 @@ describe('planMoves: where the rows of a lesson that was moved go', () => {
     endsAt: new Date(`${date}T08:00:00Z`),
     roomId: 'room-1',
     teachers: [{ teacherId: 'teacher-1', role: 'LEAD' }],
+    ...NOT_MOVED,
     ...over,
   });
 

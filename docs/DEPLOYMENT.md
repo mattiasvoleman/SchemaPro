@@ -9791,3 +9791,46 @@ A pupil of age has no absence form, on the web or in the app, and their guardian
 ### 64.5 Tests
 
 Sections 33, 35 and 127 of `scripts/test/rls-policies.sql`; `src/family/family.service.spec.ts`; `test/portal.e2e-spec.ts`; the guardian page's test on the web and `schoolDay.test.tsx` in the app.
+
+## 65. A lesson moved for its date remembers where it stood (omgång 21, V1a)
+
+### 65.1 What it is
+
+`CalendarLessons` gets `movedFromDate`, `movedFromStartsAt`, `movedFromEndsAt` and `movedFromRoomId`: the date, hours and room a lesson had before it was first moved for its date. Empty: it is not moved. The first move sets them, later moves leave them, and a move back to the same date and hours clears them; a change of room alone sets nothing. A room deleted afterwards leaves `movedFromRoomId` empty and the rest as it was.
+
+The class teacher's published move writes them. Whatever has to know that a lesson was moved asks them and not `ClassTeacherChanges`. No route, screen or feed shows them yet. The schedule maker's own move of one dated lesson is V1b.
+
+**What becomes of a moved lesson when its lesson of the grundschema is written** is one rule (`movedRowUnder`, `src/calendar/moved-from.ts`), for a change on a Direct school, a publication, a restore of a version and a cancellation that is taken back. A moved lesson stands as long as the lesson of the grundschema stands where it was moved from.
+
+1. The weekday, start and end it was moved from are still the lesson's: it keeps its day, its hours and the columns. A new room reaches it only if it stands in the lesson's old room, and `movedFromRoomId` likewise; teachers follow as on any lesson.
+2. Otherwise it goes to the lesson's new place in the week it was moved **from**, and the columns are cleared.
+3. If that place has passed, or a publication may not write its date (it lies outside the part of the year being published), it stays where it is, still moved.
+4. If the lesson has no day that week any more (its weeks, its first or last date, a lov), it is taken as any other lesson would be, and counted as day work that is lost.
+
+In a publication a moved lesson that stays is also asked about its **own** date, as any date the publication writes: in a lov or a closed class it is taken, and where the teacher or the room is blocked then it is cancelled. This happens only to lessons the publication writes anyway.
+
+**Known limit.** The dates point 3 lets a publication write are those of the published part (segment) the row stands in, not the window of the publication. A lesson moved to another week across two published parts therefore stays even when the whole year is published, and keeps an hour the grundschema may no longer have. Only the class teacher's occasion move takes a lesson to another week.
+
+A change that moves nothing on a lesson that has drifted from its template (`onlyDrift`) is as before. A cancellation that is taken back leaves a lesson that stays in the room it was cancelled in, and a publication lays no second lesson on the day one was moved from, nor on the grundschema's weekday of that week.
+
+A schedule change before this release wrote the grundschema's hours on a moved lesson where it stood: a change of room turned a lesson moved to Thursday at 13:00 into Thursday at the old hour, at a time nobody had checked. It no longer does.
+
+A moved lesson that is cancelled stays cancelled by a publication as before. The statements that fill the columns for moves already published take the date of a lesson's **first** move, also where it was moved back and out again in between.
+
+### 65.2 Deploy order and operations
+
+**Run the migration before the merge** (§20.2). `20270416090000_en_flyttad_lektion_minns_var_den_stod` adds the four columns, a check (date and both hours, or none of the four), a foreign key to `Rooms` that empties `movedFromRoomId` alone when the room goes, and two partial indexes. It then fills the rows of the moves already published: each moved lesson that still stands where its last published move put it gets the date, hours and room its first one found. `CalendarLessons` is locked `ACCESS EXCLUSIVE` and `Rooms` `SHARE ROW EXCLUSIVE` until the file commits; both are taken `NOWAIT` in a loop with a 30 s ceiling, and if they are not free the file stops with nothing changed (`prisma migrate resolve --rolled-back 20270416090000_en_flyttad_lektion_minns_var_den_stod`, then deploy again).
+
+The API after the release names the columns whenever it reads a calendar lesson, and without them answers `42703`; the API before it does not know them and keeps working.
+
+Before: `prisma migrate status` lists it as pending, although `20270417090000` and `20270418090000`, later by name, may be in the database already; `migrate deploy` applies it all the same, and it changes nothing they made. The file's sha256, which Prisma records, is `3b703b2f6e7eeb468eedb78f70921a9ec41650abcd77cc494c99b7687a6b56b5`. After: `SELECT column_name FROM information_schema.columns WHERE table_name = 'CalendarLessons' AND column_name LIKE 'movedFrom%'` gives four rows.
+
+**After the deploy, run the read query in the migration's header** (between the `läsfråga` marks, without the comment signs). Between the migration and the deploy the old API can publish a class teacher's move without the columns, or move a lesson back without clearing them. `0` and `0` are expected. Anything else: run the two statements between the `ifyllnad` marks again; they change no row that is already right.
+
+### 65.3 Rolling back
+
+Revert the API first. The moved lessons keep their new hours, and the reverted API reads the class teacher's records as before, so the columns may stay. To take them out: `ALTER TABLE "CalendarLessons" DROP COLUMN "movedFromDate", DROP COLUMN "movedFromStartsAt", DROP COLUMN "movedFromEndsAt", DROP COLUMN "movedFromRoomId"` (the check, the key and the indexes go with them), and `DELETE FROM "_prisma_migrations" WHERE migration_name = '20270416090000_en_flyttad_lektion_minns_var_den_stod'` if the file is to run again.
+
+### 65.4 Tests
+
+`scripts/test/probe-klasslarare.ts` (kl-y, kl-z), through the services and a real database, in a database job: a move, a second one, back, a new publication over the week, the migration's own statements and query (read from the file), the deleted room and the check; a change of room on a lesson moved to another day. In the same jobs, one for each path that writes or reads the columns beyond that: `probe-pass-foljer.ts` (pf-V: a change of the grundschema and a publication, and a moved lesson that is cancelled or given a vikarie and released; pf-W and pf-M: the four cases of the rule above on a Direct school and on a Utkast school, a restore, a cancellation that is taken back and judged by the template published for the day the lesson was moved from, the publication's window, a room of the day saved while the lesson is changed, the room a lesson that goes back gets), `probe-utkast-antagande.ts` (tv) and `probe-aterstallning-direkt.ts` (t14b, t14c). `src/calendar/moved-from.spec.ts`.

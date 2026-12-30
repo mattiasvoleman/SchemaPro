@@ -89,11 +89,15 @@
  */
 import { strict as assert } from 'node:assert';
 import { randomUUID } from 'node:crypto';
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
 import { Prisma } from '@prisma/client';
 import { Client } from 'pg';
 import { Role } from '../../src/auth/enums/role.enum';
 import type { AuthenticatedUser } from '../../src/auth/interfaces/authenticated-user.interface';
 import { CalendarLessonsService } from '../../src/calendar/calendar-lessons.service';
+import { CalendarService } from '../../src/calendar/calendar.service';
+import { dayOperationsOf } from '../../src/calendar/lost-day-operations';
 import { MasterLessonsService } from '../../src/calendar/master-lessons.service';
 import { MassEditService } from '../../src/calendar/mass-edit.service';
 import { LessonSplitService } from '../../src/calendar/lesson-split.service';
@@ -2115,4 +2119,117 @@ export async function klasslarareChecks(owner: Client, api: PrismaService, marke
     await clearDrafts();
   });
 
+  await check('(kl-y) a lesson moved for its day keeps where it stood: through a second move and back, against a new generation, and the migration’s statements fill what an older API left out', async () => {
+    const migration = readFileSync(join(__dirname, '../../prisma/migrations/20270416090000_en_flyttad_lektion_minns_var_den_stod/migration.sql'), 'utf8');
+    const block = (name: string): string => migration.slice(migration.indexOf(`-- >>> ${name}\n`), migration.indexOf(`-- <<< ${name}\n`));
+    const fill = block('ifyllnad');
+    const question = block('läsfråga').split('\n').slice(1).map((line) => line.replace(/^-- ?/, '')).join('\n');
+    const asked = async () => {
+      const row = (await owner.query<{ utanKolumner: string; tillbakaMenMarkta: string }>(question)).rows[0]!;
+      return [Number(row.utanKolumner), Number(row.tillbakaMenMarkta)];
+    };
+
+    // A week of its own, with a Wednesday lesson in a room of its own.
+    const weekStart = await plus(monday, 35);
+    const [tue, wed, thu, fri] = [await plus(weekStart, 1), await plus(weekStart, 2), await plus(weekStart, 3), await plus(weekStart, 4)];
+    const old = await roomOf('Sal 9');
+    const series = await master(engelska, g4a, old, karin, 3, '08:00', '08:45');
+    const lesson = await dated(series, engelska, g4a, old, karin, wed, '08:00', '08:45');
+    const stands = async () =>
+      one<{ date: string; roomId: string | null; fromDate: string | null; from: string | null; to: string | null; fromRoom: string | null }>(
+        `SELECT date::text, "roomId", "movedFromDate"::text AS "fromDate", to_char("movedFromStartsAt" AT TIME ZONE 'Europe/Stockholm', 'YYYY-MM-DD HH24:MI') AS "from",
+                to_char("movedFromEndsAt" AT TIME ZONE 'Europe/Stockholm', 'HH24:MI') AS "to", "movedFromRoomId" AS "fromRoom" FROM "CalendarLessons" WHERE id = $1`,
+        [lesson],
+      );
+    const move = async (from: string, targetDate: string, targetStart: string, targetEnd: string, targetRoomId: string) => {
+      const version = (await occasion(lesson, from)).version;
+      const made = await teacherService.create(g4a, { kind: 'OCCASION_MOVE', calendarLessonId: lesson, baseVersion: version, targetDate, targetStart, targetEnd, targetRoomId }, karin);
+      assert.deepEqual((await adminService.publish(g4a, [made.id], sara)).outcomes, [{ id: made.id, outcome: 'PUBLISHED' }]);
+    };
+    const moved = async () => (await api.withRls(sara, (tx) => dayOperationsOf(tx, [lesson]))).get(lesson)!.dayMoved;
+    const origin = { fromDate: wed, from: `${wed} 08:00`, to: '08:45', fromRoom: old };
+
+    assert.equal(await moved(), false);
+    await move(wed, thu, '11:00', '11:45', sal1);
+    assert.deepEqual(await stands(), { date: thu, roomId: sal1, ...origin });
+    await move(thu, tue, '11:00', '11:45', sal2);
+    assert.deepEqual(await stands(), { date: tue, roomId: sal2, ...origin }, 'the second move leaves where it first stood');
+    assert.equal(await moved(), true);
+
+    // A second lesson moved by the day operations’ own write, with no record of the move beside it (the schedule maker’s move writes none): the columns alone hold its day.
+    const otherSeries = await master(engelska, g4a, old, karin, 3, '10:30', '11:00');
+    const other = await dated(otherSeries, engelska, g4a, old, karin, wed, '10:30', '11:00');
+    await api.withRls(sara, async (tx) => {
+      const row = (await tx.calendarLesson.findUniqueOrThrow({ where: { id: other } }));
+      const day = 86_400_000;
+      await calendar.moveIn(tx, row, { date: thu, startsAt: new Date(row.startsAt.getTime() + day), endsAt: new Date(row.endsAt.getTime() + day), roomId: row.roomId });
+    });
+    assert.equal((await api.withRls(sara, (tx) => dayOperationsOf(tx, [other]))).get(other)!.dayMoved, true);
+
+    // The week laid again: the Wednesday has had both its lessons, and no second one of either is laid.
+    await new CalendarService(api).publish({ academicYearId: year, fromDate: weekStart, toDate: fri }, sara);
+    const inWeek = async (of: string) =>
+      (await all<{ date: string }>(`SELECT date::text FROM "CalendarLessons" WHERE "masterLessonId" = $1 AND date BETWEEN $2 AND $3 ORDER BY date`, [of, weekStart, fri])).map((row) => row.date);
+    assert.deepEqual(await inWeek(series), [tue]);
+    assert.deepEqual(await inWeek(otherSeries), [thu]);
+
+    // What an API from before the columns leaves: a published move and nothing on the row. The statements fill it as the move would have, and only it.
+    await owner.query(fill);
+    assert.deepEqual(await asked(), [0, 0]);
+    await owner.query(`UPDATE "CalendarLessons" SET "movedFromDate" = NULL, "movedFromStartsAt" = NULL, "movedFromEndsAt" = NULL, "movedFromRoomId" = NULL WHERE id = $1`, [lesson]);
+    assert.deepEqual(await asked(), [1, 0]);
+    await owner.query(fill);
+    assert.deepEqual(await stands(), { date: tue, roomId: sal2, ...origin });
+    assert.deepEqual(await asked(), [0, 0]);
+    const versions = () => all<{ id: string; xmin: string }>(`SELECT id, xmin::text FROM "CalendarLessons" WHERE "schoolId" = $1 ORDER BY id`, [s]);
+    const before = await versions();
+    await owner.query(fill);
+    assert.deepEqual(await versions(), before, 'run again, the statements write no row');
+
+    // Moved back by a move: the trace goes, and the day is as any other.
+    await move(tue, wed, '08:00', '08:45', old);
+    assert.deepEqual(await stands(), { date: wed, roomId: old, fromDate: null, from: null, to: null, fromRoom: null });
+    assert.equal(await moved(), false);
+    assert.deepEqual(await asked(), [0, 0]);
+    // Moved back by an API from before the columns: the clock is the old one and the columns are not taken off. The statements take them off.
+    await move(wed, thu, '11:00', '11:45', sal1);
+    await owner.query(`UPDATE "CalendarLessons" SET date = "movedFromDate", "startsAt" = "movedFromStartsAt", "endsAt" = "movedFromEndsAt", "roomId" = "movedFromRoomId" WHERE id = $1`, [lesson]);
+    assert.deepEqual(await asked(), [0, 1]);
+    await owner.query(fill);
+    assert.deepEqual([(await stands()).fromDate, await asked()], [null, [0, 0]]);
+
+    // The room before the move goes with the room; the day and the clock stay.
+    await move(wed, thu, '11:00', '11:45', sal1);
+    await owner.query(`DELETE FROM "Rooms" WHERE id = $1`, [old]);
+    assert.deepEqual(await stands(), { date: thu, roomId: sal1, ...origin, fromRoom: null });
+    // All three or none.
+    for (const half of [`"movedFromEndsAt" = NULL`, `"movedFromDate" = NULL, "movedFromStartsAt" = NULL, "movedFromEndsAt" = NULL, "movedFromRoomId" = '${sal1}'`]) {
+      await assert.rejects(owner.query(`UPDATE "CalendarLessons" SET ${half} WHERE id = $1`, [lesson]), (error) => (error as { code?: string }).code === '23514');
+    }
+  });
+
+  await check('(kl-z) a lesson moved to another day stays the week’s only one, on its day and at its hour, when its room is changed in Direkt and the week is laid again', async () => {
+    const weekStart = await plus(monday, 49);
+    const [thu, fri] = [await plus(weekStart, 3), await plus(weekStart, 4)];
+    const calendarService = new CalendarService(api);
+    const lay = (toDate: string) => calendarService.publish({ academicYearId: year, fromDate: weekStart, toDate }, sara);
+    const series = await master(engelska, g4a, sal1, karin, 1, '10:00', '10:45');
+    await lay(fri);
+    const rows = () =>
+      all<{ id: string; date: string; from: string; roomId: string | null; moved: string | null }>(
+        `SELECT id, date::text, to_char("startsAt" AT TIME ZONE 'Europe/Stockholm', 'HH24:MI') AS "from", "roomId", "movedFromDate"::text AS moved
+           FROM "CalendarLessons" WHERE "masterLessonId" = $1 AND date BETWEEN $2 AND $3 ORDER BY date`,
+        [series, weekStart, fri],
+      );
+    const [row] = await rows();
+    const version = (await occasion(row!.id, weekStart)).version;
+    const made = await teacherService.create(g4a, { kind: 'OCCASION_MOVE', calendarLessonId: row!.id, baseVersion: version, targetDate: thu, targetStart: '11:00', targetEnd: '11:45' }, karin);
+    assert.deepEqual((await adminService.publish(g4a, [made.id], sara)).outcomes, [{ id: made.id, outcome: 'PUBLISHED' }]);
+    // A window that ends on the day it was moved from: that day has had its lesson.
+    await lay(weekStart);
+    assert.equal((await rows()).length, 1);
+    await masters.update(series, { roomId: sal2 } as never, sara);
+    await lay(fri);
+    assert.deepEqual(await rows(), [{ id: row!.id, date: thu, from: '11:00', roomId: sal2, moved: weekStart }]);
+  });
 }

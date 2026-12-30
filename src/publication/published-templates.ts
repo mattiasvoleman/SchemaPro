@@ -19,7 +19,10 @@ export interface SlotTemplate {
   isParked?: boolean;
   /** DIRECT only: when the master was last written, which tells a template moved after a batch from an exception that was there before it. */
   updatedAt?: Date;
-  /** DIRECT only: the room the template gives its lessons, which a lesson carried to the template's slot takes with it. */
+  /**
+   * The room the template gives its lessons, which a lesson carried to the template's slot takes with it. A snapshot's names it
+   * without a key, so the room may be gone since: a DRAFT reader that writes it asks first.
+   */
   roomId?: string | null;
   /** The template's teachers: DIRECT's LEAD goes with a lesson carried to the template's slot, and an undone cover decision asks both. */
   teacherId?: string | null;
@@ -91,7 +94,7 @@ export async function publishedTemplates(
         (
           await tx.publishedLesson.findMany({
             where: { publicationId: segment.publicationId, masterLessonId: { in: ids } },
-            select: { masterLessonId: true, teacherId: true, coTeacherId: true, ...SLOT_SELECT },
+            select: { masterLessonId: true, teacherId: true, coTeacherId: true, roomId: true, ...SLOT_SELECT },
           })
         ).map((lesson) => [lesson.masterLessonId, lesson]),
       );
