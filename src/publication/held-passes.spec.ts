@@ -110,6 +110,21 @@ describe('followReleasedPasses', () => {
     expect(world.written[0]!.sql).toContain('"teachersWhenLeft" = NULL');
   });
 
+  it('leaves the teachers of a pass on a date its lesson does not run on, and forgets what it kept all the same', async () => {
+    const world = tx([row('1', { kept: { lead: 'a', co: null } }), row('2', { kept: { lead: 'a', co: null } })], assigned(['1', 'a', 'LEAD'], ['2', 'a', 'LEAD']));
+    templates.mockResolvedValue(
+      new Map([
+        ['1', { ...lesson('c'), startDate: new Date('2096-08-14'), endDate: null }],
+        ['2', { ...lesson('c'), startDate: null, endDate: new Date('2096-08-12') }],
+      ]),
+    );
+    const released = await followReleasedPasses(world.client, ['1', '2']);
+    expect([...released.followed]).toEqual(['1', '2']);
+    expect([...released.rewritten]).toEqual([]);
+    expect(world.written).toHaveLength(1);
+    expect(world.written[0]!.sql).toContain('"teachersWhenLeft" = NULL');
+  });
+
   it('keeps off whom a day’s decision keeps off', async () => {
     keptOff.mockResolvedValue(new Map([['1', new Set(['c'])]]));
     const world = tx([row('1', { kept: { lead: 'a', co: null } })], []);

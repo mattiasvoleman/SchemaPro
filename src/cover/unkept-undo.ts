@@ -1,9 +1,10 @@
-import { coTeacherOf, type LessonTeachers, type TeacherRow } from '../calendar/lesson-teacher-rows';
+import { coTeacherOf, rowsOfLesson, type LessonTeachers, type TeacherRow } from '../calendar/lesson-teacher-rows';
 import type { RemovedTeacher } from './cover-decisions';
 
 /**
- * "ÅNGRA" ON A PASS THAT KEPT NOTHING: one that follows its lesson (självstudier or the co-teacher's day), one locked before the column, and an exam's or an activity's. The pass has
- * followed its lesson all along, so a lesson's role comes back to whoever has it now, and a vikarie's row as it was. A pass that kept its lesson's teachers: held-undo.ts.
+ * "ÅNGRA" ON A PASS THAT KEPT NOTHING: one that follows its lesson (självstudier or the co-teacher's day), one locked before the column, and an exam's or an activity's. With the last
+ * decision undone on a lesson of the grundschema's, the rule of held-undo.ts: the lead and the co-teacher are the lesson's two. While other decisions remain, and on a pass that
+ * follows nothing, a lesson's role comes back to whoever has it now, and a vikarie's row as it was. A pass that kept its lesson's teachers: held-undo.ts.
  */
 export interface UnkeptUndoInput {
   /** The pass's teachers once a vikarie who leaves with the decision is gone. */
@@ -20,6 +21,10 @@ export interface UnkeptUndoInput {
   heldByCo: boolean;
   /** Another decision on the lesson still holds a lead off it. */
   leadHeldOff: boolean;
+  /** No other decision is left on the pass. */
+  lastDecision: boolean;
+  /** The pass has begun, has a register or lies on a date its lesson does not run on. */
+  held: boolean;
 }
 
 export interface UnkeptUndo {
@@ -27,7 +32,7 @@ export interface UnkeptUndo {
   put: RemovedTeacher[];
   /** Those the decision took off who are put back: refused if they teach elsewhere then. */
   restore: RemovedTeacher[];
-  /** Co-teacher assignments to take off: moved up to lead, or left from holding the day. */
+  /** Lead and co-teacher assignments to take off: moved, left from holding the day, or not the lesson's. */
   leaving: string[];
   /** Whether the day went to whoever has the lesson now, not to somebody the decision took off. */
   reassigned: boolean;
@@ -37,6 +42,19 @@ export function planUnkeptUndo(input: UnkeptUndoInput): UnkeptUndo {
   const { staying, removed, awayElsewhere } = input;
   // A lesson that names one person for both has nobody beside them, which is how its rows are laid.
   const now = input.now ? { teacherId: input.now.teacherId, coTeacherId: coTeacherOf(input.now) ?? null } : null;
+  // THE RULE (held-undo.ts): the lesson's two, whatever stood on the pass. A vikarie who stays, or comes back, keeps the pass out of it.
+  if (input.lastDecision && !input.held && now !== null && ![...staying, ...removed].some((row) => row.role === 'SUBSTITUTE')) {
+    const wanted = rowsOfLesson(now);
+    const stands = (row: TeacherRow, on: ReadonlyArray<TeacherRow>) => on.some((other) => other.teacherId === row.teacherId && other.role === row.role);
+    const put = wanted.filter((row) => !stands(row, staying)) as RemovedTeacher[];
+    const before = new Set(staying.map((row) => row.teacherId));
+    return {
+      put,
+      restore: put.filter((row) => !before.has(row.teacherId) && removed.some((taken) => taken.teacherId === row.teacherId)),
+      leaving: staying.filter((row) => !stands(row, wanted)).map((row) => row.teacherId),
+      reassigned: removed.some((taken) => wanted.some((row) => row.role === taken.role && row.teacherId !== taken.teacherId)),
+    };
+  }
   const onLesson = new Set(staying.map((row) => row.teacherId));
   const taken = new Set(staying.map((row) => row.role));
   const put: RemovedTeacher[] = [];

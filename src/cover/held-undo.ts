@@ -1,17 +1,17 @@
-import { coTeacherOf, rowsAfter, teacherFollow, type LessonTeachers, type TeacherRow } from '../calendar/lesson-teacher-rows';
+import { coTeacherOf, rowsAfter, rowsOfLesson, teacherFollow, type LessonTeachers, type TeacherRow } from '../calendar/lesson-teacher-rows';
 import type { RemovedTeacher } from './cover-decisions';
 
 /**
  * "ÅNGRA" ON A PASS THAT KEPT ITS LESSON'S TEACHERS (publication/held-passes.ts).
  *
- * THE RULE: with every decision undone and the pass reinstated, it has the teachers a pass without decisions would have had: its lesson's of now.
- * So the place of a lead or a co-teacher of a lesson of the grundschema is nobody's for having been taken: it is whoever has that role of the lesson now, and who was taken off gets
- * the role the lesson gives them now, if it gives any. Nothing gives one day alone a lead or a co-teacher by hand: a pass that has one the lesson does not name has a rest of
- * something undone. The same whether the pass stays locked or is released.
+ * THE RULE: with the last decision on a pass undone, its lead and its co-teacher are the two its lesson has now, whoever stood there before and whoever the decision took off. Only the
+ * grundschema's own paths, the handover and the class teacher's cut write a lead or a co-teacher on a pass (the handling of one pass writes vikaries alone), so somebody in such a place
+ * whom the lesson does not name is a rest of something undone. The same whether the pass stays cancelled or is released: what it keeps is then the lesson's too.
+ * The rule holds on a lesson of the grundschema's, on a pass that follows its lesson still (not begun, no register, on a date the lesson runs on), where no vikarie is left.
  *
- * A released pass, neither cancelled nor with a vikarie, then follows the lesson from what it kept (teacherFollow), which takes off who the lesson has lost since and puts on who it
- * has now; on one that stays locked, what it keeps for a role is whoever this gave it to. A pass that has begun or has a register follows nothing and gets back exactly whom the
- * decision took off. A pass that kept nothing is undone by unkept-undo.ts.
+ * While other decisions remain, the undo gives back its own decision's places: the place of a lead or a co-teacher goes to whoever has that role of the lesson now, and who was taken
+ * off gets the role the lesson gives them now, if it gives any. A pass that follows nothing gets back exactly whom the decision took off. A pass that kept nothing is undone by
+ * unkept-undo.ts.
  */
 export interface HeldUndoInput {
   /** The pass's teachers as the undo finds them. */
@@ -29,12 +29,14 @@ export interface HeldUndoInput {
   staysCancelled: boolean;
   /** Of those removed, who is a person no more. */
   gone: ReadonlySet<string>;
-  /** The pass has begun or has a register: released or not, it follows nothing (as followReleasedPasses). */
-  held?: boolean;
+  /** The pass has begun, has a register or lies on a date its lesson does not run on: released or not, it follows nothing (as followReleasedPasses). */
+  held: boolean;
   /** The decision left the day to the co-teacher or to nobody (CO_TEACHER, SUPERVISED_STUDY). */
-  heldByCo?: boolean;
+  heldByCo: boolean;
   /** Another decision on the lesson still holds a lead off it. */
-  leadHeldOff?: boolean;
+  leadHeldOff: boolean;
+  /** No other decision is left on the pass. */
+  lastDecision: boolean;
 }
 
 export interface HeldUndo {
@@ -62,7 +64,7 @@ export function planHeldUndo(input: HeldUndoInput): HeldUndo {
   const current = input.teachers;
   let staying: TeacherRow[] = current.filter((row) => !(row.role === 'SUBSTITUTE' && row.teacherId === input.substituteOut));
   const comesBack = (teacherId: string) => !input.gone.has(teacherId) && !input.awayElsewhere.has(teacherId);
-  /** The lesson as it is now, where this gives a place itself: a pass that has begun or has a register gets back exactly whom the decision took off. */
+  /** The lesson as it is now, where this gives a place itself: a pass that follows nothing gets back exactly whom the decision took off. */
   const lesson = !input.held && input.now ? { teacherId: input.now.teacherId, coTeacherId: coTeacherOf(input.now) ?? null } : null;
   let kept: LessonTeachers | null = null;
   const put = (teacherId: string, role: string): boolean => {
@@ -136,6 +138,11 @@ export function planHeldUndo(input: HeldUndoInput): HeldUndo {
         if (from[part] === teacherId && !staying.some((row) => row.role === role)) kept = { ...from, [part]: null };
       }
     }
+  }
+  // THE RULE: the lesson's two, whatever stood on the pass and whatever was kept of it.
+  if (lesson && input.lastDecision && !staying.some((row) => row.role === 'SUBSTITUTE')) {
+    staying = rowsOfLesson(lesson);
+    kept = lesson.teacherId === input.kept.teacherId && lesson.coTeacherId === (coTeacherOf(input.kept) ?? null) ? null : lesson;
   }
   const released = !input.staysCancelled && !staying.some((row) => row.role === 'SUBSTITUTE');
   const after = released && input.now && !input.held ? rowsAfter(staying, teacherFollow(staying, kept ?? input.kept, input.now, input.awayElsewhere)) : staying;

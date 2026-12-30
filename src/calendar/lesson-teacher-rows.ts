@@ -48,6 +48,12 @@ export function keptTeachersOf(value: unknown): { teacherId: string | null; coTe
 export const coTeacherOf = (lesson: LessonTeachers): string | null | undefined =>
   lesson.coTeacherId !== null && lesson.coTeacherId === lesson.teacherId ? null : lesson.coTeacherId;
 
+/** The rows of a pass that has exactly its lesson's two teachers. */
+export function rowsOfLesson(lesson: LessonTeachers): TeacherRow[] {
+  const co = coTeacherOf(lesson);
+  return [...(lesson.teacherId ? [{ teacherId: lesson.teacherId, role: 'LEAD' }] : []), ...(co ? [{ teacherId: co, role: 'ASSISTANT' }] : [])];
+}
+
 export const coTeacherChanged = (before: LessonTeachers, after: LessonTeachers): boolean => {
   const [was, is] = [coTeacherOf(before), coTeacherOf(after)];
   return was !== undefined && is !== undefined && was !== is;

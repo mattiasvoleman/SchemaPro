@@ -126,7 +126,8 @@ export async function followReleasedPasses(tx: PrismaClient, lessonIds: readonly
     if (!row.open) continue;
     const before = keptTeachersOf(row.kept);
     const after = now.get(row.id);
-    if (!before || !after) continue;
+    // Nor does a pass on a date its lesson does not run on: a class teacher has moved it there.
+    if (!before || !after || after.outside) continue;
     const follow = teacherFollow(onRow.get(row.id) ?? [], before, after, keptOff.get(row.id) ?? NOBODY_AWAY);
     if (followsNothing(follow)) continue;
     addFollow(writes, row.id, follow);

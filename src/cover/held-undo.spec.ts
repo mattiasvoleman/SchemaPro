@@ -28,6 +28,10 @@ const undo = (over: Partial<Omit<HeldUndoInput, 'teachers' | 'removed'>> & { on:
     now: pair('A'),
     staysCancelled: false,
     gone: new Set(),
+    held: false,
+    heldByCo: false,
+    leadHeldOff: false,
+    lastDecision: true,
     ...rest,
   });
 };
@@ -40,9 +44,12 @@ describe('Ångra on a pass that kept its lesson’s teachers', () => {
     expect(shape(plan.on)).toBe('A:L');
   });
 
-  it('keeps somebody given for that day alone beside the one put back (F1, g4)', () => {
-    const plan = undo({ on: 'B:L+V:S', removed: 'C:A', substituteOut: 'V', absentTeacherId: 'C', kept: pair('A', 'C'), now: pair('A', 'C') });
-    expect(shape(plan.after)).toBe('B:L+C:A');
+  it('leaves who stands in the other place while another decision is left, and gives the lesson its two with the last one', () => {
+    const on = { on: 'B:L+V:S', removed: 'C:A', substituteOut: 'V', absentTeacherId: 'C', kept: pair('A', 'C'), now: pair('A', 'C') };
+    expect(shape(undo({ ...on, lastDecision: false }).after)).toBe('B:L+C:A');
+    const last = undo(on);
+    expect(shape(last.after)).toBe('A:L+C:A');
+    expect(last.off.sort()).toEqual(['B', 'V']);
   });
 
   it('gives the place of a lead the lesson does not name to the lesson’s lead: nothing gives one day alone a lead', () => {
@@ -56,10 +63,11 @@ describe('Ångra on a pass that kept its lesson’s teachers', () => {
     expect(shape(plan.after)).toBe('A:L');
   });
 
-  it('writes nothing of a cancellation that took nobody off, when the lesson is as it was (g1, g5)', () => {
-    for (const on of ['B:L', 'A:L+D:A']) {
-      const plan = undo({ on });
-      expect(plan).toMatchObject({ off: [], on: [], restoring: [], released: true });
+  it('writes nothing of a cancellation that took nobody off, when the pass has the lesson’s two (g1, g5)', () => {
+    for (const [on, lesson] of [['A:L', pair('A')], ['A:L+D:A', pair('A', 'D')]] as const) {
+      expect(undo({ on, kept: lesson, now: lesson })).toMatchObject({ off: [], on: [], restoring: [], released: true, kept: null });
+      // Kept off the day’s places while another decision is left: nothing of the pass is judged then either.
+      expect(undo({ on, kept: lesson, now: lesson, lastDecision: false })).toMatchObject({ off: [], on: [] });
     }
   });
 
@@ -113,7 +121,7 @@ describe('Ångra on a pass that kept its lesson’s teachers', () => {
   });
 
   it('does not take off the day’s co-teacher for being the lesson’s lead, while another decision keeps them from that place', () => {
-    const plan = undo({ on: 'V:S+C:A', removed: 'A:L', substituteOut: 'V', now: pair('C'), awayElsewhere: new Set(['C']), staysCancelled: true });
+    const plan = undo({ on: 'V:S+C:A', removed: 'A:L', substituteOut: 'V', now: pair('C'), awayElsewhere: new Set(['C']), staysCancelled: true, lastDecision: false });
     expect(shape(plan.after)).toBe('C:A');
   });
 
@@ -121,7 +129,7 @@ describe('Ångra on a pass that kept its lesson’s teachers', () => {
     const nobody = undo({ on: 'V:S', removed: 'A:L', substituteOut: 'V', now: pair(null), staysCancelled: true });
     expect(shape(nobody.after)).toBe('');
     expect(nobody.kept).toEqual(pair(null));
-    const away = undo({ on: 'V:S', removed: 'A:L', substituteOut: 'V', now: pair('C'), awayElsewhere: new Set(['C']), staysCancelled: true });
+    const away = undo({ on: 'V:S', removed: 'A:L', substituteOut: 'V', now: pair('C'), awayElsewhere: new Set(['C']), staysCancelled: true, lastDecision: false });
     expect(shape(away.after)).toBe('');
     // A is not on the pass: kept for nobody, so that a release gives the place to whoever the lesson names then, A too.
     expect(away.kept).toEqual(pair(null));
@@ -150,9 +158,9 @@ describe('Ångra on a pass that kept its lesson’s teachers', () => {
   });
 
   it('keeps off whom another decision still keeps off, both putting back and following', () => {
-    const back = undo({ on: 'V:S', removed: 'A:L', substituteOut: 'V', awayElsewhere: new Set(['A']) });
+    const back = undo({ on: 'V:S', removed: 'A:L', substituteOut: 'V', awayElsewhere: new Set(['A']), lastDecision: false });
     expect(shape(back.after)).toBe('');
-    const follow = undo({ on: 'A:L', now: pair('C'), awayElsewhere: new Set(['C']) });
+    const follow = undo({ on: 'A:L', now: pair('C'), awayElsewhere: new Set(['C']), lastDecision: false });
     expect(shape(follow.after)).toBe('');
   });
 
@@ -163,8 +171,8 @@ describe('Ångra on a pass that kept its lesson’s teachers', () => {
   });
 
   it('gives a grundschema lesson no second lead or co-teacher, and an exam’s pass its several co-teachers', () => {
-    expect(shape(undo({ on: 'B:L', removed: 'A:L' }).after)).toBe('B:L');
-    expect(shape(undo({ on: 'B:A', removed: 'A:A', kept: pair('X', 'A'), now: pair('X', 'A') }).after)).toBe('B:A');
+    expect(shape(undo({ on: 'B:L', removed: 'A:L', lastDecision: false }).after)).toBe('B:L');
+    expect(shape(undo({ on: 'B:A', removed: 'A:A', kept: pair('X', 'A'), now: pair('X', 'A'), lastDecision: false }).after)).toBe('B:A');
     expect(shape(undo({ on: 'B:A', removed: 'A:A', now: null }).after)).toBe('A:A+B:A');
   });
 
@@ -176,12 +184,49 @@ describe('Ångra on a pass that kept its lesson’s teachers', () => {
 
   it('keeps one person once: whoever stands on the pass in another role is not put on it again', () => {
     // On a pass that stays locked, so that nothing follows.
-    const plan = undo({ on: 'A:A', removed: 'A:L', staysCancelled: true });
+    const plan = undo({ on: 'A:A', removed: 'A:L', staysCancelled: true, lastDecision: false });
     expect(shape(plan.after)).toBe('A:A');
     expect(plan.on).toEqual([]);
     // Who takes over as lead and stood beside is listed once, as the lead.
-    expect(shape(undo({ on: 'A:A', removed: 'B:L' }).after)).toBe('A:L');
+    expect(shape(undo({ on: 'A:A', removed: 'B:L', lastDecision: false }).after)).toBe('A:L');
     // Taken off the lead's place while the lesson has them beside: the lead is the lesson's, and they stand once.
-    expect(shape(undo({ on: 'A:A', removed: 'A:L', kept: pair('X', 'A'), now: pair('X', 'A') }).after)).toBe('A:A+X:L');
+    expect(shape(undo({ on: 'A:A', removed: 'A:L', kept: pair('X', 'A'), now: pair('X', 'A'), lastDecision: false }).after)).toBe('A:A+X:L');
+  });
+
+  it('gives the pass the lesson’s two with the last decision, whatever stood on it, released or not', () => {
+    for (const [on, removed, now, expected] of [
+      // A lead and a co-teacher the lesson does not name, and one it has dropped.
+      ['B:L+C:A+V:S', 'A:L', pair('A'), 'A:L'],
+      ['C:L+B:A', '', pair('D', 'E'), 'D:L+E:A'],
+      // The lesson’s two have swapped, or it names one person for both, or nobody.
+      ['A:L+V:S', 'B:A', pair('B', 'A'), 'A:A+B:L'],
+      ['B:L+V:S', 'A:A', pair('C', 'C'), 'C:L'],
+      ['B:L+V:S', 'A:A', pair(null), ''],
+    ] as const) {
+      const undone = { on, removed, substituteOut: 'V', kept: pair('X', 'Y'), now };
+      expect(shape(undo(undone).after)).toBe(expected);
+      const cancelled = undo({ ...undone, staysCancelled: true });
+      expect([shape(cancelled.after), cancelled.released, cancelled.kept]).toEqual([expected, false, { teacherId: now.teacherId, coTeacherId: now.coTeacherId === now.teacherId ? null : now.coTeacherId }]);
+    }
+  });
+
+  it('keeps the pass out of that rule while a vikarie stays or comes back, and when it follows nothing', () => {
+    // W is a vikarie still: the undo gives its own decision’s place and leaves the rest.
+    expect(shape(undo({ on: 'B:L+V:S+W:S', removed: 'C:A', substituteOut: 'V', absentTeacherId: 'C', kept: pair('A', 'C'), now: pair('A', 'C') }).after)).toBe('B:L+C:A+W:S');
+    expect(shape(undo({ on: 'B:A', removed: 'W:S', absentTeacherId: 'W' }).after)).toBe('B:A+W:S');
+    expect(shape(undo({ on: 'B:L+V:S', removed: 'C:A', substituteOut: 'V', absentTeacherId: 'C', now: pair('A'), held: true }).after)).toBe('B:L+C:A');
+    expect(shape(undo({ on: 'B:L+V:S', removed: 'C:A', substituteOut: 'V', absentTeacherId: 'C', now: null }).after)).toBe('B:L+C:A');
+  });
+
+  it('takes the co-teacher who held the day off it when what they held it for is undone, while other decisions are left', () => {
+    const on = { removed: 'A:L', heldByCo: true, lastDecision: false, staysCancelled: true };
+    // The lesson names no lead to wait for.
+    expect(shape(undo({ ...on, on: 'B:A', kept: pair('A', 'B'), now: pair(null) }).after)).toBe('');
+    // The lesson has given the day its lead since, so no lead comes back that was not there.
+    expect(shape(undo({ ...on, on: 'C:L+B:A', kept: pair('A', 'B'), now: pair('C') }).after)).toBe('C:L');
+    // Not while another decision holds a lead off the day.
+    expect(shape(undo({ ...on, on: 'C:L+B:A', kept: pair('A', 'B'), now: pair('C'), leadHeldOff: true }).after)).toBe('B:A+C:L');
+    // Nor when the decision did not leave the day to them.
+    expect(shape(undo({ ...on, on: 'C:L+B:A', kept: pair('A', 'B'), now: pair('C'), heldByCo: false }).after)).toBe('B:A+C:L');
   });
 });

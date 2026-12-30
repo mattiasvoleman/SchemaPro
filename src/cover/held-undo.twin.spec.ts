@@ -1,19 +1,17 @@
-import { coTeacherOf, rowsAfter, teacherFollow, type LessonTeachers, type TeacherRow } from '../calendar/lesson-teacher-rows';
+import { coTeacherOf, rowsAfter, rowsOfLesson as rowsOf, teacherFollow, type LessonTeachers, type TeacherRow } from '../calendar/lesson-teacher-rows';
 import { mergeRemoved, parseRemoved, type RemovedTeacher } from './cover-decisions';
 import { planHeldUndo } from './held-undo';
+import { undoInputs, type UndoneDecision } from './undo-inputs';
 import { planUnkeptUndo } from './unkept-undo';
 
 /**
  * A PASS AND ITS TWIN. The twin gets no decisions: it follows its lesson as a publication writes it. The pass goes through the same changes of the lesson while it is given decisions,
  * cancelled, reinstated and undone in a random order. With everything undone and reinstated at the end, the two have the same teachers.
  *
- * TWO THINGS STAND OUTSIDE THAT, both as before passes kept their teachers. They are told by what has happened to the pass, never by how the answer differs:
+ * ONE THING STANDS OUTSIDE THAT, as before passes kept their teachers, told by what has happened to the pass and never by how the answer differs: a vikarie was given a vikarie's place
+ * (the first one fell ill), and undoing both pairs can leave the first on the pass.
  *
- *   A  a vikarie was given a vikarie's place (the first one fell ill): undoing both pairs can leave the first on the pass;
- *   B  the lesson dropped its co-teacher while they stood on a day whose lead a decision had taken off (they held it): they can stay. Not once a later decision has taken them off
- *      the pass: an undo gives the place beside to whom the lesson has there.
- *
- * The same steps are therefore also taken on a pass under the rules from before (mainUndo below, and nothing kept), and where A or B has happened the pass is never wrong where that one
+ * The same steps are therefore also taken on a pass under the rules from before (mainUndo below, and nothing kept), and where that has happened the pass is never wrong where that one
  * is right. That pass follows nothing at a release, so it sometimes stands differently and cannot take a step: those few sequences are counted apart, under a ceiling of their own.
  *
  * What the services do around the pure parts (decideInTransaction, assignInTransaction, the avbokning, the undo) is played here, without a database.
@@ -39,8 +37,6 @@ interface Pass {
   decisions: Decision[];
   clock: number;
   chain: boolean;
-  /** Who B has happened with and still stands: taken off by a later decision, they are no longer outside. */
-  heldOver: Set<string>;
 }
 
 /** One thing done to a pass, the same whoever it is done to. */
@@ -80,27 +76,13 @@ const asKept = (lesson: LessonTeachers) => ({ teacherId: lesson.teacherId, coTea
 const shown = (rows: readonly TeacherRow[]) => rows.map((row) => `${row.teacherId}:${row.role[0]}`).sort().join(' ') || '-';
 const entry = (row: TeacherRow): RemovedTeacher => ({ teacherId: row.teacherId, role: row.role as RemovedTeacher['role'] });
 
-function rowsOf(lesson: Lesson): TeacherRow[] {
-  const co = coTeacherOf(lesson);
-  return [...(lesson.teacherId ? [{ teacherId: lesson.teacherId, role: 'LEAD' }] : []), ...(co ? [{ teacherId: co, role: 'ASSISTANT' }] : [])];
-}
-
 function passOf(lesson: Lesson, rules: Pass['rules']): Pass {
-  return { rules, lesson, rows: rowsOf(lesson), cancelled: null, kept: null, decisions: [], clock: 0, chain: false, heldOver: new Set() };
-}
-
-/** Asked once a change of the lesson has reached the pass, written on it or not (a locked pass): is the dropped co-teacher holding the day (B)? */
-function noteHeld(pass: Pass, before: LessonTeachers, after: LessonTeachers) {
-  const was = coTeacherOf(before);
-  if (was != null && was !== coTeacherOf(after) && !pass.rows.some((row) => row.role === 'LEAD') && pass.rows.some((row) => row.role === 'ASSISTANT' && row.teacherId === was)) {
-    pass.heldOver.add(was);
-  }
+  return { rules, lesson, rows: rowsOf(lesson), cancelled: null, kept: null, decisions: [], clock: 0, chain: false };
 }
 
 /** A following written on the pass. */
 function follow(pass: Pass, before: LessonTeachers, after: LessonTeachers) {
   pass.rows = rowsAfter(pass.rows, teacherFollow(pass.rows, before, after, keptOff(pass)));
-  noteHeld(pass, before, after);
 }
 
 /** rememberLessonTeachers: asked before the pass is locked. */
@@ -117,7 +99,6 @@ function release(pass: Pass) {
 
 /** writeDecision: a decision of the same absence is replaced in place, keeping what it already removed. */
 function decide(pass: Pass, absent: string, kind: Kind, removed: RemovedTeacher[], substitute: string | null) {
-  for (const row of removed) if (row.role === 'ASSISTANT' && row.teacherId !== coTeacherOf(pass.lesson)) pass.heldOver.delete(row.teacherId);
   const existing = pass.decisions.find((d) => d.absent === absent);
   const merged = mergeRemoved(existing?.removed ?? [], removed);
   const row: Decision = { absent, kind, removed: parseRemoved(JSON.parse(JSON.stringify(merged))), substitute, at: ++pass.clock };
@@ -196,53 +177,24 @@ function mainUndo(staying: readonly TeacherRow[], decision: Decision, others: re
 function undoNewest(pass: Pass) {
   const decision = [...pass.decisions].sort((a, b) => b.at - a.at)[0]!;
   const others = pass.decisions.filter((d) => d !== decision);
-  const substituteOut =
-    decision.kind === 'SUBSTITUTE' &&
-    pass.rows.some((row) => row.teacherId === decision.substitute && row.role === 'SUBSTITUTE') &&
-    !others.some((d) => d.substitute === decision.substitute)
-      ? decision.substitute
-      : null;
-  const staying = pass.rows.filter((row) => row.teacherId !== substituteOut);
+  const stored = (d: Decision): UndoneDecision => ({ id: String(d.at), decision: d.kind, absentTeacherId: d.absent, substituteId: d.substitute, removedTeachers: d.removed });
+  const inputs = undoInputs({ decision: stored(decision), decisions: pass.decisions.map(stored), teachers: pass.rows });
   const reinstates = decision.kind === 'CANCELLED' && pass.cancelled === 'TEACHER';
-  const holds = decision.kind === 'CO_TEACHER' || decision.kind === 'SUPERVISED_STUDY';
   if (pass.kept) {
-    const plan = planHeldUndo({
-      teachers: pass.rows,
-      substituteOut,
-      removed: decision.removed,
-      absentTeacherId: decision.absent,
-      awayElsewhere: new Set(others.map((d) => d.absent)),
-      kept: pass.kept,
-      now: pass.lesson,
-      staysCancelled: pass.cancelled !== null && !reinstates,
-      gone: new Set(),
-      heldByCo: holds,
-      leadHeldOff: others.some((d) => d.removed.some((row) => row.role === 'LEAD')),
-    });
+    const plan = planHeldUndo({ ...inputs.held, kept: pass.kept, now: pass.lesson, staysCancelled: pass.cancelled !== null && !reinstates, gone: new Set(), held: false });
     if (reinstates) pass.cancelled = null;
     pass.rows = [...pass.rows.filter((row) => !plan.off.includes(row.teacherId)), ...plan.on];
     if (plan.released) pass.kept = null;
     else if (plan.kept) pass.kept = asKept(plan.kept);
   } else {
-    const on = new Set(staying.map((row) => row.teacherId));
-    const plan =
-      pass.rules === 'before'
-        ? mainUndo(staying, decision, others, pass.lesson)
-        : planUnkeptUndo({
-            staying,
-            removed: decision.removed,
-            absentTeacherId: decision.absent,
-            awayElsewhere: new Set(others.filter((d) => !on.has(d.absent)).map((d) => d.absent)),
-            now: pass.lesson,
-            heldByCo: holds,
-            leadHeldOff: others.some((d) => d.removed.some((row) => row.role === 'LEAD')),
-            substituteOut,
-          });
+    const staying = [...inputs.staying];
+    const plan = pass.rules === 'before' ? mainUndo(staying, decision, others, pass.lesson) : planUnkeptUndo({ ...inputs.unkept, now: pass.lesson, held: false });
     const hadSubstitute = pass.rows.some((row) => row.role === 'SUBSTITUTE');
     if (reinstates) pass.cancelled = null;
     pass.rows = staying;
     if (plan.put.some((row) => row.role === 'SUBSTITUTE') && !hadSubstitute) remember(pass);
-    pass.rows = [...pass.rows.filter((row) => !(row.role === 'ASSISTANT' && plan.leaving.includes(row.teacherId))), ...plan.put];
+    // mainUndo takes off co-teachers alone, the rules of now whoever they name.
+    pass.rows = [...pass.rows.filter((row) => !((pass.rules === 'now' || row.role === 'ASSISTANT') && plan.leaving.includes(row.teacherId))), ...plan.put];
   }
   pass.decisions = others;
 }
@@ -259,7 +211,6 @@ function take(pass: Pass, step: Step): boolean {
       pass.lesson = step.lesson;
       // A publication writes a pass that follows, never a locked one.
       if (follows(pass)) follow(pass, before, step.lesson);
-      else noteHeld(pass, before, step.lesson);
       return true;
     }
     case 'substitute': {
@@ -379,7 +330,7 @@ interface Played {
   now: string;
   twin: string;
   before: string;
-  /** A or B has happened. */
+  /** A vikarie has had a vikarie's place. */
   outside: boolean;
   /** The pass under the rules from before could take every step: it has been through the same sequence. */
   same: boolean;
@@ -416,7 +367,65 @@ function play(seed: number): Played {
   if (pass.cancelled !== null) step({ do: 'reinstate' });
   while (before.decisions.length > 0) take(before, { do: 'undo' });
   if (before.cancelled !== null) take(before, { do: 'reinstate' });
-  return { now: shown(pass.rows), twin: shown(twin), before: shown(before.rows), outside: pass.chain || pass.heldOver.size > 0, same, log: log.join('\n') };
+  return { now: shown(pass.rows), twin: shown(twin), before: shown(before.rows), outside: pass.chain, same, log: log.join('\n') };
+}
+
+const EVERY_LESSON: Lesson[] = ['A', 'B', 'C', null].flatMap((teacherId) => ['A', 'B', 'C', null].map((coTeacherId) => ({ teacherId, coTeacherId })));
+
+/** Every step a pass can take, but for a vikarie in a vikarie's place, which stands outside (above). One vikarie for a place is enough beside the lesson's three. */
+function steps(pass: Pass): Step[] {
+  const free = ['A', 'B', 'C', 'V'].filter((teacherId) => !onRows(pass, teacherId) && !pass.decisions.some((d) => d.absent === teacherId));
+  const open = pass.rows.filter((row) => openRow(pass, row.teacherId)).map((row) => row.teacherId);
+  const away = pass.decisions.map((d) => d.absent);
+  const out: Step[] = EVERY_LESSON.filter((lesson) => lesson.teacherId !== pass.lesson.teacherId || lesson.coTeacherId !== pass.lesson.coTeacherId).map((lesson) => ({ do: 'teach', lesson }));
+  for (const absent of open) {
+    for (const standIn of free.filter((teacherId) => teacherId !== absent)) {
+      out.push({ do: 'substitute', absent, standIn, from: absent, away: [] }, { do: 'substitute', absent, standIn, from: 'all', away });
+    }
+    out.push({ do: 'cancelFor', absent }, { do: 'leftTo', absent, kind: 'SUPERVISED_STUDY' });
+    if (pass.rows.length > 1) out.push({ do: 'leftTo', absent, kind: 'CO_TEACHER' });
+  }
+  if (pass.cancelled === null) {
+    const on = pass.rows.map((row) => row.teacherId);
+    for (let mask = 0; mask < 1 << on.length; mask++) out.push({ do: 'cancel', away: on.filter((_, index) => mask & (1 << index)) });
+  } else out.push({ do: 'reinstate' });
+  if (pass.decisions.length > 0) out.push({ do: 'undo' });
+  return out;
+}
+
+/** Breadth first over the states a pass can be in, each tried once: undone and reinstated from there, it has its lesson's two. */
+function enumerate(depth: number): { states: number; differ: string[] } {
+  const copy = (pass: Pass): Pass => ({
+    ...pass,
+    rows: pass.rows.map((row) => ({ ...row })),
+    decisions: pass.decisions.map((d) => ({ ...d })),
+  });
+  const stateOf = (pass: Pass) =>
+    JSON.stringify([pass.lesson, shown(pass.rows), pass.cancelled, pass.kept, [...pass.decisions].sort((a, b) => a.at - b.at).map((d) => [d.absent, d.kind, d.removed, d.substitute])]);
+  const seen = new Set<string>();
+  const differ: string[] = [];
+  const starts: Lesson[] = [{ teacherId: 'A', coTeacherId: 'B' }, { teacherId: 'A', coTeacherId: null }, { teacherId: null, coTeacherId: 'B' }];
+  let edge = starts.map((lesson) => ({ pass: passOf(lesson, 'now'), log: `lektionen ${shown(rowsOf(lesson))}` }));
+  for (let length = 1; length <= depth; length++) {
+    const next: typeof edge = [];
+    for (const { pass, log } of edge) {
+      for (const step of steps(pass)) {
+        const after = copy(pass);
+        if (!take(after, step) || after.chain) continue;
+        const key = stateOf(after);
+        if (seen.has(key)) continue;
+        seen.add(key);
+        const trail = `${log} | ${said(step)} -> ${shown(after.rows)}`;
+        const undone = copy(after);
+        while (undone.decisions.length > 0) take(undone, { do: 'undo' });
+        if (undone.cancelled !== null) take(undone, { do: 'reinstate' });
+        if (shown(undone.rows) !== shown(rowsOf(undone.lesson))) differ.push(`${trail} | allt ångrat -> ${shown(undone.rows)}`);
+        if (length < depth) next.push({ pass: after, log: trail });
+      }
+    }
+    edge = next;
+  }
+  return { states: seen.size, differ };
 }
 
 const shortest = (found: Array<Played & { seed: number }>) =>
@@ -426,7 +435,7 @@ const shortest = (found: Array<Played & { seed: number }>) =>
     .map((d) => `seed ${d.seed}: passet ${d.now}, tvillingen ${d.twin}, förut ${d.before}\n${d.log}`);
 
 const SEQUENCES = 20_000;
-/** The share of the sequences A or B happens in (12.0 % with these seeds): were it to grow, the first expectation would be saying ever less. */
+/** The share of the sequences a vikarie has a vikarie's place in: were it to grow, the first expectation would be saying ever less. */
 const OUTSIDE_AT_MOST = 0.121;
 /** Sequences the pass from before could not take whole, where it ended right and this one did not: each has a vikarie in a vikarie's place (A). */
 const UNLIKE_AT_MOST = 4;
@@ -447,11 +456,22 @@ describe('a pass with decisions and its twin without (held-undo.ts, unkept-undo.
         else unlike++;
       }
     }
-    console.log(`A or B in ${outside} of ${SEQUENCES} sequences (${((100 * outside) / SEQUENCES).toFixed(1)} %): there the twin is not required. Not comparable and worse: ${unlike}.`);
+    console.log(`A vikarie for a vikarie in ${outside} of ${SEQUENCES} sequences (${((100 * outside) / SEQUENCES).toFixed(1)} %): there the twin is not required. Not comparable and worse: ${unlike}.`);
     expect({ differ: differ.length, shortest: shortest(differ) }).toEqual({ differ: 0, shortest: [] });
     expect({ worse: worse.length, shortest: shortest(worse) }).toEqual({ worse: 0, shortest: [] });
     expect(outside / SEQUENCES).toBeLessThanOrEqual(OUTSIDE_AT_MOST);
     expect(unlike).toBeLessThanOrEqual(UNLIKE_AT_MOST);
+  });
+
+  /**
+   * The same, with no draw left out: every step a pass can take, in every order, to a length. The sequences above are longer and see more; these are all of the short ones. The length is
+   * UNDO_DEPTH when that is set (7 takes some minutes), for a change of the planners.
+   */
+  it('have the same teachers after every sequence of steps up to a length', () => {
+    const depth = Number(process.env.UNDO_DEPTH ?? 3);
+    const { states, differ } = enumerate(depth);
+    console.log(`Every sequence up to ${depth} steps: ${states} states, ${differ.length} where the pass and the twin differ.`);
+    expect(differ.slice(0, 3)).toEqual([]);
   });
 
   /** The pass of a lesson, and what is done to it. */

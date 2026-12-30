@@ -9746,7 +9746,9 @@ A pass (a lesson on a date) stops following its lesson when it is cancelled or g
 
 The pass now keeps the lesson's lead and co-teacher as they were when it stopped following (`CalendarLessons.teachersWhenLeft`, as published for the date). When it is released, neither cancelled nor with a vikarie, it follows the lesson from them as a publication does: who the lesson has lost goes, who it has now comes, and somebody given for that day stays. Then the value is emptied. A pass that was locked before this release has none and is released as before. A person who is deleted is taken out of the value in the deletion's own transaction. The register extract of a teacher includes it (`data/person/calendarlessons.csv`).
 
-*Ångra* on the vikarietavla, on a pass that keeps the value, gives the place of a lead or a co-teacher to who the lesson has in it now, whoever was taken off it: nothing gives one day alone a lead or a co-teacher by hand, so a person there whom the lesson does not name is left from something undone. One pass is not told by this, on `main` either: one moved by hand across the date of a handover that stands, where the handover and the lesson name different teachers. *Ångra* gives it to the lesson's teacher and says that the day went to them. A pass that has begun or has a register, and an exam's or an activity's pass, get back exactly who was taken off.
+*Ångra* on the vikarietavla: with the last decision on a pass undone, a lesson of the grundschema has the lead and the co-teacher its lesson has now, whoever stood there before and whoever the decision took off. The same whether the pass is released or stays cancelled, and what it keeps is then the lesson's too. Only the grundschema's own paths, the handover and the class teacher's cut write a lead or a co-teacher on a pass, so anybody else in such a place is left from something undone. While other decisions remain, the undo gives back its own decision's places, each to who has that role now. A vikarie who stays on the pass keeps it out of the rule.
+
+A pass that has begun or has a register, and a pass on a date its lesson does not run on (a class teacher has moved the occasion there, or the lesson's dates have changed since), follow nothing, neither here nor when released: after a decision that gave them a vikarie or cancelled them they get back exactly who was taken off. So do an exam's and an activity's pass, which are no lesson's.
 
 ### 63.2 Deploy order and operations
 
@@ -9760,4 +9762,4 @@ Revert the API first. Then `ALTER TABLE "CalendarLessons" DROP COLUMN "teachersW
 
 ### 63.4 Tests
 
-`scripts/test/probe-pass-foljer.ts`, through the services and a real database, in the Database job; `src/cover/held-undo.spec.ts`, `src/cover/held-undo.twin.spec.ts` and `src/publication/held-passes.spec.ts`.
+`scripts/test/probe-pass-foljer.ts`, through the services and a real database, in the Database job; `src/cover/held-undo.spec.ts`, `src/cover/held-undo.twin.spec.ts` (which also runs every sequence of steps up to `UNDO_DEPTH`, 3 unless set), `src/cover/undo-inputs.spec.ts`, `src/cover/cover.service.spec.ts` and `src/publication/held-passes.spec.ts`.

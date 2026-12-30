@@ -5,7 +5,7 @@
 //
 //   pf-a  Ta tillbaka efter ett lärarbyte: passet får de nya lärarna, och det är de som får beskedet
 //   pf-b  en ångrad avbokning efter ett lärarbyte: passet får den nya läraren, det andra passet i samma avbokning är som förut
-//   pf-c  en lärare som står på passet utan att lektionen nämner hen: kvar efter Ångra för en annan och för en inställning; platsen går till lektionens lärare efter Ångra för hen själv
+//   pf-c  en lärare som står på passet utan att lektionen nämner hen: platsen går till lektionens lärare när det sista beslutet ångras, vem beslutet än gällde
 //   pf-d  lektionen byter lärare medan passet har vikarie: Ångra ger den nya, säger det, och tömmer det sparade
 //   pf-e  flera beslut ångras i omvänd ordning: passet följer lektionen när det släpps, inte först vid det sista beslutet
 //   pf-f  Ångra en inställning efter lärarbyte: beskedet går till dem som står på passet
@@ -35,6 +35,8 @@
 //   pf-T5 en bortplockad medlärare får inte passet tillbaka när lektionen har släppt hen (T5, T5b, T5c)
 //   pf-T7 en medlärare vars vikarie blivit sjuk får den plats lektionen har hen på, hur lektionen än ändrats (T7–T7d), också när passet ställs in efter släppet (T8)
 //   pf-R  en rest på passet kommer inte tillbaka: platsen går till lektionens lärare (huvudlärare, medlärare, medläraren som höll dagen)
+//   pf-H  lektionen byter lärare, passet ställs in och tas tillbaka medan beslut står (H1–H7, H9): med alla beslut ångrade har passet lektionens två
+//   pf-K  ett tillfälle på ett datum lektionen inte går (flyttat av en klasslärare): ångrandet ger exakt dem beslutet tog bort (K1c, K2c), och ett släpp följer inte
 //
 // När alla beslut är ångrade och passet är återställt har det samma lärare som ett pass utan beslut hade haft: lektionens lärare nu. Samma regel prövas utan databas på
 // slumpade följder i src/cover/held-undo.twin.spec.ts, som också säger vilka två fall den inte gäller.
@@ -116,7 +118,7 @@ type Mode = 'DIRECT' | 'DRAFT';
 type Closure = { teacher: string; dayOfWeek: number; week: number };
 
 /** A school of its own with the lessons asked for (teacher, co-teacher; one per weekday at 08), laid in the calendar, in `mode`. */
-async function smallSchool(services: Services, key: string, mode: Mode, lessons: Array<[string, string | null]>, closures: Closure[] = []) {
+async function smallSchool(services: Services, key: string, mode: Mode, lessons: Array<[string, string | null]>, closures: Closure[] = [], dates: { startDate?: Date; endDate?: Date } = {}) {
   const { owner, publications, drafts, reach, masters, cover, calendarLessons } = services;
   const slug = `${MARKER}-${key}-${mode.toLowerCase()}`;
   const school = await owner.school.create({ data: { name: slug, slug, timezone: 'Europe/Stockholm' } });
@@ -140,7 +142,7 @@ async function smallSchool(services: Services, key: string, mode: Mode, lessons:
   const ids: string[] = [];
   for (const [index, [teacher, co]] of lessons.entries()) {
     const row = await owner.masterLesson.create({
-      data: { schoolId: S, academicYearId: year.id, subjectId: subject.id, studentGroupId: group.id, teacherId: id[teacher]!, coTeacherId: co ? id[co]! : null, roomId: room.id, dayOfWeek: index + 1, startTime: clock('08:00'), endTime: clock('09:00') },
+      data: { schoolId: S, academicYearId: year.id, subjectId: subject.id, studentGroupId: group.id, teacherId: id[teacher]!, coTeacherId: co ? id[co]! : null, roomId: room.id, dayOfWeek: index + 1, startTime: clock('08:00'), endTime: clock('09:00'), ...dates },
     });
     ids.push(row.id);
   }
@@ -280,13 +282,13 @@ async function scenarios(services: Services, mode: Mode): Promise<void> {
     await s.givenForTheDay(0, 1, 'B');
     await s.decide(0, 1, 'C', 'SUBSTITUTE', 'V');
     await s.undo(0, 1);
-    assert.equal(await s.at(0, 1), 'B:L+C:A');
+    assert.equal(await s.at(0, 1), 'A:L+C:A');
     // A cancellation because the given one cannot come, undone.
     await s.givenForTheDay(0, 2, 'B');
     await s.decide(0, 2, 'B', 'CANCELLED');
     await s.undo(0, 2);
-    assert.equal(await s.at(0, 2), 'B:L+C:A');
-    // A vikarie for that one, undone: the place is the lesson's lead's. Nothing gives one day alone a lead, so who stood there was a rest of something undone.
+    assert.equal(await s.at(0, 2), 'A:L+C:A');
+    // A vikarie for that one, undone. Nothing gives one day alone a lead, so who stood there was a rest of something undone.
     await s.givenForTheDay(0, 3, 'B');
     await s.decide(0, 3, 'B', 'SUBSTITUTE', 'V');
     await s.undo(0, 3);
@@ -498,6 +500,121 @@ async function scenarios(services: Services, mode: Mode): Promise<void> {
     await s.undo(0, 1);
     await s.reinstate(0, 1);
     assert.deepEqual([await s.at(0, 1), await s.kept(0, 1)], ['A:L', null]);
+  });
+
+  type School = Awaited<ReturnType<typeof smallSchool>>;
+  /** An avbokning of the class's first week, and what takes it back. */
+  const cancelled = async (s: School) => {
+    const selection = { academicYearId: s.year.id, name: `${MARKER} studiedag`, cause: 'EVENT' as const, fromDate: dateOf(1, 1), toDate: dateOf(5, 1), scope: 'GROUPS' as const, groupIds: [s.group.id] };
+    const made = await batches.create({ ...selection, expectedDigest: (await batches.preview(selection, s.admin)).digest }, s.admin);
+    return () => batches.reverse(made.batch.id, s.admin);
+  };
+  // The second review's cases (g831c), the lesson A with B beside: it changes its teachers, and the pass is cancelled and reinstated, while decisions stand.
+  const studyThenNew = async (s: School, kind: 'SUPERVISED_STUDY' | 'CO_TEACHER') => {
+    await s.decide(0, 1, 'A', kind);
+    await s.teach(0, { co: null });
+    await s.teach(0, { teacher: 'C' });
+  };
+  const cancelUndoReinstate = async (s: School) => {
+    await s.cancel(0, 1);
+    await s.undo(0, 1);
+    await s.reinstate(0, 1);
+  };
+  const reviewed: Array<[string, string, string, (s: School) => Promise<void>]> = [
+    ['h1', 'studier för A, B släpps, C får lektionen, inställt, Ångra, Ta tillbaka', 'C:L', async (s) => { await studyThenNew(s, 'SUPERVISED_STUDY'); await cancelUndoReinstate(s); }],
+    ['h2', 'samma med medläraren som höll dagen', 'C:L', async (s) => { await studyThenNew(s, 'CO_TEACHER'); await cancelUndoReinstate(s); }],
+    ['h3', 'samma med en avbokning som ångras', 'C:L', async (s) => { await studyThenNew(s, 'SUPERVISED_STUDY'); const back = await cancelled(s); await s.undo(0, 1); await back(); }],
+    ['h4', 'Ångra efter Ta tillbaka', 'C:L', async (s) => { await studyThenNew(s, 'SUPERVISED_STUDY'); await s.cancel(0, 1); await s.reinstate(0, 1); await s.undo(0, 1); }],
+    ['h5', 'utan inställning', 'C:L', async (s) => { await studyThenNew(s, 'SUPERVISED_STUDY'); await s.undo(0, 1); }],
+    ['h6', 'inställt för A, C får lektionen, Ta tillbaka, A får den åter, B släpps, Ångra', 'A:L', async (s) => {
+      await s.decide(0, 1, 'A', 'CANCELLED');
+      await s.teach(0, { teacher: 'C' });
+      await s.reinstate(0, 1);
+      await s.teach(0, { teacher: 'A' });
+      await s.teach(0, { co: null });
+      await s.undo(0, 1);
+    }],
+    ['h7', 'vikarie för A, C bredvid, vikarien sjuk, C släpps, B får lektionen, Ångra båda', 'B:L', async (s) => {
+      await s.decide(0, 1, 'A', 'SUBSTITUTE', 'V');
+      await s.teach(0, { co: 'C' });
+      await s.decide(0, 1, 'V', 'SUPERVISED_STUDY');
+      await s.teach(0, { co: null });
+      await s.teach(0, { teacher: 'B' });
+      await s.undo(0, 1);
+      await s.undo(0, 1);
+    }],
+    ['h9', 'studier för A, lektionen utan lärare, inställt, A får den, Ångra, C får den, Ta tillbaka', 'B:A+C:L', async (s) => {
+      await s.decide(0, 1, 'A', 'SUPERVISED_STUDY');
+      await s.teach(0, { teacher: null });
+      await s.cancel(0, 1);
+      await s.teach(0, { teacher: 'A' });
+      await s.undo(0, 1);
+      await s.teach(0, { teacher: 'C' });
+      await s.reinstate(0, 1);
+    }],
+  ];
+  for (const [key, what, expected, steps] of reviewed) {
+    await check(`${mode} pf-${key.toUpperCase()}: ${what}, och passet har lektionens två`, async () => {
+      const s = await smallSchool(services, key, mode, [['A', 'B']]);
+      await steps(s);
+      assert.deepEqual([await s.at(0, 1), await s.kept(0, 1)], [expected, null]);
+    });
+  }
+
+  /** The pass moved to the Tuesday of another week, the same clock. */
+  const movedTo = async (lessonId: string, week: number) => {
+    const row = await owner.calendarLesson.findUniqueOrThrow({ where: { id: lessonId } });
+    const by = day(dateOf(2, week)).getTime() - row.date.getTime();
+    await owner.calendarLesson.update({ where: { id: lessonId }, data: { date: day(dateOf(2, week)), startsAt: new Date(row.startsAt.getTime() + by), endsAt: new Date(row.endsAt.getTime() + by) } });
+  };
+  const handoverFrom = async (s: School, from: string, to: string, week: number) => {
+    const body = { academicYearId: s.year.id, fromTeacherId: s.id[from]!, toTeacherId: s.id[to]!, fromDate: dateOf(1, week) };
+    const preview = await services.handovers.preview(body, s.admin);
+    await services.jobs.start({ ...body, hash: preview.hash }, s.admin);
+    for (let waited = 0; services.jobs.running.length > 0; waited += 1) {
+      assert.ok(waited < 3000, 'the run did not end in 60 s');
+      await new Promise((resolve) => setTimeout(resolve, 20));
+    }
+    assert.equal((await services.jobs.latest(s.year.id, s.admin)).run?.status, 'DONE');
+  };
+  const vikarie = async (s: School, lessonId: string, absent: string, standIn: string) => {
+    const row = await owner.calendarLesson.findUniqueOrThrow({ where: { id: lessonId } });
+    const absence = await s.absent(absent, iso(row.date));
+    await cover.decide(lessonId, { absenceId: absence.id, kind: 'SUBSTITUTE', expected: 'OPEN', substituteId: s.id[standIn]! } as never, s.admin);
+    return () => cover.undo(lessonId, absence.id, s.admin);
+  };
+
+  await check(`${mode} pf-K1c: lektionen har slutat, tillfället ligger efter: ångrandet ger medläraren sin plats och rör ingen annan`, async () => {
+    const s = await smallSchool(services, 'k1', mode, [['A', 'B']], [], { endDate: day(dateOf(5, 2)) });
+    const row = await s.rowAt(0, 1);
+    await movedTo(row.id, 4);
+    const undo = await vikarie(s, row.id, 'B', 'V');
+    await handoverFrom(s, 'A', 'C', 3);
+    const [before] = await s.passNow(row.id);
+    await undo();
+    // The handover has given the moved pass to the successor with the rows from the date.
+    assert.equal(before, 'C:L+V:S');
+    assert.deepEqual(await s.passNow(row.id), ['B:A+C:L', null]);
+  });
+
+  await check(`${mode} pf-K2c: tillfället ligger före lektionens första dag: ångrandet ger medläraren sin plats, och efterträdaren kommer inte dit`, async () => {
+    const s = await smallSchool(services, 'k2', mode, [['A', 'B']], [], { startDate: day(dateOf(1, 3)) });
+    const row = await s.rowAt(0, 3);
+    await movedTo(row.id, 1);
+    const undo = await vikarie(s, row.id, 'B', 'V');
+    await handoverFrom(s, 'A', 'C', 2);
+    await undo();
+    assert.deepEqual(await s.passNow(row.id), ['A:L+B:A', null]);
+  });
+
+  await check(`${mode} pf-K: ett flyttat tillfälle följer inte lektionen när det släpps`, async () => {
+    const s = await smallSchool(services, 'k3', mode, [['A', null]], [], { endDate: day(dateOf(5, 2)) });
+    const row = await s.rowAt(0, 1);
+    await movedTo(row.id, 4);
+    await services.calendarLessons.cancel(row.id, { cause: 'MANUAL' } as never, s.admin);
+    await s.teach(0, { teacher: 'C' });
+    await services.calendarLessons.reinstate(row.id, s.admin);
+    assert.deepEqual(await s.passNow(row.id), ['A:L', null]);
   });
 
   await check(`${mode} pf-n: lektionen byts ut medan passet är inställt, och passet följer den det står på`, async () => {
