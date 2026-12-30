@@ -9748,7 +9748,7 @@ The pass now keeps the lesson's lead and co-teacher as they were when it stopped
 
 *Ångra* on the vikarietavla: with the last decision on a pass undone, a lesson of the grundschema has the lead and the co-teacher its lesson has now, whoever stood there before and whoever the decision took off. The same whether the pass is released or stays cancelled, and what it keeps is then the lesson's too. Only the grundschema's own paths, the handover and the class teacher's cut write a lead or a co-teacher on a pass, so anybody else in such a place is left from something undone. While other decisions remain, the undo gives back its own decision's places, each to who has that role now. A vikarie who stays on the pass keeps it out of the rule.
 
-A pass that has begun or has a register, and a pass on a date its lesson does not run on (a class teacher has moved the occasion there, or the lesson's dates have changed since), follow nothing, neither here nor when released: after a decision that gave them a vikarie or cancelled them they get back exactly who was taken off. So do an exam's and an activity's pass, which are no lesson's.
+A pass that has begun or has a register, and a pass on a date its lesson does not run on (a class teacher has moved the occasion there, or the lesson's dates have changed since), follow nothing, neither here nor when released: after a decision that gave them a vikarie or cancelled them, one that keeps the value gets back exactly who was taken off. One that keeps nothing (locked before this release) gets who has the lesson now in the role, as on `main`. An exam's and an activity's pass, which are no lesson's, get back who was taken off.
 
 ### 63.2 Deploy order and operations
 
