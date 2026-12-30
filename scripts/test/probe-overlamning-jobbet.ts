@@ -33,7 +33,8 @@
  *   (oj-t) Utkast: en lektion som utkastet gett någon annan, eller tagit bort, utan att det är publicerat är publiceringens: körningen lämnar dess pass, *Ta tillbaka* och *Ångra* ger
  *          samma svar som de orörda veckorna, före publiceringen och efter; ett pass satt för hand går som förr;
  *   (oj-u) *Ångra allt* rör inte de lämnade passen, vare sig publiceringen kommer efter ångringen eller före den;
- *   (oj-v) Utkast, pass med vikarie: efterträdaren skrivs på den som slutars plats, också där utkastet gett platsen till någon annan, och står kvar tills vikarien ångras.
+ *   (oj-v) Utkast, pass med vikarie: efterträdaren skrivs på den som slutars plats, också där utkastet gett platsen till någon annan, och står kvar tills vikarien ångras;
+ *   (oj-w) Utkast med två giltighetstider i året: varje pass bedöms efter den publicering som gäller på passets eget datum, inte på överlämningens.
  *
  * Skolspår med slug `probe-overlamning-jobbet-*` som tas bort.
  */
@@ -1085,6 +1086,23 @@ async function main(): Promise<void> {
       assert.deepEqual(await shapesOf(s, [draftedCovered!, draftedPlain!]), ['annan:SUBSTITUTE+tar:ASSISTANT', 'annan:ASSISTANT+tredje:LEAD']);
       await undecide(s, draftedCovered!);
       assert.equal(await shapeOf(s, draftedCovered!.id), await shapeOf(s, draftedPlain!.id), '(oj-v) the pass is not as the untouched week once the vikarie is undone');
+    });
+
+    await check('(oj-w) Utkast with two publications in the year: a pass is judged by the one that holds on its own date, not on the handover’s', async () => {
+      const s = await givenSchool(owner, 'w', DATE);
+      const lesson = await ownLesson(s, 'bild', 13, s.other);
+      await inUtkast(s);
+      // From week 20 the published lesson is the leaving teacher's; on the handover's date it is still the other's.
+      const from = MONDAYS[20]!;
+      await masters.update(lesson.id, { teacherId: s.leaving } as never, s.admin);
+      await publications.publish({ academicYearId: s.yearId, acknowledgeWarnings: true, validFrom: from } as never, s.admin);
+      const rows = await comingRows(s, lesson);
+      const early = rows.find((row) => iso(row.date) < from)!;
+      const late = rows.find((row) => iso(row.date) >= from)!;
+      assert.deepEqual(await shapesOf(s, [early, late]), ['tredje:LEAD', 'slutar:LEAD']);
+      await masters.update(lesson.id, { teacherId: s.other } as never, s.admin);
+      await ran(s);
+      assert.deepEqual(await shapesOf(s, [early, late]), ['tredje:LEAD', 'slutar:LEAD'], '(oj-w) the later pass was judged by the publication of the handover’s date');
     });
   } finally {
     hook = null;
