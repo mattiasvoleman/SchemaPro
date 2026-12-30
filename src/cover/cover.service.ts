@@ -792,13 +792,13 @@ export class CoverService {
     const gone = new Set(removedIds.filter((id) => !known.some((person) => person.id === id)));
     // A pass that has begun or has a register gets back exactly whom the decision took off.
     const held = lesson.startsAt <= this.now() || (await tx.attendanceRecord.count({ where: { calendarLessonId: lesson.id } })) > 0;
-    // Whom a handover that stands may still give the pass by its date: those taken off unmarked whose place the lesson has somebody else in (held-undo.ts).
+    // Whom a handover that stands may still give the pass by its date: those taken off a place the lesson has somebody else in (held-undo.ts).
     const { now: lessonNow } = args.plan;
     const pairs =
       held || !lessonNow
         ? []
         : args.plan.removed.flatMap((row) => {
-            const holder = row.own ? null : row.role === 'LEAD' ? lessonNow.teacherId : row.role === 'ASSISTANT' ? (lessonNow.coTeacherId ?? null) : null;
+            const holder = row.role === 'LEAD' ? lessonNow.teacherId : row.role === 'ASSISTANT' ? (lessonNow.coTeacherId ?? null) : null;
             return holder !== null && holder !== row.teacherId ? [{ removed: row.teacherId, holder }] : [];
           });
     const stillTheirs = args.yearId === null ? undefined : await heldByHandover(tx, { schoolId: lesson.schoolId, academicYearId: args.yearId, date: lesson.date }, pairs);

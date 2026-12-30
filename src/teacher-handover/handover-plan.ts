@@ -10,10 +10,10 @@ import type { LessonShare } from '../common/lesson-shares';
  * before, a new one starts on the date.
  */
 
-/** ISO weekday, 1 Monday, of a 'YYYY-MM-DD'. */
 /** The kinds of a run's items that say something was written: without one there is nothing to take back, and the run says nothing of who has a pass (handover-holds.ts). */
 export const WRITTEN_KINDS: readonly string[] = ['POST', 'LESSON', 'CALENDAR_ROW'];
 
+/** ISO weekday, 1 Monday, of a 'YYYY-MM-DD'. */
 export const weekdayOf = (day: string): number => ((parseDay(day).getUTCDay() + 6) % 7) + 1;
 
 /** The first date on or after `day` with the ISO weekday `weekday`. */

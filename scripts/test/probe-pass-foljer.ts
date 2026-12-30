@@ -32,11 +32,10 @@
 //   pf-å  en version återställs medan passet är inställt, och medan det har vikarie
 //   pf-ä  lektionen delas medan passet är inställt, och medan det har vikarie
 //   pf-ö  huvudläraren och medläraren har bytt plats medan passet är inställt: Ångra ger dem de nya platserna
-//   pf-T  varje väg märker platsen när den tar en lärare från sin lektion
 //   pf-T5 en bortplockad medlärare får inte passet tillbaka när lektionen har släppt hen (T5, T5b, T5c)
 //   pf-T7 en medlärare vars vikarie blivit sjuk får den plats lektionen har hen på, hur lektionen än ändrats (T7–T7d), också när passet ställs in efter släppet (T8)
 //   pf-R  en rest på passet kommer inte tillbaka: platsen går till lektionens lärare (huvudlärare, medlärare, medläraren som höll dagen)
-//   pf-F  ett tillfälle flyttat förbi en överlämnings datum får tillbaka den som överlämningen ger passet, inte lektionens lärare
+//   pf-F  ett tillfälle flyttat förbi en överlämnings datum får tillbaka den som överlämningen ger passet, inte lektionens lärare, också när beslutet togs före överlämningen
 //
 // När alla beslut är ångrade och passet är återställt har det samma lärare som ett pass utan beslut hade haft: lektionens lärare nu, och efter en överlämning som står kvar
 // den som den ger passet efter passets eget datum. Samma regel prövas utan databas på slumpade följder i src/cover/held-undo.twin.spec.ts, som också säger vilka två fall
@@ -217,14 +216,17 @@ async function smallSchool(services: Services, key: string, mode: Mode, lessons:
     });
     return row.id;
   };
-  /** A vikarie for somebody on a pass found by its id, and the undo of that decision. */
-  const substituteAndUndo = async (lessonId: string, teacher: string, substitute: string) => {
+  /** A vikarie for somebody on a pass found by its id; answers the absence, for the undo. */
+  const substituteOn = async (lessonId: string, teacher: string, substitute: string) => {
     const row = await owner.calendarLesson.findUniqueOrThrow({ where: { id: lessonId } });
     const absence = await absent(teacher, iso(row.date));
     await cover.decide(lessonId, { absenceId: absence.id, kind: 'SUBSTITUTE', expected: 'OPEN', substituteId: id[substitute]! } as never, admin);
-    const during = await passNow(lessonId);
-    await cover.undo(lessonId, absence.id, admin);
-    return during;
+    return absence.id;
+  };
+  const undoOn = (lessonId: string, absenceId: string) => cover.undo(lessonId, absenceId, admin);
+  /** The same decision and its undo at once. */
+  const substituteAndUndo = async (lessonId: string, teacher: string, substitute: string) => {
+    await undoOn(lessonId, await substituteOn(lessonId, teacher, substitute));
   };
   /** Another lesson of the teacher's at the same time as the pass, planted by the owner: they are busy then. */
   const busy = async (teacher: string, index: number, week: number) => {
@@ -260,7 +262,7 @@ async function smallSchool(services: Services, key: string, mode: Mode, lessons:
     await services.jobs.undo(runId, admin);
     await settled();
   };
-  return { S, admin, id, name, ids, year, subject, group, publish, rowAt, shape, at, kept, teach, decide, undo, cancel, reinstate, givenForTheDay, besideForTheDay, move, substituteAndUndo, absent, busy, register, passNow, handover, takeBack };
+  return { S, admin, id, name, ids, year, subject, group, publish, rowAt, shape, at, kept, teach, decide, undo, cancel, reinstate, givenForTheDay, besideForTheDay, move, substituteOn, undoOn, substituteAndUndo, absent, busy, register, passNow, handover, takeBack };
 }
 
 /** The teachers among those told that a lesson goes ahead, by the probe's letters. */
@@ -360,6 +362,27 @@ async function scenarios(services: Services, mode: Mode): Promise<void> {
     assert.equal(held, mode === 'DIRECT' ? 'A:L' : 'D:L');
     await early.substituteAndUndo(before, held!.slice(0, 1), 'V');
     assert.deepEqual((await early.passNow(before))[0], held, 'bytt lektion, flyttat före');
+
+    // The decision taken before the handover, so that the pass has kept the leaving teacher: told against a school where nothing was decided.
+    const taken = async (key: string, window: { startDate?: string; endDate?: string }, week: number, to: string, decided: boolean) => {
+      const s = await smallSchool(services, key, mode, [['A', null, window], ['A', null]]);
+      const pass = await s.move(0, week, to);
+      const absence = decided ? await s.substituteOn(pass, 'A', 'V') : null;
+      await s.handover('A', 'D', dateOf(1, 3));
+      await s.publish();
+      if (absence) await s.undoOn(pass, absence);
+      return (await s.passNow(pass))[0];
+    };
+    const wrong: string[] = [];
+    for (const [said, key, window, week, to] of [
+      ['bytt lektion, flyttat före', 'forbi-c', { startDate: dateOf(1, 6) }, 6, dateOf(2, 1)],
+      ['slutad lektion, flyttat efter', 'forbi-d', { endDate: dateOf(5, 1) }, 1, dateOf(2, 5)],
+    ] as const) {
+      const got = await taken(key, window, week, to, true);
+      const twin = await taken(`${key}t`, window, week, to, false);
+      if (got !== twin) wrong.push(`${said}: ${got}, utan beslut ${twin}`);
+    }
+    assert.deepEqual(wrong, [], 'beslut före överlämningen');
   });
 
   await check(`${mode} pf-d: lektionen byter lärare medan passet har vikarie`, async () => {
@@ -479,29 +502,6 @@ async function scenarios(services: Services, mode: Mode): Promise<void> {
     await s.teach(0, { teacher: 'C' });
     await s.undo(0, 1);
     assert.equal(await s.at(0, 1), 'C:L');
-  });
-
-  /** Whom each decision on the pass took off, by the probe's letters; a star where the decision marked the place as the lesson's (markOwn). */
-  const removedBy = async (s: Awaited<ReturnType<typeof smallSchool>>, week: number) => {
-    const covers = await owner.teacherAbsenceCover.findMany({ where: { calendarLessonId: (await s.rowAt(0, week)).id }, orderBy: [{ decidedAt: 'asc' }, { id: 'asc' }] });
-    return covers.map((c) => (c.removedTeachers as unknown as Array<{ teacherId: string; role: string; own?: true }>).map((t) => `${s.name(t.teacherId)}:${t.role.slice(0, 1)}${t.own ? '*' : ''}`).sort().join('+') || '-');
-  };
-
-  await check(`${mode} pf-T: varje väg som tar en lärare från sin lektionsplats märker den, också den som inte låser passet och Fördela dagen`, async () => {
-    const s = await smallSchool(services, 'tm', mode, [['A', 'B']]);
-    await s.decide(0, 1, 'A', 'SUPERVISED_STUDY');
-    await s.decide(0, 2, 'B', 'CO_TEACHER');
-    await s.decide(0, 3, 'A', 'SUBSTITUTE', 'V');
-    // C was given for that day alone: not the lesson's place, so no mark.
-    await s.givenForTheDay(0, 4, 'C');
-    await s.decide(0, 4, 'C', 'SUBSTITUTE', 'W');
-    assert.deepEqual([await removedBy(s, 1), await removedBy(s, 2), await removedBy(s, 3), await removedBy(s, 4)], [['A:L*'], ['B:A*'], ['A:L*'], ['C:L']]);
-    const day = await smallSchool(services, 'tn', mode, [['A', null]]);
-    const date = dateOf(1, 1);
-    await day.absent('A', date);
-    const proposal = (await suggestions.proposal(date, [], day.admin)) as unknown as { basis: string; items: Array<{ lessonId: string; absenceId: string; userId: string | null }> };
-    await suggestions.apply(date, { basis: proposal.basis, items: proposal.items.filter((item) => item.userId !== null) } as never, day.admin);
-    assert.deepEqual(await removedBy(day, 1), ['A:L*']);
   });
 
   await check(`${mode} pf-T5: A har självstudier, D vikarie, lektionen släpper D: ångrandet ger D inget och A sin plats`, async () => {

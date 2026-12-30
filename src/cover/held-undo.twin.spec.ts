@@ -1,5 +1,5 @@
 import { coTeacherOf, rowsAfter, teacherFollow, type LessonTeachers, type TeacherRow } from '../calendar/lesson-teacher-rows';
-import { markOwn, mergeRemoved, parseRemoved, type RemovedTeacher } from './cover-decisions';
+import { mergeRemoved, parseRemoved, type RemovedTeacher } from './cover-decisions';
 import { planHeldUndo } from './held-undo';
 import { planUnkeptUndo } from './unkept-undo';
 
@@ -119,7 +119,7 @@ function release(pass: Pass) {
 function decide(pass: Pass, absent: string, kind: Kind, removed: RemovedTeacher[], substitute: string | null) {
   for (const row of removed) if (row.role === 'ASSISTANT' && row.teacherId !== coTeacherOf(pass.lesson)) pass.heldOver.delete(row.teacherId);
   const existing = pass.decisions.find((d) => d.absent === absent);
-  const merged = mergeRemoved(existing?.removed ?? [], markOwn(removed, pass.kept ?? pass.lesson));
+  const merged = mergeRemoved(existing?.removed ?? [], removed);
   const row: Decision = { absent, kind, removed: parseRemoved(JSON.parse(JSON.stringify(merged))), substitute, at: ++pass.clock };
   if (existing) pass.decisions[pass.decisions.indexOf(existing)] = row;
   else pass.decisions.push(row);
