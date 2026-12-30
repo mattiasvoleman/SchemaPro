@@ -3029,6 +3029,9 @@ model CalendarLesson {
   @@index([subjectId, schoolId])
   /// The target of composite keys from Publicering's tables (20261011100000).
   @@unique([id, schoolId])
+  // Not stated here, because schema.prisma cannot state a partial index: the
+  // two over the moved lessons only, CalendarLessons_movedFromRoomId_schoolId_idx
+  // and CalendarLessons_schoolId_movedFromDate_idx (20270416090000).
   @@map("CalendarLessons")
 }
 

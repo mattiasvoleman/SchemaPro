@@ -1338,10 +1338,10 @@ describe('ClassTeacherEngine.evaluate: the rest of what the editor holds a place
       const { engine, tx } = setup();
       // The template ends on Monday 2027-04-05; its lesson stays on Monday at 08:30. The Mondays after the end no longer stand; one of them was moved for its date.
       tx['masterLesson']!['findUnique']!.mockResolvedValue({ ...grundschema, endDate: day('2027-04-05') });
-      const rows = [dated('2027-04-12', '06:30', '07:30', { id: 'cl-gone' }), dated('2027-04-19', '06:30', '07:30', { id: 'cl-moved' })];
-      // The rows of the lesson, and, asked for the moved ones among them, the one.
-      const askedForMoved = (args: { where?: { movedFromDate?: unknown } }) => args?.where?.movedFromDate !== undefined;
-      tx['calendarLesson']!['findMany']!.mockImplementation(async (args: { where?: { movedFromDate?: unknown } }) => (askedForMoved(args) ? [{ id: 'cl-moved' }] : rows));
+      // The row's own mark says it was moved (from 11:00 that day).
+      const mark = { movedFromDate: day('2027-04-19'), movedFromStartsAt: new Date('2027-04-19T09:00:00.000Z'), movedFromEndsAt: new Date('2027-04-19T10:00:00.000Z') };
+      const rows = [dated('2027-04-12', '06:30', '07:30', { id: 'cl-gone' }), { ...dated('2027-04-19', '06:30', '07:30', { id: 'cl-moved' }), ...mark }];
+      tx['calendarLesson']!['findMany']!.mockResolvedValue(rows);
       const same = move({ targetDayOfWeek: 1, targetStart: time('08:30'), targetEnd: time('09:30') });
       expect(await engine.evaluate(tx as never, same)).toEqual({ state: 'OK', removes: { lessons: 1, withLog: 0, withDayWork: 0 } });
       // The same hour on the same day with another room is none either: the editor carries every row then (slotMoved), and takes the moved row that no longer stands as well (g701).
@@ -1351,9 +1351,7 @@ describe('ClassTeacherEngine.evaluate: the rest of what the editor holds a place
         expect(await engine.evaluate(tx as never, move({ ...same, ...alone }))).toEqual({ state: 'OK', removes: { lessons: 2, withLog: 0, withDayWork: 0 } });
       }
       // A move to another hour is no such change: both rows are the move's to take.
-      tx['calendarLesson']!['findMany']!.mockClear();
       expect(await engine.evaluate(tx as never, move({ targetDayOfWeek: 1, targetStart: time('09:30'), targetEnd: time('10:30') }))).toEqual({ state: 'OK', removes: { lessons: 2, withLog: 0, withDayWork: 0 } });
-      expect(tx['calendarLesson']!['findMany']!.mock.calls.filter((call) => askedForMoved(call[0]))).toEqual([]);
     });
 
     it('asks nothing of the template’s rows when it is the publication that judges (withoutRemoval)', async () => {

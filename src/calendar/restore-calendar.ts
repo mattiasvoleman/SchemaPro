@@ -21,7 +21,7 @@ import {
 } from './lesson-teacher-rows';
 import { DAY_WEIGHT, dayWorkOf, reconcilableRowsSql, standingDays, standsAt, twinsOf, type Arrival } from './propagate-template';
 import { isoWeekday } from './publish-days';
-import { clearMovedFromOn } from './moved-from';
+import { movedRowUnder } from './moved-from';
 
 /**
  * ÅTERSTÄLLNING I DIREKT: VAD SOM HÄNDER MED DE PUBLICERADE LEKTIONERNA (E9, g520 M-3, g522 M-4 och M-5).
@@ -410,11 +410,19 @@ export interface MovableRow {
   studied?: ReadonlyArray<string> | null;
   /** The row has a note. Absent is none. */
   noted?: boolean;
+  /** Where the lesson stood before it was moved for its date (moved-from.ts, movedRowUnder); all null: not moved. */
+  movedFromDate: Date | null;
+  movedFromStartsAt: Date | null;
+  movedFromEndsAt: Date | null;
+  movedFromRoomId: string | null;
 }
 
 export interface MovePlan {
-  /** Rows that change place: the new date and time, and the room they stand in. */
-  writes: Array<{ id: string; date: string; startsAt: Date; endsAt: Date; roomId: string | null }>;
+  /**
+   * Rows that change place: the new date and time, and the room they stand in. A row that is left moved on its day (`staysMoved`, movedRowUnder) is written only for a room that follows the
+   * lesson, with the room it was moved from (`movedFromRoomId`); every other row written is not moved any more.
+   */
+  writes: Array<{ id: string; date: string; startsAt: Date; endsAt: Date; roomId: string | null; staysMoved?: true; movedFromRoomId?: string | null }>;
   /** The teacher assignments the rows are to lose and to get (lesson-teacher-rows.ts, teacherFollow). */
   teachers: TeacherWrites;
   /** Rows the restored lesson cannot stand on: removed. */
@@ -454,7 +462,8 @@ function leftWithNobody(row: MovableRow, follow: TeacherFollow, after: LessonTea
  *     it would stand beside the day's row (NO TWIN, propagateTemplateChange, which a restore of a version made before a change of weekday meets as much as an edit that takes it back);
  *   - the room only on a row still in the room the lesson is leaving, so a room changed for one day stays;
  *   - the lead teacher and the co-teacher by the one rule of a row's teachers (teacherFollow): never on a row a vikarie holds, only where the row has
- *     the one the lesson is leaving or nobody a decision has not given the day, and nobody twice on a row.
+ *     the one the lesson is leaving or nobody a decision has not given the day, and nobody twice on a row;
+ *   - a row moved for its date by movedRowUnder (moved-from.ts): left on its day, sent to the restored place in the week it was moved from, or taken.
  *
  * Pure: what the restore reads in, and what it then writes.
  */
@@ -473,21 +482,41 @@ export function planMoves(
   const plan: MovePlan = { writes: [], teachers: { rewrite: [], create: [] }, stale: [], landedOn: [], moved: 0, leftOpen: [], rivals: [] };
   const arriving: Arrival[] = [];
   const staying = new Set(standing);
+  const place = { ...window, dayOfWeek: after.dayOfWeek, startTime: after.startTime, endTime: after.endTime, roomId: after.roomId };
   for (const row of rows) {
     const day = row.date.toISOString().slice(0, 10);
-    const newDate = new Date(row.date);
-    newDate.setUTCDate(newDate.getUTCDate() + (after.dayOfWeek - isoWeekday(day)));
-    const newDay = newDate.toISOString().slice(0, 10);
-    const startsAt = zonedTimeToUtc(newDay, after.startTime, timezone);
-    const endsAt = zonedTimeToUtc(newDay, after.endTime, timezone);
-    if (!standsAt(startsAt, newDate, window, now)) {
+    const verdict = movedRowUnder(row, place, { timezone, now, roomLeft: before.roomId });
+    if (verdict?.kind === 'GONE') {
       plan.stale.push(row.id);
       continue;
     }
-    const roomId = row.roomId === before.roomId ? after.roomId : row.roomId;
+    if (verdict?.kind === 'STAYS') {
+      staying.add(day);
+      const roomChanges = verdict.roomId !== row.roomId || verdict.movedFromRoomId !== row.movedFromRoomId;
+      if (roomChanges) plan.writes.push({ id: row.id, date: day, startsAt: row.startsAt, endsAt: row.endsAt, roomId: verdict.roomId, staysMoved: true, movedFromRoomId: verdict.movedFromRoomId });
+      const follow = teacherFollow(row.teachers, before, after, row.away ? new Set(row.away) : NOBODY_AWAY);
+      if (!followsNothing(follow)) addFollow(plan.teachers, row.id, follow);
+      if (leftWithNobody(row, follow, after)) plan.leftOpen.push(row.id);
+      if (roomChanges || !followsNothing(follow)) plan.moved += 1;
+      continue;
+    }
+    // Where the row goes: the restored place in the week it stands in, or, for a lesson that comes back, in the week it was moved from.
+    const newDate = verdict ? new Date(`${verdict.date}T00:00:00.000Z`) : new Date(row.date);
+    if (!verdict) newDate.setUTCDate(newDate.getUTCDate() + (after.dayOfWeek - isoWeekday(day)));
+    const newDay = newDate.toISOString().slice(0, 10);
+    const startsAt = verdict ? verdict.startsAt : zonedTimeToUtc(newDay, after.startTime, timezone);
+    const endsAt = verdict ? verdict.endsAt : zonedTimeToUtc(newDay, after.endTime, timezone);
+    if (!verdict && !standsAt(startsAt, newDate, window, now)) {
+      plan.stale.push(row.id);
+      continue;
+    }
+    // A lesson that comes back is in the room it had before the move, not in the one the move gave it.
+    const held = verdict ? verdict.roomBefore : row.roomId;
+    const roomId = held === before.roomId ? after.roomId : held;
     const changesPlace =
       newDay !== day || startsAt.getTime() !== row.startsAt.getTime() || endsAt.getTime() !== row.endsAt.getTime() || roomId !== row.roomId;
-    if (changesPlace) plan.writes.push({ id: row.id, date: newDay, startsAt, endsAt, roomId });
+    // A row that comes back is written even where it already stands there: it is not moved any more.
+    if (changesPlace || verdict) plan.writes.push({ id: row.id, date: newDay, startsAt, endsAt, roomId });
     if (newDay !== day) {
       plan.landedOn.push(newDay);
       // What the row carries of its day (NO TWIN keeps the heavier of two that land together): a vikarie, a note and a room of its own, which the row says; the rest the publication reads when it takes a row.
@@ -564,6 +593,7 @@ export async function moveRows(
   // Read in one statement with the teachers of each row, and who a day's decision keeps off it: a Prisma relation read binds a parameter per row, and a year has tens of thousands.
   const rows = await tx.$queryRaw<Array<MovableRow & { masterLessonId: string }>>(Prisma.sql`
     SELECT c."id", c."masterLessonId", c."date", c."startsAt", c."endsAt", c."roomId", (c."note" IS NOT NULL AND c."note" <> '') AS "noted",
+           c."movedFromDate", c."movedFromStartsAt", c."movedFromEndsAt", c."movedFromRoomId",
            COALESCE((SELECT json_agg(json_build_object('teacherId', t."teacherId", 'role', t."role"))
                        FROM "CalendarLessonTeachers" t WHERE t."calendarLessonId" = c."id"), '[]'::json) AS "teachers",
            (SELECT json_agg(d."absentTeacherId") FROM "TeacherAbsenceCovers" d WHERE d."calendarLessonId" = c."id") AS "away",
@@ -587,8 +617,11 @@ export async function moveRows(
   const reached: string[] = [];
   let moved = 0;
   let leftOpen = 0;
-  // The days on which a moved lesson has a row that stays (NO TWIN): one statement for all the lessons, and none when no lesson changes weekday.
-  const changesWeekday = [...rowsOf.keys()].filter((lessonId) => lessonOf.get(lessonId)!.from.dayOfWeek !== lessonOf.get(lessonId)!.to.dayOfWeek);
+  // The days on which a moved lesson has a row that stays (NO TWIN): one statement for all the lessons, and none when no row can change day (no lesson changes weekday, and no row of one is
+  // moved for its date: such a row can come back to another day, movedRowUnder).
+  const changesWeekday = [...rowsOf.keys()].filter(
+    (lessonId) => lessonOf.get(lessonId)!.from.dayOfWeek !== lessonOf.get(lessonId)!.to.dayOfWeek || rowsOf.get(lessonId)!.some((row) => row.movedFromDate !== null && row.movedFromDate !== undefined),
+  );
   const standing = await standingDays(tx, changesWeekday, context.now);
   // NO TWIN keeps, of two rows that land on one day, the one that carries most of it. What a row says itself (a vikarie, a note, a room) planMoves weighs; the rest (a lesson log, a pupil moved, a
   // decision on an absence, a request, a lesson moved for its date) is asked once, of the rows that compete for a day no row stays on, so that a restore keeps the row an edit keeps.
@@ -616,14 +649,20 @@ export async function moveRows(
     await tx.$executeRaw(Prisma.sql`
       UPDATE "CalendarLessons" c
          SET "date" = u."date", "startsAt" = u."startsAt", "endsAt" = u."endsAt", "roomId" = NULLIF(u."roomId", '')::uuid,
-             ${clearMovedFromOn(Prisma.sql`u."date"`)}, "updatedAt" = ${new Date().toISOString()}::timestamptz
+             "movedFromDate" = CASE WHEN u."staysMoved" THEN c."movedFromDate" ELSE NULL END,
+             "movedFromStartsAt" = CASE WHEN u."staysMoved" THEN c."movedFromStartsAt" ELSE NULL END,
+             "movedFromEndsAt" = CASE WHEN u."staysMoved" THEN c."movedFromEndsAt" ELSE NULL END,
+             "movedFromRoomId" = NULLIF(u."originRoomId", '')::uuid,
+             "updatedAt" = ${new Date().toISOString()}::timestamptz
         FROM unnest(
                ${writes.map((write) => write.id)}::uuid[],
                ${writes.map((write) => write.date)}::date[],
                ${writes.map((write) => write.startsAt.toISOString())}::timestamptz[],
                ${writes.map((write) => write.endsAt.toISOString())}::timestamptz[],
-               ${writes.map((write) => write.roomId ?? '')}::text[]
-             ) AS u("id", "date", "startsAt", "endsAt", "roomId")
+               ${writes.map((write) => write.roomId ?? '')}::text[],
+               ${writes.map((write) => write.staysMoved === true)}::boolean[],
+               ${writes.map((write) => write.movedFromRoomId ?? '')}::text[]
+             ) AS u("id", "date", "startsAt", "endsAt", "roomId", "staysMoved", "originRoomId")
        WHERE c."id" = u."id"
     `);
   }

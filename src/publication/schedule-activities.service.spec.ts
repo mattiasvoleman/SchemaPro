@@ -1,6 +1,7 @@
 import { BadRequestException, ConflictException, Logger, NotFoundException } from '@nestjs/common';
 import { createPrismaMock, createTxMock, testUser, type TxMock } from '../../test/utils/prisma-mock';
 import { calendarLessonRosters, rostersOf } from '../calendar/lesson-roster';
+import { NOT_MOVED } from '../calendar/moved-from';
 import type { PrismaService } from '../database/prisma.service';
 import type { NotificationsService } from '../notifications/notifications.service';
 import type { RealtimeService } from '../realtime/realtime.service';
@@ -1010,6 +1011,7 @@ describe('ScheduleActivitiesService', () => {
             status: 'SCHEDULED',
             cancelCause: null,
             note: 'Gammal anteckning',
+            ...NOT_MOVED,
           },
         });
         // Nothing is deleted, and the lesson leaves the avbokning like a lesson put back: left in it, "apply again" would count it held,
@@ -1361,6 +1363,7 @@ describe('ScheduleActivitiesService', () => {
             status: 'SCHEDULED',
             cancelCause: null,
             note: null,
+            ...NOT_MOVED,
           },
         });
         expect(tx.calendarLessonTeacher.deleteMany).toHaveBeenCalledWith({ where: { calendarLessonId: 'l2', role: 'LEAD', teacherId: { not: 'teacher-new' }, calendarLesson: { teachers: { none: { role: 'SUBSTITUTE' } } } } });

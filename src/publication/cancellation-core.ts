@@ -5,6 +5,7 @@ import type { Prisma, PrismaClient } from '@prisma/client';
 import { insertInPieces } from '../common/insert-pieces';
 import { todayInZone, zonedTimeToUtc } from '../common/utils/time';
 import { runsOn } from '../calendar/lesson-recurrence';
+import { movedRowUnder, NOT_MOVED, type MarkedRow } from '../calendar/moved-from';
 import { sharedRoomsTake } from '../calendar/shared-room-day';
 import { isoWeekday, publishSkips, timeToString } from '../calendar/publish-days';
 import { landingContextOf } from './landing-context';
@@ -350,29 +351,54 @@ function standsAsException(template: SlotTemplate | null, batch: BatchRow, lesso
  *
  * The room is asked about at the new slot, in the template's room, like a reinstated lesson's (reversePlan). Three queries for the
  * year, the lov and the closures and one for all the rows' target days, none when no row is carried.
+ *
+ * A LESSON MOVED FOR ITS DATE is judged by the rule of every writer of the template (movedRowUnder, moved-from.ts), in DRAFT too:
+ * no publication carries a cancelled row. It stays where it stands (`judged` STAYS) while the lesson stands where it was moved
+ * from, or while the new place in that week has begun; it is carried to that place otherwise, moved no longer; and it is deleted
+ * (`judged` GONE) when the lesson has no day there, or the day has its row already.
  */
 async function relocationsOf(
   tx: PrismaClient,
   schoolId: string,
   batch: BatchRow,
-  lessons: ReadonlyArray<{ id: string; date: Date; startsAt: Date; endsAt: Date; masterLessonId: string | null; studentGroupId: string }>,
+  lessons: ReadonlyArray<{ id: string; date: Date; startsAt: Date; endsAt: Date; masterLessonId: string | null; studentGroupId: string } & MarkedRow>,
   templates: ReadonlyMap<string, SlotTemplate | null>,
   timezone: string,
   now: Date,
-): Promise<Map<string, Slot>> {
-  const out = new Map<string, Slot>();
-  if ((await publishModeOf(tx, schoolId)) !== 'DIRECT') return out;
-  const wanted: Array<Slot & { id: string; masterLessonId: string; studentGroupId: string; startTime: Date; endTime: Date }> = [];
+): Promise<{ slots: Map<string, Slot>; judged: Map<string, 'STAYS' | 'GONE'> }> {
+  const slots = new Map<string, Slot>();
+  const judged = new Map<string, 'STAYS' | 'GONE'>();
+  const direct = (await publishModeOf(tx, schoolId)) === 'DIRECT';
+  const wanted: Array<Slot & { id: string; masterLessonId: string; studentGroupId: string; startTime: Date; endTime: Date; marked: boolean }> = [];
   for (const lesson of lessons) {
     const template = templates.get(lesson.id) ?? null;
-    if (template === null || lesson.masterLessonId === null || runsAt(template, lesson, timezone)) continue;
-    if (template.isParked === true || template.updatedAt === undefined || standsAsException(template, batch, lesson)) continue;
-    const date = asDay(lesson.date);
-    const to = shiftDay(shiftDay(date, 1 - isoWeekday(date)), template.dayOfWeek - 1);
-    const startsAt = zonedTimeToUtc(to, timeToString(template.startTime), timezone);
-    const endsAt = zonedTimeToUtc(to, timeToString(template.endTime), timezone);
-    if (startsAt <= now || !runsOn(template, day(to))) continue;
+    if (template === null || lesson.masterLessonId === null || template.isParked === true) continue;
+    const exception = standsAsException(template, batch, lesson);
+    const verdict = movedRowUnder(
+      lesson,
+      { ...template, startTime: timeToString(template.startTime), endTime: timeToString(template.endTime) },
+      { timezone, now },
+    );
+    let to: string;
+    let startsAt: Date;
+    let endsAt: Date;
+    if (verdict) {
+      // Nothing was written to the lesson since the batch: the move is as the batch took it.
+      if (exception || verdict.kind !== 'RETURNS') {
+        judged.set(lesson.id, !exception && verdict.kind === 'GONE' ? 'GONE' : 'STAYS');
+        continue;
+      }
+      ({ date: to, startsAt, endsAt } = verdict);
+    } else {
+      if (!direct || exception || template.updatedAt === undefined || runsAt(template, lesson, timezone)) continue;
+      const date = asDay(lesson.date);
+      to = shiftDay(shiftDay(date, 1 - isoWeekday(date)), template.dayOfWeek - 1);
+      startsAt = zonedTimeToUtc(to, timeToString(template.startTime), timezone);
+      endsAt = zonedTimeToUtc(to, timeToString(template.endTime), timezone);
+      if (startsAt <= now || !runsOn(template, day(to))) continue;
+    }
     wanted.push({
+      marked: verdict !== null,
       id: lesson.id,
       masterLessonId: lesson.masterLessonId,
       studentGroupId: lesson.studentGroupId,
@@ -386,12 +412,17 @@ async function relocationsOf(
       coTeacherId: template.coTeacherId ?? null,
     });
   }
-  if (wanted.length === 0) return out;
+  // A moved row that has nowhere to go is deleted: its date is no longer its own, and the lesson's place is not open to it.
+  const settled = () => {
+    for (const entry of wanted) if (entry.marked && !slots.has(entry.id)) judged.set(entry.id, 'GONE');
+    return { slots, judged };
+  };
+  if (wanted.length === 0) return settled();
 
   // The days the school has: inside the year, and not a lov or a closure of the class. DIRECT's own edit does not ask (divergence (3)
   // of propagate-template.ts), but a publication would not have written the row, and a reversal is a new way to put one there.
   const year = await tx.academicYear.findUnique({ where: { id: batch.academicYearId }, select: { startDate: true, endDate: true } });
-  if (!year) return out;
+  if (!year) return settled();
   const targets = wanted.map((entry) => entry.to).sort();
   const landing = await landingContextOf(tx, batch.academicYearId, targets[0]!, targets[targets.length - 1]!, timezone);
   const open = wanted.filter(
@@ -400,7 +431,7 @@ async function relocationsOf(
       entry.to <= asDay(year.endDate) &&
       publishSkips({ studentGroupId: entry.studentGroupId, startTime: entry.startTime, endTime: entry.endTime }, entry.to, landing) === null,
   );
-  if (open.length === 0) return out;
+  if (open.length === 0) return settled();
 
   const there = await tx.calendarLesson.findMany({
     // Not the rows being carried (a template moved to another hour of the same day has its new slot on the very date the old row
@@ -414,13 +445,17 @@ async function relocationsOf(
     select: { masterLessonId: true, date: true },
   });
   const taken = new Set(there.map((entry) => `${entry.masterLessonId}|${asDay(entry.date)}`));
+  // A snapshot holds no key to its rooms: one that is gone since would be refused on the row. DIRECT's is the master's own.
+  const named = direct ? [] : [...new Set(open.flatMap((entry) => (entry.roomId === null ? [] : [entry.roomId])))];
+  const rooms = named.length === 0 ? null : new Set((await tx.room.findMany({ where: { id: { in: named } }, select: { id: true } })).map((room) => room.id));
   for (const entry of open) {
     const key = `${entry.masterLessonId}|${entry.to}`;
     if (taken.has(key)) continue;
     taken.add(key);
-    out.set(entry.id, { to: entry.to, startsAt: entry.startsAt, endsAt: entry.endsAt, roomId: entry.roomId, leadId: entry.leadId, coTeacherId: entry.coTeacherId });
+    const roomId = rooms && entry.roomId !== null && !rooms.has(entry.roomId) ? null : entry.roomId;
+    slots.set(entry.id, { to: entry.to, startsAt: entry.startsAt, endsAt: entry.endsAt, roomId, leadId: entry.leadId, coTeacherId: entry.coTeacherId });
   }
-  return out;
+  return settled();
 }
 
 /** Does the template run this row's lesson at exactly this date and slot? */
@@ -479,6 +514,9 @@ export async function placeCandidates(tx: PrismaClient, schoolId: string, row: B
           roomId: true,
           masterLessonId: true,
           studentGroupId: true,
+          movedFromDate: true,
+          movedFromStartsAt: true,
+          movedFromEndsAt: true,
           _count: { select: { attendanceRecords: true } },
         },
       },
@@ -514,11 +552,12 @@ export async function placeCandidates(tx: PrismaClient, schoolId: string, row: B
   for (const entry of candidates) {
     const lesson = entry.calendarLesson;
     const template = templates.get(lesson.id) ?? null;
-    const moved = relocation.get(lesson.id) ?? null;
+    const moved = relocation.slots.get(lesson.id) ?? null;
+    const judged = relocation.judged.get(lesson.id);
     // Off the template's slot and carried nowhere: the template moved and the new day already has its row (or is no day of the
     // school's), and this one is deleted. Unless nothing moved the lesson: a row that was an exception when the batch took it
-    // stands where it stands, and is put back there.
-    if (moved === null && !runsAt(template, lesson, timezone) && !standsAsException(template, row, lesson)) {
+    // stands where it stands, and is put back there. A lesson moved for its date is `judged` by the move's own rule.
+    if (judged === 'GONE' || (judged === undefined && moved === null && !runsAt(template, lesson, timezone) && !standsAsException(template, row, lesson))) {
       templateMoved.push({ lessonId: lesson.id, date: asDay(lesson.date) });
       continue;
     }
@@ -677,6 +716,8 @@ export async function applyReinstatement(tx: PrismaClient, cause: BatchRow['caus
         status: 'SCHEDULED',
         cancelCause: null,
         note: move.previousNote,
+        // On the lesson's place now, moved or not before.
+        ...NOT_MOVED,
       },
     });
     if (count > 0) carried.push(move);

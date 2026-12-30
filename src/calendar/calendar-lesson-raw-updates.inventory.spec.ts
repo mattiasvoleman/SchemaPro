@@ -28,7 +28,7 @@ const ROOT = join(__dirname, '..', '..');
 /** The raw UPDATEs of CalendarLessons that src/ has, by file: the number of statements. */
 const SITES: Record<string, number> = {
   'src/calendar/lesson-split.service.ts': 2, // a lesson that is cut: the second half's dates go to its own lesson (Dela lektion), and the same for many lessons at once (the handover's card)
-  'src/calendar/propagate-template.ts': 2, // the rows' new places, 'update' and 'publish' (writeRows)
+  'src/calendar/propagate-template.ts': 3, // the rows' new places, 'update' and 'publish' (writeRows), and the rows a move leaves on their days (writeStayed)
   'src/calendar/restore-calendar.ts': 1, // a restore of a version moves the rows (moveRows)
   'src/calendar/restore-halves.ts': 2, // a restore that puts the halves together again gives the second half's dates back to the first, also halves that differ, by the band (E6-2b)
   'src/publication/draft-discard.ts': 1, // a discarded draft gives a deleted lesson its published rows back (Kasta utkast)

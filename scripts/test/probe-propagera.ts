@@ -310,7 +310,8 @@ async function main(): Promise<void> {
           };
           const result = await fn(tx, world.before, world.after, world.options);
           const lessons = await tx.$queryRaw<Array<Record<string, unknown>>>`
-            SELECT "id", "masterLessonId", "roomId", "date"::text AS "date", "startsAt", "endsAt", "status"::text AS "status", "note", "cancelCause"::text AS "cancelCause"
+            SELECT "id", "masterLessonId", "roomId", "date"::text AS "date", "startsAt", "endsAt", "status"::text AS "status", "note", "cancelCause"::text AS "cancelCause",
+                   "movedFromDate"::text AS "movedFromDate", "movedFromStartsAt", "movedFromEndsAt", "movedFromRoomId"
               FROM "CalendarLessons" WHERE "schoolId" = ${S}::uuid ORDER BY "id"`;
           const teachersOf = await tx.$queryRaw<Array<Record<string, unknown>>>`
             SELECT "calendarLessonId", "teacherId", "role"::text AS "role" FROM "CalendarLessonTeachers" WHERE "schoolId" = ${S}::uuid ORDER BY "calendarLessonId", "teacherId", "role"`;

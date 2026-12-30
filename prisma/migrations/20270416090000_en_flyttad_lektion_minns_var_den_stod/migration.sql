@@ -6,7 +6,8 @@
 --
 -- IFYLLNADEN. De flyttar som redan är publicerade fylls i ur klasslärarens rader: dagen, tiden och salen som den FÖRSTA flytten fann, för en lektion som står där den SENASTE satte den. En lektion
 -- som en malländring har skrivit om sedan dess står inte där, och märks inte. Migreringen körs före merge, så API:t före utgåvan skriver under några minuter flyttar utan kolumnerna. Blocken mellan
--- märkena nedan kan köras igen som de står: de ändrar ingen rad som redan stämmer.
+-- märkena nedan kan köras igen som de står: de ändrar ingen rad som redan stämmer. En lektion som flyttats, flyttats tillbaka och flyttats igen får den allra första flyttens dag, inte den senaste
+-- utflyttningens, och det godtas. En post som saknar lektionens klockslag före flytten hoppas över.
 --
 -- LÄSFRÅGAN, efter driftsättningen. 0 och 0 väntat; annat: kör de två satserna mellan ifyllnadens märken en gång till.
 -- >>> läsfråga
@@ -27,6 +28,7 @@
 --           JOIN origin o ON o."calendarLessonId" = c."id" AND o."schoolId" = c."schoolId"
 --           JOIN latest l ON l."calendarLessonId" = c."id"
 --          WHERE c."movedFromDate" IS NULL AND c."startsAt" = l."startsAt" AND c."endsAt" = l."endsAt"
+--            AND o."baseSnapshot" ->> 'startsAt' IS NOT NULL AND o."baseSnapshot" ->> 'endsAt' IS NOT NULL
 --            AND (c."startsAt" <> (o."baseSnapshot" ->> 'startsAt')::timestamptz OR c."endsAt" <> (o."baseSnapshot" ->> 'endsAt')::timestamptz)) AS "utanKolumner",
 --        (SELECT count(*) FROM "CalendarLessons" c
 --          WHERE c."movedFromDate" IS NOT NULL AND c."startsAt" = c."movedFromStartsAt" AND c."endsAt" = c."movedFromEndsAt") AS "tillbakaMenMarkta";
@@ -67,6 +69,8 @@ BEGIN
 
   -- En sal som tas bort letar upp sina rader här: bara de märkta, som är få.
   CREATE INDEX "CalendarLessons_movedFromRoomId_schoolId_idx" ON "CalendarLessons" ("movedFromRoomId", "schoolId") WHERE "movedFromRoomId" IS NOT NULL;
+  -- Utläggningen frågar vilka dagar en skolas flyttade lektioner flyttades från (calendar.service.ts), och läser bara de märkta.
+  CREATE INDEX "CalendarLessons_schoolId_movedFromDate_idx" ON "CalendarLessons" ("schoolId", "movedFromDate") WHERE "movedFromDate" IS NOT NULL;
 END
 $$;
 
@@ -94,6 +98,7 @@ UPDATE "CalendarLessons" c
  WHERE c."id" = o."calendarLessonId" AND c."schoolId" = o."schoolId"
    AND c."movedFromDate" IS NULL
    AND c."startsAt" = l."startsAt" AND c."endsAt" = l."endsAt"
+   AND o."baseSnapshot" ->> 'startsAt' IS NOT NULL AND o."baseSnapshot" ->> 'endsAt' IS NOT NULL
    AND (c."startsAt" <> (o."baseSnapshot" ->> 'startsAt')::timestamptz OR c."endsAt" <> (o."baseSnapshot" ->> 'endsAt')::timestamptz);
 
 -- En märkt lektion som står på sin gamla tid igen (flyttad tillbaka av API:t före utgåvan) är inte flyttad.

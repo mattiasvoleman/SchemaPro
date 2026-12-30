@@ -1,4 +1,7 @@
 import { Prisma } from '@prisma/client';
+import { zonedTimeToUtc } from '../common/utils/time';
+import { runsOn, type RecurrenceWindow } from './lesson-recurrence';
+import { isoWeekday } from './publish-days';
 
 /**
  * WHERE A LESSON MOVED FOR ITS DAY STOOD (V1a, CalendarLessons.movedFrom*, 20270416090000). The first move writes the day, the clock and the room it found; a later move leaves
@@ -25,17 +28,73 @@ export interface MovedFrom {
 /** A lesson that is not marked as moved. */
 export const NOT_MOVED: MovedFrom = { movedFromDate: null, movedFromStartsAt: null, movedFromEndsAt: null, movedFromRoomId: null };
 
+/** The lesson of the grundschema a moved row hangs on, as it is after what is being done to it. */
+export interface LessonPlace extends RecurrenceWindow {
+  dayOfWeek: number;
+  /** `HH:MM` on the school's clock. */
+  startTime: string;
+  endTime: string;
+  /** Read only with `roomLeft`. */
+  roomId?: string | null;
+}
+
+/** A row as the rule below reads it. The rooms are read only where the answer says which room the row stands in. */
+export interface MarkedRow {
+  movedFromDate: Date | null;
+  movedFromStartsAt: Date | null;
+  movedFromEndsAt: Date | null;
+  movedFromRoomId?: string | null;
+  roomId?: string | null;
+}
+
+export type MovedVerdict =
+  /** The lesson has no day in the week the row was moved from, on its weekday: its weeks, its first or last date, a lov. The row is taken like any other such row. */
+  | { kind: 'GONE' }
+  /** The move stands: the day, the clock and the mark are kept. */
+  | { kind: 'STAYS'; roomId: string | null; movedFromRoomId: string | null }
+  /** The row goes to the lesson's place in the week it was moved FROM and is not moved any more. `roomBefore` is the room it had before the move. */
+  | { kind: 'RETURNS'; date: string; startsAt: Date; endsAt: Date; roomBefore: string | null };
+
 /**
- * For the SET list of a raw UPDATE of `"CalendarLessons" c`, in the writers that give a row its lesson's time (a template change and a publication, propagate-template.ts; a restore of
- * a version, restore-calendar.ts). `date` is the day the statement writes. A row written on the day it was moved from stands on its lesson's time again and is not moved. A row written on
- * another day (a change on a Direct school writes the hour where the row stands) stays moved from there: the publication lays no second lesson on the day it left. A writer that leaves
- * the time leaves the columns.
+ * WHAT BECOMES OF A LESSON MOVED FOR ITS DATE WHEN ITS LESSON OF THE GRUNDSCHEMA IS WRITTEN. One rule, for the edit in Direkt, the publication, a restore of a version and a cancellation that is taken
+ * back. A row that is not marked as moved answers null: the writer's own rule for a row applies to it.
+ *
+ * The move is a decision for one date, and it stands as long as the lesson of the grundschema stands where the row was moved from (its weekday, start and end). A change of anything else
+ * (the room, the teacher, the weeks) leaves the row on the day it was moved to. When the lesson has left that place, the move answers to nothing any more and the row goes to the lesson's new
+ * place in the week it was moved from, unless that has already begun or lies outside what the writer may write (`outside`), in which case the week has not had its lesson and the row stays.
  */
-export const clearMovedFromOn = (date: Prisma.Sql) => Prisma.sql`
-  "movedFromDate" = CASE WHEN c."movedFromDate" = ${date} THEN NULL ELSE c."movedFromDate" END,
-  "movedFromStartsAt" = CASE WHEN c."movedFromDate" = ${date} THEN NULL ELSE c."movedFromStartsAt" END,
-  "movedFromEndsAt" = CASE WHEN c."movedFromDate" = ${date} THEN NULL ELSE c."movedFromEndsAt" END,
-  "movedFromRoomId" = CASE WHEN c."movedFromDate" = ${date} THEN NULL ELSE c."movedFromRoomId" END`;
+export function movedRowUnder(
+  row: MarkedRow,
+  lesson: LessonPlace,
+  options: {
+    timezone: string;
+    now: Date;
+    /** The lesson's room before the change: a row, or an origin, in that room follows the lesson to its new one. Left out, no room follows. */
+    roomLeft?: string | null;
+    /** A publication's: the class has no lesson on this date (a lov, a closure of the class). */
+    noDay?: (date: string) => boolean;
+    /** A publication's: the date is outside what it may write. */
+    outside?: (date: string) => boolean;
+  },
+): MovedVerdict | null {
+  if (!row.movedFromDate || !row.movedFromStartsAt || !row.movedFromEndsAt) return null;
+  const from = row.movedFromDate.toISOString().slice(0, 10);
+  const day = new Date(row.movedFromDate);
+  day.setUTCDate(day.getUTCDate() + lesson.dayOfWeek - isoWeekday(from));
+  const date = day.toISOString().slice(0, 10);
+  if (!runsOn(lesson, day) || options.noDay?.(date)) return { kind: 'GONE' };
+  const startsAt = zonedTimeToUtc(date, lesson.startTime, options.timezone);
+  const endsAt = zonedTimeToUtc(date, lesson.endTime, options.timezone);
+  const whereItWas = date === from && startsAt.getTime() === row.movedFromStartsAt.getTime() && endsAt.getTime() === row.movedFromEndsAt.getTime();
+  if (whereItWas || startsAt.getTime() <= options.now.getTime() || options.outside?.(date)) {
+    const follow = (room: string | null) => (options.roomLeft !== undefined && room === options.roomLeft ? (lesson.roomId ?? null) : room);
+    return { kind: 'STAYS', roomId: follow(row.roomId ?? null), movedFromRoomId: follow(row.movedFromRoomId ?? null) };
+  }
+  return { kind: 'RETURNS', date, startsAt, endsAt, roomBefore: row.movedFromRoomId ?? null };
+}
+
+/** For the SET list of a raw UPDATE of `"CalendarLessons"` that writes a row on its lesson's place: it is not moved any more. */
+export const CLEAR_MOVED_FROM = Prisma.sql`"movedFromDate" = NULL, "movedFromStartsAt" = NULL, "movedFromEndsAt" = NULL, "movedFromRoomId" = NULL`;
 
 /** The four columns of `lesson` once it stands from `startsAt` to `endsAt`. */
 export function movedFromAfter(lesson: StandingLesson, to: { startsAt: Date; endsAt: Date }): MovedFrom {

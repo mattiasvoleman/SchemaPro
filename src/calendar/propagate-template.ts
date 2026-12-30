@@ -1,5 +1,5 @@
 import { Prisma, type LessonRecurrence, type PrismaClient } from '@prisma/client';
-import { zonedTimeToUtc } from '../common/utils/time';
+import { timeOfDayInZone, zonedTimeToUtc } from '../common/utils/time';
 import { substituteNotedLessons } from '../lesson-log/substitute-noted';
 import { dayOperationsOf } from './lost-day-operations';
 import type { AheadRow } from './hold-lesson-rows';
@@ -29,7 +29,7 @@ import {
 } from './lesson-teacher-rows';
 import { reapplyActiveBatches } from '../publication/cancellation-batches.service';
 import { keptOffRows } from '../cover/cover-decisions';
-import { clearMovedFromOn } from './moved-from';
+import { CLEAR_MOVED_FROM, movedRowUnder, type MarkedRow } from './moved-from';
 
 /**
  * THE ONE RULE BY WHICH A TEMPLATE CHANGE MOVES THE CALENDAR.
@@ -98,6 +98,13 @@ import { clearMovedFromOn } from './moved-from';
  * the lesson's lead and co-teacher on every row no vikarie holds, when they
  * changed. A co-teacher changed alone moves no row and gives none back its
  * room: only the assignments are written.
+ *
+ * A ROW MOVED FOR ITS DATE (CalendarLessons.movedFrom*) is judged by
+ * movedRowUnder (moved-from.ts) in both modes: it stays on its day while the
+ * lesson stands where it was moved from, or while the lesson's new place in
+ * that week has begun or lies outside the range; it goes to that place, moved
+ * no longer, otherwise; and it is taken when the lesson has no day there. An
+ * edit that moved nothing (`onlyDrift`) does not ask: it leaves every such row.
  *
  * IN BOTH MODES, NO TWIN: a row that changes day and would land where the
  * lesson already has a row that stays (cancelled, held, with a register, or
@@ -319,6 +326,29 @@ export function twinsOf(arriving: ReadonlyArray<Arrival>, standing: ReadonlySet<
   return twins;
 }
 
+/** A row as the removal predictors read it: its day, and where it was moved from (all null: not moved). */
+export type PredictedRow = { date: Date; weight?: number } & Pick<MarkedRow, 'movedFromDate' | 'movedFromStartsAt' | 'movedFromEndsAt'>;
+
+type PredictedAfter = Pick<TemplateAfter, 'dayOfWeek' | 'startTime' | 'endTime'> & RecurrenceWindow;
+
+/** Where a change to `after` puts a row in Direkt: taken, left on the day it stands on (a moved lesson's, movedRowUnder), or on `date`, which is its own when the change keeps the weekday. */
+function landingUnder(
+  row: PredictedRow,
+  dayShift: number,
+  after: PredictedAfter,
+  timezone: string,
+  now: Date,
+): { kind: 'TAKEN' } | { kind: 'LEFT' } | { kind: 'ON'; date: string } {
+  const verdict = movedRowUnder(row, { ...after, startTime: toHHMM(after.startTime), endTime: toHHMM(after.endTime) }, { timezone, now });
+  if (verdict?.kind === 'GONE') return { kind: 'TAKEN' };
+  if (verdict?.kind === 'STAYS') return { kind: 'LEFT' };
+  if (verdict) return { kind: 'ON', date: verdict.date };
+  const newDate = new Date(row.date);
+  newDate.setUTCDate(newDate.getUTCDate() + dayShift);
+  const date = newDate.toISOString().slice(0, 10);
+  return standsAt(zonedTimeToUtc(date, toHHMM(after.startTime), timezone), newDate, after, now) ? { kind: 'ON', date } : { kind: 'TAKEN' };
+}
+
 /**
  * The rows of a template's reconcilable rows ('update', the DIRECT school's edit) that a change to `after` would remove instead of move: the answer that
  * propagateTemplateChange's `removed` gives afterwards, asked of the rows before anything is written. `rows` are what reconcilableLessons selects for
@@ -331,31 +361,31 @@ export function twinsOf(arriving: ReadonlyArray<Arrival>, standing: ReadonlySet<
  * would stand beside the row that stays (NO TWIN, propagateTemplateChange). Left out, such a row is not counted, as it was not before NO TWIN: a change that undoes an earlier
  * change of weekday can then take more than was said, by the weeks whose row stayed behind.
  */
-export function removedOnUpdate<T extends { date: Date; weight?: number }>(
+export function removedOnUpdate<T extends PredictedRow>(
   rows: ReadonlyArray<T>,
   before: Pick<TemplateBefore, 'dayOfWeek'>,
-  after: Pick<TemplateAfter, 'dayOfWeek' | 'startTime' | 'endTime'> & RecurrenceWindow,
+  after: PredictedAfter,
   timezone: string,
   now: Date,
   standing: ReadonlySet<string> = new Set(),
 ): T[] {
   const dayShift = after.dayOfWeek - before.dayOfWeek;
-  const startHHMM = toHHMM(after.startTime);
   const removed = new Set<number>();
   const arriving: Arrival[] = [];
+  // A row that is left on its day is one that a row coming there would stand beside, as the edit sees it.
+  const staying = new Set(standing);
+  const idOf = (row: T, index: number) => (row as { id?: string }).id ?? String(index).padStart(10, '0');
   rows.forEach((row, index) => {
     const from = row.date.toISOString().slice(0, 10);
-    const newDate = new Date(row.date);
-    newDate.setUTCDate(newDate.getUTCDate() + dayShift);
-    const date = newDate.toISOString().slice(0, 10);
-    const startsAt = zonedTimeToUtc(date, startHHMM, timezone);
-    if (!standsAt(startsAt, newDate, after, now)) removed.add(index);
-    else if (date !== from) arriving.push({ id: (row as { id?: string }).id ?? String(index).padStart(10, '0'), from, date, ...(row.weight === undefined ? {} : { weight: row.weight }) });
+    const to = landingUnder(row, dayShift, after, timezone, now);
+    if (to.kind === 'TAKEN') removed.add(index);
+    else if (to.kind === 'ON' && to.date !== from) arriving.push({ id: idOf(row, index), from, date: to.date, ...(row.weight === undefined ? {} : { weight: row.weight }) });
+    else staying.add(from);
   });
-  if (standing.size > 0 || arriving.length > 1) {
-    const twins = twinsOf(arriving, standing);
+  if (arriving.length > 0 && (staying.size > 0 || arriving.length > 1)) {
+    const twins = twinsOf(arriving, staying);
     rows.forEach((row, index) => {
-      if (twins.has((row as { id?: string }).id ?? String(index).padStart(10, '0'))) removed.add(index);
+      if (twins.has(idOf(row, index))) removed.add(index);
     });
   }
   return rows.filter((_row, index) => removed.has(index));
@@ -364,40 +394,27 @@ export function removedOnUpdate<T extends { date: Date; weight?: number }>(
 /**
  * The rows a change to `after` would take, as the edit takes them (removedOnUpdate, asked of the rows and of the database): the rows that compete for one day are weighed by what they
  * carry of it (rowsCarry, weightOf; two statements, and none for a change where no two rows land together), so that the row the edit keeps is the row the answer keeps (g645 F5, g656 #2); and an
- * edit that moved nothing (`onlyDrift`: the weekday and the clock are the lesson's own) takes only the rows that no longer stand, and leaves a row moved for its date
- * (CalendarLessons.movedFromDate, one statement, asked only of the rows that would be taken), as propagateTemplateChange does in that mode (g551, g656 #3).
+ * edit that moved nothing (`onlyDrift`: the weekday and the clock are the lesson's own) takes only the rows that no longer stand, and leaves every row moved for its date
+ * (CalendarLessons.movedFromDate), as propagateTemplateChange does in that mode (g551, g656 #3).
  */
-export async function removedOnUpdateAsCarried<T extends { id: string; date: Date }>(
+export async function removedOnUpdateAsCarried<T extends PredictedRow & { id: string }>(
   tx: PrismaClient,
   rows: ReadonlyArray<T>,
   before: Pick<TemplateBefore, 'dayOfWeek'>,
-  after: Pick<TemplateAfter, 'dayOfWeek' | 'startTime' | 'endTime'> & RecurrenceWindow,
+  after: PredictedAfter,
   timezone: string,
   now: Date,
   options: { standing?: ReadonlySet<string>; lessonRoomId: string | null; onlyDrift?: boolean },
 ): Promise<T[]> {
-  if (options.onlyDrift) {
-    const stale = removedOnUpdate(rows, before, after, timezone, now);
-    if (stale.length === 0) return [];
-    const moved = await tx.calendarLesson.findMany({
-      where: { id: { in: stale.map((row) => row.id) }, movedFromDate: { not: null } },
-      select: { id: true },
-    });
-    const handMoved = new Set(moved.map((row) => row.id));
-    return stale.filter((row) => !handMoved.has(row.id));
-  }
+  if (options.onlyDrift) return removedOnUpdate(rows.filter((row) => !row.movedFromDate), before, after, timezone, now);
   // Which rows compete for a day: those that land on one together, on a day no row stays on. Only those are weighed.
   const standing = options.standing ?? new Set<string>();
   const landing = new Map<string, string[]>();
   const dayShift = after.dayOfWeek - before.dayOfWeek;
-  const startHHMM = toHHMM(after.startTime);
   for (const row of rows) {
-    const newDate = new Date(row.date);
-    newDate.setUTCDate(newDate.getUTCDate() + dayShift);
-    const date = newDate.toISOString().slice(0, 10);
-    if (date === row.date.toISOString().slice(0, 10) || standing.has(date)) continue;
-    if (!standsAt(zonedTimeToUtc(date, startHHMM, timezone), newDate, after, now)) continue;
-    landing.set(date, [...(landing.get(date) ?? []), row.id]);
+    const to = landingUnder(row, dayShift, after, timezone, now);
+    if (to.kind !== 'ON' || to.date === row.date.toISOString().slice(0, 10) || standing.has(to.date)) continue;
+    landing.set(to.date, [...(landing.get(to.date) ?? []), row.id]);
   }
   const rivals = [...landing.values()].filter((ids) => ids.length > 1).flat();
   if (rivals.length === 0) return removedOnUpdate(rows, before, after, timezone, now, options.standing);
@@ -415,7 +432,7 @@ export async function removedOnUpdateAsCarried<T extends { id: string; date: Dat
 
 /** How many rows a change to `after` would remove instead of move (removedOnUpdate). */
 export function wouldRemoveOnUpdate(
-  rows: ReadonlyArray<{ date: Date }>,
+  rows: ReadonlyArray<PredictedRow>,
   before: Pick<TemplateBefore, 'dayOfWeek'>,
   after: Pick<TemplateAfter, 'dayOfWeek' | 'startTime' | 'endTime'> & RecurrenceWindow,
   timezone: string,
@@ -571,6 +588,15 @@ interface RowWrite {
   keeps: boolean;
 }
 
+/** A row moved for its date that the change leaves on its day (movedRowUnder), and that gets a room, a closure or a teacher of it. */
+interface StayWrite {
+  id: string;
+  roomId: string | null;
+  movedFromRoomId: string | null;
+  closure: 'teacher' | 'room' | null;
+  keeps: boolean;
+}
+
 /** A set statement over this many rows: a lesson has a few dozen rows a year, so this is a bound that is never reached, not a batch size. */
 const WRITE_CHUNK = 5000;
 
@@ -616,7 +642,7 @@ function takenDays(rows: readonly AheadRow[], days: readonly string[], away: rea
  * SEQUENCE, is made from this column (calendar-feed/ics.ts: "written on the API's clock by whatever moves or cancels it"), and a transaction that has been open for the judge, the
  * locks and the reads of a long edit would otherwise stamp a move with a time before the cancellation another writer committed meanwhile.
  *
- * Every row written here gets its lesson's time; one written on the day it was moved from is no longer marked as moved (clearMovedFromOn).
+ * Every row written here is put on its lesson's place, and is not moved any more (CLEAR_MOVED_FROM): a row the change leaves moved is writeStayed's.
  *
  *  - 'update': the date, the clock and the room on every row. Without `keepRooms` the room is the template's (a slot that moved); with it (an edit that moved nothing,
  *    only the rows that have come apart) the room is left alone.
@@ -641,7 +667,7 @@ async function writeRows(
       await tx.$executeRaw(Prisma.sql`
         UPDATE "CalendarLessons" c
            SET "date" = v."date", "startsAt" = v."startsAt", "endsAt" = v."endsAt",
-               "roomId" = ${mode.keepRooms ? Prisma.sql`c."roomId"` : Prisma.sql`${mode.roomId}::uuid`}, ${clearMovedFromOn(Prisma.sql`v."date"`)}, "updatedAt" = ${stamp}::timestamptz
+               "roomId" = ${mode.keepRooms ? Prisma.sql`c."roomId"` : Prisma.sql`${mode.roomId}::uuid`}, ${CLEAR_MOVED_FROM}, "updatedAt" = ${stamp}::timestamptz
           FROM unnest(${ids}::uuid[], ${dates}::date[], ${starts}::timestamptz[], ${ends}::timestamptz[]) AS v("id", "date", "startsAt", "endsAt")
          WHERE c."id" = ANY(${ids}::uuid[]) AND c."id" = v."id"
       `);
@@ -653,15 +679,41 @@ async function writeRows(
     await tx.$executeRaw(Prisma.sql`
       UPDATE "CalendarLessons" c
          SET "date" = v."date", "startsAt" = v."startsAt", "endsAt" = v."endsAt",
-             "roomId" = CASE WHEN v."follows" THEN ${mode.roomId}::uuid ELSE c."roomId" END,
+             "roomId" = CASE WHEN v."follows" THEN ${mode.roomId}::uuid WHEN c."movedFromDate" IS NOT NULL THEN c."movedFromRoomId" ELSE c."roomId" END,
              "status" = CASE WHEN v."cause" IS NULL THEN c."status" ELSE 'CANCELLED'::"LessonStatus" END,
              "note" = CASE WHEN v."cause" IS NULL THEN c."note" ELSE v."note" END,
              "cancelCause" = CASE WHEN v."cause" IS NULL THEN c."cancelCause" ELSE v."cause"::"LessonCancelCause" END,
              "teachersWhenLeft" = CASE WHEN v."keeps" THEN ${mode.kept}::jsonb ELSE c."teachersWhenLeft" END,
-             ${clearMovedFromOn(Prisma.sql`v."date"`)},
+             ${CLEAR_MOVED_FROM},
              "updatedAt" = ${stamp}::timestamptz
         FROM unnest(${ids}::uuid[], ${dates}::date[], ${starts}::timestamptz[], ${ends}::timestamptz[], ${follows}::boolean[], ${causes}::text[], ${notes}::text[], ${chunk.map((row) => row.keeps)}::boolean[])
              AS v("id", "date", "startsAt", "endsAt", "follows", "cause", "note", "keeps")
+       WHERE c."id" = ANY(${ids}::uuid[]) AND c."id" = v."id"
+    `);
+  }
+}
+
+/** The rows left on their days, in one set statement: the room, and in a publication the closure of the day. The day, the clock and the mark are not written. */
+async function writeStayed(tx: PrismaClient, rows: readonly StayWrite[], kept: string | null): Promise<void> {
+  const stamp = new Date().toISOString();
+  for (let from = 0; from < rows.length; from += WRITE_CHUNK) {
+    const chunk = rows.slice(from, from + WRITE_CHUNK);
+    const ids = chunk.map((row) => row.id);
+    const rooms = chunk.map((row) => row.roomId ?? '');
+    const originRooms = chunk.map((row) => row.movedFromRoomId ?? '');
+    const causes = chunk.map((row) => (row.closure === null ? null : row.closure === 'teacher' ? 'TEACHER_UNAVAILABLE' : 'ROOM_UNAVAILABLE'));
+    const notes = chunk.map((row) => (row.closure === null ? null : row.closure === 'teacher' ? PUBLISH_NOTE_TEACHER_UNAVAILABLE : PUBLISH_NOTE_ROOM_UNAVAILABLE));
+    await tx.$executeRaw(Prisma.sql`
+      UPDATE "CalendarLessons" c
+         SET "roomId" = NULLIF(v."roomId", '')::uuid,
+             "movedFromRoomId" = NULLIF(v."originRoomId", '')::uuid,
+             "status" = CASE WHEN v."cause" IS NULL THEN c."status" ELSE 'CANCELLED'::"LessonStatus" END,
+             "note" = CASE WHEN v."cause" IS NULL THEN c."note" ELSE v."note" END,
+             "cancelCause" = CASE WHEN v."cause" IS NULL THEN c."cancelCause" ELSE v."cause"::"LessonCancelCause" END,
+             "teachersWhenLeft" = CASE WHEN v."keeps" THEN ${kept}::jsonb ELSE c."teachersWhenLeft" END,
+             "updatedAt" = ${stamp}::timestamptz
+        FROM unnest(${ids}::uuid[], ${rooms}::text[], ${originRooms}::text[], ${causes}::text[], ${notes}::text[], ${chunk.map((row) => row.keeps)}::boolean[])
+             AS v("id", "roomId", "originRoomId", "cause", "note", "keeps")
        WHERE c."id" = ANY(${ids}::uuid[]) AND c."id" = v."id"
     `);
   }
@@ -696,15 +748,30 @@ export async function propagateTemplateChange(
         select: {
           id: true,
           date: true,
+          startsAt: true,
+          endsAt: true,
           roomId: true,
           note: true,
+          movedFromDate: true,
+          movedFromStartsAt: true,
+          movedFromEndsAt: true,
+          movedFromRoomId: true,
           teachers: { select: { teacherId: true, role: true } },
           _count: { select: { lessonLogs: true } },
         },
       })
     : await tx.calendarLesson.findMany({
         where: reconcilableLessons(before.id),
-        select: options.onlyDrift ? { id: true, date: true, startsAt: true, endsAt: true, movedFromDate: true } : { id: true, date: true },
+        select: {
+          id: true,
+          date: true,
+          roomId: true,
+          movedFromDate: true,
+          movedFromStartsAt: true,
+          movedFromEndsAt: true,
+          movedFromRoomId: true,
+          ...(options.onlyDrift ? { startsAt: true, endsAt: true } : {}),
+        },
       });
 
   const dayShift = after.dayOfWeek - before.dayOfWeek;
@@ -723,6 +790,8 @@ export async function propagateTemplateChange(
   type PublishRow = {
     id: string;
     date: Date;
+    startsAt: Date;
+    endsAt: Date;
     roomId: string | null;
     note: string | null;
     teachers: { teacherId: string; role: string }[];
@@ -763,25 +832,111 @@ export async function propagateTemplateChange(
 
   // What each row is to be (in memory, row by row, by the rules this loop has always applied), then the rows written together.
   let writes: RowWrite[] = [];
+  // The rows moved for their date that the change leaves on their days and still writes: a room, a closure, a teacher (movedRowUnder).
+  let stays: StayWrite[] = [];
   // 'publish': the teacher assignments the rows are to lose and to get, and, with `teachersOnly`, the rows that lose or get any.
   let teachers: TeacherWrites = { rewrite: [], create: [] };
   let taught: string[] = [];
   // Who a day's decision keeps off each row (teacherFollow): read once for all the rows, and only where the change puts somebody on one.
   const keptAt = publishing && putsSomebody(before, after) ? await keptOffRows(tx, futureLessons.map((row) => row.id)) : null;
   const awayFrom = (rowId: string) => keptAt?.get(rowId) ?? NOBODY_AWAY;
+  // The lesson as movedRowUnder reads it: where a row moved for its date is judged against.
+  const place = {
+    dayOfWeek: after.dayOfWeek,
+    startTime: startHHMM,
+    endTime: endHHMM,
+    roomId: after.roomId,
+    recurrence: after.recurrence,
+    startDate: after.startDate,
+    endDate: after.endDate,
+  };
+  /** 'publish': whether a teacher or a room closure meets a lesson held on `date` from `startsAt` to `endsAt` in `roomId`. */
+  const closureOver = (date: string, startsAt: Date, endsAt: Date, roomId: string | null): 'teacher' | 'room' | null => {
+    let closure: 'teacher' | 'room' | null = null;
+    for (const entry of (options.landing?.closuresByDate.get(date) ?? []) as PublishClosure[]) {
+      if (!coversTime(entry, date, startsAt, endsAt, timezone)) continue;
+      if (entry.resourceType === 'TEACHER' && entry.userId !== null && (entry.userId === after.teacherId || entry.userId === (after.coTeacherId ?? null))) {
+        closure = closure ?? 'teacher';
+      }
+      if (entry.resourceType === 'ROOM' && entry.roomId !== null && entry.roomId === roomId) {
+        closure = closure ?? 'room';
+      }
+    }
+    return closure;
+  };
+  const skipsDay = (date: string, startTime: Date, endTime: Date): boolean =>
+    !!options.landing && !!after.studentGroupId && publishSkips({ studentGroupId: after.studentGroupId, startTime, endTime }, date, options.landing) !== null;
   for (const calendarLesson of futureLessons) {
     if (publishing && options.teachersOnly) {
-      const follow = teacherFollow((calendarLesson as PublishRow).teachers, before, after, awayFrom(calendarLesson.id));
+      const follow = teacherFollow((calendarLesson as unknown as PublishRow).teachers, before, after, awayFrom(calendarLesson.id));
       if (!followsNothing(follow)) {
         addFollow(teachers, calendarLesson.id, follow);
         taught.push(calendarLesson.id);
       }
       continue;
     }
+    const marked = calendarLesson as MarkedRow;
+    // A row moved for its date (movedFromDate: another clock, or another day of the week) is somebody's decision for that date, and is not drift: a lock or a note
+    // must not carry it back to the lesson's clock, or take it for a row that no longer stands (g551).
+    if (options.onlyDrift && !publishing && marked.movedFromDate) continue;
+
+    const verdict = movedRowUnder(marked, place, {
+      timezone,
+      now,
+      roomLeft: before.roomId ?? null,
+      ...(publishing
+        ? {
+            noDay: (date: string) => skipsDay(date, after.startTime, after.endTime),
+            // Never written into another segment: the week the lesson was moved from is that segment's.
+            outside: (date: string) => !!options.range && (date < options.range.from || date > options.range.to),
+          }
+        : {}),
+    });
+    if (verdict?.kind === 'GONE') {
+      markStale(calendarLesson);
+      continue;
+    }
+    if (verdict?.kind === 'STAYS') {
+      const row = calendarLesson as PublishRow & MarkedRow;
+      const roomChanges = verdict.roomId !== (row.roomId ?? null) || verdict.movedFromRoomId !== (row.movedFromRoomId ?? null);
+      let closure: 'teacher' | 'room' | null = null;
+      let taught = false;
+      if (publishing) {
+        // It is held on its own day and hours, which a publication asks as it asks any day it writes.
+        const day = row.date.toISOString().slice(0, 10);
+        if (skipsDay(day, timeOfDayInZone(row.startsAt, timezone), timeOfDayInZone(row.endsAt, timezone))) {
+          markStale(row);
+          continue;
+        }
+        closure = closureOver(day, row.startsAt, row.endsAt, verdict.roomId);
+        const follow = teacherFollow(row.teachers, before, after, awayFrom(row.id));
+        taught = !followsNothing(follow);
+        if (taught) addFollow(teachers, row.id, follow);
+      } else {
+        // writeTeachersOfEdit writes the lead on it, as on every row the edit moves.
+        taught = after.teacherId !== before.teacherId;
+      }
+      if (roomChanges || closure !== null || taught) {
+        stays.push({
+          id: row.id,
+          roomId: verdict.roomId,
+          movedFromRoomId: verdict.movedFromRoomId,
+          closure,
+          keeps: closure !== null && !row.teachers.some((teacher) => teacher.role === 'SUBSTITUTE'),
+        });
+        moved++;
+        if (publishing) movedIds.push(row.id);
+        if (closure !== null) cancelled++;
+      }
+      continue;
+    }
+
     const newDate = new Date(calendarLesson.date);
     const fromString = calendarLesson.date.toISOString().slice(0, 10);
     const shift = publishing ? after.dayOfWeek - isoWeekday(fromString) : dayShift;
     newDate.setUTCDate(newDate.getUTCDate() + shift);
+    // A row that comes back goes to its place in the week it was moved from, not in the week it stands in.
+    if (verdict) newDate.setTime(Date.parse(`${verdict.date}T00:00:00.000Z`));
     const dateString = newDate.toISOString().slice(0, 10);
 
     // 'publish': never out of the segment being published (see the header).
@@ -791,10 +946,6 @@ export async function propagateTemplateChange(
     }
     const startsAt = zonedTimeToUtc(dateString, startHHMM, timezone);
     const endsAt = zonedTimeToUtc(dateString, endHHMM, timezone);
-
-    // A row moved for its date (movedFromDate: another clock, or another day of the week) is somebody's decision for that date, and is not drift: a lock or a note
-    // must not carry it back to the lesson's clock, or take it for a row that no longer stands (g551).
-    if (options.onlyDrift && !publishing && (calendarLesson as { movedFromDate?: Date | null }).movedFromDate) continue;
 
     // Where the row would land is asked of standsAt, which says why a row
     // that cannot stand there is removed instead of moved (never into the
@@ -816,32 +967,19 @@ export async function propagateTemplateChange(
     }
 
     // ---- 'publish': field-wise, and the landing date asked like a publish.
-    const row = calendarLesson as PublishRow;
-    const landing = options.landing;
+    const row = calendarLesson as unknown as PublishRow;
+    // A row that comes back is in the room it had before the move, not in the one the move gave it.
+    const room = verdict ? verdict.roomBefore : row.roomId;
+    const followsRoom = room === (before.roomId ?? null);
     let closure: 'teacher' | 'room' | null = null;
-    if (landing && after.studentGroupId) {
-      const template = { studentGroupId: after.studentGroupId, startTime: after.startTime, endTime: after.endTime };
-      if (publishSkips(template, dateString, landing) !== null) {
+    if (options.landing && after.studentGroupId) {
+      if (skipsDay(dateString, after.startTime, after.endTime)) {
         markStale(row);
         continue;
       }
-      for (const entry of (landing.closuresByDate.get(dateString) ?? []) as PublishClosure[]) {
-        if (!coversTime(entry, dateString, startsAt, endsAt, timezone)) continue;
-        if (
-          entry.resourceType === 'TEACHER' &&
-          entry.userId !== null &&
-          (entry.userId === after.teacherId || entry.userId === (after.coTeacherId ?? null))
-        ) {
-          closure = closure ?? 'teacher';
-        }
-        const landedRoom = row.roomId === (before.roomId ?? null) ? after.roomId : row.roomId;
-        if (entry.resourceType === 'ROOM' && entry.roomId !== null && entry.roomId === landedRoom) {
-          closure = closure ?? 'room';
-        }
-      }
+      closure = closureOver(dateString, startsAt, endsAt, followsRoom ? after.roomId : room);
     }
 
-    const followsRoom = row.roomId === (before.roomId ?? null);
     writes.push({ id: row.id, date: dateString, from: fromString, startsAt, endsAt, followsRoom, closure, keeps: closure !== null && !row.teachers.some((teacher) => teacher.role === 'SUBSTITUTE') });
     moved++;
     movedIds.push(row.id);
@@ -857,13 +995,14 @@ export async function propagateTemplateChange(
   let gone = new Set<string>();
   if (!ahead) {
     const retaught = !publishing && coChanged ? futureLessons.map((row) => row.id) : taught;
-    const touched = [...new Set([...writes.map((row) => row.id), ...stale, ...retaught])];
+    const touched = [...new Set([...writes.map((row) => row.id), ...stays.map((row) => row.id), ...stale, ...retaught])];
     const held = touched.length > 0 ? await holdLessonRows(tx, touched) : new Set<string>();
     if (held.size < touched.length) {
       gone = new Set(touched.filter((id) => !held.has(id)));
-      moved -= writes.filter((row) => gone.has(row.id)).length;
-      cancelled -= writes.filter((row) => gone.has(row.id) && row.closure !== null).length;
+      moved -= writes.filter((row) => gone.has(row.id)).length + stays.filter((row) => gone.has(row.id)).length;
+      cancelled -= [...writes, ...stays].filter((row) => gone.has(row.id) && row.closure !== null).length;
       writes = writes.filter((row) => !gone.has(row.id));
+      stays = stays.filter((row) => !gone.has(row.id));
       movedIds = movedIds.filter((id) => !gone.has(id));
       teachers = withoutRows(teachers, gone);
       taught = taught.filter((id) => !gone.has(id));
@@ -922,6 +1061,7 @@ export async function propagateTemplateChange(
   if (writes.length > 0) {
     await writeRows(tx, writes, publishing ? { kind: 'publish', roomId: after.roomId, kept: keptTeachersJson(after) } : { kind: 'update', roomId: after.roomId, keepRooms: options.onlyDrift === true });
   }
+  if (stays.length > 0) await writeStayed(tx, stays, publishing ? keptTeachersJson(after) : null);
   let leftOpen = 0;
   if (publishing) {
     if (options.teacherWrites) appendWrites(options.teacherWrites, teachers);
@@ -929,7 +1069,7 @@ export async function propagateTemplateChange(
   } else if (after.teacherId !== before.teacherId || coChanged) {
     // Keep the teacher assignments in sync with the template — except on a lesson a vikarie has been assigned to (writeTeachersOfEdit).
     const removed = new Set(stale);
-    const written = new Set(writes.map((row) => row.id));
+    const written = new Set([...writes, ...stays].map((row) => row.id));
     const ids = coChanged ? futureLessons.map((row) => row.id).filter((id) => !removed.has(id) && !gone.has(id)) : [...written];
     if (ids.length > 0) {
       // Read with the rows held, so a decision made meanwhile is either read here or made after this has written.

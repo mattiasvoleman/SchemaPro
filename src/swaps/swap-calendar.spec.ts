@@ -1,6 +1,7 @@
 import type { LessonRecurrence, PrismaClient } from '@prisma/client';
 import { createTxMock } from '../../test/utils/prisma-mock';
-import { propagateTemplateChange, reconcilableLessons, wouldRemoveOnUpdate } from '../calendar/propagate-template';
+import { NOT_MOVED } from '../calendar/moved-from';
+import { propagateTemplateChange, reconcilableLessons, wouldRemoveOnUpdate, type PredictedRow } from '../calendar/propagate-template';
 import { removedCalendarLessons } from './swap-calendar';
 import type { SwapLesson, SwapMove } from './swap-types';
 
@@ -20,13 +21,13 @@ const day = (iso: string) => new Date(`${iso}T00:00:00.000Z`);
 const time = (h: number, m = 0) => new Date(Date.UTC(1970, 0, 1, h, m));
 
 /** The date of the first `weekday` (1 = Monday) on or after `from`, and the same weekday for `weeks` weeks on. */
-function weekly(weekday: number, weeks: number, from = '2026-10-14'): Array<{ date: Date }> {
+function weekly(weekday: number, weeks: number, from = '2026-10-14'): PredictedRow[] {
   const start = day(from);
   const offset = (weekday - (start.getUTCDay() === 0 ? 7 : start.getUTCDay()) + 7) % 7;
   return Array.from({ length: weeks }, (_, week) => {
     const date = new Date(start);
     date.setUTCDate(date.getUTCDate() + offset + 7 * week);
-    return { date };
+    return { date, ...NOT_MOVED };
   });
 }
 
@@ -39,7 +40,7 @@ interface Case {
   recurrence?: LessonRecurrence;
   endDate?: string | null;
   /** The rows the template has left to move: its weekday's, from today. */
-  rows: Array<{ date: Date }>;
+  rows: PredictedRow[];
   /** The days on which the lesson has a row that no change of the template reaches (a cancelled one, one with a register): NO TWIN. */
   standing?: string[];
   removed: number;
@@ -77,7 +78,7 @@ describe('the number said beforehand is the number the write path removes', () =
     const asked = wouldRemoveOnUpdate(rows, { dayOfWeek: from }, after, TZ, NOW, new Set(standing ?? []));
 
     const tx = createTxMock();
-    tx.calendarLesson.findMany.mockResolvedValue(rows.map((row, index) => ({ id: `r${index}`, date: row.date })));
+    tx.calendarLesson.findMany.mockResolvedValue(rows.map((row, index) => ({ id: `r${index}`, date: row.date, ...NOT_MOVED })));
     // The database holds every row it is asked to hold, and a row of the lesson that stays on each of `standing` (propagateTemplateChange's NO TWIN read).
     tx.$queryRaw.mockImplementation(async (query: { strings?: readonly string[]; values?: readonly unknown[] }) => {
       const text = (query.strings ?? []).join('?');

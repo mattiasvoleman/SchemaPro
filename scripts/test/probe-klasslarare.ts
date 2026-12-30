@@ -2207,4 +2207,29 @@ export async function klasslarareChecks(owner: Client, api: PrismaService, marke
       await assert.rejects(owner.query(`UPDATE "CalendarLessons" SET ${half} WHERE id = $1`, [lesson]), (error) => (error as { code?: string }).code === '23514');
     }
   });
+
+  await check('(kl-z) a lesson moved to another day stays the week’s only one, on its day and at its hour, when its room is changed in Direkt and the week is laid again', async () => {
+    const weekStart = await plus(monday, 49);
+    const [thu, fri] = [await plus(weekStart, 3), await plus(weekStart, 4)];
+    const calendarService = new CalendarService(api);
+    const lay = (toDate: string) => calendarService.publish({ academicYearId: year, fromDate: weekStart, toDate }, sara);
+    const series = await master(engelska, g4a, sal1, karin, 1, '10:00', '10:45');
+    await lay(fri);
+    const rows = () =>
+      all<{ id: string; date: string; from: string; roomId: string | null; moved: string | null }>(
+        `SELECT id, date::text, to_char("startsAt" AT TIME ZONE 'Europe/Stockholm', 'HH24:MI') AS "from", "roomId", "movedFromDate"::text AS moved
+           FROM "CalendarLessons" WHERE "masterLessonId" = $1 AND date BETWEEN $2 AND $3 ORDER BY date`,
+        [series, weekStart, fri],
+      );
+    const [row] = await rows();
+    const version = (await occasion(row!.id, weekStart)).version;
+    const made = await teacherService.create(g4a, { kind: 'OCCASION_MOVE', calendarLessonId: row!.id, baseVersion: version, targetDate: thu, targetStart: '11:00', targetEnd: '11:45' }, karin);
+    assert.deepEqual((await adminService.publish(g4a, [made.id], sara)).outcomes, [{ id: made.id, outcome: 'PUBLISHED' }]);
+    // A window that ends on the day it was moved from: that day has had its lesson.
+    await lay(weekStart);
+    assert.equal((await rows()).length, 1);
+    await masters.update(series, { roomId: sal2 } as never, sara);
+    await lay(fri);
+    assert.deepEqual(await rows(), [{ id: row!.id, date: thu, from: '11:00', roomId: sal2, moved: weekStart }]);
+  });
 }
