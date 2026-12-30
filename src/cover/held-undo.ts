@@ -9,10 +9,6 @@ import type { RemovedTeacher } from './cover-decisions';
  * the role the lesson gives them now, if it gives any. Nothing gives one day alone a lead or a co-teacher by hand: a pass that has one the lesson does not name has a rest of
  * something undone. The same whether the pass stays locked or is released.
  *
- * ONE EXCEPTION: a handover that stands (teacher-handover/handover-holds.ts) writes the passes by their own date, and the lesson may have the other of the two: it ended before the
- * date, or changed whole, and an occasion was moved across it. Where the handover gives the pass to who was taken off, they come back (cover.service.ts asks), and what the pass keeps
- * for their part is the lesson as it is now: it may have kept them, from before the handover, and a release would move them on to the lesson's teacher.
- *
  * A released pass, neither cancelled nor with a vikarie, then follows the lesson from what it kept (teacherFollow), which takes off who the lesson has lost since and puts on who it
  * has now; on one that stays locked, what it keeps for a role is whoever this gave it to. A pass that has begun or has a register follows nothing and gets back exactly whom the
  * decision took off. A pass that kept nothing is undone by unkept-undo.ts.
@@ -35,8 +31,6 @@ export interface HeldUndoInput {
   gone: ReadonlySet<string>;
   /** The pass has begun or has a register: released or not, it follows nothing (as followReleasedPasses). */
   held?: boolean;
-  /** Of those removed, who a handover that stands gives this pass by its own date (handover-holds.ts). */
-  stillTheirs?: ReadonlySet<string>;
   /** The decision left the day to the co-teacher or to nobody (CO_TEACHER, SUPERVISED_STUDY). */
   heldByCo?: boolean;
   /** Another decision on the lesson still holds a lead off it. */
@@ -55,7 +49,7 @@ export interface HeldUndo {
   released: boolean;
   /** The day went to whoever has the lesson now, not to the absent teacher. */
   reassigned: boolean;
-  /** What a pass that stays locked keeps from here on, where a role went to the lesson's teacher of now, or a handover kept one from it. Null: what it kept stands. */
+  /** The pass stays locked and a role went to the lesson's teacher of now: what it keeps from here on. Null: what it kept stands. */
   kept: LessonTeachers | null;
 }
 
@@ -81,8 +75,7 @@ export function planHeldUndo(input: HeldUndoInput): HeldUndo {
   };
   for (const row of input.removed) {
     const part = partOf(row.role);
-    const theirs = input.stillTheirs?.has(row.teacherId) === true;
-    if (lesson && part && !theirs) {
+    if (lesson && part) {
       const has = lesson[part];
       // An ordinary place of the lesson's is the lesson's teacher's of now.
       if (has !== row.teacherId) {
@@ -103,10 +96,6 @@ export function planHeldUndo(input: HeldUndoInput): HeldUndo {
       }
     }
     put(row.teacherId, row.role);
-    // The handover's: no release moves them from it.
-    if (theirs && lesson && part && (kept ?? input.kept)[part] !== lesson[part] && staying.some((other) => other.teacherId === row.teacherId && other.role === row.role)) {
-      kept = { ...(kept ?? input.kept), [part]: lesson[part] };
-    }
   }
   // Whose place goes by the lesson: whoever was taken off an ordinary place.
   const placed = input.removed.filter((row) => partOf(row.role)).map((row) => row.teacherId);

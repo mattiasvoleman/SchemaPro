@@ -56,31 +56,6 @@ describe('Ångra on a pass that kept its lesson’s teachers', () => {
     expect(shape(plan.after)).toBe('A:L');
   });
 
-  it('gives a pass moved past a handover’s date back to the successor, when the lesson ended before it', () => {
-    const plan = undo({ on: 'V:S', removed: 'B:L', substituteOut: 'V', absentTeacherId: 'B', stillTheirs: new Set(['B']) });
-    expect(shape(plan.after)).toBe('B:L');
-    expect(plan).toMatchObject({ restoring: ['B'], reassigned: false, released: true });
-  });
-
-  it('gives a pass moved before a handover’s date back to the leaving teacher, when the lesson has changed whole', () => {
-    const plan = undo({ on: 'V:S', removed: 'A:L', substituteOut: 'V', kept: pair('B'), now: pair('B'), stillTheirs: new Set(['A']) });
-    expect(shape(plan.after)).toBe('A:L');
-    expect(plan.reassigned).toBe(false);
-  });
-
-  it('keeps them there when the decision was taken before the handover, so that the pass had kept them', () => {
-    const lead = { on: 'V:S', removed: 'A:L', substituteOut: 'V', kept: pair('A'), now: pair('B'), stillTheirs: new Set(['A']) };
-    const released = undo(lead);
-    expect(shape(released.after)).toBe('A:L');
-    expect(released).toMatchObject({ restoring: ['A'], reassigned: false, released: true });
-    // Still locked: what it keeps is the lesson of now, and no later release moves them.
-    const locked = undo({ ...lead, staysCancelled: true });
-    expect(shape(locked.after)).toBe('A:L');
-    expect(locked.kept).toEqual(pair('B'));
-    const beside = undo({ on: 'T:L+V:S', removed: 'A:A', substituteOut: 'V', kept: pair('T', 'A'), now: pair('T', 'B'), stillTheirs: new Set(['A']) });
-    expect(shape(beside.after)).toBe('A:A+T:L');
-  });
-
   it('writes nothing of a cancellation that took nobody off, when the lesson is as it was (g1, g5)', () => {
     for (const on of ['B:L', 'A:L+D:A']) {
       const plan = undo({ on });

@@ -564,23 +564,6 @@ describe('CoverService', () => {
       expect(putOnTheDay()).toEqual([`${S}:SUBSTITUTE`]);
     });
 
-    it.each([
-      ['a lead the lesson does not name is asked about, and comes back where the handover gives them the date', lead(B), A, '2026-10-12', true, `${B}:LEAD`],
-      ['one who was the lesson’s lead when taken off is asked about too: the lesson changed whole since, and the date is before the handover’s', lead(A), B, '2026-10-19', true, `${A}:LEAD`],
-      ['the same, the date after the handover’s: the successor has it', lead(A), B, '2026-10-12', true, `${B}:LEAD`],
-      ['the lesson’s own lead: nothing to ask', lead(A), A, '2026-10-12', false, `${A}:LEAD`],
-    ])('on a pass that kept its lesson’s teachers, %s', async (_name, removed, lessonLead, fromDate, asked, put) => {
-      world({ masterLessonId: 'm1', studentGroup: { academicYearId: 'y1' }, teachersWhenLeft: { lead: A, co: null }, teachers: [{ teacherId: S, role: 'SUBSTITUTE' }] }, [
-        decision({ absentTeacherId: removed.teacherId, removedTeachers: [removed] }),
-      ]);
-      tx.masterLesson.findMany.mockResolvedValue([{ id: 'm1', teacherId: lessonLead, coTeacherId: null }]);
-      tx.user.findMany.mockResolvedValue([{ id: A }, { id: B }]);
-      tx.teacherHandover.findMany.mockResolvedValue([{ fromTeacherId: A, toTeacherId: B, fromDate: new Date(`${fromDate}T00:00:00.000Z`) }]);
-      await cover.undo(LESSON, ABSENCE, testUser());
-      expect(tx.teacherHandover.findMany).toHaveBeenCalledTimes(asked ? 1 : 0);
-      expect(putOnTheDay()).toEqual([put]);
-    });
-
     it('asks the published lesson in Utkast, not the draft', async () => {
       world({ masterLessonId: 'm1', studentGroup: { academicYearId: 'y1' }, teachers: [lead(A)] }, [
         decision({ decision: 'CO_TEACHER', substituteId: null, removedTeachers: [co(B)] }),
