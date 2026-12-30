@@ -40,7 +40,6 @@ const EXCEPTIONS: Record<string, string> = {
   'src/calendar/tray-rows.ts rowsTrayWouldTake: SQL c': 'the rows of the lessons the tray holds (masterLessonId)',
   'src/calendar/tray-rows.ts takeTrayRows: SQL c': 'the rows of the lessons the tray holds (masterLessonId)',
   'src/calendar/tray-rows.ts trayWouldTakeAny: SQL c': 'the rows of the lessons the tray holds (masterLessonId)',
-  'src/publication/draft-publish.ts adoptedRowsFollowTheirLesson: SQL c': 'the adopted rows, each named by id',
   'src/publication/draft-publish.ts settleTrayNotes: SQL c': 'the rows of the lessons the tray holds (masterLessonId)',
   'src/publication/split-band.ts lessonsWithRowsOutsideTheirWeeks: SQL c': 'the rows of the lessons whose weeks are handed in (masterLessonId)',
   'src/publication/split-band.ts moveRowsByDays: SQL c': 'the rows of the donor lessons handed in (masterLessonId)',
@@ -53,7 +52,9 @@ const EXCEPTIONS: Record<string, string> = {
 
 const TIMES = ['date', 'startsAt', 'endsAt'];
 const KEYS = ['id', 'masterLessonId'];
-const METHODS = ['findMany', 'findFirst', 'findFirstOrThrow', 'count', 'aggregate', 'groupBy', 'updateMany', 'deleteMany'];
+const METHODS = ['findMany', 'findFirst', 'findFirstOrThrow', 'count', 'aggregate', 'groupBy', 'updateMany', 'updateManyAndReturn', 'deleteMany'];
+/** The names a relation to the lessons goes by (prisma/schema.prisma). */
+const RELATIONS = ['calendarLesson', 'calendarLessons', 'fromLesson', 'toLesson'];
 /** SQL fragments that hold the lessons' alias `c` to a time, written where the table is not named. */
 const TIME_FRAGMENTS = ['reconcilableRowsSql(', 'rewritableRowsSql('];
 const NOT_ALIASES = ['WHERE', 'SET', 'JOIN', 'LEFT', 'INNER', 'ON', 'ORDER', 'FOR', 'USING', 'GROUP', 'LIMIT', 'UNION', 'RETURNING', 'AND'];
@@ -149,7 +150,7 @@ class Reader {
         }
       }
       // The lessons reached through a relation of another table's where.
-      if (ts.isPropertyAssignment(node) && ['calendarLesson', 'calendarLessons'].includes(nameOf(node.name)) && insideWhere(node)) {
+      if (ts.isPropertyAssignment(node) && RELATIONS.includes(nameOf(node.name)) && insideWhere(node)) {
         judge(node, this.says(relationFilter(node.initializer), new Set()));
       }
       ts.forEachChild(node, (child) => visit(child, sql));
@@ -303,6 +304,8 @@ describe('every question of the calendar that filters on a day or a clock names 
       ['a where made by a helper', 'const by = (status) => ({ status, startsAt: { gt: now } }); const f = (tx) => tx.calendarLesson.findMany({ where: by(1) });', ['f: Prisma']],
       ['the school in one branch of an OR only', 'const f = (tx) => tx.calendarLesson.findMany({ where: { OR: [{ schoolId, date }, { startsAt }] } });', ['f: Prisma']],
       ['the day through a relation', 'const f = (tx) => tx.attendanceRecord.findMany({ where: { calendarLesson: { date: day } } });', ['f: Prisma']],
+      ['the day through a move', 'const f = (tx) => tx.lessonPupilMove.findMany({ where: { fromLesson: { date: day } } });', ['f: Prisma']],
+      ['the day in a write that answers its rows', 'const f = (tx) => tx.calendarLesson.updateManyAndReturn({ where: { date: day }, data });', ['f: Prisma']],
       ['the school through the relation', 'const f = (tx) => tx.attendanceRecord.findMany({ where: { calendarLesson: { is: { schoolId, date: day } } } });', []],
       ['a select of the day is no filter', 'const f = (tx) => tx.attendanceRecord.findMany({ where: { id }, select: { calendarLesson: { select: { date: true } } } });', []],
       ['a where from outside', 'const f = (tx, where) => tx.calendarLesson.findMany({ where });', ['f: a where that cannot be followed']],

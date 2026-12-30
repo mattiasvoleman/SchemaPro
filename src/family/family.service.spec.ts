@@ -578,4 +578,127 @@ describe('FamilyService', () => {
       ).rejects.toThrow(new NotFoundException('Absence report not found.'));
     });
   });
+
+  // -----------------------------------------------------------------------
+  // createAbsenceReport for several days (A1)
+  // -----------------------------------------------------------------------
+
+  describe('createAbsenceReport for several days', () => {
+    // Thursday 20 to Tuesday 25 August 2026: the 22nd and 23rd are a weekend.
+    const several = (overrides: Partial<Record<string, string>> = {}) => ({ studentId: STUDENT_ID, date: '2026-08-20', endDate: '2026-08-25', type: 'SICK', ...overrides });
+    const at = (day: string) => new Date(`${day}T00:00:00.000Z`);
+    const lov = (from: string, to: string, grades: [number | null, number | null] = [null, null]) => ({ startDate: at(from), endDate: at(to), minGradeLevel: grades[0], maxGradeLevel: grades[1] });
+
+    beforeEach(() => {
+      arrangeStudentRow();
+      tx.guardianStudent.findFirst.mockResolvedValue({ id: LINK_ID });
+      tx.academicYear.findMany.mockResolvedValue([{ startDate: at('2026-08-18'), endDate: at('2027-06-11') }]);
+      tx.schoolBreak.findMany.mockResolvedValue([]);
+      tx.studentEnrollment.findMany.mockResolvedValue([{ validFrom: at('2026-08-18'), validTo: null, gradeLevel: 4 }]);
+      tx.absenceReport.findMany.mockResolvedValue([]);
+      // In the other order than asked, as RETURNING promises none.
+      tx.absenceReport.createManyAndReturn.mockImplementation(({ data }: { data: Array<{ studentId: string; date: Date }> }) =>
+        Promise.resolve(data.map((row, index) => ({ id: `report-${index}`, studentId: row.studentId, date: row.date })).reverse()),
+      );
+    });
+
+    const written = (): string[] => tx.absenceReport.createManyAndReturn.mock.calls[0]![0].data.map((row: { date: Date }) => row.date.toISOString().slice(0, 10));
+    const code = (value: string) => ({ response: expect.objectContaining({ code: value }) });
+
+    it('writes a whole day for each school day, and answers the first with the days', async () => {
+      const answer = await service.createAbsenceReport(several({ note: 'Influensa' }) as any, guardianUser());
+
+      expect(written()).toEqual(['2026-08-20', '2026-08-21', '2026-08-24', '2026-08-25']);
+      expect(tx.absenceReport.createManyAndReturn.mock.calls[0]![0].data[0]).toEqual({
+        schoolId: SCHOOL_ID, studentId: STUDENT_ID, reportedById: GUARDIAN_ID, date: at('2026-08-20'), type: 'SICK', note: 'Influensa',
+      });
+      expect(answer).toEqual({ id: 'report-0', studentId: STUDENT_ID, date: at('2026-08-20'), dates: ['2026-08-20', '2026-08-21', '2026-08-24', '2026-08-25'], alreadyReported: [] });
+      expect(tx.absenceReport.create).not.toHaveBeenCalled();
+    });
+
+    it('leaves out a lov that covers the pupil’s årskurs, and not one for other årskurser', async () => {
+      tx.schoolBreak.findMany.mockResolvedValue([lov('2026-08-20', '2026-08-20'), lov('2026-08-21', '2026-08-21', [7, 9]), lov('2026-08-24', '2026-08-24', [4, 6])]);
+
+      await service.createAbsenceReport(several() as any, guardianUser());
+
+      expect(written()).toEqual(['2026-08-21', '2026-08-25']);
+    });
+
+    it('takes five school days and refuses a sixth', async () => {
+      await service.createAbsenceReport(several({ date: '2026-08-24', endDate: '2026-08-30' }) as any, guardianUser());
+      expect(written()).toHaveLength(5);
+
+      await expect(service.createAbsenceReport(several({ date: '2026-08-24', endDate: '2026-08-31' }) as any, guardianUser())).rejects.toMatchObject({
+        response: { code: 'ABSENCE_REPORT_TOO_LONG', params: { max: 5 } },
+      });
+      expect(tx.absenceReport.createManyAndReturn).toHaveBeenCalledTimes(1);
+    });
+
+    it('counts the period’s school days against the limit, also those reported already', async () => {
+      tx.absenceReport.findMany.mockResolvedValue([{ date: at('2026-08-24') }]);
+      await expect(service.createAbsenceReport(several({ date: '2026-08-24', endDate: '2026-08-31' }) as any, guardianUser())).rejects.toMatchObject(code('ABSENCE_REPORT_TOO_LONG'));
+      expect(tx.absenceReport.createManyAndReturn).not.toHaveBeenCalled();
+    });
+
+    it('looks at 31 calendar days at most, and refuses a longer period before reading anything', async () => {
+      tx.schoolBreak.findMany.mockResolvedValue([lov('2026-10-01', '2026-10-28')]);
+      await service.createAbsenceReport(several({ date: '2026-09-30', endDate: '2026-10-30' }) as any, guardianUser());
+      expect(written()).toEqual(['2026-09-30', '2026-10-29', '2026-10-30']);
+
+      prisma.withRls.mockClear();
+      await expect(service.createAbsenceReport(several({ date: '2026-09-30', endDate: '2026-10-31' }) as any, guardianUser())).rejects.toMatchObject(code('ABSENCE_REPORT_TOO_LONG'));
+      expect(prisma.withRls).not.toHaveBeenCalled();
+    });
+
+    it('refuses a period without a school day', async () => {
+      await expect(service.createAbsenceReport(several({ date: '2026-08-22', endDate: '2026-08-23' }) as any, guardianUser())).rejects.toMatchObject(code('ABSENCE_REPORT_NO_SCHOOL_DAY'));
+      expect(tx.absenceReport.createManyAndReturn).not.toHaveBeenCalled();
+    });
+
+    it('leaves a day that already has a whole-day report, and names it', async () => {
+      tx.absenceReport.findMany.mockResolvedValue([{ date: at('2026-08-21') }]);
+
+      const answer = await service.createAbsenceReport(several() as any, guardianUser());
+
+      expect(tx.absenceReport.findMany).toHaveBeenCalledWith({
+        where: { studentId: STUDENT_ID, date: { in: ['2026-08-20', '2026-08-21', '2026-08-24', '2026-08-25'].map(at) }, startTime: null },
+        select: { date: true },
+      });
+      expect(written()).toEqual(['2026-08-20', '2026-08-24', '2026-08-25']);
+      expect(answer).toMatchObject({ alreadyReported: ['2026-08-21'] });
+    });
+
+    it('refuses when every school day is reported already', async () => {
+      tx.absenceReport.findMany.mockResolvedValue(['2026-08-20', '2026-08-21', '2026-08-24', '2026-08-25'].map((day) => ({ date: at(day) })));
+
+      await expect(service.createAbsenceReport(several() as any, guardianUser())).rejects.toMatchObject(code('ABSENCE_ALREADY_REPORTED'));
+      expect(tx.absenceReport.createManyAndReturn).not.toHaveBeenCalled();
+    });
+
+    it('refuses a part of a day over several, and an end before the start, without opening a transaction', async () => {
+      await expect(service.createAbsenceReport(several({ startTime: '08:00', endTime: '10:00' }) as any, guardianUser())).rejects.toMatchObject({
+        response: { code: 'REQUEST_NOT_VALID', params: { reason: 'PART_OF_DAY_IS_ONE_DATE' } },
+      });
+      await expect(service.createAbsenceReport(several({ endDate: '2026-08-19' }) as any, guardianUser())).rejects.toMatchObject({
+        response: { code: 'REQUEST_NOT_VALID', params: { reason: 'ENDDATE_MUST_NOT_BE_BEFORE_DATE' } },
+      });
+      expect(prisma.withRls).not.toHaveBeenCalled();
+    });
+
+    it('writes one row as before when the end is the date itself, lov or not', async () => {
+      tx.absenceReport.create.mockResolvedValue({ id: REPORT_ID, studentId: STUDENT_ID, date: at('2026-08-22') });
+
+      await service.createAbsenceReport(several({ date: '2026-08-22', endDate: '2026-08-22', startTime: '08:00', endTime: '10:00' }) as any, guardianUser());
+
+      expect(tx.absenceReport.create).toHaveBeenCalledTimes(1);
+      expect(tx.academicYear.findMany).not.toHaveBeenCalled();
+    });
+
+    it('is still refused to a guardian without a link', async () => {
+      tx.guardianStudent.findFirst.mockResolvedValue(null);
+
+      await expect(service.createAbsenceReport(several() as any, guardianUser())).rejects.toMatchObject(code('FAMILY_NOT_GUARDIAN'));
+      expect(tx.academicYear.findMany).not.toHaveBeenCalled();
+    });
+  });
 });

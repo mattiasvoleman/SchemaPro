@@ -16,7 +16,7 @@ import { rostersOfYear } from '../year-rollover/projected-rosters';
 import type { ChangeRow, FrameInput } from './class-teacher-engine';
 import type { FrameReason } from './class-teacher.types';
 import { isOccasionKind } from './class-teacher.types';
-import { DATE_LESSON_SELECT, directReadsOf, type DateLessonRow, type DatedContext, type DatedReads } from './dated-conflicts';
+import { DATE_LESSON_ORDER, DATE_LESSON_SELECT, directReadsOf, type DateLessonRow, type DatedContext, type DatedReads } from './dated-conflicts';
 
 /*
  * THE READS OF A LIST OF DRAFTS, MADE ONCE FOR ALL OF THEM (E5a, the review of the time limits, row 9).
@@ -458,6 +458,7 @@ export class EvaluateScope {
     const lessons = await tx.calendarLesson.findMany({
       where: { schoolId: { in: [...new Set(occasionRows.map((row) => row.schoolId))] }, date: { in: dates.map(dateOf) }, status: { in: ['SCHEDULED', 'COMPLETED'] } },
       select: DATE_LESSON_SELECT,
+      orderBy: DATE_LESSON_ORDER,
     });
     for (const date of dates) this.dateLessons.set(date, []);
     for (const lesson of lessons) this.dateLessons.get(dayOf(lesson.date))?.push(lesson);

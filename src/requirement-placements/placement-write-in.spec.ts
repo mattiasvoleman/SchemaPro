@@ -74,6 +74,7 @@ const lesson = (over: Partial<ExistingPlacedLesson> = {}): ExistingPlacedLesson 
   recurrence: 'ALL_WEEKS',
   startDate: new Date('2026-08-17T00:00:00.000Z'),
   endDate: null,
+  isParked: false,
   ...over,
 });
 
@@ -340,6 +341,21 @@ describe('planWriteIn', () => {
   });
 });
 
+describe('planWriteIn on a lesson on the tray', () => {
+  it('writes no copy of it, leaves it there and names its row', () => {
+    const plan = planWriteIn(input({ rows: [row(), row({ id: 'row-2', dayOfWeek: 3 })], verdicts: [ok(0), ok(1)], existing: [lesson({ id: 'tray', roomId: ROOM, dayOfWeek: 3, isParked: true })] }));
+
+    expect(plan.notWritten).toEqual([{ rowId: 'row-2', requirementId: POST_MATH, reason: 'PARKED' }]);
+    expect([plan.creates.map((create) => create.dayOfWeek), plan.deleteIds]).toEqual([[1], []]);
+  });
+
+  it('replaces it as any other where the row has been changed since, and names nothing', () => {
+    const plan = planWriteIn(input({ existing: [lesson({ id: 'tray', dayOfWeek: 1, isParked: true })] }));
+
+    expect([plan.creates.length, plan.deleteIds, plan.notWritten]).toEqual([1, ['tray'], []]);
+  });
+});
+
 describe('planWriteIn on a lesson a handover cut at its date (V2b1)', () => {
   // The post is Cia's from Monday 2027-01-11; the lesson's first half stayed Anna's.
   const after = post({ teacherId: CIA, coTeacherId: null });
@@ -355,6 +371,10 @@ describe('planWriteIn on a lesson a handover cut at its date (V2b1)', () => {
 
   it('keeps both halves when together they are what the row writes', () => {
     const plan = planWriteIn(input({ posts: posts(after), existing: halves(ROOM), history }));
+    // One half on the tray: the row is named, and both halves stay.
+    const [first_, second_] = halves(ROOM);
+    const parked = planWriteIn(input({ posts: posts(after), existing: [first_!, { ...second_!, isParked: true }], history }));
+    expect([parked.deleteIds, parked.notWritten.map((entry) => entry.reason)]).toEqual([[], ['PARKED']]);
     expect([plan.creates, plan.deleteIds]).toEqual([[], []]);
   });
 

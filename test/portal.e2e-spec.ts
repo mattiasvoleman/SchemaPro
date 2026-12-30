@@ -97,6 +97,31 @@ describe('Portal and platform surfaces (e2e)', () => {
       if (earlier) harness.tx.$queryRaw.mockImplementation(earlier);
     });
 
+    it('takes a report of several days with endDate, a row for each school day, and no endDate that is not a date', async () => {
+      harness.tx['guardianStudent']!['findFirst']!.mockResolvedValue({ id: RECORD_ID, guardianId: GUARDIAN_ID, studentId: STUDENT_ID });
+      harness.tx['user']!['findUnique']!.mockResolvedValue({ schoolId: SCHOOL_ID });
+      harness.tx['academicYear']!['findMany']!.mockResolvedValue([{ startDate: new Date('2027-01-11T00:00:00.000Z'), endDate: new Date('2027-06-11T00:00:00.000Z') }]);
+      harness.tx['absenceReport']!['createManyAndReturn']!.mockImplementation(({ data }: { data: Array<{ date: Date }> }) => Promise.resolve(data.map((row) => ({ id: RECORD_ID, studentId: STUDENT_ID, date: row.date }))));
+      const send = (body: Record<string, unknown>) =>
+        request(http()).post('/api/v1/absence-reports').set('x-test-user', guardian()).send({ studentId: STUDENT_ID, date: '2027-03-04', type: 'SICK', ...body });
+
+      // Thursday 4 to Monday 8 March 2027.
+      const answer = await send({ endDate: '2027-03-08' }).expect(201);
+      expect(answer.body).toMatchObject({ dates: ['2027-03-04', '2027-03-05', '2027-03-08'], alreadyReported: [] });
+      await send({ endDate: '2027-02-30' }).expect(400);
+      const refused = await send({ endDate: '2027-03-15' }).expect(400);
+      expect(refused.body).toMatchObject({ code: 'ABSENCE_REPORT_TOO_LONG', params: { max: 5 } });
+    });
+
+    it('refuses a single day that is no date, before anything is written', async () => {
+      harness.tx['absenceReport']!['create']!.mockClear();
+      // 30 February was written as 2 March, and month 13 answered 500.
+      for (const date of ['2027-02-30', '2027-13-01']) {
+        await request(http()).post('/api/v1/absence-reports').set('x-test-user', guardian()).send({ studentId: STUDENT_ID, date, type: 'SICK' }).expect(400);
+      }
+      expect(harness.tx['absenceReport']!['create']).not.toHaveBeenCalled();
+    });
+
     it('rejects an absence type outside the three the form offers', async () => {
       await request(http())
         .post('/api/v1/absence-reports')

@@ -6019,6 +6019,37 @@ describe("the view beside the board (E8)", () => {
     }
   });
 
+  it("is done with both of two asks that came in one turn: a view that comes back afterwards does not take the page (g652b)", async () => {
+    const scrolled = vi.fn();
+    const original = Element.prototype.scrollIntoView;
+    Element.prototype.scrollIntoView = scrolled;
+    const lessons = state.lessons;
+    try {
+      atWidth(1280);
+      const { rerender } = render(<TimetablePage />);
+      await boardKeysCame();
+      act(() => {
+        for (const subject of ["Slöjd", "Musik"]) cardOf(document.body, subject).dispatchEvent(new KeyboardEvent("keydown", { key: "b", bubbles: true }));
+      });
+      await besideRegion();
+      await waitFor(() => expect(headingOfView()).toHaveFocus());
+      const before = scrolled.mock.calls.length;
+      state.lessons = undefined;
+      rerender(<TimetablePage />);
+      await waitFor(() => expect(screen.queryByRole("complementary", { name: "timetable.besideLabel" })).toBeNull());
+      state.lessons = lessons;
+      rerender(<TimetablePage />);
+      await besideRegion();
+      await new Promise((resolve) => setTimeout(resolve, 150));
+      expect(scrolled).toHaveBeenCalledTimes(before);
+      expect(headingOfView()).not.toHaveFocus();
+    } finally {
+      state.lessons = lessons;
+      vi.unstubAllGlobals();
+      Element.prototype.scrollIntoView = original;
+    }
+  });
+
   it("says what the dialog's button did from 1536 px, where nothing moves: the view is beside the board, in a live region that is there before it speaks (g652b G4)", async () => {
     try {
       atWidth(1536);

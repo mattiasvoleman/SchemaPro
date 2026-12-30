@@ -111,6 +111,20 @@ describe('datedConflicts', () => {
       date: new Date('2027-03-23T00:00:00.000Z'),
       status: { in: ['SCHEDULED', 'COMPLETED'] },
     });
+    // In one order: of two lessons that begin together the first names the clash (below), and it must be the same one however the draft is read.
+    expect(tx['calendarLesson']!['findMany']!.mock.calls[0]![0].orderBy).toEqual([{ startsAt: 'asc' }, { endsAt: 'asc' }, { id: 'asc' }]);
+  });
+
+  it('names a clash with two lessons of one class and subject that begin together by the first of them', async () => {
+    const { tx, masters, context } = setup();
+    tx['calendarLesson']!['findMany']!.mockResolvedValue([other({ id: 'short' }), other({ id: 'long', endsAt: new Date('2027-03-23T10:45:00.000Z') })]);
+    masters.findConflicts.mockResolvedValue([
+      { kind: 'GROUP', masterLessonId: 'short' },
+      { kind: 'GROUP', masterLessonId: 'long' },
+    ]);
+    expect(await datedConflicts(tx as never, context, placement())).toEqual([
+      { kind: 'GROUP', other: { className: '5B', subjectName: 'Svenska', date: '2027-03-23', start: '10:30', end: '11:30' } },
+    ]);
   });
 
   it('hands the rule each lesson of the date as the rule reads a lesson, on the school’s clock, with every teacher asked', async () => {

@@ -10,8 +10,8 @@ import { REQUIREMENT_PLACEMENTS_KEY } from "@/lib/requirement-placements";
  * Kept in a module of its own, fetched with the dialog the first time somebody presses the button: the week of förläggningar has no bytes to spare (components/placements/write-in-dialog.tsx).
  */
 
-/** Why a förläggning was left: the week does not hold it (or the generator would not take its room), it leaves the room to the engine, or it is a parallel block's. */
-export type WriteInReason = "REFUSED" | "NO_ROOM" | "BLOCK";
+/** Why a förläggning was left: the week does not hold it (or the generator would not take its room), it leaves the room to the engine, it is a parallel block's, or its lesson is on the tray (parkeringen). */
+export type WriteInReason = "REFUSED" | "NO_ROOM" | "BLOCK" | "PARKED";
 
 /** A förläggning left, as the gateway names it. `verdict` is the week's verdict for REFUSED, in the words a row of the board has it (reason and params). */
 export interface WriteInNotWritten {

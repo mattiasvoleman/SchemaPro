@@ -20,6 +20,8 @@ import PublishingPage from "./page";
 // Every row here draws the whole page, with its card of some twenty checks, and most wait for two reads one after the other: the settings, then what the card asks once it is drawn. Run beside the whole suite
 // the file takes seven times its own time, and the second a findBy* is given by default ran out before the draft was read. Nothing earlier than the line itself says that it has arrived, so the wait is longer.
 configure({ asyncUtilTimeout: 4_000 });
+// The test's own limit is 5 s by default, which the first of two such waits can all but use up: under load the test then stopped on its limit and not on the line it waits for.
+vi.setConfig({ testTimeout: 30_000 });
 
 vi.mock("@/lib/api", async (importOriginal) => {
   const actual = await importOriginal<typeof import("@/lib/api")>();

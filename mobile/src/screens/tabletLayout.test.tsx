@@ -749,14 +749,13 @@ describe('what a screen reader and a locked switch are told', () => {
 
   it.each([
     ['login', LoginScreen, 'TEACHER', [t('login.email'), t('login.password')]],
-    ['guardian home', GuardianHomeScreen, 'GUARDIAN', [t('guardian.dateLabel')]],
+    // A report's days and times are chosen by tapping: the screen has no field to type in.
+    ['guardian home', GuardianHomeScreen, 'GUARDIAN', []],
     [
       'leave requests',
       LeaveRequestsScreen,
       'GUARDIAN',
       [
-        t('leave.from'),
-        t('leave.to'),
         t('leave.reason'),
         // The policy of the data above asks for an optional contact.
         t('leave.fieldOptional', { label: t('leave.contactName') }),

@@ -118,6 +118,7 @@ describe("the dialog of Skriv in förläggningarna", () => {
           left({ rowId: "row-e", reason: "REFUSED" }),
           left({ rowId: "row-f", reason: "NO_ROOM" }),
           left({ rowId: "row-g", reason: "BLOCK", requirementId: undefined, blockId: "b-1" }),
+          left({ rowId: "row-h", reason: "PARKED" }),
         ],
       }),
     );
@@ -132,10 +133,11 @@ describe("the dialog of Skriv in förläggningarna", () => {
       "name of row-e: left.REFUSED",
       "name of row-f: left.NO_ROOM",
       "name of row-g: left.BLOCK",
+      "name of row-h: left.PARKED",
     ]);
-    expect(screen.getByText("leftTitle(7)")).toBeInTheDocument();
+    expect(screen.getByText("leftTitle(8)")).toBeInTheDocument();
     // How many for each reason, before the lines: five the week does not hold, one with no room, one of a block.
-    expect(screen.getByTestId("write-in-summary").textContent).toBe("leftSummary.REFUSED(5) · leftSummary.NO_ROOM(1) · leftSummary.BLOCK(1)");
+    expect(screen.getByTestId("write-in-summary").textContent).toBe("leftSummary.REFUSED(5) · leftSummary.NO_ROOM(1) · leftSummary.BLOCK(1) · leftSummary.PARKED(1)");
   });
 
   it("says what is left as left before the press and as was left after it: the heading changes tense with the write", async () => {
