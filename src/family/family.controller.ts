@@ -69,12 +69,12 @@ export class FamilyController {
   }
 
   /**
-   * A child's published week as the school shows it to the family. A pupil
-   * reads their own week through RLS as before, and a teacher has the staff
-   * calendar; neither is a family.
+   * A pupil's published week as the school shows it to the family: a guardian
+   * their children's, a pupil their own (the app's and /student's teachers and
+   * substitute come from here). A teacher has the staff calendar.
    */
   @Get('family/schedule')
-  @Roles(Role.GUARDIAN, Role.SCHOOL_ADMIN)
+  @Roles(Role.GUARDIAN, Role.SCHOOL_ADMIN, Role.STUDENT)
   childSchedule(
     @Query() query: FamilyScheduleQueryDto,
     @CurrentUser() user: AuthenticatedUser,

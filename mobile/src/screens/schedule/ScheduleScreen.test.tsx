@@ -19,6 +19,10 @@ import type { WeekPass } from '../../services/supervisionWeek';
 
 let mockLessonRows: unknown[] = [];
 let mockLessonError: { message: string } | null = null;
+let mockGroups: { id: string; name: string }[] = [];
+let mockGroupError: { message: string } | null = null;
+/** The ids the group read asked about, one entry a read. */
+const mockGroupAsked: string[][] = [];
 
 jest.mock('react-native-safe-area-context', () => require('react-native-safe-area-context/jest/mock').default);
 jest.mock('expo-router', () => ({ useRouter: () => ({ push: jest.fn(), replace: jest.fn(), back: jest.fn() }) }));
@@ -38,12 +42,18 @@ jest.mock('../../context/SyncContext', () => {
 jest.mock('../../services/roster', () => ({ openLessonForAttendance: jest.fn() }));
 // The lessons, as PostgREST answers them: the query is awaited at its last step.
 jest.mock('../../services/supabase', () => {
-  const query: Record<string, unknown> = {
-    then: (resolve: (value: unknown) => unknown) =>
-      resolve(mockLessonError ? { data: null, error: mockLessonError } : { data: mockLessonRows, error: null }),
+  const answering = (answer: () => unknown) => {
+    const query: Record<string, unknown> = { then: (resolve: (value: unknown) => unknown) => resolve(answer()) };
+    for (const step of ['select', 'eq', 'gte', 'lte']) query[step] = () => query;
+    query.in = (_column: string, ids: string[]) => {
+      mockGroupAsked.push(ids);
+      return query;
+    };
+    return query;
   };
-  for (const step of ['select', 'eq', 'gte', 'lte']) query[step] = () => query;
-  return { getSupabase: () => ({ from: () => query }) };
+  const lessons = answering(() => (mockLessonError ? { data: null, error: mockLessonError } : { data: mockLessonRows, error: null }));
+  const groups = answering(() => (mockGroupError ? { data: null, error: mockGroupError } : { data: mockGroups, error: null }));
+  return { getSupabase: () => ({ from: (table: string) => (table === 'StudentGroups' ? groups : lessons) }) };
 });
 // passCardsOf is the real one: the cards the screen draws are the service's.
 jest.mock('../../services/supervisionWeek', () => ({
@@ -138,6 +148,9 @@ beforeAll(async () => {
 beforeEach(() => {
   mockLessonRows = [];
   mockLessonError = null;
+  mockGroups = [];
+  mockGroupError = null;
+  mockGroupAsked.length = 0;
   jest.mocked(fetchSupervisionWeek).mockResolvedValue([]);
 });
 
@@ -209,6 +222,48 @@ describe('ScheduleScreen', () => {
       await refresh(tree);
       expect(hasText(tree, FAILED)).toBe(false);
       expect(hasText(tree, PASS_TITLE)).toBe(true);
+    });
+  });
+
+  describe('a lesson names its class or group, and says when the teacher holds it as a substitute', () => {
+    const lessonOf = (id: string, role: string, studentGroupId: string | null, subject: string) => ({
+      role,
+      lesson: { ...LESSON.lesson, id, studentGroupId, subject: { name: subject } },
+    });
+    const cardOf = (label: string): Instance => tree!.root.find((n) => isHostOf(n, 'View') && n.props.accessibilityLabel === label);
+    const textsIn = (node: Instance): string[] => node.findAll((n) => isHostOf(n, 'Text')).map(textOf);
+
+    it('draws the group beside the room, and the word on a lesson held for another', async () => {
+      mockLessonRows = [lessonOf('a', 'SUBSTITUTE', 'g1', 'Svenska'), lessonOf('b', 'LEAD', 'g2', 'Matematik')];
+      mockGroups = [
+        { id: 'g1', name: '7A' },
+        { id: 'g2', name: 'Franska 7' },
+      ];
+      tree = await render();
+      // Both ids, in one read.
+      expect(mockGroupAsked).toEqual([['g1', 'g2']]);
+      const covered = cardOf(`${t('schedule.openA11y', { subject: 'Svenska' })}, 7A, ${t('schedule.substitute')}`);
+      expect(textsIn(covered)).toContain('7A  ·  A1');
+      expect(textsIn(covered)).toContain(t('schedule.substitute'));
+      const own = cardOf(`${t('schedule.openA11y', { subject: 'Matematik' })}, Franska 7`);
+      expect(textsIn(own)).toContain('Franska 7  ·  A1');
+      expect(textsIn(own)).not.toContain(t('schedule.substitute'));
+    });
+
+    it('keeps the lessons when the names cannot be read', async () => {
+      mockLessonRows = [lessonOf('a', 'LEAD', 'g1', 'Svenska')];
+      mockGroupError = { message: 'offline' };
+      tree = await render();
+      expect(hasText(tree, 'Svenska')).toBe(true);
+      expect(hasText(tree, 'A1')).toBe(true);
+      expect(hasText(tree, t('schedule.loadError'))).toBe(false);
+    });
+
+    it('asks for no names when no lesson has a group', async () => {
+      mockLessonRows = [lessonOf('a', 'LEAD', null, 'Svenska')];
+      tree = await render();
+      expect(mockGroupAsked).toEqual([]);
+      expect(hasText(tree, 'Svenska')).toBe(true);
     });
   });
 });

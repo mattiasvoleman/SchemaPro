@@ -205,7 +205,7 @@ function familyWeek(student: Person, monday: string): FamilySchedule {
 }
 
 function familySchedule(context: GatewayContext): FamilySchedule | Reply {
-  const refused = refuse(context, ["guardian", "admin"]);
+  const refused = refuse(context, ["guardian", "admin", "student"]);
   if (refused) return refused;
   const studentId = context.query.get("studentId");
   const week = context.query.get("week");
@@ -213,9 +213,10 @@ function familySchedule(context: GatewayContext): FamilySchedule | Reply {
   if (week !== null && !/^\d{4}-\d{2}-\d{2}$/.test(week)) {
     return new Reply(400, { message: "week: ett datum som finns, ÅÅÅÅ-MM-DD." });
   }
-  // Another family's child is the same 404 as an unknown id.
+  // Another family's child is the same 404 as an unknown id, and so is any id but their own for a pupil.
   const linked =
     context.person!.persona === "admin" ||
+    (context.person!.persona === "student" && context.person!.userId === studentId) ||
     GUARDIAN_LINKS.some((link) => link.guardianId === context.person!.userId && link.studentId === studentId);
   const student = linked ? STUDENT_LIST.find((candidate) => candidate.id === studentId && candidate.isActive) : null;
   if (!student) return new Reply(404, { message: "Eleven finns inte.", code: "STUDENT_NOT_FOUND" });

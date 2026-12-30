@@ -231,10 +231,11 @@ describe('FamilyController', () => {
       expect(rolesOf(FamilyController.prototype.recordLeaveDelegation)).toEqual([Role.SCHOOL_ADMIN]);
     });
 
-    it('opens the child schedule to guardians and admins, not pupils or teachers', () => {
+    it('opens the published week to guardians, admins and pupils, not teachers', () => {
       expect(rolesOf(FamilyController.prototype.childSchedule)).toEqual([
         Role.GUARDIAN,
         Role.SCHOOL_ADMIN,
+        Role.STUDENT,
       ]);
     });
   });

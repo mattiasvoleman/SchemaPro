@@ -18,7 +18,7 @@ import en from "@/messages/en.json";
 const propose = vi.hoisted(() => vi.fn());
 const apply = vi.hoisted(() => vi.fn());
 const fetchTray = vi.hoisted(() => vi.fn());
-const toast = vi.hoisted(() => ({ success: vi.fn(), error: vi.fn() }));
+const toast = vi.hoisted(() => ({ success: vi.fn(), error: vi.fn(), warning: vi.fn() }));
 vi.mock("@/lib/board-fill", async (original) => ({ ...(await original<typeof import("@/lib/board-fill")>()), proposeFill: propose, applyFill: apply }));
 vi.mock("@/lib/board-tray", async (original) => ({ ...(await original<typeof import("@/lib/board-tray")>()), fetchTray }));
 vi.mock("sonner", () => ({ toast }));
@@ -73,6 +73,7 @@ beforeEach(() => {
   fetchTray.mockReset().mockResolvedValue(TRAY);
   toast.success.mockReset();
   toast.error.mockReset();
+  toast.warning.mockReset();
   onClose.mockReset();
   fillPreview.set(null);
 });
@@ -253,6 +254,33 @@ describe("Ta in", () => {
     expect(apply).toHaveBeenCalledWith(PROPOSAL, "Före påfyllning: 7A");
     expect(toast.success).toHaveBeenCalledWith("Lade och låste 2 lektioner. Nästa Generera lägger inte om dem. En version sparades före: se Versioner.", expect.objectContaining({ action: expect.objectContaining({ label: "Ångra" }) }));
     expect(fillPreview.get()).toBeNull();
+  });
+
+  it("says once what lies on the time of a lesson parked by hand, in the gateway's order, and nothing when the answer warns of nothing", async () => {
+    const met = (kind: string, explain: "yes" | "no") => ({ code: "PARKED_ROWS_MET", params: { kind, lesson: "Idrott · 7A", count: 43, date: "2026-08-17", explain } });
+    apply.mockResolvedValue({ academicYearId: "y1", versionId: "v1", laid: [{ key: "k1", lessonId: "l1", created: false, noRoom: false }], warnings: [met("GROUP", "no"), met("ROOM", "yes")] });
+    view();
+    await screen.findByRole("option", { name: "7A (3 kvar)" });
+    pressed(/^Föreslå$/);
+    await screen.findByText(/Lade 2 av 3/);
+    pressed(/^Ta in i schemat$/);
+    await waitFor(() => expect(onClose).toHaveBeenCalledTimes(1));
+    expect(toast.warning).toHaveBeenCalledTimes(1);
+    const said = toast.warning.mock.calls[0]![0] as string;
+    expect(said).toContain("Idrott · 7A");
+    expect(said).toContain("43 dagar");
+    expect(said.match(/brädet visar dess tid som ledig/g)).toHaveLength(1);
+    expect(toast.success).toHaveBeenCalledTimes(1);
+  });
+
+  it("warns of nothing when the gateway warns of nothing, and reads an older gateway's answer without warnings", async () => {
+    view();
+    await screen.findByRole("option", { name: "7A (3 kvar)" });
+    pressed(/^Föreslå$/);
+    await screen.findByText(/Lade 2 av 3/);
+    pressed(/^Ta in i schemat$/);
+    await waitFor(() => expect(onClose).toHaveBeenCalledTimes(1));
+    expect(toast.warning).not.toHaveBeenCalled();
   });
 
   it("asks the school's question first in Direkt, around the write, and says nothing when the reader answers no", async () => {

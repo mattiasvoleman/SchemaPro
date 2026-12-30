@@ -3275,7 +3275,7 @@
       "REFUSED": "Veckan håller inte raden.",
       "NO_ROOM": "Raden anger ingen sal. Bara motorn väljer sal åt en lektion som inte anger en, så Generera lägger den.",
       "BLOCK": "Ett parallellt blocks förläggning är motorns: ett lås i ett block är ett delvis låst block, så Generera lägger den.",
-      "PARKED": "Lektionen ur raden ligger på parkeringen och står inte i schemat. Lägg tillbaka den från Att lägga på brädet."
+      "PARKED": "Lektionen, eller en del av den, ligger på parkeringen och står inte i schemat. Lägg tillbaka den från Att lägga på brädet."
     },
     "roomNotAllowed": {
       "SEATS": "Motorn tar inte salen: den har färre platser än klassen har elever. Byt sal, eller förlägg raden utan sal.",
@@ -7568,7 +7568,7 @@
     "TEACHER_AWAY_PASSES_OPEN": "{count, plural, one {# kommande pass blir utan lärare, eftersom läraren är borta den dagen enligt ett beslut om frånvaro. Vikarietavlan visar det som Behöver vikarie.} other {# kommande pass blir utan lärare, eftersom läraren är borta de dagarna enligt beslut om frånvaro. Vikarietavlan visar dem som Behöver vikarie.}}",
     "EXEMPTION_ENDED": "Lektionen står inte längre mot {rules, select, FRAME {ramtiden} LUNCH {klassens lunch} other {ramtiden och klassens lunch}} med flit: undantaget gällde den tid lektionen hade och slutade när tiden, låset eller parkeringen ändrades. Svara Lägg ändå igen om den ska stå där.",
     "BLOCK_SPLIT": "{block} är delat: lektionen har lämnat resten av blocket och räknas nu som lagd för hand. Om inte alla blockets lektioner är låsta vägrar nästa generering blocket som delvis låst. Flytta tillbaka den med blocket, eller lås alla blockets lektioner.",
-    "PARKED_ROWS_MET": "{kind, select, TEACHER {Läraren är dubbelbokad} ROOM {Salen är dubbelbokad} other {Elever är dubbelbokade}} mot den parkerade lektionen {lesson} {count, plural, one {# dag} other {# dagar}}, fr.o.m. {date}. En parkerad lektion ligger kvar i den publicerade kalendern, och brädet visar dess tid som ledig. Lägg den parkerade lektionen på en ledig tid, eller ta bort den.",
+    "PARKED_ROWS_MET": "{kind, select, TEACHER {Läraren är dubbelbokad} ROOM {Salen är dubbelbokad} other {Elever är dubbelbokade}} mot den parkerade lektionen {lesson} {count, plural, one {# dag} other {# dagar}}, fr.o.m. {date}{explain, select, no {.} other {. En parkerad lektion ligger kvar i den publicerade kalendern, och brädet visar dess tid som ledig. Lägg den parkerade lektionen på en ledig tid, eller ta bort den.}}",
     "LUNCH_BREAK_TAKEN": "{noBreak, select, 1 {{className} får ingen lunchrast {day, select, 1 {på måndag} 2 {på tisdag} 3 {på onsdag} 4 {på torsdag} 5 {på fredag} other {dag {day}}}{dated, select, 1 {{periodMany, select, 1 { från och med {periodFrom} (under flera delar av läsåret)} other { under {periodFrom}–{periodTo}}}} other {}}: dagens lektioner{also, select, closed { och klassens stängda timmar} declared { och ramtiden} served { och sittningarna} closed_declared { och klassens stängda timmar och ramtiden} closed_served { och klassens stängda timmar och sittningarna} declared_served { och ramtiden och sittningarna} closed_declared_served { och klassens stängda timmar, ramtiden och sittningarna} other {}} lämnar inte {minutes} minuter ledigt mellan {windowStart} och {windowEnd}{bothWeeks, select, 1 { (udda och jämna veckor räknas ihop, för rasten ligger på samma tid varje vecka)} other {}}} other {{className} har en lektion på sin lunchsittning{dated, select, 1 {{periodMany, select, 1 { från och med {periodFrom} (under flera delar av läsåret)} other { under {periodFrom}–{periodTo}}}} other {}}}}. Generera får flytta de lektioner som inte är låsta, men i schemat som det står har klassen ingen rast.",
     "LESSON_ON_PLACEMENT": "{resource, select, TEACHER {Läraren har} ROOM {Salen har} PUPILS {Elever i klassen har} other {Klassen har}} en förlagd lektion {near, select, 1 {så nära att ombytet eller tiden mellan lektionerna inte får plats} other {då}}: {subjectName} med {className}, {day, select, 1 {måndag} 2 {tisdag} 3 {onsdag} 4 {torsdag} 5 {fredag} other {dag {day}}} {start}–{end}. Generera vägrar så länge en lektion som Generera behåller krockar med en förläggning: flytta en av dem.",
     "LESSON_ON_RAST": "Lektionen ligger på en rast för {className} {day, select, 1 {på måndag} 2 {på tisdag} 3 {på onsdag} 4 {på torsdag} 5 {på fredag} other {dag {day}}}: {rast} {start}–{end}. Generera lägger ingen lektion på en rast, men en låst lektion ligger kvar där.",
@@ -8335,7 +8335,7 @@
     "teacherLocked": "Välj först hur läraren visas, nedan.",
     "noneShown": "Ingen sorts schema visas just nu. Välj Lista eller Fritext-ID för minst en sort.",
     "teacherDisplay": "Läraren visas som",
-    "teacherDisplayHint": "Signaturen är skolans egen (tjänsten för läsåret) och hittas aldrig på. En lärare utan signatur visas inte. Samma val gäller schemat som inloggade vårdnadshavare ser för sina barn.",
+    "teacherDisplayHint": "Signaturen är skolans egen (tjänsten för läsåret) och hittas aldrig på. En lärare utan signatur visas inte. Samma val gäller schemat som inloggade elever och vårdnadshavare ser.",
     "teachersUnnamed": "Lärare kan inte visas när läraren inte visas med signatur eller namn. Välj signatur eller namn, eller sätt Lärare till Av.",
     "display": {
       "NONE": "Visas inte",

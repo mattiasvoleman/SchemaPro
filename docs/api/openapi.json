@@ -11269,7 +11269,8 @@
         },
         "x-roles": [
           "GUARDIAN",
-          "SCHOOL_ADMIN"
+          "SCHOOL_ADMIN",
+          "STUDENT"
         ]
       }
     },

@@ -9927,7 +9927,7 @@ BEGIN
   END IF;
 END $$;
 
--- A TEACHER or a STUDENT caller gets no rows.
+-- A TEACHER caller gets no rows.
 SELECT set_config('request.jwt.claims', json_build_object('sub', current_setting('app.test_rls29_t2_sub'))::text, true);
 DO $$
 DECLARE l uuid[] := string_to_array(current_setting('app.test_rls29_lessons'), ',')::uuid[];
@@ -9935,12 +9935,131 @@ BEGIN
   IF app.current_user_role() IS DISTINCT FROM 'TEACHER' THEN RAISE EXCEPTION 'family: expected a TEACHER'; END IF;
   IF (SELECT count(*) FROM app.family_lesson_staff(l)) <> 0 THEN RAISE EXCEPTION 'family: a teacher is answered by the family function'; END IF;
 END $$;
+
+-- 29b: a pupil is answered about their own week (20270418090000): the lessons
+-- of 1..8 they are taught, as the guardian is, and nothing about the others.
+-- With no settings the school names nobody.
+SELECT set_config('request.jwt.claims', json_build_object('sub', current_setting('app.test_rls29_c_sub'))::text, true);
+DO $$
+DECLARE l uuid[] := string_to_array(current_setting('app.test_rls29_lessons'), ',')::uuid[]; got text;
+BEGIN
+  IF app.current_user_role() IS DISTINCT FROM 'STUDENT' THEN RAISE EXCEPTION 'family: expected the pupil'; END IF;
+  got := (SELECT string_agg(array_position(l, s.lesson_id) || ':' || s.substitute || ':' || array_to_string(s.labels, '+'), ' '
+                    ORDER BY array_position(l, s.lesson_id))
+     FROM app.family_lesson_staff(l) s);
+  IF got IS DISTINCT FROM '1:false: 2:false: 3:true: 4:false: 7:false:' THEN
+    RAISE EXCEPTION 'family: without settings the staff function answers the pupil %', got;
+  END IF;
+END $$;
+
+-- SIGNATURE names them. Planted beside 1..8, on other days: a home lesson from
+-- before the class history, and two parallel lessons, one of the home class
+-- and one of another, for a move.
+SELECT set_config('request.jwt.claims', json_build_object('sub', :'admin_auth_id')::text, true);
+DO $$
+DECLARE
+  l uuid[] := string_to_array(current_setting('app.test_rls29_lessons'), ',')::uuid[];
+  school uuid := app.current_school_id();
+  h uuid := current_setting('app.test_rls29_h')::uuid;
+  t1 uuid := current_setting('app.test_rls29_t1')::uuid;
+  o uuid; subj uuid; k int; lid uuid; more uuid[] := '{}';
+BEGIN
+  INSERT INTO "PublicationSettings" ("schoolId", "publicTeacherDisplay", "updatedAt") VALUES (school, 'SIGNATURE', now())
+  ON CONFLICT ("schoolId") DO UPDATE SET "publicTeacherDisplay" = 'SIGNATURE';
+  SELECT "studentGroupId", "subjectId" INTO o, subj FROM "CalendarLessons" WHERE id = l[5];
+  FOR k IN 1..3 LOOP
+    INSERT INTO "CalendarLessons" ("schoolId", "subjectId", "studentGroupId", date, "startsAt", "endsAt", "updatedAt")
+    VALUES (school, subj, CASE k WHEN 3 THEN o ELSE h END,
+            CASE k WHEN 1 THEN DATE '1990-04-02' ELSE DATE '2095-04-03' END,
+            CASE k WHEN 1 THEN timestamptz '1990-04-02 08:00 UTC' ELSE timestamptz '2095-04-03 08:00 UTC' END,
+            CASE k WHEN 1 THEN timestamptz '1990-04-02 08:45 UTC' ELSE timestamptz '2095-04-03 08:45 UTC' END, now())
+    RETURNING id INTO lid;
+    more := more || lid;
+    INSERT INTO "CalendarLessonTeachers" ("schoolId", "calendarLessonId", "teacherId", role) VALUES (school, lid, t1, 'LEAD');
+  END LOOP;
+  PERFORM set_config('app.test_rls29_more', array_to_string(more, ','), true);
+END $$;
+
+SELECT set_config('request.jwt.claims', json_build_object('sub', current_setting('app.test_rls29_c_sub'))::text, true);
+DO $$
+DECLARE
+  l uuid[] := string_to_array(current_setting('app.test_rls29_lessons'), ',')::uuid[];
+  more uuid[] := string_to_array(current_setting('app.test_rls29_more'), ',')::uuid[];
+  got text; n bigint;
+BEGIN
+  got := (SELECT string_agg(array_position(l, s.lesson_id) || ':' || s.substitute || ':' || array_to_string(s.labels, '+'), ' '
+                    ORDER BY array_position(l, s.lesson_id))
+     FROM app.family_lesson_staff(l) s);
+  IF got IS DISTINCT FROM '1:false:RL29 2:false:RL29 3:true: 4:false: 7:false:' THEN
+    RAISE EXCEPTION 'family: SIGNATURE answers the pupil %', got;
+  END IF;
+  -- The home lesson from before the class history: the pupil's row security
+  -- reads it (it asks today's class), their week does not count it, so no name.
+  SELECT count(*) INTO n FROM "CalendarLessons" WHERE id = more[1];
+  IF n <> 1 THEN RAISE EXCEPTION 'family: the pupil reads % of the old home lesson', n; END IF;
+  IF (SELECT count(*) FROM app.family_lesson_staff(ARRAY[more[1]])) <> 0 THEN
+    RAISE EXCEPTION 'family: a lesson before the class history is answered to the pupil';
+  END IF;
+  -- Before the move: the home class's lesson, not the parallel one.
+  SELECT string_agg(array_position(more, s.lesson_id)::text, ' ') INTO got FROM app.family_lesson_staff(more[2:3]) s;
+  IF got IS DISTINCT FROM '2' THEN RAISE EXCEPTION 'family: before the move the pupil is answered about %', got; END IF;
+END $$;
+
+-- Moved for the day: the lesson they left names nobody, the one they were moved to does.
+SELECT set_config('request.jwt.claims', json_build_object('sub', :'admin_auth_id')::text, true);
+DO $$
+DECLARE more uuid[] := string_to_array(current_setting('app.test_rls29_more'), ',')::uuid[];
+BEGIN
+  PERFORM app.lesson_pupil_move(current_setting('app.test_rls29_c')::uuid, more[2], more[3]);
+END $$;
+SELECT set_config('request.jwt.claims', json_build_object('sub', current_setting('app.test_rls29_c_sub'))::text, true);
+DO $$
+DECLARE more uuid[] := string_to_array(current_setting('app.test_rls29_more'), ',')::uuid[]; got text;
+BEGIN
+  SELECT string_agg(array_position(more, s.lesson_id) || ':' || array_to_string(s.labels, '+'), ' ') INTO got
+    FROM app.family_lesson_staff(more[2:3]) s;
+  IF got IS DISTINCT FROM '3:RL29' THEN RAISE EXCEPTION 'family: after the move the pupil is answered %', got; END IF;
+END $$;
+
+-- A replacing group takes the pupil off the home class's lessons in its
+-- subject (1 and 3); the ones it is added to, names them, or is its own stay.
+SELECT set_config('request.jwt.claims', json_build_object('sub', :'admin_auth_id')::text, true);
+DO $$
+DECLARE
+  l uuid[] := string_to_array(current_setting('app.test_rls29_lessons'), ',')::uuid[];
+  n bigint;
+BEGIN
+  UPDATE "StudentGroups" SET "replacesSubjectId" = (SELECT "subjectId" FROM "CalendarLessons" WHERE id = l[1])
+   WHERE name = 'RLS29 språkval' AND "schoolId" = app.current_school_id();
+  GET DIAGNOSTICS n = ROW_COUNT;
+  IF n <> 1 THEN RAISE EXCEPTION 'family: % group(s) made replacing', n; END IF;
+END $$;
+SELECT set_config('request.jwt.claims', json_build_object('sub', current_setting('app.test_rls29_c_sub'))::text, true);
+DO $$
+DECLARE l uuid[] := string_to_array(current_setting('app.test_rls29_lessons'), ',')::uuid[]; got text;
+BEGIN
+  got := (SELECT string_agg(array_position(l, s.lesson_id) || ':' || s.substitute || ':' || array_to_string(s.labels, '+'), ' '
+                    ORDER BY array_position(l, s.lesson_id))
+     FROM app.family_lesson_staff(l) s);
+  IF got IS DISTINCT FROM '2:false:RL29 4:false: 7:false:' THEN
+    RAISE EXCEPTION 'family: with a replacing group the pupil is answered %', got;
+  END IF;
+END $$;
+SELECT set_config('request.jwt.claims', json_build_object('sub', :'admin_auth_id')::text, true);
+UPDATE "StudentGroups" SET "replacesSubjectId" = NULL WHERE name = 'RLS29 språkval' AND "schoolId" = app.current_school_id();
+
+-- A teacher with a protected identity is not named to a pupil, as in the
+-- pupil's calendar feed.
+INSERT INTO "PersonProtections" ("userId", "schoolId", source)
+VALUES (current_setting('app.test_rls29_t1')::uuid, app.current_school_id(), 'MANUAL');
 SELECT set_config('request.jwt.claims', json_build_object('sub', current_setting('app.test_rls29_c_sub'))::text, true);
 DO $$
 DECLARE l uuid[] := string_to_array(current_setting('app.test_rls29_lessons'), ',')::uuid[];
 BEGIN
-  IF app.current_user_role() IS DISTINCT FROM 'STUDENT' THEN RAISE EXCEPTION 'family: expected the pupil'; END IF;
-  IF (SELECT count(*) FROM app.family_lesson_staff(l)) <> 0 THEN RAISE EXCEPTION 'family: a pupil is answered by the family function'; END IF;
+  IF (SELECT count(*) FROM app.family_lesson_staff(l)) <> 5 THEN RAISE EXCEPTION 'family: the pupil lost lessons to a protected teacher'; END IF;
+  IF EXISTS (SELECT 1 FROM app.family_lesson_staff(l) s WHERE cardinality(s.labels) > 0) THEN
+    RAISE EXCEPTION 'family: a protected teacher is named to a pupil';
+  END IF;
 END $$;
 
 -- 29c: PostgREST's role cannot call it; the helpers it can.

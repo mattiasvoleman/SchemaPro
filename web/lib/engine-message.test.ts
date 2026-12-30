@@ -299,3 +299,12 @@ describe("the class-days over the maximum", () => {
     );
   });
 });
+
+describe("PARKED_ROWS_MET from a gateway older than `explain`", () => {
+  it("says the explanation as every warning did before", () => {
+    const t = createTranslator({ locale: "sv", messages: sv, namespace: "engineMessages" }) as unknown as MessageLookup;
+    const params = { kind: "GROUP", lesson: "Idrott · 7A", count: 43, date: "2026-08-17" };
+    expect(engineMessage(t, { code: "PARKED_ROWS_MET", message: "PARKED_ROWS_MET", params })).toContain("brädet visar dess tid som ledig");
+    expect(engineMessage(t, { code: "PARKED_ROWS_MET", message: "PARKED_ROWS_MET", params: { ...params, explain: "no" } })).not.toContain("brädet");
+  });
+});

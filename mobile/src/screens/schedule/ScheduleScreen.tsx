@@ -28,6 +28,9 @@ import { useColumnLayout } from '../../layout/responsive';
 // both into the encrypted local SQLite store, so the register can be taken
 // offline (services/roster.ts).
 //
+// A lesson names its class or group, as the web's schedule does, and says
+// when the teacher holds it as a substitute.
+//
 // The teacher's rastvaktspass (Rastvakt i vardagen) come from the gateway
 // beside them (services/supervisionWeek.ts) and are drawn among the lessons
 // as cards that open nothing. A pass read that fails says so and costs the
@@ -45,15 +48,21 @@ interface ScheduleRow {
   /** Null when the lesson has no subject; the screen says "Lesson" in the reader's language. */
   readonly subjectName: string | null;
   readonly roomName: string | null;
+  /** The lesson's class or group; null when its name could not be read. */
+  readonly groupName: string | null;
+  /** The teacher holds it in another's place. */
+  readonly substitute: boolean;
 }
 
 interface RawLessonRow {
+  readonly role?: string;
   readonly lesson: {
     readonly id: string;
     readonly date: string;
     readonly startsAt: string;
     readonly endsAt: string;
     readonly status: string;
+    readonly studentGroupId?: string | null;
     readonly subject: { readonly name: string } | null;
     readonly room: { readonly name: string } | null;
   } | null;
@@ -70,13 +79,27 @@ function scheduleWindow(): { from: string; to: string } {
 /** A lesson or a pass, as the list draws them. */
 type ScheduleItem = { readonly kind: 'LESSON'; readonly row: ScheduleRow } | { readonly kind: 'PASS'; readonly card: PassCard };
 
+/**
+ * The lessons' classes and groups by name. Read by id rather than embedded: a lesson reaches StudentGroups by more
+ * than one path (CalendarLessonGroups joins the two as well). A failed read costs the names and nothing else.
+ */
+async function groupNames(ids: readonly string[]): Promise<ReadonlyMap<string, string>> {
+  if (ids.length === 0) return new Map();
+  const { data, error } = await getSupabase()
+    .from('StudentGroups')
+    .select('id, name')
+    .in('id', [...new Set(ids)]);
+  if (error) return new Map();
+  return new Map(((data ?? []) as { id: string; name: string }[]).map((group) => [group.id, group.name]));
+}
+
 async function fetchSchedule(teacherId: string): Promise<ScheduleRow[]> {
   const { from, to } = scheduleWindow();
 
   const { data, error } = await getSupabase()
     .from('CalendarLessonTeachers')
     .select(
-      'lesson:CalendarLessons!inner(id, date, startsAt, endsAt, status, subject:Subjects(name), room:Rooms(name))',
+      'role, lesson:CalendarLessons!inner(id, date, startsAt, endsAt, status, studentGroupId, subject:Subjects(name), room:Rooms(name))',
     )
     .eq('teacherId', teacherId)
     .gte('lesson.date', from)
@@ -84,8 +107,9 @@ async function fetchSchedule(teacherId: string): Promise<ScheduleRow[]> {
   if (error) throw new Error(error.message);
 
   const rows = (data ?? []) as unknown as RawLessonRow[];
+  const names = await groupNames(rows.flatMap((row) => (row.lesson?.studentGroupId ? [row.lesson.studentGroupId] : [])));
   return rows
-    .flatMap((row) => (row.lesson ? [row.lesson] : []))
+    .flatMap((row) => (row.lesson ? [{ ...row.lesson, substitute: row.role === 'SUBSTITUTE' }] : []))
     .map((lesson) => ({
       id: lesson.id,
       date: lesson.date,
@@ -94,6 +118,8 @@ async function fetchSchedule(teacherId: string): Promise<ScheduleRow[]> {
       status: lesson.status,
       subjectName: lesson.subject?.name ?? null,
       roomName: lesson.room?.name ?? null,
+      groupName: (lesson.studentGroupId && names.get(lesson.studentGroupId)) || null,
+      substitute: lesson.substitute,
     }))
     .sort((a, b) => a.startsAt.localeCompare(b.startsAt));
 }
@@ -279,6 +305,13 @@ export function ScheduleScreen(): React.JSX.Element {
           const item = entry.row;
           const cancelled = item.status === 'CANCELLED';
           const subject = item.subjectName ?? t('common.lesson');
+          const spoken = [
+            cancelled ? `${subject}, ${t('common.cancelled')}` : t('schedule.openA11y', { subject }),
+            item.groupName,
+            item.substitute ? t('schedule.substitute') : null,
+          ]
+            .filter(Boolean)
+            .join(', ');
           // A cancelled lesson cannot be opened, so it is not offered as one:
           // a screen reader hears the subject and that it is cancelled.
           return (
@@ -287,9 +320,7 @@ export function ScheduleScreen(): React.JSX.Element {
               onPress={() => void openLesson(item)}
               disabled={cancelled || openingId !== null}
               accessibilityRole="button"
-              accessibilityLabel={
-                cancelled ? `${subject}, ${t('common.cancelled')}` : t('schedule.openA11y', { subject })
-              }
+              accessibilityLabel={spoken}
             >
               <View style={styles.cardTime}>
                 <Text style={styles.cardTimeText}>{formatTime(item.startsAt)}</Text>
@@ -301,9 +332,10 @@ export function ScheduleScreen(): React.JSX.Element {
                     {subject}
                   </Text>
                   {cancelled ? <Text style={styles.badgeCancelled}>{t('common.cancelled')}</Text> : null}
+                  {item.substitute ? <Text style={styles.badgeSubstitute}>{t('schedule.substitute')}</Text> : null}
                 </View>
                 <Text style={styles.cardMeta} numberOfLines={1}>
-                  {item.roomName ?? t('common.noValue')}
+                  {[item.groupName, item.roomName ?? t('common.noValue')].filter(Boolean).join('  ·  ')}
                 </Text>
               </View>
               {openingId === item.id ? (
@@ -444,6 +476,11 @@ const useStyles = makeStyles((c) => ({
     fontSize: 12,
     fontWeight: '700',
     color: c.danger,
+  },
+  badgeSubstitute: {
+    fontSize: 12,
+    fontWeight: '700',
+    color: c.warning,
   },
   cardMeta: {
     fontSize: 13,
