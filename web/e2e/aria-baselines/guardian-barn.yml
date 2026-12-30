@@ -29,11 +29,20 @@
       - /placeholder: åååå-mm-dd
       - text: <datum>
     - button "Öppna kalender för Datum"
+    - text: Till och med
+    - textbox "Till och med":
+      - /placeholder: åååå-mm-dd
+      - text: <datum>
+    - button "Öppna kalender för Till och med"
     - text: Orsak
     - combobox "Orsak":
       - option "Sjuk" [selected]
       - option "Läkarbesök"
       - option "Övrigt"
+    - paragraph:
+      - text: En anmälan gäller högst fem skoldagar. Längre planerad frånvaro är en ledighetsansökan.
+      - link "Ansök om ledighet":
+        - /url: "#leave-request"
     - text: Heldag
     - switch "Heldag" [checked]
     - text: Anteckning (valfritt)
