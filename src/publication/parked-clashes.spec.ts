@@ -4,7 +4,7 @@
  */
 import type { PrismaClient } from '@prisma/client';
 import type { AuthenticatedUser } from '../auth/interfaces/authenticated-user.interface';
-import { parkedClashFinding, type MeetingLine, type MeetingRow, type ParkedClashRange } from './parked-clashes';
+import { parkedClashFinding, parkedRowsMet, parkedRowsWarnings, type MeetingLine, type MeetingRow, type ParkedClashRange } from './parked-clashes';
 import { clashPeopleOf } from './publication-gates.reader';
 
 jest.mock('./publication-gates.reader', () => ({
@@ -12,7 +12,8 @@ jest.mock('./publication-gates.reader', () => ({
   clashPeopleOf: jest.fn(async () => ({ studentGroupOf: [], memberships: [], halves: [] })),
 }));
 
-const RANGE: ParkedClashRange = { schoolId: 'school', academicYearId: 'year', from: '2096-08-13', to: '2097-06-11', timezone: 'Europe/Stockholm', now: new Date('2096-08-01T00:00:00.000Z') };
+const USER = { schoolId: 'school' } as AuthenticatedUser;
+const RANGE: ParkedClashRange = { schoolId: 'school', academicYearId: 'year', from: '2096-08-13', to: '2097-06-11', now: new Date('2096-08-01T00:00:00.000Z') };
 const MONDAY = '2096-08-13';
 const NEXT_MONDAY = '2096-08-20';
 const TUESDAY = '2096-08-14';
@@ -66,7 +67,7 @@ function answerOf(pairs: Pair[]): MeetingLine[] {
   ];
 }
 
-const find = (pairs: Pair[]) => parkedClashFinding({ $queryRaw: jest.fn(async () => answerOf(pairs)) } as unknown as PrismaClient, {} as AuthenticatedUser, RANGE);
+const find = (pairs: Pair[]) => parkedClashFinding({ $queryRaw: jest.fn(async () => answerOf(pairs)) } as unknown as PrismaClient, USER, RANGE);
 /** 'Elever mån 2 2096-08-13': the way, the weekday, the number of days and the first of them. */
 const lines = async (pairs: Pair[]) =>
   (await find(pairs)).entries!.map((entry) => entry.label.replace(/^(\S+).*, (\S+)(?: \d\d:\d\d–\d\d:\d\d)?, (\d+) dag(?:ar)? fr\.o\.m\. (.*)$/, '$1 $2 $3 $4'));
@@ -80,7 +81,7 @@ describe('parkedClashFinding', () => {
   it('says nothing, and reads nobody, where no pair came back, whatever rows the answer names', async () => {
     await expect(find([])).resolves.toEqual({ code: 'PUB_PARKED_CLASHES', count: 0 });
     const alone = { $queryRaw: jest.fn(async () => [{ key: 'k', body: parked(), parkedKey: null, otherKey: null, roomKeys: null, weekday: null, dates: null }]) };
-    await expect(parkedClashFinding(alone as unknown as PrismaClient, {} as AuthenticatedUser, RANGE)).resolves.toEqual({ code: 'PUB_PARKED_CLASHES', count: 0 });
+    await expect(parkedClashFinding(alone as unknown as PrismaClient, USER, RANGE)).resolves.toEqual({ code: 'PUB_PARKED_CLASHES', count: 0 });
     expect(clashPeopleOf).not.toHaveBeenCalled();
   });
 
@@ -166,5 +167,61 @@ describe('parkedClashFinding', () => {
     await find([pair(parked(), ma()), pair(parked(), ma({ ...seventh('b') }), [NEXT_MONDAY])]);
     expect(clashPeopleOf).toHaveBeenCalledTimes(1);
     expect(jest.mocked(clashPeopleOf).mock.calls[0]![3].map((lesson) => lesson.studentGroupId)).toEqual(['7a', '7a', '7b']);
+  });
+});
+
+describe('parkedRowsMet', () => {
+  const YEAR = '00000000-0000-4000-8000-0000000000aa';
+  const MOVED = '00000000-0000-4000-8000-000000000001';
+  const moved = (over: Partial<MeetingRow> = {}): MeetingRow => ma({ lesson: MOVED, ...over });
+  const reading = (answer: MeetingLine[]) => {
+    const query = jest.fn(async (_query: { values: unknown[] }) => answer);
+    return { query, tx: { $queryRaw: query } as unknown as PrismaClient };
+  };
+  const asked = { academicYearId: YEAR, movedLessonIds: [MOVED] };
+  const met = (pairs: Pair[]) => parkedRowsMet(reading(answerOf(pairs)).tx, USER, asked);
+
+  beforeEach(() => jest.mocked(clashPeopleOf).mockClear());
+
+  it('asks the statement about the moved lessons only, and reads nobody where no pair came back', async () => {
+    const { query, tx } = reading([]);
+    await expect(parkedRowsMet(tx, USER, asked)).resolves.toEqual([]);
+    expect(query).toHaveBeenCalledTimes(1);
+    expect(query.mock.calls[0]![0].values).toContainEqual([MOVED]);
+    expect(clashPeopleOf).not.toHaveBeenCalled();
+  });
+
+  it('is one warning for a parked lesson and a way of clashing, over every week it meets the moved lesson, and says which lesson stands there', async () => {
+    await expect(met([pair(parked(), moved(), [MONDAY, NEXT_MONDAY])])).resolves.toEqual([
+      { movedLessonId: MOVED, warning: { code: 'PARKED_ROWS_MET', params: { kind: 'GROUP', lesson: 'Idrott · 7A', count: 2, date: MONDAY } } },
+    ]);
+  });
+
+  it('adds the days of the same parked lesson met at two times, and keeps the ways of clashing apart', async () => {
+    const stood = parked({ roomId: 'hall', teacherIds: ['t1'] });
+    const found = await met([pair(stood, moved({ roomId: 'hall' }), [MONDAY]), pair(stood, moved({ startTime: '08:30', endTime: '09:30' }), [NEXT_MONDAY])]);
+    expect(found.map(({ warning }) => [warning.params.kind, warning.params.count])).toEqual([
+      ['GROUP', 2],
+      ['ROOM', 1],
+    ]);
+  });
+
+  it('counts a shared room’s seats over everybody there, the lessons that were not moved included', async () => {
+    const stood = parked({ roomId: 'hall' });
+    const came = moved({ roomId: 'hall', ...seventh('b') });
+    const there = row('bild', { roomId: 'hall', ...seventh('c') });
+    inHall(2);
+    const found = await met([pair(stood, came, [MONDAY], [came, there])]);
+    expect(found.map(({ warning }) => warning.params.kind)).toEqual(['ROOM']);
+  });
+
+  it('names two parked lessons in the order of their names, and hands the warnings alone to the answer of one move', async () => {
+    const wood = row('slojd', { parked: true, subjectName: 'Slöjd' });
+    const { tx } = reading(answerOf([pair(wood, moved()), pair(parked(), moved())]));
+    const warnings = await parkedRowsWarnings(tx, USER, asked);
+    expect(warnings.map((warning) => [warning.code, warning.params.lesson])).toEqual([
+      ['PARKED_ROWS_MET', 'Idrott · 7A'],
+      ['PARKED_ROWS_MET', 'Slöjd · 7A'],
+    ]);
   });
 });

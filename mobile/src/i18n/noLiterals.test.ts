@@ -27,6 +27,7 @@ const ROOT = path.join(__dirname, '..', '..');
 const DIRS = [
   path.join(ROOT, 'app'),
   path.join(ROOT, 'src', 'screens'),
+  path.join(ROOT, 'src', 'components'),
   path.join(ROOT, 'src', 'context'),
   path.join(ROOT, 'src', 'hooks'),
 ];

@@ -1,5 +1,6 @@
 import { Prisma, type PrismaClient } from '@prisma/client';
 import type { AuthenticatedUser } from '../auth/interfaces/authenticated-user.interface';
+import { requireSchoolId } from '../common/utils/request-context';
 import { yearClashes, type YearClashKind } from '../common/year-clashes';
 import type { GateFinding } from './publication-gates';
 import { clashPeopleOf, KIND_LABEL, WEEKDAY } from './publication-gates.reader';
@@ -54,7 +55,6 @@ export interface ParkedClashRange {
   /** The publication's days. */
   from: string;
   to: string;
-  timezone: string;
   now: Date;
 }
 
@@ -65,29 +65,35 @@ export interface ParkedClashRange {
  * row is looked up by its key, and what belongs to the parked row is carried along its partition.
  * The parked lessons' own rows are fetched post by post behind OFFSET 0: with the dates and the clock beside the school's condition the planner intersected the post's index with the school's time index once for
  * every parked lesson, and read all the school's coming lessons that many times over.
+ * With `among`, only the parked rows that a row of these lessons meets are asked about, and only their pairs with those rows are answered. Every other row at those times is still read: a shared room's seats
+ * are counted over all of them.
+ * The moved lessons' rows are fetched by their posts alone (OFFSET 0): correlated to the parked row they were looked for once per parked row, through every school's lessons of that day.
  */
-export const readMeetings = (tx: PrismaClient, range: ParkedClashRange): Promise<MeetingLine[]> =>
+export const readMeetings = (tx: PrismaClient, range: ParkedClashRange, among?: readonly string[]): Promise<MeetingLine[]> =>
   tx.$queryRaw<MeetingLine[]>(Prisma.sql`
     WITH parked AS (
-      SELECT c."schoolId", c.id, c."date", c."startsAt", c."endsAt"
+      SELECT c."schoolId", c.id, c."date", c."startsAt", c."endsAt", sc.timezone
       FROM "MasterLessons" m
       CROSS JOIN LATERAL (
         SELECT l."schoolId", l.id, l."date", l."startsAt", l."endsAt", l.status FROM "CalendarLessons" l WHERE l."schoolId" = ${range.schoolId}::uuid AND l."masterLessonId" = m.id OFFSET 0
       ) c
+      JOIN "Schools" sc ON sc.id = c."schoolId"
       WHERE m."academicYearId" = ${range.academicYearId}::uuid AND m."isParked" AND c.status <> 'CANCELLED'
         AND c."date" BETWEEN ${range.from}::date AND ${range.to}::date AND c."startsAt" > ${range.now}
+        ${among ? Prisma.sql`AND EXISTS (SELECT 1 FROM (SELECT l."date", l."startsAt", l."endsAt" FROM "CalendarLessons" l WHERE l."masterLessonId" = ANY(${[...among]}::uuid[]) AND l.status <> 'CANCELLED' OFFSET 0) mv
+          WHERE mv."date" = c."date" AND mv."startsAt" < c."endsAt" AND mv."endsAt" > c."startsAt")` : Prisma.empty}
     ),
     met AS (
-      SELECT o.id, o."date", o."masterLessonId", o."subjectId", o."studentGroupId", o."roomId", o."startsAt", o."endsAt", array_agg(p.id) AS "parkedIds"
+      SELECT o.id, o."date", o."masterLessonId", o."subjectId", o."studentGroupId", o."roomId", o."startsAt", o."endsAt", array_agg(p.id) AS "parkedIds", min(p.timezone) AS timezone
       FROM parked p
       JOIN "CalendarLessons" o ON o."schoolId" = p."schoolId" AND o."date" = p."date" AND o."startsAt" < p."endsAt" AND o."endsAt" > p."startsAt" AND o.status <> 'CANCELLED'
       GROUP BY o.id
     ),
     facts AS (
-      SELECT o.id, o."date", o."roomId", o."parkedIds", jsonb_build_object(
+      SELECT o.id, o."date", o."roomId", o."parkedIds", ${among ? Prisma.sql`coalesce(o."masterLessonId" = ANY(${[...among]}::uuid[]), false)` : Prisma.sql`true`} AS asked, jsonb_build_object(
         'lesson', coalesce(o."masterLessonId"::text, 'activity:' || (SELECT a."activityId"::text FROM "ScheduleActivityLessons" a WHERE a."calendarLessonId" = o.id) || ':' || o."studentGroupId"::text, o.id::text),
         'parked', coalesce((SELECT m."isParked" FROM "MasterLessons" m WHERE m.id = o."masterLessonId"), false),
-        'startTime', to_char(o."startsAt" AT TIME ZONE ${range.timezone}, 'HH24:MI'), 'endTime', to_char(o."endsAt" AT TIME ZONE ${range.timezone}, 'HH24:MI'),
+        'startTime', to_char(o."startsAt" AT TIME ZONE o.timezone, 'HH24:MI'), 'endTime', to_char(o."endsAt" AT TIME ZONE o.timezone, 'HH24:MI'),
         'subjectId', o."subjectId"::text, 'subjectName', (SELECT s.name FROM "Subjects" s WHERE s.id = o."subjectId"), 'roomId', o."roomId"::text,
         'studentGroupId', o."studentGroupId"::text, 'groupName', (SELECT g.name FROM "StudentGroups" g WHERE g.id = o."studentGroupId"),
         'extraGroupIds', ARRAY(SELECT x."studentGroupId"::text FROM "CalendarLessonGroups" x JOIN "StudentGroups" xg ON xg.id = x."studentGroupId" WHERE x."calendarLessonId" = o.id ORDER BY xg.name, xg.id),
@@ -97,17 +103,17 @@ export const readMeetings = (tx: PrismaClient, range: ParkedClashRange): Promise
       ) AS body
       FROM met o
     ),
-    keyed AS MATERIALIZED (SELECT id, "date", "roomId", "parkedIds", md5(body::text) AS key, body FROM facts),
-    beside AS (SELECT unnest("parkedIds") AS "parkedId", id, "date", "roomId", key FROM keyed),
+    keyed AS MATERIALIZED (SELECT id, "date", "roomId", "parkedIds", asked, md5(body::text) AS key, body FROM facts),
+    beside AS (SELECT unnest("parkedIds") AS "parkedId", id, "date", "roomId", asked, key FROM keyed),
     carried AS (
-      SELECT "parkedId", id, "date", "roomId", key,
+      SELECT "parkedId", id, "date", "roomId", asked, key,
         max(key) FILTER (WHERE id = "parkedId") OVER day AS "parkedKey",
         max("roomId"::text) FILTER (WHERE id = "parkedId") OVER day AS "parkedRoom"
       FROM beside
       WINDOW day AS (PARTITION BY "parkedId")
     ),
     seated AS (
-      SELECT "parkedId", id, "date", key, "parkedKey", "roomId"::text = "parkedRoom" AS "inRoom",
+      SELECT "parkedId", id, "date", asked, key, "parkedKey", "roomId"::text = "parkedRoom" AS "inRoom",
         array_agg(key) FILTER (WHERE id <> "parkedId" AND "roomId"::text = "parkedRoom") OVER (PARTITION BY "parkedId" ORDER BY key ROWS BETWEEN UNBOUNDED PRECEDING AND UNBOUNDED FOLLOWING) AS company
       FROM carried
     ),
@@ -115,7 +121,7 @@ export const readMeetings = (tx: PrismaClient, range: ParkedClashRange): Promise
       SELECT "parkedKey", key AS "otherKey", CASE WHEN "inRoom" AND cardinality(company) > 1 THEN company ELSE '{}'::text[] END AS "roomKeys",
         extract(isodow FROM "date")::int AS weekday, string_agg("date"::text, ' ' ORDER BY "date") AS dates
       FROM seated
-      WHERE id <> "parkedId"
+      WHERE id <> "parkedId" AND asked
       GROUP BY 1, 2, 3, 4
     )
     SELECT NULL::text AS key, NULL::jsonb AS body, "parkedKey", "otherKey", "roomKeys", weekday, dates FROM grouped
@@ -127,19 +133,27 @@ export const readMeetings = (tx: PrismaClient, range: ParkedClashRange): Promise
 const clockOf = (row: MeetingRow): string => `${row.startTime}–${row.endTime}`;
 const textOf = (row: MeetingRow): string => `${row.subjectName} · ${[row.groupName, ...row.extraGroupNames].join(' + ')}`;
 
+/** A way a parked lesson's row and another meet, over the weeks: the two rows as first seen, and the days. */
+interface ParkedPair {
+  kind: YearClashKind;
+  parked: MeetingRow;
+  other: MeetingRow;
+  weekday: number;
+  dates: Set<string>;
+}
+
 /**
- * PUB_PARKED_CLASHES. One line for each pair of lessons, way of clashing, weekday and time, with the number of days and the first of them; two parked lessons that meet are one pair.
- * A year with no parked lesson is not asked (publications.service.ts).
+ * The pairs in an answer of the statement: one for each pair of lessons, way of clashing, weekday and time. Two parked lessons that meet are one pair.
+ * The reads of who shares pupils are made only when something meets a parked row.
  */
-export async function parkedClashFinding(tx: PrismaClient, user: AuthenticatedUser, range: ParkedClashRange): Promise<GateFinding> {
-  const answer = await readMeetings(tx, range);
+async function parkedPairs(tx: PrismaClient, user: AuthenticatedUser, academicYearId: string, answer: readonly MeetingLine[]): Promise<ParkedPair[]> {
   const rows = new Map(answer.flatMap((line) => (line.key === null ? [] : [[line.key, line.body!] as const])));
   const pairs = answer.flatMap((line) =>
     line.key !== null ? [] : [{ parkedKey: line.parkedKey!, otherKey: line.otherKey!, parked: rows.get(line.parkedKey!)!, other: rows.get(line.otherKey!)!, roomKeys: line.roomKeys!, weekday: line.weekday!, dates: line.dates! }],
   );
-  if (pairs.length === 0) return { code: 'PUB_PARKED_CLASHES', count: 0 };
+  if (pairs.length === 0) return [];
   const meeting = new Map(pairs.flatMap((pair) => [[pair.parkedKey, pair.parked], [pair.otherKey, pair.other]] as const));
-  const people = await clashPeopleOf(tx, user, range.academicYearId, [...meeting.values()]);
+  const people = await clashPeopleOf(tx, user, academicYearId, [...meeting.values()]);
   // One call for all of them, so that who shares pupils is worked out once: yearClashes compares lessons of one day only, and each pair gets a number of its own as its day, with the company of its room.
   const lessons = pairs.flatMap((pair, at) => {
     const company = [...pair.roomKeys];
@@ -159,7 +173,7 @@ export async function parkedClashFinding(tx: PrismaClient, user: AuthenticatedUs
     }));
   });
   const clashes = yearClashes({ lessons, constraints: [], pupilBuffers: [], ...people });
-  const found = new Map<string, { kind: YearClashKind; parked: MeetingRow; other: MeetingRow; weekday: number; dates: Set<string> }>();
+  const found = new Map<string, ParkedPair>();
   pairs.forEach((pair, at) => {
     const [first, second] = [`${at}:0`, `${at}:1`];
     const kinds = new Set(
@@ -176,7 +190,19 @@ export async function parkedClashFinding(tx: PrismaClient, user: AuthenticatedUs
       found.set(key, line);
     }
   });
-  const entries = [...found.values()].map(({ kind, parked, other, weekday, dates }) => {
+  return [...found.values()];
+}
+
+/**
+ * PUB_PARKED_CLASHES: one line for each pair, with the number of days and the first of them.
+ * A year with no parked lesson is not asked (publications.service.ts).
+ */
+export async function parkedClashFinding(tx: PrismaClient, user: AuthenticatedUser, range: ParkedClashRange): Promise<GateFinding> {
+  const answer = await readMeetings(tx, range);
+  // Nothing met a parked row: there is no list to answer with, and nobody to read.
+  if (answer.every((line) => line.key !== null)) return { code: 'PUB_PARKED_CLASHES', count: 0 };
+  const pairs = await parkedPairs(tx, user, range.academicYearId, answer);
+  const entries = pairs.map(({ kind, parked, other, weekday, dates }) => {
     const sameTime = clockOf(parked) === clockOf(other);
     const side = (row: MeetingRow) => `${row.parked ? 'den parkerade ' : ''}${textOf(row)}${sameTime ? '' : ` ${clockOf(row)}`}`;
     const days = `${dates.size} ${dates.size === 1 ? 'dag' : 'dagar'} fr.o.m. ${[...dates].sort()[0]}`;
@@ -189,3 +215,38 @@ export async function parkedClashFinding(tx: PrismaClient, user: AuthenticatedUs
   entries.sort((a, b) => a.label.localeCompare(b.label, 'sv'));
   return { code: 'PUB_PARKED_CLASHES', count: entries.length, entries };
 }
+
+/** What a hand move in Direkt is told when the rows it moved now stand on a parked lesson's: the engine catalogue's PARKED_ROWS_MET. */
+export interface ParkedRowsWarning {
+  code: 'PARKED_ROWS_MET';
+  params: { kind: YearClashKind; lesson: string; count: number; date: string };
+}
+
+/** A warning of parkedRowsMet, and the first of the moved lessons found on the parked one's time (a change of many lessons says it there). */
+export interface ParkedRowsMet {
+  movedLessonId: string;
+  warning: ParkedRowsWarning;
+}
+
+/**
+ * The same question of the lessons a hand has just moved, in Direkt, where no publication follows to ask it: one warning for each parked lesson and
+ * way of clashing, over all its days. Never a refusal. A caller asks only where the move changed a published row.
+ */
+export async function parkedRowsMet(tx: PrismaClient, user: AuthenticatedUser, of: { academicYearId: string; movedLessonIds: readonly string[] }): Promise<ParkedRowsMet[]> {
+  const range = { schoolId: requireSchoolId(user), academicYearId: of.academicYearId, from: '1900-01-01', to: '9999-12-31', now: new Date() };
+  const pairs = await parkedPairs(tx, user, of.academicYearId, await readMeetings(tx, range, of.movedLessonIds));
+  const byParked = new Map<string, { kind: YearClashKind; parked: MeetingRow; moved: MeetingRow; dates: Set<string> }>();
+  for (const { kind, parked, other, dates } of pairs) {
+    const key = `${kind} ${parked.lesson}`;
+    const line = byParked.get(key) ?? { kind, parked, moved: other, dates: new Set<string>() };
+    for (const date of dates) line.dates.add(date);
+    byParked.set(key, line);
+  }
+  return [...byParked.values()]
+    .map(({ kind, parked, moved, dates }) => ({ movedLessonId: moved.lesson, warning: { code: 'PARKED_ROWS_MET' as const, params: { kind, lesson: textOf(parked), count: dates.size, date: [...dates].sort()[0]! } } }))
+    .sort((a, b) => a.warning.params.lesson.localeCompare(b.warning.params.lesson, 'sv') || a.warning.params.kind.localeCompare(b.warning.params.kind));
+}
+
+/** The warnings alone, for the answer of one move. */
+export const parkedRowsWarnings = async (tx: PrismaClient, user: AuthenticatedUser, of: { academicYearId: string; movedLessonIds: readonly string[] }): Promise<ParkedRowsWarning[]> =>
+  (await parkedRowsMet(tx, user, of)).map((met) => met.warning);

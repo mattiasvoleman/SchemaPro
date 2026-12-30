@@ -1,4 +1,5 @@
-import { apiRequest } from './api';
+import { ApiError, apiRequest } from './api';
+import type { MessageKey } from '../i18n';
 import type { AbsenceReportRow, AbsenceReportType } from '../types';
 
 /**
@@ -31,19 +32,44 @@ export interface AbsenceReportInput {
   readonly studentId: string;
   readonly date: string;
   readonly type: AbsenceReportType;
+  /** The last day of a report of several: a whole day each school day, so no times beside it. */
+  readonly endDate?: string;
+  /** "HH:MM", both or neither: a part of the one date. */
+  readonly startTime?: string;
+  readonly endTime?: string;
 }
 
-/**
- * A whole day away: the screen asks for no hours and no note, so none are
- * sent. The answer's date is the stored day as a timestamp (UTC midnight).
- */
-export function reportAbsence(
-  input: AbsenceReportInput,
-): Promise<{ id: string; studentId: string; date: string }> {
+/** What a report of several days answers beside its first day: the days written and the days that were reported already. */
+export interface AbsenceReported {
+  readonly id: string;
+  readonly studentId: string;
+  readonly date: string;
+  readonly dates?: readonly string[];
+  readonly alreadyReported?: readonly string[];
+}
+
+/** The screen asks for no note, so none is sent. */
+export function reportAbsence(input: AbsenceReportInput): Promise<AbsenceReported> {
+  const { studentId, date, type, endDate, startTime, endTime } = input;
   return apiRequest('/api/v1/absence-reports', {
     method: 'POST',
-    body: { studentId: input.studentId, date: input.date, type: input.type },
+    body: {
+      studentId,
+      date,
+      type,
+      ...(endDate !== undefined ? { endDate } : {}),
+      ...(startTime !== undefined && endTime !== undefined ? { startTime, endTime } : {}),
+    },
   });
+}
+
+/** The sentence for a refused report: the gateway's code where the reader can act on it. */
+export function reportErrorKey(error: unknown): MessageKey {
+  const code = error instanceof ApiError ? error.code : undefined;
+  if (code === 'ABSENCE_REPORT_TOO_LONG') return 'guardian.tooLong';
+  if (code === 'ABSENCE_REPORT_NO_SCHOOL_DAY') return 'guardian.noSchoolDay';
+  if (code === 'ABSENCE_ALREADY_REPORTED') return 'guardian.alreadyAll';
+  return 'guardian.reportFailed';
 }
 
 /**
