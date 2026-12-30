@@ -102,14 +102,15 @@ export async function sharedRoomsTake(tx: PrismaClient, schoolId: string, asks: 
   const asked = asks.filter((ask) => seats.has(ask.roomId));
   if (asked.length === 0) return takes;
 
-  // Every other SCHEDULED lesson in each room over its hours: the second arm of sharedRoomTakes' own statement.
+  // Every other SCHEDULED lesson in each room over its hours: the second arm of sharedRoomTakes' own statement. Room by room, and the school as a test that no index is offered (see lessonsMeetingALesson).
   const pairs = await tx.$queryRaw<Array<{ i: number; id: string }>>(Prisma.sql`
     SELECT v."i"::int AS "i", l."id"
       FROM unnest(${asked.map((_, index) => index)}::int[], ${asked.map((ask) => ask.lessonId)}::uuid[], ${asked.map((ask) => ask.roomId)}::uuid[],
                   ${asked.map((ask) => ask.startsAt.toISOString())}::timestamptz[], ${asked.map((ask) => ask.endsAt.toISOString())}::timestamptz[])
            AS v("i", "lessonId", "roomId", "startsAt", "endsAt")
-      JOIN "CalendarLessons" l ON l."schoolId" = ${schoolId}::uuid AND l."roomId" = v."roomId" AND l."status" = 'SCHEDULED' AND l."id" <> v."lessonId"
-                              AND l."startsAt" < v."endsAt" AND l."endsAt" > v."startsAt"`);
+     CROSS JOIN LATERAL (SELECT l."id" FROM "CalendarLessons" l
+                          WHERE (l."schoolId" = ${schoolId}::uuid) IS TRUE AND l."roomId" = v."roomId" AND l."status" = 'SCHEDULED' AND l."id" <> v."lessonId"
+                            AND l."startsAt" < v."endsAt" AND l."endsAt" > v."startsAt" OFFSET 0) l`);
   const othersOf = new Map<number, string[]>();
   for (const pair of pairs) othersOf.set(pair.i, [...(othersOf.get(pair.i) ?? []), pair.id]);
 
