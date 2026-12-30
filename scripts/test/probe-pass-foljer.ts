@@ -57,6 +57,8 @@
 //   pf-M10 ett pass som går tillbaka får sin sal före flytten, eller lektionens, och aldrig flyttens: vid ändring, publicering och återställning
 //   pf-M11 en återställning till den plats passet redan står på tömmer märkningen
 //   pf-M12 ett pass som står kvar vid en återställning håller sin dag mot lektionens andra (tvillingen)
+//   pf-A  en vikarie som själv blir sjuk: allt ångrat ger lektionens lärare, vem som än ersatte hen och vad hens par än beslutades som. Beslutar man något annat går vikarien ur
+//         passet med beskedet om indraget vikariat, om inte ett annat beslut nämner hen. Också när en överlämning gör en vikarie mitt i kedjan ordinarie (i utkast efter nästa publicering)
 //
 // När alla beslut är ångrade och passet är återställt har det samma lärare som ett pass utan beslut hade haft: lektionens lärare nu. Samma regel prövas utan databas på
 // slumpade följder i src/cover/held-undo.twin.spec.ts, som också säger vilka två fall den inte gäller.
@@ -269,6 +271,117 @@ async function toldTheyGoAhead(services: Services, s: Awaited<ReturnType<typeof 
   const notices = await services.owner.notification.findMany({ where: { schoolId: s.S, type: 'LESSON_REINSTATED' }, select: { userId: true } });
   const teachers = new Set(Object.values(s.id));
   return [...new Set(notices.filter((notice) => teachers.has(notice.userId)).map((notice) => s.name(notice.userId)))].sort();
+}
+
+type School = Awaited<ReturnType<typeof smallSchool>>;
+
+/** A vikarie who is themselves taken ill, on the first pass of the school. */
+async function vikarieTakenIll(services: Services, mode: Mode): Promise<void> {
+  const { owner, calendarLessons, suggestions } = services;
+  const date = dateOf(1, 1);
+  const decisions = async (s: School) => owner.teacherAbsenceCover.count({ where: { calendarLessonId: (await s.rowAt(0, 1)).id } });
+  /** Every decision undone, newest first, and the pass reinstated: what the pass then has. */
+  const allUndone = async (s: School) => {
+    for (let undone = 0; (await decisions(s)) > 0; undone += 1) {
+      assert.ok(undone < 10, 'a decision is still there after ten undos');
+      await s.undo(0, 1);
+    }
+    if ((await s.rowAt(0, 1)).status === 'CANCELLED') await s.reinstate(0, 1);
+    return s.at(0, 1);
+  };
+  /** Absent from now on: they are on the pass, so their own pair is open too. */
+  const sick = async (s: School, who: string) => {
+    await s.absent(who, date);
+  };
+  const oldPage = async (s: School, standIn: string, replaces?: string) =>
+    calendarLessons.assignSubstitute((await s.rowAt(0, 1)).id, { teacherId: s.id[standIn]!, ...(replaces ? { replacesTeacherId: s.id[replaces]! } : {}) } as never, s.admin);
+  const divide = async (s: School, standIn: string) => {
+    const proposal = (await suggestions.proposal(date, [], s.admin)) as unknown as { basis: string; items: Array<{ lessonId: string; absenceId: string; absentTeacherId?: string; userId: string | null }> };
+    await suggestions.apply(date, { basis: proposal.basis, items: [{ ...proposal.items[0]!, userId: s.id[standIn]! }] } as never, s.admin);
+  };
+  /** Who has been told that their vikariat is withdrawn, once for each notice. */
+  const withdrawn = async (s: School) =>
+    (await owner.notification.findMany({ where: { schoolId: s.S, type: 'LESSON_COVER_WITHDRAWN' }, select: { userId: true } })).map((notice) => s.name(notice.userId)).sort().join(',');
+  /** A vikarie for A on the pass, who is then taken ill. */
+  const ill = async (key: string, coTeacher: string | null = null) => {
+    const s = await smallSchool(services, key, mode, [['A', coTeacher]]);
+    await s.decide(0, 1, 'A', 'SUBSTITUTE', 'V');
+    await sick(s, 'V');
+    return s;
+  };
+
+  const cases: Array<[string, string, string | null, (s: School) => Promise<unknown>, string, string]> = [
+    ['A1', 'W på det första paret', null, (s) => s.decide(0, 1, 'A', 'SUBSTITUTE', 'W'), 'W:S', 'A:L'],
+    ['A2', 'W på vikariens eget par', null, (s) => s.decide(0, 1, 'V', 'SUBSTITUTE', 'W'), 'W:S', 'A:L'],
+    ['A3', 'tre i rad på det första paret', null, async (s) => { await s.decide(0, 1, 'A', 'SUBSTITUTE', 'W'); await sick(s, 'W'); await s.decide(0, 1, 'A', 'SUBSTITUTE', 'E'); }, 'E:S', 'A:L'],
+    ['A4', 'tre i rad på vikariernas par', null, async (s) => { await s.decide(0, 1, 'V', 'SUBSTITUTE', 'W'); await sick(s, 'W'); await s.decide(0, 1, 'W', 'SUBSTITUTE', 'E'); }, 'E:S', 'A:L'],
+    ['A5', 'självstudier på det första paret', null, (s) => s.decide(0, 1, 'A', 'SUPERVISED_STUDY'), '-', 'A:L'],
+    ['A6', 'inställt på det första paret', null, (s) => s.decide(0, 1, 'A', 'CANCELLED'), '-', 'A:L'],
+    ['A7', 'medläraren håller på det första paret', 'C', (s) => s.decide(0, 1, 'A', 'CO_TEACHER'), 'C:A', 'A:L+C:A'],
+    ['A8', 'två lärare och W på det första paret', 'C', (s) => s.decide(0, 1, 'A', 'SUBSTITUTE', 'W'), 'C:A+W:S', 'A:L+C:A'],
+    ['A9', 'gamla sidan ersätter vikarien', null, (s) => oldPage(s, 'W', 'V'), 'W:S', 'A:L'],
+    ['A10', 'gamla sidan ersätter alla', null, (s) => oldPage(s, 'W'), 'W:S', 'A:L'],
+    ['A11', 'Fördela dagen', null, (s) => divide(s, 'W'), 'W:S', 'A:L'],
+    ['A12', 'och lektionen byter lärare före ångrandet', null, async (s) => { await s.decide(0, 1, 'A', 'SUBSTITUTE', 'W'); await s.teach(0, { teacher: 'F' }); }, 'W:S', 'F:L'],
+    ['A13', 'självstudier på vikariens par och sedan W för A', null, async (s) => { await s.decide(0, 1, 'V', 'SUPERVISED_STUDY'); await s.decide(0, 1, 'A', 'SUBSTITUTE', 'W'); }, 'W:S', 'A:L'],
+  ];
+  for (const [key, what, co, steps, before, after] of cases) {
+    await check(`${mode} pf-${key}: vikarien blir sjuk, ${what}, och allt ångrat ger lektionens lärare`, async () => {
+      const s = await ill(key.toLowerCase(), co);
+      await steps(s);
+      assert.equal(await s.at(0, 1), before);
+      assert.equal(await allUndone(s), after);
+    });
+  }
+
+  await check(`${mode} pf-A14: Ångra ger den ersatta vikarien passet igen, och nästa Ångra läraren sin`, async () => {
+    for (const [pair, key] of [['A', 'a14f'], ['V', 'a14v']] as const) {
+      const s = await ill(key);
+      await s.decide(0, 1, pair, 'SUBSTITUTE', 'W');
+      await s.undo(0, 1);
+      assert.equal(await s.at(0, 1), 'V:S', pair);
+      await s.undo(0, 1);
+      assert.equal(await s.at(0, 1), 'A:L', pair);
+    }
+  });
+
+  await check(`${mode} pf-A15: självstudier, inställt eller medläraren: den sjuka vikarien får beskedet om indraget vikariat, en gång`, async () => {
+    for (const [kind, co] of [['SUPERVISED_STUDY', null], ['CANCELLED', null], ['CO_TEACHER', 'C']] as const) {
+      const s = await ill(`a15-${kind[1]!.toLowerCase()}`, co);
+      await owner.notification.deleteMany({ where: { schoolId: s.S } });
+      await s.decide(0, 1, 'A', kind);
+      assert.equal(await withdrawn(s), 'V', kind);
+    }
+  });
+
+  await check(`${mode} pf-A16: en vikarie för två lärare går ur passet först när båda paren har fått ett annat besked`, async () => {
+    const s = await smallSchool(services, 'a16', mode, [['A', 'C']]);
+    await s.absent('A', date);
+    await s.absent('C', date);
+    await oldPage(s, 'V');
+    await sick(s, 'V');
+    await owner.notification.deleteMany({ where: { schoolId: s.S } });
+    await s.decide(0, 1, 'A', 'SUPERVISED_STUDY');
+    assert.deepEqual([await s.at(0, 1), await withdrawn(s)], ['V:S', '']);
+    await s.decide(0, 1, 'C', 'SUPERVISED_STUDY');
+    assert.deepEqual([await s.at(0, 1), await withdrawn(s)], ['-', 'V']);
+    assert.equal(await allUndone(s), 'A:L+C:A');
+  });
+
+  await check(`${mode} pf-A17: en överlämning gör en vikarie mitt i kedjan ordinarie, och allt ångrat ger lektionens lärare`, async () => {
+    for (const [pair, to] of [['V', 'V'], ['V', 'W'], ['A', 'V'], ['A', 'W']] as const) {
+      for (const tookBack of [false, true]) {
+        const s = await ill(`a17-${pair}${to}${tookBack ? 't' : ''}`.toLowerCase());
+        await s.decide(0, 1, pair, 'SUBSTITUTE', 'W');
+        const runId = await s.handover('A', to);
+        if (tookBack) await s.takeBack(runId);
+        await allUndone(s);
+        // In Utkast the pass follows the published lesson, which names the new teacher from the publication on.
+        await s.publish();
+        assert.equal(await s.at(0, 1), tookBack ? 'A:L' : `${to}:L`, `${pair}:s par, överlämnat till ${to}${tookBack ? ', tillbakataget' : ''}`);
+      }
+    }
+  });
 }
 
 async function scenarios(services: Services, mode: Mode): Promise<void> {
@@ -1325,7 +1438,10 @@ async function main(): Promise<void> {
   const sweep = () => owner.school.deleteMany({ where: { slug: { startsWith: `${MARKER}-` } } });
   await sweep();
   try {
-    for (const mode of ['DIRECT', 'DRAFT'] as const) await scenarios(services, mode);
+    for (const mode of ['DIRECT', 'DRAFT'] as const) {
+      await scenarios(services, mode);
+      await vikarieTakenIll(services, mode);
+    }
   } finally {
     await sweep();
     await owner.$disconnect();
