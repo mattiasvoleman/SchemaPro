@@ -1,8 +1,8 @@
-import { readFileSync } from 'node:fs';
+import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 
 /*
- * The database probes run in two jobs since #619 (rls and rls-probes in .github/workflows/ci.yml) and in three since #831 (rls-long), and each sets up a database of its
+ * The database probes run in two jobs since #619 (rls and rls-probes in .github/workflows/ci.yml) and in three since #845 (rls-long), and each sets up a database of its
  * own the same way: the same env, the same steps up to and with the RLS assertions (checkout, Node, npm, the install, the client, the
  * database, the migrations and the seed, the assertions whose fixtures the probes act in), and the same two steps at the end (the
  * database's log, the tear-down). Nothing in Actions keeps two copies of a step alike, so a bump of a pinned action, a new env value
@@ -175,10 +175,56 @@ describe('every job named "Database — …" is set up as the first is', () => {
     });
   }
 
-  it('runs each probe in one of them: a step moved to another job is not left in the first', () => {
-    const probes = database.flatMap((key) => job(key).filter((line) => /^ {6}- name: .* probe$/.test(line)));
-    expect(probes.length).toBeGreaterThan(90);
-    expect(probes.filter((line, at) => probes.indexOf(line) !== at)).toEqual([]);
+  it('runs each step in one of them: one moved to another job is not left in the first', () => {
+    // Every step between the setup and the log: the e2e runs too, whose names do not end in "probe".
+    const steps = database.flatMap((key) => {
+      const lines = job(key);
+      return lines.slice(lines.indexOf('      - name: RLS policy assertions') + 1, lines.indexOf('      - name: Database logs')).filter((line) => /^ {6}- name: /.test(line));
+    });
+    expect(steps.length).toBeGreaterThan(90);
+    expect(steps.filter((line, at) => steps.indexOf(line) !== at)).toEqual([]);
+  });
+
+  /** The probes no job runs, and why it is so: they need the real engine, or are an oracle too slow for a gate. */
+  const BY_HAND = [
+    'probe-att-lagga-motor.ts',
+    'probe-forlagg-block-motor.ts',
+    'probe-forlagg-block-varldar.ts',
+    'probe-forlagg-bradet.ts',
+    'probe-forlagg-par-motor.ts',
+    'probe-forlagg-tillbaka-motor.ts',
+    'probe-forlagg-utan-sal.ts',
+    'probe-forlagg-veckan-skriv.ts',
+    'probe-fraga-motorn-lunch.ts',
+    'probe-fraga-motorn-varldar.ts',
+    'probe-hall-resten-motor.ts',
+    'probe-lunch-datum.ts',
+    'probe-schema-som-start-motor.ts',
+    'probe-skriv-in-motor.ts',
+    'probe-ta-in-orakel.ts',
+    'probe-undantag-motor.ts',
+    'probe-vaxlingstid.ts',
+  ];
+
+  it('runs every probe there is but those run by hand: a step lost in a move, or a probe no step was written for, is found here', () => {
+    const folder = join(__dirname, '..', 'scripts', 'test');
+    // What the jobs' steps name (a comment names nothing), and what those files take in: the adapter probe runs many sections that are files of their own.
+    const reached = new Set<string>();
+    const waiting = database.flatMap((key) => job(key).filter((line) => !/^\s*#/.test(line)).flatMap((line) => [...line.matchAll(/scripts\/test\/([\w-]+\.ts)/g)].map((found) => found[1]!)));
+    for (let file = waiting.pop(); file !== undefined; file = waiting.pop()) {
+      if (reached.has(file) || !existsSync(join(folder, file))) continue;
+      reached.add(file);
+      const source = readFileSync(join(folder, file), 'utf8');
+      waiting.push(...[...source.matchAll(/(?:from|import\(|require\()\s*'\.\/([\w-]+)'/g)].map((found) => `${found[1]!}.ts`));
+    }
+    const probes = readdirSync(folder).filter((file) => /^probe-.*\.ts$|-probe\.ts$/.test(file));
+    expect(probes.length).toBeGreaterThan(150);
+    expect(probes.filter((file) => !reached.has(file)).sort()).toEqual(BY_HAND);
+  });
+
+  it('runs the four e2e files that need a database', () => {
+    const text = database.flatMap((key) => job(key).filter((line) => /^\s*run:/.test(line))).join('\n');
+    for (const file of ['huvudman-gets', 'skyddad-identitet', 'skyddad-identitet-synk', 'schemavisaren-lagen']) expect(text).toContain(`test/${file}.e2e-spec.ts`);
   });
 });
 

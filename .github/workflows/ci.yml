@@ -509,11 +509,12 @@ jobs:
     # 30 s, runs 47451256620 and 47511374404). A job that is cut at the limit is a red check that says nothing about the code, so the limit stays well above a slow
     # runner: the one job was cut at 60 minutes after #614 (run 47516471548), and the second of the two after #831 (run 52692856112), a tree that had taken 37.5
     # minutes on the pull request. When one passes 40 on a slow runner, split again; do not raise the limit.
-    # On that slowest run's steps the three take about 38, 35 and 37 minutes, their setup counted. This one runs the RLS assertions, the adapter probe, the probes
+    # On that slowest run's steps the three take about 35, 37 and 37 minutes, their setup counted. This one runs the RLS assertions, the adapter probe, the probes
     # up to the swaps' and, last, the judge's oracle; "Database — schedule board and file probes" starts from the judge's probe; "Database — the longest probes" has
-    # those that take minutes each. A probe there may not count on rows a probe here leaves (the adapter probe's in demo-skola above all), and a new probe goes in the
-    # job that is shortest. The names begin "Database — ", which the merge check counts. The jobs have the same time limit, the same env, the same steps up to and
-    # with the RLS assertions and the same last two steps: src/ci-database-jobs.spec.ts fails when they differ in one of those, so a change to one is made in all.
+    # Möjliga tider (and its rules), Flera på en gång and the saved plans. A probe there may not count on rows a probe here leaves (the adapter probe's in demo-skola
+    # above all), and a new probe goes in the job that is shortest. The names begin "Database — ", which the merge check counts. The jobs have the same time limit, the
+    # same env, the same steps up to and with the RLS assertions and the same last two steps: src/ci-database-jobs.spec.ts fails when they differ in one of those, so a
+    # change to one is made in all.
     timeout-minutes: 60
     env:
       POSTGRES_PASSWORD: postgres_local
@@ -692,16 +693,6 @@ jobs:
           DATABASE_URL: postgresql://app_authenticated:app_authenticated_local@localhost:5432/schemapro?schema=public&connection_limit=4
           PROBE_OWNER_URL: postgresql://postgres:postgres_local@localhost:5432/schemapro
         run: npx ts-node --transpile-only scripts/test/probe-propagera.ts
-
-      # Kasta utkast skriver tillbaka det publicerade med mängdsatser (E9): the old way (a copy of it as it was) and the new put the snapshot's lessons back on the same random
-      # worlds, each rolled back, and what they leave is compared row by row (the lessons and their groups and pupils, the calendar rows relinked, the rows recorded, the
-      # safety version, the change log and the SS12000 trail); and the real DraftService.discard of a school of 12 classes made again (13 020 rows recorded) sends a few dozen
-      # statements and puts every row back. As the API role; it builds its own schools (slug probe-kasta-*) and drops them.
-      - name: Kasta utkast probe
-        env:
-          DATABASE_URL: postgresql://app_authenticated:app_authenticated_local@localhost:5432/schemapro?schema=public&connection_limit=4
-          PROBE_OWNER_URL: postgresql://postgres:postgres_local@localhost:5432/schemapro
-        run: WORLDS=150 SCALE=12 npx ts-node --transpile-only scripts/test/probe-kasta-utkast.ts
 
       # Återställ en version skriver lektionerna med mängdsatser (E9): the old way (a copy of it as it was) and the new restore the same random worlds, in Direkt and in Utkast,
       # each rolled back, and what they leave is compared row by row (the lessons with their classes and pupils, the calendar, the rows recorded, the notices, the safety version,
@@ -1729,6 +1720,16 @@ jobs:
           LAGEN_OWNER_URL: postgresql://postgres:postgres_local@localhost:5432/schemapro
         run: TZ=UTC npx jest test/schemavisaren-lagen.e2e-spec.ts --selectProjects e2e --runInBand
 
+      # Kasta utkast skriver tillbaka det publicerade med mängdsatser (E9): the old way (a copy of it as it was) and the new put the snapshot's lessons back on the same random
+      # worlds, each rolled back, and what they leave is compared row by row (the lessons and their groups and pupils, the calendar rows relinked, the rows recorded, the
+      # safety version, the change log and the SS12000 trail); and the real DraftService.discard of a school of 12 classes made again (13 020 rows recorded) sends a few dozen
+      # statements and puts every row back. As the API role; it builds its own schools (slug probe-kasta-*) and drops them.
+      - name: Kasta utkast probe
+        env:
+          DATABASE_URL: postgresql://app_authenticated:app_authenticated_local@localhost:5432/schemapro?schema=public&connection_limit=4
+          PROBE_OWNER_URL: postgresql://postgres:postgres_local@localhost:5432/schemapro
+        run: WORLDS=150 SCALE=12 npx ts-node --transpile-only scripts/test/probe-kasta-utkast.ts
+
       # Publiceringen klarar en stor skola (E9): a school that makes its lessons again in Utkast records every upcoming row, and the publication settles them all in one
       # transaction. 34 560 rows (32 classes of 25 lessons a week) is over the database's bind limit of 32 767, which the read of the rows used to fail on, and the
       # adoptions are set statements and not one for each row (the probe asserts a handful of statements for any size, and that no statement takes long: a plan that
@@ -1758,8 +1759,8 @@ jobs:
   rls-long:
     name: Database — the longest probes
     runs-on: ubuntu-latest
-    # The probes that take minutes each on a database of their own (see the first job): the two that ask the judge for every start of a week, a change of many
-    # lessons, and the saved plans. Each makes its own schools, or a database of its own, and drops them, so none counts on another's rows. Its time limit, its
+    # Long probes on a database of their own (see the first job): Möjliga tider, a change of many lessons and the saved plans, 4 to 17 minutes each, and the rules
+    # of Möjliga tider (seconds) beside its probe. Each makes its own schools, or a database of its own, and drops them, so none counts on another's rows. Its time limit, its
     # env, its setup up to and with the RLS assertions and its last two steps are the first job's, and src/ci-database-jobs.spec.ts keeps them so.
     timeout-minutes: 60
     env:
