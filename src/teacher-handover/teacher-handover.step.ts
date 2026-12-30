@@ -40,6 +40,7 @@ import {
   type Booked,
   type RowRoles,
 } from './teacher-handover.rows';
+import { rowsAwaitingPublication } from './teacher-handover.published';
 import {
   advance,
   enterStep,
@@ -605,6 +606,8 @@ async function applyRows(
   if (ids.length === 0) return [];
   await holdRows(tx, ids);
   const rows = await tx.calendarLesson.findMany({ where: { id: { in: [...ids] } }, select: ROW_SELECT, orderBy: [{ startsAt: 'asc' }, { id: 'asc' }] });
+  // Only a row added by hand goes along without its lesson (the whole tjänst), and in Utkast a row may look so and be the publication's.
+  const awaitingIds = choice.everything ? await rowsAwaitingPublication(tx, run, run.fromId, rows) : new Set<string>();
   const { classified } = classifyDatedRows(rows, {
     fromId: run.fromId,
     toId: run.toId,
@@ -613,6 +616,7 @@ async function applyRows(
     leavingIds: choice.leavingIds,
     clashingIds: new Set(),
     everything: choice.everything,
+    awaitingIds,
   });
   const theirs: Booked[] = await tx.calendarLesson.findMany({
     where: { schoolId: run.schoolId, date: { gte: asDate(run.fromDate), lte: year.endDate }, status: { in: ['SCHEDULED', 'COMPLETED'] }, teachers: { some: { teacherId: run.toId } } },
@@ -665,7 +669,7 @@ async function applyRows(
 
 /**
  * The whole tjänst goes: the rows the leaving teacher was added to by hand, of no lesson that is theirs or was handed over, go along. In Utkast too, since no publication
- * writes them.
+ * writes them; the rows of a lesson that only the draft has taken from them are the publication's, and stay (rowsAwaitingPublication).
  */
 async function writeHandRows(tx: PrismaClient, run: HandoverRun, g: number, items: ItemWrite[]): Promise<void> {
   const year = await readYear(tx, run);

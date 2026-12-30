@@ -108,7 +108,7 @@ export function HandoverRunPanel({ run, writable, busy, onStop, onContinue, onUn
           <p>{t("run.calendarBehind")}</p>
         </Notice>
       ) : null}
-      {!active && !undone && run.mode === "DRAFT" && run.publishedSince === null && run.written.lessons > 0 ? (
+      {!active && !undone && run.mode === "DRAFT" && run.publishedSince === null && (run.written.lessons > 0 || run.awaitsPublication) ? (
         <Notice role={null}>
           <p>{t("run.publish")}</p>
         </Notice>

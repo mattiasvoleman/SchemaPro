@@ -29,7 +29,11 @@
  *   (oj-p) lärarna byts på lektionen efter körningen (en ny huvudlärare, eller en medlärare till): *Ångra allt* lämnar de pass som annars skulle få två i samma roll, och säger det;
  *   (oj-q) ett pass som körningen lämnade utan någon och som en vikarie sedan satts på är vikariens: *Ångra allt* lämnar det;
  *   (oj-r) efterträdaren var medlärare, körningen gjordes i Utkast och publicerades, skolan går över till Direkt: *Ångra allt* ger alla kommande pass sina lärare igen;
- *   (oj-s) den som slutar var borta ur ett pass efter ett beslut om sin egen frånvaro: efter en publicering sätter *Ångra allt* inte tillbaka hen på det.
+ *   (oj-s) den som slutar var borta ur ett pass efter ett beslut om sin egen frånvaro: efter en publicering sätter *Ångra allt* inte tillbaka hen på det;
+ *   (oj-t) Utkast: en lektion som utkastet gett någon annan, eller tagit bort, utan att det är publicerat är publiceringens: körningen lämnar dess pass, *Ta tillbaka* och *Ångra* ger
+ *          samma svar som de orörda veckorna, före publiceringen och efter; ett pass satt för hand går som förr;
+ *   (oj-u) *Ångra allt* rör inte de lämnade passen, vare sig publiceringen kommer efter ångringen eller före den;
+ *   (oj-v) Utkast, pass med vikarie: efterträdaren skrivs på den som slutars plats, också där utkastet gett platsen till någon annan, och står kvar tills vikarien ångras.
  *
  * Skolspår med slug `probe-overlamning-jobbet-*` som tas bort.
  */
@@ -386,7 +390,8 @@ async function main(): Promise<void> {
     owner.notification.groupBy({ by: ['userId'], where: { schoolId: s.schoolId, userId: { in: s.pupils }, type: 'SCHEDULE_CHANGED', createdAt: { gt: since } }, _count: true });
 
   const boardRealtime = { notifyMasterTimetableChanged: () => undefined, notifyLessonChanged: async () => undefined, notifyLessonsChanged: async () => undefined, notifyCoverBoardChanged: () => undefined } as unknown as RealtimeService;
-  const cover = new CoverService(api, boardRealtime, notifications, new CalendarLessonsService(api, boardRealtime, notifications));
+  const calendarLessons = new CalendarLessonsService(api, boardRealtime, notifications);
+  const cover = new CoverService(api, boardRealtime, notifications, calendarLessons);
 
   const DATE = plusDays(MONDAYS[12]!, 2);
   await sweepSchools();
@@ -957,6 +962,129 @@ async function main(): Promise<void> {
       await reach.acknowledge(s.admin);
       await putBack(s, runId);
       assert.deepEqual(await shapesOf(s, [held!, plain!]), ['', 'slutar:LEAD']);
+    });
+
+    /** A Thursday lesson of 7A's own at its own hour, so that several stand on one day. */
+    const ownLesson = async (s: School, what: string, hour: number, teacherId: string, coTeacherId: string | null = null) => {
+      const group = await owner.studentGroup.findFirstOrThrow({ where: { academicYearId: s.yearId, name: { endsWith: ' 7A' } } });
+      const room = await owner.room.findFirstOrThrow({ where: { schoolId: s.schoolId } });
+      const subject = await owner.subject.create({ data: { schoolId: s.schoolId, name: `probe-${s.schoolId} ${what}` } });
+      return owner.masterLesson.create({
+        data: { schoolId: s.schoolId, academicYearId: s.yearId, subjectId: subject.id, studentGroupId: group.id, teacherId, coTeacherId, roomId: room.id, dayOfWeek: 4, startTime: time(`${hour}:00`), endTime: time(`${hour + 1}:00`) },
+      });
+    };
+    const publish = async (s: School) => void (await publications.publish({ academicYearId: s.yearId, acknowledgeWarnings: true }, s.admin));
+    const inUtkast = async (s: School) => {
+      await layOut(s);
+      await reach.acknowledge(s.admin);
+      await drafts.switchMode('DRAFT', s.admin);
+      await publish(s);
+    };
+    const callOff = async (s: School, row: { id: string }) => void (await calendarLessons.cancel(row.id, { cause: 'MANUAL' } as never, s.admin));
+    const takeBack = async (s: School, row: { id: string }) => void (await calendarLessons.reinstate(row.id, s.admin));
+    /** The newest decision on the row undone. */
+    const undecide = async (s: School, row: { id: string }) => {
+      const newest = await owner.teacherAbsenceCover.findFirstOrThrow({ where: { calendarLessonId: row.id }, orderBy: [{ decidedAt: 'desc' }, { id: 'desc' }] });
+      await cover.undo(row.id, newest.absenceId, s.admin);
+    };
+    const awaits = async (s: School) => (await jobs.latest(s.yearId, s.admin)).run!.awaitsPublication;
+
+    await check('(oj-t) Utkast: passes of a lesson the draft has given another, or taken away, unpublished, are the publication’s: left by the run, and Ta tillbaka and Ångra answer as the untouched weeks do', async () => {
+      const s = await givenSchool(owner, 't', DATE);
+      const changed = await ownLesson(s, 'bild', 13, s.leaving);
+      const removed = await ownLesson(s, 'slöjd', 14, s.leaving);
+      const same = await ownLesson(s, 'musik', 15, s.leaving);
+      await inUtkast(s);
+      const [calledOff, decided, untouched] = await comingRows(s, changed);
+      const [ofRemoved, ofRemovedCalledOff] = await comingRows(s, removed);
+      const [sameCalledOff, sameUntouched] = await comingRows(s, same);
+      await callOff(s, calledOff!);
+      await away(s, s.leaving, decided!, 'CANCELLED' as never);
+      await callOff(s, ofRemovedCalledOff!);
+      await callOff(s, sameCalledOff!);
+      const own = await owner.calendarLesson.findUniqueOrThrow({ where: { id: untouched!.id } });
+      const byHand = await owner.calendarLesson.create({
+        data: { schoolId: s.schoolId, date: own.date, startsAt: new Date(`${iso(own.date)}T16:00:00.000Z`), endsAt: new Date(`${iso(own.date)}T17:00:00.000Z`), subjectId: own.subjectId, studentGroupId: own.studentGroupId, status: 'SCHEDULED' },
+      });
+      await owner.calendarLessonTeacher.create({ data: { schoolId: s.schoolId, calendarLessonId: byHand.id, teacherId: s.leaving, role: 'LEAD' } });
+      await masters.update(changed.id, { teacherId: s.other } as never, s.admin);
+      await masters.remove(removed.id, s.admin);
+
+      const rows = [calledOff!, decided!, untouched!, ofRemoved!, ofRemovedCalledOff!, sameCalledOff!, sameUntouched!];
+      const before = await shapesOf(s, rows);
+      assert.equal((await startBody(s)).preview.calendar.manual, 1, '(oj-t) Pröva counts the publication’s passes as added by hand');
+      await ran(s);
+      assert.deepEqual(await shapesOf(s, rows), before, '(oj-t) the run wrote a pass the publication has');
+      assert.equal(await shapeOf(s, byHand.id), 'tar:LEAD', '(oj-t) the pass added by hand did not go');
+      assert.equal(await awaits(s), true, '(oj-t) the run does not say that passes await the publication');
+
+      await takeBack(s, calledOff!);
+      await undecide(s, decided!);
+      await takeBack(s, sameCalledOff!);
+      assert.deepEqual(await shapesOf(s, [calledOff!, decided!, untouched!]), ['slutar:LEAD', 'slutar:LEAD', 'slutar:LEAD']);
+      assert.deepEqual(await shapesOf(s, [sameCalledOff!, sameUntouched!]), ['slutar:LEAD', 'slutar:LEAD']);
+
+      await publish(s);
+      assert.deepEqual(await shapesOf(s, [calledOff!, decided!, untouched!]), ['tredje:LEAD', 'tredje:LEAD', 'tredje:LEAD']);
+      assert.deepEqual(await shapesOf(s, [sameCalledOff!, sameUntouched!]), ['tar:LEAD', 'tar:LEAD']);
+      assert.equal(await owner.calendarLesson.count({ where: { id: ofRemoved!.id } }), 0, '(oj-t) the removed lesson’s pass stands after the publication');
+      assert.equal(await awaits(s), false);
+    });
+
+    await check('(oj-u) Ångra allt leaves the passes the run left to the publication, whether the publication comes after the undo or before it', async () => {
+      for (const order of ['undo first', 'publish first'] as const) {
+        const s = await givenSchool(owner, order === 'undo first' ? 'u0' : 'u1', DATE);
+        const changed = await ownLesson(s, 'bild', 13, s.leaving);
+        await inUtkast(s);
+        const [first, second] = await comingRows(s, changed);
+        await masters.update(changed.id, { teacherId: s.other } as never, s.admin);
+        const runId = await ran(s);
+        assert.deepEqual(await shapesOf(s, [first!, second!]), ['slutar:LEAD', 'slutar:LEAD'], order);
+        if (order === 'undo first') {
+          await putBack(s, runId);
+          assert.deepEqual(await shapesOf(s, [first!, second!]), ['slutar:LEAD', 'slutar:LEAD'], order);
+          assert.equal(await awaits(s), false, `${order}: a run put back asks for a publication`);
+          await publish(s);
+        } else {
+          await publish(s);
+          assert.deepEqual(await shapesOf(s, [first!, second!]), ['tredje:LEAD', 'tredje:LEAD'], order);
+          await putBack(s, runId);
+        }
+        assert.deepEqual(await shapesOf(s, [first!, second!]), ['tredje:LEAD', 'tredje:LEAD'], order);
+        assert.equal(await owner.teacherHandoverItem.count({ where: { handoverId: runId, refId: { in: [first!.id, second!.id] } } }), 0, `${order}: the run has items of the passes it left`);
+      }
+    });
+
+    await check('(oj-v) Utkast, passes with a vikarie: the successor takes the leaving teacher’s place, also where the draft gave it to another, and stays until the vikarie is undone', async () => {
+      const s = await givenSchool(owner, 'v', DATE);
+      const teacher = async (key: string) =>
+        (await owner.user.create({ data: { schoolId: s.schoolId, authId: randomUUID(), role: 'TEACHER', firstName: key, lastName: 'Jobb', email: `${key}-${s.schoolId}@probe.example.com` } })).id;
+      const next = await teacher('ny');
+      const vikarie = await teacher('vik');
+      const goes = await ownLesson(s, 'bild', 13, s.other, s.leaving);
+      const drafted = await ownLesson(s, 'slöjd', 14, s.other, s.leaving);
+      await inUtkast(s);
+      const [goesCovered, goesPlain] = await comingRows(s, goes);
+      const [draftedCovered, draftedPlain] = await comingRows(s, drafted);
+      for (const row of [goesCovered!, draftedCovered!]) {
+        const absence = await owner.teacherAbsence.create({ data: { schoolId: s.schoolId, userId: s.other, startsAt: new Date(`${iso(row.date)}T00:00:00Z`), endsAt: new Date(`${iso(row.date)}T23:00:00Z`) } }).catch(() =>
+          owner.teacherAbsence.findFirstOrThrow({ where: { userId: s.other, status: 'ACTIVE', startsAt: { lt: new Date(`${iso(row.date)}T23:00:00Z`) }, endsAt: { gt: new Date(`${iso(row.date)}T00:00:00Z`) } } }),
+        );
+        await cover.decide(row.id, { absenceId: absence.id, kind: 'SUBSTITUTE', substituteId: vikarie, expected: 'OPEN' } as never, s.admin);
+      }
+      await masters.update(drafted.id, { coTeacherId: next } as never, s.admin);
+      const runId = await ran(s);
+      assert.ok(runId);
+      assert.deepEqual(await shapesOf(s, [goesCovered!, draftedCovered!]), ['annan:SUBSTITUTE+tar:ASSISTANT', 'annan:SUBSTITUTE+tar:ASSISTANT']);
+      assert.deepEqual(await shapesOf(s, [goesPlain!, draftedPlain!]), ['slutar:ASSISTANT+tredje:LEAD', 'slutar:ASSISTANT+tredje:LEAD']);
+
+      await undecide(s, goesCovered!);
+      assert.equal(await shapeOf(s, goesCovered!.id), await shapeOf(s, goesPlain!.id), '(oj-v) the undone pass is not as the untouched week');
+      await publish(s);
+      assert.deepEqual(await shapesOf(s, [goesCovered!, goesPlain!]), ['tar:ASSISTANT+tredje:LEAD', 'tar:ASSISTANT+tredje:LEAD']);
+      assert.deepEqual(await shapesOf(s, [draftedCovered!, draftedPlain!]), ['annan:SUBSTITUTE+tar:ASSISTANT', 'annan:ASSISTANT+tredje:LEAD']);
+      await undecide(s, draftedCovered!);
+      assert.equal(await shapeOf(s, draftedCovered!.id), await shapeOf(s, draftedPlain!.id), '(oj-v) the pass is not as the untouched week once the vikarie is undone');
     });
   } finally {
     hook = null;

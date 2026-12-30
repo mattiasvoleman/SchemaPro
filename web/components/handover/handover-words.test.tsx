@@ -44,7 +44,7 @@ const preview = (over: Partial<HandoverPreviewView> = {}): HandoverPreviewView =
 const run = (over: Partial<HandoverRunData> = {}): HandoverRunData => ({
   id: "r", academicYearId: "y", status: "DONE", undoing: false, fromTeacher: { id: "from", name: "Anna Ek" }, toTeacher: { id: "to", name: "Bo Alm" }, fromDate: "2027-01-11", total: 4, done: 4,
   written: { posts: 1, lessons: 1, rows: 5 }, openCount: 0, leftList: "HANDOVER", leftCount: 0, left: [], errorCode: null, error: null, errorParams: null,
-  createdAt: "2026-12-28T12:00:00.000Z", finishedAt: "2026-12-28T12:01:00.000Z", undoneAt: null, versionId: null, canContinue: false, canUndo: true, undoRefused: null, undoUntil: null, calendarBehind: false, mode: "DIRECT", publishedSince: null,
+  createdAt: "2026-12-28T12:00:00.000Z", finishedAt: "2026-12-28T12:01:00.000Z", undoneAt: null, versionId: null, canContinue: false, canUndo: true, undoRefused: null, undoUntil: null, calendarBehind: false, awaitsPublication: false, mode: "DIRECT", publishedSince: null,
   staying: { duties: 0, shifts: 0, classes: 0, exams: 0 }, ...over,
 });
 
@@ -147,6 +147,16 @@ describe("Överlämningens ord", () => {
     expect(runPanel({ mode: "DRAFT", publishedSince: "DRAFT" }).textContent).not.toContain(publish);
     cleanup();
     expect(runPanel({ mode: "DIRECT" }).textContent).not.toContain(publish);
+  });
+
+  it("asks for one too where the run wrote no lesson and passes still await it, saying that the one who leaves stays until then", () => {
+    const stays = "Publicera grundschemat så följer kalendern med. Till dess står den som slutar kvar på passen.";
+    const written = { posts: 1, lessons: 0, rows: 0 };
+    expect(runPanel({ mode: "DRAFT", written, awaitsPublication: true }).textContent).toContain(stays);
+    cleanup();
+    expect(runPanel({ mode: "DRAFT", written }).textContent).not.toContain("Publicera grundschemat");
+    cleanup();
+    expect(runPanel({ mode: "DRAFT", written, awaitsPublication: true, status: "RUNNING" }).textContent).not.toContain("Publicera grundschemat");
   });
 
   it("has Stoppa while a run goes, greyed once it is stopping and gone while it is being undone", () => {
