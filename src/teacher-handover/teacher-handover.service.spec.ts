@@ -16,12 +16,14 @@ import { readCheckPolicy } from '../staffing/staffing-enforcement';
 import { DEFAULT_LOAD_POLICY, type LoadInput, type LoadRequirement } from '../staffing/teacher-load';
 import { rostersOfYear } from '../year-rollover/projected-rosters';
 import type { HandoverPreviewDto } from './dto/handover-preview.dto';
+import { rowsAwaitingPublication } from './teacher-handover.published';
 import { TeacherHandoverService } from './teacher-handover.service';
 
 jest.mock('../access-log/access-log', () => ({ recordRead: jest.fn() }));
 jest.mock('../cover/cover-context', () => ({ ...jest.requireActual('../cover/cover-context'), schoolTimezone: jest.fn() }));
 jest.mock('../publication/direct-reach', () => ({ readDirectReachFacts: jest.fn(), mustAsk: jest.fn() }));
 jest.mock('../publication/publish-mode', () => ({ publishModeOf: jest.fn() }));
+jest.mock('./teacher-handover.published', () => ({ rowsAwaitingPublication: jest.fn() }));
 jest.mock('../staffing/assignment-scope-reader', () => ({ readScopeVersions: jest.fn(), withScopeAssessments: jest.fn(async (_tx: unknown, input: unknown) => input) }));
 jest.mock('../staffing/load-input', () => ({ readLoadInput: jest.fn() }));
 jest.mock('../staffing/staffing-enforcement', () => ({ readCheckPolicy: jest.fn(), batchedQualificationSource: jest.fn(() => ({})), lessonQualificationFindings: jest.fn(async () => []) }));
@@ -269,6 +271,7 @@ beforeEach(() => {
   jest.mocked(rostersOfYear).mockResolvedValue({} as never);
   jest.mocked(schoolTimezone).mockResolvedValue('Europe/Stockholm');
   jest.mocked(publishModeOf).mockResolvedValue('DIRECT' as never);
+  jest.mocked(rowsAwaitingPublication).mockResolvedValue(new Set());
   jest.mocked(readDirectReachFacts).mockResolvedValue({ validFrom: '2026-08-17', validTo: '2027-06-11' } as never);
   jest.mocked(mustAsk).mockReturnValue(true);
 });
@@ -859,6 +862,24 @@ describe('pröva en överlämning: nobody is put on two dated lessons at once', 
     const made = service(data);
     return { preview: await made.service.preview(dto(), admin), tx: made.tx };
   };
+
+  it('asks the publication about the rows the draft does not give the leaving teacher, and counts none it has as added by hand', async () => {
+    jest.mocked(publishModeOf).mockResolvedValue('DRAFT' as never);
+    jest.mocked(rowsAwaitingPublication).mockResolvedValue(new Set(['c2']));
+    const later = { date: day('2027-01-25'), startsAt: instant('2027-01-25T07:00:00'), endsAt: instant('2027-01-25T08:00:00') };
+    const { preview } = await ask([lesson('c1'), lesson('c2', { masterLessonId: 'l99', ...later }), lesson('c3', { masterLessonId: null, date: day('2027-02-01'), startsAt: instant('2027-02-01T07:00:00'), endsAt: instant('2027-02-01T08:00:00') })], []);
+    expect(preview.calendar).toMatchObject({ takenOver: 1, manual: 1, busy: 0 });
+    expect(rowsAwaitingPublication).toHaveBeenCalledTimes(1);
+    const [, school, fromId, asked] = jest.mocked(rowsAwaitingPublication).mock.calls[0]!;
+    expect([school, fromId, asked.map((entry) => entry.id)]).toEqual([{ schoolId: 'school', academicYearId: YEAR }, FROM, ['c2', 'c3']]);
+    expect(preview.notes).toContainEqual({ code: 'MANUAL_ROWS', params: { count: 1 } });
+  });
+
+  it('asks the publication about no row when only a part of the tjänst goes: none is added by hand then', async () => {
+    findConflicts.mockResolvedValue([]);
+    await service().service.preview(dto({ requirementIds: ['r2'] }), admin);
+    expect(rowsAwaitingPublication).not.toHaveBeenCalled();
+  });
 
   it('leaves a row at a time the successor has a lesson, and lists it with what they have then', async () => {
     const { preview, tx } = await ask([lesson('c1')], [theirs()]);

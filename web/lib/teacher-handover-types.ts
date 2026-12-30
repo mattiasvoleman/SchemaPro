@@ -232,6 +232,8 @@ export interface HandoverRunData {
   undoUntil: string | null;
   /** Utkast, after Ångra allt: passes still to come have the successor in the calendar until the grundschema is published again. */
   calendarBehind: boolean;
+  /** Utkast, nothing published since the run: passes still to come keep the leaving teacher until the grundschema is published. */
+  awaitsPublication: boolean;
   mode: HandoverMode;
   publishedSince: HandoverMode | null;
   staying: HandoverStaying;
