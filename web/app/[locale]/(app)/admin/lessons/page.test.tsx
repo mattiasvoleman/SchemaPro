@@ -68,6 +68,22 @@ vi.mock("@/lib/queries", () => ({
   }),
 }));
 vi.mock("sonner", () => ({ toast: { success: vi.fn(), error: vi.fn(), warning: vi.fn() } }));
+const preview = vi.hoisted(() => ({ asked: [] as unknown[] }));
+const standing = vi.hoisted(() => ({ asked: [] as string[], read: { data: [] as unknown, isError: false } }));
+vi.mock("@/components/profile-context", () => ({ useProfile: () => ({ school: { timezone: "Europe/Stockholm" } }) }));
+vi.mock("@/lib/day-move-queries", () => ({
+  useDayMovePreview: (lessonId: string, place: unknown) => {
+    preview.asked.push([lessonId, place]);
+    return { data: undefined, isError: false, isFetching: false };
+  },
+  useDayMove: () => ({ mutateAsync: vi.fn(), isPending: false }),
+  undoDayMove: vi.fn(),
+  useDayMoveStanding: (date: string) => {
+    standing.asked.push(date);
+    return standing.read;
+  },
+}));
+vi.mock("@tanstack/react-query", async (original) => ({ ...(await original<object>()), useQueryClient: () => ({ invalidateQueries: vi.fn() }) }));
 
 function renderPage() {
   return render(
@@ -85,6 +101,8 @@ beforeEach(() => {
   cancel.mockReset().mockResolvedValue({});
   substitute.mockReset();
   vi.mocked(toast.warning).mockClear();
+  standing.asked = [];
+  standing.read = { data: [], isError: false };
 });
 
 afterEach(() => {
@@ -233,5 +251,85 @@ describe("Dagsplanering", () => {
     expect(description).toContain(sv.coverErrors.COVER_EXCEEDS_CONSECUTIVE_TEACHING_HIDDEN);
     expect(sv.coverErrors.COVER_EXCEEDS_CONSECUTIVE_TEACHING_HIDDEN).not.toMatch(/\d/);
     expect(description).toContain(sv.coverErrors.COVER_POOL_NOT_DECLARED);
+  });
+
+  describe("Flytta lektionen", () => {
+    // Moved from Tuesday 10:00 to Monday 10:00: the clock below is the school's (Stockholm, CEST).
+    const MOVED = { ...LESSON, roomId: "r-2", movedFromDate: "2026-10-13", movedFromStartsAt: "2026-10-13T08:00:00Z", movedFromEndsAt: "2026-10-13T09:00:00Z", movedFromRoomId: null };
+
+    it("offers the move as Drift's on a scheduled lesson, and no way back for one that stands where it was laid", async () => {
+      renderPage();
+      expect(await screen.findByRole("button", { name: /^Flytta lektionen/ })).toHaveAttribute("data-writes", "DRIFT");
+      expect(screen.queryByRole("button", { name: /^Flytta tillbaka/ })).toBeNull();
+      expect(screen.queryByText(/Flyttad från/)).toBeNull();
+    });
+
+    it("offers no move of a cancelled lesson", () => {
+      state.lessons = { data: [{ ...MOVED, status: "CANCELLED" }], isLoading: false, isError: false };
+      renderPage();
+      expect(screen.queryByRole("button", { name: /^Flytta/ })).toBeNull();
+    });
+
+    it("says where a moved lesson stood, and opens Flytta tillbaka on that day, time and room", async () => {
+      process.env.TZ = "Europe/Stockholm";
+      state.lessons = { data: [MOVED], isLoading: false, isError: false };
+      renderPage();
+      expect(screen.getByText("Flyttad från tis 10:00")).toBeInTheDocument();
+      await userEvent.click(screen.getByRole("button", { name: /^Flytta tillbaka/ }));
+      const dialog = await screen.findByRole("dialog");
+      expect(within(dialog).getByRole("heading", { name: "Flytta tillbaka lektionen" })).toBeInTheDocument();
+      expect(within(dialog).getByLabelText("Börjar")).toHaveValue("10:00");
+      expect(within(dialog).getByLabelText("Slutar")).toHaveValue("11:00");
+      // No room was kept from before the move: the dialog says so and keeps the room it has.
+      expect(within(dialog).getByText(sv.dayMove.roomNotSaved)).toBeInTheDocument();
+      await waitFor(() => expect(preview.asked.at(-1)).toEqual(["cl-1", { date: "2026-10-13", startTime: "10:00", endTime: "11:00", roomId: "r-2" }]));
+    });
+
+    it("says it on the school's clock, and with the date when the lesson came from another week", () => {
+      // A browser in another part of the world: the time is still the school's.
+      process.env.TZ = "Asia/Tokyo";
+      state.lessons = { data: [MOVED, { ...MOVED, id: "cl-2", movedFromDate: "2026-10-06", movedFromStartsAt: "2026-10-06T08:00:00Z", movedFromEndsAt: "2026-10-06T09:00:00Z" }], isLoading: false, isError: false };
+      renderPage();
+      expect(screen.getByText("Flyttad från tis 10:00")).toBeInTheDocument();
+      expect(screen.getByText("Flyttad från tis 6 okt. 10:00")).toBeInTheDocument();
+      process.env.TZ = "Europe/Stockholm";
+    });
+
+    it("says on the moved lesson's row what stands against the time it has, and on no other", async () => {
+      state.lessons = { data: [MOVED, { ...MOVED, id: "cl-2" }], isLoading: false, isError: false };
+      standing.read = {
+        data: [{ lessonId: "cl-1", stops: [{ kind: "ROOM", other: { className: "7B", subjectName: "Slöjd", date: "2026-10-12", start: "10:00", end: "11:00" } }, { kind: "TEACHER" }] }],
+        isError: false,
+      };
+      renderPage();
+      const said = await screen.findByText("Salen är upptagen då: Slöjd 7B, 10:00–11:00");
+      expect(screen.getByText("Läraren har en annan lektion då")).toBeInTheDocument();
+      expect(screen.getAllByText(/Salen är upptagen då/)).toHaveLength(1);
+      expect(said.closest("tr")).toBe(screen.getAllByRole("row")[1]);
+      expect(standing.asked).toContain(state.asked.at(-1));
+    });
+
+    it("says that the moved time could not be checked, rather than that it is free", async () => {
+      state.lessons = { data: [MOVED], isLoading: false, isError: false };
+      standing.read = { data: undefined, isError: true };
+      renderPage();
+      expect(await screen.findByText(sv.dayMove.standingFailed)).toBeInTheDocument();
+    });
+
+    it("asks nothing for a day without a moved lesson that is still to be held", async () => {
+      state.lessons = { data: [LESSON, { ...MOVED, id: "cl-2", status: "CANCELLED" }], isLoading: false, isError: false };
+      renderPage();
+      await screen.findByRole("button", { name: /^Flytta lektionen/ });
+      expect(standing.asked).toEqual([]);
+    });
+
+    it("opens a move on the lesson's own day and time on the school's clock, wherever the reader is", async () => {
+      process.env.TZ = "America/New_York";
+      renderPage();
+      await userEvent.click(screen.getByRole("button", { name: /^Flytta lektionen/ }));
+      const dialog = await screen.findByRole("dialog");
+      expect(within(dialog).getByLabelText("Börjar")).toHaveValue("10:00");
+      expect(within(dialog).getByLabelText("Slutar")).toHaveValue("11:00");
+    });
   });
 });
