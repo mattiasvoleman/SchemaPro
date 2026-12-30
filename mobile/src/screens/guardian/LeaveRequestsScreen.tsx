@@ -36,6 +36,7 @@ import {
 import { useAuth } from '../../context/AuthContext';
 import { useI18n } from '../../context/LocaleContext';
 import { schoolDate } from '../../i18n/format';
+import { DateButton } from '../../components/DateButton';
 import { Column } from '../../layout/Column';
 import { READABLE_MAX, TWO_COLUMN_MAX, sideBySide } from '../../layout/responsive';
 import type { ChildRow, LeaveContactMode, LeavePolicy, LeaveRequestRow, LeaveRequestStatus } from '../../types';
@@ -89,7 +90,7 @@ export function LeaveRequestsScreen(): React.JSX.Element {
   const [leaves, setLeaves] = useState<LeaveRequestRow[]>([]);
   const [policy, setPolicy] = useState<LeavePolicy>(DEFAULT_LEAVE_POLICY);
   const [selectedChild, setSelectedChild] = useState<string | null>(null);
-  // Null until the guardian types a day: the selected child's today.
+  // Null until the guardian picks a day: the selected child's today.
   const [startInput, setStartDate] = useState<string | null>(null);
   const [endInput, setEndDate] = useState<string | null>(null);
   const [reason, setReason] = useState('');
@@ -162,7 +163,8 @@ export function LeaveRequestsScreen(): React.JSX.Element {
   // The child's today is its school's (schoolToday), not the phone's.
   const today = schoolDate(children.find((entry) => entry.id === selectedChild)?.schoolToday);
   const startDate = startInput ?? today;
-  const endDate = endInput ?? today;
+  // The last day follows the first where it would fall before it.
+  const endDate = endInput !== null && endInput > startDate ? endInput : startDate;
 
   const contactMode: LeaveContactMode = policy.contact !== 'OFF' ? policy.contact : contactAsked ? 'REQUIRED' : 'OFF';
 
@@ -325,24 +327,8 @@ export function LeaveRequestsScreen(): React.JSX.Element {
                 </TouchableOpacity>
               ))}
             </View>
-            <Text style={styles.label}>{t('leave.from')}</Text>
-            <TextInput
-              style={styles.input}
-              accessibilityLabel={t('leave.from')}
-              value={startDate}
-              onChangeText={setStartDate}
-              autoCapitalize="none"
-              placeholderTextColor={colors.textMuted}
-            />
-            <Text style={styles.label}>{t('leave.to')}</Text>
-            <TextInput
-              style={styles.input}
-              accessibilityLabel={t('leave.to')}
-              value={endDate}
-              onChangeText={setEndDate}
-              autoCapitalize="none"
-              placeholderTextColor={colors.textMuted}
-            />
+            <DateButton label={t('leave.from')} value={startDate} min={today} onChange={setStartDate} />
+            <DateButton label={t('leave.to')} value={endDate} min={startDate} onChange={setEndDate} />
             {/* The school's minimum, in words, where the days are chosen. */}
             {policy.minDaysAhead !== null ? (
               <Text style={styles.hint}>

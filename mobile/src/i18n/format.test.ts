@@ -3,12 +3,16 @@ import {
   formatDateTime,
   formatDayHeading,
   formatDayOfInstant,
+  formatFullDay,
+  formatMonth,
+  formatPickedDay,
   formatShortDate,
   formatTime,
   formatTimeRange,
   localDate,
   schoolDate,
   shiftDate,
+  weekdayHeads,
 } from './format';
 
 /**
@@ -132,5 +136,15 @@ describe('schoolDate, on a phone abroad', () => {
     expect(inZone('America/New_York', "f.schoolDate(undefined, new Date('2026-10-25T00:00:00.000Z'))")).toBe('2026-10-24');
     expect(inZone('Asia/Bangkok', "f.schoolDate(undefined, new Date('2026-10-24T20:00:00.000Z'))")).toBe('2026-10-25');
     expect(schoolDate(undefined, new Date('2026-10-25T00:00:00.000Z'))).toBe('2026-10-25');
+  });
+});
+
+describe('the pickers’ dates', () => {
+  it('writes a chosen day, its full name and the month, in both languages', () => {
+    expect(formatPickedDay('2027-03-23', 'sv')).toBe('tis 23 mars 2027');
+    expect(formatFullDay('2027-03-23', 'sv')).toBe('tisdag 23 mars 2027');
+    expect(formatFullDay('2027-03-23', 'en')).toBe('Tuesday 23 March 2027');
+    expect(formatMonth(2027, 3, 'en')).toBe('March 2027');
+    expect(weekdayHeads('sv')).toEqual(['mån', 'tis', 'ons', 'tors', 'fre', 'lör', 'sön']);
   });
 });
