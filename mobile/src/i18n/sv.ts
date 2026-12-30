@@ -170,6 +170,7 @@ export const sv = {
     alreadyReported_other: '{count} dagar var redan anmälda och ändrades inte.',
     tooLong: 'En anmälan gäller högst fem skoldagar. Planerad frånvaro som är längre är en ledighetsansökan. Är eleven fortfarande sjuk anmäler du igen.',
     noSchoolDay: 'Det finns ingen skoldag i perioden.',
+    passedDay: 'Dagen har passerat. Kontakta skolan om du behöver anmäla frånvaro i efterhand.',
     alreadyAll: 'Alla skoldagar i perioden är redan anmälda.',
     reportFailed: 'Frånvaron gick inte att anmäla.',
     reportsTitle: 'Anmäld frånvaro',

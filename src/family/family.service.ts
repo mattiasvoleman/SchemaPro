@@ -21,6 +21,7 @@ import {
   ABSENCE_ONLY_REPORTER,
   ABSENCE_REPORT_NOT_FOUND,
   ABSENCE_REPORT_NO_SCHOOL_DAY,
+  ABSENCE_REPORT_PAST,
   ABSENCE_REPORT_TOO_LONG,
   FAMILY_PUPIL_NOT_OF_AGE,
   GUARDIAN_LINK_NOT_FOUND,
@@ -144,6 +145,11 @@ export class FamilyService {
         throw new ForbiddenException({ message: 'Only the guardian and a pupil of age report absence.', code: FAMILY_PUPIL_NOT_OF_AGE });
       }
       const schoolId = await schoolIdOf(tx, dto.studentId);
+      // A day before today at the pupil's school is reported to the school: a guardian and a pupil report from today on, the administrator any day.
+      // `date` is the first of several, so a report that begins before today is refused whole and nothing is written.
+      if (user.role !== Role.SCHOOL_ADMIN && parseUtcDate(dto.date) < (await schoolToday(tx, schoolId))) {
+        throw new BadRequestException({ message: 'That day has passed: contact the school to report it.', code: ABSENCE_REPORT_PAST });
+      }
       if (several) return this.createForSchoolDays(tx, schoolId, reportedById, dto, until);
 
       const report = await tx.absenceReport.create({
