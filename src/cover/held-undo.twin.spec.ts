@@ -436,7 +436,7 @@ const shortest = (found: Array<Played & { seed: number }>) =>
 
 const SEQUENCES = 20_000;
 /** The share of the sequences a vikarie has a vikarie's place in: were it to grow, the first expectation would be saying ever less. */
-const OUTSIDE_AT_MOST = 0.121;
+const OUTSIDE_AT_MOST = 0.097;
 /** Sequences the pass from before could not take whole, where it ended right and this one did not: each has a vikarie in a vikarie's place (A). */
 const UNLIKE_AT_MOST = 4;
 
