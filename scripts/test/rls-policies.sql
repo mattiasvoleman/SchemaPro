@@ -11807,20 +11807,21 @@ BEGIN
   PERFORM set_config('app.test_rls33_teacher_sub', (SELECT "authId"::text FROM "Users" WHERE id = teacher), true);
 END $$;
 
--- 33c: the guardian reports their child sick through PostgREST's role (the
--- insert's arm reads their own link as the reader), and reads the report
--- with its note through the API's role, and nobody else's. Through
--- PostgREST's role they read none since 20261026100000: the app reads its
--- child's reports through the gateway and the läslogg. They cannot call the
--- teacher's function, and under the API's role it answers them nothing.
+-- 33c: the guardian reports their child sick through the API's role (the
+-- only one with that arm since 20270417090000), and reads the report with its
+-- note through it, and nobody else's. Through PostgREST's role they read none
+-- since 20261026100000: the app reads its child's reports through the gateway
+-- and the läslogg. They cannot call the teacher's function, and under the
+-- API's role it answers them nothing.
 SELECT set_config('request.jwt.claims', json_build_object('sub', '00000000-0000-4000-8000-000000000004')::text, true);
-SET LOCAL ROLE authenticated;
+SET LOCAL ROLE app_authenticated;
 DO $$
 DECLARE child uuid := current_setting('app.test_rls33_child')::uuid; n bigint;
 BEGIN
   IF app.current_user_role() IS DISTINCT FROM 'GUARDIAN' THEN RAISE EXCEPTION 'absence: expected the GUARDIAN'; END IF;
   INSERT INTO "AbsenceReports" ("schoolId", "studentId", "reportedById", date, type, note)
   VALUES (app.current_school_id(), child, app.current_user_id(), DATE '2095-06-01', 'SICK', 'rls33 feber');
+  SET LOCAL ROLE authenticated;
   SELECT count(*) INTO n FROM "AbsenceReports";
   IF n <> 0 THEN RAISE EXCEPTION 'absence: through PostgREST''s role the guardian reads % report(s) directly', n; END IF;
   BEGIN
@@ -12158,12 +12159,13 @@ ROLLBACK;
 -- role a guardian filed a leave request for their child that was already
 -- approved, with themselves as decider, and a teacher reported an absence
 -- naming themselves as the pupil. Each new condition is asserted from the
--- side it refuses, under the API's role and under PostgREST's, which the app
--- writes both tables through. The rows the arms are for still go through: the
--- app's own leave request and an adult pupil's own absence report.
+-- side it refuses, under the API's role and under PostgREST's. The rows the
+-- arms are for still go through: the app's own leave request and an adult
+-- pupil's own absence report.
 --
--- Since 20270417090000 the pupil's arm asks that the pupil is of age, and is
--- the API's alone: 35d holds where the line goes.
+-- Since 20270417090000 the pupil's arm asks that the pupil is of age, and the
+-- arms that write a report of one's own (the pupil's and the guardian's
+-- insert, the reporter's delete) are the API's alone: 35d and 35f hold it.
 -- ---------------------------------------------------------------------------
 
 BEGIN;
@@ -12192,6 +12194,7 @@ BEGIN
   PERFORM set_config('app.test_rls35_child', child::text, true);
   PERFORM set_config('app.test_rls35_child_sub', (SELECT "authId"::text FROM "Users" WHERE id = child), true);
   PERFORM set_config('app.test_rls35_teacher_sub', (SELECT "authId"::text FROM "Users" WHERE id = teacher), true);
+  PERFORM set_config('app.test_rls35_other', (SELECT id::text FROM "Users" WHERE "schoolId" = school AND role = 'STUDENT' AND "isActive" AND id <> child ORDER BY id LIMIT 1), true);
 END $$;
 
 -- 35b: the guardian, as each role. The app's own insert (LeaveRequestsScreen:
@@ -12330,8 +12333,20 @@ SET LOCAL ROLE app_authenticated;
 DO $$
 DECLARE
   me uuid := app.current_user_id();
+  other uuid := current_setting('app.test_rls35_other')::uuid;
+  who record;
   n bigint;
 BEGIN
+  IF other IS NULL THEN RAISE EXCEPTION 'pupil absence: the school has no second pupil'; END IF;
+  -- Of age, and still only about themselves and as themselves.
+  FOR who IN SELECT * FROM (VALUES (other, me), (me, other)) AS t(pupil, reporter) LOOP
+    BEGIN
+      INSERT INTO "AbsenceReports" ("schoolId", "studentId", "reportedById", date, note)
+      VALUES (app.current_school_id(), who.pupil, who.reporter, DATE '2095-07-16', 'rls35 annan');
+      RAISE EXCEPTION 'pupil absence: a pupil of age wrote a report about % as %', who.pupil, who.reporter;
+    EXCEPTION WHEN insufficient_privilege THEN NULL;
+    END;
+  END LOOP;
   SET LOCAL ROLE authenticated;
   BEGIN
     INSERT INTO "AbsenceReports" ("schoolId", "studentId", "reportedById", date, note)
@@ -12348,6 +12363,14 @@ BEGIN
   END;
   SELECT count(*) INTO n FROM "AbsenceReports" WHERE "studentId" = me AND note = 'rls35 elevens egen';
   IF n <> 1 THEN RAISE EXCEPTION 'pupil absence: the pupil reads % of their own report', n; END IF;
+  -- The pupil reads their own report through PostgREST's role too, and removes it through the API alone.
+  SET LOCAL ROLE authenticated;
+  SELECT count(*) INTO n FROM "AbsenceReports" WHERE "studentId" = me AND note = 'rls35 elevens egen';
+  IF n <> 1 THEN RAISE EXCEPTION 'pupil absence: through PostgREST''s role the pupil reads % of their own report', n; END IF;
+  DELETE FROM "AbsenceReports" WHERE "studentId" = me AND note = 'rls35 elevens egen';
+  GET DIAGNOSTICS n = ROW_COUNT;
+  IF n <> 0 THEN RAISE EXCEPTION 'pupil absence: PostgREST''s role removed % report(s)', n; END IF;
+  SET LOCAL ROLE app_authenticated;
 END $$;
 
 -- 35e: the admin reads exactly the rows the section meant to write: the
@@ -12369,14 +12392,15 @@ BEGIN
   IF n <> 1 THEN RAISE EXCEPTION 'guardian leave: the admin decided % of the guardian''s request', n; END IF;
 END $$;
 
--- 35f: the arms as written: INSERT, the guardian's for PostgREST's role,
--- which the API's inherits, and the pupil's for the API's alone.
+-- 35f: the arms as written: the guardian's leave request is for PostgREST's
+-- role, which the API's inherits; the arms on AbsenceReports are the API's.
 DO $$
 DECLARE arm record;
 BEGIN
   FOR arm IN SELECT * FROM (VALUES
       ('LeaveRequests', 'leave_requests_guardian_insert', '{authenticated}'),
-      ('AbsenceReports', 'absence_reports_student_insert', '{app_authenticated}')
+      ('AbsenceReports', 'absence_reports_student_insert', '{app_authenticated}'),
+      ('AbsenceReports', 'absence_reports_guardian_insert', '{app_authenticated}')
     ) AS t(tbl, name, role)
   LOOP
     PERFORM 1 FROM pg_policies
@@ -12384,6 +12408,10 @@ BEGIN
        AND cmd = 'INSERT' AND roles::text = arm.role;
     IF NOT FOUND THEN RAISE EXCEPTION 'insert arms: % is not an INSERT arm for % on %', arm.name, arm.role, arm.tbl; END IF;
   END LOOP;
+  PERFORM 1 FROM pg_policies
+   WHERE schemaname = 'public' AND tablename = 'AbsenceReports' AND policyname = 'absence_reports_reporter_delete'
+     AND cmd = 'DELETE' AND roles::text = '{app_authenticated}';
+  IF NOT FOUND THEN RAISE EXCEPTION 'insert arms: absence_reports_reporter_delete is not the API''s DELETE arm'; END IF;
 END $$;
 ROLLBACK;
 
@@ -16906,10 +16934,10 @@ END $$;
 -- pupil. Directly each sees their own row and their own rows of the six
 -- tables and nothing of anyone else; through the API's role the admin and
 -- the teacher see the school, the guardian their child. The policies on
--- other tables that read the six as the reader still work directly: the
--- guardian files an absence for their child (absence_reports_guardian_insert
--- reads GuardianStudents), and the pupil reads their teaching group's lesson
--- (calendar_lessons_teaching_group_select reads StudentGroupMembers).
+-- other tables that read the six as the reader still work directly: the pupil
+-- reads their teaching group's lesson (calendar_lessons_teaching_group_select
+-- reads StudentGroupMembers). Absence reports are written through the API
+-- (20270417090000).
 -- ---------------------------------------------------------------------------
 
 BEGIN;
@@ -16974,12 +17002,18 @@ BEGIN
     IF via = 'authenticated' AND n <> 0 THEN RAISE EXCEPTION 'direct reads: the guardian reads % of the child''s rows directly', n; END IF;
     IF via = 'app_authenticated' AND n < 3 THEN RAISE EXCEPTION 'direct reads: the guardian reads % of the child''s rows through the API', n; END IF;
   END LOOP;
-  -- A policy on another table reading GuardianStudents as the reader still
-  -- admits the guardian's child, directly.
+  -- A report is written through the API (20270417090000): PostgREST's role
+  -- has no arm for it.
   SET LOCAL ROLE authenticated;
+  BEGIN
+    INSERT INTO "AbsenceReports" ("schoolId", "studentId", "reportedById", date)
+    VALUES (app.current_school_id(), child, app.current_user_id(), (now() AT TIME ZONE 'Europe/Stockholm')::date + 3);
+    RAISE EXCEPTION 'direct reads: PostgREST''s role wrote the guardian''s report';
+  EXCEPTION WHEN insufficient_privilege THEN NULL;
+  END;
+  SET LOCAL ROLE app_authenticated;
   INSERT INTO "AbsenceReports" ("schoolId", "studentId", "reportedById", date)
   VALUES (app.current_school_id(), child, app.current_user_id(), (now() AT TIME ZONE 'Europe/Stockholm')::date + 2);
-  SET LOCAL ROLE app_authenticated;
 END $$;
 
 SELECT set_config('request.jwt.claims', json_build_object('sub', '00000000-0000-4000-8000-000000000123')::text, true);

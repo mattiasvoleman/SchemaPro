@@ -9737,3 +9737,31 @@ Revert the API first. Then `DROP TRIGGER "MasterLessons_tray_note_ends" ON "Mast
 ### 62.4 Tests
 
 `scripts/test/probe-aterstallning-direkt.ts` (t1) to (t22) and `scripts/test/probe-aterstallning-utkast.ts` (um) to (ur), through the services and a real database, in the Database job.
+
+## 63. Only a guardian and a pupil of age report absence, and from today on (A1b)
+
+### 63.1 What it is
+
+- **A pupil's own report** asks that the pupil is of age (*Myndig från*, §55): `403 FAMILY_PUPIL_NOT_OF_AGE` from the API, and the insert arm on `AbsenceReports` asks the same. A pupil with no date is not of age.
+- **A guardian and a pupil report from the school's today on:** `400 ABSENCE_REPORT_PAST`. The first day decides for a report of several. The administrator reports any day. The web and the app then read the children again, set the date to today and say so.
+- **Every client writes `AbsenceReports` through the API**, so the arms that write a report of one's own (the pupil's and the guardian's insert, the reporter's delete) belong to the API's role, `app_authenticated`.
+
+### 63.2 Deploy order and operations
+
+**Run the migration before the merge** (§20.2). `prisma migrate status` lists `20270417090000_en_elevs_franvaroanmalan_kraver_myndighet` as pending although the later-stamped `20270418090000` is applied; `migrate deploy` applies it all the same, and the two share no object. It changes three policies and writes no row. The lock on `AbsenceReports` is `ACCESS EXCLUSIVE`, momentary and taken `NOWAIT` in a loop with a 30 s ceiling; if it is not free the file stops with nothing changed (`prisma migrate resolve --rolled-back 20270417090000_en_elevs_franvaroanmalan_kraver_myndighet`, then deploy again).
+
+**Between the migration and the merge** the API before the release keeps working for a guardian, the administrator and a pupil of age. A report that a pupil who is not of age files themself is refused by the policy (a 500 there; no pupil has a form for it). The API of this release on a database without the migration holds both rules itself. An app built before the release shows its general sentence for a day that has passed.
+
+Before: the file's sha256, which Prisma records, is `773bca0be1c33f38fbd180c8297cd079e5fe3ba03f3d5ddeae4eccf4248dda6a`. After: `SELECT policyname, roles::text FROM pg_policies WHERE tablename = 'AbsenceReports' AND policyname IN ('absence_reports_student_insert', 'absence_reports_guardian_insert', 'absence_reports_reporter_delete')` gives `{app_authenticated}` three times.
+
+### 63.3 Rolling back
+
+The gateway, the web and the app can be rolled back and the policies can stay: they answer the API before the release as above.
+
+### 63.4 What is not done
+
+A pupil of age has no absence form, on the web or in the app, and their guardian reports for them as before.
+
+### 63.5 Tests
+
+Sections 33, 35 and 127 of `scripts/test/rls-policies.sql`; `src/family/family.service.spec.ts`; `test/portal.e2e-spec.ts`; the guardian page's test on the web and `schoolDay.test.tsx` in the app.

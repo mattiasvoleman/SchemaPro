@@ -356,9 +356,11 @@ describe('FamilyService', () => {
       arrangeStudent();
       for (const answer of [[{ ofAge: false }], []]) {
         tx.$queryRaw.mockResolvedValue(answer);
-        await expect(
-          service.createAbsenceReport(reportDto() as any, testUser({ role: Role.STUDENT, userId: STUDENT_ID, schoolId: SCHOOL_ID })),
-        ).rejects.toMatchObject({ status: 403, response: { code: 'FAMILY_PUPIL_NOT_OF_AGE' } });
+        for (const dto of [reportDto(), { ...reportDto(), date: '2027-03-04', endDate: '2027-03-08' }]) {
+          await expect(
+            service.createAbsenceReport(dto as any, testUser({ role: Role.STUDENT, userId: STUDENT_ID, schoolId: SCHOOL_ID })),
+          ).rejects.toMatchObject({ status: 403, response: { code: 'FAMILY_PUPIL_NOT_OF_AGE' } });
+        }
       }
       const [strings, ...values] = tx.$queryRaw.mock.calls[0] as unknown as [TemplateStringsArray, ...unknown[]];
       expect(strings.join('?')).toContain('app.leave_pupil_of_age(?::uuid)');
