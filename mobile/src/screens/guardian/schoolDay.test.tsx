@@ -375,6 +375,29 @@ describe('GuardianHomeScreen', () => {
       expect(Alert.alert).toHaveBeenLastCalledWith(t('guardian.alertTitle'), t(key), undefined);
     });
 
+    it('goes to the school’s new today when the gateway says the day has passed, and says to send again', async () => {
+      jest.mocked(reportAbsence).mockRejectedValueOnce(new ApiError(400, 'refused', 'ABSENCE_REPORT_PAST'));
+      tree = await render(GuardianHomeScreen);
+      await pick(tree, DATE, '2099-01-01');
+      // The school has moved on a day since the screen was drawn.
+      jest.mocked(fetchChildren).mockResolvedValue([{ ...ELLA, schoolToday: '2099-01-02' }, LIAM]);
+      await press(tree, t('guardian.submit'));
+      expect(Alert.alert).toHaveBeenLastCalledWith(t('guardian.alertTitle'), t('guardian.passedDayReset'), undefined);
+      expect(dayOf(tree, DATE)).toBe('2099-01-02');
+      await press(tree, t('guardian.submit'));
+      expect(reportAbsence).toHaveBeenLastCalledWith({ studentId: 'c1', date: '2099-01-02', type: 'SICK' });
+    });
+
+    it('keeps the day, and says it has passed, when the children cannot be read again', async () => {
+      jest.mocked(reportAbsence).mockRejectedValue(new ApiError(400, 'refused', 'ABSENCE_REPORT_PAST'));
+      tree = await render(GuardianHomeScreen);
+      await pick(tree, DATE, '2099-02-03');
+      jest.mocked(fetchChildren).mockRejectedValue(new Error('offline'));
+      await press(tree, t('guardian.submit'));
+      expect(Alert.alert).toHaveBeenLastCalledWith(t('guardian.alertTitle'), t('guardian.passedDay'), undefined);
+      expect(dayOf(tree, DATE)).toBe('2099-02-03');
+    });
+
     it('offers a child of age no way to the leave form from here', async () => {
       jest.mocked(fetchChildren).mockResolvedValue([{ ...ELLA, ofAge: true }]);
       tree = await render(GuardianHomeScreen);

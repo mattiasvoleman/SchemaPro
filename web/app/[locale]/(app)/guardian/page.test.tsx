@@ -28,6 +28,8 @@ const state = vi.hoisted(() => ({
   leaves: [] as Record<string, unknown>[],
   requestLeave: vi.fn(),
   reportAbsence: vi.fn(),
+  /** The children read again; the page asks when the gateway says a day has passed. */
+  refetchChildren: vi.fn(),
   /** What the school asks of a leave request (Ledighetspolicy); as delivered: nothing. */
   policy: undefined as LeavePolicy | undefined,
   answerConsent: vi.fn(),
@@ -62,7 +64,7 @@ vi.mock("@/lib/retention-queries", () => ({ usePurgedBefore: () => ({ of: () => 
 vi.mock("@/lib/guardian-queries", () => ({
   useMyChildren: (guardianUserId: string | null) => {
     state.childrenAskedFor.push(guardianUserId);
-    return { data: state.children, isLoading: false };
+    return { data: state.children, isLoading: false, refetch: state.refetchChildren };
   },
   useAbsenceReports: () => ({ data: state.reports }),
   useLeaveRequests: () => ({ data: state.leaves }),
@@ -616,6 +618,32 @@ describe("a report of several days (A1)", () => {
     expect(toast.success).toHaveBeenLastCalledWith("guardian.reportedDays", { description: "guardian.alreadyReported" });
     // Back to one day, ready for the next report.
     expect(field("absence-until").value).toBe("2099-03-02");
+  });
+
+  it("goes to the school's new today when the gateway says the day has passed, and says to send again", async () => {
+    state.reportAbsence.mockRejectedValue(new ApiError(400, "That day has passed.", "ABSENCE_REPORT_PAST"));
+    state.refetchChildren.mockImplementation(async () => {
+      state.children = [{ ...state.children[0]!, schoolToday: "2099-03-05" }, state.children[1]!];
+      return { isSuccess: true };
+    });
+    render(<GuardianPage />);
+    // The day the form held when it was sent: the school has moved past it since the page was drawn.
+    fireEvent.change(field("absence-date"), { target: { value: "2099-03-03" } });
+    await send();
+    await waitFor(() => expect(toast.error).toHaveBeenLastCalledWith("guardian.passedDayReset"));
+    expect(state.refetchChildren).toHaveBeenCalledTimes(1);
+    expect([field("absence-date").value, field("absence-date").dataset["min"]]).toEqual(["2099-03-05", "2099-03-05"]);
+  });
+
+  it("says the gateway's sentence, and keeps the day, when the children cannot be read again", async () => {
+    state.reportAbsence.mockRejectedValue(new ApiError(400, "That day has passed.", "ABSENCE_REPORT_PAST"));
+    state.refetchChildren.mockResolvedValue({ isSuccess: false });
+    render(<GuardianPage />);
+    fireEvent.change(field("absence-date"), { target: { value: "2099-03-04" } });
+    await send();
+    await waitFor(() => expect(toast.error).toHaveBeenCalled());
+    expect(toast.error).not.toHaveBeenCalledWith("guardian.passedDayReset");
+    expect(field("absence-date").value).toBe("2099-03-04");
   });
 
   it("sends the times of a part of one day", async () => {

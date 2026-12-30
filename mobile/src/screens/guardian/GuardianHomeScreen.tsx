@@ -51,8 +51,9 @@ export function GuardianHomeScreen(): React.JSX.Element {
   const [error, setError] = useState<string | null>(null);
   const wide = sideBySide(useWindowDimensions().width);
 
-  const load = useCallback(async () => {
-    if (!authState.teacherId) return;
+  /** True when the children and the reports were read. */
+  const load = useCallback(async (): Promise<boolean> => {
+    if (!authState.teacherId) return false;
     try {
       const [kids, existing] = await Promise.all([
         fetchChildren(),
@@ -62,8 +63,10 @@ export function GuardianHomeScreen(): React.JSX.Element {
       setReports(existing);
       setSelectedChild((current) => current ?? kids[0]?.id ?? null);
       setError(null);
+      return true;
     } catch {
       setError(t('common.loadError'));
+      return false;
     }
   }, [authState.teacherId, t]);
 
@@ -133,7 +136,13 @@ export function GuardianHomeScreen(): React.JSX.Element {
     } catch (submitError) {
       // The gateway's own refusal stays in the log; the reader gets a sentence.
       console.warn(`[Guardian] Absence report failed: ${submitError instanceof Error ? submitError.name : 'unknown'}`);
-      const key = reportErrorKey(submitError);
+      let key = reportErrorKey(submitError);
+      // The day turned while the screen stood: the children are read again for their school's today and the form goes there,
+      // so that whoever meant today sends again.
+      if (key === 'guardian.passedDay' && (await load())) {
+        setDate(null);
+        key = 'guardian.passedDayReset';
+      }
       // Too long a span is a leave request: the way there is beside the sentence.
       Alert.alert(
         t('guardian.alertTitle'),
