@@ -18,7 +18,7 @@ import { setKeptTeachers } from './held-passes';
 import type { GateEntry } from './publication-gates';
 import { effectiveSegments, type ValiditySegment } from './publication-validity';
 import { decidePendingRows, matchPendingRows, type PendingRow } from './pending-rows';
-import { slotChanged, snapshotRanges, type PublishedMaster } from './published-grundschema';
+import { readDraftMasters, slotChanged, snapshotRanges, type PublishedMaster } from './published-grundschema';
 import { bandedHalves, daysOfHalf, lessonsWithRowsOutsideTheirWeeks, mergedBackHalves, moveBandRows, takeBackHalfRows } from './split-band';
 import { landingContextOf } from './landing-context';
 import type { LaidLesson } from './rearranged-lessons';
@@ -383,6 +383,31 @@ const PENDING_CHUNK = 5000;
 /** A set statement over this many rows: long enough to be few, short enough to be a statement and not an hour. */
 const SET_CHUNK = 10000;
 
+/** What the matching asks of a recorded row (pending-rows.ts), for these calendar lessons between two days. */
+function pendingRowDetails(tx: PrismaClient, ids: readonly string[], validFrom: string, validTo: string) {
+  return tx.$queryRaw<Array<Omit<PendingRow, 'calendarLessonId' | 'masterLessonId'> & { id: string }>>(Prisma.sql`
+    SELECT c."id", c."date"::text AS "date", c."startsAt", c."endsAt", c."subjectId", c."studentGroupId", c."status"::text AS "status", c."roomId",
+           (c."note" IS NOT NULL AND c."note" <> '') AS "noted",
+           ARRAY(SELECT g."studentGroupId" FROM "CalendarLessonGroups" g WHERE g."calendarLessonId" = c."id") AS "extraGroupIds",
+           ARRAY(SELECT p."studentId" FROM "CalendarLessonStudents" p WHERE p."calendarLessonId" = c."id" AND p."moveId" IS NULL) AS "pupilIds",
+           EXISTS (SELECT 1 FROM "CalendarLessonTeachers" t WHERE t."calendarLessonId" = c."id" AND t."role" = 'SUBSTITUTE') AS "substitute",
+           EXISTS (SELECT 1 FROM "AttendanceRecords" a WHERE a."calendarLessonId" = c."id") AS "attended",
+           EXISTS (SELECT 1 FROM "LessonLogs" l WHERE l."calendarLessonId" = c."id") AS "logged",
+           (SELECT t."date"::text FROM "ClassTeacherChanges" t
+             WHERE t."calendarLessonId" = c."id" AND t."schoolId" = c."schoolId" AND t."kind" = 'OCCASION_MOVE' AND t."status" = 'PUBLISHED'
+             ORDER BY t."publishedAt", t."id" LIMIT 1) AS "movedFromDate",
+           (SELECT (t."baseSnapshot" ->> 'startsAt')::timestamptz FROM "ClassTeacherChanges" t
+             WHERE t."calendarLessonId" = c."id" AND t."schoolId" = c."schoolId" AND t."kind" = 'OCCASION_MOVE' AND t."status" = 'PUBLISHED'
+             ORDER BY t."publishedAt", t."id" LIMIT 1) AS "movedFromStart",
+           (SELECT (t."baseSnapshot" ->> 'endsAt')::timestamptz FROM "ClassTeacherChanges" t
+             WHERE t."calendarLessonId" = c."id" AND t."schoolId" = c."schoolId" AND t."kind" = 'OCCASION_MOVE' AND t."status" = 'PUBLISHED'
+             ORDER BY t."publishedAt", t."id" LIMIT 1) AS "movedFromEnd"
+      FROM "CalendarLessons" c
+     WHERE c."id" = ANY(${ids}::uuid[]) AND c."date" >= ${validFrom}::date AND c."date" <= ${validTo}::date
+     ORDER BY c."id"
+  `);
+}
+
 /**
  * The rows recorded for the window: which they are in one statement of the record alone, and then what each is and what hangs on it a chunk of ids at a time, by
  * key. NO JOIN of the record with the calendar: recorded in one transaction with the regeneration that deleted the lessons, the record has no statistics when the
@@ -400,30 +425,44 @@ export async function readPendingRows(tx: PrismaClient, window: DraftWindow): Pr
   const rows: PendingRow[] = [];
   for (let from = 0; from < recorded.length; from += PENDING_CHUNK) {
     const ids = recorded.slice(from, from + PENDING_CHUNK).map((row) => row.id);
-    const details = await tx.$queryRaw<Array<Omit<PendingRow, 'calendarLessonId' | 'masterLessonId'> & { id: string }>>(Prisma.sql`
-      SELECT c."id", c."date"::text AS "date", c."startsAt", c."endsAt", c."subjectId", c."studentGroupId", c."status"::text AS "status", c."roomId",
-             (c."note" IS NOT NULL AND c."note" <> '') AS "noted",
-             ARRAY(SELECT g."studentGroupId" FROM "CalendarLessonGroups" g WHERE g."calendarLessonId" = c."id") AS "extraGroupIds",
-             ARRAY(SELECT p."studentId" FROM "CalendarLessonStudents" p WHERE p."calendarLessonId" = c."id" AND p."moveId" IS NULL) AS "pupilIds",
-             EXISTS (SELECT 1 FROM "CalendarLessonTeachers" t WHERE t."calendarLessonId" = c."id" AND t."role" = 'SUBSTITUTE') AS "substitute",
-             EXISTS (SELECT 1 FROM "AttendanceRecords" a WHERE a."calendarLessonId" = c."id") AS "attended",
-             EXISTS (SELECT 1 FROM "LessonLogs" l WHERE l."calendarLessonId" = c."id") AS "logged",
-             (SELECT t."date"::text FROM "ClassTeacherChanges" t
-               WHERE t."calendarLessonId" = c."id" AND t."schoolId" = c."schoolId" AND t."kind" = 'OCCASION_MOVE' AND t."status" = 'PUBLISHED'
-               ORDER BY t."publishedAt", t."id" LIMIT 1) AS "movedFromDate",
-             (SELECT (t."baseSnapshot" ->> 'startsAt')::timestamptz FROM "ClassTeacherChanges" t
-               WHERE t."calendarLessonId" = c."id" AND t."schoolId" = c."schoolId" AND t."kind" = 'OCCASION_MOVE' AND t."status" = 'PUBLISHED'
-               ORDER BY t."publishedAt", t."id" LIMIT 1) AS "movedFromStart",
-             (SELECT (t."baseSnapshot" ->> 'endsAt')::timestamptz FROM "ClassTeacherChanges" t
-               WHERE t."calendarLessonId" = c."id" AND t."schoolId" = c."schoolId" AND t."kind" = 'OCCASION_MOVE' AND t."status" = 'PUBLISHED'
-               ORDER BY t."publishedAt", t."id" LIMIT 1) AS "movedFromEnd"
-        FROM "CalendarLessons" c
-       WHERE c."id" = ANY(${ids}::uuid[]) AND c."date" >= ${window.validFrom}::date AND c."date" <= ${window.validTo}::date
-       ORDER BY c."id"
-    `);
+    const details = await pendingRowDetails(tx, ids, window.validFrom, window.validTo);
     for (const { id, ...rest } of details) rows.push({ calendarLessonId: id, masterLessonId: masterOf.get(id)!, ...rest });
   }
   return rows;
+}
+
+/**
+ * Of these recorded rows, the ones the next publication would adopt, by its own match and decision (pending-rows.ts) of the draft as it stands: there is a lesson made again on their day and
+ * time. The other recorded rows of the same days, subjects and classes are matched beside them, since two that claim one lesson are adopted by neither.
+ */
+export async function rowsToBeAdopted(
+  tx: PrismaClient,
+  school: { schoolId: string; academicYearId: string },
+  ids: readonly string[],
+  now = new Date(),
+): Promise<Set<string>> {
+  if (ids.length === 0) return new Set();
+  const { schoolId, academicYearId } = school;
+  const asked = await tx.calendarLesson.findMany({ where: { schoolId, id: { in: [...ids] } }, select: { date: true, subjectId: true, studentGroupId: true } });
+  const days = [...new Set(asked.map((row) => row.date.getTime()))].sort((a, b) => a - b).map((time) => new Date(time));
+  if (days.length === 0) return new Set();
+  const recorded = await tx.publicationPendingRemoval.findMany({
+    where: {
+      schoolId,
+      academicYearId,
+      calendarLesson: { schoolId, date: { in: days }, subjectId: { in: [...new Set(asked.map((row) => row.subjectId))] }, studentGroupId: { in: [...new Set(asked.map((row) => row.studentGroupId))] } },
+    },
+    select: { calendarLessonId: true, masterLessonId: true },
+  });
+  const masterOf = new Map(recorded.map((row) => [row.calendarLessonId, row.masterLessonId]));
+  const details = await pendingRowDetails(tx, [...masterOf.keys()], days[0]!.toISOString().slice(0, 10), days[days.length - 1]!.toISOString().slice(0, 10));
+  const rows: PendingRow[] = details.map(({ id, ...rest }) => ({ calendarLessonId: id, masterLessonId: masterOf.get(id)!, ...rest }));
+  const { timezone } = await tx.school.findUniqueOrThrow({ where: { id: schoolId }, select: { timezone: true } });
+  const match = matchPendingRows(rows, await readDraftMasters(tx, academicYearId), timezone, now);
+  const taken = await tx.calendarLesson.findMany({ where: { schoolId, masterLessonId: { in: match.masterIds }, date: { in: days } }, select: { masterLessonId: true, date: true } });
+  const decision = decidePendingRows(rows, match, new Set(taken.map((row) => `${row.masterLessonId}:${row.date.toISOString().slice(0, 10)}`)), now);
+  const theirs = new Set(ids);
+  return new Set(decision.adopt.map((item) => item.calendarLessonId).filter((id) => theirs.has(id)));
 }
 
 /** A set statement over `items`, SET_CHUNK at a time. */

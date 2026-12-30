@@ -466,7 +466,7 @@ export class TeacherHandoverJobService implements OnModuleDestroy {
           ...(await this.undoOf(tx, row, offered)),
           undoUntil: undoUntilOf(row, timezone),
           calendarBehind: status === 'UNDONE' && mode === 'DRAFT' && published && (await this.calendarBehind(tx, row)),
-          awaitsPublication: mode === 'DRAFT' && !published && !HANDOVER_ACTIVE.includes(status) && status !== 'UNDONE' && (await this.awaitsPublication(tx, row)),
+          awaitsPublication: mode === 'DRAFT' && !published && status === 'DONE' && (await this.awaitsPublication(tx, row)),
           mode,
           publishedSince: published ? mode : null,
           staying: row.fromTeacherId === null ? { duties: 0, shifts: 0, classes: 0, exams: 0 } : await this.stayingOf(tx, academicYearId, row.fromTeacherId, fromDate),
@@ -533,16 +533,17 @@ export class TeacherHandoverJobService implements OnModuleDestroy {
     const fromId = row.fromTeacherId;
     if (fromId === null) return false;
     const notTheirs = { AND: [{ OR: [{ teacherId: null }, { teacherId: { not: fromId } }] }, { OR: [{ coTeacherId: null }, { coTeacherId: { not: fromId } }] }] };
+    const year = await tx.academicYear.findUniqueOrThrow({ where: { id: row.academicYearId }, select: { endDate: true } });
     const rows = await tx.calendarLesson.findMany({
       where: {
         schoolId: row.schoolId,
-        date: { gte: row.fromDate },
+        date: { gte: row.fromDate, lte: year.endDate },
         startsAt: { gte: new Date() },
         status: 'SCHEDULED',
         teachers: { some: { teacherId: fromId } },
         OR: [{ masterLessonId: null }, { masterLesson: notTheirs }],
       },
-      select: { id: true, date: true, masterLessonId: true, teachers: { select: { teacherId: true, role: true } } },
+      select: { id: true, date: true, status: true, subjectId: true, studentGroupId: true, masterLessonId: true, teachers: { select: { teacherId: true, role: true } } },
     });
     return (await rowsAwaitingPublication(tx, row, fromId, rows)).size > 0;
   }

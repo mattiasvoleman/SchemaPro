@@ -14378,7 +14378,7 @@
       "title": "Starta överlämningen?",
       "body": "{posts, plural, =0 {Inga poster} one {# post} other {# poster}} och {lessons, plural, =0 {inga lektioner} one {# lektion} other {# lektioner}} går från {from} till {to} från {date}.",
       "direct": "Skolan publicerar i läget Direkt: elever och vårdnadshavare får en notis när en publicerad lektion byter lärare.",
-      "draft": "Skolan publicerar i läget Utkast: kalendern följer med när du publicerar nästa gång. Pass som redan har en vikarie ändras direkt.",
+      "draft": "Skolan publicerar i läget Utkast: kalendern följer med när du publicerar nästa gång, och till dess står den som slutar kvar på passen. Pass som redan har en vikarie ändras direkt.",
       "confirm": "Starta",
       "changed": "Något har ändrats sedan prövningen. Sidan har prövat om: läs svaret och starta igen.",
       "started": "Överlämningen har startat."

@@ -14378,7 +14378,7 @@
       "title": "Start the handover?",
       "body": "{posts, plural, =0 {No posts} one {# post} other {# posts}} and {lessons, plural, =0 {no lessons} one {# lesson} other {# lessons}} go from {from} to {to} from {date}.",
       "direct": "The school publishes in Direct mode: pupils and guardians get a notice when a published lesson changes teacher.",
-      "draft": "The school publishes in Draft mode: the calendar follows at your next publication. Lessons that already have a substitute change at once.",
+      "draft": "The school publishes in Draft mode: the calendar follows at your next publication, and until then the teacher who leaves stays on the lessons. Lessons that already have a substitute change at once.",
       "confirm": "Start",
       "changed": "Something has changed since the check. The page has checked again: read the answer and start again.",
       "started": "The handover has started."

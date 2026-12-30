@@ -34,7 +34,9 @@
  *          samma svar som de orörda veckorna, före publiceringen och efter; ett pass satt för hand går som förr;
  *   (oj-u) *Ångra allt* rör inte de lämnade passen, vare sig publiceringen kommer efter ångringen eller före den;
  *   (oj-v) Utkast, pass med vikarie: efterträdaren skrivs på den som slutars plats, också där utkastet gett platsen till någon annan, och står kvar tills vikarien ångras;
- *   (oj-w) Utkast med två giltighetstider i året: varje pass bedöms efter den publicering som gäller på passets eget datum, inte på överlämningens.
+ *   (oj-w) Utkast med två giltighetstider i året: varje pass bedöms efter den publicering som gäller på passets eget datum, inte på överlämningens;
+ *   (oj-x) Utkast, inställda pass på borttagna lektioner: lämnade bara när publiceringen kan adoptera dem (inlagda igen på samma tid, inte parkerade och på samma veckor);
+ *   (oj-y) Utkast, medläraren håller dagen och utkastet tar bort medläraren: publiceringen flyttar inte hen därifrån, så körningen gör det.
  *
  * Skolspår med slug `probe-overlamning-jobbet-*` som tas bort.
  */
@@ -51,6 +53,7 @@ import { CoverService } from '../../src/cover/cover.service';
 import { LessonSplitService } from '../../src/calendar/lesson-split.service';
 import { MasterLessonsService } from '../../src/calendar/master-lessons.service';
 import { ScheduleVersionsService } from '../../src/calendar/schedule-versions.service';
+import { isoWeekNumber } from '../../src/calendar/lesson-recurrence';
 import { createPgAdapter } from '../../src/database/pool-config';
 import { PrismaService } from '../../src/database/prisma.service';
 import { NotificationsService } from '../../src/notifications/notifications.service';
@@ -1015,7 +1018,9 @@ async function main(): Promise<void> {
       const before = await shapesOf(s, rows);
       assert.equal((await startBody(s)).preview.calendar.manual, 1, '(oj-t) Pröva counts the publication’s passes as added by hand');
       await ran(s);
-      assert.deepEqual(await shapesOf(s, rows), before, '(oj-t) the run wrote a pass the publication has');
+      // The cancelled pass of the removed lesson is nobody's to move at a publication (it is only let go of), so the run writes it, as a pass added by hand.
+      const written = before.map((shape, index) => (rows[index] === ofRemovedCalledOff ? 'tar:LEAD' : shape));
+      assert.deepEqual(await shapesOf(s, rows), written, '(oj-t) the run wrote a pass the publication has, or left one it never moves');
       assert.equal(await shapeOf(s, byHand.id), 'tar:LEAD', '(oj-t) the pass added by hand did not go');
       assert.equal(await awaits(s), true, '(oj-t) the run does not say that passes await the publication');
 
@@ -1029,6 +1034,8 @@ async function main(): Promise<void> {
       assert.deepEqual(await shapesOf(s, [calledOff!, decided!, untouched!]), ['tredje:LEAD', 'tredje:LEAD', 'tredje:LEAD']);
       assert.deepEqual(await shapesOf(s, [sameCalledOff!, sameUntouched!]), ['tar:LEAD', 'tar:LEAD']);
       assert.equal(await owner.calendarLesson.count({ where: { id: ofRemoved!.id } }), 0, '(oj-t) the removed lesson’s pass stands after the publication');
+      await takeBack(s, ofRemovedCalledOff!);
+      assert.equal(await shapeOf(s, ofRemovedCalledOff!.id), 'tar:LEAD', '(oj-t) the removed lesson’s cancelled pass came back to the teacher who left');
       assert.equal(await awaits(s), false);
     });
 
@@ -1103,6 +1110,49 @@ async function main(): Promise<void> {
       await masters.update(lesson.id, { teacherId: s.other } as never, s.admin);
       await ran(s);
       assert.deepEqual(await shapesOf(s, [early, late]), ['tredje:LEAD', 'slutar:LEAD'], '(oj-w) the later pass was judged by the publication of the handover’s date');
+    });
+
+    await check('(oj-x) Utkast: a cancelled pass of a removed lesson is left only when the publication can adopt it', async () => {
+      const s = await givenSchool(owner, 'x', DATE);
+      const kinds = ['again', 'parked', 'other-weeks'] as const;
+      const lessons = [];
+      for (const [index, kind] of kinds.entries()) lessons.push(await ownLesson(s, kind, 13 + index, s.leaving));
+      await inUtkast(s);
+      const passes = [];
+      for (const lesson of lessons) {
+        const [pass] = await comingRows(s, lesson);
+        await callOff(s, pass!);
+        passes.push(pass!);
+      }
+      for (const [index, kind] of kinds.entries()) {
+        const gone = lessons[index]!;
+        await masters.remove(gone.id, s.admin);
+        const otherWeeks = isoWeekNumber(passes[index]!.date) % 2 === 1 ? ('EVEN_WEEKS' as const) : ('ODD_WEEKS' as const);
+        await owner.masterLesson.create({
+          data: {
+            schoolId: s.schoolId, academicYearId: s.yearId, subjectId: gone.subjectId, studentGroupId: gone.studentGroupId, teacherId: s.other, roomId: gone.roomId, dayOfWeek: gone.dayOfWeek,
+            startTime: gone.startTime, endTime: gone.endTime, ...(kind === 'parked' ? { isParked: true } : kind === 'other-weeks' ? { recurrence: otherWeeks } : {}),
+          },
+        });
+      }
+      await ran(s);
+      assert.deepEqual(await shapesOf(s, passes), ['slutar:LEAD', 'tar:LEAD', 'tar:LEAD'], '(oj-x) the run');
+      await publish(s);
+      for (const pass of passes) await takeBack(s, pass);
+      assert.deepEqual(await shapesOf(s, passes), ['tredje:LEAD', 'tar:LEAD', 'tar:LEAD'], '(oj-x) after the publication and Ta tillbaka');
+    });
+
+    await check('(oj-y) Utkast: a co-teacher who holds a day, and whom the draft drops, is not moved by the publication, so the run moves them', async () => {
+      const s = await givenSchool(owner, 'y', DATE);
+      const lesson = await ownLesson(s, 'bild', 13, s.other, s.leaving);
+      await inUtkast(s);
+      const [held, plain] = await comingRows(s, lesson);
+      await away(s, s.other, held!, 'CO_TEACHER');
+      await masters.update(lesson.id, { coTeacherId: null } as never, s.admin);
+      await ran(s);
+      assert.deepEqual(await shapesOf(s, [held!, plain!]), ['tar:ASSISTANT', 'slutar:ASSISTANT+tredje:LEAD'], '(oj-y) the run');
+      await publish(s);
+      assert.deepEqual(await shapesOf(s, [held!, plain!]), ['tar:ASSISTANT', 'tredje:LEAD'], '(oj-y) after the publication');
     });
   } finally {
     hook = null;
