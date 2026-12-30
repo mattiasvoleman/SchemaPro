@@ -5,13 +5,14 @@ import {
   Logger,
   NotFoundException,
 } from '@nestjs/common';
+import { Role } from '../auth/enums/role.enum';
 import type { AuthenticatedUser } from '../auth/interfaces/authenticated-user.interface';
 import { PrismaService } from '../database/prisma.service';
 import { requireUserId } from '../common/utils/request-context';
 import { parseTimeString } from '../common/utils/time';
 import type { CreateAbsenceReportDto, CreateGuardianLinkDto } from './dto/family.dto';
-import { absenceReportRemoval, assertMayActForStudent, schoolIdOf, schoolToday } from './family-access';
-import { ABSENCE_ONLY_REPORTER, ABSENCE_REPORT_NOT_FOUND, GUARDIAN_LINK_NOT_FOUND, REQUEST_NOT_VALID } from '../common/problems';
+import { absenceReportRemoval, assertMayActForStudent, pupilIsOfAge, schoolIdOf, schoolToday } from './family-access';
+import { ABSENCE_ONLY_REPORTER, ABSENCE_REPORT_NOT_FOUND, FAMILY_PUPIL_NOT_OF_AGE, GUARDIAN_LINK_NOT_FOUND, REQUEST_NOT_VALID } from '../common/problems';
 
 /**
  * Guardian↔student links and guardian/adult-student absence reporting.
@@ -103,6 +104,11 @@ export class FamilyService {
     }
     return this.prisma.withRls(user, async (tx) => {
       await assertMayActForStudent(tx, dto.studentId, user);
+      // A pupil reports their own absence from the day they are of age (absence_reports_student_insert asks the same):
+      // said here as a 403 with a code, not as the database's 42501.
+      if (user.role === Role.STUDENT && !(await pupilIsOfAge(tx, dto.studentId))) {
+        throw new ForbiddenException({ message: 'Only the guardian and a pupil of age report absence.', code: FAMILY_PUPIL_NOT_OF_AGE });
+      }
       const schoolId = await schoolIdOf(tx, dto.studentId);
 
       const report = await tx.absenceReport.create({

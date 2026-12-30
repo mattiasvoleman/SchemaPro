@@ -137,6 +137,7 @@
       "EXTERNAL_BOOKING_NOT_FOUND": "The booking no longer exists.",
       "EXTERNAL_BOOKING_RULE_NO_DAYS": "The rule gives no days.",
       "FAMILY_NOT_GUARDIAN": "You are not a guardian of this student.",
+      "FAMILY_PUPIL_NOT_OF_AGE": "Only the guardian and a pupil of age report absence.",
       "FAMILY_ROLE_CANNOT_REPORT": "Your role cannot report absence.",
       "FAMILY_STUDENT_ONLY_SELF": "A student can only report absence for themselves.",
       "FIELD_WHOLE_MINUTES": "Give the time in whole minutes ({field}): the timetable does not count seconds.",

@@ -331,8 +331,9 @@ describe('FamilyService', () => {
       expect(tx.absenceReport.create).not.toHaveBeenCalled();
     });
 
-    it('lets a student report for themselves without a guardianship lookup', async () => {
+    it('lets a pupil of age report for themselves without a guardianship lookup', async () => {
       arrangeStudent();
+      tx.$queryRaw.mockResolvedValue([{ ofAge: true }]);
       const user = testUser({
         role: Role.STUDENT,
         userId: STUDENT_ID,
@@ -347,6 +348,33 @@ describe('FamilyService', () => {
           data: expect.objectContaining({ reportedById: STUDENT_ID }),
         }),
       );
+    });
+
+    it('refuses a pupil who is not of age, by the database’s answer, and writes nothing', async () => {
+      // The day itself is PupilAdultDates', which the pupil does not read: the database answers yes or no, and no for a
+      // pupil with no day on record (rls-policies.sql section 35 holds where the line goes).
+      arrangeStudent();
+      for (const answer of [[{ ofAge: false }], []]) {
+        tx.$queryRaw.mockResolvedValue(answer);
+        await expect(
+          service.createAbsenceReport(reportDto() as any, testUser({ role: Role.STUDENT, userId: STUDENT_ID, schoolId: SCHOOL_ID })),
+        ).rejects.toMatchObject({ status: 403, response: { code: 'FAMILY_PUPIL_NOT_OF_AGE' } });
+      }
+      const [strings, ...values] = tx.$queryRaw.mock.calls[0] as unknown as [TemplateStringsArray, ...unknown[]];
+      expect(strings.join('?')).toContain('app.leave_pupil_of_age(?::uuid)');
+      expect(values).toEqual([STUDENT_ID]);
+      expect(tx.absenceReport.create).not.toHaveBeenCalled();
+    });
+
+    it('asks no age of a guardian or an administrator', async () => {
+      arrangeStudent();
+      tx.guardianStudent.findFirst.mockResolvedValue({ id: LINK_ID });
+
+      await service.createAbsenceReport(reportDto() as any, guardianUser());
+      await service.createAbsenceReport(reportDto() as any, testUser());
+
+      expect(tx.$queryRaw).not.toHaveBeenCalled();
+      expect(tx.absenceReport.create).toHaveBeenCalledTimes(2);
     });
 
     it('forbids a student reporting for another student', async () => {

@@ -79,6 +79,24 @@ describe('Portal and platform surfaces (e2e)', () => {
         .expect(201);
     });
 
+    it('takes a pupil’s own report from the day they are of age, and refuses it before', async () => {
+      harness.tx['user']!['findUnique']!.mockResolvedValue({ schoolId: SCHOOL_ID });
+      harness.tx['absenceReport']!['create']!.mockResolvedValue({ id: RECORD_ID });
+      const earlier = harness.tx.$queryRaw.getMockImplementation();
+      const pupil = asUser({ role: 'STUDENT' as never, userId: STUDENT_ID, schoolId: SCHOOL_ID });
+      const send = (ofAge: boolean) => {
+        harness.tx.$queryRaw.mockImplementation(() => Promise.resolve([{ ofAge }]));
+        return request(http()).post('/api/v1/absence-reports').set('x-test-user', pupil).send({ studentId: STUDENT_ID, date: dateOnly(1), type: 'SICK' });
+      };
+
+      const refused = await send(false).expect(403);
+      expect(refused.body).toMatchObject({ code: 'FAMILY_PUPIL_NOT_OF_AGE' });
+      expect(harness.tx['absenceReport']!['create']).not.toHaveBeenCalled();
+      await send(true).expect(201);
+
+      if (earlier) harness.tx.$queryRaw.mockImplementation(earlier);
+    });
+
     it('rejects an absence type outside the three the form offers', async () => {
       await request(http())
         .post('/api/v1/absence-reports')
