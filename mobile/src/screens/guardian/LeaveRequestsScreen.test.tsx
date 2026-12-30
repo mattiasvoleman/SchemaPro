@@ -18,6 +18,7 @@
 import React from 'react';
 import { AccessibilityInfo, Alert, Platform } from 'react-native';
 import TestRenderer, { act } from 'react-test-renderer';
+import { DateButton } from '../../components/DateButton';
 import { translatorFor } from '../../i18n';
 import { ApiError } from '../../services/api';
 import type { ChildRow, LeaveConsentMine, LeaveConsentState, LeavePolicy, LeaveRequestRow } from '../../types';
@@ -98,8 +99,11 @@ const isHostOf = (node: Instance, name: string): boolean => (node.type as unknow
 const textOf = (node: Instance): string => [node.props.children].flat(Infinity).join('');
 const texts = (tree: Tree): string[] => tree.root.findAll((n) => isHostOf(n, 'Text')).map(textOf);
 const hasText = (tree: Tree, text: string): boolean => texts(tree).includes(text);
+// The form's fields in the order drawn: the two days, chosen by tapping, and what is typed.
 const fieldLabels = (tree: Tree): unknown[] =>
-  tree.root.findAll((n) => isHostOf(n, 'TextInput')).map((n) => n.props.accessibilityLabel);
+  tree.root
+    .findAll((n) => n.type === DateButton || isHostOf(n, 'TextInput'))
+    .map((n) => (n.type === DateButton ? n.props.label : n.props.accessibilityLabel));
 const fieldOf = (tree: Tree, label: string): Instance =>
   tree.root.find((n) => isHostOf(n, 'TextInput') && n.props.accessibilityLabel === label);
 
