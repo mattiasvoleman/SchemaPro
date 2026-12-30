@@ -452,6 +452,9 @@
           "404": {
             "$ref": "#/components/responses/NotFound"
           },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
+          },
           "429": {
             "$ref": "#/components/responses/TooManyRequests"
           },
@@ -36267,6 +36270,9 @@
             "format": "uuid"
           },
           "date": {
+            "type": "string"
+          },
+          "endDate": {
             "type": "string"
           },
           "startTime": {

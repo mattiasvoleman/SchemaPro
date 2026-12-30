@@ -32,8 +32,11 @@
     "none": "None",
     "error": "Something went wrong",
     "codes": {
+      "ABSENCE_ALREADY_REPORTED": "Every school day in the period is already reported.",
       "ABSENCE_ONLY_REPORTER": "Only the person who reported the absence can remove the report.",
       "ABSENCE_REPORT_NOT_FOUND": "The absence report no longer exists.",
+      "ABSENCE_REPORT_NO_SCHOOL_DAY": "There is no school day in the period.",
+      "ABSENCE_REPORT_TOO_LONG": "A report covers at most {max} school days. If the absence is planned and longer, apply for leave. If the child is still ill, report again.",
       "ABSENCE_STATS_TOO_SLOW": "The statistics took too long to work out just now. Try again in a moment, or choose a shorter period.",
       "ABSENCE_WATCH_LIMIT_NOT_FOUND": "That limit does not exist.",
       "ACADEMIC_YEAR_ENDS_TOO_LATE": "This school year continues into {name} and must end before it begins ({date}).",

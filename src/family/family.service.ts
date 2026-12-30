@@ -1,17 +1,41 @@
 import {
   BadRequestException,
+  ConflictException,
   ForbiddenException,
   Injectable,
   Logger,
   NotFoundException,
 } from '@nestjs/common';
+import type { Prisma } from '@prisma/client';
 import type { AuthenticatedUser } from '../auth/interfaces/authenticated-user.interface';
 import { PrismaService } from '../database/prisma.service';
 import { requireUserId } from '../common/utils/request-context';
 import { parseTimeString } from '../common/utils/time';
+import { parseUtcDate, toDateString } from '../calendar/publish-days';
+import { readSchoolDayBasis, schoolDaysOf } from './school-days';
 import type { CreateAbsenceReportDto, CreateGuardianLinkDto } from './dto/family.dto';
 import { absenceReportRemoval, assertMayActForStudent, schoolIdOf, schoolToday } from './family-access';
-import { ABSENCE_ONLY_REPORTER, ABSENCE_REPORT_NOT_FOUND, GUARDIAN_LINK_NOT_FOUND, REQUEST_NOT_VALID } from '../common/problems';
+import {
+  ABSENCE_ALREADY_REPORTED,
+  ABSENCE_ONLY_REPORTER,
+  ABSENCE_REPORT_NOT_FOUND,
+  ABSENCE_REPORT_NO_SCHOOL_DAY,
+  ABSENCE_REPORT_TOO_LONG,
+  GUARDIAN_LINK_NOT_FOUND,
+  REQUEST_NOT_VALID,
+} from '../common/problems';
+
+/** The most school days one absence report covers (A1); a longer planned absence is a leave request. */
+export const ABSENCE_REPORT_SCHOOL_DAYS_MAX = 5;
+/** The most calendar days from its first to its last, both counted: five school days around the longest lov of a term. */
+export const ABSENCE_REPORT_SPAN_DAYS_MAX = 31;
+
+const tooLong = (): BadRequestException =>
+  new BadRequestException({
+    message: 'An absence report covers at most five school days; a longer planned absence is a leave request.',
+    code: ABSENCE_REPORT_TOO_LONG,
+    params: { max: ABSENCE_REPORT_SCHOOL_DAYS_MAX },
+  });
 
 /**
  * Guardian↔student links and guardian/adult-student absence reporting.
@@ -101,9 +125,19 @@ export class FamilyService {
     if (dto.startTime !== undefined && dto.endTime !== undefined && dto.endTime <= dto.startTime) {
       throw new BadRequestException({ message: 'endTime must be after startTime.', code: REQUEST_NOT_VALID, params: { reason: 'ENDTIME_MUST_BE_AFTER_STARTTIME' } });
     }
+    const until = dto.endDate ?? dto.date;
+    if (until < dto.date) {
+      throw new BadRequestException({ message: 'endDate must not be before date.', code: REQUEST_NOT_VALID, params: { reason: 'ENDDATE_MUST_NOT_BE_BEFORE_DATE' } });
+    }
+    const several = until > dto.date;
+    if (several && dto.startTime !== undefined) {
+      throw new BadRequestException({ message: 'startTime and endTime are one date’s: a report of several days is of whole days.', code: REQUEST_NOT_VALID, params: { reason: 'PART_OF_DAY_IS_ONE_DATE' } });
+    }
+    if (several && (parseUtcDate(until).getTime() - parseUtcDate(dto.date).getTime()) / 86_400_000 >= ABSENCE_REPORT_SPAN_DAYS_MAX) throw tooLong();
     return this.prisma.withRls(user, async (tx) => {
       await assertMayActForStudent(tx, dto.studentId, user);
       const schoolId = await schoolIdOf(tx, dto.studentId);
+      if (several) return this.createForSchoolDays(tx, schoolId, reportedById, dto, until);
 
       const report = await tx.absenceReport.create({
         data: {
@@ -121,6 +155,34 @@ export class FamilyService {
       this.logger.log(`Absence reported [report=${report.id}]`);
       return report;
     });
+  }
+
+  /**
+   * A row for each school day of the pupil from dto.date to `until`, as the register reads them (a report is one date's). Weekends and lov are no school days, and a day
+   * that already has a full-day report is left as it is and named. The answer is the first day's row, with the days written and the days left.
+   */
+  private async createForSchoolDays(tx: Prisma.TransactionClient, schoolId: string, reportedById: string, dto: CreateAbsenceReportDto, until: string) {
+    const days = schoolDaysOf(await readSchoolDayBasis(tx, schoolId, dto.studentId, dto.date, until), dto.date, until);
+    if (days.length === 0) {
+      throw new BadRequestException({ message: 'There is no school day in the period.', code: ABSENCE_REPORT_NO_SCHOOL_DAY });
+    }
+    if (days.length > ABSENCE_REPORT_SCHOOL_DAYS_MAX) throw tooLong();
+    const reported = await tx.absenceReport.findMany({
+      where: { studentId: dto.studentId, date: { in: days.map(parseUtcDate) }, startTime: null },
+      select: { date: true },
+    });
+    const alreadyReported = days.filter((day) => reported.some((row) => toDateString(row.date) === day));
+    const dates = days.filter((day) => !alreadyReported.includes(day));
+    if (dates.length === 0) {
+      throw new ConflictException({ message: 'Every school day of the period is already reported.', code: ABSENCE_ALREADY_REPORTED });
+    }
+    const rows = await tx.absenceReport.createManyAndReturn({
+      data: dates.map((day) => ({ schoolId, studentId: dto.studentId, reportedById, date: parseUtcDate(day), type: dto.type, note: dto.note ?? null })),
+      select: { id: true, studentId: true, date: true },
+    });
+    const first = rows.find((row) => toDateString(row.date) === dates[0])!;
+    this.logger.log(`Absence reported [report=${first.id} days=${dates.length}]`);
+    return { ...first, dates, alreadyReported };
   }
 
   async removeAbsenceReport(id: string, user: AuthenticatedUser) {
