@@ -12,7 +12,8 @@ jest.mock('./publication-gates.reader', () => ({
   clashPeopleOf: jest.fn(async () => ({ studentGroupOf: [], memberships: [], halves: [] })),
 }));
 
-const RANGE: ParkedClashRange = { academicYearId: 'year', from: '2096-08-13', to: '2097-06-11', now: new Date('2096-08-01T00:00:00.000Z') };
+const USER = { schoolId: 'school' } as AuthenticatedUser;
+const RANGE: ParkedClashRange = { schoolId: 'school', academicYearId: 'year', from: '2096-08-13', to: '2097-06-11', now: new Date('2096-08-01T00:00:00.000Z') };
 const MONDAY = '2096-08-13';
 const NEXT_MONDAY = '2096-08-20';
 const TUESDAY = '2096-08-14';
@@ -66,7 +67,7 @@ function answerOf(pairs: Pair[]): MeetingLine[] {
   ];
 }
 
-const find = (pairs: Pair[]) => parkedClashFinding({ $queryRaw: jest.fn(async () => answerOf(pairs)) } as unknown as PrismaClient, {} as AuthenticatedUser, RANGE);
+const find = (pairs: Pair[]) => parkedClashFinding({ $queryRaw: jest.fn(async () => answerOf(pairs)) } as unknown as PrismaClient, USER, RANGE);
 /** 'Elever mån 2 2096-08-13': the way, the weekday, the number of days and the first of them. */
 const lines = async (pairs: Pair[]) =>
   (await find(pairs)).entries!.map((entry) => entry.label.replace(/^(\S+).*, (\S+)(?: \d\d:\d\d–\d\d:\d\d)?, (\d+) dag(?:ar)? fr\.o\.m\. (.*)$/, '$1 $2 $3 $4'));
@@ -80,7 +81,7 @@ describe('parkedClashFinding', () => {
   it('says nothing, and reads nobody, where no pair came back, whatever rows the answer names', async () => {
     await expect(find([])).resolves.toEqual({ code: 'PUB_PARKED_CLASHES', count: 0 });
     const alone = { $queryRaw: jest.fn(async () => [{ key: 'k', body: parked(), parkedKey: null, otherKey: null, roomKeys: null, weekday: null, dates: null }]) };
-    await expect(parkedClashFinding(alone as unknown as PrismaClient, {} as AuthenticatedUser, RANGE)).resolves.toEqual({ code: 'PUB_PARKED_CLASHES', count: 0 });
+    await expect(parkedClashFinding(alone as unknown as PrismaClient, USER, RANGE)).resolves.toEqual({ code: 'PUB_PARKED_CLASHES', count: 0 });
     expect(clashPeopleOf).not.toHaveBeenCalled();
   });
 
@@ -178,13 +179,13 @@ describe('parkedRowsMet', () => {
     return { query, tx: { $queryRaw: query } as unknown as PrismaClient };
   };
   const asked = { academicYearId: YEAR, movedLessonIds: [MOVED] };
-  const met = (pairs: Pair[]) => parkedRowsMet(reading(answerOf(pairs)).tx, {} as AuthenticatedUser, asked);
+  const met = (pairs: Pair[]) => parkedRowsMet(reading(answerOf(pairs)).tx, USER, asked);
 
   beforeEach(() => jest.mocked(clashPeopleOf).mockClear());
 
   it('asks the statement about the moved lessons only, and reads nobody where no pair came back', async () => {
     const { query, tx } = reading([]);
-    await expect(parkedRowsMet(tx, {} as AuthenticatedUser, asked)).resolves.toEqual([]);
+    await expect(parkedRowsMet(tx, USER, asked)).resolves.toEqual([]);
     expect(query).toHaveBeenCalledTimes(1);
     expect(query.mock.calls[0]![0].values).toContainEqual([MOVED]);
     expect(clashPeopleOf).not.toHaveBeenCalled();
@@ -217,7 +218,7 @@ describe('parkedRowsMet', () => {
   it('names two parked lessons in the order of their names, and hands the warnings alone to the answer of one move', async () => {
     const wood = row('slojd', { parked: true, subjectName: 'Slöjd' });
     const { tx } = reading(answerOf([pair(wood, moved()), pair(parked(), moved())]));
-    const warnings = await parkedRowsWarnings(tx, {} as AuthenticatedUser, asked);
+    const warnings = await parkedRowsWarnings(tx, USER, asked);
     expect(warnings.map((warning) => [warning.code, warning.params.lesson])).toEqual([
       ['PARKED_ROWS_MET', 'Idrott · 7A'],
       ['PARKED_ROWS_MET', 'Slöjd · 7A'],

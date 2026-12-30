@@ -378,7 +378,7 @@ async function main(): Promise<void> {
       const { s, idrott, ma } = await twoLessons('k', 'DIRECT');
       await park(s, idrott);
       await move(s, ma, slot(1, '08:00', '09:00'));
-      const year = { academicYearId: s.yearId, from: YEAR_START, to: YEAR_END, now: new Date() };
+      const year = { schoolId: s.schoolId, academicYearId: s.yearId, from: YEAR_START, to: YEAR_END, now: new Date() };
       const daysWith = async (range: typeof year) => {
         const found = await api.withRls(s.admin, (tx) => parkedClashFinding(tx as never, s.admin, range));
         return found.count === 0 ? 0 : Number(/(\d+) dag/.exec(found.entries![0]!.label)![1]);

@@ -1068,7 +1068,7 @@ export class PublicationsService {
   /** PUB_PARKED_CLASHES (parked-clashes.ts), asked only of a year with a lesson parked by hand: a school that parks none sends no statement for it. */
   private async parkedClashes(tx: PrismaClient, user: AuthenticatedUser, context: PublishContext): Promise<GateFinding[]> {
     if (!context.lessons.some((lesson) => lesson.isParked)) return [];
-    const range = { academicYearId: context.year.id, from: context.validFrom, to: context.validTo, now: new Date() };
+    const range = { schoolId: context.schoolId, academicYearId: context.year.id, from: context.validFrom, to: context.validTo, now: new Date() };
     return [await parkedClashFinding(tx, user, range)];
   }
 

@@ -1,5 +1,6 @@
 import { Prisma, type PrismaClient } from '@prisma/client';
 import type { AuthenticatedUser } from '../auth/interfaces/authenticated-user.interface';
+import { requireSchoolId } from '../common/utils/request-context';
 import { yearClashes, type YearClashKind } from '../common/year-clashes';
 import type { GateFinding } from './publication-gates';
 import { clashPeopleOf, KIND_LABEL, WEEKDAY } from './publication-gates.reader';
@@ -49,6 +50,7 @@ export interface MeetingLine {
 }
 
 export interface ParkedClashRange {
+  schoolId: string;
   academicYearId: string;
   /** The publication's days. */
   from: string;
@@ -61,19 +63,25 @@ export interface ParkedClashRange {
  * the days they stand on (a year of 300 parked lessons and 30 classes is hundreds of thousands of meetings), so what a row is comes back once and each pair's days as one string.
  * No step joins one of the statement's own parts to another: the planner takes them for small and loops over one for every line of the other (nine minutes for 50 parked lessons, measured). What belongs to a
  * row is looked up by its key, and what belongs to the parked row is carried along its partition.
+ * The parked lessons' own rows are fetched post by post behind OFFSET 0: with the dates and the clock beside the school's condition the planner intersected the post's index with the school's time index once for
+ * every parked lesson, and read all the school's coming lessons that many times over.
  * With `among`, only the parked rows that a row of these lessons meets are asked about, and only their pairs with those rows are answered. Every other row at those times is still read: a shared room's seats
  * are counted over all of them.
+ * The moved lessons' rows are fetched by their posts alone (OFFSET 0): correlated to the parked row they were looked for once per parked row, through every school's lessons of that day.
  */
 export const readMeetings = (tx: PrismaClient, range: ParkedClashRange, among?: readonly string[]): Promise<MeetingLine[]> =>
   tx.$queryRaw<MeetingLine[]>(Prisma.sql`
     WITH parked AS (
       SELECT c."schoolId", c.id, c."date", c."startsAt", c."endsAt", sc.timezone
-      FROM "CalendarLessons" c
-      JOIN "MasterLessons" m ON m.id = c."masterLessonId"
+      FROM "MasterLessons" m
+      CROSS JOIN LATERAL (
+        SELECT l."schoolId", l.id, l."date", l."startsAt", l."endsAt", l.status FROM "CalendarLessons" l WHERE l."schoolId" = ${range.schoolId}::uuid AND l."masterLessonId" = m.id OFFSET 0
+      ) c
       JOIN "Schools" sc ON sc.id = c."schoolId"
       WHERE m."academicYearId" = ${range.academicYearId}::uuid AND m."isParked" AND c.status <> 'CANCELLED'
         AND c."date" BETWEEN ${range.from}::date AND ${range.to}::date AND c."startsAt" > ${range.now}
-        ${among ? Prisma.sql`AND EXISTS (SELECT 1 FROM "CalendarLessons" mv WHERE mv."masterLessonId" = ANY(${[...among]}::uuid[]) AND mv."date" = c."date" AND mv."startsAt" < c."endsAt" AND mv."endsAt" > c."startsAt" AND mv.status <> 'CANCELLED')` : Prisma.empty}
+        ${among ? Prisma.sql`AND EXISTS (SELECT 1 FROM (SELECT l."date", l."startsAt", l."endsAt" FROM "CalendarLessons" l WHERE l."masterLessonId" = ANY(${[...among]}::uuid[]) AND l.status <> 'CANCELLED' OFFSET 0) mv
+          WHERE mv."date" = c."date" AND mv."startsAt" < c."endsAt" AND mv."endsAt" > c."startsAt")` : Prisma.empty}
     ),
     met AS (
       SELECT o.id, o."date", o."masterLessonId", o."subjectId", o."studentGroupId", o."roomId", o."startsAt", o."endsAt", array_agg(p.id) AS "parkedIds", min(p.timezone) AS timezone
@@ -225,7 +233,7 @@ export interface ParkedRowsMet {
  * way of clashing, over all its days. Never a refusal. A caller asks only where the move changed a published row.
  */
 export async function parkedRowsMet(tx: PrismaClient, user: AuthenticatedUser, of: { academicYearId: string; movedLessonIds: readonly string[] }): Promise<ParkedRowsMet[]> {
-  const range = { academicYearId: of.academicYearId, from: '1900-01-01', to: '9999-12-31', now: new Date() };
+  const range = { schoolId: requireSchoolId(user), academicYearId: of.academicYearId, from: '1900-01-01', to: '9999-12-31', now: new Date() };
   const pairs = await parkedPairs(tx, user, of.academicYearId, await readMeetings(tx, range, of.movedLessonIds));
   const byParked = new Map<string, { kind: YearClashKind; parked: MeetingRow; moved: MeetingRow; dates: Set<string> }>();
   for (const { kind, parked, other, dates } of pairs) {
