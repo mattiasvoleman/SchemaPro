@@ -593,6 +593,9 @@ interface StayWrite {
   id: string;
   roomId: string | null;
   movedFromRoomId: string | null;
+  /** Whether the rule changes the room, and the room before the move; where it does not, the row keeps what it holds at the write, so that a room changed for the day meanwhile stands. */
+  newRoom: boolean;
+  newOriginRoom: boolean;
   closure: 'teacher' | 'room' | null;
   keeps: boolean;
 }
@@ -705,15 +708,16 @@ async function writeStayed(tx: PrismaClient, rows: readonly StayWrite[], kept: s
     const notes = chunk.map((row) => (row.closure === null ? null : row.closure === 'teacher' ? PUBLISH_NOTE_TEACHER_UNAVAILABLE : PUBLISH_NOTE_ROOM_UNAVAILABLE));
     await tx.$executeRaw(Prisma.sql`
       UPDATE "CalendarLessons" c
-         SET "roomId" = NULLIF(v."roomId", '')::uuid,
-             "movedFromRoomId" = NULLIF(v."originRoomId", '')::uuid,
+         SET "roomId" = CASE WHEN v."newRoom" THEN NULLIF(v."roomId", '')::uuid ELSE c."roomId" END,
+             "movedFromRoomId" = CASE WHEN v."newOriginRoom" THEN NULLIF(v."originRoomId", '')::uuid ELSE c."movedFromRoomId" END,
              "status" = CASE WHEN v."cause" IS NULL THEN c."status" ELSE 'CANCELLED'::"LessonStatus" END,
              "note" = CASE WHEN v."cause" IS NULL THEN c."note" ELSE v."note" END,
              "cancelCause" = CASE WHEN v."cause" IS NULL THEN c."cancelCause" ELSE v."cause"::"LessonCancelCause" END,
              "teachersWhenLeft" = CASE WHEN v."keeps" THEN ${kept}::jsonb ELSE c."teachersWhenLeft" END,
              "updatedAt" = ${stamp}::timestamptz
-        FROM unnest(${ids}::uuid[], ${rooms}::text[], ${originRooms}::text[], ${causes}::text[], ${notes}::text[], ${chunk.map((row) => row.keeps)}::boolean[])
-             AS v("id", "roomId", "originRoomId", "cause", "note", "keeps")
+        FROM unnest(${ids}::uuid[], ${rooms}::text[], ${originRooms}::text[], ${causes}::text[], ${notes}::text[], ${chunk.map((row) => row.keeps)}::boolean[],
+                    ${chunk.map((row) => row.newRoom)}::boolean[], ${chunk.map((row) => row.newOriginRoom)}::boolean[])
+             AS v("id", "roomId", "originRoomId", "cause", "note", "keeps", "newRoom", "newOriginRoom")
        WHERE c."id" = ANY(${ids}::uuid[]) AND c."id" = v."id"
     `);
   }
@@ -898,7 +902,8 @@ export async function propagateTemplateChange(
     }
     if (verdict?.kind === 'STAYS') {
       const row = calendarLesson as PublishRow & MarkedRow;
-      const roomChanges = verdict.roomId !== (row.roomId ?? null) || verdict.movedFromRoomId !== (row.movedFromRoomId ?? null);
+      const newRoom = verdict.roomId !== (row.roomId ?? null);
+      const newOriginRoom = verdict.movedFromRoomId !== (row.movedFromRoomId ?? null);
       let closure: 'teacher' | 'room' | null = null;
       let taught = false;
       if (publishing) {
@@ -916,11 +921,13 @@ export async function propagateTemplateChange(
         // writeTeachersOfEdit writes the lead on it, as on every row the edit moves.
         taught = after.teacherId !== before.teacherId;
       }
-      if (roomChanges || closure !== null || taught) {
+      if (newRoom || newOriginRoom || closure !== null || taught) {
         stays.push({
           id: row.id,
           roomId: verdict.roomId,
           movedFromRoomId: verdict.movedFromRoomId,
+          newRoom,
+          newOriginRoom,
           closure,
           keeps: closure !== null && !row.teachers.some((teacher) => teacher.role === 'SUBSTITUTE'),
         });

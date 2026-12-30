@@ -1087,6 +1087,31 @@ describe("propagateTemplateChange, 'publish' with the rows read ahead", () => {
     expect(tx['calendarLesson']!['deleteMany']).toHaveBeenCalledWith({ where: { id: { in: ['r1'] } } });
   });
 
+  it('writes on a moved row that stays only the rooms the rule changes: the room of the day is left to the row, so that one changed meanwhile stands', async () => {
+    // Moved from Tuesday 10:00 (the lesson's place in `after` on a Tuesday) to Thursday, given a room for the day; only the room it left follows the lesson's.
+    const moved = row('moved', '2096-10-11', {
+      roomId: 'room-day',
+      movedFromDate: day('2096-10-09'),
+      movedFromStartsAt: new Date('2096-10-09T08:00:00.000Z'),
+      movedFromEndsAt: new Date('2096-10-09T09:00:00.000Z'),
+      movedFromRoomId: OLD_ROOM,
+    });
+    await propagateTemplateChange(tx as unknown as PrismaClient, before, { ...after, dayOfWeek: 2 }, {
+      timezone: 'Europe/Stockholm',
+      schoolId: 'school',
+      mode: 'publish',
+      range: { from: '2096-10-08', to: '2096-10-31' },
+      landing: landing(),
+      now: new Date('2096-10-08T00:00:00.000Z'),
+      ahead: [moved],
+    });
+
+    const [query] = (tx.$executeRaw.mock.calls as unknown as Array<[{ strings: string[]; values: unknown[] }]>).find(([sql]) => sql.strings.join('?').includes('v."newRoom"'))!;
+    expect(query.strings.join('?')).toContain('CASE WHEN v."newRoom" THEN NULLIF(v."roomId", \'\')::uuid ELSE c."roomId" END');
+    // keeps, newRoom and newOriginRoom, before the ids of the WHERE.
+    expect(query.values.slice(-4, -1)).toEqual([[false], [false], [true]]);
+  });
+
   it('carries no row that has begun since it was read, and none that cannot be carried', async () => {
     const result = await run(tx, [row('begun', '2096-10-09', { startsAt: new Date('2020-01-07T07:00:00.000Z') }), row('cancelled', '2096-10-16', { reconcilable: false })]);
     expect(result).toMatchObject({ moved: 0, removed: 0 });

@@ -9804,8 +9804,12 @@ The class teacher's published move writes them. Whatever has to know that a less
 
 1. The weekday, start and end it was moved from are still the lesson's: it keeps its day, its hours and the columns. A new room reaches it only if it stands in the lesson's old room, and `movedFromRoomId` likewise; teachers follow as on any lesson.
 2. Otherwise it goes to the lesson's new place in the week it was moved **from**, and the columns are cleared.
-3. If that place has passed, or a publication may not write its date, it stays where it is, still moved.
+3. If that place has passed, or a publication may not write its date (it lies outside the part of the year being published), it stays where it is, still moved.
 4. If the lesson has no day that week any more (its weeks, its first or last date, a lov), it is taken as any other lesson would be, and counted as day work that is lost.
+
+In a publication a moved lesson that stays is also asked about its **own** date, as any date the publication writes: in a lov or a closed class it is taken, and where the teacher or the room is blocked then it is cancelled. This happens only to lessons the publication writes anyway.
+
+**Known limit.** The dates point 3 lets a publication write are those of the published part (segment) the row stands in, not the window of the publication. A lesson moved to another week across two published parts therefore stays even when the whole year is published, and keeps an hour the grundschema may no longer have. Only the class teacher's occasion move takes a lesson to another week.
 
 A change that moves nothing on a lesson that has drifted from its template (`onlyDrift`) is as before. A cancellation that is taken back leaves a lesson that stays in the room it was cancelled in, and a publication lays no second lesson on the day one was moved from, nor on the grundschema's weekday of that week.
 
@@ -9829,4 +9833,4 @@ Revert the API first. The moved lessons keep their new hours, and the reverted A
 
 ### 65.4 Tests
 
-`scripts/test/probe-klasslarare.ts` (kl-y, kl-z), through the services and a real database, in a database job: a move, a second one, back, a new publication over the week, the migration's own statements and query (read from the file), the deleted room and the check; a change of room on a lesson moved to another day. In the same jobs, one for each path that writes or reads the columns beyond that: `probe-pass-foljer.ts` (pf-V: a change of the grundschema and a publication, and a moved lesson that is cancelled or given a vikarie and released; pf-W and pf-M: the four cases of the rule above on a Direct school and on a Utkast school, a restore, a cancellation that is taken back, the publication's window), `probe-utkast-antagande.ts` (tv) and `probe-aterstallning-direkt.ts` (t14b, t14c). `src/calendar/moved-from.spec.ts`.
+`scripts/test/probe-klasslarare.ts` (kl-y, kl-z), through the services and a real database, in a database job: a move, a second one, back, a new publication over the week, the migration's own statements and query (read from the file), the deleted room and the check; a change of room on a lesson moved to another day. In the same jobs, one for each path that writes or reads the columns beyond that: `probe-pass-foljer.ts` (pf-V: a change of the grundschema and a publication, and a moved lesson that is cancelled or given a vikarie and released; pf-W and pf-M: the four cases of the rule above on a Direct school and on a Utkast school, a restore, a cancellation that is taken back and judged by the template published for the day the lesson was moved from, the publication's window, a room of the day saved while the lesson is changed, the room a lesson that goes back gets), `probe-utkast-antagande.ts` (tv) and `probe-aterstallning-direkt.ts` (t14b, t14c). `src/calendar/moved-from.spec.ts`.

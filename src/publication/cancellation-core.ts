@@ -542,6 +542,9 @@ export async function placeCandidates(tx: PrismaClient, schoolId: string, row: B
     row.academicYearId,
     candidates.map((entry) => entry.calendarLesson),
   );
+  // A lesson moved for its date is judged in the week it was moved FROM (movedRowUnder), so the published template of that week answers for it, not that of the week it stands in.
+  const moved = candidates.flatMap(({ calendarLesson: c }) => (c.movedFromDate ? [{ id: c.id, masterLessonId: c.masterLessonId, date: c.movedFromDate }] : []));
+  for (const [id, template] of await publishedTemplates(tx, schoolId, row.academicYearId, moved)) if (template) templates.set(id, template);
   // A DIRECT edit of the template since the batch moved only the rows it could carry (the SCHEDULED ones), and wrote no row where
   // the cancelled one stood in the way: a lesson whose template moved and whose new day has no row is the class's lesson that
   // week, and it goes to the template's slot (relocation) instead of being deleted with the old one.
