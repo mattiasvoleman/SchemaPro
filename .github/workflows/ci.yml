@@ -1008,6 +1008,15 @@ jobs:
           PROBE_OWNER_URL: postgresql://postgres:postgres_local@localhost:5432/schemapro
         run: npx ts-node --transpile-only scripts/test/probe-dubbelbokning.ts
 
+      # En lektion flyttad för dagen (V1b, DayMoveService): the move keeps the pass, its register, homework and substitute; two moves keep the origin and Flytta tillbaka empties it;
+      # two writes at once, of one pass and of two passes into one hour and room, let one through; every stop and refusal; ramtid and lunch passed only when accepted; a new
+      # publication and a restore keep the move, and what stands against a moved lesson where it is (moved-stops). As the API role; it builds its own schools and a huvudman (slug probe-dagsflytt-*) and drops them.
+      - name: Dagsflytt probe
+        env:
+          DATABASE_URL: postgresql://app_authenticated:app_authenticated_local@localhost:5432/schemapro?schema=public&connection_limit=4
+          PROBE_OWNER_URL: postgresql://postgres:postgres_local@localhost:5432/schemapro
+        run: npx ts-node --transpile-only scripts/test/probe-dagsflytt.ts
+
       # Fråga motorns dom and Lägg det som går with and without a write batch (E7a, write-batch.ts, g611 patch 04): the same question and the same proposal on seeded
       # schools built to refuse in the ways the batch reads (the probe asks for every way only from 100 worlds, so 12 do not promise each), card by card with the reasons in order; a change in the same transaction after the question is seen (the batch
       # ends), and another transaction's commit is seen by the next question. 12 worlds here (the probe's default is 40). In this half because it is the shorter one (#619). It drops its schools.
