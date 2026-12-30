@@ -423,7 +423,7 @@ async function main(): Promise<void> {
       for (const row of rows) out.push([row.id, await (mode === 'scope' ? engine : facit).evaluate(tx, row, { ...(forTeacher ? { forTeacher: true } : {}), ...(scope ? { scope } : {}) })]);
       return out;
     });
-  /** A verdict with its clashes in a fixed order: the clash rule reads rows with no ORDER BY, and says what it found in the order it found it. */
+  /** A verdict with its clashes in a fixed order: the clash rule reads the template with no ORDER BY, and says what it found in the order it found it. A date's lessons are read in one order (DATE_LESSON_ORDER). */
   const normal = (verdict: unknown): unknown => {
     const v = verdict as { state: string; conflicts?: unknown[] };
     return v.conflicts ? { ...v, conflicts: [...v.conflicts].map((c) => JSON.stringify(c)).sort() } : v;
