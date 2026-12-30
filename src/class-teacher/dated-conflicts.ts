@@ -115,6 +115,12 @@ export const DATE_LESSON_SELECT = {
 export type DateLessonRow = Prisma.CalendarLessonGetPayload<{ select: typeof DATE_LESSON_SELECT }>;
 
 /**
+ * The order a date's lessons are read in, whoever reads them. Two lessons of a class that begin at the same time are one clash of a kind to the reader, named by the first of them (`add`):
+ * read in no order, the same draft could be told one of them alone and the other in the list.
+ */
+export const DATE_LESSON_ORDER = [{ startsAt: 'asc' }, { endsAt: 'asc' }, { id: 'asc' }] satisfies Prisma.CalendarLessonOrderByWithRelationInput[];
+
+/**
  * Where `datedConflicts` takes its facts from. The rule has ONE body; only where each fact comes from differs. `directReadsOf` answers every one with the statement the rule has always
  * sent, for one placement. The klasslärare's list of waiting drafts (evaluate-scope.ts) answers them from reads made once for all of its drafts: the same rows, filtered to what this
  * placement would have asked for.
@@ -138,6 +144,7 @@ export const directReadsOf = (tx: PrismaClient, schoolId: string): DatedReads =>
     tx.calendarLesson.findMany({
       where: { schoolId, id: { not: lessonId }, date: dateOf(date), status: { in: ['SCHEDULED', 'COMPLETED'] } },
       select: DATE_LESSON_SELECT,
+      orderBy: DATE_LESSON_ORDER,
     }),
   roomIsBooked: async (roomId, startsAt, endsAt) =>
     Boolean(
