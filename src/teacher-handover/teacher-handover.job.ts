@@ -33,6 +33,7 @@ import { lockYearForRegeneration, SCHEDULE_BUSY } from '../optimization/regenera
 import { directReachUnanswered, mustAsk, readDirectReachFacts } from '../publication/direct-reach';
 import { isLockTimeout, publishModeOf, PUBLISH_IN_PROGRESS, type PublishMode } from '../publication/publish-mode';
 import { handoverHash } from './handover-hash';
+import { WRITTEN_KINDS } from './handover-plan';
 import { HandoverStartDto } from './dto/handover-preview.dto';
 import { TeacherHandoverService, HANDOVER_PREVIEW_TIMEOUT_MS, type HandoverPreview } from './teacher-handover.service';
 import { rowFailureOf, TEACHER_HANDOVER_ABANDONED, TEACHER_HANDOVER_ERRORS, TEACHER_HANDOVER_INTERRUPTED } from './teacher-handover.codes';
@@ -71,7 +72,6 @@ const EARLIER_LISTED = 20;
 /** The things left that the view lists by name; the counts are of them all. */
 const LEFT_LISTED = 200;
 
-const WRITTEN_KINDS = ['POST', 'LESSON', 'CALENDAR_ROW'];
 /** What the handover did not move, and what *Ångra allt* could not put back: the run's view lists one of them. */
 const HANDOVER_LEFT_KINDS = ['POST_LEFT', 'LESSON_LEFT', 'CALENDAR_ROW_LEFT'];
 const UNDO_LEFT_KINDS = ['UNDO_LEFT'];
@@ -342,7 +342,7 @@ export class TeacherHandoverJobService implements OnModuleDestroy {
         if (row.fromTeacherId === null) throw personGone('FROM');
         if (row.toTeacherId === null) throw personGone('TO');
         if (row.undoStartedAt === null) {
-          if ((await tx.teacherHandoverItem.count({ where: { handoverId: runId, kind: { in: WRITTEN_KINDS } } })) === 0) throw notUndoable('NOTHING_WRITTEN');
+          if ((await tx.teacherHandoverItem.count({ where: { handoverId: runId, kind: { in: [...WRITTEN_KINDS] } } })) === 0) throw notUndoable('NOTHING_WRITTEN');
           if (await this.tooLate(tx, schoolId, row)) throw notUndoable('TOO_LATE');
         }
         // Also for an undo that fell: a handover made since holds posts this one has not yet put back, and finishing it would write over that one.
@@ -392,7 +392,7 @@ export class TeacherHandoverJobService implements OnModuleDestroy {
         others.length === 0
           ? []
           : (
-              await tx.teacherHandoverItem.groupBy({ by: ['handoverId'], where: { handoverId: { in: others.map((other) => other.id) }, kind: { in: WRITTEN_KINDS } } })
+              await tx.teacherHandoverItem.groupBy({ by: ['handoverId'], where: { handoverId: { in: others.map((other) => other.id) }, kind: { in: [...WRITTEN_KINDS] } } })
             ).map((group) => group.handoverId),
       );
       const standing = others.map((other) => ({ row: other, ...standingOf(other, other.id === newest, wrote.has(other.id), today) }));
@@ -915,7 +915,7 @@ export class TeacherHandoverJobService implements OnModuleDestroy {
    */
   private async tellTeachers(tx: PrismaClient, run: HandoverRun, direction: 'HANDOVER' | 'UNDO'): Promise<void> {
     const kind = direction === 'UNDO' ? 'TOLD_UNDO' : 'TOLD_HANDOVER';
-    const items = (await tx.teacherHandoverItem.findMany({ where: { handoverId: run.runId, kind: { in: WRITTEN_KINDS } }, select: { kind: true, refId: true, newRefId: true, wrote: true } })).filter(
+    const items = (await tx.teacherHandoverItem.findMany({ where: { handoverId: run.runId, kind: { in: [...WRITTEN_KINDS] } }, select: { kind: true, refId: true, newRefId: true, wrote: true } })).filter(
       (item) => direction === 'HANDOVER' || (item.wrote as { u?: boolean }).u === true,
     );
     const before = await tx.teacherHandoverItem.findFirst({ where: { handoverId: run.runId, kind }, select: { id: true, wrote: true } });

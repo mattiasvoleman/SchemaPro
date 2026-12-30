@@ -4,10 +4,13 @@ import type { RemovedTeacher } from './cover-decisions';
 /**
  * "ÅNGRA" ON A PASS THAT KEPT ITS LESSON'S TEACHERS (publication/held-passes.ts).
  *
- * THE RULE: with every decision undone and the pass reinstated, it has the teachers a pass without decisions would have had: its lesson's of now, and whoever was given for that day.
- * So a decision marks whose place it took (markOwn). A marked place is never theirs again for having been taken: it is whoever has that role of the lesson now, and they themselves
- * get the role the lesson gives them now, if it gives any. Somebody unmarked was given for the day and comes back as they were; on a decision older than the mark, whom the pass kept
- * for the role stands in for it. The same whether the pass stays locked or is released.
+ * THE RULE: with every decision undone and the pass reinstated, it has the teachers a pass without decisions would have had: its lesson's of now.
+ * So the place of a lead or a co-teacher of a lesson of the grundschema is nobody's for having been taken: it is whoever has that role of the lesson now, whether or not the decision
+ * marked it as theirs (markOwn), and who was taken off gets the role the lesson gives them now, if it gives any. Nothing gives one day alone a lead or a co-teacher by hand: a pass
+ * that has one the lesson does not name has a rest of something undone. The same whether the pass stays locked or is released.
+ *
+ * ONE EXCEPTION: a handover that stands (teacher-handover/handover-holds.ts) writes the passes by their own date, and the lesson may have the other of the two: it ended before the
+ * date, or changed whole, and an occasion was moved across it. Where the handover gives the pass to who was taken off, they come back (asked of the unmarked only, cover.service.ts).
  *
  * A released pass, neither cancelled nor with a vikarie, then follows the lesson from what it kept (teacherFollow), which takes off who the lesson has lost since and puts on who it
  * has now; on one that stays locked, what it keeps for a role is whoever this gave it to. A pass that has begun or has a register follows nothing and gets back exactly whom the
@@ -31,6 +34,8 @@ export interface HeldUndoInput {
   gone: ReadonlySet<string>;
   /** The pass has begun or has a register: released or not, it follows nothing (as followReleasedPasses). */
   held?: boolean;
+  /** Of those removed, who a handover that stands gives this pass by its own date (handover-holds.ts). */
+  stillTheirs?: ReadonlySet<string>;
   /** The decision left the day to the co-teacher or to nobody (CO_TEACHER, SUPERVISED_STUDY). */
   heldByCo?: boolean;
   /** Another decision on the lesson still holds a lead off it. */
@@ -75,11 +80,10 @@ export function planHeldUndo(input: HeldUndoInput): HeldUndo {
   };
   for (const row of input.removed) {
     const part = partOf(row.role);
-    if (lesson && part) {
-      const saved = input.kept[part] ?? null;
+    if (lesson && part && !input.stillTheirs?.has(row.teacherId)) {
       const has = lesson[part];
-      // Their lesson's place (marked), or on an older decision the one the pass kept for the role (nobody, once a deleted person is taken out of it): the lesson's teacher's of now.
-      if ((row.own || saved === row.teacherId || (saved === null && input.gone.has(row.teacherId))) && has !== row.teacherId) {
+      // An ordinary place of the lesson's is the lesson's teacher's of now.
+      if (has !== row.teacherId) {
         // Kept off by another decision: the place is left empty, and what is kept stands, so that the release decides.
         if (has !== null && input.awayElsewhere.has(has)) continue;
         if (has === null) {
@@ -98,11 +102,13 @@ export function planHeldUndo(input: HeldUndoInput): HeldUndo {
     }
     put(row.teacherId, row.role);
   }
-  // Somebody whose own place this gives away, and the absent teacher, may have the lesson in the other role since (the two swapped): that place, if nobody holds it, is theirs.
+  // Whose place goes by the lesson: the marked, and whoever was taken off an ordinary place.
+  const placed = input.removed.filter((row) => row.own || partOf(row.role)).map((row) => row.teacherId);
+  // Somebody whose place this gives away, and the absent teacher, may have the lesson in the other role since (the two swapped): that place, if nobody holds it, is theirs.
   if (lesson) {
     // The absent teacher also where the decision took nobody off (a cancellation): it is the decision that has kept the lesson's later changes from putting them there. And the vikarie
     // who leaves may be the lesson's own by now.
-    for (const teacherId of [...input.removed.filter((row) => row.own).map((row) => row.teacherId), input.absentTeacherId, input.substituteOut]) {
+    for (const teacherId of [...placed, input.absentTeacherId, input.substituteOut]) {
       if (teacherId === null) continue;
       const other = lesson.teacherId === teacherId ? 'LEAD' : lesson.coTeacherId === teacherId ? 'ASSISTANT' : null;
       if (!other || !put(teacherId, other)) continue;
@@ -128,7 +134,7 @@ export function planHeldUndo(input: HeldUndoInput): HeldUndo {
   }
   // Somebody this undo concerns who is kept for a role that is left empty is not on the pass: kept for nobody, so that a release still gives them the lesson's place.
   if (lesson) {
-    for (const teacherId of [...input.removed.filter((row) => row.own).map((row) => row.teacherId), input.absentTeacherId, input.substituteOut]) {
+    for (const teacherId of [...placed, input.absentTeacherId, input.substituteOut]) {
       if (teacherId === null || input.awayElsewhere.has(teacherId)) continue;
       for (const [part, role] of [['teacherId', 'LEAD'], ['coTeacherId', 'ASSISTANT']] as const) {
         const from: LessonTeachers = kept ?? input.kept;

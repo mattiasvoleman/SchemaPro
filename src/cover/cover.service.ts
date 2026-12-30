@@ -23,6 +23,7 @@ import {
 import { coTeacherOf, keptTeachersOf } from '../calendar/lesson-teacher-rows';
 import { followReleasedPasses, forgetKeptTeachers, rememberLessonTeachers, setKeptTeachers } from '../publication/held-passes';
 import { planHeldUndo, type HeldUndoInput } from './held-undo';
+import { heldByHandover } from '../teacher-handover/handover-holds';
 import { planUnkeptUndo } from './unkept-undo';
 import { publishedTemplates } from '../publication/cancellation-core';
 import type { StaffingWarning } from '../staffing/staffing-checks';
@@ -687,7 +688,7 @@ export class CoverService {
       teachers.some((t) => t.teacherId === decision.substituteId && t.role === 'SUBSTITUTE') &&
       !decisions.some((row) => row.id !== decision.id && row.substituteId === decision.substituteId);
     const staying = teachers.filter((t) => !(substituteLeaves && t.teacherId === decision.substituteId));
-    const { now: nowTeach, kept } = await this.teachersNow(tx, requireSchoolId(user), lesson);
+    const { now: nowTeach, kept, yearId } = await this.teachersNow(tx, requireSchoolId(user), lesson);
     const onLesson = new Set(staying.map((t) => t.teacherId));
     // Somebody another decision keeps off the day is not given it by this one's undo (teacherFollow's rule: nothing that follows the grundschema puts them on it).
     const awayElsewhere = new Set(decisions.filter((row) => row.id !== decision.id && !onLesson.has(row.absentTeacherId)).map((row) => row.absentTeacherId));
@@ -700,6 +701,7 @@ export class CoverService {
         decisions,
         effects,
         reinstates,
+        yearId,
         plan: {
           teachers: teachers.map((t) => ({ teacherId: t.teacherId, role: t.role ?? 'LEAD' })),
           substituteOut: substituteLeaves ? decision.substituteId : null,
@@ -779,7 +781,8 @@ export class CoverService {
       decisions: readonly DecisionRow[];
       effects: CoverEffects;
       reinstates: boolean;
-      plan: Omit<HeldUndoInput, 'gone'>;
+      yearId: string | null;
+      plan: Omit<HeldUndoInput, 'gone' | 'stillTheirs'>;
     },
   ): Promise<CoverEffects> {
     const { lesson, decision, decisions, effects, reinstates } = args;
@@ -789,7 +792,17 @@ export class CoverService {
     const gone = new Set(removedIds.filter((id) => !known.some((person) => person.id === id)));
     // A pass that has begun or has a register gets back exactly whom the decision took off.
     const held = lesson.startsAt <= this.now() || (await tx.attendanceRecord.count({ where: { calendarLessonId: lesson.id } })) > 0;
-    const plan = planHeldUndo({ ...args.plan, gone, held });
+    // Whom a handover that stands may still give the pass by its date: those taken off unmarked whose place the lesson has somebody else in (held-undo.ts).
+    const { now: lessonNow } = args.plan;
+    const pairs =
+      held || !lessonNow
+        ? []
+        : args.plan.removed.flatMap((row) => {
+            const holder = row.own ? null : row.role === 'LEAD' ? lessonNow.teacherId : row.role === 'ASSISTANT' ? (lessonNow.coTeacherId ?? null) : null;
+            return holder !== null && holder !== row.teacherId ? [{ removed: row.teacherId, holder }] : [];
+          });
+    const stillTheirs = args.yearId === null ? undefined : await heldByHandover(tx, { schoolId: lesson.schoolId, academicYearId: args.yearId, date: lesson.date }, pairs);
+    const plan = planHeldUndo({ ...args.plan, gone, held, stillTheirs });
     const onBefore = new Set(args.plan.teachers.map((t) => t.teacherId));
     const arriving = plan.on.map((row) => row.teacherId).filter((teacherId) => !onBefore.has(teacherId));
     await lockTeachers(tx, plan.restoring);
@@ -907,20 +920,21 @@ export class CoverService {
     tx: PrismaClient,
     schoolId: string,
     lesson: LessonForAction,
-  ): Promise<{ now: Taught | null; kept: Taught | null }> {
+  ): Promise<{ now: Taught | null; kept: Taught | null; yearId: string | null }> {
     const row = await tx.calendarLesson.findUnique({
       where: { id: lesson.id },
       select: { masterLessonId: true, teachersWhenLeft: true, studentGroup: { select: { academicYearId: true } } },
     });
     const kept = keptTeachersOf(row?.teachersWhenLeft);
-    if (!row?.masterLessonId) return { now: null, kept };
-    const templates = await publishedTemplates(tx, schoolId, row.studentGroup.academicYearId, [
+    if (!row?.masterLessonId) return { now: null, kept, yearId: null };
+    const yearId = row.studentGroup.academicYearId;
+    const templates = await publishedTemplates(tx, schoolId, yearId, [
       { id: lesson.id, date: lesson.date, masterLessonId: row.masterLessonId },
     ]);
     const template = templates.get(lesson.id);
-    if (!template) return { now: null, kept };
+    if (!template) return { now: null, kept, yearId };
     const teacherId = template.teacherId ?? null;
-    return { now: { teacherId, coTeacherId: coTeacherOf({ teacherId, coTeacherId: template.coTeacherId ?? null }) ?? null }, kept };
+    return { now: { teacherId, coTeacherId: coTeacherOf({ teacherId, coTeacherId: template.coTeacherId ?? null }) ?? null }, kept, yearId };
   }
 
   /**

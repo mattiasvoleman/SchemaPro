@@ -10,7 +10,8 @@ import { planUnkeptUndo } from './unkept-undo';
  * TWO THINGS STAND OUTSIDE THAT, both as before passes kept their teachers. They are told by what has happened to the pass, never by how the answer differs:
  *
  *   A  a vikarie was given a vikarie's place (the first one fell ill): undoing both pairs can leave the first on the pass;
- *   B  the lesson dropped its co-teacher while they stood on a day whose lead a decision had taken off (they held it): they can stay.
+ *   B  the lesson dropped its co-teacher while they stood on a day whose lead a decision had taken off (they held it): they can stay. Not once a later decision has taken them off
+ *      the pass: an undo gives the place beside to whom the lesson has there.
  *
  * The same steps are therefore also taken on a pass under the rules from before (mainUndo below, and nothing kept), and where A or B has happened the pass is never wrong where that one
  * is right. That pass follows nothing at a release, so it sometimes stands differently and cannot take a step: those few sequences are counted apart, under a ceiling of their own.
@@ -38,7 +39,8 @@ interface Pass {
   decisions: Decision[];
   clock: number;
   chain: boolean;
-  heldOver: boolean;
+  /** Who B has happened with and still stands: taken off by a later decision, they are no longer outside. */
+  heldOver: Set<string>;
 }
 
 /** One thing done to a pass, the same whoever it is done to. */
@@ -84,14 +86,14 @@ function rowsOf(lesson: Lesson): TeacherRow[] {
 }
 
 function passOf(lesson: Lesson, rules: Pass['rules']): Pass {
-  return { rules, lesson, rows: rowsOf(lesson), cancelled: null, kept: null, decisions: [], clock: 0, chain: false, heldOver: false };
+  return { rules, lesson, rows: rowsOf(lesson), cancelled: null, kept: null, decisions: [], clock: 0, chain: false, heldOver: new Set() };
 }
 
 /** Asked once a change of the lesson has reached the pass, written on it or not (a locked pass): is the dropped co-teacher holding the day (B)? */
 function noteHeld(pass: Pass, before: LessonTeachers, after: LessonTeachers) {
   const was = coTeacherOf(before);
   if (was != null && was !== coTeacherOf(after) && !pass.rows.some((row) => row.role === 'LEAD') && pass.rows.some((row) => row.role === 'ASSISTANT' && row.teacherId === was)) {
-    pass.heldOver = true;
+    pass.heldOver.add(was);
   }
 }
 
@@ -115,6 +117,7 @@ function release(pass: Pass) {
 
 /** writeDecision: a decision of the same absence is replaced in place, keeping what it already removed. */
 function decide(pass: Pass, absent: string, kind: Kind, removed: RemovedTeacher[], substitute: string | null) {
+  for (const row of removed) if (row.role === 'ASSISTANT' && row.teacherId !== coTeacherOf(pass.lesson)) pass.heldOver.delete(row.teacherId);
   const existing = pass.decisions.find((d) => d.absent === absent);
   const merged = mergeRemoved(existing?.removed ?? [], markOwn(removed, pass.kept ?? pass.lesson));
   const row: Decision = { absent, kind, removed: parseRemoved(JSON.parse(JSON.stringify(merged))), substitute, at: ++pass.clock };
@@ -413,7 +416,7 @@ function play(seed: number): Played {
   if (pass.cancelled !== null) step({ do: 'reinstate' });
   while (before.decisions.length > 0) take(before, { do: 'undo' });
   if (before.cancelled !== null) take(before, { do: 'reinstate' });
-  return { now: shown(pass.rows), twin: shown(twin), before: shown(before.rows), outside: pass.chain || pass.heldOver, same, log: log.join('\n') };
+  return { now: shown(pass.rows), twin: shown(twin), before: shown(before.rows), outside: pass.chain || pass.heldOver.size > 0, same, log: log.join('\n') };
 }
 
 const shortest = (found: Array<Played & { seed: number }>) =>
@@ -423,8 +426,8 @@ const shortest = (found: Array<Played & { seed: number }>) =>
     .map((d) => `seed ${d.seed}: passet ${d.now}, tvillingen ${d.twin}, förut ${d.before}\n${d.log}`);
 
 const SEQUENCES = 20_000;
-/** The share of the sequences A or B happens in (12.2 % with these seeds): were it to grow, the first expectation would be saying ever less. */
-const OUTSIDE_AT_MOST = 0.13;
+/** The share of the sequences A or B happens in (12.0 % with these seeds): were it to grow, the first expectation would be saying ever less. */
+const OUTSIDE_AT_MOST = 0.121;
 /** Sequences the pass from before could not take whole, where it ended right and this one did not: each has a vikarie in a vikarie's place (A). */
 const UNLIKE_AT_MOST = 4;
 

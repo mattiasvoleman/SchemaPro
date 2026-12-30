@@ -5,7 +5,7 @@
 //
 //   pf-a  Ta tillbaka efter ett lärarbyte: passet får de nya lärarna, och det är de som får beskedet
 //   pf-b  en ångrad avbokning efter ett lärarbyte: passet får den nya läraren, det andra passet i samma avbokning är som förut
-//   pf-c  en lärare som gällde bara för dagen står kvar: Ångra en vikarie för en annan, Ångra en inställning, Ångra en vikarie för den givna
+//   pf-c  en lärare som står på passet utan att lektionen nämner hen: kvar efter Ångra för en annan och för en inställning; platsen går till lektionens lärare efter Ångra för hen själv
 //   pf-d  lektionen byter lärare medan passet har vikarie: Ångra ger den nya, säger det, och tömmer det sparade
 //   pf-e  flera beslut ångras i omvänd ordning: passet följer lektionen när det släpps, inte först vid det sista beslutet
 //   pf-f  Ångra en inställning efter lärarbyte: beskedet går till dem som står på passet
@@ -35,9 +35,12 @@
 //   pf-T  varje väg märker platsen när den tar en lärare från sin lektion
 //   pf-T5 en bortplockad medlärare får inte passet tillbaka när lektionen har släppt hen (T5, T5b, T5c)
 //   pf-T7 en medlärare vars vikarie blivit sjuk får den plats lektionen har hen på, hur lektionen än ändrats (T7–T7d), också när passet ställs in efter släppet (T8)
+//   pf-R  en rest på passet kommer inte tillbaka: platsen går till lektionens lärare (huvudlärare, medlärare, medläraren som höll dagen)
+//   pf-F  ett tillfälle flyttat förbi en överlämnings datum får tillbaka den som överlämningen ger passet, inte lektionens lärare
 //
-// När alla beslut är ångrade och passet är återställt har det samma lärare som ett pass utan beslut hade haft: lektionens lärare nu, och den som gavs för dagen. Samma regel
-// prövas utan databas på slumpade följder i src/cover/held-undo.twin.spec.ts, som också säger vilka två fall den inte gäller.
+// När alla beslut är ångrade och passet är återställt har det samma lärare som ett pass utan beslut hade haft: lektionens lärare nu, och efter en överlämning som står kvar
+// den som den ger passet efter passets eget datum. Samma regel prövas utan databas på slumpade följder i src/cover/held-undo.twin.spec.ts, som också säger vilka två fall
+// den inte gäller.
 //
 // Körs som de andra: DATABASE_URL (app_authenticated) och PROBE_OWNER_URL (ägaren). Skapar egna skolor (probe-passfoljer-*) och tar bort dem.
 import { strict as assert } from 'node:assert';
@@ -116,7 +119,7 @@ type Mode = 'DIRECT' | 'DRAFT';
 type Closure = { teacher: string; dayOfWeek: number; week: number };
 
 /** A school of its own with the lessons asked for (teacher, co-teacher; one per weekday at 08), laid in the calendar, in `mode`. */
-async function smallSchool(services: Services, key: string, mode: Mode, lessons: Array<[string, string | null]>, closures: Closure[] = []) {
+async function smallSchool(services: Services, key: string, mode: Mode, lessons: Array<[string, string | null, { startDate?: string; endDate?: string }?]>, closures: Closure[] = []) {
   const { owner, publications, drafts, reach, masters, cover, calendarLessons } = services;
   const slug = `${MARKER}-${key}-${mode.toLowerCase()}`;
   const school = await owner.school.create({ data: { name: slug, slug, timezone: 'Europe/Stockholm' } });
@@ -138,9 +141,9 @@ async function smallSchool(services: Services, key: string, mode: Mode, lessons:
   const pupil = await person('Elev', 'STUDENT', { studentGroupId: group.id });
   const room = await owner.room.create({ data: { schoolId: S, name: `${slug} sal`, capacity: 30 } });
   const ids: string[] = [];
-  for (const [index, [teacher, co]] of lessons.entries()) {
+  for (const [index, [teacher, co, window]] of lessons.entries()) {
     const row = await owner.masterLesson.create({
-      data: { schoolId: S, academicYearId: year.id, subjectId: subject.id, studentGroupId: group.id, teacherId: id[teacher]!, coTeacherId: co ? id[co]! : null, roomId: room.id, dayOfWeek: index + 1, startTime: clock('08:00'), endTime: clock('09:00') },
+      data: { schoolId: S, academicYearId: year.id, subjectId: subject.id, studentGroupId: group.id, teacherId: id[teacher]!, coTeacherId: co ? id[co]! : null, roomId: room.id, dayOfWeek: index + 1, startTime: clock('08:00'), endTime: clock('09:00'), ...(window?.startDate ? { startDate: day(window.startDate) } : {}), ...(window?.endDate ? { endDate: day(window.endDate) } : {}) },
     });
     ids.push(row.id);
   }
@@ -198,6 +201,31 @@ async function smallSchool(services: Services, key: string, mode: Mode, lessons:
     await owner.calendarLessonTeacher.deleteMany({ where: { calendarLessonId: row.id, role: 'LEAD' } });
     await owner.calendarLessonTeacher.create({ data: { schoolId: S, calendarLessonId: row.id, teacherId: id[teacher]!, role: 'LEAD' } });
   };
+  /** A co-teacher for the day alone, as a takeback that leaves a row can leave one: planted by the owner. */
+  const besideForTheDay = async (index: number, week: number, teacher: string) => {
+    const row = await rowAt(index, week);
+    await owner.calendarLessonTeacher.deleteMany({ where: { calendarLessonId: row.id, role: 'ASSISTANT' } });
+    await owner.calendarLessonTeacher.create({ data: { schoolId: S, calendarLessonId: row.id, teacherId: id[teacher]!, role: 'ASSISTANT' } });
+  };
+  /** A pass moved to another date at its own hour, as a klasslärare's published change leaves it. */
+  const move = async (index: number, week: number, to: string) => {
+    const row = await rowAt(index, week);
+    const at = (value: Date) => new Date(`${to}T${value.toISOString().slice(11)}`);
+    await owner.calendarLesson.update({ where: { id: row.id }, data: { date: day(to), startsAt: at(row.startsAt), endsAt: at(row.endsAt) } });
+    await owner.classTeacherChange.create({
+      data: { schoolId: S, academicYearId: year.id, studentGroupId: group.id, kind: 'OCCASION_MOVE', status: 'PUBLISHED', calendarLessonId: row.id, date: row.date, targetDate: day(to), targetStart: clock('08:00'), targetEnd: clock('09:00'), baseVersion: 'x', baseSnapshot: {}, publishedAt: new Date() },
+    });
+    return row.id;
+  };
+  /** A vikarie for somebody on a pass found by its id, and the undo of that decision. */
+  const substituteAndUndo = async (lessonId: string, teacher: string, substitute: string) => {
+    const row = await owner.calendarLesson.findUniqueOrThrow({ where: { id: lessonId } });
+    const absence = await absent(teacher, iso(row.date));
+    await cover.decide(lessonId, { absenceId: absence.id, kind: 'SUBSTITUTE', expected: 'OPEN', substituteId: id[substitute]! } as never, admin);
+    const during = await passNow(lessonId);
+    await cover.undo(lessonId, absence.id, admin);
+    return during;
+  };
   /** Another lesson of the teacher's at the same time as the pass, planted by the owner: they are busy then. */
   const busy = async (teacher: string, index: number, week: number) => {
     const row = await rowAt(index, week);
@@ -220,9 +248,9 @@ async function smallSchool(services: Services, key: string, mode: Mode, lessons:
     const { run } = await services.jobs.latest(year.id, admin);
     assert.ok(run && (run.status === 'DONE' || run.status === 'UNDONE'), `${run?.status} ${run?.errorCode} ${JSON.stringify(run?.errorParams)}`);
   };
-  /** A handover of the whole tjänst from one to the other, from the year's first day, run to its end. */
-  const handover = async (from: string, to: string) => {
-    const body = { academicYearId: year.id, fromTeacherId: id[from]!, toTeacherId: id[to]!, fromDate: YEAR_START };
+  /** A handover of the whole tjänst from one to the other, from the year's first day or the one given, run to its end. */
+  const handover = async (from: string, to: string, fromDate: string = YEAR_START) => {
+    const body = { academicYearId: year.id, fromTeacherId: id[from]!, toTeacherId: id[to]!, fromDate };
     const preview = await services.handovers.preview(body, admin);
     const { runId } = await services.jobs.start({ ...body, hash: preview.hash }, admin);
     await settled();
@@ -232,7 +260,7 @@ async function smallSchool(services: Services, key: string, mode: Mode, lessons:
     await services.jobs.undo(runId, admin);
     await settled();
   };
-  return { S, admin, id, name, ids, year, subject, group, publish, rowAt, shape, at, kept, teach, decide, undo, cancel, reinstate, givenForTheDay, absent, busy, register, passNow, handover, takeBack };
+  return { S, admin, id, name, ids, year, subject, group, publish, rowAt, shape, at, kept, teach, decide, undo, cancel, reinstate, givenForTheDay, besideForTheDay, move, substituteAndUndo, absent, busy, register, passNow, handover, takeBack };
 }
 
 /** The teachers among those told that a lesson goes ahead, by the probe's letters. */
@@ -268,7 +296,7 @@ async function scenarios(services: Services, mode: Mode): Promise<void> {
     assert.deepEqual([await s.at(0, 2), await s.at(1, 2), await s.kept(0, 2), await s.kept(1, 2)], ['C:L', 'B:L', null, null]);
   });
 
-  await check(`${mode} pf-c: en lärare som gällde bara för dagen står kvar`, async () => {
+  await check(`${mode} pf-c: en lärare som står på passet utan att lektionen nämner hen`, async () => {
     const s = await smallSchool(services, 'c', mode, [['A', 'C']]);
     // A vikarie for the co-teacher, undone.
     await s.givenForTheDay(0, 1, 'B');
@@ -280,12 +308,58 @@ async function scenarios(services: Services, mode: Mode): Promise<void> {
     await s.decide(0, 2, 'B', 'CANCELLED');
     await s.undo(0, 2);
     assert.equal(await s.at(0, 2), 'B:L+C:A');
-    // A vikarie for the given one, undone: the lesson's own teacher is not put in their place.
+    // A vikarie for that one, undone: the place is the lesson's lead's. Nothing gives one day alone a lead, so who stood there was a rest of something undone.
     await s.givenForTheDay(0, 3, 'B');
     await s.decide(0, 3, 'B', 'SUBSTITUTE', 'V');
     await s.undo(0, 3);
-    assert.equal(await s.at(0, 3), 'B:L+C:A');
+    assert.equal(await s.at(0, 3), 'A:L+C:A');
     assert.deepEqual([await s.kept(0, 1), await s.kept(0, 2), await s.kept(0, 3)], [null, null, null]);
+  });
+
+  await check(`${mode} pf-R: en rest på passet kommer inte tillbaka, platsen går till lektionens lärare`, async () => {
+    const s = await smallSchool(services, 'rest', mode, [['A', 'C'], ['A', null], ['A', 'E']]);
+    // A lead the lesson does not name (a takeback that left the row).
+    await s.givenForTheDay(0, 1, 'B');
+    await s.decide(0, 1, 'B', 'SUBSTITUTE', 'V');
+    await s.undo(0, 1);
+    assert.equal(await s.at(0, 1), 'A:L+C:A', 'huvudläraren');
+    // A co-teacher the lesson does not name.
+    await s.besideForTheDay(1, 1, 'B');
+    await s.decide(1, 1, 'B', 'SUBSTITUTE', 'W');
+    await s.undo(1, 1);
+    assert.equal(await s.at(1, 1), 'A:L', 'medläraren');
+    // The co-teacher who held the day after the lesson dropped them.
+    await s.decide(2, 1, 'A', 'SUPERVISED_STUDY');
+    await s.teach(2, { co: null });
+    assert.equal(await s.at(2, 1), 'E:A');
+    await s.decide(2, 1, 'E', 'SUBSTITUTE', 'F');
+    await s.undo(2, 1);
+    assert.equal(await s.at(2, 1), '-', 'lektionen har ingen medlärare');
+    await s.undo(2, 1);
+    assert.equal(await s.at(2, 1), 'A:L');
+  });
+
+  await check(`${mode} pf-F: ett tillfälle flyttat förbi en överlämnings datum får tillbaka den som överlämningen ger passet`, async () => {
+    // The lesson ends before the handover's date and one of its passes is moved past it: the pass is the successor's, the lesson the leaving teacher's.
+    const past = await smallSchool(services, 'forbi-a', mode, [['A', null, { endDate: dateOf(5, 1) }], ['A', null]]);
+    const moved = await past.move(0, 1, dateOf(2, 5));
+    await past.handover('A', 'D', dateOf(1, 3));
+    await past.publish();
+    const [given] = await past.passNow(moved);
+    assert.equal(given, mode === 'DIRECT' ? 'D:L' : 'A:L');
+    const holder = given!.slice(0, 1);
+    await past.substituteAndUndo(moved, holder, 'V');
+    assert.deepEqual((await past.passNow(moved))[0], given, 'slutad lektion, flyttat efter');
+
+    // The lesson starts after the date and changes whole, and one of its passes is moved before it: the pass stays the leaving teacher's, the lesson is the successor's.
+    const early = await smallSchool(services, 'forbi-b', mode, [['A', null, { startDate: dateOf(1, 6) }], ['A', null]]);
+    const before = await early.move(0, 6, dateOf(2, 1));
+    await early.handover('A', 'D', dateOf(1, 3));
+    await early.publish();
+    const [held] = await early.passNow(before);
+    assert.equal(held, mode === 'DIRECT' ? 'A:L' : 'D:L');
+    await early.substituteAndUndo(before, held!.slice(0, 1), 'V');
+    assert.deepEqual((await early.passNow(before))[0], held, 'bytt lektion, flyttat före');
   });
 
   await check(`${mode} pf-d: lektionen byter lärare medan passet har vikarie`, async () => {
