@@ -36,6 +36,8 @@
 //   pf-T7 en medlärare vars vikarie blivit sjuk får den plats lektionen har hen på, hur lektionen än ändrats (T7–T7d), också när passet ställs in efter släppet (T8)
 //   pf-R  en rest på passet kommer inte tillbaka: platsen går till lektionens lärare (huvudlärare, medlärare, medläraren som höll dagen)
 //   pf-H  lektionen byter lärare, passet ställs in och tas tillbaka medan beslut står (H1–H7, H9): med alla beslut ångrade har passet lektionens två
+//   pf-J  ett pass med närvaro följer ingen: en släppt medlärare som bara höll dagen går ändå (J1, J4), och en borttagen vars roll tagits får lektionens andra (J6)
+//   pf-N  ångrandet som tömmer ett pass vars lektion inte har någon lärare säger det
 //   pf-K  ett tillfälle på ett datum lektionen inte går (flyttat av en klasslärare): ångrandet ger exakt dem beslutet tog bort (K1c, K2c), och ett släpp följer inte
 //
 // När alla beslut är ångrade och passet är återställt har det samma lärare som ett pass utan beslut hade haft: lektionens lärare nu. Samma regel prövas utan databas på
@@ -560,6 +562,39 @@ async function scenarios(services: Services, mode: Mode): Promise<void> {
       assert.deepEqual([await s.at(0, 1), await s.kept(0, 1)], [expected, null]);
     });
   }
+
+  // The third review (g831d): a pass with a register follows nothing, and still does not keep a co-teacher the lesson has dropped who only held the day.
+  for (const [key, kind, what] of [['j1', 'SUPERVISED_STUDY', 'studier för A'], ['j4', 'CO_TEACHER', 'medläraren håller för A']] as const) {
+    await check(`${mode} pf-${key.toUpperCase()}: ${what}, lektionen släpper B, inställt, närvaro, Ångra, och passet har A`, async () => {
+      const s = await smallSchool(services, key, mode, [['A', 'B']]);
+      await s.decide(0, 1, 'A', kind);
+      await s.teach(0, { co: null });
+      await s.cancel(0, 1);
+      await s.register(0, 1);
+      await s.undo(0, 1);
+      assert.equal(await s.at(0, 1), 'A:L');
+    });
+  }
+
+  await check(`${mode} pf-J6: vikarie för A, lärarna byter plats, studier för vikarien, närvaro, Ångra båda, och A kommer tillbaka som medlärare`, async () => {
+    const s = await smallSchool(services, 'j6', mode, [['A', 'B']]);
+    await s.decide(0, 1, 'A', 'SUBSTITUTE', 'V');
+    await s.teach(0, { teacher: 'B', co: 'A' });
+    await s.decide(0, 1, 'V', 'SUPERVISED_STUDY');
+    await s.register(0, 1);
+    await s.undo(0, 1);
+    await s.undo(0, 1);
+    assert.equal(await s.at(0, 1), 'A:A+B:L');
+  });
+
+  await check(`${mode} pf-N1: inställt för A, lektionen utan lärare alls, Ångra, och det sägs att passet är utan lärare`, async () => {
+    const s = await smallSchool(services, 'n1', mode, [['A', 'B']]);
+    await s.decide(0, 1, 'A', 'CANCELLED');
+    await s.teach(0, { teacher: null, co: null });
+    const row = await s.rowAt(0, 1);
+    const answer = await s.undo(0, 1);
+    assert.deepEqual([await s.at(0, 1), answer.untaught], ['-', [row.id]]);
+  });
 
   /** The pass moved to the Tuesday of another week, the same clock. */
   const movedTo = async (lessonId: string, week: number) => {

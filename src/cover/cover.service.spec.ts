@@ -699,6 +699,21 @@ describe('CoverService', () => {
         expect(await codeOf(cover.undo(LESSON, ABSENCE, testUser()))).toBe('COVER_UNDO_CLASH');
       });
 
+      it.each([
+        ['kept its lesson’s teachers', { teachersWhenLeft: { lead: A, co: B } }],
+        ['kept nothing', {}],
+      ])('says that the lesson has no teacher when the undo of a cancellation empties a pass that %s (the third review, N1)', async (_case, pass) => {
+        const teachers = [{ teacherId: A, role: 'LEAD' }, { teacherId: B, role: 'ASSISTANT' }];
+        world({ masterLessonId: 'm1', studentGroup: { academicYearId: 'y1' }, status: 'CANCELLED', cancelCause: 'TEACHER_UNAVAILABLE', teachers, ...pass }, [
+          decision({ decision: 'CANCELLED', substituteId: null, removedTeachers: [] }),
+        ]);
+        tx.masterLesson.findMany.mockResolvedValue([{ id: 'm1', teacherId: null, coTeacherId: null }]);
+        tx.user.findMany.mockResolvedValue([]);
+        const answer = await cover.undo(LESSON, ABSENCE, testUser());
+        expect(tx.calendarLessonTeacher.deleteMany).toHaveBeenCalledWith({ where: { calendarLessonId: LESSON, teacherId: { in: expect.arrayContaining([A, B]) } } });
+        expect(answer.untaught).toEqual([LESSON]);
+      });
+
       it('that kept nothing has its stranger taken off with the last decision, and says that nobody has it when the lesson names nobody', async () => {
         world({ masterLessonId: 'm1', studentGroup: { academicYearId: 'y1' }, teachers: [{ teacherId: T, role: 'LEAD' }] }, [decision({ decision: 'SUPERVISED_STUDY', substituteId: null })]);
         tx.masterLesson.findMany.mockResolvedValue([{ id: 'm1', teacherId: null, coTeacherId: null }]);

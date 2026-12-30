@@ -36,7 +36,42 @@ const undo = (over: Partial<Omit<HeldUndoInput, 'teachers' | 'removed'>> & { on:
   });
 };
 
+/** A pass that has begun, B holding the day A was taken off, on a lesson that has dropped B since. */
+const begun = (over: Parameters<typeof undo>[0] | object = {}) =>
+  undo({ on: 'B:A', removed: 'A:L', kept: pair('A', 'B'), now: pair('A'), held: true, heldByCo: true, ...over });
+
 describe('Ångra on a pass that kept its lesson’s teachers', () => {
+  it('takes off a begun, cancelled pass the co-teacher the lesson has dropped, who stayed only to hold the day (the third review, J1)', () => {
+    const plan = begun({ staysCancelled: true });
+    expect(shape(plan.after)).toBe('A:L');
+    expect(plan.off).toEqual(['B']);
+  });
+
+  it.each([
+    ['the lesson has them beside still', { now: pair('A', 'B') }, 'A:L+B:A'],
+    ['the decision gave a vikarie, so they did not hold the day for it', { on: 'B:A+V:S', substituteOut: 'V', heldByCo: false }, 'A:L+B:A'],
+    ['another decision holds a lead off the pass', { leadHeldOff: true }, 'A:L+B:A'],
+    ['nobody takes the lead back', { gone: new Set(['A']) }, 'B:A'],
+    ['the decision took the co-teacher off, not the lead', { on: 'A:L', removed: 'B:A', absentTeacherId: 'B' }, 'A:L+B:A'],
+  ])('leaves a co-teacher on a begun pass when %s', (_case, over, after) => {
+    expect(shape(begun(over).after)).toBe(after);
+  });
+
+  it.each([
+    ['the lead, when the lesson has them beside now', { on: 'B:L+V:S', removed: 'A:L', substituteOut: 'V', now: pair('B', 'A') }, 'A:A+B:L'],
+    ['the co-teacher, when the lesson has them as lead now', { on: 'C:A+V:S', removed: 'B:A', substituteOut: 'V', absentTeacherId: 'B', now: pair('B') }, 'B:L+C:A'],
+    ['the lead, in the place a dropped co-teacher leaves', { on: 'C:L+B:A', now: pair('C', 'A') }, 'A:A+C:L'],
+  ])('gives a begun pass back %s, their own role being another’s', (_case, over, after) => {
+    expect(shape(begun({ heldByCo: 'on' in over && !over.on.includes('V'), ...over }).after)).toBe(after);
+  });
+
+  it.each([
+    ['an absent teacher it did not take off', { on: 'B:L', removed: '', now: pair('B', 'A') }],
+    ['the vikarie who leaves, though the lesson’s own by now', { on: 'B:L+V:S', removed: 'A:L', substituteOut: 'V', now: pair('B', 'V') }],
+  ])('gives a begun pass nobody else: not %s', (_case, over) => {
+    expect(shape(begun({ heldByCo: false, ...over }).after)).toBe('B:L');
+  });
+
   it('puts back whom the decision took off and takes the vikarie, when the lesson is as it was', () => {
     const plan = undo({ on: 'V:S', removed: 'A:L', substituteOut: 'V' });
     expect(shape(plan.after)).toBe('A:L');

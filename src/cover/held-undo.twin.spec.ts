@@ -37,6 +37,10 @@ interface Pass {
   decisions: Decision[];
   clock: number;
   chain: boolean;
+  /** The pass has begun or has a register: no publication and no release writes it. */
+  held?: boolean;
+  /** Its lesson has once changed while the pass did not follow. */
+  missed?: boolean;
 }
 
 /** One thing done to a pass, the same whoever it is done to. */
@@ -93,7 +97,8 @@ function remember(pass: Pass) {
 /** followReleasedPasses. */
 function release(pass: Pass) {
   if (!follows(pass) || !pass.kept) return;
-  follow(pass, pass.kept, pass.lesson);
+  // A pass that has begun keeps its teachers; what it kept is forgotten all the same.
+  if (!pass.held) follow(pass, pass.kept, pass.lesson);
   pass.kept = null;
 }
 
@@ -181,14 +186,14 @@ function undoNewest(pass: Pass) {
   const inputs = undoInputs({ decision: stored(decision), decisions: pass.decisions.map(stored), teachers: pass.rows });
   const reinstates = decision.kind === 'CANCELLED' && pass.cancelled === 'TEACHER';
   if (pass.kept) {
-    const plan = planHeldUndo({ ...inputs.held, kept: pass.kept, now: pass.lesson, staysCancelled: pass.cancelled !== null && !reinstates, gone: new Set(), held: false });
+    const plan = planHeldUndo({ ...inputs.held, kept: pass.kept, now: pass.lesson, staysCancelled: pass.cancelled !== null && !reinstates, gone: new Set(), held: pass.held === true });
     if (reinstates) pass.cancelled = null;
     pass.rows = [...pass.rows.filter((row) => !plan.off.includes(row.teacherId)), ...plan.on];
     if (plan.released) pass.kept = null;
     else if (plan.kept) pass.kept = asKept(plan.kept);
   } else {
     const staying = [...inputs.staying];
-    const plan = pass.rules === 'before' ? mainUndo(staying, decision, others, pass.lesson) : planUnkeptUndo({ ...inputs.unkept, now: pass.lesson, held: false });
+    const plan = pass.rules === 'before' ? mainUndo(staying, decision, others, pass.lesson) : planUnkeptUndo({ ...inputs.unkept, now: pass.lesson, held: inputs.unkept.lastDecision && pass.held === true });
     const hadSubstitute = pass.rows.some((row) => row.role === 'SUBSTITUTE');
     if (reinstates) pass.cancelled = null;
     pass.rows = staying;
@@ -209,8 +214,9 @@ function take(pass: Pass, step: Step): boolean {
     case 'teach': {
       const before = pass.lesson;
       pass.lesson = step.lesson;
-      // A publication writes a pass that follows, never a locked one.
-      if (follows(pass)) follow(pass, before, step.lesson);
+      // A publication writes a pass that follows, never a locked one, and nothing that has begun.
+      if (follows(pass) && !pass.held) follow(pass, before, step.lesson);
+      else pass.missed = true;
       return true;
     }
     case 'substitute': {
@@ -393,6 +399,41 @@ function steps(pass: Pass): Step[] {
   return out;
 }
 
+/**
+ * The pass begins here (or gets a register) and follows nothing any more, and every decision is undone: what it then has, where that is worse than under the rules from before. Asked only
+ * where its lesson has never changed while it was locked: after that a release here puts teachers on the pass that the rules from before never did, and a pass that begins keeps whoever
+ * stands on it, so the two are not measured alike. Two things are not worse: the rules from before end wrong too (they are played through the same steps), and somebody a decision took off is
+ * given back although the lesson has lost them since, which is the rule for a pass that follows nothing.
+ */
+function worseWhenBegun(after: Pass, start: Lesson, path: readonly Step[], copy: (pass: Pass) => Pass): string | null {
+  const begun = copy(after);
+  begun.held = true;
+  while (begun.decisions.length > 0) take(begun, { do: 'undo' });
+  const wanted = rowsOf(begun.lesson);
+  if (shown(begun.rows) === shown(wanted)) return null;
+  // The ordinary places the decisions took somebody out of; a vikarie's row is no place of the lesson's.
+  const removed = after.decisions.flatMap((d) => d.removed).filter((row) => row.role !== 'SUBSTITUTE');
+  const taken = new Set(removed.map((row) => row.teacherId));
+  const stands = (row: TeacherRow, on: readonly TeacherRow[]) => on.some((other) => other.teacherId === row.teacherId && other.role === row.role);
+  const extra = begun.rows.filter((row) => !stands(row, wanted));
+  const missing = wanted.filter((row) => !stands(row, begun.rows));
+  // Missing by the same rule: whoever a decision took off is on it, unless another of them has that place back; somebody new in a role a decision took somebody off does not come.
+  const explained = (l: TeacherRow) =>
+    taken.has(l.teacherId) ? onRows(begun, l.teacherId) || begun.rows.some((row) => row.role === l.role && taken.has(row.teacherId)) : removed.some((row) => row.role === l.role);
+  if (extra.every((row) => taken.has(row.teacherId)) && missing.every(explained)) return null;
+  const before = passOf(start, 'before');
+  if (!path.every((step) => take(before, step))) return null;
+  before.held = true;
+  while (before.decisions.length > 0) take(before, { do: 'undo' });
+  return shown(before.rows) === shown(wanted) ? shown(begun.rows) : null;
+}
+
+/**
+ * The begun pass is asked for after sequences of this many steps. After longer ones it can be worse than under the rules from before in ways that come of undoing one decision at a time on a
+ * pass that follows nothing: several decisions stand, the lesson changes between them, and a place given back exactly is in the way of the next, then goes. A known limit.
+ */
+const BEGUN_UP_TO = 4;
+
 /** Breadth first over the states a pass can be in, each tried once: undone and reinstated from there, it has its lesson's two. */
 function enumerate(depth: number): { states: number; differ: string[] } {
   const copy = (pass: Pass): Pass => ({
@@ -401,14 +442,14 @@ function enumerate(depth: number): { states: number; differ: string[] } {
     decisions: pass.decisions.map((d) => ({ ...d })),
   });
   const stateOf = (pass: Pass) =>
-    JSON.stringify([pass.lesson, shown(pass.rows), pass.cancelled, pass.kept, [...pass.decisions].sort((a, b) => a.at - b.at).map((d) => [d.absent, d.kind, d.removed, d.substitute])]);
+    JSON.stringify([pass.lesson, shown(pass.rows), pass.cancelled, pass.kept, pass.missed === true, [...pass.decisions].sort((a, b) => a.at - b.at).map((d) => [d.absent, d.kind, d.removed, d.substitute])]);
   const seen = new Set<string>();
   const differ: string[] = [];
   const starts: Lesson[] = [{ teacherId: 'A', coTeacherId: 'B' }, { teacherId: 'A', coTeacherId: null }, { teacherId: null, coTeacherId: 'B' }];
-  let edge = starts.map((lesson) => ({ pass: passOf(lesson, 'now'), log: `lektionen ${shown(rowsOf(lesson))}` }));
+  let edge = starts.map((lesson) => ({ pass: passOf(lesson, 'now'), start: lesson, path: [] as Step[], log: `lektionen ${shown(rowsOf(lesson))}` }));
   for (let length = 1; length <= depth; length++) {
     const next: typeof edge = [];
-    for (const { pass, log } of edge) {
+    for (const { pass, start, path, log } of edge) {
       for (const step of steps(pass)) {
         const after = copy(pass);
         if (!take(after, step) || after.chain) continue;
@@ -420,7 +461,9 @@ function enumerate(depth: number): { states: number; differ: string[] } {
         while (undone.decisions.length > 0) take(undone, { do: 'undo' });
         if (undone.cancelled !== null) take(undone, { do: 'reinstate' });
         if (shown(undone.rows) !== shown(rowsOf(undone.lesson))) differ.push(`${trail} | allt ångrat -> ${shown(undone.rows)}`);
-        if (length < depth) next.push({ pass: after, log: trail });
+        const worse = length <= BEGUN_UP_TO && after.decisions.length > 0 && !after.missed ? worseWhenBegun(after, start, [...path, step], copy) : null;
+        if (worse !== null) differ.push(`${trail} | passet börjar, allt ångrat -> ${worse}`);
+        if (length < depth) next.push({ pass: after, start, path: [...path, step], log: trail });
       }
     }
     edge = next;

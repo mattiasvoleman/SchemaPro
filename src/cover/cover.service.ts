@@ -706,7 +706,7 @@ export class CoverService {
     await this.refuseOrSayClashes(tx, lesson, put.map((row) => row.teacherId), restoring, effects);
     /** Those on the pass who stay on it. */
     const remaining = staying.filter((t) => !leaving.includes(t.teacherId));
-    if (decision.removedTeachers.length > 0 && nowTeach !== null && nowTeach.teacherId === null && nowTeach.coTeacherId === null && remaining.length === 0 && put.length === 0) {
+    if ((decision.removedTeachers.length > 0 || leaving.length > 0) && nowTeach !== null && nowTeach.teacherId === null && nowTeach.coTeacherId === null && remaining.length === 0 && put.length === 0) {
       effects.untaught.push(lesson.id);
     }
 
@@ -776,7 +776,7 @@ export class CoverService {
     await this.refuseOrSayClashes(tx, lesson, arriving, new Set(plan.restoring), effects);
     if (plan.reassigned) effects.reassigned.push(lesson.id);
     const now = args.plan.now;
-    if (decision.removedTeachers.length > 0 && now !== null && now.teacherId === null && now.coTeacherId === null && plan.after.length === 0) {
+    if ((decision.removedTeachers.length > 0 || plan.off.length > 0) && now !== null && now.teacherId === null && now.coTeacherId === null && plan.after.length === 0) {
       effects.untaught.push(lesson.id);
     }
     const substituteOut = args.plan.substituteOut;

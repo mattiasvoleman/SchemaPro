@@ -10,8 +10,8 @@ import type { RemovedTeacher } from './cover-decisions';
  * The rule holds on a lesson of the grundschema's, on a pass that follows its lesson still (not begun, no register, on a date the lesson runs on), where no vikarie is left.
  *
  * While other decisions remain, the undo gives back its own decision's places: the place of a lead or a co-teacher goes to whoever has that role of the lesson now, and who was taken
- * off gets the role the lesson gives them now, if it gives any. A pass that follows nothing gets back exactly whom the decision took off. A pass that kept nothing is undone by
- * unkept-undo.ts.
+ * off gets the role the lesson gives them now, if it gives any. A pass that follows nothing gets back exactly whom the decision took off: in the role the lesson gives them now when
+ * somebody else stands in their own, and without a co-teacher the lesson has dropped who only held the day. A pass that kept nothing is undone by unkept-undo.ts.
  */
 export interface HeldUndoInput {
   /** The pass's teachers as the undo finds them. */
@@ -64,8 +64,9 @@ export function planHeldUndo(input: HeldUndoInput): HeldUndo {
   const current = input.teachers;
   let staying: TeacherRow[] = current.filter((row) => !(row.role === 'SUBSTITUTE' && row.teacherId === input.substituteOut));
   const comesBack = (teacherId: string) => !input.gone.has(teacherId) && !input.awayElsewhere.has(teacherId);
-  /** The lesson as it is now, where this gives a place itself: a pass that follows nothing gets back exactly whom the decision took off. */
-  const lesson = !input.held && input.now ? { teacherId: input.now.teacherId, coTeacherId: coTeacherOf(input.now) ?? null } : null;
+  /** The lesson as it is now; `lesson` where the lesson decides the places: a pass that follows nothing gets back whom the decision took off. */
+  const named = input.now ? { teacherId: input.now.teacherId, coTeacherId: coTeacherOf(input.now) ?? null } : null;
+  const lesson = input.held ? null : named;
   let kept: LessonTeachers | null = null;
   const put = (teacherId: string, role: string): boolean => {
     if (!comesBack(teacherId) || staying.some((other) => other.teacherId === teacherId)) return false;
@@ -101,14 +102,18 @@ export function planHeldUndo(input: HeldUndoInput): HeldUndo {
   }
   // Whose place goes by the lesson: whoever was taken off an ordinary place.
   const placed = input.removed.filter((row) => partOf(row.role)).map((row) => row.teacherId);
+  // A pass that follows nothing keeps its places, but not a co-teacher the lesson has dropped, who stayed only to hold the day (as unkept-undo.ts).
+  if (input.held && named && input.heldByCo && !input.leadHeldOff && input.removed.some((row) => row.role === 'LEAD') && staying.some((row) => row.role === 'LEAD')) {
+    staying = staying.filter((row) => row.role !== 'ASSISTANT' || row.teacherId === named.coTeacherId);
+  }
   // Somebody whose place this gives away, and the absent teacher, may have the lesson in the other role since (the two swapped): that place, if nobody holds it, is theirs.
-  if (lesson) {
+  if (named) {
     // The absent teacher also where the decision took nobody off (a cancellation): it is the decision that has kept the lesson's later changes from putting them there. And the vikarie
-    // who leaves may be the lesson's own by now.
-    for (const teacherId of [...placed, input.absentTeacherId, input.substituteOut]) {
+    // who leaves may be the lesson's own by now. A pass that follows nothing does this for whom the decision took off alone.
+    for (const teacherId of lesson ? [...placed, input.absentTeacherId, input.substituteOut] : placed) {
       if (teacherId === null) continue;
-      const other = lesson.teacherId === teacherId ? 'LEAD' : lesson.coTeacherId === teacherId ? 'ASSISTANT' : null;
-      if (!other || !put(teacherId, other)) continue;
+      const other = named.teacherId === teacherId ? 'LEAD' : named.coTeacherId === teacherId ? 'ASSISTANT' : null;
+      if (!other || !put(teacherId, other) || !lesson) continue;
       const next: LessonTeachers = { ...(kept ?? input.kept), [partOf(other)!]: teacherId };
       // They stand in one role: the other place is not kept as theirs.
       const left = partOf(other) === 'teacherId' ? 'coTeacherId' : 'teacherId';
