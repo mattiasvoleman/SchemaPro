@@ -103,7 +103,7 @@ const preview = (over: Partial<HandoverPreviewView> = {}): HandoverPreviewView =
 const run = (over: Partial<HandoverRunData> = {}): HandoverRunData => ({
   id: "run1", academicYearId: "y1", status: "DONE", undoing: false, fromTeacher: { id: "from", name: "Anna Ek" }, toTeacher: { id: "to", name: "Bo Alm" }, fromDate: "2027-01-11", total: 4, done: 4,
   written: { posts: 2, lessons: 3, rows: 12 }, openCount: 0, leftList: "HANDOVER", leftCount: 1, left: [{ kind: "LESSON_LEFT", reason: "LESSON", subjectName: "Bild", groupName: "9C", date: null, dayOfWeek: null, startTime: null, generateRefused: false }], errorCode: null, error: null, errorParams: null,
-  createdAt: "2026-12-28T12:00:00.000Z", finishedAt: "2026-12-28T12:01:00.000Z", undoneAt: null, versionId: null, canContinue: false, canUndo: true, undoRefused: null, undoUntil: null, calendarBehind: false, mode: "DRAFT", publishedSince: null,
+  createdAt: "2026-12-28T12:00:00.000Z", finishedAt: "2026-12-28T12:01:00.000Z", undoneAt: null, versionId: null, canContinue: false, canUndo: true, undoRefused: null, undoUntil: null, calendarBehind: false, awaitsPublication: false, mode: "DRAFT", publishedSince: null,
   staying: { duties: 1, shifts: 0, classes: 0, exams: 0 }, ...over,
 });
 

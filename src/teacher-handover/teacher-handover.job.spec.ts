@@ -19,6 +19,7 @@ import { TeacherHandoverJobService, HANDOVER_HEARTBEAT_MS, HANDOVER_VERSION_NAME
 import { enterStep, RunGone, StepRefused } from './teacher-handover.run';
 import type { HandoverPreview, TeacherHandoverService } from './teacher-handover.service';
 import { writeStep } from './teacher-handover.step';
+import { rowsAwaitingPublication } from './teacher-handover.published';
 import type { TeacherHandoverSweep } from './teacher-handover.sweep';
 import { stepsToUndo, undoRemainingPosts, undoStep } from './teacher-handover.undo';
 
@@ -28,6 +29,7 @@ jest.mock('../optimization/generate-runs', () => ({ ...jest.requireActual('../op
 jest.mock('../optimization/regeneration-lock', () => ({ ...jest.requireActual('../optimization/regeneration-lock'), lockYearForRegeneration: jest.fn() }));
 jest.mock('../publication/direct-reach', () => ({ ...jest.requireActual('../publication/direct-reach'), readDirectReachFacts: jest.fn(), mustAsk: jest.fn() }));
 jest.mock('../publication/publish-mode', () => ({ ...jest.requireActual('../publication/publish-mode'), publishModeOf: jest.fn() }));
+jest.mock('./teacher-handover.published', () => ({ rowsAwaitingPublication: jest.fn() }));
 jest.mock('./teacher-handover.run', () => ({ ...jest.requireActual('./teacher-handover.run'), enterStep: jest.fn() }));
 jest.mock('./teacher-handover.step', () => ({ ...jest.requireActual('./teacher-handover.step'), writeStep: jest.fn() }));
 jest.mock('./teacher-handover.undo', () => ({ stepsToUndo: jest.fn(), undoStep: jest.fn(), undoRemainingPosts: jest.fn() }));
@@ -759,6 +761,54 @@ describe('the read of the latest run', () => {
   it('gives no limit once the run is being put back', async () => {
     const run = await read({ status: 'FAILED', undoStartedAt: new Date(), finishedAt: new Date() });
     expect(run!.undoUntil).toBeNull();
+  });
+
+  /** A finished run in Utkast that nothing has been published since, with a pass to come on the leaving teacher that the draft no longer gives them. */
+  const awaiting = (over: { mode?: string; status?: string; publishedSince?: number; waiting?: string[] } = {}) =>
+    read({ status: over.status ?? 'DONE' }, (b) => {
+      (publishModeOf as jest.Mock).mockResolvedValue(over.mode ?? 'DRAFT');
+      (rowsAwaitingPublication as jest.Mock).mockResolvedValue(new Set(over.waiting ?? ['c1']));
+      b.tx['timetablePublication']!['count']!.mockResolvedValue(over.publishedSince ?? 0);
+      b.tx['calendarLesson']!['findMany']!.mockResolvedValue([{ id: 'c1' }]);
+      b.tx['academicYear']!['findUniqueOrThrow']!.mockResolvedValue({ endDate: day('2027-06-11') });
+    });
+
+  it('says that passes await the publication in Utkast, and asks the publication about those the draft no longer gives the leaving teacher', async () => {
+    expect((await awaiting())!.awaitsPublication).toBe(true);
+    expect((rowsAwaitingPublication as jest.Mock).mock.calls[0]!.slice(2)).toEqual([FROM, [{ id: 'c1' }]]);
+  });
+
+  it.each([
+    ['in Direkt', { mode: 'DIRECT' }],
+    ['once something has been published since the run', { publishedSince: 1 }],
+    ['of a run that is put back', { status: 'UNDONE' }],
+    ['of a run that is going', { status: 'RUNNING' }],
+    ['of a run that stopped', { status: 'STOPPED' }],
+    ['of a run that failed', { status: 'FAILED' }],
+    ['when the publication has none of the passes', { waiting: [] }],
+  ])('does not say that passes await a publication %s', async (_name, over) => {
+    expect((await awaiting(over))!.awaitsPublication).toBe(false);
+  });
+
+  it('asks for the planned passes to come, from the run’s date to the year’s last day, that have the leaving teacher on them and no lesson of theirs', async () => {
+    let asked: jest.Mock | undefined;
+    await read({ status: 'DONE' }, (b) => {
+      (publishModeOf as jest.Mock).mockResolvedValue('DRAFT');
+      (rowsAwaitingPublication as jest.Mock).mockResolvedValue(new Set());
+      b.tx['timetablePublication']!['count']!.mockResolvedValue(0);
+      b.tx['academicYear']!['findUniqueOrThrow']!.mockResolvedValue({ endDate: day('2027-06-11') });
+      asked = b.tx['calendarLesson']!['findMany']!;
+      asked.mockResolvedValue([]);
+    });
+    const notTheirs = { AND: [{ OR: [{ teacherId: null }, { teacherId: { not: FROM } }] }, { OR: [{ coTeacherId: null }, { coTeacherId: { not: FROM } }] }] };
+    expect(asked!.mock.calls.map(([query]) => query.where)).toContainEqual({
+      schoolId: SCHOOL,
+      date: { gte: day('2027-01-11'), lte: day('2027-06-11') },
+      startsAt: { gte: expect.any(Date) },
+      status: 'SCHEDULED',
+      teachers: { some: { teacherId: FROM } },
+      OR: [{ masterLessonId: null }, { masterLesson: notTheirs }],
+    });
   });
 
   /** An undone run in Utkast, with a publication since it and a pass to come that still has the successor. */

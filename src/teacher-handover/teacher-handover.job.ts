@@ -52,6 +52,7 @@ import { HANDOVER_ACTIVE, teacherHandoverRunning } from './teacher-handover.runn
 import { stepRef, writeStep, type StepDeps, type StepOutcome } from './teacher-handover.step';
 import { stepsToUndo, undoRemainingPosts, undoStep } from './teacher-handover.undo';
 import { TeacherHandoverSweep } from './teacher-handover.sweep';
+import { rowsAwaitingPublication } from './teacher-handover.published';
 import { REFUSES_THE_PLACEMENT_TOO } from './teacher-handover.placements';
 
 /** How often a run renews its lease and looks for the school's stop. */
@@ -140,6 +141,8 @@ export interface HandoverRunView {
   undoUntil: string | null;
   /** Utkast, after *Ångra allt*: passes still to come have the successor in the calendar, until the grundschema is published again. */
   calendarBehind: boolean;
+  /** Utkast, nothing published since the run: passes still to come keep the leaving teacher until the grundschema is published, the publication having them (publicationMoves). */
+  awaitsPublication: boolean;
   /** The school's publication mode: in Utkast the dated rows of the lessons come with the next publication. */
   mode: PublishMode;
   /** A publication has written what people see since the run began: what *Ångra allt* puts back reaches them at the next one in Utkast. Null: nothing published since. */
@@ -463,6 +466,7 @@ export class TeacherHandoverJobService implements OnModuleDestroy {
           ...(await this.undoOf(tx, row, offered)),
           undoUntil: undoUntilOf(row, timezone),
           calendarBehind: status === 'UNDONE' && mode === 'DRAFT' && published && (await this.calendarBehind(tx, row)),
+          awaitsPublication: mode === 'DRAFT' && !published && status === 'DONE' && (await this.awaitsPublication(tx, row)),
           mode,
           publishedSince: published ? mode : null,
           staying: row.fromTeacherId === null ? { duties: 0, shifts: 0, classes: 0, exams: 0 } : await this.stayingOf(tx, academicYearId, row.fromTeacherId, fromDate),
@@ -522,6 +526,26 @@ export class TeacherHandoverJobService implements OnModuleDestroy {
       },
     });
     return behind > 0;
+  }
+
+  /** Whether a pass to come, of those the draft no longer gives the leaving teacher, is one the publication moves them off (rowsAwaitingPublication). */
+  private async awaitsPublication(tx: PrismaClient, row: TeacherHandover): Promise<boolean> {
+    const fromId = row.fromTeacherId;
+    if (fromId === null) return false;
+    const notTheirs = { AND: [{ OR: [{ teacherId: null }, { teacherId: { not: fromId } }] }, { OR: [{ coTeacherId: null }, { coTeacherId: { not: fromId } }] }] };
+    const year = await tx.academicYear.findUniqueOrThrow({ where: { id: row.academicYearId }, select: { endDate: true } });
+    const rows = await tx.calendarLesson.findMany({
+      where: {
+        schoolId: row.schoolId,
+        date: { gte: row.fromDate, lte: year.endDate },
+        startsAt: { gte: new Date() },
+        status: 'SCHEDULED',
+        teachers: { some: { teacherId: fromId } },
+        OR: [{ masterLessonId: null }, { masterLesson: notTheirs }],
+      },
+      select: { id: true, date: true, status: true, subjectId: true, studentGroupId: true, masterLessonId: true, teachers: { select: { teacherId: true, role: true } } },
+    });
+    return (await rowsAwaitingPublication(tx, row, fromId, rows)).size > 0;
   }
 
   private async named(tx: PrismaClient, items: ReadonlyArray<{ kind: string; refId: string; reason: string | null }>, fromId: string | null): Promise<HandoverLeft[]> {

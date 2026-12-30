@@ -57,6 +57,7 @@ import {
   twiceOnPost,
 } from './handover-plan';
 import { classifyDatedRows, holdsForSuccessor, joinsSuccessor, settleRows, type Booked } from './teacher-handover.rows';
+import { rowsAwaitingPublication } from './teacher-handover.published';
 import { REFUSES_THE_PLACEMENT_TOO, rowsTakenByCut } from './teacher-handover.placements';
 import { newRowClashes } from './row-clashes';
 
@@ -839,6 +840,10 @@ export class TeacherHandoverService {
       orderBy: [{ startsAt: 'asc' }, { id: 'asc' }],
     });
     const counts: Record<RowClass, number> = { TAKEN_OVER: 0, BECOMES_ORDINARY: 0, OTHER_SUBSTITUTE: 0, PASSED: 0, MANUAL: 0, LEAVING_SUBSTITUTES: 0, CANCELLED: 0, UNTOUCHED: 0 };
+    // In Utkast the draft may have taken a lesson from the leaving teacher without it being published: those rows are the publication's, not ones added by hand.
+    const awaitingIds = everything
+      ? await rowsAwaitingPublication(tx, { schoolId, academicYearId: dto.academicYearId }, fromTeacher.id, datedRows.filter((row) => row.masterLessonId === null || !leavingIds.has(row.masterLessonId)))
+      : new Set<string>();
     const { classified, clashing: clashingRows, passedWithAttendance } = classifyDatedRows(datedRows, {
       fromId: fromTeacher.id,
       toId: toTeacher.id,
@@ -847,6 +852,7 @@ export class TeacherHandoverService {
       leavingIds,
       clashingIds,
       everything,
+      awaitingIds,
     });
     const clashing = clashingRows.length;
 
