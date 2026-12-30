@@ -20,6 +20,7 @@ const lesson = (over: Partial<MovingLesson> = {}): MovingLesson => ({
   roomId: 'room-1',
   movedFrom: null,
   timezone: 'Europe/Stockholm',
+  year: { startDate: '2026-08-18', endDate: '2027-06-10' },
   teachers: [{ teacherId: 'teacher-1', role: 'LEAD' }],
   extraGroupIds: [],
   participantIds: [],
@@ -100,6 +101,14 @@ describe('dayMoveRefusal', () => {
     expect(refusal({}, { date: '2027-03-30' })).toBe('OTHER_WEEK');
   });
 
+  it('refuses a day outside the läsår, both its ends counted, and lets a lesson go back to where it stood', () => {
+    expect(refusal({ year: { startDate: '2027-03-23', endDate: '2027-03-25' } })).toBeNull();
+    expect(refusal({ year: { startDate: '2027-03-23', endDate: '2027-03-24' } })).toBe('OUTSIDE_YEAR');
+    expect(refusal({ year: { startDate: '2027-03-26', endDate: '2027-06-10' } })).toBe('OUTSIDE_YEAR');
+    const movedFrom = { startsAt: at('2027-03-25', '12:00'), endsAt: at('2027-03-25', '13:00') };
+    expect(refusal({ movedFrom, year: { startDate: '2027-03-23', endDate: '2027-03-24' } })).toBeNull();
+  });
+
   it('lets a lesson go back to where it stood, whatever week that was', () => {
     const movedFrom = { startsAt: at('2027-03-30', '12:00'), endsAt: at('2027-03-30', '13:00') };
     expect(refusal({ movedFrom }, { date: '2027-03-30', startTime: '14:00', endTime: '15:00' })).toBeNull();
@@ -178,6 +187,100 @@ describe('judgeDayMove', () => {
     expect(verdict.stops).toEqual([{ kind: 'TEACHER' }]);
   });
 
+  it('stops a third teacher who is closed for the time, weekly or for the date', async () => {
+    const { judge, masters } = setup();
+    masters.findConflicts.mockResolvedValueOnce([]).mockResolvedValueOnce([{ kind: 'AVAILABILITY', message: '' }]);
+    const verdict = await judge(lesson({ teachers: ['a', 'b', 'c'].map((teacherId) => ({ teacherId, role: 'LEAD' as const })) }));
+    expect(verdict.stops).toEqual([{ kind: 'AVAILABILITY' }]);
+  });
+
+  it('asks the clash rule about the pupils the lesson names, and the rules of the board about its extra classes too', async () => {
+    const meal: BoardFacts = { ...noBoard, sittings: new Map([['class-2|4', [{ studentGroupId: 'class-2', dayOfWeek: 4, startMinutes: 13 * 60, endMinutes: 13 * 60 + 20 }]]]) };
+    const { judge, masters } = setup({ board: meal });
+    const verdict = await judge(lesson({ extraGroupIds: ['class-2'], participantIds: ['pupil-1'] }));
+    expect(masters.findConflicts.mock.calls[0]![3]).toMatchObject({ extraGroupIds: ['class-2'], studentIds: ['pupil-1'] });
+    expect(verdict.rules).toEqual(['LUNCH']);
+  });
+
+  it('does not count an absence that only touches the new time', async () => {
+    const teachers = [{ teacherId: 'sub-1', role: 'SUBSTITUTE' as const }, { teacherId: 'teacher-2', role: 'ASSISTANT' as const }];
+    for (const span of [
+      { startsAt: at('2027-03-25', '06:00'), endsAt: at('2027-03-25', '12:00') },
+      { startsAt: at('2027-03-25', '13:00'), endsAt: at('2027-03-25', '22:00') },
+    ]) {
+      const world = setup();
+      world.tx.teacherAbsence!.findMany!.mockResolvedValue([{ userId: 'sub-1', ...span }, { userId: 'teacher-2', ...span }]);
+      expect(await world.judge(lesson({ teachers }))).toEqual({ stops: [], rules: [], notices: [] });
+    }
+  });
+
+  it('says that a teacher a decision took off has another lesson then, which keeps the decision from being undone', async () => {
+    const teachers = [{ teacherId: 'sub-1', role: 'SUBSTITUTE' as const }];
+    const world = setup();
+    world.tx.teacherAbsenceCover!.findMany!.mockResolvedValue([{ absenceId: 'absence-1', absentTeacherId: 'teacher-1' }]);
+    world.tx.calendarLesson!.findFirst!.mockResolvedValue({ id: 'other' });
+    expect((await world.judge(lesson({ teachers }))).notices).toEqual(['REGULAR_TEACHER_BUSY']);
+    expect(world.tx.calendarLesson!.findFirst).toHaveBeenCalledWith({
+      where: {
+        schoolId: 'school-1',
+        id: { not: 'lesson-1' },
+        status: { in: ['SCHEDULED', 'COMPLETED'] },
+        startsAt: { lt: at('2027-03-25', '13:00') },
+        endsAt: { gt: at('2027-03-25', '12:00') },
+        teachers: { some: { teacherId: { in: ['teacher-1'] } } },
+      },
+      select: { id: true },
+    });
+    world.tx.calendarLesson!.findFirst!.mockResolvedValue(null);
+    expect((await world.judge(lesson({ teachers }))).notices).toEqual([]);
+
+    // A decision that left the teacher on the lesson asks nothing of their other lessons.
+    const still = setup();
+    still.tx.teacherAbsenceCover!.findMany!.mockResolvedValue([{ absenceId: 'absence-1', absentTeacherId: 'teacher-1' }]);
+    await still.judge();
+    expect(still.tx.calendarLesson!.findFirst).not.toHaveBeenCalled();
+  });
+
+  describe('rastvakt', () => {
+    // Thursday 13:30–13:50 on the school's clock, inside the new time.
+    const pass = (over: Record<string, unknown> = {}) => ({
+      id: 'shift-1',
+      userId: 'teacher-1',
+      academicYearId: 'year-1',
+      dayOfWeek: 4,
+      startTime: at('1970-01-01', '13:30'),
+      endTime: at('1970-01-01', '13:50'),
+      validFrom: null,
+      validTo: null,
+      ...over,
+    });
+    const notices = async (passes: unknown[], decisions: unknown[] = []) => {
+      const world = setup();
+      world.tx.supervisionShift!.findMany!.mockResolvedValue(passes);
+      world.tx.supervisionCover!.findMany!.mockResolvedValue(decisions);
+      return (await world.judge()).notices;
+    };
+
+    it('says a teacher of the lesson has rastvakt then, and stops nothing', async () => {
+      expect(await notices([pass()])).toEqual(['SUPERVISION']);
+      expect(await notices([pass({ validFrom: at('2027-03-25', '00:00'), validTo: at('2027-03-25', '00:00') })])).toEqual(['SUPERVISION']);
+    });
+
+    it('does not count a pass that does not run that date, only touches the time or has been taken from the teacher', async () => {
+      expect(await notices([pass({ validFrom: at('2027-03-26', '00:00') })])).toEqual([]);
+      expect(await notices([pass({ validTo: at('2027-03-24', '00:00') })])).toEqual([]);
+      expect(await notices([pass({ startTime: at('1970-01-01', '14:00'), endTime: at('1970-01-01', '14:20') })])).toEqual([]);
+      expect(await notices([pass({ startTime: at('1970-01-01', '12:40'), endTime: at('1970-01-01', '13:00') })])).toEqual([]);
+      expect(await notices([pass()], [{ shiftId: 'shift-1', decision: 'UNCOVERED', substituteId: null, startsAt: at('2027-03-25', '12:30'), endsAt: at('2027-03-25', '12:50') }])).toEqual([]);
+    });
+
+    it('counts a pass a teacher of the lesson has taken as vikarie on the date', async () => {
+      const taken = { shiftId: 'shift-2', decision: 'SUBSTITUTE', substituteId: 'teacher-1', startsAt: at('2027-03-25', '12:30'), endsAt: at('2027-03-25', '12:50') };
+      expect(await notices([pass({ id: 'shift-2', userId: 'teacher-9' })], [taken])).toEqual(['SUPERVISION']);
+      expect(await notices([pass({ id: 'shift-2', userId: 'teacher-9' })], [{ ...taken, substituteId: 'teacher-8' }])).toEqual([]);
+    });
+  });
+
   it('stops when the substitute is absent then, and says an absent teacher makes the lesson open', async () => {
     const absence = { userId: 'sub-1', startsAt: at('2027-03-25', '00:00'), endsAt: at('2027-03-25', '22:00') };
     const teachers = [{ teacherId: 'sub-1', role: 'SUBSTITUTE' as const }, { teacherId: 'teacher-2', role: 'ASSISTANT' as const }];
@@ -199,7 +302,7 @@ describe('judgeDayMove', () => {
     const absence = { userId: 'teacher-1', startsAt: at('2027-03-23', '00:00'), endsAt: at('2027-03-23', '22:00') };
     // The absence the decision was taken for is read by its id; the teacher is no longer on the lesson (a substitute took the row), so the first read finds nothing.
     let decidedFor: Array<typeof absence> = [absence];
-    decided.tx.teacherAbsenceCover!.findMany!.mockResolvedValue([{ absenceId: 'absence-1' }]);
+    decided.tx.teacherAbsenceCover!.findMany!.mockResolvedValue([{ absenceId: 'absence-1', absentTeacherId: 'teacher-1' }]);
     decided.tx.teacherAbsence!.findMany!.mockImplementation(async ({ where }: { where: { id?: unknown } }) => (where.id ? decidedFor : []));
     expect((await decided.judge()).notices).toEqual(['LEAVES_ABSENCE']);
     expect(decided.tx.teacherAbsence!.findMany).toHaveBeenCalledWith({ where: { id: { in: ['absence-1'] }, status: 'ACTIVE' }, select: { startsAt: true, endsAt: true } });
@@ -231,6 +334,12 @@ describe('judgeDayMove', () => {
     it('stops a shared teacher who is there then, and only with the walk counted when there is one', async () => {
       expect((await shared([busy()]).judge()).stops).toEqual([]);
       expect((await shared([busy({ travel_minutes: 15 })]).judge()).stops).toEqual([{ kind: 'OTHER_SCHOOL', resource: 'TEACHER', schools: ['Norraskolan'] }]);
+    });
+
+    it('asks the other schools about the day the lesson goes to', async () => {
+      const world = shared([]);
+      await world.judge();
+      expect(world.tx.$queryRaw.mock.calls[1]![0].values).toEqual(['2027-03-25', '2027-03-25']);
     });
 
     it('does not stop for a week the other lesson does not run', async () => {
@@ -290,7 +399,7 @@ describe('readMovingLesson', () => {
       movedFromStartsAt: at('2027-03-22', '09:00'),
       movedFromEndsAt: at('2027-03-22', '10:00'),
       school: { timezone: 'Europe/Stockholm' },
-      studentGroup: { academicYearId: 'year-1' },
+      studentGroup: { academicYearId: 'year-1', academicYear: { startDate: at('2026-08-18', '00:00'), endDate: at('2027-06-10', '00:00') } },
       teachers: [{ teacherId: 'teacher-1', role: 'LEAD' }],
       extraGroups: [{ studentGroupId: 'class-2' }],
       participants: [{ studentId: 'pupil-1' }],

@@ -76,9 +76,9 @@ function DayMoveForm({ target, rooms, onClose }: { target: DayMoveDialogTarget; 
   const weekday = new Intl.DateTimeFormat(locale, { weekday: "short", day: "numeric", month: "short", timeZone: "UTC" });
 
   // Runs from the message's button, when the dialog is closed: it reads nothing of the form.
-  const undo = async (from: DayMovePlace) => {
+  const undo = async (before: DayMovePlace, after: DayMovePlace) => {
     try {
-      const { stops, rules: broken } = await undoDayMove(client, lesson.id, from);
+      const { stops, rules: broken } = await undoDayMove(client, lesson.id, before, after);
       if (stops.length > 0) toast.error(t("undoBlocked"), { description: stops.map((stop) => stopText(t, stop)).join(" ") });
       else if (broken.length > 0) toast.warning(t("undone"), { description: broken.map((rule) => t(`rule.${rule}`)).join(" ") });
       else toast.success(t("undone"));
@@ -89,10 +89,10 @@ function DayMoveForm({ target, rooms, onClose }: { target: DayMoveDialogTarget; 
 
   const submit = async () => {
     if (!place || !verdict || !ready || move.isPending) return;
-    const from: DayMovePlace = { date: lesson.date, startTime: lesson.startTime, endTime: lesson.endTime, roomId: lesson.roomId };
+    const before: DayMovePlace = { date: lesson.date, startTime: lesson.startTime, endTime: lesson.endTime, roomId: lesson.roomId };
     try {
       await move.mutateAsync({ ...place, version: verdict.version, ...(rules.length > 0 ? { accept: rules } : {}) });
-      toast.success(t("moved"), { duration: UNDO_TOAST_MS, action: { label: t("undo"), onClick: () => void undo(from) } });
+      toast.success(t("moved"), { duration: UNDO_TOAST_MS, action: { label: t("undo"), onClick: () => void undo(before, place) } });
       onClose();
     } catch (error) {
       toast.error(apiErrorText(error, tCommon));

@@ -16,7 +16,7 @@ export interface DayMovePlace {
 }
 
 export const DAY_MOVE_STOP_KINDS = [...CONFLICT_KINDS, "OTHER_SCHOOL", "SUBSTITUTE_ABSENT"] as const;
-export const DAY_MOVE_NOTICES = ["BECOMES_OPEN", "LEAVES_ABSENCE"] as const;
+export const DAY_MOVE_NOTICES = ["BECOMES_OPEN", "LEAVES_ABSENCE", "REGULAR_TEACHER_BUSY", "SUPERVISION"] as const;
 export const DAY_MOVE_RULES = ["FRAME", "LUNCH"] as const;
 
 export interface DayMoveStop {
@@ -46,6 +46,8 @@ export interface DayMoveStanding {
 }
 
 export interface DayMoveWrite extends DayMovePlace {
+  /** Ångra: where the move it undoes put the lesson. The gateway writes nothing when the lesson no longer stands there. */
+  from?: DayMovePlace;
   version: string;
   accept?: DayMoveRule[];
 }

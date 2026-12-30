@@ -44,6 +44,8 @@ export interface MovingLesson {
   /** Where it stood before its first move (moved-from.ts), or null. */
   movedFrom: { startsAt: Date; endsAt: Date } | null;
   timezone: string;
+  /** The läsår of its class, YYYY-MM-DD, both days counted. */
+  year: { startDate: string; endDate: string };
   teachers: ReadonlyArray<{ teacherId: string; role: 'LEAD' | 'ASSISTANT' | 'SUBSTITUTE' }>;
   extraGroupIds: readonly string[];
   participantIds: readonly string[];
@@ -55,7 +57,7 @@ export interface MovingLesson {
   activityLesson: boolean;
 }
 
-export type DayMoveRefusal = 'NOT_SCHEDULED' | 'END_BEFORE_START' | 'STARTED' | 'NOT_A_SCHOOL_DAY' | 'OTHER_WEEK' | 'NOTHING_CHANGES' | 'PUPIL_MOVED' | 'COVER_REQUEST' | 'ACTIVITY';
+export type DayMoveRefusal = 'NOT_SCHEDULED' | 'END_BEFORE_START' | 'STARTED' | 'NOT_A_SCHOOL_DAY' | 'OTHER_WEEK' | 'OUTSIDE_YEAR' | 'NOTHING_CHANGES' | 'PUPIL_MOVED' | 'COVER_REQUEST' | 'ACTIVITY';
 
 export interface DayMoveStop {
   kind: ConflictView['kind'] | 'OTHER_SCHOOL' | 'SUBSTITUTE_ABSENT';
@@ -65,8 +67,12 @@ export interface DayMoveStop {
   schools?: string[];
 }
 
-/** BECOMES_OPEN: a teacher of the lesson is absent at the new time. LEAVES_ABSENCE: the lesson leaves an absence, so what was decided about it for that absence no longer holds. */
-export type DayMoveNotice = 'BECOMES_OPEN' | 'LEAVES_ABSENCE';
+/**
+ * BECOMES_OPEN: a teacher of the lesson is absent at the new time. LEAVES_ABSENCE: the lesson leaves an absence, so what was decided about it for that absence no longer holds.
+ * REGULAR_TEACHER_BUSY: a teacher a decision has taken off the lesson has another lesson then, so the decision cannot be undone while it stands there. SUPERVISION: a teacher
+ * of the lesson has rastvakt then.
+ */
+export type DayMoveNotice = 'BECOMES_OPEN' | 'LEAVES_ABSENCE' | 'REGULAR_TEACHER_BUSY' | 'SUPERVISION';
 
 export interface DayMoveVerdict {
   stops: DayMoveStop[];
@@ -98,6 +104,7 @@ export function dayMoveRefusal(lesson: MovingLesson, target: DayMoveTarget, now:
   // Back to where it stood is always the same move undone, whatever week that was.
   const back = lesson.movedFrom !== null && startsAt.getTime() === lesson.movedFrom.startsAt.getTime() && endsAt.getTime() === lesson.movedFrom.endsAt.getTime();
   if (!back && mondayOf(target.date) !== mondayOf(lesson.date)) return 'OTHER_WEEK';
+  if (!back && (target.date < lesson.year.startDate || target.date > lesson.year.endDate)) return 'OUTSIDE_YEAR';
   // A change of the room alone is Byt sal's.
   if (startsAt.getTime() === lesson.startsAt.getTime() && endsAt.getTime() === lesson.endsAt.getTime()) return 'NOTHING_CHANGES';
   if (lesson.pupilMoves > 0) return 'PUPIL_MOVED';
@@ -122,7 +129,7 @@ export async function readMovingLesson(tx: PrismaClient, id: string, now: Date):
       movedFromStartsAt: true,
       movedFromEndsAt: true,
       school: { select: { timezone: true } },
-      studentGroup: { select: { academicYearId: true } },
+      studentGroup: { select: { academicYearId: true, academicYear: { select: { startDate: true, endDate: true } } } },
       teachers: { select: { teacherId: true, role: true } },
       extraGroups: { select: { studentGroupId: true } },
       participants: { select: { studentId: true } },
@@ -146,6 +153,7 @@ export async function readMovingLesson(tx: PrismaClient, id: string, now: Date):
     roomId: lesson.roomId,
     movedFrom: lesson.movedFromStartsAt && lesson.movedFromEndsAt ? { startsAt: lesson.movedFromStartsAt, endsAt: lesson.movedFromEndsAt } : null,
     timezone: lesson.school.timezone,
+    year: { startDate: day(lesson.studentGroup.academicYear.startDate), endDate: day(lesson.studentGroup.academicYear.endDate) },
     teachers: lesson.teachers,
     extraGroupIds: lesson.extraGroups.map((row) => row.studentGroupId),
     participantIds: lesson.participants.map((row) => row.studentId),
@@ -205,7 +213,8 @@ async function clashesAt(tx: PrismaClient, context: DatedContext, placement: Dat
   const stops: DayMoveStop[] = [];
   for (let at = 0; at === 0 || at < placement.teacherIds.length; at += 2) {
     const found = await datedConflicts(tx, { ...context, masters }, { ...placement, teacherIds: placement.teacherIds.slice(at, at + 2) }, watched);
-    stops.push(...found.filter((view) => !BOARD_KINDS.has(view.kind) && (at === 0 || view.kind === 'TEACHER')));
+    // A third teacher's own answers: another lesson and their closures, weekly or for the date. The rest is the lesson's and was said by the first round.
+    stops.push(...found.filter((view) => !BOARD_KINDS.has(view.kind) && (at === 0 || view.kind === 'TEACHER' || view.kind === 'AVAILABILITY')));
   }
   for (const hit of corridorOnly) {
     if (hit.kind === 'DAY') {
@@ -312,7 +321,7 @@ async function absencesOf(tx: PrismaClient, lesson: MovingLesson, to: { startsAt
           },
           select: { userId: true, startsAt: true, endsAt: true },
         });
-  const decisions = await tx.teacherAbsenceCover.findMany({ where: { calendarLessonId: lesson.id }, select: { absenceId: true } });
+  const decisions = await tx.teacherAbsenceCover.findMany({ where: { calendarLessonId: lesson.id }, select: { absenceId: true, absentTeacherId: true } });
   const decidedFor =
     decisions.length === 0 ? [] : await tx.teacherAbsence.findMany({ where: { id: { in: decisions.map((row) => row.absenceId) }, status: 'ACTIVE' }, select: { startsAt: true, endsAt: true } });
 
@@ -320,10 +329,59 @@ async function absencesOf(tx: PrismaClient, lesson: MovingLesson, to: { startsAt
   const there = absences.filter((absence) => meets(absence, to));
   const left = absences.some((absence) => meets(absence, lesson) && !there.some((other) => other.userId === absence.userId));
   const decided = decidedFor.some((absence) => !meets(absence, to));
+  // A teacher a decision has taken off comes back by undoing it, which the cover board refuses while they teach elsewhere then (COVER_UNDO_CLASH).
+  const takenOff = [...new Set(decisions.map((row) => row.absentTeacherId).filter((id) => !teacherIds.includes(id)))];
+  const busy =
+    takenOff.length > 0 &&
+    Boolean(
+      await tx.calendarLesson.findFirst({
+        where: { schoolId: lesson.schoolId, id: { not: lesson.id }, status: { in: ['SCHEDULED', 'COMPLETED'] }, startsAt: { lt: to.endsAt }, endsAt: { gt: to.startsAt }, teachers: { some: { teacherId: { in: takenOff } } } },
+        select: { id: true },
+      }),
+    );
   return {
     stops: there.some((absence) => substitutes.has(absence.userId)) ? [{ kind: 'SUBSTITUTE_ABSENT' }] : [],
-    notices: [...(there.some((absence) => !substitutes.has(absence.userId)) ? (['BECOMES_OPEN'] as const) : []), ...(left || decided ? (['LEAVES_ABSENCE'] as const) : [])],
+    notices: [
+      ...(there.some((absence) => !substitutes.has(absence.userId)) ? (['BECOMES_OPEN'] as const) : []),
+      ...(left || decided ? (['LEAVES_ABSENCE'] as const) : []),
+      ...(busy ? (['REGULAR_TEACHER_BUSY'] as const) : []),
+    ],
   };
+}
+
+/**
+ * Whether a teacher of the lesson has rastvakt then: a pass of their own that runs that date and that no decision of the date has relieved them of, or one they have taken as
+ * vikarie. The cover board's reading (cover-context.ts), of the one date. Said and not stopped: a pass can be swapped.
+ */
+async function hasRastvakt(tx: PrismaClient, lesson: MovingLesson, target: DayMoveTarget, span: { startsAt: Date; endsAt: Date }): Promise<boolean> {
+  const teacherIds = lesson.teachers.map((row) => row.teacherId);
+  if (teacherIds.length === 0) return false;
+  const date = new Date(`${target.date}T00:00:00.000Z`);
+  const weekday = isoWeekday(target.date);
+  const passes = await tx.supervisionShift.findMany({
+    where: {
+      OR: [
+        { userId: { in: teacherIds }, academicYearId: lesson.academicYearId, dayOfWeek: weekday },
+        { covers: { some: { date, decision: 'SUBSTITUTE', substituteId: { in: teacherIds } } } },
+      ],
+    },
+    select: { id: true, userId: true, academicYearId: true, dayOfWeek: true, startTime: true, endTime: true, validFrom: true, validTo: true },
+  });
+  if (passes.length === 0) return false;
+  const decided = await tx.supervisionCover.findMany({ where: { shiftId: { in: passes.map((pass) => pass.id) }, date }, select: { shiftId: true, decision: true, substituteId: true, startsAt: true, endsAt: true } });
+  const own = passes.some(
+    (pass) =>
+      teacherIds.includes(pass.userId) &&
+      pass.academicYearId === lesson.academicYearId &&
+      pass.dayOfWeek === weekday &&
+      (!pass.validFrom || day(pass.validFrom) <= target.date) &&
+      (!pass.validTo || day(pass.validTo) >= target.date) &&
+      timeText(pass.startTime) < target.endTime &&
+      target.startTime < timeText(pass.endTime) &&
+      !decided.some((row) => row.shiftId === pass.id),
+  );
+  const taken = decided.some((row) => row.decision === 'SUBSTITUTE' && row.substituteId !== null && teacherIds.includes(row.substituteId) && row.startsAt < span.endsAt && span.startsAt < row.endsAt);
+  return own || taken;
 }
 
 const unlike = (stops: readonly DayMoveStop[]): DayMoveStop[] => [...new Map(stops.map((stop) => [JSON.stringify(stop), stop])).values()];
@@ -348,9 +406,10 @@ export async function judgeDayMove(tx: PrismaClient, context: DatedContext, less
   const clashes = await clashesAt(tx, context, placement, reads);
   const elsewhere = await otherSchoolStops(tx, lesson, target);
   const absences = await absencesOf(tx, lesson, span);
+  const rastvakt = await hasRastvakt(tx, lesson, target, span);
   return {
     stops: unlike([...clashes.stops, ...clashes.codes.filter((code) => !isExemptable(code)).map((code): DayMoveStop => ({ kind: code })), ...elsewhere, ...absences.stops]),
     rules: clashes.codes.filter(isExemptable),
-    notices: absences.notices,
+    notices: [...absences.notices, ...(rastvakt ? (['SUPERVISION'] as const) : [])],
   };
 }

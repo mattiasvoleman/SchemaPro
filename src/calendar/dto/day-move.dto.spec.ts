@@ -1,3 +1,4 @@
+import 'reflect-metadata';
 import { plainToInstance } from 'class-transformer';
 import { validate } from 'class-validator';
 import { DayMoveDto, DayMovePreviewDto } from './day-move.dto';
@@ -18,6 +19,19 @@ describe('DayMovePreviewDto', () => {
     expect(await refused(DayMovePreviewDto, { date: '2027-03-25T13:00:00Z' })).toEqual(['date']);
     expect(await refused(DayMovePreviewDto, { date: '2027-02-30' })).toEqual(['date']);
     expect(await refused(DayMovePreviewDto, { startTime: '24:00', endTime: '9:00' })).toEqual(['startTime', 'endTime']);
+  });
+});
+
+describe('the place an Ångra starts from', () => {
+  const place = { date: '2027-03-25', startTime: '13:00', endTime: '14:00', roomId: null };
+
+  it('is a whole place, or none', async () => {
+    expect(await refused(DayMovePreviewDto, { from: place })).toEqual([]);
+    expect(await refused(DayMoveDto, { version: 'abc', from: { ...place, roomId: ROOM } })).toEqual([]);
+    expect(await refused(DayMovePreviewDto, { from: { ...place, startTime: '9' } })).toEqual(['from']);
+    expect(await refused(DayMovePreviewDto, { from: { date: place.date } })).toEqual(['from']);
+    expect(await refused(DayMovePreviewDto, { from: 'x' })).toEqual(['from']);
+    expect(await refused(DayMovePreviewDto, { from: [] })).toEqual(['from']);
   });
 });
 

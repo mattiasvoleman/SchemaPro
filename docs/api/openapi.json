@@ -38543,6 +38543,9 @@
       "DayMoveDto": {
         "type": "object",
         "properties": {
+          "from": {
+            "$ref": "#/components/schemas/DayMovePlaceDto"
+          },
           "date": {
             "type": "string"
           },
@@ -38581,9 +38584,37 @@
           "version"
         ]
       },
+      "DayMovePlaceDto": {
+        "type": "object",
+        "properties": {
+          "date": {
+            "type": "string"
+          },
+          "startTime": {
+            "type": "string"
+          },
+          "endTime": {
+            "type": "string"
+          },
+          "roomId": {
+            "type": "string",
+            "format": "uuid",
+            "nullable": true
+          }
+        },
+        "required": [
+          "date",
+          "startTime",
+          "endTime",
+          "roomId"
+        ]
+      },
       "DayMovePreviewDto": {
         "type": "object",
         "properties": {
+          "from": {
+            "$ref": "#/components/schemas/DayMovePlaceDto"
+          },
           "date": {
             "type": "string"
           },

@@ -11,7 +11,7 @@ import type { DayMovePlace, DayMovePreview, DayMoveRule, DayMoveStanding, DayMov
 
 const pathOf = (lessonId: string) => `/api/v1/calendar-lessons/${lessonId}/move`;
 
-const previewDayMove = (lessonId: string, place: DayMovePlace) => api.post<DayMovePreview>(`${pathOf(lessonId)}/preview`, place);
+const previewDayMove = (lessonId: string, place: DayMovePlace & { from?: DayMovePlace }) => api.post<DayMovePreview>(`${pathOf(lessonId)}/preview`, place);
 
 /** What a move changes for everyone who reads the lessons' lists, the family's week included. */
 async function afterDayMove(client: QueryClient): Promise<void> {
@@ -52,12 +52,13 @@ export function useDayMove(lessonId: string) {
 
 /**
  * Ångra: back to where the lesson stood before the move just made. It is a move like any other, so it is asked first; what may be passed with Flytta ändå was so before
- * the move, and is passed. Answers what stopped it (nothing was written), or the rules the old place breaks.
+ * the move, and is passed. `from` is where the move put it: a lesson changed since is not written over (the gateway refuses). Answers what stopped it (nothing was
+ * written), or the rules the old place breaks.
  */
-export async function undoDayMove(client: QueryClient, lessonId: string, back: DayMovePlace): Promise<{ stops: DayMoveStop[]; rules: DayMoveRule[] }> {
-  const { version, stops, rules } = await previewDayMove(lessonId, back);
+export async function undoDayMove(client: QueryClient, lessonId: string, back: DayMovePlace, from: DayMovePlace): Promise<{ stops: DayMoveStop[]; rules: DayMoveRule[] }> {
+  const { version, stops, rules } = await previewDayMove(lessonId, { ...back, from });
   if (stops.length > 0) return { stops, rules };
-  await api.patch<unknown>(pathOf(lessonId), { ...back, version, ...(rules.length > 0 ? { accept: rules } : {}) });
+  await api.patch<unknown>(pathOf(lessonId), { ...back, from, version, ...(rules.length > 0 ? { accept: rules } : {}) });
   await afterDayMove(client);
   return { stops, rules };
 }

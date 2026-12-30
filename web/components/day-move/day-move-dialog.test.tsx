@@ -56,7 +56,7 @@ function renderDialog(props: Partial<DayMoveDialogTarget> = {}, locale: "sv" | "
       </NextIntlClientProvider>
     </QueryClientProvider>,
   );
-  return { onClose };
+  return { onClose, client };
 }
 
 const setStart = (value: string) => fireEvent.change(screen.getByLabelText("Börjar"), { target: { value } });
@@ -151,12 +151,14 @@ describe("DayMoveDialog", () => {
   });
 
   it("makes the ramtid and the meal Flytta ändå, and the write names them", async () => {
-    api.post.mockResolvedValue(verdict({ rules: ["FRAME", "LUNCH"], notices: ["BECOMES_OPEN", "LEAVES_ABSENCE"] }));
+    api.post.mockResolvedValue(verdict({ rules: ["FRAME", "LUNCH"], notices: ["BECOMES_OPEN", "LEAVES_ABSENCE", "REGULAR_TEACHER_BUSY", "SUPERVISION"] }));
     renderDialog();
     setStart("13:00");
     expect(await screen.findByText("Flytten bryter mot regler som får passeras")).toBeInTheDocument();
     expect(screen.getByText("Läraren är frånvarande då, så lektionen blir ett öppet pass.")).toBeInTheDocument();
-    expect(screen.getByText("Lektionen lämnar lärarens frånvaro. Det som bestämdes om den för frånvaron gäller inte längre.")).toBeInTheDocument();
+    expect(screen.getByText("Lektionen lämnar lärarens frånvaro. Har en vikarie tillsatts står vikarien kvar, och ordinarie lärare kommer tillbaka först när du ångrar beslutet på Vikarietavlan.")).toBeInTheDocument();
+    expect(screen.getByText("Ordinarie läraren har en annan lektion då. Vikariebeslutet kan inte ångras medan lektionen står där.")).toBeInTheDocument();
+    expect(screen.getByText("Läraren har rastvakt då.")).toBeInTheDocument();
     await userEvent.click(moveButton("Flytta ändå"));
     await waitFor(() => expect(api.patch).toHaveBeenCalled());
     expect(api.patch.mock.calls[0]![1]).toMatchObject({ accept: ["FRAME", "LUNCH"], version: "v1" });
@@ -183,6 +185,70 @@ describe("DayMoveDialog", () => {
     expect(moveButton()).toBeDisabled();
   });
 
+  it("asks again about every new time, and holds the button to the answer about that one", async () => {
+    renderDialog();
+    setStart("13:00");
+    await screen.findByText("Tiden går bra.");
+    api.post.mockResolvedValue(verdict({ version: "v2", stops: [{ kind: "ROOM" }] }));
+    setStart("14:00");
+    expect(await screen.findByText("Salen är upptagen då")).toBeInTheDocument();
+    expect(api.post).toHaveBeenLastCalledWith(`${PATH}/preview`, expect.objectContaining({ startTime: "14:00" }));
+    expect(moveButton()).toBeDisabled();
+  });
+
+  it("keeps the button closed while the time is asked about again, though the old answer is still shown", async () => {
+    api.patch.mockRejectedValue(new ApiError(409, "Tiden har hunnit tas."));
+    renderDialog();
+    setStart("13:00");
+    await screen.findByText("Tiden går bra.");
+    let answer: (value: DayMovePreview) => void = () => {};
+    api.post.mockImplementation(() => new Promise<DayMovePreview>((resolve) => (answer = resolve)));
+    await userEvent.click(moveButton());
+    await waitFor(() => expect(api.post).toHaveBeenCalledTimes(2));
+    expect(screen.getByText("Tiden går bra.")).toBeInTheDocument();
+    expect(moveButton()).toBeDisabled();
+    await act(async () => answer(verdict({ version: "v2" })));
+    await waitFor(() => expect(moveButton()).toBeEnabled());
+  });
+
+  it("reads the lessons' lists again after a move, so that the row shows where the lesson stands", async () => {
+    const { client } = renderDialog();
+    const read = vi.spyOn(client, "invalidateQueries");
+    setStart("13:00");
+    await screen.findByText("Tiden går bra.");
+    await userEvent.click(moveButton());
+    await waitFor(() =>
+      expect(read.mock.calls.map(([filters]) => filters?.queryKey?.[0])).toEqual(
+        expect.arrayContaining(["dayLessons", "calendarLessons", "teacherLessons", "teacherAbsenceLessons", "coverBoard", "familySchedule", "lessonMoves"]),
+      ),
+    );
+  });
+
+  it("gives the lesson back the room it had on Ångra, not the one the form chose", async () => {
+    renderDialog();
+    await userEvent.click(screen.getByLabelText("Sal"));
+    await userEvent.click(screen.getByRole("option", { name: "A1" }));
+    setStart("13:00");
+    await screen.findByText("Tiden går bra.");
+    await userEvent.click(moveButton());
+    await waitFor(() => expect(toast.success).toHaveBeenCalled());
+    await pressUndo();
+    expect(api.patch.mock.calls[1]![1]).toMatchObject({ roomId: "room-1", from: { roomId: "room-2" } });
+  });
+
+  it("says that the lesson has been changed since the move, and writes nothing on that Ångra", async () => {
+    renderDialog();
+    setStart("13:00");
+    await screen.findByText("Tiden går bra.");
+    await userEvent.click(moveButton());
+    await waitFor(() => expect(toast.success).toHaveBeenCalled());
+
+    api.post.mockRejectedValue(new ApiError(409, "Lektionen har ändrats sedan flytten. Inget ångrades."));
+    await pressUndo();
+    expect(api.patch).toHaveBeenCalledTimes(1);
+    expect(toast.error).toHaveBeenCalledWith("Lektionen har ändrats sedan flytten. Inget ångrades.");
+  });
+
   it("moves back to where the lesson stood with Ångra, asked first and with the room", async () => {
     renderDialog();
     setStart("13:00");
@@ -193,8 +259,10 @@ describe("DayMoveDialog", () => {
     api.post.mockResolvedValue(verdict({ version: "v2" }));
     await pressUndo();
     const back = { date: "2027-03-23", startTime: "10:00", endTime: "11:00", roomId: "room-1" };
-    expect(api.post).toHaveBeenLastCalledWith(`${PATH}/preview`, back);
-    expect(api.patch).toHaveBeenLastCalledWith(PATH, { ...back, version: "v2" });
+    // Where the move put it goes along, so that a lesson changed since is not written over.
+    const from = { date: "2027-03-23", startTime: "13:00", endTime: "14:00", roomId: "room-1" };
+    expect(api.post).toHaveBeenLastCalledWith(`${PATH}/preview`, { ...back, from });
+    expect(api.patch).toHaveBeenLastCalledWith(PATH, { ...back, from, version: "v2" });
     expect(toast.success).toHaveBeenLastCalledWith("Lektionen står där den stod igen.");
   });
 

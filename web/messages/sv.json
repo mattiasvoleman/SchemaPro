@@ -110,7 +110,9 @@
       "DAY_MOVE_COVER_REQUEST": "En förfrågan om vikarie väntar på svar. Dra tillbaka den först.",
       "DAY_MOVE_END_BEFORE_START": "Sluttiden måste vara efter starttiden.",
       "DAY_MOVE_NOT_A_SCHOOL_DAY": "En lektion flyttas till en dag måndag till fredag.",
-      "DAY_MOVE_NOT_SCHEDULED": "Lektionen {status, select, CANCELLED {är inställd. Återaktivera den först} other {är genomförd och kan inte flyttas}}.",
+      "DAY_MOVE_MOVED_SINCE": "Lektionen har ändrats sedan flytten. Inget ångrades.",
+      "DAY_MOVE_OUTSIDE_YEAR": "Dagen ligger utanför läsåret.",
+      "DAY_MOVE_NOT_SCHEDULED": "Lektionen {status, select, CANCELLED {är inställd. Återinsätt den först} other {är genomförd och kan inte flyttas}}.",
       "DAY_MOVE_NOTHING_CHANGES": "Dagen och tiden är desamma. Vill du bara byta sal använder du Byt sal.",
       "DAY_MOVE_OTHER_WEEK": "En lektion flyttas inom sin vecka.",
       "DAY_MOVE_PUPIL_MOVED": "En elev är flyttad till eller från lektionen den dagen. Ångra elevflytten först.",
@@ -570,7 +572,7 @@
       "ROOM": "Salen är upptagen då",
       "GROUP": "Klassen har en annan lektion då",
       "AVAILABILITY": "Läraren, salen eller klassen är inte tillgänglig då",
-      "BREAK": "Tiden ligger i en rast eller ett lov",
+      "BREAK": "Tiden ligger i ett lov eller en stängning",
       "BOOKING": "Salen är bokad då",
       "FRAME": "Tiden ligger utanför stadiets ramtid",
       "LUNCH": "Tiden ligger på klassens lunch",
@@ -589,7 +591,9 @@
     },
     "notice": {
       "BECOMES_OPEN": "Läraren är frånvarande då, så lektionen blir ett öppet pass.",
-      "LEAVES_ABSENCE": "Lektionen lämnar lärarens frånvaro. Det som bestämdes om den för frånvaron gäller inte längre."
+      "LEAVES_ABSENCE": "Lektionen lämnar lärarens frånvaro. Har en vikarie tillsatts står vikarien kvar, och ordinarie lärare kommer tillbaka först när du ångrar beslutet på Vikarietavlan.",
+      "REGULAR_TEACHER_BUSY": "Ordinarie läraren har en annan lektion då. Vikariebeslutet kan inte ångras medan lektionen står där.",
+      "SUPERVISION": "Läraren har rastvakt då."
     }
   },
   "lessonStatus": {

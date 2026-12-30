@@ -1664,7 +1664,7 @@ describe('Scheduling surface (e2e)', () => {
       movedFromEndsAt: null,
       movedFromRoomId: null,
       school: { timezone: 'Europe/Stockholm' },
-      studentGroup: { academicYearId: YEAR_ID },
+      studentGroup: { academicYearId: YEAR_ID, academicYear: { startDate: new Date('2098-08-18T00:00:00.000Z'), endDate: new Date('2099-06-10T00:00:00.000Z') } },
       teachers: [{ teacherId: TEACHER_ID, role: 'LEAD' }],
       extraGroups: [],
       participants: [],
@@ -1708,6 +1708,8 @@ describe('Scheduling surface (e2e)', () => {
       ['a time that is not one', { startTime: '25:00' }],
       ['a room that is not an id', { roomId: 'sal 1' }],
       ['a field the route does not take', { note: 'x' }],
+      ['a place to undo from that is not whole', { from: { date: '2099-03-26' } }],
+      ['a field in the place to undo from that the route does not take', { from: { date: '2099-03-26', startTime: '14:00', endTime: '15:00', roomId: null, note: 'x' } }],
     ])('400s %s', async (_what, wrong) => {
       await request(http()).post(preview).set('x-test-user', admin()).send({ ...to, ...wrong }).expect(400);
     });
@@ -1731,6 +1733,13 @@ describe('Scheduling surface (e2e)', () => {
       lessonIs(moving({ status: 'CANCELLED' }));
       const response = await request(http()).post(preview).set('x-test-user', admin()).send(to).expect(409);
       expect(response.body).toMatchObject({ code: 'DAY_MOVE_NOT_SCHEDULED', params: { status: 'CANCELLED' } });
+    });
+
+    it('takes the place an Ångra starts from, and refuses a lesson that no longer stands there', async () => {
+      lessonIs(moving());
+      const from = { date: '2099-03-26', startTime: '14:00', endTime: '15:00', roomId: null };
+      const response = await request(http()).post(preview).set('x-test-user', admin()).send({ ...to, from }).expect(409);
+      expect(response.body).toMatchObject({ code: 'DAY_MOVE_MOVED_SINCE' });
     });
   });
 

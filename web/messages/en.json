@@ -110,6 +110,8 @@
       "DAY_MOVE_COVER_REQUEST": "A request for a substitute is waiting for an answer. Withdraw it first.",
       "DAY_MOVE_END_BEFORE_START": "The lesson must end after it starts.",
       "DAY_MOVE_NOT_A_SCHOOL_DAY": "A lesson is moved to a day Monday to Friday.",
+      "DAY_MOVE_MOVED_SINCE": "The lesson has been changed since the move. Nothing was undone.",
+      "DAY_MOVE_OUTSIDE_YEAR": "The day lies outside the school year.",
       "DAY_MOVE_NOT_SCHEDULED": "The lesson {status, select, CANCELLED {is cancelled. Reinstate it first} other {has been completed and cannot be moved}}.",
       "DAY_MOVE_NOTHING_CHANGES": "The day and time are the same. To change only the room, use Change room.",
       "DAY_MOVE_OTHER_WEEK": "A lesson is moved within its week.",
@@ -570,7 +572,7 @@
       "ROOM": "The room is taken then",
       "GROUP": "The class has another lesson then",
       "AVAILABILITY": "The teacher, the room or the class is not available then",
-      "BREAK": "The time falls in a break or a holiday",
+      "BREAK": "The time falls in a holiday or a closure",
       "BOOKING": "The room is booked then",
       "FRAME": "The time is outside the stage's frame hours",
       "LUNCH": "The time falls on the class's lunch",
@@ -589,7 +591,9 @@
     },
     "notice": {
       "BECOMES_OPEN": "The teacher is absent then, so the lesson becomes an open lesson.",
-      "LEAVES_ABSENCE": "The lesson leaves the teacher's absence. What was decided about it for the absence no longer holds."
+      "LEAVES_ABSENCE": "The lesson leaves the teacher’s absence. A substitute who has been put in stays, and the regular teacher returns only when you undo that decision on the cover board.",
+      "REGULAR_TEACHER_BUSY": "The regular teacher has another lesson then. The substitute decision cannot be undone while the lesson stands there.",
+      "SUPERVISION": "The teacher has break duty then."
     }
   },
   "lessonStatus": {

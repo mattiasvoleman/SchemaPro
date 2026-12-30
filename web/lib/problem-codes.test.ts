@@ -607,7 +607,7 @@ describe("TOO_MANY_REQUESTS, said by the wait", () => {
  */
 describe("K2c and K2d, the sentences that choose", () => {
   const CASES: ReadonlyArray<readonly [string, Record<string, string | number>, string, string]> = [
-    ["DAY_MOVE_NOT_SCHEDULED", { status: "CANCELLED" }, "Lektionen är inställd. Återaktivera den först.", "The lesson is cancelled. Reinstate it first."],
+    ["DAY_MOVE_NOT_SCHEDULED", { status: "CANCELLED" }, "Lektionen är inställd. Återinsätt den först.", "The lesson is cancelled. Reinstate it first."],
     ["DAY_MOVE_NOT_SCHEDULED", { status: "COMPLETED" }, "Lektionen är genomförd och kan inte flyttas.", "The lesson has been completed and cannot be moved."],
     ["DAY_MOVE_RULES", { rules: "FRAME" }, "Flytten bryter mot stadiets ramtid, som inte har godkänts. Se över den nya tiden och försök igen.", "The move breaks the stage’s frame time, which has not been accepted. Look at the new time again and retry."],
     ["DAY_MOVE_RULES", { rules: "LUNCH" }, "Flytten bryter mot klassens lunch, som inte har godkänts. Se över den nya tiden och försök igen.", "The move breaks the class’s lunch, which has not been accepted. Look at the new time again and retry."],

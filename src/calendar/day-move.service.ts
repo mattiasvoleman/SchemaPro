@@ -9,10 +9,12 @@ import {
   DAY_MOVE_CHANGED,
   DAY_MOVE_COVER_REQUEST,
   DAY_MOVE_END_BEFORE_START,
+  DAY_MOVE_MOVED_SINCE,
   DAY_MOVE_NOTHING_CHANGES,
   DAY_MOVE_NOT_A_SCHOOL_DAY,
   DAY_MOVE_NOT_SCHEDULED,
   DAY_MOVE_OTHER_WEEK,
+  DAY_MOVE_OUTSIDE_YEAR,
   DAY_MOVE_PUPIL_MOVED,
   DAY_MOVE_RULES,
   DAY_MOVE_STARTED,
@@ -52,6 +54,8 @@ function placeOf(lesson: MovingLesson): DayMoveTarget {
   return { date: lesson.date, startTime: time(lesson.startsAt), endTime: time(lesson.endsAt), roomId: lesson.roomId };
 }
 
+const samePlace = (a: DayMoveTarget, b: DayMoveTarget): boolean => a.date === b.date && a.startTime === b.startTime && a.endTime === b.endTime && a.roomId === b.roomId;
+
 const lessonGone = () => new NotFoundException({ message: 'Lesson not found.', code: LESSON_NOT_FOUND });
 
 /** Why the lesson is not moved at all, as the answer the gateway gives. */
@@ -67,6 +71,8 @@ function refused(refusal: DayMoveRefusal, lesson: MovingLesson): BadRequestExcep
       return new BadRequestException({ message: 'A lesson is moved to a day Monday to Friday.', code: DAY_MOVE_NOT_A_SCHOOL_DAY });
     case 'OTHER_WEEK':
       return new BadRequestException({ message: 'A lesson is moved within its week.', code: DAY_MOVE_OTHER_WEEK });
+    case 'OUTSIDE_YEAR':
+      return new BadRequestException({ message: 'The day lies outside the school year.', code: DAY_MOVE_OUTSIDE_YEAR });
     case 'NOTHING_CHANGES':
       return new BadRequestException({ message: 'The day and the time are the lesson’s own. A change of the room alone is made with Byt sal.', code: DAY_MOVE_NOTHING_CHANGES });
     case 'PUPIL_MOVED':
@@ -142,12 +148,12 @@ export class DayMoveService {
     const moved = await this.prisma.withRls(user, async (tx) => {
       // The publication lock, shared, first, as every writer of the schedule; then the lesson; then its teachers, as a cover write takes them; then the day it goes to.
       await enterGrundschemaWrite(tx, schoolId);
-      await lockLessons(tx, [id]);
+      // The teachers BEFORE the lesson's row, as the cover writers take them (lockAbsent, then lockLessons): the other order deadlocks against a vikarie being put on this
+      // lesson. A teacher who has changed meanwhile is refused below by the version.
       const standing = await readMovingLesson(tx, id, new Date());
-      if (standing) {
-        await lockTeachersTogether(tx, standing.teachers.map((row) => row.teacherId));
-        await lockDayMoves(tx, schoolId, dto.date);
-      }
+      if (standing) await lockTeachersTogether(tx, standing.teachers.map((row) => row.teacherId));
+      await lockLessons(tx, [id]);
+      if (standing) await lockDayMoves(tx, schoolId, dto.date);
       // Read again behind the locks: what was waited for may have changed the lesson's teachers or its day.
       const lesson = await this.movable(tx, id, dto);
       const state = await lessonState(tx, 'calendar', id);
@@ -200,11 +206,12 @@ export class DayMoveService {
     return moved.result;
   }
 
-  /** The lesson, when it may be moved to `target` at all and the room asked for is the school's. */
-  private async movable(tx: PrismaClient, id: string, target: DayMoveTarget): Promise<MovingLesson> {
+  /** The lesson, when it may be moved to `target` at all and the room asked for is the school's. Ångra says where its move put the lesson, and it must still stand there. */
+  private async movable(tx: PrismaClient, id: string, target: DayMovePreviewDto): Promise<MovingLesson> {
     const now = new Date();
     const lesson = await readMovingLesson(tx, id, now);
     if (!lesson) throw lessonGone();
+    if (target.from && !samePlace(placeOf(lesson), target.from)) throw new ConflictException({ message: 'The lesson has been changed since the move.', code: DAY_MOVE_MOVED_SINCE });
     const refusal = dayMoveRefusal(lesson, target, now);
     if (refusal) throw refused(refusal, lesson);
     if (target.roomId !== null && !(await tx.room.findUnique({ where: { id: target.roomId }, select: { id: true } }))) {

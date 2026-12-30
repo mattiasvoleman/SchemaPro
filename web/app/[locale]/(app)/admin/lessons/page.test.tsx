@@ -285,6 +285,16 @@ describe("Dagsplanering", () => {
       await waitFor(() => expect(preview.asked.at(-1)).toEqual(["cl-1", { date: "2026-10-13", startTime: "10:00", endTime: "11:00", roomId: "r-2" }]));
     });
 
+    it("says it on the school's clock, and with the date when the lesson came from another week", () => {
+      // A browser in another part of the world: the time is still the school's.
+      process.env.TZ = "Asia/Tokyo";
+      state.lessons = { data: [MOVED, { ...MOVED, id: "cl-2", movedFromDate: "2026-10-06", movedFromStartsAt: "2026-10-06T08:00:00Z", movedFromEndsAt: "2026-10-06T09:00:00Z" }], isLoading: false, isError: false };
+      renderPage();
+      expect(screen.getByText("Flyttad från tis 10:00")).toBeInTheDocument();
+      expect(screen.getByText("Flyttad från tis 6 okt. 10:00")).toBeInTheDocument();
+      process.env.TZ = "Europe/Stockholm";
+    });
+
     it("says on the moved lesson's row what stands against the time it has, and on no other", async () => {
       state.lessons = { data: [MOVED, { ...MOVED, id: "cl-2" }], isLoading: false, isError: false };
       standing.read = {

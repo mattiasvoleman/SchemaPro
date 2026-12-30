@@ -31,6 +31,7 @@ const standing = (over: Partial<MovingLesson> = {}): MovingLesson => ({
   roomId: 'room-1',
   movedFrom: null,
   timezone: 'Europe/Stockholm',
+  year: { startDate: '2098-08-18', endDate: '2099-06-10' },
   teachers: [{ teacherId: 'teacher-1', role: 'LEAD' }, { teacherId: 'teacher-2', role: 'SUBSTITUTE' }],
   extraGroupIds: [],
   participantIds: [],
@@ -152,6 +153,7 @@ describe('DayMoveService.preview', () => {
     ['a lesson that has begun', { date: '2020-03-24', startsAt: at('2020-03-24', '09:00'), endsAt: at('2020-03-24', '10:00') }, {}, 409, 'DAY_MOVE_STARTED', undefined],
     ['a Saturday', {}, { date: '2099-03-28' }, 400, 'DAY_MOVE_NOT_A_SCHOOL_DAY', undefined],
     ['another week', {}, { date: '2099-03-31' }, 400, 'DAY_MOVE_OTHER_WEEK', undefined],
+    ['a day outside the läsår', { year: { startDate: '2098-08-18', endDate: '2099-03-25' } }, {}, 400, 'DAY_MOVE_OUTSIDE_YEAR', undefined],
     ['the day and time it has', {}, { date: '2099-03-24', startTime: '10:00', endTime: '11:00' }, 400, 'DAY_MOVE_NOTHING_CHANGES', undefined],
     ['a pupil moved for the day', { pupilMoves: 1 }, {}, 409, 'DAY_MOVE_PUPIL_MOVED', undefined],
     ['a waiting cover request', { openCoverRequests: 1 }, {}, 409, 'DAY_MOVE_COVER_REQUEST', undefined],
@@ -163,11 +165,37 @@ describe('DayMoveService.preview', () => {
   });
 });
 
+describe('Ångra says where its move put the lesson', () => {
+  // Where the lesson of `standing()` stands, on the school's clock.
+  const here = { date: '2099-03-24', startTime: '10:00', endTime: '11:00', roomId: 'room-1' };
+
+  it('goes on when the lesson still stands there', async () => {
+    const world = setup();
+    await expect(world.preview({ from: here } as never)).resolves.toMatchObject({ version: 'v1' });
+    await expect(world.move({ from: here })).resolves.toMatchObject({ id: 'lesson-1' });
+  });
+
+  it.each([
+    ['day', { date: '2099-03-25' }],
+    ['start', { startTime: '10:05' }],
+    ['end', { endTime: '11:05' }],
+    ['room', { roomId: 'room-2' }],
+    ['room that is none', { roomId: null }],
+  ])('writes nothing when the %s has changed since', async (_what, changed) => {
+    const world = setup();
+    const from = { ...here, ...changed } as typeof here;
+    await expect(codeOf(world.preview({ from } as never))).resolves.toEqual({ status: 409, code: 'DAY_MOVE_MOVED_SINCE' });
+    await expect(codeOf(world.move({ from }))).resolves.toEqual({ status: 409, code: 'DAY_MOVE_MOVED_SINCE' });
+    expect(world.dated.moveIn).not.toHaveBeenCalled();
+    expect(world.notifications.notifyUsers).not.toHaveBeenCalled();
+  });
+});
+
 describe('DayMoveService.move', () => {
   it('takes the publication lock, the lesson, its teachers and the day it goes to, and judges only behind them', async () => {
     const world = setup();
     await world.move();
-    expect(world.order).toEqual(['publication', 'lesson', 'read', 'teachers', 'day', 'read', 'judge']);
+    expect(world.order).toEqual(['publication', 'read', 'teachers', 'lesson', 'day', 'read', 'judge']);
   });
 
   it('writes the move with the day operations’ own write, which keeps where the lesson stood', async () => {
@@ -255,7 +283,7 @@ describe('DayMoveService.move', () => {
   it('is 404 for a lesson that is not there, having locked nobody’s teachers', async () => {
     const world = setup({ lesson: null });
     await expect(world.move()).rejects.toBeInstanceOf(NotFoundException);
-    expect(world.order).toEqual(['publication', 'lesson', 'read', 'read']);
+    expect(world.order).toEqual(['publication', 'read', 'lesson', 'read']);
   });
 
   it('refuses when the version cannot be read', async () => {

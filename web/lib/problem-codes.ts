@@ -106,6 +106,8 @@ export const PROBLEM_CODES: Readonly<Record<string, readonly string[]>> = {
   DAY_MOVE_COVER_REQUEST: [],
   DAY_MOVE_END_BEFORE_START: [],
   DAY_MOVE_NOT_A_SCHOOL_DAY: [],
+  DAY_MOVE_MOVED_SINCE: [],
+  DAY_MOVE_OUTSIDE_YEAR: [],
   DAY_MOVE_NOT_SCHEDULED: ["status"],
   DAY_MOVE_NOTHING_CHANGES: [],
   DAY_MOVE_OTHER_WEEK: [],
