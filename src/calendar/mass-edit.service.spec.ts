@@ -874,6 +874,30 @@ describe('MassEditService', () => {
       ]);
     });
 
+    it('says a parked clash of a card’s lesson on the card’s own row, also when another row was written first', async () => {
+      const warning = (lesson: string) => ({ code: 'PARKED_ROWS_MET' as const, params: { kind: 'GROUP' as const, lesson, count: 1, date: '2026-08-10', explain: 'yes' as const } });
+      const asked = jest.spyOn(parkedClashes, 'parkedRowsMet').mockResolvedValue([{ movedLessonId: L2, warning: warning('Idrott · 7A') }]);
+      try {
+        const move = jest.fn(async (...args: unknown[]) => {
+          (args[3] as Array<{ id: string }>).push({ id: L1 }, { id: L2 });
+          return moved();
+        });
+        const updating = jest.fn(async (...args: unknown[]) => {
+          (args[4] as Array<{ id: string }>).push({ id: args[1] as string });
+          return writes({})(args[0], args[1] as string, args[2] as Record<string, unknown>);
+        });
+        const { service } = build([row(L3, 12), ...pair()], updating, { posts, siblings: [sibling(L2)], move });
+        const result = await service.edit(dto([{ lessonId: L3, patch: { teacherId: 't2' } }, hour(L1), hour(L2)]), user);
+        expect(result.lessons.map((lesson) => [lesson.lessonId, (lesson.warnings ?? []).length])).toEqual([
+          [L3, 0],
+          [L1, 1],
+          [L2, 0],
+        ]);
+      } finally {
+        asked.mockRestore();
+      }
+    });
+
     it('leaves the rast’s question to the request: the card’s move is told not to ask, and its lessons stood on the card’s one time (L2c)', async () => {
       const spy = jest.spyOn(weekRulesOfAWrite, 'rastBeforeWarnings').mockResolvedValue([]);
       try {

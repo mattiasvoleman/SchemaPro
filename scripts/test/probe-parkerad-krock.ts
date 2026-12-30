@@ -493,7 +493,7 @@ async function main(): Promise<void> {
       assert.deepEqual(metBy(await svc.masters.update(ma, { teacherId: s.teachers.t1, roomId: s.rooms.hall }, s.admin)), []);
       const all = await move(s, ma, slot(1, '08:00', '09:00'));
       assert.deepEqual((metBy(all) as Array<{ kind: string }>).map((params) => params.kind).sort(), ['GROUP', 'ROOM', 'TEACHER']);
-      assert.deepEqual((metBy(all) as Array<{ explain: string }>).map((params) => params.explain), ['no', 'no', 'yes'], 'why, and what to do, is said once');
+      assert.deepEqual((metBy(all) as Array<{ explain: string }>).map((params) => params.explain), ['yes', 'no', 'no'], 'why, and what to do, is said once');
     });
 
     await check('(pk-p) Utkast says nothing on the move (the publication asks), and a school that parks nothing sends no such statement', async () => {
@@ -633,7 +633,7 @@ async function main(): Promise<void> {
       assert.deepEqual(drafted_.result.warnings, []);
     });
 
-    await check('(pk-v) Flera på en gång: two moved lessons on one parked lesson’s time, in odd and even weeks, are each said on their own row with their own days, and the last explains', async () => {
+    await check('(pk-v) Flera på en gång: two moved lessons on one parked lesson’s time, in odd and even weeks, are each said on their own row with their own days, and the first explains', async () => {
       const s = await givenSchool(owner, 'v');
       const idrott = await s.lesson(s.subjects.idrott, s.groups.a, s.teachers.t1, s.rooms.hall, 1, '08:00', '09:00');
       const slojd = await s.lesson(s.subjects.slojd, s.groups.a, s.teachers.t3, s.rooms.sal2, 2, '08:00', '09:00');
@@ -649,7 +649,7 @@ async function main(): Promise<void> {
       assert.deepEqual(said.map((warnings) => warnings.length), [1, 1], JSON.stringify(said));
       assert.equal(said[0]![0]!.count + said[1]![0]!.count, mondays);
       assert.ok(said[0]![0]!.count > 0 && said[1]![0]!.count > 0);
-      assert.deepEqual(said.map((warnings) => warnings[0]!.explain), ['no', 'yes']);
+      assert.deepEqual(said.map((warnings) => warnings[0]!.explain), ['yes', 'no']);
     });
 
     await check('(pk-w) Direkt: a change that moves a lesson and gives it a class is asked of the rows with the class; one that takes the class off is not told of it', async () => {
@@ -670,13 +670,16 @@ async function main(): Promise<void> {
       const s = await givenSchool(owner, 'x');
       const idrott = await s.lesson(s.subjects.idrott, s.groups.a, s.teachers.t1, s.rooms.hall, 1, '08:00', '09:00');
       const slojd = await s.lesson(s.subjects.slojd, s.groups.b, s.teachers.t3, s.rooms.sal2, 2, '08:00', '09:00');
+      const ma = await s.lesson(s.subjects.ma, s.groups.b, s.teachers.t2, s.rooms.sal, 4, '10:00', '11:00');
       await published(s);
       await park(s, idrott);
       await move(s, slojd, { ...slot(1, '08:00', '09:00'), teacherId: s.teachers.t1 } as never);
-      const changed = await mass.edit({ items: [{ lessonId: slojd, patch: { teacherId: s.teachers.t2 } }], from: '2096-10-01' } as never, s.admin);
+      // Two rows, Slöjd first: the Ångra takes the writes back in reverse, so the row that meets the parked one is not the first of its answer.
+      const changed = await mass.edit({ items: [{ lessonId: slojd, patch: { teacherId: s.teachers.t2 } }, { lessonId: ma, patch: { teacherId: s.teachers.t3 } }], from: '2096-10-01' } as never, s.admin);
       assert.deepEqual(changed.lessons.flatMap((lesson) => metBy(lesson)), []);
+      assert.deepEqual(changed.undo.map((item: { mergeInto?: string }) => item.mergeInto), [ma, slojd]);
       const back = await mass.edit({ items: changed.undo } as never, s.admin);
-      assert.deepEqual((back.lessons.flatMap((lesson) => metBy(lesson)) as Array<{ kind: string }>).map((params) => params.kind), ['TEACHER'], JSON.stringify(back.lessons));
+      assert.deepEqual(back.lessons.map((lesson) => (metBy(lesson) as Array<{ kind: string }>).map((params) => params.kind)), [[], ['TEACHER']], JSON.stringify(back.lessons));
     });
   } finally {
     await sweep();

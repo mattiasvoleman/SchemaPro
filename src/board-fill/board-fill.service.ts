@@ -887,7 +887,7 @@ export class BoardFillService {
         // The year is the school's before its lock is taken (the row is read under row-level security, so another school's year is not found): an exclusive lock on a
         // year that is nobody's here would queue the school that owns it behind a stranger's request, and every hand edit of that school behind the queue.
         // With the same statement, whether the year has a lesson parked by hand: its published rows can lie under what is laid here (the warnings at the end).
-        const year = await tx.academicYear.findUnique({ where: { id: dto.academicYearId }, select: { id: true, _count: { select: { masterLessons: { where: { isParked: true } } } } } });
+        const year = await tx.academicYear.findUnique({ where: { id: dto.academicYearId }, select: { id: true, _count: { select: { masterLessons: { where: { isParked: true, schoolId: requireSchoolId(user) } } } } } });
         if (!year) throw new NotFoundException({ message: 'Läsåret finns inte.', code: ACADEMIC_YEAR_NOT_FOUND });
         // A run (F1) reads what stands before this write, under the same lock (RunWrite.enter).
         await run?.enter?.(tx);

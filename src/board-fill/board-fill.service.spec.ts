@@ -1327,7 +1327,7 @@ describe('BoardFillService', () => {
       expect(asked).toHaveBeenCalledWith(tx, asAdmin, { academicYearId: YEAR, movedLessonIds: [L1, 'lesson-1'] });
       expect(asked.mock.invocationCallOrder[0]!).toBeGreaterThan(tray.writeBrick.mock.invocationCallOrder[1]!);
       expect(result.warnings).toEqual(met);
-      expect(tx['academicYear']!['findUnique']!.mock.calls.at(-1)![0].select).toEqual({ id: true, _count: { select: { masterLessons: { where: { isParked: true } } } } });
+      expect(tx['academicYear']!['findUnique']!.mock.calls.at(-1)![0].select).toEqual({ id: true, _count: { select: { masterLessons: { where: { isParked: true, schoolId: expect.any(String) } } } } });
     });
 
     it.each([

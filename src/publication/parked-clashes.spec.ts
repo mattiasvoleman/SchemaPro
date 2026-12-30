@@ -215,29 +215,43 @@ describe('parkedRowsMet', () => {
     expect(found.map(({ warning }) => warning.params.kind)).toEqual(['ROOM']);
   });
 
-  it('explains on the last warning about a parked lesson and on no other, one explanation for each parked lesson', async () => {
+  it('explains on the first warning about a parked lesson and on no other, one explanation for each parked lesson', async () => {
     const wood = row('slojd', { parked: true, subjectName: 'Slöjd' });
     const stood = parked({ roomId: 'hall', teacherIds: ['t1'] });
     const found = await met([pair(stood, moved({ roomId: 'hall', teacherIds: ['t1'] })), pair(wood, moved())]);
     expect(found.map(({ warning }) => [warning.params.lesson, warning.params.kind, warning.params.explain])).toEqual([
-      ['Idrott · 7A', 'GROUP', 'no'],
+      ['Idrott · 7A', 'GROUP', 'yes'],
       ['Idrott · 7A', 'ROOM', 'no'],
-      ['Idrott · 7A', 'TEACHER', 'yes'],
+      ['Idrott · 7A', 'TEACHER', 'no'],
       ['Slöjd · 7A', 'GROUP', 'yes'],
     ]);
   });
 
-  it('gives each row of the answer its own warning with its own days, the last row explaining, and one warning over all the days to a caller with no rows', async () => {
+  it('gives each row of the answer its own warning with its own days, the first row explaining, and one warning over all the days to a caller with no rows', async () => {
     const OTHER = '00000000-0000-4000-8000-000000000002';
     const stood = parked();
     const answer = answerOf([pair(stood, moved(), [MONDAY]), pair(stood, ma({ lesson: OTHER }), [NEXT_MONDAY])]);
     const inRows = await parkedRowsMet(reading(answer).tx, USER, { academicYearId: YEAR, movedLessonIds: [MOVED, OTHER], rowOf: (id) => (id === OTHER ? 0 : 1) });
     expect(inRows.map(({ movedLessonId, warning }) => [movedLessonId, warning.params.count, warning.params.date, warning.params.explain])).toEqual([
-      [OTHER, 1, NEXT_MONDAY, 'no'],
-      [MOVED, 1, MONDAY, 'yes'],
+      [OTHER, 1, NEXT_MONDAY, 'yes'],
+      [MOVED, 1, MONDAY, 'no'],
     ]);
     const together = await parkedRowsMet(reading(answer).tx, USER, { academicYearId: YEAR, movedLessonIds: [MOVED, OTHER] });
     expect(together.map(({ warning }) => [warning.params.count, warning.params.date, warning.params.explain])).toEqual([[2, MONDAY, 'yes']]);
+  });
+
+  it('explains once for each of two parked lessons of the same subject and class, their warnings kept together over the rows', async () => {
+    const OTHER = '00000000-0000-4000-8000-000000000002';
+    const [monday, thursday] = [parked(), row('idrott2', { parked: true, subjectName: 'Idrott' })];
+    const beside = ma({ lesson: OTHER });
+    const answer = answerOf([pair(monday, moved()), pair(thursday, moved()), pair(monday, beside), pair(thursday, beside)]);
+    const found = await parkedRowsMet(reading(answer).tx, USER, { academicYearId: YEAR, movedLessonIds: [MOVED, OTHER], rowOf: (id) => (id === OTHER ? 1 : 0) });
+    expect(found.map(({ movedLessonId, warning }) => [movedLessonId, warning.params.explain])).toEqual([
+      [MOVED, 'yes'],
+      [OTHER, 'no'],
+      [MOVED, 'yes'],
+      [OTHER, 'no'],
+    ]);
   });
 
   it('names two parked lessons in the order of their names, and hands the warnings alone to the answer of one move', async () => {

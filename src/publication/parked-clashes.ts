@@ -219,7 +219,7 @@ export async function parkedClashFinding(tx: PrismaClient, user: AuthenticatedUs
 /** What a hand move in Direkt is told when the rows it moved now stand on a parked lesson's: the engine catalogue's PARKED_ROWS_MET. */
 export interface ParkedRowsWarning {
   code: 'PARKED_ROWS_MET';
-  /** `explain` is "yes" on the last warning about a parked lesson and "no" on the others: why it is double, and what to do, is said once. */
+  /** `explain` is "yes" on the first warning about a parked lesson and "no" on the others: why it is double, and what to do, is said once, and is not lost where a toast says the first three. */
   params: { kind: YearClashKind; lesson: string; count: number; date: string; explain: 'yes' | 'no' };
 }
 
@@ -246,7 +246,7 @@ export async function parkedRowsMet(tx: PrismaClient, user: AuthenticatedUser, o
     for (const date of dates) line.dates.add(date);
     byParked.set(key, line);
   }
-  // The warnings about one parked lesson stand together, in the order of the rows: the last of them explains.
+  // The warnings about one parked lesson stand together, in the order of the rows: the first of them explains.
   const met = [...byParked.values()].sort(
     (a, b) => textOf(a.parked).localeCompare(textOf(b.parked), 'sv') || a.parked.lesson.localeCompare(b.parked.lesson) || a.row - b.row || a.kind.localeCompare(b.kind),
   );
@@ -254,7 +254,7 @@ export async function parkedRowsMet(tx: PrismaClient, user: AuthenticatedUser, o
     movedLessonId: moved.lesson,
     warning: {
       code: 'PARKED_ROWS_MET' as const,
-      params: { kind, lesson: textOf(parked), count: dates.size, date: [...dates].sort()[0]!, explain: met[at + 1]?.parked.lesson === parked.lesson ? ('no' as const) : ('yes' as const) },
+      params: { kind, lesson: textOf(parked), count: dates.size, date: [...dates].sort()[0]!, explain: met[at - 1]?.parked.lesson === parked.lesson ? ('no' as const) : ('yes' as const) },
     },
   }));
 }
