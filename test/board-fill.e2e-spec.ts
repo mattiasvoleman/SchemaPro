@@ -208,7 +208,8 @@ describe('Lägg det som går (e2e)', () => {
     const spies: Array<{ mockRestore: () => void }> = [];
 
     beforeEach(() => {
-      harness.tx['academicYear']!['findUnique']!.mockResolvedValue({ id: YEAR_ID, schoolId: SCHOOL_ID, gradeNumbering: 'NIOARIG', startDate: new Date('2026-08-01'), endDate: new Date('2027-06-30') });
+      // `_count` is Ta in's own read: how many lessons of the year are parked by hand.
+      harness.tx['academicYear']!['findUnique']!.mockResolvedValue({ id: YEAR_ID, schoolId: SCHOOL_ID, gradeNumbering: 'NIOARIG', startDate: new Date('2026-08-01'), endDate: new Date('2027-06-30'), _count: { masterLessons: 0 } });
       harness.tx['teachingRequirement']!['findMany']!.mockResolvedValue([post()]);
       harness.tx['teachingRequirementPlacement']!['findMany']!.mockResolvedValue([]);
       harness.tx['masterLesson']!['findMany']!.mockResolvedValue([]);
@@ -250,6 +251,7 @@ describe('Lägg det som går (e2e)', () => {
         moved: [],
         // Nobody to tell: a lesson laid new has no published lessons (C1: the families are told once each, after the last write).
         told: 0,
+        warnings: [],
         after: 'f'.repeat(32),
       });
       // The version is named for what it is, and is taken before the lesson is written.
@@ -265,7 +267,7 @@ describe('Lägg det som går (e2e)', () => {
       expect(response.body).toMatchObject({ answeredBy: 'FILL', asked: 0, placed: [], left: [], moved: [], truncated: false });
     });
 
-    it('takes in a brick with the lessons that were moved for it: each moved through the hand edit\'s write first, and the answer names them', async () => {
+    it('takes in a brick with the lessons that were moved for it: each moved through the hand edit\'s write first, and the answer names them, and what a moved one met of a parked lesson', async () => {
       const tray = harness.app.get(BoardTrayService);
       const versions = harness.app.get(ScheduleVersionsService);
       const masters = harness.app.get(MasterLessonsService);
@@ -273,6 +275,17 @@ describe('Lägg det som går (e2e)', () => {
       const version = jest.spyOn(versions, 'snapshotInTransaction').mockResolvedValue({ id: 'eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee' } as never);
       const update = jest.spyOn(masters, 'updateIn').mockResolvedValue({ id: '77777777-7777-4777-8777-777777777777', warnings: [] } as never);
       spies.push(write, version, update);
+      // One lesson of the year is left parked, and the moved one's published rows now stand on its own, two Wednesdays.
+      harness.tx['academicYear']!['findUnique']!.mockResolvedValue({ id: YEAR_ID, schoolId: SCHOOL_ID, gradeNumbering: 'NIOARIG', startDate: new Date('2026-08-01'), endDate: new Date('2027-06-30'), _count: { masterLessons: 1 } });
+      const row = (lesson: string, subjectName: string, parked: boolean) => ({ lesson, parked, startTime: '10:00', endTime: '10:45', subjectId: subjectName, subjectName, roomId: null, studentGroupId: GROUP_ID, groupName: '7A', extraGroupIds: [], extraGroupNames: [], teacherIds: [], studentIds: [] });
+      const none = { key: null, body: null, parkedKey: null, otherKey: null, roomKeys: null, weekday: null, dates: null };
+      const met = [
+        { ...none, parkedKey: 'parked', otherKey: 'moved', roomKeys: [], weekday: 3, dates: '2026-08-19 2026-08-26' },
+        { ...none, key: 'parked', body: row('88888888-8888-4888-8888-888888888888', 'Idrott', true) },
+        { ...none, key: 'moved', body: row('77777777-7777-4777-8777-777777777777', 'Ma', false) },
+      ];
+      const earlier = harness.tx.$queryRaw.getMockImplementation()!;
+      harness.tx.$queryRaw.mockImplementation(async (query: { strings?: readonly string[] }) => (/WITH parked AS/.test((query?.strings ?? []).join('?')) ? met : earlier(query)));
       harness.tx['masterLesson']!['findMany']!.mockResolvedValue([
         { id: '77777777-7777-4777-8777-777777777777', isLocked: false, isParked: false, fromPlacement: false, exemptFrom: [], startTime: new Date('1970-01-01T09:00:00Z'), endTime: new Date('1970-01-01T09:45:00Z') },
       ]);
@@ -282,6 +295,7 @@ describe('Lägg det som går (e2e)', () => {
         items: [{ key: BRICK_KEY, dayOfWeek: 2, startTime: '09:00', roomId: ROOM_ID, moves: [{ lessonId: '77777777-7777-4777-8777-777777777777', dayOfWeek: 3, startTime: '10:00' }] }],
       }).set(as('FULL')).expect(200);
       expect(response.body.moved).toEqual(['77777777-7777-4777-8777-777777777777']);
+      expect(response.body.warnings).toEqual([{ code: 'PARKED_ROWS_MET', params: { kind: 'GROUP', lesson: 'Idrott · 7A', count: 2, date: '2026-08-19', explain: 'yes' } }]);
       // The lesson keeps its length, three quarters of an hour, and is locked by the move; the brick is written after it.
       expect(update.mock.calls[0]![1]).toBe('77777777-7777-4777-8777-777777777777');
       expect(update.mock.calls[0]![2]).toEqual({ dayOfWeek: 3, startTime: '10:00', endTime: '10:45', isLocked: true });
