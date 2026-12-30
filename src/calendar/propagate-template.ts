@@ -29,6 +29,7 @@ import {
 } from './lesson-teacher-rows';
 import { reapplyActiveBatches } from '../publication/cancellation-batches.service';
 import { keptOffRows } from '../cover/cover-decisions';
+import { CLEAR_MOVED_FROM } from './moved-from';
 
 /**
  * THE ONE RULE BY WHICH A TEMPLATE CHANGE MOVES THE CALENDAR.
@@ -56,8 +57,8 @@ import { keptOffRows } from '../cover/cover-decisions';
  * LEAD is rewritten unless a vikarie holds the lesson. An edit that moved
  * nothing (`onlyDrift`) does less: it looks at the rows and writes, takes and
  * counts only those that have come apart from the lesson (a clock that is not
- * its, a week it no longer stands on), leaves every room, and leaves a row a
- * klasslärare has moved for its day (g551). The rows are written as set
+ * its, a week it no longer stands on), leaves every room, and leaves a row
+ * moved for its date (g551). The rows are written as set
  * statements (writeRows, writeTeachersOfEdit), a few for a lesson whatever its number of
  * rows: the rules are decided row by row in memory, the writing is not.
  *
@@ -185,7 +186,7 @@ export interface LostDayOperation {
   absenceCover: boolean;
   /** A question to the colleagues that still waits for an answer for the lesson (Vikariefrågan). */
   coverRequest: boolean;
-  /** A klasslärare moved the day's lesson to another time or day (ClassTeacherChange, a published OCCASION_MOVE). */
+  /** The day's lesson stands on another time or day than before it was moved for that day (CalendarLessons.movedFromDate, moved-from.ts). */
   dayMoved: boolean;
 }
 
@@ -208,8 +209,8 @@ export interface PropagateResult {
   /** 'publish': the rows moved, for the batches a publish re-applies. */
   movedIds: string[];
   /**
-   * The removed rows that carried a day operation (a vikarie, a room for the day, a note, a lesson log, a pupil moved, a decision about an absence, a request for a vikarie, a lesson a
-   * klasslärare moved): the publication says it (PUB_DAY_OPS_LOST), and Direkt's edit does too, in `removedWithDayWork` of what it answers.
+   * The removed rows that carried a day operation (a vikarie, a room for the day, a note, a lesson log, a pupil moved, a decision about an absence, a request for a vikarie, a lesson
+   * moved for its date): the publication says it (PUB_DAY_OPS_LOST), and Direkt's edit does too, in `removedWithDayWork` of what it answers.
    */
   lostDayOperations: LostDayOperation[];
   /** Direkt: the rows this change left with nobody because a day's decision keeps the new teacher off them (writeTeachersOfEdit). 0 when it left none, and in 'publish'. */
@@ -363,8 +364,8 @@ export function removedOnUpdate<T extends { date: Date; weight?: number }>(
 /**
  * The rows a change to `after` would take, as the edit takes them (removedOnUpdate, asked of the rows and of the database): the rows that compete for one day are weighed by what they
  * carry of it (rowsCarry, weightOf; two statements, and none for a change where no two rows land together), so that the row the edit keeps is the row the answer keeps (g645 F5, g656 #2); and an
- * edit that moved nothing (`onlyDrift`: the weekday and the clock are the lesson's own) takes only the rows that no longer stand, and leaves a row a klasslärare has moved for its day
- * (a published OCCASION_MOVE, one statement, asked only of the rows that would be taken), as propagateTemplateChange does in that mode (g551, g656 #3).
+ * edit that moved nothing (`onlyDrift`: the weekday and the clock are the lesson's own) takes only the rows that no longer stand, and leaves a row moved for its date
+ * (CalendarLessons.movedFromDate, one statement, asked only of the rows that would be taken), as propagateTemplateChange does in that mode (g551, g656 #3).
  */
 export async function removedOnUpdateAsCarried<T extends { id: string; date: Date }>(
   tx: PrismaClient,
@@ -378,11 +379,11 @@ export async function removedOnUpdateAsCarried<T extends { id: string; date: Dat
   if (options.onlyDrift) {
     const stale = removedOnUpdate(rows, before, after, timezone, now);
     if (stale.length === 0) return [];
-    const moved = await tx.classTeacherChange.findMany({
-      where: { calendarLessonId: { in: stale.map((row) => row.id) }, kind: 'OCCASION_MOVE', status: 'PUBLISHED' },
-      select: { calendarLessonId: true },
+    const moved = await tx.calendarLesson.findMany({
+      where: { id: { in: stale.map((row) => row.id) }, movedFromDate: { not: null } },
+      select: { id: true },
     });
-    const handMoved = new Set(moved.flatMap((change) => (change.calendarLessonId === null ? [] : [change.calendarLessonId])));
+    const handMoved = new Set(moved.map((row) => row.id));
     return stale.filter((row) => !handMoved.has(row.id));
   }
   // Which rows compete for a day: those that land on one together, on a day no row stays on. Only those are weighed.
@@ -428,7 +429,7 @@ export function wouldRemoveOnUpdate(
  * What a row's kinds of day-work weigh against each other (g645): a kind outweighs every kind below it together (the sum of the lower ones is less than it), so that a row that carries a
  * vikarie keeps the day against a row that carries any number of notes, a room and a log, and rows that carry the same kinds and nothing else are equals (the earlier, then the lower id).
  * In the order of what it costs to lose them: a vikarie who has been booked, a decision about a teacher's absence, a question to the colleagues that waits, a pupil moved for the day, a
- * lesson a klasslärare has moved, what a teacher wrote (a lesson log, a note to the substitute), a room of its own, a note. The edit (weightOf of rowsCarry) and the restore (planMoves with
+ * lesson moved for its date, what a teacher wrote (a lesson log, a note to the substitute), a room of its own, a note. The edit (weightOf of rowsCarry) and the restore (planMoves with
  * dayWorkOf) weigh with these alike.
  */
 export const DAY_WEIGHT = { substitute: 128, absenceCover: 64, coverRequest: 32, pupilMove: 16, dayMoved: 8, logged: 4, room: 2, noted: 1 } as const;
@@ -454,7 +455,7 @@ const weightOf = (work: DayWork): number =>
 /**
  * What each of these rows carries of its own day, kind by kind: a vikarie, a room other than the lesson's (`roomId`), a note, a lesson log (a note to the substitute counts as one, as the
  * publication and the restore count it: no administrator reads the table, so app.substitute_noted_lessons says which rows have one, inside the same statement), and each of
- * dayOperationsOf's (a pupil moved for the day, a teacher's absence decided, an open request for a vikarie, a lesson a klasslärare has moved). Two statements for all the rows. The edit
+ * dayOperationsOf's (a pupil moved for the day, a teacher's absence decided, an open request for a vikarie, a lesson moved for its date). Two statements for all the rows. The edit
  * makes both what it weighs (weightOf: NO TWIN keeps the heavier of two rows that would land together) and what it says of the rows it takes (lostDayOperations) of this one answer.
  */
 async function rowsCarry(tx: PrismaClient, ids: readonly string[], lessonRoomId: string | null): Promise<Map<string, DayWork>> {
@@ -489,7 +490,7 @@ async function rowsCarry(tx: PrismaClient, ids: readonly string[], lessonRoomId:
 
 /**
  * Which of these rows carry anything the school did on its day (carriesDayOperation: a vikarie, a room other than the lesson's `lessonRoomId`, a note, a lesson log or a note to the substitute,
- * a pupil moved for the day, a teacher's absence decided, an open request for a vikarie, a lesson a klasslärare has moved): the answer the edit gives of the rows it takes (lostDayOperations),
+ * a pupil moved for the day, a teacher's absence decided, an open request for a vikarie, a lesson moved for its date): the answer the edit gives of the rows it takes (lostDayOperations),
  * asked beforehand for a dialog that says what a change would take. The same two statements for all the rows (rowsCarry), and none for no rows.
  */
 export async function rowsCarryingDayWork(tx: PrismaClient, rows: ReadonlyArray<{ id: string; date: Date | string }>, lessonRoomId: string | null): Promise<Set<string>> {
@@ -511,7 +512,7 @@ export async function rowsCarryingDayWork(tx: PrismaClient, rows: ReadonlyArray<
 
 /**
  * What these rows carry of their day that the row itself does not say (a vikarie, a note and a room it does): a lesson log or a note to the substitute, and each of dayOperationsOf's (a pupil
- * moved for the day, a teacher's absence decided, an open request for a vikarie, a lesson a klasslärare has moved), weighed by DAY_WEIGHT. What the restore's planner adds to its own
+ * moved for the day, a teacher's absence decided, an open request for a vikarie, a lesson moved for its date), weighed by DAY_WEIGHT. What the restore's planner adds to its own
  * weight (planMoves) so that a restore keeps the same row of two as an edit does (weightOf). Two statements for all the rows, and asked only of rows that compete for one day.
  */
 export async function dayWorkOf(tx: PrismaClient, ids: readonly string[]): Promise<Map<string, number>> {
@@ -615,6 +616,8 @@ function takenDays(rows: readonly AheadRow[], days: readonly string[], away: rea
  * SEQUENCE, is made from this column (calendar-feed/ics.ts: "written on the API's clock by whatever moves or cancels it"), and a transaction that has been open for the judge, the
  * locks and the reads of a long edit would otherwise stamp a move with a time before the cancellation another writer committed meanwhile.
  *
+ * Every row written here gets its lesson's time, so it is no longer marked as moved for its date (CLEAR_MOVED_FROM).
+ *
  *  - 'update': the date, the clock and the room on every row. Without `keepRooms` the room is the template's (a slot that moved); with it (an edit that moved nothing,
  *    only the rows that have come apart) the room is left alone.
  *  - 'publish': the date and the clock on every row, the room only on the rows that follow the template's, and CANCELLED, the note and the cause on the rows that
@@ -638,7 +641,7 @@ async function writeRows(
       await tx.$executeRaw(Prisma.sql`
         UPDATE "CalendarLessons" c
            SET "date" = v."date", "startsAt" = v."startsAt", "endsAt" = v."endsAt",
-               "roomId" = ${mode.keepRooms ? Prisma.sql`c."roomId"` : Prisma.sql`${mode.roomId}::uuid`}, "updatedAt" = ${stamp}::timestamptz
+               "roomId" = ${mode.keepRooms ? Prisma.sql`c."roomId"` : Prisma.sql`${mode.roomId}::uuid`}, ${CLEAR_MOVED_FROM}, "updatedAt" = ${stamp}::timestamptz
           FROM unnest(${ids}::uuid[], ${dates}::date[], ${starts}::timestamptz[], ${ends}::timestamptz[]) AS v("id", "date", "startsAt", "endsAt")
          WHERE c."id" = ANY(${ids}::uuid[]) AND c."id" = v."id"
       `);
@@ -655,6 +658,7 @@ async function writeRows(
              "note" = CASE WHEN v."cause" IS NULL THEN c."note" ELSE v."note" END,
              "cancelCause" = CASE WHEN v."cause" IS NULL THEN c."cancelCause" ELSE v."cause"::"LessonCancelCause" END,
              "teachersWhenLeft" = CASE WHEN v."keeps" THEN ${mode.kept}::jsonb ELSE c."teachersWhenLeft" END,
+             ${CLEAR_MOVED_FROM},
              "updatedAt" = ${stamp}::timestamptz
         FROM unnest(${ids}::uuid[], ${dates}::date[], ${starts}::timestamptz[], ${ends}::timestamptz[], ${follows}::boolean[], ${causes}::text[], ${notes}::text[], ${chunk.map((row) => row.keeps)}::boolean[])
              AS v("id", "date", "startsAt", "endsAt", "follows", "cause", "note", "keeps")
@@ -700,15 +704,13 @@ export async function propagateTemplateChange(
       })
     : await tx.calendarLesson.findMany({
         where: reconcilableLessons(before.id),
-        select: options.onlyDrift ? { id: true, date: true, startsAt: true, endsAt: true } : { id: true, date: true },
+        select: options.onlyDrift ? { id: true, date: true, startsAt: true, endsAt: true, movedFromDate: true } : { id: true, date: true },
       });
 
   const dayShift = after.dayOfWeek - before.dayOfWeek;
   const startHHMM = toHHMM(after.startTime);
   const endHHMM = toHHMM(after.endTime);
   let stale: string[] = [];
-  /** 'update' with onlyDrift: the rows a klasslärare moved for their day, asked once and only if a row looks like drift. */
-  let handMoved: Set<string> | null = null;
   let movedIds: string[] = [];
   const landedOn: string[] = [];
   const lostDayOperations: LostDayOperation[] = [];
@@ -790,24 +792,9 @@ export async function propagateTemplateChange(
     const startsAt = zonedTimeToUtc(dateString, startHHMM, timezone);
     const endsAt = zonedTimeToUtc(dateString, endHHMM, timezone);
 
-    // A row a klasslärare has moved for its day (a published OCCASION_MOVE: another clock, or another day of the week) is that person's decision for that date, and
-    // is not drift: a lock or a note must not carry it back to the lesson's clock, or take it for a row that no longer stands (g551). Asked only of a row that would
-    // be written or taken, and once, so that an edit whose rows all agree sends nothing more.
-    if (options.onlyDrift && !publishing) {
-      const row = calendarLesson as { startsAt?: Date; endsAt?: Date };
-      const agrees = row.startsAt?.getTime() === startsAt.getTime() && row.endsAt?.getTime() === endsAt.getTime();
-      if (!agrees || !standsAt(startsAt, newDate, after, now)) {
-        handMoved ??= new Set(
-          (
-            await tx.classTeacherChange.findMany({
-              where: { calendarLessonId: { in: futureLessons.map((candidate) => candidate.id) }, kind: 'OCCASION_MOVE', status: 'PUBLISHED' },
-              select: { calendarLessonId: true },
-            })
-          ).flatMap((change) => (change.calendarLessonId === null ? [] : [change.calendarLessonId])),
-        );
-        if (handMoved.has(calendarLesson.id)) continue;
-      }
-    }
+    // A row moved for its date (movedFromDate: another clock, or another day of the week) is somebody's decision for that date, and is not drift: a lock or a note
+    // must not carry it back to the lesson's clock, or take it for a row that no longer stands (g551).
+    if (options.onlyDrift && !publishing && (calendarLesson as { movedFromDate?: Date | null }).movedFromDate) continue;
 
     // Where the row would land is asked of standsAt, which says why a row
     // that cannot stand there is removed instead of moved (never into the

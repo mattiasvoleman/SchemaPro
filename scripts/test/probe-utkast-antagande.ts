@@ -665,6 +665,28 @@ async function main(): Promise<void> {
       });
     });
 
+    // The columns on the row say where it was moved from, whoever moved it: no record of the move is needed beside it.
+    await check('(tv) a cancelled row moved within its day, with no record of a change beside it, is adopted on the time it was moved from', async () => {
+      await inSchool('v', async (s, svc) => {
+        const other = await secondClass(s, 'v');
+        await drafted(s, svc);
+        const before = await rowsOf(s.wednesday);
+        const row = await owner.calendarLesson.findUniqueOrThrow({ where: { id: before[3]!.id } });
+        const moved = { startsAt: new Date(row.startsAt.getTime() + 3 * 3600_000), endsAt: new Date(row.endsAt.getTime() + 3 * 3600_000) };
+        await owner.calendarLesson.update({ where: { id: row.id }, data: { ...moved, ...movedFromAfter(row, moved), status: 'CANCELLED', cancelCause: 'TEACHER_UNAVAILABLE' } });
+        const again = await makeAgain(s, s.wednesday, { groupIds: [other.groupId] });
+
+        await publishDraft(s, svc);
+        const day = await owner.calendarLesson.findMany({ where: { studentGroupId: s.groupId, date: row.date }, select: { id: true, masterLessonId: true, status: true, startsAt: true, movedFromStartsAt: true } });
+        assert.deepEqual(day.map((item) => [item.id, item.masterLessonId, item.status]), [[row.id, again, 'CANCELLED']], 'one row for the lesson that day: the cancelled one, now the lesson made again\'s');
+        assert.deepEqual(
+          [day[0]!.startsAt.toISOString(), day[0]!.movedFromStartsAt?.toISOString()],
+          [moved.startsAt.toISOString(), row.startsAt.toISOString()],
+          'it stands where it was moved to and still says where it stood',
+        );
+      });
+    });
+
     // The same, when the lesson was made again on the time the occasion was moved TO (g627 L-2): nothing stands where it was moved from, so the row is the lesson's row for its own time.
     await check('(ts) a cancelled row a klasslärare moved within its day is adopted by the lesson made again on the time it was moved to, and no second row is laid beside it', async () => {
       await inSchool('s', async (s, svc) => {

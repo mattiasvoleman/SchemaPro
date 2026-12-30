@@ -131,7 +131,7 @@ describe('propagateTemplateChange', () => {
       return propagateTemplateChange(tx as unknown as PrismaClient, before, { ...after, ...same }, { timezone: 'Europe/Stockholm', schoolId: 'school', now: NOW, onlyDrift: true });
     };
 
-    it('writes and counts only the row whose clock is not the lesson\'s, and sends nothing about who moved a row when all of them agree', async () => {
+    it('writes and counts only the row whose clock is not the lesson\'s, and nothing when all of them agree', async () => {
       const result = await drift([
         { id: 'agrees', date: day('2026-10-13'), ...agrees },
         { id: 'late', date: day('2026-10-20'), ...late },
@@ -140,10 +140,8 @@ describe('propagateTemplateChange', () => {
       expect(result).toEqual({ moved: 1, removed: 0, cancelled: 0, movedIds: [], lostDayOperations: [], leftOpen: 0 });
       expect(rowsWritten(tx).rows).toEqual([{ id: 'late', date: '2026-10-20', startsAt: '2026-10-20T08:00:00.000Z', endsAt: '2026-10-20T09:00:00.000Z' }]);
       tx.$executeRaw.mockClear();
-      tx.classTeacherChange.findMany.mockClear();
       await drift([{ id: 'agrees', date: day('2026-10-13'), ...agrees }]);
       expect(statementsLike(tx, /UPDATE "CalendarLessons" c/)).toEqual([]);
-      expect(tx.classTeacherChange.findMany).not.toHaveBeenCalled();
     });
 
     it('holds every row a new co-teacher is written on, though none of them moves: a vikarie or a register cannot come between the read and the write', async () => {
@@ -155,21 +153,17 @@ describe('propagateTemplateChange', () => {
       expect((tx.$queryRaw.mock.calls as Array<[Raw]>).filter(([query]) => isHold(query)).map(([query]) => query.values)).toEqual([[['r1', 'r2']]]);
     });
 
-    it('leaves a row a klasslärare has moved for its day (a published OCCASION_MOVE) alone, and still carries back a row that came apart by itself', async () => {
-      tx.classTeacherChange.findMany.mockResolvedValue([{ calendarLessonId: 'moved-by-hand' }]);
-
+    it('leaves a row moved for its date (movedFromDate) alone, and still carries back a row that came apart by itself', async () => {
       const result = await drift([
-        { id: 'moved-by-hand', date: day('2026-10-13'), startsAt: new Date('2026-10-13T11:00:00.000Z'), endsAt: new Date('2026-10-13T12:00:00.000Z') },
+        { id: 'moved-by-hand', date: day('2026-10-13'), startsAt: new Date('2026-10-13T11:00:00.000Z'), endsAt: new Date('2026-10-13T12:00:00.000Z'), movedFromDate: day('2026-10-13') },
         { id: 'late', date: day('2026-10-20'), ...late },
       ]);
 
       expect(result.moved).toBe(1);
       expect(rowsWritten(tx).rows.map((row) => row.id)).toEqual(['late']);
-      expect(tx.classTeacherChange.findMany).toHaveBeenCalledTimes(1);
-      expect(tx.classTeacherChange.findMany.mock.calls[0]![0]).toEqual({
-        where: { calendarLessonId: { in: ['moved-by-hand', 'late'] }, kind: 'OCCASION_MOVE', status: 'PUBLISHED' },
-        select: { calendarLessonId: true },
-      });
+      // Asked with the rows, in the read of them: no second statement, and no record of who moved it.
+      expect(tx.calendarLesson.findMany.mock.calls[0]![0].select).toMatchObject({ movedFromDate: true });
+      expect(tx.classTeacherChange.findMany).not.toHaveBeenCalled();
     });
   });
 
@@ -1010,18 +1004,18 @@ describe('NO TWIN, said beforehand (twinsOf, removedOnUpdate, standingDays)', ()
       const same = { ...to, endDate: day('2026-10-14') };
       const rows = [{ id: 'gone', date: day('2026-10-21') }, { id: 'moved', date: day('2026-10-28') }, { id: 'kept', date: day('2026-10-14') }];
 
-      it('takes the rows that no longer stand and leaves a row a klasslärare has moved for its day, asked in one statement of the rows that would be taken', async () => {
-        db.classTeacherChange.findMany.mockResolvedValue([{ calendarLessonId: 'moved' }]);
+      it('takes the rows that no longer stand and leaves a row moved for its date, asked in one statement of the rows that would be taken', async () => {
+        db.calendarLesson.findMany.mockResolvedValue([{ id: 'moved' }]);
         const removed = await removedOnUpdateAsCarried(db as unknown as PrismaClient, rows, { dayOfWeek: 3 }, same, 'Europe/Stockholm', NOW, { lessonRoomId: null, onlyDrift: true });
         expect(removed.map((row) => row.id)).toEqual(['gone']);
-        expect(db.classTeacherChange.findMany).toHaveBeenCalledTimes(1);
-        expect(db.classTeacherChange.findMany).toHaveBeenCalledWith({ where: { calendarLessonId: { in: ['gone', 'moved'] }, kind: 'OCCASION_MOVE', status: 'PUBLISHED' }, select: { calendarLessonId: true } });
+        expect(db.calendarLesson.findMany).toHaveBeenCalledTimes(1);
+        expect(db.calendarLesson.findMany).toHaveBeenCalledWith({ where: { id: { in: ['gone', 'moved'] }, movedFromDate: { not: null } }, select: { id: true } });
       });
 
       it('asks nothing when no row would be taken, and weighs no rows: nothing lands anywhere', async () => {
         const removed = await removedOnUpdateAsCarried(db as unknown as PrismaClient, [{ id: 'kept', date: day('2026-10-14') }], { dayOfWeek: 3 }, same, 'Europe/Stockholm', NOW, { lessonRoomId: null, onlyDrift: true });
         expect(removed).toEqual([]);
-        expect(db.classTeacherChange.findMany).not.toHaveBeenCalled();
+        expect(db.calendarLesson.findMany).not.toHaveBeenCalled();
         expect(db.$queryRaw).not.toHaveBeenCalled();
       });
     });

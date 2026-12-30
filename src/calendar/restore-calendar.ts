@@ -21,6 +21,7 @@ import {
 } from './lesson-teacher-rows';
 import { DAY_WEIGHT, dayWorkOf, reconcilableRowsSql, standingDays, standsAt, twinsOf, type Arrival } from './propagate-template';
 import { isoWeekday } from './publish-days';
+import { CLEAR_MOVED_FROM } from './moved-from';
 
 /**
  * ÅTERSTÄLLNING I DIREKT: VAD SOM HÄNDER MED DE PUBLICERADE LEKTIONERNA (E9, g520 M-3, g522 M-4 och M-5).
@@ -296,7 +297,7 @@ export interface HandWorkedRow {
 
 /**
  * The rows a restore may take or move that somebody has worked on since the publication: a vikarie, another room than the template's, a note,
- * a lesson log, a note to the substitute, an occasion a klasslärare has moved, a pupil moved to or from the lesson for the day (Elevens lektion för dagen: counted again after the
+ * a lesson log, a note to the substitute, a lesson moved for its date, a pupil moved to or from the lesson for the day (Elevens lektion för dagen: counted again after the
  * restore, since the database lets a move go when its two lessons no longer overlap, and a row that keeps its place but has lost its pupil is not
  * as it was worked), a decision on a
  * teacher's absence (a co-teacher who takes the lesson leaves no vikarie and no note behind), or a request to colleagues that is still open (a vikariefråga:
@@ -331,8 +332,7 @@ export async function handWorkedRows(tx: PrismaClient, masterLessonIds: readonly
               OR EXISTS (SELECT 1 FROM "LessonPupilMoves" mv WHERE mv."fromLessonId" = c."id" OR mv."toLessonId" = c."id")
               OR EXISTS (SELECT 1 FROM "TeacherAbsenceCovers" ac WHERE ac."calendarLessonId" = c."id")
               OR EXISTS (SELECT 1 FROM "CoverRequestLessons" cr WHERE cr."calendarLessonId" = c."id" AND cr."open")
-              OR EXISTS (SELECT 1 FROM "ClassTeacherChanges" t
-                          WHERE t."calendarLessonId" = c."id" AND t."schoolId" = c."schoolId" AND t."kind" = 'OCCASION_MOVE' AND t."status" = 'PUBLISHED')) AS "operated"
+              OR c."movedFromDate" IS NOT NULL) AS "operated"
         FROM "CalendarLessons" c
         JOIN "MasterLessons" m ON m."id" = c."masterLessonId" AND m."schoolId" = c."schoolId"
        WHERE c."masterLessonId" = ANY(${[...masterLessonIds]}::uuid[])
@@ -591,7 +591,7 @@ export async function moveRows(
   const changesWeekday = [...rowsOf.keys()].filter((lessonId) => lessonOf.get(lessonId)!.from.dayOfWeek !== lessonOf.get(lessonId)!.to.dayOfWeek);
   const standing = await standingDays(tx, changesWeekday, context.now);
   // NO TWIN keeps, of two rows that land on one day, the one that carries most of it. What a row says itself (a vikarie, a note, a room) planMoves weighs; the rest (a lesson log, a pupil moved, a
-  // decision on an absence, a request, a lesson a klasslärare has moved) is asked once, of the rows that compete for a day no row stays on, so that a restore keeps the row an edit keeps.
+  // decision on an absence, a request, a lesson moved for its date) is asked once, of the rows that compete for a day no row stays on, so that a restore keeps the row an edit keeps.
   const plans = new Map<string, MovePlan>();
   for (const [lessonId, own] of rowsOf) {
     await breathe();
@@ -616,7 +616,7 @@ export async function moveRows(
     await tx.$executeRaw(Prisma.sql`
       UPDATE "CalendarLessons" c
          SET "date" = u."date", "startsAt" = u."startsAt", "endsAt" = u."endsAt", "roomId" = NULLIF(u."roomId", '')::uuid,
-             "updatedAt" = ${new Date().toISOString()}::timestamptz
+             ${CLEAR_MOVED_FROM}, "updatedAt" = ${new Date().toISOString()}::timestamptz
         FROM unnest(
                ${writes.map((write) => write.id)}::uuid[],
                ${writes.map((write) => write.date)}::date[],

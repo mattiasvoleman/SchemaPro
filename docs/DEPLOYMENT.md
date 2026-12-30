@@ -9770,7 +9770,7 @@ Revert the API first. Then `ALTER TABLE "CalendarLessons" DROP COLUMN "teachersW
 
 `CalendarLessons` gets `movedFromDate`, `movedFromStartsAt`, `movedFromEndsAt` and `movedFromRoomId`: the date, hours and room a lesson had before it was first moved for its date. Empty: it is not moved. The first move sets them, later moves leave them, and a move back to the same date and hours clears them; a change of room alone sets nothing. A room deleted afterwards leaves `movedFromRoomId` empty and the rest as it was.
 
-The class teacher's published move writes them, and two readers ask them instead of `ClassTeacherChanges`: the publication (the day a lesson was moved from gets no second one) and the reading of a lesson's day work. No route, screen or feed shows them yet. The schedule maker's own move of one dated lesson is V1b.
+The class teacher's published move writes them. Whatever has to know that a lesson was moved asks them and not `ClassTeacherChanges`: the publication (the day a lesson was moved from gets no second one, and a cancelled lesson that is made again is taken over on that day), a change of the grundschema that moves nothing (a moved lesson stays), a restore (a moved lesson it takes is hand work) and the reading of a lesson's day work. A change of the grundschema, a publication or a restore that writes the lesson's hour on a moved lesson takes the columns off. No route, screen or feed shows them yet. The schedule maker's own move of one dated lesson is V1b.
 
 ### 65.2 Deploy order and operations
 
@@ -9788,4 +9788,4 @@ Revert the API first. The moved lessons keep their new hours, and the reverted A
 
 ### 65.4 Tests
 
-`scripts/test/probe-klasslarare.ts` (kl-y), through the services and a real database, in the Database job: a move, a second one, back, a new publication over the week, the migration's own statements and query (read from the file), the deleted room and the check. `src/calendar/moved-from.spec.ts`.
+`scripts/test/probe-klasslarare.ts` (kl-y), through the services and a real database, in the Database job: a move, a second one, back, a new publication over the week, the migration's own statements and query (read from the file), the deleted room and the check. In the same job, one for each path that writes or reads the columns beyond that: `probe-pass-foljer.ts` (pf-V: a change of the grundschema and a publication, and a moved lesson that is cancelled or given a vikarie and released), `probe-utkast-antagande.ts` (tv) and `probe-aterstallning-direkt.ts` (t14b, t14c). `src/calendar/moved-from.spec.ts`.

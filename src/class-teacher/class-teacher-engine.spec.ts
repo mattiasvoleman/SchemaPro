@@ -1334,27 +1334,26 @@ describe('ClassTeacherEngine.evaluate: the rest of what the editor holds a place
       expect(parameters.every((values) => values.includes('room-1'))).toBe(true);
     });
 
-    it('takes, of a change that moves nothing, only the rows that no longer stand, and leaves a row a klasslärare has moved for its day (onlyDrift, g656 #3)', async () => {
+    it('takes, of a change that moves nothing, only the rows that no longer stand, and leaves a row moved for its date (onlyDrift, g656 #3)', async () => {
       const { engine, tx } = setup();
-      // The template ends on Monday 2027-04-05; its lesson stays on Monday at 08:30. The Mondays after the end no longer stand; one of them a klasslärare has moved for its day.
+      // The template ends on Monday 2027-04-05; its lesson stays on Monday at 08:30. The Mondays after the end no longer stand; one of them was moved for its date.
       tx['masterLesson']!['findUnique']!.mockResolvedValue({ ...grundschema, endDate: day('2027-04-05') });
-      tx['calendarLesson']!['findMany']!.mockResolvedValue([
-        dated('2027-04-12', '06:30', '07:30', { id: 'cl-gone' }),
-        dated('2027-04-19', '06:30', '07:30', { id: 'cl-moved' }),
-      ]);
-      tx['classTeacherChange']!['findMany']!.mockImplementation(async (args: { where: { kind?: string } }) => (args.where.kind === 'OCCASION_MOVE' ? [{ calendarLessonId: 'cl-moved' }] : []));
+      const rows = [dated('2027-04-12', '06:30', '07:30', { id: 'cl-gone' }), dated('2027-04-19', '06:30', '07:30', { id: 'cl-moved' })];
+      // The rows of the lesson, and, asked for the moved ones among them, the one.
+      const askedForMoved = (args: { where?: { movedFromDate?: unknown } }) => args?.where?.movedFromDate !== undefined;
+      tx['calendarLesson']!['findMany']!.mockImplementation(async (args: { where?: { movedFromDate?: unknown } }) => (askedForMoved(args) ? [{ id: 'cl-moved' }] : rows));
       const same = move({ targetDayOfWeek: 1, targetStart: time('08:30'), targetEnd: time('09:30') });
       expect(await engine.evaluate(tx as never, same)).toEqual({ state: 'OK', removes: { lessons: 1, withLog: 0, withDayWork: 0 } });
-      // The same hour on the same day with another room is none either: the editor carries every row then (slotMoved), and takes the row a klasslärare has moved that no longer stands as well (g701).
+      // The same hour on the same day with another room is none either: the editor carries every row then (slotMoved), and takes the moved row that no longer stands as well (g701).
       expect(await engine.evaluate(tx as never, move({ ...same, targetRoomId: 'room-9' }))).toEqual({ state: 'OK', removes: { lessons: 2, withLog: 0, withDayWork: 0 } });
       // Each of the three on its own is a move: another weekday, another start, another end (g701).
       for (const alone of [{ targetDayOfWeek: 2 }, { targetStart: time('08:00') }, { targetEnd: time('09:45') }]) {
         expect(await engine.evaluate(tx as never, move({ ...same, ...alone }))).toEqual({ state: 'OK', removes: { lessons: 2, withLog: 0, withDayWork: 0 } });
       }
       // A move to another hour is no such change: both rows are the move's to take.
-      tx['classTeacherChange']!['findMany']!.mockClear();
+      tx['calendarLesson']!['findMany']!.mockClear();
       expect(await engine.evaluate(tx as never, move({ targetDayOfWeek: 1, targetStart: time('09:30'), targetEnd: time('10:30') }))).toEqual({ state: 'OK', removes: { lessons: 2, withLog: 0, withDayWork: 0 } });
-      expect(tx['classTeacherChange']!['findMany']!.mock.calls.filter((call) => call[0]?.where?.kind === 'OCCASION_MOVE')).toEqual([]);
+      expect(tx['calendarLesson']!['findMany']!.mock.calls.filter((call) => askedForMoved(call[0]))).toEqual([]);
     });
 
     it('asks nothing of the template’s rows when it is the publication that judges (withoutRemoval)', async () => {

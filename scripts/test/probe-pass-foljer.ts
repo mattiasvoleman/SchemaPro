@@ -39,6 +39,8 @@
 //   pf-J  ett pass med närvaro följer ingen: en släppt medlärare som bara höll dagen går ändå (J1, J4), och en borttagen vars roll tagits får lektionens andra (J6)
 //   pf-N  ångrandet som tömmer ett pass vars lektion inte har någon lärare säger det
 //   pf-K  ett tillfälle på ett datum lektionen inte går (flyttat av en klasslärare): ångrandet ger exakt dem beslutet tog bort (K1c, K2c), och ett släpp följer inte
+//   pf-V  ett pass flyttat inom dagen (CalendarLessons.movedFrom*) ställs in eller får vikarie och släpps: det står kvar på den nya tiden och minns den gamla, en ändring av
+//         lektionen som inte flyttar något lämnar det, och när lektionens tid skrivs på det är det inte längre flyttat
 //
 // När alla beslut är ångrade och passet är återställt har det samma lärare som ett pass utan beslut hade haft: lektionens lärare nu. Samma regel prövas utan databas på
 // slumpade följder i src/cover/held-undo.twin.spec.ts, som också säger vilka två fall den inte gäller.
@@ -53,6 +55,7 @@ import type { SupabaseAdminService } from '../../src/users/supabase-admin.servic
 import { CalendarLessonsService } from '../../src/calendar/calendar-lessons.service';
 import { CalendarService } from '../../src/calendar/calendar.service';
 import { MasterLessonsService } from '../../src/calendar/master-lessons.service';
+import { movedFromAfter } from '../../src/calendar/moved-from';
 import { LessonSplitService } from '../../src/calendar/lesson-split.service';
 import { ScheduleVersionsService } from '../../src/calendar/schedule-versions.service';
 import { CoverService } from '../../src/cover/cover.service';
@@ -600,7 +603,8 @@ async function scenarios(services: Services, mode: Mode): Promise<void> {
   const movedTo = async (lessonId: string, week: number) => {
     const row = await owner.calendarLesson.findUniqueOrThrow({ where: { id: lessonId } });
     const by = day(dateOf(2, week)).getTime() - row.date.getTime();
-    await owner.calendarLesson.update({ where: { id: lessonId }, data: { date: day(dateOf(2, week)), startsAt: new Date(row.startsAt.getTime() + by), endsAt: new Date(row.endsAt.getTime() + by) } });
+    const to = { startsAt: new Date(row.startsAt.getTime() + by), endsAt: new Date(row.endsAt.getTime() + by) };
+    await owner.calendarLesson.update({ where: { id: lessonId }, data: { date: day(dateOf(2, week)), ...to, ...movedFromAfter(row, to) } });
   };
   const handoverFrom = async (s: School, from: string, to: string, week: number) => {
     const body = { academicYearId: s.year.id, fromTeacherId: s.id[from]!, toTeacherId: s.id[to]!, fromDate: dateOf(1, week) };
@@ -650,6 +654,49 @@ async function scenarios(services: Services, mode: Mode): Promise<void> {
     await s.teach(0, { teacher: 'C' });
     await services.calendarLessons.reinstate(row.id, s.admin);
     assert.deepEqual(await s.passNow(row.id), ['A:L', null]);
+    const after = await owner.calendarLesson.findUniqueOrThrow({ where: { id: row.id } });
+    assert.deepEqual([iso(after.date), after.movedFromDate && iso(after.movedFromDate)], [dateOf(2, 4), dateOf(1, 1)], 'it stands where it was moved to and says where it stood');
+  });
+
+  await check(`${mode} pf-V: ett flyttat pass som ställs in eller får vikarie och släpps står kvar, och är inte längre flyttat när lektionens tid skrivs på det`, async () => {
+    const s = await smallSchool(services, 'vf', mode, [['A', null]]);
+    const row = await s.rowAt(0, 1);
+    const read = () => owner.calendarLesson.findUniqueOrThrow({ where: { id: row.id } });
+    /** The day, the clock and what the pass says about where it stood. */
+    const place = async () => {
+      const now = await read();
+      return [now.date, now.startsAt, now.endsAt, now.movedFromDate, now.movedFromStartsAt, now.movedFromEndsAt].map((value) => value?.toISOString() ?? null);
+    };
+    // Three hours later the same day, as the day operations write a move, with no record of the move beside it.
+    const to = { startsAt: new Date(row.startsAt.getTime() + 3 * 3_600_000), endsAt: new Date(row.endsAt.getTime() + 3 * 3_600_000) };
+    await owner.calendarLesson.update({ where: { id: row.id }, data: { ...to, ...movedFromAfter(await read(), to) } });
+    const moved = await place();
+    assert.equal(moved[4], row.startsAt.toISOString());
+
+    // An edit of the lesson that moves nothing leaves the pass where it is.
+    await services.masters.update(s.ids[0]!, { isLocked: true } as never, s.admin);
+    await s.publish();
+    assert.deepEqual(await place(), moved, 'an edit that moves nothing does not carry the pass back');
+
+    await services.calendarLessons.cancel(row.id, { cause: 'MANUAL' } as never, s.admin);
+    await s.teach(0, { teacher: 'C' });
+    await services.calendarLessons.reinstate(row.id, s.admin);
+    assert.deepEqual([await s.passNow(row.id), await place()], [['C:L', null], moved], 'released, it follows the lesson and stands where it was moved to');
+
+    const absence = await s.absent('C', iso((await read()).date));
+    await cover.decide(row.id, { absenceId: absence.id, kind: 'SUBSTITUTE', expected: 'OPEN', substituteId: s.id['V']! } as never, s.admin);
+    await s.teach(0, { co: 'D' });
+    await cover.undo(row.id, absence.id, s.admin);
+    assert.deepEqual([await s.passNow(row.id), await place()], [['C:L+D:A', null], moved], 'and so does a pass released from its vikarie');
+
+    await services.masters.update(s.ids[0]!, { startTime: '10:00', endTime: '11:00' } as never, s.admin);
+    await s.publish();
+    const after = await read();
+    assert.deepEqual(
+      [iso(after.date), after.startsAt.getTime() - row.startsAt.getTime(), after.movedFromDate, after.movedFromStartsAt, after.movedFromEndsAt, after.movedFromRoomId],
+      [dateOf(1, 1), 2 * 3_600_000, null, null, null, null],
+      'the lesson’s new hour is written on the pass, and it is not moved any more',
+    );
   });
 
   await check(`${mode} pf-n: lektionen byts ut medan passet är inställt, och passet följer den det står på`, async () => {

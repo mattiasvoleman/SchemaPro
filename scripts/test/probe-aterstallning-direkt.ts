@@ -1634,6 +1634,42 @@ async function main(): Promise<void> {
       });
     });
 
+    // The columns on the row say that it was moved, whoever moved it: no record of the move is needed beside it.
+    await check('(t14b) a row moved for its date, with no record of a change beside it, is hand work on a row the restore takes', async () => {
+      await inSchool('pV', async (s, svc) => {
+        await svc.reach.acknowledge(s.admin);
+        await park(s, svc, s.wednesday);
+        await publish(s, svc);
+        const version = await svc.versions.create(s.yearId, 'onsdagen på brickan', s.admin);
+        await lay(s, svc, s.wednesday, 3, '10:00', '11:00');
+        await publish(s, svc);
+        const row = await owner.calendarLesson.findUniqueOrThrow({ where: { id: (await rowsUnder(s, s.wednesday))[3]!.id } });
+        const later = { startsAt: new Date(row.startsAt.getTime() + 3 * 3600_000), endsAt: new Date(row.endsAt.getTime() + 3 * 3600_000) };
+        await owner.calendarLesson.update({ where: { id: row.id }, data: { ...later, ...movedFromAfter(row, later) } });
+
+        const refusal = await refusalOf(svc.versions.restore(version.id, s.admin));
+        assert.equal(refusal.code, 'RESTORE_LOSES_HAND_WORK');
+        assert.equal(refusal.params?.['handChanged'], 1);
+      });
+    });
+
+    await check('(t14c) a restore that writes its hour on a row moved for its date gives the row that hour and takes the mark off', async () => {
+      await inSchool('pX', async (s, svc) => {
+        await svc.reach.acknowledge(s.admin);
+        await publish(s, svc);
+        const version = await svc.versions.create(s.yearId, 'onsdagen klockan tio', s.admin);
+        await svc.masters.update(s.wednesday, { startTime: '11:00', endTime: '12:00' }, s.admin);
+        const row = await owner.calendarLesson.findUniqueOrThrow({ where: { id: (await rowsUnder(s, s.wednesday))[3]!.id } });
+        const later = { startsAt: new Date(row.startsAt.getTime() + 3 * 3600_000), endsAt: new Date(row.endsAt.getTime() + 3 * 3600_000) };
+        await owner.calendarLesson.update({ where: { id: row.id }, data: { ...later, ...movedFromAfter(row, later) } });
+
+        await svc.versions.restore(version.id, s.admin);
+        const after = await owner.calendarLesson.findUniqueOrThrow({ where: { id: row.id } });
+        assert.equal((await clockOf([row.id], 'Europe/Stockholm'))[0]!.starts, '10:00:00', 'the version’s hour is on the row');
+        assert.deepEqual([after.movedFromDate, after.movedFromStartsAt, after.movedFromEndsAt, after.movedFromRoomId], [null, null, null, null]);
+      });
+    });
+
     await check('(t15) a publication that runs beside a restore cannot lay rows the restore does not see: the restore is refused while it runs', async () => {
       await inSchool('pC', async (s, svc) => {
         await svc.reach.acknowledge(s.admin);
