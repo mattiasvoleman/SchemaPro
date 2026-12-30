@@ -200,6 +200,9 @@ export type PairScope = { schoolId: string } & (
  * The pairs, in one statement, run as the caller under RLS: an admin reads
  * every absence; a teacher their own (and the board query is admin-only, so
  * a teacher reaches this only for the counts of their own register).
+ *
+ * `k` is MATERIALIZED so that the last step looks each lesson up by its id. Joined as it stands the id is a COALESCE, which Postgres cannot prove leakproof: it may not take that to an index before row security
+ * has been checked, and read all the school's lessons once for every pair.
  */
 export function pairsStatement(scope: PairScope): Prisma.Sql {
   const absences =
@@ -234,7 +237,7 @@ export function pairsStatement(scope: PairScope): Prisma.Sql {
         JOIN "CalendarLessons" cl ON cl."id" = d."calendarLessonId"
        WHERE cl."schoolId" = ${scope.schoolId}::uuid AND ${decisionScope}
     ),
-    k AS (
+    k AS MATERIALIZED (
       SELECT COALESCE(live."absenceId", dec."absenceId") AS "absenceId",
              COALESCE(live."absentTeacherId", dec."absentTeacherId") AS "absentTeacherId",
              COALESCE(live."lessonId", dec."lessonId") AS "lessonId",
