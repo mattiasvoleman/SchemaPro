@@ -9746,6 +9746,8 @@ A pass (a lesson on a date) stops following its lesson when it is cancelled or g
 
 The pass now keeps the lesson's lead and co-teacher as they were when it stopped following (`CalendarLessons.teachersWhenLeft`, as published for the date). When it is released, neither cancelled nor with a vikarie, it follows the lesson from them as a publication does: who the lesson has lost goes, who it has now comes, and somebody given for that day stays. Then the value is emptied. A pass that was locked before this release has none and is released as before. A person who is deleted is taken out of the value in the deletion's own transaction. The register extract of a teacher includes it (`data/person/calendarlessons.csv`).
 
+*Ångra* on the vikarietavla, on a pass that keeps the value, gives the place of a lead or a co-teacher to who the lesson has in it now, whoever was taken off it: nothing gives one day alone a lead or a co-teacher by hand, so a person there whom the lesson does not name is left from something undone. The exception is a handover from one teacher to another that stands (not undone): it writes passes by their own date, while the lesson may have the other of the two (it ended before the date, or changed whole, and an occasion was moved across it). There, who was taken off comes back where the handover gives them the pass's date (`src/teacher-handover/handover-holds.ts`; one statement, only where the person taken off was not marked as holding the lesson's place). A pass that has begun or has a register, and an exam's or an activity's pass, get back exactly who was taken off.
+
 ### 63.2 Deploy order and operations
 
 **Run the migration before the merge** (§20.2). `20270415090000_ett_pass_minns_lektionens_larare` adds the nullable column `CalendarLessons.teachersWhenLeft`. No row changes, and no index, trigger or constraint is made. The lock on `CalendarLessons` is momentary and taken `NOWAIT` in a loop with a 30 s ceiling; if the table is not free the file stops with nothing changed (`prisma migrate resolve --rolled-back 20270415090000_ett_pass_minns_lektionens_larare`, then deploy again). The API after the release names the column whenever it reads or locks a calendar lesson, and without it answers `42703`; the API before it does not know the column and keeps working with it.
@@ -9758,4 +9760,4 @@ Revert the API first. Then `ALTER TABLE "CalendarLessons" DROP COLUMN "teachersW
 
 ### 63.4 Tests
 
-`scripts/test/probe-pass-foljer.ts`, through the services and a real database, in the Database job; `src/cover/held-undo.spec.ts` and `src/publication/held-passes.spec.ts`.
+`scripts/test/probe-pass-foljer.ts`, through the services and a real database, in the Database job; `src/cover/held-undo.spec.ts`, `src/cover/held-undo.twin.spec.ts`, `src/teacher-handover/handover-holds.spec.ts` and `src/publication/held-passes.spec.ts`.
