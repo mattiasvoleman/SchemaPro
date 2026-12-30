@@ -10214,7 +10214,8 @@
       tid eller andra veckor) är samma lektion, flyttad: dess publicerade
       lektioner som inte har börjat flyttas till den återställda tiden i
       kalendern. Vikarien följer med, och en sal som ändrats för en enda dag
-      blir kvar. Har versionen en annan lärare eller medlärare får de
+      blir kvar. En lektion som flyttats för ett datum flyttas inte med, utom
+      enligt regeln för flyttade lektioner (5.7). Har versionen en annan lärare eller medlärare får de
       publicerade lektionerna dem, utom en lektion som en vikarie håller eller
       som någon annan har fått för en enskild dag. Lektioner med närvaro och
       inställda lektioner rörs inte. En lektion som den nya tiden inte kan stå på, till exempel en
@@ -10587,6 +10588,26 @@
     den. Lektioner som redan hållits eller har närvaro ändras aldrig, och en
     inställd lektion får lektionens nya publik, så att den ser rätt ut den dag
     den ställs in igen.
+  </p>
+  <p>
+    En lektion som har flyttats för ett datum står kvar på flyttens dag och tid
+    så länge lektionen i grundschemat har den veckodag och de klockslag den
+    flyttades från. En ny sal når den bara om den står i lektionens gamla sal.
+    Ändrar du veckodag eller klockslag går den till den nya platsen i den vecka
+    den flyttades från, och räknas inte längre som flyttad. Har den platsen
+    redan börjat står den kvar där den är. Det gör den också när du publicerar
+    en del av läsåret och den nya platsen ligger utanför delen. Har delar av
+    läsåret publicerats var för sig kan en lektion som flyttats till en annan
+    vecka stå kvar även när du publicerar hela året. Går lektionen inte längre
+    den veckan (andra veckor, ett nytt första eller sista datum, ett lov) tas
+    den flyttade lektionen bort. Så är det i Direkt, när du publicerar ett
+    utkast, när du återställer en version och när en avbokning tas tillbaka.
+  </p>
+  <p>
+    När du publicerar prövas dessutom den dag en kvarstående flyttad lektion
+    står på: ligger den i ett lov tas lektionen bort, och är läraren eller salen
+    spärrad då ställs den in. Det gäller bara lektioner som publiceringen ändå
+    skriver om.
   </p>
   <p>
     Gör du i stället om lektionen i utkastläget, med en återställning eller en
@@ -13029,8 +13050,9 @@
       står det med antal innan den publiceras, och
       därtill om någon skrivit lektionslogg eller läxa på dem. En lektion som redan flyttats för ett
       datum, eller fått en annan sal för det, stoppar en ändring av mallen tills datumet har passerat
-      eller lektionen är tillbakaflyttad, annars skulle den hamna på en tredje dag eller i mallens sal
-      igen.</li>
+      eller lektionen är tillbakaflyttad, annars kunde ändringen ta flytten ifrån dagen eller lägga
+      lektionen i mallens sal igen. Vad en ändring i schemaredigeraren gör med en flyttad lektion
+      står i 5.7.</li>
     <li><strong>Flera på en gång.</strong> Ett utkast bygger på lektionen som den såg ut när klassläraren
       läste den. Har du eller någon annan ändrat lektionen sedan dess får klassläraren
       <em>Lektionen har ändrats sedan du läste den</em> och ser vad som ändrats, och utkastet publiceras

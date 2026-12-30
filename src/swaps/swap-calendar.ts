@@ -1,5 +1,5 @@
 import type { PrismaClient } from '@prisma/client';
-import { reconcilableLessons, standingDays, wouldRemoveOnUpdate } from '../calendar/propagate-template';
+import { reconcilableLessons, standingDays, wouldRemoveOnUpdate, type PredictedRow } from '../calendar/propagate-template';
 import type { SwapLesson, SwapMove } from './swap-types';
 
 /*
@@ -40,14 +40,14 @@ export async function removedCalendarLessons(
 
   const rows = await tx.calendarLesson.findMany({
     where: reconcilableLessons(ids),
-    select: { masterLessonId: true, date: true },
+    select: { masterLessonId: true, date: true, movedFromDate: true, movedFromStartsAt: true, movedFromEndsAt: true },
   });
-  const datesOf = new Map<string, Array<{ date: Date }>>();
+  const datesOf = new Map<string, PredictedRow[]>();
   for (const row of rows) {
     if (row.masterLessonId === null) continue;
     const list = datesOf.get(row.masterLessonId);
-    if (list) list.push({ date: row.date });
-    else datesOf.set(row.masterLessonId, [{ date: row.date }]);
+    if (list) list.push(row);
+    else datesOf.set(row.masterLessonId, [row]);
   }
   // A row that would land beside a row of its lesson that stays (a cancelled one, one with a register) is taken as well (NO TWIN, propagateTemplateChange): the days those rows stand on,
   // asked in one more statement, and only when a move changes the weekday (a move to another hour of the day moves no row to another day).

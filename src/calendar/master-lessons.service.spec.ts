@@ -3710,7 +3710,7 @@ describe('MasterLessonsService', () => {
           startsAt: { gt: NOW },
           attendanceRecords: { none: {} },
         },
-        select: { id: true, date: true },
+        select: { id: true, date: true, roomId: true, movedFromDate: true, movedFromStartsAt: true, movedFromEndsAt: true, movedFromRoomId: true },
       });
       expect(rowsWritten(tx)).toEqual({
         roomId: ROOM_ID,
@@ -4171,7 +4171,7 @@ describe('MasterLessonsService', () => {
           startsAt: { gt: new Date('2026-08-06T22:30:00.000Z') },
           attendanceRecords: { none: {} },
         },
-        select: { id: true, date: true },
+        select: { id: true, date: true, roomId: true, movedFromDate: true, movedFromStartsAt: true, movedFromEndsAt: true, movedFromRoomId: true },
       });
     });
 

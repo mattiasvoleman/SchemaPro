@@ -287,17 +287,21 @@ export class CalendarService {
     const existingKeys = new Set(
       existing.map((row) => `${row.masterLessonId}:${toDateString(row.date)}`),
     );
-    // A lesson a klasslärare has moved to another day is that week's lesson still (a published OCCASION_MOVE; its `date` is the one the row was moved from, stamped when the change
-    // was made): the day it was moved from has had its lesson, and a second one is not laid there.
+    // A lesson moved for its date is that week's lesson still (movedFromDate, moved-from.ts): neither the day it was moved from nor the day its lesson of the grundschema has in that week, which
+    // may be another one since (movedRowUnder leaves the row where the new place has begun), gets a second one. Read a week wider, since the two days may lie on each side of the window's ends.
     const movedAway = await tx.$queryRaw<Array<{ masterLessonId: string; date: string }>>(Prisma.sql`
-      SELECT c."masterLessonId", t."date"::text AS "date"
-        FROM "ClassTeacherChanges" t
-        JOIN "CalendarLessons" c ON c."id" = t."calendarLessonId" AND c."schoolId" = t."schoolId"
-       WHERE t."academicYearId" = ${dto.academicYearId}::uuid AND t."kind" = 'OCCASION_MOVE' AND t."status" = 'PUBLISHED'
-         AND t."date" >= ${fromDate}::date AND t."date" <= ${toDate}::date AND t."date" <> c."date"
-         AND c."masterLessonId" = ANY(${masterLessons.map((lesson) => lesson.id)}::uuid[])
+      SELECT "masterLessonId", "movedFromDate"::text AS "date"
+        FROM "CalendarLessons"
+       WHERE "schoolId" = ${schoolId}::uuid AND "masterLessonId" = ANY(${masterLessons.map((lesson) => lesson.id)}::uuid[])
+         AND "movedFromDate" >= ${fromDate}::date - 6 AND "movedFromDate" <= ${toDate}::date + 6
     `);
-    for (const move of movedAway) existingKeys.add(`${move.masterLessonId}:${move.date}`);
+    const weekdayOf = new Map(masterLessons.map((lesson) => [lesson.id, lesson.dayOfWeek]));
+    for (const move of movedAway) {
+      const origin = parseUtcDate(move.date);
+      origin.setUTCDate(origin.getUTCDate() + weekdayOf.get(move.masterLessonId)! - isoWeekday(move.date));
+      existingKeys.add(`${move.masterLessonId}:${move.date}`);
+      existingKeys.add(`${move.masterLessonId}:${toDateString(origin)}`);
+    }
 
     /*
      * Every dated closure in the window, not only whole-day class holidays.

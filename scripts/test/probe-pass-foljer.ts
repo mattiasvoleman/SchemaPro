@@ -39,6 +39,24 @@
 //   pf-J  ett pass med närvaro följer ingen: en släppt medlärare som bara höll dagen går ändå (J1, J4), och en borttagen vars roll tagits får lektionens andra (J6)
 //   pf-N  ångrandet som tömmer ett pass vars lektion inte har någon lärare säger det
 //   pf-K  ett tillfälle på ett datum lektionen inte går (flyttat av en klasslärare): ångrandet ger exakt dem beslutet tog bort (K1c, K2c), och ett släpp följer inte
+//   pf-V  ett pass flyttat inom dagen (CalendarLessons.movedFrom*) ställs in eller får vikarie och släpps: det står kvar på den nya tiden och minns den gamla, en ändring av
+//         lektionen som inte flyttar något lämnar det, och när lektionens tid skrivs på det är det inte längre flyttat
+//   pf-W  ett pass flyttat till en annan dag: ändras lektionens tid går det till den nya tiden i veckan det flyttades från, inte flyttat längre, och klassen får ingen andra lektion
+//
+// EN LEKTION SOM FLYTTATS FÖR SITT DATUM står kvar så länge lektionen i grundschemat står där den flyttades från (movedRowUnder, src/calendar/moved-from.ts). Var skrivare, flytt till en annan
+// dag samma vecka och till en annan vecka:
+//   pf-M1  salen ändras: passet står kvar på flyttens dag och tid, salen följer bara passet som står i lektionens gamla sal
+//   pf-M2  veckodag och tid ändras: passet går till lektionens nya plats i veckan det flyttades från
+//   pf-M3  den nya platsen har passerat: passet står kvar flyttat
+//   pf-M4  lektionen går inte längre det datum passet flyttades från: passet tas, och räknas som förlorat dagsarbete
+//   pf-M5  en återställd version (M5: reglerna 1 och 2; M5b: 3 och 4)
+//   pf-M6  en återtagen avbokning, också när lektionens sal raderats efter publiceringen
+//   pf-M7  ett flyttat pass med närvaro: veckan får ingen andra lektion på lektionens nya veckodag
+//   pf-M8  en återtagen avbokning dömer ett flyttat pass efter mallen som är publicerad för datumet det flyttades från, inte för veckan det står i (Utkast, delad publicering)
+//   pf-M9  ett salsbyte för dagen som sparas medan lektionen ändras skrivs inte över på ett flyttat pass som står kvar (Direkt)
+//   pf-M10 ett pass som går tillbaka får sin sal före flytten, eller lektionens, och aldrig flyttens: vid ändring, publicering och återställning
+//   pf-M11 en återställning till den plats passet redan står på tömmer märkningen
+//   pf-M12 ett pass som står kvar vid en återställning håller sin dag mot lektionens andra (tvillingen)
 //
 // När alla beslut är ångrade och passet är återställt har det samma lärare som ett pass utan beslut hade haft: lektionens lärare nu. Samma regel prövas utan databas på
 // slumpade följder i src/cover/held-undo.twin.spec.ts, som också säger vilka två fall den inte gäller.
@@ -53,6 +71,7 @@ import type { SupabaseAdminService } from '../../src/users/supabase-admin.servic
 import { CalendarLessonsService } from '../../src/calendar/calendar-lessons.service';
 import { CalendarService } from '../../src/calendar/calendar.service';
 import { MasterLessonsService } from '../../src/calendar/master-lessons.service';
+import { movedFromAfter } from '../../src/calendar/moved-from';
 import { LessonSplitService } from '../../src/calendar/lesson-split.service';
 import { ScheduleVersionsService } from '../../src/calendar/schedule-versions.service';
 import { CoverService } from '../../src/cover/cover.service';
@@ -600,7 +619,8 @@ async function scenarios(services: Services, mode: Mode): Promise<void> {
   const movedTo = async (lessonId: string, week: number) => {
     const row = await owner.calendarLesson.findUniqueOrThrow({ where: { id: lessonId } });
     const by = day(dateOf(2, week)).getTime() - row.date.getTime();
-    await owner.calendarLesson.update({ where: { id: lessonId }, data: { date: day(dateOf(2, week)), startsAt: new Date(row.startsAt.getTime() + by), endsAt: new Date(row.endsAt.getTime() + by) } });
+    const to = { startsAt: new Date(row.startsAt.getTime() + by), endsAt: new Date(row.endsAt.getTime() + by) };
+    await owner.calendarLesson.update({ where: { id: lessonId }, data: { date: day(dateOf(2, week)), ...to, ...movedFromAfter(row, to) } });
   };
   const handoverFrom = async (s: School, from: string, to: string, week: number) => {
     const body = { academicYearId: s.year.id, fromTeacherId: s.id[from]!, toTeacherId: s.id[to]!, fromDate: dateOf(1, week) };
@@ -650,6 +670,376 @@ async function scenarios(services: Services, mode: Mode): Promise<void> {
     await s.teach(0, { teacher: 'C' });
     await services.calendarLessons.reinstate(row.id, s.admin);
     assert.deepEqual(await s.passNow(row.id), ['A:L', null]);
+    const after = await owner.calendarLesson.findUniqueOrThrow({ where: { id: row.id } });
+    assert.deepEqual([iso(after.date), after.movedFromDate && iso(after.movedFromDate)], [dateOf(2, 4), dateOf(1, 1)], 'it stands where it was moved to and says where it stood');
+  });
+
+  await check(`${mode} pf-V: ett flyttat pass som ställs in eller får vikarie och släpps står kvar, och är inte längre flyttat när lektionens tid skrivs på det`, async () => {
+    const s = await smallSchool(services, 'vf', mode, [['A', null]]);
+    const row = await s.rowAt(0, 1);
+    const read = () => owner.calendarLesson.findUniqueOrThrow({ where: { id: row.id } });
+    /** The day, the clock and what the pass says about where it stood. */
+    const place = async () => {
+      const now = await read();
+      return [now.date, now.startsAt, now.endsAt, now.movedFromDate, now.movedFromStartsAt, now.movedFromEndsAt].map((value) => value?.toISOString() ?? null);
+    };
+    // Three hours later the same day, as the day operations write a move, with no record of the move beside it.
+    const to = { startsAt: new Date(row.startsAt.getTime() + 3 * 3_600_000), endsAt: new Date(row.endsAt.getTime() + 3 * 3_600_000) };
+    await owner.calendarLesson.update({ where: { id: row.id }, data: { ...to, ...movedFromAfter(await read(), to) } });
+    const moved = await place();
+    assert.equal(moved[4], row.startsAt.toISOString());
+
+    // An edit of the lesson that moves nothing leaves the pass where it is.
+    await services.masters.update(s.ids[0]!, { isLocked: true } as never, s.admin);
+    await s.publish();
+    assert.deepEqual(await place(), moved, 'an edit that moves nothing does not carry the pass back');
+
+    await services.calendarLessons.cancel(row.id, { cause: 'MANUAL' } as never, s.admin);
+    await s.teach(0, { teacher: 'C' });
+    await services.calendarLessons.reinstate(row.id, s.admin);
+    assert.deepEqual([await s.passNow(row.id), await place()], [['C:L', null], moved], 'released, it follows the lesson and stands where it was moved to');
+
+    const absence = await s.absent('C', iso((await read()).date));
+    await cover.decide(row.id, { absenceId: absence.id, kind: 'SUBSTITUTE', expected: 'OPEN', substituteId: s.id['V']! } as never, s.admin);
+    await s.teach(0, { co: 'D' });
+    await cover.undo(row.id, absence.id, s.admin);
+    assert.deepEqual([await s.passNow(row.id), await place()], [['C:L+D:A', null], moved], 'and so does a pass released from its vikarie');
+
+    await services.masters.update(s.ids[0]!, { startTime: '10:00', endTime: '11:00' } as never, s.admin);
+    await s.publish();
+    const after = await read();
+    assert.deepEqual(
+      [iso(after.date), after.startsAt.getTime() - row.startsAt.getTime(), after.movedFromDate, after.movedFromStartsAt, after.movedFromEndsAt, after.movedFromRoomId],
+      [dateOf(1, 1), 2 * 3_600_000, null, null, null, null],
+      'the lesson’s new hour is written on the pass, and it is not moved any more',
+    );
+  });
+
+  await check(`${mode} pf-W: ett pass flyttat till en annan dag får ingen andra lektion på den gamla när lektionens tid ändras och kalendern läggs ut igen`, async () => {
+    const s = await smallSchool(services, 'vg', mode, [['A', null]]);
+    const row = await s.rowAt(0, 1);
+    await movedTo(row.id, 1);
+    await services.masters.update(s.ids[0]!, { startTime: '10:00', endTime: '11:00' } as never, s.admin);
+    await s.publish();
+    if (mode === 'DIRECT') await services.publications.legacyPublish({ academicYearId: s.year.id, fromDate: YEAR_START, toDate: PUBLISHED_TO } as never, s.admin);
+    const week = await owner.calendarLesson.findMany({ where: { masterLessonId: s.ids[0]!, date: { gte: day(dateOf(1, 1)), lte: day(dateOf(5, 1)) } }, orderBy: { startsAt: 'asc' } });
+    assert.deepEqual(
+      week.map((pass) => [pass.id, iso(pass.date), pass.movedFromDate && iso(pass.movedFromDate)]),
+      [[row.id, dateOf(1, 1), null]],
+    );
+  });
+
+  // EN FLYTTAD LEKTION OCH GRUNDSCHEMAT (pf-M). The lesson is a Monday 08:00-09:00 in the school's room; 2096 in August to October is UTC+2.
+  const at08 = (date: string, hhmm: string) => new Date(`${date}T${String(Number(hhmm.slice(0, 2)) - 2).padStart(2, '0')}:${hhmm.slice(3)}:00.000Z`);
+  /** Rooms of the school by name, and the lesson rows of one week, one line each. */
+  const rooms = async (s: School) => {
+    const sal = (await owner.room.findMany({ where: { schoolId: s.S } }))[0]!;
+    const make = (name: string) => owner.room.create({ data: { schoolId: s.S, name: `${name} ${s.S.slice(0, 8)}`, capacity: 30 } });
+    const [ny, egen] = [await make('Ny'), await make('Egen')];
+    return { gammal: sal.id, ny: ny.id, egen: egen.id, name: (id: string | null) => (id === sal.id ? 'gammal' : id === ny.id ? 'ny' : id === egen.id ? 'egen' : String(id)) };
+  };
+  type Rooms = Awaited<ReturnType<typeof rooms>>;
+  /** The row of the lesson in `week`, moved to weekday `dow` of week `to` at 10:00, as the day operations write a move. `roomId`: the room the move gives it. */
+  const moveTo = async (s: School, week: number, to: number, dow: number, roomId?: string) => {
+    // The week's own row: not one that has been moved into the week.
+    const row = await owner.calendarLesson.findFirstOrThrow({ where: { masterLessonId: s.ids[0]!, movedFromDate: null, date: { gte: day(dateOf(1, week)), lte: day(dateOf(5, week)) } } });
+    const span = { startsAt: at08(dateOf(dow, to), '10:00'), endsAt: at08(dateOf(dow, to), '11:00') };
+    await owner.calendarLesson.update({ where: { id: row.id }, data: { date: day(dateOf(dow, to)), ...span, ...(roomId ? { roomId } : {}), ...movedFromAfter(row, span) } });
+    return row.id;
+  };
+  /** Where a pass stands: the day, the start, the room, the day it was moved from and the room before the move; null: it is gone. */
+  const standsAs = async (r: Rooms, lessonId: string) => {
+    const row = await owner.calendarLesson.findUnique({ where: { id: lessonId } });
+    if (!row) return null;
+    const start = `${String(row.startsAt.getUTCHours() + 2).padStart(2, '0')}:${String(row.startsAt.getUTCMinutes()).padStart(2, '0')}`;
+    return [iso(row.date), start, r.name(row.roomId), row.movedFromDate && iso(row.movedFromDate), row.movedFromRoomId && r.name(row.movedFromRoomId)];
+  };
+  /** How many passes the lesson has in a week. */
+  const inWeek = async (s: School, week: number) => owner.calendarLesson.count({ where: { masterLessonId: s.ids[0]!, date: { gte: day(dateOf(1, week)), lte: day(dateOf(5, week)) } } });
+  const lay = async (s: School) => {
+    if (mode === 'DIRECT') await services.publications.legacyPublish({ academicYearId: s.year.id, fromDate: YEAR_START, toDate: PUBLISHED_TO } as never, s.admin);
+    else await s.publish();
+  };
+  const change = async (s: School, dto: Record<string, unknown>) => {
+    const answer = await services.masters.update(s.ids[0]!, dto as never, s.admin);
+    await s.publish();
+    return answer;
+  };
+
+  await check(`${mode} pf-M1: en ändrad sal lämnar flyttade pass på flyttens dag och tid; salen följer passet i lektionens gamla sal`, async () => {
+    const s = await smallSchool(services, 'm1', mode, [['A', null]]);
+    const r = await rooms(s);
+    const near = await moveTo(s, 1, 1, 2);
+    const far = await moveTo(s, 3, 4, 4, r.egen);
+    await change(s, { roomId: r.ny });
+    await lay(s);
+    assert.deepEqual(await standsAs(r, near), [dateOf(2, 1), '10:00', 'ny', dateOf(1, 1), 'ny']);
+    assert.deepEqual(await standsAs(r, far), [dateOf(4, 4), '10:00', 'egen', dateOf(1, 3), 'ny']);
+    assert.deepEqual([await inWeek(s, 1), await inWeek(s, 3), await inWeek(s, 4)], [1, 0, 2], 'no second lesson in a week that was moved from');
+  });
+
+  await check(`${mode} pf-M2: ändras veckodag och tid går de flyttade passen till den nya platsen i veckan de flyttades från`, async () => {
+    const s = await smallSchool(services, 'm2', mode, [['A', null]]);
+    const r = await rooms(s);
+    const near = await moveTo(s, 1, 1, 2);
+    const far = await moveTo(s, 3, 4, 4, r.egen);
+    await change(s, { dayOfWeek: 3, startTime: '13:00', endTime: '14:00' });
+    await lay(s);
+    assert.deepEqual(await standsAs(r, near), [dateOf(3, 1), '13:00', 'gammal', null, null]);
+    assert.deepEqual(await standsAs(r, far), [dateOf(3, 3), '13:00', 'gammal', null, null], 'the room the move gave it goes with the move');
+    assert.deepEqual([await inWeek(s, 1), await inWeek(s, 3), await inWeek(s, 4)], [1, 1, 1]);
+  });
+
+  await check(`${mode} pf-M3: har den nya platsen passerat står passet kvar flyttat, med salen`, async () => {
+    const s = await smallSchool(services, 'm3', mode, [['A', null]]);
+    const r = await rooms(s);
+    const row = await moveTo(s, 1, 1, 2);
+    // Moved from a Monday that has passed: nothing of 2096 has, so the origin is planted.
+    await owner.calendarLesson.update({ where: { id: row }, data: { movedFromDate: day('2020-08-10'), movedFromStartsAt: at08('2020-08-10', '08:00'), movedFromEndsAt: at08('2020-08-10', '09:00') } });
+    await change(s, { startTime: '13:00', endTime: '14:00' });
+    assert.deepEqual(await standsAs(r, row), [dateOf(2, 1), '10:00', 'gammal', '2020-08-10', 'gammal']);
+    await change(s, { roomId: r.ny });
+    assert.deepEqual(await standsAs(r, row), [dateOf(2, 1), '10:00', 'ny', '2020-08-10', 'ny']);
+  });
+
+  await check(`${mode} pf-M4: går lektionen inte längre det datum passet flyttades från tas passet; annars står det kvar, också efter lektionens sista dag`, async () => {
+    const s = await smallSchool(services, 'm4', mode, [['A', null]]);
+    const r = await rooms(s);
+    // Weeks 1 and 3 are moved from; the lesson then ends with week 2.
+    const stays = await moveTo(s, 1, 4, 2);
+    const goes = await moveTo(s, 3, 1, 4);
+    const sameDay = await moveTo(s, 4, 4, 1);
+    const answer = await change(s, { endDate: dateOf(5, 2) });
+    assert.deepEqual(await standsAs(r, stays), [dateOf(2, 4), '10:00', 'gammal', dateOf(1, 1), 'gammal']);
+    assert.deepEqual([await standsAs(r, goes), await standsAs(r, sameDay)], [null, null]);
+    if (mode === 'DIRECT') assert.ok(answer.removedWithDayWork >= 2, `the moved passes are counted as lost day work: ${answer.removedWithDayWork}`);
+  });
+
+  await check(`${mode} pf-M5: en återställd version: salen ändras, flytten står; tiden ändras, passen går till veckan de flyttades från`, async () => {
+    const s = await smallSchool(services, 'm5', mode, [['A', null]]);
+    const r = await rooms(s);
+    const monday08 = await versions.create(s.year.id, 'måndag 08', s.admin);
+    await change(s, { roomId: r.ny });
+    const near = await moveTo(s, 1, 1, 2);
+    await versions.restore(monday08.id, s.admin);
+    await s.publish();
+    assert.deepEqual(await standsAs(r, near), [dateOf(2, 1), '10:00', 'gammal', dateOf(1, 1), 'gammal'], 'the same place: the room alone follows');
+    await change(s, { dayOfWeek: 3, startTime: '13:00', endTime: '14:00' });
+    assert.deepEqual(await standsAs(r, near), [dateOf(3, 1), '13:00', 'gammal', null, null]);
+    const far = await (async () => {
+      const row = await owner.calendarLesson.findFirstOrThrow({ where: { masterLessonId: s.ids[0]!, date: day(dateOf(3, 3)) } });
+      const span = { startsAt: at08(dateOf(4, 4), '10:00'), endsAt: at08(dateOf(4, 4), '11:00') };
+      await owner.calendarLesson.update({ where: { id: row.id }, data: { date: day(dateOf(4, 4)), ...span, ...movedFromAfter(row, span) } });
+      return row.id;
+    })();
+    await versions.restore(monday08.id, s.admin);
+    await s.publish();
+    await lay(s);
+    assert.deepEqual(await standsAs(r, far), [dateOf(1, 3), '08:00', 'gammal', null, null]);
+    assert.deepEqual([await inWeek(s, 3), await inWeek(s, 4)], [1, 1]);
+  });
+
+  await check(`${mode} pf-M5b: en återställd version: passerad plats står kvar flyttad, och ett datum lektionen inte längre går tar passet`, async () => {
+    const s = await smallSchool(services, 'm5b', mode, [['A', null]]);
+    const r = await rooms(s);
+    // The version's lesson is at 13:00 and ends with week 2; today's is at 08:00 and runs the year out.
+    await change(s, { startTime: '13:00', endTime: '14:00', endDate: dateOf(5, 2) });
+    const short = await versions.create(s.year.id, 'kort', s.admin);
+    await change(s, { startTime: '08:00', endTime: '09:00', endDate: YEAR_END });
+    await lay(s);
+    const passed = await moveTo(s, 1, 1, 2);
+    await owner.calendarLesson.update({ where: { id: passed }, data: { movedFromDate: day('2020-08-10'), movedFromStartsAt: at08('2020-08-10', '08:00'), movedFromEndsAt: at08('2020-08-10', '09:00') } });
+    const goes = await moveTo(s, 3, 2, 4);
+    // The pass that goes is day work, which a Direkt restore asks about.
+    await versions.restore(short.id, s.admin, { confirmHandChanged: 1_000 });
+    await s.publish();
+    assert.deepEqual(await standsAs(r, passed), [dateOf(2, 1), '10:00', 'gammal', '2020-08-10', 'gammal']);
+    assert.equal(await standsAs(r, goes), null);
+  });
+
+  /** An avbokning of the class's weeks `from`..`to`, and what takes it back. */
+  const cancelledWeeks = async (s: School, from: number, to: number) => {
+    const selection = { academicYearId: s.year.id, name: `${MARKER} lov ${from}-${to}`, cause: 'EVENT' as const, fromDate: dateOf(1, from), toDate: dateOf(5, to), scope: 'GROUPS' as const, groupIds: [s.group.id] };
+    const made = await batches.create({ ...selection, expectedDigest: (await batches.preview(selection, s.admin)).digest }, s.admin);
+    return () => batches.reverse(made.batch.id, s.admin);
+  };
+  const scheduled = async (lessonId: string) => (await owner.calendarLesson.findUnique({ where: { id: lessonId } }))?.status ?? null;
+
+  await check(`${mode} pf-M6a: en återtagen avbokning efter en ändrad sal lämnar passen på flyttens dag`, async () => {
+    const s = await smallSchool(services, 'm6a', mode, [['A', null]]);
+    const r = await rooms(s);
+    const near = await moveTo(s, 1, 1, 2);
+    const far = await moveTo(s, 2, 3, 4, r.egen);
+    const reverse = await cancelledWeeks(s, 1, 3);
+    await change(s, { roomId: r.ny });
+    await reverse();
+    assert.deepEqual([await scheduled(near), await scheduled(far)], ['SCHEDULED', 'SCHEDULED']);
+    // A cancelled pass is not written by the change of the lesson, so it comes back in the room it was cancelled in.
+    assert.deepEqual(await standsAs(r, near), [dateOf(2, 1), '10:00', 'gammal', dateOf(1, 1), 'gammal']);
+    assert.deepEqual(await standsAs(r, far), [dateOf(4, 3), '10:00', 'egen', dateOf(1, 2), 'gammal']);
+  });
+
+  await check(`${mode} pf-M6b: en återtagen avbokning efter ändrad tid för passen till den nya tiden i veckan de flyttades från`, async () => {
+    const s = await smallSchool(services, 'm6b', mode, [['A', null]]);
+    const r = await rooms(s);
+    const near = await moveTo(s, 1, 1, 2);
+    const far = await moveTo(s, 2, 3, 4);
+    const reverse = await cancelledWeeks(s, 1, 3);
+    await change(s, { startTime: '13:00', endTime: '14:00' });
+    await reverse();
+    assert.deepEqual([await scheduled(near), await scheduled(far)], ['SCHEDULED', 'SCHEDULED']);
+    assert.deepEqual(await standsAs(r, near), [dateOf(1, 1), '13:00', 'gammal', null, null]);
+    assert.deepEqual(await standsAs(r, far), [dateOf(1, 2), '13:00', 'gammal', null, null]);
+    assert.deepEqual([await inWeek(s, 1), await inWeek(s, 2)], [1, 1]);
+  });
+
+  await check(`${mode} pf-M6c: en återtagen avbokning: passerad plats står kvar flyttad, och ett datum lektionen inte längre går tar passet`, async () => {
+    const s = await smallSchool(services, 'm6c', mode, [['A', null]]);
+    const r = await rooms(s);
+    const passed = await moveTo(s, 1, 1, 2);
+    await owner.calendarLesson.update({ where: { id: passed }, data: { movedFromDate: day('2020-08-10'), movedFromStartsAt: at08('2020-08-10', '08:00'), movedFromEndsAt: at08('2020-08-10', '09:00') } });
+    const goes = await moveTo(s, 3, 2, 4);
+    const reverse = await cancelledWeeks(s, 1, 2);
+    await change(s, { startTime: '13:00', endTime: '14:00', endDate: dateOf(5, 2) });
+    await reverse();
+    assert.deepEqual([await scheduled(passed), await standsAs(r, passed)], ['SCHEDULED', [dateOf(2, 1), '10:00', 'gammal', '2020-08-10', 'gammal']]);
+    assert.equal(await standsAs(r, goes), null);
+  });
+
+  await check(`${mode} pf-M6d: en återtagen avbokning när lektionens sal är raderad: passet går till sin plats utan sal`, async () => {
+    const s = await smallSchool(services, 'm6d', mode, [['A', null]]);
+    const r = await rooms(s);
+    const near = await moveTo(s, 1, 1, 2);
+    const reverse = await cancelledWeeks(s, 1, 1);
+    await change(s, { startTime: '13:00', endTime: '14:00', roomId: r.ny });
+    await owner.room.delete({ where: { id: r.ny } });
+    await reverse();
+    assert.deepEqual(await standsAs(r, near), [dateOf(1, 1), '13:00', 'null', null, null]);
+  });
+
+  await check(`${mode} pf-M7: ett flyttat pass med närvaro, och lektionen byter veckodag: veckan får ingen andra lektion, inte heller i ett fönster utan flyttens dag`, async () => {
+    const s = await smallSchool(services, 'm7', mode, [['A', null]]);
+    const pupil = await owner.user.findFirstOrThrow({ where: { schoolId: s.S, role: 'STUDENT' } });
+    const register = (lessonId: string) => owner.attendanceRecord.create({ data: { schoolId: s.S, calendarLessonId: lessonId, studentId: pupil.id, status: 'PRESENT' } });
+    /** Direkt lays a window of the caller's; a publication in Utkast lays its own. */
+    const layWindow = async (from: string, to: string) => {
+      if (mode === 'DIRECT') await services.publications.legacyPublish({ academicYearId: s.year.id, fromDate: from, toDate: to } as never, s.admin);
+    };
+    await register(await moveTo(s, 1, 1, 2));
+    await change(s, { dayOfWeek: 3 });
+    // The window starts after the Monday the pass was moved from, and holds the lesson's Wednesday.
+    await layWindow(dateOf(2, 1), dateOf(5, 1));
+    await lay(s);
+    assert.equal(await inWeek(s, 1), 1);
+
+    // And one moved from a Wednesday, when the lesson then goes to Mondays: the window ends before the day it was moved from.
+    await register(await moveTo(s, 3, 3, 4));
+    await change(s, { dayOfWeek: 1 });
+    await layWindow(dateOf(1, 3), dateOf(1, 3));
+    await lay(s);
+    assert.equal(await inWeek(s, 3), 1);
+  });
+
+  if (mode === 'DRAFT') {
+    await check(`${mode} pf-M8: en återtagen avbokning dömer ett flyttat pass efter mallen som är publicerad för datumet det flyttades från`, async () => {
+      const s = await smallSchool(services, 'm8', mode, [['A', null]]);
+      const r = await rooms(s);
+      // Moved from week 3 to week 8. Week 8 is then published with Wednesday 10:00; weeks before 6 keep Monday 08:00.
+      const moved = await moveTo(s, 3, 8, 2);
+      await services.masters.update(s.ids[0]!, { dayOfWeek: 3, startTime: '10:00', endTime: '11:00' } as never, s.admin);
+      await services.publications.publish({ academicYearId: s.year.id, acknowledgeWarnings: true, validFrom: dateOf(1, 6) } as never, s.admin);
+      const reverse = await cancelledWeeks(s, 8, 8);
+      await reverse();
+      assert.deepEqual(await standsAs(r, moved), [dateOf(2, 8), '10:00', 'gammal', dateOf(1, 3), 'gammal']);
+    });
+  }
+
+  if (mode === 'DIRECT') {
+    await check(`${mode} pf-M9: ett salsbyte för dagen som sparas medan lektionen ändras står kvar på ett flyttat pass`, async () => {
+      const s = await smallSchool(services, 'm9', mode, [['A', null], ['B', null]]);
+      const r = await rooms(s);
+      const row = await moveTo(s, 1, 1, 2);
+      const other = (await owner.calendarLesson.findFirstOrThrow({ where: { masterLessonId: s.ids[1]! }, include: { teachers: true } })).teachers[0]!.teacherId;
+      // Another transaction has the room of the day written and not committed: the change of the lesson's teacher reads the old one, waits for the row, and writes after it.
+      let release!: () => void;
+      const gate = new Promise<void>((done) => (release = done));
+      let written!: () => void;
+      const has = new Promise<void>((done) => (written = done));
+      const saving = owner.$transaction(
+        async (tx) => {
+          await tx.calendarLesson.update({ where: { id: row }, data: { roomId: r.egen } });
+          written();
+          await gate;
+        },
+        { timeout: 20_000 },
+      );
+      await has;
+      const edit = services.masters.update(s.ids[0]!, { teacherId: other } as never, s.admin);
+      let waiting = false;
+      for (let tries = 0; tries < 200 && !waiting; tries += 1) {
+        await new Promise((done) => setTimeout(done, 25));
+        waiting = Number((await owner.$queryRaw<Array<{ n: bigint }>>`SELECT count(*) AS n FROM pg_stat_activity WHERE datname = current_database() AND wait_event_type = 'Lock'`)[0]!.n) > 0;
+      }
+      release();
+      await saving;
+      await edit;
+      assert.ok(waiting, 'the change waited for the row');
+      assert.deepEqual(await standsAs(r, row), [dateOf(2, 1), '10:00', 'egen', dateOf(1, 1), 'gammal']);
+    });
+  }
+
+  /** A room of the day, given to the week's own row before it is moved: the room a returning pass has, not the move's and not the lesson's. */
+  const bytSal = async (s: School, week: number, roomId: string) => {
+    await owner.calendarLesson.updateMany({ where: { masterLessonId: s.ids[0]!, movedFromDate: null, date: { gte: day(dateOf(1, week)), lte: day(dateOf(5, week)) } }, data: { roomId } });
+  };
+
+  await check(`${mode} pf-M10: ett pass som går tillbaka får sin sal före flytten och aldrig flyttens, vid ändring och vid återställning`, async () => {
+    const s = await smallSchool(services, 'm10', mode, [['A', null]]);
+    const r = await rooms(s);
+    const monday08 = await versions.create(s.year.id, 'måndag 08', s.admin);
+    await bytSal(s, 1, r.ny);
+    const changed = await moveTo(s, 1, 1, 2, r.egen);
+    await change(s, { startTime: '13:00', endTime: '14:00' });
+    await lay(s);
+    // Direkt writes the lesson's room on every row whose time it changes; a publication gives the pass the room it had before the move.
+    assert.deepEqual(await standsAs(r, changed), [dateOf(1, 1), '13:00', mode === 'DIRECT' ? 'gammal' : 'ny', null, null]);
+    await bytSal(s, 3, r.ny);
+    const restored = await moveTo(s, 3, 3, 2, r.egen);
+    await versions.restore(monday08.id, s.admin);
+    await s.publish();
+    assert.deepEqual(await standsAs(r, restored), [dateOf(1, 3), '08:00', 'ny', null, null]);
+  });
+
+  await check(`${mode} pf-M11: en återställning till platsen passet redan står på tömmer märkningen`, async () => {
+    const s = await smallSchool(services, 'm11', mode, [['A', null]]);
+    const r = await rooms(s);
+    await change(s, { dayOfWeek: 2, startTime: '10:00', endTime: '11:00' });
+    const tuesday10 = await versions.create(s.year.id, 'tisdag 10', s.admin);
+    await change(s, { dayOfWeek: 1, startTime: '08:00', endTime: '09:00' });
+    await lay(s);
+    // Moved from Monday 08:00 to Tuesday 10:00, where the restored lesson stands: the pass goes nowhere, and is not moved any more.
+    const row = await moveTo(s, 3, 3, 2);
+    await versions.restore(tuesday10.id, s.admin);
+    await s.publish();
+    assert.deepEqual(await standsAs(r, row), [dateOf(2, 3), '10:00', 'gammal', null, null]);
+    assert.equal(await inWeek(s, 3), 1);
+  });
+
+  await check(`${mode} pf-M12: en återställning där ett kvarstående pass står på lektionens nya veckodag lägger inte veckans eget pass bredvid`, async () => {
+    const s = await smallSchool(services, 'm12', mode, [['A', null]]);
+    const r = await rooms(s);
+    await change(s, { dayOfWeek: 2, startTime: '10:00', endTime: '11:00' });
+    const tuesday10 = await versions.create(s.year.id, 'tisdag 10', s.admin);
+    await change(s, { dayOfWeek: 1, startTime: '08:00', endTime: '09:00' });
+    await lay(s);
+    // Week 4's pass stands on the Tuesday of week 3, moved from a Tuesday 10:00: the restored lesson's own place in week 4, so it stays.
+    const visitor = await moveTo(s, 4, 3, 2);
+    await owner.calendarLesson.update({ where: { id: visitor }, data: { movedFromDate: day(dateOf(2, 4)), movedFromStartsAt: at08(dateOf(2, 4), '10:00'), movedFromEndsAt: at08(dateOf(2, 4), '11:00') } });
+    await versions.restore(tuesday10.id, s.admin);
+    await s.publish();
+    assert.deepEqual(await standsAs(r, visitor), [dateOf(2, 3), '10:00', 'gammal', dateOf(2, 4), 'gammal']);
+    // The pass that stays is that day's lesson (NO TWIN): week 3's own, which the change would carry there, is taken.
+    assert.equal(await inWeek(s, 3), 1);
   });
 
   await check(`${mode} pf-n: lektionen byts ut medan passet är inställt, och passet följer den det står på`, async () => {

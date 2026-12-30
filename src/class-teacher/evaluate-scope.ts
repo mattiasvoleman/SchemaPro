@@ -91,6 +91,9 @@ const RECONCILABLE_SELECT = {
   startsAt: true,
   endsAt: true,
   roomId: true,
+  movedFromDate: true,
+  movedFromStartsAt: true,
+  movedFromEndsAt: true,
   studentGroup: { select: { name: true } },
   _count: { select: { lessonLogs: true } },
 } as const;

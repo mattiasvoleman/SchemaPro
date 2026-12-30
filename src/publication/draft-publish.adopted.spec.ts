@@ -17,9 +17,20 @@ const recorded = (id: string, hour: number) => ({
   subjectId: 's', studentGroupId: 'g', status: 'CANCELLED', roomId: null, noted: false, extraGroupIds: [], pupilIds: [], substitute: false, attended: false, logged: false, movedFromDate: null, movedFromStart: null, movedFromEnd: null,
 });
 
-function fake(details: ReturnType<typeof recorded>[], taken: Array<{ masterLessonId: string; date: Date }> = []) {
-  const lessons = jest.fn().mockResolvedValueOnce(details.map(() => ({ date: day, subjectId: 's', studentGroupId: 'g' }))).mockResolvedValueOnce(taken);
-  const pending = jest.fn().mockResolvedValue(details.map((row) => ({ calendarLessonId: row.id, masterLessonId: `old-${row.id}` })));
+/** A cancelled pass moved for its date to Thursday the 14th, from Tuesday the 12th at `hour`: it claims the lesson on the Tuesday. */
+const moved = (id: string, hour: number) => ({
+  ...recorded(id, hour), date: '2027-01-14', startsAt: new Date('2027-01-14T13:00:00.000Z'), endsAt: new Date('2027-01-14T14:00:00.000Z'),
+  movedFromDate: '2027-01-12', movedFromStart: recorded(id, hour).startsAt, movedFromEnd: recorded(id, hour).endsAt,
+});
+
+function fake(details: Array<Record<string, unknown> & { id: string; date: string; movedFromDate: string | null }>, taken: Array<{ masterLessonId: string; date: Date }> = []) {
+  const date = (value: string | null) => (value ? new Date(`${value}T00:00:00.000Z`) : null);
+  const asked = details.map((row) => ({ date: date(row.date), movedFromDate: date(row.movedFromDate), subjectId: 's', studentGroupId: 'g' }));
+  // The rows already there, of the days the question is about.
+  const lessons = jest.fn(async ({ where }: { where: { id?: unknown; date?: { in: Date[] } } }) =>
+    where.id ? asked : taken.filter((row) => where.date!.in.some((wanted) => wanted.getTime() === row.date.getTime())),
+  );
+  const pending = jest.fn().mockResolvedValue(details.map((row) => ({ calendarLessonId: row.id, masterLessonId: `old-${row.id}`, calendarLesson: { date: date(row.date) } })));
   const tx = {
     calendarLesson: { findMany: lessons },
     publicationPendingRemoval: { findMany: pending },
@@ -34,13 +45,24 @@ describe('the recorded rows the next publication would adopt', () => {
     jest.mocked(readDraftMasters).mockResolvedValue([master('again', 8), master('parked', 10, { isParked: true }), master('there', 12)] as never);
     const { tx, pending } = fake([recorded('made-again', 8), recorded('onto-parked', 10), recorded('there-already', 12), recorded('gone', 14)], [{ masterLessonId: 'there', date: day }]);
     expect([...(await rowsToBeAdopted(tx, school, ['made-again', 'onto-parked', 'there-already', 'gone'], NOW))]).toEqual(['made-again']);
-    expect(pending.mock.calls[0]![0].where).toMatchObject({ schoolId: 'school', academicYearId: 'year', calendarLesson: { schoolId: 'school', date: { in: [day] }, subjectId: { in: ['s'] }, studentGroupId: { in: ['g'] } } });
+    expect(pending.mock.calls[0]![0].where).toMatchObject({ schoolId: 'school', academicYearId: 'year', calendarLesson: { schoolId: 'school', subjectId: { in: ['s'] }, studentGroupId: { in: ['g'] }, OR: [{ date: { in: [day] } }, { movedFromDate: { in: [day] } }] } });
   });
 
   it('are none of two that claim one lesson, though only one is asked about', async () => {
     jest.mocked(readDraftMasters).mockResolvedValue([master('again', 8)] as never);
     const { tx } = fake([recorded('mine', 8), recorded('the-others', 8)]);
     expect((await rowsToBeAdopted(tx, school, ['mine'], NOW)).size).toBe(0);
+  });
+
+  it('claim the day a moved cancelled pass was moved from: a row already there on that day is in the way, and one on the pass’s own day is not', async () => {
+    jest.mocked(readDraftMasters).mockResolvedValue([master('again', 8)] as never);
+    const thursday = new Date('2027-01-14T00:00:00.000Z');
+    const free = fake([moved('mine', 8)], [{ masterLessonId: 'again', date: thursday }]);
+    expect([...(await rowsToBeAdopted(free.tx, school, ['mine'], NOW))]).toEqual(['mine']);
+    const held = fake([moved('mine', 8)], [{ masterLessonId: 'again', date: day }]);
+    expect((await rowsToBeAdopted(held.tx, school, ['mine'], NOW)).size).toBe(0);
+    // The recorded rows are read for both the days a claim of it can meet: its own and the one it was moved from.
+    expect(held.pending.mock.calls[0]![0].where.calendarLesson.OR).toEqual([{ date: { in: [thursday, day] } }, { movedFromDate: { in: [thursday, day] } }]);
   });
 
   it('are none, and nothing is read, when none is asked about', async () => {

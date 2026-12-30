@@ -13,7 +13,7 @@ import {
 import { coTeacherOf, writeCollectedTeachers, type TeacherWrites } from '../calendar/lesson-teacher-rows';
 import { keptOffRows } from '../cover/cover-decisions';
 import { holdRowsForCarry, readRowsAhead } from '../calendar/hold-lesson-rows';
-import { isoWeekday } from '../calendar/publish-days';
+import { isoWeekday, parseUtcDate } from '../calendar/publish-days';
 import { setKeptTeachers } from './held-passes';
 import type { GateEntry } from './publication-gates';
 import { effectiveSegments, type ValiditySegment } from './publication-validity';
@@ -393,15 +393,7 @@ function pendingRowDetails(tx: PrismaClient, ids: readonly string[], validFrom: 
            EXISTS (SELECT 1 FROM "CalendarLessonTeachers" t WHERE t."calendarLessonId" = c."id" AND t."role" = 'SUBSTITUTE') AS "substitute",
            EXISTS (SELECT 1 FROM "AttendanceRecords" a WHERE a."calendarLessonId" = c."id") AS "attended",
            EXISTS (SELECT 1 FROM "LessonLogs" l WHERE l."calendarLessonId" = c."id") AS "logged",
-           (SELECT t."date"::text FROM "ClassTeacherChanges" t
-             WHERE t."calendarLessonId" = c."id" AND t."schoolId" = c."schoolId" AND t."kind" = 'OCCASION_MOVE' AND t."status" = 'PUBLISHED'
-             ORDER BY t."publishedAt", t."id" LIMIT 1) AS "movedFromDate",
-           (SELECT (t."baseSnapshot" ->> 'startsAt')::timestamptz FROM "ClassTeacherChanges" t
-             WHERE t."calendarLessonId" = c."id" AND t."schoolId" = c."schoolId" AND t."kind" = 'OCCASION_MOVE' AND t."status" = 'PUBLISHED'
-             ORDER BY t."publishedAt", t."id" LIMIT 1) AS "movedFromStart",
-           (SELECT (t."baseSnapshot" ->> 'endsAt')::timestamptz FROM "ClassTeacherChanges" t
-             WHERE t."calendarLessonId" = c."id" AND t."schoolId" = c."schoolId" AND t."kind" = 'OCCASION_MOVE' AND t."status" = 'PUBLISHED'
-             ORDER BY t."publishedAt", t."id" LIMIT 1) AS "movedFromEnd"
+           c."movedFromDate"::text AS "movedFromDate", c."movedFromStartsAt" AS "movedFromStart", c."movedFromEndsAt" AS "movedFromEnd"
       FROM "CalendarLessons" c
      WHERE c."id" = ANY(${ids}::uuid[]) AND c."date" >= ${validFrom}::date AND c."date" <= ${validTo}::date
      ORDER BY c."id"
@@ -443,23 +435,33 @@ export async function rowsToBeAdopted(
 ): Promise<Set<string>> {
   if (ids.length === 0) return new Set();
   const { schoolId, academicYearId } = school;
-  const asked = await tx.calendarLesson.findMany({ where: { schoolId, id: { in: [...ids] } }, select: { date: true, subjectId: true, studentGroupId: true } });
-  const days = [...new Set(asked.map((row) => row.date.getTime()))].sort((a, b) => a - b).map((time) => new Date(time));
-  if (days.length === 0) return new Set();
+  const asked = await tx.calendarLesson.findMany({ where: { schoolId, id: { in: [...ids] } }, select: { date: true, movedFromDate: true, subjectId: true, studentGroupId: true } });
+  if (asked.length === 0) return new Set();
+  // Every recorded row that could claim a lesson on a day one of these does: a claim is made on the day a row stands on, or on the day it was moved from.
+  const days = [...new Set(asked.flatMap((row) => [row.date, row.movedFromDate]).flatMap((date) => (date ? [date.getTime()] : [])))].map((time) => new Date(time));
   const recorded = await tx.publicationPendingRemoval.findMany({
     where: {
       schoolId,
       academicYearId,
-      calendarLesson: { schoolId, date: { in: days }, subjectId: { in: [...new Set(asked.map((row) => row.subjectId))] }, studentGroupId: { in: [...new Set(asked.map((row) => row.studentGroupId))] } },
+      calendarLesson: {
+        schoolId,
+        subjectId: { in: [...new Set(asked.map((row) => row.subjectId))] },
+        studentGroupId: { in: [...new Set(asked.map((row) => row.studentGroupId))] },
+        OR: [{ date: { in: days } }, { movedFromDate: { in: days } }],
+      },
     },
-    select: { calendarLessonId: true, masterLessonId: true },
+    select: { calendarLessonId: true, masterLessonId: true, calendarLesson: { select: { date: true } } },
   });
+  if (recorded.length === 0) return new Set();
   const masterOf = new Map(recorded.map((row) => [row.calendarLessonId, row.masterLessonId]));
-  const details = await pendingRowDetails(tx, [...masterOf.keys()], days[0]!.toISOString().slice(0, 10), days[days.length - 1]!.toISOString().slice(0, 10));
+  const own = recorded.map((row) => row.calendarLesson.date.toISOString().slice(0, 10)).sort();
+  const details = await pendingRowDetails(tx, [...masterOf.keys()], own[0]!, own[own.length - 1]!);
   const rows: PendingRow[] = details.map(({ id, ...rest }) => ({ calendarLessonId: id, masterLessonId: masterOf.get(id)!, ...rest }));
   const { timezone } = await tx.school.findUniqueOrThrow({ where: { id: schoolId }, select: { timezone: true } });
   const match = matchPendingRows(rows, await readDraftMasters(tx, academicYearId), timezone, now);
-  const taken = await tx.calendarLesson.findMany({ where: { schoolId, masterLessonId: { in: match.masterIds }, date: { in: days } }, select: { masterLessonId: true, date: true } });
+  // As settlePendingRemovals asks it: a claim is on the day of match.stands, which for a cancelled pass that was moved is the day it was moved from.
+  const claimed = [...new Set(match.stands.values())].map(parseUtcDate);
+  const taken = await tx.calendarLesson.findMany({ where: { schoolId, masterLessonId: { in: match.masterIds }, date: { in: claimed } }, select: { masterLessonId: true, date: true } });
   const decision = decidePendingRows(rows, match, new Set(taken.map((row) => `${row.masterLessonId}:${row.date.toISOString().slice(0, 10)}`)), now);
   const theirs = new Set(ids);
   return new Set(decision.adopt.map((item) => item.calendarLessonId).filter((id) => theirs.has(id)));

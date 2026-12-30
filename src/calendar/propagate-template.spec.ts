@@ -4,6 +4,7 @@ import type { PrismaClient } from '@prisma/client';
 import { propagateTemplateChange, removedOnUpdate, removedOnUpdateAsCarried, standingDays, twinsOf, wouldRemoveOnUpdate } from './propagate-template';
 import { writeCollectedTeachers, type TeacherWrites } from './lesson-teacher-rows';
 import type { AheadRow } from './hold-lesson-rows';
+import { NOT_MOVED } from './moved-from';
 import { breakDaysOf, closuresByDateOf, type PublishDaysContext } from './publish-days';
 import { PUBLISH_NOTE_TEACHER_UNAVAILABLE } from './calendar.service';
 
@@ -85,7 +86,7 @@ describe('propagateTemplateChange', () => {
     });
     expect(tx.calendarLesson.findMany.mock.calls[0]![0]).toEqual({
       where: expect.objectContaining({ masterLessonId: 'master', status: 'SCHEDULED' }),
-      select: { id: true, date: true },
+      select: { id: true, date: true, roomId: true, movedFromDate: true, movedFromStartsAt: true, movedFromEndsAt: true, movedFromRoomId: true },
     });
     expect(tx.calendarLesson.findMany.mock.calls[0]![0].where).not.toHaveProperty('date');
     // The row is written with the others in one statement, and the room is the template's.
@@ -131,7 +132,7 @@ describe('propagateTemplateChange', () => {
       return propagateTemplateChange(tx as unknown as PrismaClient, before, { ...after, ...same }, { timezone: 'Europe/Stockholm', schoolId: 'school', now: NOW, onlyDrift: true });
     };
 
-    it('writes and counts only the row whose clock is not the lesson\'s, and sends nothing about who moved a row when all of them agree', async () => {
+    it('writes and counts only the row whose clock is not the lesson\'s, and nothing when all of them agree', async () => {
       const result = await drift([
         { id: 'agrees', date: day('2026-10-13'), ...agrees },
         { id: 'late', date: day('2026-10-20'), ...late },
@@ -140,10 +141,8 @@ describe('propagateTemplateChange', () => {
       expect(result).toEqual({ moved: 1, removed: 0, cancelled: 0, movedIds: [], lostDayOperations: [], leftOpen: 0 });
       expect(rowsWritten(tx).rows).toEqual([{ id: 'late', date: '2026-10-20', startsAt: '2026-10-20T08:00:00.000Z', endsAt: '2026-10-20T09:00:00.000Z' }]);
       tx.$executeRaw.mockClear();
-      tx.classTeacherChange.findMany.mockClear();
       await drift([{ id: 'agrees', date: day('2026-10-13'), ...agrees }]);
       expect(statementsLike(tx, /UPDATE "CalendarLessons" c/)).toEqual([]);
-      expect(tx.classTeacherChange.findMany).not.toHaveBeenCalled();
     });
 
     it('holds every row a new co-teacher is written on, though none of them moves: a vikarie or a register cannot come between the read and the write', async () => {
@@ -155,21 +154,17 @@ describe('propagateTemplateChange', () => {
       expect((tx.$queryRaw.mock.calls as Array<[Raw]>).filter(([query]) => isHold(query)).map(([query]) => query.values)).toEqual([[['r1', 'r2']]]);
     });
 
-    it('leaves a row a klasslärare has moved for its day (a published OCCASION_MOVE) alone, and still carries back a row that came apart by itself', async () => {
-      tx.classTeacherChange.findMany.mockResolvedValue([{ calendarLessonId: 'moved-by-hand' }]);
-
+    it('leaves a row moved for its date (movedFromDate) alone, and still carries back a row that came apart by itself', async () => {
       const result = await drift([
-        { id: 'moved-by-hand', date: day('2026-10-13'), startsAt: new Date('2026-10-13T11:00:00.000Z'), endsAt: new Date('2026-10-13T12:00:00.000Z') },
+        { id: 'moved-by-hand', date: day('2026-10-13'), startsAt: new Date('2026-10-13T11:00:00.000Z'), endsAt: new Date('2026-10-13T12:00:00.000Z'), movedFromDate: day('2026-10-13') },
         { id: 'late', date: day('2026-10-20'), ...late },
       ]);
 
       expect(result.moved).toBe(1);
       expect(rowsWritten(tx).rows.map((row) => row.id)).toEqual(['late']);
-      expect(tx.classTeacherChange.findMany).toHaveBeenCalledTimes(1);
-      expect(tx.classTeacherChange.findMany.mock.calls[0]![0]).toEqual({
-        where: { calendarLessonId: { in: ['moved-by-hand', 'late'] }, kind: 'OCCASION_MOVE', status: 'PUBLISHED' },
-        select: { calendarLessonId: true },
-      });
+      // Asked with the rows, in the read of them: no second statement, and no record of who moved it.
+      expect(tx.calendarLesson.findMany.mock.calls[0]![0].select).toMatchObject({ movedFromDate: true });
+      expect(tx.classTeacherChange.findMany).not.toHaveBeenCalled();
     });
   });
 
@@ -938,9 +933,9 @@ describe('NO TWIN, said beforehand (twinsOf, removedOnUpdate, standingDays)', ()
 
   it('removedOnUpdate: the rows taken for another reason and the rows taken beside a row that stays, once each, with the rows as they were given', () => {
     const rows = [
-      { id: 'past', date: day('2026-10-12') },
-      { id: 'twin', date: day('2026-10-15') },
-      { id: 'moves', date: day('2026-10-22') },
+      { id: 'past', date: day('2026-10-12'), ...NOT_MOVED },
+      { id: 'twin', date: day('2026-10-15'), ...NOT_MOVED },
+      { id: 'moves', date: day('2026-10-22'), ...NOT_MOVED },
     ];
     // Thursday to Wednesday at 15:00: Thursday 15 October lands on Wednesday 14 October at 15:00 (still ahead of NOW), where a row stays.
     const to = { ...after, dayOfWeek: 3, startTime: time(15), endTime: time(16) };
@@ -953,13 +948,13 @@ describe('NO TWIN, said beforehand (twinsOf, removedOnUpdate, standingDays)', ()
   it('removedOnUpdate: of two rows that land on one day the heavier keeps it when the rows say what they weigh, and the one that stood earlier when they say nothing (g645 F5)', () => {
     const to = { ...after, dayOfWeek: 3, startTime: time(15), endTime: time(16) };
     const two = (plain: number, vikarie: number) => [
-      { id: 'plain', date: day('2026-10-13'), weight: plain },
-      { id: 'vikarie', date: day('2026-10-13'), weight: vikarie },
+      { id: 'plain', date: day('2026-10-13'), weight: plain, ...NOT_MOVED },
+      { id: 'vikarie', date: day('2026-10-13'), weight: vikarie, ...NOT_MOVED },
     ];
     expect(removedOnUpdate(two(0, 128), { dayOfWeek: 2 }, to, 'Europe/Stockholm', NOW).map((row) => row.id)).toEqual(['plain']);
     expect(removedOnUpdate(two(128, 0), { dayOfWeek: 2 }, to, 'Europe/Stockholm', NOW).map((row) => row.id)).toEqual(['vikarie']);
     // No weights: as before, the lower id of two equals keeps the day.
-    expect(removedOnUpdate([{ id: 'plain', date: day('2026-10-13') }, { id: 'vikarie', date: day('2026-10-13') }], { dayOfWeek: 2 }, to, 'Europe/Stockholm', NOW).map((row) => row.id)).toEqual(['vikarie']);
+    expect(removedOnUpdate([{ id: 'plain', date: day('2026-10-13'), ...NOT_MOVED }, { id: 'vikarie', date: day('2026-10-13'), ...NOT_MOVED }], { dayOfWeek: 2 }, to, 'Europe/Stockholm', NOW).map((row) => row.id)).toEqual(['vikarie']);
   });
 
   describe('removedOnUpdateAsCarried: what the edit would take, as the edit takes it (g645 F5, g656 #2/#3)', () => {
@@ -979,9 +974,9 @@ describe('NO TWIN, said beforehand (twinsOf, removedOnUpdate, standingDays)', ()
 
     it('weighs the rows that compete for a day: the row with a vikarie is kept, though the other has the lower id, and the weights are asked of those two rows only, in one statement', async () => {
       const rows = [
-        { id: 'plain', date: day('2026-10-13') },
-        { id: 'vikarie', date: day('2026-10-13') },
-        { id: 'alone', date: day('2026-10-20') },
+        { id: 'plain', date: day('2026-10-13'), ...NOT_MOVED },
+        { id: 'vikarie', date: day('2026-10-13'), ...NOT_MOVED },
+        { id: 'alone', date: day('2026-10-20'), ...NOT_MOVED },
       ];
       const removed = await removedOnUpdateAsCarried(db as unknown as PrismaClient, rows, { dayOfWeek: 2 }, to, 'Europe/Stockholm', NOW, { lessonRoomId: null });
       expect(removed.map((row) => row.id)).toEqual(['plain']);
@@ -989,9 +984,9 @@ describe('NO TWIN, said beforehand (twinsOf, removedOnUpdate, standingDays)', ()
     });
 
     it('asks nothing of the database when no two rows land together, or the day is a row that stays\'s', async () => {
-      const rows = [{ id: 'a', date: day('2026-10-13') }, { id: 'b', date: day('2026-10-20') }];
+      const rows = [{ id: 'a', date: day('2026-10-13'), ...NOT_MOVED }, { id: 'b', date: day('2026-10-20'), ...NOT_MOVED }];
       expect(await removedOnUpdateAsCarried(db as unknown as PrismaClient, rows, { dayOfWeek: 2 }, to, 'Europe/Stockholm', NOW, { lessonRoomId: null })).toEqual([]);
-      const together = [{ id: 'one', date: day('2026-10-13') }, { id: 'two', date: day('2026-10-13') }];
+      const together = [{ id: 'one', date: day('2026-10-13'), ...NOT_MOVED }, { id: 'two', date: day('2026-10-13'), ...NOT_MOVED }];
       const removed = await removedOnUpdateAsCarried(db as unknown as PrismaClient, together, { dayOfWeek: 2 }, to, 'Europe/Stockholm', NOW, { standing: new Set(['2026-10-14']), lessonRoomId: null });
       expect(removed.map((row) => row.id)).toEqual(['one', 'two']);
       expect(db.$queryRaw).not.toHaveBeenCalled();
@@ -999,7 +994,7 @@ describe('NO TWIN, said beforehand (twinsOf, removedOnUpdate, standingDays)', ()
 
     it('asks nothing of rows that do not change day: two rows of one day that only the clock moves stay on it, and no row is weighed (g701)', async () => {
       const clockOnly = { ...after, dayOfWeek: 2, startTime: time(15), endTime: time(16) };
-      const twins = [{ id: 'one', date: day('2026-10-13') }, { id: 'two', date: day('2026-10-13') }];
+      const twins = [{ id: 'one', date: day('2026-10-13'), ...NOT_MOVED }, { id: 'two', date: day('2026-10-13'), ...NOT_MOVED }];
       const removed = await removedOnUpdateAsCarried(db as unknown as PrismaClient, twins, { dayOfWeek: 2 }, clockOnly, 'Europe/Stockholm', NOW, { lessonRoomId: null });
       expect(removed).toEqual([]);
       expect(db.$queryRaw).not.toHaveBeenCalled();
@@ -1008,20 +1003,19 @@ describe('NO TWIN, said beforehand (twinsOf, removedOnUpdate, standingDays)', ()
     describe('an edit that moves nothing (onlyDrift)', () => {
       // Wednesday to Wednesday at 15:00 for a lesson whose template window ended on 14 October: the rows after it no longer stand.
       const same = { ...to, endDate: day('2026-10-14') };
-      const rows = [{ id: 'gone', date: day('2026-10-21') }, { id: 'moved', date: day('2026-10-28') }, { id: 'kept', date: day('2026-10-14') }];
+      const movedRow = { id: 'moved', date: day('2026-10-28'), movedFromDate: day('2026-10-27'), movedFromStartsAt: new Date('2026-10-27T09:00:00.000Z'), movedFromEndsAt: new Date('2026-10-27T10:00:00.000Z'), movedFromRoomId: null };
+      const rows = [{ id: 'gone', date: day('2026-10-21'), ...NOT_MOVED }, movedRow, { id: 'kept', date: day('2026-10-14'), ...NOT_MOVED }];
 
-      it('takes the rows that no longer stand and leaves a row a klasslärare has moved for its day, asked in one statement of the rows that would be taken', async () => {
-        db.classTeacherChange.findMany.mockResolvedValue([{ calendarLessonId: 'moved' }]);
+      it('takes the rows that no longer stand and leaves a row moved for its date, which its own mark says', async () => {
         const removed = await removedOnUpdateAsCarried(db as unknown as PrismaClient, rows, { dayOfWeek: 3 }, same, 'Europe/Stockholm', NOW, { lessonRoomId: null, onlyDrift: true });
         expect(removed.map((row) => row.id)).toEqual(['gone']);
-        expect(db.classTeacherChange.findMany).toHaveBeenCalledTimes(1);
-        expect(db.classTeacherChange.findMany).toHaveBeenCalledWith({ where: { calendarLessonId: { in: ['gone', 'moved'] }, kind: 'OCCASION_MOVE', status: 'PUBLISHED' }, select: { calendarLessonId: true } });
+        expect(db.calendarLesson.findMany).not.toHaveBeenCalled();
       });
 
       it('asks nothing when no row would be taken, and weighs no rows: nothing lands anywhere', async () => {
-        const removed = await removedOnUpdateAsCarried(db as unknown as PrismaClient, [{ id: 'kept', date: day('2026-10-14') }], { dayOfWeek: 3 }, same, 'Europe/Stockholm', NOW, { lessonRoomId: null, onlyDrift: true });
+        const removed = await removedOnUpdateAsCarried(db as unknown as PrismaClient, [{ id: 'kept', date: day('2026-10-14'), ...NOT_MOVED }], { dayOfWeek: 3 }, same, 'Europe/Stockholm', NOW, { lessonRoomId: null, onlyDrift: true });
         expect(removed).toEqual([]);
-        expect(db.classTeacherChange.findMany).not.toHaveBeenCalled();
+        expect(db.calendarLesson.findMany).not.toHaveBeenCalled();
         expect(db.$queryRaw).not.toHaveBeenCalled();
       });
     });
@@ -1059,8 +1053,10 @@ describe("propagateTemplateChange, 'publish' with the rows read ahead", () => {
     id,
     date: day(date),
     startsAt: new Date(`${date}T07:00:00.000Z`),
+    endsAt: new Date(`${date}T08:00:00.000Z`),
     roomId: OLD_ROOM,
     note: null,
+    ...NOT_MOVED,
     teachers: [{ teacherId: OLD_TEACHER, role: 'LEAD' }],
     _count: { lessonLogs: 0 },
     reconcilable: true,
@@ -1089,6 +1085,31 @@ describe("propagateTemplateChange, 'publish' with the rows read ahead", () => {
     expect(sent.filter((text) => /FOR NO KEY UPDATE|SELECT DISTINCT to_char/.test(text))).toEqual([]);
     expect(result).toMatchObject({ moved: 1, removed: 1, movedIds: ['r2'] });
     expect(tx['calendarLesson']!['deleteMany']).toHaveBeenCalledWith({ where: { id: { in: ['r1'] } } });
+  });
+
+  it('writes on a moved row that stays only the rooms the rule changes: the room of the day is left to the row, so that one changed meanwhile stands', async () => {
+    // Moved from Tuesday 10:00 (the lesson's place in `after` on a Tuesday) to Thursday, given a room for the day; only the room it left follows the lesson's.
+    const moved = row('moved', '2096-10-11', {
+      roomId: 'room-day',
+      movedFromDate: day('2096-10-09'),
+      movedFromStartsAt: new Date('2096-10-09T08:00:00.000Z'),
+      movedFromEndsAt: new Date('2096-10-09T09:00:00.000Z'),
+      movedFromRoomId: OLD_ROOM,
+    });
+    await propagateTemplateChange(tx as unknown as PrismaClient, before, { ...after, dayOfWeek: 2 }, {
+      timezone: 'Europe/Stockholm',
+      schoolId: 'school',
+      mode: 'publish',
+      range: { from: '2096-10-08', to: '2096-10-31' },
+      landing: landing(),
+      now: new Date('2096-10-08T00:00:00.000Z'),
+      ahead: [moved],
+    });
+
+    const [query] = (tx.$executeRaw.mock.calls as unknown as Array<[{ strings: string[]; values: unknown[] }]>).find(([sql]) => sql.strings.join('?').includes('v."newRoom"'))!;
+    expect(query.strings.join('?')).toContain('CASE WHEN v."newRoom" THEN NULLIF(v."roomId", \'\')::uuid ELSE c."roomId" END');
+    // keeps, newRoom and newOriginRoom, before the ids of the WHERE.
+    expect(query.values.slice(-4, -1)).toEqual([[false], [false], [true]]);
   });
 
   it('carries no row that has begun since it was read, and none that cannot be carried', async () => {

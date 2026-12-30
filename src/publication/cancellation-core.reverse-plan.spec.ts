@@ -1,5 +1,6 @@
 import type { PrismaClient } from '@prisma/client';
 import { createTxMock, type TxMock } from '../../test/utils/prisma-mock';
+import { NOT_MOVED } from '../calendar/moved-from';
 import { applyReinstatement, reversePlan, type BatchRow } from './cancellation-core';
 
 jest.mock('./publish-mode', () => ({ publishModeOf: jest.fn().mockResolvedValue('DIRECT') }));
@@ -585,6 +586,7 @@ describe('reversePlan and a template that moved', () => {
           status: 'SCHEDULED',
           cancelCause: null,
           note: 'Tidigare anteckning',
+          ...NOT_MOVED,
         },
       });
       expect(tx.calendarLesson.deleteMany).not.toHaveBeenCalled();
