@@ -1652,6 +1652,78 @@ describe('Scheduling surface (e2e)', () => {
     });
   });
 
+  describe('a lesson moved for its date', () => {
+    // Tuesday 24 March 2099, 10:00 to 11:00 on the school's clock; the move is to Thursday 26 at 14:00.
+    const moving = (overrides: Record<string, unknown> = {}) => ({
+      ...lessonRow(),
+      date: new Date('2099-03-24T00:00:00.000Z'),
+      startsAt: new Date('2099-03-24T09:00:00.000Z'),
+      endsAt: new Date('2099-03-24T10:00:00.000Z'),
+      movedFromDate: null,
+      movedFromStartsAt: null,
+      movedFromEndsAt: null,
+      movedFromRoomId: null,
+      school: { timezone: 'Europe/Stockholm' },
+      studentGroup: { academicYearId: YEAR_ID },
+      teachers: [{ teacherId: TEACHER_ID, role: 'LEAD' }],
+      extraGroups: [],
+      participants: [],
+      movesFrom: [],
+      movesTo: [],
+      activityLinks: [],
+      ...overrides,
+    });
+    const to = { date: '2099-03-26', startTime: '14:00', endTime: '15:00', roomId: null };
+    const preview = `/api/v1/calendar-lessons/${LESSON_ID}/move/preview`;
+    const move = `/api/v1/calendar-lessons/${LESSON_ID}/move`;
+    const lessonIs = (row: Record<string, unknown> | null) => {
+      harness.tx['calendarLesson']!['findUnique']!.mockResolvedValue(row);
+      harness.tx['coverRequestLesson']!['count']!.mockResolvedValue(0);
+    };
+
+    it('is for the administrator: a teacher is refused both routes', async () => {
+      harness.tx['calendarLesson']!['update']!.mockClear();
+      const teacher = asUser({ role: Role.TEACHER });
+      await request(http()).post(preview).set('x-test-user', teacher).send(to).expect(403);
+      await request(http()).patch(move).set('x-test-user', teacher).send({ ...to, version: 'v1' }).expect(403);
+      expect(harness.tx['calendarLesson']!['update']).not.toHaveBeenCalled();
+    });
+
+    it('is Drift’s: an administrator who only reads is refused both routes', async () => {
+      const reader = asUser({ adminProfile: 'LASARE' } as never);
+      const asked = await request(http()).post(preview).set('x-test-user', reader).send(to).expect(403);
+      expect(asked.body).toMatchObject({ code: 'AREA_NOT_YOURS' });
+      const written = await request(http()).patch(move).set('x-test-user', reader).send({ ...to, version: 'v1' }).expect(403);
+      expect(written.body).toMatchObject({ code: 'AREA_NOT_YOURS' });
+    });
+
+    it('is 404 for a lesson the school does not have', async () => {
+      lessonIs(null);
+      await request(http()).post(preview).set('x-test-user', admin()).send(to).expect(404);
+      await request(http()).patch(move).set('x-test-user', admin()).send({ ...to, version: 'v1' }).expect(404);
+    });
+
+    it.each([
+      ['a day that is not one', { date: '2099-02-30' }],
+      ['a time that is not one', { startTime: '25:00' }],
+      ['a room that is not an id', { roomId: 'sal 1' }],
+      ['a field the route does not take', { note: 'x' }],
+    ])('400s %s', async (_what, wrong) => {
+      await request(http()).post(preview).set('x-test-user', admin()).send({ ...to, ...wrong }).expect(400);
+    });
+
+    it('400s a move without the version the preview gave, and a rule that does not exist', async () => {
+      await request(http()).patch(move).set('x-test-user', admin()).send(to).expect(400);
+      await request(http()).patch(move).set('x-test-user', admin()).send({ ...to, version: 'v1', accept: ['TEACHER'] }).expect(400);
+    });
+
+    it('says why a lesson is not moved, by code', async () => {
+      lessonIs(moving({ status: 'CANCELLED' }));
+      const response = await request(http()).post(preview).set('x-test-user', admin()).send(to).expect(409);
+      expect(response.body).toMatchObject({ code: 'DAY_MOVE_NOT_SCHEDULED', params: { status: 'CANCELLED' } });
+    });
+  });
+
   describe('version snapshots', () => {
     it('creates a snapshot', async () => {
       harness.tx['academicYear']!['findUnique']!.mockResolvedValue({

@@ -1,0 +1,266 @@
+import { ConflictException, NotFoundException, type HttpException } from '@nestjs/common';
+import { createPrismaMock, createTxMock, testUser, type TxMock } from '../../test/utils/prisma-mock';
+import { lessonState } from '../class-teacher/class-teacher-engine';
+import type { PrismaService } from '../database/prisma.service';
+import type { NotificationsService } from '../notifications/notifications.service';
+import type { RealtimeService } from '../realtime/realtime.service';
+import type { CalendarLessonsService } from './calendar-lessons.service';
+import { judgeDayMove, readMovingLesson, type DayMoveVerdict, type MovingLesson } from './day-move-rules';
+import { DayMoveService } from './day-move.service';
+import type { DayMoveDto } from './dto/day-move.dto';
+import type { MasterLessonsService } from './master-lessons.service';
+
+jest.mock('../class-teacher/class-teacher-engine', () => ({ lessonState: jest.fn() }));
+jest.mock('../year-rollover/projected-rosters', () => ({ rostersOfYear: jest.fn().mockResolvedValue({ kind: 'CURRENT' }) }));
+jest.mock('./day-move-rules', () => ({ ...jest.requireActual<object>('./day-move-rules'), judgeDayMove: jest.fn(), readMovingLesson: jest.fn() }));
+
+const SCHOOL = '33333333-3333-4333-8333-333333333333';
+const at = (date: string, utc: string): Date => new Date(`${date}T${utc}:00.000Z`);
+
+// Tuesday 24 March 2099, 10:00 to 11:00 on the school's clock (CET); the move is to Thursday 26 at 14:00.
+const standing = (over: Partial<MovingLesson> = {}): MovingLesson => ({
+  id: 'lesson-1',
+  schoolId: SCHOOL,
+  academicYearId: 'year-1',
+  subjectId: 'subject-1',
+  studentGroupId: 'class-1',
+  status: 'SCHEDULED',
+  date: '2099-03-24',
+  startsAt: at('2099-03-24', '09:00'),
+  endsAt: at('2099-03-24', '10:00'),
+  roomId: 'room-1',
+  movedFrom: null,
+  timezone: 'Europe/Stockholm',
+  teachers: [{ teacherId: 'teacher-1', role: 'LEAD' }, { teacherId: 'teacher-2', role: 'SUBSTITUTE' }],
+  extraGroupIds: [],
+  participantIds: [],
+  pupilMoves: 0,
+  openCoverRequests: 0,
+  activityLesson: false,
+  ...over,
+});
+
+const to = { date: '2099-03-26', startTime: '14:00', endTime: '15:00', roomId: 'room-2' };
+const clear: DayMoveVerdict = { stops: [], rules: [], notices: [] };
+
+/** The row as the write reads it, behind its locks. */
+const row = {
+  id: 'lesson-1',
+  status: 'SCHEDULED',
+  note: null,
+  date: at('2099-03-24', '00:00'),
+  startsAt: at('2099-03-24', '09:00'),
+  endsAt: at('2099-03-24', '10:00'),
+  roomId: 'room-1',
+  movedFromDate: null,
+  movedFromStartsAt: null,
+  movedFromEndsAt: null,
+  movedFromRoomId: null,
+  subjectId: 'subject-1',
+  studentGroupId: 'class-1',
+  subject: { name: 'Matematik' },
+  teachers: [{ teacherId: 'teacher-1' }, { teacherId: 'teacher-2' }],
+  extraGroups: [],
+  participants: [],
+};
+
+function setup(over: { lesson?: MovingLesson | null; verdict?: DayMoveVerdict; version?: string } = {}) {
+  const tx: TxMock = createTxMock();
+  const prisma = createPrismaMock(tx);
+  const order: string[] = [];
+  tx.$queryRaw.mockImplementation(async () => {
+    order.push('publication');
+    return [{ mode: 'DIRECT' }];
+  });
+  tx.$executeRaw.mockImplementation(async (query: { strings: string[] }) => {
+    const text = query.strings.join('?');
+    order.push(text.includes('FOR UPDATE') ? 'lesson' : text.includes('cover-teacher') ? 'teachers' : 'day');
+    return 0;
+  });
+  jest.mocked(readMovingLesson).mockImplementation(async () => {
+    order.push('read');
+    return over.lesson === undefined ? standing() : over.lesson;
+  });
+  jest.mocked(lessonState).mockResolvedValue({ version: over.version ?? 'v1', snapshot: {} });
+  jest.mocked(judgeDayMove).mockImplementation(async () => {
+    order.push('judge');
+    return over.verdict ?? clear;
+  });
+  tx.room!.findUnique!.mockResolvedValue({ id: 'room-2' });
+  tx.academicYear!.findUnique!.mockResolvedValue({ gradeNumbering: 'NIOARIG' });
+  tx.calendarLesson!.findUniqueOrThrow!.mockResolvedValue(row);
+  const dated = { moveIn: jest.fn().mockResolvedValue(undefined) };
+  const notifications = { recipientsForLessons: jest.fn().mockResolvedValue(['pupil-1', 'guardian-1']), notifyUsers: jest.fn().mockResolvedValue(3) };
+  const realtime = { notifyCoverBoardChanged: jest.fn(), notifyLessonChanged: jest.fn().mockResolvedValue(undefined) };
+  const service = new DayMoveService(
+    prisma as unknown as PrismaService,
+    {} as MasterLessonsService,
+    dated as unknown as CalendarLessonsService,
+    notifications as unknown as NotificationsService,
+    realtime as unknown as RealtimeService,
+  );
+  const user = testUser();
+  const preview = (dto: Partial<typeof to> = {}) => service.preview('lesson-1', { ...to, ...dto }, user);
+  const move = (dto: Partial<DayMoveDto> = {}) => service.move('lesson-1', { ...to, version: 'v1', ...dto }, user);
+  return { tx, order, dated, notifications, realtime, preview, move };
+}
+
+const codeOf = async (promise: Promise<unknown>): Promise<{ status: number; code?: string; params?: unknown }> => {
+  const error = (await promise.then(
+    () => {
+      throw new Error('was not refused');
+    },
+    (refusal: unknown) => refusal,
+  )) as HttpException;
+  const body = error.getResponse() as { code?: string; params?: unknown };
+  return { status: error.getStatus(), code: body.code, ...(body.params === undefined ? {} : { params: body.params }) };
+};
+
+beforeEach(() => jest.clearAllMocks());
+
+describe('DayMoveService.preview', () => {
+  it('answers what stands against the new time, with the version the write answers for, and writes and locks nothing', async () => {
+    const verdict: DayMoveVerdict = { stops: [{ kind: 'ROOM' }], rules: ['LUNCH'], notices: ['BECOMES_OPEN'] };
+    const world = setup({ verdict });
+    await expect(world.preview()).resolves.toEqual({ version: 'v1', ...verdict });
+    expect(world.tx.$executeRaw).not.toHaveBeenCalled();
+    expect(world.dated.moveIn).not.toHaveBeenCalled();
+    expect(world.notifications.notifyUsers).not.toHaveBeenCalled();
+  });
+
+  it('is 404 for a lesson that is not there, or not the school’s', async () => {
+    const world = setup({ lesson: null });
+    await expect(world.preview()).rejects.toBeInstanceOf(NotFoundException);
+  });
+
+  it('refuses a room the school does not have', async () => {
+    const world = setup();
+    world.tx.room!.findUnique!.mockResolvedValue(null);
+    await expect(codeOf(world.preview())).resolves.toEqual({ status: 400, code: 'ROOM_NOT_FOUND' });
+  });
+
+  it('asks no room of the database for a move to no room', async () => {
+    const world = setup();
+    await world.preview({ roomId: null as unknown as string });
+    expect(world.tx.room!.findUnique).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ['a cancelled lesson', { status: 'CANCELLED' }, {}, 409, 'DAY_MOVE_NOT_SCHEDULED', { status: 'CANCELLED' }],
+    ['an end before the start', {}, { endTime: '13:00' }, 400, 'DAY_MOVE_END_BEFORE_START', undefined],
+    ['a lesson that has begun', { date: '2020-03-24', startsAt: at('2020-03-24', '09:00'), endsAt: at('2020-03-24', '10:00') }, {}, 409, 'DAY_MOVE_STARTED', undefined],
+    ['a Saturday', {}, { date: '2099-03-28' }, 400, 'DAY_MOVE_NOT_A_SCHOOL_DAY', undefined],
+    ['another week', {}, { date: '2099-03-31' }, 400, 'DAY_MOVE_OTHER_WEEK', undefined],
+    ['the day and time it has', {}, { date: '2099-03-24', startTime: '10:00', endTime: '11:00' }, 400, 'DAY_MOVE_NOTHING_CHANGES', undefined],
+    ['a pupil moved for the day', { pupilMoves: 1 }, {}, 409, 'DAY_MOVE_PUPIL_MOVED', undefined],
+    ['a waiting cover request', { openCoverRequests: 1 }, {}, 409, 'DAY_MOVE_COVER_REQUEST', undefined],
+    ['the lesson of an activity', { activityLesson: true }, {}, 409, 'DAY_MOVE_ACTIVITY', undefined],
+  ] as const)('refuses %s before any clash is looked for', async (_what, lesson, dto, status, code, params) => {
+    const world = setup({ lesson: standing(lesson as Partial<MovingLesson>) });
+    await expect(codeOf(world.preview(dto))).resolves.toEqual({ status, code, ...(params ? { params } : {}) });
+    expect(judgeDayMove).not.toHaveBeenCalled();
+  });
+});
+
+describe('DayMoveService.move', () => {
+  it('takes the publication lock, the lesson, its teachers and the day it goes to, and judges only behind them', async () => {
+    const world = setup();
+    await world.move();
+    expect(world.order).toEqual(['publication', 'lesson', 'read', 'teachers', 'day', 'read', 'judge']);
+  });
+
+  it('writes the move with the day operations’ own write, which keeps where the lesson stood', async () => {
+    const world = setup();
+    await expect(world.move()).resolves.toEqual({ id: 'lesson-1', status: 'SCHEDULED', note: null });
+    expect(world.dated.moveIn).toHaveBeenCalledWith(world.tx, row, {
+      date: '2099-03-26',
+      startsAt: at('2099-03-26', '13:00'),
+      endsAt: at('2099-03-26', '14:00'),
+      roomId: 'room-2',
+    });
+  });
+
+  it('tells the class, the guardians and every teacher on the lesson the new time, once each', async () => {
+    const world = setup();
+    world.notifications.recipientsForLessons.mockResolvedValue(['pupil-1', 'guardian-1', 'teacher-1']);
+    await world.move();
+    expect(world.notifications.notifyUsers).toHaveBeenCalledWith(world.tx, {
+      schoolId: SCHOOL,
+      userIds: ['pupil-1', 'guardian-1', 'teacher-1', 'teacher-2'],
+      type: 'SCHEDULE_CHANGED',
+      meta: { subjectName: 'Matematik', startsAt: '2099-03-26T13:00:00.000Z' },
+    });
+  });
+
+  it('says the board changed for both days, earliest first, and sends the lesson to the apps', async () => {
+    const world = setup({ lesson: standing({ date: '2099-03-27', startsAt: at('2099-03-27', '09:00'), endsAt: at('2099-03-27', '10:00') }) });
+    await world.move();
+    await new Promise((resolve) => setImmediate(resolve));
+    expect(world.realtime.notifyCoverBoardChanged).toHaveBeenCalledWith(SCHOOL, '2099-03-26', '2099-03-27');
+    expect(world.realtime.notifyLessonChanged).toHaveBeenCalledWith(world.tx, 'lesson-1');
+  });
+
+  it('is done although the broadcasts fail', async () => {
+    const world = setup();
+    world.realtime.notifyCoverBoardChanged.mockImplementation(() => {
+      throw new Error('no channel');
+    });
+    world.realtime.notifyLessonChanged.mockRejectedValue(new Error('no channel'));
+    await expect(world.move()).resolves.toMatchObject({ id: 'lesson-1' });
+    await new Promise((resolve) => setImmediate(resolve));
+  });
+
+  const untouched = (world: ReturnType<typeof setup>) => {
+    expect(world.dated.moveIn).not.toHaveBeenCalled();
+    expect(world.notifications.notifyUsers).not.toHaveBeenCalled();
+    expect(world.realtime.notifyCoverBoardChanged).not.toHaveBeenCalled();
+    expect(world.realtime.notifyLessonChanged).not.toHaveBeenCalled();
+  };
+
+  it('refuses a lesson that has changed since the preview', async () => {
+    const world = setup({ version: 'v2' });
+    await expect(codeOf(world.move())).resolves.toEqual({ status: 409, code: 'DAY_MOVE_CHANGED' });
+    untouched(world);
+  });
+
+  it('refuses what stops, also with every rule accepted', async () => {
+    const world = setup({ verdict: { stops: [{ kind: 'TEACHER' }], rules: ['FRAME'], notices: [] } });
+    await expect(codeOf(world.move({ accept: ['FRAME', 'LUNCH'] }))).resolves.toEqual({ status: 409, code: 'DAY_MOVE_TIME_TAKEN' });
+    untouched(world);
+  });
+
+  it.each([
+    [undefined, 'FRAME,LUNCH'],
+    [['FRAME'] as const, 'LUNCH'],
+    [['LUNCH'] as const, 'FRAME'],
+  ])('refuses a broken rule that is not accepted (accepted: %s), naming what is missing', async (accept, missing) => {
+    const world = setup({ verdict: { stops: [], rules: ['FRAME', 'LUNCH'], notices: [] } });
+    await expect(codeOf(world.move(accept ? { accept: [...accept] } : {}))).resolves.toEqual({ status: 409, code: 'DAY_MOVE_RULES', params: { rules: missing } });
+    untouched(world);
+  });
+
+  it('moves when every broken rule is accepted', async () => {
+    const world = setup({ verdict: { stops: [], rules: ['FRAME', 'LUNCH'], notices: ['LEAVES_ABSENCE'] } });
+    await world.move({ accept: ['LUNCH', 'FRAME'] });
+    expect(world.dated.moveIn).toHaveBeenCalledTimes(1);
+  });
+
+  it('refuses again behind the locks what has become refused since the preview', async () => {
+    const world = setup({ lesson: standing({ openCoverRequests: 1 }) });
+    await expect(codeOf(world.move())).resolves.toEqual({ status: 409, code: 'DAY_MOVE_COVER_REQUEST' });
+    untouched(world);
+  });
+
+  it('is 404 for a lesson that is not there, having locked nobody’s teachers', async () => {
+    const world = setup({ lesson: null });
+    await expect(world.move()).rejects.toBeInstanceOf(NotFoundException);
+    expect(world.order).toEqual(['publication', 'lesson', 'read', 'read']);
+  });
+
+  it('refuses when the version cannot be read', async () => {
+    const world = setup();
+    jest.mocked(lessonState).mockResolvedValue(null);
+    await expect(world.move()).rejects.toBeInstanceOf(ConflictException);
+    untouched(world);
+  });
+});

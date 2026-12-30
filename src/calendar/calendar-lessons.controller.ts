@@ -2,9 +2,11 @@ import {
   Body,
   Controller,
   Get,
+  HttpCode,
   Param,
   ParseUUIDPipe,
   Patch,
+  Post,
   UseGuards,
 } from '@nestjs/common';
 import { CurrentUser } from '../auth/decorators/current-user.decorator';
@@ -25,6 +27,8 @@ import {
   CancelLessonDto,
   ChangeRoomDto,
 } from './dto/lesson-action.dto';
+import { DayMoveService, type DayMovePreview } from './day-move.service';
+import { DayMoveDto, DayMovePreviewDto } from './dto/day-move.dto';
 
 /**
  * Day-to-day lesson operations for school admins: cancel, reinstate and
@@ -35,7 +39,30 @@ import {
 @Roles(Role.SCHOOL_ADMIN)
 @Area('DRIFT')
 export class CalendarLessonsController {
-  constructor(private readonly lessons: CalendarLessonsService) {}
+  constructor(
+    private readonly lessons: CalendarLessonsService,
+    private readonly dayMoves: DayMoveService,
+  ) {}
+
+  /** What stands against moving the lesson to another time of its week, for this time only. Writes nothing. */
+  @Post(':id/move/preview')
+  @HttpCode(200)
+  previewMove(
+    @Param('id', new ParseUUIDPipe({ version: '4' })) id: string,
+    @Body() dto: DayMovePreviewDto,
+    @CurrentUser() user: AuthenticatedUser,
+  ): Promise<DayMovePreview> {
+    return this.dayMoves.preview(id, dto, user);
+  }
+
+  @Patch(':id/move')
+  move(
+    @Param('id', new ParseUUIDPipe({ version: '4' })) id: string,
+    @Body() dto: DayMoveDto,
+    @CurrentUser() user: AuthenticatedUser,
+  ): Promise<LessonActionResult> {
+    return this.dayMoves.move(id, dto, user);
+  }
 
   @Patch(':id/cancel')
   cancel(

@@ -558,6 +558,9 @@ describe('the roster-reader inventory', () => {
       //
       // Pröva en överlämning (V2a) reads the year's behörigheter and load as the tjänstefördelning does (readLoadInput) and asks the clash rule of each lesson, so a year two steps
       // ahead answers R6's 409 there.
+      //
+      // Flytta lektionen (V1b) holds the new time to the clash rule and the board through the year's roster basis, as the klasslärare's check does, so its preview and its write
+      // answer R6's 409 for a year two steps ahead.
       expect(reached.map((entry) => entry.route).sort()).toEqual([
         'AnalysisController.costBasis',
         'AnalysisController.keyFigures',
@@ -572,6 +575,8 @@ describe('the roster-reader inventory', () => {
         'BoardTrayController.trayOfYear',
         'CalendarController.publish',
         'CalendarLessonsController.assignSubstitute',
+        'CalendarLessonsController.move',
+        'CalendarLessonsController.previewMove',
         'CalendarLessonsController.suggestSubstitutes',
         'ClassTeacherAdminController.drafts',
         'ClassTeacherAdminController.publish',

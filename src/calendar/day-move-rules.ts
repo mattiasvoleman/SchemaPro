@@ -329,7 +329,7 @@ async function absencesOf(tx: PrismaClient, lesson: MovingLesson, to: { startsAt
 const unlike = (stops: readonly DayMoveStop[]): DayMoveStop[] => [...new Map(stops.map((stop) => [JSON.stringify(stop), stop])).values()];
 
 /** Everything the new time is held to. The caller has asked dayMoveRefusal first; a write holds the lesson's lock. Reads; writes nothing. */
-export async function judgeDayMove(tx: PrismaClient, context: DatedContext, lesson: MovingLesson, target: DayMoveTarget, reads: DatedReads = directReadsOf(tx)): Promise<DayMoveVerdict> {
+export async function judgeDayMove(tx: PrismaClient, context: DatedContext, lesson: MovingLesson, target: DayMoveTarget, reads: DatedReads = directReadsOf(tx, lesson.schoolId)): Promise<DayMoveVerdict> {
   const span = targetSpan(target, lesson.timezone);
   const placement: DatedPlacement = {
     lessonId: lesson.id,
