@@ -77,6 +77,7 @@ import { movedFromAfter } from '../../src/calendar/moved-from';
 import { LessonSplitService } from '../../src/calendar/lesson-split.service';
 import { ScheduleVersionsService } from '../../src/calendar/schedule-versions.service';
 import { CoverService } from '../../src/cover/cover.service';
+import { CoverRequestsService } from '../../src/cover/cover-requests.service';
 import { CoverSuggestionsService } from '../../src/cover/cover-suggestions.service';
 import { createPgAdapter } from '../../src/database/pool-config';
 import { PrismaService } from '../../src/database/prisma.service';
@@ -126,6 +127,7 @@ interface Services {
   calendarLessons: CalendarLessonsService;
   cover: CoverService;
   suggestions: CoverSuggestionsService;
+  requests: CoverRequestsService;
   publications: PublicationsService;
   drafts: DraftService;
   reach: DirectReachService;
@@ -338,11 +340,21 @@ async function vikarieTakenIll(services: Services, mode: Mode): Promise<void> {
     for (const [pair, key] of [['A', 'a14f'], ['V', 'a14v']] as const) {
       const s = await ill(key);
       await s.decide(0, 1, pair, 'SUBSTITUTE', 'W');
+      await owner.notification.deleteMany({ where: { schoolId: s.S } });
       await s.undo(0, 1);
       assert.equal(await s.at(0, 1), 'V:S', pair);
+      // The last V heard was that the vikariat was withdrawn: that they have the pass again is said.
+      assert.equal(await owner.notification.count({ where: { schoolId: s.S, userId: s.id['V']!, type: 'LESSON_SUBSTITUTE' } }), 1, pair);
       await s.undo(0, 1);
       assert.equal(await s.at(0, 1), 'A:L', pair);
     }
+    const c = await ill('a14c');
+    await c.decide(0, 1, 'V', 'SUBSTITUTE', 'W');
+    await c.cancel(0, 1);
+    await owner.notification.deleteMany({ where: { schoolId: c.S } });
+    await c.undo(0, 1);
+    assert.equal(await c.at(0, 1), 'V:S');
+    assert.equal(await owner.notification.count({ where: { schoolId: c.S, userId: c.id['V']!, type: 'LESSON_SUBSTITUTE' } }), 0, 'inget besked för en inställd lektion');
   });
 
   await check(`${mode} pf-A15: självstudier, inställt eller medläraren: den sjuka vikarien får beskedet om indraget vikariat, en gång`, async () => {
@@ -351,6 +363,8 @@ async function vikarieTakenIll(services: Services, mode: Mode): Promise<void> {
       await owner.notification.deleteMany({ where: { schoolId: s.S } });
       await s.decide(0, 1, 'A', kind);
       assert.equal(await withdrawn(s), 'V', kind);
+      // Told that their vikariat is withdrawn, not also as a teacher of the lesson that is cancelled.
+      assert.equal(await owner.notification.count({ where: { schoolId: s.S, userId: s.id['V']!, type: 'LESSON_CANCELLED' } }), 0, kind);
     }
   });
 
@@ -381,6 +395,106 @@ async function vikarieTakenIll(services: Services, mode: Mode): Promise<void> {
         assert.equal(await s.at(0, 1), tookBack ? 'A:L' : `${to}:L`, `${pair}:s par, överlämnat till ${to}${tookBack ? ', tillbakataget' : ''}`);
       }
     }
+  });
+
+  await check(`${mode} pf-A18: går den sjuka vikarien ur passet följer det lektionen igen, och den som då sätts på det får inget indraget vikariat`, async () => {
+    for (const [kind, co, lead] of [['SUPERVISED_STUDY', null, 'F'], ['SUPERVISED_STUDY', null, 'V'], ['CO_TEACHER', 'C', 'F'], ['CO_TEACHER', 'C', 'V']] as const) {
+      const s = await ill(`a18-${kind[0]!}${lead}`.toLowerCase(), co);
+      // The lesson changes teacher while the vikarie holds the pass.
+      await s.teach(0, { teacher: lead });
+      await owner.notification.deleteMany({ where: { schoolId: s.S } });
+      await s.decide(0, 1, 'A', kind);
+      const what = `${kind}, lektionen går till ${lead}`;
+      assert.equal(await s.at(0, 1), co ? `C:A+${lead}:L` : `${lead}:L`, what);
+      assert.equal(await s.kept(0, 1), null, what);
+      assert.equal(await withdrawn(s), lead === 'V' ? '' : 'V', what);
+    }
+  });
+
+  /** A mass action of the board over the pairs of these teachers on the pass, in this order. */
+  const mass = async (s: School, action: 'CANCELLED' | 'SUPERVISED_STUDY' | 'UNDO', teachers: readonly string[]) => {
+    const lessonId = (await s.rowAt(0, 1)).id;
+    const items = [];
+    for (const teacher of teachers) items.push({ lessonId, absenceId: (await s.absent(teacher, date)).id, expected: 'OPEN' });
+    return services.cover.bulk({ action, items } as never, s.admin);
+  };
+  const statusOf = async (s: School) => (await s.rowAt(0, 1)).status;
+
+  await check(`${mode} pf-A19: massåtgärden med vikariens eget par markerat tillsammans med lärarens går i båda ordningarna, och Ångra ger läget före`, async () => {
+    for (const [order, key] of [[['A', 'V'], 'av'], [['V', 'A'], 'va']] as const) {
+      const study = await ill(`a19-s${key}`);
+      assert.equal((await mass(study, 'SUPERVISED_STUDY', order)).done, 2);
+      assert.equal(await study.at(0, 1), '-', key);
+      await mass(study, 'UNDO', order);
+      assert.equal(await study.at(0, 1), 'A:L', key);
+
+      const off = await ill(`a19-c${key}`);
+      assert.equal((await mass(off, 'CANCELLED', order)).done, 2);
+      assert.deepEqual([await statusOf(off), await off.at(0, 1)], ['CANCELLED', 'V:S'], key);
+      // One decision did it: undone, the pass is as it was before the mass action.
+      await mass(off, 'UNDO', ['V']);
+      assert.deepEqual([await statusOf(off), await off.at(0, 1)], ['SCHEDULED', 'V:S'], key);
+      assert.equal(await allUndone(off), 'A:L', key);
+    }
+  });
+
+  /** V stands in for both A and C on one pass, and is then taken ill: three pairs. */
+  const illForTwo = async (key: string) => {
+    const s = await smallSchool(services, key, mode, [['A', 'C']]);
+    await s.absent('A', date);
+    await s.absent('C', date);
+    await oldPage(s, 'V');
+    await sick(s, 'V');
+    return s;
+  };
+
+  await check(`${mode} pf-A20: en sjuk vikarie för två lärare: massåtgärden på alla tre paren går var vikariens par än står`, async () => {
+    for (const order of [['V', 'A', 'C'], ['A', 'V', 'C'], ['A', 'C', 'V']] as const) {
+      const key = order.join('').toLowerCase();
+      const study = await illForTwo(`a20-s${key}`);
+      assert.equal((await mass(study, 'SUPERVISED_STUDY', order)).done, 3);
+      assert.equal(await study.at(0, 1), '-', key);
+      assert.equal(await allUndone(study), 'A:L+C:A', key);
+
+      const off = await illForTwo(`a20-c${key}`);
+      assert.equal((await mass(off, 'CANCELLED', order)).done, 3);
+      assert.equal(await statusOf(off), 'CANCELLED', key);
+      await mass(off, 'UNDO', ['V']);
+      assert.deepEqual([await statusOf(off), await off.at(0, 1)], ['SCHEDULED', 'V:S'], key);
+      assert.equal(await allUndone(off), 'A:L+C:A', key);
+    }
+  });
+
+  await check(`${mode} pf-A21: Ställ in med två frånvarande lärares par markerade går, och ett par som inte längre är öppet stoppar hela massåtgärden`, async () => {
+    const both = async (key: string) => {
+      const s = await smallSchool(services, key, mode, [['A', 'C']]);
+      await s.absent('A', date);
+      await s.absent('C', date);
+      return s;
+    };
+    const s = await both('a21');
+    assert.equal((await mass(s, 'CANCELLED', ['A', 'C'])).done, 2);
+    assert.equal(await statusOf(s), 'CANCELLED');
+    assert.equal(await decisions(s), 1);
+    await mass(s, 'UNDO', ['A']);
+    assert.deepEqual([await statusOf(s), await s.at(0, 1)], ['SCHEDULED', 'A:L+C:A']);
+
+    const stale = await both('a21s');
+    await stale.decide(0, 1, 'C', 'SUPERVISED_STUDY');
+    await assert.rejects(mass(stale, 'CANCELLED', ['A', 'C']), (error: { getResponse?: () => { code?: string } }) => error.getResponse?.().code === 'COVER_STALE');
+    assert.deepEqual([await statusOf(stale), await decisions(stale)], ['SCHEDULED', 1]);
+  });
+
+  await check(`${mode} pf-A22: stänger Ångra en öppen vikarieförfrågan får den tillfrågade veta det`, async () => {
+    const s = await ill('a22');
+    await s.decide(0, 1, 'V', 'SUBSTITUTE', 'W');
+    await sick(s, 'W');
+    const row = await s.rowAt(0, 1);
+    await services.requests.create({ lessons: [{ lessonId: row.id, absenceId: (await s.absent('A', date)).id }], recipientIds: [s.id['E']!] } as never, s.admin);
+    await owner.notification.deleteMany({ where: { schoolId: s.S } });
+    await s.undo(0, 1);
+    assert.equal((await owner.coverRequest.findFirstOrThrow({ where: { schoolId: s.S } })).status, 'CLOSED');
+    assert.equal(await owner.notification.count({ where: { schoolId: s.S, userId: s.id['E']!, type: 'COVER_REQUEST_CLOSED' } }), 1);
   });
 }
 
@@ -1423,6 +1537,7 @@ async function main(): Promise<void> {
     calendarLessons,
     cover,
     suggestions: new CoverSuggestionsService(api, cover),
+    requests: new CoverRequestsService(api, cover, notifications, realtime as never),
     publications,
     drafts: new DraftService(api, calendar, versions, realtime as never),
     reach: new DirectReachService(api),

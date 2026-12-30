@@ -56,7 +56,7 @@ import {
 import { rethrowCoverError } from './cover-errors';
 import { sendNotices, settleNotices } from './cover-notices';
 import { sendClosed } from './cover-request-notices';
-import type { CoverStore, PairReads } from './cover-store';
+import type { CoverStore, OpenQuestion, PairReads } from './cover-store';
 import { readBoardParts, type BoardConfirmation, type BoardRequest } from './cover-request-reads';
 import { passSummaryOf, type PassBoardItem, type PassSummary } from './supervision-board';
 import { readPassBoard } from './supervision-cover-reads';
@@ -449,11 +449,17 @@ export class CoverService {
         // lesson's pairs by teacher, not by when they were decided: the
         // batch is taken newest first per lesson, read here under the locks.
         items = newestFirstPerLesson(dto.items, decisions);
+      } else {
+        // A vikarie who is away has a pair of their own on the pass. Deciding the pair they stand in for takes them off the pass, and their pair with them: theirs is taken first.
+        items = await this.vikariePairsFirst(tx, dto.items);
       }
+      // A cancellation is of the lesson, so a second pair of it in the batch needs no decision of its own: it is asked to be open like the first, before anything is written.
+      const settled = dto.action === 'CANCELLED' ? await this.sharingACancellation(tx, items) : new Set<(typeof items)[number]>();
       // The passes a bulk cancel stops from following their lessons keep the teachers in one go, not one by one (held-passes.ts).
       if (dto.action === 'CANCELLED') await rememberLessonTeachers(tx, lessonIds);
       const all = emptyEffects();
       for (const item of items) {
+        if (settled.has(item)) continue;
         try {
           const one =
             dto.action === 'UNDO'
@@ -474,6 +480,36 @@ export class CoverService {
     const report = await this.afterCommit(user, effects);
     this.logger.log(`Cover bulk [action=${dto.action}, items=${dto.items.length}]`);
     return { done: dto.items.length, ...undoneDaysIn(effects), ...unsaid(report) };
+  }
+
+  /** The items whose lesson an earlier item of the batch cancels. */
+  private async sharingACancellation<T extends { lessonId: string; absenceId: string; expected?: CoverStatusValue }>(tx: PrismaClient, items: readonly T[]): Promise<Set<T>> {
+    const first = new Set<string>();
+    const rest = items.filter((item) => first.has(item.lessonId) || !first.add(item.lessonId));
+    const reads = this.directPairReads(tx);
+    for (const item of rest) {
+      try {
+        const { derived } = await this.readPair(reads, item.absenceId, item.lessonId, this.now());
+        if (derived.status !== 'OPEN' || item.expected !== 'OPEN') throw stale(derived.status);
+      } catch (error) {
+        throw naming(error, item.lessonId);
+      }
+    }
+    return new Set(rest);
+  }
+
+  /** The batch with the pairs of those who stand on the pass as vikarie ahead of the rest, else as it came. */
+  private async vikariePairsFirst<T extends { lessonId: string; absenceId: string }>(tx: PrismaClient, items: readonly T[]): Promise<T[]> {
+    const absences = (await tx.teacherAbsence.findMany({ where: { id: { in: items.map((item) => item.absenceId) } }, select: { id: true, userId: true } })) ?? [];
+    const standing =
+      (await tx.calendarLessonTeacher.findMany({
+        where: { calendarLessonId: { in: items.map((item) => item.lessonId) }, role: 'SUBSTITUTE' },
+        select: { calendarLessonId: true, teacherId: true },
+      })) ?? [];
+    const userOf = new Map(absences.map((absence) => [absence.id, absence.userId]));
+    const vikaries = new Set(standing.map((row) => `${row.calendarLessonId}:${row.teacherId}`));
+    const own = (item: T) => Number(vikaries.has(`${item.lessonId}:${userOf.get(item.absenceId)}`));
+    return [...items].sort((a, b) => own(b) - own(a));
   }
 
   // ---------------------------------------------------------------------
@@ -528,13 +564,7 @@ export class CoverService {
         // The questions this decision ends (the trigger on TeacherAbsenceCovers
         // does it): read before it is written, for the colleagues to be told.
         const asked = await reads.openQuestions(absence.id, lesson.id, args.substituteId);
-        for (const row of asked) {
-          effects.closedRequests.push({
-            requestId: row.request.id,
-            lessonIds: row.request.lessons.map((line) => line.calendarLessonId),
-            recipientIds: row.request.recipients.map((recipient) => recipient.userId),
-          });
-        }
+        for (const row of asked) effects.closedRequests.push(closedRequest(row));
         // The absent row is gone once a decision removed it. If that
         // decision's vikarie still holds the lesson but is away themself
         // (why the pair is OPEN again), the new vikarie takes THEIR row —
@@ -734,6 +764,10 @@ export class CoverService {
         effects.notices.push({ kind: 'WITHDRAWN', userId: substituteOut, lessonId: lesson.id });
       }
     }
+    // A vikarie who gets the pass back is booked again, and is told: the last they heard of it may be that they need not come.
+    for (const row of put) {
+      if ((lesson.status !== 'CANCELLED' || reinstates) && row.role === 'SUBSTITUTE' && !teachers.some((t) => t.teacherId === row.teacherId)) effects.notices.push({ kind: 'COVER', userId: row.teacherId, lessonId: lesson.id });
+    }
     await this.closeUndo(tx, {
       lesson,
       decision,
@@ -800,6 +834,9 @@ export class CoverService {
     // Not told that the cover is withdrawn when they have the day anyway, as the lesson's teacher since.
     if (substituteOut && !plan.after.some((row) => row.teacherId === substituteOut)) {
       effects.notices.push({ kind: 'WITHDRAWN', userId: substituteOut, lessonId: lesson.id });
+    }
+    for (const row of plan.on) {
+      if ((lesson.status !== 'CANCELLED' || reinstates) && row.role === 'SUBSTITUTE' && !onBefore.has(row.teacherId)) effects.notices.push({ kind: 'COVER', userId: row.teacherId, lessonId: lesson.id });
     }
     await this.closeUndo(tx, {
       lesson,
@@ -887,6 +924,13 @@ export class CoverService {
     }
     await args.writeTeachers();
     if (args.movedBack.length > 0) {
+      // The trigger on TeacherAbsenceCovers closes the open questions of a pair whose vikarie is written: read first, for those asked to be told.
+      const reads = this.directPairReads(tx);
+      for (const row of decisions.filter((one) => args.movedBack.includes(one.id))) {
+        for (const asked of await reads.openQuestions(row.absenceId, row.calendarLessonId, decision.absentTeacherId)) {
+          effects.closedRequests.push(closedRequest(asked));
+        }
+      }
       await tx.teacherAbsenceCover.updateMany({ where: { id: { in: [...args.movedBack] } }, data: { substituteId: decision.absentTeacherId } });
     }
     await tx.teacherAbsenceCover.delete({ where: { id: decision.id } });
@@ -1145,6 +1189,12 @@ export class CoverService {
     return new Set(rows.map((row) => row.userId));
   }
 }
+
+const closedRequest = (asked: OpenQuestion): ClosedRequest => ({
+  requestId: asked.request.id,
+  lessonIds: asked.request.lessons.map((line) => line.calendarLessonId),
+  recipientIds: asked.request.recipients.map((recipient) => recipient.userId),
+});
 
 export function merge(into: CoverEffects, from: CoverEffects): void {
   into.lessonIds.push(...from.lessonIds);

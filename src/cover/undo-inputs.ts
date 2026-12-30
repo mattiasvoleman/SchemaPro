@@ -23,9 +23,10 @@ export function undoInputs(args: {
   // A VIKARIE WHO WAS THEMSELF REPLACED: their own decision has noted the decisions that named them when they left the pass. Undone as the one that brought the new
   // vikarie in, those name them again. And they come back to the pass only when some decision names them: not when what they stood in for has been taken back since.
   const took = decision.removedTeachers.find((row) => row.teacherId === decision.absentTeacherId)?.took ?? [];
+  // Both name nobody once the new vikarie's account is removed: the replaced one still gets back what was theirs.
   const movedBack =
-    decision.decision === 'SUBSTITUTE' && decision.substituteId !== null
-      ? args.decisions.filter((row) => row.id !== decision.id && took.includes(row.id) && row.substituteId === decision.substituteId).map((row) => row.id)
+    decision.decision === 'SUBSTITUTE'
+      ? args.decisions.filter((row) => row.id !== decision.id && row.decision === 'SUBSTITUTE' && took.includes(row.id) && row.substituteId === decision.substituteId).map((row) => row.id)
       : [];
   const others = args.decisions.filter((row) => row.id !== decision.id).map((row) => (movedBack.includes(row.id) ? { ...row, substituteId: decision.absentTeacherId } : row));
   const removed = took.length > 0 ? decision.removedTeachers.filter((row) => row.role !== 'SUBSTITUTE' || others.some((other) => other.substituteId === row.teacherId)) : decision.removedTeachers;
