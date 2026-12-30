@@ -118,6 +118,8 @@ export async function advance(tx: PrismaClient, run: HandoverRun, by: number, ac
 export const ROW_SELECT = {
   id: true,
   date: true,
+  // Which publication governs a moved pass (partDayOf, rowsAwaitingPublication).
+  movedFromDate: true,
   startsAt: true,
   endsAt: true,
   status: true,

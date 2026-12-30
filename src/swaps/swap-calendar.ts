@@ -40,7 +40,7 @@ export async function removedCalendarLessons(
 
   const rows = await tx.calendarLesson.findMany({
     where: reconcilableLessons(ids),
-    select: { masterLessonId: true, date: true, movedFromDate: true, movedFromStartsAt: true, movedFromEndsAt: true },
+    select: { masterLessonId: true, date: true, startsAt: true, movedFromDate: true, movedFromStartsAt: true, movedFromEndsAt: true },
   });
   const datesOf = new Map<string, PredictedRow[]>();
   for (const row of rows) {

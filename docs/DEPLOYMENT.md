@@ -9804,12 +9804,17 @@ The class teacher's published move writes them. Whatever has to know that a less
 
 1. The weekday, start and end it was moved from are still the lesson's: it keeps its day, its hours and the columns. A new room reaches it only if it stands in the lesson's old room, and `movedFromRoomId` likewise; teachers follow as on any lesson.
 2. Otherwise it goes to the lesson's new place in the week it was moved **from**, and the columns are cleared.
-3. If that place has passed, or a publication may not write its date (it lies outside the part of the year being published), it stays where it is, still moved.
+3. If that place has passed, or a publication may not write its date (it lies outside what is being published), it stays where it is, still moved.
 4. If the lesson has no day that week any more (its weeks, its first or last date, a lov), it is taken as any other lesson would be, and counted as day work that is lost.
 
 In a publication a moved lesson that stays is also asked about its **own** date, as any date the publication writes: in a lov or a closed class it is taken, and where the teacher or the room is blocked then it is cancelled. This happens only to lessons the publication writes anyway.
 
-**Known limit.** The dates point 3 lets a publication write are those of the published part (segment) the row stands in, not the window of the publication. A lesson moved to another week across two published parts therefore stays even when the whole year is published, and keeps an hour the grundschema may no longer have. Only the class teacher's occasion move takes a lesson to another week.
+**A moved lesson belongs to the day it was moved from**, also when it stands in another week (only the class teacher's occasion move takes a lesson there). Two questions are asked of that day; where the lesson is held, clashes and is shown is asked of the day it stands on.
+
+- *Whose lesson it is* (`ownDayOf`): NO TWIN and the weeks of a tray note always ask the day it was moved from. A lesson visiting from another week does not take that week's own lesson; all it blocks there is a lesson changing day, restored or laid out at the very same time, and a cancelled visitor blocks nothing. A change of the clock alone asks no twin (as before), so two lessons can then start at once.
+- *Which part of the year governs it* (`partDayOf`): which rows a publication writes and by which published template, which half it follows when a lesson is split from a week, and whose teachers a pass gets back when its substitute is taken off, ask the day it was moved from **while that day has not passed**. Afterwards they ask the day it stands on: nothing is published for a day that has been, and a teacher or a room changed from a date must reach a lesson still to be held. So a publication of the whole year brings back a lesson moved from one published part into another.
+
+No migration, and no order between the API and the web: only the API changes.
 
 A change that moves nothing on a lesson that has drifted from its template (`onlyDrift`) is as before. A cancellation that is taken back leaves a lesson that stays in the room it was cancelled in, and a publication lays no second lesson on the day one was moved from, nor on the grundschema's weekday of that week.
 

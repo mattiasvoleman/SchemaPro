@@ -12779,7 +12779,7 @@
         "ROOM": "The room is in use then",
         "GROUP": "The class has another lesson then",
         "AVAILABILITY": "The teacher, room or class is not available then",
-        "BREAK": "The time falls in a break or a holiday",
+        "BREAK": "The time falls in a holiday or a closure",
         "BOOKING": "The room is booked then",
         "FRAME": "The time falls outside the stage's school day",
         "LUNCH": "The time falls on the class's lunch",

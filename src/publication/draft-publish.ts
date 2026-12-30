@@ -18,6 +18,7 @@ import { setKeptTeachers } from './held-passes';
 import type { GateEntry } from './publication-gates';
 import { effectiveSegments, type ValiditySegment } from './publication-validity';
 import { decidePendingRows, matchPendingRows, type PendingRow } from './pending-rows';
+import { OWN_DAY, partDayOf } from '../calendar/moved-from';
 import { readDraftMasters, slotChanged, snapshotRanges, type PublishedMaster } from './published-grundschema';
 import { bandedHalves, daysOfHalf, lessonsWithRowsOutsideTheirWeeks, mergedBackHalves, moveBandRows, takeBackHalfRows } from './split-band';
 import { landingContextOf } from './landing-context';
@@ -493,6 +494,8 @@ const byDay = (a: { date: string; calendarLessonId: string }, b: { date: string;
 interface TakenRow {
   calendarLessonId: string;
   date: string;
+  /** The day the row was moved from, where it was moved for its date: which publication governs it (partDayOf). */
+  movedFromDate?: string | null;
   masterLessonId: string;
   roomId: string | null;
   substitute: boolean;
@@ -573,14 +576,14 @@ async function settleTrayNotes(
 ): Promise<{ removed: number; lostDayOperations: LostDayOperation[]; changedMasterIds: string[] }> {
   if (holds.length === 0) return { removed: 0, lostDayOperations: [], changedMasterIds: [] };
   const rows = await tx.$queryRaw<TakenRow[]>(Prisma.sql`
-    SELECT c."id" AS "calendarLessonId", c."masterLessonId" AS "masterLessonId", c."date"::text AS "date", c."roomId" AS "roomId",
+    SELECT c."id" AS "calendarLessonId", c."masterLessonId" AS "masterLessonId", c."date"::text AS "date", c."movedFromDate"::text AS "movedFromDate", c."roomId" AS "roomId",
            (c."note" IS NOT NULL AND c."note" <> '') AS "noted",
            EXISTS (SELECT 1 FROM "CalendarLessonTeachers" x WHERE x."calendarLessonId" = c."id" AND x."role" = 'SUBSTITUTE') AS "substitute",
            EXISTS (SELECT 1 FROM "LessonLogs" l WHERE l."calendarLessonId" = c."id") AS "logged"
       FROM "CalendarLessons" c
       JOIN ${trayHoldsSql(holds)} ON c."masterLessonId" = t."id"
      WHERE ${outsideTrayKeepsSql(Prisma.sql`t."keeps"`)}
-       AND c."date" >= ${window.validFrom}::date AND c."date" <= ${window.validTo}::date
+       AND ${OWN_DAY} >= ${window.validFrom}::date AND ${OWN_DAY} <= ${window.validTo}::date
        AND ${reconcilableRowsSql(window.now)}
   `);
   if (rows.length === 0) return { removed: 0, lostDayOperations: [], changedMasterIds: [] };
@@ -662,7 +665,7 @@ export async function settlePendingRemovals(
   await lockRowsInIdOrder(tx, [...decision.adopt.map((item) => item.calendarLessonId), ...decision.remove.map((row) => row.calendarLessonId)]);
   const lostDayOperations = await lostWith(
     tx,
-    decision.remove.map((row) => ({ calendarLessonId: row.calendarLessonId, date: row.date, masterLessonId: row.masterLessonId, roomId: row.roomId, substitute: row.substitute, noted: row.noted, logged: row.logged })),
+    decision.remove.map((row) => ({ calendarLessonId: row.calendarLessonId, date: row.date, movedFromDate: row.movedFromDate, masterLessonId: row.masterLessonId, roomId: row.roomId, substitute: row.substitute, noted: row.noted, logged: row.logged })),
     segments,
   );
   // The adoptions, as set statements (`updatedAt` as the client's own update would write it), then the release of the records, then the removal. A removed row
@@ -697,7 +700,9 @@ export async function settlePendingRemovals(
     const recorded = new Map(rows.map((row) => [row.calendarLessonId, row]));
     const places = await publishedPlacesOf(
       tx,
-      decision.adopt.filter((item) => !item.kept).map((item) => ({ calendarLessonId: item.calendarLessonId, date: item.date, masterLessonId: recorded.get(item.calendarLessonId)!.masterLessonId })),
+      decision.adopt
+        .filter((item) => !item.kept)
+        .map((item) => ({ calendarLessonId: item.calendarLessonId, date: item.date, movedFromDate: recorded.get(item.calendarLessonId)!.movedFromDate, masterLessonId: recorded.get(item.calendarLessonId)!.masterLessonId })),
       segments,
     );
     const follow = decision.adopt.flatMap((item) => {
@@ -748,13 +753,14 @@ export async function settlePendingRemovals(
  */
 async function publishedPlacesOf(
   tx: PrismaClient,
-  rows: ReadonlyArray<{ calendarLessonId: string; date: string; masterLessonId: string }>,
+  rows: ReadonlyArray<{ calendarLessonId: string; date: string; movedFromDate?: string | null; masterLessonId: string }>,
   segments: readonly ValiditySegment[],
 ): Promise<Map<string, LessonPlace>> {
   const byPublication = new Map<string, Set<string>>();
   const publicationOf = new Map<string, string>();
   for (const row of rows) {
-    const segment = segments.find((candidate) => candidate.from <= row.date && row.date <= candidate.to);
+    const day = partDayOf({ date: new Date(`${row.date}T00:00:00.000Z`), movedFromDate: row.movedFromDate ? new Date(`${row.movedFromDate}T00:00:00.000Z`) : null }).toISOString().slice(0, 10);
+    const segment = segments.find((candidate) => candidate.from <= day && day <= candidate.to);
     if (!segment) continue;
     publicationOf.set(row.calendarLessonId, segment.publicationId);
     const masters = byPublication.get(segment.publicationId) ?? new Set<string>();

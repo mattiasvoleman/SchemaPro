@@ -884,7 +884,7 @@ export class CoverService {
 
   /**
    * Who the grundschema says has a calendar row's lesson now, as published for
-   * the row's date: Direkt the lesson itself, Utkast the snapshot. Null for a
+   * the part of the year that governs the row (partDayOf): Direkt the lesson itself, Utkast the snapshot. Null for a
    * row that is no lesson of the grundschema's (an exam, an activity, a lesson
    * the draft has taken away and not published).
    */
@@ -895,12 +895,12 @@ export class CoverService {
   ): Promise<{ now: Taught | null; kept: Taught | null; outside: boolean }> {
     const row = await tx.calendarLesson.findUnique({
       where: { id: lesson.id },
-      select: { masterLessonId: true, teachersWhenLeft: true, studentGroup: { select: { academicYearId: true } } },
+      select: { masterLessonId: true, movedFromDate: true, teachersWhenLeft: true, studentGroup: { select: { academicYearId: true } } },
     });
     const kept = keptTeachersOf(row?.teachersWhenLeft);
     if (!row?.masterLessonId) return { now: null, kept, outside: false };
     const templates = await publishedTemplates(tx, schoolId, row.studentGroup.academicYearId, [
-      { id: lesson.id, date: lesson.date, masterLessonId: row.masterLessonId },
+      { id: lesson.id, date: lesson.date, movedFromDate: row.movedFromDate, masterLessonId: row.masterLessonId },
     ]);
     const template = templates.get(lesson.id);
     if (!template) return { now: null, kept, outside: false };

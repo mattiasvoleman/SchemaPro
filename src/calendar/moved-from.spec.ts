@@ -1,4 +1,4 @@
-import { movedFromAfter, movedRowUnder, type LessonPlace, type StandingLesson } from './moved-from';
+import { movedFromAfter, movedRowUnder, ownDayOf, partDayOf, takesOf, type LessonPlace, type StandingLesson } from './moved-from';
 
 const at = (day: string, clock: string): Date => new Date(`${day}T${clock}:00.000Z`);
 const day = (value: string): Date => new Date(`${value}T00:00:00.000Z`);
@@ -41,6 +41,45 @@ describe('movedFromAfter', () => {
   it('keeps the room as none where the lesson had none, or where the room is gone since', () => {
     expect(movedFromAfter(lesson({ roomId: null }), { startsAt: at('2027-03-23', '08:00'), endsAt: at('2027-03-23', '09:00') }).movedFromRoomId).toBeNull();
     expect(movedFromAfter({ ...moved(), movedFromRoomId: null }, { startsAt: at('2027-03-24', '08:00'), endsAt: at('2027-03-24', '09:00') }).movedFromRoomId).toBeNull();
+  });
+});
+
+describe('ownDayOf and partDayOf: which day a moved lesson is asked about', () => {
+  const day = (iso: string) => new Date(`${iso}T00:00:00.000Z`);
+  const now = new Date('2026-10-12T06:00:00.000Z');
+  const iso = (value: Date) => value.toISOString().slice(0, 10);
+  const asked = (date: string, movedFromDate: string | null) => {
+    const row = { date: day(date), movedFromDate: movedFromDate ? day(movedFromDate) : null };
+    return [iso(ownDayOf(row)), iso(partDayOf(row, now))];
+  };
+
+  it('both are the row’s own day for a lesson that was not moved', () => {
+    expect(asked('2026-11-03', null)).toEqual(['2026-11-03', '2026-11-03']);
+    expect(ownDayOf({ date: day('2026-11-03') })).toEqual(day('2026-11-03'));
+  });
+
+  it('both are the day it was moved from while that day is today or later', () => {
+    expect(asked('2026-12-01', '2026-10-20')).toEqual(['2026-10-20', '2026-10-20']);
+    expect(asked('2026-12-01', '2026-10-12')).toEqual(['2026-10-12', '2026-10-12']);
+  });
+
+  // A lesson of a week that has passed is still that week’s lesson, but nothing is published for that week any more: a teacher changed from today on must reach it.
+  it('once that day has passed it is still that day’s lesson, and the part of the year it stands in governs it', () => {
+    expect(asked('2026-12-01', '2026-10-09')).toEqual(['2026-10-09', '2026-12-01']);
+  });
+});
+
+describe('takesOf: what a row that stays takes', () => {
+  const d = (iso: string) => new Date(`${iso}T00:00:00.000Z`);
+
+  it('takesOf: a row takes its own day, and one moved to another day and held there also the time it stands at; a cancelled one holds no time', () => {
+    const at = new Date('2026-10-21T13:00:00.000Z');
+    expect(takesOf({ date: d('2026-10-21'), startsAt: at })).toEqual(['2026-10-21']);
+    // Moved within its day: the day is all it takes.
+    expect(takesOf({ date: d('2026-10-21'), movedFromDate: d('2026-10-21'), startsAt: at })).toEqual(['2026-10-21']);
+    expect(takesOf({ date: d('2026-10-21'), movedFromDate: d('2026-10-13'), startsAt: at, status: 'SCHEDULED' })).toEqual(['2026-10-13', at.toISOString()]);
+    expect(takesOf({ date: d('2026-10-21'), movedFromDate: d('2026-10-13'), startsAt: at, status: 'CANCELLED' })).toEqual(['2026-10-13']);
+    expect(takesOf({ date: d('2026-10-21'), movedFromDate: d('2026-10-13') })).toEqual(['2026-10-13']);
   });
 });
 

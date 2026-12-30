@@ -28,6 +28,8 @@ interface PassRow {
   id: string;
   schoolId: string;
   date: Date;
+  /** The day the pass was moved from, where it was moved: while that day is ahead, its publication says who the pass's teachers are (partDayOf). */
+  movedFromDate?: Date | null;
   masterLessonId: string | null;
   academicYearId: string;
   kept: unknown;
@@ -38,7 +40,7 @@ interface PassRow {
 /** The passes among these that follow their lesson (neither cancelled nor with a vikarie), as a SELECT. */
 function followingSql(lessonIds: readonly string[], only: Prisma.Sql = Prisma.empty): Prisma.Sql {
   return Prisma.sql`
-      SELECT c."id", c."schoolId", c."date", c."masterLessonId", g."academicYearId", c."teachersWhenLeft" AS "kept",
+      SELECT c."id", c."schoolId", c."date", c."movedFromDate", c."masterLessonId", g."academicYearId", c."teachersWhenLeft" AS "kept",
              (c."startsAt" > ${new Date().toISOString()}::timestamptz AND NOT EXISTS (SELECT 1 FROM "AttendanceRecords" a WHERE a."calendarLessonId" = c."id")) AS "open"
         FROM "CalendarLessons" c
         JOIN "StudentGroups" g ON g."id" = c."studentGroupId"
@@ -77,7 +79,7 @@ export async function rememberLessonTeachers(tx: PrismaClient, lessonIds: readon
           FROM "direct" d
          WHERE c."id" = d."id" AND c."teachersWhenLeft" IS DISTINCT FROM d."kept"
       )
-      SELECT "id", "schoolId", "date", "masterLessonId", "academicYearId", "kept", "open" FROM "following" WHERE "mode" = 'DRAFT'
+      SELECT "id", "schoolId", "date", "movedFromDate", "masterLessonId", "academicYearId", "kept", "open" FROM "following" WHERE "mode" = 'DRAFT'
     `)) ?? [];
   if (rows.length === 0) return;
   const now = await lessonTeachersNow(tx, rows);

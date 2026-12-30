@@ -2,6 +2,7 @@ import type { Prisma, PrismaClient } from '@prisma/client';
 import { effectiveSegments } from './publication-validity';
 import { snapshotRanges } from './published-grundschema';
 import { publishModeOf } from './publish-mode';
+import { partDayOf } from '../calendar/moved-from';
 
 /**
  * What a published calendar row runs by: moved here from cancellation-core, so that the pass that is released (held-passes.ts) reads it without that module reading it back.
@@ -39,9 +40,10 @@ export const SLOT_SELECT = {
 } as const;
 
 /**
- * For each row, the published template it would run by on its date, or null
+ * For each row, the published template it would run by (partDayOf: a moved
+ * row's is that of the day it was moved from, while that day is ahead), or null
  * when its lesson no longer has one. DIRECT: the master itself. DRAFT: the
- * snapshot of the segment the date lies in (publication-validity.ts) — the
+ * snapshot of the segment that day lies in (publication-validity.ts) — the
  * draft is not what is published. A row whose master was deleted in a draft
  * is keyed on its recorded id (PublicationPendingRemovals), as every
  * published-key reader keys it. A teacher the snapshot names and who has been
@@ -52,7 +54,7 @@ export async function publishedTemplates(
   tx: PrismaClient,
   schoolId: string,
   academicYearId: string,
-  rows: ReadonlyArray<{ id: string; date: Date; masterLessonId: string | null }>,
+  rows: ReadonlyArray<{ id: string; date: Date; movedFromDate?: Date | null; masterLessonId: string | null }>,
 ): Promise<Map<string, SlotTemplate | null>> {
   const out = new Map<string, SlotTemplate | null>();
   if (rows.length === 0) return out;
@@ -81,7 +83,7 @@ export async function publishedTemplates(
   const segments = effectiveSegments(await snapshotRanges(tx, academicYearId));
   const bySegment = new Map<string, Map<string, SlotTemplate>>();
   for (const row of rows) {
-    const date = row.date.toISOString().slice(0, 10);
+    const date = partDayOf(row).toISOString().slice(0, 10);
     const segment = segments.find((entry) => entry.from <= date && date <= entry.to);
     const key = keyOf(row);
     if (!segment || key === null) {

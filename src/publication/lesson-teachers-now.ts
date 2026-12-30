@@ -9,7 +9,7 @@ export const outsideTheLessonsDates = (lesson: { startDate?: Date | null; endDat
 /** The lesson's teachers now, as published for each row's date, and whether that date is one the lesson does not run on; null for a row that is no published lesson's. */
 export async function lessonTeachersNow(
   tx: PrismaClient,
-  rows: ReadonlyArray<{ id: string; schoolId: string; date: Date; masterLessonId: string | null; academicYearId: string }>,
+  rows: ReadonlyArray<{ id: string; schoolId: string; date: Date; movedFromDate?: Date | null; masterLessonId: string | null; academicYearId: string }>,
 ): Promise<Map<string, (LessonTeachers & { outside: boolean }) | null>> {
   const byYear = new Map<string, Array<(typeof rows)[number]>>();
   for (const row of rows) {

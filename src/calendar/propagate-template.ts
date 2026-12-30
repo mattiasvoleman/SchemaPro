@@ -29,7 +29,7 @@ import {
 } from './lesson-teacher-rows';
 import { reapplyActiveBatches } from '../publication/cancellation-batches.service';
 import { keptOffRows } from '../cover/cover-decisions';
-import { CLEAR_MOVED_FROM, movedRowUnder, type MarkedRow } from './moved-from';
+import { CLEAR_MOVED_FROM, movedRowUnder, partDayOf, takesOf, type MarkedRow } from './moved-from';
 
 /**
  * THE ONE RULE BY WHICH A TEMPLATE CHANGE MOVES THE CALENDAR.
@@ -99,7 +99,10 @@ import { CLEAR_MOVED_FROM, movedRowUnder, type MarkedRow } from './moved-from';
  * changed. A co-teacher changed alone moves no row and gives none back its
  * room: only the assignments are written.
  *
- * A ROW MOVED FOR ITS DATE (CalendarLessons.movedFrom*) is judged by
+ * A ROW MOVED FOR ITS DATE (CalendarLessons.movedFrom*) belongs to the day it
+ * was moved from: a publication writes it with the part of the year that day is
+ * in while the day is ahead (partDayOf), and NO TWIN asks that day of it
+ * (takesOf). It is judged by
  * movedRowUnder (moved-from.ts) in both modes: it stays on its day while the
  * lesson stands where it was moved from, or while the lesson's new place in
  * that week has begun or lies outside the range; it goes to that place, moved
@@ -306,13 +309,15 @@ export interface Arrival {
   id: string;
   from: string;
   date: string;
+  /** When it would start there (ISO): a row of another week that stands at exactly that time is in its way (takesOf). */
+  at?: string;
   /** What the row carries of its day (weightOf): of two rows that land together the heavier keeps the day. Absent is none. */
   weight?: number;
 }
 
 /**
  * NO TWIN, decided (the one rule of propagateTemplateChange and of wouldRemoveOnUpdate): of the rows that change day, the ones that would land on a day where the lesson already has
- * a row that stays (`standing`: those days, `YYYY-MM-DD`), and, of the rows that would land on one day together, all but the one that carries most of its day (a vikarie, a note,
+ * a row that stays (`standing`: what those rows take, takesOf), and, of the rows that would land on one day together, all but the one that carries most of its day (a vikarie, a note,
  * a room of its own, a lesson log, a pupil moved: `weight`), and of equals the one that stood earlier (by the day it stood on, then by id). These are taken instead of moved.
  */
 export function twinsOf(arriving: ReadonlyArray<Arrival>, standing: ReadonlySet<string>): Set<string> {
@@ -320,14 +325,14 @@ export function twinsOf(arriving: ReadonlyArray<Arrival>, standing: ReadonlySet<
   const twins = new Set<string>();
   const ordered = [...arriving].sort((a, b) => (b.weight ?? 0) - (a.weight ?? 0) || (a.from < b.from ? -1 : a.from > b.from ? 1 : a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
   for (const row of ordered) {
-    if (taken.has(row.date)) twins.add(row.id);
+    if (taken.has(row.date) || (row.at !== undefined && taken.has(row.at))) twins.add(row.id);
     else taken.add(row.date);
   }
   return twins;
 }
 
 /** A row as the removal predictors read it: its day, and where it was moved from (all null: not moved). */
-export type PredictedRow = { date: Date; weight?: number } & Pick<MarkedRow, 'movedFromDate' | 'movedFromStartsAt' | 'movedFromEndsAt'>;
+export type PredictedRow = { date: Date; weight?: number; startsAt?: Date; status?: string } & Pick<MarkedRow, 'movedFromDate' | 'movedFromStartsAt' | 'movedFromEndsAt'>;
 
 type PredictedAfter = Pick<TemplateAfter, 'dayOfWeek' | 'startTime' | 'endTime'> & RecurrenceWindow;
 
@@ -379,8 +384,10 @@ export function removedOnUpdate<T extends PredictedRow>(
     const from = row.date.toISOString().slice(0, 10);
     const to = landingUnder(row, dayShift, after, timezone, now);
     if (to.kind === 'TAKEN') removed.add(index);
-    else if (to.kind === 'ON' && to.date !== from) arriving.push({ id: idOf(row, index), from, date: to.date, ...(row.weight === undefined ? {} : { weight: row.weight }) });
-    else staying.add(from);
+    else if (to.kind === 'ON' && to.date !== from) {
+      const at = zonedTimeToUtc(to.date, toHHMM(after.startTime), timezone).toISOString();
+      arriving.push({ id: idOf(row, index), from, date: to.date, at, ...(row.weight === undefined ? {} : { weight: row.weight }) });
+    } else for (const key of takesOf(row)) staying.add(key);
   });
   if (arriving.length > 0 && (staying.size > 0 || arriving.length > 1)) {
     const twins = twinsOf(arriving, staying);
@@ -550,21 +557,23 @@ export async function dayWorkOf(tx: PrismaClient, ids: readonly string[]): Promi
 }
 
 /**
- * The days (`YYYY-MM-DD`) on which each lesson has a row that no change of its template reaches: not reconcilable (cancelled, with attendance, begun), from yesterday on (a row
+ * What the rows of each lesson take (takesOf) that no change of its template reaches: not reconcilable (cancelled, with attendance, begun), from yesterday on (a row
  * lands on no earlier day). What NO TWIN asks of the database when it writes, asked beforehand for the dialogs that say what a change takes. One statement for all the lessons.
  */
 export async function standingDays(tx: PrismaClient, masterLessonIds: readonly string[], now: Date = new Date()): Promise<Map<string, Set<string>>> {
   const days = new Map<string, Set<string>>(masterLessonIds.map((id) => [id, new Set<string>()]));
   if (masterLessonIds.length === 0) return days;
+  const from = new Date(now.getTime() - 2 * 86_400_000);
   const rows = await tx.calendarLesson.findMany({
     where: {
       masterLessonId: { in: [...masterLessonIds] },
-      date: { gte: new Date(now.getTime() - 2 * 86_400_000) },
+      // A lesson moved to a day that has passed may still be a coming day's lesson (ownDayOf).
+      OR: [{ date: { gte: from } }, { movedFromDate: { gte: from } }],
       NOT: { status: 'SCHEDULED', startsAt: { gt: now }, attendanceRecords: { none: {} } },
     },
-    select: { masterLessonId: true, date: true },
+    select: { masterLessonId: true, date: true, movedFromDate: true, startsAt: true, status: true },
   });
-  for (const row of rows) if (row.masterLessonId !== null) days.get(row.masterLessonId)?.add(row.date.toISOString().slice(0, 10));
+  for (const row of rows) if (row.masterLessonId !== null) for (const key of takesOf(row)) days.get(row.masterLessonId)?.add(key);
   return days;
 }
 
@@ -632,8 +641,10 @@ function takenDays(rows: readonly AheadRow[], days: readonly string[], away: rea
   const leaving = new Set(away);
   const taken = new Set<string>();
   for (const row of rows) {
-    const day = row.date.toISOString().slice(0, 10);
-    if (wanted.has(day) && !leaving.has(row.id)) taken.add(day);
+    if (leaving.has(row.id)) continue;
+    const [own, ...at] = takesOf(row);
+    if (wanted.has(own!)) taken.add(own!);
+    for (const time of at) taken.add(time);
   }
   return taken;
 }
@@ -723,6 +734,17 @@ async function writeStayed(tx: PrismaClient, rows: readonly StayWrite[], kept: s
   }
 }
 
+/** The rows that the range's part of the year governs (partDayOf), as the arms of an OR in a Prisma read. */
+function partDayBetween(range: { from: string; to: string }, now: Date): Prisma.CalendarLessonWhereInput[] {
+  const between = { gte: new Date(`${range.from}T00:00:00.000Z`), lte: new Date(`${range.to}T00:00:00.000Z`) };
+  const today = new Date(`${now.toISOString().slice(0, 10)}T00:00:00.000Z`);
+  return [
+    { movedFromDate: null, date: between },
+    { movedFromDate: between, AND: [{ movedFromDate: { gte: today } }] },
+    { movedFromDate: { lt: today }, date: between },
+  ];
+}
+
 export async function propagateTemplateChange(
   tx: PrismaClient,
   before: TemplateBefore,
@@ -734,20 +756,19 @@ export async function propagateTemplateChange(
   const ahead = publishing ? options.ahead : undefined;
   // As reconcilableLessons asks: not begun by the clock of the moment, which a publication of minutes moves on while it carries.
   const readAt = ahead ? new Date() : null;
+  // 'publish': the rows of the part being published are those it governs (partDayOf): a lesson moved out of it is still its, one moved into it is its own part's while that day is ahead.
+  const inRange = (row: { date: Date; movedFromDate?: Date | null }) => {
+    if (!options.range) return true;
+    const day = partDayOf(row, readAt ?? new Date()).toISOString().slice(0, 10);
+    return day >= options.range.from && day <= options.range.to;
+  };
   const futureLessons = ahead
-    ? ahead.filter((row) => row.reconcilable && row.startsAt > readAt!)
+    ? ahead.filter((row) => row.reconcilable && row.startsAt > readAt! && inRange(row))
     : publishing
     ? await tx.calendarLesson.findMany({
         where: {
           ...reconcilableLessons(before.id),
-          ...(options.range
-            ? {
-                date: {
-                  gte: new Date(`${options.range.from}T00:00:00.000Z`),
-                  lte: new Date(`${options.range.to}T00:00:00.000Z`),
-                },
-              }
-            : {}),
+          ...(options.range ? { OR: partDayBetween(options.range, new Date()) } : {}),
         },
         select: {
           id: true,
@@ -1035,11 +1056,17 @@ export async function propagateTemplateChange(
       ? takenDays(ahead, landingDays, away)
       : new Set(
           (
-            await tx.$queryRaw<Array<{ date: string }>>(Prisma.sql`
-              SELECT DISTINCT to_char("date", 'YYYY-MM-DD') AS "date" FROM "CalendarLessons"
-               WHERE "masterLessonId" = ${before.id}::uuid AND "date" = ANY(${landingDays}::date[]) AND NOT ("id" = ANY(${away}::uuid[]))
+            // What the rows that stay take (takesOf): their own days, and the times those moved to another day stand at.
+            await tx.$queryRaw<Array<{ date: string; at?: Date | null }>>(Prisma.sql`
+              SELECT DISTINCT to_char("date", 'YYYY-MM-DD') AS "date", "at" FROM (
+                SELECT COALESCE("movedFromDate", "date") AS "date",
+                       CASE WHEN "movedFromDate" <> "date" AND "status" <> 'CANCELLED' THEN "startsAt" END AS "at"
+                  FROM "CalendarLessons"
+                 WHERE "masterLessonId" = ${before.id}::uuid AND NOT ("id" = ANY(${away}::uuid[]))
+                   AND (COALESCE("movedFromDate", "date") = ANY(${landingDays}::date[]) OR "startsAt" = ANY(${writes.map((row) => row.startsAt.toISOString())}::timestamptz[]))
+              ) AS "staying"
             `)
-          ).map((row) => row.date),
+          ).flatMap((row) => (row.at ? [row.date, row.at.toISOString()] : [row.date])),
         );
     const arrivals = writes.filter((row) => row.date !== row.from);
     // Weighed only when rows compete for a day that no row stays on: one statement pair, and none for the edit that has no such week.
@@ -1048,7 +1075,7 @@ export async function propagateTemplateChange(
     const rivals = [...competing.values()].filter((ids) => ids.length > 1).flat();
     if (rivals.length > 0) await carriedBy(rivals);
     const twins = twinsOf(
-      arrivals.map((row) => ({ id: row.id, from: row.from, date: row.date, weight: carried.has(row.id) ? weightOf(carried.get(row.id)!) : 0 })),
+      arrivals.map((row) => ({ id: row.id, from: row.from, date: row.date, at: row.startsAt.toISOString(), weight: carried.has(row.id) ? weightOf(carried.get(row.id)!) : 0 })),
       taken,
     );
     if (twins.size > 0) {

@@ -57,6 +57,8 @@ const METHODS = ['findMany', 'findFirst', 'findFirstOrThrow', 'count', 'aggregat
 const RELATIONS = ['calendarLesson', 'calendarLessons', 'fromLesson', 'toLesson'];
 /** SQL fragments that hold the lessons' alias `c` to a time, written where the table is not named. */
 const TIME_FRAGMENTS = ['reconcilableRowsSql(', 'rewritableRowsSql('];
+/** A row's own day, or the day of the part that governs it (moved-from.ts), compared with something: it holds the lessons' alias `c` to a day though no column is named. Selected or grouped by, it holds nothing. */
+const OWN_DAY_HELD = /\$\{(?:OWN|PART)_DAY\}\s*(?:=|<|>|BETWEEN\b)|(?:=|<|>)\s*\$\{(?:OWN|PART)_DAY\}/;
 const NOT_ALIASES = ['WHERE', 'SET', 'JOIN', 'LEFT', 'INNER', 'ON', 'ORDER', 'FOR', 'USING', 'GROUP', 'LIMIT', 'UNION', 'RETURNING', 'AND'];
 
 function sources(dir: string): string[] {
@@ -263,7 +265,7 @@ export function sqlWithoutSchool(sql: string): string[] {
     const key = `(?:${KEYS.map(column).join('|')}|${alias ? `\\b${alias}\\.id\\b` : '(?<![.\\w"])id\\b'})`;
     const keys = conditions.match(new RegExp(`${key}\\s*(?:=\\s*(?:ANY\\s*\\(\\s*)?|IN\\s*\\(\\s*)\\$\\{`, 'g'))?.length ?? 0;
     const time = `(?:${TIMES.map(column).join('|')})`;
-    const held = new RegExp(`${time}\\s*(?:=|<|>|!=|BETWEEN\\b|IN\\b|IS\\s+DISTINCT)|(?:=|<|>)\\s*${time}`).test(conditions) || (alias === 'c' && TIME_FRAGMENTS.some((call) => sql.includes(call)));
+    const held = new RegExp(`${time}\\s*(?:=|<|>|!=|BETWEEN\\b|IN\\b|IS\\s+DISTINCT)|(?:=|<|>)\\s*${time}`).test(conditions) || (alias === 'c' && (TIME_FRAGMENTS.some((call) => sql.includes(call)) || OWN_DAY_HELD.test(conditions)));
     const schools = conditions.match(new RegExp(`${column('schoolId')}\\s*=|=\\s*${column('schoolId')}`, 'g'))?.length ?? 0;
     return held && schools + keys < Math.max(1, uses(alias));
   }).map((alias) => alias || '(no alias)');
@@ -297,6 +299,8 @@ describe('every question of the calendar that filters on a day or a clock names 
       ['one arm of an OR held to nothing', 'const f = (tx) => tx.calendarLesson.findMany({ where: { date, OR: [{ masterLessonId: lesson }, { status }] } });', ['f: Prisma']],
       ['a room, a class or a subject is no key', 'const f = (tx) => tx.calendarLesson.findMany({ where: { roomId: room, studentGroupId: group, subjectId: subject, date: day } });', ['f: Prisma']],
       ['nor in SQL', 'const f = () => sql`SELECT 1 FROM "CalendarLessons" c WHERE c."roomId" = ANY(${rooms}::uuid[]) AND c."studentGroupId" = ${group} AND c."startsAt" > n`;', ['f: SQL c']],
+      ['a day asked as the row\'s own day', 'const f = () => sql`SELECT 1 FROM "CalendarLessons" c WHERE ${OWN_DAY} >= ${from}::date`;', ['f: SQL c']],
+      ['the own day selected, not asked', 'const f = () => sql`SELECT ${OWN_DAY}::text FROM "CalendarLessons" c WHERE c."status" = ${status}`;', []],
       ['SQL with a key', 'const f = () => sql`SELECT 1 FROM "CalendarLessons" c WHERE c."masterLessonId" = ANY(${ids}::uuid[]) AND c."startsAt" > n`;', []],
       ['SQL by id', 'const f = () => sql`SELECT 1 FROM "CalendarLessons" c WHERE c.id IN (${ids}) AND c."startsAt" > n`;', []],
       ['a key joined to another table is no key', 'const f = () => sql`SELECT 1 FROM "CalendarLessons" c JOIN "MasterLessons" m ON m.id = c."masterLessonId" WHERE c."date" = d`;', ['f: SQL c']],

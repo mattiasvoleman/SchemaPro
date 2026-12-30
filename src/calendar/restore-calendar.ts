@@ -21,7 +21,7 @@ import {
 } from './lesson-teacher-rows';
 import { DAY_WEIGHT, dayWorkOf, reconcilableRowsSql, standingDays, standsAt, twinsOf, type Arrival } from './propagate-template';
 import { isoWeekday } from './publish-days';
-import { movedRowUnder } from './moved-from';
+import { movedRowUnder, takesOf } from './moved-from';
 
 /**
  * ÅTERSTÄLLNING I DIREKT: VAD SOM HÄNDER MED DE PUBLICERADE LEKTIONERNA (E9, g520 M-3, g522 M-4 och M-5).
@@ -491,7 +491,7 @@ export function planMoves(
       continue;
     }
     if (verdict?.kind === 'STAYS') {
-      staying.add(day);
+      for (const key of takesOf(row)) staying.add(key);
       const roomChanges = verdict.roomId !== row.roomId || verdict.movedFromRoomId !== row.movedFromRoomId;
       if (roomChanges) plan.writes.push({ id: row.id, date: day, startsAt: row.startsAt, endsAt: row.endsAt, roomId: verdict.roomId, staysMoved: true, movedFromRoomId: verdict.movedFromRoomId });
       const follow = teacherFollow(row.teachers, before, after, row.away ? new Set(row.away) : NOBODY_AWAY);
@@ -525,8 +525,8 @@ export function planMoves(
         Number(row.noted === true) * DAY_WEIGHT.noted +
         Number(row.roomId !== before.roomId) * DAY_WEIGHT.room +
         (extra.get(row.id) ?? 0);
-      arriving.push({ id: row.id, from: day, date: newDay, weight });
-    } else staying.add(newDay);
+      arriving.push({ id: row.id, from: day, date: newDay, at: startsAt.toISOString(), weight });
+    } else for (const key of takesOf({ date: newDate, startsAt })) staying.add(key);
 
     const follow = teacherFollow(row.teachers, before, after, row.away ? new Set(row.away) : NOBODY_AWAY);
     if (!followsNothing(follow)) addFollow(plan.teachers, row.id, follow);
@@ -536,7 +536,7 @@ export function planMoves(
   // NO TWIN: a row that changes day is taken, not carried, where the lesson has a row that stays on the day it would land on, or another row that carries more of its day (weight, with what dayWorkOf adds) or, of equals, stood earlier is carried there.
   if (arriving.length > 1) {
     const byDay = new Map<string, string[]>();
-    for (const row of arriving) if (!staying.has(row.date)) byDay.set(row.date, [...(byDay.get(row.date) ?? []), row.id]);
+    for (const row of arriving) if (!staying.has(row.date) && !(row.at && staying.has(row.at))) byDay.set(row.date, [...(byDay.get(row.date) ?? []), row.id]);
     plan.rivals = [...byDay.values()].filter((ids) => ids.length > 1).flat();
   }
   if (arriving.length > 0 && (staying.size > 0 || arriving.length > 1)) {

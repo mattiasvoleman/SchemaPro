@@ -93,6 +93,41 @@ export function movedRowUnder(
   return { kind: 'RETURNS', date, startsAt, endsAt, roomBefore: row.movedFromRoomId ?? null };
 }
 
+/**
+ * A LESSON MOVED FOR ITS DATE IS STILL THAT DATE’S LESSON. Two questions are asked of the day it was moved from; where a row is held, clashes or is shown is asked of the day it stands on.
+ *
+ * WHOSE LESSON IT IS (`ownDayOf`): the day it takes for NO TWIN and the week of a tray note. A lesson of another week does not take this week’s day, however long ago that week was.
+ *
+ * WHICH PART OF THE YEAR GOVERNS IT (`partDayOf`): the published part, or the half of a cut, whose changes reach it. That of the day it was moved from, as long as that day has not passed. Once
+ * it has, nothing is published for that day any more, and the lesson, still to be held, follows the day it stands on: a teacher or a room changed from a day on must reach it.
+ */
+export const ownDayOf = (row: { date: Date; movedFromDate?: Date | null }): Date => row.movedFromDate ?? row.date;
+
+export const partDayOf = (row: { date: Date; movedFromDate?: Date | null }, now: Date = new Date()): Date =>
+  row.movedFromDate && row.movedFromDate.toISOString().slice(0, 10) >= now.toISOString().slice(0, 10) ? row.movedFromDate : row.date;
+
+/** `ownDayOf` and `partDayOf` in SQL, of a `"CalendarLessons"` row aliased `c`. */
+export const OWN_DAY = Prisma.sql`COALESCE(c."movedFromDate", c."date")`;
+export const PART_DAY = Prisma.sql`(CASE WHEN c."movedFromDate" >= CURRENT_DATE THEN c."movedFromDate" ELSE c."date" END)`;
+
+/** A row that stays, as NO TWIN reads it. */
+export interface StayingRow {
+  date: Date;
+  movedFromDate?: Date | null;
+  startsAt?: Date;
+  status?: string;
+}
+
+/**
+ * WHAT A ROW THAT STAYS TAKES, so that no row is carried there beside it: its own day (ownDayOf, `YYYY-MM-DD`) and, where it was moved to another day and is held there, the very time it
+ * stands at (ISO). A lesson of another week does not take this week's day; two rows of one lesson at one time there would still be a double lesson.
+ */
+export function takesOf(row: StayingRow): string[] {
+  const own = ownDayOf(row).toISOString().slice(0, 10);
+  const visits = own !== row.date.toISOString().slice(0, 10) && row.status !== 'CANCELLED' && row.startsAt !== undefined;
+  return visits ? [own, row.startsAt!.toISOString()] : [own];
+}
+
 /** For the SET list of a raw UPDATE of `"CalendarLessons"` that writes a row on its lesson's place: it is not moved any more. */
 export const CLEAR_MOVED_FROM = Prisma.sql`"movedFromDate" = NULL, "movedFromStartsAt" = NULL, "movedFromEndsAt" = NULL, "movedFromRoomId" = NULL`;
 

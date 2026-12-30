@@ -543,7 +543,7 @@ export class TeacherHandoverJobService implements OnModuleDestroy {
         teachers: { some: { teacherId: fromId } },
         OR: [{ masterLessonId: null }, { masterLesson: notTheirs }],
       },
-      select: { id: true, date: true, status: true, subjectId: true, studentGroupId: true, masterLessonId: true, teachers: { select: { teacherId: true, role: true } } },
+      select: { id: true, date: true, movedFromDate: true, status: true, subjectId: true, studentGroupId: true, masterLessonId: true, teachers: { select: { teacherId: true, role: true } } },
     });
     return (await rowsAwaitingPublication(tx, row, fromId, rows)).size > 0;
   }

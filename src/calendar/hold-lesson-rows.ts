@@ -1,6 +1,7 @@
 import type { PrismaClient } from '@prisma/client';
 import { askKeptOffOnce } from '../cover/cover-decisions';
 import type { PublishMode } from '../publication/publish-mode';
+import { OWN_DAY } from './moved-from';
 
 /*
  * THE ROWS OF SEVERAL LESSONS, HELD IN ONE ORDER (g576 L-1, g568 par 7).
@@ -69,13 +70,17 @@ export async function holdRowsForCarry(
   carried: { academicYearId: string; masterLessonIds: readonly string[]; from: string; to: string; now: Date },
 ): Promise<void> {
   if (carried.masterLessonIds.length === 0) return;
-  const own = await tx.$queryRaw<Array<{ id: string; date: string; ahead: boolean }>>`
-    SELECT "id"::text AS "id", "date"::text AS "date", ("startsAt" > ${carried.now}::timestamptz) AS "ahead" FROM "CalendarLessons"
+  const own = await tx.$queryRaw<Array<{ id: string; date: string; ownDay?: string; ahead: boolean }>>`
+    SELECT "id"::text AS "id", "date"::text AS "date", COALESCE("movedFromDate", "date")::text AS "ownDay", ("startsAt" > ${carried.now}::timestamptz) AS "ahead" FROM "CalendarLessons"
      WHERE "masterLessonId" = ANY(${[...carried.masterLessonIds]}::uuid[])`;
   const pending = await tx.$queryRaw<Array<{ id: string }>>`
     SELECT "calendarLessonId"::text AS "id" FROM "PublicationPendingRemovals" WHERE "academicYearId" = ${carried.academicYearId}::uuid`;
   const ids = [
-    ...new Set([...own.filter((row) => row.ahead && row.date >= carried.from && row.date <= carried.to).map((row) => row.id), ...pending.map((row) => row.id)]),
+    ...new Set([
+      // By the day it stands on or by its own: the carry writes the rows of the second, and the audience and the adoption reach rows by both.
+      ...own.filter((row) => row.ahead && [row.date, row.ownDay ?? row.date].some((day) => day >= carried.from && day <= carried.to)).map((row) => row.id),
+      ...pending.map((row) => row.id),
+    ]),
   ].sort();
   for (let at = 0; at < ids.length; at += HOLD_CHUNK) {
     await tx.$executeRaw`
@@ -104,13 +109,14 @@ export interface AheadRow {
   _count: { lessonLogs: number };
   /** SCHEDULED and without attendance (reconcilableLessons, which also asks that it has not begun). */
   reconcilable: boolean;
+  status?: string;
 }
 
 /** Lessons read at a time: a statement of 200 lessons of 43 weeks reads 8 600 rows. */
 const AHEAD_CHUNK = 200;
 
 /**
- * Every row of the lessons in the range, every status (a row that stays still takes its day, NO TWIN), read together AFTER holdRowsForCarry has held them: what
+ * Every row of the lessons in the range, by the day it stands on or by its own (ownDayOf), every status (a row that stays still takes its day, NO TWIN), read together AFTER holdRowsForCarry has held them: what
  * a publication read lesson by lesson (two statements and a hold each) is read for all of them in one statement a chunk (g631 F2). A lesson with no row in the range
  * is in the map with none.
  *
@@ -148,7 +154,8 @@ export async function readRowsAhead(tx: PrismaClient, masterLessonIds: readonly 
              ARRAY(SELECT t."teacherId"::text FROM "CalendarLessonTeachers" t WHERE t."calendarLessonId" = c."id" ORDER BY t."teacherId") AS "teacherIds",
              ARRAY(SELECT t."role"::text FROM "CalendarLessonTeachers" t WHERE t."calendarLessonId" = c."id" ORDER BY t."teacherId") AS "roles"
         FROM "CalendarLessons" c
-       WHERE c."masterLessonId" = ANY(${ids.slice(at, at + AHEAD_CHUNK)}::uuid[]) AND c."date" >= ${range.from}::date AND c."date" <= ${range.to}::date
+       WHERE c."masterLessonId" = ANY(${ids.slice(at, at + AHEAD_CHUNK)}::uuid[])
+         AND (${OWN_DAY} BETWEEN ${range.from}::date AND ${range.to}::date OR c."date" BETWEEN ${range.from}::date AND ${range.to}::date)
        ORDER BY c."date", c."id"`;
     for (const row of rows) {
       byLesson.get(row.masterLessonId)!.push({
@@ -165,6 +172,7 @@ export async function readRowsAhead(tx: PrismaClient, masterLessonIds: readonly 
         teachers: row.teacherIds.map((teacherId, index) => ({ teacherId, role: row.roles[index]! })),
         _count: { lessonLogs: row.logs },
         reconcilable: row.status === 'SCHEDULED' && !row.attended,
+        status: row.status,
       });
     }
   }
