@@ -14478,5 +14478,11 @@
       "CLASSES_KEPT": "{count, plural, one {# klasslärarskap står kvar: en administratör som undervisar kan inte vara klasslärare.} other {# klasslärarskap står kvar: en administratör som undervisar kan inte vara klasslärare.}}",
       "ONE_NOTICE_PER_PERSON": "Elever och vårdnadshavare får högst en notis för överlämningen, och en till om den ångras. Lärarna får en notis varje gång körningen slutar, också efter Stoppa och Fortsätt."
     }
+  },
+  "handbook": {
+    "menu": "Handbok",
+    "menuAdmin": "Handbok för administratörer",
+    "menuTeacher": "Handbok för lärare",
+    "openSection": "Öppna avsnitt {section} i handboken"
   }
 }

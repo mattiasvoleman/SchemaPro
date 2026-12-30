@@ -1,6 +1,6 @@
 import { render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { forgetLookups } from "@/lib/school-account";
 import { LoginForm } from "./login-form";
 
@@ -58,13 +58,14 @@ const schoolAccount = {
   },
 };
 
-function renderForm(options: { withSchoolAccount?: boolean } = {}) {
+function renderForm(options: { withSchoolAccount?: boolean; handbook?: { name: string; path: string } } = {}) {
   return render(
     <LoginForm
       home="/sv"
       submitClassName="btn w-full"
       labels={labels}
       schoolAccount={options.withSchoolAccount ? schoolAccount : undefined}
+      handbook={options.handbook}
     >
       <label htmlFor="email">E-post</label>
       <input id="email" name="email" type="email" />
@@ -283,5 +284,62 @@ describe("LoginForm", () => {
 
     await waitFor(() => expect(routerMocks.replace).toHaveBeenCalledWith("/sv"));
     expect(fetchMock).not.toHaveBeenCalled();
+  });
+
+  describe("when a handbook asked for the sign-in", () => {
+    const handbook = { name: "anvandare", path: "/sv/handbok/anvandare" };
+    const cookie = () => document.cookie.split("; ").find((entry) => entry.startsWith("rastra-handbok="));
+    const goes = vi.fn();
+
+    beforeEach(() => {
+      goes.mockReset();
+      // The #section of the address the reader came with: the browser carried it through the redirect to this page.
+      vi.stubGlobal("location", { origin: "http://localhost:3000", hash: "#s39", replace: goes });
+    });
+    afterEach(() => vi.unstubAllGlobals());
+
+    it("goes there itself, to the section, after a password sign-in", async () => {
+      authMocks.signInWithPassword.mockResolvedValue({ error: null });
+      renderForm({ handbook });
+
+      await fillAndSubmit();
+
+      await waitFor(() => expect(goes).toHaveBeenCalledWith("/sv/handbok/anvandare#s39"));
+      expect(routerMocks.replace).not.toHaveBeenCalled();
+    });
+
+    it("leaves it in a cookie for /auth/callback before going to the school account’s provider, and clears it when nothing asked", async () => {
+      fetchMock.mockImplementation(() => answer({ provider: "azure" }));
+      authMocks.signInWithOAuth.mockResolvedValue({ error: null });
+      const first = renderForm({ withSchoolAccount: true, handbook });
+      await chooseSchoolAccount("larare@skola.example");
+      await waitFor(() => expect(authMocks.signInWithOAuth).toHaveBeenCalled());
+      expect(cookie()).toBe("rastra-handbok=anvandare%23s39");
+      first.unmount();
+
+      renderForm({ withSchoolAccount: true });
+      await chooseSchoolAccount("larare@skola.example");
+      await waitFor(() => expect(authMocks.signInWithOAuth).toHaveBeenCalledTimes(2));
+      expect(cookie()).toBeUndefined();
+    });
+
+    // The jar gives back a name and a value only, so the lifetime and the path are read where they are written.
+    it("keeps the cookie for ten minutes and for every path, so /auth/callback gets it, and takes it away for that path", async () => {
+      fetchMock.mockImplementation(() => answer({ provider: "azure" }));
+      authMocks.signInWithOAuth.mockResolvedValue({ error: null });
+      const written = vi.spyOn(Document.prototype, "cookie", "set");
+      const ours = () => written.mock.calls.map(([line]) => line).filter((line) => line.startsWith("rastra-handbok="));
+
+      const first = renderForm({ withSchoolAccount: true, handbook });
+      await chooseSchoolAccount("larare@skola.example");
+      await waitFor(() => expect(authMocks.signInWithOAuth).toHaveBeenCalled());
+      first.unmount();
+      renderForm({ withSchoolAccount: true });
+      await chooseSchoolAccount("larare@skola.example");
+      await waitFor(() => expect(authMocks.signInWithOAuth).toHaveBeenCalledTimes(2));
+
+      expect(ours()).toEqual(["rastra-handbok=anvandare%23s39; Path=/; Max-Age=600; SameSite=Lax", "rastra-handbok=; Path=/; Max-Age=0; SameSite=Lax"]);
+      written.mockRestore();
+    });
   });
 });

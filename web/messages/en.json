@@ -14478,5 +14478,11 @@
       "CLASSES_KEPT": "{count, plural, one {# class teacher assignment stays: an administrator who teaches cannot be a class teacher.} other {# class teacher assignments stay: an administrator who teaches cannot be a class teacher.}}",
       "ONE_NOTICE_PER_PERSON": "Pupils and guardians get at most one notice for the handover, and one more if it is undone. Teachers get one each time the run ends, also after Stop and Continue."
     }
+  },
+  "handbook": {
+    "menu": "Handbook (in Swedish)",
+    "menuAdmin": "Administrator handbook (in Swedish)",
+    "menuTeacher": "Teacher handbook (in Swedish)",
+    "openSection": "Open section {section} of the handbook (in Swedish)"
   }
 }
