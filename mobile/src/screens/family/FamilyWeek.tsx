@@ -37,6 +37,11 @@ import { READABLE_MAX, weekColumns } from '../../layout/responsive';
  * What it never shows: another pupil, a draft, a note, a cause, an absence
  * reason, or who a substitute replaces. Times are the school's HH:MM, drawn as
  * they come.
+ *
+ * A read of the week on screen that fails (a pull to refresh on a poor
+ * connection) leaves the week there, with the sentence over it. Another child or
+ * week is emptied before it is asked for, so what stays is always the one asked
+ * for; and a week the server refuses (403, 404) is taken down.
  */
 
 type View_ = 'today' | 'week';
@@ -75,7 +80,8 @@ export function FamilyWeek({ studentId, title, subtitle, selector, reload }: Fam
       setError(null);
     } catch (loadError) {
       if (ticket !== asked.current) return;
-      setSchedule(null);
+      // Not a session that could not be renewed (401), which is what a poor connection looks like once the token has run out.
+      if (loadError instanceof ApiError && (loadError.status === 403 || loadError.status === 404)) setSchedule(null);
       setError(
         loadError instanceof ApiError && loadError.code === 'WEEK_OUT_OF_RANGE'
           ? t('childSchedule.weekOutOfRange')
@@ -86,6 +92,7 @@ export function FamilyWeek({ studentId, title, subtitle, selector, reload }: Fam
 
   useEffect(() => {
     setSchedule(null);
+    setError(null);
     void loadWeek();
   }, [loadWeek]);
 
@@ -116,14 +123,15 @@ export function FamilyWeek({ studentId, title, subtitle, selector, reload }: Fam
   // the controls above it, so it lines up under them instead of starting at
   // the window's edge; the spinner is centred either way.
   const body = (): React.ReactNode => {
-    if (error) {
-      return (
+    if (!shown) {
+      return error ? (
         <Column max={READABLE_MAX}>
           <Text style={styles.errorText}>{error}</Text>
         </Column>
+      ) : (
+        <ActivityIndicator color={colors.primary} style={styles.spinner} />
       );
     }
-    if (!shown) return <ActivityIndicator color={colors.primary} style={styles.spinner} />;
     if (view === 'today') {
       return todayDay ? (
         <DayBlock day={todayDay} title={formatDayHeading(todayDay.date, locale)} empty={t('childSchedule.emptyToday')} />
@@ -207,6 +215,13 @@ export function FamilyWeek({ studentId, title, subtitle, selector, reload }: Fam
               >
                 <Text style={styles.stepText}>›</Text>
               </TouchableOpacity>
+            </View>
+          ) : null}
+
+          {/* Over a week that is still shown, the sentence about the read that failed. */}
+          {error && shown ? (
+            <View style={styles.body}>
+              <Text style={styles.errorText}>{error}</Text>
             </View>
           ) : null}
         </Column>

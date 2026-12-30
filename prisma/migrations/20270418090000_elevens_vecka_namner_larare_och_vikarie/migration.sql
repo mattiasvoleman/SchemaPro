@@ -18,10 +18,12 @@ LANGUAGE sql STABLE SECURITY DEFINER SET search_path = "public", "pg_temp" AS $$
            app.current_user_role() AS role,
            app.current_user_id() AS id,
            app.current_user_group_id() AS home,
-           app.current_student_teaching_group_ids() AS teaching,
-           app.current_student_replaced_lesson_ids() AS off,
-           app.current_guardian_group_ids() AS groups,
-           app.current_guardian_lesson_ids() AS lessons
+           -- Each arm's own lists are asked for that role alone: for anybody else they are work for nothing (the guardian's
+           -- cost a call per extra-group and named-pupil row of the school), and the NULL reaches an arm that is false.
+           CASE WHEN app.current_user_role() = 'STUDENT' THEN app.current_student_teaching_group_ids() END AS teaching,
+           CASE WHEN app.current_user_role() = 'STUDENT' THEN app.current_student_replaced_lesson_ids() END AS off,
+           CASE WHEN app.current_user_role() = 'GUARDIAN' THEN app.current_guardian_group_ids() END AS groups,
+           CASE WHEN app.current_user_role() = 'GUARDIAN' THEN app.current_guardian_lesson_ids() END AS lessons
   ),
   cfg AS (
     SELECT coalesce(

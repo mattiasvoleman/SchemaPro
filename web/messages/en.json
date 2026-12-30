@@ -8321,7 +8321,7 @@
     "teacherLocked": "First choose how the teacher is shown, below.",
     "noneShown": "No kind of timetable is shown right now. Choose List or Free-text ID for at least one kind.",
     "teacherDisplay": "The teacher is shown as",
-    "teacherDisplayHint": "The signature is the school's own (the post for the school year) and is never made up. A teacher without a signature is not shown. The same choice applies to the schedule signed-in guardians see for their children.",
+    "teacherDisplayHint": "The signature is the school's own (the post for the school year) and is never made up. A teacher without a signature is not shown. The same choice applies to the schedule signed-in pupils and guardians see.",
     "teachersUnnamed": "Teachers cannot be shown while the teacher is not shown by signature or name. Choose signature or name, or set Teacher to Off.",
     "display": {
       "NONE": "Not shown",
