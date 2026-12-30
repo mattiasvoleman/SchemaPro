@@ -12179,7 +12179,8 @@ BEGIN
   SET LOCAL ROLE app_authenticated;
 END $$;
 
--- The day of age is written as the owner, as 34a does: who may write it is 596o's.
+-- The administrator writes the day of age (pupil_adult_dates_admin_insert): the script's login is the API's role, and 596o
+-- holds who may write it.
 SET LOCAL ROLE NONE;
 SELECT set_config('request.jwt.claims', json_build_object('sub', :'admin_auth_id')::text, true);
 INSERT INTO "PupilAdultDates" ("userId", "schoolId", "adultFrom")
