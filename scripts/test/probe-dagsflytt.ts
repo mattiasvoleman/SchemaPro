@@ -11,6 +11,7 @@
 //   dm-g  ramtid och lunch får passeras, och bara när de godkänts, båda när båda bryts
 //   dm-h  varje vägran: inställt, genomfört, börjat, helg, annan vecka, elev flyttad, vikarieförfrågan, aktivitetens lektion, samma tid
 //   dm-i  en ny publicering och en återställd version behåller flytten, och lägger ingen ny lektion på den gamla dagen
+//   dm-j  vad som står emot ett flyttat pass där det står sägs: grundschemat prövas mot sina egna tider och ser inte att salen eller läraren är upptagen dit passet flyttats
 //
 // Körs som de andra: DATABASE_URL (app_authenticated) och PROBE_OWNER_URL (ägaren). Skapar egna skolor (probe-dagsflytt-*) och en huvudman, och tar bort dem.
 import { strict as assert } from 'node:assert';
@@ -477,6 +478,32 @@ async function scenarios(services: Services): Promise<void> {
   }
 }
 
+async function standingScenario(services: Services): Promise<void> {
+  const { masters, moves, calendarLessons } = services;
+
+  await check('dm-j: en sal och en lärare som blir upptagna där det flyttade passet står sägs, och inget annat', async () => {
+    const s = await smallSchool(services, 'j');
+    const lessonId = await s.passId(0);
+    await s.move(lessonId, { day: 5, start: '10:00', end: '11:00', room: 'R1' });
+    const friday = dateOf(5, 1);
+    const said = async (date = friday) =>
+      (await moves.standing(date, s.admin)).map((row) => `${row.lessonId === lessonId ? 'flyttad' : 'annan'} ${row.stops.map((stop) => stop.kind).sort().join('+')}`);
+    assert.deepEqual(await said(), []);
+
+    // 7B:s lektion flyttas i grundschemat till fredagen 10.00 i R1. Mot grundschemat går det: det flyttade passets lektion står på tisdagen.
+    await masters.update(s.ids[1]!, { dayOfWeek: 5, roomId: s.rooms['R1'] } as never, s.admin);
+    assert.deepEqual(await said(), ['flyttad ROOM']);
+    // Lektionen får 7B:s lärare: det flyttade passet följer med, och läraren är upptagen då.
+    await masters.update(s.ids[0]!, { teacherId: s.id['B'] } as never, s.admin);
+    assert.equal(await s.teachers(lessonId), 'B:L');
+    assert.deepEqual(await said(), ['flyttad ROOM+TEACHER']);
+    // Ett annat datum har inget flyttat pass, och ett inställt pass prövas inte.
+    assert.deepEqual(await said(dateOf(5, 2)), []);
+    await calendarLessons.cancel(lessonId, { cause: 'MANUAL' } as never, s.admin);
+    assert.deepEqual(await said(), []);
+  });
+}
+
 async function main(): Promise<void> {
   const owner = new PrismaClient({ adapter: createPgAdapter(required('PROBE_OWNER_URL')) });
   const api = new PrismaService();
@@ -507,6 +534,7 @@ async function main(): Promise<void> {
   await sweep();
   try {
     await scenarios(services);
+    await standingScenario(services);
   } finally {
     await sweep();
     await owner.$disconnect();

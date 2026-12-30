@@ -541,6 +541,7 @@
     "action": "Move lesson",
     "backAction": "Move back",
     "movedFrom": "Moved from {when}",
+    "standingFailed": "The moved time could not be checked.",
     "title": "Move the lesson",
     "backTitle": "Move the lesson back",
     "description": "{lesson} is moved this time only. The timetable template is not changed, and the move takes effect at once.",

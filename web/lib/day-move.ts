@@ -39,6 +39,12 @@ export interface DayMovePreview {
   notices: DayMoveNotice[];
 }
 
+/** A moved lesson that something stands against where it is now. */
+export interface DayMoveStanding {
+  lessonId: string;
+  stops: DayMoveStop[];
+}
+
 export interface DayMoveWrite extends DayMovePlace {
   version: string;
   accept?: DayMoveRule[];

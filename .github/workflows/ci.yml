@@ -1010,7 +1010,7 @@ jobs:
 
       # En lektion flyttad för dagen (V1b, DayMoveService): the move keeps the pass, its register, homework and substitute; two moves keep the origin and Flytta tillbaka empties it;
       # two writes at once, of one pass and of two passes into one hour and room, let one through; every stop and refusal; ramtid and lunch passed only when accepted; a new
-      # publication and a restore keep the move. As the API role; it builds its own schools and a huvudman (slug probe-dagsflytt-*) and drops them.
+      # publication and a restore keep the move, and what stands against a moved lesson where it is (moved-stops). As the API role; it builds its own schools and a huvudman (slug probe-dagsflytt-*) and drops them.
       - name: Dagsflytt probe
         env:
           DATABASE_URL: postgresql://app_authenticated:app_authenticated_local@localhost:5432/schemapro?schema=public&connection_limit=4

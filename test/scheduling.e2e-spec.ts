@@ -1717,6 +1717,16 @@ describe('Scheduling surface (e2e)', () => {
       await request(http()).patch(move).set('x-test-user', admin()).send({ ...to, version: 'v1', accept: ['TEACHER'] }).expect(400);
     });
 
+    it('asks what stands against the moved lessons of one day: the day is said, and only an administrator asks', async () => {
+      const path = '/api/v1/calendar-lessons/moved-stops';
+      harness.tx['calendarLesson']!['findMany']!.mockResolvedValue([]);
+      await request(http()).get(`${path}?date=2099-03-24`).set('x-test-user', admin()).expect(200, []);
+      await request(http()).get(`${path}?date=2099-03-24`).set('x-test-user', asUser({ adminProfile: 'LASARE' } as never)).expect(200, []);
+      await request(http()).get(`${path}?date=2099-03-24`).set('x-test-user', asUser({ role: Role.TEACHER })).expect(403);
+      await request(http()).get(path).set('x-test-user', admin()).expect(400);
+      await request(http()).get(`${path}?date=2099-02-30`).set('x-test-user', admin()).expect(400);
+    });
+
     it('says why a lesson is not moved, by code', async () => {
       lessonIs(moving({ status: 'CANCELLED' }));
       const response = await request(http()).post(preview).set('x-test-user', admin()).send(to).expect(409);

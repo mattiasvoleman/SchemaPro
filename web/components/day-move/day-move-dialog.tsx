@@ -6,8 +6,9 @@ import { useQueryClient } from "@tanstack/react-query";
 import { toast } from "sonner";
 import { CalendarClock, Loader2 } from "lucide-react";
 import { apiErrorText } from "@/lib/api-error-text";
-import { dayChoices, endAfter, isClock, type DayMovePlace, type DayMoveStop } from "@/lib/day-move";
+import { dayChoices, endAfter, isClock, type DayMovePlace } from "@/lib/day-move";
 import { undoDayMove, useDayMove, useDayMovePreview } from "@/lib/day-move-queries";
+import { stopText } from "./stop-text";
 import { toDateString } from "@/lib/utils";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
@@ -74,22 +75,11 @@ function DayMoveForm({ target, rooms, onClose }: { target: DayMoveDialogTarget; 
   const today = toDateString(new Date());
   const weekday = new Intl.DateTimeFormat(locale, { weekday: "short", day: "numeric", month: "short", timeZone: "UTC" });
 
-  const stopText = (stop: DayMoveStop): string => {
-    if (stop.kind === "OTHER_SCHOOL") {
-      const schools = (stop.schools ?? []).join(", ");
-      if (stop.resource === "TEACHER") return t("stop.OTHER_SCHOOL_TEACHER", { schools });
-      return schools ? t("stop.OTHER_SCHOOL_LENT", { schools }) : t("stop.OTHER_SCHOOL_BORROWED");
-    }
-    const reason = t(`stop.${stop.kind}`);
-    const other = stop.other;
-    return other ? t("stop.with", { reason, subject: other.subjectName, className: other.className, start: other.start, end: other.end }) : reason;
-  };
-
   // Runs from the message's button, when the dialog is closed: it reads nothing of the form.
   const undo = async (from: DayMovePlace) => {
     try {
       const { stops, rules: broken } = await undoDayMove(client, lesson.id, from);
-      if (stops.length > 0) toast.error(t("undoBlocked"), { description: stops.map(stopText).join(" ") });
+      if (stops.length > 0) toast.error(t("undoBlocked"), { description: stops.map((stop) => stopText(t, stop)).join(" ") });
       else if (broken.length > 0) toast.warning(t("undone"), { description: broken.map((rule) => t(`rule.${rule}`)).join(" ") });
       else toast.success(t("undone"));
     } catch (error) {
@@ -188,7 +178,7 @@ function DayMoveForm({ target, rooms, onClose }: { target: DayMoveDialogTarget; 
                 <Notice tone="destructive" role={null} title={t("stopsTitle")}>
                   <ul className="list-disc pl-4">
                     {verdict.stops.map((stop, index) => (
-                      <li key={index}>{stopText(stop)}</li>
+                      <li key={index}>{stopText(t, stop)}</li>
                     ))}
                   </ul>
                 </Notice>

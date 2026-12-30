@@ -2,7 +2,7 @@ import { BadRequestException, ConflictException, Injectable, Logger, NotFoundExc
 import { Prisma, type PrismaClient } from '@prisma/client';
 import type { AuthenticatedUser } from '../auth/interfaces/authenticated-user.interface';
 import { lessonState } from '../class-teacher/class-teacher-engine';
-import type { DatedContext } from '../class-teacher/dated-conflicts';
+import { DATE_LESSON_ORDER, DATE_LESSON_SELECT, directReadsOf, type DatedContext, type DatedReads } from '../class-teacher/dated-conflicts';
 import type { GradeNumbering } from '../common/grade-numbering';
 import {
   DAY_MOVE_ACTIVITY,
@@ -21,6 +21,7 @@ import {
   ROOM_NOT_FOUND,
 } from '../common/problems';
 import { requireSchoolId } from '../common/utils/request-context';
+import { timeOfDayInZone } from '../common/utils/time';
 import { lockLessons, lockTeachersTogether } from '../cover/cover-decisions';
 import { PrismaService } from '../database/prisma.service';
 import { NotificationsService } from '../notifications/notifications.service';
@@ -28,7 +29,8 @@ import { enterGrundschemaWrite } from '../publication/publish-mode';
 import { RealtimeService } from '../realtime/realtime.service';
 import { rostersOfYear } from '../year-rollover/projected-rosters';
 import { CalendarLessonsService, type LessonActionResult } from './calendar-lessons.service';
-import { dayMoveRefusal, judgeDayMove, readMovingLesson, targetSpan, unacceptedRules, type DayMoveRefusal, type DayMoveTarget, type DayMoveVerdict, type MovingLesson } from './day-move-rules';
+import { dayMoveRefusal, judgeDayMove, readMovingLesson, targetSpan, unacceptedRules, type DayMoveRefusal, type DayMoveStop, type DayMoveTarget, type DayMoveVerdict, type MovingLesson } from './day-move-rules';
+import { ConflictReads } from './conflict-reads';
 import type { DayMoveDto, DayMovePreviewDto } from './dto/day-move.dto';
 import { scopeOf } from './lesson-roster';
 import { MasterLessonsService } from './master-lessons.service';
@@ -36,6 +38,18 @@ import { MasterLessonsService } from './master-lessons.service';
 export interface DayMovePreview extends DayMoveVerdict {
   /** The lesson as this answer saw it (lessonState); the write answers for it. */
   version: string;
+}
+
+/** A moved lesson and what stands against the time it has now. */
+export interface DayMoveStanding {
+  lessonId: string;
+  stops: DayMoveStop[];
+}
+
+/** Where the lesson stands now, said as a move to it is said: what the judge of a date is asked. */
+function placeOf(lesson: MovingLesson): DayMoveTarget {
+  const time = (instant: Date): string => timeOfDayInZone(instant, lesson.timezone).toISOString().slice(11, 16);
+  return { date: lesson.date, startTime: time(lesson.startsAt), endTime: time(lesson.endsAt), roomId: lesson.roomId };
 }
 
 const lessonGone = () => new NotFoundException({ message: 'Lesson not found.', code: LESSON_NOT_FOUND });
@@ -87,6 +101,39 @@ export class DayMoveService {
       const state = await lessonState(tx, 'calendar', id);
       if (!state) throw lessonGone();
       return { version: state.version, ...(await judgeDayMove(tx, await this.contextOf(tx, lesson), lesson, dto)) };
+    });
+  }
+
+  /**
+   * The date's moved lessons that something stands against where they are now. A change of the grundschema is asked against the grundschema's own times, so a lesson that stands on
+   * another day for its date can be given a teacher or a room that is busy there, and another lesson or a booking can be laid on it: the judge of a move is asked again, of the place
+   * the lesson has. The rules that may be passed are not said (Flytta ändå passed them, and the row does not keep that). Writes and locks nothing.
+   */
+  async standing(date: string, user: AuthenticatedUser): Promise<DayMoveStanding[]> {
+    const schoolId = requireSchoolId(user);
+    return this.prisma.withRls(user, async (tx) => {
+      const now = new Date();
+      const day = new Date(`${date}T00:00:00.000Z`);
+      const moved = await tx.calendarLesson.findMany({
+        where: { schoolId, date: day, status: 'SCHEDULED', movedFromDate: { not: null }, startsAt: { gt: now } },
+        select: { id: true },
+        orderBy: DATE_LESSON_ORDER,
+      });
+      if (moved.length === 0) return [];
+      // The date's lessons, what the clash rule reads and each year's pupils are read once for all of them: nothing is written between the first and the last.
+      const lessons = await tx.calendarLesson.findMany({ where: { schoolId, date: day, status: { in: ['SCHEDULED', 'COMPLETED'] } }, select: DATE_LESSON_SELECT, orderBy: DATE_LESSON_ORDER });
+      const reads: DatedReads = { ...directReadsOf(tx, schoolId), conflictReads: new ConflictReads(), lessonsOfDate: async (_date, lessonId) => lessons.filter((row) => row.id !== lessonId) };
+      const contexts = new Map<string, DatedContext>();
+      const found: DayMoveStanding[] = [];
+      for (const { id } of moved) {
+        const lesson = await readMovingLesson(tx, id, now);
+        if (!lesson) continue;
+        const context = contexts.get(lesson.academicYearId) ?? (await this.contextOf(tx, lesson));
+        contexts.set(lesson.academicYearId, context);
+        const { stops } = await judgeDayMove(tx, context, lesson, placeOf(lesson), reads);
+        if (stops.length > 0) found.push({ lessonId: id, stops });
+      }
+      return found;
     });
   }
 

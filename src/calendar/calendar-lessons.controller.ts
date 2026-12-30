@@ -7,6 +7,7 @@ import {
   ParseUUIDPipe,
   Patch,
   Post,
+  Query,
   UseGuards,
 } from '@nestjs/common';
 import { CurrentUser } from '../auth/decorators/current-user.decorator';
@@ -27,8 +28,8 @@ import {
   CancelLessonDto,
   ChangeRoomDto,
 } from './dto/lesson-action.dto';
-import { DayMoveService, type DayMovePreview } from './day-move.service';
-import { DayMoveDto, DayMovePreviewDto } from './dto/day-move.dto';
+import { DayMoveService, type DayMovePreview, type DayMoveStanding } from './day-move.service';
+import { DayMoveDto, DayMovePreviewDto, DayMoveStandingDto } from './dto/day-move.dto';
 
 /**
  * Day-to-day lesson operations for school admins: cancel, reinstate and
@@ -43,6 +44,12 @@ export class CalendarLessonsController {
     private readonly lessons: CalendarLessonsService,
     private readonly dayMoves: DayMoveService,
   ) {}
+
+  /** The date's moved lessons that something stands against where they are now. */
+  @Get('moved-stops')
+  movedStops(@Query() query: DayMoveStandingDto, @CurrentUser() user: AuthenticatedUser): Promise<DayMoveStanding[]> {
+    return this.dayMoves.standing(query.date, user);
+  }
 
   /** What stands against moving the lesson to another time of its week, for this time only. Writes nothing. */
   @Post(':id/move/preview')

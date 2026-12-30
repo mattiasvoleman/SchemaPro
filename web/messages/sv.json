@@ -541,6 +541,7 @@
     "action": "Flytta lektionen",
     "backAction": "Flytta tillbaka",
     "movedFrom": "Flyttad från {when}",
+    "standingFailed": "Den flyttade tiden kunde inte prövas.",
     "title": "Flytta lektionen",
     "backTitle": "Flytta tillbaka lektionen",
     "description": "{lesson} flyttas bara den här gången. Grundschemat ändras inte, och flytten gäller direkt.",

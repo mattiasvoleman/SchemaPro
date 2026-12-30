@@ -33,3 +33,10 @@ export class DayMoveDto extends DayMovePreviewDto {
   @IsIn(EXEMPTABLE_RULES, { each: true })
   accept?: ExemptableRule[];
 }
+
+/** The day whose moved lessons are asked about where they stand. */
+export class DayMoveStandingDto {
+  @Matches(DATE, { message: 'date must be YYYY-MM-DD.' })
+  @IsDateString({ strict: true })
+  date!: string;
+}

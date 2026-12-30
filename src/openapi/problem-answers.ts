@@ -438,6 +438,7 @@ export const CONFLICT_ANSWERS: ReadonlySet<string> = new Set<string>([
   'CalendarLessonsController_cancel',
   'CalendarLessonsController_changeRoom',
   'CalendarLessonsController_move',
+  'CalendarLessonsController_movedStops',
   'CalendarLessonsController_previewMove',
   'CalendarLessonsController_reinstate',
   'CalendarLessonsController_suggestSubstitutes',

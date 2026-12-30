@@ -1,13 +1,13 @@
 "use client";
 
 /**
- * The reads and writes of a lesson moved for its day (V1b). A module of its own, imported by the dialog only: a hook in lib/queries.ts would go into every route that
- * imports that one.
+ * The reads and writes of a lesson moved for its day (V1b). A module of its own, imported by the chunks Dagsplanering fetches for a move or a moved row: a hook in
+ * lib/queries.ts would go into every route that imports that one.
  */
 
 import { useMutation, useQuery, useQueryClient, type QueryClient } from "@tanstack/react-query";
 import { api } from "@/lib/api";
-import type { DayMovePlace, DayMovePreview, DayMoveRule, DayMoveStop, DayMoveWrite } from "@/lib/day-move";
+import type { DayMovePlace, DayMovePreview, DayMoveRule, DayMoveStanding, DayMoveStop, DayMoveWrite } from "@/lib/day-move";
 
 const pathOf = (lessonId: string) => `/api/v1/calendar-lessons/${lessonId}/move`;
 
@@ -18,6 +18,15 @@ async function afterDayMove(client: QueryClient): Promise<void> {
   await Promise.all(
     ["dayLessons", "calendarLessons", "teacherLessons", "teacherAbsenceLessons", "coverBoard", "familySchedule", "lessonMoves"].map((key) => client.invalidateQueries({ queryKey: [key] })),
   );
+}
+
+/** The date's moved lessons that something stands against where they are now. Under the day's own key: whatever reads the day again asks this again. */
+export function useDayMoveStanding(date: string) {
+  return useQuery({
+    queryKey: ["dayLessons", date, "standing"],
+    retry: false,
+    queryFn: () => api.get<DayMoveStanding[]>(`/api/v1/calendar-lessons/moved-stops?date=${encodeURIComponent(date)}`),
+  });
 }
 
 /** What stands against the new time, asked anew each time the form changes; null asks nothing. */

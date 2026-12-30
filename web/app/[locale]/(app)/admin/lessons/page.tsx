@@ -73,6 +73,9 @@ const MovePupilDialog = lazy(() =>
 );
 
 /* Flytta lektionen (V1b), fetched on the first click; a chunk that does not arrive is said as the other dialogs' is, and asked for again on the next. */
+/* What stands against a moved lesson where it is: fetched only for a day that has one. */
+const DayMoveStandingNote = lazy(() => import("@/components/day-move/day-move-standing").then((module) => ({ default: module.DayMoveStandingNote })));
+
 const lazyDayPlannerMove = () =>
   lazy(() => import("@/components/day-move/day-planner-move").then((module) => ({ default: module.DayPlannerMove })));
 let DayPlannerMove = lazyDayPlannerMove();
@@ -314,6 +317,14 @@ export default function DayPlannerPage() {
                   {timeText(lesson)}
                   {lesson.movedFromStartsAt ? (
                     <span className="block text-xs text-muted-foreground">{movedFromText(lesson.movedFromStartsAt)}</span>
+                  ) : null}
+                  {lesson.movedFromStartsAt && lesson.status === "SCHEDULED" ? (
+                    // A chunk that does not arrive draws nothing here: the row and its actions stand.
+                    <DialogLoadBoundary onError={() => {}}>
+                      <Suspense fallback={null}>
+                        <DayMoveStandingNote date={date} lessonId={lesson.id} />
+                      </Suspense>
+                    </DialogLoadBoundary>
                   ) : null}
                 </TableCell>
                 <TableCell className="font-medium">

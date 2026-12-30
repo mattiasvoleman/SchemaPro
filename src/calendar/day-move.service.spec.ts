@@ -99,10 +99,11 @@ function setup(over: { lesson?: MovingLesson | null; verdict?: DayMoveVerdict; v
     notifications as unknown as NotificationsService,
     realtime as unknown as RealtimeService,
   );
-  const user = testUser();
+  const user = testUser({ schoolId: SCHOOL });
   const preview = (dto: Partial<typeof to> = {}) => service.preview('lesson-1', { ...to, ...dto }, user);
   const move = (dto: Partial<DayMoveDto> = {}) => service.move('lesson-1', { ...to, version: 'v1', ...dto }, user);
-  return { tx, order, dated, notifications, realtime, preview, move };
+  const standingOf = (date: string) => service.standing(date, user);
+  return { tx, order, dated, notifications, realtime, preview, move, standing: standingOf };
 }
 
 const codeOf = async (promise: Promise<unknown>): Promise<{ status: number; code?: string; params?: unknown }> => {
@@ -262,5 +263,52 @@ describe('DayMoveService.move', () => {
     jest.mocked(lessonState).mockResolvedValue(null);
     await expect(world.move()).rejects.toBeInstanceOf(ConflictException);
     untouched(world);
+  });
+});
+
+describe('DayMoveService.standing', () => {
+  const moved = (id: string) => ({ id });
+  const dayRow = (id: string) => ({ id });
+  const rows = (world: ReturnType<typeof setup>, ids: string[]) =>
+    world.tx.calendarLesson!.findMany!.mockResolvedValueOnce(ids.map(moved)).mockResolvedValueOnce(['lesson-1', 'lesson-2', 'other'].map(dayRow));
+  const read = () => jest.mocked(readMovingLesson).mockImplementation(async (_tx, id) => standing({ id, movedFrom: { startsAt: at('2099-03-23', '09:00'), endsAt: at('2099-03-23', '10:00') } }));
+
+  it('asks the judge of a move about the place each moved lesson has, on the school’s clock, and answers only what something stands against', async () => {
+    const world = setup();
+    rows(world, ['lesson-1', 'lesson-2']);
+    read();
+    jest.mocked(judgeDayMove).mockResolvedValueOnce(clear).mockResolvedValueOnce({ stops: [{ kind: 'ROOM' }], rules: ['LUNCH'], notices: ['BECOMES_OPEN'] });
+
+    await expect(world.standing('2099-03-24')).resolves.toEqual([{ lessonId: 'lesson-2', stops: [{ kind: 'ROOM' }] }]);
+
+    expect(world.tx.calendarLesson!.findMany!.mock.calls[0]![0]).toMatchObject({ where: { schoolId: SCHOOL, date: at('2099-03-24', '00:00'), status: 'SCHEDULED', movedFromDate: { not: null } } });
+    expect(world.tx.calendarLesson!.findMany!.mock.calls[0]![0].where.startsAt.gt).toBeInstanceOf(Date);
+    expect(jest.mocked(judgeDayMove).mock.calls[0]![3]).toEqual({ date: '2099-03-24', startTime: '10:00', endTime: '11:00', roomId: 'room-1' });
+    expect(world.tx.$executeRaw).not.toHaveBeenCalled();
+    expect(world.dated.moveIn).not.toHaveBeenCalled();
+  });
+
+  it('holds every one of them against the date’s other lessons, read once, and reads each year’s pupils once', async () => {
+    const world = setup();
+    rows(world, ['lesson-1', 'lesson-2']);
+    read();
+
+    await world.standing('2099-03-24');
+
+    const reads = jest.mocked(judgeDayMove).mock.calls.map((call) => call[4]!);
+    await expect(reads[1]!.lessonsOfDate('2099-03-24', 'lesson-2')).resolves.toEqual([dayRow('lesson-1'), dayRow('other')]);
+    expect(reads[0]).toBe(reads[1]);
+    expect(world.tx.calendarLesson!.findMany).toHaveBeenCalledTimes(2);
+    expect(world.tx.academicYear!.findUnique).toHaveBeenCalledTimes(1);
+  });
+
+  it('reads nothing more of a day that has no moved lesson', async () => {
+    const world = setup();
+    world.tx.calendarLesson!.findMany!.mockResolvedValue([]);
+
+    await expect(world.standing('2099-03-24')).resolves.toEqual([]);
+
+    expect(world.tx.calendarLesson!.findMany).toHaveBeenCalledTimes(1);
+    expect(judgeDayMove).not.toHaveBeenCalled();
   });
 });
