@@ -195,7 +195,7 @@ const SELECTING = new Set(["MASTER_LESSON_REFUSED", "LESSON_LOG_TOO_LONG", "SWAP
   // V2b2: the reasons of the handover's *Ångra allt*, and which of the two teachers is gone.
   "TEACHER_HANDOVER_NOT_UNDOABLE", "TEACHER_HANDOVER_PERSON_GONE",
   // K2d, likewise.
-  "ADDRESS_REQUIRED", "BOARD_FILL_TOO_MANY", "HALF_HAS_SUBJECT", "IMPORT_NO_ROW_FITS_THE_YEAR", "IMPORT_UNREADABLE", "IMPORT_XLSX_UNREADABLE", "MERGE_NOT_THE_SAME", "RESOURCE_IS_LET_OUT", "SCHOOL_PART_OVERLAPS", "TERM_ADJUSTED_POST_INVALID"]);
+  "ADDRESS_REQUIRED", "BOARD_FILL_TOO_MANY", "DAY_MOVE_NOT_SCHEDULED", "DAY_MOVE_RULES", "HALF_HAS_SUBJECT", "IMPORT_NO_ROW_FITS_THE_YEAR", "IMPORT_UNREADABLE", "IMPORT_XLSX_UNREADABLE", "MERGE_NOT_THE_SAME", "RESOURCE_IS_LET_OUT", "SCHOOL_PART_OVERLAPS", "TERM_ADJUSTED_POST_INVALID"]);
 
 const CODES = Object.keys(PROBLEM_CODES);
 
@@ -607,6 +607,11 @@ describe("TOO_MANY_REQUESTS, said by the wait", () => {
  */
 describe("K2c and K2d, the sentences that choose", () => {
   const CASES: ReadonlyArray<readonly [string, Record<string, string | number>, string, string]> = [
+    ["DAY_MOVE_NOT_SCHEDULED", { status: "CANCELLED" }, "Lektionen är inställd. Återinsätt den först.", "The lesson is cancelled. Reinstate it first."],
+    ["DAY_MOVE_NOT_SCHEDULED", { status: "COMPLETED" }, "Lektionen är genomförd och kan inte flyttas.", "The lesson has been completed and cannot be moved."],
+    ["DAY_MOVE_RULES", { rules: "FRAME" }, "Flytten bryter mot stadiets ramtid, som inte har godkänts. Se över den nya tiden och försök igen.", "The move breaks the stage’s frame time, which has not been accepted. Look at the new time again and retry."],
+    ["DAY_MOVE_RULES", { rules: "LUNCH" }, "Flytten bryter mot klassens lunch, som inte har godkänts. Se över den nya tiden och försök igen.", "The move breaks the class’s lunch, which has not been accepted. Look at the new time again and retry."],
+    ["DAY_MOVE_RULES", { rules: "FRAME,LUNCH" }, "Flytten bryter mot stadiets ramtid och klassens lunch, som inte har godkänts. Se över den nya tiden och försök igen.", "The move breaks the stage’s frame time and the class’s lunch, which has not been accepted. Look at the new time again and retry."],
     ["CLOCK_WHOLE_MINUTES", { which: "LUNCH_START", slot: 5 }, "Starttiden anges i hela minuter – schemaläggaren räknar i 5-minuterssteg, och sekunder går inte att lägga på det rutnätet.", "The start time must be given in whole minutes – the scheduler works in 5-minute steps, and seconds cannot be placed on that grid."],
     ["CLOCK_WHOLE_MINUTES", { which: "WINDOW_END", slot: 5 }, "Fönstrets sluttid anges i hela minuter – schemaläggaren räknar i 5-minuterssteg, och sekunder går inte att lägga på det rutnätet.", "The window's end time must be given in whole minutes – the scheduler works in 5-minute steps, and seconds cannot be placed on that grid."],
     ["LUNCH_CLOCK_OUT_OF_DAY", { which: "LUNCH_END" }, "Sluttiden måste ligga mellan 08:00 och 18:00.", "The end time must be between 08:00 and 18:00."],

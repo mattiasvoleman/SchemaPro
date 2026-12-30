@@ -60,15 +60,15 @@
     "brace-expansion@^5.0.0": "5.1.6",
     "compression": "1.8.2",
     "decode-uri-component": "$decode-uri-component",
-    "glob@^13.0.0": "14.0.6",
+    "glob@^13.0.0": "15.0.10",
     "minimatch@^10.2.2": "11.0.25",
     "minimatch@^11.0.0": "11.0.25",
     "parse5": "8.1.1",
     "shell-quote": "1.11.0",
     "source-map-js": "1.2.2",
     "test-exclude": "8.0.0",
-    "ws@^7.0.0": "7.5.14",
-    "ws@^8.0.0": "8.23.0",
+    "ws@^7.0.0": "7.5.16",
+    "ws@^8.0.0": "8.23.4",
     "xcode": {
       "uuid": "^14.0.1"
     },
