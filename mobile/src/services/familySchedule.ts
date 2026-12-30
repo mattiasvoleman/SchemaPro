@@ -2,8 +2,9 @@ import { apiRequest } from './api';
 import { shiftDate } from '../i18n/format';
 
 /**
- * A child's PUBLISHED week, as the school shows it to the family —
- * GET /api/v1/family/schedule, the same read the web's /guardian card makes.
+ * One pupil's PUBLISHED week, as the school shows it to the family and to the
+ * pupil — GET /api/v1/family/schedule, the same read the web's /guardian card
+ * makes, and the web's /student page for the names on its lessons.
  *
  * The gateway answers under the guardian's own RLS (20261013090000): another
  * family's child is the same 404 as an unknown id, the calendar is the
@@ -32,6 +33,9 @@ export interface FamilyLesson {
   readonly teachers: readonly string[];
   readonly status: FamilyLessonStatus;
   readonly substitute: boolean;
+  /** Lektionslogg: what the teacher wrote for this lesson. An older gateway sends neither. */
+  readonly topic?: string | null;
+  readonly homework?: string | null;
 }
 
 export interface FamilyMeal {
@@ -66,7 +70,7 @@ export interface FamilyDay {
   readonly entries: readonly FamilyEntry[];
 }
 
-/** The child's week; `week` is any day of it, or null for the school's own current week. */
+/** A child's week, or the pupil's own; `week` is any day of it, or null for the school's own current week. */
 export function fetchFamilySchedule(studentId: string, week: string | null): Promise<FamilySchedule> {
   const query = `studentId=${encodeURIComponent(studentId)}${week ? `&week=${encodeURIComponent(week)}` : ''}`;
   return apiRequest<FamilySchedule>(`/api/v1/family/schedule?${query}`);

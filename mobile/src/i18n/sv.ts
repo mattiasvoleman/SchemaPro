@@ -73,6 +73,7 @@ export const sv = {
     emptyBody: 'Publicerade lektioner för de närmaste {count} dagarna visas här.',
     openA11y: 'Öppna {subject} för närvaro',
     loadError: 'Schemat gick inte att hämta.',
+    substitute: 'Vikarie',
     passTitle: 'Rastvakt',
     passCover: 'Vikarie',
     passHandedOver: 'Vikarie tar passet',
@@ -224,8 +225,6 @@ export const sv = {
   },
   studentSchedule: {
     title: 'Mitt schema',
-    empty_one: 'Inget nästa dag',
-    empty_other: 'Inget de närmaste {count} dagarna',
   },
   childSchedule: {
     title: 'Schema för {name}',
@@ -236,6 +235,8 @@ export const sv = {
     previousWeek: 'Föregående vecka',
     nextWeek: 'Nästa vecka',
     substitute: 'Vikarie',
+    topic: 'Ämne',
+    homework: 'Läxa',
     emptyToday: 'Inget på schemat i dag.',
     emptyDay: 'Inget på schemat.',
     emptyWeek: 'Inget på schemat den här veckan.',
