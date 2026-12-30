@@ -3,6 +3,7 @@
 import { Suspense, lazy, useMemo, useState } from "react";
 import { useLocale, useTranslations } from "next-intl";
 import { toast } from "sonner";
+import type { DayMoveStop } from "@/lib/day-move";
 import type { MessageLookup } from "@/lib/engine-message";
 import { savedToast } from "@/lib/staffing-warnings";
 import { chainLookup } from "@/lib/chain-lookup";
@@ -75,6 +76,7 @@ const MovePupilDialog = lazy(() =>
 
 /* Flytta lektionen (V1b), fetched on the first click; a chunk that does not arrive is said as the other dialogs' is, and asked for again on the next. */
 /* What stands against a moved lesson where it is: fetched only for a day that has one. */
+const ReinstateDialog = lazy(() => import("@/components/day-move/reinstate-dialog").then((module) => ({ default: module.ReinstateDialog })));
 const DayMoveStandingNote = lazy(() => import("@/components/day-move/day-move-standing").then((module) => ({ default: module.DayMoveStandingNote })));
 
 const lazyDayPlannerMove = () =>
@@ -95,6 +97,8 @@ export default function DayPlannerPage() {
   const tStatus = useTranslations("lessonStatus");
   const tDay = useTranslations("dayMove");
   // The lesson being moved for its day, and whether back to where it stood.
+  const [asking, setAsking] = useState<string | null>(null);
+  const [reinstating, setReinstating] = useState<{ lesson: DayLessonRow; stops: DayMoveStop[] } | null>(null);
   const [dayMoving, setDayMoving] = useState<{ lesson: DayLessonRow; back: boolean } | null>(null);
   const locale = useLocale();
 
@@ -208,12 +212,28 @@ export default function DayPlannerPage() {
     }
   };
 
-  const doReinstate = async (id: string) => {
+  // `shown`: what the reader has been told stands against it. The write answers what does when it is made, and the rest of that is said.
+  const writeReinstate = async (id: string, shown: DayMoveStop[]) => {
     try {
-      await reinstate.mutateAsync(id);
-      toast.success(t("reinstatedToast"));
+      const result = await reinstate.mutateAsync(id);
+      const stops = result?.stops ?? [];
+      if (stops.length === 0 || !(await import("@/lib/reinstate-clashes")).sayUnshownStops(tDay, stops, shown)) toast.success(t("reinstatedToast"));
     } catch (error) {
       toast.error(apiErrorText(error, tCommon));
+    } finally {
+      setReinstating(null);
+    }
+  };
+
+  // Asked before it is written: the class and the guardians are told the moment it is.
+  const doReinstate = async (lesson: DayLessonRow) => {
+    setAsking(lesson.id);
+    try {
+      const stops = await (await import("@/lib/reinstate-clashes")).stopsBeforeReinstating(lesson.id);
+      if (stops.length > 0) setReinstating({ lesson, stops });
+      else await writeReinstate(lesson.id, []);
+    } finally {
+      setAsking(null);
     }
   };
 
@@ -425,11 +445,11 @@ export default function DayPlannerPage() {
                         variant="outline"
                         size="sm"
                         aria-label={named(t("reinstateAction"), lesson)}
-                        onClick={() => doReinstate(lesson.id)}
-                        disabled={reinstate.isPending}
+                        onClick={() => doReinstate(lesson)}
+                        disabled={reinstate.isPending || asking !== null}
                         data-writes="DRIFT"
                       >
-                        {reinstate.isPending && reinstate.variables === lesson.id ? (
+                        {asking === lesson.id || (reinstate.isPending && reinstate.variables === lesson.id) ? (
                           <Loader2 className="animate-spin" />
                         ) : (
                           <RotateCcw />
@@ -444,6 +464,18 @@ export default function DayPlannerPage() {
           </TableBody>
         </TableCard>
       )}
+
+      {reinstating ? (
+        <Suspense fallback={null}>
+          <ReinstateDialog
+            lesson={lessonName(reinstating.lesson)}
+            stops={reinstating.stops}
+            loading={reinstate.isPending}
+            onConfirm={() => void writeReinstate(reinstating.lesson.id, reinstating.stops)}
+            onClose={() => setReinstating(null)}
+          />
+        </Suspense>
+      ) : null}
 
       {movingLesson ? (
         <Suspense fallback={null}>

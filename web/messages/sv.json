@@ -566,6 +566,13 @@
     "undo": "Ångra",
     "undone": "Lektionen står där den stod igen.",
     "undoBlocked": "Flytten kunde inte ångras.",
+    "reinstate": {
+      "title": "Återinsätta {lesson}?",
+      "body": "Något står emot lektionen där den ligger. Klassen och vårdnadshavarna får besked så snart den återinsätts.",
+      "confirm": "Återinsätt ändå",
+      "said": "Lektionen är återinsatt och krockar",
+      "saidMany": "{count, plural, one {# återinsatt lektion krockar} other {# återinsatta lektioner krockar}}"
+    },
     "stop": {
       "with": "{reason}: {subject} {className}, {start}–{end}",
       "TEACHER": "Läraren har en annan lektion då",

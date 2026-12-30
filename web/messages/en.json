@@ -566,6 +566,13 @@
     "undo": "Undo",
     "undone": "The lesson stands where it did again.",
     "undoBlocked": "The move could not be undone.",
+    "reinstate": {
+      "title": "Reinstate {lesson}?",
+      "body": "Something stands against the lesson where it is. The class and the guardians are told as soon as it is reinstated.",
+      "confirm": "Reinstate anyway",
+      "said": "The lesson is reinstated and clashes",
+      "saidMany": "{count, plural, one {# reinstated lesson clashes} other {# reinstated lessons clash}}"
+    },
     "stop": {
       "with": "{reason}: {subject} {className}, {start}–{end}",
       "TEACHER": "The teacher has another lesson then",

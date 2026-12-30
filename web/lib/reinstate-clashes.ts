@@ -1,0 +1,65 @@
+/**
+ * What a reinstated lesson meets. Reinstating is never refused, but it tells the class and the guardians at once, so Dagsplanering asks first. A module of its own, fetched at
+ * the click by Dagsplanering and the cover board: neither route carries the question before somebody asks it.
+ */
+
+import { toast } from "sonner";
+import type { useTranslations } from "next-intl";
+import { stopText } from "@/components/day-move/stop-text";
+import { api } from "@/lib/api";
+import type { DayMoveStop } from "@/lib/day-move";
+
+/** One lesson that something stands against where it is (POST /calendar-lessons/standing-stops answers no other). */
+export interface LessonStops {
+  lessonId: string;
+  status: "SCHEDULED" | "CANCELLED";
+  stops: DayMoveStop[];
+}
+
+type DayMoveWords = ReturnType<typeof useTranslations<"dayMove">>;
+
+// A bulk undo names up to 200 lessons and each is judged by itself, so they are asked a few at a time.
+const AT_A_TIME = 25;
+
+async function fetchStandingStops(lessonIds: readonly string[]): Promise<LessonStops[]> {
+  const found: LessonStops[] = [];
+  for (let at = 0; at < lessonIds.length; at += AT_A_TIME) {
+    found.push(...(await api.post<LessonStops[]>("/api/v1/calendar-lessons/standing-stops", { lessonIds: lessonIds.slice(at, at + AT_A_TIME) })));
+  }
+  return found;
+}
+
+const listed = (t: DayMoveWords, stops: readonly DayMoveStop[]): string => stops.map((stop) => stopText(t, stop)).join(" · ");
+
+/** The stops of one lesson before it is reinstated. None when the question cannot be asked: the reinstatement goes ahead, and its own answer says them. */
+export async function stopsBeforeReinstating(lessonId: string): Promise<DayMoveStop[]> {
+  try {
+    return (await fetchStandingStops([lessonId])).find((row) => row.lessonId === lessonId)?.stops ?? [];
+  } catch {
+    return [];
+  }
+}
+
+/** After the write: the stops it answered that nobody has been shown. True when there was something to say. */
+export function sayUnshownStops(t: DayMoveWords, answered: readonly DayMoveStop[], shown: readonly DayMoveStop[]): boolean {
+  const seen = new Set(shown.map((stop) => JSON.stringify(stop)));
+  const unshown = answered.filter((stop) => !seen.has(JSON.stringify(stop)));
+  if (unshown.length === 0) return false;
+  toast.warning(t("reinstate.said"), { description: listed(t, unshown), duration: 20_000 });
+  return true;
+}
+
+/** After an undo on the cover board has reinstated: what the lessons that go ahead again meet. A question that fails says nothing: the undo stands. */
+export async function sayReinstatedClashes(t: DayMoveWords, lessonIds: readonly string[], lessonText: (lessonId: string) => string): Promise<void> {
+  if (lessonIds.length === 0) return;
+  let rows: LessonStops[];
+  try {
+    rows = await fetchStandingStops(lessonIds);
+  } catch {
+    return;
+  }
+  // One that is still cancelled was not reinstated by the undo, and meets nobody.
+  const going = rows.filter((row) => row.status === "SCHEDULED");
+  if (going.length === 0) return;
+  toast.warning(t("reinstate.saidMany", { count: going.length }), { description: going.map((row) => `${lessonText(row.lessonId)}: ${listed(t, row.stops)}`).join(" — "), duration: 20_000 });
+}

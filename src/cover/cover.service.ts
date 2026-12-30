@@ -39,6 +39,7 @@ import {
   type PairRow,
 } from './cover-board';
 import { asDay, dayBounds, dayDate, schoolTimezone } from './cover-context';
+import { lockDaysOfCancelled } from '../calendar/day-lock';
 import {
   decisionsOn,
   lockAbsent,
@@ -445,6 +446,8 @@ export class CoverService {
           tx,
           decisions.flatMap((row) => row.removedTeachers.map((removed) => removed.teacherId)),
         );
+        // An undo of a cancellation reinstates, and the batch may span days.
+        await lockDaysOfCancelled(tx, lessonIds);
         // Undo is LIFO per lesson (COVER_UNDO_ORDER), and the board lists a
         // lesson's pairs by teacher, not by when they were decided: the
         // batch is taken newest first per lesson, read here under the locks.

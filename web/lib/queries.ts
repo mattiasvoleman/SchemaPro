@@ -9,6 +9,7 @@ import {
 } from "@tanstack/react-query";
 import { createClient } from "@/utils/supabase/client";
 import { ApiError, api } from "@/lib/api";
+import type { DayMoveStop } from "@/lib/day-move";
 import { sortByName, sortByPersonName } from "@/lib/sorting";
 import { STAFFING_KEYS } from "@/lib/staffing-keys";
 import { GUARDIAN_KEYS } from "@/lib/guardian-keys";
@@ -1341,7 +1342,8 @@ export function useLessonActions() {
     onSuccess: invalidate,
   });
   const reinstate = useMutation({
-    mutationFn: (id: string) => api.patch(`/api/v1/calendar-lessons/${id}/reinstate`, {}),
+    // `stops`: what the lesson meets now that it goes ahead again. Said, never refused.
+    mutationFn: (id: string) => api.patch<{ stops?: DayMoveStop[] }>(`/api/v1/calendar-lessons/${id}/reinstate`, {}),
     onSuccess: invalidate,
   });
   const substitute = useMutation({

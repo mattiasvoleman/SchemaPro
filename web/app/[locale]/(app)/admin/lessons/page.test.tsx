@@ -4,6 +4,7 @@ import { NextIntlClientProvider } from "next-intl";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { toast } from "sonner";
 import sv from "@/messages/sv.json";
+import { api } from "@/lib/api";
 import DayPlannerPage from "./page";
 
 Element.prototype.hasPointerCapture ??= () => false;
@@ -25,6 +26,7 @@ globalThis.ResizeObserver ??= class ResizeObserverStub {
 
 const cancel = vi.hoisted(() => vi.fn());
 const substitute = vi.hoisted(() => vi.fn());
+const reinstate = vi.hoisted(() => vi.fn());
 const state = vi.hoisted(() => ({
   asked: [] as string[],
   lessons: { data: undefined as unknown, isLoading: false, isError: false },
@@ -62,7 +64,7 @@ vi.mock("@/lib/queries", () => ({
   useRooms: () => ({ data: [], isError: false }),
   useLessonActions: () => ({
     cancel: { mutateAsync: cancel, isPending: false },
-    reinstate: { mutateAsync: vi.fn(), isPending: false },
+    reinstate: { mutateAsync: reinstate, isPending: false },
     substitute: { mutateAsync: substitute, isPending: false },
     changeRoom: { mutateAsync: vi.fn(), isPending: false },
   }),
@@ -200,6 +202,77 @@ describe("Dagsplanering", () => {
     state.lessons = { data: [{ ...LESSON, status: "CANCELLED" }], isLoading: false, isError: false };
     renderPage();
     expect(screen.getByRole("button", { name: "Återinsätt 08:00–09:00 Matematik 7A" })).toHaveAttribute("data-writes", "DRIFT");
+  });
+
+  describe("Återinsätt", () => {
+    const cancelledDay = () => {
+      state.lessons = { data: [{ ...LESSON, status: "CANCELLED" }], isLoading: false, isError: false };
+    };
+    const press = async (user: ReturnType<typeof userEvent.setup>) => user.click(screen.getByRole("button", { name: "Återinsätt 08:00–09:00 Matematik 7A" }));
+    const meets = (...kinds: string[]) => [{ lessonId: "cl-1", status: "CANCELLED", stops: kinds.map((kind) => ({ kind })) }];
+
+    beforeEach(() => {
+      reinstate.mockReset().mockResolvedValue({ stops: [] });
+      vi.mocked(toast.success).mockClear();
+      vi.mocked(toast.warning).mockClear();
+      cancelledDay();
+    });
+    afterEach(() => vi.restoreAllMocks());
+
+    it("asks what stands against the lesson, and writes at once when nothing does", async () => {
+      const post = vi.spyOn(api, "post").mockResolvedValue([]);
+      const user = userEvent.setup();
+      renderPage();
+      await press(user);
+      await waitFor(() => expect(reinstate).toHaveBeenCalledWith("cl-1"));
+      expect(post).toHaveBeenCalledWith("/api/v1/calendar-lessons/standing-stops", { lessonIds: ["cl-1"] });
+      expect(screen.queryByRole("dialog")).toBeNull();
+      await waitFor(() => expect(toast.success).toHaveBeenCalledWith("Lektionen återinsatt"));
+    });
+
+    it("asks the reader first when something does: Avbryt writes nothing, Återinsätt ändå writes", async () => {
+      vi.spyOn(api, "post").mockResolvedValue(meets("ROOM", "GROUP"));
+      reinstate.mockResolvedValue({ stops: [{ kind: "ROOM" }, { kind: "GROUP" }] });
+      const user = userEvent.setup();
+      renderPage();
+      await press(user);
+      const dialog = await screen.findByRole("dialog");
+      expect(dialog).toHaveTextContent("Återinsätta 08:00–09:00 Matematik 7A?");
+      expect(dialog).toHaveTextContent("Salen är upptagen då");
+      expect(dialog).toHaveTextContent("Klassen har en annan lektion då");
+      await user.click(within(dialog).getByRole("button", { name: "Avbryt" }));
+      expect(screen.queryByRole("dialog")).toBeNull();
+      expect(reinstate).not.toHaveBeenCalled();
+
+      await press(user);
+      await user.click(within(await screen.findByRole("dialog")).getByRole("button", { name: "Återinsätt ändå" }));
+      await waitFor(() => expect(reinstate).toHaveBeenCalledWith("cl-1"));
+      // What was shown is not said again.
+      await waitFor(() => expect(toast.success).toHaveBeenCalledWith("Lektionen återinsatt"));
+      expect(toast.warning).not.toHaveBeenCalled();
+      await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    });
+
+    it("goes ahead when the question cannot be asked, and says what the write answered", async () => {
+      vi.spyOn(api, "post").mockRejectedValue(new Error("offline"));
+      reinstate.mockResolvedValue({ stops: [{ kind: "TEACHER" }] });
+      const user = userEvent.setup();
+      renderPage();
+      await press(user);
+      await waitFor(() => expect(toast.warning).toHaveBeenCalledWith("Lektionen är återinsatt och krockar", expect.objectContaining({ description: "Läraren har en annan lektion då" })));
+      expect(screen.queryByRole("dialog")).toBeNull();
+      expect(toast.success).not.toHaveBeenCalled();
+    });
+
+    it("says only what has come to stand against it since it asked", async () => {
+      vi.spyOn(api, "post").mockResolvedValue(meets("ROOM"));
+      reinstate.mockResolvedValue({ stops: [{ kind: "ROOM" }, { kind: "BOOKING" }] });
+      const user = userEvent.setup();
+      renderPage();
+      await press(user);
+      await user.click(within(await screen.findByRole("dialog")).getByRole("button", { name: "Återinsätt ändå" }));
+      await waitFor(() => expect(toast.warning).toHaveBeenCalledWith("Lektionen är återinsatt och krockar", expect.objectContaining({ description: "Salen är bokad då" })));
+    });
   });
 
   it("says every warning a vikarie can get in Swedish, the cover's own as well as the engine's", async () => {

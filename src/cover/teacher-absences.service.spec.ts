@@ -339,6 +339,11 @@ describe('TeacherAbsencesService', () => {
       const before = sent.slice(0, lesson);
       expect(before.every((statement) => statement.sql.includes('cover-teacher'))).toBe(true);
       expect(before.map((statement) => statement.values[0])).toEqual([LOW, ME]);
+      // After the lessons' rows, whoever an undo could put back as the rows now say, and only then the days it could reinstate on, all at once (day-lock.ts): no teacher's lock is first
+      // taken after a day's.
+      expect(sent.slice(lesson + 1, lesson + 3).map((statement) => statement.values[0])).toEqual([LOW, ME]);
+      expect(sent[lesson + 3]!.sql).toContain("'day-move:'");
+      expect(sent[lesson + 3]!.values).toEqual([['l-ahead']]);
     });
 
     it.each([

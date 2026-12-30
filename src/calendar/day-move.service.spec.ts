@@ -4,6 +4,7 @@ import { lessonState } from '../class-teacher/class-teacher-engine';
 import type { PrismaService } from '../database/prisma.service';
 import type { NotificationsService } from '../notifications/notifications.service';
 import type { RealtimeService } from '../realtime/realtime.service';
+import { notActivated, rostersOfYear } from '../year-rollover/projected-rosters';
 import type { CalendarLessonsService } from './calendar-lessons.service';
 import { judgeDayMove, readMovingLesson, type DayMoveVerdict, type MovingLesson } from './day-move-rules';
 import { DayMoveService } from './day-move.service';
@@ -11,7 +12,7 @@ import type { DayMoveDto } from './dto/day-move.dto';
 import type { MasterLessonsService } from './master-lessons.service';
 
 jest.mock('../class-teacher/class-teacher-engine', () => ({ lessonState: jest.fn() }));
-jest.mock('../year-rollover/projected-rosters', () => ({ rostersOfYear: jest.fn().mockResolvedValue({ kind: 'CURRENT' }) }));
+jest.mock('../year-rollover/projected-rosters', () => ({ ...jest.requireActual<object>('../year-rollover/projected-rosters'), rostersOfYear: jest.fn().mockResolvedValue({ kind: 'CURRENT' }) }));
 jest.mock('./day-move-rules', () => ({ ...jest.requireActual<object>('./day-move-rules'), judgeDayMove: jest.fn(), readMovingLesson: jest.fn() }));
 
 const SCHOOL = '33333333-3333-4333-8333-333333333333';
@@ -90,7 +91,14 @@ function setup(over: { lesson?: MovingLesson | null; verdict?: DayMoveVerdict; v
   tx.room!.findUnique!.mockResolvedValue({ id: 'room-2' });
   tx.academicYear!.findUnique!.mockResolvedValue({ gradeNumbering: 'NIOARIG' });
   tx.calendarLesson!.findUniqueOrThrow!.mockResolvedValue(row);
-  const dated = { moveIn: jest.fn().mockResolvedValue(undefined) };
+  const dated = {
+    moveIn: jest.fn().mockResolvedValue(undefined),
+    // The write's own is the day operations'; here only that it asks the judge in its transaction and answers what the judge said.
+    reinstate: jest.fn(async (id: string, _user: unknown, judge: (client: TxMock) => Promise<unknown>) => {
+      const stops = await judge(tx);
+      return { id, status: 'SCHEDULED', note: null, ...(stops ? { stops } : {}) };
+    }),
+  };
   const notifications = { recipientsForLessons: jest.fn().mockResolvedValue(['pupil-1', 'guardian-1']), notifyUsers: jest.fn().mockResolvedValue(3) };
   const realtime = { notifyCoverBoardChanged: jest.fn(), notifyLessonChanged: jest.fn().mockResolvedValue(undefined) };
   const service = new DayMoveService(
@@ -104,7 +112,7 @@ function setup(over: { lesson?: MovingLesson | null; verdict?: DayMoveVerdict; v
   const preview = (dto: Partial<typeof to> = {}) => service.preview('lesson-1', { ...to, ...dto }, user);
   const move = (dto: Partial<DayMoveDto> = {}) => service.move('lesson-1', { ...to, version: 'v1', ...dto }, user);
   const standingOf = (date: string) => service.standing(date, user);
-  return { tx, order, dated, notifications, realtime, preview, move, standing: standingOf };
+  return { tx, order, dated, notifications, realtime, preview, move, standing: standingOf, service, user };
 }
 
 const codeOf = async (promise: Promise<unknown>): Promise<{ status: number; code?: string; params?: unknown }> => {
@@ -338,5 +346,76 @@ describe('DayMoveService.standing', () => {
 
     expect(world.tx.calendarLesson!.findMany).toHaveBeenCalledTimes(1);
     expect(judgeDayMove).not.toHaveBeenCalled();
+  });
+});
+
+// *Återinsätt* asks the same judge about a lesson where it stands: before the write, and behind the day's lock in the write's own transaction.
+describe('DayMoveService.standingStops and reinstate', () => {
+  const now = Date.now();
+  const lessons: Record<string, MovingLesson | null> = {
+    'lesson-1': standing(),
+    'lesson-2': standing({ id: 'lesson-2', academicYearId: 'year-2', status: 'CANCELLED', date: '2099-03-26' }),
+    // Begun and not ended: it can still be reinstated, so it is still asked about.
+    going: standing({ id: 'going', startsAt: new Date(now - 600_000), endsAt: new Date(now + 600_000) }),
+    ended: standing({ id: 'ended', startsAt: new Date(now - 7_200_000), endsAt: new Date(now - 3_600_000) }),
+    elsewhere: standing({ id: 'elsewhere', schoolId: '44444444-4444-4444-8444-444444444444' }),
+    gone: null,
+  };
+  const asked = () => jest.mocked(readMovingLesson).mockImplementation(async (_tx, id) => lessons[id]!);
+  const judged = () => jest.mocked(judgeDayMove).mock.calls.map((call) => call[2].id);
+
+  it('answers the lessons something stands against, with their status, and asks about none that has ended, is another school’s or is gone', async () => {
+    const world = setup();
+    asked();
+    jest.mocked(judgeDayMove).mockImplementation(async (_tx, _context, lesson) => (lesson.id === 'lesson-1' ? clear : { stops: [{ kind: 'ROOM' }], rules: ['FRAME'], notices: ['BECOMES_OPEN'] }));
+
+    await expect(world.service.standingStops(['lesson-1', 'lesson-2', 'going', 'ended', 'elsewhere', 'gone'], world.user)).resolves.toEqual([
+      { lessonId: 'lesson-2', status: 'CANCELLED', stops: [{ kind: 'ROOM' }] },
+      { lessonId: 'going', status: 'SCHEDULED', stops: [{ kind: 'ROOM' }] },
+    ]);
+
+    expect(judged()).toEqual(['lesson-1', 'lesson-2', 'going']);
+    expect(jest.mocked(judgeDayMove).mock.calls[0]![3]).toEqual({ date: '2099-03-24', startTime: '10:00', endTime: '11:00', roomId: 'room-1' });
+    expect(world.tx.$executeRaw).not.toHaveBeenCalled();
+  });
+
+  it('reads each date’s lessons once and each year’s pupils once, and leaves the lesson asked about out of its own date', async () => {
+    const world = setup();
+    asked();
+    world.tx.calendarLesson!.findMany!.mockResolvedValue([{ id: 'lesson-1' }, { id: 'other' }]);
+
+    await world.service.standingStops(['lesson-1', 'lesson-2'], world.user);
+
+    const reads = jest.mocked(judgeDayMove).mock.calls[0]![4]!;
+    await expect(reads.lessonsOfDate('2099-03-24', 'lesson-1')).resolves.toEqual([{ id: 'other' }]);
+    await expect(reads.lessonsOfDate('2099-03-24', 'lesson-2')).resolves.toEqual([{ id: 'lesson-1' }, { id: 'other' }]);
+    await reads.lessonsOfDate('2099-03-26', 'lesson-2');
+    expect(world.tx.calendarLesson!.findMany!.mock.calls.map((call) => call[0].where)).toEqual([
+      { schoolId: SCHOOL, date: at('2099-03-24', '00:00'), status: { in: ['SCHEDULED', 'COMPLETED'] } },
+      { schoolId: SCHOOL, date: at('2099-03-26', '00:00'), status: { in: ['SCHEDULED', 'COMPLETED'] } },
+    ]);
+    expect(world.tx.academicYear!.findUnique!.mock.calls.map((call) => call[0].where.id)).toEqual(['year-1', 'year-2']);
+  });
+
+  it('reinstates through the day operations’ write, which is handed the judge of that one lesson', async () => {
+    const world = setup();
+    asked();
+    jest.mocked(judgeDayMove).mockResolvedValueOnce({ stops: [{ kind: 'TEACHER' }], rules: [], notices: [] }).mockResolvedValueOnce(clear);
+
+    await expect(world.service.reinstate('lesson-1', world.user)).resolves.toMatchObject({ id: 'lesson-1', stops: [{ kind: 'TEACHER' }] });
+    await expect(world.service.reinstate('lesson-1', world.user)).resolves.toMatchObject({ stops: [] });
+
+    expect(world.dated.reinstate).toHaveBeenCalledWith('lesson-1', world.user, expect.any(Function));
+    expect(judged()).toEqual(['lesson-1', 'lesson-1']);
+  });
+
+  it('reinstates in a year whose class lists cannot be counted yet, and says nothing of it; another refusal is not swallowed', async () => {
+    const world = setup();
+    asked();
+    jest.mocked(rostersOfYear).mockRejectedValueOnce(notActivated('2101/2102', '2100/2101'));
+    await expect(world.service.reinstate('lesson-1', world.user)).resolves.not.toHaveProperty('stops');
+
+    jest.mocked(rostersOfYear).mockRejectedValueOnce(new ConflictException({ message: 'Something else.', code: 'SOMETHING_ELSE' }));
+    await expect(world.service.reinstate('lesson-1', world.user)).rejects.toThrow(ConflictException);
   });
 });

@@ -16,6 +16,11 @@
 //   dm-l  en dag utanför läsåret vägras, och läsårets sista dag går
 //   dm-m  ordinarie lärare som ett vikariebeslut tagit av passet och som är upptagen på den nya tiden sägs, och då kan beslutet verkligen inte ångras; rastvakt sägs
 //   dm-n  två flyttar till samma tid och sal som båda prövas innan någon skrivit: dagslåset avgör, en går
+//   dm-o  Byt sal mot en flytt till samma sal och timme: en går
+//   dm-p  en återinsättning som tagit dagen först: flytten dit vägras
+//   dm-q  flerdagslåset (lockDaysOfCancelled) tar samma lås som flyttens, och bara för inställda pass
+//   dm-r  en flytt som tagit dagen först: återinsättningen går och svaret säger hindret; frågan före skrivningen säger det, och en annan skola får inget svar
+//   dm-s  två gemensamma Ångra över samma två dagar i motsatt ordning går båda
 //
 // Körs som de andra: DATABASE_URL (app_authenticated) och PROBE_OWNER_URL (ägaren). Skapar egna skolor (probe-dagsflytt-*) och en huvudman, och tar bort dem.
 import { strict as assert } from 'node:assert';
@@ -26,6 +31,7 @@ import { Role } from '../../src/auth/enums/role.enum';
 import type { AuthenticatedUser } from '../../src/auth/interfaces/authenticated-user.interface';
 import { CalendarLessonsService } from '../../src/calendar/calendar-lessons.service';
 import { CalendarService } from '../../src/calendar/calendar.service';
+import { lockDayMoves, lockDaysOfCancelled } from '../../src/calendar/day-lock';
 import { DayMoveService } from '../../src/calendar/day-move.service';
 import type { ExemptableRule } from '../../src/calendar/lesson-exemption';
 import { MasterLessonsService } from '../../src/calendar/master-lessons.service';
@@ -609,6 +615,154 @@ async function followUpScenarios(services: Services): Promise<void> {
   });
 }
 
+/**
+ * Starts `first`, then `second`, with no row of the lessons writable, and lets them go when both are waiting: each has read and locked as far as it can, and neither has written.
+ * What happens then is decided by the locks they took.
+ */
+async function race<A, B>(owner: PrismaClient, first: () => Promise<A>, second: () => Promise<B>): Promise<[PromiseSettledResult<A>, PromiseSettledResult<B>]> {
+  let taken!: () => void;
+  let release!: () => void;
+  const held = new Promise<void>((resolve) => (release = resolve));
+  const holding = new Promise<void>((resolve) => (taken = resolve));
+  // Reads and row locks go through a SHARE lock on the table; writes wait.
+  const holder = owner.$transaction(
+    async (tx) => {
+      await tx.$executeRawUnsafe('LOCK TABLE "CalendarLessons" IN SHARE MODE');
+      taken();
+      await held;
+    },
+    { timeout: 30_000 },
+  );
+  await holding;
+  const waiting = async (count: number) => {
+    let found = 0;
+    for (let turn = 0; turn < 100 && found < count; turn += 1) {
+      await new Promise((resolve) => setTimeout(resolve, 50));
+      const [row] = await owner.$queryRaw<Array<{ waiting: number }>>`SELECT count(*)::int AS waiting FROM pg_stat_activity WHERE datname = current_database() AND wait_event_type = 'Lock'`;
+      found = row!.waiting;
+    }
+    return found;
+  };
+  const one = Promise.allSettled([first()]);
+  const firstWaits = await waiting(1);
+  const two = Promise.allSettled([second()]);
+  const bothWait = await waiting(2);
+  release();
+  await holder;
+  const results: [PromiseSettledResult<A>, PromiseSettledResult<B>] = [(await one)[0]!, (await two)[0]!];
+  assert.deepEqual([firstWaits, bothWait], [1, 2], 'both were waiting before anything was written');
+  return results;
+}
+
+async function dayLockScenarios(services: Services): Promise<void> {
+  const { owner, calendarLessons, moves } = services;
+  const monday: Place = { day: 1, start: '09:00', end: '10:00', room: 'R3' };
+
+  await check('dm-o: Byt sal mot en flytt till samma sal och timme: en går', async () => {
+    const s = await smallSchool(services, 'o');
+    const [mover, roomed] = [await s.passId(0), await s.passId(1)];
+    await s.move(roomed, { ...monday, room: 'R2' });
+    const { version } = await s.ask(mover, monday);
+    const results = await race(
+      owner,
+      () => moves.move(mover, { ...s.target(monday), version }, s.admin),
+      () => calendarLessons.changeRoom(roomed, { roomId: s.rooms['R3']! }, s.admin),
+    );
+    assert.deepEqual(results.map((result) => result.status).sort(), ['fulfilled', 'rejected'], JSON.stringify(results));
+    assert.equal(await owner.calendarLesson.count({ where: { roomId: s.rooms['R3']!, date: day(dateOf(1, 1)), status: 'SCHEDULED' } }), 1);
+  });
+
+  await check('dm-p: en återinsättning som tagit dagen först: flytten dit vägras', async () => {
+    const s = await smallSchool(services, 'p');
+    const [mover, cancelled] = [await s.passId(0), await s.passId(1)];
+    await s.move(cancelled, monday);
+    await calendarLessons.cancel(cancelled, { cause: 'MANUAL' } as never, s.admin);
+    const { version } = await s.ask(mover, monday);
+    const [reinstated, moved] = await race(
+      owner,
+      () => calendarLessons.reinstate(cancelled, s.admin),
+      () => moves.move(mover, { ...s.target(monday), version }, s.admin),
+    );
+    assert.equal(reinstated.status, 'fulfilled', JSON.stringify(reinstated));
+    assert.equal(moved.status, 'rejected', JSON.stringify(moved));
+    assert.equal(await refusedWith(Promise.reject((moved as PromiseRejectedResult).reason)), 'DAY_MOVE_TIME_TAKEN');
+    assert.equal(await owner.calendarLesson.count({ where: { roomId: s.rooms['R3']!, date: day(dateOf(1, 1)), status: 'SCHEDULED' } }), 1);
+  });
+
+  await check('dm-q: flerdagslåset tar samma lås som flyttens, och bara för inställda pass', async () => {
+    const s = await smallSchool(services, 'q');
+    const [cancelled, standing] = [await s.passId(0), await s.passId(1)];
+    await calendarLessons.cancel(cancelled, { cause: 'MANUAL' } as never, s.admin);
+    const taken = async (lessonId: string, date: string) =>
+      owner.$transaction(async (tx) => {
+        await lockDayMoves(tx as never, s.S, date);
+        return owner.$transaction(async (other) => {
+          await other.$executeRawUnsafe(`SET LOCAL lock_timeout = '300ms'`);
+          try {
+            await lockDaysOfCancelled(other as never, [lessonId]);
+          } catch (error) {
+            assert.match(String((error as Error).message), /lock timeout|55P03/);
+            return false;
+          }
+          return true;
+        });
+      });
+    assert.equal(await taken(cancelled, dateOf(2, 1)), false, 'the cancelled lesson’s day is the move’s own lock');
+    assert.equal(await taken(standing, dateOf(3, 1)), true, 'a lesson that is not cancelled takes no day');
+  });
+
+  await check('dm-r: en flytt som tagit dagen först: återinsättningen går och säger att salen är upptagen', async () => {
+    const s = await smallSchool(services, 'r');
+    const other = await smallSchool(services, 'r2');
+    const [mover, cancelled] = [await s.passId(0), await s.passId(1)];
+    await s.move(cancelled, monday);
+    await calendarLessons.cancel(cancelled, { cause: 'MANUAL' } as never, s.admin);
+    assert.deepEqual(await moves.standingStops([cancelled], s.admin), [], 'nothing stands against it yet');
+    const { version } = await s.ask(mover, monday);
+    const [moved, reinstated] = await race(
+      owner,
+      () => moves.move(mover, { ...s.target(monday), version }, s.admin),
+      () => moves.reinstate(cancelled, s.admin),
+    );
+    assert.equal(moved.status, 'fulfilled', JSON.stringify(moved));
+    assert.equal(reinstated.status, 'fulfilled', JSON.stringify(reinstated));
+    const answer = (reinstated as PromiseFulfilledResult<Awaited<ReturnType<typeof moves.reinstate>>>).value;
+    assert.deepEqual([answer.status, answer.stops?.map((stop) => stop.kind)], ['SCHEDULED', ['ROOM']]);
+    const standing = await moves.standingStops([cancelled, mover], s.admin);
+    assert.deepEqual(standing.map((row) => [row.lessonId, row.status, row.stops.map((stop) => stop.kind)]), [[cancelled, 'SCHEDULED', ['ROOM']], [mover, 'SCHEDULED', ['ROOM']]]);
+    await calendarLessons.cancel(cancelled, { cause: 'MANUAL' } as never, s.admin);
+    assert.deepEqual((await moves.standingStops([cancelled], s.admin)).map((row) => [row.status, row.stops.map((stop) => stop.kind)]), [['CANCELLED', ['ROOM']]], 'asked before it is reinstated');
+    assert.deepEqual(await moves.standingStops([cancelled], other.admin), [], 'another school is answered nothing');
+  });
+
+  await check('dm-s: två gemensamma Ångra över samma två dagar i motsatt ordning går båda', async () => {
+    const s = await smallSchool(services, 's');
+    // B's Wednesday lesson is put on A's Tuesdays, so that the two teachers' cancellations lie on the same two days. Each is away for their own lesson alone: an absence over
+    // the other's lesson would have both bulks queue on that teacher's lock before either reaches a day.
+    const items: Record<string, Array<{ lessonId: string; absenceId: string; expected: string }>> = { A: [], B: [] };
+    for (const week of [1, 2]) {
+      const tuesday = dateOf(2, week);
+      const [a, b] = [await s.passId(0, week), await s.passId(1, week)];
+      const row = await s.pass(b);
+      const back = (value: Date) => new Date(value.getTime() - 24 * 3600 * 1000);
+      await owner.calendarLesson.update({ where: { id: b }, data: { date: day(tuesday), startsAt: back(row.startsAt), endsAt: back(row.endsAt) } });
+      for (const [teacher, lessonId] of [['A', a], ['B', b]] as const) {
+        const { startsAt, endsAt } = await s.pass(lessonId);
+        const absence = await owner.teacherAbsence.create({ data: { schoolId: s.S, userId: s.id[teacher]!, startsAt, endsAt } });
+        await services.cover.decide(lessonId, { absenceId: absence.id, kind: 'CANCELLED', expected: 'OPEN' } as never, s.admin);
+        items[teacher]!.push({ lessonId, absenceId: absence.id, expected: 'CANCELLED' });
+      }
+    }
+    const results = await race(
+      owner,
+      () => services.cover.bulk({ action: 'UNDO', items: items['A']! } as never, s.admin),
+      () => services.cover.bulk({ action: 'UNDO', items: [...items['B']!].reverse() } as never, s.admin),
+    );
+    assert.deepEqual(results.map((result) => result.status), ['fulfilled', 'fulfilled'], String((results.find((result) => result.status === 'rejected') as PromiseRejectedResult | undefined)?.reason));
+    assert.equal(await owner.calendarLesson.count({ where: { id: { in: [...items['A']!, ...items['B']!].map((item) => item.lessonId) }, status: 'SCHEDULED' } }), 4);
+  });
+}
+
 async function main(): Promise<void> {
   const owner = new PrismaClient({ adapter: createPgAdapter(required('PROBE_OWNER_URL')) });
   const api = new PrismaService();
@@ -641,6 +795,7 @@ async function main(): Promise<void> {
     await scenarios(services);
     await standingScenario(services);
     await followUpScenarios(services);
+    await dayLockScenarios(services);
   } finally {
     await sweep();
     await owner.$disconnect();
