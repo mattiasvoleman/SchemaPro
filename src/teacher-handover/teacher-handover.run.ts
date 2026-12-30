@@ -126,6 +126,8 @@ export const ROW_SELECT = {
   studentGroupId: true,
   teachers: { select: { teacherId: true, role: true } },
   _count: { select: { attendanceRecords: true } },
+  // What a locked pass keeps of its lesson's teachers (held-passes.ts): it moves with what a step writes on the pass.
+  teachersWhenLeft: true,
 } as const;
 
 /** The rows held in id order before they are read for writing: a register saved and a vikarie booked meanwhile are what is then judged. */

@@ -14,6 +14,7 @@ import { coTeacherOf, writeCollectedTeachers, type TeacherWrites } from '../cale
 import { keptOffRows } from '../cover/cover-decisions';
 import { holdRowsForCarry, readRowsAhead } from '../calendar/hold-lesson-rows';
 import { isoWeekday } from '../calendar/publish-days';
+import { setKeptTeachers } from './held-passes';
 import type { GateEntry } from './publication-gates';
 import { effectiveSegments, type ValiditySegment } from './publication-validity';
 import { decidePendingRows, matchPendingRows, type PendingRow } from './pending-rows';
@@ -844,6 +845,25 @@ export async function adoptedRowsFollowTheirLesson(
            AND c."startsAt" > ${window.now}
            AND NOT EXISTS (SELECT 1 FROM "AttendanceRecords" a WHERE a."calendarLessonId" = c."id")
       `),
+    ),
+  );
+  // A cancelled pass is locked and keeps its lesson's teachers (held-passes.ts). Written above, it keeps the lesson's new ones for those roles, or its release would follow
+  // from a teacher it no longer has. The same passes as above: ahead, without a register, without a vikarie.
+  await inChunks([...new Set([...teacher, ...coTeacher])], (chunk) =>
+    withoutNestedLoops(tx, () =>
+      setKeptTeachers(
+        tx,
+        chunk.map((item) => ({
+          id: item.id,
+          lead: item.was.teacherId === item.now.teacherId ? undefined : item.now.teacherId,
+          co: item.was.coTeacherId === item.now.coTeacherId ? undefined : item.now.coTeacherId,
+          wasLead: item.was.teacherId,
+          wasCo: item.was.coTeacherId,
+        })),
+        Prisma.sql`AND c."startsAt" > ${window.now}
+          AND NOT EXISTS (SELECT 1 FROM "AttendanceRecords" a WHERE a."calendarLessonId" = c."id")
+          AND NOT EXISTS (SELECT 1 FROM "CalendarLessonTeachers" s WHERE s."calendarLessonId" = c."id" AND s."role" = 'SUBSTITUTE')`,
+      ),
     ),
   );
 }

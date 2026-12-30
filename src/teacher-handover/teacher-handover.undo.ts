@@ -7,6 +7,7 @@ import type { LessonShare } from '../common/lesson-shares';
 import { TEACHER_HANDOVER_PERSON_GONE } from '../common/problems';
 import { keptOffRows } from '../cover/cover-decisions';
 import { lockApplyYearKey } from '../optimization/regeneration-lock';
+import { rememberLessonTeachers, setKeptTeachers, type KeptChange } from '../publication/held-passes';
 import { carryPlacementTeachers, type PostTeachersChange } from '../requirement-placements/placement-teachers';
 import { clearShares, insertShares, lockPostsForShares, SHARE_SELECT } from '../resources/requirement-shares';
 import { takeBackReleasesAfterHandChange } from '../staffing/engine-release-handover';
@@ -49,6 +50,8 @@ interface RowItemWrote {
   g: number;
   b: RowRoles;
   a: RowRoles;
+  /** Where the two stood in what the locked pass kept of its lesson, when the step moved it. */
+  k?: LessonRoles;
   u?: boolean;
 }
 
@@ -208,7 +211,7 @@ async function undoRows(tx: PrismaClient, run: HandoverRun, g: number, items: It
   await holdRows(tx, ids);
   const rows = new Map((await tx.calendarLesson.findMany({ where: { id: { in: ids } }, select: ROW_SELECT })).map((row) => [row.id, row]));
   const now = new Date();
-  const back: { id: string; roles: RowRoles }[] = [];
+  const back: { id: string; roles: RowRoles; k?: LessonRoles }[] = [];
   for (const item of written) {
     const row = rows.get(item.id);
     if (!row) continue;
@@ -216,12 +219,24 @@ async function undoRows(tx: PrismaClient, run: HandoverRun, g: number, items: It
     else if (!sameRoles(rowRolesOf(row.teachers, run.fromId, run.toId), item.wrote.a)) items.push(left(row.id, 'ROW_CHANGED', g));
     else if (takenByAnother(row.teachers, item.wrote, run)) items.push(left(row.id, 'ROW_CHANGED', g));
     else {
-      back.push({ id: row.id, roles: item.wrote.b });
+      back.push({ id: row.id, roles: item.wrote.b, ...(item.wrote.k ? { k: item.wrote.k } : {}) });
       if (row.masterLessonId !== null) reached.add(row.masterLessonId);
     }
   }
+  // A vikarie put back where the step made them ordinary locks the pass again: it keeps what its lesson has now, and that is then moved back with the rest (held-passes.ts).
+  await rememberLessonTeachers(tx, back.filter((row) => row.roles.to === 'SUBSTITUTE').map((row) => row.id));
   await writeRowRoles(tx, run, back);
+  await setKeptTeachers(tx, keptPutBack(back, run));
   return reached;
+}
+
+/** What the locked passes among those put back keep again: the leaver and the successor where each stood in it before the step; a place neither stood in is left as it is. */
+export function keptPutBack(back: ReadonlyArray<{ id: string; k?: LessonRoles }>, run: Pick<HandoverRun, 'fromId' | 'toId'>): KeptChange[] {
+  return back.flatMap(({ id, k }) => {
+    if (!k) return [];
+    const person = (place: 'LEAD' | 'CO') => (k.from === place ? run.fromId : k.to === place ? run.toId : undefined);
+    return [{ id, lead: person('LEAD'), co: person('CO') }];
+  });
 }
 
 // --------------------------------------------------------------------------------------------------------------------- Direkt, after a publication

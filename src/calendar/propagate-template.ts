@@ -18,6 +18,7 @@ import {
   coTeacherChanged,
   coTeacherOf,
   followsNothing,
+  keptTeachersJson,
   NOBODY_AWAY,
   putsSomebody,
   teacherFollow,
@@ -565,6 +566,8 @@ interface RowWrite {
   followsRoom: boolean;
   /** 'publish': the row lands on a closure of the teacher or the room, and is written CANCELLED. */
   closure: 'teacher' | 'room' | null;
+  /** 'publish': so it stops following its lesson, and keeps what the teachers are now (held-passes.ts). Not a row a vikarie holds: that one stopped before. */
+  keeps: boolean;
 }
 
 /** A set statement over this many rows: a lesson has a few dozen rows a year, so this is a bound that is never reached, not a batch size. */
@@ -622,7 +625,7 @@ function takenDays(rows: readonly AheadRow[], days: readonly string[], away: rea
 async function writeRows(
   tx: PrismaClient,
   rows: readonly RowWrite[],
-  mode: { kind: 'update'; roomId: string | null; keepRooms: boolean } | { kind: 'publish'; roomId: string | null },
+  mode: { kind: 'update'; roomId: string | null; keepRooms: boolean } | { kind: 'publish'; roomId: string | null; kept: string },
 ): Promise<void> {
   const stamp = new Date().toISOString();
   for (let from = 0; from < rows.length; from += WRITE_CHUNK) {
@@ -651,9 +654,10 @@ async function writeRows(
              "status" = CASE WHEN v."cause" IS NULL THEN c."status" ELSE 'CANCELLED'::"LessonStatus" END,
              "note" = CASE WHEN v."cause" IS NULL THEN c."note" ELSE v."note" END,
              "cancelCause" = CASE WHEN v."cause" IS NULL THEN c."cancelCause" ELSE v."cause"::"LessonCancelCause" END,
+             "teachersWhenLeft" = CASE WHEN v."keeps" THEN ${mode.kept}::jsonb ELSE c."teachersWhenLeft" END,
              "updatedAt" = ${stamp}::timestamptz
-        FROM unnest(${ids}::uuid[], ${dates}::date[], ${starts}::timestamptz[], ${ends}::timestamptz[], ${follows}::boolean[], ${causes}::text[], ${notes}::text[])
-             AS v("id", "date", "startsAt", "endsAt", "follows", "cause", "note")
+        FROM unnest(${ids}::uuid[], ${dates}::date[], ${starts}::timestamptz[], ${ends}::timestamptz[], ${follows}::boolean[], ${causes}::text[], ${notes}::text[], ${chunk.map((row) => row.keeps)}::boolean[])
+             AS v("id", "date", "startsAt", "endsAt", "follows", "cause", "note", "keeps")
        WHERE c."id" = ANY(${ids}::uuid[]) AND c."id" = v."id"
     `);
   }
@@ -819,7 +823,7 @@ export async function propagateTemplateChange(
         const row = calendarLesson as { startsAt?: Date; endsAt?: Date };
         if (row.startsAt?.getTime() === startsAt.getTime() && row.endsAt?.getTime() === endsAt.getTime()) continue;
       }
-      writes.push({ id: calendarLesson.id, date: dateString, from: fromString, startsAt, endsAt, followsRoom: true, closure: null });
+      writes.push({ id: calendarLesson.id, date: dateString, from: fromString, startsAt, endsAt, followsRoom: true, closure: null, keeps: false });
       moved++;
       continue;
     }
@@ -851,7 +855,7 @@ export async function propagateTemplateChange(
     }
 
     const followsRoom = row.roomId === (before.roomId ?? null);
-    writes.push({ id: row.id, date: dateString, from: fromString, startsAt, endsAt, followsRoom, closure });
+    writes.push({ id: row.id, date: dateString, from: fromString, startsAt, endsAt, followsRoom, closure, keeps: closure !== null && !row.teachers.some((teacher) => teacher.role === 'SUBSTITUTE') });
     moved++;
     movedIds.push(row.id);
     if (closure !== null) cancelled++;
@@ -929,7 +933,7 @@ export async function propagateTemplateChange(
 
   // The rows, in set statements (the number of statements does not depend on the number of rows).
   if (writes.length > 0) {
-    await writeRows(tx, writes, publishing ? { kind: 'publish', roomId: after.roomId } : { kind: 'update', roomId: after.roomId, keepRooms: options.onlyDrift === true });
+    await writeRows(tx, writes, publishing ? { kind: 'publish', roomId: after.roomId, kept: keptTeachersJson(after) } : { kind: 'update', roomId: after.roomId, keepRooms: options.onlyDrift === true });
   }
   let leftOpen = 0;
   if (publishing) {

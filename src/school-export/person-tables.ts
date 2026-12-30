@@ -232,6 +232,9 @@ export const SUBJECT_ACCESS: Readonly<Record<string, PersonTableDecision>> = {
   TeacherPublicLabels: dump(['userId']),
   AvailabilityConstraints: dump(['userId']),
   CalendarLessonTeachers: dump(['teacherId']),
+  // What a pass that stopped following its lesson keeps of the lesson's teachers (held-passes.ts): no key and no person column, the two ids in json. The pass is the lesson the
+  // teacher had, so their extract has it, with a colleague's id written as "(annan person)". Emptied as the pass follows again, and of a person who is deleted.
+  CalendarLessons: dump([], 'PEOPLE', [], ['teachersWhenLeft']),
   TeachingRequirements: dump(['teacherId', 'coTeacherId']),
   TeachingRequirementShares: dump(['teacherId']),
   // Förlägg delade lektioner (20270208090000): the lessons placed as the teacher's, at the day, time and room the school chose.
@@ -434,6 +437,7 @@ export const WITHOUT_KEY: Readonly<Record<string, readonly string[]>> = {
  * exists and is json.
  */
 export const NAMED_IN_JSON: Readonly<Record<string, readonly string[]>> = {
+  CalendarLessons: ['teachersWhenLeft'],
   ScheduleCandidates: ['conflicts', 'notes', 'deviations', 'errorParams'],
 };
 

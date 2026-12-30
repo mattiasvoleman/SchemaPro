@@ -42,6 +42,7 @@ import type { AssignStore } from './assign-store';
 import { scopeOf } from './lesson-roster';
 import { sharedRoomTakes } from './shared-room-day';
 import { lessonEmail, type LessonNoticeType } from './lesson-notices';
+import { followReleasedPasses, rememberLessonTeachers } from '../publication/held-passes';
 import type {
   AssignSubstituteDto,
   CancelLessonDto,
@@ -305,10 +306,14 @@ export class CalendarLessonsService {
     tx: PrismaClient,
     lesson: LessonForAction,
     dto: CancelLessonDto,
+    /** `remembered`: the caller has kept the lessons' teachers for all of its passes at once (the board's bulk). */
+    options: { remembered?: boolean } = {},
   ): Promise<LessonActionResult> {
     if (lesson.status !== 'SCHEDULED') {
       throw new BadRequestException({ message: 'Only scheduled lessons can be cancelled.', code: CALENDAR_LESSON_NOT_SCHEDULED });
     }
+    // It stops following its lesson: what the lesson's teachers are now is kept, and released it follows from there (held-passes.ts).
+    if (!options.remembered) await rememberLessonTeachers(tx, [lesson.id]);
     return tx.calendarLesson.update({
       where: { id: lesson.id },
       // The cause is the category the timplan counts lost minutes by; the
@@ -329,13 +334,16 @@ export class CalendarLessonsService {
       await enterGrundschemaWrite(tx, requireSchoolId(user));
       const lesson = await this.requireLesson(tx, id);
       const updated = await this.reinstateInTransaction(tx, lesson);
+      // The lesson may have changed teachers while the pass stood cancelled: it follows them here, and those who stand on it now are the ones told.
+      const { rewritten } = await followReleasedPasses(tx, [id]);
+      const teaching = rewritten.has(id) ? (await this.requireLesson(tx, id)).teachers : lesson.teachers;
 
       await this.realtime.notifyLessonChanged(tx, id);
       // Told it was cancelled, so told it is not: the class, its guardians
       // and the lesson's teachers, as the cancellation told them.
       await this.notifyLessonAudience(tx, lesson, {
         type: 'LESSON_REINSTATED',
-        teacherIds: lesson.teachers.map((t) => t.teacherId),
+        teacherIds: teaching.map((t) => t.teacherId),
       });
       this.logger.log(`Lesson reinstated [lesson=${id}]`);
       return { updated, board: boardOf(lesson) };
@@ -344,7 +352,7 @@ export class CalendarLessonsService {
     return updated;
   }
 
-  /** The reinstatement itself, in the caller's transaction (see cancelInTransaction). */
+  /** The reinstatement itself, in the caller's transaction (see cancelInTransaction). The caller lets the pass follow its lesson (followReleasedPasses). */
   async reinstateInTransaction(tx: PrismaClient, lesson: LessonForAction): Promise<LessonActionResult> {
     if (lesson.status !== 'CANCELLED') {
       throw new BadRequestException({ message: 'Only cancelled lessons can be reinstated.', code: CALENDAR_LESSON_NOT_CANCELLED });
@@ -448,6 +456,7 @@ export class CalendarLessonsService {
         ).days.get(substitute.id),
       recordEmploymentRead: (userIds) => recordRead(tx, 'EMPLOYMENT', userIds, user.channel),
       siteMap: (schoolId) => readSiteMap(tx, schoolId),
+      rememberTeachers: (lesson) => rememberLessonTeachers(tx, [lesson.id]),
       removeTeachers: async (lesson, teacherIds) => {
         await tx.calendarLessonTeacher.deleteMany({
           where: teacherIds === null ? { calendarLessonId: lesson.id } : { calendarLessonId: lesson.id, teacherId: { in: [...teacherIds] } },
@@ -577,6 +586,8 @@ export class CalendarLessonsService {
     const timezone = await store.timezone(schoolId);
     warnings.push(...(await this.coverWarnings(store, lesson, substitute, year?.id ?? null, timezone, user)));
 
+    // Before a row is touched: with a vikarie the pass stops following its lesson, and keeps what its teachers are now.
+    await store.rememberTeachers(lesson);
     if (replaces === undefined) {
       await store.removeTeachers(lesson, null);
     } else if (leaving.length > 0) {
@@ -1118,6 +1129,22 @@ export class CalendarLessonsService {
   ): Promise<void> {
     const lesson = await this.requireLesson(tx, lessonId);
     await this.notifyLessonAudience(tx, lesson, { type, teacherIds, timezone, ...(idempotencyKey === undefined ? {} : { idempotencyKey: `${idempotencyKey}:${lessonId}:${type}` }) });
+  }
+
+  /**
+   * One teacher who is now on a lesson that goes ahead, told as Ångra tells it (LESSON_REINSTATED), and nobody else: the class is told nothing when the co-teacher takes the
+   * day (cover.service.ts, a pass that followed its lesson on that decision).
+   */
+  async notifyLessonTeacher(tx: PrismaClient, lessonId: string, teacherId: string, timezone: string, idempotencyKey: string): Promise<void> {
+    const lesson = await this.requireLesson(tx, lessonId);
+    await this.notifications.notifyUsers(tx, {
+      schoolId: lesson.schoolId,
+      userIds: [teacherId],
+      type: 'LESSON_REINSTATED',
+      meta: { subjectName: lesson.subject.name, startsAt: lesson.startsAt.toISOString() },
+      email: lessonEmail('LESSON_REINSTATED', { subjectName: lesson.subject.name, startsAt: lesson.startsAt }, timezone),
+      idempotencyKey: `${idempotencyKey}:${lessonId}:${teacherId}:ARRIVING`,
+    });
   }
 
   /**
