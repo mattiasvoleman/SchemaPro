@@ -4784,6 +4784,7 @@
     "spanHint": "A report covers at most five school days. A longer planned absence is a leave request.",
     "spanHintLink": "Apply for leave",
     "severalDays": "Several days are reported as whole days.",
+    "passedDayReset": "That day has passed, and the date is now today. If you meant today, send the report again. For a day that has passed, contact the school.",
     "reportedDays": "{count, plural, one {Absence reported for # school day} other {Absence reported for # school days}}",
     "alreadyReported": "{count, plural, one {# day was already reported and was not changed.} other {# days were already reported and were not changed.}}",
     "reportTitle": "Report absence",

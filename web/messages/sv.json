@@ -4784,6 +4784,7 @@
     "spanHint": "En anmälan gäller högst fem skoldagar. Längre planerad frånvaro är en ledighetsansökan.",
     "spanHintLink": "Ansök om ledighet",
     "severalDays": "Flera dagar anmäls som heldagar.",
+    "passedDayReset": "Dagen har passerat, och datumet är nu ändrat till i dag. Gäller anmälan i dag skickar du den igen. Gäller den en dag som har passerat kontaktar du skolan.",
     "reportedDays": "{count, plural, one {Frånvaro anmäld för # skoldag} other {Frånvaro anmäld för # skoldagar}}",
     "alreadyReported": "{count, plural, one {# dag var redan anmäld och ändrades inte.} other {# dagar var redan anmälda och ändrades inte.}}",
     "reportTitle": "Anmäl frånvaro",

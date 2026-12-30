@@ -168,6 +168,7 @@ export const en: Messages = {
     tooLong: 'A report covers at most five school days. Planned absence that is longer is a leave request. If the pupil is still ill, report again.',
     noSchoolDay: 'There is no school day in the period.',
     passedDay: 'That day has passed. Contact the school if you need to report absence afterwards.',
+    passedDayReset: 'That day has passed, and the date is now today. If you meant today, send the report again. For a day that has passed, contact the school.',
     alreadyAll: 'Every school day in the period is already reported.',
     reportFailed: 'The absence could not be reported.',
     reportsTitle: 'Reported absences',

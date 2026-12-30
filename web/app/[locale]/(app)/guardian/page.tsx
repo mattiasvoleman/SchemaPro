@@ -36,6 +36,7 @@ import { LoadError } from "@/components/ui/load-error";
 import { SectionCard } from "@/components/ui/section-card";
 import { Skeleton } from "@/components/ui/skeleton";
 import { NativeSelect } from "@/components/ui/native-select";
+import { ApiError } from "@/lib/api";
 import { apiErrorText } from "@/lib/api-error-text";
 
 const TYPES: AbsenceReportType[] = ["SICK", "APPOINTMENT", "OTHER"];
@@ -138,7 +139,7 @@ export default function GuardianPage() {
   // a guardian alone, and refuses any other role that opens this page. That
   // role sees "no children", as it did when the read was PostgREST's and
   // came back empty, not a load failure.
-  const { data: children, isLoading, isError } = useMyChildren(
+  const { data: children, isLoading, isError, refetch: refetchChildren } = useMyChildren(
     profile.role === "GUARDIAN" ? profile.id : null,
   );
   const reportsQuery = useAbsenceReports();
@@ -231,6 +232,13 @@ export default function GuardianPage() {
       setUntil(null);
       setNote("");
     } catch (error) {
+      // The day turned while the page stood: the children are read again for their school's today and the form goes there,
+      // so that whoever meant today sends again.
+      if (error instanceof ApiError && error.code === "ABSENCE_REPORT_PAST" && (await refetchChildren()).isSuccess) {
+        setDate(null);
+        toast.error(t("passedDayReset"));
+        return;
+      }
       toast.error(apiErrorText(error, tCommon));
     }
   };
