@@ -46,11 +46,11 @@ describe('movedFromAfter', () => {
 
 describe('ownDayOf and partDayOf: which day a moved lesson is asked about', () => {
   const day = (iso: string) => new Date(`${iso}T00:00:00.000Z`);
-  const now = new Date('2026-10-12T06:00:00.000Z');
+  const today = '2026-10-12';
   const iso = (value: Date) => value.toISOString().slice(0, 10);
   const asked = (date: string, movedFromDate: string | null) => {
     const row = { date: day(date), movedFromDate: movedFromDate ? day(movedFromDate) : null };
-    return [iso(ownDayOf(row)), iso(partDayOf(row, now))];
+    return [iso(ownDayOf(row)), iso(partDayOf(row, today))];
   };
 
   it('both are the row’s own day for a lesson that was not moved', () => {
@@ -149,9 +149,48 @@ describe('movedRowUnder', () => {
     ['its weeks no longer hold the date', { recurrence: 'ODD_WEEKS' }, {}],
     ['the class has no lesson that date', {}, { noDay: (date: string) => date === '2027-03-22' }],
     ['its new weekday is past its last date', { dayOfWeek: 3, endDate: day('2027-03-22') }, {}],
-  ])('gives the row up when %s', (_label, over, options) => {
+  ])('gives the row up, while the day it was moved from is ahead, when %s', (_label, over, options) => {
     expect(judge(place(over), options)).toEqual({ kind: 'GONE' });
-    // Also where the row could not have been written there anyway.
-    expect(judge(place(over), { ...options, now: at('2027-05-01', '00:00') })).toEqual({ kind: 'GONE' });
+    // Also where the row could not have been written there anyway, on that day itself.
+    expect(judge(place(over), { ...options, now: at('2027-03-22', '23:00') })).toEqual({ kind: 'GONE' });
+  });
+
+  // Once the day has passed the lesson that has not been held is governed from where the row stands (partDayOf), so the week it was moved from no longer takes it (F4).
+  describe('once the day the row was moved from has passed', () => {
+    const passed = { today: '2027-03-23' };
+    const stays = { kind: 'STAYS', roomId: 'room-b', movedFromRoomId: 'room-a' };
+    /** The pass of 22 March standing four weeks on, as a cut leaves it with the half from 5 April. */
+    const later = () => ({ ...moved(), date: day('2027-04-20') });
+
+    it.each<[string, Partial<LessonPlace>, Partial<Parameters<typeof movedRowUnder>[2]>]>([
+      ['the lesson is a half that begins after that week, by the day the row stands on', { startDate: day('2027-04-05') }, {}],
+      ['the lesson begins on the very day the row stands on', { startDate: day('2027-04-20') }, {}],
+      ['its weeks are of the other parity', { recurrence: 'ODD_WEEKS' }, {}],
+      ['the class had no lesson that date', {}, { noDay: (date: string) => date === '2027-03-22' }],
+      ['the lesson has ended since that week, before the day the row stands on', { endDate: day('2027-04-02') }, {}],
+    ])('the row stays when %s', (_label, over, options) => {
+      expect(judge(place(over), { ...passed, ...options }, later())).toEqual(stays);
+    });
+
+    it.each<[string, Partial<LessonPlace>]>([
+      ['the lesson begins only after the day the row stands on', { startDate: day('2027-04-21') }],
+      ['the lesson had ended before the week the row was moved from', { endDate: day('2027-03-21') }],
+      ['the lesson’s weekday in that week is past its last date', { dayOfWeek: 3, endDate: day('2027-03-22') }],
+    ])('the row is taken when %s', (_label, over) => {
+      expect(judge(place(over), passed, later())).toEqual({ kind: 'GONE' });
+    });
+
+    it('passed is asked of the school’s day: at 00:30 in Stockholm yesterday has passed, though it is still that day in UTC', () => {
+      const options = { timezone: 'Europe/Stockholm', now: new Date('2027-03-22T23:30:00.000Z') };
+      expect(judge(place({ startDate: day('2027-04-05') }), options, later())).toEqual(stays);
+      expect(judge(place({ startDate: day('2027-04-05') }), { ...options, now: new Date('2027-03-22T22:30:00.000Z') }, later())).toEqual({ kind: 'GONE' });
+    });
+
+    it('the room of the part of that day follows the lesson as the standing part’s does (F9)', () => {
+      const to = place({ roomId: 'room-c', startDate: day('2027-04-05') });
+      const left = { ...later(), roomId: 'room-a', movedFromRoomId: null };
+      expect(judge(to, { ...passed, roomLeft: 'room-b', originRoomLeft: 'room-a' }, left)).toEqual({ kind: 'STAYS', roomId: 'room-c', movedFromRoomId: null });
+      expect(judge(to, { ...passed, roomLeft: 'room-b' }, left)).toEqual({ kind: 'STAYS', roomId: 'room-a', movedFromRoomId: null });
+    });
   });
 });

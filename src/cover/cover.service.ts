@@ -26,7 +26,7 @@ import { planHeldUndo, type HeldUndoInput } from './held-undo';
 import { planUnkeptUndo } from './unkept-undo';
 import { undoInputs } from './undo-inputs';
 import { publishedTemplates } from '../publication/cancellation-core';
-import { outsideTheLessonsDates } from '../publication/lesson-teachers-now';
+import { outsideTheLesson } from '../publication/published-templates';
 import type { StaffingWarning } from '../staffing/staffing-checks';
 import {
   pairsStatement,
@@ -906,7 +906,7 @@ export class CoverService {
     if (!template) return { now: null, kept, outside: false };
     const teacherId = template.teacherId ?? null;
     const now = { teacherId, coTeacherId: coTeacherOf({ teacherId, coTeacherId: template.coTeacherId ?? null }) ?? null };
-    return { now, kept, outside: outsideTheLessonsDates(template, lesson.date) };
+    return { now, kept, outside: outsideTheLesson(template, lesson.date) };
   }
 
   /**

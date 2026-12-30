@@ -4,7 +4,7 @@ import { followReleasedPasses, forgetPersonInPasses, passesHeldByVikaries, remem
 import { publishedTemplates } from './published-templates';
 import { keptOffRows } from '../cover/cover-decisions';
 
-jest.mock('./published-templates', () => ({ publishedTemplates: jest.fn() }));
+jest.mock('./published-templates', () => ({ ...jest.requireActual<object>('./published-templates'), publishedTemplates: jest.fn(), originTemplates: jest.fn().mockResolvedValue(new Map()) }));
 jest.mock('../cover/cover-decisions', () => ({ keptOffRows: jest.fn() }));
 
 const templates = publishedTemplates as jest.Mock;

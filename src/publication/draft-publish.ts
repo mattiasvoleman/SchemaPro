@@ -15,10 +15,11 @@ import { keptOffRows } from '../cover/cover-decisions';
 import { holdRowsForCarry, readRowsAhead } from '../calendar/hold-lesson-rows';
 import { isoWeekday, parseUtcDate } from '../calendar/publish-days';
 import { setKeptTeachers } from './held-passes';
+import { originTemplates } from './published-templates';
 import type { GateEntry } from './publication-gates';
 import { effectiveSegments, type ValiditySegment } from './publication-validity';
 import { decidePendingRows, matchPendingRows, type PendingRow } from './pending-rows';
-import { OWN_DAY, partDayOf } from '../calendar/moved-from';
+import { PART_DAY, partDayOf, schoolDayFor } from '../calendar/moved-from';
 import { readDraftMasters, slotChanged, snapshotRanges, type PublishedMaster } from './published-grundschema';
 import { bandedHalves, daysOfHalf, lessonsWithRowsOutsideTheirWeeks, mergedBackHalves, moveBandRows, takeBackHalfRows } from './split-band';
 import { landingContextOf } from './landing-context';
@@ -172,6 +173,9 @@ export async function carryDraft(tx: PrismaClient, window: DraftWindow): Promise
   carry.removed += tray.removed;
   carry.lostDayOperations.push(...tray.lostDayOperations);
   for (const id of tray.changedMasterIds) changed.add(id);
+  // What a row moved from a day that has passed may still have (F9): the part of that day, asked of the lesson the row is now.
+  const originOf = (masterLessonId: string) => (rows: ReadonlyArray<{ id: string; movedFromDate: Date }>) =>
+    originTemplates(tx, window.schoolId, window.academicYearId, rows.map((row) => ({ ...row, masterLessonId })));
   // The teacher assignments of the moved lessons, written once for all of them after the moves (a new teacher was two statements a lesson).
   const teacherWrites: TeacherWrites = { rewrite: [], create: [] };
 
@@ -213,7 +217,7 @@ export async function carryDraft(tx: PrismaClient, window: DraftWindow): Promise
             startDate: donor.startDate,
             endDate: donor.endDate,
           },
-          { timezone: window.timezone, schoolId: window.schoolId, mode: 'publish', range: days, landing, now: window.now, teachersOnly },
+          { timezone: window.timezone, schoolId: window.schoolId, mode: 'publish', range: days, landing, now: window.now, teachersOnly, originOf: originOf(donor.id) },
         );
         carry.moved += result.moved;
         carry.removed += result.removed;
@@ -283,6 +287,7 @@ export async function carryDraft(tx: PrismaClient, window: DraftWindow): Promise
           ahead: ahead.get(before.masterLessonId),
           teacherWrites: ahead.has(before.masterLessonId) ? teacherWrites : undefined,
           teachersOnly,
+          originOf: originOf(before.masterLessonId),
         },
       );
       // A lesson that is cut at a week and has no other change has every row of its weeks written back as it was ('publish' writes the rows field by field and counts each): none of them
@@ -396,7 +401,7 @@ function pendingRowDetails(tx: PrismaClient, ids: readonly string[], validFrom: 
            EXISTS (SELECT 1 FROM "LessonLogs" l WHERE l."calendarLessonId" = c."id") AS "logged",
            c."movedFromDate"::text AS "movedFromDate", c."movedFromStartsAt" AS "movedFromStart", c."movedFromEndsAt" AS "movedFromEnd"
       FROM "CalendarLessons" c
-     WHERE c."id" = ANY(${ids}::uuid[]) AND c."date" >= ${validFrom}::date AND c."date" <= ${validTo}::date
+     WHERE c."id" = ANY(${ids}::uuid[]) AND ${PART_DAY} >= ${validFrom}::date AND ${PART_DAY} <= ${validTo}::date
      ORDER BY c."id"
   `);
 }
@@ -451,11 +456,12 @@ export async function rowsToBeAdopted(
         OR: [{ date: { in: days } }, { movedFromDate: { in: days } }],
       },
     },
-    select: { calendarLessonId: true, masterLessonId: true, calendarLesson: { select: { date: true } } },
+    select: { calendarLessonId: true, masterLessonId: true, calendarLesson: { select: { date: true, movedFromDate: true } } },
   });
   if (recorded.length === 0) return new Set();
   const masterOf = new Map(recorded.map((row) => [row.calendarLessonId, row.masterLessonId]));
-  const own = recorded.map((row) => row.calendarLesson.date.toISOString().slice(0, 10)).sort();
+  const today = await schoolDayFor(tx, recorded.map((row) => row.calendarLesson));
+  const own = recorded.map((row) => partDayOf(row.calendarLesson, today).toISOString().slice(0, 10)).sort();
   const details = await pendingRowDetails(tx, [...masterOf.keys()], own[0]!, own[own.length - 1]!);
   const rows: PendingRow[] = details.map(({ id, ...rest }) => ({ calendarLessonId: id, masterLessonId: masterOf.get(id)!, ...rest }));
   const { timezone } = await tx.school.findUniqueOrThrow({ where: { id: schoolId }, select: { timezone: true } });
@@ -583,7 +589,7 @@ async function settleTrayNotes(
       FROM "CalendarLessons" c
       JOIN ${trayHoldsSql(holds)} ON c."masterLessonId" = t."id"
      WHERE ${outsideTrayKeepsSql(Prisma.sql`t."keeps"`)}
-       AND ${OWN_DAY} >= ${window.validFrom}::date AND ${OWN_DAY} <= ${window.validTo}::date
+       AND ${PART_DAY} >= ${window.validFrom}::date AND ${PART_DAY} <= ${window.validTo}::date
        AND ${reconcilableRowsSql(window.now)}
   `);
   if (rows.length === 0) return { removed: 0, lostDayOperations: [], changedMasterIds: [] };
@@ -758,8 +764,9 @@ async function publishedPlacesOf(
 ): Promise<Map<string, LessonPlace>> {
   const byPublication = new Map<string, Set<string>>();
   const publicationOf = new Map<string, string>();
+  const today = await schoolDayFor(tx, rows);
   for (const row of rows) {
-    const day = partDayOf({ date: new Date(`${row.date}T00:00:00.000Z`), movedFromDate: row.movedFromDate ? new Date(`${row.movedFromDate}T00:00:00.000Z`) : null }).toISOString().slice(0, 10);
+    const day = partDayOf({ date: new Date(`${row.date}T00:00:00.000Z`), movedFromDate: row.movedFromDate ? new Date(`${row.movedFromDate}T00:00:00.000Z`) : null }, today).toISOString().slice(0, 10);
     const segment = segments.find((candidate) => candidate.from <= day && day <= candidate.to);
     if (!segment) continue;
     publicationOf.set(row.calendarLessonId, segment.publicationId);

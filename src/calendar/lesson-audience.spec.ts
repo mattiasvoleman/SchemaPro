@@ -176,8 +176,8 @@ describe('rewriteAudience', () => {
 
     for (const call of queries.mock.calls as unknown[][]) {
       // By the day that governs the row (moved-from.ts): a lesson moved out of a published part is still that part's.
-      expect(sqlOf(call)).toContain('(CASE WHEN c."movedFromDate" >= CURRENT_DATE THEN c."movedFromDate" ELSE c."date" END) >= ');
-      expect(sqlOf(call)).toContain('(CASE WHEN c."movedFromDate" >= CURRENT_DATE THEN c."movedFromDate" ELSE c."date" END) <= ');
+      expect(sqlOf(call)).toContain('(CASE WHEN c."movedFromDate" >= (SELECT app.school_today()) THEN c."movedFromDate" ELSE c."date" END) >= ');
+      expect(sqlOf(call)).toContain('(CASE WHEN c."movedFromDate" >= (SELECT app.school_today()) THEN c."movedFromDate" ELSE c."date" END) <= ');
       expect(valuesOf(call)).toEqual(expect.arrayContaining(['2096-09-01', '2096-12-31']));
     }
   });

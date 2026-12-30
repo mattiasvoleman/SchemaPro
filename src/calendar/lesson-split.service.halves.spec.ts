@@ -111,7 +111,7 @@ const selected = (row: object, select: Record<string, unknown>): object =>
 
 /** The days a statement on a lesson's rows may name after the lesson: any other condition makes it a statement the school does not know. */
 /** The day that governs a row (moved-from.ts, PART_DAY), as the statements spell it. */
-const PART = String.raw`\(CASE WHEN c\."movedFromDate" >= CURRENT_DATE THEN c\."movedFromDate" ELSE c\."date" END\)`;
+const PART = String.raw`\(CASE WHEN c\."movedFromDate" >= \(SELECT app\.school_today\(\)\) THEN c\."movedFromDate" ELSE c\."date" END\)`;
 const DAYS = String.raw`( AND ${PART} >= \?::date)?( AND ${PART} <= \?::date)?`;
 const HOLDS_ROWS = new RegExp(String.raw`^SELECT c\."id" FROM "CalendarLessons" c WHERE c\."masterLessonId" = \?::uuid${DAYS} ORDER BY c\."id" FOR UPDATE OF c$`);
 const MOVES_ROWS = new RegExp(String.raw`^UPDATE "CalendarLessons" c SET "masterLessonId" = \?::uuid, "updatedAt" = \?::timestamptz WHERE c\."masterLessonId" = \?::uuid${DAYS}$`);

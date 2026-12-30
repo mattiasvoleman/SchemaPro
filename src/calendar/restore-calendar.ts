@@ -21,7 +21,7 @@ import {
 } from './lesson-teacher-rows';
 import { DAY_WEIGHT, dayWorkOf, reconcilableRowsSql, standingDays, standsAt, twinsOf, type Arrival } from './propagate-template';
 import { isoWeekday } from './publish-days';
-import { movedRowUnder, takesOf } from './moved-from';
+import { movedRowUnder, schoolDayFor, takesOf } from './moved-from';
 
 /**
  * ÅTERSTÄLLNING I DIREKT: VAD SOM HÄNDER MED DE PUBLICERADE LEKTIONERNA (E9, g520 M-3, g522 M-4 och M-5).
@@ -476,6 +476,8 @@ export function planMoves(
   standing: ReadonlySet<string> = new Set(),
   /** What the rows carry of their day that they do not say themselves (dayWorkOf), by id: added to the weight of a row that changes day. Asked of the `rivals` of a first plan. */
   extra: ReadonlyMap<string, number> = new Map(),
+  /** The school's day (schoolDayOf), by which the day a moved row was moved from has passed. */
+  today?: string,
 ): MovePlan {
   const { from: before, to: after } = moved;
   const window: RecurrenceWindow = { recurrence: after.recurrence, startDate: dateOrNull(after.startDate), endDate: dateOrNull(after.endDate) };
@@ -485,7 +487,7 @@ export function planMoves(
   const place = { ...window, dayOfWeek: after.dayOfWeek, startTime: after.startTime, endTime: after.endTime, roomId: after.roomId };
   for (const row of rows) {
     const day = row.date.toISOString().slice(0, 10);
-    const verdict = movedRowUnder(row, place, { timezone, now, roomLeft: before.roomId });
+    const verdict = movedRowUnder(row, place, { timezone, now, roomLeft: before.roomId, today });
     if (verdict?.kind === 'GONE') {
       plan.stale.push(row.id);
       continue;
@@ -610,6 +612,7 @@ export async function moveRows(
   }
 
   const breathe = context.breathe ?? createBreather();
+  const today = await schoolDayFor(tx, rows);
   const writes: MovePlan['writes'] = [];
   const teachers: TeacherWrites = { rewrite: [], create: [] };
   const stale: string[] = [];
@@ -628,14 +631,14 @@ export async function moveRows(
   const plans = new Map<string, MovePlan>();
   for (const [lessonId, own] of rowsOf) {
     await breathe();
-    plans.set(lessonId, planMoves(own, lessonOf.get(lessonId)!, context.timezone, context.now, standing.get(lessonId)));
+    plans.set(lessonId, planMoves(own, lessonOf.get(lessonId)!, context.timezone, context.now, standing.get(lessonId), undefined, today));
   }
   const rivals = [...plans.values()].flatMap((plan) => plan.rivals);
   const extra = rivals.length > 0 ? await dayWorkOf(tx, rivals) : new Map<string, number>();
   for (const [lessonId, own] of rowsOf) {
     const first = plans.get(lessonId)!;
     if (first.rivals.length > 0) await breathe();
-    const plan = first.rivals.length > 0 ? planMoves(own, lessonOf.get(lessonId)!, context.timezone, context.now, standing.get(lessonId), extra) : first;
+    const plan = first.rivals.length > 0 ? planMoves(own, lessonOf.get(lessonId)!, context.timezone, context.now, standing.get(lessonId), extra, today) : first;
     if (plan.moved > 0 || plan.stale.length > 0) reached.push(lessonId);
     writes.push(...plan.writes);
     appendWrites(teachers, plan.teachers);

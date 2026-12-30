@@ -16,6 +16,7 @@ import {
   addFollow,
   appendWrites,
   coTeacherChanged,
+  followsFrom,
   coTeacherOf,
   followsNothing,
   keptTeachersJson,
@@ -25,11 +26,12 @@ import {
   withoutRows,
   writeCollectedTeachers,
   writeTeachersOfEdit,
+  type TeacherRow,
   type TeacherWrites,
 } from './lesson-teacher-rows';
 import { reapplyActiveBatches } from '../publication/cancellation-batches.service';
 import { keptOffRows } from '../cover/cover-decisions';
-import { CLEAR_MOVED_FROM, movedRowUnder, partDayOf, takesOf, type MarkedRow } from './moved-from';
+import { CLEAR_MOVED_FROM, movedRowUnder, partDayOf, schoolDayFor, schoolDayOf, takesOf, type MarkedRow } from './moved-from';
 
 /**
  * THE ONE RULE BY WHICH A TEMPLATE CHANGE MOVES THE CALENDAR.
@@ -175,6 +177,8 @@ export interface PropagateOptions {
   teacherWrites?: TeacherWrites;
   /** 'publish': the slot is as it was published, so only the teacher assignments are written, and only those rows are counted as moved. */
   teachersOnly?: boolean;
+  /** 'publish': asked of the rows moved from a day that has passed, what the part of that day was published with (originTemplates); such a row may follow from there (F9). */
+  originOf?: (rows: ReadonlyArray<{ id: string; movedFromDate: Date }>) => Promise<ReadonlyMap<string, { teacherId?: string | null; coTeacherId?: string | null; roomId?: string | null }>>;
 }
 
 /** A row 'publish' removed that carried something the school did on the day. */
@@ -343,8 +347,9 @@ function landingUnder(
   after: PredictedAfter,
   timezone: string,
   now: Date,
+  today?: string,
 ): { kind: 'TAKEN' } | { kind: 'LEFT' } | { kind: 'ON'; date: string } {
-  const verdict = movedRowUnder(row, { ...after, startTime: toHHMM(after.startTime), endTime: toHHMM(after.endTime) }, { timezone, now });
+  const verdict = movedRowUnder(row, { ...after, startTime: toHHMM(after.startTime), endTime: toHHMM(after.endTime) }, { timezone, now, today });
   if (verdict?.kind === 'GONE') return { kind: 'TAKEN' };
   if (verdict?.kind === 'STAYS') return { kind: 'LEFT' };
   if (verdict) return { kind: 'ON', date: verdict.date };
@@ -373,6 +378,7 @@ export function removedOnUpdate<T extends PredictedRow>(
   timezone: string,
   now: Date,
   standing: ReadonlySet<string> = new Set(),
+  today?: string,
 ): T[] {
   const dayShift = after.dayOfWeek - before.dayOfWeek;
   const removed = new Set<number>();
@@ -382,7 +388,7 @@ export function removedOnUpdate<T extends PredictedRow>(
   const idOf = (row: T, index: number) => (row as { id?: string }).id ?? String(index).padStart(10, '0');
   rows.forEach((row, index) => {
     const from = row.date.toISOString().slice(0, 10);
-    const to = landingUnder(row, dayShift, after, timezone, now);
+    const to = landingUnder(row, dayShift, after, timezone, now, today);
     if (to.kind === 'TAKEN') removed.add(index);
     else if (to.kind === 'ON' && to.date !== from) {
       const at = zonedTimeToUtc(to.date, toHHMM(after.startTime), timezone).toISOString();
@@ -414,17 +420,18 @@ export async function removedOnUpdateAsCarried<T extends PredictedRow & { id: st
   options: { standing?: ReadonlySet<string>; lessonRoomId: string | null; onlyDrift?: boolean },
 ): Promise<T[]> {
   if (options.onlyDrift) return removedOnUpdate(rows.filter((row) => !row.movedFromDate), before, after, timezone, now);
+  const today = await schoolDayFor(tx, rows);
   // Which rows compete for a day: those that land on one together, on a day no row stays on. Only those are weighed.
   const standing = options.standing ?? new Set<string>();
   const landing = new Map<string, string[]>();
   const dayShift = after.dayOfWeek - before.dayOfWeek;
   for (const row of rows) {
-    const to = landingUnder(row, dayShift, after, timezone, now);
+    const to = landingUnder(row, dayShift, after, timezone, now, today);
     if (to.kind !== 'ON' || to.date === row.date.toISOString().slice(0, 10) || standing.has(to.date)) continue;
     landing.set(to.date, [...(landing.get(to.date) ?? []), row.id]);
   }
   const rivals = [...landing.values()].filter((ids) => ids.length > 1).flat();
-  if (rivals.length === 0) return removedOnUpdate(rows, before, after, timezone, now, options.standing);
+  if (rivals.length === 0) return removedOnUpdate(rows, before, after, timezone, now, options.standing, today);
   const carried = await rowsCarry(tx, rivals, options.lessonRoomId);
   const weights = new Map(rivals.map((id) => [id, carried.has(id) ? weightOf(carried.get(id)!) : 0]));
   return removedOnUpdate(
@@ -434,6 +441,7 @@ export async function removedOnUpdateAsCarried<T extends PredictedRow & { id: st
     timezone,
     now,
     options.standing,
+    today,
   );
 }
 
@@ -445,8 +453,9 @@ export function wouldRemoveOnUpdate(
   timezone: string,
   now: Date,
   standing?: ReadonlySet<string>,
+  today?: string,
 ): number {
-  return removedOnUpdate(rows, before, after, timezone, now, standing).length;
+  return removedOnUpdate(rows, before, after, timezone, now, standing, today).length;
 }
 
 /**
@@ -735,13 +744,13 @@ async function writeStayed(tx: PrismaClient, rows: readonly StayWrite[], kept: s
 }
 
 /** The rows that the range's part of the year governs (partDayOf), as the arms of an OR in a Prisma read. */
-function partDayBetween(range: { from: string; to: string }, now: Date): Prisma.CalendarLessonWhereInput[] {
+function partDayBetween(range: { from: string; to: string }, today: string): Prisma.CalendarLessonWhereInput[] {
   const between = { gte: new Date(`${range.from}T00:00:00.000Z`), lte: new Date(`${range.to}T00:00:00.000Z`) };
-  const today = new Date(`${now.toISOString().slice(0, 10)}T00:00:00.000Z`);
+  const day = new Date(`${today}T00:00:00.000Z`);
   return [
     { movedFromDate: null, date: between },
-    { movedFromDate: between, AND: [{ movedFromDate: { gte: today } }] },
-    { movedFromDate: { lt: today }, date: between },
+    { movedFromDate: between, AND: [{ movedFromDate: { gte: day } }] },
+    { movedFromDate: { lt: day }, date: between },
   ];
 }
 
@@ -756,10 +765,12 @@ export async function propagateTemplateChange(
   const ahead = publishing ? options.ahead : undefined;
   // As reconcilableLessons asks: not begun by the clock of the moment, which a publication of minutes moves on while it carries.
   const readAt = ahead ? new Date() : null;
+  // The school's day (schoolDayOf), by which the day a moved row was moved from has passed. Asked before the rows are read only where the read is cut by it, else of the rows read.
+  let today = ahead ? await schoolDayFor(tx, ahead) : publishing && options.range ? await schoolDayOf(tx) : '';
   // 'publish': the rows of the part being published are those it governs (partDayOf): a lesson moved out of it is still its, one moved into it is its own part's while that day is ahead.
   const inRange = (row: { date: Date; movedFromDate?: Date | null }) => {
     if (!options.range) return true;
-    const day = partDayOf(row, readAt ?? new Date()).toISOString().slice(0, 10);
+    const day = partDayOf(row, today).toISOString().slice(0, 10);
     return day >= options.range.from && day <= options.range.to;
   };
   const futureLessons = ahead
@@ -768,7 +779,7 @@ export async function propagateTemplateChange(
     ? await tx.calendarLesson.findMany({
         where: {
           ...reconcilableLessons(before.id),
-          ...(options.range ? { OR: partDayBetween(options.range, new Date()) } : {}),
+          ...(options.range ? { OR: partDayBetween(options.range, today) } : {}),
         },
         select: {
           id: true,
@@ -862,8 +873,16 @@ export async function propagateTemplateChange(
   // 'publish': the teacher assignments the rows are to lose and to get, and, with `teachersOnly`, the rows that lose or get any.
   let teachers: TeacherWrites = { rewrite: [], create: [] };
   let taught: string[] = [];
+  today ||= await schoolDayFor(tx, futureLessons as ReadonlyArray<{ movedFromDate?: Date | null }>);
+  // F9: a row moved from a day that has passed, left with that day's teachers or room, follows from there (followsFrom).
+  const passed = publishing && options.originOf ? (futureLessons as MarkedRow[] as Array<MarkedRow & { id: string }>).flatMap((row) => (row.movedFromDate && row.movedFromDate.toISOString().slice(0, 10) < today ? [{ id: row.id, movedFromDate: row.movedFromDate }] : [])) : [];
+  const origins = passed.length > 0 ? await options.originOf!(passed) : null;
+  const fromOf = (row: { id: string; teachers: ReadonlyArray<TeacherRow> }) => {
+    const origin = origins?.get(row.id);
+    return followsFrom(row.teachers, before, origin ? { teacherId: origin.teacherId ?? null, coTeacherId: origin.coTeacherId ?? null } : null);
+  };
   // Who a day's decision keeps off each row (teacherFollow): read once for all the rows, and only where the change puts somebody on one.
-  const keptAt = publishing && putsSomebody(before, after) ? await keptOffRows(tx, futureLessons.map((row) => row.id)) : null;
+  const keptAt = publishing && (putsSomebody(before, after) || origins !== null) ? await keptOffRows(tx, futureLessons.map((row) => row.id)) : null;
   const awayFrom = (rowId: string) => keptAt?.get(rowId) ?? NOBODY_AWAY;
   // The lesson as movedRowUnder reads it: where a row moved for its date is judged against.
   const place = {
@@ -893,7 +912,7 @@ export async function propagateTemplateChange(
     !!options.landing && !!after.studentGroupId && publishSkips({ studentGroupId: after.studentGroupId, startTime, endTime }, date, options.landing) !== null;
   for (const calendarLesson of futureLessons) {
     if (publishing && options.teachersOnly) {
-      const follow = teacherFollow((calendarLesson as unknown as PublishRow).teachers, before, after, awayFrom(calendarLesson.id));
+      const follow = teacherFollow((calendarLesson as unknown as PublishRow).teachers, fromOf(calendarLesson as unknown as PublishRow), after, awayFrom(calendarLesson.id));
       if (!followsNothing(follow)) {
         addFollow(teachers, calendarLesson.id, follow);
         taught.push(calendarLesson.id);
@@ -909,6 +928,8 @@ export async function propagateTemplateChange(
       timezone,
       now,
       roomLeft: before.roomId ?? null,
+      today,
+      originRoomLeft: origins?.get(calendarLesson.id)?.roomId,
       ...(publishing
         ? {
             noDay: (date: string) => skipsDay(date, after.startTime, after.endTime),
@@ -935,7 +956,7 @@ export async function propagateTemplateChange(
           continue;
         }
         closure = closureOver(day, row.startsAt, row.endsAt, verdict.roomId);
-        const follow = teacherFollow(row.teachers, before, after, awayFrom(row.id));
+        const follow = teacherFollow(row.teachers, fromOf(row), after, awayFrom(row.id));
         taught = !followsNothing(follow);
         if (taught) addFollow(teachers, row.id, follow);
       } else {
@@ -998,7 +1019,8 @@ export async function propagateTemplateChange(
     const row = calendarLesson as unknown as PublishRow;
     // A row that comes back is in the room it had before the move, not in the one the move gave it.
     const room = verdict ? verdict.roomBefore : row.roomId;
-    const followsRoom = room === (before.roomId ?? null);
+    const origin = origins?.get(row.id);
+    const followsRoom = room === (before.roomId ?? null) || (origin !== undefined && room === origin.roomId);
     let closure: 'teacher' | 'room' | null = null;
     if (options.landing && after.studentGroupId) {
       if (skipsDay(dateString, after.startTime, after.endTime)) {
@@ -1013,7 +1035,7 @@ export async function propagateTemplateChange(
     movedIds.push(row.id);
     if (closure !== null) cancelled++;
 
-    addFollow(teachers, row.id, teacherFollow(row.teachers, before, after, awayFrom(row.id)));
+    addFollow(teachers, row.id, teacherFollow(row.teachers, fromOf(row), after, awayFrom(row.id)));
   }
 
   // The rows this call writes or takes, held in id order before any is written (holdLessonRows), and a row somebody removed since it was read, which is not held, is

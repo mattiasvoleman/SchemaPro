@@ -21,6 +21,8 @@ type Raw = { strings?: readonly string[]; values?: readonly unknown[] };
 const isHold = (query: Raw) => /FOR NO KEY UPDATE/.test((query.strings ?? []).join('?'));
 /** Who a day's decision keeps off the rows (keptOffRows): asked where the change puts somebody on a row. */
 const isKeptOffRead = (query: Raw) => /FROM "TeacherAbsenceCovers" d/.test((query.strings ?? []).join('?'));
+/** The school's day (schoolDayOf): asked before the rows of a publication's part are read, which the day cuts (partDayBetween). */
+const isDayRead = (query: Raw) => /app\.school_today\(\)::text/.test((query.strings ?? []).join('?'));
 const holdAnswer = (query: Raw) => (isHold(query) ? (query.values![0] as string[]).map((id) => ({ id })) : undefined);
 /** The read of the days the moving rows land on, for a row of the lesson that stays there (NO TWIN): sent only when a row changes day. */
 const isStandingRead = (query: Raw) => /SELECT DISTINCT to_char\("date", 'YYYY-MM-DD'\)/.test((query.strings ?? []).join('?'));
@@ -278,7 +280,7 @@ describe('propagateTemplateChange', () => {
       { calendarLessonId: 'note', date: '2026-10-28', substitute: false, roomChanged: false, note: false, lessonLog: true, ...NO_HANGING },
     ]);
     // Asked once for the notes and once for what else hangs on the rows, for the rows about to go, before they go (the rows are held first: one statement more).
-    const asks = tx.$queryRaw.mock.calls.map((call, index) => ({ query: call[0] as Raw, order: tx.$queryRaw.mock.invocationCallOrder[index]! })).filter((ask) => !isHold(ask.query) && !isKeptOffRead(ask.query));
+    const asks = tx.$queryRaw.mock.calls.map((call, index) => ({ query: call[0] as Raw, order: tx.$queryRaw.mock.invocationCallOrder[index]! })).filter((ask) => !isHold(ask.query) && !isKeptOffRead(ask.query) && !isDayRead(ask.query));
     expect(asks).toHaveLength(2);
     expect([asks[0]!.query.strings!.join('?'), asks[0]!.query.values]).toEqual([
       'SELECT id FROM app.substitute_noted_lessons(?::uuid[]) AS id',
@@ -327,7 +329,7 @@ describe('propagateTemplateChange', () => {
     await run('publish', landing({}));
     expect(tx.calendarLesson.deleteMany).not.toHaveBeenCalled();
     // Nothing is asked of the notes or of what hangs on a row: the one row is held, and the day it moves to is asked for a row of the lesson that stays there (NO TWIN).
-    expect((tx.$queryRaw.mock.calls as Array<[Raw]>).filter(([query]) => !isHold(query) && !isStandingRead(query) && !isKeptOffRead(query))).toEqual([]);
+    expect((tx.$queryRaw.mock.calls as Array<[Raw]>).filter(([query]) => !isHold(query) && !isStandingRead(query) && !isKeptOffRead(query) && !isDayRead(query))).toEqual([]);
   });
 
   it("'publish' writes a row that lands on the teacher's closure CANCELLED, as materialisation would", async () => {
@@ -852,7 +854,7 @@ describe('propagateTemplateChange, no row lands beside a row of the lesson that 
     const taken = ['plain', 'vikarie', 'pupil', 'noted'];
     expect(carryReads().map((query) => query.values)).toEqual([[OLD_ROOM, taken, taken]]);
     expect(hangingReads().map(askedOf)).toEqual([taken]);
-    const asked = (tx.$queryRaw.mock.calls as Array<[Raw]>).filter(([query]) => !isHold(query) && !isStandingRead(query) && !isKeptOffRead(query));
+    const asked = (tx.$queryRaw.mock.calls as Array<[Raw]>).filter(([query]) => !isHold(query) && !isStandingRead(query) && !isKeptOffRead(query) && !isDayRead(query));
     expect(asked).toHaveLength(2);
     const readAt = tx.$queryRaw.mock.invocationCallOrder[(tx.$queryRaw.mock.calls as Array<[Raw]>).findIndex(([query]) => query === asked[0]![0])]!;
     expect(readAt).toBeLessThan(tx.calendarLesson.deleteMany.mock.invocationCallOrder[0]!);

@@ -5,7 +5,7 @@ import type { Prisma, PrismaClient } from '@prisma/client';
 import { insertInPieces } from '../common/insert-pieces';
 import { todayInZone, zonedTimeToUtc } from '../common/utils/time';
 import { runsOn } from '../calendar/lesson-recurrence';
-import { movedRowUnder, NOT_MOVED, type MarkedRow } from '../calendar/moved-from';
+import { movedRowUnder, NOT_MOVED, type MarkedRow, schoolDayFor } from '../calendar/moved-from';
 import { sharedRoomsTake } from '../calendar/shared-room-day';
 import { isoWeekday, publishSkips, timeToString } from '../calendar/publish-days';
 import { landingContextOf } from './landing-context';
@@ -369,6 +369,7 @@ async function relocationsOf(
   const slots = new Map<string, Slot>();
   const judged = new Map<string, 'STAYS' | 'GONE'>();
   const direct = (await publishModeOf(tx, schoolId)) === 'DIRECT';
+  const today = await schoolDayFor(tx, lessons);
   const wanted: Array<Slot & { id: string; masterLessonId: string; studentGroupId: string; startTime: Date; endTime: Date; marked: boolean }> = [];
   for (const lesson of lessons) {
     const template = templates.get(lesson.id) ?? null;
@@ -377,7 +378,7 @@ async function relocationsOf(
     const verdict = movedRowUnder(
       lesson,
       { ...template, startTime: timeToString(template.startTime), endTime: timeToString(template.endTime) },
-      { timezone, now },
+      { timezone, now, today },
     );
     let to: string;
     let startsAt: Date;
