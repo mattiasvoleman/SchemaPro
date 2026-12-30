@@ -219,10 +219,11 @@ export async function parkedClashFinding(tx: PrismaClient, user: AuthenticatedUs
 /** What a hand move in Direkt is told when the rows it moved now stand on a parked lesson's: the engine catalogue's PARKED_ROWS_MET. */
 export interface ParkedRowsWarning {
   code: 'PARKED_ROWS_MET';
-  params: { kind: YearClashKind; lesson: string; count: number; date: string };
+  /** `explain` is "yes" on the last warning about a parked lesson and "no" on the others: why it is double, and what to do, is said once. */
+  params: { kind: YearClashKind; lesson: string; count: number; date: string; explain: 'yes' | 'no' };
 }
 
-/** A warning of parkedRowsMet, and the first of the moved lessons found on the parked one's time (a change of many lessons says it there). */
+/** A warning of parkedRowsMet, and a moved lesson found on the parked one's time (a change of many lessons says it there). */
 export interface ParkedRowsMet {
   movedLessonId: string;
   warning: ParkedRowsWarning;
@@ -231,20 +232,31 @@ export interface ParkedRowsMet {
 /**
  * The same question of the lessons a hand has just moved, in Direkt, where no publication follows to ask it: one warning for each parked lesson and
  * way of clashing, over all its days. Never a refusal. A caller asks only where the move changed a published row.
+ * `rowOf` says in which row of the answer a moved lesson's warning belongs (Flera på en gång): lessons of different rows each get their own, with
+ * their own days.
  */
-export async function parkedRowsMet(tx: PrismaClient, user: AuthenticatedUser, of: { academicYearId: string; movedLessonIds: readonly string[] }): Promise<ParkedRowsMet[]> {
+export async function parkedRowsMet(tx: PrismaClient, user: AuthenticatedUser, of: { academicYearId: string; movedLessonIds: readonly string[]; rowOf?: (movedLessonId: string) => number }): Promise<ParkedRowsMet[]> {
   const range = { schoolId: requireSchoolId(user), academicYearId: of.academicYearId, from: '1900-01-01', to: '9999-12-31', now: new Date() };
   const pairs = await parkedPairs(tx, user, of.academicYearId, await readMeetings(tx, range, of.movedLessonIds));
-  const byParked = new Map<string, { kind: YearClashKind; parked: MeetingRow; moved: MeetingRow; dates: Set<string> }>();
+  const byParked = new Map<string, { row: number; kind: YearClashKind; parked: MeetingRow; moved: MeetingRow; dates: Set<string> }>();
   for (const { kind, parked, other, dates } of pairs) {
-    const key = `${kind} ${parked.lesson}`;
-    const line = byParked.get(key) ?? { kind, parked, moved: other, dates: new Set<string>() };
+    const row = of.rowOf?.(other.lesson) ?? 0;
+    const key = `${row} ${kind} ${parked.lesson}`;
+    const line = byParked.get(key) ?? { row, kind, parked, moved: other, dates: new Set<string>() };
     for (const date of dates) line.dates.add(date);
     byParked.set(key, line);
   }
-  return [...byParked.values()]
-    .map(({ kind, parked, moved, dates }) => ({ movedLessonId: moved.lesson, warning: { code: 'PARKED_ROWS_MET' as const, params: { kind, lesson: textOf(parked), count: dates.size, date: [...dates].sort()[0]! } } }))
-    .sort((a, b) => a.warning.params.lesson.localeCompare(b.warning.params.lesson, 'sv') || a.warning.params.kind.localeCompare(b.warning.params.kind));
+  // The warnings about one parked lesson stand together, in the order of the rows: the last of them explains.
+  const met = [...byParked.values()].sort(
+    (a, b) => textOf(a.parked).localeCompare(textOf(b.parked), 'sv') || a.parked.lesson.localeCompare(b.parked.lesson) || a.row - b.row || a.kind.localeCompare(b.kind),
+  );
+  return met.map(({ kind, parked, moved, dates }, at) => ({
+    movedLessonId: moved.lesson,
+    warning: {
+      code: 'PARKED_ROWS_MET' as const,
+      params: { kind, lesson: textOf(parked), count: dates.size, date: [...dates].sort()[0]!, explain: met[at + 1]?.parked.lesson === parked.lesson ? ('no' as const) : ('yes' as const) },
+    },
+  }));
 }
 
 /** The warnings alone, for the answer of one move. */

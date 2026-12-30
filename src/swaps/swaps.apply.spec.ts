@@ -344,7 +344,7 @@ describe('SwapsService.apply', () => {
   });
 
   it('asks, after the moves of a swap in Direkt, whether their rows now stand on a parked lesson’s; not without a parked lesson, without published rows written or in a run', async () => {
-    const warning = { code: 'PARKED_ROWS_MET' as const, params: { kind: 'GROUP' as const, lesson: 'Idrott · 7A', count: 3, date: '2026-08-17' } };
+    const warning = { code: 'PARKED_ROWS_MET' as const, params: { kind: 'GROUP' as const, lesson: 'Idrott · 7A', count: 3, date: '2026-08-17', explain: 'yes' as const } };
     const asked = jest.spyOn(parkedClashes, 'parkedRowsWarnings').mockResolvedValue([warning]);
     try {
       const { lesson, swap } = await aGoodSwap(world);
@@ -1610,6 +1610,40 @@ describe('SwapsService.apply: the brick the moves made room for is laid in the s
       const request = { forBrick: true, lay, moves: [moveOf(mover, { dayOfWeek: 5, startMinutes: 19 * 60, endMinutes: 20 * 60 })] };
       await build(world, applyTx(world, undefined, parkedOne).tx).swaps.apply(request as never, user);
       expect(asked.mock.calls.map((call: unknown[]) => call[2])).toEqual([{ academicYearId: YEAR, movedLessonIds: [mover.id, 'laid-1'] }]);
+    } finally {
+      asked.mockRestore();
+      laying.mockRestore();
+    }
+  });
+
+  it('asks nothing in Utkast, where nothing is written to the calendar and the publication asks', async () => {
+    const asked = jest.spyOn(parkedClashes, 'parkedRowsWarnings').mockResolvedValue([]);
+    const laying = jest.spyOn(BoardTrayService.prototype, 'layIn').mockResolvedValue({ lesson: laidLesson, noRoom: false });
+    try {
+      const world = makeWorld({ seed: 7 });
+      const [mover] = world.data.lessons as [SwapLesson];
+      const drafted = applyTx(world, undefined, new Set([world.data.lessons[1]!.id]));
+      drafted.tx.$queryRaw.mockResolvedValue([{ mode: 'DRAFT' }]);
+      const request = { forBrick: true, lay, moves: [moveOf(mover, { dayOfWeek: 5, startMinutes: 19 * 60, endMinutes: 20 * 60 })] };
+      await build(world, drafted.tx).swaps.apply(request as never, user);
+      expect(laying).toHaveBeenCalled();
+      expect(asked).not.toHaveBeenCalled();
+    } finally {
+      asked.mockRestore();
+      laying.mockRestore();
+    }
+  });
+
+  it('asks for a lesson put back even when the moves themselves wrote no published row', async () => {
+    const asked = jest.spyOn(parkedClashes, 'parkedRowsWarnings').mockResolvedValue([]);
+    const laying = jest.spyOn(BoardTrayService.prototype, 'layIn').mockResolvedValue({ lesson: laidLesson, noRoom: false });
+    try {
+      const world = makeWorld({ seed: 7 });
+      const [mover] = world.data.lessons as [SwapLesson];
+      const parkedOne = new Set([world.data.lessons[1]!.id]);
+      const request = { forBrick: true, lay, propagate: false, moves: [moveOf(mover, { dayOfWeek: 5, startMinutes: 19 * 60, endMinutes: 20 * 60 })] };
+      await build(world, applyTx(world, undefined, parkedOne).tx).swaps.apply(request as never, user);
+      expect(asked).toHaveBeenCalledTimes(1);
     } finally {
       asked.mockRestore();
       laying.mockRestore();

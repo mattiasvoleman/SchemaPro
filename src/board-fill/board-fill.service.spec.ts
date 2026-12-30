@@ -15,6 +15,7 @@ import { BLOCK_SPLIT } from '../calendar/block-lessons';
 import { judgeLessons } from '../calendar/lesson-judge';
 import { REFUSED_STATEMENT_MESSAGE } from '../database/ended-transaction-guard';
 import { lockYearForRegeneration } from '../optimization/regeneration-lock';
+import * as parkedClashes from '../publication/parked-clashes';
 import { enterGrundschemaWrite } from '../publication/publish-mode';
 import { lockPostsForShares } from '../resources/requirement-shares';
 import { makeWorld } from '../swaps/__fixtures__/swap-world';
@@ -164,7 +165,7 @@ describe('BoardFillService', () => {
     (judgeLessons as jest.Mock).mockReset().mockResolvedValue([{ ok: true, refusals: [], exempted: [], exemptable: false }]);
     (enterGrundschemaWrite as jest.Mock).mockReset().mockImplementation(async () => (order.push('mode'), 'DIRECT'));
     (lockYearForRegeneration as jest.Mock).mockReset().mockImplementation(async () => void order.push('year'));
-    tx['academicYear']!['findUnique']!.mockResolvedValue({ id: YEAR });
+    tx['academicYear']!['findUnique']!.mockResolvedValue({ id: YEAR, _count: { masterLessons: 0 } });
     (lockPostsForShares as jest.Mock).mockReset().mockImplementation(async (_tx: unknown, postIds: string[]) => void order.push(`posts:${postIds.map((postId) => (postId === POST_A ? 'A' : 'B')).join('')}`));
     prisma = createPrismaMock(tx);
     service = new BoardFillService(
@@ -616,6 +617,7 @@ describe('BoardFillService', () => {
         ],
         moved: [],
         told: 7,
+        warnings: [],
         after: 'f'.repeat(32),
       });
       // Read when every lesson is written, or the Ångra would compare with a year that is not the one the Ta in left (g689 F1).
@@ -1292,6 +1294,61 @@ describe('BoardFillService', () => {
       tray.writeBrick.mockRejectedValueOnce(new ConflictException({ code: 'MASTER_LESSON_REFUSED' }));
       await expect(service.apply({ academicYearId: YEAR, basis: await basisNow(), items: items() }, asAdmin)).rejects.toMatchObject({ response: { code: 'MASTER_LESSON_REFUSED' } });
       expect(tray.writeBrick).toHaveBeenCalledTimes(1);
+    });
+  });
+
+  describe('what lies on the time of a lesson parked by hand (parked-clashes.ts)', () => {
+    const L1 = '11111111-1111-4111-8111-111111111111';
+    const OWN = '22222222-2222-4222-8222-222222222222';
+    const met = [{ code: 'PARKED_ROWS_MET' as const, params: { kind: 'GROUP' as const, lesson: 'Idrott · 7A', count: 43, date: '2026-08-17', explain: 'yes' as const } }];
+    const items = () => [
+      { key: keyOf(bricks[0]!), dayOfWeek: 2, startTime: '09:00', roomId: null },
+      { key: keyOf(bricks[1]!), dayOfWeek: 3, startTime: '10:15' },
+    ];
+    const basisNow = async (): Promise<string> => (await service.propose({ academicYearId: YEAR, scope: 'SCHOOL' }, asAdmin)).basis;
+    const parked = (count: number) => tx['academicYear']!['findUnique']!.mockResolvedValue({ id: YEAR, _count: { masterLessons: count } });
+    let asked: jest.SpyInstance;
+    beforeEach(() => {
+      // The first brick is a lesson parked by hand, laid back; the second is a lesson that is not one yet.
+      bricks = [brick({ lessonId: OWN }), brick({ nth: 2 })];
+      asked = jest.spyOn(parkedClashes, 'parkedRowsWarnings').mockResolvedValue(met);
+    });
+    afterEach(() => asked.mockRestore());
+
+    it('asks once, after the last write, of the lessons whose published rows moved: the moved ones and the parked one laid back, not the new one', async () => {
+      const basis = await basisNow();
+      parked(2);
+      tx['masterLesson']!['findMany']!.mockResolvedValue([
+        { id: L1, isLocked: false, isParked: false, fromPlacement: false, exemptFrom: [], startTime: new Date('1970-01-01T09:00:00Z'), endTime: new Date('1970-01-01T10:00:00Z'), roomId: null, studentGroupId: 'g1', subjectId: 's1', extraGroups: [], participants: [] },
+      ]);
+      const [first, second] = items();
+      const result = await service.apply({ academicYearId: YEAR, basis, items: [{ ...first!, moves: [{ lessonId: L1, dayOfWeek: 3, startTime: '10:00' }] }, second!] }, asAdmin);
+      expect(asked).toHaveBeenCalledTimes(1);
+      expect(asked).toHaveBeenCalledWith(tx, asAdmin, { academicYearId: YEAR, movedLessonIds: [L1, 'lesson-1'] });
+      expect(asked.mock.invocationCallOrder[0]!).toBeGreaterThan(tray.writeBrick.mock.invocationCallOrder[1]!);
+      expect(result.warnings).toEqual(met);
+      expect(tx['academicYear']!['findUnique']!.mock.calls.at(-1)![0].select).toEqual({ id: true, _count: { select: { masterLessons: { where: { isParked: true } } } } });
+    });
+
+    it.each([
+      ['a year where the lesson laid back was the only one parked', 1, 'DIRECT', undefined],
+      ['Utkast, where the publication asks', 2, 'DRAFT', undefined],
+      ['a run\'s pass, which is no one\'s hand', 2, 'DIRECT', { frozen: new Set<string>(), versionId: 'version-of-the-run', record: jest.fn(async () => undefined) }],
+    ] as const)('asks nothing in %s', async (_name, count, mode, run) => {
+      const basis = await basisNow();
+      parked(count);
+      (enterGrundschemaWrite as jest.Mock).mockImplementation(async () => mode);
+      const result = await service.apply({ academicYearId: YEAR, basis, items: items() }, asAdmin, run);
+      expect(asked).not.toHaveBeenCalled();
+      expect(result.warnings).toEqual([]);
+    });
+
+    it('asks nothing of a Ta in that only lays new lessons, whose rows are not yet in the calendar', async () => {
+      bricks = [brick(), brick({ nth: 2 })];
+      const basis = await basisNow();
+      parked(1);
+      await expect(service.apply({ academicYearId: YEAR, basis, items: items() }, asAdmin)).resolves.toMatchObject({ warnings: [] });
+      expect(asked).not.toHaveBeenCalled();
     });
   });
 

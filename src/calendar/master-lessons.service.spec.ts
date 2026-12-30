@@ -3,6 +3,7 @@ import {
   ConflictException,
   NotFoundException,
 } from '@nestjs/common';
+import * as lessonAudience from './lesson-audience';
 import { Prisma } from '@prisma/client';
 import {
   createPrismaMock,
@@ -3139,7 +3140,7 @@ describe('MasterLessonsService', () => {
     };
 
     describe('the rows of a lesson parked by hand (PARKED_ROWS_MET)', () => {
-      const warning = { code: 'PARKED_ROWS_MET' as const, params: { kind: 'GROUP' as const, lesson: 'Idrott · 7A', count: 3, date: '2026-08-17' } };
+      const warning = { code: 'PARKED_ROWS_MET' as const, params: { kind: 'GROUP' as const, lesson: 'Idrott · 7A', count: 3, date: '2026-08-17', explain: 'yes' as const } };
       let asked: jest.SpyInstance;
       beforeEach(() => {
         asked = jest.spyOn(parkedClashes, 'parkedRowsWarnings').mockResolvedValue([warning]);
@@ -3174,6 +3175,20 @@ describe('MasterLessonsService', () => {
         const saved = await service.update(LESSON_ID, { dayOfWeek: 2, ...change }, testUser());
         expect(saved.warnings).not.toContainEqual(warning);
         expect(asked).not.toHaveBeenCalled();
+      });
+
+      it('asks of a change of who attends that moves nothing, after the rows have followed the lesson', async () => {
+        const rewritten = jest.spyOn(lessonAudience, 'rewriteAudience').mockResolvedValue({ rows: 2 });
+        try {
+          arrangeUpdate(school(1), { extraGroups: [{ studentGroupId: EXTRA_GROUP_ID }] });
+          tx.calendarLesson.findMany.mockResolvedValue([]);
+          const saved = await service.update(LESSON_ID, { extraGroupIds: [EXTRA_GROUP_ID] }, testUser());
+          expect(saved.propagatedLessons).toBe(0);
+          expect(saved.warnings).toContainEqual(warning);
+          expect(asked.mock.invocationCallOrder[0]!).toBeGreaterThan(rewritten.mock.invocationCallOrder[0]!);
+        } finally {
+          rewritten.mockRestore();
+        }
       });
 
       it('asks nothing of a change that writes no published row, of a lift to the tray, of a proposal or of a caller that asks for all its lessons at once', async () => {
@@ -6708,7 +6723,7 @@ describe('MasterLessonsService', () => {
       });
 
       it('asks once for the card, of both its lessons, whether their rows now stand on a parked lesson’s; not without one, nor for a caller that asks itself (PARKED_ROWS_MET)', async () => {
-        const warning = { code: 'PARKED_ROWS_MET' as const, params: { kind: 'ROOM' as const, lesson: 'Idrott · 7A', count: 1, date: '2026-08-10' } };
+        const warning = { code: 'PARKED_ROWS_MET' as const, params: { kind: 'ROOM' as const, lesson: 'Idrott · 7A', count: 1, date: '2026-08-10', explain: 'yes' as const } };
         const asked = jest.spyOn(parkedClashes, 'parkedRowsWarnings').mockResolvedValue([warning]);
         try {
           tx.calendarLesson.findMany.mockResolvedValue([{ id: CAL_LESSON_ID, date: new Date('2026-08-10T00:00:00.000Z') }]);
