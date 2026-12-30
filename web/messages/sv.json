@@ -538,6 +538,9 @@
     "GUARDIAN": "Vårdnadshavare"
   },
   "dayMove": {
+    "action": "Flytta lektionen",
+    "backAction": "Flytta tillbaka",
+    "movedFrom": "Flyttad från {when}",
     "title": "Flytta lektionen",
     "backTitle": "Flytta tillbaka lektionen",
     "description": "{lesson} flyttas bara den här gången. Grundschemat ändras inte, och flytten gäller direkt.",

@@ -538,6 +538,9 @@
     "GUARDIAN": "Guardian"
   },
   "dayMove": {
+    "action": "Move lesson",
+    "backAction": "Move back",
+    "movedFrom": "Moved from {when}",
     "title": "Move the lesson",
     "backTitle": "Move the lesson back",
     "description": "{lesson} is moved this time only. The timetable template is not changed, and the move takes effect at once.",
