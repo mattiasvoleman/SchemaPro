@@ -106,6 +106,7 @@ describe('datedConflicts', () => {
     expect(options).toEqual({ against: [] });
     // The date's lessons, whole: a lesson just outside the hour can still be one the pupils are changing for.
     expect(tx['calendarLesson']!['findMany']!.mock.calls[0]![0].where).toEqual({
+      schoolId: 'school-1',
       id: { not: 'lesson-1' },
       date: new Date('2027-03-23T00:00:00.000Z'),
       status: { in: ['SCHEDULED', 'COMPLETED'] },

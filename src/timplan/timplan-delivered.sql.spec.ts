@@ -18,6 +18,7 @@ import {
  * coverage cannot change by the options existing.
  */
 const WINDOW = {
+  schoolId: '88888888-8888-4888-8888-888888888888',
   academicYearId: '99999999-9999-4999-8999-999999999999',
   yearStart: '2026-08-17',
   yearEnd: '2027-06-11',
@@ -27,12 +28,24 @@ const hash = (statement: { sql: string; values: unknown[] }): string =>
   createHash('sha256').update(JSON.stringify({ sql: statement.sql, values: statement.values })).digest('hex');
 
 describe('P3’s statements are unchanged by the options', () => {
+  // datesStatement's pin was taken again 2026-12-29: it holds the lesson to the school as well (bySchool). Less that condition and its value the new
+  // statement hashed to the old pin, to the byte.
+  it('holds the lesson to the school where a statement narrows to days, and nowhere else: a year or a period is reached through the year’s groups', () => {
+    const held = /cl\."schoolId" = \?::uuid/;
+    const days = datesStatement(WINDOW, ['2026-09-25']);
+    expect(days.sql).toMatch(held);
+    expect(days.values).toContain(WINDOW.schoolId);
+    for (const statement of [deliveredLessons(WINDOW), horizonStatement(WINDOW), horizonStatement(WINDOW, { publicationId: null }), substituteHoursStatement(WINDOW, { from: '2026-09-01', to: '2026-09-30' }), staffingCreditStatement(WINDOW, { from: '2026-09-01', to: '2026-09-30' }, null)]) {
+      expect(statement.sql).not.toMatch(held);
+    }
+  });
+
   it.each([
     ['deliveredLessons', () => deliveredLessons(WINDOW), 'bae6b546037745129311eb73794929b3dc32107a582edc3eea07bc6afa88b036'],
     ['deliveredLessons({})', () => deliveredLessons(WINDOW, {}), 'bae6b546037745129311eb73794929b3dc32107a582edc3eea07bc6afa88b036'],
-    ['datesStatement', () => datesStatement(WINDOW, ['2026-09-25']), '2b24fedf493008b11b904247076da5d2c3a40d48884c85c01f7246a1cc07dc88'],
+    ['datesStatement', () => datesStatement(WINDOW, ['2026-09-25']), '73cbbfc4b3fa8a46c576598ae83ae78064e1aee60ab038043bd29dfc814d14b4'],
     ['horizonStatement', () => horizonStatement(WINDOW), 'ad3cc12f7ecee14fc6e7769193f22eb19a7bc52efc4d2c0f3a5a17564eb15e8d'],
-  ] as const)('%s is 8d2fb2e’s to the byte', (_name, build, expected) => {
+  ] as const)('%s is pinned: 8d2fb2e’s to the byte, and datesStatement’s but for the school', (_name, build, expected) => {
     expect(hash(build())).toBe(expected);
   });
 });

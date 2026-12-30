@@ -49,6 +49,7 @@ export interface MeetingLine {
 }
 
 export interface ParkedClashRange {
+  schoolId: string;
   academicYearId: string;
   /** The publication's days. */
   from: string;
@@ -62,13 +63,17 @@ export interface ParkedClashRange {
  * the days they stand on (a year of 300 parked lessons and 30 classes is hundreds of thousands of meetings), so what a row is comes back once and each pair's days as one string.
  * No step joins one of the statement's own parts to another: the planner takes them for small and loops over one for every line of the other (nine minutes for 50 parked lessons, measured). What belongs to a
  * row is looked up by its key, and what belongs to the parked row is carried along its partition.
+ * The parked lessons' own rows are fetched post by post behind OFFSET 0: with the dates and the clock beside the school's condition the planner intersected the post's index with the school's time index once for
+ * every parked lesson, and read all the school's coming lessons that many times over.
  */
 export const readMeetings = (tx: PrismaClient, range: ParkedClashRange): Promise<MeetingLine[]> =>
   tx.$queryRaw<MeetingLine[]>(Prisma.sql`
     WITH parked AS (
       SELECT c."schoolId", c.id, c."date", c."startsAt", c."endsAt"
-      FROM "CalendarLessons" c
-      JOIN "MasterLessons" m ON m.id = c."masterLessonId"
+      FROM "MasterLessons" m
+      CROSS JOIN LATERAL (
+        SELECT l."schoolId", l.id, l."date", l."startsAt", l."endsAt", l.status FROM "CalendarLessons" l WHERE l."schoolId" = ${range.schoolId}::uuid AND l."masterLessonId" = m.id OFFSET 0
+      ) c
       WHERE m."academicYearId" = ${range.academicYearId}::uuid AND m."isParked" AND c.status <> 'CANCELLED'
         AND c."date" BETWEEN ${range.from}::date AND ${range.to}::date AND c."startsAt" > ${range.now}
     ),

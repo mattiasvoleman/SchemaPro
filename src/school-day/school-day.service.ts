@@ -134,7 +134,7 @@ export class SchoolDayService {
       const held = access.admin ? new Set<string>() : await this.protectedStaff(tx, access);
 
       const lessonRows = await tx.calendarLesson.findMany({
-        where: { date: { gte: dayDate(from), lte: dayDate(to) }, ...(access.grids ? {} : { roomId: { not: null } }) },
+        where: { schoolId, date: { gte: dayDate(from), lte: dayDate(to) }, ...(access.grids ? {} : { roomId: { not: null } }) },
         select: {
           id: true,
           date: true,
@@ -191,6 +191,7 @@ export class SchoolDayService {
         });
         for (const date of dates) {
           const read = await readPersonDays(tx, {
+            schoolId,
             date,
             timezone,
             academicYearId: yearOn(years, date),
@@ -268,7 +269,7 @@ export class SchoolDayService {
         return { ...base, teachers: access.freeTeachers ? [] : null, rooms: [], busyTeachers: access.admin ? [] : null, busyRooms: access.admin ? [] : null, poolLeftOut: 0 };
       }
 
-      const rooms = await this.roomDays(tx, date, span, bounds, timezone, roomRows.map((room) => room.id));
+      const rooms = await this.roomDays(tx, schoolId, date, span, bounds, timezone, roomRows.map((room) => room.id));
       // The loans between this school and another: the booking page's rule, asked of each room the loans name.
       const loans = await this.loanRows(tx);
       for (const room of roomRows) {
@@ -295,6 +296,7 @@ export class SchoolDayService {
         select: { id: true },
       });
       const read = await readPersonDays(tx, {
+        schoolId,
         date,
         timezone,
         academicYearId: year?.id ?? null,
@@ -496,6 +498,7 @@ export class SchoolDayService {
   /** Each room's day as the rules read it: the lessons that use it, the bookings and the closures, over the span's date. */
   private async roomDays(
     tx: PrismaClient,
+    schoolId: string,
     date: string,
     span: Span,
     bounds: { start: Date; end: Date },
@@ -504,7 +507,7 @@ export class SchoolDayService {
   ): Promise<Map<string, RoomDay>> {
     const days = new Map<string, RoomDay>(roomIds.map((id) => [id, { roomId: id, lessons: [], bookings: [], closures: [] }]));
     const lessons = await tx.calendarLesson.findMany({
-      where: { roomId: { not: null }, startsAt: { lt: new Date(span.end) }, endsAt: { gt: new Date(span.start) } },
+      where: { schoolId, roomId: { not: null }, startsAt: { lt: new Date(span.end) }, endsAt: { gt: new Date(span.start) } },
       select: { id: true, roomId: true, startsAt: true, endsAt: true, status: true },
     });
     for (const lesson of lessons) {

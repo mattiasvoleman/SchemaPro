@@ -324,7 +324,7 @@ export class StaffingLoadService {
       }
       const clamped = (query.from !== undefined && from !== query.from) || (query.to !== undefined && to !== query.to);
 
-      const window = { academicYearId: query.academicYearId, yearStart: year.startDate, yearEnd: year.endDate, asOf: now };
+      const window = { schoolId, academicYearId: query.academicYearId, yearStart: year.startDate, yearEnd: year.endDate, asOf: now };
       const closures = await readPublishClosures(tx, window);
       const spans = await readPublishedSpans(tx, window, key);
       const credits =

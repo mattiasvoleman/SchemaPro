@@ -1165,6 +1165,7 @@ describe('OptimizationProxyService', () => {
       // then materializes the same week a second time.
       expect(tx.calendarLesson.deleteMany).toHaveBeenCalledWith({
         where: {
+          schoolId: THIS_SCHOOL,
           masterLesson: {
             is: {
               academicYearId: ACADEMIC_YEAR,
@@ -1376,6 +1377,9 @@ describe('OptimizationProxyService', () => {
     ): boolean =>
       Object.entries(where).every(([key, clause]) => {
         switch (key) {
+          // The school the run is in: these lessons are its own.
+          case 'schoolId':
+            return clause === THIS_SCHOOL;
           // The scope: which masters' lessons, asserted above.
           case 'masterLesson':
           case 'masterLessonId':
@@ -13103,6 +13107,7 @@ describe('OptimizationProxyService', () => {
           // One scope for both: the ids, never the rule.
           expect(tx.calendarLesson.deleteMany).toHaveBeenCalledWith({
             where: {
+              schoolId: THIS_SCHOOL,
               masterLessonId: { in: DRAFT },
               status: 'SCHEDULED',
               date: { gte: new Date('2026-08-12T00:00:00.000Z') },
@@ -13112,6 +13117,7 @@ describe('OptimizationProxyService', () => {
           // And the clause a check counts with is the one the write deleted by.
           expect(tx.calendarLesson.deleteMany).toHaveBeenCalledWith({
             where: calendarSweepWhere(
+              THIS_SCHOOL,
               { kind: 'IDS', ids: DRAFT },
               ACADEMIC_YEAR,
               new Date('2026-08-12T00:00:00.000Z'),
@@ -14077,7 +14083,7 @@ describe('requireDirectReachBeforeRegeneration', () => {
       response: expect.objectContaining({ code: 'DIRECT_REACH_UNANSWERED', params: { validFrom: '2026-08-17', validTo: '2027-06-11' } }),
     });
     expect(tx.calendarLesson.count).toHaveBeenCalledWith({
-      where: calendarSweepWhere({ kind: 'NOT_PRESERVED' }, ACADEMIC_YEAR, await regenerationSweepDay(tx as unknown as PrismaClient, 'school-1')),
+      where: calendarSweepWhere('school-1', { kind: 'NOT_PRESERVED' }, ACADEMIC_YEAR, await regenerationSweepDay(tx as unknown as PrismaClient, 'school-1')),
     });
   });
 

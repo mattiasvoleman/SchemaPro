@@ -121,9 +121,9 @@ export class ExternalBookingsService {
   // ---------------------------------------------------------------------
 
   async preview(dto: ExternalBookingRuleDto, user: AuthenticatedUser): Promise<ExternalPreviewResponse> {
-    requireSchoolId(user);
+    const schoolId = requireSchoolId(user);
     return this.prisma.withRls(user, async (tx) => {
-      const plan = await this.plan(tx, dto);
+      const plan = await this.plan(tx, schoolId, dto);
       const occurrences: ExternalOccurrencePreview[] = plan.days.map((planned) => ({
         date: planned.date,
         startsAt: planned.startsAt.toISOString(),
@@ -136,7 +136,7 @@ export class ExternalBookingsService {
     });
   }
 
-  private async plan(tx: Tx, dto: ExternalBookingRuleDto): Promise<Plan> {
+  private async plan(tx: Tx, schoolId: string, dto: ExternalBookingRuleDto): Promise<Plan> {
     const rule: SeriesRule = {
       weekdays: [...dto.weekdays].sort((a, b) => a - b),
       intervalWeeks: dto.intervalWeeks ?? 1,
@@ -182,7 +182,7 @@ export class ExternalBookingsService {
     // What holds the room or the resource at the days of the series, and nowhere else: one statement.
     let check: (day: DayToCheck, school: SchoolFacts) => ExternalConflict[];
     if (target.kind === 'ROOM') {
-      const found = await readRoomFacts(tx, target.id, days, dto.startDate, dto.endDate);
+      const found = await readRoomFacts(tx, schoolId, target.id, days, dto.startDate, dto.endDate);
       const facts: RoomFacts = {
         ...found,
         ...(statics.loans.length > 0
@@ -223,7 +223,7 @@ export class ExternalBookingsService {
     }
     try {
       return await this.prisma.withRls(user, async (tx) => {
-        const plan = await this.plan(tx, dto);
+        const plan = await this.plan(tx, schoolId, dto);
         const blocked = plan.days.filter((planned) => isBlocked(planned.conflicts));
         if (blocked.length > 0 && dto.skipConflicts !== true) {
           throw conflictsException(blocked.map((planned) => ({ date: planned.date, conflicts: planned.conflicts })), 'Några dagar går inte att boka.');
@@ -272,7 +272,7 @@ export class ExternalBookingsService {
 
         // The days are written, so what reads the room now is a room nobody else can claim until we
         // commit (the plan was read before the writes): a lesson that landed in between is found here.
-        const late = plan.target.kind === 'ROOM' ? await readLateLessons(tx, plan.target.id, free, 5) : [];
+        const late = plan.target.kind === 'ROOM' ? await readLateLessons(tx, schoolId, plan.target.id, free, 5) : [];
         if (late.length > 0) {
           throw conflictsException(
             late.map((row) => ({

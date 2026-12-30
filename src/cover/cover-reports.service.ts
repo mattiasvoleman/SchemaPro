@@ -66,6 +66,7 @@ export class CoverReportsService {
       });
       const counter = await readCounter(
         tx,
+        requireSchoolId(user),
         date,
         year ? { startDate: asDay(year.startDate), endDate: asDay(year.endDate) } : null,
         this.cover.now(),
@@ -108,7 +109,7 @@ export class CoverReportsService {
         const range = { from: from > yearStart ? from : yearStart, to: to < yearEnd ? to : yearEnd };
         found.push(
           ...((await tx.$queryRaw<SubstituteHoursRow[]>(
-            substituteHoursStatement({ academicYearId: year.id, yearStart, yearEnd, asOf: now }, range, userId ?? null),
+            substituteHoursStatement({ schoolId: requireSchoolId(user), academicYearId: year.id, yearStart, yearEnd, asOf: now }, range, userId ?? null),
           )) ?? []),
         );
       }
@@ -144,6 +145,7 @@ export class CoverReportsService {
           role: 'SUBSTITUTE',
           ...(userId ? { teacherId: userId } : {}),
           calendarLesson: {
+            schoolId: requireSchoolId(user),
             status: 'SCHEDULED',
             date: { gte: dayDate(from), lte: dayDate(to) },
             endsAt: { gt: now },

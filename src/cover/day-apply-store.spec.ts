@@ -139,6 +139,7 @@ describe('loadDayStore (Fördela dagen: skriv)', () => {
       [
         {
           where: {
+            schoolId: 'school',
             id: { notIn: [L1, L2, L3] },
             status: { in: ['SCHEDULED', 'COMPLETED'] },
             startsAt: { lt: at(11) },
@@ -254,7 +255,7 @@ describe('loadDayStore (Fördela dagen: skriv)', () => {
 
     // Elsewhere at 13: no clash at 8; then given L1, they clash with L2 at the same hour but not with L1 itself.
     expect(await store.hasClash(SUB, l1)).toBe(false);
-    expect(await store.hasClash(SUB, { id: 'new', startsAt: at(13), endsAt: at(14) })).toBe(true);
+    expect(await store.hasClash(SUB, { schoolId: 'school-1', id: 'new', startsAt: at(13), endsAt: at(14) })).toBe(true);
     await store.addSubstitute(l1, SUB);
     expect(await store.hasClash(SUB, await store.lesson(L2))).toBe(true);
     expect(await store.hasClash(SUB, l1)).toBe(false);
@@ -499,9 +500,9 @@ describe('loadDayStore (Fördela dagen: skriv)', () => {
   it('judges touching times as free: a lesson that ends when another begins, and an absence that ends when a lesson begins, do not meet', async () => {
     const { store } = await open();
     // The substitute teaches 13-14 elsewhere: 12-13 and 14-15 touch it.
-    expect(await store.hasClash(SUB, { id: 'a', startsAt: at(12), endsAt: at(13) })).toBe(false);
-    expect(await store.hasClash(SUB, { id: 'b', startsAt: at(14), endsAt: at(15) })).toBe(false);
-    expect(await store.hasClash(SUB, { id: 'c', startsAt: at(13), endsAt: at(14) })).toBe(true);
+    expect(await store.hasClash(SUB, { schoolId: 'school-1', id: 'a', startsAt: at(12), endsAt: at(13) })).toBe(false);
+    expect(await store.hasClash(SUB, { schoolId: 'school-1', id: 'b', startsAt: at(14), endsAt: at(15) })).toBe(false);
+    expect(await store.hasClash(SUB, { schoolId: 'school-1', id: 'c', startsAt: at(13), endsAt: at(14) })).toBe(true);
     // VIK is away 8-9: the lessons before and after do not meet it.
     expect(await store.absentAmong([VIK], { startsAt: at(7), endsAt: at(8) })).toEqual(new Set());
     expect(await store.absentAmong([VIK], { startsAt: at(9), endsAt: at(10) })).toEqual(new Set());
@@ -512,8 +513,8 @@ describe('loadDayStore (Fördela dagen: skriv)', () => {
   it('counts what has been held, completed lessons among them, and never a cancelled one, and asks for the open questions as open ones', async () => {
     world.lessons = [...world.lessons, lesson('10000000-0000-4000-8000-000000000004', 6, [[SUB, 'LEAD']], { status: 'COMPLETED' }), lesson('10000000-0000-4000-8000-000000000005', 4, [[SUB, 'LEAD']], { status: 'CANCELLED' })];
     const { store } = await open();
-    expect(await store.hasClash(SUB, { id: 'new', startsAt: at(6), endsAt: at(7) })).toBe(true);
-    expect(await store.hasClash(SUB, { id: 'new', startsAt: at(4), endsAt: at(5) })).toBe(false);
+    expect(await store.hasClash(SUB, { schoolId: 'school-1', id: 'new', startsAt: at(6), endsAt: at(7) })).toBe(true);
+    expect(await store.hasClash(SUB, { schoolId: 'school-1', id: 'new', startsAt: at(4), endsAt: at(5) })).toBe(false);
     expect(tx.coverRequestLesson.findMany).toHaveBeenCalledWith(expect.objectContaining({ where: expect.objectContaining({ open: true }) }));
   });
 

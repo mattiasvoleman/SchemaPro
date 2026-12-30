@@ -342,7 +342,7 @@ export class SchoolBreaksService {
             touched.length === 0
               ? []
               : await tx.calendarLesson.findMany({
-                  where: this.lessonsInsideAny(touched),
+                  where: this.lessonsInsideAny(schoolId, touched),
                   select: { date: true, studentGroup: { select: { gradeLevel: true } } },
                 });
           for (const [place, row] of touched.entries()) {
@@ -547,7 +547,7 @@ export class SchoolBreaksService {
     tx: Prisma.TransactionClient,
     breakRow: Pick<
       SchoolBreak,
-      'startDate' | 'endDate' | 'minGradeLevel' | 'maxGradeLevel'
+      'schoolId' | 'startDate' | 'endDate' | 'minGradeLevel' | 'maxGradeLevel'
     >,
   ): Promise<number> {
     const { count } = await tx.calendarLesson.deleteMany({
@@ -563,10 +563,11 @@ export class SchoolBreaksService {
   private lessonsInside(
     breakRow: Pick<
       SchoolBreak,
-      'startDate' | 'endDate' | 'minGradeLevel' | 'maxGradeLevel'
+      'schoolId' | 'startDate' | 'endDate' | 'minGradeLevel' | 'maxGradeLevel'
     >,
   ): Prisma.CalendarLessonWhereInput {
     return {
+      schoolId: breakRow.schoolId,
       date: { gte: breakRow.startDate, lte: breakRow.endDate },
       ...this.takeable(),
       ...this.gradeLevelFilter(breakRow),
@@ -588,6 +589,7 @@ export class SchoolBreaksService {
    * writes take.
    */
   private lessonsInsideAny(
+    schoolId: string,
     rows: ReadonlyArray<
       Pick<SchoolBreak, 'startDate' | 'endDate' | 'minGradeLevel' | 'maxGradeLevel'>
     >,
@@ -600,6 +602,7 @@ export class SchoolBreaksService {
       bySpan.set(key, entry);
     }
     return {
+      schoolId,
       ...this.takeable(),
       OR: [...bySpan.values()].map(({ grades, days }) => ({ ...grades, OR: days })),
     };

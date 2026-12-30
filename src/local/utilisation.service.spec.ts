@@ -128,8 +128,7 @@ describe('UtilisationService', () => {
         startsAt: { lt: new Date('2027-02-07T23:00:00.000Z') },
         endsAt: { gt: new Date('2027-01-31T23:00:00.000Z') },
       };
-      expect(tx.calendarLesson.findMany.mock.calls[0]![0].where).toEqual({
-        roomId: { not: null },
+      expect(tx.calendarLesson.findMany.mock.calls[0]![0].where).toEqual({ schoolId: testUser().schoolId, roomId: { not: null },
         status: { in: ['SCHEDULED', 'COMPLETED'] },
         ...overlap,
       });

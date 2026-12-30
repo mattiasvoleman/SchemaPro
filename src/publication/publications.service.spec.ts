@@ -475,7 +475,7 @@ describe('PublicationsService (DIRECT)', () => {
       const warned = await service.preview({ academicYearId: YEAR_ID }, testUser());
       expect(warned.gates.find((gate) => gate.code === 'PUB_PARKED_CLASHES')).toMatchObject({ severity: 'WARN', count: 1, items: [{ label: 'raden' }] });
       after(calendar.materialise);
-      expect(asked).toHaveBeenCalledWith(tx, expect.anything(), { academicYearId: YEAR_ID, from: '2026-10-12', to: '2027-06-11', timezone: 'Europe/Stockholm', now: new Date('2026-10-12T08:00:00Z') });
+      expect(asked).toHaveBeenCalledWith(tx, expect.anything(), { schoolId: testUser().schoolId, academicYearId: YEAR_ID, from: '2026-10-12', to: '2027-06-11', timezone: 'Europe/Stockholm', now: new Date('2026-10-12T08:00:00Z') });
 
       stopsOnClashes();
       const refused = await service.preview({ academicYearId: YEAR_ID }, testUser());

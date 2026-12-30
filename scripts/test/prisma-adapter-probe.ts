@@ -735,7 +735,7 @@ async function runChecks(
       await zoned.withRls(admin, async (tx) => {
         const read = await tx.calendarLesson.findUniqueOrThrow({ where: { id: first }, select: { startsAt: true, endsAt: true } });
         assert.equal(read.startsAt.toISOString(), '2097-01-14T08:00:00.000Z', 'an instant read is the one in the row');
-        const taken = await lessonsMeetingALesson(tx, [{ lessonId: first, roomId: room.id, startsAt: read.startsAt, endsAt: read.endsAt }]);
+        const taken = await lessonsMeetingALesson(tx, fixture.schoolId, [{ lessonId: first, roomId: room.id, startsAt: read.startsAt, endsAt: read.endsAt }]);
         assert.deepEqual([...taken], [], 'the lesson\'s own hours meet no other lesson in its room: the one after it starts where it ends');
       });
       // The write half: a Date written through a door is the instant it says (the adapter writes it as UTC wall clock, which a session of Stockholm would take as its own).
@@ -3966,7 +3966,7 @@ async function runChecks(
       [fixture.schoolId, year.id, dayAt(-14), subject.id, sevenA.id, MARKER],
     );
 
-    const window = { academicYearId: year.id, yearStart: dayAt(-60), yearEnd: dayAt(200), asOf: new Date() };
+    const window = { schoolId: fixture.schoolId, academicYearId: year.id, yearStart: dayAt(-60), yearEnd: dayAt(200), asOf: new Date() };
     const read = (user: AuthenticatedUser) =>
       api.withRls(user, (tx) => readDeliveredRows(tx, window, [dayAt(-14), dayAt(-7)]));
     const sorted = (rows: Awaited<ReturnType<typeof read>>) => ({
@@ -6220,7 +6220,7 @@ async function runChecks(
         const rows = await api.withRls(f3.admin, (tx) =>
           tx.$queryRaw<{ minutes: unknown; lessons: unknown; extraGroupIds: unknown }[]>(
             staffingCreditStatement(
-              { academicYearId: f3.yearId, yearStart: f3.dayAt(-60), yearEnd: f3.dayAt(200), asOf: new Date() },
+              { schoolId: f3.schoolId, academicYearId: f3.yearId, yearStart: f3.dayAt(-60), yearEnd: f3.dayAt(200), asOf: new Date() },
               { from: range.from, to: range.to },
               null,
             ),
@@ -7996,6 +7996,7 @@ async function coverChecks(owner: Client, api: PrismaService, open: (url: string
         tx.$queryRaw<{ kind: string; personId: string; role: string; bucket: string; minutes: number }[]>(
           staffingCreditStatement(
             {
+              schoolId: school.schoolId,
               academicYearId: school.yearId,
               yearStart: from,
               yearEnd: to,

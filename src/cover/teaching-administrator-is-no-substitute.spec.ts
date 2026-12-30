@@ -24,6 +24,7 @@ describe('a teaching administrator is not a cover candidate', () => {
   it('is read as no active teacher, whatever the mark: only a TEACHER is one', async () => {
     const tx = createTxMock();
     const read = await readPersonDays(tx as unknown as PrismaClient, {
+      schoolId: 'school-1',
       date,
       timezone,
       academicYearId: null,
@@ -39,6 +40,7 @@ describe('a teaching administrator is not a cover candidate', () => {
   it('is judged INACTIVE by the hard rules, so the board never proposes them', async () => {
     const tx = createTxMock();
     const read = await readPersonDays(tx as unknown as PrismaClient, {
+      schoolId: 'school-1',
       date,
       timezone,
       academicYearId: null,
@@ -51,7 +53,7 @@ describe('a teaching administrator is not a cover candidate', () => {
 
   it('is not in the default read of the school’s teachers either: the list is TEACHER, and active', async () => {
     const tx = createTxMock();
-    await readPersonDays(tx as unknown as PrismaClient, { date, timezone, academicYearId: null });
+    await readPersonDays(tx as unknown as PrismaClient, { schoolId: 'school-1', date, timezone, academicYearId: null });
     expect(tx['user']!['findMany']).toHaveBeenCalledWith({
       where: { role: 'TEACHER', isActive: true },
       select: { id: true, role: true, isActive: true },
