@@ -9754,7 +9754,7 @@ A pass that has begun or has a register, and a pass on a date its lesson does no
 
 **Run the migration before the merge** (§20.2). `20270415090000_ett_pass_minns_lektionens_larare` adds the nullable column `CalendarLessons.teachersWhenLeft`. No row changes, and no index, trigger or constraint is made. The lock on `CalendarLessons` is momentary and taken `NOWAIT` in a loop with a 30 s ceiling; if the table is not free the file stops with nothing changed (`prisma migrate resolve --rolled-back 20270415090000_ett_pass_minns_lektionens_larare`, then deploy again). The API after the release names the column whenever it reads or locks a calendar lesson, and without it answers `42703`; the API before it does not know the column and keeps working with it.
 
-Before: `prisma migrate status` lists it as pending after `20270414090000`; the file's sha256, which Prisma records, is `4b5aeb58e241b509e8c948b53cacf264dd23d96ac4881cab9d4d1badca01243c`. After, reading only: `SELECT data_type, is_nullable FROM information_schema.columns WHERE table_name = 'CalendarLessons' AND column_name = 'teachersWhenLeft'` gives `jsonb` and `YES`.
+Before: `prisma migrate status` lists it as the one not yet applied, although `20270418090000`, which may be in the database already, is later by name; `migrate deploy` applies it then. The file's sha256, which Prisma records, is `4b5aeb58e241b509e8c948b53cacf264dd23d96ac4881cab9d4d1badca01243c`. After, reading only: `SELECT data_type, is_nullable FROM information_schema.columns WHERE table_name = 'CalendarLessons' AND column_name = 'teachersWhenLeft'` gives `jsonb` and `YES`.
 
 ### 63.3 Rolling back
 
