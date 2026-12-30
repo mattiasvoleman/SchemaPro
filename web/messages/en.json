@@ -372,7 +372,6 @@
       "TEACHER_HANDOVER_INTERRUPTED": "The server was restarted while the run was going. What it had written stays.",
       "TEACHER_HANDOVER_PERSON_GONE": "{who, select, FROM {The teacher who is leaving} other {The successor}} is no longer an active teacher, so the run cannot go on.",
       "TEACHER_HANDOVER_SAME_TEACHER": "The successor is the same person as the one leaving.",
-      "TEACHER_HANDOVER_SELECTION_NOT_SUPPORTED": "The run does not hand over duties, break supervision shifts, class teacher roles or exams yet. Leave them out and try again.",
       "TEACHER_HANDOVER_SELECTION_UNKNOWN": "The selection names something that is no longer that teacher's. Load the page again.",
       "TEACHER_HANDOVER_SUCCESSOR_NOT_TEACHER": "The successor must be an active teacher.",
       "TEACHER_HANDOVER_TAKEN_OVER_LATER": "A later handover has taken over {posts}. Undo it first.",

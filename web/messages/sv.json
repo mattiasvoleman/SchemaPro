@@ -372,7 +372,6 @@
       "TEACHER_HANDOVER_INTERRUPTED": "Servern startades om medan körningen gick. Det som hann skrivas står kvar.",
       "TEACHER_HANDOVER_PERSON_GONE": "{who, select, FROM {Den lärare som slutar} other {Efterträdaren}} finns inte kvar som aktiv lärare, så körningen kan inte gå vidare.",
       "TEACHER_HANDOVER_SAME_TEACHER": "Efterträdaren är samma person som den som slutar.",
-      "TEACHER_HANDOVER_SELECTION_NOT_SUPPORTED": "Uppdrag, rastvaktspass, klasslärarskap och prov lämnas inte över av körningen ännu. Välj bort dem och pröva igen.",
       "TEACHER_HANDOVER_SELECTION_UNKNOWN": "Valet nämner något som inte längre är den lärarens. Läs in sidan igen.",
       "TEACHER_HANDOVER_SUCCESSOR_NOT_TEACHER": "Efterträdaren ska vara en aktiv lärare.",
       "TEACHER_HANDOVER_TAKEN_OVER_LATER": "En senare överlämning har tagit över {posts}. Ångra den först.",

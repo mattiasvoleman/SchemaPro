@@ -226,6 +226,8 @@ function txOf(data: World) {
     teacherAbsence: { count: jest.fn(async () => data.absences), findMany: jest.fn(async () => data.successorAbsences) },
     availabilityConstraint: { findMany: jest.fn(async () => []) },
     roomBooking: { findMany: jest.fn(async () => []) },
+    classTeacherChange: { findMany: jest.fn(async () => []) },
+    personProtection: { findMany: jest.fn(async () => []) },
   };
 }
 
@@ -306,7 +308,8 @@ describe('pröva en överlämning', () => {
     expect(preview.lessons[1]!.conflicts).toEqual([{ kind: 'SUPERVISION', areaName: 'Matsalen', dayOfWeek: 2, startTime: '08:30', endTime: '08:50', startDate: null, endDate: null }]);
     // The successor was asked as the teacher over the weeks from the date, without the co-teacher, the room or the pupils.
     expect(findConflicts.mock.calls[0]![3]).toMatchObject({ teacherId: TO, coTeacherId: null, roomId: null, startDate: day('2027-01-11') });
-    expect(preview.summary).toEqual({ posts: 2, lessons: 3, lessonsClashing: 2, lessonsGoing: 1, duties: 1, shifts: 1, classes: 2, exams: 1 });
+    // What the run would write beside the lessons: the pass meets one of the successor's, the date is ahead so no class is ticked, and they already watch the exam.
+    expect(preview.summary).toEqual({ posts: 2, lessons: 3, lessonsClashing: 2, lessonsGoing: 1, duties: 1, shifts: 0, classes: 0, exams: 0 });
   });
 
   it('says which duties, passes, classes and exams go along, and what stands in their way', async () => {
@@ -332,7 +335,9 @@ describe('pröva en överlämning', () => {
       ['7A', true],
       ['7B', false],
     ]);
-    expect(preview.exams).toEqual([{ examId: 'e1', name: 'Prov 1', windowFrom: '2027-03-01', windowTo: '2027-03-05', successorAlready: true, selected: true, conflicts: [] }]);
+    expect(preview.exams).toEqual([
+      { examId: 'e1', name: 'Prov 1', windowFrom: '2027-03-01', windowTo: '2027-03-05', date: null, successorAlready: true, selected: true, status: 'LEFT', blocked: 'SUCCESSOR_ALREADY', conflicts: [] },
+    ]);
   });
 
   it('counts no dated row of a lesson that clashes and stays', async () => {
@@ -1139,14 +1144,17 @@ describe('pröva en överlämning: without HR-läs the date says nothing about t
   /** The answer without what is of the lessons, the calendar and the dates themselves: none of those is read from the tjänst. */
   const beyondLessons = (preview: Awaited<ReturnType<TeacherHandoverService['preview']>>) => {
     // The hash is of the answer with its date (handover-hash.ts): it differs from day to day and holds nothing of the tjänst.
-    const { hash: _hash, fromDate: _date, lessons: _lessons, calendar: _calendar, summary: _summary, notes, posts, duties, shifts, ...rest } = preview;
+    const { hash: _hash, fromDate: _date, lessons: _lessons, calendar: _calendar, summary: _summary, notes, posts, duties, shifts, classes, exams, ...rest } = preview;
     const ofTheDate = ['DATE_IN_PAST', 'DATE_BEFORE_YEAR', 'CUT_LESSONS_KEPT', 'PLACED_LESSONS', 'BLOCK_LESSONS', 'PARKED_LESSONS', 'SUCCESSOR_ALREADY_ON', 'SHARED_LESSONS', 'MANUAL_ROWS', 'LEAVING_SUBSTITUTES', 'DIRECT_ASK', 'PLANNED_LOAD_WHOLE_YEAR'];
     return {
       ...rest,
       notes: notes.filter((note) => !ofTheDate.includes(note.code)),
       posts: posts.map(({ status: _status, ...post }) => post),
       duties: duties.map(({ action: _action, conflicts: _conflicts, ...duty }) => duty),
-      shifts: shifts.map(({ action: _action, changesFrom: _from, conflicts: _conflicts, ...shift }) => shift),
+      shifts: shifts.map(({ action: _action, changesFrom: _from, conflicts: _conflicts, blocked: _blocked, ...shift }) => shift),
+      // Whether a class is ticked, and whether an exam can still go, follow the date against today and the exam's window: no tjänst is read for either.
+      classes: classes.map(({ selected: _selected, adds: _adds, removes: _removes, ...row }) => row),
+      exams: exams.map(({ status: _status, blocked: _blocked, ...exam }) => exam),
     };
   };
 
