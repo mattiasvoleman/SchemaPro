@@ -220,7 +220,11 @@ describe('EvaluateScope', () => {
       expect((await reads.lessonsOfDate('2027-03-23', 'lesson-1')).map((row) => row.id)).toEqual(['lesson-2']);
       // The lessons of a date the scope was not given are read as the rule reads them.
       await reads.lessonsOfDate('2027-04-01', 'lesson-1');
-      expect(tx['calendarLesson']!['findMany']!.mock.calls.filter((call) => (call[0] as { where: { date?: unknown } }).where.date)).toHaveLength(2);
+      const asked = tx['calendarLesson']!['findMany']!.mock.calls.map((call) => call[0] as { where: { date?: unknown }; orderBy?: unknown }).filter((read) => read.where.date);
+      expect(asked).toHaveLength(2);
+      // Both in the same order, or a draft would be told another of two lessons that begin together in the list than alone.
+      expect(asked[0]!.orderBy).toEqual([{ startsAt: 'asc' }, { endsAt: 'asc' }, { id: 'asc' }]);
+      expect(asked[1]!.orderBy).toEqual(asked[0]!.orderBy);
     });
 
     it('answers a booking from the rows read, for the room and the span, and asks the database for any other', async () => {
