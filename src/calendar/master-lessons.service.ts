@@ -88,6 +88,7 @@ import { readHandoverEntries } from '../teacher-handover/handover-history.read';
 import { storedSharesOf } from '../resources/requirement-shares';
 import { dayRuleWarningsOf, type DayRuleWarning } from './day-rules-judge';
 import { rastBeforeWarnings } from '../swaps/week-rules-of-a-write';
+import { parkedRowsWarnings, type ParkedRowsWarning } from '../publication/parked-clashes';
 import { weeksWithRows } from './week-placements';
 import { gradeNumberingOf, judgeLessons, lunchWarningsOf, placementChanged, type JudgedCandidate, type LessonJudgement, type LunchWarning, type MoveJudgement } from './lesson-judge';
 import { readRowsOfYear, readsOfTransaction } from './lunch-break-reads';
@@ -397,6 +398,8 @@ export interface LessonWriteOptions {
   capByCaller?: boolean;
   /** And asks of the finished week whether a class is left with no lesson before a rast that asks for one (rastBeforeWarnings). */
   rastByCaller?: boolean;
+  /** A change of many lessons asks nothing of the parked lessons' rows per lesson (parkedRowsWarnings): a statement each is not its budget's. */
+  parkedByCaller?: boolean;
   /**
    * The caller has judged the change of teacher already and holds what that takes (the handover's job, teacher-change-judge.ts with forWrite): nothing is asked of the
    * judge or of the behörighet, and a lesson from a förläggning may change teacher. Only for a change of teacher, and only with `propagate: false`.
@@ -425,7 +428,8 @@ export type LessonWarning =
   | TeacherDayWarning
   | TravelWarning
   | LunchWarning
-  | DayRuleWarning;
+  | DayRuleWarning
+  | ParkedRowsWarning;
 
 export interface CreateMasterLessonResult extends MasterLessonResult {
   /**
@@ -1047,6 +1051,8 @@ export class MasterLessonsService {
                   // (rastBeforeWarnings), for the same reason: a lift to the
                   // tray and a change of weeks or classes ask the judge nothing.
                   rasts: { where: { requiresLessonBefore: true } },
+                  // Whether it has a lesson parked by hand, whose published rows a move in Direkt can land on (parkedRowsWarnings).
+                  masterLessons: { where: { isParked: true } },
                 },
               },
             },
@@ -1512,6 +1518,11 @@ export class MasterLessonsService {
               ...(slotMoved ? {} : { onlyDrift: true }),
             });
       if (leftOpen > 0) warnings.push({ code: 'TEACHER_AWAY_PASSES_OPEN', params: { count: leftOpen } });
+      // A lesson parked by hand keeps its published rows and the board shows their time as free: rows this edit has just moved onto one are said (Utkast's publication asks its own).
+      const parkedBesides = lesson.school._count.masterLessons - (lesson.isParked ? 1 : 0);
+      if (!batch && !options?.proposal && !options?.parkedByCaller && propagatedLessons > 0 && !updated.isParked && parkedBesides > 0) {
+        warnings.push(...(await parkedRowsWarnings(tx, user, { academicYearId: lesson.academicYearId, movedLessonIds: [id] })));
+      }
       const removedCalendarLessons = removedByMove + trayTaken.removed;
       // WHO ELSE ATTENDS (E9, beslutet ~16:45): a published row carries its own copy of the extra classes and the named pupils (lesson-audience.ts), which
       // nothing rewrote: a class the edit gave the lesson never saw it, and a class it took off still did. The copy is carried to the rows that still bear the old
@@ -1911,6 +1922,8 @@ export class MasterLessonsService {
                 ...placementCounts(dto.lessonIds[0]!),
                 // As in update(): no travel figure, no walk asked about.
                 siteTravelTimes: true,
+                // As in update(): a lesson parked by hand, whose rows a move in Direkt can land on.
+                masterLessons: { where: { isParked: true } },
               },
             },
           },
@@ -2237,6 +2250,10 @@ export class MasterLessonsService {
       }
 
       warnings.push(...(await this.travelWarnings(tx, rosters, sites, movedMembers)));
+      // As update(): the card's rows moved in Direkt onto a parked lesson's, asked once for the card.
+      if (!options?.parkedByCaller && propagatedLessons > 0 && leader.school._count.masterLessons > 0) {
+        warnings.push(...(await parkedRowsWarnings(tx, user, { academicYearId: leader.academicYearId, movedLessonIds: movedMembers.map((lesson) => lesson.id) })));
+      }
       // The lesson a rast asks before it, of the whole card as one move: every lesson of it stood on the leader's time.
       if (!sameSlot(landing, origin) && !options?.rastByCaller) {
         const stood = { dayOfWeek: leader.dayOfWeek, startMinutes: toMinutes(leader.startTime), endMinutes: toMinutes(leader.endTime) };

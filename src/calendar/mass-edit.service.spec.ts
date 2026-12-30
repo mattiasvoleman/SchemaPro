@@ -8,6 +8,7 @@ import { GENERERA_WAITS_FOR_THE_YEAR_MS, MASS_EDIT_MAX_HOLD_MS, MASS_EDIT_RING_S
 import { MASS_EDIT_FROM_CAP, MASS_EDIT_FROM_CO_CAP, MASS_EDIT_MAX_LOCK_ITEMS, type MassEditDto } from './dto/mass-edit.dto';
 import * as lunchReads from './lunch-break-reads';
 import * as weekRulesOfAWrite from '../swaps/week-rules-of-a-write';
+import * as parkedClashes from '../publication/parked-clashes';
 import { holdsTheYearExclusively } from '../optimization/regeneration-lock';
 
 /**
@@ -145,6 +146,38 @@ describe('MassEditService', () => {
     expect(result).toMatchObject({ going: 1, clashing: 0, versionId: 'v-1', dryRun: false });
   });
 
+  it('asks once for the request whether the published lessons it moved now stand on a parked lesson’s, and says each on the lesson that stands there (PARKED_ROWS_MET)', async () => {
+    const warning = (lesson: string) => ({ code: 'PARKED_ROWS_MET' as const, params: { kind: 'GROUP' as const, lesson, count: 1, date: '2026-08-10' } });
+    const asked = jest.spyOn(parkedClashes, 'parkedRowsMet').mockResolvedValue([
+      { movedLessonId: L2, warning: warning('Idrott · 7A') },
+      { movedLessonId: 'a part no outcome names', warning: warning('Slöjd · 7A') },
+    ]);
+    try {
+      // A hand edit that moved published lessons puts the lesson on the list the request tells the classes from.
+      const moving = jest.fn(async (...args: unknown[]) => {
+        (args[4] as Array<{ id: string }>).push({ id: args[1] as string });
+        return writes({})(args[0], args[1] as string, args[2] as Record<string, unknown>);
+      });
+      const items = [L1, L2].map((lessonId) => ({ lessonId, patch: { teacherId: 't2' } }));
+      const result = await build([row(L1, 8), row(L2, 9)], moving).service.edit(dto(items), user);
+      expect(asked.mock.calls.map((call: unknown[]) => call[2])).toEqual([{ academicYearId: YEAR, movedLessonIds: [L1, L2] }]);
+      expect(result.lessons.map((lesson) => [lesson.lessonId, lesson.warnings ?? []])).toEqual([
+        [L1, [warning('Slöjd · 7A')]],
+        [L2, [warning('Idrott · 7A')]],
+      ]);
+
+      asked.mockClear();
+      // No published lesson moved: nothing to ask. In Utkast the publication asks.
+      await build([row(L1, 8)], writes({})).service.edit(dto([items[0]!]), user);
+      const drafted = build([row(L1, 8)], moving);
+      drafted.tx.$queryRaw.mockResolvedValue([{ mode: 'DRAFT' }]);
+      await drafted.service.edit(dto([items[0]!]), user);
+      expect(asked).not.toHaveBeenCalled();
+    } finally {
+      asked.mockRestore();
+    }
+  });
+
   it('asks of the finished week whether a class is left with no lesson before a rast that asks for one: once, of every lesson written and where each stood (L2c)', async () => {
     const warning = { code: 'NO_LESSON_BEFORE_RAST' as const, params: { className: '7A', day: 4, rast: 'Rasten' } };
     const spy = jest.spyOn(weekRulesOfAWrite, 'rastBeforeWarnings').mockResolvedValue([warning]);
@@ -152,7 +185,7 @@ describe('MassEditService', () => {
       const { service, masters } = build([row(L1, 8), row(L2, 9, { isParked: true })], writes({}));
       const result = await service.edit(dto([{ lessonId: L1, patch: { startTime: '13:00', endTime: '14:00' } }, { lessonId: L2, patch: { isParked: false, dayOfWeek: 4 } }]), user);
       // No lesson's own write asks: the week between two of them says nothing of the finished one.
-      expect(masters.updateIn.mock.calls.map((call) => call[5])).toEqual([{ rastByCaller: true }, { rastByCaller: true }]);
+      expect(masters.updateIn.mock.calls.map((call) => call[5])).toEqual([{ rastByCaller: true, parkedByCaller: true }, { rastByCaller: true, parkedByCaller: true }]);
       expect(spy).toHaveBeenCalledTimes(1);
       const [, , yearId, written, stood] = spy.mock.calls[0]!;
       expect(yearId).toBe(YEAR);
@@ -844,7 +877,7 @@ describe('MassEditService', () => {
         const move = jest.fn(async () => moved());
         const { service } = cardWorld(move);
         await service.edit(dto([hour(L1), hour(L2)]), user);
-        expect((move.mock.calls[0] as unknown[])[5]).toEqual({ rastByCaller: true });
+        expect((move.mock.calls[0] as unknown[])[5]).toEqual({ rastByCaller: true, parkedByCaller: true });
         const stood = { dayOfWeek: 2, startMinutes: 480, endMinutes: 540 };
         expect(spy.mock.calls.map((call) => [call[3].map((lesson) => lesson.id), call[4]])).toEqual([
           [

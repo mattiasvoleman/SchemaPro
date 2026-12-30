@@ -28,10 +28,11 @@ import type { PlacementParams, PlacementVerdict } from './placement-judge';
  * write (its room was the engine's choice, or the row has stopped holding) stays: the bridge would take away what only the engine can put back.
  * It is told apart from the rest by what a row says of it, time by time and in which weeks (a row has no id on its lesson). A post the bridge writes nothing for is not
  * touched at all. A lesson that is exactly what a row would write (the same teachers, room, clock and weeks) is left where it is and its row writes
- * no copy, so that a second write over the same rows changes nothing: no new ids, nothing in the calendar swept.
+ * no copy, so that a second write over the same rows changes nothing: no new ids, nothing in the calendar swept. Where that lesson is on the tray
+ * (parkeringen) it stays there and its row is named: it is not on the grid, though nothing is written for it.
  */
 
-export type NotWrittenReason = 'REFUSED' | 'NO_ROOM' | 'BLOCK';
+export type NotWrittenReason = 'REFUSED' | 'NO_ROOM' | 'BLOCK' | 'PARKED';
 
 /** A förläggning the bridge left, and why. */
 export interface NotWrittenRow {
@@ -59,6 +60,8 @@ export interface ExistingPlacedLesson {
   recurrence: LessonRecurrence;
   startDate: Date | null;
   endDate: Date | null;
+  /** On the tray. */
+  isParked: boolean;
 }
 
 /** Why the generator would not put a lesson of the row's class and subject in its room (placement-room-refusal.ts): the lay's four (board-tray/lay-room.ts `LayRoomReason`). */
@@ -189,11 +192,16 @@ export function planWriteIn(input: WriteInInput): WriteInPlan {
   // A lesson that is exactly what a row writes stays, and the row writes no copy.
   const history = input.history ?? HandoverHistory.NONE;
   const fresh: typeof creates = [];
-  for (const create of creates) {
+  // The writes are the placed rows in their order.
+  creates.forEach((create, index) => {
     const at = goes.findIndex((chain) => isTheSame(chain, history, create));
-    if (at >= 0) goes.splice(at, 1);
-    else fresh.push(create);
-  }
+    if (at < 0) {
+      fresh.push(create);
+      return;
+    }
+    const [kept] = goes.splice(at, 1);
+    if (kept!.some((half) => half.isParked)) notWritten.push({ rowId: placed[index]!.id, requirementId: placed[index]!.requirementId, reason: 'PARKED' });
+  });
   return { creates: fresh, deleteIds: goes.flat().map((lesson) => lesson.id), notWritten, postsWritten: writtenPosts.size };
 }
 

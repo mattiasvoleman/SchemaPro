@@ -1119,6 +1119,15 @@ MESSAGES: dict[str, str] = {
         "hand. Unless every lesson of the block is locked, the next generation refuses the block "
         "as partly locked. Move it back with the block, or lock all of the block's lessons."
     ),
+    # Sent by the GATEWAY beside a hand move in Direkt whose published rows now
+    # stand on those of a lesson parked by hand (parked-clashes.ts): a warning,
+    # never a refusal. In Utkast the publication asks the same (PUB_PARKED_CLASHES).
+    "PARKED_ROWS_MET": (
+        "{kind, select, TEACHER {The teacher is} ROOM {The room is} other {Pupils are}} double-booked "
+        "with the parked lesson {lesson} on {count, plural, one {# day} other {# days}}, from {date}. "
+        "A parked lesson stays in the published calendar, and the board shows its time as free. Put "
+        "the parked lesson on a free time, or remove it."
+    ),
     # Sent by the GATEWAY beside a hand edit that ended an exemption the lesson
     # carried (Undantag med flit, master-lessons.service.ts): the lesson was given
     # "Lägg ändå" for the stage's ramtid or the class's meal at the time it stood
