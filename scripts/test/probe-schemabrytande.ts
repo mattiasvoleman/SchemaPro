@@ -403,7 +403,7 @@ export async function scheduleActivityChecks(owner: Client, api: PrismaService, 
       const rows = async (subjects: 'timplan' | 'all') =>
         api.withRls(admin, (tx) =>
           (tx as unknown as PrismaClient).$queryRaw<{ bucket: string; subjectId: string; minutes: number }[]>(
-            Prisma.sql`WITH l AS (${deliveredLessons({ academicYearId: year.id, yearStart: today, yearEnd: tuesday.slice(0, 4) + '-12-31', asOf }, { subjects, audience: 'none', range: { from: tuesday, to: wednesday } })})
+            Prisma.sql`WITH l AS (${deliveredLessons({ schoolId: s, academicYearId: year.id, yearStart: today, yearEnd: tuesday.slice(0, 4) + '-12-31', asOf }, { subjects, audience: 'none', range: { from: tuesday, to: wednesday } })})
                        SELECT bucket, "subjectId", SUM(minutes)::int AS minutes FROM l GROUP BY 1, 2`,
           ),
         );
@@ -419,6 +419,7 @@ export async function scheduleActivityChecks(owner: Client, api: PrismaService, 
     await check('(sa-d2) the teachers’ days and the cover board agree: the responsible teachers are busy on the replacement lesson, the others whose lessons were cancelled are free, and a cancelled lesson is never open for a vikarie', async () => {
       const days = await api.withRls(admin, (tx) =>
         readPersonDays(tx as unknown as PrismaClient, {
+          schoolId: s,
           date: tuesday,
           timezone: 'Europe/Stockholm',
           academicYearId: year.id,

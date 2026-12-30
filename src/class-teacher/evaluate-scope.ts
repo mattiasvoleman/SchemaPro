@@ -16,7 +16,7 @@ import { rostersOfYear } from '../year-rollover/projected-rosters';
 import type { ChangeRow, FrameInput } from './class-teacher-engine';
 import type { FrameReason } from './class-teacher.types';
 import { isOccasionKind } from './class-teacher.types';
-import { DATE_LESSON_SELECT, directReadsOf, type DateLessonRow, type DatedContext, type DatedReads } from './dated-conflicts';
+import { DATE_LESSON_ORDER, DATE_LESSON_SELECT, directReadsOf, type DateLessonRow, type DatedContext, type DatedReads } from './dated-conflicts';
 
 /*
  * THE READS OF A LIST OF DRAFTS, MADE ONCE FOR ALL OF THEM (E5a, the review of the time limits, row 9).
@@ -238,8 +238,8 @@ export class EvaluateScope {
   }
 
   /** The facts of ONE placement of a date, taken from the reads made for all of them. */
-  dated(tx: PrismaClient): DatedReads {
-    const direct = directReadsOf(tx);
+  dated(tx: PrismaClient, schoolId: string): DatedReads {
+    const direct = directReadsOf(tx, schoolId);
     return {
       conflictReads: this.reads,
       lessonsOfDate: async (date, lessonId) => {
@@ -456,8 +456,9 @@ export class EvaluateScope {
     // The date's lessons, every date at once.
     const dates = [...new Set(wanted.map((one) => one.date))];
     const lessons = await tx.calendarLesson.findMany({
-      where: { date: { in: dates.map(dateOf) }, status: { in: ['SCHEDULED', 'COMPLETED'] } },
+      where: { schoolId: { in: [...new Set(occasionRows.map((row) => row.schoolId))] }, date: { in: dates.map(dateOf) }, status: { in: ['SCHEDULED', 'COMPLETED'] } },
       select: DATE_LESSON_SELECT,
+      orderBy: DATE_LESSON_ORDER,
     });
     for (const date of dates) this.dateLessons.set(date, []);
     for (const lesson of lessons) this.dateLessons.get(dayOf(lesson.date))?.push(lesson);

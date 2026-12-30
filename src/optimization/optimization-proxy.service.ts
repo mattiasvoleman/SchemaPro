@@ -919,11 +919,13 @@ export function draftMastersWhere(academicYearId: string): Prisma.MasterLessonWh
  * caller the UTC day.
  */
 export function calendarSweepWhere(
+  schoolId: string,
   scope: RegenerationScope,
   academicYearId: string,
   today: Date,
 ): Prisma.CalendarLessonWhereInput {
   return {
+    schoolId,
     ...(scope.kind === 'IDS'
       ? { masterLessonId: { in: [...scope.ids] } }
       : { masterLesson: { is: draftMastersWhere(academicYearId) } }),
@@ -985,7 +987,7 @@ export async function requireDirectReachBeforeRegeneration(
   const facts = await readDirectReachFacts(tx, academicYearId);
   if (facts === null || !mustAsk(mode, facts)) return;
   const coming = await tx.calendarLesson.count({
-    where: calendarSweepWhere({ kind: 'NOT_PRESERVED' }, academicYearId, await regenerationSweepDay(tx, schoolId)),
+    where: calendarSweepWhere(schoolId, { kind: 'NOT_PRESERVED' }, academicYearId, await regenerationSweepDay(tx, schoolId)),
   });
   if (coming > 0) throw directReachUnanswered(facts);
 }
@@ -6501,7 +6503,7 @@ export class OptimizationProxyService {
       const calendar =
         sweepFrom === null
           ? { count: 0 }
-          : await tx.calendarLesson.deleteMany({ where: calendarSweepWhere(scope, academicYearId, sweepFrom) });
+          : await tx.calendarLesson.deleteMany({ where: calendarSweepWhere(schoolId, scope, academicYearId, sweepFrom) });
       const masters = await tx.masterLesson.deleteMany({
         where:
           scope.kind === 'IDS'

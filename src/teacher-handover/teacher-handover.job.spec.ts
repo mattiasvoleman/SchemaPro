@@ -807,6 +807,7 @@ describe('the read of the latest run', () => {
       });
     });
     expect(asked).toEqual({
+      schoolId: SCHOOL,
       startsAt: { gte: expect.any(Date) },
       teachers: { some: { teacherId: TO } },
       OR: [

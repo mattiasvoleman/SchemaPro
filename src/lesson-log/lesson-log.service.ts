@@ -399,7 +399,7 @@ export class LessonLogService {
    * Mina vikariepass shows it.
    */
   async listForCaller(query: LessonLogRangeQueryDto, user: AuthenticatedUser): Promise<{ entries: LessonLogEntry[] }> {
-    requireSchoolId(user);
+    const schoolId = requireSchoolId(user);
     const me = requireUserId(user);
     assertRange(query.from, query.to, RANGE_MAX_DAYS, LESSON_LOG_RANGE);
     const dates = { gte: dayDate(query.from), lte: dayDate(query.to) };
@@ -408,7 +408,7 @@ export class LessonLogService {
       if (user.role === Role.STUDENT) {
         const lessons =
           (await tx.calendarLesson.findMany({
-            where: { date: dates },
+            where: { schoolId, date: dates },
             select: { id: true, subjectId: true, studentGroupId: true, extraGroups: { select: { studentGroupId: true } } },
           })) ?? [];
         const rosters = await calendarLessonRosters(tx, lessons, { pupils: 'ACTIVE', among: [me] });
@@ -426,7 +426,7 @@ export class LessonLogService {
 
       const taught = (
         (await tx.calendarLessonTeacher.findMany({
-          where: { teacherId: me, calendarLesson: { date: dates } },
+          where: { teacherId: me, calendarLesson: { schoolId, date: dates } },
           select: { calendarLessonId: true },
         })) ?? []
       ).map((row) => row.calendarLessonId);

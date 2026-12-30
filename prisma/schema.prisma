@@ -2974,6 +2974,9 @@ model CalendarLesson {
   movedFromEndsAt   DateTime?  @db.Timestamptz(6)
   /// The room before the move. Null also where there was none, or where the room is gone since.
   movedFromRoomId   String?    @db.Uuid
+  /// The lesson's teachers when the pass stopped following it (cancelled or given
+  /// a vikarie): {lead, co}. NULL: it follows, or was locked before the column.
+  teachersWhenLeft Json?
   createdAt      DateTime     @default(now()) @db.Timestamptz(6)
   updatedAt      DateTime     @updatedAt @db.Timestamptz(6)
 

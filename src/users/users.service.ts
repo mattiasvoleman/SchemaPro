@@ -48,6 +48,7 @@ import { STUDENT_KEYS, countByKind, grownSince, type StudentKeyKind } from '../c
 import { holdTheSchoolsPeople, lockGroups } from '../common/lock-order';
 import type { BulkUpdateStudentsDto, CreateUserDto, UpdateUserDto } from './dto/user.dto';
 import { insertInPieces } from '../common/insert-pieces';
+import { followReleasedPasses, forgetPersonInPasses, passesHeldByVikaries } from '../publication/held-passes';
 import { INVITATIONS_NOT_CONFIGURED, INVITATION_EMAIL_FAILED, PERSON_HAS_STAFF_ROWS, PERSON_RECORDED_TIMPLAN_DECISION, REQUEST_NOT_VALID, STUDENT_GROUP_NOT_FOUND } from '../common/problems';
 import { ADMIN_PROFILE_ADMIN_ONLY, HR_READ_ADMIN_ROLES, HR_READ_ROLES, STUDENTS_ONLY_IN_GROUPS } from '../common/kept-sentences';
 import { ADDRESS_CHANGED_WHILE_INVITING, ADDRESS_OF_AN_INVITED_PERSON, ADDRESS_REQUIRED, ADULT_DATE_OUT_OF_RANGE, INVITATION_RATE_LIMITED, PERSON_HAS_NO_ADDRESS } from '../common/problems';
@@ -1102,7 +1103,11 @@ export class UsersService {
           orderBy: { endDate: 'asc' },
         });
         if (running) throw registeredRunningExternalBookings(running.endDate.toISOString().slice(0, 10));
+        // The lessons' teachers that the passes keep (held-passes.ts) are no key: their id leaves them here, and the passes they held as vikarie follow their lessons again.
+        const released = await passesHeldByVikaries(tx, target.schoolId, [id]);
+        await forgetPersonInPasses(tx, target.schoolId, [id]);
         await tx.user.delete({ where: { id } });
+        await followReleasedPasses(tx, released);
         // Somebody who was never contacted has no identity to delete: `authId`
         // is a placeholder uuid written at create time and matching nothing at
         // the provider. Asking it to delete one produced a warning that read
@@ -1297,6 +1302,8 @@ export class UsersService {
             return { done: removable.map((pupil) => pupil.id), refused, consequencesGrew };
           }
         }
+        // As in `remove`: what the passes keep of a person who had taught before is not left behind.
+        await forgetPersonInPasses(tx, schoolId, removable.map((pupil) => pupil.id));
         refused.push(
           ...(await writeAll(
             tx,

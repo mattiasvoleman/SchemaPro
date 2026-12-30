@@ -515,11 +515,15 @@ describe('E5a: the judge’s no, the order, the cap and the clock', () => {
   it('stops judging when the time is up, but not before as many sets as the list holds have been judged, and says it stopped', async () => {
     const world = miniWorld(8);
     const ask = asks(world, 3, 4, 1).find((entry) => bruteForce(world, entry).size > 40)!;
+    // The test's clock is the only one. The search's own breather measures what it waited for its turn with the real clock and takes that off the budget, so on a loaded machine the
+    // second chunk left time over and a third was judged. What the budget leaves out of the waiting is held by swap-make-room.cost.spec.ts.
+    const still = Object.assign(async () => {}, { away: () => 0 });
     const run = (over: Partial<MakeRoomInput>) => {
       const clock = { at: 0, calls: [] as number[] };
       const result = search(world, ask, {
         chunk: 4,
         now: () => clock.at,
+        breathe: still,
         // Every call of the judge takes a minute of the clock and refuses all of it, so that the list is never full.
         judge: async (sets) => {
           clock.calls.push(sets.length);

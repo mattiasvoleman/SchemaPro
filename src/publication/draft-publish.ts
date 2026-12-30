@@ -14,6 +14,7 @@ import { coTeacherOf, writeCollectedTeachers, type TeacherWrites } from '../cale
 import { keptOffRows } from '../cover/cover-decisions';
 import { holdRowsForCarry, readRowsAhead } from '../calendar/hold-lesson-rows';
 import { isoWeekday } from '../calendar/publish-days';
+import { setKeptTeachers } from './held-passes';
 import type { GateEntry } from './publication-gates';
 import { effectiveSegments, type ValiditySegment } from './publication-validity';
 import { decidePendingRows, matchPendingRows, type PendingRow } from './pending-rows';
@@ -755,6 +756,7 @@ export async function adoptedRowsFollowTheirLesson(
   window: Pick<DraftWindow, 'schoolId' | 'now'>,
   adopted: ReadonlyArray<{ id: string; was: LessonPlace; now: LessonPlace }>,
 ): Promise<void> {
+  // Every statement names its rows by id (c.id = ANY) beside the join on the list: joined alone, with nested loops off, it was read along the time index, through every school's coming rows.
   const teacher = adopted.filter((item) => item.was.teacherId !== item.now.teacherId);
   const coTeacher = adopted.filter((item) => item.was.coTeacherId !== item.now.coTeacherId);
   const room = adopted.filter((item) => item.was.roomId !== item.now.roomId);
@@ -780,7 +782,7 @@ export async function adoptedRowsFollowTheirLesson(
          USING unnest(${ids}::uuid[], ${chunk.map((item) => item.was.coTeacherId)}::uuid[], ${holds}::boolean[]) AS v("id", "was", "holds"), "CalendarLessons" c
          WHERE t."calendarLessonId" = ANY(${ids}::uuid[]) AND t."calendarLessonId" = v."id" AND t."role" = 'ASSISTANT'
            AND (t."teacherId" = v."was" OR (v."was" IS NULL AND NOT EXISTS (SELECT 1 FROM "CalendarLessonTeachers" h WHERE h."calendarLessonId" = t."calendarLessonId" AND h."role" = 'LEAD')))
-           AND c."id" = v."id" AND c."startsAt" > ${window.now}
+           AND c."id" = v."id" AND c."id" = ANY(${ids}::uuid[]) AND c."startsAt" > ${window.now}
            AND NOT EXISTS (SELECT 1 FROM "AttendanceRecords" a WHERE a."calendarLessonId" = c."id")
            AND NOT EXISTS (SELECT 1 FROM "CalendarLessonTeachers" s WHERE s."calendarLessonId" = c."id" AND s."role" = 'SUBSTITUTE')
            AND (NOT v."holds" OR EXISTS (SELECT 1 FROM "CalendarLessonTeachers" l WHERE l."calendarLessonId" = c."id" AND l."role" = 'LEAD'))
@@ -794,7 +796,7 @@ export async function adoptedRowsFollowTheirLesson(
         DELETE FROM "CalendarLessonTeachers" t
          USING unnest(${ids}::uuid[], ${chunk.map((item) => item.was.teacherId)}::uuid[]) AS v("id", "was"), "CalendarLessons" c
          WHERE t."calendarLessonId" = ANY(${ids}::uuid[]) AND t."calendarLessonId" = v."id" AND t."role" = 'LEAD' AND t."teacherId" = v."was"
-           AND c."id" = v."id" AND c."startsAt" > ${window.now}
+           AND c."id" = v."id" AND c."id" = ANY(${ids}::uuid[]) AND c."startsAt" > ${window.now}
            AND NOT EXISTS (SELECT 1 FROM "AttendanceRecords" a WHERE a."calendarLessonId" = c."id")
            AND NOT EXISTS (SELECT 1 FROM "CalendarLessonTeachers" s WHERE s."calendarLessonId" = c."id" AND s."role" = 'SUBSTITUTE')
       `);
@@ -806,7 +808,7 @@ export async function adoptedRowsFollowTheirLesson(
         DELETE FROM "CalendarLessonTeachers" t
          USING unnest(${give.map((item) => item.id)}::uuid[], ${give.map((item) => item.now.teacherId)}::uuid[]) AS v("id", "teacher"), "CalendarLessons" c
          WHERE t."calendarLessonId" = ANY(${give.map((item) => item.id)}::uuid[]) AND t."calendarLessonId" = v."id" AND t."role" = 'ASSISTANT' AND t."teacherId" = v."teacher"
-           AND c."id" = v."id" AND c."startsAt" > ${window.now}
+           AND c."id" = v."id" AND c."id" = ANY(${give.map((item) => item.id)}::uuid[]) AND c."startsAt" > ${window.now}
            AND NOT EXISTS (SELECT 1 FROM "AttendanceRecords" a WHERE a."calendarLessonId" = c."id")
            AND NOT EXISTS (SELECT 1 FROM "CalendarLessonTeachers" s WHERE s."calendarLessonId" = c."id" AND s."role" IN ('LEAD', 'SUBSTITUTE'))
       `);
@@ -815,7 +817,7 @@ export async function adoptedRowsFollowTheirLesson(
         SELECT ${window.schoolId}::uuid, v."id", v."teacher", 'LEAD'::"TeacherAssignmentRole"
           FROM unnest(${give.map((item) => item.id)}::uuid[], ${give.map((item) => item.now.teacherId)}::uuid[]) AS v("id", "teacher")
           JOIN "CalendarLessons" c ON c."id" = v."id"
-         WHERE c."startsAt" > ${window.now}
+         WHERE c."id" = ANY(${give.map((item) => item.id)}::uuid[]) AND c."startsAt" > ${window.now}
            AND NOT EXISTS (SELECT 1 FROM "AttendanceRecords" a WHERE a."calendarLessonId" = c."id")
            AND NOT EXISTS (SELECT 1 FROM "CalendarLessonTeachers" s WHERE s."calendarLessonId" = c."id" AND (s."role" IN ('LEAD', 'SUBSTITUTE') OR s."teacherId" = v."teacher"))
       `);
@@ -828,7 +830,7 @@ export async function adoptedRowsFollowTheirLesson(
         SELECT ${window.schoolId}::uuid, v."id", v."teacher", 'ASSISTANT'::"TeacherAssignmentRole"
           FROM unnest(${chunk.map((item) => item.id)}::uuid[], ${chunk.map((item) => item.now.coTeacherId)}::uuid[]) AS v("id", "teacher")
           JOIN "CalendarLessons" c ON c."id" = v."id"
-         WHERE c."startsAt" > ${window.now}
+         WHERE c."id" = ANY(${chunk.map((item) => item.id)}::uuid[]) AND c."startsAt" > ${window.now}
            AND NOT EXISTS (SELECT 1 FROM "AttendanceRecords" a WHERE a."calendarLessonId" = c."id")
            AND NOT EXISTS (SELECT 1 FROM "CalendarLessonTeachers" s WHERE s."calendarLessonId" = c."id" AND (s."role" IN ('ASSISTANT', 'SUBSTITUTE') OR s."teacherId" = v."teacher"))
       `),
@@ -845,6 +847,25 @@ export async function adoptedRowsFollowTheirLesson(
       `),
     ),
   );
+  // A cancelled pass is locked and keeps its lesson's teachers (held-passes.ts). Written above, it keeps the lesson's new ones for those roles, or its release would follow
+  // from a teacher it no longer has. The same passes as above: ahead, without a register, without a vikarie.
+  await inChunks([...new Set([...teacher, ...coTeacher])], (chunk) =>
+    withoutNestedLoops(tx, () =>
+      setKeptTeachers(
+        tx,
+        chunk.map((item) => ({
+          id: item.id,
+          lead: item.was.teacherId === item.now.teacherId ? undefined : item.now.teacherId,
+          co: item.was.coTeacherId === item.now.coTeacherId ? undefined : item.now.coTeacherId,
+          wasLead: item.was.teacherId,
+          wasCo: item.was.coTeacherId,
+        })),
+        Prisma.sql`AND c."startsAt" > ${window.now}
+          AND NOT EXISTS (SELECT 1 FROM "AttendanceRecords" a WHERE a."calendarLessonId" = c."id")
+          AND NOT EXISTS (SELECT 1 FROM "CalendarLessonTeachers" s WHERE s."calendarLessonId" = c."id" AND s."role" = 'SUBSTITUTE')`,
+      ),
+    ),
+  );
 }
 
 /**
@@ -858,13 +879,13 @@ export async function adoptedRowsFollowTheirLesson(
  */
 export async function releasePublishedPast(
   tx: PrismaClient,
-  window: Pick<DraftWindow, 'academicYearId' | 'masters' | 'now'>,
+  window: Pick<DraftWindow, 'schoolId' | 'academicYearId' | 'masters' | 'now'>,
 ): Promise<number> {
   const { count } = await tx.publicationPendingRemoval.deleteMany({
     where: {
       academicYearId: window.academicYearId,
       masterLessonId: { notIn: window.masters.map((master) => master.id) },
-      calendarLesson: { is: { startsAt: { lte: window.now } } },
+      calendarLesson: { is: { schoolId: window.schoolId, startsAt: { lte: window.now } } },
     },
   });
   return count;

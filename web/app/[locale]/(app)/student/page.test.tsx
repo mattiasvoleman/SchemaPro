@@ -20,6 +20,17 @@ const state = vi.hoisted(() => ({
   groupId: "g-41" as string | null,
   role: "STUDENT",
   ofAge: undefined as boolean | undefined,
+  staff: [] as { id: string; teachers: string[]; substitute: boolean }[],
+  staffAsked: [] as [string | null, string | null][],
+}));
+
+// The pupil's own week as the school names its staff (GET family/schedule): the hook the lazy
+// components/student/week-staff.tsx asks, which runs here as it does on the page.
+vi.mock("@/lib/guardian-schedule-queries", () => ({
+  useFamilySchedule: (studentId: string | null, week: string | null) => {
+    state.staffAsked.push([studentId, week]);
+    return { data: STAFF.of(state.staff) };
+  },
 }));
 
 vi.mock("@/lib/queries", () => ({
@@ -74,6 +85,17 @@ vi.mock("next-intl", () => ({
         : `${namespace}.${key}`,
 }));
 
+// One answer object per list of lessons, as react-query keeps one: a new object each render would loop the effect.
+const STAFF = (() => {
+  const seen = new WeakMap<object, { lessons: unknown }>();
+  return {
+    of: (lessons: object) => {
+      if (!seen.has(lessons)) seen.set(lessons, { lessons });
+      return seen.get(lessons);
+    },
+  };
+})();
+
 const GROUPS = [
   { id: "g-41", academicYearId: "y-1", name: "4.1", kind: "CLASS", gradeLevel: 4 },
   { id: "g-42", academicYearId: "y-1", name: "4.2", kind: "CLASS", gradeLevel: 4 },
@@ -100,6 +122,8 @@ beforeEach(() => {
   state.role = "STUDENT";
   state.ofAge = undefined;
   state.lessonsFailed = false;
+  state.staff = [];
+  state.staffAsked = [];
   state.lessons = [
     {
       id: "l-1",
@@ -279,5 +303,37 @@ describe("the pupil's printed week", () => {
     render(<StudentSchedulePage />);
     await screen.findAllByText("lunch.bandLabel");
     expect(screen.queryByRole("button", { name: "printWeek.print" })).not.toBeInTheDocument();
+  });
+});
+
+describe("who holds the lesson (GET family/schedule, the pupil's own id)", () => {
+  it("names the teachers the school names, beside the group", async () => {
+    state.staff = [{ id: "l-1", teachers: ["AB", "CD"], substitute: false }];
+    render(<StudentSchedulePage />);
+    expect((await screen.findAllByText(/4\.1 · AB, CD/)).length).toBeGreaterThan(0);
+    expect(state.staffAsked.at(-1)).toEqual(["p-1", MONDAY]);
+  });
+
+  it("marks a substituted lesson and names nobody", async () => {
+    state.staff = [{ id: "l-1", teachers: [], substitute: true }];
+    render(<StudentSchedulePage />);
+    expect((await screen.findAllByText(/4\.1 · schedule\.substituteMarker/)).length).toBeGreaterThan(0);
+  });
+
+  it("leaves the lesson as it was where the school names nobody, which is the default", async () => {
+    state.staff = [{ id: "l-1", teachers: [], substitute: false }];
+    render(<StudentSchedulePage />);
+    await vi.waitFor(() => expect(state.staffAsked.length).toBeGreaterThan(0));
+    expect(screen.getAllByText("4.1").length).toBeGreaterThan(0);
+    expect(screen.queryByText(/4\.1 ·/)).toBeNull();
+  });
+
+  it("asks for nobody but a pupil", async () => {
+    state.role = "SCHOOL_ADMIN";
+    state.staff = [{ id: "l-1", teachers: ["AB"], substitute: false }];
+    render(<StudentSchedulePage />);
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(state.staffAsked).toEqual([]);
+    expect(screen.queryByText(/AB/)).toBeNull();
   });
 });

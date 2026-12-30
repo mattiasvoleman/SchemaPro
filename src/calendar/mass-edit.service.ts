@@ -14,6 +14,7 @@ import { lessonExclusionOf } from './lesson-exclusion';
 import { DIRECT_REACH_UNANSWERED } from '../publication/direct-reach';
 import { enterGrundschemaWrite, isLockTimeout } from '../publication/publish-mode';
 import { followersOfCards, holdRowsOfLessons } from './hold-lesson-rows';
+import { parkedRowsMet, type ParkedRowsWarning } from '../publication/parked-clashes';
 import { parseTimeString } from '../common/utils/time';
 import { beginReadMemo } from './read-memo';
 import { ConflictReads } from './conflict-reads';
@@ -817,7 +818,7 @@ export class MassEditService {
     // Also when the request only lifts lessons off the tray: a lifted lesson fills a day, and one reading of the week serves them all where the judge would read the day for each.
     const cap = taking.length > 0 ? await dayCapOf(tx, capWorld.schoolId, readsOfTransaction(tx)) : null;
     // Nor does a write ask for itself whether a class is left with no lesson before a rast that asks for one: asked once, of the finished week (below).
-    const counted: LessonWriteOptions = { ...(cap === null ? {} : { capByCaller: true }), rastByCaller: true };
+    const counted: LessonWriteOptions = { ...(cap === null ? {} : { capByCaller: true }), rastByCaller: true, parkedByCaller: true };
     if (cap !== null && lunchWorld === null) await readStandingDays(tx, lunchReads, yearId, lunchDays);
     const heldBefore = cap === null ? null : await readCapDays(tx, capWorld, lunchDays, lunchReads);
 
@@ -912,6 +913,21 @@ export class MassEditService {
     // A set-aside lesson landed nowhere, whatever it was asked to do: it is matched on the day it left.
     const takenBy = lessonsToSayBy([...outcome.applied, ...parked.map(({ item }) => ({ item: { ...item, patch: {} } }))], byId, taken);
 
+    // As a hand edit is told (parked-clashes.ts), asked once for the request and not lesson by lesson: published rows that moved in Direkt may stand on those of a lesson parked by hand. Said on
+    // the lesson that stands there, each on its own row with its own days; a card's on the card.
+    const metBy = new Map<string, ParkedRowsWarning[]>();
+    if (mode !== 'DRAFT' && told.length > 0) {
+      // A part an Ångra merged away (mergeInto) has given its rows to the lesson it was cut from: that lesson is asked.
+      const mergedInto = new Map(outcome.applied.flatMap(({ item }) => (item.mergeInto === undefined ? [] : [[item.lessonId, item.mergeInto] as const])));
+      /** The row of the answer that wrote a lesson; the first, should none say it did. */
+      const rowOf = (movedLessonId: string): number =>
+        Math.max(0, outcome.applied.findIndex(({ item, result }) => (item.card ? (result as CardWrite | null)?.moved.lessons.some((lesson) => lesson.id === movedLessonId) : (result as CutWrite | null)?.id === movedLessonId || item.mergeInto === movedLessonId)));
+      for (const { movedLessonId, warning } of await parkedRowsMet(tx, user, { academicYearId: yearId, movedLessonIds: told.map((lesson) => mergedInto.get(lesson.id) ?? lesson.id), rowOf })) {
+        const at = outcome.applied[rowOf(movedLessonId)];
+        if (at) metBy.set(at.item.lessonId, [...(metBy.get(at.item.lessonId) ?? []), warning]);
+      }
+    }
+
     const lessons: MassEditLessonOutcome[] = [
       ...outcome.applied.flatMap(({ item, result }): MassEditLessonOutcome[] => {
         if (!item.card) {
@@ -920,6 +936,7 @@ export class MassEditService {
           const warnings = [
             ...holding(own?.warnings ?? []),
             ...(takenBy.get(item.lessonId) ?? []),
+            ...(metBy.get(item.lessonId) ?? []),
             ...(left !== undefined && !(own?.warnings ?? []).some((warning) => warning.code === BLOCK_SPLIT) ? [{ code: BLOCK_SPLIT, params: { block: left } } as const] : []),
           ];
           return [
@@ -933,7 +950,7 @@ export class MassEditService {
         }
         // A card: what its move says is said once, on its first lesson, and the lock on each of the lessons it locked.
         const moved = (result as CardWrite | null)?.moved;
-        const cardWarnings = [...holding(moved?.warnings ?? []), ...item.card.members.flatMap((lessonId) => takenBy.get(lessonId) ?? [])];
+        const cardWarnings = [...holding(moved?.warnings ?? []), ...item.card.members.flatMap((lessonId) => takenBy.get(lessonId) ?? []), ...(metBy.get(item.lessonId) ?? [])];
         const locked = new Set(moved?.lockedLessonIds ?? []);
         return item.card.members.map((lessonId, index): MassEditLessonOutcome => ({
           lessonId,
@@ -1162,7 +1179,7 @@ export class MassEditService {
       user,
       told,
       undefined,
-      { rastByCaller: true },
+      { rastByCaller: true, parkedByCaller: true },
     );
     let unlocked: string[] = [];
     if (card.extras?.unlock && card.extras.unlock.length > 0) {

@@ -35,6 +35,7 @@ import { layRoomRefusal, roomNotAllowed } from '../board-tray/lay-room';
 import { roomLockRulesOf } from '../calendar/room-locks';
 import { beginReadMemo } from '../calendar/read-memo';
 import { enterGrundschemaWrite, publishModeOf } from '../publication/publish-mode';
+import { parkedRowsWarnings, type ParkedRowsWarning } from '../publication/parked-clashes';
 import { requireDirectReachAnswered } from '../publication/direct-reach';
 import { RealtimeService } from '../realtime/realtime.service';
 import type { ApplySwapDto, PairSwapDto, SuggestSwapsDto } from './dto/swaps.dto';
@@ -207,8 +208,8 @@ export interface SwapApplyResult {
    * restore of `versionId`, asked with this as `expectedState`: refused when somebody has changed the year since.
    */
   after?: string;
-  /** A person's own change that takes a class's lunch break of the week as it stands (LUNCH_BREAK_TAKEN), as the pair's preview said it. */
-  warnings?: Array<LunchWarning | DayRuleWarning>;
+  /** A person's own change that takes a class's lunch break of the week as it stands (LUNCH_BREAK_TAKEN), as the pair's preview said it; and a parked lesson's rows that the moved ones now stand on (PARKED_ROWS_MET). */
+  warnings?: Array<LunchWarning | DayRuleWarning | ParkedRowsWarning>;
   /**
    * Undantag med flit: a moved lesson that stood against a rule of the board on purpose lost it (MasterLessons_exemption_ends: an exemption is for the
    * time it was given for). `rules` are the names, comma-joined, as on a PATCH's EXEMPTION_ENDED. Empty when no moved lesson had one.
@@ -986,7 +987,7 @@ export class SwapsService {
           endDate: true,
           extraGroups: { select: { studentGroupId: true } },
           participants: { select: { studentId: true } },
-          school: { select: { id: true, timezone: true } },
+          school: { select: { id: true, timezone: true, _count: { select: { masterLessons: { where: { isParked: true } } } } } },
         },
         orderBy: { id: 'asc' },
       });
@@ -1104,7 +1105,7 @@ export class SwapsService {
       // A shared room filled by a förläggning is the judge's to say: asked only where a move lands in one.
       const sharedLanding = own && data.placementLocks.length > 0 && moves.some((move) => context.isSharedRoom(move.room?.to ?? context.lessonById.get(move.lessonId)!.roomId ?? ''));
       const verdicts = sharedLanding ? await judgeLessons(tx, this.masterLessons, this.judgeWorld(data), this.itemsOf(context, moves, new Set()), {}) : [];
-      const warnings = [...lunchTakenByMoves(context, moves), ...(own ? [...withSharedRoomRows(placementsTakenByMoves(context, moves), verdicts), ...dayRulesTakenByMoves(context, moves)] : [])];
+      const warnings: NonNullable<SwapApplyResult['warnings']> = [...lunchTakenByMoves(context, moves), ...(own ? [...withSharedRoomRows(placementsTakenByMoves(context, moves), verdicts), ...dayRulesTakenByMoves(context, moves)] : [])];
       // The write path's own rule, read from the database: the snapshot is the
       // search's, and this is the write.
       const conflicts = await this.clashesOf(tx, data, context, moves);
@@ -1224,6 +1225,13 @@ export class SwapsService {
           if (worse.code === 'TEACHER_DAYS') shutByDays.add(worse.teacherId);
           throw breaksBoardRule(worse.code);
         }
+      }
+
+      // As a hand edit: the rows the moves wrote in Direkt may stand on those of a lesson parked by hand, and so may those of a parked lesson the brick put back (the page says this answer's
+      // warnings and not the laid lesson's). A run's moves are no one's hand.
+      if (run === undefined && mode !== 'DRAFT' && (propagatedLessons > 0 || laid !== undefined) && leader.school._count.masterLessons > 0) {
+        const written = [...moves.map((move) => move.lessonId), ...(laid ? [laid.lesson.id] : [])];
+        warnings.push(...(await parkedRowsWarnings(tx, user, { academicYearId: leader.academicYearId, movedLessonIds: written })));
       }
 
       this.logger.log(

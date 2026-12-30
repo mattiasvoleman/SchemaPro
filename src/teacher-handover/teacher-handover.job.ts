@@ -509,6 +509,7 @@ export class TeacherHandoverJobService implements OnModuleDestroy {
     const gone = published.filter((lesson) => !standing.has(lesson.masterLessonId));
     const behind = await tx.calendarLesson.count({
       where: {
+        schoolId: row.schoolId,
         startsAt: { gte: new Date() },
         teachers: { some: { teacherId: toId } },
         OR: [

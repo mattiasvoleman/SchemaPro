@@ -22,7 +22,7 @@ describe('the registerutdrag decides every table the removal inventory names', (
   });
 
   it('dumps every table that names a person only in json by those json columns, narrowed to the person (g431 uppföljning 2)', () => {
-    expect(Object.keys(NAMED_IN_JSON)).toEqual(['ScheduleCandidates']);
+    expect(Object.keys(NAMED_IN_JSON)).toEqual(['CalendarLessons', 'ScheduleCandidates']);
     for (const [table, columns] of Object.entries(NAMED_IN_JSON)) {
       const decision = SUBJECT_ACCESS[table];
       expect(decision && 'dump' in decision).toBe(true);

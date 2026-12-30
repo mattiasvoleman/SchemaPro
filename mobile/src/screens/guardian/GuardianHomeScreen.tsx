@@ -7,15 +7,17 @@ import {
   RefreshControl,
   ScrollView,
   Text,
-  TextInput,
   TouchableOpacity,
   View,
 } from 'react-native';
+import { useRouter } from 'expo-router';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { TAB_SCREEN_EDGES } from '../tabScreenEdges';
 import { makeStyles, useAppTheme } from '../../theme/ThemeContext';
 import { fetchChildren } from '../../services/children';
-import { fetchAbsenceReports, mayWithdraw, removeAbsenceReport, reportAbsence } from '../../services/absenceReports';
+import { fetchAbsenceReports, mayWithdraw, removeAbsenceReport, reportAbsence, reportErrorKey } from '../../services/absenceReports';
+import { DateButton } from '../../components/DateButton';
+import { TimeButton } from '../../components/TimeButton';
 import { useAuth } from '../../context/AuthContext';
 import { useI18n } from '../../context/LocaleContext';
 import { schoolDate } from '../../i18n/format';
@@ -35,8 +37,13 @@ export function GuardianHomeScreen(): React.JSX.Element {
   const [children, setChildren] = useState<ChildRow[]>([]);
   const [reports, setReports] = useState<AbsenceReportRow[]>([]);
   const [selectedChild, setSelectedChild] = useState<string | null>(null);
-  // Null until the guardian types a day: the selected child's today.
+  // Null until the guardian picks a day: the selected child's today.
   const [date, setDate] = useState<string | null>(null);
+  // The last day of a report of several; null, or a day before the first, is the first day alone.
+  const [until, setUntil] = useState<string | null>(null);
+  const [partOfDay, setPartOfDay] = useState(false);
+  const [fromTime, setFromTime] = useState('08:00');
+  const [toTime, setToTime] = useState('12:00');
   const [type, setType] = useState<AbsenceReportType>('SICK');
   const [isLoading, setIsLoading] = useState(true);
   const [isRefreshing, setIsRefreshing] = useState(false);
@@ -85,27 +92,58 @@ export function GuardianHomeScreen(): React.JSX.Element {
     [children],
   );
   const reportDate = date ?? todayFor(selectedChild);
+  const reportUntil = until !== null && until > reportDate ? until : reportDate;
+  const several = reportUntil > reportDate;
+  // A last day the first is moved past is forgotten, so it does not come back when the first is moved back.
+  const pickFirstDay = useCallback((value: string): void => {
+    setDate(value);
+    setUntil((last) => (last !== null && value > last ? null : last));
+  }, []);
+  const router = useRouter();
+  // A child of age applies for their own leave: no way there from their report.
+  const mayApplyForLeave = children.some((child) => child.id === selectedChild && !child.ofAge);
+  const toLeave = useCallback(() => router.push('/(guardian)/leave'), [router]);
 
   const submit = useCallback(async () => {
-    if (!selectedChild || !/^\d{4}-\d{2}-\d{2}$/.test(reportDate)) {
-      Alert.alert(t('guardian.alertTitle'), t('guardian.pickChildAndDate'));
+    if (!selectedChild) {
+      Alert.alert(t('guardian.alertTitle'), t('guardian.pickChild'));
+      return;
+    }
+    if (!several && partOfDay && toTime <= fromTime) {
+      Alert.alert(t('guardian.alertTitle'), t('guardian.timesBackwards'));
       return;
     }
     setIsSubmitting(true);
     try {
       // The gateway takes the school from the child and the reporter from the
       // session, and refuses a child who is not this guardian's.
-      await reportAbsence({ studentId: selectedChild, date: reportDate, type });
-      Alert.alert(t('guardian.alertTitle'), t('guardian.reported'));
+      const written = await reportAbsence({
+        studentId: selectedChild,
+        date: reportDate,
+        type,
+        // Several days are whole days: the times are one date's.
+        ...(several ? { endDate: reportUntil } : partOfDay ? { startTime: fromTime, endTime: toTime } : {}),
+      });
+      const sentences = [written?.dates ? t('guardian.reportedDays', { count: written.dates.length }) : t('guardian.reported')];
+      const already = written?.alreadyReported?.length ?? 0;
+      if (already > 0) sentences.push(t('guardian.alreadyReported', { count: already }));
+      Alert.alert(t('guardian.alertTitle'), sentences.join(' '));
+      setUntil(null);
       await load();
     } catch (submitError) {
       // The gateway's own refusal stays in the log; the reader gets a sentence.
       console.warn(`[Guardian] Absence report failed: ${submitError instanceof Error ? submitError.name : 'unknown'}`);
-      Alert.alert(t('guardian.alertTitle'), t('guardian.reportFailed'));
+      const key = reportErrorKey(submitError);
+      // Too long a span is a leave request: the way there is beside the sentence.
+      Alert.alert(
+        t('guardian.alertTitle'),
+        t(key),
+        key === 'guardian.tooLong' && mayApplyForLeave ? [{ text: t('picker.close'), style: 'cancel' }, { text: t('guardian.applyLeave'), onPress: toLeave }] : undefined,
+      );
     } finally {
       setIsSubmitting(false);
     }
-  }, [selectedChild, reportDate, type, load, t]);
+  }, [selectedChild, reportDate, reportUntil, several, partOfDay, fromTime, toTime, type, mayApplyForLeave, toLeave, load, t]);
 
   const removeReport = useCallback(
     async (id: string) => {
@@ -186,16 +224,44 @@ export function GuardianHomeScreen(): React.JSX.Element {
                 ))}
               </View>
 
-              <Text style={styles.label}>{t('guardian.dateLabel')}</Text>
-              <TextInput
-                style={styles.input}
-                accessibilityLabel={t('guardian.dateLabel')}
-                value={reportDate}
-                onChangeText={setDate}
-                placeholder={t('guardian.datePlaceholder')}
-                placeholderTextColor={colors.textMuted}
-                autoCapitalize="none"
-              />
+              <DateButton label={t('guardian.from')} value={reportDate} min={todayFor(selectedChild)} onChange={pickFirstDay} />
+              <DateButton label={t('guardian.until')} value={reportUntil} min={reportDate} onChange={setUntil} />
+              <Text style={styles.hint}>{t('guardian.spanHint')}</Text>
+              {mayApplyForLeave ? (
+                <TouchableOpacity accessibilityRole="link" style={styles.link} onPress={toLeave}>
+                  <Text style={styles.linkText}>{t('guardian.applyLeave')}</Text>
+                </TouchableOpacity>
+              ) : null}
+
+              {several ? (
+                <Text style={styles.hint}>{t('guardian.severalDays')}</Text>
+              ) : (
+                <View style={[styles.chipRow, styles.dayPart]}>
+                  {[false, true].map((part) => (
+                    <TouchableOpacity
+                      key={String(part)}
+                      accessibilityRole="button"
+                      accessibilityState={{ selected: partOfDay === part }}
+                      onPress={() => setPartOfDay(part)}
+                      style={[styles.chip, styles.dayChip, partOfDay === part && styles.chipActive]}
+                    >
+                      <Text style={[styles.chipText, partOfDay === part && styles.chipTextActive]}>
+                        {part ? t('guardian.partOfDay') : t('guardian.wholeDay')}
+                      </Text>
+                    </TouchableOpacity>
+                  ))}
+                </View>
+              )}
+              {!several && partOfDay ? (
+                <View style={styles.times}>
+                  <View style={styles.time}>
+                    <TimeButton label={t('guardian.fromTime')} value={fromTime} onChange={setFromTime} />
+                  </View>
+                  <View style={styles.time}>
+                    <TimeButton label={t('guardian.toTime')} value={toTime} onChange={setToTime} />
+                  </View>
+                </View>
+              ) : null}
 
               <Text style={styles.label}>{t('guardian.reasonLabel')}</Text>
               <View style={styles.chipRow}>
@@ -306,15 +372,13 @@ const useStyles = makeStyles((c) => ({
   chipActive: { backgroundColor: c.primary, borderColor: c.primary },
   chipText: { color: c.textMuted, fontSize: 13 },
   chipTextActive: { color: c.onPrimary, fontWeight: '600' },
-  input: {
-    backgroundColor: c.background,
-    borderColor: c.borderStrong,
-    borderWidth: 1,
-    borderRadius: 10,
-    color: c.text,
-    paddingHorizontal: 12,
-    paddingVertical: 10,
-  },
+  hint: { color: c.textMuted, fontSize: 12, marginTop: 8 },
+  link: { minHeight: 44, justifyContent: 'center', alignSelf: 'flex-start' },
+  linkText: { color: c.text, fontWeight: '600', textDecorationLine: 'underline' },
+  dayPart: { marginTop: 10 },
+  dayChip: { minHeight: 44, justifyContent: 'center' },
+  times: { flexDirection: 'row', gap: 8 },
+  time: { flex: 1 },
   submit: {
     backgroundColor: c.primary,
     borderRadius: 10,

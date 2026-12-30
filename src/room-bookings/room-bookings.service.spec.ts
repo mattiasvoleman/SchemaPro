@@ -385,6 +385,7 @@ describe('RoomBookingsService', () => {
       expect(tx.calendarLesson.findFirst).toHaveBeenCalledWith(
         expect.objectContaining({
           where: expect.objectContaining({
+            schoolId: expect.any(String),
             roomId: ROOM_ID,
             status: 'SCHEDULED',
             startsAt: { lt: new Date('2026-08-05T11:00:00.000Z') },
@@ -541,6 +542,7 @@ describe('RoomBookingsService', () => {
       expect(tx.calendarLesson.findFirst).toHaveBeenCalledWith(
         expect.objectContaining({
           where: expect.objectContaining({
+            schoolId: expect.any(String),
             roomId: ROOM_ID,
             status: 'SCHEDULED',
             startsAt: { lt: new Date('2026-08-05T11:00:00.000Z') },

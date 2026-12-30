@@ -213,6 +213,7 @@ describe('FamilyScheduleService', () => {
     await run('2026-10-13');
     const args = tx.calendarLesson.findMany.mock.calls[0][0];
     expect(args.where).toEqual({
+      schoolId: guardian.schoolId,
       date: { gte: day('2026-10-12'), lte: day('2026-10-18') },
       status: { in: ['SCHEDULED', 'COMPLETED', 'CANCELLED'] },
       OR: [
@@ -241,6 +242,28 @@ describe('FamilyScheduleService', () => {
     expect(result.lessons.map((l) => l.id)).toEqual(['l-home', 'l-tg', 'l-extra', 'l-named']);
     expect(staffCalls).toHaveLength(1);
     expect(staffCalls[0][0]).toMatchObject({ values: [['l-home', 'l-tg', 'l-extra', 'l-named']] });
+  });
+
+  describe('a pupil asks about their own week', () => {
+    const pupil = testUser({ role: 'STUDENT' as never, userId: CHILD });
+
+    it('answers it, under the pupil’s own principal', async () => {
+      tx.calendarLesson.findMany.mockResolvedValue([lesson('l-own', '2026-10-13')]);
+      staffRows = [{ lesson_id: 'l-own', substitute: true, labels: [] }];
+
+      const result = await service.week({ studentId: CHILD, week: '2026-10-13' }, pupil);
+
+      expect(prisma.withRls.mock.calls[0]![0]).toBe(pupil);
+      expect(result.lessons.map((l) => [l.id, l.substitute, l.teachers])).toEqual([['l-own', true, []]]);
+    });
+
+    it('answers any other id with the 404 of a stranger, and reads nothing', async () => {
+      const error = await service.week({ studentId: OTHER }, pupil).catch((e: unknown) => e);
+
+      expect(error).toBeInstanceOf(NotFoundException);
+      expect((error as NotFoundException).getResponse()).toEqual({ message: 'Eleven finns inte.', code: STUDENT_NOT_FOUND });
+      expect(prisma.withRls).not.toHaveBeenCalled();
+    });
   });
 
   describe('Elevens lektion för dagen: the child was moved to a parallel lesson for a day', () => {

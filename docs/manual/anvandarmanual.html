@@ -141,6 +141,12 @@
     innan timplansposterna finns, och ett schema bör inte publiceras innan det
     granskats. Följ kapitlen i tur och ordning första gången.
   </p>
+  <p>
+    Samma manual finns i Rastra: länken <span class="ui">Handbok</span> längst ned
+    i menyn öppnar den senaste i en egen flik. Lärarens och vårdnadshavarens meny
+    öppnar deras egna. En administratör som också undervisar har båda, som
+    <span class="ui">Handbok för administratörer</span> och <span class="ui">Handbok för lärare</span>.
+  </p>
 
   <h3 id="s11"><span class="num">1.1</span>Konventioner</h3>
   <table>
@@ -4592,7 +4598,9 @@
   <h4>Grundschemat</h4>
   <p>
     Att spara en förläggning ändrar inte grundschemat. Ändringen gäller vid
-    nästa Generera, och dialogen säger det. Generera skriver varje förläggning
+    nästa Generera, och dialogen säger det. Fram till dess visar brädet
+    förläggningen som ett kort (<em>Förlagt som inte står i grundschemat än</em>,
+    5.3). Generera skriver varje förläggning
     som en <strong>låst lektion</strong> i grundschemat och märker den som sin
     egen. Därför gäller:
   </p>
@@ -4790,7 +4798,10 @@
       kräver, avstängd för klassens årskurser, eller skolans regel för ämnet
       nämner andra salar), raden anger ingen sal (bara motorn väljer sal åt en
       sådan lektion) eller raden hör till ett parallellt block (blockets
-      lektioner läggs av Generera). Lektionerna blir låsta, och Generera skriver
+      lektioner läggs av Generera). En rad vars inskrivna lektion ligger på
+      parkeringen nämns också: den skrivs inte en gång till, och du lägger
+      tillbaka den från <span class="ui">Att lägga</span> på brädet (5.3).
+      Lektionerna blir låsta, och Generera skriver
       om dem ur raderna nästa gång, så en rad du flyttar efteråt följer med.
       En inskriven lektion är förlagd: brädet låter den inte dras (5.3), och du
       ändrar den på timplansposten.
@@ -9042,7 +9053,8 @@
     <span class="ui">Parkering</span>. Dra en lektion dit — eller välj
     <span class="ui">Parkera</span> i lektionens dialog — så lyfts den ut ur
     schemat tillfälligt. En parkerad lektion upptar ingen tid, publiceras inte
-    och skickas inte till motorn, så platsen den stod på är fri för den andra.
+    och skickas inte till motorn, så platsen den stod på är fri för den andra
+    på brädet.
     Dra sedan tillbaka den från parkeringen till schemat, eller välj
     <span class="ui">Sätt tillbaka</span> för att lägga den där den stod.
     Båda kontrolleras mot resten av schemat som vilken flytt som helst, och
@@ -9051,8 +9063,16 @@
   <div class="note">
     <span class="label">Parkeringen är ett arbetsläge, inte en förvaring</span>
     <p>
-      En lektion som ligger kvar på parkeringen vid publicering hamnar inte i
-      elevernas kalender. Töm parkeringen innan du publicerar.
+      En lektion som ligger kvar på parkeringen vid publicering får inga nya
+      lektioner i kalendern. Har den redan publicerats ligger de gamla kvar tills
+      du lägger tillbaka den eller tar bort den, fast brädet visar tiden som fri.
+      Läggs något annat där, säger kontrollen före publicering det (5.6), och i
+      Direkt sägs det redan när du flyttar en lektion dit, eller när
+      <span class="ui">Ta in i schemat</span> lägger tillbaka eller flyttar en
+      lektion dit: en varning med den parkerade lektionen, antalet dagar och den
+      första. Ändringen sparas ändå. En lektion som <em>Ta in</em> lägger för
+      första gången når kalendern när du publicerar (5.6), och då säger
+      kontrollen det. Töm parkeringen innan du publicerar.
     </p>
   </div>
   <h4>Lås lektioner inför omgenerering</h4>
@@ -9897,6 +9917,27 @@
     med knappen i avsnittet om att lägga det som går, ovan.
   </p>
   <p>
+    <strong>Förlagt som inte står i grundschemat än.</strong> En förläggning
+    som ingen lektion i grundschemat står för ritas på brädet som ett eget kort,
+    på dagen och tiden den säger: streckad kant och ordet <em>Förlagd</em>, med
+    ämne och klass, lärare, sal (eller <em>sal vid Generera</em>) och veckor.
+    Det gäller en förläggning som Generera inte har skrivit än, en vars lektion
+    ligger på parkeringen och en vars dag, tid, längd eller veckor ändrats sedan
+    Generera skrev den; byte av lärare, sal eller periodens datum ger inget kort.
+    I det sista fallet står den gamla lektionen kvar där den var, och kortet säger
+    <em>Flyttas hit vid Generera</em>. Kortet går inte att dra, markera eller
+    ändra på brädet: ordet <em>Förlagd</em> är en länk till förläggningen i
+    <span class="ui">Förlägg i veckan</span>. En lektion på samma tid står
+    bredvid kortet, så att båda syns, och går att dra som vanligt. Den är bara
+    smalare när det behövs för att kortet ska få plats. Korten följer
+    brädets filter och vald vecka eller period, och i vyerna per klass, lärare
+    och sal ritas de på den tavla de hör till, ett kort utan sal på tavlan
+    <span class="ui">Utan sal</span>. En tavla finns bara för den som redan har en lektion, och innan
+    grundschemat har någon lektion alls ritas inget bräde och därmed inga kort.
+    Vyn bredvid brädet och översikten har inga kort. <span class="ui">Skriv
+    ut</span> tar med korten; kalenderfilen och PDF:en har bara lektionerna.
+  </p>
+  <p>
     <span class="ui">Lägg …</span> under en bricka öppnar en form. Överst står
     <em>Möjliga tider</em>, de bästa först, var och en med vad den gör med veckan
     i övrigt (till exempel <em>färre håltimmar för eleverna</em>), och ett tryck på
@@ -10349,7 +10390,12 @@
       skolans regler i det senast tillämpade schemaförslaget när du godtagit
       dem och inget publicerats sedan (5.9), och krockar
       med huvudmannens andra skolor: delade lärare och lånade eller utlånade
-      salar (2.5). Förläggningar (4.2) som krockar med en lektion i
+      salar (2.5). En lektion som parkerats för hand har kvar sina publicerade
+      lektioner i kalendern, och brädet ser dem inte. Möter de en annan lektion
+      samma dag och tid (samma lärare, sal eller elever), nämner kontrollen det
+      med antalet dagar och den första: lägg den parkerade lektionen på en ledig
+      tid eller ta bort den. Den kontrollen varnar eller stoppar efter samma val
+      som krockarna. Förläggningar (4.2) som krockar med en lektion i
       grundschemat som Generera behåller nämns som upplysning: publiceringen
       stoppas inte, men Generera vägrar köra tills krocken är borta. Varje
       kontroll visar upp till 20 av de lektioner eller dagar den gäller.
@@ -11036,7 +11082,13 @@
       dagen i stället en annan lektion samtidigt läggs hen ändå in, och sidan
       säger att en av de två lektionerna behöver en vikarie. Har lektionen
       ingen lärare längre får ingen dagen, och sidan säger det. Den frånvarande
-      själv läggs däremot inte tillbaka om hen har en annan lektion då. Klassen och
+      själv läggs däremot inte tillbaka om hen har en annan lektion då. När du
+      ångrar det sista beslutet på en kommande lektion ur grundschemat får den
+      den lärare och den medlärare som lektionen har nu, vem som än stod på den
+      förut. Det gäller inte ett pass som har börjat eller har närvaro, och inte
+      ett tillfälle som har flyttats utanför lektionens egen tid. Gav beslutet
+      ett sådant en vikarie eller ställde in det får det i stället tillbaka
+      precis dem som beslutet tog bort. Klassen och
       lärarna som läggs tillbaka får notisen att lektionen blir av som planerat,
       när ångrandet tar tillbaka det sista klassen fick höra: en vikarie,
       självstudier eller en inställning. Står ett annat sådant beslut kvar på
@@ -11048,6 +11100,19 @@
     Byter lektionen lärare i grundschemat efter ett beslut får den nya läraren
     dagen i den roll beslutet tömde, i utkastläget när bytet är publicerat. En
     dag som en vikarie har, eller som har närvaro, ändras inte.
+  </p>
+  <p>
+    En lektion som är inställd eller har en vikarie skrivs inte av ett
+    lärarbyte. Den får de nya lärarna när den släpps: när du återinsätter den,
+    ångrar avbokningen eller ångrar det sista beslut som ställde in den eller gav
+    den en vikarie, eller när självstudier eller medläraren tar över efter en
+    vikarie som själv blir frånvarande. Den lärare som lektionen har tappat går då
+    bort och den nya kommer till, men inte på ett tillfälle som har flyttats
+    utanför lektionens egen tid. Den som då kommer på passet får veta det: vid självstudier genom
+    notisen om självstudierna, och när medläraren håller dagen genom notisen att
+    lektionen blir av som planerat. En lektion
+    som ställdes in eller fick vikarie innan Rastra började minnas lärarna
+    släpps som förut.
   </p>
   <p>
     Den som ett beslut har tagit bort från en lektion för sin egen frånvaro
@@ -11350,7 +11415,8 @@
     avbokningen, till exempel genom en publicering, ligger lektionen redan på
     sin nya plats den veckan. Den inställda raden på den gamla platsen tas då
     bort i stället för att återställas, så att klassen inte får lektionen två
-    gånger. En avbokning tas tillbaka en gång.
+    gånger. Har lektionen bytt lärare sedan avbokningen får den återställda
+    lektionen de nya lärarna. En avbokning tas tillbaka en gång.
   </p>
   <p>
     Publiceras schemat igen efter en avbokning, eller fylls det på, skrivs nya
@@ -11701,6 +11767,12 @@
       undervisningsgrupper och namngivna lektioner. Från bytet visas den nya
       klassen. Undervisningsgrupperna räknas som de är i dag.</li>
   </ul>
+  <p>
+    <strong>Eleven</strong> ser samma vecka om sig själv i appen under fliken
+    <span class="path">Schema</span>, i dag eller hela veckan, med samma val
+    för vem som namnges. På webben står läraren, eller <em>Vikarie</em>, på
+    lektionen under <span class="path">Mitt schema</span>.
+  </p>
 
   <h3 id="s68"><span class="num">6.8</span>Lokalbokningar</h3>
   <p>
@@ -14506,8 +14578,8 @@
       så som familjen ser dem i Rastra Schema: lärarna som skolan visar dem för
       familjer i Schemavisaren, och en lektion med vikarie eller en inställd
       lektion utan namn. Andra elever syns aldrig. En lärare med skyddad
-      identitet namnges inte i prenumerationen; i Rastra Schema och i appen
-      ser familjen läraren som förut.</li>
+      identitet namnges inte i prenumerationen. Inloggad i Rastra Schema eller i
+      appen ser vårdnadshavaren läraren som förut, men eleven får inget namn.</li>
     <li><strong>Ingen av Schemavisarens lägen styr prenumerationen.</strong>
       En prenumeration är personens egen adress till sin egen vecka, som
       personen själv skapat och skolan slagit på för gruppen; den följer inte

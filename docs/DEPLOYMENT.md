@@ -680,6 +680,8 @@ English; `/sv/admin` redirects to login when signed out; `/v/x` answers
 "Schemat finns inte" without a redirect, with `X-Robots-Tag: noindex, nofollow`
 and no `Set-Cookie`.
 
+**The web build reads files outside `web/`.** The handbooks in the app (`/sv/handbok/anvandare`, `/larare` and `/vardnadshavare`) are `docs/manual/`'s own HTML and `manual.css`, made into pages when the web is built (`web/app/[locale]/handbok/[manual]/route.ts`), and the running app does not read them again. A build that cannot see them fails on that route, and the previous deployment stays. So Vercel must have the files outside the root directory in its build (*Include files outside of the Root Directory*, on by default), and a change to a manual reaches the app with the deployment of its merge.
+
 **Previews are off for `claude/…` branches that carry `web/vercel.json`.** The file sets `git.deploymentEnabled` to `false` for `claude/**` and says nothing else. Vercel's free plan allows 100 deployments per 86 400 seconds, and every push of a commit it has not deployed before is one, whether or not the push touches `web/`. On 2026-11-29 the limit was reached and some deployments of `main` were refused (commit status `Deployment rate limited`). The web then stayed on its previous version while Railway deployed the new API. Only `claude/**` is named: other branches, dependabot's for one, still get previews and still count, and `main` is not matched, so it deploys as before. Vercel's documentation says the patterns are minimatch. It does not say which commit's file Vercel reads. One trial on 2026-11-29 fits the pushed commit: a branch with the file, pushed while `main` did not have it, got no status and no deployment, where every other push that day got a status within six seconds. A branch that does not have the file yet therefore still gets previews until `main` is merged into it. Only a one-level name, `claude/name`, has been tried. A new commit with the file, pushed to a branch outside `claude/`, got `pending` within three seconds (2026-11-29, 23:56 UTC), so the pattern does not reach other branches. A commit that had first been pushed to a `claude/…` branch got no status in 70 seconds when the same commit was then pushed to a branch outside it. That was one trial, but it means that `main` needs a commit of its own. Squash, merge and rebase merges on GitHub all make one. A fast-forward push of a `claude/…` commit to `main` might never be deployed.
 
 After a merge to `main`, read the Vercel status on the merge commit. Within seconds it says `pending` (Vercel is deploying your app) or `failure` (Deployment rate limited). No status at all is neither: the push was not deployed, which must never happen to `main`. Remove `web/vercel.json` in a new merge, and until that is merged create a deployment of `main` by hand in Vercel (Deployments, Create Deployment, branch `main`). If the deployment was refused, Vercel did not try it again (none of the five refused on 2026-11-29 was, hours later), so the web stays behind the API until a later deployment of `main` is accepted: a later merge, or one created by hand, which presumably counts against the same limit (a redeploy of an older deployment brings the older code back). A change therefore has to work with an older web. The reverse also happens, for the minutes between the two deployments: a web that is live before its API sends a field the running API does not know and is answered 400 (the global `ValidationPipe` forbids unknown fields, as §39.1 step 4 says of `exempt`), or calls a route the API does not have and is answered 404, which a page says with its general sentence ('Ladda om sidan och försök igen'), and reloading does not help. `expected` on `PATCH /api/v1/master-lessons/:id` (`src/calendar/dto/update-master-lesson.dto.ts`) is such a field: a page that sends it to an API without it gets 400 on every drag and every save until the API is deployed.
@@ -9736,15 +9738,41 @@ Revert the API first. Then `DROP TRIGGER "MasterLessons_tray_note_ends" ON "Mast
 
 `scripts/test/probe-aterstallning-direkt.ts` (t1) to (t22) and `scripts/test/probe-aterstallning-utkast.ts` (um) to (ur), through the services and a real database, in the Database job.
 
-## 64. A lesson moved for its date remembers where it stood (omgång 21, V1a)
+## 63. A pass that is released follows its lesson (omgång 21, follow-up of #826)
 
-### 64.1 What it is
+### 63.1 What it is
+
+A pass (a lesson on a date) stops following its lesson when it is cancelled or given a vikarie: no publication writes its teachers after that. Until this release, the lesson's teachers were not kept, so taking it back guessed: *Ta tillbaka*, a reversed avbokning and *Ångra* on the vikarietavla left the old teachers on a pass whose lesson had changed teachers, or replaced somebody given for that day alone with the lesson's teacher.
+
+The pass now keeps the lesson's lead and co-teacher as they were when it stopped following (`CalendarLessons.teachersWhenLeft`, as published for the date). When it is released, neither cancelled nor with a vikarie, it follows the lesson from them as a publication does: who the lesson has lost goes, who it has now comes, and somebody given for that day stays. Then the value is emptied. A pass that was locked before this release has none and is released as before. A person who is deleted is taken out of the value in the deletion's own transaction. The register extract of a teacher includes it (`data/person/calendarlessons.csv`).
+
+*Ångra* on the vikarietavla: with the last decision on a pass undone, a lesson of the grundschema has the lead and the co-teacher its lesson has now, whoever stood there before and whoever the decision took off. The same whether the pass is released or stays cancelled, and what it keeps is then the lesson's too. Only the grundschema's own paths, the handover and the class teacher's cut write a lead or a co-teacher on a pass, so anybody else in such a place is left from something undone. While other decisions remain, the undo gives back its own decision's places, each to who has that role now. A vikarie who stays on the pass keeps it out of the rule.
+
+A pass that has begun or has a register, and a pass on a date its lesson does not run on (a class teacher has moved the occasion there, or the lesson's dates have changed since), follow nothing, neither here nor when released. One that keeps the value gets back exactly who was taken off, in the role the lesson gives them now where somebody else stands in their own; a co-teacher the lesson has dropped, who stayed only to hold the day, leaves when that holding is undone and the pass has a lead again. One that keeps nothing (locked before this release, or never locked) gets who has the lesson now in the role, as on `main`. An exam's and an activity's pass, which are no lesson's, get back who was taken off.
+
+### 63.2 Deploy order and operations
+
+**Run the migration before the merge** (§20.2). `20270415090000_ett_pass_minns_lektionens_larare` adds the nullable column `CalendarLessons.teachersWhenLeft`. No row changes, and no index, trigger or constraint is made. The lock on `CalendarLessons` is momentary and taken `NOWAIT` in a loop with a 30 s ceiling; if the table is not free the file stops with nothing changed (`prisma migrate resolve --rolled-back 20270415090000_ett_pass_minns_lektionens_larare`, then deploy again). The API after the release names the column whenever it reads or locks a calendar lesson, and without it answers `42703`; the API before it does not know the column and keeps working with it.
+
+Before: `prisma migrate status` lists it as the one not yet applied, although `20270418090000`, which may be in the database already, is later by name; `migrate deploy` applies it then. The file's sha256, which Prisma records, is `4b5aeb58e241b509e8c948b53cacf264dd23d96ac4881cab9d4d1badca01243c`. After, reading only: `SELECT data_type, is_nullable FROM information_schema.columns WHERE table_name = 'CalendarLessons' AND column_name = 'teachersWhenLeft'` gives `jsonb` and `YES`.
+
+### 63.3 Rolling back
+
+Revert the API first. Then `ALTER TABLE "CalendarLessons" DROP COLUMN "teachersWhenLeft"`, and `DELETE FROM "_prisma_migrations" WHERE migration_name = '20270415090000_ett_pass_minns_lektionens_larare'` if the file is to run again. A pass that was locked then behaves on release as before the release.
+
+### 63.4 Tests
+
+`scripts/test/probe-pass-foljer.ts`, through the services and a real database, in the Database job; `src/cover/held-undo.spec.ts`, `src/cover/held-undo.twin.spec.ts` (which also runs every sequence of steps up to `UNDO_DEPTH`, 3 unless set), `src/cover/undo-inputs.spec.ts`, `src/cover/unkept-undo.spec.ts`, `src/cover/cover.service.spec.ts` and `src/publication/held-passes.spec.ts`.
+
+## 65. A lesson moved for its date remembers where it stood (omgång 21, V1a)
+
+### 65.1 What it is
 
 `CalendarLessons` gets `movedFromDate`, `movedFromStartsAt`, `movedFromEndsAt` and `movedFromRoomId`: the date, hours and room a lesson had before it was first moved for its date. Empty: it is not moved. The first move sets them, later moves leave them, and a move back to the same date and hours clears them; a change of room alone sets nothing. A room deleted afterwards leaves `movedFromRoomId` empty and the rest as it was.
 
 The class teacher's published move writes them, and two readers ask them instead of `ClassTeacherChanges`: the publication (the day a lesson was moved from gets no second one) and the reading of a lesson's day work. No route, screen or feed shows them yet. The schedule maker's own move of one dated lesson is V1b.
 
-### 64.2 Deploy order and operations
+### 65.2 Deploy order and operations
 
 **Run the migration before the merge** (§20.2). `20270416090000_en_flyttad_lektion_minns_var_den_stod` adds the four columns, a check (date and both hours, or none of the four), a foreign key to `Rooms` that empties `movedFromRoomId` alone when the room goes, and a partial index. It then fills the rows of the moves already published: each moved lesson that still stands where its last published move put it gets the date, hours and room its first one found. `CalendarLessons` is locked `ACCESS EXCLUSIVE` and `Rooms` `SHARE ROW EXCLUSIVE` until the file commits; both are taken `NOWAIT` in a loop with a 30 s ceiling, and if they are not free the file stops with nothing changed (`prisma migrate resolve --rolled-back 20270416090000_en_flyttad_lektion_minns_var_den_stod`, then deploy again).
 
@@ -9754,10 +9782,10 @@ Before: `prisma migrate status` lists it as pending; the file's sha256, which Pr
 
 **After the deploy, run the read query in the migration's header** (between the `läsfråga` marks, without the comment signs). Between the migration and the deploy the old API can publish a class teacher's move without the columns, or move a lesson back without clearing them. `0` and `0` are expected. Anything else: run the two statements between the `ifyllnad` marks again; they change no row that is already right.
 
-### 64.3 Rolling back
+### 65.3 Rolling back
 
 Revert the API first. The moved lessons keep their new hours, and the reverted API reads the class teacher's records as before, so the columns may stay. To take them out: `ALTER TABLE "CalendarLessons" DROP COLUMN "movedFromDate", DROP COLUMN "movedFromStartsAt", DROP COLUMN "movedFromEndsAt", DROP COLUMN "movedFromRoomId"` (the check, the key and the index go with them), and `DELETE FROM "_prisma_migrations" WHERE migration_name = '20270416090000_en_flyttad_lektion_minns_var_den_stod'` if the file is to run again.
 
-### 64.4 Tests
+### 65.4 Tests
 
 `scripts/test/probe-klasslarare.ts` (kl-y), through the services and a real database, in the Database job: a move, a second one, back, a new publication over the week, the migration's own statements and query (read from the file), the deleted room and the check. `src/calendar/moved-from.spec.ts`.

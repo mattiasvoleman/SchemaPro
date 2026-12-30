@@ -39,7 +39,7 @@ import type { GateEntry, GateFinding } from './publication-gates';
  * the figure the admin sees on their page and never a second copy of it.
  */
 
-const WEEKDAY = ['', 'mån', 'tis', 'ons', 'tors', 'fre', 'lör', 'sön'];
+export const WEEKDAY = ['', 'mån', 'tis', 'ons', 'tors', 'fre', 'lör', 'sön'];
 
 const clock = (value: Date): string => value.toISOString().slice(11, 16);
 const minutesOfClock = (value: Date): number => value.getUTCHours() * 60 + value.getUTCMinutes();
@@ -297,12 +297,113 @@ export function weeklyClosedOfYear(tx: PrismaClient, academicYearId: string) {
   return () => (held ??= read());
 }
 
-const KIND_LABEL: Record<YearClashKind, string> = {
+export const KIND_LABEL: Record<YearClashKind, string> = {
   TEACHER: 'Lärare dubbelbokad',
   ROOM: 'Sal dubbelbokad',
   GROUP: 'Elever dubbelbokade',
   AVAILABILITY: 'Otillgänglig tid',
 };
+
+/** What pairing two lessons asks of one: whose it is, which pupils it names and where it is. */
+export interface ClashSubject {
+  studentGroupId: string;
+  extraGroupIds: string[];
+  studentIds: string[];
+  roomId: string | null;
+}
+
+/**
+ * Who shares pupils with whom among the groups of the lessons given, and which rooms hold several at once: what PUB_CLASHES and PUB_PARKED_CLASHES (parked-clashes.ts) both pair lessons by.
+ * `others` adds the groups and rooms of rows that are not lessons (the förläggningar).
+ */
+export async function clashPeopleOf(
+  tx: PrismaClient,
+  user: AuthenticatedUser,
+  academicYearId: string,
+  own: readonly ClashSubject[],
+  others: ReadonlyArray<{ groupIds: string[]; roomId: string | null }> = [],
+): Promise<Pick<Parameters<typeof yearClashes>[0], 'studentGroupOf' | 'memberships' | 'halves' | 'replacing' | 'academicYearId' | 'kept' | 'sharedRooms'>> {
+  const groupIds = [...new Set([...own.flatMap((lesson) => [lesson.studentGroupId, ...lesson.extraGroupIds]), ...others.flatMap((row) => row.groupIds)])];
+  const participantIds = [...new Set(own.flatMap((lesson) => lesson.studentIds))];
+
+  // Halvklasser: a half among the groups, or a class with halves, brings the
+  // class and its halves into the reads below — a half answers for the pupils
+  // it may hold, a question about its whole class (class-halves.ts).
+  const yearHalves = await readHalves(tx, academicYearId);
+  const inPlay = new Set(groupIds);
+  const halves = yearHalves.filter((half) => inPlay.has(half.id) || inPlay.has(half.halfOfId));
+  const classes = [...new Set(halves.map((half) => half.halfOfId))];
+  const halfClassIds = new Set(classes);
+  const allHalves = yearHalves.filter((half) => halfClassIds.has(half.halfOfId));
+  groupIds.push(...[...classes, ...allHalves.map((half) => half.id)].filter((id) => !inPlay.has(id)));
+  // Ersättande grupper: the year's groups replacing a subject, and their
+  // members with every other group's, so SvA7 beside 7A's svenska is no
+  // double booking (replacing-groups.ts) — as the board and the generator see it.
+  const replacing = (
+    (await tx.studentGroup.findMany({
+      where: { academicYearId, replacesSubjectId: { not: null } },
+      select: { id: true, replacesSubjectId: true, academicYearId: true },
+    })) ?? []
+  ).flatMap((group) =>
+    group.replacesSubjectId
+      ? [{ id: group.id, replacesSubjectId: group.replacesSubjectId, academicYearId: group.academicYearId }]
+      : [],
+  );
+  // The lessons' own groups that keep their members on their own lessons
+  // (keptByOf: teaching groups, not halves). Read only beside a replacing group.
+  const kept =
+    replacing.length === 0
+      ? []
+      : (
+          (await tx.studentGroup.findMany({
+            where: { id: { in: [...new Set(own.map((lesson) => lesson.studentGroupId))] }, kind: 'TEACHING_GROUP', halfOfId: null },
+            select: { id: true },
+          })) ?? []
+        ).map((group) => group.id);
+  const known = new Set(groupIds);
+  groupIds.push(...replacing.map((group) => group.id).filter((id) => !known.has(id)));
+  // Active STUDENTs, on both sides, as the generator and the hand edit read
+  // them: a pupil who left a split class unplaced would otherwise pair both
+  // halves with all their groups at every publish, on the generator's own
+  // week, with no placement able to clear it (master-lessons.service rosterOf).
+  const memberships = await tx.studentGroupMember.findMany({
+    where: { studentGroupId: { in: groupIds }, student: { role: 'STUDENT', isActive: true } },
+    select: { studentId: true, studentGroupId: true },
+  });
+  // The pupils whose class decides a shared-pupil clash, through the year's
+  // roster basis — the one the API's own findConflicts reads. A year two
+  // steps ahead has no basis (R6, 409); its classes are then read as they
+  // stand, which is what the board shows for it too.
+  let homes: Array<[string, string | null]> = [];
+  try {
+    const basis = await rostersOfYear(tx, user, academicYearId);
+    const studentIds = [...new Set(memberships.map((row) => row.studentId).concat(participantIds))];
+    const home = await readHomePupils(tx, basis, { role: 'STUDENT', isActive: true }, groupIds);
+    const named = studentIds.length > 0 ? await readHomeClassesOf(tx, basis, studentIds) : [];
+    homes = [
+      ...home.map((row) => [row.id, row.studentGroupId] as [string, string | null]),
+      ...named.map((row) => [row.id, row.studentGroupId] as [string, string | null]),
+    ];
+  } catch (error) {
+    if (!(error instanceof ConflictException)) throw error;
+  }
+
+  // Delade salar: the rooms the school lets hold several lessons at once, with
+  // their seats, while Skolregler hold the rule on. Read only when the year has
+  // a lesson in a room at all, and then one setting and, with the rule on, one
+  // room read; a school that never turned it on is asked nothing more.
+  const roomIds = [...new Set([...own, ...others].flatMap((lesson) => (lesson.roomId ? [lesson.roomId] : [])))];
+  const sharedMode = roomIds.length === 0 ? 'OFF' : await readSharedMode(tx, { academicYearId });
+  const sharedRooms = [...(await readSharedSeats(tx, sharedMode, roomIds))].map(([roomId, seats]) => ({ roomId, seats }));
+
+  return {
+    studentGroupOf: homes,
+    memberships,
+    halves: allHalves,
+    ...(replacing.length > 0 ? { replacing, academicYearId, kept } : {}),
+    ...(sharedRooms.length > 0 ? { sharedRooms } : {}),
+  };
+}
 
 /**
  * PUB_CLASHES: what the board paints red (src/common/year-clashes.ts), over
@@ -348,83 +449,12 @@ export async function clashFindings(
     startDate: row.window?.startDate ?? null,
     endDate: row.window?.endDate ?? null,
   }));
-  const groupIds = [...new Set([...placed.flatMap((lesson) => [lesson.studentGroupId, ...lesson.extraGroupIds]), ...rows.flatMap((row) => row.groupIds)])];
-  const participantIds = [...new Set(placed.flatMap((lesson) => lesson.studentIds))];
-
   const constraints = await weekly();
   const buffers = await tx.teachingRequirement.findMany({
     where: { academicYearId, OR: [{ minutesBefore: { gt: 0 } }, { minutesAfter: { gt: 0 } }] },
     select: { studentGroupId: true, subjectId: true, minutesBefore: true, minutesAfter: true },
   });
-  // Halvklasser: a half among the groups, or a class with halves, brings the
-  // class and its halves into the reads below — a half answers for the pupils
-  // it may hold, a question about its whole class (class-halves.ts).
-  const yearHalves = await readHalves(tx, academicYearId);
-  const inPlay = new Set(groupIds);
-  const halves = yearHalves.filter((half) => inPlay.has(half.id) || inPlay.has(half.halfOfId));
-  const classes = [...new Set(halves.map((half) => half.halfOfId))];
-  const halfClassIds = new Set(classes);
-  const allHalves = yearHalves.filter((half) => halfClassIds.has(half.halfOfId));
-  groupIds.push(...[...classes, ...allHalves.map((half) => half.id)].filter((id) => !inPlay.has(id)));
-  // Ersättande grupper: the year's groups replacing a subject, and their
-  // members with every other group's, so SvA7 beside 7A's svenska is no
-  // double booking (replacing-groups.ts) — as the board and the generator see it.
-  const replacing = (
-    (await tx.studentGroup.findMany({
-      where: { academicYearId, replacesSubjectId: { not: null } },
-      select: { id: true, replacesSubjectId: true, academicYearId: true },
-    })) ?? []
-  ).flatMap((group) =>
-    group.replacesSubjectId
-      ? [{ id: group.id, replacesSubjectId: group.replacesSubjectId, academicYearId: group.academicYearId }]
-      : [],
-  );
-  // The lessons' own groups that keep their members on their own lessons
-  // (keptByOf: teaching groups, not halves). Read only beside a replacing group.
-  const kept =
-    replacing.length === 0
-      ? []
-      : (
-          (await tx.studentGroup.findMany({
-            where: { id: { in: [...new Set(placed.map((lesson) => lesson.studentGroupId))] }, kind: 'TEACHING_GROUP', halfOfId: null },
-            select: { id: true },
-          })) ?? []
-        ).map((group) => group.id);
-  const known = new Set(groupIds);
-  groupIds.push(...replacing.map((group) => group.id).filter((id) => !known.has(id)));
-  // Active STUDENTs, on both sides, as the generator and the hand edit read
-  // them: a pupil who left a split class unplaced would otherwise pair both
-  // halves with all their groups at every publish, on the generator's own
-  // week, with no placement able to clear it (master-lessons.service rosterOf).
-  const memberships = await tx.studentGroupMember.findMany({
-    where: { studentGroupId: { in: groupIds }, student: { role: 'STUDENT', isActive: true } },
-    select: { studentId: true, studentGroupId: true },
-  });
-  // The pupils whose class decides a shared-pupil clash, through the year's
-  // roster basis — the one the API's own findConflicts reads. A year two
-  // steps ahead has no basis (R6, 409); its classes are then read as they
-  // stand, which is what the board shows for it too.
-  let homes: Array<[string, string | null]> = [];
-  try {
-    const basis = await rostersOfYear(tx, user, academicYearId);
-    const studentIds = [...new Set(memberships.map((row) => row.studentId).concat(participantIds))];
-    const home = await readHomePupils(tx, basis, { role: 'STUDENT', isActive: true }, groupIds);
-    const named = studentIds.length > 0 ? await readHomeClassesOf(tx, basis, studentIds) : [];
-    homes = [
-      ...home.map((row) => [row.id, row.studentGroupId] as [string, string | null]),
-      ...named.map((row) => [row.id, row.studentGroupId] as [string, string | null]),
-    ];
-  } catch (error) {
-    if (!(error instanceof ConflictException)) throw error;
-  }
-
-  // Delade salar: the rooms the school lets hold several lessons at once, with
-  // their seats, while Skolregler hold the rule on. Read only when the year has
-  // a lesson in a room at all, and then one setting and, with the rule on, one
-  // room read; a school that never turned it on is asked nothing more.
-  const roomIds = [...new Set([...placed, ...beside].flatMap((lesson) => (lesson.roomId ? [lesson.roomId] : [])))];
-  const sharedMode = roomIds.length === 0 ? 'OFF' : await readSharedMode(tx, { academicYearId });
-  const sharedRooms = [...(await readSharedSeats(tx, sharedMode, roomIds))].map(([roomId, seats]) => ({ roomId, seats }));
+  const people = await clashPeopleOf(tx, user, academicYearId, placed, rows.map((row) => ({ groupIds: row.groupIds, roomId: row.roomId ?? null })));
 
   // The weeks of a lov no lesson is written in: two lessons that meet only there are no double booking, as the
   // board and the hand edit read them (school-weeks.ts). One query for a year with no break.
@@ -436,12 +466,8 @@ export async function clashFindings(
       startTime: clock(row.startTime),
       endTime: clock(row.endTime),
     })),
-    studentGroupOf: homes,
-    memberships,
+    ...people,
     pupilBuffers: buffers,
-    halves: allHalves,
-    ...(replacing.length > 0 ? { replacing, academicYearId, kept } : {}),
-    ...(sharedRooms.length > 0 ? { sharedRooms } : {}),
     ...(closedWeeks ? { closedWeeks: { from: closedWeeks.from, to: closedWeeks.to, mondays: [...closedWeeks.mondays] } } : {}),
   };
   const byId = new Map(placed.map((lesson) => [lesson.id, lesson]));

@@ -5,6 +5,7 @@ import type { LessonWindow, YearDays } from '../calendar/lesson-weeks';
 import { MasterLessonsService } from '../calendar/master-lessons.service';
 import { tellFamilies, type ToldLesson } from '../calendar/restore-calendar';
 import { judgeTeacherChanges, type TeacherChange } from '../calendar/teacher-change-judge';
+import { keptTeachersOf } from '../calendar/lesson-teacher-rows';
 import type { LessonShare } from '../common/lesson-shares';
 import { TEACHER_HANDOVER_OTHER_YEAR, TEACHER_HANDOVER_PERSON_GONE } from '../common/problems';
 import { todayInZone } from '../common/utils/time';
@@ -12,6 +13,7 @@ import { schoolTimezone } from '../cover/cover-context';
 import { keptOffRows } from '../cover/cover-decisions';
 import { NotificationsService } from '../notifications/notifications.service';
 import { lockApplyYearKey } from '../optimization/regeneration-lock';
+import { followReleasedPasses, setKeptTeachers } from '../publication/held-passes';
 import type { PublishMode } from '../publication/publish-mode';
 import { carryPlacementTeachers, type PostTeachersChange } from '../requirement-placements/placement-teachers';
 import { clearShares, insertShares, lockPostsForShares, SHARE_SELECT } from '../resources/requirement-shares';
@@ -613,7 +615,7 @@ async function applyRows(
     everything: choice.everything,
   });
   const theirs: Booked[] = await tx.calendarLesson.findMany({
-    where: { date: { gte: asDate(run.fromDate), lte: year.endDate }, status: { in: ['SCHEDULED', 'COMPLETED'] }, teachers: { some: { teacherId: run.toId } } },
+    where: { schoolId: run.schoolId, date: { gte: asDate(run.fromDate), lte: year.endDate }, status: { in: ['SCHEDULED', 'COMPLETED'] }, teachers: { some: { teacherId: run.toId } } },
     select: { id: true, date: true, startsAt: true, endsAt: true, subjectId: true, studentGroupId: true },
     orderBy: [{ startsAt: 'asc' }, { id: 'asc' }],
   });
@@ -640,7 +642,23 @@ async function applyRows(
     return sameRoles(before, after) ? [] : [{ id: row.id, masterLessonId: row.masterLessonId, before, after }];
   });
   await writeRowRoles(tx, run, written.map((row) => ({ id: row.id, roles: row.after })));
-  for (const row of written) items.push({ kind: 'CALENDAR_ROW', refId: row.id, wrote: { g, b: { ...row.before }, a: { ...row.after } } });
+  // A vikarie made ordinary leaves the pass released: it follows its lesson from what it kept. A pass that stays locked keeps what it kept moved as the lesson itself is (teachersAfter), or
+  // its release would follow from a teacher it no longer has. Where the two stood in it before is what Ångra allt puts back.
+  await followReleasedPasses(tx, written.filter((row) => row.before.to === 'SUBSTITUTE' && row.after.to !== 'SUBSTITUTE').map((row) => row.id));
+  const keptBefore = new Map(planned.map(({ row }) => [row.id, keptTeachersOf(row.teachersWhenLeft)]));
+  const moved = written.flatMap(({ id }) => {
+    const before = keptBefore.get(id);
+    if (!before) return [];
+    const after = teachersAfter(before, run.fromId, run.toId);
+    if (after.teacherId === before.teacherId && after.coTeacherId === before.coTeacherId) return [];
+    return [{ id, after, k: { from: lessonRole(before, run.fromId), to: lessonRole(before, run.toId) } }];
+  });
+  await setKeptTeachers(tx, moved.map(({ id, after }) => ({ id, lead: after.teacherId, co: after.coTeacherId })));
+  const movedRoles = new Map(moved.map(({ id, k }) => [id, k]));
+  for (const row of written) {
+    const k = movedRoles.get(row.id);
+    items.push({ kind: 'CALENDAR_ROW', refId: row.id, wrote: { g, b: { ...row.before }, a: { ...row.after }, ...(k ? { k } : {}) } });
+  }
   for (const { row } of settled.busy) items.push({ kind: 'CALENDAR_ROW_LEFT', refId: row.id, wrote: { g }, reason: 'SUCCESSOR_BUSY' });
   return written;
 }
@@ -664,6 +682,7 @@ async function writeHandRows(tx: PrismaClient, run: HandoverRun, g: number, item
   ]);
   const ids = await tx.calendarLesson.findMany({
     where: {
+      schoolId: run.schoolId,
       date: { gte: asDate(run.fromDate), lte: year.endDate },
       teachers: { some: { teacherId: run.fromId } },
       OR: [{ masterLessonId: null }, { masterLessonId: { notIn: [...known] } }],

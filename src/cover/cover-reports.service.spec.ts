@@ -156,6 +156,7 @@ describe('CoverReportsService', () => {
         where: {
           role: 'SUBSTITUTE',
           calendarLesson: {
+            schoolId: testUser().schoolId,
             status: { in: ['SCHEDULED', 'COMPLETED'] },
             date: { gte: new Date('2026-08-17T00:00:00Z'), lte: new Date('2026-12-31T00:00:00Z') },
           },

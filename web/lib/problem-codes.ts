@@ -25,8 +25,11 @@
  * `other`, a branch that is not chosen never reads its names), and only the names without a `?` must arrive for the sentence to be said.
  */
 export const PROBLEM_CODES: Readonly<Record<string, readonly string[]>> = {
+  ABSENCE_ALREADY_REPORTED: [],
   ABSENCE_ONLY_REPORTER: [],
   ABSENCE_REPORT_NOT_FOUND: [],
+  ABSENCE_REPORT_NO_SCHOOL_DAY: [],
+  ABSENCE_REPORT_TOO_LONG: ["max"],
   ABSENCE_STATS_TOO_SLOW: [],
   ABSENCE_WATCH_LIMIT_NOT_FOUND: [],
   ACADEMIC_YEAR_ENDS_TOO_LATE: ["name", "date"],

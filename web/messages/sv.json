@@ -32,8 +32,11 @@
     "none": "Ingen",
     "error": "Något gick fel",
     "codes": {
+      "ABSENCE_ALREADY_REPORTED": "Alla skoldagar i perioden är redan anmälda.",
       "ABSENCE_ONLY_REPORTER": "Bara den som anmälde frånvaron kan ta bort anmälan.",
       "ABSENCE_REPORT_NOT_FOUND": "Frånvaroanmälan finns inte längre.",
+      "ABSENCE_REPORT_NO_SCHOOL_DAY": "Det finns ingen skoldag i perioden.",
+      "ABSENCE_REPORT_TOO_LONG": "En anmälan gäller högst {max} skoldagar. Planerad frånvaro som är längre är en ledighetsansökan. Är eleven fortfarande sjuk anmäler du igen.",
       "ABSENCE_STATS_TOO_SLOW": "Statistiken tog för lång tid att räkna fram just nu. Försök igen om en stund, eller välj en kortare period.",
       "ABSENCE_WATCH_LIMIT_NOT_FOUND": "Gränsen finns inte.",
       "ACADEMIC_YEAR_ENDS_TOO_LATE": "Läsåret fortsätter i {name} och måste sluta innan det börjar ({date}).",
@@ -3263,12 +3266,14 @@
     "leftSummary": {
       "REFUSED": "{count} som veckan inte håller",
       "NO_ROOM": "{count} utan sal",
-      "BLOCK": "{count} i parallella block"
+      "BLOCK": "{count} i parallella block",
+      "PARKED": "{count} på parkeringen"
     },
     "left": {
       "REFUSED": "Veckan håller inte raden.",
       "NO_ROOM": "Raden anger ingen sal. Bara motorn väljer sal åt en lektion som inte anger en, så Generera lägger den.",
-      "BLOCK": "Ett parallellt blocks förläggning är motorns: ett lås i ett block är ett delvis låst block, så Generera lägger den."
+      "BLOCK": "Ett parallellt blocks förläggning är motorns: ett lås i ett block är ett delvis låst block, så Generera lägger den.",
+      "PARKED": "Lektionen, eller en del av den, ligger på parkeringen och står inte i schemat. Lägg tillbaka den från Att lägga på brädet."
     },
     "roomNotAllowed": {
       "SEATS": "Motorn tar inte salen: den har färre platser än klassen har elever. Byt sal, eller förlägg raden utan sal.",
@@ -3291,6 +3296,18 @@
     "reachUnanswered": "Skrivningen når publicerade lektioner och skolan har inte svarat på frågan om det än. Ingenting ändrades. Försök igen.",
     "failed": "Det gick inte att skriva in förläggningarna. Ingenting ändrades. Försök igen.",
     "toTheBoard": "Öppna brädet"
+  },
+  "placedLayer": {
+    "placed": "Förlagd",
+    "cardName": "Förläggning av timplansposten {lesson}, {day} {from}–{to}",
+    "linkName": "Förlagd, visa förläggningen: {lesson} {day} {from}",
+    "roomByGenerera": "sal vid Generera",
+    "odd": "udda veckor",
+    "even": "jämna veckor",
+    "dated": "del av året",
+    "moved": "Flyttas hit vid Generera",
+    "movedLong": "Lektionen som står kvar flyttas hit vid nästa Generera.",
+    "notMovable": "Går inte att dra här. Ändra den i Förlägg i veckan."
   },
   "fillLayer": {
     "proposed": "{lesson} {from}",
@@ -4761,6 +4778,12 @@
     "typeAPPOINTMENT": "Läkarbesök",
     "typeOTHER": "Övrigt",
     "note": "Anteckning",
+    "until": "Till och med",
+    "spanHint": "En anmälan gäller högst fem skoldagar. Längre planerad frånvaro är en ledighetsansökan.",
+    "spanHintLink": "Ansök om ledighet",
+    "severalDays": "Flera dagar anmäls som heldagar.",
+    "reportedDays": "{count, plural, one {Frånvaro anmäld för # skoldag} other {Frånvaro anmäld för # skoldagar}}",
+    "alreadyReported": "{count, plural, one {# dag var redan anmäld och ändrades inte.} other {# dagar var redan anmälda och ändrades inte.}}",
     "reportTitle": "Anmäl frånvaro",
     "reportBody": "Skolan och berörda lärare ser anmälan direkt.",
     "reportSubmit": "Anmäl frånvaro",
@@ -7543,6 +7566,7 @@
     "TEACHER_AWAY_PASSES_OPEN": "{count, plural, one {# kommande pass blir utan lärare, eftersom läraren är borta den dagen enligt ett beslut om frånvaro. Vikarietavlan visar det som Behöver vikarie.} other {# kommande pass blir utan lärare, eftersom läraren är borta de dagarna enligt beslut om frånvaro. Vikarietavlan visar dem som Behöver vikarie.}}",
     "EXEMPTION_ENDED": "Lektionen står inte längre mot {rules, select, FRAME {ramtiden} LUNCH {klassens lunch} other {ramtiden och klassens lunch}} med flit: undantaget gällde den tid lektionen hade och slutade när tiden, låset eller parkeringen ändrades. Svara Lägg ändå igen om den ska stå där.",
     "BLOCK_SPLIT": "{block} är delat: lektionen har lämnat resten av blocket och räknas nu som lagd för hand. Om inte alla blockets lektioner är låsta vägrar nästa generering blocket som delvis låst. Flytta tillbaka den med blocket, eller lås alla blockets lektioner.",
+    "PARKED_ROWS_MET": "{kind, select, TEACHER {Läraren är dubbelbokad} ROOM {Salen är dubbelbokad} other {Elever är dubbelbokade}} mot den parkerade lektionen {lesson} {count, plural, one {# dag} other {# dagar}}, fr.o.m. {date}{explain, select, no {.} other {. En parkerad lektion ligger kvar i den publicerade kalendern, och brädet visar dess tid som ledig. Lägg den parkerade lektionen på en ledig tid, eller ta bort den.}}",
     "LUNCH_BREAK_TAKEN": "{noBreak, select, 1 {{className} får ingen lunchrast {day, select, 1 {på måndag} 2 {på tisdag} 3 {på onsdag} 4 {på torsdag} 5 {på fredag} other {dag {day}}}{dated, select, 1 {{periodMany, select, 1 { från och med {periodFrom} (under flera delar av läsåret)} other { under {periodFrom}–{periodTo}}}} other {}}: dagens lektioner{also, select, closed { och klassens stängda timmar} declared { och ramtiden} served { och sittningarna} closed_declared { och klassens stängda timmar och ramtiden} closed_served { och klassens stängda timmar och sittningarna} declared_served { och ramtiden och sittningarna} closed_declared_served { och klassens stängda timmar, ramtiden och sittningarna} other {}} lämnar inte {minutes} minuter ledigt mellan {windowStart} och {windowEnd}{bothWeeks, select, 1 { (udda och jämna veckor räknas ihop, för rasten ligger på samma tid varje vecka)} other {}}} other {{className} har en lektion på sin lunchsittning{dated, select, 1 {{periodMany, select, 1 { från och med {periodFrom} (under flera delar av läsåret)} other { under {periodFrom}–{periodTo}}}} other {}}}}. Generera får flytta de lektioner som inte är låsta, men i schemat som det står har klassen ingen rast.",
     "LESSON_ON_PLACEMENT": "{resource, select, TEACHER {Läraren har} ROOM {Salen har} PUPILS {Elever i klassen har} other {Klassen har}} en förlagd lektion {near, select, 1 {så nära att ombytet eller tiden mellan lektionerna inte får plats} other {då}}: {subjectName} med {className}, {day, select, 1 {måndag} 2 {tisdag} 3 {onsdag} 4 {torsdag} 5 {fredag} other {dag {day}}} {start}–{end}. Generera vägrar så länge en lektion som Generera behåller krockar med en förläggning: flytta en av dem.",
     "LESSON_ON_RAST": "Lektionen ligger på en rast för {className} {day, select, 1 {på måndag} 2 {på tisdag} 3 {på onsdag} 4 {på torsdag} 5 {på fredag} other {dag {day}}}: {rast} {start}–{end}. Generera lägger ingen lektion på en rast, men en låst lektion ligger kvar där.",
@@ -8157,6 +8181,7 @@
       "PUB_CALENDAR_REFUSED": "Kalendern tar inte emot publiceringen: databasen vägrade i provkörningen.",
       "PUB_CLASHES": "{count, plural, one {# krock} other {# krockar}} i grundschemat.",
       "PUB_PLACEMENT_CLASHES": "{count, plural, one {# krock} other {# krockar}} mellan en förlagd lektion och en lektion som Generera behåller. Generera vägrar köra tills {count, plural, one {krocken} other {krockarna}} är borta: flytta lektionen eller förläggningen.",
+      "PUB_PARKED_CLASHES": "{count, plural, one {# dubbelbokning i kalendern med en parkerad lektion} other {# dubbelbokningar i kalendern med parkerade lektioner}}, som brädet inte visar. Lägg den parkerade lektionen på en ledig tid, eller ta bort den.",
       "PUB_OTHER_SCHOOL": "{count, plural, one {# lektion krockar} other {# lektioner krockar}} med huvudmannens andra skolor: en delad lärares lektion där, med restiden, eller en sal som är utlånad eller lånad.",
       "PUB_PARKED": "{count, plural, one {# parkerad lektion ligger} other {# parkerade lektioner ligger}} kvar i kalendern.",
       "PUB_UNPLACED": "{count, plural, one {# timplanspost har} other {# timplansposter har}} färre lektioner eller minuter än planerat.",
@@ -8308,7 +8333,7 @@
     "teacherLocked": "Välj först hur läraren visas, nedan.",
     "noneShown": "Ingen sorts schema visas just nu. Välj Lista eller Fritext-ID för minst en sort.",
     "teacherDisplay": "Läraren visas som",
-    "teacherDisplayHint": "Signaturen är skolans egen (tjänsten för läsåret) och hittas aldrig på. En lärare utan signatur visas inte. Samma val gäller schemat som inloggade vårdnadshavare ser för sina barn.",
+    "teacherDisplayHint": "Signaturen är skolans egen (tjänsten för läsåret) och hittas aldrig på. En lärare utan signatur visas inte. Samma val gäller schemat som inloggade elever och vårdnadshavare ser.",
     "teachersUnnamed": "Lärare kan inte visas när läraren inte visas med signatur eller namn. Välj signatur eller namn, eller sätt Lärare till Av.",
     "display": {
       "NONE": "Visas inte",
@@ -14462,5 +14487,11 @@
       "CLASSES_KEPT": "{count, plural, one {# klasslärarskap står kvar: en administratör som undervisar kan inte vara klasslärare.} other {# klasslärarskap står kvar: en administratör som undervisar kan inte vara klasslärare.}}",
       "ONE_NOTICE_PER_PERSON": "Elever och vårdnadshavare får högst en notis för överlämningen, och en till om den ångras. Lärarna får en notis varje gång körningen slutar, också efter Stoppa och Fortsätt."
     }
+  },
+  "handbook": {
+    "menu": "Handbok",
+    "menuAdmin": "Handbok för administratörer",
+    "menuTeacher": "Handbok för lärare",
+    "openSection": "Öppna avsnitt {section} i handboken"
   }
 }

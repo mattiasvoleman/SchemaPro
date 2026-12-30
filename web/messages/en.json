@@ -32,8 +32,11 @@
     "none": "None",
     "error": "Something went wrong",
     "codes": {
+      "ABSENCE_ALREADY_REPORTED": "Every school day in the period is already reported.",
       "ABSENCE_ONLY_REPORTER": "Only the person who reported the absence can remove the report.",
       "ABSENCE_REPORT_NOT_FOUND": "The absence report no longer exists.",
+      "ABSENCE_REPORT_NO_SCHOOL_DAY": "There is no school day in the period.",
+      "ABSENCE_REPORT_TOO_LONG": "A report covers at most {max} school days. Planned absence that is longer is a leave request. If the pupil is still ill, report again.",
       "ABSENCE_STATS_TOO_SLOW": "The statistics took too long to work out just now. Try again in a moment, or choose a shorter period.",
       "ABSENCE_WATCH_LIMIT_NOT_FOUND": "That limit does not exist.",
       "ACADEMIC_YEAR_ENDS_TOO_LATE": "This school year continues into {name} and must end before it begins ({date}).",
@@ -3263,12 +3266,14 @@
     "leftSummary": {
       "REFUSED": "{count} that the week does not hold",
       "NO_ROOM": "{count} with no room",
-      "BLOCK": "{count} in parallel blocks"
+      "BLOCK": "{count} in parallel blocks",
+      "PARKED": "{count} on the parking"
     },
     "left": {
       "REFUSED": "The week does not hold the row.",
       "NO_ROOM": "The row names no room. Only the engine chooses a room for a lesson that names none, so Generate lays it.",
-      "BLOCK": "A parallel block's placement is the engine's: a lock inside a block is a partly locked block, so Generate lays it."
+      "BLOCK": "A parallel block's placement is the engine's: a lock inside a block is a partly locked block, so Generate lays it.",
+      "PARKED": "The lesson, or part of it, is on the parking and is not in the timetable. Put it back from To place on the board."
     },
     "roomNotAllowed": {
       "SEATS": "The engine does not take the room: it has fewer seats than the class has pupils. Change the room, or place the row with no room.",
@@ -3291,6 +3296,18 @@
     "reachUnanswered": "The write reaches published lessons and the school has not answered the question about that yet. Nothing changed. Try again.",
     "failed": "The placements could not be written in. Nothing changed. Try again.",
     "toTheBoard": "Open the board"
+  },
+  "placedLayer": {
+    "placed": "Placed",
+    "cardName": "Placement of the curriculum entry {lesson}, {day} {from}–{to}",
+    "linkName": "Placed, show the placement: {lesson} {day} {from}",
+    "roomByGenerera": "room chosen by Generera",
+    "odd": "odd weeks",
+    "even": "even weeks",
+    "dated": "part of the year",
+    "moved": "Moves here on Generera",
+    "movedLong": "The lesson left behind moves here at the next Generera.",
+    "notMovable": "Cannot be dragged here. Change it in Place in the week."
   },
   "fillLayer": {
     "proposed": "{lesson} {from}",
@@ -4761,6 +4778,12 @@
     "typeAPPOINTMENT": "Appointment",
     "typeOTHER": "Other",
     "note": "Note",
+    "until": "Up to and including",
+    "spanHint": "A report covers at most five school days. A longer planned absence is a leave request.",
+    "spanHintLink": "Apply for leave",
+    "severalDays": "Several days are reported as whole days.",
+    "reportedDays": "{count, plural, one {Absence reported for # school day} other {Absence reported for # school days}}",
+    "alreadyReported": "{count, plural, one {# day was already reported and was not changed.} other {# days were already reported and were not changed.}}",
     "reportTitle": "Report absence",
     "reportBody": "The school and the affected teachers see the report immediately.",
     "reportSubmit": "Report absence",
@@ -7543,6 +7566,7 @@
     "TEACHER_AWAY_PASSES_OPEN": "{count, plural, one {# coming lesson is left without a teacher, because a decision about an absence says the teacher is away that day. The cover board shows it as Needs cover.} other {# coming lessons are left without a teacher, because decisions about an absence say the teacher is away those days. The cover board shows them as Needs cover.}}",
     "EXEMPTION_ENDED": "The lesson no longer stands against {rules, select, FRAME {the stage's time frame} LUNCH {the class's lunch} other {the stage's time frame and the class's lunch}} on purpose: the exemption was for the time it had, and ended when the time, the lock or the tray changed. Answer Add anyway again if it should stand there.",
     "BLOCK_SPLIT": "{block} is split: this lesson has left the rest of the block and now counts as placed by hand. Unless every lesson of the block is locked, the next generation refuses the block as partly locked. Move it back with the block, or lock all of the block's lessons.",
+    "PARKED_ROWS_MET": "{kind, select, TEACHER {The teacher is} ROOM {The room is} other {Pupils are}} double-booked with the parked lesson {lesson} on {count, plural, one {# day} other {# days}}, from {date}{explain, select, no {.} other {. A parked lesson stays in the published calendar, and the board shows its time as free. Put the parked lesson on a free time, or remove it.}}",
     "LUNCH_BREAK_TAKEN": "{noBreak, select, 1 {{className} has no lunch break {day, select, 1 {on Monday} 2 {on Tuesday} 3 {on Wednesday} 4 {on Thursday} 5 {on Friday} other {on day {day}}}{dated, select, 1 {{periodMany, select, 1 { from {periodFrom} (in several parts of the year)} other { during {periodFrom}–{periodTo}}}} other {}}: the lessons of the day{also, select, closed { and the class's closed hours} declared { and the frame time} served { and the sittings} closed_declared { and the class's closed hours and the frame time} closed_served { and the class's closed hours and the sittings} declared_served { and the frame time and the sittings} closed_declared_served { and the class's closed hours, the frame time and the sittings} other {}} leave no {minutes} free minutes between {windowStart} and {windowEnd}{bothWeeks, select, 1 { (odd and even weeks are counted together, since the break is at the same time every week)} other {}}} other {{className} has a lesson on its lunch sitting{dated, select, 1 {{periodMany, select, 1 { from {periodFrom} (in several parts of the year)} other { during {periodFrom}–{periodTo}}}} other {}}}}. Generera may move the lessons that are not locked, but in the week as it stands the class has no break.",
     "LESSON_ON_PLACEMENT": "{resource, select, TEACHER {The teacher has} ROOM {The room has} PUPILS {Pupils of the class have} other {The class has}} a placed lesson {near, select, 1 {so close that changing clothes or the time between lessons does not fit} other {then}}: {subjectName} with {className}, {day, select, 1 {Monday} 2 {Tuesday} 3 {Wednesday} 4 {Thursday} 5 {Friday} other {day {day}}} {start}–{end}. Generera refuses as long as a lesson Generera keeps clashes with a placed one: move one of them.",
     "LESSON_ON_RAST": "The lesson lies on a break of {className} {day, select, 1 {on Monday} 2 {on Tuesday} 3 {on Wednesday} 4 {on Thursday} 5 {on Friday} other {on day {day}}}: {rast} {start}–{end}. Generera lays no lesson on a break, but a locked lesson stays there.",
@@ -8157,6 +8181,7 @@
       "PUB_CALENDAR_REFUSED": "The calendar does not accept the publication: the database refused the dry run.",
       "PUB_CLASHES": "{count, plural, one {# clash} other {# clashes}} in the base timetable.",
       "PUB_PLACEMENT_CLASHES": "{count, plural, one {# clash} other {# clashes}} between a placed lesson and a lesson that Generera keeps. Generera refuses to run until {count, plural, one {it is} other {they are}} gone: move the lesson or the placed lesson.",
+      "PUB_PARKED_CLASHES": "{count, plural, one {# double booking in the calendar with a parked lesson} other {# double bookings in the calendar with parked lessons}}, which the board does not show. Put the parked lesson on a free time, or remove it.",
       "PUB_OTHER_SCHOOL": "{count, plural, one {# lesson clashes} other {# lessons clash}} with the huvudman's other schools: a shared teacher's lesson there, the travel included, or a room lent or borrowed.",
       "PUB_PARKED": "{count, plural, one {# parked lesson stays} other {# parked lessons stay}} in the calendar.",
       "PUB_UNPLACED": "{count, plural, one {# requirement has} other {# requirements have}} fewer lessons or minutes than planned.",
@@ -8308,7 +8333,7 @@
     "teacherLocked": "First choose how the teacher is shown, below.",
     "noneShown": "No kind of timetable is shown right now. Choose List or Free-text ID for at least one kind.",
     "teacherDisplay": "The teacher is shown as",
-    "teacherDisplayHint": "The signature is the school's own (the post for the school year) and is never made up. A teacher without a signature is not shown. The same choice applies to the schedule signed-in guardians see for their children.",
+    "teacherDisplayHint": "The signature is the school's own (the post for the school year) and is never made up. A teacher without a signature is not shown. The same choice applies to the schedule signed-in pupils and guardians see.",
     "teachersUnnamed": "Teachers cannot be shown while the teacher is not shown by signature or name. Choose signature or name, or set Teacher to Off.",
     "display": {
       "NONE": "Not shown",
@@ -14462,5 +14487,11 @@
       "CLASSES_KEPT": "{count, plural, one {# class teacher assignment stays: an administrator who teaches cannot be a class teacher.} other {# class teacher assignments stay: an administrator who teaches cannot be a class teacher.}}",
       "ONE_NOTICE_PER_PERSON": "Pupils and guardians get at most one notice for the handover, and one more if it is undone. Teachers get one each time the run ends, also after Stop and Continue."
     }
+  },
+  "handbook": {
+    "menu": "Handbook (in Swedish)",
+    "menuAdmin": "Administrator handbook (in Swedish)",
+    "menuTeacher": "Teacher handbook (in Swedish)",
+    "openSection": "Open section {section} of the handbook (in Swedish)"
   }
 }

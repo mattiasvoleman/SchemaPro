@@ -126,6 +126,7 @@ export class ClassBookService {
       const candidates =
         (await tx.calendarLesson.findMany({
           where: {
+            schoolId,
             date: dates,
             status: { in: [...SHOWN_STATUSES] },
             OR: [
