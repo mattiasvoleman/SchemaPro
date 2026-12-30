@@ -452,6 +452,9 @@
           "404": {
             "$ref": "#/components/responses/NotFound"
           },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
+          },
           "429": {
             "$ref": "#/components/responses/TooManyRequests"
           },
@@ -11266,7 +11269,8 @@
         },
         "x-roles": [
           "GUARDIAN",
-          "SCHOOL_ADMIN"
+          "SCHOOL_ADMIN",
+          "STUDENT"
         ]
       }
     },
@@ -36267,6 +36271,9 @@
             "format": "uuid"
           },
           "date": {
+            "type": "string"
+          },
+          "endDate": {
             "type": "string"
           },
           "startTime": {

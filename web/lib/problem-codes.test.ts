@@ -23,6 +23,7 @@ const sentencesOf = (messages: typeof sv): Record<string, string> => messages.co
  * sentence does not take must change nothing.
  */
 const SENT: Record<string, Record<string, string | number>> = {
+  ABSENCE_REPORT_TOO_LONG: { max: 5 },
   ACADEMIC_YEAR_ENDS_TOO_LATE: { name: "2027/28", date: "2027-08-16" },
   ACADEMIC_YEAR_STARTS_TOO_EARLY: { name: "2025/26", date: "2026-06-12" },
   ACADEMIC_YEAR_STRANDS_ROWS: { requirements: 3, breaks: 1, duties: 0, periods: 0, shifts: 2, start: "2026-08-17", end: "2027-06-11" },

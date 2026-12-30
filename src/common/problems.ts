@@ -7,8 +7,11 @@
  * so it is for a reader of the answer); the catalogue says one sentence for all of them, since a reader cannot mend what the page did not write.
  */
 
+export const ABSENCE_ALREADY_REPORTED = 'ABSENCE_ALREADY_REPORTED';
 export const ABSENCE_ONLY_REPORTER = 'ABSENCE_ONLY_REPORTER';
 export const ABSENCE_REPORT_NOT_FOUND = 'ABSENCE_REPORT_NOT_FOUND';
+export const ABSENCE_REPORT_NO_SCHOOL_DAY = 'ABSENCE_REPORT_NO_SCHOOL_DAY';
+export const ABSENCE_REPORT_TOO_LONG = 'ABSENCE_REPORT_TOO_LONG';
 export const ACADEMIC_YEAR_ENDS_TOO_LATE = 'ACADEMIC_YEAR_ENDS_TOO_LATE';
 export const ACADEMIC_YEAR_NOT_FOUND = 'ACADEMIC_YEAR_NOT_FOUND';
 export const ACADEMIC_YEAR_STARTS_TOO_EARLY = 'ACADEMIC_YEAR_STARTS_TOO_EARLY';

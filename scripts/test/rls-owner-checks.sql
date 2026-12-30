@@ -10155,3 +10155,45 @@ BEGIN
   RAISE NOTICE 'th 619: % checks', current_setting('vo.checks');
 END $$;
 ROLLBACK;
+
+-- ---------------------------------------------------------------------------
+-- 29o (20270418090000): the pupil's arm of app.family_lesson_staff and the day of a class change. The class history is the
+-- trigger's and it dates a change today, so the segments are planted with the triggers held off. A pupil was in H, then in O,
+-- and is back in H: H's lessons are answered on the days a segment of THEIRS names H (validFrom in, validTo out), and on no
+-- other, whatever a classmate's history says.
+-- ---------------------------------------------------------------------------
+BEGIN;
+SET LOCAL session_replication_role = replica;
+DO $$
+DECLARE
+  school uuid := gen_random_uuid(); yr uuid := gen_random_uuid(); h uuid := gen_random_uuid(); o uuid := gen_random_uuid();
+  p uuid := gen_random_uuid(); mate uuid := gen_random_uuid(); sub uuid := gen_random_uuid(); subj uuid := gen_random_uuid();
+  days date[] := ARRAY['2095-03-06', '2095-03-07', '2095-03-13', '2095-03-14']::date[];  -- before D1, D1, before D2, D2
+  d date; lid uuid; l uuid[] := '{}'; got text;
+BEGIN
+  INSERT INTO "Schools" (id, name, slug, "updatedAt") VALUES (school, 'RLS29o', 'rls29o-' || school, now());
+  INSERT INTO "AcademicYears" (id, "schoolId", name, "startDate", "endDate", "gradeNumbering", "updatedAt")
+  VALUES (yr, school, 'RLS29o', '2094-08-20', '2095-06-10', (enum_range(NULL::"GradeNumbering"))[1], now());
+  INSERT INTO "StudentGroups" (id, "schoolId", "academicYearId", name, "updatedAt")
+  VALUES (h, school, yr, 'H', now()), (o, school, yr, 'O', now());
+  INSERT INTO "Users" (id, "schoolId", "authId", role, "firstName", "lastName", email, "studentGroupId", "updatedAt")
+  VALUES (p, school, sub, 'STUDENT', 'P', 'O', p || '@example.invalid', h, now()),
+         (mate, school, gen_random_uuid(), 'STUDENT', 'M', 'O', mate || '@example.invalid', h, now());
+  INSERT INTO "StudentEnrollments" ("schoolId", "studentId", "academicYearId", "studentGroupId", "validFrom", "validTo")
+  VALUES (school, p, yr, h, '2094-08-20', '2095-03-07'), (school, p, yr, o, '2095-03-07', '2095-03-14'),
+         (school, p, yr, h, '2095-03-14', NULL), (school, mate, yr, h, '2094-08-20', NULL);
+  FOREACH d IN ARRAY days LOOP
+    INSERT INTO "CalendarLessons" ("schoolId", "subjectId", "studentGroupId", date, "startsAt", "endsAt", "updatedAt")
+    VALUES (school, subj, h, d, d + time '08:00', d + time '09:00', now()) RETURNING id INTO lid;
+    l := l || lid;
+  END LOOP;
+  PERFORM set_config('request.jwt.claims', json_build_object('sub', sub)::text, true);
+  IF app.current_user_role() IS DISTINCT FROM 'STUDENT' THEN RAISE EXCEPTION '29o: expected the pupil'; END IF;
+  SELECT string_agg(array_position(l, s.lesson_id)::text, ' ' ORDER BY array_position(l, s.lesson_id)) INTO got
+    FROM app.family_lesson_staff(l) s;
+  IF got IS DISTINCT FROM '1 4' THEN
+    RAISE EXCEPTION '29o: around two class changes the pupil is answered %, not the days before the first and from the second', got;
+  END IF;
+  PERFORM set_config('request.jwt.claims', '', true);
+END $$;
+ROLLBACK;

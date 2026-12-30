@@ -1,6 +1,7 @@
 import { Transform } from 'class-transformer';
 import {
   IsBoolean,
+  IsDateString,
   IsIn,
   IsInt,
   IsOptional,
@@ -27,15 +28,23 @@ export class CreateGuardianLinkDto {
 }
 
 /**
- * A guardian (or adult student) reports an absence for one date.
- * Omit startTime/endTime for a full-day absence.
+ * A guardian (or adult student) reports an absence for one date, or with
+ * endDate for the school days from date to endDate, a row for each (A1).
+ * Omit startTime/endTime for a full-day absence; a part of a day is one date's.
  */
 export class CreateAbsenceReportDto {
   @IsUUID('4')
   studentId!: string;
 
   @Matches(DATE, { message: 'date must be YYYY-MM-DD.' })
+  @IsDateString({ strict: true })
   date!: string;
+
+  /** The last day, when the report is for several; absent or `date` for one. */
+  @IsOptional()
+  @Matches(DATE, { message: 'endDate must be YYYY-MM-DD.' })
+  @IsDateString({ strict: true })
+  endDate?: string;
 
   @IsOptional()
   @Matches(TIME, { message: 'startTime must be HH:MM.' })

@@ -143,11 +143,20 @@ describe('the family schedule (e2e)', () => {
     expect(response.body.code).toBe('WEEK_OUT_OF_RANGE');
   });
 
-  it.each([
-    ['a pupil', student],
-    ['a teacher', teacher],
-  ])('refuses %s with 403 before reading anything', async (_name, who) => {
-    await get(who, `?studentId=${OWN_CHILD}`).expect(403);
+  it('answers a pupil their own week', async () => {
+    const response = await get(student, `?studentId=${OWN_CHILD}`).expect(200);
+    expect(response.body.student).toEqual({ id: OWN_CHILD, firstName: 'Ella' });
+    expect(response.body.lessons.map((lesson: { id: string }) => lesson.id)).toEqual(['l-1']);
+  });
+
+  it('answers a pupil asking about another with the 404, before reading anything', async () => {
+    const response = await get(student, `?studentId=${OTHER_CHILD}`).expect(404);
+    expect(response.body.code).toBe('STUDENT_NOT_FOUND');
+    expect(harness.tx.user.findFirst).not.toHaveBeenCalled();
+  });
+
+  it('refuses a teacher with 403 before reading anything', async () => {
+    await get(teacher, `?studentId=${OWN_CHILD}`).expect(403);
     expect(harness.tx.user.findFirst).not.toHaveBeenCalled();
   });
 });

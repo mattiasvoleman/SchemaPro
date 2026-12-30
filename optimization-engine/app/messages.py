@@ -1124,9 +1124,9 @@ MESSAGES: dict[str, str] = {
     # never a refusal. In Utkast the publication asks the same (PUB_PARKED_CLASHES).
     "PARKED_ROWS_MET": (
         "{kind, select, TEACHER {The teacher is} ROOM {The room is} other {Pupils are}} double-booked "
-        "with the parked lesson {lesson} on {count, plural, one {# day} other {# days}}, from {date}. "
-        "A parked lesson stays in the published calendar, and the board shows its time as free. Put "
-        "the parked lesson on a free time, or remove it."
+        "with the parked lesson {lesson} on {count, plural, one {# day} other {# days}}, from {date}"
+        "{explain, select, no {.} other {. A parked lesson stays in the published calendar, and the "
+        "board shows its time as free. Put the parked lesson on a free time, or remove it.}}"
     ),
     # Sent by the GATEWAY beside a hand edit that ended an exemption the lesson
     # carried (Undantag med flit, master-lessons.service.ts): the lesson was given

@@ -22,7 +22,7 @@ const apply = vi.hoisted(() => vi.fn());
 const undo = vi.hoisted(() => vi.fn());
 const release = vi.hoisted(() => vi.fn());
 const fetchTray = vi.hoisted(() => vi.fn());
-const toast = vi.hoisted(() => ({ success: vi.fn(), error: vi.fn(), message: vi.fn(), loading: vi.fn(), dismiss: vi.fn() }));
+const toast = vi.hoisted(() => ({ success: vi.fn(), error: vi.fn(), warning: vi.fn(), message: vi.fn(), loading: vi.fn(), dismiss: vi.fn() }));
 vi.mock("@/lib/board-fill", async (original) => ({ ...(await original<typeof import("@/lib/board-fill")>()), FILL_MAX_BRICKS: 80, proposeFill: propose, applyFill: apply, undoFill: undo, releaseFill: release }));
 vi.mock("@/lib/board-tray", async (original) => ({ ...(await original<typeof import("@/lib/board-tray")>()), fetchTray }));
 vi.mock("sonner", () => ({ toast }));
@@ -108,6 +108,7 @@ beforeEach(() => {
   release.mockReset().mockResolvedValue({ academicYearId: "y1", versionId: null, released: 0, already: 0, kept: [], after: afterOf(99) });
   toast.success.mockReset();
   toast.error.mockReset();
+  toast.warning.mockReset();
   toast.dismiss.mockReset();
   onClose.mockReset();
   onApplied.mockReset();
@@ -152,6 +153,20 @@ describe("pass on pass in one press", () => {
     // One toast, with the Ångra of the last Ta in, in place of one for each round; the page reads again once.
     expect(toast.success).toHaveBeenLastCalledWith(expect.stringContaining("Lade och låste 35 lektioner i 3 pass, 2 Ta in"), expect.objectContaining({ action: expect.objectContaining({ label: "Ångra" }) }));
     expect(onClose).not.toHaveBeenCalled();
+  });
+
+  it("says what each Ta in of a pass is warned of, also in a round that is otherwise quiet", async () => {
+    view();
+    await toLeftOver();
+    const laid = apply.getMockImplementation()!;
+    apply.mockImplementation(async (proposal: FillProposal) => ({
+      ...(await laid(proposal)),
+      warnings: [{ code: "PARKED_ROWS_MET", params: { kind: "GROUP", lesson: "Idrott · 7A", count: proposal.placed.length, date: "2026-08-17", explain: "yes" } }],
+    }));
+    quota = [25, 10, 0];
+    pressed("Lägg det som blev över, pass för pass");
+    await screen.findByText(/Lade 35 lektioner i 3 pass \(2 Ta in\)/);
+    expect(toast.warning.mock.calls.map((call) => String(call[0]))).toEqual([expect.stringContaining("25 dagar"), expect.stringContaining("10 dagar")]);
   });
 
   it("asks with får flytta and its cap when the reader has chosen it, and hands the rounds over when asked to", async () => {

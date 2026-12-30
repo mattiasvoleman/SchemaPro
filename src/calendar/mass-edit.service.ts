@@ -914,11 +914,16 @@ export class MassEditService {
     const takenBy = lessonsToSayBy([...outcome.applied, ...parked.map(({ item }) => ({ item: { ...item, patch: {} } }))], byId, taken);
 
     // As a hand edit is told (parked-clashes.ts), asked once for the request and not lesson by lesson: published rows that moved in Direkt may stand on those of a lesson parked by hand. Said on
-    // the lesson that stands there, a card's on the card.
+    // the lesson that stands there, each on its own row with its own days; a card's on the card.
     const metBy = new Map<string, ParkedRowsWarning[]>();
     if (mode !== 'DRAFT' && told.length > 0) {
-      for (const { movedLessonId, warning } of await parkedRowsMet(tx, user, { academicYearId: yearId, movedLessonIds: told.map((lesson) => lesson.id) })) {
-        const at = outcome.applied.find(({ item, result }) => (item.card ? (result as CardWrite | null)?.moved.lessons.some((lesson) => lesson.id === movedLessonId) : (result as CutWrite | null)?.id === movedLessonId)) ?? outcome.applied[0];
+      // A part an Ångra merged away (mergeInto) has given its rows to the lesson it was cut from: that lesson is asked.
+      const mergedInto = new Map(outcome.applied.flatMap(({ item }) => (item.mergeInto === undefined ? [] : [[item.lessonId, item.mergeInto] as const])));
+      /** The row of the answer that wrote a lesson; the first, should none say it did. */
+      const rowOf = (movedLessonId: string): number =>
+        Math.max(0, outcome.applied.findIndex(({ item, result }) => (item.card ? (result as CardWrite | null)?.moved.lessons.some((lesson) => lesson.id === movedLessonId) : (result as CutWrite | null)?.id === movedLessonId || item.mergeInto === movedLessonId)));
+      for (const { movedLessonId, warning } of await parkedRowsMet(tx, user, { academicYearId: yearId, movedLessonIds: told.map((lesson) => mergedInto.get(lesson.id) ?? lesson.id), rowOf })) {
+        const at = outcome.applied[rowOf(movedLessonId)];
         if (at) metBy.set(at.item.lessonId, [...(metBy.get(at.item.lessonId) ?? []), warning]);
       }
     }

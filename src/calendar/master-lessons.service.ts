@@ -1518,11 +1518,6 @@ export class MasterLessonsService {
               ...(slotMoved ? {} : { onlyDrift: true }),
             });
       if (leftOpen > 0) warnings.push({ code: 'TEACHER_AWAY_PASSES_OPEN', params: { count: leftOpen } });
-      // A lesson parked by hand keeps its published rows and the board shows their time as free: rows this edit has just moved onto one are said (Utkast's publication asks its own).
-      const parkedBesides = lesson.school._count.masterLessons - (lesson.isParked ? 1 : 0);
-      if (!batch && !options?.proposal && !options?.parkedByCaller && propagatedLessons > 0 && !updated.isParked && parkedBesides > 0) {
-        warnings.push(...(await parkedRowsWarnings(tx, user, { academicYearId: lesson.academicYearId, movedLessonIds: [id] })));
-      }
       const removedCalendarLessons = removedByMove + trayTaken.removed;
       // WHO ELSE ATTENDS (E9, beslutet ~16:45): a published row carries its own copy of the extra classes and the named pupils (lesson-audience.ts), which
       // nothing rewrote: a class the edit gave the lesson never saw it, and a class it took off still did. The copy is carried to the rows that still bear the old
@@ -1549,6 +1544,12 @@ export class MasterLessonsService {
               })
             ).rows
           : 0;
+      // A lesson parked by hand keeps its published rows and the board shows their time as free: rows this edit has just moved onto one, or given a class or a pupil who has the parked one, are
+      // said (Utkast's publication asks its own). Asked after the rows' classes and pupils have followed the lesson (rewriteAudience).
+      const parkedBesides = lesson.school._count.masterLessons - (lesson.isParked ? 1 : 0);
+      if (!batch && !options?.proposal && !options?.parkedByCaller && (propagatedLessons > 0 || audienceRows > 0) && !updated.isParked && parkedBesides > 0) {
+        warnings.push(...(await parkedRowsWarnings(tx, user, { academicYearId: lesson.academicYearId, movedLessonIds: [id] })));
+      }
       // Direkt: the edit reached published lessons. The first one in a published period is asked of the school before it goes (P5,
       // beslut 8); the throw rolls the whole edit back, so nothing has moved and no notice has gone.
       await requireDirectReachAnswered(tx, {
