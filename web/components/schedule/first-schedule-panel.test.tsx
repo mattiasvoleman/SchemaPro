@@ -134,7 +134,8 @@ describe("FirstSchedulePanel: starting", () => {
     mount(null, { writable: false });
     expect(await screen.findByText(sv.firstSchedule.intro)).toBeInTheDocument();
     // Where the school reads more (F1d): the panel names the handbook's section, as the time-out card's sentence does.
-    expect(screen.getByText(sv.firstSchedule.help)).toBeInTheDocument();
+    expect(screen.getByText(sv.firstSchedule.help, { exact: false })).toBeInTheDocument();
+    expect(screen.getByRole("link", { name: "Öppna avsnitt 3.9 i handboken" })).toHaveAttribute("href", "/sv/handbok/anvandare#s39");
     expect(screen.queryByRole("button", { name: "Starta" })).toBeNull();
     expect(screen.queryByRole("checkbox")).toBeNull();
   });

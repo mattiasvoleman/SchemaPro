@@ -25,7 +25,7 @@ export interface AssignStore {
   /** The per-person cover lock of the one put in. */
   lockSubstitute(userId: string): Promise<void>;
   /** Whether they teach another lesson (SCHEDULED or COMPLETED) over the same time. */
-  hasClash(userId: string, lesson: { id: string; startsAt: Date; endsAt: Date }): Promise<boolean>;
+  hasClash(userId: string, lesson: { id: string; schoolId: string; startsAt: Date; endsAt: Date }): Promise<boolean>;
   /** ACTIVE absences of these people overlapping the lesson, by their start. */
   absences(
     userIds: readonly string[],

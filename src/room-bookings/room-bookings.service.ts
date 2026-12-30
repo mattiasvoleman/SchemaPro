@@ -121,7 +121,7 @@ export class RoomBookingsService {
       // The row above is written, so this reads a room nobody else can claim
       // until we commit. Throwing takes the booking back out with the
       // transaction.
-      await this.assertNoLessonUsesRoom(tx, dto.roomId, startsAt, endsAt);
+      await this.assertNoLessonUsesRoom(tx, schoolId, dto.roomId, startsAt, endsAt);
       await this.assertLoansAllow(tx, schoolId, dto.roomId, startsAt, endsAt);
 
       this.logger.log(`Room booked [booking=${booking.id}, status=${status}]`);
@@ -202,6 +202,7 @@ export class RoomBookingsService {
       if (dto.status === 'APPROVED') {
         await this.assertNoLessonUsesRoom(
           tx,
+          booking.schoolId,
           booking.roomId,
           booking.startsAt,
           booking.endsAt,
@@ -282,12 +283,14 @@ export class RoomBookingsService {
    */
   private async assertNoLessonUsesRoom(
     tx: PrismaClient,
+    schoolId: string,
     roomId: string,
     startsAt: Date,
     endsAt: Date,
   ): Promise<void> {
     const lessonClash = await tx.calendarLesson.findFirst({
       where: {
+        schoolId,
         roomId,
         status: 'SCHEDULED',
         startsAt: { lt: endsAt },

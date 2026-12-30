@@ -237,7 +237,7 @@ export class DraftService {
         // A recorded row that has begun is history: DIRECT would have left it
         // an orphan too, so it is released rather than held against the switch.
         await tx.publicationPendingRemoval.deleteMany({
-          where: { schoolId, calendarLesson: { is: { startsAt: { lte: new Date() } } } },
+          where: { schoolId, calendarLesson: { is: { schoolId, startsAt: { lte: new Date() } } } },
         });
         const pending = await tx.publicationPendingRemoval.count({ where: { schoolId } });
         for (const year of years) {
@@ -295,7 +295,7 @@ export class DraftService {
         // And the rows a lesson on the tray may not keep, which the next publication takes (tray-rows.ts).
         pendingRemovals:
           (await tx.publicationPendingRemoval.count({
-            where: { academicYearId, calendarLesson: { is: { startsAt: { gt: new Date() } } } },
+            where: { academicYearId, calendarLesson: { is: { schoolId, startsAt: { gt: new Date() } } } },
           })) + (masters.some((master) => master.trayRows) ? await pendingTrayRows(tx, academicYearId, new Date()) : 0),
       };
     });

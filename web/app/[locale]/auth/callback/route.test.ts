@@ -21,6 +21,9 @@ const call = (query: string, locale = "sv") =>
     params: Promise.resolve({ locale }),
   });
 
+const withCookie = (cookie: string) =>
+  GET(new NextRequest("https://web.example/sv/auth/callback?code=abc123", { headers: { cookie } }), { params: Promise.resolve({ locale: "sv" }) });
+
 beforeEach(() => {
   exchange.mockReset();
 });
@@ -63,5 +66,25 @@ describe("GET /[locale]/auth/callback", () => {
     exchange.mockResolvedValue({ error: null });
     const response = await call("?code=abc&next=https://evil.example/&redirect_to=//evil.example", "xx");
     expect(response.headers.get("location")).toBe("https://web.example/sv");
+  });
+
+  it("goes back to the handbook that asked for the sign-in, at its section, and forgets the cookie", async () => {
+    exchange.mockResolvedValue({ error: null });
+    const response = await withCookie("rastra-handbok=anvandare%23s39");
+    expect(response.headers.get("location")).toBe("https://web.example/sv/handbok/anvandare#s39");
+    expect(response.headers.get("set-cookie")).toMatch(/rastra-handbok=;.*Expires=Thu, 01 Jan 1970/);
+  });
+
+  it("keeps the handbook and its section when the sign-in is refused, so the next try goes there", async () => {
+    exchange.mockResolvedValue({ error: { message: "sso_not_enabled" } });
+    const response = await withCookie("rastra-handbok=larare%23s46");
+    expect(response.headers.get("location")).toBe("https://web.example/sv/login?sso=not-enabled&handbok=larare#s46");
+  });
+
+  it("goes home for a cookie that names anything else", async () => {
+    exchange.mockResolvedValue({ error: null });
+    for (const value of ["%2F%2Felsewhere.example", "https%3A%2F%2Felsewhere.example", "admin"]) {
+      expect((await withCookie(`rastra-handbok=${value}`)).headers.get("location")).toBe("https://web.example/sv");
+    }
   });
 });

@@ -5,6 +5,7 @@ import { updateSession } from "@/utils/supabase/middleware";
 import { embedOriginsOf, embedTokenOf, frameAncestorsOf } from "@/lib/embed-policy";
 import { trustedHopsOf, viewerFetchOf } from "@/lib/public-timetable";
 import { isPseudonymiseraPath, pseudonymiserarePolicy } from "@/lib/pseudonym-policy";
+import { handbookReturn } from "@/lib/handbook";
 
 const intlMiddleware = createIntlMiddleware(routing);
 
@@ -107,8 +108,15 @@ export async function proxy(request: NextRequest) {
     const url = request.nextUrl.clone();
     url.pathname = `/${locale}/login`;
     url.search = "";
+    // A handbook is where the sign-in goes back to; the #section stays in the address bar through the redirect.
+    const handbook = /^\/handbok\/([a-z]+)$/.exec(pathWithoutLocale)?.[1];
+    if (handbookReturn(handbook)) url.searchParams.set("handbok", handbook!);
     return NextResponse.redirect(url);
   }
+
+  // A handbook is the one page behind this gate that is made at build time, and Next says a shared cache may keep such a page for a year.
+  // It may carry a refreshed session cookie, and it asked for a sign-in: no shared cache keeps it.
+  if (/^\/handbok\//.test(pathWithoutLocale)) response.headers.set("Cache-Control", "private, no-cache");
 
   // The pseudonymiser's page: the browser itself refuses every request it could make (connect-src 'none', lib/pseudonym-policy.ts), so that
   // "the file never leaves your computer" is something a school's IT can see in the response and not only something we say. No referrer either.

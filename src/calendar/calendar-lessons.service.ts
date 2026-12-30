@@ -444,6 +444,7 @@ export class CalendarLessonsService {
       personDay: async ({ date, timezone, academicYearId, substitute }) =>
         (
           await readPersonDays(tx, {
+          schoolId: requireSchoolId(user),
             date,
             timezone,
             academicYearId,
@@ -828,6 +829,7 @@ export class CalendarLessonsService {
 
       const clash = await tx.calendarLesson.findFirst({
         where: {
+          schoolId: lesson.schoolId,
           id: { not: id },
           status: 'SCHEDULED',
           roomId: dto.roomId,
@@ -1049,6 +1051,7 @@ export class CalendarLessonsService {
       select: { academicYearId: true },
     });
     const read = await readPersonDays(tx, {
+      schoolId: lesson.schoolId,
       date,
       timezone: await schoolTimezone(tx, lesson.schoolId),
       academicYearId: group?.academicYearId ?? null,
@@ -1079,10 +1082,11 @@ export class CalendarLessonsService {
   async teacherHasClash(
     tx: PrismaClient,
     teacherId: string,
-    lesson: { id: string; startsAt: Date; endsAt: Date },
+    lesson: { id: string; schoolId: string; startsAt: Date; endsAt: Date },
   ): Promise<boolean> {
     const clash = await tx.calendarLesson.findFirst({
       where: {
+        schoolId: lesson.schoolId,
         id: { not: lesson.id },
         status: { in: ['SCHEDULED', 'COMPLETED'] },
         startsAt: { lt: lesson.endsAt },

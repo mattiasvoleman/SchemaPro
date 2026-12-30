@@ -17,6 +17,7 @@ import { calendarLessonRosters, movedOffOf, type CalendarRosterLesson } from '..
 import { isLockTimeout } from '../publication/publish-mode';
 import type { ReportAttendanceDto } from './dto/report-attendance.dto';
 import { ATTENDANCE_NOT_ON_ROSTER, ATTENDANCE_NOT_YOUR_LESSON, LESSON_NOT_FOUND, NO_USER_ON_ACCOUNT, RANGE_TOO_LONG, REQUEST_NOT_VALID } from '../common/problems';
+import { requireSchoolId } from '../common/utils/request-context';
 
 /**
  * A register save that waited its 5 s for a row another transaction holds:
@@ -588,7 +589,7 @@ export class AttendanceService {
       const rows = await tx.attendanceRecord.findMany({
         where: {
           student: { studentGroupId: groupId },
-          calendarLesson: { date: { gte: from, lte: to } },
+          calendarLesson: { schoolId: requireSchoolId(user), date: { gte: from, lte: to } },
           status: { not: 'UNKNOWN' },
         },
         select: {

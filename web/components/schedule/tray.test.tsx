@@ -1,11 +1,13 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { useSyncExternalStore } from "react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { NextIntlClientProvider } from "next-intl";
 import { ApiError } from "@/lib/api";
 import type { BoardTray, TrayBrick } from "@/lib/board-tray";
 import type { PossibleTimes, RoomChoice } from "@/lib/possible-times";
 import { TrayHead, TrayPanel } from "./tray";
+import { placedCards } from "@/lib/placed-store";
 import sv from "@/messages/sv.json";
 import en from "@/messages/en.json";
 
@@ -373,6 +375,67 @@ describe("laying a brick", () => {
     await waitFor(() => expect(toast.warning).toHaveBeenCalledTimes(1));
     expect(toast.warning).toHaveBeenCalledWith("Lagd och låst: Matematik 7A Tisdag 09:00–10:00", expect.objectContaining({ description: expect.stringContaining("7A får ingen lunchrast på tisdag") }));
     expect(toast.success).not.toHaveBeenCalled();
+  });
+
+  it("keeps the year's cards while the tray is read again, and never shows another year's", async () => {
+    const placed = [{ id: "row:1", postId: "p1", blockId: null, studentGroupId: "g1", subjectId: "s1", teacherId: null, coTeacherId: null, roomId: null, dayOfWeek: 1, startMinutes: 480, endMinutes: 540, recurrence: "ALL_WEEKS" as const, startDate: null, endDate: null, moved: false }];
+    get.mockResolvedValue({ ...TRAY, placed });
+    const board = { groupById: groups, subjectById: subjects, teacherById: teachers, roomName: () => null, rosterIndex: { membersOf: new Map() }, groups: [], teachers: [], rooms: [] };
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const head = (yearId: string, revision: number) => (
+      <QueryClientProvider client={client}>
+        <NextIntlClientProvider locale="sv" messages={sv as never}>
+          <TrayHead yearId={yearId} revision={revision} open={false} onToggle={vi.fn()} board={board} />
+        </NextIntlClientProvider>
+      </QueryClientProvider>
+    );
+    const view = render(head("y1", 1));
+    await waitFor(() => expect(placedCards.get()?.map((card) => card.id)).toEqual(["row:1"]));
+    get.mockReturnValue(new Promise(() => {}));
+    view.rerender(head("y1", 2));
+    expect(placedCards.get()?.map((card) => card.id)).toEqual(["row:1"]);
+    view.rerender(head("y2", 2));
+    expect(placedCards.get()).toBeNull();
+    view.unmount();
+  });
+
+  it("hands the board the cards of the förläggningar no lesson stands for, and takes them back when it goes", async () => {
+    const placed = [{ id: "row:1", postId: "p1", blockId: null, studentGroupId: "g1", subjectId: "s1", teacherId: "t1", coTeacherId: null, roomId: null, dayOfWeek: 1, startMinutes: 480, endMinutes: 540, recurrence: "ALL_WEEKS" as const, startDate: null, endDate: null, moved: false }];
+    get.mockResolvedValue({ ...TRAY, placed });
+    const board = { groupById: groups, subjectById: subjects, teacherById: teachers, roomName: () => null, rosterIndex: { membersOf: new Map() }, groups: [], teachers: [], rooms: [] };
+    const { view } = show(<TrayHead yearId="y1" revision={1} open={false} onToggle={vi.fn()} board={board} />);
+    await waitFor(() => expect(placedCards.get()?.map((card) => [card.id, card.label, card.teachers])).toEqual([["row:1", "Matematik 7A", "Anna Ek"]]));
+    view.unmount();
+    expect(placedCards.get()).toBeNull();
+  });
+
+  // The page reads the store and draws the tray's button again at every word from it: only the store's "said once" stops that from going round.
+  it("can be read by the board that draws it without going round, and a failed read takes the cards back", async () => {
+    const placed = [{ id: "row:1", postId: "p1", blockId: null, studentGroupId: "g1", subjectId: "s1", teacherId: "t1", coTeacherId: null, roomId: null, dayOfWeek: 1, startMinutes: 480, endMinutes: 540, recurrence: "ALL_WEEKS" as const, startDate: null, endDate: null, moved: false }];
+    get.mockResolvedValue({ ...TRAY, placed });
+    const board = { groupById: groups, subjectById: subjects, teacherById: teachers, roomName: () => null, rosterIndex: { membersOf: new Map() }, groups: [], teachers: [], rooms: [] };
+    function Page({ revision }: { revision: number }) {
+      const cards = useSyncExternalStore(placedCards.subscribe, placedCards.get, () => null);
+      return (
+        <>
+          <output data-testid="cards">{cards?.length ?? 0}</output>
+          <TrayHead yearId="y1" revision={revision} open={false} onToggle={vi.fn()} board={board} />
+        </>
+      );
+    }
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const page = (revision: number) => (
+      <QueryClientProvider client={client}>
+        <NextIntlClientProvider locale="sv" messages={sv as never}>
+          <Page revision={revision} />
+        </NextIntlClientProvider>
+      </QueryClientProvider>
+    );
+    const view = render(page(1));
+    await waitFor(() => expect(screen.getByTestId("cards")).toHaveTextContent("1"));
+    get.mockRejectedValue(new ApiError(500, "boom", "SOMETHING"));
+    view.rerender(page(2));
+    await waitFor(() => expect(screen.getByTestId("cards")).toHaveTextContent("0"));
   });
 
   it("says three of the classes and days a laid lesson leaves without a lunch break, and counts the rest", async () => {

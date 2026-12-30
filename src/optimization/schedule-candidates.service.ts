@@ -1708,6 +1708,7 @@ export class ScheduleCandidatesService implements OnModuleInit, OnModuleDestroy 
         // dialog counts what the apply takes, and not yesterday's lessons for
         // the hour or two after local midnight.
         const swept = calendarSweepWhere(
+          schoolId,
           { kind: 'IDS', ids: prepared.draftIds },
           run.academicYearId,
           await regenerationSweepDay(tx, schoolId),

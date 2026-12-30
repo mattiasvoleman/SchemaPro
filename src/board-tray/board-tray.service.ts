@@ -19,6 +19,9 @@ import { rostersOfYear, type RosterBasis } from '../year-rollover/projected-rost
 import type { LayBrickDto } from './dto/lay-brick.dto';
 import { layRoomRefusal, roomNotAllowed } from './lay-room';
 import { attendanceOf, readOwnOfLessons, type OwnOfLesson } from './own-of-lesson';
+import { ConflictReads } from '../calendar/conflict-reads';
+import { readRowsOfYear } from '../calendar/lunch-break-reads';
+import { unwrittenRowsOf, type TrayPlaced } from './unwritten-rows';
 import { boardPostOf, boardPostShape, coveringLocksOf, type BoardPartView, type BoardPost, type BoardPostView, type KeptForCount } from '../requirement-placements/placement-board';
 import { loadBlocksOfYear } from '../requirement-placements/block-placement-judge';
 import { BOARD_KEPT_SELECT, BOARD_POST_SELECT, VIEW_SELECT, countedPostsOf, keptForCountOf } from '../requirement-placements/requirement-placements.service';
@@ -104,6 +107,8 @@ export interface BoardTrayResponse {
   bricks: TrayBrick[];
   /** The lessons on the tray that count for another class than their own, for the class asked for or for all. Absent when there is none. */
   waiting?: TrayWaiting[];
+  /** The förläggningar no lesson stands for (unwritten-rows.ts): the year's, whichever class was asked for, as the board draws them in every view. The route's answer alone; absent when there is none. */
+  placed?: TrayPlaced[];
   /** The year's, whichever class the bricks are of: the head's number ("771 av 809 lektioner lagda"). */
   tally: {
     /** The lessons the year's posts ask for. */
@@ -153,7 +158,7 @@ export class BoardTrayService {
   /** The year's tray, every administrator's read, with the bricks of one class when `groupId` is given, and each group's years when `withGrades` asks for them. */
   async trayOfYear(academicYearId: string, groupId: string | undefined, user: AuthenticatedUser, { withGrades = false }: { withGrades?: boolean } = {}): Promise<BoardTrayResponse> {
     return this.prisma.withRls(user, async (tx) => {
-      const tray = await this.trayIn(tx, academicYearId, groupId);
+      const tray = await this.trayIn(tx, academicYearId, groupId, { withPlaced: true });
       return withGrades ? { ...tray, groups: await this.withGradeSpans(tx, user, academicYearId, tray.groups) } : tray;
     });
   }
@@ -361,8 +366,8 @@ export class BoardTrayService {
   }
 
   /** The year's tray read inside a transaction the caller holds (the fill's propose and apply read it under their own locks). */
-  async trayIn(tx: PrismaClient, academicYearId: string, groupId: string | undefined): Promise<BoardTrayResponse> {
-    const year = await tx.academicYear.findUnique({ where: { id: academicYearId }, select: { id: true } });
+  async trayIn(tx: PrismaClient, academicYearId: string, groupId: string | undefined, { withPlaced = false }: { withPlaced?: boolean } = {}): Promise<BoardTrayResponse> {
+    const year = await tx.academicYear.findUnique({ where: { id: academicYearId }, select: { id: true, schoolId: true } });
     if (!year) throw new NotFoundException({ message: 'Läsåret finns inte.', code: ACADEMIC_YEAR_NOT_FOUND });
     const [posts, rows, lessons, aside, blocks] = await Promise.all([
       tx.teachingRequirement.findMany({ where: { academicYearId }, select: BOARD_POST_SELECT, orderBy: { id: 'asc' } }),
@@ -516,10 +521,19 @@ export class BoardTrayService {
       cards.forEach((card, at) => card.bricks.forEach((brick) => (brick.card = at)));
     }
     const listed = waiting.filter((entry) => groupId === undefined || entry.studentGroupId === groupId).map(({ part: _part, ...entry }) => entry);
+    // The cards of the förläggningar no lesson stands for: one statement more, and only in a year that has a förläggning (the two reads above found none otherwise).
+    let placed: TrayPlaced[] = [];
+    if (withPlaced && (rows.length > 0 || blocks.length > 0)) {
+      const written = aside
+        .filter((lesson) => lesson.fromPlacement && !lesson.isParked)
+        .map((lesson) => ({ ...lesson, startMinutes: minutesOfTime(lesson.startTime), endMinutes: minutesOfTime(lesson.endTime) }));
+      placed = unwrittenRowsOf(await readRowsOfYear(tx, { academicYearId, schoolId: year.schoolId }, new ConflictReads()), written);
+    }
     return {
       academicYearId,
       bricks,
       ...(listed.length > 0 ? { waiting: listed } : {}),
+      ...(placed.length > 0 ? { placed } : {}),
       tally,
       groups: [...leftOfGroup].map(([studentGroupId, left]) => ({ studentGroupId, left })).sort((a, b) => order(a.studentGroupId, b.studentGroupId)),
     };

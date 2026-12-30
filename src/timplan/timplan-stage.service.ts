@@ -180,7 +180,7 @@ export class TimplanStageService {
       return await this.prisma.withRls(
         user,
         async (tx) => {
-          const computed = await computeStages(tx, query.academicYearId, now, query.studentGroupId ?? null);
+          const computed = await computeStages(tx, requireSchoolId(user), query.academicYearId, now, query.studentGroupId ?? null);
           const publication = await readPublication(tx);
           if (!computed.isActiveYear) {
             return {
@@ -259,7 +259,7 @@ export class TimplanStageService {
              WHERE "schoolId" = ${schoolId}::uuid
                FOR UPDATE
           `;
-          const computed = await computeStages(tx, dto.academicYearId, now, null, { forFamilies: { schoolId } });
+          const computed = await computeStages(tx, schoolId, dto.academicYearId, now, null, { forFamilies: { schoolId } });
           if (!computed.isActiveYear) {
             throw new ConflictException({
               message: 'Undervisningstiden publiceras för det aktiva läsåret. Välj det och publicera igen.',
@@ -476,6 +476,7 @@ interface ComputedStages {
  */
 export async function computeStages(
   tx: Prisma.TransactionClient,
+  schoolId: string,
   academicYearId: string,
   now: Date,
   groupId: string | null,
@@ -605,7 +606,7 @@ export async function computeStages(
       },
       orderBy: [{ date: 'asc' }, { id: 'asc' }],
     });
-    const window = { academicYearId: candidate.id, yearStart: bounds.startDate, yearEnd: bounds.endDate, asOf: now };
+    const window = { schoolId, academicYearId: candidate.id, yearStart: bounds.startDate, yearEnd: bounds.endDate, asOf: now };
     const closures = await readPublishClosures(tx, window);
     const breaks = publishBreaksOf(rows.closures);
     const creditRows = credits.map(({ _count, ...row }) => ({

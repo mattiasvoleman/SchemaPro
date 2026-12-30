@@ -381,7 +381,7 @@ export async function lessonMoveChecks(owner: Client, api: PrismaService, marker
     });
 
     await check('(lm-g) the delivered time’s audience names the pupils moved off a lesson, and a school with no move has none', async () => {
-      const window = { academicYearId: year.id, yearStart: today, yearEnd: monday, asOf: new Date() };
+      const window = { schoolId: s, academicYearId: year.id, yearStart: today, yearEnd: monday, asOf: new Date() };
       type Row = { studentGroupId: string; movedOffIds: string[]; lessons: number };
       const read = () => api.withRls(admin, (tx) => (tx as unknown as PrismaClient).$queryRaw<Row[]>(audienceStatement(window)));
       const before = await read();

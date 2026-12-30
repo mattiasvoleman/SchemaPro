@@ -238,8 +238,8 @@ export class EvaluateScope {
   }
 
   /** The facts of ONE placement of a date, taken from the reads made for all of them. */
-  dated(tx: PrismaClient): DatedReads {
-    const direct = directReadsOf(tx);
+  dated(tx: PrismaClient, schoolId: string): DatedReads {
+    const direct = directReadsOf(tx, schoolId);
     return {
       conflictReads: this.reads,
       lessonsOfDate: async (date, lessonId) => {
@@ -456,7 +456,7 @@ export class EvaluateScope {
     // The date's lessons, every date at once.
     const dates = [...new Set(wanted.map((one) => one.date))];
     const lessons = await tx.calendarLesson.findMany({
-      where: { date: { in: dates.map(dateOf) }, status: { in: ['SCHEDULED', 'COMPLETED'] } },
+      where: { schoolId: { in: [...new Set(occasionRows.map((row) => row.schoolId))] }, date: { in: dates.map(dateOf) }, status: { in: ['SCHEDULED', 'COMPLETED'] } },
       select: DATE_LESSON_SELECT,
     });
     for (const date of dates) this.dateLessons.set(date, []);

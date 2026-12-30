@@ -101,6 +101,7 @@ interface FactRow {
 /** What holds a room at any of the given spans: lessons that hold their time, active bookings, closures, and activity lessons. */
 export async function readRoomFacts(
   tx: PrismaClient,
+  schoolId: string,
   roomId: string,
   spans: ReadonlyArray<{ startsAt: Date; endsAt: Date }>,
   from: string,
@@ -115,7 +116,7 @@ export async function readRoomFacts(
       FROM occ
       CROSS JOIN LATERAL (
         SELECT x."startsAt", x."endsAt", x."subjectId", x."studentGroupId", x."schoolId" FROM "CalendarLessons" x
-         WHERE x."roomId" = ${roomId}::uuid AND x."startsAt" >= occ.s - interval '2 days' AND x."startsAt" < occ.e AND x."endsAt" > occ.s
+         WHERE x."schoolId" = ${schoolId}::uuid AND x."roomId" = ${roomId}::uuid AND x."startsAt" >= occ.s - interval '2 days' AND x."startsAt" < occ.e AND x."endsAt" > occ.s
            AND x."status" IN ('SCHEDULED', 'COMPLETED')
          LIMIT 1000) l
       LEFT JOIN "Subjects" sub ON sub."id" = l."subjectId" AND sub."schoolId" = l."schoolId"
@@ -184,6 +185,7 @@ export interface LateLesson {
  */
 export async function readLateLessons(
   tx: PrismaClient,
+  schoolId: string,
   roomId: string,
   spans: ReadonlyArray<{ startsAt: Date; endsAt: Date }>,
   limit: number,
@@ -199,7 +201,7 @@ export async function readLateLessons(
       FROM unnest(${starts}::timestamptz[], ${ends}::timestamptz[]) AS t(s, e)
      CROSS JOIN LATERAL (
        SELECT x."startsAt", x."endsAt", x."subjectId", x."studentGroupId" FROM "CalendarLessons" x
-        WHERE x."roomId" = ${roomId}::uuid AND x."startsAt" >= t.s - interval '2 days' AND x."startsAt" < t.e AND x."endsAt" > t.s
+        WHERE x."schoolId" = ${schoolId}::uuid AND x."roomId" = ${roomId}::uuid AND x."startsAt" >= t.s - interval '2 days' AND x."startsAt" < t.e AND x."endsAt" > t.s
           AND x."status" IN ('SCHEDULED', 'COMPLETED')
         ORDER BY x."startsAt"
         LIMIT ${limit}) l

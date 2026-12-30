@@ -1,5 +1,5 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { act, render, screen, waitFor, within } from "@testing-library/react";
+import { act, configure, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { NextIntlClientProvider } from "next-intl";
 import { beforeEach, describe, expect, it, vi, type Mock } from "vitest";
@@ -16,6 +16,10 @@ import PublishingPage from "./page";
  * that the policy sends only what was changed, which segment is valid today, the refill's "Fyll på ändå"
  * after the lunch warning. Schemavisaren, once a tab here, is /admin/schemavisaren.
  */
+
+// Every row here draws the whole page, with its card of some twenty checks, and most wait for two reads one after the other: the settings, then what the card asks once it is drawn. Run beside the whole suite
+// the file takes seven times its own time, and the second a findBy* is given by default ran out before the draft was read. Nothing earlier than the line itself says that it has arrived, so the wait is longer.
+configure({ asyncUtilTimeout: 4_000 });
 
 vi.mock("@/lib/api", async (importOriginal) => {
   const actual = await importOriginal<typeof import("@/lib/api")>();

@@ -36,8 +36,11 @@ const columns = (asks: readonly RoomAsk[]) => ({
  * A WATCH ITEM (g585 L-3): the index is (roomId, startsAt), which bounds `startsAt` from above only, so the cost of the EXISTS follows the room's whole earlier history and not the window it is
  * asked about. It has been measured reasonable (a room's lessons over some years), and no lower bound is put on `l.startsAt`: one (a day before the ask, say) is an assumption about how long
  * a lesson or an event may be, and it should be made only after a measurement at a decade of history. If this statement ever shows up slow in the statement log, that is where to look.
+ *
+ * The school is written as a test, `(…) IS TRUE`, so that it is checked and not offered to an index: as a plain equality the planner added the whole school's index to the room's once for every ask
+ * (four times the time for 40 rooms). OFFSET 0 keeps the lookup room by room: asked for forty rooms at once the planner had read the whole table.
  */
-export async function lessonsMeetingALesson(tx: PrismaClient, asks: readonly RoomAsk[]): Promise<Set<string>> {
+export async function lessonsMeetingALesson(tx: PrismaClient, schoolId: string, asks: readonly RoomAsk[]): Promise<Set<string>> {
   if (asks.length === 0) return new Set();
   const c = columns(asks);
   const rows = await tx.$queryRaw<Array<{ lessonId: string }>>(Prisma.sql`
@@ -45,8 +48,8 @@ export async function lessonsMeetingALesson(tx: PrismaClient, asks: readonly Roo
       FROM unnest(${c.index}::int[], ${c.lessonIds}::uuid[], ${c.roomIds}::uuid[], ${c.starts}::timestamptz[], ${c.ends}::timestamptz[])
            AS v("i", "lessonId", "roomId", "startsAt", "endsAt")
      WHERE EXISTS (SELECT 1 FROM "CalendarLessons" l
-                    WHERE l."roomId" = v."roomId" AND l."status" = 'SCHEDULED' AND l."id" <> v."lessonId"
-                      AND l."startsAt" < v."endsAt" AND l."endsAt" > v."startsAt")`);
+                    WHERE (l."schoolId" = ${schoolId}::uuid) IS TRUE AND l."roomId" = v."roomId" AND l."status" = 'SCHEDULED' AND l."id" <> v."lessonId"
+                      AND l."startsAt" < v."endsAt" AND l."endsAt" > v."startsAt" OFFSET 0)`);
   return new Set(rows.map((row) => row.lessonId));
 }
 

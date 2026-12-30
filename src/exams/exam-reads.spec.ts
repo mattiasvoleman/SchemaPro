@@ -151,7 +151,7 @@ describe('the lessons an activity could take', () => {
       },
     ]);
     const now = new Date('2030-07-01T00:00:00.000Z');
-    const lessons = await readCancellableLessons(tx as never, ['g7a', 'g7b'], '2030-07-08', '2030-07-12', 'Europe/Stockholm', now);
+    const lessons = await readCancellableLessons(tx as never, 'school-1', ['g7a', 'g7b'], '2030-07-08', '2030-07-12', 'Europe/Stockholm', now);
     expect(lessons).toEqual([
       { id: 'l1', date: '2030-07-09', start: 500, end: 560, subjectId: 'swe', groupIds: ['g7a', 'g7b'] },
       { id: 'l2', date: '2030-07-09', start: 1410, end: 1440, subjectId: 'swe', groupIds: ['g7a'] },
@@ -163,7 +163,7 @@ describe('the lessons an activity could take', () => {
 
   it('are none when no group is named', async () => {
     const tx = createTxMock();
-    expect(await readCancellableLessons(tx as never, [], '2030-07-08', '2030-07-12', 'UTC', new Date())).toEqual([]);
+    expect(await readCancellableLessons(tx as never, 'school-1', [], '2030-07-08', '2030-07-12', 'UTC', new Date())).toEqual([]);
     expect(tx.calendarLesson.findMany).not.toHaveBeenCalled();
   });
 });
@@ -199,7 +199,7 @@ describe('what holds a room', () => {
       { roomId: 'r2', date: null, dayOfWeek: 2, startTime: clock('13:00'), endTime: clock('14:00') },
       { roomId: null, date: day('2030-10-09'), dayOfWeek: null, startTime: clock('10:00'), endTime: clock('11:00') },
     ]);
-    const uses = await readRoomUses(tx as never, ['r1', 'r2'], ['2030-10-07', '2030-10-08', '2030-10-09'], 'UTC');
+    const uses = await readRoomUses(tx as never, 's1', ['r1', 'r2'], ['2030-10-07', '2030-10-08', '2030-10-09'], 'UTC');
     expect(uses.get('r1')).toEqual({
       lessons: [{ id: 'rl', date: '2030-10-08', start: Date.parse('2030-10-08T08:00:00.000Z'), end: Date.parse('2030-10-08T09:00:00.000Z'), status: 'SCHEDULED', groupIds: ['g7a', 'g7b'] }],
       bookings: [{ start: Date.parse('2030-10-09T08:00:00.000Z'), end: Date.parse('2030-10-09T10:00:00.000Z') }],
@@ -215,7 +215,7 @@ describe('what holds a room', () => {
 
   it('is nothing to read for no rooms or no days', async () => {
     const tx = createTxMock();
-    expect((await readRoomUses(tx as never, [], ['2030-10-08'], 'UTC')).size).toBe(0);
-    expect((await readRoomUses(tx as never, ['r1'], [], 'UTC')).size).toBe(0);
+    expect((await readRoomUses(tx as never, 's1', [], ['2030-10-08'], 'UTC')).size).toBe(0);
+    expect((await readRoomUses(tx as never, 's1', ['r1'], [], 'UTC')).size).toBe(0);
   });
 });

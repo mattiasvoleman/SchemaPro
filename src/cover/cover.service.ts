@@ -326,7 +326,7 @@ export class CoverService {
       const timezone = await schoolTimezone(tx, schoolId);
       const winFrom = dayBounds(from, timezone).start;
       const winTo = dayBounds(to, timezone).end;
-      const rows = (await tx.$queryRaw<PairRow[]>(pairsStatement({ kind: 'window', from, to, winFrom, winTo }))) ?? [];
+      const rows = (await tx.$queryRaw<PairRow[]>(pairsStatement({ schoolId, kind: 'window', from, to, winFrom, winTo }))) ?? [];
       const now = this.now();
       const items = rows.map((row) => toBoardItem(row, now));
       const absences =

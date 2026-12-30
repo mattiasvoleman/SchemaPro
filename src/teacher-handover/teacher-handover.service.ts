@@ -799,7 +799,7 @@ export class TeacherHandoverService {
       // A klasslärare is a TEACHER (Administratör som lärare, beslut 4): a teaching administrator takes the lessons over and not the class.
       blocked: toTeacher.role === 'TEACHER' ? null : ('SUCCESSOR_NOT_CLASS_TEACHER' as const),
     }));
-    const examConflicts = await examConflictsOf(tx, { invigilations, fromId: fromTeacher.id, toId: toTeacher.id, fromDate, timezone, unavailable: unavailableOfSuccessor });
+    const examConflicts = await examConflictsOf(tx, { schoolId, invigilations, fromId: fromTeacher.id, toId: toTeacher.id, fromDate, timezone, unavailable: unavailableOfSuccessor });
     const exams: HandoverExam[] = leavingExams.map(([examId, exam]) => ({
       examId,
       name: exam.name,
@@ -820,6 +820,7 @@ export class TeacherHandoverService {
     const datesAhead = { gte: new Date(`${fromDate}T00:00:00.000Z`), lte: year.endDate };
     const datedRows = await tx.calendarLesson.findMany({
       where: {
+        schoolId,
         date: datesAhead,
         OR: [{ masterLessonId: { in: [...leavingIds] } }, { teachers: { some: { teacherId: fromTeacher.id } } }],
       },
@@ -854,7 +855,7 @@ export class TeacherHandoverService {
     // What the successor already has, by date: the rows the vikarie rule asks of a substitute (CalendarLessonsService.teacherHasClash), and each row that goes over joins them.
     const theirRows: Booked[] = asked
       ? await tx.calendarLesson.findMany({
-          where: { date: datesAhead, status: { in: ['SCHEDULED', 'COMPLETED'] }, teachers: { some: { teacherId: toTeacher.id } } },
+          where: { schoolId, date: datesAhead, status: { in: ['SCHEDULED', 'COMPLETED'] }, teachers: { some: { teacherId: toTeacher.id } } },
           select: { id: true, date: true, startsAt: true, endsAt: true, subjectId: true, studentGroupId: true },
           orderBy: [{ startsAt: 'asc' }, { id: 'asc' }],
         })
@@ -1098,6 +1099,7 @@ interface Invigilation {
 async function examConflictsOf(
   tx: PrismaClient,
   args: {
+    schoolId: string;
     invigilations: readonly Invigilation[];
     fromId: string;
     toId: string;
@@ -1118,6 +1120,7 @@ async function examConflictsOf(
   const spans = ahead.map((row) => timeOf.get(row.sitting.bookingId!)!);
   const lessons = await tx.calendarLesson.findMany({
     where: {
+      schoolId: args.schoolId,
       status: { not: 'CANCELLED' },
       teachers: { some: { teacherId: args.toId } },
       OR: spans.map((span) => ({ startsAt: { lt: span.endsAt }, endsAt: { gt: span.startsAt } })),
