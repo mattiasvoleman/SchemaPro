@@ -108,6 +108,7 @@ export async function loadDayStore(tx: PrismaClient, input: DayStoreInput): Prom
       ? []
       : ((await tx.calendarLesson.findMany({
           where: {
+            schoolId: input.schoolId,
             id: { notIn: lessonIds },
             status: { in: [...HOLDING] },
             startsAt: { lt: to },
@@ -206,6 +207,7 @@ export async function loadDayStore(tx: PrismaClient, input: DayStoreInput): Prom
       let other = otherDays.get(key);
       if (!other) {
         other = readPersonDays(tx, {
+          schoolId: input.schoolId,
           date,
           timezone,
           academicYearId: args.academicYearId,

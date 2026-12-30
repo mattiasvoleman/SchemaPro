@@ -167,7 +167,7 @@ export class CancellationBatchesService {
     const selection = checkSelection(dto);
     return this.prisma.withRls(user, async (tx) => {
       const { timezone, today } = await this.yearOf(tx, selection.academicYearId, selection);
-      const outcome = await this.select(tx, selection, timezone);
+      const outcome = await this.select(tx, requireSchoolId(user), selection, timezone);
       const audience = await digestAudience(tx, outcome.matched.map(digestLessonOf));
       return {
         matched: outcome.matched.length,
@@ -202,7 +202,7 @@ export class CancellationBatchesService {
         // this selection and its writes (publish-mode.ts).
         await enterGrundschemaWrite(tx, schoolId);
         const { timezone, today } = await this.yearOf(tx, selection.academicYearId, selection);
-        const outcome = await this.select(tx, selection, timezone);
+        const outcome = await this.select(tx, schoolId, selection, timezone);
         if (dto.expectedDigest && dto.expectedDigest !== selectionDigest(selection, outcome.matched)) throw stale();
         if (outcome.matched.length === 0) {
           throw new BadRequestException({
@@ -292,7 +292,7 @@ export class CancellationBatchesService {
       for (const row of rows) {
         let addedSince = 0;
         if (row.reversedAt === null && asDay(row.toDate) >= today) {
-          const outcome = await this.select(tx, storedSelection(row), timezone);
+          const outcome = await this.select(tx, requireSchoolId(user), storedSelection(row), timezone);
           const taken = new Set(
             (await tx.cancellationBatchLesson.findMany({ where: { batchId: row.id }, select: { calendarLessonId: true } })).map(
               (entry) => entry.calendarLessonId,
@@ -421,9 +421,10 @@ export class CancellationBatchesService {
 
   // ---------------------------------------------------------------------
 
-  private async select(tx: PrismaClient, selection: StoredSelection, timezone: string) {
+  private async select(tx: PrismaClient, schoolId: string, selection: StoredSelection, timezone: string) {
     const rows = await tx.calendarLesson.findMany({
       where: {
+        schoolId,
         studentGroup: { is: { academicYearId: selection.academicYearId } },
         date: { gte: day(selection.fromDate), lte: day(selection.toDate) },
         // An activity's replacement lesson is what takes the cancelled ones' place.
@@ -562,7 +563,7 @@ export async function reapplyInTransaction(
   timezone: string,
 ): Promise<{ ids: string[]; replacements?: SyncResult }> {
   const selection = storedSelection(row);
-  const matched = await pendingLessons(tx, row, timezone);
+  const matched = await pendingLessons(tx, schoolId, row, timezone);
   if (matched.length === 0) return { ids: [] };
   const added = await cancelInto(tx, schoolId, row.id, selection, matched);
   await tx.cancellationBatch.update({ where: { id: row.id }, data: { cancelled: { increment: added } } });

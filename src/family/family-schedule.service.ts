@@ -229,6 +229,7 @@ export class FamilyScheduleService {
       const rows =
         (await tx.calendarLesson.findMany({
           where: {
+            schoolId,
             date: { gte: dayDate(from), lte: dayDate(to) },
             status: { in: [...SHOWN_STATUSES] },
             OR: [

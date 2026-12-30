@@ -178,7 +178,7 @@ describe('cover support', () => {
         { userId: 'a', lunchMinutes: 30, lunchStartTime: new Date('1970-01-01T11:00:00Z'), lunchEndTime: new Date('1970-01-01T13:00:00Z'), minDailyRestMinutes: 660 },
       ]);
       tx.roomBooking.findMany.mockResolvedValue([{ bookedById: 'a', startsAt: new Date('2026-10-14T13:00:00Z'), endsAt: new Date('2026-10-14T14:00:00Z') }]);
-      const read = await readPersonDays(tx as never, { date: '2026-10-14', timezone: 'Europe/Stockholm', academicYearId: 'y' });
+      const read = await readPersonDays(tx as never, { schoolId: 'school-1', date: '2026-10-14', timezone: 'Europe/Stockholm', academicYearId: 'y' });
       const day = read.days.get('a')!;
       expect(day.closures.map((c) => [c.kind, c.label])).toEqual([['DUTY', 'Rastvakt']]);
       expect(day.preferredFree).toHaveLength(1);
@@ -191,7 +191,7 @@ describe('cover support', () => {
       // Nobody to read: nothing more is asked.
       const empty = createTxMock();
       empty.user.findMany.mockResolvedValue([]);
-      expect((await readPersonDays(empty as never, { date: '2026-10-14', timezone: 'Europe/Stockholm', academicYearId: null })).days.size).toBe(0);
+      expect((await readPersonDays(empty as never, { schoolId: 'school-1', date: '2026-10-14', timezone: 'Europe/Stockholm', academicYearId: null })).days.size).toBe(0);
       expect(empty.calendarLessonTeacher.findMany).not.toHaveBeenCalled();
     });
 
@@ -241,7 +241,7 @@ describe('cover support', () => {
           ),
         );
 
-        const read = await readPersonDays(tx as never, { date: '2026-10-14', timezone: 'Europe/Stockholm', academicYearId: 'y' });
+        const read = await readPersonDays(tx as never, { schoolId: 'school-1', date: '2026-10-14', timezone: 'Europe/Stockholm', academicYearId: 'y' });
 
         const a = read.days.get('a')!;
         expect([a.dailyCapMinutes, a.preferredFreeDay, a.maxTeachingDaysPerWeek]).toEqual([240, 5, 3]);
@@ -266,6 +266,7 @@ describe('cover support', () => {
           where: {
             teacherId: { in: ['a'] },
             calendarLesson: {
+              schoolId: 'school-1',
               status: { in: ['SCHEDULED', 'COMPLETED'] },
               date: { gte: new Date('2026-10-12T00:00:00.000Z'), lte: new Date('2026-10-18T00:00:00.000Z') },
             },
@@ -303,7 +304,7 @@ describe('cover support', () => {
           post('c'),
         ]);
 
-        const read = await readPersonDays(tx as never, { date: '2026-10-14', timezone: 'Europe/Stockholm', academicYearId: 'y' });
+        const read = await readPersonDays(tx as never, { schoolId: 'school-1', date: '2026-10-14', timezone: 'Europe/Stockholm', academicYearId: 'y' });
 
         const a = read.days.get('a')!;
         expect([a.maxConsecutiveTeachingMinutes, a.consecutiveBreakMinutes, a.dailyCapMinutes]).toEqual([120, 30, 300]);
@@ -337,7 +338,7 @@ describe('cover support', () => {
         tx.teacherEmployment.findMany.mockResolvedValue([
           post('a', { maxTeachingDaysPerWeek: null, maxConsecutiveTeachingMinutes: 120, consecutiveBreakMinutes: 30 }),
         ]);
-        await readPersonDays(tx as never, { date: '2026-10-14', timezone: 'Europe/Stockholm', academicYearId: 'y' });
+        await readPersonDays(tx as never, { schoolId: 'school-1', date: '2026-10-14', timezone: 'Europe/Stockholm', academicYearId: 'y' });
         expect(tx.calendarLessonTeacher.findMany).toHaveBeenCalledTimes(1);
         expect(isWeek(tx.calendarLessonTeacher.findMany.mock.calls[0][0])).toBe(false);
       });
@@ -349,10 +350,10 @@ describe('cover support', () => {
           { userId: 'a', maxTeachingMinutesPerDay: 240, maxConsecutiveTeachingMinutes: 120, consecutiveBreakMinutes: 30 },
         ]);
         tx.teacherEmployment.findMany.mockResolvedValue([]);
-        const noPost = await readPersonDays(tx as never, { date: '2026-10-14', timezone: 'Europe/Stockholm', academicYearId: 'y' });
+        const noPost = await readPersonDays(tx as never, { schoolId: 'school-1', date: '2026-10-14', timezone: 'Europe/Stockholm', academicYearId: 'y' });
         expect([noPost.days.get('a')!.maxConsecutiveTeachingMinutes, noPost.days.get('a')!.consecutiveBreakMinutes]).toEqual([null, null]);
         // Without a year the posts are not read at all.
-        const noYear = await readPersonDays(tx as never, { date: '2026-10-14', timezone: 'Europe/Stockholm', academicYearId: null });
+        const noYear = await readPersonDays(tx as never, { schoolId: 'school-1', date: '2026-10-14', timezone: 'Europe/Stockholm', academicYearId: null });
         expect([noYear.days.get('a')!.maxConsecutiveTeachingMinutes, noYear.days.get('a')!.dailyCapMinutes]).toEqual([null, 240]);
       });
 
@@ -360,7 +361,7 @@ describe('cover support', () => {
         const tx = createTxMock();
         tx.user.findMany.mockResolvedValue([{ id: 'b', role: 'TEACHER', isActive: true }, { id: 'c', role: 'TEACHER', isActive: true }]);
         tx.teacherEmployment.findMany.mockResolvedValue([post('b', { maxTeachingDaysPerWeek: null }), post('c')]);
-        await readPersonDays(tx as never, { date: '2026-10-14', timezone: 'Europe/Stockholm', academicYearId: 'y' });
+        await readPersonDays(tx as never, { schoolId: 'school-1', date: '2026-10-14', timezone: 'Europe/Stockholm', academicYearId: 'y' });
         expect(tx.calendarLessonTeacher.findMany).toHaveBeenCalledTimes(1);
         expect(isWeek(tx.calendarLessonTeacher.findMany.mock.calls[0][0])).toBe(false);
       });
@@ -382,7 +383,7 @@ describe('cover support', () => {
           { availabilityConstraintId: 'c1', teacherDuty: { label: 'Mentor 7B', academicYearId: 'y', validFrom: null, validTo: new Date('2026-12-18T00:00:00Z') } },
           { availabilityConstraintId: 'c2', teacherDuty: { label: 'Rastvakt', academicYearId: 'y', validFrom: new Date('2027-01-07T00:00:00Z'), validTo: null } },
         ]);
-        const days = await readPersonDays(tx as never, { date, timezone: 'Europe/Stockholm', academicYearId: 'y' });
+        const days = await readPersonDays(tx as never, { schoolId: 'school-1', date, timezone: 'Europe/Stockholm', academicYearId: 'y' });
         return days.days.get('a')!.closures.map((closure) => closure.label);
       };
       expect(await read('2026-12-16')).toEqual(['Mentor 7B']);
@@ -409,7 +410,7 @@ describe('cover support', () => {
       it('asks in one statement for the year’s own passes on the weekday and the passes taken as vikarie on the date, and no more without one', async () => {
         const tx = createTxMock();
         tx.user.findMany.mockResolvedValue([{ id: 'a', role: 'TEACHER', isActive: true }]);
-        await readPersonDays(tx as never, { date: '2026-10-14', timezone: 'Europe/Stockholm', academicYearId: 'y' });
+        await readPersonDays(tx as never, { schoolId: 'school-1', date: '2026-10-14', timezone: 'Europe/Stockholm', academicYearId: 'y' });
         expect(tx.supervisionShift.findMany).toHaveBeenCalledTimes(1);
         const { where, select } = tx.supervisionShift.findMany.mock.calls[0][0];
         expect(where).toEqual({
@@ -426,7 +427,7 @@ describe('cover support', () => {
         // Without a läsår only the vikarie's passes are asked.
         const none = createTxMock();
         none.user.findMany.mockResolvedValue([{ id: 'a', role: 'TEACHER', isActive: true }]);
-        await readPersonDays(none as never, { date: '2026-10-14', timezone: 'Europe/Stockholm', academicYearId: null });
+        await readPersonDays(none as never, { schoolId: 'school-1', date: '2026-10-14', timezone: 'Europe/Stockholm', academicYearId: null });
         expect(none.supervisionShift.findMany.mock.calls[0][0].where.OR).toHaveLength(1);
       });
 
@@ -453,7 +454,7 @@ describe('cover support', () => {
           shift('ended', 'a', { validTo: new Date('2026-10-07T00:00:00Z') }),
         ]);
         tx.supervisionCover.findMany.mockResolvedValue([taken]);
-        const read = await readPersonDays(tx as never, { date: '2026-10-14', timezone: 'Europe/Stockholm', academicYearId: 'y' });
+        const read = await readPersonDays(tx as never, { schoolId: 'school-1', date: '2026-10-14', timezone: 'Europe/Stockholm', academicYearId: 'y' });
         expect(tx.supervisionCover.findMany).toHaveBeenCalledWith({
           where: { shiftId: { in: ['own', 'relieved', 'ended'] }, date: new Date('2026-10-14T00:00:00.000Z') },
           select: { shiftId: true, decision: true, substituteId: true, startsAt: true, endsAt: true, absenceId: true },
@@ -472,7 +473,7 @@ describe('cover support', () => {
         tx.teacherAbsence.findMany.mockImplementation(async (args: { where: { status?: { not?: string } } }) =>
           args.where.status?.not === 'ACTIVE' ? [{ id: 'abs-c' }] : [],
         );
-        const back = await readPersonDays(tx as never, { date: '2026-10-14', timezone: 'Europe/Stockholm', academicYearId: 'y' });
+        const back = await readPersonDays(tx as never, { schoolId: 'school-1', date: '2026-10-14', timezone: 'Europe/Stockholm', academicYearId: 'y' });
         expect(tx.teacherAbsence.findMany).toHaveBeenCalledWith({
           where: { id: { in: ['abs-c'] }, status: { not: 'ACTIVE' } },
           select: { id: true },

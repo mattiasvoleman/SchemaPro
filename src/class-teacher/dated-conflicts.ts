@@ -133,10 +133,10 @@ export interface DatedReads {
   conflictReads: ConflictReads | undefined;
 }
 
-export const directReadsOf = (tx: PrismaClient): DatedReads => ({
+export const directReadsOf = (tx: PrismaClient, schoolId: string): DatedReads => ({
   lessonsOfDate: (date, lessonId) =>
     tx.calendarLesson.findMany({
-      where: { id: { not: lessonId }, date: dateOf(date), status: { in: ['SCHEDULED', 'COMPLETED'] } },
+      where: { schoolId, id: { not: lessonId }, date: dateOf(date), status: { in: ['SCHEDULED', 'COMPLETED'] } },
       select: DATE_LESSON_SELECT,
     }),
   roomIsBooked: async (roomId, startsAt, endsAt) =>
@@ -165,7 +165,7 @@ export const directReadsOf = (tx: PrismaClient): DatedReads => ({
   conflictReads: undefined,
 });
 
-export async function datedConflicts(tx: PrismaClient, context: DatedContext, placement: DatedPlacement, reads: DatedReads = directReadsOf(tx)): Promise<ConflictView[]> {
+export async function datedConflicts(tx: PrismaClient, context: DatedContext, placement: DatedPlacement, reads: DatedReads = directReadsOf(tx, placement.schoolId)): Promise<ConflictView[]> {
   const { timezone, date } = placement;
   const found: ConflictView[] = [];
   const startMinutes = localMinutes(placement.startsAt, timezone);

@@ -340,7 +340,7 @@ export class ClassTeacherEngine {
         participantIds: lesson.participants.map((row) => row.studentId),
         timezone,
       },
-      scope?.dated(tx),
+      scope?.dated(tx, change.schoolId),
     );
   }
 

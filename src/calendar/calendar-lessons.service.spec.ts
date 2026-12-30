@@ -650,6 +650,7 @@ describe('CalendarLessonsService', () => {
       expect(tx.calendarLesson.findFirst).toHaveBeenCalledWith(
         expect.objectContaining({
           where: {
+            schoolId: testUser().schoolId,
             id: { not: LESSON_ID },
             status: { in: ['SCHEDULED', 'COMPLETED'] },
             startsAt: { lt: ENDS_AT },
@@ -1439,6 +1440,7 @@ describe('CalendarLessonsService', () => {
       expect(tx.calendarLesson.findFirst).toHaveBeenCalledWith(
         expect.objectContaining({
           where: {
+            schoolId: SCHOOL_ID,
             id: { not: LESSON_ID },
             status: 'SCHEDULED',
             roomId: NEW_ROOM_ID,
@@ -1574,6 +1576,7 @@ describe('CalendarLessonsService', () => {
         expect(tx.calendarLesson.findMany).toHaveBeenCalledWith(
           expect.objectContaining({
             where: {
+              schoolId: SCHOOL_ID,
               OR: [
                 { id: LESSON_ID },
                 {

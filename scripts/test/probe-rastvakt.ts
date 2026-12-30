@@ -324,7 +324,7 @@ export async function rastvaktChecks(owner: Client, api: PrismaService, marker: 
 
       // The cover rules hold the pass in Cilla's day: the OR's relation filter through the adapter.
       const day = await api.withRls(asAdmin, (tx) =>
-        readPersonDays(tx, { date: ahead('2030-09-02'), timezone: 'Europe/Stockholm', academicYearId: year, userIds: [cilla.id] }),
+        readPersonDays(tx, { schoolId: s, date: ahead('2030-09-02'), timezone: 'Europe/Stockholm', academicYearId: year, userIds: [cilla.id] }),
       );
       assert.deepEqual(
         day.days.get(cilla.id)!.supervision!.map((pass) => [new Date(pass.start).toISOString(), new Date(pass.end).toISOString()]),
