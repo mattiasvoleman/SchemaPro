@@ -40,7 +40,6 @@ import type {
   FrameTime,
   LunchServing,
   LunchSitting,
-  CalendarLunch,
   Rast,
   CalendarRast,
   TeacherQualificationKind,
@@ -437,25 +436,6 @@ export function useCalendarRasts(fromDate: string, toDate: string) {
           .lte("date", toDate)
           .order("date")
           .order("startsAt")
-          .range(from, to),
-      );
-    },
-  });
-}
-
-export function useCalendarLunches(fromDate: string, toDate: string) {
-  return useQuery({
-    queryKey: ["calendar-lunches", fromDate, toDate],
-    queryFn: async () => {
-      const supabase = createClient();
-      return fetchAllPages<CalendarLunch>((from, to) =>
-        supabase
-          .from("CalendarLunches")
-          .select("id, studentGroupId, date, startsAt, endsAt")
-          .gte("date", fromDate)
-          .lte("date", toDate)
-          .order("date")
-          .order("id")
           .range(from, to),
       );
     },

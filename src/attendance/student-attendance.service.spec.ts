@@ -34,6 +34,7 @@ describe('StudentAttendanceService', () => {
       },
     ]);
     tx.$queryRaw = jest.fn().mockResolvedValue([{ purged_before: day('2025-10-12') }]);
+    tx.school.findUnique.mockResolvedValue({ timezone: 'Europe/Stockholm' });
   });
 
   it('answers the lesson’s day, time and subject with the mark, in the order the marks were saved, and nothing else', async () => {
@@ -42,12 +43,20 @@ describe('StudentAttendanceService', () => {
       records: [
         {
           status: 'LATE',
-          lesson: { date: '2026-10-13', startsAt: '2026-10-13T06:00:00.000Z', endsAt: '2026-10-13T06:45:00.000Z', subject: 'Matematik' },
+          // 06:00 UTC is 08:00 at the school in October.
+          lesson: { date: '2026-10-13', start: '08:00', end: '08:45', subject: 'Matematik' },
         },
         // A lesson the pupil no longer reads: the mark stands, the lesson is not said.
         { status: 'PRESENT', lesson: null },
       ],
     });
+  });
+
+  it('says the times on the clock of the pupil’s own school', async () => {
+    tx.school.findUnique.mockResolvedValue({ timezone: 'America/New_York' });
+    const answer = await service.own(pupil);
+    expect(answer.records[0]!.lesson).toMatchObject({ start: '02:00', end: '02:45' });
+    expect(tx.school.findUnique).toHaveBeenCalledWith({ where: { id: SCHOOL }, select: { timezone: true } });
   });
 
   it('asks for the signed-in pupil’s own marks, the latest 200, under their own principal', async () => {
@@ -82,4 +91,11 @@ describe('StudentAttendanceService', () => {
     await service.own(pupil);
     expect(recordedReads(tx)).toEqual([{ kind: 'ATTENDANCE', channel: 'WEB', ids: [PUPIL] }]);
   });
+
+  it('asks for the purge cutoff of attendance and of no other kind', async () => {
+    await service.own(pupil);
+    const [query] = (tx.$queryRaw as jest.Mock).mock.calls[0] as [{ sql: string }];
+    expect(query.sql).toContain("data_type = 'ATTENDANCE'");
+  });
+
 });

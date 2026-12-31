@@ -36,7 +36,8 @@ interface WeekScheduleProps {
   printSheet?: () => SheetDocument;
   /**
    * The Mondays of the first and last week that may be stepped to (latest
-   * null: no end). Absent or null: any week.
+   * null: no end). Null: not known yet, so neither arrow steps. Absent: any
+   * week.
    */
   bounds?: { earliest: string; latest: string | null } | null;
 }
@@ -60,7 +61,8 @@ export function WeekSchedule({
   // Never `disabled`: a disabled button that has focus drops it to <body>, so
   // at a bound the button says so (aria-disabled) and a press does nothing.
   const blocked = (direction: -1 | 1) => {
-    if (!bounds) return false;
+    if (bounds === undefined) return false;
+    if (bounds === null) return true;
     const next = toDateString(addDays(weekStart, 7 * direction));
     return next < bounds.earliest || (bounds.latest !== null && next > bounds.latest);
   };

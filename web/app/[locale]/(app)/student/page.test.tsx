@@ -147,19 +147,47 @@ describe("the pupil's week", () => {
     expect(screen.getByText("lesson-log none")).toBeInTheDocument();
   });
 
-  it("says when the week could not be read, and keeps the arrows", () => {
+  it("says when the week could not be read, and keeps the arrows, standing still", () => {
     state.answer = undefined;
     state.failed = true;
     render(<StudentSchedulePage />);
     expect(screen.getByRole("heading", { level: 2, name: "schedule.loadFailed" })).toBeInTheDocument();
     expect(screen.queryByText("schedule.noLessons")).toBeNull();
-    expect(previous()).not.toHaveAttribute("aria-disabled");
-    expect(next()).not.toHaveAttribute("aria-disabled");
+    // No answer has said how far they go.
+    expect(previous()).toHaveAttribute("aria-disabled", "true");
+    expect(next()).toHaveAttribute("aria-disabled", "true");
+    fireEvent.click(previous());
+    fireEvent.click(next());
+    expect(state.asked.at(-1)).toEqual(["p-1", MONDAY]);
     expect(screen.getByText("lesson-log none failed")).toBeInTheDocument();
   });
 });
 
 describe("how far the arrows go", () => {
+  it("is not known before the first answer: neither arrow steps", () => {
+    state.answer = undefined;
+    render(<StudentSchedulePage />);
+    expect(previous()).toHaveAttribute("aria-disabled", "true");
+    expect(next()).toHaveAttribute("aria-disabled", "true");
+    fireEvent.click(previous());
+    fireEvent.click(next());
+    expect(state.asked.at(-1)).toEqual(["p-1", MONDAY]);
+  });
+
+  it("is what was last heard when a step's read fails", () => {
+    state.answer = week({ bounds: { earliest: "2026-08-31", latest: "2027-06-07" } });
+    render(<StudentSchedulePage />);
+    // The next read has nothing to show: the step re-renders the page with it.
+    state.answer = undefined;
+    state.failed = true;
+    fireEvent.click(previous());
+    expect(screen.getByRole("heading", { level: 2, name: "schedule.loadFailed" })).toBeInTheDocument();
+    expect(previous()).toHaveAttribute("aria-disabled", "true");
+    fireEvent.click(previous());
+    expect(state.asked.at(-1)).toEqual(["p-1", "2026-08-31"]);
+    expect(next()).not.toHaveAttribute("aria-disabled");
+  });
+
   it("is the gateway's first week: the arrow says so there and a press does nothing", () => {
     state.answer = week({ bounds: { earliest: MONDAY, latest: "2027-06-07" } });
     render(<StudentSchedulePage />);
@@ -172,6 +200,25 @@ describe("how far the arrows go", () => {
 
   it("goes back a week where the gateway has one", () => {
     render(<StudentSchedulePage />);
+    fireEvent.click(previous());
+    expect(state.asked.at(-1)).toEqual(["p-1", "2026-08-31"]);
+  });
+
+  it.each([
+    ["first", previous, "2026-08-31"],
+    ["last", next, "2026-09-14"],
+  ])("lets the pupil step onto the %s week", (_name, arrow, monday) => {
+    state.answer = week({ bounds: { earliest: "2026-08-31", latest: "2026-09-14" } });
+    render(<StudentSchedulePage />);
+    fireEvent.click(arrow());
+    expect(state.asked.at(-1)).toEqual(["p-1", monday]);
+  });
+
+  it("holds the bounds while the next week is on its way", () => {
+    state.answer = week({ bounds: { earliest: "2026-08-31", latest: "2027-06-07" } });
+    render(<StudentSchedulePage />);
+    fireEvent.click(previous());
+    expect(previous()).toHaveAttribute("aria-disabled", "true");
     fireEvent.click(previous());
     expect(state.asked.at(-1)).toEqual(["p-1", "2026-08-31"]);
   });

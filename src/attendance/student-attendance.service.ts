@@ -3,16 +3,17 @@ import { Prisma, type AttendanceStatus } from '@prisma/client';
 import { recordRead } from '../access-log/access-log';
 import type { AuthenticatedUser } from '../auth/interfaces/authenticated-user.interface';
 import { requireSchoolId } from '../common/utils/request-context';
-import { asDay } from '../cover/cover-context';
+import { asDay, schoolTimezone } from '../cover/cover-context';
 import { PrismaService } from '../database/prisma.service';
+import { schoolClock } from '../family/family-schedule.service';
 
 /** The pupil's page lists this many marks, the latest saved first. */
 export const OWN_ATTENDANCE_LIMIT = 200;
 
 export interface OwnAttendanceRecord {
   status: AttendanceStatus;
-  /** Null where the pupil no longer reads the lesson: one of a class or a teaching group they have left. */
-  lesson: { date: string; startsAt: string; endsAt: string; subject: string } | null;
+  /** HH:MM on the school's clock. Null where the pupil no longer reads the lesson: one of a class or a teaching group they have left. */
+  lesson: { date: string; start: string; end: string; subject: string } | null;
 }
 
 export interface OwnAttendance {
@@ -23,7 +24,8 @@ export interface OwnAttendance {
 
 /**
  * A pupil's own attendance, for /student/attendance: the lesson's day and
- * time, its subject and the mark, and nothing else of the row.
+ * time (on the school's clock, as the pupil's week says it), its subject and
+ * the mark, and nothing else of the row.
  *
  * Read under the pupil's own row security: their own marks
  * (attendance_student_select) and the lessons they read today.
@@ -50,6 +52,7 @@ export class StudentAttendanceService {
               select: { id: true, date: true, startsAt: true, endsAt: true, subject: { select: { name: true } } },
             });
       const lessonById = new Map(lessons.map((lesson) => [lesson.id, lesson]));
+      const timezone = await schoolTimezone(tx, schoolId);
       const purged = await tx.$queryRaw<Array<{ purged_before: Date }>>(
         Prisma.sql`SELECT purged_before FROM app.retention_purged_before() WHERE data_type = 'ATTENDANCE'`,
       );
@@ -64,8 +67,8 @@ export class StudentAttendanceService {
             lesson: lesson
               ? {
                   date: asDay(lesson.date),
-                  startsAt: lesson.startsAt.toISOString(),
-                  endsAt: lesson.endsAt.toISOString(),
+                  start: schoolClock(lesson.startsAt, timezone),
+                  end: schoolClock(lesson.endsAt, timezone),
                   subject: lesson.subject.name,
                 }
               : null,

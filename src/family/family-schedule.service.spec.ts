@@ -121,6 +121,11 @@ describe('FamilyScheduleService', () => {
     expect(tx.calendarLesson.findMany).not.toHaveBeenCalled();
   });
 
+  it('answers last week on a Sunday, whose own Sunday is exactly seven days back', async () => {
+    today = '2026-10-18';
+    await expect(run('2026-10-05')).resolves.toMatchObject({ week: { to: '2026-10-11' } });
+  });
+
   it('refuses a date that does not exist before reading anything', async () => {
     await expect(run('2026-02-30')).rejects.toBeInstanceOf(BadRequestException);
     expect(prisma.withRls).not.toHaveBeenCalled();

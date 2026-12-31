@@ -68,15 +68,15 @@ export async function ownAttendanceChecks(owner: Client, api: PrismaService, mar
     await owner.query(`INSERT INTO "StudentGroupMembers" ("schoolId", "studentGroupId", "studentId") VALUES ($1, $2, $3)`, [s, groupId, child.id]);
   }
 
-  /** A lesson 08:00–08:45 UTC on a day of its own, so that each is told from the others, and what the answer says of it. */
+  /** A lesson 08:00–08:45 on the school's clock, on a day of its own so that each is told from the others, and what the answer says of it. */
   const lesson = async (groupId: string, subjectId: string, subjectName: string, offset: number) => {
     const date = await day(offset);
     const lessonId = await id(
       `INSERT INTO "CalendarLessons" ("schoolId", "subjectId", "studentGroupId", date, "startsAt", "endsAt", "updatedAt")
-       VALUES ($1, $2, $3, $4, ($4::date + time '08:00') AT TIME ZONE 'UTC', ($4::date + time '08:45') AT TIME ZONE 'UTC', now()) RETURNING id`,
+       VALUES ($1, $2, $3, $4, ($4::date + time '08:00') AT TIME ZONE 'Europe/Stockholm', ($4::date + time '08:45') AT TIME ZONE 'Europe/Stockholm', now()) RETURNING id`,
       [s, subjectId, groupId, date],
     );
-    return { id: lessonId, said: { date, startsAt: `${date}T08:00:00.000Z`, endsAt: `${date}T08:45:00.000Z`, subject: subjectName } };
+    return { id: lessonId, said: { date, start: '08:00', end: '08:45', subject: subjectName } };
   };
   /** A mark saved `hoursAgo`: the answer's order is the order of saving, so each is given its own. */
   const mark = async (lessonId: string, studentId: string, status: string, hoursAgo: number): Promise<void> => {
@@ -134,6 +134,13 @@ export async function ownAttendanceChecks(owner: Client, api: PrismaService, mar
     });
 
     await check('(en3) the school’s purge cutoff comes with the marks', async () => {
+      // A run that completed another kind says nothing about attendance.
+      await owner.query(
+        `INSERT INTO "GallringRuns" ("schoolId", "localDay", status, "startedAt", "finishedAt", cutoffs, complete)
+         VALUES ($1, $2, 'DONE', now(), now(), '{"ABSENCE_REPORTS":"2025-01-01"}', '{"ABSENCE_REPORTS":true}')`,
+        [s, await day(0)],
+      );
+      assert.equal((await service.own(as(child))).purgedBefore, null);
       await owner.query(
         `INSERT INTO "GallringRuns" ("schoolId", "localDay", status, "startedAt", "finishedAt", cutoffs, complete)
          VALUES ($1, $2, 'DONE', now(), now(), '{"ATTENDANCE":"2024-08-01"}', '{"ATTENDANCE":true}')`,

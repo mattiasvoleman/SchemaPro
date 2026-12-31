@@ -26,6 +26,6 @@ describe("the pupil's own attendance, the web against the gateway", () => {
     expect(fields(WEB, "OwnAttendance")).toEqual(fields(SERVICE, "OwnAttendance"));
     expect(fields(WEB, "OwnAttendance").own).toEqual(["purgedBefore", "records"]);
     expect(fields(WEB, "OwnAttendanceRecord")).toEqual(fields(SERVICE, "OwnAttendanceRecord"));
-    expect(fields(WEB, "OwnAttendanceRecord")).toEqual({ own: ["status", "lesson"], lesson: ["date", "startsAt", "endsAt", "subject"] });
+    expect(fields(WEB, "OwnAttendanceRecord")).toEqual({ own: ["status", "lesson"], lesson: ["date", "start", "end", "subject"] });
   });
 });

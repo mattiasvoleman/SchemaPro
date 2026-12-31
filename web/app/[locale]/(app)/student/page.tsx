@@ -2,6 +2,7 @@
 
 import { lazy, Suspense, useMemo, useState } from "react";
 import { useTranslations } from "next-intl";
+import type { FamilySchedule } from "@/lib/family-schedule";
 import { useFamilySchedule } from "@/lib/guardian-schedule-queries";
 import { pupilWeekGrid } from "@/lib/pupil-week";
 import { sheetFromGrid } from "@/lib/print-sheet";
@@ -74,8 +75,14 @@ export default function StudentSchedulePage() {
   // how teachers are named and how far back the arrows go are the gateway's.
   const { data, isError } = useFamilySchedule(profile.id, fromDate);
   // The hook keeps the last week while the next is asked for. That week's
-  // lessons are not this one's, so they are not drawn; its bounds hold.
+  // lessons are not this one's, so they are not drawn.
   const week = data?.week.from === fromDate ? data : undefined;
+  // How far the arrows go, as last heard: they stand still until the first
+  // answer, and a read that fails later does not open them.
+  const [bounds, setBounds] = useState<FamilySchedule["bounds"] | null>(null);
+  if (data && (bounds?.earliest !== data.bounds.earliest || bounds.latest !== data.bounds.latest)) {
+    setBounds(data.bounds);
+  }
 
   const substitute = t("substituteMarker");
   const meal = tLunch("bandLabel");
@@ -91,7 +98,7 @@ export default function StudentSchedulePage() {
       <WeekSchedule
         weekStart={weekStart}
         onWeekChange={setWeekStart}
-        bounds={data?.bounds}
+        bounds={bounds}
         lessons={lessons}
         isLoading={!week && !isError}
         isError={isError}

@@ -247,7 +247,7 @@ function ownAttendance(context: GatewayContext): OwnAttendance | Reply {
       return {
         status: record.status,
         lesson: lesson
-          ? { date: lesson.date, startsAt: lesson.startsAt, endsAt: lesson.endsAt, subject: byId(SUBJECT_LIST, lesson.subjectId)!.name }
+          ? { date: lesson.date, start: schoolClock(lesson.startsAt), end: schoolClock(lesson.endsAt), subject: byId(SUBJECT_LIST, lesson.subjectId)!.name }
           : null,
       };
     });

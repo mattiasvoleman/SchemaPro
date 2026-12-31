@@ -23,8 +23,8 @@ const get = api.get as unknown as Mock;
 
 const lesson = (date: string, subject: string) => ({
   date,
-  startsAt: `${date}T08:00:00.000Z`,
-  endsAt: `${date}T08:45:00.000Z`,
+  start: "08:00",
+  end: "08:45",
   subject,
 });
 
@@ -60,6 +60,8 @@ describe("/student/attendance", () => {
     const rows = within(table).getAllByRole("row").slice(1);
     expect(rows).toHaveLength(4);
     expect(rows[0]).toHaveTextContent("tis 20 okt.");
+    // The school's clock as it came: the reader's own zone is not applied to it.
+    expect(rows[0]).toHaveTextContent("08:00–08:45");
     expect(rows[0]).toHaveTextContent("Matematik");
     expect(rows[1]).toHaveTextContent("Svenska");
     expect(within(rows[2]!).getAllByText("—")).toHaveLength(3);

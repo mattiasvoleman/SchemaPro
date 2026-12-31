@@ -741,8 +741,8 @@ export interface CalendarLessonRow {
 /** One of the signed-in pupil's own marks (GET /api/v1/attendance/mine). */
 export interface OwnAttendanceRecord {
   status: AttendanceRecordRow["status"];
-  /** Null where the pupil no longer reads the lesson: one of a class or a teaching group they have left. */
-  lesson: { date: string; startsAt: string; endsAt: string; subject: string } | null;
+  /** HH:MM on the school's clock. Null where the pupil no longer reads the lesson: one of a class or a teaching group they have left. */
+  lesson: { date: string; start: string; end: string; subject: string } | null;
 }
 
 /** The pupil's own attendance: how far the school has purged it, and the latest marks. */

@@ -27,18 +27,17 @@ export default function StudentAttendancePage() {
   const { data, isLoading, isError } = useStudentAttendance();
   const records = data?.records;
 
-  // The lesson's own day (a date, not an instant) and its clock times as the
-  // reader's locale writes them; 24-hour in both languages, as the school runs.
+  // The lesson's own day (a date, not an instant) as the reader's locale
+  // writes it. Its times come as HH:MM on the school's clock and are shown as
+  // they come, as in the pupil's week.
   const formats = useMemo(() => {
     const tag = locale === "en" ? "en-GB" : "sv-SE";
     return {
       day: new Intl.DateTimeFormat(tag, { weekday: "short", day: "numeric", month: "short", timeZone: "UTC" }),
-      time: new Intl.DateTimeFormat(tag, { hour: "2-digit", minute: "2-digit" }),
       percent: new Intl.NumberFormat(tag, { style: "percent", maximumFractionDigits: 0 }),
     };
   }, [locale]);
   const dayText = (date: string) => formats.day.format(new Date(`${date.slice(0, 10)}T12:00:00Z`));
-  const timeText = (iso: string) => formats.time.format(new Date(iso));
 
   // Lessons not yet taken (UNKNOWN) are left out: a rate over them would read
   // as absence that nobody recorded.
@@ -131,7 +130,7 @@ export default function StudentAttendancePage() {
               </TableCell>
               <TableCell className="whitespace-nowrap tabular-nums">
                 {record.lesson ? (
-                  `${timeText(record.lesson.startsAt)}–${timeText(record.lesson.endsAt)}`
+                  `${record.lesson.start}–${record.lesson.end}`
                 ) : (
                   <span className="text-muted-foreground">—</span>
                 )}
