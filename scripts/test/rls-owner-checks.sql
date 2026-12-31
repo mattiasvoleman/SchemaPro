@@ -10362,3 +10362,238 @@ BEGIN
   RAISE NOTICE 'ut 650o: % checks', current_setting('ut.checks');
 END $$;
 ROLLBACK;
+
+
+-- ---------------------------------------------------------------------------
+-- Section 660: what a guardian reads of a child's attendance, and the school's choice to show it (20270424090000). The owner plants, the roles ask.
+--   * with no choice of the school's, or with it off, the function answers nothing; the choice is an administrator's who decides, and is stamped;
+--   * the guardian of the child alone is answered: no other guardian, no pupil, no teacher, no administrator, no other school, no login;
+--   * a pupil of age is answered nothing, earlier days too; one of age from tomorrow as ever;
+--   * a mark is shown wherever it is; a lesson nobody marked only when it was the child's, has ended, had a teacher to mark it, and no other mark
+--     covers its time; a cancelled lesson never;
+--   * a report says whether it covers the lesson's time; nothing before the school's retention is read;
+--   * PostgREST's roles and the service role run neither function.
+-- ---------------------------------------------------------------------------
+BEGIN;
+CREATE TEMP TABLE o660_lessons (label text, starts_at timestamptz) ON COMMIT DROP;
+GRANT SELECT ON o660_lessons TO PUBLIC;
+-- A lesson of 40 minutes, with its teacher when there is one.
+CREATE FUNCTION pg_temp.o660_lesson(p_label text, p_school uuid, p_subject uuid, p_group uuid, p_teacher uuid, p_day date, p_starts timestamptz,
+                                    p_status text DEFAULT 'SCHEDULED') RETURNS uuid LANGUAGE plpgsql AS $f$
+DECLARE
+  made uuid;
+BEGIN
+  INSERT INTO "CalendarLessons" ("schoolId", "subjectId", "studentGroupId", date, "startsAt", "endsAt", status, "updatedAt")
+  VALUES (p_school, p_subject, p_group, p_day, p_starts, p_starts + interval '40 minutes', p_status::"LessonStatus", now())
+  RETURNING id INTO made;
+  IF p_teacher IS NOT NULL THEN
+    INSERT INTO "CalendarLessonTeachers" ("schoolId", "calendarLessonId", "teacherId") VALUES (p_school, made, p_teacher);
+  END IF;
+  INSERT INTO o660_lessons VALUES (p_label, p_starts);
+  RETURN made;
+END $f$;
+-- What whoever is acting is answered, as "lesson:mark:cover" in the order it comes.
+CREATE FUNCTION pg_temp.o660_seen(p_student uuid, p_from date, p_to date) RETURNS text LANGUAGE sql AS $f$
+  SELECT coalesce(string_agg(concat_ws(':', coalesce(t.label, '?'), coalesce(f.status, '-'), coalesce(f.cover, '-')), ' ' ORDER BY f.starts_at, t.label), '')
+    FROM app.guardian_child_attendance(p_student, p_from, p_to) f
+    LEFT JOIN o660_lessons t ON t.starts_at = f.starts_at
+$f$;
+DO $$
+DECLARE
+  a uuid; b uuid; year uuid;
+  subs jsonb := '{}'::jsonb;
+  ids jsonb := '{}'::jsonb;
+  who text;
+  admin uuid; planner uuid; reader uuid; teacher uuid; away uuid; gone uuid; g1 uuid; g2 uuid; p1 uuid; p2 uuid; p3 uuid; gb uuid; pb uuid; admin_b uuid;
+  ma uuid; sv uuid; a7 uuid; b7 uuid; t1 uuid; t2 uuid; t3 uuid;
+  l uuid; moved uuid; target uuid; move uuid;
+  today date := (now() AT TIME ZONE 'Europe/Stockholm')::date;
+  everything text;
+  d int;
+BEGIN
+  PERFORM set_config('request.jwt.claims', '', true);
+  PERFORM set_config('request.jwt.claim.sub', '', true);
+  INSERT INTO "Schools" (name, slug, "updatedAt") VALUES ('RLS 660 A', 'rls-660-a', now()) RETURNING id INTO a;
+  INSERT INTO "Schools" (name, slug, "updatedAt") VALUES ('RLS 660 B', 'rls-660-b', now()) RETURNING id INTO b;
+  FOR who IN SELECT unnest(ARRAY['admin', 'planner', 'reader', 'teacher', 'away', 'gone', 'g1', 'g2', 'p1', 'p2', 'p3', 'gb', 'pb', 'admin_b']) LOOP
+    subs := subs || jsonb_build_object(who, gen_random_uuid());
+    INSERT INTO "Users" ("schoolId", email, "firstName", "lastName", role, "adminProfile", "authId", "isActive", "updatedAt")
+    VALUES (CASE WHEN who IN ('gb', 'pb', 'admin_b') THEN b ELSE a END, 'rls-660-' || who || '@example.invalid', 'O', who,
+            (CASE WHEN who IN ('admin', 'planner', 'reader', 'admin_b') THEN 'SCHOOL_ADMIN' WHEN who IN ('teacher', 'away', 'gone') THEN 'TEACHER'
+                  WHEN who LIKE 'g_' THEN 'GUARDIAN' ELSE 'STUDENT' END)::"UserRole",
+            (CASE who WHEN 'admin' THEN 'FULL' WHEN 'admin_b' THEN 'FULL' WHEN 'planner' THEN 'SCHEMALAGGARE' WHEN 'reader' THEN 'LASARE' END)::"AdminProfile",
+            (subs ->> who)::uuid, true, now());
+    ids := ids || jsonb_build_object(who, (SELECT id FROM "Users" WHERE "authId" = (subs ->> who)::uuid));
+  END LOOP;
+  admin := ids ->> 'admin'; planner := ids ->> 'planner'; reader := ids ->> 'reader'; teacher := ids ->> 'teacher';
+  away := ids ->> 'away'; gone := ids ->> 'gone'; g1 := ids ->> 'g1'; g2 := ids ->> 'g2';
+  p1 := ids ->> 'p1'; p2 := ids ->> 'p2'; p3 := ids ->> 'p3'; gb := ids ->> 'gb'; pb := ids ->> 'pb'; admin_b := ids ->> 'admin_b';
+  INSERT INTO "GuardianStudents" ("schoolId", "guardianId", "studentId") VALUES (a, g1, p1), (a, g1, p2), (a, g1, p3), (a, g2, p2), (b, gb, pb);
+  INSERT INTO "PupilAdultDates" ("userId", "schoolId", "adultFrom") VALUES (p2, a, today - 1), (p3, a, today + 1);
+
+  INSERT INTO "AcademicYears" ("schoolId", name, "startDate", "endDate", "isActive", "updatedAt")
+  VALUES (a, 'o660', today - 600, today + 200, true, now()) RETURNING id INTO year;
+  INSERT INTO "Subjects" ("schoolId", name, code, "updatedAt") VALUES (a, 'o660 matematik', 'O660MA', now()) RETURNING id INTO ma;
+  INSERT INTO "Subjects" ("schoolId", name, code, "updatedAt") VALUES (a, 'o660 svenska', 'O660SV', now()) RETURNING id INTO sv;
+  INSERT INTO "StudentGroups" ("schoolId", "academicYearId", name, kind, "updatedAt") VALUES (a, year, 'o660 7A', 'CLASS', now()) RETURNING id INTO a7;
+  INSERT INTO "StudentGroups" ("schoolId", "academicYearId", name, kind, "updatedAt") VALUES (a, year, 'o660 7B', 'CLASS', now()) RETURNING id INTO b7;
+  INSERT INTO "StudentGroups" ("schoolId", "academicYearId", name, kind, "updatedAt") VALUES (a, year, 'o660 T1', 'TEACHING_GROUP', now()) RETURNING id INTO t1;
+  INSERT INTO "StudentGroups" ("schoolId", "academicYearId", name, kind, "updatedAt") VALUES (a, year, 'o660 T2', 'TEACHING_GROUP', now()) RETURNING id INTO t2;
+  INSERT INTO "StudentGroups" ("schoolId", "academicYearId", name, kind, "replacesSubjectId", "updatedAt")
+  VALUES (a, year, 'o660 T3', 'TEACHING_GROUP', sv, now()) RETURNING id INTO t3;
+  -- p1 was in 7B until fifteen days ago and is in 7A since. The history is the database's to write; its guard stands aside for this planting.
+  ALTER TABLE "StudentEnrollments" DISABLE TRIGGER "StudentEnrollments_written_by_trigger";
+  INSERT INTO "StudentEnrollments" ("schoolId", "studentId", "academicYearId", "studentGroupId", "validFrom", "validTo", "updatedAt")
+  VALUES (a, p1, year, b7, today - 100, today - 15, now()), (a, p1, year, a7, today - 15, NULL, now()),
+         (a, p2, year, a7, today - 100, NULL, now()), (a, p3, year, a7, today - 15, NULL, now());
+  ALTER TABLE "StudentEnrollments" ENABLE TRIGGER "StudentEnrollments_written_by_trigger";
+  -- T1 since thirty days ago; T2's rows were written again today, as a save of the group writes them; T3 long ago.
+  INSERT INTO "StudentGroupMembers" ("schoolId", "studentGroupId", "studentId", "createdAt")
+  VALUES (a, t1, p1, now() - interval '30 days'), (a, t2, p1, now()), (a, t3, p1, now() - interval '60 days');
+
+  -- Every lesson has a time of its own: day and clock time in the school's zone.
+  l := pg_temp.o660_lesson('ancient', a, ma, a7, teacher, today - 400, (today - 400 + time '08:00') AT TIME ZONE 'Europe/Stockholm');
+  INSERT INTO "AttendanceRecords" ("schoolId", "calendarLessonId", "studentId", status, "updatedAt") VALUES (a, l, p1, 'ABSENT', now()), (a, l, p2, 'ABSENT', now());
+  PERFORM pg_temp.o660_lesson('t1early', a, ma, t1, teacher, today - 40, (today - 40 + time '07:00') AT TIME ZONE 'Europe/Stockholm');
+  PERFORM pg_temp.o660_lesson('t2before', a, ma, t2, teacher, today - 37, (today - 37 + time '07:00') AT TIME ZONE 'Europe/Stockholm');
+  l := pg_temp.o660_lesson('t2mark', a, ma, t2, teacher, today - 35, (today - 35 + time '07:00') AT TIME ZONE 'Europe/Stockholm');
+  INSERT INTO "AttendanceRecords" ("schoolId", "calendarLessonId", "studentId", status, "updatedAt") VALUES (a, l, p1, 'PRESENT', now());
+  PERFORM pg_temp.o660_lesson('t2after', a, ma, t2, teacher, today - 33, (today - 33 + time '07:00') AT TIME ZONE 'Europe/Stockholm');
+  PERFORM pg_temp.o660_lesson('t1late', a, ma, t1, teacher, today - 25, (today - 25 + time '07:00') AT TIME ZONE 'Europe/Stockholm');
+  PERFORM pg_temp.o660_lesson('old7b', a, ma, b7, teacher, today - 20, (today - 20 + time '08:00') AT TIME ZONE 'Europe/Stockholm');
+  PERFORM pg_temp.o660_lesson('before7a', a, ma, a7, teacher, today - 20, (today - 20 + time '09:00') AT TIME ZONE 'Europe/Stockholm');
+  PERFORM pg_temp.o660_lesson('new7b', a, ma, b7, teacher, today - 12, (today - 12 + time '08:00') AT TIME ZONE 'Europe/Stockholm');
+  l := pg_temp.o660_lesson('absent', a, ma, a7, teacher, today - 10, (today - 10 + time '08:00') AT TIME ZONE 'Europe/Stockholm');
+  INSERT INTO "AttendanceRecords" ("schoolId", "calendarLessonId", "studentId", status, note, "updatedAt") VALUES (a, l, p1, 'ABSENT', 'o660 secret', now()), (a, l, p3, 'ABSENT', NULL, now());
+  -- A register opened and not filled in is no mark: the lesson is as unmarked as with no row, and another class's stays unseen.
+  l := pg_temp.o660_lesson('unmarked', a, ma, a7, teacher, today - 9, (today - 9 + time '08:00') AT TIME ZONE 'Europe/Stockholm');
+  INSERT INTO "AttendanceRecords" ("schoolId", "calendarLessonId", "studentId", status, "updatedAt") VALUES (a, l, p1, 'UNKNOWN', now());
+  l := pg_temp.o660_lesson('present', a, ma, a7, teacher, today - 8, (today - 8 + time '08:00') AT TIME ZONE 'Europe/Stockholm');
+  INSERT INTO "AttendanceRecords" ("schoolId", "calendarLessonId", "studentId", status, "updatedAt") VALUES (a, l, p1, 'PRESENT', now());
+  PERFORM pg_temp.o660_lesson('cancelled', a, ma, a7, teacher, today - 7, (today - 7 + time '08:00') AT TIME ZONE 'Europe/Stockholm', 'CANCELLED');
+  l := pg_temp.o660_lesson('cancmarked', a, ma, a7, teacher, today - 7, (today - 7 + time '09:00') AT TIME ZONE 'Europe/Stockholm', 'CANCELLED');
+  INSERT INTO "AttendanceRecords" ("schoolId", "calendarLessonId", "studentId", status, "updatedAt") VALUES (a, l, p1, 'ABSENT', now());
+  l := pg_temp.o660_lesson('other', a, ma, b7, teacher, today - 6, (today - 6 + time '08:00') AT TIME ZONE 'Europe/Stockholm');
+  INSERT INTO "AttendanceRecords" ("schoolId", "calendarLessonId", "studentId", status, "updatedAt") VALUES (a, l, p1, 'UNKNOWN', now());
+  l := pg_temp.o660_lesson('visit', a, ma, b7, teacher, today - 6, (today - 6 + time '09:00') AT TIME ZONE 'Europe/Stockholm');
+  INSERT INTO "AttendanceRecords" ("schoolId", "calendarLessonId", "studentId", status, "updatedAt") VALUES (a, l, p1, 'LATE', now());
+  l := pg_temp.o660_lesson('named', a, ma, b7, teacher, today - 6, (today - 6 + time '10:00') AT TIME ZONE 'Europe/Stockholm');
+  INSERT INTO "CalendarLessonStudents" ("schoolId", "calendarLessonId", "studentId") VALUES (a, l, p1);
+  PERFORM pg_temp.o660_lesson('noteacher', a, ma, a7, NULL, today - 5, (today - 5 + time '08:00') AT TIME ZONE 'Europe/Stockholm');
+  PERFORM pg_temp.o660_lesson('away', a, ma, a7, away, today - 5, (today - 5 + time '09:00') AT TIME ZONE 'Europe/Stockholm');
+  INSERT INTO "TeacherAbsences" ("schoolId", "userId", "startsAt", "endsAt", "updatedAt")
+  VALUES (a, away, (today - 5 + time '00:00') AT TIME ZONE 'Europe/Stockholm', (today - 4 + time '00:00') AT TIME ZONE 'Europe/Stockholm', now());
+  PERFORM pg_temp.o660_lesson('gone', a, ma, a7, gone, today - 5, (today - 5 + time '10:00') AT TIME ZONE 'Europe/Stockholm');
+  INSERT INTO "UserDeactivations" ("schoolId", "userId", "startsAt") VALUES (a, gone, (today - 6 + time '00:00') AT TIME ZONE 'Europe/Stockholm');
+  moved := pg_temp.o660_lesson('moved', a, ma, a7, teacher, today - 5, (today - 5 + time '11:00') AT TIME ZONE 'Europe/Stockholm');
+  target := pg_temp.o660_lesson('target', a, ma, b7, teacher, today - 5, (today - 5 + time '11:10') AT TIME ZONE 'Europe/Stockholm');
+  -- Moved for that one time, as the programme does it: the move, and the arrival's row on the lesson moved to.
+  INSERT INTO "LessonPupilMoves" ("schoolId", "studentId", "fromLessonId", "toLessonId") VALUES (a, p1, moved, target) RETURNING id INTO move;
+  INSERT INTO "CalendarLessonStudents" ("schoolId", "calendarLessonId", "studentId", "moveId") VALUES (a, target, p1, move);
+  PERFORM pg_temp.o660_lesson('overlap', a, ma, a7, teacher, today - 4, (today - 4 + time '08:00') AT TIME ZONE 'Europe/Stockholm');
+  l := pg_temp.o660_lesson('taken', a, ma, b7, teacher, today - 4, (today - 4 + time '08:30') AT TIME ZONE 'Europe/Stockholm');
+  INSERT INTO "AttendanceRecords" ("schoolId", "calendarLessonId", "studentId", status, "updatedAt") VALUES (a, l, p1, 'PRESENT', now());
+  PERFORM pg_temp.o660_lesson('sv-class', a, sv, a7, teacher, today - 3, (today - 3 + time '08:00') AT TIME ZONE 'Europe/Stockholm');
+  PERFORM pg_temp.o660_lesson('sv-group', a, sv, t3, teacher, today - 3, (today - 3 + time '09:00') AT TIME ZONE 'Europe/Stockholm');
+  l := pg_temp.o660_lesson('sv-joint', a, sv, a7, teacher, today - 3, (today - 3 + time '10:00') AT TIME ZONE 'Europe/Stockholm');
+  INSERT INTO "CalendarLessonGroups" ("schoolId", "calendarLessonId", "studentGroupId") VALUES (a, l, t3);
+  PERFORM pg_temp.o660_lesson('sofar', a, ma, a7, teacher, today, now() - interval '2 hours');
+  PERFORM pg_temp.o660_lesson('later', a, ma, a7, teacher, today, now() + interval '1 hour');
+  -- A report for the whole day, one with times that meet the lesson, and one with times that do not.
+  INSERT INTO "AbsenceReports" ("schoolId", "studentId", "reportedById", date) VALUES (a, p1, g1, today - 9);
+  INSERT INTO "AbsenceReports" ("schoolId", "studentId", "reportedById", date, "startTime", "endTime", "grantedLeave")
+  VALUES (a, p1, admin, today - 10, '08:30', '09:00', true), (a, p1, g1, today - 8, '12:00', '13:00', false);
+
+  everything := 'ancient:ABSENT:- t2mark:PRESENT:- t2after:-:- t1late:-:- old7b:-:- absent:ABSENT:LEAVE unmarked:-:REPORTED present:PRESENT:- '
+             || 'visit:LATE:- named:-:- target:-:- taken:PRESENT:- sv-group:-:- sv-joint:-:- sofar:-:-';
+
+  -- 1. No choice yet: nothing, and the guardian's window says so.
+  SET LOCAL ROLE app_authenticated;
+  PERFORM pg_temp.ut_expect('660o expected to act as app_authenticated', current_user::text, 'app_authenticated');
+  PERFORM set_config('request.jwt.claims', json_build_object('sub', subs ->> 'g1')::text, true);
+  PERFORM pg_temp.ut_expect('660o with no row the school shows nothing', (SELECT shares::text || '/' || coalesce(kept_from::text, '-') FROM app.guardian_attendance_window()), 'false/-');
+  PERFORM pg_temp.ut_expect('660o ... and the read is empty', pg_temp.o660_seen(p1, today - 500, today), '');
+
+  -- 2. The choice: an administrator who decides writes it, and it is stamped with who did.
+  FOREACH who IN ARRAY ARRAY['planner', 'reader', 'teacher', 'g1', 'p1', 'admin_b'] LOOP
+    PERFORM set_config('request.jwt.claims', json_build_object('sub', subs ->> who)::text, true);
+    PERFORM pg_temp.ut_expect('660o ' || who || ' writes no choice for the school',
+      pg_temp.ut_try(format('INSERT INTO "GuardianAttendanceSettings" ("schoolId", shares, "updatedAt") VALUES (%L, true, now())', a)), '42501');
+  END LOOP;
+  PERFORM set_config('request.jwt.claims', json_build_object('sub', subs ->> 'admin')::text, true);
+  INSERT INTO "GuardianAttendanceSettings" ("schoolId", shares, "updatedById", "updatedAt") VALUES (a, false, planner, now() - interval '1 year');
+  PERFORM pg_temp.ut_expect('660o the row names who wrote it, whatever it was sent with',
+    (SELECT concat_ws('/', ("updatedById" = admin)::text, ("updatedAt" > now() - interval '1 minute')::text) FROM "GuardianAttendanceSettings" WHERE "schoolId" = a), 'true/true');
+  PERFORM set_config('request.jwt.claims', json_build_object('sub', subs ->> 'g1')::text, true);
+  PERFORM pg_temp.ut_expect('660o off, the read is empty', pg_temp.o660_seen(p1, today - 500, today), '');
+  PERFORM set_config('request.jwt.claims', json_build_object('sub', subs ->> 'admin')::text, true);
+  UPDATE "GuardianAttendanceSettings" SET shares = true, "updatedById" = planner WHERE "schoolId" = a;
+  UPDATE "GuardianAttendanceSettings" SET "updatedById" = planner WHERE "schoolId" = a;
+  PERFORM pg_temp.ut_expect('660o nor may who switched it be rewritten', (SELECT (shares AND "updatedById" = admin)::text FROM "GuardianAttendanceSettings" WHERE "schoolId" = a), 'true');
+  FOREACH who IN ARRAY ARRAY['planner', 'reader'] LOOP
+    PERFORM set_config('request.jwt.claims', json_build_object('sub', subs ->> who)::text, true);
+    PERFORM pg_temp.ut_expect('660o ' || who || ' reads the choice', (SELECT shares::text FROM "GuardianAttendanceSettings" WHERE "schoolId" = a), 'true');
+    PERFORM pg_temp.ut_expect('660o ... and does not switch it',
+      pg_temp.ut_try(format('UPDATE "GuardianAttendanceSettings" SET shares = false WHERE "schoolId" = %L', a)), '42501');
+  END LOOP;
+  FOREACH who IN ARRAY ARRAY['teacher', 'g1', 'p1', 'admin_b'] LOOP
+    PERFORM set_config('request.jwt.claims', json_build_object('sub', subs ->> who)::text, true);
+    PERFORM pg_temp.ut_expect('660o ' || who || ' reads no choice of the school''s', (SELECT count(*)::text FROM "GuardianAttendanceSettings" WHERE "schoolId" = a), '0');
+  END LOOP;
+
+  -- 3. On: the child's lessons, and no others.
+  PERFORM set_config('request.jwt.claims', json_build_object('sub', subs ->> 'g1')::text, true);
+  PERFORM pg_temp.ut_expect('660o the guardian of the child reads the child''s lessons', pg_temp.o660_seen(p1, today - 500, today), everything);
+  PERFORM pg_temp.ut_expect('660o ... between the days asked', pg_temp.o660_seen(p1, today - 10, today - 9), 'absent:ABSENT:LEAVE unmarked:-:REPORTED');
+  PERFORM pg_temp.ut_expect('660o a pupil of age is answered nothing, the days before the day too', pg_temp.o660_seen(p2, today - 500, today), '');
+  PERFORM pg_temp.ut_expect('660o a pupil of age from tomorrow is answered as ever',
+    (pg_temp.o660_seen(p3, today - 10, today - 9) = 'absent:ABSENT:- unmarked:-:-')::text, 'true');
+  FOREACH who IN ARRAY ARRAY['g2', 'p1', 'teacher', 'admin', 'gb', 'pb'] LOOP
+    PERFORM set_config('request.jwt.claims', json_build_object('sub', subs ->> who)::text, true);
+    PERFORM pg_temp.ut_expect('660o ' || who || ' is answered nothing about the child', pg_temp.o660_seen(p1, today - 500, today), '');
+  END LOOP;
+  PERFORM set_config('request.jwt.claims', '', true);
+  PERFORM pg_temp.ut_expect('660o no login is answered nothing', pg_temp.o660_seen(p1, today - 500, today), '');
+  PERFORM pg_temp.ut_expect('660o ... and has no window', (SELECT count(*)::text FROM app.guardian_attendance_window()), '0');
+
+  -- 4. The retention the school decided, the shortest it has ever had: nothing before it.
+  RESET ROLE;
+  ALTER TABLE "RetentionDecisions" DISABLE TRIGGER "RetentionDecisions_stamped";
+  INSERT INTO "RetentionDecisions" ("schoolId", "dataType", decision, months, reference, "decidedById", "decidedAt")
+  VALUES (a, 'ATTENDANCE', 'PURGE_AFTER', 12, 'o660', admin, now() - interval '2 days'),
+         (a, 'ATTENDANCE', 'PURGE_AFTER', 24, 'o660', admin, now() - interval '1 day');
+  ALTER TABLE "RetentionDecisions" ENABLE TRIGGER "RetentionDecisions_stamped";
+  SET LOCAL ROLE app_authenticated;
+  PERFORM set_config('request.jwt.claims', json_build_object('sub', subs ->> 'g1')::text, true);
+  PERFORM pg_temp.ut_expect('660o the window starts where the retention does',
+    (SELECT kept_from::text FROM app.guardian_attendance_window()), (today - interval '12 months')::date::text);
+  PERFORM pg_temp.ut_expect('660o ... and nothing older is read', pg_temp.o660_seen(p1, today - 500, today), replace(everything, 'ancient:ABSENT:- ', ''));
+
+  -- 5. Switched off again: nothing, at once.
+  PERFORM set_config('request.jwt.claims', json_build_object('sub', subs ->> 'admin')::text, true);
+  UPDATE "GuardianAttendanceSettings" SET shares = false WHERE "schoolId" = a;
+  PERFORM set_config('request.jwt.claims', json_build_object('sub', subs ->> 'g1')::text, true);
+  PERFORM pg_temp.ut_expect('660o switched off, the read is empty', pg_temp.o660_seen(p1, today - 500, today), '');
+
+  -- 6. PostgREST's roles and the service role run neither function, and only the service role reads the table.
+  FOREACH who IN ARRAY ARRAY['authenticated', 'anon', 'service_role'] LOOP
+    RESET ROLE;
+    EXECUTE format('SET LOCAL ROLE %I', who);
+    PERFORM pg_temp.ut_expect('660o ' || who || ' runs neither function',
+      concat_ws('/', pg_temp.ut_try(format('SELECT * FROM app.guardian_child_attendance(%L, %L, %L)', p1, today - 1, today)),
+                     pg_temp.ut_try('SELECT * FROM app.guardian_attendance_window()')),
+      '42501/42501');
+    PERFORM pg_temp.ut_expect('660o ' || who || ' on the table',
+      concat_ws('/', pg_temp.ut_try('SELECT 1 FROM "GuardianAttendanceSettings"'),
+                     pg_temp.ut_try('UPDATE "GuardianAttendanceSettings" SET shares = true')),
+      CASE who WHEN 'service_role' THEN 'ok/42501' ELSE '42501/42501' END);
+  END LOOP;
+  RESET ROLE;
+
+  -- 7. The one who switched it removed: the choice stands, with nobody's name.
+  UPDATE "GuardianAttendanceSettings" SET shares = true WHERE "schoolId" = a;
+  UPDATE "GuardianAttendanceSettings" SET "updatedById" = NULL WHERE "schoolId" = a;
+  PERFORM pg_temp.ut_expect('660o the key''s SET NULL holds', (SELECT concat_ws('/', shares::text, ("updatedById" IS NULL)::text) FROM "GuardianAttendanceSettings" WHERE "schoolId" = a), 'true/true');
+  RAISE NOTICE 'ut 660o: % checks', current_setting('ut.checks');
+END $$;
+ROLLBACK;

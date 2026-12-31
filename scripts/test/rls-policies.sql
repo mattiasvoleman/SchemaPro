@@ -61454,6 +61454,9 @@ INSERT INTO tl_may VALUES
 -- Kommande (20270419090000) was written with the mark: who writes a test or a hand-in is a teacher, or an administrator who teaches. The rule is in the set function
 -- (20270422090000), which app.writes_coming_task asks about one pair.
 INSERT INTO tl_may VALUES ('F', 'app.coming_pairs_written(p_groups uuid[], p_subjects uuid[])');
+-- What a guardian reads of a child's attendance (20270424090000): a lesson nobody marked is "not reported" only when it had a teacher to mark it, and an
+-- administrator who teaches is one.
+INSERT INTO tl_may VALUES ('F', 'app.guardian_child_attendance(p_student uuid, p_from date, p_to date)');
 
 CREATE TEMP TABLE tl_have ON COMMIT DROP AS
 SELECT 'P'::text AS kind, tablename::text || '.' || policyname::text AS name,
@@ -65073,7 +65076,7 @@ BEGIN
 END $$;
 
 -- 510d. The one new function, app.teaches_like(role, mark): what it is (a plain, immutable SQL SELECT the planner inlines, no definer, no path), who may call it
--- (nobody: every function that asks it runs as the owner), who asks it (the five that ask it of a row, and no policy), and that it asks no more than the role.
+-- (nobody: every function that asks it runs as the owner), who asks it (the six that ask it of a row, and no policy), and that it asks no more than the role.
 DO $$
 DECLARE
   f constant regprocedure := 'app.teaches_like("UserRole", boolean)'::regprocedure;
@@ -65091,8 +65094,8 @@ BEGIN
   END IF;
   SELECT string_agg(q.oid::regprocedure::text, ', ' ORDER BY q.oid::regprocedure::text COLLATE "C") INTO askers FROM pg_proc q
    WHERE q.pronamespace IN ('app'::regnamespace, 'public'::regnamespace, 'sign_in'::regnamespace) AND q.prosrc LIKE '%teaches_like%' AND q.oid <> f;
-  IF askers IS DISTINCT FROM 'app.absence_stats_lessons(uuid,date,date,timestamp with time zone), app.absence_watch_digest_plan(uuid,"AbsenceWatchGroup",date,date,date), app.absence_watch_mentees(uuid,date), app.leave_mentors(uuid,uuid,date,date), app.reporting_lessons(uuid,date,date,timestamp with time zone)' THEN
-    RAISE EXCEPTION 'tk 510d: app.teaches_like is asked by % (the five that ask it of a row)', askers;
+  IF askers IS DISTINCT FROM 'app.absence_stats_lessons(uuid,date,date,timestamp with time zone), app.absence_watch_digest_plan(uuid,"AbsenceWatchGroup",date,date,date), app.absence_watch_mentees(uuid,date), app.guardian_child_attendance(uuid,date,date), app.leave_mentors(uuid,uuid,date,date), app.reporting_lessons(uuid,date,date,timestamp with time zone)' THEN
+    RAISE EXCEPTION 'tk 510d: app.teaches_like is asked by % (the six that ask it of a row)', askers;
   END IF;
   IF EXISTS (SELECT 1 FROM pg_policy q WHERE (coalesce(pg_get_expr(q.polqual, q.polrelid), '') || coalesce(pg_get_expr(q.polwithcheck, q.polrelid), '')) LIKE '%teaches_like%') THEN
     RAISE EXCEPTION 'tk 510d: a policy asks app.teaches_like, which only a function that runs as the owner may';
