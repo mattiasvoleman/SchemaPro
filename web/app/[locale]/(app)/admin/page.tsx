@@ -14,13 +14,14 @@ import {
 import { createClient } from "@/utils/supabase/server";
 import { getSession } from "@/lib/auth";
 import { READS_EVERY_PAGE, gateOfPath, profileOpens, profileWrites } from "@/lib/admin-areas";
-import { toDateString } from "@/lib/utils";
+import { schoolToday } from "@/lib/scope-assessment-form";
 import { Link } from "@/i18n/navigation";
 import { Page } from "@/components/layout/page";
 import { PageHeader } from "@/components/layout/page-header";
 import { Card, CardContent } from "@/components/ui/card";
 import { DashboardKpis } from "./dashboard-kpis";
 import { InvitationChannelCard } from "./invitation-channel-card";
+import { TodayBlock } from "./today-block";
 
 export const dynamic = "force-dynamic";
 
@@ -34,8 +35,10 @@ export default async function AdminDashboardPage() {
   // session read again as the login's oldest.
   const supabase = createClient(cookieStore, { school: session?.namedSchool ?? null });
 
-  const today = toDateString(new Date());
-  const weekAgo = toDateString(new Date(Date.now() - 7 * 86_400_000));
+  // The school's own day, not the server's: a server on UTC is on yesterday's date the first hour or two after a Swedish midnight.
+  const timeZone = session?.school?.timezone ?? "Europe/Stockholm";
+  const today = schoolToday(timeZone);
+  const weekAgo = schoolToday(timeZone, new Date(Date.now() - 7 * 86_400_000));
 
   // Pupils, teachers and the week's attendance are the gateway's, asked from
   // the browser (DashboardKpis says why). The tables the läslogg does not
@@ -127,6 +130,9 @@ export default async function AdminDashboardPage() {
         title={t("title")}
         subtitle={t("subtitle", { school: session?.school?.name ?? "" })}
       />
+
+      {/* What waits today, asked of the gateway from the browser (the same reason as the figures below). */}
+      <TodayBlock />
 
       {/* Whether the invitations will arrive (Första veckan utan operatören): for the profiles that invite. */}
       {profileWrites(profile, "PERSONAL") ? <InvitationChannelCard /> : null}

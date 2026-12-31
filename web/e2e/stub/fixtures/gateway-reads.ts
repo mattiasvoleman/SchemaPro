@@ -1,10 +1,12 @@
 import type { AccessLogAnswer } from "../../../app/[locale]/(app)/admin/dataskydd/use-access-log";
+import type { TodayView } from "../../../app/[locale]/(app)/admin/today-block";
 import type { GuardianChild } from "../../../lib/guardian-queries";
 import type { GroupAttendanceRow, GroupMembershipRow, InvitationChannel } from "../../../lib/queries";
 import type { AbsenceReport, AttendanceRecordRow, Person } from "../../../lib/types";
 import { Reply, route, type GatewayContext, type GatewayRoute } from "../gateway-routes";
 import { HUVUDMAN_MEMBER, MULTI_GUARDIAN, TEACHING_ADMIN, type SignedInPerson } from "../sessions";
 import { HUVUDMAN_OF_STUB, HUVUDMAN_READER } from "./gateway-huvudman";
+import { TODAY, thisWeek } from "./calendar";
 import { CALENDAR_LESSONS_WITH_COVER } from "./cover-world";
 import { ABSENCE_REPORTS, ATTENDANCE_RECORDS, GROUP_MEMBERS } from "./school-days";
 import { ALL_PEOPLE, byId, GUARDIAN_LINKS, SCHOOL, SECOND_SCHOOL, STUDENT_LIST, TEACHING_ADMIN_LISTED } from "./world";
@@ -67,6 +69,18 @@ export const readRoutes: GatewayRoute[] = [
   route("GET", "/api/v1/users/invitation-channel", (context): InvitationChannel | Reply => {
     if (context.person?.persona !== "admin") return context.person ? new Reply(403, { message: "Forbidden." }) : unauthorised;
     return { configured: true, smtp: "CUSTOM", perHour: 30 };
+  }),
+
+  // *I dag* on the start page: counts that name nobody. Fixed figures on the stub's own week, so the page's tree is the same every week.
+  route("GET", "/api/v1/today", (context): TodayView | Reply => {
+    if (context.person?.persona !== "admin") return context.person ? new Reply(403, { message: "Forbidden." }) : unauthorised;
+    return {
+      date: TODAY,
+      cover: { today: { lessons: 2, passes: 0 }, next: { date: thisWeek(4), lessons: 1, passes: 0 } },
+      leave: { admin: 1, mentor: 0 },
+      bookings: { rooms: 0, resources: 0 },
+      invitations: { staff: 0, guardians: 3, students: 0 },
+    };
   }),
 
   route("GET", "/api/v1/users/counts", (context) => {

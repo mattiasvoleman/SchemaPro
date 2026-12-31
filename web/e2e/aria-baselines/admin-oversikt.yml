@@ -1,4 +1,25 @@
 - heading "Översikt" [level=1]
+- region "I dag":
+  - heading "I dag" [level=2]
+  - list:
+    - listitem:
+      - text: Lektioner utan beslut
+      - 'link "Lektioner utan beslut: 2 i dag"':
+        - /url: /sv/admin/cover?date=<datum>
+        - text: 2 i dag
+      - 'link "Lektioner utan beslut: 1 på tors <datum>"':
+        - /url: /sv/admin/cover?date=<datum>
+        - text: 1 på tors <datum>
+    - listitem:
+      - text: Ledigheter som väntar
+      - 'link "Ledigheter som väntar: 1 på rektor"':
+        - /url: /sv/admin/leave
+        - text: 1 på rektor
+    - listitem:
+      - text: Inte inbjudna
+      - 'link "Inte inbjudna: 3 vårdnadshavare"':
+        - /url: /sv/admin/people
+        - text: 3 vårdnadshavare
 - region "Snabbåtgärder":
   - heading "Snabbåtgärder" [level=2]
   - list:
