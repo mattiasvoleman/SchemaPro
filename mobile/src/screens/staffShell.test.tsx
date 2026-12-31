@@ -52,6 +52,8 @@ function tabsOnTheBar(role: string | null, teaches: boolean): string[] {
 }
 
 const ALL = ['schedule', 'attendance', 'cover-requests', 'crisis', 'notifications', 'settings'];
+/** Every route of the shell: the bar's, and the ones reached from a screen. */
+const ROUTES = ['schedule', 'attendance', 'cover-requests', 'crisis', 'absence', 'notifications', 'settings'];
 
 describe('the staff shell’s tab bar', () => {
   it('gives a teacher every tab, Vikarie and Larm among them', () => {
@@ -76,7 +78,7 @@ describe('the staff shell’s tab bar', () => {
     });
     const names = tree.root.findAllByType(Tabs.Screen).map((screen) => screen.props.name);
     act(() => tree.unmount());
-    expect(names).toEqual(ALL);
+    expect(names).toEqual(ROUTES);
   });
 
   // Not a persona of this shell: the gate sends them to their own (appGate.homeOf), and if one ever stood here it would have no Larm.

@@ -71,6 +71,14 @@ export function countsGroups(role: string | null, teaches: boolean): boolean {
 }
 
 /**
+ * Who is offered "Jag är sjuk" on the schedule, as the web offers its page of
+ * one's own absence: a teacher, and an administrator who teaches.
+ */
+export function reportsOwnAbsence(role: string | null, teaches: boolean): boolean {
+  return role === 'TEACHER' || (role === 'SCHOOL_ADMIN' && teaches === true);
+}
+
+/**
  * Which of the staff shell's role-bound tabs a person has. Vikarie (cover
  * requests) is a teacher's alone: the gateway refuses every route of it to an
  * administrator, marked or not (SP409: an administrator is never in the
