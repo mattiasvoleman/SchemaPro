@@ -10097,7 +10097,7 @@ Section 650o of `scripts/test/rls-owner-checks.sql`, `src/attendance/attendance.
 
 ### 73.1 The rule
 
-Off for every school until a rektor or a full administrator turns it on, under *Drift › Rapporteringsgrad*. While it is on, a guardian reads, on the web under *Närvaro*, for a linked pupil who is active and not of age: each lesson with its day, times and subject, the mark or none, whether an absence report or a granted leave covers it, the excused and unexcused minutes per day and month and the number of late arrivals. Not shown: the teacher's note, who marked or when, a lesson's note or cancel reason, the lesson log, the teacher, the room, any other pupil, the absence watch's limits.
+Off for every school until a rektor or a full administrator turns it on, under *Drift › Rapporteringsgrad*. While it is on, a guardian reads, on the web under *Närvaro* and in the app under *Barn*, for a linked pupil who is active and not of age: each lesson with its day, times and subject, the mark or none, whether an absence report or a granted leave covers it, the excused and unexcused minutes per day and month and the number of late arrivals. Not shown: the teacher's note, who marked or when, a lesson's note or cancel reason, the lesson log, the teacher, the room, any other pupil, the absence watch's limits.
 
 | What | How |
 | --- | --- |
@@ -10126,6 +10126,8 @@ A guardian gets no new row policy on `AttendanceRecords`: a row policy would giv
 | A teaching group the pupil has left and no pupil is in today | Listed from their first proof to their last | Not listed without a mark: no pupil is on it |
 | A day before the retention cutoff | Not listed | Not listed |
 
+The guardian app's *Barn* tab has *Närvaro för {name}*, which opens a view that is not a tab of its own and shows what the web page shows. It asks `GET /api/v1/family/attendance` with `Cache-Control: no-store`, keeps the answer in memory only, drops it when the view is left or the app goes to the background, and asks again when the view is shown or the app comes to the foreground. An answer in a form the installed app does not know is shown as a failed fetch. No migration and no API change. Tests: `mobile/src/screens/guardian/ChildAttendanceScreen.test.tsx`, `mobile/src/services/childAttendance.test.ts` and `mobile/src/services/childAttendance.contract.test.ts` (the app's types against the gateway's, its words against the web's).
+
 ### 73.2 Migrate before merging
 
 `20270424090000_vardnadshavaren_ser_barnets_franvaro`. Run it **before** the pull request is merged (§20.2): the new API's school export reads the new table. It adds one table, its policies and three functions and writes no row; it can be applied while the running API is up. It takes `SHARE ROW EXCLUSIVE` on `Schools` and `Users`, both at once with `NOWAIT`, tried for 30 seconds. If it stops with *"were not free in 30 s"*, nothing is changed: run `prisma migrate resolve --rolled-back 20270424090000_vardnadshavaren_ser_barnets_franvaro` and then deploy again.
@@ -10136,7 +10138,7 @@ Revert the API and the web. The table and the functions can stay: nothing else r
 
 ### 73.4 What is not done
 
-The app shows no attendance to a guardian (PR 2). A pupil's own read of their attendance is unchanged.
+A pupil's own read of their attendance is unchanged.
 
 Known limits. Nothing keeps a history of teaching groups, so:
 
@@ -10148,3 +10150,37 @@ Known limits. Nothing keeps a history of teaching groups, so:
 ### 73.5 Tests
 
 Sections 660o and 661o of `scripts/test/rls-owner-checks.sql` (660o also sets one week of the guardian's read beside *I dag* and *Rapporteringsgrad* and names every lesson they differ on; 661o has a case for each rule on which lessons were the pupil's), `scripts/test/probe-franvaro-vardnadshavare.ts` (with a pupil for each case where the groups have to be worked out), `src/guardian-attendance/`, `web/e2e/guardian-attendance.smoke.spec.ts` (nothing outside its box at 320 px and double text), `web/app/[locale]/(app)/guardian/attendance/page.test.tsx`, `web/app/[locale]/(app)/admin/reporting-rate/page.test.tsx` and `web/lib/guardian-attendance.contract.test.ts`.
+
+## 75. A queued notice of absence does not go to a guardian once the pupil is of age (N1)
+
+### 75.1 The rule
+
+A mail or a push about a pupil's absence does not go to a guardian if the pupil is of age when it is sent, also when it was written before that day. It covers `ABSENCE_UNREPORTED` and the guardians' `ABSENCE_WATCH_DIGEST`. The digest is held back when **any** child it rests on is of age, since its text counts the children; the guardian still has the notice in the inbox and the page. Where one mail goes to several guardians, only those who may not have it are left out. When somebody is left out, so is a guardian whose address has changed since the mail was planned: the old address cannot be tied to anyone who may have it.
+
+| Where | What holds it |
+| --- | --- |
+| Which notices are held back | `app.outbound_withheld_absence_notices`, a door of the delivery's job: a login is refused (OB403). |
+| When it is asked | When a queued row is planned and again before each packet (`src/notifications/of-age-delivery.ts`). |
+| What a digest rests on | `app.absence_watch_digest` writes the pupils in the guardian's notice (`meta.pupilIds`, the recipient's own children). What it answers the job with does not have them. |
+| An unreported absence | Judged by the pupil it names (`meta.studentId`), also when the guardian's link to that pupil has gone. A guardian who has lost that link and has another pupil of age is not sent it either. |
+| A notice that names no pupil | Held back from a guardian who has a pupil of age. |
+| A pupil who is deleted or pseudonymised | Leaves `meta.pupilIds` in the same transaction, by a trigger on `Users` (`app.notices_forget_pupils`). |
+
+A push that covers two notices goes when the guardian may have either of them, and names that one. Its text was written when the row was planned, so the plural of an unreported absence and of a decided leave request states no number.
+
+A mail packet that somebody has dropped out of keeps its idempotency key. Had a first attempt reached the provider after all, the changed content under the key is refused (409) and the packet counted as failed, so nobody gets it twice.
+
+### 75.2 Migrate before merging
+
+`20270426090000_ett_koat_besked_om_franvaro_gar_inte_till_vardnadshavaren_efter_18_arsdagen`. Run it **before** the pull request is merged (§20.2): the new API calls the new function, and without it a queued row with a notice of absence to a guardian is not sent but handed back to be tried again. The API that runs notices nothing. It writes no row.
+
+It adds two triggers on `Users` and so takes `SHARE ROW EXCLUSIVE` on that table, first in the file, with `NOWAIT`, tried for 30 seconds: reads go on, and writes to `Users` wait while the file runs. If it stops with *"Users was not free in 30 s"*, nothing is changed. It also changes `app.absence_watch_digest` in two named places of the text in the database, and stops without changing anything if either is missing. After either stop, run `prisma migrate resolve --rolled-back 20270426090000_ett_koat_besked_om_franvaro_gar_inte_till_vardnadshavaren_efter_18_arsdagen` and then deploy again.
+
+### 75.3 Rollback
+
+Revert the API. The function, the triggers and the ids in the notices can stay.
+
+### 75.4 Tests
+
+`src/notifications/of-age-delivery.spec.ts`, `src/notifications/leave-delivery.spec.ts`, section 680o of `scripts/test/rls-owner-checks.sql`, the job doors in `scripts/test/rls-policies.sql` and check (d) of `scripts/test/probe-utkorg.ts`.
+

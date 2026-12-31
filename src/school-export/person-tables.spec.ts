@@ -1,5 +1,6 @@
 import { Prisma } from '@prisma/client';
 import { STUDENT_BELOW, STUDENT_KEYS } from '../common/removal-inventory';
+import { NOTISER } from './data-files';
 import { ACCOUNT_KINDS, NAMED_IN_JSON, NOT_A_USER, SUBJECT_ACCESS, WITHOUT_KEY, WITHOUT_SCHOOL_COLUMN, cellOf, emptyForeignCells, emptyPupilPart, excludedTables, inventoriedTables, narrowToPersons, readTable, tableFiles, type CellRules } from './person-tables';
 
 /**
@@ -22,9 +23,17 @@ describe('the registerutdrag decides every table the removal inventory names', (
   });
 
   it('dumps every table that names a person only in json by those json columns, narrowed to the person (g431 uppföljning 2)', () => {
-    expect(Object.keys(NAMED_IN_JSON)).toEqual(['CalendarLessons', 'ScheduleCandidates']);
+    expect(Object.keys(NAMED_IN_JSON)).toEqual(['CalendarLessons', 'Notifications', 'ScheduleCandidates']);
     for (const [table, columns] of Object.entries(NAMED_IN_JSON)) {
       const decision = SUBJECT_ACCESS[table];
+      // Notifications has its recipient in a column: a data file writes it, and its meta with it.
+      if (table === 'Notifications') {
+        expect(decision).toEqual({ covered: NOTISER.path });
+        expect(NOTISER.source).toBe(table);
+        expect(NOTISER.columns.find((column) => column.name === 'innehall')!.doc).toContain('pupilIds');
+        expect(columns).toEqual(['meta']);
+        continue;
+      }
       expect(decision && 'dump' in decision).toBe(true);
       const dumped = (decision as { dump: { columns: readonly string[]; inside?: readonly string[] } }).dump;
       // No person column and no key: the json is the only way the person is in a row, and every column listed is read.
