@@ -105,7 +105,7 @@ export function GuardianHomeScreen(): React.JSX.Element {
   const router = useRouter();
   // A child of age applies for their own leave: no way there from their report.
   const mayApplyForLeave = children.some((child) => child.id === selectedChild && !child.ofAge);
-  // Also a child of age: the screen says why it shows nothing. A pupil who has left is still a link, and the gateway answers nothing about them.
+  // Also a child of age: the screen says why it shows nothing. Not a pupil who has left, about whom the gateway answers nothing.
   const attendanceOf = children.find((child) => child.id === selectedChild && child.isActive);
   const toLeave = useCallback(() => router.push('/(guardian)/leave'), [router]);
 
