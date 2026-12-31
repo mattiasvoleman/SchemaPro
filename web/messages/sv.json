@@ -14797,5 +14797,87 @@
     "limitHint": "Lämna tomt för ingen varning.",
     "limitRange": "Ett heltal från {min, number} till {max, number}, eller tomt.",
     "limitSaved": "Gränsen sparad"
+  },
+  "childAttendance": {
+    "title": "Närvaro",
+    "subtitle": "Ditt barns närvaro under läsåret, när skolan visar den.",
+    "childLabel": "Välj barn",
+    "retry": "Försök igen",
+    "loadFailed": "Närvaron kunde inte hämtas",
+    "loadFailedHint": "Ingenting visas förrän den har hämtats.",
+    "childrenFailed": "Barnen kunde inte hämtas",
+    "noChildren": {
+      "title": "Inga barn att visa",
+      "body": "Kontakta skolan om ett barn saknas."
+    },
+    "notShared": {
+      "title": "Skolan visar inte närvaron här",
+      "body": "Kontakta skolan om du vill veta hur det har sett ut för {name}."
+    },
+    "ofAge": {
+      "title": "{name} är myndig",
+      "body": "Närvaron visas inte längre för vårdnadshavare, inte heller för tidigare dagar."
+    },
+    "noYear": {
+      "title": "Inget läsår att visa",
+      "body": "Närvaron visas när skolans läsår har börjat."
+    },
+    "empty": {
+      "title": "Inga lektioner att visa",
+      "body": "Här syns lektionerna för {name} när de är slut."
+    },
+    "year": "Läsåret {year}: {from} – {to}",
+    "retention": "Det som är äldre än {date} visas inte. Skolan har bestämt hur länge närvaro sparas.",
+    "knownNote": "Här visas de lektioner vi vet hörde till barnet. Äldre lektioner i en undervisningsgrupp kan saknas, och räknas då inte.",
+    "lateNote": "Sena ankomster räknas inte i minuterna här. Skolan kan räkna dem.",
+    "wrongNote": "Stämmer något inte, kontakta skolan. Det skolan rättar syns här.",
+    "lessons": "Visa lektionerna i {month}",
+    "sums": {
+      "excused": "Giltig frånvaro",
+      "unexcused": "Ogiltig frånvaro",
+      "late": "Sena ankomster",
+      "minutes": "{minutes} min"
+    },
+    "daySums": "Giltig {excused} min, ogiltig {unexcused} min",
+    "mark": {
+      "ABSENT": "Ogiltig frånvaro",
+      "EXCUSED": "Giltig frånvaro",
+      "LATE": "Sen ankomst",
+      "NOT_REPORTED": "Inte rapporterad",
+      "NOT_REPORTED_YET": "Inte rapporterad än"
+    },
+    "cover": {
+      "REPORTED": "Anmäld",
+      "LEAVE": "Beviljad ledighet"
+    },
+    "basis": {
+      "nothingYet": "Inga lektioner att räkna än.",
+      "noAbsence": "Ingen rapporterad frånvaro.",
+      "unreported": "{lessons, plural, one {Lektionen är inte rapporterad.} other {{unreported, plural, one {# av {lessons} lektioner är inte rapporterad.} other {# av {lessons} lektioner är inte rapporterade.}}}}",
+      "allReported": "{lessons, plural, one {Lektionen är rapporterad.} other {Alla # lektioner är rapporterade.}}",
+      "noSum": "Ingen summa visas, eftersom för många lektioner inte är rapporterade."
+    }
+  },
+  "guardianAttendance": {
+    "title": "Vårdnadshavarnas insyn i närvaron",
+    "body": "När det är på ser vårdnadshavare sina omyndiga barns frånvaro, sena ankomster och lektioner utan rapport under läsåret. Lärarens anteckningar visas inte.",
+    "state": "Läge:",
+    "shown": "Visas för vårdnadshavare",
+    "notShown": "Visas inte",
+    "changed": "Senast ändrat {when}.",
+    "wholeYear": "Det gäller hela läsåret, också dagarna före att det slås på.",
+    "unreportedSeen": "Vårdnadshavare ser också lektioner som ingen har rapporterat, och lektioner där närvaron är sparad utan deras barn.",
+    "ofAgeNote": "En elev utan datumet Myndig från räknas som omyndig, och elevens närvaro visas för vårdnadshavaren.",
+    "lastWeek": "{count, plural, =0 {Alla avslutade lektioner de senaste sju dagarna har närvaro.} one {# avslutad lektion de senaste sju dagarna har ingen närvaro.} other {# avslutade lektioner de senaste sju dagarna har ingen närvaro.}}",
+    "show": "Visa för vårdnadshavare",
+    "stop": "Sluta visa",
+    "confirmShowTitle": "Visa närvaron för vårdnadshavare?",
+    "confirmStopTitle": "Sluta visa närvaron?",
+    "confirmStopBody": "Vårdnadshavare ser inte längre sina barns närvaro.",
+    "savedShown": "Närvaron visas för vårdnadshavare",
+    "savedStopped": "Närvaron visas inte längre",
+    "decidedByRektor": "Rektor eller full administratör slår på och av det.",
+    "loadFailed": "Inställningen kunde inte hämtas",
+    "loadFailedHint": "Försök ladda om sidan."
   }
 }

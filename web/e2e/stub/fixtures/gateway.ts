@@ -12,6 +12,7 @@ import { classTeachersRoutes } from "./gateway-class-teachers";
 import { coverRoutes } from "./gateway-cover";
 import { crisisRoutes } from "./gateway-crisis";
 import { familyRoutes } from "./gateway-family";
+import { guardianAttendanceRoutes } from "./gateway-guardian-attendance";
 import { huvudmanRoutes } from "./gateway-huvudman";
 import { leaveRoutes } from "./gateway-leave";
 import { lessonJudgeRoutes } from "./gateway-lesson-judge";
@@ -48,6 +49,7 @@ export const ROUTE_FILES: Array<{ file: string; routes: GatewayRoute[] }> = [
   { file: "gateway-cover.ts", routes: coverRoutes },
   { file: "gateway-misc.ts", routes: miscRoutes },
   { file: "gateway-family.ts", routes: familyRoutes },
+  { file: "gateway-guardian-attendance.ts", routes: guardianAttendanceRoutes },
   { file: "gateway-public.ts", routes: publicRoutes },
   { file: "gateway-reads.ts", routes: readRoutes },
   { file: "gateway-leave.ts", routes: leaveRoutes },

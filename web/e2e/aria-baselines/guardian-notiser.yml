@@ -8,6 +8,9 @@
         - link "Mina barn":
           - /url: /sv/guardian
       - listitem:
+        - link "Närvaro":
+          - /url: /sv/guardian/attendance
+      - listitem:
         - link "Frånvarobevakning":
           - /url: /sv/guardian/absence-watch
       - listitem:
