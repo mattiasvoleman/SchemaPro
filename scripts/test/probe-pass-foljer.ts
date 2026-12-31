@@ -58,7 +58,7 @@
 //   pf-M11 en återställning till den plats passet redan står på tömmer märkningen
 //   pf-M12 ett pass som står kvar vid en återställning håller sin dag mot lektionens andra (tvillingen)
 //   pf-M13..M19 ett flyttat pass hör till den dag det flyttades från: publicerad del, veckans tvilling, utläggningen och halvan av en delad lektion
-//   pf-M20..M27 samma regel där granskningen fann hål: brickan, en borttagen lektion, en ursprungsdag som passerat (delning, sista dag, väntande pass), en halvas utanför-datum,
+//   pf-M20..M28 samma regel där granskningen fann hål: brickan, en borttagen lektion, en ursprungsdag som passerat (delning, sista dag, väntande pass), en halvas utanför-datum,
 //         ett inställt besök och sammanslagningen
 //   pf-A  en vikarie som själv blir sjuk: allt ångrat ger lektionens lärare, vem som än ersatte hen och vad hens par än beslutades som. Beslutar man något annat går vikarien ur
 //         passet med beskedet om indraget vikariat, om inte ett annat beslut nämner hen. Också när en överlämning gör en vikarie mitt i kedjan ordinarie (i utkast efter nästa publicering)
@@ -1440,6 +1440,17 @@ async function scenarios(services: Services, mode: Mode): Promise<void> {
       await owner.masterLesson.update({ where: { id: s.ids[0]! }, data: { trayRows: { weeks: [] } } });
       await s.publish();
       await services.drafts.switchMode('DIRECT', s.admin);
+    });
+
+    await check(`${mode} pf-M28: brickan avgör efter dagen som styr raden också framåt: ett pass flyttat ut ur delen som publiceras, från en dag i den, tas med de andra`, async () => {
+      const s = await aroundToday('m28');
+      const r = await rooms(s);
+      // Week 8's pass stands in week 5, before the part from week 7: its day is still week 8's (g850b, M11).
+      const pass = await moveIn(s, AROUND_TODAY, 8, 5, 2);
+      await services.masters.update(s.ids[0]!, { isParked: true } as never, s.admin);
+      await owner.masterLesson.update({ where: { id: s.ids[0]! }, data: { trayRows: { weeks: [] } } });
+      await publishFrom(s, today(1, 7));
+      assert.equal(await stands(s, r, pass), null);
     });
 
     await check(`${mode} pf-M21: en borttagen lektions rader följer dagen som styr dem när bara en del av året publiceras`, async () => {
