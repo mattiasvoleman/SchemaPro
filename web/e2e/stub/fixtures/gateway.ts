@@ -17,6 +17,7 @@ import { leaveRoutes } from "./gateway-leave";
 import { lessonJudgeRoutes } from "./gateway-lesson-judge";
 import { possibleTimesRoutes } from "./gateway-possible-times";
 import { lessonLogRoutes } from "./gateway-lesson-logs";
+import { comingRoutes } from "./gateway-coming";
 import { lessonMoveRoutes } from "./gateway-lesson-moves";
 import { personProtectionRoutes } from "./gateway-person-protections";
 import { schoolBreakRoutes } from "./gateway-school-breaks";
@@ -53,6 +54,7 @@ export const ROUTE_FILES: Array<{ file: string; routes: GatewayRoute[] }> = [
   { file: "gateway-roles.ts", routes: roleRoutes },
   { file: "gateway-candidates.ts", routes: candidateRoutes },
   { file: "gateway-lesson-logs.ts", routes: lessonLogRoutes },
+  { file: "gateway-coming.ts", routes: comingRoutes },
   { file: "gateway-lesson-moves.ts", routes: lessonMoveRoutes },
   { file: "gateway-person-protections.ts", routes: personProtectionRoutes },
   { file: "gateway-school-breaks.ts", routes: schoolBreakRoutes },

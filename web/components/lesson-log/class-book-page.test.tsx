@@ -32,6 +32,10 @@ vi.mock("@/i18n/navigation", () => ({
   useRouter: () => ({ replace: nav.replace, push: vi.fn() }),
   Link: ({ href, children }: { href: string; children: React.ReactNode }) => <a href={href}>{children}</a>,
 }));
+// The dialog's own behaviour is its tests'; here, what the klassbok opens it on.
+vi.mock("@/components/coming/coming-task-dialog", () => ({
+  ComingTaskDialog: ({ draft }: { draft: { groupId: string } }) => <div role="dialog">grupp {draft.groupId}</div>,
+}));
 vi.mock("@/lib/queries", () => ({
   useActiveYear: () => ({ activeYear: { id: "y-now", isActive: true } }),
   useGroups: () => ({
@@ -130,6 +134,15 @@ describe("the klassbok", () => {
     expect(screen.getByRole("region", { name: /tisdag 20 oktober/i })).toBeInTheDocument();
     // A teacher removes nothing here.
     expect(screen.queryByRole("button", { name: /^Ta bort/ })).not.toBeInTheDocument();
+  });
+
+  it("opens a new test or hand-in on the klassbok's class, behind drift", async () => {
+    const user = userEvent.setup();
+    renderBook();
+    const add = await screen.findByRole("button", { name: "Lägg in prov eller inlämning" });
+    expect(add).toHaveAttribute("data-writes", "DRIFT");
+    await user.click(add);
+    expect(await screen.findByRole("dialog")).toHaveTextContent("grupp g-7a");
   });
 
   it("offers this year's classes and teaching groups, and remembers a new choice in the URL", async () => {

@@ -1,7 +1,5 @@
 import { BadRequestException, ConflictException, ForbiddenException, Injectable, NotFoundException } from '@nestjs/common';
 import { Prisma, type PrismaClient } from '@prisma/client';
-import { profileWrites } from '../auth/admin-areas';
-import { Role } from '../auth/enums/role.enum';
 import type { AuthenticatedUser } from '../auth/interfaces/authenticated-user.interface';
 import {
   COMING_DATE_INVALID,
@@ -22,7 +20,7 @@ import { asDay, dayDate, isoWeekOf, localDateOf, schoolTimezone, shiftDay } from
 import { PrismaService } from '../database/prisma.service';
 import { isRealDay } from '../family/family-schedule.service';
 import { assertRange } from '../lesson-log/lesson-log.service';
-import { COMING_MAX_DAYS, laidExams, schoolToday } from './coming-reads';
+import { COMING_MAX_DAYS, comingWrites, laidExams, schoolToday } from './coming-reads';
 import { comingWarning, weeklyLimit, type ComingWarning } from './coming-warning';
 import {
   COMING_DETAILS_MAX,
@@ -69,6 +67,8 @@ export interface StaffComingItem {
   cancelled: boolean;
   /** A task the caller may change. */
   mayEdit: boolean;
+  /** A task the caller may change and that was made today: it may still be removed. */
+  mayRemove: boolean;
   /** Who wrote it last; null for an exam, and when that person is gone. */
   writtenBy: string | null;
   /** A task's, to send back as `basis`. */
@@ -100,6 +100,13 @@ export interface ComingAdvice {
   warning: ComingWarning | null;
   /** The calendar reaches that week and the group has no lesson in the subject that day. */
   noLesson: boolean;
+  /** The exams laid in the schedule for the group in the subject that day. A task about the same one would be listed and counted twice; nothing is merged. */
+  plannedExams: { name: string; start: string; end: string }[];
+}
+
+/** GET /coming/warning: the advice, and whether the caller may write such a task at all, said before anything is typed. */
+export interface ComingWarningAnswer extends ComingAdvice {
+  mayWrite: boolean;
 }
 
 export interface ComingTaskAnswer extends ComingAdvice {
@@ -165,7 +172,8 @@ export class ComingService {
     // No user id is asked for: the huvudman's reader has none and reads what a läsare reads (20261212090000).
     const schoolId = requireSchoolId(user);
     return this.prisma.withRls(user, async (tx) => {
-      const today = await schoolToday(tx, await schoolTimezone(tx, schoolId));
+      const timezone = await schoolTimezone(tx, schoolId);
+      const today = await schoolToday(tx, timezone);
       const from = query.from ?? today;
       if (query.from !== undefined) assertRealDay(query.from);
       const to = query.to ?? shiftDay(from, DEFAULT_DAYS - 1);
@@ -230,7 +238,7 @@ export class ComingService {
             })) ?? []);
       const groupName = new Map(examGroups.map((group) => [group.id, group.name]));
       const subjectOf = new Map(examSubjects.map((subject) => [subject.id, subject]));
-      const mayEdit = await this.writes(tx, user, tasks);
+      const mayEdit = await comingWrites(tx, user, tasks);
       const inSwedish = new Intl.Collator('sv', { numeric: true }).compare;
 
       const items: StaffComingItem[] = [
@@ -249,6 +257,7 @@ export class ComingService {
           end: null,
           cancelled: task.cancelledAt !== null,
           mayEdit: mayEdit(task.studentGroupId, task.subjectId),
+          mayRemove: mayEdit(task.studentGroupId, task.subjectId) && localDateOf(task.createdAt, timezone) === today,
           writtenBy: nameOf(task.updatedBy),
           updatedAt: task.updatedAt.toISOString(),
         })),
@@ -267,6 +276,7 @@ export class ComingService {
           end: null,
           cancelled: false,
           mayEdit: false,
+          mayRemove: false,
           writtenBy: nameOf(log.writtenBy),
           updatedAt: null,
         })),
@@ -285,6 +295,7 @@ export class ComingService {
           end: exam.end,
           cancelled: false,
           mayEdit: false,
+          mayRemove: false,
           writtenBy: null,
           updatedAt: null,
         })),
@@ -302,12 +313,14 @@ export class ComingService {
   }
 
   /** GET /coming/warning: what a task of this group, subject and day would be told, before it is saved. */
-  async advise(query: ComingWarningQueryDto, user: AuthenticatedUser): Promise<ComingAdvice> {
+  async advise(query: ComingWarningQueryDto, user: AuthenticatedUser): Promise<ComingWarningAnswer> {
     const schoolId = requireSchoolId(user);
     assertRealDay(query.date);
     return this.prisma.withRls(user, async (tx) => {
       await this.groupAndSubject(tx, schoolId, query.groupId, query.subjectId);
-      return this.advice(tx, schoolId, query.groupId, query.subjectId, query.date, query.taskId);
+      const may = await comingWrites(tx, user, [{ studentGroupId: query.groupId, subjectId: query.subjectId }]);
+      const advice = await this.advice(tx, schoolId, query.groupId, query.subjectId, query.date, query.taskId);
+      return { ...advice, mayWrite: may(query.groupId, query.subjectId) };
     });
   }
 
@@ -406,30 +419,8 @@ export class ComingService {
     });
   }
 
-  /**
-   * Which of these (group, subject) pairs the caller writes. An administrator who writes DRIFT writes all; a teacher, and an administrator who teaches, what app.writes_coming_task says,
-   * asked once for all the pairs.
-   */
-  private async writes(
-    tx: PrismaClient,
-    user: AuthenticatedUser,
-    rows: readonly { studentGroupId: string; subjectId: string }[],
-  ): Promise<(groupId: string, subjectId: string) => boolean> {
-    if (user.role === Role.SCHOOL_ADMIN && profileWrites(user.adminProfile, 'DRIFT')) return () => true;
-    const pairs = [...new Map(rows.map((row) => [`${row.studentGroupId} ${row.subjectId}`, row])).values()];
-    if (pairs.length === 0) return () => false;
-    const groups = pairs.map((pair) => pair.studentGroupId);
-    const subjects = pairs.map((pair) => pair.subjectId);
-    const answers =
-      (await tx.$queryRaw<{ groupId: string; subjectId: string; may: boolean }[]>(Prisma.sql`
-        SELECT t.g::text AS "groupId", t.s::text AS "subjectId", app.writes_coming_task(t.g, t.s) AS "may"
-          FROM unnest(${groups}::uuid[], ${subjects}::uuid[]) AS t(g, s)`)) ?? [];
-    const may = new Set(answers.filter((answer) => answer.may === true).map((answer) => `${answer.groupId} ${answer.subjectId}`));
-    return (groupId, subjectId) => may.has(`${groupId} ${subjectId}`);
-  }
-
   private async assertWrites(tx: PrismaClient, user: AuthenticatedUser, studentGroupId: string, subjectId: string): Promise<void> {
-    const may = await this.writes(tx, user, [{ studentGroupId, subjectId }]);
+    const may = await comingWrites(tx, user, [{ studentGroupId, subjectId }]);
     if (!may(studentGroupId, subjectId)) {
       throw new ForbiddenException({
         message: 'Prov och inlämningar läggs in av den som undervisar gruppen i ämnet, av klassläraren eller av en administratör.',
@@ -474,20 +465,30 @@ export class ComingService {
     date: string,
     taskId?: string,
   ): Promise<ComingAdvice> {
+    const groupIds = await this.relatedGroups(tx, schoolId, groupId);
+    const warning = await comingWarning(tx, { schoolId, groupId, subjectId, date, ...(taskId ? { taskId } : {}) });
+    const exams = await laidExams(tx, date, date);
     return {
-      warning: await comingWarning(tx, { schoolId, groupId, subjectId, date, ...(taskId ? { taskId } : {}) }),
-      noLesson: await this.noLesson(tx, schoolId, groupId, subjectId, date),
+      warning,
+      noLesson: await this.noLesson(tx, schoolId, groupIds, subjectId, date),
+      plannedExams: exams
+        .filter((exam) => exam.subjectId === subjectId && exam.groupIds.some((id) => groupIds.includes(id)))
+        .map(({ name, start, end }) => ({ name, start, end })),
     };
   }
 
-  /** The group's lessons of that week, its class's and its halves' too. A week with none at all says nothing: the calendar is not published that far. */
-  private async noLesson(tx: PrismaClient, schoolId: string, groupId: string, subjectId: string, date: string): Promise<boolean> {
+  /** The group, its class when it is a half, and its halves: whose lessons and exams its pupils sit. */
+  private async relatedGroups(tx: PrismaClient, schoolId: string, groupId: string): Promise<string[]> {
     const own = await tx.studentGroup.findFirst({ where: { id: groupId, schoolId }, select: { halfOfId: true } });
     const related = await tx.studentGroup.findMany({
       where: { schoolId, OR: [{ id: groupId }, { halfOfId: groupId }, ...(own?.halfOfId ? [{ id: own.halfOfId }] : [])] },
       select: { id: true },
     });
-    const ids = related.map((group) => group.id);
+    return related.map((group) => group.id);
+  }
+
+  /** The related groups' lessons of that week. A week with none at all says nothing: the calendar is not published that far. */
+  private async noLesson(tx: PrismaClient, schoolId: string, ids: string[], subjectId: string, date: string): Promise<boolean> {
     const week = isoWeekOf(date);
     const lessons = await tx.calendarLesson.findMany({
       where: {
@@ -507,7 +508,7 @@ export class ComingService {
     const advice =
       row.cancelledAt === null
         ? await this.advice(tx, schoolId, row.studentGroupId, row.subjectId, date, row.id)
-        : { warning: null, noLesson: false };
+        : { warning: null, noLesson: false, plannedExams: [] };
     return {
       task: {
         id: row.id,

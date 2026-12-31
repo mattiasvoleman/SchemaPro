@@ -11,6 +11,8 @@ import { YEAR } from "./stub/fixtures/world";
 const PAGES = [
   { url: "/admin/analysis", persona: "admin", wide: "tablist" },
   { url: "/admin/timplan", persona: "admin", wide: "table" },
+  { url: "/admin/kommande", persona: "admin", wide: "list" },
+  { url: "/teacher/kommande", persona: "teacher", wide: "list" },
   { url: `/teacher/tjanst/uppdragsbeskrivning?year=${YEAR.id}`, persona: "teacher", wide: "table" },
 ] as const;
 

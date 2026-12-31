@@ -155,30 +155,30 @@ export async function lessonLogChecks(owner: Client, api: PrismaService, marker:
       assert.equal(note.note?.body, 'Planeringen ligger i lärplattformen.');
 
       const asSubstitute = await logs.lesson(own, substitute);
-      assert.deepEqual([asSubstitute.role, asSubstitute.may], ['SUBSTITUTE', { writeLog: true, readNote: true, writeNote: false }]);
+      assert.deepEqual([asSubstitute.role, asSubstitute.may], ['SUBSTITUTE', { writeLog: true, readNote: true, writeNote: false, addComing: false }]);
       assert.equal(asSubstitute.note?.body, 'Planeringen ligger i lärplattformen.');
       assert.equal(asSubstitute.lesson.start, '08:00');
       const byTheSubstitute = await logs.putLog(own, { topic: 'Bråk', homework: 'Uppgift 4.1–4.3', basis: first.log!.updatedAt }, substitute);
       assert.equal(byTheSubstitute.log?.writtenBy, 'Bo Probe');
       await assert.rejects(logs.putNote(own, { body: 'Tack!' }, substitute), ForbiddenException);
 
-      // A co-teacher (ASSISTANT) is one of the lesson's own teachers: reads and writes the note.
+      // A co-teacher (ASSISTANT) is one of the lesson's own teachers: reads and writes the note, and may add a test or a hand-in (the coming lesson makes the group and subject theirs).
       const asCoTeacher = await logs.lesson(own, coTeacher);
-      assert.deepEqual([asCoTeacher.role, asCoTeacher.may], ['REGULAR', { writeLog: true, readNote: true, writeNote: true }]);
+      assert.deepEqual([asCoTeacher.role, asCoTeacher.may], ['REGULAR', { writeLog: true, readNote: true, writeNote: true, addComing: true }]);
       const byTheCoTeacher = await logs.putNote(own, { body: 'Planeringen ligger i lärplattformen.', basis: asCoTeacher.note!.updatedAt }, coTeacher);
       assert.equal(byTheCoTeacher.note?.writtenBy, 'Dag Probe');
 
       const asColleague = await logs.lesson(own, colleague);
-      assert.deepEqual([asColleague.role, asColleague.may, asColleague.note], ['COLLEAGUE', { writeLog: false, readNote: false, writeNote: false }, null]);
+      assert.deepEqual([asColleague.role, asColleague.may, asColleague.note], ['COLLEAGUE', { writeLog: false, readNote: false, writeNote: false, addComing: false }, null]);
       assert.equal(asColleague.log?.homework, 'Uppgift 4.1–4.3');
       await assert.rejects(logs.putLog(own, { topic: 'x' }, colleague), ForbiddenException);
 
       // No administrator reads the note or writes one: the läsare no more than
       // the one who writes drift, and the table itself is empty to them.
       const asReader = await logs.lesson(own, reader);
-      assert.deepEqual([asReader.role, asReader.may, asReader.note], ['ADMIN', { writeLog: false, readNote: false, writeNote: false }, null]);
+      assert.deepEqual([asReader.role, asReader.may, asReader.note], ['ADMIN', { writeLog: false, readNote: false, writeNote: false, addComing: false }, null]);
       const asAdmin = await logs.lesson(own, admin);
-      assert.deepEqual([asAdmin.role, asAdmin.may, asAdmin.note], ['ADMIN', { writeLog: true, readNote: false, writeNote: false }, null]);
+      assert.deepEqual([asAdmin.role, asAdmin.may, asAdmin.note], ['ADMIN', { writeLog: true, readNote: false, writeNote: false, addComing: true }, null]);
       for (const caller of [admin, reader]) {
         await assert.rejects(logs.putNote(own, { body: 'Från expeditionen' }, caller), ForbiddenException);
         const seen = await api.withRls(caller, (tx) => (tx as unknown as PrismaClient).lessonSubstituteNote.findMany({ select: { body: true } }));

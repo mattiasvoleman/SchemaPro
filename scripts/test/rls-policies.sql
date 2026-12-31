@@ -61443,8 +61443,9 @@ INSERT INTO tl_may VALUES
   ('F', 'app.absence_watch_is_mentor_of(p_student uuid)'),
   ('F', 'app.ack_mentee_ids()'),
   ('F', 'app.lesson_move_is_mentor(p_student uuid, p_on date)');
--- Kommande (20270419090000) was written with the mark: who writes a test or a hand-in is a teacher, or an administrator who teaches.
-INSERT INTO tl_may VALUES ('F', 'app.writes_coming_task(p_group uuid, p_subject uuid)');
+-- Kommande (20270419090000) was written with the mark: who writes a test or a hand-in is a teacher, or an administrator who teaches. The rule is in the set function
+-- (20270422090000), which app.writes_coming_task asks about one pair.
+INSERT INTO tl_may VALUES ('F', 'app.coming_pairs_written(p_groups uuid[], p_subjects uuid[])');
 
 CREATE TEMP TABLE tl_have ON COMMIT DROP AS
 SELECT 'P'::text AS kind, tablename::text || '.' || policyname::text AS name,
@@ -73206,6 +73207,8 @@ ROLLBACK;
 --   * createdById stays the first writer's, whatever another one sends;
 --   * app.coming_exams shows a laid exam only while its booking is approved,
 --     its activity stands and its batch is not reversed;
+--   * app.coming_pairs_written answers many pairs in one call with the same
+--     rule, each pair once, and none for who does not write;
 --   * an administrator who does not write DRIFT, and another school, are
 --     refused; a removed writer leaves the two columns empty, unstamped.
 -- ---------------------------------------------------------------------------
@@ -73214,6 +73217,14 @@ BEGIN;
 SELECT set_config('vo.checks', '0', true);
 CREATE FUNCTION pg_temp.k630_seen() RETURNS text LANGUAGE sql AS $f$
   SELECT coalesce(string_agg(replace(title, 'k630 ', ''), ',' ORDER BY title), '-') FROM "ComingTasks" WHERE title LIKE 'k630 %';
+$f$;
+-- What one call answers of all the pairs at once, one of them asked twice and one of a group that does not exist.
+CREATE FUNCTION pg_temp.k630_written(p_a uuid, p_b uuid, p_half uuid, p_subject uuid, p_other uuid) RETURNS text LANGUAGE sql AS $f$
+  SELECT coalesce(string_agg(x.label, ',' ORDER BY x.label COLLATE "C"), '-')
+    FROM (SELECT replace(g.name, 'k630 ', '') || CASE WHEN w."subjectId" = p_other THEN ' bild' ELSE '' END AS label
+            FROM app.coming_pairs_written(ARRAY[p_a, p_a, p_b, p_half, p_half, p_a, gen_random_uuid()],
+                                          ARRAY[p_subject, p_other, p_subject, p_subject, p_other, p_subject, p_subject]) w
+            JOIN "StudentGroups" g ON g.id = w."groupId") x;
 $f$;
 CREATE FUNCTION pg_temp.k630_user(p_school uuid, p_name text, p_role text, p_class uuid DEFAULT NULL) RETURNS jsonb LANGUAGE plpgsql AS $f$
 DECLARE
@@ -73390,6 +73401,29 @@ BEGIN
   LOOP
     PERFORM pg_temp.vo_as(who.sub);
     PERFORM pg_temp.vo_case('630 writes: ' || who.label, pg_temp.k630_task(s, y, who.grp, who.sj, 'k630 skriven'), who.wanted);
+  END LOOP;
+
+  FOR who IN
+    SELECT * FROM (VALUES
+      ('the post''s teacher', post ->> 'sub', 'A,A:1'),
+      ('the co-teacher', co ->> 'sub', 'A,A:1'),
+      ('the share', sharer ->> 'sub', 'A,A:1'),
+      ('the klasslärare', klass ->> 'sub', 'A,A bild,A:1,A:1 bild'),
+      ('the klasslärare of B', gone ->> 'sub', 'B'),
+      ('the coming lesson', successor ->> 'sub', 'A,A:1'),
+      ('the lesson today', on_today ->> 'sub', 'A,A:1'),
+      ('a shared lesson', shared ->> 'sub', 'A,A:1,B'),
+      ('a teacher without it', plain ->> 'sub', '-'),
+      ('the substitute', vik ->> 'sub', '-'),
+      ('the invigilator', invigilator ->> 'sub', '-'),
+      ('lessons all past', ended ->> 'sub', '-'),
+      ('a pupil', minor ->> 'sub', '-'),
+      ('the läsare', reader, '-'),
+      ('another school', elsewhere, '-')
+    ) AS r(label, sub, wanted)
+  LOOP
+    PERFORM pg_temp.vo_as(who.sub);
+    PERFORM pg_temp.vo_expect('630 all pairs at once: ' || who.label, pg_temp.k630_written(a, b, half, subj, other_subj), who.wanted);
   END LOOP;
 
   PERFORM pg_temp.vo_as(post ->> 'sub');

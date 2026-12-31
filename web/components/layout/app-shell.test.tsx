@@ -339,6 +339,8 @@ describe("AppShell navigation", () => {
       "nav.meals",
       "nav.checklists",
       "nav.classBook",
+      // Kommande prov och inlämningar.
+      "nav.coming",
     ]);
 
     // Översikt first and Integrationer last, each in a group without a label;

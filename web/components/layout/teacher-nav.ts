@@ -20,6 +20,8 @@ export const TEACHER_NAV: NavGroup[] = [
       // Lektionslogg: a class's lessons over a period with their topic and
       // homework. The admin menu's subjects icon.
       { labelKey: "classBook", href: "/teacher/klassbok", icon: BookOpen },
+      // Kommande prov och inlämningar: the tests and hand-ins ahead. Beside the klassbok, whose homework it lists by the day it is due.
+      { labelKey: "coming", href: "/teacher/kommande", icon: CalendarRange },
       { labelKey: "roomBooking", href: "/teacher/rooms", icon: MapPin },
       // Boka resurs: tablets, a minibus, the hall, for a time; beside the lokal booking it is made like.
       // The admin menu's Resurser icon.
