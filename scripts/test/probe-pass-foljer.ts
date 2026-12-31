@@ -1443,7 +1443,8 @@ async function scenarios(services: Services, mode: Mode): Promise<void> {
     });
 
     await check(`${mode} pf-M28: brickan avgör efter dagen som styr raden också framåt: ett pass flyttat ut ur delen som publiceras, från en dag i den, tas med de andra`, async () => {
-      const s = await aroundToday('m28');
+      // A second lesson, so that there is a timetable left to publish once the first is parked.
+      const s = await aroundToday('m28', [['A', null], ['D', null]]);
       const r = await rooms(s);
       // Week 8's pass stands in week 5, before the part from week 7: its day is still week 8's (g850b, M11).
       const pass = await moveIn(s, AROUND_TODAY, 8, 5, 2);
