@@ -2256,9 +2256,10 @@ export async function klasslarareChecks(owner: Client, api: PrismaService, marke
     const bare = await plus(monday, 7 * PUBLISHED_WEEKS + 7);
     const [tue, wed, thu] = [await plus(bare, 1), await plus(bare, 2), await plus(bare, 3)];
     const room = await roomOf('Sal 10');
-    const series = await master(matte, g4a, room, karin, 1, '08:00', '08:45');
+    // A Tuesday: no other check of the probe has given Karin a lesson that day.
+    const series = await master(matte, g4a, room, karin, 2, '08:00', '08:45');
     // The lesson that is moved stands in a published week of its own.
-    const home = await plus(monday, 7 * (PUBLISHED_WEEKS - 1));
+    const home = await plus(monday, 7 * (PUBLISHED_WEEKS - 1) + 1);
     const lesson = await dated(series, matte, g4a, room, karin, home, '08:00', '08:45');
     const move = (targetDate: string) => ({ kind: 'OCCASION_MOVE' as const, calendarLessonId: lesson, targetDate, targetStart: '11:00', targetEnd: '11:45' });
     const version = (await occasion(lesson, home)).version;
@@ -2300,7 +2301,7 @@ export async function klasslarareChecks(owner: Client, api: PrismaService, marke
     // The klasslärare cannot save it with another note alone, can give it a published day, and can throw it away.
     const noteOnly = await refusedWith(() => teacherService.update(g4a, made.id, { rev: made.rev, note: 'Ny' }, karin));
     assert.deepEqual([noteOnly.status, noteOnly.response.params], [403, { reason: 'NOT_PUBLISHED' }]);
-    const next = await plus(home, 1);
+    const next = await plus(home, -1);
     const changed = await teacherService.update(g4a, made.id, { rev: made.rev, targetDate: next }, karin);
     assert.equal(changed.targetDate, next);
     await owner.query(`DELETE FROM "CalendarLessons" WHERE "schoolId" = $1 AND date = $2::date`, [s, next]);
