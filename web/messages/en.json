@@ -387,7 +387,6 @@
       "TEACHER_HANDOVER_INTERRUPTED": "The server was restarted while the run was going. What it had written stays.",
       "TEACHER_HANDOVER_PERSON_GONE": "{who, select, FROM {The teacher who is leaving} other {The successor}} is no longer an active teacher, so the run cannot go on.",
       "TEACHER_HANDOVER_SAME_TEACHER": "The successor is the same person as the one leaving.",
-      "TEACHER_HANDOVER_SELECTION_NOT_SUPPORTED": "The run does not hand over duties, break supervision shifts, class teacher roles or exams yet. Leave them out and try again.",
       "TEACHER_HANDOVER_SELECTION_UNKNOWN": "The selection names something that is no longer that teacher's. Load the page again.",
       "TEACHER_HANDOVER_SUCCESSOR_NOT_TEACHER": "The successor must be an active teacher.",
       "TEACHER_HANDOVER_TAKEN_OVER_LATER": "A later handover has taken over {posts}. Undo it first.",
@@ -14363,7 +14362,7 @@
   },
   "teacherHandover": {
     "title": "Hand over a position",
-    "subtitle": "One teacher hands their posts and lessons to another from a date. What has already been taught stays.",
+    "subtitle": "One teacher hands their posts, lessons and duties to another from a date. What has already been taught stays.",
     "back": "Teaching allocation",
     "link": "Hand over",
     "noYear": "Add a school year first.",
@@ -14422,7 +14421,52 @@
       "passed": "{count, plural, one {# lesson has been taught and stays.} other {# lessons have been taught and stay.}}",
       "cancelled": "{count, plural, one {# cancelled lesson changes teacher too.} other {# cancelled lessons change teacher too.}}",
       "busy": "{count, plural, one {# lesson stays, because {name} has another lesson then.} other {# lessons stay, because {name} has other lessons then.}}",
-      "busyRow": "{date} {start}–{end}: {subject} in {group}"
+      "busyRow": "{date} {start}–{end}: {subject} in {group}",
+      "also": "{list} go over as well.",
+      "takeThing": "Hand over {name}",
+      "kept": "Stays.",
+      "inTheWay": "In the way: {name} {list}.",
+      "warns": "Note: {name} {list}.",
+      "dutiesTitle": "Duties",
+      "shiftsTitle": "Supervision shifts",
+      "classesTitle": "Class teacher assignments",
+      "examsTitle": "Exams",
+      "goDuties": "To the teaching allocation",
+      "goShifts": "To the supervision rota",
+      "goClasses": "To the class teachers",
+      "goExams": "To the exams",
+      "duty": {
+        "MOVE": "Goes over.",
+        "SPLIT": "Split: {from} has it up to and including {last}, {to} from {first}.",
+        "ENDED": "Ends before the date and stays.",
+        "times": "Fixed times: {times}. Generate counts them for the whole school year, also before the date."
+      },
+      "shift": {
+        "goes": "Goes over from {date}.",
+        "ENDED": "Has no shifts from the date and stays.",
+        "BOARD_DECISION": "Stays: a decision on the cover board is in the way.",
+        "SUPERVISION": "Stays: {name} is on break supervision then."
+      },
+      "class": {
+        "appoint": "{name} becomes the class teacher.",
+        "notChosen": "Not chosen: the class's appointments are left as they are.",
+        "already": "{name} is already a class teacher of the class, and the appointment is left as it is.",
+        "lapsed": "The appointment {name} has no longer applies.",
+        "remove": "{name} is removed as class teacher.",
+        "keep": "{name} stays as class teacher. Remove them from {date} on the class teacher page.",
+        "drafts": "{count, plural, one {# draft of {name}'s for the class is waiting} other {# drafts of {name}'s for the class are waiting}}. Drafts are not removed.",
+        "rights": "The successor may see the class's master timetable and change the class's lessons within the open times from the start.",
+        "SUCCESSOR_NOT_CLASS_TEACHER": "Stays: an administrator who teaches cannot be a class teacher.",
+        "APPOINTER_CANNOT_RUN": "Stays: you may not write Scheduling, Operations and Publishing, so the appointment would not apply."
+      },
+      "exam": {
+        "GOES": "{name} becomes the invigilator.",
+        "ENDED": "Sat before the date and stays.",
+        "SUCCESSOR_ALREADY": "Stays: {name} already watches the exam.",
+        "NOT_BOOKED": "Stays: the exam is not booked yet and may be laid before the date.",
+        "SUCCESSOR_CANNOT": "Stays: {name} cannot be an invigilator.",
+        "SUCCESSOR_BUSY": "Stays: {name} is busy then."
+      }
     },
     "when": "{day} {start}–{end}",
     "weeks": {
@@ -14437,21 +14481,12 @@
       "SUPERVISION": "is on break supervision {detail}",
       "DUTY": "has a duty {detail}",
       "OTHER_SCHOOL": "is at another school {detail}",
-      "BOARD_DECISION": "has a decision on working time {detail}",
+      "BOARD_DECISION": "has a decision on the cover board {detail}",
       "NOT_QUALIFIED": "is not qualified",
-      "EXAM": "has an exam {detail}"
-    },
-    "manual": {
-      "title": "Changed by hand",
-      "intro": "The handover does not move duties, supervision shifts, class teacher assignments or exams. Change them on their own pages.",
-      "duties": "Duties",
-      "shifts": "Supervision shifts",
-      "classes": "Class teacher assignments",
-      "exams": "Exams",
-      "goDuties": "To the teaching allocation",
-      "goShifts": "To the supervision rota",
-      "goClasses": "To the class teachers",
-      "goExams": "To the exams"
+      "EXAM": "has an exam {detail}",
+      "ABSENT": "is absent {detail}",
+      "BOOKED": "has booked a room {detail}",
+      "NOT_DECLARED": "has not declared availability {detail}"
     },
     "start": {
       "button": "Start the handover",
@@ -14461,7 +14496,8 @@
       "draft": "The school publishes in Draft mode: the calendar follows at your next publication, and until then the teacher who leaves stays on the lessons. Lessons that already have a substitute change at once.",
       "confirm": "Start",
       "changed": "Something has changed since the check. The page has checked again: read the answer and start again.",
-      "started": "The handover has started."
+      "started": "The handover has started.",
+      "restNow": "Duties, supervision shifts, class teacher assignments and exams change at once when the run goes."
     },
     "run": {
       "heading": "Latest handover",
@@ -14487,7 +14523,7 @@
       "undo": "Undo everything",
       "continueUndo": "Continue undoing",
       "undoTitle": "Undo the handover?",
-      "undoBody": "The earlier teacher is put back on the posts, the lessons and the calendar. What has been changed by hand since the run stays.",
+      "undoBody": "The earlier teacher is put back on the posts, the lessons and the calendar, and on the duties, shifts, class teacher assignments and exams the run changed. A class teacher appointed again stands in your name. What has been changed by hand since the run stays.",
       "undoConfirm": "Undo everything",
       "stoppedAt": "It stopped at {subject} in {group}.",
       "written": "Written: {posts, plural, one {# post} other {# posts}}, {lessons, plural, one {# lesson} other {# lessons}} in the master timetable and {rows} in the calendar.",
@@ -14511,6 +14547,14 @@
         "shifts": "{count, plural, one {# supervision shift} other {# supervision shifts}}",
         "classes": "{count, plural, one {# class teacher assignment} other {# class teacher assignments}}",
         "exams": "{count, plural, one {# exam} other {# exams}}"
+      },
+      "writtenRest": "Changed: {list}.",
+      "classesToLeave": "{name} is still a class teacher of {classes}. Remove them from {date}.",
+      "leftThing": {
+        "DUTY": "The duty {name}",
+        "SHIFT": "The shift {name}, {day} {start}",
+        "CLASS": "The class teacher assignment of {name}",
+        "EXAM": "The exam {name}"
       }
     },
     "earlier": {
@@ -14520,7 +14564,7 @@
     },
     "reason": {
       "POST_GONE": "the post no longer exists",
-      "NOT_THE_LEAVING_TEACHER": "the teacher no longer has the post",
+      "NOT_THE_LEAVING_TEACHER": "no longer with the teacher who leaves",
       "ON_POST": "the successor is already on the post",
       "ENDED": "ends before the date",
       "LESSON_GONE": "the lesson no longer exists",
@@ -14531,17 +14575,28 @@
       "SUPERVISION": "clashes with break supervision",
       "DUTY": "clashes with a duty",
       "OTHER_SCHOOL": "at another school",
-      "BOARD_DECISION": "a decision on working time",
+      "BOARD_DECISION": "a decision on the cover board",
       "NOT_QUALIFIED": "not qualified",
       "EXAM": "clashes with an exam",
-      "SUCCESSOR_BUSY": "the successor has another lesson then",
+      "SUCCESSOR_BUSY": "the successor is busy then",
       "POST_CHANGED": "the post has changed since the run",
       "ROW_CHANGED": "the row has changed since the run",
       "LESSON_CHANGED": "the lesson has changed since the run",
       "HALVES_DIFFER": "the two parts have been changed apart",
       "PLACEMENT_KEPT_AWAY": "the placed time could not be put back",
       "HELD": "the lesson has been held",
-      "OTHER": "could not be changed"
+      "OTHER": "could not be changed",
+      "SUCCESSOR_NOT_CLASS_TEACHER": "the successor cannot be a class teacher",
+      "APPOINTER_CANNOT_RUN": "the appointment would not apply",
+      "SUCCESSOR_ALREADY": "the successor already watches it",
+      "NOT_BOOKED": "the exam is not booked yet",
+      "SUCCESSOR_CANNOT": "the successor cannot be an invigilator",
+      "ABSENT": "absent",
+      "BOOKED": "has a room booked then",
+      "NOT_DECLARED": "has not declared availability",
+      "LEAVING_BUSY": "the one who left is busy then",
+      "CLASS_WOULD_HAVE_NONE": "the class would be left with no class teacher",
+      "CANNOT_APPOINT": "cannot be appointed again"
     },
     "note": {
       "DATE_BEFORE_YEAR": "The date is before the school year, so everything goes over from {start}.",
@@ -14568,7 +14623,7 @@
       "LUNCH_BREAK_TAKEN": "A class would have no lunch break on paper once the lesson is the school's own.",
       "POST_KEPT_SHARED": "{subject} in {group} stays: the successor cannot be both co-teacher and hold a share of the post. Change the shares first.",
       "CLASSES_KEPT": "{count, plural, one {# class teacher assignment stays: an administrator who teaches cannot be a class teacher.} other {# class teacher assignments stay: an administrator who teaches cannot be a class teacher.}}",
-      "ONE_NOTICE_PER_PERSON": "Pupils and guardians get at most one notice for the handover, and one more if it is undone. Teachers get one each time the run ends, also after Stop and Continue."
+      "ONE_NOTICE_PER_PERSON": "Pupils and guardians get at most one notice for the handover, and one more if it is undone. Teachers get one each time the run ends having changed teacher on lessons, also after Stop and Continue."
     }
   },
   "handbook": {

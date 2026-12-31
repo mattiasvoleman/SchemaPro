@@ -41,6 +41,8 @@ import {
   type RowRoles,
 } from './teacher-handover.rows';
 import { rowsAwaitingPublication } from './teacher-handover.published';
+import { notTheirExamsRow } from './teacher-handover.rest';
+import { writeRest } from './teacher-handover.rest-write';
 import {
   advance,
   enterStep,
@@ -71,10 +73,11 @@ export interface StepOutcome {
   told: Set<string>;
 }
 
-/** What a step is remembered by: the step is written when this item stands. */
-export function stepRef(run: Pick<HandoverRun, 'runId' | 'selection'>, index: number): { kind: 'GROUP' | 'HAND'; refId: string } {
+/** What a step is remembered by: the step is written when this item stands. The groups first, then the rows put on by hand, then the rest. */
+export function stepRef(run: Pick<HandoverRun, 'runId' | 'selection'>, index: number): { kind: 'GROUP' | 'HAND' | 'REST'; refId: string } {
   const group = run.selection.groups[index];
-  return group ? { kind: 'GROUP', refId: group.posts[0] ?? group.lessons[0]! } : { kind: 'HAND', refId: run.runId };
+  if (group) return { kind: 'GROUP', refId: group.posts[0] ?? group.lessons[0]! };
+  return { kind: run.selection.hand && index === run.selection.groups.length ? 'HAND' : 'REST', refId: run.runId };
 }
 
 export async function writeStep(tx: PrismaClient, deps: StepDeps, run: HandoverRun, index: number): Promise<StepOutcome> {
@@ -83,9 +86,11 @@ export async function writeStep(tx: PrismaClient, deps: StepDeps, run: HandoverR
   const items: ItemWrite[] = [];
   const told = new Set(run.told);
   const group = run.selection.groups[index];
+  const ref = stepRef(run, index);
   if (group) await writeGroup(tx, deps, run, index, group, mode, told, items);
-  else await writeHandRows(tx, run, index, items);
-  items.push({ ...stepRef(run, index), wrote: { g: index } });
+  else if (ref.kind === 'HAND') await writeHandRows(tx, run, index, items);
+  else await writeRest(tx, deps, run, index, items);
+  items.push({ ...ref, wrote: { g: index } });
   await writeItems(tx, run, items);
   await advance(tx, run, 1, 'FORWARD');
   return { told };
@@ -690,6 +695,8 @@ async function writeHandRows(tx: PrismaClient, run: HandoverRun, g: number, item
       date: { gte: asDate(run.fromDate), lte: year.endDate },
       teachers: { some: { teacherId: run.fromId } },
       OR: [{ masterLessonId: null }, { masterLessonId: { notIn: [...known] } }],
+      // The rows of an exam they invigilate follow its vakter, which the last step changes.
+      ...notTheirExamsRow(run.fromId),
     },
     select: { id: true },
   });

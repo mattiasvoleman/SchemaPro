@@ -510,7 +510,9 @@ async function vikarieTakenIll(services: Services, mode: Mode): Promise<void> {
     await owner.notification.deleteMany({ where: { schoolId: s.S } });
     await s.undo(0, 1);
     assert.equal((await owner.coverRequest.findFirstOrThrow({ where: { schoolId: s.S } })).status, 'CLOSED');
-    assert.equal(await owner.notification.count({ where: { schoolId: s.S, userId: s.id['E']!, type: 'COVER_REQUEST_CLOSED' } }), 1);
+    const told = await owner.notification.findMany({ where: { schoolId: s.S, userId: s.id['E']!, type: 'COVER_REQUEST_CLOSED' }, select: { meta: true } });
+    // Nobody took it: it is said to be withdrawn, not filled by a colleague.
+    assert.deepEqual(told.map((notice) => (notice.meta as { reason?: string }).reason), ['WITHDRAWN']);
   });
 }
 

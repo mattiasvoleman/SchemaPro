@@ -16,7 +16,8 @@ import { rostersOfYear } from '../year-rollover/projected-rosters';
 import { handoverPost } from './handover-plan';
 import { rowRolesOf, sameRoles, type RowRole, type RowRoles } from './teacher-handover.rows';
 import { advance, enterStep, holdRows, placeOf, ROW_SELECT, StepRefused, writeItems, writeRowRoles, type HandoverRun, type ItemWrite } from './teacher-handover.run';
-import type { StepDeps, StepOutcome } from './teacher-handover.step';
+import { stepRef, type StepDeps, type StepOutcome } from './teacher-handover.step';
+import { undoRest } from './teacher-handover.rest-write';
 import { putBackPlacements, type TakenPlacements } from './teacher-handover.placements';
 
 /*
@@ -77,7 +78,7 @@ async function markUndone(tx: PrismaClient, run: HandoverRun, g: number): Promis
 
 /** The steps that are written and not yet put back, the latest first. */
 export async function stepsToUndo(tx: PrismaClient, runId: string): Promise<number[]> {
-  const items = await tx.teacherHandoverItem.findMany({ where: { handoverId: runId, kind: { in: ['GROUP', 'HAND'] } }, select: { wrote: true } });
+  const items = await tx.teacherHandoverItem.findMany({ where: { handoverId: runId, kind: { in: ['GROUP', 'HAND', 'REST'] } }, select: { wrote: true } });
   return items
     .map((item) => item.wrote as { g?: number; u?: boolean })
     .filter((wrote) => wrote.u !== true && typeof wrote.g === 'number')
@@ -91,6 +92,8 @@ export async function undoStep(tx: PrismaClient, deps: StepDeps, run: HandoverRu
   const items: ItemWrite[] = [];
   const told = new Set(run.told);
   const group = run.selection.groups[g];
+  // The last step's things are its own; it wrote no posts, rows or lessons, so what follows finds none for it.
+  if (stepRef(run, g).kind === 'REST') await undoRest(tx, deps, run, g, items);
   if (group && group.posts.length > 0) await undoPosts(tx, run, g, group.posts, items);
   const reached = await undoRows(tx, run, g, items);
   const { restored, followed } = await undoLessons(tx, deps, run, g, items);
