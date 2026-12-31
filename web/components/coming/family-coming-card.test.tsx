@@ -169,6 +169,17 @@ describe("the family's Kommande card", () => {
     expect(screen.queryByText("coming.family.empty")).not.toBeInTheDocument();
   });
 
+  it("offers another try after a failed read, and shows the list when it succeeds", async () => {
+    const user = userEvent.setup();
+    state.answer = () => Promise.reject(new Error("down"));
+    renderCard({ childList: [alva] });
+    await screen.findByText("coming.family.loadFailed");
+    state.answer = () => Promise.resolve(answer(ALVA, seven));
+    await user.click(screen.getByRole("button", { name: "common.retry" }));
+    expect(await screen.findByText("Rubrik a1")).toBeInTheDocument();
+    expect(screen.queryByText("coming.family.loadFailed")).not.toBeInTheDocument();
+  });
+
   it("is not there for a guardian with no active child", () => {
     const { container } = renderCard({ childList: [] });
     expect(container).toBeEmptyDOMElement();

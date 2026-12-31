@@ -32,13 +32,14 @@ export interface ComingChild {
 
 export function FamilyComingCard({ childList, ofAgeNames = [] }: { childList: ComingChild[]; ofAgeNames?: string[] }) {
   const t = useTranslations("coming");
+  const tCommon = useTranslations("common");
   const [childId, setChildId] = useState<string | null>(null);
   const [all, setAll] = useState(false);
   // null: the gateway's own range. Kept with the child it was asked for, so that another child's list starts at the default.
   const [range, setRange] = useState<{ childId: string; from: string; to: string } | null>(null);
   const selected = childList.find((child) => child.id === childId) ?? childList[0] ?? null;
   const asked = range && range.childId === selected?.id ? { from: range.from, to: range.to } : null;
-  const { data, isError, isFetching } = useFamilyComing(selected?.id ?? null, asked);
+  const { data, isError, isFetching, refetch } = useFamilyComing(selected?.id ?? null, asked);
 
   if (!selected && ofAgeNames.length === 0) return null;
 
@@ -82,7 +83,17 @@ export function FamilyComingCard({ childList, ofAgeNames = [] }: { childList: Co
       ) : null}
 
       {!selected || shown?.ofAge ? null : isError ? (
-        <Notice tone="destructive">{t("family.loadFailed")}</Notice>
+        // With a way on: a failed "show more" would otherwise take the list away for as long as the page is open.
+        <Notice
+          tone="destructive"
+          action={
+            <Button variant="outline" size="sm" onClick={() => void refetch()}>
+              {tCommon("retry")}
+            </Button>
+          }
+        >
+          {t("family.loadFailed")}
+        </Notice>
       ) : !shown ? (
         <div aria-busy="true">
           <Skeleton className="h-16 w-full" />
