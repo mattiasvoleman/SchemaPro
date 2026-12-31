@@ -12,7 +12,7 @@ import {
 } from '../calendar/propagate-template';
 import { coTeacherOf, writeCollectedTeachers, type TeacherWrites } from '../calendar/lesson-teacher-rows';
 import { keptOffRows } from '../cover/cover-decisions';
-import { holdRowsForCarry, readRowsAhead } from '../calendar/hold-lesson-rows';
+import { holdRowsForCarry, readRowsAhead, type AheadRow } from '../calendar/hold-lesson-rows';
 import { isoWeekday, parseUtcDate } from '../calendar/publish-days';
 import { setKeptTeachers } from './held-passes';
 import { originTemplates } from './published-templates';
@@ -173,9 +173,12 @@ export async function carryDraft(tx: PrismaClient, window: DraftWindow): Promise
   carry.removed += tray.removed;
   carry.lostDayOperations.push(...tray.lostDayOperations);
   for (const id of tray.changedMasterIds) changed.add(id);
-  // What a row moved from a day that has passed may still have (F9): the part of that day, asked of the lesson the row is now.
-  const originOf = (masterLessonId: string) => (rows: ReadonlyArray<{ id: string; movedFromDate: Date }>) =>
-    originTemplates(tx, window.schoolId, window.academicYearId, rows.map((row) => ({ ...row, masterLessonId })));
+  // What a row moved from a day that has passed may still have (F9): the part of that day, asked of the lesson the row is now. The rows read ahead are asked for together
+  // (originsAhead), since a statement or seven for every lesson that had one added up; a lesson a move reads itself, a half given back or one that took it, asks for its own.
+  const originOf = (masterLessonId: string, together?: OriginsAhead) => async (rows: ReadonlyArray<{ id: string; movedFromDate: Date }>) =>
+    together && rows.every((row) => together.asked.has(row.id))
+      ? together.found
+      : originTemplates(tx, window.schoolId, window.academicYearId, rows.map((row) => ({ ...row, masterLessonId })));
   // The teacher assignments of the moved lessons, written once for all of them after the moves (a new teacher was two statements a lesson).
   const teacherWrites: TeacherWrites = { rewrite: [], create: [] };
 
@@ -253,6 +256,7 @@ export async function carryDraft(tx: PrismaClient, window: DraftWindow): Promise
       }),
       { from, to },
     );
+    const together = await originsAhead(tx, window, ahead);
     for (const before of published) {
       const after = byId.get(before.masterLessonId);
       if (!after) continue;
@@ -287,7 +291,7 @@ export async function carryDraft(tx: PrismaClient, window: DraftWindow): Promise
           ahead: ahead.get(before.masterLessonId),
           teacherWrites: ahead.has(before.masterLessonId) ? teacherWrites : undefined,
           teachersOnly,
-          originOf: originOf(before.masterLessonId),
+          originOf: originOf(before.masterLessonId, together),
         },
       );
       // A lesson that is cut at a week and has no other change has every row of its weeks written back as it was ('publish' writes the rows field by field and counts each): none of them
@@ -363,6 +367,17 @@ export async function carryDraft(tx: PrismaClient, window: DraftWindow): Promise
   }
   carry.publishedBefore = [...laid.values()];
   return carry;
+}
+
+/** The rows of `ahead` that were moved for their date (`asked`), and of those from a passed day what that day was published with (`found`). */
+interface OriginsAhead {
+  asked: ReadonlySet<string>;
+  found: Awaited<ReturnType<typeof originTemplates>>;
+}
+
+async function originsAhead(tx: PrismaClient, window: DraftWindow, ahead: ReadonlyMap<string, readonly AheadRow[]>): Promise<OriginsAhead> {
+  const rows = [...ahead].flatMap(([masterLessonId, of]) => of.flatMap((row) => (row.movedFromDate ? [{ id: row.id, movedFromDate: row.movedFromDate, masterLessonId }] : [])));
+  return { asked: new Set(rows.map((row) => row.id)), found: await originTemplates(tx, window.schoolId, window.academicYearId, rows) };
 }
 
 /** The extra classes and named pupils a lesson of the draft has. */
