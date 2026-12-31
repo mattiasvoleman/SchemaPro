@@ -702,7 +702,7 @@ export async function ss12000NarvaroChecks(owner: Client, api: PrismaService, ma
       const first = await record(raceLesson.id, pupil.id, 'ABSENT');
       const second = await record(raceLesson.id, leaver.id, 'ABSENT');
       const away = await report(leaver.id, adminRow.id, day(20), 'SICK', NOTE, false);
-      const notifications = { notifyUsers: async () => 0, guardiansOf: async () => [] } as unknown as NotificationsService;
+      const notifications = { notifyUsers: async () => 0, guardiansOf: async () => [], guardiansToTellOfAbsence: async () => new Map<string, string[]>() } as unknown as NotificationsService;
       const attendance = new AttendanceService(api, notifications);
       const save = (records: Array<{ studentId: string; status: string }>) =>
         attendance.reportAttendance({ calendarLessonId: raceLesson.id, records } as never, admin);
@@ -845,6 +845,7 @@ export async function ss12000NarvaroChecks(owner: Client, api: PrismaService, ma
       const alerts: string[] = [];
       const counting = {
         guardiansOf: async () => [guardianRow.id],
+        guardiansToTellOfAbsence: async (_tx: unknown, pupils: string[]) => new Map(pupils.map((id) => [id, [guardianRow.id]])),
         notifyUsers: async (_tx: unknown, notice: { type: string }) => {
           alerts.push(notice.type);
           return 1;
@@ -873,7 +874,7 @@ export async function ss12000NarvaroChecks(owner: Client, api: PrismaService, ma
     });
 
     await check('(nv-n) an SS12000 apply holds a pupil\'s row against a register save only while it writes e-mail addresses, at its end', async () => {
-      const notifications = { notifyUsers: async () => 0, guardiansOf: async () => [] } as unknown as NotificationsService;
+      const notifications = { notifyUsers: async () => 0, guardiansOf: async () => [], guardiansToTellOfAbsence: async () => new Map<string, string[]>() } as unknown as NotificationsService;
       const attendance = new AttendanceService(api, notifications);
       // A pupil of the class, linked to the source by an administrator.
       const pupilX = await person('STUDENT', 'Ebba', 'Epost', klass.id);
@@ -967,7 +968,7 @@ export async function ss12000NarvaroChecks(owner: Client, api: PrismaService, ma
     });
 
     await check('(nv-m) a decision is ordered against the writers, and a register save never waits for one', async () => {
-      const notifications = { notifyUsers: async () => 0, guardiansOf: async () => [] } as unknown as NotificationsService;
+      const notifications = { notifyUsers: async () => 0, guardiansOf: async () => [], guardiansToTellOfAbsence: async () => new Map<string, string[]>() } as unknown as NotificationsService;
       const attendance = new AttendanceService(api, notifications);
       const absenceIds = async (after: string) =>
         (await provider.deletedEntities(caller, { after, entities: ['Absence'] })).data['absences'] ?? [];

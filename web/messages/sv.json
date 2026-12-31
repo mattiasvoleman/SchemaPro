@@ -9485,7 +9485,7 @@
     "empty": "Det finns inga notiser att välja bland för din roll.",
     "saved": "Ditt val är sparat.",
     "required": "Skickas alltid.",
-    "requiredAbsence": "Skickas alltid. Skolan ska meddela vårdnadshavare samma dag när en elev är borta utan anmälan.",
+    "requiredAbsence": "Skickas alltid. Skolan ska meddela vårdnadshavare samma dag när en omyndig elev är borta utan anmälan.",
     "requiredCover": "Skickas alltid, så att du inte går till ett pass som inte längre är ditt.",
     "substituteStaffHint": "Dina egna vikariepass kommer alltid fram, vad du än väljer här.",
     "types": {
@@ -11003,7 +11003,7 @@
     "title": "Frånvarobevakning",
     "subtitle": "Sätt gränser för frånvaro, bestäm vilka som får veta när en elev passerar en, och se vilka elever som har gjort det.",
     "teacherSubtitle": "Eleverna i klasser där du är mentor som har passerat en gräns som skolan har satt för mentorer.",
-    "guardianSubtitle": "Här ser du om något av dina barn har passerat en gräns som skolan har satt för frånvaro.",
+    "guardianSubtitle": "Här ser du om något av dina barn har passerat en gräns som skolan har satt för frånvaro. Barn som är myndiga visas inte här.",
     "loadFailed": "Frånvarobevakningen kunde inte hämtas",
     "loadFailedHint": "Inget har ändrats. Ladda om sidan om en stund.",
     "group": {
@@ -11129,7 +11129,7 @@
           "body": "Här visas eleverna i klasser där du är mentor så fort någon passerar en gräns som skolan har satt för mentorer."
         },
         "guardian": {
-          "title": "Inget av dina barn har passerat en gräns",
+          "title": "Inget av dina omyndiga barn har passerat en gräns",
           "body": "Om ett av dina barn passerar en gräns som skolan har satt för frånvaro visas det här, med sedan när."
         }
       },

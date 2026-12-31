@@ -106,7 +106,7 @@ async function main(): Promise<void> {
   } as unknown as SupabaseAdminService;
   const users = new UsersService(api, supabaseAdmin, { notifyUsers: async () => 0 } as unknown as NotificationsService);
   const imports = new ImportService(api, users);
-  const attendance = new AttendanceService(api, { guardiansOf: async () => [], notifyUsers: async () => 0 } as unknown as NotificationsService);
+  const attendance = new AttendanceService(api, { guardiansToTellOfAbsence: async () => new Map<string, string[]>(), notifyUsers: async () => 0 } as unknown as NotificationsService);
   const access = new SubjectAccessService(api);
 
   try {

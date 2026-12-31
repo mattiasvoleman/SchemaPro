@@ -10132,17 +10132,23 @@ END $$;
 SELECT set_config('request.jwt.claims', json_build_object('sub', current_setting('app.test_rls29h_teacher_sub'))::text, true);
 DO $$
 DECLARE g uuid := current_setting('app.test_rls29h_guardian')::uuid; got uuid; n bigint;
+  -- The notice names a pupil of the guardian who is not of age, so it is written (20270423090000 leaves one about a pupil of age
+  -- unwritten): what refuses the read back below is the read arm alone.
+  about jsonb;
 BEGIN
   IF app.current_user_role() IS DISTINCT FROM 'TEACHER' THEN RAISE EXCEPTION 'notices: expected a TEACHER'; END IF;
+  SELECT jsonb_build_object('studentId', "studentId") INTO STRICT about
+    FROM "GuardianStudents" WHERE "guardianId" = g ORDER BY "studentId" LIMIT 1;
   INSERT INTO "Notifications" (id, "schoolId", "userId", type, meta)
-  VALUES (gen_random_uuid(), app.current_school_id(), g, 'ABSENCE_UNREPORTED', '{}'::jsonb);
+  VALUES (gen_random_uuid(), app.current_school_id(), g, 'ABSENCE_UNREPORTED', about);
   GET DIAGNOSTICS n = ROW_COUNT;
   IF n <> 1 THEN RAISE EXCEPTION 'notices: a teacher could not write a guardian''s notice'; END IF;
   BEGIN
     INSERT INTO "Notifications" ("schoolId", "userId", type, meta)
-    VALUES (app.current_school_id(), g, 'ABSENCE_UNREPORTED', '{}'::jsonb) RETURNING id INTO got;
+    VALUES (app.current_school_id(), g, 'ABSENCE_UNREPORTED', about) RETURNING id INTO got;
     RAISE EXCEPTION 'notices: a teacher read back a guardian''s notice (%), so RETURNING is no longer the reason', got;
-  EXCEPTION WHEN insufficient_privilege THEN NULL;
+  EXCEPTION WHEN insufficient_privilege THEN
+    IF SQLERRM NOT LIKE '%row-level security%' THEN RAISE; END IF;
   END;
   SELECT count(*) INTO n FROM "Notifications" WHERE "userId" = g;
   IF n <> 0 THEN RAISE EXCEPTION 'notices: a teacher reads % of a guardian''s notices', n; END IF;
@@ -61298,6 +61304,8 @@ INSERT INTO tl_want SELECT 'P', v.name, v.owner FROM (VALUES
     ('Users.users_staff_select', 'ADMIN_TOO')) AS v(name, owner);
 INSERT INTO tl_want SELECT 'F', v.name, v.owner FROM (VALUES
   -- functions: schema.name(identity arguments)
+    ('app.absence_notice_guardians(p_students uuid[])', 'ADMIN_TOO'),
+    ('app.absence_notice_is_withheld(p_school uuid, p_recipient uuid, p_meta jsonb)', 'ADMIN_TOO'),
     ('app.absence_reports_granted_leave_is_decided()', 'ADMIN_TOO'),
     ('app.absence_stats_class_access(p_class uuid)', 'ADMIN_TOO'),
     ('app.absence_stats_classes(p_from date, p_to date)', 'ADMIN_TOO'),
@@ -65019,9 +65027,17 @@ DECLARE
   r record;
   src text;
   n int;
+  -- The line 20270423090000 added to the digest plan's guardians (section 650o holds what it does): taken out before the comparison.
+  later constant text := $l$
+       AND NOT app.pupil_has_come_of_age(gs."studentId", p_school)$l$;
 BEGIN
   FOR r IN SELECT * FROM tk_fns LOOP
     SELECT p.prosrc INTO src FROM pg_proc p WHERE p.oid = r.fn::regprocedure;
+    IF r.fn LIKE 'app.absence_watch_digest_plan(%' THEN
+      n := (length(src) - length(replace(src, later, ''))) / length(later);
+      IF n <> 1 THEN RAISE EXCEPTION 'tk 510c: % has the guardians'' age test % times, not once', r.fn, n; END IF;
+      src := replace(src, later, '');
+    END IF;
     n := (length(src) - length(replace(src, r.new_text, ''))) / length(r.new_text);
     IF n <> 1 THEN RAISE EXCEPTION 'tk 510c: % has the changed text % times, not once', r.fn, n; END IF;
     IF md5(replace(src, r.new_text, r.old_text)) <> r.main_md5 THEN

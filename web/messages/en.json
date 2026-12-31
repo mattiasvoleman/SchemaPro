@@ -9485,7 +9485,7 @@
     "empty": "There are no notifications to choose between for your role.",
     "saved": "Your choice is saved.",
     "required": "Always sent.",
-    "requiredAbsence": "Always sent. The school must tell guardians the same day when a pupil is absent without notice.",
+    "requiredAbsence": "Always sent. The school must tell guardians the same day when a pupil who is not of age is absent without notice.",
     "requiredCover": "Always sent, so that you do not go to a lesson that is no longer yours.",
     "substituteStaffHint": "Your own cover lessons always arrive, whatever you choose here.",
     "types": {
@@ -11003,7 +11003,7 @@
     "title": "Absence watch",
     "subtitle": "Set limits for absence, decide who is told when a pupil passes one, and see which pupils have.",
     "teacherSubtitle": "The pupils in classes where you are the mentor who have passed a limit the school has set for mentors.",
-    "guardianSubtitle": "Here you can see whether any of your children has passed a limit the school has set for absence.",
+    "guardianSubtitle": "Here you can see whether any of your children has passed a limit the school has set for absence. Children who are of age are not shown here.",
     "loadFailed": "The absence watch could not be loaded",
     "loadFailedHint": "Nothing has changed. Reload the page in a moment.",
     "group": {
@@ -11129,7 +11129,7 @@
           "body": "Pupils in classes where you are the mentor are listed here as soon as one passes a limit the school has set for mentors."
         },
         "guardian": {
-          "title": "None of your children has passed a limit",
+          "title": "None of your children who are not yet of age has passed a limit",
           "body": "If one of your children passes a limit the school has set for absence, it shows here, with since when."
         }
       },

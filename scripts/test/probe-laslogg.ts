@@ -187,7 +187,7 @@ export async function lasloggChecks(owner: Client, api: PrismaService, marker: s
       )
     ).rows;
   const sorted = (...ids: string[]) => [...ids].sort();
-  const notifications = { notifyUsers: async () => 0, guardiansOf: async () => [] } as unknown as NotificationsService;
+  const notifications = { notifyUsers: async () => 0, guardiansOf: async () => [], guardiansToTellOfAbsence: async () => new Map<string, string[]>() } as unknown as NotificationsService;
 
   try {
     await check('(lä1) the register records its roster in its own transaction, once a quarter-hour per reader', async () => {

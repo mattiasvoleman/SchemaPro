@@ -266,6 +266,20 @@ export class NotificationsService {
     });
   }
 
+  /**
+   * The guardians who may be told that these pupils were absent, by pupil. The database answers, and answers none for a pupil
+   * of age (20270423090000), so the one reporting learns nothing of the day.
+   */
+  async guardiansToTellOfAbsence(tx: PrismaClient, studentIds: string[]): Promise<Map<string, string[]>> {
+    const byPupil = new Map<string, string[]>();
+    if (studentIds.length === 0) return byPupil;
+    const links = await tx.$queryRaw<Array<{ studentId: string; guardianId: string }>>`
+      SELECT student_id::text AS "studentId", guardian_id::text AS "guardianId"
+        FROM app.absence_notice_guardians(${studentIds}::uuid[])`;
+    for (const link of links) byPupil.set(link.studentId, [...(byPupil.get(link.studentId) ?? []), link.guardianId]);
+    return byPupil;
+  }
+
   /** Guardians of the given students. */
   async guardiansOf(tx: PrismaClient, studentIds: string[]): Promise<string[]> {
     if (studentIds.length === 0) return [];

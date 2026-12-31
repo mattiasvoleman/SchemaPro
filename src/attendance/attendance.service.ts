@@ -387,8 +387,10 @@ export class AttendanceService {
             where: { id: { in: unreported } },
             select: { id: true, firstName: true, lastName: true },
           });
+          // The database answers who may be told: no guardian of a pupil of age, a day the one reporting may not see.
+          const guardiansOfPupil = await this.notifications.guardiansToTellOfAbsence(tx, unreported);
           for (const student of students) {
-            const guardianIds = await this.notifications.guardiansOf(tx, [student.id]);
+            const guardianIds = guardiansOfPupil.get(student.id) ?? [];
             if (guardianIds.length === 0) continue;
             const studentName = `${student.firstName} ${student.lastName}`;
             await this.notifications.notifyUsers(tx, {
@@ -396,6 +398,8 @@ export class AttendanceService {
               userIds: guardianIds,
               type: 'ABSENCE_UNREPORTED',
               meta: {
+                // Whom the row is about: the database writes it to no guardian of a pupil of age.
+                studentId: student.id,
                 studentName,
                 subjectName: lesson.subject.name,
                 date: lessonDate,
