@@ -42,6 +42,7 @@ import type { AuthenticatedUser } from '../../src/auth/interfaces/authenticated-
 import { CalendarService } from '../../src/calendar/calendar.service';
 import { rewriteAudience } from '../../src/calendar/lesson-audience';
 import { MasterLessonsService } from '../../src/calendar/master-lessons.service';
+import { movedFromAfter } from '../../src/calendar/moved-from';
 import { ScheduleVersionsService } from '../../src/calendar/schedule-versions.service';
 import { createPgAdapter } from '../../src/database/pool-config';
 import { PrismaService } from '../../src/database/prisma.service';
@@ -557,7 +558,8 @@ async function main(): Promise<void> {
         const target = (await owner.calendarLesson.findUniqueOrThrow({ where: { id: rows[6]!.id }, select: { id: true, date: true, startsAt: true, endsAt: true } }));
         // What moveOccasion writes for a published OCCASION_MOVE: the day's lesson on another clock, and the record of the klasslärare's change.
         const movedStart = new Date(target.startsAt.getTime() + 3 * 3600_000);
-        await owner.calendarLesson.update({ where: { id: target.id }, data: { startsAt: movedStart, endsAt: new Date(target.endsAt.getTime() + 3 * 3600_000) } });
+        const later = { startsAt: movedStart, endsAt: new Date(target.endsAt.getTime() + 3 * 3600_000) };
+        await owner.calendarLesson.update({ where: { id: target.id }, data: { ...later, ...movedFromAfter(await owner.calendarLesson.findUniqueOrThrow({ where: { id: target.id } }), later) } });
         await owner.classTeacherChange.create({
           data: {
             schoolId: s.schoolId, academicYearId: s.yearId, studentGroupId: s.groupId, kind: 'OCCASION_MOVE', status: 'PUBLISHED', calendarLessonId: target.id,

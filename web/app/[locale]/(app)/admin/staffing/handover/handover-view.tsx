@@ -18,7 +18,6 @@ import { NativeSelect } from "@/components/ui/native-select";
 import { Notice } from "@/components/ui/notice";
 import { SectionCard } from "@/components/ui/section-card";
 import { Skeleton } from "@/components/ui/skeleton";
-import { Link } from "@/i18n/navigation";
 import { apiErrorText } from "@/lib/api-error-text";
 import { DirectReachDeclined } from "@/lib/direct-reach";
 import { periodDay } from "@/lib/period-note";
@@ -29,17 +28,21 @@ import {
   handoverKey,
   isActive,
   previewHandover,
+  REST_KINDS,
+  restList,
   startHandover,
   stopHandover,
   undoHandover,
   upcomingKey,
-  weekdayInSentence,
   type HandoverChoice,
 } from "@/lib/teacher-handover";
 import { teachesLike } from "@/lib/teaching-staff";
 import type { HandoverPreviewView } from "@/lib/teacher-handover-types";
 import { useDirectReachAsk } from "@/lib/use-direct-reach-ask";
 import { useHandoverRun } from "@/lib/use-teacher-handover";
+
+/** Whether anything beside the posts and lessons is written. */
+const restGoes = (preview: HandoverPreviewView): boolean => REST_KINDS.some((kind) => preview.summary[kind] > 0);
 
 /** Today, or the year's first or last day when today is outside it. */
 function defaultDate(start: string, end: string): string {
@@ -300,15 +303,19 @@ export function HandoverView({ teacherId, yearId: linkedYearId }: { teacherId: s
                   checking={check.isPending}
                   onPosts={(requirementIds) => ask({ ...choice, requirementIds })}
                   onLessons={(lessonIds) => ask({ ...choice, lessonIds })}
+                  onDuties={(dutyIds) => ask({ ...choice, dutyIds })}
+                  onShifts={(supervisionShiftIds) => ask({ ...choice, supervisionShiftIds })}
+                  onClasses={(classGroupIds) => ask({ ...choice, classGroupIds })}
+                  onExams={(examIds) => ask({ ...choice, examIds })}
                 />
-                <HandoverByHand preview={preview} />
                 <div className="space-y-2" data-writes="PLANERING SCHEMALAGGNING">
                   <p className="max-w-prose text-sm">{preview.mode === "DIRECT" ? t("start.direct") : t("start.draft")}</p>
+                  {restGoes(preview) ? <p className="max-w-prose text-sm">{t("start.restNow")}</p> : null}
                   <Button
                     type="button"
                     // Wraps: at 200 % text on a narrow phone the words are wider than the page.
                     className="h-auto min-h-11 whitespace-normal py-2 sm:min-h-9"
-                    disabled={!preview.canRun || check.isPending || start.isPending || (preview.summary.posts === 0 && preview.summary.lessonsGoing === 0 && preview.calendar.manual === 0)}
+                    disabled={!preview.canRun || check.isPending || start.isPending || (preview.summary.posts === 0 && preview.summary.lessonsGoing === 0 && preview.calendar.manual === 0 && !restGoes(preview))}
                     onClick={() => setConfirming(true)}
                   >
                     {t("start.button")}
@@ -334,6 +341,11 @@ export function HandoverView({ teacherId, yearId: linkedYearId }: { teacherId: s
                 }}
               >
                 <p className="text-sm">{preview.mode === "DIRECT" ? t("start.direct") : t("start.draft")}</p>
+                {restGoes(preview) ? (
+                  <p className="text-sm">
+                    {t("preview.also", { list: restList(preview, locale, (kind, count) => t(`run.staying.${kind}`, { count })) })} {t("start.restNow")}
+                  </p>
+                ) : null}
               </ConfirmDialog>
             </SectionCard>
           ) : null}
@@ -365,43 +377,5 @@ export function HandoverView({ teacherId, yearId: linkedYearId }: { teacherId: s
         </div>
       )}
     </Page>
-  );
-}
-
-/** What the handover does not move: the duties, rota shifts, klasslärarskap and exams of the leaving teacher, each named, with the page where it is changed. */
-function HandoverByHand({ preview }: { preview: HandoverPreviewView }) {
-  const t = useTranslations("teacherHandover");
-  const tDays = useTranslations("days");
-  const locale = useLocale();
-  const groups = [
-    { key: "duties", href: "/admin/staffing", link: t("manual.goDuties"), names: preview.duties.filter((duty) => duty.action !== "ENDED").map((duty) => duty.label) },
-    {
-      key: "shifts",
-      href: "/admin/supervision",
-      link: t("manual.goShifts"),
-      names: preview.shifts
-        .filter((shift) => shift.action !== "ENDED")
-        .map((shift) => `${shift.areaName} ${weekdayInSentence(tDays(String(shift.dayOfWeek)), locale)} ${shift.startTime}–${shift.endTime}`),
-    },
-    { key: "classes", href: "/admin/class-teachers", link: t("manual.goClasses"), names: preview.classes.map((row) => row.groupName) },
-    { key: "exams", href: "/admin/activities/exams", link: t("manual.goExams"), names: preview.exams.map((exam) => exam.name) },
-  ].filter((group) => group.names.length > 0);
-  if (groups.length === 0) return null;
-  return (
-    <div className="space-y-2">
-      <h3 className="text-sm font-semibold">{t("manual.title")}</h3>
-      <p className="max-w-prose text-sm text-muted-foreground">{t("manual.intro")}</p>
-      <ul className="space-y-1 text-sm">
-        {groups.map((group) => (
-          <li key={group.key}>
-            <span className="font-medium">{t(`manual.${group.key}`)}: </span>
-            {group.names.join(", ")}.{" "}
-            <Link href={group.href} className="underline underline-offset-2">
-              {group.link}
-            </Link>
-          </li>
-        ))}
-      </ul>
-    </div>
   );
 }

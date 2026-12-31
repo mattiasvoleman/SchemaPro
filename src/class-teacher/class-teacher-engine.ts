@@ -17,10 +17,11 @@ import { enterGrundschemaWrite, publishModeOf, type PublishMode } from '../publi
 import { lockYearForGrundschemaEdit } from '../optimization/regeneration-lock';
 import { errorTagOf, PUBLISH_LIMITS, PUBLISH_STATEMENTS, stoppedByOf } from './class-teacher-publish';
 import { DIRECT_REACH_UNANSWERED } from '../publication/direct-reach';
+import { lockDayMoves } from '../calendar/day-lock';
 import { lockLessons } from '../cover/cover-decisions';
 import { schoolTimezone } from '../cover/cover-context';
 import { scopeOf } from '../calendar/lesson-roster';
-import { parseDateString, toWallClock, zonedTimeToUtc } from '../common/utils/time';
+import { toWallClock, zonedTimeToUtc } from '../common/utils/time';
 import { windowOf } from '../common/lunch-window';
 import { requireSchoolId } from '../common/utils/request-context';
 import { datedConflicts, localMinutes, type DatedContext } from './dated-conflicts';
@@ -340,7 +341,7 @@ export class ClassTeacherEngine {
         participantIds: lesson.participants.map((row) => row.studentId),
         timezone,
       },
-      scope?.dated(tx),
+      scope?.dated(tx, change.schoolId),
     );
   }
 
@@ -493,7 +494,7 @@ export class ClassTeacherEngine {
       ? await scope.reconcilableOf(tx, change.masterLessonId)
       : await tx.calendarLesson.findMany({
           where: reconcilableLessons(change.masterLessonId),
-          select: { id: true, date: true, _count: { select: { lessonLogs: true } } },
+          select: { id: true, date: true, startsAt: true, movedFromDate: true, movedFromStartsAt: true, movedFromEndsAt: true, _count: { select: { lessonLogs: true } } },
         });
     if (rows.length === 0) return null;
     const timezone = scope ? await scope.timezone(tx, change.schoolId) : await schoolTimezone(tx, change.schoolId);
@@ -866,6 +867,8 @@ export class ClassTeacherEngine {
     const targetDate = dayString(change.targetDate)!;
     await enterGrundschemaWrite(tx, schoolId);
     await lockLessons(tx, [change.calendarLessonId!]);
+    // The day it goes to, as the day planner's move takes it: the two cannot give one hour and room away twice.
+    await lockDayMoves(tx, schoolId, targetDate);
     const lesson = await tx.calendarLesson.findUnique({
       where: { id: change.calendarLessonId! },
       select: {
@@ -873,8 +876,13 @@ export class ClassTeacherEngine {
         status: true,
         date: true,
         startsAt: true,
+        endsAt: true,
         note: true,
         roomId: true,
+        movedFromDate: true,
+        movedFromStartsAt: true,
+        movedFromEndsAt: true,
+        movedFromRoomId: true,
         subjectId: true,
         studentGroupId: true,
         studentGroup: { select: { academicYearId: true } },
@@ -908,11 +916,8 @@ export class ClassTeacherEngine {
       timezone,
     });
     if (clashes.length > 0) throw new ConflictException({ message: 'The new time is taken.', code: CHANGE_TIME_TAKEN });
-    await tx.calendarLesson.update({
-      where: { id: lesson.id },
-      // The klasslärare's words are added to the lesson's own note ("Ta med gympakläder · Flyttad pga besök"), not put in their place.
-      data: { date: parseDateString(targetDate), startsAt, endsAt, roomId, ...(change.note ? { note: lesson.note ? `${lesson.note} · ${change.note}` : change.note } : {}) },
-    });
+    // The klasslärare's words are added to the lesson's own note ("Ta med gympakläder · Flyttad pga besök"), and the row keeps where it stood (moveIn).
+    await this.dated.moveIn(tx, lesson, { date: targetDate, startsAt, endsAt, roomId, note: change.note });
     // The teachers' apps are told of the lesson when the transaction has committed (lessonAndBoard), not here: a draft that is rolled back at the mark has moved nothing.
     // A pupil moved off the lesson for the day (D7) is not on it, and is not told it has moved, as the day operations do not tell them.
     const recipients = await this.notifications.recipientsForLessons(tx, [scopeOf({ ...lesson, movedOff: lesson.movesFrom })]);

@@ -40,7 +40,7 @@ export interface HandoverPostRow {
 }
 
 export interface HandoverConflictView {
-  kind: "LESSON" | "CHANGEOVER" | "UNAVAILABLE" | "SUPERVISION" | "DUTY" | "OTHER_SCHOOL" | "BOARD_DECISION" | "NOT_QUALIFIED" | "EXAM";
+  kind: "LESSON" | "CHANGEOVER" | "UNAVAILABLE" | "SUPERVISION" | "DUTY" | "OTHER_SCHOOL" | "BOARD_DECISION" | "NOT_QUALIFIED" | "EXAM" | "ABSENT" | "BOOKED" | "NOT_DECLARED";
   label?: string;
   subjectName?: string;
   groupName?: string;
@@ -84,6 +84,9 @@ export interface HandoverDutyItem {
   label: string;
   selected: boolean;
   action: "MOVE" | "SPLIT" | "ENDED";
+  /** The duty's fixed weekly times, which the successor is given. An API older than this page says none of these, nor `blocked`, `adds` or `status` below. */
+  times?: { dayOfWeek: number; startTime: string; endTime: string }[];
+  conflicts: HandoverConflictView[];
 }
 
 export interface HandoverShiftItem {
@@ -94,12 +97,22 @@ export interface HandoverShiftItem {
   endTime: string;
   selected: boolean;
   action: "MOVE" | "SPLIT" | "ENDED";
+  /** The first pass that changes hands. */
+  changesFrom: string | null;
+  blocked?: "BOARD_DECISION" | "SUPERVISION" | null;
+  conflicts: HandoverConflictView[];
 }
 
 export interface HandoverClassItem {
   groupId: string;
   groupName: string;
   selected: boolean;
+  successorAlready: boolean;
+  successorLapsed: boolean;
+  blocked: "SUCCESSOR_NOT_CLASS_TEACHER" | "APPOINTER_CANNOT_RUN" | null;
+  adds?: boolean;
+  removes?: boolean;
+  drafts: number;
 }
 
 export interface HandoverExamItem {
@@ -107,7 +120,11 @@ export interface HandoverExamItem {
   name: string;
   windowFrom: string;
   windowTo: string;
+  date: string | null;
   selected: boolean;
+  status?: "GOES" | "ENDED" | "LEFT";
+  blocked: "SUCCESSOR_ALREADY" | "NOT_BOOKED" | "SUCCESSOR_BUSY" | "SUCCESSOR_CANNOT" | null;
+  conflicts: HandoverConflictView[];
 }
 
 export interface HandoverBusyRowView {
@@ -154,7 +171,7 @@ export interface HandoverLoadView {
   fromDateFindings: (HandoverFindingView & { requirementIds: string[] })[];
 }
 
-/** Pröva's answer (POST /preview). The duties, shifts, classes and exams carry more than the page reads: the handover does not move them yet, and the page lists what they are. */
+/** Pröva's answer (POST /preview). */
 export interface HandoverPreviewView {
   hash: string;
   academicYearId: string;
@@ -189,9 +206,12 @@ export interface HandoverLeftRow {
   subjectName: string | null;
   groupName: string | null;
   date: string | null;
-  /** A lesson of the grundschema: its weekday and start. */
+  /** A lesson of the grundschema, or a pass: its weekday and start. */
   dayOfWeek: number | null;
   startTime: string | null;
+  /** A thing of the last step, and what it is called: a duty's label, a pass's area, a class, an exam. */
+  thing: "DUTY" | "SHIFT" | "CLASS" | "EXAM" | null;
+  label: string | null;
   /** A förlagd lesson left with the leaving teacher for a reason Generera refuses it on: the year is refused while it stands. */
   generateRefused: boolean;
 }
@@ -209,7 +229,9 @@ export interface HandoverRunData {
   fromDate: string;
   total: number;
   done: number;
-  written: { posts: number; lessons: number; rows: number };
+  written: { posts: number; lessons: number; rows: number; duties: number; shifts: number; classes: number; exams: number };
+  /** The classes the successor was given while the leaving teacher is still their klasslärare: taken off by hand, from the date. */
+  classesToLeave: string[];
   /** Which list `left` and `leftCount` are: what stays with the leaving teacher, or, once Ångra allt has begun, what could not be put back (it is with the successor). */
   leftList: "HANDOVER" | "UNDO";
   /** All of the list; `left` is its first rows, no more than the gateway lists. */
@@ -232,6 +254,8 @@ export interface HandoverRunData {
   undoUntil: string | null;
   /** Utkast, after Ångra allt: passes still to come have the successor in the calendar until the grundschema is published again. */
   calendarBehind: boolean;
+  /** Utkast, nothing published since the run: passes still to come keep the leaving teacher until the grundschema is published. */
+  awaitsPublication: boolean;
   mode: HandoverMode;
   publishedSince: HandoverMode | null;
   staying: HandoverStaying;

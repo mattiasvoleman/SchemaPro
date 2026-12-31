@@ -559,7 +559,7 @@ describe('CoverSuggestionsService', () => {
       expect(proposal.items.map((item) => item.userId)).toEqual([P]);
       expect(recordedReads(tx)).toEqual([{ kind: 'EMPLOYMENT', channel: 'WEB', ids: [P] }]);
 
-      const basis = await basisOf(tx as never, D, 'Europe/Stockholm');
+      const basis = await basisOf(tx as never, testUser().schoolId as string, D, 'Europe/Stockholm');
       await expect(
         service.apply(D, { basis, items: [{ lessonId: LESSON, absenceId: ABSENCE, userId: S }] }, testUser()),
       ).rejects.toMatchObject({ response: { code: 'COVER_PROPOSAL_STALE', params: { lessonId: LESSON } } });
@@ -571,7 +571,7 @@ describe('CoverSuggestionsService', () => {
     it('asks for the day’s bookings that make a person busy, a day of an external hire (Lokal) making nobody busy', async () => {
       const tx = createTxMock();
 
-      await basisOf(tx as never, D, 'Europe/Stockholm');
+      await basisOf(tx as never, testUser().schoolId as string, D, 'Europe/Stockholm');
 
       expect(tx.roomBooking.findMany).toHaveBeenCalledTimes(1);
       expect(tx.roomBooking.findMany.mock.calls[0]![0].where).toMatchObject({ status: { in: ['PENDING', 'APPROVED'] }, externalBookingId: null });
@@ -629,7 +629,7 @@ describe('CoverSuggestionsService', () => {
       const proposal = await service.proposal(D, [], testUser({ channel: 'WEB' }));
       expect(proposal.items.map((item) => item.userId)).toEqual([P]);
 
-      const basis = await basisOf(tx as never, D, 'Europe/Stockholm');
+      const basis = await basisOf(tx as never, testUser().schoolId as string, D, 'Europe/Stockholm');
       await expect(
         service.apply(D, { basis, items: [{ lessonId: LESSON, absenceId: ABSENCE, userId: S }] }, testUser()),
       ).rejects.toMatchObject({ response: { code: 'COVER_PROPOSAL_STALE', params: { lessonId: LESSON } } });
@@ -648,7 +648,7 @@ describe('CoverSuggestionsService', () => {
       // S is left out without being named, so S's post is not read for the answer.
       expect(recordedReads(tx)).toEqual([{ kind: 'EMPLOYMENT', channel: 'WEB', ids: [P] }]);
 
-      const basis = await basisOf(tx as never, D, 'Europe/Stockholm');
+      const basis = await basisOf(tx as never, testUser().schoolId as string, D, 'Europe/Stockholm');
       const refused = await service
         .apply(D, { basis, items: [{ lessonId: LESSON, absenceId: ABSENCE, userId: S }] }, planner)
         .catch((error: unknown) => error);
@@ -662,7 +662,7 @@ describe('CoverSuggestionsService', () => {
       const proposal = await service.proposal(D, [], testUser({ channel: 'WEB' }));
       expect(proposal.items.map((item) => item.userId)).toContain(S);
 
-      const basis = await basisOf(tx as never, D, 'Europe/Stockholm');
+      const basis = await basisOf(tx as never, testUser().schoolId as string, D, 'Europe/Stockholm');
       await service.apply(D, { basis, items: [{ lessonId: LESSON, absenceId: ABSENCE, userId: S }] }, testUser());
       expect(cover.decideInTransaction).toHaveBeenCalled();
     });
@@ -845,7 +845,7 @@ describe('CoverSuggestionsService', () => {
     });
 
     it('apply locks the lessons and then the people, one statement each and in id order whatever order the items come in', async () => {
-      const basis = await basisOf(tx as never, D, 'Europe/Stockholm');
+      const basis = await basisOf(tx as never, testUser().schoolId as string, D, 'Europe/Stockholm');
       const [LOW, HIGH] = ['11111111-1111-4111-8111-111111111111', '99999999-9999-4999-8999-999999999999'];
       // The proposal's order is the reverse of the ids' (and P sorts after S).
       const items = [
@@ -869,7 +869,7 @@ describe('CoverSuggestionsService', () => {
     });
 
     it('apply writes what the day decided before it writes the notices, and gives the store the day’s läsår', async () => {
-      const basis = await basisOf(tx as never, D, 'Europe/Stockholm');
+      const basis = await basisOf(tx as never, testUser().schoolId as string, D, 'Europe/Stockholm');
       const items = [{ lessonId: LESSON, absenceId: ABSENCE, userId: S }];
       let readsBefore = -1;
       let readsAfter = -1;
@@ -890,7 +890,7 @@ describe('CoverSuggestionsService', () => {
     });
 
     it('apply: a basis that moved is a 409 writing nothing; the same basis writes every item as a decision, in one transaction', async () => {
-      const basis = await basisOf(tx as never, D, 'Europe/Stockholm');
+      const basis = await basisOf(tx as never, testUser().schoolId as string, D, 'Europe/Stockholm');
       const items = [{ lessonId: LESSON, absenceId: ABSENCE, userId: S }];
       await expect(service.apply(D, { basis: '0'.repeat(64), items }, testUser())).rejects.toMatchObject({
         response: { code: 'COVER_PROPOSAL_STALE' },
@@ -957,7 +957,7 @@ describe('CoverSuggestionsService', () => {
     });
 
     it('apply refuses, naming the lesson, an absence withdrawn while the day was decided', async () => {
-      const basis = await basisOf(tx as never, D, 'Europe/Stockholm');
+      const basis = await basisOf(tx as never, testUser().schoolId as string, D, 'Europe/Stockholm');
       const items = [{ lessonId: LESSON, absenceId: ABSENCE, userId: S }];
       const before = tx.teacherAbsence.findMany.getMockImplementation() ?? (async () => []);
       // The re-read after the writes finds the item's absence no longer ACTIVE; every other read is as before.
@@ -983,7 +983,7 @@ describe('CoverSuggestionsService', () => {
     afterEach(() => jest.restoreAllMocks());
 
     it('apply names the lesson of an absence that was removed while the day was decided, when the writes are refused by the key (g614 L-1)', async () => {
-      const basis = await basisOf(tx as never, D, 'Europe/Stockholm');
+      const basis = await basisOf(tx as never, testUser().schoolId as string, D, 'Europe/Stockholm');
       const items = [{ lessonId: LESSON, absenceId: ABSENCE, userId: S }];
       // The day's writes are refused by the key to the absence: the transaction is aborted, so the lesson is named after it, from a read of its own.
       const real = dayStore.loadDayStore;
@@ -1011,7 +1011,7 @@ describe('CoverSuggestionsService', () => {
     });
 
     it('apply names the lesson also when the key refusal comes from a raw statement (P2010 with 23503 under it), as the day\'s UPDATEs of its own decisions give it (g614 L-1)', async () => {
-      const basis = await basisOf(tx as never, D, 'Europe/Stockholm');
+      const basis = await basisOf(tx as never, testUser().schoolId as string, D, 'Europe/Stockholm');
       const items = [{ lessonId: LESSON, absenceId: ABSENCE, userId: S }];
       const real = dayStore.loadDayStore;
       jest.spyOn(dayStore, 'loadDayStore').mockImplementation(async (...args) => ({
@@ -1028,7 +1028,7 @@ describe('CoverSuggestionsService', () => {
     });
 
     it('apply answers a key refusal that is not a missing absence as the write would: COVER_INVALID, not a lesson that is not affected (g614 L-1)', async () => {
-      const basis = await basisOf(tx as never, D, 'Europe/Stockholm');
+      const basis = await basisOf(tx as never, testUser().schoolId as string, D, 'Europe/Stockholm');
       const items = [{ lessonId: LESSON, absenceId: ABSENCE, userId: S }];
       const real = dayStore.loadDayStore;
       jest.spyOn(dayStore, 'loadDayStore').mockImplementation(async (...args) => ({
@@ -1046,7 +1046,7 @@ describe('CoverSuggestionsService', () => {
     });
 
     it('apply lets another failure of the writes through as it was', async () => {
-      const basis = await basisOf(tx as never, D, 'Europe/Stockholm');
+      const basis = await basisOf(tx as never, testUser().schoolId as string, D, 'Europe/Stockholm');
       const real = dayStore.loadDayStore;
       jest.spyOn(dayStore, 'loadDayStore').mockImplementation(async (...args) => ({ ...(await real(...args)), flush: async () => Promise.reject(new Error('connection lost')) }));
       await expect(service.apply(D, { basis, items: [{ lessonId: LESSON, absenceId: ABSENCE, userId: S }] }, testUser())).rejects.toThrow('connection lost');
@@ -1055,7 +1055,7 @@ describe('CoverSuggestionsService', () => {
     });
 
     it('apply refuses, naming the lesson, an absence whose time was moved off the lesson while the day was decided (and lets a pair that had a decision be)', async () => {
-      const basis = await basisOf(tx as never, D, 'Europe/Stockholm');
+      const basis = await basisOf(tx as never, testUser().schoolId as string, D, 'Europe/Stockholm');
       const items = [{ lessonId: LESSON, absenceId: ABSENCE, userId: S }];
       const before = tx.teacherAbsence.findMany.getMockImplementation() ?? (async () => []);
       // The re-read after the writes finds the absence ACTIVE but over another day: every other read is as before.
@@ -1075,11 +1075,11 @@ describe('CoverSuggestionsService', () => {
         query.where?.calendarLessonId ? [decision] : (decisions as (q: unknown) => Promise<unknown>)(query),
       );
       // (the decision is part of what the day's basis is made of)
-      await expect(service.apply(D, { basis: await basisOf(tx as never, D, 'Europe/Stockholm'), items }, testUser())).resolves.toEqual({ applied: 1 });
+      await expect(service.apply(D, { basis: await basisOf(tx as never, testUser().schoolId as string, D, 'Europe/Stockholm'), items }, testUser())).resolves.toEqual({ applied: 1 });
     });
 
     it('apply tells the notices in the decision\'s own transaction when they fit, and says in its answer which lessons it could not tell (g1 of the time-limit review)', async () => {
-      const basis = await basisOf(tx as never, D, 'Europe/Stockholm');
+      const basis = await basisOf(tx as never, testUser().schoolId as string, D, 'Europe/Stockholm');
       const items = [{ lessonId: LESSON, absenceId: ABSENCE, userId: S }];
       await service.apply(D, { basis, items }, testUser());
       // Inside the write, after the decisions, and before the commit.
@@ -1090,7 +1090,7 @@ describe('CoverSuggestionsService', () => {
     });
 
     it('apply re-checks every item against the rules with the earlier ones applied', async () => {
-      const basis = await basisOf(tx as never, D, 'Europe/Stockholm');
+      const basis = await basisOf(tx as never, testUser().schoolId as string, D, 'Europe/Stockholm');
       // S twice at one hour: the second breaks BUSY_LESSON against the first.
       tx.calendarLesson.findMany.mockImplementation((query: { where: { id?: { in: string[] }; date?: unknown } }) =>
         Promise.resolve(
@@ -1180,7 +1180,7 @@ describe('CoverSuggestionsService', () => {
             [ABSENCE_B, P],
           ].sort(),
         );
-        const basis = await basisOf(tx as never, D, 'Europe/Stockholm');
+        const basis = await basisOf(tx as never, testUser().schoolId as string, D, 'Europe/Stockholm');
         await expect(
           service.apply(D, { basis, items: proposal.items.map(({ lessonId, absenceId, userId }) => ({ lessonId, absenceId, userId })) }, testUser()),
         ).resolves.toEqual({ applied: 2 });
@@ -1188,7 +1188,7 @@ describe('CoverSuggestionsService', () => {
 
       it('apply refuses one person on two pairs of one lesson, naming the lesson, before anything is written', async () => {
         lessonWith([A, B], ['LEAD', 'ASSISTANT']);
-        const basis = await basisOf(tx as never, D, 'Europe/Stockholm');
+        const basis = await basisOf(tx as never, testUser().schoolId as string, D, 'Europe/Stockholm');
         await expect(
           service.apply(
             D,
@@ -1230,7 +1230,7 @@ describe('CoverSuggestionsService', () => {
       });
 
       it('an item the board refuses during the apply names its lesson, as a bulk does', async () => {
-        const basis = await basisOf(tx as never, D, 'Europe/Stockholm');
+        const basis = await basisOf(tx as never, testUser().schoolId as string, D, 'Europe/Stockholm');
         const { ConflictException } = await import('@nestjs/common');
         cover.decideInTransaction.mockRejectedValueOnce(new ConflictException({ message: 'x', code: 'COVER_STALE', params: { current: 'COVERED' } }));
         await expect(

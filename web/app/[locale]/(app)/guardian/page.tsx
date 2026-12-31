@@ -36,6 +36,7 @@ import { LoadError } from "@/components/ui/load-error";
 import { SectionCard } from "@/components/ui/section-card";
 import { Skeleton } from "@/components/ui/skeleton";
 import { NativeSelect } from "@/components/ui/native-select";
+import { ApiError } from "@/lib/api";
 import { apiErrorText } from "@/lib/api-error-text";
 
 const TYPES: AbsenceReportType[] = ["SICK", "APPOINTMENT", "OTHER"];
@@ -138,7 +139,7 @@ export default function GuardianPage() {
   // a guardian alone, and refuses any other role that opens this page. That
   // role sees "no children", as it did when the read was PostgREST's and
   // came back empty, not a load failure.
-  const { data: children, isLoading, isError } = useMyChildren(
+  const { data: children, isLoading, isError, refetch: refetchChildren } = useMyChildren(
     profile.role === "GUARDIAN" ? profile.id : null,
   );
   const reportsQuery = useAbsenceReports();
@@ -152,6 +153,8 @@ export default function GuardianPage() {
   const [childId, setChildId] = useState<string>("");
   // The dates are null until the guardian picks one: the child's today.
   const [date, setDate] = useState<string | null>(null);
+  // The last day of a report of several; null, or a day before the first, is the first day alone.
+  const [until, setUntil] = useState<string | null>(null);
   const [fullDay, setFullDay] = useState(true);
   const [startTime, setStartTime] = useState("08:00");
   const [endTime, setEndTime] = useState("12:00");
@@ -186,6 +189,8 @@ export default function GuardianPage() {
   const selectedLeaveChildId = leaveChildren.some((child) => child.id === leaveChildId) ? leaveChildId : (leaveChildren[0]?.id ?? "");
   const reportToday = todayFor(childById.get(selectedChildId));
   const reportDate = date ?? reportToday;
+  const reportUntil = until !== null && until > reportDate ? until : reportDate;
+  const several = reportUntil > reportDate;
   const leaveToday = todayFor(childById.get(selectedLeaveChildId));
   const leaveFrom = leaveStart ?? leaveToday;
   const leaveTo = leaveEnd ?? leaveToday;
@@ -214,16 +219,26 @@ export default function GuardianPage() {
   const doReport = async () => {
     if (!selectedChildId) return;
     try {
-      await absenceActions.report.mutateAsync({
+      // Several days are whole days: the times are one date's.
+      const written = await absenceActions.report.mutateAsync({
         studentId: selectedChildId,
         date: reportDate,
-        ...(fullDay ? {} : { startTime, endTime }),
+        ...(several ? { endDate: reportUntil } : fullDay ? {} : { startTime, endTime }),
         type,
         ...(note.trim() ? { note: note.trim() } : {}),
       });
-      toast.success(t("reported"));
+      const left = written?.alreadyReported?.length ?? 0;
+      toast.success(written?.dates ? t("reportedDays", { count: written.dates.length }) : t("reported"), left > 0 ? { description: t("alreadyReported", { count: left }) } : undefined);
+      setUntil(null);
       setNote("");
     } catch (error) {
+      // The day turned while the page stood: the children are read again for their school's today and the form goes there,
+      // so that whoever meant today sends again.
+      if (error instanceof ApiError && error.code === "ABSENCE_REPORT_PAST" && (await refetchChildren()).isSuccess) {
+        setDate(null);
+        toast.error(t("passedDayReset"));
+        return;
+      }
       toast.error(apiErrorText(error, tCommon));
     }
   };
@@ -363,7 +378,20 @@ export default function GuardianPage() {
                   id="absence-date"
                   min={reportToday}
                   value={reportDate}
-                  onChange={(value) => setDate(value)}
+                  onChange={(value) => {
+                    setDate(value);
+                    // A last day the first is moved past is forgotten, so it does not come back when the first is moved back.
+                    setUntil((last) => (last !== null && value > last ? null : last));
+                  }}
+                />
+              </FormField>
+              <FormField id="absence-until" label={t("until")}>
+                <DateField
+                  label={t("until")}
+                  id="absence-until"
+                  min={reportDate}
+                  value={reportUntil}
+                  onChange={(value) => setUntil(value)}
                 />
               </FormField>
               <FormField id="absence-type" label={t("absenceType")}>
@@ -379,11 +407,24 @@ export default function GuardianPage() {
                 </NativeSelect>
               </FormField>
             </div>
-            <div className="flex items-center justify-between gap-4 rounded-md border p-3">
-              <Label htmlFor="full-day">{t("fullDay")}</Label>
-              <Switch id="full-day" checked={fullDay} onCheckedChange={setFullDay} />
-            </div>
-            {!fullDay ? (
+            {/* The limit, and where a longer planned absence goes: the leave form below, where this child applies here. */}
+            <p className="text-sm text-muted-foreground">
+              {t("spanHint")}{" "}
+              {leaveChildren.some((child) => child.id === selectedChildId) ? (
+                <a href="#leave-request" className="font-medium text-foreground underline underline-offset-4">
+                  {t("spanHintLink")}
+                </a>
+              ) : null}
+            </p>
+            {several ? (
+              <p className="text-sm text-muted-foreground">{t("severalDays")}</p>
+            ) : (
+              <div className="flex items-center justify-between gap-4 rounded-md border p-3">
+                <Label htmlFor="full-day">{t("fullDay")}</Label>
+                <Switch id="full-day" checked={fullDay} onCheckedChange={setFullDay} />
+              </div>
+            )}
+            {!several && !fullDay ? (
               <div className="grid gap-4 sm:grid-cols-2 [&>*]:min-w-0">
                 <FormField id="absence-start" label={t("from")}>
                   <Input
@@ -478,7 +519,8 @@ export default function GuardianPage() {
           <PurgedNotice kind="ABSENCE_REPORTS" />
         </SectionCard>
 
-        <SectionCard id="leave-request" title={t("leaveTitle")} description={t("leaveBody")}>
+        {/* The report form's link lands here: clear of the sticky header. */}
+        <SectionCard id="leave-request" className="scroll-mt-20" title={t("leaveTitle")} description={t("leaveBody")}>
           {ofAgeNames.length > 0 ? (
             <p className="mb-4 text-sm text-muted-foreground">{t("leaveChildrenOfAge", { count: ofAgeNames.length, names: ofAgeNames.join(", ") })}</p>
           ) : null}

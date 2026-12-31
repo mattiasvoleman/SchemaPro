@@ -16,22 +16,26 @@ import { toNioarigSpan, type GradeNumbering } from '../common/grade-numbering';
 import type { RosterViewer } from '../year-rollover/projected-rosters';
 import { settleFindings, type StaffingWarning } from '../staffing/staffing-checks';
 import { requireSchoolId } from '../common/utils/request-context';
+import { parseDateString } from '../common/utils/time';
 import { enterGrundschemaWrite } from '../publication/publish-mode';
 import {
   decisionsOn,
   lockAbsent,
   lockLessons,
   lockTeachers,
+  lockTeachersTogether,
   mergeRemoved,
   REPLACED_TEACHER_NOT_ON_LESSON,
   SUBSTITUTE_HAS_LESSON,
   SUBSTITUTE_ON_LESSON,
   substituteIsAbsent,
+  withNamers,
   writeDecision,
   type PendingNotice,
   type RemovedTeacher,
 } from '../cover/cover-decisions';
-import { readPersonDays, schoolTimezone } from '../cover/cover-context';
+import { asDay, readPersonDays, schoolTimezone } from '../cover/cover-context';
+import { lockDayMoves } from './day-lock';
 import { hardFindings, holdsTime, maskWarnings, softWarnings, toldFromPost, type CoverWarningCode } from '../cover/cover-rules';
 import { recordRead } from '../access-log/access-log';
 import { readsHr } from '../staffing/hr-visibility';
@@ -40,8 +44,10 @@ import { coverEmail, coverMeta, withdrawnEmail, withdrawnMeta, type NoticeLesson
 import { substituteNotedLessons } from '../lesson-log/substitute-noted';
 import type { AssignStore } from './assign-store';
 import { scopeOf } from './lesson-roster';
+import { movedFromAfter, type StandingLesson } from './moved-from';
 import { sharedRoomTakes } from './shared-room-day';
 import { lessonEmail, type LessonNoticeType } from './lesson-notices';
+import { followReleasedPasses, rememberLessonTeachers } from '../publication/held-passes';
 import type {
   AssignSubstituteDto,
   CancelLessonDto,
@@ -305,10 +311,14 @@ export class CalendarLessonsService {
     tx: PrismaClient,
     lesson: LessonForAction,
     dto: CancelLessonDto,
+    /** `remembered`: the caller has kept the lessons' teachers for all of its passes at once (the board's bulk). */
+    options: { remembered?: boolean } = {},
   ): Promise<LessonActionResult> {
     if (lesson.status !== 'SCHEDULED') {
       throw new BadRequestException({ message: 'Only scheduled lessons can be cancelled.', code: CALENDAR_LESSON_NOT_SCHEDULED });
     }
+    // It stops following its lesson: what the lesson's teachers are now is kept, and released it follows from there (held-passes.ts).
+    if (!options.remembered) await rememberLessonTeachers(tx, [lesson.id]);
     return tx.calendarLesson.update({
       where: { id: lesson.id },
       // The cause is the category the timplan counts lost minutes by; the
@@ -327,15 +337,23 @@ export class CalendarLessonsService {
   async reinstate(id: string, user: AuthenticatedUser): Promise<LessonActionResult> {
     const { updated, board } = await this.prisma.withRls(user, async (tx) => {
       await enterGrundschemaWrite(tx, requireSchoolId(user));
+      // Its teachers' cover locks before the row, as the writers of a vikarie take them: one put on another lesson at this moment is refused, or said by the reinstatement.
+      const taught = await tx.calendarLessonTeacher.findMany({ where: { calendarLessonId: id }, select: { teacherId: true } });
+      await lockTeachersTogether(tx, taught.map((row) => row.teacherId));
+      // The row before it is read, so that the status read is the one written over.
+      await lockLessons(tx, [id]);
       const lesson = await this.requireLesson(tx, id);
       const updated = await this.reinstateInTransaction(tx, lesson);
+      // The lesson may have changed teachers while the pass stood cancelled: it follows them here, and those who stand on it now are the ones told.
+      const { rewritten } = await followReleasedPasses(tx, [id]);
+      const teaching = rewritten.has(id) ? (await this.requireLesson(tx, id)).teachers : lesson.teachers;
 
       await this.realtime.notifyLessonChanged(tx, id);
       // Told it was cancelled, so told it is not: the class, its guardians
       // and the lesson's teachers, as the cancellation told them.
       await this.notifyLessonAudience(tx, lesson, {
         type: 'LESSON_REINSTATED',
-        teacherIds: lesson.teachers.map((t) => t.teacherId),
+        teacherIds: teaching.map((t) => t.teacherId),
       });
       this.logger.log(`Lesson reinstated [lesson=${id}]`);
       return { updated, board: boardOf(lesson) };
@@ -344,11 +362,15 @@ export class CalendarLessonsService {
     return updated;
   }
 
-  /** The reinstatement itself, in the caller's transaction (see cancelInTransaction). */
+  /**
+   * The reinstatement itself, in the caller's transaction (see cancelInTransaction), which holds the lesson's row. It takes the day's lock: the lesson takes its hour and room
+   * again, so a move or a room change on that day is judged before it or with it. The caller lets the pass follow its lesson (followReleasedPasses).
+   */
   async reinstateInTransaction(tx: PrismaClient, lesson: LessonForAction): Promise<LessonActionResult> {
     if (lesson.status !== 'CANCELLED') {
       throw new BadRequestException({ message: 'Only cancelled lessons can be reinstated.', code: CALENDAR_LESSON_NOT_CANCELLED });
     }
+    await lockDayMoves(tx, lesson.schoolId, asDay(lesson.date));
     return tx.calendarLesson.update({
       where: { id: lesson.id },
       // Held after all: no longer cancelled for any reason.
@@ -436,6 +458,7 @@ export class CalendarLessonsService {
       personDay: async ({ date, timezone, academicYearId, substitute }) =>
         (
           await readPersonDays(tx, {
+          schoolId: requireSchoolId(user),
             date,
             timezone,
             academicYearId,
@@ -447,6 +470,7 @@ export class CalendarLessonsService {
         ).days.get(substitute.id),
       recordEmploymentRead: (userIds) => recordRead(tx, 'EMPLOYMENT', userIds, user.channel),
       siteMap: (schoolId) => readSiteMap(tx, schoolId),
+      rememberTeachers: (lesson) => rememberLessonTeachers(tx, [lesson.id]),
       removeTeachers: async (lesson, teacherIds) => {
         await tx.calendarLessonTeacher.deleteMany({
           where: teacherIds === null ? { calendarLessonId: lesson.id } : { calendarLessonId: lesson.id, teacherId: { in: [...teacherIds] } },
@@ -576,6 +600,8 @@ export class CalendarLessonsService {
     const timezone = await store.timezone(schoolId);
     warnings.push(...(await this.coverWarnings(store, lesson, substitute, year?.id ?? null, timezone, user)));
 
+    // Before a row is touched: with a vikarie the pass stops following its lesson, and keeps what its teachers are now.
+    await store.rememberTeachers(lesson);
     if (replaces === undefined) {
       await store.removeTeachers(lesson, null);
     } else if (leaving.length > 0) {
@@ -644,7 +670,8 @@ export class CalendarLessonsService {
     const first = absentLeavers[0];
     for (const absentTeacherId of absentLeavers) {
       const absenceId = absenceOf.get(absentTeacherId)!;
-      const own = leaving.filter((row) => row.teacherId === absentTeacherId);
+      // A vikarie who is replaced because they are away: their own decision notes the ones that named them, for Ångra.
+      const own = leaving.filter((row) => row.teacherId === absentTeacherId).map((row) => withNamers(row, existing));
       const attributed =
         absentTeacherId === first
           ? leaving.filter((row) => !absenceOf.has(row.teacherId) && row.role !== 'SUBSTITUTE')
@@ -785,7 +812,10 @@ export class CalendarLessonsService {
     dto: ChangeRoomDto,
     user: AuthenticatedUser,
   ): Promise<LessonActionResult> {
-    const { updated, announce } = await this.prisma.withRls(user, (tx) => this.changeRoomIn(tx, id, dto));
+    const { updated, announce } = await this.prisma.withRls(user, async (tx) => {
+      await enterGrundschemaWrite(tx, requireSchoolId(user));
+      return this.changeRoomIn(tx, id, dto);
+    });
     announce();
     return updated;
   }
@@ -797,6 +827,8 @@ export class CalendarLessonsService {
     dto: ChangeRoomDto,
     options: { broadcastLesson?: boolean } = {},
   ): Promise<{ updated: LessonActionResult; announce: () => void }> {
+    // The row first and the day's lock below, as the move takes them.
+    await lockLessons(tx, [id]);
     const lesson = await this.requireLesson(tx, id);
     if (lesson.status === 'COMPLETED') {
       throw new BadRequestException({ message: 'Completed lessons cannot be changed.', code: CALENDAR_LESSON_COMPLETED });
@@ -807,6 +839,8 @@ export class CalendarLessonsService {
     }
 
     if (dto.roomId !== null) {
+      // Asked and taken under the day's lock: nothing moved or reinstated to this day can take the room in between.
+      await lockDayMoves(tx, lesson.schoolId, asDay(lesson.date));
       const room = await tx.room.findUnique({
         where: { id: dto.roomId },
         select: { id: true },
@@ -817,6 +851,7 @@ export class CalendarLessonsService {
 
       const clash = await tx.calendarLesson.findFirst({
         where: {
+          schoolId: lesson.schoolId,
           id: { not: id },
           status: 'SCHEDULED',
           roomId: dto.roomId,
@@ -873,6 +908,28 @@ export class CalendarLessonsService {
     this.logger.log(`Lesson room changed [lesson=${id}]`);
     const board = boardOf(lesson);
     return { updated, announce: () => this.boardChanged(board) };
+  }
+
+  /**
+   * The write of a lesson moved for its day, in the caller's transaction. The caller holds the row's lock and has judged the new time. The row keeps where it stood before its
+   * first move (moved-from.ts); a note is added to the lesson's own, not put in its place. Nobody is told here.
+   */
+  async moveIn(
+    tx: PrismaClient,
+    lesson: StandingLesson & { id: string; note: string | null },
+    to: { date: string; startsAt: Date; endsAt: Date; roomId: string | null; note?: string | null },
+  ): Promise<void> {
+    await tx.calendarLesson.update({
+      where: { id: lesson.id },
+      data: {
+        date: parseDateString(to.date),
+        startsAt: to.startsAt,
+        endsAt: to.endsAt,
+        roomId: to.roomId,
+        ...(to.note ? { note: lesson.note ? `${lesson.note} · ${to.note}` : to.note } : {}),
+        ...movedFromAfter(lesson, to),
+      },
+    });
   }
 
   /**
@@ -1038,6 +1095,7 @@ export class CalendarLessonsService {
       select: { academicYearId: true },
     });
     const read = await readPersonDays(tx, {
+      schoolId: lesson.schoolId,
       date,
       timezone: await schoolTimezone(tx, lesson.schoolId),
       academicYearId: group?.academicYearId ?? null,
@@ -1068,10 +1126,11 @@ export class CalendarLessonsService {
   async teacherHasClash(
     tx: PrismaClient,
     teacherId: string,
-    lesson: { id: string; startsAt: Date; endsAt: Date },
+    lesson: { id: string; schoolId: string; startsAt: Date; endsAt: Date },
   ): Promise<boolean> {
     const clash = await tx.calendarLesson.findFirst({
       where: {
+        schoolId: lesson.schoolId,
         id: { not: lesson.id },
         status: { in: ['SCHEDULED', 'COMPLETED'] },
         startsAt: { lt: lesson.endsAt },
@@ -1114,6 +1173,22 @@ export class CalendarLessonsService {
   ): Promise<void> {
     const lesson = await this.requireLesson(tx, lessonId);
     await this.notifyLessonAudience(tx, lesson, { type, teacherIds, timezone, ...(idempotencyKey === undefined ? {} : { idempotencyKey: `${idempotencyKey}:${lessonId}:${type}` }) });
+  }
+
+  /**
+   * One teacher who is now on a lesson that goes ahead, told as Ångra tells it (LESSON_REINSTATED), and nobody else: the class is told nothing when the co-teacher takes the
+   * day (cover.service.ts, a pass that followed its lesson on that decision).
+   */
+  async notifyLessonTeacher(tx: PrismaClient, lessonId: string, teacherId: string, timezone: string, idempotencyKey: string): Promise<void> {
+    const lesson = await this.requireLesson(tx, lessonId);
+    await this.notifications.notifyUsers(tx, {
+      schoolId: lesson.schoolId,
+      userIds: [teacherId],
+      type: 'LESSON_REINSTATED',
+      meta: { subjectName: lesson.subject.name, startsAt: lesson.startsAt.toISOString() },
+      email: lessonEmail('LESSON_REINSTATED', { subjectName: lesson.subject.name, startsAt: lesson.startsAt }, timezone),
+      idempotencyKey: `${idempotencyKey}:${lessonId}:${teacherId}:ARRIVING`,
+    });
   }
 
   /**

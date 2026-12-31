@@ -43,9 +43,9 @@ const preview = (over: Partial<HandoverPreviewView> = {}): HandoverPreviewView =
 
 const run = (over: Partial<HandoverRunData> = {}): HandoverRunData => ({
   id: "r", academicYearId: "y", status: "DONE", undoing: false, fromTeacher: { id: "from", name: "Anna Ek" }, toTeacher: { id: "to", name: "Bo Alm" }, fromDate: "2027-01-11", total: 4, done: 4,
-  written: { posts: 1, lessons: 1, rows: 5 }, openCount: 0, leftList: "HANDOVER", leftCount: 0, left: [], errorCode: null, error: null, errorParams: null,
-  createdAt: "2026-12-28T12:00:00.000Z", finishedAt: "2026-12-28T12:01:00.000Z", undoneAt: null, versionId: null, canContinue: false, canUndo: true, undoRefused: null, undoUntil: null, calendarBehind: false, mode: "DIRECT", publishedSince: null,
-  staying: { duties: 0, shifts: 0, classes: 0, exams: 0 }, ...over,
+  written: { posts: 1, lessons: 1, rows: 5, duties: 0, shifts: 0, classes: 0, exams: 0 }, openCount: 0, leftList: "HANDOVER", leftCount: 0, left: [], errorCode: null, error: null, errorParams: null,
+  createdAt: "2026-12-28T12:00:00.000Z", finishedAt: "2026-12-28T12:01:00.000Z", undoneAt: null, versionId: null, canContinue: false, canUndo: true, undoRefused: null, undoUntil: null, calendarBehind: false, awaitsPublication: false, mode: "DIRECT", publishedSince: null,
+  classesToLeave: [], staying: { duties: 0, shifts: 0, classes: 0, exams: 0 }, ...over,
 });
 
 const runPanel = (over: Partial<HandoverRunData>, props: { writable?: boolean; busy?: boolean } = {}) =>
@@ -58,7 +58,7 @@ const earlierList = (runs: HandoverEarlierRun[], props: { writable?: boolean; ru
   shown(
     <HandoverEarlierList runs={runs} more={props.more ?? false} writable={props.writable ?? true} busy={false} running={props.running ?? false} onContinue={props.onContinue ?? (() => {})} onUndo={props.onUndo ?? (() => {})} onAsked={() => {}} />,
   );
-const previewPanel = (over: Partial<HandoverPreviewView>, checking = false) => shown(<HandoverPreview preview={preview(over)} checking={checking} onPosts={() => {}} onLessons={() => {}} />);
+const previewPanel = (over: Partial<HandoverPreviewView>, checking = false) => shown(<HandoverPreview preview={preview(over)} checking={checking} onPosts={() => {}} onLessons={() => {}} onDuties={null} onShifts={null} onClasses={null} onExams={null} />);
 
 beforeAll(() => loadProblemCodes());
 afterEach(cleanup);
@@ -149,6 +149,16 @@ describe("Överlämningens ord", () => {
     expect(runPanel({ mode: "DIRECT" }).textContent).not.toContain(publish);
   });
 
+  it("asks for one too where the run wrote no lesson and passes still await it, saying that the one who leaves stays until then", () => {
+    const stays = "Publicera grundschemat så följer kalendern med. Till dess står den som slutar kvar på passen.";
+    const written = { posts: 1, lessons: 0, rows: 0, duties: 0, shifts: 0, classes: 0, exams: 0 };
+    expect(runPanel({ mode: "DRAFT", written, awaitsPublication: true }).textContent).toContain(stays);
+    cleanup();
+    expect(runPanel({ mode: "DRAFT", written }).textContent).not.toContain("Publicera grundschemat");
+    cleanup();
+    expect(runPanel({ mode: "DRAFT", written, awaitsPublication: true, status: "RUNNING" }).textContent).not.toContain("Publicera grundschemat");
+  });
+
   it("has Stoppa while a run goes, greyed once it is stopping and gone while it is being undone", () => {
     runPanel({ status: "RUNNING", canUndo: false });
     expect(screen.getByRole("button", { name: "Stoppa" })).toBeEnabled();
@@ -188,7 +198,7 @@ describe("Överlämningens ord", () => {
   });
 
   it("writes a weekday small in the middle of a sentence", () => {
-    const panel = runPanel({ leftCount: 1, left: [{ kind: "LESSON_LEFT", reason: "LESSON", subjectName: "Bild", groupName: "9C", date: null, dayOfWeek: 5, startTime: "13:00", generateRefused: false }] });
+    const panel = runPanel({ leftCount: 1, left: [{ kind: "LESSON_LEFT", reason: "LESSON", subjectName: "Bild", groupName: "9C", date: null, dayOfWeek: 5, startTime: "13:00", generateRefused: false, thing: null, label: null }] });
     expect(panel.textContent).toContain("Bild i 9C, fredag 13:00");
   });
 
@@ -250,7 +260,7 @@ describe("Prövningens rader", () => {
 
   it("sends the other lessons without a post with the one that is ticked", () => {
     const onLessons = vi.fn();
-    shown(<HandoverPreview preview={preview({ lessons: [{ ...clash, status: "GOES", conflicts: [] }, { ...clash, lessonId: "m", subjectName: "Musik", status: "GOES", conflicts: [], selected: false }] })} checking={false} onPosts={() => {}} onLessons={onLessons} />);
+    shown(<HandoverPreview preview={preview({ lessons: [{ ...clash, status: "GOES", conflicts: [] }, { ...clash, lessonId: "m", subjectName: "Musik", status: "GOES", conflicts: [], selected: false }] })} checking={false} onPosts={() => {}} onLessons={onLessons} onDuties={null} onShifts={null} onClasses={null} onExams={null} />);
     fireEvent.click(screen.getByRole("checkbox", { name: /Musik/ }));
     expect(onLessons).toHaveBeenCalledWith(["l", "m"]);
   });
@@ -258,7 +268,7 @@ describe("Prövningens rader", () => {
   it("takes no tick while the choice is being checked again", () => {
     const onPosts = vi.fn();
     const post = { requirementId: "p", groupName: "7A", subjectName: "Matematik", lessonsPerWeek: 3, minutesPerWeek: 180, roles: ["LEAD" as const], successorRoles: [], placements: 0, selected: true, status: "GOES" as const, findings: [] };
-    const show = (checking: boolean) => shown(<HandoverPreview preview={preview({ posts: [post] })} checking={checking} onPosts={onPosts} onLessons={() => {}} />);
+    const show = (checking: boolean) => shown(<HandoverPreview preview={preview({ posts: [post] })} checking={checking} onPosts={onPosts} onLessons={() => {}} onDuties={null} onShifts={null} onClasses={null} onExams={null} />);
 
     show(true);
     fireEvent.click(screen.getByRole("checkbox", { name: /Matematik/ }));

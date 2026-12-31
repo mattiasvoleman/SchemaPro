@@ -95,6 +95,7 @@ describe('ClassBookService', () => {
     expect(tx.calendarLesson.findMany).toHaveBeenCalledWith(
       expect.objectContaining({
         where: {
+          schoolId: testUser().schoolId,
           date: { gte: new Date('2026-10-19T00:00:00.000Z'), lte: new Date('2026-10-25T00:00:00.000Z') },
           status: { in: ['SCHEDULED', 'COMPLETED', 'CANCELLED'] },
           OR: [

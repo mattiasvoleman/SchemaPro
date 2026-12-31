@@ -1,12 +1,13 @@
 "use client";
 
 import { useLocale, useTranslations } from "next-intl";
+import { HandoverRest } from "@/components/handover/handover-rest";
 import { Notice } from "@/components/ui/notice";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { engineMessage } from "@/lib/engine-message";
 import { periodDay } from "@/lib/period-note";
 import { problemSentence } from "@/lib/problem-sentences";
-import { NOTE_CODES, weekdayInSentence } from "@/lib/teacher-handover";
+import { NOTE_CODES, restList, weekdayInSentence } from "@/lib/teacher-handover";
 import { useProblemCodes } from "@/lib/use-problem-codes";
 import type { HandoverConflictView, HandoverLessonRow, HandoverPreviewView } from "@/lib/teacher-handover-types";
 
@@ -22,9 +23,13 @@ export interface HandoverPreviewProps {
   /** Null when the person may not start a handover: the ticks are then shown and not changed. */
   onPosts: ((requirementIds: string[]) => void) | null;
   onLessons: ((lessonIds: string[]) => void) | null;
+  onDuties: ((dutyIds: string[]) => void) | null;
+  onShifts: ((shiftIds: string[]) => void) | null;
+  onClasses: ((groupIds: string[]) => void) | null;
+  onExams: ((examIds: string[]) => void) | null;
 }
 
-export function HandoverPreview({ preview, checking, onPosts, onLessons }: HandoverPreviewProps) {
+export function HandoverPreview({ preview, checking, onPosts, onLessons, onDuties, onShifts, onClasses, onExams }: HandoverPreviewProps) {
   useProblemCodes();
   const t = useTranslations("teacherHandover");
   const tCommon = useTranslations("common");
@@ -44,7 +49,8 @@ export function HandoverPreview({ preview, checking, onPosts, onLessons }: Hando
     const at =
       conflict.dayOfWeek && conflict.startTime && conflict.endTime ? t("when", { day: weekdayInSentence(tDays(String(conflict.dayOfWeek)), locale), start: conflict.startTime, end: conflict.endTime }) : null;
     const what = [conflict.subjectName, conflict.groupName, conflict.areaName, conflict.label].filter(Boolean).join(", ");
-    return t(`conflict.${conflict.kind}`, { detail: [what, at].filter(Boolean).join(", ") });
+    // A whole day, or an absence of a week, has no clock and may have no detail at all.
+    return t(`conflict.${conflict.kind}`, { detail: [what, at].filter(Boolean).join(", ") }).trim();
   };
   // The tjänst's and the behörighet's findings are in the engine's catalogue, as on every staffing page (lib/staffing-warnings.ts), not in common.codes.
   const finding = (found: { code: string; params: Record<string, string | number> }) =>
@@ -75,12 +81,14 @@ export function HandoverPreview({ preview, checking, onPosts, onLessons }: Hando
     { name: to, set: preview.load.successor },
   ];
   const findings = preview.load.fromDateFindings;
+  const also = restList(preview, locale, (kind, count) => t(`run.staying.${kind}`, { count }));
 
   return (
     <div className="space-y-6" aria-busy={checking}>
       <div className="space-y-2">
         <p className="text-sm font-medium" data-testid="handover-summary">
           {t("preview.summary", { posts: preview.summary.posts, lessons: preview.summary.lessonsGoing, date: day(preview.fromDate) })}
+          {also ? ` ${t("preview.also", { list: also })}` : ""}
         </p>
         {preview.summary.lessonsClashing > 0 ? (
           <Notice tone="warning" role={null}>
@@ -91,18 +99,20 @@ export function HandoverPreview({ preview, checking, onPosts, onLessons }: Hando
           <Notice tone="destructive">
             <p>{t("preview.cannotRun")}</p>
           </Notice>
-        ) : preview.summary.posts === 0 && preview.summary.lessonsGoing === 0 && preview.calendar.manual === 0 ? (
+        ) : preview.summary.posts === 0 && preview.summary.lessonsGoing === 0 && preview.calendar.manual === 0 && !also ? (
           <Notice>
             <p>{t("preview.nothing")}</p>
           </Notice>
         ) : null}
         {notes.length > 0 ? (
           <ul className="max-w-prose list-disc space-y-1 pl-5 text-sm">
-            {notes.map((note) => (
-              <li key={note.code + JSON.stringify(note.params)}>
+            {notes.map((note, index) => (
+              // Two rows of one post can give the same words twice: the place in the list is part of the key.
+              <li key={`${index}:${note.code}`}>
                 {t(`note.${note.code}`, {
                   ...note.params,
-                  ...(typeof note.params.start === "string" ? { start: day(note.params.start) } : {}),
+                  // A date is written out; LESSON_ON_PLACEMENT's `start` is a clock ("10:00") and is said as it is.
+                  ...(typeof note.params.start === "string" && /^\d{4}-/.test(note.params.start) ? { start: day(note.params.start) } : {}),
                   ...(typeof note.params.first === "string" ? { first: day(note.params.first) } : {}),
                 })}
               </li>
@@ -208,6 +218,8 @@ export function HandoverPreview({ preview, checking, onPosts, onLessons }: Hando
           </ul>
         </div>
       ) : null}
+
+      <HandoverRest preview={preview} checking={checking} conflictText={conflictText} onDuties={onDuties} onShifts={onShifts} onClasses={onClasses} onExams={onExams} />
 
       <div className="space-y-2">
         <h3 className="text-sm font-semibold">{t("preview.calendar")}</h3>

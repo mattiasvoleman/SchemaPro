@@ -3,7 +3,7 @@ import { Prisma } from '@prisma/client';
 import { createPrismaMock, createTxMock, testUser, type TxMock } from '../../test/utils/prisma-mock';
 import type { PrismaService } from '../database/prisma.service';
 import { LESSON_IS_PLACED, type MasterLessonsService } from '../calendar/master-lessons.service';
-import type { CalendarLessonsService } from '../calendar/calendar-lessons.service';
+import { CalendarLessonsService } from '../calendar/calendar-lessons.service';
 import type { NotificationsService } from '../notifications/notifications.service';
 import type { RealtimeService } from '../realtime/realtime.service';
 import { readBoardFacts } from '../swaps/board-rules';
@@ -107,6 +107,8 @@ function setup(world: World = {}) {
   const dated = {
     cancelIn: jest.fn().mockResolvedValue({ updated: {}, announce: jest.fn() }),
     changeRoomIn: jest.fn().mockResolvedValue({ updated: {}, announce: jest.fn() }),
+    // The service's own write, so that the specs see what goes onto the row (it asks nothing of the service).
+    moveIn: jest.fn((...args: Parameters<CalendarLessonsService['moveIn']>) => CalendarLessonsService.prototype.moveIn.apply(null as never, args)),
   };
   const notifications = { recipientsForLessons: jest.fn().mockResolvedValue(['pupil-1', 'guardian-1']), notifyUsers: jest.fn().mockResolvedValue(2) };
   const realtime = { notifyLessonChanged: jest.fn().mockResolvedValue(undefined), notifyCoverBoardChanged: jest.fn() };
@@ -839,6 +841,7 @@ describe('ClassTeacherEngine.publishOne', () => {
       status: 'SCHEDULED',
       date: day('2027-03-22'),
       startsAt: new Date('2027-03-22T08:30:00.000Z'),
+      endsAt: new Date('2027-03-22T09:30:00.000Z'),
       subjectId: 'subject-1',
       studentGroupId: 'class-1',
       studentGroup: { academicYearId: 'year-1' },
@@ -864,6 +867,16 @@ describe('ClassTeacherEngine.publishOne', () => {
       expect(write.data.startsAt.toISOString()).toBe('2027-03-23T09:00:00.000Z');
       expect(write.data.endsAt.toISOString()).toBe('2027-03-23T10:00:00.000Z');
       expect(write.data.roomId).toBe('room-1');
+      // Where it stood is written beside it, and the read asks for what an earlier move left there, so that a second move does not take it for the origin.
+      expect(write.data).toMatchObject({
+        movedFromDate: day('2027-03-22'),
+        movedFromStartsAt: new Date('2027-03-22T08:30:00.000Z'),
+        movedFromEndsAt: new Date('2027-03-22T09:30:00.000Z'),
+        movedFromRoomId: 'room-1',
+      });
+      expect(tx['calendarLesson']!['findUnique']!.mock.calls.map(([args]: [{ select: Record<string, unknown> }]) => args.select)).toContainEqual(
+        expect.objectContaining({ movedFromDate: true, movedFromStartsAt: true, movedFromEndsAt: true, movedFromRoomId: true, endsAt: true }),
+      );
       expect(write.data.note).toBe('Flyttad');
       // The apps are told of the lesson once the transaction has committed, never inside it.
       await new Promise((resolve) => setImmediate(resolve));
@@ -1321,27 +1334,24 @@ describe('ClassTeacherEngine.evaluate: the rest of what the editor holds a place
       expect(parameters.every((values) => values.includes('room-1'))).toBe(true);
     });
 
-    it('takes, of a change that moves nothing, only the rows that no longer stand, and leaves a row a klasslärare has moved for its day (onlyDrift, g656 #3)', async () => {
+    it('takes, of a change that moves nothing, only the rows that no longer stand, and leaves a row moved for its date (onlyDrift, g656 #3)', async () => {
       const { engine, tx } = setup();
-      // The template ends on Monday 2027-04-05; its lesson stays on Monday at 08:30. The Mondays after the end no longer stand; one of them a klasslärare has moved for its day.
+      // The template ends on Monday 2027-04-05; its lesson stays on Monday at 08:30. The Mondays after the end no longer stand; one of them was moved for its date.
       tx['masterLesson']!['findUnique']!.mockResolvedValue({ ...grundschema, endDate: day('2027-04-05') });
-      tx['calendarLesson']!['findMany']!.mockResolvedValue([
-        dated('2027-04-12', '06:30', '07:30', { id: 'cl-gone' }),
-        dated('2027-04-19', '06:30', '07:30', { id: 'cl-moved' }),
-      ]);
-      tx['classTeacherChange']!['findMany']!.mockImplementation(async (args: { where: { kind?: string } }) => (args.where.kind === 'OCCASION_MOVE' ? [{ calendarLessonId: 'cl-moved' }] : []));
+      // The row's own mark says it was moved (from 11:00 that day).
+      const mark = { movedFromDate: day('2027-04-19'), movedFromStartsAt: new Date('2027-04-19T09:00:00.000Z'), movedFromEndsAt: new Date('2027-04-19T10:00:00.000Z') };
+      const rows = [dated('2027-04-12', '06:30', '07:30', { id: 'cl-gone' }), { ...dated('2027-04-19', '06:30', '07:30', { id: 'cl-moved' }), ...mark }];
+      tx['calendarLesson']!['findMany']!.mockResolvedValue(rows);
       const same = move({ targetDayOfWeek: 1, targetStart: time('08:30'), targetEnd: time('09:30') });
       expect(await engine.evaluate(tx as never, same)).toEqual({ state: 'OK', removes: { lessons: 1, withLog: 0, withDayWork: 0 } });
-      // The same hour on the same day with another room is none either: the editor carries every row then (slotMoved), and takes the row a klasslärare has moved that no longer stands as well (g701).
+      // The same hour on the same day with another room is none either: the editor carries every row then (slotMoved), and takes the moved row that no longer stands as well (g701).
       expect(await engine.evaluate(tx as never, move({ ...same, targetRoomId: 'room-9' }))).toEqual({ state: 'OK', removes: { lessons: 2, withLog: 0, withDayWork: 0 } });
       // Each of the three on its own is a move: another weekday, another start, another end (g701).
       for (const alone of [{ targetDayOfWeek: 2 }, { targetStart: time('08:00') }, { targetEnd: time('09:45') }]) {
         expect(await engine.evaluate(tx as never, move({ ...same, ...alone }))).toEqual({ state: 'OK', removes: { lessons: 2, withLog: 0, withDayWork: 0 } });
       }
       // A move to another hour is no such change: both rows are the move's to take.
-      tx['classTeacherChange']!['findMany']!.mockClear();
       expect(await engine.evaluate(tx as never, move({ targetDayOfWeek: 1, targetStart: time('09:30'), targetEnd: time('10:30') }))).toEqual({ state: 'OK', removes: { lessons: 2, withLog: 0, withDayWork: 0 } });
-      expect(tx['classTeacherChange']!['findMany']!.mock.calls.filter((call) => call[0]?.where?.kind === 'OCCASION_MOVE')).toEqual([]);
     });
 
     it('asks nothing of the template’s rows when it is the publication that judges (withoutRemoval)', async () => {
@@ -1463,7 +1473,7 @@ describe('ClassTeacherEngine.evaluate: the rest of what the editor holds a place
 describe('ClassTeacherEngine: a date’s lesson moved, the protection against a second writer', () => {
   const moved = row({ kind: 'OCCASION_MOVE', targetDate: day('2027-03-23'), targetStart: time('10:00'), targetEnd: time('11:00'), note: 'Flyttad pga besök' });
   const lessonRow = {
-    id: 'lesson-1', status: 'SCHEDULED', date: day('2027-03-22'), startsAt: new Date('2027-03-22T08:30:00.000Z'), subjectId: 'subject-1', studentGroupId: 'class-1',
+    id: 'lesson-1', status: 'SCHEDULED', date: day('2027-03-22'), startsAt: new Date('2027-03-22T08:30:00.000Z'), endsAt: new Date('2027-03-22T09:30:00.000Z'), subjectId: 'subject-1', studentGroupId: 'class-1',
     studentGroup: { academicYearId: 'year-1' }, subject: { name: 'Matte' }, note: null as string | null, roomId: 'room-1' as string | null,
     teachers: [{ teacherId: 'teacher-1' }], extraGroups: [], participants: [{ studentId: 'pupil-1' }],
   };
@@ -1497,6 +1507,18 @@ describe('ClassTeacherEngine: a date’s lesson moved, the protection against a 
     expect(reads[0]!.order).toBeLessThan(lock.mock.invocationCallOrder[0]!);
     expect(lock.mock.invocationCallOrder[0]).toBeLessThan(reads[1]!.order);
     expect(tx['calendarLesson']!['update']!.mock.invocationCallOrder[0]).toBeGreaterThan(reads[1]!.order);
+  });
+
+  it('takes the lock of the day the lesson goes to, after the row and before the check under it, as the day planner’s move does', async () => {
+    const { engine, tx } = world();
+    await engine.publishOne(actor, moved);
+    const calls = tx['$executeRaw']!.mock.calls;
+    const at = calls.findIndex(([statement]: [{ sql?: string }]) => (statement.sql ?? '').includes("'day-move:'"));
+    expect(at).toBeGreaterThanOrEqual(0);
+    expect((calls[at]![0] as { values: unknown[] }).values).toEqual(['school-1', '2027-03-23']);
+    const day = tx['$executeRaw']!.mock.invocationCallOrder[at]!;
+    expect(lock.mock.invocationCallOrder[0]).toBeLessThan(day);
+    expect(day).toBeLessThan(versionReads(tx)[1]!.order);
   });
 
   it('is refused when a schemaläggare changed the lesson after the check looked and before the lock was got', async () => {
@@ -1880,7 +1902,7 @@ describe('ClassTeacherEngine: what the teachers’ apps are told of a lesson, an
   it('tells the teachers’ apps of a lesson after the COMMIT and never in the transaction: a draft rolled back at the mark has told no app that a lesson is cancelled, moved or in another room', async () => {
     for (const kind of ['OCCASION_CANCEL', 'OCCASION_ROOM', 'OCCASION_MOVE'] as const) {
       const lessonRow = {
-        id: 'lesson-1', status: 'SCHEDULED', date: day('2027-03-22'), startsAt: new Date('2027-03-22T08:30:00.000Z'), subjectId: 'subject-1', studentGroupId: 'class-1',
+        id: 'lesson-1', status: 'SCHEDULED', date: day('2027-03-22'), startsAt: new Date('2027-03-22T08:30:00.000Z'), endsAt: new Date('2027-03-22T09:30:00.000Z'), subjectId: 'subject-1', studentGroupId: 'class-1',
         studentGroup: { academicYearId: 'year-1' }, subject: { name: 'Matte' }, note: null, roomId: 'room-1', teachers: [{ teacherId: 'teacher-1' }], extraGroups: [], participants: [], movesFrom: [],
       };
       const draft = row({ kind, targetRoomId: kind === 'OCCASION_ROOM' ? 'room-2' : null, targetDate: kind === 'OCCASION_MOVE' ? day('2027-03-23') : null, targetStart: kind === 'OCCASION_MOVE' ? time('10:00') : null, targetEnd: kind === 'OCCASION_MOVE' ? time('11:00') : null });

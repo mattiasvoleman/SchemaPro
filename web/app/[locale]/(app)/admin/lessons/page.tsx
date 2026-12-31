@@ -3,13 +3,16 @@
 import { Suspense, lazy, useMemo, useState } from "react";
 import { useLocale, useTranslations } from "next-intl";
 import { toast } from "sonner";
+import type { DayMoveStop } from "@/lib/day-move";
 import type { MessageLookup } from "@/lib/engine-message";
 import { savedToast } from "@/lib/staffing-warnings";
 import { chainLookup } from "@/lib/chain-lookup";
 import { shiftDate } from "@/lib/cover-absence-form";
 import { toDateString } from "@/lib/utils";
+import { useProfile } from "@/components/profile-context";
 import {
   ArrowLeftRight,
+  CalendarClock,
   CalendarX2,
   ChevronLeft,
   ChevronRight,
@@ -71,6 +74,16 @@ const MovePupilDialog = lazy(() =>
   import("@/components/lesson-moves/move-pupil-dialog").then((module) => ({ default: module.MovePupilDialog })),
 );
 
+/* Flytta lektionen (V1b), fetched on the first click; a chunk that does not arrive is said as the other dialogs' is, and asked for again on the next. */
+/* What stands against a moved lesson where it is: fetched only for a day that has one. */
+const lazyReinstateDialog = () => lazy(() => import("@/components/day-move/reinstate-dialog").then((module) => ({ default: module.ReinstateDialog })));
+let ReinstateDialog = lazyReinstateDialog();
+const DayMoveStandingNote = lazy(() => import("@/components/day-move/day-move-standing").then((module) => ({ default: module.DayMoveStandingNote })));
+
+const lazyDayPlannerMove = () =>
+  lazy(() => import("@/components/day-move/day-planner-move").then((module) => ({ default: module.DayPlannerMove })));
+let DayPlannerMove = lazyDayPlannerMove();
+
 export default function DayPlannerPage() {
   const t = useTranslations("dayPlanner");
   const tMove = useTranslations("lessonMoves");
@@ -83,6 +96,11 @@ export default function DayPlannerPage() {
   // Lärarfrånvaro and the cover board.
   const tWarnings = chainLookup(useTranslations("coverErrors") as unknown as MessageLookup, tEngine);
   const tStatus = useTranslations("lessonStatus");
+  const tDay = useTranslations("dayMove");
+  // The lesson being moved for its day, and whether back to where it stood.
+  const [asking, setAsking] = useState<string | null>(null);
+  const [reinstating, setReinstating] = useState<{ lesson: DayLessonRow; stops: DayMoveStop[]; teacherAway: boolean } | null>(null);
+  const [dayMoving, setDayMoving] = useState<{ lesson: DayLessonRow; back: boolean } | null>(null);
   const locale = useLocale();
 
   // "Today" on the school's wall clock, not in UTC: before 02:00 in summer,
@@ -112,6 +130,15 @@ export default function DayPlannerPage() {
   );
   const timeText = (lesson: DayLessonRow) =>
     `${clock.format(new Date(lesson.startsAt))}–${clock.format(new Date(lesson.endsAt))}`;
+  // On the school's clock, as Flytta lektionen takes a time; with the date when the lesson was moved from another week than its day's.
+  const timeZone = useProfile().school?.timezone ?? "Europe/Stockholm";
+  const mondayOf = (day: string) => shiftDate(day, -((new Date(`${day}T00:00:00Z`).getUTCDay() + 6) % 7));
+  const movedFromText = (startsAt: string, from: string | null | undefined, on: string) => {
+    const otherWeek = from ? mondayOf(from) !== mondayOf(on) : false;
+    const day = new Intl.DateTimeFormat(locale, { timeZone, weekday: "short", ...(otherWeek ? { day: "numeric", month: "short" } : {}) });
+    const time = new Intl.DateTimeFormat(locale, { timeZone, hour: "2-digit", minute: "2-digit", hourCycle: "h23" });
+    return tDay("movedFrom", { when: `${day.format(new Date(startsAt))} ${time.format(new Date(startsAt))}` });
+  };
 
   const subjectById = useMemo(
     () => new Map((subjectsQuery.data ?? []).map((subject) => [subject.id, subject.name])),
@@ -186,12 +213,41 @@ export default function DayPlannerPage() {
     }
   };
 
-  const doReinstate = async (id: string) => {
+  // `shown`: what the reader has been told stands against it, null when the question could not be asked. The write answers what does when it is made, and the rest of that is said.
+  const writeReinstate = async (id: string, shown: DayMoveStop[] | null) => {
     try {
-      await reinstate.mutateAsync(id);
-      toast.success(t("reinstatedToast"));
+      const result = await reinstate.mutateAsync(id);
+      const stops = result?.stops;
+      // Written by now: nothing here may be said as a failed reinstatement. What stands against the lesson is read by the question before the write or by the write's own answer,
+      // and a module that does not arrive cannot show the answer's.
+      let unread = stops === undefined && shown === null;
+      let said = false;
+      if (stops && stops.length > 0) {
+        try {
+          said = (await import("@/lib/reinstate-clashes")).sayUnshownStops(tDay, stops, shown ?? []);
+        } catch {
+          unread = true;
+        }
+      }
+      if (unread) toast.warning(tDay("reinstate.unknown", { count: 1 }), { duration: 20_000 });
+      else if (!said) toast.success(t("reinstatedToast"));
     } catch (error) {
       toast.error(apiErrorText(error, tCommon));
+    } finally {
+      setReinstating(null);
+    }
+  };
+
+  // Asked before it is written: the class and the guardians are told the moment it is.
+  const doReinstate = async (lesson: DayLessonRow) => {
+    setAsking(lesson.id);
+    try {
+      // A module that cannot be fetched (gone after a new release) is a question that failed: the reinstatement goes ahead.
+      const asked = await import("@/lib/reinstate-clashes").then((module) => module.askBeforeReinstating(lesson.id)).catch(() => null);
+      if (asked && (asked.stops.length > 0 || asked.teacherAway)) setReinstating({ lesson, ...asked });
+      else await writeReinstate(lesson.id, asked?.stops ?? null);
+    } finally {
+      setAsking(null);
     }
   };
 
@@ -299,7 +355,20 @@ export default function DayPlannerPage() {
                 // badge measured 2.69:1, the one word the row is about.
                 className={lesson.status === "CANCELLED" ? "text-muted-foreground" : undefined}
               >
-                <TableCell className="whitespace-nowrap tabular-nums">{timeText(lesson)}</TableCell>
+                <TableCell className="whitespace-nowrap tabular-nums">
+                  {timeText(lesson)}
+                  {lesson.movedFromStartsAt ? (
+                    <span className="block text-xs text-muted-foreground">{movedFromText(lesson.movedFromStartsAt, lesson.movedFromDate, lesson.date)}</span>
+                  ) : null}
+                  {lesson.movedFromStartsAt && lesson.status === "SCHEDULED" ? (
+                    // A chunk that does not arrive draws nothing here: the row and its actions stand.
+                    <DialogLoadBoundary onError={() => {}}>
+                      <Suspense fallback={null}>
+                        <DayMoveStandingNote date={date} lessonId={lesson.id} />
+                      </Suspense>
+                    </DialogLoadBoundary>
+                  ) : null}
+                </TableCell>
                 <TableCell className="font-medium">
                   {subjectById.get(lesson.subjectId) ?? "—"}
                 </TableCell>
@@ -344,6 +413,28 @@ export default function DayPlannerPage() {
                         <Button
                           variant="outline"
                           size="sm"
+                          aria-label={named(tDay("action"), lesson)}
+                          onClick={() => setDayMoving({ lesson, back: false })}
+                          data-writes="DRIFT"
+                        >
+                          <CalendarClock />
+                          {tDay("action")}
+                        </Button>
+                        {lesson.movedFromStartsAt ? (
+                          <Button
+                            variant="outline"
+                            size="sm"
+                            aria-label={named(tDay("backAction"), lesson)}
+                            onClick={() => setDayMoving({ lesson, back: true })}
+                            data-writes="DRIFT"
+                          >
+                            <RotateCcw />
+                            {tDay("backAction")}
+                          </Button>
+                        ) : null}
+                        <Button
+                          variant="outline"
+                          size="sm"
                           aria-label={named(tMove("action"), lesson)}
                           onClick={() => setMovingLesson(lesson.id)}
                           data-writes="DRIFT"
@@ -368,11 +459,11 @@ export default function DayPlannerPage() {
                         variant="outline"
                         size="sm"
                         aria-label={named(t("reinstateAction"), lesson)}
-                        onClick={() => doReinstate(lesson.id)}
-                        disabled={reinstate.isPending}
+                        onClick={() => doReinstate(lesson)}
+                        disabled={reinstate.isPending || asking !== null}
                         data-writes="DRIFT"
                       >
-                        {reinstate.isPending && reinstate.variables === lesson.id ? (
+                        {asking === lesson.id || (reinstate.isPending && reinstate.variables === lesson.id) ? (
                           <Loader2 className="animate-spin" />
                         ) : (
                           <RotateCcw />
@@ -388,6 +479,30 @@ export default function DayPlannerPage() {
         </TableCard>
       )}
 
+      {reinstating ? (
+        <DialogLoadBoundary
+          key={`reinstate-${dialogLoad}`}
+          onError={() => {
+            toast.error(t("dialogLoadFailed"));
+            ReinstateDialog = lazyReinstateDialog();
+            setReinstating(null);
+            setDialogLoad((attempt) => attempt + 1);
+          }}
+        >
+          <Suspense fallback={null}>
+            <ReinstateDialog
+              lesson={lessonName(reinstating.lesson)}
+              day={new Intl.DateTimeFormat(locale, { timeZone, weekday: "short", day: "numeric", month: "short" }).format(new Date(reinstating.lesson.startsAt))}
+              stops={reinstating.stops}
+              teacherAway={reinstating.teacherAway}
+              loading={reinstate.isPending}
+              onConfirm={() => void writeReinstate(reinstating.lesson.id, reinstating.stops)}
+              onClose={() => setReinstating(null)}
+            />
+          </Suspense>
+        </DialogLoadBoundary>
+      ) : null}
+
       {movingLesson ? (
         <Suspense fallback={null}>
           <MovePupilDialog
@@ -398,6 +513,28 @@ export default function DayPlannerPage() {
             }}
           />
         </Suspense>
+      ) : null}
+
+      {dayMoving ? (
+        <DialogLoadBoundary
+          key={`move-${dialogLoad}`}
+          onError={() => {
+            toast.error(t("dialogLoadFailed"));
+            DayPlannerMove = lazyDayPlannerMove();
+            setDayMoving(null);
+            setDialogLoad((attempt) => attempt + 1);
+          }}
+        >
+          <Suspense fallback={null}>
+            <DayPlannerMove
+              lesson={dayMoving.lesson}
+              title={lessonName(dayMoving.lesson)}
+              back={dayMoving.back}
+              rooms={roomsQuery.data ?? []}
+              onClose={() => setDayMoving(null)}
+            />
+          </Suspense>
+        </DialogLoadBoundary>
       ) : null}
 
       {dialogsMounted ? (

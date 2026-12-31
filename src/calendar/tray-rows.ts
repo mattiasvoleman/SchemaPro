@@ -1,6 +1,7 @@
 import { ConflictException } from '@nestjs/common';
 import { Prisma, type PrismaClient } from '@prisma/client';
 import { forBigKeyWrite, KEY_PLAN_ROWS, ROWS_PER_LESSON } from '../database/plan-hygiene';
+import { OWN_DAY } from './moved-from';
 import { reconcilableRowsSql } from './propagate-template';
 import { handWorkedRows } from './restore-calendar';
 import { addDays, dayOf, parseDay } from './school-weeks';
@@ -59,7 +60,7 @@ export function weeksOfMondays(mondays: readonly string[]): TrayWeeks[] {
 export const outsideTrayKeepsSql = (keeps: Prisma.Sql): Prisma.Sql => Prisma.sql`NOT (
   CASE WHEN ${keeps} ->> 'until' IS NOT NULL THEN c."createdAt" <= (${keeps} ->> 'until')::timestamptz
        ELSE EXISTS (SELECT 1 FROM jsonb_array_elements(${keeps} -> 'weeks') AS w(week)
-                     WHERE c."date" >= (w.week ->> 'from')::date AND c."date" < (w.week ->> 'to')::date + 7)
+                     WHERE ${OWN_DAY} >= (w.week ->> 'from')::date AND ${OWN_DAY} < (w.week ->> 'to')::date + 7)
   END)`;
 
 /** The held lessons as a table `t("id", "keeps")`, one row for each, to join the calendar with. */
@@ -75,7 +76,7 @@ export const trayHoldsSql = (holds: readonly TrayHold[]): Prisma.Sql => Prisma.s
 export async function trayWeeksOf(tx: PrismaClient, masterLessonIds: readonly string[]): Promise<Map<string, TrayWeeks[]>> {
   if (masterLessonIds.length === 0) return new Map();
   const rows = await tx.$queryRaw<Array<{ lesson: string; monday: string }>>(Prisma.sql`
-    SELECT c."masterLessonId" AS "lesson", (date_trunc('week', c."date"::timestamp))::date::text AS "monday"
+    SELECT c."masterLessonId" AS "lesson", (date_trunc('week', ${OWN_DAY}::timestamp))::date::text AS "monday"
       FROM "CalendarLessons" c
       JOIN "MasterLessons" m ON m."id" = c."masterLessonId"
      WHERE c."masterLessonId" = ANY(${[...masterLessonIds]}::uuid[])

@@ -98,11 +98,14 @@ export function useAbsenceReportActions() {
     mutationFn: (body: {
       studentId: string;
       date: string;
+      /** The last day of a report of several; the gateway writes a whole day for each school day. */
+      endDate?: string;
       startTime?: string;
       endTime?: string;
       type: "SICK" | "APPOINTMENT" | "OTHER";
       note?: string;
-    }) => api.post("/api/v1/absence-reports", body),
+      // A report of several days also answers which were written and which were reported already.
+    }) => api.post<{ dates?: string[]; alreadyReported?: string[] }>("/api/v1/absence-reports", body),
     onSuccess: invalidate,
   });
   const remove = useMutation({

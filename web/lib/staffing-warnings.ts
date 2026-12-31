@@ -49,14 +49,44 @@ export function warningText(t: MessageLookup, warning: StaffingWarning): string 
 /** A toast says this many sentences of a write's warnings and counts the rest: a restored week can draw one for each class and day. */
 export const TOAST_WARNINGS = 3;
 
-/** The sentences a toast says: each once, three at most, and "och N till" for the rest (`more`, the reader's own words for it). */
-export function warningSentences(t: MessageLookup, more: (count: number) => string, warnings: readonly StaffingWarning[]): string[] {
-  return firstSentences([...new Set(warnings.map((warning) => warningText(t, warning)))], more);
+/** A sentence of a toast, and whether it carries the explanation of a parked lesson (PARKED_ROWS_MET says it in one of the warnings about each). */
+interface Said {
+  text: string;
+  explains: boolean;
 }
 
-/** The first three of a list of sentences, and "och N till" for the rest. */
+/** Each sentence once. Two about a parked lesson that say the same but for the explanation are one, the one that explains. */
+function saidOnce(t: MessageLookup, warnings: readonly StaffingWarning[]): Said[] {
+  const said = new Map<string, Said>();
+  for (const warning of warnings) {
+    const parked = warning.code === "PARKED_ROWS_MET";
+    const text = warningText(t, warning);
+    // An older gateway sends no `explain`, and its every sentence explains (PARAM_DEFAULTS).
+    const explains = parked && warning.params.explain !== "no";
+    const same = parked ? warningText(t, { ...warning, params: { ...warning.params, explain: "no" } }) : text;
+    // A key set again keeps its place in the order.
+    if (!said.get(same)?.explains) said.set(same, { text, explains });
+  }
+  return [...said.values()];
+}
+
+/** The first three of a list of sentences, and "och N till" for the rest: for a caller that writes its own sentences (a restored version). */
 export function firstSentences(texts: string[], more: (count: number) => string): string[] {
   return texts.length <= TOAST_WARNINGS ? texts : [...texts.slice(0, TOAST_WARNINGS), more(texts.length - TOAST_WARNINGS)];
+}
+
+/**
+ * The sentences a toast says: each once, three at most, and "och N till" for the rest (`more`, the reader's own words for it).
+ * Where the three would hold no explanation and a later sentence has one, the first that has takes the third place: what to do about a
+ * parked lesson is never what the cap cuts.
+ */
+export function warningSentences(t: MessageLookup, more: (count: number) => string, warnings: readonly StaffingWarning[]): string[] {
+  const said = saidOnce(t, warnings);
+  const shown = said.slice(0, TOAST_WARNINGS);
+  const explaining = shown.some((sentence) => sentence.explains) ? undefined : said.find((sentence) => sentence.explains);
+  if (explaining) shown[TOAST_WARNINGS - 1] = explaining;
+  const rest = said.length - shown.length;
+  return [...shown.map((sentence) => sentence.text), ...(rest > 0 ? [more(rest)] : [])];
 }
 
 /** The warnings of a write that has no toast of its own to put them in (a step back or forward, a lesson put back). */

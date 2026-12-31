@@ -9927,7 +9927,7 @@ BEGIN
   END IF;
 END $$;
 
--- A TEACHER or a STUDENT caller gets no rows.
+-- A TEACHER caller gets no rows.
 SELECT set_config('request.jwt.claims', json_build_object('sub', current_setting('app.test_rls29_t2_sub'))::text, true);
 DO $$
 DECLARE l uuid[] := string_to_array(current_setting('app.test_rls29_lessons'), ',')::uuid[];
@@ -9935,12 +9935,131 @@ BEGIN
   IF app.current_user_role() IS DISTINCT FROM 'TEACHER' THEN RAISE EXCEPTION 'family: expected a TEACHER'; END IF;
   IF (SELECT count(*) FROM app.family_lesson_staff(l)) <> 0 THEN RAISE EXCEPTION 'family: a teacher is answered by the family function'; END IF;
 END $$;
+
+-- 29b: a pupil is answered about their own week (20270418090000): the lessons
+-- of 1..8 they are taught, as the guardian is, and nothing about the others.
+-- With no settings the school names nobody.
+SELECT set_config('request.jwt.claims', json_build_object('sub', current_setting('app.test_rls29_c_sub'))::text, true);
+DO $$
+DECLARE l uuid[] := string_to_array(current_setting('app.test_rls29_lessons'), ',')::uuid[]; got text;
+BEGIN
+  IF app.current_user_role() IS DISTINCT FROM 'STUDENT' THEN RAISE EXCEPTION 'family: expected the pupil'; END IF;
+  got := (SELECT string_agg(array_position(l, s.lesson_id) || ':' || s.substitute || ':' || array_to_string(s.labels, '+'), ' '
+                    ORDER BY array_position(l, s.lesson_id))
+     FROM app.family_lesson_staff(l) s);
+  IF got IS DISTINCT FROM '1:false: 2:false: 3:true: 4:false: 7:false:' THEN
+    RAISE EXCEPTION 'family: without settings the staff function answers the pupil %', got;
+  END IF;
+END $$;
+
+-- SIGNATURE names them. Planted beside 1..8, on other days: a home lesson from
+-- before the class history, and two parallel lessons, one of the home class
+-- and one of another, for a move.
+SELECT set_config('request.jwt.claims', json_build_object('sub', :'admin_auth_id')::text, true);
+DO $$
+DECLARE
+  l uuid[] := string_to_array(current_setting('app.test_rls29_lessons'), ',')::uuid[];
+  school uuid := app.current_school_id();
+  h uuid := current_setting('app.test_rls29_h')::uuid;
+  t1 uuid := current_setting('app.test_rls29_t1')::uuid;
+  o uuid; subj uuid; k int; lid uuid; more uuid[] := '{}';
+BEGIN
+  INSERT INTO "PublicationSettings" ("schoolId", "publicTeacherDisplay", "updatedAt") VALUES (school, 'SIGNATURE', now())
+  ON CONFLICT ("schoolId") DO UPDATE SET "publicTeacherDisplay" = 'SIGNATURE';
+  SELECT "studentGroupId", "subjectId" INTO o, subj FROM "CalendarLessons" WHERE id = l[5];
+  FOR k IN 1..3 LOOP
+    INSERT INTO "CalendarLessons" ("schoolId", "subjectId", "studentGroupId", date, "startsAt", "endsAt", "updatedAt")
+    VALUES (school, subj, CASE k WHEN 3 THEN o ELSE h END,
+            CASE k WHEN 1 THEN DATE '1990-04-02' ELSE DATE '2095-04-03' END,
+            CASE k WHEN 1 THEN timestamptz '1990-04-02 08:00 UTC' ELSE timestamptz '2095-04-03 08:00 UTC' END,
+            CASE k WHEN 1 THEN timestamptz '1990-04-02 08:45 UTC' ELSE timestamptz '2095-04-03 08:45 UTC' END, now())
+    RETURNING id INTO lid;
+    more := more || lid;
+    INSERT INTO "CalendarLessonTeachers" ("schoolId", "calendarLessonId", "teacherId", role) VALUES (school, lid, t1, 'LEAD');
+  END LOOP;
+  PERFORM set_config('app.test_rls29_more', array_to_string(more, ','), true);
+END $$;
+
+SELECT set_config('request.jwt.claims', json_build_object('sub', current_setting('app.test_rls29_c_sub'))::text, true);
+DO $$
+DECLARE
+  l uuid[] := string_to_array(current_setting('app.test_rls29_lessons'), ',')::uuid[];
+  more uuid[] := string_to_array(current_setting('app.test_rls29_more'), ',')::uuid[];
+  got text; n bigint;
+BEGIN
+  got := (SELECT string_agg(array_position(l, s.lesson_id) || ':' || s.substitute || ':' || array_to_string(s.labels, '+'), ' '
+                    ORDER BY array_position(l, s.lesson_id))
+     FROM app.family_lesson_staff(l) s);
+  IF got IS DISTINCT FROM '1:false:RL29 2:false:RL29 3:true: 4:false: 7:false:' THEN
+    RAISE EXCEPTION 'family: SIGNATURE answers the pupil %', got;
+  END IF;
+  -- The home lesson from before the class history: the pupil's row security
+  -- reads it (it asks today's class), their week does not count it, so no name.
+  SELECT count(*) INTO n FROM "CalendarLessons" WHERE id = more[1];
+  IF n <> 1 THEN RAISE EXCEPTION 'family: the pupil reads % of the old home lesson', n; END IF;
+  IF (SELECT count(*) FROM app.family_lesson_staff(ARRAY[more[1]])) <> 0 THEN
+    RAISE EXCEPTION 'family: a lesson before the class history is answered to the pupil';
+  END IF;
+  -- Before the move: the home class's lesson, not the parallel one.
+  SELECT string_agg(array_position(more, s.lesson_id)::text, ' ') INTO got FROM app.family_lesson_staff(more[2:3]) s;
+  IF got IS DISTINCT FROM '2' THEN RAISE EXCEPTION 'family: before the move the pupil is answered about %', got; END IF;
+END $$;
+
+-- Moved for the day: the lesson they left names nobody, the one they were moved to does.
+SELECT set_config('request.jwt.claims', json_build_object('sub', :'admin_auth_id')::text, true);
+DO $$
+DECLARE more uuid[] := string_to_array(current_setting('app.test_rls29_more'), ',')::uuid[];
+BEGIN
+  PERFORM app.lesson_pupil_move(current_setting('app.test_rls29_c')::uuid, more[2], more[3]);
+END $$;
+SELECT set_config('request.jwt.claims', json_build_object('sub', current_setting('app.test_rls29_c_sub'))::text, true);
+DO $$
+DECLARE more uuid[] := string_to_array(current_setting('app.test_rls29_more'), ',')::uuid[]; got text;
+BEGIN
+  SELECT string_agg(array_position(more, s.lesson_id) || ':' || array_to_string(s.labels, '+'), ' ') INTO got
+    FROM app.family_lesson_staff(more[2:3]) s;
+  IF got IS DISTINCT FROM '3:RL29' THEN RAISE EXCEPTION 'family: after the move the pupil is answered %', got; END IF;
+END $$;
+
+-- A replacing group takes the pupil off the home class's lessons in its
+-- subject (1 and 3); the ones it is added to, names them, or is its own stay.
+SELECT set_config('request.jwt.claims', json_build_object('sub', :'admin_auth_id')::text, true);
+DO $$
+DECLARE
+  l uuid[] := string_to_array(current_setting('app.test_rls29_lessons'), ',')::uuid[];
+  n bigint;
+BEGIN
+  UPDATE "StudentGroups" SET "replacesSubjectId" = (SELECT "subjectId" FROM "CalendarLessons" WHERE id = l[1])
+   WHERE name = 'RLS29 språkval' AND "schoolId" = app.current_school_id();
+  GET DIAGNOSTICS n = ROW_COUNT;
+  IF n <> 1 THEN RAISE EXCEPTION 'family: % group(s) made replacing', n; END IF;
+END $$;
+SELECT set_config('request.jwt.claims', json_build_object('sub', current_setting('app.test_rls29_c_sub'))::text, true);
+DO $$
+DECLARE l uuid[] := string_to_array(current_setting('app.test_rls29_lessons'), ',')::uuid[]; got text;
+BEGIN
+  got := (SELECT string_agg(array_position(l, s.lesson_id) || ':' || s.substitute || ':' || array_to_string(s.labels, '+'), ' '
+                    ORDER BY array_position(l, s.lesson_id))
+     FROM app.family_lesson_staff(l) s);
+  IF got IS DISTINCT FROM '2:false:RL29 4:false: 7:false:' THEN
+    RAISE EXCEPTION 'family: with a replacing group the pupil is answered %', got;
+  END IF;
+END $$;
+SELECT set_config('request.jwt.claims', json_build_object('sub', :'admin_auth_id')::text, true);
+UPDATE "StudentGroups" SET "replacesSubjectId" = NULL WHERE name = 'RLS29 språkval' AND "schoolId" = app.current_school_id();
+
+-- A teacher with a protected identity is not named to a pupil, as in the
+-- pupil's calendar feed.
+INSERT INTO "PersonProtections" ("userId", "schoolId", source)
+VALUES (current_setting('app.test_rls29_t1')::uuid, app.current_school_id(), 'MANUAL');
 SELECT set_config('request.jwt.claims', json_build_object('sub', current_setting('app.test_rls29_c_sub'))::text, true);
 DO $$
 DECLARE l uuid[] := string_to_array(current_setting('app.test_rls29_lessons'), ',')::uuid[];
 BEGIN
-  IF app.current_user_role() IS DISTINCT FROM 'STUDENT' THEN RAISE EXCEPTION 'family: expected the pupil'; END IF;
-  IF (SELECT count(*) FROM app.family_lesson_staff(l)) <> 0 THEN RAISE EXCEPTION 'family: a pupil is answered by the family function'; END IF;
+  IF (SELECT count(*) FROM app.family_lesson_staff(l)) <> 5 THEN RAISE EXCEPTION 'family: the pupil lost lessons to a protected teacher'; END IF;
+  IF EXISTS (SELECT 1 FROM app.family_lesson_staff(l) s WHERE cardinality(s.labels) > 0) THEN
+    RAISE EXCEPTION 'family: a protected teacher is named to a pupil';
+  END IF;
 END $$;
 
 -- 29c: PostgREST's role cannot call it; the helpers it can.
@@ -11688,20 +11807,21 @@ BEGIN
   PERFORM set_config('app.test_rls33_teacher_sub', (SELECT "authId"::text FROM "Users" WHERE id = teacher), true);
 END $$;
 
--- 33c: the guardian reports their child sick through PostgREST's role (the
--- insert's arm reads their own link as the reader), and reads the report
--- with its note through the API's role, and nobody else's. Through
--- PostgREST's role they read none since 20261026100000: the app reads its
--- child's reports through the gateway and the läslogg. They cannot call the
--- teacher's function, and under the API's role it answers them nothing.
+-- 33c: the guardian reports their child sick through the API's role (the
+-- only one with that arm since 20270417090000), and reads the report with its
+-- note through it, and nobody else's. Through PostgREST's role they read none
+-- since 20261026100000: the app reads its child's reports through the gateway
+-- and the läslogg. They cannot call the teacher's function, and under the
+-- API's role it answers them nothing.
 SELECT set_config('request.jwt.claims', json_build_object('sub', '00000000-0000-4000-8000-000000000004')::text, true);
-SET LOCAL ROLE authenticated;
+SET LOCAL ROLE app_authenticated;
 DO $$
 DECLARE child uuid := current_setting('app.test_rls33_child')::uuid; n bigint;
 BEGIN
   IF app.current_user_role() IS DISTINCT FROM 'GUARDIAN' THEN RAISE EXCEPTION 'absence: expected the GUARDIAN'; END IF;
   INSERT INTO "AbsenceReports" ("schoolId", "studentId", "reportedById", date, type, note)
   VALUES (app.current_school_id(), child, app.current_user_id(), DATE '2095-06-01', 'SICK', 'rls33 feber');
+  SET LOCAL ROLE authenticated;
   SELECT count(*) INTO n FROM "AbsenceReports";
   IF n <> 0 THEN RAISE EXCEPTION 'absence: through PostgREST''s role the guardian reads % report(s) directly', n; END IF;
   BEGIN
@@ -12039,9 +12159,13 @@ ROLLBACK;
 -- role a guardian filed a leave request for their child that was already
 -- approved, with themselves as decider, and a teacher reported an absence
 -- naming themselves as the pupil. Each new condition is asserted from the
--- side it refuses, under the API's role and under PostgREST's, which the app
--- writes both tables through. The rows the arms are for still go through: the
--- app's own leave request and an adult pupil's own absence report.
+-- side it refuses, under the API's role and under PostgREST's. The rows the
+-- arms are for still go through: the app's own leave request and an adult
+-- pupil's own absence report.
+--
+-- Since 20270417090000 the pupil's arm asks that the pupil is of age, and the
+-- arms that write a report of one's own (the pupil's and the guardian's
+-- insert, the reporter's delete) are the API's alone: 35d and 35f hold it.
 -- ---------------------------------------------------------------------------
 
 BEGIN;
@@ -12063,10 +12187,14 @@ BEGIN
   IF (SELECT "authId" FROM "Users" WHERE id = child AND "isActive") IS NULL THEN
     RAISE EXCEPTION 'insert arms: the guardian''s child cannot sign in';
   END IF;
+  IF EXISTS (SELECT 1 FROM "PupilAdultDates" WHERE "userId" = child) THEN
+    RAISE EXCEPTION 'insert arms: the guardian''s child already has a day of age';
+  END IF;
   PERFORM set_config('app.test_rls35_admin', app.current_user_id()::text, true);
   PERFORM set_config('app.test_rls35_child', child::text, true);
   PERFORM set_config('app.test_rls35_child_sub', (SELECT "authId"::text FROM "Users" WHERE id = child), true);
   PERFORM set_config('app.test_rls35_teacher_sub', (SELECT "authId"::text FROM "Users" WHERE id = teacher), true);
+  PERFORM set_config('app.test_rls35_other', (SELECT id::text FROM "Users" WHERE "schoolId" = school AND role = 'STUDENT' AND "isActive" AND id <> child ORDER BY id LIMIT 1), true);
 END $$;
 
 -- 35b: the guardian, as each role. The app's own insert (LeaveRequestsScreen:
@@ -12149,13 +12277,14 @@ BEGIN
   END LOOP;
 END $$;
 
--- 35d: the adult pupil reports their own absence, as either role, and reads
--- it back.
+-- 35d: the pupil reports their own absence from the day they are of age, and
+-- not before: nothing with no day of age on record, nothing the day before it,
+-- and from the day itself through the API's role, never PostgREST's.
 SELECT set_config('request.jwt.claims', json_build_object('sub', current_setting('app.test_rls35_child_sub'))::text, true);
 DO $$
 DECLARE
   me uuid := app.current_user_id();
-  via text; n bigint;
+  via text;
 BEGIN
   IF app.current_user_role() IS DISTINCT FROM 'STUDENT' THEN RAISE EXCEPTION 'pupil absence: expected the STUDENT'; END IF;
   IF me IS DISTINCT FROM current_setting('app.test_rls35_child')::uuid THEN RAISE EXCEPTION 'pupil absence: the claims are not the child''s'; END IF;
@@ -12164,18 +12293,88 @@ BEGIN
     IF current_user <> via THEN RAISE EXCEPTION 'pupil absence: running as %, not %', current_user, via; END IF;
     BEGIN
       INSERT INTO "AbsenceReports" ("schoolId", "studentId", "reportedById", date, note)
-      VALUES (app.current_school_id(), me, me, DATE '2095-07-16', 'rls35 elevens egen genom ' || via);
-    EXCEPTION WHEN insufficient_privilege THEN
-      RAISE EXCEPTION 'pupil absence: through % the pupil could not report their own absence', via;
+      VALUES (app.current_school_id(), me, me, DATE '2095-07-16', 'rls35 utan uppgift genom ' || via);
+      RAISE EXCEPTION 'pupil absence: through % a pupil with no day of age reported their absence', via;
+    EXCEPTION WHEN insufficient_privilege THEN NULL;
     END;
-    SELECT count(*) INTO n FROM "AbsenceReports" WHERE "studentId" = me AND note = 'rls35 elevens egen genom ' || via;
-    IF n <> 1 THEN RAISE EXCEPTION 'pupil absence: through % the pupil reads % of their own report', via, n; END IF;
   END LOOP;
   SET LOCAL ROLE app_authenticated;
 END $$;
 
+-- The administrator writes the day of age (pupil_adult_dates_admin_insert): the script's login is the API's role, and 596o
+-- holds who may write it.
+SET LOCAL ROLE NONE;
+SELECT set_config('request.jwt.claims', json_build_object('sub', :'admin_auth_id')::text, true);
+INSERT INTO "PupilAdultDates" ("userId", "schoolId", "adultFrom")
+SELECT u.id, u."schoolId", (now() AT TIME ZONE 'Europe/Stockholm')::date + 1 FROM "Users" u
+ WHERE u.id = current_setting('app.test_rls35_child')::uuid;
+
+SELECT set_config('request.jwt.claims', json_build_object('sub', current_setting('app.test_rls35_child_sub'))::text, true);
+SET LOCAL ROLE app_authenticated;
+DO $$
+DECLARE me uuid := app.current_user_id();
+BEGIN
+  IF current_user <> 'app_authenticated' THEN RAISE EXCEPTION 'pupil absence: running as %', current_user; END IF;
+  BEGIN
+    INSERT INTO "AbsenceReports" ("schoolId", "studentId", "reportedById", date, note)
+    VALUES (app.current_school_id(), me, me, DATE '2095-07-16', 'rls35 dagen före');
+    RAISE EXCEPTION 'pupil absence: a pupil reported their absence the day before they are of age';
+  EXCEPTION WHEN insufficient_privilege THEN NULL;
+  END;
+END $$;
+
+SET LOCAL ROLE NONE;
+SELECT set_config('request.jwt.claims', json_build_object('sub', :'admin_auth_id')::text, true);
+UPDATE "PupilAdultDates" SET "adultFrom" = (now() AT TIME ZONE 'Europe/Stockholm')::date
+ WHERE "userId" = current_setting('app.test_rls35_child')::uuid;
+
+SELECT set_config('request.jwt.claims', json_build_object('sub', current_setting('app.test_rls35_child_sub'))::text, true);
+SET LOCAL ROLE app_authenticated;
+DO $$
+DECLARE
+  me uuid := app.current_user_id();
+  other uuid := current_setting('app.test_rls35_other')::uuid;
+  who record;
+  n bigint;
+BEGIN
+  IF other IS NULL THEN RAISE EXCEPTION 'pupil absence: the school has no second pupil'; END IF;
+  -- Of age, and still only about themselves and as themselves.
+  FOR who IN SELECT * FROM (VALUES (other, me), (me, other)) AS t(pupil, reporter) LOOP
+    BEGIN
+      INSERT INTO "AbsenceReports" ("schoolId", "studentId", "reportedById", date, note)
+      VALUES (app.current_school_id(), who.pupil, who.reporter, DATE '2095-07-16', 'rls35 annan');
+      RAISE EXCEPTION 'pupil absence: a pupil of age wrote a report about % as %', who.pupil, who.reporter;
+    EXCEPTION WHEN insufficient_privilege THEN NULL;
+    END;
+  END LOOP;
+  SET LOCAL ROLE authenticated;
+  BEGIN
+    INSERT INTO "AbsenceReports" ("schoolId", "studentId", "reportedById", date, note)
+    VALUES (app.current_school_id(), me, me, DATE '2095-07-16', 'rls35 elevens egen genom authenticated');
+    RAISE EXCEPTION 'pupil absence: PostgREST''s role wrote a pupil''s report';
+  EXCEPTION WHEN insufficient_privilege THEN NULL;
+  END;
+  SET LOCAL ROLE app_authenticated;
+  BEGIN
+    INSERT INTO "AbsenceReports" ("schoolId", "studentId", "reportedById", date, note)
+    VALUES (app.current_school_id(), me, me, DATE '2095-07-16', 'rls35 elevens egen');
+  EXCEPTION WHEN insufficient_privilege THEN
+    RAISE EXCEPTION 'pupil absence: the pupil of age could not report their own absence';
+  END;
+  SELECT count(*) INTO n FROM "AbsenceReports" WHERE "studentId" = me AND note = 'rls35 elevens egen';
+  IF n <> 1 THEN RAISE EXCEPTION 'pupil absence: the pupil reads % of their own report', n; END IF;
+  -- The pupil reads their own report through PostgREST's role too, and removes it through the API alone.
+  SET LOCAL ROLE authenticated;
+  SELECT count(*) INTO n FROM "AbsenceReports" WHERE "studentId" = me AND note = 'rls35 elevens egen';
+  IF n <> 1 THEN RAISE EXCEPTION 'pupil absence: through PostgREST''s role the pupil reads % of their own report', n; END IF;
+  DELETE FROM "AbsenceReports" WHERE "studentId" = me AND note = 'rls35 elevens egen';
+  GET DIAGNOSTICS n = ROW_COUNT;
+  IF n <> 0 THEN RAISE EXCEPTION 'pupil absence: PostgREST''s role removed % report(s)', n; END IF;
+  SET LOCAL ROLE app_authenticated;
+END $$;
+
 -- 35e: the admin reads exactly the rows the section meant to write: the
--- guardian's two undecided requests and the pupil's two reports. The admin,
+-- guardian's two undecided requests and the pupil's one report. The admin,
 -- and only the admin, decides a request.
 SELECT set_config('request.jwt.claims', json_build_object('sub', :'admin_auth_id')::text, true);
 DO $$
@@ -12186,28 +12385,33 @@ BEGIN
   SELECT count(*) INTO n FROM "LeaveRequests" WHERE reason LIKE 'rls35 %' AND status = 'PENDING';
   IF n <> 2 THEN RAISE EXCEPTION 'guardian leave: % of the guardian''s two requests wait for the admin', n; END IF;
   SELECT count(*) INTO n FROM "AbsenceReports" WHERE note LIKE 'rls35 %';
-  IF n <> 2 THEN RAISE EXCEPTION 'pupil absence: the admin reads % rls35 report(s), not the pupil''s two', n; END IF;
+  IF n <> 1 THEN RAISE EXCEPTION 'pupil absence: the admin reads % rls35 report(s), not the pupil''s one', n; END IF;
   UPDATE "LeaveRequests" SET status = 'APPROVED', "decidedById" = app.current_user_id(), "decidedAt" = now()
    WHERE reason = 'rls35 appens ansökan genom authenticated';
   GET DIAGNOSTICS n = ROW_COUNT;
   IF n <> 1 THEN RAISE EXCEPTION 'guardian leave: the admin decided % of the guardian''s request', n; END IF;
 END $$;
 
--- 35f: the arms as written: INSERT, for PostgREST's role, which the API's
--- inherits.
+-- 35f: the arms as written: the guardian's leave request is for PostgREST's
+-- role, which the API's inherits; the arms on AbsenceReports are the API's.
 DO $$
 DECLARE arm record;
 BEGIN
   FOR arm IN SELECT * FROM (VALUES
-      ('LeaveRequests', 'leave_requests_guardian_insert'),
-      ('AbsenceReports', 'absence_reports_student_insert')
-    ) AS t(tbl, name)
+      ('LeaveRequests', 'leave_requests_guardian_insert', '{authenticated}'),
+      ('AbsenceReports', 'absence_reports_student_insert', '{app_authenticated}'),
+      ('AbsenceReports', 'absence_reports_guardian_insert', '{app_authenticated}')
+    ) AS t(tbl, name, role)
   LOOP
     PERFORM 1 FROM pg_policies
      WHERE schemaname = 'public' AND tablename = arm.tbl AND policyname = arm.name
-       AND cmd = 'INSERT' AND roles::text = '{authenticated}';
-    IF NOT FOUND THEN RAISE EXCEPTION 'insert arms: % is not an INSERT arm for authenticated on %', arm.name, arm.tbl; END IF;
+       AND cmd = 'INSERT' AND roles::text = arm.role;
+    IF NOT FOUND THEN RAISE EXCEPTION 'insert arms: % is not an INSERT arm for % on %', arm.name, arm.role, arm.tbl; END IF;
   END LOOP;
+  PERFORM 1 FROM pg_policies
+   WHERE schemaname = 'public' AND tablename = 'AbsenceReports' AND policyname = 'absence_reports_reporter_delete'
+     AND cmd = 'DELETE' AND roles::text = '{app_authenticated}';
+  IF NOT FOUND THEN RAISE EXCEPTION 'insert arms: absence_reports_reporter_delete is not the API''s DELETE arm'; END IF;
 END $$;
 ROLLBACK;
 
@@ -16730,10 +16934,10 @@ END $$;
 -- pupil. Directly each sees their own row and their own rows of the six
 -- tables and nothing of anyone else; through the API's role the admin and
 -- the teacher see the school, the guardian their child. The policies on
--- other tables that read the six as the reader still work directly: the
--- guardian files an absence for their child (absence_reports_guardian_insert
--- reads GuardianStudents), and the pupil reads their teaching group's lesson
--- (calendar_lessons_teaching_group_select reads StudentGroupMembers).
+-- other tables that read the six as the reader still work directly: the pupil
+-- reads their teaching group's lesson (calendar_lessons_teaching_group_select
+-- reads StudentGroupMembers). Absence reports are written through the API
+-- (20270417090000).
 -- ---------------------------------------------------------------------------
 
 BEGIN;
@@ -16798,12 +17002,18 @@ BEGIN
     IF via = 'authenticated' AND n <> 0 THEN RAISE EXCEPTION 'direct reads: the guardian reads % of the child''s rows directly', n; END IF;
     IF via = 'app_authenticated' AND n < 3 THEN RAISE EXCEPTION 'direct reads: the guardian reads % of the child''s rows through the API', n; END IF;
   END LOOP;
-  -- A policy on another table reading GuardianStudents as the reader still
-  -- admits the guardian's child, directly.
+  -- A report is written through the API (20270417090000): PostgREST's role
+  -- has no arm for it.
   SET LOCAL ROLE authenticated;
+  BEGIN
+    INSERT INTO "AbsenceReports" ("schoolId", "studentId", "reportedById", date)
+    VALUES (app.current_school_id(), child, app.current_user_id(), (now() AT TIME ZONE 'Europe/Stockholm')::date + 3);
+    RAISE EXCEPTION 'direct reads: PostgREST''s role wrote the guardian''s report';
+  EXCEPTION WHEN insufficient_privilege THEN NULL;
+  END;
+  SET LOCAL ROLE app_authenticated;
   INSERT INTO "AbsenceReports" ("schoolId", "studentId", "reportedById", date)
   VALUES (app.current_school_id(), child, app.current_user_id(), (now() AT TIME ZONE 'Europe/Stockholm')::date + 2);
-  SET LOCAL ROLE app_authenticated;
 END $$;
 
 SELECT set_config('request.jwt.claims', json_build_object('sub', '00000000-0000-4000-8000-000000000123')::text, true);

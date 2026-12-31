@@ -411,6 +411,61 @@ describe("Vikarietavla", () => {
     await waitFor(() => expect(del).toHaveBeenCalledWith("/api/v1/cover/lessons/l-cov/decision?absenceId=a-anna"));
   });
 
+  // An undone cancellation goes ahead again: what it meets is said after the write, never asked before it.
+  describe("an undone cancellation", () => {
+    const off = (lessonId: string, subjectId: string) => pair({ lessonId, subjectId, status: "CANCELLED", decision: "CANCELLED", lessonStatus: "CANCELLED", cancelCause: "TEACHER_UNAVAILABLE" });
+    const withCancelled = () => {
+      const board = { ...BOARD, items: [off("l-ma", "s-ma"), off("l-en", "s-en"), COVERED] };
+      get.mockImplementation(async (path: string) => {
+        if (path.startsWith("/api/v1/cover/board")) return board;
+        if (path.startsWith("/api/v1/cover/counter")) return { date: DATE, rows: [] };
+        if (path.startsWith("/api/v1/cover/fairness")) return { from: DATE, to: DATE, rows: [] };
+        if (path === "/api/v1/retention/purged-before") return [];
+        throw new Error(`unexpected GET ${path}`);
+      });
+    };
+    const STANDING = "/api/v1/calendar-lessons/standing-stops";
+
+    it("says what the lesson meets now that it goes ahead again; an undone vikarie asks nothing", async () => {
+      withCancelled();
+      del.mockResolvedValue({ lessonId: "l-ma", absenceId: "a-anna" });
+      post.mockResolvedValue([{ lessonId: "l-ma", status: "SCHEDULED", stops: [{ kind: "ROOM" }] }]);
+      const user = userEvent.setup();
+      renderBoard();
+      await screen.findByRole("cell", { name: "Matematik" });
+      await user.click(within(rowOf("Matematik")).getByRole("button", { name: /Ångra/ }));
+      await waitFor(() => expect(toast.warning).toHaveBeenCalledWith("1 återinsatt lektion krockar", expect.objectContaining({ description: expect.stringContaining("Salen är upptagen då") })));
+      // Said after the fact, so nothing waits on it and no time limit is set.
+      expect(post).toHaveBeenCalledWith(STANDING, { lessonIds: ["l-ma"] }, undefined);
+
+      post.mockClear();
+      await user.click(within(rowOf("Svenska")).getByRole("button", { name: /Ångra/ }));
+      await waitFor(() => expect(del).toHaveBeenCalledTimes(2));
+      expect(post).not.toHaveBeenCalled();
+    });
+
+    it("asks once for a bulk undo, and says nothing of a lesson that is still cancelled", async () => {
+      withCancelled();
+      post.mockImplementation(async (path: string) =>
+        path === STANDING
+          ? [
+              { lessonId: "l-ma", status: "CANCELLED", stops: [{ kind: "ROOM" }] },
+              { lessonId: "l-en", status: "SCHEDULED", stops: [{ kind: "TEACHER" }] },
+            ]
+          : { done: 3 },
+      );
+      const user = userEvent.setup();
+      renderBoard();
+      await screen.findByRole("cell", { name: "Matematik" });
+      for (const box of within(table()).getAllByRole("checkbox")) await user.click(box);
+      await user.click(screen.getByRole("button", { name: "Ångra valda (3)" }));
+      await user.click(within(await screen.findByRole("dialog")).getByRole("button", { name: "Ångra" }));
+      await waitFor(() => expect(post).toHaveBeenCalledWith(STANDING, { lessonIds: ["l-ma", "l-en"] }, undefined));
+      await waitFor(() => expect(toast.warning).toHaveBeenCalledWith("1 återinsatt lektion krockar", expect.objectContaining({ description: expect.stringContaining("Läraren har en annan lektion då") })));
+      expect(JSON.stringify(toast.warning.mock.calls)).not.toContain("Salen är upptagen");
+    });
+  });
+
   it("sends a bulk action for the selected pairs it applies to, and only those", async () => {
     post.mockResolvedValue({ done: 2 });
     const user = userEvent.setup();

@@ -8,6 +8,7 @@ import { MasterLessonsService } from '../calendar/master-lessons.service';
 import { PossibleTimesService } from '../calendar/possible-times.service';
 import { holdLunchDays } from '../calendar/lunch-break-reads';
 import { propagateTemplateChange } from '../calendar/propagate-template';
+import * as parkedClashes from '../publication/parked-clashes';
 import { fakeTx, makeWorld, rowOf, SCHOOL, YEAR, type World } from './__fixtures__/swap-world';
 import { SwapContext, type WeekRuleBreach } from './swap-context';
 import { isSwapOfTwo, movesOfUnit } from './swap-make-room';
@@ -69,7 +70,7 @@ function applyTx(
               isLocked: lesson.isLocked,
               isParked: parked.has(lesson.id),
               exemptFrom: exempt.get(lesson.id) ?? [],
-              school: { id: SCHOOL, timezone: 'Europe/Stockholm' },
+              school: { id: SCHOOL, timezone: 'Europe/Stockholm', _count: { masterLessons: parked.size } },
             }))
             .sort((a, b) => (a.id < b.id ? -1 : 1));
         }
@@ -340,6 +341,35 @@ describe('SwapsService.apply', () => {
     await draft.swaps.apply({ ...request, propagate: undefined }, user);
     expect(propagateTemplateChange).not.toHaveBeenCalled();
     expect(draft.realtime.notifyMasterTimetableChanged).toHaveBeenCalledWith(SCHOOL, { draft: true, lessonIds: swap.moves.map((move) => move.lessonId).sort() });
+  });
+
+  it('asks, after the moves of a swap in Direkt, whether their rows now stand on a parked lesson’s; not without a parked lesson, without published rows written or in a run', async () => {
+    const warning = { code: 'PARKED_ROWS_MET' as const, params: { kind: 'GROUP' as const, lesson: 'Idrott · 7A', count: 3, date: '2026-08-17', explain: 'yes' as const } };
+    const asked = jest.spyOn(parkedClashes, 'parkedRowsWarnings').mockResolvedValue([warning]);
+    try {
+      const { lesson, swap } = await aGoodSwap(world);
+      const request = {
+        lessonId: lesson.id,
+        moves: swap.moves.map((move) => ({
+          lessonId: move.lessonId,
+          from: { dayOfWeek: move.from.dayOfWeek, startTime: clockOf(move.from.startMinutes), endTime: clockOf(move.from.endMinutes) },
+          to: { dayOfWeek: move.to.dayOfWeek, startTime: clockOf(move.to.startMinutes), endTime: clockOf(move.to.endMinutes) },
+        })),
+      };
+      // A lesson the swap does not move, parked by hand.
+      const parkedOne = new Set([world.data.lessons.find((other) => !swap.moves.some((move) => move.lessonId === other.id))!.id]);
+      const applied = await build(world, applyTx(world, undefined, parkedOne).tx).swaps.apply(request, user);
+      expect(applied.warnings).toContainEqual(warning);
+      expect(asked.mock.calls.map((call: unknown[]) => call[2])).toEqual([{ academicYearId: YEAR, movedLessonIds: swap.moves.map((move) => move.lessonId) }]);
+
+      asked.mockClear();
+      await build(world, applyTx(world).tx).swaps.apply(request, user);
+      await build(world, applyTx(world, undefined, parkedOne).tx).swaps.apply({ ...request, propagate: false }, user);
+      await build(world, applyTx(world, undefined, parkedOne).tx).swaps.apply(request, user, { frozen: new Set(), versionId: 'version-of-the-run', record: jest.fn(async () => undefined) });
+      expect(asked).not.toHaveBeenCalled();
+    } finally {
+      asked.mockRestore();
+    }
   });
 
   it('P5: refuses a swap that moved published lessons before the school has answered the question about Direkt, and tells nobody', async () => {
@@ -1569,6 +1599,57 @@ describe('SwapsService.apply: the brick the moves made room for is laid in the s
     to: { dayOfWeek: to.dayOfWeek, ...clock(to) },
   });
   const laidLesson = { id: 'laid-1' } as never;
+
+  it('asks of the laid lesson too, when the moves made room for one', async () => {
+    const asked = jest.spyOn(parkedClashes, 'parkedRowsWarnings').mockResolvedValue([]);
+    const laying = jest.spyOn(BoardTrayService.prototype, 'layIn').mockResolvedValue({ lesson: laidLesson, noRoom: false });
+    try {
+      const world = makeWorld({ seed: 7 });
+      const [mover] = world.data.lessons as [SwapLesson];
+      const parkedOne = new Set([world.data.lessons[1]!.id]);
+      const request = { forBrick: true, lay, moves: [moveOf(mover, { dayOfWeek: 5, startMinutes: 19 * 60, endMinutes: 20 * 60 })] };
+      await build(world, applyTx(world, undefined, parkedOne).tx).swaps.apply(request as never, user);
+      expect(asked.mock.calls.map((call: unknown[]) => call[2])).toEqual([{ academicYearId: YEAR, movedLessonIds: [mover.id, 'laid-1'] }]);
+    } finally {
+      asked.mockRestore();
+      laying.mockRestore();
+    }
+  });
+
+  it('asks nothing in Utkast, where nothing is written to the calendar and the publication asks', async () => {
+    const asked = jest.spyOn(parkedClashes, 'parkedRowsWarnings').mockResolvedValue([]);
+    const laying = jest.spyOn(BoardTrayService.prototype, 'layIn').mockResolvedValue({ lesson: laidLesson, noRoom: false });
+    try {
+      const world = makeWorld({ seed: 7 });
+      const [mover] = world.data.lessons as [SwapLesson];
+      const drafted = applyTx(world, undefined, new Set([world.data.lessons[1]!.id]));
+      drafted.tx.$queryRaw.mockResolvedValue([{ mode: 'DRAFT' }]);
+      const request = { forBrick: true, lay, moves: [moveOf(mover, { dayOfWeek: 5, startMinutes: 19 * 60, endMinutes: 20 * 60 })] };
+      await build(world, drafted.tx).swaps.apply(request as never, user);
+      expect(laying).toHaveBeenCalled();
+      expect(asked).not.toHaveBeenCalled();
+    } finally {
+      asked.mockRestore();
+      laying.mockRestore();
+    }
+  });
+
+  it('asks for a lesson put back even when the moves themselves wrote no published row', async () => {
+    const asked = jest.spyOn(parkedClashes, 'parkedRowsWarnings').mockResolvedValue([]);
+    const laying = jest.spyOn(BoardTrayService.prototype, 'layIn').mockResolvedValue({ lesson: laidLesson, noRoom: false });
+    try {
+      const world = makeWorld({ seed: 7 });
+      const [mover] = world.data.lessons as [SwapLesson];
+      const parkedOne = new Set([world.data.lessons[1]!.id]);
+      const request = { forBrick: true, lay, propagate: false, moves: [moveOf(mover, { dayOfWeek: 5, startMinutes: 19 * 60, endMinutes: 20 * 60 })] };
+      await build(world, applyTx(world, undefined, parkedOne).tx).swaps.apply(request as never, user);
+      expect(asked).toHaveBeenCalledTimes(1);
+    } finally {
+      asked.mockRestore();
+      laying.mockRestore();
+    }
+  });
+
   beforeEach(() => {
     (propagateTemplateChange as jest.Mock).mockClear();
     directReach.facts = [];

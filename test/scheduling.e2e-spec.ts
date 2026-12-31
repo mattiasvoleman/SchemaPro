@@ -4,6 +4,7 @@ import { Role } from '../src/auth/enums/role.enum';
 import { AxiosError } from 'axios';
 import { throwError } from 'rxjs';
 import { asUser, createTestApp, type TestHarness } from './utils/test-app';
+import { DayMoveService } from '../src/calendar/day-move.service';
 import { forgetStaffingWorld, givenStaffingWorld } from './utils/staffing-world';
 import { recordedReads } from './utils/recorded-reads';
 
@@ -1649,6 +1650,126 @@ describe('Scheduling surface (e2e)', () => {
         .get(`/api/v1/calendar-lessons/${LESSON_ID}/substitute-suggestions`)
         .set('x-test-user', admin())
         .expect(200);
+    });
+  });
+
+  describe('a lesson moved for its date', () => {
+    // Tuesday 24 March 2099, 10:00 to 11:00 on the school's clock; the move is to Thursday 26 at 14:00.
+    const moving = (overrides: Record<string, unknown> = {}) => ({
+      ...lessonRow(),
+      date: new Date('2099-03-24T00:00:00.000Z'),
+      startsAt: new Date('2099-03-24T09:00:00.000Z'),
+      endsAt: new Date('2099-03-24T10:00:00.000Z'),
+      movedFromDate: null,
+      movedFromStartsAt: null,
+      movedFromEndsAt: null,
+      movedFromRoomId: null,
+      school: { timezone: 'Europe/Stockholm' },
+      studentGroup: { academicYearId: YEAR_ID, academicYear: { startDate: new Date('2098-08-18T00:00:00.000Z'), endDate: new Date('2099-06-10T00:00:00.000Z') } },
+      teachers: [{ teacherId: TEACHER_ID, role: 'LEAD' }],
+      extraGroups: [],
+      participants: [],
+      movesFrom: [],
+      movesTo: [],
+      activityLinks: [],
+      ...overrides,
+    });
+    const to = { date: '2099-03-26', startTime: '14:00', endTime: '15:00', roomId: null };
+    const preview = `/api/v1/calendar-lessons/${LESSON_ID}/move/preview`;
+    const move = `/api/v1/calendar-lessons/${LESSON_ID}/move`;
+    const lessonIs = (row: Record<string, unknown> | null) => {
+      harness.tx['calendarLesson']!['findUnique']!.mockResolvedValue(row);
+      harness.tx['coverRequestLesson']!['count']!.mockResolvedValue(0);
+    };
+
+    it('is for the administrator: a teacher is refused both routes', async () => {
+      harness.tx['calendarLesson']!['update']!.mockClear();
+      const teacher = asUser({ role: Role.TEACHER });
+      await request(http()).post(preview).set('x-test-user', teacher).send(to).expect(403);
+      await request(http()).patch(move).set('x-test-user', teacher).send({ ...to, version: 'v1' }).expect(403);
+      expect(harness.tx['calendarLesson']!['update']).not.toHaveBeenCalled();
+    });
+
+    it('is Drift’s: an administrator who only reads is refused both routes', async () => {
+      const reader = asUser({ adminProfile: 'LASARE' } as never);
+      const asked = await request(http()).post(preview).set('x-test-user', reader).send(to).expect(403);
+      expect(asked.body).toMatchObject({ code: 'AREA_NOT_YOURS' });
+      const written = await request(http()).patch(move).set('x-test-user', reader).send({ ...to, version: 'v1' }).expect(403);
+      expect(written.body).toMatchObject({ code: 'AREA_NOT_YOURS' });
+    });
+
+    it('is 404 for a lesson the school does not have', async () => {
+      lessonIs(null);
+      await request(http()).post(preview).set('x-test-user', admin()).send(to).expect(404);
+      await request(http()).patch(move).set('x-test-user', admin()).send({ ...to, version: 'v1' }).expect(404);
+    });
+
+    it.each([
+      ['a day that is not one', { date: '2099-02-30' }],
+      ['a time that is not one', { startTime: '25:00' }],
+      ['a room that is not an id', { roomId: 'sal 1' }],
+      ['a field the route does not take', { note: 'x' }],
+      ['a place to undo from that is not whole', { from: { date: '2099-03-26' } }],
+      ['a field in the place to undo from that the route does not take', { from: { date: '2099-03-26', startTime: '14:00', endTime: '15:00', roomId: null, note: 'x' } }],
+    ])('400s %s', async (_what, wrong) => {
+      await request(http()).post(preview).set('x-test-user', admin()).send({ ...to, ...wrong }).expect(400);
+    });
+
+    it('400s a move without the version the preview gave, and a rule that does not exist', async () => {
+      await request(http()).patch(move).set('x-test-user', admin()).send(to).expect(400);
+      await request(http()).patch(move).set('x-test-user', admin()).send({ ...to, version: 'v1', accept: ['TEACHER'] }).expect(400);
+    });
+
+    it('asks what stands against the moved lessons of one day: the day is said, and only an administrator asks', async () => {
+      const path = '/api/v1/calendar-lessons/moved-stops';
+      harness.tx['calendarLesson']!['findMany']!.mockResolvedValue([]);
+      await request(http()).get(`${path}?date=2099-03-24`).set('x-test-user', admin()).expect(200, []);
+      await request(http()).get(`${path}?date=2099-03-24`).set('x-test-user', asUser({ adminProfile: 'LASARE' } as never)).expect(200, []);
+      await request(http()).get(`${path}?date=2099-03-24`).set('x-test-user', asUser({ role: Role.TEACHER })).expect(403);
+      await request(http()).get(path).set('x-test-user', admin()).expect(400);
+      await request(http()).get(`${path}?date=2099-02-30`).set('x-test-user', admin()).expect(400);
+    });
+
+    it('asks what stands against lessons where they are, for whoever may reinstate them, and takes a list of lesson ids alone', async () => {
+      const path = '/api/v1/calendar-lessons/standing-stops';
+      lessonIs(null);
+      await request(http()).post(path).set('x-test-user', admin()).send({ lessonIds: [LESSON_ID] }).expect(200, []);
+      await request(http()).post(path).set('x-test-user', asUser({ role: Role.TEACHER })).send({ lessonIds: [LESSON_ID] }).expect(403);
+      const reader = await request(http()).post(path).set('x-test-user', asUser({ adminProfile: 'LASARE' } as never)).send({ lessonIds: [LESSON_ID] }).expect(403);
+      expect(reader.body).toMatchObject({ code: 'AREA_NOT_YOURS' });
+      const many = (count: number) => Array.from({ length: count }, (_, i) => `00000000-0000-4000-8000-${String(i).padStart(12, '0')}`);
+      await request(http()).post(path).set('x-test-user', admin()).send({ lessonIds: many(50) }).expect(200, []);
+      await request(http()).post(`${path}?open=1`).set('x-test-user', admin()).send({ lessonIds: many(2) }).expect(200, []);
+      for (const query of ['open=ja', 'alla=1']) await request(http()).post(`${path}?${query}`).set('x-test-user', admin()).send({ lessonIds: [LESSON_ID] }).expect(400);
+      // Only `?open=1` asks for a lesson whose teacher is merely absent: a tab loaded before this release sends no parameter and must get what it got.
+      const asked = jest.spyOn(harness.app.get(DayMoveService), 'standingStops');
+      await request(http()).post(path).set('x-test-user', admin()).send({ lessonIds: [LESSON_ID] }).expect(200);
+      await request(http()).post(`${path}?open=1`).set('x-test-user', admin()).send({ lessonIds: [LESSON_ID] }).expect(200);
+      expect(asked.mock.calls.map((call) => call[2])).toEqual([false, true]);
+      asked.mockRestore();
+      for (const body of [{}, { lessonIds: [] }, { lessonIds: ['sal 1'] }, { lessonIds: [LESSON_ID, LESSON_ID] }, { lessonIds: many(51) }, { lessonIds: [LESSON_ID], note: 'x' }]) {
+        await request(http()).post(path).set('x-test-user', admin()).send(body).expect(400);
+      }
+    });
+
+    it('reinstates and answers what stands against the lesson: of one that has ended, nothing is asked', async () => {
+      lessonIs(moving({ status: 'CANCELLED', date: new Date('2020-03-24T00:00:00.000Z'), startsAt: new Date('2020-03-24T09:00:00.000Z'), endsAt: new Date('2020-03-24T10:00:00.000Z') }));
+      harness.tx['calendarLesson']!['update']!.mockResolvedValue({ id: LESSON_ID, status: 'SCHEDULED', note: null });
+      const response = await request(http()).patch(`/api/v1/calendar-lessons/${LESSON_ID}/reinstate`).set('x-test-user', admin()).expect(200);
+      expect(response.body).toEqual({ id: LESSON_ID, status: 'SCHEDULED', note: null, stops: [] });
+    });
+
+    it('says why a lesson is not moved, by code', async () => {
+      lessonIs(moving({ status: 'CANCELLED' }));
+      const response = await request(http()).post(preview).set('x-test-user', admin()).send(to).expect(409);
+      expect(response.body).toMatchObject({ code: 'DAY_MOVE_NOT_SCHEDULED', params: { status: 'CANCELLED' } });
+    });
+
+    it('takes the place an Ångra starts from, and refuses a lesson that no longer stands there', async () => {
+      lessonIs(moving());
+      const from = { date: '2099-03-26', startTime: '14:00', endTime: '15:00', roomId: null };
+      const response = await request(http()).post(preview).set('x-test-user', admin()).send({ ...to, from }).expect(409);
+      expect(response.body).toMatchObject({ code: 'DAY_MOVE_MOVED_SINCE' });
     });
   });
 

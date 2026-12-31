@@ -28,17 +28,19 @@ const ROOT = join(__dirname, '..', '..');
 /** The raw UPDATEs of CalendarLessons that src/ has, by file: the number of statements. */
 const SITES: Record<string, number> = {
   'src/calendar/lesson-split.service.ts': 2, // a lesson that is cut: the second half's dates go to its own lesson (Dela lektion), and the same for many lessons at once (the handover's card)
-  'src/calendar/propagate-template.ts': 2, // the rows' new places, 'update' and 'publish' (writeRows)
+  'src/calendar/propagate-template.ts': 3, // the rows' new places, 'update' and 'publish' (writeRows), and the rows a move leaves on their days (writeStayed)
   'src/calendar/restore-calendar.ts': 1, // a restore of a version moves the rows (moveRows)
   'src/calendar/restore-halves.ts': 2, // a restore that puts the halves together again gives the second half's dates back to the first, also halves that differ, by the band (E6-2b)
   'src/publication/draft-discard.ts': 1, // a discarded draft gives a deleted lesson its published rows back (Kasta utkast)
   'src/publication/draft-publish.ts': 2, // the publication relinks an adopted row to its lesson, and gives it the room that lesson has (adoptedRowsFollowTheirLesson)
+  'src/publication/held-passes.ts': 5, // what a pass keeps of its lesson's teachers: written as it stops following it, moved with a write of its teachers, taken off as it follows again, and emptied of a person who is deleted
   'src/publication/split-band.ts': 2, // the publication gives the rows of a half's weeks to the half a lesson was cut into in Utkast, and the rows of a half taken away to the lesson that has its weeks again (E6-2b)
 };
 
 /** Migrations that update the table without stamping the column, and why that is right. */
 const ONE_OFF: Record<string, string> = {
   '20261009090000_en_installd_lektion_vet_varfor': 'a one-off backfill of cancelCause on rows already cancelled: "the rows look untouched, which in substance they are" (its own header)',
+  '20270416090000_en_flyttad_lektion_minns_var_den_stod': 'a backfill of where an already moved row stood: the lesson itself is neither moved nor changed by it, and the feed shows none of the four columns',
 };
 
 /** The table as an SQL text can name it: quoted, with or without the schema before it (`public."CalendarLessons"` and `"public"."CalendarLessons"` are the same table). */

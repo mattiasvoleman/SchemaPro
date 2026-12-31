@@ -68,8 +68,9 @@ import { FilterBar } from "@/components/ui/filter-bar";
 import { LoadError } from "@/components/ui/load-error";
 import { Notice } from "@/components/ui/notice";
 import { Skeleton } from "@/components/ui/skeleton";
-import { boardBehind } from "@/components/schedule/board-behind";
-import { fillBehind } from "@/components/schedule/fill-behind";
+import { boardBehind, groupedBehind } from "@/components/schedule/board-behind";
+import { layBeside } from "@/lib/card-lanes";
+import { placedCards, placedOn } from "@/lib/placed-store";
 import { ViewControlsNative, ViewControlsSkeleton, type ViewControlsProps } from "@/components/schedule/view-controls-plain";
 import {
   RoomOptimizationDialog,
@@ -521,9 +522,11 @@ export default function TimetablePage() {
   );
   // The view beside the board (E8): the weeks of what a lesson concerns, for the lesson it follows. Its own module, fetched when a lesson is first shown beside the board.
   const [beside, setBeside] = useState<string | null>(null);
-  // How many times the view has been asked for (B, the overview's B, the dialog's button) that it has not answered yet, which makes it take the page and the focus when it stands under the board; a lesson it follows is no
-  // ask. It answers once (onAnswered sets this back to 0), so that a view that is drawn again without anyone asking, as its lesson comes back after a reload of the lessons, does not take the page again.
+  // How many times the view has been asked for (B, the overview's B, the dialog's button), which makes it take the page and the focus when it stands under the board; a lesson it follows is no ask. It answers once
+  // (`answered` is the count it last answered), so that a view that is drawn again without anyone asking, as its lesson comes back after a reload of the lessons, does not take the page again. The count is
+  // never set back: a 0 drawn together with the next ask left the count as it was, and the view never heard of that ask.
   const [asked, setAsked] = useState(0);
+  const [answered, setAnswered] = useState(0);
   // What the dialog's button says from 1536 px, where the view stands beside the board and nothing moves: no page and no focus, and a dialog that closes gives the focus back to the card. Under the board the focus goes to
   // the view's heading, which is read. A live region of the page's own (not role="status": the lunch notice is the page's status), present before it says anything.
   const [besideSaid, setBesideSaid] = useState("");
@@ -564,6 +567,8 @@ export default function TimetablePage() {
   }, []);
   // Att lägga: open or not (the panel's code arrives with the lesson dialogs' chunk, the head's with it), and whether the head failed to.
   const [trayOpen, setTrayOpen] = useState(false);
+  // The förläggningar no lesson stands for (L2e): the grid gives them lanes beside the lessons, and their layer draws them there.
+  const placed = useSyncExternalStore(placedCards.subscribe, placedCards.get, () => null);
   const [trayFailed, setTrayFailed] = useState(false);
   // Lägg ett första schema's panel (F1c): opened by its button, by the empty board's, by a run that is going, or by ?first=1 from Generera's time-out card.
   const [firstOpen, setFirstOpen] = useState(false);
@@ -1498,7 +1503,7 @@ export default function TimetablePage() {
         {shownYear && !trayFailed ? (
           <DialogLoadBoundary onError={() => setTrayFailed(true)}>
             <Suspense fallback={null}>
-              <TrayHead yearId={shownYear.id} revision={lessonsReadAt} open={trayOpen} onToggle={() => setTrayOpen((open) => !open)} />
+              <TrayHead yearId={shownYear.id} revision={lessonsReadAt} open={trayOpen} onToggle={() => setTrayOpen((open) => !open)} board={{ groupById, subjectById, teacherById, roomName: swapRoomName, rosterIndex, groups: groupFilters, teachers: teacherFilters, rooms: roomFilters, runs: week?.runs }} />
               <FillHead yearId={shownYear.id} revision={lessonsReadAt} groupById={groupById} subjectById={subjectById} roomName={swapRoomName} writable={!readOnly} guard={directReach.ask} declined={(error) => error instanceof DirectReachDeclined} onApplied={afterFill} onRestored={afterRestore} />
               <FirstScheduleHead yearId={shownYear.id} revision={lessonsReadAt} writable={!readOnly} open={firstOpen} onOpen={() => setFirstOpen(true)} onToggle={() => setFirstOpen((open) => !open)} onBoardChanged={afterSwap} />
             </Suspense>
@@ -1891,7 +1896,9 @@ export default function TimetablePage() {
                 onSlotClick={
                   lunchMode ? (day, minute) => void placeLunch(day, minute) : openCreate
                 }
-                behind={(day, scale) => fillBehind(day, scale, groupBy, board.key)}
+                behind={(day, scale, lanes) => groupedBehind(day, scale, groupBy, board.key, lanes)}
+                occupants={placedOn(placed, groupBy, board.key)}
+                layOccupants={layBeside}
                 bands={lunchBands}
                 onBandMove={(id, day, minute) => void moveLunch(id, day, minute)}
                 onBandRemove={(id) => void removeLunch(id)}
@@ -1918,6 +1925,8 @@ export default function TimetablePage() {
           onSelectMany={markMany}
           onSlotClick={lunchMode ? (day, minute) => void placeLunch(day, minute) : openCreate}
           behind={boardBehind}
+          occupants={placed ?? undefined}
+          layOccupants={layBeside}
           bands={lunchBands}
           onBandMove={(id, day, minute) => void moveLunch(id, day, minute)}
           onBandRemove={(id) => void removeLunch(id)}
@@ -1944,8 +1953,8 @@ export default function TimetablePage() {
               onDropOutside: handleDropOutside,
               onToggleSelect: toggleSelect,
             }}
-            asked={asked}
-            onAnswered={() => setAsked(0)}
+            asked={asked > answered ? asked : 0}
+            onAnswered={() => setAnswered(asked)}
             editingId={editing?.id}
             onFollow={setBeside}
             onClose={() => {

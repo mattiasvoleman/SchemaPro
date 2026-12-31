@@ -18,6 +18,7 @@ import { enterGrundschemaWrite } from '../publication/publish-mode';
 import { RealtimeService } from '../realtime/realtime.service';
 import { pairsStatement, toBoardItem, type PairRow } from './cover-board';
 import { asDay, dayDate, localDateOf, schoolTimezone, shiftDay } from './cover-context';
+import { lockDaysOfCancelled } from '../calendar/day-lock';
 import { decisionsOn, lockLessons, lockTeachers } from './cover-decisions';
 import { ABSENCE_OVERLAPS, ABSENCE_SELF_REPORT_OFF, rethrowCoverError } from './cover-errors';
 import { CoverService, emptyEffects, merge, undoneDaysIn, unsaid, type CoverEffects, type NoticeReport, type UndoneDays } from './cover.service';
@@ -142,7 +143,7 @@ export class TeacherAbsencesService {
       };
       const rows = await tx.teacherAbsence.findMany({ where, select: ABSENCE_SELECT, orderBy: [{ startsAt: 'asc' }, { id: 'asc' }] });
       const active = rows.filter((row) => row.status === 'ACTIVE');
-      const counts = await this.countsOf(tx, active.map((row) => row.id), now);
+      const counts = await this.countsOf(tx, schoolId, active.map((row) => row.id), now);
       const passCounts = await this.passCountsOf(tx, active, timezone, now);
       // When a colleague is away, and why: STAFF_ABSENCES in the läslogg. A
       // teacher's own absences are their own (left out by the log).
@@ -436,7 +437,11 @@ export class TeacherAbsencesService {
     }
     // Undone newest first per lesson, under the lessons' locks. The passes'
     // own locks (the absent teacher's cover lock) are held already.
-    await lockLessons(tx, ahead.map((row) => row.calendarLessonId));
+    const lessonIds = ahead.map((row) => row.calendarLessonId);
+    await lockLessons(tx, lessonIds);
+    // As a bulk undo: whoever an undo could put back, as the rows now say, and then the days of the cancelled ones, so that no teacher's lock is first taken after a day's.
+    await lockTeachers(tx, (await decisionsOn(tx, lessonIds)).flatMap((row) => row.removedTeachers.map((removed) => removed.teacherId)));
+    await lockDaysOfCancelled(tx, lessonIds);
     const all = emptyEffects();
     for (const row of ahead) {
       merge(all, await this.cover.undoInTransaction(tx, { lessonId: row.calendarLessonId, absenceId }, user));
@@ -446,10 +451,10 @@ export class TeacherAbsencesService {
   }
 
   /** The derived counts of each absence's lessons, by the board's own statement. */
-  private async countsOf(tx: PrismaClient, ids: string[], now: Date): Promise<Map<string, AbsenceView['counts']>> {
+  private async countsOf(tx: PrismaClient, schoolId: string, ids: string[], now: Date): Promise<Map<string, AbsenceView['counts']>> {
     const counts = new Map<string, AbsenceView['counts']>();
     if (ids.length === 0) return counts;
-    const rows = (await tx.$queryRaw<PairRow[]>(pairsStatement({ kind: 'absences', ids }))) ?? [];
+    const rows = (await tx.$queryRaw<PairRow[]>(pairsStatement({ schoolId, kind: 'absences', ids }))) ?? [];
     for (const row of rows) {
       const item = toBoardItem(row, now);
       const entry = counts.get(item.absenceId) ?? { open: 0, covered: 0, cancelled: 0, handled: 0, passedOpen: 0 };

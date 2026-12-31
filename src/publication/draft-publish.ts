@@ -12,12 +12,15 @@ import {
 } from '../calendar/propagate-template';
 import { coTeacherOf, writeCollectedTeachers, type TeacherWrites } from '../calendar/lesson-teacher-rows';
 import { keptOffRows } from '../cover/cover-decisions';
-import { holdRowsForCarry, readRowsAhead } from '../calendar/hold-lesson-rows';
-import { isoWeekday } from '../calendar/publish-days';
+import { holdRowsForCarry, readRowsAhead, type AheadRow } from '../calendar/hold-lesson-rows';
+import { isoWeekday, parseUtcDate } from '../calendar/publish-days';
+import { setKeptTeachers } from './held-passes';
+import { originTemplates } from './published-templates';
 import type { GateEntry } from './publication-gates';
 import { effectiveSegments, type ValiditySegment } from './publication-validity';
 import { decidePendingRows, matchPendingRows, type PendingRow } from './pending-rows';
-import { slotChanged, snapshotRanges, type PublishedMaster } from './published-grundschema';
+import { PART_DAY, partDayOf, schoolDayFor } from '../calendar/moved-from';
+import { readDraftMasters, slotChanged, snapshotRanges, type PublishedMaster } from './published-grundschema';
 import { bandedHalves, daysOfHalf, lessonsWithRowsOutsideTheirWeeks, mergedBackHalves, moveBandRows, takeBackHalfRows } from './split-band';
 import { landingContextOf } from './landing-context';
 import type { LaidLesson } from './rearranged-lessons';
@@ -170,6 +173,12 @@ export async function carryDraft(tx: PrismaClient, window: DraftWindow): Promise
   carry.removed += tray.removed;
   carry.lostDayOperations.push(...tray.lostDayOperations);
   for (const id of tray.changedMasterIds) changed.add(id);
+  // What a row moved from a day that has passed may still have (F9): the part of that day, asked of the lesson the row is now. The rows read ahead are asked for together
+  // (originsAhead), since a statement or seven for every lesson that had one added up; a lesson a move reads itself, a half given back or one that took it, asks for its own.
+  const originOf = (masterLessonId: string, together?: OriginsAhead) => async (rows: ReadonlyArray<{ id: string; movedFromDate: Date }>) =>
+    together && rows.every((row) => together.asked.has(row.id))
+      ? together.found
+      : originTemplates(tx, window.schoolId, window.academicYearId, rows.map((row) => ({ ...row, masterLessonId })));
   // The teacher assignments of the moved lessons, written once for all of them after the moves (a new teacher was two statements a lesson).
   const teacherWrites: TeacherWrites = { rewrite: [], create: [] };
 
@@ -211,7 +220,7 @@ export async function carryDraft(tx: PrismaClient, window: DraftWindow): Promise
             startDate: donor.startDate,
             endDate: donor.endDate,
           },
-          { timezone: window.timezone, schoolId: window.schoolId, mode: 'publish', range: days, landing, now: window.now, teachersOnly },
+          { timezone: window.timezone, schoolId: window.schoolId, mode: 'publish', range: days, landing, now: window.now, teachersOnly, originOf: originOf(donor.id) },
         );
         carry.moved += result.moved;
         carry.removed += result.removed;
@@ -247,6 +256,7 @@ export async function carryDraft(tx: PrismaClient, window: DraftWindow): Promise
       }),
       { from, to },
     );
+    const together = await originsAhead(tx, window, ahead);
     for (const before of published) {
       const after = byId.get(before.masterLessonId);
       if (!after) continue;
@@ -281,6 +291,7 @@ export async function carryDraft(tx: PrismaClient, window: DraftWindow): Promise
           ahead: ahead.get(before.masterLessonId),
           teacherWrites: ahead.has(before.masterLessonId) ? teacherWrites : undefined,
           teachersOnly,
+          originOf: originOf(before.masterLessonId, together),
         },
       );
       // A lesson that is cut at a week and has no other change has every row of its weeks written back as it was ('publish' writes the rows field by field and counts each): none of them
@@ -358,6 +369,17 @@ export async function carryDraft(tx: PrismaClient, window: DraftWindow): Promise
   return carry;
 }
 
+/** The rows of `ahead` that were moved for their date (`asked`), and of those from a passed day what that day was published with (`found`). */
+interface OriginsAhead {
+  asked: ReadonlySet<string>;
+  found: Awaited<ReturnType<typeof originTemplates>>;
+}
+
+async function originsAhead(tx: PrismaClient, window: DraftWindow, ahead: ReadonlyMap<string, readonly AheadRow[]>): Promise<OriginsAhead> {
+  const rows = [...ahead].flatMap(([masterLessonId, of]) => of.flatMap((row) => (row.movedFromDate ? [{ id: row.id, movedFromDate: row.movedFromDate, masterLessonId }] : [])));
+  return { asked: new Set(rows.map((row) => row.id)), found: await originTemplates(tx, window.schoolId, window.academicYearId, rows) };
+}
+
 /** The extra classes and named pupils a lesson of the draft has. */
 function audienceOf(lesson: PublishedMaster): Audience {
   return {
@@ -382,6 +404,23 @@ const PENDING_CHUNK = 5000;
 /** A set statement over this many rows: long enough to be few, short enough to be a statement and not an hour. */
 const SET_CHUNK = 10000;
 
+/** What the matching asks of a recorded row (pending-rows.ts), for these calendar lessons between two days. */
+function pendingRowDetails(tx: PrismaClient, ids: readonly string[], validFrom: string, validTo: string) {
+  return tx.$queryRaw<Array<Omit<PendingRow, 'calendarLessonId' | 'masterLessonId'> & { id: string }>>(Prisma.sql`
+    SELECT c."id", c."date"::text AS "date", c."startsAt", c."endsAt", c."subjectId", c."studentGroupId", c."status"::text AS "status", c."roomId",
+           (c."note" IS NOT NULL AND c."note" <> '') AS "noted",
+           ARRAY(SELECT g."studentGroupId" FROM "CalendarLessonGroups" g WHERE g."calendarLessonId" = c."id") AS "extraGroupIds",
+           ARRAY(SELECT p."studentId" FROM "CalendarLessonStudents" p WHERE p."calendarLessonId" = c."id" AND p."moveId" IS NULL) AS "pupilIds",
+           EXISTS (SELECT 1 FROM "CalendarLessonTeachers" t WHERE t."calendarLessonId" = c."id" AND t."role" = 'SUBSTITUTE') AS "substitute",
+           EXISTS (SELECT 1 FROM "AttendanceRecords" a WHERE a."calendarLessonId" = c."id") AS "attended",
+           EXISTS (SELECT 1 FROM "LessonLogs" l WHERE l."calendarLessonId" = c."id") AS "logged",
+           c."movedFromDate"::text AS "movedFromDate", c."movedFromStartsAt" AS "movedFromStart", c."movedFromEndsAt" AS "movedFromEnd"
+      FROM "CalendarLessons" c
+     WHERE c."id" = ANY(${ids}::uuid[]) AND ${PART_DAY} >= ${validFrom}::date AND ${PART_DAY} <= ${validTo}::date
+     ORDER BY c."id"
+  `);
+}
+
 /**
  * The rows recorded for the window: which they are in one statement of the record alone, and then what each is and what hangs on it a chunk of ids at a time, by
  * key. NO JOIN of the record with the calendar: recorded in one transaction with the regeneration that deleted the lessons, the record has no statistics when the
@@ -399,30 +438,55 @@ export async function readPendingRows(tx: PrismaClient, window: DraftWindow): Pr
   const rows: PendingRow[] = [];
   for (let from = 0; from < recorded.length; from += PENDING_CHUNK) {
     const ids = recorded.slice(from, from + PENDING_CHUNK).map((row) => row.id);
-    const details = await tx.$queryRaw<Array<Omit<PendingRow, 'calendarLessonId' | 'masterLessonId'> & { id: string }>>(Prisma.sql`
-      SELECT c."id", c."date"::text AS "date", c."startsAt", c."endsAt", c."subjectId", c."studentGroupId", c."status"::text AS "status", c."roomId",
-             (c."note" IS NOT NULL AND c."note" <> '') AS "noted",
-             ARRAY(SELECT g."studentGroupId" FROM "CalendarLessonGroups" g WHERE g."calendarLessonId" = c."id") AS "extraGroupIds",
-             ARRAY(SELECT p."studentId" FROM "CalendarLessonStudents" p WHERE p."calendarLessonId" = c."id" AND p."moveId" IS NULL) AS "pupilIds",
-             EXISTS (SELECT 1 FROM "CalendarLessonTeachers" t WHERE t."calendarLessonId" = c."id" AND t."role" = 'SUBSTITUTE') AS "substitute",
-             EXISTS (SELECT 1 FROM "AttendanceRecords" a WHERE a."calendarLessonId" = c."id") AS "attended",
-             EXISTS (SELECT 1 FROM "LessonLogs" l WHERE l."calendarLessonId" = c."id") AS "logged",
-             (SELECT t."date"::text FROM "ClassTeacherChanges" t
-               WHERE t."calendarLessonId" = c."id" AND t."schoolId" = c."schoolId" AND t."kind" = 'OCCASION_MOVE' AND t."status" = 'PUBLISHED'
-               ORDER BY t."publishedAt", t."id" LIMIT 1) AS "movedFromDate",
-             (SELECT (t."baseSnapshot" ->> 'startsAt')::timestamptz FROM "ClassTeacherChanges" t
-               WHERE t."calendarLessonId" = c."id" AND t."schoolId" = c."schoolId" AND t."kind" = 'OCCASION_MOVE' AND t."status" = 'PUBLISHED'
-               ORDER BY t."publishedAt", t."id" LIMIT 1) AS "movedFromStart",
-             (SELECT (t."baseSnapshot" ->> 'endsAt')::timestamptz FROM "ClassTeacherChanges" t
-               WHERE t."calendarLessonId" = c."id" AND t."schoolId" = c."schoolId" AND t."kind" = 'OCCASION_MOVE' AND t."status" = 'PUBLISHED'
-               ORDER BY t."publishedAt", t."id" LIMIT 1) AS "movedFromEnd"
-        FROM "CalendarLessons" c
-       WHERE c."id" = ANY(${ids}::uuid[]) AND c."date" >= ${window.validFrom}::date AND c."date" <= ${window.validTo}::date
-       ORDER BY c."id"
-    `);
+    const details = await pendingRowDetails(tx, ids, window.validFrom, window.validTo);
     for (const { id, ...rest } of details) rows.push({ calendarLessonId: id, masterLessonId: masterOf.get(id)!, ...rest });
   }
   return rows;
+}
+
+/**
+ * Of these recorded rows, the ones the next publication would adopt, by its own match and decision (pending-rows.ts) of the draft as it stands: there is a lesson made again on their day and
+ * time. The other recorded rows of the same days, subjects and classes are matched beside them, since two that claim one lesson are adopted by neither.
+ */
+export async function rowsToBeAdopted(
+  tx: PrismaClient,
+  school: { schoolId: string; academicYearId: string },
+  ids: readonly string[],
+  now = new Date(),
+): Promise<Set<string>> {
+  if (ids.length === 0) return new Set();
+  const { schoolId, academicYearId } = school;
+  const asked = await tx.calendarLesson.findMany({ where: { schoolId, id: { in: [...ids] } }, select: { date: true, movedFromDate: true, subjectId: true, studentGroupId: true } });
+  if (asked.length === 0) return new Set();
+  // Every recorded row that could claim a lesson on a day one of these does: a claim is made on the day a row stands on, or on the day it was moved from.
+  const days = [...new Set(asked.flatMap((row) => [row.date, row.movedFromDate]).flatMap((date) => (date ? [date.getTime()] : [])))].map((time) => new Date(time));
+  const recorded = await tx.publicationPendingRemoval.findMany({
+    where: {
+      schoolId,
+      academicYearId,
+      calendarLesson: {
+        schoolId,
+        subjectId: { in: [...new Set(asked.map((row) => row.subjectId))] },
+        studentGroupId: { in: [...new Set(asked.map((row) => row.studentGroupId))] },
+        OR: [{ date: { in: days } }, { movedFromDate: { in: days } }],
+      },
+    },
+    select: { calendarLessonId: true, masterLessonId: true, calendarLesson: { select: { date: true, movedFromDate: true } } },
+  });
+  if (recorded.length === 0) return new Set();
+  const masterOf = new Map(recorded.map((row) => [row.calendarLessonId, row.masterLessonId]));
+  const today = await schoolDayFor(tx, recorded.map((row) => row.calendarLesson));
+  const own = recorded.map((row) => partDayOf(row.calendarLesson, today).toISOString().slice(0, 10)).sort();
+  const details = await pendingRowDetails(tx, [...masterOf.keys()], own[0]!, own[own.length - 1]!);
+  const rows: PendingRow[] = details.map(({ id, ...rest }) => ({ calendarLessonId: id, masterLessonId: masterOf.get(id)!, ...rest }));
+  const { timezone } = await tx.school.findUniqueOrThrow({ where: { id: schoolId }, select: { timezone: true } });
+  const match = matchPendingRows(rows, await readDraftMasters(tx, academicYearId), timezone, now);
+  // As settlePendingRemovals asks it: a claim is on the day of match.stands, which for a cancelled pass that was moved is the day it was moved from.
+  const claimed = [...new Set(match.stands.values())].map(parseUtcDate);
+  const taken = await tx.calendarLesson.findMany({ where: { schoolId, masterLessonId: { in: match.masterIds }, date: { in: claimed } }, select: { masterLessonId: true, date: true } });
+  const decision = decidePendingRows(rows, match, new Set(taken.map((row) => `${row.masterLessonId}:${row.date.toISOString().slice(0, 10)}`)), now);
+  const theirs = new Set(ids);
+  return new Set(decision.adopt.map((item) => item.calendarLessonId).filter((id) => theirs.has(id)));
 }
 
 /** A set statement over `items`, SET_CHUNK at a time. */
@@ -451,6 +515,8 @@ const byDay = (a: { date: string; calendarLessonId: string }, b: { date: string;
 interface TakenRow {
   calendarLessonId: string;
   date: string;
+  /** The day the row was moved from, where it was moved for its date: which publication governs it (partDayOf). */
+  movedFromDate?: string | null;
   masterLessonId: string;
   roomId: string | null;
   substitute: boolean;
@@ -531,14 +597,14 @@ async function settleTrayNotes(
 ): Promise<{ removed: number; lostDayOperations: LostDayOperation[]; changedMasterIds: string[] }> {
   if (holds.length === 0) return { removed: 0, lostDayOperations: [], changedMasterIds: [] };
   const rows = await tx.$queryRaw<TakenRow[]>(Prisma.sql`
-    SELECT c."id" AS "calendarLessonId", c."masterLessonId" AS "masterLessonId", c."date"::text AS "date", c."roomId" AS "roomId",
+    SELECT c."id" AS "calendarLessonId", c."masterLessonId" AS "masterLessonId", c."date"::text AS "date", c."movedFromDate"::text AS "movedFromDate", c."roomId" AS "roomId",
            (c."note" IS NOT NULL AND c."note" <> '') AS "noted",
            EXISTS (SELECT 1 FROM "CalendarLessonTeachers" x WHERE x."calendarLessonId" = c."id" AND x."role" = 'SUBSTITUTE') AS "substitute",
            EXISTS (SELECT 1 FROM "LessonLogs" l WHERE l."calendarLessonId" = c."id") AS "logged"
       FROM "CalendarLessons" c
       JOIN ${trayHoldsSql(holds)} ON c."masterLessonId" = t."id"
      WHERE ${outsideTrayKeepsSql(Prisma.sql`t."keeps"`)}
-       AND c."date" >= ${window.validFrom}::date AND c."date" <= ${window.validTo}::date
+       AND ${PART_DAY} >= ${window.validFrom}::date AND ${PART_DAY} <= ${window.validTo}::date
        AND ${reconcilableRowsSql(window.now)}
   `);
   if (rows.length === 0) return { removed: 0, lostDayOperations: [], changedMasterIds: [] };
@@ -620,7 +686,7 @@ export async function settlePendingRemovals(
   await lockRowsInIdOrder(tx, [...decision.adopt.map((item) => item.calendarLessonId), ...decision.remove.map((row) => row.calendarLessonId)]);
   const lostDayOperations = await lostWith(
     tx,
-    decision.remove.map((row) => ({ calendarLessonId: row.calendarLessonId, date: row.date, masterLessonId: row.masterLessonId, roomId: row.roomId, substitute: row.substitute, noted: row.noted, logged: row.logged })),
+    decision.remove.map((row) => ({ calendarLessonId: row.calendarLessonId, date: row.date, movedFromDate: row.movedFromDate, masterLessonId: row.masterLessonId, roomId: row.roomId, substitute: row.substitute, noted: row.noted, logged: row.logged })),
     segments,
   );
   // The adoptions, as set statements (`updatedAt` as the client's own update would write it), then the release of the records, then the removal. A removed row
@@ -655,7 +721,9 @@ export async function settlePendingRemovals(
     const recorded = new Map(rows.map((row) => [row.calendarLessonId, row]));
     const places = await publishedPlacesOf(
       tx,
-      decision.adopt.filter((item) => !item.kept).map((item) => ({ calendarLessonId: item.calendarLessonId, date: item.date, masterLessonId: recorded.get(item.calendarLessonId)!.masterLessonId })),
+      decision.adopt
+        .filter((item) => !item.kept)
+        .map((item) => ({ calendarLessonId: item.calendarLessonId, date: item.date, movedFromDate: recorded.get(item.calendarLessonId)!.movedFromDate, masterLessonId: recorded.get(item.calendarLessonId)!.masterLessonId })),
       segments,
     );
     const follow = decision.adopt.flatMap((item) => {
@@ -706,13 +774,15 @@ export async function settlePendingRemovals(
  */
 async function publishedPlacesOf(
   tx: PrismaClient,
-  rows: ReadonlyArray<{ calendarLessonId: string; date: string; masterLessonId: string }>,
+  rows: ReadonlyArray<{ calendarLessonId: string; date: string; movedFromDate?: string | null; masterLessonId: string }>,
   segments: readonly ValiditySegment[],
 ): Promise<Map<string, LessonPlace>> {
   const byPublication = new Map<string, Set<string>>();
   const publicationOf = new Map<string, string>();
+  const today = await schoolDayFor(tx, rows);
   for (const row of rows) {
-    const segment = segments.find((candidate) => candidate.from <= row.date && row.date <= candidate.to);
+    const day = partDayOf({ date: new Date(`${row.date}T00:00:00.000Z`), movedFromDate: row.movedFromDate ? new Date(`${row.movedFromDate}T00:00:00.000Z`) : null }, today).toISOString().slice(0, 10);
+    const segment = segments.find((candidate) => candidate.from <= day && day <= candidate.to);
     if (!segment) continue;
     publicationOf.set(row.calendarLessonId, segment.publicationId);
     const masters = byPublication.get(segment.publicationId) ?? new Set<string>();
@@ -755,6 +825,7 @@ export async function adoptedRowsFollowTheirLesson(
   window: Pick<DraftWindow, 'schoolId' | 'now'>,
   adopted: ReadonlyArray<{ id: string; was: LessonPlace; now: LessonPlace }>,
 ): Promise<void> {
+  // Every statement names its rows by id (c.id = ANY) beside the join on the list: joined alone, with nested loops off, it was read along the time index, through every school's coming rows.
   const teacher = adopted.filter((item) => item.was.teacherId !== item.now.teacherId);
   const coTeacher = adopted.filter((item) => item.was.coTeacherId !== item.now.coTeacherId);
   const room = adopted.filter((item) => item.was.roomId !== item.now.roomId);
@@ -780,7 +851,7 @@ export async function adoptedRowsFollowTheirLesson(
          USING unnest(${ids}::uuid[], ${chunk.map((item) => item.was.coTeacherId)}::uuid[], ${holds}::boolean[]) AS v("id", "was", "holds"), "CalendarLessons" c
          WHERE t."calendarLessonId" = ANY(${ids}::uuid[]) AND t."calendarLessonId" = v."id" AND t."role" = 'ASSISTANT'
            AND (t."teacherId" = v."was" OR (v."was" IS NULL AND NOT EXISTS (SELECT 1 FROM "CalendarLessonTeachers" h WHERE h."calendarLessonId" = t."calendarLessonId" AND h."role" = 'LEAD')))
-           AND c."id" = v."id" AND c."startsAt" > ${window.now}
+           AND c."id" = v."id" AND c."id" = ANY(${ids}::uuid[]) AND c."startsAt" > ${window.now}
            AND NOT EXISTS (SELECT 1 FROM "AttendanceRecords" a WHERE a."calendarLessonId" = c."id")
            AND NOT EXISTS (SELECT 1 FROM "CalendarLessonTeachers" s WHERE s."calendarLessonId" = c."id" AND s."role" = 'SUBSTITUTE')
            AND (NOT v."holds" OR EXISTS (SELECT 1 FROM "CalendarLessonTeachers" l WHERE l."calendarLessonId" = c."id" AND l."role" = 'LEAD'))
@@ -794,7 +865,7 @@ export async function adoptedRowsFollowTheirLesson(
         DELETE FROM "CalendarLessonTeachers" t
          USING unnest(${ids}::uuid[], ${chunk.map((item) => item.was.teacherId)}::uuid[]) AS v("id", "was"), "CalendarLessons" c
          WHERE t."calendarLessonId" = ANY(${ids}::uuid[]) AND t."calendarLessonId" = v."id" AND t."role" = 'LEAD' AND t."teacherId" = v."was"
-           AND c."id" = v."id" AND c."startsAt" > ${window.now}
+           AND c."id" = v."id" AND c."id" = ANY(${ids}::uuid[]) AND c."startsAt" > ${window.now}
            AND NOT EXISTS (SELECT 1 FROM "AttendanceRecords" a WHERE a."calendarLessonId" = c."id")
            AND NOT EXISTS (SELECT 1 FROM "CalendarLessonTeachers" s WHERE s."calendarLessonId" = c."id" AND s."role" = 'SUBSTITUTE')
       `);
@@ -806,7 +877,7 @@ export async function adoptedRowsFollowTheirLesson(
         DELETE FROM "CalendarLessonTeachers" t
          USING unnest(${give.map((item) => item.id)}::uuid[], ${give.map((item) => item.now.teacherId)}::uuid[]) AS v("id", "teacher"), "CalendarLessons" c
          WHERE t."calendarLessonId" = ANY(${give.map((item) => item.id)}::uuid[]) AND t."calendarLessonId" = v."id" AND t."role" = 'ASSISTANT' AND t."teacherId" = v."teacher"
-           AND c."id" = v."id" AND c."startsAt" > ${window.now}
+           AND c."id" = v."id" AND c."id" = ANY(${give.map((item) => item.id)}::uuid[]) AND c."startsAt" > ${window.now}
            AND NOT EXISTS (SELECT 1 FROM "AttendanceRecords" a WHERE a."calendarLessonId" = c."id")
            AND NOT EXISTS (SELECT 1 FROM "CalendarLessonTeachers" s WHERE s."calendarLessonId" = c."id" AND s."role" IN ('LEAD', 'SUBSTITUTE'))
       `);
@@ -815,7 +886,7 @@ export async function adoptedRowsFollowTheirLesson(
         SELECT ${window.schoolId}::uuid, v."id", v."teacher", 'LEAD'::"TeacherAssignmentRole"
           FROM unnest(${give.map((item) => item.id)}::uuid[], ${give.map((item) => item.now.teacherId)}::uuid[]) AS v("id", "teacher")
           JOIN "CalendarLessons" c ON c."id" = v."id"
-         WHERE c."startsAt" > ${window.now}
+         WHERE c."id" = ANY(${give.map((item) => item.id)}::uuid[]) AND c."startsAt" > ${window.now}
            AND NOT EXISTS (SELECT 1 FROM "AttendanceRecords" a WHERE a."calendarLessonId" = c."id")
            AND NOT EXISTS (SELECT 1 FROM "CalendarLessonTeachers" s WHERE s."calendarLessonId" = c."id" AND (s."role" IN ('LEAD', 'SUBSTITUTE') OR s."teacherId" = v."teacher"))
       `);
@@ -828,7 +899,7 @@ export async function adoptedRowsFollowTheirLesson(
         SELECT ${window.schoolId}::uuid, v."id", v."teacher", 'ASSISTANT'::"TeacherAssignmentRole"
           FROM unnest(${chunk.map((item) => item.id)}::uuid[], ${chunk.map((item) => item.now.coTeacherId)}::uuid[]) AS v("id", "teacher")
           JOIN "CalendarLessons" c ON c."id" = v."id"
-         WHERE c."startsAt" > ${window.now}
+         WHERE c."id" = ANY(${chunk.map((item) => item.id)}::uuid[]) AND c."startsAt" > ${window.now}
            AND NOT EXISTS (SELECT 1 FROM "AttendanceRecords" a WHERE a."calendarLessonId" = c."id")
            AND NOT EXISTS (SELECT 1 FROM "CalendarLessonTeachers" s WHERE s."calendarLessonId" = c."id" AND (s."role" IN ('ASSISTANT', 'SUBSTITUTE') OR s."teacherId" = v."teacher"))
       `),
@@ -845,6 +916,25 @@ export async function adoptedRowsFollowTheirLesson(
       `),
     ),
   );
+  // A cancelled pass is locked and keeps its lesson's teachers (held-passes.ts). Written above, it keeps the lesson's new ones for those roles, or its release would follow
+  // from a teacher it no longer has. The same passes as above: ahead, without a register, without a vikarie.
+  await inChunks([...new Set([...teacher, ...coTeacher])], (chunk) =>
+    withoutNestedLoops(tx, () =>
+      setKeptTeachers(
+        tx,
+        chunk.map((item) => ({
+          id: item.id,
+          lead: item.was.teacherId === item.now.teacherId ? undefined : item.now.teacherId,
+          co: item.was.coTeacherId === item.now.coTeacherId ? undefined : item.now.coTeacherId,
+          wasLead: item.was.teacherId,
+          wasCo: item.was.coTeacherId,
+        })),
+        Prisma.sql`AND c."startsAt" > ${window.now}
+          AND NOT EXISTS (SELECT 1 FROM "AttendanceRecords" a WHERE a."calendarLessonId" = c."id")
+          AND NOT EXISTS (SELECT 1 FROM "CalendarLessonTeachers" s WHERE s."calendarLessonId" = c."id" AND s."role" = 'SUBSTITUTE')`,
+      ),
+    ),
+  );
 }
 
 /**
@@ -858,13 +948,13 @@ export async function adoptedRowsFollowTheirLesson(
  */
 export async function releasePublishedPast(
   tx: PrismaClient,
-  window: Pick<DraftWindow, 'academicYearId' | 'masters' | 'now'>,
+  window: Pick<DraftWindow, 'schoolId' | 'academicYearId' | 'masters' | 'now'>,
 ): Promise<number> {
   const { count } = await tx.publicationPendingRemoval.deleteMany({
     where: {
       academicYearId: window.academicYearId,
       masterLessonId: { notIn: window.masters.map((master) => master.id) },
-      calendarLesson: { is: { startsAt: { lte: window.now } } },
+      calendarLesson: { is: { schoolId: window.schoolId, startsAt: { lte: window.now } } },
     },
   });
   return count;

@@ -3,6 +3,7 @@ import {
   addFollow,
   appendWrites,
   coTeacherChanged,
+  followsFrom,
   followsNothing,
   NOBODY_AWAY,
   putsSomebody,
@@ -241,5 +242,15 @@ describe('the writes of many rows', () => {
       const [removal] = client.$queryRaw.mock.calls;
       expect((removal![0] as Prisma.Sql).strings.join('?')).toMatch(/AND \(EXISTS .*'LEAD'\) OR NOT \(t\."calendarLessonId" = ANY\(\?::uuid\[\]\)\)\)/s);
     });
+  });
+});
+
+describe('followsFrom (F9): a pass left with the teachers of the day it was moved from', () => {
+  it('follows the one beside from that day too, not only the lead', () => {
+    expect(followsFrom([lead('a'), co('b')], of('c', 'd'), of('a', 'b'))).toEqual(of('a', 'b'));
+  });
+
+  it('is asked of each by itself: a lead given for the day keeps the standing lesson, and the one beside still follows from that day', () => {
+    expect(followsFrom([lead('x'), co('b')], of('c', 'd'), of('a', 'b'))).toEqual(of('c', 'b'));
   });
 });

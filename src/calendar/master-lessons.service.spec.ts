@@ -3,6 +3,7 @@ import {
   ConflictException,
   NotFoundException,
 } from '@nestjs/common';
+import * as lessonAudience from './lesson-audience';
 import { Prisma } from '@prisma/client';
 import {
   createPrismaMock,
@@ -20,6 +21,7 @@ import type { CreateMasterLessonDto } from './dto/create-master-lesson.dto';
 import type { UpdateMasterLessonDto } from './dto/update-master-lesson.dto';
 import * as judgeModule from './lesson-judge';
 import * as weekRulesOfAWrite from '../swaps/week-rules-of-a-write';
+import * as parkedClashes from '../publication/parked-clashes';
 import { wroteUnderWeekRules } from './ruled-writes';
 import * as layRoom from '../board-tray/lay-room';
 import type { RoomRefusal } from '../board-tray/lay-room';
@@ -1413,6 +1415,18 @@ describe('MasterLessonsService', () => {
         service.create(createDto(), testUser()),
       ).rejects.toThrow(new NotFoundException('Academic year not found.'));
       expect(tx.masterLesson.create).not.toHaveBeenCalled();
+    });
+
+    it('refuses a first date after the last one, which no publication could write, and takes one day as both', async () => {
+      arrangeCreate();
+
+      await expect(service.create(createDto({ startDate: '2026-10-01', endDate: '2026-09-30' }), testUser())).rejects.toMatchObject({
+        response: { message: 'endDate must not be before startDate.', code: 'DATE_RANGE_ORDER' },
+      });
+      expect(tx.masterLesson.create).not.toHaveBeenCalled();
+
+      await service.create(createDto({ startDate: '2026-10-01', endDate: '2026-10-01' }), testUser());
+      expect(tx.masterLesson.create).toHaveBeenCalledTimes(1);
     });
 
     it('rejects an inverted time range before scanning for conflicts', async () => {
@@ -3137,6 +3151,71 @@ describe('MasterLessonsService', () => {
       });
     };
 
+    describe('the rows of a lesson parked by hand (PARKED_ROWS_MET)', () => {
+      const warning = { code: 'PARKED_ROWS_MET' as const, params: { kind: 'GROUP' as const, lesson: 'Idrott · 7A', count: 3, date: '2026-08-17', explain: 'yes' as const } };
+      let asked: jest.SpyInstance;
+      beforeEach(() => {
+        asked = jest.spyOn(parkedClashes, 'parkedRowsWarnings').mockResolvedValue([warning]);
+      });
+      afterEach(() => asked.mockRestore());
+      const school = (parked: number) => ({ school: { id: SCHOOL_ID, timezone: 'Europe/Stockholm', _count: { academicYears: 1, masterLessons: parked } } });
+      /** A move to Tuesday with one published lesson to carry along. */
+      const arrangeMove = (stored: Record<string, unknown>, updated: Record<string, unknown> = {}) => {
+        arrangeUpdate(stored, { dayOfWeek: 2, ...updated });
+        tx.calendarLesson.findMany.mockResolvedValue([{ id: CAL_LESSON_ID, date: new Date('2026-08-10T00:00:00.000Z') }]);
+      };
+
+      it('says a move in Direkt whose rows now stand on a parked lesson’s, asked for the lesson that moved', async () => {
+        arrangeMove(school(1));
+        const saved = await service.update(LESSON_ID, { dayOfWeek: 2 }, testUser());
+        expect(saved.propagatedLessons).toBe(1);
+        expect(saved.warnings).toContainEqual(warning);
+        expect(asked.mock.calls.map((call: unknown[]) => call[2])).toEqual([{ academicYearId: YEAR_ID, movedLessonIds: [LESSON_ID] }]);
+      });
+
+      it('says it of a parked lesson put back on another’s time', async () => {
+        arrangeMove({ ...school(2), isParked: true });
+        const saved = await service.update(LESSON_ID, { dayOfWeek: 2, isParked: false }, testUser());
+        expect(saved.warnings).toContainEqual(warning);
+      });
+
+      it.each([
+        ['a school with no lesson parked', school(0), {}],
+        ['the only parked lesson, put back', { ...school(1), isParked: true }, { isParked: false }],
+      ])('asks nothing in %s', async (_case, stored, change) => {
+        arrangeMove(stored);
+        const saved = await service.update(LESSON_ID, { dayOfWeek: 2, ...change }, testUser());
+        expect(saved.warnings).not.toContainEqual(warning);
+        expect(asked).not.toHaveBeenCalled();
+      });
+
+      it('asks of a change of who attends that moves nothing, after the rows have followed the lesson', async () => {
+        const rewritten = jest.spyOn(lessonAudience, 'rewriteAudience').mockResolvedValue({ rows: 2 });
+        try {
+          arrangeUpdate(school(1), { extraGroups: [{ studentGroupId: EXTRA_GROUP_ID }] });
+          tx.calendarLesson.findMany.mockResolvedValue([]);
+          const saved = await service.update(LESSON_ID, { extraGroupIds: [EXTRA_GROUP_ID] }, testUser());
+          expect(saved.propagatedLessons).toBe(0);
+          expect(saved.warnings).toContainEqual(warning);
+          expect(asked.mock.invocationCallOrder[0]!).toBeGreaterThan(rewritten.mock.invocationCallOrder[0]!);
+        } finally {
+          rewritten.mockRestore();
+        }
+      });
+
+      it('asks nothing of a change that writes no published row, of a lift to the tray, of a proposal or of a caller that asks for all its lessons at once', async () => {
+        arrangeMove(school(1));
+        await service.update(LESSON_ID, { dayOfWeek: 2, propagate: false }, testUser());
+        arrangeMove(school(1), { isParked: true });
+        await service.update(LESSON_ID, { isParked: true }, testUser());
+        for (const options of [{ proposal: true }, { parkedByCaller: true }]) {
+          arrangeMove(school(1));
+          await service.update(LESSON_ID, { dayOfWeek: 2 }, testUser(), undefined, undefined, options);
+        }
+        expect(asked).not.toHaveBeenCalled();
+      });
+    });
+
     describe('the lesson a rast asks before it (L2c)', () => {
       const warning = { code: 'NO_LESSON_BEFORE_RAST' as const, params: { className: '7A', day: 2, rast: 'Rasten' } };
       let asked: jest.SpyInstance;
@@ -3643,7 +3722,7 @@ describe('MasterLessonsService', () => {
           startsAt: { gt: NOW },
           attendanceRecords: { none: {} },
         },
-        select: { id: true, date: true },
+        select: { id: true, date: true, roomId: true, movedFromDate: true, movedFromStartsAt: true, movedFromEndsAt: true, movedFromRoomId: true },
       });
       expect(rowsWritten(tx)).toEqual({
         roomId: ROOM_ID,
@@ -4104,7 +4183,7 @@ describe('MasterLessonsService', () => {
           startsAt: { gt: new Date('2026-08-06T22:30:00.000Z') },
           attendanceRecords: { none: {} },
         },
-        select: { id: true, date: true },
+        select: { id: true, date: true, roomId: true, movedFromDate: true, movedFromStartsAt: true, movedFromEndsAt: true, movedFromRoomId: true },
       });
     });
 
@@ -4750,6 +4829,8 @@ describe('MasterLessonsService', () => {
           siteTravelTimes: true,
           // So is whether the school has a rast that asks for a lesson before it (L2c).
           rasts: { where: { requiresLessonBefore: true } },
+          // And whether it has a lesson parked by hand, whose rows a move in Direkt can land on.
+          masterLessons: { where: { isParked: true } },
           // Delade lektioner's, likewise.
           teachingRequirementShares: true,
           teacherWorkRules: { where: WORK_RULE_FILTER },
@@ -5864,6 +5945,30 @@ describe('MasterLessonsService', () => {
       });
     });
 
+    it.each([
+      ['both dates', {}, { startDate: '2026-10-01', endDate: '2026-09-30' }],
+      ['a first date past the last one the lesson has', { endDate: new Date('2026-09-30T00:00:00.000Z') }, { startDate: '2026-10-01' }],
+      ['a last date before the first one the lesson has', { startDate: new Date('2026-10-01T00:00:00.000Z') }, { endDate: '2026-09-30' }],
+    ])('refuses a patch that leaves the first date after the last one: %s', async (_, stored, patch) => {
+      arrangeUpdate(stored);
+
+      await expect(service.update(LESSON_ID, patch, testUser())).rejects.toMatchObject({
+        response: { message: 'endDate must not be before startDate.', code: 'DATE_RANGE_ORDER' },
+      });
+      expect(tx.masterLesson.update).not.toHaveBeenCalled();
+    });
+
+    it('still moves a lesson that was stored with the pair the wrong way round: only a change of a date is asked', async () => {
+      const wrong = { startDate: new Date('2026-10-01T00:00:00.000Z'), endDate: new Date('2026-09-01T00:00:00.000Z') };
+      arrangeUpdate(wrong, { ...wrong, startTime: t('12:00'), endTime: t('13:00') });
+
+      await expect(
+        // The dates as they stand, sent back with the move: nothing about them changes.
+        service.update(LESSON_ID, { startTime: '12:00', endTime: '13:00', startDate: '2026-10-01', endDate: '2026-09-01' }, testUser()),
+      ).resolves.toMatchObject({ startTime: '12:00', endTime: '13:00' });
+      expect(tx.masterLesson.update).toHaveBeenCalledTimes(1);
+    });
+
     it('rejects a patch that leaves the lesson no time at all', async () => {
       arrangeUpdate();
 
@@ -6647,6 +6752,39 @@ describe('MasterLessonsService', () => {
           asked.mockClear();
           await move({ dayOfWeek: 1, startTime: '10:00', endTime: '11:00' });
           await service.moveBlockCardIn(tx as never, { lessonIds: [LESSON_ID, FR_LESSON], dayOfWeek: 2, startTime: '09:00', endTime: '10:00' } as never, testUser(), undefined, undefined, { rastByCaller: true });
+          expect(asked).not.toHaveBeenCalled();
+        } finally {
+          asked.mockRestore();
+        }
+      });
+
+      it('asks once for the card, of both its lessons, whether their rows now stand on a parked lesson’s; not without one, nor for a caller that asks itself (PARKED_ROWS_MET)', async () => {
+        const warning = { code: 'PARKED_ROWS_MET' as const, params: { kind: 'ROOM' as const, lesson: 'Idrott · 7A', count: 1, date: '2026-08-10', explain: 'yes' as const } };
+        const asked = jest.spyOn(parkedClashes, 'parkedRowsWarnings').mockResolvedValue([warning]);
+        try {
+          tx.calendarLesson.findMany.mockResolvedValue([{ id: CAL_LESSON_ID, date: new Date('2026-08-10T00:00:00.000Z') }]);
+          const school = (parked: number) => ({ school: { id: SCHOOL_ID, timezone: 'Europe/Stockholm', _count: { academicYears: 1, masterLessons: parked } } });
+          /** The card in a school in Direkt that has answered for it, so that each member's published lesson is carried along (the reads are set after the card, whose arranging sets its own). */
+          const card = (parked: number) => {
+            arrangeCard([tyska(school(parked)), franskaLesson(school(parked))]);
+            tx.$queryRaw.mockImplementation(async (query: { sql?: string; strings?: readonly string[] }) =>
+              /direct_reach_facts/.test(query.sql ?? query.strings?.join('?') ?? '')
+                ? [{ publishedAt: new Date('2026-08-01T10:00:00Z'), validFrom: new Date('2026-08-01T00:00:00Z'), validTo: new Date('2027-06-11T00:00:00Z'), acknowledgedAt: new Date('2026-08-02T10:00:00Z'), answered: true }]
+                : [{ mode: 'DIRECT' }],
+            );
+          };
+          const moveIn = (options?: { parkedByCaller: true }) =>
+            service.moveBlockCardIn(tx as never, { lessonIds: [LESSON_ID, FR_LESSON], dayOfWeek: 2, startTime: '09:00', endTime: '10:00' } as never, testUser(), undefined, undefined, options);
+          card(1);
+          const moved = await move();
+          expect(moved.propagatedLessons).toBeGreaterThan(0);
+          expect(moved.warnings).toContainEqual(warning);
+          expect(asked.mock.calls.map((call: unknown[]) => call[2])).toEqual([{ academicYearId: YEAR_ID, movedLessonIds: [LESSON_ID, FR_LESSON] }]);
+          asked.mockClear();
+          card(1);
+          expect((await moveIn({ parkedByCaller: true })).propagatedLessons).toBeGreaterThan(0);
+          card(0);
+          expect((await moveIn()).propagatedLessons).toBeGreaterThan(0);
           expect(asked).not.toHaveBeenCalled();
         } finally {
           asked.mockRestore();

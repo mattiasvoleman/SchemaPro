@@ -13,6 +13,8 @@ export type RowRole = 'LEAD' | 'ASSISTANT' | 'SUBSTITUTE';
 export interface DatedRow {
   id: string;
   date: Date;
+  /** The day it was moved from, where it was moved for its date: which publication governs it (partDayOf). */
+  movedFromDate?: Date | null;
   startsAt: Date;
   endsAt: Date;
   status: string;
@@ -38,6 +40,8 @@ export interface RowChoice {
   clashingIds: ReadonlySet<string>;
   /** The whole tjänst goes: a row the leaving teacher was added to by hand goes along. */
   everything: boolean;
+  /** The rows the next publication moves the leaving teacher off (publicationMoves): it has them, and they keep what they have. */
+  awaitingIds: ReadonlySet<string>;
 }
 
 export interface Classified<R extends DatedRow = DatedRow> {
@@ -57,8 +61,9 @@ export function classifyDatedRows<R extends DatedRow>(
       clashing.push(row);
       continue;
     }
-    // A lesson of the teacher's that is not taken over keeps its rows.
-    const keeps = row.masterLessonId !== null && choice.leavingIds.has(row.masterLessonId) && !choice.movingIds.has(row.masterLessonId);
+    // A lesson of the teacher's that is not taken over keeps its rows, and so does a row the publication has.
+    const keeps =
+      choice.awaitingIds.has(row.id) || (row.masterLessonId !== null && choice.leavingIds.has(row.masterLessonId) && !choice.movingIds.has(row.masterLessonId));
     const hasAttendance = row._count.attendanceRecords > 0;
     const kind = keeps
       ? null
@@ -71,6 +76,21 @@ export function classifyDatedRows<R extends DatedRow>(
   }
   return { classified, clashing, passedWithAttendance };
 }
+
+/**
+ * UTKAST. Whether the next publication moves the leaving teacher off a row whose lesson the draft no longer gives them (it has another teacher there, or is gone): it
+ * does where the lesson as PUBLISHED for the row's own date gives them the very place they hold on it, and no vikarie stands on the row. Such a row is the
+ * publication's, not one added by hand. Written with the successor it would keep them for ever, since a publication moves only the teacher the lesson was published
+ * with (teacherFollow). A row a vikarie stands on no publication changes, and one where they hold another place than the lesson's was put so by hand.
+ */
+export const publicationMoves = (
+  teachers: DatedRow['teachers'],
+  published: { teacherId?: string | null; coTeacherId?: string | null } | null,
+  fromId: string,
+): boolean =>
+  published !== null &&
+  !teachers.some((teacher) => teacher.role === 'SUBSTITUTE') &&
+  teachers.some((teacher) => teacher.teacherId === fromId && (teacher.role === 'LEAD' ? published.teacherId : published.coTeacherId) === fromId);
 
 /** A row that would put the successor on a lesson they are not on. */
 export const joinsSuccessor = ({ row, kind }: Classified, toId: string): boolean =>

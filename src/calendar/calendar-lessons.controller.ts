@@ -2,9 +2,12 @@ import {
   Body,
   Controller,
   Get,
+  HttpCode,
   Param,
   ParseUUIDPipe,
   Patch,
+  Post,
+  Query,
   UseGuards,
 } from '@nestjs/common';
 import { CurrentUser } from '../auth/decorators/current-user.decorator';
@@ -25,6 +28,11 @@ import {
   CancelLessonDto,
   ChangeRoomDto,
 } from './dto/lesson-action.dto';
+import { DayMoveService, type DayMovePreview, type DayMoveStanding } from './day-move.service';
+import { DayMoveDto, DayMovePreviewDto, DayMoveStandingDto } from './dto/day-move.dto';
+import { StandingStopsDto, StandingStopsQueryDto } from './dto/standing-stops.dto';
+import type { DayMoveStop } from './day-move-rules';
+import type { LessonStops } from './standing-stops';
 
 /**
  * Day-to-day lesson operations for school admins: cancel, reinstate and
@@ -35,7 +43,36 @@ import {
 @Roles(Role.SCHOOL_ADMIN)
 @Area('DRIFT')
 export class CalendarLessonsController {
-  constructor(private readonly lessons: CalendarLessonsService) {}
+  constructor(
+    private readonly lessons: CalendarLessonsService,
+    private readonly dayMoves: DayMoveService,
+  ) {}
+
+  /** The date's moved lessons that something stands against where they are now. */
+  @Get('moved-stops')
+  movedStops(@Query() query: DayMoveStandingDto, @CurrentUser() user: AuthenticatedUser): Promise<DayMoveStanding[]> {
+    return this.dayMoves.standing(query.date, user);
+  }
+
+  /** What stands against moving the lesson to another time of its week, for this time only. Writes nothing. */
+  @Post(':id/move/preview')
+  @HttpCode(200)
+  previewMove(
+    @Param('id', new ParseUUIDPipe({ version: '4' })) id: string,
+    @Body() dto: DayMovePreviewDto,
+    @CurrentUser() user: AuthenticatedUser,
+  ): Promise<DayMovePreview> {
+    return this.dayMoves.preview(id, dto, user);
+  }
+
+  @Patch(':id/move')
+  move(
+    @Param('id', new ParseUUIDPipe({ version: '4' })) id: string,
+    @Body() dto: DayMoveDto,
+    @CurrentUser() user: AuthenticatedUser,
+  ): Promise<LessonActionResult> {
+    return this.dayMoves.move(id, dto, user);
+  }
 
   @Patch(':id/cancel')
   cancel(
@@ -50,8 +87,15 @@ export class CalendarLessonsController {
   reinstate(
     @Param('id', new ParseUUIDPipe({ version: '4' })) id: string,
     @CurrentUser() user: AuthenticatedUser,
-  ): Promise<LessonActionResult> {
-    return this.lessons.reinstate(id, user);
+  ): Promise<LessonActionResult & { stops?: DayMoveStop[] }> {
+    return this.dayMoves.reinstate(id, user);
+  }
+
+  /** What stands against each lesson where it is: asked before one is reinstated, and after an undo on the cover board. With `?open=1`, also a lesson whose teacher is only absent. */
+  @Post('standing-stops')
+  @HttpCode(200)
+  standingStops(@Body() dto: StandingStopsDto, @Query() query: StandingStopsQueryDto, @CurrentUser() user: AuthenticatedUser): Promise<LessonStops[]> {
+    return this.dayMoves.standingStops(dto.lessonIds, user, query.open === '1');
   }
 
   @Patch(':id/substitute')

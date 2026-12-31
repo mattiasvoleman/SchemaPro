@@ -28,6 +28,7 @@ import type { MergeMasterLessonsDto, SplitMasterLessonDto } from './dto/split-ma
 import type { UpdateMasterLessonDto } from './dto/update-master-lesson.dto';
 import { LESSON_NOT_FOUND } from '../common/problems';
 import { MERGE_NOT_THE_SAME, SPLIT_BLOCK, SPLIT_PARKED } from '../common/problems';
+import { PART_DAY } from './moved-from';
 
 export { MERGE_NOT_THE_SAME, SPLIT_BLOCK, SPLIT_PARKED };
 
@@ -645,7 +646,7 @@ export class LessonSplitService {
     if (pairs.length === 0) return;
     const sources = pairs.map((pair) => pair.from);
     const targets = pairs.map((pair) => pair.to);
-    const lower = from ? Prisma.sql`AND c."date" >= ${from}::date` : Prisma.empty;
+    const lower = from ? Prisma.sql`AND ${PART_DAY} >= ${from}::date` : Prisma.empty;
     await tx.$queryRaw(Prisma.sql`SELECT c."id" FROM "CalendarLessons" c WHERE c."masterLessonId" = ANY(${sources}::uuid[]) ${lower} ORDER BY c."id" FOR UPDATE OF c`);
     await tx.$executeRaw(Prisma.sql`
       UPDATE "CalendarLessons" c SET "masterLessonId" = p."to", "updatedAt" = ${new Date()}::timestamptz
@@ -785,13 +786,13 @@ export class LessonSplitService {
   }
 
   /**
-   * Moves the calendar rows of `from` that lie in `[range.from, range.to]` (null: no bound) to `to`: all of them, the held ones and the ones with attendance too (they
+   * Moves the calendar rows of `from` that `[range.from, range.to]` governs (partDayOf; null: no bound) to `to`: all of them, the held ones and the ones with attendance too (they
    * belong to their lesson, and their ids do not change). The rows are held in id order first, as a hand edit holds the rows it writes, so that a register save and a
    * split cannot take them in two orders.
    */
   private async relink(tx: PrismaClient, from: string, to: string, range: { from: string | null; to: string | null }): Promise<number> {
-    const lower = range.from ? Prisma.sql`AND c."date" >= ${range.from}::date` : Prisma.empty;
-    const upper = range.to ? Prisma.sql`AND c."date" <= ${range.to}::date` : Prisma.empty;
+    const lower = range.from ? Prisma.sql`AND ${PART_DAY} >= ${range.from}::date` : Prisma.empty;
+    const upper = range.to ? Prisma.sql`AND ${PART_DAY} <= ${range.to}::date` : Prisma.empty;
     await tx.$queryRaw(Prisma.sql`SELECT c."id" FROM "CalendarLessons" c WHERE c."masterLessonId" = ${from}::uuid ${lower} ${upper} ORDER BY c."id" FOR UPDATE OF c`);
     return tx.$executeRaw(Prisma.sql`
       UPDATE "CalendarLessons" c SET "masterLessonId" = ${to}::uuid, "updatedAt" = ${new Date()}::timestamptz

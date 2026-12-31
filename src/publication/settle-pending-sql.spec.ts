@@ -81,7 +81,9 @@ describe('settlePendingRemovals: what the read asks and what the answer counts',
     await settlePendingRemovals(tx as never, window as never, []);
     const read = readOf(sent);
     expect(read.values).toEqual(expect.arrayContaining([FROM, TO]));
-    expect(read.sql).toMatch(/c\."date" >= \?::date AND c\."date" <= \?::date/);
+    // By the day that governs the row (moved-from.ts, PART_DAY): a moved lesson's is that of the day it was moved from, while that day is ahead.
+    const part = String.raw`\(CASE WHEN c\."movedFromDate" >= \(SELECT app\.school_today\(\)\) THEN c\."movedFromDate" ELSE c\."date" END\)`;
+    expect(read.sql).toMatch(new RegExp(`${part} >= \\?::date AND ${part} <= \\?::date`));
   });
 
   it('reads the record in the order of the rows\' ids, and the rows of a chunk in the same order', async () => {

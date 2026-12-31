@@ -9,6 +9,7 @@ import {
 } from "@tanstack/react-query";
 import { createClient } from "@/utils/supabase/client";
 import { ApiError, api } from "@/lib/api";
+import type { DayMoveStop } from "@/lib/day-move";
 import { sortByName, sortByPersonName } from "@/lib/sorting";
 import { STAFFING_KEYS } from "@/lib/staffing-keys";
 import { GUARDIAN_KEYS } from "@/lib/guardian-keys";
@@ -1293,6 +1294,11 @@ export function useDeleteMasterLesson() {
 
 export interface DayLessonRow extends CalendarLessonRow {
   teachers: Array<{ role: string; teacherId: string }>;
+  /** Where the lesson stood before it was first moved for its day (V1a); all null on a lesson that stands where it was laid. */
+  movedFromDate?: string | null;
+  movedFromStartsAt?: string | null;
+  movedFromEndsAt?: string | null;
+  movedFromRoomId?: string | null;
 }
 
 /** Calendar lessons for one date, including teacher assignments (admin day view). */
@@ -1304,7 +1310,7 @@ export function useDayLessons(date: string) {
       const { data, error } = await supabase
         .from("CalendarLessons")
         .select(
-          "id, subjectId, studentGroupId, roomId, date, startsAt, endsAt, status, note, teachers:CalendarLessonTeachers(role, teacherId)",
+          "id, subjectId, studentGroupId, roomId, date, startsAt, endsAt, status, note, movedFromDate, movedFromStartsAt, movedFromEndsAt, movedFromRoomId, teachers:CalendarLessonTeachers(role, teacherId)",
         )
         .eq("date", date)
         .order("startsAt");
@@ -1336,7 +1342,8 @@ export function useLessonActions() {
     onSuccess: invalidate,
   });
   const reinstate = useMutation({
-    mutationFn: (id: string) => api.patch(`/api/v1/calendar-lessons/${id}/reinstate`, {}),
+    // `stops`: what the lesson meets now that it goes ahead again. Said, never refused.
+    mutationFn: (id: string) => api.patch<{ stops?: DayMoveStop[] }>(`/api/v1/calendar-lessons/${id}/reinstate`, {}),
     onSuccess: invalidate,
   });
   const substitute = useMutation({

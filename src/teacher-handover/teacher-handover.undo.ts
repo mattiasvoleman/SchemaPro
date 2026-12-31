@@ -7,6 +7,7 @@ import type { LessonShare } from '../common/lesson-shares';
 import { TEACHER_HANDOVER_PERSON_GONE } from '../common/problems';
 import { keptOffRows } from '../cover/cover-decisions';
 import { lockApplyYearKey } from '../optimization/regeneration-lock';
+import { rememberLessonTeachers, setKeptTeachers, type KeptChange } from '../publication/held-passes';
 import { carryPlacementTeachers, type PostTeachersChange } from '../requirement-placements/placement-teachers';
 import { clearShares, insertShares, lockPostsForShares, SHARE_SELECT } from '../resources/requirement-shares';
 import { takeBackReleasesAfterHandChange } from '../staffing/engine-release-handover';
@@ -15,7 +16,8 @@ import { rostersOfYear } from '../year-rollover/projected-rosters';
 import { handoverPost } from './handover-plan';
 import { rowRolesOf, sameRoles, type RowRole, type RowRoles } from './teacher-handover.rows';
 import { advance, enterStep, holdRows, placeOf, ROW_SELECT, StepRefused, writeItems, writeRowRoles, type HandoverRun, type ItemWrite } from './teacher-handover.run';
-import type { StepDeps, StepOutcome } from './teacher-handover.step';
+import { stepRef, type StepDeps, type StepOutcome } from './teacher-handover.step';
+import { undoRest } from './teacher-handover.rest-write';
 import { putBackPlacements, type TakenPlacements } from './teacher-handover.placements';
 
 /*
@@ -49,6 +51,8 @@ interface RowItemWrote {
   g: number;
   b: RowRoles;
   a: RowRoles;
+  /** Where the two stood in what the locked pass kept of its lesson, when the step moved it. */
+  k?: LessonRoles;
   u?: boolean;
 }
 
@@ -74,7 +78,7 @@ async function markUndone(tx: PrismaClient, run: HandoverRun, g: number): Promis
 
 /** The steps that are written and not yet put back, the latest first. */
 export async function stepsToUndo(tx: PrismaClient, runId: string): Promise<number[]> {
-  const items = await tx.teacherHandoverItem.findMany({ where: { handoverId: runId, kind: { in: ['GROUP', 'HAND'] } }, select: { wrote: true } });
+  const items = await tx.teacherHandoverItem.findMany({ where: { handoverId: runId, kind: { in: ['GROUP', 'HAND', 'REST'] } }, select: { wrote: true } });
   return items
     .map((item) => item.wrote as { g?: number; u?: boolean })
     .filter((wrote) => wrote.u !== true && typeof wrote.g === 'number')
@@ -88,6 +92,8 @@ export async function undoStep(tx: PrismaClient, deps: StepDeps, run: HandoverRu
   const items: ItemWrite[] = [];
   const told = new Set(run.told);
   const group = run.selection.groups[g];
+  // The last step's things are its own; it wrote no posts, rows or lessons, so what follows finds none for it.
+  if (stepRef(run, g).kind === 'REST') await undoRest(tx, deps, run, g, items);
   if (group && group.posts.length > 0) await undoPosts(tx, run, g, group.posts, items);
   const reached = await undoRows(tx, run, g, items);
   const { restored, followed } = await undoLessons(tx, deps, run, g, items);
@@ -208,7 +214,7 @@ async function undoRows(tx: PrismaClient, run: HandoverRun, g: number, items: It
   await holdRows(tx, ids);
   const rows = new Map((await tx.calendarLesson.findMany({ where: { id: { in: ids } }, select: ROW_SELECT })).map((row) => [row.id, row]));
   const now = new Date();
-  const back: { id: string; roles: RowRoles }[] = [];
+  const back: { id: string; roles: RowRoles; k?: LessonRoles }[] = [];
   for (const item of written) {
     const row = rows.get(item.id);
     if (!row) continue;
@@ -216,12 +222,24 @@ async function undoRows(tx: PrismaClient, run: HandoverRun, g: number, items: It
     else if (!sameRoles(rowRolesOf(row.teachers, run.fromId, run.toId), item.wrote.a)) items.push(left(row.id, 'ROW_CHANGED', g));
     else if (takenByAnother(row.teachers, item.wrote, run)) items.push(left(row.id, 'ROW_CHANGED', g));
     else {
-      back.push({ id: row.id, roles: item.wrote.b });
+      back.push({ id: row.id, roles: item.wrote.b, ...(item.wrote.k ? { k: item.wrote.k } : {}) });
       if (row.masterLessonId !== null) reached.add(row.masterLessonId);
     }
   }
+  // A vikarie put back where the step made them ordinary locks the pass again: it keeps what its lesson has now, and that is then moved back with the rest (held-passes.ts).
+  await rememberLessonTeachers(tx, back.filter((row) => row.roles.to === 'SUBSTITUTE').map((row) => row.id));
   await writeRowRoles(tx, run, back);
+  await setKeptTeachers(tx, keptPutBack(back, run));
   return reached;
+}
+
+/** What the locked passes among those put back keep again: the leaver and the successor where each stood in it before the step; a place neither stood in is left as it is. */
+export function keptPutBack(back: ReadonlyArray<{ id: string; k?: LessonRoles }>, run: Pick<HandoverRun, 'fromId' | 'toId'>): KeptChange[] {
+  return back.flatMap(({ id, k }) => {
+    if (!k) return [];
+    const person = (place: 'LEAD' | 'CO') => (k.from === place ? run.fromId : k.to === place ? run.toId : undefined);
+    return [{ id, lead: person('LEAD'), co: person('CO') }];
+  });
 }
 
 // --------------------------------------------------------------------------------------------------------------------- Direkt, after a publication

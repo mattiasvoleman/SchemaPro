@@ -375,7 +375,7 @@ async function lockAreas(tx: PrismaClient, schoolId: string): Promise<void> {
  * order, so two editors never deadlock on each other. $executeRaw: nothing
  * is read back.
  */
-async function lockShiftsForUpdate(tx: PrismaClient, where: { id: string } | { areaId: string }): Promise<void> {
+export async function lockShiftsForUpdate(tx: PrismaClient, where: { id: string } | { areaId: string }): Promise<void> {
   if ('id' in where) {
     await tx.$executeRaw(Prisma.sql`SELECT 1 FROM "SupervisionShifts" WHERE "id" = ${where.id}::uuid FOR UPDATE`);
   } else {
@@ -417,7 +417,7 @@ async function refuseCoversLeftBehind(
 }
 
 /** One writer of a läsår's schedule at a time, for the count against MAX_SHIFTS_PER_YEAR. */
-async function lockSchedule(tx: PrismaClient, academicYearId: string): Promise<void> {
+export async function lockSchedule(tx: PrismaClient, academicYearId: string): Promise<void> {
   await tx.$executeRaw(Prisma.sql`SELECT pg_advisory_xact_lock(hashtextextended(${`SupervisionShifts:${academicYearId}`}, 0))`);
 }
 

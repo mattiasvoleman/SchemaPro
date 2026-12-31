@@ -467,14 +467,14 @@ async function checks(owner: PrismaClient, api: PrismaService, slug: string): Pr
       await local(days[3]!, '18:30'),
       await local(days[4]!, '19:30'),
     ].map((t) => t.toISOString());
-    const found = await api.withRls(asAdmin, (tx) => readLateLessons(tx, room.id, spans, 20));
+    const found = await api.withRls(asAdmin, (tx) => readLateLessons(tx, s, room.id, spans, 20));
     assert.deepEqual(found.map((l) => l.startsAt.toISOString()), expected, 'the five that overlap, in the order they start');
     assert.ok(found.every((l) => l.lesson === 'Idrott och hälsa 7A'), 'each is named by its subject and its class');
-    const backwards = await api.withRls(asAdmin, (tx) => readLateLessons(tx, room.id, [...spans].reverse(), 20));
+    const backwards = await api.withRls(asAdmin, (tx) => readLateLessons(tx, s, room.id, [...spans].reverse(), 20));
     assert.deepEqual(backwards.map((l) => l.startsAt.toISOString()), expected, 'in the order they start however the days are given');
-    const few = await api.withRls(asAdmin, (tx) => readLateLessons(tx, room.id, spans, 3));
+    const few = await api.withRls(asAdmin, (tx) => readLateLessons(tx, s, room.id, spans, 3));
     assert.deepEqual(few.map((l) => l.startsAt.toISOString()), expected.slice(0, 3), 'a limit keeps the first by start');
-    assert.deepEqual(await api.withRls(asAdmin, (tx) => readLateLessons(tx, other.id, spans.slice(0, 4), 20)), [], 'the other room has no lesson on those days');
+    assert.deepEqual(await api.withRls(asAdmin, (tx) => readLateLessons(tx, s, other.id, spans.slice(0, 4), 20)), [], 'the other room has no lesson on those days');
     // The same answer from the whole registration: a lesson in the room on a day it books refuses the series.
     const refused = await refusal(external.create({ target: 'ROOM', roomId: room.id, weekdays: [2], startDate: days[0]!, endDate: days[4]!, startTime: '18:00', endTime: '20:00', ...organisation }, asAdmin));
     assert.deepEqual([refused.status, refused.code], [409, 'EXTERNAL_BOOKING_CONFLICTS'], 'the preview finds the same lessons before anything is written');
@@ -596,8 +596,8 @@ async function checks(owner: PrismaClient, api: PrismaService, slug: string): Pr
     const spans = ruleSpans;
     const first = rooms[0]!;
     await median('statics', () => api.withRls(asAdmin, (tx) => readStatics(tx, { roomId: first.id, resourceId: null }, termStart, termEnd)));
-    await median('room facts', () => api.withRls(asAdmin, (tx) => readRoomFacts(tx, first.id, spans, termStart, termEnd)));
-    await median('late lessons', () => api.withRls(asAdmin, (tx) => readLateLessons(tx, first.id, spans, 5)));
+    await median('room facts', () => api.withRls(asAdmin, (tx) => readRoomFacts(tx, s, first.id, spans, termStart, termEnd)));
+    await median('late lessons', () => api.withRls(asAdmin, (tx) => readLateLessons(tx, s, first.id, spans, 5)));
     // What the database itself says of the two reads, with JIT as production has it and as Postgres's default is, and the tables as the planner knows them. Three of six runs on
     // 2026-11-30 were ten times slower in these two reads and nowhere else, with nothing in the log to say why: CI's database had JIT on, and forcing it gave the same times here.
     // A diagnosis never fails the probe: what goes wrong in it is said in a line, and the gate below is judged all the same.
@@ -606,8 +606,8 @@ async function checks(owner: PrismaClient, api: PrismaService, slug: string): Pr
       console.log(`     the server has jit = ${jit}, jit_above_cost = ${above}`);
       const planned = new Set<string>(['CalendarLessons']);
       for (const [label, statement] of [
-        ['room facts', await statementOf(`'LESSON' AS "kind"`, () => api.withRls(asAdmin, (tx) => readRoomFacts(tx, first.id, spans, termStart, termEnd)))],
-        ['late lessons', await statementOf('/* late lessons */', () => api.withRls(asAdmin, (tx) => readLateLessons(tx, first.id, spans, 5)))],
+        ['room facts', await statementOf(`'LESSON' AS "kind"`, () => api.withRls(asAdmin, (tx) => readRoomFacts(tx, s, first.id, spans, termStart, termEnd)))],
+        ['late lessons', await statementOf('/* late lessons */', () => api.withRls(asAdmin, (tx) => readLateLessons(tx, s, first.id, spans, 5)))],
       ] as const) {
         for (const mode of ['off', 'on'] as const) {
           const says = await explained(api, asAdmin, statement, mode);

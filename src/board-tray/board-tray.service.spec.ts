@@ -114,6 +114,26 @@ describe('BoardTrayService: Att lägga', () => {
     expect(where).toEqual({ academicYearId: YEAR, isParked: false, fromPlacement: false });
   });
 
+  it('lists the förläggningar no lesson stands for in the route’s answer alone, and asks nothing more in a year with none', async () => {
+    const without = await service.trayOfYear(YEAR, undefined, testUser());
+    expect(without).not.toHaveProperty('placed');
+    expect(tx.$queryRaw).not.toHaveBeenCalled();
+
+    rows = [{ id: 'r-1', requirementId: POST_MATH, dayOfWeek: 1, startTime: time('08:00'), minutes: 60, roomId: null, recurrence: 'ALL_WEEKS', teacherId: ANNA, room: null }];
+    tx.$queryRaw.mockResolvedValue([
+      { kind: 'P', id: 'r-1', dayOfWeek: 1, startTime: time('08:00'), endTime: null, minutes: 60, recurrence: 'ALL_WEEKS', studentGroupId: G7A, subjectId: MATH, teacherId: ANNA, coTeacherId: null, startDate: null, endDate: null, low: 1, high: null, numbering: null, roomId: null, subjectName: 'Matematik', groupName: '7A', postId: POST_MATH, blockId: null },
+    ]);
+    const tray = await service.trayOfYear(YEAR, undefined, testUser());
+    expect(tray.placed?.map((card) => [card.id, card.postId, card.studentGroupId, card.moved])).toEqual([['row:r-1', POST_MATH, G7A, false]]);
+    // A class asked for does not narrow the cards: the board draws them in every view, a teacher's and a room's too.
+    expect((await service.trayOfYear(YEAR, G7B, testUser())).placed?.map((card) => card.studentGroupId)).toEqual([G7A]);
+
+    // The read the fill makes under its own locks asks for no cards, and sends no statement for them.
+    tx.$queryRaw.mockClear();
+    expect(await service.trayIn(tx as never, YEAR, undefined)).not.toHaveProperty('placed');
+    expect(tx.$queryRaw).not.toHaveBeenCalled();
+  });
+
   it('counts a samläst lesson as laid for both classes’ posts, and one brick fewer of each (samläsning)', async () => {
     posts = [post({ lessonsPerWeek: 2 }), post({ id: POST_KEM, studentGroupId: G7B, lessonsPerWeek: 2 })];
     lessons = [lesson({ id: 'shared', isLocked: true, extraGroups: [{ studentGroupId: G7B }] })];
@@ -132,6 +152,14 @@ describe('BoardTrayService: Att lägga', () => {
     const tray = await service.trayOfYear(YEAR, undefined, testUser());
     expect(tray.bricks).toEqual([]);
     expect(tray.tally).toMatchObject({ lessons: 2, laid: 1, placedByRow: 1, left: 0 });
+  });
+
+  it('reads the cards of a year whose förläggningar are all of blocks', async () => {
+    tx['teachingBlock']!['findMany']!.mockResolvedValue([{ id: 'b-1', name: 'Språkval', sameTimesAsBlockId: null, sameTimes: [], requirements: [], placements: [] }]);
+    tx.$queryRaw.mockResolvedValue([
+      { kind: 'P', id: 'bp-1', dayOfWeek: 1, startTime: time('08:00'), endTime: null, minutes: 60, recurrence: 'ALL_WEEKS', studentGroupId: G7A, subjectId: MATH, teacherId: ANNA, coTeacherId: null, startDate: null, endDate: null, low: 1, high: null, numbering: null, roomId: null, subjectName: 'Matematik', groupName: '7A', postId: POST_MATH, blockId: 'b-1' },
+    ]);
+    expect((await service.trayOfYear(YEAR, undefined, testUser())).placed?.map((card) => card.blockId)).toEqual(['b-1']);
   });
 
   it('lets a förläggning answer a lesson: it is placed, and no brick is left for it', async () => {

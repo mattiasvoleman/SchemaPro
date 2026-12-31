@@ -91,7 +91,7 @@ const preview = (over: Partial<HandoverPreviewView> = {}): HandoverPreviewView =
       conflicts: [{ kind: "LESSON", subjectName: "Slöjd", groupName: "7B", dayOfWeek: 1, startTime: "08:00", endTime: "08:45" }],
     },
   ],
-  duties: [{ dutyId: "d1", label: "Ämnesansvar matematik", selected: false, action: "MOVE" }],
+  duties: [{ dutyId: "d1", label: "Ämnesansvar matematik", selected: false, action: "MOVE", times: [], conflicts: [] }],
   shifts: [],
   classes: [],
   exams: [],
@@ -102,9 +102,9 @@ const preview = (over: Partial<HandoverPreviewView> = {}): HandoverPreviewView =
 
 const run = (over: Partial<HandoverRunData> = {}): HandoverRunData => ({
   id: "run1", academicYearId: "y1", status: "DONE", undoing: false, fromTeacher: { id: "from", name: "Anna Ek" }, toTeacher: { id: "to", name: "Bo Alm" }, fromDate: "2027-01-11", total: 4, done: 4,
-  written: { posts: 2, lessons: 3, rows: 12 }, openCount: 0, leftList: "HANDOVER", leftCount: 1, left: [{ kind: "LESSON_LEFT", reason: "LESSON", subjectName: "Bild", groupName: "9C", date: null, dayOfWeek: null, startTime: null, generateRefused: false }], errorCode: null, error: null, errorParams: null,
-  createdAt: "2026-12-28T12:00:00.000Z", finishedAt: "2026-12-28T12:01:00.000Z", undoneAt: null, versionId: null, canContinue: false, canUndo: true, undoRefused: null, undoUntil: null, calendarBehind: false, mode: "DRAFT", publishedSince: null,
-  staying: { duties: 1, shifts: 0, classes: 0, exams: 0 }, ...over,
+  written: { posts: 2, lessons: 3, rows: 12, duties: 0, shifts: 0, classes: 0, exams: 0 }, openCount: 0, leftList: "HANDOVER", leftCount: 1, left: [{ kind: "LESSON_LEFT", reason: "LESSON", subjectName: "Bild", groupName: "9C", date: null, dayOfWeek: null, startTime: null, generateRefused: false, thing: null, label: null }], errorCode: null, error: null, errorParams: null,
+  createdAt: "2026-12-28T12:00:00.000Z", finishedAt: "2026-12-28T12:01:00.000Z", undoneAt: null, versionId: null, canContinue: false, canUndo: true, undoRefused: null, undoUntil: null, calendarBehind: false, awaitsPublication: false, mode: "DRAFT", publishedSince: null,
+  classesToLeave: [], staying: { duties: 1, shifts: 0, classes: 0, exams: 0 }, ...over,
 });
 
 const show = () => {
@@ -152,18 +152,30 @@ describe("Överlämna", () => {
     expect(to.queryByRole("option", { name: "Anna Ek" })).not.toBeInTheDocument();
   });
 
-  it("checks with the duties, shifts, classes and exams left out, and says what goes, what clashes and what is changed by hand", async () => {
+  it("checks with the choice left to the gateway, and says what goes and what clashes, with the kinds beside the lessons in their own sections", async () => {
     show();
     choose();
     await screen.findByTestId("handover-summary");
     expect(state.posts[0]).toEqual({
       url: "/api/v1/teacher-handovers/preview",
-      body: expect.objectContaining({ academicYearId: "y1", fromTeacherId: "from", toTeacherId: "to", dutyIds: [], supervisionShiftIds: [], classGroupIds: [], examIds: [] }),
+      body: expect.objectContaining({ academicYearId: "y1", fromTeacherId: "from", toTeacherId: "to" }),
     });
+    // Absent = the gateway's own default: an empty list would be nothing chosen.
+    expect(Object.keys(state.posts[0]!.body as object)).not.toEqual(expect.arrayContaining(["dutyIds"]));
+    expect(Object.keys(state.posts[0]!.body as object)).not.toEqual(expect.arrayContaining(["classGroupIds"]));
     expect(screen.getByText("teacherHandover.preview.clashing(1|Bo Alm)")).toBeInTheDocument();
     expect(screen.getByText("teacherHandover.preview.takenOver(4|Bo Alm)")).toBeInTheDocument();
     expect(screen.getByText("Ämnesansvar matematik", { exact: false })).toBeInTheDocument();
-    expect(screen.getByRole("link", { name: "teacherHandover.manual.goDuties" })).toHaveAttribute("href", "/admin/staffing");
+    expect(screen.getByRole("link", { name: "teacherHandover.preview.goDuties" })).toHaveAttribute("href", "/admin/staffing");
+    expect(screen.getByRole("checkbox", { name: "teacherHandover.preview.takeThing(Ämnesansvar matematik)" })).not.toBeChecked();
+  });
+
+  it("says a lesson on a förläggning with its clock as it is (a clock is no date)", async () => {
+    state.answer["/api/v1/teacher-handovers/preview"] = () =>
+      preview({ notes: [{ code: "LESSON_ON_PLACEMENT", params: { subjectName: "Slöjd", groupName: "7B", day: 1, start: "10:00", placedSubject: "Matematik", placedClass: "7A" } }] });
+    show();
+    choose();
+    expect(await screen.findByText("teacherHandover.note.LESSON_ON_PLACEMENT(Slöjd|7B|1|10:00|Matematik|7A)")).toBeInTheDocument();
   });
 
   it("checks again with only the ticked posts when one is unticked", async () => {
@@ -235,7 +247,7 @@ describe("Överlämna", () => {
       canUndo: false,
       leftList: "UNDO",
       leftCount: 3,
-      left: [{ kind: "UNDO_LEFT", reason: "HELD", subjectName: "Slöjd", groupName: "7B", date: "2027-01-12", dayOfWeek: null, startTime: null, generateRefused: false }],
+      left: [{ kind: "UNDO_LEFT", reason: "HELD", subjectName: "Slöjd", groupName: "7B", date: "2027-01-12", dayOfWeek: null, startTime: null, generateRefused: false, thing: null, label: null }],
     });
     show();
     expect(await screen.findByText("teacherHandover.run.notBackCount(3)")).toBeInTheDocument();
@@ -253,7 +265,7 @@ describe("Överlämna", () => {
   });
 
   it("tells two left lessons of one post apart by weekday and time", async () => {
-    const lesson = { kind: "LESSON_LEFT", reason: "LESSON", subjectName: "Bild", groupName: "9C", date: null, generateRefused: false };
+    const lesson = { kind: "LESSON_LEFT", reason: "LESSON", subjectName: "Bild", groupName: "9C", date: null, generateRefused: false, thing: null, label: null };
     state.run = run({ leftCount: 2, left: [{ ...lesson, dayOfWeek: 2, startTime: "08:00" }, { ...lesson, dayOfWeek: 4, startTime: "13:00" }] });
     show();
     expect(await screen.findByText("teacherHandover.run.leftLesson(Bild|9C|days.2|08:00): teacherHandover.reason.LESSON")).toBeInTheDocument();
@@ -261,7 +273,7 @@ describe("Överlämna", () => {
   });
 
   it("says under a förlagd lesson that was left that Generera is refused", async () => {
-    state.run = run({ left: [{ kind: "LESSON_LEFT", reason: "LESSON", subjectName: "Bild", groupName: "9C", date: null, dayOfWeek: null, startTime: null, generateRefused: true }] });
+    state.run = run({ left: [{ kind: "LESSON_LEFT", reason: "LESSON", subjectName: "Bild", groupName: "9C", date: null, dayOfWeek: null, startTime: null, generateRefused: true, thing: null, label: null }] });
     show();
     expect(await screen.findByText("teacherHandover.run.generateRefused")).toBeInTheDocument();
   });
@@ -323,12 +335,29 @@ describe("Överlämna: knappen Starta och formuläret (granskningen av #815)", (
   });
 
   it("cannot start when nothing goes over, and can when only hand-added rows do", async () => {
-    const summary = { ...preview().summary, posts: 0, lessonsGoing: 0 };
+    const summary = { ...preview().summary, posts: 0, lessonsGoing: 0, duties: 0 };
     await checkFirst({ summary });
     expect(start()).toBeDisabled();
     cleanup();
     await checkFirst({ summary, calendar: { ...preview().calendar, manual: 1 } });
     expect(start()).toBeEnabled();
+  });
+
+  it.each(["duties", "shifts", "classes", "exams"] as const)("can start when only %s remain, and says in the dialog that they change at once", async (kind) => {
+    await checkFirst({ summary: { ...preview().summary, posts: 0, lessonsGoing: 0, duties: 0, [kind]: 1 } });
+    expect(screen.getByTestId("handover-summary").textContent).toContain("teacherHandover.preview.also(");
+    fireEvent.click(start());
+    const dialog = await screen.findByRole("alertdialog").catch(() => screen.getByRole("dialog"));
+    expect(dialog.textContent).toContain("teacherHandover.start.restNow");
+    expect(dialog.textContent).toContain(`teacherHandover.run.staying.${kind}(1)`);
+  });
+
+  it("says nothing about the other kinds when none of them goes", async () => {
+    await checkFirst({ summary: { ...preview().summary, duties: 0 } });
+    expect(screen.getByTestId("handover-summary").textContent).not.toContain("preview.also");
+    fireEvent.click(start());
+    const dialog = await screen.findByRole("alertdialog").catch(() => screen.getByRole("dialog"));
+    expect(dialog.textContent).not.toContain("start.restNow");
   });
 
   it("cannot start while a tick is being checked", async () => {
@@ -503,7 +532,7 @@ describe("Överlämna: tidigare körningar, fokus och omläsningen", () => {
   });
 
   it("reads again what a run writes as it writes, and not at the first read", async () => {
-    state.run = run({ status: "RUNNING", done: 1, written: { posts: 1, lessons: 1, rows: 0 }, canUndo: false, finishedAt: null });
+    state.run = run({ status: "RUNNING", done: 1, written: { posts: 1, lessons: 1, rows: 0, duties: 0, shifts: 0, classes: 0, exams: 0 }, canUndo: false, finishedAt: null });
     state.answer["/api/v1/teacher-handovers/run1/stop"] = () => undefined;
     const spy = vi.spyOn(QueryClient.prototype, "invalidateQueries");
     try {
@@ -516,13 +545,13 @@ describe("Överlämna: tidigare körningar, fokus och omläsningen", () => {
   });
 
   it("reads again what was written when only the calendar's rows have moved", async () => {
-    state.run = run({ status: "RUNNING", done: 1, written: { posts: 1, lessons: 1, rows: 0 }, canUndo: false, finishedAt: null });
+    state.run = run({ status: "RUNNING", done: 1, written: { posts: 1, lessons: 1, rows: 0, duties: 0, shifts: 0, classes: 0, exams: 0 }, canUndo: false, finishedAt: null });
     state.answer["/api/v1/teacher-handovers/run1/stop"] = () => undefined;
     const spy = vi.spyOn(QueryClient.prototype, "invalidateQueries");
     try {
       show();
       await screen.findByRole("progressbar");
-      state.run = run({ status: "RUNNING", done: 1, written: { posts: 1, lessons: 1, rows: 7 }, canUndo: false, finishedAt: null });
+      state.run = run({ status: "RUNNING", done: 1, written: { posts: 1, lessons: 1, rows: 7, duties: 0, shifts: 0, classes: 0, exams: 0 }, canUndo: false, finishedAt: null });
       fireEvent.click(screen.getByRole("button", { name: "teacherHandover.run.stop" }));
       await waitFor(() => {
         const keys = spy.mock.calls.map(([filters]) => (filters as { queryKey: unknown[] }).queryKey[0]);

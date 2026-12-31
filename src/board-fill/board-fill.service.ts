@@ -25,6 +25,7 @@ import { lockYearForRegeneration, scheduleBusyUnnamed } from '../optimization/re
 import { BoardTrayService, type BoardTrayResponse, type TrayBrick } from '../board-tray/board-tray.service';
 import { attendanceOf, readOwnOfLessons, type OwnOfLesson } from '../board-tray/own-of-lesson';
 import { batchOf, beginBatch, endBatch, type WriteBatch } from '../calendar/write-batch';
+import { parkedRowsWarnings, type ParkedRowsWarning } from '../publication/parked-clashes';
 import { enterGrundschemaWrite, isLockTimeout } from '../publication/publish-mode';
 import { holdRowsOfLessons } from '../calendar/hold-lesson-rows';
 import { lockPostsForShares } from '../resources/requirement-shares';
@@ -214,6 +215,8 @@ export interface FillApplyResult {
   told: number;
   /** The year's grundschema as this Ta in left it: sent back as the restore's `expectedState` by its Ångra. */
   after: string;
+  /** In Direkt: what this Ta in's lessons now meet of the rows of a lesson parked by hand (parked-clashes.ts). One list for the request. */
+  warnings: ParkedRowsWarning[];
 }
 
 /** A Ta in that names more lessons to move than FILL_MAX_MOVED: the dialog's cap (FILL_MAY_MOVE_MAX) is the same 30 and the refusal is for MORE than that, so only a call that does not come from the dialog meets it (g577 L-8). */
@@ -883,7 +886,9 @@ export class BoardFillService {
         const mode = await enterGrundschemaWrite(tx, requireSchoolId(user));
         // The year is the school's before its lock is taken (the row is read under row-level security, so another school's year is not found): an exclusive lock on a
         // year that is nobody's here would queue the school that owns it behind a stranger's request, and every hand edit of that school behind the queue.
-        if (!(await tx.academicYear.findUnique({ where: { id: dto.academicYearId }, select: { id: true } }))) throw new NotFoundException({ message: 'Läsåret finns inte.', code: ACADEMIC_YEAR_NOT_FOUND });
+        // With the same statement, whether the year has a lesson parked by hand: its published rows can lie under what is laid here (the warnings at the end).
+        const year = await tx.academicYear.findUnique({ where: { id: dto.academicYearId }, select: { id: true, _count: { select: { masterLessons: { where: { isParked: true, schoolId: requireSchoolId(user) } } } } } });
+        if (!year) throw new NotFoundException({ message: 'Läsåret finns inte.', code: ACADEMIC_YEAR_NOT_FOUND });
         // A run (F1) reads what stands before this write, under the same lock (RunWrite.enter).
         await run?.enter?.(tx);
         // The year's lock EXCLUSIVE, as the three other writers of many lessons take it (Generera's persist, an apply of a candidate, a restore): a hand edit takes it
@@ -1058,8 +1063,14 @@ export class BoardFillService {
         // The same of ämnesfördelningen and the teachers' days: no write is refused for them, and a week made worse now was not so in the week the proposal read.
         if ((await weekRulesBroughtByWrite(tx, user, dto.academicYearId, writes, stoodAt)) !== null) throw staleRules();
         await run?.record(tx, { laid: laid.map((entry) => entry.lessonId), moved: movedIds });
+        // As a hand is told (parked-clashes.ts): in Direkt no publication follows, and the board showed a parked lesson's time as free. Asked once for the request, of the lessons whose
+        // published rows moved: the ones moved, and the parked ones laid back (a new lesson has no rows until a publication, whose check asks). Not at all where nothing stays
+        // parked. A run's passes are no one's hand.
+        const rowsMoved = [...movedIds, ...laid.filter((entry) => !entry.created).map((entry) => entry.lessonId)];
+        const parkedStill = year._count.masterLessons - bricks.filter((brick) => brick.lessonId !== null).length;
+        const warnings = run === undefined && mode !== 'DRAFT' && rowsMoved.length > 0 && parkedStill > 0 ? await parkedRowsWarnings(tx, user, { academicYearId: dto.academicYearId, movedLessonIds: rowsMoved }) : [];
         // What this Ta in left the year as: the Ångra restores the version before it only while the year still holds this (grundschema-state.ts, g689 F1).
-        return { academicYearId: dto.academicYearId, versionId, laid, moved: movedIds, told: people, after: await grundschemaState(tx, dto.academicYearId) };
+        return { academicYearId: dto.academicYearId, versionId, laid, moved: movedIds, told: people, warnings, after: await grundschemaState(tx, dto.academicYearId) };
       },
       { timeoutMs: applyTimeoutMs(writesOf(dto)) },
     );

@@ -139,6 +139,7 @@ export class CoverSuggestionsService {
       const timezone = await schoolTimezone(tx, schoolId);
       const year = await this.yearOf(tx, lesson.studentGroupId);
       const read = await readPersonDays(tx, {
+        schoolId,
         date: lesson.date,
         timezone,
         academicYearId: year?.id ?? null,
@@ -197,7 +198,7 @@ export class CoverSuggestionsService {
       // week against their tjänst, as the candidates' do (EMPLOYMENT). The
       // absences are ids only: who is away is the board's, which records it.
       await recordRead(tx, 'EMPLOYMENT', proposal.items.map((item) => item.userId), user.channel);
-      return { date, ...proposal, basis: await basisOf(tx, date, timezone) };
+      return { date, ...proposal, basis: await basisOf(tx, schoolId, date, timezone) };
     });
   }
 
@@ -222,7 +223,7 @@ export class CoverSuggestionsService {
       await enterGrundschemaWrite(tx, schoolId);
       await lockCoverDay(tx, schoolId, date);
       const timezone = await schoolTimezone(tx, schoolId);
-      const stale = (await basisOf(tx, date, timezone)) !== dto.basis;
+      const stale = (await basisOf(tx, schoolId, date, timezone)) !== dto.basis;
       await lockAbsent(tx, lessonIds, dto.items.map((item) => item.absenceId), userIds);
       await lockLessonsTogether(tx, lessonIds);
       await lockTeachersTogether(tx, userIds);
@@ -234,6 +235,7 @@ export class CoverSuggestionsService {
       const lessons = new Map((await this.readLessons(tx, lessonIds)).map((lesson) => [lesson.id, lesson]));
       const year = lessons.size > 0 ? await this.yearOf(tx, [...lessons.values()][0]!.studentGroupId) : null;
       const read = await readPersonDays(tx, {
+        schoolId,
         date,
         timezone,
         academicYearId: year?.id ?? null,
@@ -322,14 +324,14 @@ export class CoverSuggestionsService {
   ): Promise<DayProposal> {
     const bounds = dayBounds(date, timezone);
     const rows =
-      (await tx.$queryRaw<PairRow[]>(pairsStatement({ kind: 'window', from: date, to: date, winFrom: bounds.start, winTo: bounds.end }))) ??
+      (await tx.$queryRaw<PairRow[]>(pairsStatement({ schoolId, kind: 'window', from: date, to: date, winFrom: bounds.start, winTo: bounds.end }))) ??
       [];
     const now = this.cover.now();
     const open = coveredTogether(rows.map((row) => toBoardItem(row, now)).filter((item) => item.status === 'OPEN' && !item.passed));
     if (open.length === 0) return { items: [], unassigned: [] };
     const lessons = new Map((await this.readLessons(tx, open.map((item) => item.lessonId))).map((lesson) => [lesson.id, lesson]));
     const year = await this.yearOf(tx, [...lessons.values()][0]!.studentGroupId);
-    const read = await readPersonDays(tx, { date, timezone, academicYearId: year?.id ?? null, withPeriods: true });
+    const read = await readPersonDays(tx, { schoolId, date, timezone, academicYearId: year?.id ?? null, withPeriods: true });
     const context = await this.rankContext(tx, user, schoolId, [...lessons.values()], date, year, read.employments);
     const excluded = new Set(excludeUserIds);
     const candidates = [...read.days.keys()].filter((id) => !excluded.has(id)).sort();
@@ -501,8 +503,8 @@ export class CoverSuggestionsService {
     };
     const yearTargets = readsHr(user) ? null : await readYearTargets(tx, year, employments, loadPolicyOf(shownPolicy));
     const settings = await tx.coverSettings.findUnique({ where: { schoolId }, select: { poolPreference: true } });
-    const counter = await readCounter(tx, date, year, this.cover.now());
-    const weekMinutes = await readWeekMinutes(tx, date);
+    const counter = await readCounter(tx, schoolId, date, year, this.cover.now());
+    const weekMinutes = await readWeekMinutes(tx, schoolId, date);
     const sites = await readSiteMap(tx, schoolId);
     const [subjects, groups] = await Promise.all([
       tx.subject.findMany({ where: { id: { in: subjectIds } }, select: { id: true, name: true } }),
@@ -510,7 +512,7 @@ export class CoverSuggestionsService {
     ]);
     // A released lesson's class may be any class of the day.
     const releasedGroups = await tx.studentGroup.findMany({
-      where: { calendarLessons: { some: { date: dayDate(date), status: 'CANCELLED' } }, id: { notIn: groupIds } },
+      where: { calendarLessons: { some: { schoolId, date: dayDate(date), status: 'CANCELLED' } }, id: { notIn: groupIds } },
       select: { id: true, name: true },
     });
     return {
@@ -693,11 +695,11 @@ function proposalStale(lessonId?: string): ConflictException {
  * the day (periods only), the day's PENDING/APPROVED bookings and the day's
  * decisions. Apply recomputes it under the day's lock (the Fas 4 pattern).
  */
-export async function basisOf(tx: PrismaClient, date: string, timezone: string): Promise<string> {
+export async function basisOf(tx: PrismaClient, schoolId: string, date: string, timezone: string): Promise<string> {
   const bounds = dayBounds(date, timezone);
   const lessons =
     (await tx.calendarLesson.findMany({
-      where: { date: dayDate(date) },
+      where: { schoolId, date: dayDate(date) },
       select: { id: true, startsAt: true, endsAt: true, status: true, teachers: { select: { teacherId: true, role: true } } },
       orderBy: { id: 'asc' },
     })) ?? [];

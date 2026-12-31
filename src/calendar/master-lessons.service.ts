@@ -88,6 +88,7 @@ import { readHandoverEntries } from '../teacher-handover/handover-history.read';
 import { storedSharesOf } from '../resources/requirement-shares';
 import { dayRuleWarningsOf, type DayRuleWarning } from './day-rules-judge';
 import { rastBeforeWarnings } from '../swaps/week-rules-of-a-write';
+import { parkedRowsWarnings, type ParkedRowsWarning } from '../publication/parked-clashes';
 import { weeksWithRows } from './week-placements';
 import { gradeNumberingOf, judgeLessons, lunchWarningsOf, placementChanged, type JudgedCandidate, type LessonJudgement, type LunchWarning, type MoveJudgement } from './lesson-judge';
 import { readRowsOfYear, readsOfTransaction } from './lunch-break-reads';
@@ -102,7 +103,7 @@ import { teacherTimesBreaches, teacherTimesOf, type ClosedTime, type TeacherTime
 import { readOtherSchoolHolds } from '../optimization/other-school-holds';
 import { ConflictReads } from './conflict-reads';
 import { batchOf, type StoredLesson, type WriteBatch } from './write-batch';
-import { ACADEMIC_YEAR_NOT_FOUND, BLOCK_NOT_FOUND, EXEMPT_NEEDS_LOCK, EXEMPT_NOT_FOR_PLACED, EXEMPT_NOT_FOR_TRAY, LESSON_NOT_FOUND, REQUEST_NOT_VALID, TIME_ORDER } from '../common/problems';
+import { ACADEMIC_YEAR_NOT_FOUND, BLOCK_NOT_FOUND, DATE_RANGE_ORDER, EXEMPT_NEEDS_LOCK, EXEMPT_NOT_FOR_PLACED, EXEMPT_NOT_FOR_TRAY, LESSON_NOT_FOUND, REQUEST_NOT_VALID, TIME_ORDER } from '../common/problems';
 
 /** A lesson as a change of teacher would leave it, for the walks between buildings. */
 export interface LessonAsItWouldStand {
@@ -397,6 +398,8 @@ export interface LessonWriteOptions {
   capByCaller?: boolean;
   /** And asks of the finished week whether a class is left with no lesson before a rast that asks for one (rastBeforeWarnings). */
   rastByCaller?: boolean;
+  /** A change of many lessons asks nothing of the parked lessons' rows per lesson (parkedRowsWarnings): a statement each is not its budget's. */
+  parkedByCaller?: boolean;
   /**
    * The caller has judged the change of teacher already and holds what that takes (the handover's job, teacher-change-judge.ts with forWrite): nothing is asked of the
    * judge or of the behörighet, and a lesson from a förläggning may change teacher. Only for a change of teacher, and only with `propagate: false`.
@@ -425,7 +428,8 @@ export type LessonWarning =
   | TeacherDayWarning
   | TravelWarning
   | LunchWarning
-  | DayRuleWarning;
+  | DayRuleWarning
+  | ParkedRowsWarning;
 
 export interface CreateMasterLessonResult extends MasterLessonResult {
   /**
@@ -718,6 +722,7 @@ export class MasterLessonsService {
       if (candidate.startMinutes >= candidate.endMinutes) {
         throw new BadRequestException({ message: 'startTime must be before endTime.', code: TIME_ORDER });
       }
+      assertDatesInOrder(candidate.startDate, candidate.endDate);
 
       // The one judge (lesson-judge.ts): the clash rule, and the board's and the other schools'
       // rules a swap and a förläggning are held to. A new lesson stands nowhere yet, so every rule is asked.
@@ -1047,6 +1052,8 @@ export class MasterLessonsService {
                   // (rastBeforeWarnings), for the same reason: a lift to the
                   // tray and a change of weeks or classes ask the judge nothing.
                   rasts: { where: { requiresLessonBefore: true } },
+                  // Whether it has a lesson parked by hand, whose published rows a move in Direkt can land on (parkedRowsWarnings).
+                  masterLessons: { where: { isParked: true } },
                 },
               },
             },
@@ -1112,6 +1119,10 @@ export class MasterLessonsService {
       };
       if (candidate.startMinutes >= candidate.endMinutes) {
         throw new BadRequestException({ message: 'startTime must be before endTime.', code: TIME_ORDER });
+      }
+      // Asked only when the request changes a date: a lesson stored with the pair the wrong way round, from before this was asked, can still be moved and be mended.
+      if (candidate.startDate?.getTime() !== lesson.startDate?.getTime() || candidate.endDate?.getTime() !== lesson.endDate?.getTime()) {
+        assertDatesInOrder(candidate.startDate, candidate.endDate);
       }
       if (lesson.fromPlacement && options?.judged !== true) assertPlacedLessonStands(lesson, candidate);
       // Undantag med flit: a lesson from a förläggning stands as the post says, and no exemption is given it here.
@@ -1538,6 +1549,12 @@ export class MasterLessonsService {
               })
             ).rows
           : 0;
+      // A lesson parked by hand keeps its published rows and the board shows their time as free: rows this edit has just moved onto one, or given a class or a pupil who has the parked one, are
+      // said (Utkast's publication asks its own). Asked after the rows' classes and pupils have followed the lesson (rewriteAudience).
+      const parkedBesides = lesson.school._count.masterLessons - (lesson.isParked ? 1 : 0);
+      if (!batch && !options?.proposal && !options?.parkedByCaller && (propagatedLessons > 0 || audienceRows > 0) && !updated.isParked && parkedBesides > 0) {
+        warnings.push(...(await parkedRowsWarnings(tx, user, { academicYearId: lesson.academicYearId, movedLessonIds: [id] })));
+      }
       // Direkt: the edit reached published lessons. The first one in a published period is asked of the school before it goes (P5,
       // beslut 8); the throw rolls the whole edit back, so nothing has moved and no notice has gone.
       await requireDirectReachAnswered(tx, {
@@ -1911,6 +1928,8 @@ export class MasterLessonsService {
                 ...placementCounts(dto.lessonIds[0]!),
                 // As in update(): no travel figure, no walk asked about.
                 siteTravelTimes: true,
+                // As in update(): a lesson parked by hand, whose rows a move in Direkt can land on.
+                masterLessons: { where: { isParked: true } },
               },
             },
           },
@@ -2237,6 +2256,10 @@ export class MasterLessonsService {
       }
 
       warnings.push(...(await this.travelWarnings(tx, rosters, sites, movedMembers)));
+      // As update(): the card's rows moved in Direkt onto a parked lesson's, asked once for the card.
+      if (!options?.parkedByCaller && propagatedLessons > 0 && leader.school._count.masterLessons > 0) {
+        warnings.push(...(await parkedRowsWarnings(tx, user, { academicYearId: leader.academicYearId, movedLessonIds: movedMembers.map((lesson) => lesson.id) })));
+      }
       // The lesson a rast asks before it, of the whole card as one move: every lesson of it stood on the leader's time.
       if (!sameSlot(landing, origin) && !options?.rastByCaller) {
         const stood = { dayOfWeek: leader.dayOfWeek, startMinutes: toMinutes(leader.startTime), endMinutes: toMinutes(leader.endTime) };
@@ -4588,6 +4611,13 @@ const DAY_FORM = /^\d{4}-\d{2}-\d{2}(?:T|$)/;
  * validator the DTOs use takes the ISO 8601 forms `20260817`, `2026-W34-1` and `2026-229` as dates, and slicing ten characters of those
  * built a date that is not one, which threw where the lesson was told back (granskaren g511, L-6).
  */
+/** A lesson whose first date is after its last runs no week, and a publication in Utkast cannot write it (the published row is held to the order by the database). */
+function assertDatesInOrder(startDate: Date | null, endDate: Date | null): void {
+  if (startDate && endDate && endDate < startDate) {
+    throw new BadRequestException({ message: 'endDate must not be before startDate.', code: DATE_RANGE_ORDER });
+  }
+}
+
 function parseDateOrNull(value: string | null | undefined): Date | null {
   if (value === null || value === undefined || value === '') return null;
   const day = DAY_FORM.test(value) ? new Date(`${value.slice(0, 10)}T00:00:00.000Z`) : null;

@@ -26,6 +26,7 @@ const service = source("teacher-handover/teacher-handover.service.ts");
 const step = source("teacher-handover/teacher-handover.step.ts");
 const undo = source("teacher-handover/teacher-handover.undo.ts");
 const run = source("teacher-handover/teacher-handover.run.ts");
+const restWrite = source("teacher-handover/teacher-handover.rest-write.ts");
 
 /** The findings about a teacher: all the STAFF_ codes but Generera's own, which is about posts with no teacher. */
 const FINDINGS = all(checks, /export const STAFF_\w+ = '(STAFF_\w+)' as const;/g).filter((code) => code !== "STAFF_UNSTAFFED_REQUIREMENTS");
@@ -53,7 +54,9 @@ const ON_A_ROW: Array<[string, Record<string, string | number>]> = [
 
 const NOTES = all(service.slice(service.indexOf("export type HandoverNoteCode"), service.indexOf("export interface HandoverChange")), /^\s*\| '([A-Z_]+)'/gm);
 const CLASHES = all(service.match(/export interface HandoverConflict \{\s*kind: ([^;]+);/)![1]!, /'([A-Z_]+)'/g);
-const LEFT = [...new Set([...all(step, /reason: '([A-Z_]+)'/g), ...all(undo, /\bleft\([^\n]*?, '([A-Z_]+)', g\)/g), ...CLASHES])];
+// The last step's: said as they are written, or named in a variable first.
+const REST = [...all(restWrite, /\bleft\([^\n]*?, '([A-Z_]+)', g\)/g), ...all(restWrite, /(?:leftBecause|reason)(?: \?\?=| =)[^;\n]*?'([A-Z_]{4,})'/g)];
+const LEFT = [...new Set([...all(step, /reason: '([A-Z_]+)'/g), ...all(undo, /\bleft\([^\n]*?, '([A-Z_]+)', g\)/g), ...REST, ...CLASHES])];
 
 describe.each([
   ["sv", sv],
@@ -71,7 +74,7 @@ describe.each([
     expect(ON_A_ROW.map(([code]) => code)).toEqual(expect.arrayContaining(["TEACHER_HANDOVER_ABANDONED", "TEACHER_HANDOVER_INTERRUPTED", "TEACHER_HANDOVER_FAILED", "TEACHER_HANDOVER_PERSON_GONE", "TEACHER_HANDOVER_OTHER_YEAR"]));
     expect(NOTES.length).toBeGreaterThanOrEqual(18);
     expect(CLASHES.length).toBeGreaterThanOrEqual(9);
-    expect(LEFT).toEqual(expect.arrayContaining(["POST_GONE", "SUCCESSOR_BUSY", "HALVES_DIFFER"]));
+    expect(LEFT).toEqual(expect.arrayContaining(["POST_GONE", "SUCCESSOR_BUSY", "HALVES_DIFFER", "LEAVING_BUSY", "CLASS_WOULD_HAVE_NONE", "CANNOT_APPOINT", "BOARD_DECISION"]));
   });
 
   it.each(FINDINGS)("says Pröva's finding %s", (code) => {

@@ -4,6 +4,7 @@ import { NextIntlClientProvider } from "next-intl";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { toast } from "sonner";
 import sv from "@/messages/sv.json";
+import { api } from "@/lib/api";
 import DayPlannerPage from "./page";
 
 Element.prototype.hasPointerCapture ??= () => false;
@@ -25,6 +26,7 @@ globalThis.ResizeObserver ??= class ResizeObserverStub {
 
 const cancel = vi.hoisted(() => vi.fn());
 const substitute = vi.hoisted(() => vi.fn());
+const reinstate = vi.hoisted(() => vi.fn());
 const state = vi.hoisted(() => ({
   asked: [] as string[],
   lessons: { data: undefined as unknown, isLoading: false, isError: false },
@@ -62,12 +64,28 @@ vi.mock("@/lib/queries", () => ({
   useRooms: () => ({ data: [], isError: false }),
   useLessonActions: () => ({
     cancel: { mutateAsync: cancel, isPending: false },
-    reinstate: { mutateAsync: vi.fn(), isPending: false },
+    reinstate: { mutateAsync: reinstate, isPending: false },
     substitute: { mutateAsync: substitute, isPending: false },
     changeRoom: { mutateAsync: vi.fn(), isPending: false },
   }),
 }));
 vi.mock("sonner", () => ({ toast: { success: vi.fn(), error: vi.fn(), warning: vi.fn() } }));
+const preview = vi.hoisted(() => ({ asked: [] as unknown[] }));
+const standing = vi.hoisted(() => ({ asked: [] as string[], read: { data: [] as unknown, isError: false } }));
+vi.mock("@/components/profile-context", () => ({ useProfile: () => ({ school: { timezone: "Europe/Stockholm" } }) }));
+vi.mock("@/lib/day-move-queries", () => ({
+  useDayMovePreview: (lessonId: string, place: unknown) => {
+    preview.asked.push([lessonId, place]);
+    return { data: undefined, isError: false, isFetching: false };
+  },
+  useDayMove: () => ({ mutateAsync: vi.fn(), isPending: false }),
+  undoDayMove: vi.fn(),
+  useDayMoveStanding: (date: string) => {
+    standing.asked.push(date);
+    return standing.read;
+  },
+}));
+vi.mock("@tanstack/react-query", async (original) => ({ ...(await original<object>()), useQueryClient: () => ({ invalidateQueries: vi.fn() }) }));
 
 function renderPage() {
   return render(
@@ -85,6 +103,8 @@ beforeEach(() => {
   cancel.mockReset().mockResolvedValue({});
   substitute.mockReset();
   vi.mocked(toast.warning).mockClear();
+  standing.asked = [];
+  standing.read = { data: [], isError: false };
 });
 
 afterEach(() => {
@@ -184,6 +204,128 @@ describe("Dagsplanering", () => {
     expect(screen.getByRole("button", { name: "Återinsätt 08:00–09:00 Matematik 7A" })).toHaveAttribute("data-writes", "DRIFT");
   });
 
+  describe("Återinsätt", () => {
+    const cancelledDay = () => {
+      state.lessons = { data: [{ ...LESSON, status: "CANCELLED" }], isLoading: false, isError: false };
+    };
+    const press = async (user: ReturnType<typeof userEvent.setup>) => user.click(screen.getByRole("button", { name: "Återinsätt 08:00–09:00 Matematik 7A" }));
+    const meets = (...kinds: string[]) => [{ lessonId: "cl-1", status: "CANCELLED", stops: kinds.map((kind) => ({ kind })) }];
+
+    beforeEach(() => {
+      reinstate.mockReset().mockResolvedValue({ stops: [] });
+      vi.mocked(toast.success).mockClear();
+      vi.mocked(toast.warning).mockClear();
+      cancelledDay();
+    });
+    afterEach(() => vi.restoreAllMocks());
+
+    it("asks what stands against the lesson, and writes at once when nothing does", async () => {
+      const post = vi.spyOn(api, "post").mockResolvedValue([]);
+      const user = userEvent.setup();
+      renderPage();
+      await press(user);
+      await waitFor(() => expect(reinstate).toHaveBeenCalledWith("cl-1"));
+      expect(post).toHaveBeenCalledWith("/api/v1/calendar-lessons/standing-stops?open=1", { lessonIds: ["cl-1"] }, expect.anything());
+      expect(screen.queryByRole("dialog")).toBeNull();
+      await waitFor(() => expect(toast.success).toHaveBeenCalledWith("Lektionen återinsatt"));
+    });
+
+    it("asks before reinstating a lesson whose teacher is away then, and says so, with nothing else against it", async () => {
+      vi.spyOn(api, "post").mockResolvedValue([{ lessonId: "cl-1", status: "CANCELLED", stops: [], open: true }]);
+      const user = userEvent.setup();
+      renderPage();
+      await press(user);
+      const dialog = await screen.findByRole("dialog");
+      expect(dialog).toHaveAccessibleDescription(/Klassen och vårdnadshavarna får besked så snart lektionen återinsätts.*Läraren är frånvarande då, så lektionen blir ett öppet pass/);
+      expect(dialog).not.toHaveTextContent("Något står emot");
+      expect(reinstate).not.toHaveBeenCalled();
+      await user.click(within(dialog).getByRole("button", { name: "Återinsätt ändå" }));
+      await waitFor(() => expect(reinstate).toHaveBeenCalledWith("cl-1"));
+    });
+
+    it("asks once and writes once however often Återinsätt is pressed while it waits", async () => {
+      const post = vi.spyOn(api, "post").mockImplementation((async () => {
+        await new Promise((done) => setTimeout(done, 30));
+        return [];
+      }) as never);
+      const user = userEvent.setup();
+      renderPage();
+      await user.dblClick(screen.getByRole("button", { name: "Återinsätt 08:00–09:00 Matematik 7A" }));
+      await waitFor(() => expect(reinstate).toHaveBeenCalled());
+      await new Promise((done) => setTimeout(done, 80));
+      expect(post).toHaveBeenCalledTimes(1);
+      expect(reinstate).toHaveBeenCalledTimes(1);
+    });
+
+    it("asks the reader first when something does: Avbryt writes nothing, Återinsätt ändå writes", async () => {
+      vi.spyOn(api, "post").mockResolvedValue(meets("ROOM", "GROUP"));
+      reinstate.mockResolvedValue({ stops: [{ kind: "ROOM" }, { kind: "GROUP" }] });
+      const user = userEvent.setup();
+      renderPage();
+      await press(user);
+      const dialog = await screen.findByRole("dialog");
+      // With the lesson's own day, so that the question is not read as one about the day on the page by then.
+      expect(dialog).toHaveTextContent(/Återinsätta 08:00–09:00 Matematik 7A, mån 12 okt\.?\?/);
+      // What stands against it is part of what a screen reader is told the dialog is about.
+      expect(dialog).toHaveAccessibleDescription(/Salen är upptagen då.*Klassen har en annan lektion då/);
+      await user.click(within(dialog).getByRole("button", { name: "Avbryt" }));
+      expect(screen.queryByRole("dialog")).toBeNull();
+      expect(reinstate).not.toHaveBeenCalled();
+
+      await press(user);
+      await user.click(within(await screen.findByRole("dialog")).getByRole("button", { name: "Återinsätt ändå" }));
+      await waitFor(() => expect(reinstate).toHaveBeenCalledWith("cl-1"));
+      // What was shown is not said again.
+      await waitFor(() => expect(toast.success).toHaveBeenCalledWith("Lektionen återinsatt"));
+      expect(toast.warning).not.toHaveBeenCalled();
+      await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    });
+
+    it("goes ahead when the question cannot be asked, and says what the write answered", async () => {
+      vi.spyOn(api, "post").mockRejectedValue(new Error("offline"));
+      reinstate.mockResolvedValue({ stops: [{ kind: "TEACHER" }] });
+      const user = userEvent.setup();
+      renderPage();
+      await press(user);
+      await waitFor(() => expect(toast.warning).toHaveBeenCalledWith("Lektionen är återinsatt och krockar", expect.objectContaining({ description: "Läraren har en annan lektion då" })));
+      expect(screen.queryByRole("dialog")).toBeNull();
+      expect(toast.success).not.toHaveBeenCalled();
+    });
+
+    it("says that it could not see whether anything clashes when neither the question nor the write's answer says", async () => {
+      vi.spyOn(api, "post").mockRejectedValue(new Error("offline"));
+      reinstate.mockResolvedValue({});
+      const user = userEvent.setup();
+      renderPage();
+      await press(user);
+      await waitFor(() => expect(toast.warning).toHaveBeenCalledWith("Lektionen är återinsatt. Det gick inte att se om något krockar.", expect.anything()));
+      expect(toast.success).not.toHaveBeenCalled();
+    });
+
+    it.each([
+      ["the question failed and the answer says nothing stands", () => vi.spyOn(api, "post").mockRejectedValue(new Error("offline")), { stops: [] }],
+      ["the question said nothing stands and the answer has no list", () => vi.spyOn(api, "post").mockResolvedValue([]), {}],
+    ])("says plainly that it is reinstated when %s", async (_why, ask, answer) => {
+      ask();
+      reinstate.mockResolvedValue(answer);
+      const user = userEvent.setup();
+      renderPage();
+      await press(user);
+      await waitFor(() => expect(toast.success).toHaveBeenCalledWith("Lektionen återinsatt"));
+      expect(toast.warning).not.toHaveBeenCalled();
+    });
+
+    it("says only what has come to stand against it since it asked", async () => {
+      vi.spyOn(api, "post").mockResolvedValue(meets("ROOM"));
+      reinstate.mockResolvedValue({ stops: [{ kind: "ROOM" }, { kind: "BOOKING" }] });
+      const user = userEvent.setup();
+      renderPage();
+      await press(user);
+      await user.click(within(await screen.findByRole("dialog")).getByRole("button", { name: "Återinsätt ändå" }));
+      await waitFor(() => expect(toast.warning).toHaveBeenCalledWith("Lektionen är återinsatt och krockar", expect.objectContaining({ description: "Salen är bokad då" })));
+    });
+  });
+
   it("says every warning a vikarie can get in Swedish, the cover's own as well as the engine's", async () => {
     // PATCH /calendar-lessons/:id/substitute answers with the staffing
     // policy's STAFF_* and the cover's COVER_* (cover-rules.ts
@@ -233,5 +375,85 @@ describe("Dagsplanering", () => {
     expect(description).toContain(sv.coverErrors.COVER_EXCEEDS_CONSECUTIVE_TEACHING_HIDDEN);
     expect(sv.coverErrors.COVER_EXCEEDS_CONSECUTIVE_TEACHING_HIDDEN).not.toMatch(/\d/);
     expect(description).toContain(sv.coverErrors.COVER_POOL_NOT_DECLARED);
+  });
+
+  describe("Flytta lektionen", () => {
+    // Moved from Tuesday 10:00 to Monday 10:00: the clock below is the school's (Stockholm, CEST).
+    const MOVED = { ...LESSON, roomId: "r-2", movedFromDate: "2026-10-13", movedFromStartsAt: "2026-10-13T08:00:00Z", movedFromEndsAt: "2026-10-13T09:00:00Z", movedFromRoomId: null };
+
+    it("offers the move as Drift's on a scheduled lesson, and no way back for one that stands where it was laid", async () => {
+      renderPage();
+      expect(await screen.findByRole("button", { name: /^Flytta lektionen/ })).toHaveAttribute("data-writes", "DRIFT");
+      expect(screen.queryByRole("button", { name: /^Flytta tillbaka/ })).toBeNull();
+      expect(screen.queryByText(/Flyttad från/)).toBeNull();
+    });
+
+    it("offers no move of a cancelled lesson", () => {
+      state.lessons = { data: [{ ...MOVED, status: "CANCELLED" }], isLoading: false, isError: false };
+      renderPage();
+      expect(screen.queryByRole("button", { name: /^Flytta/ })).toBeNull();
+    });
+
+    it("says where a moved lesson stood, and opens Flytta tillbaka on that day, time and room", async () => {
+      process.env.TZ = "Europe/Stockholm";
+      state.lessons = { data: [MOVED], isLoading: false, isError: false };
+      renderPage();
+      expect(screen.getByText("Flyttad från tis 10:00")).toBeInTheDocument();
+      await userEvent.click(screen.getByRole("button", { name: /^Flytta tillbaka/ }));
+      const dialog = await screen.findByRole("dialog");
+      expect(within(dialog).getByRole("heading", { name: "Flytta tillbaka lektionen" })).toBeInTheDocument();
+      expect(within(dialog).getByLabelText("Börjar")).toHaveValue("10:00");
+      expect(within(dialog).getByLabelText("Slutar")).toHaveValue("11:00");
+      // No room was kept from before the move: the dialog says so and keeps the room it has.
+      expect(within(dialog).getByText(sv.dayMove.roomNotSaved)).toBeInTheDocument();
+      await waitFor(() => expect(preview.asked.at(-1)).toEqual(["cl-1", { date: "2026-10-13", startTime: "10:00", endTime: "11:00", roomId: "r-2" }]));
+    });
+
+    it("says it on the school's clock, and with the date when the lesson came from another week", () => {
+      // A browser in another part of the world: the time is still the school's.
+      process.env.TZ = "Asia/Tokyo";
+      state.lessons = { data: [MOVED, { ...MOVED, id: "cl-2", movedFromDate: "2026-10-06", movedFromStartsAt: "2026-10-06T08:00:00Z", movedFromEndsAt: "2026-10-06T09:00:00Z" }], isLoading: false, isError: false };
+      renderPage();
+      expect(screen.getByText("Flyttad från tis 10:00")).toBeInTheDocument();
+      expect(screen.getByText("Flyttad från tis 6 okt. 10:00")).toBeInTheDocument();
+      process.env.TZ = "Europe/Stockholm";
+    });
+
+    it("says on the moved lesson's row what stands against the time it has, and on no other", async () => {
+      state.lessons = { data: [MOVED, { ...MOVED, id: "cl-2" }], isLoading: false, isError: false };
+      standing.read = {
+        data: [{ lessonId: "cl-1", stops: [{ kind: "ROOM", other: { className: "7B", subjectName: "Slöjd", date: "2026-10-12", start: "10:00", end: "11:00" } }, { kind: "TEACHER" }] }],
+        isError: false,
+      };
+      renderPage();
+      const said = await screen.findByText("Salen är upptagen då: Slöjd 7B, 10:00–11:00");
+      expect(screen.getByText("Läraren har en annan lektion då")).toBeInTheDocument();
+      expect(screen.getAllByText(/Salen är upptagen då/)).toHaveLength(1);
+      expect(said.closest("tr")).toBe(screen.getAllByRole("row")[1]);
+      expect(standing.asked).toContain(state.asked.at(-1));
+    });
+
+    it("says that the moved time could not be checked, rather than that it is free", async () => {
+      state.lessons = { data: [MOVED], isLoading: false, isError: false };
+      standing.read = { data: undefined, isError: true };
+      renderPage();
+      expect(await screen.findByText(sv.dayMove.standingFailed)).toBeInTheDocument();
+    });
+
+    it("asks nothing for a day without a moved lesson that is still to be held", async () => {
+      state.lessons = { data: [LESSON, { ...MOVED, id: "cl-2", status: "CANCELLED" }], isLoading: false, isError: false };
+      renderPage();
+      await screen.findByRole("button", { name: /^Flytta lektionen/ });
+      expect(standing.asked).toEqual([]);
+    });
+
+    it("opens a move on the lesson's own day and time on the school's clock, wherever the reader is", async () => {
+      process.env.TZ = "America/New_York";
+      renderPage();
+      await userEvent.click(screen.getByRole("button", { name: /^Flytta lektionen/ }));
+      const dialog = await screen.findByRole("dialog");
+      expect(within(dialog).getByLabelText("Börjar")).toHaveValue("10:00");
+      expect(within(dialog).getByLabelText("Slutar")).toHaveValue("11:00");
+    });
   });
 });

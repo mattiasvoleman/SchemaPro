@@ -209,8 +209,11 @@ describe('adoptedRowsFollowTheirLesson: the co-teacher', () => {
   const window = { schoolId: 'school', now: new Date('2026-10-01T06:00:00.000Z') };
 
   /** The transaction. Answers the statements sent, as [first words, values]. `keptOff` is who a day's decision has taken off a row. */
-  const run = async (adopted: Array<{ id: string; was: LessonPlace; now: LessonPlace }>, keptOff: Array<{ lessonId: string; teacherId: string }> = []) => {
-    const sent: Array<{ head: string; text: string; values: unknown[] }> = [];
+  const run = async (
+    adopted: Array<{ id: string; was: LessonPlace; now: LessonPlace }>,
+    keptOff: Array<{ lessonId: string; teacherId: string }> = [],
+    sent: Array<{ head: string; text: string; values: unknown[] }> = [],
+  ) => {
     const take = (query: { strings: readonly string[]; values: unknown[] }) => {
       const text = query.strings.join('?').trim().replace(/\s+/g, ' ');
       sent.push({ head: text.split(' ').slice(0, 3).join(' '), text, values: query.values });
@@ -225,9 +228,33 @@ describe('adoptedRowsFollowTheirLesson: the co-teacher', () => {
       $executeRawUnsafe: jest.fn(async () => 0),
     };
     await adoptedRowsFollowTheirLesson(tx as never, window, adopted);
-    // The writes of the rows' teachers, not the read of who a day's decision keeps off them.
-    return sent.filter((statement) => statement.text.includes('CalendarLessonTeachers') && !statement.text.startsWith('SELECT'));
+    // The writes of the rows' teachers, not the read of who a day's decision keeps off them, nor what a locked pass keeps.
+    return sent.filter((statement) => statement.text.includes('CalendarLessonTeachers') && !statement.text.startsWith('SELECT') && !statement.text.startsWith('UPDATE "CalendarLessons" '));
   };
+
+  it('writes what a locked pass keeps for the roles it wrote, on the passes its statements wrote alone', async () => {
+    const sent: Array<{ head: string; text: string; values: unknown[] }> = [];
+    await run(
+      [
+        { id: 'lead-changed', was: place(null, 'a'), now: place(null, 'd') },
+        { id: 'co-changed', was: place('b'), now: place('c') },
+      ],
+      [],
+      sent,
+    );
+    const [kept, ...rest] = sent.filter((statement) => statement.text.startsWith('UPDATE "CalendarLessons" c SET "teachersWhenLeft"'));
+    expect(rest).toEqual([]);
+    // Ids, then for each whether the lead is written and what, and the same for the co-teacher: a role that did not change is left as it is kept.
+    expect(kept!.values).toEqual(expect.arrayContaining([['lead-changed', 'co-changed'], [true, false], ['d', null], [false, true], [null, 'c']]));
+    expect(kept!.text).toContain('c."teachersWhenLeft" IS NOT NULL');
+    // And only where the pass keeps what the lesson had when it was published: whom it was published with.
+    expect(kept!.text).toContain(`c."teachersWhenLeft"->>'lead' IS NOT DISTINCT FROM v."wasLead"`);
+    expect(kept!.text).toContain(`c."teachersWhenLeft"->>'co' IS NOT DISTINCT FROM v."wasCo"`);
+    expect(kept!.values).toEqual(expect.arrayContaining([['a', 'lead'], [null, 'b']]));
+    expect(kept!.text).toContain(`c."startsAt" > ?`);
+    expect(kept!.text).toContain('FROM "AttendanceRecords"');
+    expect(kept!.text).toContain(`s."role" = 'SUBSTITUTE'`);
+  });
 
   it('takes the published co-teacher off and puts the new one wherever nobody stands beside', async () => {
     const [removed, given, ...rest] = await run([
