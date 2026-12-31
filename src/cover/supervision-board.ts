@@ -1,3 +1,4 @@
+import type { AlsoElsewhere } from './cover-elsewhere';
 import type { SupervisionCoverDecision } from '@prisma/client';
 import { passDates, passRunsOn, passSpan, spansMeet, type PassArea, type PassRule } from '../supervision/pass-days';
 import type { ClosedRange, YearBounds } from '../staffing/teaching-weeks';
@@ -61,6 +62,8 @@ export interface PassBoardItem {
   runs: boolean;
   /** False only for a decision whose absence is no longer ACTIVE (left by an older API): Ångra alone. */
   absenceActive: boolean;
+  /** The vikarie, where they are at another school of the huvudman then (cover-elsewhere.ts); absent otherwise. */
+  elsewhere?: AlsoElsewhere[];
 }
 
 export interface PassSummary {

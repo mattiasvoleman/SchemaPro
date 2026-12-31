@@ -11,6 +11,7 @@ import type { PassBoardItem, PassSummary } from "@/lib/cover-types";
 import { chainLookup, coverErrorText, errorCode } from "@/lib/cover-view";
 import { passActions, passesByDate, passKey, passStatusKey } from "@/lib/pass-view";
 import { PASS_STATUS_VARIANT } from "@/lib/status-variants";
+import { ElsewhereLines } from "./elsewhere-lines";
 import { PassCandidatesDialog } from "./pass-candidates-dialog";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -170,6 +171,7 @@ export function SupervisionPasses({ items, summary, view, dayText, timeText, nam
         </TableCell>
         <TableCell className="whitespace-nowrap">
           {item.substituteId ? nameOf(item.substituteId) : <span className="text-muted-foreground">—</span>}
+          <ElsewhereLines at={item.elsewhere} nameOf={nameOf} />
         </TableCell>
         <TableCell className="text-right">{controls(item, "flex items-center justify-end gap-1")}</TableCell>
       </TableRow>
@@ -189,6 +191,7 @@ export function SupervisionPasses({ items, summary, view, dayText, timeText, nam
           <Badge variant={PASS_STATUS_VARIANT[key]}>{t(`status.${key}`)}</Badge>
         </div>
         {item.substituteId ? <p className="text-muted-foreground">{tCover("substituteLine", { name: nameOf(item.substituteId) })}</p> : null}
+        <ElsewhereLines at={item.elsewhere} nameOf={nameOf} />
         {notes(item)}
         {controls(item, "flex flex-wrap items-center gap-1 pt-1")}
       </li>

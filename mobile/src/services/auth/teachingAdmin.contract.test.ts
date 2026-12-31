@@ -212,6 +212,7 @@ const FAMILY_SHELLS = [
   'src/services/absenceReports.ts',
   'src/services/acknowledgements.ts',
   'src/services/children.ts',
+  'src/services/familyComing.ts',
   'src/services/familySchedule.ts',
   'src/services/leaveRequests.ts',
 ];

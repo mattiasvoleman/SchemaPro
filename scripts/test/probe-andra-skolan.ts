@@ -11,6 +11,7 @@
 //   as-e  olika tidszoner, och veckorna då sommartiden börjar olika dag
 //   as-f  gatewayens läsning (readElsewhere) genom adaptern: en fråga för flera datum, gångtiden och skolans namn
 //   as-g  med 60 klasser där: varje läsning av kalendern går på ett index
+//   as-h  vikarietavlans och Ångras frågor som administratören här: parens kolumn, vikarien där, och bara en markerad lärare frågas om
 //
 // Körs som de andra: DATABASE_URL (app_authenticated) och PROBE_OWNER_URL (ägaren). Skapar egna skolor och en egen huvudman (probe-andra-*) och tar bort dem.
 import { strict as assert } from 'node:assert';
@@ -21,6 +22,8 @@ import { Role } from '../../src/auth/enums/role.enum';
 import type { AuthenticatedUser } from '../../src/auth/interfaces/authenticated-user.interface';
 import { readElsewhere } from '../../src/common/other-school-day';
 import { zonedTimeToUtc } from '../../src/common/utils/time';
+import { pairsStatement, type PairRow } from '../../src/cover/cover-board';
+import { askElsewhere, askRestored } from '../../src/cover/cover-elsewhere';
 import { createPgAdapter } from '../../src/database/pool-config';
 import { PrismaService } from '../../src/database/prisma.service';
 
@@ -450,6 +453,30 @@ async function main(): Promise<void> {
       assert.deepEqual(spans.get('2026-10-13')!.get(here.t), [
         { start: Date.parse('2026-10-13T07:45:00Z'), end: Date.parse('2026-10-13T09:15:00Z'), school: there.name },
       ]);
+    });
+
+    await check('(as-h) the board\'s and an undo\'s questions as here\'s administrator: the column of the pairs, the vikarie there, and only a marked teacher asked about', async () => {
+      await clear();
+      await marks(true, true);
+      await master(there, { dow: 2, start: '10:00', end: '11:00' });
+      const at = (hhmm: string) => zonedTimeToUtc('2026-10-13', hhmm, 'Europe/Stockholm');
+      // Kollega is away and has a lesson here: the pair the board lists.
+      const absence = await owner.teacherAbsence.create({ data: { schoolId: here.id, userId: here.other, startsAt: at('00:00'), endsAt: at('23:00'), wholeDays: false } });
+      const lesson = await owner.calendarLesson.create({ data: { schoolId: here.id, subjectId: here.subjectId, studentGroupId: here.classes[0]!, date: day('2026-10-13'), startsAt: at('10:30'), endsAt: at('11:30') } });
+      await owner.calendarLessonTeacher.create({ data: { schoolId: here.id, calendarLessonId: lesson.id, teacherId: here.other, role: 'LEAD' } });
+      const pairs = () => api.withRls(here.admin, (tx) => tx.$queryRaw<PairRow[]>(pairsStatement({ schoolId: here.id, kind: 'absences', ids: [absence.id] })));
+      assert.deepEqual((await pairs()).map((row) => row.sharesTeachers), [true]);
+      const standing = { teacherId: here.t, date: '2026-10-13', startsAt: at('10:30'), endsAt: at('11:30') };
+      const found = await api.withRls(here.admin, (tx) => askElsewhere(tx, [{ ...standing, on: lesson.id }], 'Europe/Stockholm'));
+      assert.deepEqual([...found], [[lesson.id, [{ teacherId: here.t, schools: there.name }]]]);
+      const back = (now = at('08:00')) => api.withRls(here.admin, (tx) => askRestored(tx, here.id, [standing], now));
+      assert.deepEqual(await back(), { restoredElsewhere: { schools: there.name, times: 1, first: at('10:30').toISOString(), timezone: 'Europe/Stockholm' } });
+      // Once it has ended there is nothing to tell the admin.
+      assert.deepEqual(await back(at('11:30')), {});
+      await marks(false, true);
+      assert.deepEqual((await pairs()).map((row) => row.sharesTeachers), [false]);
+      assert.deepEqual(await back(), {});
+      await marks(true, true);
     });
 
     await check('(as-g) with 60 classes there, every read of the calendar uses an index', async () => {
