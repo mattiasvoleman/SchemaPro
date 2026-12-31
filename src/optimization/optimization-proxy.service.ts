@@ -1254,7 +1254,7 @@ function mirroredRowsOf(
  * kept, so the guard counts it — and an unknown room no room, as persist has
  * always read it.
  */
-function resolveLessons(
+export function resolveLessons(
   lessons: readonly AiEngineLesson[],
   requirementAnonMap: ReadonlyMap<string, string>,
   roomAnonMap: ReadonlyMap<string, string>,

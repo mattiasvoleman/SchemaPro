@@ -1491,6 +1491,8 @@ def test_the_exam_budget_is_its_own_setting() -> None:
 #: The legacy /v1/schedule is not in the schema.
 ROUTES_BEFORE = {
     "/api/v1/check-week": {"post"},
+    # M15 B: lay as many lessons of a week as go.
+    "/api/v1/lay-what-fits": {"post"},
     "/api/v1/optimize": {"post"},
     "/api/v1/optimize-rooms": {"post"},
     "/api/v1/staff": {"post"},

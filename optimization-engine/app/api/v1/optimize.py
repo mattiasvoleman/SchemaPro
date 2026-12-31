@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import asyncio
 import time
-from typing import Any
+from typing import Any, TypeVar
 
 from fastapi import APIRouter, Depends, Request, status
 
@@ -17,6 +17,7 @@ from app.solver.scheduler_solver import SchedulerSolver, settings_for_search
 from app.timing import BUILD_HEADROOM_SECONDS, ceiling_seconds, generation_limits
 
 logger = get_logger(__name__)
+_Answer = TypeVar("_Answer")
 router = APIRouter(prefix="/api/v1", tags=["optimization"])
 
 # Head-room added on top of the solver wall-clock limit to cover the synchronous
@@ -85,11 +86,11 @@ async def _until_gone(caller: Request) -> None:
 
 
 async def _stopped_with_its_caller(
-    work: asyncio.Future[OptimizeScheduleResponse],
+    work: asyncio.Future[_Answer],
     caller: Request | None,
     cancel: CancelToken,
     request_id: str,
-) -> OptimizeScheduleResponse:
+) -> _Answer:
     """`work`, stopped if `caller` goes first. Without a caller (a direct call, a test) it is `work`."""
     if caller is None:
         return await work
