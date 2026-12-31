@@ -41,12 +41,19 @@ interface Said {
   readonly text: string;
 }
 
-/** The end being chosen. Untouched, it is the moment of asking: the fields hold whole minutes and time passes. */
-interface Ending {
-  readonly id: string;
+/** A day and a clock, as the two pickers hold them. */
+interface Moment {
   readonly date: string;
   readonly time: string;
-  readonly edited: boolean;
+}
+
+/**
+ * The end being chosen. Left at what it opened with, it is the moment of asking: the fields hold whole minutes and
+ * time passes, so choosing the time that already stands there changes nothing.
+ */
+interface Ending extends Moment {
+  readonly id: string;
+  readonly opened: Moment;
 }
 
 /** Sends one change of a registered absence and says how it went. */
@@ -55,6 +62,12 @@ interface Send {
 }
 
 const two = (value: number): string => String(value).padStart(2, '0');
+
+/** Where a part of a day starts when nothing says otherwise. */
+const MORNING = '08:00';
+
+/** How a read went: a newer one that took over says for itself. */
+type Read = 'read' | 'failed' | 'superseded';
 
 /** Now, in the steps of five the clock offers. */
 function fiveMinuteClock(at: Date): string {
@@ -101,7 +114,10 @@ export function OwnAbsenceScreen(): React.JSX.Element {
   const [fromPick, setFromPick] = useState<string | null>(null);
   const [toPick, setToPick] = useState<string | null>(null);
   const [partDay, setPartDay] = useState(false);
-  const [startTime, setStartTime] = useState<string | null>('08:00');
+  // Undefined until chosen: see `startTime` below. Null: no start, it is absent from the first day's beginning.
+  const [startPick, setStartPick] = useState<string | null | undefined>(undefined);
+  /** The clock when a start was last asked for. */
+  const [askedAt, setAskedAt] = useState(MORNING);
   const [endTime, setEndTime] = useState<string | null>(null);
   // Undefined until chosen: the school's "Sjukdom". Null: "Ange inte".
   const [reasonPick, setReasonPick] = useState<string | null | undefined>(undefined);
@@ -111,7 +127,11 @@ export function OwnAbsenceScreen(): React.JSX.Element {
   const [sending, setSending] = useState(false);
   const [ending, setEnding] = useState<Ending | null>(null);
   const [changing, setChanging] = useState<string | null>(null);
+  /** A pull to refresh that did not get through: what is shown is from before. */
+  const [refreshFailed, setRefreshFailed] = useState(false);
 
+  /** The school's answer as last had. A re-read that fails leaves it: the form, and what was said in it, stay. */
+  const lastSelfReport = useRef<boolean | null>(null);
   /** The newest read: an older answer arriving late never replaces it. */
   const newest = useRef(0);
   /** One request that writes at a time: a second tap before the render is dropped. */
@@ -126,35 +146,63 @@ export function OwnAbsenceScreen(): React.JSX.Element {
     };
   }, []);
 
-  const load = useCallback(async (): Promise<void> => {
-    if (!userId) return;
+  const load = useCallback(async (): Promise<Read> => {
+    if (!userId) {
+      setLoading(false);
+      return 'superseded';
+    }
     const mine = ++newest.current;
     const [allowed, offered, own] = await Promise.allSettled([fetchSelfReport(), fetchReasons(), fetchOwnAbsences(userId)]);
-    if (!alive.current || mine !== newest.current) return;
-    setSelfReport(allowed.status === 'fulfilled' ? allowed.value : null);
-    setLoadProblem(allowed.status === 'fulfilled' ? null : offline.current ? 'absence.loadOffline' : 'absence.loadFailed');
+    if (!alive.current || mine !== newest.current) return 'superseded';
+    if (allowed.status === 'fulfilled') lastSelfReport.current = allowed.value;
+    setSelfReport(lastSelfReport.current);
+    setLoadProblem(lastSelfReport.current !== null ? null : offline.current ? 'absence.loadOffline' : 'absence.loadFailed');
     if (offered.status === 'fulfilled') setReasons(offered.value);
     setAbsences(own.status === 'fulfilled' ? own.value : null);
+    setLoading(false);
+    if (allowed.status !== 'fulfilled' || own.status !== 'fulfilled') return 'failed';
+    setRefreshFailed(false);
+    return 'read';
   }, [userId]);
 
-  // A tab stays mounted once opened: read again whenever it is seen, and say nothing of an earlier visit.
+  // A tab stays mounted once opened: read again whenever it is seen. What was said is forgotten on LEAVING it, so the
+  // answer to something sent just before is there on the way back.
   useFocusEffect(
     useCallback(() => {
-      setFormSaid(null);
-      setListSaid(null);
-      setEnding(null);
-      void load().finally(() => {
-        if (alive.current) setLoading(false);
-      });
+      void load();
+      return () => {
+        setFormSaid(null);
+        setListSaid(null);
+        setEnding(null);
+        setRefreshFailed(false);
+      };
     }, [load]),
   );
 
+  // The network is back: read what could not be read without it.
+  const connected = networkState.isConnected;
+  const wasOffline = useRef(false);
+  useEffect(() => {
+    if (connected === false) {
+      wasOffline.current = true;
+    } else if (connected === true && wasOffline.current) {
+      wasOffline.current = false;
+      void load();
+    }
+  }, [connected, load]);
+
   const onRefresh = useCallback((): void => {
     setRefreshing(true);
-    void load().finally(() => {
-      if (alive.current) setRefreshing(false);
+    setRefreshFailed(false);
+    void load().then((read) => {
+      if (!alive.current) return;
+      setRefreshing(false);
+      // Where the school's answer was never had, `loadProblem` says so already.
+      if (read !== 'failed' || lastSelfReport.current === null) return;
+      setRefreshFailed(true);
+      if (Platform.OS === 'ios') AccessibilityInfo.announceForAccessibility(t('absence.refreshFailed'));
     });
-  }, [load]);
+  }, [load, t]);
 
   /** iOS has no live regions: it is told. Android reads the region the sentence appears in, and is not told twice. */
   const say = useCallback((where: (said: Said) => void, tone: Tone, text: string): void => {
@@ -171,6 +219,8 @@ export function OwnAbsenceScreen(): React.JSX.Element {
   const today = localDate();
   const from = fromPick !== null && fromPick > today ? fromPick : today;
   const to = toPick !== null && toPick > from ? toPick : from;
+  // A part of today begins now for somebody who goes home during the day; any other in the morning.
+  const startTime = startPick !== undefined ? startPick : from === today && askedAt > MORNING ? askedAt : MORNING;
   const offered = offeredReasons(reasons);
   const reasonId = reasonPick === undefined ? preselectedReason(reasons) : reasonPick;
 
@@ -206,12 +256,14 @@ export function OwnAbsenceScreen(): React.JSX.Element {
         setFromPick(null);
         setToPick(null);
         setPartDay(false);
+        setStartPick(undefined);
         setReasonPick(undefined);
         say(setFormSaid, 'success', t('absence.registered', { period: periodText(fields, locale) }));
       } else if (outcome.kind === 'ALREADY') {
         const other = absences?.find((absence) => absence.id === outcome.otherId);
         const sentences = [t('absence.already', { period: periodText(outcome.fields, locale) })];
-        if (other && selfReport && mayWithdraw(other, Date.now())) sentences.push(t('absence.alreadyWithdraw'));
+        if (other) sentences.push(t('absence.alreadyBelow'));
+        sentences.push(t(other && selfReport && mayWithdraw(other, Date.now()) ? 'absence.alreadyWithdraw' : 'absence.alreadyCall'));
         say(setFormSaid, 'warning', sentences.join(' '));
       } else if (outcome.kind === 'REFUSED') {
         if (outcome.message === 'absence.reasonGone') setReasonPick(undefined);
@@ -261,14 +313,15 @@ export function OwnAbsenceScreen(): React.JSX.Element {
     (absence: OwnAbsence, chosen: Ending): void => {
       if (!userId) return;
       const now = new Date();
-      const at = chosen.edited ? instantOf(chosen.date, chosen.time) : now;
+      const changed = chosen.date !== chosen.opened.date || chosen.time !== chosen.opened.time;
+      const at = changed ? instantOf(chosen.date, chosen.time) : now;
       const problem = endProblem(absence, at, now);
       if (problem) {
         say(setListSaid, 'danger', t(problem));
         return;
       }
       const decided = admin ? 'absence.adminHasDecisions' : 'absence.endHasDecisions';
-      void change(absence.id, 'absence.ended', () => sendEnd(userId, absence.id, at, decided));
+      void change(absence.id, 'absence.ended', () => sendEnd(userId, absence, at, decided));
     },
     [userId, admin, change, say, t],
   );
@@ -303,6 +356,12 @@ export function OwnAbsenceScreen(): React.JSX.Element {
     </TouchableOpacity>
   );
 
+  /** A start is asked for: the default it gets is of this moment. */
+  const askForStart = (): void => {
+    setAskedAt(fiveMinuteClock(new Date()));
+    setStartPick((pick) => (pick === null ? undefined : pick));
+  };
+
   return (
     <SafeAreaView style={styles.container} edges={TAB_SCREEN_EDGES}>
       <ScrollView
@@ -325,6 +384,7 @@ export function OwnAbsenceScreen(): React.JSX.Element {
           {/* Always mounted, so a screen reader that follows live regions says what could not be read. */}
           <View accessibilityLiveRegion="polite" style={styles.gutter}>
             {!loading && loadProblem !== null ? <Note said={{ tone: 'danger', text: t(loadProblem) }} /> : null}
+            {refreshFailed && loadProblem === null ? <Note said={{ tone: 'warning', text: t('absence.refreshFailed') }} /> : null}
           </View>
 
           {selfReport === false ? <Text style={[styles.text, styles.gutter]}>{t('absence.selfReportOff')}</Text> : null}
@@ -334,18 +394,21 @@ export function OwnAbsenceScreen(): React.JSX.Element {
               <Text style={styles.hint}>{t('absence.intro')}</Text>
               <View style={styles.chipRow}>
                 {chip('whole', t('absence.wholeDay'), !partDay, () => setPartDay(false))}
-                {chip('part', t('absence.partDay'), partDay, () => setPartDay(true))}
+                {chip('part', t('absence.partDay'), partDay, () => {
+                  if (!partDay) askForStart();
+                  setPartDay(true);
+                })}
               </View>
               <DateButton label={t('absence.from')} value={from} min={today} onChange={pickFrom} />
               <DateButton label={t('absence.to')} value={to} min={from} max={shiftDate(from, MAX_ABSENCE_DAYS - 1)} onChange={setToPick} />
               {partDay ? (
                 <View>
                   <View style={styles.chipRow}>
-                    {chip('start', t('absence.startsDuring'), startTime !== null, () => setStartTime(startTime === null ? '08:00' : null))}
+                    {chip('start', t('absence.startsDuring'), startTime !== null, () => (startTime === null ? askForStart() : setStartPick(null)))}
                     {chip('end', t('absence.endsDuring'), endTime !== null, () => setEndTime(endTime === null ? '12:00' : null))}
                   </View>
                   {startTime !== null ? (
-                    <TimeButton label={t(from === to ? 'absence.startTime' : 'absence.startTimeFirst')} value={startTime} onChange={setStartTime} />
+                    <TimeButton label={t(from === to ? 'absence.startTime' : 'absence.startTimeFirst')} value={startTime} onChange={setStartPick} />
                   ) : null}
                   {endTime !== null ? (
                     <TimeButton label={t(from === to ? 'absence.endTime' : 'absence.endTimeLast')} value={endTime} onChange={setEndTime} />
@@ -361,6 +424,8 @@ export function OwnAbsenceScreen(): React.JSX.Element {
               <View accessibilityLiveRegion="polite">{formSaid !== null ? <Note said={formSaid} /> : null}</View>
               <TouchableOpacity
                 accessibilityRole="button"
+                // Named also while it shows nothing but the spinner.
+                accessibilityLabel={t('absence.send')}
                 accessibilityState={{ disabled: sending, busy: sending }}
                 style={[styles.submit, sending && styles.disabled]}
                 disabled={sending}
@@ -404,7 +469,8 @@ export function OwnAbsenceScreen(): React.JSX.Element {
                             style={[styles.action, busy && styles.disabled]}
                             onPress={() => {
                               setListSaid(null);
-                              setEnding({ id: absence.id, date: localDate(), time: fiveMinuteClock(new Date()), edited: false });
+                              const opened = { date: localDate(), time: fiveMinuteClock(new Date()) };
+                              setEnding({ id: absence.id, ...opened, opened });
                             }}
                           >
                             <Text style={styles.actionText}>{t('absence.end')}</Text>
@@ -433,9 +499,9 @@ export function OwnAbsenceScreen(): React.JSX.Element {
                           value={chosen.date}
                           min={today}
                           max={fieldsOfAbsence(absence).to}
-                          onChange={(date) => setEnding({ ...chosen, date, edited: true })}
+                          onChange={(date) => setEnding({ ...chosen, date })}
                         />
-                        <TimeButton label={t('absence.endClock')} value={chosen.time} onChange={(time) => setEnding({ ...chosen, time, edited: true })} />
+                        <TimeButton label={t('absence.endClock')} value={chosen.time} onChange={(time) => setEnding({ ...chosen, time })} />
                         <View style={styles.actions}>
                           <TouchableOpacity
                             accessibilityRole="button"

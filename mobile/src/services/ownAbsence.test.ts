@@ -180,7 +180,9 @@ describe('sendReport', () => {
     [400, 'ABSENCE_TOO_FAR_BACK', 'absence.fromToday'],
     [400, 'ABSENCE_RANGE', 'absence.badRange'],
     [400, 'ABSENCE_REASON', 'absence.reasonGone'],
-    [429, undefined, 'absence.refused'],
+    [429, undefined, 'absence.notNow'],
+    [409, 'PUBLISH_IN_PROGRESS', 'absence.notNow'],
+    [409, 'WRITE_CONFLICT', 'absence.notNow'],
   ])('words a refusal (%s %s) without asking the list', async (status, code, message) => {
     fetchMock.mockResolvedValue(answer(status as number, code ? { code } : {}));
     await expect(sendReport(report)).resolves.toEqual({ kind: 'REFUSED', message });
@@ -196,12 +198,26 @@ describe('sendReport', () => {
   describe.each([
     ['no answer at all', () => fetchMock.mockRejectedValueOnce(new TypeError('Network request failed'))],
     ['a server error', () => fetchMock.mockResolvedValueOnce(answer(502))],
+    ['a request the server gave up on', () => fetchMock.mockResolvedValueOnce(answer(408))],
   ])('after %s', (_name, fail) => {
     it('says registered where the list has the period', async () => {
       fail();
       fetchMock.mockResolvedValueOnce(answer(200, [absence()]));
       await expect(sendReport(report)).resolves.toEqual({ kind: 'REGISTERED' });
-      expect(asked()[1]).toEqual({ method: 'GET', url: `${BASE}?userId=u-1`, body: undefined });
+      expect(asked()[1]).toEqual({ method: 'GET', url: `${BASE}?userId=u-1&includeEnded=true&from=2026-10-14`, body: undefined });
+    });
+
+    it('says registered where the period is over by now', async () => {
+      fail();
+      fetchMock.mockResolvedValueOnce(answer(200, [absence({ startsAt: '2026-10-14T08:00:00.000Z', endsAt: '2026-10-14T12:00:00.000Z', phase: 'ENDED' })]));
+      await expect(sendReport({ ...report, startTime: '08:00', endTime: '12:00' })).resolves.toEqual({ kind: 'REGISTERED' });
+      expect(asked()[1]!.url).toContain('includeEnded=true');
+    });
+
+    it('does not say registered for a withdrawn row, which the ended ones bring along', async () => {
+      fail();
+      fetchMock.mockResolvedValueOnce(answer(200, [absence({ status: 'WITHDRAWN', phase: 'WITHDRAWN' })]));
+      await expect(sendReport(report)).resolves.toEqual({ kind: 'NOT_REGISTERED' });
     });
 
     it('says not registered where the list does not have it', async () => {
@@ -215,6 +231,7 @@ describe('sendReport', () => {
       ['the same day, reading otherwise', '2026-10-13T22:00:00.000Z', '2026-10-14T22:00:00.000Z'],
       ['part of the same day', '2026-10-14T08:00:00.000Z', '2026-10-14T12:00:00.000Z'],
       ['the day after', '2026-10-15T00:00:00.000Z', '2026-10-16T00:00:00.000Z'],
+      ['the day before', '2026-10-13T00:00:00.000Z', '2026-10-14T00:00:00.000Z'],
     ])('says nobody knows where the list has an absence on %s', async (_what, startsAt, endsAt) => {
       fail();
       fetchMock.mockResolvedValueOnce(answer(200, [absence({ startsAt, endsAt })]));
@@ -246,7 +263,7 @@ describe('ending and withdrawing', () => {
 
   it('posts the end and the withdrawal', async () => {
     fetchMock.mockResolvedValue(answer(200, absence()));
-    await expect(sendEnd(ME, 'a1', at, 'absence.endHasDecisions')).resolves.toEqual({ kind: 'DONE' });
+    await expect(sendEnd(ME, absence(), at, 'absence.endHasDecisions')).resolves.toEqual({ kind: 'DONE' });
     await expect(sendWithdraw(ME, 'a1', 'absence.withdrawHasDecisions')).resolves.toEqual({ kind: 'DONE' });
     expect(asked()).toEqual([
       { method: 'POST', url: `${BASE}/a1/end`, body: { at: '2026-10-14T12:00:00.000Z' } },
@@ -265,16 +282,28 @@ describe('ending and withdrawing', () => {
     await expect(sendWithdraw(ME, 'a1', 'absence.withdrawHasDecisions')).resolves.toEqual({ kind: 'REFUSED', message });
   });
 
+  it.each([[429, undefined], [409, 'PUBLISH_IN_PROGRESS'], [409, 'WRITE_CONFLICT']])('says to try again after %s %s', async (status, code) => {
+    fetchMock.mockResolvedValue(answer(status as number, code ? { code } : {}));
+    await expect(sendWithdraw(ME, 'a1', 'absence.withdrawHasDecisions')).resolves.toEqual({ kind: 'REFUSED', message: 'absence.changeNotNow' });
+  });
+
+  it('after no answer, counts an end earlier than it stood as done, whatever the phone’s clock says', async () => {
+    fetchMock.mockRejectedValueOnce(new TypeError('Network request failed'));
+    // The phone is half an hour behind the school: the end the gateway kept is later than the one the phone asked for.
+    fetchMock.mockResolvedValueOnce(answer(200, [absence({ endsAt: '2026-10-14T12:30:00.000Z', phase: 'ENDED' })]));
+    await expect(sendEnd(ME, absence(), at, 'absence.endHasDecisions')).resolves.toEqual({ kind: 'DONE' });
+  });
+
   it('after no answer, reads the ended and withdrawn ones too and says what the row says', async () => {
     const lost = () => fetchMock.mockRejectedValueOnce(new TypeError('Network request failed'));
     lost();
     fetchMock.mockResolvedValueOnce(answer(200, [absence({ endsAt: '2026-10-14T12:01:00.000Z', phase: 'ENDED' })]));
-    await expect(sendEnd(ME, 'a1', at, 'absence.endHasDecisions')).resolves.toEqual({ kind: 'DONE' });
+    await expect(sendEnd(ME, absence(), at, 'absence.endHasDecisions')).resolves.toEqual({ kind: 'DONE' });
     expect(asked()[1]!.url).toBe(`${BASE}?userId=u-1&includeEnded=true`);
 
     lost();
     fetchMock.mockResolvedValueOnce(answer(200, [absence()]));
-    await expect(sendEnd(ME, 'a1', at, 'absence.endHasDecisions')).resolves.toEqual({ kind: 'NOT_DONE' });
+    await expect(sendEnd(ME, absence(), at, 'absence.endHasDecisions')).resolves.toEqual({ kind: 'NOT_DONE' });
 
     lost();
     fetchMock.mockResolvedValueOnce(answer(200, [absence({ status: 'WITHDRAWN', phase: 'WITHDRAWN' })]));

@@ -97,8 +97,8 @@ export function fetchReasons(): Promise<AbsenceReason[]> {
 }
 
 /** The person's own absences: the current and coming ones, or with `ended` the ended and withdrawn ones too. */
-export function fetchOwnAbsences(userId: string, ended = false): Promise<OwnAbsence[]> {
-  const query = `userId=${encodeURIComponent(userId)}${ended ? '&includeEnded=true' : ''}`;
+export function fetchOwnAbsences(userId: string, ended = false, from?: string): Promise<OwnAbsence[]> {
+  const query = `userId=${encodeURIComponent(userId)}${ended ? '&includeEnded=true' : ''}${from ? `&from=${from}` : ''}`;
   return withinTime((signal) => apiRequest<OwnAbsence[]>(`${PATH}?${query}`, { noStore: true, signal }));
 }
 
@@ -168,6 +168,10 @@ export function endProblem(absence: Pick<OwnAbsence, 'endsAt'>, at: Date, now: D
 const refusal = (error: unknown): ApiError | null =>
   error instanceof ApiError && error.status < 500 && error.status !== 408 ? error : null;
 
+/** Refused for a reason that passes: the same request a moment later may be taken. */
+const passing = (error: ApiError): boolean =>
+  error.status === 429 || error.code === 'PUBLISH_IN_PROGRESS' || error.code === 'WRITE_CONFLICT';
+
 export type ReportOutcome =
   | { readonly kind: 'REGISTERED' }
   /** The period overlaps one already registered: that one's fields, and its id. */
@@ -181,6 +185,7 @@ function reportRefused(error: ApiError): ReportOutcome {
   if (error.code === 'ABSENCE_OVERLAPS' && typeof startsAt === 'string' && typeof endsAt === 'string') {
     return { kind: 'ALREADY', fields: fieldsOfAbsence({ startsAt, endsAt }), otherId: String(otherAbsenceId ?? '') };
   }
+  if (passing(error)) return { kind: 'REFUSED', message: 'absence.notNow' };
   const messages: Readonly<Record<string, MessageKey>> = {
     ABSENCE_SELF_REPORT_OFF: 'absence.selfReportOff',
     ABSENCE_TOO_FAR_BACK: 'absence.fromToday',
@@ -214,7 +219,8 @@ export async function sendReport(report: SickReport): Promise<ReportOutcome> {
   } catch (error) {
     const refused = refusal(error);
     if (refused) return reportRefused(refused);
-    const list = await fetchOwnAbsences(userId).catch(() => null);
+    // With the ended ones from the first day on: a period that is over by now was still registered.
+    const list = await fetchOwnAbsences(userId, true, from).catch(() => null);
     if (list === null) return { kind: 'UNKNOWN' };
     const active = list.filter((absence) => absence.status === 'ACTIVE').map(fieldsOfAbsence);
     if (active.some((fields) => sameFields(fields, report))) return { kind: 'REGISTERED' };
@@ -233,6 +239,7 @@ export type ChangeOutcome =
 
 /** `decided` is what to say when a decision already stands on a lesson or a pass the change would leave behind. */
 function changeRefused(error: ApiError, decided: MessageKey): ChangeOutcome {
+  if (passing(error)) return { kind: 'REFUSED', message: 'absence.changeNotNow' };
   const messages: Readonly<Record<string, MessageKey>> = {
     ABSENCE_HAS_DECISIONS: decided,
     ABSENCE_HAS_HELD_DECISIONS: 'absence.heldDecisions',
@@ -266,13 +273,14 @@ async function change(
 }
 
 /** Ends the absence from `at`. The gateway moves an end a minute ahead of its clock at the earliest. */
-export function sendEnd(userId: string, id: string, at: Date, decided: MessageKey): Promise<ChangeOutcome> {
+export function sendEnd(userId: string, absence: Pick<OwnAbsence, 'id' | 'endsAt'>, at: Date, decided: MessageKey): Promise<ChangeOutcome> {
   return change(
-    (signal) => apiRequest(`${PATH}/${id}/end`, { method: 'POST', body: { at: at.toISOString() }, signal }),
+    (signal) => apiRequest(`${PATH}/${absence.id}/end`, { method: 'POST', body: { at: at.toISOString() }, signal }),
     userId,
-    id,
+    absence.id,
     decided,
-    (row) => Date.parse(row.endsAt) <= at.getTime() + 120_000,
+    // Earlier than it stood: ended. Not held to `at`, which was read on the phone's clock.
+    (row) => Date.parse(row.endsAt) < Date.parse(absence.endsAt),
   );
 }
 
