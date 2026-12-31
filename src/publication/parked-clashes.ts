@@ -88,8 +88,9 @@ const parkedLessonRows = (range: ParkedClashRange, among?: readonly string[]): P
  * No step joins one of the statement's own parts to another: the planner takes them for small and loops over one for every line of the other (nine minutes for 50 parked lessons, measured). What belongs to a
  * row is looked up by its key, and what belongs to the chosen row is carried along its partition.
  * With `among`, only the pairs with the rows of these lessons are answered. Every other row at those times is still read: a shared room's seats are counted over all of them.
+ * With `withoutSubstitutes`, a row's substitutes are not among its teachers, so that a teacher meets only where they are a substitute on neither of the two rows.
  */
-export const readRowMeetings = (tx: PrismaClient, own: Prisma.Sql, among?: readonly string[]): Promise<MeetingLine[]> =>
+export const readRowMeetings = (tx: PrismaClient, own: Prisma.Sql, { among, withoutSubstitutes }: { among?: readonly string[]; withoutSubstitutes?: boolean } = {}): Promise<MeetingLine[]> =>
   tx.$queryRaw<MeetingLine[]>(Prisma.sql`
     WITH own AS (
 ${own}
@@ -109,7 +110,7 @@ ${own}
         'studentGroupId', o."studentGroupId"::text, 'groupName', (SELECT g.name FROM "StudentGroups" g WHERE g.id = o."studentGroupId"),
         'extraGroupIds', ARRAY(SELECT x."studentGroupId"::text FROM "CalendarLessonGroups" x JOIN "StudentGroups" xg ON xg.id = x."studentGroupId" WHERE x."calendarLessonId" = o.id ORDER BY xg.name, xg.id),
         'extraGroupNames', ARRAY(SELECT xg.name FROM "CalendarLessonGroups" x JOIN "StudentGroups" xg ON xg.id = x."studentGroupId" WHERE x."calendarLessonId" = o.id ORDER BY xg.name, xg.id),
-        'teacherIds', ARRAY(SELECT t."teacherId"::text FROM "CalendarLessonTeachers" t WHERE t."calendarLessonId" = o.id ORDER BY t."teacherId"),
+        'teacherIds', ARRAY(SELECT t."teacherId"::text FROM "CalendarLessonTeachers" t WHERE t."calendarLessonId" = o.id ${withoutSubstitutes ? Prisma.sql`AND t."role" <> 'SUBSTITUTE'` : Prisma.empty} ORDER BY t."teacherId"),
         'studentIds', ARRAY(SELECT n."studentId"::text FROM "CalendarLessonStudents" n WHERE n."calendarLessonId" = o.id AND n."moveId" IS NULL ORDER BY n."studentId")
       ) AS body
       FROM met o
@@ -142,7 +143,7 @@ ${own}
   `);
 
 /** The statement above asked about the rows of the lessons parked by hand. */
-export const readMeetings = (tx: PrismaClient, range: ParkedClashRange, among?: readonly string[]): Promise<MeetingLine[]> => readRowMeetings(tx, parkedLessonRows(range, among), among);
+export const readMeetings = (tx: PrismaClient, range: ParkedClashRange, among?: readonly string[]): Promise<MeetingLine[]> => readRowMeetings(tx, parkedLessonRows(range, among), { among });
 
 export const clockOf = (row: MeetingRow): string => `${row.startTime}–${row.endTime}`;
 export const textOf = (row: MeetingRow): string => `${row.subjectName} · ${[row.groupName, ...row.extraGroupNames].join(' + ')}`;

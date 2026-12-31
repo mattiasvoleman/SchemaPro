@@ -46,6 +46,8 @@ interface Pair {
   own: MeetingRow;
   other: MeetingRow;
   dates: string[];
+  /** The rows in the pass's room where two or more stand beside it. */
+  company?: MeetingRow[];
 }
 const pair = (own: MeetingRow, other: MeetingRow, dates: string[] = [MONDAY]): Pair => ({ own, other, dates });
 
@@ -53,9 +55,9 @@ const pair = (own: MeetingRow, other: MeetingRow, dates: string[] = [MONDAY]): P
 function answerOf(pairs: Pair[]): MeetingLine[] {
   const key = (of: MeetingRow) => JSON.stringify(of);
   const nothing = { key: null, body: null, ownKey: null, otherKey: null, roomKeys: null, weekday: null, dates: null };
-  const rows = new Map(pairs.flatMap((one) => [one.own, one.other]).map((of) => [key(of), of] as const));
+  const rows = new Map(pairs.flatMap((one) => [one.own, one.other, ...(one.company ?? [])]).map((of) => [key(of), of] as const));
   return [
-    ...pairs.map((one) => ({ ...nothing, ownKey: key(one.own), otherKey: key(one.other), roomKeys: [], weekday: new Date(`${one.dates[0]!}T00:00:00.000Z`).getUTCDay() || 7, dates: one.dates.join(' ') })),
+    ...pairs.map((one) => ({ ...nothing, ownKey: key(one.own), otherKey: key(one.other), roomKeys: (one.company ?? []).map(key), weekday: new Date(`${one.dates[0]!}T00:00:00.000Z`).getUTCDay() || 7, dates: one.dates.join(' ') })),
     ...[...rows].map(([of, body]) => ({ ...nothing, key: of, body })),
   ];
 }
@@ -71,6 +73,8 @@ describe('movedClashFinding', () => {
     expect(query).toHaveBeenCalledTimes(1);
     const sent = query.mock.calls[0]![0];
     expect(sent.sql).toContain('"movedFromDate" IS NOT NULL OFFSET 0');
+    // A substitute is no teacher of the row here: a chosen one who is busy does not stop a publication.
+    expect(sent.sql).toContain(`t."role" <> 'SUBSTITUTE'`);
     expect(sent.values).toEqual(['school', '2096-08-13', '2097-06-11', RANGE.now]);
     expect(clashPeopleOf).not.toHaveBeenCalled();
   });
@@ -106,6 +110,16 @@ describe('movedClashFinding', () => {
 
   it('is silent of a row that meets the pass in time and in nothing else', async () => {
     await expect(find([pair(pass({ teacherIds: ['t1'] }), sv({ teacherIds: ['t2'], ...seventhB }))])).resolves.toEqual({ code: 'PUB_MOVED_CLASHES', count: 0, entries: [] });
+  });
+
+  it('counts the seats of a shared room over all who stand in it: free seats are no clash', async () => {
+    const hall = { roomId: 'hall' };
+    const [p, a, b] = [pass(hall), sv({ ...hall, ...seventhB }), row('bild', { ...hall, studentGroupId: '7c', groupName: '7C' })];
+    const seats = (of: number) => jest.mocked(clashPeopleOf).mockResolvedValueOnce({ studentGroupOf: [['s7a', '7a'], ['s7b', '7b'], ['s7c', '7c']], memberships: [], halves: [], sharedRooms: [{ roomId: 'hall', seats: of }] });
+    seats(3);
+    await expect(find([{ ...pair(p, a), company: [a, b] }, { ...pair(p, b), company: [a, b] }])).resolves.toEqual({ code: 'PUB_MOVED_CLASHES', count: 0, entries: [] });
+    seats(2);
+    await expect(find([{ ...pair(p, a), company: [a, b] }, { ...pair(p, b), company: [a, b] }])).resolves.toMatchObject({ count: 2 });
   });
 
   it('lists the earliest first, whatever the names say', async () => {

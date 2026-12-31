@@ -7,10 +7,12 @@ import { KIND_LABEL, WEEKDAY } from './publication-gates.reader';
 /*
  * PUB_MOVED_CLASHES: what stands on the time of a pass moved for its day (CalendarLessons.movedFrom*).
  *
- * A day move is refused where something stands against the new time, but the pass stays where it was put while the grundschema goes on: the publication that follows can lay a lesson of the same
- * class, teacher or room on it, or one that was there may have come to share it since. So the rows are asked as the publication leaves them (in its transaction, after its writes): which planned
- * passes moved for their day, from now and in the days of the publication, meet a row that is not cancelled, whether or not its lesson changed. The rule and the statement are
- * PUB_PARKED_CLASHES' (parked-clashes.ts); a pair with a lesson parked by hand is that check's and not counted here.
+ * A moved pass stays where it was put while the grundschema goes on: the publication that follows can lay a lesson of the same class, teacher or room on it, or one that was there may have come
+ * to share it since. So the rows are asked as the publication leaves them (in its transaction, after its writes): which planned passes moved for their day, from now and in the days of the
+ * publication, meet a row that is not cancelled, whether or not its lesson changed. What stands there is said however it came (a lesson reinstated onto the pass may have been put back with the
+ * clash known). The rule and the statement are PUB_PARKED_CLASHES' (parked-clashes.ts); a pair with a lesson parked by hand is that check's and not counted here.
+ * A substitute is not counted as the teacher meeting: one chosen by hand who is busy is warned about and goes through, and with REFUSE that choice would stop the whole publication. The class and
+ * the room of the same rows are counted as any other's.
  */
 
 /** The planned rows moved for their date, from now and in the days of the publication: by the partial index on the school's moved rows, which are few beside its rows. */
@@ -28,7 +30,7 @@ const movedRows = (range: ParkedClashRange): Prisma.Sql => Prisma.sql`
  * One statement, and no read at all beyond it where nothing meets a moved pass.
  */
 export async function movedClashFinding(tx: PrismaClient, user: AuthenticatedUser, range: ParkedClashRange): Promise<GateFinding> {
-  const answer = await readRowMeetings(tx, movedRows(range));
+  const answer = await readRowMeetings(tx, movedRows(range), { withoutSubstitutes: true });
   if (answer.every((line) => line.key !== null)) return { code: 'PUB_MOVED_CLASHES', count: 0 };
   const pairs = (await rowPairs(tx, user, range.academicYearId, answer, (row) => row.moved)).filter(({ own, other }) => !own.parked && !other.parked);
   const entries = pairs.map(({ kind, own: moved, other, weekday, dates }) => {

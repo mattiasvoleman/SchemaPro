@@ -164,6 +164,12 @@ describe('parkedClashFinding', () => {
     await expect(lines([pair(parked(hall), ma({ ...hall, ...seventh('b') }), [MONDAY]), pair(parked(hall), row('sv', { ...hall, ...seventh('c') }), [NEXT_MONDAY])])).resolves.toEqual([]);
   });
 
+  it('takes a substitute for a teacher of the row, unlike the check of the moved passes', async () => {
+    const query = jest.fn(async (_query: { sql: string }) => [] as MeetingLine[]);
+    await parkedClashFinding({ $queryRaw: query } as unknown as PrismaClient, USER, RANGE);
+    expect(query.mock.calls[0]![0].sql).not.toContain('SUBSTITUTE');
+  });
+
   it('asks who shares pupils once, over the rows that are alike once', async () => {
     await find([pair(parked(), ma()), pair(parked(), ma({ ...seventh('b') }), [NEXT_MONDAY])]);
     expect(clashPeopleOf).toHaveBeenCalledTimes(1);
