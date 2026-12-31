@@ -55,6 +55,22 @@ describe('movesToUnpublishedDay', () => {
     expect(asked.dayIsPublished).not.toHaveBeenCalled();
   });
 
+  it('asks nothing about the day the lesson stands on, also for a lesson that has been moved there', async () => {
+    const asked = reads(false);
+    await expect(movesToUnpublishedDay(move({ date: day('2027-03-23'), movedFromDate: day('2027-03-22'), targetDate: day('2027-03-23') }), asked)).resolves.toBe(false);
+    expect(asked.dayIsPublished).not.toHaveBeenCalled();
+  });
+
+  it('leaves a closure of the class for the later hours of the move to the clash rule', async () => {
+    const later = {
+      ...noLov,
+      closuresByDate: new Map([
+        ['2027-03-30', [{ resourceType: 'STUDENT_GROUP', userId: null, roomId: null, studentGroupId: 'class-1', minGradeLevel: null, maxGradeLevel: null, date: day('2027-03-30'), startTime: time('10:30'), endTime: time('11:30') }]],
+      ]),
+    };
+    await expect(movesToUnpublishedDay(move(), reads(false, later))).resolves.toBe(false);
+  });
+
   it('leaves a lov to the clash rule, which says it is a lov', async () => {
     const lov = { ...noLov, breakDays: new Map([['2027-03-30', [{ startDate: day('2027-03-29'), endDate: day('2027-04-02'), minGradeLevel: null, maxGradeLevel: null }]]]) };
     await expect(movesToUnpublishedDay(move(), reads(false, lov))).resolves.toBe(false);
@@ -73,13 +89,12 @@ describe('movesToUnpublishedDay', () => {
 });
 
 describe('the rows that make a day published', () => {
-  it('are the year’s lessons from the template that were not moved there, of whatever status', () => {
+  it('are the year’s lessons from the template that were published on that day, of whatever status: not moved, or moved from it', () => {
     expect(publishedRowsWhere('school-1', 'year-1', ['2027-03-30'])).toEqual({
       schoolId: 'school-1',
-      date: { in: [day('2027-03-30')] },
       masterLessonId: { not: null },
-      movedFromDate: null,
       studentGroup: { academicYearId: 'year-1' },
+      OR: [{ movedFromDate: null, date: { in: [day('2027-03-30')] } }, { movedFromDate: { in: [day('2027-03-30')] } }],
     });
   });
 
@@ -104,6 +119,14 @@ describe('draftMovesToUnpublishedDay', () => {
     await expect(draftMovesToUnpublishedDay(tx as never, 'school-1', draft)).resolves.toBe(true);
     tx['calendarLesson']!['findFirst']!.mockResolvedValue({ id: 'lesson-9' });
     await expect(draftMovesToUnpublishedDay(tx as never, 'school-1', draft)).resolves.toBe(false);
+  });
+
+  it('does not ask about the day the lesson was moved from', async () => {
+    const tx: TxMock = createTxMock();
+    tx['calendarLesson']!['findUnique']!.mockResolvedValue({ ...lesson, date: day('2027-03-23'), movedFromDate: draft.targetDate });
+    tx['calendarLesson']!['findFirst']!.mockResolvedValue(null);
+    await expect(draftMovesToUnpublishedDay(tx as never, 'school-1', draft)).resolves.toBe(false);
+    expect(tx['calendarLesson']!['findFirst']).not.toHaveBeenCalled();
   });
 
   it('asks nothing for a change that is not a move of one date, and finds nothing for a lesson that is gone', async () => {

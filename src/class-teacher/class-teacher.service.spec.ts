@@ -5,6 +5,7 @@ import type { PrismaService } from '../database/prisma.service';
 import { ClassTeacherService, assertShape, mondayOf } from './class-teacher.service';
 import type { ClassTeacherEngine, ChangeRow } from './class-teacher-engine';
 import { CODES } from './class-teacher.types';
+import { publishedRowsWhere } from './published-day';
 
 const teacher = testUser({ role: 'TEACHER' as never, userId: 'teacher-1', schoolId: 'school-1', authId: 'auth-teacher-1' });
 const time = (value: string): Date => new Date(`1970-01-01T${value}:00.000Z`);
@@ -461,6 +462,8 @@ describe('ClassTeacherService.update', () => {
     tx['calendarLesson']!['findUnique']!.mockResolvedValue({ date: day('2027-03-22'), movedFromDate: null, studentGroupId: 'class-1', studentGroup: { academicYearId: 'year-1' } });
     tx['calendarLesson']!['findFirst']!.mockResolvedValue(null);
     await expect(service.update('class-1', 'change-1', { rev: 2, targetDate: '2027-03-30' }, teacher)).rejects.toMatchObject({ response: { params: { reason: 'NOT_PUBLISHED' } } });
+    // The day the draft gets, not the one it had.
+    expect(tx['calendarLesson']!['findFirst']).toHaveBeenCalledWith({ where: publishedRowsWhere('school-1', 'year-1', ['2027-03-30']), select: { id: true } });
     // Another note alone is asked too: the draft keeps the day it has.
     await expect(service.update('class-1', 'change-1', { rev: 2, note: 'Ny' }, teacher)).rejects.toMatchObject({ response: { params: { reason: 'NOT_PUBLISHED' } } });
     expect(tx['classTeacherChange']!['updateMany']).not.toHaveBeenCalled();

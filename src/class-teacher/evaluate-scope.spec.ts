@@ -9,6 +9,7 @@ import { schoolTimezone } from '../cover/cover-context';
 import { rostersOfYear } from '../year-rollover/projected-rosters';
 import type { ChangeRow } from './class-teacher-engine';
 import { EvaluateScope, placementOf, type ScopeDeps } from './evaluate-scope';
+import { publishedRowsWhere } from './published-day';
 
 jest.mock('../publication/publish-mode', () => ({ ...jest.requireActual('../publication/publish-mode'), publishModeOf: jest.fn() }));
 jest.mock('../cover/cover-context', () => ({ ...jest.requireActual('../cover/cover-context'), schoolTimezone: jest.fn() }));
@@ -249,6 +250,7 @@ describe('EvaluateScope', () => {
       const moved = (over: Partial<ChangeRow>) => draft({ kind: 'OCCASION_MOVE', targetStart: time('13:00'), targetEnd: time('14:00'), ...over });
       await scope.prime(tx as never, [moved({ targetDate: day('2027-03-25') }), moved({ id: 'change-2', calendarLessonId: 'lesson-2', targetDate: day('2027-04-06') })]);
       expect(tx['calendarLesson']!['groupBy']).toHaveBeenCalledTimes(1);
+      expect(tx['calendarLesson']!['groupBy']).toHaveBeenCalledWith({ by: ['date', 'movedFromDate'], where: publishedRowsWhere('school-1', 'year-1', ['2027-03-25', '2027-04-06']) });
       const days = scope.dayReads(tx as never, 'Europe/Stockholm');
       await expect(days.dayIsPublished('school-1', 'year-1', '2027-03-25')).resolves.toBe(true);
       await expect(days.dayIsPublished('school-1', 'year-1', '2027-04-06')).resolves.toBe(false);

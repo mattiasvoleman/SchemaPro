@@ -452,8 +452,8 @@ export class EvaluateScope {
       wanted.set(key, entry);
     }
     for (const [key, { schoolId, academicYearId, days }] of wanted) {
-      const found = await tx.calendarLesson.groupBy({ by: ['date'], where: publishedRowsWhere(schoolId, academicYearId, [...days]) });
-      this.publishedDays.set(key, { asked: days, published: new Set(found.map((row) => dayOf(row.date))) });
+      const found = await tx.calendarLesson.groupBy({ by: ['date', 'movedFromDate'], where: publishedRowsWhere(schoolId, academicYearId, [...days]) });
+      this.publishedDays.set(key, { asked: days, published: new Set(found.map((row) => dayOf(row.movedFromDate ?? row.date))) });
     }
   }
 

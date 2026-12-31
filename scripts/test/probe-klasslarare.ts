@@ -2287,6 +2287,19 @@ export async function klasslarareChecks(owner: Client, api: PrismaService, marke
       [visitor, home],
     );
     assert.deepEqual(await verdictOf(move(thu)), notPublished);
+    // The same row, had it been published on the Thursday and since been given another hour there, or moved from there to another day: the Thursday is published.
+    const standing = (date: string, from: string, fromHour: string) =>
+      owner.query(
+        `UPDATE "CalendarLessons" SET date = $2::date, "startsAt" = ($2::date + '09:00'::time) AT TIME ZONE 'Europe/Stockholm', "endsAt" = ($2::date + '09:45'::time) AT TIME ZONE 'Europe/Stockholm',
+                "movedFromDate" = $3::date, "movedFromStartsAt" = ($3::date + $4::time) AT TIME ZONE 'Europe/Stockholm', "movedFromEndsAt" = ($3::date + $4::time + interval '45 minutes') AT TIME ZONE 'Europe/Stockholm'
+          WHERE id = $1`,
+        [visitor, date, from, fromHour],
+      );
+    await standing(thu, thu, '08:00');
+    assert.deepEqual(await verdictOf(move(thu)), { state: 'OK' });
+    await standing(tue, thu, '08:00');
+    assert.deepEqual(await verdictOf(move(thu)), { state: 'OK' });
+    await standing(thu, home, '09:00');
     const theme = await dated(series, matte, g4a, room, karin, bare, '09:00', '09:45');
     await owner.query(`UPDATE "CalendarLessons" SET status = 'CANCELLED' WHERE id = $1`, [theme]);
     assert.deepEqual(await verdictOf(move(bare)), { state: 'OK' });

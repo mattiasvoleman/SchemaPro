@@ -39,10 +39,13 @@ export interface PublishedDayReads {
 /** The rows that make a day published, for the days asked. */
 export const publishedRowsWhere = (schoolId: string, academicYearId: string, days: readonly string[]): Prisma.CalendarLessonWhereInput => ({
   schoolId,
-  date: { in: days.map((day) => new Date(`${day}T00:00:00.000Z`)) },
   masterLessonId: { not: null },
-  movedFromDate: null,
   studentGroup: { academicYearId },
+  // A row belongs to the day it was published on: where it stands while it has not been moved, and where it was moved from once it has (another hour of the same day too).
+  OR: [
+    { movedFromDate: null, date: { in: days.map((day) => new Date(`${day}T00:00:00.000Z`)) } },
+    { movedFromDate: { in: days.map((day) => new Date(`${day}T00:00:00.000Z`)) } },
+  ],
 });
 
 export const directDayReads = (tx: PrismaClient, timezone: string): PublishedDayReads => ({

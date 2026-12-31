@@ -96,7 +96,7 @@ export const DIRECT_REACH_UNANSWERED_REASON = 'DIRECT_REACH_UNANSWERED' as const
  */
 export const NOT_PUBLISHED_REASON = 'NOT_PUBLISHED' as const;
 
-export const NOT_PUBLISHED_MESSAGE = 'Schemat för den dagen är inte publicerat än. Välj en dag med publicerat schema, eller flytta lektionen senare.';
+export const NOT_PUBLISHED_MESSAGE = 'Schemat för den dagen är inte publicerat än. Välj en dag med publicerat schema, eller gör flytten när veckan är publicerad.';
 
 /** Why a lesson is not the class teacher's to change: the frame's reasons, and the two the gateway adds. */
 export type RefusalReason = FrameReason | typeof LESSON_IS_PLACED_REASON | typeof NOT_PUBLISHED_REASON;
