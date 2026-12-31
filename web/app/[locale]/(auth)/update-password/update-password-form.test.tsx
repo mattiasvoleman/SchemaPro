@@ -1,114 +1,410 @@
 import { render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { UpdatePasswordForm } from "./update-password-form";
 
 /**
- * The browser half of /update-password, rendered without an intl provider for
- * the same reason as login-form.test.tsx.
+ * /update-password against the real Supabase libraries: each of the links a
+ * mail can lead here with, a link that does not hold, and a browser where
+ * somebody else is signed in. Auth itself is a stand-in behind `fetch`, and
+ * what it keeps is what these tests are about: whose password each
+ * `PUT /auth/v1/user` changed.
+ *
+ * Rendered without an intl provider for the same reason as
+ * login-form.test.tsx.
  */
 
-const routerMocks = vi.hoisted(() => ({ replace: vi.fn(), refresh: vi.fn() }));
-const authMocks = vi.hoisted(() => ({ updateUser: vi.fn(), unavailable: false }));
+const AUTH = vi.hoisted(() => {
+  const url = "https://auth.example.test";
+  process.env.NEXT_PUBLIC_SUPABASE_URL = url;
+  process.env.NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY = "publishable-test-key";
+  return url;
+});
 
-vi.mock("next/navigation", () => ({
-  useRouter: () => routerMocks,
-}));
+// A link from a mail opens a fresh page: no client is left from before. @supabase/ssr otherwise keeps one per tab, and here the file is one tab.
+vi.mock("@supabase/ssr", async (importOriginal) => {
+  const real = await importOriginal<typeof import("@supabase/ssr")>();
+  const create = real.createBrowserClient as unknown as (url: string, key: string, options: object) => unknown;
+  return { ...real, createBrowserClient: (url: string, key: string, options: object) => create(url, key, { ...options, isSingleton: false }) };
+});
 
-vi.mock("@/utils/supabase/client", () => ({
-  createClient: () => {
-    if (authMocks.unavailable) throw new Error("chunk failed to load");
-    return { auth: { updateUser: authMocks.updateUser } };
-  },
-}));
+const pages = vi.hoisted(() => ({ load: vi.fn() }));
+vi.mock("@/lib/load-page", () => ({ loadPage: pages.load }));
+
+interface Person {
+  readonly id: string;
+  readonly email: string;
+}
+/** The person the link is for, and somebody who was signed in on the same computer. */
+const LINKED: Person = { id: "00000000-0000-4000-8000-00000000000a", email: "ny.lärare@skola.example" };
+const OTHER: Person = { id: "00000000-0000-4000-8000-00000000000b", email: "rektor@skola.example" };
+
+const seconds = () => Math.floor(Date.now() / 1000);
+const part = (value: object) => Buffer.from(JSON.stringify(value)).toString("base64url");
+let serial = 0;
+/** A token of the shape Auth gives: the client reads its claims, only the stand-in decides whether it holds. */
+const accessToken = (person: Person, expires = seconds() + 3600) =>
+  `${part({ alg: "HS256", typ: "JWT" })}.${part({ sub: person.id, email: person.email, aud: "authenticated", exp: expires, n: ++serial })}.c2ln`;
+const userOf = (person: Person) => ({ id: person.id, email: person.email, aud: "authenticated", app_metadata: {}, user_metadata: {}, created_at: "2026-01-01T00:00:00Z" });
+
+const auth = {
+  access: new Map<string, Person>(),
+  refresh: new Map<string, Person>(),
+  spent: new Set<string>(),
+  /** Whose password was changed, in order. The oracle of this file. */
+  changed: [] as string[],
+  calls: [] as string[],
+  /** A path that does not answer at all, as when the network is gone. */
+  down: null as string | null,
+  /** Auth's refusal of the next password, when set. */
+  weakOnce: false,
+  /** GET /user stops answering once a password has been changed: the hand-over to the browser then fails. */
+  dropAfterChange: false,
+};
+
+function session(person: Person) {
+  const access_token = accessToken(person);
+  const refresh_token = `refresh-${++serial}`;
+  auth.access.set(access_token, person);
+  auth.refresh.set(refresh_token, person);
+  return { access_token, refresh_token, expires_in: 3600, expires_at: seconds() + 3600, token_type: "bearer", user: userOf(person) };
+}
+
+const answer = (status: number, body: unknown) => new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json" } });
+const refusal = (status: number, error_code: string, msg: string) => answer(status, { code: status, error_code, msg });
+const schoolAccountOnly = () => refusal(403, "unknown", "sso_required");
+
+async function standIn(input: RequestInfo | URL, init?: RequestInit): Promise<Response> {
+  const url = new URL(String(input instanceof Request ? input.url : input));
+  const method = init?.method ?? "GET";
+  const route = `${url.pathname.replace("/auth/v1", "")}${url.searchParams.get("grant_type") ? `:${url.searchParams.get("grant_type")}` : ""}`;
+  auth.calls.push(`${method} ${route}`);
+  if (auth.down === route) throw new TypeError("fetch failed");
+  const body = init?.body ? (JSON.parse(String(init.body)) as Record<string, string>) : {};
+  const bearer = new Headers(init?.headers).get("authorization")?.replace("Bearer ", "") ?? "";
+  const person = auth.access.get(bearer);
+
+  if (route === "/verify") {
+    if (body.token_hash === "school-account") return schoolAccountOnly();
+    if (!body.token_hash?.startsWith("good-") || auth.spent.has(body.token_hash)) return refusal(403, "otp_expired", "Email link is invalid or has expired");
+    auth.spent.add(body.token_hash);
+    return answer(200, session(LINKED));
+  }
+  if (route === "/token:pkce") {
+    if (body.auth_code === "school-account") return schoolAccountOnly();
+    if (body.auth_code !== "good-code") return refusal(404, "flow_state_not_found", "invalid flow state, no valid flow state found");
+    return answer(200, session(LINKED));
+  }
+  if (route === "/token:refresh_token") {
+    if (body.refresh_token === "school-account") return schoolAccountOnly();
+    const owner = auth.refresh.get(body.refresh_token ?? "");
+    return owner ? answer(200, session(owner)) : refusal(400, "refresh_token_not_found", "Invalid Refresh Token: Refresh Token Not Found");
+  }
+  if (route === "/recover") return answer(200, {});
+  if (route === "/logout") return new Response(null, { status: 204 });
+  if (route === "/user") {
+    if (method === "GET" && auth.dropAfterChange && auth.changed.length > 0) throw new TypeError("fetch failed");
+    if (!person) return refusal(403, "bad_jwt", "invalid JWT");
+    if (method === "PUT") {
+      if (auth.weakOnce) {
+        auth.weakOnce = false;
+        return answer(422, { code: 422, error_code: "weak_password", msg: "Password is known to be weak", weak_password: { reasons: ["pwned"] } });
+      }
+      auth.changed.push(person.id);
+    }
+    return answer(200, userOf(person));
+  }
+  return refusal(404, "not_found", `no stand-in for ${route}`);
+}
+
+/** This browser's own client, as the rest of the web makes it. */
+async function browserClient() {
+  const { createClient } = await import("@/utils/supabase/client");
+  return createClient();
+}
+
+async function signInAs(person: Person) {
+  const { error } = await (await browserClient()).auth.setSession(session(person));
+  expect(error).toBeNull();
+}
+
+const signedInNow = async () => (await (await browserClient()).auth.getSession()).data.session?.user.id ?? null;
+
+const SCHOOL = "rastra_school=11111111-1111-4111-8111-111111111111";
+/** What the one signed in before has in this browser. */
+function leaveThings() {
+  window.localStorage.setItem("rastra.crisis.list", "pupils");
+  document.cookie = `${SCHOOL}; path=/`;
+}
+const things = () => ({ crisis: window.localStorage.getItem("rastra.crisis.list"), school: document.cookie.includes(SCHOOL) });
 
 const labels = {
   updatePassword: "Uppdatera lösenord",
   failed: "Något gick fel",
   linkNeedsSchoolAccount: "Din skola kräver att personal loggar in med skolkonto.",
+  linkOld: "Länken är för gammal eller redan använd.",
+  linkSpent: "Länken går bara att använda en gång.",
+  noLink: "Lösenord väljs via länken i ett mejl.",
+  forgotPassword: "Glömt lösenordet?",
+  passwordFor: "Lösenordet gäller {email}.",
+  notReached: "Inloggningen svarade inte.",
+  weak: "Lösenordet är för lätt att gissa.",
+  same: "Det är samma lösenord som förut.",
+  notSaved: "Lösenordet sparades inte.",
+  saved: "Lösenordet är uppdaterat.",
+  signIn: "Logga in",
 };
 
-function renderForm() {
+/** Opens the page the way a link from a mail does: a new load of it, with what the link carries. */
+function open(carried: string) {
+  window.history.replaceState(null, "", `/sv/update-password${carried}`);
   return render(
-    <UpdatePasswordForm home="/en" submitClassName="btn w-full" labels={labels}>
+    <UpdatePasswordForm home="/sv" loginPath="/sv/login" forgotPath="/sv/forgot-password" submitClassName="btn" labels={labels}>
       <label htmlFor="password">Nytt lösenord</label>
       <input id="password" name="password" type="password" />
     </UpdatePasswordForm>,
   );
 }
 
-async function submitPassword() {
+async function save(password = "ett-långt-nytt-lösenord") {
   const user = userEvent.setup();
-  await user.type(screen.getByLabelText("Nytt lösenord"), "ett-nytt-lösenord");
+  const field = screen.getByLabelText("Nytt lösenord");
+  await user.clear(field);
+  await user.type(field, password);
   await user.click(screen.getByRole("button", { name: "Uppdatera lösenord" }));
 }
 
+const fragmentOf = (tokens: { access_token: string; refresh_token: string }, type = "invite") =>
+  `#access_token=${tokens.access_token}&expires_in=3600&refresh_token=${tokens.refresh_token}&token_type=bearer&type=${type}`;
+
+/** Each link Auth and the mail templates can give, as it holds and as it does not. */
+const LINKS = [
+  {
+    name: "a standard template's link, the session after the #",
+    good: async () => fragmentOf(session(LINKED)),
+    bad: async () => fragmentOf({ access_token: accessToken(LINKED), refresh_token: "never-issued" }),
+  },
+  {
+    name: "a template that links to the page with a token_hash",
+    good: async () => "?token_hash=good-invite&type=invite",
+    bad: async () => "?token_hash=used-up&type=recovery",
+  },
+  {
+    name: "a reset asked for in this browser, with a code",
+    good: async () => {
+      await (await browserClient()).auth.resetPasswordForEmail(LINKED.email);
+      return "?code=good-code";
+    },
+    bad: async () => {
+      await (await browserClient()).auth.resetPasswordForEmail(LINKED.email);
+      return "?code=old-code";
+    },
+  },
+] as const;
+
 beforeEach(() => {
-  routerMocks.replace.mockReset();
-  routerMocks.refresh.mockReset();
-  authMocks.updateUser.mockReset();
-  authMocks.unavailable = false;
-  window.history.replaceState(null, "", "/sv/update-password");
+  auth.access.clear();
+  auth.refresh.clear();
+  auth.spent.clear();
+  auth.changed.length = 0;
+  auth.calls.length = 0;
+  auth.down = null;
+  auth.weakOnce = false;
+  auth.dropAfterChange = false;
+  pages.load.mockReset();
+  vi.stubGlobal("fetch", vi.fn(standIn));
+  for (const entry of document.cookie.split("; ").filter(Boolean)) document.cookie = `${entry.split("=")[0]}=; max-age=0; path=/`;
+  window.localStorage.clear();
 });
 
-describe("UpdatePasswordForm", () => {
-  it("sets the typed password and sends the user to the locale root", async () => {
-    authMocks.updateUser.mockResolvedValue({ error: null });
-    renderForm();
+afterEach(() => vi.unstubAllGlobals());
 
-    await submitPassword();
+describe.each(LINKS)("$name", ({ good, bad }) => {
+  it("is taken out of the address at once, and nothing is asked of Auth before the password is saved", async () => {
+    const carried = await good();
+    auth.calls.length = 0;
+    open(carried);
 
-    await waitFor(() => expect(routerMocks.replace).toHaveBeenCalledWith("/en"));
-    expect(authMocks.updateUser).toHaveBeenCalledWith({ password: "ett-nytt-lösenord" });
-    expect(routerMocks.refresh).toHaveBeenCalled();
+    await waitFor(() => expect(screen.getByRole("button")).toBeEnabled());
+    expect(window.location.search + window.location.hash).toBe("");
+    expect(auth.calls).toEqual([]);
   });
 
-  it("shows Supabase's own reason when the update is refused", async () => {
-    authMocks.updateUser.mockResolvedValue({
-      error: { message: "Password should be at least 8 characters." },
-    });
-    renderForm();
+  it("changes the password of the person it is for, signs them in and loads the start page", async () => {
+    open(await good());
 
-    await submitPassword();
+    await save();
 
-    expect(
-      await screen.findByText("Password should be at least 8 characters."),
-    ).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "Uppdatera lösenord" })).toBeEnabled();
-    expect(routerMocks.replace).not.toHaveBeenCalled();
+    await waitFor(() => expect(pages.load).toHaveBeenCalledWith("/sv"));
+    expect(auth.changed).toEqual([LINKED.id]);
+    expect(await signedInNow()).toBe(LINKED.id);
   });
 
-  it("says something went wrong when the client cannot load", async () => {
-    authMocks.unavailable = true;
-    renderForm();
+  it("changes only theirs where somebody else is signed in, and nothing of that person's follows along", async () => {
+    await signInAs(OTHER);
+    leaveThings();
+    open(await good());
 
-    await submitPassword();
+    await save();
 
-    expect(await screen.findByText(labels.failed)).toBeInTheDocument();
-    expect(routerMocks.replace).not.toHaveBeenCalled();
+    await waitFor(() => expect(pages.load).toHaveBeenCalledWith("/sv"));
+    expect(auth.changed).toEqual([LINKED.id]);
+    expect(await signedInNow()).toBe(LINKED.id);
+    expect(things()).toEqual({ crisis: null, school: false });
   });
 
-  it("says a refused invitation or recovery link needs the school account, and offers no password", async () => {
-    // How Auth comes back when the access-token hook refuses the link's token.
-    window.history.replaceState(null, "", "/sv/update-password#error=access_denied&error_code=&error_description=sso_required");
-    renderForm();
+  it("changes nothing when it does not hold, and says it is too old or used", async () => {
+    open(await bad());
+
+    await save();
+
+    expect(await screen.findByRole("alert")).toHaveTextContent(labels.linkOld);
+    expect(auth.changed).toEqual([]);
+    expect(pages.load).not.toHaveBeenCalled();
+    expect(screen.queryByLabelText("Nytt lösenord")).not.toBeInTheDocument();
+    expect(screen.getByRole("link", { name: labels.forgotPassword })).toHaveAttribute("href", "/sv/forgot-password");
+  });
+
+  it("changes nothing when it does not hold and somebody else is signed in, who stays so", async () => {
+    await signInAs(OTHER);
+    leaveThings();
+    open(await bad());
+
+    await save();
+
+    expect(await screen.findByRole("alert")).toHaveTextContent(labels.linkOld);
+    expect(auth.changed).toEqual([]);
+    expect(await signedInNow()).toBe(OTHER.id);
+    expect(things()).toEqual({ crisis: "pupils", school: true });
+  });
+});
+
+describe("what the page says and does besides", () => {
+  it("shows the address the link is for, where the link names one", async () => {
+    open(fragmentOf(session(LINKED), "recovery"));
+
+    expect(await screen.findByText(`Lösenordet gäller ${LINKED.email}.`)).toBeInTheDocument();
+  });
+
+  it.each([
+    "#error=access_denied&error_code=otp_expired&error_description=Email+link+is+invalid+or+has+expired",
+    "?error=access_denied&error_code=otp_expired&error_description=Email+link+is+invalid+or+has+expired",
+  ])("changes nothing for a link Auth refused on the way here (%s)", async (carried) => {
+    await signInAs(OTHER);
+    open(carried);
+
+    expect(await screen.findByRole("alert")).toHaveTextContent(labels.linkOld);
+    expect(screen.queryByRole("button")).not.toBeInTheDocument();
+    expect(screen.queryByText(/Email link/)).not.toBeInTheDocument();
+    expect(auth.changed).toEqual([]);
+    expect(await signedInNow()).toBe(OTHER.id);
+  });
+
+  it.each(["#error=access_denied&error_code=&error_description=sso_required", "?error=access_denied&error_description=sso_required"])(
+    "says a link the school-account rule refused needs the school account, and offers no password (%s)",
+    async (carried) => {
+      open(carried);
+
+      expect(await screen.findByRole("alert")).toHaveTextContent(labels.linkNeedsSchoolAccount);
+      expect(screen.getByRole("button", { name: "Uppdatera lösenord" })).toBeDisabled();
+    },
+  );
+
+  it.each([
+    ["a token_hash", async () => "?token_hash=school-account&type=recovery"],
+    ["a session whose token has run out", async () => fragmentOf({ access_token: accessToken(LINKED, seconds() - 60), refresh_token: "school-account" })],
+    [
+      "a code",
+      async () => {
+        await (await browserClient()).auth.resetPasswordForEmail(LINKED.email);
+        return "?code=school-account";
+      },
+    ],
+  ])("says the same when the rule refuses %s as it is redeemed", async (_, carried) => {
+    await signInAs(OTHER);
+    open(await carried());
+
+    await save();
 
     expect(await screen.findByRole("alert")).toHaveTextContent(labels.linkNeedsSchoolAccount);
     expect(screen.getByRole("button", { name: "Uppdatera lösenord" })).toBeDisabled();
+    expect(auth.changed).toEqual([]);
   });
 
-  it("reads the same refusal from the query, where a PKCE recovery link puts it", async () => {
-    window.history.replaceState(null, "", "/sv/update-password?error=access_denied&error_description=sso_required");
-    renderForm();
+  it.each(["", "?token_hash=good-invite&type=signup", "#access_token=alone"])(
+    "offers no password without a link, also to somebody signed in (%j)",
+    async (carried) => {
+      await signInAs(OTHER);
+      open(carried);
 
-    expect(await screen.findByRole("alert")).toHaveTextContent(labels.linkNeedsSchoolAccount);
+      expect(await screen.findByText(labels.noLink)).toBeInTheDocument();
+      expect(screen.queryByLabelText("Nytt lösenord")).not.toBeInTheDocument();
+      expect(screen.getByRole("link", { name: labels.forgotPassword })).toHaveAttribute("href", "/sv/forgot-password");
+      expect(auth.changed).toEqual([]);
+    },
+  );
+
+  it("redeems the link once, and a second try is still theirs after another tab has signed somebody else back in", async () => {
+    auth.weakOnce = true;
+    open("?token_hash=good-invite&type=invite");
+    await save("lösenord123");
+    expect(await screen.findByRole("alert")).toHaveTextContent(labels.weak);
+
+    await signInAs(OTHER);
+    await save();
+
+    await waitFor(() => expect(pages.load).toHaveBeenCalledWith("/sv"));
+    expect(auth.calls.filter((call) => call === "POST /verify")).toHaveLength(1);
+    expect(auth.changed).toEqual([LINKED.id]);
   });
 
-  it("says nothing of the school account for any other link", () => {
-    window.history.replaceState(null, "", "/sv/update-password#error_description=Email+link+is+invalid+or+has+expired");
-    renderForm();
+  it("keeps the link when Auth does not answer, and saves on the next try", async () => {
+    auth.down = "/verify";
+    open("?token_hash=good-invite&type=invite");
+    await save();
+    expect(await screen.findByRole("alert")).toHaveTextContent(labels.notReached);
+    expect(auth.changed).toEqual([]);
 
-    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "Uppdatera lösenord" })).toBeEnabled();
+    auth.down = null;
+    await save();
+
+    await waitFor(() => expect(pages.load).toHaveBeenCalledWith("/sv"));
+    expect(auth.changed).toEqual([LINKED.id]);
+  });
+
+  it("says a code cannot be tried again when its trade got no answer", async () => {
+    await (await browserClient()).auth.resetPasswordForEmail(LINKED.email);
+    auth.down = "/token:pkce";
+    open("?code=good-code");
+
+    await save();
+
+    expect(await screen.findByRole("alert")).toHaveTextContent(labels.linkSpent);
+    expect(auth.changed).toEqual([]);
+  });
+
+  it("says the password is saved, and asks them to sign in, when this browser cannot be handed over", async () => {
+    auth.dropAfterChange = true;
+    await signInAs(OTHER);
+    open("?token_hash=good-invite&type=invite");
+
+    await save();
+
+    expect(await screen.findByRole("status")).toHaveTextContent(labels.saved);
+    expect(screen.getByRole("link", { name: labels.signIn })).toHaveAttribute("href", "/sv/login");
+    expect(auth.changed).toEqual([LINKED.id]);
+    expect(pages.load).not.toHaveBeenCalled();
+  });
+
+  it("says something went wrong when the client cannot load", async () => {
+    const loader = await import("@/utils/supabase/load-client");
+    const broken = vi.spyOn(loader, "loadClient").mockRejectedValueOnce(new Error("chunk failed to load"));
+    open("?token_hash=good-invite&type=invite");
+
+    await save();
+
+    expect(await screen.findByRole("alert")).toHaveTextContent(labels.failed);
+    expect(auth.changed).toEqual([]);
+    broken.mockRestore();
   });
 });

@@ -93,9 +93,31 @@ All in the Supabase dashboard:
      guardians sign in with a password, and that app offers no school
      account (§11.5)
 3. **Email templates** (Authentication → Emails): review the *Invite user* and
-   *Reset password* templates; the defaults work. For real deliverability,
-   configure custom SMTP (Authentication → SMTP) — Supabase's built-in sender
-   is rate-limited to a handful of emails per hour.
+   *Reset password* templates. `/update-password` takes the links Supabase's own
+   templates send, so they work unchanged. A link to the page itself is
+   recommended instead: it is used up only when the password is saved, while
+   the default one is used up by whoever opens it first, which a mail scanner
+   that follows links does before the person. It also works on any device,
+   where a reset asked for on the web works with the default template only in
+   the browser that asked. In *Invite user*:
+
+   ```html
+   <a href="{{ .RedirectTo }}?token_hash={{ .TokenHash }}&type=invite">Choose your password</a>
+   ```
+
+   and the same with `type=recovery` in *Reset password*. `{{ .RedirectTo }}`
+   is the address the invitation or the reset asked for: `/update-password` on
+   your web origin, with the language for a reset asked for on the web. It has
+   to be under the Redirect URLs of step 2, and the first administrator's
+   invitation needs `--web-url` (§7). Supabase's documentation does not say what
+   the variable holds when a call names no address, or one that is not allowed,
+   so do not invite from Supabase's dashboard with this template, and try both
+   mails after a change (§9).
+
+   For real deliverability, configure custom SMTP (Authentication → SMTP):
+   Supabase's built-in sender is rate-limited to a handful of emails per hour,
+   and a free project created since June 2026 cannot edit its templates while
+   it uses that sender.
 4. **Disable public signups** (Authentication → Providers → Email): turn off
    "Allow new users to sign up". All accounts are created by admin invitation
    through the API.
@@ -921,8 +943,10 @@ device is gone, 180 days unseen).
 
 Walk the full product loop once, in order:
 
-1. **Auth**: sign in as the bootstrap admin; use *Forgot password* once to
-   confirm email delivery and the `/update-password` redirect.
+1. **Auth**: sign in as the bootstrap admin. Use *Forgot password* once and
+   choose the new password through the link, and invite one address of your
+   own (People) and choose its password through that mail. A mail that arrives
+   does not show that its link works.
 2. **Setup wizard** (`/admin/setup`): create an academic year (mark active),
    3+ subjects, 2+ rooms, 2+ groups.
 3. **People** (`/admin/people`): invite one teacher and a few students

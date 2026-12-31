@@ -25,11 +25,24 @@ export default async function UpdatePasswordPage() {
       <CardContent>
         <UpdatePasswordForm
           home={localePath(locale, "/")}
+          loginPath={localePath(locale, "/login")}
+          forgotPath={localePath(locale, "/forgot-password")}
           submitClassName={cn(buttonVariants({ className: "w-full" }))}
           labels={{
             updatePassword: t("updatePassword"),
             failed: tCommon("error"),
             linkNeedsSchoolAccount: t("linkNeedsSchoolAccount"),
+            linkOld: t("linkOld"),
+            linkSpent: t("linkSpent"),
+            noLink: t("noPasswordLink"),
+            forgotPassword: t("forgotPassword"),
+            passwordFor: t.raw("passwordFor") as string,
+            notReached: t("passwordNotReached"),
+            weak: t("passwordWeak"),
+            same: t("passwordSame"),
+            notSaved: t("passwordNotSaved"),
+            saved: t("passwordUpdated"),
+            signIn: t("signIn"),
           }}
         >
           <div className="space-y-2">

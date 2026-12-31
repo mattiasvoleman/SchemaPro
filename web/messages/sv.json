@@ -673,7 +673,15 @@
       "failed": "Inloggningen med skolkonto blev inte klar. Försök igen, eller logga in med lösenord."
     },
     "noProfileSchoolAccount": "Du loggade in med skolkontot {email}, men ingen på din skola har bjudit in den adressen till Rastra Schema. Be skolans administratör bjuda in dig med just den adressen. Finns du redan i Rastra Schema med en annan adress kopplar administratören dig till skolkontot du nyss loggade in med: Rastra Schema behöver få den här adressen, och sedan skickar administratören inbjudan igen. Då loggar du in med skolkontot. Din gamla inloggning tas bort med sitt lösenord, eller tas om hand av den som driftar Rastra Schema.",
-    "linkNeedsSchoolAccount": "Din skola kräver att personal loggar in med skolkonto, så länken kan inte användas för att välja lösenord. Gå till inloggningen och välj Logga in med skolkonto."
+    "linkNeedsSchoolAccount": "Din skola kräver att personal loggar in med skolkonto, så länken kan inte användas för att välja lösenord. Gå till inloggningen och välj Logga in med skolkonto.",
+    "linkOld": "Länken är för gammal eller redan använd. Var det en inbjudan, be skolan om en ny. Annars begär du en ny återställning med Glömt lösenordet?",
+    "linkSpent": "Inloggningen svarade inte, och länken går bara att använda en gång. Begär en ny återställning.",
+    "noPasswordLink": "Lösenord väljs via länken i ett mejl. Öppna länken därifrån. Har du ingen länk får du en genom Glömt lösenordet?",
+    "passwordFor": "Lösenordet gäller {email}.",
+    "passwordNotReached": "Inloggningen svarade inte, så lösenordet är inte sparat. Försök igen om en stund.",
+    "passwordWeak": "Lösenordet är för lätt att gissa. Välj ett längre eller mer ovanligt.",
+    "passwordSame": "Det är samma lösenord som förut. Välj ett annat.",
+    "passwordNotSaved": "Lösenordet sparades inte. Försök igen."
   },
   "schoolSwitcher": {
     "label": "Dina skolor",

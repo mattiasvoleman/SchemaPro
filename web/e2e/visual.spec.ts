@@ -18,7 +18,8 @@ const ROUTES = [
   { path: "/sv/login", name: "login-sv" },
   { path: "/en/login", name: "login-en" },
   { path: "/sv/forgot-password", name: "forgot-password-sv" },
-  { path: "/sv/update-password", name: "update-password-sv" },
+  // With a link, which is spent only when a password is saved: without one the page offers none.
+  { path: "/sv/update-password?token_hash=baseline&type=recovery", name: "update-password-sv" },
 ];
 
 /**
