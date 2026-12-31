@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { api } from "@/lib/api";
-import { sayReinstatedClashes, sayUnshownStops, stopsBeforeReinstating } from "@/lib/reinstate-clashes";
+import { REINSTATE_WAIT_MS, sayReinstatedClashes, sayUnshownStops, stopsBeforeReinstating } from "@/lib/reinstate-clashes";
 
 const toast = vi.hoisted(() => ({ warning: vi.fn() }));
 vi.mock("sonner", () => ({ toast }));
@@ -37,6 +37,17 @@ describe("what a reinstated lesson meets", () => {
     vi.spyOn(api, "post").mockResolvedValue([{ lessonId: "l-2", status: "CANCELLED", stops: [{ kind: "ROOM" }] }] as never);
     expect(await stopsBeforeReinstating("l-1")).toEqual([]);
     expect(await stopsBeforeReinstating("l-2")).toEqual([{ kind: "ROOM" }]);
+  });
+
+  it("does not hold Återinsätt on an answer that does not come", async () => {
+    const waited = new AbortController();
+    const timeout = vi.spyOn(AbortSignal, "timeout").mockReturnValue(waited.signal);
+    vi.spyOn(api, "post").mockImplementation(((_path: string, _body: unknown, signal?: AbortSignal) =>
+      new Promise((_, reject) => signal?.addEventListener("abort", () => reject(new Error("too slow"))))) as never);
+    const asked = stopsBeforeReinstating("l-1");
+    expect(timeout).toHaveBeenCalledWith(REINSTATE_WAIT_MS);
+    waited.abort();
+    expect(await asked).toEqual([]);
   });
 
   it("says nothing when every answered stop has been shown", () => {

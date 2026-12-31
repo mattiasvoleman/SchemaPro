@@ -21,10 +21,16 @@ type DayMoveWords = ReturnType<typeof useTranslations<"dayMove">>;
 // A bulk undo names up to 200 lessons and each is judged by itself, so they are asked a few at a time.
 const AT_A_TIME = 25;
 
-async function fetchStandingStops(lessonIds: readonly string[]): Promise<LessonStops[]> {
+/** The longest *Återinsätt* waits for its question: a slower answer is as one that failed, and the write's own answer says what stands. */
+export const REINSTATE_WAIT_MS = 5_000;
+
+/** A signal that ends the wait; none in a browser that has no AbortSignal.timeout, where the question is waited for. */
+const waitOf = (ms: number): AbortSignal | undefined => (typeof AbortSignal.timeout === "function" ? AbortSignal.timeout(ms) : undefined);
+
+async function fetchStandingStops(lessonIds: readonly string[], waitMs?: number): Promise<LessonStops[]> {
   const found: LessonStops[] = [];
   for (let at = 0; at < lessonIds.length; at += AT_A_TIME) {
-    found.push(...(await api.post<LessonStops[]>("/api/v1/calendar-lessons/standing-stops", { lessonIds: lessonIds.slice(at, at + AT_A_TIME) })));
+    found.push(...(await api.post<LessonStops[]>("/api/v1/calendar-lessons/standing-stops", { lessonIds: lessonIds.slice(at, at + AT_A_TIME) }, waitMs === undefined ? undefined : waitOf(waitMs))));
   }
   return found;
 }
@@ -34,7 +40,7 @@ const listed = (t: DayMoveWords, stops: readonly DayMoveStop[]): string => stops
 /** The stops of one lesson before it is reinstated. None when the question cannot be asked: the reinstatement goes ahead, and its own answer says them. */
 export async function stopsBeforeReinstating(lessonId: string): Promise<DayMoveStop[]> {
   try {
-    return (await fetchStandingStops([lessonId])).find((row) => row.lessonId === lessonId)?.stops ?? [];
+    return (await fetchStandingStops([lessonId], REINSTATE_WAIT_MS)).find((row) => row.lessonId === lessonId)?.stops ?? [];
   } catch {
     return [];
   }

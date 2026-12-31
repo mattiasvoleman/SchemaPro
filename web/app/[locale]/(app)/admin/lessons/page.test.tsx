@@ -225,7 +225,7 @@ describe("Dagsplanering", () => {
       renderPage();
       await press(user);
       await waitFor(() => expect(reinstate).toHaveBeenCalledWith("cl-1"));
-      expect(post).toHaveBeenCalledWith("/api/v1/calendar-lessons/standing-stops", { lessonIds: ["cl-1"] });
+      expect(post).toHaveBeenCalledWith("/api/v1/calendar-lessons/standing-stops", { lessonIds: ["cl-1"] }, expect.anything());
       expect(screen.queryByRole("dialog")).toBeNull();
       await waitFor(() => expect(toast.success).toHaveBeenCalledWith("Lektionen återinsatt"));
     });

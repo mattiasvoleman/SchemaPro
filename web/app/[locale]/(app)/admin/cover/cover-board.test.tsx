@@ -435,7 +435,8 @@ describe("Vikarietavla", () => {
       await screen.findByRole("cell", { name: "Matematik" });
       await user.click(within(rowOf("Matematik")).getByRole("button", { name: /Ångra/ }));
       await waitFor(() => expect(toast.warning).toHaveBeenCalledWith("1 återinsatt lektion krockar", expect.objectContaining({ description: expect.stringContaining("Salen är upptagen då") })));
-      expect(post).toHaveBeenCalledWith(STANDING, { lessonIds: ["l-ma"] });
+      // Said after the fact, so nothing waits on it and no time limit is set.
+      expect(post).toHaveBeenCalledWith(STANDING, { lessonIds: ["l-ma"] }, undefined);
 
       post.mockClear();
       await user.click(within(rowOf("Svenska")).getByRole("button", { name: /Ångra/ }));
@@ -459,7 +460,7 @@ describe("Vikarietavla", () => {
       for (const box of within(table()).getAllByRole("checkbox")) await user.click(box);
       await user.click(screen.getByRole("button", { name: "Ångra valda (3)" }));
       await user.click(within(await screen.findByRole("dialog")).getByRole("button", { name: "Ångra" }));
-      await waitFor(() => expect(post).toHaveBeenCalledWith(STANDING, { lessonIds: ["l-ma", "l-en"] }));
+      await waitFor(() => expect(post).toHaveBeenCalledWith(STANDING, { lessonIds: ["l-ma", "l-en"] }, undefined));
       await waitFor(() => expect(toast.warning).toHaveBeenCalledWith("1 återinsatt lektion krockar", expect.objectContaining({ description: expect.stringContaining("Läraren har en annan lektion då") })));
       expect(JSON.stringify(toast.warning.mock.calls)).not.toContain("Salen är upptagen");
     });
