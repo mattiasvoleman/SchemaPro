@@ -112,7 +112,7 @@ function answer(context: GatewayContext): ComingTaskAnswer | Reply {
 
 export const comingRoutes: GatewayRoute[] = [
   route("GET", "/api/v1/coming", list),
-  route("GET", "/api/v1/coming/warning", (context) => refuse(context) ?? { warning: null, noLesson: false, plannedExams: [] }),
+  route("GET", "/api/v1/coming/warning", (context) => refuse(context) ?? { warning: null, noLesson: false, plannedExams: [], mayWrite: true }),
   route("POST", "/api/v1/coming/tasks", answer),
   route("PUT", "/api/v1/coming/tasks/:id", answer),
   route("DELETE", "/api/v1/coming/tasks/:id", (context) => refuse(context) ?? new Reply(204)),

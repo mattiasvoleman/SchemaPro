@@ -53,8 +53,10 @@ describe("Kommande helpers", () => {
   it("opens a lesson's new task on the lesson's day only while that day is not past, by the school's clock", () => {
     // Half past midnight in Sweden: the 21st there, still the 20th in UTC.
     const now = new Date("2026-10-20T22:30:00.000Z");
-    expect(dayToAdd("2026-10-20", now)).toBeUndefined();
-    expect(dayToAdd("2026-10-21", now)).toBe("2026-10-21");
+    expect(dayToAdd("2026-10-20", "Europe/Stockholm", now)).toBeUndefined();
+    expect(dayToAdd("2026-10-21", "Europe/Stockholm", now)).toBe("2026-10-21");
+    // The same instant is still the 20th west of Sweden.
+    expect(dayToAdd("2026-10-20", "America/New_York", now)).toBe("2026-10-20");
   });
 
   it("shows four more weeks at a time, never more than the gateway answers", () => {

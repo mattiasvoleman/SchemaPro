@@ -72,6 +72,8 @@ export interface ComingAdvice {
   noLesson: boolean;
   /** The exams already laid in the schedule for the group in the subject that day. */
   plannedExams: { name: string; start: string; end: string }[];
+  /** GET /coming/warning only: whether the reader may write such a task. A save's answer says nothing: it was written. */
+  mayWrite?: boolean;
 }
 
 export interface ComingTask {
@@ -121,10 +123,14 @@ export function newDraft(known: { groupId?: string; subjectId?: string; date?: s
   };
 }
 
+/** The school's today, as the gateway reads it: the earliest day a task may be given. */
+export function todayAt(timeZone: string, now: Date = new Date()): string {
+  return new Intl.DateTimeFormat("sv-SE", { timeZone }).format(now);
+}
+
 /** The day a new task opens on from a lesson's page: the lesson's, unless it has been, since the gateway takes no day before the school's today. */
-export function dayToAdd(lessonDate: string, now: Date = new Date()): string | undefined {
-  const today = new Intl.DateTimeFormat("sv-SE", { timeZone: "Europe/Stockholm" }).format(now);
-  return lessonDate >= today ? lessonDate : undefined;
+export function dayToAdd(lessonDate: string, timeZone: string, now: Date = new Date()): string | undefined {
+  return lessonDate >= todayAt(timeZone, now) ? lessonDate : undefined;
 }
 
 /** The draft of a listed task the reader may change; null for homework, a planned exam and another's task. */

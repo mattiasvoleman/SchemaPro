@@ -61,8 +61,12 @@ export function useSaveComingTask() {
         ? api.post<ComingTaskAnswer>("/api/v1/coming/tasks", { ...written, groupId: draft.groupId, subjectId: draft.subjectId })
         : api.put<ComingTaskAnswer>(`/api/v1/coming/tasks/${draft.id}`, { ...written, cancelled: draft.cancelled, basis: draft.basis });
     },
-    // After a 409 too: the list then shows the version that stands.
-    onSettled: () => void client.invalidateQueries({ queryKey: COMING_KEYS.all }),
+    // After a 409 too: the list then shows the version that stands, and the save is not done until it has been read again, so that a task opened next carries that version.
+    // The warning is only marked old: asked again now it would count the task just saved, in a form still open.
+    onSettled: () => {
+      void client.invalidateQueries({ queryKey: COMING_KEYS.all, refetchType: "none" });
+      return client.invalidateQueries({ queryKey: [...COMING_KEYS.all, "list"] });
+    },
   });
 }
 

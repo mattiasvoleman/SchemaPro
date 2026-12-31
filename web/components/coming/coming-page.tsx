@@ -172,9 +172,9 @@ function WeekCard({ from, number, items, onEdit }: { from: string; number: numbe
     <SectionCard id={`coming-week-${from}`} title={t("week", { week: number })} description={days.span(from, shiftDay(from, 6))}>
       <ul className="divide-y">
         {items.map((item) => (
-          <li key={`${item.type}-${item.id}`} className="flex flex-wrap items-start gap-x-4 gap-y-1 py-3 first:pt-0 last:pb-0">
-            <span className="w-28 shrink-0 text-sm font-medium">{days.day(item.date)}</span>
-            <div className="min-w-0 flex-1 space-y-1">
+          <li key={`${item.type}-${item.id}`} className="flex flex-col items-start gap-x-4 gap-y-1 py-3 first:pt-0 last:pb-0 sm:flex-row">
+            <span className="text-sm font-medium sm:w-28 sm:shrink-0">{days.day(item.date)}</span>
+            <div className="w-full min-w-0 space-y-1 break-words sm:flex-1">
               <div className="flex flex-wrap items-center gap-2 text-sm">
                 <span
                   aria-hidden="true"
@@ -200,7 +200,7 @@ function WeekCard({ from, number, items, onEdit }: { from: string; number: numbe
                 variant="outline"
                 size="sm"
                 data-writes="DRIFT"
-                aria-label={t("changeNamed", { title: item.title ?? "", group: item.groups.join(", ") })}
+                aria-label={t("changeNamed", { title: item.title ?? "", group: item.groups.join(", "), date: days.day(item.date) })}
                 onClick={() => onEdit(item)}
               >
                 {t("change")}

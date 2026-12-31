@@ -4,6 +4,7 @@ import { profileWrites } from '../auth/admin-areas';
 import { Role } from '../auth/enums/role.enum';
 import type { AuthenticatedUser } from '../auth/interfaces/authenticated-user.interface';
 import { calendarLessonRosters } from '../calendar/lesson-roster';
+import { comingWrites } from '../coming/coming-reads';
 import { requireSchoolId, requireUserId } from '../common/utils/request-context';
 import { asDay, dayDate, schoolTimezone, shiftDay } from '../cover/cover-context';
 import { PrismaService } from '../database/prisma.service';
@@ -97,7 +98,7 @@ export interface LessonLogLessonView {
     teachers: { name: string; role: string }[];
   };
   role: LessonCallerRole;
-  may: { writeLog: boolean; readNote: boolean; writeNote: boolean };
+  may: { writeLog: boolean; readNote: boolean; writeNote: boolean; addComing: boolean };
   log: LessonLogText | null;
   /** Null when there is none, and when the caller may not read it (may.readNote). */
   note: SubstituteNoteText | null;
@@ -259,13 +260,24 @@ export class LessonLogService {
     return this.teacherRole(tx, lessonId);
   }
 
-  private mayOf(role: LessonCallerRole, user: AuthenticatedUser): LessonLogLessonView['may'] {
+  private mayOf(role: LessonCallerRole, user: AuthenticatedUser): Omit<LessonLogLessonView['may'], 'addComing'> {
     const drift = role === 'ADMIN' && profileWrites(user.adminProfile, 'DRIFT');
     return {
       writeLog: drift || role === 'REGULAR' || role === 'SUBSTITUTE',
       readNote: role === 'REGULAR' || role === 'SUBSTITUTE',
       writeNote: role === 'REGULAR',
     };
+  }
+
+  /**
+   * Whether the page offers a new test or hand-in of the lesson's groups and subject. Standing on the lesson is not enough: an exam's invigilator or a theme day's leader does, and teaches
+   * neither the group nor the subject, so Kommande's own rule is asked (app.coming_pairs_written). An administrator who is not the lesson's teacher adds by DRIFT, a substitute and a colleague never.
+   */
+  private async addsComing(tx: PrismaClient, user: AuthenticatedUser, role: LessonCallerRole, groupIds: string[], subjectId: string): Promise<boolean> {
+    if (role === 'ADMIN') return profileWrites(user.adminProfile, 'DRIFT');
+    if (role !== 'REGULAR') return false;
+    const may = await comingWrites(tx, user, groupIds.map((studentGroupId) => ({ studentGroupId, subjectId })));
+    return groupIds.some((groupId) => may(groupId, subjectId));
   }
 
   /** GET lessons/:id: the lesson, its log, the note when the caller may read it, and what the caller may change. */
@@ -276,6 +288,8 @@ export class LessonLogService {
       if (!lesson) throw lessonNotFound();
       const role = await this.callerRole(tx, lesson.id, user);
       const may = this.mayOf(role, user);
+      const groupIds = [lesson.studentGroupId, ...lesson.extraGroups.map((row) => row.studentGroupId)];
+      const addComing = await this.addsComing(tx, user, role, groupIds, lesson.subjectId);
       const timezone = await schoolTimezone(tx, schoolId);
       const [log, note] = await Promise.all([
         tx.lessonLog.findUnique({
@@ -300,12 +314,12 @@ export class LessonLogService {
           subjectColor: lesson.subject.color ?? null,
           subjectId: lesson.subjectId,
           groups: [lesson.studentGroup.name, ...lesson.extraGroups.map((row) => row.studentGroup.name)],
-          groupIds: [lesson.studentGroupId, ...lesson.extraGroups.map((row) => row.studentGroupId)],
+          groupIds,
           room: lesson.room?.name ?? null,
           teachers: lesson.teachers.map((row) => ({ name: nameOf(row.teacher) ?? '', role: row.role })),
         },
         role,
-        may,
+        may: { ...may, addComing },
         log: log ? this.logText(log) : null,
         note: note ? this.noteText(note) : null,
       };

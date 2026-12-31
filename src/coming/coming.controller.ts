@@ -7,7 +7,7 @@ import { Role } from '../auth/enums/role.enum';
 import { JwtAuthGuard } from '../auth/jwt-auth.guard';
 import { RolesGuard } from '../auth/roles.guard';
 import type { AuthenticatedUser } from '../auth/interfaces/authenticated-user.interface';
-import { ComingService, type ComingAdvice, type ComingTaskAnswer, type StaffComing } from './coming.service';
+import { ComingService, type ComingTaskAnswer, type ComingWarningAnswer, type StaffComing } from './coming.service';
 import {
   ComingListQueryDto,
   ComingWarningQueryDto,
@@ -45,7 +45,7 @@ export class ComingController {
   @Get('warning')
   @Roles(Role.TEACHER, Role.SCHOOL_ADMIN)
   @Throttle({ default: { limit: 120, ttl: 60_000 } })
-  warning(@Query() query: ComingWarningQueryDto, @CurrentUser() user: AuthenticatedUser): Promise<ComingAdvice> {
+  warning(@Query() query: ComingWarningQueryDto, @CurrentUser() user: AuthenticatedUser): Promise<ComingWarningAnswer> {
     return this.coming.advise(query, user);
   }
 

@@ -3,8 +3,8 @@
 -- The staff list says of every task whether the reader may change it, and asked app.writes_coming_task once per pair. Each call read the teacher's coming lessons again. A school with many
 -- groups has hundreds of pairs in a list, and the list of a teacher took over a second.
 --
--- app.coming_pairs_written(groups, subjects) takes the two arrays pairwise and answers the pairs the caller writes. The class teacher's groups, the posts and the coming lessons are each
--- read once, and the lessons only when a pair is not already answered by the first two.
+-- app.coming_pairs_written(groups, subjects) takes the two arrays pairwise and answers the pairs the caller writes. The coming lessons are read at most once (MATERIALIZED), and only
+-- when a pair is not already answered by the class teacher's groups or the posts. Those two are not materialized and are read once a pair, which costs little.
 --
 -- The rule is moved, not changed, and is now written once: app.writes_coming_task asks the new function about its one pair. The policies of "ComingTasks" keep calling it, and its grants
 -- stay as they are.

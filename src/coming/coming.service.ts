@@ -22,7 +22,7 @@ import { asDay, dayDate, isoWeekOf, localDateOf, schoolTimezone, shiftDay } from
 import { PrismaService } from '../database/prisma.service';
 import { isRealDay } from '../family/family-schedule.service';
 import { assertRange } from '../lesson-log/lesson-log.service';
-import { COMING_MAX_DAYS, laidExams, schoolToday } from './coming-reads';
+import { COMING_MAX_DAYS, comingWrites, laidExams, schoolToday } from './coming-reads';
 import { comingWarning, weeklyLimit, type ComingWarning } from './coming-warning';
 import {
   COMING_DETAILS_MAX,
@@ -104,6 +104,11 @@ export interface ComingAdvice {
   noLesson: boolean;
   /** The exams laid in the schedule for the group in the subject that day. A task about the same one would be listed and counted twice; nothing is merged. */
   plannedExams: { name: string; start: string; end: string }[];
+}
+
+/** GET /coming/warning: the advice, and whether the caller may write such a task at all, said before anything is typed. */
+export interface ComingWarningAnswer extends ComingAdvice {
+  mayWrite: boolean;
 }
 
 export interface ComingTaskAnswer extends ComingAdvice {
@@ -235,7 +240,7 @@ export class ComingService {
             })) ?? []);
       const groupName = new Map(examGroups.map((group) => [group.id, group.name]));
       const subjectOf = new Map(examSubjects.map((subject) => [subject.id, subject]));
-      const mayEdit = await this.writes(tx, user, tasks);
+      const mayEdit = await comingWrites(tx, user, tasks);
       const inSwedish = new Intl.Collator('sv', { numeric: true }).compare;
 
       const items: StaffComingItem[] = [
@@ -310,12 +315,14 @@ export class ComingService {
   }
 
   /** GET /coming/warning: what a task of this group, subject and day would be told, before it is saved. */
-  async advise(query: ComingWarningQueryDto, user: AuthenticatedUser): Promise<ComingAdvice> {
+  async advise(query: ComingWarningQueryDto, user: AuthenticatedUser): Promise<ComingWarningAnswer> {
     const schoolId = requireSchoolId(user);
     assertRealDay(query.date);
     return this.prisma.withRls(user, async (tx) => {
       await this.groupAndSubject(tx, schoolId, query.groupId, query.subjectId);
-      return this.advice(tx, schoolId, query.groupId, query.subjectId, query.date, query.taskId);
+      const may = await comingWrites(tx, user, [{ studentGroupId: query.groupId, subjectId: query.subjectId }]);
+      const advice = await this.advice(tx, schoolId, query.groupId, query.subjectId, query.date, query.taskId);
+      return { ...advice, mayWrite: may(query.groupId, query.subjectId) };
     });
   }
 
@@ -414,30 +421,8 @@ export class ComingService {
     });
   }
 
-  /**
-   * Which of these (group, subject) pairs the caller writes. An administrator who writes DRIFT writes all; a teacher, and an administrator who teaches, what app.coming_pairs_written answers,
-   * asked once for all the pairs.
-   */
-  private async writes(
-    tx: PrismaClient,
-    user: AuthenticatedUser,
-    rows: readonly { studentGroupId: string; subjectId: string }[],
-  ): Promise<(groupId: string, subjectId: string) => boolean> {
-    if (user.role === Role.SCHOOL_ADMIN && profileWrites(user.adminProfile, 'DRIFT')) return () => true;
-    const pairs = [...new Map(rows.map((row) => [`${row.studentGroupId} ${row.subjectId}`, row])).values()];
-    if (pairs.length === 0) return () => false;
-    const groups = pairs.map((pair) => pair.studentGroupId);
-    const subjects = pairs.map((pair) => pair.subjectId);
-    const answers =
-      (await tx.$queryRaw<{ groupId: string; subjectId: string }[]>(Prisma.sql`
-        SELECT "groupId"::text AS "groupId", "subjectId"::text AS "subjectId"
-          FROM app.coming_pairs_written(${groups}::uuid[], ${subjects}::uuid[])`)) ?? [];
-    const may = new Set(answers.map((answer) => `${answer.groupId} ${answer.subjectId}`));
-    return (groupId, subjectId) => may.has(`${groupId} ${subjectId}`);
-  }
-
   private async assertWrites(tx: PrismaClient, user: AuthenticatedUser, studentGroupId: string, subjectId: string): Promise<void> {
-    const may = await this.writes(tx, user, [{ studentGroupId, subjectId }]);
+    const may = await comingWrites(tx, user, [{ studentGroupId, subjectId }]);
     if (!may(studentGroupId, subjectId)) {
       throw new ForbiddenException({
         message: 'Prov och inlämningar läggs in av den som undervisar gruppen i ämnet, av klassläraren eller av en administratör.',

@@ -9967,7 +9967,7 @@ Section 620 of `scripts/test/rls-policies.sql` (the definition and its rights, w
 
 The page *Kommande* for teachers (`/teacher/kommande`) and administrators (`/admin/kommande`), with the school's weekly limit on the latter, and the same form from a lesson's page and the klassbok. The form says when the schedule already has a laid exam for the group in the subject that day. A homework date is set on the lesson's page. Pupils and guardians have no page for it yet.
 
-The staff list asks which tasks the reader may change in one call (`app.coming_pairs_written`) where it asked once per group and subject.
+The staff list asks which tasks the reader may change in one call (`app.coming_pairs_written`) where it asked once per group and subject. The lesson's page asks the same before it offers a new task (`may.addComing`): an exam's invigilator stands on a replacement lesson and teaches neither the group nor the subject there.
 
 ### 71.2 The list of a large school, before and after
 
@@ -9984,7 +9984,7 @@ Both allowed the same pairs. One pair asked alone, as a write does through the p
 
 ### 71.3 Migrate before merging
 
-`20270422090000_kommande_skrivratten_i_ett_anrop`. Run it **before** the pull request is merged: the new API calls the new function. It only creates and replaces functions, locks no table and reads no row. The API before it keeps calling `app.writes_coming_task`, which now asks the new function and answers as before.
+`20270422090000_kommande_skrivratten_i_ett_anrop`. Run it **before** the pull request is merged: the new API calls the new function, and without it neither the list nor a teacher's lesson page opens. It only creates and replaces functions, locks no table and reads no row. The API before it keeps calling `app.writes_coming_task`, which now asks the new function and answers as before.
 
 ### 71.4 Rollback
 

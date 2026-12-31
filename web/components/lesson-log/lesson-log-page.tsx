@@ -33,6 +33,7 @@ import { Notice } from "@/components/ui/notice";
 import { SectionCard } from "@/components/ui/section-card";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Textarea } from "@/components/ui/textarea";
+import { useProfile } from "@/components/profile-context";
 import { apiErrorText } from "@/lib/api-error-text";
 
 /*
@@ -65,7 +66,8 @@ export function LessonLogPage({ lessonId }: { lessonId: string }) {
   const locale = useLocale();
   const query = useLessonLogLesson(lessonId);
   const data = query.data;
-  // A test or a hand-in of this lesson's class and subject; who may write it is the gateway's answer.
+  const timeZone = useProfile().school?.timezone ?? "Europe/Stockholm";
+  // A test or a hand-in of this lesson's class and subject; whether it is offered is the gateway's answer (may.addComing).
   const [adding, setAdding] = useState(false);
 
   const tag = locale === "en" ? "en-GB" : "sv-SE";
@@ -98,7 +100,7 @@ export function LessonLogPage({ lessonId }: { lessonId: string }) {
       actions={
         data && data.role !== "COLLEAGUE" ? (
           <span className="flex flex-wrap gap-2">
-            {data.role === "REGULAR" || data.role === "ADMIN" ? (
+            {data.may.addComing ? (
               <Button variant="outline" onClick={() => setAdding(true)} data-writes="DRIFT">
                 <CalendarPlus aria-hidden="true" />
                 {t("addComing")}
@@ -176,7 +178,9 @@ export function LessonLogPage({ lessonId }: { lessonId: string }) {
       {adding ? (
         <Suspense fallback={null}>
           <ComingTaskDialog
-            draft={newDraft({ groupId: data.lesson.groupIds[0], subjectId: data.lesson.subjectId, date: dayToAdd(data.lesson.date) })}
+            // A lesson of several groups chooses none for the writer: a task is one group's, and the form says so.
+            draft={newDraft({ groupId: data.lesson.groupIds.length === 1 ? data.lesson.groupIds[0] : undefined, subjectId: data.lesson.subjectId, date: dayToAdd(data.lesson.date, timeZone) })}
+            lessonGroups={data.lesson.groupIds.length > 1 ? data.lesson.groups : undefined}
             open
             onOpenChange={setAdding}
           />
@@ -303,7 +307,14 @@ function LogCard({
           >
             <Textarea rows={4} value={homework} onChange={(event) => setHomework(event.target.value)} />
           </FormField>
-          <FormField id={`${ids}-due`} label={t("homeworkDue")} optional hint={t("homeworkDueHint")} className="sm:w-64">
+          <FormField
+            id={`${ids}-due`}
+            label={t("homeworkDue")}
+            optional
+            // A date with no homework is never sent (dueToSend): said where it is typed.
+            hint={due !== "" && cleanText(homework) === null ? t("homeworkDueNeedsText") : t("homeworkDueHint")}
+            className="sm:w-64"
+          >
             <DateField id={`${ids}-due`} label={t("homeworkDue")} value={due} min={lessonDate} onChange={setDue} />
           </FormField>
           <div className="flex flex-wrap items-center gap-3">

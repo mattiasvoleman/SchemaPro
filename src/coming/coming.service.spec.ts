@@ -54,7 +54,11 @@ describe('ComingService', () => {
     tx.$queryRaw = jest.fn((statement: unknown) => {
       const sql = sqlOf(statement);
       if (sql.includes('app.school_today()')) return Promise.resolve([{ today: TODAY }]);
-      if (sql.includes('app.coming_pairs_written(')) return Promise.resolve(teaches ? [{ groupId: GROUP, subjectId: SUBJECT }] : []);
+      if (sql.includes('app.coming_pairs_written(')) {
+        // The groups first and the subjects beside them, as the function takes them.
+        const [groups, subjects] = (statement as { values: string[][] }).values;
+        return Promise.resolve(teaches && groups!.includes(GROUP) && subjects!.includes(SUBJECT) ? [{ groupId: GROUP, subjectId: SUBJECT }] : []);
+      }
       return Promise.resolve([]);
     });
     tx.school.findUnique.mockResolvedValue({ timezone: 'Europe/Stockholm' });
@@ -132,6 +136,60 @@ describe('ComingService', () => {
     await expect(service.advise({ groupId: GROUP, subjectId: SUBJECT, date: '2026-10-28' } as never, admin)).resolves.toMatchObject({
       plannedExams: [{ name: 'Prov för klassen', start: '08:00', end: '09:00' }],
     });
+  });
+
+  describe('whose lessons and exams a group’s pupils sit', () => {
+    const CLASS = 'eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee';
+    const HALF = '11111111-1111-4111-8111-111111111111';
+    const SISTER = '22222222-2222-4222-8222-222222222222';
+    const groups = [
+      { id: CLASS, halfOfId: null },
+      { id: HALF, halfOfId: CLASS },
+      { id: SISTER, halfOfId: CLASS },
+    ];
+
+    beforeEach(() => {
+      const answer = tx.$queryRaw as jest.Mock;
+      const before = answer.getMockImplementation()!;
+      answer.mockImplementation((statement: unknown) =>
+        sqlOf(statement).includes('app.coming_exams')
+          ? Promise.resolve(
+              groups.map((group, index) => ({ examId: `e${index}`, studentGroupId: group.id, subjectId: SUBJECT, name: ['Klassen', 'Halvan', 'Systern'][index], date: '2026-10-28', start: '08:00', end: '09:00' })),
+            )
+          : before(statement),
+      );
+      // The groups table, answering the query as asked: what the service leaves out of its OR is not found.
+      tx.studentGroup.findFirst.mockImplementation(({ where }: { where: { id: string } }) => {
+        const group = groups.find((one) => one.id === where.id);
+        return Promise.resolve(group ? { academicYearId: YEAR, ...group } : null);
+      });
+      tx.studentGroup.findMany.mockImplementation(({ where }: { where: { OR?: { id?: string; halfOfId?: string }[]; id?: { in: string[] } } }) =>
+        Promise.resolve(
+          groups.filter((group) =>
+            where.OR ? where.OR.some((term) => (term.id !== undefined ? group.id === term.id : group.halfOfId === term.halfOfId)) : (where.id?.in.includes(group.id) ?? false),
+          ),
+        ),
+      );
+    });
+
+    const exams = async (groupId: string) => (await service.advise({ groupId, subjectId: SUBJECT, date: '2026-10-28' } as never, admin)).plannedExams.map((exam) => exam.name).sort();
+
+    it('is a class’s own and its halves’', async () => {
+      await expect(exams(CLASS)).resolves.toEqual(['Halvan', 'Klassen', 'Systern']);
+    });
+
+    it('is a half’s own and its class’s, and not the other half’s', async () => {
+      await expect(exams(HALF)).resolves.toEqual(['Halvan', 'Klassen']);
+    });
+  });
+
+  it('says before anything is saved whether the caller may write the group and subject', async () => {
+    const ask = { groupId: GROUP, subjectId: SUBJECT, date: '2026-10-28' } as never;
+    tx.studentGroup.findFirst.mockResolvedValue({ academicYearId: YEAR, halfOfId: null });
+    tx.studentGroup.findMany.mockResolvedValue([{ id: GROUP }]);
+    await expect(service.advise(ask, teacher)).resolves.toMatchObject({ mayWrite: true });
+    teaches = false;
+    await expect(service.advise(ask, teacher)).resolves.toMatchObject({ mayWrite: false });
   });
 
   it('refuses a change to a task someone else changed since the form read it', async () => {

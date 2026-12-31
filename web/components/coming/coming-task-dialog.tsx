@@ -9,6 +9,7 @@ import { apiErrorText } from "@/lib/api-error-text";
 import {
   COMING_DETAILS_MAX,
   COMING_TITLE_MAX,
+  todayAt,
   weekNumberOfDay,
   type ComingDraft,
   type ComingKind,
@@ -26,21 +27,26 @@ import { Input } from "@/components/ui/input";
 import { NativeSelect } from "@/components/ui/native-select";
 import { Notice } from "@/components/ui/notice";
 import { Textarea } from "@/components/ui/textarea";
+import { useProfile } from "@/components/profile-context";
 
 /**
  * One test or hand-in, added or changed. Opened from the Kommande page, the lesson page and the klassbok; the two latter load it on the first click.
  *
- * Who may write it is the gateway's answer (403 with a sentence): the opener offers the dialog, it does not decide. The week's warning, an exam already laid that day and the note
- * that the group has no lesson then are asked while the form is filled in, and stop nothing. A task is removed only the day it was made; after that it is marked as called off.
+ * Who may write it is the gateway's answer (403 with a sentence): the opener offers the dialog, it does not decide. The week's warning, an exam already laid that day, the note
+ * that the group has no lesson then and that the group and subject are not the writer's are asked while the form is filled in, and stop nothing. A task is removed only the day it
+ * was made; after that it is marked as called off. The earliest day that may be chosen is the school's today.
  */
 export function ComingTaskDialog({
   draft,
   open,
   onOpenChange,
+  lessonGroups,
 }: {
   draft: ComingDraft;
   open: boolean;
   onOpenChange: (open: boolean) => void;
+  /** The names of a lesson's groups, when the opener is a lesson of several: the task is for one of them. */
+  lessonGroups?: string[];
 }) {
   const t = useTranslations("coming");
   const tCommon = useTranslations("common");
@@ -67,6 +73,10 @@ export function ComingTaskDialog({
   const chosen = (groups.data ?? []).find((group) => group.id === form.groupId);
   const year = years?.find((one) => one.id === chosen?.academicYearId) ?? activeYear;
   const outside = chosen && activeYear && chosen.academicYearId !== activeYear.id ? chosen : null;
+  const today = todayAt(useProfile().school?.timezone ?? "Europe/Stockholm");
+  // The gateway asks about the date only when it is new or moved: a past task keeps its own.
+  const earliest = year && year.startDate > today ? year.startDate : today;
+  const past = isDay(form.date) && form.date < today && form.date !== draft.date;
 
   const set = (change: Partial<ComingDraft>) => setForm((current) => ({ ...current, ...change }));
   const title = cleanText(form.title.replace(/[\r\n]+/g, " "));
@@ -78,10 +88,12 @@ export function ComingTaskDialog({
     date: !isDay(form.date),
     title: title === null,
   };
-  const invalid = missing.group || missing.subject || missing.date || missing.title || titleTooLong || detailsTooLong;
+  const invalid = missing.group || missing.subject || missing.date || past || missing.title || titleTooLong || detailsTooLong;
+  // What the reader has changed and not saved: the button that calls a task off saves it too, and says so.
+  const edited = form.kind !== draft.kind || form.title !== draft.title || form.details !== draft.details || form.date !== draft.date;
 
   const advice = useComingAdvice(
-    open && form.groupId !== "" && form.subjectId !== "" && isDay(form.date) && !form.cancelled
+    open && form.groupId !== "" && form.subjectId !== "" && isDay(form.date)
       ? { groupId: form.groupId, subjectId: form.subjectId, date: form.date, taskId: draft.id }
       : null,
   );
@@ -134,11 +146,7 @@ export function ComingTaskDialog({
           <DialogTitle>{existing ? t("editTitle") : t("addTitle")}</DialogTitle>
           <DialogDescription>{t("readByFamilies")}</DialogDescription>
         </DialogHeader>
-        {stale ? (
-          <Notice tone="warning" title={t("stale")}>
-            {t("staleHint")}
-          </Notice>
-        ) : null}
+        {lessonGroups ? <Notice role={null}>{t("severalGroups", { groups: lessonGroups.join(", ") })}</Notice> : null}
         <form id={`${ids}-form`} className="space-y-4" onSubmit={submit} noValidate>
           <div className="grid gap-4 sm:grid-cols-2 [&>*]:min-w-0">
             <FormField id={`${ids}-group`} label={t("group")} error={attempted && missing.group ? t("chooseGroup") : undefined}>
@@ -181,8 +189,8 @@ export function ComingTaskDialog({
                 <option value="HAND_IN">{t("type.HAND_IN")}</option>
               </NativeSelect>
             </FormField>
-            <FormField id={`${ids}-date`} label={t("date")} error={attempted && missing.date ? t("chooseDate") : undefined}>
-              <DateField id={`${ids}-date`} label={t("date")} value={form.date} min={year?.startDate} max={year?.endDate} onChange={(date) => set({ date })} />
+            <FormField id={`${ids}-date`} label={t("date")} error={past ? t("pastDate") : attempted && missing.date ? t("chooseDate") : undefined}>
+              <DateField id={`${ids}-date`} label={t("date")} value={form.date} min={earliest} max={year?.endDate} onChange={(date) => set({ date })} />
             </FormField>
           </div>
           <FormField
@@ -204,6 +212,16 @@ export function ComingTaskDialog({
           </FormField>
           {/* Mounted before it has anything to say, so that what arrives is announced. */}
           <div role="status" className="space-y-2">
+            {stale ? (
+              <Notice tone="warning" role={null} title={t("stale")}>
+                {t("staleHint")}
+              </Notice>
+            ) : null}
+            {advice.data?.mayWrite === false ? (
+              <Notice tone="warning" role={null}>
+                {t("notYours")}
+              </Notice>
+            ) : null}
             {advice.data?.plannedExams?.length ? (
               <Notice tone="warning" role={null}>
                 {t("alreadyLaid", { exams: advice.data.plannedExams.map((exam) => `${exam.name} ${exam.start}–${exam.end}`).join(", ") })}
@@ -213,7 +231,8 @@ export function ComingTaskDialog({
             {advice.data?.noLesson ? <Notice role={null}>{t("noLesson")}</Notice> : null}
           </div>
         </form>
-        <DialogFooter className="flex-wrap gap-2">
+        {/* The buttons may break their line: at 320 px with twice the text size the long ones are wider than the dialog. */}
+        <DialogFooter className="flex-wrap gap-2 [&>button]:h-auto [&>button]:min-h-9 [&>button]:whitespace-normal">
           {existing && form.mayRemove ? (
             <Button type="button" variant="ghost" className="sm:mr-auto" disabled={busy} onClick={() => setRemoving(true)}>
               {t("remove")}
@@ -226,7 +245,7 @@ export function ComingTaskDialog({
               disabled={busy || invalid}
               onClick={() => void write({ ...form, cancelled: !draft.cancelled }, draft.cancelled ? t("restored") : t("calledOff"))}
             >
-              {draft.cancelled ? t("restore") : t("callOff")}
+              {draft.cancelled ? t("restore") : edited ? t("saveAndCallOff") : t("callOff")}
             </Button>
           ) : null}
           <Button type="button" variant="outline" disabled={busy} onClick={() => onOpenChange(false)}>

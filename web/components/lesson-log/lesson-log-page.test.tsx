@@ -22,6 +22,21 @@ const get = api.get as unknown as Mock;
 const put = api.put as unknown as Mock;
 const toast = vi.hoisted(() => ({ success: vi.fn(), error: vi.fn() }));
 vi.mock("sonner", () => ({ toast }));
+vi.mock("@/components/profile-context", () => ({ useProfile: () => ({ school: { timezone: "Europe/Stockholm" } }) }));
+// For the dialog of a new test or hand-in, which the page opens.
+vi.mock("@/lib/queries", () => {
+  const year = { id: "y-now", isActive: true, startDate: "2026-08-17", endDate: "2027-06-11" };
+  return {
+    useActiveYear: () => ({ activeYear: year, data: [year] }),
+    useGroups: () => ({
+      data: [
+        { id: "group-7a", name: "7A", kind: "CLASS", academicYearId: "y-now" },
+        { id: "group-7b", name: "7B", kind: "CLASS", academicYearId: "y-now" },
+      ],
+    }),
+    useSubjects: () => ({ data: [{ id: "subject-ma", name: "Matematik" }] }),
+  };
+});
 
 const LESSON = "11111111-1111-4111-8111-111111111111";
 const EDITED = "2026-10-20T09:15:00.000Z";
@@ -46,7 +61,7 @@ function view(overrides: Partial<LessonLogLesson> = {}): LessonLogLesson {
       ],
     },
     role: "REGULAR",
-    may: { writeLog: true, readNote: true, writeNote: true },
+    may: { writeLog: true, readNote: true, writeNote: true, addComing: true },
     log: { topic: "Bråk", homework: "Uppgift 4.1", homeworkDueDate: null, writtenBy: "Anna Lind", updatedAt: EDITED },
     note: { body: "Planeringen ligger i lärplattformen.", writtenBy: "Anna Lind", updatedAt: EDITED },
     ...overrides,
@@ -153,7 +168,7 @@ describe("the lesson page", () => {
   });
 
   it("shows the substitute the note to read, not to answer, and the log to write", async () => {
-    get.mockResolvedValue(view({ role: "SUBSTITUTE", may: { writeLog: true, readNote: true, writeNote: false } }));
+    get.mockResolvedValue(view({ role: "SUBSTITUTE", may: { writeLog: true, readNote: true, writeNote: false, addComing: false } }));
     renderPage();
     expect(await screen.findByText("Du är vikarie")).toBeInTheDocument();
     const note = screen.getByRole("region", { name: "Notis till vikarien" });
@@ -164,7 +179,7 @@ describe("the lesson page", () => {
   });
 
   it("shows another teacher the log to read, no note card and no register", async () => {
-    get.mockResolvedValue(view({ role: "COLLEAGUE", may: { writeLog: false, readNote: false, writeNote: false }, note: null }));
+    get.mockResolvedValue(view({ role: "COLLEAGUE", may: { writeLog: false, readNote: false, writeNote: false, addComing: false }, note: null }));
     renderPage();
     const log = await screen.findByRole("region", { name: "Ämne och läxa" });
     expect(within(log).getByText("Bråk")).toBeInTheDocument();
@@ -179,7 +194,7 @@ describe("the lesson page", () => {
   // (app.lesson_teacher_role), which says REGULAR for a lesson she stands on in a läsår she has a post for,
   // and ADMIN for every other lesson. The page takes both from `role` and `may`, and nothing from her profile.
   it("gives an administrator who teaches the lesson's own teacher's page on a lesson she stands on: the note read and written, the register one click away", async () => {
-    get.mockResolvedValue(view({ role: "REGULAR", may: { writeLog: true, readNote: true, writeNote: true } }));
+    get.mockResolvedValue(view({ role: "REGULAR", may: { writeLog: true, readNote: true, writeNote: true, addComing: true } }));
     const user = userEvent.setup();
     put.mockResolvedValue({ note: { body: "Nytt", writtenBy: "Rut Rektorsson", updatedAt: "2026-10-20T10:00:00.000Z" } });
     renderPage();
@@ -193,11 +208,68 @@ describe("the lesson page", () => {
   });
 
   it("gives an administrator on a lesson she does not stand on the log to read, and neither the note nor the register link", async () => {
-    get.mockResolvedValue(view({ role: "ADMIN", may: { writeLog: false, readNote: false, writeNote: false }, note: null }));
+    get.mockResolvedValue(view({ role: "ADMIN", may: { writeLog: false, readNote: false, writeNote: false, addComing: false }, note: null }));
     renderPage();
     await screen.findByRole("region", { name: "Ämne och läxa" });
     expect(screen.queryByRole("region", { name: "Notis till vikarien" })).not.toBeInTheDocument();
     expect(screen.queryByRole("link", { name: "Ta närvaro" })).not.toBeInTheDocument();
+  });
+
+  const NEW_TASK = "Lägg in prov eller inlämning";
+
+  it("offers a new test or hand-in where the gateway says the reader may add one, behind drift", async () => {
+    get.mockResolvedValue(view());
+    renderPage();
+    expect(await screen.findByRole("button", { name: NEW_TASK })).toHaveAttribute("data-writes", "DRIFT");
+  });
+
+  it.each([
+    // An exam's invigilator stands on the lesson and writes its log, and teaches the group no subject.
+    ["the lesson's own teacher it says no to", "REGULAR" as const],
+    ["a substitute", "SUBSTITUTE" as const],
+    ["an administrator it says no to", "ADMIN" as const],
+  ])("offers none to %s", async (_label, role) => {
+    get.mockResolvedValue(view({ role, may: { writeLog: true, readNote: true, writeNote: false, addComing: false } }));
+    renderPage();
+    await screen.findByRole("region", { name: "Ämne och läxa" });
+    expect(screen.queryByRole("button", { name: NEW_TASK })).not.toBeInTheDocument();
+  });
+
+  /** Opens the dialog from a lesson of these groups. */
+  async function openFrom(groups: string[], groupIds: string[]) {
+    get.mockImplementation((path: string) =>
+      Promise.resolve(path.startsWith("/api/v1/coming/") ? { warning: null, noLesson: false, plannedExams: [], mayWrite: true } : view({ lesson: { ...view().lesson, groups, groupIds } })),
+    );
+    const user = userEvent.setup();
+    renderPage();
+    await user.click(await screen.findByRole("button", { name: NEW_TASK }));
+    return screen.findByRole("dialog", { name: NEW_TASK });
+  }
+
+  it("opens a new task on the lesson's one group and its subject", async () => {
+    const dialog = await openFrom(["7A"], ["group-7a"]);
+    expect(within(dialog).getByRole("combobox", { name: "Klass eller grupp" })).toHaveValue("group-7a");
+    expect(within(dialog).getByRole("combobox", { name: "Ämne" })).toHaveValue("subject-ma");
+    expect(within(dialog).queryByText(/^Lektionen har flera grupper/)).not.toBeInTheDocument();
+  });
+
+  it("chooses no group for a lesson of several, and says that a task is one group's", async () => {
+    const dialog = await openFrom(["7A", "7B"], ["group-7a", "group-7b"]);
+    expect(within(dialog).getByRole("combobox", { name: "Klass eller grupp" })).toHaveValue("");
+    expect(within(dialog).getByText("Lektionen har flera grupper (7A, 7B). En uppgift gäller en grupp: lägg in en för var och en som ska se den.")).toBeInTheDocument();
+  });
+
+  it("says under a homework date without homework that it is not saved", async () => {
+    get.mockResolvedValue(view({ log: null }));
+    const user = userEvent.setup();
+    renderPage();
+    const due = await screen.findByRole("textbox", { name: /^Till/ });
+    const unsaved = "Datumet sparas inte utan läxtext. Skriv läxan i fältet ovanför.";
+    expect(screen.queryByText(unsaved)).not.toBeInTheDocument();
+    await user.type(due, "2026-10-27");
+    expect(screen.getByText(unsaved)).toBeInTheDocument();
+    await user.type(screen.getByRole("textbox", { name: /^Läxa/ }), "Uppgift 5");
+    expect(screen.queryByText(unsaved)).not.toBeInTheDocument();
   });
 
   it("says a lesson the teacher may not open cannot be shown, and a failed read that it failed", async () => {

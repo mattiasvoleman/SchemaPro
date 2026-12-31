@@ -51,7 +51,7 @@ export interface LessonLogLesson {
     teachers: { name: string; role: string }[];
   };
   role: LessonCallerRole;
-  may: { writeLog: boolean; readNote: boolean; writeNote: boolean };
+  may: { writeLog: boolean; readNote: boolean; writeNote: boolean; addComing: boolean };
   log: LessonLogText | null;
   note: SubstituteNoteText | null;
 }

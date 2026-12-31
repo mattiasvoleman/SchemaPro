@@ -86,6 +86,7 @@ function lessonPage(context: GatewayContext): LessonLogLesson | Reply {
     writeLog: admin || role === "REGULAR" || role === "SUBSTITUTE",
     readNote: role === "REGULAR" || role === "SUBSTITUTE",
     writeNote: role === "REGULAR",
+    addComing: admin || role === "REGULAR",
   };
   const master = byId(MASTER_LESSONS, lesson.masterLessonId);
   return {
