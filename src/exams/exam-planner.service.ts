@@ -698,8 +698,8 @@ async function freeTheRooms(tx: PrismaClient, examId: string): Promise<void> {
   });
 }
 
-/** The year's exam-apply lock, exclusive, waited for at most 5 s. */
-async function lockExamApply(tx: PrismaClient, academicYearId: string): Promise<void> {
+/** The year's exam-apply lock, exclusive, waited for at most 5 s. Also taken by the handover's exam step (teacher-handover.rest-write.ts), which lays no exam but writes invigilators. */
+export async function lockExamApply(tx: PrismaClient, academicYearId: string): Promise<void> {
   try {
     await tx.$executeRaw`SET LOCAL lock_timeout = '5s'`;
     await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext('exam-apply'), hashtext(${academicYearId}::uuid::text))`;

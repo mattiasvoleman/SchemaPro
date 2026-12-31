@@ -9,7 +9,7 @@ import { Link } from "@/i18n/navigation";
 import { engineMessage } from "@/lib/engine-message";
 import { periodDay } from "@/lib/period-note";
 import { problemSentence } from "@/lib/problem-sentences";
-import { isActive, leftReason, startedInstant, weekdayInSentence } from "@/lib/teacher-handover";
+import { isActive, leftReason, REST_KINDS, startedInstant, weekdayInSentence } from "@/lib/teacher-handover";
 import { useProblemCodes } from "@/lib/use-problem-codes";
 import type { HandoverEarlierRun, HandoverRunData } from "@/lib/teacher-handover-types";
 
@@ -59,11 +59,18 @@ export function HandoverRunPanel({ run, writable, busy, onStop, onContinue, onUn
       ? engineMessage(tEngine, { code: run.errorCode, message: general ?? run.errorCode, params: run.errorParams ?? {} })
       : (problemSentence(run.errorCode, run.errorParams, tCommon) ?? general);
   const { atGroup, atSubject } = run.errorParams ?? {};
-  const wrote = run.written.posts + run.written.lessons + run.written.rows > 0;
+  const teaching = run.written.posts + run.written.lessons + run.written.rows > 0;
+  const rest = REST_KINDS.filter((kind) => (run.written[kind] ?? 0) > 0);
+  const wrote = teaching || rest.length > 0;
   const byHand = BY_HAND.filter(([kind]) => run.staying[kind] > 0);
   // The gateway says which list it sends: what stays with the leaving teacher, or, once Ångra allt has begun, what could not be put back, which is NOT with them.
   const undo = run.leftList === "UNDO";
   const named = (row: HandoverRunData["left"][number]) => {
+    if (row.thing) {
+      if (!row.label) return null;
+      if (row.thing === "SHIFT" && row.dayOfWeek && row.startTime) return t("run.leftThing.SHIFT", { name: row.label, day: weekdayInSentence(tDays(String(row.dayOfWeek)), locale), start: row.startTime });
+      return t(`run.leftThing.${row.thing}`, { name: row.label, day: "", start: "" });
+    }
     if (!row.subjectName || !row.groupName) return null;
     const what = { subject: row.subjectName, group: row.groupName };
     if (row.date) return t("run.leftDated", { ...what, date: periodDay(row.date, locale) });
@@ -96,7 +103,24 @@ export function HandoverRunPanel({ run, writable, busy, onStop, onContinue, onUn
           {atGroup && atSubject ? <p>{t("run.stoppedAt", { group: String(atGroup), subject: String(atSubject) })}</p> : null}
         </Notice>
       ) : null}
-      {!active && !undone && !undoHalted && wrote ? <p className="text-sm">{t("run.written", { ...run.written })}</p> : null}
+      {!active && !undone && !undoHalted && wrote ? (
+        <p className="text-sm">
+          {teaching ? t("run.written", { posts: run.written.posts, lessons: run.written.lessons, rows: run.written.rows }) : null}
+          {rest.length > 0
+            ? `${teaching ? " " : ""}${t("run.writtenRest", { list: new Intl.ListFormat(locale === "en" ? "en-GB" : "sv-SE").format(rest.map((kind) => t(`run.staying.${kind}`, { count: run.written[kind] }))) })}`
+            : ""}
+        </p>
+      ) : null}
+      {!active && !undone && (run.classesToLeave ?? []).length > 0 ? (
+        <Notice tone="warning" role={null}>
+          <p>
+            {t("run.classesToLeave", { name: name(run.fromTeacher), classes: new Intl.ListFormat(locale === "en" ? "en-GB" : "sv-SE").format(run.classesToLeave), date: periodDay(run.fromDate, locale) })}{" "}
+            <Link href="/admin/class-teachers" className="underline underline-offset-2">
+              {t("preview.goClasses")}
+            </Link>
+          </p>
+        </Notice>
+      ) : null}
       {undone ? <p className="text-sm">{t("run.undone")}</p> : null}
       {!active && !undone && run.openCount > 0 ? (
         <Notice tone="warning" role={null}>

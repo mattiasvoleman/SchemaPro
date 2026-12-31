@@ -9871,3 +9871,21 @@ Revert both. Moved lessons keep their new hours and their `movedFrom*` columns, 
 ### 66.4 Tests
 
 `scripts/test/probe-dagsflytt.ts`, through the service and a real database, in the `rls` job: what the move keeps, two moves and back, a cancellation and a vikarie in between, the template changed or removed, two writes at once, every stop (also the huvudman's other school) and every refusal, the rules that are passed, a new publication and a restore, and what stands against a moved lesson where it is after a change of the grundschema. `src/calendar/day-move-rules.spec.ts`, `day-move.service.spec.ts`, the routes in `test/scheduling.e2e-spec.ts`, and the web's dialog and page tests.
+
+## 67. The rest of a teacher's tjänst goes with the handover (omgång 21, V2c2)
+
+### 67.1 What it is
+
+A teacher handover has a last step: the duties, supervision shifts, class teacherships and exam invigilations of the leaving teacher from the date go to the successor, in the same run, and *Ångra allt* puts them back row by row. The try (`Pröva`) lists each with why it stays where it does; a successor is busy for an invigilation as the exam page judges it, counted with what the run itself gives them. The two teachers are told (`SCHEDULE_CHANGED`) also when a run wrote nothing but these.
+
+### 67.2 Deploy order and operations
+
+No migration. The web and the API ship in the same merge: the new page reads an answer of the old API, and the old page does not offer the new boxes. The API before this release does not know the last step: if it takes over a run that the new one started (an overlap at a deploy, or a rollback), it ends the run without that step, or undoes all but that step, and says it is done. Do not roll back while a handover is running; let it finish, or stop it and continue it on the same release.
+
+### 67.3 Rolling back
+
+Revert both, with no handover running (§67.2). What the last step has moved stays moved: the old release's *Ångra allt* puts back the posts, the lessons and the calendar, and the duties, shifts, class teacherships and invigilations are moved back by hand on their own pages.
+
+### 67.4 Tests
+
+`scripts/test/probe-overlamning-uppdrag.ts`, through the service and a real database, in the `rls` job, and the unit specs of `src/teacher-handover`.
