@@ -113,6 +113,27 @@ export function getSupabase(): SupabaseClient {
   return _client;
 }
 
+/**
+ * A client for one thing: asking for a password reset. It runs WITHOUT PKCE, unlike the app's own, because the mail's
+ * link is opened in the phone's browser, which has no key of the app's; the web's /update-password takes a link made
+ * this way. It keeps nothing: no session and no storage.
+ */
+export function passwordResetClient(): SupabaseClient {
+  if (!SUPABASE_URL || !SUPABASE_KEY) {
+    throw new Error('[Supabase] EXPO_PUBLIC_SUPABASE_URL / EXPO_PUBLIC_SUPABASE_PUBLISHABLE_KEY are not set.');
+  }
+  return createClient(SUPABASE_URL, SUPABASE_KEY, {
+    global: { headers: { 'Cache-Control': 'no-store' } },
+    auth: {
+      flowType: 'implicit',
+      persistSession: false,
+      autoRefreshToken: false,
+      detectSessionInUrl: false,
+      storageKey: 'rastra-password-reset',
+    },
+  });
+}
+
 /** Returns the current Supabase access token, or null when signed out. */
 export async function getAccessToken(): Promise<string | null> {
   const { data } = await getSupabase().auth.getSession();

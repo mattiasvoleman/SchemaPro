@@ -64,6 +64,7 @@ const RELEASE_VALUES = {
   EXPO_PUBLIC_API_BASE_URL: 'https://api.example.test',
   EXPO_PUBLIC_SUPABASE_URL: 'https://project.example.test',
   EXPO_PUBLIC_SUPABASE_PUBLISHABLE_KEY: 'publishable-key',
+  EXPO_PUBLIC_WEB_URL: 'https://app.example.test',
 };
 
 const plugin = (config: ExpoConfig, name: string) =>
@@ -207,7 +208,10 @@ describe('app.config on the EAS builder', () => {
 
   it('stops a release build that lacks its public values, and neither a development build nor a local run', () => {
     expect(() => resolve({ EAS_BUILD: 'true', APP: 'rastra', APP_VARIANT: 'preview' })).toThrow(
-      'EXPO_PUBLIC_API_BASE_URL, EXPO_PUBLIC_SUPABASE_URL, EXPO_PUBLIC_SUPABASE_PUBLISHABLE_KEY in the EAS "preview" environment',
+      'EXPO_PUBLIC_API_BASE_URL, EXPO_PUBLIC_SUPABASE_URL, EXPO_PUBLIC_SUPABASE_PUBLISHABLE_KEY, EXPO_PUBLIC_WEB_URL in the EAS "preview" environment',
+    );
+    expect(() => resolve({ ...builder, APP: 'rastra', APP_VARIANT: 'production', EXPO_PUBLIC_WEB_URL: 'http://app.example.test' })).toThrow(
+      'EXPO_PUBLIC_WEB_URL must start with https:// in a production build',
     );
     expect(() => resolve({ ...builder, APP: 'vardnadshavare', APP_VARIANT: 'production', EXPO_PUBLIC_SUPABASE_URL: '' })).toThrow(
       'needs EXPO_PUBLIC_SUPABASE_URL in the EAS "production" environment',

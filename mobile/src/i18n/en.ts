@@ -25,6 +25,15 @@ export const en: Messages = {
     children: 'Children',
     leave: 'Leave',
   },
+  reset: {
+    back: 'Sign in',
+    title: 'Forgot your password?',
+    intro: 'Type your e-mail address, and a link for choosing a new password is sent to it. The link opens in the browser.',
+    send: 'Send link',
+    sent: 'If there is an account for the address, a mail with a link is on its way. Choose a new password there, then sign in here.',
+    offline: 'Nothing was sent, there is no connection.',
+    noAnswer: 'No answer came, so there is no telling whether the mail was sent. Try again in a moment.',
+  },
   login: {
     title: '{app}',
     subtitle: {
@@ -37,6 +46,7 @@ export const en: Messages = {
     submitA11y: 'Log in',
     disclaimer: 'Log in with the account the school gave you.',
     otherLanguage: 'På svenska',
+    forgotPassword: 'Forgot your password?',
     or: 'or',
     schoolAccount: 'Log in with school account',
     schoolAccountA11y: 'Log in with school account, for the address you typed',

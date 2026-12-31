@@ -99,7 +99,8 @@ All in the Supabase dashboard:
    the default one is used up by whoever opens it first, which a mail scanner
    that follows links does before the person. It also works on any device,
    where a reset asked for on the web works with the default template only in
-   the browser that asked. In *Invite user*:
+   the browser that asked (one asked for in the apps works in any). In
+   *Invite user*:
 
    ```html
    <a href="{{ .RedirectTo }}?token_hash={{ .TokenHash }}&type=invite">Choose your password</a>
@@ -870,6 +871,7 @@ to the same API and the same Supabase project.
 | --- | --- | --- |
 | `EXPO_PUBLIC_API_BASE_URL` | the API origin, `https://`; plain `http://` only to localhost, in a development build | nothing loads; a preview or production build on EAS stops before it builds |
 | `EXPO_PUBLIC_SUPABASE_URL`, `EXPO_PUBLIC_SUPABASE_PUBLISHABLE_KEY` | from step 1 | no sign-in; a preview or production build on EAS stops before it builds |
+| `EXPO_PUBLIC_WEB_URL` | your web origin, the Site URL of §1, `https://`; plain `http://` only to localhost, in a development build | no *Glömt lösenordet?* in the apps; a preview or production build on EAS stops before it builds, also for an `http://` address |
 | `EXPO_PUBLIC_WS_BASE_URL` | the API origin, `wss://` | no live schedule updates; the schedule still loads |
 | `EXPO_PUBLIC_SCHOOL_ACCOUNTS` | `on` | no *Logga in med skolkonto* in Rastra (§11.1). Rastra vårdnadshavare never offers it, whatever the value |
 
@@ -4394,10 +4396,11 @@ password manager, never in this repository: the repository is public.
 
    On EAS, a preview or production build stops while it reads the app
    config, before anything is compiled, unless its environment has
-   `EXPO_PUBLIC_API_BASE_URL`, `EXPO_PUBLIC_SUPABASE_URL` and
-   `EXPO_PUBLIC_SUPABASE_PUBLISHABLE_KEY`, and for Android also
-   `GOOGLE_SERVICES_JSON` (§15.3): without them it would install and then
-   fail at the sign-in screen, or never receive a push. The error names what
+   `EXPO_PUBLIC_API_BASE_URL`, `EXPO_PUBLIC_SUPABASE_URL`,
+   `EXPO_PUBLIC_SUPABASE_PUBLISHABLE_KEY` and `EXPO_PUBLIC_WEB_URL`, and for
+   Android also `GOOGLE_SERVICES_JSON` (§15.3): without them it would install
+   and then fail at the sign-in screen, leave somebody who has forgotten a
+   password without a way in, or never receive a push. The error names what
    is missing. A development build is not checked. Its JavaScript comes from
    the developer's own `npm start`, which reads `mobile/.env.local`;
    `eas env:pull --environment development` writes one from the development

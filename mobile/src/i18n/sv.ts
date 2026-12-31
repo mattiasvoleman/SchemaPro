@@ -29,6 +29,15 @@ export const sv = {
     children: 'Barn',
     leave: 'Ledighet',
   },
+  reset: {
+    back: 'Logga in',
+    title: 'Glömt lösenordet?',
+    intro: 'Skriv din e-postadress, så skickas en länk för att välja ett nytt lösenord. Länken öppnas i webbläsaren.',
+    send: 'Skicka länk',
+    sent: 'Finns det ett konto för adressen kommer ett mejl med en länk. Välj ett nytt lösenord där och logga sedan in här.',
+    offline: 'Inget skickades, ingen uppkoppling.',
+    noAnswer: 'Inget svar kom, så det går inte att säga om mejlet skickades. Försök igen om en stund.',
+  },
   login: {
     title: '{app}',
     subtitle: {
@@ -41,6 +50,7 @@ export const sv = {
     submitA11y: 'Logga in',
     disclaimer: 'Logga in med kontot du har fått av skolan.',
     otherLanguage: 'In English',
+    forgotPassword: 'Glömt lösenordet?',
     or: 'eller',
     schoolAccount: 'Logga in med skolkonto',
     schoolAccountA11y: 'Logga in med skolkonto, för adressen du har skrivit',

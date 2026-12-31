@@ -94,12 +94,15 @@ const BIOMETRIC_PERMISSIONS: readonly string[] = ['android.permission.USE_BIOMET
  * this file to start a build. Not checked for development builds, whose
  * JavaScript comes from the developer's own `expo start` and its .env.local.
  * EXPO_PUBLIC_WS_BASE_URL is left out: without it the app works and only
- * live updates are off.
+ * live updates are off. EXPO_PUBLIC_WEB_URL is the web's address, which the
+ * mail of "Glömt lösenordet?" links to: without it the app has no such link,
+ * and nobody would notice until a teacher was locked out.
  */
 const REQUIRED_IN_RELEASE = [
   'EXPO_PUBLIC_API_BASE_URL',
   'EXPO_PUBLIC_SUPABASE_URL',
   'EXPO_PUBLIC_SUPABASE_PUBLISHABLE_KEY',
+  'EXPO_PUBLIC_WEB_URL',
 ] as const;
 
 export function appVariant(raw: string | undefined): AppVariant {
@@ -184,6 +187,10 @@ export default ({ config, projectRoot }: ConfigContext): ExpoConfig => {
     if (env.EAS_BUILD_PLATFORM === 'android' && !firebase) missing.push('GOOGLE_SERVICES_JSON');
     if (missing.length > 0) {
       throw new Error(`A ${variant} build needs ${missing.join(', ')} in the EAS "${variant}" environment.`);
+    }
+    // The app drops the link for an address that is not secure, without a word: stop the build instead.
+    if (!env.EXPO_PUBLIC_WEB_URL!.startsWith('https://')) {
+      throw new Error(`EXPO_PUBLIC_WEB_URL must start with https:// in a ${variant} build.`);
     }
   }
 
