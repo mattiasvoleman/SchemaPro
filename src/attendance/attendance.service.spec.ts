@@ -1377,6 +1377,29 @@ describe('AttendanceService', () => {
     });
   });
 
+  describe('the lessons without a register', () => {
+    it('answers the ids the database gives for the date, and records the teachers on those lessons: the page names them', async () => {
+      tx.$queryRaw.mockResolvedValue([{ lesson_id: 'lesson-1' }, { lesson_id: 'lesson-2' }]);
+      tx.calendarLessonTeacher.findMany.mockResolvedValue([{ teacherId: 'teacher-1' }, { teacherId: 'teacher-2' }, { teacherId: 'teacher-1' }]);
+      const user = testUser({ channel: 'WEB' });
+      await expect(service.missing('2026-10-16', user)).resolves.toEqual({ lessonIds: ['lesson-1', 'lesson-2'] });
+      const [statement] = tx.$queryRaw.mock.calls[0] as [{ strings: string[]; values: unknown[] }];
+      expect(statement.strings.join('?')).toContain('app.lessons_without_attendance(?::date)');
+      expect(statement.values).toEqual(['2026-10-16']);
+      expect(tx.calendarLessonTeacher.findMany).toHaveBeenCalledWith({
+        where: { schoolId: user.schoolId, calendarLessonId: { in: ['lesson-1', 'lesson-2'] } },
+        select: { teacherId: true },
+      });
+      expect(recordedReads(tx)).toEqual([{ kind: 'EMPLOYMENT', channel: 'WEB', ids: ['teacher-1', 'teacher-2'] }]);
+    });
+
+    it('records nothing when no lesson is listed: nobody is named', async () => {
+      tx.$queryRaw.mockResolvedValue([]);
+      await expect(service.missing('2026-10-16', testUser())).resolves.toEqual({ lessonIds: [] });
+      expect(recordedReads(tx)).toEqual([]);
+    });
+  });
+
   describe('the dashboard\'s attendance figure', () => {
     it('counts marks since the day and those present or late, and records nothing: it names nobody', async () => {
       tx.attendanceRecord.groupBy = jest.fn().mockResolvedValue([

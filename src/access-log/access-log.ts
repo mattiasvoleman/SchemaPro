@@ -31,7 +31,12 @@ import { Prisma, type PrismaClient } from '@prisma/client';
  *                            (with PEOPLE, for the names), about the teachers
  *                            the view lists. A teacher reading their own rate
  *                            (GET /api/v1/reporting-rate/mine) reads no one
- *                            else's data and is not recorded
+ *                            else's data and is not recorded. The lessons without
+ *                            a register (GET /api/v1/attendance/missing) are the
+ *                            same fact for one day, shown with the teachers'
+ *                            names: recorded about the teachers on the listed
+ *                            lessons. The start page's count of them names
+ *                            nobody
  *   STAFF_ABSENCES           when a member of staff is away, and why; and
  *                            when a substitute can come (their availability,
  *                            the other half of the same fact)

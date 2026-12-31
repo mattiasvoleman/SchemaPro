@@ -16,6 +16,7 @@ import { NotificationsService } from '../notifications/notifications.service';
 import { calendarLessonRosters, movedOffOf, type CalendarRosterLesson } from '../calendar/lesson-roster';
 import { isLockTimeout } from '../publication/publish-mode';
 import type { ReportAttendanceDto } from './dto/report-attendance.dto';
+import { readLessonsWithoutAttendance } from './missing-attendance';
 import { ATTENDANCE_NOT_ON_ROSTER, ATTENDANCE_NOT_YOUR_LESSON, LESSON_NOT_FOUND, NO_USER_ON_ACCOUNT, RANGE_TOO_LONG, REQUEST_NOT_VALID } from '../common/problems';
 import { requireSchoolId } from '../common/utils/request-context';
 
@@ -613,6 +614,22 @@ export class AttendanceService {
           },
         })),
       };
+    });
+  }
+
+  /**
+   * The lessons of a date that have ended without a saved register, as ids. Dagsplanering prints the teachers on each row, so under its filter the list says who has not
+   * saved, which is what Rapporteringsgrad says and records: EMPLOYMENT about the teachers on the listed lessons, in the read's own transaction.
+   */
+  async missing(date: string, user: AuthenticatedUser): Promise<{ lessonIds: string[] }> {
+    const schoolId = requireSchoolId(user);
+    return this.prisma.withRls(user, async (tx) => {
+      const lessonIds = (await readLessonsWithoutAttendance(tx, date)).map((row) => row.lesson_id);
+      if (lessonIds.length > 0) {
+        const teachers = await tx.calendarLessonTeacher.findMany({ where: { schoolId, calendarLessonId: { in: lessonIds } }, select: { teacherId: true } });
+        await recordRead(tx, 'EMPLOYMENT', teachers.map((row) => row.teacherId), user.channel);
+      }
+      return { lessonIds };
     });
   }
 

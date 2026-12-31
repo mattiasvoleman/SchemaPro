@@ -9922,3 +9922,21 @@ Revert both, with no handover running (§67.2). What the last step has moved sta
 ### 67.4 Tests
 
 `scripts/test/probe-overlamning-uppdrag.ts`, through the service and a real database, in the `rls` job, and the unit specs of `src/teacher-handover`.
+
+## 69. The start page counts the lessons without a register, and Dagsplanering shows them (I1)
+
+### 69.1 What it is
+
+*I dag* on the administrators' start page (`GET /api/v1/today`) gets a row for today's lessons that have ended without a saved register, and Dagsplanering the filter *Saknar närvaro* (`GET /api/v1/attendance/missing?date=`, SCHOOL_ADMIN, lesson ids only). Both read `app.lessons_without_attendance(date)` (`20270420090000`), so the number and the list are one read. The function is `SECURITY DEFINER`, answers an administrator about the chosen school, and counts by Rapporteringsgrad's rule (`app.reporting_lessons`), which stays the owner's alone: a held lesson that has ended, with pupils and a teacher who is not away, and no mark but `UNKNOWN`. A lesson with no teacher, or whose teachers are all away, is therefore not listed: no teacher is expected to save it (an administrator still can). A day before the school's attendance cutoff (gallring) lists nothing, as Rapporteringsgrad counts nothing there: its marks may be gone. The start page's count names nobody and is not written in the read log. The list is, as *Tjänst och anställning* about the teachers on the listed lessons: Dagsplanering prints their names, so under the filter it says who has not saved, the same fact Rapporteringsgrad hands out and records. Repeats within a quarter of an hour are folded by the database, so a page that asks again when it gets the focus adds nothing.
+
+### 69.2 Deploy order and operations
+
+**Run `20270420090000` before the merge.** It creates one function and grants it to the API's role; it locks no table, changes no policy and touches no row, and the running API does not call it. New code against a database without the function answers the start page's row with a dash and says on Dagsplanering that the list could not be read; the rest of both pages works.
+
+### 69.3 Rolling back
+
+Revert the code. The function may stay; `DROP FUNCTION app.lessons_without_attendance(date);` removes it.
+
+### 69.4 Tests
+
+Section 620 of `scripts/test/rls-policies.sql` (the definition and its rights, what is listed and what is not, who is answered), `src/attendance/attendance.service.spec.ts`, `src/today/today.service.spec.ts`, and the web's start page and Dagsplanering tests.

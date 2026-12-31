@@ -815,7 +815,8 @@
     "todayNothing": "Nothing is waiting today.",
     "todayUnknown": "could not be read",
     "todayFailed": "What is waiting today could not be read",
-    "todayFailedHint": "Nothing has changed; reload the page to try again."
+    "todayFailedHint": "Nothing has changed; reload the page to try again.",
+    "todayAttendance": "Lessons without attendance"
   },
   "intake": {
     "title": "What came in",
@@ -4533,7 +4534,12 @@
     "tableCaption": "The day's lessons with time, subject, class, room, teacher and state",
     "lookupsFailed": "The names of subjects, classes, rooms or teachers could not be loaded",
     "lookupsFailedHint": "The lessons are shown anyway, with — where a name is missing. Nothing has changed; reload the page to try again.",
-    "dialogLoadFailed": "The form could not be loaded. Nothing has changed – try again."
+    "dialogLoadFailed": "The form could not be loaded. Nothing has changed – try again.",
+    "unreportedFilter": "Missing attendance",
+    "unreportedEmptyTitle": "No ended lesson is missing attendance",
+    "unreportedEmptyHint": "Shown here are lessons that have ended, have pupils and a teacher present, but no saved register.",
+    "unreportedShowAll": "Show all lessons",
+    "unreportedFailed": "Which lessons are missing attendance could not be read"
   },
   "teacherAbsence": {
     "title": "Teacher absence",
