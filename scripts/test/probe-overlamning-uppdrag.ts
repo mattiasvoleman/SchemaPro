@@ -222,6 +222,10 @@ async function main(): Promise<void> {
       later,
       shifts: { split: sSplit, decidedBefore: sDecidedBefore, decidedAfter: sDecidedAfter, meets: sMeets, cover: sCover },
       exams: { before: examBefore, after: examAfter, busy: examBusy },
+      areas: { yard, hall },
+      rooms: { sal1, sal2 },
+      dates: { after: afterDate },
+      make: { duty, shift, cover, appoint, group, lay, lesson },
     };
   }
   type School = Awaited<ReturnType<typeof givenSchool>>;
@@ -401,6 +405,132 @@ async function main(): Promise<void> {
       const done = await settled(s);
       assert.equal(done.status, 'DONE', `${done.errorCode} ${done.error}`);
       assert.equal(done.written.duties, 3);
+    });
+
+    await check('(ou-e) what comes or changes between Pröva and Starta: each is another answer, and Starta is refused', async () => {
+      const s = await givenSchool('e');
+      const changes: Array<[string, () => Promise<() => Promise<unknown>>]> = [
+        ['a new uppdrag', async () => {
+          const id = await s.make.duty('Nytt uppdrag', 'ANNAT', s.leaving, {}, []);
+          return () => owner.teacherDuty.delete({ where: { id } });
+        }],
+        ['a new pass', async () => {
+          const id = await s.make.shift(s.leaving, s.areas.hall, 3, '13:00', '13:15');
+          return () => owner.supervisionShift.delete({ where: { id } });
+        }],
+        ['a new klasslärarskap', async () => {
+          const groupId = await s.make.group('7C');
+          const row = await s.make.appoint(groupId, s.leaving);
+          return () => owner.classTeacherAppointment.delete({ where: { id: row.id } });
+        }],
+        ['a decision of the vikarie board on a pass', async () => {
+          await s.make.cover(s.shifts.split, s.leaving, s.areas.yard, s.dates.after, '12:00', '12:15', s.other);
+          return () => owner.supervisionCover.deleteMany({ where: { shiftId: s.shifts.split } });
+        }],
+        // Last: an exam is not taken away again.
+        ['a new exam', async () => {
+          // A Friday: the fixture has the leaving teacher away on that week's Wednesday and Thursday.
+          await s.make.lesson(on(W3, 5), '10:00', '11:00', s.a, s.other, null);
+          await s.make.lay('Nytt', on(W3, 5));
+          return async () => undefined;
+        }],
+      ];
+      for (const [what, change] of changes) {
+        const { body } = await prepared(s, AHEAD);
+        const takeBack = await change();
+        await assert.rejects(
+          jobs.start(body as never, s.admin),
+          (error: { response?: { code?: string } }) => error.response?.code === 'TEACHER_HANDOVER_CHANGED',
+          what,
+        );
+        await takeBack();
+      }
+      assert.equal(await owner.teacherHandover.count({ where: { schoolId: s.schoolId } }), 0);
+    });
+
+    await check('(ou-f) what keeps the successor off a vakt is what the exam page asks, with what the run itself gives them', async () => {
+      const s = await givenSchool('f');
+      const date = s.dates.after;
+      const weekday = weekdayOf(date);
+      const cases: Array<[string, string, () => Promise<() => Promise<unknown>>]> = [
+        ['an absence', 'ABSENT', async () => {
+          const row = await owner.teacherAbsence.create({ data: { schoolId: s.schoolId, userId: s.successor, startsAt: at(date, '00:00'), endsAt: at(plusDays(date, 1), '00:00') } });
+          return () => owner.teacherAbsence.delete({ where: { id: row.id } });
+        }],
+        ['a rastvakt', 'SUPERVISION', async () => {
+          const id = await s.make.shift(s.successor, s.areas.yard, weekday, '10:00', '10:30');
+          return () => owner.supervisionShift.delete({ where: { id } });
+        }],
+        ['the fixed hours of an uppdrag', 'DUTY', async () => {
+          const id = await s.make.duty('Fast tid', 'ANNAT', s.successor, {}, [[weekday, '10:00', '11:00']]);
+          return () => dropDuty(id);
+        }],
+        ['a time on the date they are unavailable', 'UNAVAILABLE', async () => {
+          const row = await owner.availabilityConstraint.create({
+            data: { schoolId: s.schoolId, resourceType: 'TEACHER', userId: s.successor, type: 'UNAVAILABLE', date: day(date), dayOfWeek: null, startTime: time('08:00'), endTime: time('12:00') },
+          });
+          return () => owner.availabilityConstraint.delete({ where: { id: row.id } });
+        }],
+        ['a room booking', 'BOOKED', async () => {
+          const row = await owner.roomBooking.create({ data: { schoolId: s.schoolId, roomId: s.rooms.sal2, bookedById: s.successor, title: 'Möte', startsAt: at(date, '10:00'), endsAt: at(date, '11:00'), status: 'APPROVED' } });
+          return () => owner.roomBooking.delete({ where: { id: row.id } });
+        }],
+        // The two the run itself gives: the exam page would accept the successor today, and not once these are theirs.
+        ['fixed hours that go over in the same run', 'DUTY', async () => {
+          const id = await s.make.duty('Följer med', 'ANNAT', s.leaving, {}, [[weekday, '10:00', '11:00']]);
+          return () => dropDuty(id);
+        }],
+        ['a pass that goes over in the same run', 'SUPERVISION', async () => {
+          const id = await s.make.shift(s.leaving, s.areas.yard, weekday, '10:00', '10:30');
+          return () => owner.supervisionShift.delete({ where: { id } });
+        }],
+      ];
+      async function dropDuty(id: string) {
+        const slots = await owner.teacherDutySlot.findMany({ where: { teacherDutyId: id }, select: { availabilityConstraintId: true } });
+        await owner.teacherDuty.delete({ where: { id } });
+        await owner.availabilityConstraint.deleteMany({ where: { id: { in: slots.map((slot) => slot.availabilityConstraintId) } } });
+      }
+      const examOf = async () => (await prepared(s, AHEAD)).preview.exams.find((exam) => exam.examId === s.exams.after)!;
+      assert.equal((await examOf()).status, 'GOES', 'nothing stands in the way before');
+      for (const [what, kind, make] of cases) {
+        const takeBack = await make();
+        const exam = await examOf();
+        assert.equal(exam.status, 'LEFT', what);
+        assert.equal(exam.blocked, 'SUCCESSOR_BUSY', what);
+        assert.ok(exam.conflicts.some((conflict) => conflict.kind === kind), `${what}: ${JSON.stringify(exam.conflicts.map((conflict) => conflict.kind))}`);
+        await takeBack();
+      }
+      // And the run writes what Pröva said, when what is in the way is the run's own.
+      await s.make.duty('Följer med', 'ANNAT', s.leaving, {}, [[weekday, '10:00', '11:00']]);
+      const { view } = await run(s, AHEAD);
+      assert.equal(view.status, 'DONE');
+      assert.deepEqual(await invigilatorOf(s.exams.after), [s.leaving]);
+      assert.ok(view.left.some((row) => row.kind === 'EXAM_LEFT' && row.reason === 'SUCCESSOR_BUSY'));
+    });
+
+    await check('(ou-g) a chain of two handovers: the earlier is not undone before the later, and in the right order everything is as it was', async () => {
+      const s = await givenSchool('g');
+      const before = await stateOf(s);
+      const first = await run(s, TODAY);
+      assert.equal(first.view.status, 'DONE');
+      const between = await stateOf(s);
+      const second = await run(s, TODAY, { fromTeacherId: s.successor, toTeacherId: s.other });
+      assert.equal(second.view.status, 'DONE');
+      // All four kinds have gone on to the third.
+      for (const kind of ['duties', 'shifts', 'classes', 'exams'] as const) assert.ok(second.view.written[kind] > 0, `${kind} did not go on`);
+
+      await assert.rejects(
+        jobs.undo(first.runId, s.admin),
+        (error: { response?: { code?: string } }) => error.response?.code === 'TEACHER_HANDOVER_TAKEN_OVER_LATER',
+      );
+      await jobs.undo(second.runId, s.admin);
+      assert.equal((await settled(s)).status, 'UNDONE');
+      assert.equal(await stateOf(s), between);
+
+      await jobs.undo(first.runId, s.admin);
+      await settled(s);
+      assert.equal((await owner.teacherHandover.findUniqueOrThrow({ where: { id: first.runId }, select: { status: true } })).status, 'UNDONE');
+      assert.equal(await stateOf(s), before);
     });
 
     await check('(ou-d) what somebody has changed after the run is left by Ångra allt, and said', async () => {

@@ -256,6 +256,14 @@ describe('the passes', () => {
     expect(tx['supervisionShift']!['update']).not.toHaveBeenCalled();
     expect(lockSchedule).toHaveBeenCalledWith(tx, 'year');
   });
+
+  // In Pröva's order: the board's word first, then the successor's own rota.
+  it('says the board’s decision of a pass the successor’s rota also meets', async () => {
+    const tx = txWith();
+    tx['supervisionShift']!['findMany']!.mockResolvedValueOnce([shift('both')]).mockResolvedValueOnce([shift('own', { userId: TO, startTime: time('12:10'), endTime: time('12:25') })]);
+    tx['supervisionCover']!['findMany']!.mockResolvedValueOnce([]).mockResolvedValueOnce([{ shiftId: 'both', date: day('2096-09-11') }]);
+    expect(left(await write(tx, run({ shifts: ['both'] })))).toEqual(['SHIFT_LEFT:both:BOARD_DECISION']);
+  });
 });
 
 describe('Ångra allt for the passes', () => {
@@ -475,6 +483,18 @@ describe('the tentamensvakter', () => {
     expect(tx['scheduleActivityTeacher']!['updateMany']).toHaveBeenCalledWith({ where: { activityId: 'activity', studentGroupId: '7C', teacherId: TO }, data: { role: 'LEAD' } });
     expect(syncReplacementsInTransaction).toHaveBeenCalledWith(tx, 'school', 'batch');
     expect(items).toEqual([{ kind: 'EXAM', refId: 'e1', wrote: { g: 0, room: 'room', t: [['7A', 'LEAD', null], ['7B', 'ASSISTANT', 'ASSISTANT'], ['7C', 'LEAD', 'ASSISTANT']] } }]);
+  });
+
+  // The planner asks who is free and then writes under this lock: without it, it could name the successor for a sitting at the hour of one given here.
+  it('takes the exam planner’s lock before it locks an exam', async () => {
+    const tx = setup();
+    tx['examInvigilator']!['findMany']!.mockResolvedValue([invigilation(FROM, 'e1', null)]);
+    await write(tx, run({ exams: ['e1'] }));
+    const raw = tx.$executeRaw as unknown as jest.Mock;
+    const locked = raw.mock.calls.findIndex((call) => String((call[0] as readonly string[]).join('')).includes('exam-apply'));
+    expect(locked).toBeGreaterThanOrEqual(0);
+    const rows = tx.$queryRaw as unknown as jest.Mock;
+    expect(raw.mock.invocationCallOrder[locked]!).toBeLessThan(rows.mock.invocationCallOrder[0]!);
   });
 
   it('swaps only the invigilator of an exam with no standing activity', async () => {
