@@ -228,7 +228,7 @@ export function coveringGroups<T extends RecurrenceWindow>(
     if (until(a) !== until(b)) return until(a) < until(b) ? -1 : 1;
     return kindOf(a) < kindOf(b) ? -1 : kindOf(a) > kindOf(b) ? 1 : 0;
   };
-  // A window that ends before it begins runs no week (the API takes it: PATCH startDate and endDate are not held to an order), so it is no half of anything. Left in, it
+  // A window that ends before it begins runs no week (POST and PATCH refuse it now, and a row stored before that may still hold one), so it is no half of anything. Left in, it
   // could be followed by itself or by a ring of such lessons, and the search below would not end: "every step begins later than the one before" holds only for windows that run.
   const runsAWeek = (lesson: T): boolean => !(lesson.startDate && lesson.endDate && lesson.endDate < lesson.startDate);
   const rest = lessons
