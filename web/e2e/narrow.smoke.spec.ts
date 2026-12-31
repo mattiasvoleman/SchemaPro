@@ -17,6 +17,11 @@ const WIDE_FONT = "body, button, input, select { font-family: 'DejaVu Sans Mono'
 /** A subject as long as a school may name one: the stub's own are short, and fit wherever they are put. */
 const LONG_SUBJECT = "Samhällsorienterande ämnen";
 
+// Two helpers below answer a route with what the stub said first: a handler still waiting when the test ends would fail after it (lib/e2e-route-fetch.contract.test.ts).
+test.afterEach(async ({ page }) => {
+  await page.unrouteAll({ behavior: "ignoreErrors" });
+});
+
 async function withLongSubject(page: Page) {
   await page.route(/\/api\/v1\/family\/schedule/, async (route) => {
     const response = await route.fetch();
