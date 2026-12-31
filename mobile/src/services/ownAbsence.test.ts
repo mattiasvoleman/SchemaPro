@@ -210,6 +210,17 @@ describe('sendReport', () => {
       await expect(sendReport(report)).resolves.toEqual({ kind: 'NOT_REGISTERED' });
     });
 
+    it.each([
+      // A whole day in Stockholm, read by a phone on another clock.
+      ['the same day, reading otherwise', '2026-10-13T22:00:00.000Z', '2026-10-14T22:00:00.000Z'],
+      ['part of the same day', '2026-10-14T08:00:00.000Z', '2026-10-14T12:00:00.000Z'],
+      ['the day after', '2026-10-15T00:00:00.000Z', '2026-10-16T00:00:00.000Z'],
+    ])('says nobody knows where the list has an absence on %s', async (_what, startsAt, endsAt) => {
+      fail();
+      fetchMock.mockResolvedValueOnce(answer(200, [absence({ startsAt, endsAt })]));
+      await expect(sendReport(report)).resolves.toEqual({ kind: 'UNKNOWN' });
+    });
+
     it('says nobody knows where the list cannot be read either', async () => {
       fail();
       fetchMock.mockRejectedValueOnce(new TypeError('Network request failed'));

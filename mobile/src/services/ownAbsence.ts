@@ -15,7 +15,7 @@ import type { Locale, MessageKey } from '../i18n';
  *
  * NEVER "SENT" WITHOUT AN ANSWER. A request that got none (or a 5xx) may or
  * may not have been taken, so the list is read and says which; when it cannot
- * be read either, the reader is told that nobody knows.
+ * be read either, or cannot say, the reader is told that nobody knows.
  */
 
 export type AbsencePhase = 'PLANNED' | 'ONGOING' | 'ENDED' | 'WITHDRAWN';
@@ -216,8 +216,12 @@ export async function sendReport(report: SickReport): Promise<ReportOutcome> {
     if (refused) return reportRefused(refused);
     const list = await fetchOwnAbsences(userId).catch(() => null);
     if (list === null) return { kind: 'UNKNOWN' };
-    const taken = list.some((absence) => absence.status === 'ACTIVE' && sameFields(fieldsOfAbsence(absence), report));
-    return { kind: taken ? 'REGISTERED' : 'NOT_REGISTERED' };
+    const active = list.filter((absence) => absence.status === 'ACTIVE').map(fieldsOfAbsence);
+    if (active.some((fields) => sameFields(fields, report))) return { kind: 'REGISTERED' };
+    // The list is read on the phone's clock and the report's days are the school's. Where the two differ, the report's
+    // own row may read as another period, so a row on the same days, or the day beside them, says nothing either way.
+    const near = active.some((fields) => fields.from <= shiftDate(report.to, 1) && fields.to >= shiftDate(report.from, -1));
+    return { kind: near ? 'UNKNOWN' : 'NOT_REGISTERED' };
   }
 }
 
