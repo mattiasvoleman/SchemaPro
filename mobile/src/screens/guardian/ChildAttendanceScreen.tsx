@@ -18,6 +18,7 @@ import {
   type ChildAttendance,
 } from '../../services/childAttendance';
 import type { ChildRow } from '../../types';
+import { nameAmong } from '../../utils/childName';
 
 /*
  * One child's attendance for the guardian, opened from the Barn tab when the
@@ -142,7 +143,7 @@ export function ChildAttendanceScreen(): React.JSX.Element {
                   style={[styles.chip, child.id === shown.id && styles.chipActive]}
                 >
                   <Text style={[styles.chipText, child.id === shown.id && styles.chipTextActive]}>
-                    {children.some((other) => other.id !== child.id && other.firstName === child.firstName) ? `${child.firstName} ${child.lastName}` : child.firstName}
+                    {nameAmong(child, children)}
                   </Text>
                 </TouchableOpacity>
               ))}
@@ -170,7 +171,7 @@ export function ChildAttendanceScreen(): React.JSX.Element {
           ) : answer.kind === 'NO_CHILD' || shown === undefined ? (
             <Notice title={t('childAttendance.noChildren.title')} body={t('childAttendance.noChildren.body')} />
           ) : (
-            <Answer key={shown.id} view={answer.view} name={shown.firstName} />
+            <Answer key={shown.id} view={answer.view} name={nameAmong(shown, children)} />
           )}
           <View style={styles.footerSpace} />
         </Column>

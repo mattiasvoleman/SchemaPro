@@ -19,6 +19,7 @@ import { useLeavePolicy } from "@/lib/leave-policy-queries";
 import { LEAVE_STATUS_VARIANT } from "@/lib/status-variants";
 import type { AbsenceReport, AbsenceReportType, LeaveContact, LeavePolicy, LeaveRequest, MySchool } from "@/lib/types";
 import { toDateString } from "@/lib/utils";
+import { nameAmong } from "@/lib/child-name";
 import { Page } from "@/components/layout/page";
 import { PageHeader } from "@/components/layout/page-header";
 import { DialogLoadBoundary } from "@/components/schedule/dialog-load-boundary";
@@ -538,8 +539,8 @@ export default function GuardianPage() {
           <div className="empty:hidden lg:col-span-2">
             <Suspense fallback={null}>
               <FamilyComing
-                childList={activeChildren.filter((child) => !child.ofAge)}
-                ofAgeNames={activeChildren.filter((child) => child.ofAge).map((child) => child.firstName)}
+                childList={activeChildren.filter((child) => !child.ofAge).map((child) => ({ id: child.id, name: nameAmong(child, activeChildren) }))}
+                ofAgeNames={activeChildren.filter((child) => child.ofAge).map((child) => nameAmong(child, activeChildren))}
               />
             </Suspense>
           </div>

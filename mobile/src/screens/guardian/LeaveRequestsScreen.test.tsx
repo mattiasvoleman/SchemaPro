@@ -226,9 +226,17 @@ describe('a child of age', () => {
     jest.mocked(fetchChildren).mockResolvedValue([OLIVER, ELLA]);
     tree = await render();
     expect(hasText(tree, sv('leave.childrenOfAge', { names: 'Oliver' }))).toBe(true);
-    expect(buttonsLabelled(tree, 'Oliver Svensson')).toHaveLength(0);
-    expect(hasText(tree, 'Oliver Svensson')).toBe(false);
+    expect(buttonsLabelled(tree, 'Oliver')).toHaveLength(0);
+    expect(hasText(tree, 'Oliver')).toBe(false);
+    expect(hasText(tree, 'Ella')).toBe(true);
+  });
+
+  it('is named in full, like the child in the form, where the two have the same first name', async () => {
+    jest.mocked(fetchChildren).mockResolvedValue([{ ...OLIVER, firstName: 'Ella', lastName: 'Berg' }, ELLA]);
+    tree = await render();
+    expect(hasText(tree, sv('leave.childrenOfAge', { names: 'Ella Berg' }))).toBe(true);
     expect(hasText(tree, 'Ella Svensson')).toBe(true);
+    expect(hasText(tree, 'Ella')).toBe(false);
   });
 });
 

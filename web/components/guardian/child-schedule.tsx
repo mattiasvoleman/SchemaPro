@@ -31,6 +31,7 @@ import {
   type FamilyDay,
   type FamilyEntry,
 } from "@/lib/family-schedule";
+import { nameAmong, type NamedChild } from "@/lib/child-name";
 import { useFamilySchedule } from "@/lib/guardian-schedule-queries";
 import { sheetFromFamily } from "@/lib/print-sheet";
 import { PrintWeekButton } from "@/components/timetable-sheet/print-week-button";
@@ -42,10 +43,7 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { cn } from "@/lib/utils";
 
-export interface ChildScheduleChild {
-  id: string;
-  firstName: string;
-}
+export type ChildScheduleChild = NamedChild;
 
 type View = "today" | "week";
 
@@ -166,7 +164,7 @@ export function ChildSchedule({ childList, school = "" }: { childList: ChildSche
   return (
     <SectionCard
       id="child-schedule"
-      title={t("title", { name: selected.firstName })}
+      title={t("title", { name: nameAmong(selected, childList) })}
       description={t("body")}
       action={
         // The app's segmented toggle (groups, staffing, cover): pill Tabs
@@ -199,7 +197,7 @@ export function ChildSchedule({ childList, school = "" }: { childList: ChildSche
               aria-pressed={child.id === selected.id}
               onClick={() => setChildId(child.id)}
             >
-              {child.firstName}
+              {nameAmong(child, childList)}
             </Button>
           ))}
         </div>

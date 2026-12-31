@@ -88,8 +88,8 @@ vi.mock("@/components/guardian/child-schedule", () => ({
 }));
 // Kommande, its own lazy file with its own test (components/coming/family-coming-card.test.tsx); it asks the gateway itself.
 vi.mock("@/components/coming/family-coming-card", () => ({
-  FamilyComingCard: ({ childList, ofAgeNames }: { childList: { id: string }[]; ofAgeNames?: string[] }) => (
-    <p>coming {childList.map((child) => child.id).join(",")} of-age {(ofAgeNames ?? []).join(",")}</p>
+  FamilyComingCard: ({ childList, ofAgeNames }: { childList: { id: string; name: string }[]; ofAgeNames?: string[] }) => (
+    <p data-names={childList.map((child) => child.name).join("|")}>coming {childList.map((child) => child.id).join(",")} of-age {(ofAgeNames ?? []).join(",")}</p>
   ),
 }));
 vi.mock("sonner", () => ({ toast: { success: vi.fn(), error: vi.fn() } }));
@@ -482,6 +482,17 @@ describe("the guardian's Kommande card", () => {
     const after = (first: Node, second: Node) => Boolean(first.compareDocumentPosition(second) & Node.DOCUMENT_POSITION_FOLLOWING);
     expect(after(document.getElementById("absence-reports")!, card)).toBe(true);
     expect(after(card, document.getElementById("leave-request")!)).toBe(true);
+  });
+
+  it("names two children with the same first name in full, also one who is of age, and the others by the first name", async () => {
+    state.children = [
+      { linkId: "l-1", id: "c-1", firstName: "Alva", lastName: "Elev", isActive: true, studentGroupId: "g-7a" },
+      { linkId: "l-2", id: "c-2", firstName: "Alva", lastName: "Nord", isActive: true, studentGroupId: "g-7a", ofAge: true },
+      { linkId: "l-3", id: "c-3", firstName: "Bo", lastName: "Elev", isActive: true, studentGroupId: "g-7a" },
+    ];
+    render(<GuardianPage />);
+    const card = await screen.findByText("coming c-1,c-3 of-age Alva Nord");
+    expect(card).toHaveAttribute("data-names", "Alva Elev|Bo");
   });
 
   it("is not there for another role", async () => {

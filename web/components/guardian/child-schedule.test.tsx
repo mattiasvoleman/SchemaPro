@@ -99,7 +99,7 @@ const week = (studentId: string, firstName: string, from = "2026-10-19"): Family
 
 const param = (path: string, name: string) => new URLSearchParams(path.split("?")[1]).get(name);
 
-function renderCard(childList = [{ id: ALVA, firstName: "Alva" }, { id: BO, firstName: "Bo" }], gcTime?: number) {
+function renderCard(childList = [{ id: ALVA, firstName: "Alva", lastName: "Ek" }, { id: BO, firstName: "Bo", lastName: "Ek" }], gcTime?: number) {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false, ...(gcTime === undefined ? {} : { gcTime }) } } });
   return render(
     <QueryClientProvider client={client}>
@@ -258,8 +258,19 @@ describe("the guardian's Schema card", () => {
     expect(await screen.findByText("Matematik Bo")).toBeInTheDocument();
   });
 
+  it("names two children with the same first name in full, in the choice and in the title", async () => {
+    renderCard([
+      { id: ALVA, firstName: "Alva", lastName: "Ek" },
+      { id: BO, firstName: "Alva", lastName: "Berg" },
+    ]);
+    await screen.findByText("Matematik Alva");
+    const choice = screen.getByRole("group", { name: "guardian.schedule.childLabel" });
+    expect(Array.from(choice.querySelectorAll("button"), (button) => button.textContent)).toEqual(["Alva Ek", "Alva Berg"]);
+    expect(screen.getByText("guardian.schedule.title(Alva Ek)")).toBeInTheDocument();
+  });
+
   it("offers no child switch for one child", async () => {
-    renderCard([{ id: ALVA, firstName: "Alva" }]);
+    renderCard([{ id: ALVA, firstName: "Alva", lastName: "Ek" }]);
     await screen.findByText("Matematik Alva");
     expect(screen.queryByRole("group", { name: "guardian.schedule.childLabel" })).not.toBeInTheDocument();
   });
@@ -305,7 +316,7 @@ describe("the guardian's Schema card", () => {
         ? Promise.resolve({ week: { from: "2026-10-19", to: "2026-10-25" }, validity: [] })
         : read(path);
     const user = userEvent.setup();
-    renderCard([{ id: ALVA, firstName: "Alva" }]);
+    renderCard([{ id: ALVA, firstName: "Alva", lastName: "Ek" }]);
     await user.click(await screen.findByRole("button", { name: "printWeek.print" }));
     await waitFor(() => expect(print).toHaveBeenCalledTimes(1));
     // Only the validity was asked anew: the week is the one the card had read (and the read log recorded).

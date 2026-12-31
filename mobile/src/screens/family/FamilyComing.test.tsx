@@ -450,4 +450,15 @@ describe('the guardian’s schedule screen', () => {
     expect(read.mock.calls).toEqual([['ella', null]]);
     await act(async () => tree.unmount());
   });
+
+  it('names two children with the same first name in full: on the chips, over the list and where the child is of age', async () => {
+    jest.mocked(fetchChildren).mockResolvedValue([ELLA, { ...LIAM, firstName: 'Ella', lastName: 'Berg' }]);
+    const tree = await draw(<ChildScheduleScreen />);
+    await press(tree, t('coming.title'));
+    expect(texts(tree)).toContain(t('coming.titleFor', { name: 'Ella Nord' }));
+    await press(tree, 'Ella Berg');
+    expect(texts(tree)).toContain(t('childSchedule.title', { name: 'Ella Berg' }));
+    expect(texts(tree)).toContain(t('coming.ofAge', { name: 'Ella Berg' }));
+    await act(async () => tree.unmount());
+  });
 });

@@ -70,8 +70,8 @@ function renderCard(props: React.ComponentProps<typeof FamilyComingCard>, client
   );
 }
 
-const alva = { id: ALVA, firstName: "Alva" };
-const bo = { id: BO, firstName: "Bo" };
+const alva = { id: ALVA, name: "Alva" };
+const bo = { id: BO, name: "Bo" };
 const seven = Array.from({ length: 7 }, (_, index) => item(`a${index + 1}`, `2026-10-${22 + index}`));
 
 beforeEach(() => {
