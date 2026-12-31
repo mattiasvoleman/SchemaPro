@@ -120,7 +120,7 @@ export function PrintWeekButton({ build, disabled = false }: { build: () => Shee
           if (!blocked) void start();
         }}
         aria-disabled={blocked}
-        className={cn("h-auto min-h-8 max-w-full whitespace-normal print:hidden", blocked && "cursor-not-allowed opacity-50")}
+        className={cn("h-auto min-h-8 max-w-full whitespace-normal py-1 print:hidden", blocked && "cursor-not-allowed opacity-50")}
       >
         <Printer aria-hidden="true" />
         {preparing ? t("preparing") : t("print")}

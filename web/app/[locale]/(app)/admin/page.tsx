@@ -148,7 +148,7 @@ export default async function AdminDashboardPage() {
             draws. The school day's are not steps, and are not numbered. */}
         <Tiles className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
           {actions.map((action, index) => (
-            <li key={action.href} className="min-w-0">
+            <li key={action.href}>
               <Link
                 href={action.href}
                 className="group block h-full rounded-lg ring-offset-background focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2"

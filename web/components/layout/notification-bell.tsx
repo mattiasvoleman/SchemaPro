@@ -121,36 +121,34 @@ export function NotificationBell() {
             </DropdownMenuItem>
           ) : null}
         </div>
-        <div className="max-h-96 overflow-y-auto">
-          {(notifications ?? []).length === 0 ? (
-            <p className="px-3 py-6 text-center text-sm text-muted-foreground">
-              {t("empty")}
-            </p>
-          ) : (
-            (notifications ?? []).map((entry) => (
-              <DropdownMenuItem
-                key={entry.id}
-                onSelect={(event) => {
-                  // A notice with a page to go to closes the menu and goes there; the rest stay to be read.
-                  const href = noticeHref(entry, profile.role, profile.teaches);
-                  if (href) router.push(href);
-                  else event.preventDefault();
-                }}
-                className={cn(
-                  "block rounded-none border-b px-3 py-2.5 text-sm last:border-b-0",
-                  entry.readAt === null && "bg-accent/40",
-                )}
-              >
-                {/* Unread said in words and in weight, not by the tint alone. */}
-                {entry.readAt === null ? <span className="sr-only">{t("unreadMarker")}</span> : null}
-                <p className={entry.readAt === null ? "font-medium" : undefined}>{render(entry)}</p>
-                <p className="mt-0.5 text-xs text-muted-foreground">
-                  {new Date(entry.createdAt).toLocaleString()}
-                </p>
-              </DropdownMenuItem>
-            ))
-          )}
-        </div>
+        {(notifications ?? []).length === 0 ? (
+          <p className="px-3 py-6 text-center text-sm text-muted-foreground">
+            {t("empty")}
+          </p>
+        ) : (
+          (notifications ?? []).map((entry) => (
+            <DropdownMenuItem
+              key={entry.id}
+              onSelect={(event) => {
+                // A notice with a page to go to closes the menu and goes there; the rest stay to be read.
+                const href = noticeHref(entry, profile.role, profile.teaches);
+                if (href) router.push(href);
+                else event.preventDefault();
+              }}
+              className={cn(
+                "block rounded-none border-b px-3 py-2.5 text-sm last:border-b-0",
+                entry.readAt === null && "bg-accent/40",
+              )}
+            >
+              {/* Unread said in words and in weight, not by the tint alone. */}
+              {entry.readAt === null ? <span className="sr-only">{t("unreadMarker")}</span> : null}
+              <p className={entry.readAt === null ? "font-medium" : undefined}>{render(entry)}</p>
+              <p className="mt-0.5 text-xs text-muted-foreground">
+                {new Date(entry.createdAt).toLocaleString()}
+              </p>
+            </DropdownMenuItem>
+          ))
+        )}
         {/* What leaves SchemaPro as e-mail and push, chosen per type. The
             shell already carries next-intl's Link, so this costs no module;
             no icon, because every route pays for what the bell carries. A

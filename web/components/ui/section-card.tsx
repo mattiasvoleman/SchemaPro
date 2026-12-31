@@ -59,7 +59,7 @@ export function SectionCard({
           <Heading
             id={titleId}
             className={cn(
-              // A word wider than a narrow phone with large text is hyphenated or broken: "Ledighetsansökningar" widened the guardian's page.
+              // A long word may be hyphenated or broken where its line ends, mostly on a narrow phone with large text: "Ledighetsansökningar" widened the guardian's page.
               "hyphens-auto font-semibold [overflow-wrap:anywhere]",
               headingLevel === 3 ? "text-sm" : "text-base",
               Icon && "flex items-center gap-2",
@@ -72,7 +72,7 @@ export function SectionCard({
             <div className={cn("text-sm text-muted-foreground", descriptionClassName)}>{description}</div>
           ) : null}
         </div>
-        {action ? <div className="flex shrink-0 flex-wrap items-center gap-2">{action}</div> : null}
+        {action ? <div className="flex max-w-full shrink-0 flex-wrap items-center gap-2">{action}</div> : null}
       </div>
       {children}
       {footer ? <div className="flex justify-end gap-2 border-t pt-3">{footer}</div> : null}

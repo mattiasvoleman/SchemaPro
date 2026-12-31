@@ -80,7 +80,7 @@ function EntryRow({ entry, lunch }: { entry: FamilyEntry; lunch: string }) {
     return (
       <li className="flex flex-wrap gap-x-3 rounded-md bg-muted/50 px-3 py-1.5 text-sm text-muted-foreground">
         {time}
-        <span className="min-w-0 break-words">{entry.kind === "LUNCH" ? lunch : entry.name}</span>
+        <span className="min-w-0 flex-1 basis-32 break-words">{entry.kind === "LUNCH" ? lunch : entry.name}</span>
       </li>
     );
   }
@@ -90,7 +90,7 @@ function EntryRow({ entry, lunch }: { entry: FamilyEntry; lunch: string }) {
   return (
     <li className="flex flex-wrap gap-x-3 rounded-md border px-3 py-2 text-sm">
       {time}
-      {/* Beside the time, or under it where the two do not fit: a narrow phone with large text. */}
+      {/* Beside the time, or under it where less than 8rem is left for it: a narrow phone, and at larger text sizes a wider one too. */}
       <span className="min-w-0 flex-1 basis-32 break-words">
         <span className="flex flex-wrap items-center gap-2">
           <span
@@ -98,7 +98,7 @@ function EntryRow({ entry, lunch }: { entry: FamilyEntry; lunch: string }) {
             className="inline-block size-2.5 shrink-0 rounded-full"
             style={{ backgroundColor: lesson.subjectColor ?? "hsl(var(--primary))" }}
           />
-          <span className={cn("font-medium", state === "cancelled" && "line-through text-muted-foreground")}>
+          <span className={cn("min-w-0 font-medium [overflow-wrap:anywhere]", state === "cancelled" && "line-through text-muted-foreground")}>
             {lesson.subject}
           </span>
           {state === "cancelled" ? <Badge variant="destructive">{t("cancelled")}</Badge> : null}
@@ -182,7 +182,7 @@ export function ChildSchedule({ childList, school = "" }: { childList: ChildSche
             }
           }}
         >
-          <TabsList aria-label={t("viewLabel")}>
+          <TabsList aria-label={t("viewLabel")} className="h-auto flex-wrap">
             <TabsTrigger value="today">{t("today")}</TabsTrigger>
             <TabsTrigger value="week">{t("week")}</TabsTrigger>
           </TabsList>

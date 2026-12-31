@@ -79,7 +79,7 @@ export function DecisionPrintButton({
 
   return (
     <>
-      <Button size="sm" variant="outline" className="h-auto min-h-8 max-w-full whitespace-normal" aria-label={named} disabled={preparing} onClick={() => void start()}>
+      <Button size="sm" variant="outline" className="h-auto min-h-8 max-w-full whitespace-normal py-1" aria-label={named} disabled={preparing} onClick={() => void start()}>
         <Printer aria-hidden="true" />
         {t("save")}
       </Button>

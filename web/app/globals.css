@@ -148,10 +148,10 @@
 
 @layer components {
   /*
-   * A menu is never wider than the window: the bell's is 24rem and the account's 14rem, which a phone 320 px wide does not have, at the text size most have or at twice it. The 8 px on each side are
-   * the menu's collisionPadding (components/ui/dropdown-menu.tsx).
+   * A menu is no wider than the window: the bell's is 24rem and the account's 14rem, which a phone 320 px wide does not have, at the text size most have or at twice it. The 8 px on each side are
+   * the menu's collisionPadding (components/ui/dropdown-menu.tsx). :where() gives the rule no weight, so a menu's own max-w class wins. The height is bounded in the same component.
    */
-  [data-radix-popper-content-wrapper] > [role="menu"] {
+  :where([data-radix-popper-content-wrapper] > [role="menu"]) {
     max-width: calc(100vw - 16px);
   }
 }

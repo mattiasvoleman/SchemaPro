@@ -48,10 +48,10 @@ export function PageHeader({ title, subtitle, back, meta, intro, actions }: Page
       <DocumentTitle title={title} />
       <div className="min-w-0">
         {back ? (
-          <Button variant="ghost" size="sm" asChild className="-ml-2 mb-1 h-auto min-h-8 max-w-full whitespace-normal print:hidden">
+          <Button variant="ghost" size="sm" asChild className="-ml-2 mb-1 h-auto min-h-8 max-w-full whitespace-normal py-1 print:hidden">
             <Link href={back.href}>
               <ArrowLeft aria-hidden="true" />
-              <span className="min-w-0 break-words">{back.label}</span>
+              <span className="min-w-0 hyphens-auto break-words">{back.label}</span>
             </Link>
           </Button>
         ) : null}
