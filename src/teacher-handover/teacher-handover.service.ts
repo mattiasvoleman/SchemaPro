@@ -828,6 +828,7 @@ export class TeacherHandoverService {
       select: {
         id: true,
         date: true,
+        movedFromDate: true,
         startsAt: true,
         endsAt: true,
         status: true,

@@ -1,6 +1,7 @@
 import { NotFoundException } from '@nestjs/common';
 import { Prisma, type PrismaClient } from '@prisma/client';
 import { LESSON_NOT_FOUND } from '../common/problems';
+import { PART_DAY } from './moved-from';
 
 /**
  * VEM EN LEKTION GÄLLER, OCH RADERNA SOM BÄR DET (E9, beslutet ~16:45, syskonfelet i #549).
@@ -95,7 +96,7 @@ export async function rewriteAudience(tx: PrismaClient, input: RewriteInput): Pr
   const change = audienceChange(input.before, input.after);
   if (!change.groups && !change.students) return { rows: 0 };
   const when = input.range
-    ? Prisma.sql`AND c."date" >= ${input.range.from}::date AND c."date" <= ${input.range.to}::date`
+    ? Prisma.sql`AND ${PART_DAY} >= ${input.range.from}::date AND ${PART_DAY} <= ${input.range.to}::date`
     : Prisma.empty;
 
   // Hålls först: de kommande planerade raderna av lektionen, i id-ordning. Läses inte, bara låses.

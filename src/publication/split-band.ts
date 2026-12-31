@@ -1,5 +1,6 @@
 import { Prisma, type PrismaClient } from '@prisma/client';
 import { withoutNestedLoops } from '../calendar/lesson-audience';
+import { PART_DAY } from '../calendar/moved-from';
 import type { PublishedMaster } from './published-grundschema';
 import type { LessonRecurrence } from '@prisma/client';
 
@@ -104,7 +105,7 @@ export async function moveBandRows(
   return moveRowsByDays(tx, moves, now);
 }
 
-/** The rows of a lesson in some days (both ends included), given to another lesson. */
+/** The rows of a lesson that some days govern (partDayOf; both ends included), given to another lesson. */
 export interface RowsByDays {
   donorId: string;
   takerId: string;
@@ -126,13 +127,13 @@ export async function moveRowsByDays(tx: PrismaClient, moves: readonly RowsByDay
   return withoutNestedLoops(tx, async () => {
     await tx.$queryRaw(Prisma.sql`
       SELECT c."id" FROM "CalendarLessons" c
-        JOIN (VALUES ${values}) AS m("donor", "taker", "lo", "hi") ON c."masterLessonId" = m."donor" AND c."date" >= m."lo" AND c."date" <= m."hi"
+        JOIN (VALUES ${values}) AS m("donor", "taker", "lo", "hi") ON c."masterLessonId" = m."donor" AND ${PART_DAY} >= m."lo" AND ${PART_DAY} <= m."hi"
        ORDER BY c."id" FOR NO KEY UPDATE OF c
     `);
     return tx.$executeRaw(Prisma.sql`
       UPDATE "CalendarLessons" c SET "masterLessonId" = m."taker", "updatedAt" = ${now}::timestamptz
         FROM (VALUES ${values}) AS m("donor", "taker", "lo", "hi")
-       WHERE c."masterLessonId" = m."donor" AND c."date" >= m."lo" AND c."date" <= m."hi"
+       WHERE c."masterLessonId" = m."donor" AND ${PART_DAY} >= m."lo" AND ${PART_DAY} <= m."hi"
     `);
   });
 }
@@ -157,7 +158,7 @@ export async function lessonsWithRowsOutsideTheirWeeks(tx: PrismaClient, lessons
     SELECT DISTINCT c."masterLessonId" AS "id"
       FROM "CalendarLessons" c
       JOIN (VALUES ${weeks}) AS w("id", "lo", "hi") ON c."masterLessonId" = w."id"
-     WHERE c."date" >= ${carry.from}::date AND c."date" <= ${carry.to}::date AND (c."date" < w."lo" OR c."date" > w."hi")
+     WHERE ${PART_DAY} >= ${carry.from}::date AND ${PART_DAY} <= ${carry.to}::date AND (${PART_DAY} < w."lo" OR ${PART_DAY} > w."hi")
   `);
   return new Set(rows.map((row) => row.id));
 }
@@ -260,7 +261,7 @@ export async function takeBackHalfRows(
   const donorOf = new Map(merged.map((entry) => [entry.half.masterLessonId, entry]));
   const ids = recorded.map((row) => row.id);
   const dated = await tx.$queryRaw<Array<{ id: string; date: string }>>(Prisma.sql`
-    SELECT c."id", c."date"::text AS "date" FROM "CalendarLessons" c WHERE c."id" = ANY(${ids}::uuid[]) ORDER BY c."id" FOR NO KEY UPDATE OF c
+    SELECT c."id", ${PART_DAY}::text AS "date" FROM "CalendarLessons" c WHERE c."id" = ANY(${ids}::uuid[]) ORDER BY c."id" FOR NO KEY UPDATE OF c
   `);
   const dateOf = new Map(dated.map((row) => [row.id, row.date]));
   const moving = recorded.flatMap((row) => {

@@ -1,3 +1,4 @@
+import { schoolDayFor } from '../calendar/moved-from';
 import type { PrismaClient } from '@prisma/client';
 import { reconcilableLessons, standingDays, wouldRemoveOnUpdate, type PredictedRow } from '../calendar/propagate-template';
 import type { SwapLesson, SwapMove } from './swap-types';
@@ -40,7 +41,7 @@ export async function removedCalendarLessons(
 
   const rows = await tx.calendarLesson.findMany({
     where: reconcilableLessons(ids),
-    select: { masterLessonId: true, date: true, movedFromDate: true, movedFromStartsAt: true, movedFromEndsAt: true },
+    select: { masterLessonId: true, date: true, startsAt: true, movedFromDate: true, movedFromStartsAt: true, movedFromEndsAt: true },
   });
   const datesOf = new Map<string, PredictedRow[]>();
   for (const row of rows) {
@@ -53,6 +54,7 @@ export async function removedCalendarLessons(
   // asked in one more statement, and only when a move changes the weekday (a move to another hour of the day moves no row to another day).
   const changesDay = [...new Set(proposals.flatMap((moves) => moves.filter((move) => move.from.dayOfWeek !== move.to.dayOfWeek).map((move) => move.lessonId)))];
   const standing = await standingDays(tx, changesDay, now);
+  const today = await schoolDayFor(tx, rows);
 
   return proposals.map((moves) =>
     moves.reduce((total, move) => {
@@ -74,6 +76,7 @@ export async function removedCalendarLessons(
           timezone,
           now,
           standing.get(move.lessonId),
+          today,
         )
       );
     }, 0),

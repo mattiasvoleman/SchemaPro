@@ -14,7 +14,7 @@ export async function rowsAwaitingPublication(
   tx: PrismaClient,
   school: { schoolId: string; academicYearId: string },
   fromId: string,
-  rows: ReadonlyArray<Pick<DatedRow, 'id' | 'date' | 'status' | 'subjectId' | 'studentGroupId' | 'masterLessonId' | 'teachers'>>,
+  rows: ReadonlyArray<Pick<DatedRow, 'id' | 'date' | 'movedFromDate' | 'status' | 'subjectId' | 'studentGroupId' | 'masterLessonId' | 'teachers'>>,
 ): Promise<Set<string>> {
   if (rows.length === 0 || (await publishModeOf(tx, school.schoolId)) === 'DIRECT') return new Set();
   const published = await publishedTemplates(tx, school.schoolId, school.academicYearId, rows);

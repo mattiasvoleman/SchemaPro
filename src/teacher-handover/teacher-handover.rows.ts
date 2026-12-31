@@ -13,6 +13,8 @@ export type RowRole = 'LEAD' | 'ASSISTANT' | 'SUBSTITUTE';
 export interface DatedRow {
   id: string;
   date: Date;
+  /** The day it was moved from, where it was moved for its date: which publication governs it (partDayOf). */
+  movedFromDate?: Date | null;
   startsAt: Date;
   endsAt: Date;
   status: string;

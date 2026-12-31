@@ -12850,7 +12850,7 @@
         "ROOM": "Salen är upptagen då",
         "GROUP": "Klassen har en annan lektion då",
         "AVAILABILITY": "Läraren, salen eller klassen är inte tillgänglig då",
-        "BREAK": "Tiden ligger i en rast eller ett lov",
+        "BREAK": "Tiden ligger i ett lov eller en stängning",
         "BOOKING": "Salen är bokad då",
         "FRAME": "Tiden ligger utanför stadiets ramtid",
         "LUNCH": "Tiden ligger på klassens lunch",

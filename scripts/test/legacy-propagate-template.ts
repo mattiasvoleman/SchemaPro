@@ -10,7 +10,7 @@
  */
 import { Prisma, type PrismaClient } from '@prisma/client';
 import { timeOfDayInZone, zonedTimeToUtc } from '../../src/common/utils/time';
-import { movedRowUnder, NOT_MOVED, type MarkedRow } from '../../src/calendar/moved-from';
+import { movedRowUnder, NOT_MOVED, schoolDayOf, type MarkedRow } from '../../src/calendar/moved-from';
 import { substituteNotedLessons } from '../../src/lesson-log/substitute-noted';
 import { dayOperationsOf } from '../../src/calendar/lost-day-operations';
 import { PUBLISH_NOTE_ROOM_UNAVAILABLE, PUBLISH_NOTE_TEACHER_UNAVAILABLE } from '../../src/calendar/calendar.service';
@@ -227,6 +227,8 @@ export async function propagateTemplateChangeLegacy(
           cancelCause: closure === 'teacher' ? ('TEACHER_UNAVAILABLE' as const) : ('ROOM_UNAVAILABLE' as const),
         };
 
+  // Passed is the school's day, as the function asks it, and not the day of `options.now`: the probe's worlds give a clock of their own, and their rows lie ahead of the school's.
+  const today = await schoolDayOf(tx);
   for (const calendarLesson of futureLessons) {
     const marked = calendarLesson as MarkedRow;
     const verdict =
@@ -238,6 +240,7 @@ export async function propagateTemplateChangeLegacy(
             {
               timezone,
               now,
+              today,
               roomLeft: before.roomId ?? null,
               ...(publishing
                 ? {

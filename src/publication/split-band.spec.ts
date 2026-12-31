@@ -178,7 +178,7 @@ describe('lessonsWithRowsOutsideTheirWeeks', () => {
     expect(tx.$queryRaw).toHaveBeenCalledTimes(1);
     const statement = tx.$queryRaw.mock.calls[0]![0] as { values: unknown[]; strings: readonly string[] };
     expect(statement.values).toEqual(['a', '0001-01-01', '2026-11-01', 'b', '2026-11-02', '9999-12-31', '2026-10-01', '2027-05-31']);
-    expect(statement.strings.join('?').replace(/\s+/g, ' ')).toContain('(c."date" < w."lo" OR c."date" > w."hi")');
+    expect(statement.strings.join('?').replace(/\s+/g, ' ')).toContain('((CASE WHEN c."movedFromDate" >= (SELECT app.school_today()) THEN c."movedFromDate" ELSE c."date" END) < w."lo" OR (CASE WHEN c."movedFromDate" >= (SELECT app.school_today()) THEN c."movedFromDate" ELSE c."date" END) > w."hi")');
   });
 
   it('asks nothing of no lessons', async () => {

@@ -68,7 +68,8 @@ export interface DayMoveStop {
 }
 
 /**
- * BECOMES_OPEN: a teacher of the lesson is absent at the new time. LEAVES_ABSENCE: the lesson leaves an absence, so what was decided about it for that absence no longer holds.
+ * BECOMES_OPEN: a teacher of the lesson is absent at the new time. LEAVES_ABSENCE: the lesson leaves an absence; what was decided about it for that absence stands (a
+ * vikarie stays on the lesson, and the ordinary teacher comes back when the decision is undone on the cover board).
  * REGULAR_TEACHER_BUSY: a teacher a decision has taken off the lesson has another lesson then, so the decision cannot be undone while it stands there. SUPERVISION: a teacher
  * of the lesson has rastvakt then.
  */
