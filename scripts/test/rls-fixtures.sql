@@ -1758,6 +1758,24 @@ BEGIN
   INSERT INTO "LessonSubstituteNotes" ("schoolId", "calendarLessonId", body) VALUES (m, cl, 'Roller notis');
 END $$;
 
+-- Kommande (20270419090000): the matrix school has one task and a limit of its own, so the role matrix (section 116) has rows to probe.
+DO $$
+DECLARE
+  m uuid;
+BEGIN
+  SELECT id INTO m FROM "Schools" WHERE slug = 'rls-roller-school';
+  IF m IS NULL OR EXISTS (SELECT 1 FROM "ComingTasks" WHERE "schoolId" = m) THEN
+    RETURN;
+  END IF;
+  INSERT INTO "ComingTasks" ("schoolId", "academicYearId", "studentGroupId", "subjectId", kind, title, "dueDate")
+  SELECT g."schoolId", g."academicYearId", g.id, s.id, 'EXAM', 'Roller prov', '2030-09-09'
+    FROM "StudentGroups" g JOIN "Subjects" s ON s."schoolId" = g."schoolId"
+   WHERE g."schoolId" = m
+   ORDER BY g.name, s.name
+   LIMIT 1;
+  INSERT INTO "ComingTaskSettings" ("schoolId", "weeklyLimit") VALUES (m, 2);
+END $$;
+
 -- Flera skolor per inloggning (20261204090000): logins with a row in more
 -- than one school, for sections 240-244. A login with no school named
 -- resolves to the row that took the login first ("loginSince", which the

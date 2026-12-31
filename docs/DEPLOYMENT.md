@@ -9917,6 +9917,26 @@ Revert both, with no handover running (§67.2). What the last step has moved sta
 
 `scripts/test/probe-overlamning-uppdrag.ts`, through the service and a real database, in the `rls` job, and the unit specs of `src/teacher-handover`.
 
+## 68. Coming tests and homework (U1, PR 1)
+
+### 68.1 What it is
+
+A teacher says when a test or a hand-in is, and the pupil and the guardian see it ahead. New: the table `ComingTasks` (a group, a subject, a date, a title, optional details), the school's weekly limit for the warning (`ComingTaskSettings`, 3 when the school has said nothing, off when it is empty), and a date on the lesson log's homework (`LessonLogs.homeworkDueDate`). Staff read and write at `/api/v1/coming`, families read at `/api/v1/family/coming`. No page shows any of it yet.
+
+A guardian is shown nothing of a pupil of age here. The schedule, the homework line of a week, attendance and absence reports are as before.
+
+### 68.2 Migrate before merging
+
+`20270419090000_kommande_prov_och_inlamningar`. Run it **before** the pull request is merged: the new API reads the new column on every lesson-log page. The API before it reads none of the new things and writes `LessonLogs` without the column, so it works unchanged in between.
+
+- It locks `Schools`, `StudentGroups`, `Subjects`, `Users` and `LessonLogs` at once, or none of them, and gives up after 30 s with nothing changed. Prisma then has the migration recorded as failed, and every later `migrate deploy` stops with P3009: run `prisma migrate resolve --rolled-back 20270419090000_kommande_prov_och_inlamningar` before running it again.
+- The new CHECK on `LessonLogs` reads the whole table while the lock is held. Count its rows first (`SELECT count(*) FROM "LessonLogs"`).
+- The index over the homework dates is partial and built inside the migration.
+
+### 68.3 Rollback
+
+Revert the deploy. The tables, the column and the functions stay and nothing older reads them. One write can be refused: on a lesson whose homework was given a date, the older API cannot empty the homework text while keeping the topic (`LessonLogs_due_date_has_homework`, answered 500). `UPDATE "LessonLogs" SET "homeworkDueDate" = NULL WHERE "homeworkDueDate" IS NOT NULL` removes that, and the dates with it.
+
 ## 69. The start page counts the lessons without a register, and Dagsplanering shows them (I1)
 
 ### 69.1 What it is

@@ -16,7 +16,12 @@ import {
   type PutLessonLogDto,
   type PutSubstituteNoteDto,
 } from './dto/lesson-log.dto';
-import { LESSON_NOT_FOUND } from '../common/problems';
+import {
+  LESSON_LOG_DUE_BEFORE_LESSON,
+  LESSON_LOG_DUE_INVALID,
+  LESSON_LOG_DUE_WITHOUT_HOMEWORK,
+  LESSON_NOT_FOUND,
+} from '../common/problems';
 
 /**
  * LEKTIONSLOGG (20261203090000): a lesson's topic and homework, which the
@@ -61,6 +66,8 @@ export type LessonCallerRole = LessonTeacherRole | 'COLLEAGUE' | 'ADMIN';
 export interface LessonLogText {
   topic: string | null;
   homework: string | null;
+  /** The day the homework is due, YYYY-MM-DD (Kommande, 20270419090000); null when none is said. */
+  homeworkDueDate: string | null;
   /** The name of whoever wrote it last; null when that person is gone. */
   writtenBy: string | null;
   updatedAt: string;
@@ -268,7 +275,7 @@ export class LessonLogService {
       const [log, note] = await Promise.all([
         tx.lessonLog.findUnique({
           where: { calendarLessonId: lessonId },
-          select: { topic: true, homework: true, updatedAt: true, writtenBy: WRITER },
+          select: { topic: true, homework: true, homeworkDueDate: true, updatedAt: true, writtenBy: WRITER },
         }),
         may.readNote
           ? tx.lessonSubstituteNote.findUnique({
@@ -312,9 +319,18 @@ export class LessonLogService {
     if (topic !== null && length(topic) > TOPIC_MAX) throw tooLong('topic', TOPIC_MAX);
     if (homework !== null && length(homework) > HOMEWORK_MAX) throw tooLong('homework', HOMEWORK_MAX);
     const basis = basisOf(dto.basis);
+    const due = dto.homeworkDueDate;
+    if (typeof due === 'string') {
+      if (!isRealDay(due)) {
+        throw new BadRequestException({ message: 'homeworkDueDate: ett datum som finns, ÅÅÅÅ-MM-DD.', code: LESSON_LOG_DUE_INVALID });
+      }
+      if (homework === null) {
+        throw new BadRequestException({ message: 'Ett datum ”till” kräver en läxa.', code: LESSON_LOG_DUE_WITHOUT_HOMEWORK });
+      }
+    }
 
     return this.prisma.withRls(user, async (tx) => {
-      const lesson = await tx.calendarLesson.findUnique({ where: { id: lessonId }, select: { id: true } });
+      const lesson = await tx.calendarLesson.findUnique({ where: { id: lessonId }, select: { id: true, date: true } });
       if (!lesson) throw lessonNotFound();
       if (user.role === Role.TEACHER && (await this.teacherRole(tx, lessonId)) === null) {
         throw new ForbiddenException({
@@ -325,7 +341,7 @@ export class LessonLogService {
       await lockLessonText(tx, 'log', lessonId);
       const current = await tx.lessonLog.findUnique({
         where: { calendarLessonId: lessonId },
-        select: { id: true, updatedAt: true },
+        select: { id: true, updatedAt: true, homeworkDueDate: true },
       });
       if (basis !== undefined && (current?.updatedAt.toISOString() ?? null) !== basis) {
         throw new ConflictException({
@@ -333,14 +349,28 @@ export class LessonLogService {
           code: LESSON_LOG_STALE,
         });
       }
+      // A date is judged against the lesson's day only when it is a new one: the saved one may lie before a lesson moved since, and a form sends it back as it read it.
+      const saved = current?.homeworkDueDate ? asDay(current.homeworkDueDate) : null;
+      if (typeof due === 'string' && due !== saved && due < asDay(lesson.date)) {
+        const date = asDay(lesson.date);
+        throw new BadRequestException({
+          message: `Läxan kan inte vara till före lektionens dag, ${date}.`,
+          code: LESSON_LOG_DUE_BEFORE_LESSON,
+          params: { date },
+        });
+      }
       if (topic === null && homework === null) {
         if (current) await tx.lessonLog.delete({ where: { id: current.id } });
         return { log: null };
       }
-      const select = { topic: true, homework: true, updatedAt: true, writtenBy: WRITER } as const;
+      // Absent keeps the date, null removes it, and it goes with the homework text (LessonLogs_due_date_has_homework).
+      // A kept date may lie before a lesson that has been moved since it was set, whether it is left out or sent back.
+      const homeworkDueDate =
+        homework === null ? null : due === undefined ? (current?.homeworkDueDate ?? null) : due === null ? null : dayDate(due);
+      const select = { topic: true, homework: true, homeworkDueDate: true, updatedAt: true, writtenBy: WRITER } as const;
       const row = current
-        ? await tx.lessonLog.update({ where: { id: current.id }, data: { topic, homework }, select })
-        : await tx.lessonLog.create({ data: { schoolId, calendarLessonId: lessonId, topic, homework }, select });
+        ? await tx.lessonLog.update({ where: { id: current.id }, data: { topic, homework, homeworkDueDate }, select })
+        : await tx.lessonLog.create({ data: { schoolId, calendarLessonId: lessonId, topic, homework, homeworkDueDate }, select });
       return { log: this.logText(row) };
     });
   }
@@ -522,10 +552,17 @@ export class LessonLogService {
   private logText(row: {
     topic: string | null;
     homework: string | null;
+    homeworkDueDate?: Date | null;
     updatedAt: Date;
     writtenBy: { firstName: string; lastName: string } | null;
   }): LessonLogText {
-    return { topic: row.topic, homework: row.homework, writtenBy: nameOf(row.writtenBy), updatedAt: row.updatedAt.toISOString() };
+    return {
+      topic: row.topic,
+      homework: row.homework,
+      homeworkDueDate: row.homeworkDueDate ? asDay(row.homeworkDueDate) : null,
+      writtenBy: nameOf(row.writtenBy),
+      updatedAt: row.updatedAt.toISOString(),
+    };
   }
 
   private noteText(row: { body: string; updatedAt: Date; writtenBy: { firstName: string; lastName: string } | null }): SubstituteNoteText {
