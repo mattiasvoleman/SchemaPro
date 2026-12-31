@@ -8322,12 +8322,14 @@
     "gateMore": "och {count} till",
     "gateOpenWeek": "Visa klassens vecka",
     "gateNewTab": "({entry}, öppnas i en ny flik)",
+    "gateOpenDay": "Öppna dagen i Dagsplaneringen",
     "gateUnknown": "Publiceringen har en anmärkning som den här versionen av sidan inte känner till. Ladda om sidan.",
     "gates": {
       "PUB_CALENDAR_REFUSED": "Kalendern tar inte emot publiceringen: databasen vägrade i provkörningen.",
       "PUB_CLASHES": "{count, plural, one {# krock} other {# krockar}} i grundschemat.",
       "PUB_PLACEMENT_CLASHES": "{count, plural, one {# krock} other {# krockar}} mellan en förlagd lektion och en lektion som Generera behåller. Generera vägrar köra tills {count, plural, one {krocken} other {krockarna}} är borta: flytta lektionen eller förläggningen.",
       "PUB_PARKED_CLASHES": "{count, plural, one {# dubbelbokning i kalendern med en parkerad lektion} other {# dubbelbokningar i kalendern med parkerade lektioner}}, som brädet inte visar. Lägg den parkerade lektionen på en ledig tid, eller ta bort den.",
+      "PUB_MOVED_CLASHES": "{count, plural, one {# dubbelbokning i kalendern med ett flyttat pass} other {# dubbelbokningar i kalendern med flyttade pass}}. Flytta passet eller ställ in det i Dagsplaneringen, eller ändra lektionen i schemat.",
       "PUB_OTHER_SCHOOL": "{count, plural, one {# lektion krockar} other {# lektioner krockar}} med huvudmannens andra skolor: en delad lärares lektion där, med restiden, eller en sal som är utlånad eller lånad.",
       "PUB_PARKED": "{count, plural, one {# parkerad lektion ligger} other {# parkerade lektioner ligger}} kvar i kalendern.",
       "PUB_UNPLACED": "{count, plural, one {# timplanspost har} other {# timplansposter har}} färre lektioner eller minuter än planerat.",
@@ -12644,7 +12646,7 @@
     "changeBody": "Beskriv hela provet på nytt. Ett prov som är lagt kan inte ändras; ta bort planeringen först.",
     "name": "Namn",
     "namePlaceholder": "Till exempel Matematik, algebra",
-    "nameHint": "Visas på ersättningslektionen som Prov: och namnet. Högst {max} tecken.",
+    "nameHint": "Visas på ersättningslektionen som Prov: och namnet. Eleverna och vårdnadshavarna ser namnet under Kommande, så skriv inget om enskilda elever. Högst {max} tecken.",
     "subject": "Ämne",
     "subjectHint": "Provets minuter räknas som undervisningstid i det här ämnet.",
     "length": "Längd i minuter",
@@ -13000,6 +13002,7 @@
       "ROOM_NEEDS_APPROVAL": "Salen kräver godkännande och bokas i stället av expeditionen.",
       "SPLIT_MINUTES": "Delarna ska vara minst 15 minuter var och tillsammans lika långa som lektionen.",
       "LESSON_IS_PLACED": "Lektionen är förlagd på timplanen och skrivs om därifrån vid varje Generera. Den ändras av schemaläggaren, på timplansposten.",
+      "NOT_PUBLISHED": "Schemat för den dagen är inte publicerat än. Välj en dag med publicerat schema, eller gör flytten när veckan är publicerad.",
       "DIRECT_REACH_UNANSWERED": "Skolan har ännu inte svarat på frågan om att fortsätta i Direkt, och ändringen når familjerna. En administratör svarar på frågan när hon ändrar något i Schema, och därefter går ändringen att publicera.",
       "UNKNOWN": "Lektionen kan inte ändras av klassläraren."
     },
@@ -14712,6 +14715,19 @@
     "openSection": "Öppna avsnitt {section} i handboken"
   },
   "coming": {
+    "family": {
+      "titleFor": "Kommande för {name}",
+      "description": "Prov, inlämningar, läxor med datum och bokade prov framåt.",
+      "childLabel": "Välj barn",
+      "ofAge": "{count, plural, one {{names} är myndig och ser själv sina prov och läxor. Du ser dem inte här.} other {{names} är myndiga och ser själva sina prov och läxor. Du ser dem inte här.}}",
+      "empty": "Inget inlagt för perioden.",
+      "loading": "Hämtar det kommande …",
+      "loadFailed": "Kommande gick inte att hämta. Försök igen om en stund.",
+      "showAll": "Visa alla ({count, number})",
+      "showFewer": "Visa färre",
+      "showWhole": "Visa hela texten",
+      "showLess": "Visa mindre"
+    },
     "title": "Kommande",
     "subtitleTeacher": "Prov, inlämningar, läxor med datum och bokade prov framåt, för hela skolan.",
     "subtitleAdmin": "Prov, inlämningar, läxor med datum och bokade prov framåt, för hela skolan.",

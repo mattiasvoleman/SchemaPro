@@ -23,6 +23,9 @@ export const GATE_CODES = [
   // A lesson parked by hand keeps the rows it was published with, and the judge, the database's rule and the materialising read placed lessons only: what is laid on their time is a
   // second row in the calendar (parked-clashes.ts). Read on the rows as the publication would leave them.
   'PUB_PARKED_CLASHES',
+  // A pass moved for its day stays where it was put while the grundschema goes on: what the publication lays, or has been laid since, on its time (moved-clashes.ts). Read on the rows as the
+  // publication would leave them.
+  'PUB_MOVED_CLASHES',
   'PUB_OTHER_SCHOOL',
   'PUB_PARKED',
   'PUB_UNPLACED',
@@ -112,6 +115,7 @@ export const GATE_COLUMN: Record<GateCode, keyof GatePolicy | null> = {
   PUB_PLACEMENT_CLASHES: null,
   // A double booking like any other, though only the calendar holds it: it follows the school's choice for clashes.
   PUB_PARKED_CLASHES: 'gateClashes',
+  PUB_MOVED_CLASHES: 'gateClashes',
   // Delade lokaler och lärare: a lesson that meets another school of the
   // huvudman. A column of its own: the school may stop on its own clashes
   // and only be warned about a timetable it cannot change itself.

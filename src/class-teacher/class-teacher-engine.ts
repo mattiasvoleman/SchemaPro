@@ -26,10 +26,12 @@ import { windowOf } from '../common/lunch-window';
 import { requireSchoolId } from '../common/utils/request-context';
 import { datedConflicts, localMinutes, type DatedContext } from './dated-conflicts';
 import { EvaluateScope, placementOf } from './evaluate-scope';
+import { directDayReads, movesToUnpublishedDay } from './published-day';
 import {
   isOccasionKind,
   DIRECT_REACH_UNANSWERED_REASON,
   LESSON_IS_PLACED_REASON,
+  NOT_PUBLISHED_REASON,
   type ChangeKind,
   type ChangeView,
   type ConflictView,
@@ -265,6 +267,7 @@ export class ClassTeacherEngine {
 
     const mode = scope ? await scope.mode(tx, change.schoolId) : await publishModeOf(tx, change.schoolId);
     const conflicts = layerIsDated ? await this.occasionConflicts(tx, change, scope) : await this.templateConflicts(tx, change, mode, scope);
+    if (conflicts === NOT_PUBLISHED_REASON) return { state: 'REFUSED', reason: NOT_PUBLISHED_REASON };
     if (conflicts.length > 0) {
       // The clashes with a draft grundschema are named by kind alone to a teacher (a clash with the calendar is the calendar's, which they read).
       const hidden = options.forTeacher === true && mode === 'DRAFT' && !layerIsDated;
@@ -298,7 +301,8 @@ export class ClassTeacherEngine {
     };
   }
 
-  private async occasionConflicts(tx: PrismaClient, change: ChangeRow, scope?: EvaluateScope): Promise<ConflictView[]> {
+  /** The clashes of a change of one date; NOT_PUBLISHED for a move to a day that has no published schedule to clash with (published-day.ts). */
+  private async occasionConflicts(tx: PrismaClient, change: ChangeRow, scope?: EvaluateScope): Promise<ConflictView[] | typeof NOT_PUBLISHED_REASON> {
     if (change.kind === 'OCCASION_CANCEL' || !change.calendarLessonId) return [];
     const lesson = scope
       ? await scope.occasion(tx, change.calendarLessonId)
@@ -307,6 +311,7 @@ export class ClassTeacherEngine {
           select: {
             id: true,
             date: true,
+            movedFromDate: true,
             startsAt: true,
             endsAt: true,
             roomId: true,
@@ -321,6 +326,22 @@ export class ClassTeacherEngine {
     if (!lesson) return [];
     const schoolId = requireSchoolFrom(change);
     const timezone = scope ? await scope.timezone(tx, schoolId) : await schoolTimezone(tx, schoolId);
+    if (change.kind === 'OCCASION_MOVE' && change.targetDate && change.targetStart && change.targetEnd) {
+      const unpublished = await movesToUnpublishedDay(
+        {
+          schoolId,
+          academicYearId: lesson.studentGroup.academicYearId,
+          studentGroupId: lesson.studentGroupId,
+          date: lesson.date,
+          movedFromDate: lesson.movedFromDate,
+          targetDate: change.targetDate,
+          targetStart: change.targetStart,
+          targetEnd: change.targetEnd,
+        },
+        scope ? scope.dayReads(tx, timezone) : directDayReads(tx, timezone),
+      );
+      if (unpublished) return NOT_PUBLISHED_REASON;
+    }
     const { date, startsAt, endsAt, roomId } = placementOf(change, lesson, timezone);
     const context = scope ? await scope.datedContext(tx, lesson.studentGroup.academicYearId) : await this.datedContext(tx, lesson.studentGroup.academicYearId);
     return datedConflicts(

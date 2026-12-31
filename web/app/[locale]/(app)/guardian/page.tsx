@@ -69,6 +69,17 @@ const ChildSchedule = lazy(() =>
 );
 
 /*
+ * "Kommande": each child's tests, hand-ins, homework and booked exams ahead. Lazy with the same fallback as the cards above.
+ */
+type FamilyComingProps = React.ComponentProps<typeof import("@/components/coming/family-coming-card").FamilyComingCard>;
+const FamilyComing = lazy<React.ComponentType<FamilyComingProps>>(() =>
+  import("@/components/coming/family-coming-card").then(
+    (module) => ({ default: module.FamilyComingCard }),
+    () => ({ default: () => null }),
+  ),
+);
+
+/*
  * Flera skolor per inloggning: the children at the guardian's other schools,
  * with the button that switches there. Only a guardian with another school
  * fetches it, and a chunk that does not arrive renders nothing: the
@@ -518,6 +529,21 @@ export default function GuardianPage() {
           )}
           <PurgedNotice kind="ABSENCE_REPORTS" />
         </SectionCard>
+
+        {/*
+          Below the absence report and what was reported, which are what a morning is about, and across both columns on a wide screen.
+          A boundary of its own. A child of age is named and not offered.
+        */}
+        {profile.role === "GUARDIAN" && activeChildren.length > 0 ? (
+          <div className="empty:hidden lg:col-span-2">
+            <Suspense fallback={null}>
+              <FamilyComing
+                childList={activeChildren.filter((child) => !child.ofAge)}
+                ofAgeNames={activeChildren.filter((child) => child.ofAge).map((child) => child.firstName)}
+              />
+            </Suspense>
+          </div>
+        ) : null}
 
         {/* The report form's link lands here: clear of the sticky header. */}
         <SectionCard id="leave-request" className="scroll-mt-20" title={t("leaveTitle")} description={t("leaveBody")}>

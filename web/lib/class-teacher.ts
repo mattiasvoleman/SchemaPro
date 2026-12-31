@@ -70,11 +70,14 @@ export { LESSON_IS_PLACED };
  */
 export const DIRECT_REACH_UNANSWERED_REASON = "DIRECT_REACH_UNANSWERED";
 
-/** Why a lesson is not the klasslärare's to change: the frame's reasons, and the two the gateway adds. */
-export type RefusalReason = FrameReason | typeof LESSON_IS_PLACED | typeof DIRECT_REACH_UNANSWERED_REASON;
+/** The third reason the gateway adds (NOT_PUBLISHED_REASON): a move of one date to a day whose schedule is not published yet. */
+export const NOT_PUBLISHED_REASON = "NOT_PUBLISHED";
+
+/** Why a lesson is not the klasslärare's to change: the frame's reasons, and the three the gateway adds. */
+export type RefusalReason = FrameReason | typeof LESSON_IS_PLACED | typeof DIRECT_REACH_UNANSWERED_REASON | typeof NOT_PUBLISHED_REASON;
 
 export function isRefusalReason(value: unknown): value is RefusalReason {
-  return value === LESSON_IS_PLACED || value === DIRECT_REACH_UNANSWERED_REASON || isFrameReason(value);
+  return value === LESSON_IS_PLACED || value === DIRECT_REACH_UNANSWERED_REASON || value === NOT_PUBLISHED_REASON || isFrameReason(value);
 }
 
 export const CHANGE_KINDS = ["OCCASION_MOVE", "OCCASION_CANCEL", "OCCASION_ROOM", "TEMPLATE_MOVE", "TEMPLATE_SPLIT"] as const;

@@ -10499,7 +10499,17 @@
       samma dag och tid (samma lärare, sal eller elever), nämner kontrollen det
       med antalet dagar och den första: lägg den parkerade lektionen på en ledig
       tid eller ta bort den. Den kontrollen varnar eller stoppar efter samma val
-      som krockarna. Förläggningar (4.2) som krockar med en lektion i
+      som krockarna. Ett pass som flyttats för sin dag
+      (<a href="#flytta-lektion">Flytta en lektion för en dag</a>) står kvar dit
+      det flyttades också när grundschemat ändras. Möter det en annan lektion i
+      kalendern (samma lärare, sal eller elever), nämner kontrollen det med
+      antalet dagar och den första, och en länk till den dagen i
+      Dagsplaneringen: flytta passet igen eller ställ in det, eller ändra den
+      andra lektionen. En vikarie räknas som
+      upptagen lärare, och en bytt sal eller en vikarie för en dag frågas det
+      inte om utan att passet har flyttats. Den kontrollen varnar eller stoppar
+      också efter valet för krockar, även om krocken fanns redan före
+      publiceringen. Förläggningar (4.2) som krockar med en lektion i
       grundschemat som Generera behåller nämns som upplysning: publiceringen
       stoppas inte, men Generera vägrar köra tills krocken är borta. Varje
       kontroll visar upp till 20 av de lektioner eller dagar den gäller.
@@ -10737,9 +10747,10 @@
     den lektionen, om den ligger exakt där, i samma vecka och har samma ämne,
     klasser och elever. Passet är då den lektionens vanliga pass och räknas inte
     längre som flyttat. Går inte det heller tas passet, publiceringen säger vad
-    som går förlorat och lektionen läggs ut på sin egen plats. Publiceringen
-    säger inte om ett pass som följt med krockar med en ny lektion för läraren
-    eller i salen: titta i Dagsplaneringen den dagen.
+    som går förlorat och lektionen läggs ut på sin egen plats. Skulle ett
+    medföljande pass krocka med en annan lektion säger kontrollen före
+    publicering det
+    (<a href="#s56">5.6</a>).
   </p>
   <h4>Kassera och fyll på</h4>
   <p>
@@ -12452,8 +12463,13 @@
     En lärare lägger in prov och inlämningar för de grupper och ämnen läraren
     undervisar i, en klasslärare för sin klass alla ämnen, och den som ändrar
     drift för alla. Datumet kan tidigast vara i dag. En uppgift tas bort bara
-    samma dag som den lades in; senare markeras den som utgången. Eleverna och
-    vårdnadshavarna har ingen egen sida för Kommande ännu.
+    samma dag som den lades in; senare markeras den som utgången.
+  </p>
+  <p>
+    Eleven ser sina gruppers prov, inlämningar, läxor med datum och bokade prov
+    på sin startsida, och vårdnadshavaren varje barns på
+    <span class="path">Mina barn</span>, utan lärarens namn. För en myndig elev
+    ser vårdnadshavaren ingenting under Kommande; eleven ser sina egna.
   </p>
   <p>
     Den som lägger in ett prov eller en inlämning får veta om någon elev i
@@ -13271,7 +13287,16 @@
       som redan varit, har en vikarie, är inställd eller har närvaro registrerad. Försöker klassläraren
       ändå får hen ett besked som säger vilket av skälen det är. När läsåret är slut ändras inget i dess
       klasser längre (klassläraren får inte klassen i sin lista, och databasen nekar ändringen), och en
-      ny tid för ett datum måste ligga i klassens läsår och inte ha börjat.</li>
+      ny tid för ett datum måste ligga i klassens läsår och inte ha börjat. Till en annan dag går en
+      lektion dessutom bara om den dagens schema är publicerat: en dag utan schema har inget att krocka
+      med, och publiceringen skulle sedan lägga dagens lektioner bredvid den flyttade. Flytta inom de
+      publicerade veckorna, eller vänta tills veckan är publicerad. Ett lov sägs som lov. Att flytta
+      tillbaka en lektion till dagen den kom ifrån stoppas aldrig av den här regeln, men en dag som
+      har varit, ett lov och en stängd tid nekar som vanligt. En temadag, då lektionerna är inställda,
+      räknas som publicerad. En veckodag då ingen klass i skolan har någon lektion i grundschemat räknas
+      däremot inte, eftersom det inte finns någon publicerad lektion att gå efter. Ett sparat utkast mot
+      en dag utan schema går att ge en ny dag eller slänga, men inte att spara om med bara en ny
+      anteckning.</li>
     <li><strong>Ändringarna är utkast.</strong> Det klassläraren gör ändrar inte schemat. Det
       hamnar som ett <em>utkast</em> för klassen, och först när det publiceras går det till schemat:
       en ställd-in lektion ställs in och klassen får besked, en flyttad lektion flyttas med en notis, en

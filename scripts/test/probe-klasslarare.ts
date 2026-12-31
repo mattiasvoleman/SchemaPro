@@ -219,6 +219,24 @@ export async function klasslarareChecks(owner: Client, api: PrismaService, marke
   const lMon = await dated(mMon, matte, g4a, sal1, karin, monday, '08:30', '09:30');
   const lThu = await dated(mThu, svenska, g4a, sal1, karin, thursday, '09:00', '10:00');
   const lTue4b = await dated(mTue4b, matte, g4b, sal2, lars, tuesday, '10:00', '10:30');
+  // A move of one date goes only to a day the published calendar holds (M25, published-day.ts), and the lessons above are laid by hand, one date at a time. A group of its own has a short
+  // lesson early on every weekday of the weeks the checks move in (the publication-budget checks go a week further for each draft, past a year of weeks): it shares no pupil, teacher or
+  // room with anybody, so it is nobody's clash. (kl-ä) asks about days past these weeks, which must still lie in the school year.
+  const PUBLISHED_WEEKS = 56;
+  const g9z = (await one<{ id: string }>(`INSERT INTO "StudentGroups" ("schoolId", "academicYearId", name, kind, "updatedAt") VALUES ($1, $2, '9Z', 'TEACHING_GROUP', now()) RETURNING id`, [s, year])).id;
+  await owner.query(
+    `INSERT INTO "MasterLessons" ("schoolId", "academicYearId", "subjectId", "studentGroupId", "dayOfWeek", "startTime", "endTime", "updatedAt")
+     SELECT $1, $2, $3, $4, weekday, '06:00', '06:10', now() FROM generate_series(1, 5) AS weekday`,
+    [s, year, matte, g9z],
+  );
+  await owner.query(
+    `INSERT INTO "CalendarLessons" ("schoolId", "masterLessonId", "subjectId", "studentGroupId", date, "startsAt", "endsAt", "updatedAt")
+     SELECT m."schoolId", m.id, m."subjectId", m."studentGroupId", day, (day + m."startTime") AT TIME ZONE 'Europe/Stockholm', (day + m."endTime") AT TIME ZONE 'Europe/Stockholm', now()
+       FROM "MasterLessons" m
+       JOIN (SELECT $2::date + n AS day FROM generate_series(0, $3::int) AS n) AS days ON extract(isodow FROM day) = m."dayOfWeek"
+      WHERE m."studentGroupId" = $1`,
+    [g9z, monday, PUBLISHED_WEEKS * 7 - 1],
+  );
   await owner.query(
     `INSERT INTO "ClassTeacherOpenTimes" ("schoolId", "academicYearId", "dayOfWeek", "startTime", "endTime") SELECT $1, $2, d, '08:00', '12:00' FROM generate_series(1, 4) d`,
     [s, year],
@@ -2231,5 +2249,106 @@ export async function klasslarareChecks(owner: Client, api: PrismaService, marke
     await masters.update(series, { roomId: sal2 } as never, sara);
     await lay(fri);
     assert.deepEqual(await rows(), [{ id: row!.id, date: thu, from: '11:00', roomId: sal2, moved: weekStart }]);
+  });
+
+  await check('(kl-ä) a move of one date goes only to a day the published calendar holds: a lov and a day where all is cancelled are told apart from it, and the way back is never refused', async () => {
+    // A week past every other lesson of the school: nothing is published there but what this check lays.
+    const bare = await plus(monday, 7 * PUBLISHED_WEEKS + 7);
+    const [tue, wed, thu] = [await plus(bare, 1), await plus(bare, 2), await plus(bare, 3)];
+    const room = await roomOf('Sal 10');
+    // A Tuesday: no other check of the probe has given Karin a lesson that day.
+    const series = await master(matte, g4a, room, karin, 2, '08:00', '08:45');
+    // The lesson that is moved stands in a published week of its own.
+    const home = await plus(monday, 7 * (PUBLISHED_WEEKS - 1) + 1);
+    const lesson = await dated(series, matte, g4a, room, karin, home, '08:00', '08:45');
+    const move = (targetDate: string) => ({ kind: 'OCCASION_MOVE' as const, calendarLessonId: lesson, targetDate, targetStart: '11:00', targetEnd: '11:45' });
+    const version = (await occasion(lesson, home)).version;
+    const notPublished = { state: 'REFUSED', reason: 'NOT_PUBLISHED' };
+
+    // A day after the last one that is published: tried, and saved.
+    assert.deepEqual(await verdictOf(move(tue)), notPublished);
+    const saved = await refusedWith(() => teacherService.create(g4a, { ...move(tue), baseVersion: version }, karin));
+    assert.deepEqual([saved.status, saved.response.code, saved.response.params], [403, 'CLASS_TEACHER_OUTSIDE_FRAME', { reason: 'NOT_PUBLISHED' }]);
+
+    // A lov there is said as a lov.
+    await owner.query(
+      `INSERT INTO "SchoolBreaks" ("schoolId", "academicYearId", name, kind, "startDate", "endDate", "updatedAt") VALUES ($1, $2, 'Lov', 'HOLIDAY', $3::date, $3::date, now())`,
+      [s, year, wed],
+    );
+    const lov = (await verdictOf(move(wed))) as { conflicts?: Array<{ kind: string }> };
+    assert.deepEqual((lov.conflicts ?? []).map((one) => one.kind), ['BREAK']);
+    await owner.query(`DELETE FROM "SchoolBreaks" WHERE "schoolId" = $1`, [s]);
+
+    // A day that holds only a moved row is not published; one where the one lesson is cancelled is.
+    const visitor = await dated(series, matte, g4a, room, karin, thu, '09:00', '09:45');
+    await owner.query(
+      `UPDATE "CalendarLessons" SET "movedFromDate" = $2::date, "movedFromStartsAt" = ($2::date + '09:00'::time) AT TIME ZONE 'Europe/Stockholm',
+              "movedFromEndsAt" = ($2::date + '09:45'::time) AT TIME ZONE 'Europe/Stockholm' WHERE id = $1`,
+      [visitor, home],
+    );
+    assert.deepEqual(await verdictOf(move(thu)), notPublished);
+    // The same row, had it been published on the Thursday and since been given another hour there, or moved from there to another day: the Thursday is published.
+    const standing = (date: string, from: string, fromHour: string) =>
+      owner.query(
+        `UPDATE "CalendarLessons" SET date = $2::date, "startsAt" = ($2::date + '09:00'::time) AT TIME ZONE 'Europe/Stockholm', "endsAt" = ($2::date + '09:45'::time) AT TIME ZONE 'Europe/Stockholm',
+                "movedFromDate" = $3::date, "movedFromStartsAt" = ($3::date + $4::time) AT TIME ZONE 'Europe/Stockholm', "movedFromEndsAt" = ($3::date + $4::time + interval '45 minutes') AT TIME ZONE 'Europe/Stockholm'
+          WHERE id = $1`,
+        [visitor, date, from, fromHour],
+      );
+    await standing(thu, thu, '08:00');
+    assert.deepEqual(await verdictOf(move(thu)), { state: 'OK' });
+    await standing(tue, thu, '08:00');
+    assert.deepEqual(await verdictOf(move(thu)), { state: 'OK' });
+    await standing(thu, home, '09:00');
+    const theme = await dated(series, matte, g4a, room, karin, bare, '09:00', '09:45');
+    await owner.query(`UPDATE "CalendarLessons" SET status = 'CANCELLED' WHERE id = $1`, [theme]);
+    assert.deepEqual(await verdictOf(move(bare)), { state: 'OK' });
+
+    // A draft saved while the day was published is refused when it is judged again and when it is published, in the list as alone.
+    const made = await teacherService.create(g4a, { ...move(bare), baseVersion: version }, karin);
+    await owner.query(`DELETE FROM "CalendarLessons" WHERE id = $1`, [theme]);
+    const listed = (await adminService.drafts(g4a, sara)).find((row) => row.change.id === made.id)!;
+    assert.deepEqual(listed.verdict, notPublished);
+    const outcome = (await adminService.publish(g4a, [made.id], sara)).outcomes[0]!;
+    assert.deepEqual([outcome.outcome, (outcome as { reason?: string }).reason], ['REFUSED', 'NOT_PUBLISHED']);
+    // The klasslärare cannot save it with another note alone, can give it a published day, and can throw it away.
+    const noteOnly = await refusedWith(() => teacherService.update(g4a, made.id, { rev: made.rev, note: 'Ny' }, karin));
+    assert.deepEqual([noteOnly.status, noteOnly.response.params], [403, { reason: 'NOT_PUBLISHED' }]);
+    const next = await plus(home, -1);
+    const changed = await teacherService.update(g4a, made.id, { rev: made.rev, targetDate: next }, karin);
+    assert.equal(changed.targetDate, next);
+    await owner.query(`DELETE FROM "CalendarLessons" WHERE "schoolId" = $1 AND date = $2::date`, [s, next]);
+    await teacherService.discard(g4a, made.id, changed.rev, karin);
+
+    // A weekday among the published weeks with no lesson of anybody on it is refused as well: there is no published lesson to go by.
+    const empty = await plus(monday, 7 * (PUBLISHED_WEEKS - 2) + 2);
+    await owner.query(`DELETE FROM "CalendarLessons" WHERE "schoolId" = $1 AND date = $2::date`, [s, empty]);
+    assert.deepEqual(await verdictOf(move(empty)), notPublished);
+
+    // A schedule-breaking activity (a theme day, a try-out day) cancels the day's lessons and takes none of them away, so the day stays published.
+    const activityWeek = await plus(monday, 7 * PUBLISHED_WEEKS + 21);
+    const activityDay = await plus(activityWeek, 2);
+    await new CalendarService(api).publish({ academicYearId: year, fromDate: activityWeek, toDate: await plus(activityWeek, 4) }, sara);
+    const subjectOfTheme = await subject('Temadag', 'KLTD');
+    await owner.query(`UPDATE "Subjects" SET "countsTowardTimplan" = false WHERE id = $1`, [subjectOfTheme]);
+    const ofTheDay = () =>
+      all<{ status: string }>(`SELECT DISTINCT status::text AS status FROM "CalendarLessons" WHERE "schoolId" = $1 AND date = $2::date AND "studentGroupId" = $3 AND "masterLessonId" IS NOT NULL`, [s, activityDay, g4a]);
+    assert.deepEqual(await ofTheDay(), [{ status: 'SCHEDULED' }]);
+    await new ScheduleActivitiesService(api, realtime, notifications).create(
+      { academicYearId: year, name: 'Temadag', fromDate: activityDay, toDate: activityDay, scope: 'SCHOOL', replacementSubjectId: subjectOfTheme, notify: false },
+      sara,
+    );
+    assert.deepEqual(await ofTheDay(), [{ status: 'CANCELLED' }]);
+    assert.notEqual((await verdictOf(move(activityDay))).state, 'REFUSED');
+
+    // Back to the day it was moved from, whatever is published there.
+    await owner.query(
+      `UPDATE "CalendarLessons" SET "movedFromDate" = $2::date, "movedFromStartsAt" = ($2::date + '08:00'::time) AT TIME ZONE 'Europe/Stockholm',
+              "movedFromEndsAt" = ($2::date + '08:45'::time) AT TIME ZONE 'Europe/Stockholm' WHERE id = $1`,
+      [lesson, tue],
+    );
+    assert.deepEqual(await verdictOf({ ...move(tue), targetStart: '08:00', targetEnd: '08:45' }), { state: 'OK' });
+    await owner.query(`DELETE FROM "CalendarLessons" WHERE "masterLessonId" = $1`, [series]);
+    await owner.query(`DELETE FROM "MasterLessons" WHERE id = $1`, [series]);
   });
 }

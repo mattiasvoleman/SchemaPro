@@ -73,6 +73,12 @@ describe('FamilyComingService', () => {
     await expect(ids()).resolves.toEqual(['t-ma', 't-sv']);
   });
 
+  // The policy answers for every child of the caller, so the split between a guardian's two children is this query's.
+  it('asks for the tasks of this child’s groups alone, not a sibling’s', async () => {
+    await ids();
+    expect(tx.comingTask.findMany.mock.calls[0]![0]).toMatchObject({ where: { studentGroupId: { in: [CLASS] } } });
+  });
+
   it('does not show a replaced pupil the class’s work in that subject', async () => {
     tx.studentGroupMember.findMany.mockResolvedValue([{ studentGroupId: SVA }]);
     tx.studentGroup.findMany.mockResolvedValue([

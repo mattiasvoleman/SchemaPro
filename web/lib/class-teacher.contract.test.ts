@@ -11,6 +11,7 @@ import {
   DIRECT_REACH_UNANSWERED_REASON,
   FRAME_REASONS,
   LESSON_IS_PLACED,
+  NOT_PUBLISHED_REASON,
   OUTCOMES,
   PART_MIN,
   STOPPED_BY,
@@ -91,11 +92,11 @@ describe("every reason has a sentence in both languages", () => {
   const sentenceOf = (messages: typeof sv, reason: string): unknown => (messages.classTeacher.reason as Record<string, unknown>)[reason];
 
   it("has one for each reason and one for a reason the web does not know yet", () => {
-    for (const reason of [...FRAME_REASONS, LESSON_IS_PLACED, DIRECT_REACH_UNANSWERED_REASON, "UNKNOWN"]) {
+    for (const reason of [...FRAME_REASONS, LESSON_IS_PLACED, DIRECT_REACH_UNANSWERED_REASON, NOT_PUBLISHED_REASON, "UNKNOWN"]) {
       expect(typeof sentenceOf(sv, reason), `sv ${reason}`).toBe("string");
       expect(typeof sentenceOf(en, reason), `en ${reason}`).toBe("string");
     }
-    expect(Object.keys(sv.classTeacher.reason).sort()).toEqual([...FRAME_REASONS, LESSON_IS_PLACED, DIRECT_REACH_UNANSWERED_REASON, "UNKNOWN"].sort());
+    expect(Object.keys(sv.classTeacher.reason).sort()).toEqual([...FRAME_REASONS, LESSON_IS_PLACED, DIRECT_REACH_UNANSWERED_REASON, NOT_PUBLISHED_REASON, "UNKNOWN"].sort());
     expect(Object.keys(en.classTeacher.reason).sort()).toEqual(Object.keys(sv.classTeacher.reason).sort());
   });
 
@@ -114,6 +115,15 @@ describe("every reason has a sentence in both languages", () => {
     expect(TYPES).toContain(`export const DIRECT_REACH_UNANSWERED_REASON = '${DIRECT_REACH_UNANSWERED_REASON}'`);
     expect(DIRECT_REACH).toContain(`export const DIRECT_REACH_UNANSWERED = '${DIRECT_REACH_UNANSWERED_REASON}'`);
     expect(sentenceOf(en, DIRECT_REACH_UNANSWERED_REASON)).not.toBe(sentenceOf(sv, DIRECT_REACH_UNANSWERED_REASON));
+  });
+
+  // A move of one date to a day with no published schedule: the gateway's own, as the placed lesson's.
+  it("says the reason for a day that is not published by its code and its Swedish sentence", () => {
+    expect(TYPES).toContain(`export const NOT_PUBLISHED_REASON = '${NOT_PUBLISHED_REASON}'`);
+    const sentence = /export const NOT_PUBLISHED_MESSAGE =\s*'([^']*)'/.exec(TYPES)?.[1];
+    expect(sentence).toBeTruthy();
+    expect(sentenceOf(sv, NOT_PUBLISHED_REASON)).toBe(sentence);
+    expect(sentenceOf(en, NOT_PUBLISHED_REASON)).not.toBe(sentence);
   });
 
   it("says the Swedish ones as the gateway says them to a client without the web's strings", () => {

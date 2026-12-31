@@ -9,6 +9,7 @@ import { schoolTimezone } from '../cover/cover-context';
 import { rostersOfYear } from '../year-rollover/projected-rosters';
 import type { ChangeRow } from './class-teacher-engine';
 import { EvaluateScope, placementOf, type ScopeDeps } from './evaluate-scope';
+import { publishedRowsWhere } from './published-day';
 
 jest.mock('../publication/publish-mode', () => ({ ...jest.requireActual('../publication/publish-mode'), publishModeOf: jest.fn() }));
 jest.mock('../cover/cover-context', () => ({ ...jest.requireActual('../cover/cover-context'), schoolTimezone: jest.fn() }));
@@ -238,6 +239,25 @@ describe('EvaluateScope', () => {
       await reads.roomIsBooked('room-9', new Date('2027-03-23T09:00:00.000Z'), new Date('2027-03-23T10:00:00.000Z'));
       await reads.roomIsBooked('room-2', new Date('2027-03-23T10:30:00.000Z'), new Date('2027-03-23T11:30:00.000Z'));
       expect(tx['roomBooking']!['findFirst']).toHaveBeenCalledTimes(2);
+    });
+
+    it('asks which of the days of the moves are published with one statement for the year, and the database for a day it was not given', async () => {
+      const { tx, scope } = setup();
+      tx['calendarLesson']!['findMany']!.mockImplementation(async (args: { where: { id?: unknown } }) => (args.where.id ? [lesson(), lesson({ id: 'lesson-2' })] : []));
+      tx['calendarLesson']!['groupBy']!.mockResolvedValue([{ date: day('2027-03-25') }]);
+      tx['roomBooking']!['findMany']!.mockResolvedValue([]);
+      tx['availabilityConstraint']!['findMany']!.mockResolvedValue([]);
+      const moved = (over: Partial<ChangeRow>) => draft({ kind: 'OCCASION_MOVE', targetStart: time('13:00'), targetEnd: time('14:00'), ...over });
+      await scope.prime(tx as never, [moved({ targetDate: day('2027-03-25') }), moved({ id: 'change-2', calendarLessonId: 'lesson-2', targetDate: day('2027-04-06') })]);
+      expect(tx['calendarLesson']!['groupBy']).toHaveBeenCalledTimes(1);
+      expect(tx['calendarLesson']!['groupBy']).toHaveBeenCalledWith({ by: ['date', 'movedFromDate'], where: publishedRowsWhere('school-1', 'year-1', ['2027-03-25', '2027-04-06']) });
+      const days = scope.dayReads(tx as never, 'Europe/Stockholm');
+      await expect(days.dayIsPublished('school-1', 'year-1', '2027-03-25')).resolves.toBe(true);
+      await expect(days.dayIsPublished('school-1', 'year-1', '2027-04-06')).resolves.toBe(false);
+      expect(tx['calendarLesson']!['findFirst']).not.toHaveBeenCalled();
+      tx['calendarLesson']!['findFirst']!.mockResolvedValue({ id: 'lesson-9' });
+      await expect(days.dayIsPublished('school-1', 'year-1', '2027-05-04')).resolves.toBe(true);
+      expect(tx['calendarLesson']!['findFirst']).toHaveBeenCalledTimes(1);
     });
 
     it('takes the closures of the placement’s date that name its teacher, its room or its classes, and no other', async () => {
