@@ -35,7 +35,6 @@ import {
 } from '../cover/cover-decisions';
 import { asDay, readPersonDays, schoolTimezone } from '../cover/cover-context';
 import { lockDayMoves } from './day-lock';
-import type { DayMoveStop } from './day-move-rules';
 import { hardFindings, holdsTime, maskWarnings, softWarnings, toldFromPost, type CoverWarningCode } from '../cover/cover-rules';
 import { recordRead } from '../access-log/access-log';
 import { readsHr } from '../staffing/hr-visibility';
@@ -334,8 +333,8 @@ export class CalendarLessonsService {
     });
   }
 
-  async reinstate(id: string, user: AuthenticatedUser, standing?: (tx: PrismaClient) => Promise<DayMoveStop[] | undefined>): Promise<LessonActionResult & { stops?: DayMoveStop[] }> {
-    const { updated, stops, board } = await this.prisma.withRls(user, async (tx) => {
+  async reinstate(id: string, user: AuthenticatedUser): Promise<LessonActionResult> {
+    const { updated, board } = await this.prisma.withRls(user, async (tx) => {
       await enterGrundschemaWrite(tx, requireSchoolId(user));
       // The row before it is read, so that the status read is the one written over.
       await lockLessons(tx, [id]);
@@ -353,11 +352,10 @@ export class CalendarLessonsService {
         teacherIds: teaching.map((t) => t.teacherId),
       });
       this.logger.log(`Lesson reinstated [lesson=${id}]`);
-      // Asked last, with the lesson as it now stands and behind the day's lock: what is answered is what holds when it commits.
-      return { updated, stops: await standing?.(tx), board: boardOf(lesson) };
+      return { updated, board: boardOf(lesson) };
     });
     this.boardChanged(board);
-    return stops ? { ...updated, stops } : updated;
+    return updated;
   }
 
   /**

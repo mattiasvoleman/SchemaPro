@@ -21,6 +21,7 @@
 //   dm-q  flerdagslåset (lockDaysOfCancelled) tar samma lås som flyttens, och bara för inställda pass
 //   dm-r  en flytt som tagit dagen först: återinsättningen går och svaret säger hindret; frågan före skrivningen säger det, och en annan skola får inget svar
 //   dm-s  två gemensamma Ångra över samma två dagar i motsatt ordning går båda
+//   dm-t  en sats i återinsättningens fråga som faller tar inte återinsättningen med sig
 //
 // Körs som de andra: DATABASE_URL (app_authenticated) och PROBE_OWNER_URL (ägaren). Skapar egna skolor (probe-dagsflytt-*) och en huvudman, och tar bort dem.
 import { strict as assert } from 'node:assert';
@@ -655,7 +656,7 @@ async function race<A, B>(owner: PrismaClient, first: () => Promise<A>, second: 
 }
 
 async function dayLockScenarios(services: Services): Promise<void> {
-  const { owner, calendarLessons, moves } = services;
+  const { owner, calendarLessons, masters, moves } = services;
   const monday: Place = { day: 1, start: '09:00', end: '10:00', room: 'R3' };
 
   await check('dm-o: Byt sal mot en flytt till samma sal och timme: en går', async () => {
@@ -733,6 +734,27 @@ async function dayLockScenarios(services: Services): Promise<void> {
     await calendarLessons.cancel(cancelled, { cause: 'MANUAL' } as never, s.admin);
     assert.deepEqual((await moves.standingStops([cancelled], s.admin)).map((row) => [row.status, row.stops.map((stop) => stop.kind)]), [['CANCELLED', ['ROOM']]], 'asked before it is reinstated');
     assert.deepEqual(await moves.standingStops([cancelled], other.admin), [], 'another school is answered nothing');
+  });
+
+  await check('dm-t: en sats i frågan som faller: lektionen är återinsatt och svaret säger inget', async () => {
+    const s = await smallSchool(services, 't');
+    const cancelled = await s.passId(1);
+    await calendarLessons.cancel(cancelled, { cause: 'MANUAL' } as never, s.admin);
+    // The judge's own read of the clash rule is made to fail in the database, as any statement of it might: the transaction it ran in is aborted.
+    const findConflicts = masters.findConflicts;
+    let asked = 0;
+    masters.findConflicts = (async (client: PrismaClient) => {
+      asked += 1;
+      await client.$queryRaw`SELECT 1 / 0`;
+      return [];
+    }) as typeof masters.findConflicts;
+    try {
+      const answer = await moves.reinstate(cancelled, s.admin);
+      assert.deepEqual([asked, answer.status, 'stops' in answer], [1, 'SCHEDULED', false]);
+    } finally {
+      masters.findConflicts = findConflicts;
+    }
+    assert.equal((await owner.calendarLesson.findUniqueOrThrow({ where: { id: cancelled } })).status, 'SCHEDULED');
   });
 
   await check('dm-s: två gemensamma Ångra över samma två dagar i motsatt ordning går båda', async () => {

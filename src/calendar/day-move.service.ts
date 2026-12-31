@@ -32,7 +32,6 @@ import { dayMoveRefusal, judgeDayMove, readMovingLesson, targetSpan, unacceptedR
 import type { DayMoveDto, DayMovePreviewDto } from './dto/day-move.dto';
 import { scopeOf } from './lesson-roster';
 import { MasterLessonsService } from './master-lessons.service';
-import { ROLLOVER_NOT_ACTIVATED } from '../year-rollover/projected-rosters';
 import { lockDayMoves } from './day-lock';
 import { dayMoveContextOf, placeOf, standingStopsIn, type LessonStops } from './standing-stops';
 
@@ -110,19 +109,19 @@ export class DayMoveService {
   }
 
   /**
-   * *Återinsätt*, never refused for a clash: the answer carries what stands against the lesson, judged behind the day's lock that the reinstatement holds. Nor for a year whose class
-   * lists cannot be counted yet (409 ROLLOVER_NOT_ACTIVATED): nothing can be asked there, and the answer says nothing.
+   * *Återinsätt*, never refused for a clash and never stopped by the question: the reinstatement commits first, and what stands against the lesson is asked after, in a transaction of
+   * its own. Asked inside the write, a statement of the question that failed, or the write's time limit, took the reinstatement with it. A question that fails leaves the answer
+   * without `stops`, also for a year whose class lists cannot be counted yet (409 ROLLOVER_NOT_ACTIVATED). A move committed before the reinstatement is seen by the question, and a
+   * move after it is judged against the reinstated lesson.
    */
   async reinstate(id: string, user: AuthenticatedUser): Promise<LessonActionResult & { stops?: DayMoveStop[] }> {
-    const schoolId = requireSchoolId(user);
-    return this.dated.reinstate(id, user, async (tx) => {
-      try {
-        return (await standingStopsIn(tx, this.masters, schoolId, [id], new Date()))[0]?.stops ?? [];
-      } catch (error) {
-        if (error instanceof ConflictException && (error.getResponse() as { code?: string }).code === ROLLOVER_NOT_ACTIVATED) return undefined;
-        throw error;
-      }
-    });
+    const reinstated = await this.dated.reinstate(id, user);
+    try {
+      return { ...reinstated, stops: (await this.standingStops([id], user))[0]?.stops ?? [] };
+    } catch (error) {
+      this.logger.warn(`What a reinstated lesson meets could not be asked [lesson=${id}]: ${error instanceof Error ? error.message : String(error)}`);
+      return reinstated;
+    }
   }
 
   /**

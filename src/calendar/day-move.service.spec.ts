@@ -1,4 +1,4 @@
-import { ConflictException, NotFoundException, type HttpException } from '@nestjs/common';
+import { BadRequestException, ConflictException, NotFoundException, type HttpException } from '@nestjs/common';
 import { createPrismaMock, createTxMock, testUser, type TxMock } from '../../test/utils/prisma-mock';
 import { lessonState } from '../class-teacher/class-teacher-engine';
 import type { PrismaService } from '../database/prisma.service';
@@ -93,11 +93,8 @@ function setup(over: { lesson?: MovingLesson | null; verdict?: DayMoveVerdict; v
   tx.calendarLesson!.findUniqueOrThrow!.mockResolvedValue(row);
   const dated = {
     moveIn: jest.fn().mockResolvedValue(undefined),
-    // The write's own is the day operations'; here only that it asks the judge in its transaction and answers what the judge said.
-    reinstate: jest.fn(async (id: string, _user: unknown, judge: (client: TxMock) => Promise<unknown>) => {
-      const stops = await judge(tx);
-      return { id, status: 'SCHEDULED', note: null, ...(stops ? { stops } : {}) };
-    }),
+    // The write's own is the day operations'; the judge is asked after it has answered.
+    reinstate: jest.fn(async (id: string, _user: unknown) => ({ id, status: 'SCHEDULED', note: null })),
   };
   const notifications = { recipientsForLessons: jest.fn().mockResolvedValue(['pupil-1', 'guardian-1']), notifyUsers: jest.fn().mockResolvedValue(3) };
   const realtime = { notifyCoverBoardChanged: jest.fn(), notifyLessonChanged: jest.fn().mockResolvedValue(undefined) };
@@ -349,7 +346,7 @@ describe('DayMoveService.standing', () => {
   });
 });
 
-// *Återinsätt* asks the same judge about a lesson where it stands: before the write, and behind the day's lock in the write's own transaction.
+// *Återinsätt* asks the same judge about a lesson where it stands: before the write, and after it has committed, in a transaction of the question's own.
 describe('DayMoveService.standingStops and reinstate', () => {
   const now = Date.now();
   const lessons: Record<string, MovingLesson | null> = {
@@ -397,25 +394,36 @@ describe('DayMoveService.standingStops and reinstate', () => {
     expect(world.tx.academicYear!.findUnique!.mock.calls.map((call) => call[0].where.id)).toEqual(['year-1', 'year-2']);
   });
 
-  it('reinstates through the day operations’ write, which is handed the judge of that one lesson', async () => {
+  it('reinstates through the day operations’ write, and asks the judge of that one lesson after it', async () => {
     const world = setup();
     asked();
     jest.mocked(judgeDayMove).mockResolvedValueOnce({ stops: [{ kind: 'TEACHER' }], rules: [], notices: [] }).mockResolvedValueOnce(clear);
 
     await expect(world.service.reinstate('lesson-1', world.user)).resolves.toMatchObject({ id: 'lesson-1', stops: [{ kind: 'TEACHER' }] });
+    expect(world.dated.reinstate).toHaveBeenCalledWith('lesson-1', world.user);
+    expect(world.dated.reinstate.mock.invocationCallOrder[0]!).toBeLessThan(jest.mocked(judgeDayMove).mock.invocationCallOrder[0]!);
     await expect(world.service.reinstate('lesson-1', world.user)).resolves.toMatchObject({ stops: [] });
-
-    expect(world.dated.reinstate).toHaveBeenCalledWith('lesson-1', world.user, expect.any(Function));
     expect(judged()).toEqual(['lesson-1', 'lesson-1']);
   });
 
-  it('reinstates in a year whose class lists cannot be counted yet, and says nothing of it; another refusal is not swallowed', async () => {
+  it.each([
+    ['a year whose class lists cannot be counted yet', () => notActivated('2101/2102', '2100/2101')],
+    ['another refusal', () => new ConflictException({ message: 'Something else.', code: 'SOMETHING_ELSE' })],
+    ['a statement that fails', () => new Error('canceling statement due to statement timeout')],
+  ])('reinstates and says nothing when the question fails: %s', async (_, failure) => {
     const world = setup();
     asked();
-    jest.mocked(rostersOfYear).mockRejectedValueOnce(notActivated('2101/2102', '2100/2101'));
-    await expect(world.service.reinstate('lesson-1', world.user)).resolves.not.toHaveProperty('stops');
+    jest.mocked(rostersOfYear).mockRejectedValueOnce(failure());
 
-    jest.mocked(rostersOfYear).mockRejectedValueOnce(new ConflictException({ message: 'Something else.', code: 'SOMETHING_ELSE' }));
-    await expect(world.service.reinstate('lesson-1', world.user)).rejects.toThrow(ConflictException);
+    await expect(world.service.reinstate('lesson-1', world.user)).resolves.toEqual({ id: 'lesson-1', status: 'SCHEDULED', note: null });
+  });
+
+  it('asks nothing when the reinstatement itself is refused', async () => {
+    const world = setup();
+    asked();
+    world.dated.reinstate.mockRejectedValueOnce(new BadRequestException('Only cancelled lessons can be reinstated.'));
+
+    await expect(world.service.reinstate('lesson-1', world.user)).rejects.toThrow(BadRequestException);
+    expect(judged()).toEqual([]);
   });
 });

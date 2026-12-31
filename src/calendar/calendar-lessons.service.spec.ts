@@ -454,16 +454,6 @@ describe('CalendarLessonsService', () => {
       expect(dayLock()!.order).toBeLessThan(first(tx.calendarLesson.update));
       expect(dayLock()!.values).toEqual([SCHOOL_ID, '2026-08-10']);
     });
-
-    it('asks what stands against a reinstated lesson last, behind the day’s lock and in the same transaction, and answers it', async () => {
-      storeLesson({ status: 'CANCELLED' });
-      tx.calendarLesson.update.mockImplementation(answerUpdate(baseLesson({ status: 'CANCELLED' })));
-      const standing = jest.fn().mockResolvedValue([{ kind: 'ROOM' }]);
-      await expect(service.reinstate(LESSON_ID, testUser(), standing)).resolves.toEqual({ id: LESSON_ID, status: 'SCHEDULED', note: null, stops: [{ kind: 'ROOM' }] });
-      expect(standing).toHaveBeenCalledWith(tx);
-      expect(dayLock()!.order).toBeLessThan(first(standing));
-      expect(first(tx.calendarLesson.update)).toBeLessThan(first(standing));
-    });
   });
 
   describe('assignSubstitute', () => {
