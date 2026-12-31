@@ -10083,7 +10083,7 @@ The family's list stays the truth. The summary does not follow the lessons a pup
 
 `20270425090000_kommandes_sammanfattning_ar_en_notistyp` adds the notice type. `20270425100000_kommandes_dagliga_sammanfattning` adds the column `ComingTaskSettings.dailyDigest` (false), the two tables, the job's two functions and a trigger on the settings that drops the picture when the school turns the summary on or off; it waits at most 30 s for `Schools` and `ComingTaskSettings` and changes nothing if they are not free. Run both **before** the pull request is merged: the new API reads the column, and without it the school's Kommande settings and the job fail. The API before it does not know the column or the type and keeps working.
 
-The job runs with the API (`COMING_DIGEST_BACKGROUND=off` stops it). It reads every coming item of the school once a day and writes one notice to each person told. A school's rows of its runs (`ComingDigests`: a day and two counts) older than 60 days are removed by the next run.
+The job runs with the API (`COMING_DIGEST_BACKGROUND=off` stops it). It reads every coming item of the school once a day and writes one notice to each person told. A school's rows of its runs (`ComingDigests`: the day, the time and two counts) older than 60 days are removed by the next run.
 
 ### 74.4 Rollback
 
