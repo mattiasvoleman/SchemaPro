@@ -450,6 +450,8 @@ export const en: Messages = {
       requested_other: 'Can you cover {count} lessons from {when}? Answer by {until}.',
       accepted_one: '{name} has said yes to the cover lesson {when}.',
       accepted_other: '{name} has said yes to {count} cover lessons from {when}.',
+      acceptedElsewhere_one: '{name} has said yes to the cover lesson {when}, and is also at {schools} at that time.',
+      acceptedElsewhere_other: '{name} has said yes to {count} cover lessons from {when}, and is also at {schools} at one of those times.',
       closedTaken_one: 'The cover lesson {when} is already filled by a colleague.',
       closedTaken_other: '{count} cover lessons from {when} are already filled by a colleague.',
       closedWithdrawn_one: 'The request about the cover lesson {when} is withdrawn.',

@@ -413,6 +413,31 @@ describe('CoverRequestsService', () => {
       });
     });
 
+    it('tells the sender the other schools the colleague is also at then, each once, and names none when there is none', async () => {
+      const accepted = () => notifications.notifyUsers.mock.calls.filter(([, options]) => options.type === 'COVER_REQUEST_ACCEPTED').at(-1)![1].meta as Record<string, unknown>;
+      await service.accept(REQUEST, teacher);
+      expect(accepted()).not.toHaveProperty('otherSchools');
+
+      jest.spyOn(cover, 'decideInTransaction').mockResolvedValue({
+        lessonIds: [LESSON],
+        dates: ['2026-10-14'],
+        notices: [],
+        classNotices: [],
+        warnings: [
+          { code: 'COVER_TEACHER_AT_OTHER_SCHOOL', params: { schools: 'Norraskolan, Älvskolan' } },
+          { code: 'COVER_BREAKS_LUNCH', params: { minutes: 20 } },
+          { code: 'COVER_TEACHER_AT_OTHER_SCHOOL', params: { schools: 'Norraskolan' } },
+        ],
+        passNotices: [],
+        closedRequests: [],
+        reassigned: [],
+        untaught: [],
+        doubleBooked: [],
+      });
+      await service.accept(REQUEST, teacher);
+      expect(accepted().otherSchools).toBe('Norraskolan, Älvskolan');
+    });
+
     it('places the colleague as the administrator who sent the question, claims it first, confirms the pass and tells everybody', async () => {
       const result = await service.accept(REQUEST, teacher);
       expect(result).toEqual({ requestId: REQUEST, lessons: 1 });

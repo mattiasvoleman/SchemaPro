@@ -175,7 +175,10 @@ export function notificationText(entry: NotificationRow, t: Translate, locale: L
       // lessons; a notice from a gateway that did not say counts one.
       const count = Math.max(1, Math.trunc(Number(meta['lessonCount'])) || 1);
       if (entry.type === 'COVER_REQUEST_ACCEPTED') {
-        return t('coverRequests.notice.accepted', { name: str('acceptedByName') || t('common.noValue'), when: when('startsAt'), count });
+        // The colleague is also at another school of the huvudman then: said when the gateway says it.
+        const schools = str('otherSchools');
+        const key = schools ? 'coverRequests.notice.acceptedElsewhere' : 'coverRequests.notice.accepted';
+        return t(key, { name: str('acceptedByName') || t('common.noValue'), when: when('startsAt'), count, schools });
       }
       if (entry.type === 'COVER_REQUEST_CLOSED') {
         const reason = meta['reason'];

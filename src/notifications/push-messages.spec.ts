@@ -36,7 +36,7 @@ describe('push messages', () => {
     for (const kind of KINDS) {
       const sv = PUSH_TEMPLATES.sv[kind];
       const en = PUSH_TEMPLATES.en[kind];
-      for (const context of [true, false].flatMap((approved) => [1, 3].map((lessons) => ({ approved, lessons })))) {
+      for (const context of [true, false].flatMap((approved) => [1, 3].flatMap((lessons) => ['', 'Norraskolan'].map((otherSchools) => ({ approved, lessons, otherSchools }))))) {
         const pick = (t: unknown) =>
           typeof t === 'function' ? (t as (c: typeof context) => string)(context) : (t as string);
         expect(holes(pick(en.one))).toEqual(holes(pick(sv.one)));
@@ -62,6 +62,15 @@ describe('push messages', () => {
       expect(written).not.toMatch(/\{\w+\}/);
     },
   );
+
+  it('names the other school a colleague who said yes is also at then, and only then', () => {
+    const meta = { startsAt: '2026-10-13T06:00:00.000Z', lessonCount: 1, otherSchools: 'Norraskolan' };
+    expect(pushText('COVER_REQUEST_ACCEPTED', meta, 'sv', TZ).body).toBe('En kollega har tackat ja till passet tis 13 okt 08:00 och står också på Norraskolan den tiden.');
+    expect(pushText('COVER_REQUEST_ACCEPTED', { ...meta, lessonCount: 2 }, 'sv', TZ).body).toBe('En kollega har tackat ja till passen från tis 13 okt 08:00 och står också på Norraskolan någon av tiderna.');
+    expect(pushText('COVER_REQUEST_ACCEPTED', meta, 'en', TZ).body).toBe('A colleague has said yes to the lesson Tue 13 Oct 08:00, and is also at Norraskolan at that time.');
+    expect(pushText('COVER_REQUEST_ACCEPTED', { ...meta, lessonCount: 2 }, 'en', TZ).body).toBe('A colleague has said yes to the lessons from Tue 13 Oct 08:00, and is also at Norraskolan at one of those times.');
+    expect(pushText('COVER_REQUEST_ACCEPTED', { startsAt: meta.startsAt, lessonCount: 1 }, 'sv', TZ).body).toBe('En kollega har tackat ja till passet tis 13 okt 08:00.');
+  });
 
   it('says when on the school clock, in each language', () => {
     expect(pushText('LESSON_CANCELLED', META, 'sv', TZ)).toEqual({ title: 'Inställd lektion', body: 'En lektion tis 13 okt 08:00 är inställd.' });
@@ -125,7 +134,7 @@ describe('push messages', () => {
   // gateway does not know which of the two apps holds a token. A product name
   // in a text would be wrong in one of them, and stale at the next rename.
   it('names no product in any title or body, in either language', () => {
-    const contexts = [true, false].flatMap((approved) => [0, 1, 3].map((lessons) => ({ approved, lessons })));
+    const contexts = [true, false].flatMap((approved) => [0, 1, 3].flatMap((lessons) => ['', 'Norraskolan'].map((otherSchools) => ({ approved, lessons, otherSchools }))));
     const metas = [META, { ...META, status: 'REJECTED', lessonCount: 1 }, {}];
     const named: string[] = [];
     let seen = 0;

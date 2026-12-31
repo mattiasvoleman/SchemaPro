@@ -5152,7 +5152,8 @@
     "cover": {
       "COVER_REQUESTED": "Can you substitute? {count, plural, one {One lesson} other {# lessons}} from {when}.",
       "COVER_REQUEST_CLOSED": "{reason, select, TAKEN {The request to substitute from {when} is filled: a colleague said yes first.} NOT_NEEDED {The request to substitute from {when} is no longer needed. You need not answer.} UNANSWERED {Nobody said yes to the request from {when}. {count, plural, one {The lesson still needs} other {The lessons still need}} a substitute.} other {The request to substitute from {when} is withdrawn. You need not answer.}}",
-      "COVER_REQUEST_ACCEPTED": "{name} said yes to {count, plural, one {the lesson} other {the # lessons}} from {when}."
+      "COVER_REQUEST_ACCEPTED": "{name} said yes to {count, plural, one {the lesson} other {the # lessons}} from {when}.",
+      "COVER_REQUEST_ACCEPTED_ELSEWHERE": "{name} said yes to {count, plural, one {the lesson} other {the # lessons}} from {when}, and is also at {schools} {count, plural, one {at that time} other {at one of those times}}."
     },
     "crisis": {
       "CRISIS_ALARM": "{mode, select, DRILL {Drill} other {Live alarm}}: {kind, select, LOCKDOWN {lockdown} other {evacuation}} going since {when}. Open the alarm.",
