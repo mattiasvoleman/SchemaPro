@@ -1,4 +1,4 @@
-import { render, screen, waitFor } from "@testing-library/react";
+import { act, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { renderToStaticMarkup } from "react-dom/server";
 import { beforeEach, describe, expect, it, vi } from "vitest";
@@ -23,7 +23,9 @@ vi.mock("@/utils/supabase/client", () => ({
 
 const labels = {
   sendResetLink: "Skicka länk",
-  resetSent: "Kolla din inkorg — återställningslänken är på väg.",
+  resetSent: "Finns det ett konto för adressen kommer ett mejl.",
+  offline: "Inget skickades, ingen uppkoppling.",
+  noAnswer: "Inget svar kom.",
   failed: "Något gick fel",
 };
 
@@ -42,8 +44,7 @@ function form() {
 
 const renderForm = () => render(form());
 
-async function requestLink() {
-  const user = userEvent.setup();
+async function requestLink(user = userEvent.setup()) {
   await user.type(screen.getByLabelText("E-post"), "larare@skola.se");
   await user.click(screen.getByRole("button", { name: "Skicka länk" }));
 }
@@ -64,7 +65,7 @@ describe("ForgotPasswordForm", () => {
     expect(authMocks.resetPasswordForEmail).toHaveBeenCalledWith("larare@skola.se", {
       redirectTo: `${window.location.origin}/sv/update-password`,
     });
-    expect(screen.queryByRole("button")).not.toBeInTheDocument();
+    expect(screen.getByRole("status")).toHaveFocus();
   });
 
   it("confirms even when Supabase refuses, so the page never reveals who has an account", async () => {
@@ -76,6 +77,76 @@ describe("ForgotPasswordForm", () => {
     await requestLink();
 
     expect(await screen.findByText(labels.resetSent)).toBeInTheDocument();
+  });
+
+  it.each([429, 500, 502])("reads a %i like any other answer", async (status) => {
+    authMocks.resetPasswordForEmail.mockResolvedValue({ error: { name: status === 502 ? "AuthRetryableFetchError" : "AuthApiError", status } });
+    renderForm();
+
+    await requestLink();
+
+    expect(await screen.findByText(labels.resetSent)).toBeInTheDocument();
+  });
+
+  it.each([
+    ["auth-js says the request got none", () => Promise.resolve({ error: { name: "AuthRetryableFetchError", status: 0 } })],
+    ["the request throws", () => Promise.reject(new TypeError("fetch failed"))],
+  ])("says no answer came where %s, and can be tried again at once", async (_, answer) => {
+    authMocks.resetPasswordForEmail.mockImplementation(answer);
+    renderForm();
+
+    await requestLink();
+
+    expect(await screen.findByRole("alert")).toHaveTextContent(labels.noAnswer);
+    expect(screen.getByRole("alert")).toHaveFocus();
+    expect(screen.queryByText(labels.resetSent)).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Skicka länk" })).toBeEnabled();
+  });
+
+  it("gives up after fifteen seconds without an answer", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    authMocks.resetPasswordForEmail.mockReturnValue(new Promise(() => undefined));
+    renderForm();
+    await requestLink(userEvent.setup({ advanceTimers: (ms) => vi.advanceTimersByTime(ms) }));
+
+    await act(() => vi.advanceTimersByTimeAsync(15_000));
+
+    expect(screen.getByRole("alert")).toHaveTextContent(labels.noAnswer);
+    vi.useRealTimers();
+  });
+
+  it("sends nothing while the browser says it is offline", async () => {
+    const online = vi.spyOn(window.navigator, "onLine", "get").mockReturnValue(false);
+    renderForm();
+
+    await requestLink();
+
+    expect(await screen.findByRole("alert")).toHaveTextContent(labels.offline);
+    expect(authMocks.resetPasswordForEmail).not.toHaveBeenCalled();
+    online.mockRestore();
+  });
+
+  it("does not ask for the same address again for a minute", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    authMocks.resetPasswordForEmail.mockResolvedValue({ error: null });
+    renderForm();
+    const user = userEvent.setup({ advanceTimers: (ms) => vi.advanceTimersByTime(ms) });
+    await requestLink(user);
+    await screen.findByText(labels.resetSent);
+    const button = screen.getByRole("button", { name: "Skicka länk" });
+    expect(button).toBeDisabled();
+
+    // Another address is another mail.
+    await user.type(screen.getByLabelText("E-post"), "x");
+    expect(button).toBeEnabled();
+    await user.type(screen.getByLabelText("E-post"), "{Backspace}");
+    expect(button).toBeDisabled();
+
+    await act(() => vi.advanceTimersByTimeAsync(60_000));
+    expect(button).toBeEnabled();
+    await user.click(button);
+    expect(authMocks.resetPasswordForEmail).toHaveBeenCalledTimes(2);
+    vi.useRealTimers();
   });
 
   it("does not claim a link was sent when the client could not even load", async () => {

@@ -1,4 +1,4 @@
-import { render, screen, waitFor } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { StrictMode } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
@@ -171,7 +171,10 @@ const labels = {
   noLink: "Lösenord väljs via länken i ett mejl.",
   forgotPassword: "Glömt lösenordet?",
   passwordFor: "Lösenordet gäller {email}.",
-  notReached: "Inloggningen svarade inte.",
+  notRedeemed: "Inloggningen svarade inte, så lösenordet är inte sparat.",
+  notReached: "Inloggningen svarade inte, så vi vet inte om lösenordet sparades.",
+  confirm: "Lösenordet gäller {email}. Tryck en gång till.",
+  confirmOther: "Lösenordet gäller {email}, men {other} är inloggad. Tryck en gång till.",
   weak: "Lösenordet är för lätt att gissa.",
   characters: "Lösenordet saknar en teckentyp som krävs.",
   tooLong: "Lösenordet är för långt.",
@@ -202,6 +205,21 @@ async function save(password = "ett-långt-nytt-lösenord") {
   await user.click(screen.getByRole("button", { name: "Uppdatera lösenord" }));
 }
 
+const question = (other?: Person) =>
+  (other ? labels.confirmOther.replace("{other}", other.email) : labels.confirm).replace("{email}", LINKED.email);
+
+/** The second press, which answers the question the first one put. */
+async function agree() {
+  await screen.findByText(/Tryck en gång till\.$/);
+  await userEvent.setup().click(screen.getByRole("button", { name: "Uppdatera lösenord" }));
+}
+
+/** For a link that names no address, and wherever somebody else is signed in: the first press asks, the second changes. */
+async function saveAndAgree(password?: string) {
+  await save(password);
+  await agree();
+}
+
 const fragmentOf = (tokens: { access_token: string; refresh_token: string }, type = "invite") =>
   `#access_token=${tokens.access_token}&expires_in=3600&refresh_token=${tokens.refresh_token}&token_type=bearer&type=${type}`;
 
@@ -209,16 +227,23 @@ const fragmentOf = (tokens: { access_token: string; refresh_token: string }, typ
 const LINKS = [
   {
     name: "a standard template's link, the session after the #",
+    named: true,
+    signedInByAsking: null,
     good: async () => fragmentOf(session(LINKED)),
     bad: async () => fragmentOf({ access_token: accessToken(LINKED), refresh_token: "never-issued" }),
   },
   {
     name: "a template that links to the page with a token_hash",
+    named: false,
+    signedInByAsking: null,
     good: async () => "?token_hash=good-invite&type=invite",
     bad: async () => "?token_hash=used-up&type=recovery",
   },
   {
     name: "a reset asked for in this browser, with a code",
+    named: false,
+    // Trading the code is a sign-in of this browser's own client, and nobody was there to put back.
+    signedInByAsking: LINKED.id,
     good: async () => {
       await (await browserClient()).auth.resetPasswordForEmail(LINKED.email);
       return "?code=good-code";
@@ -252,7 +277,7 @@ beforeEach(() => {
 
 afterEach(() => vi.unstubAllGlobals());
 
-describe.each(LINKS)("$name", ({ good, bad }) => {
+describe.each(LINKS)("$name", ({ good, bad, named, signedInByAsking }) => {
   it("is taken out of the address at once, and nothing is asked of Auth before the password is saved", async () => {
     const carried = await good();
     auth.calls.length = 0;
@@ -267,6 +292,13 @@ describe.each(LINKS)("$name", ({ good, bad }) => {
     open(await good());
 
     await save();
+    if (!named) {
+      // No address has been shown yet: it is now, and nothing is changed until the next press.
+      expect(await screen.findByText(question())).toHaveFocus();
+      expect(auth.changed).toEqual([]);
+      expect(await signedInNow()).toBe(signedInByAsking);
+      await agree();
+    }
 
     await waitFor(() => expect(pages.load).toHaveBeenCalledWith("/sv"));
     expect(auth.changed).toEqual([LINKED.id]);
@@ -280,6 +312,11 @@ describe.each(LINKS)("$name", ({ good, bad }) => {
 
     await save();
 
+    expect(await screen.findByText(question(OTHER))).toHaveFocus();
+    expect(auth.changed).toEqual([]);
+    expect(await signedInNow()).toBe(OTHER.id);
+    expect(things()).toEqual({ crisis: "pupils", school: true });
+    await agree();
     await waitFor(() => expect(pages.load).toHaveBeenCalledWith("/sv"));
     expect(auth.changed).toEqual([LINKED.id]);
     expect(await signedInNow()).toBe(LINKED.id);
@@ -395,8 +432,9 @@ describe("what the page says and does besides", () => {
   it("redeems the link once, and a second try is still theirs after another tab has signed somebody else back in", async () => {
     auth.weakOnce = true;
     open("?token_hash=good-invite&type=invite");
-    await save("lösenord123");
+    await saveAndAgree("lösenord123");
     expect(await screen.findByRole("alert")).toHaveTextContent(labels.weak);
+    expect(screen.getByLabelText("Nytt lösenord")).toHaveFocus();
 
     await signInAs(OTHER);
     await save();
@@ -410,9 +448,10 @@ describe("what the page says and does besides", () => {
     auth.sessionGone = true;
     open("?token_hash=good-invite&type=invite");
 
-    await save();
+    await saveAndAgree();
 
     expect(await screen.findByRole("alert")).toHaveTextContent(labels.linkOld);
+    expect(screen.getByRole("alert")).toHaveFocus();
     expect(screen.queryByRole("button")).not.toBeInTheDocument();
     expect(auth.changed).toEqual([]);
   });
@@ -421,11 +460,11 @@ describe("what the page says and does besides", () => {
     auth.down = "/verify";
     open("?token_hash=good-invite&type=invite");
     await save();
-    expect(await screen.findByRole("alert")).toHaveTextContent(labels.notReached);
+    expect(await screen.findByRole("alert")).toHaveTextContent(labels.notRedeemed);
     expect(auth.changed).toEqual([]);
 
     auth.down = null;
-    await save();
+    await saveAndAgree();
 
     await waitFor(() => expect(pages.load).toHaveBeenCalledWith("/sv"));
     expect(auth.changed).toEqual([LINKED.id]);
@@ -434,7 +473,7 @@ describe("what the page says and does besides", () => {
   it("goes on when a change whose answer was lost turns out to have been made", async () => {
     auth.loseAnswer = true;
     open("?token_hash=good-invite&type=invite");
-    await save();
+    await saveAndAgree();
     expect(await screen.findByRole("alert")).toHaveTextContent(labels.notReached);
 
     await save();
@@ -447,9 +486,9 @@ describe("what the page says and does besides", () => {
     auth.answerOnce = { to: "POST /verify", status, code: "over_request_rate_limit" };
     open("?token_hash=good-invite&type=invite");
     await save();
-    expect(await screen.findByRole("alert")).toHaveTextContent(labels.notReached);
+    expect(await screen.findByRole("alert")).toHaveTextContent(labels.notRedeemed);
 
-    await save();
+    await saveAndAgree();
 
     await waitFor(() => expect(pages.load).toHaveBeenCalledWith("/sv"));
     expect(auth.changed).toEqual([LINKED.id]);
@@ -462,7 +501,7 @@ describe("what the page says and does besides", () => {
     auth.answerOnce = { to: "PUT /user", status, code };
     open("?token_hash=good-invite&type=invite");
 
-    await save();
+    await saveAndAgree();
 
     expect(await screen.findByRole("alert")).toHaveTextContent(labels[sentence]);
     expect(auth.changed).toEqual([]);
@@ -473,7 +512,7 @@ describe("what the page says and does besides", () => {
     auth.weakReasons = ["length", "characters"];
     open("?token_hash=good-invite&type=invite");
 
-    await save();
+    await saveAndAgree();
 
     expect(await screen.findByRole("alert")).toHaveTextContent(labels.characters);
     expect(screen.queryByText(labels.weak)).not.toBeInTheDocument();
@@ -486,7 +525,7 @@ describe("what the page says and does besides", () => {
     auth.answerOnce = { to: "PUT /user", status: 400, code: "validation_failed" };
     open("?token_hash=good-invite&type=invite");
 
-    await save("å".repeat(40));
+    await saveAndAgree("å".repeat(40));
 
     expect(await screen.findByRole("alert")).toHaveTextContent(labels.tooLong);
     expect(auth.changed).toEqual([]);
@@ -500,43 +539,90 @@ describe("what the page says and does besides", () => {
     leaveThings();
     open("?token_hash=good-invite&type=recovery");
 
-    await save();
+    await saveAndAgree();
 
     await waitFor(() => expect(pages.load).toHaveBeenCalledWith("/sv"));
     expect(things()).toEqual({ crisis: "pupils", school: true });
   });
 
-  it("forgets the one before as soon as a code has signed this browser in, also when the password is refused", async () => {
+  async function codeWithOtherSignedIn() {
     await signInAs(OTHER);
     leaveThings();
     await (await browserClient()).auth.resetPasswordForEmail(LINKED.email);
-    auth.weakOnce = true;
     open("?code=good-code");
+  }
 
-    await save();
+  it("keeps whoever was signed in until the password has changed, also where a code signed the link's person in", async () => {
+    auth.weakOnce = true;
+    await codeWithOtherSignedIn();
+
+    await saveAndAgree();
 
     expect(await screen.findByRole("alert")).toHaveTextContent(labels.weak);
+    expect(auth.changed).toEqual([]);
+    expect(await signedInNow()).toBe(OTHER.id);
+    expect(things()).toEqual({ crisis: "pupils", school: true });
+    await save();
+    await waitFor(() => expect(pages.load).toHaveBeenCalledWith("/sv"));
     expect(await signedInNow()).toBe(LINKED.id);
     expect(things()).toEqual({ crisis: null, school: false });
   });
 
+  it("forgets the one before where they cannot be put back after a code", async () => {
+    await codeWithOtherSignedIn();
+    auth.answerOnce = { to: "GET /user", status: 500, code: "unexpected_failure" };
+
+    await save();
+
+    expect(await screen.findByText(question(OTHER))).toBeInTheDocument();
+    expect(await signedInNow()).toBe(LINKED.id);
+    expect(things()).toEqual({ crisis: null, school: false });
+    expect(auth.changed).toEqual([]);
+  });
+
   it("saves once when the button is pressed twice", async () => {
-    open("?token_hash=good-invite&type=invite");
+    open(fragmentOf(session(LINKED)));
     const user = userEvent.setup();
     await user.type(screen.getByLabelText("Nytt lösenord"), "ett-långt-nytt-lösenord");
 
     await user.dblClick(screen.getByRole("button", { name: "Uppdatera lösenord" }));
 
     await waitFor(() => expect(pages.load).toHaveBeenCalled());
+    expect(auth.calls.filter((call) => call === "PUT /user")).toHaveLength(1);
+  });
+
+  it("does not let the second click of a double click answer the question", async () => {
+    open("?token_hash=good-invite&type=invite");
+    await save();
+    await screen.findByText(question());
+    const button = screen.getByRole("button", { name: "Uppdatera lösenord" });
+    await waitFor(() => expect(button).toBeEnabled());
+
+    fireEvent.click(button, { detail: 2 });
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    expect(auth.changed).toEqual([]);
+
+    fireEvent.click(button, { detail: 1 });
+    await waitFor(() => expect(pages.load).toHaveBeenCalledWith("/sv"));
     expect(auth.calls.filter((call) => call === "POST /verify")).toHaveLength(1);
     expect(auth.calls.filter((call) => call === "PUT /user")).toHaveLength(1);
+  });
+
+  it("tells Next's router of the clean address too, with no state of its own", async () => {
+    // As under Next: the entry carries the router's state, which the page's own cleaning keeps.
+    window.history.replaceState({ __NA: true }, "", "/sv/update-password?token_hash=good-invite&type=invite");
+    const replaced = vi.spyOn(window.history, "replaceState");
+    render(form());
+
+    await waitFor(() => expect(replaced).toHaveBeenCalledWith(null, "", "/sv/update-password"));
+    replaced.mockRestore();
   });
 
   it("keeps the link when the effect that reads it runs twice, as in StrictMode", async () => {
     window.history.replaceState(null, "", "/sv/update-password?token_hash=good-invite&type=invite");
     render(<StrictMode>{form()}</StrictMode>);
 
-    await save();
+    await saveAndAgree();
 
     await waitFor(() => expect(pages.load).toHaveBeenCalledWith("/sv"));
     expect(auth.changed).toEqual([LINKED.id]);
@@ -570,9 +656,10 @@ describe("what the page says and does besides", () => {
     await signInAs(OTHER);
     open("?token_hash=good-invite&type=invite");
 
-    await save();
+    await saveAndAgree();
 
     expect(await screen.findByRole("status")).toHaveTextContent(labels.saved);
+    expect(screen.getByRole("status")).toHaveFocus();
     expect(screen.getByRole("link", { name: labels.signIn })).toHaveAttribute("href", "/sv/login");
     expect(auth.changed).toEqual([LINKED.id]);
     expect(pages.load).not.toHaveBeenCalled();

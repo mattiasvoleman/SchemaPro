@@ -1,7 +1,8 @@
 "use client";
 
+import type { Session } from "@supabase/supabase-js";
 import { Loader2 } from "lucide-react";
-import { useLayoutEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { clearCrisisStorage } from "@/lib/crisis-storage";
 import { loadPage } from "@/lib/load-page";
 import { readPasswordLink, type PasswordLink } from "@/lib/password-link";
@@ -18,6 +19,7 @@ type Problem =
   | "linkSpent"
   | "otherBrowser"
   | "schoolAccount"
+  | "notRedeemed"
   | "notReached"
   | "weak"
   | "characters"
@@ -26,8 +28,11 @@ type Problem =
   | "notSaved"
   | "failed";
 
-/** `signedIn`: saved, and this browser is now that person's. `savedOnly`: saved, and they sign in themselves. */
-type Outcome = Problem | "signedIn" | "savedOnly";
+/** `signedIn`: saved, and this browser is now that person's. `savedOnly`: saved, and they sign in themselves. `asked`: nothing changed yet. */
+type Outcome = Problem | "signedIn" | "savedOnly" | "asked";
+
+/** Whose password the next press changes, and who is signed in here where that is somebody else. */
+type Question = { email: string; other: string | null };
 
 type AuthFailure = { status?: number; code?: string; message?: string; name?: string; reasons?: string[] };
 
@@ -36,7 +41,7 @@ const notReached = (error: AuthFailure) => !error.status || error.status === 429
 
 function redeemProblem(error: AuthFailure): Problem {
   if (isSsoRequired(error)) return "schoolAccount";
-  return notReached(error) ? "notReached" : "linkOld";
+  return notReached(error) ? "notRedeemed" : "linkOld";
 }
 
 function saveProblem(error: AuthFailure): Problem {
@@ -57,6 +62,14 @@ function forgetWhoWasHere(before: string | null, now: string): void {
   clearCrisisStorage();
   const secure = location.protocol === "https:" ? "; secure" : "";
   document.cookie = `${SCHOOL_COOKIE}=; max-age=0; path=/; samesite=lax${secure}`;
+}
+
+/** Trading a `code` signed this browser in as its person: the one who was here stays signed in until the password is changed. */
+async function putBack(browser: BrowserClient, previous: Session | null, now: string): Promise<void> {
+  if (!previous || previous.user.id === now) return;
+  const { error } = await browser.auth.setSession({ access_token: previous.access_token, refresh_token: previous.refresh_token });
+  // The browser stayed the link's person's: what the one before left is not theirs.
+  if (error) forgetWhoWasHere(previous.user.id, now);
 }
 
 /** Signs this browser in as the person whose password was just chosen. */
@@ -84,9 +97,14 @@ async function signIn(browser: BrowserClient, linkClient: LinkClient, before: st
  * page spends nothing of a `token_hash` link. A link is redeemed by a client of
  * its own, whose session is in memory alone, and the password is changed
  * through that client. A `code` is first traded by the browser's own client,
- * which holds its verifier: that signs this browser in as the link's person
- * before the password is changed, also where the change is then refused. A link
+ * which holds its verifier; whoever was signed in is put back at once, and
+ * where nobody was, the browser stays signed in as the link's person. A link
  * that does not hold changes nothing, also where somebody is signed in.
+ *
+ * Where somebody else is signed in here, and where the link names no address
+ * that can be shown before it is redeemed, the first press redeems it and says
+ * whose password it is; the second changes it. Whoever was signed in stays so
+ * until the password has been changed.
  *
  * A link for staff at a school that requires the school account is refused by
  * the access-token hook, either before the browser gets here (the refusal is
@@ -119,7 +137,14 @@ export function UpdatePasswordForm({
     forgotPassword: string;
     /** With `{email}` where the address goes. */
     passwordFor: string;
+    /** The link could not be redeemed: the password is certainly not saved. */
+    notRedeemed: string;
+    /** The change got no answer: it may have been made. */
     notReached: string;
+    /** With `{email}`. */
+    confirm: string;
+    /** With `{email}` and `{other}`. */
+    confirmOther: string;
     weak: string;
     characters: string;
     tooLong: string;
@@ -133,12 +158,17 @@ export function UpdatePasswordForm({
   const [problem, setProblem] = useState<Problem | null>(null);
   const [savedOnly, setSavedOnly] = useState(false);
   const [busy, setBusy] = useState(false);
+  const [question, setQuestion] = useState<Question | null>(null);
   /** The link as it is now: a traded `code` becomes the session it gave. */
   const current = useRef<PasswordLink | null>(null);
   /** The client that holds the redeemed link's session: a second try redeems nothing. */
   const redeemed = useRef<LinkClient | null>(null);
   /** Who was signed in here when the password was first saved; undefined until asked. */
-  const before = useRef<string | null | undefined>(undefined);
+  const before = useRef<Session | null | undefined>(undefined);
+  /** The question, once it has been put: the next press answers it. */
+  const asked = useRef<Question | null>(null);
+  /** The address held a link, which has been taken out of it. */
+  const stripped = useRef(false);
   /** A change of password went unanswered: Auth may have made it. */
   const unanswered = useRef(false);
 
@@ -147,13 +177,26 @@ export function UpdatePasswordForm({
     current.current ??= readPasswordLink(window.location.hash, window.location.search);
     if (window.location.hash || window.location.search) {
       window.history.replaceState(window.history.state, "", window.location.pathname);
+      stripped.current = true;
     }
     setLink(current.current);
   }, []);
 
+  // Next's router keeps a copy of the address of its own, and writes it back on a refresh. It learns of the clean one
+  // only from a replaceState without its state, after it has taken over that function, in an effect that runs after ours.
+  useEffect(() => {
+    if (!stripped.current) return;
+    const again = setTimeout(() => window.history.replaceState(null, "", window.location.pathname), 0);
+    return () => clearTimeout(again);
+  }, []);
+
+  // What takes the form's place, or asks before a change, takes the focus too: it is read, and Tab goes on from there.
+  const takeFocus = useCallback((node: HTMLElement | null) => node?.focus(), []);
+
   const save = async (password: string): Promise<Outcome> => {
     const browser = await loadClient();
-    if (before.current === undefined) before.current = (await browser.auth.getSession()).data.session?.user.id ?? null;
+    if (before.current === undefined) before.current = (await browser.auth.getSession()).data.session;
+    const wasHere = before.current?.user.id ?? null;
 
     let linkClient = redeemed.current;
     if (!linkClient) {
@@ -168,8 +211,8 @@ export function UpdatePasswordForm({
           if (failure.code === "pkce_code_verifier_not_found") return "otherBrowser";
           return notReached(failure) ? "linkSpent" : redeemProblem(failure);
         }
-        forgetWhoWasHere(before.current, data.session.user.id);
         held = current.current = { kind: "session", accessToken: data.session.access_token, refreshToken: data.session.refresh_token, email: null };
+        await putBack(browser, before.current, data.session.user.id);
       }
       linkClient = await loadLinkClient();
       const { data, error } =
@@ -183,6 +226,14 @@ export function UpdatePasswordForm({
       redeemed.current = linkClient;
     }
 
+    const person = (await linkClient.auth.getSession()).data.session?.user;
+    const other = person && wasHere !== null && wasHere !== person.id ? (before.current?.user.email ?? "") : null;
+    const unnamed = !(link?.kind === "session" && link.email !== null);
+    if ((other !== null || unnamed) && !asked.current) {
+      asked.current = { email: person?.email ?? "", other };
+      return "asked";
+    }
+
     const { error } = await linkClient.auth.updateUser({ password });
     // `same_password` after an unanswered change: what was typed is the password already, so the change arrived.
     if (error && !(unanswered.current && error.code === "same_password")) {
@@ -190,12 +241,13 @@ export function UpdatePasswordForm({
       unanswered.current ||= problem === "notReached";
       return problem;
     }
-    return (await signIn(browser, linkClient, before.current)) ? "signedIn" : "savedOnly";
+    return (await signIn(browser, linkClient, wasHere)) ? "signedIn" : "savedOnly";
   };
 
   const handleSubmit = async (event: React.FormEvent<HTMLFormElement>) => {
     event.preventDefault();
-    const password = String(new FormData(event.currentTarget).get("password") ?? "");
+    const form = event.currentTarget;
+    const password = String(new FormData(form).get("password") ?? "");
     setProblem(null);
     setBusy(true);
 
@@ -209,7 +261,12 @@ export function UpdatePasswordForm({
     // The button stays busy while the next page loads.
     if (outcome === "signedIn") return loadPage(home);
     if (outcome === "savedOnly") setSavedOnly(true);
-    else setProblem(outcome);
+    else if (outcome === "asked") setQuestion(asked.current);
+    else {
+      setProblem(outcome);
+      // The button lost the focus while it was off.
+      form.querySelector<HTMLInputElement>('input[name="password"]')?.focus();
+    }
     setBusy(false);
   };
 
@@ -218,7 +275,7 @@ export function UpdatePasswordForm({
   if (savedOnly) {
     return (
       <div className="space-y-4">
-        <p role="status" className="text-sm">
+        <p ref={takeFocus} tabIndex={-1} role="status" className="text-sm outline-none">
           {labels.saved}
         </p>
         <a href={loginPath} className={linkClassName}>
@@ -234,9 +291,11 @@ export function UpdatePasswordForm({
     return (
       <div className="space-y-4">
         {link?.kind === "none" ? (
-          <p className="text-sm">{labels.noLink}</p>
+          <p ref={takeFocus} tabIndex={-1} className="text-sm outline-none">
+            {labels.noLink}
+          </p>
         ) : (
-          <p role="alert" className="text-sm text-destructive">
+          <p ref={takeFocus} tabIndex={-1} role="alert" className="text-sm text-destructive outline-none">
             {problem === "linkSpent" ? labels.linkSpent : problem === "otherBrowser" ? labels.otherBrowser : labels.linkOld}
           </p>
         )}
@@ -249,6 +308,7 @@ export function UpdatePasswordForm({
 
   const schoolRefused = problem === "schoolAccount" || (link?.kind === "refused" && link.schoolAccount);
   const messages: Partial<Record<Problem, string>> = {
+    notRedeemed: labels.notRedeemed,
     notReached: labels.notReached,
     weak: labels.weak,
     characters: labels.characters,
@@ -259,12 +319,20 @@ export function UpdatePasswordForm({
   };
   const message = problem ? messages[problem] : undefined;
   const email = link?.kind === "session" ? link.email : null;
+  const asks = question
+    ? (question.other ? labels.confirmOther : labels.confirm).replace(/\{(email|other)\}/g, (_, name) => String(question[name as keyof Question]))
+    : null;
 
   return (
     // `post`, so that a submit the script never saw cannot put the password in the address.
     <form method="post" onSubmit={handleSubmit} onFocus={warmClient} className="space-y-4">
-      {email ? <p className="text-sm text-muted-foreground">{labels.passwordFor.replace("{email}", () => email)}</p> : null}
+      {email && !asks ? <p className="text-sm text-muted-foreground">{labels.passwordFor.replace("{email}", () => email)}</p> : null}
       {children}
+      {asks ? (
+        <p ref={takeFocus} tabIndex={-1} className="text-sm outline-none">
+          {asks}
+        </p>
+      ) : null}
       {schoolRefused ? (
         <p role="alert" className="text-sm">
           {labels.linkNeedsSchoolAccount}
@@ -275,7 +343,15 @@ export function UpdatePasswordForm({
           {message}
         </p>
       ) : null}
-      <button type="submit" className={submitClassName} disabled={busy || link === null || schoolRefused}>
+      <button
+        type="submit"
+        className={submitClassName}
+        disabled={busy || link === null || schoolRefused}
+        // The second click of a double click would answer the question before it has been read.
+        onClick={(event) => {
+          if (event.detail > 1) event.preventDefault();
+        }}
+      >
         {busy ? <Loader2 className="animate-spin" /> : null}
         {labels.updatePassword}
       </button>
