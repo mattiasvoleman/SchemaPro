@@ -12642,7 +12642,7 @@
     "changeBody": "Describe the whole exam again. An exam that is laid cannot be changed; remove its plan first.",
     "name": "Name",
     "namePlaceholder": "For example Mathematics, algebra",
-    "nameHint": "Shown on the replacement lesson as Exam: and the name. At most {max} characters.",
+    "nameHint": "Shown on the replacement lesson as Exam: and the name. Pupils and guardians see the name under Coming up, so write nothing about individual pupils. At most {max} characters.",
     "subject": "Subject",
     "subjectHint": "The exam's minutes count as teaching time in this subject.",
     "length": "Length in minutes",
@@ -14711,6 +14711,19 @@
     "openSection": "Open section {section} of the handbook (in Swedish)"
   },
   "coming": {
+    "family": {
+      "titleFor": "Coming up for {name}",
+      "description": "Tests, hand-ins, dated homework and booked exams ahead.",
+      "childLabel": "Choose child",
+      "ofAge": "{count, plural, one {{names} is of age and sees their own tests and homework. You do not see them here.} other {{names} are of age and see their own tests and homework. You do not see them here.}}",
+      "empty": "Nothing in this period.",
+      "loading": "Loading what is coming …",
+      "loadFailed": "Coming up could not be loaded. Try again in a moment.",
+      "showAll": "Show all ({count, number})",
+      "showFewer": "Show fewer",
+      "showWhole": "Show the whole text",
+      "showLess": "Show less"
+    },
     "title": "Coming up",
     "subtitleTeacher": "Tests, hand-ins, dated homework and booked exams ahead, for the whole school.",
     "subtitleAdmin": "Tests, hand-ins, dated homework and booked exams ahead, for the whole school.",

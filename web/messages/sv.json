@@ -12642,7 +12642,7 @@
     "changeBody": "Beskriv hela provet på nytt. Ett prov som är lagt kan inte ändras; ta bort planeringen först.",
     "name": "Namn",
     "namePlaceholder": "Till exempel Matematik, algebra",
-    "nameHint": "Visas på ersättningslektionen som Prov: och namnet. Högst {max} tecken.",
+    "nameHint": "Visas på ersättningslektionen som Prov: och namnet. Eleverna och vårdnadshavarna ser namnet under Kommande, så skriv inget om enskilda elever. Högst {max} tecken.",
     "subject": "Ämne",
     "subjectHint": "Provets minuter räknas som undervisningstid i det här ämnet.",
     "length": "Längd i minuter",
@@ -14711,6 +14711,19 @@
     "openSection": "Öppna avsnitt {section} i handboken"
   },
   "coming": {
+    "family": {
+      "titleFor": "Kommande för {name}",
+      "description": "Prov, inlämningar, läxor med datum och bokade prov framåt.",
+      "childLabel": "Välj barn",
+      "ofAge": "{count, plural, one {{names} är myndig och ser själv sina prov och läxor. Du ser dem inte här.} other {{names} är myndiga och ser själva sina prov och läxor. Du ser dem inte här.}}",
+      "empty": "Inget inlagt för perioden.",
+      "loading": "Hämtar det kommande …",
+      "loadFailed": "Kommande gick inte att hämta. Försök igen om en stund.",
+      "showAll": "Visa alla ({count, number})",
+      "showFewer": "Visa färre",
+      "showWhole": "Visa hela texten",
+      "showLess": "Visa mindre"
+    },
     "title": "Kommande",
     "subtitleTeacher": "Prov, inlämningar, läxor med datum och bokade prov framåt, för hela skolan.",
     "subtitleAdmin": "Prov, inlämningar, läxor med datum och bokade prov framåt, för hela skolan.",

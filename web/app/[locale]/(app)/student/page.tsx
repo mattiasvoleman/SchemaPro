@@ -51,6 +51,17 @@ const StudentLessonLog = lazy<React.ComponentType<StudentLessonLogProps>>(() =>
 );
 
 /*
+ * "Kommande": the pupil's tests, hand-ins, homework and booked exams ahead. A pupil of age reads their own as any other pupil does.
+ */
+type FamilyComingProps = React.ComponentProps<typeof import("@/components/coming/family-coming-card").FamilyComingCard>;
+const FamilyComing = lazy<React.ComponentType<FamilyComingProps>>(() =>
+  import("@/components/coming/family-coming-card").then(
+    (module) => ({ default: module.FamilyComingCard }),
+    () => ({ default: () => null }),
+  ),
+);
+
+/*
  * A pupil of age applies for their own leave (K6b). Only a pupil whose day of age has come is offered it, and only they
  * download it. A chunk that does not arrive renders nothing, as the cards above.
  */
@@ -170,6 +181,11 @@ export default function StudentSchedulePage() {
             : undefined
         }
       />
+      {profile.role === "STUDENT" ? (
+        <Suspense fallback={null}>
+          <FamilyComing childList={[{ id: profile.id, firstName: profile.firstName }]} />
+        </Suspense>
+      ) : null}
       {/* A pupil's own cards only: any role may open this page, and the
           gateway answers a STUDENT with their own statement and their own
           lessons' logs whatever is asked. A teacher is refused the route,
