@@ -61,13 +61,19 @@ export function toWallClock(time: Date): string {
  * parts do not have to be reassembled by hand.
  */
 export function todayInZone(timeZone: string, now: Date = new Date()): Date {
-  const day = new Intl.DateTimeFormat('en-CA', {
-    timeZone,
-    year: 'numeric',
-    month: '2-digit',
-    day: '2-digit',
-  }).format(now);
-  return new Date(`${day}T00:00:00.000Z`);
+  return new Date(`${dayFormatter(timeZone).format(now)}T00:00:00.000Z`);
+}
+
+/** One per zone, as zoneFormatter below: a list that asks once a row constructs thousands otherwise. */
+const DAY_FORMATTERS = new Map<string, Intl.DateTimeFormat>();
+
+function dayFormatter(timeZone: string): Intl.DateTimeFormat {
+  let formatter = DAY_FORMATTERS.get(timeZone);
+  if (!formatter) {
+    formatter = new Intl.DateTimeFormat('en-CA', { timeZone, year: 'numeric', month: '2-digit', day: '2-digit' });
+    DAY_FORMATTERS.set(timeZone, formatter);
+  }
+  return formatter;
 }
 
 /**

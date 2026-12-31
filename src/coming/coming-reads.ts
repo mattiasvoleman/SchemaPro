@@ -1,4 +1,7 @@
 import { Prisma, type PrismaClient } from '@prisma/client';
+import { profileWrites } from '../auth/admin-areas';
+import { Role } from '../auth/enums/role.enum';
+import type { AuthenticatedUser } from '../auth/interfaces/authenticated-user.interface';
 import { localDateOf } from '../cover/cover-context';
 
 /**
@@ -50,4 +53,26 @@ export async function laidExams(tx: PrismaClient, from: string, to: string): Pro
 export async function schoolToday(tx: PrismaClient, timezone: string): Promise<string> {
   const rows = await tx.$queryRaw<{ today: string }[]>`SELECT app.school_today()::text AS today`;
   return rows?.[0]?.today ?? localDateOf(new Date(), timezone);
+}
+
+/**
+ * Which (group, subject) pairs the caller writes a task of. An administrator who writes DRIFT writes all; a teacher, and an administrator who teaches, what app.coming_pairs_written answers,
+ * asked once for all the pairs. Kommande asks it, and the lesson page asks it before it offers a new task.
+ */
+export async function comingWrites(
+  tx: PrismaClient,
+  user: AuthenticatedUser,
+  rows: readonly { studentGroupId: string; subjectId: string }[],
+): Promise<(groupId: string, subjectId: string) => boolean> {
+  if (user.role === Role.SCHOOL_ADMIN && profileWrites(user.adminProfile, 'DRIFT')) return () => true;
+  const pairs = [...new Map(rows.map((row) => [`${row.studentGroupId} ${row.subjectId}`, row])).values()];
+  if (pairs.length === 0) return () => false;
+  const groups = pairs.map((pair) => pair.studentGroupId);
+  const subjects = pairs.map((pair) => pair.subjectId);
+  const answers =
+    (await tx.$queryRaw<{ groupId: string; subjectId: string }[]>(Prisma.sql`
+      SELECT "groupId"::text AS "groupId", "subjectId"::text AS "subjectId"
+        FROM app.coming_pairs_written(${groups}::uuid[], ${subjects}::uuid[])`)) ?? [];
+  const may = new Set(answers.map((answer) => `${answer.groupId} ${answer.subjectId}`));
+  return (groupId, subjectId) => may.has(`${groupId} ${subjectId}`);
 }
