@@ -70,7 +70,7 @@ export function GuardianAttendanceCard() {
               </p>
             ) : null}
           </div>
-          <ul className="list-disc space-y-0.5 pl-5 text-sm text-muted-foreground">
+          <ul className="list-disc space-y-0.5 break-words pl-5 text-sm text-muted-foreground">
             {facts(current.lastWeek.unreportedLessons).map((fact) => (
               <li key={fact}>{fact}</li>
             ))}
@@ -101,7 +101,7 @@ export function GuardianAttendanceCard() {
           asked === false ? (
             t("confirmStopBody")
           ) : (
-            <div className="space-y-2">
+            <div className="space-y-2 break-words">
               {facts(current?.lastWeek.unreportedLessons ?? 0).map((fact) => (
                 <p key={fact}>{fact}</p>
               ))}

@@ -161,7 +161,7 @@ export function ChildAttendance({ child }: { child: { id: string; firstName: str
 
   return (
     <div className="space-y-4">
-      <div className="space-y-1 text-sm">
+      <div className="space-y-1 break-words text-sm">
         <p className="font-medium">{t("year", { year: view.yearName ?? "", from: fullDate(locale, view.from), to: fullDate(locale, view.to) })}</p>
         {view.cutByRetention ? <p className="text-muted-foreground">{t("retention", { date: fullDate(locale, view.from) })}</p> : null}
         <p className="text-muted-foreground">{t("knownNote")}</p>
