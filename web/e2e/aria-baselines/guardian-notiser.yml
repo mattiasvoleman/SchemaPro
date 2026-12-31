@@ -61,7 +61,7 @@
         - switch "Beslut om ledighet" [checked]
       - listitem:
         - text: Oanmäld frånvaro
-        - paragraph: Skickas alltid. Skolan ska meddela vårdnadshavare samma dag när en elev är borta utan anmälan.
+        - paragraph: Skickas alltid. Skolan ska meddela vårdnadshavare samma dag när en omyndig elev är borta utan anmälan.
         - switch "Oanmäld frånvaro" [checked] [disabled]
       - listitem:
         - text: Frånvarosammanställning
