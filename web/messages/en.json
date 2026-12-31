@@ -105,6 +105,7 @@
       "DATE_INVALID": "The date “{value}” {kind, select, NO_SUCH_DATE {does not exist} other {is not valid. Write it as YYYY-MM-DD}}.",
       "DATE_OUTSIDE_ACADEMIC_YEAR": "{field, select, startDate {The start date} endDate {The end date} other {The date}} must fall inside the school year ({start} – {end}).",
       "DATE_RANGE_ORDER": "The end date cannot be before the start date.",
+      "PUBLISH_IN_PROGRESS": "The timetable is being published right now. Try again in a moment.",
       "DAY_MOVE_ACTIVITY": "This lesson replaces others for an activity. Change the activity instead.",
       "DAY_MOVE_CHANGED": "The lesson has changed since the new time was checked. Look at it again and retry.",
       "DAY_MOVE_COVER_REQUEST": "A request for a substitute is waiting for an answer. Withdraw it first.",
@@ -565,6 +566,14 @@
     "undo": "Undo",
     "undone": "The lesson stands where it did again.",
     "undoBlocked": "The move could not be undone.",
+    "reinstate": {
+      "title": "Reinstate {lesson}, {day}?",
+      "body": "Something stands against the lesson where it is. The class and the guardians are told as soon as it is reinstated.",
+      "confirm": "Reinstate anyway",
+      "said": "The lesson is reinstated and clashes",
+      "saidMany": "{count, plural, one {# reinstated lesson clashes} other {# reinstated lessons clash}}",
+      "unknown": "{count, plural, one {The lesson is reinstated.} other {# lessons are reinstated.}} Whether anything clashes could not be checked."
+    },
     "stop": {
       "with": "{reason}: {subject} {className}, {start}–{end}",
       "TEACHER": "The teacher has another lesson then",

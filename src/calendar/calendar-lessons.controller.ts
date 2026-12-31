@@ -30,6 +30,9 @@ import {
 } from './dto/lesson-action.dto';
 import { DayMoveService, type DayMovePreview, type DayMoveStanding } from './day-move.service';
 import { DayMoveDto, DayMovePreviewDto, DayMoveStandingDto } from './dto/day-move.dto';
+import { StandingStopsDto } from './dto/standing-stops.dto';
+import type { DayMoveStop } from './day-move-rules';
+import type { LessonStops } from './standing-stops';
 
 /**
  * Day-to-day lesson operations for school admins: cancel, reinstate and
@@ -84,8 +87,15 @@ export class CalendarLessonsController {
   reinstate(
     @Param('id', new ParseUUIDPipe({ version: '4' })) id: string,
     @CurrentUser() user: AuthenticatedUser,
-  ): Promise<LessonActionResult> {
-    return this.lessons.reinstate(id, user);
+  ): Promise<LessonActionResult & { stops?: DayMoveStop[] }> {
+    return this.dayMoves.reinstate(id, user);
+  }
+
+  /** What stands against each lesson where it is: asked before one is reinstated, and after an undo on the cover board. */
+  @Post('standing-stops')
+  @HttpCode(200)
+  standingStops(@Body() dto: StandingStopsDto, @CurrentUser() user: AuthenticatedUser): Promise<LessonStops[]> {
+    return this.dayMoves.standingStops(dto.lessonIds, user);
   }
 
   @Patch(':id/substitute')

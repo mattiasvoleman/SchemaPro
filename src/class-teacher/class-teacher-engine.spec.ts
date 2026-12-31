@@ -1509,6 +1509,18 @@ describe('ClassTeacherEngine: a date’s lesson moved, the protection against a 
     expect(tx['calendarLesson']!['update']!.mock.invocationCallOrder[0]).toBeGreaterThan(reads[1]!.order);
   });
 
+  it('takes the lock of the day the lesson goes to, after the row and before the check under it, as the day planner’s move does', async () => {
+    const { engine, tx } = world();
+    await engine.publishOne(actor, moved);
+    const calls = tx['$executeRaw']!.mock.calls;
+    const at = calls.findIndex(([statement]: [{ sql?: string }]) => (statement.sql ?? '').includes("'day-move:'"));
+    expect(at).toBeGreaterThanOrEqual(0);
+    expect((calls[at]![0] as { values: unknown[] }).values).toEqual(['school-1', '2027-03-23']);
+    const day = tx['$executeRaw']!.mock.invocationCallOrder[at]!;
+    expect(lock.mock.invocationCallOrder[0]).toBeLessThan(day);
+    expect(day).toBeLessThan(versionReads(tx)[1]!.order);
+  });
+
   it('is refused when a schemaläggare changed the lesson after the check looked and before the lock was got', async () => {
     const { engine, tx } = world();
     let reads = 0;

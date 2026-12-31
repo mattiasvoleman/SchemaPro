@@ -262,6 +262,7 @@ export const PROBLEM_CODES: Readonly<Record<string, readonly string[]>> = {
   PRINT_TEACHERS_UNNAMED: [],
   PUBLIC_LINK_NOT_FOUND: [],
   PUBLIC_SCHEDULE_NOT_FOUND: [],
+  PUBLISH_IN_PROGRESS: [],
   PUPIL_IN_TWO_HALVES: [],
   PUPIL_NOT_IN_CLASS: [],
   PUSH_DISABLED: [],
