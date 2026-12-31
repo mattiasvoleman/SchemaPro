@@ -3014,6 +3014,15 @@ describe('Planning surface (e2e)', () => {
         .expect(304);
     });
 
+    it('lets no cache keep a read that failed, though the route keeps its answer for an hour', async () => {
+      statute();
+      harness.tx['nationalTimplanVersion']!['findMany']!.mockRejectedValue(new Error('the database is gone'));
+
+      const response = await request(http()).get('/api/v1/national-timplans').set('x-test-user', admin()).expect(500);
+
+      expect(response.headers['cache-control']).toBe('private, no-store');
+    });
+
     it('403s a principal with no school, rather than answering with six empty tables', async () => {
       await request(http())
         .get('/api/v1/national-timplans')

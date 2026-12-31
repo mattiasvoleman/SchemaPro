@@ -17,6 +17,11 @@ class EchoController {
     return { name: 'Ella' };
   }
 
+  @Get('broken')
+  broken(): never {
+    throw new Error('broken');
+  }
+
   @Get('cached')
   @Header('Cache-Control', 'private, max-age=3600')
   cached(): { name: string } {
@@ -187,7 +192,10 @@ describe('what a cache may keep, over HTTP', () => {
 
   it('is nothing, for a read, a write, a path that is not there, a body that is refused and a preflight', async () => {
     const server = app.getHttpServer();
+    // The value itself, once: every other row compares with the constant, which a wrong value would follow.
+    expect(KEPT_BY_NO_CACHE).toBe('private, no-store');
     expect(await cacheControl(request(server).get('/echo'))).toBe(KEPT_BY_NO_CACHE);
+    expect(await cacheControl(request(server).get('/echo/broken'))).toBe(KEPT_BY_NO_CACHE);
     expect(await cacheControl(request(server).post('/echo').send({ a: 1 }))).toBe(KEPT_BY_NO_CACHE);
     expect(await cacheControl(request(server).get('/nowhere'))).toBe(KEPT_BY_NO_CACHE);
     expect(await cacheControl(request(server).post('/echo').set('Content-Type', 'application/json').send('{'))).toBe(KEPT_BY_NO_CACHE);

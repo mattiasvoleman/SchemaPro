@@ -1,6 +1,6 @@
 import { BadRequestException } from '@nestjs/common';
 import type { NestExpressApplication } from '@nestjs/platform-express';
-import { REQUEST_BODY_NOT_JSON, REQUEST_BODY_NOT_JSON_DETAIL } from './filters/http-exception.filter';
+import { KEPT_BY_NO_CACHE, REQUEST_BODY_NOT_JSON, REQUEST_BODY_NOT_JSON_DETAIL } from './filters/http-exception.filter';
 
 /**
  * The largest body the API accepts.
@@ -61,10 +61,11 @@ export function jsonParseRefusal(error: unknown, _request: unknown, _response: u
  *
  * Without a `Cache-Control` an answer may be written to disk by whoever asked: a browser's HTTP cache, and the phone's (URLCache on iOS, OkHttp's on Android), which React
  * Native keeps on its own. It is not shown to anybody else, but names, absence and homework stay in the profile of a shared school computer, or on the phone, after the
- * sign-out. The pages hold what they have read in memory. A handler that wants a cache sets the header itself (`@Header`, or `setHeader`), which replaces this one: the public
- * timetable, the calendar feed, the national timplans.
+ * sign-out. This is about the HTTP cache alone: what a page or the app itself stores (the crisis list, the app's encrypted database) is unaffected. A handler that wants a cache
+ * sets the header itself (`@Header`, or `setHeader`), which replaces this one: the public timetable, the calendar feed, the national timplans. A `@Header` is set before the
+ * handler runs, so it would be on that route's refusals too: the exception filter takes it off them.
  */
-export const KEPT_BY_NO_CACHE = 'private, no-store';
+export { KEPT_BY_NO_CACHE };
 
 export function keptByNoCache(_request: unknown, response: { setHeader(name: string, value: string): unknown }, next: () => void): void {
   response.setHeader('Cache-Control', KEPT_BY_NO_CACHE);

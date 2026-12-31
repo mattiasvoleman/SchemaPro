@@ -94,6 +94,9 @@ export function withoutSs12000Query(url: string): string {
   return /^[^?#]*\/ss12000\/v2\.0(?:[/?#]|$)/.test(url) ? url.replace(/[?#].*$/, '') : url;
 }
 
+/** What an answer says to a cache unless its handler says otherwise (common/http-defaults.ts). */
+export const KEPT_BY_NO_CACHE = 'private, no-store';
+
 @Catch()
 export class HttpExceptionFilter implements ExceptionFilter {
   private readonly logger = new Logger(HttpExceptionFilter.name);
@@ -122,6 +125,11 @@ export class HttpExceptionFilter implements ExceptionFilter {
 
     if (normalized.retryAfterSeconds !== undefined) {
       response.setHeader('Retry-After', String(normalized.retryAfterSeconds));
+    }
+    // A refusal is never kept, whatever its route said about the answer: a `@Header` is set before the handler runs, so a failed
+    // read of a cached route would otherwise be kept for the route's max-age (a 503 for an hour, on the national timplans).
+    if (!String(response.getHeader?.('Cache-Control') ?? '').includes('no-store')) {
+      response.setHeader('Cache-Control', KEPT_BY_NO_CACHE);
     }
     response
       .status(normalized.status)
