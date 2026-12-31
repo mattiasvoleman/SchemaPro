@@ -12,7 +12,7 @@ import { CALENDAR_LESSONS, TEACHERS } from "./world";
  */
 
 const lessonOf = (master: number) => CALENDAR_LESSONS.find((lesson) => lesson.masterLessonId === uid(KIND.masterLesson, master))!.id;
-const written = (name: string) => ({ writtenBy: name, updatedAt: NOW });
+const written = (name: string) => ({ homeworkDueDate: null, writtenBy: name, updatedAt: NOW });
 
 /** Anna's Monday Swedish in 7A: the lesson /teacher/lektion/[lessonId] opens (app-routes.ts PARAMS). */
 export const ANNAS_MONDAY = lessonOf(1);

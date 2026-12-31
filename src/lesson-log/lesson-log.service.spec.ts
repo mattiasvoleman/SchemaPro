@@ -36,9 +36,11 @@ const lessonRow = {
   startsAt: new Date('2026-10-20T06:00:00.000Z'),
   endsAt: new Date('2026-10-20T06:45:00.000Z'),
   status: 'SCHEDULED',
+  subjectId: 'subject-ma',
+  studentGroupId: 'group-7a',
   subject: { name: 'Matematik', color: '#123456' },
   studentGroup: { name: '7A' },
-  extraGroups: [{ studentGroup: { name: '7B' } }],
+  extraGroups: [{ studentGroupId: 'group-7b', studentGroup: { name: '7B' } }],
   room: { name: 'B204' },
   teachers: [
     { role: 'LEAD', teacher: { firstName: 'Anna', lastName: 'Lind' } },
@@ -53,14 +55,23 @@ describe('LessonLogService', () => {
   let tx: TxMock;
   let service: LessonLogService;
   let teacherRole: string | null;
+  /** The groups Kommande's rule (app.coming_pairs_written) gives the caller. */
+  let writesFor: string[];
 
   beforeEach(() => {
     tx = createTxMock();
     service = new LessonLogService(createPrismaMock(tx) as unknown as PrismaService);
     teacherRole = 'REGULAR';
-    tx.$queryRaw = jest.fn((statement: unknown) =>
-      Promise.resolve(sqlOf(statement).includes('app.lesson_teacher_role(') ? [{ role: teacherRole }] : []),
-    );
+    writesFor = ['group-7a', 'group-7b'];
+    tx.$queryRaw = jest.fn((statement: unknown) => {
+      const sql = sqlOf(statement);
+      if (sql.includes('app.lesson_teacher_role(')) return Promise.resolve([{ role: teacherRole }]);
+      if (sql.includes('app.coming_pairs_written(')) {
+        const [groups, subjects] = (statement as { values: string[][] }).values;
+        return Promise.resolve(groups!.filter((id, index) => writesFor.includes(id) && subjects![index] === 'subject-ma').map((groupId) => ({ groupId, subjectId: 'subject-ma' })));
+      }
+      return Promise.resolve([]);
+    });
     tx.school.findUnique.mockResolvedValue({ timezone: 'Europe/Stockholm' });
     tx.calendarLesson.findUnique.mockResolvedValue(lessonRow);
     tx.lessonLog.findUnique.mockResolvedValue(null);
@@ -90,7 +101,9 @@ describe('LessonLogService', () => {
           status: 'SCHEDULED',
           subject: 'Matematik',
           subjectColor: '#123456',
+          subjectId: 'subject-ma',
           groups: ['7A', '7B'],
+          groupIds: ['group-7a', 'group-7b'],
           room: 'B204',
           teachers: [
             { name: 'Anna Lind', role: 'LEAD' },
@@ -98,7 +111,7 @@ describe('LessonLogService', () => {
           ],
         },
         role: 'REGULAR',
-        may: { writeLog: true, readNote: true, writeNote: true },
+        may: { writeLog: true, readNote: true, writeNote: true, addComing: true },
         log: { topic: 'Bråk', homework: 'Uppgift 4.1', homeworkDueDate: null, writtenBy: 'Anna Lind', updatedAt: EDITED.toISOString() },
         note: { body: 'Planeringen ligger i lärplattformen.', writtenBy: null, updatedAt: EDITED.toISOString() },
       });
@@ -109,7 +122,7 @@ describe('LessonLogService', () => {
     it('lets the substitute write the log and read the note, not write it', async () => {
       teacherRole = 'SUBSTITUTE';
       const view = await service.lesson(LESSON, teacher);
-      expect([view.role, view.may]).toEqual(['SUBSTITUTE', { writeLog: true, readNote: true, writeNote: false }]);
+      expect([view.role, view.may]).toEqual(['SUBSTITUTE', { writeLog: true, readNote: true, writeNote: false, addComing: false }]);
       expect(tx.lessonSubstituteNote.findUnique).toHaveBeenCalled();
     });
 
@@ -117,16 +130,16 @@ describe('LessonLogService', () => {
       teacherRole = null;
       tx.lessonSubstituteNote.findUnique.mockResolvedValue({ body: 'hemligt', updatedAt: EDITED, writtenBy: null });
       const view = await service.lesson(LESSON, teacher);
-      expect([view.role, view.may, view.note]).toEqual(['COLLEAGUE', { writeLog: false, readNote: false, writeNote: false }, null]);
+      expect([view.role, view.may, view.note]).toEqual(['COLLEAGUE', { writeLog: false, readNote: false, writeNote: false, addComing: false }, null]);
       expect(tx.lessonSubstituteNote.findUnique).not.toHaveBeenCalled();
     });
 
     it('lets an administrator who writes DRIFT change the log; a läsare reads it; neither reads or writes the note', async () => {
       tx.lessonSubstituteNote.findUnique.mockResolvedValue({ body: 'Kalle går ut 10.15', updatedAt: EDITED, writtenBy: null });
       const full = await service.lesson(LESSON, admin);
-      expect([full.role, full.may, full.note]).toEqual(['ADMIN', { writeLog: true, readNote: false, writeNote: false }, null]);
+      expect([full.role, full.may, full.note]).toEqual(['ADMIN', { writeLog: true, readNote: false, writeNote: false, addComing: true }, null]);
       const read = await service.lesson(LESSON, reader);
-      expect([read.role, read.may, read.note]).toEqual(['ADMIN', { writeLog: false, readNote: false, writeNote: false }, null]);
+      expect([read.role, read.may, read.note]).toEqual(['ADMIN', { writeLog: false, readNote: false, writeNote: false, addComing: false }, null]);
       // The note is not even asked for, and an administrator is no teacher of
       // the lesson, so the function is not asked either.
       expect(tx.lessonSubstituteNote.findUnique).not.toHaveBeenCalled();
@@ -141,7 +154,7 @@ describe('LessonLogService', () => {
       it('is the lesson’s teacher where the database counts them on it: the note read and written', async () => {
         tx.lessonSubstituteNote.findUnique.mockResolvedValue({ body: 'Planeringen ligger kvar.', updatedAt: EDITED, writtenBy: null });
         const view = await service.lesson(LESSON, teaching);
-        expect([view.role, view.may]).toEqual(['REGULAR', { writeLog: true, readNote: true, writeNote: true }]);
+        expect([view.role, view.may]).toEqual(['REGULAR', { writeLog: true, readNote: true, writeNote: true, addComing: true }]);
         expect(view.note).toEqual({ body: 'Planeringen ligger kvar.', writtenBy: null, updatedAt: EDITED.toISOString() });
         // One question, to the function, about this lesson; the tjänst is not asked about a second time.
         const asked = tx.$queryRaw.mock.calls.filter(([statement]) => sqlOf(statement).includes('lesson_teacher_role'));
@@ -153,14 +166,14 @@ describe('LessonLogService', () => {
       it('is the substitute where the database says so: the note read, not written', async () => {
         teacherRole = 'SUBSTITUTE';
         const view = await service.lesson(LESSON, teaching);
-        expect([view.role, view.may]).toEqual(['SUBSTITUTE', { writeLog: true, readNote: true, writeNote: false }]);
+        expect([view.role, view.may]).toEqual(['SUBSTITUTE', { writeLog: true, readNote: true, writeNote: false, addComing: false }]);
       });
 
       it('is still the administrator where the database does not count them on the lesson: no tjänst for its group’s läsår, not on it, and until its arms admit them', async () => {
         teacherRole = null;
         tx.lessonSubstituteNote.findUnique.mockResolvedValue({ body: 'hemligt', updatedAt: EDITED, writtenBy: null });
         const view = await service.lesson(LESSON, teaching);
-        expect([view.role, view.may, view.note]).toEqual(['ADMIN', { writeLog: true, readNote: false, writeNote: false }, null]);
+        expect([view.role, view.may, view.note]).toEqual(['ADMIN', { writeLog: true, readNote: false, writeNote: false, addComing: true }, null]);
         expect(tx.lessonSubstituteNote.findUnique).not.toHaveBeenCalled();
         // A post of theirs for some year does not make the lesson theirs: the gateway has no second opinion on it.
         expect(tx.teacherEmployment.findFirst).not.toHaveBeenCalled();
@@ -173,6 +186,29 @@ describe('LessonLogService', () => {
         }
         expect(tx.teacherEmployment.findFirst).not.toHaveBeenCalled();
         expect(tx.$queryRaw.mock.calls.some(([statement]) => sqlOf(statement).includes('lesson_teacher_role'))).toBe(false);
+      });
+    });
+
+    describe('offering a new test or hand-in', () => {
+      const asked = () => tx.$queryRaw.mock.calls.filter(([statement]) => sqlOf(statement).includes('app.coming_pairs_written('));
+
+      it('asks Kommande’s rule for each group of the lesson, the subject beside it, and offers where any of them is the caller’s', async () => {
+        writesFor = ['group-7b'];
+        expect((await service.lesson(LESSON, teacher)).may.addComing).toBe(true);
+        expect((asked()[0]![0] as { values: unknown[] }).values).toEqual([['group-7a', 'group-7b'], ['subject-ma', 'subject-ma']]);
+      });
+
+      it('offers nothing to one who stands on the lesson and teaches neither: an exam’s invigilator', async () => {
+        writesFor = [];
+        expect((await service.lesson(LESSON, teacher)).may).toMatchObject({ writeLog: true, writeNote: true, addComing: false });
+      });
+
+      it('asks nothing for a substitute or a colleague, who add none', async () => {
+        for (const role of ['SUBSTITUTE', null]) {
+          teacherRole = role;
+          expect((await service.lesson(LESSON, teacher)).may.addComing).toBe(false);
+        }
+        expect(asked()).toHaveLength(0);
       });
     });
 

@@ -174,11 +174,16 @@ const PAGES: Record<string, { files: string[]; calls: Call[] }> = {
   },
   "/teacher/reporting-rate": { files: ["src/reporting-rate/reporting-rate.controller.ts"], calls: [["GET", "api/v1/reporting-rate/mine"]] },
   "/teacher/lektion/[lessonId]": {
-    files: ["src/lesson-log/lesson-log.controller.ts"],
+    files: ["src/lesson-log/lesson-log.controller.ts", "src/coming/coming.controller.ts"],
     calls: [
       ["GET", "api/v1/lesson-logs/lessons/:id"],
       ["PUT", "api/v1/lesson-logs/lessons/:id"],
       ["PUT", "api/v1/lesson-logs/lessons/:id/substitute-note"],
+      // Kommande's dialog, fetched on the first click: the warning and the writes, which admit both roles.
+      ["GET", "api/v1/coming/warning"],
+      ["POST", "api/v1/coming/tasks"],
+      ["PUT", "api/v1/coming/tasks/:id"],
+      ["DELETE", "api/v1/coming/tasks/:id"],
     ],
   },
   "/notifications": {

@@ -20,6 +20,9 @@
           - link "Klassbok":
             - /url: /sv/teacher/klassbok
         - listitem:
+          - link "Kommande":
+            - /url: /sv/teacher/kommande
+        - listitem:
           - link "Boka lokal":
             - /url: /sv/teacher/rooms
         - listitem:
