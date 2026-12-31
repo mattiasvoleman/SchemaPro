@@ -94,6 +94,13 @@ describe('BoardFillService.propose: no more than Ta in takes in', () => {
     expect(message).toContain('Fyll en klass eller en årskurs i taget');
   });
 
+  it('lets a proposal that is only counted be of more bricks than Ta in takes, and no other run’s', async () => {
+    bricks = bricksOf(FILL_MAX_BRICKS + 1, 0);
+    const counted = await service.propose({ academicYearId: YEAR, scope: 'SCHOOL' }, testUser(), { frozen: new Set(), budgetMs: -1, countOnly: true });
+    expect(counted.asked).toBe(FILL_MAX_BRICKS + 1);
+    await expect(service.propose({ academicYearId: YEAR, scope: 'SCHOOL' }, testUser(), { frozen: new Set(), budgetMs: -1 })).rejects.toMatchObject({ response: { code: BOARD_FILL_TOO_MANY } });
+  });
+
   it('answers a question about exactly that many, and does not count the bricks nobody can lay', async () => {
     bricks = bricksOf(FILL_MAX_BRICKS, 50);
     const proposal = await service.propose({ academicYearId: YEAR, scope: 'SCHOOL' }, testUser());

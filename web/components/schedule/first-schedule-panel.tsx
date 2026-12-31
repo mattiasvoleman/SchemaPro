@@ -317,7 +317,8 @@ function StartForm({ mayMove, onMayMove, onStart, onBack, busy, writable, before
 
 type Words = ReturnType<typeof useTranslations>;
 
-const PHASES: Record<RunPhase, "phaseRounds" | "phasePasses" | "phaseRoom" | "phaseAgain" | "phaseClassrooms"> = {
+const PHASES: Record<RunPhase, "phaseEngine" | "phaseRounds" | "phasePasses" | "phaseRoom" | "phaseAgain" | "phaseClassrooms"> = {
+  ENGINE: "phaseEngine",
   ROUNDS: "phaseRounds",
   PASSES: "phasePasses",
   ROOM: "phaseRoom",

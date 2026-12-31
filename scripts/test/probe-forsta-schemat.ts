@@ -108,7 +108,8 @@ async function main() {
   const release = new FillReleaseService(api, masters, versions);
   const whatFits = new WhatFitsService(api, possible);
   const swaps = new SwapsService(api, masters, versions, realtime, notifications);
-  const writer = new FirstScheduleWriter(api, tray, fill, swaps, whatFits, release, masters);
+  // With no configuration the engine's step is off (M15 B), so the call to the engine is never made.
+  const writer = new FirstScheduleWriter(api, tray, fill, swaps, whatFits, release, masters, {} as never);
   const newService = () => new FirstScheduleService(api, tray, versions, writer);
 
   let failures = 0;

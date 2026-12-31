@@ -14375,12 +14375,14 @@
     "waiting": "Waiting to start. At most two runs go at the same time, and a publication is waited out.",
     "stopping": "Stopping. The step that is writing finishes first, and what has been laid stays.",
     "spoken": {
+      "ENGINE": "The run is looking for times for the whole week’s lessons at once.",
       "ROUNDS": "The run is laying the timplan’s lessons.",
       "PASSES": "The run is laying what was left over.",
       "ROOM": "The run is making room for what did not fit.",
       "AGAIN": "The run is laying what was left over one last time.",
       "CLASSROOMS": "The run is looking for a room for the lessons that have none."
     },
+    "phaseEngine": "{round, plural, =0 {Looking for times for the whole week’s lessons at once. This takes a few minutes.} other {Laying what was found: {round} of {rounds}.}}",
     "phaseRounds": "Laying round {round} of {rounds}{grade, select, none {} 0 {, the preschool class} other {, year {grade}}}.",
     "phasePasses": "Laying what was left, pass {pass}: round {round} of {rounds}{grade, select, none {} 0 {, the preschool class} other {, year {grade}}}.",
     "phaseRoom": "Making room for what did not fit: {round} of {rounds}.",

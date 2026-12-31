@@ -181,6 +181,8 @@ describe("FirstSchedulePanel: while it goes", () => {
   });
 
   it.each([
+    [{ status: "RUNNING", phase: "ENGINE", round: 0, rounds: 0, roundGrade: null }, "Söker tider för hela veckans lektioner på en gång. Det tar några minuter."],
+    [{ status: "RUNNING", phase: "ENGINE", round: 2, rounds: 5, roundGrade: null }, "Lägger det som hittades: 2 av 5."],
     [{ status: "RUNNING", phase: "ROUNDS", round: 1, rounds: 4, roundGrade: 0 }, "Lägger omgång 1 av 4, förskoleklass."],
     [{ status: "RUNNING", phase: "ROUNDS", round: 1, rounds: 4, roundGrade: null }, "Lägger omgång 1 av 4."],
     [{ status: "RUNNING", phase: "PASSES", pass: 2, round: 3, rounds: 5, roundGrade: 4 }, "Lägger det som blev över, varv 2: omgång 3 av 5, årskurs 4."],

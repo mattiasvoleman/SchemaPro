@@ -9,8 +9,8 @@ Budgets are counted in rounds and CP-SAT's deterministic time, so that the same 
 one worker give the same answer, and the clock only stops a run that overruns. Where a count of
 rooms by class is not exact, the search runs first with it (far faster from nothing) and then with
 the exact one. No answer is given that the engine does not accept with every placed lesson pinned
-(check_answer). POST /api/v1/lay-what-fits runs it (app/api/v1/lay_what_fits.py); no screen or job
-asks that route yet. See docs/DEPLOYMENT.md §35.27.
+(check_answer). POST /api/v1/lay-what-fits runs it (app/api/v1/lay_what_fits.py); its one caller is the
+engine step of Lägg ett första schema, which is off unless switched on. See docs/DEPLOYMENT.md §35.27.
 
 All of it rests on one property of the rules held (unplaced_fields.py): A VALID WEEK STAYS VALID
 WHEN A LESSON IS TAKEN AWAY, a block's lessons together. The search begins from the pinned lessons

@@ -1,4 +1,6 @@
-import { ConflictException, HttpException, Injectable, Logger } from '@nestjs/common';
+import { randomUUID } from 'node:crypto';
+import { ConflictException, HttpException, Injectable, Logger, Optional } from '@nestjs/common';
+import { ConfigService } from '@nestjs/config';
 import { Prisma, type PrismaClient } from '@prisma/client';
 import type { AuthenticatedUser } from '../auth/interfaces/authenticated-user.interface';
 import { BoardFillService, type FillProposal } from '../board-fill/board-fill.service';
@@ -13,15 +15,19 @@ import { MasterLessonsService } from '../calendar/master-lessons.service';
 import { WhatFitsService } from '../calendar/what-fits.service';
 import { LESSON_NOT_FOUND } from '../common/problems';
 import { requireSchoolId } from '../common/utils/request-context';
+import type { FirstScheduleConfig } from '../config/configuration';
 import { PrismaService } from '../database/prisma.service';
 import { errorName } from '../jobs/job-runner';
+import { askLayWhatFits, type LaidLesson } from '../optimization/lay-what-fits';
+import { OptimizationProxyService } from '../optimization/optimization-proxy.service';
 import { lockYearForRegeneration, SCHEDULE_BUSY } from '../optimization/regeneration-lock';
 import { abandonedAt } from '../optimization/generate-runs';
 import { enterGrundschemaWrite, PUBLISH_IN_PROGRESS } from '../publication/publish-mode';
 import { SwapsService, type SwapProposalView } from '../swaps/swaps.service';
+import type { EnginePiece } from './first-schedule.engine';
 import { recoverOf, refusalCodeOf } from './first-schedule.recover';
 import { FIRST_SCHEDULE_GENERATE_RUNNING } from './first-schedule.codes';
-import type { BoardView, FirstScheduleDoors, MakeRoomAnswer, RoomlessLesson, StepAt, StepWritten } from './first-schedule.steps';
+import type { BoardView, EngineDoors, FirstScheduleDoors, MakeRoomAnswer, RoomlessLesson, StepAt, StepWritten } from './first-schedule.steps';
 
 /** The run's own time for a proposal: it is a job and no web request waits for it. The web's 20 s is not touched (M10, f1-steg0). */
 export const JOB_PROPOSAL_MS = 60_000;
@@ -29,6 +35,15 @@ export const JOB_PROPOSAL_MS = 60_000;
 export const FIRST_SCHEDULE_LEASE_SECONDS = 180;
 /** A room written to one lesson: a hand edit's work, under the year's lock. */
 export const GIVE_ROOM_TIMEOUT_MS = 60_000;
+/** The time *Lägg det som går*'s proposal of the whole tray has, which the engine's answer is held against (M15 B). One that runs out of it says nothing. */
+export const ENGINE_FILL_MS = 180_000;
+/** How often the run looks for a stop while the engine searches: the call is then hung up, which stops the search. */
+export const ENGINE_STOP_POLL_MS = 500;
+
+/** What *Ta in* is told: the fill's proposal is one, and so are the engine's lessons keyed to the tray. */
+type TakenIn = Pick<FillProposal, 'basis' | 'moved'> & {
+  placed: ReadonlyArray<Pick<FillProposal['placed'][number], 'key' | 'dayOfWeek' | 'startMinutes' | 'roomId'>>;
+};
 
 /** What a run carries from step to step. The row is what survives the process; this is what the steps between two writes of it need. */
 export interface RunState {
@@ -125,6 +140,8 @@ export class FirstScheduleWriter {
     private readonly whatFits: WhatFitsService,
     private readonly release: FillReleaseService,
     private readonly masters: MasterLessonsService,
+    private readonly proxy: OptimizationProxyService,
+    @Optional() private readonly config?: ConfigService,
   ) {}
 
   /** The doors of one run. `control` is read between steps; `state` is updated as writes commit. */
@@ -132,7 +149,10 @@ export class FirstScheduleWriter {
     const groups = new Map<string, { name: string; gradeLevel: number | null; own: number | null }>();
     const search = () => ({ frozen: state.frozen, budgetMs: JOB_PROPOSAL_MS });
     const stopAsked = () => control.stopping || control.lost || control.interrupted;
+    // M15 B: off unless the service is told otherwise (FIRST_SCHEDULE_ENGINE), and only for a run that has written nothing. A continued run that has lessons of its own goes on by the board's steps.
+    const engine = this.config?.get<FirstScheduleConfig>('firstSchedule')?.engine === true && state.own.size === 0 ? this.engineDoors(state, stopAsked) : null;
     return {
+      ...(engine ? { engine } : {}),
       read: () => this.read(state, groups),
       propose: (bricks, mayMove) =>
         this.fill.propose(
@@ -177,7 +197,74 @@ export class FirstScheduleWriter {
     return { bricks: tray.bricks, lessons: tray.tally.lessons, laid: tray.tally.laid, groups: view };
   }
 
-  private async take(state: RunState, proposal: FillProposal): Promise<StepWritten> {
+  /** The doors of the engine's step (first-schedule.engine.ts). */
+  private engineDoors(state: RunState, stopAsked: () => boolean): EngineDoors {
+    return {
+      ask: () => this.askEngine(state, stopAsked),
+      fillCount: () => this.fillCount(state),
+      take: (pieces) => waitedOutPublication(() => this.takeEngine(state, pieces), stopAsked),
+      setAside: ({ engine, fill }) => this.logger.warn(`First schedule went on without the engine [runId=${state.runId}, FEWER, engine=${engine}, fill=${fill ?? '-'}]`),
+      leave: (failure) => this.leaveEngine(state, failure),
+    };
+  }
+
+  /**
+   * The week as Generera would send it, with every lesson that stands held where it stands, so that each post asks for what is left (a lesson written from a förläggning is sent from the
+   * förläggning). Nothing of the question ends a run: a week the gateway or the engine refuses, an engine that is not reached and an answer the engine does not accept are logged by their code.
+   */
+  private async askEngine(state: RunState, stopAsked: () => boolean): Promise<LaidLesson[] | null> {
+    const without = (reason: string): null => {
+      this.logger.warn(`First schedule went on without the engine [runId=${state.runId}, ${reason}]`);
+      return null;
+    };
+    try {
+      const prepared = await this.prisma.withRls(state.user, async (tx) => {
+        const standing = await tx.masterLesson.findMany({ where: { academicYearId: state.academicYearId, isParked: false, fromPlacement: false }, select: { id: true } });
+        return this.proxy.prepareSchedule(tx, state.academicYearId, state.user, { requestId: randomUUID(), alsoKeepLessonIds: standing.map((row) => row.id) });
+      });
+      if (!prepared.ready) return without(prepared.refusalCode);
+      if (stopAsked()) return null;
+      const hangUp = new AbortController();
+      const watch = setInterval(() => {
+        if (stopAsked()) hangUp.abort();
+      }, ENGINE_STOP_POLL_MS);
+      try {
+        const answer = await askLayWhatFits(this.proxy, prepared, { signal: hangUp.signal });
+        return answer.approved ? answer.lessons : without(`NOT_APPROVED ${answer.codes.join(',')}`);
+      } finally {
+        clearInterval(watch);
+      }
+    } catch (failure) {
+      // Stopped by the school, or the run is no longer this process's: nothing went wrong.
+      if (stopAsked()) return null;
+      return without(refusalCodeOf(failure) ?? errorName(failure));
+    }
+  }
+
+  /** How many bricks *Lägg det som går*'s proposal of the whole tray lays, moving nothing that stands. Null when its time ran out on some, or it could not be made. */
+  private async fillCount(state: RunState): Promise<number | null> {
+    try {
+      const proposal = await this.fill.propose({ academicYearId: state.academicYearId, scope: 'SCHOOL' }, state.user, { frozen: state.frozen, budgetMs: ENGINE_FILL_MS, countOnly: true });
+      return proposal.truncated ? null : proposal.placed.length;
+    } catch (failure) {
+      this.logger.warn(`First schedule could not count the fill's proposal [runId=${state.runId}, ${refusalCodeOf(failure) ?? errorName(failure)}]`);
+      return null;
+    }
+  }
+
+  /** *Ta in* of the engine's lessons, as the fill's are taken in: the judge is asked about each, on the board as it stands now. */
+  private async takeEngine(state: RunState, pieces: readonly EnginePiece[]): Promise<StepWritten> {
+    const basis = await this.prisma.withRls(state.user, async (tx) => this.fill.basisOf(tx, state.academicYearId, await this.tray.trayIn(tx, state.academicYearId, undefined)));
+    return this.take(state, { basis, placed: pieces, moved: [] });
+  }
+
+  private leaveEngine(state: RunState, failure: unknown): boolean {
+    if (failure instanceof RunGone || failure instanceof HttpException) return false;
+    this.logger.warn(`First schedule left the engine's answer [runId=${state.runId}, ${errorName(failure)}]`);
+    return true;
+  }
+
+  private async take(state: RunState, proposal: TakenIn): Promise<StepWritten> {
     const { write, commit } = this.writeOf(state);
     const applied = await this.fill.apply(
       {

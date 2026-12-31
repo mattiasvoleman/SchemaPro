@@ -2154,7 +2154,8 @@ export class OptimizationProxyService {
       /**
        * Master lessons the engine is told to keep exactly where they stand although Generera would replace them (E7b, Fråga motorn): the lessons of the week that stand and
        * that the question cannot hold as a pin of their post (posts with a teacher for each lesson, posts with the school's own pins, lessons the week has no post or no place
-       * for). They are sent as fixed lessons and taken off their posts' demand as any kept lesson is. Never set by a run.
+       * for). They are sent as fixed lessons and taken off their posts' demand as any kept lesson is. Never set by a run of Generera.
+       * Lägg ett första schema's engine step (M15 B) keeps every lesson that stands by it.
        */
       alsoKeepLessonIds?: readonly string[];
       /**

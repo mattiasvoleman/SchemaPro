@@ -383,7 +383,7 @@ export class BoardFillService {
         // Ta in takes in at most FILL_MAX_BRICKS lessons (its DTO and its transaction are sized to it), so a proposal longer than that could never be taken in: a school
         // that fills a year from nothing would be given 700 lessons and refused 400 "items must contain no more than 600 elements" when it said yes.
         const placeable = asked.filter(layable).length;
-        if (placeable > FILL_MAX_BRICKS) {
+        if (placeable > FILL_MAX_BRICKS && run?.countOnly !== true) {
           throw new BadRequestException({
             message: `Det är ${placeable} brickor att lägga, och ett förslag rymmer högst ${FILL_MAX_BRICKS}: Ta in skriver allt i ett steg som måste hinna före tidsgränsen. Fyll en klass eller en årskurs i taget.`,
             code: BOARD_FILL_TOO_MANY,

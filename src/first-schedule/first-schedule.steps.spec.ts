@@ -1,9 +1,12 @@
 import 'reflect-metadata';
+import { keyOf } from '../board-fill/brick-key';
 import type { FillBlockedTime } from '../board-fill/fill-blockers';
 import type { FillProposal } from '../board-fill/board-fill.service';
 import type { TrayBrick } from '../board-tray/board-tray.service';
+import type { LaidLesson } from '../optimization/lay-what-fits';
 import type { SwapProposalView } from '../swaps/swaps.service';
 import { DIRECT_REACH_UNANSWERED, directReachUnanswered } from '../publication/direct-reach';
+import { ENGINE_CHUNK, ENGINE_REFUSALS_MAX, type EnginePiece } from './first-schedule.engine';
 import { recoverOf } from './first-schedule.recover';
 import { FIRST_SCHEDULE_BOARD_BUSY } from './first-schedule.codes';
 import { BOARD_CHANGED, CHANGED_PASSES, GIVE_ROOMS_MS, layableOf, leftoverOf, NOT_TRIED, partOf, runFirstSchedule, unitsOfRound, type BoardView, type FirstScheduleDoors, type MakeRoomAnswer, type RoomlessLesson, type StepAt } from './first-schedule.steps';
@@ -713,5 +716,184 @@ describe('a room for what was laid without one', () => {
     const outcome = await runFirstSchedule(school.doors);
     expect(school.roomed).toEqual(['l1']);
     expect(outcome.ended).toBe('ASKED');
+  });
+});
+
+/*
+ * THE ENGINE'S STEP (M15 B). The fake tray numbers a post's bricks again after each Ta in, as the real one does, so that a piece keyed before a write is not found after it.
+ */
+describe('the engine first', () => {
+  const lessonOf = (over: Partial<LaidLesson> = {}): LaidLesson => ({ requirementId: 'p1', roomId: 'r', dayOfWeek: 1, startTime: '08:00:00', endTime: '09:00:00', ...over });
+  /** `count` bricks of a post, and the engine's lesson of each, told apart by their start. */
+  const post = (postId: string, count: number, group = 'g7') => Array.from({ length: count }, (_, at) => brick({ postId, studentGroupId: group, nth: at + 1 }));
+  const lessonsFor = (postId: string, count: number) =>
+    Array.from({ length: count }, (_, at) => lessonOf({ requirementId: postId, dayOfWeek: ((at % 5) + 1) as LaidLesson['dayOfWeek'] }));
+
+  function withEngine(school: School, answer: () => Promise<LaidLesson[] | null>) {
+    const taken: EnginePiece[][] = [];
+    const engine = {
+      ask: jest.fn(answer),
+      fillCount: jest.fn(async (): Promise<number | null> => 0),
+      take: jest.fn(async (pieces: readonly EnginePiece[]) => {
+        school.calls.push('engineTake');
+        const failure = fails(pieces, taken.length);
+        if (failure) throw failure;
+        const gone = pieces.map((piece) => {
+          const found = school.bricks.find((entry) => keyOf(entry) === piece.key);
+          if (!found) throw new Error(`a brick that is not on the tray: ${piece.key}`);
+          return found;
+        });
+        const numbers = new Map<string, number>();
+        school.bricks = school.bricks
+          .filter((entry) => !gone.includes(entry))
+          .map((entry) => {
+            const nth = (numbers.get(entry.postId) ?? 0) + 1;
+            numbers.set(entry.postId, nth);
+            return { ...entry, nth };
+          });
+        taken.push([...pieces]);
+        return { laid: pieces.length, moved: 0 };
+      }),
+      setAside: jest.fn(),
+      leave: jest.fn(() => true),
+    };
+    let fails: (pieces: readonly EnginePiece[], written: number) => Error | null = () => null;
+    school.doors.engine = engine;
+    return { engine, taken, failWith: (value: typeof fails) => void (fails = value) };
+  }
+
+  it('asks the engine before anything else and lays what it answers; the fill is not asked when every brick is answered', async () => {
+    const school = new School(post('p1', 3));
+    const { engine, taken } = withEngine(school, async () => lessonsFor('p1', 3));
+    const outcome = await runFirstSchedule(school.doors);
+    expect(outcome).toEqual({ ended: 'ALL_LAID', leftover: [], laid: 3, lessons: 3 });
+    expect(engine.ask).toHaveBeenCalledTimes(1);
+    expect(engine.fillCount).not.toHaveBeenCalled();
+    expect(taken.map((chunk) => chunk.length)).toEqual([3]);
+    expect(school.asked).toEqual([]);
+    expect(school.steps).toEqual([
+      { phase: 'ENGINE', pass: 1, round: 0, rounds: 0, grade: null },
+      { phase: 'ENGINE', pass: 1, round: 1, rounds: 1, grade: null },
+    ]);
+  });
+
+  it('leaves what the engine did not lay to the board’s own steps', async () => {
+    const school = new School([...post('p1', 2), ...post('p2', 1)]);
+    const { engine } = withEngine(school, async () => lessonsFor('p1', 2));
+    engine.fillCount.mockResolvedValue(2);
+    const outcome = await runFirstSchedule(school.doors);
+    expect(outcome.ended).toBe('ALL_LAID');
+    // As many as the fill lays is enough.
+    expect(engine.setAside).not.toHaveBeenCalled();
+    expect(engine.take).toHaveBeenCalledTimes(1);
+    expect(school.asked).toEqual([{ mayMove: false, keys: ['g7:1'] }]);
+  });
+
+  it.each([
+    ['lays fewer than the fill’s own proposal', 3, { engine: 2, fill: 3 }],
+    ['cannot be compared with one', null, { engine: 2, fill: null }],
+  ])('sets aside an answer that %s, and the board’s steps run as without the engine', async (_name, fill, counts) => {
+    const school = new School(post('p1', 3));
+    const { engine } = withEngine(school, async () => lessonsFor('p1', 2));
+    engine.fillCount.mockResolvedValue(fill);
+    const outcome = await runFirstSchedule(school.doors);
+    expect(engine.setAside).toHaveBeenCalledWith(counts);
+    expect(engine.take).not.toHaveBeenCalled();
+    expect(school.asked[0]).toEqual({ mayMove: false, keys: ['g7:1', 'g7:2', 'g7:3'] });
+    expect(outcome.ended).toBe('ALL_LAID');
+  });
+
+  it('goes on by the board’s steps alone when the engine gives nothing', async () => {
+    const school = new School(post('p1', 2));
+    const { engine } = withEngine(school, async () => null);
+    const without = new School(post('p1', 2));
+    expect(await runFirstSchedule(school.doors)).toEqual(await runFirstSchedule(without.doors));
+    expect(school.calls).toEqual(without.calls);
+    expect(school.steps.slice(1)).toEqual(without.steps);
+    expect(engine.fillCount).not.toHaveBeenCalled();
+  });
+
+  it('writes nothing when the school said stop while the engine searched, or while the fill counted', async () => {
+    for (const during of ['ask', 'count'] as const) {
+      const school = new School(post('p1', 3));
+      const { engine } = withEngine(school, async () => {
+        school.stop = during === 'ask';
+        return lessonsFor('p1', 2);
+      });
+      engine.fillCount.mockImplementation(async () => {
+        school.stop = true;
+        return 1;
+      });
+      expect((await runFirstSchedule(school.doors)).ended).toBe('ASKED');
+      expect(engine.take).not.toHaveBeenCalled();
+      expect(school.asked).toEqual([]);
+      // Stopped while the engine searched, the fill is not asked either: nothing would be written whatever it said.
+      expect(engine.fillCount).toHaveBeenCalledTimes(during === 'ask' ? 0 : 1);
+    }
+  });
+
+  it('writes a large answer in parts, each keyed on the tray as the part before left it', async () => {
+    const school = new School(post('p1', ENGINE_CHUNK + 2));
+    const { taken } = withEngine(school, async () => lessonsFor('p1', ENGINE_CHUNK + 2));
+    await runFirstSchedule(school.doors);
+    expect(taken.map((chunk) => chunk.length)).toEqual([ENGINE_CHUNK, 2]);
+    expect(taken[1]!.map((piece) => piece.key)).toEqual(['p1|t|60|1', 'p1|t|60|2']);
+    expect(school.steps.filter((at) => at.phase === 'ENGINE').map((at) => [at.round, at.rounds])).toEqual([[0, 0], [1, 2], [2, 2]]);
+  });
+
+  it('stops between two parts when the school says stop', async () => {
+    const school = new School(post('p1', ENGINE_CHUNK + 2));
+    const { taken, failWith } = withEngine(school, async () => lessonsFor('p1', ENGINE_CHUNK + 2));
+    failWith(() => {
+      school.stop = true;
+      return null;
+    });
+    expect((await runFirstSchedule(school.doors)).ended).toBe('ASKED');
+    expect(taken).toHaveLength(1);
+  });
+
+  it('halves what the judge refuses until the one lesson is alone, and leaves that one to the board’s steps', async () => {
+    const school = new School([...post('p1', 4), ...post('bad', 1, 'g9')]);
+    const { taken, failWith } = withEngine(school, async () => [...lessonsFor('p1', 4), lessonOf({ requirementId: 'bad' })]);
+    failWith((pieces) => (pieces.some((piece) => piece.postId === 'bad') ? new Error('refused') : null));
+    const outcome = await runFirstSchedule(school.doors);
+    expect(taken.flat().map((piece) => piece.postId)).toEqual(['p1', 'p1', 'p1', 'p1']);
+    expect(school.asked[0]!.keys).toEqual(['g9:1']);
+    expect(outcome.ended).toBe('ALL_LAID');
+  });
+
+  it('stops halving after so many refusals, and the board’s steps take what is left', async () => {
+    const school = new School(post('p1', ENGINE_CHUNK));
+    const { engine, failWith } = withEngine(school, async () => lessonsFor('p1', ENGINE_CHUNK));
+    failWith(() => new Error('refused'));
+    await runFirstSchedule(school.doors);
+    // Each refusal up to the cap makes at most two parts; unbounded, 160 lessons refused one and all would be 319 writes.
+    expect(engine.take.mock.calls.length).toBeGreaterThan(ENGINE_REFUSALS_MAX);
+    expect(engine.take.mock.calls.length).toBeLessThanOrEqual(1 + 2 * ENGINE_REFUSALS_MAX);
+    expect(school.asked[0]!.keys).toHaveLength(ENGINE_CHUNK);
+  });
+
+  it('writes a part again when the board had changed, and gives it up after as many tries as any other step', async () => {
+    const school = new School(post('p1', 2));
+    const { engine, failWith } = withEngine(school, async () => lessonsFor('p1', 2));
+    failWith(() => new Error('changed'));
+    const outcome = await runFirstSchedule(school.doors);
+    expect(engine.take).toHaveBeenCalledTimes(CHANGED_PASSES + 1);
+    expect(outcome.ended).toBe('ALL_LAID');
+    expect(school.asked).not.toEqual([]);
+  });
+
+  it('gives up the engine’s answer on a failure nobody answered with, and ends the run on one that is an answer', async () => {
+    const school = new School(post('p1', ENGINE_CHUNK + 1));
+    const { engine, failWith } = withEngine(school, async () => lessonsFor('p1', ENGINE_CHUNK + 1));
+    failWith(() => new Error('the connection was lost'));
+    expect((await runFirstSchedule(school.doors)).ended).toBe('ALL_LAID');
+    expect(engine.take).toHaveBeenCalledTimes(1);
+
+    const other = new School(post('p1', 1));
+    const second = withEngine(other, async () => lessonsFor('p1', 1));
+    second.engine.leave.mockReturnValue(false);
+    second.failWith(() => new Error('the school may not write'));
+    await expect(runFirstSchedule(other.doors)).rejects.toThrow('the school may not write');
   });
 });

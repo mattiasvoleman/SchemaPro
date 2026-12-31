@@ -14375,12 +14375,14 @@
     "waiting": "Väntar på att börja. Högst två körningar går samtidigt, och en publicering väntas ut.",
     "stopping": "Stoppar. Steget som skriver blir klart först, och det som redan lagts står kvar.",
     "spoken": {
+      "ENGINE": "Körningen söker tider för hela veckans lektioner på en gång.",
       "ROUNDS": "Körningen lägger timplanens lektioner.",
       "PASSES": "Körningen lägger det som blev över.",
       "ROOM": "Körningen gör plats för det som inte fick plats.",
       "AGAIN": "Körningen lägger det som blev över en sista gång.",
       "CLASSROOMS": "Körningen söker sal åt de lektioner som saknar en."
     },
+    "phaseEngine": "{round, plural, =0 {Söker tider för hela veckans lektioner på en gång. Det tar några minuter.} other {Lägger det som hittades: {round} av {rounds}.}}",
     "phaseRounds": "Lägger omgång {round} av {rounds}{grade, select, none {} 0 {, förskoleklass} other {, årskurs {grade}}}.",
     "phasePasses": "Lägger det som blev över, varv {pass}: omgång {round} av {rounds}{grade, select, none {} 0 {, förskoleklass} other {, årskurs {grade}}}.",
     "phaseRoom": "Gör plats för det som inte fick plats: {round} av {rounds}.",
