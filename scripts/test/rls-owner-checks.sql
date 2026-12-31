@@ -10384,7 +10384,8 @@ ROLLBACK;
 --   * vårdnadshavarens sammanställning säger i notisen vilka barn den bygger på, och svaret till leveransen säger det inte;
 --   * så länge ingen är myndig hålls inget inne;
 --   * därefter hålls inne: det som bara bygger på p1, oanmäld frånvaro om p1 också när kopplingen är borta, och en notis som inte
---     säger vem den gäller till den som har ett myndigt barn; en sammanställning som också bygger på p2 går till g1.
+--     säger vem den gäller till den som har ett myndigt barn; en sammanställning som bygger på både p1 och p2 hålls också inne;
+--   * en elev som pseudonymiseras eller raderas försvinner ur det notiserna säger att de bygger på; en annan ändring rör inget.
 BEGIN;
 DO $$
 DECLARE
@@ -10399,6 +10400,12 @@ DECLARE
   held text := $q$SELECT coalesce(string_agg(t.name, ' ' ORDER BY t.name), '')
                     FROM app.outbound_withheld_absence_notices(%L::uuid, %L::uuid[]) h
                     JOIN pg_temp.o680_names t ON t.id = h.notification_id$q$;
+  -- Whose digest names which children, by the recipient: '-' where the notice names none at all.
+  named text := $q$SELECT string_agg(u."lastName" || ':' || CASE WHEN n.meta ? 'pupilIds' THEN '[' || coalesce(
+                     (SELECT string_agg(s."lastName", ',' ORDER BY s."lastName") FROM jsonb_array_elements_text(n.meta -> 'pupilIds') x(id)
+                        LEFT JOIN "Users" s ON s.id = x.id::uuid), '') || ']' ELSE '-' END, ' ' ORDER BY u."lastName")
+                     FROM "Notifications" n JOIN "Users" u ON u.id = n."userId"
+                    WHERE n."schoolId" = %L::uuid AND n.type = 'ABSENCE_WATCH_DIGEST' AND NOT n.meta ? 'tag'$q$;
 BEGIN
   PERFORM set_config('request.jwt.claims', '', true);
   PERFORM set_config('request.jwt.claim.sub', '', true);
@@ -10427,13 +10434,8 @@ BEGIN
     FROM app.absence_watch_digest(a, 'GUARDIAN', today - 7, today - 1, today) d;
   PERFORM pg_temp.ut_expect('680o the job is answered no pupil ids', got, 'false false false');
   PERFORM count(*) FROM app.absence_watch_digest(a, 'REKTOR', today - 7, today - 1, today);
-  SELECT string_agg(u."lastName" || ':' || coalesce(
-           (SELECT string_agg(s."lastName", ',' ORDER BY s."lastName") FROM jsonb_array_elements_text(n.meta -> 'pupilIds') x(id)
-              JOIN "Users" s ON s.id = x.id::uuid), '-'), ' ' ORDER BY u."lastName")
-    INTO got
-    FROM "Notifications" n JOIN "Users" u ON u.id = n."userId"
-   WHERE n."schoolId" = a AND n.type = 'ABSENCE_WATCH_DIGEST';
-  PERFORM pg_temp.ut_expect('680o each guardian''s notice names their own children in it, the rektor''s none', got, 'admin:- g1:p1,p2 g2:p2 g4:p1');
+  EXECUTE format(named, a) INTO got;
+  PERFORM pg_temp.ut_expect('680o each guardian''s notice names their own children in it, the rektor''s none', got, 'admin:- g1:[p1,p2] g2:[p2] g4:[p1]');
   INSERT INTO o680_names SELECT n.id, 'digest-' || u."lastName" FROM "Notifications" n JOIN "Users" u ON u.id = n."userId" WHERE n."schoolId" = a;
 
   -- Unreported absences, and notices written before the file: no id in them.
@@ -10464,8 +10466,8 @@ BEGIN
   INSERT INTO "PupilAdultDates" ("userId", "schoolId", "adultFrom") VALUES (p1, a, today);
   SET LOCAL ROLE app_authenticated;
   EXECUTE format(held, a, asked) INTO got;
-  PERFORM pg_temp.ut_expect('680o what rests on the pupil of age alone, and what cannot be told apart, is held back',
-    got, 'digest-g4 g1-gammal g1-om-p1 g1-utan-namn g4-om-p1');
+  PERFORM pg_temp.ut_expect('680o what names the pupil of age or counts it, and what cannot be told apart, is held back',
+    got, 'digest-g1 digest-g4 g1-gammal g1-om-p1 g1-utan-namn g4-om-p1');
   EXECUTE format(held, b, asked) INTO got;
   PERFORM pg_temp.ut_expect('680o asked about in another school, none', got, '');
 
@@ -10476,6 +10478,19 @@ BEGIN
   EXECUTE format(held, a, ARRAY(SELECT id FROM o680_names WHERE name = 'g4-om-p1')) INTO got;
   PERFORM pg_temp.ut_expect('680o a former guardian is sent nothing either', got, 'g4-om-p1');
   RESET ROLE;
+
+  -- 5. A pupil is pseudonymised: they leave what the notices say they rest on. Another change of a person touches nothing.
+  UPDATE "Users" SET "firstName" = 'Q', "updatedAt" = now() WHERE id = p2;
+  EXECUTE format(named, a) INTO got;
+  PERFORM pg_temp.ut_expect('680o a change of a name leaves what is named', got, 'admin:- g1:[p1,p2] g2:[p2] g4:[p1]');
+  UPDATE "Users" SET "pseudonymisedAt" = now(), "isActive" = false, "updatedAt" = now() WHERE id = p2;
+  EXECUTE format(named, a) INTO got;
+  PERFORM pg_temp.ut_expect('680o a pseudonymised pupil is named by no notice', got, 'admin:- g1:[p1] g2:[] g4:[p1]');
+
+  -- 6. A pupil is deleted: the same.
+  DELETE FROM "Users" WHERE id = p1;
+  EXECUTE format(named, a) INTO got;
+  PERFORM pg_temp.ut_expect('680o a deleted pupil is named by no notice', got, 'admin:- g1:[] g2:[] g4:[]');
   RAISE NOTICE 'ut 680o: % checks', current_setting('ut.checks');
 END $$;
 ROLLBACK;

@@ -3,7 +3,7 @@ import { MemoryOutbound } from '../../test/utils/outbound-memory';
 import type { PrismaService } from '../database/prisma.service';
 import { NotificationDeliveryService } from './notification-delivery.service';
 import type { OutboxEntry, OutboxSettled } from './notification-outbox';
-import { askedRequestOf, namingTheSchool } from './leave-delivery';
+import { askedRequestOf, LEAVE_GUARDIAN_TYPES, namingTheSchool } from './leave-delivery';
 
 /*
  * K6b: a mail or a push that asks something about a leave request is not sent once the
@@ -224,6 +224,19 @@ describe('NotificationDeliveryService and leave requests', () => {
     expect(asked).not.toHaveBeenCalled();
   });
 
+  // Person by person, for every notice about leave a guardian is sent: who may still have it does, also when the packet was
+  // planned for somebody who since may not.
+  it.each([...LEAVE_GUARDIAN_TYPES])('leaves one guardian out of a waiting %s mail and sends it to the other', async (type) => {
+    fetchMock.mockResolvedValueOnce({ ok: false, status: 503, json: async () => ({}), headers: { get: () => null } });
+    await run([notice(REQUEST, ['u1', 'u2'], { type: type as OutboxEntry['type'] })]);
+    store.hidden.add(hiddenId(REQUEST, 'u1'));
+    store.forward(60 * 60 * 1000);
+    delivery.kick();
+    await delivery.idle();
+    expect(sent().map((mail) => mail.bcc)).toEqual([['u1@example.invalid', 'u2@example.invalid'], ['u2@example.invalid']]);
+    expect(store.rows[0]).toMatchObject({ mailDone: 1, mailsSent: 1, mailsFailed: 0 });
+  });
+
   describe('push', () => {
     let expo: { send: jest.Mock; receipts: jest.Mock };
 
@@ -278,6 +291,19 @@ describe('NotificationDeliveryService and leave requests', () => {
       expect(sent()).toHaveLength(1);
       expect(expo.send).not.toHaveBeenCalled();
       expect(store.count('DONE')).toBe(1);
+    });
+
+    it.each([...LEAVE_GUARDIAN_TYPES])('sends a %s push that covers another child’s request too, naming that one', async (type) => {
+      fetchMock.mockImplementation(async () => {
+        store.hidden.add(hiddenId(REQUEST, 'u1'));
+        return { ok: true, status: 200 };
+      });
+      await run([
+        notice(REQUEST, ['u1'], { type: type as OutboxEntry['type'] }),
+        notice(OTHER_REQUEST, ['u1'], { type: type as OutboxEntry['type'], email: undefined }),
+      ]);
+      const messages = expo.send.mock.calls.flatMap((call) => call[0] as Array<{ to: string; data: { notificationId: string } }>);
+      expect(messages.map((one) => [one.to, one.data.notificationId])).toEqual([['ExponentPushToken[u1xxxxxx]', hiddenId(OTHER_REQUEST, 'u1')]]);
     });
 
     it('keeps a push that covers two requests while one of them waits', async () => {

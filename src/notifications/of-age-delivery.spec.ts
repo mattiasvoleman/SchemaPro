@@ -5,6 +5,7 @@ import { NotificationDeliveryService } from './notification-delivery.service';
 import type { OutboxEntry } from './notification-outbox';
 import { OutboundQueue, type QueuedNotice } from './notification-queue';
 import { addressesStillAllowed, guardianAbsenceNotices, pushesStillAllowed } from './of-age-delivery';
+import { pushText } from './push-messages';
 
 /*
  * A queued mail or push about a pupil's absence does not go to a guardian once the pupil is of age. Which notices that is, the
@@ -73,9 +74,10 @@ describe('pushesStillAllowed', () => {
   const two = row([entry('a', ['u1', 'u2']), entry('b', ['u1'])]);
   const push = (n: string) => ({ n, y: 'ABSENCE_UNREPORTED' });
 
-  it('keeps a push that covers a notice the person may still have, and drops one that covers none', () => {
+  it('keeps a push that covers a notice the person may still have, naming that one, and drops one that covers none', () => {
     const planned = [push('n-a-u1'), push('n-a-u2')];
-    expect(pushesStillAllowed(two, planned, new Set(['n-a-u1', 'n-a-u2']))).toEqual([push('n-a-u1')]);
+    // The one the push named is held back and another of the person's is not: it names that one.
+    expect(pushesStillAllowed(two, planned, new Set(['n-a-u1', 'n-a-u2']))).toEqual([push('n-b-u1')]);
     expect(pushesStillAllowed(two, planned, new Set(['n-a-u1', 'n-b-u1', 'n-a-u2']))).toEqual([]);
     expect(pushesStillAllowed(two, planned, new Set())).toEqual(planned);
   });
@@ -174,7 +176,8 @@ describe('NotificationDeliveryService and the absence of a pupil of age', () => 
       tx.$executeRaw.mockResolvedValue(1);
     });
 
-    const pushed = () => expo.send.mock.calls.flatMap((call) => call[0] as Array<{ to: string; body: string }>).map((one) => one.to);
+    const messages = () => expo.send.mock.calls.flatMap((call) => call[0] as Array<{ to: string; body: string; data: { notificationId: string } }>);
+    const pushed = () => messages().map((one) => one.to);
 
     it('stops the push of a row that was planned before the pupil came of age', async () => {
       // The mail is sent first, and the pupil's day comes while it is on its way.
@@ -186,15 +189,32 @@ describe('NotificationDeliveryService and the absence of a pupil of age', () => 
       expect(pushed()).toEqual(['ExponentPushToken[u2xxxxxx]']);
     });
 
-    it('keeps the push that also covers a child who is not of age', async () => {
+    it('sends the push for the child who is not of age, with no number and naming that child’s notice', async () => {
+      // Planned for two children; one of them comes of age while the mail is on its way.
       fetchMock.mockImplementation(async () => {
         store.hidden.add('n-a-u1');
         return { ok: true, status: 200 };
       });
       await run([entry('a', ['u1']), entry('b', ['u1'], { email: undefined })]);
-      expect(pushed()).toEqual(['ExponentPushToken[u1xxxxxx]']);
+      expect(messages().map((one) => [one.to, one.body, one.data.notificationId])).toEqual([
+        ['ExponentPushToken[u1xxxxxx]', 'Oanmäld frånvaro 1 mars. Öppna appen för att se mer.', 'n-b-u1'],
+      ]);
     });
   });
+});
+
+describe('the plural of a push that can be held back for one pupil', () => {
+  const meta = { date: '2027-03-01', startDate: '2027-03-01', endDate: '2027-03-02', status: 'APPROVED' };
+
+  it.each(['ABSENCE_UNREPORTED', 'ABSENCE_WATCH_DIGEST', 'LEAVE_DECIDED', 'LEAVE_CONSENT_REQUESTED', 'LEAVE_CONSENT_REMINDER', 'LEAVE_CONSENT_REFUSED'] as const)(
+    'states no number: %s',
+    (type) => {
+      for (const locale of ['sv', 'en'] as const) {
+        const two = pushText(type, meta, locale, 'Europe/Stockholm', 2);
+        expect(pushText(type, meta, locale, 'Europe/Stockholm', 7)).toEqual(two);
+      }
+    },
+  );
 });
 
 describe('OutboundQueue.withheldAbsenceNotices', () => {

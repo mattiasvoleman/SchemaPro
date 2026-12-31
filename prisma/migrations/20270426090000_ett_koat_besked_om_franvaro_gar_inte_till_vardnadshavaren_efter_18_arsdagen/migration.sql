@@ -3,8 +3,9 @@
 -- ## Regeln
 --
 -- Ett mejl eller en push om en elevs frånvaro går inte ut till en vårdnadshavare om eleven är myndig när det ska skickas, också
--- när beskedet skrevs dagen före. Det gäller ABSENCE_UNREPORTED och vårdnadshavarnas ABSENCE_WATCH_DIGEST. En vårdnadshavare vars
--- sammanställning också bygger på ett omyndigt barn får den.
+-- när beskedet skrevs dagen före. Det gäller ABSENCE_UNREPORTED och vårdnadshavarnas ABSENCE_WATCH_DIGEST. Sammanställningen går
+-- inte ut när något av barnen den bygger på är myndigt: antalet i texten räknar det annars med. Notisen och sidan har
+-- vårdnadshavaren kvar.
 --
 -- ## Var den hålls
 --
@@ -18,6 +19,11 @@
 --     visa att den gäller något annat.
 --
 -- Inga rader skrivs och inga befintliga notiser ändras.
+--
+-- ## Elevens id i json
+--
+-- meta.pupilIds är ingen nyckel, så varken raderingen eller pseudonymiseringen når den av sig själv. En utlösare på "Users" tar
+-- id:t ur varje notis i samma transaktion som eleven raderas eller pseudonymiseras, vilken väg det än sker.
 --
 -- ## Funktionen läses ur katalogen
 --
@@ -47,15 +53,16 @@ BEGIN
                     CASE WHEN n."meta" ->> 'studentId' ~* '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$'
                          THEN (n."meta" ->> 'studentId')::uuid END, n."schoolId")
              WHEN n."type"::text = 'ABSENCE_WATCH_DIGEST' AND n."meta" ->> 'group' = 'GUARDIAN' THEN
-               CASE WHEN jsonb_typeof(n."meta" -> 'pupilIds') = 'array' THEN
-                      -- Every pupil it rests on is of age now; one who is not keeps it.
-                      (SELECT coalesce(bool_and(app.pupil_has_come_of_age(p.id::uuid, n."schoolId")), false)
-                         FROM jsonb_array_elements_text(n."meta" -> 'pupilIds') AS p(id))
-                    ELSE
-                      EXISTS (SELECT 1 FROM "GuardianStudents" gs
-                               WHERE gs."schoolId" = n."schoolId" AND gs."guardianId" = n."userId"
-                                 AND app.pupil_has_come_of_age(gs."studentId", gs."schoolId"))
-               END
+               coalesce(
+                 -- One pupil it rests on is of age now, and the text counts that one too.
+                 (SELECT bool_or(app.pupil_has_come_of_age(p.id::uuid, n."schoolId"))
+                    FROM jsonb_array_elements_text(
+                           CASE WHEN jsonb_typeof(n."meta" -> 'pupilIds') = 'array' THEN n."meta" -> 'pupilIds' ELSE '[]'::jsonb END) AS p(id)
+                   WHERE p.id ~* '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$'),
+                 -- It names nobody: the pupils the guardian has.
+                 EXISTS (SELECT 1 FROM "GuardianStudents" gs
+                          WHERE gs."schoolId" = n."schoolId" AND gs."guardianId" = n."userId"
+                            AND app.pupil_has_come_of_age(gs."studentId", gs."schoolId")))
              ELSE false
            END;
 END
@@ -107,3 +114,57 @@ BEGIN
   EXECUTE def;
 END
 $$;
+
+-- ---------------------------------------------------------------------------
+-- A pupil who is deleted or pseudonymised leaves what the digests name
+-- ---------------------------------------------------------------------------
+
+CREATE FUNCTION app.notices_forget_pupils()
+RETURNS trigger
+LANGUAGE plpgsql VOLATILE SECURITY DEFINER SET search_path = "public", "pg_temp" AS $$
+DECLARE
+  schools uuid[];
+  gone text[];
+BEGIN
+  IF TG_OP = 'DELETE' THEN
+    SELECT array_agg(DISTINCT o."schoolId"), array_agg(o."id"::text) INTO schools, gone
+      FROM o WHERE o."role" = 'STUDENT';
+  ELSE
+    SELECT array_agg(DISTINCT n."schoolId"), array_agg(n."id"::text) INTO schools, gone
+      FROM n JOIN o ON o."id" = n."id"
+     WHERE o."pseudonymisedAt" IS NULL AND n."pseudonymisedAt" IS NOT NULL;
+  END IF;
+  IF gone IS NULL THEN
+    RETURN NULL;
+  END IF;
+  UPDATE "Notifications" nt
+     SET "meta" = jsonb_set(nt."meta", '{pupilIds}', coalesce(
+           (SELECT jsonb_agg(p.id) FROM jsonb_array_elements_text(nt."meta" -> 'pupilIds') AS p(id) WHERE p.id <> ALL (gone)),
+           '[]'::jsonb))
+   WHERE nt."schoolId" = ANY (schools)
+     AND nt."type" = 'ABSENCE_WATCH_DIGEST'
+     AND jsonb_typeof(nt."meta" -> 'pupilIds') = 'array'
+     AND nt."meta" -> 'pupilIds' ?| gone;
+  RETURN NULL;
+END
+$$;
+
+DO $$
+DECLARE
+  r text;
+BEGIN
+  REVOKE ALL ON FUNCTION app.notices_forget_pupils() FROM PUBLIC;
+  FOREACH r IN ARRAY ARRAY['anon', 'authenticated', 'service_role', 'app_authenticated'] LOOP
+    IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = r) THEN
+      EXECUTE format('REVOKE ALL ON FUNCTION app.notices_forget_pupils() FROM %I', r);
+    END IF;
+  END LOOP;
+END
+$$;
+
+CREATE TRIGGER "Users_notices_forget_deleted_pupils"
+  AFTER DELETE ON "Users" REFERENCING OLD TABLE AS o
+  FOR EACH STATEMENT EXECUTE FUNCTION app.notices_forget_pupils();
+CREATE TRIGGER "Users_notices_forget_pseudonymised_pupils"
+  AFTER UPDATE ON "Users" REFERENCING OLD TABLE AS o NEW TABLE AS n
+  FOR EACH STATEMENT EXECUTE FUNCTION app.notices_forget_pupils();

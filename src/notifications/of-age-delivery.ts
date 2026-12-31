@@ -8,7 +8,8 @@ import { entriesOf } from './notification-plan';
  *
  * One entry can have the guardians of many pupils (the digest groups them by their counts) and one push can cover several
  * notices of one person. So what is held back is held back person by person: a mail packet goes to those who may still have
- * it, and a push stands as long as one of the notices it covers may.
+ * it, and a push stands as long as one of the notices it covers may. Its text was written when the row was planned, for all
+ * it then covered, so the plural of a type that can be held back states no number (push-messages.ts).
  */
 
 /** The notifications of the row that may have to be held back from a guardian: an unreported absence, and the guardians' digest. */
@@ -38,16 +39,23 @@ export function addressesStillAllowed(
   return packet.bcc.filter((address) => allowed.has(address.toLowerCase()));
 }
 
-/** The pushes of a planned packet that may still go: a push names one of the notices it covers, and any of them will do. */
+/**
+ * The pushes of a planned packet that may still go. A push names one of the notices it covers: where that one is held back
+ * and another is not, the push goes and names the other.
+ */
 export function pushesStillAllowed<T extends { n: string; y: string }>(row: QueuedNotice, packet: readonly T[], hidden: ReadonlySet<string>): T[] {
   if (hidden.size === 0) return [...packet];
   const userOf = new Map<string, string>();
-  const allowed = new Set<string>();
+  const allowed = new Map<string, string>();
   for (const entry of entriesOf(row)) {
     for (const recipient of entry.recipients) {
       userOf.set(recipient.notificationId, recipient.userId);
-      if (!hidden.has(recipient.notificationId)) allowed.add(`${recipient.userId}|${entry.type}`);
+      if (!hidden.has(recipient.notificationId)) allowed.set(`${recipient.userId}|${entry.type}`, recipient.notificationId);
     }
   }
-  return packet.filter((push) => !hidden.has(push.n) || allowed.has(`${userOf.get(push.n)}|${push.y}`));
+  return packet.flatMap((push) => {
+    if (!hidden.has(push.n)) return [push];
+    const other = allowed.get(`${userOf.get(push.n)}|${push.y}`);
+    return other === undefined ? [] : [{ ...push, n: other }];
+  });
 }
