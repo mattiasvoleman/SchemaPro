@@ -20,10 +20,14 @@ import { Skeleton } from "@/components/ui/skeleton";
  * answer `ofAge` and no rows anyway: that answer is said the same way, for a child who came of age after the list of children was read).
  *
  * Loaded with lazy() by /student and /guardian, inside the core tier's budget, like the cards beside it: a chunk that does not arrive renders nothing.
+ *
+ * At 320 px with twice the text size a line holds about eight characters (e2e/narrow.smoke.spec.ts measures /guardian so): any word here may break, and a button's label may wrap.
  */
 
 /** How many stand open before "Visa alla". */
 const OPEN = 5;
+
+const WRAPS = "h-auto min-h-8 max-w-full whitespace-normal py-1";
 
 export interface ComingChild {
   id: string;
@@ -58,13 +62,14 @@ export function FamilyComingCard({ childList, ofAgeNames = [] }: { childList: Co
       : null;
 
   return (
-    <SectionCard id="family-coming" title={t("title")} description={t("family.description")}>
+    <SectionCard id="family-coming" className="hyphens-auto [overflow-wrap:anywhere]" title={t("title")} description={t("family.description")}>
       {childList.length > 1 ? (
         <div className="flex flex-wrap gap-1" role="group" aria-label={t("family.childLabel")}>
           {childList.map((child) => (
             <Button
               key={child.id}
               size="sm"
+              className={WRAPS}
               variant={child.id === selected?.id ? "secondary" : "ghost"}
               aria-pressed={child.id === selected?.id}
               onClick={() => {
@@ -87,7 +92,7 @@ export function FamilyComingCard({ childList, ofAgeNames = [] }: { childList: Co
         <Notice
           tone="destructive"
           action={
-            <Button variant="outline" size="sm" onClick={() => void refetch()}>
+            <Button variant="outline" size="sm" className={WRAPS} onClick={() => void refetch()}>
               {tCommon("retry")}
             </Button>
           }
@@ -109,13 +114,13 @@ export function FamilyComingCard({ childList, ofAgeNames = [] }: { childList: Co
         <div className="flex flex-wrap items-center gap-3 text-sm text-muted-foreground">
           {items.length > OPEN ? (
             // One button for both ways, so that the focus stays on it.
-            <Button variant="outline" size="sm" aria-expanded={all} onClick={() => setAll((was) => !was)}>
+            <Button variant="outline" size="sm" className={WRAPS} aria-expanded={all} onClick={() => setAll((was) => !was)}>
               {all ? t("family.showFewer") : t("family.showAll", { count: items.length })}
             </Button>
           ) : null}
           {hidden === 0 ? <ShownRange from={shown.from} to={shown.to} /> : null}
           {showMore ? (
-            <Button variant="outline" size="sm" onClick={showMore} disabled={isFetching}>
+            <Button variant="outline" size="sm" className={WRAPS} onClick={showMore} disabled={isFetching}>
               {t("showMore")}
             </Button>
           ) : null}
@@ -156,7 +161,7 @@ function Weeks({ items }: { items: FamilyComingItem[] }) {
           </h3>
           <ul className="divide-y rounded-md border">
             {week.items.map((item) => (
-              <li key={`${item.type}-${item.id}`} className="space-y-1 break-words px-3 py-2 text-sm">
+              <li key={`${item.type}-${item.id}`} className="space-y-1 px-3 py-2 text-sm">
                 <p className="flex flex-wrap items-center gap-2">
                   <span className="font-medium">{days.day(item.date)}</span>
                   <span
