@@ -230,6 +230,20 @@ describe("Dagsplanering", () => {
       await waitFor(() => expect(toast.success).toHaveBeenCalledWith("Lektionen återinsatt"));
     });
 
+    it("asks once and writes once however often Återinsätt is pressed while it waits", async () => {
+      const post = vi.spyOn(api, "post").mockImplementation((async () => {
+        await new Promise((done) => setTimeout(done, 30));
+        return [];
+      }) as never);
+      const user = userEvent.setup();
+      renderPage();
+      await user.dblClick(screen.getByRole("button", { name: "Återinsätt 08:00–09:00 Matematik 7A" }));
+      await waitFor(() => expect(reinstate).toHaveBeenCalled());
+      await new Promise((done) => setTimeout(done, 80));
+      expect(post).toHaveBeenCalledTimes(1);
+      expect(reinstate).toHaveBeenCalledTimes(1);
+    });
+
     it("asks the reader first when something does: Avbryt writes nothing, Återinsätt ändå writes", async () => {
       vi.spyOn(api, "post").mockResolvedValue(meets("ROOM", "GROUP"));
       reinstate.mockResolvedValue({ stops: [{ kind: "ROOM" }, { kind: "GROUP" }] });
@@ -237,9 +251,10 @@ describe("Dagsplanering", () => {
       renderPage();
       await press(user);
       const dialog = await screen.findByRole("dialog");
-      expect(dialog).toHaveTextContent("Återinsätta 08:00–09:00 Matematik 7A?");
-      expect(dialog).toHaveTextContent("Salen är upptagen då");
-      expect(dialog).toHaveTextContent("Klassen har en annan lektion då");
+      // With the lesson's own day, so that the question is not read as one about the day on the page by then.
+      expect(dialog).toHaveTextContent(/Återinsätta 08:00–09:00 Matematik 7A, mån 12 okt\.?\?/);
+      // What stands against it is part of what a screen reader is told the dialog is about.
+      expect(dialog).toHaveAccessibleDescription(/Salen är upptagen då.*Klassen har en annan lektion då/);
       await user.click(within(dialog).getByRole("button", { name: "Avbryt" }));
       expect(screen.queryByRole("dialog")).toBeNull();
       expect(reinstate).not.toHaveBeenCalled();
@@ -262,6 +277,29 @@ describe("Dagsplanering", () => {
       await waitFor(() => expect(toast.warning).toHaveBeenCalledWith("Lektionen är återinsatt och krockar", expect.objectContaining({ description: "Läraren har en annan lektion då" })));
       expect(screen.queryByRole("dialog")).toBeNull();
       expect(toast.success).not.toHaveBeenCalled();
+    });
+
+    it("says that it could not see whether anything clashes when neither the question nor the write's answer says", async () => {
+      vi.spyOn(api, "post").mockRejectedValue(new Error("offline"));
+      reinstate.mockResolvedValue({});
+      const user = userEvent.setup();
+      renderPage();
+      await press(user);
+      await waitFor(() => expect(toast.warning).toHaveBeenCalledWith("Lektionen är återinsatt. Det gick inte att se om något krockar.", expect.anything()));
+      expect(toast.success).not.toHaveBeenCalled();
+    });
+
+    it.each([
+      ["the question failed and the answer says nothing stands", () => vi.spyOn(api, "post").mockRejectedValue(new Error("offline")), { stops: [] }],
+      ["the question said nothing stands and the answer has no list", () => vi.spyOn(api, "post").mockResolvedValue([]), {}],
+    ])("says plainly that it is reinstated when %s", async (_why, ask, answer) => {
+      ask();
+      reinstate.mockResolvedValue(answer);
+      const user = userEvent.setup();
+      renderPage();
+      await press(user);
+      await waitFor(() => expect(toast.success).toHaveBeenCalledWith("Lektionen återinsatt"));
+      expect(toast.warning).not.toHaveBeenCalled();
     });
 
     it("says only what has come to stand against it since it asked", async () => {

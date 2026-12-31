@@ -454,6 +454,17 @@ describe('CalendarLessonsService', () => {
       expect(dayLock()!.order).toBeLessThan(first(tx.calendarLesson.update));
       expect(dayLock()!.values).toEqual([SCHOOL_ID, '2026-08-10']);
     });
+
+    it('a reinstatement takes its teachers’ cover locks before the row, as the writers of a vikarie do', async () => {
+      storeLesson({ status: 'CANCELLED' });
+      tx.calendarLessonTeacher.findMany.mockResolvedValueOnce([{ teacherId: TEACHER_ID }]);
+      tx.calendarLesson.update.mockImplementation(answerUpdate(baseLesson({ status: 'CANCELLED' })));
+      await service.reinstate(LESSON_ID, testUser());
+      const teachers = sent().find((statement) => statement.text.includes("'cover-teacher:'"))!;
+      expect(teachers.values).toEqual([[TEACHER_ID]]);
+      expect(teachers.order).toBeLessThan(row()!.order);
+      expect(tx.calendarLessonTeacher.findMany.mock.calls[0]![0]).toEqual({ where: { calendarLessonId: LESSON_ID }, select: { teacherId: true } });
+    });
   });
 
   describe('assignSubstitute', () => {

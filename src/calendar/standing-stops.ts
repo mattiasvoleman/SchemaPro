@@ -14,6 +14,9 @@ export interface LessonStops {
   stops: DayMoveStop[];
 }
 
+/** What a lesson that was never moved for its date already met in the published schedule, when the judge finds it where the lesson stands. */
+const STOOD_SO: ReadonlySet<DayMoveStop['kind']> = new Set(['CHANGEOVER', 'GRADE_RULE']);
+
 /** Where the lesson stands now, said as a move to it is said: what the judge of a date is asked. */
 export function placeOf(lesson: MovingLesson): DayMoveTarget {
   const time = (instant: Date): string => timeOfDayInZone(instant, lesson.timezone).toISOString().slice(11, 16);
@@ -32,7 +35,8 @@ export async function dayMoveContextOf(tx: PrismaClient, masters: MasterLessonsS
 
 /**
  * The move's judge asked about lessons WHERE THEY STAND: a moved lesson that something has come to stand against, and a cancelled one that is, or has just been, reinstated. Only
- * the stops: a ramtid or a lunch is not said of a time the lesson already has. A lesson that has ended is not asked about, and one with nothing against it is not answered.
+ * the stops: a ramtid or a lunch is not said of a time the lesson already has, and neither is a changeover or a rule for the year of a lesson that has not been moved for its date
+ * (it stood so in the published schedule). A lesson that has ended is not asked about, and one with nothing against it is not answered.
  *
  * A date's lessons, what the clash rule reads and each year's pupils are read once for all of them: the caller writes nothing between the first and the last.
  */
@@ -62,7 +66,8 @@ export async function standingStopsIn(tx: PrismaClient, masters: MasterLessonsSe
     const context = contexts.get(lesson.academicYearId) ?? (await dayMoveContextOf(tx, masters, lesson.academicYearId));
     contexts.set(lesson.academicYearId, context);
     const { stops } = await judgeDayMove(tx, context, lesson, placeOf(lesson), reads);
-    if (stops.length > 0) found.push({ lessonId: id, status: lesson.status, stops });
+    const said = lesson.movedFrom === null ? stops.filter((stop) => !STOOD_SO.has(stop.kind)) : stops;
+    if (said.length > 0) found.push({ lessonId: id, status: lesson.status, stops: said });
   }
   return found;
 }

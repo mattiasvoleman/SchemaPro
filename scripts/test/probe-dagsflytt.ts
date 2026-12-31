@@ -22,6 +22,8 @@
 //   dm-r  en flytt som tagit dagen först: återinsättningen går och svaret säger hindret; frågan före skrivningen säger det, och en annan skola får inget svar
 //   dm-s  två gemensamma Ångra över samma två dagar i motsatt ordning går båda
 //   dm-t  en sats i återinsättningens fråga som faller tar inte återinsättningen med sig
+//   dm-u  en vikarie och en återinsättning för samma lärare samtidigt: vikarien vägras eller återinsättningen säger krocken, i båda ordningarna
+//   dm-v  växlingstid och årskursregel sägs inte om ett oflyttat pass där det står, men om ett flyttat; lärarens spärr sägs om båda
 //
 // Körs som de andra: DATABASE_URL (app_authenticated) och PROBE_OWNER_URL (ägaren). Skapar egna skolor (probe-dagsflytt-*) och en huvudman, och tar bort dem.
 import { strict as assert } from 'node:assert';
@@ -755,6 +757,43 @@ async function dayLockScenarios(services: Services): Promise<void> {
       masters.findConflicts = findConflicts;
     }
     assert.equal((await owner.calendarLesson.findUniqueOrThrow({ where: { id: cancelled } })).status, 'SCHEDULED');
+  });
+
+  await check('dm-u: en vikarie och en återinsättning för samma lärare samtidigt, i båda ordningarna: ingen dubbelbokning går igenom osagd', async () => {
+    for (const first of ['reinstatement', 'substitute'] as const) {
+      const s = await smallSchool(services, `u-${first}`);
+      const [cancelled, other] = [await s.passId(0), await s.passId(1)];
+      // B's lesson is moved to the hour of A's, which is cancelled: A is then free for it, and is put there as its vikarie.
+      await s.move(other, { day: 2, start: '08:00', end: '09:00', room: 'R3' });
+      await calendarLessons.cancel(cancelled, { cause: 'MANUAL' } as never, s.admin);
+      const reinstate = () => moves.reinstate(cancelled, s.admin);
+      const substitute = () => calendarLessons.assignSubstitute(other, { teacherId: s.id['A']!, note: 'vikarie' } as never, s.admin);
+      if (first === 'reinstatement') {
+        const [reinstated, put] = await race(owner, reinstate, substitute);
+        assert.equal(reinstated.status, 'fulfilled', JSON.stringify(reinstated));
+        assert.equal(put.status, 'rejected', JSON.stringify(put));
+        assert.match(await refusedWith(Promise.reject((put as PromiseRejectedResult).reason)), /^SUBSTITUTE_HAS_LESSON/);
+      } else {
+        const [put, reinstated] = await race(owner, substitute, reinstate);
+        assert.deepEqual([put.status, reinstated.status], ['fulfilled', 'fulfilled'], JSON.stringify([put, reinstated]));
+        const answer = (reinstated as PromiseFulfilledResult<Awaited<ReturnType<typeof moves.reinstate>>>).value;
+        assert.deepEqual(answer.stops?.map((stop) => stop.kind), ['TEACHER']);
+      }
+    }
+  });
+
+  await check('dm-v: växlingstid och årskursregel sägs inte om ett oflyttat pass där det står, men om ett flyttat', async () => {
+    const s = await smallSchool(services, 'v');
+    const [still, moved] = [await s.passId(0), await s.passId(2)];
+    // 7A's Tuesday lesson stands where the grundschema laid it; 7A's Thursday lesson is moved to the hour that follows it.
+    await s.move(moved, { day: 2, start: '09:00', end: '10:00', room: 'R2' });
+    const said = async () => (await moves.standingStops([still, moved], s.admin)).map((row) => [row.lessonId === still ? 'still' : 'moved', row.stops.map((stop) => stop.kind).sort()]);
+    await owner.frameTime.create({ data: { schoolId: s.S, minGradeLevel: 7, maxGradeLevel: 9, startTime: clock('07:00'), endTime: clock('17:00'), changeoverMinutes: 10 } });
+    assert.deepEqual(await said(), [['moved', ['CHANGEOVER']]]);
+    await s.block({ resourceType: 'GRADE_LEVEL', dayOfWeek: 2, startTime: clock('08:00'), endTime: clock('10:00'), minGradeLevel: 7, maxGradeLevel: 7 });
+    assert.deepEqual(await said(), [['moved', ['CHANGEOVER', 'GRADE_RULE']]]);
+    await s.block({ resourceType: 'TEACHER', userId: s.id['A']!, dayOfWeek: 2, startTime: clock('08:00'), endTime: clock('09:00') });
+    assert.deepEqual(await said(), [['still', ['AVAILABILITY']], ['moved', ['CHANGEOVER', 'GRADE_RULE']]]);
   });
 
   await check('dm-s: två gemensamma Ångra över samma två dagar i motsatt ordning går båda', async () => {

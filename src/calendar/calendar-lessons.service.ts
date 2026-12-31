@@ -23,6 +23,7 @@ import {
   lockAbsent,
   lockLessons,
   lockTeachers,
+  lockTeachersTogether,
   mergeRemoved,
   REPLACED_TEACHER_NOT_ON_LESSON,
   SUBSTITUTE_HAS_LESSON,
@@ -336,6 +337,9 @@ export class CalendarLessonsService {
   async reinstate(id: string, user: AuthenticatedUser): Promise<LessonActionResult> {
     const { updated, board } = await this.prisma.withRls(user, async (tx) => {
       await enterGrundschemaWrite(tx, requireSchoolId(user));
+      // Its teachers' cover locks before the row, as the writers of a vikarie take them: one put on another lesson at this moment is refused, or said by the reinstatement.
+      const taught = await tx.calendarLessonTeacher.findMany({ where: { calendarLessonId: id }, select: { teacherId: true } });
+      await lockTeachersTogether(tx, taught.map((row) => row.teacherId));
       // The row before it is read, so that the status read is the one written over.
       await lockLessons(tx, [id]);
       const lesson = await this.requireLesson(tx, id);

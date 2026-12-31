@@ -394,6 +394,19 @@ describe('DayMoveService.standingStops and reinstate', () => {
     expect(world.tx.academicYear!.findUnique!.mock.calls.map((call) => call[0].where.id)).toEqual(['year-1', 'year-2']);
   });
 
+  it('says no changeover and no rule for the year of a lesson that was never moved, and both of one that was', async () => {
+    const world = setup();
+    jest.mocked(readMovingLesson).mockImplementation(async (_tx, id) => standing({ id, movedFrom: id === 'moved' ? { startsAt: at('2099-03-23', '09:00'), endsAt: at('2099-03-23', '10:00') } : null }));
+    jest.mocked(judgeDayMove).mockResolvedValue({ stops: [{ kind: 'CHANGEOVER' }, { kind: 'GRADE_RULE' }, { kind: 'AVAILABILITY' }], rules: [], notices: [] });
+
+    await expect(world.service.standingStops(['still', 'moved'], world.user)).resolves.toEqual([
+      { lessonId: 'still', status: 'SCHEDULED', stops: [{ kind: 'AVAILABILITY' }] },
+      { lessonId: 'moved', status: 'SCHEDULED', stops: [{ kind: 'CHANGEOVER' }, { kind: 'GRADE_RULE' }, { kind: 'AVAILABILITY' }] },
+    ]);
+    jest.mocked(judgeDayMove).mockResolvedValue({ stops: [{ kind: 'CHANGEOVER' }, { kind: 'GRADE_RULE' }], rules: [], notices: [] });
+    await expect(world.service.standingStops(['still'], world.user)).resolves.toEqual([]);
+  });
+
   it('reinstates through the day operations’ write, and asks the judge of that one lesson after it', async () => {
     const world = setup();
     asked();

@@ -27,23 +27,27 @@ export const REINSTATE_WAIT_MS = 5_000;
 /** A signal that ends the wait; none in a browser that has no AbortSignal.timeout, where the question is waited for. */
 const waitOf = (ms: number): AbortSignal | undefined => (typeof AbortSignal.timeout === "function" ? AbortSignal.timeout(ms) : undefined);
 
-async function fetchStandingStops(lessonIds: readonly string[], waitMs?: number): Promise<LessonStops[]> {
-  const found: LessonStops[] = [];
+/** A call that fails leaves its lessons unread, and the other calls' answers stand. */
+async function fetchStandingStops(lessonIds: readonly string[], waitMs?: number): Promise<{ rows: LessonStops[]; unread: number }> {
+  const rows: LessonStops[] = [];
+  let unread = 0;
   for (let at = 0; at < lessonIds.length; at += AT_A_TIME) {
-    found.push(...(await api.post<LessonStops[]>("/api/v1/calendar-lessons/standing-stops", { lessonIds: lessonIds.slice(at, at + AT_A_TIME) }, waitMs === undefined ? undefined : waitOf(waitMs))));
+    const asked = lessonIds.slice(at, at + AT_A_TIME);
+    try {
+      rows.push(...(await api.post<LessonStops[]>("/api/v1/calendar-lessons/standing-stops", { lessonIds: asked }, waitMs === undefined ? undefined : waitOf(waitMs))));
+    } catch {
+      unread += asked.length;
+    }
   }
-  return found;
+  return { rows, unread };
 }
 
 const listed = (t: DayMoveWords, stops: readonly DayMoveStop[]): string => stops.map((stop) => stopText(t, stop)).join(" · ");
 
-/** The stops of one lesson before it is reinstated. None when the question cannot be asked: the reinstatement goes ahead, and its own answer says them. */
-export async function stopsBeforeReinstating(lessonId: string): Promise<DayMoveStop[]> {
-  try {
-    return (await fetchStandingStops([lessonId], REINSTATE_WAIT_MS)).find((row) => row.lessonId === lessonId)?.stops ?? [];
-  } catch {
-    return [];
-  }
+/** The stops of one lesson before it is reinstated; null when the question cannot be asked: the reinstatement goes ahead, and its own answer says them. */
+export async function stopsBeforeReinstating(lessonId: string): Promise<DayMoveStop[] | null> {
+  const { rows, unread } = await fetchStandingStops([lessonId], REINSTATE_WAIT_MS);
+  return unread > 0 ? null : (rows.find((row) => row.lessonId === lessonId)?.stops ?? []);
 }
 
 /** After the write: the stops it answered that nobody has been shown. True when there was something to say. */
@@ -55,17 +59,14 @@ export function sayUnshownStops(t: DayMoveWords, answered: readonly DayMoveStop[
   return true;
 }
 
-/** After an undo on the cover board has reinstated: what the lessons that go ahead again meet. A question that fails says nothing: the undo stands. */
+/** After an undo on the cover board has reinstated: what the lessons that go ahead again meet. The undo stands whatever the question answers. */
 export async function sayReinstatedClashes(t: DayMoveWords, lessonIds: readonly string[], lessonText: (lessonId: string) => string): Promise<void> {
   if (lessonIds.length === 0) return;
-  let rows: LessonStops[];
-  try {
-    rows = await fetchStandingStops(lessonIds);
-  } catch {
-    return;
-  }
+  const { rows, unread } = await fetchStandingStops(lessonIds);
   // One that is still cancelled was not reinstated by the undo, and meets nobody.
   const going = rows.filter((row) => row.status === "SCHEDULED");
-  if (going.length === 0) return;
-  toast.warning(t("reinstate.saidMany", { count: going.length }), { description: going.map((row) => `${lessonText(row.lessonId)}: ${listed(t, row.stops)}`).join(" — "), duration: 20_000 });
+  if (going.length > 0) {
+    toast.warning(t("reinstate.saidMany", { count: going.length }), { description: going.map((row) => `${lessonText(row.lessonId)}: ${listed(t, row.stops)}`).join(" — "), duration: 20_000 });
+  }
+  if (unread > 0) toast.warning(t("reinstate.unknown", { count: unread }), { duration: 20_000 });
 }

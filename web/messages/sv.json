@@ -105,6 +105,7 @@
       "DATE_INVALID": "Datumet ”{value}” {kind, select, NO_SUCH_DATE {finns inte} other {är inte giltigt. Skriv det som ÅÅÅÅ-MM-DD}}.",
       "DATE_OUTSIDE_ACADEMIC_YEAR": "{field, select, startDate {Startdatumet} endDate {Slutdatumet} other {Datumet}} måste ligga inom läsåret ({start} – {end}).",
       "DATE_RANGE_ORDER": "Slutdatumet kan inte ligga före startdatumet.",
+      "PUBLISH_IN_PROGRESS": "Schemat publiceras just nu. Försök igen om en stund.",
       "DAY_MOVE_ACTIVITY": "Lektionen ersätter andra lektioner för en aktivitet. Ändra aktiviteten i stället.",
       "DAY_MOVE_CHANGED": "Lektionen har ändrats sedan den nya tiden prövades. Se över den och försök igen.",
       "DAY_MOVE_COVER_REQUEST": "En förfrågan om vikarie väntar på svar. Dra tillbaka den först.",
@@ -567,11 +568,12 @@
     "undone": "Lektionen står där den stod igen.",
     "undoBlocked": "Flytten kunde inte ångras.",
     "reinstate": {
-      "title": "Återinsätta {lesson}?",
+      "title": "Återinsätta {lesson}, {day}?",
       "body": "Något står emot lektionen där den ligger. Klassen och vårdnadshavarna får besked så snart den återinsätts.",
       "confirm": "Återinsätt ändå",
       "said": "Lektionen är återinsatt och krockar",
-      "saidMany": "{count, plural, one {# återinsatt lektion krockar} other {# återinsatta lektioner krockar}}"
+      "saidMany": "{count, plural, one {# återinsatt lektion krockar} other {# återinsatta lektioner krockar}}",
+      "unknown": "{count, plural, one {Lektionen är återinsatt.} other {# lektioner är återinsatta.}} Det gick inte att se om något krockar."
     },
     "stop": {
       "with": "{reason}: {subject} {className}, {start}–{end}",

@@ -24,13 +24,22 @@ describe("what a reinstated lesson meets", () => {
     expect(toast.warning.mock.calls[0][0]).toBe("reinstate.saidMany:60");
   });
 
-  it("asks nothing for no lesson, and says nothing when the question fails", async () => {
+  it("asks nothing for no lesson, and says that it could not see when the question fails", async () => {
     const post = vi.spyOn(api, "post").mockRejectedValue(new Error("offline"));
     await sayReinstatedClashes(t, [], (lessonId) => lessonId);
     expect(post).not.toHaveBeenCalled();
     await sayReinstatedClashes(t, ["l-1"], (lessonId) => lessonId);
-    expect(toast.warning).not.toHaveBeenCalled();
-    expect(await stopsBeforeReinstating("l-1")).toEqual([]);
+    expect(toast.warning.mock.calls.map(([title]) => title)).toEqual(["reinstate.unknown:1"]);
+    expect(await stopsBeforeReinstating("l-1")).toBeNull();
+  });
+
+  it("keeps the answers that came when one call fails, and says how many lessons were not seen", async () => {
+    vi.spyOn(api, "post").mockImplementation((async (_path: string, body: { lessonIds: string[] }) => {
+      if (body.lessonIds[0] === "l-25") throw new Error("409");
+      return body.lessonIds.map((lessonId) => ({ lessonId, status: "SCHEDULED", stops: [{ kind: "ROOM" }] }));
+    }) as never);
+    await sayReinstatedClashes(t, ids(60), (lessonId) => lessonId);
+    expect(toast.warning.mock.calls.map(([title]) => title)).toEqual(["reinstate.saidMany:35", "reinstate.unknown:25"]);
   });
 
   it("takes the stops of the lesson asked about, and of no other", async () => {
@@ -47,7 +56,12 @@ describe("what a reinstated lesson meets", () => {
     const asked = stopsBeforeReinstating("l-1");
     expect(timeout).toHaveBeenCalledWith(REINSTATE_WAIT_MS);
     waited.abort();
-    expect(await asked).toEqual([]);
+    expect(await asked).toBeNull();
+  });
+
+  it("says a stop of a kind that was shown when it is another lesson that now stands there", () => {
+    const busy = (className: string) => ({ kind: "TEACHER", other: { className, subjectName: "Ma", date: "2026-10-12", start: "08:00", end: "09:00" } }) as never;
+    expect(sayUnshownStops(t, [busy("7B")], [busy("7A")])).toBe(true);
   });
 
   it("says nothing when every answered stop has been shown", () => {
