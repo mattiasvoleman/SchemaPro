@@ -820,13 +820,16 @@ describe('the engine first', () => {
         school.stop = during === 'ask';
         return lessonsFor('p1', 2);
       });
+      // A count that was stopped answers nothing, as the writer's does.
       engine.fillCount.mockImplementation(async () => {
         school.stop = true;
-        return 1;
+        return null;
       });
       expect((await runFirstSchedule(school.doors)).ended).toBe('ASKED');
       expect(engine.take).not.toHaveBeenCalled();
       expect(school.asked).toEqual([]);
+      // Nothing is said of the answer: it was never compared.
+      expect(engine.setAside).not.toHaveBeenCalled();
       // Stopped while the engine searched, the fill is not asked either: nothing would be written whatever it said.
       expect(engine.fillCount).toHaveBeenCalledTimes(during === 'ask' ? 0 : 1);
     }

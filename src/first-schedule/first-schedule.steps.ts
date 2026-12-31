@@ -375,6 +375,8 @@ async function engineFirst(doors: FirstScheduleDoors, engine: EngineDoors): Prom
   // Every brick of the tray: no proposal can lay more, and none is asked.
   if (pieces.length < bricks.length) {
     const fill = await engine.fillCount();
+    // Stop may have come while the tray was counted: nothing is compared, and nothing is said of the engine's answer.
+    if (doors.stopAsked()) return;
     if (fill === null || pieces.length < fill) return engine.setAside({ engine: pieces.length, fill });
   }
 

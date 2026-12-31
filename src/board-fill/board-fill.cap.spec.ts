@@ -5,6 +5,8 @@ import type { ScheduleVersionsService } from '../calendar/schedule-versions.serv
 import type { BoardTrayService, TrayBrick } from '../board-tray/board-tray.service';
 import type { PrismaService } from '../database/prisma.service';
 import { judgeLessons } from '../calendar/lesson-judge';
+import { WorkStopped } from '../common/breather';
+import * as blockers from './fill-blockers';
 import { makeWorld } from '../swaps/__fixtures__/swap-world';
 import { readSwapData } from '../swaps/swap-snapshot';
 import { BOARD_FILL_TOO_MANY, BoardFillService } from './board-fill.service';
@@ -99,6 +101,32 @@ describe('BoardFillService.propose: no more than Ta in takes in', () => {
     const counted = await service.propose({ academicYearId: YEAR, scope: 'SCHOOL' }, testUser(), { frozen: new Set(), budgetMs: -1, countOnly: true });
     expect(counted.asked).toBe(FILL_MAX_BRICKS + 1);
     await expect(service.propose({ academicYearId: YEAR, scope: 'SCHOOL' }, testUser(), { frozen: new Set(), budgetMs: -1 })).rejects.toMatchObject({ response: { code: BOARD_FILL_TOO_MANY } });
+  });
+
+  it('does not ask why a brick was left of a proposal that is only counted', async () => {
+    bricks = bricksOf(2, 0);
+    const why = jest.spyOn(blockers, 'whatStandsInTheWay');
+    const shut = jest.spyOn(blockers, 'rulesThatShut');
+    try {
+      await service.propose({ academicYearId: YEAR, scope: 'SCHOOL' }, testUser());
+      expect([why.mock.calls.length, shut.mock.calls.length]).toEqual([1, 1]);
+      const counted = await service.propose({ academicYearId: YEAR, scope: 'SCHOOL' }, testUser(), { frozen: new Set(), countOnly: true });
+      expect([why.mock.calls.length, shut.mock.calls.length]).toEqual([1, 1]);
+      expect(counted.left).toHaveLength(2);
+    } finally {
+      why.mockRestore();
+      shut.mockRestore();
+    }
+  });
+
+  it('ends a proposal whose caller has said stop, before the first brick is tried, and lays it for one who has not', async () => {
+    bricks = bricksOf(2, 0);
+    const stopAsked = jest.fn(() => true);
+    await expect(service.propose({ academicYearId: YEAR, scope: 'SCHOOL' }, testUser(), { frozen: new Set(), countOnly: true, stopAsked })).rejects.toBeInstanceOf(WorkStopped);
+    expect(judgeLessons).not.toHaveBeenCalled();
+    stopAsked.mockReturnValue(false);
+    await expect(service.propose({ academicYearId: YEAR, scope: 'SCHOOL' }, testUser(), { frozen: new Set(), countOnly: true, stopAsked })).resolves.toMatchObject({ asked: 2 });
+    expect(stopAsked.mock.calls.length).toBeGreaterThan(1);
   });
 
   it('answers a question about exactly that many, and does not count the bricks nobody can lay', async () => {

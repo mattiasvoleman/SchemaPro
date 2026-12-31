@@ -201,9 +201,10 @@ export class FirstScheduleWriter {
   private engineDoors(state: RunState, stopAsked: () => boolean): EngineDoors {
     return {
       ask: () => this.askEngine(state, stopAsked),
-      fillCount: () => this.fillCount(state),
+      fillCount: () => this.fillCount(state, stopAsked),
       take: (pieces) => waitedOutPublication(() => this.takeEngine(state, pieces), stopAsked),
-      setAside: ({ engine, fill }) => this.logger.warn(`First schedule went on without the engine [runId=${state.runId}, FEWER, engine=${engine}, fill=${fill ?? '-'}]`),
+      setAside: ({ engine, fill }) =>
+        this.logger.warn(`First schedule went on without the engine [runId=${state.runId}, ${fill === null ? `NOT_COUNTED, engine=${engine}` : `FEWER, engine=${engine}, fill=${fill}`}]`),
       leave: (failure) => this.leaveEngine(state, failure),
     };
   }
@@ -241,12 +242,14 @@ export class FirstScheduleWriter {
     }
   }
 
-  /** How many bricks *Lägg det som går*'s proposal of the whole tray lays, moving nothing that stands. Null when its time ran out on some, or it could not be made. */
-  private async fillCount(state: RunState): Promise<number | null> {
+  /** How many bricks *Lägg det som går*'s proposal of the whole tray lays, moving nothing that stands. Null when its time ran out on some, it could not be made, or the school said stop. */
+  private async fillCount(state: RunState, stopAsked: () => boolean): Promise<number | null> {
     try {
-      const proposal = await this.fill.propose({ academicYearId: state.academicYearId, scope: 'SCHOOL' }, state.user, { frozen: state.frozen, budgetMs: ENGINE_FILL_MS, countOnly: true });
+      const proposal = await this.fill.propose({ academicYearId: state.academicYearId, scope: 'SCHOOL' }, state.user, { frozen: state.frozen, budgetMs: ENGINE_FILL_MS, countOnly: true, stopAsked });
       return proposal.truncated ? null : proposal.placed.length;
     } catch (failure) {
+      // Stopped by the school, or the run is no longer this process's: nothing went wrong.
+      if (stopAsked()) return null;
       this.logger.warn(`First schedule could not count the fill's proposal [runId=${state.runId}, ${refusalCodeOf(failure) ?? errorName(failure)}]`);
       return null;
     }

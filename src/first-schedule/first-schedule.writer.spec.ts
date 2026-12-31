@@ -9,6 +9,7 @@ import { FIRST_SCHEDULE_GENERATE_RUNNING } from './first-schedule.codes';
 import { ConflictException, ForbiddenException, Logger, NotFoundException } from '@nestjs/common';
 import { askLayWhatFits } from '../optimization/lay-what-fits';
 import type { EnginePiece } from './first-schedule.engine';
+import { WorkStopped } from '../common/breather';
 import { LESSON_NOT_FOUND } from '../common/problems';
 import { DIRECT_REACH_UNANSWERED } from '../publication/direct-reach';
 import { PUBLISH_IN_PROGRESS } from '../publication/publish-mode';
@@ -634,12 +635,27 @@ describe('the engine’s doors (M15 B)', () => {
     const h = switchedOn(stateOf({ frozen: new Set(['held']) }));
     h.fill.propose.mockResolvedValue({ truncated: false, placed: [{}, {}, {}] });
     await expect(h.engine.fillCount()).resolves.toBe(3);
-    expect(h.fill.propose.mock.calls[0]).toEqual([{ academicYearId: 'year', scope: 'SCHOOL' }, h.state.user, { frozen: h.state.frozen, budgetMs: ENGINE_FILL_MS, countOnly: true }]);
+    expect(h.fill.propose.mock.calls[0]).toEqual([{ academicYearId: 'year', scope: 'SCHOOL' }, h.state.user, { frozen: h.state.frozen, budgetMs: ENGINE_FILL_MS, countOnly: true, stopAsked: expect.any(Function) }]);
     h.fill.propose.mockResolvedValue({ truncated: true, placed: [{}] });
     await expect(h.engine.fillCount()).resolves.toBeNull();
     h.fill.propose.mockRejectedValue(new Error('7A'));
     await expect(h.engine.fillCount()).resolves.toBeNull();
     expect(warn).toHaveBeenCalledWith("First schedule could not count the fill's proposal [runId=run, Error]");
+  });
+
+  it('hands the count the run’s own stop, and says nothing when the count ended on it', async () => {
+    const signals = control();
+    const h = switchedOn(stateOf(), signals);
+    const heard: boolean[] = [];
+    h.fill.propose.mockImplementation(async (_dto: unknown, _user: unknown, run: { stopAsked: () => boolean }) => {
+      heard.push(run.stopAsked());
+      signals.stopping = true;
+      heard.push(run.stopAsked());
+      throw new WorkStopped();
+    });
+    await expect(h.engine.fillCount()).resolves.toBeNull();
+    expect(heard).toEqual([false, true]);
+    expect(warn).not.toHaveBeenCalled();
   });
 
   it('takes the engine’s lessons in as the fill’s are taken in, on the board as it stands, under the run’s own write', async () => {
@@ -661,10 +677,12 @@ describe('the engine’s doors (M15 B)', () => {
     expect(h.fill.basisOf).toHaveBeenCalledWith(h.tx, 'year', { bricks: [] });
   });
 
-  it('says how much fewer the engine laid, and leaves only a failure no refusal stands behind', () => {
+  it('says how much fewer the engine laid, or that it could not be compared, and leaves only a failure no refusal stands behind', () => {
     const h = switchedOn();
+    h.engine.setAside({ engine: 4, fill: 6 });
+    expect(warn).toHaveBeenLastCalledWith('First schedule went on without the engine [runId=run, FEWER, engine=4, fill=6]');
     h.engine.setAside({ engine: 4, fill: null });
-    expect(warn).toHaveBeenCalledWith('First schedule went on without the engine [runId=run, FEWER, engine=4, fill=-]');
+    expect(warn).toHaveBeenLastCalledWith('First schedule went on without the engine [runId=run, NOT_COUNTED, engine=4]');
     expect(h.engine.leave(new RunGone())).toBe(false);
     expect(h.engine.leave(new ForbiddenException())).toBe(false);
     expect(h.engine.leave(new Error('7A'))).toBe(true);

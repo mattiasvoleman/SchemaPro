@@ -192,6 +192,8 @@ describe("FirstSchedulePanel: while it goes", () => {
     [{ status: "RUNNING", phase: null }, "Körningen börjar."],
     [{ status: "PENDING", phase: null }, "Väntar på att börja. Högst två körningar går samtidigt, och en publicering väntas ut."],
     [{ status: "STOPPING", phase: "ROUNDS", round: 1, rounds: 4 }, "Stoppar. Steget som skriver blir klart först, och det som redan lagts står kvar."],
+    [{ status: "STOPPING", phase: "ENGINE", round: 0, rounds: 0, placed: 0, moved: 0 }, "Stoppar. Inget har lagts än."],
+    [{ status: "STOPPING", phase: "ROOM", round: 1, rounds: 4, placed: 0, moved: 1 }, "Stoppar. Steget som skriver blir klart först, och det som redan lagts står kvar."],
   ] as const)("says %j as '%s'", async (over, sentence) => {
     mount(run({ ...over, finishedAt: null, canUndo: false }));
     expect((await screen.findByTestId("first-schedule-phase")).textContent).toBe(sentence);

@@ -24,12 +24,20 @@
  *   (fs-q) en lektion körningen lagt utan sal får fältets bästa lediga på sin tid och står kvar som körningens; med alla salar stängda då blir den utan, och en lektion skolan
  *          skrivit sedan körningen lämnas.
  *
- * Ett eget skolspår (slug `probe-forsta-schemat`) som tas bort.
+ *   Med motorns steg påslaget (M15 B), genom den riktiga läsningen av veckan och det riktiga *Ta in*; motorn körs inte, provet svarar själv på anropet:
+ *   (fs-r) ett svar med ett helt parallellblock skrivs som det är, i ett *Ta in*;
+ *   (fs-s) ett halvt block tas inte: blocket lämnas helt och läggs helt av brädets egna steg;
+ *   (fs-t) en lektion som domaren nekar lämnas, resten av svaret skrivs, och blocket delas aldrig;
+ *   (fs-u) ett svar som lägger färre än *Lägg det som går* (räknat på riktigt) används inte;
+ *   (fs-v) *Stoppa* mitt i en skrivning låter den bli klar och skriver inget mer, och *Ångra allt* ger brädet som det var.
+ *
+ * Egna skolspår (slug `probe-forsta-schemat` och `probe-forsta-schemat-motorn`) som tas bort.
  */
 import { strict as assert } from 'node:assert';
 import { randomUUID } from 'node:crypto';
-import { ConflictException } from '@nestjs/common';
+import { ConflictException, Logger } from '@nestjs/common';
 import { Client } from 'pg';
+import { from } from 'rxjs';
 import { BoardFillService } from '../../src/board-fill/board-fill.service';
 import { FillReleaseService } from '../../src/board-fill/fill-release.service';
 import { BoardTrayService } from '../../src/board-tray/board-tray.service';
@@ -42,6 +50,7 @@ import { PrismaService } from '../../src/database/prisma.service';
 import { FIRST_SCHEDULE_VERSION_NAME, FirstScheduleService } from '../../src/first-schedule/first-schedule.service';
 import { refusalCodeOf } from '../../src/first-schedule/first-schedule.recover';
 import { FirstScheduleWriter, type RunState } from '../../src/first-schedule/first-schedule.writer';
+import { OptimizationProxyService } from '../../src/optimization/optimization-proxy.service';
 import { SwapsService } from '../../src/swaps/swaps.service';
 import { plant, type World } from './probe-domaren';
 
@@ -61,6 +70,61 @@ const WORLD: World = {
   meals: [],
 };
 const TEACHER_OF: Record<string, string> = { Matematik: 'Zebulon', Svenska: 'Ylva', Engelska: 'Xerxes' };
+
+/*
+ * The engine's step: two classes of year 7, one teacher of mathematics for both, a parallel block of two language posts, and one lesson the school has locked (Monday
+ * 09:00, 7B). Each post asks for two lessons, so the tray holds seven bricks: three of mathematics and two cards of the block.
+ */
+const MOTOR_SLUG = 'probe-forsta-schemat-motorn';
+const MOTOR_WORLD: World = {
+  classes: [{ key: '7A', grade: 7 }, { key: '7B', grade: 7 }],
+  teachers: ['Anna', 'Bo', 'Cia'],
+  rooms: ['R1', 'R2', 'R3'],
+  subjects: ['Matematik', 'Spanska', 'Tyska'],
+  lessons: [{ key: 'locked', class: '7B', subject: 'Matematik', teacher: 'Anna', day: 1, start: '09:00', minutes: 60, room: 'R1' }],
+  unavailable: [],
+  frames: [{ grades: [7, 9], start: '08:00', end: '16:00' }],
+  meals: [],
+};
+
+/** What the engine's step sends, as far as the probe's answer reads it: the payload's own ids. */
+interface Sent {
+  requestId: string;
+  requirements: Array<{ id: string; studentGroupId: string; lessonsPerWeek: number; blockId?: string }>;
+  rooms: Array<{ id: string }>;
+  fixedLessons: Array<{ studentGroupId: string; roomId: string }>;
+}
+type Variant = 'WHOLE' | 'HALF' | 'CLASH' | 'FEWER';
+
+/**
+ * The engine's answer as the probe writes it. The block's two cards are on Tuesday and Thursday at 10, mathematics on Wednesday and Friday. HALF lays one of the second
+ * card's two lessons; CLASH puts one of 7A's mathematics where the locked lesson holds the teacher; FEWER lays one lesson only.
+ */
+function answerOf(sent: Sent, variant: Variant) {
+  const fixed = sent.fixedLessons[0]!;
+  const free = sent.rooms.map((room) => room.id).filter((id) => id !== fixed.roomId);
+  const mathematics = sent.requirements.filter((post) => post.blockId === undefined);
+  const mathA = mathematics.find((post) => post.studentGroupId !== fixed.studentGroupId)!;
+  const mathB = mathematics.find((post) => post.studentGroupId === fixed.studentGroupId)!;
+  const block = sent.requirements.filter((post) => post.blockId !== undefined);
+  const clock = (hour: number) => `${String(hour).padStart(2, '0')}:00:00`;
+  const at = (requirementId: string, dayOfWeek: number, hour: number, roomId: string) => ({ requirementId, roomId, dayOfWeek, startTime: clock(hour), endTime: clock(hour + 1) });
+  const card = (day: number) => block.map((post, member) => at(post.id, day, 10, free[member]!));
+  const lessons =
+    variant === 'FEWER'
+      ? [at(mathB.id, 3, 11, fixed.roomId)]
+      : [
+          variant === 'CLASH' ? at(mathA.id, 1, 9, free[0]!) : at(mathA.id, 3, 9, fixed.roomId),
+          at(mathA.id, 5, 9, fixed.roomId),
+          at(mathB.id, 3, 11, fixed.roomId),
+          ...card(2),
+          ...(variant === 'HALF' ? card(4).slice(0, 1) : card(4)),
+        ];
+  const leftOut = sent.requirements
+    .map((post) => ({ requirementId: post.id, lessons: post.lessonsPerWeek - lessons.filter((lesson) => lesson.requirementId === post.id).length }))
+    .filter((post) => post.lessons > 0);
+  return { requestId: sent.requestId, approved: true, lessons, leftOut, codes: [], rounds: 1, phases: 1, ended: leftOut.length === 0 ? 'ALL_LAID' : 'ROUNDS', elapsedMs: 1 };
+}
 
 interface BoardRow {
   id: string;
@@ -783,8 +847,174 @@ async function main() {
       assert.equal(await doors.giveRoom(left!), false);
       assert.equal(await roomOf(closed), null);
     });
+
+    // THE ENGINE'S STEP, switched on, in a school of its own.
+    const b = await plant(owner, MOTOR_SLUG, MOTOR_WORLD);
+    const block = (await q<{ id: string }>(`INSERT INTO "TeachingBlocks" ("schoolId", "academicYearId", name, "updatedAt") VALUES ($1, $2, 'fs Språkval', now()) RETURNING id`, [b.school, b.year]))[0]!.id;
+    for (const [classKey, subject, teacher, blockId] of [['7A', 'Matematik', 'Anna', null], ['7B', 'Matematik', 'Anna', null], ['7A', 'Spanska', 'Bo', block], ['7B', 'Tyska', 'Cia', block]] as const) {
+      await q(
+        `INSERT INTO "TeachingRequirements" ("schoolId", "academicYearId", "subjectId", "studentGroupId", "teacherId", "lessonsPerWeek", "minutesPerLesson", recurrence, "blockId", "updatedAt")
+         VALUES ($1, $2, $3, $4, $5, 2, 60, 'ALL_WEEKS', $6, now())`,
+        [b.school, b.year, b.subjectId.get(subject), b.classId.get(classKey), b.teacherId.get(teacher), blockId],
+      );
+    }
+    const blockPosts = new Set((await q<{ id: string }>(`SELECT id::text AS id FROM "TeachingRequirements" WHERE "blockId" = $1`, [block])).map((row) => row.id));
+    const lockedB = b.lessonId.get('locked')!;
+    await q(`UPDATE "MasterLessons" SET "isLocked" = true WHERE id = $1`, [lockedB]);
+    const boardB = () =>
+      q<BoardRow>(
+        `SELECT m.id, m."isLocked", m."isGenerated", md5((to_jsonb(m) - 'updatedAt' - 'createdAt')::text) AS digest FROM "MasterLessons" m WHERE m."academicYearId" = $1 ORDER BY m.id`,
+        [b.year],
+      );
+    const boardBefore = await boardB();
+    const lessonsB = async () =>
+      (
+        await q<{ said: string }>(
+          `SELECT g.name || ' ' || s.name || ' ' || m."dayOfWeek" || ' ' || to_char(m."startTime", 'HH24:MI') AS said FROM "MasterLessons" m
+             JOIN "Subjects" s ON s.id = m."subjectId" JOIN "StudentGroups" g ON g.id = m."studentGroupId"
+            WHERE m."academicYearId" = $1 AND NOT m."isParked" ORDER BY g.name, s.name, m."dayOfWeek", m."startTime"`,
+          [b.year],
+        )
+      ).map((row) => row.said);
+    const WHOLE_WEEK = [
+      '7A Matematik 3 09:00', '7A Matematik 5 09:00', '7A Spanska 2 10:00', '7A Spanska 4 10:00',
+      '7B Matematik 1 09:00', '7B Matematik 3 11:00', '7B Tyska 2 10:00', '7B Tyska 4 10:00',
+    ];
+    /** The block's two posts stand at the same two times. */
+    const blockAsOne = (lessons: string[]) => {
+      const times = (subject: string) => lessons.filter((lesson) => lesson.includes(` ${subject} `)).map((lesson) => lesson.slice(-7));
+      assert.equal(times('Spanska').length, 2, lessons.join(', '));
+      assert.deepEqual(times('Spanska'), times('Tyska'), lessons.join(', '));
+    };
+
+    let variant: Variant = 'WHOLE';
+    const asked: string[] = [];
+    const engine = {
+      post: (url: string, body: Sent) => {
+        asked.push(new URL(url).pathname);
+        return from(Promise.resolve({ data: answerOf(body, variant) }));
+      },
+    };
+    const proxy = new OptimizationProxyService(api, engine as never, { getOrThrow: () => ({ baseUrl: 'http://engine.invalid', apiKey: 'k'.repeat(32), timeoutMs: 120_000 }) } as never, masters);
+    const withEngine = new FirstScheduleWriter(api, tray, fill, swaps, whatFits, release, masters, proxy, { get: (key: string) => (key === 'firstSchedule' ? { engine: true } : undefined) } as never);
+    const said: string[] = [];
+    const warn = Logger.prototype.warn;
+    Logger.prototype.warn = function (this: Logger, message: unknown, ...rest: unknown[]) {
+      said.push(String(message));
+      return (warn as (this: Logger, ...all: unknown[]) => void).call(this, message, ...rest);
+    } as typeof warn;
+
+    /** One run from the planted board, with the engine's answer chosen: every *Ta in* it asked for, the row, and the week. */
+    const engineRun = async (answers: Variant, options: { countNothing?: boolean; stopInFirstWrite?: boolean } = {}) => {
+      await q(`DELETE FROM "FirstScheduleRuns" WHERE "schoolId" = $1`, [b.school]);
+      await q(`DELETE FROM "MasterLessons" WHERE "schoolId" = $1 AND id <> $2`, [b.school, lockedB]);
+      await q(`DELETE FROM "ScheduleVersions" WHERE "schoolId" = $1`, [b.school]);
+      await q(`DELETE FROM "ScheduleChangeLogs" WHERE "schoolId" = $1`, [b.school]);
+      assert.deepEqual(await boardB(), boardBefore, 'the board is as planted');
+      variant = answers;
+      said.length = 0;
+      asked.length = 0;
+      const writes: Array<{ phase: string; items: number; ofBlock: number; written: boolean }> = [];
+      const apply = fill.apply.bind(fill);
+      const propose = fill.propose.bind(fill);
+      const service = new FirstScheduleService(api, tray, versions, withEngine);
+      let runId = '';
+      let stopped = false;
+      fill.apply = async (dto, user, run) => {
+        const phase = (await q<{ phase: string }>(`SELECT phase FROM "FirstScheduleRuns" WHERE "schoolId" = $1`, [b.school]))[0]!.phase;
+        const write = { phase, items: dto.items.length, ofBlock: dto.items.filter((item) => blockPosts.has(item.key.split('|')[0]!)).length, written: false };
+        writes.push(write);
+        if (options.stopInFirstWrite) {
+          // *Stoppa* while the write's transaction is open and its lessons are in.
+          const record = run!.record;
+          run!.record = async (tx, written) => {
+            if (!stopped) {
+              stopped = true;
+              await service.stop(runId, b.caller);
+            }
+            await record(tx, written);
+          };
+        }
+        const applied = await apply(dto, user, run);
+        write.written = true;
+        return applied;
+      };
+      // The comparison answers that the fill lays nothing, so that an answer that lays fewer than the fill would is used.
+      if (options.countNothing) fill.propose = async (dto, user, run) => (run?.countOnly ? { ...(await propose(dto, user, run)), placed: [] } : propose(dto, user, run));
+      try {
+        runId = (await service.start({ academicYearId: b.year }, b.caller)).runId;
+        await ended(service, runId);
+        assert.deepEqual(asked, ['/api/v1/lay-what-fits'], said.join(' | '));
+        return { runId, service, writes, row: await runRow(runId), lessons: await lessonsB() };
+      } finally {
+        fill.apply = apply;
+        fill.propose = propose;
+      }
+    };
+    const inStep = (writes: Array<{ phase: string }>) => writes.filter((write) => write.phase === 'ENGINE') as Array<{ phase: string; items: number; ofBlock: number; written: boolean }>;
+
+    try {
+      await check('(fs-r) an answer with a whole parallel block is written as it is, in one Ta in', async () => {
+        const { writes, row, lessons } = await engineRun('WHOLE');
+        assert.equal(row['status'], 'SUCCEEDED', JSON.stringify(row));
+        assert.equal(row['stopReason'], 'ALL_LAID', JSON.stringify(row));
+        assert.deepEqual([row['laid'], row['total']], [8, 8]);
+        assert.deepEqual(writes, [{ phase: 'ENGINE', items: 7, ofBlock: 4, written: true }], said.join(' | '));
+        assert.deepEqual(lessons, WHOLE_WEEK);
+        const rows = await boardB();
+        assert.deepEqual(rows.filter((lesson) => lesson.id === lockedB), boardBefore, 'the locked lesson is what it was');
+        assert.ok(rows.filter((lesson) => lesson.id !== lockedB).every((lesson) => !lesson.isLocked && lesson.isGenerated), 'the run\u2019s lessons are the engine\u2019s');
+      });
+
+      await check('(fs-s) half a block is not taken: the block is left whole and laid whole by the board\u2019s own steps', async () => {
+        const { writes, row, lessons } = await engineRun('HALF', { countNothing: true });
+        assert.equal(row['status'], 'SUCCEEDED', JSON.stringify(row));
+        assert.deepEqual(inStep(writes), [{ phase: 'ENGINE', items: 3, ofBlock: 0, written: true }], said.join(' | '));
+        assert.deepEqual([row['laid'], row['total']], [8, 8]);
+        for (const lesson of WHOLE_WEEK.filter((entry) => entry.includes('Matematik'))) assert.ok(lessons.includes(lesson), `${lesson} in ${lessons.join(', ')}`);
+        blockAsOne(lessons);
+      });
+
+      await check('(fs-t) a lesson the judge refuses is left, the rest of the answer is written, and the block is never split', async () => {
+        const { writes, row, lessons } = await engineRun('CLASH');
+        assert.equal(row['status'], 'SUCCEEDED', JSON.stringify(row));
+        const parts = inStep(writes);
+        assert.deepEqual(parts[0], { phase: 'ENGINE', items: 7, ofBlock: 4, written: false }, said.join(' | '));
+        assert.equal(parts.filter((part) => part.written).reduce((sum, part) => sum + part.items, 0), 6, JSON.stringify(parts));
+        assert.ok(parts.every((part) => part.ofBlock === 0 || part.ofBlock === 4), JSON.stringify(parts));
+        assert.deepEqual([row['laid'], row['total']], [8, 8]);
+        assert.ok(!lessons.includes('7A Matematik 1 09:00'), lessons.join(', '));
+        for (const lesson of WHOLE_WEEK.filter((entry) => entry !== '7A Matematik 3 09:00')) assert.ok(lessons.includes(lesson), `${lesson} in ${lessons.join(', ')}`);
+      });
+
+      await check('(fs-u) an answer that lays fewer than the fill\u2019s own proposal is not used', async () => {
+        const { writes, row, lessons } = await engineRun('FEWER');
+        assert.equal(row['status'], 'SUCCEEDED', JSON.stringify(row));
+        assert.deepEqual(inStep(writes), []);
+        // The fill counts the whole tray against the real database: the three of mathematics and the two cards.
+        assert.ok(said.some((line) => line.endsWith('FEWER, engine=1, fill=7]')), said.join(' | '));
+        assert.deepEqual([row['laid'], row['total']], [8, 8]);
+        blockAsOne(lessons);
+      });
+
+      await check('(fs-v) Stoppa in the middle of a write lets it finish and writes nothing more, and Ångra allt gives the board as it was', async () => {
+        const { runId, service, writes, row } = await engineRun('CLASH', { stopInFirstWrite: true });
+        assert.equal(row['status'], 'STOPPED', JSON.stringify(row));
+        const written = writes.filter((write) => write.written);
+        assert.equal(written.length, 1, JSON.stringify(writes));
+        assert.equal(writes.at(-1), written[0], 'nothing was asked after the write under way');
+        assert.ok(writes.every((write) => write.phase === 'ENGINE'), JSON.stringify(writes));
+        assert.equal((await boardB()).length, 1 + written[0]!.items, 'what was under way is on the board');
+        const view = (await service.latest(b.year, b.caller)).run!;
+        assert.equal(view.canUndo, true, JSON.stringify(view));
+        await service.undo(runId, {}, b.caller);
+        assert.deepEqual(await boardB(), boardBefore);
+      });
+    } finally {
+      Logger.prototype.warn = warn;
+    }
   } finally {
-    await owner.query(`DELETE FROM "Schools" WHERE slug = $1`, [SLUG]);
+    await owner.query(`DELETE FROM "Schools" WHERE slug IN ($1, $2)`, [SLUG, MOTOR_SLUG]);
     await owner.end();
     await api.$disconnect();
   }
