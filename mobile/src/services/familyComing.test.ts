@@ -24,6 +24,8 @@ describe('fetchFamilyComing', () => {
       '/api/v1/family/coming?studentId=a%20b',
       '/api/v1/family/coming?studentId=c1&from=2026-12-31&to=2027-03-25',
     ]);
+    // Never kept on the phone, by the app or by the phone's HTTP cache.
+    expect(jest.mocked(apiRequest).mock.calls.map(([, options]) => options)).toEqual([{ noStore: true }, { noStore: true }]);
   });
 });
 

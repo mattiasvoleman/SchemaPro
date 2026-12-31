@@ -54,7 +54,7 @@ const COMING_STEP_DAYS = 28;
 /** A child's list, or the pupil's own; `range` null is the gateway's default, eight weeks from the school's today. */
 export function fetchFamilyComing(studentId: string, range: ComingRange | null): Promise<FamilyComing> {
   const period = range ? `&from=${encodeURIComponent(range.from)}&to=${encodeURIComponent(range.to)}` : '';
-  return apiRequest<FamilyComing>(`/api/v1/family/coming?studentId=${encodeURIComponent(studentId)}${period}`);
+  return apiRequest<FamilyComing>(`/api/v1/family/coming?studentId=${encodeURIComponent(studentId)}${period}`, { noStore: true });
 }
 
 /** The range one step further out, never longer than the gateway answers. */

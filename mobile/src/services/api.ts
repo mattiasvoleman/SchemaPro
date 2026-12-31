@@ -55,6 +55,11 @@ export interface ApiRequestOptions {
    * the request itself.
    */
   readonly anonymous?: true;
+  /**
+   * The answer is not to be kept on the phone. React Native's HTTP clients keep a GET in a disk cache on their own
+   * (URLCache on iOS, OkHttp's http-cache on Android), past a sign-out, unless the request or the answer says no-store.
+   */
+  readonly noStore?: true;
 }
 
 function baseUrl(): string {
@@ -77,6 +82,7 @@ function paramsOf(raw: unknown): Record<string, string | number> | undefined {
 export async function apiRequest<T>(path: string, options: ApiRequestOptions = {}): Promise<T> {
   const url = `${baseUrl()}${path}`;
   const headers: Record<string, string> = { [CLIENT_HEADER]: 'app' };
+  if (options.noStore) headers['Cache-Control'] = 'no-store';
   if (!options.anonymous) {
     const token = options.token ?? (await getAccessToken());
     if (!token) throw new ApiError(401, 'Not authenticated.', 'NOT_AUTHENTICATED');

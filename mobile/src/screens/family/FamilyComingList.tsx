@@ -2,7 +2,7 @@ import React, { useState } from 'react';
 import { ActivityIndicator, Text, TouchableOpacity, View } from 'react-native';
 import { makeStyles, useAppTheme } from '../../theme/ThemeContext';
 import { useI18n } from '../../context/LocaleContext';
-import { formatDayHeading, formatShortDate, shiftDate } from '../../i18n/format';
+import { dateParts, formatDayHeading, formatShortDate, shiftDate } from '../../i18n/format';
 import { knownItems, mayShowMore, weeksOf, type ComingItem } from '../../services/familyComing';
 import type { useFamilyComing } from './useFamilyComing';
 
@@ -57,6 +57,9 @@ export function FamilyComingList({ coming, listName, ofAgeName }: FamilyComingLi
   }
 
   const { known, unknown } = knownItems(shown.items);
+  // With the years where the period passes a new year: a full year would otherwise read "31 dec–31 dec".
+  const years = dateParts(shown.from).year !== dateParts(shown.to).year;
+  const periodDay = (date: string) => (years ? `${formatShortDate(date, locale)} ${dateParts(date).year}` : formatShortDate(date, locale));
   return (
     <View>
       {heading}
@@ -79,7 +82,7 @@ export function FamilyComingList({ coming, listName, ofAgeName }: FamilyComingLi
       ))}
       {unknown > 0 ? <Text style={styles.update}>{t('coming.update')}</Text> : null}
       <Text style={styles.line}>
-        {t('coming.shown', { range: `${formatShortDate(shown.from, locale)}–${formatShortDate(shown.to, locale)}` })}
+        {t('coming.shown', { range: `${periodDay(shown.from)}–${periodDay(shown.to)}` })}
       </Text>
       {failed || mayShowMore(shown) ? (
         // One button for the step and for another try at it.
@@ -173,9 +176,9 @@ const useStyles = makeStyles((c) => ({
   cardText: { color: c.text, fontSize: 13, marginTop: 4 },
   cancelledText: { color: c.textMuted, textDecorationLine: 'line-through' },
   measure: { position: 'absolute', left: 0, right: 0, opacity: 0 },
-  more: { alignSelf: 'flex-start', paddingVertical: 8 },
+  more: { alignSelf: 'flex-start', minHeight: 44, justifyContent: 'center' },
   moreText: { color: c.primary, fontSize: 13, fontWeight: '600' },
-  button: { alignSelf: 'flex-start', borderColor: c.border, borderWidth: 1, borderRadius: 10, marginHorizontal: 16, paddingHorizontal: 14, paddingVertical: 10 },
+  button: { alignSelf: 'flex-start', minHeight: 44, justifyContent: 'center', borderColor: c.border, borderWidth: 1, borderRadius: 10, marginHorizontal: 16, paddingHorizontal: 14, paddingVertical: 10 },
   busy: { opacity: 0.5 },
   buttonText: { color: c.text, fontWeight: '600' },
 }));

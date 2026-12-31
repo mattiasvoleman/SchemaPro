@@ -6,6 +6,7 @@
 import React from 'react';
 import { AppState, RefreshControl, Text, TouchableOpacity } from 'react-native';
 import TestRenderer, { act } from 'react-test-renderer';
+import { NavigationContext } from 'expo-router/react-navigation';
 import { translatorFor } from '../../i18n';
 import { localDate } from '../../i18n/format';
 import { ApiError } from '../../services/api';
@@ -92,10 +93,12 @@ const opened = async (studentId = 'ella', props: { listName?: string; ofAgeName?
   await press(tree, t('coming.title'));
   return tree;
 };
+/** The listeners still subscribed: one that was removed hears nothing, as in the app. */
+const listening = new Set<(state: string) => void>();
 /** The app coming to the front, as each listener on the app's state hears it. */
 const toFront = async () => {
   await act(async () => {
-    for (const [, handler] of jest.mocked(AppState.addEventListener).mock.calls) (handler as (state: string) => void)('active');
+    for (const handler of [...listening]) handler('active');
   });
   await settle();
 };
@@ -107,7 +110,12 @@ const pull = async (tree: Tree) => {
 };
 
 beforeEach(() => {
-  jest.mocked(AppState.addEventListener).mockClear();
+  listening.clear();
+  jest.mocked(AppState.addEventListener).mockReset();
+  jest.mocked(AppState.addEventListener).mockImplementation(((_type: string, handler: (state: string) => void) => {
+    listening.add(handler);
+    return { remove: () => void listening.delete(handler) };
+  }) as never);
   day.mockReturnValue('2026-10-20');
   week.mockReset();
   // The week is not what is under test: it fails, so that its sentence would show wherever it leaked.
@@ -158,6 +166,13 @@ describe('the Kommande view', () => {
     expect(texts(tree)).not.toContain(t('childSchedule.loadError'));
     await press(tree, t('childSchedule.today'));
     expect(texts(tree)).toContain(t('childSchedule.loadError'));
+    await act(async () => tree.unmount());
+  });
+
+  it('writes the years where the period passes a new year', async () => {
+    read.mockResolvedValue(listOf('ella', [], { from: '2026-12-31', to: '2027-12-31' }));
+    const tree = await opened();
+    expect(texts(tree)).toContain('Visar 31 dec 2026–31 dec 2027');
     await act(async () => tree.unmount());
   });
 
@@ -257,6 +272,32 @@ describe('the Kommande view', () => {
     await act(async () => tree.unmount());
   });
 
+  it('asks nothing behind another tab, and reads once when the tab is shown on a new day', async () => {
+    let focused = true;
+    let shownAgain: (() => void) | undefined;
+    const navigation = {
+      isFocused: () => focused,
+      addListener: (_event: string, listener: () => void) => {
+        shownAgain = listener;
+        return () => undefined;
+      },
+    };
+    const tree = await draw(<NavigationContext.Provider value={navigation as never}>{screen('ella')}</NavigationContext.Provider>);
+    await press(tree, t('coming.title'));
+    focused = false;
+    day.mockReturnValue('2026-10-21');
+    await toFront();
+    expect(read).toHaveBeenCalledTimes(1);
+    focused = true;
+    await act(async () => shownAgain!());
+    await settle();
+    expect(read).toHaveBeenCalledTimes(2);
+    await act(async () => shownAgain!());
+    await settle();
+    expect(read).toHaveBeenCalledTimes(2);
+    await act(async () => tree.unmount());
+  });
+
   it('asks nothing for a child of age, and says why', async () => {
     const tree = await opened('ella', { listName: 'Ella', ofAgeName: 'Ella' });
     expect(read).not.toHaveBeenCalled();
@@ -271,6 +312,72 @@ describe('the Kommande view', () => {
     const tree = await opened();
     expect(texts(tree)).toContain(t('coming.ofAge', { name: 'Ella' }));
     expect(texts(tree)).not.toContain(t('coming.empty'));
+    await act(async () => tree.unmount());
+  });
+
+  it('hears nothing once the view is left, and one new day asks once however often the view was chosen', async () => {
+    const tree = await opened();
+    await press(tree, t('childSchedule.week'));
+    day.mockReturnValue('2026-10-21');
+    await toFront();
+    expect(read).toHaveBeenCalledTimes(1);
+    await press(tree, t('coming.title'));
+    await press(tree, t('childSchedule.week'));
+    await press(tree, t('coming.title'));
+    const chosen = read.mock.calls.length;
+    day.mockReturnValue('2026-10-22');
+    await toFront();
+    expect(read).toHaveBeenCalledTimes(chosen + 1);
+    await act(async () => tree.unmount());
+  });
+
+  it('tries again at the next coming to the front when the read on a new day failed', async () => {
+    const tree = await opened();
+    day.mockReturnValue('2026-10-21');
+    read.mockRejectedValueOnce(new TypeError('Network request failed'));
+    await toFront();
+    await toFront();
+    expect(read).toHaveBeenCalledTimes(3);
+    await act(async () => tree.unmount());
+  });
+
+  it('asks the next child at the gateway’s own range, whatever was taken for the one left', async () => {
+    const tree = await draw(screen('ella'));
+    await press(tree, t('coming.title'));
+    await press(tree, t('coming.showMore'));
+    await act(async () => tree.update(<AppThemeProvider>{screen('liam')}</AppThemeProvider>));
+    await settle();
+    expect(read.mock.calls.at(-1)).toEqual(['liam', null]);
+    await act(async () => tree.unmount());
+  });
+
+  it('shuts the button while four weeks more are read', async () => {
+    const tree = await opened();
+    read.mockImplementationOnce(() => new Promise(() => undefined));
+    await act(async () => buttons(tree, t('coming.showMore'))[0]!.props.onPress());
+    expect(buttons(tree, t('coming.showMore'))[0]!.props.accessibilityState).toEqual({ busy: true, disabled: true });
+    expect(buttons(tree, t('coming.showMore'))[0]!.props.disabled).toBe(true);
+    await act(async () => tree.unmount());
+  });
+
+  it('offers another try at the longest period too, where there is no step left', async () => {
+    read.mockResolvedValue(listOf('ella', [item('a', '2026-10-22')], { to: '2027-10-20' }));
+    const tree = await opened();
+    expect(buttons(tree, t('coming.showMore'))).toHaveLength(0);
+    read.mockRejectedValueOnce(new TypeError('Network request failed'));
+    await pull(tree);
+    expect(buttons(tree, t('coming.retry'))).toHaveLength(1);
+    await act(async () => tree.unmount());
+  });
+
+  it('keeps the measuring copy from the eye, the finger and the screen reader', async () => {
+    read.mockResolvedValue(listOf('ella', [item('a', '2026-10-22', { details: 'Lång text' })]));
+    const tree = await opened();
+    const copy = tree.root.findAllByType(Text).find((node) => node.props.onTextLayout)!;
+    let around = copy.parent;
+    while (around && around.props.pointerEvents === undefined) around = around.parent;
+    expect(around!.props).toMatchObject({ pointerEvents: 'none', accessibilityElementsHidden: true, importantForAccessibility: 'no-hide-descendants' });
+    expect([around!.props.style].flat()).toContainEqual(expect.objectContaining({ position: 'absolute', opacity: 0 }));
     await act(async () => tree.unmount());
   });
 
@@ -311,6 +418,23 @@ describe('the guardian’s schedule screen', () => {
     await press(tree, t('coming.title'));
     expect(texts(tree)).not.toContain(t('coming.titleFor', { name: 'Ella' }));
     expect(texts(tree)).toContain('Rubrik ella-a');
+    await act(async () => tree.unmount());
+  });
+
+  it('keeps the next child’s list when the reader moves on while a pull is still reading the children', async () => {
+    jest.mocked(fetchChildren).mockResolvedValue([ELLA, { ...LIAM, ofAge: false }]);
+    const tree = await draw(<ChildScheduleScreen />);
+    await press(tree, t('coming.title'));
+    let release!: () => void;
+    jest.mocked(fetchChildren).mockImplementationOnce(() => new Promise((resolve) => (release = () => resolve([ELLA, { ...LIAM, ofAge: false }]))));
+    await act(async () => {
+      void tree.root.findByType(RefreshControl).props.onRefresh();
+    });
+    await press(tree, 'Liam');
+    await act(async () => release());
+    await settle();
+    expect(texts(tree)).toContain('Rubrik liam-a');
+    expect(read.mock.calls.map(([id]) => id)).toEqual(['ella', 'liam']);
     await act(async () => tree.unmount());
   });
 
