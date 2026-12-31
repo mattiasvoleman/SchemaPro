@@ -88,8 +88,11 @@ export interface LessonLogLessonView {
     status: string;
     subject: string;
     subjectColor: string | null;
+    subjectId: string;
     /** The lesson's own group first, then the groups joined to it. */
     groups: string[];
+    /** Their ids, in the same order. */
+    groupIds: string[];
     room: string | null;
     teachers: { name: string; role: string }[];
   };
@@ -190,9 +193,11 @@ const LESSON_SELECT = {
   startsAt: true,
   endsAt: true,
   status: true,
+  subjectId: true,
+  studentGroupId: true,
   subject: { select: { name: true, color: true } },
   studentGroup: { select: { name: true } },
-  extraGroups: { select: { studentGroup: { select: { name: true } } } },
+  extraGroups: { select: { studentGroupId: true, studentGroup: { select: { name: true } } } },
   room: { select: { name: true } },
   teachers: {
     select: { role: true, teacher: { select: { firstName: true, lastName: true } } },
@@ -293,7 +298,9 @@ export class LessonLogService {
           status: lesson.status,
           subject: lesson.subject.name,
           subjectColor: lesson.subject.color ?? null,
+          subjectId: lesson.subjectId,
           groups: [lesson.studentGroup.name, ...lesson.extraGroups.map((row) => row.studentGroup.name)],
+          groupIds: [lesson.studentGroupId, ...lesson.extraGroups.map((row) => row.studentGroupId)],
           room: lesson.room?.name ?? null,
           teachers: lesson.teachers.map((row) => ({ name: nameOf(row.teacher) ?? '', role: row.role })),
         },

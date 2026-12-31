@@ -69,6 +69,8 @@ export interface StaffComingItem {
   cancelled: boolean;
   /** A task the caller may change. */
   mayEdit: boolean;
+  /** A task the caller may change and that was made today: it may still be removed. */
+  mayRemove: boolean;
   /** Who wrote it last; null for an exam, and when that person is gone. */
   writtenBy: string | null;
   /** A task's, to send back as `basis`. */
@@ -165,7 +167,8 @@ export class ComingService {
     // No user id is asked for: the huvudman's reader has none and reads what a läsare reads (20261212090000).
     const schoolId = requireSchoolId(user);
     return this.prisma.withRls(user, async (tx) => {
-      const today = await schoolToday(tx, await schoolTimezone(tx, schoolId));
+      const timezone = await schoolTimezone(tx, schoolId);
+      const today = await schoolToday(tx, timezone);
       const from = query.from ?? today;
       if (query.from !== undefined) assertRealDay(query.from);
       const to = query.to ?? shiftDay(from, DEFAULT_DAYS - 1);
@@ -249,6 +252,7 @@ export class ComingService {
           end: null,
           cancelled: task.cancelledAt !== null,
           mayEdit: mayEdit(task.studentGroupId, task.subjectId),
+          mayRemove: mayEdit(task.studentGroupId, task.subjectId) && localDateOf(task.createdAt, timezone) === today,
           writtenBy: nameOf(task.updatedBy),
           updatedAt: task.updatedAt.toISOString(),
         })),
@@ -267,6 +271,7 @@ export class ComingService {
           end: null,
           cancelled: false,
           mayEdit: false,
+          mayRemove: false,
           writtenBy: nameOf(log.writtenBy),
           updatedAt: null,
         })),
@@ -285,6 +290,7 @@ export class ComingService {
           end: exam.end,
           cancelled: false,
           mayEdit: false,
+          mayRemove: false,
           writtenBy: null,
           updatedAt: null,
         })),

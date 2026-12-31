@@ -134,6 +134,21 @@ describe('ComingService', () => {
     expect(tx.comingTask.create).not.toHaveBeenCalled();
   });
 
+  it('says in the list which tasks may still be removed: the caller’s own to change, made today', async () => {
+    const listed = (createdAt: string) => ({ ...row({ createdAt: new Date(createdAt) }), subject: { name: 'Matematik', color: null }, studentGroup: { name: '7A' } });
+    tx.comingTask.findMany.mockResolvedValue([listed('2026-10-20T22:30:00.000Z'), { ...listed('2026-10-20T21:30:00.000Z'), id: 'older' }]);
+    const may = async (user: typeof admin) => (await service.list({} as never, user)).items.map((item) => [item.id, item.mayEdit, item.mayRemove]);
+    await expect(may(admin)).resolves.toEqual([
+      [TASK, true, true],
+      ['older', true, false],
+    ]);
+    teaches = false;
+    await expect(may(teacher)).resolves.toEqual([
+      [TASK, false, false],
+      ['older', false, false],
+    ]);
+  });
+
   it('reads for the huvudman’s reader, who has no user id, and writes nothing for them', async () => {
     const reader = testUser({ userId: undefined, adminProfile: 'LASARE' as never, channel: 'WEB' });
     teaches = false;

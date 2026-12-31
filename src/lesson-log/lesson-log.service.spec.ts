@@ -36,9 +36,11 @@ const lessonRow = {
   startsAt: new Date('2026-10-20T06:00:00.000Z'),
   endsAt: new Date('2026-10-20T06:45:00.000Z'),
   status: 'SCHEDULED',
+  subjectId: 'subject-ma',
+  studentGroupId: 'group-7a',
   subject: { name: 'Matematik', color: '#123456' },
   studentGroup: { name: '7A' },
-  extraGroups: [{ studentGroup: { name: '7B' } }],
+  extraGroups: [{ studentGroupId: 'group-7b', studentGroup: { name: '7B' } }],
   room: { name: 'B204' },
   teachers: [
     { role: 'LEAD', teacher: { firstName: 'Anna', lastName: 'Lind' } },
@@ -90,7 +92,9 @@ describe('LessonLogService', () => {
           status: 'SCHEDULED',
           subject: 'Matematik',
           subjectColor: '#123456',
+          subjectId: 'subject-ma',
           groups: ['7A', '7B'],
+          groupIds: ['group-7a', 'group-7b'],
           room: 'B204',
           teachers: [
             { name: 'Anna Lind', role: 'LEAD' },
