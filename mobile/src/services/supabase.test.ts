@@ -65,3 +65,30 @@ it('reads the stored session’s user without the network, and nothing from a br
   mockStore.clear();
   await expect(storedSessionUserId()).resolves.toBeNull();
 });
+
+it('asks that no answer be kept in the phone’s HTTP cache, with every request it sends', async () => {
+  // The real client's request: the header must reach the fetch, beside the key.
+  const sent: Headers[] = [];
+  const real = jest.requireActual<typeof import('@supabase/supabase-js')>('@supabase/supabase-js');
+  let made: unknown[] = [];
+  jest.isolateModules(() => {
+    // eslint-disable-next-line @typescript-eslint/no-require-imports
+    const { createClient } = require('@supabase/supabase-js') as { createClient: jest.Mock };
+    // eslint-disable-next-line @typescript-eslint/no-require-imports
+    (require('./supabase') as typeof import('./supabase')).getSupabase();
+    made = createClient.mock.calls[0]!;
+  });
+  const [url, key, options] = made as [string, string, { global: { headers: Record<string, string> } }];
+  const client = real.createClient(url, key, {
+    auth: { persistSession: false, autoRefreshToken: false },
+    global: {
+      ...options.global,
+      fetch: async (_input, init) => {
+        sent.push(new Headers(init?.headers));
+        return new Response('[]', { status: 200, headers: { 'content-type': 'application/json' } });
+      },
+    },
+  });
+  await client.from('Notifications').select('id');
+  expect(sent.map((headers) => [headers.get('cache-control'), headers.get('apikey')])).toEqual([['no-store', key]]);
+});

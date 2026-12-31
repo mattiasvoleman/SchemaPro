@@ -46,4 +46,16 @@ describe("fetchNamingTheSchool", () => {
     await fetchNamingTheSchool("https://x.supabase.co/auth/v1/token?grant_type=refresh_token", { method: "POST" });
     expect(sent()).toEqual([null]);
   });
+
+  it("lets the browser keep no answer, on a page that names a school and on one that does not", async () => {
+    await fetchNamingTheSchool("https://x.supabase.co/rest/v1/Notifications", { headers: { apikey: "k" } });
+    await fetchNamingTheSchool("https://x.supabase.co/auth/v1/user");
+    const meta = document.createElement("meta");
+    meta.name = "rastra-school";
+    meta.content = A;
+    document.head.append(meta);
+    await fetchNamingTheSchool("https://x.supabase.co/rest/v1/Notifications", { method: "GET" });
+    expect(fetchMock.mock.calls.map(([, init]) => init?.cache)).toEqual(["no-store", "no-store", "no-store"]);
+    expect(fetchMock.mock.calls[2]?.[1]?.method).toBe("GET");
+  });
 });
