@@ -260,11 +260,13 @@ describe("AppShell navigation", () => {
     expect(navLinks()).toHaveLength(rowsOf("STUDENT"));
   });
 
-  it("guardian gets the my-children link, the absence watch, the acknowledgements and the calendar feed", () => {
+  it("guardian gets the my-children link, the attendance, the absence watch, the acknowledgements and the calendar feed", () => {
     navState.pathname = "/guardian";
     renderShell({ role: "GUARDIAN" });
 
     expect(link("nav.myChildren")).toHaveAttribute("href", "/guardian");
+    // The child's attendance: in the menu always; the page says when the school does not show it.
+    expect(link("nav.attendance")).toHaveAttribute("href", "/guardian/attendance");
     // Frånvarobevakning: the children over a limit, in the menu always.
     expect(link("nav.absenceWatch")).toHaveAttribute("href", "/guardian/absence-watch");
     // Kvittens: the messages the school asks the guardian to confirm, in the menu always.
@@ -477,6 +479,7 @@ describe("AppShell mobile drawer", () => {
     const drawer = screen.getByRole("dialog");
     const close = within(drawer).getByRole("button", { name: "common.close" });
     const children = within(drawer).getByRole("link", { name: "nav.myChildren" });
+    const attendance = within(drawer).getByRole("link", { name: "nav.attendance" });
     const watch = within(drawer).getByRole("link", { name: "nav.absenceWatch" });
     const acknowledgements = within(drawer).getByRole("link", { name: "nav.acknowledgements" });
     const feed = within(drawer).getByRole("link", { name: "nav.calendarFeed" });
@@ -486,6 +489,8 @@ describe("AppShell mobile drawer", () => {
 
     await user.tab();
     expect(children).toHaveFocus();
+    await user.tab();
+    expect(attendance).toHaveFocus();
     await user.tab();
     expect(watch).toHaveFocus();
     await user.tab();

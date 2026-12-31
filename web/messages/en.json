@@ -14778,5 +14778,85 @@
     "limitHint": "Leave empty for no warning.",
     "limitRange": "A whole number from {min, number} to {max, number}, or empty.",
     "limitSaved": "Limit saved"
+  },
+  "childAttendance": {
+    "title": "Attendance",
+    "subtitle": "Your child's attendance for the school year, when the school shows it.",
+    "childLabel": "Choose a child",
+    "retry": "Try again",
+    "loadFailed": "The attendance could not be fetched",
+    "loadFailedHint": "Nothing is shown until it has been fetched.",
+    "childrenFailed": "The children could not be fetched",
+    "noChildren": {
+      "title": "No children to show",
+      "body": "Contact the school if a child is missing."
+    },
+    "notShared": {
+      "title": "The school does not show attendance here",
+      "body": "Contact the school if you want to know how it has been for {name}."
+    },
+    "ofAge": {
+      "title": "{name} is of age",
+      "body": "The attendance is no longer shown to guardians, earlier days included."
+    },
+    "noYear": {
+      "title": "No school year to show",
+      "body": "Attendance is shown once the school's year has started."
+    },
+    "empty": {
+      "title": "No lessons to show",
+      "body": "The lessons of {name} appear here once they have been held."
+    },
+    "year": "School year {year}: {from} – {to}",
+    "retention": "Nothing older than {date} is shown. The school has decided how long attendance is kept.",
+    "lateNote": "Late arrivals are not counted in the minutes here. The school may count them.",
+    "wrongNote": "If something is wrong, contact the school. What the school corrects shows here.",
+    "lessons": "Show the lessons",
+    "sums": {
+      "excused": "Excused absence",
+      "unexcused": "Unexcused absence",
+      "late": "Late arrivals",
+      "minutes": "{minutes} min"
+    },
+    "daySums": "Excused {excused} min, unexcused {unexcused} min",
+    "mark": {
+      "ABSENT": "Unexcused absence",
+      "EXCUSED": "Excused absence",
+      "LATE": "Late",
+      "NOT_REPORTED": "Not reported",
+      "NOT_REPORTED_YET": "Not reported yet"
+    },
+    "cover": {
+      "REPORTED": "Reported",
+      "LEAVE": "Granted leave"
+    },
+    "basis": {
+      "nothingYet": "No lessons to count yet.",
+      "noAbsence": "No reported absence.",
+      "unreported": "{lessons, plural, one {The lesson is not reported.} other {{unreported, plural, one {# of {lessons} lessons is not reported.} other {# of {lessons} lessons are not reported.}}}}",
+      "allReported": "{lessons, plural, one {The lesson is reported.} other {All # lessons are reported.}}",
+      "noSum": "No total is shown, because too many lessons are not reported."
+    }
+  },
+  "guardianAttendance": {
+    "title": "What guardians see of attendance",
+    "body": "When it is on, guardians see the absence, late arrivals and unreported lessons of their children who are not of age, for the school year. The teacher's notes are not shown.",
+    "state": "State:",
+    "shown": "Shown to guardians",
+    "notShown": "Not shown",
+    "changed": "Last changed {when}.",
+    "unreportedSeen": "Guardians also see lessons nobody has reported.",
+    "ofAgeNote": "A pupil with no Of age from date counts as not of age, and the pupil's attendance is shown to the guardian.",
+    "lastWeek": "{count, plural, =0 {Every lesson that ended in the last seven days has attendance.} one {# lesson that ended in the last seven days has no attendance.} other {# lessons that ended in the last seven days have no attendance.}}",
+    "show": "Show to guardians",
+    "stop": "Stop showing",
+    "confirmShowTitle": "Show attendance to guardians?",
+    "confirmStopTitle": "Stop showing attendance?",
+    "confirmStopBody": "Guardians no longer see their children's attendance.",
+    "savedShown": "Attendance is shown to guardians",
+    "savedStopped": "Attendance is no longer shown",
+    "decidedByRektor": "The principal or a full administrator turns it on and off.",
+    "loadFailed": "The setting could not be fetched",
+    "loadFailedHint": "Try reloading the page."
   }
 }

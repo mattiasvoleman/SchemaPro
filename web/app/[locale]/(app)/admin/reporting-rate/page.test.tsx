@@ -5,6 +5,7 @@ import { NextIntlClientProvider } from "next-intl";
 import { toast } from "sonner";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { ApiError } from "@/lib/api";
+import type { GuardianAttendanceSettings } from "@/lib/guardian-attendance";
 import type { ReportingRateView, ReportingSettings, ReportingTeacherRow } from "@/lib/reporting-rate";
 import en from "@/messages/en.json";
 import sv from "@/messages/sv.json";
@@ -33,13 +34,18 @@ globalThis.ResizeObserver ??= class ResizeObserverStub {
 const api = vi.hoisted(() => ({ get: vi.fn(), put: vi.fn() }));
 vi.mock("@/lib/api", async (importOriginal) => ({ ...(await importOriginal<typeof import("@/lib/api")>()), api }));
 
-const profile = vi.hoisted(() => ({ readOnly: false }));
-vi.mock("@/components/profile-context", () => ({ useReadOnly: () => profile.readOnly }));
+const profile = vi.hoisted(() => ({ readOnly: false, adminProfile: "FULL" }));
+vi.mock("@/components/profile-context", () => ({
+  useReadOnly: () => profile.readOnly,
+  useProfile: () => ({ profile: { adminProfile: profile.adminProfile } }),
+}));
 
 vi.mock("sonner", () => ({ toast: { success: vi.fn(), error: vi.fn() } }));
 
 const ROOT = "/api/v1/reporting-rate";
 const SETTINGS_PATH = `${ROOT}/settings`;
+const GUARDIANS_PATH = "/api/v1/guardian-attendance/settings";
+const GUARDIANS: GuardianAttendanceSettings = { shares: false, updatedAt: null, lastWeek: { from: "2026-10-28", to: "2026-11-03", unreportedLessons: 3 } };
 
 const teacher = (id: string, lastName: string, firstName: string, held: number, reported: number): ReportingTeacherRow => ({
   teacherId: id,
@@ -80,6 +86,8 @@ const state = vi.hoisted(() => ({
   viewError: false,
   settingsError: false,
   hold: null as null | Promise<void>,
+  guardians: undefined as unknown,
+  guardiansError: false,
 }));
 
 const dayText = (iso: string) =>
@@ -106,13 +114,20 @@ function renderPage(locale: "sv" | "en" = "sv") {
 beforeEach(() => {
   vi.clearAllMocks();
   profile.readOnly = false;
+  profile.adminProfile = "FULL";
+  state.guardians = GUARDIANS;
   state.view = week();
   state.settings = SETTINGS;
   state.viewError = false;
   state.settingsError = false;
+  state.guardiansError = false;
   state.hold = null;
   api.get.mockImplementation(async (path: string) => {
     if (state.hold) await state.hold;
+    if (path === GUARDIANS_PATH) {
+      if (state.guardiansError) throw new ApiError(500, "boom");
+      return state.guardians;
+    }
     if (path === SETTINGS_PATH) {
       if (state.settingsError) throw new ApiError(500, "boom");
       return state.settings;
@@ -123,10 +138,11 @@ beforeEach(() => {
     }
     throw new Error(`unexpected read ${path}`);
   });
-  api.put.mockImplementation(async (_path: string, body: Partial<ReportingSettings>) => ({
-    ...(state.settings as ReportingSettings),
-    ...body,
-  }));
+  api.put.mockImplementation(async (path: string, body: Record<string, unknown>) =>
+    path === GUARDIANS_PATH
+      ? { ...(state.guardians as GuardianAttendanceSettings), ...body, updatedAt: "2026-11-04T09:00:00.000Z" }
+      : { ...(state.settings as ReportingSettings), ...body },
+  );
 });
 
 /** The teachers' rows, as "Efternamn, Förnamn", in the order on screen. */
@@ -436,5 +452,66 @@ describe("in English", () => {
     expect(screen.getByText("70%", { selector: "dd" })).toBeInTheDocument();
     expect(await screen.findByRole("switch", { name: "Remind teachers about open lessons" })).toBeInTheDocument();
     expect(screen.getByText(/Updated through/)).toBeInTheDocument();
+  });
+});
+
+describe("Rapporteringsgrad, the card for what guardians see", () => {
+  const card = () => screen.getByRole("region", { name: "Vårdnadshavarnas insyn i närvaron" });
+  const facts = [
+    "Vårdnadshavare ser också lektioner som ingen har rapporterat.",
+    "En elev utan datumet Myndig från räknas som omyndig, och elevens närvaro visas för vårdnadshavaren.",
+    "3 avslutade lektioner de senaste sju dagarna har ingen närvaro.",
+  ];
+
+  it("says, while it is off, what turning it on would show, and asks before it does", async () => {
+    const user = userEvent.setup();
+    renderPage();
+    const show = await within(card()).findByRole("button", { name: "Visa för vårdnadshavare" });
+    expect(within(card()).getByText("Visas inte")).toBeInTheDocument();
+    for (const fact of facts) expect(within(card()).getByText(fact)).toBeInTheDocument();
+
+    await user.click(show);
+    const dialog = await screen.findByRole("dialog", { name: "Visa närvaron för vårdnadshavare?" });
+    for (const fact of facts) expect(within(dialog).getByText(fact)).toBeInTheDocument();
+    expect(api.put).not.toHaveBeenCalled();
+
+    await user.click(within(dialog).getByRole("button", { name: "Visa för vårdnadshavare" }));
+    await waitFor(() => expect(api.put).toHaveBeenCalledWith(GUARDIANS_PATH, { shares: true }));
+    expect(toast.success).toHaveBeenCalledWith("Närvaron visas för vårdnadshavare");
+    expect(await within(card()).findByRole("button", { name: "Sluta visa" })).toBeInTheDocument();
+    expect(within(card()).getByText("Senast ändrat 4 november 2026.")).toBeInTheDocument();
+  });
+
+  it("stops showing after its own question", async () => {
+    const user = userEvent.setup();
+    state.guardians = { ...GUARDIANS, shares: true, updatedAt: "2026-11-01T09:00:00.000Z" };
+    renderPage();
+    await user.click(await within(card()).findByRole("button", { name: "Sluta visa" }));
+    const dialog = await screen.findByRole("dialog", { name: "Sluta visa närvaron?" });
+    expect(within(dialog).getByText("Vårdnadshavare ser inte längre sina barns närvaro.")).toBeInTheDocument();
+    await user.click(within(dialog).getByRole("button", { name: "Sluta visa" }));
+    await waitFor(() => expect(api.put).toHaveBeenCalledWith(GUARDIANS_PATH, { shares: false }));
+    expect(toast.success).toHaveBeenCalledWith("Närvaron visas inte längre");
+  });
+
+  it("says who turns it on to an administrator who does not decide", async () => {
+    profile.adminProfile = "SCHEMALAGGARE";
+    renderPage();
+    expect(await within(card()).findByText("Rektor eller full administratör slår på och av det.")).toBeInTheDocument();
+    expect(within(card()).queryByRole("button")).toBeNull();
+    expect(within(card()).getByText("Visas inte")).toBeInTheDocument();
+  });
+
+  it("says a failed read as such, and every text is there in English", async () => {
+    state.guardiansError = true;
+    const view = renderPage();
+    expect(await within(card()).findByText("Inställningen kunde inte hämtas")).toBeInTheDocument();
+    view.unmount();
+
+    state.guardiansError = false;
+    state.guardians = { ...GUARDIANS, lastWeek: { ...GUARDIANS.lastWeek, unreportedLessons: 0 } };
+    renderPage("en");
+    const english = screen.getByRole("region", { name: "What guardians see of attendance" });
+    expect(await within(english).findByText("Every lesson that ended in the last seven days has attendance.")).toBeInTheDocument();
   });
 });
