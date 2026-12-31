@@ -755,6 +755,7 @@ describe('the engine first', () => {
         return { laid: pieces.length, moved: 0 };
       }),
       setAside: jest.fn(),
+      written: jest.fn(),
       leave: jest.fn(() => true),
     };
     let fails: (pieces: readonly EnginePiece[], written: number) => Error | null = () => null;
@@ -770,6 +771,7 @@ describe('the engine first', () => {
     expect(engine.ask).toHaveBeenCalledTimes(1);
     expect(engine.fillCount).not.toHaveBeenCalled();
     expect(taken.map((chunk) => chunk.length)).toEqual([3]);
+    expect(engine.written.mock.calls).toEqual([[{ offered: 3, laid: 3, refused: 0, left: 0 }]]);
     expect(school.asked).toEqual([]);
     expect(school.steps).toEqual([
       { phase: 'ENGINE', pass: 1, round: 0, rounds: 0, grade: null },
@@ -799,6 +801,8 @@ describe('the engine first', () => {
     const outcome = await runFirstSchedule(school.doors);
     expect(engine.setAside).toHaveBeenCalledWith(counts);
     expect(engine.take).not.toHaveBeenCalled();
+    // An answer set aside is said once, by that line.
+    expect(engine.written).not.toHaveBeenCalled();
     expect(school.asked[0]).toEqual({ mayMove: false, keys: ['g7:1', 'g7:2', 'g7:3'] });
     expect(outcome.ended).toBe('ALL_LAID');
   });
@@ -861,21 +865,23 @@ describe('the engine first', () => {
 
   it('stops between two parts when the school says stop', async () => {
     const school = new School(post('p1', ENGINE_CHUNK + 2));
-    const { taken, failWith } = withEngine(school, async () => lessonsFor('p1', ENGINE_CHUNK + 2));
+    const { engine, taken, failWith } = withEngine(school, async () => lessonsFor('p1', ENGINE_CHUNK + 2));
     failWith(() => {
       school.stop = true;
       return null;
     });
     expect((await runFirstSchedule(school.doors)).ended).toBe('ASKED');
     expect(taken).toHaveLength(1);
+    expect(engine.written.mock.calls).toEqual([[{ offered: ENGINE_CHUNK + 2, laid: ENGINE_CHUNK, refused: 0, left: 2 }]]);
   });
 
   it('halves what the judge refuses until the one lesson is alone, and leaves that one to the board’s steps', async () => {
     const school = new School([...post('p1', 4), ...post('bad', 1, 'g9')]);
-    const { taken, failWith } = withEngine(school, async () => [...lessonsFor('p1', 4), lessonOf({ requirementId: 'bad' })]);
+    const { engine, taken, failWith } = withEngine(school, async () => [...lessonsFor('p1', 4), lessonOf({ requirementId: 'bad' })]);
     failWith((pieces) => (pieces.some((piece) => piece.postId === 'bad') ? new Error('refused') : null));
     const outcome = await runFirstSchedule(school.doors);
     expect(taken.flat().map((piece) => piece.postId)).toEqual(['p1', 'p1', 'p1', 'p1']);
+    expect(engine.written.mock.calls).toEqual([[{ offered: 5, laid: 4, refused: 1, left: 0 }]]);
     expect(school.asked[0]!.keys).toEqual(['g9:1']);
     expect(outcome.ended).toBe('ALL_LAID');
   });
@@ -888,7 +894,30 @@ describe('the engine first', () => {
     // Each refusal up to the cap makes at most two parts; unbounded, 160 lessons refused one and all would be 319 writes.
     expect(engine.take.mock.calls.length).toBeGreaterThan(ENGINE_REFUSALS_MAX);
     expect(engine.take.mock.calls.length).toBeLessThanOrEqual(1 + 2 * ENGINE_REFUSALS_MAX);
+    expect(engine.written.mock.calls).toEqual([[{ offered: ENGINE_CHUNK, laid: 0, refused: ENGINE_CHUNK, left: 0 }]]);
     expect(school.asked[0]!.keys).toHaveLength(ENGINE_CHUNK);
+  });
+
+  it('goes on to the next part when every lesson of one has been laid by somebody else meanwhile', async () => {
+    // p3 is a brick the engine leaves, so that the fill is asked: after the parts are made and before the first is written.
+    const school = new School([...post('p1', ENGINE_CHUNK, 'g7'), ...post('p2', 2, 'g8'), ...post('p3', 1, 'g9')]);
+    const { engine, taken } = withEngine(school, async () => [...lessonsFor('p1', ENGINE_CHUNK), ...lessonsFor('p2', 2)]);
+    engine.fillCount.mockImplementation(async () => {
+      school.bricks = school.bricks.filter((entry) => entry.postId !== 'p1');
+      return 0;
+    });
+    await runFirstSchedule(school.doors);
+    expect(engine.take).toHaveBeenCalledTimes(1);
+    expect(taken.flat().map((piece) => piece.postId)).toEqual(['p2', 'p2']);
+  });
+
+  it('halves exactly as many refused parts as the cap says', async () => {
+    const school = new School(post('p1', 40));
+    const { engine, failWith } = withEngine(school, async () => lessonsFor('p1', 40));
+    failWith(() => new Error('refused'));
+    await runFirstSchedule(school.doors);
+    // 40 lessons refused one and all: 29 writes with the cap of 24 refusals halved, 27 with one fewer.
+    expect(engine.take).toHaveBeenCalledTimes(29);
   });
 
   it('writes a part again when the board had changed, and gives it up after as many tries as any other step', async () => {
@@ -897,6 +926,7 @@ describe('the engine first', () => {
     failWith(() => new Error('changed'));
     const outcome = await runFirstSchedule(school.doors);
     expect(engine.take).toHaveBeenCalledTimes(CHANGED_PASSES + 1);
+    expect(engine.written.mock.calls).toEqual([[{ offered: 2, laid: 0, refused: 0, left: 2 }]]);
     expect(outcome.ended).toBe('ALL_LAID');
     expect(school.asked).not.toEqual([]);
   });
@@ -907,11 +937,14 @@ describe('the engine first', () => {
     failWith(() => new Error('the connection was lost'));
     expect((await runFirstSchedule(school.doors)).ended).toBe('ALL_LAID');
     expect(engine.take).toHaveBeenCalledTimes(1);
+    expect(engine.written.mock.calls).toEqual([[{ offered: ENGINE_CHUNK + 1, laid: 0, refused: 0, left: ENGINE_CHUNK + 1 }]]);
 
     const other = new School(post('p1', 1));
     const second = withEngine(other, async () => lessonsFor('p1', 1));
     second.engine.leave.mockReturnValue(false);
     second.failWith(() => new Error('the school may not write'));
     await expect(runFirstSchedule(other.doors)).rejects.toThrow('the school may not write');
+    // Also a step that ends the run says what it got written.
+    expect(second.engine.written.mock.calls).toEqual([[{ offered: 1, laid: 0, refused: 0, left: 1 }]]);
   });
 });

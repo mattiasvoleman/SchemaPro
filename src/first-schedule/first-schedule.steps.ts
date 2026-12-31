@@ -76,6 +76,11 @@ export interface EngineDoors {
   take(pieces: readonly EnginePiece[]): Promise<StepWritten>;
   /** The answer is not used: it lays fewer than the fill's proposal does, or that could not be said. */
   setAside(counts: { engine: number; fill: number | null }): void;
+  /**
+   * What became of an answer that was not set aside, in lessons, said once when the step ends, however it ends: `offered` had a brick; `laid` were written; `refused` were given up
+   * because the judge said no; `left` are the rest (no brick any more, a board that kept changing, a stop, a failure). The steps after lay what was not written.
+   */
+  written(counts: { offered: number; laid: number; refused: number; left: number }): void;
   /** Whether a failure of a write that no refusal stands behind only ends the step. False: it ends the run, as in any other step. */
   leave(failure: unknown): boolean;
 }
@@ -381,32 +386,39 @@ async function engineFirst(doors: FirstScheduleDoors, engine: EngineDoors): Prom
   }
 
   const chunks = chunksOf(pieces);
-  let refused = 0;
-  for (const [index, chunk] of chunks.entries()) {
-    const queue = [chunk];
-    for (let part = queue.shift(); part !== undefined; part = queue.shift()) {
-      for (let tries = 0; tries <= CHANGED_PASSES; tries += 1) {
-        if (doors.stopAsked()) return;
-        // Keyed anew each time: the tray numbers a post's bricks again when one of them is laid, and a lesson somebody has laid meanwhile has no brick.
-        const now = piecesOf(part.map((piece) => piece.lesson), await tray());
-        if (now.length === 0) break;
-        await doors.step({ phase: 'ENGINE', pass: 1, round: index + 1, rounds: chunks.length, grade: null });
-        try {
-          await engine.take(now);
-          break;
-        } catch (failure) {
-          const kind = doors.recover(failure);
-          if (kind === null) {
-            if (!engine.leave(failure)) throw failure;
-            return;
+  let refusals = 0;
+  const lessonsOf = { laid: 0, refused: 0 };
+  try {
+    for (const [index, chunk] of chunks.entries()) {
+      const queue = [chunk];
+      for (let part = queue.shift(); part !== undefined; part = queue.shift()) {
+        for (let tries = 0; tries <= CHANGED_PASSES; tries += 1) {
+          if (doors.stopAsked()) return;
+          // Keyed anew each time: the tray numbers a post's bricks again when one of them is laid, and a lesson somebody has laid meanwhile has no brick.
+          const now = piecesOf(part.map((piece) => piece.lesson), await tray());
+          if (now.length === 0) break;
+          await doors.step({ phase: 'ENGINE', pass: 1, round: index + 1, rounds: chunks.length, grade: null });
+          try {
+            lessonsOf.laid += (await engine.take(now)).laid;
+            break;
+          } catch (failure) {
+            const kind = doors.recover(failure);
+            if (kind === null) {
+              if (!engine.leave(failure)) throw failure;
+              return;
+            }
+            if (kind === 'CHANGED') continue;
+            refusals += 1;
+            const halves = refusals <= ENGINE_REFUSALS_MAX ? halvesOf(now) : null;
+            if (halves) queue.unshift(...halves);
+            else lessonsOf.refused += now.length;
+            break;
           }
-          if (kind === 'CHANGED') continue;
-          refused += 1;
-          if (refused <= ENGINE_REFUSALS_MAX) queue.unshift(...(halvesOf(now) ?? []));
-          break;
         }
       }
     }
+  } finally {
+    engine.written({ offered: pieces.length, ...lessonsOf, left: pieces.length - lessonsOf.laid - lessonsOf.refused });
   }
 }
 

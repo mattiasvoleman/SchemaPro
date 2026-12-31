@@ -22,6 +22,7 @@ import { askLayWhatFits, type LaidLesson } from '../optimization/lay-what-fits';
 import { OptimizationProxyService } from '../optimization/optimization-proxy.service';
 import { lockYearForRegeneration, SCHEDULE_BUSY } from '../optimization/regeneration-lock';
 import { abandonedAt } from '../optimization/generate-runs';
+import { pinnedRowsOf, writtenFromPins } from '../optimization/placed-lessons';
 import { enterGrundschemaWrite, PUBLISH_IN_PROGRESS } from '../publication/publish-mode';
 import { SwapsService, type SwapProposalView } from '../swaps/swaps.service';
 import type { EnginePiece } from './first-schedule.engine';
@@ -205,6 +206,8 @@ export class FirstScheduleWriter {
       take: (pieces) => waitedOutPublication(() => this.takeEngine(state, pieces), stopAsked),
       setAside: ({ engine, fill }) =>
         this.logger.warn(`First schedule went on without the engine [runId=${state.runId}, ${fill === null ? `NOT_COUNTED, engine=${engine}` : `FEWER, engine=${engine}, fill=${fill}`}]`),
+      written: ({ offered, laid, refused, left }) =>
+        this.logger.log(`First schedule wrote the engine's answer [runId=${state.runId}, offered=${offered}, laid=${laid}, refused=${refused}, left=${left}]`),
       leave: (failure) => this.leaveEngine(state, failure),
     };
   }
@@ -231,7 +234,11 @@ export class FirstScheduleWriter {
       }, ENGINE_STOP_POLL_MS);
       try {
         const answer = await askLayWhatFits(this.proxy, prepared, { signal: hangUp.signal });
-        return answer.approved ? answer.lessons : without(`NOT_APPROVED ${answer.codes.join(',')}`);
+        if (!answer.approved) return without(`NOT_APPROVED ${answer.codes.join(',')}`);
+        // A förläggning with no room is sent as a pinned lesson and comes back among the post's lessons. It is the förläggning's, which the tray asks no brick for: as Generera's write does,
+        // take it out. An answer that lacks one is an answer to another question, and nothing of it is used.
+        const { rest, missing } = writtenFromPins(pinnedRowsOf(prepared.placedRows), answer.lessons);
+        return missing.length > 0 ? without(`PINNED_MISSING, pinned=${missing.length}`) : rest;
       } finally {
         clearInterval(watch);
       }

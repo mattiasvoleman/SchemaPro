@@ -29,7 +29,8 @@
  *   (fs-s) ett halvt block tas inte: blocket lämnas helt och läggs helt av brädets egna steg;
  *   (fs-t) en lektion som domaren nekar lämnas, resten av svaret skrivs, och blocket delas aldrig;
  *   (fs-u) ett svar som lägger färre än *Lägg det som går* (räknat på riktigt) används inte;
- *   (fs-v) *Stoppa* mitt i en skrivning låter den bli klar och skriver inget mer, och *Ångra allt* ger brädet som det var.
+ *   (fs-v) *Stoppa* mitt i en skrivning låter den bli klar och skriver inget mer, och *Ångra allt* ger brädet som det var;
+ *   (fs-x) en förläggning utan sal kommer tillbaka bland postens lektioner och har ingen bricka: den tas ut ur svaret, och resten skrivs i ett *Ta in*.
  *
  * Egna skolspår (slug `probe-forsta-schemat` och `probe-forsta-schemat-motorn`) som tas bort.
  */
@@ -90,15 +91,16 @@ const MOTOR_WORLD: World = {
 /** What the engine's step sends, as far as the probe's answer reads it: the payload's own ids. */
 interface Sent {
   requestId: string;
-  requirements: Array<{ id: string; studentGroupId: string; lessonsPerWeek: number; blockId?: string }>;
+  requirements: Array<{ id: string; studentGroupId: string; lessonsPerWeek: number; blockId?: string; pinnedLessons?: Array<{ dayOfWeek: number; startTime: string; endTime: string } | null> }>;
   rooms: Array<{ id: string }>;
   fixedLessons: Array<{ studentGroupId: string; roomId: string }>;
 }
-type Variant = 'WHOLE' | 'HALF' | 'CLASH' | 'FEWER';
+type Variant = 'WHOLE' | 'HALF' | 'CLASH' | 'FEWER' | 'PINNED';
 
 /**
  * The engine's answer as the probe writes it. The block's two cards are on Tuesday and Thursday at 10, mathematics on Wednesday and Friday. HALF lays one of the second
- * card's two lessons; CLASH puts one of 7A's mathematics where the locked lesson holds the teacher; FEWER lays one lesson only.
+ * card's two lessons; CLASH puts one of 7A's mathematics where the locked lesson holds the teacher; FEWER lays one lesson only; PINNED answers the lesson a förläggning
+ * pins first among its post's, as the engine does, in the place of one of 7A's mathematics.
  */
 function answerOf(sent: Sent, variant: Variant) {
   const fixed = sent.fixedLessons[0]!;
@@ -110,16 +112,23 @@ function answerOf(sent: Sent, variant: Variant) {
   const clock = (hour: number) => `${String(hour).padStart(2, '0')}:00:00`;
   const at = (requirementId: string, dayOfWeek: number, hour: number, roomId: string) => ({ requirementId, roomId, dayOfWeek, startTime: clock(hour), endTime: clock(hour + 1) });
   const card = (day: number) => block.map((post, member) => at(post.id, day, 10, free[member]!));
+  const pinned = () => {
+    const post = sent.requirements.find((entry) => entry.pinnedLessons !== undefined)!;
+    const { dayOfWeek, startTime, endTime } = post.pinnedLessons!.find((place) => place !== null)!;
+    return { requirementId: post.id, roomId: free[0]!, dayOfWeek, startTime, endTime };
+  };
   const lessons =
     variant === 'FEWER'
       ? [at(mathB.id, 3, 11, fixed.roomId)]
-      : [
-          variant === 'CLASH' ? at(mathA.id, 1, 9, free[0]!) : at(mathA.id, 3, 9, fixed.roomId),
-          at(mathA.id, 5, 9, fixed.roomId),
-          at(mathB.id, 3, 11, fixed.roomId),
-          ...card(2),
-          ...(variant === 'HALF' ? card(4).slice(0, 1) : card(4)),
-        ];
+      : variant === 'PINNED'
+        ? [pinned(), at(mathA.id, 3, 9, fixed.roomId), at(mathB.id, 3, 11, fixed.roomId), ...card(2), ...card(4)]
+        : [
+            variant === 'CLASH' ? at(mathA.id, 1, 9, free[0]!) : at(mathA.id, 3, 9, fixed.roomId),
+            at(mathA.id, 5, 9, fixed.roomId),
+            at(mathB.id, 3, 11, fixed.roomId),
+            ...card(2),
+            ...(variant === 'HALF' ? card(4).slice(0, 1) : card(4)),
+          ];
   const leftOut = sent.requirements
     .map((post) => ({ requirementId: post.id, lessons: post.lessonsPerWeek - lessons.filter((lesson) => lesson.requirementId === post.id).length }))
     .filter((post) => post.lessons > 0);
@@ -1009,6 +1018,31 @@ async function main() {
         assert.equal(view.canUndo, true, JSON.stringify(view));
         await service.undo(runId, {}, b.caller);
         assert.deepEqual(await boardB(), boardBefore);
+      });
+
+      await check('(fs-x) a förläggning with no room comes back among its post\u2019s lessons and has no brick: it is taken out, and the rest is written in one Ta in', async () => {
+        const post = (
+          await q<{ id: string }>(`SELECT id FROM "TeachingRequirements" WHERE "academicYearId" = $1 AND "studentGroupId" = $2 AND "subjectId" = $3`, [b.year, b.classId.get('7A'), b.subjectId.get('Matematik')])
+        )[0]!.id;
+        await q(`INSERT INTO "TeachingRequirementPlacements" ("schoolId", "requirementId", "dayOfWeek", "startTime", minutes, recurrence, "updatedAt") VALUES ($1, $2, 5, '14:00', 60, 'ALL_WEEKS', now())`, [b.school, post]);
+        const log = Logger.prototype.log;
+        Logger.prototype.log = function (this: Logger, message: unknown, ...rest: unknown[]) {
+          said.push(String(message));
+          return (log as (this: Logger, ...all: unknown[]) => void).call(this, message, ...rest);
+        } as typeof log;
+        try {
+          const { writes, row, lessons } = await engineRun('PINNED');
+          assert.equal(row['status'], 'SUCCEEDED', JSON.stringify(row));
+          assert.equal(row['stopReason'], 'ALL_LAID', JSON.stringify(row));
+          // The förläggning's lesson is not the run's to lay: seven stand of the eight the posts ask for.
+          assert.deepEqual([row['laid'], row['total']], [7, 8]);
+          assert.deepEqual(writes, [{ phase: 'ENGINE', items: 6, ofBlock: 4, written: true }], said.join(' | '));
+          assert.deepEqual(lessons, WHOLE_WEEK.filter((entry) => entry !== '7A Matematik 5 09:00'));
+          assert.ok(said.some((line) => line.endsWith('offered=6, laid=6, refused=0, left=0]')), said.join(' | '));
+        } finally {
+          Logger.prototype.log = log;
+          await q(`DELETE FROM "TeachingRequirementPlacements" WHERE "requirementId" = $1`, [post]);
+        }
       });
     } finally {
       Logger.prototype.warn = warn;

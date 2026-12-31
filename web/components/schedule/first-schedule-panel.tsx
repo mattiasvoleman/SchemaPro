@@ -328,8 +328,8 @@ const PHASES: Record<RunPhase, "phaseEngine" | "phaseRounds" | "phasePasses" | "
 
 /** Where a going run is, in one sentence. */
 function phaseText(t: Words, run: FirstScheduleRun): string {
-  // Before the run has written anything there is no step to finish and nothing that stays.
-  if (run.status === "STOPPING") return t(run.placed === 0 && run.moved === 0 ? "stoppingNothing" : "stopping");
+  // Only while the engine searches (and the fill's proposal is counted) is nothing being written. A first write that is open has not reached the row's counts, and finishes all the same.
+  if (run.status === "STOPPING") return t(run.phase === "ENGINE" && run.round === 0 && run.placed === 0 && run.moved === 0 ? "stoppingNothing" : "stopping");
   if (run.status === "PENDING") return t("waiting");
   // A phase this page does not know (the API is newer than the open tab) says what no phase says, never a key of the catalogue.
   if (run.phase === null || !(run.phase in PHASES)) return t("starting");

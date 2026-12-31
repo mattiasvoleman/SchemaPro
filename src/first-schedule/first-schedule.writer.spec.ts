@@ -543,7 +543,7 @@ describe('a publication that holds the school’s lock (review of #797)', () => 
 });
 
 describe('the engine’s doors (M15 B)', () => {
-  const prepared = { ready: true, requestId: 'request' };
+  const prepared = { ready: true, requestId: 'request', placedRows: [] };
   const answered = { requirementId: 'post', roomId: 'r1', dayOfWeek: 2, startTime: '08:00:00', endTime: '09:00:00' };
   let warn: jest.SpyInstance;
 
@@ -601,6 +601,32 @@ describe('the engine’s doors (M15 B)', () => {
     arrange(h);
     await expect(h.engine.ask()).resolves.toBeNull();
     expect(warn).toHaveBeenCalledWith(`First schedule went on without the engine [runId=run, ${reason}]`);
+  });
+
+  it('takes the förläggningars’ own lessons out of the answer: the tray has no brick for them', async () => {
+    const h = switchedOn();
+    const row = { id: 'row', requirementId: answered.requirementId, dayOfWeek: 5, startTime: new Date('1970-01-01T14:00:00Z'), endTime: new Date('1970-01-01T15:00:00Z'), minutes: 60, roomId: null, ownTeacher: false, teacherId: null };
+    h.proxy.prepareSchedule.mockResolvedValue({ ...(prepared as object), placedRows: [row] });
+    const pin = { ...answered, dayOfWeek: 5, startTime: '14:00:00', endTime: '15:00:00' };
+    askEngine.mockResolvedValue({ approved: true, lessons: [pin, answered], leftOut: [], ended: 'ALL_LAID', steps: 3 });
+    await expect(h.engine.ask()).resolves.toEqual([answered]);
+  });
+
+  it('uses nothing of an answer that lacks a förläggning’s lesson: it is an answer to another question', async () => {
+    const h = switchedOn();
+    const row = { id: 'row', requirementId: answered.requirementId, dayOfWeek: 5, startTime: new Date('1970-01-01T14:00:00Z'), endTime: new Date('1970-01-01T15:00:00Z'), minutes: 60, roomId: null, ownTeacher: false, teacherId: null };
+    h.proxy.prepareSchedule.mockResolvedValue({ ...(prepared as object), placedRows: [row] });
+    askEngine.mockResolvedValue({ approved: true, lessons: [answered], leftOut: [], ended: 'ALL_LAID', steps: 3 });
+    await expect(h.engine.ask()).resolves.toBeNull();
+    expect(warn).toHaveBeenCalledWith('First schedule went on without the engine [runId=run, PINNED_MISSING, pinned=1]');
+  });
+
+  it('says in one line what became of the answer it wrote, in lessons', () => {
+    const h = switchedOn();
+    const log = jest.spyOn(Logger.prototype, 'log').mockImplementation(() => undefined);
+    h.engine.written({ offered: 9, laid: 6, refused: 2, left: 1 });
+    expect(log).toHaveBeenCalledWith("First schedule wrote the engine's answer [runId=run, offered=9, laid=6, refused=2, left=1]");
+    log.mockRestore();
   });
 
   it('hangs up the call when the school says stop while the engine searches, and says nothing went wrong', async () => {
