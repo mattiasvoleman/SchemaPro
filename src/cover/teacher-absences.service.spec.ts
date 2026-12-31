@@ -121,9 +121,26 @@ describe('TeacherAbsencesService', () => {
       const ensure = (tx.$executeRaw.mock.calls[0]![0] as { sql: string }).sql;
       expect(ensure).toContain('ON CONFLICT ("schoolId", "builtin") WHERE "builtin" IS NOT NULL DO NOTHING');
       expect(await code(service.create({ userId: ME, from: '2026-09-13', to: '2026-09-14' }, admin))).toBe('ABSENCE_TOO_FAR_BACK');
-      // Self-report is the admin's to be told of, not the admin's own.
+      // A registration of somebody else's is no report of theirs: nobody is told.
       expect(notifications.notifyUsers).not.toHaveBeenCalled();
       expect(realtime.notifyCoverBoardChanged).toHaveBeenCalledWith(SCHOOL, '2026-10-14', '2026-10-14');
+    });
+
+    it('an administrator who reports their own absence: the other administrators are told, never the one reporting', async () => {
+      const OTHER_ADMIN = '77777777-7777-4777-8777-777777777777';
+      tx.user.findUnique.mockImplementation((query: { select: Record<string, boolean> }) =>
+        Promise.resolve(query.select.firstName ? { firstName: 'Rut', lastName: 'Berg' } : { id: ADMIN, role: 'SCHOOL_ADMIN', isActive: true }),
+      );
+      tx.user.findMany.mockResolvedValue([{ id: OTHER_ADMIN }]);
+      await service.create({ userId: ADMIN, from: '2026-10-14', to: '2026-10-14' }, admin);
+      expect(tx.user.findMany).toHaveBeenCalledWith({ where: { role: 'SCHOOL_ADMIN', isActive: true, id: { not: ADMIN } }, select: { id: true } });
+      expect(notifications.notifyUsers).toHaveBeenCalledTimes(1);
+      expect(notifications.notifyUsers.mock.calls[0]![1]).toMatchObject({
+        type: 'TEACHER_ABSENCE_REPORTED',
+        userIds: [OTHER_ADMIN],
+        meta: { userId: ADMIN, teacherName: 'Rut Berg' },
+        email: { subject: ABSENCE_REPORTED_MAIL_SUBJECT, body: ABSENCE_REPORTED_MAIL_BODY },
+      });
     });
 
     it('refuses an archived or unknown category', async () => {
