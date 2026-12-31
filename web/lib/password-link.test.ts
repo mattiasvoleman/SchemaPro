@@ -15,7 +15,7 @@ describe("readPasswordLink", () => {
     });
   });
 
-  it.each([["no address", token({ sub: "x" })], ["an address that is none", token({ email: 7 })], ["no token at all", "abc"]])(
+  it.each([["no address", token({ sub: "x" })], ["an address that is none", token({ email: 7 })], ["a sentence in the address's place", token({ email: "kontot är spärrat, ring skolan@" })], ["no token at all", "abc"]])(
     "names no address for a token with %s",
     (_, access) => {
       expect(readPasswordLink(`#access_token=${access}&refresh_token=r1`, "")).toMatchObject({ kind: "session", email: null });

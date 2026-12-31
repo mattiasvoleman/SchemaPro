@@ -13,12 +13,23 @@ type BrowserClient = Awaited<ReturnType<typeof loadClient>>;
 type LinkClient = Awaited<ReturnType<typeof loadLinkClient>>;
 
 /** Why the password was not saved. `linkOld`, `linkSpent`, `otherBrowser` and `schoolAccount` end it; the others can be tried again. */
-type Problem = "linkOld" | "linkSpent" | "otherBrowser" | "schoolAccount" | "notReached" | "weak" | "same" | "notSaved" | "failed";
+type Problem =
+  | "linkOld"
+  | "linkSpent"
+  | "otherBrowser"
+  | "schoolAccount"
+  | "notReached"
+  | "weak"
+  | "characters"
+  | "tooLong"
+  | "same"
+  | "notSaved"
+  | "failed";
 
 /** `signedIn`: saved, and this browser is now that person's. `savedOnly`: saved, and they sign in themselves. */
 type Outcome = Problem | "signedIn" | "savedOnly";
 
-type AuthFailure = { status?: number; code?: string; message?: string };
+type AuthFailure = { status?: number; code?: string; message?: string; name?: string; reasons?: string[] };
 
 /** No answer, or one that says nothing about the link. */
 const notReached = (error: AuthFailure) => !error.status || error.status === 429 || error.status >= 500;
@@ -31,9 +42,13 @@ function redeemProblem(error: AuthFailure): Problem {
 function saveProblem(error: AuthFailure): Problem {
   if (isSsoRequired(error)) return "schoolAccount";
   if (notReached(error)) return "notReached";
-  if (error.code === "weak_password") return "weak";
+  // A project that asks for kinds of characters says `characters`: a longer password would not help.
+  if (error.code === "weak_password") return error.reasons?.includes("characters") ? "characters" : "weak";
+  // Only the password is sent, so what Auth calls invalid is its length: it takes 72 bytes.
+  if (error.code === "validation_failed") return "tooLong";
   if (error.code === "same_password") return "same";
-  return error.status === 401 || error.status === 403 ? "linkOld" : "notSaved";
+  // Auth's 403 session_not_found reaches here as AuthSessionMissingError, status 400 (@supabase/auth-js, lib/fetch.ts).
+  return error.status === 401 || error.status === 403 || error.name === "AuthSessionMissingError" ? "linkOld" : "notSaved";
 }
 
 /** What the one before left in this browser is not for the one who is here now. */
@@ -65,11 +80,13 @@ async function signIn(browser: BrowserClient, linkClient: LinkClient, before: st
  * The page changes the password of the person its link is for, and of nobody
  * else. The link (lib/password-link.ts) is read and taken out of the address
  * bar as the page arrives, before any client exists that could act on it, and
- * is redeemed only when the password is saved: a mail scanner that opens the
- * page spends nothing of a `token_hash` link. It is redeemed by a client of its
- * own, whose session is in memory alone, and the password is changed through
- * that client. A link that does not hold changes nothing, also where somebody
- * is signed in.
+ * is redeemed only when somebody presses Save: a mail scanner that opens the
+ * page spends nothing of a `token_hash` link. A link is redeemed by a client of
+ * its own, whose session is in memory alone, and the password is changed
+ * through that client. A `code` is first traded by the browser's own client,
+ * which holds its verifier: that signs this browser in as the link's person
+ * before the password is changed, also where the change is then refused. A link
+ * that does not hold changes nothing, also where somebody is signed in.
  *
  * A link for staff at a school that requires the school account is refused by
  * the access-token hook, either before the browser gets here (the refusal is
@@ -104,6 +121,8 @@ export function UpdatePasswordForm({
     passwordFor: string;
     notReached: string;
     weak: string;
+    characters: string;
+    tooLong: string;
     same: string;
     notSaved: string;
     saved: string;
@@ -120,6 +139,8 @@ export function UpdatePasswordForm({
   const redeemed = useRef<LinkClient | null>(null);
   /** Who was signed in here when the password was first saved; undefined until asked. */
   const before = useRef<string | null | undefined>(undefined);
+  /** A change of password went unanswered: Auth may have made it. */
+  const unanswered = useRef(false);
 
   // Before any effect that could make a client, which would act on the address by itself.
   useLayoutEffect(() => {
@@ -151,16 +172,24 @@ export function UpdatePasswordForm({
         held = current.current = { kind: "session", accessToken: data.session.access_token, refreshToken: data.session.refresh_token, email: null };
       }
       linkClient = await loadLinkClient();
-      const { error } =
+      const { data, error } =
         held.kind === "tokenHash"
           ? await linkClient.auth.verifyOtp({ token_hash: held.tokenHash, type: held.type })
           : await linkClient.auth.setSession({ access_token: held.accessToken, refresh_token: held.refreshToken });
       if (error) return redeemProblem(error);
+      // The address on the page is read out of a token nothing has checked: an expired one that names the reader, beside
+      // another's refresh token, would change that other account's password under the reader's own address.
+      if (held.kind === "session" && held.email && data.session?.user.email?.toLowerCase() !== held.email.toLowerCase()) return "linkOld";
       redeemed.current = linkClient;
     }
 
     const { error } = await linkClient.auth.updateUser({ password });
-    if (error) return saveProblem(error);
+    // `same_password` after an unanswered change: what was typed is the password already, so the change arrived.
+    if (error && !(unanswered.current && error.code === "same_password")) {
+      const problem = saveProblem(error);
+      unanswered.current ||= problem === "notReached";
+      return problem;
+    }
     return (await signIn(browser, linkClient, before.current)) ? "signedIn" : "savedOnly";
   };
 
@@ -222,6 +251,8 @@ export function UpdatePasswordForm({
   const messages: Partial<Record<Problem, string>> = {
     notReached: labels.notReached,
     weak: labels.weak,
+    characters: labels.characters,
+    tooLong: labels.tooLong,
     same: labels.same,
     notSaved: labels.notSaved,
     failed: labels.failed,

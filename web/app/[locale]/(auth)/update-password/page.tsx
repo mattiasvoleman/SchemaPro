@@ -40,6 +40,8 @@ export default async function UpdatePasswordPage() {
             passwordFor: t.raw("passwordFor") as string,
             notReached: t("passwordNotReached"),
             weak: t("passwordWeak"),
+            characters: t("passwordCharacters"),
+            tooLong: t("passwordTooLong"),
             same: t("passwordSame"),
             notSaved: t("passwordNotSaved"),
             saved: t("passwordUpdated"),

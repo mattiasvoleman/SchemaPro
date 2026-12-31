@@ -95,7 +95,7 @@ All in the Supabase dashboard:
 3. **Email templates** (Authentication → Emails): review the *Invite user* and
    *Reset password* templates. `/update-password` takes the links Supabase's own
    templates send, so they work unchanged. A link to the page itself is
-   recommended instead: it is used up only when the password is saved, while
+   recommended instead: it is used up only when somebody presses Save, while
    the default one is used up by whoever opens it first, which a mail scanner
    that follows links does before the person. It also works on any device,
    where a reset asked for on the web works with the default template only in
@@ -946,7 +946,9 @@ Walk the full product loop once, in order:
 1. **Auth**: sign in as the bootstrap admin. Use *Forgot password* once and
    choose the new password through the link, and invite one address of your
    own (People) and choose its password through that mail. A mail that arrives
-   does not show that its link works.
+   does not show that its link works. Choosing a password signs the browser in
+   as that person, so open the invitation in a private window; a reset mail of
+   the default template has to be opened in the window that asked for it.
 2. **Setup wizard** (`/admin/setup`): create an academic year (mark active),
    3+ subjects, 2+ rooms, 2+ groups.
 3. **People** (`/admin/people`): invite one teacher and a few students

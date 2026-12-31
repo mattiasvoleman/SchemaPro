@@ -1,5 +1,6 @@
 import { render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
+import { StrictMode } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { UpdatePasswordForm } from "./update-password-form";
@@ -52,13 +53,22 @@ const auth = {
   access: new Map<string, Person>(),
   refresh: new Map<string, Person>(),
   spent: new Set<string>(),
+  passwords: new Map<string, string>(),
   /** Whose password was changed, in order. The oracle of this file. */
   changed: [] as string[],
   calls: [] as string[],
+  /** Auth's answer to the next request of one `METHOD path`, in place of the stand-in's. */
+  answerOnce: null as { to: string; status: number; code: string } | null,
   /** A path that does not answer at all, as when the network is gone. */
   down: null as string | null,
   /** Auth's refusal of the next password, when set. */
   weakOnce: false,
+  /** Why it calls that password weak. */
+  weakReasons: ["pwned"] as string[],
+  /** The session behind the access token has been ended since it was given. */
+  sessionGone: false,
+  /** The next change is made, and its answer is lost on the way back. */
+  loseAnswer: false,
   /** GET /user stops answering once a password has been changed: the hand-over to the browser then fails. */
   dropAfterChange: false,
 };
@@ -81,6 +91,11 @@ async function standIn(input: RequestInfo | URL, init?: RequestInit): Promise<Re
   const route = `${url.pathname.replace("/auth/v1", "")}${url.searchParams.get("grant_type") ? `:${url.searchParams.get("grant_type")}` : ""}`;
   auth.calls.push(`${method} ${route}`);
   if (auth.down === route) throw new TypeError("fetch failed");
+  if (auth.answerOnce?.to === `${method} ${route}`) {
+    const { status, code } = auth.answerOnce;
+    auth.answerOnce = null;
+    return refusal(status, code, code);
+  }
   const body = init?.body ? (JSON.parse(String(init.body)) as Record<string, string>) : {};
   const bearer = new Headers(init?.headers).get("authorization")?.replace("Bearer ", "") ?? "";
   const person = auth.access.get(bearer);
@@ -107,11 +122,18 @@ async function standIn(input: RequestInfo | URL, init?: RequestInit): Promise<Re
     if (method === "GET" && auth.dropAfterChange && auth.changed.length > 0) throw new TypeError("fetch failed");
     if (!person) return refusal(403, "bad_jwt", "invalid JWT");
     if (method === "PUT") {
+      if (auth.sessionGone) return refusal(403, "session_not_found", "Session from session_id claim in JWT does not exist");
       if (auth.weakOnce) {
         auth.weakOnce = false;
-        return answer(422, { code: 422, error_code: "weak_password", msg: "Password is known to be weak", weak_password: { reasons: ["pwned"] } });
+        return answer(422, { code: 422, error_code: "weak_password", msg: "Password is known to be weak", weak_password: { reasons: auth.weakReasons } });
       }
+      if (body.password && auth.passwords.get(person.id) === body.password) return refusal(422, "same_password", "New password should be different from the old password.");
+      auth.passwords.set(person.id, body.password ?? "");
       auth.changed.push(person.id);
+      if (auth.loseAnswer) {
+        auth.loseAnswer = false;
+        throw new TypeError("fetch failed");
+      }
     }
     return answer(200, userOf(person));
   }
@@ -151,6 +173,8 @@ const labels = {
   passwordFor: "Lösenordet gäller {email}.",
   notReached: "Inloggningen svarade inte.",
   weak: "Lösenordet är för lätt att gissa.",
+  characters: "Lösenordet saknar en teckentyp som krävs.",
+  tooLong: "Lösenordet är för långt.",
   same: "Det är samma lösenord som förut.",
   notSaved: "Lösenordet sparades inte.",
   saved: "Lösenordet är uppdaterat.",
@@ -213,7 +237,12 @@ beforeEach(() => {
   auth.changed.length = 0;
   auth.calls.length = 0;
   auth.down = null;
+  auth.answerOnce = null;
   auth.weakOnce = false;
+  auth.weakReasons = ["pwned"];
+  auth.sessionGone = false;
+  auth.loseAnswer = false;
+  auth.passwords.clear();
   auth.dropAfterChange = false;
   pages.load.mockReset();
   vi.stubGlobal("fetch", vi.fn(standIn));
@@ -290,6 +319,21 @@ describe("what the page says and does besides", () => {
     expect(await screen.findByText(`Lösenordet gäller ${LINKED.email}.`)).toBeInTheDocument();
   });
 
+  it("changes nothing for a link that names one person and redeems as another", async () => {
+    await signInAs(OTHER);
+    // An expired token is never checked: setSession goes by the refresh token beside it.
+    const theirs = session(LINKED);
+    open(fragmentOf({ access_token: accessToken(OTHER, seconds() - 60), refresh_token: theirs.refresh_token }));
+    expect(await screen.findByText(`Lösenordet gäller ${OTHER.email}.`)).toBeInTheDocument();
+
+    await save();
+
+    expect(await screen.findByRole("alert")).toHaveTextContent(labels.linkOld);
+    expect(auth.changed).toEqual([]);
+    expect(await signedInNow()).toBe(OTHER.id);
+    expect(pages.load).not.toHaveBeenCalled();
+  });
+
   it.each([
     "#error=access_denied&error_code=otp_expired&error_description=Email+link+is+invalid+or+has+expired",
     "?error=access_denied&error_code=otp_expired&error_description=Email+link+is+invalid+or+has+expired",
@@ -362,6 +406,17 @@ describe("what the page says and does besides", () => {
     expect(auth.changed).toEqual([LINKED.id]);
   });
 
+  it("says the link is spent, not that it may be tried again, when its session has been ended", async () => {
+    auth.sessionGone = true;
+    open("?token_hash=good-invite&type=invite");
+
+    await save();
+
+    expect(await screen.findByRole("alert")).toHaveTextContent(labels.linkOld);
+    expect(screen.queryByRole("button")).not.toBeInTheDocument();
+    expect(auth.changed).toEqual([]);
+  });
+
   it("keeps the link when Auth does not answer, and saves on the next try", async () => {
     auth.down = "/verify";
     open("?token_hash=good-invite&type=invite");
@@ -370,6 +425,117 @@ describe("what the page says and does besides", () => {
     expect(auth.changed).toEqual([]);
 
     auth.down = null;
+    await save();
+
+    await waitFor(() => expect(pages.load).toHaveBeenCalledWith("/sv"));
+    expect(auth.changed).toEqual([LINKED.id]);
+  });
+
+  it("goes on when a change whose answer was lost turns out to have been made", async () => {
+    auth.loseAnswer = true;
+    open("?token_hash=good-invite&type=invite");
+    await save();
+    expect(await screen.findByRole("alert")).toHaveTextContent(labels.notReached);
+
+    await save();
+
+    await waitFor(() => expect(pages.load).toHaveBeenCalledWith("/sv"));
+    expect(auth.changed).toEqual([LINKED.id]);
+  });
+
+  it.each([429, 500])("keeps the link when Auth answers %i, which says nothing about it", async (status) => {
+    auth.answerOnce = { to: "POST /verify", status, code: "over_request_rate_limit" };
+    open("?token_hash=good-invite&type=invite");
+    await save();
+    expect(await screen.findByRole("alert")).toHaveTextContent(labels.notReached);
+
+    await save();
+
+    await waitFor(() => expect(pages.load).toHaveBeenCalledWith("/sv"));
+    expect(auth.changed).toEqual([LINKED.id]);
+  });
+
+  it.each([
+    [403, "bad_jwt", "linkOld"],
+    [422, "same_password", "same"],
+  ] as const)("says what a %i %s to the change means", async (status, code, sentence) => {
+    auth.answerOnce = { to: "PUT /user", status, code };
+    open("?token_hash=good-invite&type=invite");
+
+    await save();
+
+    expect(await screen.findByRole("alert")).toHaveTextContent(labels[sentence]);
+    expect(auth.changed).toEqual([]);
+  });
+
+  it("says what kind of character is missing, not that a longer password would do", async () => {
+    auth.weakOnce = true;
+    auth.weakReasons = ["length", "characters"];
+    open("?token_hash=good-invite&type=invite");
+
+    await save();
+
+    expect(await screen.findByRole("alert")).toHaveTextContent(labels.characters);
+    expect(screen.queryByText(labels.weak)).not.toBeInTheDocument();
+    expect(auth.changed).toEqual([]);
+    await save();
+    await waitFor(() => expect(pages.load).toHaveBeenCalledWith("/sv"));
+  });
+
+  it("says a password Auth calls invalid is too long, and keeps the link for a shorter one", async () => {
+    auth.answerOnce = { to: "PUT /user", status: 400, code: "validation_failed" };
+    open("?token_hash=good-invite&type=invite");
+
+    await save("å".repeat(40));
+
+    expect(await screen.findByRole("alert")).toHaveTextContent(labels.tooLong);
+    expect(auth.changed).toEqual([]);
+    await save();
+    await waitFor(() => expect(pages.load).toHaveBeenCalledWith("/sv"));
+    expect(auth.calls.filter((call) => call === "POST /verify")).toHaveLength(1);
+  });
+
+  it("leaves a person's own things where the link is for the one already signed in", async () => {
+    await signInAs(LINKED);
+    leaveThings();
+    open("?token_hash=good-invite&type=recovery");
+
+    await save();
+
+    await waitFor(() => expect(pages.load).toHaveBeenCalledWith("/sv"));
+    expect(things()).toEqual({ crisis: "pupils", school: true });
+  });
+
+  it("forgets the one before as soon as a code has signed this browser in, also when the password is refused", async () => {
+    await signInAs(OTHER);
+    leaveThings();
+    await (await browserClient()).auth.resetPasswordForEmail(LINKED.email);
+    auth.weakOnce = true;
+    open("?code=good-code");
+
+    await save();
+
+    expect(await screen.findByRole("alert")).toHaveTextContent(labels.weak);
+    expect(await signedInNow()).toBe(LINKED.id);
+    expect(things()).toEqual({ crisis: null, school: false });
+  });
+
+  it("saves once when the button is pressed twice", async () => {
+    open("?token_hash=good-invite&type=invite");
+    const user = userEvent.setup();
+    await user.type(screen.getByLabelText("Nytt lösenord"), "ett-långt-nytt-lösenord");
+
+    await user.dblClick(screen.getByRole("button", { name: "Uppdatera lösenord" }));
+
+    await waitFor(() => expect(pages.load).toHaveBeenCalled());
+    expect(auth.calls.filter((call) => call === "POST /verify")).toHaveLength(1);
+    expect(auth.calls.filter((call) => call === "PUT /user")).toHaveLength(1);
+  });
+
+  it("keeps the link when the effect that reads it runs twice, as in StrictMode", async () => {
+    window.history.replaceState(null, "", "/sv/update-password?token_hash=good-invite&type=invite");
+    render(<StrictMode>{form()}</StrictMode>);
+
     await save();
 
     await waitFor(() => expect(pages.load).toHaveBeenCalledWith("/sv"));

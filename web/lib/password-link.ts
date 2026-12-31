@@ -24,7 +24,8 @@ function emailInToken(token: string): string | null {
     const payload = token.split(".")[1]!.replace(/-/g, "+").replace(/_/g, "/");
     const bytes = Uint8Array.from(atob(payload), (character) => character.charCodeAt(0));
     const { email } = JSON.parse(new TextDecoder().decode(bytes)) as { email?: unknown };
-    return typeof email === "string" && email.length <= 254 && email.includes("@") ? email : null;
+    // An address and nothing else: this is put on the page out of a token nobody has checked, and may not carry a sentence.
+    return typeof email === "string" && email.length <= 254 && /^[^\s@]+@[^\s@]+$/.test(email) ? email : null;
   } catch {
     return null;
   }
