@@ -9728,7 +9728,7 @@ room for the run's own lessons that stand without one), as the administrator who
   edit made meanwhile waits up to 5 s and is then `409 SCHEDULE_BUSY`. While the job only counts, the board is free.
 - **Time, and how many at once.** A proposal of the job has 60 s (the web's own stays 20 s), and *Gör plats* stops after four minutes in all. The API has one replica:
   the counting releases the event loop as a proposal's does (§35). A proposal holds one connection of the request pool (`connection_limit=10`) for as long as it counts,
-  up to 90 s with the reads around it, so ten runs at once would leave nothing for anybody else. **The process works two runs at a time** (`FIRST_SCHEDULE_CONCURRENT`);
+  up to 90 s with the reads around it (up to 210 s for the count of the engine's step, where that is switched on), so ten runs at once would leave nothing for anybody else. **The process works two runs at a time** (`FIRST_SCHEDULE_CONCURRENT`);
   the others wait as `PENDING` with no phase and a live lease (the panel says *väntar på sin tur*, F1c) and can be stopped while they wait. A run's three hours count from
   when it begins, but the sweep cannot tell a wait from them: one that has waited three hours since the start or *Fortsätt* is ended by the sweep as
   `FIRST_SCHEDULE_ABANDONED` without having written anything, and can be continued. With two at work that takes a long queue of schools at once.
