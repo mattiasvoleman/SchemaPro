@@ -57,6 +57,21 @@ export function jsonParseRefusal(error: unknown, _request: unknown, _response: u
 }
 
 /**
+ * No cache keeps an answer, unless its handler says otherwise.
+ *
+ * Without a `Cache-Control` an answer may be written to disk by whoever asked: a browser's HTTP cache, and the phone's (URLCache on iOS, OkHttp's on Android), which React
+ * Native keeps on its own. It is not shown to anybody else, but names, absence and homework stay in the profile of a shared school computer, or on the phone, after the
+ * sign-out. The pages hold what they have read in memory. A handler that wants a cache sets the header itself (`@Header`, or `setHeader`), which replaces this one: the public
+ * timetable, the calendar feed, the national timplans.
+ */
+export const KEPT_BY_NO_CACHE = 'private, no-store';
+
+export function keptByNoCache(_request: unknown, response: { setHeader(name: string, value: string): unknown }, next: () => void): void {
+  response.setHeader('Cache-Control', KEPT_BY_NO_CACHE);
+  next();
+}
+
+/**
  * CORS first, then the body parsers: the order is the point.
  *
  * Express skips every ordinary middleware registered after the one that failed, so a refusal a body parser throws (413, 415, a body
@@ -66,6 +81,8 @@ export function jsonParseRefusal(error: unknown, _request: unknown, _response: u
  * call configureBodyParsers first and enableCors after it, and the e2e harness enabled no CORS at all, so no row could see it.
  */
 export function configureHttpEdge(app: NestExpressApplication, corsOrigins: readonly string[]): void {
+  // Before everything that can answer: a refusal says as little to a cache as an answer does.
+  app.use(keptByNoCache);
   if (corsOrigins.length > 0) {
     app.enableCors({
       origin: [...corsOrigins],

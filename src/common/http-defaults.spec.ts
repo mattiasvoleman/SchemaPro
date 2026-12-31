@@ -1,15 +1,26 @@
 import { gzipSync, deflateSync } from 'node:zlib';
-import { BadRequestException, Body, Controller, Module, Post, type INestApplication } from '@nestjs/common';
+import { BadRequestException, Body, Controller, Get, Header, Module, Post, type INestApplication } from '@nestjs/common';
 import { NestFactory } from '@nestjs/core';
 import type { NestExpressApplication } from '@nestjs/platform-express';
 import request from 'supertest';
-import { configureBodyParsers, configureHttpEdge, jsonParseRefusal, MAX_BODY_SIZE } from './http-defaults';
+import { configureBodyParsers, configureHttpEdge, jsonParseRefusal, KEPT_BY_NO_CACHE, keptByNoCache, MAX_BODY_SIZE } from './http-defaults';
 
 @Controller('echo')
 class EchoController {
   @Post()
   echo(@Body() body: unknown): { got: unknown } {
     return { got: body };
+  }
+
+  @Get()
+  read(): { name: string } {
+    return { name: 'Ella' };
+  }
+
+  @Get('cached')
+  @Header('Cache-Control', 'private, max-age=3600')
+  cached(): { name: string } {
+    return { name: 'LGR22' };
   }
 }
 
@@ -139,6 +150,15 @@ describe('configureHttpEdge', () => {
     expect(app.enableCors).toHaveBeenCalledWith(expect.objectContaining({ exposedHeaders: ['Retry-After'] }));
   });
 
+  it('tells every cache to keep nothing before CORS and the parsers can answer', () => {
+    const app = appMock();
+
+    configureHttpEdge(app as unknown as NestExpressApplication, ['https://app.example']);
+
+    expect(app.use.mock.calls[0]).toEqual([keptByNoCache]);
+    expect(app.use.mock.invocationCallOrder[0]).toBeLessThan(app.enableCors.mock.invocationCallOrder[0]!);
+  });
+
   it('sets the body limits and no CORS when no origin is configured', () => {
     const app = appMock();
 
@@ -146,5 +166,35 @@ describe('configureHttpEdge', () => {
 
     expect(app.enableCors).not.toHaveBeenCalled();
     expect(app.useBodyParser).toHaveBeenCalledWith('json', expect.objectContaining({ limit: MAX_BODY_SIZE }));
+  });
+});
+
+describe('what a cache may keep, over HTTP', () => {
+  let app: INestApplication;
+
+  beforeAll(async () => {
+    const nest = await NestFactory.create<NestExpressApplication>(EchoModule, { logger: false });
+    configureHttpEdge(nest, ['https://app.example']);
+    await nest.init();
+    app = nest;
+  });
+
+  afterAll(async () => {
+    await app.close();
+  });
+
+  const cacheControl = async (asked: request.Test) => (await asked).headers['cache-control'];
+
+  it('is nothing, for a read, a write, a path that is not there, a body that is refused and a preflight', async () => {
+    const server = app.getHttpServer();
+    expect(await cacheControl(request(server).get('/echo'))).toBe(KEPT_BY_NO_CACHE);
+    expect(await cacheControl(request(server).post('/echo').send({ a: 1 }))).toBe(KEPT_BY_NO_CACHE);
+    expect(await cacheControl(request(server).get('/nowhere'))).toBe(KEPT_BY_NO_CACHE);
+    expect(await cacheControl(request(server).post('/echo').set('Content-Type', 'application/json').send('{'))).toBe(KEPT_BY_NO_CACHE);
+    expect(await cacheControl(request(server).options('/echo').set('Origin', 'https://app.example').set('Access-Control-Request-Method', 'GET'))).toBe(KEPT_BY_NO_CACHE);
+  });
+
+  it('is what the handler says, where it says something', async () => {
+    expect(await cacheControl(request(app.getHttpServer()).get('/echo/cached'))).toBe('private, max-age=3600');
   });
 });
