@@ -14703,6 +14703,16 @@
     "openSection": "Open section {section} of the handbook (in Swedish)"
   },
   "coming": {
+    "family": {
+      "description": "Tests, hand-ins, dated homework and booked exams ahead.",
+      "childLabel": "Choose child",
+      "ofAge": "{count, plural, one {{names} is of age and sees their own tests and homework. You do not see them here.} other {{names} are of age and see their own tests and homework. You do not see them here.}}",
+      "empty": "Nothing in this period.",
+      "loading": "Loading what is coming …",
+      "loadFailed": "Coming up could not be loaded. Try again in a moment.",
+      "showAll": "Show all ({count, number})",
+      "showFewer": "Show fewer"
+    },
     "title": "Coming up",
     "subtitleTeacher": "Tests, hand-ins, dated homework and booked exams ahead, for the whole school.",
     "subtitleAdmin": "Tests, hand-ins, dated homework and booked exams ahead, for the whole school.",

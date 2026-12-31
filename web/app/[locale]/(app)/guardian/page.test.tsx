@@ -86,6 +86,12 @@ vi.mock("@/components/guardian/child-schedule", () => ({
     <p>child-schedule {childList.map((child) => child.id).join(",")}</p>
   ),
 }));
+// Kommande, its own lazy file with its own test (components/coming/family-coming-card.test.tsx); it asks the gateway itself.
+vi.mock("@/components/coming/family-coming-card", () => ({
+  FamilyComingCard: ({ childList, ofAgeNames }: { childList: { id: string }[]; ofAgeNames?: string[] }) => (
+    <p>coming {childList.map((child) => child.id).join(",")} of-age {(ofAgeNames ?? []).join(",")}</p>
+  ),
+}));
 vi.mock("sonner", () => ({ toast: { success: vi.fn(), error: vi.fn() } }));
 // The calendar is its own spec's (components/ui/date-field.test.tsx); here a
 // field is the bounds the page gives it.
@@ -463,6 +469,25 @@ describe("a child of age (K6b)", () => {
  * guardian's own children, lazily loaded, and none for any other role. What it
  * shows is components/guardian/child-schedule.test.tsx's.
  */
+describe("the guardian's Kommande card", () => {
+  it("offers the children not of age and names those who are, leaving out who has left", async () => {
+    state.children = [
+      { linkId: "l-1", id: "c-1", firstName: "Alva", lastName: "Elev", isActive: true, studentGroupId: "g-7a" },
+      { linkId: "l-2", id: "c-2", firstName: "Bo", lastName: "Elev", isActive: true, studentGroupId: "g-7a", ofAge: true },
+      { linkId: "l-3", id: "c-3", firstName: "Cleo", lastName: "Elev", isActive: false, studentGroupId: "g-7a" },
+    ];
+    render(<GuardianPage />);
+    expect(await screen.findByText("coming c-1 of-age Bo")).toBeInTheDocument();
+  });
+
+  it("is not there for another role", async () => {
+    state.role = "SCHOOL_ADMIN";
+    render(<GuardianPage />);
+    expect(await screen.findByText("guardian.reportTitle")).toBeInTheDocument();
+    expect(screen.queryByText(/^coming /)).not.toBeInTheDocument();
+  });
+});
+
 describe("the guardian's Schema card", () => {
   it("is given exactly the guardian's own children", async () => {
     render(<GuardianPage />);

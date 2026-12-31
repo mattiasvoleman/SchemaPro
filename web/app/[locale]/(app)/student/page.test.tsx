@@ -71,6 +71,12 @@ vi.mock("@/components/lesson-log/student-lesson-log", () => ({
 vi.mock("@/components/student/adult-leave", () => ({
   AdultPupilLeave: ({ pupilId }: { pupilId: string }) => <p>own-leave {pupilId}</p>,
 }));
+// Kommande, its own lazy file with its own test (components/coming/family-coming-card.test.tsx); it asks the gateway itself.
+vi.mock("@/components/coming/family-coming-card", () => ({
+  FamilyComingCard: ({ childList }: { childList: { id: string; firstName: string }[] }) => (
+    <p>coming {childList.map((child) => `${child.id} ${child.firstName}`).join(",")}</p>
+  ),
+}));
 // The card is its own lazy file with its own test (components/teaching-time-card.test.tsx).
 vi.mock("@/components/teaching-time-card", () => ({
   TeachingTimeCard: ({ studentId }: { studentId: string }) => <p>teaching-time {studentId}</p>,
@@ -275,6 +281,19 @@ describe("the pupil's Undervisningstid card", () => {
     render(<StudentSchedulePage />);
     await screen.findAllByText("lunch.bandLabel");
     expect(screen.queryByText(/^teaching-time/)).not.toBeInTheDocument();
+  });
+});
+
+describe("the pupil's Kommande card", () => {
+  it("is the pupil's own", async () => {
+    render(<StudentSchedulePage />);
+    expect(await screen.findByText("coming p-1 Alva")).toBeInTheDocument();
+  });
+
+  it("is not there for anyone else who opens the page", async () => {
+    state.role = "TEACHER";
+    render(<StudentSchedulePage />);
+    expect(screen.queryByText(/^coming /)).not.toBeInTheDocument();
   });
 });
 

@@ -14703,6 +14703,16 @@
     "openSection": "Öppna avsnitt {section} i handboken"
   },
   "coming": {
+    "family": {
+      "description": "Prov, inlämningar, läxor med datum och bokade prov framåt.",
+      "childLabel": "Välj barn",
+      "ofAge": "{count, plural, one {{names} är myndig och ser själv sina prov och läxor. Du ser dem inte här.} other {{names} är myndiga och ser själva sina prov och läxor. Du ser dem inte här.}}",
+      "empty": "Inget inlagt för perioden.",
+      "loading": "Hämtar det kommande …",
+      "loadFailed": "Kommande gick inte att hämta. Försök igen om en stund.",
+      "showAll": "Visa alla ({count, number})",
+      "showFewer": "Visa färre"
+    },
     "title": "Kommande",
     "subtitleTeacher": "Prov, inlämningar, läxor med datum och bokade prov framåt, för hela skolan.",
     "subtitleAdmin": "Prov, inlämningar, läxor med datum och bokade prov framåt, för hela skolan.",

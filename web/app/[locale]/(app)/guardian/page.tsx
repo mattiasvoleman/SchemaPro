@@ -69,6 +69,17 @@ const ChildSchedule = lazy(() =>
 );
 
 /*
+ * "Kommande": each child's tests, hand-ins, homework and booked exams ahead. Lazy with the same fallback as the cards above.
+ */
+type FamilyComingProps = React.ComponentProps<typeof import("@/components/coming/family-coming-card").FamilyComingCard>;
+const FamilyComing = lazy<React.ComponentType<FamilyComingProps>>(() =>
+  import("@/components/coming/family-coming-card").then(
+    (module) => ({ default: module.FamilyComingCard }),
+    () => ({ default: () => null }),
+  ),
+);
+
+/*
  * Flera skolor per inloggning: the children at the guardian's other schools,
  * with the button that switches there. Only a guardian with another school
  * fetches it, and a chunk that does not arrive renders nothing: the
@@ -355,6 +366,16 @@ export default function GuardianPage() {
       {profile.role === "GUARDIAN" && activeChildren.length > 0 ? (
         <Suspense fallback={null}>
           <ChildSchedule childList={activeChildren} school={school?.name ?? ""} />
+        </Suspense>
+      ) : null}
+
+      {/* A boundary of its own: the week does not wait for this card. A child of age is named and not offered. */}
+      {profile.role === "GUARDIAN" && activeChildren.length > 0 ? (
+        <Suspense fallback={null}>
+          <FamilyComing
+            childList={activeChildren.filter((child) => !child.ofAge)}
+            ofAgeNames={activeChildren.filter((child) => child.ofAge).map((child) => child.firstName)}
+          />
         </Suspense>
       ) : null}
 
