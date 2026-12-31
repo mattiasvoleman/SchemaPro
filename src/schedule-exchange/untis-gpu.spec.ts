@@ -1330,10 +1330,12 @@ const BOUND_MS = 1500;
 
 /**
  * The least of up to three measurements: one is enough when it is under the bound.
- * The process's CPU time also counts what its other threads did meanwhile, and a
- * collection of a test worker's whole heap can cost more than the reader (a case of
- * 0.3 s read 1.5 s in CI, twice on 2026-12-31). That falls on one measurement; a
- * reader that has become slow is slow in all three, so the bound itself stands.
+ * The process's CPU time also counts what its other threads did meanwhile and the
+ * collection of a heap the reader did not fill. In CI every suite shares one process,
+ * with a heap near 2 GB: a case that costs 0.4 to 0.6 s there read 1.5 s three times
+ * on 2026-12-31, while fifteen measurements in a row on the same input stayed under 0.62.
+ * What is added falls on single measurements; a reader that has become slow is slow in
+ * all three, so the bound itself stands.
  */
 function cpuMillis<T>(body: () => T): { result: T; ms: number } {
   const measure = (): { result: T; ms: number } => {
@@ -1343,18 +1345,6 @@ function cpuMillis<T>(body: () => T): { result: T; ms: number } {
     return { result, ms: (used.user + used.system) / 1000 };
   };
   let least = measure();
-  if (least.ms > 400) {
-    // TILLFÄLLIGT: vad som kostar i CI:s enda process. Tas bort före merge.
-    const thread = (process as unknown as { threadCpuUsage?: (p?: NodeJS.CpuUsage) => NodeJS.CpuUsage }).threadCpuUsage?.bind(process);
-    const rows: string[] = [`first=${Math.round(least.ms)}`];
-    for (let i = 0; i < 5; i += 1) {
-      const t0 = thread?.();
-      const one = measure();
-      const t1 = t0 && thread ? thread(t0) : undefined;
-      rows.push(`${Math.round(one.ms)}/thread=${t1 ? Math.round((t1.user + t1.system) / 1000) : 'none'}`);
-    }
-    process.stderr.write(`MATT-UNTIS ${String(expect.getState().currentTestName).slice(-90)} | ${rows.join(' ')} | heap=${Math.round(process.memoryUsage().heapUsed / 1e6)}MB rss=${Math.round(process.memoryUsage().rss / 1e6)}MB node=${process.version}\n`);
-  }
   for (let again = 0; again < 2 && least.ms >= timeBound(BOUND_MS); again += 1) {
     const next = measure();
     if (next.ms < least.ms) least = next;
