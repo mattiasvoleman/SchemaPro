@@ -155,9 +155,15 @@ BEGIN
     SELECT array_agg(DISTINCT o."schoolId"), array_agg(o."id"::text) INTO schools, gone
       FROM o WHERE o."role" = 'STUDENT';
   ELSE
-    SELECT array_agg(DISTINCT n."schoolId"), array_agg(n."id"::text) INTO schools, gone
-      FROM n JOIN o ON o."id" = n."id"
-     WHERE o."pseudonymisedAt" IS NULL AND n."pseudonymisedAt" IS NOT NULL;
+    -- The pair of 20270321090000: a FULL JOIN in a materialised CTE cannot be planned as a nested loop, whatever the first
+    -- write of the connection was (scripts/test/probe-ss12000-planer.ts).
+    WITH pair AS MATERIALIZED (
+      SELECT o."id" AS before_id, o."pseudonymisedAt" AS before_at, n."id" AS after_id, n."pseudonymisedAt" AS after_at, n."schoolId" AS school
+        FROM n FULL JOIN o ON o."id" = n."id"
+    )
+    SELECT array_agg(DISTINCT school), array_agg(after_id::text) INTO schools, gone
+      FROM pair
+     WHERE before_id IS NOT NULL AND after_id IS NOT NULL AND before_at IS NULL AND after_at IS NOT NULL;
   END IF;
   IF gone IS NULL THEN
     RETURN NULL;

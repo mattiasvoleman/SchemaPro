@@ -81,6 +81,11 @@ describe('pushesStillAllowed', () => {
     expect(pushesStillAllowed(two, planned, new Set(['n-a-u1', 'n-b-u1', 'n-a-u2']))).toEqual([]);
     expect(pushesStillAllowed(two, planned, new Set())).toEqual(planned);
   });
+
+  it('never names a notice of another kind instead of the one held back', () => {
+    const mixed = row([entry('a', ['u1']), digest(['u1'])]);
+    expect(pushesStillAllowed(mixed, [push('n-a-u1')], new Set(['n-a-u1']))).toEqual([]);
+  });
 });
 
 describe('NotificationDeliveryService and the absence of a pupil of age', () => {
@@ -139,6 +144,14 @@ describe('NotificationDeliveryService and the absence of a pupil of age', () => 
     expect(bccs()).toEqual([['u1@example.invalid', 'u2@example.invalid'], ['u2@example.invalid']]);
     expect(store.count('DONE')).toBe(1);
     expect(store.rows[0]).toMatchObject({ mailDone: 1, mailsSent: 1, mailsFailed: 0 });
+  });
+
+  it('sends a waiting mail as it was planned while nobody has dropped out, also where an address has changed since', async () => {
+    fetchMock.mockResolvedValueOnce(down);
+    await run([digest(['u1', 'u2'])]);
+    store.directory.set('u1', 'ny@example.invalid');
+    await retry();
+    expect(bccs()[1]).toEqual(['u1@example.invalid', 'u2@example.invalid']);
   });
 
   it('sends a waiting mail about an unreported absence to nobody once the pupil is of age', async () => {

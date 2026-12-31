@@ -306,6 +306,20 @@ describe('NotificationDeliveryService and leave requests', () => {
       expect(messages.map((one) => [one.to, one.data.notificationId])).toEqual([['ExponentPushToken[u1xxxxxx]', hiddenId(OTHER_REQUEST, 'u1')]]);
     });
 
+    it.each([
+      ['first', REQUEST, OTHER_REQUEST],
+      ['last', OTHER_REQUEST, REQUEST],
+    ])('pushes nothing where the pupil of age is in the %s request and the other request is closed', async (_where, ofAge, closed) => {
+      fetchMock.mockImplementation(async () => {
+        store.hidden.add(hiddenId(ofAge, 'u1'));
+        store.closed.add(closed);
+        return { ok: true, status: 200 };
+      });
+      const reminder = { type: 'LEAVE_CONSENT_REMINDER' as const };
+      await run([notice(REQUEST, ['u1'], reminder), notice(OTHER_REQUEST, ['u1'], { ...reminder, email: undefined })]);
+      expect(expo.send).not.toHaveBeenCalled();
+    });
+
     it('keeps a push that covers two requests while one of them waits', async () => {
       fetchMock.mockImplementation(async () => {
         store.closed.add(REQUEST);

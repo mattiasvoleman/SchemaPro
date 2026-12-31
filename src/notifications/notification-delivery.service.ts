@@ -8,7 +8,7 @@ import { PrismaService } from '../database/prisma.service';
 import { errorName, JobRunner, type JobCounts } from '../jobs/job-runner';
 import { ExpoPushClient, type ExpoMessage } from './expo-push.client';
 import { OUTBOUND_STORE, OutboundQueue, QueueFullError, type NewNotice, type OutboundStore, type PlannedMail, type PlannedPush, type QueuedNotice, type StoredEntry } from './notification-queue';
-import { allHidden, askedRequestOf, guardianLeaveNotices, LEAVE_GUARDIAN_TYPES, namingTheSchool, openPushes, SCHOOL_NAMED_TYPES, schoolsToName, withoutClosed, withoutHidden } from './leave-delivery';
+import { allHidden, askedRequestOf, guardianLeaveNotices, LEAVE_GUARDIAN_TYPES, namingTheSchool, closedNotices, SCHOOL_NAMED_TYPES, schoolsToName, withoutClosed, withoutHidden } from './leave-delivery';
 import { retryDelayMs, sendMailPacket } from './notification-mail';
 import { addressesStillAllowed, guardianAbsenceNotices, isGuardianAbsence, pushesStillAllowed } from './of-age-delivery';
 import { RECIPIENT_CHUNK, type OutboxBatch, type OutboxSettled } from './notification-outbox';
@@ -544,7 +544,10 @@ export class NotificationDeliveryService implements OnModuleInit, OnModuleDestro
       const hidden = await hiddenNow();
       // How long the row has waited: an alarm is true for its ten minutes from when it was written, not from when it is sent (g479 L-4).
       const waited = Math.max(0, (Date.now() - row.createdAt.getTime()) / 1000);
-      const asked = pushesStillAllowed(row, openPushes(row, plan.push[j]!, await closedAmong(requests)), hidden);
+      // One question for both: a push stands while one of the notices it covers is neither held back nor about a request that no
+      // longer waits, and it names that one. Asked one after the other, each could count on the notice the other one stops.
+      const stopped = new Set([...hidden, ...closedNotices(row, await closedAmong(requests))]);
+      const asked = pushesStillAllowed(row, plan.push[j]!, stopped);
       const open = asked.filter((push) => !(push.y === 'CRISIS_ALARM' && waited >= URGENT_PUSH_TTL_SECONDS));
       // Counted as done and not as failed, and said here: an alarm that was left out is otherwise nowhere to be seen (no packet, no failure).
       if (open.length < asked.length) {

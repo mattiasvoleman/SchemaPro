@@ -10060,14 +10060,14 @@ Section 650o of `scripts/test/rls-owner-checks.sql`, `src/attendance/attendance.
 
 ### 75.1 The rule
 
-A mail or a push about a pupil's absence does not go to a guardian if the pupil is of age when it is sent, also when it was written before that day. It covers `ABSENCE_UNREPORTED` and the guardians' `ABSENCE_WATCH_DIGEST`. The digest is held back when **any** child it rests on is of age, since its text counts the children; the guardian still has the notice in the inbox and the page. Where one mail goes to several guardians, only those who may not have it are left out.
+A mail or a push about a pupil's absence does not go to a guardian if the pupil is of age when it is sent, also when it was written before that day. It covers `ABSENCE_UNREPORTED` and the guardians' `ABSENCE_WATCH_DIGEST`. The digest is held back when **any** child it rests on is of age, since its text counts the children; the guardian still has the notice in the inbox and the page. Where one mail goes to several guardians, only those who may not have it are left out. When somebody is left out, so is a guardian whose address has changed since the mail was planned: the old address cannot be tied to anyone who may have it.
 
 | Where | What holds it |
 | --- | --- |
 | Which notices are held back | `app.outbound_withheld_absence_notices`, a door of the delivery's job: a login is refused (OB403). |
 | When it is asked | When a queued row is planned and again before each packet (`src/notifications/of-age-delivery.ts`). |
 | What a digest rests on | `app.absence_watch_digest` writes the pupils in the guardian's notice (`meta.pupilIds`, the recipient's own children). What it answers the job with does not have them. |
-| An unreported absence | Judged by the pupil it names (`meta.studentId`), also when the guardian's link to that pupil has gone. |
+| An unreported absence | Judged by the pupil it names (`meta.studentId`), also when the guardian's link to that pupil has gone. A guardian who has lost that link and has another pupil of age is not sent it either. |
 | A notice that names no pupil | Held back from a guardian who has a pupil of age. |
 | A pupil who is deleted or pseudonymised | Leaves `meta.pupilIds` in the same transaction, by a trigger on `Users` (`app.notices_forget_pupils`). |
 

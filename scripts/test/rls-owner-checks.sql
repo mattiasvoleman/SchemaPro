@@ -10491,6 +10491,20 @@ BEGIN
   DELETE FROM "Users" WHERE id = p1;
   EXECUTE format(named, a) INTO got;
   PERFORM pg_temp.ut_expect('680o a deleted pupil is named by no notice', got, 'admin:- g1:[] g2:[] g4:[]');
+
+  -- 7. Two pupils in one statement, as a removal of several people and a batch of the gallring do.
+  WITH two AS (
+    INSERT INTO "Users" ("schoolId", email, "firstName", "lastName", role, "authId", "isActive", "updatedAt")
+    SELECT a, 'rls-680-' || v.n || '@example.invalid', 'O', v.n, 'STUDENT', gen_random_uuid(), true, now() FROM (VALUES ('p3'), ('p4'), ('p5'), ('p6')) v(n)
+    RETURNING id, "lastName" AS n
+  )
+  UPDATE "Notifications" nt SET meta = jsonb_set(nt.meta, '{pupilIds}',
+           (SELECT jsonb_agg(two.id ORDER BY two.n) FROM two WHERE two.n = ANY (CASE WHEN nt."userId" = g1 THEN ARRAY['p3', 'p4'] ELSE ARRAY['p5', 'p6'] END)))
+   WHERE nt."schoolId" = a AND nt.type = 'ABSENCE_WATCH_DIGEST' AND NOT nt.meta ? 'tag' AND nt."userId" IN (g1, g2);
+  DELETE FROM "Users" WHERE "schoolId" = a AND "lastName" IN ('p3', 'p4');
+  UPDATE "Users" SET "pseudonymisedAt" = now(), "isActive" = false, "updatedAt" = now() WHERE "schoolId" = a AND "lastName" IN ('p5', 'p6');
+  EXECUTE format(named, a) INTO got;
+  PERFORM pg_temp.ut_expect('680o two pupils in one statement both leave what is named', got, 'admin:- g1:[] g2:[] g4:[]');
   RAISE NOTICE 'ut 680o: % checks', current_setting('ut.checks');
 END $$;
 ROLLBACK;
