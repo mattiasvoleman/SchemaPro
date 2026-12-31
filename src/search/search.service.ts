@@ -1,5 +1,5 @@
 import { Injectable } from '@nestjs/common';
-import type { StudentGroupKind, UserRole } from '@prisma/client';
+import type { Prisma, StudentGroupKind, UserRole } from '@prisma/client';
 import { recordRead } from '../access-log/access-log';
 import type { AuthenticatedUser } from '../auth/interfaces/authenticated-user.interface';
 import { requireSchoolId } from '../common/utils/request-context';
@@ -30,6 +30,18 @@ export interface SearchView {
   more: boolean;
 }
 
+const SWEDISH = new Intl.Collator('sv', { numeric: true });
+
+/** The name typed whole first, then the names that begin with it, then the rest, each in Swedish order with 2 before 10: "Sal 1" is shown where six rooms hold "Sal" and "1". */
+function ranked<T extends { id: string; name: string }>(rows: T[], asked: string): T[] {
+  const key = asked.toLocaleLowerCase('sv');
+  const rank = (name: string): number => {
+    const found = name.toLocaleLowerCase('sv');
+    return found === key ? 0 : found.startsWith(key) ? 1 : 2;
+  };
+  return [...rows].sort((a, b) => rank(a.name) - rank(b.name) || SWEDISH.compare(a.name, b.name) || (a.id < b.id ? -1 : 1));
+}
+
 /**
  * Sök: the active year's classes and teaching groups, the rooms and the people whose names match every word typed, as the lists' own search boxes do (each word somewhere, in any
  * field, case aside and å, ä, ö as letters of their own). A search and not a list, so that the läslogg names the hits (PEOPLE) and not the whole school.
@@ -41,38 +53,52 @@ export class SearchService {
   async search(text: string, user: AuthenticatedUser): Promise<SearchView> {
     const schoolId = requireSchoolId(user);
     // Every word, however many: one left out would answer people the reader did not ask for. The text is at most a hundred characters (search.dto.ts).
-    const words = text.split(/\s+/).filter((word) => word.length > 0);
-    const has = (word: string) => ({ contains: word, mode: 'insensitive' as const });
+    // A word typed twice asks for nothing more, and fifty of the same cost the database fifty conditions each.
+    const words = [...new Map(text.split(/\s+/).filter((word) => word.length > 0).map((word) => [word.toLowerCase(), word])).values()];
+    // Prisma writes `contains` with mode 'insensitive' as ILIKE and hands the text over as it is, so `%`, `_` and `\` are escaped here: "%%" is not a search for everyone.
+    const has = (word: string) => ({ contains: word.replace(/[\\%_]/g, '\\$&'), mode: 'insensitive' as const });
     const named = words.map((word) => ({ name: has(word) }));
+    const asked = text.split(/\s+/).filter((word) => word.length > 0).join(' ');
+    const starts = (word: string) => ({ startsWith: has(word).contains, mode: 'insensitive' as const });
+    // The three rounds people are asked in: every word the start of a name or the class, then anywhere in them, then in the e-mail address too.
+    const rounds = ([[starts, false], [has, false], [has, true]] as const).map(([match, address]) =>
+      words.map((word) => ({
+        OR: [{ firstName: match(word) }, { lastName: match(word) }, ...(address ? [{ email: match(word) }] : []), { studentGroup: { name: match(word) } }],
+      })),
+    );
     return this.prisma.withRls(user, async (tx) => {
       const year = await tx.academicYear.findFirst({ where: { schoolId, isActive: true }, select: { id: true } });
+      // All that match, then ranked: a school has some hundreds of each, and the database's order cuts the name typed whole off the end.
       const groups = year
-        ? await tx.studentGroup.findMany({
-            where: { schoolId, academicYearId: year.id, AND: named },
-            select: { id: true, name: true, kind: true },
-            orderBy: [{ name: 'asc' }, { id: 'asc' }],
-            take: SEARCH_PLACES + 1,
-          })
+        ? ranked(await tx.studentGroup.findMany({ where: { schoolId, academicYearId: year.id, AND: named }, select: { id: true, name: true, kind: true } }), asked)
         : [];
-      const rooms = await tx.room.findMany({ where: { schoolId, AND: named }, select: { id: true, name: true }, orderBy: [{ name: 'asc' }, { id: 'asc' }], take: SEARCH_PLACES + 1 });
+      const rooms = ranked(await tx.room.findMany({ where: { schoolId, AND: named }, select: { id: true, name: true } }), asked);
       const left = SEARCH_LIMIT - Math.min(groups.length, SEARCH_PLACES) - Math.min(rooms.length, SEARCH_PLACES);
-      const people = await tx.user.findMany({
-        where: {
-          schoolId,
-          AND: words.map((word) => ({
-            OR: [{ firstName: has(word) }, { lastName: has(word) }, { email: has(word) }, { studentGroup: { name: has(word) } }],
-          })),
-        },
-        select: { id: true, role: true, firstName: true, lastName: true, isActive: true, teaches: true, studentGroupId: true, studentGroup: { select: { name: true } } },
-        orderBy: [{ isActive: 'desc' }, { lastName: 'asc' }, { firstName: 'asc' }, { id: 'asc' }],
-        take: left + 1,
-      });
+      const found = (where: Prisma.UserWhereInput, take: number) =>
+        tx.user.findMany({
+          where,
+          select: { id: true, role: true, firstName: true, lastName: true, isActive: true, teaches: true, studentGroupId: true, studentGroup: { select: { name: true, academicYearId: true } } },
+          orderBy: [{ isActive: 'desc' }, { lastName: 'asc' }, { firstName: 'asc' }, { id: 'asc' }],
+          take,
+        });
+      // Each round fills the places the ones before left. In one alphabetical list "Ström" stands after every Bergström, and the address holds the school's or the town's name,
+      // which is often a surname too (@bergaskolan, @stockholm): a search for Berg would answer the school from A.
+      const people: Awaited<ReturnType<typeof found>> = [];
+      for (const round of rounds) {
+        if (people.length > left) break;
+        people.push(...(await found({ schoolId, id: { notIn: people.map((person) => person.id) }, AND: round }, left + 1 - people.length)));
+      }
       const answered = people.slice(0, left);
       await recordRead(tx, 'PEOPLE', answered.map((person) => person.id), user.channel);
       return {
         groups: groups.slice(0, SEARCH_PLACES),
         rooms: rooms.slice(0, SEARCH_PLACES),
-        people: answered.map(({ studentGroupId, studentGroup, ...person }) => ({ ...person, classId: studentGroupId, className: studentGroup?.name ?? null })),
+        // The grundschema shows the active year: a pupil who left keeps last year's class, whose name is said and which no link opens.
+        people: answered.map(({ studentGroupId, studentGroup, ...person }) => ({
+          ...person,
+          classId: studentGroup && studentGroup.academicYearId === year?.id ? studentGroupId : null,
+          className: studentGroup?.name ?? null,
+        })),
         more: groups.length > SEARCH_PLACES || rooms.length > SEARCH_PLACES || people.length > left,
       };
     });

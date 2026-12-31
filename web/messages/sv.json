@@ -1011,6 +1011,7 @@
     "more": "Det finns fler träffar. Skriv fler ord, till exempel ett namn, för att begränsa.",
     "failed": "Sökningen gick inte att göra",
     "failedHint": "Försök igen.",
+    "short": "Skriv minst två tecken.",
     "groups": "Klasser och grupper",
     "rooms": "Salar",
     "people": "Personer",

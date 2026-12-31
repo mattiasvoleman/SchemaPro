@@ -1011,6 +1011,7 @@
     "more": "There are more hits. Type more words, such as a name, to narrow them.",
     "failed": "The search could not be done",
     "failedHint": "Try again.",
+    "short": "Type at least two characters.",
     "groups": "Classes and groups",
     "rooms": "Rooms",
     "people": "People",

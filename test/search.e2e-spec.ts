@@ -35,7 +35,7 @@ describe('search (e2e)', () => {
 
   it("answers the huvudman's reader, and hands the hits to the läslogg as their other reads are (the database names the reader)", async () => {
     const pupil = { id: '88888888-8888-4888-8888-888888888888', role: 'STUDENT', firstName: 'Alma', lastName: 'Ek', isActive: true, teaches: false, studentGroupId: null, studentGroup: null };
-    harness.tx['user']!['findMany']!.mockResolvedValue([pupil]);
+    harness.tx['user']!['findMany']!.mockResolvedValueOnce([pupil]);
     const reader = asUser({
       userId: undefined,
       adminProfile: 'LASARE',
@@ -56,5 +56,13 @@ describe('search (e2e)', () => {
       await request(http()).post(path).set('x-test-user', admin).send(body).expect(400);
     }
     await request(http()).post(path).set('x-test-user', admin).send({ text: 'a'.repeat(100) }).expect(200);
+  });
+
+  it('asks for a composed "å" whichever way it was written', async () => {
+    harness.tx['room']!['findMany']!.mockClear();
+
+    await request(http()).post(path).set('x-test-user', asUser({ adminProfile: 'FULL' } as never)).send({ text: 'Åsa'.normalize('NFD') }).expect(200);
+
+    expect(harness.tx['room']!['findMany']!.mock.calls[0]![0].where.AND).toEqual([{ name: { contains: 'Åsa'.normalize('NFC'), mode: 'insensitive' } }]);
   });
 });

@@ -6098,6 +6098,13 @@ async function runChecks(
         )
       ).rows.map((row) => row.ids);
       assert.deepEqual(recorded, [pupils]);
+      // What ILIKE reads as a pattern is a letter like any other here, both ways: it finds the name that holds it and nothing that only the pattern would reach.
+      await owner.query(`INSERT INTO "Rooms" (id, "schoolId", name, "updatedAt") VALUES (gen_random_uuid(), $1, $2, now())`, [budget.schoolId, `${MARKER} A_1 100% \\b`]);
+      for (const text of ['a_1 100%', '\\b']) assert.deepEqual((await search.search(text, budget.admin)).rooms.map((room) => room.name), [`${MARKER} A_1 100% \\b`], text);
+      for (const text of ['%%', `${MARKER.slice(0, -1)}_`, `${MARKER.slice(0, 2)}%7a`]) {
+        const none = await search.search(text, budget.admin);
+        assert.deepEqual([none.groups, none.rooms, none.people], [[], [], []], text);
+      }
     } finally {
       await owner.query(`DELETE FROM "Schools" WHERE slug = $1 || '-budget'`, [MARKER]);
     }
