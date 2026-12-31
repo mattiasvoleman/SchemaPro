@@ -445,6 +445,16 @@ export async function examChecks(owner: Client, api: PrismaService, marker: stri
       );
     });
 
+    // The list asks the database for the write right of its pairs in one statement, which only a list with a task in it sends.
+    await check('(pv-c3) Kommande asks the write right of the list’s pairs in one call: the teacher of the class’s subject changes the task, the class’s teacher of another does not', async () => {
+      const made = await kommande.create({ groupId: k7a, subjectId: svenska, kind: 'EXAM', title: 'Glosor', dueDate: friday }, anna);
+      const right = async (user: AuthenticatedUser) =>
+        (await kommande.list({ from: monday, to: friday }, user)).items.filter((item) => item.id === made.task.id).map((item) => item.mayEdit);
+      assert.deepEqual([await right(anna), await right(bo), await right(admin)], [[true], [false], [true]]);
+      await assert.rejects(kommande.remove(made.task.id, bo), (error: unknown) => (error as { status?: number }).status === 403);
+      await kommande.remove(made.task.id, anna);
+    });
+
     await check('(pv-d) delivered time keeps one definition: the replacement is no pupil’s timplan, it is the invigilators’ held time, the cancelled lessons are bortfall', async () => {
       const place = proposed.placed[0];
       const asOf = new Date(Date.now() + 40 * 86_400_000);
