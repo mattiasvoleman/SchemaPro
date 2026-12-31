@@ -1328,11 +1328,26 @@ describe('the Gruppe field as a week pattern (CHOICE 9)', () => {
  */
 const BOUND_MS = 1500;
 
+/**
+ * The least of up to three measurements: one is enough when it is under the bound.
+ * The process's CPU time also counts what its other threads did meanwhile, and a
+ * collection of a test worker's whole heap can cost more than the reader (a case of
+ * 0.3 s read 1.5 s in CI, twice on 2026-12-31). That falls on one measurement; a
+ * reader that has become slow is slow in all three, so the bound itself stands.
+ */
 function cpuMillis<T>(body: () => T): { result: T; ms: number } {
-  const before = process.cpuUsage();
-  const result = body();
-  const used = process.cpuUsage(before);
-  return { result, ms: (used.user + used.system) / 1000 };
+  const measure = (): { result: T; ms: number } => {
+    const before = process.cpuUsage();
+    const result = body();
+    const used = process.cpuUsage(before);
+    return { result, ms: (used.user + used.system) / 1000 };
+  };
+  let least = measure();
+  for (let again = 0; again < 2 && least.ms >= timeBound(BOUND_MS); again += 1) {
+    const next = measure();
+    if (next.ms < least.ms) least = next;
+  }
+  return least;
 }
 
 describe('what a stranger’s file may cost', () => {
