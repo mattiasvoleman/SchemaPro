@@ -404,6 +404,41 @@ async function main(): Promise<void> {
       assert.ok((await run(w)) > 0, 'a new test on the last day');
     });
 
+    await check('(cm-j) a new clock alone is told, an inactive guardian is not, and a level group keeps its pupil from the group that replaces the subject', async () => {
+      const w = await world('nere', random(7007), { pupils: 4, guardians: 4 });
+      const [, b, , replacing, level] = w.groups as [string, string, string, string, string];
+      const [first, second, , fourth] = w.pupils as [Pupil, Pupil, Pupil, Pupil];
+      await q(`DELETE FROM "PupilAdultDates" WHERE "schoolId" = $1`, [w.school]);
+      for (const pupil of w.pupils) pupil.adult = false;
+      // Only the first pupil is in another group: in the one that replaces the first subject, and in the level group.
+      await q(`DELETE FROM "StudentGroupMembers" WHERE "schoolId" = $1`, [w.school]);
+      for (const g of [replacing, level]) await insert('StudentGroupMembers', { schoolId: w.school, studentGroupId: g, studentId: first.id });
+      // The first guardian is inactive, and the second has the first pupil too.
+      const [gone, other] = w.guardians as [World['guardians'][number], World['guardians'][number]];
+      await q(`UPDATE "Users" SET "isActive" = false WHERE id = $1`, [gone.id]);
+      if (!other.children.includes(first.id)) {
+        await insert('GuardianStudents', { schoolId: w.school, guardianId: other.id, studentId: first.id });
+        other.children.push(first.id);
+      }
+      // A laid exam of 7B in a subject nobody replaces.
+      const sat = await exam(w, random(7008));
+      await q(`UPDATE "Exams" SET "subjectId" = $2 WHERE id = $1`, [sat, w.subjects[1]]);
+      await q(`UPDATE "ScheduleActivities" SET "replacementSubjectId" = $2 WHERE id = (SELECT "activityId" FROM "Exams" WHERE id = $1)`, [sat, w.subjects[1]]);
+      await q(`DELETE FROM "ExamGroups" WHERE "examId" = $1`, [sat]);
+      await q(`INSERT INTO "ExamGroups" ("examId", "studentGroupId", "schoolId") VALUES ($1, $2, $3)`, [sat, b, w.school]);
+      await q(`UPDATE "RoomBookings" SET "startsAt" = $2, "endsAt" = $3 WHERE id IN (SELECT "bookingId" FROM "ExamSittings" WHERE "examId" = $1)`, [
+        sat, `${plus(w.today, 10)}T08:00:00Z`, `${plus(w.today, 10)}T09:00:00Z`,
+      ]);
+      await run(w);
+      await nextDay(w);
+      await q(`UPDATE "RoomBookings" SET "startsAt" = "startsAt" + interval '1 hour', "endsAt" = "endsAt" + interval '1 hour' WHERE id IN (SELECT "bookingId" FROM "ExamSittings" WHERE "examId" = $1)`, [sat]);
+      await insert('ComingTasks', { schoolId: w.school, academicYearId: w.year, studentGroupId: level, subjectId: w.subjects[0]!, kind: 'EXAM', title: 'Prov', dueDate: plus(w.today, 10) });
+      await run(w);
+      const told = [first.id, second.id, fourth.id];
+      const guardians = w.guardians.filter((g) => g.id !== gone.id && g.children.some((child) => told.includes(child))).map((g) => g.id);
+      assert.deepEqual(await take(w), [...told, ...guardians].sort());
+    });
+
     await check('(cm-h) a run older than 60 days is removed by the next one', async () => {
       const { w } = await small('stada', 7005);
       await run(w);

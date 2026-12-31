@@ -42,11 +42,13 @@ export function DailyDigestCard() {
   };
 
   return (
-    <SectionCard id="coming-digest" title={t("digestTitle")} description={t("digestDescription")}>
+    // The long Swedish words are broken where their line ends: at 320 px with large text they ran out of the card.
+    <SectionCard id="coming-digest" title={t("digestTitle")} description={t("digestDescription")} descriptionClassName="hyphens-auto text-muted-foreground [overflow-wrap:anywhere]">
       <form className="flex flex-wrap items-center gap-3" onSubmit={submit}>
-        <label className="flex min-h-9 items-center gap-2 text-sm">
-          <input type="checkbox" className="size-4" checked={value} disabled={!decides} onChange={(event) => setTicked(event.target.checked)} />
-          {t("digestField")}
+        <label className="flex min-h-9 min-w-0 items-center gap-2 text-sm">
+          {/* Locked while the answer is awaited: a tick made meanwhile would be dropped when it came. */}
+          <input type="checkbox" className="size-4 shrink-0" checked={value} disabled={!decides || save.isPending} onChange={(event) => setTicked(event.target.checked)} />
+          <span className="min-w-0 hyphens-auto [overflow-wrap:anywhere]">{t("digestField")}</span>
         </label>
         <Button type="submit" data-writes="DECIDES" disabled={!decides || value === dailyDigest || save.isPending}>
           {tCommon("save")}

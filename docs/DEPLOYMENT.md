@@ -10080,6 +10080,8 @@ It is off until rektor or a full administrator turns it on (*Kommande*, at the b
 
 A push to whoever has a registered device (push turned on in the app), an e-mail to the address of whoever has none, also one who has the app with push off; never both to one person. With push off for the whole server (`PUSH_NOTIFICATIONS=off`, the default, §8) the e-mail goes to everybody. The notice is always in the app, and each person can turn it off outside the app, which stops both.
 
+A phone whose notifications are switched off in its settings is taken off the register when the app next starts or comes to the front, so that its person is mailed from then on. A device Expo answers for as gone gets nothing that day, and its person is mailed from the next notice.
+
 ### 74.2 How it decides
 
 `app.coming_digest(school, today)` keeps the school's coming items as they stood at its last run (`ComingDigestItems`: kind, id, subject, groups, date, clock, struck; no title, text or person) and compares them with what stands now, in one statement with the notices and the new picture. A pupil's groups are asked as they are at this run for both the old and the new item, so a change of class alone tells nobody. Whether a pupil has come of age is asked at the run, not again when the notice is handed over.
@@ -10090,15 +10092,20 @@ The family's list stays the truth. The summary does not follow the lessons a pup
 - a pupil moved to or off the lesson for a day;
 - the class the pupil had when the lesson was held: the summary asks the class they have now.
 
+Two more limits:
+
+- the items of a group that is removed leave the list with no notice, since its memberships go with it;
+- an item made again under a new id with the same contents (a booked exam removed and put back, a group replaced by a new one that the homework and tasks move to) is told once, though the list looks the same.
+
 ### 74.3 Migrate before merging
 
-`20270425090000_kommandes_sammanfattning_ar_en_notistyp` adds the notice type. `20270425100000_kommandes_dagliga_sammanfattning` adds the column `ComingTaskSettings.dailyDigest` (false), the two tables, the job's two functions and a trigger on the settings that drops the picture when the school turns the summary on or off; it waits at most 30 s for `Schools` and `ComingTaskSettings` and changes nothing if they are not free. Run both **before** the pull request is merged: the new API reads the column, and without it the school's Kommande settings and the job fail. The API before it does not know the column or the type and keeps working.
+`20270425090000_kommandes_sammanfattning_ar_en_notistyp` adds the notice type. `20270425100000_kommandes_dagliga_sammanfattning` adds the column `ComingTaskSettings.dailyDigest` (false), the two tables, the job's two functions and a trigger on the settings that drops the picture when the school turns the summary on or off; it waits at most 30 s for `Schools` and `ComingTaskSettings` and changes nothing if they are not free. It is then recorded as failed (P3018): run `prisma migrate resolve --rolled-back 20270425100000_kommandes_dagliga_sammanfattning` and then `prisma migrate deploy` again. Run both **before** the pull request is merged: the new API reads the column, and without it the school's Kommande settings and the job fail. The API before it does not know the column or the type and keeps working.
 
 The job runs with the API (`COMING_DIGEST_BACKGROUND=off` stops it). It reads every coming item of the school once a day and writes one notice to each person told. A school's rows of its runs (`ComingDigests`: the day, the time and two counts) older than 60 days are removed by the next run.
 
 ### 74.4 Rollback
 
-Turn it off per school, or set `COMING_DIGEST_BACKGROUND=off`. Reverting the deploy leaves the column, the tables and the type in place, and the older API reads none of them. The older API cannot name a notice of this type: delete the rows it shows as unknown with `DELETE FROM "Notifications" WHERE "type" = 'COMING_DIGEST'` if they are a nuisance.
+Turn it off per school, or set `COMING_DIGEST_BACKGROUND=off`. Reverting the deploy leaves the column, the tables and the type in place. The older API reads neither the column nor the tables, but its notification settings fail for a person who has turned this type off, since its client does not know the value: delete those rows with `DELETE FROM "NotificationOptOuts" WHERE "type" = 'COMING_DIGEST'`. The notices already written are shown by the older web and app as a general notice; `DELETE FROM "Notifications" WHERE "type" = 'COMING_DIGEST'` removes them.
 
 ### 74.5 Tests
 

@@ -61,6 +61,18 @@ describe("the daily summary", () => {
     expect(await box()).toBeChecked();
   });
 
+  it("locks the box while the save is awaited: a tick made meanwhile would be dropped", async () => {
+    const user = userEvent.setup();
+    let answer!: (saved: unknown) => void;
+    put.mockReturnValue(new Promise((resolve) => (answer = resolve)));
+    renderCard();
+    await user.click(await box());
+    await user.click(screen.getByRole("button", { name: "Spara" }));
+    expect(await box()).toBeDisabled();
+    answer({ weeklyLimit: 3, dailyDigest: true });
+    await vi.waitFor(async () => expect(await box()).toBeEnabled());
+  });
+
   it("shows a school that has it on, and saves turning it off", async () => {
     get.mockResolvedValue({ weeklyLimit: null, dailyDigest: true });
     const user = userEvent.setup();
