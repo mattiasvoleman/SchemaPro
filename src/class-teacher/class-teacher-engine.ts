@@ -494,7 +494,7 @@ export class ClassTeacherEngine {
       ? await scope.reconcilableOf(tx, change.masterLessonId)
       : await tx.calendarLesson.findMany({
           where: reconcilableLessons(change.masterLessonId),
-          select: { id: true, date: true, movedFromDate: true, movedFromStartsAt: true, movedFromEndsAt: true, _count: { select: { lessonLogs: true } } },
+          select: { id: true, date: true, startsAt: true, movedFromDate: true, movedFromStartsAt: true, movedFromEndsAt: true, _count: { select: { lessonLogs: true } } },
         });
     if (rows.length === 0) return null;
     const timezone = scope ? await scope.timezone(tx, change.schoolId) : await schoolTimezone(tx, change.schoolId);

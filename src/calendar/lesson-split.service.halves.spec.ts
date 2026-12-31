@@ -110,7 +110,9 @@ const selected = (row: object, select: Record<string, unknown>): object =>
   );
 
 /** The days a statement on a lesson's rows may name after the lesson: any other condition makes it a statement the school does not know. */
-const DAYS = String.raw`( AND c\."date" >= \?::date)?( AND c\."date" <= \?::date)?`;
+/** The day that governs a row (moved-from.ts, PART_DAY), as the statements spell it. */
+const PART = String.raw`\(CASE WHEN c\."movedFromDate" >= \(SELECT app\.school_today\(\)\) THEN c\."movedFromDate" ELSE c\."date" END\)`;
+const DAYS = String.raw`( AND ${PART} >= \?::date)?( AND ${PART} <= \?::date)?`;
 const HOLDS_ROWS = new RegExp(String.raw`^SELECT c\."id" FROM "CalendarLessons" c WHERE c\."masterLessonId" = \?::uuid${DAYS} ORDER BY c\."id" FOR UPDATE OF c$`);
 const MOVES_ROWS = new RegExp(String.raw`^UPDATE "CalendarLessons" c SET "masterLessonId" = \?::uuid, "updatedAt" = \?::timestamptz WHERE c\."masterLessonId" = \?::uuid${DAYS}$`);
 
@@ -189,8 +191,8 @@ class School {
   /** The rows a statement on a lesson's rows is about: those of the lesson, in the days it names. */
   private rowsOf(text: string, [from, ...days]: readonly unknown[]): School['rows'] {
     const bounds = [...days] as string[];
-    const first = text.includes('c."date" >= ?') ? bounds.shift()! : '0000';
-    const last = text.includes('c."date" <= ?') ? bounds.shift()! : '9999';
+    const first = text.includes('c."date" END) >= ?') ? bounds.shift()! : '0000';
+    const last = text.includes('c."date" END) <= ?') ? bounds.shift()! : '9999';
     return this.rows.filter((row) => row.lesson === from && row.date >= first && row.date <= last);
   }
 

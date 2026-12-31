@@ -1,17 +1,20 @@
 import { Prisma, type PrismaClient } from '@prisma/client';
 import {
   addFollow,
+  followsFrom,
   followsNothing,
   keptTeachersJson,
   keptTeachersOf,
   NOBODY_AWAY,
   teacherFollow,
   writeCollectedTeachers,
+  type LessonTeachers,
   type TeacherRow,
   type TeacherWrites,
 } from '../calendar/lesson-teacher-rows';
 import { keptOffRows } from '../cover/cover-decisions';
 import { lessonTeachersNow } from './lesson-teachers-now';
+import { originTemplates } from './published-templates';
 
 /**
  * A PASS THAT IS RELEASED FOLLOWS ITS LESSON.
@@ -28,6 +31,8 @@ interface PassRow {
   id: string;
   schoolId: string;
   date: Date;
+  /** The day the pass was moved from, where it was moved: while that day is ahead, its publication says who the pass's teachers are (partDayOf). */
+  movedFromDate?: Date | null;
   masterLessonId: string | null;
   academicYearId: string;
   kept: unknown;
@@ -38,7 +43,7 @@ interface PassRow {
 /** The passes among these that follow their lesson (neither cancelled nor with a vikarie), as a SELECT. */
 function followingSql(lessonIds: readonly string[], only: Prisma.Sql = Prisma.empty): Prisma.Sql {
   return Prisma.sql`
-      SELECT c."id", c."schoolId", c."date", c."masterLessonId", g."academicYearId", c."teachersWhenLeft" AS "kept",
+      SELECT c."id", c."schoolId", c."date", c."movedFromDate", c."masterLessonId", g."academicYearId", c."teachersWhenLeft" AS "kept",
              (c."startsAt" > ${new Date().toISOString()}::timestamptz AND NOT EXISTS (SELECT 1 FROM "AttendanceRecords" a WHERE a."calendarLessonId" = c."id")) AS "open"
         FROM "CalendarLessons" c
         JOIN "StudentGroups" g ON g."id" = c."studentGroupId"
@@ -77,19 +82,43 @@ export async function rememberLessonTeachers(tx: PrismaClient, lessonIds: readon
           FROM "direct" d
          WHERE c."id" = d."id" AND c."teachersWhenLeft" IS DISTINCT FROM d."kept"
       )
-      SELECT "id", "schoolId", "date", "masterLessonId", "academicYearId", "kept", "open" FROM "following" WHERE "mode" = 'DRAFT'
+      SELECT "id", "schoolId", "date", "movedFromDate", "masterLessonId", "academicYearId", "kept", "open" FROM "following" WHERE "mode" = 'DRAFT'
     `)) ?? [];
   if (rows.length === 0) return;
   const now = await lessonTeachersNow(tx, rows);
+  const from = await teachersOfOrigin(tx, rows);
   const kept = rows.map((row) => {
     const lesson = now.get(row.id);
-    return lesson ? keptTeachersJson(lesson) : null;
+    const origin = from.get(row.id);
+    return lesson ? keptTeachersJson(origin ? followsFrom(origin.has, lesson, origin.was) : lesson) : null;
   });
   await tx.$executeRaw(Prisma.sql`
     UPDATE "CalendarLessons" c SET "teachersWhenLeft" = v."kept"::jsonb, "updatedAt" = ${new Date().toISOString()}::timestamptz
       FROM unnest(${rows.map((row) => row.id)}::uuid[], ${kept}::text[]) AS v("id", "kept")
      WHERE c."id" = v."id" AND c."teachersWhenLeft" IS DISTINCT FROM v."kept"::jsonb
   `);
+}
+
+/**
+ * For the passes moved from a day that has passed: what that day's part was published with, and whom the pass has. A pass left with those teachers follows the lesson from them (F9,
+ * followsFrom), so they are what is kept of it.
+ */
+async function teachersOfOrigin(tx: PrismaClient, rows: readonly PassRow[]): Promise<Map<string, { was: LessonTeachers; has: TeacherRow[] }>> {
+  const out = new Map<string, { was: LessonTeachers; has: TeacherRow[] }>();
+  const moved = rows.filter((row) => row.movedFromDate);
+  for (const academicYearId of new Set(moved.map((row) => row.academicYearId))) {
+    const of = moved.filter((row) => row.academicYearId === academicYearId);
+    for (const [id, template] of await originTemplates(tx, of[0]!.schoolId, academicYearId, of)) {
+      out.set(id, { was: { teacherId: template.teacherId ?? null, coTeacherId: template.coTeacherId ?? null }, has: [] });
+    }
+  }
+  if (out.size === 0) return out;
+  const assigned =
+    (await tx.$queryRaw<Array<TeacherRow & { calendarLessonId: string }>>(Prisma.sql`
+      SELECT "calendarLessonId", "teacherId", "role" FROM "CalendarLessonTeachers" WHERE "calendarLessonId" = ANY(${[...out.keys()]}::uuid[])
+    `)) ?? [];
+  for (const { calendarLessonId, ...teacher } of assigned) out.get(calendarLessonId)?.has.push(teacher);
+  return out;
 }
 
 export interface Released {

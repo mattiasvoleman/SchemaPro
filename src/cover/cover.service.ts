@@ -26,7 +26,7 @@ import { planHeldUndo, type HeldUndoInput } from './held-undo';
 import { planUnkeptUndo } from './unkept-undo';
 import { undoInputs } from './undo-inputs';
 import { publishedTemplates } from '../publication/cancellation-core';
-import { outsideTheLessonsDates } from '../publication/lesson-teachers-now';
+import { outsideTheLesson } from '../publication/published-templates';
 import type { StaffingWarning } from '../staffing/staffing-checks';
 import {
   pairsStatement,
@@ -954,7 +954,7 @@ export class CoverService {
 
   /**
    * Who the grundschema says has a calendar row's lesson now, as published for
-   * the row's date: Direkt the lesson itself, Utkast the snapshot. Null for a
+   * the part of the year that governs the row (partDayOf): Direkt the lesson itself, Utkast the snapshot. Null for a
    * row that is no lesson of the grundschema's (an exam, an activity, a lesson
    * the draft has taken away and not published).
    */
@@ -965,18 +965,18 @@ export class CoverService {
   ): Promise<{ now: Taught | null; kept: Taught | null; outside: boolean }> {
     const row = await tx.calendarLesson.findUnique({
       where: { id: lesson.id },
-      select: { masterLessonId: true, teachersWhenLeft: true, studentGroup: { select: { academicYearId: true } } },
+      select: { masterLessonId: true, movedFromDate: true, teachersWhenLeft: true, studentGroup: { select: { academicYearId: true } } },
     });
     const kept = keptTeachersOf(row?.teachersWhenLeft);
     if (!row?.masterLessonId) return { now: null, kept, outside: false };
     const templates = await publishedTemplates(tx, schoolId, row.studentGroup.academicYearId, [
-      { id: lesson.id, date: lesson.date, masterLessonId: row.masterLessonId },
+      { id: lesson.id, date: lesson.date, movedFromDate: row.movedFromDate, masterLessonId: row.masterLessonId },
     ]);
     const template = templates.get(lesson.id);
     if (!template) return { now: null, kept, outside: false };
     const teacherId = template.teacherId ?? null;
     const now = { teacherId, coTeacherId: coTeacherOf({ teacherId, coTeacherId: template.coTeacherId ?? null }) ?? null };
-    return { now, kept, outside: outsideTheLessonsDates(template, lesson.date) };
+    return { now, kept, outside: outsideTheLesson(template, lesson.date) };
   }
 
   /**

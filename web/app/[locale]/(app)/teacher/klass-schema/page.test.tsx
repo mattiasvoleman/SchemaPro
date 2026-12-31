@@ -770,7 +770,7 @@ describe("the list of drafts", () => {
     [
       "clashes",
       { state: "CONFLICT", conflicts: [{ kind: "TEACHER", other: { className: "3B", subjectName: "Svenska", day: 3, start: "10:00", end: "11:00" } }, { kind: "BREAK" }] },
-      ["Utkastet krockar i schemat", "Läraren har en annan lektion då: 3B, Svenska, Onsdag 10:00–11:00", "Tiden ligger i en rast eller ett lov"],
+      ["Utkastet krockar i schemat", "Läraren har en annan lektion då: 3B, Svenska, Onsdag 10:00–11:00", "Tiden ligger i ett lov eller en stängning"],
     ],
     [
       "breaks the board's rules, which name no lesson",

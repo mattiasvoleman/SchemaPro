@@ -12,6 +12,7 @@ import { PrismaService } from '../database/prisma.service';
 import { claimYearPublication } from '../publication/publish-mode';
 import { teacherHandoverRunning, yearHasRunningHandover } from '../teacher-handover/teacher-handover.running';
 import { runsOn } from './lesson-recurrence';
+import { takesOf } from './moved-from';
 import {
   breakCoversGroup as breakCoversGrade,
   breakDaysOf,
@@ -282,11 +283,10 @@ export class CalendarService {
         masterLessonId: { in: masterLessons.map((lesson) => lesson.id) },
         date: { gte: parseUtcDate(fromDate), lte: parseUtcDate(toDate) },
       },
-      select: { masterLessonId: true, date: true },
+      select: { masterLessonId: true, date: true, movedFromDate: true, startsAt: true, status: true },
     });
-    const existingKeys = new Set(
-      existing.map((row) => `${row.masterLessonId}:${toDateString(row.date)}`),
-    );
+    // A row takes its own day (takesOf): one moved in from another week is not this day’s lesson, and stands in its way only at the very time it is held.
+    const existingKeys = new Set(existing.flatMap((row) => takesOf(row).map((key) => `${row.masterLessonId}:${key}`)));
     // A lesson moved for its date is that week's lesson still (movedFromDate, moved-from.ts): neither the day it was moved from nor the day its lesson of the grundschema has in that week, which
     // may be another one since (movedRowUnder leaves the row where the new place has begun), gets a second one. Read a week wider, since the two days may lie on each side of the window's ends.
     const movedAway = await tx.$queryRaw<Array<{ masterLessonId: string; date: string }>>(Prisma.sql`
@@ -614,7 +614,7 @@ export class CalendarService {
 
         // First, always: an already-materialised row may carry attendance,
         // and rewriting it would rewrite what happened.
-        if (existingKeys.has(`${template.id}:${date}`)) {
+        if (existingKeys.has(`${template.id}:${date}`) || existingKeys.has(`${template.id}:${instantOf(date, timeToString(template.startTime)).toISOString()}`)) {
           skipped++;
           continue;
         }

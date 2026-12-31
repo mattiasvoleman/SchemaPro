@@ -150,10 +150,10 @@ export class DayMoveService {
   async move(id: string, dto: DayMoveDto, user: AuthenticatedUser): Promise<LessonActionResult> {
     const schoolId = requireSchoolId(user);
     const moved = await this.prisma.withRls(user, async (tx) => {
-      // The publication lock, shared, first, as every writer of the schedule; then the lesson; then its teachers, as a cover write takes them; then the day it goes to.
+      // The publication lock, shared, first, as every writer of the schedule; then the lesson's teachers; then its row; then the day it goes to.
       await enterGrundschemaWrite(tx, schoolId);
-      // The teachers BEFORE the lesson's row, as the cover writers take them (lockAbsent, then lockLessons): the other order deadlocks against a vikarie being put on this
-      // lesson. A teacher who has changed meanwhile is refused below by the version.
+      // The teachers BEFORE the row, as the cover writers take them (lockAbsent, then lockLessons): the other order deadlocks against a vikarie being put on this lesson.
+      // A teacher who has changed meanwhile is refused below by the version.
       const standing = await readMovingLesson(tx, id, new Date());
       if (standing) await lockTeachersTogether(tx, standing.teachers.map((row) => row.teacherId));
       await lockLessons(tx, [id]);
