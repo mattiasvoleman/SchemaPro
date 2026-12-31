@@ -51,6 +51,7 @@ beforeEach(() => {
 });
 afterEach(async () => {
   await act(async () => tree.unmount());
+  jest.useRealTimers();
   jest.restoreAllMocks();
 });
 
@@ -93,6 +94,24 @@ it('sends once however many taps, and not again for the same address', async () 
   expect(requestPasswordReset).toHaveBeenCalledTimes(1);
   await type('other@example.com');
   expect(button().props.disabled).toBe(false);
+});
+
+it('can send to the same address again after a minute', async () => {
+  jest.useFakeTimers();
+  await render();
+  await type('anna@example.com');
+  await press();
+  await act(async () => {
+    await jest.advanceTimersByTimeAsync(59_999);
+  });
+  expect(button().props.disabled).toBe(true);
+  await act(async () => {
+    await jest.advanceTimersByTimeAsync(1);
+  });
+  expect(button().props.disabled).toBe(false);
+  await press();
+  expect(requestPasswordReset).toHaveBeenCalledTimes(2);
+  expect(button().props.disabled).toBe(true);
 });
 
 it('sends nothing without a network, and can be tried again when it is back', async () => {

@@ -30,7 +30,7 @@ export const en: Messages = {
     title: 'Forgot your password?',
     intro: 'Type your e-mail address, and a link for choosing a new password is sent to it. The link opens in the browser.',
     send: 'Send link',
-    sent: 'If there is an account for the address, a mail with a link is on its way. Choose a new password there, then sign in here.',
+    sent: 'If there is an account for the address, a mail with a link is on its way. Choose a new password there, then sign in here. If no mail comes within a few minutes, look in the junk folder or try again.',
     offline: 'Nothing was sent, there is no connection.',
     noAnswer: 'No answer came, so there is no telling whether the mail was sent. Try again in a moment.',
   },

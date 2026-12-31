@@ -1,4 +1,4 @@
-import React, { useCallback, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { AccessibilityInfo, ActivityIndicator, KeyboardAvoidingView, Platform, ScrollView, Text, TextInput, TouchableOpacity, View } from 'react-native';
 import { useLocalSearchParams, useRouter } from 'expo-router';
 import { SafeAreaView } from 'react-native-safe-area-context';
@@ -14,6 +14,9 @@ interface Said {
   readonly tone: Tone;
   readonly text: string;
 }
+
+/** Auth's own limit for one address: a mail asked for again sooner is refused. */
+const AGAIN_AFTER_MS = 60_000;
 
 /** Enough of an address to be worth sending: the service decides the rest, and says nothing about it. */
 const AN_ADDRESS = /^[^\s@]+@[^\s@]+$/;
@@ -36,10 +39,17 @@ export function ForgotPasswordScreen(): React.JSX.Element {
   const [email, setEmail] = useState(typeof given === 'string' ? given : '');
   const [said, setSaid] = useState<Said | null>(null);
   const [sending, setSending] = useState(false);
-  /** The address already asked for: a second mail would be refused, and the screen would say the same. */
+  /** The address just asked for, for as long as a second mail would be refused and the screen would say the same. */
   const [asked, setAsked] = useState<string | null>(null);
   /** One request at a time: a second tap before the render is dropped. */
   const inFlight = useRef(false);
+
+  // Let go after a while: the mail can have been lost, and a gateway's 502 reads as an answer too.
+  useEffect(() => {
+    if (asked === null) return undefined;
+    const timer = setTimeout(() => setAsked(null), AGAIN_AFTER_MS);
+    return () => clearTimeout(timer);
+  }, [asked]);
 
   const address = email.trim();
   const canSend = AN_ADDRESS.test(address) && !sending && asked !== address;
