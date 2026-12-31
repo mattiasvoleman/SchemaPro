@@ -14582,6 +14582,11 @@
       "SUCCESSOR_ALREADY": "the successor already watches it",
       "NOT_BOOKED": "the exam is not booked yet",
       "SUCCESSOR_CANNOT": "the successor cannot be an invigilator",
+      "ABSENT": "absent",
+      "BOOKED": "has a room booked then",
+      "NOT_DECLARED": "has not declared availability",
+      "LEAVING_BUSY": "the one who left is busy then",
+      "CLASS_WOULD_HAVE_NONE": "the class would be left with no class teacher",
       "CANNOT_APPOINT": "cannot be appointed again"
     },
     "note": {

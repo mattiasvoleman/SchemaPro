@@ -14582,6 +14582,11 @@
       "SUCCESSOR_ALREADY": "efterträdaren vaktar redan",
       "NOT_BOOKED": "provet är inte bokat än",
       "SUCCESSOR_CANNOT": "efterträdaren kan inte vara tentamensvakt",
+      "ABSENT": "frånvarande",
+      "BOOKED": "har en salsbokning då",
+      "NOT_DECLARED": "har inte anmält sig som tillgänglig",
+      "LEAVING_BUSY": "den som lämnade är upptagen då",
+      "CLASS_WOULD_HAVE_NONE": "klassen skulle stå utan klasslärare",
       "CANNOT_APPOINT": "går inte att utse igen"
     },
     "note": {

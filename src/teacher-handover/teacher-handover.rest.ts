@@ -253,6 +253,36 @@ async function examBusyOf(
   return out;
 }
 
+/** The select both askers read the invigilators by. */
+const INVIGILATION = {
+  teacherId: true,
+  examId: true,
+  roomId: true,
+  sitting: {
+    select: {
+      bookingId: true,
+      exam: { select: { name: true, windowFrom: true, windowTo: true, groups: { select: { studentGroupId: true } }, activity: { select: { removedAt: true, batch: { select: { reversedAt: true } } } } } },
+    },
+  },
+} satisfies Prisma.ExamInvigilatorSelect;
+
+const sittingTimes = async (tx: PrismaClient, rows: ReadonlyArray<{ sitting: { bookingId: string | null } }>) => {
+  const bookingIds = [...new Set(rows.flatMap((row) => (row.sitting.bookingId ? [row.sitting.bookingId] : [])))];
+  const bookings = bookingIds.length === 0 ? [] : await tx.roomBooking.findMany({ where: { id: { in: bookingIds } }, select: { id: true, startsAt: true, endsAt: true } });
+  return new Map(bookings.map((booking) => [booking.id, booking]));
+};
+
+/** Which of `examIds`, watched by `holderId`, `toId` could not be given now, by the same question as Pröva's: what *Ångra allt* asks before it gives a vakt back. */
+export async function busyToTakeBack(
+  tx: PrismaClient,
+  args: { schoolId: string; academicYearId: string; holderId: string; toId: string; fromDate: string; timezone: string; examIds: readonly string[] },
+): Promise<Map<string, HandoverConflict[]>> {
+  const rows = await tx.examInvigilator.findMany({ where: { teacherId: { in: [args.holderId, args.toId] }, sitting: { exam: { academicYearId: args.academicYearId } } }, select: INVIGILATION });
+  const asked = new Set(args.examIds);
+  const invigilations = rows.filter((row) => row.teacherId !== args.holderId || asked.has(row.examId));
+  return examBusyOf(tx, { schoolId: args.schoolId, academicYearId: args.academicYearId, invigilations, fromId: args.holderId, toId: args.toId, fromDate: args.fromDate, timezone: args.timezone, times: await sittingTimes(tx, invigilations) });
+}
+
 /** One exam the leaving teacher watches, from the handover's date: whether the vakt goes over, and why not. */
 export interface ExamFact {
   examId: string;
@@ -298,23 +328,11 @@ export async function readExamFacts(
 ): Promise<ExamFact[]> {
   const rows = await tx.examInvigilator.findMany({
     where: { teacherId: { in: [args.fromId, args.toId] }, sitting: { exam: { academicYearId: args.academicYearId, windowTo: { gte: new Date(`${args.fromDate}T00:00:00.000Z`) } } } },
-    select: {
-      teacherId: true,
-      examId: true,
-      roomId: true,
-      sitting: {
-        select: {
-          bookingId: true,
-          exam: { select: { name: true, windowFrom: true, windowTo: true, groups: { select: { studentGroupId: true } }, activity: { select: { removedAt: true, batch: { select: { reversedAt: true } } } } } },
-        },
-      },
-    },
+    select: INVIGILATION,
   });
   const mine = rows.filter((row) => row.teacherId === args.fromId);
   if (mine.length === 0) return [];
-  const bookingIds = [...new Set(rows.flatMap((row) => (row.sitting.bookingId ? [row.sitting.bookingId] : [])))];
-  const bookings = bookingIds.length === 0 ? [] : await tx.roomBooking.findMany({ where: { id: { in: bookingIds } }, select: { id: true, startsAt: true, endsAt: true } });
-  const times = new Map(bookings.map((booking) => [booking.id, booking]));
+  const times = await sittingTimes(tx, rows);
   const theirs = new Set(rows.filter((row) => row.teacherId === args.toId).map((row) => row.examId));
   const conflicts = await examBusyOf(tx, { schoolId: args.schoolId, academicYearId: args.academicYearId, invigilations: rows, fromId: args.fromId, toId: args.toId, fromDate: args.fromDate, timezone: args.timezone, times, moves: args.moves });
   const successorCannot = (await markedIds(tx, args.schoolId)).has(args.toId);

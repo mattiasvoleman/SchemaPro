@@ -8,7 +8,7 @@ import { syncReplacementsInTransaction } from '../publication/activity-replaceme
 import { lockStaffRow } from '../staffing/staff-lock';
 import { lockSchedule, lockShiftsForUpdate } from '../supervision/supervision.service';
 import { markedIds } from '../users/person-protections';
-import { dutyPrint, shiftPrint } from './teacher-handover.rest';
+import { busyToTakeBack, dutyPrint, shiftPrint } from './teacher-handover.rest';
 import { undoRest, writeRest } from './teacher-handover.rest-write';
 import type { HandoverRun, ItemWrite } from './teacher-handover.run';
 import type { StepDeps } from './teacher-handover.step';
@@ -20,6 +20,7 @@ jest.mock('../publication/activity-replacements', () => ({ syncReplacementsInTra
 jest.mock('../staffing/staff-lock', () => ({ lockStaffRow: jest.fn() }));
 jest.mock('../supervision/supervision.service', () => ({ lockSchedule: jest.fn(), lockShiftsForUpdate: jest.fn() }));
 jest.mock('../users/person-protections', () => ({ markedIds: jest.fn() }));
+jest.mock('./teacher-handover.rest', () => ({ ...jest.requireActual('./teacher-handover.rest'), busyToTakeBack: jest.fn() }));
 
 const FROM = 'from';
 const TO = 'to';
@@ -69,6 +70,7 @@ beforeEach(() => {
   jest.resetAllMocks();
   jest.mocked(schoolTimezone).mockResolvedValue('Europe/Stockholm');
   jest.mocked(markedIds).mockResolvedValue(new Set());
+  jest.mocked(busyToTakeBack).mockResolvedValue(new Map());
 });
 
 // ------------------------------------------------------------------ uppdrag
@@ -180,6 +182,14 @@ describe('Ångra allt for the duties', () => {
     expect(tx['teacherDuty']!['update']).not.toHaveBeenCalled();
   });
 
+  it('leaves a moved duty that somebody else holds now, unchanged otherwise', async () => {
+    const tx = txWith();
+    const moved = duty('d1', { userId: TO, kind: 'ANNAT' });
+    tx['teacherDuty']!['findMany']!.mockResolvedValue([{ ...moved, userId: 'third' }]);
+    expect(left(await undo(tx, run({}), [stored(moved, null)]))).toEqual(['UNDO_LEFT:d1:ROW_CHANGED']);
+    expect(tx['teacherDuty']!['update']).not.toHaveBeenCalled();
+  });
+
   it('takes no item of another step, and none put back already', async () => {
     const tx = txWith();
     const items = await undo(tx, run({}), [
@@ -209,12 +219,12 @@ const shift = (id: string, over: Record<string, unknown> = {}) => ({
 describe('the passes', () => {
   it('cuts a pass that stands on both sides of the date on its own weekday', async () => {
     const tx = txWith();
-    tx['supervisionShift']!['findMany']!.mockResolvedValue([shift('s1', { dayOfWeek: 3 })]);
+    tx['supervisionShift']!['findMany']!.mockResolvedValue([shift('s1', { dayOfWeek: 3, note: 'Gul väst' })]);
     tx['supervisionShift']!['create']!.mockResolvedValue({ id: 'new' });
     const items = await write(tx, run({ shifts: ['s1'] }));
     // The first Wednesday from the date is the 5th: the old row ends a week before it.
     expect(tx['supervisionShift']!['update']).toHaveBeenCalledWith({ where: { id: 's1' }, data: { validTo: day('2096-08-29') } });
-    expect(tx['supervisionShift']!['create']!.mock.calls[0]![0].data).toMatchObject({ userId: TO, dayOfWeek: 3, validFrom: day('2096-09-05'), validTo: null, areaId: 'area' });
+    expect(tx['supervisionShift']!['create']!.mock.calls[0]![0].data).toMatchObject({ userId: TO, dayOfWeek: 3, validFrom: day('2096-09-05'), validTo: null, areaId: 'area', note: 'Gul väst' });
     expect(items).toEqual([expect.objectContaining({ kind: 'SHIFT', refId: 's1', newRefId: 'new' })]);
     expect(lockShiftsForUpdate).toHaveBeenCalledWith(tx, { id: 's1' });
   });
@@ -286,6 +296,20 @@ describe('Ångra allt for the passes', () => {
     expect(tx['supervisionShift']!['update']).not.toHaveBeenCalled();
   });
 
+  it.each<[string, Record<string, unknown>]>([
+    ['somebody else holds now', { userId: 'third' }],
+    ['somebody has changed', { note: 'ändrad' }],
+  ])('leaves a split whose new half %s', async (_name, over) => {
+    const tx = txWith();
+    const old = shift('s1', { validTo: day('2096-08-27') });
+    const added = shift('new', { userId: TO, validFrom: day('2096-09-03') });
+    tx['supervisionShift']!['findMany']!.mockResolvedValue([old, { ...added, ...over }]);
+    tx['supervisionCover']!['count']!.mockResolvedValue(0);
+    const items = await undo(tx, run({}), [{ kind: 'SHIFT', refId: 's1', newRefId: 'new', wrote: { g: 0, f: shiftPrint(old), f2: shiftPrint(added), to: null } }]);
+    expect(left(items)).toEqual(['UNDO_LEFT:s1:ROW_CHANGED']);
+    expect(tx['supervisionShift']!['delete']).not.toHaveBeenCalled();
+  });
+
   it('leaves one at a time the leaving teacher now is vikarie', async () => {
     const tx = txWith();
     tx['supervisionShift']!['findMany']!.mockResolvedValue([moved]);
@@ -307,15 +331,15 @@ describe('the klasslärarskap', () => {
     const tx = txWith();
     tx['user']!['findUniqueOrThrow']!.mockResolvedValue({ role });
     tx['classTeacherAppointment']!['findMany']!.mockResolvedValue(appointments);
-    tx['classTeacherAppointment']!['create']!.mockResolvedValue({ updatedAt: new Date('2096-09-01T08:00:00Z') });
+    tx['classTeacherAppointment']!['createManyAndReturn']!.mockResolvedValue([{ updatedAt: new Date('2096-09-01T08:00:00Z') }]);
     return tx;
   };
 
   it('appoints the successor now, in the name of the one who presses, and takes nothing off for a date ahead', async () => {
     const tx = setup();
     const items = await write(tx, run({ classes: ['c1', 'c2', 'c3'] }));
-    expect(tx['classTeacherAppointment']!['create']).toHaveBeenCalledTimes(1);
-    expect(tx['classTeacherAppointment']!['create']!.mock.calls[0]![0].data).toMatchObject({ studentGroupId: 'c1', userId: TO, appointedByUserId: ADMIN });
+    expect(tx['classTeacherAppointment']!['createManyAndReturn']).toHaveBeenCalledTimes(1);
+    expect(tx['classTeacherAppointment']!['createManyAndReturn']!.mock.calls[0]![0]).toMatchObject({ data: [{ studentGroupId: 'c1', userId: TO, appointedByUserId: ADMIN }], skipDuplicates: true });
     expect(tx['classTeacherAppointment']!['deleteMany']).not.toHaveBeenCalled();
     // c2 has the successor already and is left alone, without an item; c3 is not the leaving teacher's.
     expect(items).toEqual([
@@ -337,7 +361,17 @@ describe('the klasslärarskap', () => {
     const planner = setup();
     const items = await write(planner, run({ classes: ['c1'] }, { user: { userId: ADMIN, adminProfile: 'LASARE' } as never }));
     expect(left(items)).toEqual(['CLASS_LEFT:c1:APPOINTER_CANNOT_RUN']);
-    expect(planner['classTeacherAppointment']!['create']).not.toHaveBeenCalled();
+    expect(planner['classTeacherAppointment']!['createManyAndReturn']).not.toHaveBeenCalled();
+  });
+
+  // The klasslärare page appointed them between the step's read and its write: the insert puts nothing in.
+  it('counts an appointment somebody else made meanwhile as one that was there', async () => {
+    const tx = setup();
+    tx['classTeacherAppointment']!['createManyAndReturn']!.mockResolvedValue([]);
+    await expect(write(tx, run({ classes: ['c1'] }))).resolves.toEqual([]);
+    const past = setup();
+    past['classTeacherAppointment']!['createManyAndReturn']!.mockResolvedValue([]);
+    expect((await write(past, run({ classes: ['c1'] }, { fromDate: '2020-01-06' }))).map((item) => item.wrote)).toEqual([{ g: 0, rem: true }]);
   });
 });
 
@@ -357,6 +391,29 @@ describe('Ångra allt for the klasslärarskap', () => {
     expect(await undo(tx, run({}), [item])).toEqual([]);
     expect(tx['classTeacherAppointment']!['deleteMany']).toHaveBeenCalledWith({ where: { id: 'a9' } });
     expect(tx['classTeacherAppointment']!['create']!.mock.calls[0]![0].data).toMatchObject({ userId: FROM, studentGroupId: 'c1', appointedByUserId: ADMIN });
+  });
+
+  // The run's date was ahead, so the leaving teacher stayed, and an administrator has taken them off by hand as the panel asked.
+  it('keeps the successor where taking them off would leave the class with no klasslärare', async () => {
+    const tx = setup([{ id: 'a9', userId: TO, updatedAt: stamp }]);
+    expect(left(await undo(tx, run({}), [{ ...item, wrote: { g: 0, add: stamp.toISOString() } }]))).toEqual(['UNDO_LEFT:c1:CLASS_WOULD_HAVE_NONE']);
+    expect(tx['classTeacherAppointment']!['deleteMany']).not.toHaveBeenCalled();
+  });
+
+  it('takes the successor off where the class has another', async () => {
+    const tx = setup([
+      { id: 'a9', userId: TO, updatedAt: stamp },
+      { id: 'a5', userId: 'third', updatedAt: stamp },
+    ]);
+    expect(await undo(tx, run({}), [{ ...item, wrote: { g: 0, add: stamp.toISOString() } }])).toEqual([]);
+    expect(tx['classTeacherAppointment']!['deleteMany']).toHaveBeenCalledWith({ where: { id: 'a9' } });
+  });
+
+  it('says once that the leaving teacher cannot be appointed again, and keeps the successor', async () => {
+    const tx = setup([{ id: 'a9', userId: TO, updatedAt: stamp }]);
+    tx['user']!['findUnique']!.mockResolvedValue({ role: 'TEACHER', isActive: false });
+    expect(left(await undo(tx, run({}), [item]))).toEqual(['UNDO_LEFT:c1:CANNOT_APPOINT']);
+    expect(tx['classTeacherAppointment']!['deleteMany']).not.toHaveBeenCalled();
   });
 
   it('leaves an appointment somebody has made again since, and appoints nobody who is already there', async () => {
@@ -435,6 +492,15 @@ describe('the tentamensvakter', () => {
     tx['roomBooking']!['findMany']!.mockResolvedValue([{ id: 'b2', startsAt: new Date('2096-08-30T08:00:00Z'), endsAt: new Date('2096-08-30T09:00:00Z') }]);
     const items = await write(tx, run({ exams: ['e1', 'e2', 'e3'] }));
     expect(left(items)).toEqual(['EXAM_LEFT:e1:SUCCESSOR_ALREADY', 'EXAM_LEFT:e3:NOT_THE_LEAVING_TEACHER']);
+    expect(tx['examInvigilator']!['create']).not.toHaveBeenCalled();
+  });
+
+  it('keeps the vakt where the one who left is busy then, asked as Pröva asks', async () => {
+    const tx = setup();
+    tx['examInvigilator']!['findMany']!.mockResolvedValue([{ teacherId: TO, roomId: 'room' }]);
+    jest.mocked(busyToTakeBack).mockResolvedValue(new Map([['e1', [{ kind: 'EXAM' }]]]));
+    expect(left(await undo(tx, run({}), [{ kind: 'EXAM', refId: 'e1', wrote: { g: 0, room: 'room', t: [] } }]))).toEqual(['UNDO_LEFT:e1:LEAVING_BUSY']);
+    expect(busyToTakeBack).toHaveBeenCalledWith(tx, expect.objectContaining({ holderId: TO, toId: FROM, examIds: ['e1'] }));
     expect(tx['examInvigilator']!['create']).not.toHaveBeenCalled();
   });
 

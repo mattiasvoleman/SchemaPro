@@ -6,6 +6,7 @@ import type { GroupFacts } from '../publication/activity-plan';
 import { loadGroupFacts, memberHomes } from '../publication/activity-replacements';
 import { markedIds } from '../users/person-protections';
 import {
+  busyToTakeBack,
   coverClashDate,
   dayWithMoves,
   dutyPrint,
@@ -43,6 +44,7 @@ describe('a tentamensvakt', () => {
     ['goes when its sitting is on the date', { date: '2027-03-01' }, { status: 'GOES', blocked: null }],
     ['is over when its sitting is before the date', { date: '2027-02-28' }, { status: 'ENDED', blocked: null }],
     ['goes without a sitting when the whole window is on the date or later', { date: null }, { status: 'GOES', blocked: null }],
+    ['goes without a sitting when the window begins on the date', { date: null, windowFrom: '2027-03-01' }, { status: 'GOES', blocked: null }],
     ['stays without a sitting when the planner may still lay it before the date', { date: null, windowFrom: '2027-02-22' }, { status: 'LEFT', blocked: 'NOT_BOOKED' }],
     ['stays when the successor already watches it', { successorAlready: true }, { status: 'LEFT', blocked: 'SUCCESSOR_ALREADY' }],
     ['stays when the successor may not be a tentamensvakt', { successorCannot: true }, { status: 'LEFT', blocked: 'SUCCESSOR_CANNOT' }],
@@ -118,6 +120,7 @@ describe('two passes of one teacher', () => {
   it.each<[string, Partial<typeof other>]>([
     ['another weekday', { dayOfWeek: 3 }],
     ['one that ends as the other starts', { startTime: time('12:15'), endTime: time('12:30') }],
+    ['one that starts as the other ends', { startTime: time('11:45'), endTime: time('12:00') }],
     ['one that begins after it has ended', { validFrom: day('2027-04-05') as never }],
   ])('do not on %s', (_name, over) => {
     expect(passesMeet(mine, { ...other, ...over })).toBe(false);
@@ -337,6 +340,17 @@ describe('the exams the leaving teacher watches', () => {
     const [after] = await read(oneExam({}), { ...args(), moves: async () => given });
     expect(after).toMatchObject({ status: 'LEFT', blocked: 'SUCCESSOR_BUSY' });
     expect(after!.conflicts.map((conflict) => conflict.kind)).toEqual(['LESSON', 'DUTY']);
+  });
+
+  // What *Ångra allt* asks: the sittings named are the holder's to give back, and every other sitting of the taker's is in the way at its time.
+  it('asks of the sittings named, and of no other the holder watches', async () => {
+    successorDays({});
+    const tx = createTxMock();
+    tx['examInvigilator']!['findMany']!.mockResolvedValue([row('holder', 'e1', 'b1'), row('holder', 'e9', 'b9'), row(TO, 'e2', 'b2')]);
+    tx['roomBooking']!['findMany']!.mockImplementation(async (query: { where: { id: { in: string[] } } }) => [sitting('09', 'b1'), sitting('09', 'b2'), sitting('11', 'b9')].filter((booking) => query.where.id.in.includes(booking.id)));
+    const busy = await busyToTakeBack(tx as unknown as PrismaClient, { ...args(), holderId: 'holder', toId: TO, examIds: ['e1'] });
+    expect([...busy.keys()]).toEqual(['e1']);
+    expect(busy.get('e1')).toEqual([expect.objectContaining({ kind: 'EXAM', label: 'e2' })]);
   });
 
   it('asks what the run gives only where there is a booked sitting to judge', async () => {

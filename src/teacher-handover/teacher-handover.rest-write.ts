@@ -15,6 +15,7 @@ import {
   coverClashDate,
   dutyPrint,
   passesMeet,
+  busyToTakeBack,
   readExamFacts,
   readSubstituteCovers,
   shiftPrint,
@@ -233,11 +234,13 @@ async function writeClasses(tx: PrismaClient, run: HandoverRun, g: number, ids: 
     }
     const wrote: Record<string, string | number | boolean> = { g };
     if (!already) {
-      const created = await tx.classTeacherAppointment.create({
-        data: { schoolId: run.schoolId, academicYearId: run.academicYearId, studentGroupId: groupId, userId: run.toId, appointedByUserId: run.user.userId ?? null },
+      // Somebody may appoint the successor on the klasslärare page while this step runs: then they are klasslärare already, and the step goes on.
+      const [created] = await tx.classTeacherAppointment.createManyAndReturn({
+        data: [{ schoolId: run.schoolId, academicYearId: run.academicYearId, studentGroupId: groupId, userId: run.toId, appointedByUserId: run.user.userId ?? null }],
+        skipDuplicates: true,
         select: { updatedAt: true },
       });
-      wrote.add = created.updatedAt.toISOString();
+      if (created) wrote.add = created.updatedAt.toISOString();
     }
     if (run.fromDate <= today) {
       await tx.classTeacherAppointment.deleteMany({ where: { id: mine.id } });
@@ -391,13 +394,10 @@ export async function undoRest(tx: PrismaClient, deps: StepDeps, run: HandoverRu
   }
 
   for (const item of of('CLASS')) {
-    const rows = await tx.classTeacherAppointment.findMany({ where: { studentGroupId: item.refId, userId: { in: [run.fromId, run.toId] } }, select: { id: true, userId: true, updatedAt: true } });
+    const rows = await tx.classTeacherAppointment.findMany({ where: { studentGroupId: item.refId }, select: { id: true, userId: true, updatedAt: true } });
     const theirs = rows.find((row) => row.userId === run.toId);
-    // Only an appointment the run made itself, and that nobody has made again since.
-    if (item.wrote.add !== undefined && theirs) {
-      if (theirs.updatedAt.toISOString() === item.wrote.add) await tx.classTeacherAppointment.deleteMany({ where: { id: theirs.id } });
-      else items.push(left('UNDO_LEFT', item.refId, 'ROW_CHANGED', g));
-    }
+    let leftBecause: 'CANNOT_APPOINT' | 'ROW_CHANGED' | 'CLASS_WOULD_HAVE_NONE' | null = null;
+    let others = rows.filter((row) => row.userId !== run.toId).length;
     if (item.wrote.rem && !rows.some((row) => row.userId === run.fromId)) {
       // The same questions the database asks of an appointment (class_teacher_appointment_guard), so that a no is said and does not stop the undo.
       const [person, group] = await Promise.all([
@@ -405,28 +405,41 @@ export async function undoRest(tx: PrismaClient, deps: StepDeps, run: HandoverRu
         tx.studentGroup.findUnique({ where: { id: item.refId }, select: { kind: true, halfOfId: true } }),
       ]);
       if (!person?.isActive || person.role !== 'TEACHER' || group?.kind !== 'CLASS' || group.halfOfId !== null) {
-        items.push(left('UNDO_LEFT', item.refId, 'CANNOT_APPOINT', g));
-        continue;
-      }
-      const given = await tx.classTeacherAppointment.create({
-        data: { schoolId: run.schoolId, academicYearId: run.academicYearId, studentGroupId: item.refId, userId: run.fromId, appointedByUserId: run.user.userId ?? null },
-        select: { updatedAt: true },
-      });
-      // A run before this one may have made the appointment given back here: it is the same one to its own Ångra, not one somebody has made again.
-      if (item.wrote.was !== undefined) {
-        await tx.$executeRaw(Prisma.sql`
-          UPDATE "TeacherHandoverItems" SET "wrote" = jsonb_set("wrote", '{add}', to_jsonb(${given.updatedAt.toISOString()}::text))
-           WHERE "schoolId" = ${run.schoolId}::uuid AND "kind" = 'CLASS' AND "refId" = ${item.refId}::uuid AND "handoverId" <> ${run.runId}::uuid AND "wrote" ->> 'add' = ${item.wrote.was}`);
+        leftBecause = 'CANNOT_APPOINT';
+      } else {
+        const given = await tx.classTeacherAppointment.create({
+          data: { schoolId: run.schoolId, academicYearId: run.academicYearId, studentGroupId: item.refId, userId: run.fromId, appointedByUserId: run.user.userId ?? null },
+          select: { updatedAt: true },
+        });
+        others += 1;
+        // A run before this one may have made the appointment given back here: it is the same one to its own Ångra, not one somebody has made again.
+        if (item.wrote.was !== undefined) {
+          await tx.$executeRaw(Prisma.sql`
+            UPDATE "TeacherHandoverItems" SET "wrote" = jsonb_set("wrote", '{add}', to_jsonb(${given.updatedAt.toISOString()}::text))
+             WHERE "schoolId" = ${run.schoolId}::uuid AND "kind" = 'CLASS' AND "refId" = ${item.refId}::uuid AND "handoverId" <> ${run.runId}::uuid AND "wrote" ->> 'add' = ${item.wrote.was}`);
+        }
       }
     }
+    // Only an appointment the run made itself, that nobody has made again since, and never the class's last one.
+    if (item.wrote.add !== undefined && theirs) {
+      if (theirs.updatedAt.toISOString() !== item.wrote.add) leftBecause ??= 'ROW_CHANGED';
+      else if (others === 0) leftBecause ??= 'CLASS_WOULD_HAVE_NONE';
+      else await tx.classTeacherAppointment.deleteMany({ where: { id: theirs.id } });
+    }
+    if (leftBecause !== null) items.push(left('UNDO_LEFT', item.refId, leftBecause, g));
   }
 
+  const busy = of('EXAM').length === 0 ? new Map<string, unknown>() : await busyToTakeBack(tx, { schoolId: run.schoolId, academicYearId: run.academicYearId, holderId: run.toId, toId: run.fromId, fromDate: run.fromDate, timezone, examIds: of('EXAM').map((item) => item.refId) });
   for (const item of of('EXAM')) {
     const room = item.wrote.room!;
     const theirs = await tx.examInvigilator.findMany({ where: { examId: item.refId, teacherId: { in: [run.fromId, run.toId] } }, select: { teacherId: true, roomId: true } });
     const stands = theirs.length === 1 && theirs[0]!.teacherId === run.toId && theirs[0]!.roomId === room;
     if (!stands) {
       items.push(left('UNDO_LEFT', item.refId, 'ROW_CHANGED', g));
+      continue;
+    }
+    if (busy.has(item.refId)) {
+      items.push(left('UNDO_LEFT', item.refId, 'LEAVING_BUSY', g));
       continue;
     }
     await swapBack(tx, run.schoolId, item.refId, room, run.fromId, run.toId, item.wrote.t ?? []);
