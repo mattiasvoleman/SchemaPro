@@ -95,6 +95,9 @@ export function getSupabase(): SupabaseClient {
     );
   }
   _client = createClient(SUPABASE_URL, SUPABASE_KEY, {
+    // The phone's HTTP cache keeps no answer: it would lie on disk after a sign-out. As a header, since expo/fetch
+    // does not hand the request's `cache` on to the native client.
+    global: { headers: { 'Cache-Control': 'no-store' } },
     auth: {
       storage: secureChunkedStorage,
       storageKey: sessionKey(SUPABASE_URL),
