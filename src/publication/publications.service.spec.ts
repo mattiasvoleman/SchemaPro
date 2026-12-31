@@ -21,6 +21,7 @@ import {
   PUBLISH_WARNINGS_UNACKNOWLEDGED,
   PublicationsService,
 } from './publications.service';
+import * as movedClashes from './moved-clashes';
 import * as parkedClashes from './parked-clashes';
 import { DEFAULT_GATE_POLICY } from './publication-gates';
 
@@ -507,6 +508,44 @@ describe('PublicationsService (DIRECT)', () => {
       tx.publicationSettings.findUnique.mockResolvedValue({ ...DEFAULT_GATE_POLICY, publishMode: 'DIRECT', gateMissingRoom: 'REFUSE' });
       await expect(service.legacyPublish({ academicYearId: YEAR_ID }, testUser())).resolves.toEqual(RESULT);
       expect((created()[0]!.gates as Array<{ code: string; severity: string }>).find((gate) => gate.code === 'PUB_PARKED_CLASHES')).toMatchObject({ severity: 'WARN' });
+    });
+  });
+
+  describe('the passes moved for their day (PUB_MOVED_CLASHES, moved-clashes.ts)', () => {
+    let asked: jest.SpyInstance;
+    const stopsOnClashes = () => tx.publicationSettings.findUnique.mockResolvedValue({ publishMode: 'DIRECT', gateClashes: 'REFUSE' });
+    const after = (mock: jest.Mock) => expect(asked.mock.invocationCallOrder[0]).toBeGreaterThan(mock.mock.invocationCallOrder[0]!);
+
+    beforeEach(() => {
+      asked = jest.spyOn(movedClashes, 'movedClashFinding').mockResolvedValue({ code: 'PUB_MOVED_CLASHES', count: 1, entries: [{ label: 'passet' }] });
+    });
+    afterEach(() => asked.mockRestore());
+
+    it('asks them of every year, as the dry run has left the rows, inside the days of the publication, and follows the school’s choice for clashes', async () => {
+      const warned = await service.preview({ academicYearId: YEAR_ID }, testUser());
+      expect(warned.gates.find((gate) => gate.code === 'PUB_MOVED_CLASHES')).toMatchObject({ severity: 'WARN', count: 1, items: [{ label: 'passet' }] });
+      after(calendar.materialise);
+      expect(asked).toHaveBeenCalledWith(tx, expect.anything(), { schoolId: testUser().schoolId, academicYearId: YEAR_ID, from: '2026-10-12', to: '2027-06-11', now: new Date('2026-10-12T08:00:00Z') });
+
+      stopsOnClashes();
+      const refused = await service.preview({ academicYearId: YEAR_ID }, testUser());
+      expect(refused.gates.find((gate) => gate.code === 'PUB_MOVED_CLASHES')).toMatchObject({ severity: 'REFUSE' });
+      expect(refused.refused).toBe(true);
+    });
+
+    it('refuses the publication in a school that stops on clashes', async () => {
+      stopsOnClashes();
+      const error = await service.publish({ academicYearId: YEAR_ID, acknowledgeWarnings: true }, testUser()).catch((e: unknown) => e);
+      expect((error as ConflictException).getResponse()).toMatchObject({ code: PUBLISH_GATES_REFUSED });
+      expect(versions.snapshotInTransaction).not.toHaveBeenCalled();
+    });
+
+    it('is asked by the old route after it has written, which stops on it where the school does', async () => {
+      stopsOnClashes();
+      const error = await service.legacyPublish({ academicYearId: YEAR_ID }, testUser()).catch((e: unknown) => e);
+      expect((error as ConflictException).getResponse()).toMatchObject({ code: PUBLISH_GATES_REFUSED });
+      after(calendar.materialise);
+      expect(created().map((row) => [row.kind, row.outcome])).toEqual([['LEGACY_PUBLISH', 'REFUSED']]);
     });
   });
 

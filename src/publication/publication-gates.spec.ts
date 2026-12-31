@@ -28,6 +28,7 @@ describe('Får publiceras: the gates, settled by the school policy', () => {
     expect(shared).toEqual([
       ['PUB_CLASHES', 'gateClashes'],
       ['PUB_PARKED_CLASHES', 'gateClashes'],
+      ['PUB_MOVED_CLASHES', 'gateClashes'],
       ['PUB_LUNCH_BREAK', 'gateLunchBreak'],
       ['PUB_RAST', 'gateLunchBreak'],
       ['PUB_DAY_CAP', 'gateLunchBreak'],
