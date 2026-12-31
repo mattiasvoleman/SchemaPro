@@ -20,6 +20,9 @@ import { createTestApp, type TestHarness } from './utils/test-app';
  * läsare (the status, and the answer's shape: its keys, recursively, and
  * the length of each list), or is named in DIFFERS with why.
  *
+ * Sök is the one read among them that is a POST (@ReadsOnly): the reader is
+ * answered as the läsare is, and the school's log names the reader.
+ *
  * Runs only with HUVUDMAN_SWEEP_DATABASE_URL (the API role's URL of such a
  * database); CI's e2e job, which has none, skips it. HUVUDMAN_SWEEP_REPORT
  * names a file for the table of every route.
@@ -28,6 +31,8 @@ import { createTestApp, type TestHarness } from './utils/test-app';
 const DATABASE = process.env['HUVUDMAN_SWEEP_DATABASE_URL'];
 const REPORT = process.env['HUVUDMAN_SWEEP_REPORT'];
 const LASARE = '00000000-0000-4000-8000-000000000115';
+/** The roller school's full administrator, who reads its log. */
+const DECIDER = '00000000-0000-4000-8000-000000000105';
 const P = 'fe000000-0000-4000-8000-000000000260';
 
 /**
@@ -76,6 +81,47 @@ maybe("Huvudman: every GET a läsare reaches, as the huvudman's reader (a real d
   afterAll(async () => {
     await harness?.close();
     await prisma?.$disconnect();
+  });
+
+  // Before the sweep, whose reads of the same people would otherwise be the ones in the log: the log names a person once a quarter-hour for each reader.
+  it("searches for the reader as for the läsare, and the school's log names the reader and the hits", async () => {
+    const principal = async (authId: string): Promise<AuthenticatedUser> => {
+      const row = await prisma.withVerifiedSubject(authId, (db) =>
+        db.user.findFirst({ where: { authId }, select: { id: true, schoolId: true, adminProfile: true, hrRead: true } }),
+      );
+      return { authId, role: Role.SCHOOL_ADMIN, userId: row!.id, schoolId: row!.schoolId, adminProfile: row!.adminProfile!, hrRead: row!.hrRead, channel: 'WEB' };
+    };
+    const lasare = await principal(LASARE);
+    const decider = await principal(DECIDER);
+    const school = lasare.schoolId!;
+    const found = await huvudmanReaderOf(prisma, P, { school });
+    const { schoolId: _schoolId, ...huvudman } = found!;
+    const reader: AuthenticatedUser = { authId: P, role: Role.SCHOOL_ADMIN, schoolId: school, adminProfile: 'LASARE', hrRead: false, channel: 'WEB', huvudman };
+    const pupil = await prisma.queryWithRls(lasare, (db) =>
+      db.user.findFirst({ where: { schoolId: school, role: 'STUDENT' }, orderBy: [{ lastName: 'asc' }, { firstName: 'asc' }, { id: 'asc' }], select: { id: true, firstName: true, lastName: true } }),
+    );
+    const ask = (as: AuthenticatedUser) =>
+      request(harness.app.getHttpServer())
+        .post('/api/v1/search')
+        .set('x-test-user', JSON.stringify(as))
+        .set('x-school-id', school)
+        .send({ text: `${pupil!.firstName} ${pupil!.lastName}` });
+
+    const ours = await ask(reader);
+    const theirs = await ask(lasare);
+
+    expect([ours.status, theirs.status]).toEqual([200, 200]);
+    expect(shapeOf(ours.body)).toEqual(shapeOf(theirs.body));
+    const hits = (ours.body as { people: Array<{ id: string }> }).people.map((person) => person.id);
+    expect(hits).toContain(pupil!.id);
+    const rows = await prisma.queryWithRls(decider, (db) =>
+      db.personalDataAccess.findMany({
+        where: { schoolId: school, kind: 'PEOPLE', huvudmanMemberId: huvudman.memberId, at: { gt: new Date(Date.now() - 15 * 60_000) } },
+        select: { actorId: true, actorRole: true, subjectIds: true },
+      }),
+    );
+    expect(rows.every((row) => row.actorId === null && row.actorRole === 'SCHOOL_ADMIN')).toBe(true);
+    expect(rows.flatMap((row) => row.subjectIds)).toEqual(expect.arrayContaining(hits));
   });
 
   it('answers the reader as it answers the läsare, route by route', async () => {

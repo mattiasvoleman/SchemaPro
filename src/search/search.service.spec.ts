@@ -34,6 +34,18 @@ describe('Sök', () => {
     expect(view.more).toBe(false);
   });
 
+  it('leaves no word out: two first names, two last names and a class all have to be there', async () => {
+    const { tx, service } = setup();
+    const words = ['Anna', 'Maria', 'Berg', 'Ek', '7a'];
+
+    await service.search(words.join(' '), testUser());
+
+    const people = tx['user']!['findMany']!.mock.calls[0]![0].where.AND as Array<{ OR: unknown[] }>;
+    expect(people.map((word) => word.OR[0])).toEqual(words.map((word) => ({ firstName: has(word) })));
+    expect(tx['studentGroup']!['findMany']!.mock.calls[0]![0].where.AND).toEqual(words.map((word) => ({ name: has(word) })));
+    expect(tx['room']!['findMany']!.mock.calls[0]![0].where.AND).toEqual(words.map((word) => ({ name: has(word) })));
+  });
+
   it('answers at most twenty, five of them classes and five rooms, and says that there is more', async () => {
     const places = Array.from({ length: SEARCH_PLACES + 1 }, (_, n) => place(n));
     const left = SEARCH_LIMIT - 2 * SEARCH_PLACES;

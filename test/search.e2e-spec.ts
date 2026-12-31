@@ -1,5 +1,6 @@
 import request from 'supertest';
 import { Role } from '../src/auth/enums/role.enum';
+import { recordedReads } from './utils/recorded-reads';
 import { asUser, createTestApp, type TestHarness } from './utils/test-app';
 
 /** POST /api/v1/search (Sök): every administrator reads; the text is in the body. */
@@ -17,6 +18,7 @@ describe('search (e2e)', () => {
   });
 
   beforeEach(() => {
+    jest.clearAllMocks();
     harness.tx['academicYear']!['findFirst']!.mockResolvedValue({ id: 'year' });
     for (const model of ['studentGroup', 'room', 'user']) harness.tx[model]!['findMany']!.mockResolvedValue([]);
   });
@@ -29,6 +31,23 @@ describe('search (e2e)', () => {
     for (const role of [Role.TEACHER, Role.STUDENT, Role.GUARDIAN]) {
       await request(http()).post(path).set('x-test-user', asUser({ role })).send({ text: 'alma' }).expect(403);
     }
+  });
+
+  it("answers the huvudman's reader, and hands the hits to the läslogg as their other reads are (the database names the reader)", async () => {
+    const pupil = { id: '88888888-8888-4888-8888-888888888888', role: 'STUDENT', firstName: 'Alma', lastName: 'Ek', isActive: true, teaches: false, studentGroupId: null, studentGroup: null };
+    harness.tx['user']!['findMany']!.mockResolvedValue([pupil]);
+    const reader = asUser({
+      userId: undefined,
+      adminProfile: 'LASARE',
+      hrRead: false,
+      channel: 'WEB',
+      huvudman: { id: '55555555-5555-4555-8555-555555555555', name: 'Exempelby kommun', memberId: '66666666-6666-4666-8666-666666666666', role: 'PLANERARE', firstName: 'Pia', lastName: 'P' },
+    } as never);
+
+    const response = await request(http()).post(path).set('x-test-user', reader).send({ text: 'alma' }).expect(200);
+
+    expect(response.body.people.map((found: { id: string }) => found.id)).toEqual([pupil.id]);
+    expect(recordedReads(harness.tx)).toEqual([{ kind: 'PEOPLE', channel: 'WEB', ids: [pupil.id] }]);
   });
 
   it('takes two to a hundred characters in the body, and nothing else', async () => {

@@ -9,7 +9,6 @@ import { PrismaService } from '../database/prisma.service';
 export const SEARCH_LIMIT = 20;
 /** The most of them that are classes, and the most that are rooms: the rest are people. */
 export const SEARCH_PLACES = 5;
-const MOST_WORDS = 4;
 
 export interface SearchedPerson {
   id: string;
@@ -41,7 +40,8 @@ export class SearchService {
 
   async search(text: string, user: AuthenticatedUser): Promise<SearchView> {
     const schoolId = requireSchoolId(user);
-    const words = text.split(/\s+/).filter((word) => word.length > 0).slice(0, MOST_WORDS);
+    // Every word, however many: one left out would answer people the reader did not ask for. The text is at most a hundred characters (search.dto.ts).
+    const words = text.split(/\s+/).filter((word) => word.length > 0);
     const has = (word: string) => ({ contains: word, mode: 'insensitive' as const });
     const named = words.map((word) => ({ name: has(word) }));
     return this.prisma.withRls(user, async (tx) => {
