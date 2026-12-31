@@ -1343,6 +1343,18 @@ function cpuMillis<T>(body: () => T): { result: T; ms: number } {
     return { result, ms: (used.user + used.system) / 1000 };
   };
   let least = measure();
+  if (least.ms > 400) {
+    // TILLFÄLLIGT: vad som kostar i CI:s enda process. Tas bort före merge.
+    const thread = (process as unknown as { threadCpuUsage?: (p?: NodeJS.CpuUsage) => NodeJS.CpuUsage }).threadCpuUsage?.bind(process);
+    const rows: string[] = [`first=${Math.round(least.ms)}`];
+    for (let i = 0; i < 5; i += 1) {
+      const t0 = thread?.();
+      const one = measure();
+      const t1 = t0 && thread ? thread(t0) : undefined;
+      rows.push(`${Math.round(one.ms)}/thread=${t1 ? Math.round((t1.user + t1.system) / 1000) : 'none'}`);
+    }
+    process.stderr.write(`MATT-UNTIS ${String(expect.getState().currentTestName).slice(-90)} | ${rows.join(' ')} | heap=${Math.round(process.memoryUsage().heapUsed / 1e6)}MB rss=${Math.round(process.memoryUsage().rss / 1e6)}MB node=${process.version}\n`);
+  }
   for (let again = 0; again < 2 && least.ms >= timeBound(BOUND_MS); again += 1) {
     const next = measure();
     if (next.ms < least.ms) least = next;
