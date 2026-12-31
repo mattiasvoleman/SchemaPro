@@ -6,6 +6,7 @@ import {
   daysBetween,
   defaultPeriod,
   entriesByLesson,
+  dueToSend,
   isDay,
   logChanged,
   noteChanged,
@@ -28,8 +29,18 @@ describe("lesson-log helpers", () => {
     expect(textLength("åäö")).toBe(3);
   });
 
+  it("sends no homework date without a homework text, and counts a changed date as a change", () => {
+    expect(dueToSend("", "2026-10-27")).toBeNull();
+    expect(dueToSend("Läs", "")).toBeNull();
+    expect(dueToSend("Läs", "2026-10-27")).toBe("2026-10-27");
+    const saved = { topic: null, homework: "Läs", homeworkDueDate: "2026-10-27", writtenBy: null, updatedAt: "x" };
+    expect(logChanged(saved, "", "Läs")).toBe(false);
+    expect(logChanged(saved, "", "Läs", "2026-10-28")).toBe(true);
+    expect(logChanged(saved, "", "Läs", "")).toBe(true);
+  });
+
   it("knows whether a form says something other than what is saved", () => {
-    const saved = { topic: "Bråk", homework: null, writtenBy: null, updatedAt: "x" };
+    const saved = { topic: "Bråk", homework: null, homeworkDueDate: null, writtenBy: null, updatedAt: "x" };
     expect(logChanged(saved, " Bråk ", "")).toBe(false);
     expect(logChanged(saved, "Bråk", "Läs")).toBe(true);
     expect(logChanged(null, "", "  ")).toBe(false);

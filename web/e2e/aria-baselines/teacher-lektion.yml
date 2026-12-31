@@ -3,6 +3,7 @@
     - /url: /sv/teacher
   - heading "Svenska" [level=1]
   - paragraph: måndag <datum> · 08:10–09:10 · 7A · Sal 101
+  - button "Lägg in prov eller inlämning"
   - link "Ta närvaro":
     - /url: /sv/teacher/attendance/00000061-0000-4000-8000-000000000001
   - paragraph: "Lärare: Anna Lind"
@@ -14,6 +15,11 @@
     - text: Läxa (valfritt)
     - textbox "Läxa (valfritt)": Läs novellen ”Tant Ruth” och skriv tre frågor till den.
     - paragraph: Det som ska vara gjort till nästa gång. Högst 1 000 tecken.
+    - text: Till (valfritt)
+    - textbox "Till (valfritt)":
+      - /placeholder: åååå-mm-dd
+    - button "Öppna kalender för Till"
+    - paragraph: Dagen läxan ska vara klar. Med ett datum står den också under Kommande.
     - button "Spara ämne och läxa" [disabled]
     - text: Skrivet av Anna Lind, <datum> 10:00
     - paragraph: Eleverna och vårdnadshavarna kan inte svara här, och ingen får någon notis om det du skriver. Frågor och meddelanden går via skolans lärplattform.

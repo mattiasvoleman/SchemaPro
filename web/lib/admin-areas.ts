@@ -177,6 +177,8 @@ export const PAGE_GATES: Readonly<Record<string, PageGate>> = {
   "/admin/checklists": "DRIFT",
   // Lektionslogg: the klassbok reads for everyone; removing a log is drift's.
   "/admin/klassbok": "DRIFT",
+  // Kommande: reads for everyone, a task is drift's to write, as the klassbok's logs (the weekly limit on it is a decision, gated on the card).
+  "/admin/kommande": "DRIFT",
   "/admin/dataskydd": "DECIDES",
   "/admin/integrations": "INTEGRATIONER",
 };

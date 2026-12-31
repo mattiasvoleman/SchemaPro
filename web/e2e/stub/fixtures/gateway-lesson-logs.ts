@@ -97,7 +97,9 @@ function lessonPage(context: GatewayContext): LessonLogLesson | Reply {
       status: lesson.status,
       subject: byId(SUBJECT_LIST, lesson.subjectId)?.name ?? "",
       subjectColor: byId(SUBJECT_LIST, lesson.subjectId)?.color ?? null,
+      subjectId: lesson.subjectId,
       groups: [byId(GROUP_LIST, lesson.studentGroupId)?.name ?? "", ...(master?.extraGroupIds ?? []).map((id) => byId(GROUP_LIST, id)?.name ?? "")],
+      groupIds: [lesson.studentGroupId, ...(master?.extraGroupIds ?? [])],
       room: byId(ROOM_LIST, lesson.roomId)?.name ?? null,
       teachers: TEACHER_ROWS.filter((row) => row.calendarLessonId === lesson.id).map((row) => ({
         name: nameOf(row.teacherId),
@@ -115,10 +117,11 @@ function lessonPage(context: GatewayContext): LessonLogLesson | Reply {
 function putLog(context: GatewayContext): { log: LessonLogText | null } | Reply {
   const refused = refuse(context, ["teacher", "admin"]);
   if (refused) return refused;
-  const body = (context.body ?? {}) as { topic?: string | null; homework?: string | null };
+  const body = (context.body ?? {}) as { topic?: string | null; homework?: string | null; homeworkDueDate?: string | null };
   const topic = body.topic?.trim() || null;
   const homework = body.homework?.trim() || null;
-  return { log: topic || homework ? { topic, homework, writtenBy: "Anna Lind", updatedAt: NOW } : null };
+  const homeworkDueDate = homework ? (body.homeworkDueDate ?? null) : null;
+  return { log: topic || homework ? { topic, homework, homeworkDueDate, writtenBy: "Anna Lind", updatedAt: NOW } : null };
 }
 
 function putNote(context: GatewayContext): { note: SubstituteNoteText | null } | Reply {

@@ -21,6 +21,8 @@ export type LessonCallerRole = "REGULAR" | "SUBSTITUTE" | "COLLEAGUE" | "ADMIN";
 export interface LessonLogText {
   topic: string | null;
   homework: string | null;
+  /** The day the homework is due, YYYY-MM-DD; null when none is said. */
+  homeworkDueDate: string | null;
   writtenBy: string | null;
   updatedAt: string;
 }
@@ -41,7 +43,10 @@ export interface LessonLogLesson {
     status: string;
     subject: string;
     subjectColor: string | null;
+    subjectId: string;
     groups: string[];
+    /** The ids of `groups`, in the same order. */
+    groupIds: string[];
     room: string | null;
     teachers: { name: string; role: string }[];
   };
@@ -132,9 +137,18 @@ export function textLength(value: string): number {
   return [...value].length;
 }
 
+/** The date the form sends: none without a homework text, since it goes with it. */
+export function dueToSend(homework: string, due: string): string | null {
+  return cleanText(homework) === null || due === "" ? null : due;
+}
+
 /** Whether the log's form says something other than what is saved. */
-export function logChanged(saved: LessonLogText | null, topic: string, homework: string): boolean {
-  return cleanText(topic) !== (saved?.topic ?? null) || cleanText(homework) !== (saved?.homework ?? null);
+export function logChanged(saved: LessonLogText | null, topic: string, homework: string, due = saved?.homeworkDueDate ?? ""): boolean {
+  return (
+    cleanText(topic) !== (saved?.topic ?? null) ||
+    cleanText(homework) !== (saved?.homework ?? null) ||
+    dueToSend(homework, due) !== (saved?.homeworkDueDate ?? null)
+  );
 }
 
 /** Whether the note's form says something other than what is saved. */

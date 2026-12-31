@@ -207,6 +207,8 @@ export const ADMIN_NAV: NavGroup[] = [
       { labelKey: "checklists", href: "/admin/checklists", icon: ClipboardCheck },
       // Lektionslogg's klassbok: a class's lessons over a period, printed. The subjects' book.
       { labelKey: "classBook", href: "/admin/klassbok", icon: BookOpen },
+      // Kommande prov och inlämningar, with the school's weekly limit for the warning.
+      { labelKey: "coming", href: "/admin/kommande", icon: CalendarRange },
     ],
   },
   {

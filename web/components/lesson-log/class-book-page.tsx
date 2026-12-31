@@ -3,9 +3,10 @@
 import { Suspense, lazy, useMemo, useState } from "react";
 import { useLocale, useTranslations } from "next-intl";
 import { toast } from "sonner";
-import { ArrowLeftRight, BookOpen, Printer, Trash2 } from "lucide-react";
+import { ArrowLeftRight, BookOpen, CalendarPlus, Printer, Trash2 } from "lucide-react";
 import { usePathname, useRouter } from "@/i18n/navigation";
 import { ApiError } from "@/lib/api";
+import { newDraft } from "@/lib/coming";
 import {
   CLASS_BOOK_MAX_DAYS,
   byDate,
@@ -35,6 +36,11 @@ import { apiErrorText } from "@/lib/api-error-text";
  */
 const MovePupilDialog = lazy(() =>
   import("@/components/lesson-moves/move-pupil-dialog").then((module) => ({ default: module.MovePupilDialog })),
+);
+
+/* The dialog that adds a test or a hand-in for the class is fetched on the first click. */
+const ComingTaskDialog = lazy(() =>
+  import("@/components/coming/coming-task-dialog").then((module) => ({ default: module.ComingTaskDialog })),
 );
 
 /*
@@ -73,6 +79,8 @@ export function ClassBookPage({ audience, initialGroupId, initialFrom, initialTo
   const [groupId, setGroupId] = useState<string | null>(initialGroupId);
   // The lesson whose pupil is being moved (Elevens lektion för dagen); null when no dialog is open.
   const [movingLesson, setMovingLesson] = useState<string | null>(null);
+  // A test or a hand-in for the chosen class; who may write it is the gateway's answer.
+  const [adding, setAdding] = useState(false);
   const [from, setFrom] = useState(initialFrom);
   const [to, setTo] = useState(initialTo);
 
@@ -111,10 +119,18 @@ export function ClassBookPage({ audience, initialGroupId, initialFrom, initialTo
           title={t("title")}
           subtitle={audience === "admin" ? t("subtitleAdmin") : t("subtitleTeacher")}
           actions={
-            <Button variant="outline" onClick={() => window.print()} disabled={!book.data || book.data.lessons.length === 0}>
-              <Printer aria-hidden="true" />
-              {t("print")}
-            </Button>
+            <span className="flex flex-wrap gap-2">
+              {groupId ? (
+                <Button variant="outline" onClick={() => setAdding(true)} data-writes="DRIFT">
+                  <CalendarPlus aria-hidden="true" />
+                  {t("addComing")}
+                </Button>
+              ) : null}
+              <Button variant="outline" onClick={() => window.print()} disabled={!book.data || book.data.lessons.length === 0}>
+                <Printer aria-hidden="true" />
+                {t("print")}
+              </Button>
+            </span>
           }
         />
         <div className="grid gap-4 rounded-lg border bg-card p-4 sm:grid-cols-3 [&>*]:min-w-0">
@@ -225,6 +241,11 @@ export function ClassBookPage({ audience, initialGroupId, initialFrom, initialTo
               if (!open) setMovingLesson(null);
             }}
           />
+        </Suspense>
+      ) : null}
+      {adding && groupId ? (
+        <Suspense fallback={null}>
+          <ComingTaskDialog draft={newDraft({ groupId })} open onOpenChange={setAdding} />
         </Suspense>
       ) : null}
     </Page>

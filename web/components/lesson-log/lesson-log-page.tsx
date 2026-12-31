@@ -1,9 +1,9 @@
 "use client";
 
-import { useId, useState } from "react";
+import { Suspense, lazy, useId, useState } from "react";
 import { useLocale, useTranslations } from "next-intl";
 import { toast } from "sonner";
-import { ClipboardCheck, Loader2 } from "lucide-react";
+import { CalendarPlus, ClipboardCheck, Loader2 } from "lucide-react";
 import { Link } from "@/i18n/navigation";
 import { ApiError } from "@/lib/api";
 import {
@@ -11,6 +11,7 @@ import {
   NOTE_MAX,
   TOPIC_MAX,
   cleanText,
+  dueToSend,
   logChanged,
   noteChanged,
   textLength,
@@ -19,10 +20,12 @@ import {
   type SubstituteNoteText,
 } from "@/lib/lesson-log";
 import { useLessonLogLesson, useSaveLessonLog, useSaveSubstituteNote } from "@/lib/lesson-log-queries";
+import { dayToAdd, newDraft } from "@/lib/coming";
 import { Page } from "@/components/layout/page";
 import { PageHeader } from "@/components/layout/page-header";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
+import { DateField } from "@/components/ui/date-field";
 import { FormField } from "@/components/ui/form-field";
 import { Input } from "@/components/ui/input";
 import { LoadError } from "@/components/ui/load-error";
@@ -52,11 +55,18 @@ import { apiErrorText } from "@/lib/api-error-text";
 
 const STALE = new Set(["LESSON_LOG_STALE", "SUBSTITUTE_NOTE_STALE"]);
 
+/* The dialog that adds a test or a hand-in is fetched on the first click. */
+const ComingTaskDialog = lazy(() =>
+  import("@/components/coming/coming-task-dialog").then((module) => ({ default: module.ComingTaskDialog })),
+);
+
 export function LessonLogPage({ lessonId }: { lessonId: string }) {
   const t = useTranslations("lessonLog");
   const locale = useLocale();
   const query = useLessonLogLesson(lessonId);
   const data = query.data;
+  // A test or a hand-in of this lesson's class and subject; who may write it is the gateway's answer.
+  const [adding, setAdding] = useState(false);
 
   const tag = locale === "en" ? "en-GB" : "sv-SE";
   const subtitle = data
@@ -86,13 +96,23 @@ export function LessonLogPage({ lessonId }: { lessonId: string }) {
         ) : null
       }
       actions={
-        data && (data.role === "REGULAR" || data.role === "SUBSTITUTE") ? (
-          <Button asChild variant="outline">
-            <Link href={`/teacher/attendance/${lessonId}`}>
-              <ClipboardCheck aria-hidden="true" />
-              {t("attendance")}
-            </Link>
-          </Button>
+        data && data.role !== "COLLEAGUE" ? (
+          <span className="flex flex-wrap gap-2">
+            {data.role === "REGULAR" || data.role === "ADMIN" ? (
+              <Button variant="outline" onClick={() => setAdding(true)} data-writes="DRIFT">
+                <CalendarPlus aria-hidden="true" />
+                {t("addComing")}
+              </Button>
+            ) : null}
+            {data.role === "REGULAR" || data.role === "SUBSTITUTE" ? (
+              <Button asChild variant="outline">
+                <Link href={`/teacher/attendance/${lessonId}`}>
+                  <ClipboardCheck aria-hidden="true" />
+                  {t("attendance")}
+                </Link>
+              </Button>
+            ) : null}
+          </span>
         ) : null
       }
     />
@@ -139,6 +159,7 @@ export function LessonLogPage({ lessonId }: { lessonId: string }) {
         key={data.log?.updatedAt ?? "none"}
         lessonId={lessonId}
         saved={data.log}
+        lessonDate={data.lesson.date}
         editable={data.may.writeLog}
         onStale={() => void query.refetch()}
       />
@@ -151,6 +172,15 @@ export function LessonLogPage({ lessonId }: { lessonId: string }) {
           role={data.role}
           onStale={() => void query.refetch()}
         />
+      ) : null}
+      {adding ? (
+        <Suspense fallback={null}>
+          <ComingTaskDialog
+            draft={newDraft({ groupId: data.lesson.groupIds[0], subjectId: data.lesson.subjectId, date: dayToAdd(data.lesson.date) })}
+            open
+            onOpenChange={setAdding}
+          />
+        </Suspense>
       ) : null}
     </Page>
   );
@@ -193,25 +223,32 @@ function useSaveFailure(onStale: () => void) {
 function LogCard({
   lessonId,
   saved,
+  lessonDate,
   editable,
   onStale,
 }: {
   lessonId: string;
   saved: LessonLogText | null;
+  /** The homework is due on the lesson's day at the earliest. */
+  lessonDate: string;
   editable: boolean;
   onStale: () => void;
 }) {
   const t = useTranslations("lessonLog");
   const written = useWrittenLine();
+  const locale = useLocale();
+  const dueDay = (date: string) =>
+    new Intl.DateTimeFormat(locale === "en" ? "en-GB" : "sv-SE", { weekday: "long", day: "numeric", month: "long", timeZone: "UTC" }).format(new Date(`${date}T12:00:00Z`));
   const ids = useId();
   const [topic, setTopic] = useState(saved?.topic ?? "");
   const [homework, setHomework] = useState(saved?.homework ?? "");
+  const [due, setDue] = useState(saved?.homeworkDueDate ?? "");
   const save = useSaveLessonLog(lessonId);
   const failure = useSaveFailure(onStale);
 
   const topicTooLong = textLength(topic) > TOPIC_MAX;
   const homeworkTooLong = textLength(homework) > HOMEWORK_MAX;
-  const changed = logChanged(saved, topic, homework);
+  const changed = logChanged(saved, topic, homework, due);
   const removing = changed && cleanText(topic) === null && cleanText(homework) === null;
 
   const submit = async (event: React.FormEvent) => {
@@ -221,6 +258,8 @@ function LogCard({
       const result = await save.mutateAsync({
         topic: cleanText(topic.replace(/[\r\n]+/g, " ")),
         homework: cleanText(homework),
+        // Named only when the field says something else than what is saved: a request without it keeps the date.
+        ...(dueToSend(homework, due) !== (saved?.homeworkDueDate ?? null) ? { homeworkDueDate: dueToSend(homework, due) } : {}),
         basis: saved?.updatedAt ?? null,
       });
       toast.success(result.log ? t("logSaved") : t("logRemoved"));
@@ -264,6 +303,9 @@ function LogCard({
           >
             <Textarea rows={4} value={homework} onChange={(event) => setHomework(event.target.value)} />
           </FormField>
+          <FormField id={`${ids}-due`} label={t("homeworkDue")} optional hint={t("homeworkDueHint")} className="sm:w-64">
+            <DateField id={`${ids}-due`} label={t("homeworkDue")} value={due} min={lessonDate} onChange={setDue} />
+          </FormField>
           <div className="flex flex-wrap items-center gap-3">
             <Button type="submit" disabled={!changed || topicTooLong || homeworkTooLong || save.isPending}>
               {save.isPending ? <Loader2 className="animate-spin" aria-hidden="true" /> : null}
@@ -286,6 +328,7 @@ function LogCard({
               <div>
                 <dt className="font-medium">{t("homework")}</dt>
                 <dd className="whitespace-pre-line">{saved.homework}</dd>
+                {saved.homeworkDueDate ? <dd className="text-muted-foreground">{t("dueBy", { date: dueDay(saved.homeworkDueDate) })}</dd> : null}
               </div>
             ) : null}
           </dl>

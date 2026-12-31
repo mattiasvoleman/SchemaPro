@@ -176,6 +176,9 @@
       - listitem:
         - link "Klassbok":
           - /url: /sv/admin/klassbok
+      - listitem:
+        - link "Kommande":
+          - /url: /sv/admin/kommande
     - list:
       - listitem:
         - link "Dataskydd":

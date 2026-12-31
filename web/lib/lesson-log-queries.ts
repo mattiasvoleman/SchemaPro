@@ -87,13 +87,15 @@ export function useClassBook(groupId: string | null, from: string, to: string, e
 export function useSaveLessonLog(lessonId: string) {
   const client = useQueryClient();
   return useMutation({
-    mutationFn: (input: { topic: string | null; homework: string | null; basis: string | null }) =>
+    mutationFn: (input: { topic: string | null; homework: string | null; homeworkDueDate?: string | null; basis: string | null }) =>
       api.put<{ log: LessonLogText | null }>(`/api/v1/lesson-logs/lessons/${lessonId}`, input),
     onSuccess: ({ log }) => {
       client.setQueryData<LessonLogLesson>(LESSON_LOG_KEYS.lesson(lessonId), (current) => (current ? { ...current, log } : current));
       // The week's lists and every klassbok that may show it.
       void client.invalidateQueries({ queryKey: ["lessonLog", "range"] });
       void client.invalidateQueries({ queryKey: ["lessonLog", "classBook"] });
+      // A dated homework stands in Kommande (lib/coming-queries.ts; named here, so that no page of this module's carries that one).
+      void client.invalidateQueries({ queryKey: ["coming"] });
     },
   });
 }

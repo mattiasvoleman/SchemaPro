@@ -36,7 +36,9 @@ function view(overrides: Partial<LessonLogLesson> = {}): LessonLogLesson {
       status: "SCHEDULED",
       subject: "Matematik",
       subjectColor: null,
+      subjectId: "subject-ma",
       groups: ["7A"],
+      groupIds: ["group-7a"],
       room: "B204",
       teachers: [
         { name: "Anna Lind", role: "LEAD" },
@@ -45,7 +47,7 @@ function view(overrides: Partial<LessonLogLesson> = {}): LessonLogLesson {
     },
     role: "REGULAR",
     may: { writeLog: true, readNote: true, writeNote: true },
-    log: { topic: "Bråk", homework: "Uppgift 4.1", writtenBy: "Anna Lind", updatedAt: EDITED },
+    log: { topic: "Bråk", homework: "Uppgift 4.1", homeworkDueDate: null, writtenBy: "Anna Lind", updatedAt: EDITED },
     note: { body: "Planeringen ligger i lärplattformen.", writtenBy: "Anna Lind", updatedAt: EDITED },
     ...overrides,
   };
@@ -102,6 +104,16 @@ describe("the lesson page", () => {
     expect(toast.success).toHaveBeenCalledWith("Ämne och läxa sparade");
   });
 
+  it("leaves a homework date that was not touched out of the save, so that it is kept", async () => {
+    get.mockResolvedValue(view({ log: { topic: "Bråk", homework: "Uppgift 4.1", homeworkDueDate: "2026-10-27", writtenBy: "Anna Lind", updatedAt: EDITED } }));
+    put.mockResolvedValue({ log: null });
+    const user = userEvent.setup();
+    renderPage();
+    await user.type(await screen.findByRole("textbox", { name: /^Ämne/ }), " igen");
+    await user.click(screen.getByRole("button", { name: "Spara ämne och läxa" }));
+    expect(put).toHaveBeenCalledWith(`/api/v1/lesson-logs/lessons/${LESSON}`, { topic: "Bråk igen", homework: "Uppgift 4.1", basis: EDITED });
+  });
+
   it("removes the log when both fields are emptied, and says so on the button", async () => {
     get.mockResolvedValue(view());
     put.mockResolvedValue({ log: null });
@@ -135,7 +147,7 @@ describe("the lesson page", () => {
     await user.click(screen.getByRole("button", { name: "Spara ämne och läxa" }));
     const notice = await screen.findByText("Någon annan har ändrat ämne och läxa sedan du öppnade sidan");
     expect(toast.error).not.toHaveBeenCalled();
-    get.mockResolvedValue(view({ log: { topic: "Ny version", homework: null, writtenBy: "Bo Berg", updatedAt: "2026-10-20T11:00:00.000Z" } }));
+    get.mockResolvedValue(view({ log: { topic: "Ny version", homework: null, homeworkDueDate: null, writtenBy: "Bo Berg", updatedAt: "2026-10-20T11:00:00.000Z" } }));
     await user.click(within(notice.closest("[role=status]") as HTMLElement).getByRole("button", { name: "Läs in igen" }));
     expect(await screen.findByDisplayValue("Ny version")).toBeInTheDocument();
   });
