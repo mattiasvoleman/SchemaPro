@@ -32,32 +32,99 @@ export interface EnginePiece {
 
 const minutesOf = (clock: string): number => Number(clock.slice(0, 2)) * 60 + Number(clock.slice(3, 5));
 
-/** The engine's lessons as bricks of the tray: a brick of the post with the lesson's length and teacher, each brick once, the first by number. A lesson with no such brick is left out. */
-export function piecesOf(lessons: readonly LaidLesson[], bricks: readonly TrayBrick[]): EnginePiece[] {
-  const free = new Map<string, TrayBrick[]>();
-  for (const brick of [...bricks].sort((a, b) => a.nth - b.nth)) {
-    const key = `${brick.postId}|${brick.minutes}`;
-    const list = free.get(key);
-    if (list) list.push(brick);
-    else free.set(key, [brick]);
+/** Whether the lesson can be this brick: its post and length, and its teacher where it names one (a lesson of a post with one teacher names none). */
+const fits = (lesson: LaidLesson, brick: TrayBrick): boolean =>
+  lesson.requirementId === brick.postId &&
+  minutesOf(lesson.endTime) - minutesOf(lesson.startTime) === brick.minutes &&
+  (lesson.teacherId === undefined || lesson.teacherId === brick.teacherId);
+
+const pieceOf = (lesson: LaidLesson, brick: TrayBrick): EnginePiece => ({
+  key: keyOf(brick),
+  dayOfWeek: lesson.dayOfWeek,
+  startMinutes: minutesOf(lesson.startTime),
+  roomId: lesson.roomId,
+  studentGroupId: brick.studentGroupId,
+  postId: brick.postId,
+  blockId: brick.blockId,
+  lesson,
+});
+
+/** A card at one time: a lesson of that time for each of its bricks, or null. */
+function cardAt(card: readonly TrayBrick[], lessons: readonly LaidLesson[]): EnginePiece[] | null {
+  const free = [...lessons];
+  const pieces: EnginePiece[] = [];
+  for (const brick of card) {
+    const at = free.findIndex((lesson) => fits(lesson, brick));
+    if (at < 0) return null;
+    pieces.push(pieceOf(free.splice(at, 1)[0]!, brick));
   }
-  return lessons.flatMap((lesson) => {
-    const startMinutes = minutesOf(lesson.startTime);
-    const list = free.get(`${lesson.requirementId}|${minutesOf(lesson.endTime) - startMinutes}`);
-    // A lesson that names no teacher is any teacher's brick of the post; one that names one (a shared post, a post with one) is that teacher's alone.
-    const at = list?.findIndex((brick) => lesson.teacherId === undefined || brick.teacherId === lesson.teacherId) ?? -1;
-    if (at < 0) return [];
-    const [brick] = list!.splice(at, 1);
-    const { postId, studentGroupId, blockId } = brick!;
-    return [{ key: keyOf(brick!), dayOfWeek: lesson.dayOfWeek, startMinutes, roomId: lesson.roomId, studentGroupId, postId, blockId, lesson }];
-  });
+  return pieces;
 }
 
-/** What one *Ta in* cannot split: a parallel block's lessons at one time are one card. */
+/**
+ * A parallel block as *Ta in* takes it: every card of it, each at one time, or nothing of the block (board-fill/block-cards.ts, cardsAmong). The engine can lay some of a
+ * block's lessons and not the others.
+ */
+function blockPieces(cards: readonly TrayBrick[][], lessons: readonly LaidLesson[]): EnginePiece[] {
+  const times = new Map<string, LaidLesson[]>();
+  for (const lesson of lessons) {
+    const key = `${lesson.dayOfWeek}|${lesson.startTime}`;
+    const at = times.get(key);
+    if (at) at.push(lesson);
+    else times.set(key, [lesson]);
+  }
+  const free = [...times.values()];
+  const pieces: EnginePiece[] = [];
+  for (const card of cards) {
+    const at = free.findIndex((time) => cardAt(card, time) !== null);
+    if (at < 0) return [];
+    pieces.push(...cardAt(card, free.splice(at, 1)[0]!)!);
+  }
+  return pieces;
+}
+
+/**
+ * The engine's lessons as bricks of the tray: each brick once, the first by number. A lesson with no brick is left out, and so is a whole parallel block the engine laid only
+ * some of.
+ */
+export function piecesOf(lessons: readonly LaidLesson[], bricks: readonly TrayBrick[]): EnginePiece[] {
+  const free: TrayBrick[] = [];
+  const blocks = new Map<string, Map<number, TrayBrick[]>>();
+  const blockOfPost = new Map<string, string>();
+  for (const brick of [...bricks].sort((a, b) => a.nth - b.nth)) {
+    if (brick.card === undefined) {
+      free.push(brick);
+      continue;
+    }
+    const blockId = brick.blockId!;
+    const cards = blocks.get(blockId) ?? new Map<number, TrayBrick[]>();
+    cards.set(brick.card, [...(cards.get(brick.card) ?? []), brick]);
+    blocks.set(blockId, cards);
+    blockOfPost.set(brick.postId, blockId);
+  }
+
+  const ofBlock = new Map<string, LaidLesson[]>();
+  const pieces = lessons.flatMap((lesson) => {
+    const blockId = blockOfPost.get(lesson.requirementId);
+    if (blockId !== undefined) {
+      ofBlock.set(blockId, [...(ofBlock.get(blockId) ?? []), lesson]);
+      return [];
+    }
+    const at = free.findIndex((brick) => fits(lesson, brick));
+    return at < 0 ? [] : [pieceOf(lesson, free.splice(at, 1)[0]!)];
+  });
+  for (const [blockId, cards] of blocks) {
+    const inOrder = [...cards].sort(([a], [b]) => a - b).map(([, card]) => card);
+    pieces.push(...blockPieces(inOrder, ofBlock.get(blockId) ?? []));
+  }
+  return pieces;
+}
+
+/** What one *Ta in* cannot split: a parallel block, every card of it. */
 function unitsOf(pieces: readonly EnginePiece[]): EnginePiece[][] {
   const units = new Map<string, EnginePiece[]>();
   for (const [index, piece] of pieces.entries()) {
-    const key = piece.blockId === null ? `${index}` : `${piece.blockId}|${piece.dayOfWeek}|${piece.startMinutes}`;
+    const key = piece.blockId ?? `${index}`;
     const unit = units.get(key);
     if (unit) unit.push(piece);
     else units.set(key, [piece]);
@@ -66,8 +133,8 @@ function unitsOf(pieces: readonly EnginePiece[]): EnginePiece[][] {
 }
 
 /**
- * The pieces in whole classes, so that a run stopped part way leaves whole classes laid, in parts of at most `max`. Only a class of more than that is split. A block's card is
- * never split: it goes with the first of its classes.
+ * The pieces in whole classes, so that a run stopped part way leaves whole classes laid, in parts of at most `max`. Only a class of more than that is split. A block is never
+ * split: it goes with the first of its classes.
  */
 export function chunksOf(pieces: readonly EnginePiece[], max: number = ENGINE_CHUNK): EnginePiece[][] {
   const inOrder = [...pieces].sort(
@@ -92,7 +159,7 @@ export function chunksOf(pieces: readonly EnginePiece[], max: number = ENGINE_CH
   return chunks;
 }
 
-/** The two halves of what the judge refused, no card split. Null: it is one lesson or one card, and there is nothing to halve. */
+/** The two halves of what the judge refused, no block split. Null: it is one lesson or one block, and there is nothing to halve. */
 export function halvesOf(pieces: readonly EnginePiece[]): [EnginePiece[], EnginePiece[]] | null {
   const units = unitsOf(pieces);
   if (units.length < 2) return null;

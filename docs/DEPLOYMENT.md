@@ -9712,7 +9712,7 @@ room for the run's own lessons that stand without one), as the administrator who
   nothing: a continued run with lessons of its own goes on by the board's steps. The week is the one Generera builds, with every lesson that stands held where it
   stands, so the box *Får även flytta* is nothing to the engine. Its answer is used only if it lays at least as many as *Lägg det som går*'s own proposal of the whole
   tray (not asked when it lays every one; a proposal that is only counted may be of more bricks than one *Ta in* lays and has three minutes, and one that runs out
-  of them says nothing, so the answer is not used). It is written through *Ta in*, in whole classes of at most 160 lessons a step, and judged there as any *Ta in*
+  of them says nothing, so the answer is not used). It is written through *Ta in*, in whole classes of at most 160 lessons a step (a parallel block only when the engine laid all its lessons, and in one step), and judged there as any *Ta in*
   is: a part the judge refuses is halved and what is refused alone is left, a part the board changed under is keyed anew and written again, and the steps after lay what
   is left, as they would have. **Nothing of the question ends a run**: a week the gateway or the engine refuses, an engine that is not reached or answers late, an answer it
   does not accept and a count that could not be made are each logged with their code (`First schedule went on without the engine`, no name in it) and the run goes on

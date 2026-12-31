@@ -1,4 +1,6 @@
 import 'reflect-metadata';
+import { cardsAmong } from '../board-fill/block-cards';
+import { keyOf } from '../board-fill/brick-key';
 import type { TrayBrick } from '../board-tray/board-tray.service';
 import type { LaidLesson } from '../optimization/lay-what-fits';
 import { chunksOf, ENGINE_CHUNK, halvesOf, piecesOf, type EnginePiece } from './first-schedule.engine';
@@ -50,6 +52,44 @@ describe('piecesOf', () => {
   });
 });
 
+describe('piecesOf, a parallel block', () => {
+  /** A block of two classes' posts with two lessons each, as the tray marks it: card 0 the first of each, card 1 the second. */
+  const blockBrick = (postId: string, group: string, card: number, over: Partial<TrayBrick> = {}) =>
+    brick({ postId, studentGroupId: group, teacherId: `t-${postId}`, nth: card + 1, card, blockId: 'B', cannotPlace: 'BLOCK', ...over });
+  const tray = [blockBrick('fr', 'g7', 0), blockBrick('es', 'g8', 0), blockBrick('fr', 'g7', 1), blockBrick('es', 'g8', 1), brick({ postId: 'ma' })];
+  const at = (requirementId: string, dayOfWeek: LaidLesson['dayOfWeek']) => lesson({ requirementId, dayOfWeek });
+
+  it('gives each card the lessons of one time, whatever order the posts’ lessons come in, and the block is what Ta in takes', () => {
+    const laid = piecesOf([at('fr', 1), at('es', 3), at('ma', 2), at('es', 1), at('fr', 3)], tray);
+    expect(laid.map((piece) => [piece.postId, piece.dayOfWeek, piece.key])).toEqual([
+      ['ma', 2, 'ma|t|60|1'],
+      ['fr', 1, 'fr|t-fr|60|1'],
+      ['es', 1, 'es|t-es|60|1'],
+      ['fr', 3, 'fr|t-fr|60|2'],
+      ['es', 3, 'es|t-es|60|2'],
+    ]);
+    // What *Ta in* itself asks of the items: every brick of the block among them, and each card at one time.
+    const taken = new Set(laid.map((piece) => piece.key));
+    const cards = cardsAmong(tray, tray.filter((entry) => taken.has(keyOf(entry))));
+    expect(cards).toHaveLength(2);
+    for (const card of cards) expect(new Set(card.bricks.map((entry) => laid.find((piece) => piece.key === keyOf(entry))!.dayOfWeek)).size).toBe(1);
+  });
+
+  it('takes nothing of a block the engine laid only some of, and keeps the rest of its answer', () => {
+    expect(piecesOf([at('fr', 1), at('es', 1), at('ma', 2)], tray).map((piece) => piece.postId)).toEqual(['ma']);
+    // Every lesson laid, but one post's second at another time than the other's.
+    expect(piecesOf([at('fr', 1), at('es', 1), at('fr', 3), at('es', 4)], tray)).toEqual([]);
+    expect(piecesOf([at('ma', 2)], tray).map((piece) => piece.postId)).toEqual(['ma']);
+  });
+
+  it('pairs a card of its own length with a time of that length', () => {
+    const uneven = [blockBrick('fr', 'g7', 0, { minutes: 90 }), blockBrick('es', 'g8', 0, { minutes: 90 }), blockBrick('fr', 'g7', 1), blockBrick('es', 'g8', 1)];
+    const long = (requirementId: string) => lesson({ requirementId, dayOfWeek: 5, endTime: '09:30:00' });
+    const laid = piecesOf([at('fr', 1), at('es', 1), long('fr'), long('es')], uneven);
+    expect(laid.map((piece) => [piece.postId, piece.dayOfWeek])).toEqual([['fr', 5], ['es', 5], ['fr', 1], ['es', 1]]);
+  });
+});
+
 /** Pieces of `count` lessons of a class, those of a block at one time when `blockId` is given. */
 const pieces = (count: number, group: string, over: Partial<EnginePiece> = {}): EnginePiece[] =>
   Array.from({ length: count }, (_, at) => ({
@@ -80,18 +120,11 @@ describe('chunksOf', () => {
     expect(chunksOf([])).toEqual([]);
   });
 
-  it('never splits a block’s card, though its lessons are of two classes', () => {
-    const chunks = chunksOf([...pieces(2, 'a'), ...card(600), ...pieces(2, 'z')], 3);
-    for (const chunk of chunks) expect([0, 2]).toContain(chunk.filter((piece) => piece.blockId === 'B').length);
-    expect(chunks.flat()).toHaveLength(6);
-    for (const chunk of chunks) expect(chunk.length).toBeLessThanOrEqual(3);
-  });
-
-  it('keeps two times of one block apart', () => {
-    expect(chunksOf([...card(600), ...card(700)], 2).map((chunk) => chunk.map((piece) => piece.startMinutes))).toEqual([
-      [600, 600],
-      [700, 700],
-    ]);
+  it('never splits a block, though its lessons are of two classes and at two times', () => {
+    const chunks = chunksOf([...pieces(2, 'a'), ...card(600), ...card(700), ...pieces(2, 'z')], 5);
+    for (const chunk of chunks) expect([0, 4]).toContain(chunk.filter((piece) => piece.blockId === 'B').length);
+    expect(chunks.flat()).toHaveLength(8);
+    for (const chunk of chunks) expect(chunk.length).toBeLessThanOrEqual(5);
   });
 });
 
@@ -101,9 +134,9 @@ describe('halvesOf', () => {
     expect([keys(first), keys(second)]).toEqual([['a|0', 'a|1'], ['a|2']]);
   });
 
-  it('says there is nothing to halve of one lesson or one card', () => {
+  it('says there is nothing to halve of one lesson or one block', () => {
     expect(halvesOf(pieces(1, 'a'))).toBeNull();
-    expect(halvesOf(card(600))).toBeNull();
+    expect(halvesOf([...card(600), ...card(700)])).toBeNull();
     expect(halvesOf([...card(600), ...pieces(1, 'a')])!.map(keys)).toEqual([['x|0', 'y|0'], ['a|0']]);
   });
 });
