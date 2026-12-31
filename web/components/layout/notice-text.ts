@@ -233,7 +233,7 @@ export function noticeText(entry: NotificationRow, t: NoticeTranslator): string 
         count: Number(meta.lessonCount ?? 0),
         reason: str("reason"),
         name: str("acceptedByName"),
-        schools,
+        ...(schools ? { schools } : {}),
       });
     }
     case "CRISIS_ALARM":
