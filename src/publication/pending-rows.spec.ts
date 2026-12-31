@@ -278,6 +278,47 @@ describe('a lesson made again on the time its row was moved TO is that row\'s le
   });
 });
 
+describe('a planned pass moved away from where its lesson still stands is adopted by no lesson where it went (g850b, frö 125)', () => {
+  // Moved from Wednesday 09-05 10:00 to the same time a week later, which is in the weeks of the other half of a cut lesson.
+  const gone = (over: Partial<PendingRow> = {}) =>
+    row({
+      date: '2096-09-12',
+      startsAt: new Date('2096-09-12T08:00:00.000Z'),
+      endsAt: new Date('2096-09-12T09:00:00.000Z'),
+      movedFromDate: '2096-09-05',
+      movedFromStart: new Date('2096-09-05T08:00:00.000Z'),
+      movedFromEnd: new Date('2096-09-05T09:00:00.000Z'),
+      ...over,
+    });
+  const first = master({ id: 'first', endDate: new Date('2096-09-07T00:00:00.000Z') });
+  const second = master({ id: 'second', startDate: new Date('2096-09-10T00:00:00.000Z') });
+
+  it('is taken, to be laid again where it came from', () => {
+    const r = gone();
+    const { decision } = decide([r], [first, second]);
+    expect(decision.adopt).toEqual([]);
+    expect(decision.remove.map((item) => item.calendarLessonId)).toEqual([r.calendarLessonId]);
+  });
+
+  it('is taken too when the lesson where it came from has another audience: that one is laid there all the same', () => {
+    expect(adopted([gone()], [master({ id: 'first', groups: [G1], endDate: first.endDate }), second])).toEqual([]);
+  });
+
+  it('is adopted where it stands when nothing stands where it came from any more', () => {
+    expect(adopted([gone()], [second])).toEqual(['second']);
+  });
+
+  it('is adopted where it stands when the time it came from has begun: nothing would lay it again', () => {
+    const past = { movedFromDate: '2096-08-15', movedFromStart: new Date('2096-08-15T08:00:00.000Z'), movedFromEnd: new Date('2096-08-15T09:00:00.000Z') };
+    expect(adopted([gone(past)], [first, second])).toEqual(['second']);
+  });
+
+  it('is adopted as ever when it was moved back to the time it came from', () => {
+    const back = { movedFromDate: '2096-09-12', movedFromStart: new Date('2096-09-12T08:00:00.000Z'), movedFromEnd: new Date('2096-09-12T09:00:00.000Z') };
+    expect(adopted([gone(back)], [second])).toEqual(['second']);
+  });
+});
+
 describe('claims: one row for a master and a day', () => {
   it('adopts neither of two rows that are the same instance of one master (it is not for either to say)', () => {
     expect(adopted([row(), row()], [master()])).toEqual([]);
