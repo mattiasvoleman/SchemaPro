@@ -10699,7 +10699,7 @@ DECLARE
   who text;
   pupils jsonb := '{}'::jsonb;
   classes jsonb := '{}'::jsonb;
-  p uuid; k uuid; other uuid; x uuid; y uuid; r uuid; h uuid;
+  p uuid; k uuid; other uuid; x uuid; y uuid; z uuid; r uuid; h uuid;
 BEGIN
   PERFORM set_config('request.jwt.claims', '', true);
   INSERT INTO "Schools" (name, slug, "updatedAt") VALUES ('RLS 660 C', 'rls-660-c', now()) RETURNING id INTO c;
@@ -10714,7 +10714,7 @@ BEGIN
   VALUES (c, 'rls-660c-guardian@example.invalid', 'O', 'guardian', 'GUARDIAN', gsub, true, now()) RETURNING id INTO guardian;
   -- One pupil and one class for each case. The class history is the database's to write; its guard stands aside for this planting.
   ALTER TABLE "StudentEnrollments" DISABLE TRIGGER "StudentEnrollments_written_by_trigger";
-  FOREACH who IN ARRAY ARRAY['joint', 'named', 'shared', 'proof', 'left', 'extra', 'change', 'away', 'joins', 'leaves', 'half', 'withdrawn', 'ongoing'] LOOP
+  FOREACH who IN ARRAY ARRAY['joint', 'named', 'shared', 'proof', 'left', 'extra', 'change', 'away', 'joins', 'leaves', 'half', 'withdrawn', 'ongoing', 'gone', 'onward', 'beside'] LOOP
     INSERT INTO "Users" ("schoolId", email, "firstName", "lastName", role, "authId", "isActive", "updatedAt")
     VALUES (c, 'rls-660c-' || who || '@example.invalid', 'O', who, 'STUDENT', gen_random_uuid(), true, now()) RETURNING id INTO p;
     k := pg_temp.o660_group(c, year, 'o660c ' || who, 'CLASS');
@@ -10856,6 +10856,41 @@ BEGIN
   k := classes ->> 'ongoing';
   PERFORM pg_temp.o660_case('m-done', c, ma, teacher, k, 5, '17:55');
   made := pg_temp.o660_lesson('m-now', c, ma, k, teacher, today, ongoing);
+  -- A group they have left shared a lesson now and then with one that was never theirs: the shared mark proves neither.
+  p := pupils ->> 'gone';
+  x := pg_temp.o660_group(c, year, 'o660c gone-left', 'TEACHING_GROUP');
+  y := pg_temp.o660_group(c, year, 'o660c gone-never', 'TEACHING_GROUP');
+  PERFORM pg_temp.o660_case('n-both1', c, ma, teacher, x, 40, '14:00', p, y);
+  PERFORM pg_temp.o660_case('n-never', c, ma, teacher, y, 35, '14:00');
+  PERFORM pg_temp.o660_case('n-left', c, ma, teacher, x, 33, '14:00');
+  PERFORM pg_temp.o660_case('n-both2', c, ma, teacher, x, 30, '14:00', p, y);
+
+  -- Moved from one group to the other, which share a lesson: the shared mark does not take the new group back to before they joined it.
+  p := pupils ->> 'onward';
+  x := pg_temp.o660_group(c, year, 'o660c onward-old', 'TEACHING_GROUP');
+  y := pg_temp.o660_group(c, year, 'o660c onward-new', 'TEACHING_GROUP');
+  INSERT INTO "StudentGroupMembers" ("schoolId", "studentGroupId", "studentId", "createdAt") VALUES (c, y, p, now() - interval '5 days');
+  PERFORM pg_temp.o660_case('o-old', c, ma, teacher, x, 50, '14:10', p);
+  PERFORM pg_temp.o660_case('o-both', c, ma, teacher, x, 40, '14:10', p, y);
+  PERFORM pg_temp.o660_case('o-gap', c, ma, teacher, y, 30, '14:10');
+  PERFORM pg_temp.o660_case('o-new', c, ma, teacher, y, 3, '14:10');
+
+  -- The other side of it: in one group, with no lesson of the other's of their own (a visit by name is not one), a shared mark still reaches
+  -- back for theirs; and a class beside a group is no teaching group.
+  p := pupils ->> 'beside';
+  x := pg_temp.o660_group(c, year, 'o660c beside-other', 'TEACHING_GROUP');
+  y := pg_temp.o660_group(c, year, 'o660c beside-own', 'TEACHING_GROUP');
+  z := pg_temp.o660_group(c, year, 'o660c beside-left', 'TEACHING_GROUP');
+  other := pg_temp.o660_group(c, year, 'o660c beside-class', 'CLASS');
+  INSERT INTO "StudentGroupMembers" ("schoolId", "studentGroupId", "studentId", "createdAt") VALUES (c, y, p, now() - interval '5 days');
+  PERFORM pg_temp.o660_case('p-c1', c, ma, teacher, other, 60, '14:20', p, z);
+  PERFORM pg_temp.o660_case('p-z', c, ma, teacher, z, 57, '14:20');
+  PERFORM pg_temp.o660_case('p-c2', c, ma, teacher, other, 55, '14:20', p, z);
+  PERFORM pg_temp.o660_case('p-visit', c, ma, teacher, x, 45, '14:20', p, NULL, p);
+  PERFORM pg_temp.o660_case('p-both1', c, ma, teacher, y, 40, '14:20', p, x);
+  PERFORM pg_temp.o660_case('p-both2', c, ma, teacher, x, 38, '14:20', p, y);
+  PERFORM pg_temp.o660_case('p-other', c, ma, teacher, x, 35, '14:20');
+  PERFORM pg_temp.o660_case('p-own', c, ma, teacher, y, 30, '14:20');
   ALTER TABLE "StudentEnrollments" ENABLE TRIGGER "StudentEnrollments_written_by_trigger";
 
   INSERT INTO "GuardianAttendanceSettings" ("schoolId", shares, "updatedAt") VALUES (c, true, now());
@@ -10863,7 +10898,7 @@ BEGIN
   PERFORM set_config('request.jwt.claims', json_build_object('sub', gsub)::text, true);
   FOR who, x IN
     SELECT v.who, (pupils ->> v.who)::uuid FROM (VALUES ('joint'), ('named'), ('shared'), ('proof'), ('left'), ('extra'), ('change'), ('away'),
-                                                        ('joins'), ('leaves'), ('half'), ('withdrawn'), ('ongoing')) AS v(who)
+                                                        ('joins'), ('leaves'), ('half'), ('withdrawn'), ('ongoing'), ('gone'), ('onward'), ('beside')) AS v(who)
   LOOP
     PERFORM pg_temp.ut_expect('660o rule ' || who, pg_temp.o660_seen(x, today - 100, today), CASE who
       WHEN 'joint' THEN 'a-joint:PRESENT:- a-new:-:-'
@@ -10879,6 +10914,9 @@ BEGIN
       WHEN 'half' THEN 'k-early:-:- k-half:PRESENT:-'
       WHEN 'withdrawn' THEN 'l-lesson:-:-'
       WHEN 'ongoing' THEN 'm-done:-:-'
+      WHEN 'gone' THEN 'n-both1:PRESENT:- n-both2:PRESENT:-'
+      WHEN 'onward' THEN 'o-old:PRESENT:- o-both:PRESENT:- o-new:-:-'
+      WHEN 'beside' THEN 'p-c1:PRESENT:- p-z:-:- p-c2:PRESENT:- p-visit:PRESENT:- p-both1:PRESENT:- p-both2:PRESENT:- p-own:-:-'
     END);
   END LOOP;
   RESET ROLE;

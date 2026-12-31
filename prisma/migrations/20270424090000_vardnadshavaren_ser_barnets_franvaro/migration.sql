@@ -15,9 +15,10 @@
 -- in a class of theirs on that day ("StudentEnrollments"), or in a teaching group of theirs.
 --
 -- A teaching group has no history, and its member rows are written anew every time the members are saved. A mark is proof of a group only
--- where the lesson was the pupil's through nothing else: not named on it, their class of that day not on it, no other teaching group of
--- theirs on it. A group they are in counts from the day the member row was written or from the first proof, whichever is earlier: an earlier
--- lesson of the group's is left out until a proof reaches back. A group they are not in counts from the first proof to the last.
+-- where the lesson was the pupil's through nothing else: not named on it, their class of that day not on it, and no other teaching group on
+-- it, unless they are in this group today, are not in the other and have no mark on a lesson the other had by itself. A group they are in
+-- counts from the day the member row was written or from the first proof, whichever is earlier: an earlier lesson of the group's is left
+-- out until a proof reaches back. A group they are not in counts from the first proof to the last.
 --
 -- A replacing group (20261211090000) takes the pupil off the class's lessons in its subject where the nearest proof of the group or mark on
 -- a class lesson, on either side of the day, is the group's; a side with neither says nothing. Today's membership is the group's from the
@@ -154,14 +155,34 @@ LANGUAGE sql STABLE SECURITY DEFINER SET search_path = "public", "pg_temp" AS $$
         ON e."studentId" = p_student AND e."schoolId" = asked.school AND e."studentGroupId" = carried.g
        AND e."validFrom" <= carried."date" AND (e."validTo" IS NULL OR carried."date" < e."validTo")
   ),
-  -- A mark is proof that a group's lesson was the pupil's only when the lesson was theirs through nothing else: they are not named on it, it
-  -- did not carry their class of that day, nor another teaching group of theirs.
+  -- The marked lessons that the pupil was not on by name, nor through their class of that day.
+  apart AS MATERIALIZED (
+    SELECT carried."id", carried."date", carried.g
+      FROM carried
+     WHERE carried."id" NOT IN (SELECT named.id FROM named)
+       AND carried."id" NOT IN (SELECT classed."id" FROM classed)
+  ),
+  -- Two groups that shared a marked lesson, where the second also had one without the first: it has more of them than the two share.
+  on_its_own AS MATERIALIZED (
+    SELECT pair.g, pair.other
+      FROM (SELECT c.g, o.g AS other, count(*) AS together FROM apart c JOIN apart o ON o."id" = c."id" AND o.g <> c.g GROUP BY c.g, o.g) pair
+      JOIN (SELECT apart.g, count(*) AS in_all FROM apart GROUP BY apart.g) of_other ON of_other.g = pair.other
+     WHERE of_other.in_all > pair.together
+  ),
+  -- A mark is proof that a group's lesson was the pupil's only when the lesson was theirs through nothing else. Another teaching group on it
+  -- may be what put them there, unless they are in this group today, are not in the other, and have no mark on a lesson the other had
+  -- without this one.
   proof AS MATERIALIZED (
     SELECT c.g, c."date"
-      FROM carried c
-     WHERE c."id" NOT IN (SELECT named.id FROM named)
-       AND c."id" NOT IN (SELECT classed."id" FROM classed)
-       AND NOT EXISTS (SELECT 1 FROM carried o JOIN member ON member.g = o.g WHERE o."id" = c."id" AND o.g <> c.g)
+      FROM apart c
+     WHERE NOT EXISTS (
+             SELECT 1
+               FROM apart o
+               JOIN "StudentGroups" og ON og."id" = o.g AND og."kind" = 'TEACHING_GROUP'
+              WHERE o."id" = c."id" AND o.g <> c.g
+                AND (c.g NOT IN (SELECT member.g FROM member)
+                     OR o.g IN (SELECT member.g FROM member)
+                     OR (c.g, o.g) IN (SELECT on_its_own.g, on_its_own.other FROM on_its_own)))
   ),
   -- The teaching groups that were the pupil's, with their days. Nothing keeps a history of who was in one, and its member rows are written
   -- anew every time the members are saved. One the pupil is in today: from the day the row was written, or from the first proof if that is

@@ -14,7 +14,7 @@
  *        ATTENDANCE of the child;
  *   fv4  a child that is not the guardian's is a 404;
  *   fv5  a pupil of age is told so, and nothing is recorded;
- *   P5-P10  in a second school (<marker>-franvaro-vh-regler), which unmarked
+ *   P5-P12  in a second school (<marker>-franvaro-vh-regler), which unmarked
  *        lessons are read as the pupil's when the groups they were in have to
  *        be worked out.
  *
@@ -164,7 +164,7 @@ export async function guardianAttendanceChecks(owner: Client, api: PrismaService
 }
 
 /**
- * The lessons nobody marked, where only the rules say whose they were: the cases P5 to P10, each a pupil with a class of their own, asked through
+ * The lessons nobody marked, where only the rules say whose they were: the cases P5 to P12, each a pupil with a class of their own, asked through
  * the service. A lesson is named by its label; "label" alone is one read as not reported, "label:ABSENT" one that carries its mark (absent, since
  * the service lists no lesson the child was simply at).
  */
@@ -346,5 +346,26 @@ async function guardianAttendanceRuleChecks(owner: Client, api: PrismaService, m
     await lesson(p, 'f-fore', french, -30, '09:00');
     await lesson(p, 'f-nu', french, -5, '09:00');
     assert.deepEqual(await reads(p), ['f-nu', 'samlast:ABSENT']);
+  });
+
+  await check('(P11) a lesson that a group the pupil left shared with one that was never theirs proves neither of them', async () => {
+    const p = await pupil('P11');
+    const [was, other] = [await group('P11 franska'), await group('P11 spanska')];
+    await lesson(p, 'samlast-1', was, -40, '08:00', { extra: other, marked: true });
+    await lesson(p, 'andras', other, -35, '08:00');
+    await lesson(p, 'lamnad', was, -33, '08:00');
+    await lesson(p, 'samlast-2', was, -30, '08:00', { extra: other, marked: true });
+    assert.deepEqual(await reads(p), ['samlast-1:ABSENT', 'samlast-2:ABSENT']);
+  });
+
+  await check('(P12) moved between two groups that share lessons: a shared mark does not take the new one back to before the pupil joined', async () => {
+    const p = await pupil('P12');
+    const [was, is] = [await group('P12 franska'), await group('P12 franska 2')];
+    await memberSince(p, is, 5);
+    await lesson(p, 'was-first', was, -50, '08:00', { marked: true });
+    await lesson(p, 'samlast', was, -40, '08:00', { extra: is, marked: true });
+    await lesson(p, 'is-fore', is, -30, '09:00');
+    await lesson(p, 'is-nu', is, -3, '09:00');
+    assert.deepEqual(await reads(p), ['is-nu', 'samlast:ABSENT', 'was-first:ABSENT']);
   });
 }
