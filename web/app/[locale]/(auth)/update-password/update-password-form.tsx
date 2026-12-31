@@ -12,8 +12,8 @@ import { loadClient, loadLinkClient, warmClient } from "@/utils/supabase/load-cl
 type BrowserClient = Awaited<ReturnType<typeof loadClient>>;
 type LinkClient = Awaited<ReturnType<typeof loadLinkClient>>;
 
-/** Why the password was not saved. `linkOld`, `linkSpent` and `schoolAccount` end it; the others can be tried again. */
-type Problem = "linkOld" | "linkSpent" | "schoolAccount" | "notReached" | "weak" | "same" | "notSaved" | "failed";
+/** Why the password was not saved. `linkOld`, `linkSpent`, `otherBrowser` and `schoolAccount` end it; the others can be tried again. */
+type Problem = "linkOld" | "linkSpent" | "otherBrowser" | "schoolAccount" | "notReached" | "weak" | "same" | "notSaved" | "failed";
 
 /** `signedIn`: saved, and this browser is now that person's. `savedOnly`: saved, and they sign in themselves. */
 type Outcome = Problem | "signedIn" | "savedOnly";
@@ -96,6 +96,8 @@ export function UpdatePasswordForm({
     linkNeedsSchoolAccount: string;
     linkOld: string;
     linkSpent: string;
+    /** A reset asked for on the web in another browser than this one. */
+    otherBrowser: string;
     noLink: string;
     forgotPassword: string;
     /** With `{email}` where the address goes. */
@@ -142,6 +144,7 @@ export function UpdatePasswordForm({
         const { data, error } = await browser.auth.exchangeCodeForSession(held.code);
         if (!data.session) {
           const failure: AuthFailure = error ?? {};
+          if (failure.code === "pkce_code_verifier_not_found") return "otherBrowser";
           return notReached(failure) ? "linkSpent" : redeemProblem(failure);
         }
         forgetWhoWasHere(before.current, data.session.user.id);
@@ -197,14 +200,15 @@ export function UpdatePasswordForm({
   }
 
   const refused = link?.kind === "refused" && !link.schoolAccount;
-  if (refused || problem === "linkOld" || problem === "linkSpent" || link?.kind === "none") {
+  const ended = problem === "linkOld" || problem === "linkSpent" || problem === "otherBrowser";
+  if (refused || ended || link?.kind === "none") {
     return (
       <div className="space-y-4">
         {link?.kind === "none" ? (
           <p className="text-sm">{labels.noLink}</p>
         ) : (
           <p role="alert" className="text-sm text-destructive">
-            {problem === "linkSpent" ? labels.linkSpent : labels.linkOld}
+            {problem === "linkSpent" ? labels.linkSpent : problem === "otherBrowser" ? labels.otherBrowser : labels.linkOld}
           </p>
         )}
         <a href={forgotPath} className={linkClassName}>

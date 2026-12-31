@@ -676,6 +676,7 @@
     "linkNeedsSchoolAccount": "Din skola kräver att personal loggar in med skolkonto, så länken kan inte användas för att välja lösenord. Gå till inloggningen och välj Logga in med skolkonto.",
     "linkOld": "Länken är för gammal eller redan använd. Var det en inbjudan, be skolan om en ny. Annars begär du en ny återställning med Glömt lösenordet?",
     "linkSpent": "Inloggningen svarade inte, och länken går bara att använda en gång. Begär en ny återställning.",
+    "linkOtherBrowser": "Länken gäller bara i den webbläsare där återställningen begärdes, och går bara att öppna en gång. Begär en ny här med Glömt lösenordet? och öppna den i den här webbläsaren.",
     "noPasswordLink": "Lösenord väljs via länken i ett mejl. Öppna länken därifrån. Har du ingen länk får du en genom Glömt lösenordet?",
     "passwordFor": "Lösenordet gäller {email}.",
     "passwordNotReached": "Inloggningen svarade inte, så lösenordet är inte sparat. Försök igen om en stund.",

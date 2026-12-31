@@ -144,6 +144,7 @@ const labels = {
   linkNeedsSchoolAccount: "Din skola kräver att personal loggar in med skolkonto.",
   linkOld: "Länken är för gammal eller redan använd.",
   linkSpent: "Länken går bara att använda en gång.",
+  otherBrowser: "Länken gäller bara i den webbläsare där återställningen begärdes.",
   noLink: "Lösenord väljs via länken i ett mejl.",
   forgotPassword: "Glömt lösenordet?",
   passwordFor: "Lösenordet gäller {email}.",
@@ -370,6 +371,18 @@ describe("what the page says and does besides", () => {
 
     await waitFor(() => expect(pages.load).toHaveBeenCalledWith("/sv"));
     expect(auth.changed).toEqual([LINKED.id]);
+  });
+
+  it("says a reset asked for in another browser has to be asked for again here", async () => {
+    await signInAs(OTHER);
+    open("?code=good-code");
+
+    await save();
+
+    expect(await screen.findByRole("alert")).toHaveTextContent(labels.otherBrowser);
+    expect(screen.getByRole("link", { name: labels.forgotPassword })).toHaveAttribute("href", "/sv/forgot-password");
+    expect(auth.changed).toEqual([]);
+    expect(await signedInNow()).toBe(OTHER.id);
   });
 
   it("says a code cannot be tried again when its trade got no answer", async () => {

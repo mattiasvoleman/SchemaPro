@@ -676,6 +676,7 @@
     "linkNeedsSchoolAccount": "Your school requires staff to sign in with their school account, so this link cannot be used to choose a password. Go to the sign-in page and choose Sign in with school account.",
     "linkOld": "This link is too old or has already been used. If it was an invitation, ask your school for a new one. Otherwise request a new reset with Forgot your password?",
     "linkSpent": "The sign-in service did not answer, and the link can only be used once. Request a new reset.",
+    "linkOtherBrowser": "This link only works in the browser where the reset was requested, and can only be opened once. Request a new one here with Forgot your password? and open it in this browser.",
     "noPasswordLink": "A password is chosen through the link in an email. Open the link from there. If you have no link, Forgot your password? sends you one.",
     "passwordFor": "This password is for {email}.",
     "passwordNotReached": "The sign-in service did not answer, so the password was not saved. Try again in a moment.",

@@ -34,6 +34,7 @@ export default async function UpdatePasswordPage() {
             linkNeedsSchoolAccount: t("linkNeedsSchoolAccount"),
             linkOld: t("linkOld"),
             linkSpent: t("linkSpent"),
+            otherBrowser: t("linkOtherBrowser"),
             noLink: t("noPasswordLink"),
             forgotPassword: t("forgotPassword"),
             passwordFor: t.raw("passwordFor") as string,
