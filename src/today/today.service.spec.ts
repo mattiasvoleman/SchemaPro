@@ -16,19 +16,23 @@ let prisma: PrismaMock;
 let cover: { openCounts: jest.Mock };
 let service: TodayService;
 
+/** The raw reads of the page: the school's date, who decides each leave request (none waits for a consent here), and the lessons without a register. */
+const answerRaw = async (statement: unknown): Promise<unknown[]> =>
+  text(statement).includes('school_today')
+    ? [{ today: '2026-10-16' }]
+    : text(statement).includes('leave_request_facts')
+      ? [{ requestId: 'l1', decidingMentorIds: [] }, { requestId: 'l2', decidingMentorIds: ['m1'] }, { requestId: 'l3', decidingMentorIds: [] }]
+      : text(statement).includes('lessons_without_attendance')
+        ? [{ lesson_id: 'lesson-1' }, { lesson_id: 'lesson-2' }]
+        : [];
+
 beforeEach(() => {
   tx = createTxMock();
   prisma = createPrismaMock(tx);
   cover = { openCounts: jest.fn().mockResolvedValue(COVER) };
   service = new TodayService(prisma as unknown as PrismaService, cover as unknown as CoverService);
 
-  tx.$queryRaw.mockImplementation(async (statement: unknown) =>
-    text(statement).includes('school_today')
-      ? [{ today: '2026-10-16' }]
-      : text(statement).includes('leave_request_facts')
-        ? [{ requestId: 'l1', decidingMentorIds: [] }, { requestId: 'l2', decidingMentorIds: ['m1'] }, { requestId: 'l3', decidingMentorIds: [] }]
-        : [],
-  );
+  tx.$queryRaw.mockImplementation(answerRaw);
   tx.leaveRequest.findMany.mockResolvedValue([{ id: 'l1' }, { id: 'l2' }, { id: 'l3' }]);
   tx.roomBooking.count = jest.fn().mockResolvedValue(4);
   tx.resourceBooking.count = jest.fn().mockResolvedValue(1);
@@ -44,11 +48,15 @@ describe('GET /api/v1/today', () => {
     await expect(service.overview(testUser())).resolves.toEqual({
       date: '2026-10-16',
       cover: COVER,
+      attendance: 2,
       leave: { admin: 2, mentor: 1, consent: 0 },
       bookings: { rooms: 4, resources: 1 },
       invitations: { staff: 6, guardians: 230, students: 0 },
     });
     expect(cover.openCounts).toHaveBeenCalledWith('2026-10-16', expect.anything());
+    // Of the school's own date, by the function that the lesson page's filter reads too.
+    const asked = tx.$queryRaw.mock.calls.map(([statement]) => statement as { strings: string[]; values: unknown[] }).filter((statement) => text(statement).includes('lessons_without_attendance'));
+    expect(asked.map((statement) => statement.values)).toEqual([['2026-10-16']]);
     expect(tx.leaveRequest.findMany).toHaveBeenCalledWith({ where: { schoolId: SCHOOL, status: 'PENDING' }, select: { id: true } });
     expect(tx.roomBooking.count).toHaveBeenCalledWith({ where: { schoolId: SCHOOL, status: 'PENDING' } });
     // A day of an external series is not decided on the bookings page.
@@ -98,6 +106,14 @@ describe('GET /api/v1/today', () => {
     ['leave', () => tx.leaveRequest.findMany.mockRejectedValue(Object.assign(new Error('a value from the statement'), { code: 'P2010' }))],
     ['bookings', () => tx.roomBooking.count!.mockRejectedValue(Object.assign(new Error('a value from the statement'), { code: 'P2010' }))],
     ['invitations', () => tx.user.groupBy!.mockRejectedValue(Object.assign(new Error('a value from the statement'), { code: 'P2010' }))],
+    [
+      'attendance',
+      () =>
+        tx.$queryRaw.mockImplementation(async (statement: unknown) => {
+          if (text(statement).includes('lessons_without_attendance')) throw Object.assign(new Error('a value from the statement'), { code: 'P2010' });
+          return answerRaw(statement);
+        }),
+    ],
   ] as const)('says null for %s alone when it cannot be read, and logs the code only', async (part, fail) => {
     fail();
     const warn = jest.spyOn(Logger.prototype, 'warn').mockImplementation(() => undefined);
@@ -105,7 +121,7 @@ describe('GET /api/v1/today', () => {
     const view = await service.overview(testUser());
 
     expect(view[part]).toBeNull();
-    for (const other of (['cover', 'leave', 'bookings', 'invitations'] as const).filter((name) => name !== part)) expect(view[other]).not.toBeNull();
+    for (const other of (['cover', 'attendance', 'leave', 'bookings', 'invitations'] as const).filter((name) => name !== part)) expect(view[other]).not.toBeNull();
     expect(warn.mock.calls).toEqual([[`A part of today could not be read [part=${part}, error=P2010]`]]);
     warn.mockRestore();
   });

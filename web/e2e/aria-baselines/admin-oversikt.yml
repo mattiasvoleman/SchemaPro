@@ -11,6 +11,11 @@
         - /url: /sv/admin/cover?date=<datum>
         - text: 1 på tors <datum>
     - listitem:
+      - text: Lektioner utan närvaro
+      - 'link "Lektioner utan närvaro: 1 i dag"':
+        - /url: /sv/admin/lessons?date=<datum>&filter=unreported
+        - text: 1 i dag
+    - listitem:
       - text: Ledigheter som väntar
       - 'link "Ledigheter som väntar: 1 på rektor"':
         - /url: /sv/admin/leave

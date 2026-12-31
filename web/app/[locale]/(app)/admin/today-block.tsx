@@ -16,6 +16,8 @@ interface OpenOnDate {
 export interface TodayView {
   date: string;
   cover: { today: OpenOnDate; next: (OpenOnDate & { date: string }) | null } | null;
+  /** Lessons of today that have ended without a saved register. */
+  attendance: number | null;
   /** consent: waiting for a guardian, so nobody can decide them yet. */
   leave: { admin: number; mentor: number; consent?: number } | null;
   bookings: { rooms: number; resources: number } | null;
@@ -76,6 +78,7 @@ export function TodayBlock() {
         if (figures.length > 0) rows.push({ key, label, figures });
       }
     };
+    onPage("attendance", t("todayAttendance"), `/admin/lessons?date=${view.date}&filter=unreported`, view.attendance == null ? null : [["todayOnToday", view.attendance]]);
     onPage("leave", t("todayLeave"), "/admin/leave", view.leave && [["todayLeaveAdmin", view.leave.admin], ["todayLeaveMentor", view.leave.mentor], ["todayLeaveConsent", view.leave.consent ?? 0]]);
     onPage("bookings", t("todayBookings"), "/admin/room-bookings", view.bookings && [["todayRooms", view.bookings.rooms], ["todayResources", view.bookings.resources]]);
     if (view.invitations !== undefined) {
