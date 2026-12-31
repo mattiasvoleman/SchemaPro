@@ -192,6 +192,7 @@ export async function childFacts(tx: PrismaClient, child: { id: string; studentG
  */
 export async function childLessonsAmong(
   tx: PrismaClient,
+  schoolId: string,
   childId: string,
   facts: ChildFacts,
   from: string,
@@ -222,6 +223,8 @@ export async function childLessonsAmong(
     (await tx.calendarLesson.findMany({
       where: {
         ...where,
+        // Named here as well as by the callers: a question of the calendar on a day says its school where it is asked.
+        schoolId,
         status: { in: [...SHOWN_STATUSES] },
         OR: [
           ...(groups.length > 0 ? [{ studentGroupId: { in: groups } }, { extraGroups: { some: { studentGroupId: { in: groups } } } }] : []),
@@ -349,8 +352,7 @@ export class FamilyScheduleService {
 
       const facts = await childFacts(tx, child);
       const { home } = facts;
-      const { rows: lessons, movedHere, homeDays } = await childLessonsAmong(tx, child.id, facts, from, to, {
-        schoolId,
+      const { rows: lessons, movedHere, homeDays } = await childLessonsAmong(tx, schoolId, child.id, facts, from, to, {
         date: { gte: dayDate(from), lte: dayDate(to) },
       });
 

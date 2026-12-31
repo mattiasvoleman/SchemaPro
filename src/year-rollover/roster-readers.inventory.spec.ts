@@ -127,6 +127,10 @@ const CLASSIFIED: Record<string, { basis: Basis; why: string }> = {
     basis: 'CURRENT',
     why: 'stage totals: home classes from the class history (ENROLLED, below); teaching-group memberships as they are — they carry no dates — for the pupils the history names',
   },
+  'src/family/family-coming.service.ts': {
+    basis: 'CURRENT',
+    why: 'one child’s tests and homework from today on: the child’s own row as it is, asked onwards through childFacts and childLessonsAmong (family-schedule.service.ts)',
+  },
   'src/family/family-schedule.service.ts': {
     basis: 'CURRENT',
     why: 'one child’s published week for the family, and whose lesson a homework of Kommande is (family-coming.service.ts asks here): the child’s own row and teaching groups as they are; the home class only on dates its class history (ENROLLED) names',

@@ -67,6 +67,7 @@ import { SchoolUnitsModule } from '../../src/school-units/school-units.module';
 import { SitesModule } from '../../src/sites/sites.module';
 import { SharingModule } from '../../src/sharing/sharing.module';
 import { LessonLogModule } from '../../src/lesson-log/lesson-log.module';
+import { ComingModule } from '../../src/coming/coming.module';
 import { SupervisionModule } from '../../src/supervision/supervision.module';
 import { AbsenceWatchModule } from '../../src/absence-watch/absence-watch.module';
 import { MealCountsModule } from '../../src/meal-counts/meal-counts.module';
@@ -211,6 +212,7 @@ export const FEATURE_MODULES = [
   SitesModule,
   SharingModule,
   LessonLogModule,
+  ComingModule,
   SupervisionModule,
   // Without JobsModule: GallringJob takes the runner as @Optional and
   // registers nothing, so the controller is routed and no timer starts.

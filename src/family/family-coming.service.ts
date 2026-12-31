@@ -184,8 +184,7 @@ export class FamilyComingService {
     if (logs.length === 0) return [];
     // The lessons lie before their homework's date: the class history and the läsår are asked for the days of the lessons themselves.
     const days = logs.map((log) => asDay(log.calendarLesson.date)).sort();
-    const { rows } = await childLessonsAmong(tx, childId, facts, days[0]!, days.at(-1)!, {
-      schoolId,
+    const { rows } = await childLessonsAmong(tx, schoolId, childId, facts, days[0]!, days.at(-1)!, {
       id: { in: logs.map((log) => log.calendarLessonId) },
     });
     const lessonOf = new Map(rows.map((row) => [row.id, row]));
