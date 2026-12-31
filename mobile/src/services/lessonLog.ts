@@ -129,6 +129,8 @@ export async function saveLessonLog(lessonId: string, saved: LogText | null, fie
       return { kind: 'REFUSED', message: REFUSALS[refused.code ?? ''] ?? 'lessonLog.refused' };
     }
     const now = await fetchLessonLog(lessonId).catch(() => null);
+    // "Nobody knows" after a 409 too, and on purpose: this save was refused, but the version in the way may be an
+    // earlier save of the same text that got no answer. Without the lesson that cannot be told.
     if (now === null) return { kind: 'UNKNOWN' };
     if (sameText(now.log, fields)) return { kind: 'SAVED', log: now.log };
     return { kind: refused ? 'STALE' : 'NOT_SAVED' };

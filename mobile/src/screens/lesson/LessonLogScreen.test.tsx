@@ -27,6 +27,11 @@ jest.mock('../../context/LocaleContext', () => {
   return { useI18n: () => value };
 });
 
+let mockUser: string | null = 'u1';
+jest.mock('../../context/AuthContext', () => ({
+  useAuth: () => ({ authState: { isAuthenticated: mockUser !== null, teacherId: mockUser, role: 'TEACHER', teaches: false } }),
+}));
+
 let mockConnected = true;
 jest.mock('../../context/NetworkContext', () => ({ useNetwork: () => ({ networkState: { isConnected: mockConnected } }) }));
 
@@ -106,6 +111,7 @@ const type = async (label: string, value: string): Promise<void> => {
 beforeEach(() => {
   mockParams = { id: 'l-1' };
   mockConnected = true;
+  mockUser = 'u1';
   jest.mocked(fetchLessonLog).mockResolvedValue(view());
   jest.mocked(saveLessonLog).mockResolvedValue({ kind: 'SAVED', log });
 });
@@ -238,6 +244,20 @@ describe('LessonLogScreen', () => {
     jest.mocked(fetchLessonLog).mockResolvedValue(view());
     await redraw();
     expect(field(sv('lessonLog.topic')).props.value).toBe('Procent');
+  });
+
+  it('keeps nothing typed past a sign-out, even where the screen lives through it', async () => {
+    await render();
+    await type(sv('lessonLog.topic'), 'Procent');
+    mockUser = null;
+    await redraw();
+    mockUser = 'u2';
+    await redraw();
+    expect(field(sv('lessonLog.topic')).props.value).toBe('Bråk');
+    // And the first person, signing in again, finds what the school has.
+    mockUser = 'u1';
+    await redraw();
+    expect(field(sv('lessonLog.topic')).props.value).toBe('Bråk');
   });
 
   it('asks before leaving unsaved text behind', async () => {

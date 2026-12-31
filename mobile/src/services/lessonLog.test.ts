@@ -109,6 +109,12 @@ describe('saveLessonLog', () => {
     await expect(saveLessonLog('l-1', log(), fields)).resolves.toEqual({ kind: 'STALE' });
   });
 
+  it('says nobody knows after a 409 where the lesson cannot be read: an earlier save may be what is in the way', async () => {
+    fetchMock.mockResolvedValueOnce(answer(409, { code: 'LESSON_LOG_STALE' }));
+    fetchMock.mockRejectedValueOnce(new TypeError('Network request failed'));
+    await expect(saveLessonLog('l-1', log(), fields)).resolves.toEqual({ kind: 'UNKNOWN' });
+  });
+
   it('says saved where the version that is in the way is the form’s own', async () => {
     fetchMock.mockResolvedValueOnce(answer(409, { code: 'LESSON_LOG_STALE' }));
     fetchMock.mockResolvedValueOnce(answer(200, view({ topic: 'Bråk och procent', homework: 'Sidan 14' })));

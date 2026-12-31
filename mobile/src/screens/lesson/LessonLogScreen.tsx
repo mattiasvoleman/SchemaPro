@@ -5,6 +5,7 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 import { TAB_SCREEN_EDGES } from '../tabScreenEdges';
 import { makeStyles, useAppTheme } from '../../theme/ThemeContext';
 import { DISABLED_OPACITY, type Tone } from '../../theme/tokens';
+import { useAuth } from '../../context/AuthContext';
 import { useI18n } from '../../context/LocaleContext';
 import { useNetwork } from '../../context/NetworkContext';
 import { formatDateTime, formatDayHeading, shiftDate } from '../../i18n/format';
@@ -58,6 +59,12 @@ const NOTHING: LogFields = { topic: '', homework: '', due: null };
  * the fields.
  */
 export function LessonLogScreen(): React.JSX.Element {
+  const { authState } = useAuth();
+  // Everything typed belongs to whoever is signed in: another person, on the same running app, starts with nothing.
+  return <PersonsLessonLog key={authState.teacherId ?? 'none'} />;
+}
+
+function PersonsLessonLog(): React.JSX.Element {
   const params = useLocalSearchParams();
   const lessonId = typeof params.id === 'string' && params.id !== '' ? params.id : null;
   const drafts = useRef<Drafts>(new Map()).current;
