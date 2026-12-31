@@ -10065,10 +10065,10 @@ Off for every school until a rektor or a full administrator turns it on, under *
 | What | How |
 | --- | --- |
 | Switch, link, age, school | Asked on every read. A pupil who has come of age gives nothing, earlier days included; the page says why. A pupil with no date in *Myndig från* counts as not of age. |
-| Which unmarked lessons are the pupil's | Ended, held (`SCHEDULED` or `COMPLETED`, with a teacher who was not away over it), and the pupil was expected: named on it, in a class of theirs on that day (`StudentEnrollments`), or in a teaching group of theirs. A teaching group has no history and its member rows are written anew when the members are saved, so its lessons count from the day the member row was written or from the pupil's first mark in the group, whichever is earlier. A move for the day, a mark on another lesson at the same time and a replacing group take the pupil off a lesson, the last as in the calendar feed. |
+| Which unmarked lessons are the pupil's | Ended, held (`SCHEDULED` or `COMPLETED`, with a teacher who was not away over it), and the pupil was expected: named on it, in a class of theirs on that day (`StudentEnrollments`), or in a teaching group of theirs. A teaching group has no history and its member rows are written anew when the members are saved, so its lessons count from the day the member row was written or from the pupil's first mark in the group, whichever is earlier. A move for the day, a mark on another held lesson at the same time and a replacing group take the pupil off a lesson, the last as in the calendar feed. A mark on a cancelled lesson covers no time. |
 | "Not reported" | A lesson that is the pupil's and has no mark. Today's is "not reported yet" and is not counted. |
 | Sums | The lesson's length in minutes. A late arrival has none stored and is counted, never summed. Where half of a month's or a day's lessons or more are not reported, no sum is given. |
-| How far back | The läsår today is in, or between two the latest that has ended, and never before the cutoff of the shortest period the school has ever chosen for attendance. |
+| How far back | The läsår today is in, or between two the latest that has ended, and never before the cutoff of the shortest period the school has ever chosen for attendance. Turning the switch on shows that whole läsår, the days before it too; the card says so. |
 | Read log | Each read is a read of the child's attendance (`ATTENDANCE`). |
 
 A guardian gets no new row policy on `AttendanceRecords`: a row policy would give the note with the mark. The rows come from `app.guardian_child_attendance`, which asks the role, the link, the age, the switch and the retention itself; `app.guardian_attendance_window` answers the switch and the oldest day kept. Both are executable by the API's role only.
@@ -10085,6 +10085,8 @@ Revert the API and the web. The table and the functions can stay: nothing else r
 
 The app shows no attendance to a guardian (PR 2). A pupil's own read of their attendance is unchanged.
 
+Known limit: when a teaching group's members are saved again before anybody has marked the pupil in the group, the group's earlier lessons drop out of the pupil's list, and *x of y lessons are not reported* is then too low in both numbers. The page says it shows the lessons known to have been the child's.
+
 ### 73.5 Tests
 
-Section 660o of `scripts/test/rls-owner-checks.sql`, `scripts/test/probe-franvaro-vardnadshavare.ts`, `src/guardian-attendance/`, `web/app/[locale]/(app)/guardian/attendance/page.test.tsx`, `web/app/[locale]/(app)/admin/reporting-rate/page.test.tsx` and `web/lib/guardian-attendance.contract.test.ts`.
+Section 660o of `scripts/test/rls-owner-checks.sql` (which also sets one week of the guardian's read beside *I dag* and *Rapporteringsgrad* and names every lesson they differ on), `scripts/test/probe-franvaro-vardnadshavare.ts`, `src/guardian-attendance/`, `web/app/[locale]/(app)/guardian/attendance/page.test.tsx`, `web/app/[locale]/(app)/admin/reporting-rate/page.test.tsx` and `web/lib/guardian-attendance.contract.test.ts`.

@@ -37,7 +37,7 @@ export function GuardianAttendanceCard() {
   const [asked, setAsked] = useState<boolean | null>(null);
   const current = settings.data;
 
-  const facts = (count: number) => [t("unreportedSeen"), t("ofAgeNote"), t("lastWeek", { count })];
+  const facts = (count: number) => [t("wholeYear"), t("unreportedSeen"), t("ofAgeNote"), t("lastWeek", { count })];
 
   const submit = () => {
     if (asked === null || save.isPending) return;

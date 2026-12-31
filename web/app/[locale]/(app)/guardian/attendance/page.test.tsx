@@ -127,6 +127,7 @@ describe("the guardian's attendance page", () => {
   it("shows the first child's year, month by month, with what the figures rest on", async () => {
     renderPage();
     expect(await screen.findByText("Läsåret 2026/2027: 17 augusti 2026 – 20 oktober 2026")).toBeInTheDocument();
+    expect(screen.getByText("Här visas de lektioner vi vet hörde till barnet. Äldre lektioner i en undervisningsgrupp kan saknas, och räknas då inte.")).toBeInTheDocument();
     expect(screen.getByText("Sena ankomster räknas inte i minuterna här. Skolan kan räkna dem.")).toBeInTheDocument();
     expect(screen.getByText("Stämmer något inte, kontakta skolan. Det skolan rättar syns här.")).toBeInTheDocument();
     expect(asked()).toEqual([`/api/v1/family/attendance?studentId=${ALVA}`]);
