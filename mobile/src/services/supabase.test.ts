@@ -65,3 +65,26 @@ it('reads the stored session’s user without the network, and nothing from a br
   mockStore.clear();
   await expect(storedSessionUserId()).resolves.toBeNull();
 });
+
+it('asks that no answer be kept in the phone’s HTTP cache, with every request it sends', async () => {
+  // The client getSupabase() makes, all the way to the global fetch.
+  const real = jest.requireActual<typeof import('@supabase/supabase-js')>('@supabase/supabase-js');
+  const fetchSpy = jest
+    .spyOn(globalThis, 'fetch')
+    .mockImplementation(async () => new Response('[]', { status: 200, headers: { 'content-type': 'application/json' } }));
+  let client!: ReturnType<typeof import('./supabase')['getSupabase']>;
+  jest.isolateModules(() => {
+    // eslint-disable-next-line @typescript-eslint/no-require-imports
+    const { createClient } = require('@supabase/supabase-js') as { createClient: jest.Mock };
+    createClient.mockImplementationOnce(real.createClient);
+    // eslint-disable-next-line @typescript-eslint/no-require-imports
+    client = (require('./supabase') as typeof import('./supabase')).getSupabase();
+  });
+  await client.from('Notifications').select('id');
+  await client.auth.signInWithPassword({ email: 'a@b.test', password: 'p' });
+  await client.auth.stopAutoRefresh();
+  const sent = fetchSpy.mock.calls.map(([, init]) => new Headers(init?.headers));
+  const key = 'sb_publishable_test';
+  expect(sent.map((headers) => [headers.get('cache-control'), headers.get('apikey')])).toEqual([['no-store', key], ['no-store', key]]);
+  fetchSpy.mockRestore();
+});

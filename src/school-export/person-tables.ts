@@ -433,13 +433,18 @@ export const WITHOUT_KEY: Readonly<Record<string, readonly string[]>> = {
 };
 
 /**
- * The tables that name a person ONLY in json: no person column, no key to Users, and so neither in the removal's inventory nor in
- * WITHOUT_KEY (whose columns the probe finds by their names). Each is dumped by the json columns listed here (`inside`), narrowed to the
- * person as every json column is (narrowToPersons). scripts/test/probe-school-export.ts (k-i1) holds the columns to the catalogue: each
- * exists and is json.
+ * The json columns that name a person where no column does: no key follows such an id, so neither the removal's inventory nor WITHOUT_KEY
+ * (whose columns the probe finds by their names) sees it, and it is listed here by hand. scripts/test/probe-school-export.ts (k-i1) holds
+ * the columns to the catalogue: each exists and is json.
+ *
+ * Two shapes. A table with no person column of its own is dumped by these columns (`inside`), narrowed to the person as every json column
+ * is (narrowToPersons). Notifications has its recipient in a column and is written by data/notiser.csv: meta names others than the
+ * recipient (studentId, and pupilIds of a guardians' digest), written there as it is and empty when it names a marked person. A pupil who
+ * is deleted or pseudonymised leaves pupilIds (app.notices_forget_pupils, 20270426090000).
  */
 export const NAMED_IN_JSON: Readonly<Record<string, readonly string[]>> = {
   CalendarLessons: ['teachersWhenLeft'],
+  Notifications: ['meta'],
   ScheduleCandidates: ['conflicts', 'notes', 'deviations', 'errorParams'],
 };
 

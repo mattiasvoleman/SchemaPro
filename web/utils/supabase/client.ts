@@ -15,13 +15,17 @@ const urlOf = (input: RequestInfo | URL): string =>
  * is named, lives on into the app after a sign-in that does not reload the
  * page. Only PostgREST's requests carry it, and only on a page of a session
  * with more than one school: Auth's never do.
+ *
+ * No answer is kept in the browser's HTTP cache: it would lie in the profile of
+ * a shared computer after the sign-out. The gateway's answers say so themselves
+ * (src/common/http-defaults.ts); Supabase's are not ours to mark.
  */
 export const fetchNamingTheSchool: typeof fetch = (input, init) => {
   const school = pageSchool();
-  if (!school || !urlOf(input).includes("/rest/v1/")) return fetch(input, init);
+  if (!school || !urlOf(input).includes("/rest/v1/")) return fetch(input, { ...init, cache: "no-store" });
   const headers = new Headers(init?.headers ?? (input instanceof Request ? input.headers : undefined));
   headers.set(SCHOOL_HEADER, school);
-  return fetch(input, { ...init, headers });
+  return fetch(input, { ...init, headers, cache: "no-store" });
 };
 
 export const createClient = () =>

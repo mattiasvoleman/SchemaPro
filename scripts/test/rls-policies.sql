@@ -66233,7 +66233,8 @@ BEGIN
       -- K6b: kön frågar vilka ledighetsansökningar som inte längre väntar, och vilken skola mejlet gäller (595o prövar svaren).
       ('app.outbound_closed_leave_requests(uuid, uuid[])', 'OB403', 'OUTBOUND_NOTICES_IS_THE_JOBS'),
       ('app.outbound_school_name(uuid)', 'OB403', 'OUTBOUND_NOTICES_IS_THE_JOBS'),
-      ('app.outbound_hidden_leave_notices(uuid, uuid[])', 'OB403', 'OUTBOUND_NOTICES_IS_THE_JOBS')
+      ('app.outbound_hidden_leave_notices(uuid, uuid[])', 'OB403', 'OUTBOUND_NOTICES_IS_THE_JOBS'),
+      ('app.outbound_withheld_absence_notices(uuid, uuid[])', 'OB403', 'OUTBOUND_NOTICES_IS_THE_JOBS')
     ) v(door, code, msg)
   LOOP
     guard := format($g$IF nullif(current_setting('request.jwt.claims', true), '') IS NOT NULL OR nullif(current_setting('request.jwt.claim.sub', true), '') IS NOT NULL THEN RAISE EXCEPTION %L USING ERRCODE = %L; END IF;$g$, r.msg, r.code);
@@ -66243,9 +66244,9 @@ BEGIN
     PERFORM pg_temp.dv_expect('520 rights of ' || r.door, pg_temp.dv_acl(r.door), 'true/false/false');
     n_pl := n_pl + 1;
   END LOOP;
-  IF n_pl <> 41 THEN RAISE EXCEPTION 'jobbdörrar 520: % plpgsql doors were checked, not 41', n_pl; END IF;
+  IF n_pl <> 42 THEN RAISE EXCEPTION 'jobbdörrar 520: % plpgsql doors were checked, not 42', n_pl; END IF;
 
-  -- De nio dörrarna som är LANGUAGE sql har vakten som ett villkor i frågan, så att planen är den samma som förut. Villkoret
+  -- De elva dörrarna som är LANGUAGE sql har vakten som ett villkor i frågan, så att planen är den samma som förut. Villkoret
   -- står i kroppen (kommentarerna borta, blanka tecken som ett mellanslag), och funktionen är kvar LANGUAGE sql.
   FOR r IN SELECT * FROM (VALUES
       ('app.absence_watch_digest_due(uuid, date)'), ('app.absence_watch_schools()'), ('app.delivery_opt_outs(uuid, uuid[], "NotificationType")'),
@@ -66271,7 +66272,7 @@ BEGIN
     RAISE EXCEPTION 'jobbdörrar 520: login_is_held_elsewhere does not ask for a login';
   END IF;
   PERFORM pg_temp.dv_expect('520 rights of login_is_held_elsewhere', pg_temp.dv_acl('app.login_is_held_elsewhere(uuid, uuid)'), 'true/false/false');
-  RAISE NOTICE 'jobbdörrar 520: the guard of 41 plpgsql doors (28, the Generera sweep, the 8 of the outgoing queue, K6b''s 3 and Kommande''s summary), the condition of 11 sql doors and the login door''s, and their rights';
+  RAISE NOTICE 'jobbdörrar 520: the guard of 42 plpgsql doors (28, the Generera sweep, the 8 of the outgoing queue, K6b''s 3, Kommande''s summary and the withheld absence notices), the condition of 11 sql doors and the login door''s, and their rights';
 END $$;
 ROLLBACK;
 
@@ -66329,7 +66330,8 @@ BEGIN
       ('GQ403', $q$SELECT app.optimization_jobs_sweep()::text$q$),
       ('OB403', $q$SELECT count(*)::text FROM app.outbound_closed_leave_requests(gen_random_uuid(), ARRAY[gen_random_uuid()])$q$),
       ('OB403', $q$SELECT coalesce(app.outbound_school_name(gen_random_uuid()), 'ingen')$q$),
-      ('OB403', $q$SELECT count(*)::text FROM app.outbound_hidden_leave_notices(gen_random_uuid(), ARRAY[gen_random_uuid()])$q$)
+      ('OB403', $q$SELECT count(*)::text FROM app.outbound_hidden_leave_notices(gen_random_uuid(), ARRAY[gen_random_uuid()])$q$),
+      ('OB403', $q$SELECT count(*)::text FROM app.outbound_withheld_absence_notices(gen_random_uuid(), ARRAY[gen_random_uuid()])$q$)
     ) v(code, stmt)
   LOOP
     -- Jobbet och varje inloggning: dörren nekas inte av vakten för jobbet (vad den svarar annars är dess eget), och nekas med
@@ -66343,8 +66345,8 @@ BEGIN
                               jsonb_build_object('door', '^(?!E:' || r.code || '$)', 'login', '^E:' || r.code || '$'), '', roller);
     ran := ran + 1;
   END LOOP;
-  IF ran <> 33 THEN RAISE EXCEPTION 'jobbdörrar 521: % doors were asked, not 33', ran; END IF;
-  RAISE NOTICE 'jobbdörrar 521: 33 plpgsql doors under every setting, and beside each principal';
+  IF ran <> 34 THEN RAISE EXCEPTION 'jobbdörrar 521: % doors were asked, not 34', ran; END IF;
+  RAISE NOTICE 'jobbdörrar 521: 34 plpgsql doors under every setting, and beside each principal';
 END $$;
 ROLLBACK;
 
@@ -70809,7 +70811,8 @@ BEGIN
     $q$SELECT * FROM app.outbound_sweep()$q$,
     $q$SELECT * FROM app.outbound_closed_leave_requests(app.current_school_id(), ARRAY[gen_random_uuid()])$q$,
     $q$SELECT app.outbound_school_name(app.current_school_id())$q$,
-    $q$SELECT * FROM app.outbound_hidden_leave_notices(app.current_school_id(), ARRAY[gen_random_uuid()])$q$
+    $q$SELECT * FROM app.outbound_hidden_leave_notices(app.current_school_id(), ARRAY[gen_random_uuid()])$q$,
+    $q$SELECT * FROM app.outbound_withheld_absence_notices(app.current_school_id(), ARRAY[gen_random_uuid()])$q$
   ] LOOP
     PERFORM pg_temp.ut_expect('590 refused to an administrator: ' || left(stmt, 44), pg_temp.ut_try(stmt), 'OB403');
   END LOOP;
@@ -70852,7 +70855,8 @@ BEGIN
     $q$SELECT * FROM app.outbound_addresses(app.current_school_id(), ARRAY[gen_random_uuid()])$q$,
     $q$SELECT * FROM app.outbound_closed_leave_requests(app.current_school_id(), ARRAY[gen_random_uuid()])$q$,
     $q$SELECT app.outbound_school_name(app.current_school_id())$q$,
-    $q$SELECT * FROM app.outbound_hidden_leave_notices(app.current_school_id(), ARRAY[gen_random_uuid()])$q$
+    $q$SELECT * FROM app.outbound_hidden_leave_notices(app.current_school_id(), ARRAY[gen_random_uuid()])$q$,
+    $q$SELECT * FROM app.outbound_withheld_absence_notices(app.current_school_id(), ARRAY[gen_random_uuid()])$q$
   ] LOOP
     PERFORM pg_temp.ut_expect('591 PostgREST''s role: ' || left(stmt, 50), pg_temp.ut_try(stmt), '42501');
   END LOOP;

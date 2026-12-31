@@ -124,8 +124,9 @@ describe('push messages', () => {
   it('counts several notices of a kind in one push', () => {
     expect(pushText('LESSON_CANCELLED', META, 'sv', TZ, 3).body).toBe('3 lektioner är inställda.');
     expect(pushText('LESSON_SUBSTITUTE_COVER', META, 'en', TZ, 2).body).toBe('You have 2 new cover lessons.');
-    expect(pushText('ABSENCE_UNREPORTED', META, 'sv', TZ, 2).body).toBe('2 oanmälda frånvaron 13 okt. Öppna appen för att se mer.');
-    expect(pushText('ABSENCE_UNREPORTED', META, 'en', TZ, 2).body).toBe('2 unreported absences 13 Oct. Open the app to see more.');
+    // No number: a push planned for two children may be sent when one of them has come of age (of-age-delivery.ts).
+    expect(pushText('ABSENCE_UNREPORTED', META, 'sv', TZ, 2).body).toBe('Oanmäld frånvaro 13 okt. Öppna appen för att se mer.');
+    expect(pushText('ABSENCE_UNREPORTED', META, 'en', TZ, 2).body).toBe('Unreported absence 13 Oct. Open the app to see more.');
     expect(pushText('ABSENCE_UNREPORTED', {}, 'sv', TZ, 2).body).toBe('Oanmäld frånvaro. Öppna appen för att se mer.');
     expect(pushText('ABSENCE_UNREPORTED', {}, 'en', TZ, 2).body).toBe('Unreported absence. Open the app to see more.');
   });

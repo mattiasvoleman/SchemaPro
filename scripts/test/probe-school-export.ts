@@ -514,6 +514,8 @@ async function main(): Promise<void> {
             FROM pg_attribute a JOIN pg_class c ON c.oid = a.attrelid AND c.relkind = 'r'
            WHERE c.relname = ${table} AND a.attnum > 0 AND NOT a.attisdropped`;
         for (const column of columns) assert.equal(have.find((row) => row.col === column)?.type, 'jsonb', `${table}.${column} is a json column`);
+        // Notifications keeps its recipient in a column and is written by data/notiser.csv: the rest is about the tables that are dumped by their json.
+        if (table === 'Notifications') continue;
         const keys = await owner.$queryRaw<Array<{ n: number }>>`
           SELECT count(*)::int AS n FROM pg_constraint k WHERE k.conrelid = ${`"${table}"`}::regclass AND k.contype = 'f' AND k.confrelid = '"Users"'::regclass`;
         assert.equal(keys[0]!.n, 0, `${table} has no key to Users (it would be in the removal's inventory)`);
@@ -1496,6 +1498,23 @@ async function main(): Promise<void> {
       for (const [name, content] of files) {
         const text = content.toString('utf8');
         for (const token of [colleague.id, 'Gransvakt', 'Kontrollefternamn', `gransvakt@${a.slug}`]) assert.ok(!text.includes(token), `${name} holds a colleague's ${token}`);
+      }
+    });
+
+    await check("(k-w) the pupils a guardians' digest names are written as studentId is: as they are, and not at all when one of them has a protected identity", async () => {
+      const guardian = a.guardians[0]!;
+      const child = a.students[0]!;
+      const about = { schoolId: a.schoolId, userId: guardian.id };
+      const digest = await owner.notification.create({ data: { ...about, type: 'ABSENCE_WATCH_DIGEST', meta: { group: 'GUARDIAN', pupilIds: [child.id] } } });
+      const absence = await owner.notification.create({ data: { ...about, type: 'ABSENCE_UNREPORTED', meta: { studentId: child.id } } });
+      const markedDigest = await owner.notification.create({ data: { ...about, type: 'ABSENCE_WATCH_DIGEST', meta: { group: 'GUARDIAN', pupilIds: [child.id, protectedPupil.id] } } });
+      const markedAbsence = await owner.notification.create({ data: { ...about, type: 'ABSENCE_UNREPORTED', meta: { studentId: protectedPupil.id } } });
+      cleanup.push(async () => void (await owner.notification.deleteMany({ where: { id: { in: [digest.id, absence.id, markedDigest.id, markedAbsence.id] } } })));
+      const own = await extractZip(a.admins.FULL, guardian.id, false);
+      const line = (id: string) => csvLines(own.files.get('data/notiser.csv')).find((one) => one.startsWith(`${id};`)) ?? assert.fail(`no row for ${id}`);
+      for (const written of [digest, absence]) assert.ok(line(written.id).includes(child.id), line(written.id));
+      for (const emptied of [markedDigest, markedAbsence]) {
+        assert.ok(!line(emptied.id).includes(child.id) && !line(emptied.id).includes(protectedPupil.id), line(emptied.id));
       }
     });
 
