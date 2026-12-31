@@ -741,6 +741,35 @@ describe('NotificationsService', () => {
     });
   });
 
+  describe('guardiansToTellOfAbsence', () => {
+    it('asks nothing when no pupil is given', async () => {
+      await expect(service.guardiansToTellOfAbsence(client(), [])).resolves.toEqual(new Map());
+
+      expect(tx.$queryRaw).not.toHaveBeenCalled();
+    });
+
+    // Not the guardian links themselves: the database leaves out a pupil of age (20270423090000), and the one asking cannot.
+    it('answers, by pupil, the guardians the database names for the given pupils', async () => {
+      tx.$queryRaw.mockResolvedValue([
+        { studentId: 'student-1', guardianId: 'guardian-1' },
+        { studentId: 'student-1', guardianId: 'guardian-2' },
+        { studentId: 'student-3', guardianId: 'guardian-1' },
+      ]);
+
+      await expect(service.guardiansToTellOfAbsence(client(), ['student-1', 'student-2', 'student-3'])).resolves.toEqual(
+        new Map([
+          ['student-1', ['guardian-1', 'guardian-2']],
+          ['student-3', ['guardian-1']],
+        ]),
+      );
+
+      const [strings, ...values] = tx.$queryRaw.mock.calls[0] as [readonly string[], ...unknown[]];
+      expect(strings.join('?')).toContain('FROM app.absence_notice_guardians(?::uuid[])');
+      expect(values).toEqual([['student-1', 'student-2', 'student-3']]);
+      expect(tx.guardianStudent.findMany).not.toHaveBeenCalled();
+    });
+  });
+
   describe('guardiansOf', () => {
     it('returns [] without querying when no students are given', async () => {
       await expect(service.guardiansOf(client(), [])).resolves.toEqual([]);

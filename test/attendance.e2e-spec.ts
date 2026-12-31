@@ -115,9 +115,14 @@ describe('POST /api/v1/attendance/report (e2e)', () => {
       ]);
       harness.tx['attendanceRecord']!['findMany']!.mockResolvedValue([]);
       harness.tx['attendanceRecord']!['createMany']!.mockResolvedValue({ count: 1 });
-      // Nobody reported: app.reported_absences answers no row.
-      harness.tx['$queryRaw']!.mockResolvedValue([]);
-      harness.tx['guardianStudent']!['findMany']!.mockResolvedValue([{ guardianId: '88888888-8888-4888-8888-888888888888' }]);
+      // Nobody reported: app.reported_absences answers no row. app.absence_notice_guardians names the pupil's guardian.
+      harness.tx['$queryRaw']!.mockImplementation((query: unknown) =>
+        Promise.resolve(
+          (Array.isArray(query) ? query.join('?') : String((query as { sql?: string }).sql)).includes('app.absence_notice_guardians(')
+            ? [{ studentId: STUDENT_A, guardianId: '88888888-8888-4888-8888-888888888888' }]
+            : [],
+        ),
+      );
       // The guardian's address, as the database says it when the delivery plans the mail.
       harness.outbound.directory.set('88888888-8888-4888-8888-888888888888', 'vh@example.invalid');
 

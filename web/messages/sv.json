@@ -9047,6 +9047,10 @@
     "reassigned": "{count, plural, one {En lektion har} other {# lektioner har}} bytt lärare sedan beslutet: dagen fick den som har lektionen nu, inte den frånvarande.",
     "untaught": "{count, plural, one {En lektion har ingen lärare längre, så ingen fick dagen.} other {# lektioner har ingen lärare längre, så ingen fick dagen.}}",
     "doubleBooked": "{count, plural, one {Läraren som fick dagen har två lektioner samtidigt den dagen. En av dem behöver en vikarie.} other {# lektioner gick till en lärare som redan har en annan lektion då. I vart och ett av fallen behöver en av de två en vikarie.}}",
+    "elsewhere": "{name} står också på {schools} då, enligt schemat där.",
+    "elsewhereUnread": "Det gick inte att läsa om en vikarie också står på en annan skola.",
+    "restoredElsewhere": "{count, plural, one {En återsatt lärare står också på {schools} {when}, enligt schemat där.} other {# av de återställda tiderna krockar med {schools}, första gången {when}, enligt schemat där.}}",
+    "elsewhereUnchecked": "Det gick inte att pröva alla återställda dagar mot en annan skolas schema.",
     "emptyTitle": "Inga lektioner eller rastvaktspass behöver vikarie",
     "emptyBody": "Ingen registrerad frånvaro berör lektioner eller rastvaktspass här. Registrera frånvaro under Lärarfrånvaro, så hamnar lärarens lektioner och pass på tavlan.",
     "columnSelect": "Välj",
@@ -9485,7 +9489,7 @@
     "empty": "Det finns inga notiser att välja bland för din roll.",
     "saved": "Ditt val är sparat.",
     "required": "Skickas alltid.",
-    "requiredAbsence": "Skickas alltid. Skolan ska meddela vårdnadshavare samma dag när en elev är borta utan anmälan.",
+    "requiredAbsence": "Skickas alltid. Skolan ska meddela vårdnadshavare samma dag när en omyndig elev är borta utan anmälan.",
     "requiredCover": "Skickas alltid, så att du inte går till ett pass som inte längre är ditt.",
     "substituteStaffHint": "Dina egna vikariepass kommer alltid fram, vad du än väljer här.",
     "types": {
@@ -11003,7 +11007,7 @@
     "title": "Frånvarobevakning",
     "subtitle": "Sätt gränser för frånvaro, bestäm vilka som får veta när en elev passerar en, och se vilka elever som har gjort det.",
     "teacherSubtitle": "Eleverna i klasser där du är mentor som har passerat en gräns som skolan har satt för mentorer.",
-    "guardianSubtitle": "Här ser du om något av dina barn har passerat en gräns som skolan har satt för frånvaro.",
+    "guardianSubtitle": "Här ser du om något av dina barn har passerat en gräns som skolan har satt för frånvaro. Barn som är myndiga visas inte här.",
     "loadFailed": "Frånvarobevakningen kunde inte hämtas",
     "loadFailedHint": "Inget har ändrats. Ladda om sidan om en stund.",
     "group": {
@@ -11129,7 +11133,7 @@
           "body": "Här visas eleverna i klasser där du är mentor så fort någon passerar en gräns som skolan har satt för mentorer."
         },
         "guardian": {
-          "title": "Inget av dina barn har passerat en gräns",
+          "title": "Inget av dina omyndiga barn har passerat en gräns",
           "body": "Om ett av dina barn passerar en gräns som skolan har satt för frånvaro visas det här, med sedan när."
         }
       },

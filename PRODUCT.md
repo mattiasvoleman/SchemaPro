@@ -36,7 +36,7 @@ Design work optimises for this person first (decided 2026-10-11).
   - leave applications the school decides, which a family can take back while one waits;
   - notices;
   - the *Undervisningstid* card.
-- **Elever** are children in F–9 and see their own schedule and attendance. Adult students may report their own absence and, from the day in *Myndig från*, apply for their own leave on the web (the app has no form for it); their guardians no longer reach it.
+- **Elever** are children in F–9 and see their own schedule and attendance. Adult students may report their own absence and, from the day in *Myndig från*, apply for their own leave on the web (the app has no form for it); their guardians no longer reach it, and are told nothing of their absence: no notice of an unreported absence and nothing from the absence watch.
 - **Anyone with a link or a code** can open *Schemavisaren*, the login-free published week for a class, teaching group, teacher, pupil or room, when the school has chosen so: the viewer is for signed-in staff only until it says otherwise, and each kind of schedule is off, a list, or Fritext-ID (shown only to the holder of the exact code, drawn and handed out by the school). A pupil's schedule is only ever behind a code, and a person with a protected identity is never shown. The school creates the code, and it typically reaches families on a phone.
 
 **What the roles are, and what is not modelled yet:**
@@ -180,7 +180,7 @@ Added since 2026-10-11:
 - `src/school-day`: Skolans dag i ett svep: day and week of classes, teachers and rooms as grids, and who and what is free. Administrator and teachers. [A 6.15; L 3.5]
 - `src/lesson-moves`: Elevens lektion för dagen: a teacher, mentor or administrator moves one pupil, for one date, from a lesson to a parallel one. [A 6.1]
 - `src/lesson-log`: Lektionslogg: a teacher's topic and homework for a lesson, seen by its pupils and guardians, plus a substitute note; the klassbok prints a class's period. [A 6.11; L 3.4]
-- `src/coming`: Kommande: tests, hand-ins and homework with a date, written by those who teach the group and seen ahead by pupils and guardians, with a warning when a week is full. Teachers and administrators add and see them in the web; pupils and guardians read them on their start pages (a guardian nothing of a child of age). [A 6.11; L 3.4; V 3.2]
+- `src/coming`: Kommande: tests, hand-ins and homework with a date, written by those who teach the group and seen ahead by pupils and guardians, with a warning when a week is full. Teachers and administrators add and see them in the web; pupils and guardians read them on their start pages and in the app's Schema (a guardian nothing of a child of age). [A 6.11; L 3.4; V 3.2]
 - `src/crisis`: Krisläge: an alarm for utrymning or inrymning with the teachers' uppropet, a live view and a protocol. Administrator starts; teachers mark pupils. [A 6.14; L 4.7; V 6.3]
 - `src/room-bookings`: Lokalbokningar: a teacher books a room; a room that needs approval waits for the administrator's decision. [A 6.8; L 5]
 - `src/local`: Lokal: bookable resources that are not rooms, associations that hire a room after school, and a utilisation report. Administrator; teachers book resources. [A 6.22; L 5.1]

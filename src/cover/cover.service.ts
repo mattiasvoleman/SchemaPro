@@ -39,6 +39,7 @@ import {
   type PairRow,
 } from './cover-board';
 import { asDay, dayBounds, dayDate, schoolTimezone } from './cover-context';
+import { OTHER_SCHOOL_MS, askElsewhere, askRestored, passKey, vikarieStandings, type AlsoElsewhere, type RestoredElsewhere, type Standing } from './cover-elsewhere';
 import { lockDaysOfCancelled } from '../calendar/day-lock';
 import {
   decisionsOn,
@@ -133,6 +134,10 @@ export interface CoverEffects {
   untaught: string[];
   /** Who an undo gave a lesson although they teach another then: one of the two needs a vikarie. */
   doubleBooked: DoubleBooking[];
+  /** Whom an undo put back on a lesson or a pass that goes ahead: asked about at the other school after the commit (`restoredElsewhere`). */
+  restored: Standing[];
+  /** Whom a step of this write took off a lesson (`takenOffOf`): one an earlier step of the same write put back is then not asked about. */
+  takenOff: string[];
   /** The notices above were written in the transaction of the decision (`tellWithin`): nothing is left for `afterCommit` but the pass notices and the boards. */
   told?: boolean;
 }
@@ -197,6 +202,8 @@ export interface BoardResponse {
    * (Lektionslogg, 20261203090000): that there is one, never what it says.
    */
   notedLessonIds: string[];
+  /** The other school's timetable could not be read: no row says that its vikarie is there too, whether or not they are. */
+  elsewhereUnread?: true;
   /**
    * The rastvaktspass of the absent teachers over the window, and what has
    * been decided about each (Rastvakt i vardagen, 20261210090000;
@@ -229,6 +236,18 @@ const LIVE_STATUSES = ['SCHEDULED', 'CANCELLED', 'COMPLETED'];
 
 /** What an answer says of the notices that were not written: nothing when all were, and the lessons when not (the client tells the person who decided). */
 export const unsaid = (report: NoticeReport): Partial<NoticeReport> => (report.unnotified.length > 0 ? { unnotified: report.unnotified } : {});
+
+const withElsewhere = <T extends object>(row: T, elsewhere: AlsoElsewhere[] | undefined): T => (elsewhere ? { ...row, elsewhere } : row);
+
+/** Each of the teachers once, to be on the lesson at its time. */
+const standingsOf = (lesson: { id: string; date: Date; startsAt: Date; endsAt: Date }, rows: readonly { teacherId: string }[]): Standing[] =>
+  [...new Set(rows.map((row) => row.teacherId))].map((teacherId) => ({ teacherId, lessonId: lesson.id, date: asDay(lesson.date), startsAt: lesson.startsAt, endsAt: lesson.endsAt }));
+
+/** `lessonId teacherId` of everybody who was on the lesson before a step and is not after it. */
+const takenOffOf = (lessonId: string, before: readonly { teacherId: string }[], after: readonly { teacherId: string }[]): string[] => {
+  const stays = new Set(after.map((row) => row.teacherId));
+  return before.filter((row) => !stays.has(row.teacherId)).map((row) => `${lessonId} ${row.teacherId}`);
+};
 
 export interface DoubleBooking {
   lessonId: string;
@@ -294,6 +313,8 @@ export const emptyEffects = (): CoverEffects => ({
   reassigned: [],
   untaught: [],
   doubleBooked: [],
+  restored: [],
+  takenOff: [],
 });
 
 /**
@@ -347,7 +368,7 @@ export class CoverService {
       })) ?? [];
     // The absent teachers' passes over the same window, from the same absences (supervision-cover-reads.ts).
     const supervision = await readPassBoard(tx, { kind: 'window', from, to, absences }, timezone, now);
-    return { items, absences, supervision, now };
+    return { rows, items, absences, supervision, now };
   }
 
   /**
@@ -377,9 +398,9 @@ export class CoverService {
   async board(from: string, to: string, user: AuthenticatedUser): Promise<BoardResponse> {
     const schoolId = requireSchoolId(user);
     checkWindow(from, to, 7);
-    return this.prisma.withRls(user, async (tx) => {
+    const { board, timezone, vikaries } = await this.prisma.withRls(user, async (tx) => {
       const timezone = await schoolTimezone(tx, schoolId);
-      const { items, absences, supervision, now } = await this.readWindow(tx, schoolId, timezone, from, to);
+      const { rows, items, absences, supervision, now } = await this.readWindow(tx, schoolId, timezone, from, to);
       // Who is away over the window, the period without the reason
       // (STAFF_ABSENCES): the absences' people and the board's absent
       // teachers, which an ended absence's decisions can still show.
@@ -404,7 +425,7 @@ export class CoverService {
         requests.flatMap((request) => request.recipients.map((recipient) => recipient.userId)),
         user.channel,
       );
-      return {
+      const board: BoardResponse = {
         from,
         to,
         items,
@@ -421,7 +442,39 @@ export class CoverService {
         requests,
         confirmations,
       };
+      // A school that shares no teacher is not asked about the other (the column of pairsStatement). A window without a lesson pair has no row to say so, and is asked.
+      const shares = rows.length === 0 || rows.some((row) => row.sharesTeachers);
+      return { board, timezone, vikaries: shares ? vikarieStandings(rows, supervision, now) : [] };
     });
+    if (vikaries.length === 0) return board;
+    try {
+      const found = await this.prisma.withRls(user, (tx) => askElsewhere(tx, vikaries, timezone), { timeoutMs: OTHER_SCHOOL_MS });
+      if (found.size === 0) return board;
+      return {
+        ...board,
+        items: board.items.map((item) => withElsewhere(item, found.get(item.lessonId))),
+        supervision: board.supervision.map((pass) => withElsewhere(pass, found.get(passKey(pass.shiftId, pass.date)))),
+      };
+    } catch (error) {
+      this.logger.warn(`Other school not read for the cover board [school=${schoolId}, error=${errorTag(error)}]`);
+      return { ...board, elsewhereUnread: true };
+    }
+  }
+
+  /**
+   * Of those an undo put back, who is at another school of the huvudman then (cover-elsewhere.ts). Asked once the undo is committed, in a transaction of its own: nothing here can stop an undo, and an answer that does
+   * not come is said instead.
+   */
+  async restoredElsewhere(user: AuthenticatedUser, effects: Pick<CoverEffects, 'restored'>): Promise<RestoredElsewhere> {
+    const restored = effects.restored ?? [];
+    if (restored.length === 0) return {};
+    const schoolId = requireSchoolId(user);
+    try {
+      return await this.prisma.withRls(user, (tx) => askRestored(tx, schoolId, restored, this.now()), { timeoutMs: OTHER_SCHOOL_MS });
+    } catch (error) {
+      this.logger.warn(`Other school not asked after an undo [school=${schoolId}, error=${errorTag(error)}]`);
+      return { elsewhereUnchecked: true };
+    }
   }
 
   async decide(
@@ -447,7 +500,7 @@ export class CoverService {
     return { lessonId, absenceId: dto.absenceId, warnings: effects.warnings, ...unsaid(report) };
   }
 
-  async undo(lessonId: string, absenceId: string, user: AuthenticatedUser): Promise<{ lessonId: string; absenceId: string } & UndoneDays & Partial<NoticeReport>> {
+  async undo(lessonId: string, absenceId: string, user: AuthenticatedUser): Promise<{ lessonId: string; absenceId: string } & UndoneDays & RestoredElsewhere & Partial<NoticeReport>> {
     const schoolId = requireSchoolId(user);
     const effects = await this.write(user, async (tx) => {
       await enterGrundschemaWrite(tx, schoolId);
@@ -461,11 +514,11 @@ export class CoverService {
     });
     const report = await this.afterCommit(user, effects);
     this.logger.log(`Cover undone [lesson=${lessonId}, absence=${absenceId}]`);
-    return { lessonId, absenceId, ...undoneDaysIn(effects), ...unsaid(report) };
+    return { lessonId, absenceId, ...undoneDaysIn(effects), ...(await this.restoredElsewhere(user, effects)), ...unsaid(report) };
   }
 
   /** All or nothing: one transaction, the first refusal names its lesson and nothing is written. */
-  async bulk(dto: BulkDto, user: AuthenticatedUser): Promise<{ done: number } & UndoneDays & Partial<NoticeReport>> {
+  async bulk(dto: BulkDto, user: AuthenticatedUser): Promise<{ done: number } & UndoneDays & RestoredElsewhere & Partial<NoticeReport>> {
     const schoolId = requireSchoolId(user);
     const effects = await this.write(user, async (tx) => {
       await enterGrundschemaWrite(tx, schoolId);
@@ -519,7 +572,7 @@ export class CoverService {
     });
     const report = await this.afterCommit(user, effects);
     this.logger.log(`Cover bulk [action=${dto.action}, items=${dto.items.length}]`);
-    return { done: dto.items.length, ...undoneDaysIn(effects), ...unsaid(report) };
+    return { done: dto.items.length, ...undoneDaysIn(effects), ...(await this.restoredElsewhere(user, effects)), ...unsaid(report) };
   }
 
   /** The items whose lesson an earlier item of the batch cancels. */
@@ -791,6 +844,11 @@ export class CoverService {
     await this.refuseOrSayClashes(tx, lesson, put.map((row) => row.teacherId), restoring, effects);
     /** Those on the pass who stay on it. */
     const remaining = staying.filter((t) => !leaving.includes(t.teacherId));
+    effects.takenOff.push(...takenOffOf(lesson.id, teachers, [...remaining, ...put]));
+    // A cancellation removed nobody: reinstated, everybody on the pass is expected again.
+    if (lesson.status !== 'CANCELLED' || reinstates) {
+      effects.restored.push(...standingsOf(lesson, reinstates ? [...remaining, ...put] : put.filter((row) => !teachers.some((t) => t.teacherId === row.teacherId))));
+    }
     if ((decision.removedTeachers.length > 0 || leaving.length > 0) && nowTeach !== null && nowTeach.teacherId === null && nowTeach.coTeacherId === null && remaining.length === 0 && put.length === 0) {
       effects.untaught.push(lesson.id);
     }
@@ -863,8 +921,12 @@ export class CoverService {
     const plan = planHeldUndo({ ...args.plan, gone, held });
     const onBefore = new Set(args.plan.teachers.map((t) => t.teacherId));
     const arriving = plan.on.map((row) => row.teacherId).filter((teacherId) => !onBefore.has(teacherId));
+    effects.takenOff.push(...takenOffOf(lesson.id, args.plan.teachers, plan.after));
     await lockTeachers(tx, plan.restoring);
     await this.refuseOrSayClashes(tx, lesson, arriving, new Set(plan.restoring), effects);
+    if (lesson.status !== 'CANCELLED' || reinstates) {
+      effects.restored.push(...standingsOf(lesson, reinstates ? plan.after : arriving.map((teacherId) => ({ teacherId }))));
+    }
     if (plan.reassigned) effects.reassigned.push(lesson.id);
     const now = args.plan.now;
     if ((decision.removedTeachers.length > 0 || plan.off.length > 0) && now !== null && now.teacherId === null && now.coTeacherId === null && plan.after.length === 0) {
@@ -1248,6 +1310,10 @@ export function merge(into: CoverEffects, from: CoverEffects): void {
   into.reassigned.push(...(from.reassigned ?? []));
   into.untaught.push(...(from.untaught ?? []));
   into.doubleBooked.push(...(from.doubleBooked ?? []));
+  // The steps of one write run one after the other: whom this one took off was put back by nobody any more.
+  const off = new Set(from.takenOff ?? []);
+  into.restored = [...into.restored.filter((standing) => !off.has(`${standing.lessonId} ${standing.teacherId}`)), ...(from.restored ?? [])];
+  into.takenOff.push(...(from.takenOff ?? []));
 }
 
 /** One notice per question, whatever number of its lessons the batch decided. */

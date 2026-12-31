@@ -9047,6 +9047,10 @@
     "reassigned": "{count, plural, one {One lesson has} other {# lessons have}} changed teacher since the decision: the day went to whoever has the lesson now, not to the absent teacher.",
     "untaught": "{count, plural, one {One lesson has no teacher any more, so nobody got the day.} other {# lessons have no teacher any more, so nobody got the day.}}",
     "doubleBooked": "{count, plural, one {The teacher who got the day has two lessons at the same time that day. One of them needs a substitute.} other {# lessons went to a teacher who already has another one then. In each case one of the two needs a substitute.}}",
+    "elsewhere": "{name} is also down at {schools} then, according to the timetable there.",
+    "elsewhereUnread": "It could not be read whether a substitute is also down at another school.",
+    "restoredElsewhere": "{count, plural, one {A teacher who was put back is also down at {schools} on {when}, according to the timetable there.} other {# of the restored times clash with {schools}, first on {when}, according to the timetable there.}}",
+    "elsewhereUnchecked": "It was not possible to check every restored day against another school's timetable.",
     "emptyTitle": "No lessons or break duties need cover",
     "emptyBody": "No registered absence touches lessons or break duties here. Register an absence under Teacher absence and the teacher's lessons and duties appear on the board.",
     "columnSelect": "Select",
@@ -9485,7 +9489,7 @@
     "empty": "There are no notifications to choose between for your role.",
     "saved": "Your choice is saved.",
     "required": "Always sent.",
-    "requiredAbsence": "Always sent. The school must tell guardians the same day when a pupil is absent without notice.",
+    "requiredAbsence": "Always sent. The school must tell guardians the same day when a pupil who is not of age is absent without notice.",
     "requiredCover": "Always sent, so that you do not go to a lesson that is no longer yours.",
     "substituteStaffHint": "Your own cover lessons always arrive, whatever you choose here.",
     "types": {
@@ -11003,7 +11007,7 @@
     "title": "Absence watch",
     "subtitle": "Set limits for absence, decide who is told when a pupil passes one, and see which pupils have.",
     "teacherSubtitle": "The pupils in classes where you are the mentor who have passed a limit the school has set for mentors.",
-    "guardianSubtitle": "Here you can see whether any of your children has passed a limit the school has set for absence.",
+    "guardianSubtitle": "Here you can see whether any of your children has passed a limit the school has set for absence. Children who are of age are not shown here.",
     "loadFailed": "The absence watch could not be loaded",
     "loadFailedHint": "Nothing has changed. Reload the page in a moment.",
     "group": {
@@ -11129,7 +11133,7 @@
           "body": "Pupils in classes where you are the mentor are listed here as soon as one passes a limit the school has set for mentors."
         },
         "guardian": {
-          "title": "None of your children has passed a limit",
+          "title": "None of your children who are not yet of age has passed a limit",
           "body": "If one of your children passes a limit the school has set for absence, it shows here, with since when."
         }
       },

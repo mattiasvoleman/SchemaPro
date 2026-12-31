@@ -1,3 +1,4 @@
+import type { AlsoElsewhere } from './cover-elsewhere';
 import { Prisma, type CoverDecisionKind, type LessonCancelCause, type TeacherAssignmentRole } from '@prisma/client';
 import { parseRemoved, type RemovedTeacher } from './cover-decisions';
 
@@ -96,6 +97,8 @@ export interface PairRow {
   teachers: { teacherId: string; role: TeacherAssignmentRole }[] | null;
   extraGroupIds: string[] | null;
   coveringSubstituteIds: string[] | null;
+  /** The school has marked a teacher as shared with another school: the same on every row. */
+  sharesTeachers?: boolean;
 }
 
 /** One pair as the board answers it. */
@@ -123,6 +126,8 @@ export interface BoardItem {
   passed: boolean;
   /** The decision's lesson no longer overlaps the absence (moved, or the period shortened). */
   outsideAbsence: boolean;
+  /** The lesson's vikaries who are at another school of the huvudman then (cover-elsewhere.ts); absent when none is. */
+  elsewhere?: AlsoElsewhere[];
 }
 
 export interface BoardSummary {
@@ -254,6 +259,7 @@ export function pairsStatement(scope: PairScope): Prisma.Sql {
               FROM "CalendarLessonTeachers" t WHERE t."calendarLessonId" = cl."id") AS "teachers",
            ARRAY(SELECT x."studentGroupId" FROM "CalendarLessonGroups" x WHERE x."calendarLessonId" = cl."id" ORDER BY 1)
              AS "extraGroupIds",
+           EXISTS (SELECT 1 FROM "SharedTeacherMarks" mk WHERE mk."schoolId" = ${scope.schoolId}::uuid) AS "sharesTeachers",
            ARRAY(SELECT t."teacherId" FROM "CalendarLessonTeachers" t
                   WHERE t."calendarLessonId" = cl."id" AND t."role" = 'SUBSTITUTE' AND t."teacherId" <> k."absentTeacherId"
                     AND NOT EXISTS (SELECT 1 FROM "TeacherAbsences" o

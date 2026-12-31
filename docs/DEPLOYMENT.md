@@ -9460,7 +9460,7 @@ It takes `ACCESS EXCLUSIVE` on `Users`, `UserRoleChanges`, `LeaveRequests`, `Abs
 
 ### 55.3 What is not done
 
-- **A guardian still reads the timetable, attendance and absence reports of a pupil of age**, and is asked by Kvittens as before. Whether they should is the school's question and a lawyer's.
+- **A guardian still reads the timetable, attendance and absence reports of a pupil of age**, and is asked by Kvittens as before. Whether they should is the school's question and a lawyer's. The notice of an unreported absence and the absence watch do not reach them (§72).
 - **A guardian no longer takes back a request they filed** once the pupil is of age: it is the pupil's to take back (or the school's to reject).
 - **A pupil's absence report** does not ask for the date.
 - **The mobile app has no form for pupils.** The web does, on *Mitt schema*.
@@ -9970,7 +9970,7 @@ The questions about one date now read what a shared teacher has at another schoo
 
 `app.shared_teacher_day(date)` answers one set of busy times per shared teacher and other school, in the asking school's clock: the grundschema lessons of the day, less a lesson that has been moved away with the teacher still on it, and the dated lessons of the date the teacher is on. It says the school and the times and never why: a grundschema lesson whose lesson of the date is cancelled, has the teacher replaced or has the teacher away answers like any other. It answers an administrator of the asking school (every administrator reads Schemaläggning); to anybody else it is empty. The week read, `app.shared_teacher_busy` (Generera, the board, the publication check), answers what it did before; both now stand on one definition of who is shared and of the grundschema lessons.
 
-What it does not read: a dated lesson with no grundschema time behind it (an extra lesson, a lesson moved to another time, a vikariat) drops out when it is cancelled or the teacher is replaced on it; a clash with an activity (prao, a theme day) is not asked across schools; lunch, rest, the daily cap and the stretch of teaching count this school's lessons only; a lent room's day is read from the grundschema, as before; a holiday, a studiedag or a day without teaching at the other school is not read, so its grundschema of the day still counts as busy; a colleague's yes to a vikarie question is not refused for it (the administrator who asked is told the school's name in the notice that the colleague said yes, `COVER_REQUEST_ACCEPTED`, `meta.otherSchools`); an *Ångra* on the Vikarietavla puts a teacher back on a lesson without asking the other school; two schools that book the same teacher at the same moment both succeed.
+What it does not read: a dated lesson with no grundschema time behind it (an extra lesson, a lesson moved to another time, a vikariat) drops out when it is cancelled or the teacher is replaced on it; a clash with an activity (prao, a theme day) is not asked across schools; lunch, rest, the daily cap and the stretch of teaching count this school's lessons only; a lent room's day is read from the grundschema, as before; a holiday, a studiedag or a day without teaching at the other school is not read, so its grundschema of the day still counts as busy; a colleague's yes to a vikarie question is not refused for it (the administrator who asked is told the school's name in the notice that the colleague said yes, `COVER_REQUEST_ACCEPTED`, `meta.otherSchools`); an *Ångra* on the Vikarietavla puts a teacher back without refusing it (§70.5 says it afterwards); two schools that book the same teacher at the same moment both succeed.
 
 ### 70.2 Deploy order and operations
 
@@ -9985,6 +9985,17 @@ Revert the API and the web. The functions can stay: nothing else calls them, and
 ### 70.4 Tests
 
 `scripts/test/probe-andra-skolan.ts` in the `rls-probes` job (the week read against the one before on random worlds, the day read against an account of the rows, and its plan with 60 classes at the other school), RLS section 640, and the unit specs of `src/common`, `src/cover`, `src/school-day`, `src/exams` and `src/calendar`.
+
+### 70.5 What the board and an undo say afterwards
+
+Nothing new is refused. A shared teacher can stand as vikarie here and be at the other school all the same (a colleague's yes, two bookings at once, a booking made there later), and an undo can put a teacher back on such a time.
+
+- `GET /api/v1/cover/board` marks an upcoming lesson's or pass's vikarie who is at another school then: `items[].elsewhere` and `supervision[].elsewhere`, `{ teacherId, schools }`. The web says it on the row in the ordinary text colour with an information icon; no figure counts it.
+- The undo of a cover decision (one, in bulk, or by an absence that is changed, ended early or withdrawn) and of a rastvakt decision answers `restoredElsewhere: { schools, times, first, timezone }` for those it put back who are at another school then; a time that has ended is not asked about. Only a teacher the school has marked as shared is asked about, after the undo is committed. An undone rastvakt decision on a day the pass does not run puts the pass's teacher back all the same, so the sentence can be given for a pass the board then does not show. At most the 60 nearest dates are asked about; `elsewhereUnchecked` says that not all were. **Measured:** one statement, a sibling of 60 classes with 63 000 dated lessons and 25 shared teachers, on a loaded Mac: 7 dates 0.2 s, 30 0.9 s, 60 1.7 s, 100 2.6 s. In a database that also held 750 000 lessons of other schools, 60 dates took 3.7 s and 100 6.9 s, the second past the 5 s limit of the statement.
+- Either question is asked in a transaction of its own with a statement timeout of 5 s. One that does not answer leaves the board open (`elsewhereUnread`) and the undo done (`elsewhereUnchecked`).
+- A school that has marked no teacher is asked nothing on the board: the statement that lists the pairs carries that answer. A window with rastvakt passes only has no pair to carry it, and asks once.
+
+No migration. It reads `SharedTeacherMarks` as the administrator and calls `app.shared_teacher_day` (§70.2), and the fields are new and optional: a page from before the release does not read them.
 
 ## 71. Coming tests and homework, the staff's pages (U1, PR 2)
 
@@ -10018,3 +10029,40 @@ Revert the deploy. The functions stay, and the older API calls `app.writes_comin
 ### 71.5 Tests
 
 Section 630 of `scripts/test/rls-policies.sql` (the right, one pair at a time and all pairs at once), `src/coming/*.spec.ts`, `test/coming.e2e-spec.ts`, and the web's Kommande, lesson page and klassbok tests.
+
+## 72. A guardian is told nothing of the absence of a pupil of age (N1, PR 0)
+
+### 72.1 The rule
+
+From the day a pupil is of age (§55, `PupilAdultDates`), the pupil's guardians get no notice, e-mail or push about an unreported absence, and the absence watch shows them no finding of the pupil, whenever it was counted, and leaves the pupil out of their digest. The school's own recipients get what they get for any pupil. A pupil with no date counts as not of age. Notices already in an inbox are not touched.
+
+| Where | What holds it |
+| --- | --- |
+| Who is told of an unreported absence | `app.absence_notice_guardians` answers the gateway with the guardians who may be told: none of a pupil of age. The notice, the mail and the push are made from that answer. The one who records attendance learns nothing of the day. |
+| The notice itself | The trigger `notifications_absence_of_age` leaves unwritten, without an error, a guardian's `ABSENCE_UNREPORTED` row about a pupil of age, so the register is saved. The row says whom it is about (`meta.studentId`); a row that does not is left unwritten for a guardian who has a pupil of age. Only the API's role may ask the question behind it: another role's insert of such a row is refused (42501) whatever the pupil's age. Within the API's role it answers a signed-in caller only as a teacher or an administrator of the row's school, so a pupil's or a guardian's insert is refused alike. |
+| Findings | The guardian's arm on `AbsenceWatchFindings`. |
+| Digest | `app.absence_watch_digest_plan`. |
+
+A teacher's and an administrator's screens say nothing about who was told of an absence.
+
+### 72.2 Migrate before merging, and merge at once
+
+`20270423090000_vardnadshavaren_far_inget_besked_om_en_myndig_elevs_franvaro`. Run it **before** the pull request is merged (§20.2): the new API calls the new function, and without it a submit that marks a pupil absent with no report fails. **Merge straight after:** mail and push follow the rule when the new API is out. Until then the API that runs saves attendance and sends its mail and push as usual; its rows carry no `meta.studentId`, so no inbox notice is written to a guardian who has a pupil of age, also not one about a sibling who is not of age.
+
+It takes `SHARE ROW EXCLUSIVE` on `Notifications` and `ACCESS EXCLUSIVE` on `AbsenceWatchFindings`, both at once with `NOWAIT`, tried for 30 seconds, and writes no row. If it stops with *"were not free at once in 30 s"*, nothing is changed: run `prisma migrate resolve --rolled-back 20270423090000_vardnadshavaren_far_inget_besked_om_en_myndig_elevs_franvaro` and then deploy again.
+
+### 72.3 Rollback
+
+Revert the API, the web and the app. The functions and the two changes to the absence watch can stay. The older API's rows name no pupil, so the trigger leaves unwritten every inbox notice of an unreported absence to a guardian who has a pupil of age, also one about a sibling who is not. For a rollback that is not short, drop the trigger too:
+
+```sql
+DROP TRIGGER "notifications_absence_of_age" ON "Notifications";
+```
+
+### 72.4 What is not done
+
+A guardian still reads what §55.3 says, and a pupil of age gets no notice of their own unreported absence.
+
+### 72.5 Tests
+
+Section 650o of `scripts/test/rls-owner-checks.sql`, `src/attendance/attendance.service.spec.ts`, `src/notifications/notifications.service.spec.ts` and `test/attendance.e2e-spec.ts`.

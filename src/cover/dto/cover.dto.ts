@@ -380,6 +380,14 @@ export class CoverDecideResponse {
   unnotified?: string[];
 }
 
+/** Whom an undo put back who is at another school then (cover-elsewhere.ts): the schools' names, at how many of the restored times, when the first of those starts, and the timezone to say it in. */
+export class RestoredElsewhereSchools {
+  schools!: string;
+  times!: number;
+  first!: string;
+  timezone!: string;
+}
+
 /** An absence as the three writes that tell notices after the commit (edit, end early, withdraw) answer it: the view, and `unnotified` when a notice could not be written (g579 L-7). */
 export class AbsenceCounts {
   open!: number;
@@ -412,17 +420,26 @@ export class AbsenceChangeResponse {
   /** The absent teacher's rastvaktspass over the absence, as the board derives them. */
   passCounts!: AbsencePassCounts;
   unnotified?: string[];
+  restoredElsewhere?: RestoredElsewhereSchools;
+  /** The other school was not asked about every restored day. */
+  elsewhereUnchecked?: true;
 }
 
 export class CoverUndoResponse {
   lessonId!: string;
   absenceId!: string;
   unnotified?: string[];
+  restoredElsewhere?: RestoredElsewhereSchools;
+  /** The other school was not asked about every restored day. */
+  elsewhereUnchecked?: true;
 }
 
 export class CoverBulkResponse {
   done!: number;
   unnotified?: string[];
+  restoredElsewhere?: RestoredElsewhereSchools;
+  /** The other school was not asked about every restored day. */
+  elsewhereUnchecked?: true;
 }
 
 export class CoverApplyResponse {

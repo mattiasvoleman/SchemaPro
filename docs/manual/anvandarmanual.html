@@ -538,8 +538,8 @@
   <p>
     <strong>En enskild dag.</strong> Vikarietavlan och förslagen (6.3),
     Fördela dagen, rastvakterna, en lektion som flyttas för dagen (6.1),
-    provvakterna, överlämningen av ett prov och de lediga lärarna i Skolans
-    dag (6.15) tar också hänsyn till när en delad lärare är på den andra
+    provvakterna, överlämningen av ett prov, de lediga lärarna i Skolans
+    dag (6.15) och svaret på <span class="ui">Ångra</span> (6.3) tar också hänsyn till när en delad lärare är på den andra
     skolan just den dagen, med restiden före och efter. Upptagen är läraren
     under grundschemats lektioner den dagen, utom en lektion som läraren har
     fått flyttad därifrån, och under de lektioner i den andra skolans
@@ -11343,7 +11343,13 @@
       Flera beslut på samma lektion ångras i omvänd ordning. Vill du byta
       beslut: ångra först. Ångrar du en inställning går lektionen igen, och har
       något hunnit komma på dess tid eller i dess sal sägs det efteråt: tavlan
-      frågar inte före, och går det inte att se om något krockar säger den det.</li>
+      frågar inte före, och går det inte att se om något krockar säger den det.
+      Lägger ångrandet tillbaka en delad lärare på en tid då hen är på den andra
+      skolan (2.5) går det igenom, och sidan säger det efteråt med skolans namn
+      och när det första gången gäller.
+      Det gäller också rastvakter och beslut som ångras när en frånvaro ändras,
+      avslutas eller dras tillbaka. Vid en lång frånvaro prövas de 60 närmaste
+      dagarna, och sidan säger om alla inte har prövats.</li>
   </ul>
   <p>
     Byter lektionen lärare i grundschemat efter ett beslut får den nya läraren
@@ -11417,6 +11423,16 @@
     Varje förslag säger sina skäl i klartext med poängen bredvid. Väljer du
     själv en lärare som är på den andra skolan då får du en varning med
     skolans namn, och valet går igenom.
+  </p>
+  <p>
+    En delad lärare kan ändå bli bokad på båda skolorna: genom ett ja på en
+    fråga, genom att två bokar i samma stund eller genom en bokning som görs
+    efteråt. Då står det på tavlan, under vikariens namn, till exempel
+    <em>… står också på Norraskolan då, enligt schemat där.</em> Tiden
+    kan vara en inställd lektion eller ett lov där, och restiden mellan
+    skolorna är inräknad. Det står på kommande lektioner och rastvakter med
+    vikarie, räknas inte i dagens siffror och finns inget att bocka av. Går det
+    inte att läsa om en vikarie också står på en annan skola säger tavlan det.
   </p>
   <p>
     Har skolan skolområden med restid (3.3) står det överst bland skälen när
@@ -11925,6 +11941,13 @@
     Vårdnadshavaren kan inte dra tillbaka den. Eleven kan dra tillbaka alla väntande ansökningar om sig själv, också
     dem skolan lagt in, på <span class="path">Mitt schema</span>.
   </p>
+  <p>
+    <strong>Vårdnadshavarna får inget besked om en myndig elevs frånvaro.</strong> Från dagen i
+    <span class="ui">Myndig från</span> får de varken notis, mejl eller push när eleven markeras frånvarande utan
+    föranmälan, och frånvarobevakningen (6.12) tar inte med eleven i deras sammanställning eller visar dem elevens
+    fynd, inte heller äldre. Mentor, rektor och kansli får sina som för andra elever. Den som registrerar närvaro
+    ser inte vilka elever det gäller.
+  </p>
   <h4>Rektors delegering till mentorn</h4>
   <p>
     Rektor kan låta elevens mentor besluta om kortare ledighet (skollagen
@@ -12297,7 +12320,7 @@
   </table>
   <p>
     Oanmäld frånvaro skickas alltid, eftersom skolan ska underrätta
-    vårdnadshavarna samma dag. En lärares egna vikariepass och rastvaktspass
+    vårdnadshavarna samma dag. Om en myndig elev skickas den inte (3.5). En lärares egna vikariepass och rastvaktspass
     som vikarie, och avbokningarna av dem, skickas alltid, eftersom
     vikarietavlan (6.3) räknar med att den inbokade får veta. Pushen om ett
     rastvaktspass säger när men inte var. Notisen <em>En lärare har anmält frånvaro</em> skickas aldrig som
@@ -12537,7 +12560,7 @@
       <tr><td class="k">Mentor</td><td>Lärare som har mentorskap för elevens klass i dag, enligt uppdraget under <span class="path">Personer</span>, och en administratör som undervisar och har uppdraget (2.6)</td><td>Mentorns egna elever</td></tr>
       <tr><td class="k">Rektor</td><td>Administratörer med profilen Rektor eller Fullständig</td><td>Alla elever</td></tr>
       <tr><td class="k">Kansli</td><td>Administratörer med profilen Expedition</td><td>Alla elever</td></tr>
-      <tr><td class="k">Vårdnadshavare</td><td>Elevens vårdnadshavare</td><td>Det egna barnet</td></tr>
+      <tr><td class="k">Vårdnadshavare</td><td>Elevens vårdnadshavare</td><td>Det egna barnet, inte en myndig elev (3.5)</td></tr>
     </tbody>
   </table>
   <p>

@@ -107,6 +107,14 @@ export interface BoardItem {
   decisionStale: boolean;
   passed: boolean;
   outsideAbsence: boolean;
+  /** The lesson's vikaries who are at another school of the huvudman then; absent when none is (and from an older gateway). */
+  elsewhere?: AlsoElsewhere[];
+}
+
+/** cover-elsewhere.ts: who, and that school's name. Nothing of the time or why. */
+export interface AlsoElsewhere {
+  teacherId: string;
+  schools: string;
 }
 
 /** cover.service.ts BoardResponse. */
@@ -122,6 +130,8 @@ export interface Board {
    * 20261203090000.
    */
   notedLessonIds?: string[];
+  /** The other school's timetable could not be read, so no row says that its vikarie is there too. */
+  elsewhereUnread?: boolean;
   /**
    * Rastvakt i vardagen (20261210090000): the absent teachers' rastvaktspass
    * over the window and what has been decided about each. Absent from a
@@ -163,6 +173,8 @@ export interface PassBoardItem {
   runs?: boolean;
   /** False for a decision whose absence is no longer ACTIVE (left by an older API): Ångra alone. */
   absenceActive?: boolean;
+  /** The vikarie, where they are at another school then. */
+  elsewhere?: AlsoElsewhere[];
 }
 
 /** supervision-board.ts PassSummary. */

@@ -49,6 +49,7 @@ import { isoWeek, toDateString } from "@/lib/utils";
 import { useCoverRealtime } from "./use-cover-realtime";
 import { FairnessPanel } from "./fairness-panel";
 import { RequestNote } from "./request-note";
+import { ElsewhereLines } from "./elsewhere-lines";
 import { Page } from "@/components/layout/page";
 import { PageHeader } from "@/components/layout/page-header";
 import { Badge } from "@/components/ui/badge";
@@ -572,7 +573,10 @@ export function CoverBoard({ initialDate, initialView }: { initialDate: string |
             <Badge variant={COVER_STATUS_VARIANT[key]}>{tStatus(key)}</Badge>
             {pairNotes(item)}
           </TableCell>
-          <TableCell className="whitespace-nowrap">{item.substituteId ? nameOf(item.substituteId) : dash}</TableCell>
+          <TableCell className="whitespace-nowrap">
+            {item.substituteId ? nameOf(item.substituteId) : dash}
+            <ElsewhereLines at={item.elsewhere} nameOf={nameOf} />
+          </TableCell>
           <TableCell className="text-right">
             {pairControls(item, actions, "flex items-center justify-end gap-1")}
           </TableCell>
@@ -620,6 +624,7 @@ export function CoverBoard({ initialDate, initialView }: { initialDate: string |
             {item.substituteId ? (
               <p className="text-muted-foreground">{t("substituteLine", { name: nameOf(item.substituteId) })}</p>
             ) : null}
+            <ElsewhereLines at={item.elsewhere} nameOf={nameOf} />
             {pairNotes(item)}
             {controls}
           </div>
@@ -699,6 +704,7 @@ export function CoverBoard({ initialDate, initialView }: { initialDate: string |
       ) : null}
 
       {publishing ? <Notice tone="warning">{t("publishing")}</Notice> : null}
+      {board?.elsewhereUnread ? <Notice tone="warning">{t("elsewhereUnread")}</Notice> : null}
 
       {selected.size > 0 ? (
         <div className="flex flex-wrap items-center gap-2 rounded-md border bg-muted/40 px-3 py-2 text-sm">

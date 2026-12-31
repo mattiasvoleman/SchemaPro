@@ -366,6 +366,47 @@ describe('TeacherAbsencesService', () => {
       await expect(run()).resolves.toMatchObject({ reassigned: ['l-ahead'], untaught: ['l-nobody'], doubleBooked: [doubled] });
     });
 
+    it.each([
+      ['withdraw', () => service.withdraw(ABSENCE, true, admin)],
+      ['end', () => service.end(ABSENCE, { at: '2026-10-15T00:00:00Z', undoDecisions: true }, admin)],
+      ['update', () => service.update(ABSENCE, { to: '2026-10-15', undoDecisionsOutside: true }, admin)],
+    ] as const)('%s with undo says whom it put back who is at another school then', async (_name, run) => {
+      tx.teacherAbsence.findUnique.mockResolvedValue(current());
+      tx.teacherAbsenceCover.findMany.mockResolvedValue([{ calendarLessonId: 'l-ahead', decision: 'SUBSTITUTE' }]);
+      tx.calendarLesson.findMany.mockResolvedValue([{ id: 'l-ahead', startsAt: new Date('2026-10-16T08:00:00Z'), endsAt: new Date('2026-10-16T09:00:00Z') }]);
+      jest.spyOn(cover, 'undoInTransaction').mockResolvedValue({
+        ...emptyEffects(),
+        restored: [{ teacherId: ME, date: '2026-10-16', startsAt: new Date('2026-10-16T08:00:00Z'), endsAt: new Date('2026-10-16T09:00:00Z') }],
+      });
+      tx.sharedTeacherMark.findMany.mockResolvedValue([{ teacherId: ME }]);
+      tx.$queryRaw.mockImplementation((statement: unknown) =>
+        Promise.resolve(
+          ((statement as { strings?: string[] }).strings ?? []).join('?').includes('app.shared_teacher_day(d)')
+            ? [{ date: '2026-10-16', teacher_id: ME, school: 'Skola h', start_time: new Date('1970-01-01T10:00:00.000Z'), end_time: new Date('1970-01-01T11:00:00.000Z'), travel_minutes: null }]
+            : [],
+        ),
+      );
+      await expect(run()).resolves.toMatchObject({ restoredElsewhere: { schools: 'Skola h', times: 1, first: '2026-10-16T08:00:00.000Z', timezone: TZ } });
+    });
+
+    it('ended backwards: the lesson that has been is neither undone nor asked about at the other school', async () => {
+      tx.teacherAbsence.findUnique.mockResolvedValue(current({ startsAt: new Date('2026-09-30T22:00:00.000Z') }));
+      tx.teacherAbsenceCover.findMany.mockResolvedValue([
+        { calendarLessonId: 'l-passed', decision: 'SUBSTITUTE' },
+        { calendarLessonId: 'l-ahead', decision: 'SUBSTITUTE' },
+      ]);
+      const times: Record<string, [string, string]> = { 'l-passed': ['2026-10-05T08:00:00Z', '2026-10-05T09:00:00Z'], 'l-ahead': ['2026-10-16T08:00:00Z', '2026-10-16T09:00:00Z'] };
+      tx.calendarLesson.findMany.mockResolvedValue(Object.entries(times).map(([id, [from, to]]) => ({ id, startsAt: new Date(from), endsAt: new Date(to) })));
+      const undo = jest.spyOn(cover, 'undoInTransaction').mockImplementation((_tx, { lessonId }) =>
+        Promise.resolve({ ...emptyEffects(), restored: [{ teacherId: ME, date: times[lessonId]![0].slice(0, 10), startsAt: new Date(times[lessonId]![0]), endsAt: new Date(times[lessonId]![1]) }] }),
+      );
+      tx.sharedTeacherMark.findMany.mockResolvedValue([{ teacherId: ME }]);
+      await service.end(ABSENCE, { at: '2026-10-02T00:00:00Z', undoDecisions: true }, admin);
+      expect(undo.mock.calls.map(([, pair]) => pair.lessonId)).toEqual(['l-ahead']);
+      const asked = tx.$queryRaw.mock.calls.map(([statement]) => statement as { strings?: string[]; values: unknown[] }).filter((statement) => statement.strings?.join('?').includes('app.shared_teacher_day(d)'));
+      expect(asked.map((statement) => statement.values)).toEqual([[['2026-10-16']]]);
+    });
+
     describe('a rastvaktspass decided on (Rastvakt i vardagen)', () => {
       const pass = (overrides: Record<string, unknown> = {}) => ({
         id: 'cov-1',

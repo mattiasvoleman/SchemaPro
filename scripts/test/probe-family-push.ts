@@ -356,6 +356,7 @@ export async function familyPushChecks(owner: Client, api: PrismaService, marker
       assert.equal((await owner.query(`SELECT 1 FROM "DevicePushTokens" WHERE token = $1`, [TOKEN])).rowCount, 1, 'a teacher unregistered a guardian’s device');
     });
 
+    // The notice is about Olle: Ella is of age here, and a guardian is written no such notice about a pupil of age (20270423090000).
     await check('(ey-c) a TEACHER’s notice to a guardian commits with ids the gateway made, and is mailed and pushed once, after the commit; a rolled-back one tells nobody', async () => {
       calls.length = 0;
       await assert.rejects(
@@ -364,7 +365,7 @@ export async function familyPushChecks(owner: Client, api: PrismaService, marker
             schoolId: school.schoolId,
             userIds: [school.guardianId],
             type: 'ABSENCE_UNREPORTED',
-            meta: { studentName: 'Ella Probesson', subjectName: 'Matematik', date: d(0) },
+            meta: { studentId: school.sibling.id, studentName: 'Olle Probesson', subjectName: 'Matematik', date: d(0) },
             email: { subject: 'S', body: 'B' },
           });
           throw new Error('rolled back after the notice');
@@ -379,7 +380,7 @@ export async function familyPushChecks(owner: Client, api: PrismaService, marker
           schoolId: school.schoolId,
           userIds: [school.guardianId],
           type: 'ABSENCE_UNREPORTED',
-          meta: { studentName: 'Ella Probesson', subjectName: 'Matematik', date: d(0) },
+          meta: { studentId: school.sibling.id, studentName: 'Olle Probesson', subjectName: 'Matematik', date: d(0) },
           email: { subject: 'S', body: 'B' },
         }),
       );
@@ -389,7 +390,7 @@ export async function familyPushChecks(owner: Client, api: PrismaService, marker
       const [message] = calls[1]!.body as Array<{ to: string; body: string; data: { notificationId: string; type: string } }>;
       assert.equal(message!.to, TOKEN);
       assert.equal(message!.body, `Unreported absence ${new Intl.DateTimeFormat('en-GB', { timeZone: 'UTC', day: 'numeric', month: 'short' }).format(new Date(`${d(0)}T12:00:00Z`))}. Open the app to see more.`);
-      assert.ok(!JSON.stringify(calls[1]!.body).includes('Ella') && !JSON.stringify(calls[1]!.body).includes('Matematik'));
+      assert.ok(!JSON.stringify(calls[1]!.body).includes('Olle') && !JSON.stringify(calls[1]!.body).includes('Matematik'));
       const { rows } = await owner.query<{ id: string }>(`SELECT id FROM "Notifications" WHERE "userId" = $1`, [school.guardianId]);
       assert.deepEqual(rows.map((r) => r.id), [message!.data.notificationId]);
       const tickets = await owner.query(`SELECT 1 FROM "PushTickets" WHERE "schoolId" = $1`, [school.schoolId]);
