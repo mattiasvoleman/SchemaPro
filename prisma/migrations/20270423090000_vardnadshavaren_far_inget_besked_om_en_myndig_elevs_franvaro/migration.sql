@@ -85,6 +85,10 @@ LANGUAGE sql STABLE SECURITY DEFINER SET search_path = "public", "pg_temp" AS $$
            coalesce(gs."studentId"::text = lower(p_meta ->> 'studentId'), false) AS named
       FROM "GuardianStudents" gs
      WHERE gs."schoolId" = p_school AND gs."guardianId" = p_recipient
+       -- A signed-in caller is answered only where it may report: its own school, as a teacher or an administrator. Anybody else's
+       -- row goes on to row security, which refuses it whatever the pupil's age.
+       AND (app.current_user_id() IS NULL
+            OR (app.current_user_role() IN ('TEACHER', 'SCHOOL_ADMIN') AND p_school = app.current_school_id()))
   )
   SELECT coalesce(bool_or(of_age) FILTER (WHERE named), bool_or(of_age), false) FROM own
 $$;

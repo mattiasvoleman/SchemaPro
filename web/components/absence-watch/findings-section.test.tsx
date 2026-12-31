@@ -103,7 +103,7 @@ describe("the findings of a mentor and of a guardian", () => {
 
   it.each([
     ["mentor", "Ingen av dina mentorselever har passerat en gräns"],
-    ["guardian", "Inget av dina barn har passerat en gräns"],
+    ["guardian", "Inget av dina omyndiga barn har passerat en gräns"],
   ] as const)("says kindly that nobody has passed a limit (%s)", async (audience, title) => {
     renderSection(audience);
     expect(await screen.findByText(title)).toBeInTheDocument();
@@ -125,7 +125,7 @@ describe("the findings of a mentor and of a guardian", () => {
     renderSection("guardian");
 
     expect(await screen.findByText("Listan kunde inte hämtas")).toBeInTheDocument();
-    expect(screen.queryByText("Inget av dina barn har passerat en gräns")).not.toBeInTheDocument();
+    expect(screen.queryByText("Inget av dina omyndiga barn har passerat en gräns")).not.toBeInTheDocument();
   });
 
   it("says the list is cut short when the gateway left the oldest out", async () => {

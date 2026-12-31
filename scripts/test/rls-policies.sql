@@ -61305,6 +61305,7 @@ INSERT INTO tl_want SELECT 'P', v.name, v.owner FROM (VALUES
 INSERT INTO tl_want SELECT 'F', v.name, v.owner FROM (VALUES
   -- functions: schema.name(identity arguments)
     ('app.absence_notice_guardians(p_students uuid[])', 'ADMIN_TOO'),
+    ('app.absence_notice_is_withheld(p_school uuid, p_recipient uuid, p_meta jsonb)', 'ADMIN_TOO'),
     ('app.absence_reports_granted_leave_is_decided()', 'ADMIN_TOO'),
     ('app.absence_stats_class_access(p_class uuid)', 'ADMIN_TOO'),
     ('app.absence_stats_classes(p_from date, p_to date)', 'ADMIN_TOO'),

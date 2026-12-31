@@ -10304,6 +10304,15 @@ BEGIN
     '42501/42501');
   SET LOCAL ROLE app_authenticated;
 
+  -- A signed-in pupil or guardian of the API's role is refused the row whatever the age, so the refusal says nothing of the day either.
+  FOREACH who IN ARRAY ARRAY['g1', 'p2'] LOOP
+    PERFORM set_config('request.jwt.claims', json_build_object('sub', subs ->> who)::text, true);
+    PERFORM pg_temp.ut_expect('650o ' || who || ' is refused the row alike for a pupil of age and one who is not',
+      concat_ws('/', pg_temp.o650_notice(a, g1, 'ABSENCE_UNREPORTED', jsonb_build_object('studentId', p1)),
+                     pg_temp.o650_notice(a, g2, 'ABSENCE_UNREPORTED', jsonb_build_object('studentId', p2))),
+      '42501/42501');
+  END LOOP;
+
   -- 3. The notice, written by the one who reports.
   PERFORM set_config('request.jwt.claims', json_build_object('sub', subs ->> 'teacher')::text, true);
   PERFORM pg_temp.ut_expect('650o a guardian''s notice about a pupil of age is not written',
