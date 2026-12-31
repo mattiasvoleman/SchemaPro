@@ -10379,7 +10379,7 @@ ROLLBACK;
 --   * the guardian of the child alone is answered: no other guardian, no pupil, no teacher, no administrator, no other school, no login;
 --   * a pupil of age is answered nothing, earlier days too; one of age from tomorrow as ever;
 --   * a mark is shown wherever it is; a lesson nobody marked only when it was the child's, has ended, had a teacher to mark it, and no other mark
---     covers its time; a cancelled lesson never;
+--     on a held lesson covers its time; a cancelled lesson never;
 --   * a report says whether it covers the lesson's time; nothing before the school's retention is read;
 --   * PostgREST's roles and the service role run neither function.
 -- ---------------------------------------------------------------------------
@@ -10419,6 +10419,7 @@ DECLARE
   today date := (now() AT TIME ZONE 'Europe/Stockholm')::date;
   everything text;
   d int;
+  quit uuid; guardian_says text[]; today_says text[]; rate_says text[];
 BEGIN
   PERFORM set_config('request.jwt.claims', '', true);
   PERFORM set_config('request.jwt.claim.sub', '', true);
@@ -10482,6 +10483,8 @@ BEGIN
   PERFORM pg_temp.o660_lesson('cancelled', a, ma, a7, teacher, today - 7, (today - 7 + time '08:00') AT TIME ZONE 'Europe/Stockholm', 'CANCELLED');
   l := pg_temp.o660_lesson('cancmarked', a, ma, a7, teacher, today - 7, (today - 7 + time '09:00') AT TIME ZONE 'Europe/Stockholm', 'CANCELLED');
   INSERT INTO "AttendanceRecords" ("schoolId", "calendarLessonId", "studentId", status, "updatedAt") VALUES (a, l, p1, 'ABSENT', now());
+  -- A mark on a cancelled lesson covers no time: the held lesson beside it is still unmarked.
+  PERFORM pg_temp.o660_lesson('undercanc', a, ma, a7, teacher, today - 7, (today - 7 + time '09:20') AT TIME ZONE 'Europe/Stockholm');
   l := pg_temp.o660_lesson('other', a, ma, b7, teacher, today - 6, (today - 6 + time '08:00') AT TIME ZONE 'Europe/Stockholm');
   INSERT INTO "AttendanceRecords" ("schoolId", "calendarLessonId", "studentId", status, "updatedAt") VALUES (a, l, p1, 'UNKNOWN', now());
   l := pg_temp.o660_lesson('visit', a, ma, b7, teacher, today - 6, (today - 6 + time '09:00') AT TIME ZONE 'Europe/Stockholm');
@@ -10502,6 +10505,10 @@ BEGIN
   PERFORM pg_temp.o660_lesson('overlap', a, ma, a7, teacher, today - 4, (today - 4 + time '08:00') AT TIME ZONE 'Europe/Stockholm');
   l := pg_temp.o660_lesson('taken', a, ma, b7, teacher, today - 4, (today - 4 + time '08:30') AT TIME ZONE 'Europe/Stockholm');
   INSERT INTO "AttendanceRecords" ("schoolId", "calendarLessonId", "studentId", status, "updatedAt") VALUES (a, l, p1, 'PRESENT', now());
+  -- A lesson that is marked as held covers its time as a scheduled one does.
+  PERFORM pg_temp.o660_lesson('underdone', a, ma, a7, teacher, today - 4, (today - 4 + time '10:00') AT TIME ZONE 'Europe/Stockholm');
+  l := pg_temp.o660_lesson('done', a, ma, b7, teacher, today - 4, (today - 4 + time '10:20') AT TIME ZONE 'Europe/Stockholm', 'COMPLETED');
+  INSERT INTO "AttendanceRecords" ("schoolId", "calendarLessonId", "studentId", status, "updatedAt") VALUES (a, l, p1, 'PRESENT', now());
   PERFORM pg_temp.o660_lesson('sv-class', a, sv, a7, teacher, today - 3, (today - 3 + time '08:00') AT TIME ZONE 'Europe/Stockholm');
   PERFORM pg_temp.o660_lesson('sv-group', a, sv, t3, teacher, today - 3, (today - 3 + time '09:00') AT TIME ZONE 'Europe/Stockholm');
   l := pg_temp.o660_lesson('sv-joint', a, sv, a7, teacher, today - 3, (today - 3 + time '10:00') AT TIME ZONE 'Europe/Stockholm');
@@ -10513,8 +10520,8 @@ BEGIN
   INSERT INTO "AbsenceReports" ("schoolId", "studentId", "reportedById", date, "startTime", "endTime", "grantedLeave")
   VALUES (a, p1, admin, today - 10, '08:30', '09:00', true), (a, p1, g1, today - 8, '12:00', '13:00', false);
 
-  everything := 'ancient:ABSENT:- t2mark:PRESENT:- t2after:-:- t1late:-:- old7b:-:- absent:ABSENT:LEAVE unmarked:-:REPORTED present:PRESENT:- '
-             || 'visit:LATE:- named:-:- target:-:- taken:PRESENT:- sv-group:-:- sv-joint:-:- sofar:-:-';
+  everything := 'ancient:ABSENT:- t2mark:PRESENT:- t2after:-:- t1late:-:- old7b:-:- absent:ABSENT:LEAVE unmarked:-:REPORTED present:PRESENT:- undercanc:-:- '
+             || 'visit:LATE:- named:-:- target:-:- taken:PRESENT:- done:PRESENT:- sv-group:-:- sv-joint:-:- sofar:-:-';
 
   -- 1. No choice yet: nothing, and the guardian's window says so.
   SET LOCAL ROLE app_authenticated;
@@ -10603,6 +10610,57 @@ BEGIN
   UPDATE "GuardianAttendanceSettings" SET shares = true WHERE "schoolId" = a;
   UPDATE "GuardianAttendanceSettings" SET "updatedById" = NULL WHERE "schoolId" = a;
   PERFORM pg_temp.ut_expect('660o the key''s SET NULL holds', (SELECT concat_ws('/', shares::text, ("updatedById" IS NULL)::text) FROM "GuardianAttendanceSettings" WHERE "schoolId" = a), 'true/true');
+
+  -- 8. The same week beside the staff's two lists: I dag (app.lessons_without_attendance) and Rapporteringsgrad (app.reporting_lessons). Those two ask
+  --    about a lesson, the guardian's read about one pupil, and every lesson they differ on is named here with its reason. Added to the week above: a
+  --    vikarie in for the teacher, a register saved without the pupil, and a teacher who has left the school since.
+  PERFORM set_config('request.jwt.claims', '', true);
+  l := pg_temp.o660_lesson('vikarie', a, ma, a7, NULL, today - 5, (today - 5 + time '13:00') AT TIME ZONE 'Europe/Stockholm');
+  INSERT INTO "CalendarLessonTeachers" ("schoolId", "calendarLessonId", "teacherId", role) VALUES (a, l, teacher, 'SUBSTITUTE');
+  l := pg_temp.o660_lesson('partly', a, ma, a7, teacher, today - 8, (today - 8 + time '10:00') AT TIME ZONE 'Europe/Stockholm');
+  INSERT INTO "AttendanceRecords" ("schoolId", "calendarLessonId", "studentId", status, "updatedAt") VALUES (a, l, p3, 'PRESENT', now());
+  INSERT INTO "Users" ("schoolId", email, "firstName", "lastName", role, "authId", "isActive", "updatedAt")
+  VALUES (a, 'rls-660-quit@example.invalid', 'O', 'quit', 'TEACHER', gen_random_uuid(), true, now()) RETURNING id INTO quit;
+  PERFORM pg_temp.o660_lesson('teacherleft', a, ma, a7, quit, today - 8, (today - 8 + time '11:00') AT TIME ZONE 'Europe/Stockholm');
+  INSERT INTO "UserDeactivations" ("schoolId", "userId", "startsAt") VALUES (a, quit, (today - 7 + time '00:00') AT TIME ZONE 'Europe/Stockholm');
+  -- Both as the programme leaves a person who has left, with the periods dated back: the trigger that would open one today stands aside.
+  ALTER TABLE "Users" DISABLE TRIGGER "Users_deactivations_are_kept";
+  UPDATE "Users" SET "isActive" = false WHERE id IN (quit, gone);
+  ALTER TABLE "Users" ENABLE TRIGGER "Users_deactivations_are_kept";
+
+  SET LOCAL ROLE app_authenticated;
+  PERFORM set_config('request.jwt.claims', json_build_object('sub', subs ->> 'g1')::text, true);
+  SELECT array_agg(t.label) INTO guardian_says
+    FROM app.guardian_child_attendance(p1, today - 9, today - 3) f JOIN o660_lessons t ON t.starts_at = f.starts_at
+   WHERE f.status IS NULL;
+  PERFORM set_config('request.jwt.claims', json_build_object('sub', subs ->> 'admin')::text, true);
+  SELECT array_agg(t.label) INTO today_says
+    FROM generate_series(9, 3, -1) AS back(n)
+   CROSS JOIN LATERAL app.lessons_without_attendance(today - back.n) x
+    JOIN "CalendarLessons" c ON c.id = x.lesson_id
+    JOIN o660_lessons t ON t.starts_at = c."startsAt";
+  RESET ROLE;
+  SELECT array_agg(DISTINCT t.label) INTO rate_says
+    FROM app.reporting_lessons(a, today - 9, today - 3, now()) x JOIN o660_lessons t ON t.starts_at = x.starts_at
+   WHERE NOT x.reported;
+
+  PERFORM pg_temp.ut_expect('660o I dag and Rapporteringsgrad name the same lessons',
+    (SELECT string_agg(v, ' ' ORDER BY v COLLATE "C") FROM unnest(today_says) v),
+    (SELECT string_agg(v, ' ' ORDER BY v COLLATE "C") FROM unnest(rate_says) v));
+  -- A vikarie's lesson is unreported to all. A teacher away with nobody in ('away'), a lesson with no teacher and a cancelled one are unreported to none.
+  PERFORM pg_temp.ut_expect('660o unreported to the guardian and to the staff',
+    (SELECT string_agg(v, ' ' ORDER BY v COLLATE "C") FROM (SELECT unnest(guardian_says) INTERSECT SELECT unnest(today_says)) s(v)),
+    'named sv-group sv-joint target undercanc unmarked vikarie');
+  -- The guardian's alone. 'partly': a register was saved and the pupil is not in it, so the lesson is reported and the pupil is not. 'teacherleft': the
+  -- staff's lists ask who is to report and drop a teacher who is inactive today, the guardian's read asks whether a teacher was there then.
+  PERFORM pg_temp.ut_expect('660o unreported to the guardian alone',
+    (SELECT string_agg(v, ' ' ORDER BY v COLLATE "C") FROM (SELECT unnest(guardian_says) EXCEPT SELECT unnest(today_says)) s(v)),
+    'partly teacherleft');
+  -- The staff's alone, each a lesson other pupils were to be on. 'moved': the pupil was moved off it for the day (and is on 'target'). 'overlap',
+  -- 'underdone': the pupil was marked on another lesson at that time. 'sv-class': the pupil reads the subject in the replacing group instead.
+  PERFORM pg_temp.ut_expect('660o unreported to the staff alone',
+    (SELECT string_agg(v, ' ' ORDER BY v COLLATE "C") FROM (SELECT unnest(today_says) EXCEPT SELECT unnest(guardian_says)) s(v)),
+    'moved overlap sv-class underdone');
   RAISE NOTICE 'ut 660o: % checks', current_setting('ut.checks');
 END $$;
 ROLLBACK;

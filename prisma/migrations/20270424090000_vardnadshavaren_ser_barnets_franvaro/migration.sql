@@ -111,7 +111,7 @@ LANGUAGE sql STABLE SECURITY DEFINER SET search_path = "public", "pg_temp" AS $$
   ),
   -- Every mark of the pupil's, whatever its day: the first one in a teaching group says since when the group's lessons were theirs.
   marks AS MATERIALIZED (
-    SELECT l."id", a."status", l."studentGroupId" AS g, l."date", l."startsAt", l."endsAt"
+    SELECT l."id", a."status", l."status" AS lesson, l."studentGroupId" AS g, l."date", l."startsAt", l."endsAt"
       FROM asked
       JOIN "AttendanceRecords" a ON a."studentId" = p_student AND a."schoolId" = asked.school AND a."status" <> 'UNKNOWN'
       JOIN "CalendarLessons" l ON l."id" = a."calendarLessonId" AND l."schoolId" = asked.school
@@ -168,7 +168,8 @@ LANGUAGE sql STABLE SECURITY DEFINER SET search_path = "public", "pg_temp" AS $$
   unmarked AS (
     SELECT l."id"
       FROM asked
-      JOIN "CalendarLessons" l ON l."id" IN (SELECT e."id" FROM expected e) AND l."schoolId" = asked.school
+      -- The pupil's lessons first, by their ids: as a join the planner read every lesson of the school and compared each with the pupil's marks.
+      JOIN "CalendarLessons" l ON l."id" = ANY (ARRAY(SELECT e."id" FROM expected e)) AND l."schoolId" = asked.school
      WHERE l."date" BETWEEN asked.from_day AND p_to
        AND l."endsAt" <= now()
        AND NOT EXISTS (SELECT 1 FROM "LessonPupilMoves" v
@@ -183,7 +184,9 @@ LANGUAGE sql STABLE SECURITY DEFINER SET search_path = "public", "pg_temp" AS $$
                 AND NOT EXISTS (SELECT 1 FROM "TeacherAbsences" ab
                                  WHERE ab."schoolId" = asked.school AND ab."userId" = u."id" AND ab."status" = 'ACTIVE'
                                    AND ab."startsAt" < l."endsAt" AND l."startsAt" < ab."endsAt"))
-       AND NOT EXISTS (SELECT 1 FROM marks k WHERE k."startsAt" < l."endsAt" AND l."startsAt" < k."endsAt")
+       -- A mark on a lesson that was not held says nothing about where the pupil was at that time.
+       AND NOT EXISTS (SELECT 1 FROM marks k
+                        WHERE k.lesson IN ('SCHEDULED', 'COMPLETED') AND k."startsAt" < l."endsAt" AND l."startsAt" < k."endsAt")
        -- The replacing groups, as app.calendar_feed_pupil_lessons has them.
        AND (
              l."id" IN (SELECT named.id FROM named)
@@ -209,7 +212,7 @@ LANGUAGE sql STABLE SECURITY DEFINER SET search_path = "public", "pg_temp" AS $$
                       AND l."startsAt" < (r."date" + r."endTime") AT TIME ZONE asked.tz)))
     FROM asked
     JOIN "CalendarLessons" l
-      ON l."id" IN (SELECT marks."id" FROM marks UNION ALL SELECT unmarked."id" FROM unmarked) AND l."schoolId" = asked.school
+      ON l."id" = ANY (ARRAY(SELECT marks."id" FROM marks UNION ALL SELECT unmarked."id" FROM unmarked)) AND l."schoolId" = asked.school
     JOIN "Subjects" su ON su."id" = l."subjectId"
     LEFT JOIN marks k ON k."id" = l."id"
    WHERE l."date" BETWEEN asked.from_day AND p_to
