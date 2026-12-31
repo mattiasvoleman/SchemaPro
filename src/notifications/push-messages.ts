@@ -137,13 +137,13 @@ const SV: Record<PushKind, Template> = {
     title: 'Frånvaro',
     one: 'Oanmäld frånvaro {date}. Öppna appen för att se mer.',
     bare: 'Oanmäld frånvaro. Öppna appen för att se mer.',
-    many: '{count} oanmälda frånvaron {date}. Öppna appen för att se mer.',
+    many: 'Oanmäld frånvaro {date}. Öppna appen för att se mer.',
   },
   LEAVE_DECIDED: {
     title: 'Ledighet',
     one: ({ approved }) => `Ledighetsansökan {from}–{to} har ${approved ? 'beviljats' : 'avslagits'}.`,
     bare: ({ approved }) => `En ledighetsansökan har ${approved ? 'beviljats' : 'avslagits'}.`,
-    many: '{count} ledighetsansökningar har besvarats.',
+    many: 'Besked om ledighet. Öppna appen för att se mer.',
   },
   ROOM_BOOKING_DECIDED: {
     title: 'Lokalbokning',
@@ -382,13 +382,13 @@ const EN: Record<PushKind, Template> = {
     title: 'Absence',
     one: 'Unreported absence {date}. Open the app to see more.',
     bare: 'Unreported absence. Open the app to see more.',
-    many: '{count} unreported absences {date}. Open the app to see more.',
+    many: 'Unreported absence {date}. Open the app to see more.',
   },
   LEAVE_DECIDED: {
     title: 'Leave',
     one: ({ approved }) => `The leave request {from}–{to} has been ${approved ? 'approved' : 'rejected'}.`,
     bare: ({ approved }) => `A leave request has been ${approved ? 'approved' : 'rejected'}.`,
-    many: '{count} leave requests have been answered.',
+    many: 'News about leave. Open the app to see more.',
   },
   ROOM_BOOKING_DECIDED: {
     title: 'Room booking',
