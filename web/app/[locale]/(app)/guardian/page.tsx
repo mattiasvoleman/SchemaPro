@@ -369,16 +369,6 @@ export default function GuardianPage() {
         </Suspense>
       ) : null}
 
-      {/* A boundary of its own: the week does not wait for this card. A child of age is named and not offered. */}
-      {profile.role === "GUARDIAN" && activeChildren.length > 0 ? (
-        <Suspense fallback={null}>
-          <FamilyComing
-            childList={activeChildren.filter((child) => !child.ofAge)}
-            ofAgeNames={activeChildren.filter((child) => child.ofAge).map((child) => child.firstName)}
-          />
-        </Suspense>
-      ) : null}
-
       {/* In the manual's order — report, what was reported, ask for leave,
           what was asked — so a phone reads each form with its own list
           under it, and a wide screen sets each list beside its form.
@@ -539,6 +529,21 @@ export default function GuardianPage() {
           )}
           <PurgedNotice kind="ABSENCE_REPORTS" />
         </SectionCard>
+
+        {/*
+          Below the absence report and what was reported, which are what a morning is about, and across both columns on a wide screen.
+          A boundary of its own. A child of age is named and not offered.
+        */}
+        {profile.role === "GUARDIAN" && activeChildren.length > 0 ? (
+          <div className="empty:hidden lg:col-span-2">
+            <Suspense fallback={null}>
+              <FamilyComing
+                childList={activeChildren.filter((child) => !child.ofAge)}
+                ofAgeNames={activeChildren.filter((child) => child.ofAge).map((child) => child.firstName)}
+              />
+            </Suspense>
+          </div>
+        ) : null}
 
         {/* The report form's link lands here: clear of the sticky header. */}
         <SectionCard id="leave-request" className="scroll-mt-20" title={t("leaveTitle")} description={t("leaveBody")}>

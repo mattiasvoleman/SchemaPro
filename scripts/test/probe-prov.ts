@@ -483,6 +483,12 @@ export async function examChecks(owner: Client, api: PrismaService, marker: stri
         assert.deepEqual(await seen(ella, ella), { ofAge: false, items: ofSevenA });
         assert.deepEqual(await seen(frans, frans), { ofAge: false, items: ['HAND_IN Rapport 7B', 'HOMEWORK Läxa 7B'] });
         assert.deepEqual([await titles(guardian), await titles(ella), await titles(frans)], [['Glosor 7A'], ['Glosor 7A'], ['Rapport 7B']]);
+        // A guardian of two: the database answers for both children, and the gateway keeps each child's list their own.
+        const both = await person('GUARDIAN', 'Tvåbarn');
+        await owner.query(`INSERT INTO "GuardianStudents" ("schoolId", "guardianId", "studentId") VALUES ($1, $2, $3), ($1, $2, $4)`, [s, both.userId, ella.userId, frans.userId]);
+        assert.deepEqual(await titles(both), ['Glosor 7A', 'Rapport 7B']);
+        assert.deepEqual(await seen(ella, both), { ofAge: false, items: ofSevenA });
+        assert.deepEqual(await seen(frans, both), { ofAge: false, items: ['HAND_IN Rapport 7B', 'HOMEWORK Läxa 7B'] });
         // A classmate of their child is nobody's child to them, and no pupil reads another's list.
         for (const [child, by] of [[emil, guardian], [frans, guardian], [emil, ella], [frans, ella]] as const) {
           await assert.rejects(familyComing.coming({ studentId: child.userId!, from: monday, to: friday }, by), notTheirs);

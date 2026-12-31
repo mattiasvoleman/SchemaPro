@@ -477,7 +477,11 @@ describe("the guardian's Kommande card", () => {
       { linkId: "l-3", id: "c-3", firstName: "Cleo", lastName: "Elev", isActive: false, studentGroupId: "g-7a" },
     ];
     render(<GuardianPage />);
-    expect(await screen.findByText("coming c-1 of-age Bo")).toBeInTheDocument();
+    const card = await screen.findByText("coming c-1 of-age Bo");
+    // Below the absence report and what was reported, above the leave form.
+    const after = (first: Node, second: Node) => Boolean(first.compareDocumentPosition(second) & Node.DOCUMENT_POSITION_FOLLOWING);
+    expect(after(document.getElementById("absence-reports")!, card)).toBe(true);
+    expect(after(card, document.getElementById("leave-request")!)).toBe(true);
   });
 
   it("is not there for another role", async () => {

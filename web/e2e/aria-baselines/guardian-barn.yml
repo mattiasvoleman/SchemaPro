@@ -18,33 +18,6 @@
         - listitem: 10:40–11:40 Svenska Inställd Sal 101
         - listitem: 11:40–12:10 Lunch
         - listitem: "13:00–14:00 Matematik Vikarie Sal 101 Läxa: Uppgift 5.1–5.4"
-  - region "Kommande":
-    - heading "Kommande" [level=2]
-    - text: Prov, inlämningar, läxor med datum och bokade prov framåt.
-    - group "Välj barn":
-      - button "Ella" [pressed]
-      - button "Hugo"
-    - region "Vecka <n> <datum>–<datum>":
-      - heading "Vecka <n> <datum>–<datum>" [level=3]
-      - list:
-        - listitem:
-          - paragraph: tors <datum> Svenska Prov
-          - paragraph: Novellanalys
-          - paragraph: Ta med novellen.
-    - region "Vecka <n> <datum>–<datum>":
-      - heading "Vecka <n> <datum>–<datum>" [level=3]
-      - list:
-        - listitem:
-          - paragraph: tis <datum> Matematik Inlämning Utgår
-          - paragraph: Problemlösningsrapport
-        - listitem:
-          - paragraph: ons <datum> Svenska Läxa
-          - paragraph: Läs novellen ”Tant Ruth” och skriv tre frågor till den.
-        - listitem:
-          - paragraph: tors <datum> Engelska Bokat prov 08:30–10:00
-          - paragraph: Nationellt delprov
-    - text: Visar <datum>–<datum>
-    - button "Visa fyra veckor till"
   - region "Anmäl frånvaro":
     - heading "Anmäl frånvaro" [level=2]
     - text: Skolan och berörda lärare ser anmälan direkt. Barn
@@ -86,6 +59,31 @@
         - paragraph: Hugo Nord
         - text: ons <datum> · Heldag Sjuk
         - button "Ta bort anmälan för Hugo Nord, ons <datum>"
+  - region "Kommande för Ella":
+    - heading "Kommande för Ella" [level=2]
+    - text: Prov, inlämningar, läxor med datum och bokade prov framåt.
+    - group "Välj barn":
+      - button "Ella" [pressed]
+      - button "Hugo"
+    - heading "Vecka <n> <datum>–<datum>" [level=3]
+    - list:
+      - listitem:
+        - text: tors <datum> Svenska Prov
+        - paragraph: Novellanalys
+        - paragraph: Ta med novellen.
+    - heading "Vecka <n> <datum>–<datum>" [level=3]
+    - list:
+      - listitem:
+        - text: tis <datum> Matematik Inlämning Utgår
+        - paragraph: Problemlösningsrapport
+      - listitem:
+        - text: ons <datum> Svenska Läxa
+        - paragraph: Läs novellen ”Tant Ruth” och skriv tre frågor till den.
+      - listitem:
+        - text: tors <datum> Engelska Bokat prov 08:30–10:00
+        - paragraph: Nationellt delprov
+    - text: Visar <datum>–<datum>
+    - button "Visa fyra veckor till"
   - region "Ansök om ledighet":
     - heading "Ansök om ledighet" [level=2]
     - text: Rektor beslutar, eller elevens mentor när rektor har delegerat beslut om kortare ledighet. Barn

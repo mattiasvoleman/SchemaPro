@@ -15,6 +15,8 @@ export function useFamilyComing(studentId: string | null, range: { from: string;
     queryKey: ["family-coming", studentId ?? "", range?.from ?? "", range?.to ?? ""] as const,
     enabled: studentId !== null,
     placeholderData: keepPreviousData,
+    // Read again when the tab is looked at: one left open over midnight would otherwise show yesterday's list.
+    refetchOnWindowFocus: true,
     queryFn: () => {
       const params = new URLSearchParams({ studentId: studentId! });
       if (range) {

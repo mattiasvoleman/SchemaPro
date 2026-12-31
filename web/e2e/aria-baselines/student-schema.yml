@@ -22,25 +22,23 @@
   - region "Kommande":
     - heading "Kommande" [level=2]
     - text: Prov, inlämningar, läxor med datum och bokade prov framåt.
-    - region "Vecka <n> <datum>–<datum>":
-      - heading "Vecka <n> <datum>–<datum>" [level=3]
-      - list:
-        - listitem:
-          - paragraph: tors <datum> Svenska Prov
-          - paragraph: Novellanalys
-          - paragraph: Ta med novellen.
-    - region "Vecka <n> <datum>–<datum>":
-      - heading "Vecka <n> <datum>–<datum>" [level=3]
-      - list:
-        - listitem:
-          - paragraph: tis <datum> Matematik Inlämning Utgår
-          - paragraph: Problemlösningsrapport
-        - listitem:
-          - paragraph: ons <datum> Svenska Läxa
-          - paragraph: Läs novellen ”Tant Ruth” och skriv tre frågor till den.
-        - listitem:
-          - paragraph: tors <datum> Engelska Bokat prov 08:30–10:00
-          - paragraph: Nationellt delprov
+    - heading "Vecka <n> <datum>–<datum>" [level=3]
+    - list:
+      - listitem:
+        - text: tors <datum> Svenska Prov
+        - paragraph: Novellanalys
+        - paragraph: Ta med novellen.
+    - heading "Vecka <n> <datum>–<datum>" [level=3]
+    - list:
+      - listitem:
+        - text: tis <datum> Matematik Inlämning Utgår
+        - paragraph: Problemlösningsrapport
+      - listitem:
+        - text: ons <datum> Svenska Läxa
+        - paragraph: Läs novellen ”Tant Ruth” och skriv tre frågor till den.
+      - listitem:
+        - text: tors <datum> Engelska Bokat prov 08:30–10:00
+        - paragraph: Nationellt delprov
     - text: Visar <datum>–<datum>
     - button "Visa fyra veckor till"
   - region "Ämne och läxa":
