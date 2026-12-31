@@ -73161,6 +73161,7 @@ BEGIN
   END LOOP;
   PERFORM pg_temp.rg_expect('620 today, over', pg_temp.rg_missing(pg_temp.rg_auth(1), today), over_today::text);
   PERFORM pg_temp.rg_expect('620 another date', pg_temp.rg_missing(pg_temp.rg_auth(1), d + 1), '');
+  PERFORM pg_temp.rg_expect('620 the day before', pg_temp.rg_missing(pg_temp.rg_auth(1), d - 1), '');
   PERFORM pg_temp.rg_expect('620 no date', pg_temp.rg_missing(pg_temp.rg_auth(1), NULL), '');
 
   -- A teacher of the lessons, a teacher who has left, a pupil, a guardian, the other school's administrator, an unknown login: none is told anything.
@@ -73169,6 +73170,13 @@ BEGIN
   END LOOP;
   PERFORM set_config('request.jwt.claims', '', true);
   PERFORM pg_temp.rg_expect('620 no login', (SELECT count(*)::text FROM app.lessons_without_attendance(d)), '0');
+
+  -- Gallringen: once the school has chosen to purge attendance, a day before the cutoff lists nothing, and today is as before.
+  PERFORM pg_temp.rg_as(pg_temp.rg_auth(1));
+  INSERT INTO "RetentionDecisions" ("schoolId", "dataType", decision, months, reference)
+  VALUES (school, 'ATTENDANCE', 'PURGE_AFTER', 1, '620');
+  PERFORM pg_temp.rg_expect('620 a day gallringen has reached', pg_temp.rg_missing(pg_temp.rg_auth(1), d), '');
+  PERFORM pg_temp.rg_expect('620 today after the decision', pg_temp.rg_missing(pg_temp.rg_auth(1), today), over_today::text);
   RAISE NOTICE 'ut 620: the lessons without a register: ids only, the chosen school''s administrators, by the reporting rate''s rule';
 END $$;
 ROLLBACK;

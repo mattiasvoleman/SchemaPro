@@ -617,10 +617,20 @@ export class AttendanceService {
     });
   }
 
-  /** The lessons of a date that have ended without a saved register, as ids: nobody is named, so nothing is recorded in the read log. */
+  /**
+   * The lessons of a date that have ended without a saved register, as ids. Dagsplanering prints the teachers on each row, so under its filter the list says who has not
+   * saved, which is what Rapporteringsgrad says and records: EMPLOYMENT about the teachers on the listed lessons, in the read's own transaction.
+   */
   async missing(date: string, user: AuthenticatedUser): Promise<{ lessonIds: string[] }> {
-    const rows = await this.prisma.queryWithRls(user, (db) => readLessonsWithoutAttendance(db, date));
-    return { lessonIds: rows.map((row) => row.lesson_id) };
+    const schoolId = requireSchoolId(user);
+    return this.prisma.withRls(user, async (tx) => {
+      const lessonIds = (await readLessonsWithoutAttendance(tx, date)).map((row) => row.lesson_id);
+      if (lessonIds.length > 0) {
+        const teachers = await tx.calendarLessonTeacher.findMany({ where: { schoolId, calendarLessonId: { in: lessonIds } }, select: { teacherId: true } });
+        await recordRead(tx, 'EMPLOYMENT', teachers.map((row) => row.teacherId), user.channel);
+      }
+      return { lessonIds };
+    });
   }
 
   /**

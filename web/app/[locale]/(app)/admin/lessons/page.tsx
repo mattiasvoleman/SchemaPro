@@ -1,6 +1,6 @@
 "use client";
 
-import { Suspense, lazy, useEffect, useMemo, useState } from "react";
+import { Suspense, lazy, useEffect, useMemo, useRef, useState } from "react";
 import { useSearchParams } from "next/navigation";
 import { useQuery } from "@tanstack/react-query";
 import { useLocale, useTranslations } from "next-intl";
@@ -96,7 +96,8 @@ function DayOfAddress({ onDate, onUnreported }: { onDate: (date: string) => void
   const date = params.get("date");
   const filter = params.get("filter");
   useEffect(() => {
-    if (date && /^\d{4}-\d{2}-\d{2}$/.test(date)) onDate(date);
+    // A day that exists: "2026-13-45" from a hand-typed address would make the arrows throw.
+    if (date && /^\d{4}-\d{2}-\d{2}$/.test(date) && !Number.isNaN(Date.parse(date))) onDate(date);
   }, [date, onDate]);
   useEffect(() => {
     if (filter === "unreported") onUnreported(true);
@@ -129,11 +130,20 @@ export default function DayPlannerPage() {
   const lessonsQuery = useDayLessons(date);
   // *Saknar närvaro*: only the lessons that have ended without a saved register. Which those are is the database's answer, the one the start page counts.
   const [unreportedOnly, setUnreportedOnly] = useState(false);
+  // "Visa alla lektioner" takes itself away: the focus goes to the filter's button, not to the top of the document.
+  const filterButton = useRef<HTMLButtonElement>(null);
+  const showAll = () => {
+    setUnreportedOnly(false);
+    filterButton.current?.focus();
+  };
   const unreported = useQuery({
     // Under the day's lessons, so what an action does to them asks this again too.
     queryKey: ["dayLessons", date, "unreported"],
     queryFn: () => api.get<{ lessonIds: string[] }>(`/api/v1/attendance/missing?date=${date}`),
     enabled: unreportedOnly,
+    // Asked again like the figure on the start page that links here: a register is saved by teachers, elsewhere.
+    staleTime: 0,
+    refetchOnWindowFocus: true,
   });
   const unreportedIds = new Set(unreported.data?.lessonIds ?? []);
   const lessons = unreportedOnly ? lessonsQuery.data?.filter((lesson) => unreportedIds.has(lesson.id)) : lessonsQuery.data;
@@ -350,7 +360,7 @@ export default function DayPlannerPage() {
             {tCommon("today")}
           </Button>
         </div>
-        <Button variant={unreportedOnly ? "default" : "outline"} aria-pressed={unreportedOnly} onClick={() => setUnreportedOnly((on) => !on)}>
+        <Button ref={filterButton} variant={unreportedOnly ? "default" : "outline"} aria-pressed={unreportedOnly} onClick={() => setUnreportedOnly((on) => !on)}>
           {t("unreportedFilter")}
         </Button>
       </FilterBar>
@@ -376,7 +386,7 @@ export default function DayPlannerPage() {
             description={t("unreportedEmptyHint")}
             headingLevel={2}
             action={
-              <Button variant="outline" onClick={() => setUnreportedOnly(false)}>
+              <Button variant="outline" onClick={showAll}>
                 {t("unreportedShowAll")}
               </Button>
             }

@@ -106,9 +106,9 @@ vi.mock("@/lib/api", async (original) => {
   };
 });
 
-function renderPage() {
+function renderPage(client = new QueryClient({ defaultOptions: { queries: { retry: false } } })) {
   return render(
-    <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
+    <QueryClientProvider client={client}>
       <NextIntlClientProvider locale="sv" messages={sv} timeZone="Europe/Stockholm">
         <DayPlannerPage />
       </NextIntlClientProvider>
@@ -200,6 +200,54 @@ describe("Dagsplanering", () => {
       expect(await screen.findByRole("heading", { level: 2, name: "Ingen avslutad lektion saknar närvaro" })).toBeInTheDocument();
       await user.click(screen.getByRole("button", { name: "Visa alla lektioner" }));
       expect(rowsShown()).toBe(2);
+      expect(screen.getByRole("button", { name: "Saknar närvaro" })).toHaveFocus();
+    });
+
+    it("takes a lesson off the list once it is cancelled: the ids are asked again with the day's lessons", async () => {
+      // As useLessonActions does after an action: everything under ["dayLessons"] is asked again, and the gateway's answer no longer names the cancelled lesson.
+      const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+      cancel.mockImplementation(async () => {
+        missing.answer = { lessonIds: ["cl-2"] };
+        await client.invalidateQueries({ queryKey: ["dayLessons"] });
+      });
+      missing.answer = { lessonIds: ["cl-1", "cl-2"] };
+      const user = userEvent.setup();
+      renderPage(client);
+      await user.click(screen.getByRole("button", { name: "Saknar närvaro" }));
+      await waitFor(() => expect(rowsShown()).toBe(2));
+
+      await user.click(screen.getByRole("button", { name: "Ställ in lektion 08:00–09:00 Matematik 7A" }));
+      const dialog = await screen.findByRole("dialog", {}, { timeout: 5000 });
+      await user.type(within(dialog).getByLabelText(/Meddelande till elever och vårdnadshavare/), "Sjuk");
+      await user.click(within(dialog).getByRole("button", { name: "Ställ in lektion" }));
+      await waitFor(() => expect(rowsShown()).toBe(1));
+      expect(screen.queryByRole("button", { name: "Ställ in lektion 08:00–09:00 Matematik 7A" })).not.toBeInTheDocument();
+    });
+
+    it("asks for the new day's lessons when the day is changed with the filter on", async () => {
+      window.history.replaceState(null, "", "/?date=2026-10-12&filter=unreported");
+      missing.answer = { lessonIds: ["cl-1"] };
+      const user = userEvent.setup();
+      renderPage();
+      await waitFor(() => expect(rowsShown()).toBe(1));
+      await user.click(screen.getByRole("button", { name: "Nästa dag" }));
+      await waitFor(() => expect(missing.asked.at(-1)).toBe("/api/v1/attendance/missing?date=2026-10-13"));
+    });
+
+    it("never says that nothing is missing while the answer is on its way", async () => {
+      vi.mocked(api.get).mockImplementationOnce((() => new Promise(() => {})) as never);
+      const user = userEvent.setup();
+      renderPage();
+      await user.click(screen.getByRole("button", { name: "Saknar närvaro" }));
+      expect(screen.queryByRole("heading", { level: 2, name: "Ingen avslutad lektion saknar närvaro" })).not.toBeInTheDocument();
+      expect(screen.queryByRole("table")).not.toBeInTheDocument();
+    });
+
+    it("takes no day from an address that names none that exists", async () => {
+      window.history.replaceState(null, "", "/?date=2026-13-45&filter=unreported");
+      renderPage();
+      await waitFor(() => expect(screen.getByRole("button", { name: "Saknar närvaro" })).toHaveAttribute("aria-pressed", "true"));
+      expect(screen.getByLabelText("Datum")).not.toHaveValue("2026-13-45");
     });
 
     it("never shows the whole day, or an empty one, under the filter when the answer cannot be read", async () => {

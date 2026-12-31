@@ -31,7 +31,12 @@ import { Prisma, type PrismaClient } from '@prisma/client';
  *                            (with PEOPLE, for the names), about the teachers
  *                            the view lists. A teacher reading their own rate
  *                            (GET /api/v1/reporting-rate/mine) reads no one
- *                            else's data and is not recorded
+ *                            else's data and is not recorded. The lessons without
+ *                            a register (GET /api/v1/attendance/missing) are the
+ *                            same fact for one day, shown with the teachers'
+ *                            names: recorded about the teachers on the listed
+ *                            lessons. The start page's count of them names
+ *                            nobody
  *   STAFF_ABSENCES           when a member of staff is away, and why; and
  *                            when a substitute can come (their availability,
  *                            the other half of the same fact)
@@ -136,8 +141,7 @@ import { Prisma, type PrismaClient } from '@prisma/client';
  *     (only whether one exists, for the substitute pool), and an uppdrag's
  *     slot comes with its name and never its note;
  *   - counts and summaries that name nobody (/users/counts, the attendance
- *     summary, the start page's counts (/today) and the ids of the lessons
- *     without a register (/attendance/missing), the rollover preview's
+ *     summary, the start page's counts (/today), the rollover preview's
  *     pupils, the stage overview without a class);
  *   - a generator run's refusal about a post's deltid in days (Lärarens
  *     dag), read by an administrator without HR-läs: it is worded as

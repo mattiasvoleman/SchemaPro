@@ -14,11 +14,22 @@ LANGUAGE sql STABLE SECURITY DEFINER SET search_path = "public", "pg_temp" AS $$
   -- The caller once, in a CTE the planner may not fold back: the helpers look the person up, and in a filter they would be asked for every lesson read.
   WITH me AS MATERIALIZED (
     SELECT app.current_school_id() AS school, app.current_user_role() AS role
+  ),
+  -- Gallringen: a day before the cutoff of the shortest period the school has chosen for attendance may have lost its marks, and
+  -- would read as a day nobody reported. Nothing is listed for it, as app.reporting_compute counts nothing there.
+  kept AS MATERIALIZED (
+    SELECT app.retention_cutoff(me.school,
+             (SELECT min(d."months") FROM "RetentionDecisions" d
+               WHERE d."schoolId" = me.school AND d."dataType" = 'ATTENDANCE' AND d."decision" = 'PURGE_AFTER'),
+             now()) AS from_day
+      FROM me
   )
   SELECT l.lesson_id
     FROM me
+   CROSS JOIN kept
    CROSS JOIN LATERAL app.reporting_lessons(me.school, p_date, p_date, now()) l
    WHERE me.role = 'SCHOOL_ADMIN'
+     AND (kept.from_day IS NULL OR p_date >= kept.from_day)
      AND NOT l.reported
    GROUP BY l.lesson_id
 $$;

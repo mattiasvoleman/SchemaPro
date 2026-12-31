@@ -213,4 +213,11 @@ describe("I dag", () => {
       vi.unstubAllEnvs();
     }
   });
+
+  it("says — for the lessons without a register when the API is older than the page and does not send the figure", async () => {
+    renderBlock({ attendance: undefined as never });
+    expect(await screen.findByText(sv.dashboard.todayAttendance)).toBeInTheDocument();
+    expect(within(row(sv.dashboard.todayAttendance)).getByText("—")).toBeInTheDocument();
+    expect(screen.queryByText(sv.dashboard.todayNothing)).not.toBeInTheDocument();
+  });
 });
