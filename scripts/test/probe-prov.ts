@@ -13,13 +13,16 @@
  *         starts of the exam's class, a teacher with a lesson at one of them
  *         is blocked there, the room a booking holds is blocked, a teacher
  *         with a protected identity is not in the pool at all, and nothing
- *         real crosses to the engine;
+ *         real crosses to the engine; Kommande knows nothing of an exam that is
+ *         only proposed;
  *   pv-c  applying a proposal makes a schemabrytande aktivitet: the lessons
  *         the exam overlaps are cancelled, ONE replacement lesson for the class
  *         spans them, held in the room, with the invigilators as its teachers;
  *         the exam's own minutes are a credit on its subject, linked to the
  *         activity's avbokning; the room is booked; the sitting and the
- *         invigilators are written;
+ *         invigilators are written; Kommande (app.coming_exams) reads it for
+ *         the staff, the class's pupil and their guardian, with its group, day
+ *         and clock and no person, and not for another class's pupil;
  *   pv-d  delivered time keeps one definition: the replacement lesson (a
  *         subject that does not count) is no pupil's timplan and the
  *         invigilator's held time, a cancelled lesson is bortfall;
@@ -68,9 +71,12 @@ import { Prisma, type PrismaClient } from '@prisma/client';
 import type { Client } from 'pg';
 import { Role } from '../../src/auth/enums/role.enum';
 import type { AuthenticatedUser } from '../../src/auth/interfaces/authenticated-user.interface';
+import { laidExams } from '../../src/coming/coming-reads';
+import { ComingService } from '../../src/coming/coming.service';
 import type { PrismaService } from '../../src/database/prisma.service';
 import { ExamPlannerService } from '../../src/exams/exam-planner.service';
 import { ExamsService } from '../../src/exams/exams.service';
+import { FamilyComingService } from '../../src/family/family-coming.service';
 import type { PlanExamsRequest, PlanExamsResponse } from '../../src/exams/interfaces/exam-engine.interface';
 import { NotificationDeliveryService } from '../../src/notifications/notification-delivery.service';
 import { NotificationsService } from '../../src/notifications/notifications.service';
@@ -343,6 +349,17 @@ export async function examChecks(owner: Client, api: PrismaService, marker: stri
       assert.equal(proposed.unplaced.length, 0);
     });
 
+    // Kommande reads laid exams through app.coming_exams and through nothing else.
+    const familyComing = new FamilyComingService(api);
+    const kommande = new ComingService(api);
+    const laid = (user: AuthenticatedUser) => api.withRls(user, (tx) => laidExams(tx as unknown as PrismaClient, monday, friday));
+    const guardian = await person('GUARDIAN', 'Vårdnad');
+    await owner.query(`INSERT INTO "GuardianStudents" ("schoolId", "guardianId", "studentId") VALUES ($1, $2, $3)`, [s, guardian.userId, ella.userId]);
+
+    await check('(pv-b2) Kommande knows nothing of an exam that is only proposed', async () => {
+      for (const user of [admin, anna, ella, guardian]) assert.deepEqual(await laid(user), []);
+    });
+
     let activityId!: string;
     let cancelledByTheExam!: string;
     await check('(pv-c) applying a proposal makes an activity: lessons cancelled, one replacement lesson in the room with the invigilators, the credit, the booking, the sitting', async () => {
@@ -404,6 +421,28 @@ export async function examChecks(owner: Client, api: PrismaService, marker: stri
       const view = (await exams.list(year.id, admin))[0];
       assert.deepEqual([view.plan?.date, view.plan?.start, view.plan?.end], [place.date, place.start, place.end]);
       assert.equal(view.plan?.sittings[0].roomName, room1.roomName);
+    });
+
+    await check('(pv-c2) Kommande reads the laid exam for the staff, the class’s pupil and their guardian, and not for another class’s pupil', async () => {
+      const place = proposed.placed[0];
+      const expected = [{ examId, subjectId: matte, name: 'Algebra', date: place.date, start: place.start, end: place.end, groupIds: [k7a] }];
+      for (const user of [admin, reader, anna, ella, guardian]) assert.deepEqual(await laid(user), expected);
+      assert.deepEqual(await laid(frans), [], 'another class’s pupil');
+
+      const mine = await familyComing.coming({ studentId: ella.userId!, from: monday, to: friday }, guardian);
+      assert.deepEqual(
+        mine.items.map((item) => [item.type, item.id, item.date, item.subject, item.title, item.start, item.end]),
+        [['PLANNED_EXAM', examId, place.date, 'Matte', 'Algebra', place.start, place.end]],
+      );
+      // No teacher and no other pupil is named: the invigilators' ids and names are in no answer.
+      for (const teacher of [anna, bo, cecilia, dag]) assert.ok(!JSON.stringify(mine).includes(teacher.userId!));
+      assert.deepEqual((await familyComing.coming({ studentId: frans.userId!, from: monday, to: friday }, frans)).items, []);
+
+      const staff = await kommande.list({ from: monday, to: friday }, anna);
+      assert.deepEqual(
+        staff.items.map((item) => [item.type, item.id, item.date, item.groups, item.writtenBy, item.mayEdit]),
+        [['PLANNED_EXAM', examId, place.date, ['PV7A'], null, false]],
+      );
     });
 
     await check('(pv-d) delivered time keeps one definition: the replacement is no pupil’s timplan, it is the invigilators’ held time, the cancelled lessons are bortfall', async () => {
@@ -484,6 +523,7 @@ export async function examChecks(owner: Client, api: PrismaService, marker: stri
       assert.equal((await one<{ n: number }>(`SELECT count(*)::int AS n FROM "ExamSittings" WHERE "examId" = $1`, [examId])).n, 0);
       assert.deepEqual((await all<{ status: string }>(`SELECT status::text FROM "RoomBookings" WHERE title = 'Prov: Algebra'`)).map((b) => b.status), ['CANCELLED']);
       assert.equal((await exams.list(year.id, admin))[0].plan, null);
+      assert.deepEqual(await laid(ella), [], 'a plan taken away is gone from Kommande');
       await assert.rejects(planner.unplan(examId, admin), /inte lagt/);
 
       // Laid again, then taken away on the activities page: the exam reads unlaid, and a change clears what it left.
@@ -496,6 +536,7 @@ export async function examChecks(owner: Client, api: PrismaService, marker: stri
       assert.equal(done.applied, 1, JSON.stringify(done));
       await activities.remove(done.outcomes[0].activityId!, admin);
       assert.equal((await exams.list(year.id, admin))[0].plan, null);
+      assert.deepEqual(await laid(ella), [], 'and so is one removed on the activities page');
       await exams.update(examId, description({ name: 'Algebra 2' }) as never, admin);
       assert.equal((await one<{ n: number }>(`SELECT count(*)::int AS n FROM "ExamSittings" WHERE "examId" = $1`, [examId])).n, 0);
       assert.deepEqual((await all<{ status: string }>(`SELECT status::text FROM "RoomBookings" WHERE title = 'Prov: Algebra'`)).map((b) => b.status), ['CANCELLED', 'CANCELLED']);

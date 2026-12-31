@@ -329,6 +329,7 @@ export const SUBJECT_ACCESS: Readonly<Record<string, PersonTableDecision>> = {
   AttendanceSharingDecisions: dump(['decidedById']),
   LocalTimplans: dump(['decidedByUserId', 'gradeSpanSetByUserId']),
   LessonLogs: dump(['writtenById']),
+  ComingTasks: dump(['createdById', 'updatedById']),
   LessonSubstituteNotes: dump(['writtenById']),
 
   // Rapporteringsgrad (20270112090100): a teacher's held and reported lessons per day, and the ledger of the reminders.
