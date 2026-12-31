@@ -9805,7 +9805,7 @@ The class teacher's published move writes them. Whatever has to know that a less
 1. The weekday, start and end it was moved from are still the lesson's: it keeps its day, its hours and the columns. A new room reaches it only if it stands in the lesson's old room, and `movedFromRoomId` likewise; teachers follow as on any lesson.
 2. Otherwise it goes to the lesson's new place in the week it was moved **from**, and the columns are cleared.
 3. If that place has passed, or a publication may not write its date (it lies outside what is being published), it stays where it is, still moved.
-4. While the day it was moved from is ahead: if the lesson has no day that week any more (its weeks, its first or last date, a lov), it is taken as any other lesson would be, and counted as day work that is lost. Once that day has passed, the week it was moved from takes it only if the lesson also begins after the day it stands on, or had ended before that week: a lesson not yet held is not removed by a cut made at a later date, by a new last date, or by a lesson of every other week.
+4. While the day it was moved from is ahead: if the lesson has no day that week any more (its weeks, its first or last date, a lov), it is taken as any other lesson would be, and counted as day work that is lost. Once that day has passed, the week it was moved from takes it only if the lesson also begins after the day it stands on, or had ended before that week: a lesson not yet held is not removed by a cut made at a later date, by a new last date on or after that day, or by a lesson of every other week.
 
 In a publication a moved lesson that stays is also asked about its **own** date, as any date the publication writes: in a lov or a closed class it is taken, and where the teacher or the room is blocked then it is cancelled. This happens only to lessons the publication writes anyway.
 
@@ -9820,6 +9820,7 @@ In a publication a moved lesson that stays is also asked about its **own** date,
 Known limits:
 
 - A handover in Utkast follows the day a pass was moved from, Direkt the day it is held. A pass moved across the handover's date can, in Utkast, keep the teacher who left although it is held after their last day.
+- "Byt sal" on one pass is not recorded as a decision for the day. A pass moved from a day that has passed whose room is set by hand back to the room of that day's part follows the lesson again at the next publication that changes it.
 - A lesson visiting from another week blocks only the very same start. With a visitor at 10:00 and the week's lesson changed to 10:05, both stand, for one class, teacher and room; the change does not say so, Dagsplanering does when that date is opened.
 
 No migration, and no order between the API and the web: the web changes one sentence.
