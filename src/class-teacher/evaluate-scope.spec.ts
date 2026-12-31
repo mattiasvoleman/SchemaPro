@@ -240,6 +240,24 @@ describe('EvaluateScope', () => {
       expect(tx['roomBooking']!['findFirst']).toHaveBeenCalledTimes(2);
     });
 
+    it('asks which of the days of the moves are published with one statement for the year, and the database for a day it was not given', async () => {
+      const { tx, scope } = setup();
+      tx['calendarLesson']!['findMany']!.mockImplementation(async (args: { where: { id?: unknown } }) => (args.where.id ? [lesson(), lesson({ id: 'lesson-2' })] : []));
+      tx['calendarLesson']!['groupBy']!.mockResolvedValue([{ date: day('2027-03-25') }]);
+      tx['roomBooking']!['findMany']!.mockResolvedValue([]);
+      tx['availabilityConstraint']!['findMany']!.mockResolvedValue([]);
+      const moved = (over: Partial<ChangeRow>) => draft({ kind: 'OCCASION_MOVE', targetStart: time('13:00'), targetEnd: time('14:00'), ...over });
+      await scope.prime(tx as never, [moved({ targetDate: day('2027-03-25') }), moved({ id: 'change-2', calendarLessonId: 'lesson-2', targetDate: day('2027-04-06') })]);
+      expect(tx['calendarLesson']!['groupBy']).toHaveBeenCalledTimes(1);
+      const days = scope.dayReads(tx as never, 'Europe/Stockholm');
+      await expect(days.dayIsPublished('school-1', 'year-1', '2027-03-25')).resolves.toBe(true);
+      await expect(days.dayIsPublished('school-1', 'year-1', '2027-04-06')).resolves.toBe(false);
+      expect(tx['calendarLesson']!['findFirst']).not.toHaveBeenCalled();
+      tx['calendarLesson']!['findFirst']!.mockResolvedValue({ id: 'lesson-9' });
+      await expect(days.dayIsPublished('school-1', 'year-1', '2027-05-04')).resolves.toBe(true);
+      expect(tx['calendarLesson']!['findFirst']).toHaveBeenCalledTimes(1);
+    });
+
     it('takes the closures of the placement’s date that name its teacher, its room or its classes, and no other', async () => {
       const closure = (over: Record<string, unknown>) => ({ date: day('2027-03-23'), userId: null, roomId: null, studentGroupId: null, startTime: time('10:00'), endTime: time('11:00'), ...over });
       const { tx, scope } = await primed({

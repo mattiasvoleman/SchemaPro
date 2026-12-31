@@ -286,7 +286,8 @@ async function plantRows(api: PrismaService, seed: number, classCount: number, p
         if (taken.has(lesson.id)) continue;
         taken.add(lesson.id);
         const week = Math.floor(((await one<{ n: number }>(`SELECT ($1::date - $2::date)::int AS n`, [lesson.date, monday])).n) / 7);
-        const targetDate = kind === 'OCCASION_MOVE' ? await plus(monday, 7 * Math.min(5, Math.max(0, week + Math.floor(roll() * 3) - 1)) + Math.floor(roll() * 4)) : null;
+        // Week 6 has no dated lessons: a move there is to a day that is not published, which the list must say as each draft alone does (M25).
+        const targetDate = kind === 'OCCASION_MOVE' ? await plus(monday, 7 * Math.min(6, Math.max(0, week + Math.floor(roll() * 3) - 1)) + Math.floor(roll() * 4)) : null;
         const start = 480 + 30 * Math.floor(roll() * 10);
         const state = stateOf.get(lesson.id)!;
         const version = stale ? 'f'.repeat(32) : state.v;
