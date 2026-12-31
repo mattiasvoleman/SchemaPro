@@ -147,6 +147,7 @@ export const NOT_FOUND_ANSWERS: ReadonlySet<string> = new Set<string>([
   'FrameTimesController_create',
   'FrameTimesController_remove',
   'FrameTimesController_update',
+  'GuardianAttendanceController_child',
   'HuvudmanController_createKey',
   'HuvudmanController_invite',
   'HuvudmanController_releaseSchool',

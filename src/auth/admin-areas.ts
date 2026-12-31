@@ -335,6 +335,9 @@ export const TABLE_WRITE_GATES: Readonly<Record<string, TableWriteGates>> = {
   // teach it. The school's weekly limit for the warning is a decision.
   ComingTasks: only('DRIFT'),
   ComingTaskSettings: just('DECIDES', 'insert', 'update'),
+  // Vårdnadshavaren ser barnets frånvaro (20270424090000): whether guardians
+  // read attendance at all is a decision.
+  GuardianAttendanceSettings: just('DECIDES', 'insert', 'update'),
   Notifications: just('DRIFT', 'insert'),
   // Vikariefrågan (20270102091000): a request to colleagues, its lessons, its
   // recipients and the vikarie's confirmations. Drift sends and ends them; a

@@ -9970,7 +9970,7 @@ The questions about one date now read what a shared teacher has at another schoo
 
 `app.shared_teacher_day(date)` answers one set of busy times per shared teacher and other school, in the asking school's clock: the grundschema lessons of the day, less a lesson that has been moved away with the teacher still on it, and the dated lessons of the date the teacher is on. It says the school and the times and never why: a grundschema lesson whose lesson of the date is cancelled, has the teacher replaced or has the teacher away answers like any other. It answers an administrator of the asking school (every administrator reads Schemaläggning); to anybody else it is empty. The week read, `app.shared_teacher_busy` (Generera, the board, the publication check), answers what it did before; both now stand on one definition of who is shared and of the grundschema lessons.
 
-What it does not read: a dated lesson with no grundschema time behind it (an extra lesson, a lesson moved to another time, a vikariat) drops out when it is cancelled or the teacher is replaced on it; a clash with an activity (prao, a theme day) is not asked across schools; lunch, rest, the daily cap and the stretch of teaching count this school's lessons only; a lent room's day is read from the grundschema, as before; a holiday, a studiedag or a day without teaching at the other school is not read, so its grundschema of the day still counts as busy; a colleague's yes to a vikarie question is not refused for it (the administrator who asked is told the school's name in the notice that the colleague said yes, `COVER_REQUEST_ACCEPTED`, `meta.otherSchools`); an *Ångra* on the Vikarietavla puts a teacher back on a lesson without asking the other school; two schools that book the same teacher at the same moment both succeed.
+What it does not read: a dated lesson with no grundschema time behind it (an extra lesson, a lesson moved to another time, a vikariat) drops out when it is cancelled or the teacher is replaced on it; a clash with an activity (prao, a theme day) is not asked across schools; lunch, rest, the daily cap and the stretch of teaching count this school's lessons only; a lent room's day is read from the grundschema, as before; a holiday, a studiedag or a day without teaching at the other school is not read, so its grundschema of the day still counts as busy; a colleague's yes to a vikarie question is not refused for it (the administrator who asked is told the school's name in the notice that the colleague said yes, `COVER_REQUEST_ACCEPTED`, `meta.otherSchools`); an *Ångra* on the Vikarietavla puts a teacher back without refusing it (§70.5 says it afterwards); two schools that book the same teacher at the same moment both succeed.
 
 ### 70.2 Deploy order and operations
 
@@ -9985,6 +9985,17 @@ Revert the API and the web. The functions can stay: nothing else calls them, and
 ### 70.4 Tests
 
 `scripts/test/probe-andra-skolan.ts` in the `rls-probes` job (the week read against the one before on random worlds, the day read against an account of the rows, and its plan with 60 classes at the other school), RLS section 640, and the unit specs of `src/common`, `src/cover`, `src/school-day`, `src/exams` and `src/calendar`.
+
+### 70.5 What the board and an undo say afterwards
+
+Nothing new is refused. A shared teacher can stand as vikarie here and be at the other school all the same (a colleague's yes, two bookings at once, a booking made there later), and an undo can put a teacher back on such a time.
+
+- `GET /api/v1/cover/board` marks an upcoming lesson's or pass's vikarie who is at another school then: `items[].elsewhere` and `supervision[].elsewhere`, `{ teacherId, schools }`. The web says it on the row in the ordinary text colour with an information icon; no figure counts it.
+- The undo of a cover decision (one, in bulk, or by an absence that is changed, ended early or withdrawn) and of a rastvakt decision answers `restoredElsewhere: { schools, times, first, timezone }` for those it put back who are at another school then; a time that has ended is not asked about. Only a teacher the school has marked as shared is asked about, after the undo is committed. An undone rastvakt decision on a day the pass does not run puts the pass's teacher back all the same, so the sentence can be given for a pass the board then does not show. At most the 60 nearest dates are asked about; `elsewhereUnchecked` says that not all were. **Measured:** one statement, a sibling of 60 classes with 63 000 dated lessons and 25 shared teachers, on a loaded Mac: 7 dates 0.2 s, 30 0.9 s, 60 1.7 s, 100 2.6 s. In a database that also held 750 000 lessons of other schools, 60 dates took 3.7 s and 100 6.9 s, the second past the 5 s limit of the statement.
+- Either question is asked in a transaction of its own with a statement timeout of 5 s. One that does not answer leaves the board open (`elsewhereUnread`) and the undo done (`elsewhereUnchecked`).
+- A school that has marked no teacher is asked nothing on the board: the statement that lists the pairs carries that answer. A window with rastvakt passes only has no pair to carry it, and asks once.
+
+No migration. It reads `SharedTeacherMarks` as the administrator and calls `app.shared_teacher_day` (§70.2), and the fields are new and optional: a page from before the release does not read them.
 
 ## 71. Coming tests and homework, the staff's pages (U1, PR 2)
 
@@ -10055,6 +10066,62 @@ A guardian still reads what §55.3 says, and a pupil of age gets no notice of th
 ### 72.5 Tests
 
 Section 650o of `scripts/test/rls-owner-checks.sql`, `src/attendance/attendance.service.spec.ts`, `src/notifications/notifications.service.spec.ts` and `test/attendance.e2e-spec.ts`.
+
+## 73. A guardian sees a child's attendance, where the school turns it on (N1, PR 1)
+
+### 73.1 The rule
+
+Off for every school until a rektor or a full administrator turns it on, under *Drift › Rapporteringsgrad*. While it is on, a guardian reads, on the web under *Närvaro*, for a linked pupil who is active and not of age: each lesson with its day, times and subject, the mark or none, whether an absence report or a granted leave covers it, the excused and unexcused minutes per day and month and the number of late arrivals. Not shown: the teacher's note, who marked or when, a lesson's note or cancel reason, the lesson log, the teacher, the room, any other pupil, the absence watch's limits.
+
+| What | How |
+| --- | --- |
+| Switch, link, age, school | Asked on every read. A pupil who has come of age gives nothing, earlier days included; the page says why. A pupil with no date in *Myndig från* counts as not of age. |
+| Which unmarked lessons are the pupil's | Only those something shows were theirs: an unsure lesson is left out. Ended, held (`SCHEDULED` or `COMPLETED`, with a teacher who was not away over it), the pupil was not deactivated then, and they were expected: named on it, in a class of theirs on that day (`StudentEnrollments`), or in a teaching group of theirs. A move for the day and a mark on another held lesson at the same time take the pupil off a lesson; a mark on a cancelled lesson covers no time. |
+| Teaching groups | Nothing keeps a history of who was in one, and the member rows are written anew when the members are saved. A mark proves a group only where the lesson was the pupil's through nothing else: not named on it, their class of that day not on it, and no other teaching group on it, unless the pupil is in this group today, is not in the other and has no mark on a lesson the other had by itself. A group the pupil is in today counts from the day the member row was written or from the first proof, whichever is earlier; a group they are not in, from the first proof to the last. |
+| Replacing groups | A class's lesson in the replaced subject is left out when the nearest thing that says which of the two the pupil read, before the lesson's day or after it (the day counts to both), says the replacing group: a proof in that group, or today's membership from the member row's day. A mark on a lesson of the class's says the class. A side with neither says nothing. As in the calendar feed, a named pupil, a lesson the replacing group is on, and a teaching group that is no half keep their lessons. |
+| "Not reported" | A lesson that is the pupil's and has no mark. Today's is "not reported yet" and is not counted. |
+| Sums | The lesson's length in minutes. A late arrival has none stored and is counted, never summed. Where half of a month's or a day's lessons or more are not reported, no sum is given. |
+| How far back | The läsår today is in, or between two the latest that has ended, and never before the cutoff of the shortest period the school has ever chosen for attendance. Turning the switch on shows that whole läsår, the days before it too; the card says so. |
+| Read log | Each read is a read of the child's attendance (`ATTENDANCE`). |
+
+A guardian gets no new row policy on `AttendanceRecords`: a row policy would give the note with the mark. The rows come from `app.guardian_child_attendance`, which asks the role, the link, the age, the switch and the retention itself; `app.guardian_attendance_window` answers the switch and the oldest day kept. Both are executable by the API's role only.
+
+**Beside *I dag* and *Rapporteringsgrad*.** The two staff lists ask whether a lesson has been reported; the guardian's read asks about one pupil. They name different lessons where:
+
+| Case | Guardian's read | *I dag* and *Rapporteringsgrad* |
+| --- | --- | --- |
+| A register saved without the pupil | Not reported | Reported: the lesson has a mark |
+| A teacher of the lesson has been deactivated since | Listed: a teacher was there then | Not listed: they ask whether the teacher is active today |
+| A teacher was deactivated then and is active again | Not listed, unless another teacher was there | Listed |
+| The pupil was moved off the lesson for the day, or marked on another held lesson at that time | Not listed | Listed for the pupils who were on it |
+| The pupil reads the subject in a replacing group (the rule above) | Not listed | Listed for the class |
+| The pupil was deactivated then | Not listed | Listed for the pupils who were on it |
+| A teaching group's lesson with nothing to show the pupil was in the group | Not listed | Listed for its members |
+| A teaching group the pupil has left and no pupil is in today | Listed from their first proof to their last | Not listed without a mark: no pupil is on it |
+| A day before the retention cutoff | Not listed | Not listed |
+
+### 73.2 Migrate before merging
+
+`20270424090000_vardnadshavaren_ser_barnets_franvaro`. Run it **before** the pull request is merged (§20.2): the new API's school export reads the new table. It adds one table, its policies and three functions and writes no row; it can be applied while the running API is up. It takes `SHARE ROW EXCLUSIVE` on `Schools` and `Users`, both at once with `NOWAIT`, tried for 30 seconds. If it stops with *"were not free in 30 s"*, nothing is changed: run `prisma migrate resolve --rolled-back 20270424090000_vardnadshavaren_ser_barnets_franvaro` and then deploy again.
+
+### 73.3 Rollback
+
+Revert the API and the web. The table and the functions can stay: nothing else reads them.
+
+### 73.4 What is not done
+
+The app shows no attendance to a guardian (PR 2). A pupil's own read of their attendance is unchanged.
+
+Known limits. Nothing keeps a history of teaching groups, so:
+
+- A teaching group's lessons that no proof reaches are left out: those before the member row's day when the members have been saved again since the pupil joined and nobody has marked the pupil earlier, those of a group left that lie before the first proof or after the last, and all of a group left without a proof. *x of y lessons are not reported* is then too low in both numbers. The page says it shows the lessons known to have been the child's.
+- A pupil who has left a replacing group without one proof in it has the class's lessons of that time listed, as not reported.
+- A pupil who left a teaching group, came back and is in it now has the group's unmarked lessons of the time between listed, when a proof lies before it.
+- A pupil who moved from a teaching group to one it shared lessons with, and has no mark on a lesson the first had by itself, has the second's lessons listed from the first shared mark, also those before they joined it.
+
+### 73.5 Tests
+
+Sections 660o and 661o of `scripts/test/rls-owner-checks.sql` (660o also sets one week of the guardian's read beside *I dag* and *Rapporteringsgrad* and names every lesson they differ on; 661o has a case for each rule on which lessons were the pupil's), `scripts/test/probe-franvaro-vardnadshavare.ts` (with a pupil for each case where the groups have to be worked out), `src/guardian-attendance/`, `web/e2e/guardian-attendance.smoke.spec.ts` (nothing outside its box at 320 px and double text), `web/app/[locale]/(app)/guardian/attendance/page.test.tsx`, `web/app/[locale]/(app)/admin/reporting-rate/page.test.tsx` and `web/lib/guardian-attendance.contract.test.ts`.
 
 ## 75. A queued notice of absence does not go to a guardian once the pupil is of age (N1)
 

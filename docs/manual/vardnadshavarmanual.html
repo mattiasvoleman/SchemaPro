@@ -36,6 +36,7 @@
     <ol>
       <li><span>3.1 Barnets schema i din kalender</span><span class="dots"></span><span class="pg" data-pg="s31"></span></li>
       <li><span>3.2 Kommande: prov och läxor</span><span class="dots"></span><span class="pg" data-pg="s32"></span></li>
+      <li><span>3.3 Barnets närvaro</span><span class="dots"></span><span class="pg" data-pg="s33"></span></li>
     </ol>
     <li><span>4 · Anmäla frånvaro</span><span class="dots"></span><span class="pg" data-pg="ch4"></span></li>
     <ol>
@@ -110,10 +111,11 @@
   </p>
 
   <div class="note">
-    <span class="label">Vad du inte ser här</span>
+    <span class="label">Närvaron visas om skolan har valt det</span>
     <p>
-      Barnets närvarohistorik visas inte. Vill du se den, fråga skolan hur de
-      delar den informationen.
+      Skolan bestämmer om vårdnadshavare ser barnets närvaro i Rastra Schema
+      (kapitel 3.3). Visar skolan den inte, fråga skolan hur de delar den
+      informationen.
     </p>
   </div>
 </section>
@@ -275,11 +277,62 @@
     <span class="ui">Visa hela texten</span> det övriga. Finns det inte fler att
     visa hämtar
     <span class="ui">Visa fyra veckor till</span> längre fram. En uppgift
-    märkt <em>Utgår</em> blir inte av. Appen visar inte Kommande ännu.
+    märkt <em>Utgår</em> blir inte av.
+  </p>
+  <p>
+    I appen är Kommande en tredje vy under <span class="path">Schema</span>,
+    bredvid <span class="ui">I dag</span> och <span class="ui">Vecka</span>.
+    Där står hela listan på en gång, och <span class="ui">Visa fyra veckor
+    till</span> ligger längst ned. Appen sparar ingenting av listan i
+    telefonen, så utan nät går den inte att öppna. Står det
+    <span class="ui">Uppdatera appen för att se allt</span> finns det något i
+    listan som din version av appen inte kan visa.
   </p>
   <p>
     För ett barn som är myndigt visar Kommande ingenting för dig, bara en rad
     som säger det. Eleven ser själv sina prov och läxor.
+  </p>
+
+  <h3 id="s33"><span class="num">3.3</span>Barnets närvaro</h3>
+  <p>
+    Under <span class="path">Närvaro</span> i menyn på webben ser du hur barnets
+    närvaro har sett ut under läsåret, om skolan har valt att visa det. Har du
+    flera barn väljer du barn med knapparna överst. Sidan finns inte i appen än.
+  </p>
+  <p>
+    Sidan visar en månad i taget, med den senaste överst: antal minuter giltig och
+    ogiltig frånvaro, antal sena ankomster och hur många lektioner som inte är
+    rapporterade. Under <span class="ui">Visa lektionerna i</span> och månadens namn står de
+    lektioner där något har hänt eller saknas. En lektion där barnet är markerat
+    närvarande listas inte. Sidan visar de lektioner vi vet hörde till barnet.
+    Äldre lektioner i en undervisningsgrupp kan saknas, och räknas då inte.
+  </p>
+  <table>
+    <thead><tr><th style="width:30%">Du ser</th><th>Betydelse</th></tr></thead>
+    <tbody>
+      <tr><td class="k">Ogiltig frånvaro</td><td>Barnet är markerat frånvarande, och frånvaron är inte godtagen.</td></tr>
+      <tr><td class="k">Giltig frånvaro</td><td>Barnet är markerat med giltig frånvaro.</td></tr>
+      <tr><td class="k">Sen ankomst</td><td>Barnet kom för sent. Sena ankomster räknas inte i minuterna på sidan. Skolan kan räkna dem.</td></tr>
+      <tr><td class="k">Inte rapporterad</td><td>Lektionen är slut och inte inställd, men ingen har sparat någon närvaro för barnet. Det säger ingenting om ifall barnet var där.</td></tr>
+      <tr><td class="k">Inte rapporterad än</td><td>Lektionen var i dag och närvaron är inte sparad. Den räknas inte förrän i morgon.</td></tr>
+      <tr><td class="k">Anmäld, Beviljad ledighet</td><td>En frånvaroanmälan eller en beviljad ledighet täcker lektionens tid.</td></tr>
+    </tbody>
+  </table>
+  <p>
+    Minuterna är lektionens längd. Är hälften eller mer av en månads lektioner
+    inte rapporterade visas ingen summa för månaden, bara lektionerna. Sidan
+    säger aldrig att det inte finns någon frånvaro utan att också säga hur många
+    lektioner som inte är rapporterade.
+  </p>
+  <p>
+    Stämmer något inte, kontakta skolan. Det skolan rättar syns nästa gång du
+    öppnar sidan. Lärarens anteckningar, vem som har registrerat och uppgifter om
+    andra elever visas inte.
+  </p>
+  <p>
+    <strong>När barnet fyllt 18</strong> visas närvaron inte längre för dig, inte
+    heller för tidigare dagar. Det gäller från den dag skolan har angett. Skolan
+    kan också ha bestämt hur länge närvaro sparas; äldre dagar visas då inte.
   </p>
 </section>
 
@@ -670,6 +723,10 @@
       <tr>
         <td class="k">Kan jag se barnets schema?</td>
         <td>Ja, överst på <span class="path">Mina barn</span> och under <span class="path">Schema</span> i appen (kapitel 3).</td>
+      </tr>
+      <tr>
+        <td class="k">Jag ser ingen närvaro</td>
+        <td>Skolan har inte valt att visa den för vårdnadshavare, eller så har barnet fyllt 18 (kapitel 3.3). Kontakta skolan.</td>
       </tr>
       <tr>
         <td class="k">Varför står det ingen lärare?</td>

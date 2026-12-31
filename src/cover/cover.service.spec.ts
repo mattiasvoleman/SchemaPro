@@ -5,7 +5,7 @@ import type { PrismaService } from '../database/prisma.service';
 import type { NotificationsService } from '../notifications/notifications.service';
 import type { RealtimeService } from '../realtime/realtime.service';
 import { CalendarLessonsService } from '../calendar/calendar-lessons.service';
-import { CoverService, emptyEffects, lessonsOf, NOTICES_BUDGET_MS, NOTICES_IN_THE_DECISION_MAX, piecesOf, type CoverEffects } from './cover.service';
+import { CoverService, emptyEffects, lessonsOf, merge, NOTICES_BUDGET_MS, NOTICES_IN_THE_DECISION_MAX, piecesOf, type CoverEffects } from './cover.service';
 import { SUPERVISED_STUDY_NOTE } from './cover-decisions';
 
 /** A call of app.substitute_noted_lessons (src/lesson-log/substitute-noted.ts). */
@@ -889,6 +889,173 @@ describe('CoverService', () => {
       expect(locks[6]).toBe(`day:${LESSON}`);
       // Both who may be put back are in the people's one statement.
       expect(putBack).toContainEqual([B, A]);
+    });
+  });
+
+  describe('a vikarie, and a teacher put back, who is at another school then', () => {
+    it('whom a later step of the same write took off again is not among those put back', () => {
+      const at = (teacherId: string, lessonId?: string) => ({ teacherId, lessonId, date: '2026-10-14', startsAt: START, endsAt: END });
+      const all = emptyEffects();
+      // The newest decision first: it puts the first vikarie back. The older one then takes them off, and a pass' owner stays.
+      merge(all, { ...emptyEffects(), restored: [at(S, LESSON), at(S)], takenOff: [] });
+      merge(all, { ...emptyEffects(), restored: [at(A, LESSON)], takenOff: [`${LESSON} ${S}`] });
+      expect(all.restored).toEqual([at(S), at(A, LESSON)]);
+    });
+
+    const elsewhereQuery = (statement: unknown) => ((statement as { strings?: string[] }).strings ?? []).join('?').includes('app.shared_teacher_day(d)');
+    // 10:00–11:00 in Stockholm, the lesson's own time.
+    const there = (teacher_id: string) => ({
+      date: '2026-10-14',
+      teacher_id,
+      school: 'Skola h',
+      start_time: new Date('1970-01-01T10:00:00.000Z'),
+      end_time: new Date('1970-01-01T11:00:00.000Z'),
+      travel_minutes: null,
+    });
+    const covered = (sharesTeachers: boolean) => ({
+      absenceId: ABSENCE,
+      absentTeacherId: A,
+      lessonId: LESSON,
+      isLive: false,
+      decisionId: 'dec-1',
+      decision: 'SUBSTITUTE',
+      decidedAt: NOW,
+      removedTeachers: [{ teacherId: A, role: 'LEAD' }],
+      date: '2026-10-14',
+      startsAt: START,
+      endsAt: END,
+      subjectId: 'subj',
+      studentGroupId: 'grp',
+      roomId: null,
+      lessonStatus: 'SCHEDULED',
+      cancelCause: null,
+      absenceStartsAt: new Date('2026-10-13T22:00:00.000Z'),
+      absenceEndsAt: new Date('2026-10-14T22:00:00.000Z'),
+      absenceStatus: 'ACTIVE',
+      teachers: [{ teacherId: S, role: 'SUBSTITUTE' }],
+      extraGroupIds: [],
+      coveringSubstituteIds: [S],
+      sharesTeachers,
+    });
+    const boardOf = (sharesTeachers: boolean, answer: () => Promise<unknown[]>) => {
+      tx.$queryRaw.mockImplementation((statement: unknown) => {
+        if (elsewhereQuery(statement)) return answer();
+        return Promise.resolve(noteQuery(statement) ? [] : [covered(sharesTeachers)]);
+      });
+      return cover.board('2026-10-14', '2026-10-14', testUser());
+    };
+
+    it('the board says it on the row, asked in a transaction of its own with a time limit', async () => {
+      const board = await boardOf(true, () => Promise.resolve([there(S)]));
+      expect(board.items[0]!.elsewhere).toEqual([{ teacherId: S, schools: 'Skola h' }]);
+      expect(board).not.toHaveProperty('elsewhereUnread');
+      expect(prisma.withRls).toHaveBeenCalledTimes(2);
+      expect(prisma.withRls.mock.calls[1]![2]).toEqual({ timeoutMs: 5_000 });
+    });
+
+    it('a school that has marked no teacher is asked nothing', async () => {
+      const board = await boardOf(false, () => Promise.resolve([there(S)]));
+      expect(board.items[0]).not.toHaveProperty('elsewhere');
+      expect(tx.$queryRaw.mock.calls.some(([statement]) => elsewhereQuery(statement))).toBe(false);
+      expect(prisma.withRls).toHaveBeenCalledTimes(1);
+    });
+
+    it('every pair of the lesson says it, also one that has no vikarie of its own: the pair whose absent teacher the vikarie is', async () => {
+      // coveringSubstituteIds leaves out a pair's own absent teacher (cover-board.ts), so the two pairs of one lesson can differ.
+      const own = { ...covered(true), absentTeacherId: S, absenceId: 'abs-s', decisionId: null, decision: null, decidedAt: null, removedTeachers: null, coveringSubstituteIds: [] };
+      tx.$queryRaw.mockImplementation((statement: unknown) => {
+        if (elsewhereQuery(statement)) return Promise.resolve([there(S)]);
+        return Promise.resolve(noteQuery(statement) ? [] : [covered(true), own]);
+      });
+      const board = await cover.board('2026-10-14', '2026-10-14', testUser());
+      expect(board.items.map((item) => [item.substituteId, item.elsewhere])).toEqual([
+        [S, [{ teacherId: S, schools: 'Skola h' }]],
+        [null, [{ teacherId: S, schools: 'Skola h' }]],
+      ]);
+    });
+
+    it('a window with rastvaktspass and no lesson has no row to say whether the school shares anybody, and asks', async () => {
+      const at = (clock: string) => new Date(`2026-10-14T${clock}:00.000Z`);
+      tx.$queryRaw.mockImplementation((statement: unknown) => (elsewhereQuery(statement) ? Promise.resolve([there(S)]) : Promise.resolve([])));
+      tx.teacherAbsence.findMany.mockImplementation((args: { where?: { userId?: unknown } }) =>
+        // Not the vikarie's own absences: S is here.
+        Promise.resolve(args.where?.userId ? [] : [{ id: ABSENCE, userId: B, startsAt: new Date('2026-10-13T22:00:00.000Z'), endsAt: new Date('2026-10-14T22:00:00.000Z') }]),
+      );
+      tx.supervisionCover.findMany.mockResolvedValue([
+        { id: 'sc-1', shiftId: 'shift', date: new Date('2026-10-14T00:00:00Z'), areaId: 'area', startsAt: at('08:00'), endsAt: at('08:20'), absenceId: ABSENCE, absentTeacherId: B, decision: 'SUBSTITUTE', substituteId: S, decidedAt: NOW },
+      ]);
+      tx.supervisionShift.findMany.mockResolvedValue([
+        { id: 'shift', academicYearId: 'year', areaId: 'area', userId: B, dayOfWeek: 3, startTime: new Date('1970-01-01T10:00:00Z'), endTime: new Date('1970-01-01T10:20:00Z'), validFrom: null, validTo: null },
+      ]);
+      tx.supervisionArea.findMany.mockResolvedValue([{ id: 'area', name: 'Skolgården', siteId: null, minGradeLevel: null, maxGradeLevel: null }]);
+      tx.academicYear.findMany.mockResolvedValue([{ id: 'year', startDate: new Date('2026-08-17T00:00:00Z'), endDate: new Date('2027-06-11T00:00:00Z'), gradeNumbering: 'NIOARIG' }]);
+      tx.user.findMany.mockResolvedValue([{ id: S, role: 'TEACHER', isActive: true }]);
+      const board = await cover.board('2026-10-14', '2026-10-14', testUser());
+      expect(board.items).toEqual([]);
+      expect(board.supervision[0]!.elsewhere).toEqual([{ teacherId: S, schools: 'Skola h' }]);
+    });
+
+    it('the board opens when the other school cannot be read, and says that it could not', async () => {
+      const board = await boardOf(true, () => Promise.reject(new Error('canceling statement due to statement timeout')));
+      expect(board.summary).toEqual({ open: 0, covered: 1, cancelled: 0, handled: 0, passedOpen: 0 });
+      expect(board.items[0]).not.toHaveProperty('elsewhere');
+      expect(board.elsewhereUnread).toBe(true);
+    });
+
+    const undone = (answer: () => Promise<unknown[]>) => {
+      world({ teachers: [{ teacherId: S, role: 'SUBSTITUTE' }] }, [decision()]);
+      tx.sharedTeacherMark.findMany.mockResolvedValue([{ teacherId: A }]);
+      tx.$queryRaw.mockImplementation((statement: unknown) => (elsewhereQuery(statement) ? answer() : Promise.resolve([])));
+      return cover.undo(LESSON, ABSENCE, testUser());
+    };
+
+    it('an undo says whom it put back who is at another school then, having undone', async () => {
+      const answer = await undone(() => Promise.resolve([there(A)]));
+      expect(answer).toEqual({ lessonId: LESSON, absenceId: ABSENCE, restoredElsewhere: expect.objectContaining({ schools: 'Skola h', times: 1, timezone: 'Europe/Stockholm' }) });
+      expect(tx.teacherAbsenceCover.delete).toHaveBeenCalledWith({ where: { id: 'dec-1' } });
+      expect(tx.sharedTeacherMark.findMany).toHaveBeenCalledWith({ where: { schoolId: SCHOOL, teacherId: { in: [A] } }, select: { teacherId: true } });
+    });
+
+    it('an undo goes through when the other school cannot be asked, and says that it was not', async () => {
+      const answer = await undone(() => Promise.reject(new Error('function app.shared_teacher_day(date) does not exist')));
+      expect(answer).toEqual({ lessonId: LESSON, absenceId: ABSENCE, elsewhereUnchecked: true });
+      expect(tx.teacherAbsenceCover.delete).toHaveBeenCalledWith({ where: { id: 'dec-1' } });
+    });
+
+    it('a vikarie undone on a lesson that stays cancelled expects nobody there', async () => {
+      world({ status: 'CANCELLED', cancelCause: 'OTHER', teachers: [{ teacherId: S, role: 'SUBSTITUTE' }] }, [decision()]);
+      tx.sharedTeacherMark.findMany.mockResolvedValue([{ teacherId: A }]);
+      await cover.undo(LESSON, ABSENCE, testUser());
+      expect(tx.sharedTeacherMark.findMany).not.toHaveBeenCalled();
+    });
+
+    it.each([
+      ['kept its lesson’s teachers', { teachersWhenLeft: { lead: A, co: B } }],
+      ['kept nothing', {}],
+    ])('a vikarie who has the lesson by now, on a pass that %s, stood there all along and is not asked about', async (_case, pass) => {
+      world({ masterLessonId: 'm1', studentGroup: { academicYearId: 'y1' }, teachers: [{ teacherId: S, role: 'SUBSTITUTE' }], ...pass }, [decision()]);
+      tx.masterLesson.findMany.mockResolvedValue([{ id: 'm1', teacherId: S, coTeacherId: null }]);
+      tx.user.findMany.mockResolvedValue([{ id: A }]);
+      tx.sharedTeacherMark.findMany.mockResolvedValue([{ teacherId: S }]);
+      await cover.undo(LESSON, ABSENCE, testUser());
+      expect(tx.calendarLessonTeacher.createMany.mock.calls.flatMap(([args]: [{ data: Array<{ teacherId: string; role: string }> }]) => args.data.map((row) => `${row.teacherId}:${row.role}`))).toContain(`${S}:LEAD`);
+      expect(tx.sharedTeacherMark.findMany).not.toHaveBeenCalled();
+    });
+
+    it('a cancellation undone expects everybody on the lesson again; a lesson that stays cancelled expects nobody', async () => {
+      world({ status: 'CANCELLED', cancelCause: 'TEACHER_UNAVAILABLE', teachers: [{ teacherId: A, role: 'LEAD' }] }, [
+        decision({ decision: 'CANCELLED', substituteId: null, removedTeachers: [] }),
+      ]);
+      jest.spyOn(calendar, 'reinstateInTransaction').mockResolvedValue(undefined as never);
+      tx.sharedTeacherMark.findMany.mockResolvedValue([]);
+      await cover.undo(LESSON, ABSENCE, testUser());
+      expect(tx.sharedTeacherMark.findMany).toHaveBeenCalledWith({ where: { schoolId: SCHOOL, teacherId: { in: [A] } }, select: { teacherId: true } });
+      tx.sharedTeacherMark.findMany.mockClear();
+      world({ status: 'CANCELLED', cancelCause: 'OTHER', teachers: [{ teacherId: A, role: 'LEAD' }] }, [
+        decision({ decision: 'CANCELLED', substituteId: null, removedTeachers: [] }),
+      ]);
+      await cover.undo(LESSON, ABSENCE, testUser());
+      expect(tx.sharedTeacherMark.findMany).not.toHaveBeenCalled();
     });
   });
 

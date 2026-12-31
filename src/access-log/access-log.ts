@@ -93,6 +93,14 @@ import { Prisma, type PrismaClient } from '@prisma/client';
  * and names no pupil; a pupil's is their own; neither is written. Making,
  * listing and revoking a feed read nobody's schedule.
  *
+ * A GUARDIAN'S READ OF A CHILD'S ATTENDANCE (20270424090000). GET
+ * /api/v1/family/attendance is ATTENDANCE about the child, the guardian the
+ * reader, written when the school shows it and the child is not of age, a
+ * year with nothing to show included. An answer that says "not shown" or "of
+ * age" hands out no mark and is not recorded. The school's own switch
+ * (/api/v1/guardian-attendance/settings) reads a count of lessons and names
+ * nobody.
+ *
  * NOT RECORDED, by decision. Each of these hands out something about other
  * people and was weighed; the reason is why a row would answer nothing:
  *

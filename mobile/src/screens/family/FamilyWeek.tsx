@@ -25,6 +25,8 @@ import {
   type FamilySchedule,
 } from '../../services/familySchedule';
 import { Column } from '../../layout/Column';
+import { FamilyComingList } from './FamilyComingList';
+import { useFamilyComing } from './useFamilyComing';
 import { READABLE_MAX, weekColumns } from '../../layout/responsive';
 
 /**
@@ -42,9 +44,14 @@ import { READABLE_MAX, weekColumns } from '../../layout/responsive';
  * connection) leaves the week there, with the sentence over it. Another child or
  * week is emptied before it is asked for, so what stays is always the one asked
  * for; and a week the server refuses (403, 404) is taken down.
+ *
+ * The third view, "Kommande", is its own read (FamilyComingList.tsx,
+ * useFamilyComing.ts), made only when it is chosen.
  */
 
-type View_ = 'today' | 'week';
+type View_ = 'today' | 'week' | 'coming';
+
+const VIEW_LABELS = { today: 'childSchedule.today', week: 'childSchedule.week', coming: 'coming.title' } as const;
 
 export interface FamilyWeekProps {
   /** Whose week: a guardian's child, or the pupil themselves. */
@@ -55,9 +62,12 @@ export interface FamilyWeekProps {
   readonly selector?: React.ReactNode;
   /** What else a pull to refresh reads again (the guardian's children). */
   reload?(): Promise<void>;
+  /** "Kommande": the child's name where there is another child, and the name of a child of age, of whom it shows only why. */
+  readonly listName?: string;
+  readonly ofAgeName?: string;
 }
 
-export function FamilyWeek({ studentId, title, subtitle, selector, reload }: FamilyWeekProps): React.JSX.Element {
+export function FamilyWeek({ studentId, title, subtitle, selector, reload, listName, ofAgeName }: FamilyWeekProps): React.JSX.Element {
   const { colors } = useAppTheme();
   const styles = useStyles();
   const { t, locale } = useI18n();
@@ -70,6 +80,7 @@ export function FamilyWeek({ studentId, title, subtitle, selector, reload }: Fam
   // week the reader has already left must not replace the current one.
   const asked = useRef(0);
   const { width } = useWindowDimensions();
+  const coming = useFamilyComing(studentId, view === 'coming' && !ofAgeName);
 
   const loadWeek = useCallback(async () => {
     const ticket = ++asked.current;
@@ -103,9 +114,12 @@ export function FamilyWeek({ studentId, title, subtitle, selector, reload }: Fam
     setIsRefreshing(true);
     await reload?.();
     // Another child or week chosen meanwhile has been asked for already: reading the one left would take its place.
-    if (onScreen.current === loadWeek) await loadWeek();
+    if (onScreen.current === loadWeek) {
+      if (view !== 'coming') await loadWeek();
+      else if (!ofAgeName) await coming.reload();
+    }
     setIsRefreshing(false);
-  }, [reload, loadWeek]);
+  }, [reload, loadWeek, view, ofAgeName, coming.reload]);
 
   const shown = schedule && schedule.student.id === studentId ? schedule : null;
   const days = useMemo(() => (shown ? familyDays(shown) : []), [shown]);
@@ -127,6 +141,8 @@ export function FamilyWeek({ studentId, title, subtitle, selector, reload }: Fam
   // the controls above it, so it lines up under them instead of starting at
   // the window's edge; the spinner is centred either way.
   const body = (): React.ReactNode => {
+    // Its own read: it waits for no week.
+    if (view === 'coming') return <FamilyComingList coming={coming} listName={listName} ofAgeName={ofAgeName} />;
     if (!shown) {
       return error ? (
         <Column max={READABLE_MAX}>
@@ -178,7 +194,7 @@ export function FamilyWeek({ studentId, title, subtitle, selector, reload }: Fam
           {selector}
 
           <View style={styles.chipRow}>
-            {(['today', 'week'] as const).map((value) => (
+            {(['today', 'week', 'coming'] as const).map((value) => (
               <TouchableOpacity
                 key={value}
                 accessibilityRole="button"
@@ -190,7 +206,7 @@ export function FamilyWeek({ studentId, title, subtitle, selector, reload }: Fam
                 style={[styles.chip, view === value && styles.chipActive]}
               >
                 <Text style={[styles.chipText, view === value && styles.chipTextActive]}>
-                  {t(value === 'today' ? 'childSchedule.today' : 'childSchedule.week')}
+                  {t(VIEW_LABELS[value])}
                 </Text>
               </TouchableOpacity>
             ))}
@@ -223,7 +239,7 @@ export function FamilyWeek({ studentId, title, subtitle, selector, reload }: Fam
           ) : null}
 
           {/* Over a week that is still shown, the sentence about the read that failed. */}
-          {error && shown ? (
+          {view !== 'coming' && error && shown ? (
             <View style={styles.body}>
               <Text style={styles.errorText}>{error}</Text>
             </View>
