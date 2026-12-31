@@ -139,7 +139,7 @@ describe('why nothing is shown', () => {
     attendance.mockResolvedValue(shared([]));
     const tree = await render();
     expect(texts(tree)).toEqual(
-      expect.arrayContaining(['Läsåret 2026/27: 18 augusti 2026 – 11 juni 2027', 'Inga lektioner att visa', 'Här syns lektionerna för Ella när de har hållits.']),
+      expect.arrayContaining(['Läsåret 2026/27: 18 augusti 2026 – 11 juni 2027', 'Inga lektioner att visa', 'Här syns lektionerna för Ella när de är slut.']),
     );
     await act(async () => tree.unmount());
   });
@@ -247,8 +247,10 @@ describe('the lessons', () => {
       ]),
     );
     expect(texts(tree)).not.toContain('Musik');
-    await press(tree, 'Visa lektionerna');
+    expect(texts(tree)).toContain('Dölj lektionerna i oktober 2026');
+    await press(tree, 'Visa lektionerna i september 2026');
     expect(texts(tree)).toContain('Musik');
+    expect(texts(tree)).toContain('Dölj lektionerna i september 2026');
     await act(async () => tree.unmount());
   });
 });

@@ -204,6 +204,7 @@ function Month({ month, open }: { readonly month: AttendanceMonth; readonly open
   const { t, locale } = useI18n();
   const [expanded, setExpanded] = useState(open);
   const [year, number] = month.month.split('-').map(Number) as [number, number];
+  const name = formatMonth(year, number, locale);
 
   const share =
     month.unreported === 0
@@ -221,14 +222,14 @@ function Month({ month, open }: { readonly month: AttendanceMonth; readonly open
   return (
     <View style={styles.card}>
       <Text accessibilityRole="header" style={styles.cardTitle}>
-        {capitalised(formatMonth(year, number, locale))}
+        {capitalised(name)}
       </Text>
       {month.sums ? <Sums sums={month.sums} /> : null}
       <Text style={styles.muted}>{basis}</Text>
       {month.days.length > 0 ? (
         <>
           <TouchableOpacity accessibilityRole="button" accessibilityState={{ expanded }} style={styles.link} onPress={() => setExpanded(!expanded)}>
-            <Text style={styles.linkText}>{t(expanded ? 'childAttendance.hideLessons' : 'childAttendance.showLessons')}</Text>
+            <Text style={styles.linkText}>{t(expanded ? 'childAttendance.hideLessons' : 'childAttendance.showLessons', { month: name })}</Text>
           </TouchableOpacity>
           {expanded
             ? month.days.map((day) => (
