@@ -5,8 +5,8 @@ import { freezeClock, settle, signIn } from "./signed-in";
 import type { Persona } from "./stub/sessions";
 
 /**
- * A phone 320 px wide, also with twice the text size: the bell's and the account's menus are no wider than the window, a long bell's menu is reached to its last row, the two start pages do not
- * scroll sideways, and a page's way back stays inside the window. jsdom lays nothing out, so only a browser can say.
+ * A phone 320 px wide, also with twice the text size: the bell's and the account's menus are no wider than the window, a full bell keeps its heading and its way to the settings in view while the
+ * notices scroll, the two start pages do not scroll sideways, and a page's way back stays inside the window. jsdom lays nothing out, so only a browser can say.
  */
 
 type Locale = "sv" | "en";
@@ -96,23 +96,52 @@ for (const locale of ["sv", "en"] as const satisfies readonly Locale[]) {
     }
   }
 
-  test(`the bell's menu with 20 notices in ${locale} is reached to its last row at 320×480 px with 200 % text`, async ({ page, baseURL }) => {
+  test(`a full bell in ${locale} at 320×480 px with 200 % text keeps its heading and settings in view, and its last notice is reached`, async ({ page, baseURL }) => {
     await withFullBell(page);
     await open(page, baseURL!, "admin", `/${locale}/admin`, 320, "200%", 480);
     await openMenu(page, 3);
     const menu = page.getByRole("menu");
     // Mark all as read, the 20 notices and the way to the settings.
-    await expect(menu.getByRole("menuitem")).toHaveCount(22);
-    const last = menu.getByRole("menuitem").last();
+    const items = menu.getByRole("menuitem");
+    await expect(items).toHaveCount(22);
+    const [markAll, last, settings] = [items.first(), items.nth(20), items.last()];
+    const headAndFoot = async () => {
+      await expect(markAll).toBeInViewport({ ratio: 0.99 });
+      await expect(settings).toBeInViewport({ ratio: 0.99 });
+    };
+    await headAndFoot();
     await expect(last).not.toBeInViewport();
-    await menu.hover();
+    await items.nth(1).hover();
     await page.mouse.wheel(0, 20_000);
-    await expect(last).toBeInViewport({ ratio: 0.99 });
-    await menu.evaluate((element) => element.scrollTo(0, 0));
+    await expect(last).toBeInViewport();
+    // The end of the last notice, not only its first line; a pixel is the scroll position's rounding.
+    await expect.poll(() => last.evaluate((row) => Math.round(row.getBoundingClientRect().bottom - row.parentElement!.getBoundingClientRect().bottom))).toBeLessThanOrEqual(1);
+    await headAndFoot();
+    await last.evaluate((row) => row.parentElement!.scrollTo(0, 0));
     await expect(last).not.toBeInViewport();
-    await page.keyboard.press("End");
-    await expect(last).toBeFocused();
-    await expect(last).toBeInViewport({ ratio: 0.99 });
+    // The arrow keys: from the menu to mark all as read, and on through the 20 notices. Radix moves the focus in a later tick, so each press is waited for.
+    await menu.focus();
+    for (let at = 0; at <= 20; at += 1) {
+      await page.keyboard.press("ArrowDown");
+      await expect(items.nth(at)).toBeFocused();
+    }
+    await expect(last).toBeInViewport();
+    await headAndFoot();
+  });
+
+  test(`a full bell in ${locale} at 1280×800 px lists at most 384 px of notices, between its heading and its settings`, async ({ page, baseURL }) => {
+    await withFullBell(page);
+    await open(page, baseURL!, "admin", `/${locale}/admin`, 1280, "100%");
+    await openMenu(page, 3);
+    const items = page.getByRole("menu").getByRole("menuitem");
+    await expect(items).toHaveCount(22);
+    const list = await items.nth(1).evaluate((row) => row.parentElement!.getBoundingClientRect().height);
+    expect(list).toBeGreaterThan(300);
+    expect(list).toBeLessThanOrEqual(384.5);
+    await expect(items.first()).toBeInViewport({ ratio: 0.99 });
+    await expect(items.last()).toBeInViewport({ ratio: 0.99 });
+    // The list scrolls, not the menu around it.
+    expect(await page.getByRole("menu").evaluate((menu) => menu.scrollHeight - menu.clientHeight)).toBeLessThanOrEqual(0);
   });
 
   for (const persona of ["admin", "guardian"] as const) {
