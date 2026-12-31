@@ -298,6 +298,23 @@ describe('the exams the leaving teacher watches', () => {
     expect(facts['unbooked']).toMatchObject({ status: 'GOES', date: null });
   });
 
+  // PostgreSQL answers in any order; the exams are said by their date, one not booked by its window's start, then by name, and what is in the way by the hour.
+  it('says the exams and what is in the way in their own order, whatever order the database answers in', async () => {
+    successorDays({ '2027-03-09': { lessons: [lesson('late', '2027-03-09', '09:45', '10:45'), lesson('early', '2027-03-09', '08:30', '09:15')] } });
+    const tx = txOfExams();
+    tx['examInvigilator']!['findMany']!.mockResolvedValue([
+      row(FROM, 'Senare', null, { windowFrom: day('2027-03-10') }),
+      row(FROM, 'Prov 10', 'b1'),
+      row(FROM, 'Prov 9', 'b2'),
+      row(FROM, 'Först', null, { windowFrom: day('2027-03-01') }),
+    ]);
+    tx['roomBooking']!['findMany']!.mockResolvedValue([sitting('09', 'b1'), sitting('09', 'b2')]);
+    tx['calendarLesson']!['findMany']!.mockImplementation(async (query: { where: { id: { in: string[] } } }) => query.where.id.in.map((id) => ({ id, subject: { name: id }, studentGroup: { name: '8B' } })));
+    const facts = await read(tx);
+    expect(facts.map((fact) => fact.name)).toEqual(['Först', 'Prov 9', 'Prov 10', 'Senare']);
+    expect(facts[1]!.conflicts.map((conflict) => conflict.subjectName)).toEqual(['early', 'late']);
+  });
+
   it('says a protected identity only as cannot be a tentamensvakt', async () => {
     jest.mocked(markedIds).mockResolvedValue(new Set([TO]));
     const tx = txOfExams();

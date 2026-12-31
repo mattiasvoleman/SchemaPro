@@ -572,13 +572,13 @@ describe('Fortsätt, Stoppa and Ångra allt', () => {
     for (const model of ['teachingRequirement', 'masterLesson', 'calendarLesson']) b.tx[model]!['findMany']!.mockResolvedValue([]);
     b.tx['teacherDuty']!['findMany']!.mockResolvedValue([{ label: 'Mentor 7A' }]);
     b.tx['supervisionShift']!['findMany']!.mockResolvedValue([{ area: { name: 'Skolgården' } }]);
-    b.tx['studentGroup']!['findMany']!.mockResolvedValue([{ name: '7A' }]);
+    b.tx['studentGroup']!['findMany']!.mockResolvedValue([{ name: '10A' }, { name: '9A' }]);
     b.tx['exam']!['findMany']!.mockImplementation(async ({ where }: { where: { id: { in: string[] } } }) => (where.id.in.length === 0 ? [] : [{ name: 'Nationellt prov' }]));
     await b.jobs.undo(RUN, user);
     await settled(b.jobs);
     expect(b.tx['teacherDuty']!['findMany']).toHaveBeenCalledWith(expect.objectContaining({ where: { id: { in: ['d1', 'd2'] } } }));
     expect(b.notify).toHaveBeenCalledTimes(1);
-    expect(b.notify).toHaveBeenCalledWith(b.tx, expect.objectContaining({ type: 'SCHEDULE_CHANGED', meta: expect.objectContaining({ subjectName: '7A, Mentor 7A, Skolgården', direction: 'UNDO' }) }));
+    expect(b.notify).toHaveBeenCalledWith(b.tx, expect.objectContaining({ type: 'SCHEDULE_CHANGED', meta: expect.objectContaining({ subjectName: '9A, 10A, Mentor 7A, Skolgården', direction: 'UNDO' }) }));
   });
 
   it.each<[string, Record<string, unknown>, (b: Built) => void, string, Record<string, unknown>?]>([

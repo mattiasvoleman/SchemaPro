@@ -47,7 +47,7 @@ import {
   type HandoverRun,
   type HandoverSelection,
 } from './teacher-handover.run';
-import { restCount, type HandoverRest } from './teacher-handover.rest';
+import { compareNames, restCount, type HandoverRest } from './teacher-handover.rest';
 import { HANDOVER_ACTIVE, teacherHandoverRunning } from './teacher-handover.running';
 import { stepRef, writeStep, type StepDeps, type StepOutcome } from './teacher-handover.step';
 import { stepsToUndo, undoRemainingPosts, undoStep } from './teacher-handover.undo';
@@ -602,7 +602,7 @@ export class TeacherHandoverJobService implements OnModuleDestroy {
     const both = groupIds.filter((id) => [fromId, toId].every((userId) => appointments.some((row) => row.studentGroupId === id && row.userId === userId)));
     if (both.length === 0) return [];
     const groups = await tx.studentGroup.findMany({ where: { id: { in: both } }, select: { name: true } });
-    return groups.map((row) => row.name).sort((a, b) => a.localeCompare(b, 'sv'));
+    return groups.map((row) => row.name).sort(compareNames);
   }
 
   /** `listed` klasslärarskap are said on a line of their own (classesToLeave). */
@@ -729,11 +729,12 @@ export class TeacherHandoverJobService implements OnModuleDestroy {
       await tx.teacherHandoverItem.findMany({ where: { handoverId: { in: later.map((run) => run.id) }, kind: { in: REST_KINDS }, refId: { in: ids } }, select: { kind: true, refId: true, wrote: true } })
     ).filter((item) => (item.wrote as { u?: boolean } | null | undefined)?.u !== true);
     const of = (kind: string) => taken.filter((item) => item.kind === kind).map((item) => item.refId);
+    // By name within each kind: the database answers in no order, and these are words of a sentence.
     return [
-      ...(of('DUTY').length === 0 ? [] : (await tx.teacherDuty.findMany({ where: { id: { in: of('DUTY') } }, select: { label: true } })).map((duty) => duty.label)),
-      ...(of('SHIFT').length === 0 ? [] : (await tx.supervisionShift.findMany({ where: { id: { in: of('SHIFT') } }, select: { area: { select: { name: true } } } })).map((shift) => shift.area.name)),
-      ...(of('CLASS').length === 0 ? [] : (await tx.studentGroup.findMany({ where: { id: { in: of('CLASS') } }, select: { name: true } })).map((group) => group.name)),
-      ...(of('EXAM').length === 0 ? [] : (await tx.exam.findMany({ where: { id: { in: of('EXAM') } }, select: { name: true } })).map((exam) => exam.name)),
+      ...(of('DUTY').length === 0 ? [] : (await tx.teacherDuty.findMany({ where: { id: { in: of('DUTY') } }, select: { label: true } })).map((duty) => duty.label).sort(compareNames)),
+      ...(of('SHIFT').length === 0 ? [] : (await tx.supervisionShift.findMany({ where: { id: { in: of('SHIFT') } }, select: { area: { select: { name: true } } } })).map((shift) => shift.area.name).sort(compareNames)),
+      ...(of('CLASS').length === 0 ? [] : (await tx.studentGroup.findMany({ where: { id: { in: of('CLASS') } }, select: { name: true } })).map((group) => group.name).sort(compareNames)),
+      ...(of('EXAM').length === 0 ? [] : (await tx.exam.findMany({ where: { id: { in: of('EXAM') } }, select: { name: true } })).map((exam) => exam.name).sort(compareNames)),
     ];
   }
 
@@ -1038,7 +1039,7 @@ export class TeacherHandoverJobService implements OnModuleDestroy {
           ...(await tx.studentGroup.findMany({ where: { id: { in: idsOf('CLASS') } }, select: { name: true } })).map((row) => row.name),
           ...(await tx.exam.findMany({ where: { id: { in: idsOf('EXAM') } }, select: { name: true } })).map((row) => row.name),
         ];
-    const names = [...new Set([...subjects, ...called])].sort((a, b) => a.localeCompare(b, 'sv'));
+    const names = [...new Set([...subjects, ...called])].sort(compareNames);
     if (names.length === 0) return;
     const teachers = await tx.user.findMany({ where: { id: { in: [run.fromId, run.toId] }, isActive: true }, select: { id: true } });
     await this.notifications.notifyUsers(tx, {

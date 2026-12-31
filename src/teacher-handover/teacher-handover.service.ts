@@ -63,6 +63,7 @@ import {
   APPOINTER_AREAS,
   coverClashDate,
   notTheirExamsRow,
+  compareNames,
   readExamFacts,
   readSubstituteCovers,
   readWeeklyUnavailable,
@@ -515,11 +516,19 @@ export class TeacherHandoverService {
     const keptOnPost = new Set(mine.filter((row) => posts.some((post) => post.requirementId === row.id && post.selected && post.status === 'ON_POST')).map((row) => `${row.studentGroupId}|${row.subjectId}`));
 
     // ------------------------------------------------------------------ duties, shifts, classes, exams
-    const bothDutyRows = await tx.teacherDuty.findMany({
-      where: { academicYearId: dto.academicYearId, userId: { in: teachers } },
-      include: { slots: { select: { availabilityConstraint: { select: { dayOfWeek: true, startTime: true, endTime: true } } } } },
-      orderBy: [{ label: 'asc' }, { id: 'asc' }],
-    });
+    const bothDutyRows = (
+      await tx.teacherDuty.findMany({
+        where: { academicYearId: dto.academicYearId, userId: { in: teachers } },
+        include: { slots: { select: { availabilityConstraint: { select: { dayOfWeek: true, startTime: true, endTime: true } } } } },
+        orderBy: [{ label: 'asc' }, { id: 'asc' }],
+      })
+      // The times come in no order of the database's, and are said in a sentence: by day and hour.
+    ).map((row) => ({
+      ...row,
+      slots: [...row.slots].sort(
+        ({ availabilityConstraint: a }, { availabilityConstraint: b }) => (a.dayOfWeek ?? 0) - (b.dayOfWeek ?? 0) || a.startTime.getTime() - b.startTime.getTime() || a.endTime.getTime() - b.endTime.getTime(),
+      ),
+    }));
     const dutyRows = bothDutyRows.filter((row) => row.userId === fromTeacher.id);
     const chosenDuties = chosen(dto.dutyIds, dutyRows.map((row) => row.id));
     const shiftRows = await tx.supervisionShift.findMany({
@@ -540,7 +549,9 @@ export class TeacherHandoverService {
         : await tx.studentGroup.findMany({ where: { id: { in: appointments.map((row) => row.studentGroupId) } }, select: { id: true, name: true } })
       ).map((group) => [group.id, group.name]),
     );
-    const leavingClasses = appointments.filter((row) => row.userId === fromTeacher.id);
+    const leavingClasses = appointments
+      .filter((row) => row.userId === fromTeacher.id)
+      .sort((a, b) => compareNames(classNames.get(a.studentGroupId) ?? '', classNames.get(b.studentGroupId) ?? '') || a.studentGroupId.localeCompare(b.studentGroupId));
     // A klasslärare is let into the class at once: the box is not ticked for a date ahead unless it is asked for.
     const chosenClasses = chosen(dto.classGroupIds ?? (fromDate > today ? [] : undefined), leavingClasses.map((row) => row.studentGroupId));
 

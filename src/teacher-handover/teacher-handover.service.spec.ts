@@ -389,6 +389,23 @@ describe('pröva en överlämning', () => {
     ]);
   });
 
+  // PostgreSQL answers in any order: probe-overlamning-uppdrag (ou-a) fell in CI with 7B before 7A.
+  it('says the classes and an uppdrag’s times in their own order, whatever order the database answers in', async () => {
+    const { tx, service: handover } = service();
+    const names = ['10A', '9B', '9A'];
+    tx.classTeacherAppointment.findMany.mockResolvedValue(names.map((name) => ({ userId: FROM, studentGroupId: `group-${name}` })));
+    tx.studentGroup.findMany.mockResolvedValue(names.map((name) => ({ id: `group-${name}`, name })));
+    const duties = await tx.teacherDuty.findMany();
+    const at = (dayOfWeek: number, start: string) => ({ availabilityConstraint: { dayOfWeek, startTime: time(start), endTime: time('17:00') } });
+    duties[0]!.slots = [at(3, '08:00'), at(1, '15:30'), at(1, '08:00')];
+    tx.teacherDuty.findMany.mockResolvedValue(duties);
+
+    const preview = await handover.preview(dto(), admin);
+
+    expect(preview.classes.map((entry) => entry.groupName)).toEqual(['9A', '9B', '10A']);
+    expect(preview.duties[0]!.times.map((slot) => `${slot.dayOfWeek} ${slot.startTime}`)).toEqual(['1 08:00', '1 15:30', '3 08:00']);
+  });
+
   it('counts no dated row of a lesson that clashes and stays', async () => {
     const { service: handover } = service();
     const preview = await handover.preview(dto(), admin);
@@ -696,6 +713,8 @@ describe('pröva en överlämning', () => {
     tx.calendarLesson.findMany = dated as never;
     const preview = await handover.preview(dto(), admin);
     expect(preview.exams.map((exam) => [exam.examId, exam.successorAlready, exam.conflicts])).toEqual([
+      // By date: the one held before the handover's is the earliest.
+      ['e2', false, []],
       [
         'e1',
         false,
@@ -705,7 +724,6 @@ describe('pröva en överlämning', () => {
           { kind: 'UNAVAILABLE', dayOfWeek: 3, startDate: '2027-03-03', startTime: '10:30', endTime: '12:00' },
         ],
       ],
-      ['e2', false, []],
       ['e4', true, []],
     ]);
     expect(readTeacherDays).toHaveBeenCalledWith(expect.anything(), expect.any(String), [TO], ['2027-03-03', '2027-03-04'], 'Europe/Stockholm', YEAR);

@@ -152,6 +152,9 @@ export interface RunMoves {
   passes: ReadonlyArray<{ dayOfWeek: number; startTime: Date; endTime: Date; validFrom: string | null; validTo: string | null }>;
 }
 
+/** Names as a school reads a list of them: in Swedish order, and 9A before 10A. */
+export const compareNames = new Intl.Collator('sv', { numeric: true }).compare;
+
 /** A day of the successor's as it stands when the exams step comes to it. */
 export function dayWithMoves(day: PersonDay, date: string, moves: RunMoves | undefined, timezone: string): PersonDay {
   if (!moves) return day;
@@ -196,6 +199,15 @@ function inTheWay(day: PersonDay, slot: SlotSpan, affected: ReadonlySet<string>,
     ...(poolNotDeclared(day, slot) ? [{ kind: 'NOT_DECLARED' as const, ...at(slot) }] : []),
   ];
 }
+
+const calledOf = (conflict: HandoverConflict): string => conflict.label ?? `${conflict.groupName ?? ''} ${conflict.subjectName ?? ''}`;
+
+/** The kinds in the order they are said, as inTheWay gives them after the other sittings; a duty's time and a closed one are said together. */
+const RANK: Partial<Record<HandoverConflict['kind'], number>> = { EXAM: 0, ABSENT: 1, LESSON: 2, SUPERVISION: 3, DUTY: 4, UNAVAILABLE: 4, BOOKED: 5, NOT_DECLARED: 6 };
+
+/** What stands in one sitting: by kind, then by hour and name. The database's rows come in no order, and the list is a sentence. */
+const inOrder = (a: HandoverConflict, b: HandoverConflict): number =>
+  (RANK[a.kind] ?? 0) - (RANK[b.kind] ?? 0) || (a.startTime ?? '').localeCompare(b.startTime ?? '') || compareNames(calledOf(a), calledOf(b));
 
 /**
  * The booked sittings from the date that the successor cannot watch, each with what is in the way. The question is the exam page's own (readTeacherDays and teacherFreeFor, as
@@ -251,7 +263,7 @@ async function examBusyOf(
   const lessonIds = [...new Set([...found.values()].flat().flatMap((entry) => (entry.lessonId ? [entry.lessonId] : [])))];
   const lessons = lessonIds.length === 0 ? [] : await tx.calendarLesson.findMany({ where: { id: { in: lessonIds } }, select: { id: true, subject: { select: { name: true } }, studentGroup: { select: { name: true } } } });
   const names = new Map(lessons.map((lesson) => [lesson.id, { subjectName: lesson.subject.name, groupName: lesson.studentGroup.name }]));
-  for (const [examId, said] of found) out.set(examId, said.map(({ lessonId, ...conflict }) => ({ ...conflict, ...(lessonId ? names.get(lessonId) : {}) })));
+  for (const [examId, said] of found) out.set(examId, said.map(({ lessonId, ...conflict }) => ({ ...conflict, ...(lessonId ? names.get(lessonId) : {}) })).sort(inOrder));
   return out;
 }
 
@@ -314,7 +326,7 @@ export function examState(exam: { date: string | null; windowFrom: string; fromD
   return { status: 'GOES', blocked: null };
 }
 
-/** Every exam of the year the leaving teacher watches whose window has not closed before the date, by exam (a teacher watches one room of an exam). */
+/** Every exam of the year the leaving teacher watches whose window has not closed before the date, by exam (a teacher watches one room of an exam), in the order they are written. */
 export async function readExamFacts(
   tx: PrismaClient,
   args: {
@@ -338,7 +350,7 @@ export async function readExamFacts(
   const theirs = new Set(rows.filter((row) => row.teacherId === args.toId).map((row) => row.examId));
   const conflicts = await examBusyOf(tx, { schoolId: args.schoolId, academicYearId: args.academicYearId, invigilations: rows, fromId: args.fromId, toId: args.toId, fromDate: args.fromDate, timezone: args.timezone, times, moves: args.moves });
   const successorCannot = (await markedIds(tx, args.schoolId)).has(args.toId);
-  return mine.map((row): ExamFact => {
+  const facts = mine.map((row): ExamFact => {
     const exam = row.sitting.exam;
     const booking = row.sitting.bookingId === null ? undefined : times.get(row.sitting.bookingId);
     // An exam whose activity was removed or reversed is not laid any more: the planner clears its sittings, and there is nothing to watch.
@@ -350,6 +362,8 @@ export async function readExamFacts(
     const state = dead ? { status: 'ENDED' as const, blocked: null } : examState({ date, windowFrom, fromDate: args.fromDate, successorAlready, successorCannot, busy: found.length > 0 });
     return { examId: row.examId, name: exam.name, windowFrom, windowTo: asDay(exam.windowTo), date, successorAlready, conflicts: found, ...state, roomId: row.roomId };
   });
+  // A sitting by its date, one not booked by where its window starts.
+  return facts.sort((a, b) => (a.date ?? a.windowFrom).localeCompare(b.date ?? b.windowFrom) || compareNames(a.name, b.name) || a.examId.localeCompare(b.examId));
 }
 
 /**
