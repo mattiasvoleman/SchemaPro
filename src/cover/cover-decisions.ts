@@ -25,6 +25,42 @@ export const REPLACED_TEACHER_NOT_ON_LESSON = 'REPLACED_TEACHER_NOT_ON_LESSON';
 export interface RemovedTeacher {
   teacherId: string;
   role: TeacherAssignmentRole;
+  /**
+   * Only on a vikarie's row, in that vikarie's own decision: the decisions that named them as vikarie when they left the pass. "Ångra" of that decision gives those back to
+   * them, and gives them the pass only when some decision names them (undo-inputs.ts).
+   */
+  took?: string[];
+}
+
+/** `entry` as the decision that takes it off the pass keeps it: a vikarie's row with the decisions that name them now. */
+export function withNamers(entry: RemovedTeacher, decisions: ReadonlyArray<{ id: string; substituteId: string | null }>): RemovedTeacher {
+  if (entry.role !== 'SUBSTITUTE') return entry;
+  const took = decisions.filter((row) => row.substituteId === entry.teacherId).map((row) => row.id);
+  return took.length > 0 ? { teacherId: entry.teacherId, role: entry.role, took } : entry;
+}
+
+/** The vikarie a decision put in the absent teacher's stead and who is still on the pass: asked when the pair is OPEN again, which is that they are away themself. */
+export function staleVikarie(
+  decision: { decision: string; substituteId: string | null } | undefined,
+  teachers: ReadonlyArray<{ teacherId: string; role?: string | null }>,
+  absentTeacherId: string,
+): string | null {
+  if (decision?.decision !== 'SUBSTITUTE' || !decision.substituteId || teachers.some((t) => t.teacherId === absentTeacherId)) return null;
+  return teachers.some((t) => t.teacherId === decision.substituteId && t.role === 'SUBSTITUTE') ? decision.substituteId : null;
+}
+
+/**
+ * Who leaves the pass when the pair of an away vikarie is decided as something else than a new vikarie: that vikarie, unless another decision on the pass names them (one
+ * vikarie for two absent co-teachers), which keeps them on it.
+ */
+export function vikarieLeaving(
+  decision: { id: string; decision: string; substituteId: string | null } | undefined,
+  decisions: ReadonlyArray<{ id: string; substituteId: string | null }>,
+  teachers: ReadonlyArray<{ teacherId: string; role?: string | null }>,
+  absentTeacherId: string,
+): string | null {
+  const vikarie = staleVikarie(decision, teachers, absentTeacherId);
+  return vikarie !== null && !decisions.some((row) => row.id !== decision!.id && row.substituteId === vikarie) ? vikarie : null;
 }
 
 /** A notice to send once the transaction has committed (never inside it). */
@@ -52,17 +88,23 @@ const ROLES: readonly TeacherAssignmentRole[] = ['LEAD', 'ASSISTANT', 'SUBSTITUT
 export function parseRemoved(value: unknown): RemovedTeacher[] {
   if (!Array.isArray(value)) return [];
   return value.flatMap((entry) => {
-    const row = entry as { teacherId?: unknown; role?: unknown };
-    return typeof row?.teacherId === 'string' && ROLES.includes(row.role as TeacherAssignmentRole)
-      ? [{ teacherId: row.teacherId, role: row.role as TeacherAssignmentRole }]
-      : [];
+    const row = entry as { teacherId?: unknown; role?: unknown; took?: unknown };
+    if (typeof row?.teacherId !== 'string' || !ROLES.includes(row.role as TeacherAssignmentRole)) return [];
+    const took = Array.isArray(row.took) ? row.took.filter((id): id is string => typeof id === 'string') : [];
+    return [{ teacherId: row.teacherId, role: row.role as TeacherAssignmentRole, ...(took.length > 0 ? { took } : {}) }];
   });
 }
 
-/** removedTeachers, deduplicated by person, in a stable order. */
+/** removedTeachers, deduplicated by person, in a stable order: the first entry of a person stands, with every decision any of them had noted. */
 export function mergeRemoved(...lists: RemovedTeacher[][]): RemovedTeacher[] {
   const byTeacher = new Map<string, RemovedTeacher>();
-  for (const list of lists) for (const entry of list) if (!byTeacher.has(entry.teacherId)) byTeacher.set(entry.teacherId, entry);
+  for (const list of lists) {
+    for (const entry of list) {
+      const had = byTeacher.get(entry.teacherId);
+      if (!had) byTeacher.set(entry.teacherId, entry);
+      else if (entry.took) byTeacher.set(entry.teacherId, { ...had, took: [...new Set([...(had.took ?? []), ...entry.took])] });
+    }
+  }
   return [...byTeacher.values()];
 }
 
@@ -156,6 +198,19 @@ async function readKeptOff(tx: PrismaClient, lessonIds: readonly string[]): Prom
   return kept;
 }
 
+/** The time of the last decision each transaction wrote. */
+const STAMPED = new WeakMap<object, number>();
+
+/**
+ * Each decision a transaction writes is later than the one before it. "Ångra" takes a lesson's newest first, and one assignment can write two (a vikarie replaced: the
+ * first pair's and the vikarie's own): written within the same millisecond, their random ids would say which.
+ */
+function stamp(tx: object): Date {
+  const at = Math.max(Date.now(), (STAMPED.get(tx) ?? 0) + 1);
+  STAMPED.set(tx, at);
+  return new Date(at);
+}
+
 /**
  * Writes the decision for (absence, lesson): a new row, or the stale one
  * replaced in place (UNIQUE (absenceId, calendarLessonId)) with the rows it
@@ -186,7 +241,7 @@ export async function writeDecision(
         substituteId: args.substituteId,
         previousNote: args.decision === 'SUPERVISED_STUDY' ? (args.previousNote ?? null) : null,
         decidedByUserId: args.decidedByUserId,
-        decidedAt: new Date(),
+        decidedAt: stamp(tx),
       },
     });
     return;
@@ -202,6 +257,7 @@ export async function writeDecision(
       substituteId: args.substituteId,
       previousNote: args.decision === 'SUPERVISED_STUDY' ? (args.previousNote ?? null) : null,
       decidedByUserId: args.decidedByUserId,
+      decidedAt: stamp(tx),
     },
   });
 }
