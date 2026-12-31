@@ -41,7 +41,7 @@ import {
   type RowRoles,
 } from './teacher-handover.rows';
 import { rowsAwaitingPublication } from './teacher-handover.published';
-import { NOT_AN_EXAMS_ROW } from './teacher-handover.rest';
+import { notTheirExamsRow } from './teacher-handover.rest';
 import { writeRest } from './teacher-handover.rest-write';
 import {
   advance,
@@ -695,8 +695,8 @@ async function writeHandRows(tx: PrismaClient, run: HandoverRun, g: number, item
       date: { gte: asDate(run.fromDate), lte: year.endDate },
       teachers: { some: { teacherId: run.fromId } },
       OR: [{ masterLessonId: null }, { masterLessonId: { notIn: [...known] } }],
-      // An exam's rows follow its invigilators, which the last step changes.
-      ...NOT_AN_EXAMS_ROW,
+      // The rows of an exam they invigilate follow its vakter, which the last step changes.
+      ...notTheirExamsRow(run.fromId),
     },
     select: { id: true },
   });

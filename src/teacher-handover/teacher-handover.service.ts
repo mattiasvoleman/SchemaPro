@@ -62,7 +62,7 @@ import { keptOffRows } from '../cover/cover-decisions';
 import {
   APPOINTER_AREAS,
   coverClashDate,
-  NOT_AN_EXAMS_ROW,
+  notTheirExamsRow,
   readExamFacts,
   readSubstituteCovers,
   readWeeklyUnavailable,
@@ -852,8 +852,8 @@ export class TeacherHandoverService {
         schoolId,
         date: datesAhead,
         OR: [{ masterLessonId: { in: [...leavingIds] } }, { teachers: { some: { teacherId: fromTeacher.id } } }],
-        // An exam's rows follow its invigilators (the last step), not the rows put on by hand.
-        ...NOT_AN_EXAMS_ROW,
+        // The rows of an exam they invigilate follow its vakter (the last step).
+        ...notTheirExamsRow(fromTeacher.id),
       },
       select: {
         id: true,

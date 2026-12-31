@@ -1005,18 +1005,23 @@ export class TeacherHandoverJobService implements OnModuleDestroy {
   /**
    * A notice to the two teachers each time a run ends having written something the last one did not cover (beslut 6, and the review's M3): a run that stopped and was continued
    * says its rest. The TOLD item holds the attempt and how much was written when it spoke, and is what stops a second: the inbox row is deduplicated by its key, a push would
-   * not be. A run nobody was left to end is told of by the sweep, by the same count (app.teacher_handover_notify()).
+   * not be. A run nobody was left to end is told of by the sweep, by the count of posts and lessons (app.teacher_handover_notify()), which is why the two counts are apart.
+   * The things of the last step are named beside the subjects, by what each is called.
    */
   private async tellTeachers(tx: PrismaClient, run: HandoverRun, direction: 'HANDOVER' | 'UNDO'): Promise<void> {
     const kind = direction === 'UNDO' ? 'TOLD_UNDO' : 'TOLD_HANDOVER';
-    const items = (await tx.teacherHandoverItem.findMany({ where: { handoverId: run.runId, kind: { in: WRITTEN_KINDS } }, select: { kind: true, refId: true, newRefId: true, wrote: true } })).filter(
-      (item) => direction === 'HANDOVER' || (item.wrote as { u?: boolean }).u === true,
-    );
+    const stored = await tx.teacherHandoverItem.findMany({ where: { handoverId: run.runId, kind: { in: [...UNDOABLE_KINDS, 'UNDO_LEFT'] } }, select: { kind: true, refId: true, newRefId: true, wrote: true } });
+    // What *Ångra allt* could not put back has not changed again.
+    const stands = new Set(direction === 'UNDO' ? stored.filter((item) => item.kind === 'UNDO_LEFT').map((item) => item.refId) : []);
+    const items = stored.filter((item) => item.kind !== 'UNDO_LEFT' && (direction === 'HANDOVER' || (item.wrote as { u?: boolean }).u === true));
+    const lessons = items.filter((item) => WRITTEN_KINDS.includes(item.kind));
+    const things = items.filter((item) => REST_KINDS.includes(item.kind) && !stands.has(item.refId));
     const before = await tx.teacherHandoverItem.findFirst({ where: { handoverId: run.runId, kind }, select: { id: true, wrote: true } });
-    if (items.length === 0 || items.length <= ((before?.wrote as { n?: number } | undefined)?.n ?? 0)) return;
+    const said = (before?.wrote ?? {}) as { n?: number; r?: number };
+    if (lessons.length <= (said.n ?? 0) && things.length <= (said.r ?? 0)) return;
     // A card's sibling that was only cut is neither of the two teachers': its subject is not in their notice.
     const idsOf = (wanted: string) =>
-      items
+      [...lessons, ...things]
         .filter((item) => item.kind === wanted && !(wanted === 'LESSON' && (item.wrote as { a?: unknown }).a === null))
         .flatMap((item) => [item.refId, ...(item.newRefId === null ? [] : [item.newRefId])]);
     const select = { subject: { select: { name: true } } } as const;
@@ -1024,8 +1029,16 @@ export class TeacherHandoverJobService implements OnModuleDestroy {
       ...(await tx.teachingRequirement.findMany({ where: { id: { in: idsOf('POST') } }, select })),
       ...(await tx.masterLesson.findMany({ where: { id: { in: idsOf('LESSON') } }, select })),
       ...(await tx.calendarLesson.findMany({ where: { id: { in: idsOf('CALENDAR_ROW') } }, select })),
-    ];
-    const names = [...new Set(subjects.map((row) => row.subject.name))].sort((a, b) => a.localeCompare(b, 'sv'));
+    ].map((row) => row.subject.name);
+    const called = things.length === 0
+      ? []
+      : [
+          ...(await tx.teacherDuty.findMany({ where: { id: { in: idsOf('DUTY') } }, select: { label: true } })).map((row) => row.label),
+          ...(await tx.supervisionShift.findMany({ where: { id: { in: idsOf('SHIFT') } }, select: { area: { select: { name: true } } } })).map((row) => row.area.name),
+          ...(await tx.studentGroup.findMany({ where: { id: { in: idsOf('CLASS') } }, select: { name: true } })).map((row) => row.name),
+          ...(await tx.exam.findMany({ where: { id: { in: idsOf('EXAM') } }, select: { name: true } })).map((row) => row.name),
+        ];
+    const names = [...new Set([...subjects, ...called])].sort((a, b) => a.localeCompare(b, 'sv'));
     if (names.length === 0) return;
     const teachers = await tx.user.findMany({ where: { id: { in: [run.fromId, run.toId] }, isActive: true }, select: { id: true } });
     await this.notifications.notifyUsers(tx, {
@@ -1035,9 +1048,9 @@ export class TeacherHandoverJobService implements OnModuleDestroy {
       meta: { subjectName: names.join(', ').slice(0, 200), handoverId: run.runId, direction, fromDate: run.fromDate },
       idempotencyKey: `teacher-handover:${run.runId}:${direction}:${run.attempt}`,
     });
-    const said = { attempt: run.attempt, n: items.length };
-    if (before) await tx.teacherHandoverItem.update({ where: { id: before.id }, data: { wrote: said } });
-    else await writeItems(tx, run, [{ kind, refId: run.runId, wrote: said }]);
+    const wrote = { attempt: run.attempt, n: lessons.length, r: things.length };
+    if (before) await tx.teacherHandoverItem.update({ where: { id: before.id }, data: { wrote } });
+    else await writeItems(tx, run, [{ kind, refId: run.runId, wrote }]);
   }
 
   private async renew(flight: Flight): Promise<void> {

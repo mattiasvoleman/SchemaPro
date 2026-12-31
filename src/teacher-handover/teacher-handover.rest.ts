@@ -350,5 +350,10 @@ export async function readExamFacts(
   });
 }
 
-/** The rows of the calendar an exam's activity wrote: they follow its teachers (activity-replacements.ts), so the handover's rows put on by hand leave them alone. */
-export const NOT_AN_EXAMS_ROW: Prisma.CalendarLessonWhereInput = { NOT: { activityLinks: { some: { activity: { exams: { some: {} } } } } } };
+/**
+ * The rows of the calendar that follow an exam `teacherId` invigilates: the exam's activity wrote them and they follow its teachers (activity-replacements.ts), so the other steps
+ * leave them alone. A row of another exam's that they stand on as vikarie, or were added to by hand, is counted and taken as any other row.
+ */
+export const notTheirExamsRow = (teacherId: string): Prisma.CalendarLessonWhereInput => ({
+  NOT: { activityLinks: { some: { activity: { exams: { some: { sittings: { some: { invigilators: { some: { teacherId } } } } } } } } } },
+});

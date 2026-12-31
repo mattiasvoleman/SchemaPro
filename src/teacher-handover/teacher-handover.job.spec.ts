@@ -551,7 +551,34 @@ describe('Fortsätt, Stoppa and Ångra allt', () => {
     await settled(b.jobs);
     expect(b.notify).toHaveBeenCalledTimes(told);
     const marked = b.tx['teacherHandoverItem']!['update']!.mock.calls.map((call) => call[0]);
-    expect(marked).toEqual(saidBefore === 0 ? [{ where: { id: 'told' }, data: { wrote: { attempt: 2, n: 1 } } }] : []);
+    expect(marked).toEqual(saidBefore === 0 ? [{ where: { id: 'told' }, data: { wrote: { attempt: 2, n: 1, r: 0 } } }] : []);
+  });
+
+  // A run that wrote nothing but the last step's things (the review's L7): told of by what each is called, and not of one *Ångra allt* left as it is.
+  it('tells the teachers of the things the last step put back, by their names, but not of one it left', async () => {
+    const b = built({ status: 'DONE' });
+    b.tx['teacherHandoverItem']!['findMany']!.mockImplementation(
+      itemsOf([
+        { kind: 'DUTY', refId: 'd1', newRefId: 'd2', wrote: { g: 0, u: true } },
+        { kind: 'SHIFT', refId: 's1', newRefId: null, wrote: { g: 0, u: true } },
+        { kind: 'CLASS', refId: 'c1', newRefId: null, wrote: { g: 0, u: true } },
+        { kind: 'EXAM', refId: 'e1', newRefId: null, wrote: { g: 0, u: true } },
+        { kind: 'UNDO_LEFT', refId: 'e1', newRefId: null, wrote: { g: 0 } },
+      ]),
+    );
+    b.tx['teacherHandoverItem']!['count']!.mockResolvedValue(1);
+    b.tx['user']!['findMany']!.mockResolvedValue([{ id: FROM }, { id: TO }]);
+    // Nothing of a post or a lesson was written.
+    for (const model of ['teachingRequirement', 'masterLesson', 'calendarLesson']) b.tx[model]!['findMany']!.mockResolvedValue([]);
+    b.tx['teacherDuty']!['findMany']!.mockResolvedValue([{ label: 'Mentor 7A' }]);
+    b.tx['supervisionShift']!['findMany']!.mockResolvedValue([{ area: { name: 'Skolgården' } }]);
+    b.tx['studentGroup']!['findMany']!.mockResolvedValue([{ name: '7A' }]);
+    b.tx['exam']!['findMany']!.mockImplementation(async ({ where }: { where: { id: { in: string[] } } }) => (where.id.in.length === 0 ? [] : [{ name: 'Nationellt prov' }]));
+    await b.jobs.undo(RUN, user);
+    await settled(b.jobs);
+    expect(b.tx['teacherDuty']!['findMany']).toHaveBeenCalledWith(expect.objectContaining({ where: { id: { in: ['d1', 'd2'] } } }));
+    expect(b.notify).toHaveBeenCalledTimes(1);
+    expect(b.notify).toHaveBeenCalledWith(b.tx, expect.objectContaining({ type: 'SCHEDULE_CHANGED', meta: expect.objectContaining({ subjectName: '7A, Mentor 7A, Skolgården', direction: 'UNDO' }) }));
   });
 
   it.each<[string, Record<string, unknown>, (b: Built) => void, string, Record<string, unknown>?]>([
