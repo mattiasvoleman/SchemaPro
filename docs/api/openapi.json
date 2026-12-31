@@ -35859,6 +35859,12 @@
             "items": {
               "type": "string"
             }
+          },
+          "restoredElsewhere": {
+            "$ref": "#/components/schemas/RestoredElsewhereSchools"
+          },
+          "elsewhereUnchecked": {
+            "type": "boolean"
           }
         },
         "required": [
@@ -37105,6 +37111,12 @@
             "items": {
               "type": "string"
             }
+          },
+          "restoredElsewhere": {
+            "$ref": "#/components/schemas/RestoredElsewhereSchools"
+          },
+          "elsewhereUnchecked": {
+            "type": "boolean"
           }
         },
         "required": [
@@ -37173,6 +37185,12 @@
             "items": {
               "type": "string"
             }
+          },
+          "restoredElsewhere": {
+            "$ref": "#/components/schemas/RestoredElsewhereSchools"
+          },
+          "elsewhereUnchecked": {
+            "type": "boolean"
           }
         },
         "required": [
@@ -43199,6 +43217,29 @@
             "pattern": "^[0-9a-f]{32}$"
           }
         }
+      },
+      "RestoredElsewhereSchools": {
+        "type": "object",
+        "properties": {
+          "schools": {
+            "type": "string"
+          },
+          "times": {
+            "type": "number"
+          },
+          "first": {
+            "type": "string"
+          },
+          "timezone": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "schools",
+          "times",
+          "first",
+          "timezone"
+        ]
       },
       "RetentionDecisionDto": {
         "type": "object",
