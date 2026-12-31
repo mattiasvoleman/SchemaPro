@@ -339,12 +339,13 @@ export function movedAsks(match: PendingMatch): { days: string[]; weeks: string[
 
 /**
  * NOTHING OF ITS CLASSES IS LAID OVER A PASS THAT FOLLOWS ITS LESSON, AND IT IS LEFT OVER NOTHING OF THEIRS (a grundschema that collides with itself aside).
- * A moved pass keeps where it went, so its lesson takes it only when each lesson of its classes that stands there has a row of its own that week, in the calendar (`standing`) or among the ones being adopted, and that row is somewhere else (two passes that changed places
- * hold each other's). A lesson with no row would be laid on top of the pass; one whose row stands on the pass's time, not cancelled, is under it already. And the lesson the pass
- * came from must not have another row of the week it came from. When the lesson standing exactly where it went is the only one in the way, in that same week, that one takes the
- * row, as before (the school made a lesson where the pass had gone). Otherwise the row is taken and the lesson laid again where it was. A pass yields the same way to a row that was never
- * moved and stands on the lesson it came from, or the two claims would cancel out and both rows be taken. Each change takes a pass's claim off the lesson it came from, for good
- * (the switch to the lesson where it went puts one on that), so asking again until nothing changes ends after at most one change for each pass.
+ * A moved pass keeps where it went, so its lesson takes it only when each lesson of its classes that stands there has a row of its own that week, in the calendar (`standing`) or
+ * among the ones being adopted, and that row is somewhere else (two passes that changed places hold each other's). A lesson with no row would be laid on top of the pass; one whose
+ * row stands on the pass's time, not cancelled, is under it already. And the lesson the pass came from must not have another row of the week it came from. When the lesson standing
+ * exactly where it went is the only one in the way, in that same week, that one takes the row, as before (the school made a lesson where the pass had gone). Otherwise the row is
+ * taken and the lesson laid again where it was. A pass yields the same way to a row that was never moved and stands on the lesson it came from, or the two claims would cancel out and
+ * both rows be taken. Each change takes a pass's claim off the lesson it came from, for good (the switch to the lesson where it went puts one on that), so asking again until nothing
+ * changes ends after at most one change for each pass.
  */
 function giveWay(
   rows: readonly PendingRow[],

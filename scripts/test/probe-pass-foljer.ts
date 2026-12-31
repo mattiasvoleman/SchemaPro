@@ -64,7 +64,8 @@
 //         anteckning (F1–F9: en omgjord lektion på båda platserna, två pass som bytt plats, ett lov, varannan vecka, flytt inom dagen, bara ursprungsveckan publicerad, ett eget
 //         flyttat pass på ursprungsplatsen, ett ensamt pass, en kvarstående lektion där passet står). Skulle en lektion för klassen läggas ovanpå passet tas det som förut
 //         (F10), en annan publik också (F11), salen före flytten följer lektionens nya sal (F12), och ett pass som en lektions rad redan ligger under tas (F13). Av två pass
-//         som bytt plats behåller den lektion som görs om sitt (F14), ett pass som lektionen dit det gick tar är inte längre flyttat (F15), och en halvklass räknas (F16)
+//         som bytt plats behåller den lektion som görs om sitt (F14), ett pass som lektionen dit det gick tar är inte längre flyttat (F15), och en halvklass räknas (F16). Den
+//         som redan har en rad en dag tar ingen till (F17), en lektion utan sal som får en sal märker ingen rad (F18), och överlämningens fråga svarar som publiceringen (F19)
 //   pf-A  en vikarie som själv blir sjuk: allt ångrat ger lektionens lärare, vem som än ersatte hen och vad hens par än beslutades som. Beslutar man något annat går vikarien ur
 //         passet med beskedet om indraget vikariat, om inte ett annat beslut nämner hen. Också när en överlämning gör en vikarie mitt i kedjan ordinarie (i utkast efter nästa publicering)
 //
@@ -93,6 +94,7 @@ import { PrismaService } from '../../src/database/prisma.service';
 import { NotificationsService } from '../../src/notifications/notifications.service';
 import { CancellationBatchesService } from '../../src/publication/cancellation-batches.service';
 import { DirectReachService } from '../../src/publication/direct-reach.service';
+import { rowsToBeAdopted } from '../../src/publication/draft-publish';
 import { DraftService } from '../../src/publication/draft.service';
 import { PublicationsService } from '../../src/publication/publications.service';
 import { moveRowsByDays } from '../../src/publication/split-band';
@@ -1765,6 +1767,36 @@ async function scenarios(services: Services, mode: Mode): Promise<void> {
       await remake(s, [[1, '08:00'], [2, '10:00', { studentGroupId: half.id, teacherId: s.id['B']! }]]);
       assert.equal(await lost(s), 1);
       assert.deepEqual(await weekOf(s, 3), ['d1 08:00 L(d1 08:00)', 'd2 10:00 L(d2 10:00)']);
+    });
+
+    await check(`${mode} pf-F17: en lektion tas bort och en annan flyttas till dess plats: den tar inte de borttagnas pass, så ingen vecka får två`, async () => {
+      const s = await smallSchool(services, 'f17', mode, [['A', null], ['A', null]]);
+      await services.masters.remove(s.ids[0]!, s.admin);
+      await services.masters.update(s.ids[1]!, { dayOfWeek: 1 } as never, s.admin);
+      await s.publish();
+      assert.deepEqual([await weekOf(s, 2), await weekOf(s, 4)], [['d1 08:00 L(d1 08:00)'], ['d1 08:00 L(d1 08:00)']]);
+    });
+
+    await check(`${mode} pf-F18: en lektion utan sal görs om med en sal: raderna får salen, och ingen oflyttad rad får en sal före flytten`, async () => {
+      const s = await smallSchool(services, 'f18', mode, [['A', null]]);
+      const r = await rooms(s);
+      await services.masters.update(s.ids[0]!, { roomId: null } as never, s.admin);
+      await s.publish();
+      await remake(s, [[1, '08:00', { roomId: r.ny }]]);
+      await s.publish();
+      const rows = await owner.calendarLesson.findMany({ where: { schoolId: s.S, date: { gte: day(dateOf(1, 2)), lte: day(dateOf(5, 2)) } } });
+      assert.deepEqual(rows.map((row) => [r.name(row.roomId), row.movedFromDate, row.movedFromRoomId]), [['ny', null, null]]);
+    });
+
+    await check(`${mode} pf-F19: överlämningens fråga svarar som publiceringen för ett pass under en kvarstående lektion som flyttat sitt eget`, async () => {
+      const s = await smallSchool(services, 'f19', mode, [['A', null], ['A', null]]);
+      await shift(s, { lesson: s.ids[1]!, week: 5 }, 5, 4, '10:00', 'b');
+      const pass = await shift(s, { lesson: s.ids[0]!, week: 3 }, 5, 2, '08:00', 'besok');
+      await remake(s, [[1, '08:00']], [s.ids[0]!]);
+      const answer = await services.api.withRls(s.admin, (tx) => rowsToBeAdopted(tx, { schoolId: s.S, academicYearId: s.year.id }, [pass]));
+      assert.deepEqual([...answer], [pass]);
+      assert.equal(await lost(s), 0);
+      assert.equal((await owner.calendarLesson.findUniqueOrThrow({ where: { id: pass }, include: { masterLesson: true } })).masterLesson!.dayOfWeek, 1);
     });
   }
 
