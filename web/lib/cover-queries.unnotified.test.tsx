@@ -115,20 +115,20 @@ describe("an undo that put back a teacher who is at another school then", () => 
       await passes.result.current.undo.mutateAsync({ shiftId: "s", date: "2026-10-14" });
       await absence.result.current.update.mutateAsync({ id: "x", patch: {} as never });
     });
-    expect(warning.mock.calls.map((call) => call[0])).toEqual(Array(3).fill("En återsatt lärare står också på Skola h ons 14 okt. 09:00, enligt den skolans schema."));
+    expect(warning.mock.calls.map((call) => call[0])).toEqual(Array(3).fill("En återsatt lärare står också på Skola h ons 14 okt. 09:00, enligt schemat där."));
     warning.mockClear();
     await act(async () => {
       await cover.result.current.bulk.mutateAsync({ action: "UNDO", items: [] } as never);
       await absence.result.current.end.mutateAsync({ id: "x", at: "2026-10-14T10:00:00Z" });
       await absence.result.current.withdraw.mutateAsync({ id: "x" });
     });
-    expect(warning.mock.calls.map((call) => call[0])).toEqual(Array(3).fill("En återsatt lärare står också på Skola h, Skola i vid 3 av tiderna, första gången ons 14 okt. 09:00, enligt den skolans schema."));
+    expect(warning.mock.calls.map((call) => call[0])).toEqual(Array(3).fill("3 av de återställda tiderna krockar med Skola h, Skola i, första gången ons 14 okt. 09:00, enligt schemat där."));
   });
 
   it("says when not every day was asked about", async () => {
     const absence = renderHook(() => useAbsenceActions(), { wrapper });
     api.post.mockResolvedValue({ elsewhereUnchecked: true });
     await act(async () => void (await absence.result.current.withdraw.mutateAsync({ id: "x", undoDecisions: true })));
-    expect(warning.mock.calls.map((call) => call[0])).toEqual(["Alla återställda dagar har inte prövats mot den andra skolans schema."]);
+    expect(warning.mock.calls.map((call) => call[0])).toEqual(["Det gick inte att pröva alla återställda dagar mot en annan skolas schema."]);
   });
 });

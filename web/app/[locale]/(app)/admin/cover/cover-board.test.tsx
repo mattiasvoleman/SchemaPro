@@ -804,7 +804,7 @@ describe("an absent rastvakt's passes (Rastvakt i vardagen)", () => {
 });
 
 describe("a vikarie who is at another school of the huvudman then", () => {
-  const SENTENCE = "Dan Ström står också på Skola h då, enligt den skolans schema.";
+  const SENTENCE = "Dan Ström står också på Skola h då, enligt schemat där.";
   const boardIs = (board: Board) => {
     get.mockImplementation(async (path: string) => {
       if (path.startsWith("/api/v1/cover/board")) return board;
@@ -841,7 +841,7 @@ describe("a vikarie who is at another school of the huvudman then", () => {
     expect(within(rowOf("Matematik")).queryByText(SENTENCE)).not.toBeInTheDocument();
     expect(within(phoneList()).getByText(SENTENCE)).toBeInTheDocument();
     // The day's figures count work to do, and this is not counted.
-    expect(screen.queryByText("Den andra skolans schema kunde inte läsas", { exact: false })).not.toBeInTheDocument();
+    expect(screen.queryByText("Det gick inte att läsa om en vikarie", { exact: false })).not.toBeInTheDocument();
   });
 
   it("says it on a rastvakt's pass too", async () => {
@@ -855,7 +855,7 @@ describe("a vikarie who is at another school of the huvudman then", () => {
   it("says that the other school could not be read, so that no line is not taken for an answer", async () => {
     boardIs({ ...BOARD, elsewhereUnread: true });
     renderBoard();
-    expect(await screen.findByText("Den andra skolans schema kunde inte läsas. Tavlan säger därför inte om en vikarie också står där.")).toBeInTheDocument();
+    expect(await screen.findByText("Det gick inte att läsa om en vikarie också står på en annan skola.")).toBeInTheDocument();
   });
 });
 

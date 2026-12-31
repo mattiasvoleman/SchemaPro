@@ -13,7 +13,7 @@ export function ElsewhereLines({ at, nameOf }: { at: AlsoElsewhere[] | undefined
   return (at ?? []).map((one) => (
     <span key={one.teacherId} className="flex max-w-72 items-start gap-1.5 whitespace-normal text-sm text-foreground">
       <Info className="mt-0.5 size-4 shrink-0" aria-hidden="true" />
-      <span>{t("elsewhere", { name: nameOf(one.teacherId), schools: one.schools })}</span>
+      <span className="min-w-0 break-words">{t("elsewhere", { name: nameOf(one.teacherId), schools: one.schools })}</span>
     </span>
   ));
 }

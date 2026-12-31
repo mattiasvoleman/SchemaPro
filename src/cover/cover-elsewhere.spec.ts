@@ -89,6 +89,14 @@ describe('who is at another school then', () => {
     expect((await ask([standing(S)])).size).toBe(0);
   });
 
+  it('names both vikaries of one board row who are elsewhere', async () => {
+    tx.$queryRaw.mockResolvedValue([at(S, '10:30', '11:30'), at(U, '10:00', '11:00', 'Skola i')]);
+    expect((await ask([standing(S), standing(U)])).get('lesson')).toEqual([
+      { teacherId: S, schools: 'Skola h' },
+      { teacherId: U, schools: 'Skola i' },
+    ]);
+  });
+
   describe('after an undo', () => {
     const restored = (teacherId: string, date = DATE): Standing => ({ teacherId, date, startsAt: new Date(`${date}T08:00:00.000Z`), endsAt: new Date(`${date}T09:00:00.000Z`) });
     const askBack = (standings: Standing[], now = NOW) => askRestored(tx as unknown as PrismaClient, SCHOOL, standings, now);
@@ -126,6 +134,12 @@ describe('who is at another school then', () => {
         restoredElsewhere: { schools: 'Skola h', times: 1, first: '2027-04-02T08:00:00.000Z', timezone: 'Europe/Stockholm' },
       });
       expect((tx.$queryRaw.mock.calls[0]![0] as { values: unknown[] }).values).toEqual([['2027-04-01', '2027-04-02']]);
+    });
+
+    it('counts times, not teachers: two put back onto one time are one', async () => {
+      tx.sharedTeacherMark.findMany.mockResolvedValue([{ teacherId: S }, { teacherId: U }]);
+      tx.$queryRaw.mockResolvedValue([at(S, '10:00', '11:00'), at(U, '10:00', '11:00')]);
+      expect(await askBack([restored(S), restored(U)])).toMatchObject({ restoredElsewhere: { times: 1 } });
     });
 
     it('asks nothing at all when everything put back has ended, and counts a lesson under way', async () => {

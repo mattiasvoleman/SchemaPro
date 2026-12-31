@@ -19,6 +19,8 @@ export interface Standing {
   date: string;
   startsAt: Date;
   endsAt: Date;
+  /** The lesson, where an undo put them back on one: a later step of the same write may take them off it again. */
+  lessonId?: string;
 }
 
 /** A vikarie still to come, and the board's row: a lesson's id, or `passKey`. */
@@ -42,8 +44,9 @@ export interface RestoredElsewhere {
 export const OTHER_SCHOOL_MS = 5_000;
 
 /**
- * The most dates one undo asks about: an absence over a term gives back a hundred. Measured in one statement, against a sibling of 60 classes and with 25 teachers shared: 60 dates 1.7 s, 100 dates 2.6 s, and the limit holds it
- * under two seconds. Times that have ended are dropped first, so the earliest dates left are the nearest ones, and those are the ones asked about.
+ * The most dates one undo asks about: an absence over a term gives back a hundred. Measured in one statement, against a sibling of 60 classes and with 25 teachers shared: 60 dates 1.7 s, 100 dates 2.6 s. In a database
+ * that also held 750 000 lessons of other schools, 60 dates took 3.7 s and 100 took 6.9 s, past the statement's limit of 5 s: the limit on dates keeps the question under it. Times that have ended are dropped first, so
+ * the earliest dates left are the nearest ones, and those are the ones asked about.
  */
 export const RESTORED_DATES_MAX = 60;
 

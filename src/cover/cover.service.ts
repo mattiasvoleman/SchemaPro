@@ -136,6 +136,8 @@ export interface CoverEffects {
   doubleBooked: DoubleBooking[];
   /** Whom an undo put back on a lesson or a pass that goes ahead: asked about at the other school after the commit (`restoredElsewhere`). */
   restored: Standing[];
+  /** Whom a step of this write took off a lesson (`takenOffOf`): one an earlier step of the same write put back is then not asked about. */
+  takenOff: string[];
   /** The notices above were written in the transaction of the decision (`tellWithin`): nothing is left for `afterCommit` but the pass notices and the boards. */
   told?: boolean;
 }
@@ -238,8 +240,14 @@ export const unsaid = (report: NoticeReport): Partial<NoticeReport> => (report.u
 const withElsewhere = <T extends object>(row: T, elsewhere: AlsoElsewhere[] | undefined): T => (elsewhere ? { ...row, elsewhere } : row);
 
 /** Each of the teachers once, to be on the lesson at its time. */
-const standingsOf = (lesson: { date: Date; startsAt: Date; endsAt: Date }, rows: readonly { teacherId: string }[]): Standing[] =>
-  [...new Set(rows.map((row) => row.teacherId))].map((teacherId) => ({ teacherId, date: asDay(lesson.date), startsAt: lesson.startsAt, endsAt: lesson.endsAt }));
+const standingsOf = (lesson: { id: string; date: Date; startsAt: Date; endsAt: Date }, rows: readonly { teacherId: string }[]): Standing[] =>
+  [...new Set(rows.map((row) => row.teacherId))].map((teacherId) => ({ teacherId, lessonId: lesson.id, date: asDay(lesson.date), startsAt: lesson.startsAt, endsAt: lesson.endsAt }));
+
+/** `lessonId teacherId` of everybody who was on the lesson before a step and is not after it. */
+const takenOffOf = (lessonId: string, before: readonly { teacherId: string }[], after: readonly { teacherId: string }[]): string[] => {
+  const stays = new Set(after.map((row) => row.teacherId));
+  return before.filter((row) => !stays.has(row.teacherId)).map((row) => `${lessonId} ${row.teacherId}`);
+};
 
 export interface DoubleBooking {
   lessonId: string;
@@ -306,6 +314,7 @@ export const emptyEffects = (): CoverEffects => ({
   untaught: [],
   doubleBooked: [],
   restored: [],
+  takenOff: [],
 });
 
 /**
@@ -835,6 +844,7 @@ export class CoverService {
     await this.refuseOrSayClashes(tx, lesson, put.map((row) => row.teacherId), restoring, effects);
     /** Those on the pass who stay on it. */
     const remaining = staying.filter((t) => !leaving.includes(t.teacherId));
+    effects.takenOff.push(...takenOffOf(lesson.id, teachers, [...remaining, ...put]));
     // A cancellation removed nobody: reinstated, everybody on the pass is expected again.
     if (lesson.status !== 'CANCELLED' || reinstates) {
       effects.restored.push(...standingsOf(lesson, reinstates ? [...remaining, ...put] : put.filter((row) => !teachers.some((t) => t.teacherId === row.teacherId))));
@@ -911,6 +921,7 @@ export class CoverService {
     const plan = planHeldUndo({ ...args.plan, gone, held });
     const onBefore = new Set(args.plan.teachers.map((t) => t.teacherId));
     const arriving = plan.on.map((row) => row.teacherId).filter((teacherId) => !onBefore.has(teacherId));
+    effects.takenOff.push(...takenOffOf(lesson.id, args.plan.teachers, plan.after));
     await lockTeachers(tx, plan.restoring);
     await this.refuseOrSayClashes(tx, lesson, arriving, new Set(plan.restoring), effects);
     if (lesson.status !== 'CANCELLED' || reinstates) {
@@ -1299,7 +1310,10 @@ export function merge(into: CoverEffects, from: CoverEffects): void {
   into.reassigned.push(...(from.reassigned ?? []));
   into.untaught.push(...(from.untaught ?? []));
   into.doubleBooked.push(...(from.doubleBooked ?? []));
-  into.restored.push(...(from.restored ?? []));
+  // The steps of one write run one after the other: whom this one took off was put back by nobody any more.
+  const off = new Set(from.takenOff ?? []);
+  into.restored = [...into.restored.filter((standing) => !off.has(`${standing.lessonId} ${standing.teacherId}`)), ...(from.restored ?? [])];
+  into.takenOff.push(...(from.takenOff ?? []));
 }
 
 /** One notice per question, whatever number of its lessons the batch decided. */
