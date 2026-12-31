@@ -82,7 +82,7 @@ function renderPage(audience: "teacher" | "admin" = "teacher") {
 beforeEach(() => {
   vi.resetAllMocks();
   get.mockImplementation((path: string) =>
-    Promise.resolve(path.startsWith("/api/v1/coming/warning") ? { warning: null, noLesson: false } : LIST),
+    Promise.resolve(path.startsWith("/api/v1/coming/warning") ? { warning: null, noLesson: false, plannedExams: [] } : LIST),
   );
 });
 
@@ -121,7 +121,7 @@ describe("the Kommande page", () => {
   });
 
   it("sends a new hand-in with what was chosen and typed, and says nothing is missing until it is tried", async () => {
-    post.mockResolvedValue({ task: {}, warning: null, noLesson: false });
+    post.mockResolvedValue({ task: {}, warning: null, noLesson: false, plannedExams: [] });
     const user = userEvent.setup();
     renderPage();
     await user.click(await screen.findByRole("button", { name: "Lägg in" }));
@@ -160,17 +160,19 @@ describe("the Kommande page", () => {
                 items: [{ date: "2026-10-22", kind: "EXAM", subject: "Matematik", group: "7A", title: "Bråk" }],
               },
               noLesson: true,
+              plannedExams: [{ name: "Matteprov", start: "08:00", end: "09:00" }],
             }
           : LIST,
       ),
     );
-    put.mockResolvedValue({ task: {}, warning: null, noLesson: false });
+    put.mockResolvedValue({ task: {}, warning: null, noLesson: false, plannedExams: [] });
     const user = userEvent.setup();
     renderPage();
     await user.click(await screen.findByRole("button", { name: "Ändra Bråk, 7A" }));
     const dialog = await screen.findByRole("dialog", { name: "Ändra prov eller inlämning" });
     expect(await within(dialog).findByText("5 elever får 2 prov eller inlämningar vecka 43")).toBeInTheDocument();
     expect(within(dialog).getByText("Gruppen har ingen lektion i ämnet den dagen. Det går ändå att lägga in.")).toBeInTheDocument();
+    expect(within(dialog).getByText(/^Schemat har redan ett prov för gruppen i ämnet den dagen: Matteprov 08:00–09:00\./)).toBeInTheDocument();
     expect(get).toHaveBeenCalledWith("/api/v1/coming/warning?groupId=g-7a&subjectId=s-ma&date=2026-10-22&taskId=t-1");
     await user.click(within(dialog).getByRole("button", { name: "Spara" }));
     expect(put).toHaveBeenCalledWith("/api/v1/coming/tasks/t-1", {
@@ -184,7 +186,7 @@ describe("the Kommande page", () => {
   });
 
   it("calls a task off after its first day, and offers no removal", async () => {
-    put.mockResolvedValue({ task: {}, warning: null, noLesson: false });
+    put.mockResolvedValue({ task: {}, warning: null, noLesson: false, plannedExams: [] });
     const user = userEvent.setup();
     renderPage();
     await user.click(await screen.findByRole("button", { name: "Ändra Bråk, 7A" }));

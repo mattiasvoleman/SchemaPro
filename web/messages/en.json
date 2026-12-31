@@ -14710,6 +14710,7 @@
     "detailsHint": "For example what the pupils should bring. At most {max, number} characters.",
     "tooLong": "At most {max, number} characters.",
     "noLesson": "The group has no lesson in the subject that day. You can still add it.",
+    "alreadyLaid": "The schedule already has an exam for the group in the subject that day: {exams}. It is already in Coming up, so do not add the same exam again.",
     "warningTitle": "{pupils, plural, one {# pupil gets} other {# pupils get}} {most, number} tests or hand-ins in week {week, number}",
     "warningLimit": "The school's limit is {limit, number} per pupil and week. The week already holds:",
     "save": "Save",

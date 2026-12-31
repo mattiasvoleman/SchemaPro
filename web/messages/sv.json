@@ -14710,6 +14710,7 @@
     "detailsHint": "Till exempel vad eleverna ska ha med sig. Högst {max, number} tecken.",
     "tooLong": "Högst {max, number} tecken.",
     "noLesson": "Gruppen har ingen lektion i ämnet den dagen. Det går ändå att lägga in.",
+    "alreadyLaid": "Schemat har redan ett prov för gruppen i ämnet den dagen: {exams}. Det syns redan i Kommande, så lägg inte in samma prov en gång till.",
     "warningTitle": "{pupils, plural, one {# elev} other {# elever}} får {most, number} prov eller inlämningar vecka {week, number}",
     "warningLimit": "Skolans gräns är {limit, number} per elev och vecka. Det här finns redan den veckan:",
     "save": "Spara",

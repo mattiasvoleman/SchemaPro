@@ -70,6 +70,8 @@ export interface ComingWarning {
 export interface ComingAdvice {
   warning: ComingWarning | null;
   noLesson: boolean;
+  /** The exams already laid in the schedule for the group in the subject that day. */
+  plannedExams: { name: string; start: string; end: string }[];
 }
 
 export interface ComingTask {

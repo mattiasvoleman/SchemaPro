@@ -30,8 +30,8 @@ import { Textarea } from "@/components/ui/textarea";
 /**
  * One test or hand-in, added or changed. Opened from the Kommande page, the lesson page and the klassbok; the two latter load it on the first click.
  *
- * Who may write it is the gateway's answer (403 with a sentence): the opener offers the dialog, it does not decide. The week's warning and the note that the group has no lesson
- * that day are asked while the form is filled in, and stop nothing. A task is removed only the day it was made; after that it is marked as called off.
+ * Who may write it is the gateway's answer (403 with a sentence): the opener offers the dialog, it does not decide. The week's warning, an exam already laid that day and the note
+ * that the group has no lesson then are asked while the form is filled in, and stop nothing. A task is removed only the day it was made; after that it is marked as called off.
  */
 export function ComingTaskDialog({
   draft,
@@ -204,6 +204,11 @@ export function ComingTaskDialog({
           </FormField>
           {/* Mounted before it has anything to say, so that what arrives is announced. */}
           <div role="status" className="space-y-2">
+            {advice.data?.plannedExams?.length ? (
+              <Notice tone="warning" role={null}>
+                {t("alreadyLaid", { exams: advice.data.plannedExams.map((exam) => `${exam.name} ${exam.start}–${exam.end}`).join(", ") })}
+              </Notice>
+            ) : null}
             {advice.data?.warning ? <WarningNotice warning={advice.data.warning} /> : null}
             {advice.data?.noLesson ? <Notice role={null}>{t("noLesson")}</Notice> : null}
           </div>
