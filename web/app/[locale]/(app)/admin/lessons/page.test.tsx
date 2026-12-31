@@ -225,9 +225,22 @@ describe("Dagsplanering", () => {
       renderPage();
       await press(user);
       await waitFor(() => expect(reinstate).toHaveBeenCalledWith("cl-1"));
-      expect(post).toHaveBeenCalledWith("/api/v1/calendar-lessons/standing-stops", { lessonIds: ["cl-1"] }, expect.anything());
+      expect(post).toHaveBeenCalledWith("/api/v1/calendar-lessons/standing-stops?open=1", { lessonIds: ["cl-1"] }, expect.anything());
       expect(screen.queryByRole("dialog")).toBeNull();
       await waitFor(() => expect(toast.success).toHaveBeenCalledWith("Lektionen återinsatt"));
+    });
+
+    it("asks before reinstating a lesson whose teacher is away then, and says so, with nothing else against it", async () => {
+      vi.spyOn(api, "post").mockResolvedValue([{ lessonId: "cl-1", status: "CANCELLED", stops: [], open: true }]);
+      const user = userEvent.setup();
+      renderPage();
+      await press(user);
+      const dialog = await screen.findByRole("dialog");
+      expect(dialog).toHaveAccessibleDescription(/Klassen och vårdnadshavarna får besked så snart lektionen återinsätts.*Läraren är frånvarande då, så lektionen blir ett öppet pass/);
+      expect(dialog).not.toHaveTextContent("Något står emot");
+      expect(reinstate).not.toHaveBeenCalled();
+      await user.click(within(dialog).getByRole("button", { name: "Återinsätt ändå" }));
+      await waitFor(() => expect(reinstate).toHaveBeenCalledWith("cl-1"));
     });
 
     it("asks once and writes once however often Återinsätt is pressed while it waits", async () => {

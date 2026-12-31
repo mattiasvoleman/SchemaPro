@@ -1218,3 +1218,48 @@ describe("propagateTemplateChange, 'publish' with the rows read ahead", () => {
     expect(result.lostDayOperations).toEqual([expect.objectContaining({ calendarLessonId: 'r1', lessonLog: true })]);
   });
 });
+
+describe("propagateTemplateChange, 'publish': a pass moved from a day that has passed, when the change itself puts nobody on it (F9)", () => {
+  // The pass was left with the teacher its own day had. The lesson's teacher has changed since, and only the room changes now.
+  const standing = { id: 'master', dayOfWeek: 2, teacherId: 'teacher-since', roomId: OLD_ROOM };
+  const pass: AheadRow = {
+    id: 'waiting',
+    date: day('2096-10-11'),
+    startsAt: new Date('2096-10-11T07:00:00.000Z'),
+    endsAt: new Date('2096-10-11T08:00:00.000Z'),
+    roomId: OLD_ROOM,
+    note: null,
+    movedFromDate: day('2020-01-07'),
+    movedFromStartsAt: new Date('2020-01-07T09:00:00.000Z'),
+    movedFromEndsAt: new Date('2020-01-07T10:00:00.000Z'),
+    movedFromRoomId: OLD_ROOM,
+    teachers: [{ teacherId: OLD_TEACHER, role: 'LEAD' }],
+    _count: { lessonLogs: 0 },
+    reconcilable: true,
+  };
+  const writtenOn = async (keptOff: boolean) => {
+    const tx = createTxMock();
+    tx.$queryRaw.mockImplementation(async (query: Raw) =>
+      isKeptOffRead(query) && keptOff ? [{ lessonId: 'waiting', teacherId: 'teacher-since', decision: 'CANCELLED', staffed: true }] : (holdAnswer(query) ?? []),
+    );
+    await propagateTemplateChange(tx as unknown as PrismaClient, standing, { ...after, dayOfWeek: 2, teacherId: 'teacher-since' }, {
+      timezone: 'Europe/Stockholm',
+      schoolId: 'school',
+      mode: 'publish',
+      range: { from: '2096-10-08', to: '2096-10-31' },
+      landing: landing(),
+      now: new Date('2096-10-08T00:00:00.000Z'),
+      ahead: [pass],
+      originOf: async () => new Map([['waiting', { teacherId: OLD_TEACHER, coTeacherId: null, roomId: OLD_ROOM }]]),
+    });
+    return statementsLike(tx, /INSERT INTO "CalendarLessonTeachers"/).flatMap((query) => query.values.flat());
+  };
+
+  it("gives it the lesson's teacher of today", async () => {
+    expect(await writtenOn(false)).toContain('teacher-since');
+  });
+
+  it("does not put back a teacher a day's decision keeps off it", async () => {
+    expect(await writtenOn(true)).not.toContain('teacher-since');
+  });
+});

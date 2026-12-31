@@ -569,6 +569,7 @@
     "reinstate": {
       "title": "Återinsätta {lesson}, {day}?",
       "body": "Något står emot lektionen där den ligger. Klassen och vårdnadshavarna får besked så snart den återinsätts.",
+      "bodyOpen": "Klassen och vårdnadshavarna får besked så snart lektionen återinsätts.",
       "confirm": "Återinsätt ändå",
       "said": "Lektionen är återinsatt och krockar",
       "saidMany": "{count, plural, one {# återinsatt lektion krockar} other {# återinsatta lektioner krockar}}",
