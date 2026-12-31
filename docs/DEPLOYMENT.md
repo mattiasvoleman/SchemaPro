@@ -9871,3 +9871,23 @@ Revert both. Moved lessons keep their new hours and their `movedFrom*` columns, 
 ### 66.4 Tests
 
 `scripts/test/probe-dagsflytt.ts`, through the service and a real database, in the `rls` job: what the move keeps, two moves and back, a cancellation and a vikarie in between, the template changed or removed, two writes at once, every stop (also the huvudman's other school) and every refusal, the rules that are passed, a new publication and a restore, and what stands against a moved lesson where it is after a change of the grundschema. `src/calendar/day-move-rules.spec.ts`, `day-move.service.spec.ts`, the routes in `test/scheduling.e2e-spec.ts`, and the web's dialog and page tests.
+
+## 67. Coming tests and homework (U1, PR 1)
+
+### 67.1 What it is
+
+A teacher says when a test or a hand-in is, and the pupil and the guardian see it ahead. New: the table `ComingTasks` (a group, a subject, a date, a title, optional details), the school's weekly limit for the warning (`ComingTaskSettings`, 3 when the school has said nothing, off when it is empty), and a date on the lesson log's homework (`LessonLogs.homeworkDueDate`). Staff read and write at `/api/v1/coming`, families read at `/api/v1/family/coming`. No page shows any of it yet.
+
+A guardian is shown nothing of a pupil of age here. The schedule, the homework line of a week, attendance and absence reports are as before.
+
+### 67.2 Migrate before merging
+
+`20270419090000_kommande_prov_och_inlamningar`. Run it **before** the pull request is merged: the new API reads the new column on every lesson-log page. The API before it reads none of the new things and writes `LessonLogs` without the column, so it works unchanged in between.
+
+- It locks `Schools`, `StudentGroups`, `Subjects`, `Users` and `LessonLogs` at once, or none of them, and gives up after 30 s with nothing changed. Run it again if it says so.
+- The new CHECK on `LessonLogs` reads the whole table while the lock is held. Count its rows first (`SELECT count(*) FROM "LessonLogs"`).
+- The index over the homework dates is partial and built inside the migration.
+
+### 67.3 Rollback
+
+Revert the deploy. The tables, the column and the functions stay and nothing older reads them.

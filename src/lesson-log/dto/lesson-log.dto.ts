@@ -21,6 +21,11 @@ export const NOTE_MAX = 2000;
  * both empty removes the log. The service trims, and refuses a topic over
  * more than one line.
  *
+ * `homeworkDueDate` (Kommande) is the one field an absent value keeps: a page
+ * open since before the field must not clear a date. null removes it, and it
+ * goes with the homework text. The service asks that the day exists and is not
+ * before the lesson's.
+ *
  * `basis` is the log the form was looking at: its `updatedAt`, or null when
  * there was none. A log another writer has changed since is refused (409
  * LESSON_LOG_STALE) instead of being overwritten; absent, nothing is checked.
@@ -35,6 +40,11 @@ export class PutLessonLogDto {
   @IsString({ message: 'homework: text.' })
   @MaxLength(HOMEWORK_MAX, { message: `homework: högst ${HOMEWORK_MAX} tecken.` })
   homework?: string | null;
+
+  @ValidateIf((_, value) => value !== null && value !== undefined)
+  @IsString({ message: 'homeworkDueDate: ett datum ÅÅÅÅ-MM-DD, eller null.' })
+  @Matches(ISO_DATE, { message: 'homeworkDueDate: ett datum ÅÅÅÅ-MM-DD, eller null.' })
+  homeworkDueDate?: string | null;
 
   @ValidateIf((_, value) => value !== null && value !== undefined)
   @IsString({ message: 'basis: när loggen ändrades senast, eller null.' })

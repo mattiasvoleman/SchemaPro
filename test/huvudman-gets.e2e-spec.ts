@@ -148,6 +148,9 @@ maybe("Huvudman: every GET a läsare reaches, as the huvudman's reader (a real d
     // The query each route needs, where it needs one.
     const needs: Readonly<Record<string, string>> = {
       '/api/v1/family/schedule': `?studentId=${pupil}&week=${from}`,
+      '/api/v1/family/coming': `?studentId=${pupil}`,
+      '/api/v1/coming': `?from=${from}&to=${to}`,
+      '/api/v1/coming/warning': `?groupId=${classGroup}&subjectId=${await first('Subjects')}&date=${from}`,
       '/api/v1/guardian-links': `?studentId=${pupil}`,
       '/api/v1/attendance/summary': `?since=${from}`,
       '/api/v1/staffing/delivered': `?academicYearId=${year}&from=${from}&to=${to}`,

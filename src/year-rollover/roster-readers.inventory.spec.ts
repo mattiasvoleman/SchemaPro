@@ -129,7 +129,7 @@ const CLASSIFIED: Record<string, { basis: Basis; why: string }> = {
   },
   'src/family/family-schedule.service.ts': {
     basis: 'CURRENT',
-    why: 'one child’s published week for the family: the child’s own row and teaching groups as they are; the home class only on dates its class history (ENROLLED) names',
+    why: 'one child’s published week for the family, and whose lesson a homework of Kommande is (family-coming.service.ts asks here): the child’s own row and teaching groups as they are; the home class only on dates its class history (ENROLLED) names',
   },
   'src/crisis/crisis.service.ts': {
     basis: 'CURRENT',
@@ -160,7 +160,7 @@ const ENROLLED: Record<string, string> = {
   'src/timplan/timplan-stage.service.ts':
     'stage totals: the active year’s pupils (their open segments) and every year they sat in, window by window; no roster basis is asked',
   'src/family/family-schedule.service.ts':
-    'one child’s segments over one week: a lesson matched only through the home class is shown on the days the history names that class',
+    'one child’s segments over one week, and over the lessons behind the homework of Kommande: a lesson matched only through the home class is theirs on the days the history names that class',
   'src/family/school-days.ts':
     'one pupil’s segments over one leave request: the årskurs of each day, so a lov or studiedag for that årskurs gets no absence (app.leave_school_days, its SQL twin, reads the same)',
   'src/integration/ss12000-v2/slice.ts':

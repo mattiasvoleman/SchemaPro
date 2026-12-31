@@ -71,6 +71,7 @@ import { HuvudmanModule } from './huvudman/huvudman.module';
 import { SitesModule } from './sites/sites.module';
 import { SharingModule } from './sharing/sharing.module';
 import { LessonLogModule } from './lesson-log/lesson-log.module';
+import { ComingModule } from './coming/coming.module';
 import { SupervisionModule } from './supervision/supervision.module';
 import { SignInModule } from './sign-in/sign-in.module';
 import { CalendarFeedModule } from './calendar-feed/calendar-feed.module';
@@ -195,6 +196,7 @@ import type { ThrottleConfig } from './config/configuration';
     SitesModule,
     SharingModule,
     LessonLogModule,
+    ComingModule,
     SupervisionModule,
     SignInModule,
     CalendarFeedModule,

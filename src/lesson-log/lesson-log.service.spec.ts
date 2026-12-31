@@ -99,7 +99,7 @@ describe('LessonLogService', () => {
         },
         role: 'REGULAR',
         may: { writeLog: true, readNote: true, writeNote: true },
-        log: { topic: 'Bråk', homework: 'Uppgift 4.1', writtenBy: 'Anna Lind', updatedAt: EDITED.toISOString() },
+        log: { topic: 'Bråk', homework: 'Uppgift 4.1', homeworkDueDate: null, writtenBy: 'Anna Lind', updatedAt: EDITED.toISOString() },
         note: { body: 'Planeringen ligger i lärplattformen.', writtenBy: null, updatedAt: EDITED.toISOString() },
       });
       // Nothing about a person is read: no läslogg row.
@@ -190,10 +190,10 @@ describe('LessonLogService', () => {
       tx.lessonLog.create.mockResolvedValue({ topic: 'Bråk', homework: 'Rad ett\nrad två', updatedAt: EDITED, writtenBy: { firstName: 'Anna', lastName: 'Lind' } });
       const result = await service.putLog(LESSON, { topic: '  Bråk ', homework: '\r\nRad ett\r\nrad två  \n', basis: null }, teacher);
       expect(tx.lessonLog.create).toHaveBeenCalledWith({
-        data: { schoolId: SCHOOL, calendarLessonId: LESSON, topic: 'Bråk', homework: 'Rad ett\nrad två' },
+        data: { schoolId: SCHOOL, calendarLessonId: LESSON, topic: 'Bråk', homework: 'Rad ett\nrad två', homeworkDueDate: null },
         select: expect.any(Object),
       });
-      expect(result.log).toEqual({ topic: 'Bråk', homework: 'Rad ett\nrad två', writtenBy: 'Anna Lind', updatedAt: EDITED.toISOString() });
+      expect(result.log).toEqual({ topic: 'Bråk', homework: 'Rad ett\nrad två', homeworkDueDate: null, writtenBy: 'Anna Lind', updatedAt: EDITED.toISOString() });
       const lock = tx.$executeRaw.mock.calls.findIndex(([statement]) => sqlOf(statement).includes('pg_advisory_xact_lock'));
       expect(lock).toBeGreaterThanOrEqual(0);
       expect(tx.$executeRaw.mock.calls[lock]![0].values).toEqual([`LessonLog:log:${LESSON}`]);
@@ -205,9 +205,41 @@ describe('LessonLogService', () => {
       await service.putLog(LESSON, { homework: 'Läs s. 12', basis: EDITED.toISOString() }, teacher);
       expect(tx.lessonLog.update).toHaveBeenCalledWith({
         where: { id: 'log' },
-        data: { topic: null, homework: 'Läs s. 12' },
+        data: { topic: null, homework: 'Läs s. 12', homeworkDueDate: null },
         select: expect.any(Object),
       });
+    });
+
+    it('keeps the homework date a request does not name, takes it off with null, and with the homework text', async () => {
+      const due = new Date('2030-01-15T00:00:00.000Z');
+      tx.calendarLesson.findUnique.mockResolvedValue({ id: LESSON, date: new Date('2030-01-10T00:00:00.000Z') });
+      tx.lessonLog.findUnique.mockResolvedValue({ id: 'log', updatedAt: EDITED, homeworkDueDate: due });
+      tx.lessonLog.update.mockResolvedValue({ topic: 'x', homework: 'Läs', homeworkDueDate: due, updatedAt: EDITED, writtenBy: null });
+      const written = () => (tx.lessonLog.update.mock.calls.at(-1)![0] as { data: unknown }).data;
+      const kept = await service.putLog(LESSON, { topic: 'x', homework: 'Läs' }, teacher);
+      expect(written()).toEqual({ topic: 'x', homework: 'Läs', homeworkDueDate: due });
+      expect(kept.log?.homeworkDueDate).toBe('2030-01-15');
+      await service.putLog(LESSON, { topic: 'x', homework: 'Läs', homeworkDueDate: null }, teacher);
+      expect(written()).toEqual({ topic: 'x', homework: 'Läs', homeworkDueDate: null });
+      await service.putLog(LESSON, { topic: 'x' }, teacher);
+      expect(written()).toEqual({ topic: 'x', homework: null, homeworkDueDate: null });
+      await service.putLog(LESSON, { homework: 'Läs', homeworkDueDate: '2030-01-10' }, teacher);
+      expect(written()).toEqual({ topic: null, homework: 'Läs', homeworkDueDate: new Date('2030-01-10T00:00:00.000Z') });
+    });
+
+    it('refuses a homework date that does not exist, has no homework, or is before the lesson', async () => {
+      tx.calendarLesson.findUnique.mockResolvedValue({ id: LESSON, date: new Date('2030-01-10T00:00:00.000Z') });
+      await expect(service.putLog(LESSON, { homework: 'Läs', homeworkDueDate: '2030-02-30' }, teacher)).rejects.toMatchObject({
+        response: { code: 'LESSON_LOG_DUE_INVALID' },
+      });
+      await expect(service.putLog(LESSON, { topic: 'x', homeworkDueDate: '2030-01-15' }, teacher)).rejects.toMatchObject({
+        response: { code: 'LESSON_LOG_DUE_WITHOUT_HOMEWORK' },
+      });
+      await expect(service.putLog(LESSON, { homework: 'Läs', homeworkDueDate: '2030-01-09' }, teacher)).rejects.toMatchObject({
+        response: { code: 'LESSON_LOG_DUE_BEFORE_LESSON', params: { date: '2030-01-10' } },
+      });
+      expect(tx.lessonLog.create).not.toHaveBeenCalled();
+      expect(tx.lessonLog.update).not.toHaveBeenCalled();
     });
 
     it('removes it when both fields are empty, and writes nothing when there was none', async () => {

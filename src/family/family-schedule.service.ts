@@ -122,7 +122,7 @@ const ISO_DATE = /^\d{4}-\d{2}-\d{2}$/;
 export const WEEK_OUT_OF_RANGE = 'WEEK_OUT_OF_RANGE';
 
 /** One answer for every pupil the caller may not see: unknown, another family's, another school's, inactive, not a pupil. */
-function studentNotFound(): NotFoundException {
+export function studentNotFound(): NotFoundException {
   return new NotFoundException({ message: 'Eleven finns inte.', code: STUDENT_NOT_FOUND });
 }
 
@@ -144,6 +144,166 @@ export function isoWeekLabel(monday: string): string {
 /** HH:MM of an instant on the school's clock. */
 export function schoolClock(instant: Date, timezone: string): string {
   return new Intl.DateTimeFormat('en-GB', { timeZone: timezone, hour: '2-digit', minute: '2-digit', hourCycle: 'h23' }).format(instant);
+}
+
+/** The child as far as which lessons and which groups are theirs. */
+export interface ChildFacts {
+  home: string | null;
+  teaching: string[];
+  /** Home class and teaching groups. */
+  groups: string[];
+  replacements: ReturnType<typeof replacementsOf>;
+  childGroupById: Map<string, { id: string; replacesSubjectId: string | null; academicYearId: string; kind: string; halfOfId: string | null }>;
+  yearOf: Map<string, string>;
+}
+
+/**
+ * Ersättande grupper: the child's replacing groups take them off the class's lessons in their subject, of their läsår (common/replacing-groups.ts). The child's groups, read through
+ * student_groups_guardian_select for a guardian (20261211090000), say which replace a subject, the läsår of each, and which are teaching groups that keep the child on their own lessons
+ * (keptByOf). A child in no teaching group asks nothing.
+ */
+export async function childFacts(tx: PrismaClient, child: { id: string; studentGroupId: string | null }): Promise<ChildFacts> {
+  const home = child.studentGroupId;
+  const teaching = (await tx.studentGroupMember.findMany({ where: { studentId: child.id }, select: { studentGroupId: true } })).map(
+    (row) => row.studentGroupId,
+  );
+  const groups = [...new Set([...(home ? [home] : []), ...teaching])];
+  const childGroups =
+    teaching.length === 0
+      ? []
+      : ((await tx.studentGroup.findMany({
+          where: { id: { in: groups } },
+          select: { id: true, replacesSubjectId: true, academicYearId: true, kind: true, halfOfId: true },
+        })) ?? []);
+  const yearOf = yearsOf(childGroups);
+  return {
+    home,
+    teaching,
+    groups,
+    replacements: replacementsOf(teaching, replacedSubjectOf(childGroups), yearOf),
+    childGroupById: new Map(childGroups.map((group) => [group.id, group])),
+    yearOf,
+  };
+}
+
+/**
+ * The child's own lessons among those `where` finds, dated within [from, to]: the per-child split, the class history, the replacing groups and the day's moves. The one answer to "is this
+ * lesson this child's", for the week and for Kommande's homework.
+ */
+export async function childLessonsAmong(
+  tx: PrismaClient,
+  childId: string,
+  facts: ChildFacts,
+  from: string,
+  to: string,
+  where: Prisma.CalendarLessonWhereInput,
+) {
+  const { home, teaching, groups, replacements, childGroupById, yearOf } = facts;
+  const homeDays = await homeClassDays(tx, childId, home, from, to);
+  // A lesson's läsår is its own group's, as the database's readers take it. A guardian reads only the child's groups, so a lesson the child reaches as an extra group (7B's svenska with 7A
+  // added) takes the läsår its date lies in instead: a lesson is published within its group's läsår, so the two agree. Where two läsår overlap on the date, the one of the child's group on
+  // the lesson decides, else the earlier start (and then the id), so the answer never depends on the read's order. Read only when a replacing group exists.
+  const years =
+    replacements.length === 0
+      ? []
+      : ((await tx.academicYear.findMany({
+          where: { startDate: { lte: dayDate(to) }, endDate: { gte: dayDate(from) } },
+          select: { id: true, startDate: true, endDate: true },
+          orderBy: [{ startDate: 'asc' }, { id: 'asc' }],
+        })) ?? []);
+  const yearOfDate = (date: string, groupIds: readonly string[]): string | undefined => {
+    const holding = years.filter((year) => asDay(year.startDate) <= date && date <= asDay(year.endDate));
+    if (holding.length <= 1) return holding[0]?.id;
+    const childs = new Set(groupIds.map((id) => yearOf.get(id)).filter((year): year is string => year !== undefined));
+    return (holding.find((year) => childs.has(year.id)) ?? holding[0])!.id;
+  };
+
+  const rows =
+    (await tx.calendarLesson.findMany({
+      where: {
+        ...where,
+        status: { in: [...SHOWN_STATUSES] },
+        OR: [
+          ...(groups.length > 0 ? [{ studentGroupId: { in: groups } }, { extraGroups: { some: { studentGroupId: { in: groups } } } }] : []),
+          { participants: { some: { studentId: childId } } },
+        ],
+      },
+      select: {
+        id: true,
+        date: true,
+        startsAt: true,
+        endsAt: true,
+        status: true,
+        subjectId: true,
+        studentGroupId: true,
+        subject: { select: { name: true, color: true } },
+        room: { select: { name: true } },
+        extraGroups: { select: { studentGroupId: true } },
+        participants: { where: { studentId: childId }, select: { studentId: true } },
+      },
+      orderBy: [{ startsAt: 'asc' }, { endsAt: 'asc' }, { id: 'asc' }],
+    })) ?? [];
+
+  // Elevens lektion för dagen: the lessons the child was moved off for a day are not theirs that day, and those they were moved to are. The guardian's arm on the lessons is per guardian and
+  // knows nothing of the move (calendar_lessons_guardian_select), so the move is read here, through the guardian's own arm on LessonPupilMoves.
+  const rowIds = rows.map((row) => row.id);
+  const moves =
+    rowIds.length === 0
+      ? []
+      : ((await tx.lessonPupilMove.findMany({
+          where: { studentId: childId, OR: [{ fromLessonId: { in: rowIds } }, { toLessonId: { in: rowIds } }] },
+          select: { fromLessonId: true, toLessonId: true },
+        })) ?? []);
+  const movedOff = new Set(moves.map((move) => move.fromLessonId));
+  const movedHere = new Set(moves.map((move) => move.toLessonId));
+
+  const teachingSet = new Set(teaching);
+  const own = rows.filter((row) => {
+    if (movedOff.has(row.id)) return false;
+    if (movedHere.has(row.id)) return true;
+    const date = asDay(row.date);
+    const named = row.participants.length > 0;
+    const viaTeaching = teachingSet.has(row.studentGroupId) || row.extraGroups.some((x) => teachingSet.has(x.studentGroupId));
+    const viaHome = home !== null && (row.studentGroupId === home || row.extraGroups.some((x) => x.studentGroupId === home));
+    if (named) return true;
+    if (!viaTeaching && !(viaHome && homeDays.has(date))) return false;
+    if (replacements.length === 0) return true;
+    const groupIds = [row.studentGroupId, ...row.extraGroups.map((x) => x.studentGroupId)];
+    const year = yearOf.get(row.studentGroupId) ?? yearOfDate(date, groupIds);
+    // A läsår it cannot tell takes nobody off: no answer beats last year's.
+    if (year === undefined) return true;
+    const keptBy = keptByOf(childGroupById.get(row.studentGroupId));
+    return !leavesLesson(
+      replacements,
+      { subjectId: row.subjectId, groupIds, academicYearId: year, ...(keptBy === undefined ? {} : { keptBy }) },
+      false,
+      teaching,
+    );
+  });
+  return { rows: own, movedHere, homeDays };
+}
+
+/**
+ * The dates of [from, to] on which the child's home class was `home`, according to the enrollment segments ([validFrom, validTo), validTo null open). A date no segment covers is not one:
+ * before a pupil's first segment, the class's lessons were not theirs.
+ */
+async function homeClassDays(tx: PrismaClient, studentId: string, home: string | null, from: string, to: string): Promise<Set<string>> {
+  const days = new Set<string>();
+  if (!home) return days;
+  const segments =
+    (await tx.studentEnrollment.findMany({
+      where: {
+        studentId,
+        studentGroupId: home,
+        validFrom: { lte: dayDate(to) },
+        OR: [{ validTo: null }, { validTo: { gt: dayDate(from) } }],
+      },
+      select: { validFrom: true, validTo: true },
+    })) ?? [];
+  for (let day = from; day <= to; day = shiftDay(day, 1)) {
+    if (segments.some((s) => asDay(s.validFrom) <= day && (s.validTo === null || day < asDay(s.validTo)))) days.add(day);
+  }
+  return days;
 }
 
 @Injectable()
@@ -187,119 +347,11 @@ export class FamilyScheduleService {
         };
       }
 
-      const home = child.studentGroupId;
-      const teaching = (
-        await tx.studentGroupMember.findMany({ where: { studentId: child.id }, select: { studentGroupId: true } })
-      ).map((row) => row.studentGroupId);
-      const groups = [...new Set([...(home ? [home] : []), ...teaching])];
-      const homeDays = await this.homeClassDays(tx, child.id, home, from, to);
-      // Ersättande grupper: the child's replacing groups take them off the
-      // class's lessons in their subject, of their läsår
-      // (common/replacing-groups.ts). The child's groups, read through
-      // student_groups_guardian_select for a guardian (20261211090000), say
-      // which replace a subject, the läsår of each, and which are teaching
-      // groups that keep the child on their own lessons (keptByOf). A child
-      // in no teaching group asks nothing.
-      const childGroups =
-        teaching.length === 0
-          ? []
-          : ((await tx.studentGroup.findMany({
-              where: { id: { in: groups } },
-              select: { id: true, replacesSubjectId: true, academicYearId: true, kind: true, halfOfId: true },
-            })) ?? []);
-      const yearOf = yearsOf(childGroups);
-      const childGroupById = new Map(childGroups.map((group) => [group.id, group]));
-      const replacements = replacementsOf(teaching, replacedSubjectOf(childGroups), yearOf);
-      // A lesson's läsår is its own group's, as the database's readers take
-      // it. A guardian reads only the child's groups, so a lesson the child
-      // reaches as an extra group (7B's svenska with 7A added) takes the läsår
-      // its date lies in instead: a lesson is published within its group's
-      // läsår, so the two agree. Where two läsår overlap on the date, the one
-      // of the child's group on the lesson decides, else the earlier start
-      // (and then the id), so the answer never depends on the read's order.
-      // Read only when a replacing group exists.
-      const years =
-        replacements.length === 0
-          ? []
-          : ((await tx.academicYear.findMany({
-              where: { startDate: { lte: dayDate(to) }, endDate: { gte: dayDate(from) } },
-              select: { id: true, startDate: true, endDate: true },
-              orderBy: [{ startDate: 'asc' }, { id: 'asc' }],
-            })) ?? []);
-      const yearOfDate = (date: string, groupIds: readonly string[]): string | undefined => {
-        const holding = years.filter((year) => asDay(year.startDate) <= date && date <= asDay(year.endDate));
-        if (holding.length <= 1) return holding[0]?.id;
-        const childs = new Set(groupIds.map((id) => yearOf.get(id)).filter((year): year is string => year !== undefined));
-        return (holding.find((year) => childs.has(year.id)) ?? holding[0])!.id;
-      };
-
-      const rows =
-        (await tx.calendarLesson.findMany({
-          where: {
-            schoolId,
-            date: { gte: dayDate(from), lte: dayDate(to) },
-            status: { in: [...SHOWN_STATUSES] },
-            OR: [
-              ...(groups.length > 0
-                ? [{ studentGroupId: { in: groups } }, { extraGroups: { some: { studentGroupId: { in: groups } } } }]
-                : []),
-              { participants: { some: { studentId: child.id } } },
-            ],
-          },
-          select: {
-            id: true,
-            date: true,
-            startsAt: true,
-            endsAt: true,
-            status: true,
-            subjectId: true,
-            studentGroupId: true,
-            subject: { select: { name: true, color: true } },
-            room: { select: { name: true } },
-            extraGroups: { select: { studentGroupId: true } },
-            participants: { where: { studentId: child.id }, select: { studentId: true } },
-          },
-          orderBy: [{ startsAt: 'asc' }, { endsAt: 'asc' }, { id: 'asc' }],
-        })) ?? [];
-
-      // Elevens lektion för dagen: the lessons the child was moved off for a day are not theirs that day, and
-      // those they were moved to are. The guardian's arm on the lessons is per guardian and knows nothing of
-      // the move (calendar_lessons_guardian_select), so the move is read here, through the guardian's own
-      // arm on LessonPupilMoves.
-      const rowIds = rows.map((row) => row.id);
-      const moves =
-        rowIds.length === 0
-          ? []
-          : ((await tx.lessonPupilMove.findMany({
-              where: { studentId: child.id, OR: [{ fromLessonId: { in: rowIds } }, { toLessonId: { in: rowIds } }] },
-              select: { fromLessonId: true, toLessonId: true },
-            })) ?? []);
-      const movedOff = new Set(moves.map((move) => move.fromLessonId));
-      const movedHere = new Set(moves.map((move) => move.toLessonId));
-
-      const teachingSet = new Set(teaching);
-      const lessons = rows.filter((row) => {
-        if (movedOff.has(row.id)) return false;
-        if (movedHere.has(row.id)) return true;
-        const date = asDay(row.date);
-        const named = row.participants.length > 0;
-        const viaTeaching =
-          teachingSet.has(row.studentGroupId) || row.extraGroups.some((x) => teachingSet.has(x.studentGroupId));
-        const viaHome = home !== null && (row.studentGroupId === home || row.extraGroups.some((x) => x.studentGroupId === home));
-        if (named) return true;
-        if (!viaTeaching && !(viaHome && homeDays.has(date))) return false;
-        if (replacements.length === 0) return true;
-        const groupIds = [row.studentGroupId, ...row.extraGroups.map((x) => x.studentGroupId)];
-        const year = yearOf.get(row.studentGroupId) ?? yearOfDate(date, groupIds);
-        // A läsår it cannot tell takes nobody off: no answer beats last year's.
-        if (year === undefined) return true;
-        const keptBy = keptByOf(childGroupById.get(row.studentGroupId));
-        return !leavesLesson(
-          replacements,
-          { subjectId: row.subjectId, groupIds, academicYearId: year, ...(keptBy === undefined ? {} : { keptBy }) },
-          false,
-          teaching,
-        );
+      const facts = await childFacts(tx, child);
+      const { home } = facts;
+      const { rows: lessons, movedHere, homeDays } = await childLessonsAmong(tx, child.id, facts, from, to, {
+        schoolId,
+        date: { gte: dayDate(from), lte: dayDate(to) },
       });
 
       const staff = await this.staff(
@@ -422,37 +474,6 @@ export class FamilyScheduleService {
     const yearsLast = yearEnd === null ? null : isoWeekOf(yearEnd).from;
     const latest = yearsLast === null ? null : yearsLast < thisWeek ? thisWeek : yearsLast;
     return { bounds: { earliest, latest }, pastYear };
-  }
-
-  /**
-   * The dates of [from, to] on which the child's home class was `home`,
-   * according to the enrollment segments ([validFrom, validTo), validTo null
-   * open). A date no segment covers is not one: before a pupil's first
-   * segment, the class's lessons were not theirs.
-   */
-  private async homeClassDays(
-    tx: PrismaClient,
-    studentId: string,
-    home: string | null,
-    from: string,
-    to: string,
-  ): Promise<Set<string>> {
-    const days = new Set<string>();
-    if (!home) return days;
-    const segments =
-      (await tx.studentEnrollment.findMany({
-        where: {
-          studentId,
-          studentGroupId: home,
-          validFrom: { lte: dayDate(to) },
-          OR: [{ validTo: null }, { validTo: { gt: dayDate(from) } }],
-        },
-        select: { validFrom: true, validTo: true },
-      })) ?? [];
-    for (let day = from; day <= to; day = shiftDay(day, 1)) {
-      if (segments.some((s) => asDay(s.validFrom) <= day && (s.validTo === null || day < asDay(s.validTo)))) days.add(day);
-    }
-    return days;
   }
 
   /**

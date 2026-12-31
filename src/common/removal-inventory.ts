@@ -98,7 +98,8 @@ export type GroupKeyKind =
   | 'mentorDuties'
   | 'consentLists'
   | 'enrolments'
-  | 'classTeacher';
+  | 'classTeacher'
+  | 'comingTasks';
 
 /** Every key to StudentGroups. Each is counted, but the class's monthly sums, which no administrator reads row by row. */
 export const GROUP_KEYS: readonly InventoryKey<GroupKeyKind>[] = [
@@ -133,6 +134,8 @@ export const GROUP_KEYS: readonly InventoryKey<GroupKeyKind>[] = [
   key('ClassTeacherAppointments', ['studentGroupId', 'academicYearId', 'schoolId'], 'CASCADE', { counted: 'classTeacher' }),
   key('ClassTeacherOpenTimes', ['studentGroupId', 'academicYearId', 'schoolId'], 'CASCADE', { counted: 'classTeacher' }),
   key('ClassTeacherChanges', ['studentGroupId', 'academicYearId', 'schoolId'], 'CASCADE', { counted: 'classTeacher' }),
+  // Kommande (20270419090000): the group's tests and hand-ins go with it.
+  key('ComingTasks', ['studentGroupId', 'academicYearId', 'schoolId'], 'CASCADE', { counted: 'comingTasks' }),
 ];
 
 /** The consequences a pupil delete counts by key (StudentRemovalConsequences adds the rest). */
@@ -281,6 +284,8 @@ export const STUDENT_KEYS: readonly InventoryKey<StudentKeyKind>[] = [
   key('LeaveDelegationDecisions', ['decidedById', 'schoolId'], 'SET NULL', kept),
   key('AttendanceSharingDecisions', ['decidedById', 'schoolId'], 'SET NULL', kept),
   key('LessonLogs', ['writtenById', 'schoolId'], 'SET NULL', kept),
+  key('ComingTasks', ['createdById', 'schoolId'], 'SET NULL', kept),
+  key('ComingTasks', ['updatedById', 'schoolId'], 'SET NULL', kept),
   key('TeachingRequirementShares', ['teacherId', 'schoolId'], 'SET NULL', kept),
   // Förlägg delade lektioner (20270208090000): the lesson a school placed on a post that shares its lessons is its teacher's, and
   // stays, unstaffed, when the person goes (the post's and the share's own keys do the same): the row keeps its day, time and room.

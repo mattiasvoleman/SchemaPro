@@ -20541,6 +20541,8 @@ INSERT INTO area_gates (tbl, ins, upd, del, rd) VALUES
   ('ClassTeacherChanges', '{}', '{PUBLICERING}', '{PUBLICERING}', '{}'),
   ('ClassTeacherOpenTimes', '{SCHEMALAGGNING}', '{SCHEMALAGGNING}', '{SCHEMALAGGNING}', '{}'),
   ('ClassTeacherSettings', '{PUBLICERING}', '{PUBLICERING}', '{}', '{}'),
+  ('ComingTaskSettings', '{DECIDES}', '{DECIDES}', '{}', '{}'),
+  ('ComingTasks', '{DRIFT}', '{DRIFT}', '{DRIFT}', '{}'),
   ('ConsentAsks', '{DRIFT}', '{}', '{}', '{}'),
   ('ConsentEntries', '{DRIFT}', '{}', '{}', '{}'),
   ('ConsentLists', '{DRIFT}', '{}', '{}', '{}'),
@@ -73082,5 +73084,223 @@ BEGIN
     (SELECT ("finishedAt" = now())::text FROM "TeacherHandovers" WHERE id = (ids ->> 'm6_attempt_three_hours_and_a_microsecond')::uuid), 'true');
   PERFORM pg_temp.vo_expect('618 a second call changes nothing', pg_temp.th_sweep()::text, '0');
   RAISE NOTICE 'th 618: % checks', current_setting('vo.checks');
+END $$;
+ROLLBACK;
+
+-- ---------------------------------------------------------------------------
+-- Section 630: Kommande (20270419090000): who reads a task and who writes it.
+--
+-- In the matrix school, on a year of its own that the section rolls back:
+--   * a pupil reads the tasks of their class, half and groups, and none of the
+--     class's in a subject a replacing group keeps them from; a pupil who
+--     changed class reads the new one's;
+--   * a guardian reads through a child who is not of age, and nothing through
+--     a child of age alone. Beside a minor in the same class the rows are
+--     there for the minor: the gateway lists them for that child only;
+--   * the klasslärare, the post's teacher and a teacher of a coming lesson
+--     write (also of a class that shares the lesson); a teacher without it,
+--     the substitute, and one whose lessons are all past do not;
+--   * an administrator who does not write DRIFT, and another school, are
+--     refused; a removed writer leaves the two columns empty, unstamped.
+-- ---------------------------------------------------------------------------
+
+BEGIN;
+SELECT set_config('vo.checks', '0', true);
+CREATE FUNCTION pg_temp.k630_seen() RETURNS text LANGUAGE sql AS $f$
+  SELECT coalesce(string_agg(replace(title, 'k630 ', ''), ',' ORDER BY title), '-') FROM "ComingTasks" WHERE title LIKE 'k630 %';
+$f$;
+CREATE FUNCTION pg_temp.k630_user(p_school uuid, p_name text, p_role text, p_class uuid DEFAULT NULL) RETURNS jsonb LANGUAGE plpgsql AS $f$
+DECLARE
+  sub uuid := gen_random_uuid();
+  made uuid;
+BEGIN
+  INSERT INTO "Users" ("schoolId", email, "firstName", "lastName", role, "authId", "isActive", "studentGroupId", "updatedAt")
+  VALUES (p_school, format('k630-%s@example.invalid', p_name), 'K630', p_name, p_role::"UserRole", sub, true, p_class, now()) RETURNING id INTO made;
+  RETURN jsonb_build_object('id', made, 'sub', sub);
+END $f$;
+CREATE FUNCTION pg_temp.k630_group(p_school uuid, p_year uuid, p_name text, p_kind text, p_half uuid DEFAULT NULL, p_replaces uuid DEFAULT NULL) RETURNS uuid LANGUAGE plpgsql AS $f$
+DECLARE made uuid;
+BEGIN
+  INSERT INTO "StudentGroups" ("schoolId", "academicYearId", name, kind, "halfOfId", "replacesSubjectId", "updatedAt")
+  VALUES (p_school, p_year, 'k630 ' || p_name, p_kind::"StudentGroupKind", p_half, p_replaces, now()) RETURNING id INTO made;
+  RETURN made;
+END $f$;
+CREATE FUNCTION pg_temp.k630_task(p_school uuid, p_year uuid, p_group uuid, p_subject uuid, p_title text) RETURNS text LANGUAGE sql AS $f$
+  SELECT format('INSERT INTO "ComingTasks" ("schoolId", "academicYearId", "studentGroupId", "subjectId", kind, title, "dueDate") VALUES (%L, %L, %L, %L, ''EXAM'', %L, ''2071-09-07'')',
+                p_school, p_year, p_group, p_subject, p_title);
+$f$;
+
+DO $$
+DECLARE
+  full_admin constant text := '00000000-0000-4000-8000-000000000105';
+  reader constant text := '00000000-0000-4000-8000-000000000115';
+  elsewhere constant text := '00000000-0000-4000-8000-000000000006';
+  s uuid;
+  y uuid;
+  subj uuid;
+  other_subj uuid;
+  a uuid;
+  b uuid;
+  half uuid;
+  repl uuid;
+  post jsonb; plain jsonb; klass jsonb; vik jsonb; successor jsonb; ended jsonb; shared jsonb; gone jsonb;
+  minor jsonb; adult jsonb; moved jsonb; halved jsonb; replaced jsonb;
+  guardian jsonb; of_age_only jsonb;
+  l uuid;
+  l_past uuid;
+  l_shared uuid;
+  log_lesson uuid;
+  who record;
+BEGIN
+  PERFORM pg_temp.vo_as(full_admin);
+  s := app.current_school_id();
+  y := pg_temp.vo_year('630');
+  INSERT INTO "Subjects" ("schoolId", name, code, "updatedAt") VALUES (s, 'k630 ämne', 'K630A', now()) RETURNING id INTO subj;
+  INSERT INTO "Subjects" ("schoolId", name, code, "updatedAt") VALUES (s, 'k630 bild', 'K630B', now()) RETURNING id INTO other_subj;
+  a := pg_temp.k630_group(s, y, 'A', 'CLASS');
+  b := pg_temp.k630_group(s, y, 'B', 'CLASS');
+  half := pg_temp.k630_group(s, y, 'A:1', 'TEACHING_GROUP', a);
+  repl := pg_temp.k630_group(s, y, 'ersätter', 'TEACHING_GROUP', NULL, subj);
+
+  post := pg_temp.k630_user(s, 'post', 'TEACHER');
+  plain := pg_temp.k630_user(s, 'plain', 'TEACHER');
+  klass := pg_temp.k630_user(s, 'klass', 'TEACHER');
+  vik := pg_temp.k630_user(s, 'vik', 'TEACHER');
+  successor := pg_temp.k630_user(s, 'successor', 'TEACHER');
+  ended := pg_temp.k630_user(s, 'ended', 'TEACHER');
+  shared := pg_temp.k630_user(s, 'shared', 'TEACHER');
+  gone := pg_temp.k630_user(s, 'gone', 'TEACHER');
+  minor := pg_temp.k630_user(s, 'minor', 'STUDENT', a);
+  adult := pg_temp.k630_user(s, 'adult', 'STUDENT', a);
+  moved := pg_temp.k630_user(s, 'moved', 'STUDENT', a);
+  halved := pg_temp.k630_user(s, 'halved', 'STUDENT', a);
+  replaced := pg_temp.k630_user(s, 'replaced', 'STUDENT', a);
+  guardian := pg_temp.k630_user(s, 'guardian', 'GUARDIAN');
+  of_age_only := pg_temp.k630_user(s, 'ofageonly', 'GUARDIAN');
+
+  UPDATE "Users" SET "studentGroupId" = b WHERE id = (moved ->> 'id')::uuid;
+  INSERT INTO "StudentGroupMembers" ("schoolId", "studentGroupId", "studentId")
+  VALUES (s, half, (halved ->> 'id')::uuid), (s, repl, (replaced ->> 'id')::uuid);
+  INSERT INTO "GuardianStudents" ("schoolId", "guardianId", "studentId")
+  VALUES (s, (guardian ->> 'id')::uuid, (minor ->> 'id')::uuid), (s, (guardian ->> 'id')::uuid, (adult ->> 'id')::uuid),
+         (s, (of_age_only ->> 'id')::uuid, (adult ->> 'id')::uuid);
+  INSERT INTO "PupilAdultDates" ("userId", "schoolId", "adultFrom") VALUES ((adult ->> 'id')::uuid, s, DATE '2020-01-01');
+
+  INSERT INTO "TeachingRequirements" ("schoolId", "academicYearId", "subjectId", "studentGroupId", "teacherId", "lessonsPerWeek", "minutesPerLesson", "updatedAt")
+  VALUES (s, y, subj, a, (post ->> 'id')::uuid, 2, 60, now());
+  INSERT INTO "ClassTeacherAppointments" ("schoolId", "academicYearId", "studentGroupId", "userId")
+  VALUES (s, y, a, (klass ->> 'id')::uuid), (s, y, b, (gone ->> 'id')::uuid);
+  -- A coming lesson of A (the successor, and a vikarie beside), a past one (who has stopped), and one of B that A shares.
+  INSERT INTO "CalendarLessons" ("schoolId", "subjectId", "studentGroupId", date, "startsAt", "endsAt", "updatedAt")
+  VALUES (s, subj, a, DATE '2071-09-07', '2071-09-07T08:00:00Z', '2071-09-07T09:00:00Z', now()) RETURNING id INTO l;
+  INSERT INTO "CalendarLessons" ("schoolId", "subjectId", "studentGroupId", date, "startsAt", "endsAt", "updatedAt")
+  VALUES (s, subj, a, DATE '2020-09-07', '2020-09-07T08:00:00Z', '2020-09-07T09:00:00Z', now()) RETURNING id INTO l_past;
+  INSERT INTO "CalendarLessons" ("schoolId", "subjectId", "studentGroupId", date, "startsAt", "endsAt", "updatedAt")
+  VALUES (s, subj, b, DATE '2071-09-08', '2071-09-08T08:00:00Z', '2071-09-08T09:00:00Z', now()) RETURNING id INTO l_shared;
+  INSERT INTO "CalendarLessonGroups" ("schoolId", "calendarLessonId", "studentGroupId") VALUES (s, l_shared, a);
+  INSERT INTO "CalendarLessonTeachers" ("schoolId", "calendarLessonId", "teacherId", role)
+  VALUES (s, l, (successor ->> 'id')::uuid, 'LEAD'), (s, l, (vik ->> 'id')::uuid, 'SUBSTITUTE'),
+         (s, l_past, (ended ->> 'id')::uuid, 'LEAD'), (s, l_shared, (shared ->> 'id')::uuid, 'LEAD');
+
+  PERFORM pg_temp.vo_case('630 the administrator writes of A', pg_temp.k630_task(s, y, a, subj, 'k630 A'), 'ok');
+  PERFORM pg_temp.vo_case('630 of another subject', pg_temp.k630_task(s, y, a, other_subj, 'k630 A bild'), 'ok');
+  PERFORM pg_temp.vo_case('630 of B', pg_temp.k630_task(s, y, b, subj, 'k630 B'), 'ok');
+  PERFORM pg_temp.vo_case('630 of the half', pg_temp.k630_task(s, y, half, subj, 'k630 halv'), 'ok');
+  PERFORM pg_temp.vo_case('630 of the replacing group', pg_temp.k630_task(s, y, repl, subj, 'k630 ers'), 'ok');
+
+  -- Who reads. The list is in the database's order of the titles, so each want is a set of names.
+  FOR who IN
+    SELECT * FROM (VALUES
+      ('minor', minor ->> 'sub', ARRAY['A', 'A bild']),
+      ('of age, their own', adult ->> 'sub', ARRAY['A', 'A bild']),
+      ('changed class', moved ->> 'sub', ARRAY['B']),
+      ('in a half', halved ->> 'sub', ARRAY['A', 'A bild', 'halv']),
+      ('replaced in the subject', replaced ->> 'sub', ARRAY['A bild', 'ers']),
+      ('guardian through the minor', guardian ->> 'sub', ARRAY['A', 'A bild']),
+      ('guardian of a pupil of age alone', of_age_only ->> 'sub', ARRAY[]::text[]),
+      ('a teacher without the subject', plain ->> 'sub', ARRAY['A', 'A bild', 'B', 'halv', 'ers']),
+      ('the läsare', reader, ARRAY['A', 'A bild', 'B', 'halv', 'ers']),
+      ('another school', elsewhere, ARRAY[]::text[])
+    ) AS r(label, sub, wanted)
+  LOOP
+    PERFORM pg_temp.vo_as(who.sub);
+    PERFORM pg_temp.vo_expect('630 reads: ' || who.label,
+      (SELECT coalesce(string_agg(x, ',' ORDER BY x), '-') FROM unnest(string_to_array(pg_temp.k630_seen(), ',')) x),
+      (SELECT coalesce(string_agg(x, ',' ORDER BY x), '-') FROM unnest(who.wanted) x));
+  END LOOP;
+
+  -- Who writes: an INSERT of each, then what reaches the rows.
+  FOR who IN
+    SELECT * FROM (VALUES
+      ('the post''s teacher, the class', post ->> 'sub', a, subj, 'ok'),
+      ('the post''s teacher, its half', post ->> 'sub', half, subj, 'ok'),
+      ('the post''s teacher, another subject', post ->> 'sub', a, other_subj, '42501 rls'),
+      ('the post''s teacher, another class', post ->> 'sub', b, subj, '42501 rls'),
+      ('the klasslärare, any subject', klass ->> 'sub', a, other_subj, 'ok'),
+      ('the klasslärare, the half', klass ->> 'sub', half, other_subj, 'ok'),
+      ('the klasslärare, another class', klass ->> 'sub', b, subj, '42501 rls'),
+      ('a teacher without it', plain ->> 'sub', a, subj, '42501 rls'),
+      ('the substitute', vik ->> 'sub', a, subj, '42501 rls'),
+      ('the one with the coming lesson', successor ->> 'sub', a, subj, 'ok'),
+      ('the one whose lessons are past', ended ->> 'sub', a, subj, '42501 rls'),
+      ('a shared lesson, its own class', shared ->> 'sub', b, subj, 'ok'),
+      ('a shared lesson, the other class', shared ->> 'sub', a, subj, 'ok'),
+      ('a pupil', minor ->> 'sub', a, subj, '42501 rls'),
+      ('a guardian', guardian ->> 'sub', a, subj, '42501 rls'),
+      ('the läsare', reader, a, subj, '42501 rls'),
+      ('another school', elsewhere, a, subj, '42501 rls')
+    ) AS r(label, sub, grp, sj, wanted)
+  LOOP
+    PERFORM pg_temp.vo_as(who.sub);
+    PERFORM pg_temp.vo_case('630 writes: ' || who.label, pg_temp.k630_task(s, y, who.grp, who.sj, 'k630 skriven'), who.wanted);
+  END LOOP;
+
+  PERFORM pg_temp.vo_as(post ->> 'sub');
+  PERFORM pg_temp.vo_expect('630 the teacher changes their task', pg_temp.vo_did('UPDATE "ComingTasks" SET title = ''k630 A'' WHERE title = ''k630 A'''), '1');
+  PERFORM pg_temp.vo_expect('630 and cannot move it to a class they do not teach', pg_temp.vo_did(format('UPDATE "ComingTasks" SET "studentGroupId" = %L WHERE title = ''k630 A''', b)), '42501 rls');
+  PERFORM pg_temp.vo_expect('630 the column names the writer, whatever is sent',
+    (SELECT ("updatedById" = (post ->> 'id')::uuid)::text FROM "ComingTasks" WHERE title = 'k630 A'), 'true');
+  PERFORM pg_temp.vo_as(plain ->> 'sub');
+  PERFORM pg_temp.vo_expect('630 another teacher reaches no row to change', pg_temp.vo_did('UPDATE "ComingTasks" SET title = ''k630 x'' WHERE title = ''k630 A'''), '0');
+  PERFORM pg_temp.vo_expect('630 nor to delete', pg_temp.vo_did('DELETE FROM "ComingTasks" WHERE title = ''k630 A'''), '0');
+  PERFORM pg_temp.vo_as(reader);
+  PERFORM pg_temp.vo_expect('630 the läsare''s UPDATE is refused', pg_temp.vo_did('UPDATE "ComingTasks" SET title = ''k630 x'' WHERE title = ''k630 A'''), '42501 rls');
+  PERFORM pg_temp.vo_expect('630 and their DELETE reaches no row', pg_temp.vo_did('DELETE FROM "ComingTasks" WHERE title = ''k630 A'''), '0');
+  PERFORM pg_temp.vo_as(minor ->> 'sub');
+  PERFORM pg_temp.vo_expect('630 a pupil''s UPDATE reaches no row', pg_temp.vo_did('UPDATE "ComingTasks" SET title = ''k630 x'' WHERE title = ''k630 A'''), '0');
+  PERFORM pg_temp.vo_expect('630 the pupils behind the policies are asked by nobody', pg_temp.vo_val('SELECT app.current_coming_pupil_ids()::text'), 'E:42501');
+
+  -- What a row may hold.
+  PERFORM pg_temp.vo_as(full_admin);
+  PERFORM pg_temp.vo_case('630 a title of two lines', pg_temp.k630_task(s, y, a, subj, E'k630 en\ntvå'), '23514 ComingTasks_title_is_one_line');
+  PERFORM pg_temp.vo_case('630 a title with a blank first', pg_temp.k630_task(s, y, a, subj, ' k630 x'), '23514 ComingTasks_title_is_one_line');
+  PERFORM pg_temp.vo_case('630 details that say nothing', 'UPDATE "ComingTasks" SET details = '''' WHERE title = ''k630 A''', '23514 ComingTasks_details_written');
+  PERFORM pg_temp.vo_case('630 a group of another year', pg_temp.k630_task(s, (SELECT id FROM "AcademicYears" WHERE "schoolId" = s AND "isActive"), a, subj, 'k630 år'),
+                          '23503 ComingTasks_studentGroupId_academicYearId_schoolId_fkey');
+  INSERT INTO "LessonLogs" ("schoolId", "calendarLessonId", topic) VALUES (s, l, 'k630') RETURNING "calendarLessonId" INTO log_lesson;
+  PERFORM pg_temp.vo_case('630 a due date with no homework', format('UPDATE "LessonLogs" SET "homeworkDueDate" = ''2071-09-09'' WHERE "calendarLessonId" = %L', log_lesson),
+                          '23514 LessonLogs_due_date_has_homework');
+
+  -- A removed writer: the key empties both columns, and the trigger stamps nobody in their place.
+  PERFORM pg_temp.vo_as(gone ->> 'sub');
+  PERFORM pg_temp.vo_case('630 the one to be removed writes', pg_temp.k630_task(s, y, b, subj, 'k630 borta'), 'ok');
+  PERFORM pg_temp.vo_as(full_admin);
+  DELETE FROM "Users" WHERE id = (gone ->> 'id')::uuid;
+  PERFORM pg_temp.vo_expect('630 a removed writer is in neither column',
+    (SELECT format('%s %s', ("createdById" IS NULL)::text, ("updatedById" IS NULL)::text) FROM "ComingTasks" WHERE title = 'k630 borta'), 'true true');
+
+  -- The school's limit: staff read it, who decides writes it.
+  PERFORM pg_temp.vo_expect('630 the limit outside its range', pg_temp.vo_did(format('UPDATE "ComingTaskSettings" SET "weeklyLimit" = 21 WHERE "schoolId" = %L', s)),
+                            '23514 ComingTaskSettings_weeklyLimit_range');
+  PERFORM pg_temp.vo_expect('630 the administrator turns it off', pg_temp.vo_did(format('UPDATE "ComingTaskSettings" SET "weeklyLimit" = NULL WHERE "schoolId" = %L', s)), '1');
+  PERFORM pg_temp.vo_as(reader);
+  PERFORM pg_temp.vo_expect('630 the läsare does not', pg_temp.vo_did(format('UPDATE "ComingTaskSettings" SET "weeklyLimit" = 4 WHERE "schoolId" = %L', s)), '42501 rls');
+  PERFORM pg_temp.vo_as(plain ->> 'sub');
+  PERFORM pg_temp.vo_expect('630 a teacher reads it', (SELECT count(*)::text FROM "ComingTaskSettings" WHERE "schoolId" = s), '1');
+  PERFORM pg_temp.vo_expect('630 and changes nothing', pg_temp.vo_did(format('UPDATE "ComingTaskSettings" SET "weeklyLimit" = 4 WHERE "schoolId" = %L', s)), '0');
+  PERFORM pg_temp.vo_as(minor ->> 'sub');
+  PERFORM pg_temp.vo_expect('630 a pupil reads none', (SELECT count(*)::text FROM "ComingTaskSettings"), '0');
+
+  RAISE NOTICE 'ut 630: % checks', current_setting('vo.checks');
 END $$;
 ROLLBACK;
