@@ -345,9 +345,11 @@ describe("AppShell navigation", () => {
     // Dataskydd och gallring, set up once like it, just before it.
     const all = navLinks();
     expect(all[0]).toHaveTextContent("nav.dashboard");
-    // The admin's own calendar feed beside it, which every profile may make.
-    expect(all[1]).toHaveTextContent("nav.calendarFeed");
-    expect(all[1]).toHaveAttribute("href", "/calendar-feed");
+    // Sök beside it, then the admin's own calendar feed: every profile may use both.
+    expect(all[1]).toHaveTextContent("nav.search");
+    expect(all[1]).toHaveAttribute("href", "/admin/search");
+    expect(all[2]).toHaveTextContent("nav.calendarFeed");
+    expect(all[2]).toHaveAttribute("href", "/calendar-feed");
     expect(all[all.length - 2]).toHaveTextContent("nav.dataProtection");
     expect(all[all.length - 2]).toHaveAttribute("href", "/admin/dataskydd");
     expect(all[all.length - 1]).toHaveTextContent("nav.integrations");
