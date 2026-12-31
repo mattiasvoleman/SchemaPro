@@ -13,11 +13,12 @@ counted as one (app/solve_load.py): it uses the same cores for minutes.
 from __future__ import annotations
 
 import asyncio
+import threading
 import time
 
 from fastapi import APIRouter, Depends, Request, status
 
-from app.api.v1.optimize import _stopped_with_its_caller
+from app.api.v1.optimize import _STOP_AGAIN_SECONDS, _stopped_with_its_caller, say_if_beside_analysis
 from app.config import Settings
 from app.dependencies import get_app_settings, verify_api_key
 from app.exceptions import SolveCancelledError, SolverTimeoutError
@@ -39,6 +40,19 @@ logger = get_logger(__name__)
 router = APIRouter(prefix="/api/v1", tags=["optimization"])
 
 _BUILD_HEADROOM_SECONDS = BUILD_HEADROOM_SECONDS
+
+#: How many times a stop is said at the ceiling before it is given up: a minute, the longest the check's own solve may take.
+_STOP_ROUNDS = 600
+_STOPPING: set[asyncio.Task[None]] = set()
+
+
+async def _say_stop_until_ended(cancel: CancelToken, ended: threading.Event) -> None:
+    """A stop asked before CP-SAT has made the wrapper that takes it is lost (app/solve_cancel.py): said again until the run's thread has ended."""
+    for _ in range(_STOP_ROUNDS):
+        if ended.is_set():
+            return
+        cancel.cancel()
+        await asyncio.sleep(_STOP_AGAIN_SECONDS)
 
 
 def route_limits(settings: Settings, search: SearchOptions | None = None) -> RouteLimits:
@@ -62,11 +76,19 @@ async def run_lay_what_fits(
         left = payload.deadline_seconds - TRANSFER_MARGIN_SECONDS - ANSWER_SLACK_SECONDS
         asked = payload.model_copy(update={"deadline_seconds": max(0.0, left)})
     cancel = CancelToken()
+    ended = threading.Event()
 
     def counted() -> UnplacedAnswer:
         # The thread's life is what is counted (app.solve_load), as the generator's is.
-        with SOLVE_LOAD.running(GENERATION, str(payload.request_id)):
-            return lay_what_fits(asked, settings, stop=lambda: cancel.cancelled)
+        try:
+            with SOLVE_LOAD.running(GENERATION, str(payload.request_id)):
+                say_if_beside_analysis(str(payload.request_id))
+                answer = lay_what_fits(asked, settings, stop=lambda: cancel.cancelled)
+                # A stop that came before anything was searched leaves no solve to break off: said here, so that the run is not logged as an answer.
+                cancel.check()
+                return answer
+        finally:
+            ended.set()
 
     async def solved() -> UnplacedAnswer:
         # Set in this task's own context, which to_thread copies to the solver's thread.
@@ -86,6 +108,9 @@ async def run_lay_what_fits(
     except asyncio.TimeoutError:
         # Nobody waits for it any longer: stop what is searching, so that the cores are free.
         cancel.cancel()
+        stopping = asyncio.ensure_future(_say_stop_until_ended(cancel, ended))
+        _STOPPING.add(stopping)
+        stopping.add_done_callback(_STOPPING.discard)
         logger.error("lay_what_fits_timed_out", request_id=str(payload.request_id))
         raise SolverTimeoutError(
             "Laying what fits timed out.", route="lay-what-fits", ceiling_seconds=ceiling,

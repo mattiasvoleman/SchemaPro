@@ -794,13 +794,14 @@ def check_answer(
 # ---- the whole ----------------------------------------------------------------------------------
 
 
-def _closed_room_times(request: OptimizeScheduleRequest) -> int:
+def _closed_room_times(request: OptimizeScheduleRequest, days: int) -> int:
     """How many weekly closed times the request's rooms have, as the engine's check reads them: a row
-    on one date acts at publishing and is not among them.
+    on no weekday is one on each of the `days` teaching days (time_grid.window_to_absolute_range), and
+    a row on one date acts at publishing and is not among them.
     """
     rooms = {room.id for room in request.rooms}
     return sum(
-        1 for constraint in request.constraints
+        days if constraint.day_of_week is None else 1 for constraint in request.constraints
         if constraint.kind == "UNAVAILABLE" and constraint.date is None
         and constraint.resource_kind == "ROOM" and constraint.resource_id in rooms
     )
@@ -852,7 +853,8 @@ def lay_what_fits(
     # The search ends early enough for the engine's check of its answer to fit inside the clock.
     lessons_asked = sum(requirement.lessons_per_week for requirement in request.requirements)
     per_lesson = CHECK_RESERVE_PER_LESSON
-    per_lesson += CHECK_RESERVE_PER_LESSON_AND_CLOSED_ROOM_TIME * _closed_room_times(request)
+    closed = _closed_room_times(request, len(settings.schedule_days))
+    per_lesson += CHECK_RESERVE_PER_LESSON_AND_CLOSED_ROOM_TIME * closed
     reserve = CHECK_RESERVE_SECONDS + per_lesson * lessons_asked
     seconds -= min(seconds * CHECK_RESERVE_SHARE, reserve)
     deadline = began + seconds
