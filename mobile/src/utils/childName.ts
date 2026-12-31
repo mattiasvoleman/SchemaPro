@@ -18,7 +18,8 @@ const same = (a: string, b: string): boolean => a.toLocaleLowerCase('sv') === b.
 
 /**
  * `among` holds the guardian's children, the child itself included or not. A child who has left is not counted against one who
- * has not, so every list with all the children still at school gives such a child the same name.
+ * has not, so every list with all the children still at school gives such a child the same name. One list's rows never get the
+ * same name: a child who has left is numbered after those who have not.
  */
 export function nameAmong(child: NamedChild, among: readonly NamedChild[]): string {
   const sameFirst = among.filter(
@@ -32,5 +33,6 @@ export function nameAmong(child: NamedChild, among: readonly NamedChild[]): stri
   const classes = new Set(all.flatMap((one) => (one.className ? [one.className.toLocaleLowerCase('sv')] : [])));
   // Every one in a class of their own: a class that is missing or shared numbers them all, by their ids so it stays the same.
   if (classes.size === all.length) return `${whole}, ${child.className}`;
-  return `${whole} (${all.map((one) => one.id).sort().indexOf(child.id) + 1})`;
+  const order = all.sort((a, b) => Number(a.isActive === false) - Number(b.isActive === false) || (a.id < b.id ? -1 : 1));
+  return `${whole} (${order.findIndex((one) => one.id === child.id) + 1})`;
 }

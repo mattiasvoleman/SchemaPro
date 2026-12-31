@@ -48,11 +48,25 @@ describe("the name of a child among a guardian's children", () => {
   it('does not count a child who has left against one who is still at school', () => {
     const left = child('0', 'Ella', 'Nord', { isActive: false, className: null });
     expect(nameAmong(ella, [left, ella])).toBe('Ella');
-    // The one who has left is told apart from the one who has not.
-    expect(nameAmong(left, [left, ella])).toBe('Ella Nord (1)');
+    // The one who has left is told apart from the one who has not, and numbered after, though their id comes first.
+    expect(nameAmong(left, [left, ella])).toBe('Ella Nord (2)');
   });
 
   it('does not take a child for their own namesake', () => {
     expect(nameAmong(ella, [ella, { ...ella }])).toBe('Ella');
+  });
+
+  it('gives no two children of one list the same name, whoever has left and whatever the classes', () => {
+    const variants = ['Nord', 'Berg'].flatMap((lastName) =>
+      ['7B', '8A', null].flatMap((className) => [true, false].map((isActive) => ({ lastName, className, isActive }))),
+    );
+    // Every list of four children called Ella, in each mix of last names, classes and who is still at school.
+    const same: string[] = [];
+    for (let mix = 0; mix < variants.length ** 4; mix += 1) {
+      const list = [0, 1, 2, 3].map((place) => child(String(place), 'Ella', '', variants[Math.floor(mix / variants.length ** place) % variants.length]));
+      const said = names(list);
+      if (new Set(said).size !== said.length) same.push(said.join(' | '));
+    }
+    expect(same).toEqual([]);
   });
 });

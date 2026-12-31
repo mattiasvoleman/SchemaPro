@@ -353,7 +353,7 @@ export default function GuardianPage() {
 
   const childOptions = (children ?? []).map((child) => (
     <option key={child.id} value={child.id}>
-      {child.firstName} {child.lastName}
+      {nameAmong(child, children ?? [])}
     </option>
   ));
 
@@ -559,7 +559,7 @@ export default function GuardianPage() {
               >
                 {leaveChildren.map((child) => (
                   <option key={child.id} value={child.id}>
-                    {child.firstName} {child.lastName}
+                    {nameAmong(child, children ?? [])}
                   </option>
                 ))}
               </NativeSelect>

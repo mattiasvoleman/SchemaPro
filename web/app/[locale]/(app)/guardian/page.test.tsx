@@ -469,6 +469,24 @@ describe("a child of age (K6b)", () => {
  * guardian's own children, lazily loaded, and none for any other role. What it
  * shows is components/guardian/child-schedule.test.tsx's.
  */
+describe("the children in the form's two choices", () => {
+  const rows = (id: string) => [...(document.getElementById(id) as HTMLSelectElement).options].map((o) => o.textContent);
+
+  it("are named as everywhere, and two with the same first and last name never alike, also when one has left", async () => {
+    state.children = [
+      { linkId: "l-1", id: "c-1", firstName: "Alva", lastName: "Elev", isActive: true, studentGroupId: "g-7a", className: "7A" },
+      { linkId: "l-2", id: "c-2", firstName: "Alva", lastName: "Elev", isActive: true, studentGroupId: "g-7b", className: "7B" },
+      { linkId: "l-3", id: "c-3", firstName: "Alva", lastName: "Elev", isActive: false, studentGroupId: null, className: null },
+      { linkId: "l-4", id: "c-4", firstName: "Bo", lastName: "Elev", isActive: true, studentGroupId: "g-7a", className: "7A" },
+    ];
+    render(<GuardianPage />);
+    await screen.findByText("guardian.reportTitle");
+    const said = ["Alva Elev, 7A", "Alva Elev, 7B", "Alva Elev (3)", "Bo"];
+    expect(rows("absence-child")).toEqual(said);
+    expect(rows("leave-child")).toEqual(said);
+  });
+});
+
 describe("the guardian's Kommande card", () => {
   it("offers the children not of age and names those who are, leaving out who has left", async () => {
     state.children = [
