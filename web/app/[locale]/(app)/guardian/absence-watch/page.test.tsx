@@ -54,7 +54,7 @@ describe("the guardian's page", () => {
     renderPage();
 
     expect(screen.getByRole("heading", { level: 1, name: "Frånvarobevakning" })).toBeInTheDocument();
-    expect(await screen.findByText("Inget av dina barn har passerat en gräns")).toBeInTheDocument();
+    expect(await screen.findByText("Inget av dina omyndiga barn har passerat en gräns")).toBeInTheDocument();
     expect(api.get.mock.calls.map(([path]) => path)).toEqual(["/api/v1/absence-watch/findings"]);
     expect(screen.queryByRole("switch", { name: "Frånvarobevakning" })).not.toBeInTheDocument();
   });

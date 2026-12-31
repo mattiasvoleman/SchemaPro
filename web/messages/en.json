@@ -11001,7 +11001,7 @@
     "title": "Absence watch",
     "subtitle": "Set limits for absence, decide who is told when a pupil passes one, and see which pupils have.",
     "teacherSubtitle": "The pupils in classes where you are the mentor who have passed a limit the school has set for mentors.",
-    "guardianSubtitle": "Here you can see whether any of your children has passed a limit the school has set for absence.",
+    "guardianSubtitle": "Here you can see whether any of your children has passed a limit the school has set for absence. Children who are of age are not shown here.",
     "loadFailed": "The absence watch could not be loaded",
     "loadFailedHint": "Nothing has changed. Reload the page in a moment.",
     "group": {
@@ -11127,7 +11127,7 @@
           "body": "Pupils in classes where you are the mentor are listed here as soon as one passes a limit the school has set for mentors."
         },
         "guardian": {
-          "title": "None of your children has passed a limit",
+          "title": "None of your children who are not yet of age has passed a limit",
           "body": "If one of your children passes a limit the school has set for absence, it shows here, with since when."
         }
       },
