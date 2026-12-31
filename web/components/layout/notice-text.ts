@@ -225,14 +225,17 @@ export function noticeText(entry: NotificationRow, t: NoticeTranslator): string 
     }
     case "COVER_REQUESTED":
     case "COVER_REQUEST_CLOSED":
-    case "COVER_REQUEST_ACCEPTED":
-      // Vikariefrågan: when and how many, and the name of whoever said yes; never whose lessons or why.
-      return t(`cover.${entry.type}`, {
+    case "COVER_REQUEST_ACCEPTED": {
+      // Vikariefrågan: when and how many, and the name of whoever said yes; never whose lessons or why. When that colleague is also at another school of the huvudman then, its name.
+      const schools = str("otherSchools");
+      return t(entry.type === "COVER_REQUEST_ACCEPTED" && schools ? "cover.COVER_REQUEST_ACCEPTED_ELSEWHERE" : `cover.${entry.type}`, {
         when,
         count: Number(meta.lessonCount ?? 0),
         reason: str("reason"),
         name: str("acceptedByName"),
+        ...(schools ? { schools } : {}),
       });
+    }
     case "CRISIS_ALARM":
     case "CRISIS_ENDED":
     case "CRISIS_GUARDIAN_AFTER": {

@@ -200,8 +200,14 @@ import { Prisma, type PrismaClient } from '@prisma/client';
  *     the other school are that school's timetable layer, which every
  *     member of staff there reads, handed out by times and weeks alone
  *     (app.shared_teacher_busy: no subject, group, room or pupil), and only
- *     once both schools have marked the teacher; and a room loan names two
- *     schools and a room, never a person;
+ *     once both schools have marked the teacher; on one date the dated
+ *     lessons the teacher is on are counted too, as one set of times with
+ *     nothing said of which is which, so a grundschema time says
+ *     nothing of an absence, a cancellation or a vikariat at the other
+ *     school; a time with no grundschema behind it goes when it is cancelled
+ *     (app.shared_teacher_day), and no time of it is shown, only the other
+ *     school's name; and a room loan names two schools and a room, never a
+ *     person;
  *   - the publication check's timplan coverage (preview and publish): it
  *     judges by both layers and hands out group lines and the verdicts'
  *     sentences, and a pupil verdict's sentence ("En elev i 7A ...") names

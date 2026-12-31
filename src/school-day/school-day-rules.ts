@@ -56,6 +56,8 @@ export function roomFindings(day: RoomDay, span: Span): RoomBusyCode[] {
 export interface TeacherFreedom {
   free: boolean;
   reasons: TeacherBusyCode[];
+  /** With OTHER_SCHOOL: the names of the schools the teacher is at then. */
+  otherSchools?: string;
 }
 
 /**
@@ -65,17 +67,20 @@ export interface TeacherFreedom {
  */
 export function teacherFreedom(day: PersonDay, span: Span): TeacherFreedom {
   const reasons: TeacherBusyCode[] = [];
+  let otherSchools: string | undefined;
   for (const finding of occupancyFindings(day, span)) {
     if (!reasons.includes(finding.code as TeacherBusyCode)) reasons.push(finding.code as TeacherBusyCode);
+    if (finding.code === 'OTHER_SCHOOL') otherSchools = String(finding.params['schools']);
   }
   if (poolNotDeclared(day, span)) reasons.push('POOL_NOT_DECLARED');
-  return { free: reasons.length === 0, reasons };
+  return { free: reasons.length === 0, reasons, ...(otherSchools === undefined ? {} : { otherSchools }) };
 }
 
 /** The Vikarietavla's occupied rules a teacher is asked, in order: the page names them. */
 export const TEACHER_RULES: readonly TeacherBusyCode[] = [
   'ABSENT',
   'BUSY_LESSON',
+  'OTHER_SCHOOL',
   'BUSY_SUPERVISION',
   'BUSY_DUTY',
   'UNAVAILABLE',

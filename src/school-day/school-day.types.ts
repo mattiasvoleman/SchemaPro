@@ -131,6 +131,7 @@ export interface SchoolDayView {
 export type TeacherBusyCode =
   | 'ABSENT'
   | 'BUSY_LESSON'
+  | 'OTHER_SCHOOL'
   | 'BUSY_SUPERVISION'
   | 'BUSY_DUTY'
   | 'UNAVAILABLE'
@@ -159,6 +160,8 @@ export interface FreeRoom {
 
 export interface BusyTeacher extends FreeTeacher {
   reasons: TeacherBusyCode[];
+  /** With the reason OTHER_SCHOOL: the schools' names. Never the times there. */
+  otherSchools?: string;
 }
 
 export interface BusyRoom extends FreeRoom {

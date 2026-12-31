@@ -206,7 +206,10 @@ function NotFree({ free }: { free: FreeView }) {
           {teachers.map((one) => (
             <li key={one.id}>
               {one.name}
-              <span className="text-muted-foreground"> — {one.reasons.map((code) => reason("teacher", code)).join(", ")}</span>
+              <span className="text-muted-foreground">
+                {" — "}
+                {one.reasons.map((code) => (code === "OTHER_SCHOOL" && one.otherSchools ? t("free.atOtherSchool", { schools: one.otherSchools }) : reason("teacher", code))).join(", ")}
+              </span>
             </li>
           ))}
         </ul>

@@ -260,7 +260,9 @@ export class SchoolDayService {
       const bounds = dayBounds(date, timezone);
       const [day] = await this.daysOf(tx, [date], () => this.groupsOn(tx, date, date));
       const breaks = day?.breaks ?? [];
-      const rules = { teachers: access.freeTeachers ? [...TEACHER_RULES] : [], rooms: [...ROOM_RULES] };
+      // The other school is named among the rules only when it decided something: most schools share nobody, and a page from before this release has no words for the code.
+      const named = (elsewhere: boolean) => (access.freeTeachers ? TEACHER_RULES.filter((code) => code !== 'OTHER_SCHOOL' || elsewhere) : []);
+      const rules = { teachers: named(false), rooms: [...ROOM_RULES] };
       const roomRows = await tx.room.findMany({ select: { id: true, name: true, code: true } });
       const base = { date, from: query.from, to: query.to, access, breaks, rules };
 
@@ -302,6 +304,8 @@ export class SchoolDayService {
         academicYearId: year?.id ?? null,
         known: teacherRows.map((teacher) => ({ id: teacher.id, role: 'TEACHER', isActive: true })),
         occupancyOnly: true,
+        // Asked for the searched time only, and answered with the school's name. The day's grid does not ask: it draws times.
+        otherSchool: true,
       });
       const freeTeachers: FreeTeacher[] = [];
       const busyTeachers: BusyTeacher[] = [];
@@ -309,16 +313,17 @@ export class SchoolDayService {
       for (const teacher of teacherRows.slice().sort((a, b) => byName(`${a.firstName} ${a.lastName}`, `${b.firstName} ${b.lastName}`))) {
         const person = read.days.get(teacher.id);
         if (!person) continue;
-        const { free, reasons } = teacherFreedom(person, span);
+        const { free, reasons, otherSchools } = teacherFreedom(person, span);
         const view = { id: teacher.id, name: `${teacher.firstName} ${teacher.lastName}` };
         if (free) freeTeachers.push(view);
         else {
-          busyTeachers.push({ ...view, reasons });
+          busyTeachers.push({ ...view, reasons, ...(otherSchools === undefined ? {} : { otherSchools }) });
           if (reasons.length === 1 && reasons[0] === 'POOL_NOT_DECLARED') poolLeftOut += 1;
         }
       }
       await recordRead(tx, 'STAFF_ABSENCES', busyTeachers.filter((teacher) => teacher.reasons.includes('ABSENT')).map((teacher) => teacher.id), user.channel);
-      return { ...base, teachers: freeTeachers, rooms: freeRooms, busyTeachers, busyRooms, poolLeftOut };
+      const elsewhere = busyTeachers.some((teacher) => teacher.reasons.includes('OTHER_SCHOOL'));
+      return { ...base, rules: { ...rules, teachers: named(elsewhere) }, teachers: freeTeachers, rooms: freeRooms, busyTeachers, busyRooms, poolLeftOut };
     });
   }
 

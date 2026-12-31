@@ -536,6 +536,23 @@
     skolorna bort sin markering slutar delningen direkt.
   </p>
   <p>
+    <strong>En enskild dag.</strong> Vikarietavlan och förslagen (6.3),
+    Fördela dagen, rastvakterna, en lektion som flyttas för dagen (6.1),
+    provvakterna, överlämningen av ett prov och de lediga lärarna i Skolans
+    dag (6.15) tar också hänsyn till när en delad lärare är på den andra
+    skolan just den dagen, med restiden före och efter. Upptagen är läraren
+    under grundschemats lektioner den dagen, utom en lektion som läraren har
+    fått flyttad därifrån, och under de lektioner i den andra skolans
+    kalender som läraren står på. Det gäller varje delad lärare, också en
+    vikarie som din skola inte planerar någon undervisning för. Skolan får
+    bara tiderna och den andra skolans namn: om en lektion i grundschemat
+    där är inställd, har fått en vikarie eller om läraren är frånvarande går
+    inte att se, så en sådan tid räknas som upptagen. Den andra skolans lov,
+    studiedagar och dagar utan undervisning läses inte heller: lärarens
+    grundschema där den veckodagen räknas som upptaget. Svaret ges till skolans
+    administratörer.
+  </p>
+  <p>
     <strong>Låna en sal.</strong> Med <span class="ui">Låna en sal</span>
     väljer du en sal på en annan skola, en eller flera tider i veckan och den
     första och sista dagen, högst 400 dagar. Varje tid blir ett eget lån.
@@ -626,6 +643,10 @@
       <li>När en skola tar bort sin markering av en lärare läser ingen av
         skolorna lärarens tider längre. Tider som redan står i en sparad
         dom från en generering eller i ett schemaförslag finns kvar där.</li>
+      <li>En tid på den andra skolan utan grundschema bakom sig (en
+        extralektion, en flyttad lektion på sin nya tid, ett vikariat) räknas
+        inte längre för en enskild dag när lektionen ställs in eller den delade
+        läraren själv ersätts på den.</li>
       <li>Nästa läsårs generering håller en delad lärare bara när den andra
         skolan också har ett läsår för samma tid. Har den inte rullat
         vidare än, håller genereringen inga tider för läraren, och
@@ -11070,10 +11091,10 @@
   </p>
   <p>Den nya tiden prövas innan något skrivs:</p>
   <ul>
-    <li><strong>Det här stoppar flytten:</strong> läraren, salen, klassen eller en elev har redan något då; salen är bokad; lov, eller en spärr för dagen eller veckan (också årskursens); marginalen mellan lektionerna blir för liten eller går över skoldagens kant; vikarien på lektionen är frånvarande; en delad lärare eller en delad sal är upptagen på huvudmannens andra skola enligt den skolans grundschema.</li>
+    <li><strong>Det här stoppar flytten:</strong> läraren, salen, klassen eller en elev har redan något då; salen är bokad; lov, eller en spärr för dagen eller veckan (också årskursens); marginalen mellan lektionerna blir för liten eller går över skoldagens kant; vikarien på lektionen är frånvarande; en delad lärare är upptagen på huvudmannens andra skola den dagen (2.5); en delad sal är upptagen där enligt den skolans grundschema.</li>
     <li><strong>Det här får passeras:</strong> stadiets ramtid och klassens lunch. Dialogen säger vilken regel som bryts, och knappen heter då <span class="ui">Flytta ändå</span>. Undantaget sparas inte på lektionen.</li>
     <li><strong>Det här sägs men stoppar inte:</strong> läraren är frånvarande då, så lektionen blir ett öppet pass; lektionen lämnar lärarens frånvaro; ordinarie lärare, som ett vikariebeslut har tagit av passet, har en annan lektion då, så beslutet kan inte ångras medan lektionen står där; en lärare på lektionen har rastvakt då.</li>
-    <li><strong>Det här prövas inte:</strong> raster, lärarens dagstak och vila, ämnesfördelningen och vad huvudmannens andra skola har ändrat för dagen (en lektion som den skolan har flyttat dit syns inte, och en som den har ställt in räknas fortfarande).</li>
+    <li><strong>Det här prövas inte:</strong> raster, lärarens dagstak och vila, ämnesfördelningen och, för en delad sal, vad huvudmannens andra skola har ändrat för dagen.</li>
   </ul>
   <p>
     Inställda och genomförda lektioner har ingen knapp (återinsätt en inställd
@@ -11368,7 +11389,8 @@
   <h4>Förslagen</h4>
   <p>
     Förslagen bryter aldrig mot en hård regel: personen är ledig då (inga egna
-    lektioner, rastvaktspass, uppdrag, spärrar eller lokalbokningar), behåller sin lunch och
+    lektioner, rastvaktspass, uppdrag, spärrar eller lokalbokningar, och en
+    delad lärare är inte på huvudmannens andra skola då, 2.5), behåller sin lunch och
     sin dygnsvila enligt arbetstidsreglerna, är inte själv frånvarande och har
     — om hen står i vikariepoolen utan tjänst — sagt att hen kan just då. De
     rangordnas efter behörighet i ämnet och årskursen, om personen känner
@@ -11381,7 +11403,9 @@
     sådan lärare, i stället för veckans (2.2). Den vars egen lektion då är inställd räknas som ledig och på
     plats — utom när lektionen är inställd för en aktivitet (prao, friluftsdag,
     studiedag): då hamnar hen längre ner, eftersom hen kan vara med klassen.
-    Varje förslag säger sina skäl i klartext med poängen bredvid.
+    Varje förslag säger sina skäl i klartext med poängen bredvid. Väljer du
+    själv en lärare som är på den andra skolan då får du en varning med
+    skolans namn, och valet går igenom.
   </p>
   <p>
     Har skolan skolområden med restid (3.3) står det överst bland skälen när
@@ -11461,7 +11485,10 @@
     för undervisning per dag eller arbetsdagarna) får ingen fråga, och
     Rastra säger vem och vilken regel. Reglerna prövas en gång till när
     kollegan tackar ja, för dagen kan ha ändrats: ett ja som bryter en regel
-    nekas med regelns namn, och frågan står kvar för nästa kollega. Rättvisevyn
+    nekas med regelns namn, och frågan står kvar för nästa kollega. Den andra
+    skolan (2.5) nekar inte ett ja: en delad lärare som är upptagen där den
+    tiden tillsätts, och den som skickade frågan får i notisen om svaret veta
+    att kollegan också står på den skolan. Rättvisevyn
     räknar en fråga som ännu kan besvaras som mottagen men inte som obesvarad. Du kan
     inte fråga om en lektion som är inställd, till exempel av en
     schemabrytande aktivitet, eller som redan har vikarie. Beslutar du något
@@ -11830,7 +11857,8 @@
   <p>
     <strong>Taken och vakterna.</strong> Planeraren håller taken per klass och
     dag och per vecka, ger aldrig en klass två prov samtidigt, och tar bara
-    lärare som är lediga den tiden. Vakterna fördelas så att det blir jämnt över
+    lärare som är lediga den tiden (en delad lärare inte när hen är på den
+    andra skolan, 2.5). Vakterna fördelas så att det blir jämnt över
     läsåret: <strong>vakträknaren</strong> visar hur många vaktpass och minuter
     varje lärare redan har i år, vad förslaget lägger till och vad det blir efteråt,
     med den som vakar mest överst. En lärare med skyddad identitet tas inte som
@@ -12849,6 +12877,7 @@
     <tbody>
       <tr><td class="k">Frånvarande</td><td>Läraren har en aktiv frånvaroanmälan som överlappar tiden.</td></tr>
       <tr><td class="k">Upptagen i lektion</td><td>Läraren står på en lektion som överlappar tiden. En inställd lektion upptar ingen. Slutar en lektion 10:00 är läraren ledig 10:00.</td></tr>
+      <tr><td class="k">Upptagen på en annan skola</td><td>En delad lärare är på huvudmannens andra skola i tiden, med restiden (2.5). Skolan namnges. Den andra skolan läses när du frågar om lediga; veckan i ett svep läser den inte.</td></tr>
       <tr><td class="k">Rastvakt</td><td>Läraren har ett rastvaktspass i tiden, eget eller övertaget som vikarie, om inte frånvaron redan har tagit det ifrån hen.</td></tr>
       <tr><td class="k">Uppdrag</td><td>Läraren har ett uppdrag med fast tid som täcker tiden, i det läsår och de datum uppdraget gäller.</td></tr>
       <tr><td class="k">Spärrad</td><td>Läraren har en spärrad tid (Tillgänglighet, 4.4) som täcker tiden.</td></tr>
@@ -12872,8 +12901,7 @@
       lunchen, dygnsvilan, dagstaket, hur länge hen undervisar i sträck och
       tjänstens dagar. De ingår <strong>inte</strong> i ”ledig” här. En lärare
       som står som ledig kan alltså ändå nekas som vikarie, och sidan säger det
-      under varje svar. Lektioner på huvudmannens andra skolor läses inte heller,
-      som i Vikarietavlan (2.5).
+      under varje svar.
     </p>
   </div>
   <p>

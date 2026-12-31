@@ -1,6 +1,7 @@
 import type { PrismaClient, TeacherQualificationKind } from '@prisma/client';
 import { todayInZone, zonedTimeToUtc } from '../common/utils/time';
 import { isFullDay, isoWeekday, timeToString } from '../calendar/publish-days';
+import { readElsewhere } from '../common/other-school-day';
 import { dayOf, dutyRunsOn } from '../staffing/duty-dates';
 import { toLoadPeriod } from '../staffing/load-input';
 import type { LoadEmployment } from '../staffing/teacher-load';
@@ -17,7 +18,9 @@ import { passTargetId, type LessonStatusValue, type PersonClosure, type PersonDa
  * the caller's role may see — an admin's.
  *
  * Model calls only (no $queryRaw), so the old per-lesson operations can use
- * these readers without moving any raw statement their specs queue.
+ * these readers without moving any raw statement their specs queue — but for
+ * the one raw read of the other school's times, which a caller asks for
+ * (otherSchool) and which is made last.
  *
  * PRIVACY: nothing here selects an absence's reasonId, an
  * AvailabilityConstraint's free-text reason, a TeacherDuty's note or a
@@ -87,6 +90,11 @@ export interface DayReadOptions {
   occupancyOnly?: boolean;
   /** The caller has the dated lessons already (the grid reads the whole range once). */
   skipLessons?: boolean;
+  /**
+   * Read too where a shared teacher is at another school of the huvudman that day (common/other-school-day.ts): one statement, for whoever picks, proposes or
+   * lists free teachers. Left out, the days say nothing of it: a teacher's own yes is never judged by it (cover-requests.service.ts ruleBreaks).
+   */
+  otherSchool?: boolean;
   /** Whose calendar: the lessons are asked for by school and day, never by day alone. */
   schoolId: string;
 }
@@ -475,6 +483,12 @@ export async function readPersonDays(tx: PrismaClient, options: DayReadOptions):
   for (const [userId, day] of days) {
     day.pool.member = poolMembers.has(userId);
     day.pool.hasEmployment = employments.has(userId) || postHolders.has(userId);
+  }
+  if (options.otherSchool) {
+    for (const [userId, spans] of (await readElsewhere(tx, [date], timezone)).get(date) ?? []) {
+      const day = days.get(userId);
+      if (day) day.elsewhere = spans;
+    }
   }
   return { days, employments, poolMembers };
 }

@@ -241,3 +241,23 @@ describe("the administrator's notice about the pause of the fixed cleanings", ()
     expect(noticeHref(row("FIXED_CLEANINGS_PAUSE", { phase: "AHEAD" }), "SCHOOL_ADMIN", false)).toBe("/admin/dataskydd");
   });
 });
+
+describe("a colleague's yes, when the colleague is also at another school then", () => {
+  const meta = { startsAt: startedAt, lessonCount: 1, acceptedByName: "Anna Lind" };
+  const when = new Date(startedAt).toLocaleString();
+
+  it("says the school's name, for one lesson and for several", () => {
+    const one = row("COVER_REQUEST_ACCEPTED", { ...meta, otherSchools: "Norraskolan" });
+    expect(say("sv", one)).toBe(`Anna Lind har tackat ja till lektionen från ${when} och står också på Norraskolan den tiden.`);
+    expect(say("en", one)).toBe(`Anna Lind said yes to the lesson from ${when}, and is also at Norraskolan at that time.`);
+    const three = row("COVER_REQUEST_ACCEPTED", { ...meta, lessonCount: 3, otherSchools: "Norraskolan" });
+    expect(say("sv", three)).toBe(`Anna Lind har tackat ja till de 3 lektionerna från ${when} och står också på Norraskolan någon av tiderna.`);
+    expect(say("en", three)).toBe(`Anna Lind said yes to the 3 lessons from ${when}, and is also at Norraskolan at one of those times.`);
+  });
+
+  it("says nothing of a school when the notice names none", () => {
+    const none = row("COVER_REQUEST_ACCEPTED", meta);
+    expect(say("sv", none)).toBe(`Anna Lind har tackat ja till lektionen från ${when}.`);
+    expect(say("en", none)).toBe(`Anna Lind said yes to the lesson from ${when}.`);
+  });
+});
