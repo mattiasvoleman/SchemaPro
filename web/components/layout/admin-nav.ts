@@ -18,6 +18,7 @@ import {
   MapPin,
   Pin,
   Scale,
+  Search,
   SlidersHorizontal,
   Sparkles,
   Target,
@@ -53,6 +54,8 @@ export const ADMIN_NAV: NavGroup[] = [
     labelKey: null,
     items: [
       { labelKey: "dashboard", href: "/admin", icon: LayoutDashboard },
+      // Sök: a class, a room or a person by name, from anywhere in the menu. A page and not a box in the shell, whose chunk every route loads.
+      { labelKey: "search", href: "/admin/search", icon: Search },
       // The admin's own feed, which every profile may make (the school's
       // switches are Kalenderprenumeration under Schemaläggning, Publicering's).
       { labelKey: "calendarFeed", href: "/calendar-feed", icon: CalendarRange },

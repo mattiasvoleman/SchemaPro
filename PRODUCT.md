@@ -144,7 +144,7 @@ Added since 2026-10-11:
 - changing many lessons: *Byt plats*, *Gör plats*, *Annan ledig sal*, *Flera på en gång* (move, room, teacher, parking, lock and removal for a selection, with the answer before the write, and an *Ångra*), and a change from week N for a lesson, a block card or a selection;
 - seeing and keeping the week: *Översikten* (a row for every class, teacher or room), the view beside the board with a lesson's class, teacher and room, an address that holds what the page shows, a saved version at every publication and a history with a way back to each step, and a refusal with a message when someone else changed the lesson first. The database itself holds a teacher, a room and a class once at a time: a double booking is refused at commit (DEPLOYMENT §53).
 
-**Modules on main** (2026-12-12, the `gallring` line of 2026-12-14, the `board-fill`, `swaps`, `calendar` and `gallring` lines of 2026-12-16, the `first-schedule` line of 2026-12-25, the `teacher-handover` line of 2026-12-26, the `coming` and `today` lines of 2026-12-31; one line each, the user manual's chapter in brackets: A for the administrator's manual, L for the teacher's and V for the guardian's). The gateway has 57 modules under `src/` (50 that are the product and 7 that are plumbing), beside the engine and the apps.
+**Modules on main** (2026-12-12, the `gallring` line of 2026-12-14, the `board-fill`, `swaps`, `calendar` and `gallring` lines of 2026-12-16, the `first-schedule` line of 2026-12-25, the `teacher-handover` line of 2026-12-26, the `coming`, `today` and `search` lines of 2026-12-31; one line each, the user manual's chapter in brackets: A for the administrator's manual, L for the teacher's and V for the guardian's). The gateway has 58 modules under `src/` (51 that are the product and 7 that are plumbing), beside the engine and the apps.
 
 *Planning: grunddata, timplan and tjänst*
 - `src/resources`: The school's grunddata: läsår, ämnen, salar, klasser, timplansposter, ramtider, raster, lunchsittningar, lov and availability, kept by the administrator; teachers set their own arbetstid. [A 3.1-3.4, 4.2, 4.4, 4.5, 5.1]
@@ -174,6 +174,7 @@ Added since 2026-10-11:
 
 *The school day: absence, cover and attendance*
 - `src/today`: I dag on the administrator's start page: what waits, as counts with a link to each list. It reads the other modules and writes nothing. Administrator. [A 2.1]
+- `src/search`: Sök: the active year's classes and teaching groups, the rooms and the people whose names match what the administrator types, at most twenty hits, each leading to the schema, the pupil's guardians or the row in Personer. It writes nothing but the läslogg. Administrator. [A 2.1]
 - `src/cover`: Vikarieplanering: lärarfrånvaro, the Vikarietavla with ranked suggestions and Fördela dagen, Vikariefrågan to colleagues, the vikarie pool, hours and rastvakt cover. Administrator; teachers and vikarier. [A 6.2, 6.3, 6.4; L 7]
 - `src/attendance`: Närvaro: a teacher records each lesson's attendance in its first minutes, also from the offline app; the administrator reads summaries. [A 6.6; L 4.1-4.3]
 - `src/school-day`: Skolans dag i ett svep: day and week of classes, teachers and rooms as grids, and who and what is free. Administrator and teachers. [A 6.15; L 3.5]
