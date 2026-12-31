@@ -202,8 +202,9 @@ import { Prisma, type PrismaClient } from '@prisma/client';
  *     (app.shared_teacher_busy: no subject, group, room or pupil), and only
  *     once both schools have marked the teacher; on one date the dated
  *     lessons the teacher is on are counted too, as one set of times with
- *     nothing said of which is which, so no absence, cancellation or
- *     vikariat at the other school can be read from it
+ *     nothing said of which is which, so a grundschema time says
+ *     nothing of an absence, a cancellation or a vikariat at the other
+ *     school; a time with no grundschema behind it goes when it is cancelled
  *     (app.shared_teacher_day), and no time of it is shown, only the other
  *     school's name; and a room loan names two schools and a room, never a
  *     person;

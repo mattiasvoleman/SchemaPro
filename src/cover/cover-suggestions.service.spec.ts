@@ -879,6 +879,19 @@ describe('CoverSuggestionsService', () => {
       expect(locks[5]!.values).toEqual([[S, P]]);
     });
 
+    it('apply refuses an item whose shared teacher is at another school then: the other school is asked again under the lock', async () => {
+      const basis = await basisOf(tx as never, testUser().schoolId as string, D, 'Europe/Stockholm');
+      const items = [{ lessonId: LESSON, absenceId: ABSENCE, userId: S }];
+      const usual = tx.$queryRaw.getMockImplementation();
+      tx.$queryRaw.mockImplementation(async (statement: unknown) =>
+        ((statement as { strings?: string[] }).strings ?? []).join('?').includes('app.shared_teacher_day(')
+          ? [{ date: D, teacher_id: S, school: 'Norraskolan', start_time: new Date('1970-01-01T00:00:00Z'), end_time: new Date('1970-01-01T23:00:00Z'), travel_minutes: null }]
+          : usual?.(statement),
+      );
+      await expect(service.apply(D, { basis, items }, testUser())).rejects.toMatchObject({ response: { code: 'COVER_PROPOSAL_STALE' } });
+      expect(cover.decideInTransaction).not.toHaveBeenCalled();
+    });
+
     it('apply writes what the day decided before it writes the notices, and gives the store the day’s läsår', async () => {
       const basis = await basisOf(tx as never, testUser().schoolId as string, D, 'Europe/Stockholm');
       const items = [{ lessonId: LESSON, absenceId: ABSENCE, userId: S }];
