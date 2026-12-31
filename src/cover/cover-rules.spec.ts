@@ -222,6 +222,28 @@ describe('cover rules', () => {
     expect((sunday.end - sunday.start) / 3_600_000).toBe(25);
   });
 
+  describe('the other school (a shared teacher)', () => {
+    const shared = day({
+      elsewhere: [
+        { start: at('10:30'), end: at('12:00'), school: 'Norraskolan' },
+        { start: at('13:00'), end: at('14:00'), school: 'Norraskolan' },
+      ],
+    });
+
+    it('is found while the person is there, with the school’s name alone, and not beside it', () => {
+      expect(occupancyFindings(shared, target('10:00', '11:00'))).toEqual([{ code: 'OTHER_SCHOOL', params: { schools: 'Norraskolan' } }]);
+      expect(occupancyFindings(shared, target('12:00', '13:00'))).toEqual([]);
+      expect(occupancyFindings(shared, target('10:00', '14:00'))).toEqual([{ code: 'OTHER_SCHOOL', params: { schools: 'Norraskolan' } }]);
+    });
+
+    it('keeps the person out of a proposal and only warns a hand pick', () => {
+      const found = hardFindings(shared, target('10:00', '11:00'));
+      expect(isFeasible(shared, target('10:00', '11:00'))).toBe(false);
+      expect(softWarnings(found)).toEqual([{ code: 'COVER_TEACHER_AT_OTHER_SCHOOL', params: { schools: 'Norraskolan' } }]);
+      expect(maskWarnings(softWarnings(found), false)).toEqual(softWarnings(found));
+    });
+  });
+
   describe('the daily cap (Lärarens dag)', () => {
     it('an exact fit is fine; a minute over is not, and names the cap', () => {
       // 08:00–10:00 own, 10:00–11:00 the cover: 180 minutes.

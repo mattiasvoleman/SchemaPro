@@ -1311,8 +1311,9 @@ Walk the full product loop once, in order:
   What the limit does not see, stated here and in the manual (4.4): a lesson
   a shared teacher gives at ANOTHER school counts as free time, in all four
   places (the generator gets it as an UNAVAILABLE reservation, and the hand-edit
-  warning, the notes after a run and the Vikarietavla read this school's own
-  lessons only), so 08–10 here, 10–11 there and 11–12 here is no stretch over
+  warning, the notes after a run and the Vikarietavla's count of the stretch
+  read this school's own lessons only; since section 70 the Vikarietavla does
+  read the other school when it asks whether somebody is busy), so 08–10 here, 10–11 there and 11–12 here is no stretch over
   180 minutes; the limit is on this school's post. Since Terminer (section
   19) the engine reads a stretch in each part of the läsår on its own, so
   an autumn post and a spring post that never meet are never one stretch.
@@ -2162,9 +2163,9 @@ Walk the full product loop once, in order:
   out in an approved window, or the school's room for a borrowed one outside
   what the loans give). Lunch, rest, the daily cap, the
   stretch of teaching and the days (the Vikarietavla's other rules, which
-  answer "may we ask them to cover") are not part of "free". **Known limit,
-  as in the Vikarietavla:** a shared teacher's lessons at the huvudman's other
-  school are not read. **Measure:** a school of 60 classes, 120 teachers and 80
+  answer "may we ask them to cover") are not part of "free". A shared teacher's
+  day at the huvudman's other school is read by the free search since section
+  70, and not by the week's grid. **Measure:** a school of 60 classes, 120 teachers and 80
   rooms reads a week in about 0.2 s in the API (`scripts/bench/school-day.ts`);
   the answer is about 0.8 MB (about 1.9 MB for 150 classes, 300 teachers and
   200 rooms), built in the API process and not compressed by the gateway.
@@ -9960,6 +9961,30 @@ Revert the code. The function may stay; `DROP FUNCTION app.lessons_without_atten
 ### 69.4 Tests
 
 Section 620 of `scripts/test/rls-policies.sql` (the definition and its rights, what is listed and what is not, who is answered), `src/attendance/attendance.service.spec.ts`, `src/today/today.service.spec.ts`, and the web's start page and Dagsplanering tests.
+
+## 70. A shared teacher's day at the other school (omgång 21)
+
+### 70.1 What it is
+
+The questions about one date now read what a shared teacher has at another school of the huvudman that day: the Vikarietavla's proposals, *Fördela dagen* and its apply, a vikarie picked by hand, rastvakt cover, a lesson moved for its date, the free teachers of *Skolans dag*, the exam planner's invigilators and the handover of an invigilation. A busy time, with the walk between the schools on both sides, keeps a teacher out of a proposal and out of the free list; a vikarie picked by hand is warned about and still goes through; a move for the date is refused, as before.
+
+`app.shared_teacher_day(date)` answers one set of busy times per shared teacher and other school, in the asking school's clock: the grundschema lessons of the day, less a lesson that has been moved away with the teacher still on it, and the dated lessons of the date the teacher is on. It says the school and the times and never why: a grundschema lesson whose lesson of the date is cancelled, has the teacher replaced or has the teacher away answers like any other. It answers an administrator of the asking school (every administrator reads Schemaläggning); to anybody else it is empty. The week read, `app.shared_teacher_busy` (Generera, the board, the publication check), answers what it did before; both now stand on one definition of who is shared and of the grundschema lessons.
+
+What it does not read: a dated lesson with no grundschema time behind it (an extra lesson, a lesson moved to another time, a vikariat) drops out when it is cancelled or the teacher is replaced on it; a clash with an activity (prao, a theme day) is not asked across schools; lunch, rest, the daily cap and the stretch of teaching count this school's lessons only; a lent room's day is read from the grundschema, as before; a holiday, a studiedag or a day without teaching at the other school is not read, so its grundschema of the day still counts as busy; a colleague's yes to a vikarie question is not refused for it (the administrator who asked is told the school's name in the notice that the colleague said yes, `COVER_REQUEST_ACCEPTED`, `meta.otherSchools`); an *Ångra* on the Vikarietavla puts a teacher back on a lesson without asking the other school; two schools that book the same teacher at the same moment both succeed.
+
+### 70.2 Deploy order and operations
+
+Migration `20270421090000_en_delad_larares_dag_pa_den_andra_skolan` adds three functions and replaces the body of a fourth; it changes no table and takes no lock on data. **Apply it before the merge.** The new API calls `app.shared_teacher_day` in every school, shared teachers or not, so without the function every vikarie question (the proposals, *Fördela dagen*, a hand pick, a colleague's yes, rastvakt cover), the free search, the exam planner and, in a school of a huvudman, a move for the date fail. The API before this release runs on the migrated database unchanged: the week read keeps its signature and its rows. The order against `20270422090000_kommande_skrivratten_i_ett_anrop` (§71.3) does not matter: the two define no function in common and neither calls what the other defines, so it may run after that one although its number is lower.
+
+A page opened before the release has no words for the new codes until it is reloaded, and fails on none of them: on the cover board a colleague who is at the other school is listed with `OTHER_SCHOOL` as the reason, a hand pick of one is warned with `COVER_TEACHER_AT_OTHER_SCHOOL`, and *Skolans dag* shows `schoolDay.free.reason.teacher.OTHER_SCHOOL` for one in a free search. All three need a shared teacher who is there then: *Skolans dag* names the rule among the others only when it decided something. The school's name in the notice of a colleague's yes is a new, optional field: a page or an app from before the release does not read it and words the notice as before. It needs no migration.
+
+### 70.3 Rolling back
+
+Revert the API and the web. The functions can stay: nothing else calls them, and the week read answers as before.
+
+### 70.4 Tests
+
+`scripts/test/probe-andra-skolan.ts` in the `rls-probes` job (the week read against the one before on random worlds, the day read against an account of the rows, and its plan with 60 classes at the other school), RLS section 640, and the unit specs of `src/common`, `src/cover`, `src/school-day`, `src/exams` and `src/calendar`.
 
 ## 71. Coming tests and homework, the staff's pages (U1, PR 2)
 

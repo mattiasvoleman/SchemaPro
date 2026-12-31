@@ -1,6 +1,7 @@
 import type { PrismaClient } from '@prisma/client';
 import { isoWeekday } from '../calendar/publish-days';
 import { asDay, dayBounds, dayDate, liftWindow, readPersonDays } from '../cover/cover-context';
+import { readElsewhere } from '../common/other-school-day';
 import type { PersonDay } from '../cover/cover-rules';
 import { zonedTimeToUtc } from '../common/utils/time';
 import { closedDaysOf } from '../publication/activity-plan';
@@ -163,6 +164,13 @@ export async function readTeacherDays(
       occupancyOnly: true,
     });
     out.set(date, read.days);
+  }
+  // Where a shared teacher is at another school on those dates: read once for them all, and not by each day's read, which would be a statement a date.
+  for (const [date, byTeacher] of await readElsewhere(tx, dates, timezone)) {
+    for (const [teacherId, spans] of byTeacher) {
+      const day = out.get(date)?.get(teacherId);
+      if (day) day.elsewhere = spans;
+    }
   }
   return out;
 }

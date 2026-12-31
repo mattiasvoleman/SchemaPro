@@ -313,15 +313,14 @@ describe('judgeDayMove', () => {
   });
 
   describe('the other school of the huvudman', () => {
+    // app.shared_teacher_day's row with the school's name, as readElsewhere joins them: this school's clock. Which dated or pattern lesson it is, or why
+    // the time is taken, is not in it, and which weeks a lesson runs is the database's (RLS section 640).
     const busy = (over: Record<string, unknown> = {}) => ({
+      date: '2027-03-25',
       teacher_id: 'teacher-1',
-      school_id: 'school-2',
-      day_of_week: 4,
+      school: 'Norraskolan',
       start_time: at('1970-01-01', '14:10'),
       end_time: at('1970-01-01', '15:00'),
-      recurrence: 'ALL_WEEKS',
-      start_date: at('2027-01-01', '00:00'),
-      end_date: at('2027-06-01', '00:00'),
       travel_minutes: null,
       ...over,
     });
@@ -336,16 +335,27 @@ describe('judgeDayMove', () => {
       expect((await shared([busy({ travel_minutes: 15 })]).judge()).stops).toEqual([{ kind: 'OTHER_SCHOOL', resource: 'TEACHER', schools: ['Norraskolan'] }]);
     });
 
+    it('lets a time there that ends as the lesson begins, or begins as it ends, pass', async () => {
+      // The lesson goes to 13:00–14:00.
+      const before = busy({ start_time: at('1970-01-01', '12:00'), end_time: at('1970-01-01', '13:00') });
+      const after = busy({ start_time: at('1970-01-01', '14:00'), end_time: at('1970-01-01', '15:00') });
+      expect((await shared([before, after]).judge()).stops).toEqual([]);
+      expect((await shared([busy({ start_time: at('1970-01-01', '12:00'), end_time: at('1970-01-01', '13:01') })]).judge()).stops).toHaveLength(1);
+      expect((await shared([busy({ start_time: at('1970-01-01', '13:59') })]).judge()).stops).toHaveLength(1);
+    });
+
+    it('names each school once, in order, and stops for no other teacher', async () => {
+      const there = busy({ travel_minutes: 15 });
+      expect((await shared([there, busy({ travel_minutes: 30 }), busy({ school: 'Älvskolan', travel_minutes: 15 })]).judge()).stops).toEqual([
+        { kind: 'OTHER_SCHOOL', resource: 'TEACHER', schools: ['Norraskolan', 'Älvskolan'] },
+      ]);
+      expect((await shared([busy({ teacher_id: 'teacher-9', travel_minutes: 15 })]).judge()).stops).toEqual([]);
+    });
+
     it('asks the other schools about the day the lesson goes to', async () => {
       const world = shared([]);
       await world.judge();
-      expect(world.tx.$queryRaw.mock.calls[1]![0].values).toEqual(['2027-03-25', '2027-03-25']);
-    });
-
-    it('does not stop for a week the other lesson does not run', async () => {
-      // 25 March 2027 is in week 12, an even one.
-      expect((await shared([busy({ travel_minutes: 15, recurrence: 'ODD_WEEKS' })]).judge()).stops).toEqual([]);
-      expect((await shared([busy({ travel_minutes: 15, recurrence: 'EVEN_WEEKS' })]).judge()).stops).toHaveLength(1);
+      expect(world.tx.$queryRaw.mock.calls[1]![0].values).toEqual([['2027-03-25']]);
     });
 
     const loan = (over: Record<string, unknown>) => ({

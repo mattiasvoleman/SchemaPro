@@ -454,6 +454,8 @@ export const sv = {
       requested_other: 'Kan du vikariera {count} lektioner från {when}? Svara senast {until}.',
       accepted_one: '{name} har tackat ja till vikariepasset {when}.',
       accepted_other: '{name} har tackat ja till {count} vikariepass från {when}.',
+      acceptedElsewhere_one: '{name} har tackat ja till vikariepasset {when} och står också på {schools} den tiden.',
+      acceptedElsewhere_other: '{name} har tackat ja till {count} vikariepass från {when} och står också på {schools} någon av tiderna.',
       closedTaken_one: 'Vikariepasset {when} är redan tillsatt av en kollega.',
       closedTaken_other: '{count} vikariepass från {when} är redan tillsatta av en kollega.',
       closedWithdrawn_one: 'Förfrågan om vikariepasset {when} är återkallad.',

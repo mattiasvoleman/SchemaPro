@@ -95,7 +95,7 @@ describe('sendRequested: the question, to the colleagues asked', () => {
 });
 
 describe('sendAccepted: the answer, to the administrator who asked', () => {
-  const args = (ids: string[]) => ({ schoolId: 's-1', timezone: TZ, context: context(ids), senderId: 'u-admin', acceptedByName: 'Anna Berg' });
+  const args = (ids: string[], otherSchools = '') => ({ schoolId: 's-1', timezone: TZ, context: context(ids), senderId: 'u-admin', acceptedByName: 'Anna Berg', otherSchools });
 
   it('tells the administrator, alone, who said yes, to how many passes and from when, and that the assignment is on the schedule', async () => {
     const { notifications, notifyUsers } = setup([FIRST, SECOND]);
@@ -112,6 +112,20 @@ describe('sendAccepted: the answer, to the administrator who asked', () => {
         body: `Anna Berg har tackat ja till 2 vikariepass från ${when(FIRST)}. Uppdraget är publicerat på schemat.`,
       },
     });
+  });
+
+  it('names the other school the colleague is also at then, in the notice and the e-mail', async () => {
+    const one = setup([FIRST]);
+    await sendAccepted(one.notifications, tx, args(['l-1'], 'Norraskolan'));
+    const told = one.notifyUsers.mock.calls[0]![1] as { meta: Record<string, unknown>; email: { body: string } };
+    expect(told.meta.otherSchools).toBe('Norraskolan');
+    expect(told.email.body).toBe(`Anna Berg har tackat ja till ett vikariepass från ${when(FIRST)}. Uppdraget är publicerat på schemat. Anna Berg står också på Norraskolan den tiden.`);
+
+    const two = setup([FIRST, SECOND]);
+    await sendAccepted(two.notifications, tx, args(['l-1', 'l-2'], 'Norraskolan'));
+    expect((two.notifyUsers.mock.calls[0]![1] as { email: { body: string } }).email.body).toBe(
+      `Anna Berg har tackat ja till 2 vikariepass från ${when(FIRST)}. Uppdraget är publicerat på schemat. Anna Berg står också på Norraskolan någon av tiderna.`,
+    );
   });
 
   it('says "ett vikariepass" for one', async () => {
@@ -226,7 +240,7 @@ describe('what no notice says, whoever it is sent to', () => {
   // The lessons of `setup` are called Matematik, 7A and A101: nothing a notice says may carry them, in the meta, in the subject line or in the text (the head of the module).
   const senders: Array<[string, (n: NotificationsService) => Promise<void>]> = [
     ['sendRequested', (n) => sendRequested(n, tx, { schoolId: 's-1', timezone: TZ, context: context(['l-1', 'l-2']), recipientIds: ['u-a'], expiresAt: at('2027-02-01T15:30:00.000Z') })],
-    ['sendAccepted', (n) => sendAccepted(n, tx, { schoolId: 's-1', timezone: TZ, context: context(['l-1', 'l-2']), senderId: 'u-admin', acceptedByName: 'Anna Berg' })],
+    ['sendAccepted', (n) => sendAccepted(n, tx, { schoolId: 's-1', timezone: TZ, context: context(['l-1', 'l-2']), senderId: 'u-admin', acceptedByName: 'Anna Berg', otherSchools: 'Norraskolan' })],
     ['sendClosed TAKEN', (n) => sendClosed(n, tx, { schoolId: 's-1', timezone: TZ, context: context(['l-1']), recipientIds: ['u-a'], reason: 'TAKEN' })],
     ['sendClosed WITHDRAWN', (n) => sendClosed(n, tx, { schoolId: 's-1', timezone: TZ, context: context(['l-1']), recipientIds: ['u-a'], reason: 'WITHDRAWN' })],
     ['sendClosed NOT_NEEDED', (n) => sendClosed(n, tx, { schoolId: 's-1', timezone: TZ, context: context(['l-1']), recipientIds: ['u-a'], reason: 'NOT_NEEDED' })],

@@ -211,6 +211,18 @@ describe('SupervisionCoverService', () => {
       expect(tx.supervisionCover.create).toHaveBeenCalled();
     });
 
+    it('warns of a shared teacher who is at another school then, by the school’s name alone, and books them', async () => {
+      const usual = tx.$queryRaw.getMockImplementation();
+      tx.$queryRaw.mockImplementation(async (statement: unknown) =>
+        ((statement as { strings?: string[] }).strings ?? []).join('?').includes('app.shared_teacher_day(')
+          ? [{ date: DATE, teacher_id: S, school: 'Norraskolan', start_time: clock('00:00'), end_time: clock('23:00'), travel_minutes: null }]
+          : usual?.(statement),
+      );
+      const result = await service.decide(SHIFT, DATE, { absenceId: ABSENCE, kind: 'SUBSTITUTE', substituteId: S, expected: 'OPEN' }, admin);
+      expect(result.warnings).toEqual([{ code: 'COVER_TEACHER_AT_OTHER_SCHOOL', params: { schools: 'Norraskolan' } }]);
+      expect(tx.supervisionCover.create).toHaveBeenCalled();
+    });
+
     it('leaves a pass without a vikarie (NO_COVER) and tells nobody', async () => {
       await service.decide(SHIFT, DATE, { absenceId: ABSENCE, kind: 'NO_COVER', expected: 'OPEN' }, admin);
       expect(tx.supervisionCover.create).toHaveBeenCalledWith({

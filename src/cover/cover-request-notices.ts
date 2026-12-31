@@ -25,7 +25,11 @@ import { readNoticeLessons, swedishWhen, type NoticeLesson } from './cover-notic
  *                              UNANSWERED  the time ran out with nobody saying
  *                                          yes
  *                            to the administrator who asked.
- *   COVER_REQUEST_ACCEPTED   to the administrator who asked: who took it.
+ *   COVER_REQUEST_ACCEPTED   to the administrator who asked: who took it, and,
+ *                            when the yes found that colleague at another
+ *                            school of the huvudman then, that school's name
+ *                            (meta.otherSchools): the yes is not refused for
+ *                            it, so this is where the sender hears it.
  *
  * Sent after the writing transaction has committed, in a transaction of its
  * own, so a refused yes has told nobody.
@@ -105,6 +109,8 @@ export async function sendAccepted(
     context: RequestNoticeContext;
     senderId: string;
     acceptedByName: string;
+    /** The other schools the colleague is at during one of the lessons, as one text; '' for none. */
+    otherSchools: string;
   },
 ): Promise<void> {
   const known = await readNoticeLessons(tx, args.context.lessonIds);
@@ -120,12 +126,14 @@ export async function sendAccepted(
       startsAt: first.startsAt.toISOString(),
       lessonCount: lessons.length,
       acceptedByName: args.acceptedByName,
+      ...(args.otherSchools ? { otherSchools: args.otherSchools } : {}),
     },
     email: {
       subject: `Vikarie tillsatt ${swedishWhen(first.startsAt, args.timezone)}`,
       body:
         `${args.acceptedByName} har tackat ja till ${passesIn(lessons.length)} från ${swedishWhen(first.startsAt, args.timezone)}. ` +
-        `Uppdraget är publicerat på schemat.`,
+        `Uppdraget är publicerat på schemat.` +
+        (args.otherSchools ? ` ${args.acceptedByName} står också på ${args.otherSchools} ${lessons.length === 1 ? 'den tiden' : 'någon av tiderna'}.` : ''),
     },
   });
 }

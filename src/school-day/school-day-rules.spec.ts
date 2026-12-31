@@ -71,10 +71,16 @@ describe('teacherFreedom', () => {
     expect(teacherFreedom(member([span('09:00', '12:00')]), span('10:00', '11:00'))).toEqual({ free: true, reasons: [] });
   });
 
+  it('is not free while a shared teacher is at another school, and says which', () => {
+    const shared = person({ elsewhere: [{ ...span('10:30', '12:00'), school: 'Älvskolan' }, { ...span('09:00', '10:15'), school: 'Norraskolan' }] });
+    expect(teacherFreedom(shared, span('10:00', '11:00'))).toEqual({ free: false, reasons: ['OTHER_SCHOOL'], otherSchools: 'Norraskolan, Älvskolan' });
+    expect(teacherFreedom(shared, span('12:00', '13:00'))).toEqual({ free: true, reasons: [] });
+  });
+
   it('keeps a pool reason beside another, and lists the rules in the order they are asked', () => {
     const both = person({ absences: [span('08:00', '17:00')], pool: { member: true, hasEmployment: false, windows: [] } });
     expect(teacherFreedom(both, span('10:00', '11:00')).reasons).toEqual(['ABSENT', 'POOL_NOT_DECLARED']);
-    expect(TEACHER_RULES).toEqual(['ABSENT', 'BUSY_LESSON', 'BUSY_SUPERVISION', 'BUSY_DUTY', 'UNAVAILABLE', 'BOOKED_ROOM', 'POOL_NOT_DECLARED']);
+    expect(TEACHER_RULES).toEqual(['ABSENT', 'BUSY_LESSON', 'OTHER_SCHOOL', 'BUSY_SUPERVISION', 'BUSY_DUTY', 'UNAVAILABLE', 'BOOKED_ROOM', 'POOL_NOT_DECLARED']);
   });
 });
 
