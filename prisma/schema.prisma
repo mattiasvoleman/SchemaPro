@@ -402,6 +402,7 @@ model School {
   publishedLunchSittings  PublishedLunchSitting[]
   comingTasks             ComingTask[]
   comingTaskSettings      ComingTaskSettings?
+  guardianAttendanceSettings GuardianAttendanceSettings?
 
   @@map("Schools")
 }
@@ -606,6 +607,7 @@ model User {
   deactivations             UserDeactivation[]     @relation("UserDeactivationSubject")
   comingTasksCreated ComingTask[] @relation("ComingTaskCreator")
   comingTasksUpdated ComingTask[] @relation("ComingTaskUpdater")
+  guardianAttendanceUpdated GuardianAttendanceSettings[] @relation("GuardianAttendanceUpdater")
 
   @@unique([schoolId, email])
   @@unique([authId, schoolId])
@@ -3316,6 +3318,23 @@ model ComingTaskSettings {
   school      School   @relation(fields: [schoolId], references: [id], onDelete: Cascade)
 
   @@map("ComingTaskSettings")
+}
+
+/// Vårdnadshavaren ser barnets frånvaro (N1, migration 20270424090000): the school's switch, off while there is no row. The
+/// school's administrators read it and those who decide write it; a guardian asks app.guardian_attendance_window().
+model GuardianAttendanceSettings {
+  schoolId    String   @id @db.Uuid
+  shares      Boolean  @default(false)
+  /// Stamped by the database when the switch is turned.
+  updatedById String?  @db.Uuid
+  createdAt   DateTime @default(now()) @db.Timestamptz(6)
+  updatedAt   DateTime @default(now()) @db.Timestamptz(6)
+  school      School   @relation(fields: [schoolId], references: [id], onDelete: Cascade)
+  /// ON DELETE SET NULL ("updatedById"), which the migration does.
+  updatedBy   User?    @relation("GuardianAttendanceUpdater", fields: [updatedById, schoolId], references: [id, schoolId], onDelete: SetNull, onUpdate: NoAction)
+
+  @@index([updatedById, schoolId])
+  @@map("GuardianAttendanceSettings")
 }
 
 /// A note to the substitute from the lesson's own teacher: read by the

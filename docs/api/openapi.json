@@ -112,6 +112,9 @@
       "name": "Gallring"
     },
     {
+      "name": "GuardianAttendance"
+    },
+    {
       "name": "Huvudman"
     },
     {
@@ -11942,6 +11945,61 @@
         }
       }
     },
+    "/api/v1/family/attendance": {
+      "get": {
+        "tags": [
+          "GuardianAttendance"
+        ],
+        "operationId": "GuardianAttendanceController_child",
+        "parameters": [
+          {
+            "name": "studentId",
+            "required": true,
+            "in": "query",
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "$ref": "#/components/parameters/SchoolId"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "429": {
+            "$ref": "#/components/responses/TooManyRequests"
+          },
+          "503": {
+            "$ref": "#/components/responses/ServiceUnavailable"
+          }
+        },
+        "x-roles": [
+          "GUARDIAN"
+        ]
+      }
+    },
     "/api/v1/family/children": {
       "get": {
         "tags": [
@@ -12647,6 +12705,103 @@
           "areas": [
             "PLANERING"
           ]
+        }
+      }
+    },
+    "/api/v1/guardian-attendance/settings": {
+      "get": {
+        "tags": [
+          "GuardianAttendance"
+        ],
+        "operationId": "GuardianAttendanceController_settings",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/SchoolId"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "429": {
+            "$ref": "#/components/responses/TooManyRequests"
+          },
+          "503": {
+            "$ref": "#/components/responses/ServiceUnavailable"
+          }
+        },
+        "x-roles": [
+          "SCHOOL_ADMIN"
+        ]
+      },
+      "put": {
+        "tags": [
+          "GuardianAttendance"
+        ],
+        "operationId": "GuardianAttendanceController_saveSettings",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/SchoolId"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/GuardianAttendanceSettingsDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "429": {
+            "$ref": "#/components/responses/TooManyRequests"
+          },
+          "503": {
+            "$ref": "#/components/responses/ServiceUnavailable"
+          }
+        },
+        "x-roles": [
+          "SCHOOL_ADMIN"
+        ],
+        "x-admin-write": {
+          "decides": true
         }
       }
     },
@@ -40222,6 +40377,17 @@
           "academicYearId",
           "minutesPerLesson",
           "dryRun"
+        ]
+      },
+      "GuardianAttendanceSettingsDto": {
+        "type": "object",
+        "properties": {
+          "shares": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "shares"
         ]
       },
       "HalfPlacementDto": {

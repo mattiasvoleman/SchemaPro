@@ -20577,6 +20577,7 @@ INSERT INTO area_gates (tbl, ins, upd, del, rd) VALUES
   ('FrameTimes', '{PLANERING}', '{PLANERING}', '{PLANERING}', '{}'),
   ('GallringLoginFailures', '{}', '{}', '{}', '{}'),
   ('GallringRuns', '{}', '{}', '{}', '{}'),
+  ('GuardianAttendanceSettings', '{DECIDES}', '{DECIDES}', '{}', '{}'),
   ('GuardianStudentHistory', '{}', '{}', '{}', '{}'),
   ('GuardianStudents', '{PERSONAL}', '{PERSONAL}', '{PERSONAL}', '{}'),
   ('HuvudmanSchoolEvents', '{}', '{}', '{}', '{}'),
