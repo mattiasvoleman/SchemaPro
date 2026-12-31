@@ -484,7 +484,8 @@ describe('SchoolDayService', () => {
         ['t2', ['ABSENT']],
       ]);
       expect(view.poolLeftOut).toBe(1);
-      expect(view.rules.teachers).toEqual(['ABSENT', 'BUSY_LESSON', 'OTHER_SCHOOL', 'BUSY_SUPERVISION', 'BUSY_DUTY', 'UNAVAILABLE', 'BOOKED_ROOM', 'POOL_NOT_DECLARED']);
+      // Nobody is at another school, so that rule is not among those named.
+      expect(view.rules.teachers).toEqual(['ABSENT', 'BUSY_LESSON', 'BUSY_SUPERVISION', 'BUSY_DUTY', 'UNAVAILABLE', 'BOOKED_ROOM', 'POOL_NOT_DECLARED']);
       // Åke’s absence is read and so recorded.
       const recorded = tx.$executeRaw.mock.calls.map(([statement]) => JSON.stringify((statement as Statement).values));
       expect(recorded.some((values) => values.includes('STAFF_ABSENCES') && values.includes('t2'))).toBe(true);
@@ -513,6 +514,7 @@ describe('SchoolDayService', () => {
       const view = await service.free({ date: SUMMER, from: '10:00', to: '11:00' }, admin);
       expect(view.teachers!.map((one) => one.id)).not.toContain('t1');
       expect(view.busyTeachers!.find((one) => one.id === 't1')).toEqual({ id: 't1', name: 'Anna Berg', reasons: ['OTHER_SCHOOL'], otherSchools: 'Norraskolan' });
+      expect(view.rules.teachers).toEqual(['ABSENT', 'BUSY_LESSON', 'OTHER_SCHOOL', 'BUSY_SUPERVISION', 'BUSY_DUTY', 'UNAVAILABLE', 'BOOKED_ROOM', 'POOL_NOT_DECLARED']);
       expect(JSON.stringify(view.busyTeachers)).not.toMatch(/10:30|11:30/);
       const asked = () => tx.$queryRaw.mock.calls.filter(([statement]) => sql(statement).includes('shared_teacher_day')).length;
       expect(asked()).toBe(1);

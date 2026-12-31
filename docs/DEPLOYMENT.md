@@ -9909,6 +9909,8 @@ What it does not read: a vikariat or a moved lesson at the other school that the
 
 Migration `20270421090000_en_delad_larares_dag_pa_den_andra_skolan` adds three functions and replaces the body of a fourth; it changes no table and takes no lock on data. **Apply it before the merge.** The new API calls `app.shared_teacher_day` in every school, shared teachers or not, so without the function the vikarie lists, the free search and a move for the date fail. The API before this release runs on the migrated database unchanged: the week read keeps its signature and its rows.
 
+A page opened before the release has no words for the new codes until it is reloaded, and fails on none of them: on the cover board a colleague who is at the other school is listed with `OTHER_SCHOOL` as the reason, a hand pick of one is warned with `COVER_TEACHER_AT_OTHER_SCHOOL`, and *Skolans dag* shows `schoolDay.free.reason.teacher.OTHER_SCHOOL` for one in a free search. All three need a shared teacher who is there then: *Skolans dag* names the rule among the others only when it decided something.
+
 ### 70.3 Rolling back
 
 Revert the API and the web. The functions can stay: nothing else calls them, and the week read answers as before.
