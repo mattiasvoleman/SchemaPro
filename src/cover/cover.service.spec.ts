@@ -967,7 +967,7 @@ describe('CoverService', () => {
 
     it('an undo says whom it put back who is at another school then, having undone', async () => {
       const answer = await undone(() => Promise.resolve([there(A)]));
-      expect(answer).toEqual({ lessonId: LESSON, absenceId: ABSENCE, restoredElsewhere: { schools: 'Skola h', times: 1 } });
+      expect(answer).toEqual({ lessonId: LESSON, absenceId: ABSENCE, restoredElsewhere: expect.objectContaining({ schools: 'Skola h', times: 1, timezone: 'Europe/Stockholm' }) });
       expect(tx.teacherAbsenceCover.delete).toHaveBeenCalledWith({ where: { id: 'dec-1' } });
       expect(tx.sharedTeacherMark.findMany).toHaveBeenCalledWith({ where: { schoolId: SCHOOL, teacherId: { in: [A] } }, select: { teacherId: true } });
     });

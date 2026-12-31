@@ -469,8 +469,10 @@ async function main(): Promise<void> {
       const standing = { teacherId: here.t, date: '2026-10-13', startsAt: at('10:30'), endsAt: at('11:30') };
       const found = await api.withRls(here.admin, (tx) => askElsewhere(tx, [{ ...standing, on: lesson.id }], 'Europe/Stockholm'));
       assert.deepEqual([...found], [[lesson.id, [{ teacherId: here.t, schools: there.name }]]]);
-      const back = () => api.withRls(here.admin, (tx) => askRestored(tx, here.id, [standing]));
-      assert.deepEqual(await back(), { restoredElsewhere: { schools: there.name, times: 1 } });
+      const back = (now = at('08:00')) => api.withRls(here.admin, (tx) => askRestored(tx, here.id, [standing], now));
+      assert.deepEqual(await back(), { restoredElsewhere: { schools: there.name, times: 1, first: at('10:30').toISOString(), timezone: 'Europe/Stockholm' } });
+      // Once it has ended there is nothing to tell the admin.
+      assert.deepEqual(await back(at('11:30')), {});
       await marks(false, true);
       assert.deepEqual((await pairs()).map((row) => row.sharesTeachers), [false]);
       assert.deepEqual(await back(), {});

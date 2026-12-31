@@ -1,7 +1,7 @@
 "use client";
 
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { useTranslations } from "next-intl";
+import { useLocale, useTranslations } from "next-intl";
 import { toast } from "sonner";
 import { api } from "@/lib/api";
 import { createClient } from "@/utils/supabase/client";
@@ -91,7 +91,7 @@ export interface CoverAnswer {
   /** Who an undo gave a lesson although they teach another then. */
   doubleBooked?: Array<{ lessonId: string; teacherId: string }>;
   /** Whom an undo put back who is at another school of the huvudman then: the schools, and at how many of the restored times. */
-  restoredElsewhere?: { schools: string; times: number };
+  restoredElsewhere?: { schools: string; times: number; first: string; timezone: string };
   /** The other school was not asked about every restored day. */
   elsewhereUnchecked?: boolean;
 }
@@ -103,6 +103,7 @@ export interface CoverAnswer {
  */
 export function useCoverAnswerWarnings(): (result: CoverAnswer | undefined) => void {
   const t = useTranslations("coverBoard");
+  const locale = useLocale();
   return (result) => {
     const unnotified = result?.unnotified?.length ?? 0;
     if (unnotified > 0) toast.warning(t("unnotified", { count: unnotified }), { duration: 20_000 });
@@ -113,7 +114,10 @@ export function useCoverAnswerWarnings(): (result: CoverAnswer | undefined) => v
     const doubled = new Set((result?.doubleBooked ?? []).map((entry) => entry.lessonId)).size;
     if (doubled > 0) toast.warning(t("doubleBooked", { count: doubled }), { duration: 20_000 });
     if (result?.restoredElsewhere) {
-      toast.warning(t("restoredElsewhere", { count: result.restoredElsewhere.times, schools: result.restoredElsewhere.schools }), { duration: 20_000 });
+      // The row the teacher was put back on shows no vikarie, and an absence ended early has no row left: the first time is what there is to look up, in the school's zone.
+      const { schools, times, first, timezone } = result.restoredElsewhere;
+      const when = new Intl.DateTimeFormat(locale === "en" ? "en-GB" : "sv-SE", { weekday: "short", day: "numeric", month: "short", hour: "2-digit", minute: "2-digit", hourCycle: "h23", timeZone: timezone }).format(new Date(first));
+      toast.warning(t("restoredElsewhere", { count: times, schools, when }), { duration: 20_000 });
     }
     if (result?.elsewhereUnchecked) toast.warning(t("elsewhereUnchecked"), { duration: 20_000 });
   };

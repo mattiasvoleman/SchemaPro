@@ -9047,7 +9047,7 @@
     "doubleBooked": "{count, plural, one {The teacher who got the day has two lessons at the same time that day. One of them needs a substitute.} other {# lessons went to a teacher who already has another one then. In each case one of the two needs a substitute.}}",
     "elsewhere": "{name} is also down at {schools} then, according to that school's timetable.",
     "elsewhereUnread": "The other school's timetable could not be read, so the board does not say whether a substitute is down there too.",
-    "restoredElsewhere": "{count, plural, one {A teacher who was put back is also down at {schools} then, according to that school's timetable.} other {A teacher who was put back is also down at {schools} at # of those times, according to that school's timetable.}}",
+    "restoredElsewhere": "{count, plural, one {A teacher who was put back is also down at {schools} on {when}, according to that school's timetable.} other {A teacher who was put back is also down at {schools} at # of those times, first on {when}, according to that school's timetable.}}",
     "elsewhereUnchecked": "Not every restored day has been checked against the other school's timetable.",
     "emptyTitle": "No lessons or break duties need cover",
     "emptyBody": "No registered absence touches lessons or break duties here. Register an absence under Teacher absence and the teacher's lessons and duties appear on the board.",

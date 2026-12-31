@@ -315,7 +315,7 @@ describe('SupervisionCoverService', () => {
             : [],
         ),
       );
-      await expect(service.undo(SHIFT, DATE, admin)).resolves.toEqual({ shiftId: SHIFT, date: DATE, restoredElsewhere: { schools: 'Skola h', times: 1 } });
+      await expect(service.undo(SHIFT, DATE, admin)).resolves.toEqual({ shiftId: SHIFT, date: DATE, restoredElsewhere: expect.objectContaining({ schools: 'Skola h', times: 1, timezone: 'Europe/Stockholm' }) });
       expect(tx.supervisionCover.delete).toHaveBeenCalledWith({ where: { id: 'cov-1' } });
     });
 

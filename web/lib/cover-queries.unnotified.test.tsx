@@ -104,23 +104,25 @@ describe("an undo that put back a teacher who is at another school then", () => 
     const cover = renderHook(() => useCoverActions(), { wrapper });
     const passes = renderHook(() => usePassActions(), { wrapper });
     const absence = renderHook(() => useAbsenceActions(), { wrapper });
-    const one = { restoredElsewhere: { schools: "Skola h", times: 1 } };
+    // 07:00Z is 09:00 in the school, whatever zone the browser is in.
+    const when = { first: "2026-10-14T07:00:00.000Z", timezone: "Europe/Stockholm" };
+    const one = { restoredElsewhere: { schools: "Skola h", times: 1, ...when } };
     api.delete.mockResolvedValue(one);
-    api.post.mockResolvedValue({ restoredElsewhere: { schools: "Skola h, Skola i", times: 3 } });
+    api.post.mockResolvedValue({ restoredElsewhere: { schools: "Skola h, Skola i", times: 3, ...when } });
     api.patch.mockResolvedValue(one);
     await act(async () => {
       await cover.result.current.undo.mutateAsync({ lessonId: "l", absenceId: "a" });
       await passes.result.current.undo.mutateAsync({ shiftId: "s", date: "2026-10-14" });
       await absence.result.current.update.mutateAsync({ id: "x", patch: {} as never });
     });
-    expect(warning.mock.calls.map((call) => call[0])).toEqual(Array(3).fill("En återsatt lärare står också på Skola h då, enligt den skolans schema."));
+    expect(warning.mock.calls.map((call) => call[0])).toEqual(Array(3).fill("En återsatt lärare står också på Skola h ons 14 okt. 09:00, enligt den skolans schema."));
     warning.mockClear();
     await act(async () => {
       await cover.result.current.bulk.mutateAsync({ action: "UNDO", items: [] } as never);
       await absence.result.current.end.mutateAsync({ id: "x", at: "2026-10-14T10:00:00Z" });
       await absence.result.current.withdraw.mutateAsync({ id: "x" });
     });
-    expect(warning.mock.calls.map((call) => call[0])).toEqual(Array(3).fill("En återsatt lärare står också på Skola h, Skola i vid 3 av tiderna, enligt den skolans schema."));
+    expect(warning.mock.calls.map((call) => call[0])).toEqual(Array(3).fill("En återsatt lärare står också på Skola h, Skola i vid 3 av tiderna, första gången ons 14 okt. 09:00, enligt den skolans schema."));
   });
 
   it("says when not every day was asked about", async () => {

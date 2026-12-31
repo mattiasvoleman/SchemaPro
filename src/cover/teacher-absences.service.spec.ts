@@ -386,7 +386,25 @@ describe('TeacherAbsencesService', () => {
             : [],
         ),
       );
-      await expect(run()).resolves.toMatchObject({ restoredElsewhere: { schools: 'Skola h', times: 1 } });
+      await expect(run()).resolves.toMatchObject({ restoredElsewhere: { schools: 'Skola h', times: 1, first: '2026-10-16T08:00:00.000Z', timezone: TZ } });
+    });
+
+    it('ended backwards: the lesson that has been is neither undone nor asked about at the other school', async () => {
+      tx.teacherAbsence.findUnique.mockResolvedValue(current({ startsAt: new Date('2026-09-30T22:00:00.000Z') }));
+      tx.teacherAbsenceCover.findMany.mockResolvedValue([
+        { calendarLessonId: 'l-passed', decision: 'SUBSTITUTE' },
+        { calendarLessonId: 'l-ahead', decision: 'SUBSTITUTE' },
+      ]);
+      const times: Record<string, [string, string]> = { 'l-passed': ['2026-10-05T08:00:00Z', '2026-10-05T09:00:00Z'], 'l-ahead': ['2026-10-16T08:00:00Z', '2026-10-16T09:00:00Z'] };
+      tx.calendarLesson.findMany.mockResolvedValue(Object.entries(times).map(([id, [from, to]]) => ({ id, startsAt: new Date(from), endsAt: new Date(to) })));
+      const undo = jest.spyOn(cover, 'undoInTransaction').mockImplementation((_tx, { lessonId }) =>
+        Promise.resolve({ ...emptyEffects(), restored: [{ teacherId: ME, date: times[lessonId]![0].slice(0, 10), startsAt: new Date(times[lessonId]![0]), endsAt: new Date(times[lessonId]![1]) }] }),
+      );
+      tx.sharedTeacherMark.findMany.mockResolvedValue([{ teacherId: ME }]);
+      await service.end(ABSENCE, { at: '2026-10-02T00:00:00Z', undoDecisions: true }, admin);
+      expect(undo.mock.calls.map(([, pair]) => pair.lessonId)).toEqual(['l-ahead']);
+      const asked = tx.$queryRaw.mock.calls.map(([statement]) => statement as { strings?: string[]; values: unknown[] }).filter((statement) => statement.strings?.join('?').includes('app.shared_teacher_day(d)'));
+      expect(asked.map((statement) => statement.values)).toEqual([[['2026-10-16']]]);
     });
 
     describe('a rastvaktspass decided on (Rastvakt i vardagen)', () => {

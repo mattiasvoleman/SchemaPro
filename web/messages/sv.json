@@ -9047,7 +9047,7 @@
     "doubleBooked": "{count, plural, one {Läraren som fick dagen har två lektioner samtidigt den dagen. En av dem behöver en vikarie.} other {# lektioner gick till en lärare som redan har en annan lektion då. I vart och ett av fallen behöver en av de två en vikarie.}}",
     "elsewhere": "{name} står också på {schools} då, enligt den skolans schema.",
     "elsewhereUnread": "Den andra skolans schema kunde inte läsas. Tavlan säger därför inte om en vikarie också står där.",
-    "restoredElsewhere": "{count, plural, one {En återsatt lärare står också på {schools} då, enligt den skolans schema.} other {En återsatt lärare står också på {schools} vid # av tiderna, enligt den skolans schema.}}",
+    "restoredElsewhere": "{count, plural, one {En återsatt lärare står också på {schools} {when}, enligt den skolans schema.} other {En återsatt lärare står också på {schools} vid # av tiderna, första gången {when}, enligt den skolans schema.}}",
     "elsewhereUnchecked": "Alla återställda dagar har inte prövats mot den andra skolans schema.",
     "emptyTitle": "Inga lektioner eller rastvaktspass behöver vikarie",
     "emptyBody": "Ingen registrerad frånvaro berör lektioner eller rastvaktspass här. Registrera frånvaro under Lärarfrånvaro, så hamnar lärarens lektioner och pass på tavlan.",

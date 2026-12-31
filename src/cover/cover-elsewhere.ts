@@ -32,8 +32,8 @@ export interface AlsoElsewhere {
 }
 
 export interface RestoredElsewhere {
-  /** Whom the undo put back who is at another school then: the schools' names, and at how many of the restored times. */
-  restoredElsewhere?: { schools: string; times: number };
+  /** Whom the undo put back who is at another school then: the schools' names, at how many of the restored times, and when the first of those starts (`timezone` is the school's, to say it in). */
+  restoredElsewhere?: { schools: string; times: number; first: string; timezone: string };
   /** The other school was not asked about every restored day. */
   elsewhereUnchecked?: true;
 }
@@ -43,7 +43,7 @@ export const OTHER_SCHOOL_MS = 5_000;
 
 /**
  * The most dates one undo asks about: an absence over a term gives back a hundred. Measured in one statement, against a sibling of 60 classes and with 25 teachers shared: 60 dates 1.7 s, 100 dates 2.6 s, and the limit holds it
- * under two seconds. Nothing put back has ended (every undo refuses that), so the earliest dates are the nearest ones, and those are the ones asked about.
+ * under two seconds. Times that have ended are dropped first, so the earliest dates left are the nearest ones, and those are the ones asked about.
  */
 export const RESTORED_DATES_MAX = 60;
 
@@ -85,25 +85,30 @@ export async function askElsewhere(tx: PrismaClient, standings: readonly Vikarie
 }
 
 /**
- * Of those an undo put back, the ones at another school then. Only a teacher the school has marked as shared is asked about: the question costs a day of the other school for every date, and a long absence has many.
+ * Of those an undo put back, the ones at another school then. Only times that have not ended at `now` count, and only a teacher the school has marked as shared is asked about: the question costs a day of the other school for
+ * every date, and a long absence has many.
  */
-export async function askRestored(tx: PrismaClient, schoolId: string, restored: readonly Standing[]): Promise<RestoredElsewhere> {
+export async function askRestored(tx: PrismaClient, schoolId: string, restored: readonly Standing[], now: Date): Promise<RestoredElsewhere> {
+  const ahead = restored.filter((standing) => standing.endsAt.getTime() > now.getTime());
+  if (ahead.length === 0) return {};
   const marks =
     (await tx.sharedTeacherMark.findMany({
-      where: { schoolId, teacherId: { in: [...new Set(restored.map((standing) => standing.teacherId))] } },
+      where: { schoolId, teacherId: { in: [...new Set(ahead.map((standing) => standing.teacherId))] } },
       select: { teacherId: true },
     })) ?? [];
   const shared = new Set(marks.map((mark) => mark.teacherId));
-  const asked = restored.filter((standing) => shared.has(standing.teacherId));
+  const asked = ahead.filter((standing) => shared.has(standing.teacherId));
   if (asked.length === 0) return {};
   const dates = [...new Set(asked.map((standing) => standing.date))].sort();
-  const first = dates.slice(0, RESTORED_DATES_MAX);
-  const elsewhere = await readElsewhere(tx, first, await schoolTimezone(tx, schoolId));
+  const nearest = dates.slice(0, RESTORED_DATES_MAX);
+  const timezone = await schoolTimezone(tx, schoolId);
+  const elsewhere = await readElsewhere(tx, nearest, timezone);
   const hits = asked.map((standing) => ({ standing, spans: met(standing, elsewhere) })).filter((hit) => hit.spans.length > 0);
+  const starts = [...new Set(hits.map((hit) => hit.standing.startsAt.getTime()))];
   return {
     ...(hits.length > 0
-      ? { restoredElsewhere: { schools: schoolNames(hits.flatMap((hit) => hit.spans)), times: new Set(hits.map((hit) => hit.standing.startsAt.getTime())).size } }
+      ? { restoredElsewhere: { schools: schoolNames(hits.flatMap((hit) => hit.spans)), times: starts.length, first: new Date(Math.min(...starts)).toISOString(), timezone } }
       : {}),
-    ...(dates.length > first.length ? { elsewhereUnchecked: true as const } : {}),
+    ...(dates.length > nearest.length ? { elsewhereUnchecked: true as const } : {}),
   };
 }

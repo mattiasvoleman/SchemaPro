@@ -91,7 +91,7 @@ describe('who is at another school then', () => {
 
   describe('after an undo', () => {
     const restored = (teacherId: string, date = DATE): Standing => ({ teacherId, date, startsAt: new Date(`${date}T08:00:00.000Z`), endsAt: new Date(`${date}T09:00:00.000Z`) });
-    const askBack = (standings: Standing[]) => askRestored(tx as unknown as PrismaClient, SCHOOL, standings);
+    const askBack = (standings: Standing[], now = NOW) => askRestored(tx as unknown as PrismaClient, SCHOOL, standings, now);
 
     it('asks nothing of the other school when nobody put back is marked as shared', async () => {
       tx.sharedTeacherMark.findMany.mockResolvedValue([]);
@@ -104,7 +104,7 @@ describe('who is at another school then', () => {
       tx.sharedTeacherMark.findMany.mockResolvedValue([{ teacherId: S }]);
       tx.$queryRaw.mockResolvedValue([at(S, '10:00', '11:00'), at(S, '10:00', '11:00', 'Skola i', null, '2026-10-16'), at(T, '10:00', '11:00', 'Skola t', null, '2026-10-15')]);
       const answer = await askBack([restored(S), restored(S, '2026-10-16'), restored(T, '2026-10-15'), restored(S, '2026-10-19')]);
-      expect(answer).toEqual({ restoredElsewhere: { schools: 'Skola h, Skola i', times: 2 } });
+      expect(answer).toEqual({ restoredElsewhere: { schools: 'Skola h, Skola i', times: 2, first: '2026-10-14T08:00:00.000Z', timezone: 'Europe/Stockholm' } });
       expect((tx.$queryRaw.mock.calls[0]![0] as { values: unknown[] }).values).toEqual([[DATE, '2026-10-16', '2026-10-19']]);
     });
 
@@ -114,6 +114,26 @@ describe('who is at another school then', () => {
       expect(await askBack([...days].reverse().map((day) => restored(S, day)))).toEqual({ elsewhereUnchecked: true });
       expect((tx.$queryRaw.mock.calls[0]![0] as { values: unknown[] }).values).toEqual([days.slice(0, RESTORED_DATES_MAX)]);
       expect(await askBack(days.slice(0, RESTORED_DATES_MAX).map((day) => restored(S, day)))).toEqual({});
+    });
+
+    it('an absence ended backwards: times that have ended are not asked about, do not fill the limit, and the first one said is one still ahead', async () => {
+      tx.sharedTeacherMark.findMany.mockResolvedValue([{ teacherId: S }]);
+      const day = (i: number) => new Date(Date.UTC(2027, 0, 1 + i)).toISOString().slice(0, 10);
+      const passed = Array.from({ length: RESTORED_DATES_MAX + 10 }, (_, i) => restored(S, day(i)));
+      const ahead = [restored(S, '2027-04-01'), restored(S, '2027-04-02')];
+      tx.$queryRaw.mockResolvedValue([at(S, '10:00', '11:00', 'Skola h', null, '2027-04-02'), at(S, '10:00', '11:00', 'Skola h', null, day(0))]);
+      expect(await askBack([...passed, ...ahead], new Date('2027-03-31T12:00:00.000Z'))).toEqual({
+        restoredElsewhere: { schools: 'Skola h', times: 1, first: '2027-04-02T08:00:00.000Z', timezone: 'Europe/Stockholm' },
+      });
+      expect((tx.$queryRaw.mock.calls[0]![0] as { values: unknown[] }).values).toEqual([['2027-04-01', '2027-04-02']]);
+    });
+
+    it('asks nothing at all when everything put back has ended, and counts a lesson under way', async () => {
+      tx.sharedTeacherMark.findMany.mockResolvedValue([{ teacherId: S }]);
+      expect(await askBack([restored(S)], new Date('2026-10-14T09:00:00.000Z'))).toEqual({});
+      expect(tx.sharedTeacherMark.findMany).not.toHaveBeenCalled();
+      tx.$queryRaw.mockResolvedValue([at(S, '10:00', '11:00')]);
+      expect(await askBack([restored(S)], new Date('2026-10-14T08:30:00.000Z'))).toMatchObject({ restoredElsewhere: { times: 1 } });
     });
   });
 });

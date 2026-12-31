@@ -461,7 +461,7 @@ export class CoverService {
     if (restored.length === 0) return {};
     const schoolId = requireSchoolId(user);
     try {
-      return await this.prisma.withRls(user, (tx) => askRestored(tx, schoolId, restored), { timeoutMs: OTHER_SCHOOL_MS });
+      return await this.prisma.withRls(user, (tx) => askRestored(tx, schoolId, restored, this.now()), { timeoutMs: OTHER_SCHOOL_MS });
     } catch (error) {
       this.logger.warn(`Other school not asked after an undo [school=${schoolId}, error=${errorTag(error)}]`);
       return { elsewhereUnchecked: true };
