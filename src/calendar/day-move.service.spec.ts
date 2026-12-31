@@ -403,17 +403,16 @@ describe('DayMoveService.standingStops and reinstate', () => {
     expect(world.tx.academicYear!.findUnique!.mock.calls.map((call) => call[0].where.id)).toEqual(['year-1', 'year-2']);
   });
 
-  it('answers a lesson whose teacher is absent then as open, also with nothing else against it', async () => {
+  it('answers a lesson whose teacher is absent then as open, and one with nothing else against it only when asked for them', async () => {
     const world = setup();
     asked();
-    jest.mocked(judgeDayMove)
-      .mockResolvedValueOnce({ stops: [], rules: [], notices: ['BECOMES_OPEN'] })
-      .mockResolvedValueOnce({ stops: [{ kind: 'ROOM' }], rules: [], notices: ['LEAVES_ABSENCE', 'SUPERVISION'] });
+    jest.mocked(judgeDayMove).mockImplementation(async (_tx, _context, lesson) =>
+      lesson.id === 'lesson-1' ? { stops: [], rules: [], notices: ['BECOMES_OPEN'] } : { stops: [{ kind: 'ROOM' }], rules: [], notices: ['LEAVES_ABSENCE', 'SUPERVISION'] },
+    );
+    const roomTaken = { lessonId: 'lesson-2', status: 'CANCELLED', stops: [{ kind: 'ROOM' }] };
 
-    await expect(world.service.standingStops(['lesson-1', 'lesson-2'], world.user)).resolves.toStrictEqual([
-      { lessonId: 'lesson-1', status: 'SCHEDULED', stops: [], open: true },
-      { lessonId: 'lesson-2', status: 'CANCELLED', stops: [{ kind: 'ROOM' }] },
-    ]);
+    await expect(world.service.standingStops(['lesson-1', 'lesson-2'], world.user, true)).resolves.toStrictEqual([{ lessonId: 'lesson-1', status: 'SCHEDULED', stops: [], open: true }, roomTaken]);
+    await expect(world.service.standingStops(['lesson-1', 'lesson-2'], world.user)).resolves.toStrictEqual([roomTaken]);
   });
 
   it('says no changeover and no rule for the year of a lesson that was never moved, and both of one that was', async () => {

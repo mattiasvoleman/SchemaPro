@@ -30,7 +30,7 @@ import {
 } from './dto/lesson-action.dto';
 import { DayMoveService, type DayMovePreview, type DayMoveStanding } from './day-move.service';
 import { DayMoveDto, DayMovePreviewDto, DayMoveStandingDto } from './dto/day-move.dto';
-import { StandingStopsDto } from './dto/standing-stops.dto';
+import { StandingStopsDto, StandingStopsQueryDto } from './dto/standing-stops.dto';
 import type { DayMoveStop } from './day-move-rules';
 import type { LessonStops } from './standing-stops';
 
@@ -91,11 +91,11 @@ export class CalendarLessonsController {
     return this.dayMoves.reinstate(id, user);
   }
 
-  /** What stands against each lesson where it is: asked before one is reinstated, and after an undo on the cover board. */
+  /** What stands against each lesson where it is: asked before one is reinstated, and after an undo on the cover board. With `?open=1`, also a lesson whose teacher is only absent. */
   @Post('standing-stops')
   @HttpCode(200)
-  standingStops(@Body() dto: StandingStopsDto, @CurrentUser() user: AuthenticatedUser): Promise<LessonStops[]> {
-    return this.dayMoves.standingStops(dto.lessonIds, user);
+  standingStops(@Body() dto: StandingStopsDto, @Query() query: StandingStopsQueryDto, @CurrentUser() user: AuthenticatedUser): Promise<LessonStops[]> {
+    return this.dayMoves.standingStops(dto.lessonIds, user, query.open === '1');
   }
 
   @Patch(':id/substitute')

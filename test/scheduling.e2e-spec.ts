@@ -1738,6 +1738,8 @@ describe('Scheduling surface (e2e)', () => {
       expect(reader.body).toMatchObject({ code: 'AREA_NOT_YOURS' });
       const many = (count: number) => Array.from({ length: count }, (_, i) => `00000000-0000-4000-8000-${String(i).padStart(12, '0')}`);
       await request(http()).post(path).set('x-test-user', admin()).send({ lessonIds: many(50) }).expect(200, []);
+      await request(http()).post(`${path}?open=1`).set('x-test-user', admin()).send({ lessonIds: many(2) }).expect(200, []);
+      for (const query of ['open=ja', 'alla=1']) await request(http()).post(`${path}?${query}`).set('x-test-user', admin()).send({ lessonIds: [LESSON_ID] }).expect(400);
       for (const body of [{}, { lessonIds: [] }, { lessonIds: ['sal 1'] }, { lessonIds: [LESSON_ID, LESSON_ID] }, { lessonIds: many(51) }, { lessonIds: [LESSON_ID], note: 'x' }]) {
         await request(http()).post(path).set('x-test-user', admin()).send(body).expect(400);
       }

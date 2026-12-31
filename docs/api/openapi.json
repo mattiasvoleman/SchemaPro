@@ -4580,6 +4580,17 @@
         "operationId": "CalendarLessonsController_standingStops",
         "parameters": [
           {
+            "name": "open",
+            "required": false,
+            "in": "query",
+            "schema": {
+              "type": "string",
+              "enum": [
+                "1"
+              ]
+            }
+          },
+          {
             "$ref": "#/components/parameters/SchoolId"
           }
         ],

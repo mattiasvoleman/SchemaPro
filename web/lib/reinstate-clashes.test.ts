@@ -43,20 +43,18 @@ describe("what a reinstated lesson meets", () => {
   });
 
   it("takes the stops of the lesson asked about, and of no other", async () => {
-    vi.spyOn(api, "post").mockResolvedValue([{ lessonId: "l-2", status: "CANCELLED", stops: [{ kind: "ROOM" }] }] as never);
+    const post = vi.spyOn(api, "post").mockResolvedValue([{ lessonId: "l-2", status: "CANCELLED", stops: [{ kind: "ROOM" }] }] as never);
     expect(await askBeforeReinstating("l-1")).toEqual({ stops: [], teacherAway: false });
     expect(await askBeforeReinstating("l-2")).toEqual({ stops: [{ kind: "ROOM" }], teacherAway: false });
+    // Before it reinstates, the page asks for a lesson with only an absent teacher too; after an undo, the board does not.
+    expect(post).toHaveBeenLastCalledWith("/api/v1/calendar-lessons/standing-stops?open=1", { lessonIds: ["l-2"] }, expect.anything());
+    await sayReinstatedClashes(t, ["l-2"], (lessonId) => lessonId);
+    expect(post).toHaveBeenLastCalledWith("/api/v1/calendar-lessons/standing-stops", { lessonIds: ["l-2"] }, undefined);
   });
 
   it("says that the lesson's teacher is away then, also with nothing against it", async () => {
     vi.spyOn(api, "post").mockResolvedValue([{ lessonId: "l-1", status: "CANCELLED", stops: [], open: true }] as never);
     expect(await askBeforeReinstating("l-1")).toEqual({ stops: [], teacherAway: true });
-  });
-
-  it("says nothing after an undo of a lesson whose teacher alone is away: the board says that itself", async () => {
-    vi.spyOn(api, "post").mockResolvedValue([{ lessonId: "l-1", status: "SCHEDULED", stops: [], open: true }] as never);
-    await sayReinstatedClashes(t, ["l-1"], (lessonId) => lessonId);
-    expect(toast.warning).not.toHaveBeenCalled();
   });
 
   it("does not hold Återinsätt on an answer that does not come", async () => {

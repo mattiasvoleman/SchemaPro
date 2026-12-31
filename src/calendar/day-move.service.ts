@@ -103,10 +103,14 @@ export class DayMoveService {
     });
   }
 
-  /** What stands against each of the lessons where it is: asked before a cancelled one is reinstated, and after an undo on the cover board has reinstated. */
-  async standingStops(lessonIds: readonly string[], user: AuthenticatedUser): Promise<LessonStops[]> {
+  /**
+   * What stands against each of the lessons where it is: asked before a cancelled one is reinstated, and after an undo on the cover board has reinstated. `absentToo` also answers
+   * a lesson with nothing against it and an absent teacher.
+   */
+  async standingStops(lessonIds: readonly string[], user: AuthenticatedUser, absentToo = false): Promise<LessonStops[]> {
     const schoolId = requireSchoolId(user);
-    return this.prisma.withRls(user, (tx) => standingStopsIn(tx, this.masters, schoolId, lessonIds, new Date()));
+    const found = await this.prisma.withRls(user, (tx) => standingStopsIn(tx, this.masters, schoolId, lessonIds, new Date()));
+    return absentToo ? found : found.filter((row) => row.stops.length > 0);
   }
 
   /**
