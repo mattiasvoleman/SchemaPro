@@ -11,18 +11,23 @@ import { KIND_LABEL, WEEKDAY } from './publication-gates.reader';
  * to share it since. So the rows are asked as the publication leaves them (in its transaction, after its writes): which planned passes moved for their day, from now and in the days of the
  * publication, meet a row that is not cancelled, whether or not its lesson changed. What stands there is said however it came (a lesson reinstated onto the pass may have been put back with the
  * clash known). The rule and the statement are PUB_PARKED_CLASHES' (parked-clashes.ts); a pair with a lesson parked by hand is that check's and not counted here.
- * A substitute is not counted as the teacher meeting: one chosen by hand who is busy is warned about and goes through, and with REFUSE that choice would stop the whole publication. The class and
- * the room of the same rows are counted as any other's.
+ * A substitute is a teacher of the row as any other: a busy one is refused where one is chosen (assignSubstitute, the cover board, a day's apply, a colleague's yes), so one who meets has come to it
+ * since, by a publication or a lesson reinstated.
  */
 
-/** The planned rows moved for their date, from now and in the days of the publication: by the partial index on the school's moved rows, which are few beside its rows. */
+/**
+ * The planned rows moved for their date, from now, that the days of the publication hold: they stand on one of them, or were moved from one of them while that day is ahead (partDayOf, the
+ * rows the publication writes: a range that begins or ends inside a week holds one of the two days and not the other). By the partial index on the school's moved rows, which are few beside its rows.
+ */
 const movedRows = (range: ParkedClashRange): Prisma.Sql => Prisma.sql`
       SELECT c."schoolId", c.id, c."date", c."startsAt", c."endsAt", sc.timezone
       FROM (
-        SELECT l."schoolId", l.id, l."date", l."startsAt", l."endsAt", l.status FROM "CalendarLessons" l WHERE l."schoolId" = ${range.schoolId}::uuid AND l."movedFromDate" IS NOT NULL OFFSET 0
+        SELECT l."schoolId", l.id, l."date", l."startsAt", l."endsAt", l.status, l."movedFromDate" FROM "CalendarLessons" l WHERE l."schoolId" = ${range.schoolId}::uuid AND l."movedFromDate" IS NOT NULL OFFSET 0
       ) c
       JOIN "Schools" sc ON sc.id = c."schoolId"
-      WHERE c.status <> 'CANCELLED' AND c."date" BETWEEN ${range.from}::date AND ${range.to}::date AND c."startsAt" > ${range.now}
+      WHERE c.status <> 'CANCELLED' AND c."startsAt" > ${range.now}
+        AND (c."date" BETWEEN ${range.from}::date AND ${range.to}::date
+          OR (c."movedFromDate" BETWEEN ${range.from}::date AND ${range.to}::date AND c."movedFromDate" >= (SELECT app.school_today())))
   `;
 
 /**
@@ -30,7 +35,7 @@ const movedRows = (range: ParkedClashRange): Prisma.Sql => Prisma.sql`
  * One statement, and no read at all beyond it where nothing meets a moved pass.
  */
 export async function movedClashFinding(tx: PrismaClient, user: AuthenticatedUser, range: ParkedClashRange): Promise<GateFinding> {
-  const answer = await readRowMeetings(tx, movedRows(range), { withoutSubstitutes: true });
+  const answer = await readRowMeetings(tx, movedRows(range));
   if (answer.every((line) => line.key !== null)) return { code: 'PUB_MOVED_CLASHES', count: 0 };
   const pairs = (await rowPairs(tx, user, range.academicYearId, answer, (row) => row.moved)).filter(({ own, other }) => !own.parked && !other.parked);
   const entries = pairs.map(({ kind, own: moved, other, weekday, dates }) => {

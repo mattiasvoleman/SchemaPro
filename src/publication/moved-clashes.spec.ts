@@ -74,9 +74,9 @@ describe('movedClashFinding', () => {
     expect(query).toHaveBeenCalledTimes(1);
     const sent = query.mock.calls[0]![0];
     expect(sent.sql).toContain('"movedFromDate" IS NOT NULL OFFSET 0');
-    // A substitute is no teacher of the row here: a chosen one who is busy does not stop a publication.
-    expect(sent.sql).toContain(`t."role" <> 'SUBSTITUTE'`);
-    expect(sent.values).toEqual(['school', '2096-08-13', '2097-06-11', RANGE.now]);
+    // A substitute is a teacher of the row as any other.
+    expect(sent.sql).not.toContain('SUBSTITUTE');
+    expect(sent.values).toEqual(['school', RANGE.now, '2096-08-13', '2097-06-11', '2096-08-13', '2097-06-11']);
     expect(clashPeopleOf).not.toHaveBeenCalled();
   });
 

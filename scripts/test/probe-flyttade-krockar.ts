@@ -11,7 +11,7 @@
  *   (fk-a) Utkast: flytta Ma, lägg Sv med samma lärare där: läraren sägs, med passet och dagen, och efter publiceringen står två rader; en ny förhandsvisning utan ändring säger det igen;
  *   (fk-b) salen sägs;  (fk-c) klassen sägs, också i Direkt där raderna redan står dubbelt;
  *   (fk-d) en halvklass mot hela klassens flyttade pass;  (fk-e) en undervisningsgrupp genom sina medlemmar;
- *   (fk-f) en vikarie räknas inte som lärarkrock, varken på det flyttade passet eller på den andra raden;
+ *   (fk-f) en vikarie räknas som lärare, på det flyttade passet och på den andra raden;
  *   (fk-g) ett flyttat pass som återinsatts mot ett annat flyttat räknas, en gång; ett inställt pass och en inställd rad räknas inte;
  *   (fk-h) en parkerad lektions rader räknas av PUB_PARKED_CLASHES och inte en gång till;
  *   (fk-i) ett pass som börjar senare i dag räknas, ett som börjat inte;
@@ -19,6 +19,8 @@
  *   (fk-l) skolan stoppar på krockar: publiceringen och den äldre vägen nekas, och går sedan passet flyttats; med varning krävs ”Publicera ändå”;
  *   (fk-m) utan flyttade pass skickas en sats för dem, och kontrollen säger ingenting;
  *   (fk-n) årskursens lov tas bort utan ny utläggning, ett pass flyttas till dagen, och utläggningen lägger klassens lektion på det: sägs, med oförändrat grundschema.
+ *   (fk-o) bara publiceringens dagar frågas;  (fk-p) kant i kant är ingen krock;  (fk-q) den äldre vägen stoppar också när en lektion i läsåret är parkerad;
+ *   (fk-r) en publicering som slutar mellan dagen passet flyttades från och dagen det står på skriver om passet, och säger krocken den gör.
  *
  * Varje i en skola för sig (slug <marker>-<n>), sopad före och efter. Läsåret ligger i 2096, så varje dag i det ligger framför.
  */
@@ -235,21 +237,18 @@ async function main(): Promise<void> {
       assert.deepEqual(await labels(s), [`Elever dubbelbokade: Bild · Spr och det flyttade passet Ma · 7A, tors 10:00–11:00, 1 dag fr.o.m. ${THURSDAY}`]);
     });
 
-    await check('(fk-f) a substitute is not counted as the teacher meeting, on the moved pass or on the other row', async () => {
+    await check('(fk-f) a substitute is a teacher of the row, on the moved pass or on the other row', async () => {
       const { s, sv, pass } = await movedMa('f');
       // Sv with T2 on the pass's time: nothing in common but the clock.
       await edit(s, sv, onThursday);
       await publish(s);
       assert.equal(await found(s), undefined);
       await owner.calendarLessonTeacher.create({ data: { schoolId: s.S, calendarLessonId: pass, teacherId: s.teachers.t2, role: 'SUBSTITUTE' } });
-      assert.equal(await found(s), undefined, 'the substitute of the moved pass teaches the other row');
+      assert.equal((await found(s))?.count, 1, 'the substitute of the moved pass teaches the other row');
       await owner.calendarLessonTeacher.deleteMany({ where: { calendarLessonId: pass, role: 'SUBSTITUTE' } });
       const other = await passOf(s, sv, 4);
       await owner.calendarLessonTeacher.create({ data: { schoolId: s.S, calendarLessonId: other, teacherId: s.teachers.t1, role: 'SUBSTITUTE' } });
-      assert.equal(await found(s), undefined, 'the substitute of the other row teaches the moved pass');
-      // The same teacher as an ordinary one is counted: it is the role that is left out.
-      await owner.calendarLessonTeacher.updateMany({ where: { calendarLessonId: other, teacherId: s.teachers.t1 }, data: { role: 'ASSISTANT' } });
-      assert.equal((await found(s))?.count, 1);
+      assert.equal((await found(s))?.count, 1, 'the substitute of the other row teaches the moved pass');
     });
 
     await check('(fk-g) a moved pass reinstated onto another moved pass is counted, once; a cancelled pass and a cancelled row are not', async () => {
@@ -354,6 +353,48 @@ async function main(): Promise<void> {
       await publish(s);
       assert.equal(await rowsAt(s, wednesday, '13:00'), 2, 'Bild laid beside the moved Ma');
       assert.deepEqual(await labels(s), [said]);
+    });
+
+    const saidIn = async (s: School, window: Record<string, string>) => gateOf((await publications.preview({ academicYearId: s.yearId, ...window }, s.admin)).gates)?.count ?? 0;
+
+    await check('(fk-o) only the days of the publication are asked about', async () => {
+      const { s, sv } = await movedMa('o');
+      await edit(s, sv, { ...onThursday, teacherId: s.teachers.t1 });
+      // Published, so the double booking stands in the calendar whatever a later publication covers.
+      await publish(s);
+      assert.equal(await saidIn(s, { validFrom: THURSDAY, validTo: THURSDAY }), 1);
+      assert.equal(await saidIn(s, { validFrom: dateOf(1, 2) }), 0, 'it begins after the pass');
+      assert.equal(await saidIn(s, { validTo: dateOf(1) }), 0, 'it ends before the day the pass was moved from and the day it stands on');
+    });
+
+    await check('(fk-p) end to start is no clash', async () => {
+      const { s, sv } = await movedMa('p');
+      await edit(s, sv, { ...slot(4, '09:00', '10:00'), teacherId: s.teachers.t1, roomId: s.rooms.r1 });
+      assert.equal(await found(s), undefined, 'ends when the pass begins');
+      await edit(s, sv, slot(4, '11:00', '12:00'));
+      assert.equal(await found(s), undefined, 'begins when the pass ends');
+    });
+
+    await check('(fk-q) the old route stops on a moved pass in a year that also has a parked lesson', async () => {
+      const { s, sv } = await movedMa('q', 'DIRECT');
+      await edit(s, sv, { ...onThursday, teacherId: s.teachers.t1 });
+      const parked = await s.lesson(s.subjects.bild, s.groups.b, s.teachers.t3, s.rooms.r3, 5, '14:00', '15:00');
+      await owner.masterLesson.update({ where: { id: parked }, data: { isParked: true } });
+      await owner.publicationSettings.upsert({ where: { schoolId: s.S }, create: { schoolId: s.S, gateClashes: 'REFUSE' }, update: { gateClashes: 'REFUSE' } });
+      await assert.rejects(publications.legacyPublish({ academicYearId: s.yearId, fromDate: YEAR_START }, s.admin), (error: unknown) =>
+        JSON.stringify((error as { response?: unknown }).response ?? String(error)).includes('PUB_MOVED_CLASHES'),
+      );
+    });
+
+    await check('(fk-r) a publication that ends between the day a pass was moved from and the day it stands on writes the pass, and says what that makes', async () => {
+      const { s, ma, sv, pass } = await movedMa('r');
+      await edit(s, sv, onThursday);
+      await publish(s);
+      await edit(s, ma, { teacherId: s.teachers.t2 });
+      // Wednesday: Tuesday, where the pass was moved from, is inside; Thursday, where it stands, is not.
+      assert.equal(await saidIn(s, { validTo: dateOf(3) }), 1);
+      await publications.publish({ academicYearId: s.yearId, validTo: dateOf(3), acknowledgeWarnings: true }, s.admin);
+      assert.equal(await owner.calendarLessonTeacher.count({ where: { calendarLessonId: pass, teacherId: s.teachers.t2 } }), 1, 'the publication wrote the pass');
     });
   } finally {
     await sweep();
