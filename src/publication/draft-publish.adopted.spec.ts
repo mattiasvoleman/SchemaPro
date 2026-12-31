@@ -65,6 +65,24 @@ describe('the recorded rows the next publication would adopt', () => {
     expect(held.pending.mock.calls[0]![0].where.calendarLesson.OR).toEqual([{ date: { in: [thursday, day] } }, { movedFromDate: { in: [thursday, day] } }]);
   });
 
+  it('are read by the day that governs each: a pass moved from a day ahead into another week is read on the day it was moved from', async () => {
+    jest.mocked(readDraftMasters).mockResolvedValue([master('again', 8)] as never);
+    const at = (date: string, hour: string) => new Date(`${date}T${hour}:00:00.000Z`);
+    const row = {
+      ...recorded('mine', 8), date: '2096-09-18', startsAt: at('2096-09-18', '13'), endsAt: at('2096-09-18', '14'),
+      movedFromDate: '2096-09-11', movedFromStart: at('2096-09-11', '08'), movedFromEnd: at('2096-09-11', '09'),
+    };
+    const { tx, pending } = fake([row]);
+    pending.mockResolvedValue([{ calendarLessonId: 'mine', masterLessonId: 'old-mine', calendarLesson: { date: new Date('2096-09-18T00:00:00.000Z'), movedFromDate: new Date('2096-09-11T00:00:00.000Z') } }]);
+    const read = jest.fn(async (query: { strings: readonly string[] }) =>
+      /SELECT app\.school_today\(\)::text AS "today"/.test(query.strings.join('?')) ? [{ today: '2096-09-01' }] : [row],
+    );
+    (tx as unknown as { $queryRaw: unknown }).$queryRaw = read;
+    await rowsToBeAdopted(tx, school, ['mine'], NOW);
+    const details = read.mock.calls.map(([query]) => query as unknown as { strings: readonly string[]; values: unknown[] }).find((query) => /FROM "CalendarLessons" c/.test(query.strings.join('?')))!;
+    expect(details.values.slice(-2)).toEqual(['2096-09-11', '2096-09-11']);
+  });
+
   it('are none, and nothing is read, when none is asked about', async () => {
     const { tx, lessons } = fake([]);
     expect((await rowsToBeAdopted(tx, school, [], NOW)).size).toBe(0);

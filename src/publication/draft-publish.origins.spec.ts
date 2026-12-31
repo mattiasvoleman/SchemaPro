@@ -5,6 +5,7 @@ import * as propagate from '../calendar/propagate-template';
 import { carryDraft, type DraftWindow } from './draft-publish';
 import * as published from './published-grundschema';
 import * as templates from './published-templates';
+import * as bands from './split-band';
 
 /*
  * WHAT A PASS MOVED FROM A PASSED DAY MAY FOLLOW FROM is the part of that day (originTemplates), and every lesson of the publication that has such a pass asks for it. Asked once
@@ -87,5 +88,36 @@ describe('carryDraft: the parts of the days passed passes were moved from', () =
       ['a', ['row-a']],
       ['b', ['row-b']],
     ]);
+  });
+
+  it('are asked for the lesson that takes a half back, of the rows it is given', async () => {
+    const tx = createTxMock();
+    tx['availabilityConstraint']!['findMany']!.mockResolvedValue([]);
+    tx['schoolBreak']!['findMany']!.mockResolvedValue([]);
+    tx['studentGroup']!['findMany']!.mockResolvedValue([]);
+    // The half was published on Thursdays with a teacher of its own; the draft has put it back into the lesson it was cut from.
+    tx['publishedLesson']!['findMany']!.mockResolvedValue([snapshotOf('whole'), { ...snapshotOf('half'), splitOfId: 'whole', dayOfWeek: 4, teacherId: 'other' }]);
+    tx['publicationPendingRemoval']!['deleteMany']!.mockResolvedValue({ count: 0 });
+    jest.spyOn(published, 'snapshotRanges').mockResolvedValue([{ id: 'publication', publishedAt: new Date('2026-08-01T00:00:00.000Z'), validFrom: '2026-08-01', validTo: '2027-06-30' }]);
+    jest.spyOn(holds, 'holdRowsForCarry').mockResolvedValue(undefined as never);
+    jest.spyOn(holds, 'readRowsAhead').mockResolvedValue(new Map());
+    jest.spyOn(bands, 'takeBackHalfRows').mockResolvedValue(new Map([['half', 1]]));
+    const asked = jest.spyOn(templates, 'originTemplates').mockResolvedValue(new Map());
+    jest.spyOn(propagate, 'propagateTemplateChange').mockImplementation(async (_tx, _before, _after, options) => {
+      await options.originOf!([{ id: 'given', movedFromDate: day('2026-09-03') }]);
+      return { moved: 0, removed: 0, cancelled: 0, movedIds: [], lostDayOperations: [], leftOpen: 0 };
+    });
+
+    await carryDraft(tx as unknown as PrismaClient, {
+      schoolId: 'school',
+      academicYearId: 'year',
+      timezone: 'Europe/Stockholm',
+      validFrom: '2026-10-01',
+      validTo: '2027-06-11',
+      masters: [master('whole', 'room-1')] as never,
+      now: new Date('2026-10-01T06:00:00.000Z'),
+    });
+
+    expect(asked.mock.calls.map((call) => call[3]).filter((rows) => rows.length > 0)).toEqual([[{ id: 'given', movedFromDate: day('2026-09-03'), masterLessonId: 'whole' }]]);
   });
 });
