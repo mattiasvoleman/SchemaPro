@@ -528,7 +528,7 @@ export function planMoves(
         Number(row.roomId !== before.roomId) * DAY_WEIGHT.room +
         (extra.get(row.id) ?? 0);
       arriving.push({ id: row.id, from: day, date: newDay, at: startsAt.toISOString(), weight });
-    } else for (const key of takesOf({ date: newDate, startsAt })) staying.add(key);
+    } else staying.add(newDay);
 
     const follow = teacherFollow(row.teachers, before, after, row.away ? new Set(row.away) : NOBODY_AWAY);
     if (!followsNothing(follow)) addFollow(plan.teachers, row.id, follow);

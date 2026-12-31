@@ -9805,16 +9805,24 @@ The class teacher's published move writes them. Whatever has to know that a less
 1. The weekday, start and end it was moved from are still the lesson's: it keeps its day, its hours and the columns. A new room reaches it only if it stands in the lesson's old room, and `movedFromRoomId` likewise; teachers follow as on any lesson.
 2. Otherwise it goes to the lesson's new place in the week it was moved **from**, and the columns are cleared.
 3. If that place has passed, or a publication may not write its date (it lies outside what is being published), it stays where it is, still moved.
-4. If the lesson has no day that week any more (its weeks, its first or last date, a lov), it is taken as any other lesson would be, and counted as day work that is lost.
+4. While the day it was moved from is ahead: if the lesson has no day that week any more (its weeks, its first or last date, a lov), it is taken as any other lesson would be, and counted as day work that is lost. Once that day has passed, the week it was moved from takes it only if the lesson also begins after the day it stands on, or had ended before that week: a lesson not yet held is not removed by a cut made at a later date, by a new last date, or by a lesson of every other week.
 
 In a publication a moved lesson that stays is also asked about its **own** date, as any date the publication writes: in a lov or a closed class it is taken, and where the teacher or the room is blocked then it is cancelled. This happens only to lessons the publication writes anyway.
 
 **A moved lesson belongs to the day it was moved from**, also when it stands in another week (only the class teacher's occasion move takes a lesson there). Two questions are asked of that day; where the lesson is held, clashes and is shown is asked of the day it stands on.
 
 - *Whose lesson it is* (`ownDayOf`): NO TWIN and the weeks of a tray note always ask the day it was moved from. A lesson visiting from another week does not take that week's own lesson; all it blocks there is a lesson changing day, restored or laid out at the very same time, and a cancelled visitor blocks nothing. A change of the clock alone asks no twin (as before), so two lessons can then start at once.
-- *Which part of the year governs it* (`partDayOf`): which rows a publication writes and by which published template, which half it follows when a lesson is split from a week, and whose teachers a pass gets back when its substitute is taken off, ask the day it was moved from **while that day has not passed**. Afterwards they ask the day it stands on: nothing is published for a day that has been, and a teacher or a room changed from a date must reach a lesson still to be held. So a publication of the whole year brings back a lesson moved from one published part into another.
+- *Which part of the year governs it* (`partDayOf`): which rows a publication writes and by which published template, what a removed lesson's rows and a tray note are chosen by, which half it follows when a lesson is split from a week, and whose teachers a pass gets back when its substitute is taken off, ask the day it was moved from **while that day has not passed**. Afterwards they ask the day it stands on: nothing is published for a day that has been, and a teacher or a room changed from a date must reach a lesson still to be held. So a publication of the whole year brings back a lesson moved from one published part into another.
+- Passed is asked of the school's day (`app.school_today()`, the day the publication's bound is drawn by), one value for a transaction in SQL and in code.
+- A pass that waited out its day in an earlier part's teachers or room, because what was published meanwhile was not for that day, follows from them once the day has passed, as it would from the lesson's own.
+- A date is outside a lesson only when no half of it (`splitOfId`) runs then: a released pass on a date another half runs gets its own half's teachers.
 
-No migration, and no order between the API and the web: only the API changes.
+Known limits:
+
+- A handover in Utkast follows the day a pass was moved from, Direkt the day it is held. A pass moved across the handover's date can, in Utkast, keep the teacher who left although it is held after their last day.
+- A lesson visiting from another week blocks only the very same start. With a visitor at 10:00 and the week's lesson changed to 10:05, both stand, for one class, teacher and room; the change does not say so, Dagsplanering does when that date is opened.
+
+No migration, and no order between the API and the web: the web changes one sentence.
 
 A change that moves nothing on a lesson that has drifted from its template (`onlyDrift`) is as before. A cancellation that is taken back leaves a lesson that stays in the room it was cancelled in, and a publication lays no second lesson on the day one was moved from, nor on the grundschema's weekday of that week.
 
