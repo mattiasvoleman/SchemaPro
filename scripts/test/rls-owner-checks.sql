@@ -8541,7 +8541,8 @@ BEGIN
     'app.outbound_enqueue(uuid, boolean, jsonb, uuid[], uuid[])', 'app.outbound_claim(text, boolean, interval)', 'app.outbound_plan(uuid, text, jsonb, interval)',
     'app.outbound_advance(uuid, text, interval, integer, integer, integer, integer, integer, integer)', 'app.outbound_finish(uuid, text, text, text)',
     'app.outbound_release(uuid, text, interval)', 'app.outbound_slot(text, integer)', 'app.outbound_sweep()', 'app.outbound_addresses(uuid, uuid[])',
-    'app.outbound_closed_leave_requests(uuid, uuid[])', 'app.outbound_school_name(uuid)', 'app.outbound_hidden_leave_notices(uuid, uuid[])'] LOOP
+    'app.outbound_closed_leave_requests(uuid, uuid[])', 'app.outbound_school_name(uuid)', 'app.outbound_hidden_leave_notices(uuid, uuid[])',
+    'app.outbound_withheld_absence_notices(uuid, uuid[])'] LOOP
     PERFORM pg_temp.ut_expect('590o ' || fn || ' is a definer with a pinned search path',
       (SELECT concat_ws('|', p.prosecdef, array_to_string(p.proconfig, ',')) FROM pg_proc p WHERE p.oid = fn::regprocedure), 't|search_path=public, pg_temp');
     PERFORM pg_temp.ut_expect('590o ' || fn || ' is the API role''s alone',
@@ -10369,5 +10370,112 @@ BEGIN
     pg_temp.o650_notice(a, g4, 'ABSENCE_UNREPORTED', jsonb_build_object('studentId', p1)), '1');
   RESET ROLE;
   RAISE NOTICE 'ut 650o: % checks', current_setting('ut.checks');
+END $$;
+ROLLBACK;
+
+-- 680o ----------------------------------------------------------------------
+-- Ett köat besked om frånvaro (20270426090000): vad leveransen får veta strax före utskicket. En egen skola planteras som ägaren,
+-- sammanställningarna skrivs av jobbets dörr och frågan ställs som API:ts roll utan inloggning, som leveransen gör. Allt rullas
+-- tillbaka.
+--
+--   p1  blir myndig mitt i provet   vårdnadshavare g1 (också p2:s) och g4 (bara p1:s)
+--   p2  inget datum, omyndig        vårdnadshavare g1 och g2
+--
+--   * vårdnadshavarens sammanställning säger i notisen vilka barn den bygger på, och svaret till leveransen säger det inte;
+--   * så länge ingen är myndig hålls inget inne;
+--   * därefter hålls inne: det som bara bygger på p1, oanmäld frånvaro om p1 också när kopplingen är borta, och en notis som inte
+--     säger vem den gäller till den som har ett myndigt barn; en sammanställning som också bygger på p2 går till g1.
+BEGIN;
+DO $$
+DECLARE
+  a uuid; b uuid;
+  who text;
+  ids jsonb := '{}'::jsonb;
+  admin uuid; g1 uuid; g2 uuid; g4 uuid; p1 uuid; p2 uuid;
+  today date := (now() AT TIME ZONE 'Europe/Stockholm')::date;
+  asked uuid[];
+  got text;
+  -- The notices held back among those asked about, by the name each was given (meta.tag, or type and recipient).
+  held text := $q$SELECT coalesce(string_agg(t.name, ' ' ORDER BY t.name), '')
+                    FROM app.outbound_withheld_absence_notices(%L::uuid, %L::uuid[]) h
+                    JOIN pg_temp.o680_names t ON t.id = h.notification_id$q$;
+BEGIN
+  PERFORM set_config('request.jwt.claims', '', true);
+  PERFORM set_config('request.jwt.claim.sub', '', true);
+  CREATE TEMP TABLE o680_names (id uuid, name text) ON COMMIT DROP;
+  GRANT SELECT ON o680_names TO app_authenticated;
+  INSERT INTO "Schools" (name, slug, "updatedAt") VALUES ('RLS 680 A', 'rls-680-a', now()) RETURNING id INTO a;
+  INSERT INTO "Schools" (name, slug, "updatedAt") VALUES ('RLS 680 B', 'rls-680-b', now()) RETURNING id INTO b;
+  FOR who IN SELECT unnest(ARRAY['admin', 'g1', 'g2', 'g4', 'p1', 'p2']) LOOP
+    INSERT INTO "Users" ("schoolId", email, "firstName", "lastName", role, "adminProfile", "authId", "isActive", "updatedAt")
+    VALUES (a, 'rls-680-' || who || '@example.invalid', 'O', who,
+            (CASE WHEN who = 'admin' THEN 'SCHOOL_ADMIN' WHEN who LIKE 'g%' THEN 'GUARDIAN' ELSE 'STUDENT' END)::"UserRole",
+            (CASE who WHEN 'admin' THEN 'FULL' END)::"AdminProfile", gen_random_uuid(), true, now());
+    ids := ids || jsonb_build_object(who, (SELECT id FROM "Users" WHERE email = 'rls-680-' || who || '@example.invalid'));
+  END LOOP;
+  admin := ids ->> 'admin'; g1 := ids ->> 'g1'; g2 := ids ->> 'g2'; g4 := ids ->> 'g4'; p1 := ids ->> 'p1'; p2 := ids ->> 'p2';
+  INSERT INTO "GuardianStudents" ("schoolId", "guardianId", "studentId") VALUES (a, g1, p1), (a, g1, p2), (a, g2, p2), (a, g4, p1);
+  INSERT INTO "AbsenceWatchSettings" ("schoolId", enabled) VALUES (a, true);
+  INSERT INTO "AbsenceWatchFindings" ("schoolId", "studentId", "limitId", "recipientGroup", kind, basis, "consecutiveDays", "streakDays",
+                                      "firstCrossedOn", "lastSeenOn")
+  SELECT a, v.student, gen_random_uuid(), v.grp::"AbsenceWatchGroup", 'CONSECUTIVE', (enum_range(NULL::"AbsenceWatchBasis"))[1], 5, 5,
+         today - 3, today - 1
+    FROM (VALUES (p1, 'GUARDIAN'), (p2, 'GUARDIAN'), (p1, 'REKTOR')) AS v(student, grp);
+
+  -- 1. The guardians' digest says which children it rests on; what the job is answered does not, and no other group's notice does.
+  SELECT coalesce(string_agg((d.meta ? 'pupilIds')::text, ' '), '') INTO got
+    FROM app.absence_watch_digest(a, 'GUARDIAN', today - 7, today - 1, today) d;
+  PERFORM pg_temp.ut_expect('680o the job is answered no pupil ids', got, 'false false false');
+  PERFORM count(*) FROM app.absence_watch_digest(a, 'REKTOR', today - 7, today - 1, today);
+  SELECT string_agg(u."lastName" || ':' || coalesce(
+           (SELECT string_agg(s."lastName", ',' ORDER BY s."lastName") FROM jsonb_array_elements_text(n.meta -> 'pupilIds') x(id)
+              JOIN "Users" s ON s.id = x.id::uuid), '-'), ' ' ORDER BY u."lastName")
+    INTO got
+    FROM "Notifications" n JOIN "Users" u ON u.id = n."userId"
+   WHERE n."schoolId" = a AND n.type = 'ABSENCE_WATCH_DIGEST';
+  PERFORM pg_temp.ut_expect('680o each guardian''s notice names their own children in it, the rektor''s none', got, 'admin:- g1:p1,p2 g2:p2 g4:p1');
+  INSERT INTO o680_names SELECT n.id, 'digest-' || u."lastName" FROM "Notifications" n JOIN "Users" u ON u.id = n."userId" WHERE n."schoolId" = a;
+
+  -- Unreported absences, and notices written before the file: no id in them.
+  WITH written AS (
+    INSERT INTO "Notifications" ("schoolId", "userId", type, meta)
+    VALUES (a, g1, 'ABSENCE_UNREPORTED', jsonb_build_object('tag', 'g1-om-p1', 'studentId', p1)),
+           (a, g1, 'ABSENCE_UNREPORTED', jsonb_build_object('tag', 'g1-om-p2', 'studentId', p2)),
+           (a, g4, 'ABSENCE_UNREPORTED', jsonb_build_object('tag', 'g4-om-p1', 'studentId', p1)),
+           (a, g1, 'ABSENCE_UNREPORTED', jsonb_build_object('tag', 'g1-utan-namn')),
+           (a, g2, 'ABSENCE_UNREPORTED', jsonb_build_object('tag', 'g2-utan-namn')),
+           (a, g1, 'ABSENCE_WATCH_DIGEST', jsonb_build_object('tag', 'g1-gammal', 'group', 'GUARDIAN')),
+           (a, g2, 'ABSENCE_WATCH_DIGEST', jsonb_build_object('tag', 'g2-gammal', 'group', 'GUARDIAN')),
+           (a, g1, 'LESSON_CANCELLED', jsonb_build_object('tag', 'g1-lektion', 'studentId', p1))
+    RETURNING id, meta
+  )
+  INSERT INTO o680_names SELECT id, meta ->> 'tag' FROM written;
+  SELECT array_agg(id) INTO asked FROM o680_names;
+  PERFORM pg_temp.ut_expect('680o every notice planted was written', cardinality(asked)::text, '12');
+
+  -- 2. Nobody is of age: nothing is held back.
+  SET LOCAL ROLE app_authenticated;
+  PERFORM pg_temp.ut_expect('680o expected to act as app_authenticated', current_user::text, 'app_authenticated');
+  EXECUTE format(held, a, asked) INTO got;
+  PERFORM pg_temp.ut_expect('680o nobody of age, nothing held back', got, '');
+
+  -- 3. p1 comes of age today, after everything was written.
+  RESET ROLE;
+  INSERT INTO "PupilAdultDates" ("userId", "schoolId", "adultFrom") VALUES (p1, a, today);
+  SET LOCAL ROLE app_authenticated;
+  EXECUTE format(held, a, asked) INTO got;
+  PERFORM pg_temp.ut_expect('680o what rests on the pupil of age alone, and what cannot be told apart, is held back',
+    got, 'digest-g4 g1-gammal g1-om-p1 g1-utan-namn g4-om-p1');
+  EXECUTE format(held, b, asked) INTO got;
+  PERFORM pg_temp.ut_expect('680o asked about in another school, none', got, '');
+
+  -- 4. The link goes: the row still names the pupil.
+  RESET ROLE;
+  DELETE FROM "GuardianStudents" WHERE "guardianId" = g4;
+  SET LOCAL ROLE app_authenticated;
+  EXECUTE format(held, a, ARRAY(SELECT id FROM o680_names WHERE name = 'g4-om-p1')) INTO got;
+  PERFORM pg_temp.ut_expect('680o a former guardian is sent nothing either', got, 'g4-om-p1');
+  RESET ROLE;
+  RAISE NOTICE 'ut 680o: % checks', current_setting('ut.checks');
 END $$;
 ROLLBACK;

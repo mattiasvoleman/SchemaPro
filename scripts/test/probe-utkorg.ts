@@ -43,6 +43,7 @@ import { Client } from 'pg';
 import { PrismaService } from '../../src/database/prisma.service';
 import { ExpoPushClient } from '../../src/notifications/expo-push.client';
 import { EMAIL_INTERVAL_MS, NotificationDeliveryService } from '../../src/notifications/notification-delivery.service';
+import { OutboundQueue } from '../../src/notifications/notification-queue';
 import type { OutboxEntry } from '../../src/notifications/notification-outbox';
 
 const MARKER = 'h3-utkorg';
@@ -526,6 +527,31 @@ async function main(): Promise<void> {
           await Promise.all(clients.map((client) => client.end()));
         }
       }
+    });
+
+    // (d) -------------------------------------------------------------------
+    // The delivery's question about absence (20270426090000), through the gateway's own queue: the API role, no login.
+    await check('(d) the delivery is told to hold back a notice of absence once the pupil it names is of age', async () => {
+      const pupil = (
+        await owner.query<{ id: string }>(
+          `INSERT INTO "Users" ("schoolId", email, "firstName", "lastName", role, "authId", "updatedAt")
+           VALUES ($1, 'h3-pupil@example.invalid', 'H', 'P', 'STUDENT', gen_random_uuid(), now()) RETURNING id`,
+          [fixture.schoolId],
+        )
+      ).rows[0]!.id;
+      const guardian = fixture.userIds[0]!;
+      await owner.query(`INSERT INTO "GuardianStudents" ("schoolId", "guardianId", "studentId") VALUES ($1, $2, $3)`, [fixture.schoolId, guardian, pupil]);
+      const notice = (
+        await owner.query<{ id: string }>(
+          `INSERT INTO "Notifications" ("schoolId", "userId", type, meta)
+           VALUES ($1, $2, 'ABSENCE_UNREPORTED', jsonb_build_object('studentId', $3::text)) RETURNING id`,
+          [fixture.schoolId, guardian, pupil],
+        )
+      ).rows[0]!.id;
+      const queue = new OutboundQueue(api);
+      assert.deepEqual([...(await queue.withheldAbsenceNotices(fixture.schoolId, [notice]))], [], 'nobody is of age');
+      await owner.query(`INSERT INTO "PupilAdultDates" ("userId", "schoolId", "adultFrom") VALUES ($1, $2, (now() AT TIME ZONE 'Europe/Stockholm')::date)`, [pupil, fixture.schoolId]);
+      assert.deepEqual([...(await queue.withheldAbsenceNotices(fixture.schoolId, [notice]))], [notice], 'of age from today');
     });
   } finally {
     await drop();

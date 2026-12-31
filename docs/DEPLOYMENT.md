@@ -10055,3 +10055,34 @@ A guardian still reads what §55.3 says, and a pupil of age gets no notice of th
 ### 72.5 Tests
 
 Section 650o of `scripts/test/rls-owner-checks.sql`, `src/attendance/attendance.service.spec.ts`, `src/notifications/notifications.service.spec.ts` and `test/attendance.e2e-spec.ts`.
+
+## 75. A queued notice of absence does not go to a guardian once the pupil is of age (N1)
+
+### 75.1 The rule
+
+A mail or a push about a pupil's absence does not go to a guardian if the pupil is of age when it is sent, also when it was written before that day. It covers `ABSENCE_UNREPORTED` and the guardians' `ABSENCE_WATCH_DIGEST`. Where one mail goes to several guardians, only those who may no longer have it are left out. A guardian whose digest also rests on a child who is not of age gets it.
+
+| Where | What holds it |
+| --- | --- |
+| Which notices are held back | `app.outbound_withheld_absence_notices`, a door of the delivery's job: a login is refused (OB403). |
+| When it is asked | When a queued row is planned and again before each packet (`src/notifications/of-age-delivery.ts`). |
+| What a digest rests on | `app.absence_watch_digest` writes the pupils in the guardian's notice (`meta.pupilIds`, the recipient's own children). What it answers the job with does not have them. |
+| An unreported absence | Judged by the pupil it names (`meta.studentId`), also when the guardian's link to that pupil has gone. |
+| A notice that names no pupil | Held back from a guardian who has a pupil of age. |
+
+A digest's text counts the children as they were the day it was written, and a push that covers two notices says the count it was planned with.
+
+A mail packet that somebody has dropped out of keeps its idempotency key. Had a first attempt reached the provider after all, the changed content under the key is refused (409) and the packet counted as failed, so nobody gets it twice.
+
+### 75.2 Migrate before merging
+
+`20270426090000_ett_koat_besked_om_franvaro_gar_inte_till_vardnadshavaren_efter_18_arsdagen`. Run it **before** the pull request is merged (§20.2): the new API calls the new function, and without it a queued row with a notice of absence to a guardian is not sent but handed back to be tried again. The API that runs notices nothing. It takes no table lock and writes no row. It changes `app.absence_watch_digest` in two named places of the text in the database, and stops without changing anything if either is missing: then run `prisma migrate resolve --rolled-back 20270426090000_ett_koat_besked_om_franvaro_gar_inte_till_vardnadshavaren_efter_18_arsdagen` before the next deploy.
+
+### 75.3 Rollback
+
+Revert the API. The function and the ids in the notices can stay.
+
+### 75.4 Tests
+
+`src/notifications/of-age-delivery.spec.ts`, section 680o of `scripts/test/rls-owner-checks.sql`, the job doors in `scripts/test/rls-policies.sql` and check (d) of `scripts/test/probe-utkorg.ts`.
+
