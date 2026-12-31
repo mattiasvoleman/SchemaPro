@@ -29,6 +29,16 @@ describe('what the planners of Ångra are told', () => {
     expect([...inputs.unkept.awayElsewhere]).toEqual(['C']);
   });
 
+  it('gives the replaced vikarie back what was theirs also when the one who replaced them is gone from the system, and both decisions name nobody', () => {
+    // V is away, their own decision put W in and noted the decision that named V. W's account is then removed: the key sets both to null.
+    const theirs = decision({ id: '1', substituteId: null });
+    const replaced = decision({ id: '2', absentTeacherId: 'V', substituteId: null, removedTeachers: [{ teacherId: 'V', role: 'SUBSTITUTE', took: ['1'] }] });
+    const cancelled = decision({ id: '0', absentTeacherId: 'C', substituteId: null, decision: 'CANCELLED', removedTeachers: [] });
+    const inputs = undoInputs({ decision: replaced, decisions: [cancelled, theirs, replaced], teachers: [] });
+    expect(inputs.movedBack).toEqual(['1']);
+    expect(inputs.unkept.removed).toEqual(replaced.removedTeachers);
+  });
+
   it.each([
     ['SUBSTITUTE', false],
     ['CANCELLED', false],

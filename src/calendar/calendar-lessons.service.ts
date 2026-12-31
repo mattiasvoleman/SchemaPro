@@ -28,6 +28,7 @@ import {
   SUBSTITUTE_HAS_LESSON,
   SUBSTITUTE_ON_LESSON,
   substituteIsAbsent,
+  withNamers,
   writeDecision,
   type PendingNotice,
   type RemovedTeacher,
@@ -658,7 +659,8 @@ export class CalendarLessonsService {
     const first = absentLeavers[0];
     for (const absentTeacherId of absentLeavers) {
       const absenceId = absenceOf.get(absentTeacherId)!;
-      const own = leaving.filter((row) => row.teacherId === absentTeacherId);
+      // A vikarie who is replaced because they are away: their own decision notes the ones that named them, for Ångra.
+      const own = leaving.filter((row) => row.teacherId === absentTeacherId).map((row) => withNamers(row, existing));
       const attributed =
         absentTeacherId === first
           ? leaving.filter((row) => !absenceOf.has(row.teacherId) && row.role !== 'SUBSTITUTE')
