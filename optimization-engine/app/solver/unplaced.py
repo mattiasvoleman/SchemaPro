@@ -10,6 +10,11 @@ one worker give the same answer, and the clock only stops a run that overruns. W
 rooms by class is not exact, the search runs first with it (far faster from nothing) and then with
 the exact one. No answer is given that the engine does not accept with every placed lesson pinned
 (check_answer). Nothing calls this yet (M15 B). See docs/DEPLOYMENT.md §35.27.
+
+All of it rests on one property of the rules held (unplaced_fields.py): A VALID WEEK STAYS VALID
+WHEN A LESSON IS TAKEN AWAY, a block's lessons together. The search begins from the pinned lessons
+alone and adds to them, and the sweep that gives rooms drops a lesson it has none for; neither asks
+what the dropped lesson held up.
 """
 
 from __future__ import annotations
@@ -435,7 +440,9 @@ def assign_rooms(week: Week, state: State, held: dict[int, int] | None = None) -
 
 
 def roomed(week: Week, state: State, held: dict[int, int] | None = None) -> dict[int, int]:
-    """The placed lessons that have a room, a block's only with all of its halves."""
+    """The placed lessons that have a room, a block's only with all of its halves. What is left of a
+    week that kept the rules keeps them (the module docstring).
+    """
     rooms = assign_rooms(week, state, held)
     # A block's k-th lessons stand together or not at all: one with no room takes the others with it.
     for peers in week.peers.values():

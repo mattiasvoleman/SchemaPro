@@ -10,13 +10,21 @@ schema: a field added to the schema, a value added to a field that takes one of 
 spelled wrong here, falls it. What lies under a refused field has no table, since any value there
 refuses the run. See docs/DEPLOYMENT.md §35.27.
 
+A RULE MAY BE HELD ONLY IF A VALID WEEK STAYS VALID WHEN A LESSON IS TAKEN AWAY (a block's lessons
+taken together). The search and the sweep that gives rooms leave lessons out of a week that keeps
+the rules, and unplaced.py rests on that what is left keeps them too. A rule that asks for a lesson
+because another is there breaks it. tests/test_unplaced_model.py takes lessons away from weeks the
+engine laid with every rule held here, and falls on a rule that does not allow it.
+
 """
 
 from __future__ import annotations
 
+import logging
 from enum import Enum
 
 from app.exceptions import InvalidScheduleInputError
+from app.messages import render
 from app.schemas.schedule import (
     AnonymousConstraint,
     AnonymousGroup,
@@ -41,6 +49,12 @@ from app.schemas.schedule import (
     SearchOptions,
     StartedLesson,
 )
+
+
+logger = logging.getLogger(__name__)
+
+#: The one rule refused by decision and not only until it is built (see Rast below).
+RAST_ASKS_LESSON_BEFORE = "rasts.requires_lesson_before"
 
 
 class Use(Enum):
@@ -81,8 +95,8 @@ FIELDS: dict[type, dict[str, Use]] = {
         "recurrence": H, "periods": R, "student_count": I, "exempt_from_lunch": H,
     },
     PinnedLesson: {"day_of_week": H, "start_time": H, "end_time": H, "room_id": H},
-    #: A rast that asks for a lesson before it is a rule about what else the class has that day: the
-    #: model does not build it, since taking a lesson away could then break another one.
+    #: A rast that asks for a lesson before it is a rule about what else the class has that day:
+    #: taking the one before away leaves those after it breaking it, against the rule above.
     Rast: {
         "min_grade_level": H, "max_grade_level": H, "day_of_week": H, "start_time": H, "end_time": H,
         "requires_lesson_before": R,
@@ -175,20 +189,35 @@ def unbuilt_rules(request: OptimizeScheduleRequest) -> list[str]:
 
 
 class UnplacedRuleNotBuilt(InvalidScheduleInputError):
-    """A week with a rule that laying what fits does not build. No code yet: nothing calls this, and
-    the route that will (M15 B) gives the school's sentence its code.
+    """A week with a rule that laying what fits does not build. A rast that asks for a lesson before
+    it has a code of its own; the others have none yet: nothing calls this, and the route that will
+    (M15 B) gives each of them its sentence.
     """
 
     def __init__(self, rules: list[str]) -> None:
-        super().__init__(
-            f"Laying what fits does not build these rules yet: {', '.join(rules)}.",
-            params={"rules": ", ".join(rules), "count": len(rules)},
-        )
+        params: dict[str, str | int] = {"rules": ", ".join(rules), "count": len(rules)}
+        if RAST_ASKS_LESSON_BEFORE in rules:
+            super().__init__(
+                render("UNPLACED_RAST_ASKS_LESSON_BEFORE", params),
+                code="UNPLACED_RAST_ASKS_LESSON_BEFORE", params=params,
+            )
+        else:
+            super().__init__(
+                f"Laying what fits does not build these rules yet: {', '.join(rules)}.",
+                params=params,
+            )
         self.rules = rules
 
 
 def refuse_unbuilt(request: OptimizeScheduleRequest) -> None:
-    """Refuse, by name, a week with a rule the model does not build."""
+    """Refuse, by name, a week with a rule the model does not build. Every refusal is logged, so that
+    how often each rule stands in the way can be counted.
+    """
     rules = unbuilt_rules(request)
     if rules:
-        raise UnplacedRuleNotBuilt(rules)
+        refused = UnplacedRuleNotBuilt(rules)
+        logger.info(
+            "laying what fits: refused [requestId=%s, code=%s, rules=%s]",
+            request.request_id, refused.code or "none", ",".join(rules),
+        )
+        raise refused

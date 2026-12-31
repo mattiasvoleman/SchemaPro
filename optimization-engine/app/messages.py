@@ -1835,4 +1835,9 @@ MESSAGES: dict[str, str] = {
         "one go: about {variables} model variables against a limit of {limit}. Fewer exams, "
         "fewer candidate times per exam or a smaller pool of teachers bring it down."
     ),
+    # Laying as many lessons as go (unplaced*.py). No route answers with it yet; the code is what
+    # the log is counted by.
+    "UNPLACED_RAST_ASKS_LESSON_BEFORE": (
+        "Laying as many lessons as go does not keep the requirement of a lesson before a rast."
+    ),
 }

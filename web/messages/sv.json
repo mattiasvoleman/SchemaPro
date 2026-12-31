@@ -7603,7 +7603,8 @@
     "EXAM_ROOMS_TAKEN": "Andra prov i planen tar skrivsalarna vid varje tid då provet skulle kunna hållas: {writers, plural, one {# elev} other {# elever}} skriver det, och som mest är {seats} platser lediga.",
     "EXAM_INVIGILATORS_TAKEN": "Andra prov i planen tar lärarna vid varje tid då provet skulle kunna hållas: det behövs {needed, plural, one {# vakt} other {# vakter}}, och som mest är {free} {free, plural, one {lärare} other {lärare}} lediga.",
     "EXAM_NOT_REACHED": "Sökningen tog slut innan en plats hittades för provet, trots att det finns en tid som inget annat i planen stoppar. Planera igen.",
-    "EXAM_MODEL_TOO_LARGE": "Det blir för många möjliga kombinationer av prov, sal och vakt att väga på en gång: omkring {variables} mot en gräns på {limit}. Välj de prov som hör till en provvecka, ge proven smalare fönster eller färre lärare att välja bland."
+    "EXAM_MODEL_TOO_LARGE": "Det blir för många möjliga kombinationer av prov, sal och vakt att väga på en gång: omkring {variables} mot en gräns på {limit}. Välj de prov som hör till en provvecka, ge proven smalare fönster eller färre lärare att välja bland.",
+    "UNPLACED_RAST_ASKS_LESSON_BEFORE": "Att lägga så många lektioner som går håller inte kravet på en lektion före rasten."
   },
   "timplanCoverage": {
     "title": "Täckning",

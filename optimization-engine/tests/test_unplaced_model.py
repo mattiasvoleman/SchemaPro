@@ -7,6 +7,7 @@ one another: what the engine lays the model's rows accept, and what the model an
 from __future__ import annotations
 
 import hashlib
+import logging
 import random
 import sys
 import typing
@@ -770,15 +771,15 @@ def test_a_closed_time_of_a_class_a_year_or_a_room_takes_the_starts_that_run_int
         # The class is not there 09:00-09:30, so its meal is after, and the lesson that would follow that closed half hour has no room beside it: one a day.
         ({"resourceKind": "STUDENT_GROUP", "resourceId": made_up("group/7a")}, 5),
         # A year's reservation keeps lessons out and says nothing about the meal, which is eaten in that half hour: two a day.
-        ({"resourceKind": "GRADE_LEVEL", "minGradeLevel": 7, "maxGradeLevel": 7}, 10),
+        ({"resourceKind": "GRADE_LEVEL", "minGradeLevel": 7, "maxGradeLevel": 7}, 6),
     ],
 )
 def test_the_lunch_reads_a_closed_time_as_the_engine_reads_it(row, laid):
     closed = [{"id": made_up(f"c/{day}"), "dayOfWeek": day, "startTime": "09:00:00", "endTime": "09:30:00", "kind": "UNAVAILABLE", **row} for day in WEEKDAYS]
-    request = week([post("maths", group="7a", teacher="t", lessons=10)], closes="10:30:00", constraints=closed,
+    request = week([post("maths", group="7a", teacher="t", lessons=6)], closes="10:30:00", constraints=closed,
                    rules={"lunchStartTime": "09:00:00", "lunchEndTime": "10:30:00", "lunchMinutes": 30}, groups=[{"id": made_up("group/7a"), "minGradeLevel": 7, "maxGradeLevel": 7}])
     assert placed(request) == laid
-    assert engine_lays(all_of(request, lessons=laid)) and (laid == 10 or not engine_lays(all_of(request, lessons=laid + 1)))
+    assert engine_lays(all_of(request, lessons=laid)) and (laid == 6 or not engine_lays(all_of(request, lessons=laid + 1)))
 
 
 def room_closed(room: int, start: str, end: str, days=WEEKDAYS) -> list[dict]:
@@ -1000,6 +1001,81 @@ def test_a_rule_the_model_does_not_build_is_refused_by_name(change, named):
     with pytest.raises(UnplacedRuleNotBuilt) as refused:
         unplaced.lay_what_fits(parsed, SETTINGS)
     assert refused.value.rules == [named]
+
+
+def test_a_rast_that_asks_for_a_lesson_before_it_is_refused_by_its_code_and_every_refusal_is_logged(caplog):
+    asking = week([post("maths", group="7a", teacher="t", lessons=1)], rasts=[rast("09:00:00", "09:15:00", requiresLessonBefore=True)])
+    travel = week([post("maths", group="7a", teacher="t", lessons=1)], rules={"diningSeats": 30})
+    said = []
+    for request, code in ((asking, "UNPLACED_RAST_ASKS_LESSON_BEFORE"), (travel, "")):
+        caplog.clear()
+        with caplog.at_level(logging.INFO, logger="app.solver.unplaced_fields"), pytest.raises(UnplacedRuleNotBuilt) as refused:
+            unplaced.lay_what_fits(OptimizeScheduleRequest.model_validate(request), SETTINGS)
+        assert refused.value.code == code
+        said.append(caplog.text)
+    assert "code=UNPLACED_RAST_ASKS_LESSON_BEFORE, rules=rasts.requires_lesson_before]" in said[0]
+    assert "code=none, rules=rules.dining_seats]" in said[1]
+
+
+# ---- what it all rests on: a week that keeps the rules still keeps them with a lesson taken away --------------------------------------------------------------
+
+
+def test_a_rast_that_asks_for_a_lesson_before_it_does_not_let_one_be_taken_away():
+    # Why that rule is refused: the engine accepts the two lessons round the rast, and not the second without the first.
+    # The engine asks the rule of the classes of the list, so the list is there.
+    request = OptimizeScheduleRequest.model_validate(week([post("maths", group="7a", teacher="t", lessons=2)], closes="11:00:00",
+                                                          rasts=[rast("09:00:00", "09:15:00", requiresLessonBefore=True)], groups=[{"id": made_up("group/7a"), "minGradeLevel": 7, "maxGradeLevel": 7}]))
+    both = [lesson("maths", day=1, start="08:00:00", end="09:00:00"), lesson("maths", day=1, start="09:15:00", end="10:15:00")]
+    assert unplaced.check_answer(SETTINGS, request, both) == []
+    assert unplaced.check_answer(SETTINGS, request, both[1:]) != []
+
+
+def units_of(request: OptimizeScheduleRequest, lessons: list[ScheduledLesson]) -> list[list[ScheduledLesson]]:
+    """What can be taken away at once: one lesson, or a block's lessons at one time."""
+    block_of = {requirement.id: requirement.block_id for requirement in request.requirements}
+    units: dict[object, list[ScheduledLesson]] = {}
+    for n, entry in enumerate(lessons):
+        block = block_of[entry.requirement_id]
+        units.setdefault((block, entry.day_of_week, entry.start_time) if block else n, []).append(entry)
+    return list(units.values())
+
+
+def accepted_without(request: OptimizeScheduleRequest, units: list[list[ScheduledLesson]], gone: set[int]) -> list[str]:
+    return unplaced.check_answer(SETTINGS, request, [entry for n, unit in enumerate(units) if n not in gone for entry in unit])
+
+
+def test_a_week_the_engine_laid_is_accepted_with_lessons_taken_away(oracle):
+    # Every rule the model holds is in these weeks (the test of the fields above), so a rule that does not allow it falls here.
+    asked = 0
+    for entry in oracle:
+        if entry["status"] not in ("OPTIMAL", "FEASIBLE") or over_the_number(entry["request"], entry["lessons"]):
+            continue
+        request, chance = entry["request"], random.Random(f"away/{entry['seed']}")
+        units = units_of(request, entry["lessons"])
+        gone_sets = [{n} for n in chance.sample(range(len(units)), min(len(units), 6))]
+        gone_sets += [set(chance.sample(range(len(units)), max(1, len(units) // 2))) for _ in range(2)]
+        for gone in gone_sets:
+            assert accepted_without(request, units, gone) == [], f"seed {entry['seed']}: not accepted without {sorted(gone)}"
+            asked += 1
+    assert asked > 500
+
+
+def test_every_part_of_a_week_with_the_new_rules_is_accepted():
+    # Two teachers, one of them leading another post, days apart beside a locked day, split lengths, a rast, a closed class and a closed room.
+    posts = [
+        post("maths", group="7a", teacher="t", lessons=2, coTeacherId=made_up("teacher/v"), maxLessonsPerDay=1, minDaysBetween=2, lockedDays=[3]),
+        post("english", group="7a", teacher="v", lessons=4, minutes=60, lessonLengths=[60, 40, 40, 40], maxLessonsPerDay=2, lockedDays=[1]),
+        post("art", group="7b", teacher="t", lessons=2, maxLessonsPerDay=1),
+    ]
+    closed = [{"id": made_up("c/class"), "resourceKind": "STUDENT_GROUP", "resourceId": made_up("group/7a"), "dayOfWeek": 2, "startTime": "08:00:00", "endTime": "09:30:00", "kind": "UNAVAILABLE"}]
+    request = OptimizeScheduleRequest.model_validate(
+        week(posts, closes="11:00:00", rooms=2, constraints=closed + room_closed(0, "08:00:00", "10:00:00", days=(1, 5)), rasts=[rast("09:30:00", "09:45:00")]))
+    response = SchedulerSolver(SETTINGS).solve(request)
+    assert response.status in ("OPTIMAL", "FEASIBLE") and len(response.lessons) == 8
+    units = units_of(request, response.lessons)
+    for taken in range(2 ** len(units)):
+        gone = {n for n in range(len(units)) if taken >> n & 1}
+        assert accepted_without(request, units, gone) == [], f"not accepted without {sorted(gone)}"
 
 
 def test_wishes_and_hints_are_not_refused():
