@@ -99,6 +99,8 @@ interface World {
 function setup(world: World = {}) {
   const tx: TxMock = createTxMock();
   const prisma = createPrismaMock(tx) as unknown as PrismaService;
+  // The day a move goes to is published unless a test says otherwise (published-day.ts).
+  tx['calendarLesson']!['findFirst']!.mockResolvedValue({ id: 'published-row' });
   const masters = {
     findConflicts: jest.fn().mockResolvedValue([]),
     update: jest.fn().mockResolvedValue({}),
@@ -297,6 +299,20 @@ describe('ClassTeacherEngine.evaluate', () => {
     // 10:00 and 11:00 on the school's clock, which is an hour after UTC in March.
     expect(placement.startsAt.toISOString()).toBe('2027-03-23T09:00:00.000Z');
     expect(placement.endsAt.toISOString()).toBe('2027-03-23T10:00:00.000Z');
+  });
+
+  it('refuses a move to a day that is not published, before the dated check is asked, and only that', async () => {
+    const { engine, tx } = setup();
+    tx['calendarLesson']!['findUnique']!.mockResolvedValue({
+      id: 'lesson-1', date: day('2027-03-22'), movedFromDate: null, startsAt: new Date('2027-03-22T08:30:00.000Z'), endsAt: new Date('2027-03-22T09:30:00.000Z'), roomId: 'room-1', subjectId: 'subject-1',
+      studentGroupId: 'class-1', studentGroup: { academicYearId: 'year-1' }, teachers: [], extraGroups: [], participants: [],
+    });
+    tx['calendarLesson']!['findFirst']!.mockResolvedValue(null);
+    const moved = row({ kind: 'OCCASION_MOVE', targetDate: day('2027-03-30'), targetStart: time('10:00'), targetEnd: time('11:00') });
+    expect(await engine.evaluate(tx as never, moved)).toEqual({ state: 'REFUSED', reason: 'NOT_PUBLISHED' });
+    expect(datedConflicts).not.toHaveBeenCalled();
+    // The same hours on the lesson's own day ask nothing about it.
+    expect(await engine.evaluate(tx as never, { ...moved, targetDate: day('2027-03-22') })).toEqual({ state: 'OK' });
   });
 
   it('keeps the lesson’s own hours for a room change, and finds nothing when the lesson is gone', async () => {

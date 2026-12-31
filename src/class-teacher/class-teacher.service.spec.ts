@@ -5,6 +5,7 @@ import type { PrismaService } from '../database/prisma.service';
 import { ClassTeacherService, assertShape, mondayOf } from './class-teacher.service';
 import type { ClassTeacherEngine, ChangeRow } from './class-teacher-engine';
 import { CODES } from './class-teacher.types';
+import { publishedRowsWhere } from './published-day';
 
 const teacher = testUser({ role: 'TEACHER' as never, userId: 'teacher-1', schoolId: 'school-1', authId: 'auth-teacher-1' });
 const time = (value: string): Date => new Date(`1970-01-01T${value}:00.000Z`);
@@ -422,6 +423,15 @@ describe('ClassTeacherService.create', () => {
     await expect(odd.service.create('class-1', dto, teacher)).rejects.toBeInstanceOf(BadRequestException);
   });
 
+  it('does not write a move to a day that is not published, and says why', async () => {
+    const { service, tx } = setup();
+    tx['calendarLesson']!['findUnique']!.mockResolvedValue({ date: day('2027-03-22'), movedFromDate: null, studentGroupId: 'class-1', studentGroup: { academicYearId: 'year-1' } });
+    tx['calendarLesson']!['findFirst']!.mockResolvedValue(null);
+    const moved = { kind: 'OCCASION_MOVE' as const, calendarLessonId: 'lesson-1', baseVersion: 'a'.repeat(32), targetDate: '2027-03-30', targetStart: '10:00', targetEnd: '11:00' };
+    await expect(service.create('class-1', moved, teacher)).rejects.toMatchObject({ response: { code: CODES.OUTSIDE_FRAME, params: { reason: 'NOT_PUBLISHED' } } });
+    expect(tx['classTeacherChange']!['create']).not.toHaveBeenCalled();
+  });
+
   it('refuses a request of the wrong shape before it touches the database', async () => {
     const { service, tx } = setup();
     await expect(service.create('class-1', { kind: 'OCCASION_CANCEL', baseVersion: 'a'.repeat(32) }, teacher)).rejects.toBeInstanceOf(BadRequestException);
@@ -443,6 +453,20 @@ describe('ClassTeacherService.update', () => {
       data: { targetStart: time('10:15'), targetRoomId: null, note: 'Kortare' },
     });
     expect(lastValue(tx['$queryRaw']!.mock.calls[0]!)).toBe(false);
+  });
+
+  it('does not move a draft to a day that is not published', async () => {
+    const { service, tx } = setup();
+    const current = changeRow({ kind: 'OCCASION_MOVE', targetDate: day('2027-03-23'), targetStart: time('10:00'), targetEnd: time('11:00'), rev: 2 });
+    tx['classTeacherChange']!['findFirst']!.mockResolvedValue(current);
+    tx['calendarLesson']!['findUnique']!.mockResolvedValue({ date: day('2027-03-22'), movedFromDate: null, studentGroupId: 'class-1', studentGroup: { academicYearId: 'year-1' } });
+    tx['calendarLesson']!['findFirst']!.mockResolvedValue(null);
+    await expect(service.update('class-1', 'change-1', { rev: 2, targetDate: '2027-03-30' }, teacher)).rejects.toMatchObject({ response: { params: { reason: 'NOT_PUBLISHED' } } });
+    // The day the draft gets, not the one it had.
+    expect(tx['calendarLesson']!['findFirst']).toHaveBeenCalledWith({ where: publishedRowsWhere('school-1', 'year-1', ['2027-03-30']), select: { id: true } });
+    // Another note alone is asked too: the draft keeps the day it has.
+    await expect(service.update('class-1', 'change-1', { rev: 2, note: 'Ny' }, teacher)).rejects.toMatchObject({ response: { params: { reason: 'NOT_PUBLISHED' } } });
+    expect(tx['classTeacherChange']!['updateMany']).not.toHaveBeenCalled();
   });
 
   it('writes every column a patch may carry', async () => {
