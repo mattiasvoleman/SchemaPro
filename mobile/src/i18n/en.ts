@@ -342,7 +342,7 @@ export const en: Messages = {
     typesBody: 'What you switch off is not sent as e-mail or push. The notification is still in the app.',
     typesEmpty: 'There are no notifications to choose between for your role.',
     required: 'Always sent.',
-    requiredAbsence: 'Always sent. The school must tell guardians the same day when a pupil is absent without notice.',
+    requiredAbsence: 'Always sent. The school must tell guardians the same day when a pupil who is not of age is absent without notice.',
     requiredCover: 'Always sent, so that you do not go to a lesson that is no longer yours.',
     substituteStaffHint: 'Your own cover lessons always arrive, whatever you choose here.',
     typeOther: 'Other notifications',

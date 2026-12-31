@@ -346,7 +346,7 @@ export const sv = {
     typesBody: 'Det du slår av skickas inte som e-post eller push. Notisen finns ändå kvar i appen.',
     typesEmpty: 'Det finns inga notiser att välja bland för din roll.',
     required: 'Skickas alltid.',
-    requiredAbsence: 'Skickas alltid. Skolan ska meddela vårdnadshavare samma dag när en elev är borta utan anmälan.',
+    requiredAbsence: 'Skickas alltid. Skolan ska meddela vårdnadshavare samma dag när en omyndig elev är borta utan anmälan.',
     requiredCover: 'Skickas alltid, så att du inte går till ett pass som inte längre är ditt.',
     substituteStaffHint: 'Dina egna vikariepass kommer alltid fram, vad du än väljer här.',
     typeOther: 'Andra notiser',

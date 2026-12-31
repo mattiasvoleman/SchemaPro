@@ -10197,3 +10197,177 @@ BEGIN
   PERFORM set_config('request.jwt.claims', '', true);
 END $$;
 ROLLBACK;
+
+-- 650o ----------------------------------------------------------------------
+-- En myndig elevs frånvaro (20270423090000): vad vårdnadshavarna får. Två egna skolor planteras som ägaren; sedan agerar var och en
+-- genom API-rollen och PostgRESTs roll med sina egna claims. Allt rullas tillbaka.
+--
+--   p1  myndig sedan i går        vårdnadshavare g1 (också p2:s) och g4 (bara p1:s)
+--   p2  inget datum, omyndig      vårdnadshavare g1 och g2
+--   p3  myndig i morgon           vårdnadshavare g3
+--
+--   * app.absence_notice_guardians svarar den som rapporterar närvaro med vårdnadshavarna, inga för p1; ingen annan får något svar;
+--   * en vårdnadshavares ABSENCE_UNREPORTED om p1 skrivs inte, inte heller en rad som inte nämner någon till den som har en myndig
+--     elev; andra typer och andra elevers rader skrivs; PostgRESTs roll nekas raden oavsett ålder;
+--   * vårdnadshavaren ser inte p1:s fynd och p1 räknas inte i sammanställningen; skolans egna ser dem;
+--   * flyttas dagen fram igen får vårdnadshavarna allt igen.
+BEGIN;
+-- A statement and how many rows it wrote, or its SQLSTATE.
+CREATE FUNCTION pg_temp.o650_wrote(p_stmt text) RETURNS text LANGUAGE plpgsql AS $f$
+DECLARE
+  n bigint;
+BEGIN
+  EXECUTE p_stmt;
+  GET DIAGNOSTICS n = ROW_COUNT;
+  RETURN n::text;
+EXCEPTION WHEN OTHERS THEN
+  RETURN SQLSTATE;
+END $f$;
+CREATE FUNCTION pg_temp.o650_notice(p_school uuid, p_to uuid, p_type text, p_meta jsonb) RETURNS text LANGUAGE sql AS $f$
+  SELECT pg_temp.o650_wrote(format('INSERT INTO "Notifications" ("schoolId", "userId", type, meta) VALUES (%L, %L, %L, %L)',
+                                   p_school, p_to, p_type, p_meta))
+$f$;
+DO $$
+DECLARE
+  a uuid; b uuid;
+  subs jsonb := '{}'::jsonb;
+  ids jsonb := '{}'::jsonb;
+  who text;
+  admin uuid; teacher uuid; g1 uuid; g2 uuid; g3 uuid; g4 uuid; p1 uuid; p2 uuid; p3 uuid; gb uuid; pb uuid;
+  today date := (now() AT TIME ZONE 'Europe/Stockholm')::date;
+  -- Whom the function names, as "pupil:guardian" by the names used here.
+  named text := $q$SELECT coalesce(string_agg(s.firstname || ':' || g.firstname, ' ' ORDER BY s.firstname, g.firstname), '')
+                     FROM app.absence_notice_guardians(%L::uuid[]) n
+                     JOIN (SELECT key AS firstname, value::uuid AS id FROM jsonb_each_text(%L::jsonb)) s ON s.id = n.student_id
+                     JOIN (SELECT key AS firstname, value::uuid AS id FROM jsonb_each_text(%L::jsonb)) g ON g.id = n.guardian_id$q$;
+  all_pupils uuid[];
+  got text;
+BEGIN
+  PERFORM set_config('request.jwt.claims', '', true);
+  PERFORM set_config('request.jwt.claim.sub', '', true);
+  INSERT INTO "Schools" (name, slug, "updatedAt") VALUES ('RLS 650 A', 'rls-650-a', now()) RETURNING id INTO a;
+  INSERT INTO "Schools" (name, slug, "updatedAt") VALUES ('RLS 650 B', 'rls-650-b', now()) RETURNING id INTO b;
+  FOR who IN SELECT unnest(ARRAY['admin', 'teacher', 'g1', 'g2', 'g3', 'g4', 'p1', 'p2', 'p3', 'gb', 'pb']) LOOP
+    subs := subs || jsonb_build_object(who, gen_random_uuid());
+    INSERT INTO "Users" ("schoolId", email, "firstName", "lastName", role, "adminProfile", "authId", "isActive", "updatedAt")
+    VALUES (CASE WHEN who IN ('gb', 'pb') THEN b ELSE a END, 'rls-650-' || who || '@example.invalid', 'O', who,
+            (CASE WHEN who = 'admin' THEN 'SCHOOL_ADMIN' WHEN who = 'teacher' THEN 'TEACHER'
+                  WHEN who LIKE 'g%' THEN 'GUARDIAN' ELSE 'STUDENT' END)::"UserRole",
+            (CASE who WHEN 'admin' THEN 'FULL' END)::"AdminProfile",
+            (subs ->> who)::uuid, true, now());
+    ids := ids || jsonb_build_object(who, (SELECT id FROM "Users" WHERE "authId" = (subs ->> who)::uuid));
+  END LOOP;
+  admin := ids ->> 'admin'; teacher := ids ->> 'teacher';
+  g1 := ids ->> 'g1'; g2 := ids ->> 'g2'; g3 := ids ->> 'g3'; g4 := ids ->> 'g4';
+  p1 := ids ->> 'p1'; p2 := ids ->> 'p2'; p3 := ids ->> 'p3'; gb := ids ->> 'gb'; pb := ids ->> 'pb';
+  all_pupils := ARRAY[p1, p2, p3, pb];
+  INSERT INTO "GuardianStudents" ("schoolId", "guardianId", "studentId")
+  VALUES (a, g1, p1), (a, g1, p2), (a, g2, p2), (a, g3, p3), (a, g4, p1), (b, gb, pb);
+  INSERT INTO "PupilAdultDates" ("userId", "schoolId", "adultFrom") VALUES (p1, a, today - 1), (p3, a, today + 1);
+  INSERT INTO "AbsenceWatchFindings" ("schoolId", "studentId", "limitId", "recipientGroup", kind, basis, "consecutiveDays", "streakDays",
+                                      "firstCrossedOn", "lastSeenOn")
+  SELECT a, v.student, gen_random_uuid(), v.grp::"AbsenceWatchGroup", 'CONSECUTIVE', (enum_range(NULL::"AbsenceWatchBasis"))[1], 5, 5,
+         today - 3, today - 1
+    FROM (VALUES (p1, 'GUARDIAN'), (p2, 'GUARDIAN'), (p1, 'REKTOR')) AS v(student, grp);
+
+  -- 1. Who is named, and to whom the question is answered.
+  SET LOCAL ROLE app_authenticated;
+  PERFORM pg_temp.ut_expect('650o expected to act as app_authenticated', current_user::text, 'app_authenticated');
+  FOREACH who IN ARRAY ARRAY['teacher', 'admin'] LOOP
+    PERFORM set_config('request.jwt.claims', json_build_object('sub', subs ->> who)::text, true);
+    EXECUTE format(named, all_pupils, ids, ids) INTO got;
+    PERFORM pg_temp.ut_expect('650o ' || who || ' is answered no guardian of a pupil of age, and none of another school', got, 'p2:g1 p2:g2 p3:g3');
+  END LOOP;
+  FOREACH who IN ARRAY ARRAY['g1', 'p2', 'gb'] LOOP
+    PERFORM set_config('request.jwt.claims', json_build_object('sub', subs ->> who)::text, true);
+    EXECUTE format(named, all_pupils, ids, ids) INTO got;
+    PERFORM pg_temp.ut_expect('650o ' || who || ' is answered nothing', got, '');
+  END LOOP;
+  PERFORM set_config('request.jwt.claims', '', true);
+  EXECUTE format(named, all_pupils, ids, ids) INTO got;
+  PERFORM pg_temp.ut_expect('650o no login is answered nothing', got, '');
+
+  -- 2. PostgREST's role writes no such row, whatever the age: the answer says nothing of the day. Other rows are its as before.
+  -- Asked BEFORE any notice is written here: plpgsql asks whether a role may run a function once a transaction, when it first
+  -- builds the call, and a request of PostgREST's is a transaction of its own.
+  PERFORM set_config('request.jwt.claims', json_build_object('sub', subs ->> 'teacher')::text, true);
+  SET LOCAL ROLE authenticated;
+  PERFORM pg_temp.ut_expect('650o expected to act as authenticated', current_user::text, 'authenticated');
+  PERFORM pg_temp.ut_expect('650o PostgREST''s role: the same refusal for a pupil of age and one who is not',
+    concat_ws('/', pg_temp.o650_notice(a, g1, 'ABSENCE_UNREPORTED', jsonb_build_object('studentId', p1)),
+                   pg_temp.o650_notice(a, g2, 'ABSENCE_UNREPORTED', jsonb_build_object('studentId', p2))),
+    '42501/42501');
+  PERFORM pg_temp.ut_expect('650o ... while it writes another kind', pg_temp.o650_notice(a, g2, 'LESSON_CANCELLED', '{}'), '1');
+  PERFORM pg_temp.ut_expect('650o ... and asks neither function',
+    concat_ws('/', pg_temp.ut_try(format('SELECT * FROM app.absence_notice_guardians(%L::uuid[])', all_pupils)),
+                   pg_temp.ut_try(format('SELECT app.absence_notice_is_withheld(%L, %L, ''{}'')', a, g1))),
+    '42501/42501');
+  SET LOCAL ROLE app_authenticated;
+
+  -- A signed-in pupil or guardian of the API's role is refused the row whatever the age, so the refusal says nothing of the day either.
+  FOREACH who IN ARRAY ARRAY['g1', 'p2'] LOOP
+    PERFORM set_config('request.jwt.claims', json_build_object('sub', subs ->> who)::text, true);
+    PERFORM pg_temp.ut_expect('650o ' || who || ' is refused the row alike for a pupil of age and one who is not',
+      concat_ws('/', pg_temp.o650_notice(a, g1, 'ABSENCE_UNREPORTED', jsonb_build_object('studentId', p1)),
+                     pg_temp.o650_notice(a, g2, 'ABSENCE_UNREPORTED', jsonb_build_object('studentId', p2))),
+      '42501/42501');
+  END LOOP;
+
+  -- 3. The notice, written by the one who reports.
+  PERFORM set_config('request.jwt.claims', json_build_object('sub', subs ->> 'teacher')::text, true);
+  PERFORM pg_temp.ut_expect('650o a guardian''s notice about a pupil of age is not written',
+    pg_temp.o650_notice(a, g1, 'ABSENCE_UNREPORTED', jsonb_build_object('studentId', p1)), '0');
+  PERFORM pg_temp.ut_expect('650o ... nor to the guardian of that pupil alone',
+    pg_temp.o650_notice(a, g4, 'ABSENCE_UNREPORTED', jsonb_build_object('studentId', p1)), '0');
+  PERFORM pg_temp.ut_expect('650o the same guardian''s notice about a pupil not of age is written',
+    pg_temp.o650_notice(a, g1, 'ABSENCE_UNREPORTED', jsonb_build_object('studentId', p2)), '1');
+  PERFORM pg_temp.ut_expect('650o ... also with the id in capitals',
+    pg_temp.o650_notice(a, g1, 'ABSENCE_UNREPORTED', jsonb_build_object('studentId', upper(p2::text))), '1');
+  PERFORM pg_temp.ut_expect('650o a pupil of age from tomorrow is told of today',
+    pg_temp.o650_notice(a, g3, 'ABSENCE_UNREPORTED', jsonb_build_object('studentId', p3)), '1');
+  PERFORM pg_temp.ut_expect('650o a row that names nobody is not written to one who has a pupil of age',
+    pg_temp.o650_notice(a, g1, 'ABSENCE_UNREPORTED', '{}'), '0');
+  PERFORM pg_temp.ut_expect('650o ... nor one that names another''s pupil, or no id at all',
+    concat_ws('/', pg_temp.o650_notice(a, g1, 'ABSENCE_UNREPORTED', jsonb_build_object('studentId', p3)),
+                   pg_temp.o650_notice(a, g1, 'ABSENCE_UNREPORTED', '{"studentId": "p2"}')),
+    '0/0');
+  PERFORM pg_temp.ut_expect('650o a row that names nobody is written to one who has no pupil of age',
+    pg_temp.o650_notice(a, g2, 'ABSENCE_UNREPORTED', '{}'), '1');
+  PERFORM pg_temp.ut_expect('650o another kind of notice about the pupil of age is written as ever',
+    pg_temp.o650_notice(a, g1, 'LESSON_CANCELLED', jsonb_build_object('studentId', p1)), '1');
+
+  -- 4. The absence watch.
+  SET LOCAL ROLE app_authenticated;
+  PERFORM set_config('request.jwt.claims', json_build_object('sub', subs ->> 'g1')::text, true);
+  PERFORM pg_temp.ut_expect('650o the guardian reads the finding of the pupil not of age alone',
+    (SELECT string_agg(("studentId" = p2)::text, ' ') FROM "AbsenceWatchFindings"), 'true');
+  PERFORM set_config('request.jwt.claims', json_build_object('sub', subs ->> 'g4')::text, true);
+  PERFORM pg_temp.ut_expect('650o the guardian of the pupil of age alone reads none',
+    (SELECT count(*)::text FROM "AbsenceWatchFindings"), '0');
+  PERFORM set_config('request.jwt.claims', json_build_object('sub', subs ->> 'admin')::text, true);
+  PERFORM pg_temp.ut_expect('650o the school reads them all', (SELECT count(*)::text FROM "AbsenceWatchFindings"), '3');
+
+  RESET ROLE;
+  PERFORM set_config('request.jwt.claims', '', true);
+  EXECUTE $q$
+    SELECT coalesce(string_agg(g.firstname || ' ' || d.open_n || ' ' || d.student_ids::text, '; ' ORDER BY g.firstname), '')
+      FROM app.absence_watch_digest_plan($1, 'GUARDIAN', $2 - 7, $2 - 1, $2) d
+      JOIN (SELECT key AS firstname, value::uuid AS id FROM jsonb_each_text($3)) g ON g.id = d.user_id$q$
+    INTO got USING a, today, ids;
+  PERFORM pg_temp.ut_expect('650o the guardians'' digest counts no pupil of age, and tells nobody who has no other',
+    got, format('g1 1 {%s}; g2 1 {%s}', p2, p2));
+  PERFORM pg_temp.ut_expect('650o the rektor''s digest counts the pupil of age as ever',
+    (SELECT string_agg(open_n::text, ' ') FROM app.absence_watch_digest_plan(a, 'REKTOR', today - 7, today - 1, today)), '1');
+
+  -- 5. The day moved forward again: all of it is the guardians' once more.
+  UPDATE "PupilAdultDates" SET "adultFrom" = today + 1 WHERE "userId" = p1;
+  SET LOCAL ROLE app_authenticated;
+  PERFORM set_config('request.jwt.claims', json_build_object('sub', subs ->> 'g4')::text, true);
+  PERFORM pg_temp.ut_expect('650o before the day the guardian reads the finding', (SELECT count(*)::text FROM "AbsenceWatchFindings"), '1');
+  PERFORM set_config('request.jwt.claims', json_build_object('sub', subs ->> 'teacher')::text, true);
+  PERFORM pg_temp.ut_expect('650o ... and is written the notice',
+    pg_temp.o650_notice(a, g4, 'ABSENCE_UNREPORTED', jsonb_build_object('studentId', p1)), '1');
+  RESET ROLE;
+  RAISE NOTICE 'ut 650o: % checks', current_setting('ut.checks');
+END $$;
+ROLLBACK;
