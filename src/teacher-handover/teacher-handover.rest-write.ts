@@ -1,4 +1,5 @@
-import type { PrismaClient, TeacherAssignmentRole } from '@prisma/client';
+import { Prisma, type PrismaClient, type TeacherAssignmentRole } from '@prisma/client';
+import { lockExamApply } from '../exams/exam-planner.service';
 import { profileWrites } from '../auth/admin-areas';
 import { todayInZone } from '../common/utils/time';
 import { schoolTimezone } from '../cover/cover-context';
@@ -163,12 +164,12 @@ async function writeShifts(
     if (change.action === 'ENDED') continue;
     const first = change.changesFrom!;
     const last = asDayOrNull(shift.validTo) ?? dates.endDate;
-    const reason = decisions.some((row) => row.shiftId === id && asDay(row.date) >= first)
-      ? 'BOARD_DECISION'
-      : theirs.some((other) => passesMeet({ ...shift, from: first, to: asDayOrNull(shift.validTo) }, other))
-        ? 'SUPERVISION'
-        : coverClashDate(shift, first, last, covers, timezone) !== null
-          ? 'BOARD_DECISION'
+    // In Pröva's order (teacher-handover.service.ts): a decision of the board first, the successor's own, then the successor's rota.
+    const reason =
+      decisions.some((row) => row.shiftId === id && asDay(row.date) >= first) || coverClashDate(shift, first, last, covers, timezone) !== null
+        ? 'BOARD_DECISION'
+        : theirs.some((other) => passesMeet({ ...shift, from: first, to: asDayOrNull(shift.validTo) }, other))
+          ? 'SUPERVISION'
           : null;
     if (reason !== null) {
       items.push(left('SHIFT_LEFT', id, reason, g));
@@ -213,7 +214,7 @@ async function writeShifts(
 async function writeClasses(tx: PrismaClient, run: HandoverRun, g: number, ids: HandoverRest['classes'], today: string, items: ItemWrite[]): Promise<void> {
   if (ids.length === 0) return;
   const successor = await tx.user.findUniqueOrThrow({ where: { id: run.toId }, select: { role: true } });
-  const rows = await tx.classTeacherAppointment.findMany({ where: { studentGroupId: { in: ids }, userId: { in: [run.fromId, run.toId] } }, select: { id: true, studentGroupId: true, userId: true } });
+  const rows = await tx.classTeacherAppointment.findMany({ where: { studentGroupId: { in: ids }, userId: { in: [run.fromId, run.toId] } }, select: { id: true, studentGroupId: true, userId: true, updatedAt: true } });
   const canRun = APPOINTER_AREAS.every((area) => profileWrites(run.user.adminProfile, area));
   for (const groupId of ids) {
     const mine = rows.find((row) => row.studentGroupId === groupId && row.userId === run.fromId);
@@ -241,6 +242,7 @@ async function writeClasses(tx: PrismaClient, run: HandoverRun, g: number, ids: 
     if (run.fromDate <= today) {
       await tx.classTeacherAppointment.deleteMany({ where: { id: mine.id } });
       wrote.rem = true;
+      if (mine.updatedAt) wrote.was = mine.updatedAt.toISOString();
     }
     if (wrote.add !== undefined || wrote.rem !== undefined) items.push({ kind: 'CLASS', refId: groupId, wrote });
   }
@@ -248,6 +250,9 @@ async function writeClasses(tx: PrismaClient, run: HandoverRun, g: number, ids: 
 
 async function writeExams(tx: PrismaClient, run: HandoverRun, g: number, ids: HandoverRest['exams'], timezone: string, items: ItemWrite[]): Promise<void> {
   if (ids.length === 0) return;
+  // The planner asks who is free and then writes under this lock: without it, it can name the successor for a sitting at the hour of one given here. Before the exam rows:
+  // the planner holds it while it writes one.
+  await lockExamApply(tx, run.academicYearId);
   await tx.$queryRaw`SELECT "id" FROM "Exams" WHERE "id" = ANY(${ids}::uuid[]) ORDER BY "id" FOR NO KEY UPDATE`;
   const facts = await readExamFacts(tx, { schoolId: run.schoolId, academicYearId: run.academicYearId, fromId: run.fromId, toId: run.toId, fromDate: run.fromDate, timezone });
   for (const examId of ids) {
@@ -320,7 +325,7 @@ export async function undoRest(tx: PrismaClient, deps: StepDeps, run: HandoverRu
       select: { kind: true, refId: true, newRefId: true, wrote: true },
       orderBy: [{ kind: 'asc' }, { refId: 'asc' }],
     })
-  ).map((item) => ({ ...item, wrote: item.wrote as { g?: number; u?: boolean; f?: string; f2?: string; to?: string | null; add?: string; rem?: boolean; room?: string; t?: Swapped[] } }));
+  ).map((item) => ({ ...item, wrote: item.wrote as { g?: number; u?: boolean; f?: string; f2?: string; to?: string | null; add?: string; rem?: boolean; was?: string; room?: string; t?: Swapped[] } }));
   const mine = written.filter((item) => item.wrote.g === g && item.wrote.u !== true);
   const of = (kind: string) => mine.filter((item) => item.kind === kind);
   const timezone = await schoolTimezone(tx, run.schoolId);
@@ -403,9 +408,16 @@ export async function undoRest(tx: PrismaClient, deps: StepDeps, run: HandoverRu
         items.push(left('UNDO_LEFT', item.refId, 'CANNOT_APPOINT', g));
         continue;
       }
-      await tx.classTeacherAppointment.create({
+      const given = await tx.classTeacherAppointment.create({
         data: { schoolId: run.schoolId, academicYearId: run.academicYearId, studentGroupId: item.refId, userId: run.fromId, appointedByUserId: run.user.userId ?? null },
+        select: { updatedAt: true },
       });
+      // A run before this one may have made the appointment given back here: it is the same one to its own Ångra, not one somebody has made again.
+      if (item.wrote.was !== undefined) {
+        await tx.$executeRaw(Prisma.sql`
+          UPDATE "TeacherHandoverItems" SET "wrote" = jsonb_set("wrote", '{add}', to_jsonb(${given.updatedAt.toISOString()}::text))
+           WHERE "schoolId" = ${run.schoolId}::uuid AND "kind" = 'CLASS' AND "refId" = ${item.refId}::uuid AND "handoverId" <> ${run.runId}::uuid AND "wrote" ->> 'add' = ${item.wrote.was}`);
+      }
     }
   }
 

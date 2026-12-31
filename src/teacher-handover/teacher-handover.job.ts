@@ -708,23 +708,48 @@ export class TeacherHandoverJobService implements OnModuleDestroy {
   }
 
   /** A later run that took one of this run's posts over: putting this one back would write over it. */
-  private async refuseTakenOverLater(tx: PrismaClient, row: Pick<TeacherHandover, 'id' | 'createdAt'>): Promise<void> {
+  private async refuseTakenOverLater(tx: PrismaClient, row: Pick<TeacherHandover, 'id' | 'createdAt' | 'academicYearId' | 'toTeacherId'>): Promise<void> {
     const posts = await this.takenOverLater(tx, row);
     if (posts === null) return;
     throw new ConflictException({ message: takenOverSentence(posts), code: TEACHER_HANDOVER_TAKEN_OVER_LATER, params: { posts } });
   }
 
-  /** The posts of this run that a handover made after it has taken over and not given back, as the sentence names them; null when there is none. */
-  private async takenOverLater(tx: PrismaClient, row: Pick<TeacherHandover, 'id' | 'createdAt'>): Promise<string | null> {
+  /** The uppdrag, passes, klasslärarskap and exams of this run that a handover made after it has taken on from its successor and not given back, by name. */
+  private async restTakenOverLater(tx: PrismaClient, row: Pick<TeacherHandover, 'id' | 'createdAt' | 'academicYearId' | 'toTeacherId'>): Promise<string[]> {
+    if (row.toTeacherId === null) return [];
+    const mine = await tx.teacherHandoverItem.findMany({ where: { handoverId: row.id, kind: { in: REST_KINDS } }, select: { refId: true, newRefId: true, wrote: true } });
+    const ids = mine.filter((item) => (item.wrote as { u?: boolean } | null | undefined)?.u !== true).flatMap((item) => [item.refId, ...(item.newRefId === null ? [] : [item.newRefId])]);
+    if (ids.length === 0) return [];
+    const later = await tx.teacherHandover.findMany({
+      where: { academicYearId: row.academicYearId, fromTeacherId: row.toTeacherId, createdAt: { gt: row.createdAt }, status: { not: 'UNDONE' } },
+      select: { id: true },
+    });
+    if (later.length === 0) return [];
+    const taken = (
+      await tx.teacherHandoverItem.findMany({ where: { handoverId: { in: later.map((run) => run.id) }, kind: { in: REST_KINDS }, refId: { in: ids } }, select: { kind: true, refId: true, wrote: true } })
+    ).filter((item) => (item.wrote as { u?: boolean } | null | undefined)?.u !== true);
+    const of = (kind: string) => taken.filter((item) => item.kind === kind).map((item) => item.refId);
+    return [
+      ...(of('DUTY').length === 0 ? [] : (await tx.teacherDuty.findMany({ where: { id: { in: of('DUTY') } }, select: { label: true } })).map((duty) => duty.label)),
+      ...(of('SHIFT').length === 0 ? [] : (await tx.supervisionShift.findMany({ where: { id: { in: of('SHIFT') } }, select: { area: { select: { name: true } } } })).map((shift) => shift.area.name)),
+      ...(of('CLASS').length === 0 ? [] : (await tx.studentGroup.findMany({ where: { id: { in: of('CLASS') } }, select: { name: true } })).map((group) => group.name)),
+      ...(of('EXAM').length === 0 ? [] : (await tx.exam.findMany({ where: { id: { in: of('EXAM') } }, select: { name: true } })).map((exam) => exam.name)),
+    ];
+  }
+
+  /** The posts and things of this run that a handover made after it has taken over and not given back, as the sentence names them; null when there is none. */
+  private async takenOverLater(tx: PrismaClient, row: Pick<TeacherHandover, 'id' | 'createdAt' | 'academicYearId' | 'toTeacherId'>): Promise<string | null> {
+    const things = await this.restTakenOverLater(tx, row);
+    const rest = things.length === 0 ? null : [...new Set(things)].join(', ').slice(0, 200);
     const mine = await tx.teacherHandoverPost.findMany({ where: { handoverId: row.id }, select: { requirementId: true } });
-    if (mine.length === 0) return null;
+    if (mine.length === 0) return rest;
     const later = await tx.teacherHandoverPost.findMany({
       where: { requirementId: { in: mine.map((entry) => entry.requirementId) }, handoverId: { not: row.id }, createdAt: { gt: row.createdAt } },
       select: { requirement: { select: { subject: { select: { name: true } }, studentGroup: { select: { name: true } } } } },
       orderBy: { requirementId: 'asc' },
     });
-    if (later.length === 0) return null;
-    return [...new Set(later.map((entry) => `${entry.requirement.studentGroup.name} ${entry.requirement.subject.name}`))].join(', ').slice(0, 200);
+    if (later.length === 0) return rest;
+    return [...new Set([...later.map((entry) => `${entry.requirement.studentGroup.name} ${entry.requirement.subject.name}`), ...things])].join(', ').slice(0, 200);
   }
 
   private async rowOf(tx: PrismaClient, runId: string): Promise<TeacherHandover> {
