@@ -67,28 +67,24 @@ it('reads the stored session’s user without the network, and nothing from a br
 });
 
 it('asks that no answer be kept in the phone’s HTTP cache, with every request it sends', async () => {
-  // The real client's request: the header must reach the fetch, beside the key.
-  const sent: Headers[] = [];
+  // The client getSupabase() makes, all the way to the global fetch.
   const real = jest.requireActual<typeof import('@supabase/supabase-js')>('@supabase/supabase-js');
-  let made: unknown[] = [];
+  const fetchSpy = jest
+    .spyOn(globalThis, 'fetch')
+    .mockImplementation(async () => new Response('[]', { status: 200, headers: { 'content-type': 'application/json' } }));
+  let client!: ReturnType<typeof import('./supabase')['getSupabase']>;
   jest.isolateModules(() => {
     // eslint-disable-next-line @typescript-eslint/no-require-imports
     const { createClient } = require('@supabase/supabase-js') as { createClient: jest.Mock };
+    createClient.mockImplementationOnce(real.createClient);
     // eslint-disable-next-line @typescript-eslint/no-require-imports
-    (require('./supabase') as typeof import('./supabase')).getSupabase();
-    made = createClient.mock.calls[0]!;
-  });
-  const [url, key, options] = made as [string, string, { global: { headers: Record<string, string> } }];
-  const client = real.createClient(url, key, {
-    auth: { persistSession: false, autoRefreshToken: false },
-    global: {
-      ...options.global,
-      fetch: async (_input, init) => {
-        sent.push(new Headers(init?.headers));
-        return new Response('[]', { status: 200, headers: { 'content-type': 'application/json' } });
-      },
-    },
+    client = (require('./supabase') as typeof import('./supabase')).getSupabase();
   });
   await client.from('Notifications').select('id');
-  expect(sent.map((headers) => [headers.get('cache-control'), headers.get('apikey')])).toEqual([['no-store', key]]);
+  await client.auth.signInWithPassword({ email: 'a@b.test', password: 'p' });
+  await client.auth.stopAutoRefresh();
+  const sent = fetchSpy.mock.calls.map(([, init]) => new Headers(init?.headers));
+  const key = 'sb_publishable_test';
+  expect(sent.map((headers) => [headers.get('cache-control'), headers.get('apikey')])).toEqual([['no-store', key], ['no-store', key]]);
+  fetchSpy.mockRestore();
 });
