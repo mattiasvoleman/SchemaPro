@@ -17,7 +17,8 @@
  *   (fk-i) ett pass som börjar senare i dag räknas, ett som börjat inte;
  *   (fk-j) en delad sal med lediga platser är ingen krock;  (fk-k) samma par två veckor är en rad med två dagar;
  *   (fk-l) skolan stoppar på krockar: publiceringen och den äldre vägen nekas, och går sedan passet flyttats; med varning krävs ”Publicera ändå”;
- *   (fk-m) utan flyttade pass skickas en sats för dem, och kontrollen säger ingenting.
+ *   (fk-m) utan flyttade pass skickas en sats för dem, och kontrollen säger ingenting;
+ *   (fk-n) årskursens lov tas bort utan ny utläggning, ett pass flyttas till dagen, och utläggningen lägger klassens lektion på det: sägs, med oförändrat grundschema.
  *
  * Varje i en skola för sig (slug <marker>-<n>), sopad före och efter. Läsåret ligger i 2096, så varje dag i det ligger framför.
  */
@@ -332,6 +333,27 @@ async function main(): Promise<void> {
       const asked = await sentDuring(() => preview(s));
       assert.equal(asked.asked, 1);
       assert.equal(gateOf(asked.result.gates), undefined);
+    });
+
+    await check('(fk-n) a lov of the grade taken away with nothing laid again, a pass moved to the day, and the class’s own lesson laid on it by the publication: said, with the grundschema unchanged', async () => {
+      const s = await givenSchool(owner, 'n');
+      const c = await s.group('8A', { gradeLevel: 8 });
+      const ma = await s.lesson(s.subjects.ma, s.groups.a, s.teachers.t1, s.rooms.r1, 2, '08:00', '09:00');
+      await s.lesson(s.subjects.bild, s.groups.a, s.teachers.t3, s.rooms.r3, 3, '13:00', '14:00');
+      await s.lesson(s.subjects.sv, c, s.teachers.t2, s.rooms.r2, 3, '09:00', '10:00');
+      const wednesday = dateOf(3);
+      await owner.schoolBreak.create({ data: { schoolId: s.S, academicYearId: s.yearId, name: 'Lov', startDate: day(wednesday), endDate: day(wednesday), minGradeLevel: 7, maxGradeLevel: 7 } });
+      await laid(s, 'DIRECT');
+      assert.equal(await rowsAt(s, wednesday, '13:00'), 0, 'the lov leaves 7A’s lesson out');
+      assert.equal(await rowsAt(s, wednesday, '09:00'), 1, 'and 8A’s stands');
+      await owner.schoolBreak.deleteMany({ where: { schoolId: s.S } });
+      await moveDay(s, await passOf(s, ma, 2), { day: 3, start: '13:00', end: '14:00', roomId: s.rooms.r1 });
+      const said = `Elever dubbelbokade: Bild · 7A och det flyttade passet Ma · 7A, ons 13:00–14:00, 1 dag fr.o.m. ${wednesday}`;
+      assert.deepEqual(await labels(s), [said]);
+      assert.equal(await rowsAt(s, wednesday, '13:00'), 1, 'the preview writes nothing that stays');
+      await publish(s);
+      assert.equal(await rowsAt(s, wednesday, '13:00'), 2, 'Bild laid beside the moved Ma');
+      assert.deepEqual(await labels(s), [said]);
     });
   } finally {
     await sweep();
