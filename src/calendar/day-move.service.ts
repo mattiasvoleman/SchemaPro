@@ -143,7 +143,8 @@ export class DayMoveService {
       });
       if (moved.length === 0) return [];
       const found = await standingStopsIn(tx, this.masters, schoolId, moved.map((row) => row.id), now);
-      return found.map(({ lessonId, stops }) => ({ lessonId, stops }));
+      // An absent teacher alone is no stop: the day's cover says it, on the lesson's own row and on the cover board.
+      return found.filter((row) => row.stops.length > 0).map(({ lessonId, stops }) => ({ lessonId, stops }));
     });
   }
 

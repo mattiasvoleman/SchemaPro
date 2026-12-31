@@ -9,11 +9,19 @@ import { stopText } from "@/components/day-move/stop-text";
 import { api } from "@/lib/api";
 import type { DayMoveStop } from "@/lib/day-move";
 
-/** One lesson that something stands against where it is (POST /calendar-lessons/standing-stops answers no other). */
+/** One lesson that something stands against where it is, or whose teacher is absent then (POST /calendar-lessons/standing-stops answers no other). */
 export interface LessonStops {
   lessonId: string;
   status: "SCHEDULED" | "CANCELLED";
   stops: DayMoveStop[];
+  /** A teacher of the lesson is absent then: reinstated, it is an open pass. */
+  open?: true;
+}
+
+/** What Dagsplanering asks its reader about before it reinstates. */
+export interface BeforeReinstating {
+  stops: DayMoveStop[];
+  teacherAway: boolean;
 }
 
 type DayMoveWords = ReturnType<typeof useTranslations<"dayMove">>;
@@ -44,10 +52,12 @@ async function fetchStandingStops(lessonIds: readonly string[], waitMs?: number)
 
 const listed = (t: DayMoveWords, stops: readonly DayMoveStop[]): string => stops.map((stop) => stopText(t, stop)).join(" · ");
 
-/** The stops of one lesson before it is reinstated; null when the question cannot be asked: the reinstatement goes ahead, and its own answer says them. */
-export async function stopsBeforeReinstating(lessonId: string): Promise<DayMoveStop[] | null> {
+/** What one lesson meets before it is reinstated; null when the question cannot be asked: the reinstatement goes ahead, and its own answer says the stops. */
+export async function askBeforeReinstating(lessonId: string): Promise<BeforeReinstating | null> {
   const { rows, unread } = await fetchStandingStops([lessonId], REINSTATE_WAIT_MS);
-  return unread > 0 ? null : (rows.find((row) => row.lessonId === lessonId)?.stops ?? []);
+  if (unread > 0) return null;
+  const row = rows.find((answered) => answered.lessonId === lessonId);
+  return { stops: row?.stops ?? [], teacherAway: row?.open === true };
 }
 
 /** After the write: the stops it answered that nobody has been shown. True when there was something to say. */
@@ -63,8 +73,8 @@ export function sayUnshownStops(t: DayMoveWords, answered: readonly DayMoveStop[
 export async function sayReinstatedClashes(t: DayMoveWords, lessonIds: readonly string[], lessonText: (lessonId: string) => string): Promise<void> {
   if (lessonIds.length === 0) return;
   const { rows, unread } = await fetchStandingStops(lessonIds);
-  // One that is still cancelled was not reinstated by the undo, and meets nobody.
-  const going = rows.filter((row) => row.status === "SCHEDULED");
+  // One that is still cancelled was not reinstated by the undo, and meets nobody. A teacher who is absent is said by the board itself.
+  const going = rows.filter((row) => row.status === "SCHEDULED" && row.stops.length > 0);
   if (going.length > 0) {
     toast.warning(t("reinstate.saidMany", { count: going.length }), { description: going.map((row) => `${lessonText(row.lessonId)}: ${listed(t, row.stops)}`).join(" — "), duration: 20_000 });
   }

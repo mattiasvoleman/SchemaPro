@@ -99,7 +99,7 @@ export default function DayPlannerPage() {
   const tDay = useTranslations("dayMove");
   // The lesson being moved for its day, and whether back to where it stood.
   const [asking, setAsking] = useState<string | null>(null);
-  const [reinstating, setReinstating] = useState<{ lesson: DayLessonRow; stops: DayMoveStop[] } | null>(null);
+  const [reinstating, setReinstating] = useState<{ lesson: DayLessonRow; stops: DayMoveStop[]; teacherAway: boolean } | null>(null);
   const [dayMoving, setDayMoving] = useState<{ lesson: DayLessonRow; back: boolean } | null>(null);
   const locale = useLocale();
 
@@ -243,9 +243,9 @@ export default function DayPlannerPage() {
     setAsking(lesson.id);
     try {
       // A module that cannot be fetched (gone after a new release) is a question that failed: the reinstatement goes ahead.
-      const stops = await import("@/lib/reinstate-clashes").then((module) => module.stopsBeforeReinstating(lesson.id)).catch(() => null);
-      if (stops && stops.length > 0) setReinstating({ lesson, stops });
-      else await writeReinstate(lesson.id, stops);
+      const asked = await import("@/lib/reinstate-clashes").then((module) => module.askBeforeReinstating(lesson.id)).catch(() => null);
+      if (asked && (asked.stops.length > 0 || asked.teacherAway)) setReinstating({ lesson, ...asked });
+      else await writeReinstate(lesson.id, asked?.stops ?? null);
     } finally {
       setAsking(null);
     }
@@ -494,6 +494,7 @@ export default function DayPlannerPage() {
               lesson={lessonName(reinstating.lesson)}
               day={new Intl.DateTimeFormat(locale, { timeZone, weekday: "short", day: "numeric", month: "short" }).format(new Date(reinstating.lesson.startsAt))}
               stops={reinstating.stops}
+              teacherAway={reinstating.teacherAway}
               loading={reinstate.isPending}
               onConfirm={() => void writeReinstate(reinstating.lesson.id, reinstating.stops)}
               onClose={() => setReinstating(null)}

@@ -569,6 +569,7 @@
     "reinstate": {
       "title": "Reinstate {lesson}, {day}?",
       "body": "Something stands against the lesson where it is. The class and the guardians are told as soon as it is reinstated.",
+      "bodyOpen": "The class and the guardians are told as soon as the lesson is reinstated.",
       "confirm": "Reinstate anyway",
       "said": "The lesson is reinstated and clashes",
       "saidMany": "{count, plural, one {# reinstated lesson clashes} other {# reinstated lessons clash}}",
