@@ -13818,6 +13818,15 @@ class SchedulerSolver:
             "end": constraint.end_time[:5],
         }
 
+    def _off_grid_refusal(self, constraint: AnonymousConstraint) -> InvalidScheduleInputError:
+        """INPUT_CONSTRAINT_TIME_OFF_GRID about one reservation, for a caller outside this module
+        (unplaced_week.py): built here, beside the helper whose keys test_messages reads.
+        """
+        return InvalidScheduleInputError.of("INPUT_CONSTRAINT_TIME_OFF_GRID", {
+            **self._constraint_params(constraint),
+            "slotMinutes": self._grid.slot_minutes,
+        })
+
     def _fixed_window(self, fixed: FixedLesson) -> tuple[int, int] | None:
         """Absolute slot window blocked by a fixed lesson, rounded outward.
 

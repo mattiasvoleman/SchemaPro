@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { api } from "@/lib/api";
-import { REINSTATE_WAIT_MS, sayReinstatedClashes, sayUnshownStops, stopsBeforeReinstating } from "@/lib/reinstate-clashes";
+import { askBeforeReinstating, REINSTATE_WAIT_MS, sayReinstatedClashes, sayUnshownStops } from "@/lib/reinstate-clashes";
 
 const toast = vi.hoisted(() => ({ warning: vi.fn() }));
 vi.mock("sonner", () => ({ toast }));
@@ -30,7 +30,7 @@ describe("what a reinstated lesson meets", () => {
     expect(post).not.toHaveBeenCalled();
     await sayReinstatedClashes(t, ["l-1"], (lessonId) => lessonId);
     expect(toast.warning.mock.calls.map(([title]) => title)).toEqual(["reinstate.unknown:1"]);
-    expect(await stopsBeforeReinstating("l-1")).toBeNull();
+    expect(await askBeforeReinstating("l-1")).toBeNull();
   });
 
   it("keeps the answers that came when one call fails, and says how many lessons were not seen", async () => {
@@ -43,9 +43,18 @@ describe("what a reinstated lesson meets", () => {
   });
 
   it("takes the stops of the lesson asked about, and of no other", async () => {
-    vi.spyOn(api, "post").mockResolvedValue([{ lessonId: "l-2", status: "CANCELLED", stops: [{ kind: "ROOM" }] }] as never);
-    expect(await stopsBeforeReinstating("l-1")).toEqual([]);
-    expect(await stopsBeforeReinstating("l-2")).toEqual([{ kind: "ROOM" }]);
+    const post = vi.spyOn(api, "post").mockResolvedValue([{ lessonId: "l-2", status: "CANCELLED", stops: [{ kind: "ROOM" }] }] as never);
+    expect(await askBeforeReinstating("l-1")).toEqual({ stops: [], teacherAway: false });
+    expect(await askBeforeReinstating("l-2")).toEqual({ stops: [{ kind: "ROOM" }], teacherAway: false });
+    // Before it reinstates, the page asks for a lesson with only an absent teacher too; after an undo, the board does not.
+    expect(post).toHaveBeenLastCalledWith("/api/v1/calendar-lessons/standing-stops?open=1", { lessonIds: ["l-2"] }, expect.anything());
+    await sayReinstatedClashes(t, ["l-2"], (lessonId) => lessonId);
+    expect(post).toHaveBeenLastCalledWith("/api/v1/calendar-lessons/standing-stops", { lessonIds: ["l-2"] }, undefined);
+  });
+
+  it("says that the lesson's teacher is away then, also with nothing against it", async () => {
+    vi.spyOn(api, "post").mockResolvedValue([{ lessonId: "l-1", status: "CANCELLED", stops: [], open: true }] as never);
+    expect(await askBeforeReinstating("l-1")).toEqual({ stops: [], teacherAway: true });
   });
 
   it("does not hold Återinsätt on an answer that does not come", async () => {
@@ -53,7 +62,7 @@ describe("what a reinstated lesson meets", () => {
     const timeout = vi.spyOn(AbortSignal, "timeout").mockReturnValue(waited.signal);
     vi.spyOn(api, "post").mockImplementation(((_path: string, _body: unknown, signal?: AbortSignal) =>
       new Promise((_, reject) => signal?.addEventListener("abort", () => reject(new Error("too slow"))))) as never);
-    const asked = stopsBeforeReinstating("l-1");
+    const asked = askBeforeReinstating("l-1");
     expect(timeout).toHaveBeenCalledWith(REINSTATE_WAIT_MS);
     waited.abort();
     expect(await asked).toBeNull();
