@@ -2,23 +2,24 @@
 
 The lessons to lay, the starts and the classes of room each may take, and the rows they share.
 Everything that is a constant of the week is taken out of a lesson's starts here, before any model:
-the frames and the grid's step, the teacher's closed times, the lessons that stand (locked and held
-lessons of the school), and the class lunch's window. What is left to the model is what the lessons
-to lay say to one another. Every rule is read by the engine's own helpers where it has one, so that
+the frames, the rasts and the grid's step, the closed times of its teachers, class, year and room,
+the lessons that stand (locked and held lessons of the school), the days its post's spread over the
+week shuts, and the class lunch's window. What is left to the model is what the lessons to lay say
+to one another. Every rule is read by the engine's own helpers where it has one, so that
 a week the engine would accept is not narrowed by a second reading of the same sentence. See
 docs/DEPLOYMENT.md §35.27.
 """
 
 from __future__ import annotations
 
-from collections import defaultdict
+from collections import Counter, defaultdict
 from dataclasses import dataclass, field
 from uuid import UUID
 
 from ortools.sat.python import cp_model
 
 from app.exceptions import InvalidScheduleInputError
-from app.schemas.schedule import AnonymousRequirement, OptimizeScheduleRequest
+from app.schemas.schedule import AnonymousConstraint, AnonymousRequirement, OptimizeScheduleRequest
 from app.solver import cliques
 from app.solver.frames import changeover_slots, span_of
 from app.solver.pins import Pin, pinned_room_ids, slot_of
@@ -26,9 +27,11 @@ from app.solver.scheduler_solver import (
     SchedulerSolver,
     _blocks_of,
     _class_locks,
+    _grade_span_overlaps,
     _groups_sharing_students,
     _start_lattice,
     _start_step,
+    _teachers_of,
     pupil_key_of,
     pupil_keys_of,
     resolve_room_locks,
@@ -77,6 +80,57 @@ class Standing:
     weeks: Weeks | None
 
 
+@dataclass(frozen=True)
+class Closed:
+    """The weekly closed times, each kind by what it shuts, as windows on the week's line."""
+
+    teachers: dict[UUID, list[tuple[int, int]]]
+    classes: dict[UUID, list[tuple[int, int]]]
+    #: A span of years, which reaches every class that overlaps it: the row and its windows.
+    years: list[tuple[AnonymousConstraint, list[tuple[int, int]]]]
+    rooms: dict[int, list[tuple[int, int]]]  # index into request.rooms
+
+
+@dataclass(frozen=True)
+class Spread:
+    """A post's rule over the days of the week (Ämnesfördelning), for the lessons of it to lay."""
+
+    lessons: tuple[int, ...]
+    most: tuple[int, ...] | None  # per day index, how many of them may be there; None for no number
+    near: tuple[tuple[int, int], ...]  # pairs of day indices not both used
+
+
+def _spread_of(
+    requirement: AnonymousRequirement, weekdays: list[int],
+) -> tuple[tuple[int, ...] | None, tuple[tuple[int, int], ...], set[int]]:
+    """(the number a day, the pairs of days not both used, the days shut), as
+    _add_distribution_constraints reads them: the number less what of the post is locked on the day,
+    which is not refused where it is over already, and, where days are to lie apart, no lesson beside
+    a locked one.
+    """
+    locked = Counter(requirement.locked_days)
+    per_day, apart = requirement.max_lessons_per_day, requirement.min_days_between
+    most = None
+    shut: set[int] = set()
+    if per_day is not None:
+        most = tuple(max(0, per_day - locked[weekday]) for weekday in weekdays)
+        shut = {day for day, left in enumerate(most) if left == 0}
+    near: tuple[tuple[int, int], ...] = ()
+    if apart is not None:
+        shut |= {
+            day for day, weekday in enumerate(weekdays)
+            if any(0 < abs(weekday - other) < apart for other in locked)
+        }
+        if requirement.lessons_per_week > 1:
+            near = tuple(
+                (first, second)
+                for first in range(len(weekdays))
+                for second in range(first + 1, len(weekdays))
+                if abs(weekdays[second] - weekdays[first]) < apart
+            )
+    return most, near, shut
+
+
 def _without(starts: cp_model.Domain, forbidden: list[tuple[int, int]]) -> cp_model.Domain:
     """`starts` without the inclusive ranges."""
     ranges = [list(r) for r in forbidden if r[0] <= r[1]]
@@ -116,8 +170,8 @@ class Week:
         self.sharing = _groups_sharing_students(request.group_conflicts)
         room_index = {room.id: k for k, room in enumerate(request.rooms)}
         self.standing = self._standing(room_index)
-        signature, alone_room = self._room_classes(room_index)
-        closed = self._closed_times()
+        closed = self._closed_times(room_index)
+        signature, alone_room = self._room_classes(room_index, closed.rooms)
         self._lay_out_lessons(signature, alone_room, closed, room_index)
         self._rows()
         self._lunch()
@@ -140,10 +194,13 @@ class Week:
             ))
         return out
 
-    def _room_classes(self, room_index: dict[UUID, int]) -> tuple[list[tuple], dict[int, int]]:
+    def _room_classes(
+        self, room_index: dict[UUID, int], closed: dict[int, list[tuple[int, int]]],
+    ) -> tuple[list[tuple], dict[int, int]]:
         """The classes of room, which of them hold one room of their own, and, of a class of
-        several, what stands in its rooms. Returns (per class, the requirements that may use it;
-        class -> its one room).
+        several, what stands in its rooms. Rooms of one class are closed at the same times, so that
+        what is closed narrows the class and takes no unit of it. Returns (per class, the
+        requirements that may use it; class -> its one room).
         """
         request = self.request
         locks = resolve_room_locks(request.requirements, request.room_preferences, request.rooms)
@@ -163,13 +220,16 @@ class Week:
             # Both lessons of every week and lessons of some weeks may use it.
             mixed = len({a for a, takes_it in zip(alternates, allowed) if takes_it}) == 2
             alone = k in pinned or (not self.pooled and (k in booked or mixed))
-            signatures[(allowed, k if alone else None)].append(k)
+            windows = tuple(_merged(closed.get(k, [])))
+            signatures[(allowed, windows, k if alone else None)].append(k)
         self.room_classes = list(signatures.values())
+        #: Per class of room, the closed windows of its rooms.
+        self.room_closed = [windows for _, windows, _ in signatures]
         self.class_of_room = {k: c for c, members in enumerate(self.room_classes) for k in members}
-        signature = [allowed for allowed, _ in signatures]
+        signature = [allowed for allowed, _, _ in signatures]
         alone_room = {
             c: members[0]
-            for (_, lone), (c, members) in zip(signatures, enumerate(self.room_classes))
+            for (_, _, lone), (c, members) in zip(signatures, enumerate(self.room_classes))
             if lone is not None
         }
 
@@ -188,12 +248,13 @@ class Week:
                 self.demand[c].extend((a, b - a, weeks) for a, b in _merged(spans))
         return signature, alone_room
 
-    def _closed_times(self) -> dict[UUID, list[tuple[int, int]]]:
-        """The teachers' closed times, weekly. A time or day the grid does not have is refused as
-        the engine's model refuses it, on a wish too (which is otherwise not read).
+    def _closed_times(self, room_index: dict[UUID, int]) -> Closed:
+        """The closed times, weekly. A time or day the grid does not have is refused as the engine's
+        model refuses it, on a wish too (which is otherwise not read). A row on one date is read by
+        nothing here: it acts at publishing, as in Generera's model.
         """
         grid = self.grid
-        closed: dict[UUID, list[tuple[int, int]]] = defaultdict(list)
+        closed = Closed(defaultdict(list), defaultdict(list), [], defaultdict(list))
         for constraint in self.request.constraints:
             try:
                 windows = grid.window_to_absolute_range(
@@ -201,20 +262,25 @@ class Week:
                 )
             except ValueError as off_grid:
                 raise self.solver._off_grid_refusal(constraint) from off_grid
-            if (
-                constraint.kind == "UNAVAILABLE"
-                and constraint.date is None
-                and constraint.resource_kind == "TEACHER"
-                and constraint.resource_id is not None
-            ):
-                closed[constraint.resource_id].extend(windows)
+            if constraint.kind != "UNAVAILABLE" or constraint.date is not None:
+                continue
+            if constraint.resource_kind == "GRADE_LEVEL":
+                closed.years.append((constraint, windows))
+            elif constraint.resource_id is None:
+                continue
+            elif constraint.resource_kind == "TEACHER":
+                closed.teachers[constraint.resource_id].extend(windows)
+            elif constraint.resource_kind == "STUDENT_GROUP":
+                closed.classes[constraint.resource_id].extend(windows)
+            elif constraint.resource_id in room_index:
+                closed.rooms[room_index[constraint.resource_id]].extend(windows)
         return closed
 
     def _lay_out_lessons(
         self,
         signature: list[tuple],
         alone_room: dict[int, int],
-        closed: dict[UUID, list[tuple[int, int]]],
+        closed: Closed,
         room_index: dict[UUID, int],
     ) -> None:
         """One Lesson per lesson to lay, its starts and classes of room taken as far down as the
@@ -228,6 +294,7 @@ class Week:
             member.id: block_id for block_id, members in blocks.items() for member in members
         }
         self.lessons: list[Lesson] = []
+        self.spreads: list[Spread] = []
         for requirement in request.requirements:
             domains = solver._start_domains(
                 requirement, request.frame_times, request.rasts, lattice,
@@ -242,18 +309,27 @@ class Week:
                 c for c, allowed in enumerate(signature) if allowed[position[requirement.id]]
             ]
             held = requirement.pinned_lessons
+            teachers = tuple(dict.fromkeys(_teachers_of(requirement)))
+            # Closed to every lesson of the post whatever its length: its teachers', its class's and
+            # its years' times.
+            away = [window for teacher in teachers for window in closed.teachers.get(teacher, [])]
+            away += closed.classes.get(requirement.student_group_id, [])
+            for row, windows in closed.years:
+                if _grade_span_overlaps(row, requirement):
+                    away += windows
+            most, near, shut = _spread_of(requirement, grid.schedule_days)
+            first = len(self.lessons)
             for k, minutes in enumerate(requirement.lesson_minutes()):
                 duration = grid.minutes_to_slots(minutes)
                 forbidden: list[tuple[int, int]] = []
                 # A closed time takes the starts whose lesson would run into it; the corridor may
                 # run past it, as in the engine.
-                for low, high in closed.get(requirement.teacher_id, []):
+                for low, high in away:
                     forbidden.append((low - duration + 1, high - 1))
+                for day in sorted(shut):
+                    forbidden.append((day * self.spd, (day + 1) * self.spd - 1))
                 for s in met:
-                    teaches = (
-                        requirement.teacher_id is not None
-                        and requirement.teacher_id in s.teachers
-                    )
+                    teaches = any(teacher in s.teachers for teacher in teachers)
                     sits = own in s.pupils or bool(partners & s.pupils)
                     # The corridor on both sides, and the pupils' own minutes where the standing
                     # lesson holds them.
@@ -266,16 +342,18 @@ class Week:
                 rooms: dict[int, cp_model.Domain | None] = {}
                 for c in eligible:
                     narrowed = None
-                    # A room of its own: what stands in it takes its starts there, with no margin.
+                    # A closed room, and a room of its own with what stands in it: both take its
+                    # starts there, with no margin.
+                    taken = [(low - duration + 1, high - 1) for low, high in self.room_closed[c]]
                     if c in alone_room:
-                        taken = [
+                        taken += [
                             (s.start - duration + 1, s.end - 1)
                             for s in met if s.room == alone_room[c]
                         ]
-                        if taken:
-                            narrowed = _without(starts, taken)
-                            if narrowed.is_empty():
-                                continue
+                    if taken:
+                        narrowed = _without(starts, taken)
+                        if narrowed.is_empty():
+                            continue
                     rooms[c] = narrowed
                 pin = None
                 if held is not None and held[k] is not None:
@@ -291,6 +369,8 @@ class Week:
                 self.lessons.append(Lesson(
                     requirement, k, duration, starts, rooms, block, pin, lead, trail, changeover,
                 ))
+            if most is not None or near:
+                self.spreads.append(Spread(tuple(range(first, len(self.lessons))), most, near))
 
     def _rows(self) -> None:
         """Who the lessons are, and the rows they may not overlap in."""
@@ -315,8 +395,9 @@ class Week:
         self.by_pupils: dict[UUID, list[int]] = defaultdict(list)
         self.by_class: dict[UUID, list[int]] = defaultdict(list)
         for i, lesson in enumerate(self.lessons):
-            if lesson.requirement.teacher_id is not None:
-                self.by_teacher[lesson.requirement.teacher_id].append(i)
+            # Lead first and the second teacher after: the order of the request, never of the ids.
+            for teacher in dict.fromkeys(_teachers_of(lesson.requirement)):
+                self.by_teacher[teacher].append(i)
             self.by_pupils[pupil_key_of(lesson.requirement)].append(i)
             self.by_class[lesson.requirement.student_group_id].append(i)
 
@@ -397,8 +478,8 @@ class Week:
         }
         if starts.is_empty() or not rooms:
             raise UnplacedRefusal(
-                "A pinned lesson cannot be held where it is: a locked lesson, a closed time or a"
-                " room in use takes its time.",
+                "A pinned lesson cannot be held where it is: a locked lesson, a closed time, a room"
+                " in use or the post's spread over the week takes its time.",
                 params={
                     "requirement": str(pin.requirement.id), "day": pin.lesson.day_of_week,
                     "start": pin.lesson.start_time,

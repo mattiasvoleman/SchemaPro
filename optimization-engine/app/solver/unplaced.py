@@ -27,11 +27,17 @@ from ortools.sat.python import cp_model
 
 from app.config import Settings
 from app.exceptions import InvalidScheduleInputError
-from app.schemas.schedule import OptimizeScheduleRequest, PinnedLesson, ScheduledLesson
+from app.schemas.schedule import (
+    AnonymousRequirement,
+    OptimizeScheduleRequest,
+    PinnedLesson,
+    ScheduledLesson,
+)
 from app.solver.scheduler_solver import (
     SchedulerSolver,
     _lunch_window_is_set,
     _solve_guarded,
+    _teachers_of,
     pupil_key_of,
 )
 from app.solver.unplaced_fields import refuse_unbuilt
@@ -247,10 +253,21 @@ def build(
                         row = [interval(i, "pupils") for i in part] + [meal]
                         model.add_no_overlap(row).with_name("lunch")
 
+    # Which day each free lesson stands on, built once and only where a rule counts by the day.
+    day_literals: dict[int, list[cp_model.IntVar]] = {}
+
+    def days_of_lesson(i: int) -> list[cp_model.IntVar]:
+        if i not in day_literals:
+            day_literals[i] = [model.new_bool_var(f"day_{i}_{d}") for d in range(week.days)]
+            for d, literal in enumerate(day_literals[i]):
+                on_day = model.add_linear_constraint(start[i], d * week.spd, (d + 1) * week.spd - 1)
+                on_day.with_name("day of a lesson").only_enforce_if(literal)
+            model.add(sum(day_literals[i]) == placed[i]).with_name("one day")
+        return day_literals[i]
+
     # At most so many lessons of a class a day, the school's locked lessons among them, as the
     # engine counts them. A class that cannot fit is not let over, as Generera lets it: what does
     # not fit is left out. Pinned lessons stand beside the locks up to the number itself (§35.27).
-    day_literals: dict[int, list[cp_model.IntVar]] = {}
     if week.max_per_day is not None:
         for group, members in week.by_class.items():
             locks = week.locked.get(group, [])
@@ -258,15 +275,8 @@ def build(
             if len(members) + len(locks) <= most or not any(i in free for i in members):
                 continue
             for i in members:
-                if i in free and i not in day_literals:
-                    day_literals[i] = [
-                        model.new_bool_var(f"day_{i}_{d}") for d in range(week.days)
-                    ]
-                    for d, literal in enumerate(day_literals[i]):
-                        low, high = d * week.spd, (d + 1) * week.spd - 1
-                        on_day = model.add_linear_constraint(start[i], low, high)
-                        on_day.with_name("day of a lesson").only_enforce_if(literal)
-                    model.add(sum(day_literals[i]) == placed[i]).with_name("one day")
+                if i in free:
+                    days_of_lesson(i)
             cut = week_parts(
                 members, week.parity, others=[weeks for _, weeks in locks], capped=False,
             )
@@ -285,6 +295,34 @@ def build(
                     free_there = sum(day_literals[i][d] for i in part if i in free)
                     room = max(most - locked, min(pins, most))
                     model.add(free_there <= room - there).with_name("lessons per day")
+
+    # A post's own number a day, and days apart, the school's locked lessons of it counted in both
+    # (the days they shut are out of the starts already).
+    for n, spread in enumerate(week.spreads):
+        loose = [i for i in spread.lessons if i in free]
+        if not loose:
+            continue
+        stands = Counter(
+            state.placed[i][0] // week.spd
+            for i in spread.lessons if i not in free and i in state.placed
+        )
+        if spread.most is not None:
+            for d, most in enumerate(spread.most):
+                if most - stands[d] < len(loose):
+                    there = sum(days_of_lesson(i)[d] for i in loose)
+                    model.add(there <= max(0, most - stands[d])).with_name("number of the post a day")
+        if spread.near:
+            used = {
+                d: model.new_bool_var(f"used_{n}_{d}")
+                for d in sorted({day for pair in spread.near for day in pair})
+            }
+            for d, literal in used.items():
+                if stands[d]:
+                    model.add(literal == 1).with_name("day used")
+                for i in loose:
+                    model.add_implication(days_of_lesson(i)[d], literal).with_name("day used")
+            for first, second in spread.near:
+                model.add_bool_or([used[first].negated(), used[second].negated()]).with_name("days apart")
 
     weights = _weights(week)
     model.maximize(sum(weights[i] * placed[i] for i in sorted(free)))
@@ -523,7 +561,9 @@ def _near(week: Week, i: int) -> set[int]:
     that share a pupil with it.
     """
     requirement = week.lessons[i].requirement
-    out = set(week.by_teacher.get(requirement.teacher_id, []))
+    out: set[int] = set()
+    for teacher in _teachers_of(requirement):
+        out.update(week.by_teacher.get(teacher, []))
     mine = requirement.student_group_id
     for group in {mine, *week.sharing.get(mine, ())}:
         out.update(week.by_class.get(group, []))
@@ -667,6 +707,33 @@ def _blocks_half(request: OptimizeScheduleRequest, lessons: list[ScheduledLesson
     )
 
 
+def _minutes_of(lesson: ScheduledLesson) -> int:
+    first, last = (int(t[:2]) * 60 + int(t[3:5]) for t in (lesson.start_time, lesson.end_time))
+    return last - first
+
+
+def _as_laid(
+    requirement: AnonymousRequirement, laid: list[ScheduledLesson],
+) -> AnonymousRequirement:
+    """The requirement as the engine is asked about it: the laid lessons alone, every one pinned
+    where it is. Lengths that differ are listed in the order the pins are read by (longest first),
+    and only those of the lessons that were laid.
+    """
+    update: dict[str, object] = {"lessons_per_week": len(laid)}
+    if requirement.lesson_lengths is not None:
+        laid = sorted(laid, key=_minutes_of, reverse=True)
+        minutes = [_minutes_of(lesson) for lesson in laid]
+        update.update(lesson_lengths=minutes, minutes_per_lesson=minutes[0])
+    update["pinned_lessons"] = [
+        PinnedLesson(
+            day_of_week=lesson.day_of_week, start_time=lesson.start_time,
+            end_time=lesson.end_time, room_id=lesson.room_id,
+        )
+        for lesson in laid
+    ]
+    return requirement.model_copy(update=update)
+
+
 def check_answer(
     settings: Settings, request: OptimizeScheduleRequest, lessons: list[ScheduledLesson],
 ) -> list[str]:
@@ -681,16 +748,7 @@ def check_answer(
     for lesson in lessons:
         at[lesson.requirement_id].append(lesson)
     kept = [
-        requirement.model_copy(update={
-            "lessons_per_week": len(at[requirement.id]),
-            "pinned_lessons": [
-                PinnedLesson(
-                    day_of_week=lesson.day_of_week, start_time=lesson.start_time,
-                    end_time=lesson.end_time, room_id=lesson.room_id,
-                )
-                for lesson in at[requirement.id]
-            ],
-        })
+        _as_laid(requirement, at[requirement.id])
         for requirement in request.requirements
         if at.get(requirement.id)
     ]
@@ -714,6 +772,20 @@ def check_answer(
 
 
 # ---- the whole ----------------------------------------------------------------------------------
+
+
+def _without_spread(request: OptimizeScheduleRequest) -> OptimizeScheduleRequest:
+    """The request as the engine's pre-flights are asked about it here. The spread of a post over the
+    week refuses there a week whose lessons cannot all be spread
+    (SUBJECT_DISTRIBUTION_WEEK_TOO_SHORT); here what does not go is left out, and no other pre-flight
+    reads the two fields.
+    """
+    return request.model_copy(update={
+        "requirements": [
+            requirement.model_copy(update={"max_lessons_per_day": None, "min_days_between": None})
+            for requirement in request.requirements
+        ],
+    })
 
 
 def lay_what_fits(
@@ -753,7 +825,7 @@ def lay_what_fits(
     solver = SchedulerSolver(settings)
     try:
         # The engine's own refusals first, the blocks' and the pins' among them.
-        solver._validate_request(request)
+        solver._validate_request(_without_spread(request))
     except InvalidScheduleInputError as refused:
         if refused.code not in WEEK_TOO_SMALL:
             raise

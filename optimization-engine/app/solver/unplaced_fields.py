@@ -35,6 +35,7 @@ from app.schemas.schedule import (
     PreviousLesson,
     PupilGapCohort,
     PupilGaps,
+    Rast,
     Relaxation,
     ScheduleRules,
     SearchOptions,
@@ -54,7 +55,7 @@ H, R, I = Use.HELD, Use.REFUSED, Use.IGNORED
 FIELDS: dict[type, dict[str, Use]] = {
     OptimizeScheduleRequest: {
         "request_id": I, "academic_year_id": I, "requirements": H, "groups": H, "rooms": H,
-        "constraints": H, "frame_times": H, "lunch_servings": R, "lunch_placements": R, "rasts": R,
+        "constraints": H, "frame_times": H, "lunch_servings": R, "lunch_placements": R, "rasts": H,
         "teacher_work_rules": I, "teacher_day_limits": R, "room_preferences": H, "fixed_lessons": H,
         "group_conflicts": H, "previous_lessons": I, "start_lessons": I, "site_travel_times": R,
         "weights": I, "rules": H, "pupil_gaps": I, "placement_rules": R, "search": H,
@@ -64,8 +65,8 @@ FIELDS: dict[type, dict[str, Use]] = {
     AnonymousRequirement: {
         "id": H, "subject_id": H, "student_group_id": H, "teacher_id": H, "lessons_per_week": H,
         "minutes_per_lesson": H, "minutes_before": H, "minutes_after": H, "student_group_size": H,
-        "min_grade_level": H, "max_grade_level": H, "required_room_type": H, "co_teacher_id": R,
-        "lesson_lengths": R, "max_lessons_per_day": R, "min_days_between": R, "locked_days": I,
+        "min_grade_level": H, "max_grade_level": H, "required_room_type": H, "co_teacher_id": H,
+        "lesson_lengths": H, "max_lessons_per_day": H, "min_days_between": H, "locked_days": H,
         "block_id": H, "lesson_teacher_ids": R, "pinned_lessons": H, "pupil_group_id": H,
         "recurrence": H, "periods": R,
     },
@@ -80,6 +81,12 @@ FIELDS: dict[type, dict[str, Use]] = {
         "recurrence": H, "periods": R, "student_count": I, "exempt_from_lunch": H,
     },
     PinnedLesson: {"day_of_week": H, "start_time": H, "end_time": H, "room_id": H},
+    #: A rast that asks for a lesson before it is a rule about what else the class has that day: the
+    #: model does not build it, since taking a lesson away could then break another one.
+    Rast: {
+        "min_grade_level": H, "max_grade_level": H, "day_of_week": H, "start_time": H, "end_time": H,
+        "requires_lesson_before": R,
+    },
     FrameTime: {
         "min_grade_level": H, "max_grade_level": H, "day_of_week": H, "start_time": H, "end_time": H,
         "changeover_minutes": H,
@@ -88,10 +95,10 @@ FIELDS: dict[type, dict[str, Use]] = {
         "lunch_start_time": H, "lunch_end_time": H, "lunch_minutes": H, "dining_seats": R,
         "max_lessons_per_day_per_group": H,
     },
-    #: Held for the weekly closed times of teachers; every other kind of constraint is refused or
-    #: ignored (unbuilt_rules).
+    #: The weekly closed times of a teacher, a room, a class or a span of years. A wish (PREFERRED_*)
+    #: and a row on one date are read by nothing here.
     AnonymousConstraint: {
-        "id": I, "resource_kind": H, "resource_id": H, "min_grade_level": R, "max_grade_level": R,
+        "id": I, "resource_kind": H, "resource_id": H, "min_grade_level": H, "max_grade_level": H,
         # A row with a date is left out whole, as Generera's model leaves it: it acts at
         # publishing, and one old row would otherwise refuse the school's every run.
         "day_of_week": H, "date": I, "start_time": H, "end_time": H, "kind": H,
@@ -162,13 +169,8 @@ def unbuilt_rules(request: OptimizeScheduleRequest) -> list[str]:
         out += _refused(FixedLesson, fixed, "fixed_lessons.")
     for rule in request.teacher_work_rules:
         out += _refused(AnonymousTeacherWorkRule, rule, "teacher_work_rules.")
-    for constraint in request.constraints:
-        # A closed time on one date is a wish to the engine's model (it acts at publishing): read
-        # as one here too.
-        if constraint.kind == "UNAVAILABLE" and constraint.date is None:
-            if constraint.resource_kind != "TEACHER":
-                out.append(f"constraints.{constraint.resource_kind.lower()}")
-            out += _refused(AnonymousConstraint, constraint, "constraints.")
+    for rast in request.rasts:
+        out += _refused(Rast, rast, "rasts.")
     return sorted(set(out))
 
 
