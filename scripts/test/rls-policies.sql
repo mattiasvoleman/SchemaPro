@@ -73491,11 +73491,14 @@ ROLLBACK;
 --      helpers it shares with the week read are the owner's alone, no definer and no SET (the planner inlines them);
 --   b. A reads T's Tuesday at M from the grundschema, and M's dated lesson of the date leaves the answer as it was: held and scheduled, cancelled, T
 --      replaced by a vikarie, T away. Nothing says which it was;
---   c. a lesson moved away that T is still on: the old time is free and the new one taken, the same day and another; moved and T replaced: the old time
---      is taken again and the new one is not (the known rest); moved back: as before;
+--   c. a lesson moved away that T is still on: the old time is free and the new one taken, the same day and another. Only that date's time is freed, only
+--      for a mark whose clock is the grundschema's, and only by the lesson it is a mark on. Moved and cancelled, or T replaced by a vikarie: the old
+--      time is taken again and the new one is not (the known rest); moved back: as before;
 --   d. an odd week's lesson is read on its week and not the other;
---   e. a vikarie A plans nothing for is read by the day and not by the week;
---   f. a teacher, a pupil, a guardian, D's administrator, no principal and no date read nothing.
+--   e. a vikarie A plans nothing for is read by the day and not by the week, a held lesson of the vikarie's as a scheduled one and a cancelled one with
+--      no grundschema lesson behind it not at all; T is not read for it; M taking its mark away ends the answer;
+--   f. the times are A's clock: with M in another timezone the grundschema lesson is read an hour earlier;
+--   g. a teacher, a pupil, a guardian, D's administrator, no principal and no date read nothing.
 -- ---------------------------------------------------------------------------
 
 DO $$
@@ -73552,6 +73555,8 @@ DECLARE
   master record;
   lesson uuid;
   other uuid;
+  extra uuid;
+  n bigint;
   got text;
   wrong text[] := '{}';
   rec record;
@@ -73617,15 +73622,44 @@ BEGIN
   got := pg_temp.as640(t_a, m, tue) || ' | ' || pg_temp.as640(t_a, m, wed);
   IF got <> ' | 09:00-10:00 15' THEN wrong := wrong || format('640c moved to another day: %s', got); END IF;
 
+  -- The Tuesday a week later has the lesson where the grundschema puts it.
+  got := pg_temp.as640(t_a, m, tue + 7);
+  IF got <> '10:00-11:00 15' THEN wrong := wrong || format('640c a move frees its own date alone: %s', got); END IF;
+
+  -- A mark whose clock is not the grundschema's, as after the grundschema lesson is re-timed: the grundschema time is taken.
+  PERFORM pg_temp.delade_as(mm, NULL);
+  UPDATE "CalendarLessons" SET "movedFromStartsAt" = (tue + time '09:00') AT TIME ZONE 'Europe/Stockholm' WHERE id = lesson;
+  PERFORM pg_temp.delade_as(aa, NULL);
+  got := pg_temp.as640(t_a, m, tue);
+  IF got <> '10:00-11:00 15' THEN wrong := wrong || format('640c a mark from another start: %s', got); END IF;
+  PERFORM pg_temp.delade_as(mm, NULL);
+  UPDATE "CalendarLessons"
+     SET "movedFromStartsAt" = (tue + time '10:00') AT TIME ZONE 'Europe/Stockholm', "movedFromEndsAt" = (tue + time '12:00') AT TIME ZONE 'Europe/Stockholm'
+   WHERE id = lesson;
+  PERFORM pg_temp.delade_as(aa, NULL);
+  got := pg_temp.as640(t_a, m, tue);
+  IF got <> '10:00-11:00 15' THEN wrong := wrong || format('640c a mark from another end: %s', got); END IF;
+
+  -- Moved and cancelled: nothing is held at the new time, and the old one is the grundschema's again.
+  PERFORM pg_temp.delade_as(mm, NULL);
+  UPDATE "CalendarLessons" SET "movedFromEndsAt" = (tue + time '11:00') AT TIME ZONE 'Europe/Stockholm', status = 'CANCELLED' WHERE id = lesson;
+  PERFORM pg_temp.delade_as(aa, NULL);
+  got := pg_temp.as640(t_a, m, tue) || ' | ' || pg_temp.as640(t_a, m, wed);
+  IF got <> '10:00-11:00 15 | ' THEN wrong := wrong || format('640c moved and cancelled: %s', got); END IF;
+  PERFORM pg_temp.delade_as(mm, NULL);
+  UPDATE "CalendarLessons" SET status = 'SCHEDULED' WHERE id = lesson;
+
   -- Moved, and T replaced: T drops out of the row, so the old time is read again and the new one is not.
   PERFORM pg_temp.delade_as(mm, NULL);
   DELETE FROM "CalendarLessonTeachers" WHERE "calendarLessonId" = lesson;
+  INSERT INTO "CalendarLessonTeachers" ("schoolId", "calendarLessonId", "teacherId", role) VALUES (m, lesson, y_m, 'SUBSTITUTE');
   PERFORM pg_temp.delade_as(aa, NULL);
   got := pg_temp.as640(t_a, m, tue) || ' | ' || pg_temp.as640(t_a, m, wed);
   IF got <> '10:00-11:00 15 | ' THEN wrong := wrong || format('640c moved and T replaced: %s', got); END IF;
 
   -- Back where it was.
   PERFORM pg_temp.delade_as(mm, NULL);
+  DELETE FROM "CalendarLessonTeachers" WHERE "calendarLessonId" = lesson;
   INSERT INTO "CalendarLessonTeachers" ("schoolId", "calendarLessonId", "teacherId", role) VALUES (m, lesson, t_m, 'LEAD');
   UPDATE "CalendarLessons"
      SET date = tue, "startsAt" = (tue + time '10:00') AT TIME ZONE 'Europe/Stockholm', "endsAt" = (tue + time '11:00') AT TIME ZONE 'Europe/Stockholm',
@@ -73634,6 +73668,20 @@ BEGIN
   PERFORM pg_temp.delade_as(aa, NULL);
   got := pg_temp.as640(t_a, m, tue) || ' | ' || pg_temp.as640(t_a, m, wed);
   IF got <> '10:00-11:00 15 | ' THEN wrong := wrong || format('640c moved back: %s', got); END IF;
+
+  -- Another dated lesson of T's, moved away from the same clock a week later, is not a mark on the grundschema lesson.
+  PERFORM pg_temp.delade_as(mm, NULL);
+  INSERT INTO "CalendarLessons" ("schoolId", "subjectId", "studentGroupId", date, "startsAt", "endsAt", "movedFromDate", "movedFromStartsAt", "movedFromEndsAt", "updatedAt")
+  VALUES (m, master.subject, master.klass, tue + 7, (tue + 7 + time '16:00') AT TIME ZONE 'Europe/Stockholm', (tue + 7 + time '17:00') AT TIME ZONE 'Europe/Stockholm',
+          tue + 7, (tue + 7 + time '10:00') AT TIME ZONE 'Europe/Stockholm', (tue + 7 + time '11:00') AT TIME ZONE 'Europe/Stockholm', now())
+  RETURNING id INTO extra;
+  INSERT INTO "CalendarLessonTeachers" ("schoolId", "calendarLessonId", "teacherId", role) VALUES (m, extra, t_m, 'LEAD');
+  PERFORM pg_temp.delade_as(aa, NULL);
+  got := pg_temp.as640(t_a, m, tue + 7);
+  IF got <> '10:00-11:00 15; 16:00-17:00 15' THEN wrong := wrong || format('640c the mark of another lesson: %s', got); END IF;
+  PERFORM pg_temp.delade_as(mm, NULL);
+  DELETE FROM "CalendarLessons" WHERE id = extra;
+  PERFORM pg_temp.delade_as(aa, NULL);
 
   -- d. Odd weeks.
   got := pg_temp.as640(t_a, m, even_thu) || ' | ' || pg_temp.as640(t_a, m, odd_thu);
@@ -73651,10 +73699,42 @@ BEGIN
   IF EXISTS (SELECT 1 FROM app.shared_teacher_busy('2000-01-01', '2100-01-01') WHERE teacher_id = y_a) THEN
     wrong := wrong || '640e the week read answers for a teacher A plans nothing for'::text;
   END IF;
+  got := pg_temp.as640(t_a, m, wed);
+  IF got <> '' THEN wrong := wrong || format('640e T is read for the vikarie''s lesson: %s', got); END IF;
+  PERFORM pg_temp.delade_as(mm, NULL);
+  UPDATE "CalendarLessons" SET status = 'COMPLETED' WHERE id = other;
+  PERFORM pg_temp.delade_as(aa, NULL);
+  got := pg_temp.as640(y_a, m, wed);
+  IF got <> '12:00-13:00 15' THEN wrong := wrong || format('640e a held lesson: %s', got); END IF;
+  PERFORM pg_temp.delade_as(mm, NULL);
+  UPDATE "CalendarLessons" SET status = 'CANCELLED' WHERE id = other;
+  PERFORM pg_temp.delade_as(aa, NULL);
+  got := pg_temp.as640(y_a, m, wed);
+  IF got <> '' THEN wrong := wrong || format('640e a cancelled lesson with no grundschema lesson: %s', got); END IF;
+  PERFORM pg_temp.delade_as(mm, NULL);
+  UPDATE "CalendarLessons" SET status = 'SCHEDULED' WHERE id = other;
+  DELETE FROM "SharedTeacherMarks" WHERE "teacherId" = y_m;
+  GET DIAGNOSTICS n = ROW_COUNT;
+  IF n <> 1 THEN wrong := wrong || format('640e M''s mark of Y: %s rows', n); END IF;
+  PERFORM pg_temp.delade_as(aa, NULL);
+  got := pg_temp.as640(y_a, m, wed);
+  IF got <> '' THEN wrong := wrong || format('640e a mark on one side only: %s', got); END IF;
 
-  -- f. Who reads nothing. The date is one the administrator reads something on.
-  IF NOT EXISTS (SELECT 1 FROM app.shared_teacher_day(tue)) THEN wrong := wrong || '640f the administrator reads nothing on the date asked'::text; END IF;
-  IF EXISTS (SELECT 1 FROM app.shared_teacher_day(NULL)) THEN wrong := wrong || '640f no date reads something'::text; END IF;
+  -- f. M an hour ahead: T's 10:00 there is 09:00 here.
+  PERFORM pg_temp.delade_as(mm, NULL);
+  UPDATE "Schools" SET timezone = 'Europe/Helsinki' WHERE id = m;
+  GET DIAGNOSTICS n = ROW_COUNT;
+  IF n <> 1 THEN wrong := wrong || format('640f M''s timezone: %s rows', n); END IF;
+  PERFORM pg_temp.delade_as(aa, NULL);
+  got := pg_temp.as640(t_a, m, tue + 7);
+  IF got <> '09:00-10:00 15' THEN wrong := wrong || format('640f in A''s clock: %s', got); END IF;
+  PERFORM pg_temp.delade_as(mm, NULL);
+  UPDATE "Schools" SET timezone = 'Europe/Stockholm' WHERE id = m;
+  PERFORM pg_temp.delade_as(aa, NULL);
+
+  -- g. Who reads nothing. The date is one the administrator reads something on.
+  IF NOT EXISTS (SELECT 1 FROM app.shared_teacher_day(tue)) THEN wrong := wrong || '640g the administrator reads nothing on the date asked'::text; END IF;
+  IF EXISTS (SELECT 1 FROM app.shared_teacher_day(NULL)) THEN wrong := wrong || '640g no date reads something'::text; END IF;
   FOR rec IN SELECT * FROM (VALUES
       ('fe000000-0000-4000-8000-000000002750', a, 'T, a teacher at A'),
       (ids ->> 'a_student', NULL, 'a pupil at A'),
@@ -73664,7 +73744,7 @@ BEGIN
       (NULL, NULL, 'no principal')) v(sub, school, who) LOOP
     PERFORM pg_temp.delade_as(rec.sub, rec.school);
     IF EXISTS (SELECT 1 FROM app.shared_teacher_day(tue)) OR EXISTS (SELECT 1 FROM app.shared_teacher_day(wed)) THEN
-      wrong := wrong || format('640f %s reads another school''s times', rec.who);
+      wrong := wrong || format('640g %s reads another school''s times', rec.who);
     END IF;
   END LOOP;
   PERFORM pg_temp.delade_as(NULL, NULL);
@@ -73672,6 +73752,6 @@ BEGIN
   IF cardinality(wrong) > 0 THEN
     RAISE EXCEPTION 'delade 640: %', array_to_string(wrong, E'\n');
   END IF;
-  RAISE NOTICE 'delade 640b-f: one set of times that says nothing of why, moved lessons, odd weeks, the unplanned vikarie, and who reads nothing';
+  RAISE NOTICE 'delade 640b-g: one set of times that says nothing of why, moved lessons, odd weeks, the unplanned vikarie, the clock, and who reads nothing';
 END $$;
 ROLLBACK;

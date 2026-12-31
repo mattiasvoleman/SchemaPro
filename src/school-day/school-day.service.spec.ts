@@ -516,10 +516,12 @@ describe('SchoolDayService', () => {
       expect(view.busyTeachers!.find((one) => one.id === 't1')).toEqual({ id: 't1', name: 'Anna Berg', reasons: ['OTHER_SCHOOL'], otherSchools: 'Norraskolan' });
       expect(view.rules.teachers).toEqual(['ABSENT', 'BUSY_LESSON', 'OTHER_SCHOOL', 'BUSY_SUPERVISION', 'BUSY_DUTY', 'UNAVAILABLE', 'BOOKED_ROOM', 'POOL_NOT_DECLARED']);
       expect(JSON.stringify(view.busyTeachers)).not.toMatch(/10:30|11:30/);
-      const asked = () => tx.$queryRaw.mock.calls.filter(([statement]) => sql(statement).includes('shared_teacher_day')).length;
-      expect(asked()).toBe(1);
-      await service.grid({ from: SUMMER }, admin);
-      expect(asked()).toBe(1);
+      const asked = (read: typeof tx) => read.$queryRaw.mock.calls.filter(([statement]) => sql(statement).includes('shared_teacher_day')).length;
+      expect(asked(tx)).toBe(1);
+      // The grid reads dated rows of its own shape, so it has a world without the search's lessons.
+      const grid = setup({ ...world, lessons: [], bookings: [], absences: [], elsewhere });
+      await grid.service.grid({ from: SUMMER }, admin);
+      expect(asked(grid.tx)).toBe(0);
     });
 
     it('lists the free teachers, a pool member too once a window of theirs holds the interval', async () => {
