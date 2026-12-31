@@ -140,6 +140,7 @@ describe('Kommande (e2e)', () => {
     expect(read.body).toEqual({ weeklyLimit: 3, dailyDigest: false });
     await put(admin('FULL'), { weeklyLimit: 5 });
     expect((await put(admin('REKTOR'), { dailyDigest: true })).body).toEqual({ weeklyLimit: 5, dailyDigest: true });
+    expect(harness.tx.comingTaskSettings.upsert).toHaveBeenLastCalledWith(expect.objectContaining({ update: { dailyDigest: true } }));
     expect((await put(admin('FULL'), { weeklyLimit: null })).body).toEqual({ weeklyLimit: null, dailyDigest: true });
   });
 
@@ -151,6 +152,8 @@ describe('Kommande (e2e)', () => {
     }
     await request(http()).put('/api/v1/coming/settings').set('x-test-user', admin('FULL')).send({ weeklyLimit: null }).expect(200);
     expect(harness.tx.comingTaskSettings.upsert).toHaveBeenCalledTimes(3);
+    // The daily summary left out is left alone: the weekly limit's card must not turn it off (and drop its picture).
+    for (const [call] of harness.tx.comingTaskSettings.upsert.mock.calls as Array<[{ update: object }]>) expect(call.update).not.toHaveProperty('dailyDigest');
     for (const who of [as('TEACHER'), admin('SCHEMALAGGARE'), admin('EXPEDITION'), admin('LASARE')]) {
       await request(http()).put('/api/v1/coming/settings').set('x-test-user', who).send({ weeklyLimit: 3 }).expect(403);
     }

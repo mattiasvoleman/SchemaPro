@@ -50,6 +50,17 @@ describe("the daily summary", () => {
     expect(get).toHaveBeenCalledWith("/api/v1/coming/settings");
   });
 
+  it("shows what was saved before the settings have been read again", async () => {
+    const user = userEvent.setup();
+    renderCard();
+    await user.click(await box());
+    get.mockReturnValue(new Promise(() => {}));
+    await user.click(screen.getByRole("button", { name: "Spara" }));
+    await vi.waitFor(() => expect(screen.getByRole("button", { name: "Spara" })).toBeDisabled());
+    await new Promise((resolve) => setTimeout(resolve, 30));
+    expect(await box()).toBeChecked();
+  });
+
   it("shows a school that has it on, and saves turning it off", async () => {
     get.mockResolvedValue({ weeklyLimit: null, dailyDigest: true });
     const user = userEvent.setup();

@@ -14800,7 +14800,7 @@
     "limitRange": "A whole number from {min, number} to {max, number}, or empty.",
     "limitSaved": "Limit saved",
     "digestTitle": "Daily summary",
-    "digestDescription": "On the days something in Coming up has changed, pupils and guardians are told at 17:00. The notice names no child, subject or date. Each of them can turn it off in their notification settings.",
+    "digestDescription": "On the days something in Coming up has changed, pupils and guardians are told at 17:00. Those who have turned on push in the app get it as a push, the others by e-mail. The notice names no child, subject or date. Each of them can turn it off in their notification settings.",
     "digestField": "Send a daily summary",
     "digestSaved": "Setting saved"
   }

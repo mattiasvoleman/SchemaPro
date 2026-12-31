@@ -10078,7 +10078,7 @@ At 17:00 in the school's own time, every day, a pupil whose *Kommande* list has 
 
 It is off until rektor or a full administrator turns it on (*Kommande*, at the bottom). The first run after that takes the picture and sends nothing, and turning it off drops the picture. A homework the school publishes a week's lessons with becomes new, and is told.
 
-A push to whoever has the app, an e-mail to whoever has not, never both to one person; with push off (`PUSH_NOTIFICATIONS=off`, §8) the e-mail goes to everybody. The notice is always in the app, and each person can turn push and e-mail off for it.
+A push to whoever has a registered device (push turned on in the app), an e-mail to the address of whoever has none, also one who has the app with push off; never both to one person. With push off for the whole server (`PUSH_NOTIFICATIONS=off`, the default, §8) the e-mail goes to everybody. The notice is always in the app, and each person can turn it off outside the app, which stops both.
 
 ### 74.2 How it decides
 

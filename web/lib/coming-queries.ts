@@ -88,6 +88,8 @@ export function useSaveComingSettings() {
   return useMutation({
     // The daily summary left out stays as it is.
     mutationFn: (settings: { weeklyLimit?: number | null; dailyDigest?: boolean }) => api.put<ComingSettings>("/api/v1/coming/settings", settings),
+    // What the gateway answered is what is saved: the cards show it without waiting for the read below.
+    onSuccess: (saved) => client.setQueryData(COMING_KEYS.settings, saved),
     onSettled: () => void client.invalidateQueries({ queryKey: COMING_KEYS.all }),
   });
 }

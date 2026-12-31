@@ -141,7 +141,7 @@ enum NotificationType {
   LEAVE_CONSENT_REFUSED
   /// To rektor and the full administrators of a school that has not decided about the fixed cleanings: they are paused from 2027-01-01, a week before and when it takes effect (P4, 20270407090000). Says only which of the two and the date; the page has the rest.
   FIXED_CLEANINGS_PAUSE
-  /// Kommande has changed for the coming two weeks: one a day to the pupil and the guardians, when the school has it on (20270425090000).
+  /// Kommande has changed in the eight weeks it opens with: one a day to the pupil and the guardians, when the school has it on (20270425090000).
   COMING_DIGEST
 }
 

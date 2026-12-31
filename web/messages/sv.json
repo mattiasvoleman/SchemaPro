@@ -14800,7 +14800,7 @@
     "limitRange": "Ett heltal från {min, number} till {max, number}, eller tomt.",
     "limitSaved": "Gränsen sparad",
     "digestTitle": "Daglig sammanfattning",
-    "digestDescription": "De dagar något i Kommande har ändrats får elever och vårdnadshavare ett besked klockan 17. Det nämner inget barn, ämne eller datum. Var och en kan stänga av det i sina notisinställningar.",
+    "digestDescription": "De dagar något i Kommande har ändrats får elever och vårdnadshavare ett besked klockan 17. Den som har slagit på push i appen får det som push, övriga som e-post. Beskedet nämner inget barn, ämne eller datum. Var och en kan stänga av det i sina notisinställningar.",
     "digestField": "Skicka en daglig sammanfattning",
     "digestSaved": "Inställningen sparad"
   }
