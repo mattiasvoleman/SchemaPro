@@ -14,6 +14,7 @@ from fastapi.responses import JSONResponse
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
 from app.api.v1.exams import router as exams_router
+from app.api.v1.lay_what_fits import router as lay_what_fits_router
 from app.api.v1.optimize import router as optimize_router
 from app.api.v1.optimize import (
     log_optimization_completed,
@@ -349,6 +350,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     application.include_router(week_bounds_router)
     application.include_router(suggest_changes_router)
     application.include_router(exams_router)
+    application.include_router(lay_what_fits_router)
     application.include_router(create_legacy_schedule_router())
 
     @application.get("/health", tags=["health"])

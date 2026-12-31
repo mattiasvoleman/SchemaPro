@@ -9,6 +9,7 @@ a Generera for another school: the Generera is what a school came for and the an
 refusal (review of #384).
 
 WHAT IT DECIDES. A Generera is never refused or queued by this count: it has no admission at all and gets none here.
+Lay what fits (`/api/v1/lay-what-fits`) is counted as a Generera and says the same `generation_beside_analysis` line.
 An analysis is refused (429, the gateway's ENGINE_BUSY) while any Generera runs, and while a staffing proposal, an exam plan or a room
 proposal does (kind OTHER: they share the cores and are short), and answers "try again in a moment".
 The converse is not closed and is said here and not left to be found: a Generera that starts while an analysis is
@@ -41,7 +42,7 @@ import time
 from collections.abc import Iterator
 from contextlib import contextmanager
 
-#: A Generera: `run_solver`, which both /api/v1/optimize and the legacy /v1/schedule go through.
+#: A Generera: `run_solver`, which both /api/v1/optimize and the legacy /v1/schedule go through, and /api/v1/lay-what-fits, which uses the cores as one does.
 GENERATION = "generation"
 #: An analysis of what to change after a refusal: /api/v1/suggest-changes.
 ANALYSIS = "analysis"
