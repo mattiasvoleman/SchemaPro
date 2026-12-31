@@ -49,6 +49,10 @@ import { FAMILY_WEEK_INVALID } from '../common/kept-sentences';
  *
  * The calendar is the published layer (Publicering, 20261011100000), so no
  * draft is ever read. Times are HH:MM on the school's clock.
+ *
+ * How far back depends on who asks (assertWeekInRange): a guardian and the
+ * administrator from last week, the pupil themselves from the first week of
+ * the active läsår.
  */
 
 const SHOWN_STATUSES = ['SCHEDULED', 'COMPLETED', 'CANCELLED'] as const;
@@ -100,9 +104,9 @@ export interface FamilySchedule {
   /** The school's today, so the reader's "i dag" is the school's and not the device's. */
   today: string;
   /**
-   * The Mondays of the first and the last week that may be asked for (the
-   * viewer's bound below); `latest` null without an active year. The pages
-   * disable stepping past them rather than meeting WEEK_OUT_OF_RANGE.
+   * The Mondays of the first and the last week this reader may ask for
+   * (assertWeekInRange); `latest` null without an active year. The pages and
+   * the app disable stepping past them rather than meeting WEEK_OUT_OF_RANGE.
    */
   bounds: { earliest: string; latest: string | null };
   timezone: string;
@@ -333,11 +337,11 @@ export class FamilyScheduleService {
       const timezone = await schoolTimezone(tx, schoolId);
       const today = await this.schoolToday(tx, timezone);
       const { from, to } = isoWeekOf(query.week ?? today);
-      const { bounds, pastYear } = await this.assertWeekInRange(tx, from, to, today);
+      const { bounds, pastYear } = await this.assertWeekInRange(tx, from, to, today, user.role === Role.STUDENT);
       if (pastYear) {
-        // Today's own week after the active year has ended (the summer):
-        // nothing is published past the year, so the week is empty rather
-        // than a 400 the pages would show before the reader did anything.
+        // A week past the active year (the summer): nothing is published
+        // there, so it is empty rather than a 400 the pages would show before
+        // the reader did anything.
         return {
           student: { id: child.id, firstName: child.firstName },
           week: { from, to, isoWeek: isoWeekLabel(from) },
@@ -444,35 +448,50 @@ export class FamilyScheduleService {
   }
 
   /**
-   * The viewer's bound (20261011133000): a week that ended more than seven
-   * days before today, or starts after the active läsår has ended, is not
-   * shown. Paging through history would rebuild a record of cancellations;
-   * a week past the year has nothing published. Without an active year only
-   * the first bound applies.
+   * Which weeks a reader is shown.
    *
-   * One exception: the week holding today is always answered, empty when it
-   * starts past the year (`pastYear`). Between the year's end and the next
-   * year's activation the default request would otherwise be a 400 that no
-   * reader can step out of.
+   * For a guardian and the administrator, the viewer's bound
+   * (20261011133000): a week that ended more than seven days before today, or
+   * starts after the active läsår has ended, is not shown. Paging through
+   * history would rebuild a record of cancellations; a week past the year has
+   * nothing published. Without an active year only the first bound applies.
+   *
+   * The pupil reads their own week back to the first week of the active
+   * läsår: what a lesson they have had was about, and its läxa, is theirs to
+   * look up before a test. The class history still decides which of the home
+   * class's lessons were theirs (childLessonsAmong).
+   *
+   * One exception for everybody: the week holding today is always answered,
+   * empty when it starts past the year (`pastYear`). Between the year's end
+   * and the next year's activation the default request would otherwise be a
+   * 400 that no reader can step out of. The pupil is also answered, empty,
+   * for the weeks between the year's end and that one, or the arrows could not
+   * take them back to the year.
    */
   private async assertWeekInRange(
     tx: PrismaClient,
     from: string,
     to: string,
     today: string,
+    pupil: boolean,
   ): Promise<{ bounds: { earliest: string; latest: string | null }; pastYear: boolean }> {
-    const year = await tx.academicYear.findFirst({ where: { isActive: true }, select: { endDate: true } });
+    const year = await tx.academicYear.findFirst({ where: { isActive: true }, select: { startDate: true, endDate: true } });
     const yearEnd = year ? asDay(year.endDate) : null;
     const thisWeek = isoWeekOf(today).from;
     const pastYear = yearEnd !== null && from > yearEnd;
-    if (to < shiftDay(today, -7) || (pastYear && from !== thisWeek)) {
+    // The first day a shown week has to reach.
+    const recent = shiftDay(today, -7);
+    const yearStart = pupil && year ? asDay(year.startDate) : null;
+    const floor = yearStart !== null && yearStart < recent ? yearStart : recent;
+    if (to < floor || (pastYear && (pupil ? from > thisWeek : from !== thisWeek))) {
       throw new BadRequestException({ message: 'Veckan ligger utanför det som går att visa.', code: WEEK_OUT_OF_RANGE });
     }
-    // The same rule read as Mondays: the week holding today − 7 is the first
+    // The same rule read as Mondays: the week holding the floor is the first
     // whose Sunday is not before it, the week holding the year's last day the
-    // last that starts inside the year; this week is always one of them.
-    const lastWeek = isoWeekOf(shiftDay(today, -7)).from;
-    const earliest = yearEnd !== null && lastWeek > yearEnd ? thisWeek : lastWeek;
+    // last that starts inside the year; this week is always one of them. A
+    // floor of today − 7 past the year leaves this week alone.
+    const floorWeek = isoWeekOf(floor).from;
+    const earliest = yearEnd !== null && floorWeek > yearEnd ? thisWeek : floorWeek;
     const yearsLast = yearEnd === null ? null : isoWeekOf(yearEnd).from;
     const latest = yearsLast === null ? null : yearsLast < thisWeek ? thisWeek : yearsLast;
     return { bounds: { earliest, latest }, pastYear };

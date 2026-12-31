@@ -7,17 +7,17 @@
   - button "Denna vecka" [disabled]
   - button "Skriv ut veckan"
   - text: Mån <datum> Tis <datum> Ons <datum> Tor <datum> Fre <datum> 09:00 10:00 11:00 12:00 13:00 14:00 15:00 Lunch Förmiddagsrast
-  - button "Måndag 08:10–09:10, Svenska 7A · Anna Lind Sal 101"
-  - button "Måndag 09:25–10:25, Matematik 7A · Bo Ek Sal 101"
-  - button "Måndag 13:00–14:00, Idrott och hälsa 7A · David Berg Idrottshallen"
+  - button "Måndag 08:10–09:10, Svenska Anna Lind Sal 101"
+  - button "Måndag 09:25–10:25, Matematik Bo Ek Sal 101"
+  - button "Måndag 13:00–14:00, Idrott och hälsa David Berg Idrottshallen"
   - text: Lunch Förmiddagsrast
-  - button "Tisdag 08:10–09:10, Engelska 7A · Anna Lind Sal 101"
-  - button "Tisdag 09:25–10:25, Biologi 7A · Cecilia Ås NO-salen"
+  - button "Tisdag 08:10–09:10, Engelska Anna Lind Sal 101"
+  - button "Tisdag 09:25–10:25, Biologi Cecilia Ås NO-salen"
   - text: Lunch Förmiddagsrast
-  - button "Onsdag 10:40–11:40, Inställd, Svenska 7A Sal 101"
-  - button "Onsdag 13:00–14:00, Matematik 7A · Vikarie Sal 101"
+  - button "Onsdag 10:40–11:40, Inställd, Svenska Sal 101"
+  - button "Onsdag 13:00–14:00, Matematik Vikarie Sal 101"
   - text: Lunch Förmiddagsrast
-  - button "Torsdag 08:10–08:40, Mentorstid 7A · Anna Lind · Sal 101"
+  - button "Torsdag 08:10–08:40, Mentorstid Anna Lind · Sal 101"
   - text: Lunch Förmiddagsrast
   - region "Kommande":
     - heading "Kommande" [level=2]

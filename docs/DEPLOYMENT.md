@@ -10162,3 +10162,29 @@ Revert the API. The function, the triggers and the ids in the notices can stay.
 
 `src/notifications/of-age-delivery.spec.ts`, `src/notifications/leave-delivery.spec.ts`, section 680o of `scripts/test/rls-owner-checks.sql`, the job doors in `scripts/test/rls-policies.sql` and check (d) of `scripts/test/probe-utkorg.ts`.
 
+## 76. The pupil's own pages read through the API
+
+### 76.1 What changes
+
+No migration.
+
+| Page | Read |
+| --- | --- |
+| `/student` | `GET /api/v1/family/schedule` with the pupil's own id, as the app. The class history, the day's moves and replacing groups apply, and teachers are named as the school chose for Schemavisaren. Ämne och läxa under the week come from the same answer. |
+| `/student/attendance` | `GET /api/v1/attendance/mine`: the latest 200 marks, each with the lesson's day, start and end (HH:MM on the school's clock, as `family/schedule`) and subject and nothing else of the mark, and the day the school has purged before. |
+
+A pupil pages `family/schedule` back to the first week of the active läsår, on the web and in the app; a guardian and an administrator from last week as before. The class's lessons, lunch and rasts are shown from the day the class history has the pupil in the class, so earlier weeks can be empty of them. Both new reads are of the caller's own data and write no row in the read log. `/student` and `/student/attendance` send anyone who is not a pupil to their own start page.
+
+### 76.2 Order and rollback
+
+Merge as usual; the API and the web deploy from the same merge. A web that is ahead of the API shows the attendance page's *could not be read* until the API has the route. Rollback: revert the merge.
+
+### 76.3 What is not done
+
+- The pupil's row policy on `AttendanceRecords` is unchanged; moving it to the API's role is a migration of its own, after this is in production.
+- The pupil's direct read of `CalendarLessons` is unchanged.
+- A mark on a lesson of a class or a teaching group the pupil has left has no day, time or subject (*—*).
+
+### 76.4 Tests
+
+`src/attendance/student-attendance.service.spec.ts`, `test/student-attendance.e2e-spec.ts`, `src/family/family-schedule.service.spec.ts`, `test/family-schedule.e2e-spec.ts`, `web/app/[locale]/(app)/student/page.test.tsx`, `web/app/[locale]/(app)/student/attendance/page.test.tsx`, `web/app/[locale]/(app)/student/layout.test.tsx`, `web/lib/pupil-week.test.ts`, `web/lib/own-attendance.contract.test.ts` and `web/lib/direct-reads.test.ts`. On a real database: `scripts/test/probe-elevens-narvaro.ts`, run by the adapter probe (the pupil's own marks and nobody else's, no row in the read log, and after a change of class which lessons still have day, time and subject).
