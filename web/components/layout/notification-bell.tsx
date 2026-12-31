@@ -100,8 +100,8 @@ export function NotificationBell() {
           ) : null}
         </Button>
       </DropdownMenuTrigger>
-      <DropdownMenuContent align="end" className="w-96 p-0">
-        <div className="flex items-center justify-between border-b px-3 py-2">
+      <DropdownMenuContent align="end" className="flex w-96 flex-col p-0">
+        <div className="flex flex-wrap items-center justify-between gap-x-2 border-b px-3 py-2">
           <span className="text-sm font-semibold">{t("title")}</span>
           {/* Menu items, all of it: in a Radix menu the arrow keys move
               between items only, so a button or a paragraph in it was out of
@@ -109,7 +109,7 @@ export function NotificationBell() {
               one keeps the menu open — the notices are what it is for. */}
           {unread > 0 ? (
             <DropdownMenuItem
-              className="h-7 gap-1.5 text-xs font-medium"
+              className="min-h-7 gap-1.5 text-xs font-medium"
               disabled={markAllRead.isPending}
               onSelect={(event) => {
                 event.preventDefault();
@@ -121,6 +121,7 @@ export function NotificationBell() {
             </DropdownMenuItem>
           ) : null}
         </div>
+        {/* The list scrolls, and gives up height to a low window: the heading and the way to the settings stay in view. */}
         <div className="max-h-96 overflow-y-auto">
           {(notifications ?? []).length === 0 ? (
             <p className="px-3 py-6 text-center text-sm text-muted-foreground">

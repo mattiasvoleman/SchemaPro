@@ -57,7 +57,7 @@ export function StudentLessonLog({
           {rows.map((lesson) => {
             const entry = byLesson.get(lesson.id)!;
             return (
-              <li key={lesson.id} className="space-y-1 px-3 py-2 text-sm">
+              <li key={lesson.id} className="space-y-1 break-words px-3 py-2 text-sm">
                 <p>
                   <span className="font-medium">{subjectName.get(lesson.subjectId) ?? "—"}</span>{" "}
                   <span className="text-muted-foreground">

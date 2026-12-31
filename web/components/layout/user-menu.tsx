@@ -60,7 +60,7 @@ export function UserMenu({ userName, email, role }: UserMenuProps) {
       <DropdownMenuContent align="end" className="w-56">
         <DropdownMenuLabel>
           <div className="text-sm font-medium">{userName}</div>
-          <div className="text-xs font-normal text-muted-foreground">{email}</div>
+          <div className="break-words text-xs font-normal text-muted-foreground">{email}</div>
           <div className="mt-1 text-xs font-normal text-muted-foreground">
             {tRoles(role)}
           </div>
