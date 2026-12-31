@@ -231,8 +231,14 @@ describe('the exams the leaving teacher watches', () => {
     teacherId,
     examId,
     roomId: `room-${examId}`,
-    sitting: { bookingId, exam: { name: examId, windowFrom: day('2027-03-08'), windowTo: day('2027-03-12'), groups: [{ studentGroupId: '9A' }], activity: { removedAt: null, batch: { reversedAt: null } }, ...over } },
+    sitting: { bookingId, exam: { name: examId, windowFrom: day('2027-03-08'), windowTo: day('2027-03-12'), activity: { removedAt: null, batch: { reversedAt: null } }, ...over } },
   });
+  /** Every exam here is for 9A: asked for by name of the exam, only once a sitting of it is to be judged. */
+  const txOfExams = (): TxMock => {
+    const tx = createTxMock();
+    tx['examGroup']!['findMany']!.mockImplementation(async (query: { where: { examId: { in: string[] } } }) => query.where.examId.in.map((examId) => ({ examId, studentGroupId: '9A' })));
+    return tx;
+  };
   const read = (tx: TxMock, over: Parameters<typeof readExamFacts>[1] = args()) => readExamFacts(tx as unknown as PrismaClient, over);
   // A sitting of 9 March, a Tuesday: 09:00 to 10:00 UTC, 10:00 to 11:00 in Stockholm.
   const sitting = (dayOfMarch: string, id: string) => ({ id, startsAt: instant(`2027-03-${dayOfMarch}T09:00`), endsAt: instant(`2027-03-${dayOfMarch}T10:00`) });
@@ -242,7 +248,7 @@ describe('the exams the leaving teacher watches', () => {
     jest.mocked(readTeacherDays).mockImplementation(async (_tx, _school, _ids, dates) => new Map(dates.map((date) => [date, new Map([[TO, personDay(byDate[date])]])])));
   const oneExam = (byDate: Record<string, Partial<PersonDay>>): TxMock => {
     successorDays(byDate);
-    const tx = createTxMock();
+    const tx = txOfExams();
     tx['examInvigilator']!['findMany']!.mockResolvedValue([row(FROM, 'e1', 'b1')]);
     tx['roomBooking']!['findMany']!.mockResolvedValue([sitting('09', 'b1')]);
     tx['calendarLesson']!['findMany']!.mockImplementation(async (query: { where: { id: { in: string[] } } }) => query.where.id.in.map((id) => ({ id, subject: { name: 'NO' }, studentGroup: { name: '8B' } })));
@@ -257,7 +263,7 @@ describe('the exams the leaving teacher watches', () => {
   });
 
   it('says nothing of a school where the leaving teacher watches none', async () => {
-    const tx = createTxMock();
+    const tx = txOfExams();
     tx['examInvigilator']!['findMany']!.mockResolvedValue([row(TO, 'e1', null)]);
     await expect(read(tx)).resolves.toEqual([]);
     expect(tx['roomBooking']!['findMany']).not.toHaveBeenCalled();
@@ -266,7 +272,7 @@ describe('the exams the leaving teacher watches', () => {
 
   it('judges each by its booked sitting, the successor’s own vakt and day, and leaves out a dead activity', async () => {
     successorDays({ '2027-03-11': { lessons: [lesson('l1', '2027-03-11', '09:30', '10:30')] } });
-    const tx = createTxMock();
+    const tx = txOfExams();
     tx['examInvigilator']!['findMany']!.mockResolvedValue([
       row(FROM, 'goes', 'b1'),
       row(FROM, 'vakt', 'b2'),
@@ -294,7 +300,7 @@ describe('the exams the leaving teacher watches', () => {
 
   it('says a protected identity only as cannot be a tentamensvakt', async () => {
     jest.mocked(markedIds).mockResolvedValue(new Set([TO]));
-    const tx = createTxMock();
+    const tx = txOfExams();
     tx['examInvigilator']!['findMany']!.mockResolvedValue([row(FROM, 'e1', null)]);
     await expect(read(tx)).resolves.toEqual([expect.objectContaining({ status: 'LEFT', blocked: 'SUCCESSOR_CANNOT', conflicts: [] })]);
   });
@@ -345,7 +351,7 @@ describe('the exams the leaving teacher watches', () => {
   // What *Ångra allt* asks: the sittings named are the holder's to give back, and every other sitting of the taker's is in the way at its time.
   it('asks of the sittings named, and of no other the holder watches', async () => {
     successorDays({});
-    const tx = createTxMock();
+    const tx = txOfExams();
     tx['examInvigilator']!['findMany']!.mockResolvedValue([row('holder', 'e1', 'b1'), row('holder', 'e9', 'b9'), row(TO, 'e2', 'b2')]);
     tx['roomBooking']!['findMany']!.mockImplementation(async (query: { where: { id: { in: string[] } } }) => [sitting('09', 'b1'), sitting('09', 'b2'), sitting('11', 'b9')].filter((booking) => query.where.id.in.includes(booking.id)));
     const busy = await busyToTakeBack(tx as unknown as PrismaClient, { ...args(), holderId: 'holder', toId: TO, examIds: ['e1'] });

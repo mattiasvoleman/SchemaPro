@@ -139,7 +139,7 @@ export function wall(instant: Date, timezone: string): { clock: string; time: Da
 export interface Invigilation {
   teacherId: string;
   examId: string;
-  sitting: { bookingId: string | null; exam: { name: string; groups: ReadonlyArray<{ studentGroupId: string }> } };
+  sitting: { bookingId: string | null; exam: { name: string } };
 }
 
 /** What the run gives the successor before it comes to the exams. Pröva lays it on their day; the step that asks in the run has it written already, and lays on nothing. */
@@ -229,6 +229,8 @@ async function examBusyOf(
   const groups = await loadGroupFacts(tx, args.academicYearId);
   const homes = await memberHomes(tx, groups.filter((group) => group.kind === 'TEACHING_GROUP').map((group) => group.id));
   const standing = new Set(groups.map((group) => group.id));
+  // Read here and not with the invigilators: a relation in that select is a statement of its own also where nothing is booked.
+  const named = await tx.examGroup.findMany({ where: { examId: { in: [...new Set(ahead.map((entry) => entry.row.examId))] } }, select: { examId: true, studentGroupId: true } });
   const days = await readTeacherDays(tx, args.schoolId, [args.toId], [...new Set(ahead.map((entry) => entry.date))].sort(), args.timezone, args.academicYearId);
   const found = new Map<string, Found[]>();
   for (const { row, span, date } of ahead) {
@@ -236,7 +238,7 @@ async function examBusyOf(
     if (!read) continue;
     const day = dayWithMoves(read, date, moves, args.timezone);
     const slot: SlotSpan = { date, start: span.startsAt.getTime(), end: span.endsAt.getTime() };
-    const affected = new Set(expandNamedGroups(row.sitting.exam.groups.map((group) => group.studentGroupId).filter((id) => standing.has(id)), groups, homes));
+    const affected = new Set(expandNamedGroups(named.flatMap((group) => (group.examId === row.examId && standing.has(group.studentGroupId) ? [group.studentGroupId] : [])), groups, homes));
     const sittings = args.invigilations.flatMap((other): Found[] => {
       const held = other.teacherId === args.toId && other.examId !== row.examId ? timeOf(other) : undefined;
       if (!held || !(held.startsAt < span.endsAt && span.startsAt < held.endsAt)) return [];
@@ -261,7 +263,7 @@ const INVIGILATION = {
   sitting: {
     select: {
       bookingId: true,
-      exam: { select: { name: true, windowFrom: true, windowTo: true, groups: { select: { studentGroupId: true } }, activity: { select: { removedAt: true, batch: { select: { reversedAt: true } } } } } },
+      exam: { select: { name: true, windowFrom: true, windowTo: true, activity: { select: { removedAt: true, batch: { select: { reversedAt: true } } } } } },
     },
   },
 } satisfies Prisma.ExamInvigilatorSelect;

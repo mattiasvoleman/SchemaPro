@@ -256,6 +256,7 @@ function txOf(data: World) {
     },
     studentGroup: { findMany: jest.fn(async () => [{ id: 'group-7A', name: '7A' }, { id: 'group-7B', name: '7B' }, { id: 'group-8A', name: '8A' }]) },
     subject: { findMany: jest.fn(async () => [{ id: 'subject-Matematik', name: 'Matematik' }, { id: 'subject-NO', name: 'NO' }]) },
+    examGroup: { findMany: jest.fn(async () => []) },
     examInvigilator: {
       findMany: jest.fn(async () => [
         { teacherId: FROM, examId: 'e1', sitting: { bookingId: null, exam: { name: 'Prov 1', windowFrom: day('2027-03-01'), windowTo: day('2027-03-05') } } },
@@ -667,7 +668,7 @@ describe('pröva en överlämning', () => {
   it('holds a vakt against the successor’s other vakt, dated lessons and time away at that hour', async () => {
     const data = world();
     const { service: handover, tx } = service(data);
-    const sitting = (bookingId: string, name: string) => ({ bookingId, exam: { name, windowFrom: day('2027-03-01'), windowTo: day('2027-03-05'), groups: [] } });
+    const sitting = (bookingId: string, name: string) => ({ bookingId, exam: { name, windowFrom: day('2027-03-01'), windowTo: day('2027-03-05') } });
     tx.examInvigilator.findMany.mockResolvedValue([
       { teacherId: FROM, examId: 'e1', sitting: sitting('b1', 'Prov 1') },
       // Held before the date: nothing is asked of it.
@@ -720,7 +721,7 @@ describe('pröva en överlämning', () => {
     data.lessons = [master('l1')];
     data.rows = [row({ date: day('2027-03-04'), startsAt: instant('2027-03-04T09:00:00'), endsAt: instant('2027-03-04T10:00:00') })];
     const { service: handover, tx } = service(data);
-    tx.examInvigilator.findMany.mockResolvedValue([{ teacherId: FROM, examId: 'e1', sitting: { bookingId: 'b1', exam: { name: 'Prov 1', windowFrom: day('2027-03-01'), windowTo: day('2027-03-05'), groups: [] } } }] as never);
+    tx.examInvigilator.findMany.mockResolvedValue([{ teacherId: FROM, examId: 'e1', sitting: { bookingId: 'b1', exam: { name: 'Prov 1', windowFrom: day('2027-03-01'), windowTo: day('2027-03-05') } } }] as never);
     tx.roomBooking.findMany.mockResolvedValue([{ id: 'b1', startsAt: instant('2027-03-04T09:00:00'), endsAt: instant('2027-03-04T10:00:00') }] as never);
     tx.calendarLesson.findMany = jest.fn(async (args: { where: { id?: { in: string[] }; status?: unknown } }) =>
       args.where.id ? args.where.id.in.map((id) => ({ id, subject: { name: 'Matematik' }, studentGroup: { name: '7A' } })) : args.where.status ? [] : data.rows,
@@ -767,7 +768,7 @@ describe('pröva en överlämning', () => {
     const { service: handover, tx } = service();
     tx.teacherDuty.findMany.mockResolvedValue([]);
     tx.supervisionShift.findMany.mockResolvedValue([]);
-    tx.examInvigilator.findMany.mockResolvedValue([{ teacherId: FROM, examId: 'e1', sitting: { bookingId: 'b1', exam: { name: 'Prov 1', windowFrom: day('2027-03-01'), windowTo: day('2027-03-05'), groups: [] } } }] as never);
+    tx.examInvigilator.findMany.mockResolvedValue([{ teacherId: FROM, examId: 'e1', sitting: { bookingId: 'b1', exam: { name: 'Prov 1', windowFrom: day('2027-03-01'), windowTo: day('2027-03-05') } } }] as never);
     tx.roomBooking.findMany.mockResolvedValue([{ id: 'b1', startsAt: instant('2027-03-04T09:00:00'), endsAt: instant('2027-03-04T10:00:00') }] as never);
     successorDays({ '2027-03-04': { closures: [{ span: between('2027-03-04T09:00:00', '2027-03-04T11:00:00'), kind: 'UNAVAILABLE', label: null }] } });
     const preview = await handover.preview(dto(), admin);
@@ -777,7 +778,7 @@ describe('pröva en överlämning', () => {
 
   it('asks nothing of a vakt the successor already holds', async () => {
     const { service: handover, tx } = service();
-    const sitting = { bookingId: 'b4', exam: { name: 'Prov 4', windowFrom: day('2027-03-01'), windowTo: day('2027-03-05'), groups: [] } };
+    const sitting = { bookingId: 'b4', exam: { name: 'Prov 4', windowFrom: day('2027-03-01'), windowTo: day('2027-03-05') } };
     tx.examInvigilator.findMany.mockResolvedValue([
       { teacherId: FROM, examId: 'e4', sitting },
       { teacherId: TO, examId: 'e4', sitting },
