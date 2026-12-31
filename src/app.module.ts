@@ -50,6 +50,7 @@ import { TimplanModule } from './timplan/timplan.module';
 import { PublicationModule } from './publication/publication.module';
 import { YearRolloverModule } from './year-rollover/year-rollover.module';
 import { CoverModule } from './cover/cover.module';
+import { TodayModule } from './today/today.module';
 import { CrisisModule } from './crisis/crisis.module';
 import { AbsenceWatchModule } from './absence-watch/absence-watch.module';
 import { MealCountsModule } from './meal-counts/meal-counts.module';
@@ -174,6 +175,7 @@ import type { ThrottleConfig } from './config/configuration';
     YearRolloverModule,
     PublicationModule,
     CoverModule,
+    TodayModule,
     CrisisModule,
     GallringModule,
     SchoolExportModule,
