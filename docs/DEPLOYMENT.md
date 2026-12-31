@@ -10071,7 +10071,7 @@ Section 650o of `scripts/test/rls-owner-checks.sql`, `src/attendance/attendance.
 
 ### 73.1 The rule
 
-Off for every school until a rektor or a full administrator turns it on, under *Drift › Rapporteringsgrad*. While it is on, a guardian reads, on the web under *Närvaro*, for a linked pupil who is active and not of age: each lesson with its day, times and subject, the mark or none, whether an absence report or a granted leave covers it, the excused and unexcused minutes per day and month and the number of late arrivals. Not shown: the teacher's note, who marked or when, a lesson's note or cancel reason, the lesson log, the teacher, the room, any other pupil, the absence watch's limits.
+Off for every school until a rektor or a full administrator turns it on, under *Drift › Rapporteringsgrad*. While it is on, a guardian reads, on the web under *Närvaro* and in the app under *Barn*, for a linked pupil who is active and not of age: each lesson with its day, times and subject, the mark or none, whether an absence report or a granted leave covers it, the excused and unexcused minutes per day and month and the number of late arrivals. Not shown: the teacher's note, who marked or when, a lesson's note or cancel reason, the lesson log, the teacher, the room, any other pupil, the absence watch's limits.
 
 | What | How |
 | --- | --- |
@@ -10100,6 +10100,8 @@ A guardian gets no new row policy on `AttendanceRecords`: a row policy would giv
 | A teaching group the pupil has left and no pupil is in today | Listed from their first proof to their last | Not listed without a mark: no pupil is on it |
 | A day before the retention cutoff | Not listed | Not listed |
 
+The guardian app's *Barn* tab has *Närvaro för {name}*, which opens a view that is not a tab of its own and shows what the web page shows. It asks `GET /api/v1/family/attendance` with `Cache-Control: no-store`, keeps the answer in memory only, drops it when the view is left or the app goes to the background, and asks again when the view is shown or the app comes to the foreground. An answer in a form the installed app does not know is shown as a failed fetch. No migration and no API change. Tests: `mobile/src/screens/guardian/ChildAttendanceScreen.test.tsx`, `mobile/src/services/childAttendance.test.ts` and `mobile/src/services/childAttendance.contract.test.ts` (the app's types against the gateway's, its words against the web's).
+
 ### 73.2 Migrate before merging
 
 `20270424090000_vardnadshavaren_ser_barnets_franvaro`. Run it **before** the pull request is merged (§20.2): the new API's school export reads the new table. It adds one table, its policies and three functions and writes no row; it can be applied while the running API is up. It takes `SHARE ROW EXCLUSIVE` on `Schools` and `Users`, both at once with `NOWAIT`, tried for 30 seconds. If it stops with *"were not free in 30 s"*, nothing is changed: run `prisma migrate resolve --rolled-back 20270424090000_vardnadshavaren_ser_barnets_franvaro` and then deploy again.
@@ -10110,7 +10112,7 @@ Revert the API and the web. The table and the functions can stay: nothing else r
 
 ### 73.4 What is not done
 
-The app shows no attendance to a guardian (PR 2). A pupil's own read of their attendance is unchanged.
+A pupil's own read of their attendance is unchanged.
 
 Known limits. Nothing keeps a history of teaching groups, so:
 

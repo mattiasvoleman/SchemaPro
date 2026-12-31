@@ -24,6 +24,8 @@ export default function GuardianLayout(): React.JSX.Element {
           tabBarIcon: ({ color, focused }) => <TabGlyph glyph="⌂" color={color} focused={focused} />,
         }}
       />
+      {/* A child's attendance, opened from Barn and not a tab of its own: the bar has six already. */}
+      <Tabs.Screen name="attendance" options={{ href: null }} />
       <Tabs.Screen
         name="schedule"
         options={{
