@@ -10110,7 +10110,7 @@ Revert the API and the web. The table and the functions can stay: nothing else r
 
 ### 73.4 What is not done
 
-The app shows no attendance to a guardian (PR 2). A pupil's own read of their attendance is unchanged.
+A pupil's own read of their attendance is unchanged.
 
 Known limits. Nothing keeps a history of teaching groups, so:
 
@@ -10122,3 +10122,7 @@ Known limits. Nothing keeps a history of teaching groups, so:
 ### 73.5 Tests
 
 Sections 660o and 661o of `scripts/test/rls-owner-checks.sql` (660o also sets one week of the guardian's read beside *I dag* and *Rapporteringsgrad* and names every lesson they differ on; 661o has a case for each rule on which lessons were the pupil's), `scripts/test/probe-franvaro-vardnadshavare.ts` (with a pupil for each case where the groups have to be worked out), `src/guardian-attendance/`, `web/e2e/guardian-attendance.smoke.spec.ts` (nothing outside its box at 320 px and double text), `web/app/[locale]/(app)/guardian/attendance/page.test.tsx`, `web/app/[locale]/(app)/admin/reporting-rate/page.test.tsx` and `web/lib/guardian-attendance.contract.test.ts`.
+
+### 73.6 The app
+
+The guardian app's *Barn* tab has *Närvaro för {name}*, which opens a view that is not a tab of its own and shows what the web page shows. It asks `GET /api/v1/family/attendance` with `Cache-Control: no-store`, keeps the answer in memory only, drops it when the view is left, and asks again when the view is shown or the app comes to the foreground. No migration and no API change. Tests: `mobile/src/screens/guardian/ChildAttendanceScreen.test.tsx` and `mobile/src/services/childAttendance.test.ts`.

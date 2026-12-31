@@ -211,6 +211,7 @@ const VIKARIE_TAB = ['src/services/coverRequests.ts'];
 const FAMILY_SHELLS = [
   'src/services/absenceReports.ts',
   'src/services/acknowledgements.ts',
+  'src/services/childAttendance.ts',
   'src/services/children.ts',
   'src/services/familyComing.ts',
   'src/services/familySchedule.ts',
