@@ -176,6 +176,12 @@ export interface ClosedRequest {
   recipientIds: string[];
 }
 
+/** What has no decision and has not passed on one date: the lessons and the passes (I dag on the start page). */
+export interface OpenOnDate {
+  lessons: number;
+  passes: number;
+}
+
 export interface BoardResponse {
   from: string;
   to: string;
@@ -323,25 +329,54 @@ export class CoverService {
     return new Date();
   }
 
+  /** The window's lessons and passes as the board judges them, on one clock. The board and the start page's counts are read from here, so the two cannot count differently. */
+  private async readWindow(tx: PrismaClient, schoolId: string, timezone: string, from: string, to: string) {
+    const winFrom = dayBounds(from, timezone).start;
+    const winTo = dayBounds(to, timezone).end;
+    const rows = (await tx.$queryRaw<PairRow[]>(pairsStatement({ schoolId, kind: 'window', from, to, winFrom, winTo }))) ?? [];
+    const now = this.now();
+    const items = rows.map((row) => toBoardItem(row, now));
+    const absences =
+      (await tx.teacherAbsence.findMany({
+        where: { status: 'ACTIVE', startsAt: { lt: winTo }, endsAt: { gt: winFrom } },
+        select: { id: true, userId: true, startsAt: true, endsAt: true },
+        orderBy: [{ startsAt: 'asc' }, { id: 'asc' }],
+      })) ?? [];
+    // The absent teachers' passes over the same window, from the same absences (supervision-cover-reads.ts).
+    const supervision = await readPassBoard(tx, { kind: 'window', from, to, absences }, timezone, now);
+    return { items, absences, supervision, now };
+  }
+
+  /**
+   * What the start page says waits on the board (I dag): the lessons and passes without a decision that have not passed, on `date` and on the next date the school has lessons, each counted as the board
+   * counts that one date. Counts only: nothing names a person, so nothing is recorded in the read log.
+   */
+  async openCounts(date: string, user: AuthenticatedUser): Promise<{ today: OpenOnDate; next: (OpenOnDate & { date: string }) | null }> {
+    const schoolId = requireSchoolId(user);
+    return this.prisma.withRls(user, async (tx) => {
+      const timezone = await schoolTimezone(tx, schoolId);
+      // Over weekends and holidays: the next date with a lesson that is not cancelled.
+      const after = await tx.calendarLesson.findFirst({
+        where: { schoolId, date: { gt: dayDate(date) }, status: { not: 'CANCELLED' } },
+        orderBy: { date: 'asc' },
+        select: { date: true },
+      });
+      const openOn = async (day: string): Promise<OpenOnDate> => {
+        const { items, supervision } = await this.readWindow(tx, schoolId, timezone, day, day);
+        return { lessons: summaryOf(items).open, passes: passSummaryOf(supervision).open };
+      };
+      const today = await openOn(date);
+      const nextDate = after ? asDay(after.date) : null;
+      return { today, next: nextDate ? { date: nextDate, ...(await openOn(nextDate)) } : null };
+    });
+  }
+
   async board(from: string, to: string, user: AuthenticatedUser): Promise<BoardResponse> {
     const schoolId = requireSchoolId(user);
     checkWindow(from, to, 7);
     return this.prisma.withRls(user, async (tx) => {
       const timezone = await schoolTimezone(tx, schoolId);
-      const winFrom = dayBounds(from, timezone).start;
-      const winTo = dayBounds(to, timezone).end;
-      const rows = (await tx.$queryRaw<PairRow[]>(pairsStatement({ schoolId, kind: 'window', from, to, winFrom, winTo }))) ?? [];
-      const now = this.now();
-      const items = rows.map((row) => toBoardItem(row, now));
-      const absences =
-        (await tx.teacherAbsence.findMany({
-          where: { status: 'ACTIVE', startsAt: { lt: winTo }, endsAt: { gt: winFrom } },
-          select: { id: true, userId: true, startsAt: true, endsAt: true },
-          orderBy: [{ startsAt: 'asc' }, { id: 'asc' }],
-        })) ?? [];
-      // The absent teachers' passes over the same window, from the same
-      // absences (supervision-cover-reads.ts).
-      const supervision = await readPassBoard(tx, { kind: 'window', from, to, absences }, timezone, now);
+      const { items, absences, supervision, now } = await this.readWindow(tx, schoolId, timezone, from, to);
       // Who is away over the window, the period without the reason
       // (STAFF_ABSENCES): the absences' people and the board's absent
       // teachers, which an ended absence's decisions can still show.

@@ -41,7 +41,7 @@ import { CoverRequestsService } from './cover-requests.service';
     CoverRequestsService,
     CoverRequestsJob,
   ],
-  // Analys och planering builds its löneunderlag on the hour statement (src/analysis).
-  exports: [CoverReportsService],
+  // Analys och planering builds its löneunderlag on the hour statement (src/analysis); the start page's counts come from the board's own read (src/today).
+  exports: [CoverReportsService, CoverService],
 })
 export class CoverModule {}
