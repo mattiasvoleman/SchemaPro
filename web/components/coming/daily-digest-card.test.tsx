@@ -67,6 +67,14 @@ describe("the daily summary", () => {
     expect(screen.queryByRole("button")).toBeNull();
   });
 
+  it("shows nothing where the gateway does not answer the setting yet", async () => {
+    get.mockResolvedValue({ weeklyLimit: 3 });
+    renderCard();
+    await vi.waitFor(() => expect(get).toHaveBeenCalled());
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(screen.queryByRole("checkbox")).toBeNull();
+  });
+
   it("lets no one but those who decide change it", async () => {
     profile.adminProfile = "SCHEMALAGGARE";
     renderCard();

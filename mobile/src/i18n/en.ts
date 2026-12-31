@@ -322,7 +322,7 @@ export const en: Messages = {
       fixedCleaningsPauseAhead: 'From 1 January 2027 the fixed cleanings are paused for a school that has not decided before then. See Data protection in Rastra timetable on the web.',
       fixedCleaningsPauseStarted: 'Since 1 January 2027 the fixed cleanings are paused for a school that has not decided. See Data protection in Rastra timetable on the web.',
       reportingRateDigest: 'Reporting rate {span}: the week\'s summary for the school is in Rastra timetable on the web.',
-      comingDigest: 'Something in Coming up has been added, moved, called off or removed in the next two weeks.',
+      comingDigest: 'Something in Coming up has been added, moved, called off or removed.',
       fallback: 'Notification',
     },
   },

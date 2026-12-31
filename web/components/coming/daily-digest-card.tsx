@@ -22,8 +22,9 @@ export function DailyDigestCard() {
   // What the reader has ticked and not yet saved; null: what is saved.
   const [ticked, setTicked] = useState<boolean | null>(null);
 
-  // Nothing until the school's answer is here: a box that shows "off" for a school that has it on would be saved as off.
-  if (!settings.data) return null;
+  // Nothing until the school's answer is here: a box that shows "off" for a school that has it on would be saved as off. Nor from a gateway that does not
+  // answer the setting yet (the web may be deployed first).
+  if (typeof settings.data?.dailyDigest !== "boolean") return null;
   const { weeklyLimit, dailyDigest } = settings.data;
   const value = ticked ?? dailyDigest;
 

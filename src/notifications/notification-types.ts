@@ -75,7 +75,7 @@ import type { NotificationKind } from './notifications.service';
  * and the date, never a figure or a person.
  *
  * Kommande's daily summary (U1): a pupil and their guardians are told, once a day at most and only where the school has turned it on, that something in
- * the pupil's Kommande has changed for the coming two weeks (COMING_DIGEST, written by app.coming_digest). A choice for both, and it names nothing: no
+ * the pupil's Kommande has changed (COMING_DIGEST, written by app.coming_digest). A choice for both, and it names nothing: no
  * child, subject, date or title. A person gets it as a push where they have a device and as an e-mail where they have none (PUSHED_OR_MAILED).
  */
 

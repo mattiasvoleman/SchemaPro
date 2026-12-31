@@ -1,5 +1,6 @@
--- Kommande's daily summary (U1, PR 5): one notice a day to a pupil, and to their guardians, when the pupil's list has changed for the coming two weeks. Off
--- until the school turns it on.
+-- Kommande's daily summary (U1, PR 5): one notice a day to a pupil, and to their guardians, when the pupil's list has changed in the eight weeks it opens with
+-- (today and the 55 days after: DEFAULT_DAYS in src/family/family-coming.service.ts, which src/coming/coming-digest-window.spec.ts holds this file to). Off
+-- until the school turns it on. What is put further ahead than that is not told, then or when it comes nearer.
 --
 -- A PICTURE, NOT TRIGGERS ON THE CONTENT. A booked exam hangs on five tables, so the job keeps every coming item of the school as it was at its last run
 -- ("ComingDigestItems": kind, id, subject, groups, date, clock, struck; no title, no text and no person) and compares it with what stands now, in one
@@ -138,6 +139,8 @@ BEGIN
   IF NOT FOUND THEN
     RETURN;
   END IF;
+  -- The runs are kept 60 days. Today's, the latest, says that there is a picture.
+  DELETE FROM "ComingDigests" d WHERE d."schoolId" = p_school AND d."day" < p_day - 60;
 
   -- One statement, so that the notices and the new picture are of the same moment.
   RETURN QUERY
@@ -174,7 +177,7 @@ BEGIN
       ) l
      WHERE l.starts::date BETWEEN p_day AND p_day + 365
   ),
-  -- The items that are new, gone, moved, struck or handed to other pupils, whose old or new date is within the next fourteen days. An item that only
+  -- The items that are new, gone, moved, struck or handed to other pupils, whose old or new date is today or one of the 55 days after. An item that only
   -- slides into those days has not changed.
   changed AS MATERIALIZED (
     SELECT coalesce(o."kind", n.kind) AS kind, coalesce(o."itemId", n.item) AS item,
@@ -184,7 +187,7 @@ BEGIN
       FROM (SELECT * FROM "ComingDigestItems" kept_before WHERE kept_before."schoolId" = p_school) o
       FULL JOIN now_items n ON n.kind = o."kind" AND n.item = o."itemId"
      WHERE NOT first_run
-       AND (o."day" BETWEEN p_day AND p_day + 13 OR n.day BETWEEN p_day AND p_day + 13)
+       AND (o."day" BETWEEN p_day AND p_day + 55 OR n.day BETWEEN p_day AND p_day + 55)
        AND (o."itemId" IS NULL OR n.item IS NULL OR o."day" <> n.day OR o."startTime" IS DISTINCT FROM n.clock
              OR o."cancelled" <> n.cancelled OR o."subjectId" <> n.subject OR o."groupIds" <> n.groups)
   ),
@@ -291,7 +294,7 @@ COMMENT ON TABLE "ComingDigestItems" IS
 COMMENT ON TABLE "ComingDigests" IS
   'Kommande (20270425100000): the runs of the daily summary, one per school and day, with counts. The job''s own.';
 COMMENT ON FUNCTION app.coming_digest(uuid, date) IS
-  'Kommande (20270425100000): one school''s daily summary: tells each pupil and guardian whose list differs the coming fourteen days, and keeps the new picture. Refuses every login.';
+  'Kommande (20270425100000): one school''s daily summary: tells each pupil and guardian whose list differs in the eight weeks it opens with, keeps the new picture and drops runs older than 60 days. Refuses every login.';
 COMMENT ON FUNCTION app.coming_digest_schools() IS
   'Kommande (20270425100000): the schools that have the daily summary on; nothing to a login.';
 

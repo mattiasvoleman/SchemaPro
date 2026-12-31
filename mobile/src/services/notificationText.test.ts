@@ -386,8 +386,8 @@ const CASES: Array<[string, NotificationRow, string, string]> = [
   [
     'COMING_DIGEST, that something changed and nothing of what',
     row('COMING_DIGEST', { day: '2026-11-02' }),
-    'Något i Kommande har lagts till, flyttats, strukits eller tagits bort de närmaste två veckorna.',
-    'Something in Coming up has been added, moved, called off or removed in the next two weeks.',
+    'Något i Kommande har lagts till, flyttats, strukits eller tagits bort.',
+    'Something in Coming up has been added, moved, called off or removed.',
   ],
   [
     'FIXED_CLEANINGS_PAUSE, a week ahead',

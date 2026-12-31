@@ -5149,7 +5149,7 @@
     "lessonReportReminder": "{count, plural, one {# new lesson was held} other {# new lessons were held}} at least {limitDays, plural, one {# day} other {# days}} ago with no saved register. Older open lessons may remain. See My reporting.",
     "fixedCleaningsPause": "{phase, select, STARTED {Since 1 January 2027 the fixed cleanings are paused for a school that has not decided. Decide under Data protection.} other {From 1 January 2027 the fixed cleanings are paused for a school that has not decided before then. Decide under Data protection.}}",
     "reportingRateDigest": "Reporting rate {from} – {to}: {reported, number} of {held, plural, one {# lesson held} other {# lessons held}} had a saved register. See Reporting rate.",
-    "comingDigest": "Something in Coming up has been added, moved, called off or removed in the next two weeks.",
+    "comingDigest": "Something in Coming up has been added, moved, called off or removed.",
     "cover": {
       "COVER_REQUESTED": "Can you substitute? {count, plural, one {One lesson} other {# lessons}} from {when}.",
       "COVER_REQUEST_CLOSED": "{reason, select, TAKEN {The request to substitute from {when} is filled: a colleague said yes first.} NOT_NEEDED {The request to substitute from {when} is no longer needed. You need not answer.} UNANSWERED {Nobody said yes to the request from {when}. {count, plural, one {The lesson still needs} other {The lessons still need}} a substitute.} other {The request to substitute from {when} is withdrawn. You need not answer.}}",
@@ -14796,7 +14796,7 @@
     "limitRange": "A whole number from {min, number} to {max, number}, or empty.",
     "limitSaved": "Limit saved",
     "digestTitle": "Daily summary",
-    "digestDescription": "On the days something in Coming up has changed for the next two weeks, pupils and guardians are told at 17:00. The notice names no child, subject or date. Each of them can turn it off in their notification settings.",
+    "digestDescription": "On the days something in Coming up has changed, pupils and guardians are told at 17:00. The notice names no child, subject or date. Each of them can turn it off in their notification settings.",
     "digestField": "Send a daily summary",
     "digestSaved": "Setting saved"
   }

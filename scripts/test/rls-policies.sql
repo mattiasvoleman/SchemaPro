@@ -73793,7 +73793,7 @@ END $$;
 ROLLBACK;
 
 -- ---------------------------------------------------------------------------
--- Section 660: Kommande's daily summary (20270425100000): the two tables, the switch and the job's two doors.
+-- Section 670: Kommande's daily summary (20270425100000): the two tables, the switch and the job's two doors.
 --
 -- In the matrix school, rolled back. Nobody has a privilege on the picture or the runs; the switch is written by who decides
 -- alone; the doors answer the job and no login, and the job's run is of the school's own today. Whom a run tells, against
@@ -73817,44 +73817,44 @@ BEGIN
   today := app.school_today();
 
   FOREACH tbl IN ARRAY ARRAY['ComingDigestItems', 'ComingDigests'] LOOP
-    PERFORM pg_temp.vo_expect('660 no policy on ' || tbl,
+    PERFORM pg_temp.vo_expect('670 no policy on ' || tbl,
       (SELECT format('%s %s', c.relrowsecurity::text, (SELECT count(*) FROM pg_policy p WHERE p.polrelid = c.oid))
          FROM pg_class c WHERE c.oid = format('public.%I', tbl)::regclass), 'true 0');
-    PERFORM pg_temp.vo_expect('660 no privilege on ' || tbl,
+    PERFORM pg_temp.vo_expect('670 no privilege on ' || tbl,
       (SELECT string_agg(format('%s:%s', r, has_table_privilege(r, format('public.%I', tbl), 'SELECT,INSERT,UPDATE,DELETE')::text), ' ' ORDER BY r)
          FROM unnest(ARRAY['anon', 'app_authenticated', 'authenticated']) r), 'anon:false app_authenticated:false authenticated:false');
-    PERFORM pg_temp.vo_expect('660 an administrator reads none of ' || tbl, pg_temp.vo_val(format('SELECT count(*)::text FROM %I', tbl)), 'E:42501');
+    PERFORM pg_temp.vo_expect('670 an administrator reads none of ' || tbl, pg_temp.vo_val(format('SELECT count(*)::text FROM %I', tbl)), 'E:42501');
   END LOOP;
-  PERFORM pg_temp.vo_expect('660 the switch''s function is nobody''s to call', pg_temp.dv_acl('app.coming_digest_switched()'), 'false/false/false');
-  PERFORM pg_temp.vo_expect('660 and it is on the settings',
+  PERFORM pg_temp.vo_expect('670 the switch''s function is nobody''s to call', pg_temp.dv_acl('app.coming_digest_switched()'), 'false/false/false');
+  PERFORM pg_temp.vo_expect('670 and it is on the settings',
     (SELECT string_agg(t.tgname, ',') FROM pg_trigger t WHERE t.tgrelid = 'public."ComingTaskSettings"'::regclass AND t.tgfoid = 'app.coming_digest_switched()'::regprocedure),
     'ComingTaskSettings_digest_switched');
 
   -- Off until someone who decides turns it on.
-  PERFORM pg_temp.vo_expect('660 off from the start', (SELECT "dailyDigest"::text FROM "ComingTaskSettings" WHERE "schoolId" = s), 'false');
+  PERFORM pg_temp.vo_expect('670 off from the start', (SELECT "dailyDigest"::text FROM "ComingTaskSettings" WHERE "schoolId" = s), 'false');
   stmt := format('UPDATE "ComingTaskSettings" SET "dailyDigest" = true WHERE "schoolId" = %L', s);
   PERFORM pg_temp.vo_as(reader);
-  PERFORM pg_temp.vo_expect('660 the läsare turns nothing on', pg_temp.vo_did(stmt), '42501 rls');
+  PERFORM pg_temp.vo_expect('670 the läsare turns nothing on', pg_temp.vo_did(stmt), '42501 rls');
   PERFORM pg_temp.vo_as(teacher);
-  PERFORM pg_temp.vo_expect('660 nor does a teacher', pg_temp.vo_did(stmt), '0');
+  PERFORM pg_temp.vo_expect('670 nor does a teacher', pg_temp.vo_did(stmt), '0');
   PERFORM set_config('request.jwt.claims', '', true);
   PERFORM set_config('request.jwt.claim.sub', '', true);
-  PERFORM pg_temp.vo_expect('660 a school that has it off is not on the job''s list',
+  PERFORM pg_temp.vo_expect('670 a school that has it off is not on the job''s list',
     (SELECT count(*)::text FROM app.coming_digest_schools() x(id) WHERE x.id = s), '0');
-  PERFORM pg_temp.vo_expect('660 and is run for nothing', (SELECT count(*)::text FROM app.coming_digest(s, today)), '0');
+  PERFORM pg_temp.vo_expect('670 and is run for nothing', (SELECT count(*)::text FROM app.coming_digest(s, today)), '0');
   PERFORM pg_temp.vo_as(full_admin);
-  PERFORM pg_temp.vo_expect('660 the administrator turns it on', pg_temp.vo_did(stmt), '1');
+  PERFORM pg_temp.vo_expect('670 the administrator turns it on', pg_temp.vo_did(stmt), '1');
 
   -- The doors, under every setting a session can carry: the job's answers, no login's.
-  PERFORM pg_temp.dv_shapes('660 coming_digest_schools', format('SELECT count(*)::text FROM app.coming_digest_schools() x(id) WHERE x.id = %L', s),
+  PERFORM pg_temp.dv_shapes('670 coming_digest_schools', format('SELECT count(*)::text FROM app.coming_digest_schools() x(id) WHERE x.id = %L', s),
                             '{"door": "^1$", "login": "^0$"}'::jsonb);
-  PERFORM pg_temp.dv_shapes('660 coming_digest', format('SELECT count(*)::text FROM app.coming_digest(%L, %L)', s, today),
+  PERFORM pg_temp.dv_shapes('670 coming_digest', format('SELECT count(*)::text FROM app.coming_digest(%L, %L)', s, today),
                             '{"door": "^0$", "login": "^E:KM403$"}'::jsonb);
-  PERFORM pg_temp.vo_expect('660 another day than the school''s today is refused',
+  PERFORM pg_temp.vo_expect('670 another day than the school''s today is refused',
     pg_temp.vo_val(format('SELECT count(*)::text FROM app.coming_digest(%L, %L)', s, today - 1)), 'E:KM400');
-  PERFORM pg_temp.vo_expect('660 and tomorrow', pg_temp.vo_val(format('SELECT count(*)::text FROM app.coming_digest(%L, %L)', s, today + 1)), 'E:KM400');
-  PERFORM pg_temp.vo_expect('660 a school that does not exist', pg_temp.vo_val(format('SELECT count(*)::text FROM app.coming_digest(gen_random_uuid(), %L)', today)), 'E:KM404');
+  PERFORM pg_temp.vo_expect('670 and tomorrow', pg_temp.vo_val(format('SELECT count(*)::text FROM app.coming_digest(%L, %L)', s, today + 1)), 'E:KM400');
+  PERFORM pg_temp.vo_expect('670 a school that does not exist', pg_temp.vo_val(format('SELECT count(*)::text FROM app.coming_digest(gen_random_uuid(), %L)', today)), 'E:KM404');
 
-  RAISE NOTICE 'ut 660: % checks', current_setting('vo.checks');
+  RAISE NOTICE 'ut 670: % checks', current_setting('vo.checks');
 END $$;
 ROLLBACK;

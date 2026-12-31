@@ -3,11 +3,14 @@
 //
 //   cm-a  första körningen efter att skolan slagit på tar bilden och säger inget till någon
 //   cm-b  slumpade världar (halvklass, ersättande grupp, nivågrupp, extragrupp, elever som fyllt 18, vårdnadshavare med flera barn): en elev får besked precis
-//         när en post i listan är ny, borta, flyttad eller struken och det gamla eller nya datumet ligger inom 14 dagar; vårdnadshavaren får det för barn
-//         som inte fyllt 18; var och en högst en notis
+//         när en post i listan är ny, borta, flyttad eller struken och det gamla eller nya datumet ligger inom de 56 dagar listan öppnar med (DEFAULT_DAYS);
+//         vårdnadshavaren får det för barn som inte fyllt 18; var och en högst en notis
 //   cm-c  en elev som bytt klass mellan körningarna får inget besked för bytet
 //   cm-d  avslaget raderas bilden; påslaget igen säger första körningen inget
-//   cm-e  en andra körning samma dag skriver inget; det som lagts till och tagits bort igen mellan två körningar nämns inte
+//   cm-e  en andra körning samma dag skriver inget, inte heller efter av och på; det som lagts till och tagits bort igen mellan två körningar nämns inte
+//   cm-g  gränsen: dag 56 (i dag + 55) säger till, dag 57 inte, varken som ny eller struken, och inte när den senare glidit in
+//   cm-h  körningar äldre än 60 dagar tas bort av nästa körning
+//   cm-i  två samtidiga körningar ger en notis var och en
 //   cm-f  en stor skola (1 000 elever): körningen tar under 2 sekunder
 //
 // Körs som de andra: DATABASE_URL (app_authenticated) och PROBE_OWNER_URL (ägaren). Skapar egna skolor (probe-sammanfattning-*) och tar bort dem. Dagens
@@ -20,12 +23,11 @@ import { Role } from '../../src/auth/enums/role.enum';
 import type { AuthenticatedUser } from '../../src/auth/interfaces/authenticated-user.interface';
 import { ComingDigestJob } from '../../src/coming/coming-digest.job';
 import { PrismaService } from '../../src/database/prisma.service';
-import { FamilyComingService } from '../../src/family/family-coming.service';
+import { DEFAULT_DAYS, FamilyComingService } from '../../src/family/family-coming.service';
 import type { NotificationsService } from '../../src/notifications/notifications.service';
 
 const MARKER = 'probe-sammanfattning';
 const WORLDS = Number(process.env['WORLDS'] ?? 40);
-const WINDOW_DAYS = 14;
 
 const required = (name: string): string => {
   const value = process.env[name];
@@ -164,7 +166,7 @@ async function main(): Promise<void> {
     return { school, year, today, admin, subjects, classes: [a, b], groups: [a, b, half, replacing, level], pupils, guardians, rooms: [], roomNext: 0 };
   }
 
-  const task = (w: World, rng: Rng, date = plus(w.today, rng.between(-3, 30))) =>
+  const task = (w: World, rng: Rng, date = plus(w.today, rng.between(-3, 75))) =>
     insert('ComingTasks', {
       schoolId: w.school, academicYearId: w.year, studentGroupId: rng.pick(w.groups), subjectId: rng.pick(w.subjects.slice(0, 2)),
       kind: rng.chance(0.5) ? 'EXAM' : 'HAND_IN', title: 'Uppgift', dueDate: date,
@@ -182,14 +184,14 @@ async function main(): Promise<void> {
       const extra = rng.pick(w.classes.filter((g) => g !== own!.studentGroupId));
       await insert('CalendarLessonGroups', { schoolId: w.school, calendarLessonId: lesson, studentGroupId: extra });
     }
-    const due = plus(w.today > lessonDay ? w.today : lessonDay, rng.between(-2, 20));
+    const due = plus(w.today > lessonDay ? w.today : lessonDay, rng.between(-2, 65));
     await insert('LessonLogs', { schoolId: w.school, calendarLessonId: lesson, homework: 'Läxa', homeworkDueDate: due, updatedAt: new Date() });
     return lesson;
   };
 
   /** A laid exam: an activity in a standing batch, one sitting in a room of its own, the booking approved. */
   const exam = async (w: World, rng: Rng) => {
-    const date = plus(w.today, rng.between(0, 30));
+    const date = plus(w.today, rng.between(0, 70));
     const hour = rng.between(7, 12);
     const room = await insert('Rooms', { schoolId: w.school, name: `Sal ${w.roomNext++}`, updatedAt: new Date() });
     await q(`INSERT INTO "ExamRooms" ("roomId", "schoolId", seats) VALUES ($1, $2, 60)`, [room, w.school]);
@@ -212,21 +214,22 @@ async function main(): Promise<void> {
 
   /** Changes of every kind the list can show, and some it cannot (a new title, a new text). */
   async function mutate(w: World, rng: Rng): Promise<void> {
+    const rate = rng.pick([0.05, 0.2, 0.4]);
     for (const row of await q<{ id: string }>(`SELECT id FROM "ComingTasks" WHERE "schoolId" = $1 ORDER BY "dueDate", id`, [w.school])) {
-      if (!rng.chance(0.4)) continue;
+      if (!rng.chance(rate)) continue;
       const kind = rng.int(6);
       if (kind === 0) await q(`DELETE FROM "ComingTasks" WHERE id = $1`, [row.id]);
-      else if (kind === 1) await q(`UPDATE "ComingTasks" SET "dueDate" = $2 WHERE id = $1`, [row.id, plus(w.today, rng.between(-3, 30))]);
+      else if (kind === 1) await q(`UPDATE "ComingTasks" SET "dueDate" = $2 WHERE id = $1`, [row.id, plus(w.today, rng.between(-3, 75))]);
       else if (kind === 2) await q(`UPDATE "ComingTasks" SET "cancelledAt" = CASE WHEN "cancelledAt" IS NULL THEN now() END WHERE id = $1`, [row.id]);
       else if (kind === 3) await q(`UPDATE "ComingTasks" SET "studentGroupId" = $2 WHERE id = $1`, [row.id, rng.pick(w.groups)]);
       else if (kind === 4) await q(`UPDATE "ComingTasks" SET "subjectId" = $2 WHERE id = $1`, [row.id, rng.pick(w.subjects)]);
       else await q(`UPDATE "ComingTasks" SET title = 'Ny rubrik' WHERE id = $1`, [row.id]);
     }
     for (const row of await q<{ id: string }>(`SELECT id FROM "LessonLogs" WHERE "schoolId" = $1 ORDER BY "homeworkDueDate", id`, [w.school])) {
-      if (!rng.chance(0.4)) continue;
+      if (!rng.chance(rate)) continue;
       const kind = rng.int(4);
       if (kind === 0) await q(`UPDATE "LessonLogs" SET "homeworkDueDate" = NULL WHERE id = $1`, [row.id]);
-      else if (kind === 1) await q(`UPDATE "LessonLogs" SET "homeworkDueDate" = $2 WHERE id = $1`, [row.id, plus(w.today, rng.between(-2, 30))]);
+      else if (kind === 1) await q(`UPDATE "LessonLogs" SET "homeworkDueDate" = $2 WHERE id = $1`, [row.id, plus(w.today, rng.between(-2, 75))]);
       else if (kind === 2) await q(`UPDATE "CalendarLessons" SET status = 'CANCELLED' WHERE id = (SELECT "calendarLessonId" FROM "LessonLogs" WHERE id = $1)`, [row.id]);
       else await q(`UPDATE "LessonLogs" SET homework = 'Ny text' WHERE id = $1`, [row.id]);
     }
@@ -234,17 +237,17 @@ async function main(): Promise<void> {
       `SELECT e.id, s."bookingId" AS booking, e."activityId" AS activity FROM "Exams" e JOIN "ExamSittings" s ON s."examId" = e.id WHERE e."schoolId" = $1 ORDER BY e."windowFrom", e.id`,
       [w.school],
     )) {
-      if (!rng.chance(0.45)) continue;
+      if (!rng.chance(rate)) continue;
       const kind = rng.int(5);
       if (kind === 0) await q(`UPDATE "RoomBookings" SET "startsAt" = "startsAt" + interval '1 hour', "endsAt" = "endsAt" + interval '1 hour' WHERE id = $1`, [row.booking]);
-      else if (kind === 1) await q(`UPDATE "RoomBookings" SET "startsAt" = "startsAt" + make_interval(days => $2), "endsAt" = "endsAt" + make_interval(days => $2) WHERE id = $1`, [row.booking, rng.between(1, 20)]);
+      else if (kind === 1) await q(`UPDATE "RoomBookings" SET "startsAt" = "startsAt" + make_interval(days => $2), "endsAt" = "endsAt" + make_interval(days => $2) WHERE id = $1`, [row.booking, rng.between(1, 40)]);
       else if (kind === 2) await q(`UPDATE "RoomBookings" SET status = CASE WHEN status = 'APPROVED' THEN 'PENDING' ELSE 'APPROVED' END::"RoomBookingStatus" WHERE id = $1`, [row.booking]);
       else if (kind === 3) await q(`UPDATE "ScheduleActivities" SET "removedAt" = now() WHERE id = $1`, [row.activity]);
       else await q(`INSERT INTO "ExamGroups" ("examId", "studentGroupId", "schoolId") VALUES ($1, $2, $3) ON CONFLICT DO NOTHING`, [row.id, rng.pick(w.groups), w.school]);
     }
-    for (let i = rng.int(4); i > 0; i -= 1) await task(w, rng);
-    for (let i = rng.int(3); i > 0; i -= 1) await homework(w, rng);
-    if (rng.chance(0.4)) await exam(w, rng);
+    for (let i = rng.int(rate > 0.1 ? 4 : 2); i > 0; i -= 1) await task(w, rng);
+    for (let i = rng.int(rate > 0.1 ? 3 : 2); i > 0; i -= 1) await homework(w, rng);
+    if (rng.chance(rate)) await exam(w, rng);
   }
 
   /** What the family's list shows each pupil, read as the pupil: the day, the clock and whether it is struck of every item. */
@@ -258,9 +261,9 @@ async function main(): Promise<void> {
     return out;
   }
 
-  /** The pupils whose two lists differ in an item whose old or new day is within the fourteen days. */
+  /** The pupils whose two lists differ in an item whose old or new day is within the days the list opens with. */
   function toldPupils(w: World, before: Map<string, Map<string, string>>, after: Map<string, Map<string, string>>): Set<string> {
-    const last = plus(w.today, WINDOW_DAYS - 1);
+    const last = plus(w.today, DEFAULT_DAYS - 1);
     const soon = (value: string | undefined) => value !== undefined && value.slice(0, 10) >= w.today && value.slice(0, 10) <= last;
     return new Set(
       w.pupils
@@ -292,6 +295,14 @@ async function main(): Promise<void> {
     for (let i = 0; i < n.tasks; i += 1) await task(w, rng);
     for (let i = 0; i < n.homework; i += 1) await homework(w, rng);
     for (let i = 0; i < n.exams; i += 1) await exam(w, rng);
+  }
+
+  /** A world of one class test and nothing else, with its picture taken. */
+  async function small(key: string, seed: number) {
+    const w = await world(key, random(seed), { pupils: 4, guardians: 4 });
+    const testIn = (days: number) =>
+      insert('ComingTasks', { schoolId: w.school, academicYearId: w.year, studentGroupId: w.classes[0]!, subjectId: w.subjects[1]!, kind: 'EXAM', title: 'Prov', dueDate: plus(w.today, days) });
+    return { w, testIn };
   }
 
   try {
@@ -355,6 +366,10 @@ async function main(): Promise<void> {
       await nextDay(w);
       assert.ok((await run(w)) > 0, 'the next day tells what came since the last picture');
       await take(w);
+      await q(`UPDATE "ComingTaskSettings" SET "dailyDigest" = false WHERE "schoolId" = $1`, [w.school]);
+      await q(`UPDATE "ComingTaskSettings" SET "dailyDigest" = true WHERE "schoolId" = $1`, [w.school]);
+      assert.equal(await run(w), 0, 'off and on the same day tells nobody again');
+      assert.deepEqual(await take(w), []);
 
       await nextDay(w);
       const passing = await soonTask();
@@ -368,6 +383,58 @@ async function main(): Promise<void> {
       await soonTask();
       assert.equal(await run(w), 0, 'the first run after it is turned on again');
       assert.equal(await count('ComingDigestItems'), 3);
+    });
+
+    await check('(cm-g) the last day of the eight weeks is told and the day after it is not, nor when it comes nearer', async () => {
+      const { w, testIn } = await small('grans', 7004);
+      await run(w);
+      await nextDay(w);
+      const beyond = await testIn(DEFAULT_DAYS);
+      assert.equal(await run(w), 0, 'a new test a day beyond');
+      await nextDay(w);
+      await q(`UPDATE "ComingTasks" SET "cancelledAt" = now() WHERE id = $1`, [beyond]);
+      assert.equal(await run(w), 0, 'struck a day beyond');
+      // It has come a day nearer, as it does overnight: that is no change.
+      await q(`UPDATE "ComingDigestItems" SET day = day - 1 WHERE "itemId" = $1`, [beyond]);
+      await q(`UPDATE "ComingTasks" SET "dueDate" = "dueDate" - 1 WHERE id = $1`, [beyond]);
+      await nextDay(w);
+      assert.equal(await run(w), 0, 'slid into the days');
+      await nextDay(w);
+      await testIn(DEFAULT_DAYS - 1);
+      assert.ok((await run(w)) > 0, 'a new test on the last day');
+    });
+
+    await check('(cm-h) a run older than 60 days is removed by the next one', async () => {
+      const { w } = await small('stada', 7005);
+      await run(w);
+      await q(`DELETE FROM "ComingDigests" WHERE "schoolId" = $1`, [w.school]);
+      await q(`INSERT INTO "ComingDigests" ("schoolId", day) SELECT $1, $2::date - n FROM unnest(ARRAY[200, 61, 60, 30]) AS n`, [w.school, w.today]);
+      await run(w);
+      const left = await q<{ ago: number }>(`SELECT ($2::date - day) AS ago FROM "ComingDigests" WHERE "schoolId" = $1 ORDER BY day`, [w.school, w.today]);
+      assert.deepEqual(left.map((row) => row.ago), [60, 30, 0]);
+    });
+
+    await check('(cm-i) two runs at once write one notice each person', async () => {
+      const { w, testIn } = await small('tva', 7006);
+      await run(w);
+      await nextDay(w);
+      await testIn(3);
+      // Both wait behind the school's lock, so that they are under way together.
+      await q('BEGIN');
+      await q(`SELECT pg_advisory_xact_lock(hashtextextended('coming-digest:' || $1::text, 0))`, [w.school]);
+      const both = Promise.all([run(w), run(w)]);
+      let waiting = 0;
+      for (let tries = 0; tries < 100 && waiting < 2; tries += 1) {
+        await new Promise((resolve) => setTimeout(resolve, 50));
+        waiting = Number((await q<{ n: string }>(`SELECT count(*) AS n FROM pg_locks WHERE locktype = 'advisory' AND NOT granted`))[0]!.n);
+      }
+      await q('COMMIT');
+      const written = (await both).sort((a, b) => a - b);
+      assert.equal(waiting, 2, 'both were waiting');
+      assert.equal(written[0], 0);
+      const told = await take(w);
+      assert.equal(told.length, written[1]);
+      assert.ok(told.length > 0 && new Set(told).size === told.length, `${told.length} notices`);
     });
 
     await check('(cm-f) a school of 1 000 pupils is run in under 2 seconds', async () => {

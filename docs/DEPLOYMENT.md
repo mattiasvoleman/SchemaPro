@@ -10024,7 +10024,9 @@ Section 630 of `scripts/test/rls-policies.sql` (the right, one pair at a time an
 
 ### 74.1 What it is
 
-At 17:00 in the school's own time, every day, a pupil whose *Kommande* list has changed for the coming fourteen days gets one notice (`COMING_DIGEST`), and so do their guardians unless the pupil has come of age. An item counts when it is new, gone, moved (day, or the clock of a booked exam) or struck, and its old or new date is today or one of the thirteen days after. A new title or text does not count, nor does a change of class. The notice says that something has changed and nothing of what.
+At 17:00 in the school's own time, every day, a pupil whose *Kommande* list has changed gets one notice (`COMING_DIGEST`), and so do their guardians unless the pupil has come of age. An item counts when it is new, gone, moved (day, or the clock of a booked exam) or struck, and its old or new date is today or one of the 55 days after: the eight weeks the list opens with (`DEFAULT_DAYS`, which a spec holds the migration to). A new title or text does not count, nor does a change of class. The notice says that something has changed and nothing of what.
+
+**Known limit:** what is put further ahead than eight weeks is not told, neither then nor when its date comes within eight weeks. It is in the list as usual.
 
 It is off until rektor or a full administrator turns it on (*Kommande*, at the bottom). The first run after that takes the picture and sends nothing, and turning it off drops the picture. A homework the school publishes a week's lessons with becomes new, and is told.
 
@@ -10044,7 +10046,7 @@ The family's list stays the truth. The summary does not follow the lessons a pup
 
 `20270425090000_kommandes_sammanfattning_ar_en_notistyp` adds the notice type. `20270425100000_kommandes_dagliga_sammanfattning` adds the column `ComingTaskSettings.dailyDigest` (false), the two tables, the job's two functions and a trigger on the settings that drops the picture when the school turns the summary on or off; it waits at most 30 s for `Schools` and `ComingTaskSettings` and changes nothing if they are not free. Run both **before** the pull request is merged: the new API reads the column, and without it the school's Kommande settings and the job fail. The API before it does not know the column or the type and keeps working.
 
-The job runs with the API (`COMING_DIGEST_BACKGROUND=off` stops it). It reads every coming item of the school once a day and writes one notice to each person told.
+The job runs with the API (`COMING_DIGEST_BACKGROUND=off` stops it). It reads every coming item of the school once a day and writes one notice to each person told. A school's rows of its runs (`ComingDigests`: a day and two counts) older than 60 days are removed by the next run.
 
 ### 74.4 Rollback
 
@@ -10052,5 +10054,5 @@ Turn it off per school, or set `COMING_DIGEST_BACKGROUND=off`. Reverting the dep
 
 ### 74.5 Tests
 
-Section 660 of `scripts/test/rls-policies.sql` (who reaches what, and the doors under every setting), `scripts/test/probe-kommande-sammanfattning.ts` (whom a run tells against whose own list differs, in random worlds, and the time for a large school), `src/coming/coming-digest.job.spec.ts`, `src/notifications/notification-plan.spec.ts`, and the web's and the app's tests of the card and the notice.
+Section 670 of `scripts/test/rls-policies.sql` (who reaches what, and the doors under every setting), `scripts/test/probe-kommande-sammanfattning.ts` (whom a run tells against whose own list differs, in random worlds, and the time for a large school), `src/coming/coming-digest.job.spec.ts`, `src/notifications/notification-plan.spec.ts`, and the web's and the app's tests of the card and the notice.
 

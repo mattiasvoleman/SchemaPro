@@ -17,8 +17,8 @@ export interface ComingDigestRow {
 
 export const COMING_DIGEST_SUBJECT = 'Coming up has changed / Kommande har ändrats';
 export const COMING_DIGEST_BODY = [
-  'Something in Coming up has been added, moved, called off or removed in the next two weeks. Log in to Rastra timetable to see more.',
-  'Något i Kommande har lagts till, flyttats, strukits eller tagits bort de närmaste två veckorna. Logga in i Rastra Schema för att se mer.',
+  'Something in Coming up has been added, moved, called off or removed. Log in to Rastra timetable to see more.',
+  'Något i Kommande har lagts till, flyttats, strukits eller tagits bort. Logga in i Rastra Schema för att se mer.',
 ].join('\n\n');
 
 /** One entry for the school's run: every recipient is told the same. */

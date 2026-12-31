@@ -266,7 +266,7 @@ describe("the daily summary of Kommande (COMING_DIGEST)", () => {
   const meta = { day: "2027-01-12" };
 
   it("says that something changed, and nothing of which child, subject or day", () => {
-    expect(say("sv", row("COMING_DIGEST", meta))).toBe("Något i Kommande har lagts till, flyttats, strukits eller tagits bort de närmaste två veckorna.");
+    expect(say("sv", row("COMING_DIGEST", meta))).toBe("Något i Kommande har lagts till, flyttats, strukits eller tagits bort.");
     expect(say("en", row("COMING_DIGEST", meta))).not.toMatch(/\d/);
     expect(say("en", row("COMING_DIGEST", meta))).toMatch(/Coming up/);
   });
