@@ -681,6 +681,7 @@
   "nav": {
     "overview": "Översikt",
     "dashboard": "Översikt",
+    "search": "Sök",
     "planning": "Planering",
     "setup": "Kom igång",
     "intake": "Vad kom in",
@@ -999,6 +1000,25 @@
         "hint": "En lärare kan inte sjukanmäla sig själv i appen: frånvaron läggs in av en administratör. Den slås på bland inställningarna under Lärarfrånvaro."
       }
     }
+  },
+  "search": {
+    "title": "Sök",
+    "subtitle": "Elever, personal, vårdnadshavare, klasser och salar",
+    "label": "Namn, klass eller sal",
+    "submit": "Sök",
+    "found": "{count, plural, one {# träff} other {# träffar}}.",
+    "none": "Inget hittades.",
+    "more": "Det finns fler träffar. Skriv fler ord för att begränsa.",
+    "failed": "Sökningen gick inte att göra",
+    "failedHint": "Försök igen.",
+    "groups": "Klasser och grupper",
+    "rooms": "Salar",
+    "people": "Personer",
+    "inactive": "Inaktiv",
+    "timetable": "Schema",
+    "guardians": "Vårdnadshavare",
+    "inPeople": "Visa i Personer",
+    "linkFor": "{link} för {name}"
   },
   "setup": {
     "title": "Kom igång",
