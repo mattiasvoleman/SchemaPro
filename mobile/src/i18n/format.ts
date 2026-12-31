@@ -70,6 +70,12 @@ export function formatDayHeading(date: string, locale: Locale): string {
   return `${WEEKDAYS[locale][weekdayIndex(date)]} ${day} ${MONTHS[locale][month - 1]}`;
 }
 
+/** "23 mars 2027" / "23 March 2027" — a calendar date with its year. */
+export function formatDate(date: string, locale: Locale): string {
+  const { year, month, day } = dateParts(date);
+  return `${day} ${MONTHS[locale][month - 1]} ${year}`;
+}
+
 /** "tisdag 23 mars 2027" — a calendar date in full, as a picker's day is read aloud. */
 export function formatFullDay(date: string, locale: Locale): string {
   return `${formatDayHeading(date, locale)} ${dateParts(date).year}`;
