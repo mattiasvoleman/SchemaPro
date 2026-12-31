@@ -9955,22 +9955,35 @@ Revert the code. The function may stay; `DROP FUNCTION app.lessons_without_atten
 
 Section 620 of `scripts/test/rls-policies.sql` (the definition and its rights, what is listed and what is not, who is answered), `src/attendance/attendance.service.spec.ts`, `src/today/today.service.spec.ts`, and the web's start page and Dagsplanering tests.
 
-## 70. Coming tests and homework, the staff's pages (U1, PR 2)
+## 71. Coming tests and homework, the staff's pages (U1, PR 2)
 
-### 70.1 What it is
+### 71.1 What it is
 
 The page *Kommande* for teachers (`/teacher/kommande`) and administrators (`/admin/kommande`), with the school's weekly limit on the latter, and the same form from a lesson's page and the klassbok. The form says when the schedule already has a laid exam for the group in the subject that day. A homework date is set on the lesson's page. Pupils and guardians have no page for it yet.
 
 The staff list asks which tasks the reader may change in one call (`app.coming_pairs_written`) where it asked once per group and subject.
 
-### 70.2 Migrate before merging
+### 71.2 The list of a large school, before and after
+
+The question the staff list puts to the database, which of its tasks the reader may change, was timed on a made-up large school (no production data): 60 classes, 20 subjects, 80 teachers, 1 200 posts and 64 800 coming lessons, 810 of them the asking teacher's. PostgreSQL 16, as the API's role with the teacher's claim, the earlier definition of the function beside the new one, the median of three runs on a busy developer machine, in a transaction that was rolled back.
+
+| Pairs of group and subject in the list | Before | After |
+| --- | --- | --- |
+| 20 | 311 ms | 30 ms |
+| 200 | 3.6 s | 30 ms |
+| 400 | 7.1 s | 32 ms |
+| 1 200 | 21 s | 34 ms |
+
+Both allowed the same pairs. One pair asked alone, as a write does through the policy, went from about 16 to 28 ms. This times that question and not the whole `GET /api/v1/coming`.
+
+### 71.3 Migrate before merging
 
 `20270422090000_kommande_skrivratten_i_ett_anrop`. Run it **before** the pull request is merged: the new API calls the new function. It only creates and replaces functions, locks no table and reads no row. The API before it keeps calling `app.writes_coming_task`, which now asks the new function and answers as before.
 
-### 70.3 Rollback
+### 71.4 Rollback
 
 Revert the deploy. The functions stay, and the older API calls `app.writes_coming_task` as it did.
 
-### 70.4 Tests
+### 71.5 Tests
 
 Section 630 of `scripts/test/rls-policies.sql` (the right, one pair at a time and all pairs at once), `src/coming/*.spec.ts`, `test/coming.e2e-spec.ts`, and the web's Kommande, lesson page and klassbok tests.
