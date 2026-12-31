@@ -61,7 +61,8 @@ export interface PublishedMaster {
   extraGroups: { studentGroupId: string }[];
   participants: { studentId: string }[];
   subject: { id: string; name: string };
-  studentGroup: { id: string; name: string };
+  /** `halfOfId` is read of the draft only (readDraftMasters), for pending-rows.ts: the class a half class is a half of. No snapshot, comparison or fingerprint reads it. */
+  studentGroup: { id: string; name: string; halfOfId?: string | null };
 }
 
 const asDay = (value: Date): string => value.toISOString().slice(0, 10);
@@ -297,7 +298,7 @@ export function readDraftMasters(tx: PrismaClient, academicYearId: string): Prom
       extraGroups: { select: { studentGroupId: true }, orderBy: { studentGroupId: 'asc' } },
       participants: { select: { studentId: true }, orderBy: { studentId: 'asc' } },
       subject: { select: { id: true, name: true } },
-      studentGroup: { select: { id: true, name: true } },
+      studentGroup: { select: { id: true, name: true, halfOfId: true } },
     },
     orderBy: { id: 'asc' },
   });
