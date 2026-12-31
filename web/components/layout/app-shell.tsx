@@ -242,7 +242,7 @@ export function AppShell({ role, sections, userName, email, schoolName, help, ch
       {/* print: the navigation and the header are the screen's, never the
           paper's (the uppdragsbeskrivning prints from inside main). */}
       <div className="flex min-h-screen min-w-0 flex-1 flex-col lg:pl-64 print:min-h-0 print:pl-0">
-        {/* top-row (globals.css): the space between and beside the buttons, which gives way before a button does. */}
+        {/* top-row (globals.css): the space between and beside the buttons takes at most a share of the window, so that the buttons are squeezed less. */}
         <header className="top-row sticky top-0 z-20 flex h-16 items-center border-b bg-background/80 backdrop-blur print:hidden">
           <Button
             ref={menuButtonRef}

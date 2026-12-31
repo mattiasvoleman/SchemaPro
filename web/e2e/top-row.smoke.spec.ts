@@ -60,10 +60,13 @@ for (const persona of Object.keys(START) as Persona[]) {
   }
 }
 
-// At the text size most have, and on wider screens, the row is as it was.
+// The space between and beside the buttons: as it was at the text size most have and on wider screens, and at most a share of a narrow window with large text.
 for (const [width, textSize, gap, padding] of [
   [320, "100%", "12px", "16px"],
+  [320, "200%", "12px", "16px"],
   [375, "100%", "12px", "16px"],
+  [639, "100%", "12px", "16px"],
+  [640, "100%", "12px", "24px"],
   [768, "100%", "12px", "24px"],
   [1280, "200%", "24px", "48px"],
 ] as const) {
