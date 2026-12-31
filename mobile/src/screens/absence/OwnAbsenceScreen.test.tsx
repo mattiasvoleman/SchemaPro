@@ -10,7 +10,7 @@
  * Under TZ=UTC.
  */
 import React from 'react';
-import { AccessibilityInfo, Alert, Platform } from 'react-native';
+import { AccessibilityInfo, Alert, Platform, ScrollView } from 'react-native';
 import TestRenderer, { act } from 'react-test-renderer';
 import { DateButton } from '../../components/DateButton';
 import { TimeButton } from '../../components/TimeButton';
@@ -20,14 +20,28 @@ import type { AbsenceReason, OwnAbsence } from '../../services/ownAbsence';
 let mockRole = 'TEACHER';
 let mockConnected = true;
 const mockNavigate = jest.fn();
+/** The tab the screen sits on: left and come back to, as the navigator does. */
+const mockTab = { leave: (): void => undefined, come: (): void => undefined };
 
 jest.mock('react-native-safe-area-context', () => require('react-native-safe-area-context/jest/mock').default);
 jest.mock('expo-router', () => ({
   useRouter: () => ({ navigate: mockNavigate }),
-  // As a focused tab: the effect runs on mount.
+  // As a focused tab: the effect runs on mount, and its cleanup on leaving.
   useFocusEffect: (effect: () => void | (() => void)) => {
     // eslint-disable-next-line @typescript-eslint/no-require-imports
-    require('react').useEffect(effect, [effect]);
+    require('react').useEffect(() => {
+      let cleanup = effect();
+      mockTab.leave = () => {
+        if (cleanup) cleanup();
+        cleanup = undefined;
+      };
+      mockTab.come = () => {
+        cleanup = effect();
+      };
+      return () => {
+        if (cleanup) cleanup();
+      };
+    }, [effect]);
   },
 }));
 jest.mock('../../context/AuthContext', () => ({
@@ -222,7 +236,33 @@ describe('the form', () => {
     });
     const tree = await render();
     await press(pressable(tree, SEND));
-    expect(hasText(tree, `${sv('absence.already', { period: PERIOD })} ${sv('absence.alreadyWithdraw')}`)).toBe(true);
+    expect(hasText(tree, `${sv('absence.already', { period: PERIOD })} ${sv('absence.alreadyBelow')} ${sv('absence.alreadyWithdraw')}`)).toBe(true);
+  });
+
+  it('does not say that a report is listed below when it is not, nor offer what cannot be done', async () => {
+    jest.mocked(sendReport).mockResolvedValue({
+      kind: 'ALREADY',
+      otherId: 'gone',
+      fields: { from: '2026-10-14', to: '2026-10-14', startTime: '05:00', endTime: '06:00' },
+    });
+    const tree = await render();
+    await press(pressable(tree, SEND));
+    const said = `${sv('absence.already', { period: 'onsdag 14 oktober 05:00–06:00' })} ${sv('absence.alreadyCall')}`;
+    expect(hasText(tree, said)).toBe(true);
+  });
+
+  it.each([
+    [{ kind: 'REGISTERED' }, 'Anmälan är registrerad: onsdag 14 oktober.'],
+    [{ kind: 'UNKNOWN' }, sv('absence.unknown')],
+    [{ kind: 'NOT_REGISTERED' }, sv('absence.notRegistered')],
+  ] as const)('keeps what it said when the read after sending fails (%j)', async (outcome, sentence) => {
+    jest.mocked(sendReport).mockResolvedValue(outcome);
+    const tree = await render();
+    jest.mocked(fetchSelfReport).mockRejectedValue(new Error('down'));
+    jest.mocked(fetchOwnAbsences).mockRejectedValue(new Error('down'));
+    await press(pressable(tree, SEND));
+    expect(hasText(tree, sentence)).toBe(true);
+    expect(hasText(tree, sv('absence.loadFailed'))).toBe(false);
   });
 
   it('tells iOS what it shows', async () => {
@@ -294,8 +334,8 @@ describe('the list', () => {
     const clock = tree.root.findAllByType(TimeButton).find((t) => t.props.label === sv('absence.endClock'))!;
     expect(clock.props.value).toBe('06:30');
     await press(pressable(tree, sv('absence.endConfirm')));
-    const [userId, id, at, decided] = jest.mocked(sendEnd).mock.calls[0]!;
-    expect([userId, id, decided]).toEqual(['u1', 'a1', 'absence.endHasDecisions']);
+    const [userId, ended, at, decided] = jest.mocked(sendEnd).mock.calls[0]!;
+    expect([userId, ended.id, decided]).toEqual(['u1', 'a1', 'absence.endHasDecisions']);
     // The asking, not the 06:30 the field shows.
     expect(at.getTime()).toBeGreaterThanOrEqual(NOW.getTime());
     expect(hasText(tree, sv('absence.ended'))).toBe(true);
@@ -333,5 +373,164 @@ describe('the list', () => {
     const tree = await render();
     await press(pressable(tree, '‹ Schema'));
     expect(mockNavigate).toHaveBeenCalledWith('/(app)/schedule');
+  });
+});
+
+/** Pulls the screen down, as a finger does. */
+async function refresh(tree: Tree): Promise<void> {
+  await act(async () => {
+    tree.root.findByType(ScrollView).props.refreshControl.props.onRefresh();
+  });
+  await settle();
+}
+
+const startClock = (tree: Tree): string => tree.root.findAllByType(TimeButton)[0]!.props.value as string;
+
+describe('the start of a part of a day', () => {
+  it.each([
+    ['2026-10-14T13:07:00.000Z', '13:05'],
+    ['2026-10-14T08:07:00.000Z', '08:05'],
+    ['2026-10-14T08:03:00.000Z', '08:00'],
+    ['2026-10-14T06:32:00.000Z', '08:00'],
+  ])('is at %s %s, and that is what is sent', async (now, clock) => {
+    jest.setSystemTime(new Date(now));
+    const tree = await render();
+    await press(pressable(tree, sv('absence.partDay')));
+    expect(startClock(tree)).toBe(clock);
+    await press(pressable(tree, SEND));
+    expect(sendReport).toHaveBeenCalledWith(expect.objectContaining({ startTime: clock, endTime: null }));
+  });
+
+  it('is the morning for a day that is not today, and is kept where it was chosen', async () => {
+    jest.setSystemTime(new Date('2026-10-14T13:07:00.000Z'));
+    const tree = await render();
+    await press(pressable(tree, sv('absence.partDay')));
+    await act(async () => tree.root.findAllByType(DateButton)[0]!.props.onChange('2026-10-15'));
+    expect(startClock(tree)).toBe('08:00');
+    await act(async () => tree.root.findAllByType(TimeButton)[0]!.props.onChange('10:00'));
+    await act(async () => tree.root.findAllByType(DateButton)[0]!.props.onChange('2026-10-14'));
+    expect(startClock(tree)).toBe('10:00');
+  });
+});
+
+describe('a read that does not get through', () => {
+  it('is said after a pull, and leaves the form and what it says', async () => {
+    jest.replaceProperty(Platform, 'OS', 'ios');
+    const told = jest.spyOn(AccessibilityInfo, 'announceForAccessibility').mockImplementation(() => undefined);
+    const tree = await render();
+    await press(pressable(tree, SEND));
+    jest.mocked(fetchSelfReport).mockRejectedValue(new Error('down'));
+    await refresh(tree);
+    expect(hasText(tree, sv('absence.refreshFailed'))).toBe(true);
+    expect(told).toHaveBeenCalledWith(sv('absence.refreshFailed'));
+    expect(hasText(tree, SEND)).toBe(true);
+    expect(hasText(tree, 'Anmälan är registrerad: onsdag 14 oktober.')).toBe(true);
+
+    jest.mocked(fetchSelfReport).mockResolvedValue(true);
+    await refresh(tree);
+    expect(hasText(tree, sv('absence.refreshFailed'))).toBe(false);
+  });
+
+  it('is read again when the network comes back', async () => {
+    mockConnected = false;
+    jest.mocked(fetchSelfReport).mockRejectedValue(new Error('down'));
+    const tree = await render();
+    expect(hasText(tree, sv('absence.loadOffline'))).toBe(true);
+    mockConnected = true;
+    jest.mocked(fetchSelfReport).mockResolvedValue(true);
+    await act(async () => tree.update(<OwnAbsenceScreen />));
+    await settle();
+    expect(hasText(tree, sv('absence.loadOffline'))).toBe(false);
+    expect(hasText(tree, SEND)).toBe(true);
+  });
+
+  it('never replaces a newer one with an older answer', async () => {
+    const tree = await render();
+    let late!: (value: OwnAbsence[]) => void;
+    jest.mocked(fetchOwnAbsences).mockReturnValueOnce(new Promise((resolve) => (late = resolve)));
+    await refresh(tree);
+    jest.mocked(fetchOwnAbsences).mockResolvedValue([absence()]);
+    await refresh(tree);
+    await act(async () => late([]));
+    await settle();
+    expect(hasText(tree, PERIOD)).toBe(true);
+  });
+});
+
+describe('leaving the screen', () => {
+  it('forgets what was said of the visit', async () => {
+    const tree = await render();
+    await press(pressable(tree, SEND));
+    await act(async () => mockTab.leave());
+    await act(async () => mockTab.come());
+    await settle();
+    expect(hasText(tree, 'Anmälan är registrerad: onsdag 14 oktober.')).toBe(false);
+  });
+
+  it('keeps what is answered while the screen is away, for the way back', async () => {
+    let answer!: (value: { kind: 'REGISTERED' }) => void;
+    jest.mocked(sendReport).mockReturnValue(new Promise((resolve) => (answer = resolve)));
+    const tree = await render();
+    await press(pressable(tree, SEND));
+    // While it is on its way the button shows a spinner and keeps its name.
+    const named = tree.root.findAll((n) => n.props.accessibilityLabel === SEND && typeof n.props.onPress === 'function');
+    expect(named.length).toBeGreaterThan(0);
+    await act(async () => mockTab.leave());
+    await act(async () => answer({ kind: 'REGISTERED' }));
+    await settle();
+    await act(async () => mockTab.come());
+    await settle();
+    expect(hasText(tree, 'Anmälan är registrerad: onsdag 14 oktober.')).toBe(true);
+  });
+});
+
+describe('a change of what is listed', () => {
+  beforeEach(() => jest.mocked(fetchOwnAbsences).mockResolvedValue([absence()]));
+
+  it('is not sent without a network', async () => {
+    const tree = await render();
+    await press(pressable(tree, sv('absence.end')));
+    mockConnected = false;
+    await act(async () => tree.update(<OwnAbsenceScreen />));
+    await press(pressable(tree, sv('absence.endConfirm')));
+    expect(sendEnd).not.toHaveBeenCalled();
+    expect(hasText(tree, sv('absence.changeOffline'))).toBe(true);
+  });
+
+  it('is sent once however many taps', async () => {
+    let answer!: (value: { kind: 'DONE' }) => void;
+    jest.mocked(sendEnd).mockReturnValue(new Promise((resolve) => (answer = resolve)));
+    const tree = await render();
+    await press(pressable(tree, sv('absence.end')));
+    const confirm = pressable(tree, sv('absence.endConfirm'));
+    await act(async () => {
+      confirm.props.onPress();
+      confirm.props.onPress();
+    });
+    expect(sendEnd).toHaveBeenCalledTimes(1);
+    await act(async () => answer({ kind: 'DONE' }));
+    await settle();
+  });
+
+  it('takes the time that already stands in the box as no change', async () => {
+    const tree = await render();
+    await press(pressable(tree, sv('absence.end')));
+    const clock = () => tree.root.findAllByType(TimeButton).find((t) => t.props.label === sv('absence.endClock'))!;
+    await act(async () => clock().props.onChange(clock().props.value));
+    await press(pressable(tree, sv('absence.endConfirm')));
+    expect(hasText(tree, sv('absence.endPast'))).toBe(false);
+    expect(jest.mocked(sendEnd).mock.calls[0]![2].getTime()).toBeGreaterThanOrEqual(NOW.getTime());
+  });
+
+  it('does not tell somebody to withdraw what can no longer be withdrawn', async () => {
+    jest.mocked(fetchOwnAbsences).mockResolvedValue([absence({ createdAt: '2026-10-13T06:00:00.000Z' })]);
+    jest.mocked(sendReport).mockResolvedValue({
+      kind: 'ALREADY',
+      otherId: 'a1',
+      fields: { from: '2026-10-14', to: '2026-10-16', startTime: null, endTime: null },
+    });
+    const tree = await render();
+    await press(pressable(tree, SEND));
+    expect(hasText(tree, `${sv('absence.already', { period: PERIOD })} ${sv('absence.alreadyBelow')} ${sv('absence.alreadyCall')}`)).toBe(true);
   });
 });
