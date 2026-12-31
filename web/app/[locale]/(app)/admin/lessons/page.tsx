@@ -1,6 +1,8 @@
 "use client";
 
-import { Suspense, lazy, useMemo, useState } from "react";
+import { Suspense, lazy, useEffect, useMemo, useRef, useState } from "react";
+import { useSearchParams } from "next/navigation";
+import { useQuery } from "@tanstack/react-query";
 import { useLocale, useTranslations } from "next-intl";
 import { toast } from "sonner";
 import type { DayMoveStop } from "@/lib/day-move";
@@ -49,6 +51,7 @@ import {
   TableHeader,
   TableRow,
 } from "@/components/ui/table";
+import { api } from "@/lib/api";
 import { apiErrorText } from "@/lib/api-error-text";
 
 /*
@@ -84,6 +87,24 @@ const lazyDayPlannerMove = () =>
   lazy(() => import("@/components/day-move/day-planner-move").then((module) => ({ default: module.DayPlannerMove })));
 let DayPlannerMove = lazyDayPlannerMove();
 
+/**
+ * What the address asks for (?date=YYYY-MM-DD&filter=unreported), handed up whenever it changes: the start page's link to the lessons without a register. A component of its
+ * own, because useSearchParams needs a Suspense boundary of its own to prerender, and the page must not wait for it.
+ */
+function DayOfAddress({ onDate, onUnreported }: { onDate: (date: string) => void; onUnreported: (on: boolean) => void }) {
+  const params = useSearchParams();
+  const date = params.get("date");
+  const filter = params.get("filter");
+  useEffect(() => {
+    // A day that exists: "2026-13-45" from a hand-typed address would make the arrows throw.
+    if (date && /^\d{4}-\d{2}-\d{2}$/.test(date) && !Number.isNaN(Date.parse(date))) onDate(date);
+  }, [date, onDate]);
+  useEffect(() => {
+    if (filter === "unreported") onUnreported(true);
+  }, [filter, onUnreported]);
+  return null;
+}
+
 export default function DayPlannerPage() {
   const t = useTranslations("dayPlanner");
   const tMove = useTranslations("lessonMoves");
@@ -99,7 +120,7 @@ export default function DayPlannerPage() {
   const tDay = useTranslations("dayMove");
   // The lesson being moved for its day, and whether back to where it stood.
   const [asking, setAsking] = useState<string | null>(null);
-  const [reinstating, setReinstating] = useState<{ lesson: DayLessonRow; stops: DayMoveStop[] } | null>(null);
+  const [reinstating, setReinstating] = useState<{ lesson: DayLessonRow; stops: DayMoveStop[]; teacherAway: boolean } | null>(null);
   const [dayMoving, setDayMoving] = useState<{ lesson: DayLessonRow; back: boolean } | null>(null);
   const locale = useLocale();
 
@@ -107,7 +128,25 @@ export default function DayPlannerPage() {
   // toISOString() still named yesterday.
   const [date, setDate] = useState(() => toDateString(new Date()));
   const lessonsQuery = useDayLessons(date);
-  const lessons = lessonsQuery.data;
+  // *Saknar närvaro*: only the lessons that have ended without a saved register. Which those are is the database's answer, the one the start page counts.
+  const [unreportedOnly, setUnreportedOnly] = useState(false);
+  // "Visa alla lektioner" takes itself away: the focus goes to the filter's button, not to the top of the document.
+  const filterButton = useRef<HTMLButtonElement>(null);
+  const showAll = () => {
+    setUnreportedOnly(false);
+    filterButton.current?.focus();
+  };
+  const unreported = useQuery({
+    // Under the day's lessons, so what an action does to them asks this again too.
+    queryKey: ["dayLessons", date, "unreported"],
+    queryFn: () => api.get<{ lessonIds: string[] }>(`/api/v1/attendance/missing?date=${date}`),
+    enabled: unreportedOnly,
+    // Asked again like the figure on the start page that links here: a register is saved by teachers, elsewhere.
+    staleTime: 0,
+    refetchOnWindowFocus: true,
+  });
+  const unreportedIds = new Set(unreported.data?.lessonIds ?? []);
+  const lessons = unreportedOnly ? lessonsQuery.data?.filter((lesson) => unreportedIds.has(lesson.id)) : lessonsQuery.data;
   const subjectsQuery = useSubjects();
   const groupsQuery = useGroups();
   const roomsQuery = useRooms();
@@ -243,9 +282,9 @@ export default function DayPlannerPage() {
     setAsking(lesson.id);
     try {
       // A module that cannot be fetched (gone after a new release) is a question that failed: the reinstatement goes ahead.
-      const stops = await import("@/lib/reinstate-clashes").then((module) => module.stopsBeforeReinstating(lesson.id)).catch(() => null);
-      if (stops && stops.length > 0) setReinstating({ lesson, stops });
-      else await writeReinstate(lesson.id, stops);
+      const asked = await import("@/lib/reinstate-clashes").then((module) => module.askBeforeReinstating(lesson.id)).catch(() => null);
+      if (asked && (asked.stops.length > 0 || asked.teacherAway)) setReinstating({ lesson, ...asked });
+      else await writeReinstate(lesson.id, asked?.stops ?? null);
     } finally {
       setAsking(null);
     }
@@ -280,6 +319,9 @@ export default function DayPlannerPage() {
   return (
     <Page>
       <PageHeader title={t("title")} subtitle={t("subtitle")} />
+      <Suspense fallback={null}>
+        <DayOfAddress onDate={setDate} onUnreported={setUnreportedOnly} />
+      </Suspense>
 
       {/*
         A day navigator: the date field carries a visible label like every
@@ -318,20 +360,40 @@ export default function DayPlannerPage() {
             {tCommon("today")}
           </Button>
         </div>
+        <Button ref={filterButton} variant={unreportedOnly ? "default" : "outline"} aria-pressed={unreportedOnly} onClick={() => setUnreportedOnly((on) => !on)}>
+          {t("unreportedFilter")}
+        </Button>
       </FilterBar>
 
       {lookupsFailed ? (
         <LoadError variant="inline" title={t("lookupsFailed")} hint={t("lookupsFailedHint")} />
       ) : null}
 
-      {lessonsQuery.isLoading ? (
+      {lessonsQuery.isLoading || (unreportedOnly && unreported.isPending) ? (
         <div aria-busy="true">
           <Skeleton className="h-64 w-full" />
         </div>
       ) : lessonsQuery.isError ? (
         <LoadError title={t("loadFailed")} hint={t("loadFailedHint")} headingLevel={2} />
+      ) : unreportedOnly && unreported.isError ? (
+        // Never the whole day under the filter's name, and never an empty list that reads as all reported.
+        <LoadError title={t("unreportedFailed")} hint={t("loadFailedHint")} headingLevel={2} />
       ) : !lessons || lessons.length === 0 ? (
-        <EmptyState icon={CalendarX2} title={t("emptyTitle")} description={t("emptyHint")} headingLevel={2} />
+        unreportedOnly ? (
+          <EmptyState
+            icon={CalendarX2}
+            title={t("unreportedEmptyTitle")}
+            description={t("unreportedEmptyHint")}
+            headingLevel={2}
+            action={
+              <Button variant="outline" onClick={showAll}>
+                {t("unreportedShowAll")}
+              </Button>
+            }
+          />
+        ) : (
+          <EmptyState icon={CalendarX2} title={t("emptyTitle")} description={t("emptyHint")} headingLevel={2} />
+        )
       ) : (
         <TableCard caption={t("tableCaption")}>
           <TableHeader>
@@ -494,6 +556,7 @@ export default function DayPlannerPage() {
               lesson={lessonName(reinstating.lesson)}
               day={new Intl.DateTimeFormat(locale, { timeZone, weekday: "short", day: "numeric", month: "short" }).format(new Date(reinstating.lesson.startsAt))}
               stops={reinstating.stops}
+              teacherAway={reinstating.teacherAway}
               loading={reinstate.isPending}
               onConfirm={() => void writeReinstate(reinstating.lesson.id, reinstating.stops)}
               onClose={() => setReinstating(null)}

@@ -240,9 +240,10 @@
     Överst på <span class="path">Översikt</span> står <span class="ui">I dag</span>:
     det som väntar, med antal och länk. Lektioner och rastvakter utan beslut
     räknas för i dag och för nästa dag med lektioner var för sig, och varje tal
-    öppnar vikarietavlan för sin dag. Därunder står ledighetsansökningar som väntar på
-    rektor, mentor eller vårdnadshavares samtycke, bokningar av salar och resurser som väntar på svar och,
-    för den som bjuder in, personer som inte är inbjudna. En rad utan något att
+    öppnar vikarietavlan för sin dag. Därunder står dagens lektioner som är slut
+    utan sparad närvaro (6.1), ledighetsansökningar som väntar på rektor, mentor
+    eller vårdnadshavares samtycke, bokningar av salar och resurser som väntar på
+    svar och, för den som bjuder in, personer som inte är inbjudna. En rad utan något att
     göra visas inte; väntar ingenting står det <em>Inget väntar i dag</em>. Kan
     ett tal inte hämtas står där ett streck, aldrig en nolla.
   </p>
@@ -11000,6 +11001,16 @@
     går på lektionen, deras vårdnadshavare och lektionens lärare får en notis,
     också när en inställd lektion återinsätts (6.10).
   </p>
+  <p>
+    Med <span class="ui">Saknar närvaro</span> visas bara den valda dagens
+    lektioner som är slut utan att närvaron har sparats. En lektion räknas när den har elever och
+    en lärare på plats; en inställd lektion räknas inte, och inte heller en
+    lektion vars lärare alla är frånvarande. Samma lektioner räknas på startsidan
+    under <span class="ui">I dag</span>, och länken där öppnar sidan med valet på.
+    För en dag vars närvaro kan ha gallrats (7.4) visas inga lektioner.
+    Listan säger vilka lärare som inte har sparat, och varje öppning skrivs därför
+    i skolans läslogg (7.4) som en läsning av de lärarnas anställning.
+  </p>
   <h4 id="aterinsatt-lektion">Återinsätta en inställd lektion</h4>
   <p>
     <span class="ui">Återinsätt</span> lägger tillbaka lektionen på den tid och
@@ -11007,9 +11018,12 @@
     Har salen, läraren, klassen eller en elev fått något annat då medan
     lektionen var inställd säger sidan därför det <em>innan</em> något skrivs,
     och du väljer <span class="ui">Återinsätt ändå</span> eller
-    <span class="ui">Avbryt</span>. Återinsättningen vägras aldrig för en krock:
+    <span class="ui">Avbryt</span>. Är lärarens frånvaro anmäld då säger sidan
+    också före återinsättningen att lektionen blir ett öppet pass, tills en
+    vikarie är satt. Återinsättningen vägras aldrig för en krock:
     hinner något komma emellan frågan och skrivningen, eller dröjer svaret mer än
-    fem sekunder, sägs det efteråt. Går det inte att se om något krockar säger
+    fem sekunder, sägs krocken efteråt. Lärarens frånvaro sägs inte då;
+    vikarietavlan visar det öppna passet. Går det inte att se om något krockar säger
     sidan det. Samma saker prövas som när en flytt stoppas (lärare, sal, klass,
     elever, bokning, lov och spärrar, marginalen, frånvarande vikarie och
     huvudmannens andra skola), men inte ramtid och lunch: lektionen låg där från

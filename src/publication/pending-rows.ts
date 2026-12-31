@@ -155,13 +155,25 @@ export function matchPendingRows(rows: readonly PendingRow[], masters: readonly 
     date: row.date,
   });
 
+  /**
+   * A row the publication may take, moved for its date to another day or time, while a lesson of the class still stands where it was moved FROM and that time is ahead: it is taken
+   * and laid again there, as any such row, and no lesson that happens to stand where it went adopts it. Adopted by the other half of a cut, whose weeks it had been moved into, it
+   * left the week it came from to get a new one beside it.
+   */
+  const laidAgainWhereItWas = (row: PendingRow): boolean => {
+    if (!mayBeTaken(row, now) || !row.movedFromDate || !row.movedFromStart || !row.movedFromEnd || row.movedFromStart <= now) return false;
+    const [start, end] = [row.movedFromStart.getTime(), row.movedFromEnd.getTime()];
+    if (start === row.startsAt.getTime() && end === row.endsAt.getTime()) return false;
+    return standingOn(row, false, row.movedFromDate, start, end).length > 0;
+  };
+
   const keptIds = new Set<string>();
   const rewriteIds = new Set<string>();
   const candidates = new Map<string, PublishedMaster[]>();
   const stands = new Map<string, string>();
   const viaNewTime = new Set<string>();
   for (const row of rows) {
-    const exact = onOldTime(row, true);
+    const exact = laidAgainWhereItWas(row) ? { found: [], date: row.date } : onOldTime(row, true);
     let chosen = exact;
     let isLoose = false;
     let second = false;

@@ -73093,6 +73093,102 @@ END $$;
 ROLLBACK;
 
 -- ---------------------------------------------------------------------------
+-- Section 620: *Saknar närvaro* (20270420090000). app.lessons_without_attendance is the one list the start page counts and Dagsplanering filters on. The rule is
+-- app.reporting_lessons' (section 346); here: what the function is and who may run it, which of the Rapporteringsgrad school's lessons it lists, for which date, and
+-- who it answers: every administrator of the chosen school, and nobody else.
+-- ---------------------------------------------------------------------------
+
+DO $$
+DECLARE
+  f record;
+  r text;
+BEGIN
+  SELECT p.provolatile, p.prosecdef, p.proconfig, pg_get_function_result(p.oid) AS result
+    INTO f FROM pg_proc p WHERE p.oid = to_regprocedure('app.lessons_without_attendance(date)');
+  PERFORM pg_temp.rg_expect('620 the definition', format('%s %s %s %s', f.provolatile, f.prosecdef, array_to_string(f.proconfig, ','), f.result),
+    's t search_path=public, pg_temp TABLE(lesson_id uuid)');
+  -- The API's role and no other: the PostgREST roles have no door to it.
+  FOREACH r IN ARRAY ARRAY['anon', 'authenticated', 'service_role'] LOOP
+    IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = r) THEN
+      PERFORM pg_temp.rg_expect('620 ' || r, has_function_privilege(r, 'app.lessons_without_attendance(date)', 'EXECUTE')::text, 'false');
+    END IF;
+  END LOOP;
+  PERFORM pg_temp.rg_expect('620 the API', has_function_privilege('app_authenticated', 'app.lessons_without_attendance(date)', 'EXECUTE')::text, 'true');
+END $$;
+
+-- The list the reader is given for a date: the ids, in order, one each.
+CREATE FUNCTION pg_temp.rg_missing(p_auth text, p_day date) RETURNS text LANGUAGE plpgsql AS $$
+DECLARE
+  seen text;
+BEGIN
+  PERFORM pg_temp.rg_as(p_auth);
+  SELECT coalesce(string_agg(m.lesson_id::text, ',' ORDER BY m.lesson_id), '') INTO seen FROM app.lessons_without_attendance(p_day) m;
+  RETURN seen;
+END $$;
+
+BEGIN;
+SELECT pg_temp.rg_as(pg_temp.rg_auth(1));
+DO $$
+DECLARE
+  school uuid := app.current_school_id();
+  t1 uuid := pg_temp.rg_id('rg-t1@example.invalid');
+  t2 uuid := pg_temp.rg_id('rg-t2@example.invalid');
+  d date := '2026-09-15';
+  today date := app.school_today();
+  open_one uuid;
+  open_both uuid;
+  open_substitute uuid;
+  open_unknown uuid;
+  over_today uuid;
+  running uuid;
+  wanted text;
+  who record;
+BEGIN
+  open_one := pg_temp.rg_lesson(d, 8, ARRAY[t1]);                                                   -- ended, nothing saved
+  open_both := pg_temp.rg_lesson(d, 9, ARRAY[t1, t2]);                                              -- two teachers: once
+  open_substitute := pg_temp.rg_lesson(d, 10, ARRAY[t2], '{}', 'SCHEDULED', ARRAY['SUBSTITUTE']);   -- a substitute's
+  open_unknown := pg_temp.rg_lesson(d, 11, ARRAY[t1], ARRAY['UNKNOWN']);                            -- UNKNOWN is no register
+  PERFORM pg_temp.rg_lesson(d, 12, ARRAY[t1], ARRAY['PRESENT']);                                    -- saved
+  PERFORM pg_temp.rg_lesson(d, 13, ARRAY[t1], '{}', 'CANCELLED', NULL, 'MANUAL');                   -- cancelled
+  PERFORM pg_temp.rg_lesson(d, 14, '{}');                                                           -- no teacher to save it
+  PERFORM pg_temp.rg_lesson(d, 15, ARRAY[t1], '{}', 'SCHEDULED', NULL, NULL, 'RG7B');               -- nobody to mark
+  PERFORM pg_temp.rg_absent(t1, '2026-09-15 16:00', '2026-09-15 17:00');
+  PERFORM pg_temp.rg_lesson(d, 16, ARRAY[t1]);                                                      -- its teacher away, and nobody instead
+
+  -- Today: a lesson that is over is listed, one that is still running is not. The times are set from now(), so no hour of the run decides.
+  over_today := pg_temp.rg_lesson(today, 1, ARRAY[t1]);
+  UPDATE "CalendarLessons" SET "startsAt" = now() - interval '70 minutes', "endsAt" = now() - interval '20 minutes' WHERE id = over_today;
+  running := pg_temp.rg_lesson(today, 2, ARRAY[t2]);
+  UPDATE "CalendarLessons" SET "startsAt" = now() - interval '10 minutes', "endsAt" = now() + interval '40 minutes' WHERE id = running;
+
+  SELECT string_agg(i::text, ',' ORDER BY i) INTO wanted FROM unnest(ARRAY[open_one, open_both, open_substitute, open_unknown]) i;
+  -- Every administrator, the läsare too: who reads is not decided by an area.
+  FOR who IN SELECT * FROM (VALUES ('full', 1), ('rektor', 2), ('expedition', 3), ('schemaläggare', 4), ('läsare', 5)) v(name, n) LOOP
+    PERFORM pg_temp.rg_expect('620 ' || who.name, pg_temp.rg_missing(pg_temp.rg_auth(who.n), d), wanted);
+  END LOOP;
+  PERFORM pg_temp.rg_expect('620 today, over', pg_temp.rg_missing(pg_temp.rg_auth(1), today), over_today::text);
+  PERFORM pg_temp.rg_expect('620 another date', pg_temp.rg_missing(pg_temp.rg_auth(1), d + 1), '');
+  PERFORM pg_temp.rg_expect('620 the day before', pg_temp.rg_missing(pg_temp.rg_auth(1), d - 1), '');
+  PERFORM pg_temp.rg_expect('620 no date', pg_temp.rg_missing(pg_temp.rg_auth(1), NULL), '');
+
+  -- A teacher of the lessons, a teacher who has left, a pupil, a guardian, the other school's administrator, an unknown login: none is told anything.
+  FOR who IN SELECT * FROM (VALUES ('T1', 6), ('a teacher who has left', 9), ('a pupil', 11), ('a guardian', 21), ('the other school', 31), ('unknown', 99)) v(name, n) LOOP
+    PERFORM pg_temp.rg_expect('620 ' || who.name, pg_temp.rg_missing(pg_temp.rg_auth(who.n), d), '');
+  END LOOP;
+  PERFORM set_config('request.jwt.claims', '', true);
+  PERFORM pg_temp.rg_expect('620 no login', (SELECT count(*)::text FROM app.lessons_without_attendance(d)), '0');
+
+  -- Gallringen: once the school has chosen to purge attendance, a day before the cutoff lists nothing, and today is as before.
+  PERFORM pg_temp.rg_as(pg_temp.rg_auth(1));
+  INSERT INTO "RetentionDecisions" ("schoolId", "dataType", decision, months, reference)
+  VALUES (school, 'ATTENDANCE', 'PURGE_AFTER', 1, '620');
+  PERFORM pg_temp.rg_expect('620 a day gallringen has reached', pg_temp.rg_missing(pg_temp.rg_auth(1), d), '');
+  PERFORM pg_temp.rg_expect('620 today after the decision', pg_temp.rg_missing(pg_temp.rg_auth(1), today), over_today::text);
+  RAISE NOTICE 'ut 620: the lessons without a register: ids only, the chosen school''s administrators, by the reporting rate''s rule';
+END $$;
+ROLLBACK;
+
+-- ---------------------------------------------------------------------------
 -- Section 630: Kommande (20270419090000): who reads a task and who writes it.
 --
 -- In the matrix school, on a year of its own that the section rolls back:
