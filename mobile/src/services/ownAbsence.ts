@@ -1,6 +1,9 @@
 import { ApiError, apiRequest } from './api';
+import { withinTime } from './answerLimit';
 import { formatDayHeading, localDate, shiftDate } from '../i18n/format';
 import type { Locale, MessageKey } from '../i18n';
+
+export { ANSWER_WITHIN_MS } from './answerLimit';
 
 /**
  * The signed-in teacher's own absence (Jag är sjuk), through the gateway: the
@@ -57,34 +60,7 @@ export interface SickReport extends AbsenceFields {
 export const MAX_ABSENCE_DAYS = 186;
 /** A teacher may withdraw an absence this long after reporting it, if nothing is decided on it. */
 const WITHDRAW_WINDOW_MS = 60 * 60_000;
-/** How long a request waits for its answer before the list is asked instead. */
-export const ANSWER_WITHIN_MS = 15_000;
-
 const PATH = '/api/v1/teacher-absences';
-
-/**
- * A request with a time limit of its own (the gateway client has none). The limit covers the whole call, the bearer's
- * read with it: a signal that is aborted before the fetch starts keeps the request from leaving at all.
- */
-function withinTime<T>(send: (signal: AbortSignal) => Promise<T>): Promise<T> {
-  const controller = new AbortController();
-  return new Promise<T>((resolve, reject) => {
-    const timer = setTimeout(() => {
-      controller.abort();
-      reject(new Error('No answer in time.'));
-    }, ANSWER_WITHIN_MS);
-    send(controller.signal).then(
-      (value) => {
-        clearTimeout(timer);
-        resolve(value);
-      },
-      (error: unknown) => {
-        clearTimeout(timer);
-        reject(error instanceof Error ? error : new Error('Request failed.'));
-      },
-    );
-  });
-}
 
 /** Whether the school lets a teacher report their own absence (off unless it says so). */
 export async function fetchSelfReport(): Promise<boolean> {
