@@ -51,7 +51,7 @@ export function GuardianAttendanceCard() {
   };
 
   return (
-    <SectionCard id="guardian-attendance" title={t("title")} description={t("body")}>
+    <SectionCard id="guardian-attendance" title={t("title")} description={t("body")} descriptionClassName="hyphens-auto break-words">
       {settings.isLoading ? (
         <div aria-busy="true">
           <Skeleton className="h-24 w-full" />

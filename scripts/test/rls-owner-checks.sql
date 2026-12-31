@@ -10381,6 +10381,8 @@ ROLLBACK;
 --   * a mark is shown wherever it is; a lesson nobody marked only when it was the child's, has ended, had a teacher to mark it, and no other mark
 --     on a held lesson covers its time; a cancelled lesson never;
 --   * a report says whether it covers the lesson's time; nothing before the school's retention is read;
+--   * a teaching group's unmarked lessons only from what proves the pupil was in it, and a class's lessons in a replaced subject only where
+--     nothing near says the replacing group (9);
 --   * PostgREST's roles and the service role run neither function.
 -- ---------------------------------------------------------------------------
 BEGIN;
@@ -10661,6 +10663,225 @@ BEGIN
   PERFORM pg_temp.ut_expect('660o unreported to the staff alone',
     (SELECT string_agg(v, ' ' ORDER BY v COLLATE "C") FROM (SELECT unnest(today_says) EXCEPT SELECT unnest(guardian_says)) s(v)),
     'moved overlap sv-class underdone');
+  RAISE NOTICE 'ut 660o: % checks', current_setting('ut.checks');
+END $$;
+-- 9. Which lessons are the pupil's, one rule at a time: each case a pupil with a class of their own, in a school of its own.
+CREATE FUNCTION pg_temp.o660_group(p_school uuid, p_year uuid, p_name text, p_kind text, p_replaces uuid DEFAULT NULL, p_half uuid DEFAULT NULL)
+RETURNS uuid LANGUAGE sql AS $f$
+  INSERT INTO "StudentGroups" ("schoolId", "academicYearId", name, kind, "replacesSubjectId", "halfOfId", "updatedAt")
+  VALUES (p_school, p_year, p_name, p_kind::"StudentGroupKind", p_replaces, p_half, now()) RETURNING id
+$f$;
+CREATE FUNCTION pg_temp.o660_at(p_back int, p_clock time) RETURNS timestamptz LANGUAGE sql AS $f$
+  SELECT ((now() AT TIME ZONE 'Europe/Stockholm')::date - p_back + p_clock) AT TIME ZONE 'Europe/Stockholm'
+$f$;
+-- A lesson p_back days ago at p_clock, its class or group and any extra one; marked PRESENT for p_marked, naming p_named.
+CREATE FUNCTION pg_temp.o660_case(p_label text, p_school uuid, p_subject uuid, p_teacher uuid, p_group uuid, p_back int, p_clock time,
+                                  p_marked uuid DEFAULT NULL, p_extra uuid DEFAULT NULL, p_named uuid DEFAULT NULL) RETURNS void LANGUAGE plpgsql AS $f$
+DECLARE
+  made uuid;
+BEGIN
+  made := pg_temp.o660_lesson(p_label, p_school, p_subject, p_group, p_teacher, (now() AT TIME ZONE 'Europe/Stockholm')::date - p_back, pg_temp.o660_at(p_back, p_clock));
+  IF p_extra IS NOT NULL THEN
+    INSERT INTO "CalendarLessonGroups" ("schoolId", "calendarLessonId", "studentGroupId") VALUES (p_school, made, p_extra);
+  END IF;
+  IF p_named IS NOT NULL THEN
+    INSERT INTO "CalendarLessonStudents" ("schoolId", "calendarLessonId", "studentId") VALUES (p_school, made, p_named);
+  END IF;
+  IF p_marked IS NOT NULL THEN
+    INSERT INTO "AttendanceRecords" ("schoolId", "calendarLessonId", "studentId", status, "updatedAt") VALUES (p_school, made, p_marked, 'PRESENT', now());
+  END IF;
+END $f$;
+DO $$
+DECLARE
+  c uuid; year uuid; ma uuid; sv uuid; teacher uuid; resting uuid; guardian uuid; made uuid; ongoing timestamptz := now() - interval '10 minutes';
+  gsub uuid := gen_random_uuid();
+  today date := (now() AT TIME ZONE 'Europe/Stockholm')::date;
+  who text;
+  pupils jsonb := '{}'::jsonb;
+  classes jsonb := '{}'::jsonb;
+  p uuid; k uuid; other uuid; x uuid; y uuid; r uuid; h uuid;
+BEGIN
+  PERFORM set_config('request.jwt.claims', '', true);
+  INSERT INTO "Schools" (name, slug, "updatedAt") VALUES ('RLS 660 C', 'rls-660-c', now()) RETURNING id INTO c;
+  INSERT INTO "AcademicYears" ("schoolId", name, "startDate", "endDate", "isActive", "updatedAt") VALUES (c, 'o660c', today - 200, today + 100, true, now()) RETURNING id INTO year;
+  INSERT INTO "Subjects" ("schoolId", name, code, "updatedAt") VALUES (c, 'o660 matematik', 'O660MA', now()) RETURNING id INTO ma;
+  INSERT INTO "Subjects" ("schoolId", name, code, "updatedAt") VALUES (c, 'o660 svenska', 'O660SV', now()) RETURNING id INTO sv;
+  INSERT INTO "Users" ("schoolId", email, "firstName", "lastName", role, "authId", "isActive", "updatedAt")
+  VALUES (c, 'rls-660c-teacher@example.invalid', 'O', 'teacher', 'TEACHER', gen_random_uuid(), true, now()) RETURNING id INTO teacher;
+  INSERT INTO "Users" ("schoolId", email, "firstName", "lastName", role, "authId", "isActive", "updatedAt")
+  VALUES (c, 'rls-660c-resting@example.invalid', 'O', 'resting', 'TEACHER', gen_random_uuid(), true, now()) RETURNING id INTO resting;
+  INSERT INTO "Users" ("schoolId", email, "firstName", "lastName", role, "authId", "isActive", "updatedAt")
+  VALUES (c, 'rls-660c-guardian@example.invalid', 'O', 'guardian', 'GUARDIAN', gsub, true, now()) RETURNING id INTO guardian;
+  -- One pupil and one class for each case. The class history is the database's to write; its guard stands aside for this planting.
+  ALTER TABLE "StudentEnrollments" DISABLE TRIGGER "StudentEnrollments_written_by_trigger";
+  FOREACH who IN ARRAY ARRAY['joint', 'named', 'shared', 'proof', 'left', 'extra', 'change', 'away', 'joins', 'leaves', 'half', 'withdrawn', 'ongoing'] LOOP
+    INSERT INTO "Users" ("schoolId", email, "firstName", "lastName", role, "authId", "isActive", "updatedAt")
+    VALUES (c, 'rls-660c-' || who || '@example.invalid', 'O', who, 'STUDENT', gen_random_uuid(), true, now()) RETURNING id INTO p;
+    k := pg_temp.o660_group(c, year, 'o660c ' || who, 'CLASS');
+    pupils := pupils || jsonb_build_object(who, p);
+    classes := classes || jsonb_build_object(who, k);
+    INSERT INTO "GuardianStudents" ("schoolId", "guardianId", "studentId") VALUES (c, guardian, p);
+    -- A half of a class takes only pupils whose home the class is; the history that writes is replaced by the planted one.
+    IF who = 'half' THEN
+      UPDATE "Users" SET "studentGroupId" = k WHERE id = p;
+      DELETE FROM "StudentEnrollments" WHERE "studentId" = p;
+    END IF;
+    INSERT INTO "StudentEnrollments" ("schoolId", "studentId", "academicYearId", "studentGroupId", "validFrom", "validTo", "updatedAt")
+    VALUES (c, p, year, k, today - 100, CASE WHEN who = 'change' THEN today - 15 END, now());
+  END LOOP;
+
+  -- A lesson of the class's with a teaching group beside it, marked before the pupil joined the group.
+  p := pupils ->> 'joint'; k := classes ->> 'joint';
+  x := pg_temp.o660_group(c, year, 'o660c joint-f', 'TEACHING_GROUP');
+  INSERT INTO "StudentGroupMembers" ("schoolId", "studentGroupId", "studentId", "createdAt") VALUES (c, x, p, now() - interval '5 days');
+  PERFORM pg_temp.o660_case('a-joint', c, ma, teacher, k, 30, '16:00', p, x);
+  PERFORM pg_temp.o660_case('a-old', c, ma, teacher, x, 20, '16:00');
+  PERFORM pg_temp.o660_case('a-new', c, ma, teacher, x, 3, '16:00');
+
+  -- A visit to a teaching group for a day, the pupil named on it, before they joined.
+  p := pupils ->> 'named';
+  x := pg_temp.o660_group(c, year, 'o660c named-f', 'TEACHING_GROUP');
+  INSERT INTO "StudentGroupMembers" ("schoolId", "studentGroupId", "studentId", "createdAt") VALUES (c, x, p, now() - interval '5 days');
+  PERFORM pg_temp.o660_case('b-visit', c, ma, teacher, x, 30, '16:10', p, NULL, p);
+  PERFORM pg_temp.o660_case('b-old', c, ma, teacher, x, 20, '16:10');
+  PERFORM pg_temp.o660_case('b-new', c, ma, teacher, x, 3, '16:10');
+
+  -- Two teaching groups on one lesson: a mark there proves neither of the one the pupil has been in long nor of the one they joined.
+  p := pupils ->> 'shared';
+  x := pg_temp.o660_group(c, year, 'o660c shared-x', 'TEACHING_GROUP');
+  y := pg_temp.o660_group(c, year, 'o660c shared-y', 'TEACHING_GROUP');
+  INSERT INTO "StudentGroupMembers" ("schoolId", "studentGroupId", "studentId", "createdAt")
+  VALUES (c, x, p, now() - interval '50 days'), (c, y, p, now() - interval '5 days');
+  PERFORM pg_temp.o660_case('c-x', c, ma, teacher, x, 40, '16:20');
+  PERFORM pg_temp.o660_case('c-shared', c, ma, teacher, x, 30, '16:20', p, y);
+  PERFORM pg_temp.o660_case('c-y', c, ma, teacher, y, 20, '16:20');
+
+  -- A mark in the group itself reaches back before the member row's day.
+  p := pupils ->> 'proof';
+  x := pg_temp.o660_group(c, year, 'o660c proof-f', 'TEACHING_GROUP');
+  INSERT INTO "StudentGroupMembers" ("schoolId", "studentGroupId", "studentId", "createdAt") VALUES (c, x, p, now() - interval '5 days');
+  PERFORM pg_temp.o660_case('d-before', c, ma, teacher, x, 40, '16:30');
+  PERFORM pg_temp.o660_case('d-mark', c, ma, teacher, x, 30, '16:30', p);
+  PERFORM pg_temp.o660_case('d-after', c, ma, teacher, x, 20, '16:30');
+
+  -- A group the pupil has left: from the first proof to the last, a lesson of another class's with the group beside it too.
+  p := pupils ->> 'left';
+  x := pg_temp.o660_group(c, year, 'o660c left-f', 'TEACHING_GROUP');
+  other := pg_temp.o660_group(c, year, 'o660c left-other', 'CLASS');
+  PERFORM pg_temp.o660_case('e-before', c, ma, teacher, x, 70, '16:40');
+  PERFORM pg_temp.o660_case('e-first', c, ma, teacher, x, 60, '16:40', p);
+  PERFORM pg_temp.o660_case('e-mid', c, ma, teacher, x, 45, '16:40');
+  PERFORM pg_temp.o660_case('e-joint', c, ma, teacher, other, 44, '16:40', NULL, x);
+  PERFORM pg_temp.o660_case('e-last', c, ma, teacher, x, 30, '16:40', p);
+  PERFORM pg_temp.o660_case('e-sameday', c, ma, teacher, x, 30, '17:40');
+  PERFORM pg_temp.o660_case('e-after', c, ma, teacher, x, 20, '16:40');
+
+  -- An extra group puts the pupil on another class's lesson: their class, and their teaching group.
+  p := pupils ->> 'extra'; k := classes ->> 'extra';
+  x := pg_temp.o660_group(c, year, 'o660c extra-f', 'TEACHING_GROUP');
+  other := pg_temp.o660_group(c, year, 'o660c extra-other', 'CLASS');
+  INSERT INTO "StudentGroupMembers" ("schoolId", "studentGroupId", "studentId", "createdAt") VALUES (c, x, p, now() - interval '50 days');
+  PERFORM pg_temp.o660_case('f-class', c, ma, teacher, other, 10, '16:50', NULL, k);
+  PERFORM pg_temp.o660_case('f-group', c, ma, teacher, other, 9, '16:50', NULL, x);
+  PERFORM pg_temp.o660_case('f-none', c, ma, teacher, other, 8, '16:50');
+
+  -- The day of a change of class is the new class's.
+  p := pupils ->> 'change'; k := classes ->> 'change';
+  other := pg_temp.o660_group(c, year, 'o660c change-new', 'CLASS');
+  INSERT INTO "StudentEnrollments" ("schoolId", "studentId", "academicYearId", "studentGroupId", "validFrom", "updatedAt")
+  VALUES (c, p, year, other, today - 15, now());
+  PERFORM pg_temp.o660_case('g-old-before', c, ma, teacher, k, 16, '18:00');
+  PERFORM pg_temp.o660_case('g-new-before', c, ma, teacher, other, 16, '18:10');
+  PERFORM pg_temp.o660_case('g-old-day', c, ma, teacher, k, 15, '18:20');
+  PERFORM pg_temp.o660_case('g-new-day', c, ma, teacher, other, 15, '18:30');
+
+  -- Deactivated for three weeks and back.
+  p := pupils ->> 'away'; k := classes ->> 'away';
+  INSERT INTO "UserDeactivations" ("schoolId", "userId", "startsAt", "endsAt") VALUES (c, p, pg_temp.o660_at(40, '00:00'), pg_temp.o660_at(20, '00:00'));
+  PERFORM pg_temp.o660_case('h-before', c, ma, teacher, k, 50, '17:00');
+  PERFORM pg_temp.o660_case('h-away', c, ma, teacher, k, 30, '17:00');
+  PERFORM pg_temp.o660_case('h-after', c, ma, teacher, k, 10, '17:00');
+
+  -- Joined a replacing group, whose rows were written twenty days ago.
+  p := pupils ->> 'joins'; k := classes ->> 'joins';
+  r := pg_temp.o660_group(c, year, 'o660c joins-sva', 'TEACHING_GROUP', sv);
+  INSERT INTO "StudentGroupMembers" ("schoolId", "studentGroupId", "studentId", "createdAt") VALUES (c, r, p, now() - interval '20 days');
+  PERFORM pg_temp.o660_case('i-c1', c, sv, teacher, k, 50, '17:10', p);
+  PERFORM pg_temp.o660_case('i-c2', c, sv, teacher, k, 40, '17:10');
+  PERFORM pg_temp.o660_case('i-c3', c, sv, teacher, k, 30, '17:10', p);
+  PERFORM pg_temp.o660_case('i-c4', c, sv, teacher, k, 25, '17:10');
+  PERFORM pg_temp.o660_case('i-c5', c, sv, teacher, k, 10, '17:10');
+  PERFORM pg_temp.o660_case('i-named', c, sv, teacher, k, 9, '17:10', NULL, NULL, p);
+  PERFORM pg_temp.o660_case('i-group', c, sv, teacher, r, 8, '17:10');
+  PERFORM pg_temp.o660_case('i-joint', c, sv, teacher, k, 7, '17:10', NULL, r);
+  PERFORM pg_temp.o660_case('i-ma', c, ma, teacher, k, 6, '17:10');
+  -- A mark on a lesson of the class's since they joined changes nothing: today's membership holds for every day from its row's.
+  PERFORM pg_temp.o660_case('i-c6', c, sv, teacher, k, 15, '17:10', p);
+  PERFORM pg_temp.o660_case('i-c7', c, sv, teacher, k, 12, '17:10');
+
+  -- Left a replacing group: its marks are its proof, the class's marks since are the class's.
+  p := pupils ->> 'leaves'; k := classes ->> 'leaves';
+  r := pg_temp.o660_group(c, year, 'o660c leaves-sva', 'TEACHING_GROUP', sv);
+  PERFORM pg_temp.o660_case('j-r1', c, sv, teacher, r, 60, '17:20', p);
+  PERFORM pg_temp.o660_case('j-c0', c, sv, teacher, k, 55, '17:20');
+  PERFORM pg_temp.o660_case('j-rmid', c, sv, teacher, r, 50, '17:20');
+  PERFORM pg_temp.o660_case('j-k0', c, sv, teacher, k, 46, '17:20', p);
+  PERFORM pg_temp.o660_case('j-r2', c, sv, teacher, r, 45, '17:20', p);
+  -- The day of a proof counts, at another time than the proof's own lesson.
+  PERFORM pg_temp.o660_case('j-same', c, sv, teacher, k, 45, '15:00');
+  PERFORM pg_temp.o660_case('j-joint', c, sv, teacher, k, 42, '17:20', NULL, r);
+  PERFORM pg_temp.o660_case('j-c1', c, sv, teacher, k, 40, '17:20');
+  PERFORM pg_temp.o660_case('j-c2', c, sv, teacher, k, 35, '17:20', p);
+  PERFORM pg_temp.o660_case('j-c3', c, sv, teacher, k, 30, '17:20');
+  PERFORM pg_temp.o660_case('j-c4', c, sv, teacher, k, 25, '17:20', p);
+  PERFORM pg_temp.o660_case('j-c5', c, sv, teacher, k, 10, '17:20');
+
+  -- A mark in a half of the class is the class's.
+  p := pupils ->> 'half'; k := classes ->> 'half';
+  h := pg_temp.o660_group(c, year, 'o660c half-1', 'TEACHING_GROUP', NULL, k);
+  r := pg_temp.o660_group(c, year, 'o660c half-sva', 'TEACHING_GROUP', sv);
+  INSERT INTO "StudentGroupMembers" ("schoolId", "studentGroupId", "studentId", "createdAt")
+  VALUES (c, h, p, now() - interval '100 days'), (c, r, p, now() - interval '20 days');
+  PERFORM pg_temp.o660_case('k-early', c, sv, teacher, k, 50, '17:30');
+  PERFORM pg_temp.o660_case('k-half', c, sv, teacher, h, 40, '17:30', p);
+  PERFORM pg_temp.o660_case('k-late', c, sv, teacher, k, 30, '17:30');
+
+  -- A teacher's absence that was withdrawn hides nothing.
+  k := classes ->> 'withdrawn';
+  INSERT INTO "TeacherAbsences" ("schoolId", "userId", "startsAt", "endsAt", status, "withdrawnAt", "updatedAt")
+  VALUES (c, resting, pg_temp.o660_at(11, '00:00'), pg_temp.o660_at(9, '00:00'), 'WITHDRAWN', now(), now());
+  PERFORM pg_temp.o660_case('l-lesson', c, ma, resting, k, 10, '17:50');
+
+  -- A lesson that has started and not ended is not yet unreported.
+  k := classes ->> 'ongoing';
+  PERFORM pg_temp.o660_case('m-done', c, ma, teacher, k, 5, '17:55');
+  made := pg_temp.o660_lesson('m-now', c, ma, k, teacher, today, ongoing);
+  ALTER TABLE "StudentEnrollments" ENABLE TRIGGER "StudentEnrollments_written_by_trigger";
+
+  INSERT INTO "GuardianAttendanceSettings" ("schoolId", shares, "updatedAt") VALUES (c, true, now());
+  SET LOCAL ROLE app_authenticated;
+  PERFORM set_config('request.jwt.claims', json_build_object('sub', gsub)::text, true);
+  FOR who, x IN
+    SELECT v.who, (pupils ->> v.who)::uuid FROM (VALUES ('joint'), ('named'), ('shared'), ('proof'), ('left'), ('extra'), ('change'), ('away'),
+                                                        ('joins'), ('leaves'), ('half'), ('withdrawn'), ('ongoing')) AS v(who)
+  LOOP
+    PERFORM pg_temp.ut_expect('660o rule ' || who, pg_temp.o660_seen(x, today - 100, today), CASE who
+      WHEN 'joint' THEN 'a-joint:PRESENT:- a-new:-:-'
+      WHEN 'named' THEN 'b-visit:PRESENT:- b-new:-:-'
+      WHEN 'shared' THEN 'c-x:-:- c-shared:PRESENT:-'
+      WHEN 'proof' THEN 'd-mark:PRESENT:- d-after:-:-'
+      WHEN 'left' THEN 'e-first:PRESENT:- e-mid:-:- e-joint:-:- e-last:PRESENT:- e-sameday:-:-'
+      WHEN 'extra' THEN 'f-class:-:- f-group:-:-'
+      WHEN 'change' THEN 'g-old-before:-:- g-new-day:-:-'
+      WHEN 'away' THEN 'h-before:-:- h-after:-:-'
+      WHEN 'joins' THEN 'i-c1:PRESENT:- i-c2:-:- i-c3:PRESENT:- i-c6:PRESENT:- i-named:-:- i-group:-:- i-joint:-:- i-ma:-:-'
+      WHEN 'leaves' THEN 'j-r1:PRESENT:- j-rmid:-:- j-k0:PRESENT:- j-r2:PRESENT:- j-joint:-:- j-c2:PRESENT:- j-c3:-:- j-c4:PRESENT:- j-c5:-:-'
+      WHEN 'half' THEN 'k-early:-:- k-half:PRESENT:-'
+      WHEN 'withdrawn' THEN 'l-lesson:-:-'
+      WHEN 'ongoing' THEN 'm-done:-:-'
+    END);
+  END LOOP;
+  RESET ROLE;
   RAISE NOTICE 'ut 660o: % checks', current_setting('ut.checks');
 END $$;
 ROLLBACK;

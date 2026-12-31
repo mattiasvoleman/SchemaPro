@@ -9,13 +9,21 @@
 --   app.guardian_attendance_window()                 for a guardian: is the switch on, and from which day are the marks kept
 --   app.guardian_child_attendance(pupil, from, to)   the rows; it asks the role, the link, the age, the switch and the retention itself
 --
--- WHICH LESSONS. A mark of the pupil's is shown wherever it is. A lesson without one is the pupil's when it has ended, was held
--- (SCHEDULED or COMPLETED, with a teacher who was not away over it) and the pupil was expected: named on it, in a class of theirs on
--- that day ("StudentEnrollments"), or in a teaching group of theirs. A teaching group has no history, and its member rows are written
--- anew every time the members are saved, so its lessons count from the day the member row was written or from the pupil's first mark
--- in the group, whichever is earlier: a lesson before the pupil joined is never said to be theirs. The day's move and the replacing
--- groups (20261211090000) take the pupil off a lesson as they do in the family's week, and so does a mark of theirs on another lesson
--- at the same time.
+-- WHICH LESSONS. A mark of the pupil's is shown wherever it is. A lesson without one is shown only where something says it was the pupil's:
+-- an unsure lesson is left out, since a lesson wrongly read as not reported is worse than one that is missing. It has ended, was held
+-- (SCHEDULED or COMPLETED, with a teacher who was not away over it), the pupil was not deactivated then, and they were expected: named on it,
+-- in a class of theirs on that day ("StudentEnrollments"), or in a teaching group of theirs.
+--
+-- A teaching group has no history, and its member rows are written anew every time the members are saved. A mark is proof of a group only
+-- where the lesson was the pupil's through nothing else: not named on it, their class of that day not on it, no other teaching group of
+-- theirs on it. A group they are in counts from the day the member row was written or from the first proof, whichever is earlier: an earlier
+-- lesson of the group's is left out until a proof reaches back. A group they are not in counts from the first proof to the last.
+--
+-- A replacing group (20261211090000) takes the pupil off the class's lessons in its subject where the nearest proof of the group or mark on
+-- a class lesson, on either side of the day, is the group's; a side with neither says nothing. Today's membership is the group's from the
+-- member row's day. So a pupil who has left a replacing group without one mark in it gets the class's lessons of that time listed.
+--
+-- The day's move takes the pupil off a lesson as in the family's week, and so does a mark of theirs on another lesson at the same time.
 --
 -- HOW LONG BACK. Never before the cutoff of the shortest period the school has ever chosen for attendance: a day before it may have
 -- lost its marks, and would read as a day nobody reported (app.lessons_without_attendance, 20270420090000).
@@ -101,7 +109,11 @@ RETURNS TABLE (day date, starts_at timestamptz, ends_at timestamptz, subject tex
 LANGUAGE sql STABLE SECURITY DEFINER SET search_path = "public", "pg_temp" AS $$
   -- One row when this caller may read this pupil now, none otherwise; everything below hangs on it.
   WITH asked AS MATERIALIZED (
-    SELECT w.school, s."timezone" AS tz, GREATEST(p_from, w.kept_from) AS from_day
+    SELECT w.school, s."timezone" AS tz, GREATEST(p_from, w.kept_from) AS from_day,
+           -- Where the läsår of the asked days begins. A group belongs to a läsår: nothing marked before then says anything about them.
+           LEAST(GREATEST(p_from, w.kept_from),
+                 (SELECT min(y."startDate") FROM "AcademicYears" y
+                   WHERE y."schoolId" = w.school AND y."startDate" <= p_to AND y."endDate" >= GREATEST(p_from, w.kept_from))) AS marks_from
       FROM (SELECT app.current_school_id() AS school, k.kept_from
               FROM app.guardian_attendance_window() k
              WHERE k.shares) w
@@ -109,35 +121,71 @@ LANGUAGE sql STABLE SECURITY DEFINER SET search_path = "public", "pg_temp" AS $$
      WHERE p_student = ANY (app.current_guardian_child_ids())
        AND NOT app.pupil_has_come_of_age(p_student, w.school)
   ),
-  -- Every mark of the pupil's, whatever its day: the first one in a teaching group says since when the group's lessons were theirs.
+  -- The pupil's marks of that läsår: they are shown, and they are what says whose lessons were theirs.
   marks AS MATERIALIZED (
-    SELECT l."id", a."status", l."status" AS lesson, l."studentGroupId" AS g, l."date", l."startsAt", l."endsAt"
+    SELECT l."id", a."status", l."status" AS lesson, l."studentGroupId" AS g, l."subjectId" AS subject_id, l."date", l."startsAt", l."endsAt"
       FROM asked
       JOIN "AttendanceRecords" a ON a."studentId" = p_student AND a."schoolId" = asked.school AND a."status" <> 'UNKNOWN'
-      JOIN "CalendarLessons" l ON l."id" = a."calendarLessonId" AND l."schoolId" = asked.school
-  ),
-  member AS MATERIALIZED (
-    SELECT m."studentGroupId" AS g,
-           LEAST((m."createdAt" AT TIME ZONE asked.tz)::date,
-                 (SELECT min(k."date") FROM marks k
-                   WHERE k.g = m."studentGroupId"
-                      OR EXISTS (SELECT 1 FROM "CalendarLessonGroups" x
-                                  WHERE x."calendarLessonId" = k."id" AND x."studentGroupId" = m."studentGroupId"))) AS since
-      FROM asked
-      JOIN "StudentGroupMembers" m ON m."studentId" = p_student AND m."schoolId" = asked.school
-  ),
-  -- Each group that was the pupil's, with its days: the classes by their history, the teaching groups from `since`.
-  periods AS (
-    SELECT e."studentGroupId" AS g, e."validFrom" AS since, e."validTo" AS until
-      FROM asked
-      JOIN "StudentEnrollments" e ON e."studentId" = p_student AND e."schoolId" = asked.school AND e."studentGroupId" IS NOT NULL
-    UNION ALL
-    SELECT member.g, member.since, NULL::date FROM member
+      JOIN "CalendarLessons" l ON l."id" = a."calendarLessonId" AND l."schoolId" = asked.school AND l."date" >= asked.marks_from
   ),
   named AS MATERIALIZED (
     SELECT n."calendarLessonId" AS id
       FROM asked
       JOIN "CalendarLessonStudents" n ON n."studentId" = p_student AND n."schoolId" = asked.school
+  ),
+  -- The teaching groups the pupil is in today, with the day each member row was written.
+  member AS MATERIALIZED (
+    SELECT m."studentGroupId" AS g, (m."createdAt" AT TIME ZONE asked.tz)::date AS written
+      FROM asked
+      JOIN "StudentGroupMembers" m ON m."studentId" = p_student AND m."schoolId" = asked.school
+  ),
+  -- Every group of every marked lesson: its own and the extra ones.
+  carried AS MATERIALIZED (
+    SELECT marks."id", marks."date", marks.g FROM marks
+    UNION
+    SELECT marks."id", marks."date", x."studentGroupId" FROM marks JOIN "CalendarLessonGroups" x ON x."calendarLessonId" = marks."id"
+  ),
+  -- The marked lessons that carried the pupil's class of that day.
+  classed AS MATERIALIZED (
+    SELECT DISTINCT carried."id"
+      FROM asked
+      JOIN carried ON true
+      JOIN "StudentEnrollments" e
+        ON e."studentId" = p_student AND e."schoolId" = asked.school AND e."studentGroupId" = carried.g
+       AND e."validFrom" <= carried."date" AND (e."validTo" IS NULL OR carried."date" < e."validTo")
+  ),
+  -- A mark is proof that a group's lesson was the pupil's only when the lesson was theirs through nothing else: they are not named on it, it
+  -- did not carry their class of that day, nor another teaching group of theirs.
+  proof AS MATERIALIZED (
+    SELECT c.g, c."date"
+      FROM carried c
+     WHERE c."id" NOT IN (SELECT named.id FROM named)
+       AND c."id" NOT IN (SELECT classed."id" FROM classed)
+       AND NOT EXISTS (SELECT 1 FROM carried o JOIN member ON member.g = o.g WHERE o."id" = c."id" AND o.g <> c.g)
+  ),
+  -- The teaching groups that were the pupil's, with their days. Nothing keeps a history of who was in one, and its member rows are written
+  -- anew every time the members are saved. One the pupil is in today: from the day the row was written, or from the first proof if that is
+  -- earlier. One they are not in: from the first proof to the last.
+  taught AS MATERIALIZED (
+    SELECT member.g, LEAST(member.written, min(proof."date")) AS since, NULL::date AS until
+      FROM member
+      LEFT JOIN proof ON proof.g = member.g
+     GROUP BY member.g, member.written
+    UNION ALL
+    SELECT sg."id", min(proof."date"), max(proof."date") + 1
+      FROM asked
+      JOIN proof ON true
+      JOIN "StudentGroups" sg ON sg."id" = proof.g AND sg."schoolId" = asked.school AND sg."kind" = 'TEACHING_GROUP'
+     WHERE sg."id" NOT IN (SELECT member.g FROM member)
+     GROUP BY sg."id"
+  ),
+  -- Each group that was the pupil's, with its days: the classes by their history, the teaching groups as above.
+  periods AS (
+    SELECT e."studentGroupId" AS g, e."validFrom" AS since, e."validTo" AS until
+      FROM asked
+      JOIN "StudentEnrollments" e ON e."studentId" = p_student AND e."schoolId" = asked.school AND e."studentGroupId" IS NOT NULL
+    UNION ALL
+    SELECT taught.g, taught.since, taught.until FROM taught
   ),
   expected AS (
     SELECT l."id"
@@ -157,12 +205,37 @@ LANGUAGE sql STABLE SECURITY DEFINER SET search_path = "public", "pg_temp" AS $$
     UNION
     SELECT named.id FROM named
   ),
-  replacing AS MATERIALIZED (
-    SELECT g."id", g."replacesSubjectId" AS subject, g."academicYearId" AS year
+  -- The replacing groups that were the pupil's (20261211090000), with the subject each takes over and its läsår.
+  swapped AS MATERIALIZED (
+    SELECT sg."id" AS g, sg."replacesSubjectId" AS subject_id, sg."academicYearId" AS year
       FROM asked
-      JOIN "StudentGroupMembers" m ON m."studentId" = p_student AND m."schoolId" = asked.school
-      JOIN "StudentGroups" g ON g."id" = m."studentGroupId" AND g."schoolId" = asked.school
-     WHERE g."replacesSubjectId" IS NOT NULL
+      JOIN taught ON true
+      JOIN "StudentGroups" sg ON sg."id" = taught.g AND sg."schoolId" = asked.school
+     WHERE sg."replacesSubjectId" IS NOT NULL
+  ),
+  -- For each such subject, the days that say whether the pupil read it in the replacing group or with the class: a proof in the replacing
+  -- group, today's membership from its row's day and onward, a mark on a lesson of the class's.
+  sides AS MATERIALIZED (
+    SELECT swapped.subject_id, swapped.year, proof."date" AS seen_on, true AS replacing, false AS onward
+      FROM swapped
+      JOIN proof ON proof.g = swapped.g
+    UNION ALL
+    SELECT swapped.subject_id, swapped.year, member.written, true, true
+      FROM swapped
+      JOIN member ON member.g = swapped.g
+    UNION ALL
+    SELECT w.subject_id, w.year, marks."date", false, false
+      FROM (SELECT DISTINCT subject_id, year FROM swapped) w
+      JOIN marks ON marks.subject_id = w.subject_id
+      JOIN "StudentGroups" og ON og."id" = marks.g AND og."academicYearId" = w.year
+     WHERE marks."id" NOT IN (SELECT named.id FROM named)
+       AND (marks."id" IN (SELECT classed."id" FROM classed)
+            OR (og."halfOfId" IS NOT NULL AND og."id" IN (SELECT member.g FROM member)))
+       -- ... that no teaching group of theirs beside the class was on, the replacing one included.
+       AND NOT EXISTS (SELECT 1 FROM carried c
+                         JOIN taught ON taught.g = c.g
+                         JOIN "StudentGroups" tg ON tg."id" = c.g AND tg."kind" = 'TEACHING_GROUP' AND tg."halfOfId" IS NULL
+                        WHERE c."id" = marks."id")
   ),
   -- The lessons nobody marked the pupil on, and that nobody else answers for.
   unmarked AS (
@@ -172,6 +245,10 @@ LANGUAGE sql STABLE SECURITY DEFINER SET search_path = "public", "pg_temp" AS $$
       JOIN "CalendarLessons" l ON l."id" = ANY (ARRAY(SELECT e."id" FROM expected e)) AND l."schoolId" = asked.school
      WHERE l."date" BETWEEN asked.from_day AND p_to
        AND l."endsAt" <= now()
+       -- Not while the pupil was deactivated: one who left and came back was not expected in between.
+       AND NOT EXISTS (SELECT 1 FROM "UserDeactivations" pd
+                        WHERE pd."userId" = p_student AND pd."schoolId" = asked.school AND pd."startsAt" < l."endsAt"
+                          AND (pd."endsAt" IS NULL OR l."endsAt" < pd."endsAt"))
        AND NOT EXISTS (SELECT 1 FROM "LessonPupilMoves" v
                         WHERE v."fromLessonId" = l."id" AND v."studentId" = p_student AND v."schoolId" = asked.school)
        AND EXISTS (
@@ -187,19 +264,36 @@ LANGUAGE sql STABLE SECURITY DEFINER SET search_path = "public", "pg_temp" AS $$
        -- A mark on a lesson that was not held says nothing about where the pupil was at that time.
        AND NOT EXISTS (SELECT 1 FROM marks k
                         WHERE k.lesson IN ('SCHEDULED', 'COMPLETED') AND k."startsAt" < l."endsAt" AND l."startsAt" < k."endsAt")
-       -- The replacing groups, as app.calendar_feed_pupil_lessons has them.
+       -- A replacing group takes the pupil off the class's lessons in its subject, as app.calendar_feed_pupil_lessons has it. With no history
+       -- of who was in one, the nearest day that says something on each side of the lesson's decides (the lesson's own day counts to both):
+       -- if either says the replacing group, the lesson is not said to be theirs.
        AND (
              l."id" IN (SELECT named.id FROM named)
-          OR NOT EXISTS (SELECT 1 FROM replacing r
-                           JOIN "StudentGroups" og ON og."id" = l."studentGroupId"
-                          WHERE r.subject = l."subjectId" AND r.year = og."academicYearId")
-          OR EXISTS (SELECT 1 FROM replacing r
-                       JOIN "StudentGroups" og ON og."id" = l."studentGroupId"
-                       JOIN "CalendarLessonGroups" x ON x."calendarLessonId" = l."id" AND x."studentGroupId" = r."id"
-                      WHERE r.subject = l."subjectId" AND r.year = og."academicYearId")
+          -- No replacing group of theirs takes over this subject: nothing to weigh.
+          OR l."subjectId" NOT IN (SELECT swapped.subject_id FROM swapped)
+          OR NOT EXISTS (
+               SELECT 1
+                 FROM "StudentGroups" og
+                CROSS JOIN LATERAL (
+                  SELECT bool_or(sides.onward AND sides.seen_on <= l."date") AS member_then,
+                         max(sides.seen_on) FILTER (WHERE sides.replacing AND sides.seen_on <= l."date") AS group_before,
+                         max(sides.seen_on) FILTER (WHERE NOT sides.replacing AND sides.seen_on <= l."date") AS class_before,
+                         min(sides.seen_on) FILTER (WHERE sides.replacing AND sides.seen_on >= l."date") AS group_after,
+                         min(sides.seen_on) FILTER (WHERE NOT sides.replacing AND sides.seen_on >= l."date") AS class_after
+                    FROM sides
+                   WHERE sides.subject_id = l."subjectId" AND sides.year = og."academicYearId"
+                ) nearest
+               WHERE og."id" = l."studentGroupId"
+                 AND (nearest.member_then
+                      OR nearest.group_before >= coalesce(nearest.class_before, nearest.group_before)
+                      OR nearest.group_after <= coalesce(nearest.class_after, nearest.group_after)))
           OR EXISTS (SELECT 1 FROM "StudentGroups" og
-                      WHERE og."id" = l."studentGroupId" AND og."kind" = 'TEACHING_GROUP' AND og."halfOfId" IS NULL
-                        AND og."id" IN (SELECT member.g FROM member))
+                       JOIN "CalendarLessonGroups" x ON x."calendarLessonId" = l."id"
+                       JOIN swapped ON swapped.g = x."studentGroupId" AND swapped.subject_id = l."subjectId" AND swapped.year = og."academicYearId"
+                      WHERE og."id" = l."studentGroupId")
+          OR EXISTS (SELECT 1 FROM "StudentGroups" og
+                       JOIN taught ON taught.g = og."id" AND taught.since <= l."date" AND (taught.until IS NULL OR l."date" < taught.until)
+                      WHERE og."id" = l."studentGroupId" AND og."kind" = 'TEACHING_GROUP' AND og."halfOfId" IS NULL)
        )
   )
   SELECT l."date", l."startsAt", l."endsAt", su."name"::text, k."status"::text,

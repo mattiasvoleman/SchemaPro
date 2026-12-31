@@ -14820,14 +14820,14 @@
     },
     "empty": {
       "title": "Inga lektioner att visa",
-      "body": "Här syns lektionerna för {name} när de har hållits."
+      "body": "Här syns lektionerna för {name} när de är slut."
     },
     "year": "Läsåret {year}: {from} – {to}",
     "retention": "Det som är äldre än {date} visas inte. Skolan har bestämt hur länge närvaro sparas.",
     "knownNote": "Här visas de lektioner vi vet hörde till barnet. Äldre lektioner i en undervisningsgrupp kan saknas, och räknas då inte.",
     "lateNote": "Sena ankomster räknas inte i minuterna här. Skolan kan räkna dem.",
     "wrongNote": "Stämmer något inte, kontakta skolan. Det skolan rättar syns här.",
-    "lessons": "Visa lektionerna",
+    "lessons": "Visa lektionerna i {month}",
     "sums": {
       "excused": "Giltig frånvaro",
       "unexcused": "Ogiltig frånvaro",
@@ -14862,7 +14862,7 @@
     "notShown": "Visas inte",
     "changed": "Senast ändrat {when}.",
     "wholeYear": "Det gäller hela läsåret, också dagarna före att det slås på.",
-    "unreportedSeen": "Vårdnadshavare ser också lektioner som ingen har rapporterat.",
+    "unreportedSeen": "Vårdnadshavare ser också lektioner som ingen har rapporterat, och lektioner där närvaron är sparad utan deras barn.",
     "ofAgeNote": "En elev utan datumet Myndig från räknas som omyndig, och elevens närvaro visas för vårdnadshavaren.",
     "lastWeek": "{count, plural, =0 {Alla avslutade lektioner de senaste sju dagarna har närvaro.} one {# avslutad lektion de senaste sju dagarna har ingen närvaro.} other {# avslutade lektioner de senaste sju dagarna har ingen närvaro.}}",
     "show": "Visa för vårdnadshavare",

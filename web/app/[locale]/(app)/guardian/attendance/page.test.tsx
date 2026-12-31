@@ -163,6 +163,9 @@ describe("the guardian's attendance page", () => {
     expect(month("Oktober 2026").querySelector("details")).toHaveProperty("open", true);
     expect(september.querySelector("details")).toHaveProperty("open", false);
     expect(month("Augusti 2026").querySelector("details")).toBeNull();
+    // Each month's toggle says which month it unfolds.
+    expect(month("Oktober 2026").querySelector("summary")).toHaveTextContent("Visa lektionerna i oktober 2026");
+    expect(september.querySelector("summary")).toHaveTextContent("Visa lektionerna i september 2026");
   });
 
   it("asks for one child at a time, offers no child who has left, and keeps nothing of one child under another", async () => {
@@ -177,6 +180,38 @@ describe("the guardian's attendance page", () => {
     expect(screen.getByText("Kontakta skolan om du vill veta hur det har sett ut för Bo.")).toBeInTheDocument();
     expect(screen.queryByRole("region", { name: "Oktober 2026" })).toBeNull();
     expect(asked()).toEqual([ALVA, BO].map((id) => `/api/v1/family/attendance?studentId=${id}`));
+  });
+
+  it("shows nothing of the child before while the next child's answer is on its way", async () => {
+    const user = userEvent.setup();
+    let answer: (view: ChildAttendance) => void = () => {};
+    state.answers[BO] = new Promise<ChildAttendance>((resolve) => {
+      answer = resolve;
+    });
+    renderPage();
+    await screen.findByRole("region", { name: "Oktober 2026" });
+    await user.click(screen.getByRole("button", { name: "Bo" }));
+    expect(screen.queryByRole("region", { name: "Oktober 2026" })).toBeNull();
+    expect(screen.queryByText(/Läsåret 2026\/2027/)).toBeNull();
+    await act(async () => answer({ state: "NOT_SHARED" }));
+    expect(await screen.findByRole("heading", { name: "Skolan visar inte närvaron här" })).toBeInTheDocument();
+  });
+
+  it("does not carry a month unfolded for one child over to another", async () => {
+    const user = userEvent.setup();
+    state.answers = { [ALVA]: shared(), [BO]: shared() };
+    renderPage();
+    await screen.findByRole("region", { name: "Oktober 2026" });
+    const child = (name: string) => screen.getByRole("button", { name });
+    const september = () => month("September 2026").querySelector("details")!;
+    // Both children's answers are held, so that going between them draws at once.
+    await user.click(child("Bo"));
+    await screen.findByRole("region", { name: "September 2026" });
+    await user.click(child("Alva"));
+    await user.click(september().querySelector("summary")!);
+    expect(september().open).toBe(true);
+    await user.click(child("Bo"));
+    expect(september().open).toBe(false);
   });
 
   it("says that a child of age is of age, earlier days included", async () => {

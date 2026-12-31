@@ -97,7 +97,8 @@ describe('GuardianAttendanceService', () => {
         .mockResolvedValueOnce(null)
         .mockResolvedValueOnce({ name: '2026/27', startDate: day('2026-08-17'), endDate: day('2027-06-11') });
       const view = await service.child(CHILD, guardian);
-      expect(tx.academicYear.findFirst.mock.calls[1]![0]).toMatchObject({ where: { endDate: { lt: day('2027-07-01') } } });
+      // Of the läsår that have ended, the one that ended last.
+      expect(tx.academicYear.findFirst.mock.calls[1]![0]).toMatchObject({ where: { endDate: { lt: day('2027-07-01') } }, orderBy: [{ endDate: 'desc' }, { id: 'asc' }] });
       expect(view).toMatchObject({ from: '2026-08-17', to: '2027-06-11' });
     });
 

@@ -14820,14 +14820,14 @@
     },
     "empty": {
       "title": "No lessons to show",
-      "body": "The lessons of {name} appear here once they have been held."
+      "body": "The lessons of {name} appear here once they have ended."
     },
     "year": "School year {year}: {from} – {to}",
     "retention": "Nothing older than {date} is shown. The school has decided how long attendance is kept.",
     "knownNote": "This shows the lessons we know were your child's. Older lessons in a teaching group may be missing, and are then not counted.",
     "lateNote": "Late arrivals are not counted in the minutes here. The school may count them.",
     "wrongNote": "If something is wrong, contact the school. What the school corrects shows here.",
-    "lessons": "Show the lessons",
+    "lessons": "Show the lessons of {month}",
     "sums": {
       "excused": "Excused absence",
       "unexcused": "Unexcused absence",
@@ -14862,7 +14862,7 @@
     "notShown": "Not shown",
     "changed": "Last changed {when}.",
     "wholeYear": "It covers the whole school year, also the days before it is switched on.",
-    "unreportedSeen": "Guardians also see lessons nobody has reported.",
+    "unreportedSeen": "Guardians also see lessons nobody has reported, and lessons where attendance was saved without their child.",
     "ofAgeNote": "A pupil with no Of age from date counts as not of age, and the pupil's attendance is shown to the guardian.",
     "lastWeek": "{count, plural, =0 {Every lesson that ended in the last seven days has attendance.} one {# lesson that ended in the last seven days has no attendance.} other {# lessons that ended in the last seven days have no attendance.}}",
     "show": "Show to guardians",

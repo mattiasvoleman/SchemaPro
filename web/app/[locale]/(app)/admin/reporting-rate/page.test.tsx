@@ -459,7 +459,7 @@ describe("Rapporteringsgrad, the card for what guardians see", () => {
   const card = () => screen.getByRole("region", { name: "Vårdnadshavarnas insyn i närvaron" });
   const facts = [
     "Det gäller hela läsåret, också dagarna före att det slås på.",
-    "Vårdnadshavare ser också lektioner som ingen har rapporterat.",
+    "Vårdnadshavare ser också lektioner som ingen har rapporterat, och lektioner där närvaron är sparad utan deras barn.",
     "En elev utan datumet Myndig från räknas som omyndig, och elevens närvaro visas för vårdnadshavaren.",
     "3 avslutade lektioner de senaste sju dagarna har ingen närvaro.",
   ];

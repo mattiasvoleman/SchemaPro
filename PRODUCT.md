@@ -191,7 +191,7 @@ Added since 2026-10-11:
 
 *Families and pupils*
 - `src/family`: Guardian links, the family's published week (Mina barn), sick reports, and leave requests that the school decides; guardian, pupil of age, mentor and administrator. [A 6.7, 6.23; L 4.4; V 3, 4, 5]
-- `src/guardian-attendance`: Närvaro för vårdnadshavare: a school that turns it on shows a guardian the lessons of a child who is not of age, with what was marked and which have no mark. [A 6.13; V 6]
+- `src/guardian-attendance`: Närvaro för vårdnadshavare: a school that turns it on shows a guardian the lessons of a child who is not of age, with what was marked and which have no mark. [A 6.13; V 3.3]
 - `src/ack`: Kvittens: a teacher or administrator asks a guardian to confirm a message, sees who confirmed and when, and one reminder goes out. [A 6.16; L 4.8; V 6.4]
 - `src/checklists`: Checklistor: instruction proofs (which pupils have been instructed) and consent lists, with the consent asked of guardians through Kvittens. Teacher and administrator. [A 6.20; L 4.10, 4.11]
 - `src/notifications`: Notiser: each person's inbox, e-mail and push preferences, device registration, and delivery of mail and push that survives a restart. All roles. [A 6.10; L 6; V 6, 6.1]

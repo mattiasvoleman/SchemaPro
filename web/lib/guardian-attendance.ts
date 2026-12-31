@@ -75,7 +75,12 @@ const capitalised = (text: string, locale: string): string => text.charAt(0).toL
 
 /** "Oktober 2026", of YYYY-MM. */
 export function monthName(locale: string, month: string): string {
-  return capitalised(new Intl.DateTimeFormat(locale, { month: "long", year: "numeric", timeZone: "UTC" }).format(noon(`${month}-01`)), locale);
+  return capitalised(monthInText(locale, month), locale);
+}
+
+/** "oktober 2026", as it stands inside a sentence. */
+export function monthInText(locale: string, month: string): string {
+  return new Intl.DateTimeFormat(locale, { month: "long", year: "numeric", timeZone: "UTC" }).format(noon(`${month}-01`));
 }
 
 /** "Måndag 12 oktober", of YYYY-MM-DD. */

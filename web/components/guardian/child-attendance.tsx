@@ -15,6 +15,7 @@ import {
   dayName,
   fullDate,
   hasAbsence,
+  monthInText,
   monthName,
   type AttendanceLesson,
   type AttendanceMark,
@@ -60,8 +61,10 @@ function LessonRow({ lesson }: { lesson: AttendanceLesson }) {
   const t = useTranslations("childAttendance");
   return (
     <li className="flex flex-wrap gap-x-3 gap-y-1 rounded-md border px-3 py-2 text-sm">
-      <span className="w-24 shrink-0 tabular-nums text-muted-foreground">
-        {lesson.start}–{lesson.end}
+      {/* A column while the row has room for one. At double text size on a phone the column is wider than the row, so the row bounds it and the time breaks after the dash. */}
+      <span className="min-w-[min(6rem,100%)] max-w-full tabular-nums text-muted-foreground">
+        {lesson.start}–<wbr />
+        {lesson.end}
       </span>
       <span className="min-w-0 flex-1 basis-32 [overflow-wrap:anywhere]">{lesson.subject}</span>
       <span className="flex flex-wrap items-center gap-1.5">
@@ -96,7 +99,7 @@ function MonthCard({ month, open }: { month: AttendanceMonth; open: boolean }) {
       <Basis month={month} />
       {month.days.length > 0 ? (
         <details open={open} className="group">
-          <summary className="cursor-pointer text-sm font-medium">{t("lessons", { month: name })}</summary>
+          <summary className="cursor-pointer text-sm font-medium">{t("lessons", { month: monthInText(locale, month.month) })}</summary>
           <div className="mt-2 space-y-3">
             {month.days.map((day) => (
               <section key={day.date} aria-label={dayName(locale, day.date)} className="space-y-1.5">
