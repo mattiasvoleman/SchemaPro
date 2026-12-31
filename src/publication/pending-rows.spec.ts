@@ -344,6 +344,13 @@ describe('a planned pass moved for its date follows its lesson (E9, "Ett flyttat
     return { adopt: decision.adopt.map((item) => [item.masterLessonId, item.date]), removed: decision.remove.length };
   };
 
+  it('goes before a cancelled pass moved into the same time, where neither has a lesson left where it came from', () => {
+    const moved = (date: string) => ({ movedFromDate: date, movedFromStart: at(date), movedFromEnd: at(date, 9) });
+    const cancelled = pass({ calendarLessonId: 'cancelled', status: 'CANCELLED', ...moved('2096-09-03') });
+    const planned = pass({ calendarLessonId: 'planned', ...moved('2096-09-04') });
+    expect(who([cancelled, planned], [thursday])).toEqual({ adopt: [['thursday', '2096-09-06']], removed: 0 });
+  });
+
   it('is taken by the lesson standing where it was moved from, and stands where it went', () => {
     expect(who([pass()], [came])).toEqual({ adopt: [['came', '2096-09-06']], removed: 0 });
   });

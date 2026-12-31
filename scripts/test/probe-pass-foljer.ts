@@ -65,7 +65,8 @@
 //         flyttat pass på ursprungsplatsen, ett ensamt pass, en kvarstående lektion där passet står). Skulle en lektion för klassen läggas ovanpå passet tas det som förut
 //         (F10), en annan publik också (F11), salen före flytten följer lektionens nya sal (F12), och ett pass som en lektions rad redan ligger under tas (F13). Av två pass
 //         som bytt plats behåller den lektion som görs om sitt (F14), ett pass som lektionen dit det gick tar är inte längre flyttat (F15), och en halvklass räknas (F16). Den
-//         som redan har en rad en dag tar ingen till (F17), en lektion utan sal som får en sal märker ingen rad (F18), och överlämningens fråga svarar som publiceringen (F19)
+//         som redan har en rad en dag tar ingen till (F17), en lektion utan sal som får en sal märker ingen rad (F18), och överlämningens fråga svarar som publiceringen (F19).
+//         Har ett inställt pass flyttats till samma tid som ett planerat står det planerade kvar (F20)
 //   pf-A  en vikarie som själv blir sjuk: allt ångrat ger lektionens lärare, vem som än ersatte hen och vad hens par än beslutades som. Beslutar man något annat går vikarien ur
 //         passet med beskedet om indraget vikariat, om inte ett annat beslut nämner hen. Också när en överlämning gör en vikarie mitt i kedjan ordinarie (i utkast efter nästa publicering)
 //
@@ -1797,6 +1798,22 @@ async function scenarios(services: Services, mode: Mode): Promise<void> {
       assert.deepEqual([...answer], [pass]);
       assert.equal(await lost(s), 0);
       assert.equal((await owner.calendarLesson.findUniqueOrThrow({ where: { id: pass }, include: { masterLesson: true } })).masterLesson!.dayOfWeek, 1);
+    });
+
+    await check(`${mode} pf-F20: ett inställt pass och ett planerat har flyttats till samma tid: det planerade står kvar med flyttens sal och anteckning, och det inställda står där det stod`, async () => {
+      const s = await smallSchool(services, 'f20', mode, [['A', null], ['A', null]]);
+      const r = await rooms(s);
+      const off = await shift(s, { lesson: s.ids[0]!, week: 3 }, 3, 4, '10:00', 'a');
+      await services.calendarLessons.cancel(off, { cause: 'MANUAL' } as never, s.admin);
+      const pass = await shift(s, { lesson: s.ids[1]!, week: 3 }, 3, 4, '10:00', 'c', r.egen);
+      await remake(s, [[4, '10:00']]);
+      assert.equal(await lost(s), 0);
+      const read = (id: string) => owner.calendarLesson.findUniqueOrThrow({ where: { id }, include: { masterLesson: true } });
+      const [kept, cancelled] = [await read(pass), await read(off)];
+      assert.deepEqual([kept.status, kept.masterLesson?.dayOfWeek, r.name(kept.roomId), kept.note], ['SCHEDULED', 4, 'egen', 'c']);
+      assert.equal(cancelled.status, 'CANCELLED');
+      // No third row is laid beside them that week.
+      assert.equal((await weekOf(s, 3)).length, 2);
     });
   }
 

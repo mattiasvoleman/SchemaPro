@@ -73,7 +73,8 @@ export interface PendingMatch {
    * The rows moved for their date whose candidates are the lessons on the time they were moved TO: a row that may not be taken when nothing stands on the time it was moved from (g627 L-2),
    * and a planned pass that is not carried to the lesson it came from (nothing stands there, or that time has begun and a lesson stands where it went). The claim they make on a lesson
    * and a day yields to a claim made by a row that stands there on its own, on the time it was moved from or has: a row moved into the time another row was moved out of does not take that
-   * row's adoption from it. A match built by hand may leave it out: none of the rows is then one of these.
+   * row's adoption from it. Among these a planned pass goes before a row that may not be taken, so the claims are of three ranks (claimed). A match built by hand may leave it out: none of
+   * the rows is then one of these.
    */
   viaNewTime?: Set<string>;
   /** The planned passes moved for their date whose lesson still stands where they were moved from, by the row's id. A match built by hand may leave it out. */
@@ -300,17 +301,24 @@ export interface PendingDecision {
 }
 
 /** The rows a master takes, with its id, by the claims as they stand. */
-function claimed(rows: readonly PendingRow[], candidates: PendingMatch['candidates'], stands: PendingMatch['stands'], viaNewTime: ReadonlySet<string> | undefined, taken: ReadonlySet<string>): Map<string, string> {
-  // Two kinds of claim: a row that stands on a lesson on its own time (or the time it was moved from) claims it, and a row that was moved to the time of a lesson, nothing standing on the
-  // time it was moved from (g627 L-2), claims it as the second choice. The second yields to the first: it adopts only when no row of the first kind claims the lesson and the day, and
-  // when it is the only one of its kind to claim them.
-  const claims = new Map<string, number>();
-  const secondClaims = new Map<string, number>();
+function claimed(
+  rows: readonly PendingRow[],
+  candidates: PendingMatch['candidates'],
+  stands: PendingMatch['stands'],
+  viaNewTime: ReadonlySet<string> | undefined,
+  taken: ReadonlySet<string>,
+  now: Date,
+): Map<string, string> {
+  // Three ranks of claim on a lesson and a day. Each yields to the ranks before it, and adopts only when it is the only one of its rank to claim them. First a row that stands on the lesson
+  // on its own time (or the time it was moved from). Then, moved to the time of a lesson with nothing standing on the time it came from, a planned pass; and last a row that may not be taken
+  // moved there likewise (g627 L-2): a cancelled pass moved into the same time as a planned one does not take it out, nor is it taken out by it.
+  const rank = (row: PendingRow): number => (!viaNewTime?.has(row.calendarLessonId) ? 0 : mayBeTaken(row, now) ? 1 : 2);
+  const claims = [new Map<string, number>(), new Map<string, number>(), new Map<string, number>()];
   for (const row of rows) {
     const found = candidates.get(row.calendarLessonId)!;
     if (found.length !== 1) continue;
     const key = `${found[0]!.id}:${stands.get(row.calendarLessonId)!}`;
-    const into = viaNewTime?.has(row.calendarLessonId) ? secondClaims : claims;
+    const into = claims[rank(row)]!;
     into.set(key, (into.get(key) ?? 0) + 1);
   }
   const adopting = new Map<string, string>();
@@ -318,8 +326,8 @@ function claimed(rows: readonly PendingRow[], candidates: PendingMatch['candidat
     const found = candidates.get(row.calendarLessonId)!;
     if (found.length !== 1) continue;
     const key = `${found[0]!.id}:${stands.get(row.calendarLessonId)!}`;
-    const second = viaNewTime?.has(row.calendarLessonId) ?? false;
-    const alone = second ? !claims.has(key) && secondClaims.get(key) === 1 : claims.get(key) === 1;
+    const own = rank(row);
+    const alone = claims[own]!.get(key) === 1 && !claims.slice(0, own).some((earlier) => earlier.has(key));
     if (alone && !taken.has(key)) adopting.set(row.calendarLessonId, found[0]!.id);
   }
   return adopting;
@@ -406,8 +414,8 @@ function giveWay(
 export function decidePendingRows(rows: readonly PendingRow[], match: PendingMatch, taken: ReadonlySet<string>, now: Date, standing: readonly StandingRow[] = []): PendingDecision {
   const candidates = new Map(match.candidates);
   const stands = new Map(match.stands);
-  let adopting = claimed(rows, candidates, stands, match.viaNewTime, taken);
-  while (match.moved?.size && giveWay(rows, match.moved, candidates, stands, adopting, standing)) adopting = claimed(rows, candidates, stands, match.viaNewTime, taken);
+  let adopting = claimed(rows, candidates, stands, match.viaNewTime, taken, now);
+  while (match.moved?.size && giveWay(rows, match.moved, candidates, stands, adopting, standing)) adopting = claimed(rows, candidates, stands, match.viaNewTime, taken, now);
   const decision: PendingDecision = { adopt: [], release: [], remove: [], changedMasterIds: new Set(), home: [] };
   for (const row of rows) {
     const master = adopting.get(row.calendarLessonId);
