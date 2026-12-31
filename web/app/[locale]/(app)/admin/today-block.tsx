@@ -16,7 +16,8 @@ interface OpenOnDate {
 export interface TodayView {
   date: string;
   cover: { today: OpenOnDate; next: (OpenOnDate & { date: string }) | null } | null;
-  leave: { admin: number; mentor: number } | null;
+  /** consent: waiting for a guardian, so nobody can decide them yet. */
+  leave: { admin: number; mentor: number; consent?: number } | null;
   bookings: { rooms: number; resources: number } | null;
   /** Left out for a profile that does not invite. */
   invitations?: { staff: number; guardians: number; students: number } | null;
@@ -38,13 +39,15 @@ interface Row {
 
 /**
  * *I dag*: what waits in the school, one row each. A row with nothing is left out while another has something; a part
- * that could not be read is "—", never 0. Lessons and passes keep today and the next school day as two figures, each with
- * a link to the board for that date, and never a sum.
+ * that could not be read is "—", never 0. Lessons and passes keep today and the next day with lessons as two figures, each
+ * with a link to the board for that date, and never a sum.
  */
 export function TodayBlock() {
   const t = useTranslations("dashboard");
   const locale = useLocale();
-  const today = useQuery({ queryKey: ["dashboard", "today"], queryFn: () => api.get<TodayView>("/api/v1/today") });
+  // The figures grow old by themselves (a decision taken on another page, a tab left open past midnight), so they are asked again each
+  // time the page is shown and each time the tab comes back.
+  const today = useQuery({ queryKey: ["dashboard", "today"], queryFn: () => api.get<TodayView>("/api/v1/today"), staleTime: 0, refetchOnWindowFocus: true });
 
   const dayLabel = (date: string) =>
     new Intl.DateTimeFormat(locale, { weekday: "short", day: "numeric", month: "short", timeZone: "UTC" }).format(new Date(`${date}T00:00:00Z`));
@@ -73,7 +76,7 @@ export function TodayBlock() {
         if (figures.length > 0) rows.push({ key, label, figures });
       }
     };
-    onPage("leave", t("todayLeave"), "/admin/leave", view.leave && [["todayLeaveAdmin", view.leave.admin], ["todayLeaveMentor", view.leave.mentor]]);
+    onPage("leave", t("todayLeave"), "/admin/leave", view.leave && [["todayLeaveAdmin", view.leave.admin], ["todayLeaveMentor", view.leave.mentor], ["todayLeaveConsent", view.leave.consent ?? 0]]);
     onPage("bookings", t("todayBookings"), "/admin/room-bookings", view.bookings && [["todayRooms", view.bookings.rooms], ["todayResources", view.bookings.resources]]);
     if (view.invitations !== undefined) {
       onPage(
@@ -96,7 +99,8 @@ export function TodayBlock() {
       {today.isError ? (
         <LoadError variant="inline" title={t("todayFailed")} hint={t("todayFailedHint")} />
       ) : rows === null ? (
-        <Skeleton className="h-11 w-full" />
+        // About as high as a usual list, so that what is below moves little when the figures arrive.
+        <Skeleton className="h-32 w-full" />
       ) : rows.length === 0 ? (
         <p className="text-sm text-muted-foreground">{t("todayNothing")}</p>
       ) : (

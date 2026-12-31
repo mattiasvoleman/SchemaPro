@@ -1,5 +1,5 @@
-import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { render, screen, within } from "@testing-library/react";
+import { focusManager, QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { act, render, screen, waitFor, within } from "@testing-library/react";
 import { NextIntlClientProvider } from "next-intl";
 import type { ReactNode } from "react";
 import { beforeEach, describe, expect, it, vi, type Mock } from "vitest";
@@ -75,24 +75,24 @@ describe("I dag", () => {
 
     expect(await screen.findByText(sv.dashboard.todayLessons)).toBeInTheDocument();
     expect(links(sv.dashboard.todayLessons)).toEqual([
-      ["I dag 3", "/admin/cover?date=2026-10-16"],
-      [`${dayLabel("sv")} 2`, "/admin/cover?date=2026-10-19"],
+      ["3 i dag", "/admin/cover?date=2026-10-16"],
+      [`2 på ${dayLabel("sv")}`, "/admin/cover?date=2026-10-19"],
     ]);
     // A count of 0 beside one that is not is said.
     expect(links(sv.dashboard.todayPasses)).toEqual([
-      ["I dag 0", "/admin/cover?date=2026-10-16"],
-      [`${dayLabel("sv")} 1`, "/admin/cover?date=2026-10-19"],
+      ["0 i dag", "/admin/cover?date=2026-10-16"],
+      [`1 på ${dayLabel("sv")}`, "/admin/cover?date=2026-10-19"],
     ]);
     expect(rows()).toHaveLength(2);
     expect(screen.queryByText("5")).not.toBeInTheDocument();
     // Each link says what it counts.
-    expect(screen.getByRole("link", { name: `${sv.dashboard.todayLessons}: I dag 3` })).toBeInTheDocument();
+    expect(screen.getByRole("link", { name: `${sv.dashboard.todayLessons}: 3 i dag` })).toBeInTheDocument();
   });
 
   it("shows today alone when no later day is laid", async () => {
     renderBlock({ cover: { today: { lessons: 1, passes: 0 }, next: null } });
     expect(await screen.findByText(sv.dashboard.todayLessons)).toBeInTheDocument();
-    expect(links(sv.dashboard.todayLessons)).toEqual([["I dag 1", "/admin/cover?date=2026-10-16"]]);
+    expect(links(sv.dashboard.todayLessons)).toEqual([["1 i dag", "/admin/cover?date=2026-10-16"]]);
     expect(rows()).toHaveLength(1);
   });
 
@@ -114,6 +114,15 @@ describe("I dag", () => {
       ["1 elev", "/admin/people"],
     ]);
     expect(rows()).toHaveLength(3);
+  });
+
+  it("says how many leave requests wait for a guardian, apart from rektor's and the mentors'", async () => {
+    renderBlock({ leave: { admin: 1, mentor: 0, consent: 2 } });
+    expect(await screen.findByText(sv.dashboard.todayLeave)).toBeInTheDocument();
+    expect(links(sv.dashboard.todayLeave)).toEqual([
+      ["1 på rektor", "/admin/leave"],
+      ["2 på vårdnadshavare", "/admin/leave"],
+    ]);
   });
 
   it("has no invitations row for a profile the gateway leaves it out for", async () => {
@@ -142,6 +151,28 @@ describe("I dag", () => {
     expect(screen.queryByText(sv.dashboard.todayNothing)).not.toBeInTheDocument();
   });
 
+  it("asks again when the tab comes back, though the app's other questions are not asked again for half a minute or on focus", async () => {
+    get.mockResolvedValue(NOTHING);
+    render(
+      <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false, staleTime: 30_000, refetchOnWindowFocus: false } } })}>
+        <NextIntlClientProvider locale="sv" messages={sv} timeZone="Europe/Stockholm">
+          <TodayBlock />
+        </NextIntlClientProvider>
+      </QueryClientProvider>,
+    );
+    expect(await screen.findByText(sv.dashboard.todayNothing)).toBeInTheDocument();
+    expect(get).toHaveBeenCalledTimes(1);
+    try {
+      await act(async () => {
+        focusManager.setFocused(false);
+        focusManager.setFocused(true);
+      });
+      await waitFor(() => expect(get).toHaveBeenCalledTimes(2));
+    } finally {
+      focusManager.setFocused(undefined);
+    }
+  });
+
   it("claims nothing while the answer is still coming", () => {
     get.mockImplementation(() => new Promise(() => undefined));
     render(
@@ -160,8 +191,18 @@ describe("I dag", () => {
     renderBlock({ cover: { today: { lessons: 2, passes: 0 }, next: { date: "2026-10-19", lessons: 0, passes: 0 } } }, "en");
     expect(await screen.findByText(en.dashboard.todayLessons)).toBeInTheDocument();
     expect(links(en.dashboard.todayLessons)).toEqual([
-      ["Today 2", "/admin/cover?date=2026-10-16"],
-      [`${dayLabel("en")} 0`, "/admin/cover?date=2026-10-19"],
+      ["2 today", "/admin/cover?date=2026-10-16"],
+      [`0 on ${dayLabel("en")}`, "/admin/cover?date=2026-10-19"],
     ]);
+  });
+
+  it("names the date the gateway gave, also in a browser west of UTC", async () => {
+    vi.stubEnv("TZ", "America/Los_Angeles");
+    try {
+      renderBlock({ cover: { today: { lessons: 1, passes: 0 }, next: { date: "2026-10-19", lessons: 2, passes: 0 } } });
+      expect(await screen.findByRole("link", { name: /19 okt/ })).toHaveAttribute("href", "/admin/cover?date=2026-10-19");
+    } finally {
+      vi.unstubAllEnvs();
+    }
   });
 });

@@ -26,7 +26,7 @@ beforeEach(() => {
     text(statement).includes('school_today')
       ? [{ today: '2026-10-16' }]
       : text(statement).includes('leave_request_facts')
-        ? [{ decidingMentorIds: [] }, { decidingMentorIds: ['m1'] }, { decidingMentorIds: [] }]
+        ? [{ requestId: 'l1', decidingMentorIds: [] }, { requestId: 'l2', decidingMentorIds: ['m1'] }, { requestId: 'l3', decidingMentorIds: [] }]
         : [],
   );
   tx.leaveRequest.findMany.mockResolvedValue([{ id: 'l1' }, { id: 'l2' }, { id: 'l3' }]);
@@ -44,7 +44,7 @@ describe('GET /api/v1/today', () => {
     await expect(service.overview(testUser())).resolves.toEqual({
       date: '2026-10-16',
       cover: COVER,
-      leave: { admin: 2, mentor: 1 },
+      leave: { admin: 2, mentor: 1, consent: 0 },
       bookings: { rooms: 4, resources: 1 },
       invitations: { staff: 6, guardians: 230, students: 0 },
     });
@@ -69,12 +69,22 @@ describe('GET /api/v1/today', () => {
   it.each(['SCHEMALAGGARE', 'LASARE'] as const)('leaves the invitations out for %s, and does not count them', async (adminProfile) => {
     const view = await service.overview(testUser({ adminProfile }));
     expect(view).not.toHaveProperty('invitations');
-    expect(view.leave).toEqual({ admin: 2, mentor: 1 });
+    expect(view.leave).toEqual({ admin: 2, mentor: 1, consent: 0 });
     expect(tx.user.groupBy).not.toHaveBeenCalled();
   });
 
   it.each(['FULL', 'REKTOR', 'EXPEDITION'] as const)('counts the invitations for %s', async (adminProfile) => {
     await expect(service.overview(testUser({ adminProfile }))).resolves.toHaveProperty('invitations.guardians', 230);
+  });
+
+  it('counts a request waiting for a guardian’s consent apart, as neither rektor’s nor a mentor’s', async () => {
+    const answered = tx.$queryRaw.getMockImplementation()!;
+    tx.$queryRaw.mockImplementation(async (statement: unknown) =>
+      text(statement).includes('leave_consent_facts')
+        ? [{ requestId: 'l1', state: 'WAITING' }, { requestId: 'l2', state: 'WAITING' }, { requestId: 'l3', state: 'GIVEN' }]
+        : answered(statement),
+    );
+    await expect(service.overview(testUser())).resolves.toMatchObject({ leave: { admin: 1, mentor: 0, consent: 2 } });
   });
 
   it('asks who decides nothing when no leave waits', async () => {

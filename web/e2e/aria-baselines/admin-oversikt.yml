@@ -4,12 +4,12 @@
   - list:
     - listitem:
       - text: Lektioner utan beslut
-      - 'link "Lektioner utan beslut: I dag 2"':
+      - 'link "Lektioner utan beslut: 2 i dag"':
         - /url: /sv/admin/cover?date=<datum>
-        - text: I dag 2
-      - 'link "Lektioner utan beslut: tors <datum> 1"':
+        - text: 2 i dag
+      - 'link "Lektioner utan beslut: 1 på tors <datum>"':
         - /url: /sv/admin/cover?date=<datum>
-        - text: tors <datum> 1
+        - text: 1 på tors <datum>
     - listitem:
       - text: Ledigheter som väntar
       - 'link "Ledigheter som väntar: 1 på rektor"':

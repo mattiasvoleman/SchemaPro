@@ -15,8 +15,8 @@ export interface TodayView {
   date: string;
   /** Lessons and passes without a decision, as the board counts each date: today, and the next date the school has lessons (null: none is laid). */
   cover: { today: OpenOnDate; next: (OpenOnDate & { date: string }) | null } | null;
-  /** Leave requests waiting, by who decides each now. */
-  leave: { admin: number; mentor: number } | null;
+  /** Leave requests waiting, by who decides each now; consent: those nobody can decide yet, as a guardian has not answered. */
+  leave: { admin: number; mentor: number; consent: number } | null;
   /** Bookings waiting for an administrator's answer. */
   bookings: { rooms: number; resources: number } | null;
   /** Active people with an address and no invitation yet. Left out for a profile that does not invite. */
@@ -63,16 +63,23 @@ export class TodayService {
     }
   }
 
-  private pendingLeave(schoolId: string, user: AuthenticatedUser): Promise<{ admin: number; mentor: number }> {
+  private pendingLeave(schoolId: string, user: AuthenticatedUser): Promise<{ admin: number; mentor: number; consent: number }> {
     return this.prisma.withRls(user, async (tx) => {
       const rows = await tx.leaveRequest.findMany({ where: { schoolId, status: 'PENDING' }, select: { id: true } });
-      if (rows.length === 0) return { admin: 0, mentor: 0 };
+      if (rows.length === 0) return { admin: 0, mentor: 0, consent: 0 };
+      const ids = rows.map((row) => row.id);
       // Who decides each now, as /admin/leave asks it (leave.service.ts listLeaveRequests).
-      const facts = await tx.$queryRaw<Array<{ decidingMentorIds: string[] }>>(
-        Prisma.sql`SELECT "decidingMentorIds" FROM app.leave_request_facts(${rows.map((row) => row.id)}::uuid[])`,
+      const facts = await tx.$queryRaw<Array<{ requestId: string; decidingMentorIds: string[] }>>(
+        Prisma.sql`SELECT "requestId", "decidingMentorIds" FROM app.leave_request_facts(${ids}::uuid[])`,
       );
-      const mentor = facts.filter((fact) => fact.decidingMentorIds.length > 0).length;
-      return { admin: facts.length - mentor, mentor };
+      // A request waiting for a guardian's consent is decided by nobody (409 LEAVE_AWAITING_CONSENT): counted apart, never as rektor's or a mentor's.
+      const consents = await tx.$queryRaw<Array<{ requestId: string; state: string }>>(
+        Prisma.sql`SELECT "requestId", "state" FROM app.leave_consent_facts(${ids}::uuid[])`,
+      );
+      const waiting = new Set(consents.filter((row) => row.state === 'WAITING').map((row) => row.requestId));
+      const decidable = facts.filter((fact) => !waiting.has(fact.requestId));
+      const mentor = decidable.filter((fact) => fact.decidingMentorIds.length > 0).length;
+      return { admin: decidable.length - mentor, mentor, consent: facts.length - decidable.length };
     });
   }
 

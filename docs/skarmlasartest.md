@@ -72,7 +72,7 @@ Skriv också upp sådant som manuset inte frågar efter: ett fokus som hoppar ti
 | 1.1.1 | Lista landmärkena | Banner (sidhuvudet), navigering "Huvudmeny", huvudinnehåll |
 | 1.1.2 | Gå igenom menyn | Grupperna Grunddata, Planering, Schemaläggning och Drift som namngivna listor, varje sida som en länk. Den sida du står på sägs som aktuell sida. Sist kommer länken "Tillgänglighetsredogörelse". |
 | 1.1.3 | Gå till sidhuvudet | Knapp "Språk", knapp "Tema", knapp "Notiser" (med antalet olästa, till exempel "Notiser, 2 olästa") och en knapp med ditt namn |
-| 1.1.4 | Rubriker på Översikt | Nivå 1 "Översikt", nivå 2 "I dag" och "Snabbåtgärder". Under "I dag" en lista där varje länk säger vad den räknar, till exempel "Lektioner utan beslut: I dag 2", eller en mening att inget väntar. Nyckeltalen läses som par av term och värde, till exempel "Elever 9". |
+| 1.1.4 | Rubriker på Översikt | Nivå 1 "Översikt", nivå 2 "I dag" och "Snabbåtgärder". Under "I dag" en lista där varje länk säger vad den räknar, till exempel "Lektioner utan beslut: 2 i dag", eller en mening att inget väntar. Nyckeltalen läses som par av term och värde, till exempel "Elever 9". |
 
 **1.2 Personer: hitta och åtgärda en person.**
 

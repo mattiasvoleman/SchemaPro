@@ -115,4 +115,18 @@ describe('CoverService.openCounts', () => {
     const board = await cover.board('2026-10-16', '2026-10-16', testUser());
     expect(counted.today.lessons).toBe(board.summary.open);
   });
+
+  it('reads today and then the next date, each over that day of the school’s own clock', async () => {
+    tx.$queryRaw.mockResolvedValue([]);
+    await cover.openCounts('2026-10-16', testUser());
+
+    const bound = tx.$queryRaw.mock.calls.map(([statement]) =>
+      (statement as { values: unknown[] }).values.map((value) => (value instanceof Date ? value.toISOString() : value)),
+    );
+    expect(bound).toHaveLength(2);
+    // Stockholm midnight to Stockholm midnight, and the date itself for the lessons.
+    expect(bound[0]).toEqual(expect.arrayContaining(['2026-10-16', '2026-10-15T22:00:00.000Z', '2026-10-16T22:00:00.000Z']));
+    expect(bound[1]).toEqual(expect.arrayContaining(['2026-10-19', '2026-10-18T22:00:00.000Z', '2026-10-19T22:00:00.000Z']));
+    expect(bound[1]).not.toContain('2026-10-16');
+  });
 });
