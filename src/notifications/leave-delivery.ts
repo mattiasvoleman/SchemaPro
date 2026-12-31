@@ -65,22 +65,12 @@ export function withoutClosed(row: QueuedNotice, closed: ReadonlySet<string>): Q
   };
 }
 
-/**
- * The pushes of a planned packet that are not stale. A push is one per person and kind in a transaction, so it stands as
- * long as one of the notices it covers is about a request that still waits; the others in the packet are not about leave.
- */
-export function openPushes<T extends { n: string; y: string }>(row: QueuedNotice, packet: readonly T[], closed: ReadonlySet<string>): T[] {
-  if (closed.size === 0) return [...packet];
-  const userOf = new Map<string, string>();
-  const waiting = new Set<string>();
-  entriesOf(row).forEach((entry, i) => {
+/** The notifications of the row that ask about a request which no longer waits. */
+export function closedNotices(row: QueuedNotice, closed: ReadonlySet<string>): string[] {
+  return entriesOf(row).flatMap((entry, i) => {
     const request = askedRequestOf(row.entries[i]!);
-    for (const recipient of entry.recipients) {
-      userOf.set(recipient.notificationId, recipient.userId);
-      if (request === null || !closed.has(request)) waiting.add(`${recipient.userId}|${entry.type}`);
-    }
+    return request !== null && closed.has(request) ? entry.recipients.map((r) => r.notificationId) : [];
   });
-  return packet.filter((push) => !LEAVE_ASK_TYPES.has(push.y) || waiting.has(`${userOf.get(push.n)}|${push.y}`));
 }
 
 /** The notifications of the row that may have to be held back from a guardian: the ones the delivery asks about. */

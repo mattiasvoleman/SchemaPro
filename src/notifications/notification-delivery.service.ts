@@ -7,9 +7,10 @@ import type { PushConfig } from '../config/configuration';
 import { PrismaService } from '../database/prisma.service';
 import { errorName, JobRunner, type JobCounts } from '../jobs/job-runner';
 import { ExpoPushClient, type ExpoMessage } from './expo-push.client';
-import { OUTBOUND_STORE, OutboundQueue, QueueFullError, type NewNotice, type OutboundStore, type PlannedPush, type QueuedNotice, type StoredEntry } from './notification-queue';
-import { allHidden, askedRequestOf, guardianLeaveNotices, LEAVE_GUARDIAN_TYPES, namingTheSchool, openPushes, SCHOOL_NAMED_TYPES, schoolsToName, withoutClosed, withoutHidden } from './leave-delivery';
+import { OUTBOUND_STORE, OutboundQueue, QueueFullError, type NewNotice, type OutboundStore, type PlannedMail, type PlannedPush, type QueuedNotice, type StoredEntry } from './notification-queue';
+import { allHidden, askedRequestOf, guardianLeaveNotices, LEAVE_GUARDIAN_TYPES, namingTheSchool, closedNotices, SCHOOL_NAMED_TYPES, schoolsToName, withoutClosed, withoutHidden } from './leave-delivery';
 import { retryDelayMs, sendMailPacket } from './notification-mail';
+import { addressesStillAllowed, guardianAbsenceNotices, isGuardianAbsence, pushesStillAllowed } from './of-age-delivery';
 import { RECIPIENT_CHUNK, type OutboxBatch, type OutboxSettled } from './notification-outbox';
 import {
   EMAIL_BCC_CHUNK,
@@ -17,6 +18,7 @@ import {
   URGENT_PUSH_CHANNEL,
   URGENT_PUSH_TTL_SECONDS,
   URGENT_PUSH_TYPES,
+  entriesOf,
   planNotice,
   type PlanSources,
   type PushTarget,
@@ -457,10 +459,15 @@ export class NotificationDeliveryService implements OnModuleInit, OnModuleDestro
     const requests = [...new Set(asked.flatMap((id) => (id === null ? [] : [id])))];
     const closedAmong = async (ids: readonly string[]): Promise<ReadonlySet<string>> =>
       ids.length === 0 ? new Set<string>() : this.store.closedLeaveRequests(row.schoolId, ids);
-    // And what would go to a guardian of a pupil who has since come of age, asked at the same moments.
-    const forGuardians = guardianLeaveNotices(row);
-    const hiddenNow = async (): Promise<ReadonlySet<string>> =>
-      forGuardians.length === 0 ? new Set<string>() : this.store.hiddenLeaveNotices(row.schoolId, forGuardians);
+    // And what would go to a guardian of a pupil who has since come of age, asked at the same moments: about leave
+    // (leave-delivery.ts) and about absence (of-age-delivery.ts).
+    const aboutLeave = guardianLeaveNotices(row);
+    const aboutAbsence = guardianAbsenceNotices(row);
+    const hiddenNow = async (): Promise<ReadonlySet<string>> => {
+      const leave = aboutLeave.length === 0 ? [] : await this.store.hiddenLeaveNotices(row.schoolId, aboutLeave);
+      const absence = aboutAbsence.length === 0 ? [] : await this.store.withheldAbsenceNotices(row.schoolId, aboutAbsence);
+      return new Set([...leave, ...absence]);
+    };
 
     let plan = row.plan;
     if (!plan) {
@@ -491,14 +498,17 @@ export class NotificationDeliveryService implements OnModuleInit, OnModuleDestro
       // as they get.
       await this.pace('EMAIL', this.emailIntervalMs);
       const stale = request && (await closedAmong([request])).has(request);
-      if (stale || (LEAVE_GUARDIAN_TYPES.has(row.entries[packet.e]?.type ?? '') && allHidden(row, packet.e, await hiddenNow()))) {
+      const bcc = stale ? [] : await this.stillAddressed(row, packet, hiddenNow);
+      if (bcc.length === 0) {
         // Not sent and not failed: the packet is done with, and the next one is taken up.
         if (!(await this.store.advance(row, { mailDone: i + 1 }, NOTICE_LEASE_MS))) return { kind: 'lost' };
         continue;
       }
       const result = await sendMailPacket(
         apiKey,
-        { from: plan.from, bcc: packet.bcc, subject: email.subject, body: email.body, key: `notice/${row.id}/mail/${i}` },
+        // The key stays when somebody has dropped out: had the first attempt reached Resend after all, the changed content
+        // under it is refused (409), so nobody gets the mail twice.
+        { from: plan.from, bcc, subject: email.subject, body: email.body, key: `notice/${row.id}/mail/${i}` },
         this.emailTimeoutMs,
       );
       if (result.kind === 'retry') {
@@ -511,10 +521,10 @@ export class NotificationDeliveryService implements OnModuleInit, OnModuleDestro
       }
       const taken = result.kind === 'taken';
       if (!taken) this.logger.warn(`Email dispatch failed [status=${result.status}${result.name ? `, ${result.name}` : ''}]`);
-      if (!(await this.store.advance(row, { mailDone: i + 1, mailSent: taken ? packet.bcc.length : 0, mailFailed: taken ? 0 : packet.bcc.length }, NOTICE_LEASE_MS))) {
+      if (!(await this.store.advance(row, { mailDone: i + 1, mailSent: taken ? bcc.length : 0, mailFailed: taken ? 0 : bcc.length }, NOTICE_LEASE_MS))) {
         return { kind: 'lost' };
       }
-      if (!taken) mailFailed += packet.bcc.length;
+      if (!taken) mailFailed += bcc.length;
     }
 
     let pushFailed = row.pushFailed;
@@ -534,7 +544,10 @@ export class NotificationDeliveryService implements OnModuleInit, OnModuleDestro
       const hidden = await hiddenNow();
       // How long the row has waited: an alarm is true for its ten minutes from when it was written, not from when it is sent (g479 L-4).
       const waited = Math.max(0, (Date.now() - row.createdAt.getTime()) / 1000);
-      const asked = openPushes(row, plan.push[j]!, await closedAmong(requests)).filter((push) => !hidden.has(push.n));
+      // One question for both: a push stands while one of the notices it covers is neither held back nor about a request that no
+      // longer waits, and it names that one. Asked one after the other, each could count on the notice the other one stops.
+      const stopped = new Set([...hidden, ...closedNotices(row, await closedAmong(requests))]);
+      const asked = pushesStillAllowed(row, plan.push[j]!, stopped);
       const open = asked.filter((push) => !(push.y === 'CRISIS_ALARM' && waited >= URGENT_PUSH_TTL_SECONDS));
       // Counted as done and not as failed, and said here: an alarm that was left out is otherwise nowhere to be seen (no packet, no failure).
       if (open.length < asked.length) {
@@ -555,6 +568,18 @@ export class NotificationDeliveryService implements OnModuleInit, OnModuleDestro
     }
     if (!(await this.store.finish(row, 'DONE'))) return { kind: 'lost' };
     return { kind: 'done', delivered: mailFailed === 0 && pushFailed === 0 };
+  }
+
+  /** Who of a planned mail packet still gets it: all of it, unless somebody has become a recipient it is held back from. */
+  private async stillAddressed(row: QueuedNotice, packet: PlannedMail, hiddenNow: () => Promise<ReadonlySet<string>>): Promise<string[]> {
+    const entry = row.entries[packet.e];
+    if (!entry || !(LEAVE_GUARDIAN_TYPES.has(entry.type) || isGuardianAbsence(entry))) return packet.bcc;
+    const hidden = await hiddenNow();
+    const recipients = entriesOf(row)[packet.e]!.recipients;
+    if (!recipients.some((r) => hidden.has(r.notificationId))) return packet.bcc;
+    if (allHidden(row, packet.e, hidden)) return [];
+    const addresses = await this.store.addresses(row.schoolId, recipients.map((r) => r.userId));
+    return addressesStillAllowed(row, packet, hidden, addresses);
   }
 
   // -------------------------------------------------------------------
