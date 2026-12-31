@@ -1,4 +1,4 @@
-import { BadRequestException, ConflictException, NotFoundException, type HttpException } from '@nestjs/common';
+import { BadRequestException, ConflictException, Logger, NotFoundException, type HttpException } from '@nestjs/common';
 import { createPrismaMock, createTxMock, testUser, type TxMock } from '../../test/utils/prisma-mock';
 import { lessonState } from '../class-teacher/class-teacher-engine';
 import type { PrismaService } from '../database/prisma.service';
@@ -407,15 +407,20 @@ describe('DayMoveService.standingStops and reinstate', () => {
   });
 
   it.each([
-    ['a year whose class lists cannot be counted yet', () => notActivated('2101/2102', '2100/2101')],
-    ['another refusal', () => new ConflictException({ message: 'Something else.', code: 'SOMETHING_ELSE' })],
-    ['a statement that fails', () => new Error('canceling statement due to statement timeout')],
-  ])('reinstates and says nothing when the question fails: %s', async (_, failure) => {
+    ['a year whose class lists cannot be counted yet', () => notActivated('2101/2102', '2100/2101'), 'ConflictException'],
+    ['another refusal', () => new ConflictException({ message: 'Something else.', code: 'SOMETHING_ELSE' }), 'ConflictException'],
+    ['a statement that fails', () => new Error('canceling statement due to statement timeout'), 'Error'],
+    ['a database error that quotes the statement', () => Object.assign(new Error("Invalid value 'a value from the statement'"), { code: 'P2010' }), 'P2010'],
+  ] as const)('reinstates and says nothing when the question fails: %s', async (_, failure, tag) => {
     const world = setup();
     asked();
     jest.mocked(rostersOfYear).mockRejectedValueOnce(failure());
+    const warn = jest.spyOn(Logger.prototype, 'warn').mockImplementation(() => undefined);
 
     await expect(world.service.reinstate('lesson-1', world.user)).resolves.toEqual({ id: 'lesson-1', status: 'SCHEDULED', note: null });
+    // The code or the name, never the text.
+    expect(warn.mock.calls).toEqual([[`What a reinstated lesson meets could not be asked [lesson=lesson-1, error=${tag}]`]]);
+    warn.mockRestore();
   });
 
   it('asks nothing when the reinstatement itself is refused', async () => {

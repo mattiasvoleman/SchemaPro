@@ -2,6 +2,7 @@ import { BadRequestException, ConflictException, Injectable, Logger, NotFoundExc
 import type { PrismaClient } from '@prisma/client';
 import type { AuthenticatedUser } from '../auth/interfaces/authenticated-user.interface';
 import { lessonState } from '../class-teacher/class-teacher-engine';
+import { errorTagOf } from '../class-teacher/class-teacher-publish';
 import { DATE_LESSON_ORDER } from '../class-teacher/dated-conflicts';
 import {
   DAY_MOVE_ACTIVITY,
@@ -119,7 +120,8 @@ export class DayMoveService {
     try {
       return { ...reinstated, stops: (await this.standingStops([id], user))[0]?.stops ?? [] };
     } catch (error) {
-      this.logger.warn(`What a reinstated lesson meets could not be asked [lesson=${id}]: ${error instanceof Error ? error.message : String(error)}`);
+      // The code or the name, never the text: a database error's text can carry values from the statement.
+      this.logger.warn(`What a reinstated lesson meets could not be asked [lesson=${id}, error=${errorTagOf(error)}]`);
       return reinstated;
     }
   }
