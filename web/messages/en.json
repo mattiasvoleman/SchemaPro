@@ -801,7 +801,7 @@
     "todayInvitations": "Not invited",
     "todayStaff": "{count, number} staff",
     "todayGuardians": "{count, plural, one {# guardian} other {# guardians}}",
-    "todayStudents": "{count, plural, one {# student} other {# students}}",
+    "todayStudents": "{count, plural, one {# pupil} other {# pupils}}",
     "todayNothing": "Nothing is waiting today.",
     "todayUnknown": "could not be read",
     "todayFailed": "What is waiting today could not be read",
