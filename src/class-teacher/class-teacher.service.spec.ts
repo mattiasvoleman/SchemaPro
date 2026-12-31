@@ -461,6 +461,8 @@ describe('ClassTeacherService.update', () => {
     tx['calendarLesson']!['findUnique']!.mockResolvedValue({ date: day('2027-03-22'), movedFromDate: null, studentGroupId: 'class-1', studentGroup: { academicYearId: 'year-1' } });
     tx['calendarLesson']!['findFirst']!.mockResolvedValue(null);
     await expect(service.update('class-1', 'change-1', { rev: 2, targetDate: '2027-03-30' }, teacher)).rejects.toMatchObject({ response: { params: { reason: 'NOT_PUBLISHED' } } });
+    // Another note alone is asked too: the draft keeps the day it has.
+    await expect(service.update('class-1', 'change-1', { rev: 2, note: 'Ny' }, teacher)).rejects.toMatchObject({ response: { params: { reason: 'NOT_PUBLISHED' } } });
     expect(tx['classTeacherChange']!['updateMany']).not.toHaveBeenCalled();
   });
 

@@ -220,8 +220,9 @@ export async function klasslarareChecks(owner: Client, api: PrismaService, marke
   const lThu = await dated(mThu, svenska, g4a, sal1, karin, thursday, '09:00', '10:00');
   const lTue4b = await dated(mTue4b, matte, g4b, sal2, lars, tuesday, '10:00', '10:30');
   // A move of one date goes only to a day the published calendar holds (M25, published-day.ts), and the lessons above are laid by hand, one date at a time. A group of its own has a short
-  // lesson early on every weekday of the weeks the checks move in: it shares no pupil, teacher or room with anybody, so it is nobody's clash. (kl-ä) asks about days past these weeks.
-  const PUBLISHED_WEEKS = 30;
+  // lesson early on every weekday of the weeks the checks move in (the publication-budget checks go a week further for each draft, past a year of weeks): it shares no pupil, teacher or
+  // room with anybody, so it is nobody's clash. (kl-ä) asks about days past these weeks, which must still lie in the school year.
+  const PUBLISHED_WEEKS = 56;
   const g9z = (await one<{ id: string }>(`INSERT INTO "StudentGroups" ("schoolId", "academicYearId", name, kind, "updatedAt") VALUES ($1, $2, '9Z', 'TEACHING_GROUP', now()) RETURNING id`, [s, year])).id;
   await owner.query(
     `INSERT INTO "MasterLessons" ("schoolId", "academicYearId", "subjectId", "studentGroupId", "dayOfWeek", "startTime", "endTime", "updatedAt")
@@ -2296,7 +2297,35 @@ export async function klasslarareChecks(owner: Client, api: PrismaService, marke
     assert.deepEqual(listed.verdict, notPublished);
     const outcome = (await adminService.publish(g4a, [made.id], sara)).outcomes[0]!;
     assert.deepEqual([outcome.outcome, (outcome as { reason?: string }).reason], ['REFUSED', 'NOT_PUBLISHED']);
-    await adminService.discard(made.id, sara);
+    // The klasslärare cannot save it with another note alone, can give it a published day, and can throw it away.
+    const noteOnly = await refusedWith(() => teacherService.update(g4a, made.id, { rev: made.rev, note: 'Ny' }, karin));
+    assert.deepEqual([noteOnly.status, noteOnly.response.params], [403, { reason: 'NOT_PUBLISHED' }]);
+    const next = await plus(home, 1);
+    const changed = await teacherService.update(g4a, made.id, { rev: made.rev, targetDate: next }, karin);
+    assert.equal(changed.targetDate, next);
+    await owner.query(`DELETE FROM "CalendarLessons" WHERE "schoolId" = $1 AND date = $2::date`, [s, next]);
+    await teacherService.discard(g4a, made.id, changed.rev, karin);
+
+    // A weekday among the published weeks with no lesson of anybody on it is refused as well: there is no published lesson to go by.
+    const empty = await plus(monday, 7 * (PUBLISHED_WEEKS - 2) + 2);
+    await owner.query(`DELETE FROM "CalendarLessons" WHERE "schoolId" = $1 AND date = $2::date`, [s, empty]);
+    assert.deepEqual(await verdictOf(move(empty)), notPublished);
+
+    // A schedule-breaking activity (a theme day, a try-out day) cancels the day's lessons and takes none of them away, so the day stays published.
+    const activityWeek = await plus(monday, 7 * PUBLISHED_WEEKS + 21);
+    const activityDay = await plus(activityWeek, 2);
+    await new CalendarService(api).publish({ academicYearId: year, fromDate: activityWeek, toDate: await plus(activityWeek, 4) }, sara);
+    const subjectOfTheme = await subject('Temadag', 'KLTD');
+    await owner.query(`UPDATE "Subjects" SET "countsTowardTimplan" = false WHERE id = $1`, [subjectOfTheme]);
+    const ofTheDay = () =>
+      all<{ status: string }>(`SELECT DISTINCT status::text AS status FROM "CalendarLessons" WHERE "schoolId" = $1 AND date = $2::date AND "studentGroupId" = $3 AND "masterLessonId" IS NOT NULL`, [s, activityDay, g4a]);
+    assert.deepEqual(await ofTheDay(), [{ status: 'SCHEDULED' }]);
+    await new ScheduleActivitiesService(api, realtime, notifications).create(
+      { academicYearId: year, name: 'Temadag', fromDate: activityDay, toDate: activityDay, scope: 'SCHOOL', replacementSubjectId: subjectOfTheme, notify: false },
+      sara,
+    );
+    assert.deepEqual(await ofTheDay(), [{ status: 'CANCELLED' }]);
+    assert.notEqual((await verdictOf(move(activityDay))).state, 'REFUSED');
 
     // Back to the day it was moved from, whatever is published there.
     await owner.query(

@@ -10,8 +10,11 @@ import type { ChangeKind } from './class-teacher.types';
  * (NOT_PUBLISHED) wherever the draft is judged or written.
  *
  * A day is published when it holds a dated lesson of the year that came from the template and was not moved there. A cancelled one counts: a day where everything is cancelled is
- * published. A lov and a closed class have no rows for a reason of their own, so they are asked about too, and are answered as the clash they are (BREAK, dated-conflicts.ts). The day
- * the lesson stands on, and the one it was moved from, are never refused.
+ * published, and a schedule-breaking activity (a theme day) cancels a day's lessons and takes none of them away. A lov and a closed class have no rows for a reason of their own, so they
+ * are asked about too, and are answered as the clash they are (BREAK, dated-conflicts.ts). The day the lesson stands on, and the one it was moved from, are never refused.
+ *
+ * A weekday on which the grundschema has no lesson for any class has no rows either, and is refused the same way although there is nothing to publish. The rule is not widened to
+ * "a published day before and after": a school that has published some weeks and left a gap would then be let into the gap, which is what the rule is there to stop.
  */
 
 /** One lesson's move to another day, as much of it as the question needs. */
