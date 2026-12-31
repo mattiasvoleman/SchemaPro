@@ -10402,7 +10402,7 @@ DECLARE
                     JOIN pg_temp.o680_names t ON t.id = h.notification_id$q$;
   -- Whose digest names which children, by the recipient: '-' where the notice names none at all.
   named text := $q$SELECT string_agg(u."lastName" || ':' || CASE WHEN n.meta ? 'pupilIds' THEN '[' || coalesce(
-                     (SELECT string_agg(s."lastName", ',' ORDER BY s."lastName") FROM jsonb_array_elements_text(n.meta -> 'pupilIds') x(id)
+                     (SELECT string_agg(coalesce(s."lastName", 'borttagen'), ',' ORDER BY s."lastName") FROM jsonb_array_elements_text(n.meta -> 'pupilIds') x(id)
                         LEFT JOIN "Users" s ON s.id = x.id::uuid), '') || ']' ELSE '-' END, ' ' ORDER BY u."lastName")
                      FROM "Notifications" n JOIN "Users" u ON u.id = n."userId"
                     WHERE n."schoolId" = %L::uuid AND n.type = 'ABSENCE_WATCH_DIGEST' AND NOT n.meta ? 'tag'$q$;

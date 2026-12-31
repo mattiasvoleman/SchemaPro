@@ -10077,7 +10077,9 @@ A mail packet that somebody has dropped out of keeps its idempotency key. Had a 
 
 ### 75.2 Migrate before merging
 
-`20270426090000_ett_koat_besked_om_franvaro_gar_inte_till_vardnadshavaren_efter_18_arsdagen`. Run it **before** the pull request is merged (§20.2): the new API calls the new function, and without it a queued row with a notice of absence to a guardian is not sent but handed back to be tried again. The API that runs notices nothing. It writes no row. The two triggers it adds on `Users` take that table's write lock for the moment of the migration. It changes `app.absence_watch_digest` in two named places of the text in the database, and stops without changing anything if either is missing: then run `prisma migrate resolve --rolled-back 20270426090000_ett_koat_besked_om_franvaro_gar_inte_till_vardnadshavaren_efter_18_arsdagen` before the next deploy.
+`20270426090000_ett_koat_besked_om_franvaro_gar_inte_till_vardnadshavaren_efter_18_arsdagen`. Run it **before** the pull request is merged (§20.2): the new API calls the new function, and without it a queued row with a notice of absence to a guardian is not sent but handed back to be tried again. The API that runs notices nothing. It writes no row.
+
+It adds two triggers on `Users` and so takes `SHARE ROW EXCLUSIVE` on that table, first in the file, with `NOWAIT`, tried for 30 seconds: reads go on, and writes to `Users` wait while the file runs. If it stops with *"Users was not free in 30 s"*, nothing is changed. It also changes `app.absence_watch_digest` in two named places of the text in the database, and stops without changing anything if either is missing. After either stop, run `prisma migrate resolve --rolled-back 20270426090000_ett_koat_besked_om_franvaro_gar_inte_till_vardnadshavaren_efter_18_arsdagen` and then deploy again.
 
 ### 75.3 Rollback
 

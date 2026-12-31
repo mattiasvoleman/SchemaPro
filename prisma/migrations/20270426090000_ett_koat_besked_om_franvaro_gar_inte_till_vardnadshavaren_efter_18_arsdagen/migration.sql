@@ -34,6 +34,31 @@
 --
 -- Kör migreringen FÖRE att API:t mergas: det nya API:t frågar app.outbound_withheld_absence_notices. API:t som är ute märker
 -- ingenting.
+--
+-- ## Låset
+--
+-- En utlösare på "Users" kräver SHARE ROW EXCLUSIVE på tabellen. Ett väntande lås skulle köa varje senare skrivning på "Users"
+-- bakom sig, så låset tas först i filen, NOWAIT, med nya försök i 30 sekunder. Går det inte stannar filen utan att ha ändrat
+-- något.
+
+DO $$
+DECLARE
+  give_up timestamptz := clock_timestamp() + interval '30 seconds';
+BEGIN
+  PERFORM set_config('lock_timeout', '5s', true);
+  LOOP
+    BEGIN
+      LOCK TABLE "Users" IN SHARE ROW EXCLUSIVE MODE NOWAIT;
+      EXIT;
+    EXCEPTION WHEN lock_not_available THEN
+      IF clock_timestamp() > give_up THEN
+        RAISE EXCEPTION 'Users was not free in 30 s: nothing is changed, run the migration again (prisma migrate resolve --rolled-back 20270426090000_ett_koat_besked_om_franvaro_gar_inte_till_vardnadshavaren_efter_18_arsdagen first)';
+      END IF;
+      PERFORM pg_sleep(0.05);
+    END;
+  END LOOP;
+END
+$$;
 
 CREATE FUNCTION app.outbound_withheld_absence_notices(p_school uuid, p_notifications uuid[])
 RETURNS TABLE(notification_id uuid)
