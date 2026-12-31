@@ -95,6 +95,16 @@
       "CLOCK_OFF_GRID": "{which, select, LUNCH_START {The start time} LUNCH_END {The end time} WINDOW_START {The window's start time} WINDOW_END {The window's end time} other {The time}} must be on a {slot}-minute step, for example {example} or {next}.",
       "CLOCK_OUT_OF_DAY": "Give a clock time between 00:00 and 23:59 ({field}).",
       "CLOCK_WHOLE_MINUTES": "{which, select, LUNCH_START {The start time} LUNCH_END {The end time} WINDOW_START {The window's start time} WINDOW_END {The window's end time} other {The time}} must be given in whole minutes – the scheduler works in {slot}-minute steps, and seconds cannot be placed on that grid.",
+      "COMING_DATE_INVALID": "That date does not exist. Write it as YYYY-MM-DD.",
+      "COMING_DATE_OUTSIDE_YEAR": "The date has to lie within the school year, {start} to {end}.",
+      "COMING_DATE_PAST": "The date cannot be before today, {today}.",
+      "COMING_DELETE_TOO_LATE": "A task can only be removed the day it was added. Call it off instead.",
+      "COMING_DETAILS_TOO_LONG": "The description can be at most {max} characters.",
+      "COMING_RANGE_INVALID": "The period is not valid. Give two real days, the second not before the first, and at most a year.",
+      "COMING_TASK_NOT_FOUND": "The task no longer exists. Reload the page.",
+      "COMING_TASK_NOT_YOURS": "Tests and hand-ins are added by whoever teaches the group the subject, by the class teacher, or by an administrator.",
+      "COMING_TASK_STALE": "Someone else has changed the task since you opened it.",
+      "COMING_TITLE_INVALID": "The title has to be a single line of 1–{max} characters.",
       "CONSTRAINT_RESOURCE_MISMATCH": "The constraint must point at {resourceType, select, TEACHER {a teacher} ROOM {a room} STUDENT_GROUP {a group} other {the matching resource}}.",
       "COVERAGE_PLANNED_ADMIN_ONLY": "The pupils' planned time is read by the administrator.",
       "COVER_AVAILABILITY_NOT_FOUND": "The availability does not exist.",
@@ -218,6 +228,9 @@
       "LESSON_LENGTHS_MISMATCH": "The lesson lengths do not match the number of lessons and the length of the longest. Change them so they match, or give only the lesson lengths.",
       "LESSON_LENGTHS_TOO_MANY_KINDS": "A curriculum entry can have at most three different lesson lengths.",
       "LESSON_LENGTH_OFF_GRID": "{minutes} minutes cannot be put on the timetable, which counts in whole {slot}-minute steps. The nearest are {below} or {above} minutes.",
+      "LESSON_LOG_DUE_BEFORE_LESSON": "The homework cannot be due before the day of the lesson, {date}.",
+      "LESSON_LOG_DUE_INVALID": "The due date does not exist. Write it as YYYY-MM-DD.",
+      "LESSON_LOG_DUE_WITHOUT_HOMEWORK": "A due date needs homework. Write the homework, or remove the date.",
       "LESSON_LOG_NOT_YOURS": "Only the lesson's teacher and its substitute write the lesson log.",
       "LESSON_LOG_RANGE": "The period is not valid. Give two real days, the second no earlier than the first, and no more days than are allowed at a time.",
       "LESSON_LOG_TOO_LONG": "{field, select, topic {The topic is} homework {The homework is} body {The note is} other {The text is}} too long: at most {max} characters.",
@@ -816,7 +829,8 @@
     "todayNothing": "Nothing is waiting today.",
     "todayUnknown": "could not be read",
     "todayFailed": "What is waiting today could not be read",
-    "todayFailedHint": "Nothing has changed; reload the page to try again."
+    "todayFailedHint": "Nothing has changed; reload the page to try again.",
+    "todayAttendance": "Lessons without attendance"
   },
   "intake": {
     "title": "What came in",
@@ -4554,7 +4568,12 @@
     "tableCaption": "The day's lessons with time, subject, class, room, teacher and state",
     "lookupsFailed": "The names of subjects, classes, rooms or teachers could not be loaded",
     "lookupsFailedHint": "The lessons are shown anyway, with — where a name is missing. Nothing has changed; reload the page to try again.",
-    "dialogLoadFailed": "The form could not be loaded. Nothing has changed – try again."
+    "dialogLoadFailed": "The form could not be loaded. Nothing has changed – try again.",
+    "unreportedFilter": "Missing attendance",
+    "unreportedEmptyTitle": "No ended lesson is missing attendance",
+    "unreportedEmptyHint": "Shown here are lessons that have ended, have pupils and a teacher present, but no saved register.",
+    "unreportedShowAll": "Show all lessons",
+    "unreportedFailed": "Which lessons are missing attendance could not be read"
   },
   "teacherAbsence": {
     "title": "Teacher absence",
@@ -10777,6 +10796,7 @@
       "enrolments": "{count, plural, one {# entry} other {# entries}} in the students' class history lose the class",
       "mentorDuties": "{count, plural, one {# mentor duty loses} other {# mentor duties lose}} the class",
       "classTeacher": "{count, plural, one {# row} other {# rows}} of the class teacher’s schedule (appointment, open times, drafts)",
+      "comingTasks": "{count, plural, one {# coming test or hand-in} other {# coming tests and hand-ins}}",
       "consentLists": "{count, plural, one {# consent list loses} other {# consent lists lose}} the class, and the answers are kept",
       "sharedLessons": "{count, plural, one {# lesson} other {# lessons}} in the master timetable and the calendar shared with other groups lose the group",
       "lessonLogs": "{count, plural, one {# lesson log} other {# lesson logs}} on those lessons",

@@ -290,6 +290,7 @@ describe('the rollover registry', () => {
       'TeacherHandoverPostShare',
       'TeacherHandoverItem',
       'FirstScheduleRun',
+      'ComingTask',
       'LessonLog',
       'LessonSubstituteNote',
       'SupervisionShift',

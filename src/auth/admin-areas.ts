@@ -331,6 +331,10 @@ export const TABLE_WRITE_GATES: Readonly<Record<string, TableWriteGates>> = {
   // LessonSubstituteNotes has no administrator's arm at all: no
   // administrator reads or writes a note to the substitute.
   LessonLogs: only('DRIFT'),
+  // Kommande (20270419090000): a task of any group, beside the arms of those who
+  // teach it. The school's weekly limit for the warning is a decision.
+  ComingTasks: only('DRIFT'),
+  ComingTaskSettings: just('DECIDES', 'insert', 'update'),
   Notifications: just('DRIFT', 'insert'),
   // Vikariefrågan (20270102091000): a request to colleagues, its lessons, its
   // recipients and the vikarie's confirmations. Drift sends and ends them; a

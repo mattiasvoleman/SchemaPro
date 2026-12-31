@@ -9916,3 +9916,41 @@ Revert both, with no handover running (§67.2). What the last step has moved sta
 ### 67.4 Tests
 
 `scripts/test/probe-overlamning-uppdrag.ts`, through the service and a real database, in the `rls` job, and the unit specs of `src/teacher-handover`.
+
+## 68. Coming tests and homework (U1, PR 1)
+
+### 68.1 What it is
+
+A teacher says when a test or a hand-in is, and the pupil and the guardian see it ahead. New: the table `ComingTasks` (a group, a subject, a date, a title, optional details), the school's weekly limit for the warning (`ComingTaskSettings`, 3 when the school has said nothing, off when it is empty), and a date on the lesson log's homework (`LessonLogs.homeworkDueDate`). Staff read and write at `/api/v1/coming`, families read at `/api/v1/family/coming`. No page shows any of it yet.
+
+A guardian is shown nothing of a pupil of age here. The schedule, the homework line of a week, attendance and absence reports are as before.
+
+### 68.2 Migrate before merging
+
+`20270419090000_kommande_prov_och_inlamningar`. Run it **before** the pull request is merged: the new API reads the new column on every lesson-log page. The API before it reads none of the new things and writes `LessonLogs` without the column, so it works unchanged in between.
+
+- It locks `Schools`, `StudentGroups`, `Subjects`, `Users` and `LessonLogs` at once, or none of them, and gives up after 30 s with nothing changed. Prisma then has the migration recorded as failed, and every later `migrate deploy` stops with P3009: run `prisma migrate resolve --rolled-back 20270419090000_kommande_prov_och_inlamningar` before running it again.
+- The new CHECK on `LessonLogs` reads the whole table while the lock is held. Count its rows first (`SELECT count(*) FROM "LessonLogs"`).
+- The index over the homework dates is partial and built inside the migration.
+
+### 68.3 Rollback
+
+Revert the deploy. The tables, the column and the functions stay and nothing older reads them. One write can be refused: on a lesson whose homework was given a date, the older API cannot empty the homework text while keeping the topic (`LessonLogs_due_date_has_homework`, answered 500). `UPDATE "LessonLogs" SET "homeworkDueDate" = NULL WHERE "homeworkDueDate" IS NOT NULL` removes that, and the dates with it.
+
+## 69. The start page counts the lessons without a register, and Dagsplanering shows them (I1)
+
+### 69.1 What it is
+
+*I dag* on the administrators' start page (`GET /api/v1/today`) gets a row for today's lessons that have ended without a saved register, and Dagsplanering the filter *Saknar närvaro* (`GET /api/v1/attendance/missing?date=`, SCHOOL_ADMIN, lesson ids only). Both read `app.lessons_without_attendance(date)` (`20270420090000`), so the number and the list are one read. The function is `SECURITY DEFINER`, answers an administrator about the chosen school, and counts by Rapporteringsgrad's rule (`app.reporting_lessons`), which stays the owner's alone: a held lesson that has ended, with pupils and a teacher who is not away, and no mark but `UNKNOWN`. A lesson with no teacher, or whose teachers are all away, is therefore not listed: no teacher is expected to save it (an administrator still can). A day before the school's attendance cutoff (gallring) lists nothing, as Rapporteringsgrad counts nothing there: its marks may be gone. The start page's count names nobody and is not written in the read log. The list is, as *Tjänst och anställning* about the teachers on the listed lessons: Dagsplanering prints their names, so under the filter it says who has not saved, the same fact Rapporteringsgrad hands out and records. Repeats within a quarter of an hour are folded by the database, so a page that asks again when it gets the focus adds nothing.
+
+### 69.2 Deploy order and operations
+
+**Run `20270420090000` before the merge.** It creates one function and grants it to the API's role; it locks no table, changes no policy and touches no row, and the running API does not call it. New code against a database without the function answers the start page's row with a dash and says on Dagsplanering that the list could not be read; the rest of both pages works.
+
+### 69.3 Rolling back
+
+Revert the code. The function may stay; `DROP FUNCTION app.lessons_without_attendance(date);` removes it.
+
+### 69.4 Tests
+
+Section 620 of `scripts/test/rls-policies.sql` (the definition and its rights, what is listed and what is not, who is answered), `src/attendance/attendance.service.spec.ts`, `src/today/today.service.spec.ts`, and the web's start page and Dagsplanering tests.

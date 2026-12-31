@@ -399,3 +399,30 @@ describe('GET /api/v1/attendance/lessons/:lessonId/roster (e2e)', () => {
       .expect(404);
   });
 });
+
+describe('GET /api/v1/attendance/missing (e2e)', () => {
+  let harness: TestHarness;
+
+  beforeAll(async () => {
+    harness = await createTestApp();
+  });
+
+  afterAll(async () => {
+    await harness.close();
+  });
+
+  // The class of the controller lists TEACHER: only the handler's own @Roles keeps a teacher out.
+  it.each(['TEACHER', 'STUDENT', 'GUARDIAN'])('returns 403 to %s', async (role) => {
+    await request(harness.app.getHttpServer())
+      .get('/api/v1/attendance/missing?date=2026-10-16')
+      .set('x-test-user', asUser({ role: role as never }))
+      .expect(403);
+  });
+
+  it.each(['', '?date=2026-02-30', '?date=2026-13-01', '?date=16%20oktober'])('refuses %s', async (query) => {
+    await request(harness.app.getHttpServer())
+      .get(`/api/v1/attendance/missing${query}`)
+      .set('x-test-user', asUser({ role: 'SCHOOL_ADMIN' as never }))
+      .expect(400);
+  });
+});

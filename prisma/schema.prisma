@@ -400,6 +400,8 @@ model School {
   timetablePublications   TimetablePublication[]
   publishedLessons        PublishedLesson[]
   publishedLunchSittings  PublishedLunchSitting[]
+  comingTasks             ComingTask[]
+  comingTaskSettings      ComingTaskSettings?
 
   @@map("Schools")
 }
@@ -602,6 +604,8 @@ model User {
   /// The day a pupil is of age, if one is set (20270402090000).
   adultDate                 PupilAdultDate?
   deactivations             UserDeactivation[]     @relation("UserDeactivationSubject")
+  comingTasksCreated ComingTask[] @relation("ComingTaskCreator")
+  comingTasksUpdated ComingTask[] @relation("ComingTaskUpdater")
 
   @@unique([schoolId, email])
   @@unique([authId, schoolId])
@@ -1145,6 +1149,7 @@ model Subject {
   timplanCredits        TimplanCredit[]
   /// Ersättande grupper: the teaching groups whose members leave this subject's other lessons.
   replacingGroups       StudentGroup[]        @relation("ReplacedSubject")
+  comingTasks ComingTask[]
 
   @@unique([schoolId, code])
   /// The target a tenant-scoped composite foreign key needs; see User.
@@ -2396,6 +2401,7 @@ model StudentGroup {
   enrollments             StudentEnrollment[]
   /// The class's absence by month (AbsenceStatsMonth); a deleted class takes its history.
   absenceStatsMonths      AbsenceStatsMonth[]
+  comingTasks ComingTask[]
 
   @@unique([schoolId, academicYearId, name])
   /// The target a tenant-scoped composite foreign key needs; see User.
@@ -3235,6 +3241,9 @@ model LessonLog {
   topic            String?
   /// Trimmed, 1..1000 characters, may run over lines (DB CHECK).
   homework         String?
+  /// The day the homework is due (Kommande, 20270419090000); only beside a homework text
+  /// (DB CHECK). The gateway asks that it is not before the lesson's day.
+  homeworkDueDate  DateTime? @db.Date
   /// Who wrote it last: a trigger stamps it from the claims (app.lesson_text_written_by).
   writtenById      String?  @db.Uuid
   createdAt        DateTime @default(now()) @db.Timestamptz(6)
@@ -3246,7 +3255,67 @@ model LessonLog {
 
   @@index([schoolId])
   @@index([writtenById])
+  // Not stated here, because schema.prisma cannot state a partial index: the one
+  // over the logs with a date, LessonLogs_schoolId_homeworkDueDate_idx
+  // (20270419090000).
   @@map("LessonLogs")
+}
+
+// -----------------------------------------------------------------------------
+// Kommande prov och inlämningar (20270419090000)
+// -----------------------------------------------------------------------------
+
+enum ComingTaskKind {
+  EXAM
+  HAND_IN
+}
+
+/// A test or a hand-in of one group, one subject and one date: not a calendar lesson's, since a
+/// publication and a moved lesson rewrite those. Staff read every one; a pupil and the guardian
+/// of a minor those of their groups. Who writes: app.writes_coming_task, and DRIFT.
+model ComingTask {
+  id             String         @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  schoolId       String         @db.Uuid
+  academicYearId String         @db.Uuid
+  studentGroupId String         @db.Uuid
+  subjectId      String         @db.Uuid
+  kind           ComingTaskKind
+  /// Trimmed, one line, 1..120 characters (DB CHECK).
+  title          String
+  /// Trimmed, 1..1000 characters (DB CHECK).
+  details        String?
+  dueDate        DateTime       @db.Date
+  /// Called off (Utgår): still listed until its date.
+  cancelledAt    DateTime?      @db.Timestamptz(6)
+  /// Both stamped from the claims (app.coming_task_written_by).
+  createdById    String?        @db.Uuid
+  updatedById    String?        @db.Uuid
+  createdAt      DateTime       @default(now()) @db.Timestamptz(6)
+  updatedAt      DateTime       @default(now()) @updatedAt @db.Timestamptz(6)
+
+  school       School       @relation(fields: [schoolId], references: [id], onDelete: Cascade)
+  studentGroup StudentGroup @relation(fields: [studentGroupId, academicYearId, schoolId], references: [id, academicYearId, schoolId], onDelete: Cascade, onUpdate: NoAction)
+  subject      Subject      @relation(fields: [subjectId, schoolId], references: [id, schoolId], onDelete: Cascade, onUpdate: NoAction)
+  createdBy    User?        @relation("ComingTaskCreator", fields: [createdById, schoolId], references: [id, schoolId], onDelete: SetNull, onUpdate: NoAction)
+  updatedBy    User?        @relation("ComingTaskUpdater", fields: [updatedById, schoolId], references: [id, schoolId], onDelete: SetNull, onUpdate: NoAction)
+
+  @@index([schoolId, dueDate])
+  @@index([studentGroupId, dueDate])
+  @@index([subjectId, schoolId])
+  @@index([createdById])
+  @@index([updatedById])
+  @@map("ComingTasks")
+}
+
+/// The school's weekly limit for the warning. No row means 3; null means no warning.
+model ComingTaskSettings {
+  schoolId    String   @id @db.Uuid
+  weeklyLimit Int?     @default(3)
+  createdAt   DateTime @default(now()) @db.Timestamptz(6)
+  updatedAt   DateTime @default(now()) @updatedAt @db.Timestamptz(6)
+  school      School   @relation(fields: [schoolId], references: [id], onDelete: Cascade)
+
+  @@map("ComingTaskSettings")
 }
 
 /// A note to the substitute from the lesson's own teacher: read by the

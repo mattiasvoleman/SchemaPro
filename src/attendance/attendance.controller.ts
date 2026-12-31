@@ -28,7 +28,7 @@ import {
   ReportedAbsencesResult,
 } from './attendance.service';
 import { ReportAttendanceDto } from './dto/report-attendance.dto';
-import { AttendanceSummaryQueryDto, GroupAttendanceQueryDto } from './dto/attendance-reads.dto';
+import { AttendanceSummaryQueryDto, GroupAttendanceQueryDto, MissingAttendanceQueryDto } from './dto/attendance-reads.dto';
 
 /**
  * High-performance attendance ingestion endpoint.
@@ -125,6 +125,16 @@ export class AttendanceController {
     @CurrentUser() user: AuthenticatedUser,
   ): Promise<GroupAttendanceResult> {
     return this.attendanceService.groupRecords(groupId, query.from, query.to, user);
+  }
+
+  /** `GET /api/v1/attendance/missing?date`: the ids of the date's lessons that have ended without a saved register. */
+  @Get('missing')
+  @Roles(Role.SCHOOL_ADMIN)
+  async missing(
+    @Query() query: MissingAttendanceQueryDto,
+    @CurrentUser() user: AuthenticatedUser,
+  ): Promise<{ lessonIds: string[] }> {
+    return this.attendanceService.missing(query.date, user);
   }
 
   /** `GET /api/v1/attendance/summary?since`: the dashboard's figure, counts only. */
