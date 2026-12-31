@@ -7749,7 +7749,8 @@
     "EXAM_ROOMS_TAKEN": "Other exams in the plan hold the exam rooms at every time the exam could be held: {writers, plural, one {# pupil writes} other {# pupils write}} it, and at best {seats} seats are free.",
     "EXAM_INVIGILATORS_TAKEN": "Other exams in the plan hold the teachers at every time the exam could be held: {needed, plural, one {# invigilator is} other {# invigilators are}} needed, and at best {free} {free, plural, one {teacher is} other {teachers are}} free.",
     "EXAM_NOT_REACHED": "The search ended before it found a place for the exam, although there is a time nothing else in the plan stops. Plan again, with more time if you can.",
-    "EXAM_MODEL_TOO_LARGE": "There are too many possible combinations of exam, room and invigilator to weigh in one go: about {variables} model variables against a limit of {limit}. Choosing only the exams that belong to one exam week, or giving each exam fewer candidate times or a smaller pool of teachers, brings it down."
+    "EXAM_MODEL_TOO_LARGE": "There are too many possible combinations of exam, room and invigilator to weigh in one go: about {variables} model variables against a limit of {limit}. Choosing only the exams that belong to one exam week, or giving each exam fewer candidate times or a smaller pool of teachers, brings it down.",
+    "UNPLACED_RAST_ASKS_LESSON_BEFORE": "Laying as many lessons as go does not keep the requirement of a lesson before a rast."
   },
   "timplanCoverage": {
     "title": "Coverage",
