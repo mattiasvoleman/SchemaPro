@@ -408,7 +408,7 @@ export default function GuardianPage() {
               </FormField>
             </div>
             {/* The limit, and where a longer planned absence goes: the leave form below, where this child applies here. */}
-            <p className="text-sm text-muted-foreground">
+            <p className="break-words text-sm text-muted-foreground">
               {t("spanHint")}{" "}
               {leaveChildren.some((child) => child.id === selectedChildId) ? (
                 <a href="#leave-request" className="font-medium text-foreground underline underline-offset-4">
@@ -604,7 +604,7 @@ export default function GuardianPage() {
             <ul className="divide-y rounded-md border">
               {leaves.map((leave) => (
                 <li key={leave.id} className="space-y-1 px-3 py-2 text-sm">
-                  <div className="flex items-center justify-between gap-2">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
                     <span className="font-medium">{childName(leave.studentId)}</span>
                     <Badge variant={LEAVE_STATUS_VARIANT[leave.status]}>
                       {t(`status${leave.status}`)}
