@@ -116,6 +116,17 @@ describe('ComingService', () => {
     expect(tx.comingTask.create).not.toHaveBeenCalled();
   });
 
+  it('reads for the huvudman’s reader, who has no user id, and writes nothing for them', async () => {
+    const reader = testUser({ userId: undefined, adminProfile: 'LASARE' as never, channel: 'WEB' });
+    teaches = false;
+    tx.comingTask.findMany.mockResolvedValue([]);
+    tx.studentGroup.findMany.mockResolvedValue([]);
+    await expect(service.list({} as never, reader)).resolves.toMatchObject({ today: TODAY, items: [] });
+    await expect(service.advise({ groupId: GROUP, subjectId: SUBJECT, date: TODAY } as never, reader)).resolves.toMatchObject({ noLesson: false });
+    await expect(create(TODAY, reader)).rejects.toMatchObject({ status: 403 });
+    expect(tx.comingTask.create).not.toHaveBeenCalled();
+  });
+
   it('answers at most 366 days at a time', async () => {
     await expect(service.list({ from: '2026-08-17', to: '2027-08-18' } as never, admin)).rejects.toMatchObject({
       response: { code: COMING_RANGE_INVALID },

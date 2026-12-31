@@ -162,8 +162,8 @@ export class ComingService {
 
   /** GET /coming: tasks, dated homework and laid exams of a range, of the school or of one group and its halves. */
   async list(query: ComingListQueryDto, user: AuthenticatedUser): Promise<StaffComing> {
+    // No user id is asked for: the huvudman's reader has none and reads what a läsare reads (20261212090000).
     const schoolId = requireSchoolId(user);
-    requireUserId(user);
     return this.prisma.withRls(user, async (tx) => {
       const today = await schoolToday(tx, await schoolTimezone(tx, schoolId));
       const from = query.from ?? today;
@@ -304,7 +304,6 @@ export class ComingService {
   /** GET /coming/warning: what a task of this group, subject and day would be told, before it is saved. */
   async advise(query: ComingWarningQueryDto, user: AuthenticatedUser): Promise<ComingAdvice> {
     const schoolId = requireSchoolId(user);
-    requireUserId(user);
     assertRealDay(query.date);
     return this.prisma.withRls(user, async (tx) => {
       await this.groupAndSubject(tx, schoolId, query.groupId, query.subjectId);
