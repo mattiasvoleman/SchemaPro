@@ -115,7 +115,7 @@ export class SupervisionCoverService {
       // its teacher deactivated) needs nobody: the board offers Ångra alone.
       if (!occurrence?.runs) throw notAffected();
       const { shift, area, year } = occurrence;
-      const read = await readPersonDays(tx, { schoolId, date, timezone, academicYearId: shift.academicYearId });
+      const read = await readPersonDays(tx, { schoolId, date, timezone, academicYearId: shift.academicYearId, otherSchool: true });
       const target = targetOf(occurrence, date);
       const showsHr = readsHr(user);
 
@@ -360,6 +360,7 @@ export class SupervisionCoverService {
       timezone,
       academicYearId: occurrence.shift.academicYearId,
       userIds: [substituteId],
+      otherSchool: true,
     });
     const day = read.days.get(substituteId);
     const target = targetOf(occurrence, date, span);

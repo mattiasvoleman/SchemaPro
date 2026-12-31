@@ -215,6 +215,7 @@ export async function loadDayStore(tx: PrismaClient, input: DayStoreInput): Prom
           userIds: substituteIds,
           known: [...substitutes.values()],
           skipAbsences: true,
+          otherSchool: true,
         });
         otherDays.set(key, other);
       }

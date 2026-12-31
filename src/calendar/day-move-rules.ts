@@ -1,8 +1,9 @@
-import { Prisma, type LessonRecurrence, type PrismaClient } from '@prisma/client';
+import { Prisma, type PrismaClient } from '@prisma/client';
 import type { ConflictView } from '../class-teacher/class-teacher.types';
 import { datedConflicts, directReadsOf, localMinutes, type DatedContext, type DatedPlacement, type DatedReads, type DateLessonRow } from '../class-teacher/dated-conflicts';
+import { readElsewhere } from '../common/other-school-day';
 import { zonedTimeToUtc } from '../common/utils/time';
-import { otherSchoolClashes, type BusyLesson, type LoanWindow } from '../publication/other-school-clashes';
+import { otherSchoolClashes, type LoanWindow } from '../publication/other-school-clashes';
 import { boardCodeOf, type BoardCode, type BoardFacts } from '../swaps/board-rules';
 import type { SwapSlot } from '../swaps/swap-types';
 import { isExemptable, type ExemptableRule } from './lesson-exemption';
@@ -239,29 +240,22 @@ async function clashesAt(tx: PrismaClient, context: DatedContext, placement: Dat
 const day = (value: Date): string => value.toISOString().slice(0, 10);
 const timeText = (value: Date): string => value.toISOString().slice(11, 16);
 
-/** A shared teacher busy at the other school (the walk counted), a room lent out, or a borrowed one outside its window: the publish's rule (other-school-clashes.ts), asked of the one date. */
+/**
+ * A shared teacher at another school then, the walk counted, asked of the one date and the calendar as it stands there (common/other-school-day.ts); and a room lent out, or a
+ * borrowed one outside its window, by the publish's rule (other-school-clashes.ts). Only the other school's name is said.
+ */
 async function otherSchoolStops(tx: PrismaClient, lesson: MovingLesson, target: DayMoveTarget): Promise<DayMoveStop[]> {
   const siblings = await tx.$queryRaw<Array<{ school_id: string; name: string }>>(Prisma.sql`SELECT school_id, name FROM app.sibling_schools()`);
   const loans = await tx.roomLoan.findMany({
     select: { id: true, status: true, ownerSchoolId: true, borrowerSchoolId: true, roomId: true, localRoomId: true, dayOfWeek: true, startTime: true, endTime: true, startDate: true, endDate: true },
   });
   if (siblings.length === 0 && loans.length === 0) return [];
-  const rows = siblings.length === 0 ? [] : await tx.$queryRaw<
-    Array<{ teacher_id: string; school_id: string; day_of_week: number; start_time: Date; end_time: Date; recurrence: LessonRecurrence; start_date: Date; end_date: Date; travel_minutes: number | null }>
-  >(Prisma.sql`SELECT teacher_id, school_id, day_of_week, start_time, end_time, recurrence, start_date, end_date, travel_minutes
-                 FROM app.shared_teacher_busy(${target.date}::date, ${target.date}::date)`);
-
-  const busy: BusyLesson[] = rows.map((row) => ({
-    teacherId: row.teacher_id,
-    schoolId: row.school_id,
-    dayOfWeek: row.day_of_week,
-    startTime: timeText(row.start_time),
-    endTime: timeText(row.end_time),
-    recurrence: row.recurrence,
-    startDate: day(row.start_date),
-    endDate: day(row.end_date),
-    travelMinutes: row.travel_minutes,
-  }));
+  const elsewhere = siblings.length === 0 ? undefined : (await readElsewhere(tx, [target.date], lesson.timezone)).get(target.date);
+  const span = targetSpan(target, lesson.timezone);
+  const teacherStops = lesson.teachers.flatMap((row): DayMoveStop[] => {
+    const away = (elsewhere?.get(row.teacherId) ?? []).filter((at) => at.start < span.endsAt.getTime() && span.startsAt.getTime() < at.end);
+    return away.length === 0 ? [] : [{ kind: 'OTHER_SCHOOL', resource: 'TEACHER', schools: [...new Set(away.map((at) => at.school))].sort((a, b) => a.localeCompare(b, 'sv')) }];
+  });
   const windowOf = (loan: (typeof loans)[number], roomId: string, otherSchool: string): LoanWindow => ({
     loanId: loan.id,
     roomId,
@@ -275,11 +269,12 @@ async function otherSchoolStops(tx: PrismaClient, lesson: MovingLesson, target: 
   const approved = loans.filter((loan) => loan.status === 'APPROVED');
   const mine = loans.flatMap((loan) => (loan.borrowerSchoolId === lesson.schoolId && loan.localRoomId !== null ? [{ ...loan, localRoomId: loan.localRoomId }] : []));
 
+  // The rooms alone: the teachers were asked above.
   const clashes = otherSchoolClashes({
     lessons: [
       {
         id: lesson.id,
-        teacherIds: lesson.teachers.map((row) => row.teacherId),
+        teacherIds: [],
         roomId: target.roomId,
         dayOfWeek: isoWeekday(target.date),
         startTime: target.startTime,
@@ -289,7 +284,7 @@ async function otherSchoolStops(tx: PrismaClient, lesson: MovingLesson, target: 
         endDate: target.date,
       },
     ],
-    busy,
+    busy: [],
     lent: approved.filter((loan) => loan.ownerSchoolId === lesson.schoolId).map((loan) => windowOf(loan, loan.roomId, loan.borrowerSchoolId)),
     borrowed: mine.filter((loan) => loan.status === 'APPROVED').map((loan) => windowOf(loan, loan.localRoomId, loan.ownerSchoolId)),
     localRoomIds: new Set(mine.map((loan) => loan.localRoomId)),
@@ -297,11 +292,10 @@ async function otherSchoolStops(tx: PrismaClient, lesson: MovingLesson, target: 
 
   const names = new Map(siblings.map((row) => [row.school_id, row.name]));
   const named = (ids: readonly string[]): string[] => [...new Set(ids.flatMap((id) => names.get(id) ?? []))].sort((a, b) => a.localeCompare(b, 'sv'));
-  return clashes.map((clash): DayMoveStop => ({
-    kind: 'OTHER_SCHOOL',
-    resource: clash.kind === 'TEACHER' ? 'TEACHER' : 'ROOM',
-    schools: named(clash.kind === 'TEACHER' ? clash.busies.map((row) => row.schoolId) : clash.kind === 'LENT_ROOM' ? clash.windows.map((window) => window.schoolId) : []),
-  }));
+  return [
+    ...teacherStops,
+    ...clashes.map((clash): DayMoveStop => ({ kind: 'OTHER_SCHOOL', resource: 'ROOM', schools: named(clash.kind === 'LENT_ROOM' ? clash.windows.map((window) => window.schoolId) : []) })),
+  ];
 }
 
 /** What the teachers' absences say of the move: a substitute absent at the new time stops it; the rest is said. */

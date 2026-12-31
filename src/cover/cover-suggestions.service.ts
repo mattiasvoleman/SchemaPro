@@ -144,6 +144,7 @@ export class CoverSuggestionsService {
         timezone,
         academicYearId: year?.id ?? null,
         withPeriods: true,
+        otherSchool: true,
       });
       const context = await this.rankContext(tx, user, schoolId, [lesson], lesson.date, year, read.employments);
       const target = targetOf(lesson);
@@ -240,6 +241,7 @@ export class CoverSuggestionsService {
         timezone,
         academicYearId: year?.id ?? null,
         userIds: dto.items.map((item) => item.userId),
+        otherSchool: true,
       });
       const given = new Map<string, PersonLesson[]>();
       for (const item of dto.items) {
@@ -331,7 +333,7 @@ export class CoverSuggestionsService {
     if (open.length === 0) return { items: [], unassigned: [] };
     const lessons = new Map((await this.readLessons(tx, open.map((item) => item.lessonId))).map((lesson) => [lesson.id, lesson]));
     const year = await this.yearOf(tx, [...lessons.values()][0]!.studentGroupId);
-    const read = await readPersonDays(tx, { schoolId, date, timezone, academicYearId: year?.id ?? null, withPeriods: true });
+    const read = await readPersonDays(tx, { schoolId, date, timezone, academicYearId: year?.id ?? null, withPeriods: true, otherSchool: true });
     const context = await this.rankContext(tx, user, schoolId, [...lessons.values()], date, year, read.employments);
     const excluded = new Set(excludeUserIds);
     const candidates = [...read.days.keys()].filter((id) => !excluded.has(id)).sort();

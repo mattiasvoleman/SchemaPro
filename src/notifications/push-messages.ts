@@ -80,10 +80,12 @@ export interface PushText {
   body: string;
 }
 
-/** What a template may choose its words by: a decision's outcome, a digest's number of lessons. */
+/** What a template may choose its words by: a decision's outcome, a digest's number of lessons, another school's name. */
 interface Context {
   approved: boolean;
   lessons: number;
+  /** The other school a colleague who said yes is also at then (COVER_REQUEST_ACCEPTED); '' for none. */
+  otherSchools: string;
 }
 
 interface Template {
@@ -193,7 +195,12 @@ const SV: Record<PushKind, Template> = {
   },
   COVER_REQUEST_ACCEPTED: {
     title: 'Vikarie tillsatt',
-    one: 'En kollega har tackat ja till passet {when}.',
+    one: ({ otherSchools, lessons }) =>
+      otherSchools === ''
+        ? 'En kollega har tackat ja till passet {when}.'
+        : lessons > 1
+          ? 'En kollega har tackat ja till passen från {when} och står också på {schools} någon av tiderna.'
+          : 'En kollega har tackat ja till passet {when} och står också på {schools} den tiden.',
     bare: 'En kollega har tackat ja till ett vikariepass.',
     many: '{count} vikariepass har fått en vikarie.',
   },
@@ -433,7 +440,12 @@ const EN: Record<PushKind, Template> = {
   },
   COVER_REQUEST_ACCEPTED: {
     title: 'Cover found',
-    one: 'A colleague has said yes to the lesson {when}.',
+    one: ({ otherSchools, lessons }) =>
+      otherSchools === ''
+        ? 'A colleague has said yes to the lesson {when}.'
+        : lessons > 1
+          ? 'A colleague has said yes to the lessons from {when}, and is also at {schools} at one of those times.'
+          : 'A colleague has said yes to the lesson {when}, and is also at {schools} at that time.',
     bare: 'A colleague has said yes to a cover lesson.',
     many: '{count} cover lessons have a substitute.',
   },
@@ -627,8 +639,9 @@ function fill(text: string, values: Record<string, string>): string {
 /**
  * The push for `count` notices of one kind to one person, in the device's
  * language, from the first notice's meta. Reads only startsAt, date,
- * startDate, endDate, status and lessonCount from the meta, whatever else it
- * carries. {span} is startDate–endDate, or the one day when they are equal.
+ * startDate, endDate, status, lessonCount and otherSchools (a school's name,
+ * no person's) from the meta, whatever else it carries. {span} is
+ * startDate–endDate, or the one day when they are equal.
  */
 export function pushText(
   kind: PushKind,
@@ -642,6 +655,7 @@ export function pushText(
   const context: Context = {
     approved: meta['status'] === 'APPROVED',
     lessons: typeof lessonCount === 'number' && Number.isInteger(lessonCount) && lessonCount > 0 ? lessonCount : 0,
+    otherSchools: typeof meta['otherSchools'] === 'string' ? meta['otherSchools'] : '',
   };
   const pick = (t: Template['one']) => (typeof t === 'function' ? t(context) : t);
   const when = whenOf(meta['startsAt'], locale, timezone);
@@ -658,7 +672,7 @@ export function pushText(
   if (kind.startsWith('CANCELLATION_DIGEST') && context.lessons === 0) return { title: template.title, body: pick(template.bare) };
   const one = pick(template.one);
   const needs = [...one.matchAll(/\{(\w+)\}/g)].map((m) => m[1]!);
-  const values: Record<string, string | null> = { when, date, from, to, span };
+  const values: Record<string, string | null> = { when, date, from, to, span, schools: context.otherSchools };
   if (needs.some((key) => !values[key])) return { title: template.title, body: pick(template.bare) };
   return { title: template.title, body: fill(one, values as Record<string, string>) };
 }

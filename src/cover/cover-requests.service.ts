@@ -186,6 +186,11 @@ interface AcceptOutcome {
  * hard rules of cover again (cover-rules.ts): a yes that breaks one, the
  * daily cap among them, is refused by name and the request stays open for the
  * next colleague. Nothing is written until every lesson has passed.
+ *
+ * ANOTHER SCHOOL OF THE HUVUDMAN does not refuse a yes: a lesson cancelled
+ * there still reads as busy, so a no could stop a teacher who knows they are
+ * free. The sender, whose own pick of them would have been warned, is told the
+ * school's name in the notice that they said yes.
  */
 @Injectable()
 export class CoverRequestsService {
@@ -708,6 +713,7 @@ export class CoverRequestsService {
           context,
           senderId: outcome.senderId,
           acceptedByName: person ? `${person.firstName} ${person.lastName}`.trim() : '',
+          otherSchools: otherSchoolsOf(outcome.effects.warnings),
         });
         await sendClosed(this.notifications, tx, {
           schoolId: outcome.schoolId,
@@ -878,6 +884,12 @@ interface Pair {
 
 const pairKey = (pair: Pair) => `${pair.absenceId}:${pair.lessonId}`;
 
+/** The other schools of the huvudman a yes was warned about, each once in Swedish order as one text; '' for none. */
+function otherSchoolsOf(warnings: CoverEffects['warnings']): string {
+  const names = warnings.flatMap((warning) => (warning.code === 'COVER_TEACHER_AT_OTHER_SCHOOL' ? String(warning.params['schools'] ?? '').split(', ') : []));
+  return [...new Set(names.filter((name) => name !== ''))].sort((a, b) => a.localeCompare(b, 'sv')).join(', ');
+}
+
 function dedupePairs(pairs: readonly Pair[]): Pair[] {
   return [...new Map(pairs.map((pair) => [pairKey(pair), { absenceId: pair.absenceId, lessonId: pair.lessonId }])).values()].sort(
     (a, b) => a.lessonId.localeCompare(b.lessonId) || a.absenceId.localeCompare(b.absenceId),
@@ -929,6 +941,7 @@ async function ruleBreaks(
       where: { studentGroups: { some: { id: dayItems[0]!.studentGroupId } } },
       select: { id: true },
     });
+    // Without the other school's times (otherSchool): that a colleague is there is a warning for whoever picks, and no reason to refuse a question or a yes.
     const read = await readPersonDays(tx, { schoolId, date, timezone, academicYearId: year?.id ?? null, userIds });
     for (const userId of [...userIds].sort()) {
       if (refused.has(userId)) continue;

@@ -5,6 +5,7 @@ import { localMinutes } from '../class-teacher/dated-conflicts';
 import { liftWindow, localDateOf } from '../cover/cover-context';
 import { holdsTime, overlaps, poolNotDeclared, type PersonClosure, type PersonDay, type PersonLesson, type Span } from '../cover/cover-rules';
 import { lessonsBesideExam, teacherFreeFor, type SlotSpan } from '../exams/exam-availability';
+import { schoolNames } from '../common/other-school-day';
 import { readTeacherDays } from '../exams/exam-reads';
 import { expandNamedGroups } from '../publication/activity-plan';
 import { loadGroupFacts, memberHomes } from '../publication/activity-replacements';
@@ -188,6 +189,8 @@ function inTheWay(day: PersonDay, slot: SlotSpan, affected: ReadonlySet<string>,
   };
   const at = (span: Span) => ({ dayOfWeek, startDate: slot.date, ...times(span) });
   const hit = (span: Span): boolean => overlaps(span, slot);
+  // At another school: the school's name and the sitting's own time. The times there are never said (common/other-school-day.ts).
+  const away = (day.elsewhere ?? []).filter(hit);
   return [
     ...day.absences.filter(hit).map((span): Found => ({ kind: 'ABSENT', ...at(span) })),
     ...lessonsBesideExam(day, slot.date, affected)
@@ -196,6 +199,7 @@ function inTheWay(day: PersonDay, slot: SlotSpan, affected: ReadonlySet<string>,
     ...(day.supervision ?? []).filter(hit).map((pass): Found => ({ kind: 'SUPERVISION', ...at(pass) })),
     ...day.closures.filter((closure) => hit(closure.span)).map((closure): Found => (closure.kind === 'DUTY' ? { kind: 'DUTY', label: closure.label ?? '', ...at(closure.span) } : { kind: 'UNAVAILABLE', ...at(closure.span) })),
     ...day.bookings.filter(hit).map((span): Found => ({ kind: 'BOOKED', ...at(span) })),
+    ...(away.length > 0 ? [{ kind: 'OTHER_SCHOOL' as const, label: schoolNames(away), ...at(slot) }] : []),
     ...(poolNotDeclared(day, slot) ? [{ kind: 'NOT_DECLARED' as const, ...at(slot) }] : []),
   ];
 }
@@ -203,7 +207,7 @@ function inTheWay(day: PersonDay, slot: SlotSpan, affected: ReadonlySet<string>,
 const calledOf = (conflict: HandoverConflict): string => conflict.label ?? `${conflict.groupName ?? ''} ${conflict.subjectName ?? ''}`;
 
 /** The kinds in the order they are said, as inTheWay gives them after the other sittings; a duty's time and a closed one are said together. */
-const RANK: Partial<Record<HandoverConflict['kind'], number>> = { EXAM: 0, ABSENT: 1, LESSON: 2, SUPERVISION: 3, DUTY: 4, UNAVAILABLE: 4, BOOKED: 5, NOT_DECLARED: 6 };
+const RANK: Partial<Record<HandoverConflict['kind'], number>> = { EXAM: 0, ABSENT: 1, LESSON: 2, OTHER_SCHOOL: 2, SUPERVISION: 3, DUTY: 4, UNAVAILABLE: 4, BOOKED: 5, NOT_DECLARED: 6 };
 
 /** What stands in one sitting: by kind, then by hour and name. The database's rows come in no order, and the list is a sentence. */
 const inOrder = (a: HandoverConflict, b: HandoverConflict): number =>

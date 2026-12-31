@@ -124,6 +124,7 @@ export interface SchoolDayView {
 export type TeacherBusyCode =
   | "ABSENT"
   | "BUSY_LESSON"
+  | "OTHER_SCHOOL"
   | "BUSY_SUPERVISION"
   | "BUSY_DUTY"
   | "UNAVAILABLE"
@@ -151,7 +152,7 @@ export interface FreeView {
   breaks: BreakView[];
   teachers: FreeTeacher[] | null;
   rooms: FreeRoom[];
-  busyTeachers: Array<FreeTeacher & { reasons: TeacherBusyCode[] }> | null;
+  busyTeachers: Array<FreeTeacher & { reasons: TeacherBusyCode[]; otherSchools?: string }> | null;
   busyRooms: Array<FreeRoom & { reasons: RoomBusyCode[] }> | null;
   poolLeftOut: number;
   rules: { teachers: TeacherBusyCode[]; rooms: RoomBusyCode[] };

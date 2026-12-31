@@ -649,6 +649,21 @@ describe('CalendarLessonsService', () => {
       });
     });
 
+    it('warns of a shared teacher who is at another school then, by the school’s name alone, and assigns all the same', async () => {
+      arrangeAssign();
+      const usual = tx.$queryRaw.getMockImplementation();
+      tx.$queryRaw.mockImplementation(async (statement: unknown) =>
+        ((statement as { strings?: string[] }).strings ?? []).join('?').includes('app.shared_teacher_day(')
+          ? [{ date: '2026-08-10', teacher_id: SUB_ID, school: 'Norraskolan', start_time: new Date('1970-01-01T00:00:00Z'), end_time: new Date('1970-01-01T23:00:00Z'), travel_minutes: null }]
+          : usual?.(statement),
+      );
+
+      const result = await service.assignSubstitute(LESSON_ID, { teacherId: SUB_ID }, testUser());
+
+      expect(result.warnings).toContainEqual({ code: 'COVER_TEACHER_AT_OTHER_SCHOOL', params: { schools: 'Norraskolan' } });
+      expect(tx.calendarLessonTeacher.create).toHaveBeenCalledTimes(1);
+    });
+
     it('warns of the walk between sites a pick leaves too little time for, and assigns all the same', async () => {
       const NORRA = '10000000-0000-4000-8000-0000000000d1';
       const SODRA = '20000000-0000-4000-8000-0000000000d2';
@@ -1347,6 +1362,28 @@ describe('CalendarLessonsService', () => {
       tx.teacherDutySlot.findMany.mockResolvedValue([
         { availabilityConstraintId: 'slot', teacherDuty: { label: 'Rastvakt', academicYearId: 'year-1', validFrom: null, validTo: null } },
       ]);
+
+      await expect(service.suggestSubstitutes(LESSON_ID, testUser())).resolves.toEqual([
+        { teacherId: FREE, isPrimary: true, qualificationKind: null },
+      ]);
+    });
+
+    it('drops a shared teacher who is at another school then', async () => {
+      const FREE = 'dddddddd-dddd-4ddd-8ddd-dddddddddddd';
+      const AWAY = 'eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee';
+      storeLesson();
+      tx.teacherSubjectQualification.count.mockResolvedValue(0);
+      tx.teachingRequirement.findMany.mockResolvedValue([{ teacherId: FREE, coTeacherId: AWAY, studentGroupId: GROUP_ID }]);
+      tx.user.findMany.mockResolvedValue([{ id: FREE }, { id: AWAY }]);
+      tx.calendarLesson.findFirst.mockImplementation(answerFirst(null));
+      tx.school.findUnique.mockResolvedValue({ timezone: 'Europe/Stockholm' });
+      tx.studentGroup.findUnique.mockResolvedValue({ academicYearId: 'year-1' });
+      const usual = tx.$queryRaw.getMockImplementation();
+      tx.$queryRaw.mockImplementation(async (statement: unknown) =>
+        ((statement as { strings?: string[] }).strings ?? []).join('?').includes('app.shared_teacher_day(')
+          ? [{ date: '2026-08-10', teacher_id: AWAY, school: 'Norraskolan', start_time: new Date('1970-01-01T00:00:00Z'), end_time: new Date('1970-01-01T23:00:00Z'), travel_minutes: null }]
+          : usual?.(statement),
+      );
 
       await expect(service.suggestSubstitutes(LESSON_ID, testUser())).resolves.toEqual([
         { teacherId: FREE, isPrimary: true, qualificationKind: null },

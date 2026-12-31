@@ -282,6 +282,18 @@ const CASES: Array<[string, NotificationRow, string, string]> = [
     'Anna Lind has said yes to 3 cover lessons from Tue 13 Oct 08:00.',
   ],
   [
+    'COVER_REQUEST_ACCEPTED, the colleague also at another school then',
+    row('COVER_REQUEST_ACCEPTED', { requestId: 'r-1', startsAt: at, lessonCount: 1, acceptedByName: 'Anna Lind', otherSchools: 'Norraskolan' }),
+    'Anna Lind har tackat ja till vikariepasset tis 13 okt 08:00 och står också på Norraskolan den tiden.',
+    'Anna Lind has said yes to the cover lesson Tue 13 Oct 08:00, and is also at Norraskolan at that time.',
+  ],
+  [
+    'COVER_REQUEST_ACCEPTED, several lessons and another school',
+    row('COVER_REQUEST_ACCEPTED', { requestId: 'r-1', startsAt: at, lessonCount: 3, acceptedByName: 'Anna Lind', otherSchools: 'Norraskolan' }),
+    'Anna Lind har tackat ja till 3 vikariepass från tis 13 okt 08:00 och står också på Norraskolan någon av tiderna.',
+    'Anna Lind has said yes to 3 cover lessons from Tue 13 Oct 08:00, and is also at Norraskolan at one of those times.',
+  ],
+  [
     'ABSENCE_WATCH_DIGEST for staff with pupils over a limit, counts only',
     row('ABSENCE_WATCH_DIGEST', { group: 'MENTOR', periodStart: '2026-11-02', periodEnd: '2026-11-08', open: 3, crossed: 1 }),
     'Frånvarosammanställning 2 nov – 8 nov: 3 elever är över en av skolans gränser. Passerade en gräns under perioden: 1. Se vilka i Rastra Schema på webben.',

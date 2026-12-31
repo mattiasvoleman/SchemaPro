@@ -47,6 +47,8 @@ export const RULE_PHRASES: Readonly<Record<HardRuleCode, (voice: Voice) => strin
   ON_LESSON: () => 'redan undervisar på lektionen',
   ABSENT: () => 'är frånvarande då',
   BUSY_LESSON: () => 'undervisar på en annan lektion då',
+  // Never said today: a request and its yes are judged without the other school's times (cover-requests.service.ts ruleBreaks). The record asks every code for words.
+  OTHER_SCHOOL: () => 'är upptagen på en annan skola då',
   BUSY_SUPERVISION: () => 'har ett rastvaktspass då',
   BUSY_DUTY: () => 'har ett uppdrag med fast tid då',
   UNAVAILABLE: (voice) => `har markerat att ${voice.subject} inte kan då`,

@@ -5152,7 +5152,8 @@
     "cover": {
       "COVER_REQUESTED": "Kan du vikariera? {count, plural, one {En lektion} other {# lektioner}} från {when}.",
       "COVER_REQUEST_CLOSED": "{reason, select, TAKEN {Förfrågan om vikariepass från {when} är tillsatt: en kollega tackade ja först.} NOT_NEEDED {Förfrågan om vikariepass från {when} behövs inte längre. Du behöver inte svara.} UNANSWERED {Ingen har tackat ja till vikariefrågan från {when}. {count, plural, one {Passet behöver} other {Passen behöver}} fortfarande en vikarie.} other {Förfrågan om vikariepass från {when} är tillbakadragen. Du behöver inte svara.}}",
-      "COVER_REQUEST_ACCEPTED": "{name} har tackat ja till {count, plural, one {lektionen} other {de # lektionerna}} från {when}."
+      "COVER_REQUEST_ACCEPTED": "{name} har tackat ja till {count, plural, one {lektionen} other {de # lektionerna}} från {when}.",
+      "COVER_REQUEST_ACCEPTED_ELSEWHERE": "{name} har tackat ja till {count, plural, one {lektionen} other {de # lektionerna}} från {when} och står också på {schools} {count, plural, one {den tiden} other {någon av tiderna}}."
     },
     "crisis": {
       "CRISIS_ALARM": "{mode, select, DRILL {Övning} other {Skarpt larm}}: {kind, select, LOCKDOWN {inrymning} other {utrymning}} pågår sedan kl {when}. Öppna larmet.",
@@ -9178,6 +9179,7 @@
     "ON_LESSON": "Har redan lektionen",
     "ABSENT": "Är själv frånvarande",
     "BUSY_LESSON": "Har en egen lektion då",
+    "OTHER_SCHOOL": "Är på {schools} då",
     "BUSY_SUPERVISION": "Har rastvakt då",
     "BUSY_DUTY": "Har ett uppdrag då",
     "UNAVAILABLE": "Är inte tillgänglig då",
@@ -9260,6 +9262,7 @@
     "COVER_TEACHER_ON_SUPERVISION": "Personen har rastvakt då. Be någon ta passet, eller välj en annan vikarie.",
     "COVER_TEACHER_BOOKED": "Vikarien har bokat en lokal då.",
     "COVER_POOL_NOT_DECLARED": "Vikarien har inte sagt att hen kan då.",
+    "COVER_TEACHER_AT_OTHER_SCHOOL": "Vikarien är upptagen på {schools} då.",
     "COVER_TRAVEL_TIME_SHORT": "Vikarien hinner inte från {from} till {to}: {gap} min emellan, och restiden är {minutes} min.",
     "SUPERVISION_COVER_NOT_AFFECTED": "Passet berörs inte längre av frånvaron. Tavlan är uppdaterad.",
     "SUPERVISION_COVER_HELD": "Passet har redan gått och ändras inte.",
@@ -11973,6 +11976,7 @@
       "rooms": "Lediga salar ({count})",
       "noRooms": "Ingen sal är ledig hela tiden.",
       "poolLeftOut": "{count, plural, one {# vikarie ur poolen har inga anmälda tider och räknas inte som ledig.} other {# vikarier ur poolen har inga anmälda tider och räknas inte som lediga.}}",
+      "atOtherSchool": "upptagen på {schools}",
       "notFree": "Inte lediga ({count})",
       "notFreeTeachers": "Lärare som inte är lediga",
       "notFreeRooms": "Salar som inte är lediga",
@@ -11983,6 +11987,7 @@
         "teacher": {
           "ABSENT": "frånvarande",
           "BUSY_LESSON": "upptagen i lektion",
+          "OTHER_SCHOOL": "upptagen på en annan skola",
           "BUSY_SUPERVISION": "rastvakt",
           "BUSY_DUTY": "uppdrag",
           "UNAVAILABLE": "spärrad",

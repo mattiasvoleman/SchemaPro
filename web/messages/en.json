@@ -5152,7 +5152,8 @@
     "cover": {
       "COVER_REQUESTED": "Can you substitute? {count, plural, one {One lesson} other {# lessons}} from {when}.",
       "COVER_REQUEST_CLOSED": "{reason, select, TAKEN {The request to substitute from {when} is filled: a colleague said yes first.} NOT_NEEDED {The request to substitute from {when} is no longer needed. You need not answer.} UNANSWERED {Nobody said yes to the request from {when}. {count, plural, one {The lesson still needs} other {The lessons still need}} a substitute.} other {The request to substitute from {when} is withdrawn. You need not answer.}}",
-      "COVER_REQUEST_ACCEPTED": "{name} said yes to {count, plural, one {the lesson} other {the # lessons}} from {when}."
+      "COVER_REQUEST_ACCEPTED": "{name} said yes to {count, plural, one {the lesson} other {the # lessons}} from {when}.",
+      "COVER_REQUEST_ACCEPTED_ELSEWHERE": "{name} said yes to {count, plural, one {the lesson} other {the # lessons}} from {when}, and is also at {schools} {count, plural, one {at that time} other {at one of those times}}."
     },
     "crisis": {
       "CRISIS_ALARM": "{mode, select, DRILL {Drill} other {Live alarm}}: {kind, select, LOCKDOWN {lockdown} other {evacuation}} going since {when}. Open the alarm.",
@@ -9178,6 +9179,7 @@
     "ON_LESSON": "Already on the lesson",
     "ABSENT": "Is absent themselves",
     "BUSY_LESSON": "Has a lesson of their own then",
+    "OTHER_SCHOOL": "Is at {schools} then",
     "BUSY_SUPERVISION": "Has break duty then",
     "BUSY_DUTY": "Has a duty then",
     "UNAVAILABLE": "Is not available then",
@@ -9260,6 +9262,7 @@
     "COVER_TEACHER_ON_SUPERVISION": "The person has break duty then. Ask someone to take it, or choose another substitute.",
     "COVER_TEACHER_BOOKED": "The substitute has booked a room then.",
     "COVER_POOL_NOT_DECLARED": "The substitute has not said they can then.",
+    "COVER_TEACHER_AT_OTHER_SCHOOL": "The substitute is busy at {schools} then.",
     "COVER_TRAVEL_TIME_SHORT": "The substitute cannot make it from {from} to {to}: {gap} min in between, and the walk takes {minutes} min.",
     "SUPERVISION_COVER_NOT_AFFECTED": "The absence no longer touches this break duty. The board has been refreshed.",
     "SUPERVISION_COVER_HELD": "The break duty has already taken place and is not changed.",
@@ -11973,6 +11976,7 @@
       "rooms": "Free rooms ({count})",
       "noRooms": "No room is free the whole time.",
       "poolLeftOut": "{count, plural, one {# substitute from the pool has no declared times and is not counted as free.} other {# substitutes from the pool have no declared times and are not counted as free.}}",
+      "atOtherSchool": "busy at {schools}",
       "notFree": "Not free ({count})",
       "notFreeTeachers": "Teachers who are not free",
       "notFreeRooms": "Rooms that are not free",
@@ -11983,6 +11987,7 @@
         "teacher": {
           "ABSENT": "absent",
           "BUSY_LESSON": "in a lesson",
+          "OTHER_SCHOOL": "busy at another school",
           "BUSY_SUPERVISION": "break duty",
           "BUSY_DUTY": "assignment",
           "UNAVAILABLE": "unavailable",
