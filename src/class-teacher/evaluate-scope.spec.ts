@@ -216,16 +216,20 @@ describe('EvaluateScope', () => {
 
     it('reads the lessons of every date once, and gives a placement the date’s lessons less its own', async () => {
       const { tx, scope } = await primed({ lessons: [lesson({ id: 'lesson-1', date: day('2027-03-23') }), { ...lesson({ id: 'lesson-2', date: day('2027-03-23') }), studentGroup: { name: '5B' }, subject: { name: 'Svenska' } }, lesson({ id: 'lesson-3', date: day('2027-03-24') })] });
-      const reads = scope.dated(tx as never);
+      const reads = scope.dated(tx as never, 'school-1');
       expect((await reads.lessonsOfDate('2027-03-23', 'lesson-1')).map((row) => row.id)).toEqual(['lesson-2']);
       // The lessons of a date the scope was not given are read as the rule reads them.
       await reads.lessonsOfDate('2027-04-01', 'lesson-1');
-      expect(tx['calendarLesson']!['findMany']!.mock.calls.filter((call) => (call[0] as { where: { date?: unknown } }).where.date)).toHaveLength(2);
+      const asked = tx['calendarLesson']!['findMany']!.mock.calls.map((call) => call[0] as { where: { date?: unknown }; orderBy?: unknown }).filter((read) => read.where.date);
+      expect(asked).toHaveLength(2);
+      // Both in the same order, or a draft would be told another of two lessons that begin together in the list than alone.
+      expect(asked[0]!.orderBy).toEqual([{ startsAt: 'asc' }, { endsAt: 'asc' }, { id: 'asc' }]);
+      expect(asked[1]!.orderBy).toEqual(asked[0]!.orderBy);
     });
 
     it('answers a booking from the rows read, for the room and the span, and asks the database for any other', async () => {
       const { tx, scope } = await primed({ booked: [{ roomId: 'room-2', startsAt: new Date('2027-03-23T09:30:00.000Z'), endsAt: new Date('2027-03-23T10:30:00.000Z') }] });
-      const reads = scope.dated(tx as never);
+      const reads = scope.dated(tx as never, 'school-1');
       // The span read is the drafts' own, 09:00-10:00 UTC. Overlaps the booking, and touches its start.
       await expect(reads.roomIsBooked('room-2', new Date('2027-03-23T09:00:00.000Z'), new Date('2027-03-23T10:00:00.000Z'))).resolves.toBe(true);
       await expect(reads.roomIsBooked('room-2', new Date('2027-03-23T09:00:00.000Z'), new Date('2027-03-23T09:30:00.000Z'))).resolves.toBe(false);
@@ -242,10 +246,10 @@ describe('EvaluateScope', () => {
         closed: [closure({ userId: 'teacher-1' }), closure({ roomId: 'room-2' }), closure({ studentGroupId: 'class-1' }), closure({ userId: 'teacher-9' }), closure({ roomId: 'room-9' }), closure({ studentGroupId: 'class-9' }), closure({ userId: 'teacher-1', date: day('2027-03-24') })],
       });
       const placement = { academicYearId: 'year-1', date: '2027-03-23', teacherIds: ['teacher-1'], roomId: 'room-2' } as never;
-      const found = await scope.dated(tx as never).datedClosures(placement, ['class-1']);
+      const found = await scope.dated(tx as never, 'school-1').datedClosures(placement, ['class-1']);
       expect(found).toHaveLength(3);
       // No room: a closure of a room is not this placement's.
-      expect(await scope.dated(tx as never).datedClosures({ ...(placement as object), roomId: null } as never, ['class-1'])).toHaveLength(2);
+      expect(await scope.dated(tx as never, 'school-1').datedClosures({ ...(placement as object), roomId: null } as never, ['class-1'])).toHaveLength(2);
     });
 
     it('does not fail for a year whose classes cannot be counted yet: priming leaves the year to the draft that asks for it, and that draft gets the 409 it always got', async () => {
@@ -282,7 +286,7 @@ describe('EvaluateScope', () => {
 
     it('reads the lov and the closures of the dates once for the year, and asks for a date outside them', async () => {
       const { tx, scope } = await primed();
-      const reads = scope.dated(tx as never);
+      const reads = scope.dated(tx as never, 'school-1');
       await reads.landing('year-1', '2027-03-23', 'Europe/Stockholm');
       await reads.landing('year-1', '2027-03-23', 'Europe/Stockholm');
       expect(landingContextOf).toHaveBeenCalledTimes(1);

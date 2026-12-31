@@ -20,7 +20,7 @@ export interface PendingRow {
   date: string;
   startsAt: Date;
   endsAt: Date;
-  /** Where the lesson stood before a klasslärare moved it (a published OCCASION_MOVE, the first one's date and snapshot): the row's day and clock are the move's. */
+  /** Where the lesson stood before it was first moved for its date (CalendarLessons.movedFrom*, moved-from.ts): the row's day and clock are the move's. */
   movedFromDate?: string | null;
   movedFromStart?: Date | null;
   movedFromEnd?: Date | null;
@@ -51,7 +51,7 @@ export const mayBeTaken = (row: PendingRow, now: Date): boolean => row.status ==
  */
 export const mayBeRewritten = (row: PendingRow, now: Date): boolean => (row.status === 'SCHEDULED' || row.status === 'CANCELLED') && row.startsAt > now && !row.attended;
 
-/** The day a row is a lesson of: a row that may not be taken and that a klasslärare moved is the lesson of the day it was moved from. */
+/** The day a row is a lesson of: a row that may not be taken and that was moved for its date is the lesson of the day it was moved from. */
 const standsOn = (row: PendingRow, now: Date): string => (!mayBeTaken(row, now) && row.movedFromDate ? row.movedFromDate : row.date);
 
 const setKey = (ids: readonly string[]): string => [...new Set(ids)].sort().join(',');
@@ -140,7 +140,7 @@ export function matchPendingRows(rows: readonly PendingRow[], masters: readonly 
     }
     return found;
   };
-  // A row that may not be taken and that a klasslärare moved is the lesson's row for the day and time it was moved FROM (g561 L-1): there stands the lesson made again, and
+  // A row that may not be taken and that was moved for its date is the lesson's row for the day and time it was moved FROM (g561 L-1): there stands the lesson made again, and
   // matched on what it was moved to it was left, and a second row laid beside it. A row that may be taken is taken and laid again, as before (PUB_DAY_OPS_LOST).
   const wasMoved = (row: PendingRow): boolean => !mayBeTaken(row, now) && !!row.movedFromStart && !!row.movedFromEnd;
   /** Where the row's lesson stands for the day: the day and time it was moved from, for a row that was moved; the row's own for every other. */
@@ -169,7 +169,7 @@ export function matchPendingRows(rows: readonly PendingRow[], masters: readonly 
       const loose = onOldTime(row, false);
       chosen = loose;
       isLoose = true;
-      // Nothing stands on the time the row was moved FROM, of any audience, and the lesson may have been changed to the time the klasslärare moved the occasion TO (g627 L-2): the row is that
+      // Nothing stands on the time the row was moved FROM, of any audience, and the lesson may have been changed to the time the row was moved TO (g627 L-2): the row is that
       // lesson's row for its own day, and not a row left beside a new one on the same time. Only when nothing at all stands on the old time, so that a lesson that stays where it was
       // keeps the row (g561 L-1) whatever audience it has, and another lesson of the class on the new time is no second candidate for it.
       if (loose.found.length === 0 && wasMoved(row)) {

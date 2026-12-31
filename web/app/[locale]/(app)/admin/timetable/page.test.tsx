@@ -1,7 +1,7 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import TimetablePage from "./page";
 import { loadLessonDialogs } from "./timetable-lazy";
 import { buildIcs } from "@/lib/ics";
@@ -5858,6 +5858,11 @@ describe("the view beside the board (E8)", () => {
   const cardOf = (root: HTMLElement | Document, subject: string) =>
     within(root as HTMLElement).queryAllByRole("button").find((el) => el.textContent?.includes(subject))!;
   const besideRegion = () => screen.findByRole("complementary", { name: "timetable.besideLabel" });
+  // The page fetches the view and the lesson's dialog when they are first asked for. A test that waits a second for what is in them must not also wait for the files behind them to be transformed.
+  beforeAll(async () => {
+    await import("@/components/schedule/beside/beside");
+    await import("@/components/schedule/lesson-edit-dialog");
+  });
   /** Slöjd is 5.1's, and Karin's: its week has a class and a teacher, and no room. */
   async function showSlojdBeside() {
     render(<TimetablePage />);
@@ -5930,6 +5935,33 @@ describe("the view beside the board (E8)", () => {
     });
   const headingOfView = () => within(screen.getByRole("complementary", { name: "timetable.besideLabel" })).getByRole("heading", { level: 2 });
 
+  // The page counts the asks and the view says when it has answered one. An ask that came before the page had drawn that answer left the count as it was, and the view heard nothing of it.
+  it("answers an ask that comes before the page has drawn the answer to the one before (g652b)", async () => {
+    const scrolled = vi.fn();
+    const original = Element.prototype.scrollIntoView;
+    Element.prototype.scrollIntoView = scrolled;
+    // B on another lesson in the very turn in which the view answers: as it takes the focus, after it has said that it has answered.
+    const again = (event: Event) => {
+      const target = event.target as HTMLElement;
+      if (target.tagName !== "H2" || !target.closest("aside")) return;
+      document.removeEventListener("focus", again, true);
+      target.blur();
+      cardOf(document.body, "Musik").dispatchEvent(new KeyboardEvent("keydown", { key: "b", bubbles: true }));
+    };
+    document.addEventListener("focus", again, true);
+    try {
+      atWidth(1280);
+      await showSlojdBeside();
+      await waitFor(() => expect(scrolled).toHaveBeenCalledTimes(2));
+      expect(headingOfView()).toHaveFocus();
+      expect(headingOfView().textContent).toMatch(/^timetable\.besideTitle\(Musik/);
+    } finally {
+      document.removeEventListener("focus", again, true);
+      vi.unstubAllGlobals();
+      Element.prototype.scrollIntoView = original;
+    }
+  });
+
   it("leaves the page and the focus where they are when B is pressed on a card in the view itself: a reader who follows lessons from the weeks keeps their place (g652b G3)", async () => {
     const scrolled = vi.fn();
     const original = Element.prototype.scrollIntoView;
@@ -5979,6 +6011,37 @@ describe("the view beside the board (E8)", () => {
       await besideRegion();
       await new Promise((resolve) => setTimeout(resolve, 150));
       expect(scrolled).toHaveBeenCalledTimes(1);
+      expect(headingOfView()).not.toHaveFocus();
+    } finally {
+      state.lessons = lessons;
+      vi.unstubAllGlobals();
+      Element.prototype.scrollIntoView = original;
+    }
+  });
+
+  it("is done with both of two asks that came in one turn: a view that comes back afterwards does not take the page (g652b)", async () => {
+    const scrolled = vi.fn();
+    const original = Element.prototype.scrollIntoView;
+    Element.prototype.scrollIntoView = scrolled;
+    const lessons = state.lessons;
+    try {
+      atWidth(1280);
+      const { rerender } = render(<TimetablePage />);
+      await boardKeysCame();
+      act(() => {
+        for (const subject of ["Slöjd", "Musik"]) cardOf(document.body, subject).dispatchEvent(new KeyboardEvent("keydown", { key: "b", bubbles: true }));
+      });
+      await besideRegion();
+      await waitFor(() => expect(headingOfView()).toHaveFocus());
+      const before = scrolled.mock.calls.length;
+      state.lessons = undefined;
+      rerender(<TimetablePage />);
+      await waitFor(() => expect(screen.queryByRole("complementary", { name: "timetable.besideLabel" })).toBeNull());
+      state.lessons = lessons;
+      rerender(<TimetablePage />);
+      await besideRegion();
+      await new Promise((resolve) => setTimeout(resolve, 150));
+      expect(scrolled).toHaveBeenCalledTimes(before);
       expect(headingOfView()).not.toHaveFocus();
     } finally {
       state.lessons = lessons;

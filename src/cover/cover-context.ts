@@ -87,6 +87,8 @@ export interface DayReadOptions {
   occupancyOnly?: boolean;
   /** The caller has the dated lessons already (the grid reads the whole range once). */
   skipLessons?: boolean;
+  /** Whose calendar: the lessons are asked for by school and day, never by day alone. */
+  schoolId: string;
 }
 
 export interface DayRead {
@@ -148,7 +150,7 @@ export async function readPersonDays(tx: PrismaClient, options: DayReadOptions):
   const rows = options.skipLessons
     ? []
     : (await tx.calendarLessonTeacher.findMany({
-      where: { teacherId: people, calendarLesson: { date: { gte: dayDate(shiftDay(date, -1)), lte: dayDate(shiftDay(date, 1)) } } },
+      where: { teacherId: people, calendarLesson: { schoolId: options.schoolId, date: { gte: dayDate(shiftDay(date, -1)), lte: dayDate(shiftDay(date, 1)) } } },
       select: {
         teacherId: true,
         calendarLesson: {
@@ -445,7 +447,7 @@ export async function readPersonDays(tx: PrismaClient, options: DayReadOptions):
         (await tx.calendarLessonTeacher.findMany({
           where: {
             teacherId: { in: limited.map((row) => row.userId) },
-            calendarLesson: { status: { in: HOLDING }, date: { gte: dayDate(week.from), lte: dayDate(week.to) } },
+            calendarLesson: { schoolId: options.schoolId, status: { in: HOLDING }, date: { gte: dayDate(week.from), lte: dayDate(week.to) } },
           },
           select: { teacherId: true, calendarLesson: { select: { date: true } } },
         })) ?? [];
@@ -515,6 +517,7 @@ export interface CounterRow {
  */
 export async function readCounter(
   tx: PrismaClient,
+  schoolId: string,
   date: string,
   year: { startDate: string; endDate: string } | null,
   now: Date = new Date(),
@@ -527,7 +530,7 @@ export async function readCounter(
     (await tx.calendarLessonTeacher.findMany({
       where: {
         role: 'SUBSTITUTE',
-        calendarLesson: { status: { in: HOLDING }, date: { gte: dayDate(from), lte: dayDate(to) } },
+        calendarLesson: { schoolId, status: { in: HOLDING }, date: { gte: dayDate(from), lte: dayDate(to) } },
       },
       select: { teacherId: true, calendarLesson: { select: { date: true, startsAt: true, endsAt: true } } },
     })) ?? [];
@@ -555,11 +558,11 @@ export async function readCounter(
 }
 
 /** Calendar minutes per teacher in the ISO week of a date, every role, SCHEDULED or COMPLETED. */
-export async function readWeekMinutes(tx: PrismaClient, date: string): Promise<Map<string, number>> {
+export async function readWeekMinutes(tx: PrismaClient, schoolId: string, date: string): Promise<Map<string, number>> {
   const week = isoWeekOf(date);
   const rows =
     (await tx.calendarLessonTeacher.findMany({
-      where: { calendarLesson: { status: { in: HOLDING }, date: { gte: dayDate(week.from), lte: dayDate(week.to) } } },
+      where: { calendarLesson: { schoolId, status: { in: HOLDING }, date: { gte: dayDate(week.from), lte: dayDate(week.to) } } },
       select: { teacherId: true, calendarLesson: { select: { startsAt: true, endsAt: true } } },
     })) ?? [];
   const minutes = new Map<string, number>();

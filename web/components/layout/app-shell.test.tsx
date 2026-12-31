@@ -536,6 +536,34 @@ describe("AppShell mobile drawer", () => {
     );
   });
 
+  it("shows the handbook link it is handed beside the statement, and shuts the drawer on either", async () => {
+    const user = userEvent.setup();
+    renderShell({
+      help: (
+        <a href="/sv/handbok/anvandare" onClick={(event) => event.preventDefault()}>
+          handbook.menu
+        </a>
+      ),
+    });
+    expect(link("handbook.menu")).toHaveAttribute("href", "/sv/handbok/anvandare");
+
+    for (const name of ["handbook.menu", "accessibilityStatement.link"]) {
+      await user.click(screen.getByRole("button", { name: "common.openMenu" }));
+      await user.click(within(screen.getByRole("dialog")).getByRole("link", { name }));
+      expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+    }
+  });
+
+  it("leaves the drawer open for a tap on the room beside those links", async () => {
+    const user = userEvent.setup();
+    renderShell({ help: <a href="/sv/handbok/anvandare">handbook.menu</a> });
+
+    await user.click(screen.getByRole("button", { name: "common.openMenu" }));
+    const frame = within(screen.getByRole("dialog")).getByRole("link", { name: "handbook.menu" }).parentElement!;
+    await user.click(frame);
+    expect(screen.getByRole("dialog")).toBeInTheDocument();
+  });
+
   it("closes when the backdrop is clicked", async () => {
     const user = userEvent.setup();
     const { container } = renderShell();

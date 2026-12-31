@@ -32,8 +32,12 @@
     "none": "None",
     "error": "Something went wrong",
     "codes": {
+      "ABSENCE_ALREADY_REPORTED": "Every school day in the period is already reported.",
       "ABSENCE_ONLY_REPORTER": "Only the person who reported the absence can remove the report.",
       "ABSENCE_REPORT_NOT_FOUND": "The absence report no longer exists.",
+      "ABSENCE_REPORT_NO_SCHOOL_DAY": "There is no school day in the period.",
+      "ABSENCE_REPORT_PAST": "That day has passed. Contact the school if you need to report absence afterwards.",
+      "ABSENCE_REPORT_TOO_LONG": "A report covers at most {max} school days. Planned absence that is longer is a leave request. If the pupil is still ill, report again.",
       "ABSENCE_STATS_TOO_SLOW": "The statistics took too long to work out just now. Try again in a moment, or choose a shorter period.",
       "ABSENCE_WATCH_LIMIT_NOT_FOUND": "That limit does not exist.",
       "ACADEMIC_YEAR_ENDS_TOO_LATE": "This school year continues into {name} and must end before it begins ({date}).",
@@ -101,6 +105,20 @@
       "DATE_INVALID": "The date “{value}” {kind, select, NO_SUCH_DATE {does not exist} other {is not valid. Write it as YYYY-MM-DD}}.",
       "DATE_OUTSIDE_ACADEMIC_YEAR": "{field, select, startDate {The start date} endDate {The end date} other {The date}} must fall inside the school year ({start} – {end}).",
       "DATE_RANGE_ORDER": "The end date cannot be before the start date.",
+      "DAY_MOVE_ACTIVITY": "This lesson replaces others for an activity. Change the activity instead.",
+      "DAY_MOVE_CHANGED": "The lesson has changed since the new time was checked. Look at it again and retry.",
+      "DAY_MOVE_COVER_REQUEST": "A request for a substitute is waiting for an answer. Withdraw it first.",
+      "DAY_MOVE_END_BEFORE_START": "The lesson must end after it starts.",
+      "DAY_MOVE_NOT_A_SCHOOL_DAY": "A lesson is moved to a day Monday to Friday.",
+      "DAY_MOVE_MOVED_SINCE": "The lesson has been changed since the move. Nothing was undone.",
+      "DAY_MOVE_OUTSIDE_YEAR": "The day lies outside the school year.",
+      "DAY_MOVE_NOT_SCHEDULED": "The lesson {status, select, CANCELLED {is cancelled. Reinstate it first} other {has been completed and cannot be moved}}.",
+      "DAY_MOVE_NOTHING_CHANGES": "The day and time are the same. To change only the room, use Change room.",
+      "DAY_MOVE_OTHER_WEEK": "A lesson is moved within its week.",
+      "DAY_MOVE_PUPIL_MOVED": "A pupil is moved to or from this lesson for the day. Undo that move first.",
+      "DAY_MOVE_RULES": "The move breaks {rules, select, FRAME {the stage’s frame time} LUNCH {the class’s lunch} other {the stage’s frame time and the class’s lunch}}, which has not been accepted. Look at the new time again and retry.",
+      "DAY_MOVE_STARTED": "A lesson that has begun is not moved, and no lesson is moved to a time that has passed.",
+      "DAY_MOVE_TIME_TAKEN": "Something stands against the new time. Look at it again and retry.",
       "DECISION_NOT_YOURS": "This decision is for the principal or a full administrator to take, not for your role.",
       "DIRECT_REACH_UNANSWERED": "The change reaches pupils and guardians in the published period {validFrom}–{validTo}, and the school has not answered the question about that yet. Nothing was changed. Make the change in Schema, where the question is asked.",
       "DRAFT_RANGE_OUTSIDE": "The interval is before today or outside the year.",
@@ -137,6 +155,7 @@
       "EXTERNAL_BOOKING_NOT_FOUND": "The booking no longer exists.",
       "EXTERNAL_BOOKING_RULE_NO_DAYS": "The rule gives no days.",
       "FAMILY_NOT_GUARDIAN": "You are not a guardian of this student.",
+      "FAMILY_PUPIL_NOT_OF_AGE": "Only the guardian and a pupil of age report absence.",
       "FAMILY_ROLE_CANNOT_REPORT": "Your role cannot report absence.",
       "FAMILY_STUDENT_ONLY_SELF": "A student can only report absence for themselves.",
       "FIELD_WHOLE_MINUTES": "Give the time in whole minutes ({field}): the timetable does not count seconds.",
@@ -367,7 +386,6 @@
       "TEACHER_HANDOVER_INTERRUPTED": "The server was restarted while the run was going. What it had written stays.",
       "TEACHER_HANDOVER_PERSON_GONE": "{who, select, FROM {The teacher who is leaving} other {The successor}} is no longer an active teacher, so the run cannot go on.",
       "TEACHER_HANDOVER_SAME_TEACHER": "The successor is the same person as the one leaving.",
-      "TEACHER_HANDOVER_SELECTION_NOT_SUPPORTED": "The run does not hand over duties, break supervision shifts, class teacher roles or exams yet. Leave them out and try again.",
       "TEACHER_HANDOVER_SELECTION_UNKNOWN": "The selection names something that is no longer that teacher's. Load the page again.",
       "TEACHER_HANDOVER_SUCCESSOR_NOT_TEACHER": "The successor must be an active teacher.",
       "TEACHER_HANDOVER_TAKEN_OVER_LATER": "A later handover has taken over {posts}. Undo it first.",
@@ -519,6 +537,63 @@
     "TEACHER": "Teacher",
     "SCHOOL_ADMIN": "Administrator",
     "GUARDIAN": "Guardian"
+  },
+  "dayMove": {
+    "action": "Move lesson",
+    "backAction": "Move back",
+    "movedFrom": "Moved from {when}",
+    "standingFailed": "The moved time could not be checked.",
+    "title": "Move the lesson",
+    "backTitle": "Move the lesson back",
+    "description": "{lesson} is moved this time only. The timetable template is not changed, and the move takes effect at once.",
+    "day": "Day",
+    "start": "Starts",
+    "end": "Ends",
+    "room": "Room",
+    "noRoom": "No room",
+    "roomNotSaved": "No room from before the move is kept. Choose the room.",
+    "sameTime": "Choose another day or time. To change only the room, use Change room.",
+    "endBeforeStart": "The end time must be after the start time.",
+    "checking": "Checking the new time…",
+    "free": "The time works.",
+    "stopsTitle": "The lesson cannot be moved there",
+    "rulesTitle": "The move breaks rules that may be passed",
+    "noticesTitle": "This also happens",
+    "move": "Move",
+    "moveAnyway": "Move anyway",
+    "moved": "The lesson is moved, and those it concerns are told.",
+    "undo": "Undo",
+    "undone": "The lesson stands where it did again.",
+    "undoBlocked": "The move could not be undone.",
+    "stop": {
+      "with": "{reason}: {subject} {className}, {start}–{end}",
+      "TEACHER": "The teacher has another lesson then",
+      "ROOM": "The room is taken then",
+      "GROUP": "The class has another lesson then",
+      "AVAILABILITY": "The teacher, the room or the class is not available then",
+      "BREAK": "The time falls in a holiday or a closure",
+      "BOOKING": "The room is booked then",
+      "FRAME": "The time is outside the stage's frame hours",
+      "LUNCH": "The time falls on the class's lunch",
+      "GRADE_RULE": "The time is closed for the class's year",
+      "EXCEPTION": "The time is closed that day",
+      "CHANGEOVER": "The margin between the lessons becomes too small",
+      "DAY": "Changing, showering or the margin runs past the edge of the school day",
+      "SUBSTITUTE_ABSENT": "The lesson's substitute is absent then",
+      "OTHER_SCHOOL_TEACHER": "The teacher is busy at {schools} then, travel time counted",
+      "OTHER_SCHOOL_LENT": "The room is lent to {schools} then",
+      "OTHER_SCHOOL_BORROWED": "The room is borrowed and the loan does not cover that time"
+    },
+    "rule": {
+      "FRAME": "The time is outside the stage's frame hours.",
+      "LUNCH": "The time falls on the class's lunch."
+    },
+    "notice": {
+      "BECOMES_OPEN": "The teacher is absent then, so the lesson becomes an open lesson.",
+      "LEAVES_ABSENCE": "The lesson leaves the teacher’s absence. A substitute who has been put in stays, and the regular teacher returns only when you undo that decision on the cover board.",
+      "REGULAR_TEACHER_BUSY": "The regular teacher has another lesson then. The substitute decision cannot be undone while the lesson stands there.",
+      "SUPERVISION": "The teacher has break duty then."
+    }
   },
   "lessonStatus": {
     "SCHEDULED": "Scheduled",
@@ -3263,12 +3338,14 @@
     "leftSummary": {
       "REFUSED": "{count} that the week does not hold",
       "NO_ROOM": "{count} with no room",
-      "BLOCK": "{count} in parallel blocks"
+      "BLOCK": "{count} in parallel blocks",
+      "PARKED": "{count} on the parking"
     },
     "left": {
       "REFUSED": "The week does not hold the row.",
       "NO_ROOM": "The row names no room. Only the engine chooses a room for a lesson that names none, so Generate lays it.",
-      "BLOCK": "A parallel block's placement is the engine's: a lock inside a block is a partly locked block, so Generate lays it."
+      "BLOCK": "A parallel block's placement is the engine's: a lock inside a block is a partly locked block, so Generate lays it.",
+      "PARKED": "The lesson, or part of it, is on the parking and is not in the timetable. Put it back from To place on the board."
     },
     "roomNotAllowed": {
       "SEATS": "The engine does not take the room: it has fewer seats than the class has pupils. Change the room, or place the row with no room.",
@@ -3291,6 +3368,18 @@
     "reachUnanswered": "The write reaches published lessons and the school has not answered the question about that yet. Nothing changed. Try again.",
     "failed": "The placements could not be written in. Nothing changed. Try again.",
     "toTheBoard": "Open the board"
+  },
+  "placedLayer": {
+    "placed": "Placed",
+    "cardName": "Placement of the curriculum entry {lesson}, {day} {from}–{to}",
+    "linkName": "Placed, show the placement: {lesson} {day} {from}",
+    "roomByGenerera": "room chosen by Generera",
+    "odd": "odd weeks",
+    "even": "even weeks",
+    "dated": "part of the year",
+    "moved": "Moves here on Generera",
+    "movedLong": "The lesson left behind moves here at the next Generera.",
+    "notMovable": "Cannot be dragged here. Change it in Place in the week."
   },
   "fillLayer": {
     "proposed": "{lesson} {from}",
@@ -4761,6 +4850,13 @@
     "typeAPPOINTMENT": "Appointment",
     "typeOTHER": "Other",
     "note": "Note",
+    "until": "Up to and including",
+    "spanHint": "A report covers at most five school days. A longer planned absence is a leave request.",
+    "spanHintLink": "Apply for leave",
+    "severalDays": "Several days are reported as whole days.",
+    "passedDayReset": "That day has passed, and the date is now today. If you meant today, send the report again. For a day that has passed, contact the school.",
+    "reportedDays": "{count, plural, one {Absence reported for # school day} other {Absence reported for # school days}}",
+    "alreadyReported": "{count, plural, one {# day was already reported and was not changed.} other {# days were already reported and were not changed.}}",
     "reportTitle": "Report absence",
     "reportBody": "The school and the affected teachers see the report immediately.",
     "reportSubmit": "Report absence",
@@ -7543,6 +7639,7 @@
     "TEACHER_AWAY_PASSES_OPEN": "{count, plural, one {# coming lesson is left without a teacher, because a decision about an absence says the teacher is away that day. The cover board shows it as Needs cover.} other {# coming lessons are left without a teacher, because decisions about an absence say the teacher is away those days. The cover board shows them as Needs cover.}}",
     "EXEMPTION_ENDED": "The lesson no longer stands against {rules, select, FRAME {the stage's time frame} LUNCH {the class's lunch} other {the stage's time frame and the class's lunch}} on purpose: the exemption was for the time it had, and ended when the time, the lock or the tray changed. Answer Add anyway again if it should stand there.",
     "BLOCK_SPLIT": "{block} is split: this lesson has left the rest of the block and now counts as placed by hand. Unless every lesson of the block is locked, the next generation refuses the block as partly locked. Move it back with the block, or lock all of the block's lessons.",
+    "PARKED_ROWS_MET": "{kind, select, TEACHER {The teacher is} ROOM {The room is} other {Pupils are}} double-booked with the parked lesson {lesson} on {count, plural, one {# day} other {# days}}, from {date}{explain, select, no {.} other {. A parked lesson stays in the published calendar, and the board shows its time as free. Put the parked lesson on a free time, or remove it.}}",
     "LUNCH_BREAK_TAKEN": "{noBreak, select, 1 {{className} has no lunch break {day, select, 1 {on Monday} 2 {on Tuesday} 3 {on Wednesday} 4 {on Thursday} 5 {on Friday} other {on day {day}}}{dated, select, 1 {{periodMany, select, 1 { from {periodFrom} (in several parts of the year)} other { during {periodFrom}–{periodTo}}}} other {}}: the lessons of the day{also, select, closed { and the class's closed hours} declared { and the frame time} served { and the sittings} closed_declared { and the class's closed hours and the frame time} closed_served { and the class's closed hours and the sittings} declared_served { and the frame time and the sittings} closed_declared_served { and the class's closed hours, the frame time and the sittings} other {}} leave no {minutes} free minutes between {windowStart} and {windowEnd}{bothWeeks, select, 1 { (odd and even weeks are counted together, since the break is at the same time every week)} other {}}} other {{className} has a lesson on its lunch sitting{dated, select, 1 {{periodMany, select, 1 { from {periodFrom} (in several parts of the year)} other { during {periodFrom}–{periodTo}}}} other {}}}}. Generera may move the lessons that are not locked, but in the week as it stands the class has no break.",
     "LESSON_ON_PLACEMENT": "{resource, select, TEACHER {The teacher has} ROOM {The room has} PUPILS {Pupils of the class have} other {The class has}} a placed lesson {near, select, 1 {so close that changing clothes or the time between lessons does not fit} other {then}}: {subjectName} with {className}, {day, select, 1 {Monday} 2 {Tuesday} 3 {Wednesday} 4 {Thursday} 5 {Friday} other {day {day}}} {start}–{end}. Generera refuses as long as a lesson Generera keeps clashes with a placed one: move one of them.",
     "LESSON_ON_RAST": "The lesson lies on a break of {className} {day, select, 1 {on Monday} 2 {on Tuesday} 3 {on Wednesday} 4 {on Thursday} 5 {on Friday} other {on day {day}}}: {rast} {start}–{end}. Generera lays no lesson on a break, but a locked lesson stays there.",
@@ -8157,6 +8254,7 @@
       "PUB_CALENDAR_REFUSED": "The calendar does not accept the publication: the database refused the dry run.",
       "PUB_CLASHES": "{count, plural, one {# clash} other {# clashes}} in the base timetable.",
       "PUB_PLACEMENT_CLASHES": "{count, plural, one {# clash} other {# clashes}} between a placed lesson and a lesson that Generera keeps. Generera refuses to run until {count, plural, one {it is} other {they are}} gone: move the lesson or the placed lesson.",
+      "PUB_PARKED_CLASHES": "{count, plural, one {# double booking in the calendar with a parked lesson} other {# double bookings in the calendar with parked lessons}}, which the board does not show. Put the parked lesson on a free time, or remove it.",
       "PUB_OTHER_SCHOOL": "{count, plural, one {# lesson clashes} other {# lessons clash}} with the huvudman's other schools: a shared teacher's lesson there, the travel included, or a room lent or borrowed.",
       "PUB_PARKED": "{count, plural, one {# parked lesson stays} other {# parked lessons stay}} in the calendar.",
       "PUB_UNPLACED": "{count, plural, one {# requirement has} other {# requirements have}} fewer lessons or minutes than planned.",
@@ -8308,7 +8406,7 @@
     "teacherLocked": "First choose how the teacher is shown, below.",
     "noneShown": "No kind of timetable is shown right now. Choose List or Free-text ID for at least one kind.",
     "teacherDisplay": "The teacher is shown as",
-    "teacherDisplayHint": "The signature is the school's own (the post for the school year) and is never made up. A teacher without a signature is not shown. The same choice applies to the schedule signed-in guardians see for their children.",
+    "teacherDisplayHint": "The signature is the school's own (the post for the school year) and is never made up. A teacher without a signature is not shown. The same choice applies to the schedule signed-in pupils and guardians see.",
     "teachersUnnamed": "Teachers cannot be shown while the teacher is not shown by signature or name. Choose signature or name, or set Teacher to Off.",
     "display": {
       "NONE": "Not shown",
@@ -10767,7 +10865,8 @@
         "REQ_CO_TEACHERS_DIFFER": "{post}: a co-teacher is not on every lesson. The post got no co-teacher.",
         "BLOCK_MEMBERS_DIFFER": "Block {block}: the posts' lessons and weeks do not agree, so the posts were made without the block.",
         "TEACHER_NO_LONGER_ACTIVE": "{teacher} is no longer active but still has the lesson at {ref}. It is left as it is.",
-        "ROOMS_NOT_ALLOWED": "{lessons, plural, one {One lesson in the file stands} other {# lessons in the file stand}} in a room the generator would not choose. {kind, plural, =0 {} other {# of the wrong kind. }}{seats, plural, =0 {} other {# with too few seats. }}{years, plural, =0 {} other {# for other years. }}{lock, plural, =0 {} other {# against the school's rules for rooms. }}They are imported as the file has them and are locked, so Generera does not move them, and a room that another post can only get can make the next Generera impossible."
+        "ROOMS_NOT_ALLOWED": "{lessons, plural, one {One lesson in the file stands} other {# lessons in the file stand}} in a room the generator would not choose. {kind, plural, =0 {} other {# of the wrong kind. }}{seats, plural, =0 {} other {# with too few seats. }}{years, plural, =0 {} other {# for other years. }}{lock, plural, =0 {} other {# against the school's rules for rooms. }}They are imported as the file has them and are locked, so Generera does not move them, and a room that another post can only get can make the next Generera impossible.",
+        "LESSON_ON_PLACEMENT": "{ref}: {resource, select, TEACHER {the teacher has} ROOM {the room has} PUPILS {pupils of the class have} other {the class has}} a placed lesson {near, select, 1 {so close that changing clothes or the time between lessons does not fit} other {then}}: {subjectName} with {className}, {day, select, 1 {Monday} 2 {Tuesday} 3 {Wednesday} 4 {Thursday} 5 {Friday} other {day {day}}} {start}–{end}. Generera refuses while the two clash: move one of them."
       },
       "posts": "{count, plural, one {# timplan post is created} other {# timplan posts are created}}",
       "postsHint": "Derived from the lessons. A timplan post that already exists is not changed.",
@@ -12750,7 +12849,7 @@
         "ROOM": "The room is in use then",
         "GROUP": "The class has another lesson then",
         "AVAILABILITY": "The teacher, room or class is not available then",
-        "BREAK": "The time falls in a break or a holiday",
+        "BREAK": "The time falls in a holiday or a closure",
         "BOOKING": "The room is booked then",
         "FRAME": "The time falls outside the stage's school day",
         "LUNCH": "The time falls on the class's lunch",
@@ -14254,7 +14353,7 @@
   },
   "teacherHandover": {
     "title": "Hand over a position",
-    "subtitle": "One teacher hands their posts and lessons to another from a date. What has already been taught stays.",
+    "subtitle": "One teacher hands their posts, lessons and duties to another from a date. What has already been taught stays.",
     "back": "Teaching allocation",
     "link": "Hand over",
     "noYear": "Add a school year first.",
@@ -14313,7 +14412,52 @@
       "passed": "{count, plural, one {# lesson has been taught and stays.} other {# lessons have been taught and stay.}}",
       "cancelled": "{count, plural, one {# cancelled lesson changes teacher too.} other {# cancelled lessons change teacher too.}}",
       "busy": "{count, plural, one {# lesson stays, because {name} has another lesson then.} other {# lessons stay, because {name} has other lessons then.}}",
-      "busyRow": "{date} {start}–{end}: {subject} in {group}"
+      "busyRow": "{date} {start}–{end}: {subject} in {group}",
+      "also": "{list} go over as well.",
+      "takeThing": "Hand over {name}",
+      "kept": "Stays.",
+      "inTheWay": "In the way: {name} {list}.",
+      "warns": "Note: {name} {list}.",
+      "dutiesTitle": "Duties",
+      "shiftsTitle": "Supervision shifts",
+      "classesTitle": "Class teacher assignments",
+      "examsTitle": "Exams",
+      "goDuties": "To the teaching allocation",
+      "goShifts": "To the supervision rota",
+      "goClasses": "To the class teachers",
+      "goExams": "To the exams",
+      "duty": {
+        "MOVE": "Goes over.",
+        "SPLIT": "Split: {from} has it up to and including {last}, {to} from {first}.",
+        "ENDED": "Ends before the date and stays.",
+        "times": "Fixed times: {times}. Generate counts them for the whole school year, also before the date."
+      },
+      "shift": {
+        "goes": "Goes over from {date}.",
+        "ENDED": "Has no shifts from the date and stays.",
+        "BOARD_DECISION": "Stays: a decision on the cover board is in the way.",
+        "SUPERVISION": "Stays: {name} is on break supervision then."
+      },
+      "class": {
+        "appoint": "{name} becomes the class teacher.",
+        "notChosen": "Not chosen: the class's appointments are left as they are.",
+        "already": "{name} is already a class teacher of the class, and the appointment is left as it is.",
+        "lapsed": "The appointment {name} has no longer applies.",
+        "remove": "{name} is removed as class teacher.",
+        "keep": "{name} stays as class teacher. Remove them from {date} on the class teacher page.",
+        "drafts": "{count, plural, one {# draft of {name}'s for the class is waiting} other {# drafts of {name}'s for the class are waiting}}. Drafts are not removed.",
+        "rights": "The successor may see the class's master timetable and change the class's lessons within the open times from the start.",
+        "SUCCESSOR_NOT_CLASS_TEACHER": "Stays: an administrator who teaches cannot be a class teacher.",
+        "APPOINTER_CANNOT_RUN": "Stays: you may not write Scheduling, Operations and Publishing, so the appointment would not apply."
+      },
+      "exam": {
+        "GOES": "{name} becomes the invigilator.",
+        "ENDED": "Sat before the date and stays.",
+        "SUCCESSOR_ALREADY": "Stays: {name} already watches the exam.",
+        "NOT_BOOKED": "Stays: the exam is not booked yet and may be laid before the date.",
+        "SUCCESSOR_CANNOT": "Stays: {name} cannot be an invigilator.",
+        "SUCCESSOR_BUSY": "Stays: {name} is busy then."
+      }
     },
     "when": "{day} {start}–{end}",
     "weeks": {
@@ -14328,31 +14472,23 @@
       "SUPERVISION": "is on break supervision {detail}",
       "DUTY": "has a duty {detail}",
       "OTHER_SCHOOL": "is at another school {detail}",
-      "BOARD_DECISION": "has a decision on working time {detail}",
+      "BOARD_DECISION": "has a decision on the cover board {detail}",
       "NOT_QUALIFIED": "is not qualified",
-      "EXAM": "has an exam {detail}"
-    },
-    "manual": {
-      "title": "Changed by hand",
-      "intro": "The handover does not move duties, supervision shifts, class teacher assignments or exams. Change them on their own pages.",
-      "duties": "Duties",
-      "shifts": "Supervision shifts",
-      "classes": "Class teacher assignments",
-      "exams": "Exams",
-      "goDuties": "To the teaching allocation",
-      "goShifts": "To the supervision rota",
-      "goClasses": "To the class teachers",
-      "goExams": "To the exams"
+      "EXAM": "has an exam {detail}",
+      "ABSENT": "is absent {detail}",
+      "BOOKED": "has booked a room {detail}",
+      "NOT_DECLARED": "has not declared availability {detail}"
     },
     "start": {
       "button": "Start the handover",
       "title": "Start the handover?",
       "body": "{posts, plural, =0 {No posts} one {# post} other {# posts}} and {lessons, plural, =0 {no lessons} one {# lesson} other {# lessons}} go from {from} to {to} from {date}.",
       "direct": "The school publishes in Direct mode: pupils and guardians get a notice when a published lesson changes teacher.",
-      "draft": "The school publishes in Draft mode: the calendar follows at your next publication. Lessons that already have a substitute change at once.",
+      "draft": "The school publishes in Draft mode: the calendar follows at your next publication, and until then the teacher who leaves stays on the lessons. Lessons that already have a substitute change at once.",
       "confirm": "Start",
       "changed": "Something has changed since the check. The page has checked again: read the answer and start again.",
-      "started": "The handover has started."
+      "started": "The handover has started.",
+      "restNow": "Duties, supervision shifts, class teacher assignments and exams change at once when the run goes."
     },
     "run": {
       "heading": "Latest handover",
@@ -14378,7 +14514,7 @@
       "undo": "Undo everything",
       "continueUndo": "Continue undoing",
       "undoTitle": "Undo the handover?",
-      "undoBody": "The earlier teacher is put back on the posts, the lessons and the calendar. What has been changed by hand since the run stays.",
+      "undoBody": "The earlier teacher is put back on the posts, the lessons and the calendar, and on the duties, shifts, class teacher assignments and exams the run changed. A class teacher appointed again stands in your name. What has been changed by hand since the run stays.",
       "undoConfirm": "Undo everything",
       "stoppedAt": "It stopped at {subject} in {group}.",
       "written": "Written: {posts, plural, one {# post} other {# posts}}, {lessons, plural, one {# lesson} other {# lessons}} in the master timetable and {rows} in the calendar.",
@@ -14386,7 +14522,7 @@
       "open": "{count, plural, one {The handover left # lesson without a teacher, because a decision about an absence said the successor was away that day. The cover board shows how it stands now.} other {The handover left # lessons without a teacher, because decisions about absences said the successor was away those days. The cover board shows how they stand now.}}",
       "calendarBehind": "The calendar still has the successor on lessons to come. Publish the master timetable to give it the earlier teacher back.",
       "undoUntil": "Undo everything can be chosen until {time}.",
-      "publish": "Publish the master timetable and the calendar follows.",
+      "publish": "Publish the master timetable and the calendar follows. Until then the teacher who leaves stays on the lessons.",
       "left": "Stays with the leaving teacher",
       "notBack": "Could not be put back",
       "notBackCount": "{count, plural, one {# thing is not back.} other {# things are not back.}}",
@@ -14402,6 +14538,14 @@
         "shifts": "{count, plural, one {# supervision shift} other {# supervision shifts}}",
         "classes": "{count, plural, one {# class teacher assignment} other {# class teacher assignments}}",
         "exams": "{count, plural, one {# exam} other {# exams}}"
+      },
+      "writtenRest": "Changed: {list}.",
+      "classesToLeave": "{name} is still a class teacher of {classes}. Remove them from {date}.",
+      "leftThing": {
+        "DUTY": "The duty {name}",
+        "SHIFT": "The shift {name}, {day} {start}",
+        "CLASS": "The class teacher assignment of {name}",
+        "EXAM": "The exam {name}"
       }
     },
     "earlier": {
@@ -14411,7 +14555,7 @@
     },
     "reason": {
       "POST_GONE": "the post no longer exists",
-      "NOT_THE_LEAVING_TEACHER": "the teacher no longer has the post",
+      "NOT_THE_LEAVING_TEACHER": "no longer with the teacher who leaves",
       "ON_POST": "the successor is already on the post",
       "ENDED": "ends before the date",
       "LESSON_GONE": "the lesson no longer exists",
@@ -14422,17 +14566,28 @@
       "SUPERVISION": "clashes with break supervision",
       "DUTY": "clashes with a duty",
       "OTHER_SCHOOL": "at another school",
-      "BOARD_DECISION": "a decision on working time",
+      "BOARD_DECISION": "a decision on the cover board",
       "NOT_QUALIFIED": "not qualified",
       "EXAM": "clashes with an exam",
-      "SUCCESSOR_BUSY": "the successor has another lesson then",
+      "SUCCESSOR_BUSY": "the successor is busy then",
       "POST_CHANGED": "the post has changed since the run",
       "ROW_CHANGED": "the row has changed since the run",
       "LESSON_CHANGED": "the lesson has changed since the run",
       "HALVES_DIFFER": "the two parts have been changed apart",
       "PLACEMENT_KEPT_AWAY": "the placed time could not be put back",
       "HELD": "the lesson has been held",
-      "OTHER": "could not be changed"
+      "OTHER": "could not be changed",
+      "SUCCESSOR_NOT_CLASS_TEACHER": "the successor cannot be a class teacher",
+      "APPOINTER_CANNOT_RUN": "the appointment would not apply",
+      "SUCCESSOR_ALREADY": "the successor already watches it",
+      "NOT_BOOKED": "the exam is not booked yet",
+      "SUCCESSOR_CANNOT": "the successor cannot be an invigilator",
+      "ABSENT": "absent",
+      "BOOKED": "has a room booked then",
+      "NOT_DECLARED": "has not declared availability",
+      "LEAVING_BUSY": "the one who left is busy then",
+      "CLASS_WOULD_HAVE_NONE": "the class would be left with no class teacher",
+      "CANNOT_APPOINT": "cannot be appointed again"
     },
     "note": {
       "DATE_BEFORE_YEAR": "The date is before the school year, so everything goes over from {start}.",
@@ -14447,17 +14602,25 @@
       "MANUAL_ROWS": "{count, plural, one {# lesson in the calendar has the teacher put on by hand. It changes too.} other {# lessons in the calendar have the teacher put on by hand. They change too.}}",
       "LEAVING_SUBSTITUTES": "{count, plural, one {The leaving teacher covers # lesson after the date. It needs a new substitute.} other {The leaving teacher covers # lessons after the date. They need new substitutes.}}",
       "LEAVING_ABSENCES": "The leaving teacher has absences recorded from the date.",
-      "DRAFT_ROWS_FOLLOW_PUBLISH": "The school publishes in Draft mode: the calendar follows at the next publication. Lessons that already have a substitute change at once.",
+      "DRAFT_ROWS_FOLLOW_PUBLISH": "The school publishes in Draft mode: the calendar follows at the next publication, and until then the teacher who leaves stays on the lessons. Lessons that already have a substitute change at once.",
       "DRAFT_BUSY_ROWS_FOLLOW_PUBLISH": "{count, plural, one {# calendar lesson gets the successor at publication although they have another lesson then.} other {# calendar lessons get the successor at publication although they have other lessons then.}}",
       "DIRECT_ASK": "The school publishes in Direct mode and has not said whether changes may reach families. You are asked when you start.",
       "SHARED_LESSONS": "Joint lessons go along when a post of any of the classes is chosen.",
       "TRAVEL_TIME_SHORT": "The successor has little time to walk between two buildings.",
+      "LESSON_ON_PLACEMENT": "{subjectName} with {groupName} {day, select, 1 {on Monday} 2 {on Tuesday} 3 {on Wednesday} 4 {on Thursday} 5 {on Friday} other {on day {day}}} at {start} {near, select, 1 {comes so close to a placed lesson for the successor that the time between lessons does not fit} other {clashes for the successor with a placed lesson}}: {placedSubject} with {placedClass} {placedStart}–{placedEnd}. Generera refuses while they stand so: move one of them.",
+      "PLACEMENTS_CLASH": "The successor gets two placed lessons that clash {day, select, 1 {on Monday} 2 {on Tuesday} 3 {on Wednesday} 4 {on Thursday} 5 {on Friday} other {on day {day}}}: {placedSubject} with {placedClass} {start}–{end} and {otherSubject} with {otherClass} {otherStart}–{otherEnd}. Generera refuses while both stand: move one of them.",
       "SUCCESSOR_ABSENT": "{count, plural, one {The successor is absent for # lesson from {first}. It needs a substitute.} other {The successor is absent for # lessons from {first}. They need substitutes.}}",
       "REFUSED_ON_WHOLE_YEAR": "The refusal was judged over the whole year, so it may read differently to somebody who may see how the position changes during it.",
       "LUNCH_BREAK_TAKEN": "A class would have no lunch break on paper once the lesson is the school's own.",
       "POST_KEPT_SHARED": "{subject} in {group} stays: the successor cannot be both co-teacher and hold a share of the post. Change the shares first.",
       "CLASSES_KEPT": "{count, plural, one {# class teacher assignment stays: an administrator who teaches cannot be a class teacher.} other {# class teacher assignments stay: an administrator who teaches cannot be a class teacher.}}",
-      "ONE_NOTICE_PER_PERSON": "Pupils and guardians get at most one notice for the handover, and one more if it is undone. Teachers get one each time the run ends, also after Stop and Continue."
+      "ONE_NOTICE_PER_PERSON": "Pupils and guardians get at most one notice for the handover, and one more if it is undone. Teachers get one each time the run ends having changed teacher on lessons, also after Stop and Continue."
     }
+  },
+  "handbook": {
+    "menu": "Handbook (in Swedish)",
+    "menuAdmin": "Administrator handbook (in Swedish)",
+    "menuTeacher": "Teacher handbook (in Swedish)",
+    "openSection": "Open section {section} of the handbook (in Swedish)"
   }
 }

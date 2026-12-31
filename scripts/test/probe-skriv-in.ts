@@ -333,6 +333,25 @@ export async function skrivInChecks(owner: Client, api: PrismaService, check: Ch
       const lessons = (await owner.query<{ room: string }>(`SELECT "roomId" AS room FROM "MasterLessons" WHERE "academicYearId" = $1 AND "fromPlacement" AND "subjectId" = $2`, [a.year, slojd])).rows;
       assert.deepEqual(lessons, [{ room: R2 }], 'only the lesson in the room the rule names is written');
     });
+
+    await check('(si-h) a row whose lesson is on the tray is named: nothing is written for it and the lesson stays there, until it is put back', async () => {
+      await owner.query(`DELETE FROM "MasterLessons" WHERE "academicYearId" = $1 AND "fromPlacement"`, [a.year]);
+      await owner.query(`DELETE FROM "TeachingRequirementPlacements" WHERE "schoolId" = $1`, [a.school]);
+      const own = await row(pMusik, 2, '10:00', 40, R1);
+      assert.equal((await bridge.write(a.year, a.caller)).lessonsWritten, 1);
+      const [lesson] = await placed();
+      await masters.update(lesson!.id, { isParked: true }, a.caller);
+      const before = [await versions(), await logRows()];
+      // The school's block row (si-b) is named as ever.
+      const besidesBlocks = (said: { notWritten: Array<{ reason: string }> }) => said.notWritten.filter((entry) => entry.reason !== 'BLOCK');
+      for (const said of [await bridge.preview(a.year, a.caller), await bridge.write(a.year, a.caller)]) {
+        assert.deepEqual([said.lessonsWritten, said.lessonsReplaced, besidesBlocks(said)], [0, 0, [{ rowId: own, requirementId: pMusik, reason: 'PARKED' }]]);
+      }
+      assert.deepEqual([await versions(), await logRows()], before, 'nothing was written');
+      assert.equal(await count(`SELECT count(*) AS n FROM "MasterLessons" WHERE id = $1 AND "isParked"`, lesson!.id), 1);
+      await masters.update(lesson!.id, { isParked: false }, a.caller);
+      assert.deepEqual(besidesBlocks(await bridge.preview(a.year, a.caller)), []);
+    });
   } finally {
     await cleanup();
   }

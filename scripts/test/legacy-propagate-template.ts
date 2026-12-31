@@ -5,9 +5,12 @@
  *
  * Changed since, the same way (the co-teacher follows, lesson-teacher-rows.ts): a row's assignments are written one statement at a time, by the rules as they stand there, but
  * from this copy's own reading of them.
+ *
+ * And the rule for a row moved for its date (V1a, movedRowUnder): the rule itself is the product's, asked row by row, and each row it keeps or brings back is written by a statement of its own.
  */
 import { Prisma, type PrismaClient } from '@prisma/client';
-import { zonedTimeToUtc } from '../../src/common/utils/time';
+import { timeOfDayInZone, zonedTimeToUtc } from '../../src/common/utils/time';
+import { movedRowUnder, NOT_MOVED, schoolDayOf, type MarkedRow } from '../../src/calendar/moved-from';
 import { substituteNotedLessons } from '../../src/lesson-log/substitute-noted';
 import { dayOperationsOf } from '../../src/calendar/lost-day-operations';
 import { PUBLISH_NOTE_ROOM_UNAVAILABLE, PUBLISH_NOTE_TEACHER_UNAVAILABLE } from '../../src/calendar/calendar.service';
@@ -50,6 +53,12 @@ export async function propagateTemplateChangeLegacy(
         select: {
           id: true,
           date: true,
+          startsAt: true,
+          endsAt: true,
+          movedFromDate: true,
+          movedFromStartsAt: true,
+          movedFromEndsAt: true,
+          movedFromRoomId: true,
           roomId: true,
           note: true,
           teachers: { select: { teacherId: true, role: true } },
@@ -58,7 +67,16 @@ export async function propagateTemplateChangeLegacy(
       })
     : await tx.calendarLesson.findMany({
         where: reconcilableLessons(before.id),
-        select: options.onlyDrift ? { id: true, date: true, startsAt: true, endsAt: true } : { id: true, date: true },
+        select: {
+          id: true,
+          date: true,
+          roomId: true,
+          movedFromDate: true,
+          movedFromStartsAt: true,
+          movedFromEndsAt: true,
+          movedFromRoomId: true,
+          ...(options.onlyDrift ? { startsAt: true, endsAt: true } : {}),
+        },
       });
 
   const dayShift = after.dayOfWeek - before.dayOfWeek;
@@ -79,6 +97,8 @@ export async function propagateTemplateChangeLegacy(
   type PublishRow = {
     id: string;
     date: Date;
+    startsAt: Date;
+    endsAt: Date;
     roomId: string | null;
     note: string | null;
     teachers: { teacherId: string; role: string }[];
@@ -148,12 +168,128 @@ export async function propagateTemplateChangeLegacy(
     return changed > 0;
   };
 
+  /** 'publish': the teacher rows of one row, by the rules of the publication. */
+  const followTeachers = async (row: PublishRow): Promise<void> => {
+    const lead = row.teachers.find((teacher) => teacher.role === 'LEAD');
+    const substituted = row.teachers.some((teacher) => teacher.role === 'SUBSTITUTE');
+    const assistants = row.teachers.filter((teacher) => teacher.role === 'ASSISTANT').map((teacher) => teacher.teacherId);
+    const leadGoes = !substituted && after.teacherId !== before.teacherId && (lead === undefined || lead.teacherId === before.teacherId);
+    const holdsTheDay = lead === undefined && !leadGoes && after.teacherId !== null && coIs === null;
+    const heldOver = lead === undefined && !coWas && !!coIs;
+    const coFollows = !substituted && coChanged && !holdsTheDay && (assistants.length === 0 || heldOver || (coWas != null && assistants.includes(coWas)));
+    if (coFollows && coWas) {
+      await tx.calendarLessonTeacher.deleteMany({ where: { calendarLessonId: row.id, role: 'ASSISTANT', teacherId: coWas } });
+    }
+    if (coFollows && heldOver) {
+      await tx.calendarLessonTeacher.deleteMany({ where: { calendarLessonId: row.id, role: 'ASSISTANT' } });
+    }
+    if (leadGoes) {
+      await tx.calendarLessonTeacher.deleteMany({
+        where: { calendarLessonId: row.id, OR: [{ role: 'LEAD' }, ...(after.teacherId ? [{ role: 'ASSISTANT' as const, teacherId: after.teacherId }] : [])] },
+      });
+      if (after.teacherId) {
+        await tx.calendarLessonTeacher.create({
+          data: { schoolId, calendarLessonId: row.id, teacherId: after.teacherId, role: 'LEAD' },
+        });
+      }
+    }
+    if (coFollows && coIs) {
+      await tx.$executeRaw`
+        INSERT INTO "CalendarLessonTeachers" ("schoolId", "calendarLessonId", "teacherId", "role")
+        SELECT ${schoolId}::uuid, ${row.id}::uuid, ${coIs!}::uuid, 'ASSISTANT'::"TeacherAssignmentRole"
+         WHERE NOT EXISTS (
+                 SELECT 1 FROM "CalendarLessonTeachers" x WHERE x."calendarLessonId" = ${row.id}::uuid AND x."teacherId" = ${coIs!}::uuid)
+      `;
+    }
+  };
+
+  const skipsDay = (date: string, startTime: Date, endTime: Date): boolean =>
+    !!options.landing && !!after.studentGroupId && publishSkips({ studentGroupId: after.studentGroupId, startTime, endTime }, date, options.landing) !== null;
+  const closureOver = (date: string, startsAt: Date, endsAt: Date, roomId: string | null): 'teacher' | 'room' | null => {
+    let closure: 'teacher' | 'room' | null = null;
+    for (const entry of (options.landing?.closuresByDate.get(date) ?? []) as PublishClosure[]) {
+      if (!coversTime(entry, date, startsAt, endsAt, timezone)) continue;
+      if (entry.resourceType === 'TEACHER' && entry.userId !== null && (entry.userId === after.teacherId || entry.userId === (after.coTeacherId ?? null))) {
+        closure = closure ?? 'teacher';
+      }
+      if (entry.resourceType === 'ROOM' && entry.roomId !== null && entry.roomId === roomId) {
+        closure = closure ?? 'room';
+      }
+    }
+    return closure;
+  };
+  const closed = (closure: 'teacher' | 'room' | null) =>
+    closure === null
+      ? {}
+      : {
+          status: 'CANCELLED' as const,
+          note: closure === 'teacher' ? PUBLISH_NOTE_TEACHER_UNAVAILABLE : PUBLISH_NOTE_ROOM_UNAVAILABLE,
+          cancelCause: closure === 'teacher' ? ('TEACHER_UNAVAILABLE' as const) : ('ROOM_UNAVAILABLE' as const),
+        };
+
+  // Passed is the school's day, as the function asks it, and not the day of `options.now`: the probe's worlds give a clock of their own, and their rows lie ahead of the school's.
+  const today = await schoolDayOf(tx);
   for (const calendarLesson of futureLessons) {
+    const marked = calendarLesson as MarkedRow;
+    const verdict =
+      options.onlyDrift && !publishing
+        ? null
+        : movedRowUnder(
+            marked,
+            { dayOfWeek: after.dayOfWeek, startTime: startHHMM, endTime: endHHMM, roomId: after.roomId, recurrence: after.recurrence, startDate: after.startDate, endDate: after.endDate },
+            {
+              timezone,
+              now,
+              today,
+              roomLeft: before.roomId ?? null,
+              ...(publishing
+                ? {
+                    noDay: (date: string) => skipsDay(date, after.startTime, after.endTime),
+                    outside: (date: string) => !!options.range && (date < options.range.from || date > options.range.to),
+                  }
+                : {}),
+            },
+          );
+    if (verdict?.kind === 'GONE') {
+      markStale(calendarLesson);
+      continue;
+    }
+    if (verdict?.kind === 'STAYS') {
+      const roomChanges = verdict.roomId !== (marked.roomId ?? null) || verdict.movedFromRoomId !== (marked.movedFromRoomId ?? null);
+      const room = { roomId: verdict.roomId, movedFromRoomId: verdict.movedFromRoomId };
+      if (!publishing) {
+        if (roomChanges || after.teacherId !== before.teacherId) {
+          await tx.calendarLesson.update({ where: { id: calendarLesson.id }, data: room });
+          moved++;
+          written.add(calendarLesson.id);
+          if (after.teacherId !== before.teacherId || coChanged) await teach(calendarLesson.id);
+        }
+        continue;
+      }
+      const row = calendarLesson as unknown as PublishRow;
+      const day = row.date.toISOString().slice(0, 10);
+      if (skipsDay(day, timeOfDayInZone(row.startsAt, timezone), timeOfDayInZone(row.endsAt, timezone))) {
+        markStale(row);
+        continue;
+      }
+      const closure = closureOver(day, row.startsAt, row.endsAt, verdict.roomId);
+      const rows = () => tx.calendarLessonTeacher.findMany({ where: { calendarLessonId: row.id }, select: { teacherId: true, role: true }, orderBy: [{ teacherId: 'asc' }, { role: 'asc' }] });
+      const taughtBefore = JSON.stringify(await rows());
+      await followTeachers(row);
+      if (roomChanges || closure !== null || JSON.stringify(await rows()) !== taughtBefore) {
+        await tx.calendarLesson.update({ where: { id: row.id }, data: { ...room, ...closed(closure) } });
+        moved++;
+        movedIds.push(row.id);
+        if (closure !== null) cancelled++;
+      }
+      continue;
+    }
     const newDate = new Date(calendarLesson.date);
     const shift = publishing
       ? after.dayOfWeek - isoWeekday(calendarLesson.date.toISOString().slice(0, 10))
       : dayShift;
     newDate.setUTCDate(newDate.getUTCDate() + shift);
+    if (verdict) newDate.setTime(Date.parse(`${verdict.date}T00:00:00.000Z`));
     const dateString = newDate.toISOString().slice(0, 10);
 
     // 'publish': never out of the segment being published (see the header).
@@ -203,6 +339,7 @@ export async function propagateTemplateChangeLegacy(
           date: newDate,
           startsAt,
           endsAt,
+          ...NOT_MOVED,
           ...(options.onlyDrift ? {} : { roomId: after.roomId }),
         },
       });
@@ -217,83 +354,34 @@ export async function propagateTemplateChangeLegacy(
     }
 
     // ---- 'publish': field-wise, and the landing date asked like a publish.
-    const row = calendarLesson as PublishRow;
-    const landing = options.landing;
+    const row = calendarLesson as unknown as PublishRow;
+    const room = verdict ? verdict.roomBefore : row.roomId;
+    const followsRoom = room === (before.roomId ?? null);
     let closure: 'teacher' | 'room' | null = null;
-    if (landing && after.studentGroupId) {
-      const template = { studentGroupId: after.studentGroupId, startTime: after.startTime, endTime: after.endTime };
-      if (publishSkips(template, dateString, landing) !== null) {
+    if (options.landing && after.studentGroupId) {
+      if (skipsDay(dateString, after.startTime, after.endTime)) {
         markStale(row);
         continue;
       }
-      for (const entry of (landing.closuresByDate.get(dateString) ?? []) as PublishClosure[]) {
-        if (!coversTime(entry, dateString, startsAt, endsAt, timezone)) continue;
-        if (
-          entry.resourceType === 'TEACHER' &&
-          entry.userId !== null &&
-          (entry.userId === after.teacherId || entry.userId === (after.coTeacherId ?? null))
-        ) {
-          closure = closure ?? 'teacher';
-        }
-        const landedRoom = row.roomId === (before.roomId ?? null) ? after.roomId : row.roomId;
-        if (entry.resourceType === 'ROOM' && entry.roomId !== null && entry.roomId === landedRoom) {
-          closure = closure ?? 'room';
-        }
-      }
+      closure = closureOver(dateString, startsAt, endsAt, followsRoom ? after.roomId : room);
     }
 
-    const followsRoom = row.roomId === (before.roomId ?? null);
     await tx.calendarLesson.update({
       where: { id: row.id },
       data: {
         date: newDate,
         startsAt,
         endsAt,
-        ...(followsRoom ? { roomId: after.roomId } : {}),
-        ...(closure === null
-          ? {}
-          : {
-              status: 'CANCELLED' as const,
-              note: closure === 'teacher' ? PUBLISH_NOTE_TEACHER_UNAVAILABLE : PUBLISH_NOTE_ROOM_UNAVAILABLE,
-              cancelCause: closure === 'teacher' ? ('TEACHER_UNAVAILABLE' as const) : ('ROOM_UNAVAILABLE' as const),
-            }),
+        ...NOT_MOVED,
+        ...(followsRoom ? { roomId: after.roomId } : verdict ? { roomId: room } : {}),
+        ...closed(closure),
       },
     });
     moved++;
     movedIds.push(row.id);
     if (closure !== null) cancelled++;
 
-    const lead = row.teachers.find((teacher) => teacher.role === 'LEAD');
-    const substituted = row.teachers.some((teacher) => teacher.role === 'SUBSTITUTE');
-    const assistants = row.teachers.filter((teacher) => teacher.role === 'ASSISTANT').map((teacher) => teacher.teacherId);
-    const leadGoes = !substituted && after.teacherId !== before.teacherId && (lead === undefined || lead.teacherId === before.teacherId);
-    const holdsTheDay = lead === undefined && !leadGoes && after.teacherId !== null && coIs === null;
-    const heldOver = lead === undefined && !coWas && !!coIs;
-    const coFollows = !substituted && coChanged && !holdsTheDay && (assistants.length === 0 || heldOver || (coWas != null && assistants.includes(coWas)));
-    if (coFollows && coWas) {
-      await tx.calendarLessonTeacher.deleteMany({ where: { calendarLessonId: row.id, role: 'ASSISTANT', teacherId: coWas } });
-    }
-    if (coFollows && heldOver) {
-      await tx.calendarLessonTeacher.deleteMany({ where: { calendarLessonId: row.id, role: 'ASSISTANT' } });
-    }
-    if (leadGoes) {
-      await tx.calendarLessonTeacher.deleteMany({
-        where: { calendarLessonId: row.id, OR: [{ role: 'LEAD' }, ...(after.teacherId ? [{ role: 'ASSISTANT' as const, teacherId: after.teacherId }] : [])] },
-      });
-      if (after.teacherId) {
-        await tx.calendarLessonTeacher.create({
-          data: { schoolId, calendarLessonId: row.id, teacherId: after.teacherId, role: 'LEAD' },
-        });
-      }
-    }
-    if (coFollows && coIs) {
-      await tx.$executeRaw`
-        INSERT INTO "CalendarLessonTeachers" ("schoolId", "calendarLessonId", "teacherId", "role")
-        SELECT ${schoolId}::uuid, ${row.id}::uuid, ${coIs!}::uuid, 'ASSISTANT'::"TeacherAssignmentRole"
-         WHERE NOT EXISTS (
-                 SELECT 1 FROM "CalendarLessonTeachers" x WHERE x."calendarLessonId" = ${row.id}::uuid AND x."teacherId" = ${coIs!}::uuid)
-      `;
-    }
+    await followTeachers(row);
   }
 
   // 'update': a new co-teacher is written on the rows the loop left as they were (onlyDrift), and each it changes is counted.

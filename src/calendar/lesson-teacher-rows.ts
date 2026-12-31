@@ -32,9 +32,46 @@ export interface TeacherRow {
   role: string;
 }
 
+/** What a pass keeps of its lesson when it stops following it ("teachersWhenLeft", publication/held-passes.ts): the lead and the one beside, nobody beside themselves. */
+export function keptTeachersJson(lesson: LessonTeachers): string {
+  return JSON.stringify({ lead: lesson.teacherId, co: coTeacherOf(lesson) ?? null });
+}
+
+export function keptTeachersOf(value: unknown): { teacherId: string | null; coTeacherId: string | null } | null {
+  if (value === null || typeof value !== 'object' || Array.isArray(value)) return null;
+  const { lead, co } = value as { lead?: unknown; co?: unknown };
+  const id = (part: unknown) => (typeof part === 'string' ? part : null);
+  return { teacherId: id(lead), coTeacherId: id(co) };
+}
+
 /** Who stands beside the lead: nobody when the lesson names one person for both, which is how its rows are laid. */
 export const coTeacherOf = (lesson: LessonTeachers): string | null | undefined =>
   lesson.coTeacherId !== null && lesson.coTeacherId === lesson.teacherId ? null : lesson.coTeacherId;
+
+/**
+ * Which published lesson a row follows from: the part it stands in, or, for a row moved from a day that has passed, the part of that day (`origin`), whichever it has (F9). A row left with
+ * the teachers of its own day when that day passed would otherwise read as a decision for the day, and follow nothing ever after. Asked of the lead and of the one beside, each by itself.
+ */
+export function followsFrom(teachers: ReadonlyArray<TeacherRow>, standing: LessonTeachers, origin: LessonTeachers | null | undefined): LessonTeachers {
+  if (!origin) return standing;
+  const lead = teachers.find((row) => row.role === 'LEAD')?.teacherId ?? null;
+  const beside = teachers.filter((row) => row.role === 'ASSISTANT').map((row) => row.teacherId);
+  const hasLead = (lesson: LessonTeachers) => lead === lesson.teacherId;
+  const hasCo = (lesson: LessonTeachers) => {
+    const co = coTeacherOf(lesson) ?? null;
+    return co === null ? beside.length === 0 : beside.includes(co);
+  };
+  return {
+    teacherId: !hasLead(standing) && hasLead(origin) ? origin.teacherId : standing.teacherId,
+    coTeacherId: !hasCo(standing) && hasCo(origin) ? (coTeacherOf(origin) ?? null) : standing.coTeacherId,
+  };
+}
+
+/** The rows of a pass that has exactly its lesson's two teachers. */
+export function rowsOfLesson(lesson: LessonTeachers): TeacherRow[] {
+  const co = coTeacherOf(lesson);
+  return [...(lesson.teacherId ? [{ teacherId: lesson.teacherId, role: 'LEAD' }] : []), ...(co ? [{ teacherId: co, role: 'ASSISTANT' }] : [])];
+}
 
 export const coTeacherChanged = (before: LessonTeachers, after: LessonTeachers): boolean => {
   const [was, is] = [coTeacherOf(before), coTeacherOf(after)];
@@ -120,6 +157,15 @@ export function addFollow(writes: TeacherWrites, id: string, follow: TeacherFoll
   if (follow.lead !== null) writes.create.push({ id, teacherId: follow.lead });
   if (follow.unassist.length > 0) (writes.unassist ??= []).push(...follow.unassist.map((teacherId) => ({ id, teacherId })));
   if (follow.assist !== null) (writes.assist ??= []).push({ id, teacherId: follow.assist });
+}
+
+/** The teachers a row has once a follow is made. */
+export function rowsAfter(rows: ReadonlyArray<TeacherRow>, follow: TeacherFollow): TeacherRow[] {
+  const gone = new Set(follow.unassist);
+  const out = rows.filter((row) => !(row.role === 'LEAD' && follow.dropLead) && !(row.role === 'ASSISTANT' && gone.has(row.teacherId)));
+  if (follow.lead !== null) out.push({ teacherId: follow.lead, role: 'LEAD' });
+  if (follow.assist !== null) out.push({ teacherId: follow.assist, role: 'ASSISTANT' });
+  return out;
 }
 
 /** `from` added to `to`: what many lessons collected, written at once. */

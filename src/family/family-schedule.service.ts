@@ -1,6 +1,7 @@
 import { BadRequestException, Injectable, NotFoundException } from '@nestjs/common';
 import { Prisma, type PrismaClient } from '@prisma/client';
 import { recordRead } from '../access-log/access-log';
+import { Role } from '../auth/enums/role.enum';
 import type { AuthenticatedUser } from '../auth/interfaces/authenticated-user.interface';
 import { keptByOf, leavesLesson, replacedSubjectOf, replacementsOf, yearsOf } from '../common/replacing-groups';
 import { requireSchoolId } from '../common/utils/request-context';
@@ -13,8 +14,12 @@ import { FAMILY_WEEK_INVALID } from '../common/kept-sentences';
 /**
  * A child's PUBLISHED week, as the school shows it to the family.
  *
- * GET /api/v1/family/schedule, for a GUARDIAN (their own children) and the
- * SCHOOL_ADMIN (any pupil of the school: "see what a family sees"). Runs in
+ * GET /api/v1/family/schedule, for a GUARDIAN (their own children), a STUDENT
+ * (themselves) and the SCHOOL_ADMIN (any pupil of the school: "see what a
+ * family sees"). A pupil's lessons are bounded by their own arms, which also
+ * take them off what a replacing group or a day's move takes them off; of the
+ * groups they read only their home class, so the replacing filter below has
+ * nothing to do for them and the database's answer stands. Runs in
  * one transaction under the caller's own RLS, where the arms of
  * 20261013090000 are the boundary on WHICH lessons: a guardian reads the
  * lessons their children are taught in and nothing else, whatever this
@@ -150,6 +155,8 @@ export class FamilyScheduleService {
     if (query.week !== undefined && !isRealDay(query.week)) {
       throw new BadRequestException({ message: 'week: ett datum som finns, ÅÅÅÅ-MM-DD.', code: FAMILY_WEEK_INVALID });
     }
+    // A pupil asks about themselves alone: any other id is the same 404 as a stranger's, before anything is read.
+    if (user.role === Role.STUDENT && query.studentId !== user.userId) throw studentNotFound();
     return this.prisma.withRls(user, async (tx) => {
       // For a guardian, users_guardian_children_select answers linked children
       // only; isActive and role make a pupil who left, or a linked adult, the
@@ -229,6 +236,7 @@ export class FamilyScheduleService {
       const rows =
         (await tx.calendarLesson.findMany({
           where: {
+            schoolId,
             date: { gte: dayDate(from), lte: dayDate(to) },
             status: { in: [...SHOWN_STATUSES] },
             OR: [
@@ -320,7 +328,8 @@ export class FamilyScheduleService {
 
       // The week is the pupil's (SCHEDULE): their lessons, the ones they are
       // named on alone included. Recorded for the guardian, whose only way to
-      // it this is, and for the admin who looks at what the family sees. The
+      // it this is, and for the admin who looks at what the family sees (a
+      // pupil's own read is nobody else's data, and the function writes none). The
       // teachers are named only as the public viewer names them, so they are
       // not. A summer week past the year (above) reads no lesson and writes no
       // row.

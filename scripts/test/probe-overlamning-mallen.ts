@@ -26,6 +26,7 @@ import type { AuthenticatedUser } from '../../src/auth/interfaces/authenticated-
 import { CalendarService } from '../../src/calendar/calendar.service';
 import { LessonSplitService } from '../../src/calendar/lesson-split.service';
 import { MasterLessonsService } from '../../src/calendar/master-lessons.service';
+import { movedFromAfter } from '../../src/calendar/moved-from';
 import { ScheduleVersionsService } from '../../src/calendar/schedule-versions.service';
 import { createPgAdapter } from '../../src/database/pool-config';
 import { PrismaService } from '../../src/database/prisma.service';
@@ -224,7 +225,8 @@ async function main(): Promise<void> {
   /** A lesson moved to another day as a klasslärare's published change leaves it: the row, and the change that says which day it was moved from. */
   const moveRow = async (s: School, row: { id: string; date: string }, to: string) => {
     const startsAt = new Date(`${to}T12:00:00.000Z`);
-    await owner.calendarLesson.update({ where: { id: row.id }, data: { date: day(to), startsAt, endsAt: new Date(startsAt.getTime() + 3_600_000) } });
+    const at = { startsAt, endsAt: new Date(startsAt.getTime() + 3_600_000) };
+    await owner.calendarLesson.update({ where: { id: row.id }, data: { date: day(to), ...at, ...movedFromAfter(await owner.calendarLesson.findUniqueOrThrow({ where: { id: row.id } }), at) } });
     await owner.classTeacherChange.create({
       data: {
         schoolId: s.schoolId, academicYearId: s.yearId, studentGroupId: s.groupId, kind: 'OCCASION_MOVE', status: 'PUBLISHED', calendarLessonId: row.id,

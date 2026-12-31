@@ -22,7 +22,9 @@ import { translatorFor } from '../../i18n';
 import type { AbsenceReportRow, ChildRow, LeaveRequestRow } from '../../types';
 
 jest.mock('react-native-safe-area-context', () => require('react-native-safe-area-context/jest/mock').default);
+const mockPush = jest.fn();
 jest.mock('expo-router', () => ({
+  useRouter: () => ({ push: mockPush }),
   // As a focused tab: the leave screen reads when it is shown.
   useFocusEffect: (effect: () => void | (() => void)) => {
     // eslint-disable-next-line @typescript-eslint/no-require-imports
@@ -40,7 +42,7 @@ jest.mock('../../context/LocaleContext', () => {
 });
 jest.mock('../../services/children', () => ({ fetchChildren: jest.fn() }));
 jest.mock('../../services/absenceReports', () => ({
-  // mayWithdraw is the real one: the screen's call of it is what is under test.
+  // mayWithdraw and reportErrorKey are the real ones: the screen's calls of them are what is under test.
   ...jest.requireActual('../../services/absenceReports'),
   fetchAbsenceReports: jest.fn(),
   reportAbsence: jest.fn(),
@@ -53,6 +55,9 @@ jest.mock('../../services/leaveRequests', () => ({
   requestLeave: jest.fn(),
 }));
 
+import { DateButton } from '../../components/DateButton';
+import { TimeButton } from '../../components/TimeButton';
+import { ApiError } from '../../services/api';
 import { fetchChildren } from '../../services/children';
 import { fetchAbsenceReports, reportAbsence } from '../../services/absenceReports';
 import { DEFAULT_LEAVE_POLICY, fetchLeavePolicy, fetchLeaveRequests, requestLeave } from '../../services/leaveRequests';
@@ -133,6 +138,15 @@ async function type(tree: Tree, label: string, value: string): Promise<void> {
 /** What the field named `label` shows. */
 const valueOf = (tree: Tree, label: string): unknown => fieldOf(tree, label).props.value;
 
+/** The date field named `label`: tapped open and a day tapped (components/DateButton.test.tsx); here the day it hands the screen. */
+const dayField = (tree: Tree, label: string): Instance => tree.root.find((n) => n.type === DateButton && n.props.label === label);
+const dayOf = (tree: Tree, label: string): unknown => dayField(tree, label).props.value;
+async function pick(tree: Tree, label: string, date: string): Promise<void> {
+  await act(async () => {
+    dayField(tree, label).props.onChange(date);
+  });
+}
+
 let tree: Tree | null = null;
 
 beforeEach(() => {
@@ -153,16 +167,17 @@ afterEach(async () => {
 });
 
 describe('GuardianHomeScreen', () => {
-  const DATE = t('guardian.dateLabel');
+  const DATE = t('guardian.from');
+  const UNTIL = t('guardian.until');
 
   describe('the day a report is for', () => {
     it("starts as the chosen child's school day, and follows the choice of child", async () => {
       tree = await render(GuardianHomeScreen);
-      expect(valueOf(tree, DATE)).toBe('2099-01-01');
+      expect(dayOf(tree, DATE)).toBe('2099-01-01');
       await press(tree, 'Liam Svensson');
-      expect(valueOf(tree, DATE)).toBe('2000-01-01');
+      expect(dayOf(tree, DATE)).toBe('2000-01-01');
       await press(tree, 'Ella Svensson');
-      expect(valueOf(tree, DATE)).toBe('2099-01-01');
+      expect(dayOf(tree, DATE)).toBe('2099-01-01');
     });
 
     it("is sent to the gateway as the chosen child's school day", async () => {
@@ -173,28 +188,15 @@ describe('GuardianHomeScreen', () => {
       expect(reportAbsence).toHaveBeenCalledWith({ studentId: 'c2', date: '2000-01-01', type: 'SICK' });
     });
 
-    it('is the day the guardian typed, once they have typed one', async () => {
+    it('is the day the guardian picked, once they have picked one', async () => {
       tree = await render(GuardianHomeScreen);
-      await type(tree, DATE, '2099-02-03');
-      expect(valueOf(tree, DATE)).toBe('2099-02-03');
-      // The typed day stays when the child is changed: it is the guardian's, not the school's.
+      await pick(tree, DATE, '2099-02-03');
+      expect(dayOf(tree, DATE)).toBe('2099-02-03');
+      // The picked day stays when the child is changed: it is the guardian's, not the school's.
       await press(tree, 'Liam Svensson');
-      expect(valueOf(tree, DATE)).toBe('2099-02-03');
+      expect(dayOf(tree, DATE)).toBe('2099-02-03');
       await press(tree, t('guardian.submit'));
       expect(reportAbsence).toHaveBeenCalledWith({ studentId: 'c2', date: '2099-02-03', type: 'SICK' });
-    });
-
-    it('stays empty when the guardian empties it to write another day, and then reports nothing', async () => {
-      // An empty field is a typed day like any other. Filled again with the
-      // school's the moment it is emptied, it could never be cleared to be
-      // written over; and a submit would report the school's day behind the
-      // guardian's back.
-      tree = await render(GuardianHomeScreen);
-      await type(tree, DATE, '');
-      expect(valueOf(tree, DATE)).toBe('');
-      await press(tree, t('guardian.submit'));
-      expect(reportAbsence).not.toHaveBeenCalled();
-      expect(Alert.alert).toHaveBeenCalledWith(t('guardian.alertTitle'), t('guardian.pickChildAndDate'));
     });
 
     it("is the phone's day only for a child whose gateway named no school day", async () => {
@@ -207,7 +209,7 @@ describe('GuardianHomeScreen', () => {
       });
       jest.mocked(fetchChildren).mockResolvedValue([{ ...ELLA, schoolToday: undefined }]);
       tree = await render(GuardianHomeScreen);
-      expect(valueOf(tree, DATE)).toBe('2026-10-19');
+      expect(dayOf(tree, DATE)).toBe('2026-10-19');
     });
   });
 
@@ -236,7 +238,7 @@ describe('GuardianHomeScreen', () => {
       ]);
       tree = await render(GuardianHomeScreen);
       // Ella is the child chosen, and her day is not the day of Liam's reports.
-      expect(valueOf(tree, DATE)).toBe('2099-01-01');
+      expect(dayOf(tree, DATE)).toBe('2099-01-01');
       expect(withdrawableDates(tree)).toEqual(['2099-01-01', '2000-01-01', '2000-01-03']);
     });
 
@@ -255,6 +257,154 @@ describe('GuardianHomeScreen', () => {
       expect(withdrawableDates(tree)).toEqual(['1999-12-31']);
     });
   });
+
+  describe('a report of several days, or of part of one (A1)', () => {
+    const FIRST = t('guardian.from');
+    const UNTIL = t('guardian.until');
+    const timeField = (root: Tree, label: string): Instance => root.root.find((n) => n.type === TimeButton && n.props.label === label);
+    const timeFields = (root: Tree): number => root.root.findAll((n) => n.type === TimeButton).length;
+    const set = async (root: Tree, label: string, value: string): Promise<void> => {
+      await act(async () => {
+        timeField(root, label).props.onChange(value);
+      });
+    };
+
+    it('is one whole day until something else is chosen', async () => {
+      tree = await render(GuardianHomeScreen);
+      expect([dayOf(tree, FIRST), dayOf(tree, UNTIL)]).toEqual(['2099-01-01', '2099-01-01']);
+      expect([dayField(tree, FIRST).props.min, dayField(tree, UNTIL).props.min]).toEqual(['2099-01-01', '2099-01-01']);
+      expect(timeFields(tree)).toBe(0);
+    });
+
+    it('sends the times of a part of a day, and refuses ones that run backwards without asking the gateway', async () => {
+      tree = await render(GuardianHomeScreen);
+      await press(tree, t('guardian.partOfDay'));
+      expect(timeFields(tree)).toBe(2);
+      await set(tree, t('guardian.fromTime'), '13:00');
+      await press(tree, t('guardian.submit'));
+      expect(reportAbsence).not.toHaveBeenCalled();
+      expect(Alert.alert).toHaveBeenLastCalledWith(t('guardian.alertTitle'), t('guardian.timesBackwards'));
+
+      await set(tree, t('guardian.toTime'), '14:30');
+      await press(tree, t('guardian.submit'));
+      expect(reportAbsence).toHaveBeenLastCalledWith({ studentId: 'c1', date: '2099-01-01', type: 'SICK', startTime: '13:00', endTime: '14:30' });
+    });
+
+    it('sends endDate and no times for several days, says what was written, and goes back to one day', async () => {
+      tree = await render(GuardianHomeScreen);
+      await press(tree, t('guardian.partOfDay'));
+      await pick(tree, UNTIL, '2099-01-07');
+      expect(timeFields(tree)).toBe(0);
+      expect(textNode(tree, t('guardian.severalDays'))).toBeTruthy();
+
+      jest.mocked(reportAbsence).mockResolvedValue({ id: 'n', studentId: 'c1', date: '', dates: ['2099-01-01', '2099-01-02', '2099-01-05'], alreadyReported: ['2099-01-06'] });
+      await press(tree, t('guardian.submit'));
+      expect(reportAbsence).toHaveBeenLastCalledWith({ studentId: 'c1', date: '2099-01-01', type: 'SICK', endDate: '2099-01-07' });
+      expect(Alert.alert).toHaveBeenLastCalledWith(
+        t('guardian.alertTitle'),
+        `${t('guardian.reportedDays', { count: 3 })} ${t('guardian.alreadyReported', { count: 1 })}`,
+      );
+      expect(dayOf(tree, UNTIL)).toBe('2099-01-01');
+    });
+
+    it('refuses a part of a day that ends when it starts', async () => {
+      tree = await render(GuardianHomeScreen);
+      await press(tree, t('guardian.partOfDay'));
+      await set(tree, t('guardian.toTime'), '08:00');
+      await press(tree, t('guardian.submit'));
+      expect(reportAbsence).not.toHaveBeenCalled();
+    });
+
+    it('offers no last day before the first one picked', async () => {
+      tree = await render(GuardianHomeScreen);
+      await pick(tree, FIRST, '2099-03-02');
+      expect(dayField(tree, UNTIL).props.min).toBe('2099-03-02');
+    });
+
+    it('offers a child of age no button to the leave form when the gateway refuses the span', async () => {
+      jest.mocked(fetchChildren).mockResolvedValue([{ ...ELLA, ofAge: true }]);
+      jest.mocked(reportAbsence).mockRejectedValue(new ApiError(400, 'refused', 'ABSENCE_REPORT_TOO_LONG', { max: 5 }));
+      tree = await render(GuardianHomeScreen);
+      await pick(tree, UNTIL, '2099-01-20');
+      await press(tree, t('guardian.submit'));
+      expect(Alert.alert).toHaveBeenLastCalledWith(t('guardian.alertTitle'), t('guardian.tooLong'), undefined);
+    });
+
+    it('takes the last day along when the first is moved past it', async () => {
+      tree = await render(GuardianHomeScreen);
+      await pick(tree, UNTIL, '2099-01-07');
+      await pick(tree, FIRST, '2099-02-02');
+      expect(dayOf(tree, UNTIL)).toBe('2099-02-02');
+    });
+
+    it('forgets a last day the first is moved past, so it does not come back with the first', async () => {
+      tree = await render(GuardianHomeScreen);
+      await pick(tree, UNTIL, '2099-01-07');
+      await pick(tree, FIRST, '2099-02-02');
+      await pick(tree, FIRST, '2099-01-01');
+      expect(dayOf(tree, UNTIL)).toBe('2099-01-01');
+      await press(tree, t('guardian.submit'));
+      expect(reportAbsence).toHaveBeenLastCalledWith({ studentId: 'c1', date: '2099-01-01', type: 'SICK' });
+    });
+
+    it('says the limit, leads to the leave tab, and offers the way again when the gateway refuses the span', async () => {
+      tree = await render(GuardianHomeScreen);
+      expect(textNode(tree, t('guardian.spanHint'))).toBeTruthy();
+      await press(tree, t('guardian.applyLeave'));
+      expect(mockPush).toHaveBeenLastCalledWith('/(guardian)/leave');
+
+      mockPush.mockClear();
+      jest.mocked(reportAbsence).mockRejectedValue(new ApiError(400, 'refused', 'ABSENCE_REPORT_TOO_LONG', { max: 5 }));
+      await pick(tree, UNTIL, '2099-01-20');
+      await press(tree, t('guardian.submit'));
+      const [title, message, buttons] = jest.mocked(Alert.alert).mock.lastCall!;
+      expect([title, message]).toEqual([t('guardian.alertTitle'), t('guardian.tooLong')]);
+      expect(buttons?.map((button) => button.text)).toEqual([t('picker.close'), t('guardian.applyLeave')]);
+      await act(async () => buttons![1]!.onPress!());
+      expect(mockPush).toHaveBeenLastCalledWith('/(guardian)/leave');
+    });
+
+    it.each([
+      ['ABSENCE_REPORT_NO_SCHOOL_DAY', 'guardian.noSchoolDay'],
+      ['ABSENCE_ALREADY_REPORTED', 'guardian.alreadyAll'],
+      [undefined, 'guardian.reportFailed'],
+    ] as const)('says %s in the reader’s words, with no button of its own', async (code, key) => {
+      jest.mocked(reportAbsence).mockRejectedValue(new ApiError(409, 'refused', code));
+      tree = await render(GuardianHomeScreen);
+      await press(tree, t('guardian.submit'));
+      expect(Alert.alert).toHaveBeenLastCalledWith(t('guardian.alertTitle'), t(key), undefined);
+    });
+
+    it('goes to the school’s new today when the gateway says the day has passed, and says to send again', async () => {
+      jest.mocked(reportAbsence).mockRejectedValueOnce(new ApiError(400, 'refused', 'ABSENCE_REPORT_PAST'));
+      tree = await render(GuardianHomeScreen);
+      await pick(tree, DATE, '2099-01-01');
+      // The school has moved on a day since the screen was drawn.
+      jest.mocked(fetchChildren).mockResolvedValue([{ ...ELLA, schoolToday: '2099-01-02' }, LIAM]);
+      await press(tree, t('guardian.submit'));
+      expect(Alert.alert).toHaveBeenLastCalledWith(t('guardian.alertTitle'), t('guardian.passedDayReset'), undefined);
+      expect(dayOf(tree, DATE)).toBe('2099-01-02');
+      await press(tree, t('guardian.submit'));
+      expect(reportAbsence).toHaveBeenLastCalledWith({ studentId: 'c1', date: '2099-01-02', type: 'SICK' });
+    });
+
+    it('keeps the day, and says it has passed, when the children cannot be read again', async () => {
+      jest.mocked(reportAbsence).mockRejectedValue(new ApiError(400, 'refused', 'ABSENCE_REPORT_PAST'));
+      tree = await render(GuardianHomeScreen);
+      await pick(tree, DATE, '2099-02-03');
+      jest.mocked(fetchChildren).mockRejectedValue(new Error('offline'));
+      await press(tree, t('guardian.submit'));
+      expect(Alert.alert).toHaveBeenLastCalledWith(t('guardian.alertTitle'), t('guardian.passedDay'), undefined);
+      expect(dayOf(tree, DATE)).toBe('2099-02-03');
+    });
+
+    it('offers a child of age no way to the leave form from here', async () => {
+      jest.mocked(fetchChildren).mockResolvedValue([{ ...ELLA, ofAge: true }]);
+      tree = await render(GuardianHomeScreen);
+      expect(textNode(tree, t('guardian.spanHint'))).toBeTruthy();
+      expect(tree.root.findAll((n) => isHostOf(n, 'Text') && textOf(n) === t('guardian.applyLeave'))).toHaveLength(0);
+    });
+  });
 });
 
 describe('LeaveRequestsScreen', () => {
@@ -264,40 +414,43 @@ describe('LeaveRequestsScreen', () => {
 
   it("starts both days as the chosen child's school day, and follows the choice of child", async () => {
     tree = await render(LeaveRequestsScreen);
-    expect([valueOf(tree, FROM), valueOf(tree, TO)]).toEqual(['2099-01-01', '2099-01-01']);
+    expect([dayOf(tree, FROM), dayOf(tree, TO)]).toEqual(['2099-01-01', '2099-01-01']);
     await press(tree, 'Liam Svensson');
-    expect([valueOf(tree, FROM), valueOf(tree, TO)]).toEqual(['2000-01-01', '2000-01-01']);
+    expect([dayOf(tree, FROM), dayOf(tree, TO)]).toEqual(['2000-01-01', '2000-01-01']);
     await press(tree, 'Ella Svensson');
-    expect([valueOf(tree, FROM), valueOf(tree, TO)]).toEqual(['2099-01-01', '2099-01-01']);
+    expect([dayOf(tree, FROM), dayOf(tree, TO)]).toEqual(['2099-01-01', '2099-01-01']);
   });
 
-  it("sends the school's day for each day the guardian did not type, and the day typed for the one they did", async () => {
+  it("sends the school's day for each day the guardian did not pick, and the day picked for the one they did", async () => {
     tree = await render(LeaveRequestsScreen);
     await press(tree, 'Liam Svensson');
     await type(tree, REASON, 'Resa');
     await press(tree, t('leave.submit'));
     expect(requestLeave).toHaveBeenLastCalledWith({ studentId: 'c2', startDate: '2000-01-01', endDate: '2000-01-01', reason: 'Resa' });
 
-    await type(tree, FROM, '2000-02-01');
-    expect([valueOf(tree, FROM), valueOf(tree, TO)]).toEqual(['2000-02-01', '2000-01-01']);
-    await type(tree, REASON, 'Resa');
-    await press(tree, t('leave.submit'));
-    expect(requestLeave).toHaveBeenLastCalledWith({ studentId: 'c2', startDate: '2000-02-01', endDate: '2000-01-01', reason: 'Resa' });
-
-    await type(tree, TO, '2000-02-09');
-    expect([valueOf(tree, FROM), valueOf(tree, TO)]).toEqual(['2000-02-01', '2000-02-09']);
+    // A first day past the last takes the last with it: no request ends before it starts.
+    await pick(tree, FROM, '2000-02-01');
+    expect([dayOf(tree, FROM), dayOf(tree, TO)]).toEqual(['2000-02-01', '2000-02-01']);
+    await pick(tree, TO, '2000-02-09');
+    expect([dayOf(tree, FROM), dayOf(tree, TO)]).toEqual(['2000-02-01', '2000-02-09']);
     await type(tree, REASON, 'Resa');
     await press(tree, t('leave.submit'));
     expect(requestLeave).toHaveBeenLastCalledWith({ studentId: 'c2', startDate: '2000-02-01', endDate: '2000-02-09', reason: 'Resa' });
   });
 
-  it('stays empty when the guardian empties a day to write another', async () => {
-    // As on the home screen: an empty field is a typed day, not a missing one.
+  it('forgets a last day the first is moved past, so it does not come back with the first', async () => {
     tree = await render(LeaveRequestsScreen);
-    await type(tree, FROM, '');
-    expect([valueOf(tree, FROM), valueOf(tree, TO)]).toEqual(['', '2099-01-01']);
-    await type(tree, TO, '');
-    expect([valueOf(tree, FROM), valueOf(tree, TO)]).toEqual(['', '']);
+    await pick(tree, TO, '2099-01-05');
+    await pick(tree, FROM, '2099-03-06');
+    await pick(tree, FROM, '2099-01-01');
+    expect([dayOf(tree, FROM), dayOf(tree, TO)]).toEqual(['2099-01-01', '2099-01-01']);
+  });
+
+  it("offers no first day before the child's today, and no last day before the first", async () => {
+    tree = await render(LeaveRequestsScreen);
+    expect([dayField(tree, FROM).props.min, dayField(tree, TO).props.min]).toEqual(['2099-01-01', '2099-01-01']);
+    await pick(tree, FROM, '2099-03-02');
+    expect([dayField(tree, FROM).props.min, dayField(tree, TO).props.min]).toEqual(['2099-01-01', '2099-03-02']);
   });
 
   it("starts at the phone's day only for a child whose gateway named no school day", async () => {
@@ -307,6 +460,6 @@ describe('LeaveRequestsScreen', () => {
     });
     jest.mocked(fetchChildren).mockResolvedValue([{ ...ELLA, schoolToday: undefined }]);
     tree = await render(LeaveRequestsScreen);
-    expect([valueOf(tree, FROM), valueOf(tree, TO)]).toEqual(['2026-10-19', '2026-10-19']);
+    expect([dayOf(tree, FROM), dayOf(tree, TO)]).toEqual(['2026-10-19', '2026-10-19']);
   });
 });

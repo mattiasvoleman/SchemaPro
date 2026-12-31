@@ -783,6 +783,7 @@ model Room {
   site                    Site?                    @relation(fields: [siteId, schoolId], references: [id, schoolId], onDelete: SetNull, onUpdate: NoAction)
   masterLessons           MasterLesson[]
   calendarLessons         CalendarLesson[]
+  lessonsMovedFrom        CalendarLesson[]         @relation("MovedFromRoom")
   availabilityConstraints AvailabilityConstraint[]
   roomBookings            RoomBooking[]
   /// Series of external bookings of this room (20270204091000); RESTRICT, so a room that is let out is not deleted under its tenant.
@@ -2966,6 +2967,16 @@ model CalendarLesson {
   /// Read only under status CANCELLED; reinstate() writes null. The free text
   /// stays in `note`. No CHECK ties it to the status (see the migration).
   cancelCause    LessonCancelCause?
+  /// Where the lesson stood before it was first moved for the day (20270416090000, moved-from.ts): all three or none, taken off
+  /// when it stands at that time again.
+  movedFromDate     DateTime?  @db.Date
+  movedFromStartsAt DateTime?  @db.Timestamptz(6)
+  movedFromEndsAt   DateTime?  @db.Timestamptz(6)
+  /// The room before the move. Null also where there was none, or where the room is gone since.
+  movedFromRoomId   String?    @db.Uuid
+  /// The lesson's teachers when the pass stopped following it (cancelled or given
+  /// a vikarie): {lead, co}. NULL: it follows, or was locked before the column.
+  teachersWhenLeft Json?
   createdAt      DateTime     @default(now()) @db.Timestamptz(6)
   updatedAt      DateTime     @updatedAt @db.Timestamptz(6)
 
@@ -2974,6 +2985,7 @@ model CalendarLesson {
   subject      Subject       @relation(fields: [subjectId, schoolId], references: [id, schoolId], onDelete: Cascade, onUpdate: NoAction)
   studentGroup StudentGroup  @relation(fields: [studentGroupId, schoolId], references: [id, schoolId], onDelete: Cascade, onUpdate: NoAction)
   room         Room?         @relation(fields: [roomId, schoolId], references: [id, schoolId], onDelete: SetNull, onUpdate: NoAction)
+  movedFromRoom Room?        @relation("MovedFromRoom", fields: [movedFromRoomId, schoolId], references: [id, schoolId], onDelete: SetNull, onUpdate: NoAction)
 
   teachers          CalendarLessonTeacher[]
   attendanceRecords AttendanceRecord[]
@@ -3017,6 +3029,9 @@ model CalendarLesson {
   @@index([subjectId, schoolId])
   /// The target of composite keys from Publicering's tables (20261011100000).
   @@unique([id, schoolId])
+  // Not stated here, because schema.prisma cannot state a partial index: the
+  // two over the moved lessons only, CalendarLessons_movedFromRoomId_schoolId_idx
+  // and CalendarLessons_schoolId_movedFromDate_idx (20270416090000).
   @@map("CalendarLessons")
 }
 

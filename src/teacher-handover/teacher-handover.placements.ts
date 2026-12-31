@@ -1,6 +1,7 @@
 import type { LessonRecurrence, PrismaClient } from '@prisma/client';
 import { blockPlacementsRefusal, requirementPlacementsRefusal, writeConflictState } from '../common/utils/prisma-errors';
 import { judgePlacementTeachersNow } from '../requirement-placements/placement-teachers';
+import type { PlacementLock } from '../common/placement-locks';
 
 /*
  * A LESSON THAT WAS WRITTEN FROM A FÖRLÄGGNING, AND THAT THE RUN CUTS AT ITS DATE.
@@ -155,6 +156,37 @@ export async function takePlacements(
   if (blockGone.size > 0) await tx.teachingBlockPlacement.deleteMany({ where: { id: { in: [...blockGone.keys()] } } });
   await tx.masterLesson.updateMany({ where: { id: { in: [...taken.keys()] } }, data: { fromPlacement: false } });
   return taken;
+}
+
+/**
+ * The rows that takePlacements above takes away when these lessons are cut, of rows read as the clash rule reads them (common/placement-locks.ts): a post's own row in the lesson's slot, and the whole
+ * card of a block's. Pröva asks it of the lessons the run would cut, so that nothing is told of a förläggning that will not stand.
+ */
+export function rowsTakenByCut(rows: readonly PlacementLock[], lessons: readonly CutLessonOfPlacement[], toId: string): ReadonlySet<string> {
+  const gone = new Set<string>();
+  /** A block's card is one for its members: `row:<card>:<post>`. */
+  const cardOf = (row: PlacementLock): string => row.id.slice(0, row.id.lastIndexOf(':'));
+  for (const lesson of lessons) {
+    const sameSlot = (row: PlacementLock): boolean =>
+      row.groupIds.includes(lesson.studentGroupId) &&
+      row.subjectId === lesson.subjectId &&
+      row.dayOfWeek === lesson.dayOfWeek &&
+      row.startMinutes === minutesOf(lesson.startTime) &&
+      row.endMinutes === minutesOf(lesson.endTime) &&
+      (row.window?.recurrence ?? 'ALL_WEEKS') === lesson.recurrence;
+    const own = rows.find(
+      (row) =>
+        row.blockId === undefined &&
+        !gone.has(row.id) &&
+        sameSlot(row) &&
+        (row.roomId === undefined || row.roomId === lesson.roomId) &&
+        (row.teacherId === undefined || row.teacherId === lesson.teacherId || row.teacherId === toId),
+    );
+    if (own) gone.add(own.id);
+    const card = rows.find((row) => row.blockId !== undefined && sameSlot(row));
+    if (card) for (const row of rows) if (row.blockId !== undefined && cardOf(row) === cardOf(card)) gone.add(row.id);
+  }
+  return gone;
 }
 
 /** A key that refused the row: there is one in its place already, or what it points at is gone. A check of the row itself, and an exclusion, are the same kind of answer. */

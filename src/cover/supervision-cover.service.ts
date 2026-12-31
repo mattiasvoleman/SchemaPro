@@ -115,7 +115,7 @@ export class SupervisionCoverService {
       // its teacher deactivated) needs nobody: the board offers Ångra alone.
       if (!occurrence?.runs) throw notAffected();
       const { shift, area, year } = occurrence;
-      const read = await readPersonDays(tx, { date, timezone, academicYearId: shift.academicYearId });
+      const read = await readPersonDays(tx, { schoolId, date, timezone, academicYearId: shift.academicYearId });
       const target = targetOf(occurrence, date);
       const showsHr = readsHr(user);
 
@@ -135,7 +135,7 @@ export class SupervisionCoverService {
 
       const now = this.cover.now();
       const yearBounds = { startDate: year.startDate, endDate: year.endDate };
-      const counter = await readCounter(tx, date, yearBounds, now);
+      const counter = await readCounter(tx, schoolId, date, yearBounds, now);
       const passCounter = await readPassCounter(tx, date, yearBounds);
       const settings = await tx.coverSettings.findUnique({ where: { schoolId }, select: { poolPreference: true } });
       const poolPreference = settings?.poolPreference ?? 'NEUTRAL';
@@ -355,6 +355,7 @@ export class SupervisionCoverService {
     substituteId: string,
   ): Promise<PassWarning[]> {
     const read = await readPersonDays(tx, {
+      schoolId: requireSchoolId(user),
       date,
       timezone,
       academicYearId: occurrence.shift.academicYearId,

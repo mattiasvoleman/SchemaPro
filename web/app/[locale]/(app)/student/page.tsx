@@ -62,6 +62,18 @@ const AdultPupilLeave = lazy<React.ComponentType<AdultPupilLeaveProps>>(() =>
   ),
 );
 
+/*
+ * Lärare och vikarie on the pupil's lessons, as the school names them: the
+ * family's week read with the pupil's own id, in its own file (see there).
+ */
+type PupilWeekStaffProps = React.ComponentProps<typeof import("@/components/student/week-staff").PupilWeekStaff>;
+const PupilWeekStaff = lazy<React.ComponentType<PupilWeekStaffProps>>(() =>
+  import("@/components/student/week-staff").then(
+    (module) => ({ default: module.PupilWeekStaff }),
+    () => ({ default: () => null }),
+  ),
+);
+
 export default function StudentSchedulePage() {
   const t = useTranslations("schedule");
   const tLunch = useTranslations("lunch");
@@ -70,6 +82,7 @@ export default function StudentSchedulePage() {
 
   const fromDate = toDateString(weekStart);
   const toDate = toDateString(addDays(weekStart, 6));
+  const [staffByLesson, setStaffByLesson] = useState<ReadonlyMap<string, string>>(() => new Map());
 
   // RLS scopes this to the student's own group automatically.
   const { data: lessons, isLoading, isError } = useCalendarLessons(fromDate, toDate);
@@ -94,10 +107,12 @@ export default function StudentSchedulePage() {
 
   const gridLessons = useMemo(
     () =>
-      (lessons ?? []).map((lesson) =>
-        calendarLessonToGrid(lesson, subjectById, groupById, roomById),
-      ),
-    [lessons, subjectById, groupById, roomById],
+      (lessons ?? []).map((lesson) => {
+        const grid = calendarLessonToGrid(lesson, subjectById, groupById, roomById);
+        const staff = staffByLesson.get(lesson.id);
+        return staff ? { ...grid, subtitle: grid.subtitle ? `${grid.subtitle} · ${staff}` : staff } : grid;
+      }),
+    [lessons, subjectById, groupById, roomById, staffByLesson],
   );
 
   /**
@@ -161,6 +176,12 @@ export default function StudentSchedulePage() {
           so nobody else asks. */}
       {profile.role === "STUDENT" ? (
         <Suspense fallback={null}>
+          <PupilWeekStaff
+            studentId={profile.id}
+            week={fromDate}
+            substituteMarker={t("substituteMarker")}
+            onStaff={setStaffByLesson}
+          />
           <StudentLessonLog
             from={fromDate}
             to={toDate}

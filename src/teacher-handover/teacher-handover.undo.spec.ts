@@ -1,6 +1,6 @@
 import { placeOf, stepsOf } from './teacher-handover.run';
 import { stepRef } from './teacher-handover.step';
-import { stepsToUndo, teachersFromRoles } from './teacher-handover.undo';
+import { keptPutBack, stepsToUndo, teachersFromRoles } from './teacher-handover.undo';
 import type { PrismaClient } from '@prisma/client';
 
 const FROM = 'from';
@@ -16,6 +16,21 @@ describe('who a lesson has after its roles are put back', () => {
     ['the lead is somebody else and the leaver was second', { teacherId: OTHER, coTeacherId: TO }, { from: 'CO', to: null }, { teacherId: OTHER, coTeacherId: FROM }],
   ])('%s', (_name, current, roles, expected) => {
     expect(teachersFromRoles(current, roles, FROM, TO)).toEqual(expected);
+  });
+});
+
+describe('what a locked pass keeps once its roles are put back', () => {
+  const run = { fromId: FROM, toId: TO };
+
+  it('has the leaver and the successor where each stood in it before, the second teacher’s place as well as the lead’s', () => {
+    expect(keptPutBack([{ id: 'a', k: { from: 'CO', to: 'LEAD' } }, { id: 'b', k: { from: 'LEAD', to: null } }], run)).toEqual([
+      { id: 'a', lead: TO, co: FROM },
+      { id: 'b', lead: FROM, co: undefined },
+    ]);
+  });
+
+  it('writes nothing where the step did not move what the pass kept', () => {
+    expect(keptPutBack([{ id: 'a' }], run)).toEqual([]);
   });
 });
 
@@ -47,6 +62,6 @@ describe('the order of Ångra allt (V2b2, granskningen L5)', () => {
     const findMany = jest.fn().mockResolvedValue([{ wrote: { g: 0 } }, { wrote: { g: 2 } }, { wrote: { g: 3, u: true } }, { wrote: { g: 1 } }]);
     const tx = { teacherHandoverItem: { findMany } } as unknown as PrismaClient;
     await expect(stepsToUndo(tx, 'run')).resolves.toEqual([2, 1, 0]);
-    expect(findMany).toHaveBeenCalledWith({ where: { handoverId: 'run', kind: { in: ['GROUP', 'HAND'] } }, select: { wrote: true } });
+    expect(findMany).toHaveBeenCalledWith({ where: { handoverId: 'run', kind: { in: ['GROUP', 'HAND', 'REST'] } }, select: { wrote: true } });
   });
 });

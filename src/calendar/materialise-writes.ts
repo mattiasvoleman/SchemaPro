@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { Prisma, type PrismaClient } from '@prisma/client';
 import { analyzeLessonParents, KEY_PLAN_ROWS, renewKeyPlans, withoutBitmapScans } from '../database/plan-hygiene';
+import { keptTeachersJson } from './lesson-teacher-rows';
 
 /**
  * UTLÄGGNINGEN SKRIVS I MÄNGD (E9, "utläggningen är nästa tak").
@@ -46,6 +47,15 @@ export interface LessonInsert {
   studentIds: string[];
 }
 
+/** A row laid CANCELLED on a closure does not follow its lesson from the start: what the lesson's teachers are is kept (held-passes.ts). */
+const keptOfRow = (row: { status: 'SCHEDULED' | 'CANCELLED'; teachers: ReadonlyArray<{ teacherId: string; role: 'LEAD' | 'ASSISTANT' }> }): string | null =>
+  row.status === 'CANCELLED'
+    ? keptTeachersJson({
+        teacherId: row.teachers.find((teacher) => teacher.role === 'LEAD')?.teacherId ?? null,
+        coTeacherId: row.teachers.find((teacher) => teacher.role === 'ASSISTANT')?.teacherId ?? null,
+      })
+    : null;
+
 export interface LunchUpsert {
   studentGroupId: string;
   date: string;
@@ -82,15 +92,15 @@ export async function writeLessons(tx: PrismaClient, schoolId: string, rows: rea
     for (const chunk of chunksOf(withIds)) {
       const at = apiClock();
       await tx.$executeRaw(Prisma.sql`
-        INSERT INTO "CalendarLessons" ("id", "schoolId", "masterLessonId", "subjectId", "studentGroupId", "roomId", "date", "startsAt", "endsAt", "status", "note", "cancelCause", "createdAt", "updatedAt")
+        INSERT INTO "CalendarLessons" ("id", "schoolId", "masterLessonId", "subjectId", "studentGroupId", "roomId", "date", "startsAt", "endsAt", "status", "note", "cancelCause", "teachersWhenLeft", "createdAt", "updatedAt")
         SELECT v."id", ${schoolId}::uuid, v."masterLessonId", v."subjectId", v."studentGroupId", v."roomId", v."date", v."startsAt", v."endsAt",
-               v."status"::"LessonStatus", v."note", v."cancelCause"::"LessonCancelCause", ${at}::timestamptz, ${at}::timestamptz
+               v."status"::"LessonStatus", v."note", v."cancelCause"::"LessonCancelCause", v."kept"::jsonb, ${at}::timestamptz, ${at}::timestamptz
           FROM unnest(
                  ${chunk.map((row) => row.id)}::uuid[], ${chunk.map((row) => row.masterLessonId)}::uuid[], ${chunk.map((row) => row.subjectId)}::uuid[],
                  ${chunk.map((row) => row.studentGroupId)}::uuid[], ${chunk.map((row) => row.roomId)}::uuid[], ${chunk.map((row) => row.date)}::date[],
                  ${chunk.map((row) => row.startsAt.toISOString())}::timestamptz[], ${chunk.map((row) => row.endsAt.toISOString())}::timestamptz[],
-                 ${chunk.map((row) => row.status)}::text[], ${chunk.map((row) => row.note)}::text[], ${chunk.map((row) => row.cancelCause)}::text[]
-               ) AS v("id", "masterLessonId", "subjectId", "studentGroupId", "roomId", "date", "startsAt", "endsAt", "status", "note", "cancelCause")
+                 ${chunk.map((row) => row.status)}::text[], ${chunk.map((row) => row.note)}::text[], ${chunk.map((row) => row.cancelCause)}::text[], ${chunk.map(keptOfRow)}::text[]
+               ) AS v("id", "masterLessonId", "subjectId", "studentGroupId", "roomId", "date", "startsAt", "endsAt", "status", "note", "cancelCause", "kept")
       `);
     }
   });

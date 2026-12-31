@@ -10,6 +10,7 @@ import { asDay, readPersonDays, type DayRead } from './cover-context';
 import { decisionsOn, mergeRemoved, type DecisionRow, type writeDecision } from './cover-decisions';
 import { holdsTime, type PersonDay, type PersonLesson } from './cover-rules';
 import type { CoverStore, OpenQuestion, PairAbsence } from './cover-store';
+import { rememberLessonTeachers } from '../publication/held-passes';
 import { LESSON_NOT_FOUND } from '../common/problems';
 
 /**
@@ -108,6 +109,7 @@ export async function loadDayStore(tx: PrismaClient, input: DayStoreInput): Prom
       ? []
       : ((await tx.calendarLesson.findMany({
           where: {
+            schoolId: input.schoolId,
             id: { notIn: lessonIds },
             status: { in: [...HOLDING] },
             startsAt: { lt: to },
@@ -206,6 +208,7 @@ export async function loadDayStore(tx: PrismaClient, input: DayStoreInput): Prom
       let other = otherDays.get(key);
       if (!other) {
         other = readPersonDays(tx, {
+          schoolId: input.schoolId,
           date,
           timezone,
           academicYearId: args.academicYearId,
@@ -281,6 +284,8 @@ export async function loadDayStore(tx: PrismaClient, input: DayStoreInput): Prom
       read.push(...userIds);
     },
     siteMap: (id) => (sites ??= readSiteMap(tx, id)),
+    // Kept for all of them at once, in the flush.
+    rememberTeachers: async () => undefined,
     removeTeachers: async (which, teacherIds) => {
       const lesson = lessonOf(which.id);
       const leaving = new Set(teacherIds ?? lesson.teachers.map((t) => t.teacherId));
@@ -369,6 +374,8 @@ export async function loadDayStore(tx: PrismaClient, input: DayStoreInput): Prom
           if (before.get(teacherId) !== role) on.push({ lessonId: lesson.id, teacherId, role, schoolId: lesson.schoolId });
         }
       }
+      // The passes that get a vikarie, before any teacher is written (held-passes.ts keeps what each lesson's teachers are; one that had a vikarie already is left as it is).
+      await rememberLessonTeachers(tx, on.filter((row) => row.role === 'SUBSTITUTE').map((row) => row.lessonId));
       if (off.length > 0) {
         await tx.$executeRaw`
           DELETE FROM "CalendarLessonTeachers" AS t

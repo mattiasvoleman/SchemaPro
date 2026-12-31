@@ -269,7 +269,7 @@ export class ScheduleActivitiesService {
   async preview(dto: ScheduleActivitySelectionDto, user: AuthenticatedUser): Promise<ActivityPreview> {
     requireSchoolId(user);
     const checked = check(dto, true);
-    return this.prisma.withRls(user, async (tx) => (await this.evaluate(tx, checked, null)).preview);
+    return this.prisma.withRls(user, async (tx) => (await this.evaluate(tx, requireSchoolId(user), checked, null)).preview);
   }
 
   async create(
@@ -301,7 +301,7 @@ export class ScheduleActivitiesService {
     const schoolId = requireSchoolId(user);
     const checked = check(dto, dto.notify !== false);
     const mode = await enterGrundschemaWrite(tx, schoolId);
-    const evaluation = await this.evaluate(tx, checked, null);
+    const evaluation = await this.evaluate(tx, schoolId, checked, null);
     if (dto.expectedDigest && dto.expectedDigest !== evaluation.preview.digest) throw stale();
     if (evaluation.take.length === 0) {
       throw new BadRequestException({
@@ -415,7 +415,7 @@ export class ScheduleActivitiesService {
     const checked = check(dto, true);
     return this.prisma.withRls(user, async (tx) => {
       const activity = await this.requireActivity(tx, id);
-      return (await this.evaluate(tx, checked, activity)).preview;
+      return (await this.evaluate(tx, requireSchoolId(user), checked, activity)).preview;
     });
   }
 
@@ -430,7 +430,7 @@ export class ScheduleActivitiesService {
       async (tx) => {
         const mode = await enterGrundschemaWrite(tx, schoolId);
         const activity = await this.requireActivity(tx, id);
-        const evaluation = await this.evaluate(tx, check(dto, dto.notify ?? activity.batch.notifies), activity);
+        const evaluation = await this.evaluate(tx, schoolId, check(dto, dto.notify ?? activity.batch.notifies), activity);
         if (dto.expectedDigest && dto.expectedDigest !== evaluation.preview.digest) throw stale();
         // What is written is what was evaluated: a class that has been deleted since is not in it.
         const { checked, effective, take, release, today, timezone } = evaluation;
@@ -873,7 +873,7 @@ export class ScheduleActivitiesService {
    * lessons it takes and (on a change) holds and puts back, and what the
    * administrator should read before saying yes.
    */
-  private async evaluate(tx: PrismaClient, requested: Checked, activity: ActivityRow | null): Promise<Evaluation> {
+  private async evaluate(tx: PrismaClient, schoolId: string, requested: Checked, activity: ActivityRow | null): Promise<Evaluation> {
     // An activity belongs to its läsår for good: its lessons, credits and teachers are that year's.
     if (activity && activity.academicYearId !== requested.named.academicYearId) {
       throw new BadRequestException({
@@ -947,6 +947,7 @@ export class ScheduleActivitiesService {
     // The lessons: those the avbokning already holds (a change), and those the selection takes now.
     const lessonRows = await tx.calendarLesson.findMany({
       where: {
+        schoolId,
         studentGroup: { is: { academicYearId: named.academicYearId } },
         // The replacement lessons are the activity's own; they are never what it cancels.
         activityLinks: { none: {} },
@@ -1034,8 +1035,8 @@ export class ScheduleActivitiesService {
       });
     const classesWithoutTeacher = classes.filter((entry) => entry.teachers.length === 0).map((entry) => entry.name);
 
-    const continuing = await this.continuing(tx, effective, new Set([...keep, ...take].map((lesson) => lesson.id)), planOwners, now);
-    const busy = await this.busyLessons(tx, checked, effective, new Set([...keep, ...take].map((lesson) => lesson.id)), activity?.id ?? null);
+    const continuing = await this.continuing(tx, schoolId, effective, new Set([...keep, ...take].map((lesson) => lesson.id)), planOwners, now);
+    const busy = await this.busyLessons(tx, schoolId, checked, effective, new Set([...keep, ...take].map((lesson) => lesson.id)), activity?.id ?? null);
     const clashes = teacherClashes(plan, checked.teachers, busy).map((clash) => ({
       teacherId: clash.teacherId,
       date: clash.date,
@@ -1101,6 +1102,7 @@ export class ScheduleActivitiesService {
   /** Lessons that go on for pupils of the activity's classes (a group with pupils from other classes too). */
   private async continuing(
     tx: PrismaClient,
+    schoolId: string,
     selection: StoredSelection,
     taken: ReadonlySet<string>,
     owners: ReadonlyArray<{ groupId: string; pupils: ReadonlySet<string> }>,
@@ -1112,6 +1114,7 @@ export class ScheduleActivitiesService {
     if (pupils.size === 0) return [];
     const rows = await tx.calendarLesson.findMany({
       where: {
+        schoolId,
         status: 'SCHEDULED',
         startsAt: { gt: now },
         date: { gte: day(selection.fromDate), lte: day(selection.toDate) },
@@ -1149,6 +1152,7 @@ export class ScheduleActivitiesService {
   /** The named teachers' other lessons in the activity's days, that the activity does not take. */
   private async busyLessons(
     tx: PrismaClient,
+    schoolId: string,
     checked: Checked,
     selection: StoredSelection,
     taken: ReadonlySet<string>,
@@ -1161,6 +1165,7 @@ export class ScheduleActivitiesService {
         teacherId: { in: teacherIds },
         calendarLesson: {
           is: {
+            schoolId,
             status: 'SCHEDULED',
             date: { gte: day(selection.fromDate), lte: day(selection.toDate) },
             id: { notIn: [...taken] },
@@ -1286,7 +1291,7 @@ export class ScheduleActivitiesService {
         zones.set(row.academicYearId, zone);
       }
       if (asDay(row.batch.toDate) < zone.today) continue;
-      waiting.set(row.id, (await pendingLessons(tx, row.batch, zone.timezone)).length);
+      waiting.set(row.id, (await pendingLessons(tx, row.schoolId, row.batch, zone.timezone)).length);
     }
     return rows.map((row) => {
       const subject = subjects.get(row.replacementSubjectId) ?? null;

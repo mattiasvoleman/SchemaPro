@@ -1,6 +1,6 @@
 import { getAccessToken, getSupabase } from './supabase';
 import { ApiError } from './api';
-import { fetchAbsenceReports, mayWithdraw, removeAbsenceReport, reportAbsence } from './absenceReports';
+import { fetchAbsenceReports, mayWithdraw, removeAbsenceReport, reportAbsence, reportErrorKey } from './absenceReports';
 import type { AbsenceReportRow } from '../types';
 
 jest.mock('./supabase', () => ({ getAccessToken: jest.fn(), getSupabase: jest.fn() }));
@@ -103,8 +103,21 @@ describe('reportAbsence', () => {
       },
     });
     // No schoolId and no reportedById: the gateway takes them from the pupil
-    // and the bearer. No hours and no note: the screen asks for neither.
+    // and the bearer. No note, and no hours or last day for one whole day.
     expect(JSON.parse(init.body)).toEqual({ studentId: CHILD, date: '2026-10-14', type: 'APPOINTMENT' });
+  });
+
+  it('posts the last day of several, or the two times of a part of one, and never one time alone', async () => {
+    fetchMock.mockResolvedValue(answer(201, { id: REPORT, studentId: CHILD, date: '2026-10-14', dates: ['2026-10-14'], alreadyReported: [] }));
+    const base = { studentId: CHILD, date: '2026-10-14', type: 'SICK' as const };
+    await reportAbsence({ ...base, endDate: '2026-10-16' });
+    await reportAbsence({ ...base, startTime: '13:00', endTime: '14:30' });
+    await reportAbsence({ ...base, startTime: '13:00' });
+    expect(fetchMock.mock.calls.map(([, init]) => JSON.parse(init.body))).toEqual([
+      { ...base, endDate: '2026-10-16' },
+      { ...base, startTime: '13:00', endTime: '14:30' },
+      base,
+    ]);
   });
 
   it('throws a refusal with its status: another family’s child, a malformed day', async () => {
@@ -118,6 +131,19 @@ describe('reportAbsence', () => {
       name: 'ApiError',
       status: 400,
     });
+  });
+});
+
+describe('reportErrorKey', () => {
+  it('names the sentence for each refusal a reader can act on, and the plain one for the rest', () => {
+    const refused = (code?: string) => reportErrorKey(new ApiError(400, 'refused', code));
+    expect(refused('ABSENCE_REPORT_PAST')).toBe('guardian.passedDay');
+    expect(refused('ABSENCE_REPORT_TOO_LONG')).toBe('guardian.tooLong');
+    expect(refused('ABSENCE_REPORT_NO_SCHOOL_DAY')).toBe('guardian.noSchoolDay');
+    expect(refused('ABSENCE_ALREADY_REPORTED')).toBe('guardian.alreadyAll');
+    expect(refused('REQUEST_NOT_VALID')).toBe('guardian.reportFailed');
+    expect(refused()).toBe('guardian.reportFailed');
+    expect(reportErrorKey(new Error('offline'))).toBe('guardian.reportFailed');
   });
 });
 

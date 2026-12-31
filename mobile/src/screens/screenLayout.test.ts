@@ -17,6 +17,19 @@ const SCREENS = [
   path.join('app', '(auth)', 'login.tsx'),
 ];
 
+/**
+ * The screens that hand their whole layout to a shared view: the view takes
+ * the width, the screen must draw it, and the view is held to every rule a
+ * screen is.
+ */
+const FAMILY_WEEK = path.join('src', 'screens', 'family', 'FamilyWeek.tsx');
+const DRAWN_BY: Readonly<Record<string, string>> = {
+  [path.join('src', 'screens', 'guardian', 'ChildScheduleScreen.tsx')]: FAMILY_WEEK,
+  [path.join('src', 'screens', 'student', 'StudentScheduleScreen.tsx')]: FAMILY_WEEK,
+};
+const LAID_OUT = [...SCREENS, ...new Set(Object.values(DRAWN_BY))];
+const read = (file: string): string => fs.readFileSync(path.join(MOBILE, file), 'utf8');
+
 type OS = 'ios' | 'android';
 const PLATFORMS: readonly OS[] = ['ios', 'android'];
 
@@ -100,27 +113,33 @@ function fieldsUnderTheKeyboard(source: string, os: OS): number[] {
 describe('screens lay out for the window', () => {
   it('finds every screen', () => {
     expect(SCREENS.length).toBe(12);
+    expect(SCREENS).toEqual(expect.arrayContaining(Object.keys(DRAWN_BY)));
   });
 
-  it.each(SCREENS)('%s takes its width from layout/responsive', (file) => {
-    const source = fs.readFileSync(path.join(MOBILE, file), 'utf8');
-    expect(source).toMatch(/from '(\.\.\/)+(src\/)?layout\/responsive'/);
+  it.each(SCREENS)('%s takes its width from layout/responsive, itself or through the view it draws', (file) => {
+    const view = DRAWN_BY[file];
+    if (view) {
+      const imported = path.relative(path.dirname(file), view).replace(/\.tsx$/, '');
+      expect(read(file)).toContain(`from '${imported}'`);
+      expect(read(file)).toContain(`<${path.basename(view, '.tsx')}`);
+    }
+    expect(read(view ?? file)).toMatch(/from '(\.\.\/)+(src\/)?layout\/responsive'/);
   });
 
-  it.each(SCREENS)('%s never reads Dimensions.get, which does not follow a rotation', (file) => {
-    expect(fs.readFileSync(path.join(MOBILE, file), 'utf8')).not.toMatch(/Dimensions\.get\(/);
+  it.each(LAID_OUT)('%s never reads Dimensions.get, which does not follow a rotation', (file) => {
+    expect(read(file)).not.toMatch(/Dimensions\.get\(/);
   });
 
-  it.each(SCREENS)("%s sets no width: '100%' without a maxWidth beside it", (file) => {
-    const source = fs.readFileSync(path.join(MOBILE, file), 'utf8');
+  it.each(LAID_OUT)("%s sets no width: '100%' without a maxWidth beside it", (file) => {
+    const source = read(file);
     const blocks = source.match(/\{[^{}]*width: '100%'[^{}]*\}/g) ?? [];
     expect(blocks.filter((block) => !/maxWidth/.test(block))).toEqual([]);
   });
 
-  it.each(SCREENS.flatMap((file) => PLATFORMS.map((os) => [file, os] as const)))(
+  it.each(LAID_OUT.flatMap((file) => PLATFORMS.map((os) => [file, os] as const)))(
     '%s keeps every text field it draws above the keyboard on %s',
     (file, os) => {
-      expect(fieldsUnderTheKeyboard(fs.readFileSync(path.join(MOBILE, file), 'utf8'), os)).toEqual([]);
+      expect(fieldsUnderTheKeyboard(read(file), os)).toEqual([]);
     },
   );
 

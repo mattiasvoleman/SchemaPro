@@ -1,3 +1,4 @@
+import type { StaffingWarning } from "@/lib/types";
 import { api, ApiError } from "@/lib/api";
 
 /*
@@ -139,6 +140,8 @@ export interface FillApplied {
   after?: string;
   /** The lessons that stood and were moved to make room, in the order they were written. Absent from a gateway older than "får flytta". */
   moved?: string[];
+  /** What a hand is told of the lessons this moved in the published calendar (PARKED_ROWS_MET), in Direkt. Absent from an older gateway. */
+  warnings?: StaffingWarning[];
 }
 
 /** What a hand-over answers (src/board-fill/fill-release.service.ts, FillReleaseResult). */

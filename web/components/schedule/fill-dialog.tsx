@@ -14,8 +14,9 @@ import { Notice } from "@/components/ui/notice";
 import { cn } from "@/lib/utils";
 import { apiErrorText } from "@/lib/api-error-text";
 import { engineMessage, type MessageLookup } from "@/lib/engine-message";
+import { toastWarnings } from "@/lib/staffing-warnings";
 import { ApiError } from "@/lib/api";
-import { applyFill, brickRefOfKey, FILL_MOVABLE_REASONS, releaseFill, ASK_MAX_BRICKS, ASK_SECONDS, ASK_WARN_BRICKS, askEngine, askFailureOf, clockOf, cancelAsk, FILL_LEFT_REASONS, FILL_MAX_BRICKS, shownReasonOf, stoppingRulesOf, FILL_MAY_MOVE_DEFAULT, FILL_MAY_MOVE_MAX, fillFailureOf, fillFigures, handWorkOf, heldByLocks, proposalOfAnswer, proposeFill, RESTORE_CHANGED_SINCE, undoFill, type AskAnswer, type AskRequest, type FillBlockedTime, type FillProposal, type FillReleased, type FillRequest, type FillScope, type FillUndone, type HandWork } from "@/lib/board-fill";
+import { applyFill, brickRefOfKey, FILL_MOVABLE_REASONS, releaseFill, ASK_MAX_BRICKS, ASK_SECONDS, ASK_WARN_BRICKS, askEngine, askFailureOf, clockOf, cancelAsk, FILL_LEFT_REASONS, FILL_MAX_BRICKS, shownReasonOf, stoppingRulesOf, FILL_MAY_MOVE_DEFAULT, FILL_MAY_MOVE_MAX, fillFailureOf, fillFigures, handWorkOf, heldByLocks, proposalOfAnswer, proposeFill, RESTORE_CHANGED_SINCE, undoFill, type AskAnswer, type AskRequest, type FillApplied, type FillBlockedTime, type FillProposal, type FillReleased, type FillRequest, type FillScope, type FillUndone, type HandWork } from "@/lib/board-fill";
 import { fetchTray, type BoardTray, type TrayBrick } from "@/lib/board-tray";
 import { DIRECT_REACH_KEY, type DirectReach } from "@/lib/direct-reach";
 import { bricksOfRound, holdsYear, planRounds, spanOfGroup, type FillRound } from "@/lib/fill-rounds";
@@ -731,6 +732,9 @@ export function FillDialog({ open, onClose, yearId, revision, groupById, subject
     if (refused === null) show(null);
   };
 
+  /** What the gateway warns of after a write, said as the board says it. Also from a round of a run that is otherwise quiet: nothing else on the screen says it. */
+  const sayWarnings = (warnings: FillApplied["warnings"]) => toastWarnings(tEngine as unknown as MessageLookup, (count) => tCommon("andMore", { count }), warnings ?? []);
+
   /**
    * The write of a proposal, as Ta in does it and as each round of a run of passes does it (E21): the apply (under the school's question in Direkt), the hand-over when it was asked for (a second
    * write, after the first has committed, and no part of the Ta in: when it fails the lessons stand laid and locked, and the round says so and keeps its button), the toast with the Ångra of
@@ -743,6 +747,7 @@ export function FillDialog({ open, onClose, yearId, revision, groupById, subject
     };
     const answer = await (guard ? guard(write) : write());
     if (lastTakenToast !== undefined) toast.dismiss(lastTakenToast);
+    sayWarnings(answer.warnings);
     const movedNow = answer.moved?.length ?? 0;
     const ids = [...answer.laid.map((laid) => laid.lessonId), ...(answer.moved ?? [])];
     let handed: FillReleased | null = null;

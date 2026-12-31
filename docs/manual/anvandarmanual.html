@@ -141,6 +141,12 @@
     innan timplansposterna finns, och ett schema bör inte publiceras innan det
     granskats. Följ kapitlen i tur och ordning första gången.
   </p>
+  <p>
+    Samma manual finns i Rastra: länken <span class="ui">Handbok</span> längst ned
+    i menyn öppnar den senaste i en egen flik. Lärarens och vårdnadshavarens meny
+    öppnar deras egna. En administratör som också undervisar har båda, som
+    <span class="ui">Handbok för administratörer</span> och <span class="ui">Handbok för lärare</span>.
+  </p>
 
   <h3 id="s11"><span class="num">1.1</span>Konventioner</h3>
   <table>
@@ -4592,7 +4598,9 @@
   <h4>Grundschemat</h4>
   <p>
     Att spara en förläggning ändrar inte grundschemat. Ändringen gäller vid
-    nästa Generera, och dialogen säger det. Generera skriver varje förläggning
+    nästa Generera, och dialogen säger det. Fram till dess visar brädet
+    förläggningen som ett kort (<em>Förlagt som inte står i grundschemat än</em>,
+    5.3). Generera skriver varje förläggning
     som en <strong>låst lektion</strong> i grundschemat och märker den som sin
     egen. Därför gäller:
   </p>
@@ -4790,7 +4798,10 @@
       kräver, avstängd för klassens årskurser, eller skolans regel för ämnet
       nämner andra salar), raden anger ingen sal (bara motorn väljer sal åt en
       sådan lektion) eller raden hör till ett parallellt block (blockets
-      lektioner läggs av Generera). Lektionerna blir låsta, och Generera skriver
+      lektioner läggs av Generera). En rad vars inskrivna lektion ligger på
+      parkeringen nämns också: den skrivs inte en gång till, och du lägger
+      tillbaka den från <span class="ui">Att lägga</span> på brädet (5.3).
+      Lektionerna blir låsta, och Generera skriver
       om dem ur raderna nästa gång, så en rad du flyttar efteråt följer med.
       En inskriven lektion är förlagd: brädet låter den inte dras (5.3), och du
       ändrar den på timplansposten.
@@ -5337,11 +5348,16 @@
     <span class="ui">Pröva</span> skriver ingenting. Den visar vilka poster och
     lektioner som går över, vilka som står kvar och varför, hur kalendern
     ändras från datumet och hur tjänsten ser ut före och efter för båda
-    lärarna. Poster och lektioner utan egen post kan du bocka ur. En lektion
+    lärarna. Poster och lektioner utan egen post kan du bocka ur, liksom de
+    uppdrag, pass, klasslärarskap och prov som beskrivs nedan. En lektion
     som krockar med något efterträdaren redan har står kvar hos den som lämnar.
     Är en sådan lektion förlagd nekar <span class="ui">Generera</span> så länge
-    den ligger kvar, och prövningen säger det. Säger prövningen att något
-    spärrar, går överlämningen inte att starta.
+    den ligger kvar, och prövningen säger det. Prövningen säger också när en
+    lektion som går över hamnar på en förläggning efterträdaren har, och när en
+    förläggning som följer med sin post hamnar på en lektion efterträdaren
+    redan har eller på en annan av efterträdarens förläggningar. Det nekar
+    inget, men <span class="ui">Generera</span> vägrar så länge de står så.
+    Säger prövningen att något spärrar, går överlämningen inte att starta.
   </p>
   <p>
     <span class="ui">Starta överlämningen</span> frågar en gång till och kör
@@ -5355,6 +5371,7 @@
     ångringen står det under <span class="ui">Kunde inte läggas tillbaka</span>
     med skälet. En förlagd lektion förläggs inte heller igen om den efter
     körningen har fått en klass till eller namngivna elever. Har en senare överlämning tagit över något av det körningen gav,
+    en post, ett uppdrag, ett pass, ett klasslärarskap eller ett prov,
     ångrar du den senare först. Stannar ångringen innan den är klar står det
     <span class="ui">Ångringen gick inte klart</span>, och
     <span class="ui">Fortsätt ångra</span> kör klart den.
@@ -5382,15 +5399,69 @@
   <p>
     Publicerar skolan i läget Direkt ändras de publicerade lektionerna direkt, och
     elever och vårdnadshavare får en notis. Publicerar skolan i läget Utkast
-    följer kalendern med när du publicerar nästa gång; pass som redan har en
-    vikarie ändras direkt. Har du publicerat efter en överlämning som sedan
-    ångras har kalendern kvar efterträdaren tills du publicerar igen, och sidan
-    säger det.
+    följer kalendern med när du publicerar nästa gång, och till dess står den
+    tidigare läraren kvar på passen. Det gäller också lektioner som utkastet
+    redan har gett någon annan eller tagit bort: överlämningen ger inte
+    efterträdaren deras pass. Ett inställt pass på en sådan lektion byter
+    lärare först när du tar tillbaka det. Har lektionen tagits bort och inte
+    lagts in igen på samma tid flyttar publiceringen aldrig passet, och då får
+    det efterträdaren redan vid överlämningen. Pass som redan har en vikarie
+    ändras direkt. Har du publicerat efter en överlämning som sedan ångras har
+    kalendern kvar efterträdaren tills du publicerar igen, och sidan säger det.
   </p>
   <p>
-    Uppdrag, rastvaktspass, klasslärarskap och prov flyttas inte av
-    överlämningen. Sidan visar vilka de är, med en länk till den sida där de
-    byts för hand. En överlämning kräver att du får ändra både planeringen och
+    Uppdrag, rastvaktspass, klasslärarskap och prov går över i samma körning och
+    visas i egna avsnitt i prövningen, med en ruta per rad. Det som inte kan gå
+    över står kvar på den som slutar, och sidan säger varför. Finns bara något av
+    detta kvar att lämna över går överlämningen ändå att starta.
+  </p>
+  <ul>
+    <li>
+      <strong>Uppdrag</strong> går över från datumet. Ett uppdrag som redan pågår
+      delas: den som slutar har det till och med dagen före, efterträdaren från
+      datumet. Ett uppdrags fasta tider räknar <span class="ui">Generera</span>
+      hela läsåret, också före datumet.
+    </li>
+    <li>
+      <strong>Rastvaktspass</strong> går över från det första passet på eller
+      efter datumet. Ett pass som har ett beslut på vikarietavlan i vägen, eller
+      som efterträdaren redan har en rastvakt mot, står kvar.
+    </li>
+    <li>
+      <strong>Klasslärarskap</strong> har ingen datumgräns. Ligger datumet framåt
+      i tiden är rutan inte ikryssad, för efterträdaren får se klassens
+      grundschema och ändra klassens lektioner inom de öppna tiderna redan vid
+      start, också i en skola som publicerar genom utkast där grundschemat annars
+      är dolt för lärare (6.19). Den som slutar tas bort som klasslärare bara om datumet är i dag
+      eller har passerat; annars säger sidan efter körningen vem som ska tas bort
+      och från när. Utkast som väntar på den som slutar räknas upp och tas inte
+      bort. Rutan går inte att välja när efterträdaren är en administratör som
+      undervisar. Är efterträdaren redan klasslärare för klassen rörs inte den
+      utnämningen.
+    </li>
+    <li>
+      <strong>Prov</strong>: tentamensvakten byts för prov som skrivs på datumet
+      eller senare. Ett obokat prov byts bara om hela provfönstret ligger på
+      datumet eller senare. Vaktar efterträdaren redan provet, inte kan vara
+      tentamensvakt eller är upptagen då står det kvar. Upptagen frågas som på
+      provsidan, med de lektioner, uppdragstider och rastvaktspass som
+      körningen själv ger efterträdaren inräknade, och prövningen säger vad som
+      ligger i vägen.
+    </li>
+  </ul>
+  <p>
+    De här bytena sker direkt när körningen går, i båda publiceringslägena. De
+    båda lärarna får besked om vad som bytte, också när det bara var sådant.
+    <span class="ui">Ångra allt</span> sätter tillbaka dem rad för rad och lämnar
+    en rad som någon har ändrat sedan dess. En tentamensvakt läggs inte heller
+    tillbaka när den som slutade är upptagen vid provet. Ett klasslärarskap som
+    utses igen står i ditt namn, också ett som inte längre gällde eftersom den
+    som hade utsett det inte längre får göra det: det börjar gälla igen. En
+    utnämning som körningen skapade tas bara bort om ingen har förnyat den, och
+    inte om klassen då skulle stå utan klasslärare.
+  </p>
+  <p>
+    En överlämning kräver att du får ändra både planeringen och
     schemaläggningen; övriga som öppnar tjänstefördelningen ser förloppet.
   </p>
 
@@ -9038,7 +9109,8 @@
     <span class="ui">Parkering</span>. Dra en lektion dit — eller välj
     <span class="ui">Parkera</span> i lektionens dialog — så lyfts den ut ur
     schemat tillfälligt. En parkerad lektion upptar ingen tid, publiceras inte
-    och skickas inte till motorn, så platsen den stod på är fri för den andra.
+    och skickas inte till motorn, så platsen den stod på är fri för den andra
+    på brädet.
     Dra sedan tillbaka den från parkeringen till schemat, eller välj
     <span class="ui">Sätt tillbaka</span> för att lägga den där den stod.
     Båda kontrolleras mot resten av schemat som vilken flytt som helst, och
@@ -9047,8 +9119,16 @@
   <div class="note">
     <span class="label">Parkeringen är ett arbetsläge, inte en förvaring</span>
     <p>
-      En lektion som ligger kvar på parkeringen vid publicering hamnar inte i
-      elevernas kalender. Töm parkeringen innan du publicerar.
+      En lektion som ligger kvar på parkeringen vid publicering får inga nya
+      lektioner i kalendern. Har den redan publicerats ligger de gamla kvar tills
+      du lägger tillbaka den eller tar bort den, fast brädet visar tiden som fri.
+      Läggs något annat där, säger kontrollen före publicering det (5.6), och i
+      Direkt sägs det redan när du flyttar en lektion dit, eller när
+      <span class="ui">Ta in i schemat</span> lägger tillbaka eller flyttar en
+      lektion dit: en varning med den parkerade lektionen, antalet dagar och den
+      första. Ändringen sparas ändå. En lektion som <em>Ta in</em> lägger för
+      första gången når kalendern när du publicerar (5.6), och då säger
+      kontrollen det. Töm parkeringen innan du publicerar.
     </p>
   </div>
   <h4>Lås lektioner inför omgenerering</h4>
@@ -9893,6 +9973,27 @@
     med knappen i avsnittet om att lägga det som går, ovan.
   </p>
   <p>
+    <strong>Förlagt som inte står i grundschemat än.</strong> En förläggning
+    som ingen lektion i grundschemat står för ritas på brädet som ett eget kort,
+    på dagen och tiden den säger: streckad kant och ordet <em>Förlagd</em>, med
+    ämne och klass, lärare, sal (eller <em>sal vid Generera</em>) och veckor.
+    Det gäller en förläggning som Generera inte har skrivit än, en vars lektion
+    ligger på parkeringen och en vars dag, tid, längd eller veckor ändrats sedan
+    Generera skrev den; byte av lärare, sal eller periodens datum ger inget kort.
+    I det sista fallet står den gamla lektionen kvar där den var, och kortet säger
+    <em>Flyttas hit vid Generera</em>. Kortet går inte att dra, markera eller
+    ändra på brädet: ordet <em>Förlagd</em> är en länk till förläggningen i
+    <span class="ui">Förlägg i veckan</span>. En lektion på samma tid står
+    bredvid kortet, så att båda syns, och går att dra som vanligt. Den är bara
+    smalare när det behövs för att kortet ska få plats. Korten följer
+    brädets filter och vald vecka eller period, och i vyerna per klass, lärare
+    och sal ritas de på den tavla de hör till, ett kort utan sal på tavlan
+    <span class="ui">Utan sal</span>. En tavla finns bara för den som redan har en lektion, och innan
+    grundschemat har någon lektion alls ritas inget bräde och därmed inga kort.
+    Vyn bredvid brädet och översikten har inga kort. <span class="ui">Skriv
+    ut</span> tar med korten; kalenderfilen och PDF:en har bara lektionerna.
+  </p>
+  <p>
     <span class="ui">Lägg …</span> under en bricka öppnar en form. Överst står
     <em>Möjliga tider</em>, de bästa först, var och en med vad den gör med veckan
     i övrigt (till exempel <em>färre håltimmar för eleverna</em>), och ett tryck på
@@ -10164,7 +10265,8 @@
       tid eller andra veckor) är samma lektion, flyttad: dess publicerade
       lektioner som inte har börjat flyttas till den återställda tiden i
       kalendern. Vikarien följer med, och en sal som ändrats för en enda dag
-      blir kvar. Har versionen en annan lärare eller medlärare får de
+      blir kvar. En lektion som flyttats för ett datum flyttas inte med, utom
+      enligt regeln för flyttade lektioner (5.7). Har versionen en annan lärare eller medlärare får de
       publicerade lektionerna dem, utom en lektion som en vikarie håller eller
       som någon annan har fått för en enskild dag. Lektioner med närvaro och
       inställda lektioner rörs inte. En lektion som den nya tiden inte kan stå på, till exempel en
@@ -10345,7 +10447,12 @@
       skolans regler i det senast tillämpade schemaförslaget när du godtagit
       dem och inget publicerats sedan (5.9), och krockar
       med huvudmannens andra skolor: delade lärare och lånade eller utlånade
-      salar (2.5). Förläggningar (4.2) som krockar med en lektion i
+      salar (2.5). En lektion som parkerats för hand har kvar sina publicerade
+      lektioner i kalendern, och brädet ser dem inte. Möter de en annan lektion
+      samma dag och tid (samma lärare, sal eller elever), nämner kontrollen det
+      med antalet dagar och den första: lägg den parkerade lektionen på en ledig
+      tid eller ta bort den. Den kontrollen varnar eller stoppar efter samma val
+      som krockarna. Förläggningar (4.2) som krockar med en lektion i
       grundschemat som Generera behåller nämns som upplysning: publiceringen
       stoppas inte, men Generera vägrar köra tills krocken är borta. Varje
       kontroll visar upp till 20 av de lektioner eller dagar den gäller.
@@ -10532,6 +10639,40 @@
     den. Lektioner som redan hållits eller har närvaro ändras aldrig, och en
     inställd lektion får lektionens nya publik, så att den ser rätt ut den dag
     den ställs in igen.
+  </p>
+  <p>
+    En lektion som har flyttats för ett datum står kvar på flyttens dag och tid
+    så länge lektionen i grundschemat har den veckodag och de klockslag den
+    flyttades från. En ny sal når den bara om den står i lektionens gamla sal.
+    Ändrar du veckodag eller klockslag går den till den nya platsen i den vecka
+    den flyttades från, och räknas inte längre som flyttad. Har den platsen
+    redan börjat står den kvar där den är. Det gör den också när du publicerar
+    en del av läsåret och den nya platsen ligger utanför delen. En flyttad
+    lektion räknas till den dag den flyttades från. Publicerar du hela året går
+    den därför tillbaka också om den flyttats till en annan del av året, och en
+    publicering eller delning som gäller den dagen når den var den än står. Har
+    den dagen redan passerat följer den i stället den dag den står på, så att en
+    ny lärare eller sal från ett datum når den. Gör du en överlämning medan
+    skolan arbetar i Utkast räknas lektionen fortfarande till dagen den flyttades
+    från: ligger överlämningens datum mellan de två dagarna, kontrollera vem som
+    står på den. En lektion som står i en annan
+    vecka än sin egen tar inte den veckans lektion: den veckan får sin också.
+    Undantaget är när du byter veckodag, återställer eller lägger ut och båda
+    skulle börja på exakt samma tid: då läggs ingen andra lektion, om den
+    flyttade inte är inställd. Ändrar du bara klockslaget eller dagen så att de
+    två överlappar ligger båda kvar; <span class="ui">Dagsplanering</span> säger
+    det på datumet. Går lektionen inte längre
+    den veckan (andra veckor, ett nytt första eller sista datum, ett lov) tas
+    den flyttade lektionen bort. Har dagen den flyttades från redan passerat tas
+    den bara om lektionen dessutom börjar efter dagen den står på, eller hade
+    slutat före veckan den flyttades från. Så är det i Direkt, när du publicerar
+    ett utkast, när du återställer en version och när en avbokning tas tillbaka.
+  </p>
+  <p>
+    När du publicerar prövas dessutom den dag en kvarstående flyttad lektion
+    står på: ligger den i ett lov tas lektionen bort, och är läraren eller salen
+    spärrad då ställs den in. Det gäller bara lektioner som publiceringen ändå
+    skriver om.
   </p>
   <p>
     Gör du i stället om lektionen i utkastläget, med en återställning eller en
@@ -10849,6 +10990,54 @@
     går på lektionen, deras vårdnadshavare och lektionens lärare får en notis,
     också när en inställd lektion återinsätts (6.10).
   </p>
+  <h4 id="flytta-lektion">Flytta en lektion för en dag</h4>
+  <p>
+    Varje schemalagd lektion i dagsplaneringen har en knapp
+    <span class="ui">Flytta lektionen</span>. Välj en dag måndag till fredag i
+    samma vecka och inom läsåret, ny start- och sluttid och sal. Flytten gäller bara den gången:
+    grundschemat ändras inte, och flytten gäller direkt, också på en skola som
+    publicerar genom utkast. Lektionen är densamma som förut och behåller sin
+    närvaro, sin läxa, sin vikarie och anteckningen till vikarien.
+  </p>
+  <p>Den nya tiden prövas innan något skrivs:</p>
+  <ul>
+    <li><strong>Det här stoppar flytten:</strong> läraren, salen, klassen eller en elev har redan något då; salen är bokad; lov, eller en spärr för dagen eller veckan (också årskursens); marginalen mellan lektionerna blir för liten eller går över skoldagens kant; vikarien på lektionen är frånvarande; en delad lärare eller en delad sal är upptagen på huvudmannens andra skola enligt den skolans grundschema.</li>
+    <li><strong>Det här får passeras:</strong> stadiets ramtid och klassens lunch. Dialogen säger vilken regel som bryts, och knappen heter då <span class="ui">Flytta ändå</span>. Undantaget sparas inte på lektionen.</li>
+    <li><strong>Det här sägs men stoppar inte:</strong> läraren är frånvarande då, så lektionen blir ett öppet pass; lektionen lämnar lärarens frånvaro; ordinarie lärare, som ett vikariebeslut har tagit av passet, har en annan lektion då, så beslutet kan inte ångras medan lektionen står där; en lärare på lektionen har rastvakt då.</li>
+    <li><strong>Det här prövas inte:</strong> raster, lärarens dagstak och vila, ämnesfördelningen och vad huvudmannens andra skola har ändrat för dagen (en lektion som den skolan har flyttat dit syns inte, och en som den har ställt in räknas fortfarande).</li>
+  </ul>
+  <p>
+    Inställda och genomförda lektioner har ingen knapp (återinsätt en inställd
+    först). Vissa andra flyttas inte heller, och dialogen säger varför: en lektion
+    som har börjat, en lektion dit eller därifrån en elev är flyttad för dagen
+    (ångra elevflytten först), en där en förfrågan om vikarie väntar på svar (dra
+    tillbaka den först) och en aktivitets ersättningslektion (ändra aktiviteten).
+    Vill du bara byta sal använder du <span class="ui">Byt sal</span>.
+  </p>
+  <p>
+    Eleverna, deras vårdnadshavare och lektionens lärare får en notis om den nya
+    tiden. Meddelandet efter flytten har en knapp <span class="ui">Ångra</span>.
+    Den gäller bara om lektionen står kvar där flytten lade den: har någon flyttat
+    den eller bytt sal sedan dess sägs det, och inget ändras. En flyttad lektion
+    visar <em>Flyttad från</em> med dagen och tiden på skolans klocka, och med
+    datumet när den kommer från en annan vecka. Knappen
+    <span class="ui">Flytta tillbaka</span> öppnar dialogen ifylld med den gamla
+    dagen, tiden och salen. Både Ångra och Flytta tillbaka är vanliga flyttar:
+    de prövas på nytt och ger en ny notis. Har klassläraren flyttat lektionen
+    står anteckningen om flytten kvar på den också efter att den gått tillbaka.
+  </p>
+  <p>
+    Ändrar du grundschemat efter en flytt står lektionen kvar på flyttens dag och
+    tid så länge lektionen i grundschemat har den veckodag och de klockslag den
+    flyttades från (5.7). Ändras de går den till den nya tiden, i den sal den
+    skulle haft utan flytten: en sal som satts för dagen efter flytten följer
+    inte med, och det sägs inte. Står den kvar följer lärarna med, och salen om
+    lektionen stod i sin gamla. Grundschemat prövas mot sina egna tider, så en lärare eller en sal som
+    följer med kan vara upptagen dit lektionen flyttats utan att du får höra det
+    när du sparar. Raden i dagsplaneringen visar vad som står i vägen, också när
+    någon senare har lagt en annan lektion eller en bokning på tiden. Reglerna
+    som får passeras, ramtid och lunch, står inte där.
+  </p>
   <h4 id="flytta-elev">Flytta en elev till en parallell lektion för en dag</h4>
   <p>
     Varje lektion i dagsplaneringen har en knapp <span class="ui">Flytta elev</span>.
@@ -11023,6 +11212,13 @@
       planerat med en lärare som redan finns på den. Tas hen senare bort ur
       lektionen utan ersättare står hen ändå kvar den dagen, tills lektionen får
       en ny medlärare eller beslutet ångras.</li>
+    <li>Blir vikarien själv borta står det <em>Vikarien är själv borta: välj en
+      ny</em> på lektionen. Har lektionen två vikarier är det i stället den
+      sjukas egen rad som står öppen. Välj en ny vikarie eller ett annat beslut:
+      den frånvarande vikarien går då ur lektionen och får notisen att passet är
+      avbokat, om inte ett annat beslut på lektionen nämner hen. Ångrar du sedan
+      en ny vikarie får den förra dagen tillbaka, med en notis om det, och
+      ångrar du också det beslutet får läraren den.</li>
     <li><span class="ui">Ångra</span> tar bort beslutet och lägger tillbaka
       det beslutet ändrade — den frånvarande läraren eller medläraren — och en
       vikarie som inte längre behövs får notisen att passet är avbokat. Har
@@ -11032,7 +11228,13 @@
       dagen i stället en annan lektion samtidigt läggs hen ändå in, och sidan
       säger att en av de två lektionerna behöver en vikarie. Har lektionen
       ingen lärare längre får ingen dagen, och sidan säger det. Den frånvarande
-      själv läggs däremot inte tillbaka om hen har en annan lektion då. Klassen och
+      själv läggs däremot inte tillbaka om hen har en annan lektion då. När du
+      ångrar det sista beslutet på en kommande lektion ur grundschemat får den
+      den lärare och den medlärare som lektionen har nu, vem som än stod på den
+      förut. Det gäller inte ett pass som har börjat eller har närvaro, och inte
+      ett tillfälle som har flyttats utanför lektionens egen tid. Gav beslutet
+      ett sådant en vikarie eller ställde in det får det i stället tillbaka
+      precis dem som beslutet tog bort. Klassen och
       lärarna som läggs tillbaka får notisen att lektionen blir av som planerat,
       när ångrandet tar tillbaka det sista klassen fick höra: en vikarie,
       självstudier eller en inställning. Står ett annat sådant beslut kvar på
@@ -11044,6 +11246,19 @@
     Byter lektionen lärare i grundschemat efter ett beslut får den nya läraren
     dagen i den roll beslutet tömde, i utkastläget när bytet är publicerat. En
     dag som en vikarie har, eller som har närvaro, ändras inte.
+  </p>
+  <p>
+    En lektion som är inställd eller har en vikarie skrivs inte av ett
+    lärarbyte. Den får de nya lärarna när den släpps: när du återinsätter den,
+    ångrar avbokningen eller ångrar det sista beslut som ställde in den eller gav
+    den en vikarie, eller när självstudier eller medläraren tar över efter en
+    vikarie som själv blir frånvarande. Den lärare som lektionen har tappat går då
+    bort och den nya kommer till, men inte på ett tillfälle som har flyttats
+    utanför lektionens egen tid. Den som då kommer på passet får veta det: vid självstudier genom
+    notisen om självstudierna, och när medläraren håller dagen genom notisen att
+    lektionen blir av som planerat. En lektion
+    som ställdes in eller fick vikarie innan Rastra började minnas lärarna
+    släpps som förut.
   </p>
   <p>
     Den som ett beslut har tagit bort från en lektion för sin egen frånvaro
@@ -11346,7 +11561,8 @@
     avbokningen, till exempel genom en publicering, ligger lektionen redan på
     sin nya plats den veckan. Den inställda raden på den gamla platsen tas då
     bort i stället för att återställas, så att klassen inte får lektionen två
-    gånger. En avbokning tas tillbaka en gång.
+    gånger. Har lektionen bytt lärare sedan avbokningen får den återställda
+    lektionen de nya lärarna. En avbokning tas tillbaka en gång.
   </p>
   <p>
     Publiceras schemat igen efter en avbokning, eller fylls det på, skrivs nya
@@ -11575,7 +11791,9 @@
   <p>
     Vårdnadshavare anmäler frånvaro och ansöker om ledighet under
     <span class="path">Mina barn</span>, på webben och i appen.
-    Frånvaroanmälan gäller omgående. Ledighetsansökningar beslutas under
+    Frånvaroanmälan gäller omgående. Vårdnadshavare anmäler från och med i dag.
+    En dag som har passerat går inte att anmäla: vårdnadshavaren kontaktar
+    skolan, som rättar den i närvaroregistret. Ledighetsansökningar beslutas under
     <span class="path">Drift › Ledighetsansökningar</span>, där de beviljas eller
     avslås med en valfri kommentar. Vid beviljad ledighet registreras
     frånvaron automatiskt för elevens skoldagar. Helger, lov och studiedagar
@@ -11697,6 +11915,12 @@
       undervisningsgrupper och namngivna lektioner. Från bytet visas den nya
       klassen. Undervisningsgrupperna räknas som de är i dag.</li>
   </ul>
+  <p>
+    <strong>Eleven</strong> ser samma vecka om sig själv i appen under fliken
+    <span class="path">Schema</span>, i dag eller hela veckan, med samma val
+    för vem som namnges. På webben står läraren, eller <em>Vikarie</em>, på
+    lektionen under <span class="path">Mitt schema</span>.
+  </p>
 
   <h3 id="s68"><span class="num">6.8</span>Lokalbokningar</h3>
   <p>
@@ -12946,8 +13170,9 @@
       står det med antal innan den publiceras, och
       därtill om någon skrivit lektionslogg eller läxa på dem. En lektion som redan flyttats för ett
       datum, eller fått en annan sal för det, stoppar en ändring av mallen tills datumet har passerat
-      eller lektionen är tillbakaflyttad, annars skulle den hamna på en tredje dag eller i mallens sal
-      igen.</li>
+      eller lektionen är tillbakaflyttad, annars kunde ändringen ta flytten ifrån dagen eller lägga
+      lektionen i mallens sal igen. Vad en ändring i schemaredigeraren gör med en flyttad lektion
+      står i 5.7.</li>
     <li><strong>Flera på en gång.</strong> Ett utkast bygger på lektionen som den såg ut när klassläraren
       läste den. Har du eller någon annan ändrat lektionen sedan dess får klassläraren
       <em>Lektionen har ändrats sedan du läste den</em> och ser vad som ändrats, och utkastet publiceras
@@ -14502,8 +14727,8 @@
       så som familjen ser dem i Rastra Schema: lärarna som skolan visar dem för
       familjer i Schemavisaren, och en lektion med vikarie eller en inställd
       lektion utan namn. Andra elever syns aldrig. En lärare med skyddad
-      identitet namnges inte i prenumerationen; i Rastra Schema och i appen
-      ser familjen läraren som förut.</li>
+      identitet namnges inte i prenumerationen. Inloggad i Rastra Schema eller i
+      appen ser vårdnadshavaren läraren som förut, men eleven får inget namn.</li>
     <li><strong>Ingen av Schemavisarens lägen styr prenumerationen.</strong>
       En prenumeration är personens egen adress till sin egen vecka, som
       personen själv skapat och skolan slagit på för gruppen; den följer inte
@@ -14676,6 +14901,9 @@
       lektion som flyttas eller läggs för hand väntar upp till fem sekunder och
       får annars beskedet att schemat skrivs om just nu. Försök igen en stund
       senare.</li>
+    <li>En rad som skulle hamna på en förläggning får en varning i
+      förhandsvisningen, med lektionen, klassen och tiden. Raden skrivs in ändå,
+      men <span class="ui">Generera</span> vägrar så länge de två krockar.</li>
     <li><strong>Lektionerna blir låsta</strong> och hör inte till Generera, så
       en ny körning lägger det som återstår runt dem (5.2).</li>
     <li><strong>Timplansposterna härleds.</strong> För varje klass och ämne som

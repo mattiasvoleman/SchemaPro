@@ -37,7 +37,7 @@ describe("the web's types for Skriv in förläggningarna, against the gateway's"
     const reasons = (source: string, name: string): string[] =>
       [...(new RegExp(`export type ${name} =([^;]*);`).exec(source)?.[1] ?? "").matchAll(/'(\w+)'|"(\w+)"/g)].map((match) => match[1] ?? match[2]!).sort();
     expect(reasons(WEB, "WriteInReason")).toEqual(reasons(PLAN, "NotWrittenReason"));
-    expect(reasons(WEB, "WriteInReason")).toEqual(["BLOCK", "NO_ROOM", "REFUSED"]);
+    expect(reasons(WEB, "WriteInReason")).toEqual(["BLOCK", "NO_ROOM", "PARKED", "REFUSED"]);
   });
 
   it("has a sentence for each of the four rooms the generator does not take (RoomRefusalReason), and the dialog tells them apart by the same four", () => {

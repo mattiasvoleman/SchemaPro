@@ -151,9 +151,9 @@ describe('direct reads of personal data', () => {
 
   it('reads the sources it guards: the tables that stay on Supabase are seen', () => {
     // A guard that scans nothing passes everything. These are the reads that
-    // stay direct (own notices, the schedule tables), so they must be found.
+    // stay direct (own notices, the teacher's schedule), so they must be found.
     const tables = new Set(accesses.map((access) => access.table));
-    for (const table of ['Notifications', 'CalendarLessons', 'CalendarLunches', 'CalendarRasts', 'CalendarLessonTeachers']) {
+    for (const table of ['Notifications', 'CalendarLessonTeachers', 'StudentGroups']) {
       expect(tables).toContain(table);
     }
   });

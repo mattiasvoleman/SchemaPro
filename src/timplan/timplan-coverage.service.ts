@@ -252,6 +252,7 @@ export class TimplanCoverageService {
       const timezone = school?.school?.timezone ?? 'Europe/Stockholm';
       const asOfDate = asDay(todayInZone(timezone, now));
       const window = {
+        schoolId: requireSchoolId(user),
         academicYearId: query.academicYearId,
         yearStart: planned.year.startDate,
         yearEnd: planned.year.endDate,

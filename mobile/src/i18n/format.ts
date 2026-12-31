@@ -70,6 +70,28 @@ export function formatDayHeading(date: string, locale: Locale): string {
   return `${WEEKDAYS[locale][weekdayIndex(date)]} ${day} ${MONTHS[locale][month - 1]}`;
 }
 
+/** "tisdag 23 mars 2027" — a calendar date in full, as a picker's day is read aloud. */
+export function formatFullDay(date: string, locale: Locale): string {
+  return `${formatDayHeading(date, locale)} ${dateParts(date).year}`;
+}
+
+/** "tis 23 mars 2027" — a calendar date as a chosen day is shown. */
+export function formatPickedDay(date: string, locale: Locale): string {
+  const { year, month, day } = dateParts(date);
+  return `${WEEKDAYS_SHORT[locale][weekdayIndex(date)]} ${day} ${MONTHS_SHORT[locale][month - 1]} ${year}`;
+}
+
+/** "mars 2027" / "March 2027" — the month a calendar shows. */
+export function formatMonth(year: number, month: number, locale: Locale): string {
+  return `${MONTHS[locale][month - 1]} ${year}`;
+}
+
+/** The calendar's column heads, Monday first. */
+export function weekdayHeads(locale: Locale): readonly string[] {
+  const [sunday, ...rest] = WEEKDAYS_SHORT[locale];
+  return [...rest, sunday!];
+}
+
 /** "13 okt" / "13 Oct" — a calendar date, short. */
 export function formatShortDate(date: string, locale: Locale): string {
   const { month, day } = dateParts(date);

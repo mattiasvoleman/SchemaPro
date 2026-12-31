@@ -558,6 +558,10 @@ describe('the roster-reader inventory', () => {
       //
       // Pröva en överlämning (V2a) reads the year's behörigheter and load as the tjänstefördelning does (readLoadInput) and asks the clash rule of each lesson, so a year two steps
       // ahead answers R6's 409 there.
+      //
+      // Flytta lektionen (V1b) holds the new time to the clash rule and the board through the year's roster basis, as the klasslärare's check does, so its preview and its write
+      // answer R6's 409 for a year two steps ahead, and so does the read of what stands against the moved lessons of a day, which asks the same judge (the row on
+      // Dagsplanering then says that the moved time could not be checked).
       expect(reached.map((entry) => entry.route).sort()).toEqual([
         'AnalysisController.costBasis',
         'AnalysisController.keyFigures',
@@ -572,6 +576,9 @@ describe('the roster-reader inventory', () => {
         'BoardTrayController.trayOfYear',
         'CalendarController.publish',
         'CalendarLessonsController.assignSubstitute',
+        'CalendarLessonsController.move',
+        'CalendarLessonsController.movedStops',
+        'CalendarLessonsController.previewMove',
         'CalendarLessonsController.suggestSubstitutes',
         'ClassTeacherAdminController.drafts',
         'ClassTeacherAdminController.publish',

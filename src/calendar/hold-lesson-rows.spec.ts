@@ -2,6 +2,7 @@ import type { PrismaClient } from '@prisma/client';
 import { createTxMock, type TxMock } from '../../test/utils/prisma-mock';
 import { keptOffRows } from '../cover/cover-decisions';
 import { holdRowsForCarry, holdRowsOfLessons, readRowsAhead } from './hold-lesson-rows';
+import { OWN_DAY } from './moved-from';
 
 /** A raw statement as the mock keeps it: a tagged template's parts and its values. */
 const statements = (tx: TxMock, method: '$executeRaw' | '$queryRaw' = '$executeRaw') =>
@@ -54,7 +55,7 @@ describe('holdRowsForCarry', () => {
   const carried = { academicYearId: 'year', masterLessonIds: ['a', 'b'], from: '2026-10-12', to: '2027-06-11', now: NOW };
   const raw = (query: unknown) => (query as string[]).join('?').replace(/\s+/g, ' ').trim();
   /** The reads answered by what they read: the carried lessons' rows (some begun or outside the range) and the pending removals. */
-  const world = (own: Array<{ id: string; date: string; ahead: boolean }>, pending: string[]) => {
+  const world = (own: Array<{ id: string; date: string; ownDay?: string; ahead: boolean }>, pending: string[]) => {
     const tx = createTxMock();
     tx.$queryRaw.mockImplementation(async (strings: unknown) => (/PublicationPendingRemovals/.test(raw(strings)) ? pending.map((id) => ({ id })) : own));
     return tx;
@@ -81,6 +82,19 @@ describe('holdRowsForCarry', () => {
     expect(more).toEqual([]);
     expect(sent!.text).toBe('SELECT 1 FROM "CalendarLessons" WHERE "id" = ANY(?::uuid[]) ORDER BY "id" FOR NO KEY UPDATE');
     expect(sent!.values).toEqual([['a', 'b', 'c', 'd']]);
+  });
+
+  it('holds a row moved into the range and one moved out of it: the carry writes by the rows’ own days, and the audience reaches both', async () => {
+    const tx = world(
+      [
+        { id: 'moved-in', date: '2026-10-13', ownDay: '2026-10-06', ahead: true },
+        { id: 'moved-out', date: '2027-08-03', ownDay: '2027-06-08', ahead: true },
+        { id: 'elsewhere', date: '2027-08-03', ownDay: '2027-08-10', ahead: true },
+      ],
+      [],
+    );
+    await holdRowsForCarry(tx as unknown as PrismaClient, carried);
+    expect(statements(tx)[0]!.values).toEqual([['moved-in', 'moved-out']]);
   });
 
   it('holds many rows ten thousand at a time, ids ascending across the statements', async () => {
@@ -133,7 +147,8 @@ describe('readRowsAhead', () => {
     expect(rows.get('a')![2]!.teachers).toEqual([{ teacherId: 't', role: 'LEAD' }, { teacherId: 'u', role: 'SUBSTITUTE' }]);
     expect(rows.get('empty')).toEqual([]);
     const [strings, ...values] = tx.$queryRaw.mock.calls[0] as unknown[];
-    expect(values).toEqual([['a', 'empty'], '2026-10-12', '2026-10-31']);
+    // By the day a row stands on or by its own: a row moved into the range stands in the way there, one moved out of it is still the range's.
+    expect(values).toEqual([['a', 'empty'], OWN_DAY, '2026-10-12', '2026-10-31', '2026-10-12', '2026-10-31']);
     // Never an aggregate over a related table: what hangs on a row is asked of that row by its key (Prisma's _count grouped the school's whole attendance).
     expect(raw(strings)).not.toMatch(/GROUP BY/);
   });

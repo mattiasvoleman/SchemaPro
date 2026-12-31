@@ -817,6 +817,68 @@ async function refusalChecks(owner: Owner, exchange: ScheduleExchangeService, sc
     assert.ok(!JSON.stringify(p).includes('19121212'), 'the personnummer is in the answer');
     assert.ok(p.notes.some((n) => n.includes('Personnummer')));
   });
+
+  await check('(x-c) a lesson that lands on a förläggning is told of it, and refused nothing', async () => {
+    const abe = [{ short: 'ABE', name: null, email: null, id: null }];
+    // ABE teaches 8B Musik, and 7A has Engelska with no teacher: the hour of 7A Matematik's förläggning, once by the teacher and once by the class.
+    const rows = [row({ day: 1, start: '15:00', end: '16:00', teachers: abe }), row({ day: 1, start: '15:00', end: '16:00', group: '7A', subject: 'Engelska', teachers: [] })];
+    const said = (p: ImportPlan) => p.warnings.filter((warning) => warning.code === 'LESSON_ON_PLACEMENT');
+    assert.deepEqual(said(await plan(rows)), [], 'a year with no förläggning is told of none');
+    const maths = await owner.teachingRequirement.findFirstOrThrow({ where: { academicYearId: school.yearId, studentGroupId: school.names['7A']!, subject: { name: 'Matematik' } } });
+    const placement = await owner.teachingRequirementPlacement.create({ data: { schoolId: school.schoolId, requirementId: maths.id, dayOfWeek: 1, startTime: time('15:00'), minutes: 60 } });
+    try {
+      const p = await plan(rows);
+      assert.deepEqual([p.rows.map((r) => r.action), p.canApply], [['CREATE', 'CREATE'], true], JSON.stringify(p.rows.map((r) => r.refusals)));
+      // The file sorts its rows, so a warning is matched to its row by the row's label.
+      assert.deepEqual(
+        said(p).map((warning) => [p.rows.find((r) => r.ref === warning.params['ref'])!.label.includes('7A') ? '7A' : '8B', warning.params['resource'], warning.params['subjectName'], warning.params['className']]).sort(),
+        [['7A', 'GROUP', 'Matematik', '7A'], ['8B', 'TEACHER', 'Matematik', '7A']],
+      );
+    } finally {
+      await owner.teachingRequirementPlacement.delete({ where: { id: placement.id } });
+    }
+  });
+
+  await check('(x-c) a förläggning within the changeover is told of where Generera keeps the minutes, a refused row is told of none, and a row is told of every förläggning it hits', async () => {
+    const abe = [{ short: 'ABE', name: null, email: null, id: null }];
+    const said = async (rows: Array<ReturnType<typeof row>>) => {
+      const p = await plan(rows);
+      const actionOf = new Map(p.rows.map((r) => [r.ref, r.action]));
+      return {
+        actions: p.rows.map((r) => r.action).sort(),
+        warnings: p.warnings.filter((warning) => warning.code === 'LESSON_ON_PLACEMENT').map((warning) => [actionOf.get(String(warning.params['ref'])), warning.params['subjectName'], warning.params['className']]).sort(),
+      };
+    };
+    const post = (group: string, subject: string) => owner.teachingRequirement.findFirstOrThrow({ where: { academicYearId: school.yearId, studentGroupId: school.names[group]!, subject: { name: subject } } });
+    const place = async (group: string, subject: string, roomId: string | null = null) =>
+      owner.teachingRequirementPlacement.create({ data: { schoolId: school.schoolId, requirementId: (await post(group, subject)).id, dayOfWeek: 1, startTime: time('15:00'), minutes: 60, roomId } });
+    const mine: string[] = [];
+    await owner.frameTime.updateMany({ where: { schoolId: school.schoolId }, data: { changeoverMinutes: 10 } });
+    try {
+      // Five minutes before the förläggning, the same teacher. Without a room the engine lays the row's lesson and keeps the minutes; with one it is a lesson the school locked, and none are kept.
+      const near = [row({ day: 1, start: '14:00', end: '14:55', teachers: abe })];
+      const roomless = await place('7A', 'Matematik');
+      mine.push(roomless.id);
+      assert.deepEqual(await said(near), { actions: ['CREATE'], warnings: [['CREATE', 'Matematik', '7A']] });
+      const room = await owner.room.findFirstOrThrow({ where: { schoolId: school.schoolId, name: 'A101' } });
+      await owner.teachingRequirementPlacement.update({ where: { id: roomless.id }, data: { roomId: room.id } });
+      assert.deepEqual(await said(near), { actions: ['CREATE'], warnings: [] });
+      await owner.frameTime.updateMany({ where: { schoolId: school.schoolId }, data: { changeoverMinutes: 0 } });
+      // The second of two rows at one time is refused for the first, and only the one that is written is told of the förläggning.
+      const twice = [row({ day: 1, start: '15:00', end: '16:00', teachers: abe }), row({ day: 1, start: '15:00', end: '16:00', group: '8A', subject: 'Engelska', teachers: abe })];
+      assert.deepEqual(await said(twice), { actions: ['CREATE', 'REFUSED'], warnings: [['CREATE', 'Matematik', '7A']] });
+      // One row of 7A with the teacher of another post's förläggning: its class meets one and its teacher the other.
+      mine.push((await place('7B', 'Matematik')).id);
+      await owner.teachingRequirementPlacement.update({ where: { id: roomless.id }, data: { requirementId: (await post('7A', 'Svenska')).id, roomId: null } });
+      assert.deepEqual(await said([row({ day: 1, start: '15:00', end: '16:00', group: '7A', subject: 'Engelska', teachers: abe })]), {
+        actions: ['CREATE'],
+        warnings: [['CREATE', 'Matematik', '7B'], ['CREATE', 'Svenska', '7A']],
+      });
+    } finally {
+      await owner.teachingRequirementPlacement.deleteMany({ where: { id: { in: mine } } });
+      await owner.frameTime.updateMany({ where: { schoolId: school.schoolId }, data: { changeoverMinutes: 0 } });
+    }
+  });
 }
 
 // ---------------------------------------------------------------------------

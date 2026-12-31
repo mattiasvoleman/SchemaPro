@@ -96,31 +96,6 @@ jest.mock('../services/notifications', () => ({
   ]),
   markAllRead: jest.fn(),
 }));
-jest.mock('../services/schedule', () => ({
-  ...jest.requireActual('../services/schedule'),
-  fetchSchedule: jest.fn(async () => [
-    {
-      kind: 'LESSON',
-      id: 'a',
-      date: '2026-10-19',
-      startsAt: '2026-10-19T08:10:00Z',
-      endsAt: '2026-10-19T09:00:00Z',
-      status: 'SCHEDULED',
-      subject: { name: 'Svenska' },
-      room: { name: 'A1' },
-    },
-    {
-      kind: 'LESSON',
-      id: 'b',
-      date: '2026-10-19',
-      startsAt: '2026-10-19T09:20:00Z',
-      endsAt: '2026-10-19T10:00:00Z',
-      status: 'CANCELLED',
-      subject: { name: 'Engelska' },
-      room: { name: 'A2' },
-    },
-  ]),
-}));
 // The teacher's schedule reads its lessons from the database itself: one to
 // open, and one the school has cancelled, which is drawn differently.
 jest.mock('../services/supabase', () => {
@@ -262,7 +237,7 @@ jest.mock('../services/familySchedule', () => {
       bounds: { earliest: '2026-08-17', latest: null },
       timezone: 'Europe/Stockholm',
       lessons: [
-        lesson('m1', '2026-10-19', '08:10', '08:50', 'Matematik', { subjectColor: mockSubjectColour }),
+        lesson('m1', '2026-10-19', '08:10', '08:50', 'Matematik', { subjectColor: mockSubjectColour, topic: 'Bråk', homework: 'Sidan 12' }),
         lesson('m2', '2026-10-19', '09:20', '10:00', 'Svenska som andraspråk', { status: 'CANCELLED', teachers: [] }),
         lesson('m3', '2026-10-19', '10:10', '10:50', 'Engelska', { substitute: true, teachers: [] }),
         lesson('t1', '2026-10-20', '08:10', '08:50', 'Bild'),
@@ -424,7 +399,7 @@ const SCREENS: ReadonlyArray<[string, React.ComponentType, string, 'list' | 'col
   ['alarm, a teacher’s roll call', CrisisScreen, 'TEACHER', 'list'],
   ['alarm, the administration’s', CrisisScreen, 'SCHOOL_ADMIN', 'column'],
   ['settings', SettingsScreen, 'TEACHER', 'column'],
-  ['student schedule', StudentScheduleScreen, 'STUDENT', 'list'],
+  ['student schedule', StudentScheduleScreen, 'STUDENT', 'column'],
   ['guardian home', GuardianHomeScreen, 'GUARDIAN', 'split'],
   ['child schedule', ChildScheduleScreen, 'GUARDIAN', 'column'],
   ['leave requests', LeaveRequestsScreen, 'GUARDIAN', 'split'],
@@ -644,6 +619,60 @@ describe("a child's week on a tablet", () => {
   });
 });
 
+describe('the pupil’s own week is the family’s screen, asked about themselves', () => {
+  beforeEach(() => {
+    mockScheme = 'light';
+    jest.mocked(fetchFamilySchedule).mockClear();
+  });
+
+  /** What each Text reads, the texts inside it included. */
+  const readOf = (node: Instance): string => node.children.map((child) => (typeof child === 'string' ? child : readOf(child))).join('');
+  const reads = (tree: Tree): string[] => tree.root.findAll((n) => isHostOf(n, 'Text')).map(readOf);
+
+  it('asks about the pupil’s own id, and keeps the meal and the breaks among the lessons', async () => {
+    mockRole = 'STUDENT';
+    const tree = await renderAt(...PHONE, StudentScheduleScreen);
+    expect(jest.mocked(fetchFamilySchedule).mock.calls).toEqual([['u1', null]]);
+    for (const text of [t('studentSchedule.title'), 'Matematik', 'Förmiddagsrast', t('common.lunch'), t('common.cancelled'), t('childSchedule.substitute')]) {
+      expect(reads(tree)).toContain(text);
+    }
+    expect(reads(tree)).toContain('08:10–08:50 · A1 · Karin Lund');
+    // The substituted lesson says so and names nobody.
+    expect(reads(tree)).toContain('10:10–10:50 · A1');
+    await press(tree, t('childSchedule.week'));
+    expect(reads(tree)).toContain(t('childSchedule.weekLabel', { week: 43 }));
+    expect(reads(tree)).toContain('Idrott och hälsa');
+    await act(async () => tree.unmount());
+  });
+
+  it('names nobody where the school names nobody, which is the default', async () => {
+    mockRole = 'STUDENT';
+    const answer = jest.mocked(fetchFamilySchedule).getMockImplementation()!;
+    jest.mocked(fetchFamilySchedule).mockImplementationOnce(async (id, week) => {
+      const schedule = await answer(id, week);
+      return { ...schedule, lessons: schedule.lessons.map((lesson) => ({ ...lesson, teachers: [] })) };
+    });
+    const tree = await renderAt(...PHONE, StudentScheduleScreen);
+    expect(reads(tree)).toContain('08:10–08:50 · A1');
+    expect(reads(tree).join('\n')).not.toContain('Karin Lund');
+    await act(async () => tree.unmount());
+  });
+
+  it.each([
+    ['STUDENT', StudentScheduleScreen],
+    ['GUARDIAN', ChildScheduleScreen],
+  ] as const)('%s reads what the teacher wrote on the lesson, ämne and läxa', async (role, Screen) => {
+    mockRole = role;
+    const tree = await renderAt(...PHONE, Screen);
+    expect(reads(tree)).toContain(`${t('childSchedule.topic')}: Bråk`);
+    expect(reads(tree)).toContain(`${t('childSchedule.homework')}: Sidan 12`);
+    // A lesson with nothing written has neither line.
+    // (The label is a Text of its own inside the line; the line is the one with words after it.)
+    expect(reads(tree).filter((text) => text.startsWith(`${t('childSchedule.topic')}: `) && text !== `${t('childSchedule.topic')}: `)).toHaveLength(1);
+    await act(async () => tree.unmount());
+  });
+});
+
 describe('the theme around the screens', () => {
   it.each([
     ['light', 'dark'],
@@ -749,14 +778,13 @@ describe('what a screen reader and a locked switch are told', () => {
 
   it.each([
     ['login', LoginScreen, 'TEACHER', [t('login.email'), t('login.password')]],
-    ['guardian home', GuardianHomeScreen, 'GUARDIAN', [t('guardian.dateLabel')]],
+    // A report's days and times are chosen by tapping: the screen has no field to type in.
+    ['guardian home', GuardianHomeScreen, 'GUARDIAN', []],
     [
       'leave requests',
       LeaveRequestsScreen,
       'GUARDIAN',
       [
-        t('leave.from'),
-        t('leave.to'),
         t('leave.reason'),
         // The policy of the data above asks for an optional contact.
         t('leave.fieldOptional', { label: t('leave.contactName') }),

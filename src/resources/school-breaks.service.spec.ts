@@ -168,6 +168,9 @@ function matches(
   let keep = true;
   for (const [key, condition] of Object.entries(where)) {
     switch (key) {
+      case 'schoolId':
+        keep &&= condition === SCHOOL_ID;
+        break;
       case 'date': {
         const { gte, lte, ...rest } = condition as {
           gte: Date;

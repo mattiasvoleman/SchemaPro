@@ -87,7 +87,9 @@ export type WarningCode =
   | 'BLOCK_NOT_LINKED'
   | 'NO_REQUIREMENT'
   | 'TEACHER_NO_LONGER_ACTIVE'
-  | 'ROOMS_NOT_ALLOWED';
+  | 'ROOMS_NOT_ALLOWED'
+  /** The lesson to be created stands on a förläggning: Generera refuses while the two stand. Told, and nothing is refused. */
+  | 'LESSON_ON_PLACEMENT';
 
 export interface PlanWarning {
   code: WarningCode;

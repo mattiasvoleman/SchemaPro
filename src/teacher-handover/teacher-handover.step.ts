@@ -5,6 +5,7 @@ import type { LessonWindow, YearDays } from '../calendar/lesson-weeks';
 import { MasterLessonsService } from '../calendar/master-lessons.service';
 import { tellFamilies, type ToldLesson } from '../calendar/restore-calendar';
 import { judgeTeacherChanges, type TeacherChange } from '../calendar/teacher-change-judge';
+import { keptTeachersOf } from '../calendar/lesson-teacher-rows';
 import type { LessonShare } from '../common/lesson-shares';
 import { TEACHER_HANDOVER_OTHER_YEAR, TEACHER_HANDOVER_PERSON_GONE } from '../common/problems';
 import { todayInZone } from '../common/utils/time';
@@ -12,6 +13,7 @@ import { schoolTimezone } from '../cover/cover-context';
 import { keptOffRows } from '../cover/cover-decisions';
 import { NotificationsService } from '../notifications/notifications.service';
 import { lockApplyYearKey } from '../optimization/regeneration-lock';
+import { followReleasedPasses, setKeptTeachers } from '../publication/held-passes';
 import type { PublishMode } from '../publication/publish-mode';
 import { carryPlacementTeachers, type PostTeachersChange } from '../requirement-placements/placement-teachers';
 import { clearShares, insertShares, lockPostsForShares, SHARE_SELECT } from '../resources/requirement-shares';
@@ -38,6 +40,9 @@ import {
   type Booked,
   type RowRoles,
 } from './teacher-handover.rows';
+import { rowsAwaitingPublication } from './teacher-handover.published';
+import { notTheirExamsRow } from './teacher-handover.rest';
+import { writeRest } from './teacher-handover.rest-write';
 import {
   advance,
   enterStep,
@@ -68,10 +73,11 @@ export interface StepOutcome {
   told: Set<string>;
 }
 
-/** What a step is remembered by: the step is written when this item stands. */
-export function stepRef(run: Pick<HandoverRun, 'runId' | 'selection'>, index: number): { kind: 'GROUP' | 'HAND'; refId: string } {
+/** What a step is remembered by: the step is written when this item stands. The groups first, then the rows put on by hand, then the rest. */
+export function stepRef(run: Pick<HandoverRun, 'runId' | 'selection'>, index: number): { kind: 'GROUP' | 'HAND' | 'REST'; refId: string } {
   const group = run.selection.groups[index];
-  return group ? { kind: 'GROUP', refId: group.posts[0] ?? group.lessons[0]! } : { kind: 'HAND', refId: run.runId };
+  if (group) return { kind: 'GROUP', refId: group.posts[0] ?? group.lessons[0]! };
+  return { kind: run.selection.hand && index === run.selection.groups.length ? 'HAND' : 'REST', refId: run.runId };
 }
 
 export async function writeStep(tx: PrismaClient, deps: StepDeps, run: HandoverRun, index: number): Promise<StepOutcome> {
@@ -80,9 +86,11 @@ export async function writeStep(tx: PrismaClient, deps: StepDeps, run: HandoverR
   const items: ItemWrite[] = [];
   const told = new Set(run.told);
   const group = run.selection.groups[index];
+  const ref = stepRef(run, index);
   if (group) await writeGroup(tx, deps, run, index, group, mode, told, items);
-  else await writeHandRows(tx, run, index, items);
-  items.push({ ...stepRef(run, index), wrote: { g: index } });
+  else if (ref.kind === 'HAND') await writeHandRows(tx, run, index, items);
+  else await writeRest(tx, deps, run, index, items);
+  items.push({ ...ref, wrote: { g: index } });
   await writeItems(tx, run, items);
   await advance(tx, run, 1, 'FORWARD');
   return { told };
@@ -603,6 +611,8 @@ async function applyRows(
   if (ids.length === 0) return [];
   await holdRows(tx, ids);
   const rows = await tx.calendarLesson.findMany({ where: { id: { in: [...ids] } }, select: ROW_SELECT, orderBy: [{ startsAt: 'asc' }, { id: 'asc' }] });
+  // Only a row added by hand goes along without its lesson (the whole tjänst), and in Utkast a row may look so and be the publication's.
+  const awaitingIds = choice.everything ? await rowsAwaitingPublication(tx, run, run.fromId, rows) : new Set<string>();
   const { classified } = classifyDatedRows(rows, {
     fromId: run.fromId,
     toId: run.toId,
@@ -611,9 +621,10 @@ async function applyRows(
     leavingIds: choice.leavingIds,
     clashingIds: new Set(),
     everything: choice.everything,
+    awaitingIds,
   });
   const theirs: Booked[] = await tx.calendarLesson.findMany({
-    where: { date: { gte: asDate(run.fromDate), lte: year.endDate }, status: { in: ['SCHEDULED', 'COMPLETED'] }, teachers: { some: { teacherId: run.toId } } },
+    where: { schoolId: run.schoolId, date: { gte: asDate(run.fromDate), lte: year.endDate }, status: { in: ['SCHEDULED', 'COMPLETED'] }, teachers: { some: { teacherId: run.toId } } },
     select: { id: true, date: true, startsAt: true, endsAt: true, subjectId: true, studentGroupId: true },
     orderBy: [{ startsAt: 'asc' }, { id: 'asc' }],
   });
@@ -640,14 +651,30 @@ async function applyRows(
     return sameRoles(before, after) ? [] : [{ id: row.id, masterLessonId: row.masterLessonId, before, after }];
   });
   await writeRowRoles(tx, run, written.map((row) => ({ id: row.id, roles: row.after })));
-  for (const row of written) items.push({ kind: 'CALENDAR_ROW', refId: row.id, wrote: { g, b: { ...row.before }, a: { ...row.after } } });
+  // A vikarie made ordinary leaves the pass released: it follows its lesson from what it kept. A pass that stays locked keeps what it kept moved as the lesson itself is (teachersAfter), or
+  // its release would follow from a teacher it no longer has. Where the two stood in it before is what Ångra allt puts back.
+  await followReleasedPasses(tx, written.filter((row) => row.before.to === 'SUBSTITUTE' && row.after.to !== 'SUBSTITUTE').map((row) => row.id));
+  const keptBefore = new Map(planned.map(({ row }) => [row.id, keptTeachersOf(row.teachersWhenLeft)]));
+  const moved = written.flatMap(({ id }) => {
+    const before = keptBefore.get(id);
+    if (!before) return [];
+    const after = teachersAfter(before, run.fromId, run.toId);
+    if (after.teacherId === before.teacherId && after.coTeacherId === before.coTeacherId) return [];
+    return [{ id, after, k: { from: lessonRole(before, run.fromId), to: lessonRole(before, run.toId) } }];
+  });
+  await setKeptTeachers(tx, moved.map(({ id, after }) => ({ id, lead: after.teacherId, co: after.coTeacherId })));
+  const movedRoles = new Map(moved.map(({ id, k }) => [id, k]));
+  for (const row of written) {
+    const k = movedRoles.get(row.id);
+    items.push({ kind: 'CALENDAR_ROW', refId: row.id, wrote: { g, b: { ...row.before }, a: { ...row.after }, ...(k ? { k } : {}) } });
+  }
   for (const { row } of settled.busy) items.push({ kind: 'CALENDAR_ROW_LEFT', refId: row.id, wrote: { g }, reason: 'SUCCESSOR_BUSY' });
   return written;
 }
 
 /**
  * The whole tjänst goes: the rows the leaving teacher was added to by hand, of no lesson that is theirs or was handed over, go along. In Utkast too, since no publication
- * writes them.
+ * writes them; the rows of a lesson that only the draft has taken from them are the publication's, and stay (rowsAwaitingPublication).
  */
 async function writeHandRows(tx: PrismaClient, run: HandoverRun, g: number, items: ItemWrite[]): Promise<void> {
   const year = await readYear(tx, run);
@@ -664,9 +691,12 @@ async function writeHandRows(tx: PrismaClient, run: HandoverRun, g: number, item
   ]);
   const ids = await tx.calendarLesson.findMany({
     where: {
+      schoolId: run.schoolId,
       date: { gte: asDate(run.fromDate), lte: year.endDate },
       teachers: { some: { teacherId: run.fromId } },
       OR: [{ masterLessonId: null }, { masterLessonId: { notIn: [...known] } }],
+      // The rows of an exam they invigilate follow its vakter, which the last step changes.
+      ...notTheirExamsRow(run.fromId),
     },
     select: { id: true },
   });

@@ -19,7 +19,7 @@ describe("Överlämningens körning", () => {
   });
 
   it("is another state when any of what it has written moves, a calendar row alone included", () => {
-    const run = { id: "r", status: "RUNNING", done: 1, written: { posts: 1, lessons: 2, rows: 3 } } as HandoverRunData;
+    const run = { id: "r", status: "RUNNING", done: 1, written: { posts: 1, lessons: 2, rows: 3, duties: 0, shifts: 0, classes: 0, exams: 0 } } as HandoverRunData;
     const marks = [
       run,
       { ...run, id: "s" },
@@ -28,6 +28,10 @@ describe("Överlämningens körning", () => {
       { ...run, written: { ...run.written, posts: 2 } },
       { ...run, written: { ...run.written, lessons: 3 } },
       { ...run, written: { ...run.written, rows: 4 } },
+      { ...run, written: { ...run.written, duties: 1 } },
+      { ...run, written: { ...run.written, shifts: 1 } },
+      { ...run, written: { ...run.written, classes: 1 } },
+      { ...run, written: { ...run.written, exams: 1 } },
     ].map(writtenMark);
     expect(new Set(marks).size).toBe(marks.length);
     expect(writtenMark(null)).toBe("");
@@ -37,8 +41,11 @@ describe("Överlämningens körning", () => {
     expect(HANDOVER_WRITES.map((key) => key[0]).sort()).toEqual(
       [
         "calendarLessons",
+        "classTeacher",
+        "classTeacherAdmin",
         "coverBoard",
         "dayLessons",
+        "exams",
         "masterLessons",
         "publicationPreview",
         "publicationState",
@@ -50,9 +57,12 @@ describe("Överlämningens körning", () => {
         "staffingLoad",
         "staffingSuggestions",
         "staffingUnstaffed",
+        "supervisionRota",
+        "supervisionWeek",
         "teacher-handover-history",
         "teacher-handover-upcoming",
         "teacherAbsenceLessons",
+        "teacherDuties",
         "teacherLessons",
       ].sort(),
     );

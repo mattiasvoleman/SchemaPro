@@ -127,7 +127,7 @@ describe('TimplanStageService', () => {
           classes.filter((group) => group.academicYearId === where.academicYearId).map(({ academicYearId: _year, ...group }) => group),
         );
 
-        await computeStages(tx as unknown as Prisma.TransactionClient, YEAR_ID, new Date('2028-10-02T08:00:00.000Z'), null);
+        await computeStages(tx as unknown as Prisma.TransactionClient, 'school-1', YEAR_ID, new Date('2028-10-02T08:00:00.000Z'), null);
 
         const reads = walk.mock.calls.map(([read]) => read as StageYearRead);
         expect(reads.map((read) => read.year.id)).toEqual([PREVIOUS_ID, YEAR_ID]);

@@ -1,5 +1,6 @@
 import type { PrismaClient } from '@prisma/client';
 import { createTxMock, type TxMock } from '../../test/utils/prisma-mock';
+import { NOT_MOVED } from '../calendar/moved-from';
 import { applyReinstatement, reversePlan, type BatchRow } from './cancellation-core';
 
 jest.mock('./publish-mode', () => ({ publishModeOf: jest.fn().mockResolvedValue('DIRECT') }));
@@ -16,7 +17,7 @@ type Raw = { text: string; values: unknown[] };
 const rawOf = (statement: unknown): Raw => ({ text: (statement as { strings: string[] }).strings.join('?'), values: (statement as { values: unknown[] }).values });
 /** The three raw statements of the room test, told apart by what they read. */
 const LESSON_TEST = 'EXISTS (SELECT 1 FROM "CalendarLessons"';
-const SHARED_PAIRS = 'JOIN "CalendarLessons"';
+const SHARED_PAIRS = 'LATERAL (SELECT l."id" FROM "CalendarLessons"';
 const BOOKING_TEST = 'FROM "RoomBookings"';
 type Asked = { lessonIds: string[]; roomIds: string[]; starts: string[]; ends: string[] };
 const askedOf = (raw: Raw): Asked => ({
@@ -585,6 +586,7 @@ describe('reversePlan and a template that moved', () => {
           status: 'SCHEDULED',
           cancelCause: null,
           note: 'Tidigare anteckning',
+          ...NOT_MOVED,
         },
       });
       expect(tx.calendarLesson.deleteMany).not.toHaveBeenCalled();

@@ -143,6 +143,13 @@ async function givenSchool(owner: Owner, suffix: string): Promise<School> {
   };
 }
 
+/** The row as one moved an hour later within its day stands (moved-from.ts): the columns are what the readers of a moved lesson ask. */
+async function movedHere(owner: Owner, id: string): Promise<void> {
+  const row = await owner.calendarLesson.findUniqueOrThrow({ where: { id }, select: { date: true, startsAt: true, endsAt: true } });
+  const earlier = (at: Date) => new Date(at.getTime() - 3_600_000);
+  await owner.calendarLesson.update({ where: { id }, data: { movedFromDate: row.date, movedFromStartsAt: earlier(row.startsAt), movedFromEndsAt: earlier(row.endsAt) } });
+}
+
 async function main(): Promise<void> {
   const owner = new PrismaClient({ adapter: createPgAdapter(requiredEnv('PROBE_OWNER_URL')) });
   const previous = process.env['DATABASE_URL'];
@@ -497,6 +504,7 @@ async function main(): Promise<void> {
         await owner.coverRequestLesson.create({ data: { schoolId: s.schoolId, requestId: request.id, absenceId: (await absence()).id, calendarLessonId: id, open: true } });
       }
       if (kind === 'classTeacherMove') {
+        await movedHere(owner, id);
         await owner.classTeacherChange.create({
           data: { schoolId: s.schoolId, academicYearId: s.yearId, studentGroupId: s.groupId, kind: 'OCCASION_MOVE', status: 'PUBLISHED', calendarLessonId: id, date: row.date, targetDate: row.date, targetStart: time('13:00'), targetEnd: time('14:00'), baseVersion: 'x', baseSnapshot: {}, publishedAt: new Date() },
         });
@@ -666,6 +674,7 @@ async function main(): Promise<void> {
       await set(26, async (row) => owner.teacherAbsenceCover.create({ data: { schoolId: s.schoolId, absenceId: absence.id, calendarLessonId: row.id, absentTeacherId: s.teacherId, decision: 'CANCELLED' } }));
       const open = await owner.coverRequest.create({ data: { schoolId: s.schoolId, status: 'OPEN', expiresAt: new Date('2096-12-31T00:00:00Z') } });
       await set(27, async (row) => owner.coverRequestLesson.create({ data: { schoolId: s.schoolId, requestId: open.id, absenceId: absence.id, calendarLessonId: row.id, open: true } }));
+      await set(28, async (row) => movedHere(owner, row.id));
       await set(28, async (row) =>
         owner.classTeacherChange.create({
           data: { schoolId: s.schoolId, academicYearId: s.yearId, studentGroupId: s.groupId, kind: 'OCCASION_MOVE', status: 'PUBLISHED', publishedAt: new Date(), calendarLessonId: row.id, date: row.date, targetDate: row.date, targetStart: time('12:00'), targetEnd: time('13:00'), baseVersion: 'x', baseSnapshot: {} },

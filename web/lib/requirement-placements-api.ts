@@ -49,5 +49,7 @@ export function savePlacements(
 
 /** After a write: the year's marks and every post's read are read again. */
 export function invalidatePlacements(client: QueryClient): Promise<void> {
+  // The tray counts by the rows, and the board draws those no lesson stands for.
+  void client.invalidateQueries({ queryKey: ["boardTray"] });
   return client.invalidateQueries({ queryKey: REQUIREMENT_PLACEMENTS_KEY });
 }

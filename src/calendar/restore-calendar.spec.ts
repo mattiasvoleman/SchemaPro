@@ -13,6 +13,7 @@ import {
   type MovedLesson,
   type TemplateFields,
 } from './restore-calendar';
+import { NOT_MOVED } from './moved-from';
 
 const A = '00000000-0000-4000-8000-00000000000a';
 const B = '00000000-0000-4000-8000-00000000000b';
@@ -297,6 +298,7 @@ describe('planMoves: where the rows of a lesson that was moved go', () => {
     endsAt: new Date(`${date}T08:00:00Z`),
     roomId: 'room-1',
     teachers: [{ teacherId: 'teacher-1', role: 'LEAD' }],
+    ...NOT_MOVED,
     ...over,
   });
 
@@ -376,6 +378,25 @@ describe('planMoves: where the rows of a lesson that was moved go', () => {
       // No rival: a row beside one that stays, or one alone on its day.
       expect(planMoves([thu], back, STOCKHOLM, NOW).rivals).toEqual([]);
       expect(planMoves([tuesday, thu], back, STOCKHOLM, NOW, new Set(['2026-11-18'])).rivals).toEqual([]);
+    });
+
+    it('a moved pass that stays and is held takes the time it stands at, not the day: rows that would land on that time are taken and compete for nothing', () => {
+      const tuesday = monday('tue', '2026-11-17', { startsAt: new Date('2026-11-17T09:00:00Z'), endsAt: new Date('2026-11-17T10:00:00Z') });
+      // Week 46's lesson, moved from its restored place (Wednesday 11 November 10:00) to Wednesday 18 November: it stays.
+      const visitor = (hour: string, end: string) =>
+        monday('visitor', '2026-11-18', {
+          startsAt: new Date(`2026-11-18T${hour}:00Z`),
+          endsAt: new Date(`2026-11-18T${end}:00Z`),
+          movedFromDate: new Date('2026-11-11T00:00:00Z'),
+          movedFromStartsAt: new Date('2026-11-11T09:00:00Z'),
+          movedFromEndsAt: new Date('2026-11-11T10:00:00Z'),
+          movedFromRoomId: 'room-1',
+        });
+      const atItsTime = planMoves([visitor('09', '10'), tuesday, thursday('thu', '2026-11-19')], back, STOCKHOLM, NOW);
+      expect([atItsTime.stale.sort(), atItsTime.writes, atItsTime.rivals]).toEqual([['thu', 'tue'], [], []]);
+      // At another hour of that day it takes none of them: the two compete for the day as they would alone.
+      const another = planMoves([visitor('12', '13'), tuesday, thursday('thu', '2026-11-19')], back, STOCKHOLM, NOW);
+      expect([another.stale, another.writes.map((write) => write.id), another.rivals.sort()]).toEqual([['thu'], ['tue'], ['thu', 'tue']]);
     });
 
     it('moveRows asks what the rival rows carry in one statement pair, only when two rows compete for a day, and plans again with it', async () => {

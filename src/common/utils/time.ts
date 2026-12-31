@@ -117,6 +117,13 @@ function zoneFormatter(timeZone: string): Intl.DateTimeFormat {
   return formatter;
 }
 
+/** The clock an instant shows in a zone, as the `@db.Time` columns hold one (1970-01-01, to the minute). */
+export function timeOfDayInZone(instant: Date, timeZone: string): Date {
+  const parts = zoneFormatter(timeZone).formatToParts(instant);
+  const get = (type: string): number => Number(parts.find((part) => part.type === type)?.value ?? '0');
+  return new Date(Date.UTC(1970, 0, 1, get('hour') % 24, get('minute')));
+}
+
 function shiftByZoneOffset(naive: Date, timeZone: string, probe?: Date): Date {
   const reference = probe ?? naive;
   const formatter = zoneFormatter(timeZone);

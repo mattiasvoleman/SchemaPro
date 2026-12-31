@@ -486,7 +486,9 @@ async function main(): Promise<void> {
           JOIN pg_namespace n ON n.oid = c.relnamespace AND n.nspname = 'public'
          WHERE a.attnum > 0 AND NOT a.attisdropped
            AND a.atttypid IN ('uuid'::regtype, '_uuid'::regtype, 'jsonb'::regtype)
-           AND a.attname ~* '(user|teacher|student|guardian|actor|author|substitute|person|mentor|owner|reviewer|assignee|creator|approver|decider|reporter|requester|recorder|writer|sender|recipient|member|holder|supervisor|principal)ids?$|by(user)?id$|teachers$'
+           AND (a.attname ~* '(user|teacher|student|guardian|actor|author|substitute|person|mentor|owner|reviewer|assignee|creator|approver|decider|reporter|requester|recorder|writer|sender|recipient|member|holder|supervisor|principal)ids?$|by(user)?id$|teachers$'
+             -- A json column says what it holds in words rather than in a suffix ("teachersWhenLeft"): one that names a kind of person anywhere in its name is asked about too.
+             OR a.atttypid = 'jsonb'::regtype AND a.attname ~* '(teacher|student|guardian|substitute|mentor|assignee)')
            AND a.attname !~* 'group'
            AND NOT EXISTS (
              SELECT 1 FROM pg_constraint k
