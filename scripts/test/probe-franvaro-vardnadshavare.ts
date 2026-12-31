@@ -18,7 +18,7 @@
  *        lessons are read as the pupil's when the groups they were in have to
  *        be worked out.
  *
- * What the database function itself lets through is section 660o of
+ * What the database function itself lets through is sections 660o and 661o of
  * rls-owner-checks.sql. Imported by prisma-adapter-probe.ts, which hands in its
  * `check`.
  */

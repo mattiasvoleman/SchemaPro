@@ -10382,7 +10382,7 @@ ROLLBACK;
 --     on a held lesson covers its time; a cancelled lesson never;
 --   * a report says whether it covers the lesson's time; nothing before the school's retention is read;
 --   * a teaching group's unmarked lessons only from what proves the pupil was in it, and a class's lessons in a replaced subject only where
---     nothing near says the replacing group (9);
+--     nothing near says the replacing group (9, whose checks are 661o);
 --   * PostgREST's roles and the service role run neither function.
 -- ---------------------------------------------------------------------------
 BEGIN;
@@ -10665,7 +10665,7 @@ BEGIN
     'moved overlap sv-class underdone');
   RAISE NOTICE 'ut 660o: % checks', current_setting('ut.checks');
 END $$;
--- 9. Which lessons are the pupil's, one rule at a time: each case a pupil with a class of their own, in a school of its own.
+-- 9, as 661o. Which lessons are the pupil's, one rule at a time: each case a pupil with a class of their own, in a school of its own.
 CREATE FUNCTION pg_temp.o660_group(p_school uuid, p_year uuid, p_name text, p_kind text, p_replaces uuid DEFAULT NULL, p_half uuid DEFAULT NULL)
 RETURNS uuid LANGUAGE sql AS $f$
   INSERT INTO "StudentGroups" ("schoolId", "academicYearId", name, kind, "replacesSubjectId", "halfOfId", "updatedAt")
@@ -10900,7 +10900,7 @@ BEGIN
     SELECT v.who, (pupils ->> v.who)::uuid FROM (VALUES ('joint'), ('named'), ('shared'), ('proof'), ('left'), ('extra'), ('change'), ('away'),
                                                         ('joins'), ('leaves'), ('half'), ('withdrawn'), ('ongoing'), ('gone'), ('onward'), ('beside')) AS v(who)
   LOOP
-    PERFORM pg_temp.ut_expect('660o rule ' || who, pg_temp.o660_seen(x, today - 100, today), CASE who
+    PERFORM pg_temp.ut_expect('661o rule ' || who, pg_temp.o660_seen(x, today - 100, today), CASE who
       WHEN 'joint' THEN 'a-joint:PRESENT:- a-new:-:-'
       WHEN 'named' THEN 'b-visit:PRESENT:- b-new:-:-'
       WHEN 'shared' THEN 'c-x:-:- c-shared:PRESENT:-'
@@ -10920,6 +10920,6 @@ BEGIN
     END);
   END LOOP;
   RESET ROLE;
-  RAISE NOTICE 'ut 660o: % checks', current_setting('ut.checks');
+  RAISE NOTICE 'ut 661o: % checks', current_setting('ut.checks');
 END $$;
 ROLLBACK;
