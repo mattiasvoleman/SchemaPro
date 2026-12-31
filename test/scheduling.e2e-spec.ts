@@ -4,6 +4,7 @@ import { Role } from '../src/auth/enums/role.enum';
 import { AxiosError } from 'axios';
 import { throwError } from 'rxjs';
 import { asUser, createTestApp, type TestHarness } from './utils/test-app';
+import { DayMoveService } from '../src/calendar/day-move.service';
 import { forgetStaffingWorld, givenStaffingWorld } from './utils/staffing-world';
 import { recordedReads } from './utils/recorded-reads';
 
@@ -1740,6 +1741,12 @@ describe('Scheduling surface (e2e)', () => {
       await request(http()).post(path).set('x-test-user', admin()).send({ lessonIds: many(50) }).expect(200, []);
       await request(http()).post(`${path}?open=1`).set('x-test-user', admin()).send({ lessonIds: many(2) }).expect(200, []);
       for (const query of ['open=ja', 'alla=1']) await request(http()).post(`${path}?${query}`).set('x-test-user', admin()).send({ lessonIds: [LESSON_ID] }).expect(400);
+      // Only `?open=1` asks for a lesson whose teacher is merely absent: a tab loaded before this release sends no parameter and must get what it got.
+      const asked = jest.spyOn(harness.app.get(DayMoveService), 'standingStops');
+      await request(http()).post(path).set('x-test-user', admin()).send({ lessonIds: [LESSON_ID] }).expect(200);
+      await request(http()).post(`${path}?open=1`).set('x-test-user', admin()).send({ lessonIds: [LESSON_ID] }).expect(200);
+      expect(asked.mock.calls.map((call) => call[2])).toEqual([false, true]);
+      asked.mockRestore();
       for (const body of [{}, { lessonIds: [] }, { lessonIds: ['sal 1'] }, { lessonIds: [LESSON_ID, LESSON_ID] }, { lessonIds: many(51) }, { lessonIds: [LESSON_ID], note: 'x' }]) {
         await request(http()).post(path).set('x-test-user', admin()).send(body).expect(400);
       }

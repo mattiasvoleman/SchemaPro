@@ -317,6 +317,11 @@ describe('a planned pass moved away from where its lesson still stands is adopte
     const back = { movedFromDate: '2096-09-12', movedFromStart: new Date('2096-09-12T08:00:00.000Z'), movedFromEnd: new Date('2096-09-12T09:00:00.000Z') };
     expect(adopted([gone(back)], [second])).toEqual(['second']);
   });
+
+  it('is left to the lesson where it came from when it may not be taken (cancelled): adopted there as its own row, and nothing of it rewritten', () => {
+    const { decision } = decide([gone({ status: 'CANCELLED' })], [first, second]);
+    expect(decision.adopt.map((item) => [item.masterLessonId, item.kept, item.rewrite])).toEqual([['first', false, false]]);
+  });
 });
 
 describe('claims: one row for a master and a day', () => {

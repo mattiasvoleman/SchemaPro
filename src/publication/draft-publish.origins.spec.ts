@@ -120,4 +120,42 @@ describe('carryDraft: the parts of the days passed passes were moved from', () =
 
     expect(asked.mock.calls.map((call) => call[3]).filter((rows) => rows.length > 0)).toEqual([[{ id: 'given', movedFromDate: day('2026-09-03'), masterLessonId: 'whole' }]]);
   });
+
+  it('are asked anew for a lesson that reads its own rows though others were read ahead: a donor that took a half back and has a change of its own', async () => {
+    const tx = createTxMock();
+    tx['availabilityConstraint']!['findMany']!.mockResolvedValue([]);
+    tx['schoolBreak']!['findMany']!.mockResolvedValue([]);
+    tx['studentGroup']!['findMany']!.mockResolvedValue([]);
+    tx['publishedLesson']!['findMany']!.mockResolvedValue([snapshotOf('whole'), { ...snapshotOf('half'), splitOfId: 'whole', dayOfWeek: 4, teacherId: 'other' }, snapshotOf('b')]);
+    tx['publicationPendingRemoval']!['deleteMany']!.mockResolvedValue({ count: 0 });
+    jest.spyOn(published, 'snapshotRanges').mockResolvedValue([{ id: 'publication', publishedAt: new Date('2026-08-01T00:00:00.000Z'), validFrom: '2026-08-01', validTo: '2027-06-30' }]);
+    jest.spyOn(holds, 'holdRowsForCarry').mockResolvedValue(undefined as never);
+    // The donor's rows are not among those read ahead (its half's were just written to it), so what was asked together says nothing of them.
+    jest.spyOn(holds, 'readRowsAhead').mockResolvedValue(new Map([['b', [aheadRow('row-b', day('2026-09-08'))]]]));
+    jest.spyOn(bands, 'takeBackHalfRows').mockResolvedValue(new Map([['half', 1]]));
+    const part = { dayOfWeek: 2, startTime: time('08:00'), endTime: time('09:00'), recurrence: 'ALL_WEEKS', roomId: 'room-1', teacherId: 'teacher', coTeacherId: null } as never;
+    jest.spyOn(templates, 'originTemplates').mockImplementation(async (_tx, _school, _year, rows) => new Map(rows.map((row) => [row.id, part])));
+    const answers: Array<[string, number, string[]]> = [];
+    jest.spyOn(propagate, 'propagateTemplateChange').mockImplementation(async (_tx, before, _after, options) => {
+      const own = [{ id: `own-${before.dayOfWeek}`, movedFromDate: day('2026-09-03') }];
+      const rows = options.ahead ? options.ahead.flatMap((row) => (row.movedFromDate ? [{ id: row.id, movedFromDate: row.movedFromDate }] : [])) : own;
+      const found = await options.originOf!(rows);
+      answers.push([before.id, before.dayOfWeek, rows.filter((row) => found.has(row.id)).map((row) => row.id)]);
+      return { moved: 0, removed: 0, cancelled: 0, movedIds: [], lostDayOperations: [], leftOpen: 0 };
+    });
+
+    await carryDraft(tx as unknown as PrismaClient, {
+      schoolId: 'school',
+      academicYearId: 'year',
+      timezone: 'Europe/Stockholm',
+      validFrom: '2026-10-01',
+      validTo: '2027-06-11',
+      masters: [master('whole', 'room-2'), master('b', 'room-2')] as never,
+      now: new Date('2026-10-01T06:00:00.000Z'),
+    });
+
+    // The half's rows (on its weekday, 4) and the two lessons with a change: each is answered about every row it asked for.
+    expect(answers).toHaveLength(3);
+    expect(answers).toEqual(expect.arrayContaining([['whole', 4, ['own-4']], ['whole', 2, ['own-2']], ['b', 2, ['row-b']]]));
+  });
 });
