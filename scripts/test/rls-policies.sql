@@ -61212,6 +61212,8 @@ INSERT INTO tl_want SELECT 'P', v.name, v.owner FROM (VALUES
     ('ClassTeacherChanges.class_teacher_changes_teacher_update', 'OUT'),
     ('ClassTeacherOpenTimes.class_teacher_open_times_staff_select', 'ADMIN_TOO'),
     ('ClassTeacherSettings.class_teacher_settings_staff_select', 'ADMIN_TOO'),
+    ('ComingTaskSettings.coming_task_settings_staff_select', 'ADMIN_TOO'),
+    ('ComingTasks.coming_tasks_staff_select', 'ADMIN_TOO'),
     ('ConsentAsks.consent_asks_teacher_insert', 'STAYS'),
     ('ConsentAsks.consent_asks_teacher_select', 'STAYS'),
     ('ConsentEntries.consent_entries_teacher_insert', 'STAYS'),
@@ -61320,6 +61322,7 @@ INSERT INTO tl_want SELECT 'F', v.name, v.owner FROM (VALUES
     ('app.class_teacher_calendar_refusal_in(p_school uuid, p_teacher uuid, p_class uuid, p_calendar uuid, p_creating boolean)', 'OUT'),
     ('app.class_teacher_change_guard()', 'ADMIN_TOO'),
     ('app.class_teacher_master_refusal_in(p_school uuid, p_teacher uuid, p_class uuid, p_master uuid)', 'OUT'),
+    ('app.coming_exams(p_from date, p_to date)', 'ADMIN_TOO'),
     ('app.cover_confirm(p_lesson uuid)', 'OUT'),
     ('app.cover_my_passes(p_from timestamp with time zone, p_to timestamp with time zone)', 'OUT'),
     ('app.cover_recipient_answer_is_narrow()', 'OUT'),
@@ -61439,6 +61442,8 @@ INSERT INTO tl_may VALUES
   ('F', 'app.absence_watch_is_mentor_of(p_student uuid)'),
   ('F', 'app.ack_mentee_ids()'),
   ('F', 'app.lesson_move_is_mentor(p_student uuid, p_on date)');
+-- Kommande (20270419090000) was written with the mark: who writes a test or a hand-in is a teacher, or an administrator who teaches.
+INSERT INTO tl_may VALUES ('F', 'app.writes_coming_task(p_group uuid, p_subject uuid)');
 
 CREATE TEMP TABLE tl_have ON COMMIT DROP AS
 SELECT 'P'::text AS kind, tablename::text || '.' || policyname::text AS name,
