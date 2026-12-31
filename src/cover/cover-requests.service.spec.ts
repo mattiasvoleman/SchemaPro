@@ -409,7 +409,7 @@ describe('CoverRequestsService', () => {
         closedRequests: [],
         reassigned: [],
         untaught: [],
-        doubleBooked: [],
+        doubleBooked: [], restored: [],
       });
     });
 
@@ -432,7 +432,7 @@ describe('CoverRequestsService', () => {
         closedRequests: [],
         reassigned: [],
         untaught: [],
-        doubleBooked: [],
+        doubleBooked: [], restored: [],
       });
       await service.accept(REQUEST, teacher);
       expect(accepted().otherSchools).toBe('Norraskolan, Älvskolan');

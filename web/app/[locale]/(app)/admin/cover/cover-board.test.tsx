@@ -803,6 +803,62 @@ describe("an absent rastvakt's passes (Rastvakt i vardagen)", () => {
   });
 });
 
+describe("a vikarie who is at another school of the huvudman then", () => {
+  const SENTENCE = "Dan Ström står också på Skola h då, enligt den skolans schema.";
+  const boardIs = (board: Board) => {
+    get.mockImplementation(async (path: string) => {
+      if (path.startsWith("/api/v1/cover/board")) return board;
+      if (path.startsWith("/api/v1/cover/counter")) return { date: DATE, rows: [] };
+      if (path.startsWith("/api/v1/cover/fairness")) return { from: DATE, to: DATE, rows: [] };
+      if (path === "/api/v1/retention/purged-before") return [];
+      throw new Error(`unexpected GET ${path}`);
+    });
+  };
+  const AT = [{ teacherId: "t-dan", schools: "Skola h" }];
+  const PASS = {
+    shiftId: "s-hall",
+    date: DATE,
+    absenceId: "a-anna",
+    absentTeacherId: "t-anna",
+    areaId: "area-hall",
+    areaName: "Matsalen",
+    startsAt: `${DATE}T10:30:00.000Z`,
+    endsAt: `${DATE}T11:00:00.000Z`,
+    decision: "SUBSTITUTE" as const,
+    decidedAt: null,
+    substituteId: "t-dan",
+    status: "COVERED" as const,
+    decisionStale: false,
+    passed: false,
+    outsideAbsence: false,
+  };
+
+  it("says it on the lesson's row and in the phone's list, under the vikarie, and on no other row", async () => {
+    boardIs({ ...BOARD, items: [OPEN_MA, { ...COVERED, elsewhere: AT }] });
+    renderBoard();
+    await screen.findByRole("table", { name: /^Lektioner som behöver vikarie/ });
+    expect(within(rowOf("Svenska")).getByText(SENTENCE)).toBeInTheDocument();
+    expect(within(rowOf("Matematik")).queryByText(SENTENCE)).not.toBeInTheDocument();
+    expect(within(phoneList()).getByText(SENTENCE)).toBeInTheDocument();
+    // The day's figures count work to do, and this is not counted.
+    expect(screen.queryByText("Den andra skolans schema kunde inte läsas", { exact: false })).not.toBeInTheDocument();
+  });
+
+  it("says it on a rastvakt's pass too", async () => {
+    boardIs({ ...BOARD, items: [], supervision: [{ ...PASS, elsewhere: AT }], supervisionSummary: { open: 0, covered: 1, handled: 0, passedOpen: 0 } });
+    renderBoard();
+    const passes = await screen.findByRole("table", { name: /^Rastvaktspass där läraren är frånvarande/ });
+    expect(within(within(passes).getByRole("cell", { name: "Matsalen" }).closest("tr")!).getByText(SENTENCE)).toBeInTheDocument();
+    expect(screen.getAllByText(SENTENCE)).toHaveLength(2);
+  });
+
+  it("says that the other school could not be read, so that no line is not taken for an answer", async () => {
+    boardIs({ ...BOARD, elsewhereUnread: true });
+    renderBoard();
+    expect(await screen.findByText("Den andra skolans schema kunde inte läsas. Tavlan säger därför inte om en vikarie också står där.")).toBeInTheDocument();
+  });
+});
+
 describe("the board's realtime", () => {
   const window = { from: "2030-10-14", to: "2030-10-20" };
 

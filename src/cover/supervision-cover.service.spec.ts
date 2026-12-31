@@ -304,6 +304,21 @@ describe('SupervisionCoverService', () => {
       expect(locks.map((s) => (s.text.includes('FOR SHARE') ? 'pass' : s.values[0]))).toEqual([A, 'pass']);
     });
 
+    it('says it when whose pass it is, shared, is at another school then', async () => {
+      tx.supervisionCover.findUnique.mockResolvedValue(coverRow());
+      tx.teacherAbsence.findUnique.mockResolvedValue({ status: 'ACTIVE' });
+      tx.sharedTeacherMark.findMany.mockResolvedValue([{ teacherId: A }]);
+      tx.$queryRaw.mockImplementation((statement: unknown) =>
+        Promise.resolve(
+          ((statement as { strings?: string[] }).strings ?? []).join('?').includes('app.shared_teacher_day(d)')
+            ? [{ date: DATE, teacher_id: A, school: 'Skola h', start_time: new Date('1970-01-01T00:00:00.000Z'), end_time: new Date('1970-01-01T23:59:00.000Z'), travel_minutes: null }]
+            : [],
+        ),
+      );
+      await expect(service.undo(SHIFT, DATE, admin)).resolves.toEqual({ shiftId: SHIFT, date: DATE, restoredElsewhere: { schools: 'Skola h', times: 1 } });
+      expect(tx.supervisionCover.delete).toHaveBeenCalledWith({ where: { id: 'cov-1' } });
+    });
+
     it('undoes a decision left on a day the pass no longer runs, and tells the vikarie', async () => {
       tx.supervisionCover.findUnique.mockResolvedValue(
         coverRow({ date: new Date('2026-10-15T00:00:00Z'), startsAt: new Date('2026-10-15T08:00:00Z'), endsAt: new Date('2026-10-15T08:20:00Z') }),

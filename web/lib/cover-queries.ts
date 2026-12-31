@@ -90,6 +90,10 @@ export interface CoverAnswer {
   untaught?: string[];
   /** Who an undo gave a lesson although they teach another then. */
   doubleBooked?: Array<{ lessonId: string; teacherId: string }>;
+  /** Whom an undo put back who is at another school of the huvudman then: the schools, and at how many of the restored times. */
+  restoredElsewhere?: { schools: string; times: number };
+  /** The other school was not asked about every restored day. */
+  elsewhereUnchecked?: boolean;
 }
 
 /**
@@ -108,6 +112,10 @@ export function useCoverAnswerWarnings(): (result: CoverAnswer | undefined) => v
     if (untaught > 0) toast.warning(t("untaught", { count: untaught }), { duration: 20_000 });
     const doubled = new Set((result?.doubleBooked ?? []).map((entry) => entry.lessonId)).size;
     if (doubled > 0) toast.warning(t("doubleBooked", { count: doubled }), { duration: 20_000 });
+    if (result?.restoredElsewhere) {
+      toast.warning(t("restoredElsewhere", { count: result.restoredElsewhere.times, schools: result.restoredElsewhere.schools }), { duration: 20_000 });
+    }
+    if (result?.elsewhereUnchecked) toast.warning(t("elsewhereUnchecked"), { duration: 20_000 });
   };
 }
 
@@ -268,6 +276,7 @@ export function usePassCandidates(pass: { shiftId: string; date: string } | null
 
 export function usePassActions() {
   const invalidate = useInvalidate();
+  const warn = useCoverAnswerWarnings();
   const decide = useMutation({
     mutationFn: ({ shiftId, date, ...body }: PassDecisionInput) =>
       api.post<{ shiftId: string; date: string; warnings?: StaffingWarning[] }>(
@@ -278,7 +287,8 @@ export function usePassActions() {
   });
   const undo = useMutation({
     mutationFn: ({ shiftId, date }: { shiftId: string; date: string }) =>
-      api.delete<{ shiftId: string; date: string }>(`/api/v1/cover/supervision/${shiftId}/${date}/decision`),
+      api.delete<{ shiftId: string; date: string } & CoverAnswer>(`/api/v1/cover/supervision/${shiftId}/${date}/decision`),
+    onSuccess: warn,
     onSettled: () => invalidate([ALL_COVER, COVER_KEYS.candidates, ["supervisionWeek"]]),
   });
   /** The board read again: a pass the gateway says is no longer the board's. */

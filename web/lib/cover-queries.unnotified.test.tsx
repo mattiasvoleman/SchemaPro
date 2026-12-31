@@ -19,7 +19,7 @@ const api = vi.hoisted(() => ({ post: vi.fn(), patch: vi.fn(), delete: vi.fn(), 
 vi.mock("@/lib/api", () => ({ api }));
 vi.mock("@/utils/supabase/client", () => ({ createClient: () => ({}) }));
 
-import { useAbsenceActions, useApplyProposal, useCoverActions } from "./cover-queries";
+import { useAbsenceActions, useApplyProposal, useCoverActions, usePassActions } from "./cover-queries";
 
 const wrapper = ({ children }: { children: ReactNode }) => <QueryClientProvider client={new QueryClient({ defaultOptions: { mutations: { retry: false } } })}>{children}</QueryClientProvider>;
 
@@ -96,5 +96,37 @@ describe("a cover write that gave a day to another teacher than the one it had t
       "En lektion har ingen lärare längre, så ingen fick dagen.",
       "Läraren som fick dagen har två lektioner samtidigt den dagen. En av dem behöver en vikarie.",
     ]);
+  });
+});
+
+describe("an undo that put back a teacher who is at another school then", () => {
+  it("says the school for one time and for several, for a lesson, a bulk, a pass and the three changes of an absence", async () => {
+    const cover = renderHook(() => useCoverActions(), { wrapper });
+    const passes = renderHook(() => usePassActions(), { wrapper });
+    const absence = renderHook(() => useAbsenceActions(), { wrapper });
+    const one = { restoredElsewhere: { schools: "Skola h", times: 1 } };
+    api.delete.mockResolvedValue(one);
+    api.post.mockResolvedValue({ restoredElsewhere: { schools: "Skola h, Skola i", times: 3 } });
+    api.patch.mockResolvedValue(one);
+    await act(async () => {
+      await cover.result.current.undo.mutateAsync({ lessonId: "l", absenceId: "a" });
+      await passes.result.current.undo.mutateAsync({ shiftId: "s", date: "2026-10-14" });
+      await absence.result.current.update.mutateAsync({ id: "x", patch: {} as never });
+    });
+    expect(warning.mock.calls.map((call) => call[0])).toEqual(Array(3).fill("En återsatt lärare står också på Skola h då, enligt den skolans schema."));
+    warning.mockClear();
+    await act(async () => {
+      await cover.result.current.bulk.mutateAsync({ action: "UNDO", items: [] } as never);
+      await absence.result.current.end.mutateAsync({ id: "x", at: "2026-10-14T10:00:00Z" });
+      await absence.result.current.withdraw.mutateAsync({ id: "x" });
+    });
+    expect(warning.mock.calls.map((call) => call[0])).toEqual(Array(3).fill("En återsatt lärare står också på Skola h, Skola i vid 3 av tiderna, enligt den skolans schema."));
+  });
+
+  it("says when not every day was asked about", async () => {
+    const absence = renderHook(() => useAbsenceActions(), { wrapper });
+    api.post.mockResolvedValue({ elsewhereUnchecked: true });
+    await act(async () => void (await absence.result.current.withdraw.mutateAsync({ id: "x", undoDecisions: true })));
+    expect(warning.mock.calls.map((call) => call[0])).toEqual(["Alla återställda dagar har inte prövats mot den andra skolans schema."]);
   });
 });

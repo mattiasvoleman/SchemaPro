@@ -1,3 +1,4 @@
+import type { RestoredElsewhere } from './cover-elsewhere';
 import { BadRequestException, ConflictException, Injectable, Logger, NotFoundException } from '@nestjs/common';
 import type { PrismaClient } from '@prisma/client';
 import { recordRead } from '../access-log/access-log';
@@ -277,7 +278,7 @@ export class SupervisionCoverService {
     return { shiftId, date, warnings };
   }
 
-  async undo(shiftId: string, date: string, user: AuthenticatedUser): Promise<{ shiftId: string; date: string }> {
+  async undo(shiftId: string, date: string, user: AuthenticatedUser): Promise<{ shiftId: string; date: string } & RestoredElsewhere> {
     requireSchoolId(user);
     const effects = await this.cover.write(user, async (tx) => {
       const head = await tx.supervisionShift.findUnique({ where: { id: shiftId }, select: { userId: true } });
@@ -295,7 +296,7 @@ export class SupervisionCoverService {
     });
     await this.cover.afterCommit(user, effects);
     this.logger.log(`Pass undone [shift=${shiftId}, date=${date}]`);
-    return { shiftId, date };
+    return { shiftId, date, ...(await this.cover.restoredElsewhere(user, effects)) };
   }
 
   // ---------------------------------------------------------------------
@@ -403,6 +404,8 @@ export class SupervisionCoverService {
 export async function undoCover(tx: PrismaClient, cover: CoverRow): Promise<CoverEffects> {
   const effects: CoverEffects = { ...emptyEffects(), dates: [cover.date] };
   await tx.supervisionCover.delete({ where: { id: cover.id } });
+  // Whose pass it is stands on it again.
+  effects.restored.push({ teacherId: cover.absentTeacherId, date: cover.date, startsAt: cover.startsAt, endsAt: cover.endsAt });
   if (cover.decision === 'SUBSTITUTE' && cover.substituteId) {
     effects.passNotices.push({
       kind: 'WITHDRAWN',
