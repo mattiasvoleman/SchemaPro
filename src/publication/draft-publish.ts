@@ -447,6 +447,9 @@ export async function readPendingRows(tx: PrismaClient, window: DraftWindow): Pr
 /**
  * Of these recorded rows, the ones the next publication would adopt, by its own match and decision (pending-rows.ts) of the draft as it stands: there is a lesson made again on their day and
  * time. The other recorded rows of the same days, subjects and classes are matched beside them, since two that claim one lesson are adopted by neither.
+ *
+ * KNOWN LIMIT (granskningen av #861, F6). Rows of other subjects, classes and days are not read, so a moved pass can give way here for want of the row that holds a lesson standing over
+ * it, and a pass moved into its time then be answered as adopted where the publication keeps the first one: four of 90 258 random cases, all with two rows of one original time.
  */
 export async function rowsToBeAdopted(
   tx: PrismaClient,
@@ -727,12 +730,18 @@ export async function settlePendingRemovals(
   // `updatedAt` is the API's clock when the rows are written, as the client's own update wrote it, and not `now()`, which is the instant the transaction began: the calendar
   // feed makes every event's SEQUENCE from this column (calendar-feed/ics.ts), and a publication of a large school may have been open for a minute or two, in which another
   // writer's cancellation would otherwise come after a later stamp (g558, the same in propagate-template.ts).
-  const adoptions = decision.adopt.map((item) => ({ id: item.calendarLessonId, master: item.masterLessonId }));
+  // A row taken by the lesson that stands where it was moved to is that lesson's ordinary pass, and is no longer marked as moved (decision.home, pending-rows.ts).
+  const home = new Set(decision.home);
+  const adoptions = decision.adopt.map((item) => ({ id: item.calendarLessonId, master: item.masterLessonId, home: home.has(item.calendarLessonId) }));
   await inChunks(adoptions, (chunk) =>
     withoutNestedLoops(tx, () =>
       tx.$executeRaw(Prisma.sql`
-        UPDATE "CalendarLessons" c SET "masterLessonId" = v."master", "updatedAt" = ${new Date().toISOString()}::timestamptz
-          FROM unnest(${chunk.map((item) => item.id)}::uuid[], ${chunk.map((item) => item.master)}::uuid[]) AS v("id", "master")
+        UPDATE "CalendarLessons" c SET "masterLessonId" = v."master", "updatedAt" = ${new Date().toISOString()}::timestamptz,
+               "movedFromDate" = CASE WHEN v."home" THEN NULL ELSE c."movedFromDate" END,
+               "movedFromStartsAt" = CASE WHEN v."home" THEN NULL ELSE c."movedFromStartsAt" END,
+               "movedFromEndsAt" = CASE WHEN v."home" THEN NULL ELSE c."movedFromEndsAt" END,
+               "movedFromRoomId" = CASE WHEN v."home" THEN NULL ELSE c."movedFromRoomId" END
+          FROM unnest(${chunk.map((item) => item.id)}::uuid[], ${chunk.map((item) => item.master)}::uuid[], ${chunk.map((item) => item.home)}::boolean[]) AS v("id", "master", "home")
          WHERE c."id" = ANY(${chunk.map((item) => item.id)}::uuid[]) AND c."id" = v."id"
       `),
     ),

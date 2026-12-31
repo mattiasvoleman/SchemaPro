@@ -70,7 +70,8 @@ export interface PendingMatch {
    */
   stands: Map<string, string>;
   /**
-   * The rows whose candidates are the lessons on the time they were moved TO (g627 L-2), asked only because nothing stood on the time they were moved from. The claim they make on a lesson
+   * The rows moved for their date whose candidates are the lessons on the time they were moved TO: a row that may not be taken when nothing stands on the time it was moved from (g627 L-2),
+   * and a planned pass that is not carried to the lesson it came from (nothing stands there, or that time has begun and a lesson stands where it went). The claim they make on a lesson
    * and a day yields to a claim made by a row that stands there on its own, on the time it was moved from or has: a row moved into the time another row was moved out of does not take that
    * row's adoption from it. A match built by hand may leave it out: none of the rows is then one of these.
    */
@@ -119,6 +120,9 @@ const weekOf = (date: string): string => new Date(parseUtcDate(date).getTime() -
 export function matchPendingRows(rows: readonly PendingRow[], masters: readonly PublishedMaster[], timezone: string, now: Date): PendingMatch {
   const byPlace = new Map<string, Array<{ master: PublishedMaster; groups: string; pupils: string; start: string; end: string }>>();
   const byClass = new Map<string, Array<{ master: PublishedMaster; start: string; end: string }>>();
+  /** The lessons of a half class, by the class it is a half of; and the class of each half a lesson is for. */
+  const byWhole = new Map<string, Array<{ master: PublishedMaster; start: string; end: string }>>();
+  const wholeOf = new Map<string, string>();
   for (const master of masters) {
     if (master.isParked) continue;
     const place = `${master.subjectId}|${master.studentGroupId}|${master.dayOfWeek}`;
@@ -137,6 +141,14 @@ export function matchPendingRows(rows: readonly PendingRow[], masters: readonly 
       const held = byClass.get(key);
       if (held) held.push(entry);
       else byClass.set(key, [entry]);
+    }
+    const whole = master.studentGroup?.halfOfId;
+    if (whole) {
+      wholeOf.set(master.studentGroupId, whole);
+      const key = `${whole}|${master.dayOfWeek}`;
+      const held = byWhole.get(key);
+      if (held) held.push(entry);
+      else byWhole.set(key, [entry]);
     }
   }
   // The instant of a clock on a date, asked once for each (a school has a few hundred dates and a few dozen clocks).
@@ -173,7 +185,7 @@ export function matchPendingRows(rows: readonly PendingRow[], masters: readonly 
     return found;
   };
   // A row that may not be taken and that was moved for its date is the lesson's row for the day and time it was moved FROM (g561 L-1): there stands the lesson made again, and
-  // matched on what it was moved to it was left, and a second row laid beside it. A row that may be taken is taken and laid again, as before (PUB_DAY_OPS_LOST).
+  // matched on what it was moved to it was left, and a second row laid beside it. A planned pass ahead is matched there too, by its own rule (movedPass, below).
   const wasMoved = (row: PendingRow): boolean => !mayBeTaken(row, now) && !!row.movedFromStart && !!row.movedFromEnd;
   /** Where the row's lesson stands for the day: the day and time it was moved from, for a row that was moved; the row's own for every other. */
   const onOldTime = (row: PendingRow, withAudience: boolean): { found: PublishedMaster[]; date: string } => {
@@ -187,38 +199,48 @@ export function matchPendingRows(rows: readonly PendingRow[], masters: readonly 
     date: row.date,
   });
 
-  /** The lessons of one of the row's classes that stand over it, on the day and time it stands at. */
+  /**
+   * The lessons of one of the row's classes that stand over it, on the day and time it stands at: the class's own, those of its halves, and, for a half, those of the class it is a half of.
+   * Two halves of one class share no pupils. A half is known by its own lessons (`halfOfId` of a lesson's class), so one that is only ever an extra class is not; nor is who is in a
+   * teaching group (a language choice), which no lesson says.
+   */
   const standingOver = (row: PendingRow): string[] => {
     const { weekday, day } = dateOf(row.date);
     const found = new Set<string>();
     for (const classId of [row.studentGroupId, ...row.extraGroupIds]) {
-      for (const entry of byClass.get(`${classId}|${weekday}`) ?? []) {
+      const whole = wholeOf.get(classId);
+      for (const entry of [...(byClass.get(`${classId}|${weekday}`) ?? []), ...(byWhole.get(`${classId}|${weekday}`) ?? []), ...(whole ? (byClass.get(`${whole}|${weekday}`) ?? []) : [])]) {
         if (instantOf(row.date, entry.start) < row.endsAt.getTime() && instantOf(row.date, entry.end) > row.startsAt.getTime() && runsOn(entry.master, day)) found.add(entry.master.id);
       }
     }
     return [...found];
   };
 
+  /** The row was moved for its date and stands somewhere else than where it was before. */
+  const isAway = (row: PendingRow): boolean =>
+    !!row.movedFromDate && !!row.movedFromStart && !!row.movedFromEnd && (row.movedFromStart.getTime() !== row.startsAt.getTime() || row.movedFromEnd.getTime() !== row.endsAt.getTime());
+
   /**
    * A PLANNED PASS FOLLOWS ITS LESSON (E9, "Ett flyttat pass följer med när lektionen gjorts om"). A row the publication may take, moved for its date while a lesson of the class
    * still stands where it was moved FROM, is that lesson's row, as a cancelled or a held one already was (g561 L-1): it is matched there, and keeps where it was moved to with its
    * vikarie, room, note and moved pupils. Only with the same audience; with another it is taken. What the grundschema would lay where it went is weighed in decidePendingRows.
-   * Where nothing stands where it came from, it is matched where it stands, as any row. So is one whose old time has begun and that a lesson takes where it went.
+   * Where nothing stands where it came from, it is matched where it stands, as any row. So is one whose old time has begun and that a lesson takes where it went. Matched so, it
+   * claims the lesson as the second choice (viaNewTime): of two passes that changed places, the one that follows its lesson keeps it, and they do not take each other out.
    */
   const movedPass = (row: PendingRow): { found: PublishedMaster[]; date: string; pass: MovedPass } | null => {
-    if (!mayBeTaken(row, now) || !row.movedFromDate || !row.movedFromStart || !row.movedFromEnd) return null;
-    const [start, end] = [row.movedFromStart.getTime(), row.movedFromEnd.getTime()];
-    if (start === row.startsAt.getTime() && end === row.endsAt.getTime()) return null;
-    if (standingOn(row, false, row.movedFromDate, start, end).length === 0) return null;
-    if (row.movedFromStart <= now && onOldTime(row, true).found.length > 0) return null;
+    if (!mayBeTaken(row, now) || !isAway(row)) return null;
+    const home = row.movedFromDate!;
+    const [start, end] = [row.movedFromStart!.getTime(), row.movedFromEnd!.getTime()];
+    if (standingOn(row, false, home, start, end).length === 0) return null;
+    if (row.movedFromStart! <= now && onOldTime(row, true).found.length > 0) return null;
     const there = onNewTime(row, true).found;
-    const found = standingOn(row, true, row.movedFromDate, start, end);
+    const found = standingOn(row, true, home, start, end);
     // Its own lesson standing exactly there lays nothing on it: a row held on another day takes that very time (takesOf, moved-from.ts), as a visit from another week does.
     const own = new Set(found.filter((master) => there.includes(master)).map((master) => master.id));
     return {
       found,
-      date: row.movedFromDate,
-      pass: { on: row.date, over: standingOver(row).filter((id) => !own.has(id)), there: there.length === 1 && weekOf(row.date) === weekOf(row.movedFromDate) ? there[0]! : null },
+      date: home,
+      pass: { on: row.date, over: standingOver(row).filter((id) => !own.has(id)), there: there.length === 1 && weekOf(row.date) === weekOf(home) ? there[0]! : null },
     };
   };
 
@@ -234,7 +256,8 @@ export function matchPendingRows(rows: readonly PendingRow[], masters: readonly 
     const exact = followed ?? onOldTime(row, true);
     let chosen: { found: PublishedMaster[]; date: string } = exact;
     let isLoose = false;
-    let second = false;
+    // A planned pass moved away that is matched where it stands claims as the second choice, as a row g627 L-2 matches on its new time does (viaNewTime).
+    let second = !followed && mayBeTaken(row, now) && isAway(row);
     if (exact.found.length === 0 && !mayBeTaken(row, now)) {
       const loose = onOldTime(row, false);
       chosen = loose;
@@ -272,6 +295,8 @@ export interface PendingDecision {
   remove: PendingRow[];
   /** The deleted masters whose published rows were not all adopted: their classes are told. */
   changedMasterIds: Set<string>;
+  /** The adopted rows that are from now on the ordinary pass of the lesson that stands where they went (MovedPass.there): their movedFrom* mark is taken off. */
+  home: string[];
 }
 
 /** The rows a master takes, with its id, by the claims as they stand. */
@@ -313,12 +338,13 @@ export function movedAsks(match: PendingMatch): { days: string[]; weeks: string[
 }
 
 /**
- * NOTHING IS LAID OVER A PASS THAT FOLLOWS ITS LESSON, AND IT IS LEFT OVER NOTHING. A moved pass keeps where it went, so its lesson takes it only when each lesson of its classes
- * that stands there has a row of its own that week, in the calendar (`standing`) or among the ones being adopted, and that row is somewhere else (two passes that changed places
+ * NOTHING OF ITS CLASSES IS LAID OVER A PASS THAT FOLLOWS ITS LESSON, AND IT IS LEFT OVER NOTHING OF THEIRS (a grundschema that collides with itself aside).
+ * A moved pass keeps where it went, so its lesson takes it only when each lesson of its classes that stands there has a row of its own that week, in the calendar (`standing`) or among the ones being adopted, and that row is somewhere else (two passes that changed places
  * hold each other's). A lesson with no row would be laid on top of the pass; one whose row stands on the pass's time, not cancelled, is under it already. And the lesson the pass
  * came from must not have another row of the week it came from. When the lesson standing exactly where it went is the only one in the way, in that same week, that one takes the
- * row, as before (the school made a lesson where the pass had gone). Otherwise the row is taken and the lesson laid again where it was. Each change only ever takes a claim away
- * from the lesson a pass came from, so it is asked again until nothing changes.
+ * row, as before (the school made a lesson where the pass had gone). Otherwise the row is taken and the lesson laid again where it was. A pass yields the same way to a row that was never
+ * moved and stands on the lesson it came from, or the two claims would cancel out and both rows be taken. Each change takes a pass's claim off the lesson it came from, for good
+ * (the switch to the lesson where it went puts one on that), so asking again until nothing changes ends after at most one change for each pass.
  */
 function giveWay(
   rows: readonly PendingRow[],
@@ -339,6 +365,12 @@ function giveWay(
     else given.set(master, [row]);
   };
   for (const row of standing) if (row.status !== 'CANCELLED') give(row.masterLessonId, row);
+  /** `<master id>:<day>` claimed by a row that was never moved. */
+  const own = new Set<string>();
+  for (const row of rows) {
+    const found = candidates.get(row.calendarLessonId)!;
+    if (!row.movedFromDate && found.length === 1) own.add(`${found[0]!.id}:${stands.get(row.calendarLessonId)!}`);
+  }
   const passes = new Map<string, PendingRow>();
   for (const row of rows) {
     if (moved.has(row.calendarLessonId)) passes.set(row.calendarLessonId, row);
@@ -355,7 +387,7 @@ function giveWay(
     const clear = (master: string): boolean =>
       held.has(`${master}:${weekOf(pass.on)}`) && !(given.get(master) ?? []).some((other) => other.id !== id && other.startsAt < row.endsAt && other.endsAt > row.startsAt);
     const over = pass.over.filter((master) => !clear(master));
-    if (over.length === 0 && !stood.has(`${found[0]!.id}:${weekOf(stands.get(id)!)}`)) continue;
+    if (over.length === 0 && !stood.has(`${found[0]!.id}:${weekOf(stands.get(id)!)}`) && !own.has(`${found[0]!.id}:${stands.get(id)!}`)) continue;
     // Not one with a row of the week: the pass would compete with it for the day, and both would go.
     const there = pass.there && over.length === 1 && over[0] === pass.there.id && !held.has(`${pass.there.id}:${weekOf(pass.on)}`) ? pass.there : null;
     candidates.set(id, there ? [there] : []);
@@ -375,7 +407,7 @@ export function decidePendingRows(rows: readonly PendingRow[], match: PendingMat
   const stands = new Map(match.stands);
   let adopting = claimed(rows, candidates, stands, match.viaNewTime, taken);
   while (match.moved?.size && giveWay(rows, match.moved, candidates, stands, adopting, standing)) adopting = claimed(rows, candidates, stands, match.viaNewTime, taken);
-  const decision: PendingDecision = { adopt: [], release: [], remove: [], changedMasterIds: new Set() };
+  const decision: PendingDecision = { adopt: [], release: [], remove: [], changedMasterIds: new Set(), home: [] };
   for (const row of rows) {
     const master = adopting.get(row.calendarLessonId);
     if (master !== undefined) {
@@ -387,6 +419,7 @@ export function decidePendingRows(rows: readonly PendingRow[], match: PendingMat
         rewrite: match.rewriteIds.has(row.calendarLessonId),
       });
       decision.release.push(row.calendarLessonId);
+      if (master === match.moved?.get(row.calendarLessonId)?.there?.id) decision.home.push(row.calendarLessonId);
       continue;
     }
     decision.changedMasterIds.add(row.masterLessonId);

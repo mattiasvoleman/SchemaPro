@@ -132,6 +132,20 @@ describe('settlePendingRemovals: what the read asks and what the answer counts',
     expect(result.keptRows).toEqual([]);
   });
 
+  it('takes the moved mark off a pass that the lesson standing where it went takes, in the statement that adopts it, and off no other', async () => {
+    // Row 1 was moved for its date from Wednesday to Thursday, where the grundschema now has a lesson of the same subject and class: that one takes it. Row 2 was never moved.
+    const from = { movedFromDate: '2096-09-05', movedFromStart: zonedTimeToUtc('2096-09-05', '10:00', 'Europe/Stockholm'), movedFromEnd: zonedTimeToUtc('2096-09-05', '11:00', 'Europe/Stockholm') };
+    const { tx, sent } = transaction([row(1, '2096-09-06', from), row(2, '2096-09-12')]);
+    const thursday = { ...(master as Record<string, unknown>), id: 'm2', dayOfWeek: 4 } as never;
+    await settlePendingRemovals(tx as never, { ...window, masters: [master, thursday] } as never, []);
+    const update = sent.find((item) => /UPDATE "CalendarLessons" c SET/.test(item.sql))!;
+    for (const column of ['movedFromDate', 'movedFromStartsAt', 'movedFromEndsAt', 'movedFromRoomId']) {
+      expect(update.sql).toContain(`"${column}" = CASE WHEN v."home" THEN NULL ELSE c."${column}" END`);
+    }
+    expect(update.values.filter((value) => value === 'm1' || value === 'm2')).toEqual(['m2', 'm1']);
+    expect(update.values.filter((value) => typeof value === 'boolean')).toEqual([true, false]);
+  });
+
   describe('the plans of the keys (E9, L-1, g580): what the DELETE of the rows taken cascades into is checked by key', () => {
     /** `n` rows of another subject than any master's, on distinct days: none is adopted, all are taken. */
     const taken = (n: number) => Array.from({ length: n }, (_, index) => row(index + 1, new Date(Date.UTC(2096, 8, 1 + index)).toISOString().slice(0, 10), { subjectId: 'another' }));

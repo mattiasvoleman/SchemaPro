@@ -63,7 +63,8 @@
 //   pf-F  ett planerat flyttat pass följer med när lektionen gjorts om (Utkast): den lektion som står där passet flyttades från antar det, med flyttens dag, tid, sal och
 //         anteckning (F1–F9: en omgjord lektion på båda platserna, två pass som bytt plats, ett lov, varannan vecka, flytt inom dagen, bara ursprungsveckan publicerad, ett eget
 //         flyttat pass på ursprungsplatsen, ett ensamt pass, en kvarstående lektion där passet står). Skulle en lektion för klassen läggas ovanpå passet tas det som förut
-//         (F10), en annan publik också (F11), salen före flytten följer lektionens nya sal (F12), och ett pass som en lektions rad redan ligger under tas (F13)
+//         (F10), en annan publik också (F11), salen före flytten följer lektionens nya sal (F12), och ett pass som en lektions rad redan ligger under tas (F13). Av två pass
+//         som bytt plats behåller den lektion som görs om sitt (F14), ett pass som lektionen dit det gick tar är inte längre flyttat (F15), och en halvklass räknas (F16)
 //   pf-A  en vikarie som själv blir sjuk: allt ångrat ger lektionens lärare, vem som än ersatte hen och vad hens par än beslutades som. Beslutar man något annat går vikarien ur
 //         passet med beskedet om indraget vikariat, om inte ett annat beslut nämner hen. Också när en överlämning gör en vikarie mitt i kedjan ordinarie (i utkast efter nästa publicering)
 //
@@ -1727,6 +1728,43 @@ async function scenarios(services: Services, mode: Mode): Promise<void> {
       await remake(s, [[1, '08:00']]);
       assert.equal(await lost(s), 1);
       assert.deepEqual(await weekOf(s, 3), ['d1 08:00 L(d1 08:00)', 'd4 09:00 L(d4 09:00)']);
+    });
+
+    await check(`${mode} pf-F14: två pass har bytt plats och bara den ena lektionen görs om: den behåller sitt pass, och det andra tas och sägs`, async () => {
+      const s = await smallSchool(services, 'f14', mode, [['A', null], ['A', null]]);
+      const a = await shift(s, { lesson: s.ids[0]!, week: 3 }, 3, 5, '11:00', 'a');
+      await shift(s, { lesson: s.ids[1]!, week: 3 }, 3, 1, '08:00', 'b');
+      await shift(s, { row: a }, 3, 2, '08:00', 'a');
+      await remake(s, [[1, '08:00']]);
+      assert.equal(await lost(s), 1);
+      assert.deepEqual(await weekOf(s, 3), ['d2 08:00 L(d1 08:00) a']);
+    });
+
+    await check(`${mode} pf-F15: tagen av lektionen dit det gick är passet inte längre flyttat, och en senare ändring av den behåller dagens sal`, async () => {
+      const s = await smallSchool(services, 'f15', mode, [['A', null]]);
+      const r = await rooms(s);
+      await services.masters.update(s.ids[0]!, { roomId: r.gammal } as never, s.admin);
+      await s.publish();
+      const pass = await shift(s, { lesson: s.ids[0]!, week: 3 }, 3, 2, '10:00', 'pass', r.egen);
+      await remake(s, [[2, '10:00', { roomId: r.gammal }], [1, '08:00', { roomId: r.gammal }]]);
+      assert.equal(await lost(s), 0);
+      const read = () => owner.calendarLesson.findUniqueOrThrow({ where: { id: pass } });
+      const row = await read();
+      assert.deepEqual([row.movedFromDate, row.movedFromStartsAt, row.movedFromEndsAt, row.movedFromRoomId], [null, null, null, null]);
+      const taker = await owner.masterLesson.findUniqueOrThrow({ where: { id: row.masterLessonId! } });
+      assert.deepEqual([taker.dayOfWeek, taker.startTime.toISOString().slice(11, 16)], [2, '10:00']);
+      await services.masters.update(taker.id, { roomId: r.ny } as never, s.admin);
+      await s.publish();
+      assert.equal(r.name((await read()).roomId), 'egen');
+    });
+
+    await check(`${mode} pf-F16: en halvklass till klassen har en lektion där passet står: passet tas och sägs`, async () => {
+      const s = await smallSchool(services, 'f16', mode, [['A', null]]);
+      await shift(s, { lesson: s.ids[0]!, week: 3 }, 3, 2, '10:00', 'pass');
+      const half = await owner.studentGroup.create({ data: { schoolId: s.S, academicYearId: s.year.id, name: `7A1 ${s.S}`, kind: 'TEACHING_GROUP', gradeLevel: 7, halfOfId: s.group.id } });
+      await remake(s, [[1, '08:00'], [2, '10:00', { studentGroupId: half.id, teacherId: s.id['B']! }]]);
+      assert.equal(await lost(s), 1);
+      assert.deepEqual(await weekOf(s, 3), ['d1 08:00 L(d1 08:00)', 'd2 10:00 L(d2 10:00)']);
     });
   }
 

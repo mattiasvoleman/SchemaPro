@@ -416,6 +416,102 @@ describe('a planned pass moved for its date follows its lesson (E9, "Ett flyttat
     const match = matchPendingRows([pass()], [came, master({ id: 'over', subjectId: 'sv', dayOfWeek: 4 })], TZ, NOW);
     expect(match.masterIds.sort()).toEqual(['came', 'over']);
   });
+
+  it('does not count itself as standing on its old time when it was moved within its day and overlaps it', () => {
+    const later = pass({ date: '2096-09-05', startsAt: new Date('2096-09-05T08:30:00.000Z'), endsAt: new Date('2096-09-05T09:30:00.000Z') });
+    expect(who([later], [came])).toEqual({ adopt: [['came', '2096-09-05']], removed: 0 });
+  });
+
+  it('asks again when a pass that gave way was what kept another lesson out from under a pass', () => {
+    const other = row({ ...stoodAt('2096-09-05'), movedFromDate: '2096-09-06', movedFromStart: at('2096-09-06'), movedFromEnd: at('2096-09-06', 9) });
+    const sv = master({ id: 'over', subjectId: 'sv', dayOfWeek: 4, startTime: clock('10:30'), endTime: clock('11:30') });
+    // The first is taken (the Swedish lesson would lie on it), so the other can no longer stay with the Thursday lesson and leave the Wednesday one to be laid under it.
+    expect(who([pass(), other], [came, thursday, sv])).toEqual({ adopt: [['came', '2096-09-05']], removed: 1 });
+  });
+
+  it('is marked as moved no longer when the lesson standing where it went takes it, and is when its own lesson does', () => {
+    const taken = pass();
+    expect(decide([taken], [came, thursday]).decision.home).toEqual([taken.calendarLessonId]);
+    expect(decide([pass()], [came]).decision.home).toEqual([]);
+    expect(decide([pass()], [thursday]).decision.home).toEqual([]);
+  });
+
+  describe('another pass moved into the time it left (granskningen av #861, F1)', () => {
+    // A is Wednesday, B Thursday, C Friday. `a` came from A; `b` came from B and stands on A's time.
+    const a = (at_ = '2096-09-07') => pass(stoodAt(at_));
+    const b = (over: Partial<PendingRow> = {}) => row({ ...stoodAt('2096-09-05'), movedFromDate: '2096-09-06', movedFromStart: at('2096-09-06'), movedFromEnd: at('2096-09-06', 9), ...over });
+    const bAgain = master({ id: 'b-again', dayOfWeek: 2 });
+    const outcome = (rows: PendingRow[], masters: PublishedMaster[]) => {
+      const { decision } = decide(rows, masters);
+      return { adopt: decision.adopt.map((item) => [item.calendarLessonId, item.masterLessonId, item.date]), remove: decision.remove.map((item) => item.calendarLessonId) };
+    };
+
+    it('R1: keeps the pass that follows its lesson, and takes the one moved into the time it left, whose lesson was given a new time', () => {
+      const [first, second] = [a(), b()];
+      expect(outcome([first, second], [came, bAgain])).toEqual({ adopt: [[first.calendarLessonId, 'came', '2096-09-07']], remove: [second.calendarLessonId] });
+    });
+
+    it('R2 and R2b: two passes that changed places, the second lesson given a new time or removed: the first is kept and the second taken', () => {
+      for (const masters of [[came, bAgain], [came]]) {
+        const [first, second] = [a('2096-09-06'), b()];
+        expect(outcome([first, second], masters)).toEqual({ adopt: [[first.calendarLessonId, 'came', '2096-09-06']], remove: [second.calendarLessonId] });
+      }
+    });
+
+    it('T3b: three in a ring, the third lesson given a new time: the two whose lessons stand are kept, the third is taken', () => {
+      const first = a('2096-09-06');
+      const third = row({ ...stoodAt('2096-09-05'), movedFromDate: '2096-09-07', movedFromStart: at('2096-09-07'), movedFromEnd: at('2096-09-07', 9) });
+      const second = b(stoodAt('2096-09-07'));
+      expect(outcome([first, third, second], [came, thursday, master({ id: 'c-again', dayOfWeek: 2 })])).toEqual({
+        adopt: [
+          [first.calendarLessonId, 'came', '2096-09-06'],
+          [second.calendarLessonId, 'thursday', '2096-09-07'],
+        ],
+        remove: [third.calendarLessonId],
+      });
+    });
+
+    it('gives the lesson to the pass moved into the time when the one that came from there gives way for another reason', () => {
+      const [first, second] = [a('2096-09-06'), b()];
+      const sv = master({ id: 'over', subjectId: 'sv', dayOfWeek: 4, startTime: clock('10:30'), endTime: clock('11:30') });
+      expect(outcome([first, second], [came, sv])).toEqual({ adopt: [[second.calendarLessonId, 'came', '2096-09-05']], remove: [first.calendarLessonId] });
+    });
+
+    it('yields to a row that was never moved and stands on the lesson, so that the two claims do not take both', () => {
+      const still = row({ ...stoodAt('2096-09-05') });
+      const moved = a();
+      expect(outcome([moved, still], [came])).toEqual({ adopt: [[still.calendarLessonId, 'came', '2096-09-05']], remove: [moved.calendarLessonId] });
+    });
+
+    it('is the second choice too when the time it came from has begun and a lesson stands where it went', () => {
+      const later = new Date('2096-09-05T12:00:00.000Z');
+      // `old` came from a Wednesday that has begun and stands on the Thursday of the week after; that Thursday's own pass was moved to the Friday.
+      const old = pass(stoodAt('2096-09-13'));
+      const own = row({ ...stoodAt('2096-09-14'), movedFromDate: '2096-09-13', movedFromStart: at('2096-09-13'), movedFromEnd: at('2096-09-13', 9) });
+      const { decision } = decide([old, own], [came, thursday], [], [], later);
+      expect(decision.adopt.map((item) => [item.calendarLessonId, item.masterLessonId])).toEqual([[own.calendarLessonId, 'thursday']]);
+      expect(decision.remove.map((item) => item.calendarLessonId)).toEqual([old.calendarLessonId]);
+    });
+  });
+
+  describe('a half class shares its pupils with its class (granskningen av #861, F2)', () => {
+    const half = (id: string) => ({ studentGroupId: id, studentGroup: { id, name: id, halfOfId: CLASS_A } });
+    const lessonOf = (id: string, over: Partial<PublishedMaster> = {}) => master({ id, ...half(id), ...over });
+    const thursdayHalf = lessonOf('half-1', { dayOfWeek: 4 });
+
+    it('takes a whole class’s pass that a lesson of one of its halves would be laid over', () => {
+      expect(who([pass()], [came, thursdayHalf])).toEqual({ adopt: [], removed: 1 });
+      expect(matchPendingRows([pass()], [came, thursdayHalf], TZ, NOW).masterIds.sort()).toEqual(['came', 'half-1']);
+    });
+
+    it('takes a half’s pass that a lesson of the whole class would be laid over', () => {
+      expect(who([pass({ studentGroupId: 'half-1' })], [lessonOf('half-1'), thursday])).toEqual({ adopt: [], removed: 1 });
+    });
+
+    it('leaves the two halves of one class to lie on the same time: they share nobody', () => {
+      expect(who([pass({ studentGroupId: 'half-1' })], [lessonOf('half-1'), lessonOf('half-2', { dayOfWeek: 4 })])).toEqual({ adopt: [['half-1', '2096-09-06']], removed: 0 });
+    });
+  });
 });
 
 describe('claims: one row for a master and a day', () => {
