@@ -8,10 +8,11 @@
 --   UNION the dated lessons of that school on the date that the teacher is on, held or to be held.
 -- UNION: a time that is both is one row.
 --
--- ONLY ADDS. A cancelled lesson, one the teacher has been replaced on and one the teacher is away from are busy exactly as an ordinary one: a time that
--- disappears, or a row that says which of the two it came from, would tell this school that the teacher is away from the other one. So the database takes the
--- one removal itself (the old time of a moved lesson the teacher is still on) and no caller is told of it. Known rest, accepted: a vikariat or a moved lesson
--- that the teacher is later replaced on drops out of the answer.
+-- THE GRUNDSCHEMA IS NEVER TAKEN AWAY. A grundschema lesson whose lesson of the date is cancelled, has the teacher replaced or has the teacher away is busy
+-- exactly as an ordinary one: a time that disappears, or a row that says which of the two it came from, would tell this school that the teacher is away from the
+-- other one. So the database takes the one removal itself (the old time of a moved lesson the teacher is still on) and no caller is told of it. Known rest,
+-- accepted: a dated lesson with no grundschema time behind it (an extra lesson, a moved lesson at its new time, a vikariat) drops out of the answer when it is
+-- cancelled or the teacher is replaced on it.
 --
 -- WHO. As shared_teacher_busy: an administrator of the chosen school who reads Schemaläggning; both schools' marks, one login, one huvudman. ONE DIFFERENCE:
 -- the chosen school need NOT plan the teacher. A vikarie from the pool has no teaching planned here and is exactly who is asked for. The week read keeps that
