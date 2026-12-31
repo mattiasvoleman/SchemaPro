@@ -18,7 +18,7 @@ import { setKeptTeachers } from './held-passes';
 import { originTemplates } from './published-templates';
 import type { GateEntry } from './publication-gates';
 import { effectiveSegments, type ValiditySegment } from './publication-validity';
-import { decidePendingRows, matchPendingRows, type PendingRow } from './pending-rows';
+import { decidePendingRows, matchPendingRows, movedAsks, type PendingMatch, type PendingRow, type StandingRow } from './pending-rows';
 import { PART_DAY, partDayOf, schoolDayFor } from '../calendar/moved-from';
 import { readDraftMasters, slotChanged, snapshotRanges, type PublishedMaster } from './published-grundschema';
 import { bandedHalves, daysOfHalf, lessonsWithRowsOutsideTheirWeeks, mergedBackHalves, moveBandRows, takeBackHalfRows } from './split-band';
@@ -484,9 +484,40 @@ export async function rowsToBeAdopted(
   // As settlePendingRemovals asks it: a claim is on the day of match.stands, which for a cancelled pass that was moved is the day it was moved from.
   const claimed = [...new Set(match.stands.values())].map(parseUtcDate);
   const taken = await tx.calendarLesson.findMany({ where: { schoolId, masterLessonId: { in: match.masterIds }, date: { in: claimed } }, select: { masterLessonId: true, date: true } });
-  const decision = decidePendingRows(rows, match, new Set(taken.map((row) => `${row.masterLessonId}:${row.date.toISOString().slice(0, 10)}`)), now);
+  // Only a moved pass asks the weeks (decidePendingRows).
+  const standing = match.moved?.size ? (await rowsStanding(tx, match, rows)).standing : undefined;
+  const decision = decidePendingRows(rows, match, new Set(taken.map((row) => `${row.masterLessonId}:${row.date.toISOString().slice(0, 10)}`)), now, standing);
   const theirs = new Set(ids);
   return new Set(decision.adopt.map((item) => item.calendarLessonId).filter((id) => theirs.has(id)));
+}
+
+/**
+ * What the calendar holds already of the matched masters, for decidePendingRows: the dates their rows of the window are on (`taken`), and, where a moved pass asks (movedAsks),
+ * their rows with the week each is a lesson of and where it stands (`standing`). The recorded rows are not among the latter: they are the ones being decided.
+ */
+async function rowsStanding(
+  tx: PrismaClient,
+  match: PendingMatch,
+  recorded: readonly PendingRow[],
+  window?: Pick<DraftWindow, 'validFrom' | 'validTo'>,
+): Promise<{ taken: Set<string>; standing: StandingRow[] }> {
+  const taken = new Set<string>();
+  const standing: StandingRow[] = [];
+  if (match.masterIds.length === 0) return { taken, standing };
+  const mine = new Set(recorded.map((row) => row.calendarLessonId));
+  const asks = movedAsks(match);
+  const inWindow = window ? Prisma.sql`("date" >= ${window.validFrom}::date AND "date" <= ${window.validTo}::date) OR` : Prisma.empty;
+  const rows = await tx.$queryRaw<Array<StandingRow & { id: string; date: string }>>(Prisma.sql`
+    SELECT "id", "masterLessonId", "date"::text AS "date", date_trunc('week', COALESCE("movedFromDate", "date"))::date::text AS "week", "startsAt", "endsAt", "status"::text AS "status"
+      FROM "CalendarLessons"
+     WHERE "masterLessonId" = ANY(${match.masterIds}::uuid[])
+       AND (${inWindow} "date" = ANY(${asks.days}::date[]) OR date_trunc('week', COALESCE("movedFromDate", "date"))::date = ANY(${asks.weeks}::date[]))
+  `);
+  for (const row of rows) {
+    if (!window || (row.date >= window.validFrom && row.date <= window.validTo)) taken.add(`${row.masterLessonId}:${row.date}`);
+    if (!mine.has(row.id)) standing.push(row);
+  }
+  return { taken, standing };
 }
 
 /** A set statement over `items`, SET_CHUNK at a time. */
@@ -663,17 +694,8 @@ export async function settlePendingRemovals(
   // Which masters each row could be an instance of, by (subject, class, weekday) (pending-rows.ts), then the dates those masters already have rows on, and then
   // what each row is: adopted, kept, taken or released.
   const match = matchPendingRows(rows, window.masters, window.timezone, window.now);
-  const taken = new Set(
-    match.masterIds.length === 0
-      ? []
-      : (
-          await tx.$queryRaw<Array<{ masterLessonId: string; date: string }>>(Prisma.sql`
-            SELECT "masterLessonId", "date"::text AS "date" FROM "CalendarLessons"
-             WHERE "masterLessonId" = ANY(${match.masterIds}::uuid[]) AND "date" >= ${window.validFrom}::date AND "date" <= ${window.validTo}::date
-          `)
-        ).map((row) => `${row.masterLessonId}:${row.date}`),
-  );
-  const decision = decidePendingRows(rows, match, taken, window.now);
+  const { taken, standing } = await rowsStanding(tx, match, rows, window);
+  const decision = decidePendingRows(rows, match, taken, window.now, standing);
   // What the publication says (PUB_DAY_OPS_LOST, PUB_ROWS_KEPT) lists the days in date order, and the same day in id order: the answer is cut at twenty entries, and
   // the rows come out of the read in the order of their (random) ids, which is no order a reader can use and not the one the record was written in.
   const keptRows: KeptRow[] = decision.adopt
@@ -908,9 +930,13 @@ export async function adoptedRowsFollowTheirLesson(
   await inChunks(room, (chunk) =>
     withoutNestedLoops(tx, () =>
       tx.$executeRaw(Prisma.sql`
-        UPDATE "CalendarLessons" c SET "roomId" = NULLIF(v."now", '')::uuid, "updatedAt" = ${stamp}::timestamptz
+        UPDATE "CalendarLessons" c
+           SET "roomId" = CASE WHEN c."roomId" IS NOT DISTINCT FROM NULLIF(v."was", '')::uuid THEN NULLIF(v."now", '')::uuid ELSE c."roomId" END,
+               "movedFromRoomId" = CASE WHEN c."movedFromDate" IS NOT NULL AND c."movedFromRoomId" IS NOT DISTINCT FROM NULLIF(v."was", '')::uuid THEN NULLIF(v."now", '')::uuid ELSE c."movedFromRoomId" END,
+               "updatedAt" = ${stamp}::timestamptz
           FROM unnest(${chunk.map((item) => item.id)}::uuid[], ${chunk.map((item) => item.was.roomId ?? '')}::text[], ${chunk.map((item) => item.now.roomId ?? '')}::text[]) AS v("id", "was", "now")
-         WHERE c."id" = ANY(${chunk.map((item) => item.id)}::uuid[]) AND c."id" = v."id" AND c."roomId" IS NOT DISTINCT FROM NULLIF(v."was", '')::uuid
+         WHERE c."id" = ANY(${chunk.map((item) => item.id)}::uuid[]) AND c."id" = v."id"
+           AND (c."roomId" IS NOT DISTINCT FROM NULLIF(v."was", '')::uuid OR (c."movedFromDate" IS NOT NULL AND c."movedFromRoomId" IS NOT DISTINCT FROM NULLIF(v."was", '')::uuid))
            AND c."startsAt" > ${window.now}
            AND NOT EXISTS (SELECT 1 FROM "AttendanceRecords" a WHERE a."calendarLessonId" = c."id")
       `),
