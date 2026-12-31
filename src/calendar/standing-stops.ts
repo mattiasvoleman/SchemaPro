@@ -70,7 +70,7 @@ export async function standingStopsIn(tx: PrismaClient, masters: MasterLessonsSe
     const { stops, notices } = await judgeDayMove(tx, context, lesson, placeOf(lesson), reads);
     const said = lesson.movedFrom === null ? stops.filter((stop) => !STOOD_SO.has(stop.kind)) : stops;
     const open = notices.includes('BECOMES_OPEN');
-    if (said.length > 0 || open) found.push({ lessonId: id, status: lesson.status, stops: said, ...(open ? { open } : {}) });
+    if (said.length > 0 || open) found.push({ lessonId: id, status: lesson.status, stops: said, ...(open ? { open: true as const } : {}) });
   }
   return found;
 }
