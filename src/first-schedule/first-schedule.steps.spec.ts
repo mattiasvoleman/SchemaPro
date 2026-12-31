@@ -835,6 +835,21 @@ describe('the engine first', () => {
     }
   });
 
+  it('takes a tray somebody changed while the engine searched: a lesson laid meanwhile has no brick, and the others are keyed as the tray now numbers them', async () => {
+    const school = new School([...post('p1', 3), ...post('p2', 1)]);
+    const { engine, taken } = withEngine(school, async () => {
+      // By hand, during the search: the first lesson of p1 and the only one of p2.
+      school.bricks = school.bricks.filter((entry) => entry.postId === 'p1' && entry.nth > 1).map((entry) => ({ ...entry, nth: entry.nth - 1 }));
+      return [...lessonsFor('p1', 3), lessonOf({ requirementId: 'p2' })];
+    });
+    const outcome = await runFirstSchedule(school.doors);
+    expect(outcome.ended).toBe('ALL_LAID');
+    expect(taken.map((chunk) => chunk.map((piece) => piece.key))).toEqual([['p1|t|60|1', 'p1|t|60|2']]);
+    // Every brick that is left was answered: the fill is not asked.
+    expect(engine.fillCount).not.toHaveBeenCalled();
+    expect(school.asked).toEqual([]);
+  });
+
   it('writes a large answer in parts, each keyed on the tray as the part before left it', async () => {
     const school = new School(post('p1', ENGINE_CHUNK + 2));
     const { taken } = withEngine(school, async () => lessonsFor('p1', ENGINE_CHUNK + 2));
