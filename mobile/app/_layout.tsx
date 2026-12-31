@@ -66,8 +66,9 @@ function AuthGate(): React.JSX.Element {
 // Meddelanden tab where it is confirmed, and a request for consent to a leave
 // request (LEAVE_CONSENT_REQUESTED, its reminder LEAVE_CONSENT_REMINDER, and
 // LEAVE_CONSENT_REFUSED, the end of one), which opens a guardian's Ledighet
-// tab where it is answered or read (tapTarget); the tap is then forgotten, so
-// no later sign-in replays it.
+// tab where it is answered or read, and the notice of Kommande's daily summary
+// (COMING_DIGEST), which opens Kommande in a pupil's or a guardian's Schema
+// (tapTarget); the tap is then forgotten, so no later sign-in replays it.
 //
 // An alarm push is also remembered for WHEN it was sent, whether it is tapped
 // or only shown (services/crisisOffline.ts): a phone with no coverage when the

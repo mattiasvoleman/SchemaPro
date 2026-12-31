@@ -419,14 +419,18 @@ export class ComingService {
   async saveSettings(dto: PutComingSettingsDto, user: AuthenticatedUser): Promise<ComingSettingsAnswer> {
     const schoolId = requireSchoolId(user);
     return this.prisma.withRls(user, async (tx) => {
-      const written = { weeklyLimit: dto.weeklyLimit, ...(dto.dailyDigest === undefined ? {} : { dailyDigest: dto.dailyDigest }) };
+      // Only what was sent: the other stays as the school has it, and a school's first row takes the column's default.
+      const written = {
+        ...(dto.weeklyLimit === undefined ? {} : { weeklyLimit: dto.weeklyLimit }),
+        ...(dto.dailyDigest === undefined ? {} : { dailyDigest: dto.dailyDigest }),
+      };
       const row = await tx.comingTaskSettings.upsert({
         where: { schoolId },
         create: { schoolId, ...written },
         update: written,
-        select: { dailyDigest: true },
+        select: { weeklyLimit: true, dailyDigest: true },
       });
-      return { weeklyLimit: dto.weeklyLimit, dailyDigest: row?.dailyDigest ?? dto.dailyDigest ?? false };
+      return { weeklyLimit: row.weeklyLimit, dailyDigest: row.dailyDigest };
     });
   }
 

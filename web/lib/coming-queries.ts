@@ -87,7 +87,7 @@ export function useSaveComingSettings() {
   const client = useQueryClient();
   return useMutation({
     // The daily summary left out stays as it is.
-    mutationFn: (settings: { weeklyLimit: number | null; dailyDigest?: boolean }) => api.put<ComingSettings>("/api/v1/coming/settings", settings),
+    mutationFn: (settings: { weeklyLimit?: number | null; dailyDigest?: boolean }) => api.put<ComingSettings>("/api/v1/coming/settings", settings),
     onSettled: () => void client.invalidateQueries({ queryKey: COMING_KEYS.all }),
   });
 }

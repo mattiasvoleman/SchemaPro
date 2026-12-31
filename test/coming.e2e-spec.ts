@@ -123,7 +123,28 @@ describe('Kommande (e2e)', () => {
     await request(http()).post('/api/v1/coming/tasks').set('x-test-user', admin('EXPEDITION')).send(body).expect(201);
   });
 
+  /** The school's row of settings as the database keeps it: an upsert changes only what it is given. */
+  function keepSettings(): void {
+    let row: { weeklyLimit: number | null; dailyDigest: boolean } | null = null;
+    harness.tx.comingTaskSettings.upsert.mockImplementation(async ({ create, update }: { create: object; update: object }) => {
+      row = row ? { ...row, ...update } : { weeklyLimit: 3, dailyDigest: false, ...create };
+      return row;
+    });
+    harness.tx.comingTaskSettings.findUnique.mockImplementation(async () => row);
+  }
+
+  it('saves the summary alone and keeps a limit another has changed since it was read', async () => {
+    keepSettings();
+    const put = (who: string, body: object) => request(http()).put('/api/v1/coming/settings').set('x-test-user', who).send(body).expect(200);
+    const read = await request(http()).get('/api/v1/coming/settings').set('x-test-user', admin('REKTOR')).expect(200);
+    expect(read.body).toEqual({ weeklyLimit: 3, dailyDigest: false });
+    await put(admin('FULL'), { weeklyLimit: 5 });
+    expect((await put(admin('REKTOR'), { dailyDigest: true })).body).toEqual({ weeklyLimit: 5, dailyDigest: true });
+    expect((await put(admin('FULL'), { weeklyLimit: null })).body).toEqual({ weeklyLimit: null, dailyDigest: true });
+  });
+
   it('lets those who decide set the school’s weekly limit, and no one else', async () => {
+    keepSettings();
     for (const who of [admin('FULL'), admin('REKTOR')]) {
       const saved = await request(http()).put('/api/v1/coming/settings').set('x-test-user', who).send({ weeklyLimit: 3 }).expect(200);
       expect(saved.body).toEqual({ weeklyLimit: 3, dailyDigest: false });
@@ -135,7 +156,8 @@ describe('Kommande (e2e)', () => {
     }
     expect(harness.tx.comingTaskSettings.upsert).toHaveBeenCalledTimes(3);
     const read = await request(http()).get('/api/v1/coming/settings').set('x-test-user', as('TEACHER')).expect(200);
-    expect(read.body).toEqual({ weeklyLimit: 3, dailyDigest: false });
+    // The last that was saved.
+    expect(read.body).toEqual({ weeklyLimit: null, dailyDigest: false });
   });
 
   it('refuses before the service what the DTOs do not take', async () => {

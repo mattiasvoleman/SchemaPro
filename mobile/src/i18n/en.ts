@@ -290,6 +290,7 @@ export const en: Messages = {
     showWhole: 'Show the whole text',
     showLess: 'Show less',
     update: 'Update the app to see everything.',
+    openHint: 'Opens Coming up in the schedule',
   },
   notifications: {
     title: 'Notifications',

@@ -62,12 +62,14 @@ export interface FamilyWeekProps {
   readonly selector?: React.ReactNode;
   /** What else a pull to refresh reads again (the guardian's children). */
   reload?(): Promise<void>;
+  /** Counts the taps on the notice of Kommande's daily summary (useComingAsked): each one shows "Kommande". */
+  readonly comingAsked?: number;
   /** "Kommande": the child's name where there is another child, and the name of a child of age, of whom it shows only why. */
   readonly listName?: string;
   readonly ofAgeName?: string;
 }
 
-export function FamilyWeek({ studentId, title, subtitle, selector, reload, listName, ofAgeName }: FamilyWeekProps): React.JSX.Element {
+export function FamilyWeek({ studentId, title, subtitle, selector, reload, comingAsked, listName, ofAgeName }: FamilyWeekProps): React.JSX.Element {
   const { colors } = useAppTheme();
   const styles = useStyles();
   const { t, locale } = useI18n();
@@ -81,6 +83,14 @@ export function FamilyWeek({ studentId, title, subtitle, selector, reload, listN
   const asked = useRef(0);
   const { width } = useWindowDimensions();
   const coming = useFamilyComing(studentId, view === 'coming' && !ofAgeName);
+
+  // A tap on the notice, and no other change, moves the view: what is read here is as it stands at the tap.
+  useEffect(() => {
+    if (!comingAsked) return;
+    // Chosen already: choosing it again reads nothing, and the notice says the list has changed.
+    if (view === 'coming' && !ofAgeName) void coming.reload();
+    setView('coming');
+  }, [comingAsked]);
 
   const loadWeek = useCallback(async () => {
     const ticket = ++asked.current;

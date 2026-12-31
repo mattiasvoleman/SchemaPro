@@ -13,7 +13,7 @@ import { TAB_SCREEN_EDGES } from '../tabScreenEdges';
 import { makeStyles, useAppTheme } from '../../theme/ThemeContext';
 import { fetchNotifications, markAllRead as markOwnRead } from '../../services/notifications';
 import { notificationText } from '../../services/notificationText';
-import { ackTarget, leaveConsentTarget } from '../../services/auth/appGate';
+import { ackTarget, comingTarget, leaveConsentTarget } from '../../services/auth/appGate';
 import { useAuth } from '../../context/AuthContext';
 import { useI18n } from '../../context/LocaleContext';
 import { formatDateTime } from '../../i18n/format';
@@ -111,7 +111,8 @@ export function NotificationsScreen(): React.JSX.Element {
         }
         renderItem={({ item }) => {
           const ack = ackTarget(role, item.type);
-          const target = ack ?? leaveConsentTarget(role, item.type);
+          const coming = comingTarget(role, item.type);
+          const target = ack ?? leaveConsentTarget(role, item.type) ?? coming;
           const cardStyle = [styles.card, item.readAt === null && styles.cardUnread];
           const words = (
             <>
@@ -125,7 +126,7 @@ export function NotificationsScreen(): React.JSX.Element {
             <TouchableOpacity
               style={cardStyle}
               accessibilityRole="button"
-              accessibilityHint={t(ack !== null ? 'acks.openHint' : 'leave.openHint')}
+              accessibilityHint={t(ack !== null ? 'acks.openHint' : coming !== null ? 'coming.openHint' : 'leave.openHint')}
               onPress={() => router.push(target)}
             >
               {words}

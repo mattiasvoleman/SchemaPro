@@ -25,14 +25,15 @@ export function DailyDigestCard() {
   // Nothing until the school's answer is here: a box that shows "off" for a school that has it on would be saved as off. Nor from a gateway that does not
   // answer the setting yet (the web may be deployed first).
   if (typeof settings.data?.dailyDigest !== "boolean") return null;
-  const { weeklyLimit, dailyDigest } = settings.data;
+  const { dailyDigest } = settings.data;
   const value = ticked ?? dailyDigest;
 
   const submit = async (event: React.FormEvent) => {
     event.preventDefault();
     if (!decides || value === dailyDigest || save.isPending) return;
     try {
-      await save.mutateAsync({ weeklyLimit, dailyDigest: value });
+      // Its own field alone: a weekly limit another has just changed is left as it is.
+      await save.mutateAsync({ dailyDigest: value });
       setTicked(null);
       toast.success(t("digestSaved"));
     } catch (error) {

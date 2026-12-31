@@ -294,6 +294,7 @@ export const sv = {
     showWhole: 'Visa hela texten',
     showLess: 'Visa mindre',
     update: 'Uppdatera appen för att se allt.',
+    openHint: 'Öppnar Kommande i schemat',
   },
   notifications: {
     title: 'Notiser',

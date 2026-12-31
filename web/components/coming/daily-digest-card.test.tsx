@@ -7,7 +7,7 @@ import sv from "@/messages/sv.json";
 import { api } from "@/lib/api";
 import { DailyDigestCard } from "./daily-digest-card";
 
-/** The school's daily summary: the box shows what the school has, and saving keeps the weekly limit as it is. */
+/** The school's daily summary: the box shows what the school has, and saving sends the summary alone, so that the weekly limit is left as it is. */
 
 vi.mock("@/lib/api", async (importOriginal) => {
   const actual = await importOriginal<typeof import("@/lib/api")>();
@@ -39,14 +39,14 @@ beforeEach(() => {
 });
 
 describe("the daily summary", () => {
-  it("is turned on by ticking and saving, with the weekly limit kept", async () => {
+  it("is turned on by ticking and saving, and sends nothing else", async () => {
     const user = userEvent.setup();
     renderCard();
     expect(await box()).not.toBeChecked();
     expect(screen.getByRole("button", { name: "Spara" })).toBeDisabled();
     await user.click(await box());
     await user.click(screen.getByRole("button", { name: "Spara" }));
-    expect(put).toHaveBeenCalledWith("/api/v1/coming/settings", { weeklyLimit: 3, dailyDigest: true });
+    expect(put).toHaveBeenCalledWith("/api/v1/coming/settings", { dailyDigest: true });
     expect(get).toHaveBeenCalledWith("/api/v1/coming/settings");
   });
 
@@ -57,7 +57,20 @@ describe("the daily summary", () => {
     expect(await box()).toBeChecked();
     await user.click(await box());
     await user.click(screen.getByRole("button", { name: "Spara" }));
-    expect(put).toHaveBeenCalledWith("/api/v1/coming/settings", { weeklyLimit: null, dailyDigest: false });
+    expect(put).toHaveBeenCalledWith("/api/v1/coming/settings", { dailyDigest: false });
+  });
+
+  it("leaves a weekly limit that another changes between the read and the save", async () => {
+    // The school's row as the gateway keeps it: what a PUT leaves out stays.
+    let school = { weeklyLimit: 3, dailyDigest: false };
+    get.mockImplementation(async () => ({ ...school }));
+    put.mockImplementation(async (_url: string, sent: Partial<typeof school>) => (school = { ...school, ...sent }));
+    const user = userEvent.setup();
+    renderCard();
+    await user.click(await box());
+    school = { ...school, weeklyLimit: 5 };
+    await user.click(screen.getByRole("button", { name: "Spara" }));
+    expect(school).toEqual({ weeklyLimit: 5, dailyDigest: true });
   });
 
   it("shows nothing until the school's answer is here: a box that says off would be saved as off", () => {

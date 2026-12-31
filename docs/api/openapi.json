@@ -42810,10 +42810,7 @@
           "dailyDigest": {
             "type": "boolean"
           }
-        },
-        "required": [
-          "weeklyLimit"
-        ]
+        }
       },
       "PutLessonLogDto": {
         "type": "object",
