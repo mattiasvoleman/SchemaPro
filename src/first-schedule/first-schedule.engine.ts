@@ -65,16 +65,29 @@ function unitsOf(pieces: readonly EnginePiece[]): EnginePiece[][] {
   return [...units.values()];
 }
 
-/** The pieces a class at a time, so that a run stopped part way leaves whole classes laid, in parts of at most `max` with no block's card split. */
+/**
+ * The pieces in whole classes, so that a run stopped part way leaves whole classes laid, in parts of at most `max`. Only a class of more than that is split. A block's card is
+ * never split: it goes with the first of its classes.
+ */
 export function chunksOf(pieces: readonly EnginePiece[], max: number = ENGINE_CHUNK): EnginePiece[][] {
   const inOrder = [...pieces].sort(
     (a, b) => a.studentGroupId.localeCompare(b.studentGroupId) || a.postId.localeCompare(b.postId) || a.dayOfWeek - b.dayOfWeek || a.startMinutes - b.startMinutes,
   );
-  const chunks: EnginePiece[][] = [];
+  const classes = new Map<string, EnginePiece[][]>();
   for (const unit of unitsOf(inOrder)) {
-    const last = chunks.at(-1);
-    if (last !== undefined && last.length + unit.length <= max) last.push(...unit);
-    else chunks.push([...unit]);
+    const units = classes.get(unit[0]!.studentGroupId);
+    if (units) units.push(unit);
+    else classes.set(unit[0]!.studentGroupId, [unit]);
+  }
+  const chunks: EnginePiece[][] = [];
+  for (const units of classes.values()) {
+    const size = units.reduce((sum, unit) => sum + unit.length, 0);
+    // A class that would fit in a part of its own, and does not fit in what is left of this one, begins the next.
+    if (chunks.length === 0 || (size <= max && chunks.at(-1)!.length + size > max)) chunks.push([]);
+    for (const unit of units) {
+      if (chunks.at(-1)!.length > 0 && chunks.at(-1)!.length + unit.length > max) chunks.push([]);
+      chunks.at(-1)!.push(...unit);
+    }
   }
   return chunks;
 }

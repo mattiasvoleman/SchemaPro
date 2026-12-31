@@ -69,9 +69,13 @@ const keys = (part: readonly EnginePiece[]) => part.map((piece) => piece.key);
 const card = (startMinutes: number) => [...pieces(1, 'x', { blockId: 'B', startMinutes }), ...pieces(1, 'y', { blockId: 'B', startMinutes })];
 
 describe('chunksOf', () => {
-  it('lays a class at a time, in parts of at most what one Ta in lays', () => {
-    const chunks = chunksOf([...pieces(3, 'b'), ...pieces(3, 'a')], 4);
-    expect(chunks.map(keys)).toEqual([['a|0', 'a|1', 'a|2', 'b|0'], ['b|1', 'b|2']]);
+  it('lays whole classes, in parts of at most what one Ta in lays', () => {
+    expect(chunksOf([...pieces(3, 'b'), ...pieces(3, 'a')], 4).map(keys)).toEqual([['a|0', 'a|1', 'a|2'], ['b|0', 'b|1', 'b|2']]);
+    expect(chunksOf([...pieces(2, 'c'), ...pieces(2, 'b'), ...pieces(2, 'a')], 4).map(keys)).toEqual([['a|0', 'a|1', 'b|0', 'b|1'], ['c|0', 'c|1']]);
+  });
+
+  it('splits only a class of more than a part holds, and puts what follows it where there is room', () => {
+    expect(chunksOf([...pieces(5, 'a'), ...pieces(1, 'b')], 2).map(keys)).toEqual([['a|0', 'a|1'], ['a|2', 'a|3'], ['a|4', 'b|0']]);
     expect(chunksOf(pieces(ENGINE_CHUNK + 1, 'a')).map((chunk) => chunk.length)).toEqual([ENGINE_CHUNK, 1]);
     expect(chunksOf([])).toEqual([]);
   });
