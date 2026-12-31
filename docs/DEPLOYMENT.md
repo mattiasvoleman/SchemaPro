@@ -99,9 +99,10 @@ All in the Supabase dashboard:
    the default one is used up by whoever opens it first, which a mail scanner
    that follows links does before the person. It also works on any device,
    where a reset asked for on the web works with the default template only in
-   the browser that asked. Such a link names no address, so the page says
-   whose password it is at the first press and changes it at the second, as it
-   also does wherever somebody else is signed in. In *Invite user*:
+   the browser that asked. Such a link names no address, so unless its person is
+   the one already signed in, the page says whose password it is at the first
+   press and changes it at the second. It does the same, whatever the link,
+   wherever somebody else is signed in. In *Invite user*:
 
    ```html
    <a href="{{ .RedirectTo }}?token_hash={{ .TokenHash }}&type=invite">Choose your password</a>

@@ -65,11 +65,13 @@ function forgetWhoWasHere(before: string | null, now: string): void {
 }
 
 /** Trading a `code` signed this browser in as its person: the one who was here stays signed in until the password is changed. */
-async function putBack(browser: BrowserClient, previous: Session | null, now: string): Promise<void> {
-  if (!previous || previous.user.id === now) return;
+async function putBack(browser: BrowserClient, previous: Session | null, now: string): Promise<Session | null> {
+  if (!previous || previous.user.id === now) return previous;
   const { error } = await browser.auth.setSession({ access_token: previous.access_token, refresh_token: previous.refresh_token });
-  // The browser stayed the link's person's: what the one before left is not theirs.
-  if (error) forgetWhoWasHere(previous.user.id, now);
+  if (!error) return previous;
+  // The browser stayed the link's person's: nobody else is signed in, and what the one before left is not theirs.
+  forgetWhoWasHere(previous.user.id, now);
+  return null;
 }
 
 /** Signs this browser in as the person whose password was just chosen. */
@@ -101,10 +103,12 @@ async function signIn(browser: BrowserClient, linkClient: LinkClient, before: st
  * where nobody was, the browser stays signed in as the link's person. A link
  * that does not hold changes nothing, also where somebody is signed in.
  *
- * Where somebody else is signed in here, and where the link names no address
- * that can be shown before it is redeemed, the first press redeems it and says
- * whose password it is; the second changes it. Whoever was signed in stays so
- * until the password has been changed.
+ * Where somebody other than the link's person is signed in here, the first
+ * press redeems the link and says whose password it is; the second changes it.
+ * So too for a `token_hash` link, and for one after the # that names no address,
+ * unless its person is the one signed in: nothing before the press has said
+ * whose it is, and it may be anybody's. A `code` is one this browser asked for.
+ * Whoever was signed in stays so until the password has been changed.
  *
  * A link for staff at a school that requires the school account is refused by
  * the access-token hook, either before the browser gets here (the refusal is
@@ -196,7 +200,6 @@ export function UpdatePasswordForm({
   const save = async (password: string): Promise<Outcome> => {
     const browser = await loadClient();
     if (before.current === undefined) before.current = (await browser.auth.getSession()).data.session;
-    const wasHere = before.current?.user.id ?? null;
 
     let linkClient = redeemed.current;
     if (!linkClient) {
@@ -212,7 +215,7 @@ export function UpdatePasswordForm({
           return notReached(failure) ? "linkSpent" : redeemProblem(failure);
         }
         held = current.current = { kind: "session", accessToken: data.session.access_token, refreshToken: data.session.refresh_token, email: null };
-        await putBack(browser, before.current, data.session.user.id);
+        before.current = await putBack(browser, before.current, data.session.user.id);
       }
       linkClient = await loadLinkClient();
       const { data, error } =
@@ -227,10 +230,13 @@ export function UpdatePasswordForm({
     }
 
     const person = (await linkClient.auth.getSession()).data.session?.user;
-    const other = person && wasHere !== null && wasHere !== person.id ? (before.current?.user.email ?? "") : null;
-    const unnamed = !(link?.kind === "session" && link.email !== null);
-    if ((other !== null || unnamed) && !asked.current) {
-      asked.current = { email: person?.email ?? "", other };
+    // Without an address there is nothing to say whose password it is.
+    if (!person?.email) return "linkOld";
+    const here = before.current?.user;
+    const other = here && here.id !== person.id ? (here.email ?? "") : null;
+    const unnamed = link?.kind === "tokenHash" || (link?.kind === "session" && link.email === null);
+    if ((other !== null || (unnamed && here?.id !== person.id)) && !asked.current) {
+      asked.current = { email: person.email, other };
       return "asked";
     }
 
@@ -241,7 +247,7 @@ export function UpdatePasswordForm({
       unanswered.current ||= problem === "notReached";
       return problem;
     }
-    return (await signIn(browser, linkClient, wasHere)) ? "signedIn" : "savedOnly";
+    return (await signIn(browser, linkClient, here?.id ?? null)) ? "signedIn" : "savedOnly";
   };
 
   const handleSubmit = async (event: React.FormEvent<HTMLFormElement>) => {

@@ -69,6 +69,8 @@ const auth = {
   sessionGone: false,
   /** The next change is made, and its answer is lost on the way back. */
   loseAnswer: false,
+  /** The next link is redeemed with an answer that carries no session. */
+  noSession: false,
   /** GET /user stops answering once a password has been changed: the hand-over to the browser then fails. */
   dropAfterChange: false,
 };
@@ -104,7 +106,7 @@ async function standIn(input: RequestInfo | URL, init?: RequestInit): Promise<Re
     if (body.token_hash === "school-account") return schoolAccountOnly();
     if (!body.token_hash?.startsWith("good-") || auth.spent.has(body.token_hash)) return refusal(403, "otp_expired", "Email link is invalid or has expired");
     auth.spent.add(body.token_hash);
-    return answer(200, session(LINKED));
+    return answer(200, auth.noSession ? userOf(LINKED) : session(LINKED));
   }
   if (route === "/token:pkce") {
     if (body.auth_code === "school-account") return schoolAccountOnly();
@@ -227,23 +229,19 @@ const fragmentOf = (tokens: { access_token: string; refresh_token: string }, typ
 const LINKS = [
   {
     name: "a standard template's link, the session after the #",
-    named: true,
-    signedInByAsking: null,
+    asksWithNobodyHere: false,
     good: async () => fragmentOf(session(LINKED)),
     bad: async () => fragmentOf({ access_token: accessToken(LINKED), refresh_token: "never-issued" }),
   },
   {
     name: "a template that links to the page with a token_hash",
-    named: false,
-    signedInByAsking: null,
+    asksWithNobodyHere: true,
     good: async () => "?token_hash=good-invite&type=invite",
     bad: async () => "?token_hash=used-up&type=recovery",
   },
   {
     name: "a reset asked for in this browser, with a code",
-    named: false,
-    // Trading the code is a sign-in of this browser's own client, and nobody was there to put back.
-    signedInByAsking: LINKED.id,
+    asksWithNobodyHere: false,
     good: async () => {
       await (await browserClient()).auth.resetPasswordForEmail(LINKED.email);
       return "?code=good-code";
@@ -267,6 +265,7 @@ beforeEach(() => {
   auth.weakReasons = ["pwned"];
   auth.sessionGone = false;
   auth.loseAnswer = false;
+  auth.noSession = false;
   auth.passwords.clear();
   auth.dropAfterChange = false;
   pages.load.mockReset();
@@ -277,7 +276,7 @@ beforeEach(() => {
 
 afterEach(() => vi.unstubAllGlobals());
 
-describe.each(LINKS)("$name", ({ good, bad, named, signedInByAsking }) => {
+describe.each(LINKS)("$name", ({ good, bad, asksWithNobodyHere }) => {
   it("is taken out of the address at once, and nothing is asked of Auth before the password is saved", async () => {
     const carried = await good();
     auth.calls.length = 0;
@@ -292,11 +291,11 @@ describe.each(LINKS)("$name", ({ good, bad, named, signedInByAsking }) => {
     open(await good());
 
     await save();
-    if (!named) {
+    if (asksWithNobodyHere) {
       // No address has been shown yet: it is now, and nothing is changed until the next press.
       expect(await screen.findByText(question())).toHaveFocus();
       expect(auth.changed).toEqual([]);
-      expect(await signedInNow()).toBe(signedInByAsking);
+      expect(await signedInNow()).toBe(null);
       await agree();
     }
 
@@ -539,7 +538,7 @@ describe("what the page says and does besides", () => {
     leaveThings();
     open("?token_hash=good-invite&type=recovery");
 
-    await saveAndAgree();
+    await save();
 
     await waitFor(() => expect(pages.load).toHaveBeenCalledWith("/sv"));
     expect(things()).toEqual({ crisis: "pupils", school: true });
@@ -568,15 +567,70 @@ describe("what the page says and does besides", () => {
     expect(things()).toEqual({ crisis: null, school: false });
   });
 
-  it("forgets the one before where they cannot be put back after a code", async () => {
+  it("forgets the one before where they cannot be put back after a code, and asks nothing about them", async () => {
     await codeWithOtherSignedIn();
     auth.answerOnce = { to: "GET /user", status: 500, code: "unexpected_failure" };
 
     await save();
 
-    expect(await screen.findByText(question(OTHER))).toBeInTheDocument();
+    await waitFor(() => expect(pages.load).toHaveBeenCalledWith("/sv"));
     expect(await signedInNow()).toBe(LINKED.id);
     expect(things()).toEqual({ crisis: null, school: false });
+    expect(auth.changed).toEqual([LINKED.id]);
+  });
+
+  /** A link after the # whose token names no address that can be shown. */
+  function fragmentWithoutAddress() {
+    const access_token = `${part({ alg: "HS256", typ: "JWT" })}.${part({ sub: LINKED.id, aud: "authenticated", exp: seconds() + 3600 })}.c2ln`;
+    auth.access.set(access_token, LINKED);
+    return fragmentOf({ access_token, refresh_token: session(LINKED).refresh_token });
+  }
+  const CARRIED = {
+    "a named # link": async () => fragmentOf(session(LINKED)),
+    "a # link without an address": async () => fragmentWithoutAddress(),
+    "a token_hash": async () => "?token_hash=good-invite&type=recovery",
+    "a code": async () => {
+      await (await browserClient()).auth.resetPasswordForEmail(LINKED.email);
+      return "?code=good-code";
+    },
+  };
+
+  it.each([
+    ["a named # link", "nobody", false],
+    ["a named # link", "its own person", false],
+    ["a named # link", "somebody else", true],
+    ["a # link without an address", "nobody", true],
+    ["a # link without an address", "its own person", false],
+    ["a # link without an address", "somebody else", true],
+    ["a token_hash", "nobody", true],
+    ["a token_hash", "its own person", false],
+    ["a token_hash", "somebody else", true],
+    ["a code", "nobody", false],
+    ["a code", "its own person", false],
+    ["a code", "somebody else", true],
+  ] as const)("with %s and %s signed in, asks before changing: %s", async (kind, who, asks) => {
+    if (who !== "nobody") await signInAs(who === "its own person" ? LINKED : OTHER);
+    open(await CARRIED[kind]());
+
+    await save();
+
+    if (asks) {
+      expect(await screen.findByText(question(who === "somebody else" ? OTHER : undefined))).toBeInTheDocument();
+      expect(auth.changed).toEqual([]);
+      await agree();
+    }
+    await waitFor(() => expect(pages.load).toHaveBeenCalledWith("/sv"));
+    expect(auth.changed).toEqual([LINKED.id]);
+  });
+
+  it("says the link no longer holds where redeeming it gives no session to name", async () => {
+    auth.noSession = true;
+    open("?token_hash=good-invite&type=recovery");
+
+    await save();
+
+    expect(await screen.findByRole("alert")).toHaveTextContent(labels.linkOld);
+    expect(screen.queryByText(/gäller \./)).not.toBeInTheDocument();
     expect(auth.changed).toEqual([]);
   });
 
