@@ -1,6 +1,7 @@
 /**
  * PUB_MOVED_CLASHES: the lines made of the pairs a moved pass is in. The statement that reads and groups the pairs is PUB_PARKED_CLASHES' own (parked-clashes.ts) with the moved rows as the rows asked
- * about; the statement, the reads of who shares pupils and the whole way through a publication are a probe's, against a database.
+ * about; the statement, the reads of who shares pupils and the whole way through a publication are
+ * scripts/test/probe-flyttade-krockar.ts's, against a database.
  */
 import type { PrismaClient } from '@prisma/client';
 import type { AuthenticatedUser } from '../auth/interfaces/authenticated-user.interface';

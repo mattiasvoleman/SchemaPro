@@ -674,6 +674,14 @@ jobs:
           DATABASE_URL: postgresql://app_authenticated:app_authenticated_local@localhost:5432/schemapro?schema=public&connection_limit=2
           PROBE_OWNER_URL: postgresql://postgres:postgres_local@localhost:5432/schemapro
         run: npx ts-node --transpile-only scripts/test/probe-parkerad-krock.ts
+      # Flyttade pass och kalendern (PUB_MOVED_CLASHES): a pass moved for its day stays where it was put, and what the grundschema lays on its time is a second row. The publication says it on the
+      # rows as it would leave them: the teacher (never a substitute), the room by its seats and the pupils, halves and teaching groups too; it stops in a school that stops on clashes. It drops its
+      # schools.
+      - name: Flyttade krockar probe
+        env:
+          DATABASE_URL: postgresql://app_authenticated:app_authenticated_local@localhost:5432/schemapro?schema=public&connection_limit=2
+          PROBE_OWNER_URL: postgresql://postgres:postgres_local@localhost:5432/schemapro
+        run: npx ts-node --transpile-only scripts/test/probe-flyttade-krockar.ts
 
       # A PASS THAT IS RELEASED follows its lesson (held-passes.ts): cancelled or with a vikarie it keeps the lesson's teachers, and taken back, reversed, undone or left by a deleted
       # vikarie it follows the lesson from them; somebody given for that day stays, a deleted person is taken out of what is kept, and a publication's closures and the day's apply keep them too.

@@ -277,15 +277,15 @@ describe('Lägg det som går (e2e)', () => {
       spies.push(write, version, update);
       // One lesson of the year is left parked, and the moved one's published rows now stand on its own, two Wednesdays.
       harness.tx['academicYear']!['findUnique']!.mockResolvedValue({ id: YEAR_ID, schoolId: SCHOOL_ID, gradeNumbering: 'NIOARIG', startDate: new Date('2026-08-01'), endDate: new Date('2027-06-30'), _count: { masterLessons: 1 } });
-      const row = (lesson: string, subjectName: string, parked: boolean) => ({ lesson, parked, startTime: '10:00', endTime: '10:45', subjectId: subjectName, subjectName, roomId: null, studentGroupId: GROUP_ID, groupName: '7A', extraGroupIds: [], extraGroupNames: [], teacherIds: [], studentIds: [] });
-      const none = { key: null, body: null, parkedKey: null, otherKey: null, roomKeys: null, weekday: null, dates: null };
+      const row = (lesson: string, subjectName: string, parked: boolean) => ({ lesson, parked, moved: false, startTime: '10:00', endTime: '10:45', subjectId: subjectName, subjectName, roomId: null, studentGroupId: GROUP_ID, groupName: '7A', extraGroupIds: [], extraGroupNames: [], teacherIds: [], studentIds: [] });
+      const none = { key: null, body: null, ownKey: null, otherKey: null, roomKeys: null, weekday: null, dates: null };
       const met = [
-        { ...none, parkedKey: 'parked', otherKey: 'moved', roomKeys: [], weekday: 3, dates: '2026-08-19 2026-08-26' },
+        { ...none, ownKey: 'parked', otherKey: 'moved', roomKeys: [], weekday: 3, dates: '2026-08-19 2026-08-26' },
         { ...none, key: 'parked', body: row('88888888-8888-4888-8888-888888888888', 'Idrott', true) },
         { ...none, key: 'moved', body: row('77777777-7777-4777-8777-777777777777', 'Ma', false) },
       ];
       const earlier = harness.tx.$queryRaw.getMockImplementation()!;
-      harness.tx.$queryRaw.mockImplementation(async (query: { strings?: readonly string[] }) => (/WITH parked AS/.test((query?.strings ?? []).join('?')) ? met : earlier(query)));
+      harness.tx.$queryRaw.mockImplementation(async (query: { strings?: readonly string[] }) => (/m\."isParked" AND c\.status/.test((query?.strings ?? []).join('?')) ? met : earlier(query)));
       harness.tx['masterLesson']!['findMany']!.mockResolvedValue([
         { id: '77777777-7777-4777-8777-777777777777', isLocked: false, isParked: false, fromPlacement: false, exemptFrom: [], startTime: new Date('1970-01-01T09:00:00Z'), endTime: new Date('1970-01-01T09:45:00Z') },
       ]);

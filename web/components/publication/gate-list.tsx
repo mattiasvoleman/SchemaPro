@@ -6,6 +6,9 @@
  * gateway orders them (settleGates). Each row says what was found and lists
  * up to twenty of the lessons, requirements or days it is about, by the
  * labels the gateway writes ("Matematik · 7B, mån 08:00" — never a pupil).
+ * A line about a class links to its week on the board; a line about a pass
+ * moved for its day (PUB_MOVED_CLASHES), which the board does not show, to that
+ * day in the Day planner.
  *
  * The severity is said in words beside the icon, not only in colour: a
  * stopping check and a warning differ in what the admin can do next.
@@ -40,6 +43,9 @@ const ICON_TONE: Record<GateSeverity, string> = {
 /** The board filtered to the group of an entry, in the year checked. */
 const weekOfGroup = (groupId: string, yearId: string | undefined): string => `/admin/timetable?view=resources&group=${encodeURIComponent(groupId)}${yearId ? `&year=${encodeURIComponent(yearId)}` : ""}`;
 
+/** The Day planner on the first day of a moved pass's line: the check's own lines only, other checks' `from` is a range's. */
+const dayOfMovedPass = (code: string, from: string | undefined): string | null => (code === "PUB_MOVED_CLASHES" && from ? `/admin/lessons?date=${encodeURIComponent(from)}` : null);
+
 export function GateList({ gates, yearId }: { gates: readonly GateItem[]; yearId?: string }) {
   const t = useTranslations("publishing");
   if (gates.length === 0) {
@@ -70,6 +76,15 @@ export function GateList({ gates, yearId }: { gates: readonly GateItem[]; yearId
                             {/* A new tab: the review stays where it is while the lesson is moved. */}
                             <Link className="underline underline-offset-2" href={weekOfGroup(item.groupId, yearId)} target="_blank" rel="noopener">
                               {t("gateOpenWeek")}
+                              <span className="sr-only"> {t("gateNewTab", { entry: item.label })}</span>
+                            </Link>
+                          </>
+                        ) : null}
+                        {dayOfMovedPass(gate.code, item.from) ? (
+                          <>
+                            {" "}
+                            <Link className="underline underline-offset-2" href={dayOfMovedPass(gate.code, item.from)!} target="_blank" rel="noopener">
+                              {t("gateOpenDay")}
                               <span className="sr-only"> {t("gateNewTab", { entry: item.label })}</span>
                             </Link>
                           </>
