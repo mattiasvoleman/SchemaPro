@@ -413,6 +413,38 @@ describe('the start of a part of a day', () => {
   });
 });
 
+describe('the end of a part of a day', () => {
+  const endClock = (tree: Tree): string => tree.root.findAllByType(TimeButton)[1]!.props.value as string;
+
+  it.each([
+    ['2026-10-14T06:32:00.000Z', '08:00', '12:00'],
+    ['2026-10-14T10:30:00.000Z', '10:30', '12:00'],
+    ['2026-10-14T13:07:00.000Z', '13:05', '14:05'],
+    ['2026-10-14T23:31:00.000Z', '23:30', '23:55'],
+  ])('asked for at %s, after a start at %s, is offered at %s', async (now, start, end) => {
+    jest.setSystemTime(new Date(now));
+    const tree = await render();
+    await press(pressable(tree, sv('absence.partDay')));
+    await press(pressable(tree, sv('absence.endsDuring')));
+    expect([startClock(tree), endClock(tree)]).toEqual([start, end]);
+    await press(pressable(tree, SEND));
+    expect(sendReport).toHaveBeenCalledWith(expect.objectContaining({ startTime: start, endTime: end }));
+  });
+
+  it('follows the start until it is chosen, and is noon where the last day is another', async () => {
+    const tree = await render();
+    await press(pressable(tree, sv('absence.partDay')));
+    await press(pressable(tree, sv('absence.endsDuring')));
+    await act(async () => tree.root.findAllByType(TimeButton)[0]!.props.onChange('14:00'));
+    expect(endClock(tree)).toBe('15:00');
+    await act(async () => tree.root.findAllByType(DateButton)[1]!.props.onChange('2026-10-15'));
+    expect(endClock(tree)).toBe('12:00');
+    await act(async () => tree.root.findAllByType(TimeButton)[1]!.props.onChange('16:00'));
+    await act(async () => tree.root.findAllByType(TimeButton)[0]!.props.onChange('17:00'));
+    expect(endClock(tree)).toBe('16:00');
+  });
+});
+
 describe('a read that does not get through', () => {
   it('is said after a pull, and leaves the form and what it says', async () => {
     jest.replaceProperty(Platform, 'OS', 'ios');

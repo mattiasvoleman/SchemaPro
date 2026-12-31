@@ -66,6 +66,14 @@ const two = (value: number): string => String(value).padStart(2, '0');
 /** Where a part of a day starts when nothing says otherwise. */
 const MORNING = '08:00';
 
+/** Where it ends: noon, or an hour after a start too late for that, and never past the clock's last step of the day. */
+function defaultEnd(start: string | null): string {
+  if (start === null) return '12:00';
+  const hour = Number(start.slice(0, 2)) + 1;
+  const later = hour > 23 ? '23:55' : `${two(hour)}:${start.slice(3, 5)}`;
+  return later > '12:00' ? later : '12:00';
+}
+
 /** How a read went: a newer one that took over says for itself. */
 type Read = 'read' | 'failed' | 'superseded';
 
@@ -118,7 +126,8 @@ export function OwnAbsenceScreen(): React.JSX.Element {
   const [startPick, setStartPick] = useState<string | null | undefined>(undefined);
   /** The clock when a start was last asked for. */
   const [askedAt, setAskedAt] = useState(MORNING);
-  const [endTime, setEndTime] = useState<string | null>(null);
+  // Null: no end, it is absent to the last day's end. Undefined: an end is asked for and none chosen: see `endTime` below.
+  const [endPick, setEndPick] = useState<string | null | undefined>(null);
   // Undefined until chosen: the school's "Sjukdom". Null: "Ange inte".
   const [reasonPick, setReasonPick] = useState<string | null | undefined>(undefined);
 
@@ -221,6 +230,8 @@ export function OwnAbsenceScreen(): React.JSX.Element {
   const to = toPick !== null && toPick > from ? toPick : from;
   // A part of today begins now for somebody who goes home during the day; any other in the morning.
   const startTime = startPick !== undefined ? startPick : from === today && askedAt > MORNING ? askedAt : MORNING;
+  // An end nobody has chosen follows the start, on the day they share.
+  const endTime = endPick !== undefined ? endPick : defaultEnd(from === to ? startTime : null);
   const offered = offeredReasons(reasons);
   const reasonId = reasonPick === undefined ? preselectedReason(reasons) : reasonPick;
 
@@ -405,13 +416,13 @@ export function OwnAbsenceScreen(): React.JSX.Element {
                 <View>
                   <View style={styles.chipRow}>
                     {chip('start', t('absence.startsDuring'), startTime !== null, () => (startTime === null ? askForStart() : setStartPick(null)))}
-                    {chip('end', t('absence.endsDuring'), endTime !== null, () => setEndTime(endTime === null ? '12:00' : null))}
+                    {chip('end', t('absence.endsDuring'), endTime !== null, () => setEndPick(endTime === null ? undefined : null))}
                   </View>
                   {startTime !== null ? (
                     <TimeButton label={t(from === to ? 'absence.startTime' : 'absence.startTimeFirst')} value={startTime} onChange={setStartPick} />
                   ) : null}
                   {endTime !== null ? (
-                    <TimeButton label={t(from === to ? 'absence.endTime' : 'absence.endTimeLast')} value={endTime} onChange={setEndTime} />
+                    <TimeButton label={t(from === to ? 'absence.endTime' : 'absence.endTimeLast')} value={endTime} onChange={setEndPick} />
                   ) : null}
                 </View>
               ) : null}
