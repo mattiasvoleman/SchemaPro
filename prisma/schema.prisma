@@ -401,6 +401,7 @@ model School {
   publishedLessons        PublishedLesson[]
   publishedLunchSittings  PublishedLunchSitting[]
   comingTasks             ComingTask[]
+  comingTaskSettings      ComingTaskSettings?
 
   @@map("Schools")
 }
@@ -3312,6 +3313,7 @@ model ComingTaskSettings {
   weeklyLimit Int?     @default(3)
   createdAt   DateTime @default(now()) @db.Timestamptz(6)
   updatedAt   DateTime @default(now()) @updatedAt @db.Timestamptz(6)
+  school      School   @relation(fields: [schoolId], references: [id], onDelete: Cascade)
 
   @@map("ComingTaskSettings")
 }

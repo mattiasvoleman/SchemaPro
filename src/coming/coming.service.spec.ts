@@ -5,6 +5,7 @@ import {
   COMING_DELETE_TOO_LATE,
   COMING_RANGE_INVALID,
   COMING_TASK_NOT_YOURS,
+  COMING_TASK_STALE,
 } from '../common/problems';
 import type { PrismaService } from '../database/prisma.service';
 import { ComingService } from './coming.service';
@@ -108,6 +109,23 @@ describe('ComingService', () => {
       else await expect(answer).rejects.toMatchObject({ response: { code: COMING_DELETE_TOO_LATE } });
       expect(tx.comingTask.delete).toHaveBeenCalledTimes(removed ? 1 : 0);
     });
+  });
+
+  it('refuses a change to a task someone else changed since the form read it', async () => {
+    await expect(service.update(TASK, { title: 'Ny', basis: '2026-10-21T06:00:00.000Z' } as never, admin)).rejects.toMatchObject({
+      response: { code: COMING_TASK_STALE },
+    });
+    expect(tx.comingTask.update).not.toHaveBeenCalled();
+    await service.update(TASK, { title: 'Ny', basis: '2026-10-21T07:00:00.000Z' } as never, admin);
+    expect(tx.comingTask.update).toHaveBeenCalledTimes(1);
+  });
+
+  it('marks a task editable for an administrator who writes DRIFT, and not for a läsare, whom the database is asked about', async () => {
+    teaches = false;
+    tx.comingTask.findMany.mockResolvedValue([{ ...row(), subject: { name: 'Matematik', color: null }, studentGroup: { name: '7A' } }]);
+    const reader = testUser({ adminProfile: 'LASARE' as never, channel: 'WEB' });
+    await expect(service.list({} as never, reader)).resolves.toMatchObject({ items: [{ id: TASK, mayEdit: false }] });
+    await expect(service.list({} as never, admin)).resolves.toMatchObject({ items: [{ id: TASK, mayEdit: true }] });
   });
 
   it('refuses a teacher the database does not give the group and subject to', async () => {

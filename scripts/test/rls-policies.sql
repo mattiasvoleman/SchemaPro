@@ -73102,9 +73102,13 @@ ROLLBACK;
 --   * a guardian reads through a child who is not of age, and nothing through
 --     a child of age alone. Beside a minor in the same class the rows are
 --     there for the minor: the gateway lists them for that child only;
---   * the klasslärare, the post's teacher and a teacher of a coming lesson
---     write (also of a class that shares the lesson); a teacher without it,
---     the substitute, and one whose lessons are all past do not;
+--   * the klasslärare, the post's teacher, co-teacher and share, and a teacher
+--     of a lesson today or later write (also of a class that shares the
+--     lesson); a teacher without it, the substitute, the invigilator of an
+--     activity's replacement lesson and one whose lessons are all past do not;
+--   * createdById stays the first writer's, whatever another one sends;
+--   * app.coming_exams shows a laid exam only while its booking is approved,
+--     its activity stands and its batch is not reversed;
 --   * an administrator who does not write DRIFT, and another school, are
 --     refused; a removed writer leaves the two columns empty, unstamped.
 -- ---------------------------------------------------------------------------
@@ -73149,6 +73153,15 @@ DECLARE
   half uuid;
   repl uuid;
   post jsonb; plain jsonb; klass jsonb; vik jsonb; successor jsonb; ended jsonb; shared jsonb; gone jsonb;
+  co jsonb; sharer jsonb; on_today jsonb; invigilator jsonb;
+  l_today uuid;
+  l_repl uuid;
+  room uuid;
+  batch uuid;
+  activity uuid;
+  exam uuid;
+  booking uuid;
+  first_writer uuid;
   minor jsonb; adult jsonb; moved jsonb; halved jsonb; replaced jsonb;
   guardian jsonb; of_age_only jsonb;
   l uuid;
@@ -73175,6 +73188,10 @@ BEGIN
   ended := pg_temp.k630_user(s, 'ended', 'TEACHER');
   shared := pg_temp.k630_user(s, 'shared', 'TEACHER');
   gone := pg_temp.k630_user(s, 'gone', 'TEACHER');
+  co := pg_temp.k630_user(s, 'co', 'TEACHER');
+  sharer := pg_temp.k630_user(s, 'sharer', 'TEACHER');
+  on_today := pg_temp.k630_user(s, 'today', 'TEACHER');
+  invigilator := pg_temp.k630_user(s, 'invigilator', 'TEACHER');
   minor := pg_temp.k630_user(s, 'minor', 'STUDENT', a);
   adult := pg_temp.k630_user(s, 'adult', 'STUDENT', a);
   moved := pg_temp.k630_user(s, 'moved', 'STUDENT', a);
@@ -73191,8 +73208,10 @@ BEGIN
          (s, (of_age_only ->> 'id')::uuid, (adult ->> 'id')::uuid);
   INSERT INTO "PupilAdultDates" ("userId", "schoolId", "adultFrom") VALUES ((adult ->> 'id')::uuid, s, DATE '2020-01-01');
 
-  INSERT INTO "TeachingRequirements" ("schoolId", "academicYearId", "subjectId", "studentGroupId", "teacherId", "lessonsPerWeek", "minutesPerLesson", "updatedAt")
-  VALUES (s, y, subj, a, (post ->> 'id')::uuid, 2, 60, now());
+  INSERT INTO "TeachingRequirements" ("schoolId", "academicYearId", "subjectId", "studentGroupId", "teacherId", "coTeacherId", "lessonsPerWeek", "minutesPerLesson", "updatedAt")
+  VALUES (s, y, subj, a, (post ->> 'id')::uuid, (co ->> 'id')::uuid, 2, 60, now());
+  INSERT INTO "TeachingRequirementShares" ("schoolId", "requirementId", "teacherId", lessons, minutes, "updatedAt")
+  SELECT s, r.id, (sharer ->> 'id')::uuid, 1, 60, now() FROM "TeachingRequirements" r WHERE r."schoolId" = s AND r."studentGroupId" = a AND r."subjectId" = subj;
   INSERT INTO "ClassTeacherAppointments" ("schoolId", "academicYearId", "studentGroupId", "userId")
   VALUES (s, y, a, (klass ->> 'id')::uuid), (s, y, b, (gone ->> 'id')::uuid);
   -- A coming lesson of A (the successor, and a vikarie beside), a past one (who has stopped), and one of B that A shares.
@@ -73206,6 +73225,18 @@ BEGIN
   INSERT INTO "CalendarLessonTeachers" ("schoolId", "calendarLessonId", "teacherId", role)
   VALUES (s, l, (successor ->> 'id')::uuid, 'LEAD'), (s, l, (vik ->> 'id')::uuid, 'SUBSTITUTE'),
          (s, l_past, (ended ->> 'id')::uuid, 'LEAD'), (s, l_shared, (shared ->> 'id')::uuid, 'LEAD');
+  -- A lesson of today, and an activity's replacement lesson of A in the same subject, watched by someone who teaches nothing else.
+  INSERT INTO "CalendarLessons" ("schoolId", "subjectId", "studentGroupId", date, "startsAt", "endsAt", "updatedAt")
+  VALUES (s, subj, a, app.school_today(), (app.school_today() + TIME '23:00') AT TIME ZONE 'Europe/Stockholm',
+          (app.school_today() + TIME '23:30') AT TIME ZONE 'Europe/Stockholm', now()) RETURNING id INTO l_today;
+  INSERT INTO "CancellationBatches" ("schoolId", "academicYearId", name, cause, "fromDate", "toDate", scope)
+  VALUES (s, y, 'k630 vakt', 'EVENT', DATE '2071-09-10', DATE '2071-09-10', 'SCHOOL') RETURNING id INTO batch;
+  INSERT INTO "ScheduleActivities" ("schoolId", "academicYearId", "batchId", "replacementSubjectId") VALUES (s, y, batch, subj) RETURNING id INTO activity;
+  INSERT INTO "CalendarLessons" ("schoolId", "subjectId", "studentGroupId", date, "startsAt", "endsAt", "updatedAt")
+  VALUES (s, subj, a, DATE '2071-09-10', '2071-09-10T08:00:00Z', '2071-09-10T09:00:00Z', now()) RETURNING id INTO l_repl;
+  INSERT INTO "ScheduleActivityLessons" ("activityId", "calendarLessonId", "studentGroupId", date, "schoolId") VALUES (activity, l_repl, a, DATE '2071-09-10', s);
+  INSERT INTO "CalendarLessonTeachers" ("schoolId", "calendarLessonId", "teacherId", role)
+  VALUES (s, l_today, (on_today ->> 'id')::uuid, 'LEAD'), (s, l_repl, (invigilator ->> 'id')::uuid, 'LEAD');
 
   PERFORM pg_temp.vo_case('630 the administrator writes of A', pg_temp.k630_task(s, y, a, subj, 'k630 A'), 'ok');
   PERFORM pg_temp.vo_case('630 of another subject', pg_temp.k630_task(s, y, a, other_subj, 'k630 A bild'), 'ok');
@@ -73247,6 +73278,10 @@ BEGIN
       ('a teacher without it', plain ->> 'sub', a, subj, '42501 rls'),
       ('the substitute', vik ->> 'sub', a, subj, '42501 rls'),
       ('the one with the coming lesson', successor ->> 'sub', a, subj, 'ok'),
+      ('the post''s co-teacher', co ->> 'sub', a, subj, 'ok'),
+      ('a teacher with a share of the post', sharer ->> 'sub', a, subj, 'ok'),
+      ('the one with a lesson today', on_today ->> 'sub', a, subj, 'ok'),
+      ('the invigilator of a replacement lesson, in its subject', invigilator ->> 'sub', a, subj, '42501 rls'),
       ('the one whose lessons are past', ended ->> 'sub', a, subj, '42501 rls'),
       ('a shared lesson, its own class', shared ->> 'sub', b, subj, 'ok'),
       ('a shared lesson, the other class', shared ->> 'sub', a, subj, 'ok'),
@@ -73274,6 +73309,15 @@ BEGIN
   PERFORM pg_temp.vo_as(minor ->> 'sub');
   PERFORM pg_temp.vo_expect('630 a pupil''s UPDATE reaches no row', pg_temp.vo_did('UPDATE "ComingTasks" SET title = ''k630 x'' WHERE title = ''k630 A'''), '0');
   PERFORM pg_temp.vo_expect('630 the pupils behind the policies are asked by nobody', pg_temp.vo_val('SELECT app.current_coming_pupil_ids()::text'), 'E:42501');
+
+  -- The first writer stays: the post's teacher sends their own id over the administrator's.
+  PERFORM pg_temp.vo_as(full_admin);
+  SELECT "createdById" INTO first_writer FROM "ComingTasks" WHERE title = 'k630 A';
+  PERFORM pg_temp.vo_as(post ->> 'sub');
+  PERFORM pg_temp.vo_expect('630 an UPDATE that names another first writer goes through',
+    pg_temp.vo_did(format('UPDATE "ComingTasks" SET "createdById" = %L WHERE title = ''k630 A''', post ->> 'id')), '1');
+  PERFORM pg_temp.vo_expect('630 and the first writer stays',
+    (SELECT ("createdById" = first_writer)::text FROM "ComingTasks" WHERE title = 'k630 A'), 'true');
 
   -- What a row may hold.
   PERFORM pg_temp.vo_as(full_admin);
@@ -73305,6 +73349,37 @@ BEGIN
   PERFORM pg_temp.vo_expect('630 and changes nothing', pg_temp.vo_did(format('UPDATE "ComingTaskSettings" SET "weeklyLimit" = 4 WHERE "schoolId" = %L', s)), '0');
   PERFORM pg_temp.vo_as(minor ->> 'sub');
   PERFORM pg_temp.vo_expect('630 a pupil reads none', (SELECT count(*)::text FROM "ComingTaskSettings"), '0');
+
+  -- A laid exam is shown while it stands: four exams of A, three of them with one thing taken from them.
+  PERFORM pg_temp.vo_as(full_admin);
+  SELECT id INTO room FROM "Rooms" WHERE "schoolId" = s AND name = 'Roller 1';
+  FOR who IN
+    SELECT * FROM (VALUES
+      ('lagt', 'APPROVED', false, false, DATE '2071-09-21'),
+      ('obekraftad', 'PENDING', false, false, DATE '2071-09-22'),
+      ('borttagen', 'APPROVED', true, false, DATE '2071-09-23'),
+      ('atertagen', 'APPROVED', false, true, DATE '2071-09-24')
+    ) AS r(label, status, removed, reversed, day)
+  LOOP
+    INSERT INTO "CancellationBatches" ("schoolId", "academicYearId", name, cause, "fromDate", "toDate", scope, "reversedAt")
+    VALUES (s, y, 'k630 ' || who.label, 'EVENT', who.day, who.day, 'SCHOOL', CASE WHEN who.reversed THEN now() END) RETURNING id INTO batch;
+    INSERT INTO "ScheduleActivities" ("schoolId", "academicYearId", "batchId", "replacementSubjectId", "removedAt")
+    VALUES (s, y, batch, subj, CASE WHEN who.removed THEN now() END) RETURNING id INTO activity;
+    INSERT INTO "Exams" ("schoolId", "academicYearId", "subjectId", name, "lengthMinutes", writers, "windowKind", "windowFrom", "windowTo", "activityId")
+    VALUES (s, y, subj, 'k630 ' || who.label, 60, 1, 'WEEK', who.day, who.day, activity) RETURNING id INTO exam;
+    INSERT INTO "ExamGroups" ("examId", "studentGroupId", "schoolId") VALUES (exam, a, s);
+    INSERT INTO "RoomBookings" ("schoolId", "roomId", "bookedById", title, "startsAt", "endsAt", status, "updatedAt")
+    VALUES (s, room, app.current_user_id(), 'k630', (who.day + TIME '09:00') AT TIME ZONE 'Europe/Stockholm',
+            (who.day + TIME '10:00') AT TIME ZONE 'Europe/Stockholm', who.status::"RoomBookingStatus", now()) RETURNING id INTO booking;
+    INSERT INTO "ExamSittings" ("examId", "roomId", "schoolId", writers, "bookingId") VALUES (exam, room, s, 1, booking);
+  END LOOP;
+  FOR who IN
+    SELECT * FROM (VALUES ('a teacher', plain ->> 'sub'), ('a pupil of the class', minor ->> 'sub')) AS r(label, sub)
+  LOOP
+    PERFORM pg_temp.vo_as(who.sub);
+    PERFORM pg_temp.vo_expect('630 the laid exams ' || who.label || ' is shown',
+      (SELECT coalesce(string_agg(replace(e.name, 'k630 ', ''), ',' ORDER BY e.name), '-') FROM app.coming_exams(DATE '2071-09-01', DATE '2071-09-30') e), 'lagt');
+  END LOOP;
 
   RAISE NOTICE 'ut 630: % checks', current_setting('vo.checks');
 END $$;

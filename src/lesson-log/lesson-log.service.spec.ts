@@ -242,6 +242,24 @@ describe('LessonLogService', () => {
       expect(tx.lessonLog.update).not.toHaveBeenCalled();
     });
 
+    it('keeps the saved date of a lesson moved past it, sent back with a changed topic, and judges a new one', async () => {
+      const due = new Date('2030-01-15T00:00:00.000Z');
+      tx.calendarLesson.findUnique.mockResolvedValue({ id: LESSON, date: new Date('2030-01-20T00:00:00.000Z') });
+      tx.lessonLog.findUnique.mockResolvedValue({ id: 'log', updatedAt: EDITED, homeworkDueDate: due });
+      tx.lessonLog.update.mockResolvedValue({ topic: 'ny', homework: 'Läs', homeworkDueDate: due, updatedAt: EDITED, writtenBy: null });
+      await service.putLog(LESSON, { topic: 'ny', homework: 'Läs', homeworkDueDate: '2030-01-15' }, teacher);
+      expect(tx.lessonLog.update).toHaveBeenLastCalledWith({
+        where: { id: 'log' },
+        data: { topic: 'ny', homework: 'Läs', homeworkDueDate: due },
+        select: expect.any(Object),
+      });
+      tx.lessonLog.update.mockClear();
+      await expect(service.putLog(LESSON, { homework: 'Läs', homeworkDueDate: '2030-01-16' }, teacher)).rejects.toMatchObject({
+        response: { code: 'LESSON_LOG_DUE_BEFORE_LESSON', params: { date: '2030-01-20' } },
+      });
+      expect(tx.lessonLog.update).not.toHaveBeenCalled();
+    });
+
     it('removes it when both fields are empty, and writes nothing when there was none', async () => {
       tx.lessonLog.findUnique.mockResolvedValue({ id: 'log', updatedAt: EDITED });
       await expect(service.putLog(LESSON, { topic: '   ', homework: null }, teacher)).resolves.toEqual({ log: null });

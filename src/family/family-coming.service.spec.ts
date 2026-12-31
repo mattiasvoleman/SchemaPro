@@ -93,4 +93,68 @@ describe('FamilyComingService', () => {
       response: { code: COMING_RANGE_INVALID },
     });
   });
+
+  // One child's view must not carry what another of the caller's children may read: the database answers for all of them.
+  const examRow = (examId: string, studentGroupId: string, subjectId: string) => ({
+    examId,
+    studentGroupId,
+    subjectId,
+    name: examId,
+    date: '2026-10-28',
+    start: '08:00',
+    end: '09:00',
+  });
+  const answerExams = (rows: ReturnType<typeof examRow>[]) => {
+    const base = tx.$queryRaw as jest.Mock;
+    const answer = base.getMockImplementation()!;
+    base.mockImplementation((statement: unknown) => {
+      const sql = sqlOf(statement);
+      return sql.includes('app.coming_exams') ? Promise.resolve(rows) : answer(statement);
+    });
+  };
+
+  it('lists only the exams of this child’s groups, not a sibling’s', async () => {
+    tx.comingTask.findMany.mockResolvedValue([]);
+    answerExams([examRow('e-own', CLASS, MATHS), examRow('e-sibling', 'abababab-abab-4bab-8bab-abababababab', MATHS)]);
+    await expect(ids()).resolves.toEqual(['e-own']);
+  });
+
+  it('does not show a replaced pupil the class’s laid exam in that subject', async () => {
+    tx.comingTask.findMany.mockResolvedValue([]);
+    tx.studentGroupMember.findMany.mockResolvedValue([{ studentGroupId: SVA }]);
+    tx.studentGroup.findMany.mockResolvedValue([
+      { id: CLASS, replacesSubjectId: null, academicYearId: YEAR, kind: 'CLASS', halfOfId: null },
+      { id: SVA, replacesSubjectId: SWEDISH, academicYearId: YEAR, kind: 'TEACHING_GROUP', halfOfId: null },
+    ]);
+    answerExams([examRow('e-sv', CLASS, SWEDISH), examRow('e-ma', CLASS, MATHS)]);
+    await expect(ids()).resolves.toEqual(['e-ma']);
+  });
+
+  it('lists homework only of a lesson that is this child’s', async () => {
+    tx.comingTask.findMany.mockResolvedValue([]);
+    const log = (calendarLessonId: string) => ({
+      calendarLessonId,
+      homework: calendarLessonId,
+      homeworkDueDate: new Date('2026-10-28T00:00:00.000Z'),
+      calendarLesson: { date: new Date('2026-10-22T00:00:00.000Z') },
+    });
+    tx.lessonLog.findMany.mockResolvedValue([log('l-own'), log('l-other')]);
+    tx.studentEnrollment.findMany.mockResolvedValue([{ validFrom: new Date('2026-08-17T00:00:00.000Z'), validTo: null }]);
+    tx.calendarLesson.findMany.mockResolvedValue([
+      {
+        id: 'l-own',
+        date: new Date('2026-10-22T00:00:00.000Z'),
+        startsAt: new Date('2026-10-22T06:00:00.000Z'),
+        endsAt: new Date('2026-10-22T07:00:00.000Z'),
+        status: 'SCHEDULED',
+        subjectId: MATHS,
+        studentGroupId: CLASS,
+        subject: { name: 'Matematik', color: null },
+        room: null,
+        extraGroups: [],
+        participants: [],
+      },
+    ]);
+    await expect(ids()).resolves.toEqual(['l-own']);
+  });
 });

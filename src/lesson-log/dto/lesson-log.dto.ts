@@ -23,8 +23,8 @@ export const NOTE_MAX = 2000;
  *
  * `homeworkDueDate` (Kommande) is the one field an absent value keeps: a page
  * open since before the field must not clear a date. null removes it, and it
- * goes with the homework text. The service asks that the day exists and is not
- * before the lesson's.
+ * goes with the homework text. The service asks that the day exists, and that a
+ * new date is not before the lesson's; the saved date sent back is kept.
  *
  * `basis` is the log the form was looking at: its `updatedAt`, or null when
  * there was none. A log another writer has changed since is refused (409

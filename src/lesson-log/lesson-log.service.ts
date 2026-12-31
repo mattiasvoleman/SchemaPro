@@ -332,14 +332,6 @@ export class LessonLogService {
     return this.prisma.withRls(user, async (tx) => {
       const lesson = await tx.calendarLesson.findUnique({ where: { id: lessonId }, select: { id: true, date: true } });
       if (!lesson) throw lessonNotFound();
-      if (typeof due === 'string' && due < asDay(lesson.date)) {
-        const date = asDay(lesson.date);
-        throw new BadRequestException({
-          message: `Läxan kan inte vara till före lektionens dag, ${date}.`,
-          code: LESSON_LOG_DUE_BEFORE_LESSON,
-          params: { date },
-        });
-      }
       if (user.role === Role.TEACHER && (await this.teacherRole(tx, lessonId)) === null) {
         throw new ForbiddenException({
           message: 'Bara lektionens lärare och dess vikarie skriver lektionens logg.',
@@ -357,12 +349,22 @@ export class LessonLogService {
           code: LESSON_LOG_STALE,
         });
       }
+      // A date is judged against the lesson's day only when it is a new one: the saved one may lie before a lesson moved since, and a form sends it back as it read it.
+      const saved = current?.homeworkDueDate ? asDay(current.homeworkDueDate) : null;
+      if (typeof due === 'string' && due !== saved && due < asDay(lesson.date)) {
+        const date = asDay(lesson.date);
+        throw new BadRequestException({
+          message: `Läxan kan inte vara till före lektionens dag, ${date}.`,
+          code: LESSON_LOG_DUE_BEFORE_LESSON,
+          params: { date },
+        });
+      }
       if (topic === null && homework === null) {
         if (current) await tx.lessonLog.delete({ where: { id: current.id } });
         return { log: null };
       }
       // Absent keeps the date, null removes it, and it goes with the homework text (LessonLogs_due_date_has_homework).
-      // A kept date may lie before a lesson that has been moved since it was set; it is not judged again.
+      // A kept date may lie before a lesson that has been moved since it was set, whether it is left out or sent back.
       const homeworkDueDate =
         homework === null ? null : due === undefined ? (current?.homeworkDueDate ?? null) : due === null ? null : dayDate(due);
       const select = { topic: true, homework: true, homeworkDueDate: true, updatedAt: true, writtenBy: WRITER } as const;

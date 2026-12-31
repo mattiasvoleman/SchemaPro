@@ -66,6 +66,14 @@ describe('comingWarning', () => {
     });
   });
 
+  it('says nothing where a pupil would have exactly the limit, and counts only active pupils', async () => {
+    tx.comingTaskSettings.findUnique.mockResolvedValue(null);
+    tx.comingTask.findMany.mockResolvedValue([task('Ett', '2026-10-19'), task('Två', '2026-10-20'), task('Tre', '2026-10-22')]);
+    rosters.mockResolvedValueOnce([new Set(['p1'])]).mockResolvedValueOnce([new Set(['p1']), new Set(['p1']), new Set()]);
+    await expect(warn()).resolves.toBeNull();
+    expect(rosters.mock.calls.map((call) => call[2])).toEqual([{ pupils: 'ACTIVE' }, { pupils: 'ACTIVE', among: ['p1'] }]);
+  });
+
   it('leaves out what is called off and the task in hand itself', async () => {
     tx.comingTaskSettings.findUnique.mockResolvedValue({ weeklyLimit: 1 });
     await warn({ taskId: TASK });

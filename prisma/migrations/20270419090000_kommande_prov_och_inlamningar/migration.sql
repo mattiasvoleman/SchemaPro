@@ -35,7 +35,8 @@
 --   a teacher, or an administrator who teaches, for a group and a subject when app.writes_coming_task says so:
 --       the class teacher (klasslärare) of the group, or of the class a half is of; or
 --       the teacher of the group's post in the subject (main, co-teacher or a share; a half also by its class's post); or
---       a teacher of a dated lesson of that group and subject from today on, other than as its substitute.
+--       a teacher of a dated lesson of that group and subject from today on, other than as its substitute
+--       and other than of an activity's replacement lesson (an exam's invigilator does not teach the subject).
 --     A mentor who does not teach the subject does not write, and a substitute for a day does not. The right follows the teaching and not the writer: after a handover
 --     the new teacher changes what the old one wrote.
 --   a SCHOOL_ADMIN who writes DRIFT: any task of the school.
@@ -242,6 +243,9 @@ LANGUAGE sql STABLE SECURITY DEFINER SET search_path = "public", "pg_temp" AS $$
                       JOIN "CalendarLessons" l ON l."id" = t."calendarLessonId" AND l."schoolId" = t."schoolId"
                      WHERE t."schoolId" = me.school AND t."teacherId" = me.id AND t."role" <> 'SUBSTITUTE'
                        AND l."subjectId" = p_subject AND l."date" >= app.school_today()
+                       -- An activity's replacement lesson (an exam's invigilators, a theme day's leaders) is no teaching of the subject.
+                       AND NOT EXISTS (SELECT 1 FROM "ScheduleActivityLessons" r
+                                        WHERE r."calendarLessonId" = l."id" AND r."schoolId" = l."schoolId")
                        AND (l."studentGroupId" IN (g."id", g."halfOfId")
                             OR EXISTS (SELECT 1 FROM "CalendarLessonGroups" x
                                         WHERE x."calendarLessonId" = l."id" AND x."schoolId" = l."schoolId"

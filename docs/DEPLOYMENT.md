@@ -9906,10 +9906,10 @@ A guardian is shown nothing of a pupil of age here. The schedule, the homework l
 
 `20270419090000_kommande_prov_och_inlamningar`. Run it **before** the pull request is merged: the new API reads the new column on every lesson-log page. The API before it reads none of the new things and writes `LessonLogs` without the column, so it works unchanged in between.
 
-- It locks `Schools`, `StudentGroups`, `Subjects`, `Users` and `LessonLogs` at once, or none of them, and gives up after 30 s with nothing changed. Run it again if it says so.
+- It locks `Schools`, `StudentGroups`, `Subjects`, `Users` and `LessonLogs` at once, or none of them, and gives up after 30 s with nothing changed. Prisma then has the migration recorded as failed, and every later `migrate deploy` stops with P3009: run `prisma migrate resolve --rolled-back 20270419090000_kommande_prov_och_inlamningar` before running it again.
 - The new CHECK on `LessonLogs` reads the whole table while the lock is held. Count its rows first (`SELECT count(*) FROM "LessonLogs"`).
 - The index over the homework dates is partial and built inside the migration.
 
 ### 68.3 Rollback
 
-Revert the deploy. The tables, the column and the functions stay and nothing older reads them.
+Revert the deploy. The tables, the column and the functions stay and nothing older reads them. One write can be refused: on a lesson whose homework was given a date, the older API cannot empty the homework text while keeping the topic (`LessonLogs_due_date_has_homework`, answered 500). `UPDATE "LessonLogs" SET "homeworkDueDate" = NULL WHERE "homeworkDueDate" IS NOT NULL` removes that, and the dates with it.
