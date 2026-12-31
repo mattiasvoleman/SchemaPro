@@ -95,7 +95,8 @@ class UnplacedAnswer:
     rounds: int
     phases: int
     #: Why the search ended. Only ALL_LAID and ROUNDS say that what is left out found no place:
-    #: after CLOCK or STOPPED more may have gone.
+    #: after CLOCK or STOPPED more may have gone. Read it of an approved answer only: one that is
+    #: not approved leaves every lesson in `unplaced`, whatever this says.
     ended: Ended
 
 
@@ -484,10 +485,13 @@ def state_from(week: Week, lessons: list[ScheduledLesson]) -> State:
     room_index = {room.id: k for k, room in enumerate(week.request.rooms)}
     state = State()
     for entry in lessons:
-        begins = week.grid.parse_hhmmss(entry.start_time)
-        start = week.grid.absolute_start(entry.day_of_week, begins)
-        # An end may be the grid's last instant, which parse_hhmmss reads as outside the day.
-        duration = week.grid.clamp_to_grid(entry.end_time) - begins
+        try:
+            begins = week.grid.parse_hhmmss(entry.start_time)
+            start = week.grid.absolute_start(entry.day_of_week, begins)
+            # An end may be the grid's last instant, which parse_hhmmss reads as outside the day.
+            duration = week.grid.clamp_to_grid(entry.end_time) - begins
+        except ValueError as off_grid:
+            raise InvalidScheduleInputError("A lesson of the start has no place in this week.") from off_grid
         i = pins.pop((entry.requirement_id, duration, start), None)
         if i is None:
             pool = waiting.get((entry.requirement_id, duration), [])

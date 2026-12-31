@@ -251,18 +251,22 @@ class Week:
     def _closed_times(self, room_index: dict[UUID, int]) -> Closed:
         """The closed times, weekly. A time or day the grid does not have is refused as the engine's
         model refuses it, on a wish too (which is otherwise not read). A row on one date is read by
-        nothing here: it acts at publishing, as in Generera's model.
+        nothing here, its day and time neither: it acts at publishing, as in Generera's model.
         """
         grid = self.grid
         closed = Closed(defaultdict(list), defaultdict(list), [], defaultdict(list))
         for constraint in self.request.constraints:
+            # A row with a date is left to the publishing, unread, as the engine's availability
+            # rows leave it: a date on a day the school does not teach is no refusal here either.
+            if constraint.date is not None:
+                continue
             try:
                 windows = grid.window_to_absolute_range(
                     constraint.day_of_week, constraint.start_time, constraint.end_time,
                 )
             except ValueError as off_grid:
                 raise self.solver._off_grid_refusal(constraint) from off_grid
-            if constraint.kind != "UNAVAILABLE" or constraint.date is not None:
+            if constraint.kind != "UNAVAILABLE":
                 continue
             if constraint.resource_kind == "GRADE_LEVEL":
                 closed.years.append((constraint, windows))

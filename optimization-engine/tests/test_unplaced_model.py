@@ -396,12 +396,25 @@ def test_a_lesson_that_ends_with_the_day_is_laid_and_gone_on_from(locked, pinned
     assert days_of(lay(request, start=answer.lessons)) == Counter({(1, "17:00"): 1})
 
 
-def test_a_pinned_lesson_the_sweep_of_the_pooled_count_would_leave_without_a_room_keeps_its_place():
+def test_a_pinned_lesson_the_sweep_of_the_pooled_count_would_leave_without_a_room_keeps_its_place(caplog):
     # Two like rooms, one of them taken 12-13. The three pinned lessons without a room fit only one way, and a sweep in start order does not find it.
     pins = {"one": ("08:00:00", "11:00:00"), "two": ("09:00:00", "12:00:00"), "three": ("11:00:00", "14:00:00")}
     posts = [post(name, group=name, teacher=name, lessons=1, minutes=180, pinnedLessons=[{"dayOfWeek": 1, "startTime": s, "endTime": e}]) for name, (s, e) in pins.items()]
     taken = fixed("x", day=1, start="12:00:00", end="13:00:00", roomId=made_up("room/0"))
     assert placed(week(posts, closes="17:00:00", rooms=2, fixedLessons=[taken]), rounds=0) == 3
+    # Kept by the rooms taken from the exact week, not by beginning again at the pins.
+    assert "break an exact row" not in caplog.text
+
+
+def test_the_rooms_held_for_the_pins_are_not_swept_onto_the_others(caplog):
+    # Three like rooms, one of them taken 12-13; two lessons pinned at 08-10 and one to lay at the same time.
+    pins = [{"dayOfWeek": 1, "startTime": "08:00:00", "endTime": "10:00:00"}]
+    posts = [post(name, group=name, teacher=name, lessons=1, minutes=120, pinnedLessons=pins) for name in ("one", "two")]
+    posts.append(post("free", group="free", teacher="free", lessons=1, minutes=120))
+    taken = fixed("x", day=1, start="12:00:00", end="13:00:00", roomId=made_up("room/1"))
+    closed = [closed_teacher("free", day, "08:00:00", "17:00:00") for day in (2, 3, 4, 5)] + [closed_teacher("free", 1, "10:00:00", "17:00:00")]
+    assert placed(week(posts, closes="13:00:00", rooms=3, fixedLessons=[taken], constraints=closed), rounds=3) == 3
+    assert "break an exact row" not in caplog.text
 
 
 def test_an_answer_that_lost_a_pinned_lesson_is_not_given(monkeypatch, caplog):
@@ -464,6 +477,19 @@ def test_a_closed_time_on_one_date_is_left_to_the_publishing_as_generate_leaves_
     request = week([post("maths", group="7a", teacher="t", lessons=5)], closes="09:00:00", rooms=1, constraints=rows)
     assert unbuilt_rules(OptimizeScheduleRequest.model_validate(request)) == []
     assert placed(request) == 5
+
+
+def test_a_closed_time_on_one_date_is_not_refused_for_a_day_the_school_does_not_teach():
+    rows = [closed_teacher("t", 6, "08:00:00", "09:00:00", date="2030-01-05")]
+    assert placed(week([post("maths", group="7a", teacher="t", lessons=1)], constraints=rows)) == 1
+
+
+@pytest.mark.parametrize("elsewhere", [{"day_of_week": 6}, {"start_time": "07:00:00"}, {"start_time": "08:02:00"}])
+def test_a_start_from_another_week_is_refused_by_name(elsewhere):
+    request = week([post("maths", group="7a", teacher="t", lessons=1)])
+    first = lay(request)
+    with pytest.raises(InvalidScheduleInputError, match="no place in this week"):
+        lay(request, start=[first.lessons[0].model_copy(update=elsewhere)])
 
 
 # ---- the same answer, going on from one, stopping -----------------------------------------------------------------------------------------------------------
@@ -687,9 +713,9 @@ def test_the_clock_of_a_run_is_the_engines_budget_and_a_request_can_only_shorten
     monkeypatch.setattr(unplaced, "search", spy)
     monkeypatch.setattr(unplaced.time, "monotonic", lambda: 1000.0)
     for more in ({}, {"search": {"maxSeconds": 7}}, {"search": {"maxSeconds": 600}}, {"deadlineSeconds": 12}, {"deadlineSeconds": 2}):
-        lay(week([post("maths", group="7a", teacher="t", lessons=1)], **more))
+        lay(week([post("maths", group="7a", teacher="t", lessons=3)], **more))
     # The search ends early by what the check of its answer is given: a second and a little a lesson, and never more than a quarter of the clock.
-    check = unplaced.CHECK_RESERVE_SECONDS + unplaced.CHECK_RESERVE_PER_LESSON
+    check = unplaced.CHECK_RESERVE_SECONDS + 3 * unplaced.CHECK_RESERVE_PER_LESSON
     assert seen == pytest.approx([1030 - check, 1007 - check, 1030 - check, 1012 - check, 1001.5])
 
 
