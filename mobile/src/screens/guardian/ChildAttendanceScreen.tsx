@@ -1,5 +1,5 @@
-import React, { useCallback, useRef, useState } from 'react';
-import { ActivityIndicator, AppState, RefreshControl, ScrollView, Text, TouchableOpacity, View } from 'react-native';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
+import { AccessibilityInfo, ActivityIndicator, AppState, Platform, RefreshControl, ScrollView, Text, TouchableOpacity, View } from 'react-native';
 import { useFocusEffect, useLocalSearchParams, useRouter } from 'expo-router';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { TAB_SCREEN_EDGES } from '../tabScreenEdges';
@@ -81,6 +81,11 @@ export function ChildAttendanceScreen(): React.JSX.Element {
       void load();
       const subscription = AppState.addEventListener('change', (state) => {
         if (state === 'active') void load();
+        // Nothing stays on screen while the app is away: what the school shows may have changed when it is back.
+        else if (state === 'background') {
+          asked.current += 1;
+          setLoaded({ kind: 'LOADING' });
+        }
       });
       return () => {
         subscription.remove();
@@ -96,9 +101,18 @@ export function ChildAttendanceScreen(): React.JSX.Element {
     setRefreshing(false);
   }, [load]);
 
-  const shown = childOf(children, studentId);
+  // Before the answer is in, a child the list does not have yet gets no name: the first child's would be the wrong one.
+  const shown = children.find((child) => child.id === studentId) ?? (studentId === undefined || loaded.kind === 'READY' ? children[0] : undefined);
   // An answer is drawn under its own child's name alone, also in the render before the effect above has run.
   const answer: Loaded = loaded.kind === 'READY' && loaded.childId !== shown?.id ? { kind: 'LOADING' } : loaded;
+
+  // A failure is said, not only shown. iOS has no live regions: it is told. Android reads the region the box appears in.
+  const failed = answer.kind === 'FAILED';
+  useEffect(() => {
+    if (failed && Platform.OS === 'ios') {
+      AccessibilityInfo.announceForAccessibility(`${t('childAttendance.loadFailed')}. ${t('childAttendance.loadFailedHint')}`);
+    }
+  }, [failed, t]);
 
   return (
     <SafeAreaView style={styles.container} edges={TAB_SCREEN_EDGES}>
@@ -127,22 +141,32 @@ export function ChildAttendanceScreen(): React.JSX.Element {
                   onPress={() => router.setParams({ studentId: child.id })}
                   style={[styles.chip, child.id === shown.id && styles.chipActive]}
                 >
-                  <Text style={[styles.chipText, child.id === shown.id && styles.chipTextActive]}>{child.firstName}</Text>
+                  <Text style={[styles.chipText, child.id === shown.id && styles.chipTextActive]}>
+                    {children.some((other) => other.id !== child.id && other.firstName === child.firstName) ? `${child.firstName} ${child.lastName}` : child.firstName}
+                  </Text>
                 </TouchableOpacity>
               ))}
             </View>
           ) : null}
+          {/* In the tree before a failure is: a region that appears with its words is not read out. */}
+          <View accessibilityLiveRegion="polite">
+            {answer.kind === 'FAILED' ? <Notice alert title={t('childAttendance.loadFailed')} body={t('childAttendance.loadFailedHint')} /> : null}
+          </View>
           {answer.kind === 'LOADING' ? (
             <View style={styles.center}>
-              <ActivityIndicator size="large" color={colors.primary} />
+              <ActivityIndicator size="large" color={colors.primary} accessibilityLabel={t('childAttendance.loading')} />
             </View>
           ) : answer.kind === 'FAILED' ? (
-            <>
-              <Notice title={t('childAttendance.loadFailed')} body={t('childAttendance.loadFailedHint')} />
-              <TouchableOpacity accessibilityRole="button" style={styles.button} onPress={() => void load()}>
-                <Text style={styles.buttonText}>{t('childAttendance.retry')}</Text>
-              </TouchableOpacity>
-            </>
+            <TouchableOpacity
+              accessibilityRole="button"
+              style={styles.button}
+              onPress={() => {
+                setLoaded({ kind: 'LOADING' });
+                void load();
+              }}
+            >
+              <Text style={styles.buttonText}>{t('childAttendance.retry')}</Text>
+            </TouchableOpacity>
           ) : answer.kind === 'NO_CHILD' || shown === undefined ? (
             <Notice title={t('childAttendance.noChildren.title')} body={t('childAttendance.noChildren.body')} />
           ) : (
@@ -155,11 +179,12 @@ export function ChildAttendanceScreen(): React.JSX.Element {
   );
 }
 
-function Notice({ title, body }: { readonly title: string; readonly body: string }): React.JSX.Element {
+/** `alert`: the box says something went wrong, and its title is that, not a heading. */
+function Notice({ title, body, alert = false }: { readonly title: string; readonly body: string; readonly alert?: boolean }): React.JSX.Element {
   const styles = useStyles();
   return (
     <View style={styles.card}>
-      <Text accessibilityRole="header" style={styles.cardTitle}>
+      <Text accessibilityRole={alert ? 'alert' : 'header'} style={styles.cardTitle}>
         {title}
       </Text>
       <Text style={styles.muted}>{body}</Text>
@@ -327,7 +352,7 @@ const useStyles = makeStyles((c) => ({
     paddingHorizontal: 10,
     paddingVertical: 8,
   },
-  link: { minHeight: 44, justifyContent: 'center', alignSelf: 'flex-start' },
+  link: { minHeight: 44, minWidth: 44, justifyContent: 'center', alignSelf: 'flex-start' },
   linkText: { color: c.text, fontWeight: '600', textDecorationLine: 'underline' },
   button: {
     minHeight: 44,

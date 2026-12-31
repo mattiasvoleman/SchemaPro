@@ -182,6 +182,7 @@ export const en: Messages = {
     forChild: 'Attendance for {name}',
     back: 'Back',
     retry: 'Try again',
+    loading: 'Fetching the attendance',
     loadFailed: 'The attendance could not be fetched',
     loadFailedHint: 'Nothing is shown until it has been fetched.',
     noChildren: { title: 'No children to show', body: 'Contact the school if a child is missing.' },

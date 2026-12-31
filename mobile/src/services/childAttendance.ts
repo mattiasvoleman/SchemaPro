@@ -61,9 +61,37 @@ export type ChildAttendance =
       readonly months: readonly AttendanceMonth[];
     };
 
+const everyRow = (value: unknown, holds: (row: Record<string, unknown>) => boolean): boolean =>
+  Array.isArray(value) && value.every((row) => typeof row === 'object' && row !== null && holds(row as Record<string, unknown>));
+
+/*
+ * Whether this build can draw the answer. An installed app outlives the gateway
+ * it was written for, and there is no error boundary: a state it does not know,
+ * or a body without what the screen reads through, is a failed fetch and not a
+ * crash. A mark or a cover it does not know is not asked about here: the
+ * contract test holds those to the gateway's.
+ */
+function isDrawable(answer: unknown): answer is ChildAttendance {
+  if (typeof answer !== 'object' || answer === null) return false;
+  const view = answer as Record<string, unknown>;
+  if (view['state'] === 'NOT_SHARED' || view['state'] === 'OF_AGE') return true;
+  return (
+    view['state'] === 'SHARED' &&
+    [view['from'], view['to']].every((day) => day === null || typeof day === 'string') &&
+    everyRow(
+      view['months'],
+      (month) =>
+        typeof month['month'] === 'string' &&
+        everyRow(month['days'], (day) => typeof day['date'] === 'string' && everyRow(day['lessons'], () => true)),
+    )
+  );
+}
+
 /** One child's school year; the gateway records the read (Läslogg). */
-export function fetchChildAttendance(studentId: string): Promise<ChildAttendance> {
-  return apiRequest<ChildAttendance>(`/api/v1/family/attendance?studentId=${encodeURIComponent(studentId)}`, { noStore: true });
+export async function fetchChildAttendance(studentId: string): Promise<ChildAttendance> {
+  const answer = await apiRequest<unknown>(`/api/v1/family/attendance?studentId=${encodeURIComponent(studentId)}`, { noStore: true });
+  if (!isDrawable(answer)) throw new Error('The attendance answer has a form this app does not know.');
+  return answer;
 }
 
 /** Whether any lesson of the month says the child was away or late. */

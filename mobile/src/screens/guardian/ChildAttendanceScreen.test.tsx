@@ -7,7 +7,7 @@
  * The screens are rendered whole, with the services under them replaced.
  */
 import React from 'react';
-import { AppState } from 'react-native';
+import { AccessibilityInfo, ActivityIndicator, AppState, RefreshControl } from 'react-native';
 import TestRenderer, { act } from 'react-test-renderer';
 import { translatorFor } from '../../i18n';
 import type { ChildRow } from '../../types';
@@ -363,6 +363,174 @@ describe('the link on Barn', () => {
     children.mockResolvedValue([{ ...ELLA, isActive: false }]);
     tree = await render(GuardianHomeScreen);
     expect(texts(tree).join(' ')).not.toContain('Närvaro för');
+    await act(async () => tree.unmount());
+  });
+});
+
+describe('what an overlap or a change of child must not do', () => {
+  const lesson = { start: '08:00', end: '08:45', subject: 'Musik', mark: 'ABSENT' as const, cover: null };
+  const september = month({ month: '2026-09', days: [{ date: '2026-09-02', sums: null, lessons: [lesson] }] });
+  const never = (): Promise<never> => new Promise<never>(() => undefined);
+
+  it('asks for nobody’s attendance when an older child list comes late', async () => {
+    let late!: (rows: ChildRow[]) => void;
+    children.mockImplementationOnce(() => new Promise<ChildRow[]>((resolve) => (late = resolve)));
+    const tree = await render();
+    await act(async () => appState!('active'));
+    await act(async () => late([LIAM]));
+    expect(attendance.mock.calls).toEqual([['c1']]);
+    expect(texts(tree)).toContain('Ella Svensson');
+    await act(async () => tree.unmount());
+  });
+
+  it('draws nothing of a child whose link is gone under the next child’s name, while the next answer is on its way', async () => {
+    children.mockResolvedValue([ELLA, LIAM]);
+    const tree = await render();
+    children.mockResolvedValue([LIAM]);
+    attendance.mockImplementation(never);
+    await act(async () => appState!('active'));
+    expect(texts(tree)).toContain('Liam Svensson');
+    expect(texts(tree)).not.toContain('Oktober 2026');
+    await act(async () => tree.unmount());
+  });
+
+  it('keeps no answer that comes after the screen is left', async () => {
+    let late!: (answer: ChildAttendance) => void;
+    attendance.mockImplementationOnce(() => new Promise<ChildAttendance>((resolve) => (late = resolve)));
+    const tree = await render();
+    await act(async () => (mockFocus.blur as () => void)());
+    await act(async () => late(shared([month()])));
+    expect(texts(tree)).not.toContain('Oktober 2026');
+    await act(async () => tree.unmount());
+  });
+
+  it('does not open a month for the next child because it was opened for the last', async () => {
+    children.mockResolvedValue([ELLA, LIAM]);
+    attendance.mockResolvedValue(shared([month(), september]));
+    const tree = await render();
+    await press(tree, 'Visa lektionerna i september 2026');
+    mockParams = { studentId: 'c2' };
+    await act(async () => tree.update(<ChildAttendanceScreen />));
+    await act(async () => undefined);
+    expect(texts(tree)).toContain('Liam Svensson');
+    expect(texts(tree)).not.toContain('Musik');
+    await act(async () => tree.unmount());
+  });
+
+  it('names the chosen child, not the first, in the sentence about them, and says which chip is chosen', async () => {
+    mockParams = { studentId: 'c2' };
+    children.mockResolvedValue([ELLA, LIAM]);
+    attendance.mockResolvedValue({ state: 'OF_AGE' });
+    const tree = await render();
+    expect(texts(tree)).toContain('Liam är myndig');
+    const selected = (name: string): boolean => {
+      const label = tree.root.find((n) => (n.type as unknown) === 'Text' && n.children.join('') === name);
+      return ancestors(label).find((n) => n.props.accessibilityState !== undefined)?.props.accessibilityState.selected;
+    };
+    expect([selected('Ella'), selected('Liam')]).toEqual([false, true]);
+    await act(async () => tree.unmount());
+  });
+
+  it('asks nothing when the app is only inactive, and asks when pulled', async () => {
+    const tree = await render();
+    await act(async () => appState!('inactive'));
+    expect(attendance).toHaveBeenCalledTimes(1);
+    await act(async () => {
+      await tree.root.findByType(RefreshControl).props.onRefresh();
+    });
+    expect(attendance).toHaveBeenCalledTimes(2);
+    await act(async () => tree.unmount());
+  });
+
+  it('offers no lessons where there are none to list, and reads a lesson as one thing', async () => {
+    attendance.mockResolvedValue(shared([month()]));
+    let tree = await render();
+    expect(texts(tree).join(' ')).not.toContain('lektionerna i oktober');
+    await act(async () => tree.unmount());
+    attendance.mockResolvedValue(shared([month({ days: [{ date: '2026-10-14', sums: null, lessons: [lesson] }] })]));
+    tree = await render();
+    const subject = tree.root.find((n) => (n.type as unknown) === 'Text' && n.children.join('') === 'Musik');
+    expect(ancestors(subject).find((n) => (n.type as unknown) === 'View')!.props.accessible).toBe(true);
+    await act(async () => tree.unmount());
+  });
+});
+
+describe('what the screen holds and says while the app is away, a fetch is on its way or has failed', () => {
+  const never = (): Promise<never> => new Promise<never>(() => undefined);
+  const spinner = (tree: Tree): string | undefined => tree.root.findAllByType(ActivityIndicator)[0]?.props.accessibilityLabel;
+
+  it('drops the answer when the app goes to the background, keeps none that comes then, and asks again when it is back', async () => {
+    attendance.mockResolvedValue(shared([month()]));
+    const tree = await render();
+    expect(texts(tree)).toContain('Oktober 2026');
+    let late!: (answer: ChildAttendance) => void;
+    attendance.mockImplementationOnce(() => new Promise<ChildAttendance>((resolve) => (late = resolve)));
+    await act(async () => appState!('active'));
+    await act(async () => appState!('background'));
+    expect(texts(tree)).not.toContain('Oktober 2026');
+    expect(spinner(tree)).toBe('Hämtar närvaron');
+    await act(async () => late(shared([month()])));
+    expect(texts(tree)).not.toContain('Oktober 2026');
+    await act(async () => appState!('active'));
+    expect(attendance).toHaveBeenCalledTimes(3);
+    expect(texts(tree)).toContain('Oktober 2026');
+    await act(async () => tree.unmount());
+  });
+
+  it('gives a child the list does not have yet no other child’s name, while it is fetched and when that fails', async () => {
+    const tree = await render();
+    let fail!: (error: Error) => void;
+    children.mockImplementationOnce(() => new Promise<ChildRow[]>((_, reject) => (fail = reject)));
+    mockParams = { studentId: 'c2' };
+    await act(async () => tree.update(<ChildAttendanceScreen />));
+    expect(texts(tree).join(' ')).not.toContain('Ella');
+    expect(spinner(tree)).toBe('Hämtar närvaron');
+    await act(async () => fail(new Error('offline')));
+    expect(texts(tree).join(' ')).not.toContain('Ella');
+    expect(texts(tree)).toContain('Närvaron kunde inte hämtas');
+    await act(async () => tree.unmount());
+  });
+
+  it('shows the spinner when asked to try again, in place of the failure', async () => {
+    attendance.mockRejectedValueOnce(new Error('offline'));
+    const tree = await render();
+    expect(texts(tree)).toContain('Närvaron kunde inte hämtas');
+    attendance.mockImplementation(never);
+    await press(tree, 'Försök igen');
+    expect(spinner(tree)).toBe('Hämtar närvaron');
+    expect(texts(tree)).not.toContain('Närvaron kunde inte hämtas');
+    expect(texts(tree)).not.toContain('Försök igen');
+    await act(async () => tree.unmount());
+  });
+
+  it('says the failure to a screen reader, each time it comes', async () => {
+    const announce = jest.spyOn(AccessibilityInfo, 'announceForAccessibility').mockImplementation(() => undefined);
+    attendance.mockRejectedValue(new Error('offline'));
+    const tree = await render();
+    const title = tree.root.find((n) => (n.type as unknown) === 'Text' && n.children.join('') === 'Närvaron kunde inte hämtas');
+    expect(title.props.accessibilityRole).toBe('alert');
+    expect(ancestors(title).some((n) => n.props.accessibilityLiveRegion === 'polite')).toBe(true);
+    const said = 'Närvaron kunde inte hämtas. Ingenting visas förrän den har hämtats.';
+    expect(announce.mock.calls).toEqual([[said]]);
+    // The new answer fails later, as over a network: the spinner is drawn in between.
+    let fail!: (error: Error) => void;
+    attendance.mockImplementationOnce(() => new Promise<ChildAttendance>((_, reject) => (fail = reject)));
+    await press(tree, 'Försök igen');
+    await act(async () => fail(new Error('offline')));
+    expect(announce.mock.calls).toEqual([[said], [said]]);
+    await act(async () => tree.unmount());
+    announce.mockRestore();
+  });
+
+  it('names two children with the same first name in full on their chips, and only them', async () => {
+    const other: ChildRow = { linkId: 'k3', id: 'c3', firstName: 'Ella', lastName: 'Berg', isActive: true };
+    children.mockResolvedValue([ELLA, LIAM, other]);
+    const tree = await render();
+    const chips = tree.root
+      .findAll((n) => (n.type as unknown) === 'Text')
+      .filter((n) => ancestors(n).some((one) => one.props.accessibilityState?.selected !== undefined))
+      .map((n) => n.children.join(''));
+    expect(chips).toEqual(['Ella Svensson', 'Liam', 'Ella Berg']);
     await act(async () => tree.unmount());
   });
 });

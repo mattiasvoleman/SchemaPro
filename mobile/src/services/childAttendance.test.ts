@@ -30,6 +30,43 @@ describe('fetchChildAttendance', () => {
     });
   });
 
+  const answers = (body: string): void => {
+    fetchMock.mockResolvedValue({ ok: true, status: 200, text: async () => body });
+  };
+  const month = { month: '2026-10', lessons: 1, unreported: 0, sums: null, days: [] };
+  const year = { state: 'SHARED', today: '2026-10-14', from: '2026-08-18', to: '2027-06-11', yearName: '2026/27', cutByRetention: false };
+
+  it.each([
+    ['an answer of a school that does not show it', { state: 'NOT_SHARED' }],
+    ['a child of age', { state: 'OF_AGE' }],
+    ['no school year', { ...year, from: null, to: null, months: [] }],
+    ['a year with a listed lesson', { ...year, months: [{ ...month, days: [{ date: '2026-10-14', sums: null, lessons: [{ start: '08:00' }] }] }] }],
+  ])('gives %s as it came', async (_, answer) => {
+    answers(JSON.stringify(answer));
+    await expect(fetchChildAttendance('c1')).resolves.toEqual(answer);
+  });
+
+  it.each([
+    ['a state it does not know', '{"state":"PAUSED"}'],
+    ['null', 'null'],
+    ['an empty body', ''],
+    ['an empty object', '{}'],
+    ['a list', '[]'],
+    ['a year without its months', JSON.stringify(year)],
+    ['a year without its first day', JSON.stringify({ ...year, from: undefined, months: [] })],
+    ['a month without its days', JSON.stringify({ ...year, months: [{ month: '2026-10' }] })],
+    ['a day without its lessons', JSON.stringify({ ...year, months: [{ ...month, days: [{ date: '2026-10-14' }] }] })],
+    ['a month that is null', JSON.stringify({ ...year, months: [null] })],
+  ])('fails on %s instead of handing it to the screen', async (_, body) => {
+    answers(body);
+    await expect(fetchChildAttendance('c1')).rejects.toThrow('a form this app does not know');
+  });
+
+  it('fails on an answer with no content at all', async () => {
+    fetchMock.mockResolvedValue({ ok: true, status: 204 });
+    await expect(fetchChildAttendance('c1')).rejects.toThrow('a form this app does not know');
+  });
+
   it('has no way to the app’s database or secure store, in the service or the screen', () => {
     const files = ['childAttendance.ts', join('..', 'screens', 'guardian', 'ChildAttendanceScreen.tsx')];
     for (const file of files) {

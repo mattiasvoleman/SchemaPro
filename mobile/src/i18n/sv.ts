@@ -186,6 +186,7 @@ export const sv = {
     forChild: 'Närvaro för {name}',
     back: 'Tillbaka',
     retry: 'Försök igen',
+    loading: 'Hämtar närvaron',
     loadFailed: 'Närvaron kunde inte hämtas',
     loadFailedHint: 'Ingenting visas förrän den har hämtats.',
     noChildren: { title: 'Inga barn att visa', body: 'Kontakta skolan om ett barn saknas.' },
