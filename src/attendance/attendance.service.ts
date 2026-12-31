@@ -16,6 +16,7 @@ import { NotificationsService } from '../notifications/notifications.service';
 import { calendarLessonRosters, movedOffOf, type CalendarRosterLesson } from '../calendar/lesson-roster';
 import { isLockTimeout } from '../publication/publish-mode';
 import type { ReportAttendanceDto } from './dto/report-attendance.dto';
+import { readLessonsWithoutAttendance } from './missing-attendance';
 import { ATTENDANCE_NOT_ON_ROSTER, ATTENDANCE_NOT_YOUR_LESSON, LESSON_NOT_FOUND, NO_USER_ON_ACCOUNT, RANGE_TOO_LONG, REQUEST_NOT_VALID } from '../common/problems';
 import { requireSchoolId } from '../common/utils/request-context';
 
@@ -614,6 +615,12 @@ export class AttendanceService {
         })),
       };
     });
+  }
+
+  /** The lessons of a date that have ended without a saved register, as ids: nobody is named, so nothing is recorded in the read log. */
+  async missing(date: string, user: AuthenticatedUser): Promise<{ lessonIds: string[] }> {
+    const rows = await this.prisma.queryWithRls(user, (db) => readLessonsWithoutAttendance(db, date));
+    return { lessonIds: rows.map((row) => row.lesson_id) };
   }
 
   /**

@@ -1,4 +1,4 @@
-import { Matches } from 'class-validator';
+import { IsISO8601, Matches } from 'class-validator';
 
 const DATE = /^\d{4}-\d{2}-\d{2}$/;
 
@@ -9,6 +9,13 @@ export class GroupAttendanceQueryDto {
 
   @Matches(DATE, { message: 'to must be YYYY-MM-DD.' })
   to!: string;
+}
+
+/** GET /api/v1/attendance/missing: the lessons of this day that have ended without a saved register. */
+export class MissingAttendanceQueryDto {
+  @Matches(DATE, { message: 'date must be YYYY-MM-DD.' })
+  @IsISO8601({ strict: true }, { message: 'date must be a date that exists.' })
+  date!: string;
 }
 
 /** GET /api/v1/attendance/summary: records made on or after this day (00:00 UTC). */

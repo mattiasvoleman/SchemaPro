@@ -31,6 +31,7 @@ const get = api.get as unknown as Mock;
 const NOTHING: TodayView = {
   date: "2026-10-16",
   cover: { today: { lessons: 0, passes: 0 }, next: { date: "2026-10-19", lessons: 0, passes: 0 } },
+  attendance: 0,
   leave: { admin: 0, mentor: 0 },
   bookings: { rooms: 0, resources: 0 },
   invitations: { staff: 0, guardians: 0, students: 0 },
@@ -96,6 +97,13 @@ describe("I dag", () => {
     expect(rows()).toHaveLength(1);
   });
 
+  it("links the lessons without a register to the day's lessons, filtered to them", async () => {
+    renderBlock({ attendance: 4 });
+    expect(await screen.findByText(sv.dashboard.todayAttendance)).toBeInTheDocument();
+    expect(links(sv.dashboard.todayAttendance)).toEqual([["4 i dag", "/admin/lessons?date=2026-10-16&filter=unreported"]]);
+    expect(rows()).toHaveLength(1);
+  });
+
   it("gives leave, bookings and invitations a row each, with only the counts that are not 0", async () => {
     renderBlock({
       leave: { admin: 2, mentor: 0 },
@@ -133,11 +141,11 @@ describe("I dag", () => {
   });
 
   it("shows — for a part that could not be read, never 0, and does not say that nothing waits", async () => {
-    renderBlock({ cover: null, leave: null, bookings: null, invitations: null });
+    renderBlock({ cover: null, attendance: null, leave: null, bookings: null, invitations: null });
 
     expect(await screen.findByText(sv.dashboard.todayLeave)).toBeInTheDocument();
-    expect(rows()).toHaveLength(4);
-    for (const label of [sv.dashboard.todayLessons, sv.dashboard.todayLeave, sv.dashboard.todayBookings, sv.dashboard.todayInvitations]) {
+    expect(rows()).toHaveLength(5);
+    for (const label of [sv.dashboard.todayLessons, sv.dashboard.todayAttendance, sv.dashboard.todayLeave, sv.dashboard.todayBookings, sv.dashboard.todayInvitations]) {
       expect(row(label)).toHaveTextContent("—");
       expect(row(label)).toHaveTextContent(sv.dashboard.todayUnknown);
       expect(within(row(label)).queryByRole("link")).not.toBeInTheDocument();

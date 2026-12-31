@@ -1,3 +1,4 @@
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { NextIntlClientProvider } from "next-intl";
@@ -86,12 +87,32 @@ vi.mock("@/lib/day-move-queries", () => ({
   },
 }));
 vi.mock("@tanstack/react-query", async (original) => ({ ...(await original<object>()), useQueryClient: () => ({ invalidateQueries: vi.fn() }) }));
+// The address the page opens on, as jsdom has it.
+vi.mock("next/navigation", async (original) => ({ ...(await original<object>()), useSearchParams: () => new URLSearchParams(window.location.search) }));
+/** GET /attendance/missing: the ids of the lessons without a register, or a read that fails. */
+const missing = vi.hoisted(() => ({ asked: [] as string[], answer: { lessonIds: [] } as { lessonIds: string[] } | Error }));
+vi.mock("@/lib/api", async (original) => {
+  const actual = await original<typeof import("@/lib/api")>();
+  return {
+    ...actual,
+    api: {
+      ...actual.api,
+      get: vi.fn(async (path: string) => {
+        missing.asked.push(path);
+        if (missing.answer instanceof Error) throw missing.answer;
+        return missing.answer;
+      }),
+    },
+  };
+});
 
 function renderPage() {
   return render(
-    <NextIntlClientProvider locale="sv" messages={sv} timeZone="Europe/Stockholm">
-      <DayPlannerPage />
-    </NextIntlClientProvider>,
+    <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
+      <NextIntlClientProvider locale="sv" messages={sv} timeZone="Europe/Stockholm">
+        <DayPlannerPage />
+      </NextIntlClientProvider>
+    </QueryClientProvider>,
   );
 }
 
@@ -105,6 +126,9 @@ beforeEach(() => {
   vi.mocked(toast.warning).mockClear();
   standing.asked = [];
   standing.read = { data: [], isError: false };
+  missing.asked = [];
+  missing.answer = { lessonIds: [] };
+  window.history.replaceState(null, "", "/");
 });
 
 afterEach(() => {
@@ -129,6 +153,65 @@ describe("Dagsplanering", () => {
     renderPage();
     expect(screen.getByRole("heading", { level: 2, name: "Dagens lektioner kunde inte hämtas" })).toBeInTheDocument();
     expect(screen.queryByText("Inga lektioner den här dagen")).not.toBeInTheDocument();
+  });
+
+  describe("Saknar närvaro", () => {
+    const SECOND = { ...LESSON, id: "cl-2", startsAt: "2026-10-12T10:00:00Z", endsAt: "2026-10-12T11:00:00Z" };
+    const rowsShown = () => within(screen.getByRole("table", { name: /Dagens lektioner/ })).getAllByRole("row").length - 1;
+
+    beforeEach(() => {
+      state.lessons = { data: [LESSON, SECOND], isLoading: false, isError: false };
+    });
+
+    it("shows only the lessons the gateway names, and everything again when the filter is off", async () => {
+      missing.answer = { lessonIds: ["cl-2"] };
+      const user = userEvent.setup();
+      renderPage();
+      expect(rowsShown()).toBe(2);
+      expect(missing.asked).toEqual([]);
+
+      const filter = screen.getByRole("button", { name: "Saknar närvaro" });
+      expect(filter).toHaveAttribute("aria-pressed", "false");
+      await user.click(filter);
+
+      await waitFor(() => expect(rowsShown()).toBe(1));
+      expect(filter).toHaveAttribute("aria-pressed", "true");
+      expect(missing.asked).toEqual([`/api/v1/attendance/missing?date=${state.asked.at(-1)}`]);
+      await user.click(filter);
+      expect(rowsShown()).toBe(2);
+    });
+
+    it("opens a day's lessons without a register from the address, as the start page links it", async () => {
+      window.history.replaceState(null, "", "/?date=2026-10-12&filter=unreported");
+      missing.answer = { lessonIds: ["cl-1"] };
+      renderPage();
+
+      await waitFor(() => expect(rowsShown()).toBe(1));
+      expect(screen.getByLabelText("Datum")).toHaveValue("2026-10-12");
+      expect(missing.asked.at(-1)).toBe("/api/v1/attendance/missing?date=2026-10-12");
+      expect(screen.getByRole("button", { name: "Saknar närvaro" })).toHaveAttribute("aria-pressed", "true");
+    });
+
+    it("says that no ended lesson is missing it, with the way back to the whole day", async () => {
+      const user = userEvent.setup();
+      renderPage();
+      await user.click(screen.getByRole("button", { name: "Saknar närvaro" }));
+
+      expect(await screen.findByRole("heading", { level: 2, name: "Ingen avslutad lektion saknar närvaro" })).toBeInTheDocument();
+      await user.click(screen.getByRole("button", { name: "Visa alla lektioner" }));
+      expect(rowsShown()).toBe(2);
+    });
+
+    it("never shows the whole day, or an empty one, under the filter when the answer cannot be read", async () => {
+      missing.answer = new Error("HTTP 503");
+      const user = userEvent.setup();
+      renderPage();
+      await user.click(screen.getByRole("button", { name: "Saknar närvaro" }));
+
+      expect(await screen.findByRole("heading", { level: 2, name: "Kunde inte hämta vilka lektioner som saknar närvaro" })).toBeInTheDocument();
+      expect(screen.queryByRole("table")).not.toBeInTheDocument();
+      expect(screen.queryByText("Ingen avslutad lektion saknar närvaro")).not.toBeInTheDocument();
+    });
   });
 
   it("says why a day is empty", () => {

@@ -1377,6 +1377,17 @@ describe('AttendanceService', () => {
     });
   });
 
+  describe('the lessons without a register', () => {
+    it('answers the ids the database gives for the date, and records nothing: it names nobody', async () => {
+      tx.$queryRaw.mockResolvedValue([{ lesson_id: 'lesson-1' }, { lesson_id: 'lesson-2' }]);
+      await expect(service.missing('2026-10-16', testUser())).resolves.toEqual({ lessonIds: ['lesson-1', 'lesson-2'] });
+      const [statement] = tx.$queryRaw.mock.calls[0] as [{ strings: string[]; values: unknown[] }];
+      expect(statement.strings.join('?')).toContain('app.lessons_without_attendance(?::date)');
+      expect(statement.values).toEqual(['2026-10-16']);
+      expect(recordedReads(tx)).toEqual([]);
+    });
+  });
+
   describe('the dashboard\'s attendance figure', () => {
     it('counts marks since the day and those present or late, and records nothing: it names nobody', async () => {
       tx.attendanceRecord.groupBy = jest.fn().mockResolvedValue([

@@ -136,7 +136,8 @@ import { Prisma, type PrismaClient } from '@prisma/client';
  *     (only whether one exists, for the substitute pool), and an uppdrag's
  *     slot comes with its name and never its note;
  *   - counts and summaries that name nobody (/users/counts, the attendance
- *     summary, the start page's counts (/today), the rollover preview's
+ *     summary, the start page's counts (/today) and the ids of the lessons
+ *     without a register (/attendance/missing), the rollover preview's
  *     pupils, the stage overview without a class);
  *   - a generator run's refusal about a post's deltid in days (Lärarens
  *     dag), read by an administrator without HR-läs: it is worded as

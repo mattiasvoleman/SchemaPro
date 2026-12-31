@@ -77,10 +77,17 @@ export const readRoutes: GatewayRoute[] = [
     return {
       date: TODAY,
       cover: { today: { lessons: 2, passes: 0 }, next: { date: thisWeek(4), lessons: 1, passes: 0 } },
+      attendance: 1,
       leave: { admin: 1, mentor: 0 },
       bookings: { rooms: 0, resources: 0 },
       invitations: { staff: 0, guardians: 3, students: 0 },
     };
+  }),
+
+  // *Saknar närvaro* on Dagsplanering: the stub keeps no registers to judge by.
+  route("GET", "/api/v1/attendance/missing", (context) => {
+    if (context.person?.persona !== "admin") return context.person ? new Reply(403, { message: "Forbidden." }) : unauthorised;
+    return { lessonIds: [] };
   }),
 
   route("GET", "/api/v1/users/counts", (context) => {
