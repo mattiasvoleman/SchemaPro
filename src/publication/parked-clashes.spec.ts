@@ -22,6 +22,7 @@ function row(lesson: string, over: Partial<MeetingRow> = {}): MeetingRow {
   return {
     lesson,
     parked: false,
+    moved: false,
     startTime: '08:00',
     endTime: '09:00',
     subjectId: lesson,
@@ -52,12 +53,12 @@ const pair = (p: MeetingRow, o: MeetingRow, dates: string[] = [MONDAY], company:
 /** The statement's answer for these pairs: each unlike row once, and each pair by the keys. */
 function answerOf(pairs: Pair[]): MeetingLine[] {
   const key = (of: MeetingRow) => JSON.stringify(of);
-  const nothing = { key: null, body: null, parkedKey: null, otherKey: null, roomKeys: null, weekday: null, dates: null };
+  const nothing = { key: null, body: null, ownKey: null, otherKey: null, roomKeys: null, weekday: null, dates: null };
   const rows = new Map(pairs.flatMap((one) => [one.parked, one.other, ...one.company]).map((of) => [key(of), of] as const));
   return [
     ...pairs.map((one) => ({
       ...nothing,
-      parkedKey: key(one.parked),
+      ownKey: key(one.parked),
       otherKey: key(one.other),
       roomKeys: one.company.map(key),
       weekday: new Date(`${one.dates[0]!}T00:00:00.000Z`).getUTCDay() || 7,
@@ -80,7 +81,7 @@ describe('parkedClashFinding', () => {
 
   it('says nothing, and reads nobody, where no pair came back, whatever rows the answer names', async () => {
     await expect(find([])).resolves.toEqual({ code: 'PUB_PARKED_CLASHES', count: 0 });
-    const alone = { $queryRaw: jest.fn(async () => [{ key: 'k', body: parked(), parkedKey: null, otherKey: null, roomKeys: null, weekday: null, dates: null }]) };
+    const alone = { $queryRaw: jest.fn(async () => [{ key: 'k', body: parked(), ownKey: null, otherKey: null, roomKeys: null, weekday: null, dates: null }]) };
     await expect(parkedClashFinding(alone as unknown as PrismaClient, USER, RANGE)).resolves.toEqual({ code: 'PUB_PARKED_CLASHES', count: 0 });
     expect(clashPeopleOf).not.toHaveBeenCalled();
   });
@@ -161,6 +162,12 @@ describe('parkedClashFinding', () => {
     const hall = { roomId: 'hall' };
     inHall(2);
     await expect(lines([pair(parked(hall), ma({ ...hall, ...seventh('b') }), [MONDAY]), pair(parked(hall), row('sv', { ...hall, ...seventh('c') }), [NEXT_MONDAY])])).resolves.toEqual([]);
+  });
+
+  it('takes a substitute for a teacher of the row, as the check of the moved passes does', async () => {
+    const query = jest.fn(async (_query: { sql: string }) => [] as MeetingLine[]);
+    await parkedClashFinding({ $queryRaw: query } as unknown as PrismaClient, USER, RANGE);
+    expect(query.mock.calls[0]![0].sql).not.toContain('SUBSTITUTE');
   });
 
   it('asks who shares pupils once, over the rows that are alike once', async () => {

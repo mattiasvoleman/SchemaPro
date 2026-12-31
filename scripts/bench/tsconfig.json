@@ -1,5 +1,5 @@
 {
   "extends": "../test/tsconfig.json",
-  "include": ["./first-schedule-judge.ts", "./first-schedule-lay.ts", "./loop-stalls.ts"],
+  "include": ["./first-schedule-judge.ts", "./first-schedule-lay.ts", "./loop-stalls.ts", "./row-clashes.ts"],
   "exclude": []
 }

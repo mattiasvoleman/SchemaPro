@@ -93,6 +93,37 @@ describe("the check PUB_LUNCH_BREAK", () => {
   });
 });
 
+describe("the check PUB_MOVED_CLASHES", () => {
+  const moved = (from?: string): GateItem => ({
+    code: "PUB_MOVED_CLASHES",
+    severity: "WARN",
+    count: 1,
+    items: [{ label: "Elever dubbelbokade: A och det flyttade passet B", ...(from ? { from, to: from } : {}) }],
+    params: {},
+  });
+
+  it("is a code the web knows, said counted in both languages", () => {
+    const swedish = renderGates("sv", [moved("2027-01-11")]);
+    expect(screen.getByRole("list", { name: "Kontroller" }).textContent).toContain("1 dubbelbokning i kalendern med ett flyttat pass");
+    swedish.unmount();
+    renderGates("en", [moved("2027-01-11")]);
+    expect(screen.getByRole("list", { name: "Checks" }).textContent).toContain("1 double booking in the calendar with a moved lesson");
+  });
+
+  it("links a line to its first day in the Day planner, in a new tab, named by the line", () => {
+    renderGates("sv", [moved("2027-01-11")]);
+    const link = screen.getByRole("link", { name: /Öppna dagen i Dagsplaneringen ?\(Elever dubbelbokade: A och det flyttade passet B, öppnas i en ny flik\)/ });
+    expect(link.getAttribute("href")).toContain("/admin/lessons?date=2027-01-11");
+    expect(link).toHaveAttribute("target", "_blank");
+    expect(screen.queryByRole("link", { name: /Visa klassens vecka/ })).not.toBeInTheDocument();
+  });
+
+  it("gives no link to a line without a day, and none to another check whose line has one", () => {
+    renderGates("sv", [moved(), { ...gate("PUB_RANGE_GAP", "WARN", 1), items: [{ label: "lucka", from: "2027-01-11", to: "2027-01-15" }] }]);
+    expect(screen.queryByRole("link")).not.toBeInTheDocument();
+  });
+});
+
 describe("a check the page does not know", () => {
   // A newer gateway answering a page that has not been reloaded: next-intl would show the raw key `publishing.gates.PUB_FROM_THE_FUTURE`.
   const unknown = gate("PUB_FROM_THE_FUTURE" as GateCode, "INFO", 3, ["Matematik · 7B"]);
