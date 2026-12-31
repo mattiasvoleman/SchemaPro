@@ -429,7 +429,13 @@ export async function undoRest(tx: PrismaClient, deps: StepDeps, run: HandoverRu
     if (leftBecause !== null) items.push(left('UNDO_LEFT', item.refId, leftBecause, g));
   }
 
-  const busy = of('EXAM').length === 0 ? new Map<string, unknown>() : await busyToTakeBack(tx, { schoolId: run.schoolId, academicYearId: run.academicYearId, holderId: run.toId, toId: run.fromId, fromDate: run.fromDate, timezone, examIds: of('EXAM').map((item) => item.refId) });
+  const exams = of('EXAM').map((item) => item.refId);
+  if (exams.length > 0) {
+    // As in writeExams: the planner can else name the leaving teacher, between the question and the swap, for a sitting at the hour of a vakt given back here.
+    await lockExamApply(tx, run.academicYearId);
+    await tx.$queryRaw`SELECT "id" FROM "Exams" WHERE "id" = ANY(${exams}::uuid[]) ORDER BY "id" FOR NO KEY UPDATE`;
+  }
+  const busy = exams.length === 0 ? new Map<string, unknown>() : await busyToTakeBack(tx, { schoolId: run.schoolId, academicYearId: run.academicYearId, holderId: run.toId, toId: run.fromId, fromDate: run.fromDate, timezone, examIds: exams });
   for (const item of of('EXAM')) {
     const room = item.wrote.room!;
     const theirs = await tx.examInvigilator.findMany({ where: { examId: item.refId, teacherId: { in: [run.fromId, run.toId] } }, select: { teacherId: true, roomId: true } });

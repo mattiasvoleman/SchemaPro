@@ -225,7 +225,7 @@ async function main(): Promise<void> {
       areas: { yard, hall },
       rooms: { sal1, sal2 },
       dates: { after: afterDate },
-      make: { duty, shift, cover, appoint, group, lay, lesson },
+      make: { duty, shift, cover, appoint, group, lay, lesson, person },
     };
   }
   type School = Awaited<ReturnType<typeof givenSchool>>;
@@ -531,6 +531,56 @@ async function main(): Promise<void> {
       await settled(s);
       assert.equal((await owner.teacherHandover.findUniqueOrThrow({ where: { id: first.runId }, select: { status: true } })).status, 'UNDONE');
       assert.equal(await stateOf(s), before);
+    });
+
+    await check('(ou-h) the exam page while Ångra allt gives a vakt back: it cannot name the one who left for another sitting at that hour', async () => {
+      const s = await givenSchool('h');
+      const date = s.dates.after;
+      const { runId } = await run(s, TODAY);
+      assert.deepEqual(await invigilatorOf(s.exams.after), [s.successor]);
+      // A second exam at the same hour, another class in another room.
+      await owner.examRoom.create({ data: { roomId: s.rooms.sal2, schoolId: s.schoolId, seats: 30 } });
+      await s.make.lesson(date, '10:00', '11:00', s.b, (await s.make.person('Fjarde', 'TEACHER')).id, null);
+      const second = await exams.create({ subjectId: (await owner.exam.findUniqueOrThrow({ where: { id: s.exams.after }, select: { subjectId: true } })).subjectId, name: 'Samtidigt', lengthMinutes: 60, writers: 25, windowKind: 'WEEK', windowFrom: date, windowTo: date, groupIds: [s.b], academicYearId: s.yearId } as never, s.admin);
+
+      /** Until this many sessions of the database stand waiting for a lock, or `settledEarly` answers. */
+      const waiting = async (sessions: number, settledEarly: () => boolean = () => false) => {
+        for (let tries = 0; !settledEarly(); tries += 1) {
+          const [row] = await owner.$queryRaw<{ n: bigint }[]>`SELECT count(*) AS n FROM pg_stat_activity WHERE datname = current_database() AND wait_event_type = 'Lock'`;
+          if (Number(row!.n) >= sessions) return;
+          assert.ok(tries < 400, `no ${sessions} sessions waiting for a lock after 4 s`);
+          await new Promise((resolve) => setTimeout(resolve, 10));
+        }
+      };
+      // The vakt to be given back is held, so Ångra stops between its question and its swap.
+      let release!: () => void;
+      const held = new Promise<void>((resolve) => (release = resolve));
+      const holding = owner.$transaction(
+        async (tx) => {
+          await tx.$queryRaw`SELECT "examId" FROM "ExamInvigilators" WHERE "examId" = ${s.exams.after}::uuid FOR UPDATE`;
+          await held;
+        },
+        { timeout: 60_000 },
+      );
+      let laid: { applied: number } | null = null;
+      let applying: Promise<unknown> = Promise.resolve();
+      try {
+        await jobs.undo(runId, s.admin);
+        await waiting(1);
+        applying = planner
+          .apply({ academicYearId: s.yearId, items: [{ examId: second.id, examVersion: second.version, date, start: '10:00', rooms: [{ roomId: s.rooms.sal2, writers: 25, teacherIds: [s.leaving] }] }], notify: false } as never, s.admin)
+          .then((out) => (laid = out));
+        await waiting(2, () => laid !== null);
+      } finally {
+        release();
+        await holding;
+        await applying;
+      }
+      const view = await settled(s);
+      assert.equal(view.status, 'UNDONE');
+      assert.equal(laid!.applied, 0, `the exam page laid the second exam with the one who left: ${JSON.stringify(laid)}`);
+      assert.deepEqual(await invigilatorOf(s.exams.after), [s.leaving]);
+      assert.deepEqual(await invigilatorOf(second.id), []);
     });
 
     await check('(ou-d) what somebody has changed after the run is left by Ångra allt, and said', async () => {

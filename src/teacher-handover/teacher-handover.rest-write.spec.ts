@@ -515,6 +515,17 @@ describe('the tentamensvakter', () => {
     expect(tx['examInvigilator']!['create']).not.toHaveBeenCalled();
   });
 
+  // The same lock, the other way round: the planner must not name the one who left between the question and the swap.
+  it('takes the exam planner’s lock before it asks whether the one who left is busy', async () => {
+    const tx = setup();
+    tx['examInvigilator']!['findMany']!.mockResolvedValue([{ teacherId: TO, roomId: 'room' }]);
+    await undo(tx, run({}), [{ kind: 'EXAM', refId: 'e1', wrote: { g: 0, room: 'room', t: [] } }]);
+    const raw = tx.$executeRaw as unknown as jest.Mock;
+    const locked = raw.mock.calls.findIndex((call) => String((call[0] as readonly string[]).join('')).includes('exam-apply'));
+    expect(locked).toBeGreaterThanOrEqual(0);
+    expect(raw.mock.invocationCallOrder[locked]!).toBeLessThan(jest.mocked(busyToTakeBack).mock.invocationCallOrder[0]!);
+  });
+
   it('keeps the vakt where the one who left is busy then, asked as Pröva asks', async () => {
     const tx = setup();
     tx['examInvigilator']!['findMany']!.mockResolvedValue([{ teacherId: TO, roomId: 'room' }]);
