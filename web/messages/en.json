@@ -14415,6 +14415,7 @@
       "busyRow": "{date} {start}–{end}: {subject} in {group}",
       "also": "{list} go over as well.",
       "takeThing": "Hand over {name}",
+      "kept": "Stays.",
       "inTheWay": "In the way: {name} {list}.",
       "warns": "Note: {name} {list}.",
       "dutiesTitle": "Duties",

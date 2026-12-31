@@ -14415,6 +14415,7 @@
       "busyRow": "{date} {start}–{end}: {subject} i {group}",
       "also": "Dessutom går {list} över.",
       "takeThing": "Lämna över {name}",
+      "kept": "Står kvar.",
       "inTheWay": "I vägen: {name} {list}.",
       "warns": "Tänk på: {name} {list}.",
       "dutiesTitle": "Uppdrag",

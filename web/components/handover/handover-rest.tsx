@@ -57,7 +57,7 @@ export function HandoverRest({ preview, checking, conflictText, onDuties, onShif
   const warnings = (conflicts: HandoverConflictView[]) => (conflicts.length > 0 ? [t("preview.warns", { name: to, list: conflicts.map(conflictText).join("; ") })] : []);
 
   const duty = (entry: HandoverDutyItem): Row => {
-    if (entry.times === undefined) return stays(entry.dutyId, entry.label, t("preview.stays"));
+    if (entry.times === undefined) return stays(entry.dutyId, entry.label, t("preview.kept"));
     const ended = entry.action === "ENDED";
     const times = entry.times.map((at) => t("when", { day: weekday(at.dayOfWeek), start: at.startTime, end: at.endTime })).join(", ");
     return {
@@ -76,7 +76,7 @@ export function HandoverRest({ preview, checking, conflictText, onDuties, onShif
   };
   const shift = (entry: HandoverShiftItem): Row => {
     const name = `${entry.areaName} ${weekday(entry.dayOfWeek)} ${entry.startTime}–${entry.endTime}`;
-    if (entry.blocked === undefined) return stays(entry.shiftId, name, t("preview.stays"));
+    if (entry.blocked === undefined) return stays(entry.shiftId, name, t("preview.kept"));
     const ended = entry.action === "ENDED";
     return {
       id: entry.shiftId,
@@ -93,7 +93,7 @@ export function HandoverRest({ preview, checking, conflictText, onDuties, onShif
     };
   };
   const klass = (entry: HandoverClassItem): Row => {
-    if (entry.adds === undefined) return stays(entry.groupId, entry.groupName, t("preview.stays"));
+    if (entry.adds === undefined) return stays(entry.groupId, entry.groupName, t("preview.kept"));
     const said: string[] = [];
     if (entry.blocked) said.push(t(`preview.class.${entry.blocked}`));
     // Not "unticked": for a date ahead it was never ticked.
@@ -117,7 +117,7 @@ export function HandoverRest({ preview, checking, conflictText, onDuties, onShif
   const exam = (entry: HandoverExamItem): Row => {
     const ended = entry.status === "ENDED";
     const when = entry.date ? day(entry.date) : `${day(entry.windowFrom)}–${day(entry.windowTo)}`;
-    if (entry.status === undefined) return stays(entry.examId, `${entry.name}, ${when}`, t("preview.stays"));
+    if (entry.status === undefined) return stays(entry.examId, `${entry.name}, ${when}`, t("preview.kept"));
     // What keeps the successor from watching is said as that, not as something to think of.
     const inTheWay = entry.blocked === "SUCCESSOR_BUSY" && entry.conflicts.length > 0 ? [t("preview.inTheWay", { name: to, list: entry.conflicts.map(conflictText).join("; ") })] : null;
     return {
@@ -153,7 +153,7 @@ export function HandoverRest({ preview, checking, conflictText, onDuties, onShif
                     aria-disabled={checking || row.locked}
                     aria-label={t("preview.takeThing", { name: row.name })}
                     // What the box does, or why it cannot be ticked, is the row's own text.
-                    aria-describedby={[`${uid}-${row.id}`, hintId].filter(Boolean).join(" ")}
+                    aria-describedby={[`${uid}-${row.id}`, row.locked ? null : hintId].filter(Boolean).join(" ")}
                     onChange={(event) => {
                       // Not `disabled` while the choice is checked: a disabled box drops the keyboard's focus to the page.
                       if (checking) return;

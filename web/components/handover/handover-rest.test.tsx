@@ -231,6 +231,55 @@ describe("Kryssrutorna", () => {
   });
 });
 
+describe("Det som står i vägen för en tentamensvakt", () => {
+  const busy = (conflicts: HandoverExamItem["conflicts"]) => exam({ status: "LEFT", blocked: "SUCCESSOR_BUSY", conflicts });
+
+  it("is said as what is in the way, a whole day without a clock", () => {
+    panel({ exams: [busy([{ kind: "ABSENT", dayOfWeek: 2 }, { kind: "BOOKED", dayOfWeek: 2, startTime: "09:00", endTime: "10:00" }, { kind: "DUTY", label: "Ämnesråd", dayOfWeek: 2, startTime: "09:00", endTime: "10:00" }])] });
+    expect(rows("Prov")[0]).toBe(
+      "Nationellt prov, 2 mars 2027: Står kvar: Bo Alm är upptagen då.I vägen: Bo Alm är frånvarande; har en egen salsbokning tisdag 09:00–10:00; har ett uppdrag Ämnesråd, tisdag 09:00–10:00.",
+    );
+  });
+
+  it("is said in English too, and a pool member not declared free", () => {
+    panel({ exams: [busy([{ kind: "NOT_DECLARED", dayOfWeek: 2, startTime: "09:00", endTime: "10:00" }])] }, {}, "en");
+    expect(rows("Exams")[0]).toContain("In the way: Bo Alm has not declared availability Tuesday 09:00–10:00.");
+  });
+});
+
+describe("Rutornas beskrivning", () => {
+  it("is the row's own words, so the reason is read with the box", () => {
+    panel({ classes: [klass({ blocked: "SUCCESSOR_NOT_CLASS_TEACHER", adds: false, removes: false })] });
+    expect(screen.getByRole("checkbox", { name: "Lämna över 7A" })).toHaveAccessibleDescription("Står kvar: en administratör som undervisar kan inte vara klasslärare.");
+  });
+
+  it("has the right the successor gets from the start when the date is ahead", () => {
+    panel({ classes: [klass({ removes: false })] });
+    expect(screen.getByRole("checkbox", { name: "Lämna över 7A" })).toHaveAccessibleDescription(/Efterträdaren får se klassens grundschema och ändra klassens lektioner inom de öppna tiderna redan vid start\.$/);
+  });
+});
+
+describe("Ett svar från ett äldre API", () => {
+  // What an API from before these four says of them: no times, no blocked, no adds, no status.
+  const old = {
+    duties: [{ dutyId: "d1", label: "Ämnesansvar", selected: true, action: "SPLIT", conflicts: [] }],
+    shifts: [{ shiftId: "s1", areaName: "Skolgården", dayOfWeek: 2, startTime: "09:40", endTime: "10:00", selected: true, action: "MOVE", changesFrom: "2027-01-12", conflicts: [] }],
+    classes: [{ groupId: "g1", groupName: "7A", selected: true, successorAlready: false, blocked: null }],
+    exams: [{ examId: "e1", name: "Nationellt prov", windowFrom: "2027-03-01", windowTo: "2027-03-05", selected: true, conflicts: [] }],
+  } as unknown as Partial<HandoverPreviewView>;
+
+  it("lists them as staying, with nothing to choose", () => {
+    panel(old);
+    expect([...rows("Uppdrag"), ...rows("Rastvaktspass"), ...rows("Klasslärarskap"), ...rows("Prov")]).toEqual([
+      "Ämnesansvar: Står kvar.",
+      "Skolgården tisdag 09:40–10:00: Står kvar.",
+      "7A: Står kvar.",
+      "Nationellt prov, 1 mars 2027–5 mars 2027: Står kvar.",
+    ]);
+    expect(screen.queryByRole("checkbox")).not.toBeInTheDocument();
+  });
+});
+
 describe("Körningens panel för de andra slagen", () => {
   it("says what was changed beside the lessons, alone or after them", () => {
     const only = runPanel({ written: { ...run().written, duties: 2, exams: 1 } }).textContent!;
