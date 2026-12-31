@@ -62,6 +62,7 @@ import {
   unstaffedFinding,
   type GateLesson,
 } from './publication-gates.reader';
+import { movedClashFinding } from './moved-clashes';
 import { parkedClashFinding } from './parked-clashes';
 import { otherSchoolFinding } from './other-school-finding';
 import { deviationsFinding } from './deviation-finding';
@@ -682,7 +683,7 @@ export class PublicationsService {
         batchCancelled = batched.length;
       }
       // Asked of the rows as this publication leaves them: in Utkast it is the publication that moves them.
-      findings.push(...(await this.parkedClashes(tx, user, context)));
+      findings.push(...(await this.rowClashes(tx, user, context)));
     } catch (error) {
       if (!options.dryRun || error instanceof Rollback) throw error;
       // The database refused the dry run (a booked room, a key): the publish
@@ -837,11 +838,11 @@ export class PublicationsService {
           // A bulk avbokning or an activity still in force takes what this
           // materialised into its days (S7), as POST /publications does.
           await reapplyActiveBatches(tx, schoolId, year.id, result.fromDate, result.toDate, year.timezone);
-          // The one check that reads what was just written: a lesson materialised onto the time of a parked one is refused with it, and nothing of this stays.
+          // The checks that read what was just written: a lesson materialised onto the time of a parked one or a moved pass is refused with it, and nothing of this stays.
           if (asked) {
-            const parked = await this.parkedClashes(tx, user, asked.context);
-            if (parked.length > 0) {
-              gates = settleGates([...asked.findings, ...parked], asked.context.policy);
+            const rows = await this.rowClashes(tx, user, asked.context);
+            if (rows.some((finding) => finding.count > 0)) {
+              gates = settleGates([...asked.findings, ...rows], asked.context.policy);
               if (gateVerdict(gates).refused) throw new Rollback<Attempt>({ kind: 'refused', gates, context: asked.context });
             }
           }
@@ -1065,11 +1066,14 @@ export class PublicationsService {
     return findings;
   }
 
-  /** PUB_PARKED_CLASHES (parked-clashes.ts), asked only of a year with a lesson parked by hand: a school that parks none sends no statement for it. */
-  private async parkedClashes(tx: PrismaClient, user: AuthenticatedUser, context: PublishContext): Promise<GateFinding[]> {
-    if (!context.lessons.some((lesson) => lesson.isParked)) return [];
+  /**
+   * What the calendar's rows hold that no check of the grundschema sees, asked after the writes: the rows of lessons parked by hand (PUB_PARKED_CLASHES, asked only of a year that has one) and the
+   * passes moved for their day (PUB_MOVED_CLASHES, one statement every time: whether there are any is what it asks).
+   */
+  private async rowClashes(tx: PrismaClient, user: AuthenticatedUser, context: PublishContext): Promise<GateFinding[]> {
     const range = { schoolId: context.schoolId, academicYearId: context.year.id, from: context.validFrom, to: context.validTo, now: new Date() };
-    return [await parkedClashFinding(tx, user, range)];
+    const parked = context.lessons.some((lesson) => lesson.isParked) ? [await parkedClashFinding(tx, user, range)] : [];
+    return [...parked, await movedClashFinding(tx, user, range)];
   }
 
   /** PUB_RANGE_OVERLAP and PUB_RANGE_GAP, from the publications already made. */

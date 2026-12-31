@@ -1,7 +1,7 @@
-import type { ComingList, ComingTaskAnswer, ComingTask } from "../../../lib/coming";
+import type { ComingList, ComingTaskAnswer, ComingTask, FamilyComing } from "../../../lib/coming";
 import { Reply, route, type GatewayContext, type GatewayRoute } from "../gateway-routes";
-import { addDays, mondayOf, NOW, THIS_MONDAY } from "./calendar";
-import { GROUPS, SUBJECTS, TEACHERS } from "./world";
+import { addDays, mondayOf, NOW, THIS_MONDAY, TODAY } from "./calendar";
+import { GROUPS, GUARDIAN_LINKS, STUDENT_LIST, SUBJECTS, TEACHERS } from "./world";
 
 /**
  * Kommande's gateway (src/coming), for staff: one of each kind of row in this week and the next, the school's limit and the writes, accepted and forgotten as the stub's are.
@@ -16,8 +16,7 @@ function refuse(context: GatewayContext): Reply | null {
 
 const author = `${TEACHERS.anna.firstName} ${TEACHERS.anna.lastName}`;
 
-function items(context: GatewayContext): ComingList["items"] {
-  const admin = context.person!.persona === "admin";
+function rows(admin: boolean): ComingList["items"] {
   const base = { groupIds: [GROUPS.g7A.id], groups: [GROUPS.g7A.name], start: null, end: null, cancelled: false, mayRemove: false, writtenBy: author };
   const of = (subject: (typeof SUBJECTS)["sv"]) => ({ subjectId: subject.id, subject: subject.name, subjectColor: subject.color });
   return [
@@ -83,7 +82,7 @@ function list(context: GatewayContext): ComingList | Reply {
     from,
     to,
     weeklyLimit: 3,
-    items: items(context).filter((item) => item.date >= from && item.date <= to && (!group || item.groupIds.includes(group))),
+    items: rows(context.person!.persona === "admin").filter((item) => item.date >= from && item.date <= to && (!group || item.groupIds.includes(group))),
   };
 }
 
@@ -110,7 +109,47 @@ function answer(context: GatewayContext): ComingTaskAnswer | Reply {
   };
 }
 
+/** A pupil's list (src/family), for the pupil themselves and a guardian's linked child: Ella has the staff's four rows, the others nothing yet. */
+function familyComing(context: GatewayContext): FamilyComing | Reply {
+  if (!context.person) return new Reply(401, { message: "Unauthorized" });
+  const persona = context.person.persona;
+  if (persona === "teacher") return new Reply(403, { message: "Forbidden resource" });
+  const studentId = context.query.get("studentId");
+  const own =
+    persona === "student"
+      ? studentId === context.person.userId
+      : persona === "admin" || GUARDIAN_LINKS.some((link) => link.guardianId === context.person!.userId && link.studentId === studentId);
+  const child = STUDENT_LIST.find((student) => student.id === studentId);
+  if (!own || !child) return new Reply(404, { message: "Not found" });
+  const from = context.query.get("from") ?? TODAY;
+  const to = context.query.get("to") ?? addDays(from, 55);
+  const items = child.studentGroupId === GROUPS.g7A.id ? rows(false) : [];
+  return {
+    student: { id: child.id, firstName: child.firstName },
+    today: TODAY,
+    from,
+    to,
+    ofAge: false,
+    items: items
+      .filter((item) => item.date >= from && item.date <= to)
+      .map(({ type, id, date, subjectId, subject, subjectColor, title, details, start, end, cancelled }) => ({
+        type,
+        id,
+        date,
+        subjectId,
+        subject,
+        subjectColor,
+        title,
+        details,
+        start,
+        end,
+        cancelled,
+      })),
+  };
+}
+
 export const comingRoutes: GatewayRoute[] = [
+  route("GET", "/api/v1/family/coming", familyComing),
   route("GET", "/api/v1/coming", list),
   route("GET", "/api/v1/coming/warning", (context) => refuse(context) ?? { warning: null, noLesson: false, plannedExams: [], mayWrite: true }),
   route("POST", "/api/v1/coming/tasks", answer),

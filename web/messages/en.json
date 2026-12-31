@@ -8322,12 +8322,14 @@
     "gateMore": "and {count} more",
     "gateOpenWeek": "Show the class's week",
     "gateNewTab": "({entry}, opens in a new tab)",
+    "gateOpenDay": "Open the day in the Day planner",
     "gateUnknown": "The publication has a finding that this version of the page does not know. Reload the page.",
     "gates": {
       "PUB_CALENDAR_REFUSED": "The calendar does not accept the publication: the database refused the dry run.",
       "PUB_CLASHES": "{count, plural, one {# clash} other {# clashes}} in the base timetable.",
       "PUB_PLACEMENT_CLASHES": "{count, plural, one {# clash} other {# clashes}} between a placed lesson and a lesson that Generera keeps. Generera refuses to run until {count, plural, one {it is} other {they are}} gone: move the lesson or the placed lesson.",
       "PUB_PARKED_CLASHES": "{count, plural, one {# double booking in the calendar with a parked lesson} other {# double bookings in the calendar with parked lessons}}, which the board does not show. Put the parked lesson on a free time, or remove it.",
+      "PUB_MOVED_CLASHES": "{count, plural, one {# double booking in the calendar with a moved lesson} other {# double bookings in the calendar with moved lessons}}. Move or cancel the moved lesson in the Day planner, or change the other lesson in the timetable.",
       "PUB_OTHER_SCHOOL": "{count, plural, one {# lesson clashes} other {# lessons clash}} with the huvudman's other schools: a shared teacher's lesson there, the travel included, or a room lent or borrowed.",
       "PUB_PARKED": "{count, plural, one {# parked lesson stays} other {# parked lessons stay}} in the calendar.",
       "PUB_UNPLACED": "{count, plural, one {# requirement has} other {# requirements have}} fewer lessons or minutes than planned.",
@@ -12640,7 +12642,7 @@
     "changeBody": "Describe the whole exam again. An exam that is laid cannot be changed; remove its plan first.",
     "name": "Name",
     "namePlaceholder": "For example Mathematics, algebra",
-    "nameHint": "Shown on the replacement lesson as Exam: and the name. At most {max} characters.",
+    "nameHint": "Shown on the replacement lesson as Exam: and the name. Pupils and guardians see the name under Coming up, so write nothing about individual pupils. At most {max} characters.",
     "subject": "Subject",
     "subjectHint": "The exam's minutes count as teaching time in this subject.",
     "length": "Length in minutes",
@@ -14709,6 +14711,19 @@
     "openSection": "Open section {section} of the handbook (in Swedish)"
   },
   "coming": {
+    "family": {
+      "titleFor": "Coming up for {name}",
+      "description": "Tests, hand-ins, dated homework and booked exams ahead.",
+      "childLabel": "Choose child",
+      "ofAge": "{count, plural, one {{names} is of age and sees their own tests and homework. You do not see them here.} other {{names} are of age and see their own tests and homework. You do not see them here.}}",
+      "empty": "Nothing in this period.",
+      "loading": "Loading what is coming …",
+      "loadFailed": "Coming up could not be loaded. Try again in a moment.",
+      "showAll": "Show all ({count, number})",
+      "showFewer": "Show fewer",
+      "showWhole": "Show the whole text",
+      "showLess": "Show less"
+    },
     "title": "Coming up",
     "subtitleTeacher": "Tests, hand-ins, dated homework and booked exams ahead, for the whole school.",
     "subtitleAdmin": "Tests, hand-ins, dated homework and booked exams ahead, for the whole school.",

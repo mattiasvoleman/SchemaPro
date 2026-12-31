@@ -24,7 +24,8 @@
  *   (pk-n) i en delad sal räknas platserna över alla som står där samtidigt: var för sig ryms de, tillsammans inte.
  *   (pk-o–s) Direkt: flytt, byte, Flera på en gång och en delad sal säger det på skrivningen; Utkast och en skola utan parkerat frågar inte;
  *   (pk-t) en flytt säger bara det den flyttade möter;  (pk-u) Ta in säger det, en gång;  (pk-v) två flyttade mot samma parkerade får var sin rad;
- *   (pk-w) en klass som ges i samma ändring räknas;  (pk-x) Ångra av ett lärarbyte från en vecka säger det.
+ *   (pk-w) en klass som ges i samma ändring räknas;  (pk-x) Ångra av ett lärarbyte från en vecka säger det;
+ *   (pk-y) en vikarie på den andra raden räknas som lärare här (till skillnad från PUB_MOVED_CLASHES, som inte räknar vikarier).
  *
  * Varje i en skola för sig (slug <marker>-<n>), sopad före och efter. Läsåret ligger i 2096, så varje dag i det ligger framför.
  */
@@ -207,7 +208,7 @@ async function main(): Promise<void> {
     const query = prototype.query;
     prototype.query = function (this: Client, ...args: unknown[]) {
       const first = args[0] as { text?: string } | string;
-      if (String(typeof first === 'string' ? first : first?.text).includes('WITH parked AS')) asked += 1;
+      if (String(typeof first === 'string' ? first : first?.text).includes('AND m."isParked" AND c.status')) asked += 1;
       return query.apply(this, args);
     };
     try {
@@ -474,6 +475,20 @@ async function main(): Promise<void> {
         found!.items.map((item) => item.label.replace(/, mån .*/, '')),
         ['Sal dubbelbokad: Ma · 7C och den parkerade Idrott · 7A', 'Sal dubbelbokad: Slöjd · 7B och den parkerade Idrott · 7A'],
       );
+    });
+
+    await check('(pk-y) a substitute on the other row is a teacher of it: the parked lesson’s teacher meeting it is said', async () => {
+      const s = await givenSchool(owner, 'y');
+      const idrott = await s.lesson(s.subjects.idrott, s.groups.a, s.teachers.t1, s.rooms.hall, 1, '08:00', '09:00');
+      const slojd = await s.lesson(s.subjects.slojd, s.groups.b, s.teachers.t3, s.rooms.sal2, 1, '08:00', '09:00');
+      await published(s);
+      await park(s, idrott);
+      assert.equal(gateOf((await preview(s)).gates), undefined, 'the two lessons share nothing but the clock');
+      const row = await owner.calendarLesson.findFirstOrThrow({ where: { schoolId: s.schoolId, masterLessonId: slojd, date: day(YEAR_START) }, select: { id: true } });
+      await owner.calendarLessonTeacher.create({ data: { schoolId: s.schoolId, calendarLessonId: row.id, teacherId: s.teachers.t1, role: 'SUBSTITUTE' } });
+      const found = gateOf((await preview(s)).gates);
+      assert.ok(found, 'no finding');
+      assert.deepEqual(found!.items.map((item) => item.label), [`Lärare dubbelbokad: Slöjd · 7B och den parkerade Idrott · 7A, mån 08:00–09:00, 1 dag fr.o.m. ${YEAR_START}`]);
     });
 
     /** What a write was told about parked lessons' rows. */

@@ -22,7 +22,10 @@
  *         activity's avbokning; the room is booked; the sitting and the
  *         invigilators are written; Kommande (app.coming_exams) reads it for
  *         the staff, the class's pupil and their guardian, with its group, day
- *         and clock and no person, and not for another class's pupil;
+ *         and clock and no person, and not for another class's pupil; a
+ *         family's list (test, homework and exam) holds its child's classes
+ *         and nothing else, is refused for anybody else's child, and is empty
+ *         to the guardian of a child of age, who reads it themself;
  *   pv-d  delivered time keeps one definition: the replacement lesson (a
  *         subject that does not count) is no pupil's timplan and the
  *         invigilator's held time, a cancelled lesson is bortfall;
@@ -190,7 +193,7 @@ export async function examChecks(owner: Client, api: PrismaService, marker: stri
     const dag = await person('TEACHER', 'Dag');
     const hemlig = await person('TEACHER', 'Hemlig');
     const ella = await person('STUDENT', 'Ella', k7a);
-    await person('STUDENT', 'Emil', k7a);
+    const emil = await person('STUDENT', 'Emil', k7a);
     const frans = await person('STUDENT', 'Frans', k7b);
     await owner.query(`INSERT INTO "PersonProtections" ("userId", "schoolId", source) VALUES ($1, $2, 'MANUAL')`, [hemlig.userId, s]);
 
@@ -453,6 +456,53 @@ export async function examChecks(owner: Client, api: PrismaService, marker: stri
       assert.deepEqual([await right(anna), await right(bo), await right(admin)], [[true], [false], [true]]);
       await assert.rejects(kommande.remove(made.task.id, bo), (error: unknown) => (error as { status?: number }).status === 403);
       await kommande.remove(made.task.id, anna);
+    });
+
+    // All three kinds a family reads, on real rows under row security: the gateway and the database together.
+    await check('(pv-c4) a family’s Kommande: the child’s own classes and nothing else, nobody else’s child, and to a guardian nothing of a child of age', async () => {
+      const tasks: string[] = [];
+      const lessons: string[] = [];
+      try {
+        tasks.push((await kommande.create({ groupId: k7a, subjectId: svenska, kind: 'EXAM', title: 'Glosor 7A', dueDate: friday }, anna)).task.id);
+        tasks.push((await kommande.create({ groupId: k7b, subjectId: svenska, kind: 'HAND_IN', title: 'Rapport 7B', dueDate: friday }, cecilia)).task.id);
+        for (const [groupId, text] of [[k7a, 'Läxa 7A'], [k7b, 'Läxa 7B']] as const) {
+          const id = await lesson(friday, '13:00', '14:00', svenska, groupId);
+          lessons.push(id);
+          await owner.query(`INSERT INTO "LessonLogs" ("schoolId", "calendarLessonId", homework, "homeworkDueDate") VALUES ($1, $2, $3, $4::date)`, [s, id, text, friday]);
+        }
+        const seen = async (child: AuthenticatedUser, by: AuthenticatedUser) => {
+          const answer = await familyComing.coming({ studentId: child.userId!, from: monday, to: friday }, by);
+          return { ofAge: answer.ofAge, items: answer.items.map((item) => `${item.type} ${item.title ?? item.details}`).sort() };
+        };
+        const titles = (user: AuthenticatedUser) =>
+          api.withRls(user, async (tx) => (await (tx as unknown as PrismaClient).comingTask.findMany({ select: { title: true } })).map((row) => row.title).sort());
+        const notTheirs = (error: unknown) => (error as { status?: number }).status === 404;
+
+        const ofSevenA = ['EXAM Glosor 7A', 'HOMEWORK Läxa 7A', 'PLANNED_EXAM Algebra'];
+        assert.deepEqual(await seen(ella, guardian), { ofAge: false, items: ofSevenA });
+        assert.deepEqual(await seen(ella, ella), { ofAge: false, items: ofSevenA });
+        assert.deepEqual(await seen(frans, frans), { ofAge: false, items: ['HAND_IN Rapport 7B', 'HOMEWORK Läxa 7B'] });
+        assert.deepEqual([await titles(guardian), await titles(ella), await titles(frans)], [['Glosor 7A'], ['Glosor 7A'], ['Rapport 7B']]);
+        // A guardian of two: the database answers for both children, and the gateway keeps each child's list their own.
+        const both = await person('GUARDIAN', 'Tvåbarn');
+        await owner.query(`INSERT INTO "GuardianStudents" ("schoolId", "guardianId", "studentId") VALUES ($1, $2, $3), ($1, $2, $4)`, [s, both.userId, ella.userId, frans.userId]);
+        assert.deepEqual(await titles(both), ['Glosor 7A', 'Rapport 7B']);
+        assert.deepEqual(await seen(ella, both), { ofAge: false, items: ofSevenA });
+        assert.deepEqual(await seen(frans, both), { ofAge: false, items: ['HAND_IN Rapport 7B', 'HOMEWORK Läxa 7B'] });
+        // A classmate of their child is nobody's child to them, and no pupil reads another's list.
+        for (const [child, by] of [[emil, guardian], [frans, guardian], [emil, ella], [frans, ella]] as const) {
+          await assert.rejects(familyComing.coming({ studentId: child.userId!, from: monday, to: friday }, by), notTheirs);
+        }
+
+        await owner.query(`INSERT INTO "PupilAdultDates" ("userId", "schoolId", "adultFrom") VALUES ($1, $2, $3::date - 1)`, [ella.userId, s, today]);
+        assert.deepEqual(await seen(ella, guardian), { ofAge: true, items: [] });
+        assert.deepEqual([await titles(guardian), await laid(guardian)], [[], []]);
+        assert.deepEqual(await seen(ella, ella), { ofAge: false, items: ofSevenA });
+      } finally {
+        await owner.query(`DELETE FROM "PupilAdultDates" WHERE "userId" = $1`, [ella.userId]);
+        await owner.query(`DELETE FROM "ComingTasks" WHERE id = ANY($1)`, [tasks]);
+        await owner.query(`DELETE FROM "CalendarLessons" WHERE id = ANY($1)`, [lessons]);
+      }
     });
 
     await check('(pv-d) delivered time keeps one definition: the replacement is no pupil’s timplan, it is the invigilators’ held time, the cancelled lessons are bortfall', async () => {
