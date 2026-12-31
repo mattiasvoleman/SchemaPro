@@ -126,11 +126,16 @@ export class UpdateComingTaskDto {
   basis?: string | null;
 }
 
-/** PUT /api/v1/coming/settings: the school's weekly limit, null for no warning. */
+/** PUT /api/v1/coming/settings: the school's weekly limit, null for no warning, and the daily summary when it is to change. */
 export class PutComingSettingsDto {
   @ValidateIf((_, value) => value !== null)
   @IsInt({ message: 'weeklyLimit: ett heltal, eller null.' })
   @Min(WEEKLY_LIMIT_MIN, { message: `weeklyLimit: minst ${WEEKLY_LIMIT_MIN}.` })
   @Max(WEEKLY_LIMIT_MAX, { message: `weeklyLimit: högst ${WEEKLY_LIMIT_MAX}.` })
   weeklyLimit!: number | null;
+
+  /** Kommande's daily summary to pupils and guardians. Left out: as it is. */
+  @ValidateIf((_, value) => value !== undefined)
+  @IsBoolean({ message: 'dailyDigest: sant eller falskt.' })
+  dailyDigest?: boolean;
 }

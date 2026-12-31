@@ -3024,7 +3024,7 @@ BEGIN
   WHERE n.nspname = 'public' AND c.relkind = 'r'
     AND c.relname NOT IN ('_prisma_migrations', 'PushTickets', 'Ss12000SourceSecrets', 'IntegrationKeyWebhookSecrets',
                           'JobRuns', 'JobClaims', 'LeaveRequestNotices', 'ReportingReminders', 'AbsenceStatsMonths', 'LeaveConsents',
-                          'OutboundNotices', 'OutboundPace')
+                          'OutboundNotices', 'OutboundPace', 'ComingDigestItems', 'ComingDigests')
     AND c.relrowsecurity
     AND NOT EXISTS (SELECT 1 FROM pg_policy p WHERE p.polrelid = c.oid);
 
@@ -66175,6 +66175,7 @@ BEGIN
       ('app.absence_stats_trim(uuid, date)', 'AS403', 'ABSENCE_STATS_IS_THE_JOBS'),
       ('app.absence_watch_digest(uuid, "AbsenceWatchGroup", date, date, date)', 'AW403', 'ABSENCE_WATCH_IS_THE_JOBS'),
       ('app.absence_watch_evaluate(uuid, date)', 'AW403', 'ABSENCE_WATCH_IS_THE_JOBS'),
+      ('app.coming_digest(uuid, date)', 'KM403', 'COMING_DIGEST_IS_THE_JOBS'),
       ('app.gallring_begin(uuid, timestamp with time zone)', 'GL403', 'GALLRING_IS_THE_JOBS'),
       ('app.gallring_claim_person(uuid, uuid)', 'GL403', 'GALLRING_IS_THE_JOBS'),
       ('app.gallring_departed_due(uuid, integer)', 'GL403', 'GALLRING_IS_THE_JOBS'),
@@ -66222,7 +66223,7 @@ BEGIN
     PERFORM pg_temp.dv_expect('520 rights of ' || r.door, pg_temp.dv_acl(r.door), 'true/false/false');
     n_pl := n_pl + 1;
   END LOOP;
-  IF n_pl <> 40 THEN RAISE EXCEPTION 'jobbdörrar 520: % plpgsql doors were checked, not 40', n_pl; END IF;
+  IF n_pl <> 41 THEN RAISE EXCEPTION 'jobbdörrar 520: % plpgsql doors were checked, not 41', n_pl; END IF;
 
   -- De nio dörrarna som är LANGUAGE sql har vakten som ett villkor i frågan, så att planen är den samma som förut. Villkoret
   -- står i kroppen (kommentarerna borta, blanka tecken som ett mellanslag), och funktionen är kvar LANGUAGE sql.
@@ -66230,7 +66231,7 @@ BEGIN
       ('app.absence_watch_digest_due(uuid, date)'), ('app.absence_watch_schools()'), ('app.delivery_opt_outs(uuid, uuid[], "NotificationType")'),
       ('app.gallring_schools()'), ('app.job_claim_finished(text, uuid, date, timestamp with time zone)'), ('app.job_runs_latest()'),
       ('app.push_targets(uuid, uuid[], "NotificationType", boolean)'), ('app.reporting_digest_due(uuid, date)'), ('app.reporting_schools()'),
-      ('app.outbound_addresses(uuid, uuid[])')
+      ('app.outbound_addresses(uuid, uuid[])'), ('app.coming_digest_schools()')
     ) v(door)
   LOOP
     IF position(cond IN pg_temp.dv_src(r.door)) = 0 THEN
@@ -66242,7 +66243,7 @@ BEGIN
     PERFORM pg_temp.dv_expect('520 rights of ' || r.door, pg_temp.dv_acl(r.door), 'true/false/false');
     n_sql := n_sql + 1;
   END LOOP;
-  IF n_sql <> 10 THEN RAISE EXCEPTION 'jobbdörrar 520: % sql doors were checked, not 10', n_sql; END IF;
+  IF n_sql <> 11 THEN RAISE EXCEPTION 'jobbdörrar 520: % sql doors were checked, not 11', n_sql; END IF;
 
   -- Personens dörr: svarar en session med en inloggning, och inget åt en utan.
   IF position($c$CASE WHEN nullif(current_setting('request.jwt.claims', true), '') IS NOT NULL OR nullif(current_setting('request.jwt.claim.sub', true), '') IS NOT NULL THEN$c$
@@ -66250,7 +66251,7 @@ BEGIN
     RAISE EXCEPTION 'jobbdörrar 520: login_is_held_elsewhere does not ask for a login';
   END IF;
   PERFORM pg_temp.dv_expect('520 rights of login_is_held_elsewhere', pg_temp.dv_acl('app.login_is_held_elsewhere(uuid, uuid)'), 'true/false/false');
-  RAISE NOTICE 'jobbdörrar 520: the guard of 40 plpgsql doors (28, the Generera sweep, the 8 of the outgoing queue and K6b''s 3), the condition of 10 sql doors and the login door''s, and their rights';
+  RAISE NOTICE 'jobbdörrar 520: the guard of 41 plpgsql doors (28, the Generera sweep, the 8 of the outgoing queue, K6b''s 3 and Kommande''s summary), the condition of 11 sql doors and the login door''s, and their rights';
 END $$;
 ROLLBACK;
 
@@ -66281,6 +66282,7 @@ BEGIN
       ('AS403', $q$SELECT app.absence_stats_trim(gen_random_uuid(), date '2026-01-31')::text$q$),
       ('AW403', $q$SELECT count(*)::text FROM app.absence_watch_digest(gen_random_uuid(), 'MENTOR', date '2026-01-01', date '2026-01-07', date '2026-01-08')$q$),
       ('AW403', $q$SELECT count(*)::text FROM app.absence_watch_evaluate(gen_random_uuid(), date '2026-01-07')$q$),
+      ('KM403', $q$SELECT count(*)::text FROM app.coming_digest(gen_random_uuid(), date '2026-01-07')$q$),
       ('GL403', $q$SELECT app.gallring_begin(gen_random_uuid(), now())::text$q$),
       ('GL403', $q$SELECT count(*)::text FROM app.gallring_claim_person(gen_random_uuid(), gen_random_uuid())$q$),
       ('GL403', $q$SELECT count(*)::text FROM app.gallring_departed_due(gen_random_uuid(), 5)$q$),
@@ -66321,8 +66323,8 @@ BEGIN
                               jsonb_build_object('door', '^(?!E:' || r.code || '$)', 'login', '^E:' || r.code || '$'), '', roller);
     ran := ran + 1;
   END LOOP;
-  IF ran <> 32 THEN RAISE EXCEPTION 'jobbdörrar 521: % doors were asked, not 32', ran; END IF;
-  RAISE NOTICE 'jobbdörrar 521: 32 plpgsql doors under every setting, and beside each principal';
+  IF ran <> 33 THEN RAISE EXCEPTION 'jobbdörrar 521: % doors were asked, not 33', ran; END IF;
+  RAISE NOTICE 'jobbdörrar 521: 33 plpgsql doors under every setting, and beside each principal';
 END $$;
 ROLLBACK;
 
@@ -73787,5 +73789,72 @@ BEGIN
     RAISE EXCEPTION 'delade 640: %', array_to_string(wrong, E'\n');
   END IF;
   RAISE NOTICE 'delade 640b-g: one set of times that says nothing of why, moved lessons, odd weeks, the unplanned vikarie, the clock, and who reads nothing';
+END $$;
+ROLLBACK;
+
+-- ---------------------------------------------------------------------------
+-- Section 660: Kommande's daily summary (20270425100000): the two tables, the switch and the job's two doors.
+--
+-- In the matrix school, rolled back. Nobody has a privilege on the picture or the runs; the switch is written by who decides
+-- alone; the doors answer the job and no login, and the job's run is of the school's own today. Whom a run tells, against
+-- the family's own list, is scripts/test/probe-kommande-sammanfattning.ts's: a second run needs the owner to move the first.
+-- ---------------------------------------------------------------------------
+
+BEGIN;
+SELECT set_config('vo.checks', '0', true);
+DO $$
+DECLARE
+  full_admin constant text := '00000000-0000-4000-8000-000000000105';
+  reader constant text := '00000000-0000-4000-8000-000000000115';
+  teacher constant text := '00000000-0000-4000-8000-000000000111';
+  s uuid;
+  today date;
+  tbl text;
+  stmt text;
+BEGIN
+  PERFORM pg_temp.vo_as(full_admin);
+  s := app.current_school_id();
+  today := app.school_today();
+
+  FOREACH tbl IN ARRAY ARRAY['ComingDigestItems', 'ComingDigests'] LOOP
+    PERFORM pg_temp.vo_expect('660 no policy on ' || tbl,
+      (SELECT format('%s %s', c.relrowsecurity::text, (SELECT count(*) FROM pg_policy p WHERE p.polrelid = c.oid))
+         FROM pg_class c WHERE c.oid = format('public.%I', tbl)::regclass), 'true 0');
+    PERFORM pg_temp.vo_expect('660 no privilege on ' || tbl,
+      (SELECT string_agg(format('%s:%s', r, has_table_privilege(r, format('public.%I', tbl), 'SELECT,INSERT,UPDATE,DELETE')::text), ' ' ORDER BY r)
+         FROM unnest(ARRAY['anon', 'app_authenticated', 'authenticated']) r), 'anon:false app_authenticated:false authenticated:false');
+    PERFORM pg_temp.vo_expect('660 an administrator reads none of ' || tbl, pg_temp.vo_val(format('SELECT count(*)::text FROM %I', tbl)), 'E:42501');
+  END LOOP;
+  PERFORM pg_temp.vo_expect('660 the switch''s function is nobody''s to call', pg_temp.dv_acl('app.coming_digest_switched()'), 'false/false/false');
+  PERFORM pg_temp.vo_expect('660 and it is on the settings',
+    (SELECT string_agg(t.tgname, ',') FROM pg_trigger t WHERE t.tgrelid = 'public."ComingTaskSettings"'::regclass AND t.tgfoid = 'app.coming_digest_switched()'::regprocedure),
+    'ComingTaskSettings_digest_switched');
+
+  -- Off until someone who decides turns it on.
+  PERFORM pg_temp.vo_expect('660 off from the start', (SELECT "dailyDigest"::text FROM "ComingTaskSettings" WHERE "schoolId" = s), 'false');
+  stmt := format('UPDATE "ComingTaskSettings" SET "dailyDigest" = true WHERE "schoolId" = %L', s);
+  PERFORM pg_temp.vo_as(reader);
+  PERFORM pg_temp.vo_expect('660 the läsare turns nothing on', pg_temp.vo_did(stmt), '42501 rls');
+  PERFORM pg_temp.vo_as(teacher);
+  PERFORM pg_temp.vo_expect('660 nor does a teacher', pg_temp.vo_did(stmt), '0');
+  PERFORM set_config('request.jwt.claims', '', true);
+  PERFORM set_config('request.jwt.claim.sub', '', true);
+  PERFORM pg_temp.vo_expect('660 a school that has it off is not on the job''s list',
+    (SELECT count(*)::text FROM app.coming_digest_schools() x(id) WHERE x.id = s), '0');
+  PERFORM pg_temp.vo_expect('660 and is run for nothing', (SELECT count(*)::text FROM app.coming_digest(s, today)), '0');
+  PERFORM pg_temp.vo_as(full_admin);
+  PERFORM pg_temp.vo_expect('660 the administrator turns it on', pg_temp.vo_did(stmt), '1');
+
+  -- The doors, under every setting a session can carry: the job's answers, no login's.
+  PERFORM pg_temp.dv_shapes('660 coming_digest_schools', format('SELECT count(*)::text FROM app.coming_digest_schools() x(id) WHERE x.id = %L', s),
+                            '{"door": "^1$", "login": "^0$"}'::jsonb);
+  PERFORM pg_temp.dv_shapes('660 coming_digest', format('SELECT count(*)::text FROM app.coming_digest(%L, %L)', s, today),
+                            '{"door": "^0$", "login": "^E:KM403$"}'::jsonb);
+  PERFORM pg_temp.vo_expect('660 another day than the school''s today is refused',
+    pg_temp.vo_val(format('SELECT count(*)::text FROM app.coming_digest(%L, %L)', s, today - 1)), 'E:KM400');
+  PERFORM pg_temp.vo_expect('660 and tomorrow', pg_temp.vo_val(format('SELECT count(*)::text FROM app.coming_digest(%L, %L)', s, today + 1)), 'E:KM400');
+  PERFORM pg_temp.vo_expect('660 a school that does not exist', pg_temp.vo_val(format('SELECT count(*)::text FROM app.coming_digest(gen_random_uuid(), %L)', today)), 'E:KM404');
+
+  RAISE NOTICE 'ut 660: % checks', current_setting('vo.checks');
 END $$;
 ROLLBACK;

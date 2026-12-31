@@ -73,6 +73,10 @@ import type { NotificationKind } from './notifications.service';
  * paused (2027-01-01) and when they are (FIXED_CLEANINGS_PAUSE, written by app.fixed_cleanings_notice_at). It is delivered whatever the person chose and is offered
  * no switch, as the alarm is: a notice about a deletion that stops, which an administrator who had switched it off would never hear of. It says which of the two it is
  * and the date, never a figure or a person.
+ *
+ * Kommande's daily summary (U1): a pupil and their guardians are told, once a day at most and only where the school has turned it on, that something in
+ * the pupil's Kommande has changed for the coming two weeks (COMING_DIGEST, written by app.coming_digest). A choice for both, and it names nothing: no
+ * child, subject, date or title. A person gets it as a push where they have a device and as an e-mail where they have none (PUSHED_OR_MAILED).
  */
 
 export const NOTIFICATION_TYPES: readonly NotificationKind[] = [
@@ -108,6 +112,7 @@ export const NOTIFICATION_TYPES: readonly NotificationKind[] = [
   'LEAVE_CONSENT_REMINDER',
   'LEAVE_CONSENT_REFUSED',
   'FIXED_CLEANINGS_PAUSE',
+  'COMING_DIGEST',
 ];
 
 type ChoosingRole = 'GUARDIAN' | 'STUDENT' | 'TEACHER' | 'SCHOOL_ADMIN';
@@ -137,8 +142,8 @@ const LESSONS: readonly NotificationKind[] = [
 ];
 
 export const TYPES_BY_ROLE: Record<ChoosingRole, readonly NotificationKind[]> = {
-  GUARDIAN: [...LESSONS, 'LESSON_PUPIL_MOVED', 'LEAVE_DECIDED', 'ABSENCE_UNREPORTED', 'ABSENCE_WATCH_DIGEST', 'CRISIS_GUARDIAN_AFTER', 'ACK_REQUESTED', 'ACK_REMINDER', 'LEAVE_CONSENT_REQUESTED', 'LEAVE_CONSENT_REMINDER', 'LEAVE_CONSENT_REFUSED'],
-  STUDENT: [...LESSONS, 'LEAVE_DECIDED'],
+  GUARDIAN: [...LESSONS, 'LESSON_PUPIL_MOVED', 'LEAVE_DECIDED', 'ABSENCE_UNREPORTED', 'ABSENCE_WATCH_DIGEST', 'CRISIS_GUARDIAN_AFTER', 'ACK_REQUESTED', 'ACK_REMINDER', 'LEAVE_CONSENT_REQUESTED', 'LEAVE_CONSENT_REMINDER', 'LEAVE_CONSENT_REFUSED', 'COMING_DIGEST'],
+  STUDENT: [...LESSONS, 'LEAVE_DECIDED', 'COMING_DIGEST'],
   TEACHER: [...STAFF, 'LESSON_PUPIL_MOVED', 'LEAVE_REQUESTED', 'ABSENCE_WATCH_DIGEST', 'COVER_REQUESTED', 'COVER_REQUEST_CLOSED', 'LESSON_REPORT_REMINDER'],
   SCHOOL_ADMIN: [...STAFF, 'ABSENCE_WATCH_DIGEST', 'COVER_REQUEST_ACCEPTED', 'COVER_REQUEST_CLOSED', 'REPORTING_RATE_DIGEST', 'EXTERNAL_BOOKING_CLASH', 'TEACHER_ABSENCE_REPORTED'],
 };
@@ -205,6 +210,12 @@ export function deliveredRegardless(type: NotificationKind, meta: Record<string,
  * are behind the login, in the inbox notice. The administrator may switch the e-mail off, like any other type's.
  */
 export const NEVER_PUSHED: ReadonlySet<NotificationKind> = new Set(['TEACHER_ABSENCE_REPORTED']);
+
+/**
+ * Pushed or mailed, never both to one person: a push to whoever has a device the push goes to, an e-mail to whoever has none. A notice that
+ * comes often and says little. With push off in the running system, the e-mail goes to everybody.
+ */
+export const PUSHED_OR_MAILED: ReadonlySet<NotificationKind> = new Set(['COMING_DIGEST']);
 
 export function isChoosingRole(role: string): role is ChoosingRole {
   return Object.prototype.hasOwnProperty.call(TYPES_BY_ROLE, role);

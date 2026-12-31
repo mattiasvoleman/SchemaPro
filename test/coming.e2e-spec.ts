@@ -126,7 +126,7 @@ describe('Kommande (e2e)', () => {
   it('lets those who decide set the school’s weekly limit, and no one else', async () => {
     for (const who of [admin('FULL'), admin('REKTOR')]) {
       const saved = await request(http()).put('/api/v1/coming/settings').set('x-test-user', who).send({ weeklyLimit: 3 }).expect(200);
-      expect(saved.body).toEqual({ weeklyLimit: 3 });
+      expect(saved.body).toEqual({ weeklyLimit: 3, dailyDigest: false });
     }
     await request(http()).put('/api/v1/coming/settings').set('x-test-user', admin('FULL')).send({ weeklyLimit: null }).expect(200);
     expect(harness.tx.comingTaskSettings.upsert).toHaveBeenCalledTimes(3);
@@ -134,7 +134,8 @@ describe('Kommande (e2e)', () => {
       await request(http()).put('/api/v1/coming/settings').set('x-test-user', who).send({ weeklyLimit: 3 }).expect(403);
     }
     expect(harness.tx.comingTaskSettings.upsert).toHaveBeenCalledTimes(3);
-    await request(http()).get('/api/v1/coming/settings').set('x-test-user', as('TEACHER')).expect(200);
+    const read = await request(http()).get('/api/v1/coming/settings').set('x-test-user', as('TEACHER')).expect(200);
+    expect(read.body).toEqual({ weeklyLimit: 3, dailyDigest: false });
   });
 
   it('refuses before the service what the DTOs do not take', async () => {
@@ -151,7 +152,7 @@ describe('Kommande (e2e)', () => {
     for (const wrong of [{ cancelled: 'ja' }, { basis: 'igår' }, { dueDate: 20261027 }, { kind: null }]) {
       await request(http()).put(`/api/v1/coming/tasks/${TASK_ID}`).set('x-test-user', as('TEACHER')).send(wrong).expect(400);
     }
-    for (const wrong of [{}, { weeklyLimit: 0 }, { weeklyLimit: 21 }, { weeklyLimit: 1.5 }]) {
+    for (const wrong of [{}, { weeklyLimit: 0 }, { weeklyLimit: 21 }, { weeklyLimit: 1.5 }, { weeklyLimit: 3, dailyDigest: 'ja' }, { weeklyLimit: 3, dailyDigest: null }]) {
       await request(http()).put('/api/v1/coming/settings').set('x-test-user', admin('FULL')).send(wrong).expect(400);
     }
     await request(http()).put('/api/v1/coming/tasks/not-a-uuid').set('x-test-user', as('TEACHER')).send({ title: 'x' }).expect(400);

@@ -456,6 +456,7 @@ Run it with (see `.env.example` for the full annotated list):
 | `SCHOOL_EXPORT_BACKGROUND` | `on` (default) or `off`: the 30-second job of the whole-school export (`/admin/dataskydd`). It takes the oldest order, if any, builds the zip as the administrator who ordered it (their login and school under row-level security) and stores it in pieces in `SchoolExportChunks`; a file is fetchable for three days and then deleted. With no order a pass is one expiry check and one claim. Needs migration `20270114090000`: run it before the API that has this job |
 | `ABSENCE_WATCH_BACKGROUND` | `on` (default) or `off`: the 5-minute tick of Frånvarobevakning's nightly count. A school's night starts at 05:00 its local time, once a night, and only for a school whose administrator has turned the bevakning on (`/admin/absence-watch`; off for every school until then). The night counts the pupils over the school's limits as of yesterday and, on the first day after a whole week or month, writes the digest of each group that has a limit. Off, nothing is counted or sent and the findings already made stay |
 | `REPORTING_RATE_BACKGROUND` | `on` (default) or `off`: the 5-minute tick of Rapporteringsgrad's nightly job. A school's night starts at 06:00 its local time, once a night, for every school with a lesson in the last 90 days (the count is not a switch; only the reminders and the weekly notice are, under `/admin/reporting-rate`). The night stores each teacher's held and reported lessons per day, tells the teachers of lessons that stood open past the school's limit (if the school turned that on) and, on Mondays, tells rektor and the full administrators the week's totals (likewise). **Off, this is the emergency brake:** nothing is counted, reminded or sent, the days already stored stay and the pages show them unchanged (they stop getting newer), and a teacher's list of open lessons, which reads the lessons live, still answers. A value that is neither `on` nor `off` is refused at start |
+| `COMING_DIGEST_BACKGROUND` | `on` (default) or `off`: the 5-minute tick of the daily summary of *Kommande* (§74). A school's run starts at 17:00 its local time, once a day, and only for a school that has turned the summary on (off until then). Off, nothing is compared or sent and each school's picture stays; the first run after it is on again tells everything that changed since the last one. A value that is neither `on` nor `off` is refused at start |
 | `ABSENCE_STATS_BACKGROUND` | `on` (default) or `off`: the 5-minute tick of Frånvarostatistik's nightly job. A school's night starts at 07:00 its local time, once a night, for every school with a lesson in the last 90 days (the count is not a switch). The night stores the sums of absence per class and month, and for the whole school, without a pupil's id, for the months of the last 62 days and up to three older months a night until the three läsår are filled in. **Off, this is the emergency brake:** no month is counted, the sums already stored stay and the pages show them unchanged; the doors that count a pupil's own months from the marks (`/admin/reports?tab=absence-stats`, `/teacher/absence-stats`) still answer. A value that is neither `on` nor `off` is refused at start |
 | `ACK_BACKGROUND` | `on` (default) or `off`: the quarter-hourly pass of Kvittens' reminders (`ack-reminders` in `JobRuns`). It reminds, once, each guardian who has not confirmed themself a request whose time the school chose has come, one request at a time and each in a transaction of its own; a school with kvittens off, or with no reminder time, has nothing for it to do. `off` stops every reminder in every school; the requests, the confirmations and the notices of a new request go on. The test setup turns it off. |
 | `LEAVE_CONSENT_BACKGROUND` | `on` (default) or `off`: the quarter-hourly pass of Ledighetspolicyns påminnelser (`leave-consent` in `JobRuns`). It reminds, once, each guardian who has not answered a request for consent two days after it was filed, while the request waits and the leave is not over, and tells the mentors of a request that became clear because a custody ended; a school that asks for no consent has nothing for it to do. The pass calls `app.leave_consent_pass`, which answers nothing to any login (claims set, a person or not; the guard is the one Kvittens' three doors have). |
@@ -10018,3 +10019,38 @@ Revert the deploy. The functions stay, and the older API calls `app.writes_comin
 ### 71.5 Tests
 
 Section 630 of `scripts/test/rls-policies.sql` (the right, one pair at a time and all pairs at once), `src/coming/*.spec.ts`, `test/coming.e2e-spec.ts`, and the web's Kommande, lesson page and klassbok tests.
+
+## 74. The daily summary of Coming up (U1, PR 5)
+
+### 74.1 What it is
+
+At 17:00 in the school's own time, every day, a pupil whose *Kommande* list has changed for the coming fourteen days gets one notice (`COMING_DIGEST`), and so do their guardians unless the pupil has come of age. An item counts when it is new, gone, moved (day, or the clock of a booked exam) or struck, and its old or new date is today or one of the thirteen days after. A new title or text does not count, nor does a change of class. The notice says that something has changed and nothing of what.
+
+It is off until rektor or a full administrator turns it on (*Kommande*, at the bottom). The first run after that takes the picture and sends nothing, and turning it off drops the picture. A homework the school publishes a week's lessons with becomes new, and is told.
+
+A push to whoever has the app, an e-mail to whoever has not, never both to one person; with push off (`PUSH_NOTIFICATIONS=off`, §8) the e-mail goes to everybody. The notice is always in the app, and each person can turn push and e-mail off for it.
+
+### 74.2 How it decides
+
+`app.coming_digest(school, today)` keeps the school's coming items as they stood at its last run (`ComingDigestItems`: kind, id, subject, groups, date, clock, struck; no title, text or person) and compares them with what stands now, in one statement with the notices and the new picture. A pupil's groups are asked as they are at this run for both the old and the new item, so a change of class alone tells nobody. Whether a pupil has come of age is asked at the run, not again when the notice is handed over.
+
+The family's list stays the truth. The summary does not follow the lessons a pupil reaches another way than through their groups, so a homework on such a lesson is told to the wrong pupils or to none:
+
+- a pupil named on the lesson (`CalendarLessonStudents`);
+- a pupil moved to or off the lesson for a day;
+- the class the pupil had when the lesson was held: the summary asks the class they have now.
+
+### 74.3 Migrate before merging
+
+`20270425090000_kommandes_sammanfattning_ar_en_notistyp` adds the notice type. `20270425100000_kommandes_dagliga_sammanfattning` adds the column `ComingTaskSettings.dailyDigest` (false), the two tables, the job's two functions and a trigger on the settings that drops the picture when the school turns the summary on or off; it waits at most 30 s for `Schools` and `ComingTaskSettings` and changes nothing if they are not free. Run both **before** the pull request is merged: the new API reads the column, and without it the school's Kommande settings and the job fail. The API before it does not know the column or the type and keeps working.
+
+The job runs with the API (`COMING_DIGEST_BACKGROUND=off` stops it). It reads every coming item of the school once a day and writes one notice to each person told.
+
+### 74.4 Rollback
+
+Turn it off per school, or set `COMING_DIGEST_BACKGROUND=off`. Reverting the deploy leaves the column, the tables and the type in place, and the older API reads none of them. The older API cannot name a notice of this type: delete the rows it shows as unknown with `DELETE FROM "Notifications" WHERE "type" = 'COMING_DIGEST'` if they are a nuisance.
+
+### 74.5 Tests
+
+Section 660 of `scripts/test/rls-policies.sql` (who reaches what, and the doors under every setting), `scripts/test/probe-kommande-sammanfattning.ts` (whom a run tells against whose own list differs, in random worlds, and the time for a large school), `src/coming/coming-digest.job.spec.ts`, `src/notifications/notification-plan.spec.ts`, and the web's and the app's tests of the card and the notice.
+

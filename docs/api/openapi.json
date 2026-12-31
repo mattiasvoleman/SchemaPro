@@ -7885,7 +7885,14 @@
         ],
         "responses": {
           "200": {
-            "description": "OK"
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
           },
           "400": {
             "$ref": "#/components/responses/BadRequest"
@@ -7930,7 +7937,14 @@
         },
         "responses": {
           "200": {
-            "description": "OK"
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
           },
           "400": {
             "$ref": "#/components/responses/BadRequest"
@@ -42068,6 +42082,7 @@
                 "ACK_REMINDER",
                 "ACK_REQUESTED",
                 "CANCELLATION_DIGEST",
+                "COMING_DIGEST",
                 "COVER_REQUESTED",
                 "COVER_REQUEST_ACCEPTED",
                 "COVER_REQUEST_CLOSED",
@@ -42773,6 +42788,9 @@
             "nullable": true,
             "minimum": 1,
             "maximum": 20
+          },
+          "dailyDigest": {
+            "type": "boolean"
           }
         },
         "required": [

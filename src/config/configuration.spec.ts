@@ -86,6 +86,8 @@ describe('loadConfiguration', () => {
       mealLetter: { background: true },
       // Unset: the nightly reporting rate ticks (it counts every school; only the reminders and the weekly notice are switches).
       reportingRate: { background: true },
+      // Unset: Kommande's daily summary ticks (and tells nobody until a school turns it on).
+      comingDigest: { background: true },
       absenceStats: { background: true },
       // Unset: the reminder pass of Kvittens ticks.
       ack: { background: true },
