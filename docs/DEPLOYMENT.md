@@ -10051,3 +10051,36 @@ A guardian still reads what §55.3 says, and a pupil of age gets no notice of th
 ### 72.5 Tests
 
 Section 650o of `scripts/test/rls-owner-checks.sql`, `src/attendance/attendance.service.spec.ts`, `src/notifications/notifications.service.spec.ts` and `test/attendance.e2e-spec.ts`.
+
+## 73. A guardian sees a child's attendance, where the school turns it on (N1, PR 1)
+
+### 73.1 The rule
+
+Off for every school until a rektor or a full administrator turns it on, under *Drift › Rapporteringsgrad*. While it is on, a guardian reads, on the web under *Närvaro*, for a linked pupil who is active and not of age: each lesson with its day, times and subject, the mark or none, whether an absence report or a granted leave covers it, the excused and unexcused minutes per day and month and the number of late arrivals. Not shown: the teacher's note, who marked or when, a lesson's note or cancel reason, the lesson log, the teacher, the room, any other pupil, the absence watch's limits.
+
+| What | How |
+| --- | --- |
+| Switch, link, age, school | Asked on every read. A pupil who has come of age gives nothing, earlier days included; the page says why. A pupil with no date in *Myndig från* counts as not of age. |
+| Which unmarked lessons are the pupil's | Ended, held (`SCHEDULED` or `COMPLETED`, with a teacher who was not away over it), and the pupil was expected: named on it, in a class of theirs on that day (`StudentEnrollments`), or in a teaching group of theirs. A teaching group has no history and its member rows are written anew when the members are saved, so its lessons count from the day the member row was written or from the pupil's first mark in the group, whichever is earlier. A move for the day, a mark on another lesson at the same time and a replacing group take the pupil off a lesson, the last as in the calendar feed. |
+| "Not reported" | A lesson that is the pupil's and has no mark. Today's is "not reported yet" and is not counted. |
+| Sums | The lesson's length in minutes. A late arrival has none stored and is counted, never summed. Where half of a month's or a day's lessons or more are not reported, no sum is given. |
+| How far back | The läsår today is in, or between two the latest that has ended, and never before the cutoff of the shortest period the school has ever chosen for attendance. |
+| Read log | Each read is a read of the child's attendance (`ATTENDANCE`). |
+
+A guardian gets no new row policy on `AttendanceRecords`: a row policy would give the note with the mark. The rows come from `app.guardian_child_attendance`, which asks the role, the link, the age, the switch and the retention itself; `app.guardian_attendance_window` answers the switch and the oldest day kept. Both are executable by the API's role only.
+
+### 73.2 Migrate before merging
+
+`20270424090000_vardnadshavaren_ser_barnets_franvaro`. Run it **before** the pull request is merged (§20.2): the new API's school export reads the new table. It adds one table, its policies and three functions and writes no row; it can be applied while the running API is up. It takes `SHARE ROW EXCLUSIVE` on `Schools` and `Users`, both at once with `NOWAIT`, tried for 30 seconds. If it stops with *"were not free in 30 s"*, nothing is changed: run `prisma migrate resolve --rolled-back 20270424090000_vardnadshavaren_ser_barnets_franvaro` and then deploy again.
+
+### 73.3 Rollback
+
+Revert the API and the web. The table and the functions can stay: nothing else reads them.
+
+### 73.4 What is not done
+
+The app shows no attendance to a guardian (PR 2). A pupil's own read of their attendance is unchanged.
+
+### 73.5 Tests
+
+Section 660o of `scripts/test/rls-owner-checks.sql`, `scripts/test/probe-franvaro-vardnadshavare.ts`, `src/guardian-attendance/`, `web/app/[locale]/(app)/guardian/attendance/page.test.tsx`, `web/app/[locale]/(app)/admin/reporting-rate/page.test.tsx` and `web/lib/guardian-attendance.contract.test.ts`.
