@@ -23,6 +23,7 @@ import type {
   RoomType,
   AcademicYear,
   AttendanceRecordRow,
+  OwnAttendance,
   AvailabilityConstraint,
   BreakKind,
   CalendarLessonRow,
@@ -704,26 +705,11 @@ export function useTeacherLessons(teacherId: string, fromDate: string, toDate: s
   });
 }
 
-export function useStudentAttendance(studentId: string) {
+export function useStudentAttendance() {
   return useQuery({
-    queryKey: ["studentAttendance", studentId],
-    queryFn: async () => {
-      const supabase = createClient();
-      const { data, error } = await supabase
-        .from("AttendanceRecords")
-        .select(
-          "id, calendarLessonId, studentId, status, recordedAt, note, lesson:CalendarLessons(id, date, startsAt, endsAt, subjectId)",
-        )
-        .eq("studentId", studentId)
-        .order("recordedAt", { ascending: false })
-        .limit(200);
-      if (error) throw new Error(error.message);
-      return (data ?? []) as unknown as Array<
-        AttendanceRecordRow & {
-          lesson: Pick<CalendarLessonRow, "id" | "date" | "startsAt" | "endsAt" | "subjectId"> | null;
-        }
-      >;
-    },
+    queryKey: ["studentAttendance"],
+    // Through the gateway: whose marks they are is the token's to say.
+    queryFn: () => api.get<OwnAttendance>("/api/v1/attendance/mine"),
   });
 }
 

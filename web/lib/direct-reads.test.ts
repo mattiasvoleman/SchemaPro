@@ -11,10 +11,10 @@ import { describe, expect, it } from "vitest";
  * back empty, and the page would show a school without pupils, a class without attendance or a
  * staff without posts, as if that were the data. No type and no other test sees that; this one does.
  *
- * Two direct reads stay, both of the caller's own row: lib/auth.ts reads the session's profile by
- * its authId, and useStudentAttendance a pupil's own records by studentId, which its one page
- * passes as the signed-in profile's id. They are named here with the filter that makes them own-row
- * reads, so neither can widen without this test failing.
+ * One direct read stays, of the caller's own row: lib/auth.ts reads the session's profile by its
+ * authId. It is named here with the filter that makes it an own-row read, so it cannot widen
+ * without this test failing. A pupil's own marks, once read the same way, go through the gateway
+ * too: nothing in the web or the app reads AttendanceRecords directly.
  */
 const WEB = path.resolve(__dirname, "..");
 const TABLES = [
@@ -113,12 +113,6 @@ function allSources(): Array<{ file: string; text: string }> {
 /** The own-row reads that stay direct, and the filter that makes each one. */
 const OWN_ROW_READS = [
   { file: "lib/auth.ts", table: "Users", within: "getSession", filter: '.eq("authId", user.id)' },
-  {
-    file: "lib/queries.ts",
-    table: "AttendanceRecords",
-    within: "useStudentAttendance",
-    filter: '.eq("studentId", studentId)',
-  },
 ];
 
 const isOwnRowRead = (read: Read) =>
@@ -157,7 +151,7 @@ describe("the läslogg's tables are read through the gateway", () => {
     expect(direct).toEqual([]);
   });
 
-  it("the two direct reads left are each there once, filtered to the caller's own row", () => {
+  it("the direct read left is there once, filtered to the caller's own row", () => {
     const reads = allSources().flatMap(({ file, text }) => readsIn(file, text)).filter(isOwnRowRead);
     for (const own of OWN_ROW_READS) {
       const found = reads.filter((read) => read.file === own.file && read.within === own.within);
@@ -167,13 +161,11 @@ describe("the läslogg's tables are read through the gateway", () => {
     }
   });
 
-  it("useStudentAttendance is only ever asked for the signed-in pupil's own records", () => {
-    const calls = allSources().flatMap(({ file, text }) =>
-      [...text.matchAll(/useStudentAttendance\(([^)]*)\)/g)]
-        .filter((m) => !text.slice(Math.max(0, (m.index ?? 0) - 16), m.index).includes("function"))
-        .map((m) => `${file}: ${m[1].trim()}`),
-    );
-    expect(calls.length).toBeGreaterThan(0);
-    expect(calls.filter((call) => !call.endsWith(": profile.id"))).toEqual([]);
+  it("the app reads no attendance from PostgREST either", () => {
+    const app = path.resolve(WEB, "..", "mobile", "src");
+    const sources = sourceFiles(app).map((full) => ({ file: path.relative(app, full), text: readFileSync(full, "utf8") }));
+    // The app's sources are there to be read, so a pass is not a scan of nothing.
+    expect(sources.length).toBeGreaterThan(50);
+    expect(sources.flatMap(({ file, text }) => readsIn(file, text)).filter((read) => read.table === "AttendanceRecords")).toEqual([]);
   });
 });

@@ -10122,3 +10122,30 @@ Known limits. Nothing keeps a history of teaching groups, so:
 ### 73.5 Tests
 
 Sections 660o and 661o of `scripts/test/rls-owner-checks.sql` (660o also sets one week of the guardian's read beside *I dag* and *Rapporteringsgrad* and names every lesson they differ on; 661o has a case for each rule on which lessons were the pupil's), `scripts/test/probe-franvaro-vardnadshavare.ts` (with a pupil for each case where the groups have to be worked out), `src/guardian-attendance/`, `web/e2e/guardian-attendance.smoke.spec.ts` (nothing outside its box at 320 px and double text), `web/app/[locale]/(app)/guardian/attendance/page.test.tsx`, `web/app/[locale]/(app)/admin/reporting-rate/page.test.tsx` and `web/lib/guardian-attendance.contract.test.ts`.
+
+## 74. The pupil's own pages read through the API
+
+### 74.1 What changes
+
+No migration.
+
+| Page | Read |
+| --- | --- |
+| `/student` | `GET /api/v1/family/schedule` with the pupil's own id, as the app. The class history, the day's moves and replacing groups apply, and teachers are named as the school chose for Schemavisaren. Ämne och läxa under the week come from the same answer. |
+| `/student/attendance` | `GET /api/v1/attendance/mine`: the latest 200 marks, each with the lesson's day, times and subject and nothing else of the mark, and the day the school has purged before. |
+
+A pupil pages `family/schedule` back to the first week of the active läsår, on the web and in the app; a guardian and an administrator from last week as before. Both new reads are of the caller's own data and write no row in the read log. `/student` and `/student/attendance` send anyone who is not a pupil to their own start page.
+
+### 74.2 Order and rollback
+
+Merge as usual; the API and the web deploy from the same merge. A web that is ahead of the API shows the attendance page's *could not be read* until the API has the route. Rollback: revert the merge.
+
+### 74.3 What is not done
+
+- The pupil's row policy on `AttendanceRecords` is unchanged; moving it to the API's role is a migration of its own, after this is in production.
+- The pupil's direct read of `CalendarLessons` is unchanged.
+- A mark on a lesson of a class or a teaching group the pupil has left has no day, time or subject (*—*).
+
+### 74.4 Tests
+
+`src/attendance/student-attendance.service.spec.ts`, `test/student-attendance.e2e-spec.ts`, `src/family/family-schedule.service.spec.ts`, `test/family-schedule.e2e-spec.ts`, `web/app/[locale]/(app)/student/page.test.tsx`, `web/app/[locale]/(app)/student/attendance/page.test.tsx`, `web/app/[locale]/(app)/student/layout.test.tsx`, `web/lib/pupil-week.test.ts`, `web/lib/own-attendance.contract.test.ts` and `web/lib/direct-reads.test.ts`.
