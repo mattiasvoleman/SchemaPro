@@ -59,7 +59,7 @@ describe('Kommande (e2e)', () => {
     harness.tx.$queryRaw.mockImplementation(async (...args: unknown[]) => {
       const sql = sqlOf(args);
       if (sql.includes('app.school_today()')) return [{ today: TODAY }];
-      if (sql.includes('app.writes_coming_task(')) return [{ groupId: GROUP_ID, subjectId: SUBJECT_ID, may }];
+      if (sql.includes('app.coming_pairs_written(')) return may ? [{ groupId: GROUP_ID, subjectId: SUBJECT_ID }] : [];
       return [];
     });
     harness.tx.school.findUnique.mockResolvedValue({ timezone: 'Europe/Stockholm' });
