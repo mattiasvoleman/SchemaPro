@@ -250,6 +250,27 @@ jest.mock('../services/familySchedule', () => {
     })),
   };
 });
+jest.mock('../services/familyComing', () => {
+  const row = (type: string, id: string, rest: object = {}) => ({
+    type, id, date: '2026-10-22', subject: 'Matematik', subjectColor: null, title: 'Bråk', details: null, start: null, end: null, cancelled: false,
+    ...rest,
+  });
+  return {
+    ...jest.requireActual('../services/familyComing'),
+    fetchFamilyComing: jest.fn(async (id: string) => ({
+      student: { id, firstName: 'Ella' },
+      today: '2026-10-19',
+      from: '2026-10-19',
+      to: '2026-12-13',
+      ofAge: false,
+      items: [
+        row('EXAM', 'e1', { subjectColor: mockSubjectColour, details: 'Kapitel 3' }),
+        row('PLANNED_EXAM', 'p1', { start: '08:10', end: '09:40', cancelled: true }),
+        row('FIELD_TRIP', 'u1'),
+      ],
+    })),
+  };
+});
 jest.mock('../services/notificationPreferences', () => ({
   ...jest.requireActual('../services/notificationPreferences'),
   // One the reader may turn off, and one the school requires: shown on and locked.
@@ -539,6 +560,28 @@ describe("a child's week on a tablet", () => {
     await press(tree, t('childSchedule.week'));
     // Monday to Friday.
     expect(dayShares(tree)).toEqual(Array(5).fill(share));
+    await act(async () => tree.unmount());
+  });
+
+  it.each([
+    [1366, 1024],
+    [1032, 1376],
+  ])('at %ix%i keeps Kommande in the controls’ column, also after the week grid', async (width, height) => {
+    const tree = await renderAt(width, height, ChildScheduleScreen);
+    await press(tree, t('childSchedule.week'));
+    await press(tree, t('coming.title'));
+    expect(columnCaps(tree)).toEqual([READABLE_MAX, READABLE_MAX]);
+    expect(capAbove(textNode(tree, t('coming.showMore')))).toBe(READABLE_MAX);
+    await act(async () => tree.unmount());
+  });
+
+  it.each(['light', 'dark'] as const)('paints Kommande from the %s palette', async (scheme) => {
+    mockScheme = scheme;
+    const tree = await renderAt(1366, 1024, ChildScheduleScreen);
+    await press(tree, t('coming.title'));
+    expect(textNode(tree, t('coming.cancelled'))).toBeTruthy();
+    expect(textNode(tree, t('coming.update'))).toBeTruthy();
+    expect(coloursOutside(tree, allowedColours(scheme))).toEqual([]);
     await act(async () => tree.unmount());
   });
 

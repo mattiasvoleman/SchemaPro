@@ -41,6 +41,12 @@ describe('apiRequest', () => {
     });
   });
 
+  it('asks that the answer be kept nowhere, when the caller says so', async () => {
+    fetchMock.mockResolvedValue(answer(200, {}));
+    await apiRequest('/api/v1/family/coming?studentId=s', { noStore: true });
+    expect(fetchMock.mock.calls[0][1].headers).toEqual({ 'X-SchemaPro-Client': 'app', 'Cache-Control': 'no-store', Authorization: 'Bearer session-token' });
+  });
+
   it('resolves a 204 to undefined', async () => {
     fetchMock.mockResolvedValue(answer(204));
     await expect(apiRequest('/api/v1/devices/release', { method: 'POST', body: { token: 't' } })).resolves.toBeUndefined();

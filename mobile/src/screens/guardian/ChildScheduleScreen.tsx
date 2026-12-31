@@ -95,6 +95,8 @@ export function ChildScheduleScreen(): React.JSX.Element {
       title={t('childSchedule.title', { name: selected.firstName })}
       subtitle={t('childSchedule.body')}
       reload={loadChildren}
+      listName={children.length > 1 ? selected.firstName : undefined}
+      ofAgeName={selected.ofAge ? selected.firstName : undefined}
       selector={
         children.length > 1 ? (
           <View style={styles.chipRow}>
