@@ -108,7 +108,7 @@ describe('who is at another school then', () => {
       expect((tx.$queryRaw.mock.calls[0]![0] as { values: unknown[] }).values).toEqual([[DATE, '2026-10-16', '2026-10-19']]);
     });
 
-    it('asks about the first dates of a long absence only, and says that it did not ask about all', async () => {
+    it('asks about the nearest dates of a long absence only, in whatever order they were put back, and says that it did not ask about all', async () => {
       tx.sharedTeacherMark.findMany.mockResolvedValue([{ teacherId: S }]);
       const days = Array.from({ length: RESTORED_DATES_MAX + 1 }, (_, i) => new Date(Date.UTC(2027, 0, 1 + i)).toISOString().slice(0, 10));
       expect(await askBack([...days].reverse().map((day) => restored(S, day)))).toEqual({ elsewhereUnchecked: true });
