@@ -2915,7 +2915,8 @@ BEGIN
        -- They resolve no caller: the chosen school is current_school_id()'s
        -- (sections 276 and 279).
        ('app', 'shared_teachers'),
-       ('app', 'shared_teacher_busy'),
+       -- The pair rule both reads of another school's times stand on (20270421090000).
+       ('app', 'shared_teacher_pairs'),
        -- Vikariefrågan (20270102091000): the sender of a request, answered to
        -- a colleague who was asked and has not answered, while it is open
        -- (section 316). The gateway places the vikarie as that administrator;
@@ -33139,7 +33140,7 @@ DECLARE
                                      'shared_teacher_marks_admin_delete', 'room_loans_staff_select'];
   api_fns constant text[] := ARRAY[
     'app.same_huvudman_school_ids()', 'app.sibling_schools()', 'app.shared_teachers()',
-    'app.shared_teacher_busy(date,date)', 'app.lendable_rooms()',
+    'app.shared_teacher_busy(date,date)', 'app.shared_teacher_day(date)', 'app.lendable_rooms()',
     'app.room_loan_request(uuid,uuid,text,uuid,integer,time without time zone,time without time zone,date,date,text)',
     'app.room_loan_decide(uuid,boolean)', 'app.room_loan_withdraw(uuid)', 'app.room_loan_revoke(uuid)'];
   helper_fns constant text[] := ARRAY['app.room_loan_planner()', 'app.room_loan_lock(uuid)', 'app.room_loan_of(uuid,boolean)',
@@ -61342,7 +61343,7 @@ INSERT INTO tl_want SELECT 'F', v.name, v.owner FROM (VALUES
     ('app.reported_absences(day date)', 'ADMIN_TOO'),
     ('app.schemavisaren_read(token_hash text, target uuid, on_date date, staff_school uuid)', 'ADMIN_TOO'),
     ('app.school_day_protected_staff()', 'ADMIN_TOO'),
-    ('app.shared_teacher_busy(p_from date, p_to date)', 'ADMIN_TOO'),
+    ('app.shared_teacher_pairs()', 'ADMIN_TOO'),
     ('app.shared_teachers()', 'ADMIN_TOO'),
     ('app.sibling_schools()', 'ADMIN_TOO'),
     ('app.substitute_pool_member_is_a_teacher()', 'OUT'),
@@ -73082,5 +73083,199 @@ BEGIN
     (SELECT ("finishedAt" = now())::text FROM "TeacherHandovers" WHERE id = (ids ->> 'm6_attempt_three_hours_and_a_microsecond')::uuid), 'true');
   PERFORM pg_temp.vo_expect('618 a second call changes nothing', pg_temp.th_sweep()::text, '0');
   RAISE NOTICE 'th 618: % checks', current_setting('vo.checks');
+END $$;
+ROLLBACK;
+
+-- ---------------------------------------------------------------------------
+-- Section 640: a shared teacher's day at the other school (20270421090000), app.shared_teacher_day. The fixtures of section 'delade': T is shared between
+-- school A and the roller school (M), Y too with A planning nothing for Y, and the walk between A and M is 15 minutes. M's dated rows are M's own
+-- administrator's writes, rolled back with the section.
+--
+--   a. the day read is a stable definer with the path pinned, run by the API role alone, and hands out teacher, school, two times and the walk; the two
+--      helpers it shares with the week read are the owner's alone, no definer and no SET (the planner inlines them);
+--   b. A reads T's Tuesday at M from the grundschema, and M's dated lesson of the date leaves the answer as it was: held and scheduled, cancelled, T
+--      replaced by a vikarie, T away. Nothing says which it was;
+--   c. a lesson moved away that T is still on: the old time is free and the new one taken, the same day and another; moved and T replaced: the old time
+--      is taken again and the new one is not (the known rest); moved back: as before;
+--   d. an odd week's lesson is read on its week and not the other;
+--   e. a vikarie A plans nothing for is read by the day and not by the week;
+--   f. a teacher, a pupil, a guardian, D's administrator, no principal and no date read nothing.
+-- ---------------------------------------------------------------------------
+
+DO $$
+DECLARE
+  r text;
+  day_fn constant regprocedure := 'app.shared_teacher_day(date)';
+  helpers constant regprocedure[] := ARRAY['app.shared_teacher_pairs()', 'app.shared_teacher_pattern(uuid,uuid,date,date)']::regprocedure[];
+BEGIN
+  IF pg_get_function_result(day_fn) <> 'TABLE(teacher_id uuid, school_id uuid, start_time time without time zone, end_time time without time zone, travel_minutes integer)' THEN
+    RAISE EXCEPTION 'delade 640a: the day read hands out other columns than times and the walk: %', pg_get_function_result(day_fn);
+  END IF;
+  IF NOT EXISTS (SELECT 1 FROM pg_proc WHERE oid = day_fn AND prosecdef AND provolatile = 's' AND proconfig = '{"search_path=public, pg_temp"}') THEN
+    RAISE EXCEPTION 'delade 640a: the day read is not a stable SECURITY DEFINER with the fixed search_path';
+  END IF;
+  IF (SELECT count(*) FROM pg_proc WHERE oid = ANY (helpers) AND NOT prosecdef AND proconfig IS NULL AND provolatile = 's') <> 2 THEN
+    RAISE EXCEPTION 'delade 640a: a helper is a definer, has a SET clause or is not stable';
+  END IF;
+  FOREACH r IN ARRAY ARRAY['public', 'anon', 'authenticated', 'service_role', 'supabase_auth_admin', 'app_authenticated'] LOOP
+    CONTINUE WHEN r <> 'public' AND NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = r);
+    IF has_function_privilege(r, day_fn, 'EXECUTE') IS DISTINCT FROM (r = 'app_authenticated') THEN
+      RAISE EXCEPTION 'delade 640a: % % call the day read', r, CASE WHEN r = 'app_authenticated' THEN 'may not' ELSE 'may' END;
+    END IF;
+    IF has_function_privilege(r, helpers[1], 'EXECUTE') OR has_function_privilege(r, helpers[2], 'EXECUTE') THEN
+      RAISE EXCEPTION 'delade 640a: % may call a helper', r;
+    END IF;
+  END LOOP;
+  RAISE NOTICE 'delade 640a: the catalogue';
+END $$;
+
+-- One teacher's answer at one school on a date, as 'HH:MM-HH:MM walk; …'.
+CREATE FUNCTION pg_temp.as640(teacher uuid, school uuid, d date) RETURNS text LANGUAGE sql AS $$
+  SELECT coalesce(string_agg(format('%s-%s %s', left(start_time::text, 5), left(end_time::text, 5), travel_minutes), '; ' ORDER BY start_time, end_time), '')
+    FROM app.shared_teacher_day(d) WHERE teacher_id = teacher AND school_id = school
+$$;
+
+BEGIN;
+SELECT set_config('app.test_d_admin', :'admin_auth_id', true);
+DO $$
+DECLARE
+  ids jsonb := pg_temp.delade_ids();
+  a uuid := ids ->> 'a';
+  m uuid := ids ->> 'm';
+  t_a uuid := ids ->> 't_a';
+  t_m uuid := ids ->> 't_m';
+  y_a uuid := ids ->> 'y_a';
+  y_m uuid := ids ->> 'y_m';
+  aa text := current_setting('app.test_d_admin');
+  mm constant text := '00000000-0000-4000-8000-000000000105';
+  -- A Tuesday and the Wednesday after it, and two Thursdays: ISO week 36 (even) and 37 (odd) of 2030.
+  tue constant date := '2030-09-03';
+  wed constant date := '2030-09-04';
+  even_thu constant date := '2030-09-05';
+  odd_thu constant date := '2030-09-12';
+  master record;
+  lesson uuid;
+  other uuid;
+  got text;
+  wrong text[] := '{}';
+  rec record;
+BEGIN
+  PERFORM pg_temp.delade_as(mm, NULL);
+  SELECT id, "subjectId" AS subject, "studentGroupId" AS klass INTO master FROM "MasterLessons"
+   WHERE "schoolId" = m AND ("teacherId" = t_m OR "coTeacherId" = t_m) AND "dayOfWeek" = 2 AND NOT "isParked";
+  IF master.id IS NULL THEN RAISE EXCEPTION 'delade 640: T''s Tuesday lesson at M is missing'; END IF;
+
+  PERFORM pg_temp.delade_as(aa, NULL);
+  got := pg_temp.as640(t_a, m, tue);
+  IF got <> '10:00-11:00 15' THEN wrong := wrong || format('640b the grundschema alone: %s', got); END IF;
+
+  -- b. The dated lesson of the date, in each of the states A may not tell apart.
+  PERFORM pg_temp.delade_as(mm, NULL);
+  INSERT INTO "CalendarLessons" ("schoolId", "masterLessonId", "subjectId", "studentGroupId", date, "startsAt", "endsAt", "updatedAt")
+  VALUES (m, master.id, master.subject, master.klass, tue, (tue + time '10:00') AT TIME ZONE 'Europe/Stockholm', (tue + time '11:00') AT TIME ZONE 'Europe/Stockholm', now())
+  RETURNING id INTO lesson;
+  INSERT INTO "CalendarLessonTeachers" ("schoolId", "calendarLessonId", "teacherId", role) VALUES (m, lesson, t_m, 'LEAD');
+  PERFORM pg_temp.delade_as(aa, NULL);
+  got := pg_temp.as640(t_a, m, tue);
+  IF got <> '10:00-11:00 15' THEN wrong := wrong || format('640b held and scheduled: %s', got); END IF;
+
+  PERFORM pg_temp.delade_as(mm, NULL);
+  UPDATE "CalendarLessons" SET status = 'CANCELLED' WHERE id = lesson;
+  PERFORM pg_temp.delade_as(aa, NULL);
+  got := pg_temp.as640(t_a, m, tue);
+  IF got <> '10:00-11:00 15' THEN wrong := wrong || format('640b cancelled: %s', got); END IF;
+
+  PERFORM pg_temp.delade_as(mm, NULL);
+  UPDATE "CalendarLessons" SET status = 'SCHEDULED' WHERE id = lesson;
+  DELETE FROM "CalendarLessonTeachers" WHERE "calendarLessonId" = lesson;
+  INSERT INTO "CalendarLessonTeachers" ("schoolId", "calendarLessonId", "teacherId", role) VALUES (m, lesson, y_m, 'SUBSTITUTE');
+  PERFORM pg_temp.delade_as(aa, NULL);
+  got := pg_temp.as640(t_a, m, tue);
+  IF got <> '10:00-11:00 15' THEN wrong := wrong || format('640b T replaced: %s', got); END IF;
+
+  PERFORM pg_temp.delade_as(mm, NULL);
+  DELETE FROM "CalendarLessonTeachers" WHERE "calendarLessonId" = lesson;
+  INSERT INTO "CalendarLessonTeachers" ("schoolId", "calendarLessonId", "teacherId", role) VALUES (m, lesson, t_m, 'LEAD');
+  INSERT INTO "TeacherAbsences" ("schoolId", "userId", "startsAt", "endsAt")
+  VALUES (m, t_m, (tue + time '00:00') AT TIME ZONE 'Europe/Stockholm', (wed + time '00:00') AT TIME ZONE 'Europe/Stockholm');
+  PERFORM pg_temp.delade_as(aa, NULL);
+  got := pg_temp.as640(t_a, m, tue);
+  IF got <> '10:00-11:00 15' THEN wrong := wrong || format('640b T away: %s', got); END IF;
+
+  -- c. Moved for the day, the same day.
+  PERFORM pg_temp.delade_as(mm, NULL);
+  UPDATE "CalendarLessons"
+     SET "startsAt" = (tue + time '14:00') AT TIME ZONE 'Europe/Stockholm', "endsAt" = (tue + time '15:00') AT TIME ZONE 'Europe/Stockholm',
+         "movedFromDate" = tue, "movedFromStartsAt" = (tue + time '10:00') AT TIME ZONE 'Europe/Stockholm', "movedFromEndsAt" = (tue + time '11:00') AT TIME ZONE 'Europe/Stockholm'
+   WHERE id = lesson;
+  PERFORM pg_temp.delade_as(aa, NULL);
+  got := pg_temp.as640(t_a, m, tue);
+  IF got <> '14:00-15:00 15' THEN wrong := wrong || format('640c moved on the day: %s', got); END IF;
+
+  -- To another day.
+  PERFORM pg_temp.delade_as(mm, NULL);
+  UPDATE "CalendarLessons"
+     SET date = wed, "startsAt" = (wed + time '09:00') AT TIME ZONE 'Europe/Stockholm', "endsAt" = (wed + time '10:00') AT TIME ZONE 'Europe/Stockholm'
+   WHERE id = lesson;
+  PERFORM pg_temp.delade_as(aa, NULL);
+  got := pg_temp.as640(t_a, m, tue) || ' | ' || pg_temp.as640(t_a, m, wed);
+  IF got <> ' | 09:00-10:00 15' THEN wrong := wrong || format('640c moved to another day: %s', got); END IF;
+
+  -- Moved, and T replaced: T drops out of the row, so the old time is read again and the new one is not.
+  PERFORM pg_temp.delade_as(mm, NULL);
+  DELETE FROM "CalendarLessonTeachers" WHERE "calendarLessonId" = lesson;
+  PERFORM pg_temp.delade_as(aa, NULL);
+  got := pg_temp.as640(t_a, m, tue) || ' | ' || pg_temp.as640(t_a, m, wed);
+  IF got <> '10:00-11:00 15 | ' THEN wrong := wrong || format('640c moved and T replaced: %s', got); END IF;
+
+  -- Back where it was.
+  PERFORM pg_temp.delade_as(mm, NULL);
+  INSERT INTO "CalendarLessonTeachers" ("schoolId", "calendarLessonId", "teacherId", role) VALUES (m, lesson, t_m, 'LEAD');
+  UPDATE "CalendarLessons"
+     SET date = tue, "startsAt" = (tue + time '10:00') AT TIME ZONE 'Europe/Stockholm', "endsAt" = (tue + time '11:00') AT TIME ZONE 'Europe/Stockholm',
+         "movedFromDate" = NULL, "movedFromStartsAt" = NULL, "movedFromEndsAt" = NULL
+   WHERE id = lesson;
+  PERFORM pg_temp.delade_as(aa, NULL);
+  got := pg_temp.as640(t_a, m, tue) || ' | ' || pg_temp.as640(t_a, m, wed);
+  IF got <> '10:00-11:00 15 | ' THEN wrong := wrong || format('640c moved back: %s', got); END IF;
+
+  -- d. Odd weeks.
+  got := pg_temp.as640(t_a, m, even_thu) || ' | ' || pg_temp.as640(t_a, m, odd_thu);
+  IF got <> ' | 13:00-14:00 15' THEN wrong := wrong || format('640d even and odd Thursday: %s', got); END IF;
+
+  -- e. Y, whom A plans nothing for, is in the day read with a lesson of Y's at M and not in the week read.
+  PERFORM pg_temp.delade_as(mm, NULL);
+  INSERT INTO "CalendarLessons" ("schoolId", "subjectId", "studentGroupId", date, "startsAt", "endsAt", "updatedAt")
+  VALUES (m, master.subject, master.klass, wed, (wed + time '12:00') AT TIME ZONE 'Europe/Stockholm', (wed + time '13:00') AT TIME ZONE 'Europe/Stockholm', now())
+  RETURNING id INTO other;
+  INSERT INTO "CalendarLessonTeachers" ("schoolId", "calendarLessonId", "teacherId", role) VALUES (m, other, y_m, 'LEAD');
+  PERFORM pg_temp.delade_as(aa, NULL);
+  got := pg_temp.as640(y_a, m, wed);
+  IF got <> '12:00-13:00 15' THEN wrong := wrong || format('640e the unplanned vikarie by the day: %s', got); END IF;
+  IF EXISTS (SELECT 1 FROM app.shared_teacher_busy('2000-01-01', '2100-01-01') WHERE teacher_id = y_a) THEN
+    wrong := wrong || '640e the week read answers for a teacher A plans nothing for'::text;
+  END IF;
+
+  -- f. Who reads nothing. The date is one the administrator reads something on.
+  IF NOT EXISTS (SELECT 1 FROM app.shared_teacher_day(tue)) THEN wrong := wrong || '640f the administrator reads nothing on the date asked'::text; END IF;
+  IF EXISTS (SELECT 1 FROM app.shared_teacher_day(NULL)) THEN wrong := wrong || '640f no date reads something'::text; END IF;
+  FOR rec IN SELECT * FROM (VALUES
+      ('fe000000-0000-4000-8000-000000002750', a, 'T, a teacher at A'),
+      (ids ->> 'a_student', NULL, 'a pupil at A'),
+      ('00000000-0000-4000-8000-000000000004', NULL, 'a guardian at A'),
+      ('00000000-0000-4000-8000-000000000111', NULL, 'the roller school''s teacher'),
+      ('fe000000-0000-4000-8000-000000000266', NULL, 'D''s administrator'),
+      (NULL, NULL, 'no principal')) v(sub, school, who) LOOP
+    PERFORM pg_temp.delade_as(rec.sub, rec.school);
+    IF EXISTS (SELECT 1 FROM app.shared_teacher_day(tue)) OR EXISTS (SELECT 1 FROM app.shared_teacher_day(wed)) THEN
+      wrong := wrong || format('640f %s reads another school''s times', rec.who);
+    END IF;
+  END LOOP;
+  PERFORM pg_temp.delade_as(NULL, NULL);
+
+  IF cardinality(wrong) > 0 THEN
+    RAISE EXCEPTION 'delade 640: %', array_to_string(wrong, E'\n');
+  END IF;
+  RAISE NOTICE 'delade 640b-f: one set of times that says nothing of why, moved lessons, odd weeks, the unplanned vikarie, and who reads nothing';
 END $$;
 ROLLBACK;

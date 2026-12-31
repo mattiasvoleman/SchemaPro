@@ -5843,7 +5843,9 @@ async function runChecks(
           // before the behörigheter of it and of its source
           // (readHeldQualifications); a school that records no behörighet reads
           // none of it.
-          'suggest a substitute': 33,
+          // +1 since a shared teacher's day at the other school (20270421090000): where the candidates are at another school of the huvudman that date
+          // (app.shared_teacher_day, one statement for all of them; empty here, where nobody is shared).
+          'suggest a substitute': 34,
           // The assignment enters the publication lock and locks the lesson
           // row and the substitute (+3: two writers cannot both put one
           // person on two lessons at one hour, nor cover during a DRAFT
@@ -5877,7 +5879,8 @@ async function runChecks(
           // +1 since a released pass follows its lesson (20270415090000): before any row is touched, the pass keeps its lesson's teachers (held-passes.ts,
           // rememberLessonTeachers). In Direkt that is one statement, whatever the number of passes: it reads the passes that follow, their published
           // lesson and writes teachersWhenLeft. A school in utkast reads the publication's snapshot with statements of its own.
-          'assign a substitute': 42,
+          // +1 since a shared teacher's day at the other school, as in the suggestion: the warning asks it of the substitute.
+          'assign a substitute': 43,
           // +1 each since Publicering: app.enter_grundschema_write, the shared
           // publication lock and the mode in one statement, first (below).
           // +1 since Halvklasser on a PATCH that meets another group's lesson

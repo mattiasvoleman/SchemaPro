@@ -929,6 +929,7 @@ async function ruleBreaks(
       where: { studentGroups: { some: { id: dayItems[0]!.studentGroupId } } },
       select: { id: true },
     });
+    // Without the other school's times (otherSchool): that a colleague is there is a warning for whoever picks, and no reason to refuse a question or a yes.
     const read = await readPersonDays(tx, { schoolId, date, timezone, academicYearId: year?.id ?? null, userIds });
     for (const userId of [...userIds].sort()) {
       if (refused.has(userId)) continue;

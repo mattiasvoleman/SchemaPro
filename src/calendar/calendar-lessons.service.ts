@@ -466,6 +466,7 @@ export class CalendarLessonsService {
             known: [substitute],
             // The absence was read by the caller and refused there.
             skipAbsences: true,
+            otherSchool: true,
           })
         ).days.get(substitute.id),
       recordEmploymentRead: (userIds) => recordRead(tx, 'EMPLOYMENT', userIds, user.channel),
@@ -1101,6 +1102,7 @@ export class CalendarLessonsService {
       academicYearId: group?.academicYearId ?? null,
       userIds: teacherIds,
       known: teacherIds.map((id) => ({ id, role: 'TEACHER', isActive: true })),
+      otherSchool: true,
     });
     const target = {
       id: lesson.id,

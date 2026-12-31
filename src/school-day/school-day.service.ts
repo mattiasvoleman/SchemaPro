@@ -302,6 +302,8 @@ export class SchoolDayService {
         academicYearId: year?.id ?? null,
         known: teacherRows.map((teacher) => ({ id: teacher.id, role: 'TEACHER', isActive: true })),
         occupancyOnly: true,
+        // Asked for the searched time only, and answered with the school's name. The day's grid does not ask: it draws times.
+        otherSchool: true,
       });
       const freeTeachers: FreeTeacher[] = [];
       const busyTeachers: BusyTeacher[] = [];
@@ -309,11 +311,11 @@ export class SchoolDayService {
       for (const teacher of teacherRows.slice().sort((a, b) => byName(`${a.firstName} ${a.lastName}`, `${b.firstName} ${b.lastName}`))) {
         const person = read.days.get(teacher.id);
         if (!person) continue;
-        const { free, reasons } = teacherFreedom(person, span);
+        const { free, reasons, otherSchools } = teacherFreedom(person, span);
         const view = { id: teacher.id, name: `${teacher.firstName} ${teacher.lastName}` };
         if (free) freeTeachers.push(view);
         else {
-          busyTeachers.push({ ...view, reasons });
+          busyTeachers.push({ ...view, reasons, ...(otherSchools === undefined ? {} : { otherSchools }) });
           if (reasons.length === 1 && reasons[0] === 'POOL_NOT_DECLARED') poolLeftOut += 1;
         }
       }

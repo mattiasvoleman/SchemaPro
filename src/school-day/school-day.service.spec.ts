@@ -37,6 +37,8 @@ interface World {
   years?: Array<Record<string, unknown>>;
   loans?: Array<Record<string, unknown>>;
   marked?: string[];
+  /** app.shared_teacher_day's rows with the school's name (common/other-school-day.ts). */
+  elsewhere?: Array<Record<string, unknown>>;
 }
 
 const person = (id: string, firstName: string, lastName: string, isActive = true) => ({ id, firstName, lastName, isActive });
@@ -72,6 +74,7 @@ function setup(world: World = {}) {
   stub('academicYear', 'findFirst', { id: 'year-1' });
   tx.$queryRaw = jest.fn(async (statement: unknown) => {
     if (sql(statement).includes('school_day_protected_staff')) return (world.marked ?? []).map((id) => ({ id }));
+    if (sql(statement).includes('shared_teacher_day')) return world.elsewhere ?? [];
     return [];
   });
   const service = new SchoolDayService(prisma as unknown as PrismaService);
@@ -481,7 +484,7 @@ describe('SchoolDayService', () => {
         ['t2', ['ABSENT']],
       ]);
       expect(view.poolLeftOut).toBe(1);
-      expect(view.rules.teachers).toEqual(['ABSENT', 'BUSY_LESSON', 'BUSY_SUPERVISION', 'BUSY_DUTY', 'UNAVAILABLE', 'BOOKED_ROOM', 'POOL_NOT_DECLARED']);
+      expect(view.rules.teachers).toEqual(['ABSENT', 'BUSY_LESSON', 'OTHER_SCHOOL', 'BUSY_SUPERVISION', 'BUSY_DUTY', 'UNAVAILABLE', 'BOOKED_ROOM', 'POOL_NOT_DECLARED']);
       // Åke’s absence is read and so recorded.
       const recorded = tx.$executeRaw.mock.calls.map(([statement]) => JSON.stringify((statement as Statement).values));
       expect(recorded.some((values) => values.includes('STAFF_ABSENCES') && values.includes('t2'))).toBe(true);
@@ -502,6 +505,19 @@ describe('SchoolDayService', () => {
         where: { ...teacherWhere(), isActive: true },
         select: { id: true, firstName: true, lastName: true },
       });
+    });
+
+    it('leaves out a shared teacher who is at another school then, naming the school and no time there; the day’s grid asks nothing of it', async () => {
+      const elsewhere = [{ date: SUMMER, teacher_id: 't1', school: 'Norraskolan', start_time: wall('10:30'), end_time: wall('11:30'), travel_minutes: null }];
+      const { service, tx } = setup({ ...world, bookings: [], absences: [], elsewhere });
+      const view = await service.free({ date: SUMMER, from: '10:00', to: '11:00' }, admin);
+      expect(view.teachers!.map((one) => one.id)).not.toContain('t1');
+      expect(view.busyTeachers!.find((one) => one.id === 't1')).toEqual({ id: 't1', name: 'Anna Berg', reasons: ['OTHER_SCHOOL'], otherSchools: 'Norraskolan' });
+      expect(JSON.stringify(view.busyTeachers)).not.toMatch(/10:30|11:30/);
+      const asked = () => tx.$queryRaw.mock.calls.filter(([statement]) => sql(statement).includes('shared_teacher_day')).length;
+      expect(asked()).toBe(1);
+      await service.grid({ from: SUMMER }, admin);
+      expect(asked()).toBe(1);
     });
 
     it('lists the free teachers, a pool member too once a window of theirs holds the interval', async () => {

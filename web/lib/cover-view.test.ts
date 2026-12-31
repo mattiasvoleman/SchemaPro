@@ -266,7 +266,7 @@ describe("reasons in plain Swedish", () => {
       "TEACHES_GROUP", "MENTOR", "GAP_FILL", "ON_SITE", "NOT_ON_SITE", "RELEASED", "AT_EVENT", "COUNTER_WEEK",
       "COUNTER_TERM", "UNDER_TARGET", "OVER_TARGET", "POOL_PREFERRED", "POOL", "POOL_LAST", "PREFERS_FREE", "TRAVEL_TOO_SHORT",
       "FREE_DAY_WISH",
-      "INACTIVE", "ON_LESSON", "ABSENT", "BUSY_LESSON", "BUSY_DUTY", "UNAVAILABLE", "BOOKED_ROOM", "LUNCH",
+      "INACTIVE", "ON_LESSON", "ABSENT", "BUSY_LESSON", "OTHER_SCHOOL", "BUSY_DUTY", "UNAVAILABLE", "BOOKED_ROOM", "LUNCH",
       "DAILY_REST", "POOL_NOT_DECLARED",
       // Lärarens dag: the day's cap, the post's days, and the days masked for
       // a reader without HR-läs (src/cover/cover-rules.ts maskFindings).

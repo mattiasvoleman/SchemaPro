@@ -265,6 +265,17 @@ describe('CoverSuggestionsService', () => {
     );
   });
 
+  it('candidates: a shared teacher who is at another school then is excluded, by the school’s name alone', async () => {
+    tx.$queryRaw.mockImplementation(async (statement: unknown) =>
+      ((statement as { strings?: string[] }).strings ?? []).join('?').includes('app.shared_teacher_day(')
+        ? [{ date: D, teacher_id: S, school: 'Norraskolan', start_time: new Date('1970-01-01T00:00:00Z'), end_time: new Date('1970-01-01T23:00:00Z'), travel_minutes: null }]
+        : [],
+    );
+    const answer = await service.candidates(LESSON, testUser());
+    expect(answer.excluded).toContainEqual({ userId: S, codes: [{ code: 'OTHER_SCHOOL', params: { schools: 'Norraskolan' } }] });
+    expect(answer.candidates.map((c) => c.userId)).toEqual([P]);
+  });
+
   it('candidates record each candidate’s load and counter as EMPLOYMENT and the absent one as STAFF_ABSENCES, never one busy elsewhere', async () => {
     await service.candidates(LESSON, testUser({ channel: 'WEB' }));
     // A is excluded as ABSENT (and on the lesson); BUSY only for another lesson, the timetable's.

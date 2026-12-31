@@ -9,6 +9,7 @@ import {
   readCancellableLessons,
   readLoans,
   readRoomUses,
+  readTeacherDays,
   standingOf,
   type Facts,
 } from './exam-reads';
@@ -165,6 +166,20 @@ describe('the lessons an activity could take', () => {
     const tx = createTxMock();
     expect(await readCancellableLessons(tx as never, 'school-1', [], '2030-07-08', '2030-07-12', 'UTC', new Date())).toEqual([]);
     expect(tx.calendarLesson.findMany).not.toHaveBeenCalled();
+  });
+});
+
+describe('a shared teacher at another school', () => {
+  it('is added to the day it applies to, with one read for all the dates', async () => {
+    const tx = createTxMock();
+    tx.$queryRaw.mockResolvedValue([{ date: '2030-10-09', teacher_id: 't1', school: 'Norraskolan', start_time: clock('09:00'), end_time: clock('10:00'), travel_minutes: null }]);
+    const days = await readTeacherDays(tx as never, 'school-1', ['t1', 't2'], ['2030-10-08', '2030-10-09'], 'UTC', 'year-1');
+    expect(tx.$queryRaw).toHaveBeenCalledTimes(1);
+    expect(days.get('2030-10-08')!.get('t1')!.elsewhere).toBeUndefined();
+    expect(days.get('2030-10-09')!.get('t1')!.elsewhere).toEqual([
+      { start: Date.parse('2030-10-09T09:00:00.000Z'), end: Date.parse('2030-10-09T10:00:00.000Z'), school: 'Norraskolan' },
+    ]);
+    expect(days.get('2030-10-09')!.get('t2')!.elsewhere).toBeUndefined();
   });
 });
 

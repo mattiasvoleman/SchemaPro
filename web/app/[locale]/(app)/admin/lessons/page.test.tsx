@@ -330,6 +330,7 @@ describe("Dagsplanering", () => {
       ["COVER_TEACHER_UNAVAILABLE", { label: "" }],
       ["COVER_TEACHER_BOOKED", {}],
       ["COVER_POOL_NOT_DECLARED", {}],
+      ["COVER_TEACHER_AT_OTHER_SCHOOL", { schools: "Norraskolan" }],
     ];
     substitute.mockResolvedValue({
       warnings: [
@@ -362,6 +363,7 @@ describe("Dagsplanering", () => {
     expect(description).toContain(sv.coverErrors.COVER_EXCEEDS_CONSECUTIVE_TEACHING_HIDDEN);
     expect(sv.coverErrors.COVER_EXCEEDS_CONSECUTIVE_TEACHING_HIDDEN).not.toMatch(/\d/);
     expect(description).toContain(sv.coverErrors.COVER_POOL_NOT_DECLARED);
+    expect(description).toContain("Vikarien är upptagen på Norraskolan då.");
   });
 
   describe("Flytta lektionen", () => {

@@ -24,6 +24,11 @@
  *   UNAVAILABLE        a TEACHER UNAVAILABLE row covers the time (never its
  *                      free-text reason, which can say "sjukskriven")
  *   BOOKED_ROOM        holds a PENDING or APPROVED room booking overlapping
+ *   OTHER_SCHOOL       a shared teacher is at another school of the huvudman
+ *                      then, the walk counted (common/other-school-day.ts). Only
+ *                      of a day read that asked for it. A hand pick is warned,
+ *                      never refused: a lesson cancelled there still reads as
+ *                      busy, so the school asks the person
  *   LUNCH              the work rule's lunch fitted before and does not after
  *                      — a lunch already impossible is not the cover's fault
  *   DAILY_REST         the work rule's rest between days held before and
@@ -120,6 +125,7 @@
  */
 
 import { hasStretchRule, stretchesOf } from '../common/stretch';
+import { schoolNames, type ElsewhereSpan } from '../common/other-school-day';
 import { unionMinutes } from '../common/teacher-day';
 
 export type HardRuleCode =
@@ -131,6 +137,7 @@ export type HardRuleCode =
   | 'BUSY_DUTY'
   | 'UNAVAILABLE'
   | 'BOOKED_ROOM'
+  | 'OTHER_SCHOOL'
   | 'LUNCH'
   | 'DAILY_REST'
   | 'DAILY_CAP'
@@ -206,6 +213,8 @@ export interface PersonDay {
   preferredFree: Span[];
   bookings: Span[];
   absences: Span[];
+  /** A shared teacher's times at another school on the day; absent is none, or a read that did not ask. */
+  elsewhere?: ElsewhereSpan[];
   /** The lunch the work rule owes, lifted onto the day; null = no rule. */
   lunch: { minutes: number; window: Span } | null;
   /** Null = no rule. */
@@ -394,6 +403,8 @@ export function occupancyFindings(
   if (day.absences.some((absence) => overlaps(absence, span))) findings.push({ code: 'ABSENT', params: {} });
   const busy = lessons.find((lesson) => lesson.id !== except && holdsTime(lesson) && overlaps(lesson, span));
   if (busy) findings.push({ code: 'BUSY_LESSON', params: { lessonId: busy.id } });
+  const away = (day.elsewhere ?? []).filter((at) => overlaps(at, span));
+  if (away.length > 0) findings.push({ code: 'OTHER_SCHOOL', params: { schools: schoolNames(away) } });
   if ((day.supervision ?? []).some((pass) => pass.id !== except && overlaps(pass, span))) {
     findings.push({ code: 'BUSY_SUPERVISION', params: {} });
   }
@@ -481,6 +492,7 @@ export type CoverWarningCode =
   | 'COVER_TEACHER_ON_SUPERVISION'
   | 'COVER_TEACHER_BOOKED'
   | 'COVER_POOL_NOT_DECLARED'
+  | 'COVER_TEACHER_AT_OTHER_SCHOOL'
   | 'COVER_TRAVEL_TIME_SHORT';
 
 /**
@@ -501,6 +513,7 @@ const WARNING_OF: Partial<Record<HardRuleCode, CoverWarningCode>> = {
   UNAVAILABLE: 'COVER_TEACHER_UNAVAILABLE',
   BOOKED_ROOM: 'COVER_TEACHER_BOOKED',
   POOL_NOT_DECLARED: 'COVER_POOL_NOT_DECLARED',
+  OTHER_SCHOOL: 'COVER_TEACHER_AT_OTHER_SCHOOL',
 };
 
 export interface SoftWarning {
