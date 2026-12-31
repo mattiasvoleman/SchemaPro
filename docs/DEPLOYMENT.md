@@ -9954,3 +9954,23 @@ Revert the code. The function may stay; `DROP FUNCTION app.lessons_without_atten
 ### 69.4 Tests
 
 Section 620 of `scripts/test/rls-policies.sql` (the definition and its rights, what is listed and what is not, who is answered), `src/attendance/attendance.service.spec.ts`, `src/today/today.service.spec.ts`, and the web's start page and Dagsplanering tests.
+
+## 70. Coming tests and homework, the staff's pages (U1, PR 2)
+
+### 70.1 What it is
+
+The page *Kommande* for teachers (`/teacher/kommande`) and administrators (`/admin/kommande`), with the school's weekly limit on the latter, and the same form from a lesson's page and the klassbok. The form says when the schedule already has a laid exam for the group in the subject that day. A homework date is set on the lesson's page. Pupils and guardians have no page for it yet.
+
+The staff list asks which tasks the reader may change in one call (`app.coming_pairs_written`) where it asked once per group and subject.
+
+### 70.2 Migrate before merging
+
+`20270422090000_kommande_skrivratten_i_ett_anrop`. Run it **before** the pull request is merged: the new API calls the new function. It only creates and replaces functions, locks no table and reads no row. The API before it keeps calling `app.writes_coming_task`, which now asks the new function and answers as before.
+
+### 70.3 Rollback
+
+Revert the deploy. The functions stay, and the older API calls `app.writes_coming_task` as it did.
+
+### 70.4 Tests
+
+Section 630 of `scripts/test/rls-policies.sql` (the right, one pair at a time and all pairs at once), `src/coming/*.spec.ts`, `test/coming.e2e-spec.ts`, and the web's Kommande, lesson page and klassbok tests.

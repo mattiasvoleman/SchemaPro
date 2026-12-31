@@ -54,7 +54,7 @@ describe('ComingService', () => {
     tx.$queryRaw = jest.fn((statement: unknown) => {
       const sql = sqlOf(statement);
       if (sql.includes('app.school_today()')) return Promise.resolve([{ today: TODAY }]);
-      if (sql.includes('app.writes_coming_task(')) return Promise.resolve([{ groupId: GROUP, subjectId: SUBJECT, may: teaches }]);
+      if (sql.includes('app.coming_pairs_written(')) return Promise.resolve(teaches ? [{ groupId: GROUP, subjectId: SUBJECT }] : []);
       return Promise.resolve([]);
     });
     tx.school.findUnique.mockResolvedValue({ timezone: 'Europe/Stockholm' });
@@ -108,6 +108,29 @@ describe('ComingService', () => {
       if (removed) await expect(answer).resolves.toBeUndefined();
       else await expect(answer).rejects.toMatchObject({ response: { code: COMING_DELETE_TOO_LATE } });
       expect(tx.comingTask.delete).toHaveBeenCalledTimes(removed ? 1 : 0);
+    });
+  });
+
+  it('names the exams already laid for the group or its class in the subject that day, and no other', async () => {
+    const CLASS = 'eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee';
+    const exam = (examId: string, studentGroupId: string, subjectId: string, name: string) =>
+      ({ examId, studentGroupId, subjectId, name, date: '2026-10-28', start: '08:00', end: '09:00' });
+    const answer = tx.$queryRaw as jest.Mock;
+    const before = answer.getMockImplementation()!;
+    answer.mockImplementation((statement: unknown) =>
+      sqlOf(statement).includes('app.coming_exams')
+        ? Promise.resolve([
+            exam('e1', CLASS, SUBJECT, 'Prov för klassen'),
+            exam('e2', CLASS, 'ffffffff-ffff-4fff-8fff-ffffffffffff', 'Annat ämne'),
+            exam('e3', '99999999-9999-4999-8999-999999999999', SUBJECT, 'Annan grupp'),
+          ])
+        : before(statement),
+    );
+    // The group is a half of CLASS.
+    tx.studentGroup.findFirst.mockResolvedValue({ academicYearId: YEAR, halfOfId: CLASS });
+    tx.studentGroup.findMany.mockResolvedValue([{ id: GROUP }, { id: CLASS }]);
+    await expect(service.advise({ groupId: GROUP, subjectId: SUBJECT, date: '2026-10-28' } as never, admin)).resolves.toMatchObject({
+      plannedExams: [{ name: 'Prov för klassen', start: '08:00', end: '09:00' }],
     });
   });
 

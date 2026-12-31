@@ -102,6 +102,8 @@ export interface ComingAdvice {
   warning: ComingWarning | null;
   /** The calendar reaches that week and the group has no lesson in the subject that day. */
   noLesson: boolean;
+  /** The exams laid in the schedule for the group in the subject that day. A task about the same one would be listed and counted twice; nothing is merged. */
+  plannedExams: { name: string; start: string; end: string }[];
 }
 
 export interface ComingTaskAnswer extends ComingAdvice {
@@ -413,7 +415,7 @@ export class ComingService {
   }
 
   /**
-   * Which of these (group, subject) pairs the caller writes. An administrator who writes DRIFT writes all; a teacher, and an administrator who teaches, what app.writes_coming_task says,
+   * Which of these (group, subject) pairs the caller writes. An administrator who writes DRIFT writes all; a teacher, and an administrator who teaches, what app.coming_pairs_written answers,
    * asked once for all the pairs.
    */
   private async writes(
@@ -427,10 +429,10 @@ export class ComingService {
     const groups = pairs.map((pair) => pair.studentGroupId);
     const subjects = pairs.map((pair) => pair.subjectId);
     const answers =
-      (await tx.$queryRaw<{ groupId: string; subjectId: string; may: boolean }[]>(Prisma.sql`
-        SELECT t.g::text AS "groupId", t.s::text AS "subjectId", app.writes_coming_task(t.g, t.s) AS "may"
-          FROM unnest(${groups}::uuid[], ${subjects}::uuid[]) AS t(g, s)`)) ?? [];
-    const may = new Set(answers.filter((answer) => answer.may === true).map((answer) => `${answer.groupId} ${answer.subjectId}`));
+      (await tx.$queryRaw<{ groupId: string; subjectId: string }[]>(Prisma.sql`
+        SELECT "groupId"::text AS "groupId", "subjectId"::text AS "subjectId"
+          FROM app.coming_pairs_written(${groups}::uuid[], ${subjects}::uuid[])`)) ?? [];
+    const may = new Set(answers.map((answer) => `${answer.groupId} ${answer.subjectId}`));
     return (groupId, subjectId) => may.has(`${groupId} ${subjectId}`);
   }
 
@@ -480,20 +482,30 @@ export class ComingService {
     date: string,
     taskId?: string,
   ): Promise<ComingAdvice> {
+    const groupIds = await this.relatedGroups(tx, schoolId, groupId);
+    const warning = await comingWarning(tx, { schoolId, groupId, subjectId, date, ...(taskId ? { taskId } : {}) });
+    const exams = await laidExams(tx, date, date);
     return {
-      warning: await comingWarning(tx, { schoolId, groupId, subjectId, date, ...(taskId ? { taskId } : {}) }),
-      noLesson: await this.noLesson(tx, schoolId, groupId, subjectId, date),
+      warning,
+      noLesson: await this.noLesson(tx, schoolId, groupIds, subjectId, date),
+      plannedExams: exams
+        .filter((exam) => exam.subjectId === subjectId && exam.groupIds.some((id) => groupIds.includes(id)))
+        .map(({ name, start, end }) => ({ name, start, end })),
     };
   }
 
-  /** The group's lessons of that week, its class's and its halves' too. A week with none at all says nothing: the calendar is not published that far. */
-  private async noLesson(tx: PrismaClient, schoolId: string, groupId: string, subjectId: string, date: string): Promise<boolean> {
+  /** The group, its class when it is a half, and its halves: whose lessons and exams its pupils sit. */
+  private async relatedGroups(tx: PrismaClient, schoolId: string, groupId: string): Promise<string[]> {
     const own = await tx.studentGroup.findFirst({ where: { id: groupId, schoolId }, select: { halfOfId: true } });
     const related = await tx.studentGroup.findMany({
       where: { schoolId, OR: [{ id: groupId }, { halfOfId: groupId }, ...(own?.halfOfId ? [{ id: own.halfOfId }] : [])] },
       select: { id: true },
     });
-    const ids = related.map((group) => group.id);
+    return related.map((group) => group.id);
+  }
+
+  /** The related groups' lessons of that week. A week with none at all says nothing: the calendar is not published that far. */
+  private async noLesson(tx: PrismaClient, schoolId: string, ids: string[], subjectId: string, date: string): Promise<boolean> {
     const week = isoWeekOf(date);
     const lessons = await tx.calendarLesson.findMany({
       where: {
@@ -513,7 +525,7 @@ export class ComingService {
     const advice =
       row.cancelledAt === null
         ? await this.advice(tx, schoolId, row.studentGroupId, row.subjectId, date, row.id)
-        : { warning: null, noLesson: false };
+        : { warning: null, noLesson: false, plannedExams: [] };
     return {
       task: {
         id: row.id,
