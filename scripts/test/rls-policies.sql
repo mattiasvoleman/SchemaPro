@@ -65027,9 +65027,17 @@ DECLARE
   r record;
   src text;
   n int;
+  -- The line 20270423090000 added to the digest plan's guardians (section 650o holds what it does): taken out before the comparison.
+  later constant text := $l$
+       AND NOT app.pupil_has_come_of_age(gs."studentId", p_school)$l$;
 BEGIN
   FOR r IN SELECT * FROM tk_fns LOOP
     SELECT p.prosrc INTO src FROM pg_proc p WHERE p.oid = r.fn::regprocedure;
+    IF r.fn LIKE 'app.absence_watch_digest_plan(%' THEN
+      n := (length(src) - length(replace(src, later, ''))) / length(later);
+      IF n <> 1 THEN RAISE EXCEPTION 'tk 510c: % has the guardians'' age test % times, not once', r.fn, n; END IF;
+      src := replace(src, later, '');
+    END IF;
     n := (length(src) - length(replace(src, r.new_text, ''))) / length(r.new_text);
     IF n <> 1 THEN RAISE EXCEPTION 'tk 510c: % has the changed text % times, not once', r.fn, n; END IF;
     IF md5(replace(src, r.new_text, r.old_text)) <> r.main_md5 THEN

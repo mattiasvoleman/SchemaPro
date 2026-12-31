@@ -10287,7 +10287,24 @@ BEGIN
   EXECUTE format(named, all_pupils, ids, ids) INTO got;
   PERFORM pg_temp.ut_expect('650o no login is answered nothing', got, '');
 
-  -- 2. The notice, written by the one who reports.
+  -- 2. PostgREST's role writes no such row, whatever the age: the answer says nothing of the day. Other rows are its as before.
+  -- Asked BEFORE any notice is written here: plpgsql asks whether a role may run a function once a transaction, when it first
+  -- builds the call, and a request of PostgREST's is a transaction of its own.
+  PERFORM set_config('request.jwt.claims', json_build_object('sub', subs ->> 'teacher')::text, true);
+  SET LOCAL ROLE authenticated;
+  PERFORM pg_temp.ut_expect('650o expected to act as authenticated', current_user::text, 'authenticated');
+  PERFORM pg_temp.ut_expect('650o PostgREST''s role: the same refusal for a pupil of age and one who is not',
+    concat_ws('/', pg_temp.o650_notice(a, g1, 'ABSENCE_UNREPORTED', jsonb_build_object('studentId', p1)),
+                   pg_temp.o650_notice(a, g2, 'ABSENCE_UNREPORTED', jsonb_build_object('studentId', p2))),
+    '42501/42501');
+  PERFORM pg_temp.ut_expect('650o ... while it writes another kind', pg_temp.o650_notice(a, g2, 'LESSON_CANCELLED', '{}'), '1');
+  PERFORM pg_temp.ut_expect('650o ... and asks neither function',
+    concat_ws('/', pg_temp.ut_try(format('SELECT * FROM app.absence_notice_guardians(%L::uuid[])', all_pupils)),
+                   pg_temp.ut_try(format('SELECT app.absence_notice_is_withheld(%L, %L, ''{}'')', a, g1))),
+    '42501/42501');
+  SET LOCAL ROLE app_authenticated;
+
+  -- 3. The notice, written by the one who reports.
   PERFORM set_config('request.jwt.claims', json_build_object('sub', subs ->> 'teacher')::text, true);
   PERFORM pg_temp.ut_expect('650o a guardian''s notice about a pupil of age is not written',
     pg_temp.o650_notice(a, g1, 'ABSENCE_UNREPORTED', jsonb_build_object('studentId', p1)), '0');
@@ -10309,19 +10326,6 @@ BEGIN
     pg_temp.o650_notice(a, g2, 'ABSENCE_UNREPORTED', '{}'), '1');
   PERFORM pg_temp.ut_expect('650o another kind of notice about the pupil of age is written as ever',
     pg_temp.o650_notice(a, g1, 'LESSON_CANCELLED', jsonb_build_object('studentId', p1)), '1');
-
-  -- 3. PostgREST's role writes no such row, whatever the age: the answer says nothing of the day. Other rows are its as before.
-  SET LOCAL ROLE authenticated;
-  PERFORM pg_temp.ut_expect('650o expected to act as authenticated', current_user::text, 'authenticated');
-  PERFORM pg_temp.ut_expect('650o PostgREST''s role: the same refusal for a pupil of age and one who is not',
-    concat_ws('/', pg_temp.o650_notice(a, g1, 'ABSENCE_UNREPORTED', jsonb_build_object('studentId', p1)),
-                   pg_temp.o650_notice(a, g2, 'ABSENCE_UNREPORTED', jsonb_build_object('studentId', p2))),
-    '42501/42501');
-  PERFORM pg_temp.ut_expect('650o ... while it writes another kind', pg_temp.o650_notice(a, g2, 'LESSON_CANCELLED', '{}'), '1');
-  PERFORM pg_temp.ut_expect('650o ... and asks neither function',
-    concat_ws('/', pg_temp.ut_try(format('SELECT * FROM app.absence_notice_guardians(%L::uuid[])', all_pupils)),
-                   pg_temp.ut_try(format('SELECT app.absence_notice_is_withheld(%L, %L, ''{}'')', a, g1))),
-    '42501/42501');
 
   -- 4. The absence watch.
   SET LOCAL ROLE app_authenticated;
