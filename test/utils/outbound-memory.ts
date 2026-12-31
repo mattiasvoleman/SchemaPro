@@ -204,6 +204,11 @@ export class MemoryOutbound implements OutboundStore {
     return new Set(notificationIds.filter((id) => this.hidden.has(id)));
   }
 
+  async withheldAbsenceNotices(_schoolId: string, notificationIds: readonly string[]): Promise<Set<string>> {
+    this.gate('withheldAbsenceNotices');
+    return new Set(notificationIds.filter((id) => this.hidden.has(id)));
+  }
+
   async schoolName(schoolId: string): Promise<string | null> {
     this.gate('schoolName');
     return this.schools.get(schoolId) ?? null;
