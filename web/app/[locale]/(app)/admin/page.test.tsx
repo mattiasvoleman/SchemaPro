@@ -46,6 +46,8 @@ vi.mock("@/lib/api", async (importOriginal) => {
 vi.mock("@/i18n/navigation", () => ({
   Link: ({ children, href }: { children: ReactNode; href: string }) => <a href={href}>{children}</a>,
 }));
+// *I dag* has its own test (today-block.test.tsx): here only that the page shows it.
+vi.mock("./today-block", () => ({ TodayBlock: () => <div data-testid="today-block" /> }));
 vi.mock("@/components/layout/page-header", () => ({
   PageHeader: ({ title }: { title: string }) => <h1>{title}</h1>,
 }));
@@ -115,6 +117,27 @@ afterEach(() => {
 });
 
 describe("the admin dashboard's figures", () => {
+  it("shows what waits today", async () => {
+    await renderPage();
+    await settled();
+    expect(screen.getByTestId("today-block")).toBeInTheDocument();
+  });
+
+  // The session here names no time zone, so the school is read as Swedish: half past midnight on the 14th, the 13th in UTC.
+  it("counts today's lessons on the school's own date, not the server's", async () => {
+    vi.setSystemTime(new Date("2026-10-13T22:30:00Z"));
+    const asked: unknown[][] = [];
+    from.mockImplementation(() => {
+      const chain = headCount(7).select();
+      return { select: () => ({ ...chain, eq: (...args: unknown[]) => (asked.push(args), chain) }) };
+    });
+    await renderPage();
+    await settled();
+
+    expect(asked).toEqual([["date", "2026-10-14"]]);
+    expect(get).toHaveBeenCalledWith("/api/v1/attendance/summary?since=2026-10-07");
+  });
+
   it("counts pupils, teachers and the week's attendance through the gateway, from the browser", async () => {
     await renderPage();
     await settled();
