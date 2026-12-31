@@ -40,7 +40,7 @@ export interface HandoverPostRow {
 }
 
 export interface HandoverConflictView {
-  kind: "LESSON" | "CHANGEOVER" | "UNAVAILABLE" | "SUPERVISION" | "DUTY" | "OTHER_SCHOOL" | "BOARD_DECISION" | "NOT_QUALIFIED" | "EXAM";
+  kind: "LESSON" | "CHANGEOVER" | "UNAVAILABLE" | "SUPERVISION" | "DUTY" | "OTHER_SCHOOL" | "BOARD_DECISION" | "NOT_QUALIFIED" | "EXAM" | "ABSENT" | "BOOKED" | "NOT_DECLARED";
   label?: string;
   subjectName?: string;
   groupName?: string;
@@ -84,8 +84,8 @@ export interface HandoverDutyItem {
   label: string;
   selected: boolean;
   action: "MOVE" | "SPLIT" | "ENDED";
-  /** The duty's fixed weekly times, which the successor is given. */
-  times: { dayOfWeek: number; startTime: string; endTime: string }[];
+  /** The duty's fixed weekly times, which the successor is given. An API older than this page says none of these, nor `blocked`, `adds` or `status` below. */
+  times?: { dayOfWeek: number; startTime: string; endTime: string }[];
   conflicts: HandoverConflictView[];
 }
 
@@ -99,7 +99,7 @@ export interface HandoverShiftItem {
   action: "MOVE" | "SPLIT" | "ENDED";
   /** The first pass that changes hands. */
   changesFrom: string | null;
-  blocked: "BOARD_DECISION" | "SUPERVISION" | null;
+  blocked?: "BOARD_DECISION" | "SUPERVISION" | null;
   conflicts: HandoverConflictView[];
 }
 
@@ -110,8 +110,8 @@ export interface HandoverClassItem {
   successorAlready: boolean;
   successorLapsed: boolean;
   blocked: "SUCCESSOR_NOT_CLASS_TEACHER" | "APPOINTER_CANNOT_RUN" | null;
-  adds: boolean;
-  removes: boolean;
+  adds?: boolean;
+  removes?: boolean;
   drafts: number;
 }
 
@@ -122,7 +122,7 @@ export interface HandoverExamItem {
   windowTo: string;
   date: string | null;
   selected: boolean;
-  status: "GOES" | "ENDED" | "LEFT";
+  status?: "GOES" | "ENDED" | "LEFT";
   blocked: "SUCCESSOR_ALREADY" | "NOT_BOOKED" | "SUCCESSOR_BUSY" | "SUCCESSOR_CANNOT" | null;
   conflicts: HandoverConflictView[];
 }

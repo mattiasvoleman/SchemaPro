@@ -49,7 +49,8 @@ export function HandoverPreview({ preview, checking, onPosts, onLessons, onDutie
     const at =
       conflict.dayOfWeek && conflict.startTime && conflict.endTime ? t("when", { day: weekdayInSentence(tDays(String(conflict.dayOfWeek)), locale), start: conflict.startTime, end: conflict.endTime }) : null;
     const what = [conflict.subjectName, conflict.groupName, conflict.areaName, conflict.label].filter(Boolean).join(", ");
-    return t(`conflict.${conflict.kind}`, { detail: [what, at].filter(Boolean).join(", ") });
+    // A whole day, or an absence of a week, has no clock and may have no detail at all.
+    return t(`conflict.${conflict.kind}`, { detail: [what, at].filter(Boolean).join(", ") }).trim();
   };
   // The tjänst's and the behörighet's findings are in the engine's catalogue, as on every staffing page (lib/staffing-warnings.ts), not in common.codes.
   const finding = (found: { code: string; params: Record<string, string | number> }) =>

@@ -10,6 +10,10 @@ import type { PrismaService } from '../database/prisma.service';
 import type { ScopeVersion } from '../staffing/assignment-scope';
 import { mustAsk, readDirectReachFacts } from '../publication/direct-reach';
 import { publishModeOf } from '../publication/publish-mode';
+import { keptOffRows } from '../cover/cover-decisions';
+import type { PersonDay } from '../cover/cover-rules';
+import { readTeacherDays } from '../exams/exam-reads';
+import { loadGroupFacts, memberHomes } from '../publication/activity-replacements';
 import { readScopeVersions, withScopeAssessments } from '../staffing/assignment-scope-reader';
 import { readLoadInput } from '../staffing/load-input';
 import { readCheckPolicy } from '../staffing/staffing-enforcement';
@@ -23,6 +27,9 @@ jest.mock('../access-log/access-log', () => ({ recordRead: jest.fn() }));
 jest.mock('../cover/cover-context', () => ({ ...jest.requireActual('../cover/cover-context'), schoolTimezone: jest.fn() }));
 jest.mock('../publication/direct-reach', () => ({ readDirectReachFacts: jest.fn(), mustAsk: jest.fn() }));
 jest.mock('../publication/publish-mode', () => ({ publishModeOf: jest.fn() }));
+jest.mock('../exams/exam-reads', () => ({ ...jest.requireActual('../exams/exam-reads'), readTeacherDays: jest.fn() }));
+jest.mock('../publication/activity-replacements', () => ({ ...jest.requireActual('../publication/activity-replacements'), loadGroupFacts: jest.fn(), memberHomes: jest.fn() }));
+jest.mock('../cover/cover-decisions', () => ({ ...jest.requireActual('../cover/cover-decisions'), keptOffRows: jest.fn() }));
 jest.mock('./teacher-handover.published', () => ({ rowsAwaitingPublication: jest.fn() }));
 jest.mock('../staffing/assignment-scope-reader', () => ({ readScopeVersions: jest.fn(), withScopeAssessments: jest.fn(async (_tx: unknown, input: unknown) => input) }));
 jest.mock('../staffing/load-input', () => ({ readLoadInput: jest.fn() }));
@@ -36,6 +43,43 @@ const OTHER = '00000000-0000-4000-8000-000000000003';
 const YEAR = '00000000-0000-4000-8000-000000000010';
 
 const day = (value: string): Date => new Date(`${value}T00:00:00.000Z`);
+
+/** The successor's days as Skolans dag reads them (exam-reads.ts): free, but for the dates named. */
+const successorDays = (byDate: Record<string, Partial<PersonDay>> = {}) =>
+  jest.mocked(readTeacherDays).mockImplementation(
+    async (_tx, _school, _ids, dates) =>
+      new Map(
+        dates.map((date) => [
+          date,
+          new Map<string, PersonDay>([
+            [
+              TO,
+              {
+                userId: TO,
+                isActiveTeacher: true,
+                lessons: [],
+                closures: [],
+                preferredFree: [],
+                bookings: [],
+                absences: [],
+                lunch: null,
+                minDailyRestMinutes: null,
+                dailyCapMinutes: null,
+                maxConsecutiveTeachingMinutes: null,
+                consecutiveBreakMinutes: null,
+                maxTeachingDaysPerWeek: null,
+                weekTeachingDates: [],
+                preferredFreeDay: null,
+                supervision: [],
+                pool: { member: false, hasEmployment: false, windows: [] },
+                ...byDate[date],
+              },
+            ],
+          ]),
+        ]),
+      ),
+  );
+const between = (from: string, to: string) => ({ start: instant(from).getTime(), end: instant(to).getTime() });
 const time = (value: string): Date => new Date(`1970-01-01T${value}:00.000Z`);
 const instant = (value: string): Date => new Date(`${value}Z`);
 
@@ -273,6 +317,10 @@ beforeEach(() => {
   jest.mocked(rostersOfYear).mockResolvedValue({} as never);
   jest.mocked(schoolTimezone).mockResolvedValue('Europe/Stockholm');
   jest.mocked(publishModeOf).mockResolvedValue('DIRECT' as never);
+  successorDays();
+  jest.mocked(loadGroupFacts).mockResolvedValue([]);
+  jest.mocked(memberHomes).mockResolvedValue(new Map());
+  jest.mocked(keptOffRows).mockResolvedValue(new Map());
   jest.mocked(rowsAwaitingPublication).mockResolvedValue(new Set());
   jest.mocked(readDirectReachFacts).mockResolvedValue({ validFrom: '2026-08-17', validTo: '2027-06-11' } as never);
   jest.mocked(mustAsk).mockReturnValue(true);
@@ -619,7 +667,7 @@ describe('pröva en överlämning', () => {
   it('holds a vakt against the successor’s other vakt, dated lessons and time away at that hour', async () => {
     const data = world();
     const { service: handover, tx } = service(data);
-    const sitting = (bookingId: string, name: string) => ({ bookingId, exam: { name, windowFrom: day('2027-03-01'), windowTo: day('2027-03-05') } });
+    const sitting = (bookingId: string, name: string) => ({ bookingId, exam: { name, windowFrom: day('2027-03-01'), windowTo: day('2027-03-05'), groups: [] } });
     tx.examInvigilator.findMany.mockResolvedValue([
       { teacherId: FROM, examId: 'e1', sitting: sitting('b1', 'Prov 1') },
       // Held before the date: nothing is asked of it.
@@ -635,33 +683,50 @@ describe('pröva en överlämning', () => {
       { id: 'b3', startsAt: instant('2027-03-03T09:30:00'), endsAt: instant('2027-03-03T10:30:00') },
       { id: 'b4', startsAt: instant('2027-03-04T09:00:00'), endsAt: instant('2027-03-04T10:00:00') },
     ] as never);
-    const dated = jest.fn(async (args: { where: { status?: { not?: unknown; in?: unknown } } }) =>
-      args.where.status?.not
-        ? [
-            { startsAt: instant('2027-03-03T09:45:00'), endsAt: instant('2027-03-03T10:45:00'), subject: { name: 'NO' }, studentGroup: { name: '8A' } },
-            { startsAt: instant('2027-03-03T10:00:00'), endsAt: instant('2027-03-03T11:00:00'), subject: { name: 'Bild' }, studentGroup: { name: '8B' } },
-          ]
-        : args.where.status
-          ? []
-          : data.rows,
+    successorDays({
+      '2027-03-03': {
+        lessons: [{ id: 'x1', date: '2027-03-03', ...between('2027-03-03T09:45:00', '2027-03-03T10:45:00'), status: 'SCHEDULED', cancelCause: null, studentGroupId: 'group-8A', subjectId: 'subject-NO', roomId: null }],
+        closures: [{ span: between('2027-03-03T09:30:00', '2027-03-03T11:00:00'), kind: 'UNAVAILABLE', label: null }],
+      },
+    });
+    const dated = jest.fn(async (args: { where: { id?: { in: string[] }; status?: { in?: unknown } } }) =>
+      args.where.id?.in.includes('x1') ? [{ id: 'x1', subject: { name: 'NO' }, studentGroup: { name: '8A' } }] : args.where.status ? [] : data.rows,
     );
     tx.calendarLesson.findMany = dated as never;
-    tx.availabilityConstraint.findMany.mockResolvedValue([{ dayOfWeek: 3, startTime: time('10:30'), endTime: time('12:00') }] as never);
     const preview = await handover.preview(dto(), admin);
     expect(preview.exams.map((exam) => [exam.examId, exam.successorAlready, exam.conflicts])).toEqual([
       [
         'e1',
         false,
         [
-          { kind: 'EXAM', label: 'Prov 3', startDate: '2027-03-03', startTime: '10:30', endTime: '11:30' },
-          { kind: 'LESSON', subjectName: 'NO', groupName: '8A', startDate: '2027-03-03', startTime: '10:45', endTime: '11:45' },
-          { kind: 'UNAVAILABLE', dayOfWeek: 3, startTime: '10:30', endTime: '12:00', startDate: '2027-03-03' },
+          { kind: 'EXAM', label: 'Prov 3', dayOfWeek: 3, startDate: '2027-03-03', startTime: '10:30', endTime: '11:30' },
+          { kind: 'LESSON', subjectName: 'NO', groupName: '8A', dayOfWeek: 3, startDate: '2027-03-03', startTime: '10:45', endTime: '11:45' },
+          { kind: 'UNAVAILABLE', dayOfWeek: 3, startDate: '2027-03-03', startTime: '10:30', endTime: '12:00' },
         ],
       ],
       ['e2', false, []],
       ['e4', true, []],
     ]);
-    expect(dated).toHaveBeenCalledWith(expect.objectContaining({ where: expect.objectContaining({ status: { not: 'CANCELLED' }, teachers: { some: { teacherId: TO } } }) }));
+    expect(readTeacherDays).toHaveBeenCalledWith(expect.anything(), expect.any(String), [TO], ['2027-03-03', '2027-03-04'], 'Europe/Stockholm', YEAR);
+  });
+
+  it.each<[string, string, string]>([
+    ['Direkt, where the run writes it', 'DIRECT', 'LEFT'],
+    ['Utkast, where the row waits for the publication', 'DRAFT', 'GOES'],
+  ])('asks a vakt of a lesson the run gives the successor: %s', async (_name, mode, status) => {
+    findConflicts.mockResolvedValue([]);
+    jest.mocked(publishModeOf).mockResolvedValue(mode as never);
+    const data = world();
+    data.lessons = [master('l1')];
+    data.rows = [row({ date: day('2027-03-04'), startsAt: instant('2027-03-04T09:00:00'), endsAt: instant('2027-03-04T10:00:00') })];
+    const { service: handover, tx } = service(data);
+    tx.examInvigilator.findMany.mockResolvedValue([{ teacherId: FROM, examId: 'e1', sitting: { bookingId: 'b1', exam: { name: 'Prov 1', windowFrom: day('2027-03-01'), windowTo: day('2027-03-05'), groups: [] } } }] as never);
+    tx.roomBooking.findMany.mockResolvedValue([{ id: 'b1', startsAt: instant('2027-03-04T09:00:00'), endsAt: instant('2027-03-04T10:00:00') }] as never);
+    tx.calendarLesson.findMany = jest.fn(async (args: { where: { id?: { in: string[] }; status?: unknown } }) =>
+      args.where.id ? args.where.id.in.map((id) => ({ id, subject: { name: 'Matematik' }, studentGroup: { name: '7A' } })) : args.where.status ? [] : data.rows,
+    ) as never;
+    const preview = await handover.preview(dto(), admin);
+    expect(preview.exams[0]).toMatchObject({ status, conflicts: status === 'GOES' ? [] : [{ kind: 'LESSON', subjectName: 'Matematik', groupName: '7A', dayOfWeek: 4 }] });
   });
 
   it('counts the dated lessons from the date and no earlier', async () => {
@@ -702,9 +767,9 @@ describe('pröva en överlämning', () => {
     const { service: handover, tx } = service();
     tx.teacherDuty.findMany.mockResolvedValue([]);
     tx.supervisionShift.findMany.mockResolvedValue([]);
-    tx.examInvigilator.findMany.mockResolvedValue([{ teacherId: FROM, examId: 'e1', sitting: { bookingId: 'b1', exam: { name: 'Prov 1', windowFrom: day('2027-03-01'), windowTo: day('2027-03-05') } } }] as never);
+    tx.examInvigilator.findMany.mockResolvedValue([{ teacherId: FROM, examId: 'e1', sitting: { bookingId: 'b1', exam: { name: 'Prov 1', windowFrom: day('2027-03-01'), windowTo: day('2027-03-05'), groups: [] } } }] as never);
     tx.roomBooking.findMany.mockResolvedValue([{ id: 'b1', startsAt: instant('2027-03-04T09:00:00'), endsAt: instant('2027-03-04T10:00:00') }] as never);
-    tx.availabilityConstraint.findMany.mockResolvedValue([{ dayOfWeek: 4, startTime: time('10:00'), endTime: time('12:00') }] as never);
+    successorDays({ '2027-03-04': { closures: [{ span: between('2027-03-04T09:00:00', '2027-03-04T11:00:00'), kind: 'UNAVAILABLE', label: null }] } });
     const preview = await handover.preview(dto(), admin);
     expect(preview.exams).toMatchObject([{ examId: 'e1', status: 'LEFT', blocked: 'SUCCESSOR_BUSY', conflicts: [{ kind: 'UNAVAILABLE', dayOfWeek: 4 }] }]);
     expect(preview.summary.exams).toBe(0);
@@ -712,13 +777,13 @@ describe('pröva en överlämning', () => {
 
   it('asks nothing of a vakt the successor already holds', async () => {
     const { service: handover, tx } = service();
-    const sitting = { bookingId: 'b4', exam: { name: 'Prov 4', windowFrom: day('2027-03-01'), windowTo: day('2027-03-05') } };
+    const sitting = { bookingId: 'b4', exam: { name: 'Prov 4', windowFrom: day('2027-03-01'), windowTo: day('2027-03-05'), groups: [] } };
     tx.examInvigilator.findMany.mockResolvedValue([
       { teacherId: FROM, examId: 'e4', sitting },
       { teacherId: TO, examId: 'e4', sitting },
     ] as never);
     tx.roomBooking.findMany.mockResolvedValue([{ id: 'b4', startsAt: instant('2027-03-04T09:00:00'), endsAt: instant('2027-03-04T10:00:00') }] as never);
-    tx.availabilityConstraint.findMany.mockResolvedValue([{ dayOfWeek: 4, startTime: time('10:00'), endTime: time('12:00') }] as never);
+    successorDays({ '2027-03-04': { closures: [{ span: between('2027-03-04T09:00:00', '2027-03-04T11:00:00'), kind: 'UNAVAILABLE', label: null }] } });
     expect((await handover.preview(dto(), admin)).exams).toMatchObject([{ examId: 'e4', successorAlready: true, conflicts: [] }]);
   });
 

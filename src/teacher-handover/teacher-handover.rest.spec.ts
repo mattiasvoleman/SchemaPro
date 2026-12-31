@@ -1,8 +1,13 @@
 import type { PrismaClient } from '@prisma/client';
 import { createTxMock, type TxMock } from '../../test/utils/prisma-mock';
+import type { PersonDay, PersonLesson } from '../cover/cover-rules';
+import { readTeacherDays } from '../exams/exam-reads';
+import type { GroupFacts } from '../publication/activity-plan';
+import { loadGroupFacts, memberHomes } from '../publication/activity-replacements';
 import { markedIds } from '../users/person-protections';
 import {
   coverClashDate,
+  dayWithMoves,
   dutyPrint,
   examState,
   passesMeet,
@@ -11,9 +16,12 @@ import {
   shiftPrint,
   unavailableAmong,
   wall,
+  type RunMoves,
 } from './teacher-handover.rest';
 
 jest.mock('../users/person-protections', () => ({ markedIds: jest.fn() }));
+jest.mock('../exams/exam-reads', () => ({ readTeacherDays: jest.fn() }));
+jest.mock('../publication/activity-replacements', () => ({ loadGroupFacts: jest.fn(), memberHomes: jest.fn() }));
 
 const day = (value: string): Date => new Date(`${value}T00:00:00.000Z`);
 const time = (value: string): Date => new Date(`1970-01-01T${value}:00.000Z`);
@@ -133,6 +141,78 @@ describe('the successor’s weekly unavailability', () => {
   });
 });
 
+const personDay = (over: Partial<PersonDay> = {}): PersonDay => ({
+  userId: 'to',
+  isActiveTeacher: true,
+  lessons: [],
+  closures: [],
+  preferredFree: [],
+  bookings: [],
+  absences: [],
+  lunch: null,
+  minDailyRestMinutes: null,
+  dailyCapMinutes: null,
+  maxConsecutiveTeachingMinutes: null,
+  consecutiveBreakMinutes: null,
+  maxTeachingDaysPerWeek: null,
+  weekTeachingDates: [],
+  preferredFreeDay: null,
+  supervision: [],
+  pool: { member: false, hasEmployment: false, windows: [] },
+  ...over,
+});
+
+const span = (from: string, to: string) => ({ start: instant(from).getTime(), end: instant(to).getTime() });
+
+const lesson = (id: string, date: string, from: string, to: string, over: Partial<PersonLesson> = {}): PersonLesson => ({
+  id,
+  date,
+  ...span(`${date}T${from}`, `${date}T${to}`),
+  status: 'SCHEDULED',
+  cancelCause: null,
+  studentGroupId: '8B',
+  subjectId: 'no',
+  roomId: null,
+  ...over,
+});
+
+const moves = (over: Partial<RunMoves> = {}): RunMoves => ({ lessons: [], duties: [], passes: [], ...over });
+
+describe('the successor’s day with what the run gives them', () => {
+  // 9 March 2027 is a Tuesday; the school is an hour ahead of UTC.
+  const DATE = '2027-03-09';
+  const duty = (validFrom: string | null, validTo: string | null, dayOfWeek = 2) => ({ label: 'Mentorstid', validFrom, validTo, times: [{ dayOfWeek, startTime: time('10:00'), endTime: time('11:00') }] });
+  const pass = (validFrom: string | null, validTo: string | null, dayOfWeek = 2) => ({ dayOfWeek, startTime: time('12:00'), endTime: time('12:20'), validFrom, validTo });
+
+  it('lays on the lessons of the date, the uppdrag’s times and the passes that run then', () => {
+    const laid = dayWithMoves(
+      personDay(),
+      DATE,
+      moves({ lessons: [lesson('a', DATE, '09:00', '10:00'), lesson('b', '2027-03-10', '09:00', '10:00')], duties: [duty(DATE, null)], passes: [pass(null, DATE)] }),
+      ZONE,
+    );
+    expect(laid.lessons.map((row) => row.id)).toEqual(['a']);
+    expect(laid.closures).toEqual([{ span: span('2027-03-09T09:00', '2027-03-09T10:00'), kind: 'DUTY', label: 'Mentorstid' }]);
+    expect(laid.supervision).toEqual([expect.objectContaining({ date: DATE, ...span('2027-03-09T11:00', '2027-03-09T11:20') })]);
+  });
+
+  it.each<[string, Partial<RunMoves>]>([
+    ['an uppdrag that begins after the date', { duties: [duty('2027-03-10', null)] }],
+    ['one that ended before it', { duties: [duty(null, '2027-03-08')] }],
+    ['one of another weekday', { duties: [duty(null, null, 3)] }],
+    ['a pass that begins after the date', { passes: [pass('2027-03-16', null)] }],
+    ['a pass of another weekday', { passes: [pass(null, null, 3)] }],
+  ])('leaves %s off', (_name, over) => {
+    const laid = dayWithMoves(personDay(), DATE, moves(over), ZONE);
+    expect([...laid.closures, ...(laid.supervision ?? [])]).toEqual([]);
+  });
+
+  it('leaves the day as it was read when nothing is given', () => {
+    const read = personDay();
+    expect(dayWithMoves(read, DATE, undefined, ZONE)).toBe(read);
+  });
+});
+
 describe('the exams the leaving teacher watches', () => {
   const FROM = 'from';
   const TO = 'to';
@@ -148,20 +228,41 @@ describe('the exams the leaving teacher watches', () => {
     teacherId,
     examId,
     roomId: `room-${examId}`,
-    sitting: { bookingId, exam: { name: examId, windowFrom: day('2027-03-08'), windowTo: day('2027-03-12'), activity: { removedAt: null, batch: { reversedAt: null } }, ...over } },
+    sitting: { bookingId, exam: { name: examId, windowFrom: day('2027-03-08'), windowTo: day('2027-03-12'), groups: [{ studentGroupId: '9A' }], activity: { removedAt: null, batch: { reversedAt: null } }, ...over } },
   });
-  const read = (tx: TxMock, over = args()) => readExamFacts(tx as unknown as PrismaClient, over);
+  const read = (tx: TxMock, over: Parameters<typeof readExamFacts>[1] = args()) => readExamFacts(tx as unknown as PrismaClient, over);
+  // A sitting of 9 March, a Tuesday: 09:00 to 10:00 UTC, 10:00 to 11:00 in Stockholm.
+  const sitting = (dayOfMarch: string, id: string) => ({ id, startsAt: instant(`2027-03-${dayOfMarch}T09:00`), endsAt: instant(`2027-03-${dayOfMarch}T10:00`) });
+  const group = (id: string): GroupFacts => ({ id, name: id, kind: 'CLASS', gradeLevel: 9, halfOfId: null });
+  /** The successor's days as the reader answers them, by date; a date not named is a free one. */
+  const successorDays = (byDate: Record<string, Partial<PersonDay>>) =>
+    jest.mocked(readTeacherDays).mockImplementation(async (_tx, _school, _ids, dates) => new Map(dates.map((date) => [date, new Map([[TO, personDay(byDate[date])]])])));
+  const oneExam = (byDate: Record<string, Partial<PersonDay>>): TxMock => {
+    successorDays(byDate);
+    const tx = createTxMock();
+    tx['examInvigilator']!['findMany']!.mockResolvedValue([row(FROM, 'e1', 'b1')]);
+    tx['roomBooking']!['findMany']!.mockResolvedValue([sitting('09', 'b1')]);
+    tx['calendarLesson']!['findMany']!.mockImplementation(async (query: { where: { id: { in: string[] } } }) => query.where.id.in.map((id) => ({ id, subject: { name: 'NO' }, studentGroup: { name: '8B' } })));
+    return tx;
+  };
 
-  beforeEach(() => jest.mocked(markedIds).mockResolvedValue(new Set()));
+  beforeEach(() => {
+    jest.mocked(markedIds).mockResolvedValue(new Set());
+    jest.mocked(loadGroupFacts).mockResolvedValue([group('9A'), group('8B')]);
+    jest.mocked(memberHomes).mockResolvedValue(new Map());
+    jest.mocked(readTeacherDays).mockReset();
+  });
 
   it('says nothing of a school where the leaving teacher watches none', async () => {
     const tx = createTxMock();
     tx['examInvigilator']!['findMany']!.mockResolvedValue([row(TO, 'e1', null)]);
     await expect(read(tx)).resolves.toEqual([]);
     expect(tx['roomBooking']!['findMany']).not.toHaveBeenCalled();
+    expect(readTeacherDays).not.toHaveBeenCalled();
   });
 
-  it('judges each by its booked sitting, the successor’s own vakt, lesson and week, and leaves out a dead activity', async () => {
+  it('judges each by its booked sitting, the successor’s own vakt and day, and leaves out a dead activity', async () => {
+    successorDays({ '2027-03-11': { lessons: [lesson('l1', '2027-03-11', '09:30', '10:30')] } });
     const tx = createTxMock();
     tx['examInvigilator']!['findMany']!.mockResolvedValue([
       row(FROM, 'goes', 'b1'),
@@ -174,15 +275,14 @@ describe('the exams the leaving teacher watches', () => {
       row(FROM, 'reversed', 'b6', { activity: { removedAt: null, batch: { reversedAt: new Date() } } }),
       row(FROM, 'unbooked', null, { activity: null }),
     ]);
-    const at = (dayOfMarch: string, id: string) => ({ id, startsAt: instant(`2027-03-${dayOfMarch}T09:00`), endsAt: instant(`2027-03-${dayOfMarch}T10:00`) });
-    tx['roomBooking']!['findMany']!.mockResolvedValue([at('09', 'b1'), at('10', 'b2'), at('11', 'b3'), at('08', 'b4'), at('12', 'b5'), at('12', 'b6')]);
-    tx['calendarLesson']!['findMany']!.mockResolvedValue([{ startsAt: instant('2027-03-11T09:30'), endsAt: instant('2027-03-11T10:30'), subject: { name: 'NO' }, studentGroup: { name: '8B' } }]);
+    tx['roomBooking']!['findMany']!.mockResolvedValue([sitting('09', 'b1'), sitting('10', 'b2'), sitting('11', 'b3'), sitting('08', 'b4'), sitting('12', 'b5'), sitting('12', 'b6')]);
+    tx['calendarLesson']!['findMany']!.mockResolvedValue([{ id: 'l1', subject: { name: 'NO' }, studentGroup: { name: '8B' } }]);
 
     const facts = Object.fromEntries((await read(tx)).map((fact) => [fact.examId, fact]));
     expect(facts['goes']).toMatchObject({ status: 'GOES', blocked: null, date: '2027-03-09', roomId: 'room-goes', conflicts: [] });
     expect(facts['vakt']).toMatchObject({ status: 'LEFT', blocked: 'SUCCESSOR_BUSY' });
     expect(facts['vakt']!.conflicts).toEqual([expect.objectContaining({ kind: 'EXAM', label: 'other', startTime: '10:00' })]);
-    expect(facts['lesson']!.conflicts).toEqual([expect.objectContaining({ kind: 'LESSON', subjectName: 'NO', groupName: '8B', startTime: '10:30' })]);
+    expect(facts['lesson']!.conflicts).toEqual([{ kind: 'LESSON', subjectName: 'NO', groupName: '8B', dayOfWeek: 4, startDate: '2027-03-11', startTime: '10:30', endTime: '11:30' }]);
     expect(facts['already']).toMatchObject({ status: 'LEFT', blocked: 'SUCCESSOR_ALREADY', successorAlready: true, conflicts: [] });
     expect(facts['dead']).toMatchObject({ status: 'ENDED', blocked: null });
     expect(facts['reversed']).toMatchObject({ status: 'ENDED', blocked: null });
@@ -196,14 +296,65 @@ describe('the exams the leaving teacher watches', () => {
     await expect(read(tx)).resolves.toEqual([expect.objectContaining({ status: 'LEFT', blocked: 'SUCCESSOR_CANNOT', conflicts: [] })]);
   });
 
-  it('counts the successor’s weekly unavailability at the booked time', async () => {
-    const tx = createTxMock();
-    tx['examInvigilator']!['findMany']!.mockResolvedValue([row(FROM, 'e1', 'b1')]);
-    tx['roomBooking']!['findMany']!.mockResolvedValue([{ id: 'b1', startsAt: instant('2027-03-09T09:00'), endsAt: instant('2027-03-09T10:00') }]);
-    // 9 March 2027 is a Tuesday, and the sitting is 10:00 to 11:00 in Stockholm.
-    tx['availabilityConstraint']!['findMany']!.mockResolvedValue([{ dayOfWeek: 2, startTime: time('10:30'), endTime: time('12:00') }]);
-    const facts = await read(tx);
-    expect(tx['availabilityConstraint']!['findMany']).toHaveBeenCalledWith(expect.objectContaining({ where: expect.objectContaining({ userId: TO, type: 'UNAVAILABLE', date: null }) }));
-    expect(facts[0]).toMatchObject({ status: 'LEFT', blocked: 'SUCCESSOR_BUSY', conflicts: [{ kind: 'UNAVAILABLE', dayOfWeek: 2, startTime: '10:30', endTime: '12:00', startDate: '2027-03-09' }] });
+  const AT = span('2027-03-09T09:00', '2027-03-09T10:00');
+  const TUESDAY = { dayOfWeek: 2, startDate: '2027-03-09', startTime: '10:00', endTime: '11:00' };
+
+  // The exam page asks teacherFreeFor of the same read: each of these it refuses.
+  it.each<[string, Partial<PersonDay>, Record<string, unknown>]>([
+    ['an absence', { absences: [AT] }, { kind: 'ABSENT' }],
+    ['a pass of their own', { supervision: [{ id: 'p', date: '2027-03-09', ...AT }] }, { kind: 'SUPERVISION' }],
+    ['a fixed time of their own uppdrag', { closures: [{ span: AT, kind: 'DUTY', label: 'Ämnesråd' }] }, { kind: 'DUTY', label: 'Ämnesråd' }],
+    ['a closed time', { closures: [{ span: AT, kind: 'UNAVAILABLE', label: null }] }, { kind: 'UNAVAILABLE' }],
+    ['a booking', { bookings: [AT] }, { kind: 'BOOKED' }],
+    ['a pool member not declared free', { pool: { member: true, hasEmployment: false, windows: [] } }, { kind: 'NOT_DECLARED' }],
+  ])('is busy with %s, and says it', async (_name, over, conflict) => {
+    const [fact] = await read(oneExam({ '2027-03-09': over }));
+    expect(fact).toMatchObject({ status: 'LEFT', blocked: 'SUCCESSOR_BUSY' });
+    expect(fact!.conflicts).toEqual([{ ...TUESDAY, ...conflict }]);
+  });
+
+  it('says a whole day away without a clock', async () => {
+    const [fact] = await read(oneExam({ '2027-03-09': { absences: [span('2027-03-08T23:00', '2027-03-09T23:00')] } }));
+    expect(fact!.conflicts).toEqual([{ kind: 'ABSENT', dayOfWeek: 2, startDate: '2027-03-09' }]);
+  });
+
+  it('is not busy with a lesson of a group the exam takes, a cancelled one or what only touches', async () => {
+    const [fact] = await read(
+      oneExam({
+        '2027-03-09': {
+          lessons: [lesson('own', '2027-03-09', '09:00', '10:00', { studentGroupId: '9A' }), lesson('off', '2027-03-09', '09:00', '10:00', { status: 'CANCELLED' }), lesson('after', '2027-03-09', '10:00', '11:00')],
+          absences: [span('2027-03-09T07:00', '2027-03-09T09:00')],
+        },
+      }),
+    );
+    expect(fact).toMatchObject({ status: 'GOES', blocked: null, conflicts: [] });
+  });
+
+  it('asks of what the run gives them as well, when Pröva says what that is', async () => {
+    const given = moves({ lessons: [lesson('moved', '2027-03-09', '09:00', '10:00')], duties: [{ label: 'Mentorstid', validFrom: null, validTo: null, times: [{ dayOfWeek: 2, startTime: time('10:00'), endTime: time('11:00') }] }] });
+    const [before] = await read(oneExam({}));
+    expect(before).toMatchObject({ status: 'GOES' });
+    const [after] = await read(oneExam({}), { ...args(), moves: async () => given });
+    expect(after).toMatchObject({ status: 'LEFT', blocked: 'SUCCESSOR_BUSY' });
+    expect(after!.conflicts.map((conflict) => conflict.kind)).toEqual(['LESSON', 'DUTY']);
+  });
+
+  it('asks what the run gives only where there is a booked sitting to judge', async () => {
+    const asked = jest.fn(async () => moves());
+    const tx = oneExam({});
+    tx['examInvigilator']!['findMany']!.mockResolvedValue([row(FROM, 'e1', null)]);
+    await read(tx, { ...args(), moves: asked });
+    expect(asked).not.toHaveBeenCalled();
+    await read(oneExam({}), { ...args(), moves: asked });
+    expect(asked).toHaveBeenCalledTimes(1);
+  });
+
+  it('reads the successor’s days once for all the sittings from the date', async () => {
+    const tx = oneExam({});
+    tx['examInvigilator']!['findMany']!.mockResolvedValue([row(FROM, 'e1', 'b1'), row(FROM, 'e2', 'b2'), row(FROM, 'e3', 'b3')]);
+    tx['roomBooking']!['findMany']!.mockResolvedValue([sitting('11', 'b1'), sitting('09', 'b2'), sitting('09', 'b3')]);
+    await read(tx);
+    expect(readTeacherDays).toHaveBeenCalledTimes(1);
+    expect(readTeacherDays).toHaveBeenCalledWith(tx, 's', [TO], ['2027-03-09', '2027-03-11'], ZONE, 'y');
   });
 });

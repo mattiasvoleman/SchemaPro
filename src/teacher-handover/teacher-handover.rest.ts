@@ -2,7 +2,13 @@ import { createHash } from 'node:crypto';
 import type { PrismaClient } from '@prisma/client';
 import { Prisma } from '@prisma/client';
 import { localMinutes } from '../class-teacher/dated-conflicts';
-import { localDateOf } from '../cover/cover-context';
+import { liftWindow, localDateOf } from '../cover/cover-context';
+import { holdsTime, overlaps, poolNotDeclared, type PersonClosure, type PersonDay, type PersonLesson, type Span } from '../cover/cover-rules';
+import { lessonsBesideExam, teacherFreeFor, type SlotSpan } from '../exams/exam-availability';
+import { readTeacherDays } from '../exams/exam-reads';
+import { expandNamedGroups } from '../publication/activity-plan';
+import { loadGroupFacts, memberHomes } from '../publication/activity-replacements';
+import { dutyRunsOn } from '../staffing/duty-dates';
 import { markedIds } from '../users/person-protections';
 import { passSpan } from '../supervision/pass-days';
 import { constraintsOfYear } from '../staffing/duty-slot-year';
@@ -133,15 +139,70 @@ export function wall(instant: Date, timezone: string): { clock: string; time: Da
 export interface Invigilation {
   teacherId: string;
   examId: string;
-  sitting: { bookingId: string | null; exam: { name: string } };
+  sitting: { bookingId: string | null; exam: { name: string; groups: ReadonlyArray<{ studentGroupId: string }> } };
+}
+
+/** What the run gives the successor before it comes to the exams. Pröva lays it on their day; the step that asks in the run has it written already, and lays on nothing. */
+export interface RunMoves {
+  /** The dated lessons the steps put them on. */
+  lessons: ReadonlyArray<PersonLesson>;
+  /** The uppdrag that go over, with their fixed times and the dates they run as the successor's. */
+  duties: ReadonlyArray<{ label: string; validFrom: string | null; validTo: string | null; times: ReadonlyArray<{ dayOfWeek: number | null; startTime: Date; endTime: Date }> }>;
+  /** The rastvaktspass that go over, with the dates they hold as the successor's. */
+  passes: ReadonlyArray<{ dayOfWeek: number; startTime: Date; endTime: Date; validFrom: string | null; validTo: string | null }>;
+}
+
+/** A day of the successor's as it stands when the exams step comes to it. */
+export function dayWithMoves(day: PersonDay, date: string, moves: RunMoves | undefined, timezone: string): PersonDay {
+  if (!moves) return day;
+  const weekday = weekdayOf(date);
+  return {
+    ...day,
+    lessons: [...day.lessons, ...moves.lessons.filter((lesson) => lesson.date === date)],
+    closures: [
+      ...day.closures,
+      ...moves.duties
+        .filter((duty) => dutyRunsOn(duty, date))
+        .flatMap((duty) => duty.times.filter((at) => at.dayOfWeek === weekday).map((at): PersonClosure => ({ span: liftWindow(date, at.startTime, at.endTime, timezone), kind: 'DUTY', label: duty.label }))),
+    ],
+    supervision: [
+      ...(day.supervision ?? []),
+      ...moves.passes.filter((pass) => pass.dayOfWeek === weekday && dutyRunsOn(pass, date)).map((pass, index) => ({ id: `moves:${index}`, date, ...liftWindow(date, pass.startTime, pass.endTime, timezone) })),
+    ],
+  };
+}
+
+/** A clash as the page names it; a lesson's names are read afterwards, for all of them at once. */
+type Found = HandoverConflict & { lessonId?: string };
+
+/** What of the day stands in a sitting. The verdict is teacherFreeFor's alone (exam-availability.ts, the question the exam page asks); this only says what it found. */
+function inTheWay(day: PersonDay, slot: SlotSpan, affected: ReadonlySet<string>, timezone: string): Found[] {
+  const dayOfWeek = weekdayOf(slot.date);
+  // A time that does not begin and end on one date (a whole day, an absence of a week) is said without its clock.
+  const times = (span: Span): { startTime?: string; endTime?: string } => {
+    const [from, to] = [new Date(span.start), new Date(span.end)];
+    return localDateOf(from, timezone) === localDateOf(to, timezone) ? { startTime: wall(from, timezone).clock, endTime: wall(to, timezone).clock } : {};
+  };
+  const at = (span: Span) => ({ dayOfWeek, startDate: slot.date, ...times(span) });
+  const hit = (span: Span): boolean => overlaps(span, slot);
+  return [
+    ...day.absences.filter(hit).map((span): Found => ({ kind: 'ABSENT', ...at(span) })),
+    ...lessonsBesideExam(day, slot.date, affected)
+      .filter((lesson) => holdsTime(lesson) && hit(lesson))
+      .map((lesson): Found => ({ kind: 'LESSON', lessonId: lesson.id, ...at(lesson) })),
+    ...(day.supervision ?? []).filter(hit).map((pass): Found => ({ kind: 'SUPERVISION', ...at(pass) })),
+    ...day.closures.filter((closure) => hit(closure.span)).map((closure): Found => (closure.kind === 'DUTY' ? { kind: 'DUTY', label: closure.label ?? '', ...at(closure.span) } : { kind: 'UNAVAILABLE', ...at(closure.span) })),
+    ...day.bookings.filter(hit).map((span): Found => ({ kind: 'BOOKED', ...at(span) })),
+    ...(poolNotDeclared(day, slot) ? [{ kind: 'NOT_DECLARED' as const, ...at(slot) }] : []),
+  ];
 }
 
 /**
- * What stands in the way of the successor's tentamensvakt at the sittings already booked, by exam: their own other vakt, their own dated lesson, their weekly unavailability, at the booked
- * time. A sitting with no booking has no time yet, and the planner asks everything when it books. Their week is read here and not handed in: the preview and the run ask the same, whatever
- * else the leaving teacher has.
+ * The booked sittings from the date that the successor cannot watch, each with what is in the way. The question is the exam page's own (readTeacherDays and teacherFreeFor, as
+ * exam-planner.service.ts applyOne asks it), so a handover names nobody the page would refuse; beside it, another sitting they already watch at that time is said by its name. A sitting
+ * with no booking has no time yet, and the planner asks everything when it books.
  */
-async function examConflictsOf(
+async function examBusyOf(
   tx: PrismaClient,
   args: {
     schoolId: string;
@@ -152,44 +213,43 @@ async function examConflictsOf(
     fromDate: string;
     timezone: string;
     times: ReadonlyMap<string, { startsAt: Date; endsAt: Date }>;
+    moves?: () => Promise<RunMoves>;
   },
 ): Promise<Map<string, HandoverConflict[]>> {
   const out = new Map<string, HandoverConflict[]>();
-  const timeOf = args.times;
-  const leaving = args.invigilations.filter((row) => row.teacherId === args.fromId && row.sitting.bookingId !== null && timeOf.has(row.sitting.bookingId));
-  const ahead = leaving.filter((row) => localDateOf(timeOf.get(row.sitting.bookingId!)!.startsAt, args.timezone) >= args.fromDate);
-  if (ahead.length === 0) return out;
-  const unavailable = unavailableAmong(await readWeeklyUnavailable(tx, args.academicYearId, args.toId));
-  const theirs = args.invigilations.filter((row) => row.teacherId === args.toId && row.sitting.bookingId !== null && timeOf.has(row.sitting.bookingId));
-  const spans = ahead.map((row) => timeOf.get(row.sitting.bookingId!)!);
-  const lessons = await tx.calendarLesson.findMany({
-    where: {
-      schoolId: args.schoolId,
-      status: { not: 'CANCELLED' },
-      teachers: { some: { teacherId: args.toId } },
-      OR: spans.map((span) => ({ startsAt: { lt: span.endsAt }, endsAt: { gt: span.startsAt } })),
-    },
-    select: { startsAt: true, endsAt: true, subject: { select: { name: true } }, studentGroup: { select: { name: true } } },
-    orderBy: { startsAt: 'asc' },
-  });
-  for (const row of ahead) {
-    const span = timeOf.get(row.sitting.bookingId!)!;
+  const timeOf = (row: Invigilation) => (row.sitting.bookingId === null ? undefined : args.times.get(row.sitting.bookingId));
+  const ahead = args.invigilations.flatMap((row) => {
+    const span = row.teacherId === args.fromId ? timeOf(row) : undefined;
+    if (!span) return [];
     const date = localDateOf(span.startsAt, args.timezone);
-    const overlaps = (other: { startsAt: Date; endsAt: Date }): boolean => other.startsAt < span.endsAt && span.startsAt < other.endsAt;
-    const found: HandoverConflict[] = [
-      ...theirs
-        .filter((other) => overlaps(timeOf.get(other.sitting.bookingId!)!))
-        .map((other): HandoverConflict => {
-          const held = timeOf.get(other.sitting.bookingId!)!;
-          return { kind: 'EXAM', label: other.sitting.exam.name, startDate: date, startTime: wall(held.startsAt, args.timezone).clock, endTime: wall(held.endsAt, args.timezone).clock };
-        }),
-      ...lessons
-        .filter(overlaps)
-        .map((lesson): HandoverConflict => ({ kind: 'LESSON', subjectName: lesson.subject.name, groupName: lesson.studentGroup.name, startDate: date, startTime: wall(lesson.startsAt, args.timezone).clock, endTime: wall(lesson.endsAt, args.timezone).clock })),
-      ...unavailable(weekdayOf(date), { startTime: wall(span.startsAt, args.timezone).time, endTime: wall(span.endsAt, args.timezone).time }).map((hit) => ({ ...hit, startDate: date })),
-    ];
-    out.set(row.examId, [...(out.get(row.examId) ?? []), ...found]);
+    return date < args.fromDate ? [] : [{ row, span, date }];
+  });
+  if (ahead.length === 0) return out;
+  const moves = await args.moves?.();
+  const groups = await loadGroupFacts(tx, args.academicYearId);
+  const homes = await memberHomes(tx, groups.filter((group) => group.kind === 'TEACHING_GROUP').map((group) => group.id));
+  const standing = new Set(groups.map((group) => group.id));
+  const days = await readTeacherDays(tx, args.schoolId, [args.toId], [...new Set(ahead.map((entry) => entry.date))].sort(), args.timezone, args.academicYearId);
+  const found = new Map<string, Found[]>();
+  for (const { row, span, date } of ahead) {
+    const read = days.get(date)?.get(args.toId);
+    if (!read) continue;
+    const day = dayWithMoves(read, date, moves, args.timezone);
+    const slot: SlotSpan = { date, start: span.startsAt.getTime(), end: span.endsAt.getTime() };
+    const affected = new Set(expandNamedGroups(row.sitting.exam.groups.map((group) => group.studentGroupId).filter((id) => standing.has(id)), groups, homes));
+    const sittings = args.invigilations.flatMap((other): Found[] => {
+      const held = other.teacherId === args.toId && other.examId !== row.examId ? timeOf(other) : undefined;
+      if (!held || !(held.startsAt < span.endsAt && span.startsAt < held.endsAt)) return [];
+      return [{ kind: 'EXAM', label: other.sitting.exam.name, dayOfWeek: weekdayOf(date), startDate: date, startTime: wall(held.startsAt, args.timezone).clock, endTime: wall(held.endsAt, args.timezone).clock }];
+    });
+    if (sittings.length === 0 && teacherFreeFor(day, slot, affected)) continue;
+    const said = [...sittings, ...inTheWay(day, slot, affected, args.timezone)];
+    found.set(row.examId, said.length > 0 ? said : [{ kind: 'UNAVAILABLE', dayOfWeek: weekdayOf(date), startDate: date }]);
   }
+  const lessonIds = [...new Set([...found.values()].flat().flatMap((entry) => (entry.lessonId ? [entry.lessonId] : [])))];
+  const lessons = lessonIds.length === 0 ? [] : await tx.calendarLesson.findMany({ where: { id: { in: lessonIds } }, select: { id: true, subject: { select: { name: true } }, studentGroup: { select: { name: true } } } });
+  const names = new Map(lessons.map((lesson) => [lesson.id, { subjectName: lesson.subject.name, groupName: lesson.studentGroup.name }]));
+  for (const [examId, said] of found) out.set(examId, said.map(({ lessonId, ...conflict }) => ({ ...conflict, ...(lessonId ? names.get(lessonId) : {}) })));
   return out;
 }
 
@@ -232,6 +292,8 @@ export async function readExamFacts(
     toId: string;
     fromDate: string;
     timezone: string;
+    /** Pröva's: what the run will have given the successor when it asks. Asked only where there is a booked sitting to judge. */
+    moves?: () => Promise<RunMoves>;
   },
 ): Promise<ExamFact[]> {
   const rows = await tx.examInvigilator.findMany({
@@ -240,7 +302,12 @@ export async function readExamFacts(
       teacherId: true,
       examId: true,
       roomId: true,
-      sitting: { select: { bookingId: true, exam: { select: { name: true, windowFrom: true, windowTo: true, activity: { select: { removedAt: true, batch: { select: { reversedAt: true } } } } } } } },
+      sitting: {
+        select: {
+          bookingId: true,
+          exam: { select: { name: true, windowFrom: true, windowTo: true, groups: { select: { studentGroupId: true } }, activity: { select: { removedAt: true, batch: { select: { reversedAt: true } } } } } },
+        },
+      },
     },
   });
   const mine = rows.filter((row) => row.teacherId === args.fromId);
@@ -249,7 +316,7 @@ export async function readExamFacts(
   const bookings = bookingIds.length === 0 ? [] : await tx.roomBooking.findMany({ where: { id: { in: bookingIds } }, select: { id: true, startsAt: true, endsAt: true } });
   const times = new Map(bookings.map((booking) => [booking.id, booking]));
   const theirs = new Set(rows.filter((row) => row.teacherId === args.toId).map((row) => row.examId));
-  const conflicts = await examConflictsOf(tx, { schoolId: args.schoolId, academicYearId: args.academicYearId, invigilations: rows, fromId: args.fromId, toId: args.toId, fromDate: args.fromDate, timezone: args.timezone, times });
+  const conflicts = await examBusyOf(tx, { schoolId: args.schoolId, academicYearId: args.academicYearId, invigilations: rows, fromId: args.fromId, toId: args.toId, fromDate: args.fromDate, timezone: args.timezone, times, moves: args.moves });
   const successorCannot = (await markedIds(tx, args.schoolId)).has(args.toId);
   return mine.map((row): ExamFact => {
     const exam = row.sitting.exam;

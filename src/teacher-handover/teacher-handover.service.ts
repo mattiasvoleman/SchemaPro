@@ -54,10 +54,11 @@ import {
   teachersAfter,
   twiceOnPost,
 } from './handover-plan';
-import { classifyDatedRows, holdsForSuccessor, joinsSuccessor, settleRows, type Booked } from './teacher-handover.rows';
+import { classifyDatedRows, holdsForSuccessor, joinsSuccessor, settleRows, writesRow, type Booked } from './teacher-handover.rows';
 import { rowsAwaitingPublication } from './teacher-handover.published';
 import { REFUSES_THE_PLACEMENT_TOO, rowsTakenByCut } from './teacher-handover.placements';
 import { newRowClashes } from './row-clashes';
+import { keptOffRows } from '../cover/cover-decisions';
 import {
   APPOINTER_AREAS,
   coverClashDate,
@@ -70,6 +71,7 @@ import {
   type ClassBlock,
   type ExamBlock,
   type ExamStatus,
+  type RunMoves,
   type ShiftBlock,
 } from './teacher-handover.rest';
 
@@ -181,7 +183,7 @@ export interface HandoverFindingOut {
 }
 
 export interface HandoverConflict {
-  kind: 'LESSON' | 'CHANGEOVER' | 'UNAVAILABLE' | 'SUPERVISION' | 'DUTY' | 'OTHER_SCHOOL' | 'BOARD_DECISION' | 'NOT_QUALIFIED' | 'EXAM';
+  kind: 'LESSON' | 'CHANGEOVER' | 'UNAVAILABLE' | 'SUPERVISION' | 'DUTY' | 'OTHER_SCHOOL' | 'BOARD_DECISION' | 'NOT_QUALIFIED' | 'EXAM' | 'ABSENT' | 'BOOKED' | 'NOT_DECLARED';
   /** The other lesson (LESSON, CHANGEOVER), the pass (SUPERVISION) or the successor's own uppdrag (DUTY). */
   label?: string;
   subjectName?: string;
@@ -837,28 +839,6 @@ export class TeacherHandoverService {
         drafts: drafts.filter((draft) => draft.studentGroupId === row.studentGroupId).length,
       };
     });
-    const examFacts = await readExamFacts(tx, {
-      schoolId,
-      academicYearId: dto.academicYearId,
-      fromId: fromTeacher.id,
-      toId: toTeacher.id,
-      fromDate,
-      timezone,
-    });
-    const chosenExams = chosen(dto.examIds, examFacts.map((fact) => fact.examId));
-    const exams: HandoverExam[] = examFacts.map((fact) => ({
-      examId: fact.examId,
-      name: fact.name,
-      windowFrom: fact.windowFrom,
-      windowTo: fact.windowTo,
-      date: fact.date,
-      successorAlready: fact.successorAlready,
-      selected: chosenExams.has(fact.examId),
-      status: fact.status,
-      blocked: fact.blocked,
-      conflicts: chosenExams.has(fact.examId) && !fact.successorAlready ? fact.conflicts : [],
-    }));
-
     // ------------------------------------------------------------------ calendar
     // Every dated row from the date that concerns the two: the leaving teacher's lessons, and whatever they stand on. Each row is in one group, so the groups add up to the rows. Only what
     // really goes moves: a lesson that clashes keeps its rows. A row follows its own date, wherever its lesson is cut (teacher-handover.rows.ts, which the job writes by).
@@ -966,6 +946,57 @@ export class TeacherHandoverService {
       busyRows,
     };
 
+    // ------------------------------------------------------------------ exams
+    // Asked last of the four, as the run takes them: the successor has then the dated lessons, the uppdrag's times and the passes it gives them. In Utkast the rows of the
+    // grundschema wait for the publication, a vikarie's aside (teacher-handover.step.ts).
+    const mode = await publishModeOf(tx, schoolId);
+    const given = async (): Promise<RunMoves> => {
+      const joined = settled.going.filter(
+        (entry) =>
+          joinsSuccessor(entry, toTeacher.id) &&
+          writesRow(entry, fromTeacher.id, toTeacher.id) &&
+          (mode !== 'DRAFT' || entry.kind === 'MANUAL' || entry.row.teachers.some((teacher) => teacher.role === 'SUBSTITUTE')),
+      );
+      const keptOff = await keptOffRows(tx, joined.map((entry) => entry.row.id));
+      return {
+        lessons: joined
+          .filter(({ row }) => !keptOff.get(row.id)?.has(toTeacher.id))
+          .map(({ row }) => ({ id: row.id, date: asDay(row.date), start: row.startsAt.getTime(), end: row.endsAt.getTime(), status: row.status, cancelCause: null, studentGroupId: row.studentGroupId, subjectId: row.subjectId, roomId: null })),
+        duties: dutyRows.flatMap((row) => {
+          const entry = duties.find((duty) => duty.dutyId === row.id)!;
+          if (!entry.selected || entry.action === 'ENDED') return [];
+          return [{ label: row.label, validFrom: entry.action === 'SPLIT' ? fromDate : entry.validFrom, validTo: entry.validTo, times: row.slots.map((slot) => slot.availabilityConstraint) }];
+        }),
+        passes: leavingShifts.flatMap((row) => {
+          const entry = shifts.find((shift) => shift.shiftId === row.id)!;
+          if (!entry.selected || entry.action === 'ENDED' || entry.blocked !== null) return [];
+          return [{ dayOfWeek: row.dayOfWeek, startTime: row.startTime, endTime: row.endTime, validFrom: entry.action === 'SPLIT' ? entry.changesFrom : entry.validFrom, validTo: entry.validTo }];
+        }),
+      };
+    };
+    const examFacts = await readExamFacts(tx, {
+      schoolId,
+      academicYearId: dto.academicYearId,
+      fromId: fromTeacher.id,
+      toId: toTeacher.id,
+      fromDate,
+      timezone,
+      moves: given,
+    });
+    const chosenExams = chosen(dto.examIds, examFacts.map((fact) => fact.examId));
+    const exams: HandoverExam[] = examFacts.map((fact) => ({
+      examId: fact.examId,
+      name: fact.name,
+      windowFrom: fact.windowFrom,
+      windowTo: fact.windowTo,
+      date: fact.date,
+      successorAlready: fact.successorAlready,
+      selected: chosenExams.has(fact.examId),
+      status: fact.status,
+      blocked: fact.blocked,
+      conflicts: chosenExams.has(fact.examId) && !fact.successorAlready ? fact.conflicts : [],
+    }));
+
     // ------------------------------------------------------------------ load: the whole year, and the year from the date
     const { after, yearFindings, fromDateFindings } = judgePostsOfHandover({
       input,
@@ -1024,7 +1055,6 @@ export class TeacherHandoverService {
         startDate: entry.cutFrom === null ? lesson.startDate : new Date(`${entry.cutFrom}T00:00:00.000Z`),
       })),
     );
-    const mode = await publishModeOf(tx, schoolId);
     const facts = await readDirectReachFacts(tx, dto.academicYearId);
     const notes: HandoverNote[] = [];
     const note = (code: HandoverNoteCode, params: Record<string, string | number> = {}) => notes.push({ code, params });

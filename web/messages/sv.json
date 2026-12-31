@@ -14415,6 +14415,7 @@
       "busyRow": "{date} {start}–{end}: {subject} i {group}",
       "also": "Dessutom går {list} över.",
       "takeThing": "Lämna över {name}",
+      "inTheWay": "I vägen: {name} {list}.",
       "warns": "Tänk på: {name} {list}.",
       "dutiesTitle": "Uppdrag",
       "shiftsTitle": "Rastvaktspass",
@@ -14472,7 +14473,10 @@
       "OTHER_SCHOOL": "är på en annan skola {detail}",
       "BOARD_DECISION": "har ett beslut på vikarietavlan {detail}",
       "NOT_QUALIFIED": "är inte behörig",
-      "EXAM": "har ett prov {detail}"
+      "EXAM": "har ett prov {detail}",
+      "ABSENT": "är frånvarande {detail}",
+      "BOOKED": "har en egen salsbokning {detail}",
+      "NOT_DECLARED": "har inte anmält sig som tillgänglig {detail}"
     },
     "start": {
       "button": "Starta överlämningen",

@@ -14415,6 +14415,7 @@
       "busyRow": "{date} {start}–{end}: {subject} in {group}",
       "also": "{list} go over as well.",
       "takeThing": "Hand over {name}",
+      "inTheWay": "In the way: {name} {list}.",
       "warns": "Note: {name} {list}.",
       "dutiesTitle": "Duties",
       "shiftsTitle": "Supervision shifts",
@@ -14472,7 +14473,10 @@
       "OTHER_SCHOOL": "is at another school {detail}",
       "BOARD_DECISION": "has a decision on the cover board {detail}",
       "NOT_QUALIFIED": "is not qualified",
-      "EXAM": "has an exam {detail}"
+      "EXAM": "has an exam {detail}",
+      "ABSENT": "is absent {detail}",
+      "BOOKED": "has booked a room {detail}",
+      "NOT_DECLARED": "has not declared availability {detail}"
     },
     "start": {
       "button": "Start the handover",
