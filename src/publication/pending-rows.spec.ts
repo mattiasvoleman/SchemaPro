@@ -1,4 +1,4 @@
-import { decidePendingRows, matchPendingRows, mayBeRewritten, mayBeTaken, movedAsks, type PendingRow, type StandingRow } from './pending-rows';
+import { decidePendingRows, matchPendingRows, mayBeRewritten, mayBeTaken, movedAsks, type MovedPass, type PendingRow, type StandingRow } from './pending-rows';
 import type { PublishedMaster } from './published-grundschema';
 
 /**
@@ -434,6 +434,42 @@ describe('a planned pass moved for its date follows its lesson (E9, "Ett flyttat
     expect(decide([taken], [came, thursday]).decision.home).toEqual([taken.calendarLessonId]);
     expect(decide([pass()], [came]).decision.home).toEqual([]);
     expect(decide([pass()], [thursday]).decision.home).toEqual([]);
+  });
+
+  it('counts a pass moved back to where it stood as not moved: it is matched as any row, and is no second choice', () => {
+    const back = pass(stoodAt('2096-09-05'));
+    // A lesson of another subject lies over the Wednesday one: a moved pass would give way to it.
+    const sv = master({ id: 'over', subjectId: 'sv', startTime: clock('10:30'), endTime: clock('11:30') });
+    const match = matchPendingRows([back], [came, sv], TZ, NOW);
+    expect([match.moved?.size, match.viaNewTime?.size]).toEqual([0, 0]);
+    expect(who([back], [came, sv])).toEqual({ adopt: [['came', '2096-09-05']], removed: 0 });
+  });
+
+  describe('two passes that give way to the same lesson', () => {
+    /** Both are moved to the Thursday, where its lesson stands, so each would be its row: neither may have it. */
+    const neither = (rows: PendingRow[], masters: PublishedMaster[]) => {
+      const match = matchPendingRows(rows, masters, TZ, NOW);
+      // Each round of giveWay walks the moved passes once; a test that hangs says nothing, so more rounds than passes fail it.
+      let rounds = 0;
+      class Counted extends Map<string, MovedPass> {
+        [Symbol.iterator]() {
+          if (++rounds > 10) throw new Error('giveWay does not come to an end');
+          return super[Symbol.iterator]();
+        }
+      }
+      const { adopt, remove } = decidePendingRows(rows, { ...match, moved: new Counted(match.moved) }, new Set(), NOW);
+      return { adopt: adopt.map((item) => [item.masterLessonId, item.date]), removed: remove.length };
+    };
+
+    it('gives it to neither, and comes to an end: a pass that has gone there is not asked again', () => {
+      expect(neither([pass(), pass()], [came, thursday])).toEqual({ adopt: [], removed: 2 });
+    });
+
+    it('gives it to neither when they came from different days: the claim is on the day they stand on', () => {
+      const tuesday = master({ id: 'tuesday', dayOfWeek: 2 });
+      const other = pass({ movedFromDate: '2096-09-04', movedFromStart: at('2096-09-04'), movedFromEnd: at('2096-09-04', 9) });
+      expect(neither([pass(), other], [came, tuesday, thursday])).toEqual({ adopt: [], removed: 2 });
+    });
   });
 
   describe('another pass moved into the time it left (granskningen av #861, F1)', () => {
