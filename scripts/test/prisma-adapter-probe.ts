@@ -96,6 +96,7 @@ import {
 } from '../../src/common/utils/prisma-errors';
 import { todayInZone } from '../../src/common/utils/time';
 import { UsersService } from '../../src/users/users.service';
+import { SearchService } from '../../src/search/search.service';
 import type { SupabaseAdminService } from '../../src/users/supabase-admin.service';
 import { TeacherDutiesService } from '../../src/staffing/teacher-duties.service';
 import { attendanceSpan, lockEmploymentsOf } from '../../src/staffing/staffing-enforcement';
@@ -6072,6 +6073,31 @@ async function runChecks(
         const rules = sent[name].filter((statement) => /^SELECT "public"\."(TeacherWorkRules|TeacherEmployments)"/.test(statement));
         assert.deepEqual(rules, [], `${name} read a work rule or a post`);
       }
+    } finally {
+      await owner.query(`DELETE FROM "Schools" WHERE slug = $1 || '-budget'`, [MARKER]);
+    }
+  });
+
+  await check('(sö) Sök through the adapter: every word somewhere, case aside, a class and its pupils, and the people shown — no others — recorded as PEOPLE', async () => {
+    const budget = await givenBudgetSchool(owner);
+    try {
+      const pupils = (await owner.query<{ id: string }>(`SELECT id FROM "Users" WHERE "studentGroupId" = $1 ORDER BY id`, [budget.class7a])).rows.map((row) => row.id);
+      const search = new SearchService(api);
+      // The marker is in every name and address of this school, "7a" only in the class's name: the teachers and 8A are left out.
+      const view = await search.search(`${MARKER} 7a`, budget.admin);
+      assert.deepEqual(view.groups.map((group) => group.name), [`${MARKER} 7A`]);
+      assert.deepEqual(view.rooms, []);
+      assert.deepEqual(view.people.map((person) => person.id).sort(), pupils);
+      assert.deepEqual([...new Set(view.people.map((person) => person.className))], [`${MARKER} 7A`]);
+      assert.equal(view.more, false);
+      const recorded = (
+        await owner.query<{ ids: string[] }>(
+          `SELECT ARRAY(SELECT x::text FROM unnest("subjectIds") x ORDER BY x) AS ids FROM "PersonalDataAccess"
+            WHERE "schoolId" = $1 AND "actorId" = $2 AND kind = 'PEOPLE'`,
+          [budget.schoolId, budget.admin.userId],
+        )
+      ).rows.map((row) => row.ids);
+      assert.deepEqual(recorded, [pupils]);
     } finally {
       await owner.query(`DELETE FROM "Schools" WHERE slug = $1 || '-budget'`, [MARKER]);
     }
