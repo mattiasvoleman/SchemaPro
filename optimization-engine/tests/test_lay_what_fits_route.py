@@ -16,12 +16,14 @@ import pytest
 from fastapi.testclient import TestClient
 
 from app.api.v1 import lay_what_fits as route
+from app.api.v1 import optimize
 from app.config import Settings
 from app.exceptions import SolveCancelledError, SolverTimeoutError
 from app.main import create_app
 from app.schemas.schedule import OptimizeScheduleRequest, SearchOptions
-from app.solve_load import GENERATION, SOLVE_LOAD
-from app.solver.unplaced import UnplacedAnswer
+from app.solve_cancel import CURRENT
+from app.solve_load import ANALYSIS, GENERATION, SOLVE_LOAD
+from app.solver.unplaced import UnplacedAnswer, _closed_room_times
 from test_solve_cancel import STOPPED_WITHIN, _ask, _pigeons, _search, engine  # noqa: F401 - `engine` is a fixture
 
 API_KEY = "test-api-key-000000000000000000000000"
@@ -91,6 +93,19 @@ def test_the_route_answers_the_lessons_it_could_lay_and_what_it_left_out(client:
     # One line says how many steps the run took, beside what it answered.
     said = [record.getMessage() for record in caplog.records if '"lay_what_fits_completed"' in record.getMessage()]
     assert len(said) == 1 and f'"steps": {answer["rounds"]}' in said[0] and '"left_out": 2' in said[0]
+
+
+def test_an_answer_the_check_did_not_accept_has_no_lessons_and_says_so(client: TestClient, monkeypatch: pytest.MonkeyPatch) -> None:
+    def run(request: OptimizeScheduleRequest, settings: Settings, **more: Any) -> UnplacedAnswer:
+        return UnplacedAnswer(lessons=[], unplaced={request.requirements[0].id: 7}, approved=False, codes=["UNPLACED_BLOCK_HALF"], rounds=3, phases=1, ended="ROUNDS")
+
+    monkeypatch.setattr(route, "lay_what_fits", run)
+    body = payload(lessons=7)
+
+    answer = post(client, body).json()
+
+    assert (answer["approved"], answer["codes"], answer["lessons"]) == (False, ["UNPLACED_BLOCK_HALF"], [])
+    assert answer["leftOut"] == [{"requirementId": body["requirements"][0]["id"], "lessons": 7}]
 
 
 def test_the_route_asks_for_the_key(client: TestClient) -> None:
@@ -184,6 +199,83 @@ def test_the_ceiling_answers_503_and_stops_the_search(monkeypatch: pytest.Monkey
     assert (timed_out.value.route, timed_out.value.ceiling_seconds) == ("lay-what-fits", 0.5)
     assert ended.wait(STOPPED_WITHIN), "the search went on after the route had given up"
     assert [type(error) for error in outcome] == [SolveCancelledError]
+
+
+def test_a_stop_the_solver_lost_at_the_ceiling_is_said_again(monkeypatch: pytest.MonkeyPatch) -> None:
+    class Deaf:
+        """A solver that has not yet made what a stop takes hold of: the first one said to it is lost."""
+
+        def __init__(self) -> None:
+            self.said = 0
+            self.stopped = threading.Event()
+
+        def stop_search(self) -> None:
+            self.said += 1
+            if self.said > 1:
+                self.stopped.set()
+
+    deaf = Deaf()
+
+    def run(request: OptimizeScheduleRequest, settings: Settings, **more: Any) -> UnplacedAnswer:
+        with CURRENT.get().running(deaf):
+            deaf.stopped.wait(10)
+        return empty_answer()
+
+    monkeypatch.setattr(route, "lay_what_fits", run)
+    monkeypatch.setattr(route, "ceiling_seconds", lambda *args, **kwargs: 0.3)
+
+    async def given_up() -> bool:
+        with pytest.raises(SolverTimeoutError):
+            await route.run_lay_what_fits(OptimizeScheduleRequest.model_validate(payload()), SETTINGS)
+        began = time.monotonic()
+        while not deaf.stopped.is_set() and time.monotonic() - began < STOPPED_WITHIN:
+            await asyncio.sleep(0.05)
+        return deaf.stopped.is_set()
+
+    assert asyncio.run(given_up()), "the stop was said once and lost"
+
+
+def test_a_run_stopped_before_anything_was_searched_is_not_an_answer(monkeypatch: pytest.MonkeyPatch) -> None:
+    def run(request: OptimizeScheduleRequest, settings: Settings, **more: Any) -> UnplacedAnswer:
+        # The caller goes while the model is built: nothing is ever solved, so nothing raises by itself.
+        CURRENT.get().cancel()
+        return empty_answer()
+
+    monkeypatch.setattr(route, "lay_what_fits", run)
+
+    with pytest.raises(SolveCancelledError):
+        asyncio.run(route.run_lay_what_fits(OptimizeScheduleRequest.model_validate(payload()), SETTINGS))
+
+
+def test_a_run_beside_an_analysis_says_so_as_a_generera_does(monkeypatch: pytest.MonkeyPatch) -> None:
+    said: list[tuple[str, dict[str, Any]]] = []
+
+    class Heard:
+        def warning(self, event: str, **fields: Any) -> None:
+            said.append((event, fields))
+
+    monkeypatch.setattr(optimize, "logger", Heard())
+    monkeypatch.setattr(route, "lay_what_fits", lambda request, settings, **more: empty_answer())
+    body = payload()
+
+    with SOLVE_LOAD.running(ANALYSIS, "analysis-1"):
+        asyncio.run(route.run_lay_what_fits(OptimizeScheduleRequest.model_validate(body), SETTINGS))
+
+    assert [(event, fields["request_id"], fields["analysis_request_id"]) for event, fields in said] == [("generation_beside_analysis", body["requestId"], "analysis-1")]
+
+
+def test_a_closed_time_on_no_weekday_counts_on_every_teaching_day() -> None:
+    body = payload()
+    room = body["rooms"][0]["id"]
+    closed = {"resourceKind": "ROOM", "resourceId": room, "startTime": "08:00:00", "endTime": "08:30:00", "kind": "UNAVAILABLE"}
+    body["constraints"] = [
+        {**closed, "id": str(uuid4()), "dayOfWeek": None},
+        {**closed, "id": str(uuid4()), "dayOfWeek": 2},
+        {**closed, "id": str(uuid4()), "dayOfWeek": None, "date": "2027-03-01"},
+        {**closed, "id": str(uuid4()), "dayOfWeek": None, "resourceKind": "TEACHER", "resourceId": str(uuid4())},
+    ]
+
+    assert _closed_room_times(OptimizeScheduleRequest.model_validate(body), 5) == 6
 
 
 def test_the_search_stops_when_the_caller_closes(engine: int, monkeypatch: pytest.MonkeyPatch) -> None:  # noqa: F811
