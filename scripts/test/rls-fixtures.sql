@@ -1776,6 +1776,18 @@ BEGIN
   INSERT INTO "ComingTaskSettings" ("schoolId", "weeklyLimit") VALUES (m, 2);
 END $$;
 
+-- Vårdnadshavaren ser barnets frånvaro (20270424090000): the school's switch,
+-- in the matrix school, for section 116.
+DO $$
+DECLARE
+  m uuid;
+BEGIN
+  SELECT id INTO m FROM "Schools" WHERE slug = 'rls-roller-school';
+  IF m IS NOT NULL THEN
+    INSERT INTO "GuardianAttendanceSettings" ("schoolId", "shares") VALUES (m, false) ON CONFLICT DO NOTHING;
+  END IF;
+END $$;
+
 -- Flera skolor per inloggning (20261204090000): logins with a row in more
 -- than one school, for sections 240-244. A login with no school named
 -- resolves to the row that took the login first ("loginSince", which the

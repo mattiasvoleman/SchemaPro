@@ -115,6 +115,11 @@ describe('the family schedule (e2e)', () => {
     expect(response.body.lessons).toHaveLength(1);
   });
 
+  it('tells the browser and the phone to keep neither the week nor a refusal', async () => {
+    expect((await get(guardian, `?studentId=${OWN_CHILD}`)).headers['cache-control']).toBe('private, no-store');
+    expect((await get(guardian, `?studentId=${OTHER_CHILD}`)).headers['cache-control']).toBe('private, no-store');
+  });
+
   it('answers another family’s child and an unknown id with the identical 404', async () => {
     const other = await get(guardian, `?studentId=${OTHER_CHILD}`).expect(404);
     const unknown = await get(guardian, `?studentId=77777777-7777-4777-8777-777777777777`).expect(404);

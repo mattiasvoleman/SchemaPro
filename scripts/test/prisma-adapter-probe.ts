@@ -134,6 +134,7 @@ import { ss12000SyncChecks, sweepSs12000School } from './probe-ss12000-sync';
 import { ss12000ProviderChecks } from './probe-ss12000-provider';
 import { gallringChecks, sweepGallringSchool } from './probe-gallring';
 import { lasloggChecks, sweepLasloggSchool } from './probe-laslogg';
+import { guardianAttendanceChecks, sweepGuardianAttendanceSchool } from './probe-franvaro-vardnadshavare';
 import { absenceWatchChecks, sweepAbsenceWatchSchool } from './probe-franvarobevakning';
 import { reportingRateChecks, sweepReportingRateSchool } from './probe-rapporteringsgrad';
 import { absenceStatsChecks, sweepAbsenceStatsSchool } from './probe-franvarostatistik';
@@ -6564,6 +6565,7 @@ async function runChecks(
   await ss12000ProviderChecks(owner, api, MARKER, check);
   await gallringChecks(owner, api, MARKER, check);
   await lasloggChecks(owner, api, MARKER, check);
+  await guardianAttendanceChecks(owner, api, MARKER, check);
   await absenceWatchChecks(owner, api, MARKER, check);
   await reportingRateChecks(owner, api, MARKER, check);
   await absenceStatsChecks(owner, api, MARKER, check);
@@ -7084,6 +7086,7 @@ async function sweep(owner: Client, schoolId: string): Promise<void> {
   await sweepGallringSchool(owner, MARKER);
   // The läslogg's school, likewise.
   await sweepLasloggSchool(owner, MARKER);
+  await sweepGuardianAttendanceSchool(owner, MARKER);
   // Frånvarobevakning's school, likewise.
   await sweepAbsenceWatchSchool(owner, MARKER);
   await sweepReportingRateSchool(owner, MARKER);

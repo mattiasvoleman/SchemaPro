@@ -26,6 +26,7 @@ import { SectionCard } from "@/components/ui/section-card";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { RateTable } from "./rate-table";
+import { GuardianAttendanceCard } from "./guardian-card";
 import { SettingsCard } from "./settings-card";
 
 /**
@@ -154,6 +155,8 @@ export default function ReportingRatePage() {
       )}
 
       <SettingsCard />
+
+      <GuardianAttendanceCard />
     </Page>
   );
 }
