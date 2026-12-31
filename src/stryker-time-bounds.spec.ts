@@ -1,6 +1,6 @@
 import { readdirSync, readFileSync } from 'node:fs';
 import { join, relative } from 'node:path';
-import { strykerSize, timeBound } from '../test/utils/stryker-bound';
+import { cpuMillis, strykerSize, timeBound } from '../test/utils/stryker-bound';
 
 /*
  * A spec that compares how long code took with a bound goes through timeBound (test/utils/stryker-bound.ts).
@@ -15,7 +15,7 @@ import { strykerSize, timeBound } from '../test/utils/stryker-bound';
 const SRC = __dirname;
 
 /** The ways a spec in this repo measures how long a call took, and compares it with a bound. */
-const MEASURES = /process\.hrtime|performance\.now\(|process\.cpuUsage\(|Date\.now\(\) - [A-Za-z_]\w*\)\.toBeLessThan/;
+const MEASURES = /cpuMillis\(|process\.hrtime|performance\.now\(|process\.cpuUsage\(|Date\.now\(\) - [A-Za-z_]\w*\)\.toBeLessThan/;
 
 /**
  * Specs that wait on a real timer of tens of milliseconds (a server that never answers, a lane that gives up after 25 or 80 ms) and
@@ -43,6 +43,9 @@ describe('the time bounds the specs hold, under Stryker', () => {
         'schedule-exchange/asc-xml.spec.ts',
         'common/timplan-planned.spec.ts',
         'common/timplan-scheduled.spec.ts',
+        'board-fill/fill-cards.spec.ts',
+        'schedule-exchange/file-safety.spec.ts',
+        'schedule-exchange/lesson-table.spec.ts',
       ]),
     );
   });
@@ -76,6 +79,42 @@ describe('the time bounds the specs hold, under Stryker', () => {
       expect(1e9).toBeLessThan(bound(1500));
       delete global.__stryker__;
       expect(bound(1500)).toBe(1500);
+    });
+  });
+
+  describe('cpuMillis', () => {
+    /** Each call costs what the list says, in milliseconds of CPU time, and answers which call it was. */
+    const costing = (costs: number[]) => {
+      let spent = 0;
+      let calls = 0;
+      jest.spyOn(process, 'cpuUsage').mockImplementation((before) => ({ user: spent * 1000 - (before?.user ?? 0), system: 0 }));
+      return () => {
+        spent += costs[calls]!;
+        calls += 1;
+        return calls;
+      };
+    };
+
+    afterEach(() => {
+      jest.restoreAllMocks();
+    });
+
+    it('measures once when the first is under the bound', () => {
+      expect(cpuMillis(1500, costing([400, 1]))).toEqual({ result: 1, ms: 400 });
+    });
+
+    it('measures again when the first is not, and gives the least', () => {
+      expect(cpuMillis(1500, costing([1600, 400, 1]))).toEqual({ result: 2, ms: 400 });
+      expect(cpuMillis(1500, costing([1500, 1700, 1600, 1]))).toEqual({ result: 1, ms: 1500 });
+    });
+
+    it('counts the time of the process’s own system calls too', () => {
+      jest.spyOn(process, 'cpuUsage').mockImplementation((before) => (before ? { user: 1000, system: 2000 } : { user: 0, system: 0 }));
+      expect(cpuMillis(1500, () => 'x')).toEqual({ result: 'x', ms: 3 });
+    });
+
+    it('does not make slow code pass: all three are over the bound', () => {
+      expect(cpuMillis(1500, costing([2000, 1900, 2100])).ms).toBeGreaterThan(1500);
     });
   });
 
