@@ -232,6 +232,14 @@ describe('adoptedRowsFollowTheirLesson: the co-teacher', () => {
     return sent.filter((statement) => statement.text.includes('CalendarLessonTeachers') && !statement.text.startsWith('SELECT') && !statement.text.startsWith('UPDATE "CalendarLessons" '));
   };
 
+  it('writes the room a pass was moved from on a moved row alone: a lesson without a room that is given one leaves the others unmarked', async () => {
+    // Without the guard, "no room before the move" would be true of every row of a lesson that had no room, and CalendarLessons_movedFrom_check refuses a room alone.
+    const sent: Array<{ head: string; text: string; values: unknown[] }> = [];
+    await run([{ id: 'given-a-room', was: place(null), now: { ...place(null), roomId: 'new' } }], [], sent);
+    const room = sent.find((statement) => statement.text.startsWith('UPDATE "CalendarLessons" c SET "roomId"'))!;
+    expect(room.text).toContain('"movedFromRoomId" = CASE WHEN c."movedFromDate" IS NOT NULL AND c."movedFromRoomId" IS NOT DISTINCT FROM NULLIF(v."was", \'\')::uuid');
+  });
+
   it('writes what a locked pass keeps for the roles it wrote, on the passes its statements wrote alone', async () => {
     const sent: Array<{ head: string; text: string; values: unknown[] }> = [];
     await run(

@@ -10,13 +10,21 @@ schema: a field added to the schema, a value added to a field that takes one of 
 spelled wrong here, falls it. What lies under a refused field has no table, since any value there
 refuses the run. See docs/DEPLOYMENT.md §35.27.
 
+A RULE MAY BE HELD ONLY IF A VALID WEEK STAYS VALID WHEN A LESSON IS TAKEN AWAY (a block's lessons
+taken together). The search and the sweep that gives rooms leave lessons out of a week that keeps
+the rules, and unplaced.py rests on that what is left keeps them too. A rule that asks for a lesson
+because another is there breaks it. tests/test_unplaced_model.py takes lessons away from weeks the
+engine laid with every rule held here, and falls on a rule that does not allow it.
+
 """
 
 from __future__ import annotations
 
+import logging
 from enum import Enum
 
 from app.exceptions import InvalidScheduleInputError
+from app.messages import render
 from app.schemas.schedule import (
     AnonymousConstraint,
     AnonymousGroup,
@@ -35,11 +43,18 @@ from app.schemas.schedule import (
     PreviousLesson,
     PupilGapCohort,
     PupilGaps,
+    Rast,
     Relaxation,
     ScheduleRules,
     SearchOptions,
     StartedLesson,
 )
+
+
+logger = logging.getLogger(__name__)
+
+#: The one rule refused by decision and not only until it is built (see Rast below).
+RAST_ASKS_LESSON_BEFORE = "rasts.requires_lesson_before"
 
 
 class Use(Enum):
@@ -54,7 +69,7 @@ H, R, I = Use.HELD, Use.REFUSED, Use.IGNORED
 FIELDS: dict[type, dict[str, Use]] = {
     OptimizeScheduleRequest: {
         "request_id": I, "academic_year_id": I, "requirements": H, "groups": H, "rooms": H,
-        "constraints": H, "frame_times": H, "lunch_servings": R, "lunch_placements": R, "rasts": R,
+        "constraints": H, "frame_times": H, "lunch_servings": R, "lunch_placements": R, "rasts": H,
         "teacher_work_rules": I, "teacher_day_limits": R, "room_preferences": H, "fixed_lessons": H,
         "group_conflicts": H, "previous_lessons": I, "start_lessons": I, "site_travel_times": R,
         "weights": I, "rules": H, "pupil_gaps": I, "placement_rules": R, "search": H,
@@ -64,8 +79,8 @@ FIELDS: dict[type, dict[str, Use]] = {
     AnonymousRequirement: {
         "id": H, "subject_id": H, "student_group_id": H, "teacher_id": H, "lessons_per_week": H,
         "minutes_per_lesson": H, "minutes_before": H, "minutes_after": H, "student_group_size": H,
-        "min_grade_level": H, "max_grade_level": H, "required_room_type": H, "co_teacher_id": R,
-        "lesson_lengths": R, "max_lessons_per_day": R, "min_days_between": R, "locked_days": I,
+        "min_grade_level": H, "max_grade_level": H, "required_room_type": H, "co_teacher_id": H,
+        "lesson_lengths": H, "max_lessons_per_day": H, "min_days_between": H, "locked_days": H,
         "block_id": H, "lesson_teacher_ids": R, "pinned_lessons": H, "pupil_group_id": H,
         "recurrence": H, "periods": R,
     },
@@ -80,6 +95,12 @@ FIELDS: dict[type, dict[str, Use]] = {
         "recurrence": H, "periods": R, "student_count": I, "exempt_from_lunch": H,
     },
     PinnedLesson: {"day_of_week": H, "start_time": H, "end_time": H, "room_id": H},
+    #: A rast that asks for a lesson before it is a rule about what else the class has that day:
+    #: taking the one before away leaves those after it breaking it, against the rule above.
+    Rast: {
+        "min_grade_level": H, "max_grade_level": H, "day_of_week": H, "start_time": H, "end_time": H,
+        "requires_lesson_before": R,
+    },
     FrameTime: {
         "min_grade_level": H, "max_grade_level": H, "day_of_week": H, "start_time": H, "end_time": H,
         "changeover_minutes": H,
@@ -88,10 +109,10 @@ FIELDS: dict[type, dict[str, Use]] = {
         "lunch_start_time": H, "lunch_end_time": H, "lunch_minutes": H, "dining_seats": R,
         "max_lessons_per_day_per_group": H,
     },
-    #: Held for the weekly closed times of teachers; every other kind of constraint is refused or
-    #: ignored (unbuilt_rules).
+    #: The weekly closed times of a teacher, a room, a class or a span of years. A wish (PREFERRED_*)
+    #: and a row on one date are read by nothing here.
     AnonymousConstraint: {
-        "id": I, "resource_kind": H, "resource_id": H, "min_grade_level": R, "max_grade_level": R,
+        "id": I, "resource_kind": H, "resource_id": H, "min_grade_level": H, "max_grade_level": H,
         # A row with a date is left out whole, as Generera's model leaves it: it acts at
         # publishing, and one old row would otherwise refuse the school's every run.
         "day_of_week": H, "date": I, "start_time": H, "end_time": H, "kind": H,
@@ -162,31 +183,41 @@ def unbuilt_rules(request: OptimizeScheduleRequest) -> list[str]:
         out += _refused(FixedLesson, fixed, "fixed_lessons.")
     for rule in request.teacher_work_rules:
         out += _refused(AnonymousTeacherWorkRule, rule, "teacher_work_rules.")
-    for constraint in request.constraints:
-        # A closed time on one date is a wish to the engine's model (it acts at publishing): read
-        # as one here too.
-        if constraint.kind == "UNAVAILABLE" and constraint.date is None:
-            if constraint.resource_kind != "TEACHER":
-                out.append(f"constraints.{constraint.resource_kind.lower()}")
-            out += _refused(AnonymousConstraint, constraint, "constraints.")
+    for rast in request.rasts:
+        out += _refused(Rast, rast, "rasts.")
     return sorted(set(out))
 
 
 class UnplacedRuleNotBuilt(InvalidScheduleInputError):
-    """A week with a rule that laying what fits does not build. No code yet: nothing calls this, and
-    the route that will (M15 B) gives the school's sentence its code.
+    """A week with a rule that laying what fits does not build. A rast that asks for a lesson before
+    it has a code of its own; the others have none yet: nothing calls this, and the route that will
+    (M15 B) gives each of them its sentence.
     """
 
     def __init__(self, rules: list[str]) -> None:
-        super().__init__(
-            f"Laying what fits does not build these rules yet: {', '.join(rules)}.",
-            params={"rules": ", ".join(rules), "count": len(rules)},
-        )
+        params: dict[str, str | int] = {"rules": ", ".join(rules), "count": len(rules)}
+        if RAST_ASKS_LESSON_BEFORE in rules:
+            super().__init__(
+                render("UNPLACED_RAST_ASKS_LESSON_BEFORE", params),
+                code="UNPLACED_RAST_ASKS_LESSON_BEFORE", params=params,
+            )
+        else:
+            super().__init__(
+                f"Laying what fits does not build these rules yet: {', '.join(rules)}.",
+                params=params,
+            )
         self.rules = rules
 
 
 def refuse_unbuilt(request: OptimizeScheduleRequest) -> None:
-    """Refuse, by name, a week with a rule the model does not build."""
+    """Refuse, by name, a week with a rule the model does not build. Every refusal is logged, so that
+    how often each rule stands in the way can be counted.
+    """
     rules = unbuilt_rules(request)
     if rules:
-        raise UnplacedRuleNotBuilt(rules)
+        refused = UnplacedRuleNotBuilt(rules)
+        logger.info(
+            "laying what fits: refused [requestId=%s, code=%s, rules=%s]",
+            request.request_id, refused.code or "none", ",".join(rules),
+        )
+        raise refused

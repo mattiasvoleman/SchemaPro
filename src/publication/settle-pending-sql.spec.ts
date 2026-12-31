@@ -53,7 +53,11 @@ describe('settlePendingRemovals: what the read asks and what the answer counts',
     logged: false,
     ...over,
   });
-  const transaction = (rows: Array<ReturnType<typeof row>>) => {
+  /** A row the calendar holds of a master beside the recorded ones, as the read of the dates already taken answers it. */
+  const holds = (n: number, date: string, week: string) => ({ id: ID(n), masterLessonId: 'm1', date, week, startsAt: zonedTimeToUtc(date, '10:00', 'Europe/Stockholm'), endsAt: zonedTimeToUtc(date, '11:00', 'Europe/Stockholm'), status: 'SCHEDULED' });
+  /** A pass moved for its date: where it stood at 10:00 before. */
+  const movedFrom = (date: string) => ({ movedFromDate: date, movedFromStart: zonedTimeToUtc(date, '10:00', 'Europe/Stockholm'), movedFromEnd: zonedTimeToUtc(date, '11:00', 'Europe/Stockholm') });
+  const transaction = (rows: Array<ReturnType<typeof row>>, beside: Array<ReturnType<typeof holds>> = []) => {
     const sent: Array<{ sql: string; values: unknown[] }> = [];
     const text = (query: { strings?: readonly string[]; sql?: string }) => (query.strings ?? [query.sql ?? '']).join('?');
     const tx = {
@@ -63,6 +67,7 @@ describe('settlePendingRemovals: what the read asks and what the answer counts',
         // The delete answers the rows it took: all it was asked for.
         if (/DELETE FROM "CalendarLessons" c/.test(sql)) return (query.values![0] as string[]).map((id) => ({ id }));
         if (/FROM "PublicationPendingRemovals"/.test(sql)) return rows.map((r) => ({ id: r.id, masterLessonId: 'old' }));
+        if (/WHERE "masterLessonId" = ANY/.test(sql)) return beside;
         if (/FROM "CalendarLessons" c/.test(sql) && /= ANY/.test(sql)) return rows;
         return [];
       }),
@@ -84,6 +89,26 @@ describe('settlePendingRemovals: what the read asks and what the answer counts',
     // By the day that governs the row (moved-from.ts, PART_DAY): a moved lesson's is that of the day it was moved from, while that day is ahead.
     const part = String.raw`\(CASE WHEN c\."movedFromDate" >= \(SELECT app\.school_today\(\)\) THEN c\."movedFromDate" ELSE c\."date" END\)`;
     expect(read.sql).toMatch(new RegExp(`${part} >= \\?::date AND ${part} <= \\?::date`));
+    // The masters' own rows: every date of the window, whether or not a pass was moved.
+    const own = sent.find((item) => /WHERE "masterLessonId" = ANY/.test(item.sql))!;
+    expect(own.sql).toMatch(/\("date" >= \?::date AND "date" <= \?::date\) OR/);
+    expect(own.values).toEqual(expect.arrayContaining([FROM, TO]));
+  });
+
+  it('decides the recorded rows, and does not count them among the rows the calendar holds beside them', async () => {
+    const pass = row(1, '2096-09-06', movedFrom('2096-09-05'));
+    const { tx } = transaction([pass], [holds(1, '2096-09-06', '2096-09-03')]);
+    expect(await settlePendingRemovals(tx as never, window as never, [])).toMatchObject({ adopted: 1, removed: 0 });
+  });
+
+  it('counts as taken only the dates inside the publication\'s window, though the weeks a moved pass asks about reach past it', async () => {
+    // A LIMIT THAT IS THERE TODAY, NOT AN OUTCOME ANYONE WANTS: a row of the lesson outside the window is not in the way, so the pass is taken by that lesson though it then has two
+    // rows that day. A move onto a standing row is stopped by the day's clash (the scheduler's and the klasslärare's alike), but the clash reads the rows of that date only: a pass
+    // moved to a date before the date had rows (the klasslärare's move reaches other weeks), or onto a cancelled row, is not stopped.
+    // The window ends on the 7th. One pass stands on Wednesday the 12th, moved from a Tuesday that has no lesson; the other was moved into that week from the lesson itself.
+    const rows = [row(1, '2096-09-12', movedFrom('2096-09-04')), row(2, '2096-09-13', movedFrom('2096-09-05'))];
+    const { tx } = transaction(rows, [holds(9, '2096-09-12', '2096-09-10')]);
+    expect(await settlePendingRemovals(tx as never, { ...window, validTo: '2096-09-07' } as never, [])).toMatchObject({ adopted: 2, removed: 0 });
   });
 
   it('reads the record in the order of the rows\' ids, and the rows of a chunk in the same order', async () => {
@@ -130,6 +155,20 @@ describe('settlePendingRemovals: what the read asks and what the answer counts',
     const result = await settlePendingRemovals(tx as never, window as never, []);
     expect(result.adopted).toBe(2);
     expect(result.keptRows).toEqual([]);
+  });
+
+  it('takes the moved mark off a pass that the lesson standing where it went takes, in the statement that adopts it, and off no other', async () => {
+    // Row 1 was moved for its date from Wednesday to Thursday, where the grundschema now has a lesson of the same subject and class: that one takes it. Row 2 was never moved.
+    const from = { movedFromDate: '2096-09-05', movedFromStart: zonedTimeToUtc('2096-09-05', '10:00', 'Europe/Stockholm'), movedFromEnd: zonedTimeToUtc('2096-09-05', '11:00', 'Europe/Stockholm') };
+    const { tx, sent } = transaction([row(1, '2096-09-06', from), row(2, '2096-09-12')]);
+    const thursday = { ...(master as Record<string, unknown>), id: 'm2', dayOfWeek: 4 } as never;
+    await settlePendingRemovals(tx as never, { ...window, masters: [master, thursday] } as never, []);
+    const update = sent.find((item) => /UPDATE "CalendarLessons" c SET/.test(item.sql))!;
+    for (const column of ['movedFromDate', 'movedFromStartsAt', 'movedFromEndsAt', 'movedFromRoomId']) {
+      expect(update.sql).toContain(`"${column}" = CASE WHEN v."home" THEN NULL ELSE c."${column}" END`);
+    }
+    expect(update.values.filter((value) => value === 'm1' || value === 'm2')).toEqual(['m2', 'm1']);
+    expect(update.values.filter((value) => typeof value === 'boolean')).toEqual([true, false]);
   });
 
   describe('the plans of the keys (E9, L-1, g580): what the DELETE of the rows taken cascades into is checked by key', () => {

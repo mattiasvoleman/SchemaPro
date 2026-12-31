@@ -130,6 +130,22 @@
   }
 }
 
+@layer components {
+  /*
+   * The app shell's top row. At the text size most have this is 0.75rem between the buttons and 1rem beside them (1.5rem from 640 px); with twice the text size on a phone 320 px wide those
+   * are 24 and 32 px and push the account button out of the window, so they are held to a share of the window there (WCAG 1.4.4, 1.4.10).
+   */
+  .top-row {
+    column-gap: min(0.75rem, 3.75vw);
+    padding-inline: min(1rem, 5vw);
+  }
+  @media (min-width: 640px) {
+    .top-row {
+      padding-inline: 1.5rem;
+    }
+  }
+}
+
 @layer utilities {
   .scrollbar-thin {
     scrollbar-width: thin;

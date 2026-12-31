@@ -429,6 +429,18 @@ describe("People page", () => {
     }
   });
 
+  it("narrows the list to the person of ?person=, as Sök links them, and opens their row", async () => {
+    window.history.replaceState(null, "", "/sv/admin/people?person=st-1");
+    try {
+      render(<PeoplePage />);
+      await waitFor(() => expect(screen.getByRole("searchbox")).toHaveValue("Alma Berg"));
+      expect(screen.getByRole("button", { name: /^Alma Berg$/ })).toHaveAttribute("aria-expanded", "true");
+      expect(screen.queryByRole("button", { name: /^Karin / })).toBeNull();
+    } finally {
+      window.history.replaceState(null, "", "/");
+    }
+  });
+
   it("asks before unlinking a guardian, and unlinks only that link once confirmed", async () => {
     state.studentGuardians = [
       {

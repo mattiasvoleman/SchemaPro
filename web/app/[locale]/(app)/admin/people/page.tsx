@@ -614,6 +614,18 @@ export default function PeoplePage() {
   const [search, setSearch] = useState("");
   /** Which person's detail row is open; one at a time keeps the table readable. */
   const [expandedId, setExpandedId] = useState<string | null>(null);
+  // ?person=<id> is Sök's link: the list is narrowed to that person by name and their row opened, once. Read after mount, as ?guardians= is.
+  const [linkedPersonId, setLinkedPersonId] = useState<string | null>(null);
+  useEffect(() => setLinkedPersonId(new URLSearchParams(window.location.search).get("person")), []);
+  useEffect(() => {
+    if (!linkedPersonId || !people) return;
+    const found = people.find((person) => person.id === linkedPersonId);
+    if (found) {
+      setSearch(`${found.firstName} ${found.lastName}`);
+      setExpandedId(found.id);
+    }
+    setLinkedPersonId(null);
+  }, [linkedPersonId, people]);
 
   const subjectName = (id: string) =>
     subjects?.find((subject) => subject.id === id)?.name ?? "—";
