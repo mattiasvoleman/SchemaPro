@@ -9460,7 +9460,7 @@ It takes `ACCESS EXCLUSIVE` on `Users`, `UserRoleChanges`, `LeaveRequests`, `Abs
 
 ### 55.3 What is not done
 
-- **A guardian still reads the timetable, attendance and absence reports of a pupil of age**, and is asked by Kvittens as before. Whether they should is the school's question and a lawyer's.
+- **A guardian still reads the timetable, attendance and absence reports of a pupil of age**, and is asked by Kvittens as before. Whether they should is the school's question and a lawyer's. The notice of an unreported absence and the absence watch do not reach them (§72).
 - **A guardian no longer takes back a request they filed** once the pupil is of age: it is the pupil's to take back (or the school's to reject).
 - **A pupil's absence report** does not ask for the date.
 - **The mobile app has no form for pupils.** The web does, on *Mitt schema*.
@@ -10018,3 +10018,36 @@ Revert the deploy. The functions stay, and the older API calls `app.writes_comin
 ### 71.5 Tests
 
 Section 630 of `scripts/test/rls-policies.sql` (the right, one pair at a time and all pairs at once), `src/coming/*.spec.ts`, `test/coming.e2e-spec.ts`, and the web's Kommande, lesson page and klassbok tests.
+
+## 72. A guardian is told nothing of the absence of a pupil of age (N1, PR 0)
+
+### 72.1 The rule
+
+From the day a pupil is of age (§55, `PupilAdultDates`), the pupil's guardians get no notice, e-mail or push about an unreported absence, and the absence watch shows them no finding of the pupil, whenever it was counted, and leaves the pupil out of their digest. The school's own recipients get what they get for any pupil. A pupil with no date counts as not of age. Notices already in an inbox are not touched.
+
+| Where | What holds it |
+| --- | --- |
+| Who is told of an unreported absence | `app.absence_notice_guardians` answers the gateway with the guardians who may be told: none of a pupil of age. The notice, the mail and the push are made from that answer. The one who records attendance learns nothing of the day. |
+| The notice itself | The trigger `notifications_absence_of_age` leaves unwritten, without an error, a guardian's `ABSENCE_UNREPORTED` row about a pupil of age, so the register is saved. The row says whom it is about (`meta.studentId`); a row that does not is left unwritten for a guardian who has a pupil of age. Only the API's role may ask the question behind it: another role's insert of such a row is refused (42501) whatever the pupil's age. |
+| Findings | The guardian's arm on `AbsenceWatchFindings`. |
+| Digest | `app.absence_watch_digest_plan`. |
+
+A teacher's and an administrator's screens say nothing about who was told of an absence.
+
+### 72.2 Migrate before merging, and merge at once
+
+`20270423090000_vardnadshavaren_far_inget_besked_om_en_myndig_elevs_franvaro`. Run it **before** the pull request is merged (§20.2): the new API calls the new function, and without it a submit that marks a pupil absent with no report fails. **Merge straight after:** mail and push follow the rule when the new API is out. Until then the API that runs saves attendance as usual; its rows carry no `meta.studentId`, so none is written to a guardian who has a pupil of age.
+
+It takes `SHARE ROW EXCLUSIVE` on `Notifications` and `ACCESS EXCLUSIVE` on `AbsenceWatchFindings`, both at once with `NOWAIT`, tried for 30 seconds, and writes no row. If it stops with *"were not free at once in 30 s"*, nothing is changed: run `prisma migrate resolve --rolled-back 20270423090000_vardnadshavaren_far_inget_besked_om_en_myndig_elevs_franvaro` and then deploy again.
+
+### 72.3 Rollback
+
+Revert the API, the web and the app. The function, the trigger and the two changes to the absence watch can stay: the older API's rows name no pupil and are left unwritten only for a guardian who has a pupil of age.
+
+### 72.4 What is not done
+
+A guardian still reads what §55.3 says, and a pupil of age gets no notice of their own unreported absence.
+
+### 72.5 Tests
+
+Section 650o of `scripts/test/rls-owner-checks.sql`, `src/attendance/attendance.service.spec.ts`, `src/notifications/notifications.service.spec.ts` and `test/attendance.e2e-spec.ts`.

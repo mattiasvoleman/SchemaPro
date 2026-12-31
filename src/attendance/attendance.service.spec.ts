@@ -150,14 +150,15 @@ describe('AttendanceService', () => {
   let service: AttendanceService;
   let tx: TxMock;
   let prisma: PrismaMock;
-  let notifications: { guardiansOf: jest.Mock; notifyUsers: jest.Mock };
+  let notifications: { guardiansToTellOfAbsence: jest.Mock; notifyUsers: jest.Mock };
 
   beforeEach(() => {
     jest.useFakeTimers().setSystemTime(NOW);
     tx = createTxMock();
     prisma = createPrismaMock(tx);
     notifications = {
-      guardiansOf: jest.fn().mockResolvedValue([GUARDIAN_ID]),
+      // The database's answer: every pupil asked about has the one guardian.
+      guardiansToTellOfAbsence: jest.fn((_tx: unknown, pupils: string[]) => Promise.resolve(new Map(pupils.map((id) => [id, [GUARDIAN_ID]])))),
       notifyUsers: jest.fn().mockResolvedValue(1),
     };
     service = new AttendanceService(
@@ -855,14 +856,14 @@ describe('AttendanceService', () => {
         teacher(),
       );
 
-      expect(notifications.guardiansOf).toHaveBeenCalledTimes(1);
-      expect(notifications.guardiansOf).toHaveBeenCalledWith(tx, [STUDENT_A]);
+      expect(notifications.guardiansToTellOfAbsence).toHaveBeenCalledTimes(1);
+      expect(notifications.guardiansToTellOfAbsence).toHaveBeenCalledWith(tx, [STUDENT_A]);
       expect(notifications.notifyUsers).toHaveBeenCalledTimes(1);
       expect(notifications.notifyUsers).toHaveBeenCalledWith(tx, {
         schoolId: SCHOOL_ID,
         userIds: [GUARDIAN_ID],
         type: 'ABSENCE_UNREPORTED',
-        meta: { studentName: 'Åsa Åkesson', subjectName: 'Matematik', date: '2026-09-02' },
+        meta: { studentId: STUDENT_A, studentName: 'Åsa Åkesson', subjectName: 'Matematik', date: '2026-09-02' },
         email: {
           subject: 'Unreported absence / Oanmäld frånvaro',
           body:
@@ -884,6 +885,7 @@ describe('AttendanceService', () => {
           userIds: [GUARDIAN_ID],
           type: 'ABSENCE_UNREPORTED',
           meta: {
+            studentId: STUDENT_A,
             studentName: 'Åsa Åkesson',
             subjectName: 'Matematik',
             date: '2026-09-02',
@@ -1027,11 +1029,12 @@ describe('AttendanceService', () => {
       expect(notifications.notifyUsers).not.toHaveBeenCalled();
     });
 
-    it('does not notify a student without guardians', async () => {
-      notifications.guardiansOf.mockResolvedValue([]);
+    it('tells nobody where the database names no guardian: a pupil of age, or one with none', async () => {
+      notifications.guardiansToTellOfAbsence.mockResolvedValue(new Map());
 
       await reportAbsent();
 
+      expect(notifications.guardiansToTellOfAbsence).toHaveBeenCalledWith(tx, [STUDENT_A]);
       expect(notifications.notifyUsers).not.toHaveBeenCalled();
     });
 
