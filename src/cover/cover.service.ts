@@ -39,6 +39,7 @@ import {
   type PairRow,
 } from './cover-board';
 import { asDay, dayBounds, dayDate, schoolTimezone } from './cover-context';
+import { lockDaysOfCancelled } from '../calendar/day-lock';
 import {
   decisionsOn,
   lockAbsent,
@@ -55,7 +56,7 @@ import {
 } from './cover-decisions';
 import { rethrowCoverError } from './cover-errors';
 import { sendNotices, settleNotices } from './cover-notices';
-import { sendClosed } from './cover-request-notices';
+import { sendClosed, type ClosedReason } from './cover-request-notices';
 import type { CoverStore, OpenQuestion, PairReads } from './cover-store';
 import { readBoardParts, type BoardConfirmation, type BoardRequest } from './cover-request-reads';
 import { passSummaryOf, type PassBoardItem, type PassSummary } from './supervision-board';
@@ -174,6 +175,8 @@ export interface ClosedRequest {
   requestId: string;
   lessonIds: string[];
   recipientIds: string[];
+  /** Why the colleagues who did not get it are told it ended. Left out where somebody is put in (TAKEN). */
+  reason?: ClosedReason;
 }
 
 /** What has no decision and has not passed on one date: the lessons and the passes (I dag on the start page). */
@@ -480,6 +483,8 @@ export class CoverService {
           tx,
           decisions.flatMap((row) => row.removedTeachers.map((removed) => removed.teacherId)),
         );
+        // An undo of a cancellation reinstates, and the batch may span days.
+        await lockDaysOfCancelled(tx, lessonIds);
         // Undo is LIFO per lesson (COVER_UNDO_ORDER), and the board lists a
         // lesson's pairs by teacher, not by when they were decided: the
         // batch is taken newest first per lesson, read here under the locks.
@@ -963,7 +968,8 @@ export class CoverService {
       const reads = this.directPairReads(tx);
       for (const row of decisions.filter((one) => args.movedBack.includes(one.id))) {
         for (const asked of await reads.openQuestions(row.absenceId, row.calendarLessonId, decision.absentTeacherId)) {
-          effects.closedRequests.push(closedRequest(asked));
+          // Nobody is put in by an undo: the question is withdrawn, not taken.
+          effects.closedRequests.push({ ...closedRequest(asked), reason: 'WITHDRAWN' });
         }
       }
       await tx.teacherAbsenceCover.updateMany({ where: { id: { in: [...args.movedBack] } }, data: { substituteId: decision.absentTeacherId } });
@@ -1069,7 +1075,7 @@ export class CoverService {
           timezone,
           context: { requestId: closed.requestId, lessonIds: closed.lessonIds },
           recipientIds: closed.recipientIds,
-          reason: 'TAKEN',
+          reason: closed.reason ?? 'TAKEN',
           idempotencyKey: key,
         });
       }

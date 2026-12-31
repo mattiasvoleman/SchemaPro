@@ -15,7 +15,8 @@ interface ConfirmDialogProps {
   open: boolean;
   onOpenChange: (open: boolean) => void;
   title: string;
-  description?: string;
+  /** A sentence, or one element holding what describes the question. */
+  description?: React.ReactNode;
   /** What the question is about, when it is more than a sentence. */
   children?: React.ReactNode;
   confirmLabel?: string;
@@ -62,7 +63,7 @@ export function ConfirmDialog({
       >
         <DialogHeader>
           <DialogTitle>{title}</DialogTitle>
-          {description ? <DialogDescription>{description}</DialogDescription> : null}
+          {description ? <DialogDescription asChild={typeof description !== "string"}>{description}</DialogDescription> : null}
         </DialogHeader>
         {children}
         <DialogFooter>

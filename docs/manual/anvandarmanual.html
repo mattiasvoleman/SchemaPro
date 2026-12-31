@@ -5358,7 +5358,8 @@
     <span class="ui">Pröva</span> skriver ingenting. Den visar vilka poster och
     lektioner som går över, vilka som står kvar och varför, hur kalendern
     ändras från datumet och hur tjänsten ser ut före och efter för båda
-    lärarna. Poster och lektioner utan egen post kan du bocka ur. En lektion
+    lärarna. Poster och lektioner utan egen post kan du bocka ur, liksom de
+    uppdrag, pass, klasslärarskap och prov som beskrivs nedan. En lektion
     som krockar med något efterträdaren redan har står kvar hos den som lämnar.
     Är en sådan lektion förlagd nekar <span class="ui">Generera</span> så länge
     den ligger kvar, och prövningen säger det. Prövningen säger också när en
@@ -5380,6 +5381,7 @@
     ångringen står det under <span class="ui">Kunde inte läggas tillbaka</span>
     med skälet. En förlagd lektion förläggs inte heller igen om den efter
     körningen har fått en klass till eller namngivna elever. Har en senare överlämning tagit över något av det körningen gav,
+    en post, ett uppdrag, ett pass, ett klasslärarskap eller ett prov,
     ångrar du den senare först. Stannar ångringen innan den är klar står det
     <span class="ui">Ångringen gick inte klart</span>, och
     <span class="ui">Fortsätt ångra</span> kör klart den.
@@ -5418,9 +5420,58 @@
     kalendern kvar efterträdaren tills du publicerar igen, och sidan säger det.
   </p>
   <p>
-    Uppdrag, rastvaktspass, klasslärarskap och prov flyttas inte av
-    överlämningen. Sidan visar vilka de är, med en länk till den sida där de
-    byts för hand. En överlämning kräver att du får ändra både planeringen och
+    Uppdrag, rastvaktspass, klasslärarskap och prov går över i samma körning och
+    visas i egna avsnitt i prövningen, med en ruta per rad. Det som inte kan gå
+    över står kvar på den som slutar, och sidan säger varför. Finns bara något av
+    detta kvar att lämna över går överlämningen ändå att starta.
+  </p>
+  <ul>
+    <li>
+      <strong>Uppdrag</strong> går över från datumet. Ett uppdrag som redan pågår
+      delas: den som slutar har det till och med dagen före, efterträdaren från
+      datumet. Ett uppdrags fasta tider räknar <span class="ui">Generera</span>
+      hela läsåret, också före datumet.
+    </li>
+    <li>
+      <strong>Rastvaktspass</strong> går över från det första passet på eller
+      efter datumet. Ett pass som har ett beslut på vikarietavlan i vägen, eller
+      som efterträdaren redan har en rastvakt mot, står kvar.
+    </li>
+    <li>
+      <strong>Klasslärarskap</strong> har ingen datumgräns. Ligger datumet framåt
+      i tiden är rutan inte ikryssad, för efterträdaren får se klassens
+      grundschema och ändra klassens lektioner inom de öppna tiderna redan vid
+      start, också i en skola som publicerar genom utkast där grundschemat annars
+      är dolt för lärare (6.19). Den som slutar tas bort som klasslärare bara om datumet är i dag
+      eller har passerat; annars säger sidan efter körningen vem som ska tas bort
+      och från när. Utkast som väntar på den som slutar räknas upp och tas inte
+      bort. Rutan går inte att välja när efterträdaren är en administratör som
+      undervisar. Är efterträdaren redan klasslärare för klassen rörs inte den
+      utnämningen.
+    </li>
+    <li>
+      <strong>Prov</strong>: tentamensvakten byts för prov som skrivs på datumet
+      eller senare. Ett obokat prov byts bara om hela provfönstret ligger på
+      datumet eller senare. Vaktar efterträdaren redan provet, inte kan vara
+      tentamensvakt eller är upptagen då står det kvar. Upptagen frågas som på
+      provsidan, med de lektioner, uppdragstider och rastvaktspass som
+      körningen själv ger efterträdaren inräknade, och prövningen säger vad som
+      ligger i vägen.
+    </li>
+  </ul>
+  <p>
+    De här bytena sker direkt när körningen går, i båda publiceringslägena. De
+    båda lärarna får besked om vad som bytte, också när det bara var sådant.
+    <span class="ui">Ångra allt</span> sätter tillbaka dem rad för rad och lämnar
+    en rad som någon har ändrat sedan dess. En tentamensvakt läggs inte heller
+    tillbaka när den som slutade är upptagen vid provet. Ett klasslärarskap som
+    utses igen står i ditt namn, också ett som inte längre gällde eftersom den
+    som hade utsett det inte längre får göra det: det börjar gälla igen. En
+    utnämning som körningen skapade tas bara bort om ingen har förnyat den, och
+    inte om klassen då skulle stå utan klasslärare.
+  </p>
+  <p>
+    En överlämning kräver att du får ändra både planeringen och
     schemaläggningen; övriga som öppnar tjänstefördelningen ser förloppet.
   </p>
 
@@ -10949,6 +11000,23 @@
     går på lektionen, deras vårdnadshavare och lektionens lärare får en notis,
     också när en inställd lektion återinsätts (6.10).
   </p>
+  <h4 id="aterinsatt-lektion">Återinsätta en inställd lektion</h4>
+  <p>
+    <span class="ui">Återinsätt</span> lägger tillbaka lektionen på den tid och
+    i den sal den har. Klassen och vårdnadshavarna får besked i samma stund.
+    Har salen, läraren, klassen eller en elev fått något annat då medan
+    lektionen var inställd säger sidan därför det <em>innan</em> något skrivs,
+    och du väljer <span class="ui">Återinsätt ändå</span> eller
+    <span class="ui">Avbryt</span>. Återinsättningen vägras aldrig för en krock:
+    hinner något komma emellan frågan och skrivningen, eller dröjer svaret mer än
+    fem sekunder, sägs det efteråt. Går det inte att se om något krockar säger
+    sidan det. Samma saker prövas som när en flytt stoppas (lärare, sal, klass,
+    elever, bokning, lov och spärrar, marginalen, frånvarande vikarie och
+    huvudmannens andra skola), men inte ramtid och lunch: lektionen låg där från
+    början. Av samma skäl sägs inte heller marginalen eller en årskursspärr om en
+    lektion som inte har flyttats för dagen. Om en lektion som redan har slutat
+    frågas ingenting.
+  </p>
   <h4 id="flytta-lektion">Flytta en lektion för en dag</h4>
   <p>
     Varje schemalagd lektion i dagsplaneringen har en knapp
@@ -11199,7 +11267,9 @@
       självstudier eller en inställning. Står ett annat sådant beslut kvar på
       lektionen, eller har en avbokning ställt in den sedan, skickas ingen notis.
       Flera beslut på samma lektion ångras i omvänd ordning. Vill du byta
-      beslut: ångra först.</li>
+      beslut: ångra först. Ångrar du en inställning går lektionen igen, och har
+      något hunnit komma på dess tid eller i dess sal sägs det efteråt: tavlan
+      frågar inte före, och går det inte att se om något krockar säger den det.</li>
   </ul>
   <p>
     Byter lektionen lärare i grundschemat efter ett beslut får den nya läraren

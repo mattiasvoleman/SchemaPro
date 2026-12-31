@@ -1729,6 +1729,27 @@ describe('Scheduling surface (e2e)', () => {
       await request(http()).get(`${path}?date=2099-02-30`).set('x-test-user', admin()).expect(400);
     });
 
+    it('asks what stands against lessons where they are, for whoever may reinstate them, and takes a list of lesson ids alone', async () => {
+      const path = '/api/v1/calendar-lessons/standing-stops';
+      lessonIs(null);
+      await request(http()).post(path).set('x-test-user', admin()).send({ lessonIds: [LESSON_ID] }).expect(200, []);
+      await request(http()).post(path).set('x-test-user', asUser({ role: Role.TEACHER })).send({ lessonIds: [LESSON_ID] }).expect(403);
+      const reader = await request(http()).post(path).set('x-test-user', asUser({ adminProfile: 'LASARE' } as never)).send({ lessonIds: [LESSON_ID] }).expect(403);
+      expect(reader.body).toMatchObject({ code: 'AREA_NOT_YOURS' });
+      const many = (count: number) => Array.from({ length: count }, (_, i) => `00000000-0000-4000-8000-${String(i).padStart(12, '0')}`);
+      await request(http()).post(path).set('x-test-user', admin()).send({ lessonIds: many(50) }).expect(200, []);
+      for (const body of [{}, { lessonIds: [] }, { lessonIds: ['sal 1'] }, { lessonIds: [LESSON_ID, LESSON_ID] }, { lessonIds: many(51) }, { lessonIds: [LESSON_ID], note: 'x' }]) {
+        await request(http()).post(path).set('x-test-user', admin()).send(body).expect(400);
+      }
+    });
+
+    it('reinstates and answers what stands against the lesson: of one that has ended, nothing is asked', async () => {
+      lessonIs(moving({ status: 'CANCELLED', date: new Date('2020-03-24T00:00:00.000Z'), startsAt: new Date('2020-03-24T09:00:00.000Z'), endsAt: new Date('2020-03-24T10:00:00.000Z') }));
+      harness.tx['calendarLesson']!['update']!.mockResolvedValue({ id: LESSON_ID, status: 'SCHEDULED', note: null });
+      const response = await request(http()).patch(`/api/v1/calendar-lessons/${LESSON_ID}/reinstate`).set('x-test-user', admin()).expect(200);
+      expect(response.body).toEqual({ id: LESSON_ID, status: 'SCHEDULED', note: null, stops: [] });
+    });
+
     it('says why a lesson is not moved, by code', async () => {
       lessonIs(moving({ status: 'CANCELLED' }));
       const response = await request(http()).post(preview).set('x-test-user', admin()).send(to).expect(409);

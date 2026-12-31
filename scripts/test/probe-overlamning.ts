@@ -52,9 +52,10 @@ const SLUG = 'probe-overlamning';
 const OTHER_SLUG = 'probe-overlamning-b';
 /**
  * The statements one preview of this school may send (BEGIN, set_config and COMMIT included): a fixed part, and the clash rule once a lesson that goes over. A tjänst of 25 lessons
- * is 55 + 25 × 10 = 305 statements, six seconds at a round trip of 20 ms, well inside the request's 60 s.
+ * is 57 + 25 × 10 = 307 statements, six seconds at a round trip of 20 ms, well inside the request's 60 s.
+ * Two of the fixed ones are V2c2's: the vikarie passes the successor holds on the vikarietavla, and the klasslärare drafts the leaving teacher has waiting.
  */
-const FIXED_CEILING = 55;
+const FIXED_CEILING = 57;
 const PER_LESSON_CEILING = 10;
 
 const FROM_DATE = ahead('2027-01-11');

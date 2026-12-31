@@ -17,6 +17,7 @@ import { enterGrundschemaWrite, publishModeOf, type PublishMode } from '../publi
 import { lockYearForGrundschemaEdit } from '../optimization/regeneration-lock';
 import { errorTagOf, PUBLISH_LIMITS, PUBLISH_STATEMENTS, stoppedByOf } from './class-teacher-publish';
 import { DIRECT_REACH_UNANSWERED } from '../publication/direct-reach';
+import { lockDayMoves } from '../calendar/day-lock';
 import { lockLessons } from '../cover/cover-decisions';
 import { schoolTimezone } from '../cover/cover-context';
 import { scopeOf } from '../calendar/lesson-roster';
@@ -866,6 +867,8 @@ export class ClassTeacherEngine {
     const targetDate = dayString(change.targetDate)!;
     await enterGrundschemaWrite(tx, schoolId);
     await lockLessons(tx, [change.calendarLessonId!]);
+    // The day it goes to, as the day planner's move takes it: the two cannot give one hour and room away twice.
+    await lockDayMoves(tx, schoolId, targetDate);
     const lesson = await tx.calendarLesson.findUnique({
       where: { id: change.calendarLessonId! },
       select: {

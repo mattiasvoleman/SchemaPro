@@ -1,9 +1,9 @@
 import { BadRequestException, ConflictException, Injectable, Logger, NotFoundException } from '@nestjs/common';
-import { Prisma, type PrismaClient } from '@prisma/client';
+import type { PrismaClient } from '@prisma/client';
 import type { AuthenticatedUser } from '../auth/interfaces/authenticated-user.interface';
 import { lessonState } from '../class-teacher/class-teacher-engine';
-import { DATE_LESSON_ORDER, DATE_LESSON_SELECT, directReadsOf, type DatedContext, type DatedReads } from '../class-teacher/dated-conflicts';
-import type { GradeNumbering } from '../common/grade-numbering';
+import { errorTagOf } from '../class-teacher/class-teacher-publish';
+import { DATE_LESSON_ORDER } from '../class-teacher/dated-conflicts';
 import {
   DAY_MOVE_ACTIVITY,
   DAY_MOVE_CHANGED,
@@ -23,19 +23,18 @@ import {
   ROOM_NOT_FOUND,
 } from '../common/problems';
 import { requireSchoolId } from '../common/utils/request-context';
-import { timeOfDayInZone } from '../common/utils/time';
 import { lockLessons, lockTeachersTogether } from '../cover/cover-decisions';
 import { PrismaService } from '../database/prisma.service';
 import { NotificationsService } from '../notifications/notifications.service';
 import { enterGrundschemaWrite } from '../publication/publish-mode';
 import { RealtimeService } from '../realtime/realtime.service';
-import { rostersOfYear } from '../year-rollover/projected-rosters';
 import { CalendarLessonsService, type LessonActionResult } from './calendar-lessons.service';
 import { dayMoveRefusal, judgeDayMove, readMovingLesson, targetSpan, unacceptedRules, type DayMoveRefusal, type DayMoveStop, type DayMoveTarget, type DayMoveVerdict, type MovingLesson } from './day-move-rules';
-import { ConflictReads } from './conflict-reads';
 import type { DayMoveDto, DayMovePreviewDto } from './dto/day-move.dto';
 import { scopeOf } from './lesson-roster';
 import { MasterLessonsService } from './master-lessons.service';
+import { lockDayMoves } from './day-lock';
+import { dayMoveContextOf, placeOf, standingStopsIn, type LessonStops } from './standing-stops';
 
 export interface DayMovePreview extends DayMoveVerdict {
   /** The lesson as this answer saw it (lessonState); the write answers for it. */
@@ -46,12 +45,6 @@ export interface DayMovePreview extends DayMoveVerdict {
 export interface DayMoveStanding {
   lessonId: string;
   stops: DayMoveStop[];
-}
-
-/** Where the lesson stands now, said as a move to it is said: what the judge of a date is asked. */
-function placeOf(lesson: MovingLesson): DayMoveTarget {
-  const time = (instant: Date): string => timeOfDayInZone(instant, lesson.timezone).toISOString().slice(11, 16);
-  return { date: lesson.date, startTime: time(lesson.startsAt), endTime: time(lesson.endsAt), roomId: lesson.roomId };
 }
 
 const samePlace = (a: DayMoveTarget, b: DayMoveTarget): boolean => a.date === b.date && a.startTime === b.startTime && a.endTime === b.endTime && a.roomId === b.roomId;
@@ -106,8 +99,31 @@ export class DayMoveService {
       const lesson = await this.movable(tx, id, dto);
       const state = await lessonState(tx, 'calendar', id);
       if (!state) throw lessonGone();
-      return { version: state.version, ...(await judgeDayMove(tx, await this.contextOf(tx, lesson), lesson, dto)) };
+      return { version: state.version, ...(await judgeDayMove(tx, await dayMoveContextOf(tx, this.masters, lesson.academicYearId), lesson, dto)) };
     });
+  }
+
+  /** What stands against each of the lessons where it is: asked before a cancelled one is reinstated, and after an undo on the cover board has reinstated. */
+  async standingStops(lessonIds: readonly string[], user: AuthenticatedUser): Promise<LessonStops[]> {
+    const schoolId = requireSchoolId(user);
+    return this.prisma.withRls(user, (tx) => standingStopsIn(tx, this.masters, schoolId, lessonIds, new Date()));
+  }
+
+  /**
+   * *Återinsätt*, never refused for a clash and never stopped by the question: the reinstatement commits first, and what stands against the lesson is asked after, in a transaction of
+   * its own. Asked inside the write, a statement of the question that failed, or the write's time limit, took the reinstatement with it. A question that fails leaves the answer
+   * without `stops`, also for a year whose class lists cannot be counted yet (409 ROLLOVER_NOT_ACTIVATED). A move committed before the reinstatement is seen by the question, and a
+   * move after it is judged against the reinstated lesson.
+   */
+  async reinstate(id: string, user: AuthenticatedUser): Promise<LessonActionResult & { stops?: DayMoveStop[] }> {
+    const reinstated = await this.dated.reinstate(id, user);
+    try {
+      return { ...reinstated, stops: (await this.standingStops([id], user))[0]?.stops ?? [] };
+    } catch (error) {
+      // The code or the name, never the text: a database error's text can carry values from the statement.
+      this.logger.warn(`What a reinstated lesson meets could not be asked [lesson=${id}, error=${errorTagOf(error)}]`);
+      return reinstated;
+    }
   }
 
   /**
@@ -126,20 +142,8 @@ export class DayMoveService {
         orderBy: DATE_LESSON_ORDER,
       });
       if (moved.length === 0) return [];
-      // The date's lessons, what the clash rule reads and each year's pupils are read once for all of them: nothing is written between the first and the last.
-      const lessons = await tx.calendarLesson.findMany({ where: { schoolId, date: day, status: { in: ['SCHEDULED', 'COMPLETED'] } }, select: DATE_LESSON_SELECT, orderBy: DATE_LESSON_ORDER });
-      const reads: DatedReads = { ...directReadsOf(tx, schoolId), conflictReads: new ConflictReads(), lessonsOfDate: async (_date, lessonId) => lessons.filter((row) => row.id !== lessonId) };
-      const contexts = new Map<string, DatedContext>();
-      const found: DayMoveStanding[] = [];
-      for (const { id } of moved) {
-        const lesson = await readMovingLesson(tx, id, now);
-        if (!lesson) continue;
-        const context = contexts.get(lesson.academicYearId) ?? (await this.contextOf(tx, lesson));
-        contexts.set(lesson.academicYearId, context);
-        const { stops } = await judgeDayMove(tx, context, lesson, placeOf(lesson), reads);
-        if (stops.length > 0) found.push({ lessonId: id, stops });
-      }
-      return found;
+      const found = await standingStopsIn(tx, this.masters, schoolId, moved.map((row) => row.id), now);
+      return found.map(({ lessonId, stops }) => ({ lessonId, stops }));
     });
   }
 
@@ -160,7 +164,7 @@ export class DayMoveService {
       if (!state || state.version !== dto.version) {
         throw new ConflictException({ message: 'The lesson has changed since it was looked at.', code: DAY_MOVE_CHANGED });
       }
-      const verdict = await judgeDayMove(tx, await this.contextOf(tx, lesson), lesson, dto);
+      const verdict = await judgeDayMove(tx, await dayMoveContextOf(tx, this.masters, lesson.academicYearId), lesson, dto);
       if (verdict.stops.length > 0) throw new ConflictException({ message: 'Something stands against the new time.', code: DAY_MOVE_TIME_TAKEN });
       const unaccepted = unacceptedRules(verdict.rules, dto.accept);
       if (unaccepted.length > 0) {
@@ -220,16 +224,6 @@ export class DayMoveService {
     return lesson;
   }
 
-  /** What the clash rule and the board read a year through (as the klasslärare's engine builds it). */
-  private async contextOf(tx: PrismaClient, lesson: MovingLesson): Promise<DatedContext> {
-    const year = await tx.academicYear.findUnique({ where: { id: lesson.academicYearId }, select: { gradeNumbering: true } });
-    return {
-      masters: this.masters,
-      basis: await rostersOfYear(tx, { role: 'SCHOOL_ADMIN' }, lesson.academicYearId),
-      gradeNumbering: (year?.gradeNumbering ?? 'NIOARIG') as GradeNumbering,
-    };
-  }
-
   /** After the COMMIT: the board for both days, and the lesson to the apps, read in a transaction of its own (they write what they are sent into their offline cache). Best effort. */
   private tell(user: AuthenticatedUser, schoolId: string, lessonId: string, from: string, to: string): void {
     try {
@@ -241,9 +235,4 @@ export class DayMoveService {
       .withRls(user, (tx) => this.realtime.notifyLessonChanged(tx, lessonId))
       .catch(() => this.logger.warn(`The lesson's broadcast failed [lesson=${lessonId}]`));
   }
-}
-
-/** Two moves to one day of one school take turns, so that the second is judged with the first written: two lessons cannot be given the same hour and room. */
-async function lockDayMoves(tx: PrismaClient, schoolId: string, date: string): Promise<void> {
-  await tx.$executeRaw(Prisma.sql`SELECT pg_advisory_xact_lock(hashtextextended('day-move:' || ${schoolId} || ':' || ${date}, 0))`);
 }

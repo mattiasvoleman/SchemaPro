@@ -23,6 +23,7 @@ import {
   lockAbsent,
   lockLessons,
   lockTeachers,
+  lockTeachersTogether,
   mergeRemoved,
   REPLACED_TEACHER_NOT_ON_LESSON,
   SUBSTITUTE_HAS_LESSON,
@@ -33,7 +34,8 @@ import {
   type PendingNotice,
   type RemovedTeacher,
 } from '../cover/cover-decisions';
-import { readPersonDays, schoolTimezone } from '../cover/cover-context';
+import { asDay, readPersonDays, schoolTimezone } from '../cover/cover-context';
+import { lockDayMoves } from './day-lock';
 import { hardFindings, holdsTime, maskWarnings, softWarnings, toldFromPost, type CoverWarningCode } from '../cover/cover-rules';
 import { recordRead } from '../access-log/access-log';
 import { readsHr } from '../staffing/hr-visibility';
@@ -335,6 +337,11 @@ export class CalendarLessonsService {
   async reinstate(id: string, user: AuthenticatedUser): Promise<LessonActionResult> {
     const { updated, board } = await this.prisma.withRls(user, async (tx) => {
       await enterGrundschemaWrite(tx, requireSchoolId(user));
+      // Its teachers' cover locks before the row, as the writers of a vikarie take them: one put on another lesson at this moment is refused, or said by the reinstatement.
+      const taught = await tx.calendarLessonTeacher.findMany({ where: { calendarLessonId: id }, select: { teacherId: true } });
+      await lockTeachersTogether(tx, taught.map((row) => row.teacherId));
+      // The row before it is read, so that the status read is the one written over.
+      await lockLessons(tx, [id]);
       const lesson = await this.requireLesson(tx, id);
       const updated = await this.reinstateInTransaction(tx, lesson);
       // The lesson may have changed teachers while the pass stood cancelled: it follows them here, and those who stand on it now are the ones told.
@@ -355,11 +362,15 @@ export class CalendarLessonsService {
     return updated;
   }
 
-  /** The reinstatement itself, in the caller's transaction (see cancelInTransaction). The caller lets the pass follow its lesson (followReleasedPasses). */
+  /**
+   * The reinstatement itself, in the caller's transaction (see cancelInTransaction), which holds the lesson's row. It takes the day's lock: the lesson takes its hour and room
+   * again, so a move or a room change on that day is judged before it or with it. The caller lets the pass follow its lesson (followReleasedPasses).
+   */
   async reinstateInTransaction(tx: PrismaClient, lesson: LessonForAction): Promise<LessonActionResult> {
     if (lesson.status !== 'CANCELLED') {
       throw new BadRequestException({ message: 'Only cancelled lessons can be reinstated.', code: CALENDAR_LESSON_NOT_CANCELLED });
     }
+    await lockDayMoves(tx, lesson.schoolId, asDay(lesson.date));
     return tx.calendarLesson.update({
       where: { id: lesson.id },
       // Held after all: no longer cancelled for any reason.
@@ -801,7 +812,10 @@ export class CalendarLessonsService {
     dto: ChangeRoomDto,
     user: AuthenticatedUser,
   ): Promise<LessonActionResult> {
-    const { updated, announce } = await this.prisma.withRls(user, (tx) => this.changeRoomIn(tx, id, dto));
+    const { updated, announce } = await this.prisma.withRls(user, async (tx) => {
+      await enterGrundschemaWrite(tx, requireSchoolId(user));
+      return this.changeRoomIn(tx, id, dto);
+    });
     announce();
     return updated;
   }
@@ -813,6 +827,8 @@ export class CalendarLessonsService {
     dto: ChangeRoomDto,
     options: { broadcastLesson?: boolean } = {},
   ): Promise<{ updated: LessonActionResult; announce: () => void }> {
+    // The row first and the day's lock below, as the move takes them.
+    await lockLessons(tx, [id]);
     const lesson = await this.requireLesson(tx, id);
     if (lesson.status === 'COMPLETED') {
       throw new BadRequestException({ message: 'Completed lessons cannot be changed.', code: CALENDAR_LESSON_COMPLETED });
@@ -823,6 +839,8 @@ export class CalendarLessonsService {
     }
 
     if (dto.roomId !== null) {
+      // Asked and taken under the day's lock: nothing moved or reinstated to this day can take the room in between.
+      await lockDayMoves(tx, lesson.schoolId, asDay(lesson.date));
       const room = await tx.room.findUnique({
         where: { id: dto.roomId },
         select: { id: true },

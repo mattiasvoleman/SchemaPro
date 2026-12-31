@@ -43,11 +43,13 @@ export interface RoomDayUse {
 const takenByExam = (lesson: PersonLesson, date: string, affected: ReadonlySet<string>): boolean =>
   lesson.date === date && holdsTime(lesson) && affected.has(lesson.studentGroupId);
 
+/** The day's lessons with those the exam takes read as cancelled. */
+export const lessonsBesideExam = (day: PersonDay, date: string, affected: ReadonlySet<string>): PersonLesson[] =>
+  day.lessons.map((lesson) => (takenByExam(lesson, date, affected) ? { ...lesson, status: 'CANCELLED' as const } : lesson));
+
 /** A teacher is free for the span when no rule of the occupancy finds them busy, the exam's own cancellations aside. */
 export function teacherFreeFor(day: PersonDay, slot: SlotSpan, affected: ReadonlySet<string>): boolean {
-  const lessons: PersonLesson[] = day.lessons.map((lesson) =>
-    takenByExam(lesson, slot.date, affected) ? { ...lesson, status: 'CANCELLED' as const } : lesson,
-  );
+  const lessons = lessonsBesideExam(day, slot.date, affected);
   return occupancyFindings(day, slot, lessons).length === 0 && !poolNotDeclared(day, slot);
 }
 

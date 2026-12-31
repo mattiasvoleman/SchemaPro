@@ -407,6 +407,66 @@ describe('CalendarLessonsService', () => {
     });
   });
 
+  // A move, a room change and a reinstatement on one day take turns (day-lock.ts): each takes the lesson's row, then the day, and writes under both.
+  describe('the day’s lock', () => {
+    type Sql = { sql?: string; values?: unknown[] } & string[];
+    const textOf = (statement: Sql): string => statement.sql ?? statement.join('?');
+    const sent = () => tx.$executeRaw.mock.calls.map(([statement]: [Sql], n: number) => ({ text: textOf(statement), values: statement.values, order: tx.$executeRaw.mock.invocationCallOrder[n]! }));
+    const row = () => sent().find((statement) => statement.text.includes('FOR UPDATE'));
+    const dayLock = () => sent().find((statement) => statement.text.includes("'day-move:'"));
+    const publication = () => tx.$queryRaw.mock.calls.findIndex(([statement]: [Sql]) => textOf(statement).includes('enter_grundschema_write'));
+    const first = (mock: jest.Mock): number => mock.mock.invocationCallOrder[0]!;
+    const arrangeRoom = (overrides: Record<string, unknown> = {}) => {
+      storeLesson(overrides);
+      tx.room.findUnique.mockImplementation(answerById([{ id: NEW_ROOM_ID }]));
+      tx.calendarLesson.findFirst.mockImplementation(answerFirst(null));
+      tx.roomBooking.findFirst.mockImplementation(answerFirst(null));
+      tx.calendarLesson.update.mockImplementation(answerUpdate(baseLesson(overrides)));
+    };
+
+    it('a room change takes the publication lock, the row and the day before it asks whether the room is free', async () => {
+      arrangeRoom();
+      await service.changeRoom(LESSON_ID, { roomId: NEW_ROOM_ID }, testUser());
+      expect(publication()).toBeGreaterThanOrEqual(0);
+      expect(tx.$queryRaw.mock.invocationCallOrder[publication()]!).toBeLessThan(row()!.order);
+      expect(row()!.order).toBeLessThan(first(tx.calendarLesson.findUnique));
+      expect(first(tx.calendarLesson.findUnique)).toBeLessThan(dayLock()!.order);
+      expect(dayLock()!.order).toBeLessThan(first(tx.calendarLesson.findFirst));
+      expect(dayLock()!.values).toEqual([SCHOOL_ID, '2026-08-10']);
+    });
+
+    it('a room taken away, a room that is already the lesson’s and a completed lesson take no day', async () => {
+      arrangeRoom();
+      await service.changeRoom(LESSON_ID, { roomId: null }, testUser());
+      await service.changeRoom(LESSON_ID, { roomId: ROOM_ID }, testUser());
+      arrangeRoom({ status: 'COMPLETED' });
+      await expect(service.changeRoom(LESSON_ID, { roomId: NEW_ROOM_ID }, testUser())).rejects.toThrow('Completed lessons cannot be changed.');
+      expect(row()).toBeDefined();
+      expect(dayLock()).toBeUndefined();
+    });
+
+    it('a reinstatement takes the row before it reads the lesson’s status, and the day before it writes', async () => {
+      storeLesson({ status: 'CANCELLED' });
+      tx.calendarLesson.update.mockImplementation(answerUpdate(baseLesson({ status: 'CANCELLED' })));
+      await service.reinstate(LESSON_ID, testUser());
+      expect(row()!.order).toBeLessThan(first(tx.calendarLesson.findUnique));
+      expect(first(tx.calendarLesson.findUnique)).toBeLessThan(dayLock()!.order);
+      expect(dayLock()!.order).toBeLessThan(first(tx.calendarLesson.update));
+      expect(dayLock()!.values).toEqual([SCHOOL_ID, '2026-08-10']);
+    });
+
+    it('a reinstatement takes its teachers’ cover locks before the row, as the writers of a vikarie do', async () => {
+      storeLesson({ status: 'CANCELLED' });
+      tx.calendarLessonTeacher.findMany.mockResolvedValueOnce([{ teacherId: TEACHER_ID }]);
+      tx.calendarLesson.update.mockImplementation(answerUpdate(baseLesson({ status: 'CANCELLED' })));
+      await service.reinstate(LESSON_ID, testUser());
+      const teachers = sent().find((statement) => statement.text.includes("'cover-teacher:'"))!;
+      expect(teachers.values).toEqual([[TEACHER_ID]]);
+      expect(teachers.order).toBeLessThan(row()!.order);
+      expect(tx.calendarLessonTeacher.findMany.mock.calls[0]![0]).toEqual({ where: { calendarLessonId: LESSON_ID }, select: { teacherId: true } });
+    });
+  });
+
   describe('assignSubstitute', () => {
     const arrangeAssign = (overrides: Record<string, unknown> = {}) => {
       storeLesson(overrides);
