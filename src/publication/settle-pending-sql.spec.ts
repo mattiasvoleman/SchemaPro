@@ -102,6 +102,9 @@ describe('settlePendingRemovals: what the read asks and what the answer counts',
   });
 
   it('counts as taken only the dates inside the publication\'s window, though the weeks a moved pass asks about reach past it', async () => {
+    // A LIMIT THAT IS THERE TODAY, NOT AN OUTCOME ANYONE WANTS: a row of the lesson outside the window is not in the way, so the pass is taken by that lesson though it then has two
+    // rows that day. A move onto a standing row is stopped by the day's clash (the scheduler's and the klasslärare's alike), but the clash reads the rows of that date only: a pass
+    // moved to a date before the date had rows (the klasslärare's move reaches other weeks), or onto a cancelled row, is not stopped.
     // The window ends on the 7th. One pass stands on Wednesday the 12th, moved from a Tuesday that has no lesson; the other was moved into that week from the lesson itself.
     const rows = [row(1, '2096-09-12', movedFrom('2096-09-04')), row(2, '2096-09-13', movedFrom('2096-09-05'))];
     const { tx } = transaction(rows, [holds(9, '2096-09-12', '2096-09-10')]);
