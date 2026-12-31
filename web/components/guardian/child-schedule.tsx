@@ -78,9 +78,9 @@ function EntryRow({ entry, lunch }: { entry: FamilyEntry; lunch: string }) {
   );
   if (entry.kind !== "LESSON") {
     return (
-      <li className="flex gap-3 rounded-md bg-muted/50 px-3 py-1.5 text-sm text-muted-foreground">
+      <li className="flex flex-wrap gap-x-3 rounded-md bg-muted/50 px-3 py-1.5 text-sm text-muted-foreground">
         {time}
-        <span>{entry.kind === "LUNCH" ? lunch : entry.name}</span>
+        <span className="min-w-0 break-words">{entry.kind === "LUNCH" ? lunch : entry.name}</span>
       </li>
     );
   }
@@ -88,9 +88,10 @@ function EntryRow({ entry, lunch }: { entry: FamilyEntry; lunch: string }) {
   const state = lessonState(lesson);
   const details = [lesson.room, ...lesson.teachers].filter((part): part is string => Boolean(part));
   return (
-    <li className="flex gap-3 rounded-md border px-3 py-2 text-sm">
+    <li className="flex flex-wrap gap-x-3 rounded-md border px-3 py-2 text-sm">
       {time}
-      <span className="min-w-0 flex-1">
+      {/* Beside the time, or under it where the two do not fit: a narrow phone with large text. */}
+      <span className="min-w-0 flex-1 basis-32 break-words">
         <span className="flex flex-wrap items-center gap-2">
           <span
             aria-hidden

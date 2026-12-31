@@ -146,6 +146,16 @@
   }
 }
 
+@layer components {
+  /*
+   * A menu is never wider than the window: the bell's is 24rem and the account's 14rem, which a phone 320 px wide does not have, at the text size most have or at twice it. The 8 px on each side are
+   * the menu's collisionPadding (components/ui/dropdown-menu.tsx).
+   */
+  [data-radix-popper-content-wrapper] > [role="menu"] {
+    max-width: calc(100vw - 16px);
+  }
+}
+
 @layer utilities {
   .scrollbar-thin {
     scrollbar-width: thin;

@@ -214,10 +214,11 @@ export const LUNCH_SITTINGS: LunchSitting[] = CLASSES.flatMap((group, groupIndex
   })),
 );
 
-export const CALENDAR_LUNCHES: CalendarLunch[] = LUNCH_SITTINGS.map((sitting) => {
+export const CALENDAR_LUNCHES: CalendarLunch[] = LUNCH_SITTINGS.map((sitting, index) => {
   const date = thisWeek(sitting.dayOfWeek);
   return {
-    id: uid(KIND.misc, 1200 + Number.parseInt(sitting.id.slice(-4), 16) % 1000),
+    // Its own numbers, not the rasts' below: a page draws both in one list, keyed by id.
+    id: uid(KIND.misc, 1201 + index),
     studentGroupId: sitting.studentGroupId,
     date,
     startsAt: stockholmInstant(date, sitting.startTime),

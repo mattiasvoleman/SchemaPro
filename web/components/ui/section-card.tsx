@@ -59,7 +59,8 @@ export function SectionCard({
           <Heading
             id={titleId}
             className={cn(
-              "font-semibold",
+              // A word wider than a narrow phone with large text is hyphenated or broken: "Ledighetsansökningar" widened the guardian's page.
+              "hyphens-auto font-semibold [overflow-wrap:anywhere]",
               headingLevel === 3 ? "text-sm" : "text-base",
               Icon && "flex items-center gap-2",
             )}
