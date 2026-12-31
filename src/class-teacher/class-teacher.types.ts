@@ -90,8 +90,16 @@ export const LESSON_IS_PLACED_MESSAGE =
  */
 export const DIRECT_REACH_UNANSWERED_REASON = 'DIRECT_REACH_UNANSWERED' as const;
 
-/** Why a lesson is not the class teacher's to change: the frame's reasons, and the one the gateway adds. */
-export type RefusalReason = FrameReason | typeof LESSON_IS_PLACED_REASON;
+/**
+ * The third refusal of the gateway's own (M25, published-day.ts): a move of one date to a day the published calendar does not hold yet. Nothing says what stands there, so no clash could
+ * be found, and the publication of that day would later lay its lessons beside the moved one.
+ */
+export const NOT_PUBLISHED_REASON = 'NOT_PUBLISHED' as const;
+
+export const NOT_PUBLISHED_MESSAGE = 'Schemat för den dagen är inte publicerat än. Välj en dag med publicerat schema, eller gör flytten när veckan är publicerad.';
+
+/** Why a lesson is not the class teacher's to change: the frame's reasons, and the two the gateway adds. */
+export type RefusalReason = FrameReason | typeof LESSON_IS_PLACED_REASON | typeof NOT_PUBLISHED_REASON;
 
 /** Why a publication refused a draft: a refusal of the lesson, or the school's question that is not answered (not a 403 of the frame's, so not in RefusalReason). */
 export type PublishRefusal = RefusalReason | typeof DIRECT_REACH_UNANSWERED_REASON;

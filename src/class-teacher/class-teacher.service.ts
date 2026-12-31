@@ -9,6 +9,7 @@ import { isoWeekday, iterateDates } from '../calendar/publish-days';
 import { schoolTimezone } from '../cover/cover-context';
 import { sqlStateOf } from '../cover/cover-errors';
 import { localMinutes } from './dated-conflicts';
+import { draftMovesToUnpublishedDay } from './published-day';
 import {
   ClassTeacherEngine,
   askFrame,
@@ -24,6 +25,7 @@ import {
   CODES,
   isOccasionKind,
   LESSON_IS_PLACED_REASON,
+  NOT_PUBLISHED_REASON,
   type ChangeKind,
   type ChangeView,
   type FrameReason,
@@ -345,6 +347,11 @@ export class ClassTeacherService {
         const state = await lessonState(tx, occasion ? 'calendar' : 'master', lessonId);
         if (!state) throw frameRefusal('LESSON_GONE');
         if (state.version !== dto.baseVersion) throw staleLesson({ current: state });
+        const targetDate = dto.targetDate ? parseDateString(dto.targetDate) : null;
+        const targetStart = dto.targetStart ? parseTimeString(dto.targetStart) : null;
+        const targetEnd = dto.targetEnd ? parseTimeString(dto.targetEnd) : null;
+        const moved = { kind: dto.kind, calendarLessonId: dto.calendarLessonId ?? null, targetDate, targetStart, targetEnd };
+        if (await draftMovesToUnpublishedDay(tx, schoolId, moved)) throw frameRefusal(NOT_PUBLISHED_REASON);
         return tx.classTeacherChange.create({
           data: {
             schoolId,
@@ -354,10 +361,10 @@ export class ClassTeacherService {
             kind: dto.kind,
             masterLessonId: dto.masterLessonId ?? null,
             calendarLessonId: dto.calendarLessonId ?? null,
-            targetDate: dto.targetDate ? parseDateString(dto.targetDate) : null,
+            targetDate,
             targetDayOfWeek: dto.targetDayOfWeek ?? null,
-            targetStart: dto.targetStart ? parseTimeString(dto.targetStart) : null,
-            targetEnd: dto.targetEnd ? parseTimeString(dto.targetEnd) : null,
+            targetStart,
+            targetEnd,
             targetRoomId: dto.targetRoomId ?? null,
             keepEnd: dto.keepEnd ? parseTimeString(dto.keepEnd) : null,
             note: dto.note ?? null,
@@ -400,6 +407,7 @@ export class ClassTeacherService {
         const merged = { ...current, ...mergedOf(dto) } as unknown as ChangeRow;
         const refusal = await askFrame(tx, frameInputOf(merged), false);
         if (refusal) throw frameRefusal(refusal);
+        if (await draftMovesToUnpublishedDay(tx, current.schoolId, merged)) throw frameRefusal(NOT_PUBLISHED_REASON);
         const written = await tx.classTeacherChange.updateMany({
           where: { id: changeId, rev: dto.rev, status: 'DRAFT' },
           data: patchOf(dto),

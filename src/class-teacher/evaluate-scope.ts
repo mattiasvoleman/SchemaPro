@@ -17,6 +17,7 @@ import type { ChangeRow, FrameInput } from './class-teacher-engine';
 import type { FrameReason } from './class-teacher.types';
 import { isOccasionKind } from './class-teacher.types';
 import { DATE_LESSON_ORDER, DATE_LESSON_SELECT, directReadsOf, type DateLessonRow, type DatedContext, type DatedReads } from './dated-conflicts';
+import { directDayReads, publishedRowsWhere, type PublishedDayReads } from './published-day';
 
 /*
  * THE READS OF A LIST OF DRAFTS, MADE ONCE FOR ALL OF THEM (E5a, the review of the time limits, row 9).
@@ -52,6 +53,7 @@ export interface LessonState {
 export const OCCASION_SELECT = {
   id: true,
   date: true,
+  movedFromDate: true,
   startsAt: true,
   endsAt: true,
   roomId: true,
@@ -141,6 +143,8 @@ export class EvaluateScope {
   private readonly othersYears = new Set<string>();
   private readonly dateLessons = new Map<string, DateLessonRow[]>();
   private readonly datesRead = new Set<string>();
+  /** For each school and year: the days the moves go to, and which of them the published calendar holds. */
+  private readonly publishedDays = new Map<string, { asked: Set<string>; published: Set<string> }>();
   /** The bookings read, and the rooms and the span they were read for. */
   private bookings: { rows: Array<{ roomId: string; startsAt: Date; endsAt: Date }>; rooms: Set<string>; from: Date; to: Date } | null = null;
   /** The closures of the dates of each year, and the dates they were read for. */
@@ -271,6 +275,21 @@ export class EvaluateScope {
         return read && date >= read.from && date <= read.to ? Promise.resolve(read.context) : direct.landing(academicYearId, date, timezone);
       },
       boardFacts: (input) => this.boardFacts(tx, input),
+    };
+  }
+
+  /** Whether a day is published, and its lov, from what was read for all of the moves. */
+  dayReads(tx: PrismaClient, timezone: string): PublishedDayReads {
+    const direct = directDayReads(tx, timezone);
+    return {
+      dayIsPublished: async (schoolId, academicYearId, day) => {
+        const read = this.publishedDays.get(`${schoolId}|${academicYearId}`);
+        return read?.asked.has(day) ? read.published.has(day) : direct.dayIsPublished(schoolId, academicYearId, day);
+      },
+      landing: (academicYearId, day) => {
+        const read = this.landings.get(`${academicYearId}|${timezone}`);
+        return read && day >= read.from && day <= read.to ? Promise.resolve(read.context) : direct.landing(academicYearId, day);
+      },
     };
   }
 
@@ -419,12 +438,32 @@ export class EvaluateScope {
     this.groupsOfYear.set(academicYearId, set);
   }
 
+  /** Which of the days the moves go to are published: one statement for each school and year. */
+  private async primePublishedDays(tx: PrismaClient, occasionRows: readonly ChangeRow[]): Promise<void> {
+    const wanted = new Map<string, { schoolId: string; academicYearId: string; days: Set<string> }>();
+    for (const row of occasionRows) {
+      if (row.kind !== 'OCCASION_MOVE' || !row.targetDate) continue;
+      const lesson = this.occasions.get(row.calendarLessonId as string);
+      if (!lesson) continue;
+      const academicYearId = lesson.studentGroup.academicYearId;
+      const key = `${row.schoolId}|${academicYearId}`;
+      const entry = wanted.get(key) ?? { schoolId: row.schoolId, academicYearId, days: new Set<string>() };
+      entry.days.add(dayOf(row.targetDate));
+      wanted.set(key, entry);
+    }
+    for (const [key, { schoolId, academicYearId, days }] of wanted) {
+      const found = await tx.calendarLesson.groupBy({ by: ['date', 'movedFromDate'], where: publishedRowsWhere(schoolId, academicYearId, [...days]) });
+      this.publishedDays.set(key, { asked: days, published: new Set(found.map((row) => dayOf(row.movedFromDate ?? row.date))) });
+    }
+  }
+
   /** The dated lessons of the changes of one date, the lessons of those dates, the bookings, the closures and the lov. */
   private async primeDated(tx: PrismaClient, occasionRows: readonly ChangeRow[]): Promise<void> {
     if (occasionRows.length === 0) return;
     const ids = [...new Set(occasionRows.map((row) => row.calendarLessonId as string))];
     for (const lesson of await tx.calendarLesson.findMany({ where: { id: { in: ids } }, select: OCCASION_SELECT })) this.occasions.set(lesson.id, lesson);
     for (const id of ids) if (!this.occasions.has(id)) this.occasions.set(id, null);
+    await this.primePublishedDays(tx, occasionRows);
 
     interface Wanted {
       academicYearId: string;
