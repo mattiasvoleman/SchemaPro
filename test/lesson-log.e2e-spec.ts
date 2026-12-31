@@ -79,7 +79,7 @@ describe('Lektionslogg (e2e)', () => {
       .set('x-test-user', as('TEACHER'))
       .send({ topic: 'Bråk', homework: null, basis: null })
       .expect(200);
-    expect(saved.body).toEqual({ log: { topic: 'Bråk', homework: null, writtenBy: null, updatedAt: EDITED.toISOString() } });
+    expect(saved.body).toEqual({ log: { topic: 'Bråk', homework: null, homeworkDueDate: null, writtenBy: null, updatedAt: EDITED.toISOString() } });
   });
 
   it('refuses before the service what the DTO does not take: a topic past 200, a basis that is no instant, a field of another type', async () => {
@@ -92,6 +92,8 @@ describe('Lektionslogg (e2e)', () => {
       { topic: 'x', basis: '20261020' },
       { topic: 'x', basis: '2026-10-20T09:15:00,5Z' },
       { topic: 42 },
+      { homework: 'Läs', homeworkDueDate: 'fredag' },
+      { homework: 'Läs', homeworkDueDate: 20261023 },
     ]) {
       await request(http()).put(`/api/v1/lesson-logs/lessons/${LESSON_ID}`).set('x-test-user', as('TEACHER')).send(body).expect(400);
     }

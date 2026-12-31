@@ -553,6 +553,11 @@ export const ROLLOVER_REGISTRY: Readonly<Record<string, Disposition>> = {
     parent: 'CalendarLesson',
     reason: 'A note to the substitute of an old year’s lesson stays with the lesson it was written for.',
   },
+  /** Kommande (20270419090000): a test or a hand-in is a date of the old year. */
+  ComingTask: {
+    kind: 'SKIPPED',
+    reason: 'Prov och inlämningar with a date in the old year; the new year’s are added by those who teach it.',
+  },
   CalendarRast: {
     kind: 'SKIPPED',
     reason: 'Dated raster of the old year; the new year’s are placed when its calendar is published.',

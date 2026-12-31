@@ -159,6 +159,7 @@ export function describeGroupRemoval(
         "timplanCredits",
         "publicLinks",
         "classTeacher",
+        "comingTasks",
       ]),
       ...(GROUP_BELOW_PARENTS.some((key) => consequences[key] > 0) ? [t("groupConsequences.below", {})] : []),
     ],
