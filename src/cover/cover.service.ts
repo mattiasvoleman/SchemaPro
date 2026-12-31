@@ -55,7 +55,7 @@ import {
 } from './cover-decisions';
 import { rethrowCoverError } from './cover-errors';
 import { sendNotices, settleNotices } from './cover-notices';
-import { sendClosed } from './cover-request-notices';
+import { sendClosed, type ClosedReason } from './cover-request-notices';
 import type { CoverStore, OpenQuestion, PairReads } from './cover-store';
 import { readBoardParts, type BoardConfirmation, type BoardRequest } from './cover-request-reads';
 import { passSummaryOf, type PassBoardItem, type PassSummary } from './supervision-board';
@@ -174,6 +174,8 @@ export interface ClosedRequest {
   requestId: string;
   lessonIds: string[];
   recipientIds: string[];
+  /** Why the colleagues who did not get it are told it ended. Left out where somebody is put in (TAKEN). */
+  reason?: ClosedReason;
 }
 
 export interface BoardResponse {
@@ -928,7 +930,8 @@ export class CoverService {
       const reads = this.directPairReads(tx);
       for (const row of decisions.filter((one) => args.movedBack.includes(one.id))) {
         for (const asked of await reads.openQuestions(row.absenceId, row.calendarLessonId, decision.absentTeacherId)) {
-          effects.closedRequests.push(closedRequest(asked));
+          // Nobody is put in by an undo: the question is withdrawn, not taken.
+          effects.closedRequests.push({ ...closedRequest(asked), reason: 'WITHDRAWN' });
         }
       }
       await tx.teacherAbsenceCover.updateMany({ where: { id: { in: [...args.movedBack] } }, data: { substituteId: decision.absentTeacherId } });
@@ -1034,7 +1037,7 @@ export class CoverService {
           timezone,
           context: { requestId: closed.requestId, lessonIds: closed.lessonIds },
           recipientIds: closed.recipientIds,
-          reason: 'TAKEN',
+          reason: closed.reason ?? 'TAKEN',
           idempotencyKey: key,
         });
       }
