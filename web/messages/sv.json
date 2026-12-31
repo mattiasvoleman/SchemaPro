@@ -1008,7 +1008,7 @@
     "submit": "Sök",
     "found": "{count, plural, one {# träff} other {# träffar}}.",
     "none": "Inget hittades.",
-    "more": "Det finns fler träffar. Skriv fler ord för att begränsa.",
+    "more": "Det finns fler träffar. Skriv fler ord, till exempel ett namn, för att begränsa.",
     "failed": "Sökningen gick inte att göra",
     "failedHint": "Försök igen.",
     "groups": "Klasser och grupper",

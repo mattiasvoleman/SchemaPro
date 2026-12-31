@@ -1008,7 +1008,7 @@
     "submit": "Search",
     "found": "{count, plural, one {# hit} other {# hits}}.",
     "none": "Nothing found.",
-    "more": "There are more hits. Type more words to narrow them.",
+    "more": "There are more hits. Type more words, such as a name, to narrow them.",
     "failed": "The search could not be done",
     "failedHint": "Try again.",
     "groups": "Classes and groups",
