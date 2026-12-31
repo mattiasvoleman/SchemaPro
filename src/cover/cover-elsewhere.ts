@@ -41,7 +41,10 @@ export interface RestoredElsewhere {
 /** The question's own time limit; the database's statement_timeout follows it. */
 export const OTHER_SCHOOL_MS = 5_000;
 
-/** The most dates one undo asks about: an absence over a term gives back a hundred, and 40 dates took about a second in a school that shares 25 teachers. */
+/**
+ * The most dates one undo asks about: an absence over a term gives back a hundred. Measured in one statement, against a sibling of 60 classes and with 25 teachers shared: 60 dates 1.7 s, 100 dates 2.6 s, and the limit holds it
+ * under two seconds.
+ */
 export const RESTORED_DATES_MAX = 60;
 
 export const passKey = (shiftId: string, date: string): string => `${shiftId}:${date}`;
