@@ -103,7 +103,7 @@ import { teacherTimesBreaches, teacherTimesOf, type ClosedTime, type TeacherTime
 import { readOtherSchoolHolds } from '../optimization/other-school-holds';
 import { ConflictReads } from './conflict-reads';
 import { batchOf, type StoredLesson, type WriteBatch } from './write-batch';
-import { ACADEMIC_YEAR_NOT_FOUND, BLOCK_NOT_FOUND, EXEMPT_NEEDS_LOCK, EXEMPT_NOT_FOR_PLACED, EXEMPT_NOT_FOR_TRAY, LESSON_NOT_FOUND, REQUEST_NOT_VALID, TIME_ORDER } from '../common/problems';
+import { ACADEMIC_YEAR_NOT_FOUND, BLOCK_NOT_FOUND, DATE_RANGE_ORDER, EXEMPT_NEEDS_LOCK, EXEMPT_NOT_FOR_PLACED, EXEMPT_NOT_FOR_TRAY, LESSON_NOT_FOUND, REQUEST_NOT_VALID, TIME_ORDER } from '../common/problems';
 
 /** A lesson as a change of teacher would leave it, for the walks between buildings. */
 export interface LessonAsItWouldStand {
@@ -722,6 +722,7 @@ export class MasterLessonsService {
       if (candidate.startMinutes >= candidate.endMinutes) {
         throw new BadRequestException({ message: 'startTime must be before endTime.', code: TIME_ORDER });
       }
+      assertDatesInOrder(candidate.startDate, candidate.endDate);
 
       // The one judge (lesson-judge.ts): the clash rule, and the board's and the other schools'
       // rules a swap and a förläggning are held to. A new lesson stands nowhere yet, so every rule is asked.
@@ -1118,6 +1119,10 @@ export class MasterLessonsService {
       };
       if (candidate.startMinutes >= candidate.endMinutes) {
         throw new BadRequestException({ message: 'startTime must be before endTime.', code: TIME_ORDER });
+      }
+      // Asked only when the request changes a date: a lesson stored with the pair the wrong way round, from before this was asked, can still be moved and be mended.
+      if (candidate.startDate?.getTime() !== lesson.startDate?.getTime() || candidate.endDate?.getTime() !== lesson.endDate?.getTime()) {
+        assertDatesInOrder(candidate.startDate, candidate.endDate);
       }
       if (lesson.fromPlacement && options?.judged !== true) assertPlacedLessonStands(lesson, candidate);
       // Undantag med flit: a lesson from a förläggning stands as the post says, and no exemption is given it here.
@@ -4606,6 +4611,13 @@ const DAY_FORM = /^\d{4}-\d{2}-\d{2}(?:T|$)/;
  * validator the DTOs use takes the ISO 8601 forms `20260817`, `2026-W34-1` and `2026-229` as dates, and slicing ten characters of those
  * built a date that is not one, which threw where the lesson was told back (granskaren g511, L-6).
  */
+/** A lesson whose first date is after its last runs no week, and a publication in Utkast cannot write it (the published row is held to the order by the database). */
+function assertDatesInOrder(startDate: Date | null, endDate: Date | null): void {
+  if (startDate && endDate && endDate < startDate) {
+    throw new BadRequestException({ message: 'endDate must not be before startDate.', code: DATE_RANGE_ORDER });
+  }
+}
+
 function parseDateOrNull(value: string | null | undefined): Date | null {
   if (value === null || value === undefined || value === '') return null;
   const day = DAY_FORM.test(value) ? new Date(`${value.slice(0, 10)}T00:00:00.000Z`) : null;

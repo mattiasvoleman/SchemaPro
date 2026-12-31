@@ -9854,15 +9854,19 @@ Revert the API first. The moved lessons keep their new hours, and the reverted A
 
 `POST /api/v1/calendar-lessons/:id/move/preview` and `PATCH /api/v1/calendar-lessons/:id/move` (SCHOOL_ADMIN, area Drift) move one dated lesson to another day, hour or room of its week. The preview writes and locks nothing and answers the lesson's version, what stops the move, the rules it would break and what else happens. The write takes the publication lock (shared), its teachers' cover locks and then the lesson's row (the order the cover writers take them, so that the two do not deadlock) and an advisory lock on the school and the day it goes to, asks everything again, writes the move with the day operations' own write (`moveIn`, which keeps where the lesson stood, §65) and tells the class, its guardians and its teachers (`SCHEDULE_CHANGED`). Ramtid and lunch are passed only when the write names them in `accept`; the exception is not stored on the row. A day outside the läsår of the lesson's class is refused (`DAY_MOVE_OUTSIDE_YEAR`). Said and not stopped: a teacher absent then, an absence left behind, a teacher that a cover decision has taken off the lesson having another lesson then (the cover board refuses to undo the decision while it stands there), and a teacher of the lesson having rastvakt then. *Ångra* sends the place its move gave as `from`; a lesson that no longer stands there is answered `DAY_MOVE_MOVED_SINCE` and nothing is written. Dagsplanering gets *Flytta lektionen*, *Flyttad från* and *Flytta tillbaka*.
 
+**Who else takes the day's lock** (`src/calendar/day-lock.ts`): *Byt sal*, a reinstatement (also an undo on the cover board) and the class teacher's move of one occasion, each after the lesson's row, so that such a write and a move to that day are judged one at a time. An undo of many decisions and an absence taken back lock their days together, in date order, before the first lesson. Everywhere the order is the publication lock, the teachers, the lesson rows in id order and then the days in date order; no lesson row is locked after a day. *Återinsätt* also takes the cover locks of the lesson's teachers, before its row, so that a vikarie put on another lesson for one of them at the same moment is refused (`SUBSTITUTE_HAS_LESSON`) or said by the reinstatement. *Byt sal* takes the publication lock too: while a publication runs it waits, and can be answered 409 `PUBLISH_IN_PROGRESS`.
+
+**A reinstated lesson** is never refused for a clash. `PATCH /api/v1/calendar-lessons/:id/reinstate` answers `stops`: the move's judge asked about the time and the room the lesson has, after the reinstatement has committed and in a transaction of its own, so that a question that fails leaves the answer without `stops` and the lesson reinstated. `POST /api/v1/calendar-lessons/standing-stops` (SCHOOL_ADMIN, area Drift) asks the same of up to 50 lessons and writes nothing. Dagsplanering asks it before it reinstates, because the class and the guardians are told at once, and shows *Återinsätt ändå* and *Avbryt* when something stands; a question that fails, or has not answered within 5 seconds, lets the reinstatement go ahead, and the answer's `stops` are said afterwards. The cover board's *Ångra* of a cancellation says them afterwards, 25 lessons to a call; a call that fails leaves its lessons unread, and the page says that it could not be seen whether they clash, as Dagsplanering does when neither its question nor the write's answer could be read. Nothing is said of a lesson that has ended, and neither FRAME nor LUNCH. Nor is CHANGEOVER or GRADE_RULE said of a lesson that has not been moved for its date: it stood so in the published schedule. AVAILABILITY is said, since the teacher, the room or the class cannot then. No flag is stored on the row.
+
 A later change of the grundschema follows the rule of §65.1: a moved lesson keeps its day and hour while the lesson in the grundschema stands where it was moved from, and the teachers and, from its old room, the room follow it. The grundschema is checked against its own times, so a teacher or a room that follows the lesson may be busy where it stands, and another lesson or a booking may be laid there, without a word at the write. `GET /api/v1/calendar-lessons/moved-stops?date=` (any administrator) asks the judge of a move about the place of each moved lesson of the date that has not begun, and Dagsplanering says on the row what stands against it. It writes nothing, and it does not say FRAME or LUNCH: those may have been passed, and the row does not keep that.
 
 **What a lesson that goes back does not carry.** When a change of the grundschema sends a moved lesson to the new place (§65.1, point 2), it takes the room it would have had without the move. A room set for the day after the move is dropped, and no count or preview says so: only the room before the move is stored, so a later change of room cannot be told from the move's own. A note that the class teacher's move added stays on the row, also after *Flytta tillbaka*, as before this release: it is appended to the lesson's free-text note, and a field of its own for the move is a column, a migration and a change to every surface that shows the note, the two apps among them. The scheduler's move writes no note.
 
-**What is not checked.** Raster, a teacher's daily cap and rest, and the fördelning of subjects. Of the huvudman's other school only its grundschema is read (`app.shared_teacher_busy`): a lesson that school has moved to the new time for its date is not seen, and one it has cancelled still counts; reading its dated rows takes a migration. A pupil named on a lesson in a teaching group or a half is counted through their home class, as on the board. *Byt sal* and reinstatement do not take the day's lock, so one made at the same moment as a move can give a room two lessons; the row on Dagsplanering shows it afterwards. `moved-stops` sends about 30 statements for each moved lesson of the date.
+**What is not checked.** Raster, a teacher's daily cap and rest, and the fördelning of subjects. Of the huvudman's other school only its grundschema is read (`app.shared_teacher_busy`): a lesson that school has moved to the new time for its date is not seen, and one it has cancelled still counts; reading its dated rows takes a migration. A pupil named on a lesson in a teaching group or a half is counted through their home class, as on the board. A cancellation batch taken back and an activity removed reinstate without the day's lock, so one made at the same moment as a move can give a room two lessons. A room booking is made and approved without it too, so a booking and a lesson laid at the same moment can both be given the room. A reinstated lesson that follows a change of teacher made while it stood cancelled (§63) takes the new teacher without their cover lock. A cancellation batch taken back, an activity removed and an absence withdrawn, ended or shortened reinstate without saying what stands against the lessons. Nor is anything asked of a läsår whose class lists cannot be counted yet (two steps ahead): `standing-stops` answers 409 `ROLLOVER_NOT_ACTIVATED`, and the reinstatement goes through without saying anything. `moved-stops` and `standing-stops` send about 30 statements for each lesson they judge.
 
 ### 66.2 Deploy order and operations
 
-No migration of its own. The page and the API read the columns of `20270416090000` (§65.2), which has been run before this release. The web and the API ship in the same merge: the old page does not call the routes, and a new page against the old API gets 404 from them.
+No migration of its own. The page and the API read the columns of `20270416090000` (§65.2), which has been run before this release. The web and the API ship in the same merge: the old page does not call the routes, and a new page against the old API gets 404 from them. For a reinstatement an old page ignores `stops`, and a new page against the old API gets 404 from `standing-stops` and reinstates as before.
 
 ### 66.3 Rolling back
 
@@ -9870,17 +9874,35 @@ Revert both. Moved lessons keep their new hours and their `movedFrom*` columns, 
 
 ### 66.4 Tests
 
-`scripts/test/probe-dagsflytt.ts`, through the service and a real database, in the `rls` job: what the move keeps, two moves and back, a cancellation and a vikarie in between, the template changed or removed, two writes at once, every stop (also the huvudman's other school) and every refusal, the rules that are passed, a new publication and a restore, and what stands against a moved lesson where it is after a change of the grundschema. `src/calendar/day-move-rules.spec.ts`, `day-move.service.spec.ts`, the routes in `test/scheduling.e2e-spec.ts`, and the web's dialog and page tests.
+`scripts/test/probe-dagsflytt.ts`, through the service and a real database, in the `rls` job: what the move keeps, two moves and back, a cancellation and a vikarie in between, the template changed or removed, two writes at once, every stop (also the huvudman's other school) and every refusal, the rules that are passed, a new publication and a restore, and what stands against a moved lesson where it is after a change of the grundschema; the day's lock against *Byt sal* and a reinstatement, a reinstatement that waits for a move and says what it then meets, two bulk undos over the same two days in opposite order, and a vikarie against a reinstatement for the same teacher in both orders. `src/calendar/day-move-rules.spec.ts`, `day-move.service.spec.ts`, the routes in `test/scheduling.e2e-spec.ts`, and the web's dialog and page tests.
 
-## 67. Coming tests and homework (U1, PR 1)
+## 67. The rest of a teacher's tjänst goes with the handover (omgång 21, V2c2)
 
 ### 67.1 What it is
+
+A teacher handover has a last step: the duties, supervision shifts, class teacherships and exam invigilations of the leaving teacher from the date go to the successor, in the same run, and *Ångra allt* puts them back row by row. The try (`Pröva`) lists each with why it stays where it does; a successor is busy for an invigilation as the exam page judges it, counted with what the run itself gives them. The two teachers are told (`SCHEDULE_CHANGED`) also when a run wrote nothing but these.
+
+### 67.2 Deploy order and operations
+
+No migration. The web and the API ship in the same merge: the new page reads an answer of the old API, and the old page does not offer the new boxes. The API before this release does not know the last step: if it takes over a run that the new one started (an overlap at a deploy, or a rollback), it ends the run without that step, or undoes all but that step, and says it is done. Do not roll back while a handover is running; let it finish, or stop it and continue it on the same release.
+
+### 67.3 Rolling back
+
+Revert both, with no handover running (§67.2). What the last step has moved stays moved: the old release's *Ångra allt* puts back the posts, the lessons and the calendar, and the duties, shifts, class teacherships and invigilations are moved back by hand on their own pages.
+
+### 67.4 Tests
+
+`scripts/test/probe-overlamning-uppdrag.ts`, through the service and a real database, in the `rls` job, and the unit specs of `src/teacher-handover`.
+
+## 68. Coming tests and homework (U1, PR 1)
+
+### 68.1 What it is
 
 A teacher says when a test or a hand-in is, and the pupil and the guardian see it ahead. New: the table `ComingTasks` (a group, a subject, a date, a title, optional details), the school's weekly limit for the warning (`ComingTaskSettings`, 3 when the school has said nothing, off when it is empty), and a date on the lesson log's homework (`LessonLogs.homeworkDueDate`). Staff read and write at `/api/v1/coming`, families read at `/api/v1/family/coming`. No page shows any of it yet.
 
 A guardian is shown nothing of a pupil of age here. The schedule, the homework line of a week, attendance and absence reports are as before.
 
-### 67.2 Migrate before merging
+### 68.2 Migrate before merging
 
 `20270419090000_kommande_prov_och_inlamningar`. Run it **before** the pull request is merged: the new API reads the new column on every lesson-log page. The API before it reads none of the new things and writes `LessonLogs` without the column, so it works unchanged in between.
 
@@ -9888,6 +9910,6 @@ A guardian is shown nothing of a pupil of age here. The schedule, the homework l
 - The new CHECK on `LessonLogs` reads the whole table while the lock is held. Count its rows first (`SELECT count(*) FROM "LessonLogs"`).
 - The index over the homework dates is partial and built inside the migration.
 
-### 67.3 Rollback
+### 68.3 Rollback
 
 Revert the deploy. The tables, the column and the functions stay and nothing older reads them.

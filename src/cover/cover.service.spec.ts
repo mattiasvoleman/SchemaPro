@@ -872,7 +872,7 @@ describe('CoverService', () => {
       const locks: string[] = [];
       const putBack: unknown[] = [];
       tx.$executeRaw = jest.fn().mockImplementation((sql: { sql: string; values: unknown[] }) => {
-        const kind = sql.sql.includes('UNION SELECT v FROM unnest') ? 'people' : sql.sql.includes('FOR KEY SHARE') ? 'absent' : sql.sql.includes('FOR UPDATE') ? 'lesson' : 'teacher';
+        const kind = sql.sql.includes('UNION SELECT v FROM unnest') ? 'people' : sql.sql.includes('FOR KEY SHARE') ? 'absent' : sql.sql.includes('FOR UPDATE') ? 'lesson' : sql.sql.includes("'day-move:'") ? 'day' : 'teacher';
         if (kind === 'people') putBack.push(...sql.values);
         locks.push(kind === 'people' || kind === 'absent' ? kind : `${kind}:${String(sql.values[0])}`);
         return Promise.resolve(1);
@@ -885,6 +885,8 @@ describe('CoverService', () => {
         testUser(),
       ).catch(() => undefined);
       expect(locks.slice(0, 6)).toEqual(['people', 'absent', 'absent', `lesson:${LESSON}`, `teacher:${A}`, `teacher:${B}`]);
+      // Then the days an undo of a cancellation could reinstate on, all of the batch's at once (day-lock.ts).
+      expect(locks[6]).toBe(`day:${LESSON}`);
       // Both who may be put back are in the people's one statement.
       expect(putBack).toContainEqual([B, A]);
     });

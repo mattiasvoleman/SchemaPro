@@ -62,6 +62,6 @@ describe('the order of Ångra allt (V2b2, granskningen L5)', () => {
     const findMany = jest.fn().mockResolvedValue([{ wrote: { g: 0 } }, { wrote: { g: 2 } }, { wrote: { g: 3, u: true } }, { wrote: { g: 1 } }]);
     const tx = { teacherHandoverItem: { findMany } } as unknown as PrismaClient;
     await expect(stepsToUndo(tx, 'run')).resolves.toEqual([2, 1, 0]);
-    expect(findMany).toHaveBeenCalledWith({ where: { handoverId: 'run', kind: { in: ['GROUP', 'HAND'] } }, select: { wrote: true } });
+    expect(findMany).toHaveBeenCalledWith({ where: { handoverId: 'run', kind: { in: ['GROUP', 'HAND', 'REST'] } }, select: { wrote: true } });
   });
 });

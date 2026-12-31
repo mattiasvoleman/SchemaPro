@@ -1417,6 +1417,18 @@ describe('MasterLessonsService', () => {
       expect(tx.masterLesson.create).not.toHaveBeenCalled();
     });
 
+    it('refuses a first date after the last one, which no publication could write, and takes one day as both', async () => {
+      arrangeCreate();
+
+      await expect(service.create(createDto({ startDate: '2026-10-01', endDate: '2026-09-30' }), testUser())).rejects.toMatchObject({
+        response: { message: 'endDate must not be before startDate.', code: 'DATE_RANGE_ORDER' },
+      });
+      expect(tx.masterLesson.create).not.toHaveBeenCalled();
+
+      await service.create(createDto({ startDate: '2026-10-01', endDate: '2026-10-01' }), testUser());
+      expect(tx.masterLesson.create).toHaveBeenCalledTimes(1);
+    });
+
     it('rejects an inverted time range before scanning for conflicts', async () => {
       arrangeCreate();
 
@@ -5931,6 +5943,30 @@ describe('MasterLessonsService', () => {
         data: { dayOfWeek: 1, startTime: t('12:00'), endTime: t('13:00'), isLocked: true },
         select: expect.any(Object),
       });
+    });
+
+    it.each([
+      ['both dates', {}, { startDate: '2026-10-01', endDate: '2026-09-30' }],
+      ['a first date past the last one the lesson has', { endDate: new Date('2026-09-30T00:00:00.000Z') }, { startDate: '2026-10-01' }],
+      ['a last date before the first one the lesson has', { startDate: new Date('2026-10-01T00:00:00.000Z') }, { endDate: '2026-09-30' }],
+    ])('refuses a patch that leaves the first date after the last one: %s', async (_, stored, patch) => {
+      arrangeUpdate(stored);
+
+      await expect(service.update(LESSON_ID, patch, testUser())).rejects.toMatchObject({
+        response: { message: 'endDate must not be before startDate.', code: 'DATE_RANGE_ORDER' },
+      });
+      expect(tx.masterLesson.update).not.toHaveBeenCalled();
+    });
+
+    it('still moves a lesson that was stored with the pair the wrong way round: only a change of a date is asked', async () => {
+      const wrong = { startDate: new Date('2026-10-01T00:00:00.000Z'), endDate: new Date('2026-09-01T00:00:00.000Z') };
+      arrangeUpdate(wrong, { ...wrong, startTime: t('12:00'), endTime: t('13:00') });
+
+      await expect(
+        // The dates as they stand, sent back with the move: nothing about them changes.
+        service.update(LESSON_ID, { startTime: '12:00', endTime: '13:00', startDate: '2026-10-01', endDate: '2026-09-01' }, testUser()),
+      ).resolves.toMatchObject({ startTime: '12:00', endTime: '13:00' });
+      expect(tx.masterLesson.update).toHaveBeenCalledTimes(1);
     });
 
     it('rejects a patch that leaves the lesson no time at all', async () => {

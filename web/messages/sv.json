@@ -115,6 +115,7 @@
       "DATE_INVALID": "Datumet ”{value}” {kind, select, NO_SUCH_DATE {finns inte} other {är inte giltigt. Skriv det som ÅÅÅÅ-MM-DD}}.",
       "DATE_OUTSIDE_ACADEMIC_YEAR": "{field, select, startDate {Startdatumet} endDate {Slutdatumet} other {Datumet}} måste ligga inom läsåret ({start} – {end}).",
       "DATE_RANGE_ORDER": "Slutdatumet kan inte ligga före startdatumet.",
+      "PUBLISH_IN_PROGRESS": "Schemat publiceras just nu. Försök igen om en stund.",
       "DAY_MOVE_ACTIVITY": "Lektionen ersätter andra lektioner för en aktivitet. Ändra aktiviteten i stället.",
       "DAY_MOVE_CHANGED": "Lektionen har ändrats sedan den nya tiden prövades. Se över den och försök igen.",
       "DAY_MOVE_COVER_REQUEST": "En förfrågan om vikarie väntar på svar. Dra tillbaka den först.",
@@ -399,7 +400,6 @@
       "TEACHER_HANDOVER_INTERRUPTED": "Servern startades om medan körningen gick. Det som hann skrivas står kvar.",
       "TEACHER_HANDOVER_PERSON_GONE": "{who, select, FROM {Den lärare som slutar} other {Efterträdaren}} finns inte kvar som aktiv lärare, så körningen kan inte gå vidare.",
       "TEACHER_HANDOVER_SAME_TEACHER": "Efterträdaren är samma person som den som slutar.",
-      "TEACHER_HANDOVER_SELECTION_NOT_SUPPORTED": "Uppdrag, rastvaktspass, klasslärarskap och prov lämnas inte över av körningen ännu. Välj bort dem och pröva igen.",
       "TEACHER_HANDOVER_SELECTION_UNKNOWN": "Valet nämner något som inte längre är den lärarens. Läs in sidan igen.",
       "TEACHER_HANDOVER_SUCCESSOR_NOT_TEACHER": "Efterträdaren ska vara en aktiv lärare.",
       "TEACHER_HANDOVER_TAKEN_OVER_LATER": "En senare överlämning har tagit över {posts}. Ångra den först.",
@@ -579,6 +579,14 @@
     "undo": "Ångra",
     "undone": "Lektionen står där den stod igen.",
     "undoBlocked": "Flytten kunde inte ångras.",
+    "reinstate": {
+      "title": "Återinsätta {lesson}, {day}?",
+      "body": "Något står emot lektionen där den ligger. Klassen och vårdnadshavarna får besked så snart den återinsätts.",
+      "confirm": "Återinsätt ändå",
+      "said": "Lektionen är återinsatt och krockar",
+      "saidMany": "{count, plural, one {# återinsatt lektion krockar} other {# återinsatta lektioner krockar}}",
+      "unknown": "{count, plural, one {Lektionen är återinsatt.} other {# lektioner är återinsatta.}} Det gick inte att se om något krockar."
+    },
     "stop": {
       "with": "{reason}: {subject} {className}, {start}–{end}",
       "TEACHER": "Läraren har en annan lektion då",
@@ -14368,7 +14376,7 @@
   },
   "teacherHandover": {
     "title": "Överlämna en tjänst",
-    "subtitle": "En lärare lämnar sina poster och lektioner till en annan från ett datum. Det som redan har hållits står kvar.",
+    "subtitle": "En lärare lämnar sina poster, lektioner och uppdrag till en annan från ett datum. Det som redan har hållits står kvar.",
     "back": "Tjänstefördelningen",
     "link": "Överlämna",
     "noYear": "Lägg in ett läsår först.",
@@ -14427,7 +14435,52 @@
       "passed": "{count, plural, one {# lektion har redan hållits och står kvar.} other {# lektioner har redan hållits och står kvar.}}",
       "cancelled": "{count, plural, one {# inställd lektion byter också lärare.} other {# inställda lektioner byter också lärare.}}",
       "busy": "{count, plural, one {# lektion står kvar, eftersom {name} har en annan lektion då.} other {# lektioner står kvar, eftersom {name} har andra lektioner då.}}",
-      "busyRow": "{date} {start}–{end}: {subject} i {group}"
+      "busyRow": "{date} {start}–{end}: {subject} i {group}",
+      "also": "Dessutom går {list} över.",
+      "takeThing": "Lämna över {name}",
+      "kept": "Står kvar.",
+      "inTheWay": "I vägen: {name} {list}.",
+      "warns": "Tänk på: {name} {list}.",
+      "dutiesTitle": "Uppdrag",
+      "shiftsTitle": "Rastvaktspass",
+      "classesTitle": "Klasslärarskap",
+      "examsTitle": "Prov",
+      "goDuties": "Till tjänstefördelningen",
+      "goShifts": "Till rastvakten",
+      "goClasses": "Till klasslärarna",
+      "goExams": "Till proven",
+      "duty": {
+        "MOVE": "Går över.",
+        "SPLIT": "Delas: {from} har det till och med {last}, {to} från {first}.",
+        "ENDED": "Slutar före datumet och står kvar.",
+        "times": "Fasta tider: {times}. Generera räknar dem hela läsåret, också före datumet."
+      },
+      "shift": {
+        "goes": "Går över från {date}.",
+        "ENDED": "Har inga pass från datumet och står kvar.",
+        "BOARD_DECISION": "Står kvar: ett beslut på vikarietavlan står i vägen.",
+        "SUPERVISION": "Står kvar: {name} har rastvakt då."
+      },
+      "class": {
+        "appoint": "{name} blir klasslärare för klassen.",
+        "notChosen": "Inte vald: utnämningarna för klassen rörs inte.",
+        "already": "{name} är redan klasslärare för klassen, och utnämningen rörs inte.",
+        "lapsed": "Den utnämning {name} har gäller inte längre.",
+        "remove": "{name} tas bort som klasslärare.",
+        "keep": "{name} står kvar som klasslärare. Ta bort hen från {date} på klasslärarsidan.",
+        "drafts": "{count, plural, one {# utkast för klassen väntar på {name}} other {# utkast för klassen väntar på {name}}}. Utkast tas inte bort.",
+        "rights": "Efterträdaren får se klassens grundschema och ändra klassens lektioner inom de öppna tiderna redan vid start.",
+        "SUCCESSOR_NOT_CLASS_TEACHER": "Står kvar: en administratör som undervisar kan inte vara klasslärare.",
+        "APPOINTER_CANNOT_RUN": "Står kvar: du får inte skriva Schemaläggning, Drift och Publicering, så utnämningen skulle inte gälla."
+      },
+      "exam": {
+        "GOES": "{name} blir tentamensvakt.",
+        "ENDED": "Skrivs före datumet och står kvar.",
+        "SUCCESSOR_ALREADY": "Står kvar: {name} vaktar redan provet.",
+        "NOT_BOOKED": "Står kvar: provet är inte bokat än och kan läggas före datumet.",
+        "SUCCESSOR_CANNOT": "Står kvar: {name} kan inte vara tentamensvakt.",
+        "SUCCESSOR_BUSY": "Står kvar: {name} är upptagen då."
+      }
     },
     "when": "{day} {start}–{end}",
     "weeks": {
@@ -14442,21 +14495,12 @@
       "SUPERVISION": "har rastvakt {detail}",
       "DUTY": "har ett uppdrag {detail}",
       "OTHER_SCHOOL": "är på en annan skola {detail}",
-      "BOARD_DECISION": "har ett beslut om arbetstiden {detail}",
+      "BOARD_DECISION": "har ett beslut på vikarietavlan {detail}",
       "NOT_QUALIFIED": "är inte behörig",
-      "EXAM": "har ett prov {detail}"
-    },
-    "manual": {
-      "title": "Byts för hand",
-      "intro": "Överlämningen flyttar inte uppdrag, rastvaktspass, klasslärarskap eller prov. Byt dem på respektive sida.",
-      "duties": "Uppdrag",
-      "shifts": "Rastvaktspass",
-      "classes": "Klasslärarskap",
-      "exams": "Prov",
-      "goDuties": "Till tjänstefördelningen",
-      "goShifts": "Till rastvakten",
-      "goClasses": "Till klasslärarna",
-      "goExams": "Till proven"
+      "EXAM": "har ett prov {detail}",
+      "ABSENT": "är frånvarande {detail}",
+      "BOOKED": "har en egen salsbokning {detail}",
+      "NOT_DECLARED": "har inte anmält sig som tillgänglig {detail}"
     },
     "start": {
       "button": "Starta överlämningen",
@@ -14466,7 +14510,8 @@
       "draft": "Skolan publicerar i läget Utkast: kalendern följer med när du publicerar nästa gång, och till dess står den som slutar kvar på passen. Pass som redan har en vikarie ändras direkt.",
       "confirm": "Starta",
       "changed": "Något har ändrats sedan prövningen. Sidan har prövat om: läs svaret och starta igen.",
-      "started": "Överlämningen har startat."
+      "started": "Överlämningen har startat.",
+      "restNow": "Uppdrag, rastvaktspass, klasslärarskap och prov byts direkt när körningen går."
     },
     "run": {
       "heading": "Senaste överlämningen",
@@ -14492,7 +14537,7 @@
       "undo": "Ångra allt",
       "continueUndo": "Fortsätt ångra",
       "undoTitle": "Ångra överlämningen?",
-      "undoBody": "Den tidigare läraren sätts tillbaka på posterna, lektionerna och kalendern. Det som har ändrats för hand sedan körningen står kvar.",
+      "undoBody": "Den tidigare läraren sätts tillbaka på posterna, lektionerna och kalendern, och på de uppdrag, pass, klasslärarskap och prov som körningen bytte. Klasslärarskap som utses igen står i ditt namn. Det som har ändrats för hand sedan körningen står kvar.",
       "undoConfirm": "Ångra allt",
       "stoppedAt": "Den stannade vid {subject} i {group}.",
       "written": "Skrivet: {posts, plural, one {# post} other {# poster}}, {lessons, plural, one {# lektion} other {# lektioner}} i grundschemat och {rows} i kalendern.",
@@ -14516,6 +14561,14 @@
         "shifts": "{count, plural, one {# rastvaktspass} other {# rastvaktspass}}",
         "classes": "{count, plural, one {# klasslärarskap} other {# klasslärarskap}}",
         "exams": "{count, plural, one {# prov} other {# prov}}"
+      },
+      "writtenRest": "Bytt: {list}.",
+      "classesToLeave": "{name} är kvar som klasslärare för {classes}. Ta bort hen från {date}.",
+      "leftThing": {
+        "DUTY": "Uppdraget {name}",
+        "SHIFT": "Passet {name}, {day} {start}",
+        "CLASS": "Klasslärarskapet för {name}",
+        "EXAM": "Provet {name}"
       }
     },
     "earlier": {
@@ -14525,7 +14578,7 @@
     },
     "reason": {
       "POST_GONE": "posten finns inte längre",
-      "NOT_THE_LEAVING_TEACHER": "läraren har inte längre posten",
+      "NOT_THE_LEAVING_TEACHER": "ligger inte längre på den som lämnar",
       "ON_POST": "efterträdaren står redan på posten",
       "ENDED": "slutar före datumet",
       "LESSON_GONE": "lektionen finns inte längre",
@@ -14536,17 +14589,28 @@
       "SUPERVISION": "krockar med en rastvakt",
       "DUTY": "krockar med ett uppdrag",
       "OTHER_SCHOOL": "på en annan skola",
-      "BOARD_DECISION": "beslut om arbetstiden",
+      "BOARD_DECISION": "beslut på vikarietavlan",
       "NOT_QUALIFIED": "inte behörig",
       "EXAM": "krockar med ett prov",
-      "SUCCESSOR_BUSY": "efterträdaren har en annan lektion då",
+      "SUCCESSOR_BUSY": "efterträdaren är upptagen då",
       "POST_CHANGED": "posten har ändrats sedan körningen",
       "ROW_CHANGED": "raden har ändrats sedan körningen",
       "LESSON_CHANGED": "lektionen har ändrats sedan körningen",
       "HALVES_DIFFER": "de två delarna har ändrats var för sig",
       "PLACEMENT_KEPT_AWAY": "den förlagda tiden gick inte att lägga tillbaka",
       "HELD": "lektionen har hållits",
-      "OTHER": "kunde inte bytas"
+      "OTHER": "kunde inte bytas",
+      "SUCCESSOR_NOT_CLASS_TEACHER": "efterträdaren kan inte vara klasslärare",
+      "APPOINTER_CANNOT_RUN": "utnämningen skulle inte gälla",
+      "SUCCESSOR_ALREADY": "efterträdaren vaktar redan",
+      "NOT_BOOKED": "provet är inte bokat än",
+      "SUCCESSOR_CANNOT": "efterträdaren kan inte vara tentamensvakt",
+      "ABSENT": "frånvarande",
+      "BOOKED": "har en salsbokning då",
+      "NOT_DECLARED": "har inte anmält sig som tillgänglig",
+      "LEAVING_BUSY": "den som lämnade är upptagen då",
+      "CLASS_WOULD_HAVE_NONE": "klassen skulle stå utan klasslärare",
+      "CANNOT_APPOINT": "går inte att utse igen"
     },
     "note": {
       "DATE_BEFORE_YEAR": "Datumet ligger före läsåret, så allt går över från {start}.",
@@ -14573,7 +14637,7 @@
       "LUNCH_BREAK_TAKEN": "En klass får ingen lunchrast på papperet när lektionen blir skolans egen.",
       "POST_KEPT_SHARED": "{subject} i {group} står kvar: efterträdaren kan inte vara både andralärare och ha en andel av posten. Ändra andelarna först.",
       "CLASSES_KEPT": "{count, plural, one {# klasslärarskap står kvar: en administratör som undervisar kan inte vara klasslärare.} other {# klasslärarskap står kvar: en administratör som undervisar kan inte vara klasslärare.}}",
-      "ONE_NOTICE_PER_PERSON": "Elever och vårdnadshavare får högst en notis för överlämningen, och en till om den ångras. Lärarna får en notis varje gång körningen slutar, också efter Stoppa och Fortsätt."
+      "ONE_NOTICE_PER_PERSON": "Elever och vårdnadshavare får högst en notis för överlämningen, och en till om den ångras. Lärarna får en notis varje gång körningen slutar efter att ha bytt lärare på lektioner, också efter Stoppa och Fortsätt."
     }
   },
   "handbook": {

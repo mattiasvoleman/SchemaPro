@@ -75,7 +75,7 @@ describe.each([
     const onError = vi.fn();
     render(
       <NextIntlClientProvider locale={locale} messages={messages as never} onError={onError}>
-        <HandoverPreview preview={preview(code)} checking={false} onPosts={null} onLessons={null} />
+        <HandoverPreview preview={preview(code)} checking={false} onPosts={null} onLessons={null} onDuties={null} onShifts={null} onClasses={null} onExams={null} />
       </NextIntlClientProvider>,
     );
     // The notes are the first list of the check; the load has items of its own after it.

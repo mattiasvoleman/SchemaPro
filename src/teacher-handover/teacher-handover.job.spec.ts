@@ -60,6 +60,7 @@ const preview = (over: Record<string, unknown> = {}): HandoverPreview =>
     shifts: [],
     classes: [],
     exams: [],
+    summary: { duties: 0, shifts: 0, classes: 0, exams: 0 },
     calendar: { manual: 0 },
     ...over,
   }) as unknown as HandoverPreview;
@@ -180,7 +181,7 @@ describe('start', () => {
     tx['teacherDuty']!['count']!.mockResolvedValue(2);
     tx['supervisionShift']!['count']!.mockResolvedValue(1);
     tx['classTeacherAppointment']!['count']!.mockResolvedValue(1);
-    tx['examInvigilator']!['findMany']!.mockResolvedValue([{ examId: 'e1' }]);
+    tx['examInvigilator']!['findMany']!.mockResolvedValue([{ examId: 'e1', sitting: { bookingId: null } }]);
 
     const answer = await jobs.start(startBody(), user);
     expect(answer).toEqual({ runId: RUN, staying: { duties: 2, shifts: 1, classes: 1, exams: 1 } });
@@ -213,26 +214,51 @@ describe('start', () => {
     expect(built.jobs.running).toEqual([]);
   });
 
-  it.each<[string, Record<string, unknown>, string]>([
-    ['Pröva says it cannot run', { canRun: false }, 'TEACHER_HANDOVER_CANNOT_RUN'],
-    ['a duty goes', { duties: [{ selected: true, action: 'SPLIT' }] }, 'TEACHER_HANDOVER_SELECTION_NOT_SUPPORTED'],
-    ['a shift goes', { shifts: [{ selected: true, action: 'WHOLE' }] }, 'TEACHER_HANDOVER_SELECTION_NOT_SUPPORTED'],
-    ['a class goes', { classes: [{ selected: true }] }, 'TEACHER_HANDOVER_SELECTION_NOT_SUPPORTED'],
-    ['an exam goes', { exams: [{ selected: true }] }, 'TEACHER_HANDOVER_SELECTION_NOT_SUPPORTED'],
-  ])('is refused when %s', async (_name, over, code) => {
+  it('is refused when Pröva says it cannot run', async () => {
     const { tx, jobs, readIn } = build();
-    readIn.mockResolvedValue(preview(over));
-    expect(await codeOf(() => jobs.start(startBody({ hash: handoverHash(preview(over)) }), user))).toBe(code);
+    readIn.mockResolvedValue(preview({ canRun: false }));
+    expect(await codeOf(() => jobs.start(startBody({ hash: handoverHash(preview({ canRun: false })) }), user))).toBe('TEACHER_HANDOVER_CANNOT_RUN');
     expect(tx['teacherHandover']!['create']).not.toHaveBeenCalled();
   });
 
-  it('takes a duty that is over with it, since the handover does nothing about it', async () => {
-    const over = { duties: [{ selected: true, action: 'ENDED' }] };
+  it('gives the last step what is chosen and goes, the things that cannot among it, and none that is over', async () => {
+    const over = {
+      duties: [{ dutyId: 'd1', selected: true, action: 'SPLIT' }, { dutyId: 'd2', selected: true, action: 'ENDED' }, { dutyId: 'd3', selected: false, action: 'MOVE' }],
+      shifts: [{ shiftId: 's1', selected: true, action: 'MOVE', blocked: 'BOARD_DECISION' }],
+      classes: [{ groupId: 'c1', selected: true }, { groupId: 'c2', selected: false }],
+      exams: [{ examId: 'e1', selected: true, status: 'GOES' }, { examId: 'e2', selected: true, status: 'LEFT' }, { examId: 'e3', selected: true, status: 'ENDED' }],
+      summary: { duties: 1, shifts: 0, classes: 1, exams: 1 },
+    };
     const { jobs, readIn, tx } = build();
     readIn.mockResolvedValue(preview(over));
     tx['teacherHandoverItem']!['findMany']!.mockResolvedValue([]);
-    await expect(jobs.start(startBody({ hash: handoverHash(preview(over)) }), user)).resolves.toMatchObject({ runId: RUN });
+    await jobs.start(startBody({ hash: handoverHash(preview(over)) }), user);
     await settled(jobs);
+    const data = tx['teacherHandover']!['create']!.mock.calls[0]![0].data;
+    expect(data.selection.rest).toEqual({ duties: ['d1'], shifts: ['s1'], classes: ['c1'], exams: ['e1', 'e2'] });
+    // The group, the rows put on by hand, and the rest.
+    expect(data.total).toBe(3);
+    expect(writes.mock.calls.map((call) => call[3])).toEqual([0, 1, 2]);
+  });
+
+  it('runs for the last step alone, and not when nothing of it would be written', async () => {
+    const only = { posts: [], lessons: [], summary: { duties: 1, shifts: 0, classes: 0, exams: 0 }, duties: [{ dutyId: 'd1', selected: true, action: 'MOVE' }] };
+    const first = build();
+    first.readIn.mockResolvedValue(preview(only));
+    first.tx['teachingRequirement']!['findMany']!.mockResolvedValue([]);
+    first.tx['masterLesson']!['findMany']!.mockResolvedValue([]);
+    first.tx['teacherHandoverItem']!['findMany']!.mockResolvedValue([]);
+    await first.jobs.start(startBody({ hash: handoverHash(preview(only)) }), user);
+    await settled(first.jobs);
+    // No post goes, and the whole tjänst does: the rows put on by hand are looked at before the rest.
+    expect(first.tx['teacherHandover']!['create']!.mock.calls[0]![0].data).toMatchObject({ total: 2, selection: { groups: [], hand: true, rest: { duties: ['d1'], shifts: [], classes: [], exams: [] } } });
+
+    const stopped = { ...only, summary: { duties: 0, shifts: 0, classes: 0, exams: 0 }, duties: [], shifts: [{ shiftId: 's1', selected: true, action: 'MOVE', blocked: 'BOARD_DECISION' }] };
+    const second = build();
+    second.readIn.mockResolvedValue(preview(stopped));
+    second.tx['teachingRequirement']!['findMany']!.mockResolvedValue([]);
+    second.tx['masterLesson']!['findMany']!.mockResolvedValue([]);
+    expect(await codeOf(() => second.jobs.start(startBody({ hash: handoverHash(preview(stopped)) }), user))).toBe('TEACHER_HANDOVER_NOTHING_CHOSEN');
   });
 
   it('is refused for a chosen post that is not of the year, and when there is nothing to hand over', async () => {
@@ -525,7 +551,34 @@ describe('Fortsätt, Stoppa and Ångra allt', () => {
     await settled(b.jobs);
     expect(b.notify).toHaveBeenCalledTimes(told);
     const marked = b.tx['teacherHandoverItem']!['update']!.mock.calls.map((call) => call[0]);
-    expect(marked).toEqual(saidBefore === 0 ? [{ where: { id: 'told' }, data: { wrote: { attempt: 2, n: 1 } } }] : []);
+    expect(marked).toEqual(saidBefore === 0 ? [{ where: { id: 'told' }, data: { wrote: { attempt: 2, n: 1, r: 0 } } }] : []);
+  });
+
+  // A run that wrote nothing but the last step's things (the review's L7): told of by what each is called, and not of one *Ångra allt* left as it is.
+  it('tells the teachers of the things the last step put back, by their names, but not of one it left', async () => {
+    const b = built({ status: 'DONE' });
+    b.tx['teacherHandoverItem']!['findMany']!.mockImplementation(
+      itemsOf([
+        { kind: 'DUTY', refId: 'd1', newRefId: 'd2', wrote: { g: 0, u: true } },
+        { kind: 'SHIFT', refId: 's1', newRefId: null, wrote: { g: 0, u: true } },
+        { kind: 'CLASS', refId: 'c1', newRefId: null, wrote: { g: 0, u: true } },
+        { kind: 'EXAM', refId: 'e1', newRefId: null, wrote: { g: 0, u: true } },
+        { kind: 'UNDO_LEFT', refId: 'e1', newRefId: null, wrote: { g: 0 } },
+      ]),
+    );
+    b.tx['teacherHandoverItem']!['count']!.mockResolvedValue(1);
+    b.tx['user']!['findMany']!.mockResolvedValue([{ id: FROM }, { id: TO }]);
+    // Nothing of a post or a lesson was written.
+    for (const model of ['teachingRequirement', 'masterLesson', 'calendarLesson']) b.tx[model]!['findMany']!.mockResolvedValue([]);
+    b.tx['teacherDuty']!['findMany']!.mockResolvedValue([{ label: 'Mentor 7A' }]);
+    b.tx['supervisionShift']!['findMany']!.mockResolvedValue([{ area: { name: 'Skolgården' } }]);
+    b.tx['studentGroup']!['findMany']!.mockResolvedValue([{ name: '10A' }, { name: '9A' }]);
+    b.tx['exam']!['findMany']!.mockImplementation(async ({ where }: { where: { id: { in: string[] } } }) => (where.id.in.length === 0 ? [] : [{ name: 'Nationellt prov' }]));
+    await b.jobs.undo(RUN, user);
+    await settled(b.jobs);
+    expect(b.tx['teacherDuty']!['findMany']).toHaveBeenCalledWith(expect.objectContaining({ where: { id: { in: ['d1', 'd2'] } } }));
+    expect(b.notify).toHaveBeenCalledTimes(1);
+    expect(b.notify).toHaveBeenCalledWith(b.tx, expect.objectContaining({ type: 'SCHEDULE_CHANGED', meta: expect.objectContaining({ subjectName: '9A, 10A, Mentor 7A, Skolgården', direction: 'UNDO' }) }));
   });
 
   it.each<[string, Record<string, unknown>, (b: Built) => void, string, Record<string, unknown>?]>([
@@ -600,7 +653,7 @@ describe('the read of the latest run', () => {
       undoing: false,
       fromTeacher: { id: FROM, name: 'Fia Före' },
       toTeacher: null,
-      written: { posts: 1, lessons: 1, rows: 1 },
+      written: { posts: 1, lessons: 1, rows: 1, duties: 0, shifts: 0, classes: 0, exams: 0 },
       leftList: 'HANDOVER',
       leftCount: 2,
       openCount: 1,
@@ -609,11 +662,12 @@ describe('the read of the latest run', () => {
       undoRefused: null,
       mode: 'DIRECT',
       publishedSince: 'DIRECT',
+      classesToLeave: [],
     });
     // What Ångra allt could not put back is not part of what the handover left.
     expect(run!.left).toEqual([
-      { kind: 'LESSON_LEFT', reason: 'CLASH', subjectName: 'Matematik', groupName: '7A', date: null, dayOfWeek: 2, startTime: '08:00', generateRefused: false },
-      { kind: 'CALENDAR_ROW_LEFT', reason: 'SUCCESSOR_BUSY', subjectName: 'NO', groupName: '8B', date: '2027-02-01', dayOfWeek: null, startTime: null, generateRefused: false },
+      { kind: 'LESSON_LEFT', reason: 'CLASH', subjectName: 'Matematik', groupName: '7A', date: null, dayOfWeek: 2, startTime: '08:00', thing: null, label: null, generateRefused: false },
+      { kind: 'CALENDAR_ROW_LEFT', reason: 'SUCCESSOR_BUSY', subjectName: 'NO', groupName: '8B', date: '2027-02-01', dayOfWeek: null, startTime: null, thing: null, label: null, generateRefused: false },
     ]);
   });
 
@@ -639,7 +693,7 @@ describe('the read of the latest run', () => {
     const run = await read(row, listed);
     // Ångra allt gives an open pass back to who had it, so it is not said once the undo has begun.
     expect(run).toMatchObject({ leftList: 'UNDO', leftCount: 1, openCount: 0 });
-    expect(run!.left).toEqual([{ kind: 'UNDO_LEFT', reason: 'UNKNOWN', subjectName: null, groupName: null, date: null, dayOfWeek: null, startTime: null, generateRefused: false }]);
+    expect(run!.left).toEqual([{ kind: 'UNDO_LEFT', reason: 'UNKNOWN', subjectName: null, groupName: null, date: null, dayOfWeek: null, startTime: null, thing: null, label: null, generateRefused: false }]);
   });
 
   it('counts all that was left when the list is cut', async () => {

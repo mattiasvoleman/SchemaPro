@@ -10,6 +10,10 @@ import type { PrismaService } from '../database/prisma.service';
 import type { ScopeVersion } from '../staffing/assignment-scope';
 import { mustAsk, readDirectReachFacts } from '../publication/direct-reach';
 import { publishModeOf } from '../publication/publish-mode';
+import { keptOffRows } from '../cover/cover-decisions';
+import type { PersonDay } from '../cover/cover-rules';
+import { readTeacherDays } from '../exams/exam-reads';
+import { loadGroupFacts, memberHomes } from '../publication/activity-replacements';
 import { readScopeVersions, withScopeAssessments } from '../staffing/assignment-scope-reader';
 import { readLoadInput } from '../staffing/load-input';
 import { readCheckPolicy } from '../staffing/staffing-enforcement';
@@ -23,6 +27,9 @@ jest.mock('../access-log/access-log', () => ({ recordRead: jest.fn() }));
 jest.mock('../cover/cover-context', () => ({ ...jest.requireActual('../cover/cover-context'), schoolTimezone: jest.fn() }));
 jest.mock('../publication/direct-reach', () => ({ readDirectReachFacts: jest.fn(), mustAsk: jest.fn() }));
 jest.mock('../publication/publish-mode', () => ({ publishModeOf: jest.fn() }));
+jest.mock('../exams/exam-reads', () => ({ ...jest.requireActual('../exams/exam-reads'), readTeacherDays: jest.fn() }));
+jest.mock('../publication/activity-replacements', () => ({ ...jest.requireActual('../publication/activity-replacements'), loadGroupFacts: jest.fn(), memberHomes: jest.fn() }));
+jest.mock('../cover/cover-decisions', () => ({ ...jest.requireActual('../cover/cover-decisions'), keptOffRows: jest.fn() }));
 jest.mock('./teacher-handover.published', () => ({ rowsAwaitingPublication: jest.fn() }));
 jest.mock('../staffing/assignment-scope-reader', () => ({ readScopeVersions: jest.fn(), withScopeAssessments: jest.fn(async (_tx: unknown, input: unknown) => input) }));
 jest.mock('../staffing/load-input', () => ({ readLoadInput: jest.fn() }));
@@ -36,6 +43,43 @@ const OTHER = '00000000-0000-4000-8000-000000000003';
 const YEAR = '00000000-0000-4000-8000-000000000010';
 
 const day = (value: string): Date => new Date(`${value}T00:00:00.000Z`);
+
+/** The successor's days as Skolans dag reads them (exam-reads.ts): free, but for the dates named. */
+const successorDays = (byDate: Record<string, Partial<PersonDay>> = {}) =>
+  jest.mocked(readTeacherDays).mockImplementation(
+    async (_tx, _school, _ids, dates) =>
+      new Map(
+        dates.map((date) => [
+          date,
+          new Map<string, PersonDay>([
+            [
+              TO,
+              {
+                userId: TO,
+                isActiveTeacher: true,
+                lessons: [],
+                closures: [],
+                preferredFree: [],
+                bookings: [],
+                absences: [],
+                lunch: null,
+                minDailyRestMinutes: null,
+                dailyCapMinutes: null,
+                maxConsecutiveTeachingMinutes: null,
+                consecutiveBreakMinutes: null,
+                maxTeachingDaysPerWeek: null,
+                weekTeachingDates: [],
+                preferredFreeDay: null,
+                supervision: [],
+                pool: { member: false, hasEmployment: false, windows: [] },
+                ...byDate[date],
+              },
+            ],
+          ]),
+        ]),
+      ),
+  );
+const between = (from: string, to: string) => ({ start: instant(from).getTime(), end: instant(to).getTime() });
 const time = (value: string): Date => new Date(`1970-01-01T${value}:00.000Z`);
 const instant = (value: string): Date => new Date(`${value}Z`);
 
@@ -212,6 +256,7 @@ function txOf(data: World) {
     },
     studentGroup: { findMany: jest.fn(async () => [{ id: 'group-7A', name: '7A' }, { id: 'group-7B', name: '7B' }, { id: 'group-8A', name: '8A' }]) },
     subject: { findMany: jest.fn(async () => [{ id: 'subject-Matematik', name: 'Matematik' }, { id: 'subject-NO', name: 'NO' }]) },
+    examGroup: { findMany: jest.fn(async () => []) },
     examInvigilator: {
       findMany: jest.fn(async () => [
         { teacherId: FROM, examId: 'e1', sitting: { bookingId: null, exam: { name: 'Prov 1', windowFrom: day('2027-03-01'), windowTo: day('2027-03-05') } } },
@@ -226,6 +271,8 @@ function txOf(data: World) {
     teacherAbsence: { count: jest.fn(async () => data.absences), findMany: jest.fn(async () => data.successorAbsences) },
     availabilityConstraint: { findMany: jest.fn(async () => []) },
     roomBooking: { findMany: jest.fn(async () => []) },
+    classTeacherChange: { findMany: jest.fn(async () => []) },
+    personProtection: { findMany: jest.fn(async () => []) },
   };
 }
 
@@ -271,6 +318,10 @@ beforeEach(() => {
   jest.mocked(rostersOfYear).mockResolvedValue({} as never);
   jest.mocked(schoolTimezone).mockResolvedValue('Europe/Stockholm');
   jest.mocked(publishModeOf).mockResolvedValue('DIRECT' as never);
+  successorDays();
+  jest.mocked(loadGroupFacts).mockResolvedValue([]);
+  jest.mocked(memberHomes).mockResolvedValue(new Map());
+  jest.mocked(keptOffRows).mockResolvedValue(new Map());
   jest.mocked(rowsAwaitingPublication).mockResolvedValue(new Set());
   jest.mocked(readDirectReachFacts).mockResolvedValue({ validFrom: '2026-08-17', validTo: '2027-06-11' } as never);
   jest.mocked(mustAsk).mockReturnValue(true);
@@ -306,7 +357,8 @@ describe('pröva en överlämning', () => {
     expect(preview.lessons[1]!.conflicts).toEqual([{ kind: 'SUPERVISION', areaName: 'Matsalen', dayOfWeek: 2, startTime: '08:30', endTime: '08:50', startDate: null, endDate: null }]);
     // The successor was asked as the teacher over the weeks from the date, without the co-teacher, the room or the pupils.
     expect(findConflicts.mock.calls[0]![3]).toMatchObject({ teacherId: TO, coTeacherId: null, roomId: null, startDate: day('2027-01-11') });
-    expect(preview.summary).toEqual({ posts: 2, lessons: 3, lessonsClashing: 2, lessonsGoing: 1, duties: 1, shifts: 1, classes: 2, exams: 1 });
+    // What the run would write beside the lessons: the pass meets one of the successor's, the date is ahead so no class is ticked, and they already watch the exam.
+    expect(preview.summary).toEqual({ posts: 2, lessons: 3, lessonsClashing: 2, lessonsGoing: 1, duties: 1, shifts: 0, classes: 0, exams: 0 });
   });
 
   it('says which duties, passes, classes and exams go along, and what stands in their way', async () => {
@@ -332,7 +384,26 @@ describe('pröva en överlämning', () => {
       ['7A', true],
       ['7B', false],
     ]);
-    expect(preview.exams).toEqual([{ examId: 'e1', name: 'Prov 1', windowFrom: '2027-03-01', windowTo: '2027-03-05', successorAlready: true, selected: true, conflicts: [] }]);
+    expect(preview.exams).toEqual([
+      { examId: 'e1', name: 'Prov 1', windowFrom: '2027-03-01', windowTo: '2027-03-05', date: null, successorAlready: true, selected: true, status: 'LEFT', blocked: 'SUCCESSOR_ALREADY', conflicts: [] },
+    ]);
+  });
+
+  // PostgreSQL answers in any order: probe-overlamning-uppdrag (ou-a) fell in CI with 7B before 7A.
+  it('says the classes and an uppdrag’s times in their own order, whatever order the database answers in', async () => {
+    const { tx, service: handover } = service();
+    const names = ['10A', '9B', '9A'];
+    tx.classTeacherAppointment.findMany.mockResolvedValue(names.map((name) => ({ userId: FROM, studentGroupId: `group-${name}` })));
+    tx.studentGroup.findMany.mockResolvedValue(names.map((name) => ({ id: `group-${name}`, name })));
+    const duties = await tx.teacherDuty.findMany();
+    const at = (dayOfWeek: number, start: string) => ({ availabilityConstraint: { dayOfWeek, startTime: time(start), endTime: time('17:00') } });
+    duties[0]!.slots = [at(3, '08:00'), at(1, '15:30'), at(1, '08:00')];
+    tx.teacherDuty.findMany.mockResolvedValue(duties);
+
+    const preview = await handover.preview(dto(), admin);
+
+    expect(preview.classes.map((entry) => entry.groupName)).toEqual(['9A', '9B', '10A']);
+    expect(preview.duties[0]!.times.map((slot) => `${slot.dayOfWeek} ${slot.startTime}`)).toEqual(['1 08:00', '1 15:30', '3 08:00']);
   });
 
   it('counts no dated row of a lesson that clashes and stays', async () => {
@@ -630,33 +701,51 @@ describe('pröva en överlämning', () => {
       { id: 'b3', startsAt: instant('2027-03-03T09:30:00'), endsAt: instant('2027-03-03T10:30:00') },
       { id: 'b4', startsAt: instant('2027-03-04T09:00:00'), endsAt: instant('2027-03-04T10:00:00') },
     ] as never);
-    const dated = jest.fn(async (args: { where: { status?: { not?: unknown; in?: unknown } } }) =>
-      args.where.status?.not
-        ? [
-            { startsAt: instant('2027-03-03T09:45:00'), endsAt: instant('2027-03-03T10:45:00'), subject: { name: 'NO' }, studentGroup: { name: '8A' } },
-            { startsAt: instant('2027-03-03T10:00:00'), endsAt: instant('2027-03-03T11:00:00'), subject: { name: 'Bild' }, studentGroup: { name: '8B' } },
-          ]
-        : args.where.status
-          ? []
-          : data.rows,
+    successorDays({
+      '2027-03-03': {
+        lessons: [{ id: 'x1', date: '2027-03-03', ...between('2027-03-03T09:45:00', '2027-03-03T10:45:00'), status: 'SCHEDULED', cancelCause: null, studentGroupId: 'group-8A', subjectId: 'subject-NO', roomId: null }],
+        closures: [{ span: between('2027-03-03T09:30:00', '2027-03-03T11:00:00'), kind: 'UNAVAILABLE', label: null }],
+      },
+    });
+    const dated = jest.fn(async (args: { where: { id?: { in: string[] }; status?: { in?: unknown } } }) =>
+      args.where.id?.in.includes('x1') ? [{ id: 'x1', subject: { name: 'NO' }, studentGroup: { name: '8A' } }] : args.where.status ? [] : data.rows,
     );
     tx.calendarLesson.findMany = dated as never;
-    tx.availabilityConstraint.findMany.mockResolvedValue([{ dayOfWeek: 3, startTime: time('10:30'), endTime: time('12:00') }] as never);
     const preview = await handover.preview(dto(), admin);
     expect(preview.exams.map((exam) => [exam.examId, exam.successorAlready, exam.conflicts])).toEqual([
+      // By date: the one held before the handover's is the earliest.
+      ['e2', false, []],
       [
         'e1',
         false,
         [
-          { kind: 'EXAM', label: 'Prov 3', startDate: '2027-03-03', startTime: '10:30', endTime: '11:30' },
-          { kind: 'LESSON', subjectName: 'NO', groupName: '8A', startDate: '2027-03-03', startTime: '10:45', endTime: '11:45' },
-          { kind: 'UNAVAILABLE', dayOfWeek: 3, startTime: '10:30', endTime: '12:00', startDate: '2027-03-03' },
+          { kind: 'EXAM', label: 'Prov 3', dayOfWeek: 3, startDate: '2027-03-03', startTime: '10:30', endTime: '11:30' },
+          { kind: 'LESSON', subjectName: 'NO', groupName: '8A', dayOfWeek: 3, startDate: '2027-03-03', startTime: '10:45', endTime: '11:45' },
+          { kind: 'UNAVAILABLE', dayOfWeek: 3, startDate: '2027-03-03', startTime: '10:30', endTime: '12:00' },
         ],
       ],
-      ['e2', false, []],
       ['e4', true, []],
     ]);
-    expect(dated).toHaveBeenCalledWith(expect.objectContaining({ where: expect.objectContaining({ status: { not: 'CANCELLED' }, teachers: { some: { teacherId: TO } } }) }));
+    expect(readTeacherDays).toHaveBeenCalledWith(expect.anything(), expect.any(String), [TO], ['2027-03-03', '2027-03-04'], 'Europe/Stockholm', YEAR);
+  });
+
+  it.each<[string, string, string]>([
+    ['Direkt, where the run writes it', 'DIRECT', 'LEFT'],
+    ['Utkast, where the row waits for the publication', 'DRAFT', 'GOES'],
+  ])('asks a vakt of a lesson the run gives the successor: %s', async (_name, mode, status) => {
+    findConflicts.mockResolvedValue([]);
+    jest.mocked(publishModeOf).mockResolvedValue(mode as never);
+    const data = world();
+    data.lessons = [master('l1')];
+    data.rows = [row({ date: day('2027-03-04'), startsAt: instant('2027-03-04T09:00:00'), endsAt: instant('2027-03-04T10:00:00') })];
+    const { service: handover, tx } = service(data);
+    tx.examInvigilator.findMany.mockResolvedValue([{ teacherId: FROM, examId: 'e1', sitting: { bookingId: 'b1', exam: { name: 'Prov 1', windowFrom: day('2027-03-01'), windowTo: day('2027-03-05') } } }] as never);
+    tx.roomBooking.findMany.mockResolvedValue([{ id: 'b1', startsAt: instant('2027-03-04T09:00:00'), endsAt: instant('2027-03-04T10:00:00') }] as never);
+    tx.calendarLesson.findMany = jest.fn(async (args: { where: { id?: { in: string[] }; status?: unknown } }) =>
+      args.where.id ? args.where.id.in.map((id) => ({ id, subject: { name: 'Matematik' }, studentGroup: { name: '7A' } })) : args.where.status ? [] : data.rows,
+    ) as never;
+    const preview = await handover.preview(dto(), admin);
+    expect(preview.exams[0]).toMatchObject({ status, conflicts: status === 'GOES' ? [] : [{ kind: 'LESSON', subjectName: 'Matematik', groupName: '7A', dayOfWeek: 4 }] });
   });
 
   it('counts the dated lessons from the date and no earlier', async () => {
@@ -693,6 +782,18 @@ describe('pröva en överlämning', () => {
     expect((await handover.preview(dto({ requirementIds: [] }), admin)).lessons.map((lesson) => lesson.selected)).toEqual([false, false, false, false]);
   });
 
+  it('holds a vakt against the successor’s time away also when the leaving teacher has no uppdrag and no pass', async () => {
+    const { service: handover, tx } = service();
+    tx.teacherDuty.findMany.mockResolvedValue([]);
+    tx.supervisionShift.findMany.mockResolvedValue([]);
+    tx.examInvigilator.findMany.mockResolvedValue([{ teacherId: FROM, examId: 'e1', sitting: { bookingId: 'b1', exam: { name: 'Prov 1', windowFrom: day('2027-03-01'), windowTo: day('2027-03-05') } } }] as never);
+    tx.roomBooking.findMany.mockResolvedValue([{ id: 'b1', startsAt: instant('2027-03-04T09:00:00'), endsAt: instant('2027-03-04T10:00:00') }] as never);
+    successorDays({ '2027-03-04': { closures: [{ span: between('2027-03-04T09:00:00', '2027-03-04T11:00:00'), kind: 'UNAVAILABLE', label: null }] } });
+    const preview = await handover.preview(dto(), admin);
+    expect(preview.exams).toMatchObject([{ examId: 'e1', status: 'LEFT', blocked: 'SUCCESSOR_BUSY', conflicts: [{ kind: 'UNAVAILABLE', dayOfWeek: 4 }] }]);
+    expect(preview.summary.exams).toBe(0);
+  });
+
   it('asks nothing of a vakt the successor already holds', async () => {
     const { service: handover, tx } = service();
     const sitting = { bookingId: 'b4', exam: { name: 'Prov 4', windowFrom: day('2027-03-01'), windowTo: day('2027-03-05') } };
@@ -701,7 +802,7 @@ describe('pröva en överlämning', () => {
       { teacherId: TO, examId: 'e4', sitting },
     ] as never);
     tx.roomBooking.findMany.mockResolvedValue([{ id: 'b4', startsAt: instant('2027-03-04T09:00:00'), endsAt: instant('2027-03-04T10:00:00') }] as never);
-    tx.availabilityConstraint.findMany.mockResolvedValue([{ dayOfWeek: 4, startTime: time('10:00'), endTime: time('12:00') }] as never);
+    successorDays({ '2027-03-04': { closures: [{ span: between('2027-03-04T09:00:00', '2027-03-04T11:00:00'), kind: 'UNAVAILABLE', label: null }] } });
     expect((await handover.preview(dto(), admin)).exams).toMatchObject([{ examId: 'e4', successorAlready: true, conflicts: [] }]);
   });
 
@@ -1139,14 +1240,17 @@ describe('pröva en överlämning: without HR-läs the date says nothing about t
   /** The answer without what is of the lessons, the calendar and the dates themselves: none of those is read from the tjänst. */
   const beyondLessons = (preview: Awaited<ReturnType<TeacherHandoverService['preview']>>) => {
     // The hash is of the answer with its date (handover-hash.ts): it differs from day to day and holds nothing of the tjänst.
-    const { hash: _hash, fromDate: _date, lessons: _lessons, calendar: _calendar, summary: _summary, notes, posts, duties, shifts, ...rest } = preview;
+    const { hash: _hash, fromDate: _date, lessons: _lessons, calendar: _calendar, summary: _summary, notes, posts, duties, shifts, classes, exams, ...rest } = preview;
     const ofTheDate = ['DATE_IN_PAST', 'DATE_BEFORE_YEAR', 'CUT_LESSONS_KEPT', 'PLACED_LESSONS', 'BLOCK_LESSONS', 'PARKED_LESSONS', 'SUCCESSOR_ALREADY_ON', 'SHARED_LESSONS', 'MANUAL_ROWS', 'LEAVING_SUBSTITUTES', 'DIRECT_ASK', 'PLANNED_LOAD_WHOLE_YEAR'];
     return {
       ...rest,
       notes: notes.filter((note) => !ofTheDate.includes(note.code)),
       posts: posts.map(({ status: _status, ...post }) => post),
       duties: duties.map(({ action: _action, conflicts: _conflicts, ...duty }) => duty),
-      shifts: shifts.map(({ action: _action, changesFrom: _from, conflicts: _conflicts, ...shift }) => shift),
+      shifts: shifts.map(({ action: _action, changesFrom: _from, conflicts: _conflicts, blocked: _blocked, ...shift }) => shift),
+      // Whether a class is ticked, and whether an exam can still go, follow the date against today and the exam's window: no tjänst is read for either.
+      classes: classes.map(({ selected: _selected, adds: _adds, removes: _removes, ...row }) => row),
+      exams: exams.map(({ status: _status, blocked: _blocked, ...exam }) => exam),
     };
   };
 

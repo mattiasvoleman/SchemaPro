@@ -252,6 +252,7 @@ export function CoverBoard({ initialDate, initialView }: { initialDate: string |
   const tEngine = useTranslations("engineMessages") as unknown as MessageLookup;
   const tCommon = useTranslations("common");
   const tDay = useTranslations("dayPlanner");
+  const tMove = useTranslations("dayMove");
   const locale = useLocale();
   const tWarnings = chainLookup(tErrors, tEngine);
   const tRequestLookup = chainLookup(tRequestErrors, tErrors);
@@ -379,11 +380,17 @@ export function CoverBoard({ initialDate, initialView }: { initialDate: string |
     }
   };
 
+  // An undone cancellation goes ahead again: what it meets is said afterwards.
+  const sayClashes = (lessonIds: string[]) => {
+    if (lessonIds.length > 0) void import("@/lib/reinstate-clashes").then((module) => module.sayReinstatedClashes(tMove, lessonIds, lessonText));
+  };
+
   const runUndo = async (item: BoardItem) => {
     try {
       await undo.mutateAsync({ lessonId: item.lessonId, absenceId: item.absenceId });
       setPublishing(false);
       toast.success(t("toastUndone"));
+      if (item.status === "CANCELLED") sayClashes([item.lessonId]);
     } catch (error) {
       failed(error);
     }
@@ -406,11 +413,14 @@ export function CoverBoard({ initialDate, initialView }: { initialDate: string |
   const runBulk = async (action: BulkInput["action"]) => {
     const chosen = bulkItems(action, items, selected, now);
     if (chosen.length === 0) return;
+    // Read before the write: the board is read again after it.
+    const reinstating = action === "UNDO" ? [...new Set(chosen.filter((item) => item.expected === "CANCELLED").map((item) => item.lessonId))] : [];
     try {
       const result = await bulk.mutateAsync({ action, items: chosen });
       setPublishing(false);
       setSelected(new Set());
       toast.success(t("bulkDone", { count: result.done }));
+      sayClashes(reinstating);
     } catch (error) {
       failed(error);
     }
