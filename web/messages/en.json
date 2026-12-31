@@ -694,6 +694,7 @@
   "nav": {
     "overview": "Overview",
     "dashboard": "Dashboard",
+    "search": "Search",
     "planning": "Planning",
     "setup": "School setup",
     "intake": "What came in",
@@ -1013,6 +1014,26 @@
         "hint": "A teacher cannot report themselves sick in the app: an administrator enters the absence. It is turned on among the settings under Teacher absence."
       }
     }
+  },
+  "search": {
+    "title": "Search",
+    "subtitle": "Pupils, staff, guardians, classes and rooms",
+    "label": "Name, class or room",
+    "submit": "Search",
+    "found": "{count, plural, one {# hit} other {# hits}}.",
+    "none": "Nothing found.",
+    "more": "There are more hits. Type more words, such as a name, to narrow them.",
+    "failed": "The search could not be done",
+    "failedHint": "Try again.",
+    "short": "Type at least two characters.",
+    "groups": "Classes and groups",
+    "rooms": "Rooms",
+    "people": "People",
+    "inactive": "Inactive",
+    "timetable": "Timetable",
+    "guardians": "Guardians",
+    "inPeople": "Show in People",
+    "linkFor": "{link} for {name}"
   },
   "setup": {
     "title": "School setup",

@@ -455,12 +455,13 @@ describe('Route guard coverage (e2e)', () => {
     expect(reached).toBeGreaterThanOrEqual(10);
   });
 
-  // The one write verb the huvudman's reader may use is the activation
-  // preview, a POST that only reads (RolesGuard, READS_ONLY_KEY). A second
-  // fails here until it is listed, with its reason.
-  it('marks one route @ReadsOnly, the year activation preview', () => {
+  // The write verbs the huvudman's reader may use are POSTs that only read
+  // (RolesGuard, READS_ONLY_KEY): the year activation preview, and Sök, a POST
+  // so that the text, often a name, is in the body; its reader reads the same
+  // register by GET. A third fails here until it is listed, with its reason.
+  it('marks two routes @ReadsOnly, the year activation preview and Sök', () => {
     const marked = routes.filter((route) => route.readsOnly !== undefined).map((route) => `${route.verb} ${route.controller}.${route.method}`);
-    expect(marked).toEqual(['POST YearRolloverController.previewActivation']);
+    expect(marked.sort()).toEqual(['POST SearchController.search', 'POST YearRolloverController.previewActivation']);
   });
 
   it('answers 401 on an authenticated route with no principal at all', async () => {
