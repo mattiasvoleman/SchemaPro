@@ -767,6 +767,13 @@ def test_a_lesson_that_stands_keeps_the_second_teacher_away(standing):
     laid_as_the_engine(request, 4)
 
 
+def test_a_post_that_names_one_teacher_twice_is_left_out_and_the_others_are_laid():
+    # The API refuses such a row. The engine counts the person twice, so it accepts no time for the post.
+    posts = [post("maths", group="7a", teacher="t", lessons=3, coTeacherId=made_up("teacher/t")), post("english", group="7b", teacher="v", lessons=3)]
+    answer = lay(week(posts))
+    assert len(answer.lessons) == 3 and sum(answer.unplaced.values()) == 3
+
+
 def test_one_teacher_is_in_one_place_as_first_or_second():
     shared = [post("maths", group="7a", teacher="t", lessons=3, coTeacherId=made_up("teacher/v")), post("english", group="7b", teacher="v", lessons=3)]
     answer = lay(week(shared, closes="09:00:00"))
@@ -811,6 +818,12 @@ def test_the_lunch_reads_a_closed_time_as_the_engine_reads_it(row, laid):
 def room_closed(room: int, start: str, end: str, days=WEEKDAYS) -> list[dict]:
     return [{"id": made_up(f"closed/room/{room}/{day}/{start}"), "resourceKind": "ROOM", "resourceId": made_up(f"room/{room}"), "dayOfWeek": day,
              "startTime": start, "endTime": end, "kind": "UNAVAILABLE"} for day in days]
+
+
+def test_a_closed_time_inside_another_does_not_shorten_it():
+    # Closed the first hour and, inside it, a quarter of it: an hour's lesson in a school that shuts at 09:30 has no start.
+    rows = room_closed(0, "08:00:00", "09:00:00") + room_closed(0, "08:15:00", "08:30:00")
+    assert placed(week([post("maths", group="7a", teacher="t", lessons=1)], closes="09:30:00", rooms=1, constraints=rows)) == 0
 
 
 def test_the_other_room_is_taken_where_one_is_closed():
@@ -940,7 +953,8 @@ def test_a_pinned_lesson_within_the_spread_stays_and_the_others_keep_away_from_i
     pins = [{"dayOfWeek": 2, "startTime": "08:00:00", "endTime": "09:00:00"}] + [None] * 4
     answer = lay(spread_week(lessons=5, maxLessonsPerDay=1, minDaysBetween=2, pinnedLessons=pins))
     days = sorted(lesson.day_of_week for lesson in answer.lessons)
-    assert days == [2, 4] and ("08:00:00" in {lesson.start_time for lesson in answer.lessons})
+    # Thursday and Friday are equally good beside the pinned Tuesday, and which one is taken is CP-SAT's choice.
+    assert len(days) == 2 and days[0] == 2 and days[1] in (4, 5) and ("08:00:00" in {lesson.start_time for lesson in answer.lessons})
 
 
 def rast(start: str, end: str, **more) -> dict:
@@ -1102,6 +1116,18 @@ def test_every_part_of_a_week_with_the_new_rules_is_accepted():
     for taken in range(2 ** len(units)):
         gone = {n for n in range(len(units)) if taken >> n & 1}
         assert accepted_without(request, units, gone) == [], f"not accepted without {sorted(gone)}"
+
+
+def test_a_week_too_large_for_the_check_is_refused_before_the_search(monkeypatch):
+    posts = [post(f"p{n}", group="7a", teacher=f"t{n}", lessons=3, maxLessonsPerDay=1) for n in range(3)]
+    request = OptimizeScheduleRequest.model_validate(week(posts, rooms=1))
+    solver = SchedulerSolver(SETTINGS)
+    with_them, without = solver._estimate_model_size(request), solver._estimate_model_size(unplaced._without_spread(request))
+    assert with_them > without
+    monkeypatch.setattr(SchedulerSolver, "MAX_MODEL_COMPLEXITY", without)
+    with pytest.raises(InvalidScheduleInputError) as refused:
+        unplaced.lay_what_fits(request, SETTINGS, rounds=2, workers=1)
+    assert refused.value.code == "INPUT_MODEL_TOO_LARGE"
 
 
 def test_wishes_and_hints_are_not_refused():

@@ -332,6 +332,10 @@ class Week:
                     forbidden.append((low - duration + 1, high - 1))
                 for day in sorted(shut):
                     forbidden.append((day * self.spd, (day + 1) * self.spd - 1))
+                # One person as both first and second teacher (the API refuses it, the database does
+                # not): the engine counts them twice, so no lesson of the post has a time it accepts.
+                if requirement.teacher_id is not None and requirement.co_teacher_id == requirement.teacher_id:
+                    forbidden.append((0, grid.horizon))
                 for s in met:
                     teaches = any(teacher in s.teachers for teacher in teachers)
                     sits = own in s.pupils or bool(partners & s.pupils)

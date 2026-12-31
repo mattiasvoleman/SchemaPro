@@ -513,6 +513,9 @@ def _solver_of(seconds: float, workers: int, seed: int, deterministic: float) ->
     solver.parameters.max_deterministic_time = deterministic
     solver.parameters.num_workers = workers
     solver.parameters.random_seed = seed
+    # Probing takes seconds where rooms closed at different times make many classes of room, and a
+    # step is held to STEP_SECONDS: it then ends in presolve and lays nothing.
+    solver.parameters.cp_model_probing_level = 0
     return solver
 
 
@@ -788,8 +791,9 @@ def check_answer(
 def _without_spread(request: OptimizeScheduleRequest) -> OptimizeScheduleRequest:
     """The request as the engine's pre-flights are asked about it here. The spread of a post over the
     week refuses there a week whose lessons cannot all be spread
-    (SUBJECT_DISTRIBUTION_WEEK_TOO_SHORT); here what does not go is left out, and no other pre-flight
-    reads the two fields.
+    (SUBJECT_DISTRIBUTION_WEEK_TOO_SHORT); here what does not go is left out. The only other
+    pre-flight that reads the two fields is the size of the model, which lay_what_fits asks about the
+    request as sent.
     """
     return request.model_copy(update={
         "requirements": [
@@ -844,6 +848,13 @@ def lay_what_fits(
         # school whose lunch cannot be held is told so with the engine's own code.
         if request.rules is not None and _lunch_window_is_set(request.rules):
             solver._verify_lunch(request, request.rules)
+    # The check at the end is asked with the spread, which adds to the size: refuse before the search
+    # and not after it.
+    size = solver._estimate_model_size(request)
+    if size > solver.MAX_MODEL_COMPLEXITY:
+        raise InvalidScheduleInputError.of("INPUT_MODEL_TOO_LARGE", {
+            "variables": size, "limit": solver.MAX_MODEL_COMPLEXITY,
+        })
     exact = Week(solver, request)
     pooled = Week(solver, request, pooled=True)
     two_parts = len(pooled.room_classes) != len(exact.room_classes) and start is None
