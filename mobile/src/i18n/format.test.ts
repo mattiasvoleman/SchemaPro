@@ -3,6 +3,7 @@ import {
   formatDateTime,
   formatDayHeading,
   formatDayOfInstant,
+  formatDate,
   formatFullDay,
   formatMonth,
   formatPickedDay,
@@ -144,6 +145,9 @@ describe('the pickers’ dates', () => {
     expect(formatPickedDay('2027-03-23', 'sv')).toBe('tis 23 mars 2027');
     expect(formatFullDay('2027-03-23', 'sv')).toBe('tisdag 23 mars 2027');
     expect(formatFullDay('2027-03-23', 'en')).toBe('Tuesday 23 March 2027');
+    // With its year and no weekday: the school year on a child's attendance.
+    expect(formatDate('2027-03-23', 'sv')).toBe('23 mars 2027');
+    expect(formatDate('2026-08-18', 'en')).toBe('18 August 2026');
     expect(formatMonth(2027, 3, 'en')).toBe('March 2027');
     expect(weekdayHeads('sv')).toEqual(['mån', 'tis', 'ons', 'tors', 'fre', 'lör', 'sön']);
   });
