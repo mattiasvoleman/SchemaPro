@@ -66,6 +66,10 @@ const CLASSIFIED: Record<string, { basis: Basis; why: string }> = {
     basis: 'CURRENT',
     why: 'hela skolans data: the lists the pages export (the active year’s classes, a pupil’s home class and the teaching-group memberships as they are) in the file the pages’ own export writes; a copy of the school as it stands, never a projection',
   },
+  'src/search/search.service.ts': {
+    basis: 'CURRENT',
+    why: 'Sök: a person’s home class as it is, shown beside the name and matched by the word typed; the search is of the school as it stands, as the people page’s own search box is, never of a coming year',
+  },
   'src/year-rollover/activation-plan.ts': { basis: 'SOURCE', why: 'what the projection and the activation are computed from' },
   'src/year-rollover/rollover-source.ts': {
     basis: 'SOURCE',

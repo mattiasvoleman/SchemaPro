@@ -694,6 +694,7 @@
   "nav": {
     "overview": "Översikt",
     "dashboard": "Översikt",
+    "search": "Sök",
     "planning": "Planering",
     "setup": "Kom igång",
     "intake": "Vad kom in",
@@ -1013,6 +1014,26 @@
         "hint": "En lärare kan inte sjukanmäla sig själv i appen: frånvaron läggs in av en administratör. Den slås på bland inställningarna under Lärarfrånvaro."
       }
     }
+  },
+  "search": {
+    "title": "Sök",
+    "subtitle": "Elever, personal, vårdnadshavare, klasser och salar",
+    "label": "Namn, klass eller sal",
+    "submit": "Sök",
+    "found": "{count, plural, one {# träff} other {# träffar}}.",
+    "none": "Inget hittades.",
+    "more": "Det finns fler träffar. Skriv fler ord, till exempel ett namn, för att begränsa.",
+    "failed": "Sökningen gick inte att göra",
+    "failedHint": "Försök igen.",
+    "short": "Skriv minst två tecken.",
+    "groups": "Klasser och grupper",
+    "rooms": "Salar",
+    "people": "Personer",
+    "inactive": "Inaktiv",
+    "timetable": "Schema",
+    "guardians": "Vårdnadshavare",
+    "inPeople": "Visa i Personer",
+    "linkFor": "{link} för {name}"
   },
   "setup": {
     "title": "Kom igång",
@@ -7749,7 +7770,8 @@
     "EXAM_ROOMS_TAKEN": "Andra prov i planen tar skrivsalarna vid varje tid då provet skulle kunna hållas: {writers, plural, one {# elev} other {# elever}} skriver det, och som mest är {seats} platser lediga.",
     "EXAM_INVIGILATORS_TAKEN": "Andra prov i planen tar lärarna vid varje tid då provet skulle kunna hållas: det behövs {needed, plural, one {# vakt} other {# vakter}}, och som mest är {free} {free, plural, one {lärare} other {lärare}} lediga.",
     "EXAM_NOT_REACHED": "Sökningen tog slut innan en plats hittades för provet, trots att det finns en tid som inget annat i planen stoppar. Planera igen.",
-    "EXAM_MODEL_TOO_LARGE": "Det blir för många möjliga kombinationer av prov, sal och vakt att väga på en gång: omkring {variables} mot en gräns på {limit}. Välj de prov som hör till en provvecka, ge proven smalare fönster eller färre lärare att välja bland."
+    "EXAM_MODEL_TOO_LARGE": "Det blir för många möjliga kombinationer av prov, sal och vakt att väga på en gång: omkring {variables} mot en gräns på {limit}. Välj de prov som hör till en provvecka, ge proven smalare fönster eller färre lärare att välja bland.",
+    "UNPLACED_RAST_ASKS_LESSON_BEFORE": "Att lägga så många lektioner som går håller inte kravet på en lektion före rasten."
   },
   "timplanCoverage": {
     "title": "Täckning",
