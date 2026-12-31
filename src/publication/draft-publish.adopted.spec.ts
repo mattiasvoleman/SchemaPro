@@ -83,6 +83,20 @@ describe('the recorded rows the next publication would adopt', () => {
     expect(details.values.slice(-2)).toEqual(['2096-09-11', '2096-09-11']);
   });
 
+  it('ask what the calendar holds of a lesson standing over a moved pass, as the publication does: one whose own row of the week is elsewhere is not in the way', async () => {
+    // A planned pass moved from Tuesday 08 to Thursday 13, where a lesson of another subject stands; that lesson's row of the week was moved to the Friday.
+    jest.mocked(readDraftMasters).mockResolvedValue([master('again', 8), master('over', 13, { dayOfWeek: 4, subjectId: 'other' })] as never);
+    const row = { ...moved('mine', 8), status: 'SCHEDULED' };
+    const theirs = { id: 'theirs', masterLessonId: 'over', date: '2027-01-15', week: '2027-01-11', startsAt: new Date('2027-01-15T13:00:00.000Z'), endsAt: new Date('2027-01-15T14:00:00.000Z'), status: 'SCHEDULED' };
+    const { tx } = fake([row]);
+    (tx as unknown as { $queryRaw: unknown }).$queryRaw = jest.fn(async (query: { strings?: readonly string[] }) => {
+      const sql = (query.strings ?? ['']).join('?');
+      if (/SELECT app\.school_today\(\)::text AS "today"/.test(sql)) return [{ today: '2027-01-01' }];
+      return /WHERE "masterLessonId" = ANY/.test(sql) ? [theirs] : [row];
+    });
+    expect([...(await rowsToBeAdopted(tx, school, ['mine'], NOW))]).toEqual(['mine']);
+  });
+
   it('are none, and nothing is read, when none is asked about', async () => {
     const { tx, lessons } = fake([]);
     expect((await rowsToBeAdopted(tx, school, [], NOW)).size).toBe(0);
