@@ -1,5 +1,6 @@
 import { render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
+import { renderToStaticMarkup } from "react-dom/server";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { UpdatePasswordForm } from "./update-password-form";
 
@@ -156,15 +157,17 @@ const labels = {
   signIn: "Logga in",
 };
 
+const form = () => (
+  <UpdatePasswordForm home="/sv" loginPath="/sv/login" forgotPath="/sv/forgot-password" submitClassName="btn" labels={labels}>
+    <label htmlFor="password">Nytt lösenord</label>
+    <input id="password" name="password" type="password" />
+  </UpdatePasswordForm>
+);
+
 /** Opens the page the way a link from a mail does: a new load of it, with what the link carries. */
 function open(carried: string) {
   window.history.replaceState(null, "", `/sv/update-password${carried}`);
-  return render(
-    <UpdatePasswordForm home="/sv" loginPath="/sv/login" forgotPath="/sv/forgot-password" submitClassName="btn" labels={labels}>
-      <label htmlFor="password">Nytt lösenord</label>
-      <input id="password" name="password" type="password" />
-    </UpdatePasswordForm>,
-  );
+  return render(form());
 }
 
 async function save(password = "ett-långt-nytt-lösenord") {
@@ -419,5 +422,14 @@ describe("what the page says and does besides", () => {
     expect(await screen.findByRole("alert")).toHaveTextContent(labels.failed);
     expect(auth.changed).toEqual([]);
     broken.mockRestore();
+  });
+
+  it("is sent by post, with its button off, until the script has read the link", () => {
+    // What the server sends, which is all the browser has until the script has run.
+    const sent = document.createElement("div");
+    sent.innerHTML = renderToStaticMarkup(form());
+
+    expect(sent.querySelector("form")!.method).toBe("post");
+    expect(sent.querySelector("button")!.disabled).toBe(true);
   });
 });

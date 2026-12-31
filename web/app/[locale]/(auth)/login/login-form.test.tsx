@@ -1,5 +1,6 @@
 import { render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
+import { renderToStaticMarkup } from "react-dom/server";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { forgetLookups } from "@/lib/school-account";
 import { LoginForm } from "./login-form";
@@ -58,8 +59,8 @@ const schoolAccount = {
   },
 };
 
-function renderForm(options: { withSchoolAccount?: boolean; handbook?: { name: string; path: string } } = {}) {
-  return render(
+function form(options: { withSchoolAccount?: boolean; handbook?: { name: string; path: string } } = {}) {
+  return (
     <LoginForm
       home="/sv"
       submitClassName="btn w-full"
@@ -71,9 +72,11 @@ function renderForm(options: { withSchoolAccount?: boolean; handbook?: { name: s
       <input id="email" name="email" type="email" />
       <label htmlFor="password">Lösenord</label>
       <input id="password" name="password" type="password" />
-    </LoginForm>,
+    </LoginForm>
   );
 }
+
+const renderForm = (options?: Parameters<typeof form>[0]) => render(form(options));
 
 async function fillAndSubmit() {
   const user = userEvent.setup();
@@ -341,5 +344,13 @@ describe("LoginForm", () => {
       expect(ours()).toEqual(["rastra-handbok=anvandare%23s39; Path=/; Max-Age=600; SameSite=Lax", "rastra-handbok=; Path=/; Max-Age=0; SameSite=Lax"]);
       written.mockRestore();
     });
+  });
+
+  it("is sent by post by a browser without the script, so that no password lands in the address", () => {
+    // What the server sends, which is all the browser has until the script has run.
+    const sent = document.createElement("div");
+    sent.innerHTML = renderToStaticMarkup(form());
+
+    expect(sent.querySelector("form")!.method).toBe("post");
   });
 });
