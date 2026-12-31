@@ -1,0 +1,126 @@
+import { createPrismaMock, createTxMock, testUser, type TxMock } from '../../test/utils/prisma-mock';
+import {
+  COMING_DATE_OUTSIDE_YEAR,
+  COMING_DATE_PAST,
+  COMING_DELETE_TOO_LATE,
+  COMING_RANGE_INVALID,
+  COMING_TASK_NOT_YOURS,
+} from '../common/problems';
+import type { PrismaService } from '../database/prisma.service';
+import { ComingService } from './coming.service';
+
+const SCHOOL = '33333333-3333-4333-8333-333333333333';
+const TASK = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa';
+const GROUP = 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb';
+const SUBJECT = 'cccccccc-cccc-4ccc-8ccc-cccccccccccc';
+const YEAR = 'dddddddd-dddd-4ddd-8ddd-dddddddddddd';
+const TODAY = '2026-10-21';
+
+const admin = testUser({ channel: 'WEB' });
+const teacher = testUser({ role: 'TEACHER' as never, channel: 'WEB' });
+
+const day = (value: string) => new Date(`${value}T00:00:00.000Z`);
+
+const row = (over: Record<string, unknown> = {}) => ({
+  id: TASK,
+  academicYearId: YEAR,
+  studentGroupId: GROUP,
+  subjectId: SUBJECT,
+  kind: 'EXAM',
+  title: 'Bråk',
+  details: null,
+  dueDate: day('2026-10-28'),
+  cancelledAt: null,
+  createdAt: new Date('2026-10-21T07:00:00.000Z'),
+  updatedAt: new Date('2026-10-21T07:00:00.000Z'),
+  updatedBy: null,
+  ...over,
+});
+
+/** The SQL of a raw statement: a tagged template's strings, or a Prisma.sql's. */
+const sqlOf = (statement: unknown) =>
+  (Array.isArray(statement) ? (statement as string[]) : ((statement as { strings?: string[] }).strings ?? [])).join('?');
+
+describe('ComingService', () => {
+  let tx: TxMock;
+  let service: ComingService;
+  let teaches: boolean;
+
+  beforeEach(() => {
+    tx = createTxMock();
+    service = new ComingService(createPrismaMock(tx) as unknown as PrismaService);
+    teaches = true;
+    tx.$queryRaw = jest.fn((statement: unknown) => {
+      const sql = sqlOf(statement);
+      if (sql.includes('app.school_today()')) return Promise.resolve([{ today: TODAY }]);
+      if (sql.includes('app.writes_coming_task(')) return Promise.resolve([{ groupId: GROUP, subjectId: SUBJECT, may: teaches }]);
+      return Promise.resolve([]);
+    });
+    tx.school.findUnique.mockResolvedValue({ timezone: 'Europe/Stockholm' });
+    tx.studentGroup.findFirst.mockResolvedValue({ academicYearId: YEAR });
+    tx.subject.findFirst.mockResolvedValue({ id: SUBJECT });
+    tx.academicYear.findFirst.mockResolvedValue({ startDate: day('2026-08-17'), endDate: day('2027-06-11') });
+    tx.comingTask.findFirst.mockResolvedValue(row());
+    tx.comingTask.create.mockResolvedValue(row());
+    tx.comingTask.update.mockResolvedValue(row());
+  });
+
+  const create = (dueDate: string, user = admin) =>
+    service.create({ groupId: GROUP, subjectId: SUBJECT, kind: 'EXAM', title: 'Bråk', dueDate } as never, user);
+
+  describe('the date of a task', () => {
+    it('lies within the group’s läsår', async () => {
+      await expect(create('2027-06-12')).rejects.toMatchObject({
+        response: { code: COMING_DATE_OUTSIDE_YEAR, params: { start: '2026-08-17', end: '2027-06-11' } },
+      });
+      expect(tx.comingTask.create).not.toHaveBeenCalled();
+    });
+
+    it('is not before today', async () => {
+      await expect(create('2026-10-20')).rejects.toMatchObject({ response: { code: COMING_DATE_PAST, params: { today: TODAY } } });
+      expect(tx.comingTask.create).not.toHaveBeenCalled();
+    });
+
+    it('may be today', async () => {
+      await create(TODAY);
+      expect(tx.comingTask.create).toHaveBeenCalled();
+    });
+
+    it('is asked about when the task is moved, and not when a past task only gets a new title', async () => {
+      tx.comingTask.findFirst.mockResolvedValue(row({ dueDate: day('2026-10-14') }));
+      await service.update(TASK, { title: 'Bråk och procent', dueDate: '2026-10-14' } as never, admin);
+      expect(tx.comingTask.update).toHaveBeenCalledTimes(1);
+      await expect(service.update(TASK, { dueDate: '2026-10-15' } as never, admin)).rejects.toMatchObject({
+        response: { code: COMING_DATE_PAST },
+      });
+      expect(tx.comingTask.update).toHaveBeenCalledTimes(1);
+    });
+  });
+
+  describe('removing', () => {
+    it.each([
+      ['the same school day', '2026-10-20T22:30:00.000Z', true],
+      ['the day before, on the school’s clock', '2026-10-20T21:30:00.000Z', false],
+    ])('a task made %s', async (_label, made, removed) => {
+      tx.comingTask.findFirst.mockResolvedValue(row({ createdAt: new Date(made) }));
+      const answer = service.remove(TASK, admin);
+      if (removed) await expect(answer).resolves.toBeUndefined();
+      else await expect(answer).rejects.toMatchObject({ response: { code: COMING_DELETE_TOO_LATE } });
+      expect(tx.comingTask.delete).toHaveBeenCalledTimes(removed ? 1 : 0);
+    });
+  });
+
+  it('refuses a teacher the database does not give the group and subject to', async () => {
+    teaches = false;
+    await expect(create('2026-10-28', teacher)).rejects.toMatchObject({ response: { code: COMING_TASK_NOT_YOURS } });
+    expect(tx.comingTask.create).not.toHaveBeenCalled();
+  });
+
+  it('answers at most 366 days at a time', async () => {
+    await expect(service.list({ from: '2026-08-17', to: '2027-08-18' } as never, admin)).rejects.toMatchObject({
+      response: { code: COMING_RANGE_INVALID },
+    });
+    expect(tx.comingTask.findMany).not.toHaveBeenCalled();
+    expect(SCHOOL).toBe(admin.schoolId);
+  });
+});
