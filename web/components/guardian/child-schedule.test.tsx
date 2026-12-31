@@ -3,7 +3,7 @@ import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { FamilySchedule } from "@/lib/family-schedule";
-import { ChildSchedule } from "./child-schedule";
+import { ChildSchedule, type ChildScheduleChild } from "./child-schedule";
 
 /**
  * The guardian's "Schema" card: which child's week it asks for, what it says
@@ -99,7 +99,7 @@ const week = (studentId: string, firstName: string, from = "2026-10-19"): Family
 
 const param = (path: string, name: string) => new URLSearchParams(path.split("?")[1]).get(name);
 
-function renderCard(childList = [{ id: ALVA, firstName: "Alva", lastName: "Ek" }, { id: BO, firstName: "Bo", lastName: "Ek" }], gcTime?: number) {
+function renderCard(childList: ChildScheduleChild[] = [{ id: ALVA, firstName: "Alva", lastName: "Ek" }, { id: BO, firstName: "Bo", lastName: "Ek" }], gcTime?: number) {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false, ...(gcTime === undefined ? {} : { gcTime }) } } });
   return render(
     <QueryClientProvider client={client}>
@@ -269,6 +269,17 @@ describe("the guardian's Schema card", () => {
     expect(screen.getByText("guardian.schedule.title(Alva Ek)")).toBeInTheDocument();
   });
 
+  it("adds the class where two children have the same first and last name", async () => {
+    renderCard([
+      { id: ALVA, firstName: "Alva", lastName: "Ek", className: "7B" },
+      { id: BO, firstName: "Alva", lastName: "Ek", className: "8A" },
+    ]);
+    await screen.findByText("Matematik Alva");
+    const choice = screen.getByRole("group", { name: "guardian.schedule.childLabel" });
+    expect(Array.from(choice.querySelectorAll("button"), (button) => button.textContent)).toEqual(["Alva Ek, 7B", "Alva Ek, 8A"]);
+    expect(screen.getByText("guardian.schedule.title(Alva Ek, 7B)")).toBeInTheDocument();
+  });
+
   it("offers no child switch for one child", async () => {
     renderCard([{ id: ALVA, firstName: "Alva", lastName: "Ek" }]);
     await screen.findByText("Matematik Alva");
@@ -327,6 +338,24 @@ describe("the guardian's Schema card", () => {
     expect(sheet).toHaveTextContent("Skolan i Exempelby");
     expect(sheet).toHaveTextContent("Matematik Alva");
     expect(sheet).toHaveTextContent("guardian.schedule.substitute");
+    window.dispatchEvent(new Event("afterprint"));
+    vi.unstubAllGlobals();
+  });
+
+  it("heads the printed week with the whole name where two children have the same first name", async () => {
+    vi.stubGlobal("print", vi.fn());
+    const read = state.answer;
+    state.answer = (path) =>
+      path.startsWith("/api/v1/timetable-validity")
+        ? Promise.resolve({ week: { from: "2026-10-19", to: "2026-10-25" }, validity: [] })
+        : read(path);
+    const user = userEvent.setup();
+    renderCard([
+      { id: ALVA, firstName: "Alva", lastName: "Ek" },
+      { id: BO, firstName: "Alva", lastName: "Berg" },
+    ]);
+    await user.click(await screen.findByRole("button", { name: "printWeek.print" }));
+    await waitFor(() => expect(document.body.querySelector(".print-sheet-root")).toHaveTextContent("Alva Ek"));
     window.dispatchEvent(new Event("afterprint"));
     vi.unstubAllGlobals();
   });

@@ -1,19 +1,36 @@
 /*
- * How a child is named where a guardian chooses among their children, and in what names the chosen one: the first name, and the
- * whole name where another of them has the same first name, however it is capitalised. Two with the same first and last name get
- * the same name: nothing in the list of children tells them apart.
+ * How a child is named where a guardian chooses among their children, and in what names the chosen one: the first name; the
+ * whole name where another of them has the same first name, however it is capitalised; and where the whole name is the same
+ * too, the class after it, or a number where the classes do not tell them apart. The app says the same
+ * (mobile/src/utils/childName.ts).
  */
 
 export interface NamedChild {
   id: string;
   firstName: string;
   lastName: string;
+  isActive?: boolean;
+  /** The child's home class. Null or absent: none that the list says. */
+  className?: string | null;
 }
 
-/** `among` is every child offered or told of on the page, the child itself included. */
-export function nameAmong(child: NamedChild, among: ReadonlyArray<{ id: string; firstName: string }>): string {
-  const first = child.firstName.toLocaleLowerCase("sv");
-  return among.some((other) => other.id !== child.id && other.firstName.toLocaleLowerCase("sv") === first)
-    ? `${child.firstName} ${child.lastName}`
-    : child.firstName;
+const same = (a: string, b: string) => a.toLocaleLowerCase("sv") === b.toLocaleLowerCase("sv");
+
+/**
+ * `among` holds the guardian's children, the child itself included or not. A child who has left is not counted against one who
+ * has not, so every list with all the children still at school gives such a child the same name.
+ */
+export function nameAmong(child: NamedChild, among: readonly NamedChild[]): string {
+  const sameFirst = among.filter(
+    (other) => other.id !== child.id && same(other.firstName, child.firstName) && (other.isActive !== false || child.isActive === false),
+  );
+  if (sameFirst.length === 0) return child.firstName;
+  const whole = `${child.firstName} ${child.lastName}`;
+  const namesakes = sameFirst.filter((other) => same(other.lastName, child.lastName));
+  if (namesakes.length === 0) return whole;
+  const all = [child, ...namesakes];
+  const classes = new Set(all.flatMap((one) => (one.className ? [one.className.toLocaleLowerCase("sv")] : [])));
+  // Every one in a class of their own: a class that is missing or shared numbers them all, by their ids so it stays the same.
+  if (classes.size === all.length) return `${whole}, ${child.className}`;
+  return `${whole} (${all.map((one) => one.id).sort().indexOf(child.id) + 1})`;
 }

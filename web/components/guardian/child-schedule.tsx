@@ -206,7 +206,7 @@ export function ChildSchedule({ childList, school = "" }: { childList: ChildSche
       {shown && view === "today" ? (
         <div className="flex justify-end">
           {/* The whole week on paper, the child's as the page read it (recorded then). */}
-          <PrintWeekButton build={() => sheetFromFamily(shown, school, t("substitute"))} disabled={isFetching} />
+          <PrintWeekButton build={() => sheetFromFamily(shown, school, t("substitute"), nameAmong(selected, childList))} disabled={isFetching} />
         </div>
       ) : null}
 
@@ -236,7 +236,7 @@ export function ChildSchedule({ childList, school = "" }: { childList: ChildSche
             <ChevronRight aria-hidden="true" />
           </Button>
           <div className="ml-auto">
-            <PrintWeekButton build={() => sheetFromFamily(shown, school, t("substitute"))} disabled={isFetching} />
+            <PrintWeekButton build={() => sheetFromFamily(shown, school, t("substitute"), nameAmong(selected, childList))} disabled={isFetching} />
           </div>
         </div>
       ) : null}

@@ -197,7 +197,7 @@ export default function GuardianPage() {
   const selectedChildId = childId || (children?.[0]?.id ?? "");
   // A child of age applies for their own leave (K6b): left out of the leave form, with a line that says why.
   const leaveChildren = (children ?? []).filter((child) => !child.ofAge);
-  const ofAgeNames = (children ?? []).filter((child) => child.ofAge).map((child) => child.firstName);
+  const ofAgeNames = (children ?? []).filter((child) => child.ofAge).map((child) => nameAmong(child, children ?? []));
   const selectedLeaveChildId = leaveChildren.some((child) => child.id === leaveChildId) ? leaveChildId : (leaveChildren[0]?.id ?? "");
   const reportToday = todayFor(childById.get(selectedChildId));
   const reportDate = date ?? reportToday;
@@ -676,7 +676,7 @@ export default function GuardianPage() {
       {profile.role === "GUARDIAN" ? (
         <Suspense fallback={null}>
           {(children ?? []).map((child) => (
-            <TeachingTimeCard key={child.id} studentId={child.id} childName={child.firstName} />
+            <TeachingTimeCard key={child.id} studentId={child.id} childName={nameAmong(child, children ?? [])} />
           ))}
         </Suspense>
       ) : null}

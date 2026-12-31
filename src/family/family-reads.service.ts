@@ -16,6 +16,8 @@ export interface ChildView {
   lastName: string;
   isActive: boolean;
   studentGroupId: string | null;
+  /** The home class's name, for telling two children with one name apart. Null without a class, and for a child who has left, whose class row security does not show a guardian. */
+  className: string | null;
   /**
    * The day the child's school is on, YYYY-MM-DD: what "today" means for a
    * report or a leave request about this child, whatever the reader's
@@ -127,7 +129,7 @@ export class FamilyReadsService {
         select: {
           id: true,
           schoolId: true,
-          student: { select: { id: true, firstName: true, lastName: true, isActive: true, studentGroupId: true } },
+          student: { select: { id: true, firstName: true, lastName: true, isActive: true, studentGroupId: true, studentGroup: { select: { name: true, kind: true } } } },
         },
         orderBy: { id: 'asc' },
       });
@@ -135,12 +137,17 @@ export class FamilyReadsService {
       // The database's own rule for who is of age, as the arms that hide such a child's leave ask it (20270402090000).
       const adults = links.length ? await tx.$queryRaw<Array<{ ids: string[] }>>`SELECT app.current_guardian_adult_child_ids()::text[] AS "ids"` : [];
       const ofAge = new Set(adults?.[0]?.ids ?? []);
-      const children = links.map((link) => ({
-        linkId: link.id,
-        ...link.student,
-        schoolToday: day(todays.get(link.schoolId)!),
-        ofAge: ofAge.has(link.student.id),
-      }));
+      const children = links.map((link) => {
+        const { studentGroup, ...student } = link.student;
+        return {
+          linkId: link.id,
+          ...student,
+          // The class the pupil is in, never a teaching group.
+          className: studentGroup?.kind === 'CLASS' ? studentGroup.name : null,
+          schoolToday: day(todays.get(link.schoolId)!),
+          ofAge: ofAge.has(link.student.id),
+        };
+      });
       await recordRead(tx, 'PEOPLE', children.map((child) => child.id), user.channel);
       return children;
     });

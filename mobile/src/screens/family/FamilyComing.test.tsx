@@ -461,4 +461,17 @@ describe('the guardian’s schedule screen', () => {
     expect(texts(tree)).toContain(t('coming.ofAge', { name: 'Ella Berg' }));
     await act(async () => tree.unmount());
   });
+
+  it('adds the class where two children have the same first and last name', async () => {
+    jest.mocked(fetchChildren).mockResolvedValue([
+      { ...ELLA, className: '7B' },
+      { ...LIAM, firstName: 'Ella', className: '8A', ofAge: false },
+    ]);
+    const tree = await draw(<ChildScheduleScreen />);
+    await press(tree, t('coming.title'));
+    expect(texts(tree)).toContain(t('coming.titleFor', { name: 'Ella Nord, 7B' }));
+    await press(tree, 'Ella Nord, 8A');
+    expect(texts(tree)).toContain(t('childSchedule.title', { name: 'Ella Nord, 8A' }));
+    await act(async () => tree.unmount());
+  });
 });

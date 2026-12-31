@@ -21,6 +21,7 @@ const SECOND_SCHOOL_CHILD: GuardianChild = {
   lastName: "Granlund",
   isActive: true,
   studentGroupId: null,
+  className: null,
 };
 
 const ROLE_OF = { admin: "SCHOOL_ADMIN", teacher: "TEACHER", student: "STUDENT", guardian: "GUARDIAN" } as const;
@@ -180,6 +181,7 @@ export const readRoutes: GatewayRoute[] = [
         lastName: child.lastName,
         isActive: child.isActive,
         studentGroupId: child.studentGroupId,
+        className: Object.values(GROUPS).find((group) => group.id === child.studentGroupId)?.name ?? null,
       };
     });
   }),

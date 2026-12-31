@@ -219,4 +219,15 @@ describe("/calendar-feed", () => {
     await user.click(within(ella).getByRole("button", { name: "Skapa prenumeration" }));
     expect(post).toHaveBeenCalledWith("/api/v1/calendar-feeds", { studentId: "c-1", locale: "sv" });
   });
+
+  it("tells two children with one name apart in the feeds' headings, by the class", async () => {
+    state.role = "GUARDIAN";
+    answer({ enabled: true, feeds: [] }, [
+      { linkId: "l-1", id: "c-1", firstName: "Ella", lastName: "Nord", isActive: true, studentGroupId: "g-7b", className: "7B" },
+      { linkId: "l-2", id: "c-2", firstName: "Ella", lastName: "Nord", isActive: true, studentGroupId: "g-8a", className: "8A" },
+    ]);
+    renderPage();
+    expect(await screen.findByRole("heading", { name: "Schema för Ella Nord, 7B" })).toBeInTheDocument();
+    expect(screen.getByRole("heading", { name: "Schema för Ella Nord, 8A" })).toBeInTheDocument();
+  });
 });

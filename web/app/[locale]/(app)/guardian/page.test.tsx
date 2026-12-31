@@ -493,6 +493,8 @@ describe("the guardian's Kommande card", () => {
     render(<GuardianPage />);
     const card = await screen.findByText("coming c-1,c-3 of-age Alva Nord");
     expect(card).toHaveAttribute("data-names", "Alva Elev|Bo");
+    expect(await screen.findByText("teaching-time c-1 Alva Elev")).toBeInTheDocument();
+    expect(screen.getByText("teaching-time c-3 Bo")).toBeInTheDocument();
   });
 
   it("is not there for another role", async () => {
