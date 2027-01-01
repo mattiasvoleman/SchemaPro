@@ -201,6 +201,32 @@ describe('PublicationsService (DIRECT)', () => {
     teachers.mockRestore();
   });
 
+  it('tells the families and the teachers of a lesson deleted from the tray, whose rows the publication took', async () => {
+    const teachers = jest.spyOn(teacherNotices, 'tellTeachers').mockResolvedValue(undefined);
+    notifications.recipientsPerLesson.mockResolvedValueOnce([['ada', 'ada-guardian']]);
+    tx.subject.findMany.mockResolvedValue([{ id: 'art', name: 'Bild' }]);
+    const tell = (service as unknown as { tellClasses: (...args: unknown[]) => Promise<void> }).tellClasses.bind(service);
+    const kept = lesson({ id: 'm1' });
+    const taken = lesson({ id: 'tray', subjectId: 'art', teacherId: null, dayOfWeek: 1, startTime: time(13), endTime: time(13, 45), extraGroupIds: ['Ma7'], studentIds: ['eli'] });
+    // Published on the tray and gone from the draft: neither of the two lists of rearranged-lessons.ts.
+    const published = [{ ...kept, extraGroupIds: [], studentIds: [] }, { ...taken, teacherId: 'p', isParked: true }];
+
+    await tell(tx, SCHOOL_ID, [kept], [], undefined, published, { from: '2026-10-19', to: '2026-12-18' }, 'me', {
+      taughtBefore: new Map(),
+      newToWeeks: new Set(),
+      takenFromTray: [{ lesson: taken, teacherIds: ['t1', 't2'] }],
+    });
+
+    expect(notifications.recipientsPerLesson.mock.calls[0]![1]).toEqual([{ subjectId: 'art', groupIds: ['grp', 'Ma7'], participantIds: ['eli'] }]);
+    expect(notifications.notifyUsers.mock.calls.map(([, options]) => [options.userIds, options.meta])).toEqual([
+      [['ada', 'ada-guardian'], { subjectName: 'Bild', dayOfWeek: 1, startTime: '13:00', endTime: '13:45' }],
+    ]);
+    expect(teachers.mock.calls[0]![2].changes).toEqual([
+      { lessonId: 'tray', teacherIds: ['t1', 't2', null, null], subjectId: 'art', dayOfWeek: 1, startTime: '13:00', endTime: '13:45' },
+    ]);
+    teachers.mockRestore();
+  });
+
   it('tells a lesson whose audience changed to those it had and those it has, and reads every changed lesson’s recipients at once, each lesson’s own', async () => {
     notifications.recipientsPerLesson.mockResolvedValueOnce([['ada', 'bo'], ['bo', 'cai'], ['cai', 'dan']]);
     const first = lesson({ id: 'm1' });

@@ -544,7 +544,7 @@ export class PublicationsService {
           if (run.masters) {
             await snapshotMasters(tx, { id: row.id, schoolId, academicYearId: dto.academicYearId }, run.masters);
             await snapshotSittings(tx, { id: row.id, schoolId, academicYearId: dto.academicYearId });
-            await this.tellClasses(tx, schoolId, run.masters, run.changedMasterIds ?? [], run.previousAudience, run.publishedBefore, { from: context.validFrom, to: context.validTo }, user.userId, run.teachers);
+            await this.tellClasses(tx, schoolId, run.masters, run.changedMasterIds ?? [], run.previousAudience, run.publishedBefore, { from: context.validFrom, to: context.validTo }, user.userId, run.carried);
           }
           this.flagExternalClashesAfterCommit(tx, user, schoolId);
           return {
@@ -607,8 +607,8 @@ export class PublicationsService {
     previousAudience?: Map<string, PreviousAudience>;
     /** The lessons as published before this publication (carryDraft): for the notices of those gone or made again under another id. */
     publishedBefore?: LaidLesson[];
-    /** What the teachers' notices ask beside it (carryDraft). */
-    teachers?: Pick<DraftCarry, 'taughtBefore' | 'newToWeeks'>;
+    /** What the notices ask beside it (carryDraft). */
+    carried?: Pick<DraftCarry, 'taughtBefore' | 'newToWeeks' | 'takenFromTray'>;
     /** DIRECT: rows an unreversed bulk avbokning took again (DRAFT carries it in `draft`). */
     batchCancelled: number;
     gates: GateItem[];
@@ -634,7 +634,7 @@ export class PublicationsService {
     let changedMasterIds: string[] | undefined;
     let previousAudience: Map<string, PreviousAudience> | undefined;
     let publishedBefore: LaidLesson[] | undefined;
-    let teachers: Pick<DraftCarry, 'taughtBefore' | 'newToWeeks'> | undefined;
+    let carried: Pick<DraftCarry, 'taughtBefore' | 'newToWeeks' | 'takenFromTray'> | undefined;
     let batchCancelled = 0;
     try {
       if (context.mode === 'DRAFT') {
@@ -675,7 +675,7 @@ export class PublicationsService {
         changedMasterIds = carry.changedMasterIds;
         previousAudience = carry.previousAudience;
         publishedBefore = carry.publishedBefore;
-        teachers = carry;
+        carried = carry;
         findings.push(
           { code: 'PUB_WEEK_SPLIT', count: carry.weekSplit.length, entries: carry.weekSplit, params: { validFrom: context.validFrom } },
           {
@@ -742,7 +742,7 @@ export class PublicationsService {
       result.created + result.cancelled + (draft ? draft.moved + draft.removed + draft.adopted + draft.audience : 0) === 0;
     findings.push({ code: 'PUB_NOTHING_TO_PUBLISH', count: changedNothing ? 1 : 0, info: true });
     const gates = settleGates(findings, context.policy);
-    return { context, result, draft, masters, changedMasterIds, previousAudience, publishedBefore, teachers, batchCancelled, gates, verdict: gateVerdict(gates) };
+    return { context, result, draft, masters, changedMasterIds, previousAudience, publishedBefore, carried, batchCancelled, gates, verdict: gateVerdict(gates) };
   }
 
   /** How long a publication of the school may take, read before its transaction (a transaction's time is set when it begins; a mode changed in between gives the other time and no harm). */
@@ -768,7 +768,7 @@ export class PublicationsService {
     publishedBefore: readonly LaidLesson[] = [],
     days?: { from: string; to: string },
     actorId?: string,
-    teachers?: Pick<DraftCarry, 'taughtBefore' | 'newToWeeks'>,
+    carried?: Pick<DraftCarry, 'taughtBefore' | 'newToWeeks' | 'takenFromTray'>,
   ): Promise<void> {
     const byId = new Map(masters.map((master) => [master.id, master]));
     const told = new Set<string>();
@@ -790,7 +790,10 @@ export class PublicationsService {
     // The lessons that vanished under their id, and those that came under a new one, chosen by what they hold (rearranged-lessons.ts, g561 L-4; beslutet 2026-12-05): the new ones
     // first, so that whose lesson was made again hears of the new one, then those that only went. Everybody's rosters are read at once (after a Generera it is the school's).
     const { gone, fresh, retaught } = rearrangedLessons(publishedBefore, masters.map((master) => ({ ...master, extraGroupIds: master.extraGroups.map((entry) => entry.studentGroupId), studentIds: master.participants.map((entry) => entry.studentId) })), days);
-    const rest = [...fresh, ...gone];
+    // A lesson that was on the tray and is deleted since is none of those (draft-publish.ts, TakenFromTray): it went all the same, for its families and its teachers.
+    const fromTray = carried?.takenFromTray ?? [];
+    const went = [...gone, ...fromTray.map((entry) => entry.lesson)];
+    const rest = [...fresh, ...went];
     // The lessons' teachers (teacher-notices.ts): of a changed lesson those it had and those it has, of one made again or taken away those it names. The day a
     // notice carries is none before the publication's first.
     const clockOf = (value: Date) => value.toISOString().slice(11, 16);
@@ -802,11 +805,12 @@ export class PublicationsService {
       startTime: clockOf(lesson.startTime),
       endTime: clockOf(lesson.endTime),
     });
-    const held = (lessonId: string) => [...(teachers?.taughtBefore.get(lessonId) ?? [])];
+    const onTaken = new Map(fromTray.map((entry) => [entry.lesson.id, entry.teacherIds]));
+    const held = (lessonId: string) => [...(carried?.taughtBefore.get(lessonId) ?? []), ...(onTaken.get(lessonId) ?? [])];
     // Their teachers alone hear of a lesson that comes to published weeks which did not hold it, and of a second teacher changed on one that holds what it did.
     const heard = new Set([...changed.map(({ master }) => master.id), ...fresh.map((lesson) => lesson.id)]);
     const unheard = [
-      ...masters.filter((master) => !heard.has(master.id) && teachers?.newToWeeks.has(master.id)).map((master) => taughtChange(master.id, placed(master), held(master.id))),
+      ...masters.filter((master) => !heard.has(master.id) && carried?.newToWeeks.has(master.id)).map((master) => taughtChange(master.id, placed(master), held(master.id))),
       ...retaught.map(({ lesson, had }) => taughtChange(lesson.id, placed(lesson), had)),
     ];
     await tellTeachers(tx, this.notifications, {
@@ -837,7 +841,7 @@ export class PublicationsService {
     if (rest.length === 0) return;
     // A lesson that only went is not among the draft's: its subject's name is read once for all of them.
     const names = new Map(masters.map((master) => [master.subjectId, master.subject.name]));
-    const unnamed = [...new Set(gone.map((lesson) => lesson.subjectId).filter((id) => !names.has(id)))];
+    const unnamed = [...new Set(went.map((lesson) => lesson.subjectId).filter((id) => !names.has(id)))];
     if (unnamed.length > 0) {
       for (const subject of await tx.subject.findMany({ where: { id: { in: unnamed } }, select: { id: true, name: true } })) names.set(subject.id, subject.name);
     }
