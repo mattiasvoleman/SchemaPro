@@ -21,6 +21,7 @@ import { fetchNoticeDay } from '../../services/notifications';
 import { fetchSupervisionWeek, passCardsOf, type PassCard } from '../../services/supervisionWeek';
 import { useColumnLayout } from '../../layout/responsive';
 import { reportsOwnAbsence } from '../../services/auth/appGate';
+import { OpenLessonsRow, useOpenLessonCount } from './OpenLessonsRow';
 
 // ─────────────────────────────────────────────────────────────────────────────
 // Read-only schedule for the signed-in teacher.
@@ -39,7 +40,8 @@ import { reportsOwnAbsence } from '../../services/auth/appGate';
 // schedule none of its lessons.
 //
 // A teacher, and an administrator who teaches, reports their own absence from
-// the top of it (Jag är sjuk, screens/absence).
+// the top of it (Jag är sjuk, screens/absence), and sees there how many
+// lessons wait for their register, with the way to them (OpenLessonsRow).
 // ─────────────────────────────────────────────────────────────────────────────
 
 const DAYS_AHEAD = 7;
@@ -174,6 +176,8 @@ export function ScheduleScreen(): React.JSX.Element {
   const [error, setError] = useState<string | null>(null);
   const [openingId, setOpeningId] = useState<string | null>(null);
   const { gutter } = useColumnLayout();
+  const openLessons = useOpenLessonCount();
+  const reloadOpenLessons = openLessons.reload;
 
   /** True when the schedule shown is the one just read. */
   const load = useCallback(async (): Promise<boolean> => {
@@ -219,8 +223,9 @@ export function ScheduleScreen(): React.JSX.Element {
 
   const onRefresh = useCallback((): void => {
     setIsRefreshing(true);
+    reloadOpenLessons();
     void load();
-  }, [load]);
+  }, [load, reloadOpenLessons]);
 
   const sections = useMemo(() => {
     const byDate = new Map<string, ScheduleItem[]>();
@@ -302,6 +307,8 @@ export function ScheduleScreen(): React.JSX.Element {
           </TouchableOpacity>
         ) : null}
       </View>
+
+      <OpenLessonsRow count={openLessons.count} onRetry={openLessons.reload} gutter={gutter} />
 
       {error !== null && <Text style={[styles.errorText, { paddingHorizontal: gutter }]}>{error}</Text>}
       {passesFailed && error === null && (
