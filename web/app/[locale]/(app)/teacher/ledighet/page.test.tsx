@@ -266,6 +266,23 @@ describe("Ledighet, the mentor's inbox", () => {
     expect(within(list).getByText(/Ansökt av Vera Vårdnadshavare/)).toBeInTheDocument();
   });
 
+  it("tells the mentor too, before the decision, that no one is told", async () => {
+    state.inbox = {
+      data: [{ ...REQUEST, requestedById: null, requestedBy: null, decisionNoticeReachesNobody: true }],
+      isLoading: false,
+      isError: false,
+    };
+    const user = userEvent.setup();
+    renderPage();
+    expect(screen.getByRole("button", { name: /^Bevilja Ella Elev/ })).toHaveAccessibleDescription(
+      "Den som ansökte är borttagen, så ingen får besked i Rastra. Meddela hemmet.",
+    );
+    await user.click(screen.getByRole("button", { name: /^Avslå Ella Elev/ }));
+    const dialog = await screen.findByRole("dialog");
+    expect(dialog).toHaveTextContent("så ingen får besked i Rastra");
+    expect(dialog).not.toHaveTextContent("Familjen får beskedet");
+  });
+
   it("approves with the note, and says how many absence days it wrote", async () => {
     decide.mockResolvedValue({ absenceDays: 2 });
     const user = userEvent.setup();

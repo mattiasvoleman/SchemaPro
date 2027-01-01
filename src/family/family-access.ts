@@ -72,7 +72,7 @@ export async function schoolToday(tx: PrismaClient, schoolId: string, now: Date 
  * withdrawals the gateway will make.
  */
 export function absenceReportRemoval(
-  report: { reportedById: string; date: Date },
+  report: { reportedById: string | null; date: Date },
   user: AuthenticatedUser,
   today: Date,
 ): 'ALLOWED' | 'NOT_REPORTER' | 'PAST' {

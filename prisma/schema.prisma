@@ -3940,7 +3940,8 @@ model AbsenceReport {
   id           String            @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
   schoolId     String            @db.Uuid
   studentId    String            @db.Uuid
-  reportedById String            @db.Uuid
+  /// Optional to the client: every reader takes a report that names no reporter.
+  reportedById String?           @db.Uuid
   date         DateTime          @db.Date
   startTime    DateTime?         @db.Time(0)
   endTime      DateTime?         @db.Time(0)
@@ -3955,7 +3956,7 @@ model AbsenceReport {
 
   school     School @relation(fields: [schoolId], references: [id], onDelete: Cascade)
   student    User   @relation("AbsenceStudent", fields: [studentId, schoolId], references: [id, schoolId], onDelete: Cascade, onUpdate: NoAction)
-  reportedBy User   @relation("AbsenceReporter", fields: [reportedById, schoolId], references: [id, schoolId], onDelete: Cascade, onUpdate: NoAction)
+  reportedBy User?  @relation("AbsenceReporter", fields: [reportedById, schoolId], references: [id, schoolId], onDelete: Cascade, onUpdate: NoAction)
 
   @@index([schoolId, date])
   @@index([studentId, date])
@@ -3968,7 +3969,8 @@ model LeaveRequest {
   id            String             @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
   schoolId      String             @db.Uuid
   studentId     String             @db.Uuid
-  requestedById String             @db.Uuid
+  /// Optional to the client: every reader takes a request that names no requester.
+  requestedById String?            @db.Uuid
   startDate     DateTime           @db.Date
   endDate       DateTime           @db.Date
   reason        String
@@ -4000,7 +4002,7 @@ model LeaveRequest {
 
   school      School @relation(fields: [schoolId], references: [id], onDelete: Cascade)
   student     User   @relation("LeaveStudent", fields: [studentId, schoolId], references: [id, schoolId], onDelete: Cascade, onUpdate: NoAction)
-  requestedBy User   @relation("LeaveRequester", fields: [requestedById, schoolId], references: [id, schoolId], onDelete: Cascade, onUpdate: NoAction)
+  requestedBy User?  @relation("LeaveRequester", fields: [requestedById, schoolId], references: [id, schoolId], onDelete: Cascade, onUpdate: NoAction)
   decidedBy   User?  @relation("LeaveDecider", fields: [decidedById, schoolId], references: [id, schoolId], onDelete: SetNull, onUpdate: NoAction)
   referredBy  User?  @relation("LeaveReferrer", fields: [referredById, schoolId], references: [id, schoolId], onDelete: SetNull, onUpdate: NoAction)
 

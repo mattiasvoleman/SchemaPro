@@ -38,7 +38,9 @@ export function DecisionSheet({ decision, onReady }: { decision: LeaveDecisionDo
     [t("decidedBy"), decider],
     ...(decision.decidedAt ? ([[t("decidedOn"), instant.format(new Date(decision.decidedAt))]] as Array<[string, string]>) : []),
     [t("requestedOn"), instant.format(new Date(decision.requestedAt))],
-    ...(decision.requestedBy ? ([[t("requestedBy"), decision.requestedBy]] as Array<[string, string]>) : []),
+    ...(decision.requesterRemoved || decision.requestedBy
+      ? ([[t("requestedBy"), decision.requesterRemoved ? t("requesterRemoved") : decision.requestedBy]] as Array<[string, string]>)
+      : []),
   ];
 
   return createPortal(
