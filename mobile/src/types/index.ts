@@ -108,6 +108,11 @@ export interface AuthState {
    * mark was kept. The mark changes no app and no tab but Larm (services/auth/appGate.ts appTabs).
    */
   readonly teaches: boolean;
+  /**
+   * The signed-in pupil has come of age (public."ofAge", the database's own answer): they report their own
+   * absence. Set only when true, and not kept on the phone: a cached sign-in has none until the recheck.
+   */
+  readonly ofAge?: boolean;
 }
 
 // ─── Sync ─────────────────────────────────────────────────────────────────────
