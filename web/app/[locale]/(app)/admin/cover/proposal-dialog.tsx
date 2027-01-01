@@ -126,7 +126,14 @@ export function ProposalDialog({
                 items={proposal.items}
                 label={t("itemsLabel")}
                 unticked={unticked}
-                onUnticked={setUnticked}
+                onTick={(item, ticked) =>
+                  setUnticked((current) => {
+                    const next = new Set(current);
+                    if (ticked) next.delete(pairKey(item));
+                    else next.add(pairKey(item));
+                    return next;
+                  })
+                }
                 onExclude={exclude}
                 excludeDisabled={propose.isPending}
                 lessonText={lessonText}

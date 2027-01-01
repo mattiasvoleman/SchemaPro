@@ -1596,13 +1596,70 @@ describe('CoverSuggestionsService', () => {
       expect(cover.afterCommit).toHaveBeenCalledTimes(1);
     });
 
-    it('apply writes nothing when one day has moved, and names the first that has', async () => {
+    it('apply writes nothing when a day with a ticked row has moved, and names the first that has', async () => {
       const { basis } = await week([A, B]);
-      lessons.push({ id: 'new', date: '2026-10-16', teachers: [S] }, { id: 'newer', date: '2026-10-17', teachers: [S] });
+      lessons.push({ id: 'new', date: THU, teachers: [S], start: 12 }, { id: 'newer', date: WED, teachers: [S], start: 12 });
       await expect(service.applyWeek(WED, { basis, items: rows }, testUser())).rejects.toMatchObject({
-        response: { code: 'COVER_PROPOSAL_STALE', params: { date: '2026-10-16' } },
+        response: { code: 'COVER_PROPOSAL_STALE', params: { date: WED } },
       });
       expect(cover.decideInTransaction).not.toHaveBeenCalled();
+    });
+
+    it('apply compares no day that has no ticked row: one without any row, and one whose row was unticked', async () => {
+      const { basis } = await week([A, B]);
+      lessons.push({ id: 'new', date: '2026-10-16', teachers: [S] }, { id: 'newer', date: WED, teachers: [S], start: 12 });
+      await expect(service.applyWeek(WED, { basis, items: [rows[1]!] }, testUser())).resolves.toEqual({ applied: 1 });
+    });
+
+    it('a colleague who is asked is busy at that lesson’s time, and is not proposed another then', async () => {
+      lessons = [
+        { id: LW, date: WED, teachers: [A] },
+        { id: LT, date: WED, teachers: [B] },
+      ];
+      absences = [
+        { id: ABS_A, userId: A, date: WED },
+        { id: ABS_B, userId: B, date: WED },
+      ];
+      tx.coverRequestLesson.findMany.mockResolvedValue([{ absenceId: ABS_A, calendarLessonId: LW, request: { recipients: [{ userId: S }] } }]);
+      const answer = await week([A, B]);
+      expect(answer.asked.map((entry) => entry.userIds)).toEqual([[S]]);
+      expect(picked(answer)).toEqual([[WED, LT, T]]);
+      // The day's proposal is as it was: the asked row is proposed there too.
+      expect((await service.proposal(WED, [A, B], testUser())).items).toHaveLength(2);
+    });
+
+    it('who is asked counts that lesson in the rules of the week, and not as a cover they have', async () => {
+      tx.coverRequestLesson.findMany.mockResolvedValue([{ absenceId: ABS_A, calendarLessonId: LW, request: { recipients: [{ userId: S }] } }]);
+      // S is first by id: still first for Thursday, with no cover counted for the question.
+      const ranked = await week([A, B]);
+      expect(picked(ranked)).toEqual([[THU, LT, S]]);
+      expect(ranked.items[0]!.reasons.filter((reason) => reason.code.startsWith('COUNTER_'))).toEqual([]);
+      // With one teaching day a week, Wednesday's question takes it.
+      oneDay = [S];
+      expect(picked(await week([A, B]))).toEqual([[THU, LT, T]]);
+    });
+
+    it('apply refuses a row a question has gone out about since the proposal, and names its day', async () => {
+      const { basis } = await week([A, B]);
+      tx.coverRequestLesson.findMany.mockResolvedValue([{ absenceId: ABS_B, calendarLessonId: LT, request: { recipients: [{ userId: S }] } }]);
+      await expect(service.applyWeek(WED, { basis, items: rows }, testUser())).rejects.toMatchObject({
+        response: { code: 'COVER_PROPOSAL_STALE', params: { date: THU } },
+      });
+      expect(cover.decideInTransaction).not.toHaveBeenCalled();
+      // A question about a row that is not ticked stops nothing.
+      await expect(service.applyWeek(WED, { basis, items: [rows[0]!] }, testUser())).resolves.toEqual({ applied: 1 });
+    });
+
+    it('the absent teacher’s week is lighter by the lesson an earlier day took, when they are ranked on a later one', async () => {
+      tx.teacherEmployment.findMany.mockResolvedValue([
+        { userId: A, employmentPercent: 100, reductionPercent: 0, contractKind: 'FERIE', teachingTargetMinutesPerWeek: 900, signature: null },
+      ]);
+      const answer = await week([B]);
+      expect(picked(answer)).toEqual([
+        [WED, LW, S],
+        [THU, LT, A],
+      ]);
+      expect(answer.items[1]!.reasons.find((reason) => reason.code === 'UNDER_TARGET')?.params).toEqual({ minutes: 900 });
     });
 
     it('apply, pressed again after a lost answer, is done when every row is already this administrator’s decision', async () => {

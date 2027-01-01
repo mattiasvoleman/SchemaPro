@@ -62,12 +62,12 @@ export function WeekProposalDialog({
   const propose = useWeekProposal();
   const apply = useApplyWeek();
   const [excluded, setExcluded] = useState<string[]>([]);
-  const [unticked, setUnticked] = useState<Set<string>>(new Set());
+  /** The rows unticked, by pair: who was proposed when it was. A week computed again leaves the row unticked as long as it names the same person. */
+  const [dropped, setDropped] = useState<ReadonlyMap<string, string>>(new Map());
   /** Why the last press wrote nothing, when it was the week that had moved. */
   const [moved, setMoved] = useState<string | null>(null);
 
   const run = (exclude: string[]) => {
-    setUnticked(new Set());
     propose.mutate(
       { date, excludeUserIds: exclude },
       { onError: (error) => toast.error(coverErrorText(tErrors, error, tCommon)) },
@@ -78,12 +78,14 @@ export function WeekProposalDialog({
     if (!open) return;
     setExcluded([]);
     setMoved(null);
+    setDropped(new Map());
     run([]);
     // A fresh proposal each time the dialog opens, for the week it opens on.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [open, date]);
 
   const proposal = propose.data;
+  const unticked = new Set(proposal?.items.filter((item) => dropped.get(pairKey(item)) === item.userId).map(pairKey));
   const kept = proposal ? keptItems(proposal, unticked) : [];
   const over = proposal !== undefined && proposal.rows > proposal.cap;
 
@@ -103,9 +105,11 @@ export function WeekProposalDialog({
     } catch (error) {
       if (errorCode(error) === "COVER_PROPOSAL_STALE") {
         const { lessonId, date: day } = errorParams(error);
+        // A row may be refused because one before it was unticked, and the later day was counted as though it had been written.
+        const hint = unticked.size > 0 ? ` ${t("week.staleUnticked")}` : "";
         setMoved(
           lessonId && day
-            ? t("week.staleRow", { day: dayText(String(day)), lesson: lessonText(String(lessonId)) })
+            ? t("week.staleRow", { day: dayText(String(day)), lesson: lessonText(String(lessonId)) }) + hint
             : day
               ? t("week.staleDay", { day: dayText(String(day)) })
               : t("week.stale"),
@@ -154,7 +158,14 @@ export function WeekProposalDialog({
                       items={items}
                       label={t("week.itemsLabel", { day: dayText(day) })}
                       unticked={unticked}
-                      onUnticked={setUnticked}
+                      onTick={(item, ticked) =>
+                        setDropped((current) => {
+                          const next = new Map(current);
+                          if (ticked) next.delete(pairKey(item));
+                          else next.set(pairKey(item), item.userId);
+                          return next;
+                        })
+                      }
                       onExclude={exclude}
                       excludeDisabled={propose.isPending || apply.isPending}
                       lessonText={lessonText}
@@ -175,6 +186,7 @@ export function WeekProposalDialog({
                           </li>
                         ))}
                       </ul>
+                      <p className="text-xs text-muted-foreground">{t("week.askedNote")}</p>
                     </div>
                   ) : null}
                 </section>
@@ -187,11 +199,10 @@ export function WeekProposalDialog({
           </div>
         )}
 
-        {apply.isPending ? (
-          <p role="status" className="text-sm text-muted-foreground">
-            {t("week.writing")}
-          </p>
-        ) : null}
+        {/* There from the start, so that the words put in it are read out. */}
+        <p role="status" className={apply.isPending ? "text-sm text-muted-foreground" : "sr-only"}>
+          {apply.isPending ? t("week.writing") : null}
+        </p>
 
         <DialogFooter>
           <Button variant="outline" onClick={() => run(excluded)} disabled={propose.isPending || apply.isPending}>

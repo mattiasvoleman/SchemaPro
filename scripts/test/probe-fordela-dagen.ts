@@ -33,8 +33,8 @@
  *   (fd-j) Fördela veckan (G5b): random weeks; the week's proposal and its apply give the rows that Fördela dagen gives when it is proposed and written one day at a
  *          time, Monday to Friday, and the same rows are left without anybody, for the same reason; the förtur for who has the absent person's other lessons (G5d)
  *          is among what is carried, and counted;
- *   (fd-k) Fördela veckan: a day that moved after the proposal refuses the whole week, naming it, and nothing is written;
- *   (fd-l) Fördela veckan at the cap, two hundred rows over five days: the statements and the time of the proposal and of the write, with its locks;
+ *   (fd-k) Fördela veckan: a day with a ticked row that moved after the proposal refuses the whole week, naming it, and nothing is written;
+ *   (fd-l) Fördela veckan at the cap, as many rows over five days as a week's apply takes: the statements and the time of the proposal and of the write, with its locks;
  *   (fd-g) the real users.remove (its per-person lock first) and a real withdrawal against Ångra, Flera på en gång, the day's apply with a vikarie who is away part of the day, an
  *          assignment, a colleague's yes and a decision that puts in the co-teacher a withdrawal puts back, in both orders: no deadlock and no untranslated error (the reviews of #743;
  *          on #743's first head three of them were 40P01).
@@ -962,7 +962,6 @@ async function main(): Promise<void> {
     }
   }
 
-  /** A week the cap is measured on: X away Monday to Friday with `perDay` lessons a day, and S free. */
   /**
    * A week for "Fördela veckan": the day's world, some of its absences running to Friday and some teachers away on a later day only, and lessons on the other days,
    * some of them early or late enough for the rest over a night to count. No question is out: a row with one is the day's to propose and not the week's.
@@ -1133,6 +1132,7 @@ async function main(): Promise<void> {
     }
   }
 
+  /** A week the cap is measured on: X away Monday to Friday with `perDay` lessons a day, and S free. */
   async function fullWeek(database: string, perDay: number) {
     const owner = new PrismaClient({ adapter: createPgAdapter(urlOf(ownerUrl, database)) });
     try {
@@ -1564,17 +1564,17 @@ async function main(): Promise<void> {
       assert.ok(seen.keptFromBefore > 0, 'no row where another day’s lessons gave anybody the förtur: the comparison proved nothing of it');
     });
 
-    await check('(fd-k) en dag som ändrats efter förslaget nekar hela veckan, med dagen, och ingenting skrivs', async () => {
+    await check('(fd-k) en dag med en vald rad som ändrats efter förslaget nekar hela veckan, med dagen, och ingenting skrivs', async () => {
       await clone('probe_fd_w', TEMPLATE);
       const w = await weekWorld('probe_fd_w', SEED);
       const branch = await services('probe_fd_w', 'branch');
       try {
         const proposal = await branch.suggestions.weekProposal(DAY, [], w.admin);
         const items = proposal.items.map(({ lessonId, absenceId, userId }) => ({ lessonId, absenceId, userId }));
-        // A lesson of the third day cancelled by somebody else, after the proposal: the rows of the days before it are not written either.
+        // A lesson of the second day with a row, changed by somebody else after the proposal: the rows of the days before it are not written either.
         const owner = new PrismaClient({ adapter: createPgAdapter(urlOf(ownerUrl, 'probe_fd_w')) });
-        const moved = proposal.basis[2]!.date;
-        assert.ok(proposal.items.some((item) => item.date < moved), 'no row before the day that moves');
+        const moved = [...new Set(proposal.items.map((item) => item.date))].sort()[1]!;
+        assert.ok(moved, 'rows on one day only: nothing before the day that moves');
         const lesson = await owner.calendarLesson.findFirstOrThrow({ where: { schoolId: w.S, date: new Date(`${moved}T00:00:00.000Z`) }, orderBy: { id: 'asc' } });
         await owner.calendarLesson.update({ where: { id: lesson.id }, data: { endsAt: new Date(lesson.endsAt.getTime() + 60_000) } });
         await owner.$disconnect();

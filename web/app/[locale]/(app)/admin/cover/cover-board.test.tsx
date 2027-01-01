@@ -671,6 +671,9 @@ describe("Fördela veckan", () => {
     expect(within(tuesday).getByText("Anna Lind → Cia Holm")).toBeInTheDocument();
     expect(within(dialog).getAllByRole("heading", { name: "Frågade (1)" })).toHaveLength(2);
     expect(within(dialog).getByText("frågan är ute till Dan Ström, Eva Lund")).toBeInTheDocument();
+    expect(
+      within(dialog).getAllByText("Den som är tillfrågad räknas som upptagen den tiden och föreslås inte till något annat då."),
+    ).toHaveLength(2);
 
     await user.click(within(monday).getByRole("checkbox"));
     await user.click(within(dialog).getByRole("button", { name: "Tillämpa 1" }));
@@ -712,9 +715,11 @@ describe("Fördela veckan", () => {
     post.mockImplementation((path: string) => (path.endsWith("/proposal") ? Promise.resolve(WEEK) : new Promise((resolve) => (answer = resolve))));
     const { user, dialog } = await openWeek();
     const apply = await within(dialog).findByRole("button", { name: "Tillämpa 2" });
-    expect(within(dialog).queryByRole("status")).not.toBeInTheDocument();
+    // The region is there before it has anything to say: one that arrives with its words is not read out everywhere.
+    const status = within(dialog).getByRole("status");
+    expect(status).toBeEmptyDOMElement();
     await user.click(apply);
-    expect(await within(dialog).findByRole("status")).toHaveTextContent("Vikarierna skrivs och får sina besked. För en hel vecka kan det ta en halv minut.");
+    await waitFor(() => expect(status).toHaveTextContent("Vikarierna skrivs och får sina besked. För en hel vecka kan det ta en halv minut."));
     expect(apply).toBeDisabled();
     expect(within(dialog).getByRole("button", { name: "Räkna om" })).toBeDisabled();
     expect(within(dialog).getByRole("button", { name: "Uteslut Bo Ek och räkna om" })).toBeDisabled();
@@ -735,6 +740,29 @@ describe("Fördela veckan", () => {
     ).toBeInTheDocument();
     expect(within(dialog).queryByText(/Det finns inga öppna lektioner/)).not.toBeInTheDocument();
     expect(within(dialog).getByRole("button", { name: "Tillämpa 0" })).toBeDisabled();
+  });
+
+  it("keeps a row unticked through a refused write and a recompute, and ticks it again when somebody else is proposed", async () => {
+    let proposals = 0;
+    post.mockImplementation(async (path: string) => {
+      if (path.endsWith("/apply")) throw new ApiError(409, "Dagen har ändrats.", "COVER_PROPOSAL_STALE", { lessonId: "l-sv", date: TUE });
+      proposals += 1;
+      // The third time somebody else is proposed on Monday.
+      return proposals < 3 ? WEEK : { ...WEEK, items: [{ ...WEEK.items[0]!, userId: "t-dan" }, WEEK.items[1]!] };
+    });
+    const { user, dialog } = await openWeek();
+    const monday = () => within(dialog).findByRole("list", { name: "Föreslagna vikarier, måndag 14 oktober" });
+    await user.click(within(await monday()).getByRole("checkbox"));
+    await user.click(within(dialog).getByRole("button", { name: "Tillämpa 1" }));
+    expect(await within(dialog).findByRole("alert")).toHaveTextContent(
+      /går inte längre ihop med resten.*Det kan bero på en rad tidigare i veckan som är urbockad\. Ta med den, eller bocka ur den nekade raden också\.$/,
+    );
+    await waitFor(() => expect(proposals).toBe(2));
+    expect(await within(dialog).findByRole("button", { name: "Tillämpa 1" })).toBeEnabled();
+    expect(within(await monday()).getByRole("checkbox")).not.toBeChecked();
+    await user.click(within(dialog).getByRole("button", { name: "Räkna om" }));
+    expect(await within(dialog).findByRole("button", { name: "Tillämpa 2" })).toBeEnabled();
+    expect(within(await monday()).getByRole("checkbox")).toBeChecked();
   });
 
   it("says when there is nothing left to distribute", async () => {

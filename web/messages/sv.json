@@ -9400,6 +9400,8 @@
       "itemsLabel": "Föreslagna vikarier, {day}",
       "askedTitle": "Frågade ({count})",
       "asked": "frågan är ute till {names}",
+      "askedNote": "Den som är tillfrågad räknas som upptagen den tiden och föreslås inte till något annat då.",
+      "staleUnticked": "Det kan bero på en rad tidigare i veckan som är urbockad. Ta med den, eller bocka ur den nekade raden också.",
       "writing": "Vikarierna skrivs och får sina besked. För en hel vecka kan det ta en halv minut.",
       "staleDay": "Något har ändrats {day} sedan förslaget gjordes, så ingen vikarie tillsattes. Veckan räknas om.",
       "staleRow": "{lesson} {day} går inte längre ihop med resten, så ingen vikarie tillsattes. Veckan räknas om.",
