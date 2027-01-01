@@ -28,6 +28,8 @@ const mockGroupAsked: string[][] = [];
 /** The meta of the notice a screen opened by one reads, and the days each lesson read asked for. */
 let mockNoticeMeta: Record<string, unknown> | null = null;
 const mockAsked: string[] = [];
+/** The columns each read asked for. */
+const mockSelected: string[] = [];
 
 jest.mock('react-native-safe-area-context', () => require('react-native-safe-area-context/jest/mock').default);
 const mockPush = jest.fn();
@@ -70,7 +72,11 @@ jest.mock('../../services/roster', () => ({ openLessonForAttendance: jest.fn() }
 jest.mock('../../services/supabase', () => {
   const answering = (answer: () => unknown) => {
     const query: Record<string, unknown> = { then: (resolve: (value: unknown) => unknown) => resolve(answer()) };
-    for (const step of ['select', 'eq']) query[step] = () => query;
+    query.select = (columns: string) => {
+      mockSelected.push(columns);
+      return query;
+    };
+    query.eq = () => query;
     for (const step of ['gte', 'lte']) {
       query[step] = (_column: string, day: string) => {
         mockAsked.push(`${step} ${day}`);
@@ -387,6 +393,15 @@ describe('ScheduleScreen', () => {
       const own = cardOf(`${t('schedule.openA11y', { subject: 'Matematik' })}, Franska 7`);
       expect(textsIn(own)).toContain('Franska 7  ·  A1');
       expect(textsIn(own)).not.toContain(t('schedule.substitute'));
+    });
+
+    // A lesson reaches Rooms by more than one key (the room it is in, the room it was moved from): PostgREST refuses an embed that does not name one.
+    it('names the key the room is read by', async () => {
+      mockSelected.length = 0;
+      mockLessonRows = [lessonOf('a', 'LEAD', null, 'Svenska')];
+      tree = await render();
+      expect(mockSelected.join('\n')).toContain('room:Rooms!CalendarLessons_roomId_schoolId_fkey(name)');
+      expect(mockSelected.join('\n')).not.toMatch(/Rooms\(/);
     });
 
     it('says on a moved lesson where it stood, on the card and aloud', async () => {
