@@ -52,14 +52,15 @@ const shiftDay = (value: string, days: number): string => {
   return asDay(date);
 };
 
-async function databaseToday(tx: PrismaClient): Promise<string> {
+/** The school's today, as the database has it. */
+export async function databaseToday(tx: PrismaClient): Promise<string> {
   const [row] = await tx.$queryRaw<Array<{ today: string }>>`SELECT app.school_today()::text AS today`;
   return row!.today;
 }
 
 /** The läsår today is in; between two, the latest that has ended (the next one has no lessons to show yet). */
-async function yearToShow(tx: PrismaClient, today: string): Promise<{ name: string; startDate: Date; endDate: Date } | null> {
-  const select = { name: true, startDate: true, endDate: true } as const;
+export async function yearToShow(tx: PrismaClient, today: string): Promise<{ id: string; name: string; startDate: Date; endDate: Date } | null> {
+  const select = { id: true, name: true, startDate: true, endDate: true } as const;
   const current = await tx.academicYear.findFirst({
     where: { startDate: { lte: dayDate(today) }, endDate: { gte: dayDate(today) } },
     select,
