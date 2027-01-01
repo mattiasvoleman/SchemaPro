@@ -17,6 +17,8 @@ export interface Leftover {
   count: number;
   /** With NO_FREE_START: the rules that shut the free times (FILL_STOPPING_RULES, lib/board-fill.ts). */
   stoppedBy?: string[];
+  /** Every lesson is of a parallel block's card: no brick of their own. Absent where one has. */
+  card?: boolean;
 }
 
 export interface FirstScheduleRun {
@@ -132,6 +134,7 @@ export interface LeftRow {
   count: number;
   /** The rules of all its posts' lines, each once. */
   stoppedBy?: string[];
+  card?: boolean;
 }
 
 /** The leftover as the panel lists it: by class, then subject, then reason; a class or subject the page has no name for is left out of the name, not the list. */
@@ -142,7 +145,9 @@ export function leftRows(leftover: readonly Leftover[], groupName: (id: string) 
     const key = `${line.studentGroupId}|${line.subjectId}|${reason}`;
     let row = rows.get(key);
     if (row) row.count += line.count;
-    else rows.set(key, (row = { studentGroupId: line.studentGroupId, subjectId: line.subjectId, group: groupName(line.studentGroupId) ?? "?", subject: subjectName(line.subjectId) ?? "?", reason, count: line.count }));
+    else rows.set(key, (row = { studentGroupId: line.studentGroupId, subjectId: line.subjectId, group: groupName(line.studentGroupId) ?? "?", subject: subjectName(line.subjectId) ?? "?", reason, count: line.count, ...(line.card ? { card: true } : {}) }));
+    // One post's lessons in a block and another's outside it, on one row: there is a brick to open.
+    if (!line.card) delete row.card;
     if (line.stoppedBy) row.stoppedBy = [...new Set([...(row.stoppedBy ?? []), ...line.stoppedBy])];
   }
   const byName = new Intl.Collator("sv", { numeric: true });

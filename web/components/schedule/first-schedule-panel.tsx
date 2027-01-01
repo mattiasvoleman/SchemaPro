@@ -1,6 +1,6 @@
 "use client";
 
-import { useRef, useState, type ReactNode } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { useLocale, useTranslations } from "next-intl";
 import { X } from "lucide-react";
@@ -24,9 +24,13 @@ import {
   stopFirstSchedule,
   undoFirstSchedule,
   type FirstScheduleRun,
+  type LeftRow,
   type RunPhase,
 } from "@/lib/first-schedule";
 import { HandbookSectionLink } from "@/components/handbook-section-link";
+import { FirstScheduleBefore } from "@/components/schedule/first-schedule-before";
+import { LeftNext } from "@/components/schedule/first-schedule-next";
+import { brickKey, fetchTray } from "@/lib/board-tray";
 import { FIRST_SCHEDULE_SECTION } from "@/lib/handbook";
 import { useFirstSchedule } from "@/lib/use-first-schedule";
 import { useHandWorkAsk } from "@/lib/use-hand-work-ask";
@@ -37,6 +41,8 @@ import { useHandWorkAsk } from "@/lib/use-hand-work-ask";
  *
  * The state is said to a screen reader in one polite line that changes with the phase and the end, never with a round or a count of lessons, which would speak every few seconds.
  * A button that goes when it is pressed leaves the focus to the panel's heading; closing the panel leaves it to the toolbar's button.
+ *
+ * Before a start it says what stops the run or makes it worse (first-schedule-before.tsx); after one, what comes next for each thing left (first-schedule-next.tsx, G1).
  */
 
 const BOARD_READS = ["boardTray", "masterLessons", "calendarLessons", "teacherLessons", "scheduleVersions"];
@@ -56,6 +62,8 @@ export interface FirstSchedulePanelProps {
   subjectById: ReadonlyMap<string, { name: string }>;
   /** Shows the class's week on the board. */
   onShowGroup: (groupId: string) => void;
+  /** Opens Att lägga on this brick, with its form. */
+  onOpenBrick: (brick: { key: string; groupId: string }) => void;
   onClose: () => void;
   /** The question before a change in Direkt that reaches families (lib/use-direct-reach-ask.tsx). */
   guard: Guard;
@@ -145,6 +153,7 @@ function Body({
   groupById,
   subjectById,
   onShowGroup,
+  onOpenBrick,
   guard,
   onRestored,
   run,
@@ -159,6 +168,12 @@ function Body({
   const queryClient = useQueryClient();
   const handWork = useHandWorkAsk();
   const [mayMove, setMayMove] = useState(false);
+  // The tick is the form's that is on the screen: once the form is left, by Tillbaka, by a start or by a run begun elsewhere, the next one opens without it,
+  // so that a run is never let move what stood by a box the person has not seen ticked.
+  const formShown = run === null || run.undoneAt !== null || startOver;
+  useEffect(() => {
+    if (!formShown) setMayMove(false);
+  }, [formShown]);
   const [confirming, setConfirming] = useState(false);
 
   const readAgain = () => queryClient.invalidateQueries({ queryKey: firstScheduleKey(yearId) });
@@ -209,6 +224,30 @@ function Body({
     },
     onError: said,
   });
+  // A row's brick is looked for when it is asked for, not when the run ended: somebody may have laid it since.
+  const find = useMutation({
+    mutationFn: async (row: LeftRow) => {
+      const tray = await fetchTray(yearId);
+      if (tray === null) throw new Error("the tray was not read");
+      const mine = tray.bricks.filter((brick) => brick.studentGroupId === row.studentGroupId && brick.subjectId === row.subjectId);
+      // Only a brick with no `cannotPlace` has a form of its own; a block's card the run could not lay is left for its block.
+      const brick = mine.find((entry) => entry.cannotPlace === null);
+      // Att lägga reads again before it shows: its own last read may be older than this one.
+      if (brick !== undefined) await queryClient.invalidateQueries({ queryKey: ["boardTray"] });
+      // "Redan lagd" only when no brick is left: one that is there and has no form of its own is a block's, or a share with no teacher.
+      const why = mine.length === 0 ? "next.gone" : mine.some((entry) => entry.teacherId === null && entry.cannotPlace === "NO_TEACHER") ? "next.noTeacher" : "next.ofABlock";
+      return { brick, why } as const;
+    },
+  });
+  // The callbacks of the call and not of the mutation: a panel that has been closed, or a year that has been left, opens nothing and says nothing.
+  const openBrick = (row: LeftRow) =>
+    find.mutate(row, {
+      onSuccess: ({ brick, why }) => {
+        if (brick === undefined) return void toast.info(t(why, { group: row.group, subject: row.subject }));
+        onOpenBrick({ key: brickKey(brick), groupId: row.studentGroupId });
+      },
+      onError: () => void toast.error(t("next.readFailed")),
+    });
   const busy = start.isPending || stop.isPending || resume.isPending || undo.isPending;
 
   const spoken = run === null || run.undoneAt !== null ? "" : isActive(run) ? spokenPhase(t, run) : endedText(t, run);
@@ -222,6 +261,7 @@ function Body({
 
       {run === null || run.undoneAt !== null || startOver ? (
         <StartForm
+          yearId={yearId}
           mayMove={mayMove}
           onMayMove={setMayMove}
           onStart={() => start.mutate()}
@@ -247,8 +287,13 @@ function Body({
           groupById={groupById}
           subjectById={subjectById}
           onShowGroup={onShowGroup}
+          onOpenBrick={openBrick}
+          onPrepare={() => {
+            setMayMove(true);
+            onStartOver();
+          }}
           writable={writable}
-          busy={busy}
+          busy={busy || find.isPending}
           onContinue={() => resume.mutate(run.id)}
           onStartOver={onStartOver}
           onUndo={() => setConfirming(true)}
@@ -281,7 +326,7 @@ function Body({
   );
 }
 
-function StartForm({ mayMove, onMayMove, onStart, onBack, busy, writable, before }: { mayMove: boolean; onMayMove: (value: boolean) => void; onStart: () => void; onBack?: () => void; busy: boolean; writable: boolean; before: ReactNode }) {
+function StartForm({ yearId, mayMove, onMayMove, onStart, onBack, busy, writable, before }: { yearId: string; mayMove: boolean; onMayMove: (value: boolean) => void; onStart: () => void; onBack?: () => void; busy: boolean; writable: boolean; before: ReactNode }) {
   const t = useTranslations("firstSchedule");
   return (
     <div className="space-y-3">
@@ -290,6 +335,7 @@ function StartForm({ mayMove, onMayMove, onStart, onBack, busy, writable, before
       <p className="max-w-prose text-sm text-muted-foreground">{t("introUndo")}</p>
       <p className="max-w-prose text-sm text-muted-foreground">{t("duration")}</p>
       <p className="max-w-prose text-sm text-muted-foreground">{t("busyNote")}</p>
+      <FirstScheduleBefore yearId={yearId} writable={writable} />
       {writable ? (
         <div data-writes="SCHEMALAGGNING" className="space-y-2">
           <label className="flex min-h-11 items-start gap-2 text-sm sm:min-h-0">
@@ -385,6 +431,8 @@ function Summary({
   groupById,
   subjectById,
   onShowGroup,
+  onOpenBrick,
+  onPrepare,
   writable,
   busy,
   onContinue,
@@ -395,6 +443,8 @@ function Summary({
   groupById: ReadonlyMap<string, { name: string }>;
   subjectById: ReadonlyMap<string, { name: string }>;
   onShowGroup: (groupId: string) => void;
+  onOpenBrick: (row: LeftRow) => void;
+  onPrepare: () => void;
   writable: boolean;
   busy: boolean;
   onContinue: () => void;
@@ -434,6 +484,9 @@ function Summary({
                 <Button type="button" variant="link" size="sm" className="h-auto min-h-11 max-w-full whitespace-normal p-0 text-left sm:min-h-8" onClick={() => onShowGroup(row.studentGroupId)}>
                   {t("showGroup", { group: row.group })}
                 </Button>
+                <div className="basis-full">
+                  <LeftNext row={row} writable={writable} busy={busy} canContinue={run.canContinue} onOpenBrick={onOpenBrick} onPrepare={onPrepare} />
+                </div>
               </li>
             ))}
           </ul>
