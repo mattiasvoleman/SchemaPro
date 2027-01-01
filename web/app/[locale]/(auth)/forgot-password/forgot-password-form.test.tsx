@@ -1,5 +1,6 @@
 import { render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
+import { renderToStaticMarkup } from "react-dom/server";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { ForgotPasswordForm } from "./forgot-password-form";
 
@@ -26,8 +27,8 @@ const labels = {
   failed: "Något gick fel",
 };
 
-function renderForm() {
-  return render(
+function form() {
+  return (
     <ForgotPasswordForm
       updatePasswordPath="/sv/update-password"
       submitClassName="btn w-full"
@@ -35,9 +36,11 @@ function renderForm() {
     >
       <label htmlFor="email">E-post</label>
       <input id="email" name="email" type="email" />
-    </ForgotPasswordForm>,
+    </ForgotPasswordForm>
   );
 }
+
+const renderForm = () => render(form());
 
 async function requestLink() {
   const user = userEvent.setup();
@@ -86,5 +89,13 @@ describe("ForgotPasswordForm", () => {
     await waitFor(() =>
       expect(screen.getByRole("button", { name: "Skicka länk" })).toBeEnabled(),
     );
+  });
+
+  it("is sent by post by a browser without the script, so that no e-mail address lands in the address", () => {
+    // What the server sends, which is all the browser has until the script has run.
+    const sent = document.createElement("div");
+    sent.innerHTML = renderToStaticMarkup(form());
+
+    expect(sent.querySelector("form")!.method).toBe("post");
   });
 });

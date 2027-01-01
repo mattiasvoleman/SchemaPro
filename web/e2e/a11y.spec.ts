@@ -21,7 +21,10 @@ const ROUTES = [
   { path: "/en/login", name: "login (en)" },
   { path: "/sv/forgot-password", name: "forgot password (sv)" },
   { path: "/en/forgot-password", name: "forgot password (en)" },
-  { path: "/sv/update-password", name: "update password (sv)" },
+  // With a link the page offers the password, and without one it says where a link comes from. The page takes the
+  // link out of the address, so the phone-width pass below opens the address again rather than reloading.
+  { path: "/sv/update-password?token_hash=a11y&type=recovery", name: "update password (sv)" },
+  { path: "/sv/update-password", name: "update password without a link (sv)" },
   // A school-account sign-in that came back refused (/auth/callback): the
   // reason sits above the form.
   { path: "/sv/login?sso=no-account", name: "login with a school-account refusal (sv)" },
@@ -44,7 +47,7 @@ const ROUTES = [
   { path: `/v/${SHARE_TOKEN}/embed?target=${GROUPS.g7A.id}`, name: "Schemavisaren's frame, a class's week", themed: false },
 ];
 
-/** Both widths, both schemes; a reload at phone width, so the page lays itself out there. */
+/** Both widths, both schemes; a new load at phone width, so the page lays itself out there. */
 async function scanEveryWay(page: Page, path: string, themed: boolean): Promise<string> {
   await page.setViewportSize(DESKTOP);
   await setScheme(page, "light", false);
@@ -52,7 +55,7 @@ async function scanEveryWay(page: Page, path: string, themed: boolean): Promise<
   await page.waitForLoadState("networkidle");
   const reports = await scanBothSchemes(page, "desktop", themed);
   await page.setViewportSize(PHONE);
-  await page.reload();
+  await page.goto(path);
   await page.waitForLoadState("networkidle");
   reports.push(...(await scanBothSchemes(page, "mobile", themed)));
   return reports.join("\n");

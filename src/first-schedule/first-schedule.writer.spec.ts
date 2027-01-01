@@ -6,11 +6,17 @@ import type { TrayBrick } from '../board-tray/board-tray.service';
 import type { GrundschemaDigests } from '../calendar/grundschema-state';
 import type { SwapProposalView } from '../swaps/swaps.service';
 import { FIRST_SCHEDULE_GENERATE_RUNNING } from './first-schedule.codes';
-import { ConflictException, ForbiddenException, NotFoundException } from '@nestjs/common';
+import { ConflictException, ForbiddenException, Logger, NotFoundException } from '@nestjs/common';
+import { askLayWhatFits } from '../optimization/lay-what-fits';
+import type { EnginePiece } from './first-schedule.engine';
+import { WorkStopped } from '../common/breather';
 import { LESSON_NOT_FOUND } from '../common/problems';
 import { DIRECT_REACH_UNANSWERED } from '../publication/direct-reach';
 import { PUBLISH_IN_PROGRESS } from '../publication/publish-mode';
-import { FIRST_SCHEDULE_LEASE_SECONDS, FirstScheduleWriter, frozenOf, JOB_PROPOSAL_MS, PUBLICATION_TRIES, RunGone, strangersBeside, waitedOutPublication, type RunControl, type RunState } from './first-schedule.writer';
+import { ENGINE_FILL_MS, ENGINE_STOP_POLL_MS, FIRST_SCHEDULE_LEASE_SECONDS, FirstScheduleWriter, frozenOf, JOB_PROPOSAL_MS, PUBLICATION_TRIES, RunGone, strangersBeside, waitedOutPublication, type RunControl, type RunState } from './first-schedule.writer';
+
+jest.mock('../optimization/lay-what-fits', () => ({ askLayWhatFits: jest.fn() }));
+const askEngine = askLayWhatFits as jest.Mock;
 
 const lesson = (digest: string, isLocked = false, isGenerated = true) => ({ digest, isLocked, isGenerated });
 const digests = (state: string, lessons: Record<string, ReturnType<typeof lesson>>): GrundschemaDigests => ({ state, lessons: new Map(Object.entries(lessons)) });
@@ -56,14 +62,16 @@ const brick: TrayBrick = {
 function harness() {
   const tx: TxMock = createTxMock();
   const prisma = createPrismaMock(tx);
-  const tray = { trayOfYear: jest.fn(), lay: jest.fn() };
-  const fill = { propose: jest.fn(), apply: jest.fn() };
+  const tray = { trayOfYear: jest.fn(), trayIn: jest.fn(), lay: jest.fn() };
+  const fill = { propose: jest.fn(), apply: jest.fn(), basisOf: jest.fn() };
   const swaps = { suggest: jest.fn(), apply: jest.fn() };
   const whatFits = { roomChoices: jest.fn() };
   const release = { handOverIn: jest.fn() };
   const masters = { putFlagsBackIn: jest.fn(), updateIn: jest.fn() };
-  const writer = new FirstScheduleWriter(prisma as never, tray as never, fill as never, swaps as never, whatFits as never, release as never, masters as never);
-  return { tx, prisma, tray, fill, swaps, whatFits, release, masters, writer };
+  const proxy = { prepareSchedule: jest.fn() };
+  const config = { get: jest.fn() };
+  const writer = new FirstScheduleWriter(prisma as never, tray as never, fill as never, swaps as never, whatFits as never, release as never, masters as never, proxy as never, config as never);
+  return { tx, prisma, tray, fill, swaps, whatFits, release, masters, proxy, config, writer };
 }
 
 const control = (): RunControl => ({ stopping: false, lost: false, interrupted: false });
@@ -531,5 +539,179 @@ describe('a publication that holds the school’s lock (review of #797)', () => 
     } finally {
       jest.useRealTimers();
     }
+  });
+});
+
+describe('the engine’s doors (M15 B)', () => {
+  const prepared = { ready: true, requestId: 'request', placedRows: [] };
+  const answered = { requirementId: 'post', roomId: 'r1', dayOfWeek: 2, startTime: '08:00:00', endTime: '09:00:00' };
+  let warn: jest.SpyInstance;
+
+  beforeEach(() => {
+    askEngine.mockReset();
+    warn = jest.spyOn(Logger.prototype, 'warn').mockImplementation(() => undefined);
+  });
+  afterEach(() => {
+    warn.mockRestore();
+    jest.useRealTimers();
+  });
+
+  /** A writer whose switch is on, for a run that has written nothing. */
+  function switchedOn(state: RunState = stateOf(), signals: RunControl = control()) {
+    const h = harness();
+    h.config.get.mockImplementation((key: string) => (key === 'firstSchedule' ? { engine: true } : undefined));
+    h.tx.masterLesson.findMany.mockResolvedValue([{ id: 'a' }, { id: 'b' }]);
+    h.proxy.prepareSchedule.mockResolvedValue(prepared);
+    return { ...h, state, engine: h.writer.doorsFor(state, signals).engine! };
+  }
+
+  it('has none while the switch is off, and none for a run with lessons of its own: the job is then as it was', () => {
+    const h = harness();
+    expect(h.writer.doorsFor(stateOf(), control())).not.toHaveProperty('engine');
+    h.config.get.mockReturnValue({ engine: false });
+    expect(h.writer.doorsFor(stateOf(), control())).not.toHaveProperty('engine');
+    expect(h.config.get).toHaveBeenCalledWith('firstSchedule');
+    h.config.get.mockReturnValue({ engine: true });
+    expect(h.writer.doorsFor(stateOf({ own: new Map([['mine', 'd']]) }), control())).not.toHaveProperty('engine');
+    expect(h.writer.doorsFor(stateOf(), control()).engine).toBeDefined();
+    expect(h.proxy.prepareSchedule).not.toHaveBeenCalled();
+
+    const bare = new FirstScheduleWriter(h.prisma as never, h.tray as never, h.fill as never, h.swaps as never, h.whatFits as never, h.release as never, h.masters as never, h.proxy as never);
+    expect(bare.doorsFor(stateOf(), control())).not.toHaveProperty('engine');
+  });
+
+  it('asks for the week with every lesson that stands held, and hands back what the engine approved', async () => {
+    const h = switchedOn();
+    askEngine.mockResolvedValue({ approved: true, lessons: [answered], leftOut: [], ended: 'ALL_LAID', steps: 3 });
+    await expect(h.engine.ask()).resolves.toEqual([answered]);
+    // A lesson a förläggning wrote is sent from the förläggning, and a parked one stands nowhere.
+    expect(h.tx.masterLesson.findMany.mock.calls[0]![0]).toEqual({ where: { academicYearId: 'year', isParked: false, fromPlacement: false }, select: { id: true } });
+    expect(h.proxy.prepareSchedule.mock.calls[0]!.slice(1)).toEqual(['year', h.state.user, { requestId: expect.any(String), alsoKeepLessonIds: ['a', 'b'] }]);
+    expect(askEngine).toHaveBeenCalledWith(h.proxy, prepared, { signal: expect.any(AbortSignal) });
+    expect(warn).not.toHaveBeenCalled();
+  });
+
+  it.each<[string, (h: ReturnType<typeof switchedOn>) => void, string]>([
+    ['a week the gateway refuses', (h) => h.proxy.prepareSchedule.mockResolvedValue({ ready: false, refusalCode: 'BLOCK_PARTLY_LOCKED' }), 'BLOCK_PARTLY_LOCKED'],
+    ['an answer the engine does not accept', () => askEngine.mockResolvedValue({ approved: false, codes: ['A', 'B'], steps: 1 }), 'NOT_APPROVED A,B'],
+    ['a refusal of the engine', () => askEngine.mockRejectedValue(new ConflictException({ message: '7A får ingen lunch', code: 'LUNCH_LOCKED_LESSONS_LEAVE_NO_BREAK' })), 'LUNCH_LOCKED_LESSONS_LEAVE_NO_BREAK'],
+    ['an engine that fails with no code', () => askEngine.mockRejectedValue(new TypeError('7A')), 'TypeError'],
+  ])('gives nothing of %s, and logs why without a name', async (_name, arrange, reason) => {
+    const h = switchedOn();
+    arrange(h);
+    await expect(h.engine.ask()).resolves.toBeNull();
+    expect(warn).toHaveBeenCalledWith(`First schedule went on without the engine [runId=run, ${reason}]`);
+  });
+
+  it('takes the förläggningars’ own lessons out of the answer: the tray has no brick for them', async () => {
+    const h = switchedOn();
+    const row = { id: 'row', requirementId: answered.requirementId, dayOfWeek: 5, startTime: new Date('1970-01-01T14:00:00Z'), endTime: new Date('1970-01-01T15:00:00Z'), minutes: 60, roomId: null, ownTeacher: false, teacherId: null };
+    h.proxy.prepareSchedule.mockResolvedValue({ ...(prepared as object), placedRows: [row] });
+    const pin = { ...answered, dayOfWeek: 5, startTime: '14:00:00', endTime: '15:00:00' };
+    askEngine.mockResolvedValue({ approved: true, lessons: [pin, answered], leftOut: [], ended: 'ALL_LAID', steps: 3 });
+    await expect(h.engine.ask()).resolves.toEqual([answered]);
+  });
+
+  it('uses nothing of an answer that lacks a förläggning’s lesson: it is an answer to another question', async () => {
+    const h = switchedOn();
+    const row = { id: 'row', requirementId: answered.requirementId, dayOfWeek: 5, startTime: new Date('1970-01-01T14:00:00Z'), endTime: new Date('1970-01-01T15:00:00Z'), minutes: 60, roomId: null, ownTeacher: false, teacherId: null };
+    h.proxy.prepareSchedule.mockResolvedValue({ ...(prepared as object), placedRows: [row] });
+    askEngine.mockResolvedValue({ approved: true, lessons: [answered], leftOut: [], ended: 'ALL_LAID', steps: 3 });
+    await expect(h.engine.ask()).resolves.toBeNull();
+    expect(warn).toHaveBeenCalledWith('First schedule went on without the engine [runId=run, PINNED_MISSING, pinned=1]');
+  });
+
+  it('says in one line what became of the answer it wrote, in lessons', () => {
+    const h = switchedOn();
+    const log = jest.spyOn(Logger.prototype, 'log').mockImplementation(() => undefined);
+    h.engine.written({ offered: 9, laid: 6, refused: 2, left: 1 });
+    expect(log).toHaveBeenCalledWith("First schedule wrote the engine's answer [runId=run, offered=9, laid=6, refused=2, left=1]");
+    log.mockRestore();
+  });
+
+  it('hangs up the call when the school says stop while the engine searches, and says nothing went wrong', async () => {
+    jest.useFakeTimers();
+    const signals = control();
+    const h = switchedOn(stateOf(), signals);
+    askEngine.mockImplementation((_proxy, _prepared, options: { signal: AbortSignal }) => new Promise((_resolve, reject) => options.signal.addEventListener('abort', () => reject(new Error('gone')))));
+    const asking = h.engine.ask();
+    await jest.advanceTimersByTimeAsync(ENGINE_STOP_POLL_MS * 3);
+    const { signal } = askEngine.mock.calls[0]![2] as { signal: AbortSignal };
+    expect(signal.aborted).toBe(false);
+    signals.stopping = true;
+    await jest.advanceTimersByTimeAsync(ENGINE_STOP_POLL_MS);
+    await expect(asking).resolves.toBeNull();
+    expect(signal.aborted).toBe(true);
+    expect(warn).not.toHaveBeenCalled();
+    expect(jest.getTimerCount()).toBe(0);
+  });
+
+  it('does not call the engine for a run stopped while the week was read', async () => {
+    const signals = control();
+    const h = switchedOn(stateOf(), signals);
+    h.proxy.prepareSchedule.mockImplementation(async () => {
+      signals.lost = true;
+      return prepared;
+    });
+    await expect(h.engine.ask()).resolves.toBeNull();
+    expect(askEngine).not.toHaveBeenCalled();
+  });
+
+  it('counts the fill’s proposal of the whole tray without moving anything, and says nothing when its time ran out', async () => {
+    const h = switchedOn(stateOf({ frozen: new Set(['held']) }));
+    h.fill.propose.mockResolvedValue({ truncated: false, placed: [{}, {}, {}] });
+    await expect(h.engine.fillCount()).resolves.toBe(3);
+    expect(h.fill.propose.mock.calls[0]).toEqual([{ academicYearId: 'year', scope: 'SCHOOL' }, h.state.user, { frozen: h.state.frozen, budgetMs: ENGINE_FILL_MS, countOnly: true, stopAsked: expect.any(Function) }]);
+    h.fill.propose.mockResolvedValue({ truncated: true, placed: [{}] });
+    await expect(h.engine.fillCount()).resolves.toBeNull();
+    h.fill.propose.mockRejectedValue(new Error('7A'));
+    await expect(h.engine.fillCount()).resolves.toBeNull();
+    expect(warn).toHaveBeenCalledWith("First schedule could not count the fill's proposal [runId=run, Error]");
+  });
+
+  it('hands the count the run’s own stop, and says nothing when the count ended on it', async () => {
+    const signals = control();
+    const h = switchedOn(stateOf(), signals);
+    const heard: boolean[] = [];
+    h.fill.propose.mockImplementation(async (_dto: unknown, _user: unknown, run: { stopAsked: () => boolean }) => {
+      heard.push(run.stopAsked());
+      signals.stopping = true;
+      heard.push(run.stopAsked());
+      throw new WorkStopped();
+    });
+    await expect(h.engine.fillCount()).resolves.toBeNull();
+    expect(heard).toEqual([false, true]);
+    expect(warn).not.toHaveBeenCalled();
+  });
+
+  it('takes the engine’s lessons in as the fill’s are taken in, on the board as it stands, under the run’s own write', async () => {
+    const h = switchedOn();
+    h.tray.trayIn.mockResolvedValue({ bricks: [] });
+    h.fill.basisOf.mockResolvedValue('now');
+    h.fill.apply.mockResolvedValue({ laid: [{}, {}], moved: [] });
+    const piece = (key: string, startMinutes: number) => ({ key, dayOfWeek: 2, startMinutes, roomId: 'r1', studentGroupId: 'group', postId: 'post', blockId: null, lesson: answered }) as unknown as EnginePiece;
+    await expect(h.engine.take([piece('k1', 485), piece('k2', 600)])).resolves.toEqual({ laid: 2, moved: 0 });
+    expect(h.fill.apply.mock.calls[0]![0]).toEqual({
+      academicYearId: 'year',
+      basis: 'now',
+      items: [
+        { key: 'k1', dayOfWeek: 2, startTime: '08:05', roomId: 'r1' },
+        { key: 'k2', dayOfWeek: 2, startTime: '10:00', roomId: 'r1' },
+      ],
+    });
+    expect(h.fill.apply.mock.calls[0]![2]).toMatchObject({ versionId: 'version', frozen: h.state.frozen });
+    expect(h.fill.basisOf).toHaveBeenCalledWith(h.tx, 'year', { bricks: [] });
+  });
+
+  it('says how much fewer the engine laid, or that it could not be compared, and leaves only a failure no refusal stands behind', () => {
+    const h = switchedOn();
+    h.engine.setAside({ engine: 4, fill: 6 });
+    expect(warn).toHaveBeenLastCalledWith('First schedule went on without the engine [runId=run, FEWER, engine=4, fill=6]');
+    h.engine.setAside({ engine: 4, fill: null });
+    expect(warn).toHaveBeenLastCalledWith('First schedule went on without the engine [runId=run, NOT_COUNTED, engine=4]');
+    expect(h.engine.leave(new RunGone())).toBe(false);
+    expect(h.engine.leave(new ForbiddenException())).toBe(false);
+    expect(h.engine.leave(new Error('7A'))).toBe(true);
+    expect(warn).toHaveBeenLastCalledWith("First schedule left the engine's answer [runId=run, Error]");
   });
 });
