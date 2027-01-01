@@ -140,8 +140,9 @@ Pilarna flyttar fokus och flyttar ingenting. En lektion tas först upp (Mellansl
 | Steg | Gör | Ska höra |
 | :-- | :-- | :-- |
 | 3.1 | Öppna Mitt schema | Som för läraren (2.1–2.3), med klassens lektioner |
-| 3.2 | Öppna Min närvaro | Rubrik nivå 1 "Min närvaro", ett meddelande om vad som är gallrat, närvarograden och en tabell "Din närvaro per lektion: dag, tid, ämne och status" |
-| 3.3 | Gå igenom tabellen | Kolumnrubrikerna Datum, Tid, Ämne och Status läses med varje cell |
+| 3.2 | Öppna Min närvaro | Rubrik nivå 1 "Min närvaro", läsåret med datum, ett meddelande om vad som är gallrat och närvarograden med antalet registrerade lektioner |
+| 3.3 | Gå mellan rubrikerna på nivå 2 | En rubrik per månad ("Oktober 2026"). Under den läses giltig och ogiltig frånvaro i minuter, sena ankomster och "Du var med på 38 av 40 registrerade lektioner." |
+| 3.4 | Öppna "Visa lektionerna i …" i en månad | Att den är utfälld, sedan en rubrik nivå 3 per dag och varje lektion med tid, ämne och till exempel "Sen ankomst" |
 
 ## 4. Vårdnadshavare
 
