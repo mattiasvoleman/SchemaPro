@@ -100,7 +100,9 @@ export const GAP_DEFINITIONS = [
   { code: 'CLASSES_WITHOUT_GRADE', area: 'CLASSES', level: 'SOFT' },
   { code: 'EMPTY_CLASSES', area: 'CLASSES', level: 'INFO' },
   { code: 'CLASSES_WITHOUT_POSTS', area: 'CLASSES', level: 'SOFT' },
+  { code: 'PUPILS_WITHOUT_HALF', area: 'CLASSES', level: 'SOFT' },
   { code: 'TEACHING_GROUPS_WITHOUT_MEMBERS', area: 'TEACHING_GROUPS', level: 'SOFT' },
+  { code: 'PUPILS_OUTSIDE_PARALLEL_GROUPS', area: 'TEACHING_GROUPS', level: 'INFO' },
   { code: 'NO_TEACHERS', area: 'PEOPLE', level: 'HARD' },
   { code: 'NO_STUDENTS', area: 'PEOPLE', level: 'SOFT' },
   { code: 'STUDENTS_WITHOUT_CLASS', area: 'PEOPLE', level: 'INFO' },
@@ -128,7 +130,13 @@ export interface Named {
   names: readonly string[];
 }
 
-/** What the service reads of the school, and nothing it would have to name a person by. */
+/** Pupils a gap is about, by id so that the page can link to each. */
+export interface NamedPupils {
+  count: number;
+  pupils: readonly { id: string; name: string }[];
+}
+
+/** What the service reads of the school. It names a person only in the two gaps that are about pupils. */
 export interface IntakeFacts {
   /** The läsår the answer is for: the one asked for, else the active one; null when the school has none to read. */
   year: { id: string; name: string; isActive: boolean; gradeNumbering: GradeNumbering } | null;
@@ -161,6 +169,10 @@ export interface IntakeFacts {
   teachingGroups: number;
   /** The teaching groups with a post in the year whose årskurs cannot be derived (no pupil in a graded class, none of their own): see the service. */
   teachingGroupsWithoutMembers: Named;
+  /** Pupils of a class with halves who are in none of them. */
+  pupilsWithoutHalf: NamedPupils;
+  /** Pupils in none of the parallel groups their class is divided into (users/pupil-gaps.ts): a question, not an error. */
+  pupilsOutsideParallelGroups: NamedPupils;
   teachers: number;
   students: number;
   studentsWithoutClass: number;
@@ -194,6 +206,8 @@ export interface IntakeGapView {
   items: string[];
   /** How many more than `items` lists. */
   more: number;
+  /** In a gap about pupils, whose `items` are their names: each one's id, in the same order. */
+  pupilIds?: string[];
 }
 
 export interface IntakeAreaView {
@@ -221,6 +235,16 @@ const swedish = new Intl.Collator('sv', { numeric: true });
 function named(source: Named): { count: number; items: string[]; more: number } {
   const items = [...source.names].sort(swedish.compare).slice(0, ITEM_CAP);
   return { count: source.count, items, more: Math.max(0, source.count - items.length) };
+}
+
+function namedPupils(source: NamedPupils): { count: number; items: string[]; more: number; pupilIds: string[] } {
+  const listed = [...source.pupils].sort((a, b) => swedish.compare(a.name, b.name) || (a.id < b.id ? -1 : 1)).slice(0, ITEM_CAP);
+  return {
+    count: source.count,
+    items: listed.map((pupil) => pupil.name),
+    pupilIds: listed.map((pupil) => pupil.id),
+    more: Math.max(0, source.count - listed.length),
+  };
 }
 
 const presence = (missing: boolean) => ({ count: missing ? 1 : 0, items: [] as string[], more: 0 });
@@ -256,7 +280,7 @@ export function assess(facts: IntakeFacts): IntakeView {
   const withoutTimplan = grades.filter((grade) => !withTimplan.has(grade));
   const notDecided = grades.filter((grade) => withTimplan.get(grade) === false);
 
-  const gaps: Record<IntakeGapCode, { count: number; items: string[]; more: number }> = {
+  const gaps: Record<IntakeGapCode, { count: number; items: string[]; more: number; pupilIds?: string[] }> = {
     NO_YEAR: presence(!hasYear),
     NO_SUBJECTS: presence(facts.subjects === 0),
     SUBJECTS_WITHOUT_POSTS: yearBound(named(facts.subjectsWithoutPost)),
@@ -273,6 +297,8 @@ export function assess(facts: IntakeFacts): IntakeView {
     // With no post at all every class lacks one, and NO_REQUIREMENTS says it once instead of once per class.
     CLASSES_WITHOUT_POSTS: yearBound(facts.requirements > 0 ? named(facts.classesWithoutPost) : none),
     TEACHING_GROUPS_WITHOUT_MEMBERS: yearBound(named(facts.teachingGroupsWithoutMembers)),
+    PUPILS_WITHOUT_HALF: yearBound(namedPupils(facts.pupilsWithoutHalf)),
+    PUPILS_OUTSIDE_PARALLEL_GROUPS: yearBound(namedPupils(facts.pupilsOutsideParallelGroups)),
     NO_TEACHERS: presence(facts.teachers === 0),
     NO_STUDENTS: presence(facts.students === 0),
     STUDENTS_WITHOUT_CLASS: { count: facts.studentsWithoutClass, items: [], more: 0 },

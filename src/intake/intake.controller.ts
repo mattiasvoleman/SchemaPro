@@ -16,7 +16,8 @@ import { IntakeService } from './intake.service';
  *
  * Every administrator reads, whatever the profile: the läsare and the huvudman's reader included. A teacher, a pupil and
  * a guardian have no route: the class guard stops them before the service. The answer is counts and the names of classes,
- * subjects and årskurser; it holds no person, no percentage of a post and no signature.
+ * subjects and årskurser, and of the pupils in the two gaps about pupils, each read in the läslogg; it holds no percentage
+ * of a post and no signature.
  */
 @Controller('api/v1/intake')
 @UseGuards(JwtAuthGuard, RolesGuard)

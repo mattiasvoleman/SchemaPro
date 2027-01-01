@@ -1,19 +1,22 @@
 import { Injectable, NotFoundException } from '@nestjs/common';
 import { Prisma, type PrismaClient } from '@prisma/client';
+import { recordRead } from '../access-log/access-log';
 import type { AuthenticatedUser } from '../auth/interfaces/authenticated-user.interface';
 import { requireSchoolId } from '../common/utils/request-context';
 import { unstaffedRequirementsWhere } from '../staffing/unstaffed-requirements';
 import { placementYearsOf } from '../users/placement';
-import { readPreparedYear } from './prepared-year';
+import { pupilsOutsideDivisions, pupilsWithoutHalf, readClassGaps } from '../users/pupil-gaps.read';
 import { PrismaService } from '../database/prisma.service';
-import { assess, type IntakeFacts, type IntakeView, type Named } from './intake';
+import { assess, type IntakeFacts, type IntakeView, type Named, type NamedPupils } from './intake';
+import { readPreparedYear } from './prepared-year';
 
 /**
  * Vad kom in (/admin/intake): the school's base data counted against what Generera and the steps after it ask for.
  *
- * READ ONLY, and COUNTS ONLY. Nothing here selects a person's name, an e-mail address, a percentage of a post or a
+ * READ ONLY, and counts but for one thing. Nothing here selects an e-mail address, a percentage of a post or a
  * signature: a person is a row to count and a post is a row that exists. What is named is a class, a subject, an
- * årskurs. The read runs as the person asking, under row security, so the answer is what that person's role sees of the
+ * årskurs, and the pupils of the two gaps that are about pupils (in no half, or in no group of a divided class), who
+ * are read in the läslogg (PEOPLE and ROSTER) when the answer names them. The read runs as the person asking, under row security, so the answer is what that person's role sees of the
  * school: an administrator of any profile reads every table counted here (the tjänst's percentage is hidden from a
  * profile without HR-läs by the gateway, and never leaves here at all).
  *
@@ -26,7 +29,14 @@ export class IntakeService {
   /** The school's base data for the active läsår, or for the one that follows it when that is asked for. */
   async read(user: AuthenticatedUser, academicYearId?: string): Promise<IntakeView> {
     const schoolId = requireSchoolId(user);
-    return this.prisma.withRls(user, async (tx) => assess(await readFacts(tx, schoolId, user, academicYearId)));
+    return this.prisma.withRls(user, async (tx) => {
+      const view = assess(await readFacts(tx, schoolId, user, academicYearId));
+      // The pupils the answer names, and no other: who they are, and which groups they are not in.
+      const listed = view.areas.flatMap((area) => area.gaps).flatMap((gap) => gap.pupilIds ?? []);
+      await recordRead(tx, 'PEOPLE', listed, user.channel);
+      await recordRead(tx, 'ROSTER', listed, user.channel);
+      return view;
+    });
   }
 }
 
@@ -36,6 +46,14 @@ const TEACHES = { isActive: true, OR: [{ role: 'TEACHER' as const }, { role: 'SC
 // Every name, and never the first few in the order the database happened to give them: `assess` sorts them the way the page reads them (sv, numeric
 // 7A before 10A) and then takes the first ITEM_CAP, so the card lists the first classes by name and not an arbitrary eight of them.
 const named = (rows: readonly { name: string }[]): Named => ({ count: rows.length, names: rows.map((row) => row.name) });
+
+/** Each list of pupil ids with the pupils' names, read once for all of them. */
+async function namedPupils(tx: PrismaClient, lists: readonly string[][]): Promise<NamedPupils[]> {
+  const ids = [...new Set(lists.flat())];
+  const rows = ids.length === 0 ? [] : await tx.user.findMany({ where: { id: { in: ids } }, select: { id: true, firstName: true, lastName: true } });
+  const names = new Map(rows.map((row) => [row.id, `${row.firstName} ${row.lastName}`]));
+  return lists.map((list) => ({ count: list.length, pupils: list.map((id) => ({ id, name: names.get(id) ?? '' })) }));
+}
 
 /**
  * Every fact `assess` needs, read in one transaction. Exported for the database probe, which reads the same facts from a
@@ -152,6 +170,8 @@ export async function readFacts(
       classesWithoutPost: empty,
       teachingGroups: 0,
       teachingGroupsWithoutMembers: empty,
+      pupilsWithoutHalf: { count: 0, pupils: [] },
+      pupilsOutsideParallelGroups: { count: 0, pupils: [] },
       timplanGrades: [],
       requirements: 0,
       unstaffedRequirements: 0,
@@ -208,6 +228,8 @@ export async function readFacts(
     ]);
 
   const noGrade = classes.filter((row) => row.gradeLevel === null);
+  const classGaps = await readClassGaps(tx, viewer, academicYearId);
+  const [withoutHalf, outsideGroups] = await namedPupils(tx, [pupilsWithoutHalf(classGaps), pupilsOutsideDivisions(classGaps)]);
   const coming = prepared ? await readPreparedYear(tx, viewer, academicYearId) : null;
 
   return {
@@ -222,6 +244,8 @@ export async function readFacts(
     classesWithoutPost: coming ? coming.classesWithoutPost : withoutPost,
     teachingGroups,
     teachingGroupsWithoutMembers: named(spanlessGroups),
+    pupilsWithoutHalf: withoutHalf!,
+    pupilsOutsideParallelGroups: outsideGroups!,
     timplanGrades: timplans.map((row) => ({ gradeLevel: row.gradeLevel, decided: row.localTimplan.status === 'DECIDED' })),
     requirements,
     unstaffedRequirements: unstaffed,

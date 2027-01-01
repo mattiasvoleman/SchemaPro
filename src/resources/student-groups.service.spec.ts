@@ -1882,3 +1882,137 @@ describe('StudentGroupsService — Halvklasser', () => {
     });
   });
 });
+
+// Ny elev: one pupil put in a group or taken out of it (setMember). The oracle is setMembers, the whole-list write the
+// groups page makes: over the same rows, the one must leave what the other leaves with the list plus or minus the pupil.
+describe('StudentGroupsService.setMember', () => {
+  const CLASS = 'c0000000-0000-4000-8000-000000000001';
+  const HALF_1 = 'c0000000-0000-4000-8000-000000000002';
+  const HALF_2 = 'c0000000-0000-4000-8000-000000000003';
+  const FRENCH = 'c0000000-0000-4000-8000-000000000004';
+  const [ANNA, BO, CLEO, DAN] = [1, 2, 3, 4].map((n) => `d0000000-0000-4000-8000-00000000000${n}`) as [string, string, string, string];
+  const STRANGER = 'd0000000-0000-4000-8000-000000000009';
+
+  interface Row {
+    schoolId: string;
+    studentGroupId: string;
+    studentId: string;
+  }
+  type Where = { studentGroupId: string | { in: string[] }; studentId?: string | { in: string[] } };
+  const hits = (value: string, condition: string | { in: string[] } | undefined) =>
+    condition === undefined || (typeof condition === 'string' ? condition === value : condition.in.includes(value));
+
+  /** A class of Anna, Bo and Cleo (Cleo has left), split in two halves, a French group, and Dan of another class. */
+  function school(start: readonly [string, string][]) {
+    const tx: TxMock = createTxMock();
+    const service = new StudentGroupsService(createPrismaMock(tx) as unknown as PrismaService);
+    const rows: Row[] = start.map(([studentGroupId, studentId]) => ({ schoolId: testUser().schoolId!, studentGroupId, studentId }));
+    const groups: Record<string, object> = {
+      [HALF_1]: { halfOfId: CLASS, halfOf: { id: CLASS, name: '7A', predecessorId: null, halves: [{ id: HALF_1 }, { id: HALF_2 }] } },
+      [HALF_2]: { halfOfId: CLASS, halfOf: { id: CLASS, name: '7A', predecessorId: null, halves: [{ id: HALF_1 }, { id: HALF_2 }] } },
+      [FRENCH]: { id: FRENCH, halfOfId: null, halfOf: null },
+    };
+    const people = [
+      { id: ANNA, isActive: true, home: CLASS },
+      { id: BO, isActive: true, home: CLASS },
+      { id: CLEO, isActive: false, home: CLASS },
+      { id: DAN, isActive: true, home: 'another' },
+    ];
+    tx.studentGroup.findUnique.mockImplementation(async ({ where }: { where: { id: string } }) => groups[where.id] ?? null);
+    tx.user.findMany.mockImplementation(async ({ where }: { where: { id?: { in: string[] }; studentGroupId?: { in: string[] }; isActive?: boolean } }) =>
+      people
+        .filter((person) => hits(person.id, where.id) && hits(person.home, where.studentGroupId) && (where.isActive === undefined || person.isActive === where.isActive))
+        .map(({ id }) => ({ id })),
+    );
+    tx.studentGroupMember.deleteMany.mockImplementation(async ({ where }: { where: Where }) => {
+      const kept = rows.filter((row) => !(hits(row.studentGroupId, where.studentGroupId) && hits(row.studentId, where.studentId)));
+      const count = rows.length - kept.length;
+      rows.splice(0, rows.length, ...kept);
+      return { count };
+    });
+    tx.studentGroupMember.createMany.mockImplementation(async ({ data, skipDuplicates }: { data: Row[]; skipDuplicates?: boolean }) => {
+      for (const row of data) {
+        const there = rows.some((other) => other.studentGroupId === row.studentGroupId && other.studentId === row.studentId);
+        if (there && !skipDuplicates) throw new Error('unique violation');
+        if (!there) rows.push(row);
+      }
+      return { count: data.length };
+    });
+    const table = () => rows.map((row) => `${row.studentGroupId.slice(-1)}:${row.studentId.slice(-1)}`).sort();
+    const listOf = (groupId: string) => rows.filter((row) => row.studentGroupId === groupId).map((row) => row.studentId);
+    return { tx, service, table, listOf };
+  }
+
+  const START: [string, string][] = [
+    [HALF_1, ANNA],
+    [HALF_2, CLEO],
+    [FRENCH, BO],
+    [FRENCH, DAN],
+  ];
+
+  it.each([
+    ['a teaching group, adding', FRENCH, ANNA, true],
+    ['a teaching group, adding somebody already there', FRENCH, BO, true],
+    ['a teaching group, removing', FRENCH, DAN, false],
+    ['a teaching group, removing somebody not there', FRENCH, ANNA, false],
+    ['a half, adding', HALF_1, BO, true],
+    ['a half, removing', HALF_1, ANNA, false],
+  ])('leaves what the whole-list write leaves: %s', async (_name, groupId, pupil, member) => {
+    const one = school(START);
+    await one.service.setMember(groupId, pupil, member, testUser());
+    const whole = school(START);
+    const list = whole.listOf(groupId).filter((id) => id !== pupil);
+    await whole.service.setMembers(groupId, { studentIds: member ? [...list, pupil] : list }, testUser());
+    expect(one.table()).toEqual(whole.table());
+  });
+
+  it('takes the pupil out of the other half when putting them in one, as placing the halves does', async () => {
+    const one = school(START);
+    await one.service.setMember(HALF_2, ANNA, true, testUser());
+    const placed = school(START);
+    placed.tx.studentGroup.findUnique.mockResolvedValue({ id: CLASS, name: '7A', predecessorId: null, halves: [{ id: HALF_1 }, { id: HALF_2 }] });
+    await placed.service.placeHalves(CLASS, { halves: [{ groupId: HALF_1, studentIds: [] }, { groupId: HALF_2, studentIds: [ANNA] }] }, testUser());
+    // Cleo has left: placing leaves their row, and so does this.
+    expect(one.table()).toEqual(placed.table());
+    expect(one.table()).toEqual(['3:1', '3:3', '4:2', '4:4']);
+  });
+
+  it('touches the one pupil and no other', async () => {
+    const one = school(START);
+    await one.service.setMember(FRENCH, ANNA, true, testUser());
+    expect(one.tx.studentGroupMember.deleteMany).not.toHaveBeenCalled();
+    expect(one.tx.studentGroupMember.createMany).toHaveBeenCalledWith({
+      data: [{ schoolId: testUser().schoolId, studentGroupId: FRENCH, studentId: ANNA }],
+      skipDuplicates: true,
+    });
+  });
+
+  it('refuses a pupil of another class in a half, and somebody who is not an active pupil anywhere', async () => {
+    const one = school(START);
+    await expect(one.service.setMember(HALF_1, DAN, true, testUser())).rejects.toMatchObject({ response: { code: 'PUPIL_NOT_IN_CLASS' } });
+    await expect(one.service.setMember(FRENCH, CLEO, true, testUser())).rejects.toMatchObject({ response: { code: 'STUDENTS_NOT_ACTIVE' } });
+    await expect(one.service.setMember(FRENCH, STRANGER, true, testUser())).rejects.toMatchObject({ response: { code: 'STUDENTS_NOT_ACTIVE' } });
+    expect(one.tx.studentGroupMember.createMany).not.toHaveBeenCalled();
+    expect(one.tx.studentGroupMember.deleteMany).not.toHaveBeenCalled();
+  });
+
+  it('answers a group that is not there with 404', async () => {
+    const one = school(START);
+    await expect(one.service.setMember(STRANGER, ANNA, true, testUser())).rejects.toMatchObject({ status: 404 });
+  });
+
+  it('holds the school, then the group, then the pupil, before it writes; a half with its class and halves as placing does', async () => {
+    const plain = school(START);
+    await plain.service.setMember(FRENCH, ANNA, true, testUser());
+    expect(lockStatements(plain.tx)).toEqual([
+      'SELECT pg_advisory_xact_lock_shared(hashtextextended($1, 0))',
+      'SELECT 1 FROM "StudentGroups" g WHERE g."id" = ANY($1::uuid[]) ORDER BY g."id" FOR KEY SHARE',
+    ]);
+    const half = school(START);
+    await half.service.setMember(HALF_1, BO, true, testUser());
+    expect(lockStatements(half.tx)[1]).toBe('SELECT 1 FROM "StudentGroups" g WHERE g."id" = ANY($1::uuid[]) OR g."halfOfId" = ANY($2::uuid[]) ORDER BY g."id" FOR NO KEY UPDATE');
+    for (const one of [plain, half]) {
+      expect(one.tx.$queryRaw.mock.invocationCallOrder[0]!).toBeLessThan(one.tx.studentGroupMember.createMany.mock.invocationCallOrder[0]!);
+    }
+  });
+});

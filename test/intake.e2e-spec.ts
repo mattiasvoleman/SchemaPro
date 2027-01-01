@@ -83,14 +83,16 @@ describe('/api/v1/intake (e2e)', () => {
       expect(Object.keys(area).sort()).toEqual(['area', 'found', 'gaps', 'waitsForYear']);
       expect(typeof area.found).toBe('object');
       for (const gap of area.gaps) {
-        expect(Object.keys(gap).sort()).toEqual(['code', 'count', 'items', 'level', 'more']);
+        // The two gaps about pupils also say which pupil each item is.
+        const ofPupils = gap.code === 'PUPILS_WITHOUT_HALF' || gap.code === 'PUPILS_OUTSIDE_PARALLEL_GROUPS';
+        expect(Object.keys(gap).sort()).toEqual(['code', 'count', 'items', 'level', 'more', ...(ofPupils ? ['pupilIds'] : [])]);
       }
     }
   });
 
-  it('holds no person: nothing in the answer is a name, an address or a number of a post', async () => {
+  it('holds no person where no pupil is short of a half or a group: nothing in the answer is a name, an address or a number of a post', async () => {
     harness.tx['studentGroup']!['findMany']!.mockImplementation(async (args: { where: { kind: string } }) =>
-      args.where.kind === 'CLASS' ? [{ name: 'Förberedelse', gradeLevel: null }] : [{ name: 'En74' }],
+      args.where.kind === 'CLASS' ? [{ name: 'Förberedelse', gradeLevel: null, halves: [] }] : [{ name: 'En74' }],
     );
     const response = await http().get('/api/v1/intake').set('x-test-user', asUser({})).expect(200);
     expect(JSON.stringify(response.body)).toContain('Förberedelse');

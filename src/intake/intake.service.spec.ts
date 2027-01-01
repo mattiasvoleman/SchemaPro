@@ -48,7 +48,7 @@ function setup(
       ? (stand.classes ?? [
           { name: '7A', gradeLevel: 7 },
           { name: '8A', gradeLevel: 8 },
-        ])
+        ]).map((row) => ({ halves: [], ...row }))
       : (stand.groups ?? []),
   );
   tx['studentGroup']!['count']!.mockResolvedValue(stand.groupCount ?? 1);
@@ -329,5 +329,55 @@ describe('IntakeService.read', () => {
     // Nor a percentage of a post: the employment table is counted, never selected from.
     for (const call of tx['teacherEmployment']!['count']!.mock.calls) expect(call[0].select).toBeUndefined();
     expect(tx['teacherEmployment']!['findMany']).not.toHaveBeenCalled();
+  });
+});
+
+describe('the pupils in no half and in no parallel group (Ny elev)', () => {
+  const PUPILS = [1, 2, 3].map((n) => `d0000000-0000-4000-8000-00000000000${n}`) as [string, string, string];
+
+  it('names them with their ids, by the rule the pupil page asks by, and reads them in the läslogg', async () => {
+    const { tx, service } = setup({
+      classes: [{ id: 'c7a', name: '7A', gradeLevel: 7, halves: [{ id: 'h1', name: '7A-1' }] }],
+      groups: [
+        { id: 'fr', name: 'Franska' },
+        { id: 'es', name: 'Spanska' },
+      ],
+    });
+    tx['academicYear']!['findUnique']!.mockResolvedValue({ isActive: true, predecessorId: null });
+    tx['user']!['findMany']!.mockImplementation(async (args: { where: { studentGroupId?: unknown; id?: unknown } }) =>
+      args.where.studentGroupId
+        ? PUPILS.map((id) => ({ id, studentGroupId: 'c7a' }))
+        : [
+            { id: PUPILS[0], firstName: 'Anna', lastName: 'Berg' },
+            { id: PUPILS[1], firstName: 'Bo', lastName: 'Ek' },
+            { id: PUPILS[2], firstName: 'Cleo', lastName: 'Alm' },
+          ],
+    );
+    tx['teachingRequirement']!['findMany']!.mockResolvedValue([
+      { studentGroupId: 'fr', blockId: 'b1', subjectId: 's-fr' },
+      { studentGroupId: 'es', blockId: 'b1', subjectId: 's-es' },
+    ]);
+    tx['studentGroupMember']!['findMany']!.mockResolvedValue([
+      { studentGroupId: 'fr', studentId: PUPILS[0] },
+      { studentGroupId: 'es', studentId: PUPILS[1] },
+      { studentGroupId: 'h1', studentId: PUPILS[0] },
+    ]);
+
+    const gaps = (await service.read(admin)).areas.flatMap((area) => area.gaps);
+    expect(gaps.find((gap) => gap.code === 'PUPILS_WITHOUT_HALF')).toMatchObject({ count: 2, items: ['Bo Ek', 'Cleo Alm'], pupilIds: [PUPILS[1], PUPILS[2]] });
+    expect(gaps.find((gap) => gap.code === 'PUPILS_OUTSIDE_PARALLEL_GROUPS')).toMatchObject({ count: 1, items: ['Cleo Alm'], pupilIds: [PUPILS[2]] });
+
+    const reads = (tx.$executeRaw.mock.calls as unknown[][]).map(([statement]) => (statement as { values: unknown[] }).values).filter((values) => values.length === 3);
+    expect(reads.map(([kind, , ids]) => [kind, [...(ids as string[])].sort()])).toEqual([
+      ['PEOPLE', [PUPILS[1], PUPILS[2]]],
+      ['ROSTER', [PUPILS[1], PUPILS[2]]],
+    ]);
+  });
+
+  it('reads no pupil of a school with no halves and no groups, and records nothing', async () => {
+    const { tx, service } = setup();
+    await service.read(admin);
+    expect(tx['user']!['findMany']).not.toHaveBeenCalled();
+    expect(tx.$executeRaw).not.toHaveBeenCalled();
   });
 });
