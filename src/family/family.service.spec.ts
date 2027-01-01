@@ -499,6 +499,14 @@ describe('FamilyService', () => {
       ).resolves.toEqual({ id: REPORT_ID });
     });
 
+    it('lets the school, and no guardian, remove a report that names no reporter', async () => {
+      arrangeReport({ reportedById: null });
+
+      await expect(service.removeAbsenceReport(REPORT_ID, guardianUser())).rejects.toThrow('Only the reporter may remove this report.');
+      expect(tx.absenceReport.delete).not.toHaveBeenCalled();
+      await expect(service.removeAbsenceReport(REPORT_ID, testUser())).resolves.toEqual({ id: REPORT_ID });
+    });
+
     it('forbids a non-admin who is not the reporter', async () => {
       arrangeReport();
 

@@ -4912,15 +4912,24 @@
   },
   "studentAttendance": {
     "title": "Min närvaro",
-    "subtitle": "Din närvarohistorik",
+    "subtitle": "Din närvaro under läsåret, månad för månad.",
+    "yearLabel": "Välj läsår",
+    "year": "Läsåret {year}: {from} – {to}",
+    "recordedNote": "Här räknas lektioner där en lärare har registrerat din närvaro. Lektioner utan registrering räknas inte.",
+    "lateNote": "Sena ankomster räknas inte i minuterna här. Skolan kan räkna dem.",
+    "wrongNote": "Stämmer något inte, säg till din lärare. Det skolan rättar syns här.",
     "rate": "Närvarograd",
-    "empty": "Närvaron syns här när en lärare har registrerat den på en av dina lektioner.",
-    "loadFailed": "Din närvaro kunde inte hämtas",
-    "loadFailedHint": "Ingenting i din närvaro har ändrats. Ladda om sidan om en stund.",
-    "emptyTitle": "Ingen närvaro registrerad ännu",
     "rateNone": "Ingen lektion är registrerad ännu",
     "rateDetail": "{present} av {counted} registrerade lektioner",
-    "tableCaption": "Din närvaro per lektion: dag, tid, ämne och status"
+    "month": "Du var med på {attended} av {lessons, plural, one {# registrerad lektion} other {# registrerade lektioner}}.",
+    "emptyTitle": "Ingen närvaro registrerad",
+    "empty": "Närvaron syns här när en lärare har registrerat den på en av dina lektioner.",
+    "noYearTitle": "Inget läsår att visa",
+    "noYear": "Din närvaro visas när skolans läsår har börjat.",
+    "loadFailed": "Din närvaro kunde inte hämtas",
+    "loadFailedHint": "Ingenting i din närvaro har ändrats.",
+    "refreshFailed": "Din närvaro kunde inte hämtas igen. Det här är det som hämtades senast.",
+    "retry": "Försök igen"
   },
   "guardian": {
     "otherSchoolsTitle": "Barn på andra skolor",
@@ -9896,6 +9905,14 @@
     "CHECKLISTS": "Instruktionsbevis och samtycken för elever som slutade före {date} är gallrade enligt skolans beslut.",
     "EXTERNAL_BOOKINGS": "Externa bokningar som slutade före {date} är gallrade enligt skolans beslut."
   },
+  "pupilAbsence": {
+    "deleteNamed": "Ta bort anmälan, {date}",
+    "deleteTitle": "Ta bort anmälan, {date}?",
+    "deleteBody": "Skolan och dina lärare ser inte längre anmälan. Är du ändå borta den dagen behöver du anmäla igen.",
+    "loadFailed": "Frånvaroanmälan kunde inte hämtas",
+    "leaveLoadFailed": "Ledighetsansökan kunde inte hämtas",
+    "loadFailedHint": "Ladda om sidan om en stund."
+  },
   "pupilLeave": {
     "body": "Rektor beslutar, eller din mentor när rektor har delegerat beslut om kortare ledighet. Du är myndig och ansöker själv: dina vårdnadshavare tillfrågas inte och ser inte din ledighet.",
     "notOfAge": "Skolan har inte dig som myndig. Fråga skolan."
@@ -9918,6 +9935,7 @@
     "decidedOn": "Beslutsdatum",
     "requestedOn": "Ansökan inkom",
     "requestedBy": "Ansökt av",
+    "requesterRemoved": "En person som är borttagen",
     "note": "Beslutskommentar",
     "reason": "Ansökans anledning",
     "printedFrom": "Utskrivet {date} ur Rastra Schema.",
@@ -9940,6 +9958,9 @@
     "yearSoFar": "Läsåret {year}: {days, plural, =0 {ingen ledighet beviljad} one {# skoldag beviljad} other {# skoldagar beviljade}}{requests, plural, =0 {} one { i # ansökan} other { i # ansökningar}}{pending, plural, =0 {} one {, # ansökan till väntar} other {, # ansökningar till väntar}}",
     "decisionNote": "Kommentar: {note}",
     "requestedBy": "Ansökt av {name}",
+    "requestedByRemoved": "Ansökt av en person som är borttagen",
+    "nobodyTold": "Den som ansökte är borttagen, så ingen får besked i Rastra. Meddela hemmet.",
+    "rejectBodyNobodyTold": "Den som ansökte är borttagen, så ingen får besked i Rastra. Meddela hemmet. Ett beslut kan inte ändras efteråt.",
     "delegationTitle": "Mentorn beslutar om ledighet på högst {count, plural, one {# skoldag} other {# skoldagar}}",
     "delegationBody": "Rektor har delegerat beslut om kortare ledighet till elevens mentor. Längre ansökningar, och en elev utan mentor de dagarna, beslutar rektor.",
     "delegationNoneTitle": "Rektor beslutar om all ledighet",
@@ -11893,6 +11914,28 @@
       "noAlarm": "Inget larm pågår",
       "noAlarmBody": "När skolan startar ett larm visas dina grupper här, och du får en notis.",
       "managementView": "Ledningens vy"
+    }
+  },
+  "schoolContact": {
+    "title": "Skolans telefon och e-post",
+    "description": "Elever och vårdnadshavare ser uppgifterna längst ner på sina sidor. Skriv skolans egna uppgifter, inte en persons. Ett tomt fält visas inte.",
+    "absencePhone": "Telefon för frånvaroanmälan",
+    "absencePhoneHint": "Lämna tomt om ni inte tar emot frånvaro per telefon.",
+    "phone": "Expeditionens telefon",
+    "email": "Skolans e-post",
+    "wrongPhone": "Skriv ett telefonnummer, till exempel 08-123 45 67.",
+    "wrongEmail": "Skriv en e-postadress, till exempel namn@skola.se.",
+    "save": "Spara kontaktuppgifterna",
+    "saved": "Kontaktuppgifterna är sparade.",
+    "readOnly": "Du kan läsa uppgifterna men inte ändra dem.",
+    "loadFailed": "Kontaktuppgifterna gick inte att hämta.",
+    "loadFailedHint": "Ladda om sidan och försök igen.",
+    "line": {
+      "title": "Kontakta skolan",
+      "absence": "Anmäl frånvaro på telefon:",
+      "office": "Expeditionen:",
+      "phone": "Skolans telefon, också för att anmäla frånvaro:",
+      "email": "Skolans e-post:"
     }
   },
   "schoolDay": {

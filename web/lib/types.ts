@@ -738,19 +738,6 @@ export interface CalendarLessonRow {
   note: string | null;
 }
 
-/** One of the signed-in pupil's own marks (GET /api/v1/attendance/mine). */
-export interface OwnAttendanceRecord {
-  status: AttendanceRecordRow["status"];
-  /** HH:MM on the school's clock. Null where the pupil no longer reads the lesson: one of a class or a teaching group they have left. */
-  lesson: { date: string; start: string; end: string; subject: string } | null;
-}
-
-/** The pupil's own attendance: how far the school has purged it, and the latest marks. */
-export interface OwnAttendance {
-  purgedBefore: string | null;
-  records: OwnAttendanceRecord[];
-}
-
 export interface AttendanceRecordRow {
   id: string;
   calendarLessonId: string;
@@ -769,7 +756,8 @@ export interface GuardianLink {
 export interface AbsenceReport {
   id: string;
   studentId: string;
-  reportedById: string;
+  /** Null on a report that names no reporter. */
+  reportedById: string | null;
   date: string;
   startTime: string | null;
   endTime: string | null;
@@ -783,7 +771,8 @@ export interface AbsenceReport {
 export interface LeaveRequest {
   id: string;
   studentId: string;
-  requestedById: string;
+  /** Null on a request that names no requester. */
+  requestedById: string | null;
   startDate: string;
   endDate: string;
   reason: string;

@@ -4,6 +4,7 @@ import { Page } from "@/components/layout/page";
 import { PageHeader } from "@/components/layout/page-header";
 import { SchoolDayBody } from "@/components/school-day/school-day-view";
 import { useSchoolDayText } from "@/components/school-day/use-school-day-text";
+import { ContactCard } from "./contact-card";
 import { MoveNoticeCard } from "./move-notice-card";
 import { SettingsCard } from "./settings-card";
 
@@ -14,8 +15,9 @@ import { SettingsCard } from "./settings-card";
  *
  * Every administrator opens it, whatever the profile: the page writes nothing
  * of an area's (PAGE_GATES: no gate), so the läsare (Läsbehörighet) reads it
- * like the rest. The one write is the school's decision about its teachers'
- * share, a card at the bottom that only a decider can save. What the day
+ * like the rest. The writes are cards at the bottom: the school's decisions
+ * about its teachers' share and the notice of a move, which only a decider can
+ * save, and its telephone and e-mail, which Drift can. What the day
  * contains is the calendar's own (src/school-day/school-day.service.ts), so it
  * agrees with /admin/lessons and the Vikarietavla.
  */
@@ -27,6 +29,7 @@ export default function SchoolDayPage() {
       <SchoolDayBody />
       <SettingsCard />
       <MoveNoticeCard />
+      <ContactCard />
     </Page>
   );
 }

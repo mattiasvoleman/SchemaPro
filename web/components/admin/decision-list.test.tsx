@@ -116,4 +116,20 @@ describe("DecisionList", () => {
     expect(other).toBeEnabled();
     expect(other).not.toHaveAccessibleDescription();
   });
+
+  it("says a row's warning above its buttons and reads it with both, stopping neither", async () => {
+    const user = userEvent.setup();
+    const onDecide = renderList({
+      requests: [
+        { ...request("r-1", "Sal 12"), warning: "Meddela själv" },
+        { ...request("r-2", "Musiksalen"), blocked: "Väntar på samtycke", warning: "Meddela själv" },
+      ],
+    });
+    expect(screen.getAllByText("Meddela själv")).toHaveLength(2);
+    expect(screen.getByRole("button", { name: "Godkänn Sal 12" })).toHaveAccessibleDescription("Meddela själv");
+    expect(screen.getByRole("button", { name: "Avslå Sal 12" })).toHaveAccessibleDescription("Meddela själv");
+    expect(screen.getByRole("button", { name: "Godkänn Musiksalen" })).toHaveAccessibleDescription("Väntar på samtycke Meddela själv");
+    await user.click(screen.getByRole("button", { name: "Godkänn Sal 12" }));
+    expect(onDecide).toHaveBeenCalledWith("r-1", "APPROVED", undefined);
+  });
 });
