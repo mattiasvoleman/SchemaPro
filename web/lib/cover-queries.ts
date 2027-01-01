@@ -23,6 +23,9 @@ import type {
   PassDecisionInput,
   PoolWindow,
   PoolWindowInput,
+  SubstituteApplyInput,
+  SubstitutePreview,
+  SubstitutePreviewInput,
 } from "@/lib/cover-types";
 import type { StaffingWarning } from "@/lib/types";
 
@@ -298,6 +301,35 @@ export function usePassActions() {
   /** The board read again: a pass the gateway says is no longer the board's. */
   const refresh = () => invalidate([ALL_COVER, ["supervisionWeek"]]);
   return { decide, undo, refresh };
+}
+
+/**
+ * "Vikarie till markerade": the preview writes nothing (it is a POST because of what it carries), and is asked again for each change of the
+ * substitute or the ticks; the write sends its basis back and is refused as COVER_PROPOSAL_STALE or COVER_NEW_WARNING when something moved.
+ */
+export function useSubstitutePreview(input: SubstitutePreviewInput | null) {
+  return useQuery({
+    // Not under a key a cover write invalidates: the write closes the dialog, and it asks anew when it opens.
+    queryKey: ["coverSubstitutePreview", input],
+    enabled: input !== null,
+    retry: false,
+    staleTime: 0,
+    gcTime: 0,
+    // Counted again per tick: the last answer for the same substitute stays on screen meanwhile, never another's.
+    placeholderData: (previous, previousQuery) =>
+      (previousQuery?.queryKey[1] as SubstitutePreviewInput | null | undefined)?.substituteId === input?.substituteId ? previous : undefined,
+    queryFn: () => api.post<SubstitutePreview>("/api/v1/cover/bulk/substitute/preview", input),
+  });
+}
+
+export function useSubstituteApply() {
+  const invalidate = useInvalidate();
+  const warn = useCoverAnswerWarnings();
+  return useMutation({
+    mutationFn: (input: SubstituteApplyInput) => api.post<ApplyDayAnswer>("/api/v1/cover/bulk/substitute", input),
+    onSuccess: warn,
+    onSettled: () => invalidate(),
+  });
 }
 
 /**

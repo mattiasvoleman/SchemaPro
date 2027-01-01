@@ -259,6 +259,55 @@ export interface BulkInput {
   items: { lessonId: string; absenceId: string; expected: CoverStatus }[];
 }
 
+/** Vikarie till markerade (cover-substitute.service.ts): at most so many rows at a time (the gateway's SUBSTITUTE_ROWS_MAX). */
+export const SUBSTITUTE_ROWS_MAX = 60;
+
+export interface SubstituteCandidate {
+  userId: string;
+  kind: CoverPersonKind;
+  rows: number;
+  clean: number;
+  counter: { weekLessons: number; termLessons: number };
+}
+
+export interface SubstituteRow {
+  lessonId: string;
+  absenceId: string;
+  take: boolean;
+  verdict: "OK" | "WARNING" | "REFUSED" | "DECIDED" | "FOLLOWS";
+  warnings: { code: string; params?: Record<string, string | number> | null; message?: string }[];
+  /** The warnings with their values as one string; the write sends it back for a ticked row. */
+  fingerprint: string;
+  /** FOLLOWS: the absence of the row of the same lesson this one goes with. */
+  follows: string | null;
+  refusal: { code: string } | null;
+  current: {
+    status: CoverStatus;
+    decision: CoverDecisionKind | null;
+    substituteId: string | null;
+    stale: boolean;
+    asked: number;
+  } | null;
+}
+
+export interface SubstitutePreview {
+  basis: string;
+  rows: SubstituteRow[] | null;
+  candidates: SubstituteCandidate[] | null;
+  outOfReach: number;
+}
+
+export interface SubstitutePreviewInput {
+  substituteId?: string;
+  items: { lessonId: string; absenceId: string; take?: boolean; approved?: string[] }[];
+}
+
+export interface SubstituteApplyInput {
+  substituteId: string;
+  basis: string;
+  items: { lessonId: string; absenceId: string; take: boolean; fingerprint: string }[];
+}
+
 /** cover-reports.service.ts CounterView. */
 export interface CounterRow {
   userId: string;

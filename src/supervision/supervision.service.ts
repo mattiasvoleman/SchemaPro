@@ -209,7 +209,7 @@ type ShiftRow = Pick<
   'id' | 'academicYearId' | 'areaId' | 'userId' | 'dayOfWeek' | 'startTime' | 'endTime' | 'validFrom' | 'validTo' | 'note'
 >;
 
-function shiftView(
+export function shiftView(
   row: ShiftRow,
   inactiveFrom: string | null,
   lessons: readonly ClashLesson[],
@@ -261,7 +261,7 @@ function assertSpan(min: number | null, max: number | null): void {
 }
 
 /** Whole minutes of one day, start before end: the pass's time as the table holds it. */
-function assertWindow(startTime: string, endTime: string): void {
+export function assertWindow(startTime: string, endTime: string): void {
   for (const [field, value] of [
     ['startTime', startTime],
     ['endTime', endTime],
@@ -281,7 +281,7 @@ function assertWindow(startTime: string, endTime: string): void {
 }
 
 /** Från not after Till, and both inside the läsår (null bounds are the year's). */
-function assertDates(year: YearBounds | null, validFrom: Date | null, validTo: Date | null): void {
+export function assertDates(year: YearBounds | null, validFrom: Date | null, validTo: Date | null): void {
   if (validFrom && validTo && validTo < validFrom) {
     throw new BadRequestException({ message: `validTo: Till (${asDay(validTo)}) ligger före Från (${asDay(validFrom)}).`, code: VALID_TO_BEFORE_FROM, params: { to: asDay(validTo), from: asDay(validFrom) } });
   }
@@ -313,7 +313,7 @@ const isoWeekday = (value: Date) => (value.getUTCDay() === 0 ? 7 : value.getUTCD
  * Monday pass from Tuesday 8 June in a year that ends Friday 11 June never
  * runs, and is refused rather than charged a week.
  */
-function datesOnTheWeekday(
+export function datesOnTheWeekday(
   year: YearBounds,
   validFrom: Date | null,
   validTo: Date | null,
@@ -347,7 +347,7 @@ function sameWeek(stored: Date | null, from: number, to: number, year: YearBound
 }
 
 /** A pass write's errors: the EXCLUDE constraint as the clash the check answers, the rest as every write maps it. */
-function rethrowShiftError(error: unknown): never {
+export function rethrowShiftError(error: unknown): never {
   if (error instanceof Prisma.PrismaClientKnownRequestError) {
     const cause = (error.meta as { driverAdapterError?: { cause?: { originalCode?: unknown; originalMessage?: unknown } } } | undefined)
       ?.driverAdapterError?.cause;
@@ -414,6 +414,156 @@ async function refuseCoversLeftBehind(
       params: { count: behind.length, date: behind[0]! },
     });
   }
+}
+
+/**
+ * The schedule as the rota page reads it: the areas, this läsår's passes and
+ * where a break is short of guards. One statement order for both readers, the
+ * page and the proposal of who could fill the gaps (G4).
+ */
+export async function readRotaSchedule(tx: PrismaClient, schoolId: string, academicYearId: string) {
+  const yearRow = await tx.academicYear.findUnique({
+    where: { id: academicYearId },
+    select: { startDate: true, endDate: true, gradeNumbering: true },
+  });
+  if (!yearRow) throw new NotFoundException({ message: 'Läsåret finns inte.', code: SUPERVISION_YEAR_NOT_FOUND });
+  const year = { startDate: asDay(yearRow.startDate), endDate: asDay(yearRow.endDate) };
+  const rows = await tx.$queryRaw<RotaRow[]>`
+    SELECT a."id" AS "areaId", a."name", a."siteId", a."minGradeLevel", a."maxGradeLevel",
+           a."duringRasts", a."duringLunch", a."guardsNeeded", a."countsAsTeaching",
+           coalesce(c."shiftCount", 0) AS "shiftCount",
+           s."id" AS "shiftId", s."userId", s."dayOfWeek", s."startTime", s."endTime",
+           s."validFrom", s."validTo", s."note",
+           CASE WHEN u."isActive" THEN NULL
+                ELSE (u."deactivatedAt" AT TIME ZONE sc."timezone")::date END AS "inactiveFrom"
+    FROM "SupervisionAreas" a
+    JOIN "Schools" sc ON sc."id" = a."schoolId"
+    -- Every läsår's passes per area, counted once: what a delete takes with it.
+    LEFT JOIN (
+      SELECT "areaId", count(*)::int AS "shiftCount"
+      FROM "SupervisionShifts"
+      WHERE "schoolId" = ${schoolId}::uuid
+      GROUP BY "areaId"
+    ) c ON c."areaId" = a."id"
+    LEFT JOIN "SupervisionShifts" s
+      ON s."areaId" = a."id" AND s."schoolId" = a."schoolId" AND s."academicYearId" = ${academicYearId}::uuid
+    LEFT JOIN "Users" u ON u."id" = s."userId" AND u."schoolId" = s."schoolId"
+    WHERE a."schoolId" = ${schoolId}::uuid
+    ORDER BY s."dayOfWeek", s."startTime", s."id"
+  `;
+  const areaById = new Map<string, SupervisionAreaView>();
+  const shifts: (ShiftRow & { inactiveFrom: string | null })[] = [];
+  for (const row of rows) {
+    if (!areaById.has(row.areaId)) {
+      areaById.set(row.areaId, {
+        id: row.areaId,
+        name: row.name,
+        siteId: row.siteId,
+        minGradeLevel: row.minGradeLevel,
+        maxGradeLevel: row.maxGradeLevel,
+        duringRasts: row.duringRasts,
+        duringLunch: row.duringLunch,
+        guardsNeeded: row.guardsNeeded,
+        countsAsTeaching: row.countsAsTeaching,
+        shiftCount: Number(row.shiftCount),
+      });
+    }
+    if (row.shiftId !== null) {
+      shifts.push({
+        id: row.shiftId,
+        academicYearId,
+        areaId: row.areaId,
+        userId: row.userId!,
+        dayOfWeek: row.dayOfWeek!,
+        startTime: row.startTime!,
+        endTime: row.endTime!,
+        validFrom: row.validFrom,
+        validTo: row.validTo,
+        note: row.note,
+        inactiveFrom: row.inactiveFrom ? asDay(row.inactiveFrom) : null,
+      });
+    }
+  }
+  const rasts = await tx.rast.findMany({
+    where: { schoolId },
+    select: { name: true, minGradeLevel: true, maxGradeLevel: true, dayOfWeek: true, startTime: true, endTime: true },
+  });
+  const lunch = await tx.lunchSetting.findUnique({
+    where: { schoolId },
+    select: { lunchEnabled: true, lunchStartTime: true, lunchEndTime: true, lunchMinutes: true },
+  });
+  // Sittings matter only where the school eats at all.
+  const servings = lunch?.lunchEnabled
+    ? await tx.lunchServing.findMany({
+        where: { schoolId },
+        select: { minGradeLevel: true, maxGradeLevel: true, dayOfWeek: true, startTime: true, endTime: true },
+      })
+    : [];
+  // Areas, rasts and sittings are school-wide spans in NIOARIG
+  // (grade-numbering.ts); a tioårig läsår's classes and lov, stated in the
+  // year's own numbering, are read in it before they meet them.
+  const numbering: GradeNumbering = yearRow.gradeNumbering ?? 'NIOARIG';
+  const closures = (
+    await tx.schoolBreak.findMany({
+      where: { academicYearId },
+      select: { startDate: true, endDate: true, minGradeLevel: true, maxGradeLevel: true },
+    })
+  ).map((row) => {
+    const span =
+      row.minGradeLevel === null || row.maxGradeLevel === null
+        ? null
+        : toNioarigSpan({ min: row.minGradeLevel, max: row.maxGradeLevel }, numbering);
+    return {
+      startDate: asDay(row.startDate),
+      endDate: asDay(row.endDate),
+      minGradeLevel: span?.min ?? row.minGradeLevel,
+      maxGradeLevel: span?.max ?? row.maxGradeLevel,
+    };
+  });
+  const grades = await tx.studentGroup.findMany({
+    where: { academicYearId, gradeLevel: { not: null } },
+    select: { gradeLevel: true },
+    distinct: ['gradeLevel'],
+  });
+  const coverage = supervisionCoverage({
+    year,
+    closures,
+    areas: [...areaById.values()].map((area) => ({
+      id: area.id,
+      minGradeLevel: area.minGradeLevel,
+      maxGradeLevel: area.maxGradeLevel,
+      duringRasts: area.duringRasts,
+      duringLunch: area.duringLunch,
+      guardsNeeded: area.guardsNeeded,
+    })),
+    rasts,
+    servings: servings.map((row) => ({
+      minGradeLevel: row.minGradeLevel,
+      maxGradeLevel: row.maxGradeLevel,
+      dayOfWeek: row.dayOfWeek,
+      start: minutesOfTime(row.startTime),
+      end: minutesOfTime(row.endTime),
+    })),
+    lunch: lunch?.lunchEnabled ? { start: minutesOfTime(lunch.lunchStartTime), end: minutesOfTime(lunch.lunchEndTime) } : null,
+    grades: [
+      ...new Set(
+        grades.map((row) => toNioarig(row.gradeLevel, numbering)).filter((grade): grade is number => grade !== null),
+      ),
+    ],
+    shifts: shifts.map((row) => ({
+      id: row.id,
+      areaId: row.areaId,
+      dayOfWeek: row.dayOfWeek,
+      start: minutesOfTime(row.startTime),
+      end: minutesOfTime(row.endTime),
+      validFrom: dayOrNull(row.validFrom),
+      validTo: dayOrNull(row.validTo),
+      // A deactivated teacher's pass stays on the schedule and watches
+      // until the day before they were deactivated.
+      ...(row.inactiveFrom ? { inactiveFrom: row.inactiveFrom } : {}),
+    })),
+  });
+  return { year, areas: [...areaById.values()], areaById, shifts, lunch, closures, coverage };
 }
 
 /** One writer of a läsår's schedule at a time, for the count against MAX_SHIFTS_PER_YEAR. */
@@ -1070,154 +1220,13 @@ export class SupervisionService {
   async rota(academicYearId: string, user: AuthenticatedUser): Promise<SupervisionRota> {
     const schoolId = requireSchoolId(user);
     return this.prisma.withRls(user, async (tx) => {
-      const yearRow = await tx.academicYear.findUnique({
-        where: { id: academicYearId },
-        select: { startDate: true, endDate: true, gradeNumbering: true },
-      });
-      if (!yearRow) throw new NotFoundException({ message: 'Läsåret finns inte.', code: SUPERVISION_YEAR_NOT_FOUND });
-      const year = { startDate: asDay(yearRow.startDate), endDate: asDay(yearRow.endDate) };
-      const rows = await tx.$queryRaw<RotaRow[]>`
-        SELECT a."id" AS "areaId", a."name", a."siteId", a."minGradeLevel", a."maxGradeLevel",
-               a."duringRasts", a."duringLunch", a."guardsNeeded", a."countsAsTeaching",
-               coalesce(c."shiftCount", 0) AS "shiftCount",
-               s."id" AS "shiftId", s."userId", s."dayOfWeek", s."startTime", s."endTime",
-               s."validFrom", s."validTo", s."note",
-               CASE WHEN u."isActive" THEN NULL
-                    ELSE (u."deactivatedAt" AT TIME ZONE sc."timezone")::date END AS "inactiveFrom"
-        FROM "SupervisionAreas" a
-        JOIN "Schools" sc ON sc."id" = a."schoolId"
-        -- Every läsår's passes per area, counted once: what a delete takes with it.
-        LEFT JOIN (
-          SELECT "areaId", count(*)::int AS "shiftCount"
-          FROM "SupervisionShifts"
-          WHERE "schoolId" = ${schoolId}::uuid
-          GROUP BY "areaId"
-        ) c ON c."areaId" = a."id"
-        LEFT JOIN "SupervisionShifts" s
-          ON s."areaId" = a."id" AND s."schoolId" = a."schoolId" AND s."academicYearId" = ${academicYearId}::uuid
-        LEFT JOIN "Users" u ON u."id" = s."userId" AND u."schoolId" = s."schoolId"
-        WHERE a."schoolId" = ${schoolId}::uuid
-        ORDER BY s."dayOfWeek", s."startTime", s."id"
-      `;
-      const areaById = new Map<string, SupervisionAreaView>();
-      const shifts: (ShiftRow & { inactiveFrom: string | null })[] = [];
-      for (const row of rows) {
-        if (!areaById.has(row.areaId)) {
-          areaById.set(row.areaId, {
-            id: row.areaId,
-            name: row.name,
-            siteId: row.siteId,
-            minGradeLevel: row.minGradeLevel,
-            maxGradeLevel: row.maxGradeLevel,
-            duringRasts: row.duringRasts,
-            duringLunch: row.duringLunch,
-            guardsNeeded: row.guardsNeeded,
-            countsAsTeaching: row.countsAsTeaching,
-            shiftCount: Number(row.shiftCount),
-          });
-        }
-        if (row.shiftId !== null) {
-          shifts.push({
-            id: row.shiftId,
-            academicYearId,
-            areaId: row.areaId,
-            userId: row.userId!,
-            dayOfWeek: row.dayOfWeek!,
-            startTime: row.startTime!,
-            endTime: row.endTime!,
-            validFrom: row.validFrom,
-            validTo: row.validTo,
-            note: row.note,
-            inactiveFrom: row.inactiveFrom ? asDay(row.inactiveFrom) : null,
-          });
-        }
-      }
-      const areas = [...areaById.values()];
-      const rasts = await tx.rast.findMany({
-        where: { schoolId },
-        select: { name: true, minGradeLevel: true, maxGradeLevel: true, dayOfWeek: true, startTime: true, endTime: true },
-      });
-      const lunch = await tx.lunchSetting.findUnique({
-        where: { schoolId },
-        select: { lunchEnabled: true, lunchStartTime: true, lunchEndTime: true },
-      });
-      // Sittings matter only where the school eats at all.
-      const servings = lunch?.lunchEnabled
-        ? await tx.lunchServing.findMany({
-            where: { schoolId },
-            select: { minGradeLevel: true, maxGradeLevel: true, dayOfWeek: true, startTime: true, endTime: true },
-          })
-        : [];
-      // Areas, rasts and sittings are school-wide spans in NIOARIG
-      // (grade-numbering.ts); a tioårig läsår's classes and lov, stated in the
-      // year's own numbering, are read in it before they meet them.
-      const numbering: GradeNumbering = yearRow.gradeNumbering ?? 'NIOARIG';
-      const closures = (
-        await tx.schoolBreak.findMany({
-          where: { academicYearId },
-          select: { startDate: true, endDate: true, minGradeLevel: true, maxGradeLevel: true },
-        })
-      ).map((row) => {
-        const span =
-          row.minGradeLevel === null || row.maxGradeLevel === null
-            ? null
-            : toNioarigSpan({ min: row.minGradeLevel, max: row.maxGradeLevel }, numbering);
-        return {
-          startDate: asDay(row.startDate),
-          endDate: asDay(row.endDate),
-          minGradeLevel: span?.min ?? row.minGradeLevel,
-          maxGradeLevel: span?.max ?? row.maxGradeLevel,
-        };
-      });
-      const grades = await tx.studentGroup.findMany({
-        where: { academicYearId, gradeLevel: { not: null } },
-        select: { gradeLevel: true },
-        distinct: ['gradeLevel'],
-      });
+      const { year, areas, areaById, shifts, closures, coverage } = await readRotaSchedule(tx, schoolId, academicYearId);
       const lessons = await this.lessonsOf(tx, academicYearId, shifts);
       const duties = await tx.teacherDuty.findMany({
         where: { academicYearId, kind: 'RASTVAKT' },
         select: { userId: true, kind: true, minutesPerWeek: true, countsAsTeaching: true, validFrom: true, validTo: true },
       });
 
-      const coverage = supervisionCoverage({
-        year,
-        closures,
-        areas: areas.map((area) => ({
-          id: area.id,
-          minGradeLevel: area.minGradeLevel,
-          maxGradeLevel: area.maxGradeLevel,
-          duringRasts: area.duringRasts,
-          duringLunch: area.duringLunch,
-          guardsNeeded: area.guardsNeeded,
-        })),
-        rasts,
-        servings: servings.map((row) => ({
-          minGradeLevel: row.minGradeLevel,
-          maxGradeLevel: row.maxGradeLevel,
-          dayOfWeek: row.dayOfWeek,
-          start: minutesOfTime(row.startTime),
-          end: minutesOfTime(row.endTime),
-        })),
-        lunch: lunch?.lunchEnabled ? { start: minutesOfTime(lunch.lunchStartTime), end: minutesOfTime(lunch.lunchEndTime) } : null,
-        grades: [
-          ...new Set(
-            grades.map((row) => toNioarig(row.gradeLevel, numbering)).filter((grade): grade is number => grade !== null),
-          ),
-        ],
-        shifts: shifts.map((row) => ({
-          id: row.id,
-          areaId: row.areaId,
-          dayOfWeek: row.dayOfWeek,
-          start: minutesOfTime(row.startTime),
-          end: minutesOfTime(row.endTime),
-          validFrom: dayOrNull(row.validFrom),
-          validTo: dayOrNull(row.validTo),
-          // A deactivated teacher's pass stays on the schedule and watches
-          // until the day before they were deactivated.
-          ...(row.inactiveFrom ? { inactiveFrom: row.inactiveFrom } : {}),
-        })),
-      });
       // Charged as the load charges them: a deactivated teacher's until the day before.
       const loadShifts = shifts
         .map((row) =>

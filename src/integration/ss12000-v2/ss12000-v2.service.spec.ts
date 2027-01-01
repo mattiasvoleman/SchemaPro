@@ -528,6 +528,29 @@ describe('review findings (2026-10-11)', () => {
     const p2 = await service.getPerson(caller(), W.p2, {});
     expect(p2['enrolments']).toEqual([expect.objectContaining({ startDate: '2026-08-17' })]);
   });
+
+  // Intaget (users/placement.ts): a newcomer placed in next year's class before the shift. The activation writes nothing
+  // about them, so nothing of the Person may wait for it: a consumer reading by meta.modified.after would not get it.
+  it('a pupil placed in next year’s class has a dated enrolment from the day they are placed, and the same one after the activation', async () => {
+    const { world, service } = setup();
+    const newcomer = '20000000-0000-4000-8000-000000000099';
+    world.users.push({ ...world.users.find((user) => user['id'] === W.p4)!, id: newcomer, firstName: 'Nova', email: 'nova@elev.ekskolan.se', studentGroupId: W.c8aFuture });
+    world.enrollments.push({
+      schoolId: W.school, studentId: newcomer, academicYearId: W.futureYear, studentGroupId: W.c8aFuture, gradeLevel: 8, validFrom: new Date('2027-08-16T00:00:00Z'), validTo: null,
+    });
+    world.yearTimplans.push({ schoolId: W.school, academicYearId: W.futureYear, gradeLevel: 8, localTimplanId: W.plan });
+
+    const before = await service.getPerson(caller(), newcomer, {});
+    expect(before['enrolments']).toEqual([expect.objectContaining({ schoolYear: 8, startDate: '2027-08-16' })]);
+    // The future year's classes are not given out before it is the active one.
+    await expect(service.getGroup(caller(), W.c8aFuture, {})).rejects.toMatchObject({ status: 404 });
+
+    for (const year of world.years) year['isActive'] = year['id'] === W.futureYear;
+    const after = await service.getPerson(caller(), newcomer, {});
+    expect(after['enrolments']).toEqual(before['enrolments']);
+    const group = await service.getGroup(caller(), W.c8aFuture, {});
+    expect(group['groupMemberships']).toEqual([expect.objectContaining({ person: { id: newcomer }, startDate: '2027-08-16' })]);
+  });
 });
 
 describe('activities', () => {

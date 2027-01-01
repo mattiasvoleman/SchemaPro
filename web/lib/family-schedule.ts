@@ -57,6 +57,8 @@ export interface FamilyRast extends FamilyMeal {
 
 export interface FamilySchedule {
   student: { id: string; firstName: string };
+  /** The class a pupil is placed in before they start in it (next year's intake), and its first day. Absent from an older gateway. */
+  upcomingClass?: { name: string; from: string } | null;
   week: { from: string; to: string; isoWeek: string };
   /** The school's today. */
   today: string;
@@ -109,6 +111,11 @@ export function mondayOf(date: string): string {
  * by start, then lesson before rast before lunch, so a lesson ending as the
  * break starts reads in order. HH:MM strings sort as times.
  */
+/** "16 augusti 2027": a school day with its year, for a day that may be a long way off. */
+export function dayWithYear(date: string, locale: string): string {
+  return new Intl.DateTimeFormat(locale, { day: "numeric", month: "long", year: "numeric", timeZone: "UTC" }).format(new Date(`${date}T00:00:00Z`));
+}
+
 export function familyDays(schedule: FamilySchedule): FamilyDay[] {
   const byDate = new Map<string, FamilyEntry[]>();
   const push = (date: string, entry: FamilyEntry) => {

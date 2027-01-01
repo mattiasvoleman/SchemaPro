@@ -152,7 +152,7 @@ import { Button } from "@/components/ui/button";
 import { DateField } from "@/components/ui/date-field";
 import { Input } from "@/components/ui/input";
 import { filterByQuery } from "@/lib/search";
-import { homeClassOptions } from "@/lib/year-scope";
+import { groupLabel, homeClassOptions, laterYearIds, nextYearOf } from "@/lib/year-scope";
 import {
   taughtGroupsOf,
   teachingGroupsOf,
@@ -634,9 +634,14 @@ export default function PeoplePage() {
   const subjectName = (id: string) =>
     subjects?.find((subject) => subject.id === id)?.name ?? "—";
 
-  /** Class name for export: blank rather than an em dash when there is none. */
-  const exportClassName = (id: string | null) =>
-    id ? (groups?.find((group) => group.id === id)?.name ?? "") : "";
+  /**
+   * Class name for export: blank rather than an em dash when there is none, and for a class of a later läsår. The file names no
+   * year and is read back into the active one, where next year's 7A would be this year's.
+   */
+  const exportClassName = (id: string | null) => {
+    const group = id ? groups?.find((candidate) => candidate.id === id) : undefined;
+    return group && !laterYearIds(years, activeYearId).has(group.academicYearId) ? group.name : "";
+  };
 
   /**
    * A file of people without those the school has marked as having a
@@ -653,8 +658,12 @@ export default function PeoplePage() {
           return null;
         });
 
-  const groupName = (id: string | null) =>
-    id ? (groups?.find((group) => group.id === id)?.name ?? "—") : "—";
+  // A class of a later läsår is said with its year: next year's 7A is not this year's.
+  const groupName = (id: string | null) => {
+    const group = id ? groups?.find((candidate) => candidate.id === id) : undefined;
+    if (!group) return "—";
+    return laterYearIds(years, activeYearId).has(group.academicYearId) ? groupLabel(group, years, activeYearId) : group.name;
+  };
   const [dialogOpen, setDialogOpen] = useState(false);
   const [importOpen, setImportOpen] = useState(false);
   const [editing, setEditing] = useState<Person | null>(null);
@@ -673,6 +682,9 @@ export default function PeoplePage() {
     [groups, years, activeYearId, editing],
   );
   const [form, setForm] = useState<PersonForm>(EMPTY_FORM);
+  // A class of the following year is a start date to come: the form says it, and who sees the class before then.
+  const followingYear = nextYearOf(years, activeYearId);
+  const chosenNextYear = groups?.find((group) => group.id === form.studentGroupId)?.academicYearId === followingYear?.id ? followingYear : undefined;
   const [sendInvitation, setSendInvitation] = useState(false);
   const invitations = useInvitations();
 
@@ -1524,7 +1536,11 @@ export default function PeoplePage() {
               </Suspense>
             ) : null}
             {form.role === "STUDENT" ? (
-              <FormField id="person-class" label={t("class")}>
+              <FormField
+                id="person-class"
+                label={t("class")}
+                hint={chosenNextYear ? t("nextYearClass", { year: chosenNextYear.name }) : undefined}
+              >
                 {(control) => (
                   <Select
                     value={form.studentGroupId}

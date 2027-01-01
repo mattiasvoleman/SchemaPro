@@ -71,6 +71,8 @@ describe('loadDayStore (Fördela dagen: skriv)', () => {
     decisions: ReturnType<typeof decision>[];
     lines: unknown[];
     days: Map<string, PersonDay>;
+    /** The days of other dates of the week, for a store over several (Vikarie till markerade). */
+    later: Array<[string, DayRead]>;
   };
 
   beforeEach(() => {
@@ -93,6 +95,7 @@ describe('loadDayStore (Fördela dagen: skriv)', () => {
         [SUB, emptyDay(SUB)],
         [VIK, emptyDay(VIK)],
       ]),
+      later: [],
     };
     tx.calendarLesson.findMany.mockImplementation(async (query: { where: { id: { in?: string[]; notIn?: string[] } } }) =>
       query.where.id.in ? world.lessons : world.elsewhere,
@@ -116,7 +119,6 @@ describe('loadDayStore (Fördela dagen: skriv)', () => {
   const open = async (): Promise<DayStore> =>
     loadDayStore(tx as unknown as PrismaClient, {
       schoolId: 'school',
-      date: D,
       timezone: 'Europe/Stockholm',
       user: testUser(),
       items: [
@@ -124,7 +126,7 @@ describe('loadDayStore (Fördela dagen: skriv)', () => {
         { lessonId: L2, absenceId: ABS_VIK, userId: SUB },
         { lessonId: L3, absenceId: ABS, userId: VIK },
       ],
-      days: { days: world.days, employments: new Map(), poolMembers: new Set() } as DayRead,
+      days: new Map([[D, { days: world.days, employments: new Map(), poolMembers: new Set() } as DayRead], ...world.later]),
       yearId: 'year',
     });
 
@@ -360,6 +362,32 @@ describe('loadDayStore (Fördela dagen: skriv)', () => {
     // The decision of VIK's own pair on L1, written by the assignment that replaces them there, ends the question for L3 too, as the trigger does.
     await store.writeDecision({ schoolId: 'school', absenceId: ABS_VIK, lessonId: L1, absentTeacherId: VIK, decision: 'SUBSTITUTE', removed: [], substituteId: SUB, decidedByUserId: 'admin', existing: undefined });
     expect(await store.openQuestions(ABS, L3, VIK)).toEqual([]);
+  });
+
+  it('gives a later date of the week the lessons and the teaching dates of the earlier ones, and reads each date’s day', async () => {
+    const TUESDAY = '2026-10-15';
+    // A post that teaches three days: Monday (stored) and, with the lesson given on Wednesday D, a second.
+    const read = (lessons: PersonLesson[], weekTeachingDates: string[]): DayRead => ({
+      days: new Map([[VIK, emptyDay(VIK, { lessons, maxTeachingDaysPerWeek: 3, weekTeachingDates })]]),
+      employments: new Map(),
+      poolMembers: new Set(),
+    });
+    world.days.set(VIK, emptyDay(VIK, { maxTeachingDaysPerWeek: 3, weekTeachingDates: ['2026-10-12'] }));
+    world.later = [[TUESDAY, read([], ['2026-10-12'])]];
+    const { store } = await open();
+    const args = { date: D, timezone: 'Europe/Stockholm', academicYearId: 'year', substitute: { id: VIK, role: 'TEACHER', isActive: true } };
+    await store.addSubstitute(await store.lesson(L3), VIK);
+    const thursday = await store.personDay({ ...args, date: TUESDAY });
+    // The lesson given on D is part of the person's days from now on, and D one of the week's teaching dates.
+    expect(thursday?.lessons.map((row) => row.id)).toEqual([L3]);
+    expect(thursday?.weekTeachingDates).toEqual(['2026-10-12', D]);
+    // A date nobody gave the store a day for is refused, as one date was.
+    await expect(store.personDay({ ...args, date: '2026-10-16' })).rejects.toThrow('own date');
+    // A lesson given on a date of ANOTHER week adds no teaching date to this one.
+    world.later = [['2026-10-22', read([], [])]];
+    const again = await open();
+    await again.store.addSubstitute(await again.store.lesson(L3), VIK);
+    expect((await again.store.personDay({ ...args, date: '2026-10-22' }))?.weekTeachingDates).toEqual([]);
   });
 
   it('reads another läsår’s day once for a lesson of that year', async () => {

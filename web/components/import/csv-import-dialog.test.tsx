@@ -1541,3 +1541,60 @@ describe("CsvImportDialog a file from Skola24 that is only offered", () => {
     expect(mockPost).toHaveBeenCalledTimes(1);
   });
 });
+
+describe("CsvImportDialog: next year's intake", () => {
+  const COMING = { id: "y-2", name: "26/27", startDate: "2026-08-17", endDate: "2027-06-11", isActive: false, predecessorId: "y-1" };
+
+  beforeEach(() => {
+    vi.clearAllMocks();
+    supabaseState.years = [ACTIVE_YEAR, COMING];
+    mockPost.mockResolvedValue({ created: 2, skipped: 0, errors: [] });
+  });
+
+  it("offers the following year for a pupil file and sends it, saying who sees the class at once", async () => {
+    const user = userEvent.setup();
+    renderDialog({ kinds: ["students"] });
+    await user.click(await screen.findByRole("combobox", { name: "yearLabel" }));
+    await user.click(screen.getByRole("option", { name: "26/27" }));
+    await uploadCsv(user, STUDENTS_CSV);
+    expect(await screen.findByText("nextYearTitle(year=26/27)")).toBeInTheDocument();
+    expect(screen.getByText("placementRow(row=2|name=Alma Berg|className=7A|year=26/27)")).toBeInTheDocument();
+    await user.click(importButton());
+    await waitFor(() => expect(mockPost).toHaveBeenCalled());
+    expect(mockPost.mock.calls[0]![1]).toMatchObject({ academicYearId: "y-2" });
+  });
+
+  it("imports into the active year unless the following one is chosen, and says so row by row", async () => {
+    const user = userEvent.setup();
+    renderDialog({ kinds: ["students"] });
+    await screen.findByRole("combobox", { name: "yearLabel" });
+    await uploadCsv(user, STUDENTS_CSV);
+    expect(await screen.findByText("placementRow(row=2|name=Alma Berg|className=7A|year=25/26)")).toBeInTheDocument();
+    expect(screen.queryByText(/nextYearTitle/)).toBeNull();
+    await user.click(importButton());
+    await waitFor(() => expect(mockPost).toHaveBeenCalled());
+    expect(mockPost.mock.calls[0]![1]).toMatchObject({ academicYearId: "y-1" });
+  });
+
+  it("forgets the chosen year when the kind of file is changed", async () => {
+    const user = userEvent.setup();
+    renderDialog();
+    await user.click(await screen.findByRole("combobox", { name: "yearLabel" }));
+    await user.click(screen.getByRole("option", { name: "26/27" }));
+    await switchKind(user, "teachers");
+    await switchKind(user, "students");
+    await uploadCsv(user, STUDENTS_CSV);
+    await user.click(importButton());
+    await waitFor(() => expect(mockPost).toHaveBeenCalled());
+    expect(mockPost.mock.calls[0]![1]).toMatchObject({ academicYearId: "y-1" });
+  });
+
+  it("offers no year for a teacher file, or to a school with one year", async () => {
+    const user = userEvent.setup();
+    renderDialog();
+    await screen.findByRole("combobox", { name: "yearLabel" });
+    await switchKind(user, "teachers");
+    expect(screen.queryByRole("combobox", { name: "yearLabel" })).toBeNull();
+  });
+});
+

@@ -259,3 +259,20 @@ describe("the cards under the week", () => {
     expect(await screen.findByRole("button", { name: "printWeek.print" })).toBeEnabled();
   });
 });
+
+describe("a pupil who has not started yet", () => {
+  beforeEach(() => {
+    state.failed = false;
+  });
+
+  it("is told the class and its first day, and nothing of it once there is none to come", () => {
+    state.answer = week({ upcomingClass: { name: "7A", from: "2027-08-16" } });
+    const { unmount } = render(<StudentSchedulePage />);
+    expect(screen.getByText("schedule.upcomingClass(7A|16 augusti 2027)")).toBeInTheDocument();
+    unmount();
+    state.answer = week({ upcomingClass: null });
+    render(<StudentSchedulePage />);
+    expect(screen.queryByText(/schedule\.upcomingClass/)).toBeNull();
+  });
+});
+

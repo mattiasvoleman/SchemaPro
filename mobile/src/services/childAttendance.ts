@@ -64,6 +64,15 @@ export type ChildAttendance =
 const everyRow = (value: unknown, holds: (row: Record<string, unknown>) => boolean): boolean =>
   Array.isArray(value) && value.every((row) => typeof row === 'object' && row !== null && holds(row as Record<string, unknown>));
 
+/** Whether the month cards can be drawn from it (AttendanceMonthCard.tsx): the pupil's own answer has the same months. */
+export const areMonths = (value: unknown): value is readonly AttendanceMonth[] =>
+  everyRow(
+    value,
+    (month) =>
+      typeof month['month'] === 'string' &&
+      everyRow(month['days'], (day) => typeof day['date'] === 'string' && everyRow(day['lessons'], () => true)),
+  );
+
 /*
  * Whether this build can draw the answer. An installed app outlives the gateway
  * it was written for, and there is no error boundary: a state it does not know,
@@ -78,12 +87,7 @@ function isDrawable(answer: unknown): answer is ChildAttendance {
   return (
     view['state'] === 'SHARED' &&
     [view['from'], view['to']].every((day) => day === null || typeof day === 'string') &&
-    everyRow(
-      view['months'],
-      (month) =>
-        typeof month['month'] === 'string' &&
-        everyRow(month['days'], (day) => typeof day['date'] === 'string' && everyRow(day['lessons'], () => true)),
-    )
+    areMonths(view['months'])
   );
 }
 

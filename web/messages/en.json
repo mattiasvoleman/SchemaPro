@@ -446,7 +446,9 @@
       "VERSION_NAME_INVALID": "A version needs a name that can be seen and has no control characters.",
       "VERSION_SNAPSHOT_INVALID": "The version cannot be read: its content is damaged. Choose another version.",
       "WORK_RULES_TEACHERS_ONLY": "Working time belongs to a teacher. Pupils and guardians do not teach.",
-      "WORK_RULE_DAY_IS_PLANNED": "The daily cap and the wished-for free day are set by an administrator who plans."
+      "WORK_RULE_DAY_IS_PLANNED": "The daily cap and the wished-for free day are set by an administrator who plans.",
+      "STUDENT_CLASS_YEAR_NOT_OPEN": "A pupil can only be placed in a class of the active school year or of the one that follows it.",
+      "STUDENT_HAS_CLASS_THIS_YEAR": "The pupil is in a class this year and moves to next year’s class at the year change."
     },
     "problemNetwork": "The server could not be reached. Check your connection and try again.",
     "problemSignedOut": "Your session has expired. Sign in again.",
@@ -856,7 +858,7 @@
   "intake": {
     "title": "What came in",
     "subtitle": "What the school's base data holds, and what is missing before Generera can run",
-    "intro": "This page counts what is in the school for the active school year and changes nothing. A year planned for the next term is not counted here: its posts and classes are checked on the Generera page when you pick that year. It does not say that a week can be laid: only Kontrollera veckan on the Generera page can answer that, and only sometimes.",
+    "intro": "This page counts what is in the school for the active school year and changes nothing. If the year after it exists you can choose it and see what the year change gives for the next term: the classes with their pupils and what is missing. It does not say that a week can be laid: only Kontrollera veckan on the Generera page can answer that, and only sometimes.",
     "year": "Active school year: {name}",
     "loadFailed": "What came in could not be fetched",
     "loadFailedHint": "No figures are shown, because an empty list must not be read as a school with no base data. Reload the page.",
@@ -957,6 +959,10 @@
         "title": "{count, plural, one {# class has} other {# classes have}} no year group",
         "hint": "A class with no year group is bound by no frame time or break."
       },
+      "EMPTY_CLASSES": {
+        "title": "{count, plural, one {# class gets} other {# classes get}} no pupils",
+        "hint": "No pupil is placed in the class and none moves up into it. Place pupils under People, or delete the class."
+      },
       "CLASSES_WITHOUT_POSTS": {
         "title": "{count, plural, one {# class is} other {# classes are}} reached by no curriculum entry",
         "hint": "The class has no entry, none of its halves has one, and none of its pupils is in a group that has one. It then gets no lessons."
@@ -976,6 +982,10 @@
       "STUDENTS_WITHOUT_CLASS": {
         "title": "{count, plural, one {# pupil belongs} other {# pupils belong}} to no class",
         "hint": "A pupil with no class gets no timetable. An import cannot give a class afterwards: set it under People."
+      },
+      "PUPILS_WITHOUT_PLACE": {
+        "title": "{count, plural, one {# pupil gets} other {# pupils get}} no class at the year change",
+        "hint": "The class they are in now does not continue in that year. The preview of the activation under School years says who they are."
       },
       "TIMPLAN_MISSING": {
         "title": "{count, plural, one {One year with classes has} other {# years with classes have}} no local timplan",
@@ -1034,7 +1044,14 @@
         "title": "Teachers' own sick reporting is off",
         "hint": "A teacher cannot report themselves sick in the app: an administrator enters the absence. It is turned on among the settings under Teacher absence."
       }
-    }
+    },
+    "introPrepared": "This page shows the school year as it will be after the year change: the newcomers already placed and the pupils who move up, class by class. Nothing is changed. Teachers, rooms and the rest are counted as they are today.",
+    "yearPrepared": "Prepared school year: {name}",
+    "yearChoice": "School year to show",
+    "startingNext": "{count, plural, one {# pupil is placed} other {# pupils are placed}} in {year} and not counted in this year's figures.",
+    "classSizesTitle": "The classes after the year change",
+    "classSize": "{count, plural, one {# pupil} other {# pupils}}",
+    "newClass": "New class"
   },
   "search": {
     "title": "Search",
@@ -1373,6 +1390,7 @@
   },
   "groups": {
     "title": "Classes",
+    "deletePlaced": "{count, plural, one {# pupil placed in the class is left without a class.} other {# pupils placed in the class are left without a class.}}",
     "subtitle": "Student groups that are scheduled together",
     "addGroup": "Add class",
     "editGroup": "Edit class",
@@ -1539,7 +1557,8 @@
     "detailsFailed": "Some details about the people could not be loaded",
     "detailsFailedHint": "Class, groups, post or working time may show as — or be missing although they exist. Nothing has changed; reload the page to try again.",
     "guardiansLoadFailed": "The pupil's guardians could not be loaded",
-    "guardiansLoadFailedHint": "No link has changed. Close and open it again to retry."
+    "guardiansLoadFailedHint": "No link has changed. Close and open it again to retry.",
+    "nextYearClass": "The pupil starts in {year}. Someone who already has an account, such as a guardian with a sibling at the school, sees the class at once; others when they are invited."
   },
   "requirements": {
     "title": "Curriculum entries",
@@ -4888,7 +4907,8 @@
     "passCover": "Substitute",
     "passHandedOver": "A substitute takes it",
     "passNoCover": "Left uncovered",
-    "passesLoadFailed": "Your break duties could not be loaded. The lessons below are right; try again in a while for the break duties."
+    "passesLoadFailed": "Your break duties could not be loaded. The lessons below are right; try again in a while for the break duties.",
+    "upcomingClass": "Class {className} from {date}. The timetable appears once the school has opened the new school year and published it."
   },
   "teacherAttendance": {
     "title": "Attendance",
@@ -5065,7 +5085,8 @@
       "emptyDay": "Nothing on the schedule.",
       "emptyWeek": "Nothing on the schedule this week.",
       "topic": "Topic",
-      "homework": "Homework"
+      "homework": "Homework",
+      "upcomingClass": "Class {className} from {date}. The timetable appears once the school has opened the new school year and published it."
     },
     "loadFailed": "Your children could not be loaded",
     "loadFailedHint": "No reports or requests have changed. Reload the page in a moment.",
@@ -5634,6 +5655,7 @@
       "INVALID_RECORD": "A record in the register had the wrong shape and was not read.",
       "PERSON_RECORD_INVALID": "The register sent this person, but the record had the wrong shape. They are not deactivated for it; fix the record in the register.",
       "ROSTER_HAS_INVALID_RECORDS": "A record in the register could not be read, so the absence may come from it. The deactivation happens only if you choose it.",
+      "ABSENT_BUT_PLACED_NEXT_YEAR": "The pupil, or the guardian’s child, is placed in a class of the next school year and is not in the register today. The deactivation happens only if you choose it.",
       "SS12000_LOOKUP_REFUSED": "The register refused to look people up; guardians and others only named were not read.",
       "PERSON_NOT_YET_ENROLLED": "The pupil starts later and is added when the enrolment begins.",
       "PERSON_ADULT_DATE_SET_BY_HAND": "The day the pupil comes of age was set by hand and differs from the register. It stays until you pick the register's; the night's sync does not change it.",
@@ -5662,6 +5684,7 @@
       "GROUP_DELETED_AT_SOURCE": "The group was deleted in the register. It stays in Rastra timetable.",
       "MEMBERSHIP_MULTIPLE_CLASSES": "The pupil is in several classes in the register.",
       "MEMBERSHIP_CLASS_NOT_LINKED": "The class is not linked to Rastra timetable yet.",
+      "MEMBERSHIP_PLACED_NEXT_YEAR": "The pupil is placed in a class of the next school year and is not moved before it is activated.",
       "MEMBERSHIP_ENDED_AT_SOURCE": "The membership has ended in the register. A sync never removes it; remove it by hand if it should go.",
       "RESPONSIBLE_NOT_PROVISIONED": "The guardian is not in Rastra timetable.",
       "RESPONSIBLE_ENDED_AT_SOURCE": "The register no longer names the guardian for the child. A sync never removes the link.",
@@ -5819,7 +5842,17 @@
     "withoutAddress": "{count, plural, one {# student has no e-mail address in the file and is created with no login.} other {# students have no e-mail address in the file and are created with no login.}} They are in lists, attendance and the timetable. A later file with the address gives it to the student with the same first name, last name and class.",
     "createdWithoutAddress": "{count, plural, one {# student was created without an e-mail address.} other {# students were created without an e-mail address.}} They cannot be invited until there is an address: give them one under People, or import a file with the addresses.",
     "rejectedByServer": "The server did not accept the file, because a cell holds a value that cannot be saved. Nothing was imported. Compare the file with the template.",
-    "postsNeedDecider": "The file states posts (post percentage, reduction, contract or signature), and only the principal or a full administrator writes a post. Leave those columns out above, or ask the principal to import the file."
+    "postsNeedDecider": "The file states posts (post percentage, reduction, contract or signature), and only the principal or a full administrator writes a post. Leave those columns out above, or ask the principal to import the file.",
+    "yearLabel": "School year to place the pupils in",
+    "nextYearTitle": "The pupils start in {year}",
+    "nextYearBody": "Existing accounts, such as a guardian with a sibling at the school, see the class at once; others when they are invited. This year’s class lists and timetable do not change.",
+    "sameNameTitle": "{count, plural, one {# name is already in this year’s classes} other {# names are already in this year’s classes}}. If it is the same pupil, remove the row: they move at the year change.",
+    "sameName": "Row {row}: {name} is in {className} this year.",
+    "sameNamePlacedTitle": "{count, plural, one {# name is already placed in {year}} other {# names are already placed in {year}}}. If it is the same pupil, remove the row: they are already there.",
+    "sameNamePlaced": "Row {row}: {name} is placed in {className} ({year}).",
+    "placementTitle": "Class and school year per row",
+    "placementRow": "Row {row}: {name} → {className}, {year}",
+    "placementRowNoClass": "Row {row}: {name} → no class, {year}"
   },
   "grades": {
     "grade": "{grade, plural, =0 {Reception} other {Year #}}"
@@ -6048,11 +6081,27 @@
     "noYearTitle": "No active school year",
     "noYearHint": "The questions are asked of a school year’s base schedule. Create and activate the school year first; then there is a schedule to ask.",
     "noYearAction": "Go to school years",
+    "week": {
+      "label": "A day in the week to count",
+      "number": "Week {week}.",
+      "hint": "Some lessons this school year have dates. The idle gaps count the lessons whose dates cover week {week}.{parity, select, yes { Odd and even weeks are shown separately.} other {}} Free time and Who is free count the whole year unless you tick the box: a time they then show as free is free every week it is marked for.",
+      "only": "Week {week} only",
+      "inAnswer": "(week {week})",
+      "generatorNote": "The figure is for week {week}. The generator weighs the parts of the school year by their number of weeks, so its figure may differ.",
+      "generatorNoteParity": "The figure is an average of odd and even weeks in the part of the school year where week {week} falls. The generator weighs the parts of the school year by their number of weeks, so its figure may differ.",
+      "onlyChosen": "The chosen week only",
+      "parityOdd": "Week {week} is odd",
+      "parityEven": "Week {week} is even",
+      "noDays": "No weekday of week {week} is inside the school year, so nothing is counted.",
+      "dayOutside": "{day} of week {week} is outside the school year, so nobody is listed."
+    },
     "planning": {
       "title": "Planning time and breaks",
       "hint": "Teachers' free time during one week of the weekly timetable, counted from lessons, break duties and the fixed times of other duties.",
       "show": "Show planning time and breaks",
       "weekLabel": "A day in the week to count",
+      "weekLabelShared": "Week for planning time and idle gaps",
+      "sameAsTop": "The same choice as at the top of the page.",
       "weekOdd": "Week {week}, odd.",
       "weekEven": "Week {week}, even.",
       "compareLabel": "Compare with a saved version",
@@ -6122,7 +6171,53 @@
     "peopleFailed": "The teachers’ names could not be loaded, so the shifts are shown without them. Reload the page to try again.",
     "noAreasTitle": "No supervision areas yet",
     "noAreas": "Add the places the school supervises, such as the playground, the dining hall and the corridor. Then you can put shifts on them.",
+    "proposal": {
+      "title": "Suggested break duties",
+      "description": "Nothing is written until you create the shifts. Untick what you would rather place yourself.",
+      "loading": "Working out a suggestion…",
+      "loadFailed": "The suggestion could not be fetched.",
+      "nothing": "There are no gaps ahead to fill.",
+      "basisUppdrag": "Only teachers with the break duty assignment are suggested, the one with most of its time left first. Nobody gets more break duty a week than the assignment says.",
+      "basisAll": "No teacher has the break duty assignment, so everyone who teaches is asked, the one with least break duty for their employment rate first. Those in the substitute pool without a post are not asked.",
+      "rules": "Nobody is suggested during a lesson, a closed time or another shift, or if that would cost them lunch, make more than five hours without a break, or if they cannot get there in time.",
+      "rows": "Suggested shifts",
+      "row": "{day} {start}–{end}, {area}: {teacher}",
+      "dates": "{from} – {to}",
+      "whyRam": "{left} min left of the assignment before this shift",
+      "whyMinutes": "{minutes} min of break duty a week before this shift",
+      "none": "Nobody can be suggested for any of the gaps.",
+      "unfilled": "Without a suggestion",
+      "unfilledRow": "{day} {start}–{end}, {area}: {missing, plural, one {one guard is missing.} other {# guards are missing.}}",
+      "stopped": "Of those asked: {list}.",
+      "noTeachers": "No teacher could be asked.",
+      "reasons": {
+        "LESSON": "{count} with a lesson",
+        "PASS": "{count} already on a shift",
+        "OTHER_SCHOOL": "{count} at another school then",
+        "CLOSED": "{count} with the time closed",
+        "AWAY": "{count} away most of the days",
+        "LUNCH": "{count} who would lose lunch",
+        "RAST": "{count} who would work more than five hours without a break",
+        "TRAVEL": "{count} who cannot get there or back in time",
+        "RAM": "{count} with no time left in the assignment then"
+      },
+      "limit": "The first {count} shifts are created. Open the suggestion again for the rest.",
+      "create": "{count, plural, one {Create one shift} other {Create # shifts}}",
+      "created": "{count, plural, one {One break duty shift was created.} other {# break duty shifts were created.}}",
+      "undo": "Undo",
+      "undone": "{count, plural, =0 {No shifts were removed.} one {One shift was removed.} other {# shifts were removed.}}",
+      "kept": "{count, plural, one {One shift stays:} other {# shifts stay:}}",
+      "keptRow": "{day} {start}–{end}, {area}: {teacher} – {reason, select, HAS_COVER {has a decision on the cover board} other {has been changed since it was created}}",
+      "errors": {
+        "SUPERVISION_GAP_FILLED": "No shift was created. {day} {start}–{end}, {area}: the gap has changed or been filled since the suggestion was fetched. The suggestion was fetched again.",
+        "SUPERVISION_PROPOSAL_STALE": "No shift was created. {day} {start}–{end}, {area}: the shift no longer works – {reason, select, LESSON {a lesson is in the way} PASS {another shift is in the way} OTHER_SCHOOL {the teacher is at another school then} CLOSED {the time is closed} AWAY {the teacher is away most of the days} LUNCH {no lunch would be left} RAST {it makes more than five hours without a break} TRAVEL {the teacher cannot get there or back in time} RAM {the teacher's time in the assignment is not enough} other {something has changed}}. The suggestion was fetched again.",
+        "SUPERVISION_TEACHER_INACTIVE": "No shift was created. One of the teachers has been deactivated. The suggestion was fetched again.",
+        "SUPERVISION_SHIFT_CLASH": "No shift was created. Someone else gave the teacher a shift at that time. The suggestion was fetched again.",
+        "SUPERVISION_SHIFT_LIMIT": "No shift was created. The school year has reached its largest number of break duty shifts."
+      }
+    },
     "gaps": {
+      "propose": "Suggest break duties",
       "title": "Breaks without supervision",
       "description": "Breaks where fewer teachers are on duty than the area needs, at some minute of the break.",
       "none": "Every break has as many on duty as its area needs.",
@@ -7350,7 +7445,7 @@
     "moveStragglers": "Move remaining pupils",
     "deleteNamed": "Delete {name}",
     "deleteTitle": "Delete {name}?",
-    "deleteBody": "The year is deleted with its classes, groups, teaching requirements, holidays and class rules. This is possible only while no pupils have their classes in it — before activation, that is how a rollover is undone. No pupil's class history is lost: a coming year has none until pupils are moved into its classes. It can take a while if the year has many lessons. If it takes too long, nothing is deleted and the year stays.",
+    "deleteBody": "The year is deleted with its classes, groups, teaching requirements, holidays and class rules. This is possible only while no pupil has their class in it, so placed newcomers are first set to No class. Before activation, that is how a rollover is undone, and no pupil's class history is lost with it. It can take a while if the year has many lessons. If it takes too long, nothing is deleted and the year stays.",
     "deleteTimedOut": "The deletion took longer than the server allows, so nothing was deleted and the year is still there. Try again in a while.",
     "deleted": "{name} was deleted.",
     "activationTitle": "Activate {name}",
@@ -7610,7 +7705,7 @@
       "ROLLOVER_PREVIEW_STALE": "The year changed after the preview. Nothing was created — review the new preview and try again.",
       "ACTIVATION_PREVIEW_STALE": "Pupils’ classes changed after the preview. Nobody was moved — review it again.",
       "YEAR_NAME_TAKEN": "There is already a year with that name.",
-      "YEAR_HAS_HOME_PUPILS": "{pupils, plural, one {# pupil has their class} other {# pupils have their classes}} in this year{inactive, plural, =0 {} one {, # of them inactive} other {, # of them inactive}}. Move them, or activate a year that takes them over, before deleting it.",
+      "YEAR_HAS_HOME_PUPILS": "{pupils, plural, one {# pupil has their class} other {# pupils have their classes}} in this year{inactive, plural, =0 {} one {, # of them inactive} other {, # of them inactive}}. Move them under People (select them and choose Edit), or activate a year that takes them over, before deleting it.",
       "YEAR_ACTIVATION_TOO_EARLY": "{year} runs until {endDate}. Pupils move once it has ended.",
       "YEAR_IS_SUPERSEDED": "{year} has been succeeded by {successor}, where {pupils, plural, one {# pupil already has their class} other {# pupils already have their classes}}.",
       "YEAR_ACTIVATION_HAS_MOVES": "{pupils, plural, one {# pupil has} other {# pupils have}} not moved in yet. Activate the year here, so the move is shown and made.",
@@ -9116,6 +9211,8 @@
     "bulkCancelBody": "The classes and their guardians are told the lessons are cancelled. No reason is sent.",
     "bulkUndoTitle": "Undo {count, plural, one {# decision} other {# decisions}}?",
     "bulkUndoBody": "The lessons need cover again. A cancelled lesson is held as usual, and a substitute no longer needed is told.",
+    "bulkSubstitute": "Substitute … ({count})",
+    "bulkSubstituteLimit": "At most {max} lessons at a time for one substitute.",
     "bulkClear": "Clear selection",
     "bulkDone": "{count, plural, one {# lesson updated} other {# lessons updated}}",
     "unnotified": "The change is made, but the notice to the class, the guardians and the teachers was not sent for {count, plural, one {one lesson or break duty} other {# lessons or break duties}}. Tell them another way.",
@@ -9294,7 +9391,53 @@
     "failed": "The proposal could not be computed",
     "failedHint": "No substitute has been assigned. Try again with Recompute."
   },
+  "coverBulkSubstitute": {
+    "title": "Substitute for {count, plural, one {# selected lesson} other {# selected lessons}}",
+    "titleFor": "{name} as substitute",
+    "body": "Choose who takes them. The number says how many of the lessons each person can take, by the same rules as for one lesson at a time. Nothing is written until you have seen the rows.",
+    "bodyRows": "Only ticked lessons are written, all of them or none. A row with a warning, or where something is already decided or asked, you tick yourself. Each row is counted with the ones ticked before it.",
+    "listLabel": "Possible substitutes",
+    "pool": "Substitute in the pool",
+    "canTake": "can take {count} of {total}",
+    "counter": "{week, plural, one {# cover lesson} other {# cover lessons}} this week, {term} this term",
+    "outOfReach": "{count, plural, one {One person} other {# people}} cannot take any of the lessons.",
+    "empty": "Nobody can take any of the lessons.",
+    "loadFailed": "The substitutes could not be worked out",
+    "rowsLabel": "Selected lessons",
+    "take": "Assign on {lesson} for {absent}",
+    "absent": "Absent: {name}",
+    "ok": "Fine.",
+    "follows": "Goes with the row for {name}: it is the same lesson.",
+    "followsRefused": "Goes with {name}’s row, which cannot be done.",
+    "dropped": "{count, plural, one {One row has a warning now and is no longer ticked.} other {# rows have a warning now and are no longer ticked.}}",
+    "warning": "Warning:",
+    "cannot": "Not possible:",
+    "current": {
+      "covered": "Already has a substitute: {name}. Undo the decision first to replace them.",
+      "coveredSomeone": "Already has a substitute.",
+      "cancelled": "Is cancelled.",
+      "coTeacher": "The other teacher holds the lesson.",
+      "supervised": "Is supervised self-study.",
+      "stale": "The decision about {name} no longer applies.",
+      "staleDecision": "The earlier decision no longer applies.",
+      "asked": "A request is out to {count, plural, one {one person} other {# people}}. Assigning here withdraws it."
+    },
+    "counting": "Counting again …",
+    "chosen": "{count} of {total} lessons are ticked.",
+    "another": "Choose someone else",
+    "assign": "Assign on {count, plural, one {# lesson} other {# lessons}}",
+    "applied": "{name} is assigned on {count, plural, one {# lesson} other {# lessons}}.",
+    "alreadyApplied": "{count, plural, one {This was already done: # lesson already had the substitute.} other {This was already done: # lessons already had the substitute.}}",
+    "stale": "Something changed after the rows were worked out. Nothing was saved; the rows are counted again.",
+    "timedOut": "It took longer than the server allows, so nothing was saved. Try again, or untick some rows and assign fewer at a time.",
+    "passes": "{count, plural, one {One break duty of the absent teachers is open this week.} other {# break duties of the absent teachers are open this week.}} The substitute takes the lessons, not the duties.",
+    "showPasses": "Show the duties"
+  },
   "coverErrors": {
+    "LESSON_NOT_FOUND": "The lesson is no longer there. Reload the page.",
+    "CALENDAR_LESSON_COMPLETED": "The lesson has already been held.",
+    "SUBSTITUTE_NOT_ACTIVE_TEACHER": "The person is not an active teacher.",
+    "COVER_NEW_WARNING": "A warning has appeared since you saw the rows. Nothing was saved; read the row and assign again.",
     "COVER_STALE": "The lesson changed after the board was read. Reload the board and try again.",
     "COVER_LESSON_HELD": "The lesson has already been held and is not changed.",
     "COVER_LESSON_STARTED": "The lesson has already started and cannot be cancelled. Assign a substitute or choose supervised self-study.",
@@ -10549,6 +10692,7 @@
       "movedOf": "{moved} of {of}",
       "notApplicable": "Not applicable",
       "notMeasured": "Not measured",
+      "outside": "Not counted",
       "computing": "Computing…",
       "failed": "Could not be computed"
     },
@@ -10585,9 +10729,16 @@
     "deviations": {
       "daysHidden": "A teacher's limit on how many days a week they teach gave way in this timetable. The days are shown to the principal, a full administrator and anyone with HR read access."
     },
+    "idleWeek": {
+      "label": "A day in the week the gaps are counted for",
+      "number": "Week {week}.",
+      "hint": "Some lessons this school year have dates. The gaps count the lessons whose dates cover week {week}.{parity, select, yes { The minutes are an average of odd and even weeks in the part of the school year where week {week} falls; the count and the worst cover both weeks.} other {}} The rest of the table is about the whole timetable.",
+      "outside": "The day is outside the school year, so no gaps are counted."
+    },
     "worse": {
       "title": "Worse for",
       "hint": "The teachers whose gaps grow most against the current timetable, in minutes in an ordinary week.",
+      "hintWeek": "The teachers whose gaps grow most against the current timetable, in minutes for week {week}.",
       "row": "{name}: {before} → {after} min",
       "none": "No teacher gets more gaps.",
       "failed": "The gaps could not be computed, because something they are computed from could not be loaded."
@@ -10939,7 +11090,8 @@
       "status": "Status",
       "active": "Active",
       "inactive": "Inactive",
-      "statusHint": "An inactive student is kept with their history."
+      "statusHint": "An inactive student is kept with their history.",
+      "classHintNextYear": "The pupils start in {year}, and existing accounts see the class at once, others when they are invited. A pupil in a class this year is moved only at the year change."
     },
     "studentConsequences": {
       "memberships": "{count, plural, one {# membership} other {# memberships}} in teaching groups",

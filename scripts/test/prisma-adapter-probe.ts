@@ -162,7 +162,7 @@ import { lessonLogChecks, sweepLessonLogSchool } from './probe-lesson-log';
 import { scheduleActivityChecks, sweepScheduleActivitySchool } from './probe-schemabrytande';
 import { scheduleActivityPublicationChecks, sweepScheduleActivityPublicationSchools } from './probe-schemabrytande-publication';
 import { examChecks, sweepExamSchool } from './probe-prov';
-import { rastvaktChecks, sweepRastvaktSchool } from './probe-rastvakt';
+import { rastvaktChecks, rastvaktProposalChecks, rastvaktReadingChecks, sweepRastvaktSchool } from './probe-rastvakt';
 import { coverRequestsChecks, sweepCoverRequestsSchool } from './probe-cover-requests';
 import { krislageChecks, sweepKrislageSchool } from './probe-krislage';
 import { kvittensChecks, sweepKvittensSchool } from './probe-kvittens';
@@ -4584,7 +4584,7 @@ async function runChecks(
       assert.deepEqual((error as ConflictException).getResponse(), {
         message:
           'Läsåret har klasser som är hemklass för 1 elever, varav 1 inaktiva. ' +
-          'Flytta eleverna, eller aktivera ett annat läsår som tar över dem, innan läsåret tas bort.',
+          'Flytta dem under Personer (markera dem och välj Redigera), eller aktivera ett annat läsår som tar över dem, innan läsåret tas bort.',
         code: 'YEAR_HAS_HOME_PUPILS',
         params: { pupils: 1, inactive: 1 },
       });
@@ -5245,7 +5245,9 @@ async function runChecks(
         assert.deepEqual(await segmentsOf('p4'), [], 'an inactive pupil got a segment');
         // The straggler: p4 comes back, still in last year's 7A, and the
         // ACTIVE year's activation moves them — recorded from today, no hint.
-        await users.update(eh.p4, { isActive: true }, ehAdmin);
+        // Börja igen asks for a class of a year that is open to them (users/placement.ts), so the straggler is made past the API.
+        await assert.rejects(users.update(eh.p4, { isActive: true }, ehAdmin), BadRequestException);
+        await owner.query(`UPDATE "Users" SET "isActive" = true, "deactivatedAt" = NULL WHERE id = $1`, [eh.p4]);
         assert.deepEqual(await segmentsOf('p4'), [['förra', '7A', 7, eh.prevEnd1, null, 'RECORDED']]);
         const straggler = await rollover.previewActivation(curYear, ehAdmin);
         await rollover.executeActivation(curYear, { planHash: straggler.planHash }, ehAdmin);
@@ -6596,6 +6598,8 @@ async function runChecks(
   await scheduleActivityPublicationChecks(owner, api, MARKER, check);
   await examChecks(owner, api, MARKER, check);
   await rastvaktChecks(owner, api, MARKER, check);
+  await rastvaktProposalChecks(owner, api, MARKER, check);
+  await rastvaktReadingChecks(owner, api, MARKER, check);
   await tenantKeyChecks(owner, api, MARKER, check);
   await coverRequestsChecks(owner, api, MARKER, check);
   await krislageChecks(owner, api, MARKER, check);
