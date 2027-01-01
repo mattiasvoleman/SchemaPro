@@ -1449,6 +1449,10 @@
     "inactive": "Inaktiv",
     "filterAll": "Alla",
     "authHint": "Personen loggar in med denna e-post via Supabase Auth.",
+    "endPupil": "Avsluta",
+    "endPupilNamed": "Avsluta {name}",
+    "returnPupil": "Börja igen",
+    "returnPupilNamed": "Börja igen för {name}",
     "manageGuardians": "Hantera vårdnadshavare",
     "showGuardians": "Visa vårdnadshavare",
     "guardiansTitle": "Vårdnadshavare för {name}",
@@ -10850,6 +10854,19 @@
       "publicLinks": "{count, plural, one {# publik schemalänk, som slutar fungera} other {# publika schemalänkar, som slutar fungera}}",
       "below": "Det som hänger på lektionerna, timplansposterna och reglerna: deltagare och lärare på lektionerna, vikarieuppdrag och vikarieanteckningar, inställda lektioner, andra gruppers plats på lektionerna, delad lärartid och uppdragspass",
       "successors": "{count, plural, one {# klass} other {# klasser}} i nästa läsår tappar kopplingen till sin föregångare"
+    },
+    "pupil": {
+      "endTitle": "Avsluta {name}?",
+      "endBody": "Det gäller från nu, så gör det dagen efter sista skoldagen. {name} kan inte logga in, försvinner ur klasslistorna och ur vårdnadshavarnas schema, och kalenderprenumerationerna upphör. Närvaro och anmälningar sparas.",
+      "endConfirm": "Avsluta",
+      "ended": "{name} har slutat.",
+      "endInstead": "Avsluta i stället",
+      "deleteAnyway": "Ta bort ändå",
+      "returnTitle": "Låt {name} börja igen?",
+      "returnBody": "{name} kan logga in igen och syns i klasslistorna. Grupper och vårdnadshavare finns kvar. Kalenderprenumerationer behöver göras om.",
+      "chooseClass": "Välj klass",
+      "returnConfirm": "Börja igen",
+      "returned": "{name} går på skolan igen."
     },
     "studentFields": {
       "class": "Klass",

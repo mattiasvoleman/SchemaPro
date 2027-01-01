@@ -1449,6 +1449,10 @@
     "inactive": "Inactive",
     "filterAll": "All",
     "authHint": "The person signs in with this email via Supabase Auth.",
+    "endPupil": "End enrolment",
+    "endPupilNamed": "End enrolment for {name}",
+    "returnPupil": "Enrol again",
+    "returnPupilNamed": "Enrol {name} again",
     "manageGuardians": "Manage guardians",
     "showGuardians": "Show guardians",
     "guardiansTitle": "Guardians of {name}",
@@ -10850,6 +10854,19 @@
       "publicLinks": "{count, plural, one {# public timetable link, which stops working} other {# public timetable links, which stop working}}",
       "below": "What hangs on the lessons, the timetable plan rows and the rules: the lessons' participants and teachers, substitute assignments and substitute notes, cancelled lessons, other groups' places on the lessons, shared teacher time and duty slots",
       "successors": "{count, plural, one {# class} other {# classes}} in next school year lose the link to their predecessor"
+    },
+    "pupil": {
+      "endTitle": "End enrolment for {name}?",
+      "endBody": "It takes effect now, so do it the day after the last school day. {name} cannot sign in, leaves the class lists and the guardians' timetable, and calendar subscriptions end. Attendance and reports are kept.",
+      "endConfirm": "End enrolment",
+      "ended": "{name} has left.",
+      "endInstead": "End enrolment instead",
+      "deleteAnyway": "Delete anyway",
+      "returnTitle": "Enrol {name} again?",
+      "returnBody": "{name} can sign in again and appears in the class lists. Groups and guardians are kept. Calendar subscriptions have to be set up again.",
+      "chooseClass": "Choose a class",
+      "returnConfirm": "Enrol again",
+      "returned": "{name} is at the school again."
     },
     "studentFields": {
       "class": "Class",

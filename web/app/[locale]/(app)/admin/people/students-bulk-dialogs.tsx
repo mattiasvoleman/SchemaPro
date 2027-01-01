@@ -4,6 +4,11 @@ import { useMemo, useState } from "react";
 import { useTranslations } from "next-intl";
 import { toast } from "sonner";
 import { BulkDeleteDialog, BulkEditDialog, BulkSelectField, type DeleteLines } from "@/components/bulk/bulk-dialogs";
+import { Button } from "@/components/ui/button";
+import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
+import { FormField } from "@/components/ui/form-field";
+import { NativeSelect } from "@/components/ui/native-select";
+import { apiErrorText } from "@/lib/api-error-text";
 import { useBulkActions, type BulkResult, type BulkUpdateBody, type StudentRemovalConsequences } from "@/lib/bulk-api";
 import type { AcademicYear, Person, StudentGroup } from "@/lib/types";
 import { homeClassOptions } from "@/lib/year-scope";
@@ -11,7 +16,9 @@ import { homeClassOptions } from "@/lib/year-scope";
 /*
  * Massåtgärder on Personer, for pupils: the shared dialogs
  * (components/bulk/bulk-dialogs.tsx) with the pupils' calls, fields and
- * consequences. Fetched on the first click of Redigera or Ta bort.
+ * consequences. Fetched on the first click of Redigera or Ta bort. One pupil's
+ * row comes here too (PupilDialog): Ta bort counts as for several, and Avsluta
+ * and Börja igen are for a pupil who leaves or returns.
  *
  * THE FIELDS. The class, for a group of pupils moving at once (a new
  * pupil intake, a class split across two), from the active läsår's classes as
@@ -222,5 +229,126 @@ function StudentsEditDialog({
         count={ids.length}
       />
     </BulkEditDialog>
+  );
+}
+
+export type PupilMode = "delete" | "end" | "return";
+
+/**
+ * One pupil's row. A delete asks the same dry run as several pupils'; where the
+ * pupil has marks, absence reports or leave requests, ending the pupil's time at
+ * the school is offered first. Neither Avsluta nor Börja igen takes a date: it
+ * is the day of the click.
+ */
+export function PupilDialog({
+  mode,
+  person,
+  groups,
+  years,
+  activeYearId,
+  update,
+  onMode,
+  onClose,
+}: {
+  mode: PupilMode;
+  person: Person;
+  groups: StudentGroup[];
+  years: AcademicYear[];
+  activeYearId: string | null;
+  /** The page's one-person write (PATCH /users/:id). */
+  update: (body: { id: string; isActive: boolean; studentGroupId?: string | null }) => Promise<unknown>;
+  /** Avsluta i stället: the delete's dialog turns into Avsluta's. */
+  onMode: (mode: PupilMode) => void;
+  onClose: () => void;
+}) {
+  const t = useTranslations("bulk");
+  const tCommon = useTranslations("common");
+  const { remove } = useBulkActions<StudentChanges, StudentRemovalConsequences>("/api/v1/users/students", STUDENT_BULK_KEYS);
+  const name = `${person.firstName} ${person.lastName}`;
+  const classes = homeClassOptions(groups, years, activeYearId, null);
+  // The class the pupil left, where it is still one of this läsår's; otherwise the reader chooses.
+  const [chosen, setChosen] = useState(() => classes.find((option) => option.id === person.studentGroupId)?.id ?? "");
+  const [saving, setSaving] = useState(false);
+
+  if (mode === "delete") {
+    return (
+      <BulkDeleteDialog
+        entity="students"
+        ids={[person.id]}
+        nameOf={() => name}
+        remove={remove.mutateAsync}
+        describe={(consequences) => describeStudentRemoval(t, consequences)}
+        instead={(consequences) =>
+          person.isActive && consequences.attendanceMarks + consequences.absenceReports + consequences.leaveRequests > 0
+            ? { label: t("pupil.endInstead"), anyway: t("pupil.deleteAnyway"), onSelect: () => onMode("end") }
+            : null
+        }
+        onClose={onClose}
+        onDeleted={(count) => {
+          toast.success(t("deleted", { count }));
+          onClose();
+        }}
+      />
+    );
+  }
+
+  const returning = mode === "return";
+  const save = async () => {
+    setSaving(true);
+    try {
+      await update(
+        returning
+          ? { id: person.id, isActive: true, studentGroupId: chosen === NONE ? null : chosen }
+          : { id: person.id, isActive: false },
+      );
+      toast.success(returning ? t("pupil.returned", { name }) : t("pupil.ended", { name }));
+      onClose();
+    } catch (error) {
+      toast.error(apiErrorText(error, tCommon));
+      setSaving(false);
+    }
+  };
+
+  return (
+    <Dialog open onOpenChange={(open) => !open && !saving && onClose()}>
+      <DialogContent
+        className="max-w-md"
+        closeDisabled={saving}
+        onEscapeKeyDown={(event) => {
+          if (saving) event.preventDefault();
+        }}
+        onInteractOutside={(event) => {
+          if (saving) event.preventDefault();
+        }}
+      >
+        <DialogHeader>
+          <DialogTitle>{returning ? t("pupil.returnTitle", { name }) : t("pupil.endTitle", { name })}</DialogTitle>
+          <DialogDescription>{returning ? t("pupil.returnBody", { name }) : t("pupil.endBody", { name })}</DialogDescription>
+        </DialogHeader>
+        {returning ? (
+          <FormField id="pupil-return-class" label={t("studentFields.class")}>
+            <NativeSelect value={chosen} onChange={(e) => setChosen(e.target.value)}>
+              <option value="" disabled>
+                {t("pupil.chooseClass")}
+              </option>
+              {classes.map((option) => (
+                <option key={option.id} value={option.id}>
+                  {option.label}
+                </option>
+              ))}
+              <option value={NONE}>{t("studentFields.classNone")}</option>
+            </NativeSelect>
+          </FormField>
+        ) : null}
+        <DialogFooter>
+          <Button variant="outline" onClick={onClose} disabled={saving}>
+            {tCommon("cancel")}
+          </Button>
+          <Button onClick={() => void save()} disabled={saving || (returning && chosen === "")}>
+            {returning ? t("pupil.returnConfirm") : t("pupil.endConfirm")}
+          </Button>
+        </DialogFooter>
+      </DialogContent>
+    </Dialog>
   );
 }
