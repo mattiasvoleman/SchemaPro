@@ -9862,7 +9862,10 @@
   "pupilAbsence": {
     "deleteNamed": "Delete the report, {date}",
     "deleteTitle": "Delete the report, {date}?",
-    "deleteBody": "The school and your teachers no longer see the report. If you are away that day after all, report it again."
+    "deleteBody": "The school and your teachers no longer see the report. If you are away that day after all, report it again.",
+    "loadFailed": "The absence report could not be loaded",
+    "leaveLoadFailed": "The leave request could not be loaded",
+    "loadFailedHint": "Reload the page in a moment."
   },
   "pupilLeave": {
     "body": "The head teacher decides, or your mentor when the head has delegated shorter leave. You are of age and apply yourself: your guardians are not asked and do not see your leave.",
