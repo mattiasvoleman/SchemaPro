@@ -97,9 +97,16 @@ All in the Supabase dashboard:
    templates send, so they work unchanged. A link to the page itself is
    recommended instead: it is used up only when somebody presses Save, while
    the default one is used up by whoever opens it first, which a mail scanner
-   that follows links does before the person. It also works on any device,
-   where a reset asked for on the web works with the default template only in
-   the browser that asked. In *Invite user*:
+   that follows links does before the person. The default templates also open
+   an address with a session in it: the page ends that session when it is left,
+   unless the browser has become signed in with it, but where the whole browser
+   is closed, or the page has stood open longer than the session's access token
+   lives (an hour as Supabase comes), the session can stay live in the browser's
+   history. A link to the page itself names no
+   address, so unless its person is the one already signed in, the page says
+   whose password it is at the first press and changes it at the second. It does
+   the same, whatever the link, wherever somebody else is signed in. In
+   *Invite user*:
 
    ```html
    <a href="{{ .RedirectTo }}?token_hash={{ .TokenHash }}&type=invite">Choose your password</a>
@@ -10211,6 +10218,8 @@ Two more limits:
 ### 74.3 Migrate before merging
 
 `20270425090000_kommandes_sammanfattning_ar_en_notistyp` adds the notice type. `20270425100000_kommandes_dagliga_sammanfattning` adds the column `ComingTaskSettings.dailyDigest` (false), the two tables, the job's two functions and a trigger on the settings that drops the picture when the school turns the summary on or off; it waits at most 30 s for `Schools` and `ComingTaskSettings` and changes nothing if they are not free. It is then recorded as failed (P3018): run `prisma migrate resolve --rolled-back 20270425100000_kommandes_dagliga_sammanfattning` and then `prisma migrate deploy` again. Run both **before** the pull request is merged: the new API reads the column, and without it the school's Kommande settings and the job fail. The API before it does not know the column or the type and keeps working.
+
+`20270428090000_kommandes_sammanfattning_raknas_utan_nastlade_loopar` makes the run's function join without nested loops where the planner has a choice, and turns JIT off in it (the penalty on the loops that stay would have it compiled at every run). Before it, a school of 1 000 pupils with 500 changed items took 0.2 s with statistics and about 9 s or more, the time the job gives it, on tables never analysed; now it takes about 0.2 s in both. It changes no rows, locks no table, and may run before or after the API.
 
 The job runs with the API (`COMING_DIGEST_BACKGROUND=off` stops it). It reads every coming item of the school once a day and writes one notice to each person told. A school's rows of its runs (`ComingDigests`: the day, the time and two counts) older than 60 days are removed by the next run.
 

@@ -12,6 +12,7 @@
 //   cm-h  körningar äldre än 60 dagar tas bort av nästa körning
 //   cm-i  två samtidiga körningar ger en notis var och en
 //   cm-f  en stor skola (1 000 elever): körningen tar under 2 sekunder
+//   cm-k  funktionen räknar utan nästlade loopar: annars hänger tiden i cm-f på om tabellerna har statistik (uppmätt över 9 sekunder utan, 0,2 med)
 //
 // Körs som de andra: DATABASE_URL (app_authenticated) och PROBE_OWNER_URL (ägaren). Skapar egna skolor (probe-sammanfattning-*) och tar bort dem. Dagens
 // lektioner och prov ligger i dag och framåt, läxorna också på förflutna lektioner (klasshistoriken flyttas då till läsårets start, som för en elev som
@@ -472,9 +473,11 @@ async function main(): Promise<void> {
       assert.ok(told.length > 0 && new Set(told).size === told.length, `${told.length} notices`);
     });
 
+    let big: World | undefined;
     await check('(cm-f) a school of 1 000 pupils is run in under 2 seconds', async () => {
       const rng = random(7003);
       const w = await world('stor', rng, { pupils: 1000, guardians: 1500 });
+      big = w;
       for (let i = 2; i < 30; i += 1) {
         const extra = await insert('StudentGroups', { schoolId: w.school, academicYearId: w.year, name: `${MARKER}-stor K${i}`, kind: 'CLASS', gradeLevel: 7, updatedAt: new Date() });
         w.classes.push(extra);
@@ -497,6 +500,39 @@ async function main(): Promise<void> {
       console.log(`     ${notices} notices in ${ms} ms`);
       assert.ok(notices > 1000, `${notices} notices`);
       assert.ok(ms < 2000, `${ms} ms`);
+    });
+
+    await check('(cm-k) a school of 1 000 pupils is run in under 2 seconds without statistics of the tables', async () => {
+      const w = big;
+      assert.ok(w, 'the school of (cm-f)');
+      // A table just filled, or a database just restored, has none: with nested loops allowed the same run is cut at the 9 s the job gives it.
+      // All of it is taken back, the statistics too.
+      await q('BEGIN');
+      try {
+        const days = await q<{ day: string }>(`SELECT day::text FROM "ComingDigests" WHERE "schoolId" = $1 ORDER BY day`, [w.school]);
+        for (const { day: ran } of days) await q(`UPDATE "ComingDigests" SET day = day - 1 WHERE "schoolId" = $1 AND day = $2::date`, [w.school, ran]);
+        await q(`UPDATE "ComingTasks" SET "dueDate" = "dueDate" + 1 WHERE "schoolId" = $1 AND id IN (SELECT id FROM "ComingTasks" WHERE "schoolId" = $1 ORDER BY id LIMIT 500)`, [w.school]);
+        await q(`DELETE FROM pg_statistic WHERE starelid IN (SELECT oid FROM pg_class WHERE relnamespace = 'public'::regnamespace)`);
+        await q(`UPDATE pg_class SET reltuples = -1, relpages = 0 WHERE relnamespace = 'public'::regnamespace AND relkind IN ('r', 'i')`);
+        await q(`SET LOCAL statement_timeout = '9s'`);
+        const [row] = await q<{ notices: number; ms: number }>(
+          `WITH started AS MATERIALIZED (SELECT clock_timestamp() AS at), run AS MATERIALIZED (SELECT count(*)::int AS n FROM started, app.coming_digest($1, $2::date) WHERE started.at IS NOT NULL)
+           SELECT run.n AS notices, (extract(epoch FROM clock_timestamp() - started.at) * 1000)::int AS ms FROM run, started`,
+          [w.school, w.today],
+        );
+        console.log(`     ${row!.notices} notices in ${row!.ms} ms`);
+        assert.ok(row!.notices > 1000, `${row!.notices} notices`);
+        assert.ok(row!.ms < 2000, `${row!.ms} ms`);
+      } finally {
+        await q('ROLLBACK');
+      }
+      // What keeps it so, and a CREATE OR REPLACE of the function drops when it does not say it again.
+      const [kept] = await q<{ set: string[] | null }>(`SELECT proconfig AS set FROM pg_proc WHERE oid = 'app.coming_digest(uuid, date)'::regprocedure`);
+      const settings = kept?.set ?? [];
+      assert.ok(settings.includes('enable_nestloop=off'), `the function sets ${settings.join(', ') || 'nothing'}`);
+      // The penalty on the loops that stay puts the estimate far over jit_above_cost: a database with JIT would compile the function at every run.
+      assert.ok(settings.includes('jit=off'), `the function sets ${settings.join(', ') || 'nothing'}`);
+      assert.ok(settings.some((one) => one.startsWith('search_path=')), 'and its search_path');
     });
   } finally {
     await sweep();

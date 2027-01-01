@@ -402,7 +402,7 @@ export function LeaveRequestsScreen(): React.JSX.Element {
             ) : null}
             {policy.requireAllGuardians ? <Text style={styles.hint}>{t('leave.allGuardiansHint')}</Text> : null}
             {/* Always mounted, so a screen reader that follows live regions says what the form refused. */}
-            <View accessibilityLiveRegion="polite">
+            <View accessibilityLiveRegion="polite" collapsable={false}>
               {submitError !== null ? <Note tone="danger" text={submitError} /> : null}
             </View>
             <TouchableOpacity
@@ -558,7 +558,7 @@ function LeaveRow({
         </View>
       ) : null}
       {/* Always mounted, so a screen reader that follows live regions says what became of the tap. */}
-      <View accessibilityLiveRegion="polite">{note !== null ? <Note tone="danger" text={note} /> : null}</View>
+      <View accessibilityLiveRegion="polite" collapsable={false}>{note !== null ? <Note tone="danger" text={note} /> : null}</View>
     </View>
   );
 }

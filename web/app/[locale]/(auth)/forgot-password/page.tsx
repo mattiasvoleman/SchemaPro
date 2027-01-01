@@ -36,6 +36,8 @@ export default async function ForgotPasswordPage() {
           labels={{
             sendResetLink: t("sendResetLink"),
             resetSent: t("resetSent"),
+            offline: t("resetOffline"),
+            noAnswer: t("resetNoAnswer"),
             failed: tCommon("error"),
           }}
         >

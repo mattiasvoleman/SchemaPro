@@ -205,6 +205,8 @@ const STAFF_SHELL = [
   'src/services/crisis.ts',
   // Schema: Jag är sjuk, one’s own absence.
   'src/services/ownAbsence.ts',
+  // Närvaro: ämne och läxa of the lesson.
+  'src/services/lessonLog.ts',
   // Inställningar and push, which every shell has.
   'src/services/notificationPreferences.ts',
   'src/services/pushRegistration.ts',
@@ -267,6 +269,7 @@ describe('every call the staff shell makes admits an administrator who teaches (
         'GET /api/v1/crisis/alarms',
         'GET /api/v1/crisis/alarms/:x',
         'GET /api/v1/crisis/mine',
+        'GET /api/v1/lesson-logs/lessons/:x',
         'GET /api/v1/notification-preferences',
         'GET /api/v1/push/config',
         'GET /api/v1/supervision/week',
@@ -284,6 +287,7 @@ describe('every call the staff shell makes admits an administrator who teaches (
         'POST /api/v1/teacher-absences',
         'POST /api/v1/teacher-absences/:x/end',
         'POST /api/v1/teacher-absences/:x/withdraw',
+        'PUT /api/v1/lesson-logs/lessons/:x',
         'PUT /api/v1/notification-preferences',
       ].sort(),
     );

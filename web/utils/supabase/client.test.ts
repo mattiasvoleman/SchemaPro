@@ -73,6 +73,27 @@ describe("fetchNamingTheSchool", () => {
     }
   });
 
+  it("asks for a reset without a challenge and keeps nothing, so a refused second request changes nothing", async () => {
+    vi.stubEnv("NEXT_PUBLIC_SUPABASE_URL", "https://x.supabase.co");
+    vi.stubEnv("NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY", "sb_publishable_test");
+    vi.resetModules();
+    const { createLinkClient } = await import("./client");
+    window.localStorage.clear();
+    window.sessionStorage.clear();
+    const kept = () => [document.cookie, window.localStorage.length, window.sessionStorage.length];
+    const ask = () => createLinkClient().auth.resetPasswordForEmail("ny@skola.example", { redirectTo: "https://app.example.test/sv/update-password" });
+    fetchMock.mockResolvedValueOnce(new Response("{}"));
+
+    expect((await ask()).error).toBeNull();
+    expect(JSON.parse(String(fetchMock.mock.calls[0]?.[1]?.body))).toMatchObject({ email: "ny@skola.example", code_challenge: null });
+    expect(kept()).toEqual(["", 0, 0]);
+
+    fetchMock.mockResolvedValueOnce(new Response(JSON.stringify({ error_code: "over_email_send_rate_limit" }), { status: 429 }));
+    expect((await ask()).error?.status).toBe(429);
+    expect(kept()).toEqual(["", 0, 0]);
+    vi.unstubAllEnvs();
+  });
+
   it("is what the client from createClient() sends its requests through", async () => {
     vi.stubEnv("NEXT_PUBLIC_SUPABASE_URL", "https://x.supabase.co");
     vi.stubEnv("NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY", "sb_publishable_test");
