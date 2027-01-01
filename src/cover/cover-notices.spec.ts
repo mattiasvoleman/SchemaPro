@@ -38,7 +38,7 @@ describe('sendNotices, by week', () => {
     const told = await tell(true, ['mon']);
     expect(told.map((notice) => [notice.userIds, notice.type, notice.meta.lessonCount ?? 1, notice.idempotencyKey])).toEqual([
       [['vik'], 'LESSON_SUBSTITUTE', 2, 'key:WEEK:2027-01-11:COVER'],
-      [['old'], 'LESSON_COVER_WITHDRAWN', 1, 'key:wed:old:COVER'],
+      [['old'], 'LESSON_COVER_WITHDRAWN', 1, 'key:wed:old:WITHDRAWN'],
       [['vik'], 'LESSON_SUBSTITUTE', 1, 'key:later:vik:COVER'],
     ]);
     const [week] = told;
