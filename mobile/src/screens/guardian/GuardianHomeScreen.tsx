@@ -51,7 +51,8 @@ export function GuardianHomeScreen(): React.JSX.Element {
       ]);
       setChildren(kids);
       setReports(existing);
-      setSelectedChild((current) => current ?? kids[0]?.id ?? null);
+      // The first child the guardian may report for, where there is one.
+      setSelectedChild((current) => current ?? (kids.find((kid) => !kid.ofAge) ?? kids[0])?.id ?? null);
       setError(null);
       return true;
     } catch {
@@ -90,6 +91,8 @@ export function GuardianHomeScreen(): React.JSX.Element {
   // Also a child of age: the screen says why it shows nothing. Not a pupil who has left, about whom the gateway answers nothing.
   const attendanceOf = children.find((child) => child.id === selectedChild && child.isActive);
   const toLeave = useCallback(() => router.push('/(guardian)/leave'), [router]);
+  // A child of age reports their own absence: chosen here, there is a line and no form.
+  const ofAge = children.find((child) => child.id === selectedChild && child.ofAge);
 
   if (isLoading) {
     return (
@@ -138,6 +141,8 @@ export function GuardianHomeScreen(): React.JSX.Element {
               studentId={selectedChild}
               today={todayFor(selectedChild)}
               applyLeave={mayApplyForLeave ? toLeave : undefined}
+              closed={ofAge ? t('guardian.childOfAge', { name: nameAmong(ofAge, children) }) : undefined}
+              onCameOfAge={load}
               onPastDay={load}
               onReported={load}
               header={

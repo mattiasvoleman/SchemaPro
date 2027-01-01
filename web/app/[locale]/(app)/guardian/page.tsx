@@ -156,9 +156,11 @@ export default function GuardianPage() {
   // gateway answers their week with 404, so the card would offer a child
   // (even by default) whose week can never load.
   const activeChildren = (children ?? []).filter((child) => child.isActive);
-  // A child of age applies for their own leave (K6b): left out of the leave form, with a line that says why. A child who
+  // A child of age reports their own absence and applies for their own leave: left out of both forms, with a line in each. A child who
   // has left is offered in neither form; what was reported and applied for stays listed.
   const leaveChildren = activeChildren.filter((child) => !child.ofAge);
+  // Whom the report card knows: one who has left is among them, so that what was reported about them keeps its name.
+  const minors = (children ?? []).filter((child) => !child.ofAge);
   const allLeft = (children?.length ?? 0) > 0 && activeChildren.length === 0;
   const ofAgeNames = activeChildren.filter((child) => child.ofAge).map((child) => nameAmong(child, children ?? []));
   const selectedLeaveChildId = leaveChildren.some((child) => child.id === leaveChildId) ? leaveChildId : (leaveChildren[0]?.id ?? "");
@@ -288,16 +290,17 @@ export default function GuardianPage() {
         {allLeft ? <p className="text-sm text-muted-foreground lg:col-span-2">{t("allLeft", { count: children?.length ?? 0 })}</p> : null}
         <AbsenceCards
           form={absenceForm}
-          students={(children ?? []).map((child) => ({
+          students={minors.map((child) => ({
             id: child.id,
             today: todayFor(child),
-            // A child of age applies for their own leave: no link to a form that does not take them.
-            leaveHref: child.ofAge ? null : "#leave-request",
+            leaveHref: "#leave-request",
             named: { choice: nameAmong(child, children ?? []), row: childName(child.id) },
             left: !child.isActive,
           }))}
+          note={ofAgeNames.length > 0 ? t("reportChildrenOfAge", { count: ofAgeNames.length, names: ofAgeNames.join(", ") }) : null}
           // The school's today is the children's: read again before the form goes there.
           onPastDay={async () => (await refetchChildren()).isSuccess}
+          onCameOfAge={refetchChildren}
         />
 
         {/*

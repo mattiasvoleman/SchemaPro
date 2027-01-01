@@ -9504,7 +9504,7 @@ It takes `ACCESS EXCLUSIVE` on `Users`, `UserRoleChanges`, `LeaveRequests`, `Abs
 
 ### 55.3 What is not done
 
-- **A guardian still reads the timetable, attendance and absence reports of a pupil of age**, and is asked by Kvittens as before. Whether they should is the school's question and a lawyer's. The notice of an unreported absence and the absence watch do not reach them (§72).
+- **A guardian still reads the timetable and the calendar feed of a pupil of age**, and is asked by Kvittens as before. Whether they should is the school's question and a lawyer's. They do not read the pupil's attendance or absence reports (§81), and the notice of an unreported absence and the absence watch do not reach them (§72).
 - **A guardian no longer takes back a request they filed** once the pupil is of age: it is the pupil's to take back (or the school's to reject).
 - **A pupil's absence report** does not ask for the date.
 - **The mobile app has no leave form for pupils.** The web does, on *Mitt schema*.
@@ -9881,7 +9881,7 @@ The gateway, the web and the app can be rolled back and the policies can stay: t
 
 ### 64.4 What is not done
 
-The app's form for a pupil asks for no note, so that no free text about health is gathered there, and the app has no leave form for pupils (§55.3). A guardian reports for a child of age as for any child.
+The app's form for a pupil asks for no note, so that no free text about health is gathered there, and the app has no leave form for pupils (§55.3). A guardian reports nothing for a child of age (§81).
 
 ### 64.5 Tests
 
@@ -10409,6 +10409,41 @@ Apply the migration before merging: the API of the merge reads the table. The ru
 ### 80.4 Tests
 
 `src/school-contact/*.spec.ts`, `web/lib/school-contact.contract.test.ts`, `web/components/school-contact-line.test.tsx` and the card's own test. On a real database: section 710 of `scripts/test/rls-owner-checks.sql` (who reads and who writes, the stamp, the rule for a number and an address, PostgREST's roles), with the profile matrix in section 116 of `rls-policies.sql`.
+
+## 81. A pupil of age's absence reports are the pupil's and the school's
+
+Migration `20270502090000_en_myndig_elevs_franvaroanmalan_ar_elevens_och_skolans`. A pupil is of age from *Myndig från* (§55), judged by the school's day today, not by the day the report is about.
+
+### 81.1 The rule
+
+- **A guardian of a pupil of age** reads none of the pupil's absence reports, files none (`403 ABSENCE_PUPIL_IS_OF_AGE`) and takes none back (`404 ABSENCE_REPORT_NOT_FOUND`). Their reports for a child who is not of age are unchanged.
+- **The pupil of age** reads every report about them and takes back, from today on, their own, a guardian's, and one whose filer is removed (§79). Not the school's own and not the absence a granted leave wrote: `403 ABSENCE_ONLY_REPORTER`.
+- **The school** reads and writes as before, and a report filed before the pupil came of age stays.
+
+In the database: the guardian's read and insert arms and the reporter's delete arm on `AbsenceReports` also ask that the pupil is not among `app.current_guardian_adult_child_ids()`, and `absence_reports_student_delete`, for the API's role, is the pupil's arm. `app.current_pupil_guardian_reporter_ids()` answers a pupil which of those who filed a report about them are guardians.
+
+### 81.2 Order
+
+**Run the migration before the merge** (§20.2): the API of this release calls `app.current_pupil_guardian_reporter_ids()`. With the migration in place and the release not yet live, the policies already refuse a guardian of a pupil of age.
+
+It takes `ACCESS EXCLUSIVE` on `AbsenceReports` with `NOWAIT`, tried for 30 seconds, and writes no row. If it stops with *"was not free in 30 s"*, nothing is changed: run `prisma migrate resolve --rolled-back 20270502090000_en_myndig_elevs_franvaroanmalan_ar_elevens_och_skolans`, then deploy again.
+
+Before: the file's sha256, which Prisma records, is `1cedfa9ce8d8d6b19672931b9cb361ae303e15c1a703dd019ef076473998e6fe`. After: `SELECT roles::text FROM pg_policies WHERE tablename = 'AbsenceReports' AND policyname = 'absence_reports_student_delete'` gives `{app_authenticated}`.
+
+An app from before this release still shows the report form for a child of age, and the API answers it `403`.
+
+### 81.3 Rollback
+
+The code can be rolled back and the migration can stay: the policies keep the rule for the guardian, and the older API takes back only the asker's own. Switching the rule off means restoring the three policies from the migrations before and dropping `absence_reports_student_delete`, which is a decision about who may read what.
+
+### 81.4 What is not done
+
+- A guardian still reads the timetable and the calendar feed of a pupil of age, and is asked by Kvittens as before. Attendance they do not read (§55.3).
+- A pupil of age gets no notice about a guardian's report that is on file about them.
+
+### 81.5 Tests
+
+Section 720 of `scripts/test/rls-policies.sql`, and 596o of `rls-owner-checks.sql`. On a real database through the services: `(ea3)` and `(ea7)` in `scripts/test/probe-elevens-franvaroanmalan.ts`, run by the adapter probe. `src/family/family.service.spec.ts`, `src/family/family-reads.service.spec.ts` and `test/portal.e2e-spec.ts`.
 
 ## 83. A pupil sees their whole läsår of attendance
 
