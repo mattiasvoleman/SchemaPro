@@ -108,6 +108,19 @@ describe('the job that builds the engine’s image', () => {
     expect(froms[1]).toBe(froms[0]);
   });
 
+  it('runs the Python the engine is tested on: the same minor in every setup-python step', () => {
+    const image = /^FROM python:(3\.\d+)-slim@/m.exec(dockerfile)?.[1];
+    const tested = ['.github/workflows/ci.yml', '.github/workflows/quality-gates.yml'].map((path) => {
+      const text = read(path);
+      const versions = [...text.matchAll(/^ +python-version: '([^']+)'$/gm)].map((match) => match[1]!);
+      // A step without a version, or with one written in another way, is not missed.
+      expect(versions).toHaveLength(text.split('uses: actions/setup-python@').length - 1);
+      return versions;
+    });
+    expect(tested.every((versions) => versions.length > 0)).toBe(true);
+    expect([...new Set(tested.flat())]).toEqual([image]);
+  });
+
   it('is what Railway builds: no file in the engine’s folder that configures the build in another way', () => {
     const present = ['railway.json', 'railway.toml', 'nixpacks.toml', 'railpack.json'].filter((name) => existsSync(join(ROOT, 'optimization-engine', name)));
     expect(present).toEqual([]);

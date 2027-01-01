@@ -7,14 +7,16 @@
 # two builds of this commit the same image. Both stages carry the same one.
 # Refresh them together and deliberately — a pin also freezes base-image CVE
 # fixes until somebody moves it:
-#   docker buildx imagetools inspect python:3.11-slim --format '{{.Manifest.Digest}}'
+#   docker buildx imagetools inspect python:3.12-slim --format '{{.Manifest.Digest}}'
 #
 # Take a build that is at least seven days old, as for a package: the tag may
 # have been rebuilt since, and the digests it has had are in the history of
 # docker-library/repo-info (repos/python/remote/<tag>.md).
 #
-# Pinned 2026-12-23 → python 3.11.18, Debian trixie (the image built 2026-11-24).
-FROM python:3.11-slim@sha256:7032841967d07aa3353905945dc186901c89b6b319c61425f4439f677a4a8a34 AS builder
+# Pinned 2027-01-01 → python 3.12.16, Debian trixie (the image built 2026-12-19).
+# The same minor as CI's setup-python: what is tested is what runs
+# (src/engine-image.spec.ts).
+FROM python:3.12-slim@sha256:df5f432ededef71dda688441d1e57f631b2427541ac6cce5cf65da41745d3f76 AS builder
 
 # Prevent .pyc files and enable unbuffered stdout/stderr (important for logs)
 ENV PYTHONDONTWRITEBYTECODE=1 \
@@ -44,7 +46,7 @@ RUN pip install --upgrade pip \
 # Stage 2 — runtime
 # =============================================================================
 # Same digest as the builder stage above — see the note there before changing it.
-FROM python:3.11-slim@sha256:7032841967d07aa3353905945dc186901c89b6b319c61425f4439f677a4a8a34 AS runtime
+FROM python:3.12-slim@sha256:df5f432ededef71dda688441d1e57f631b2427541ac6cce5cf65da41745d3f76 AS runtime
 
 ENV PYTHONDONTWRITEBYTECODE=1 \
     PYTHONUNBUFFERED=1 \
