@@ -54,22 +54,33 @@ async function from(page: Page, end: "start" | "end") {
   }, end);
 }
 
-/** Walks until focus comes back to a control already met, or after `most` presses; returns how many were met and the ones covered at every point. */
-async function walk(page: Page, key: "Tab" | "Shift+Tab", most = 160) {
+/**
+ * Walks until focus comes round to the first control it met; returns how many were met, the ones covered at every point, and what ended
+ * the walk. Anything but "round" says that the walk did not cover the page, and that an empty list of covered controls says nothing.
+ */
+async function walk(page: Page, key: "Tab" | "Shift+Tab") {
   await page.evaluate(() => {
-    (window as unknown as { met: Set<Element> }).met = new Set();
+    const on = window as unknown as { met: Set<Element>; last: Element | null };
+    on.met = new Set();
+    on.last = null;
   });
   const hidden: string[] = [];
   let met = 0;
-  // Bounded: a page has at most a few hundred stops, and the first ones show what is pinned.
-  for (let press = 0; press < most; press++) {
+  let end = "the bound";
+  // Bounded against a hang only: these pages have a couple of hundred stops at most.
+  for (let press = 0; press < 600; press++) {
     await page.keyboard.press(key);
     const at = await page.evaluate(() => {
       const el = document.activeElement as HTMLElement | null;
       if (!el || el === document.body) return "none";
-      const seen = (window as unknown as { met: Set<Element> }).met;
-      if (seen.has(el)) return "again";
-      seen.add(el);
+      const on = window as unknown as { met: Set<Element>; last: Element | null };
+      // A field with stops of its own (a date, a time) keeps the focus over several presses.
+      if (el === on.last) return "within";
+      if (on.met.has(el)) {
+        return el === on.met.values().next().value ? "round" : `back at ${el.tagName.toLowerCase()} "${(el.getAttribute("aria-label") ?? el.textContent ?? "").trim().slice(0, 40)}"`;
+      }
+      on.met.add(el);
+      on.last = el;
       const box = el.getBoundingClientRect();
       if (box.width <= 1 || box.height <= 1) return "ok";
       let cover = "outside the window";
@@ -83,12 +94,15 @@ async function walk(page: Page, key: "Tab" | "Shift+Tab", most = 160) {
       }
       return `${el.tagName.toLowerCase()} "${(el.getAttribute("aria-label") ?? el.textContent ?? "").trim().slice(0, 40)}" under ${cover}`;
     });
-    if (at === "again") break;
-    if (at === "none") continue;
+    if (at === "round" || at.startsWith("back at ")) {
+      end = at;
+      break;
+    }
+    if (at === "none" || at === "within") continue;
     met += 1;
     if (at !== "ok") hidden.push(at);
   }
-  return { met, hidden };
+  return { met, hidden, end };
 }
 
 for (const { persona, path, size, content } of PAGES) {
@@ -98,11 +112,13 @@ for (const { persona, path, size, content } of PAGES) {
     await expect(control).toBeVisible();
 
     const down = await walk(page, "Tab");
+    expect(down.end, `what ended the walk down, after ${down.met} controls`).toBe("round");
     expect(await metBy(control), "a control of the page's content met going down").toBe(true);
     expect(down.hidden).toEqual([]);
 
     await from(page, "end");
     const up = await walk(page, "Shift+Tab");
+    expect(up.end, `what ended the walk up, after ${up.met} controls`).toBe("round");
     expect(up.met, "controls met going up").toBeGreaterThan(5);
     expect(up.hidden).toEqual([]);
   });
@@ -114,16 +130,15 @@ test("focus is not hidden whole under the bar a ticked row pins on /sv/admin/peo
   await page.getByRole("checkbox", { name: "Markera Klara Dal" }).check();
   await expect(page.locator("[data-pinned-footer]")).toBeVisible();
 
-  // The bar comes after every row, so this walk has to go through the whole page: the list alone has about a hundred stops.
-  const whole = 400;
   await from(page, "start");
-  const down = await walk(page, "Tab", whole);
-  expect(await metBy(page.locator("[data-pinned-footer]").getByRole("button", { name: "Avmarkera" })), `the bar's own button met among ${down.met} controls`).toBe(true);
+  const down = await walk(page, "Tab");
+  expect(down.end, `what ended the walk down, after ${down.met} controls`).toBe("round");
+  expect(await metBy(page.locator("[data-pinned-footer]").getByRole("button", { name: "Avmarkera" })), "the bar's own button met").toBe(true);
   expect(down.hidden).toEqual([]);
 
   await from(page, "end");
-  const up = await walk(page, "Shift+Tab", whole);
-  expect(up.met, "controls met going up").toBeGreaterThan(5);
+  const up = await walk(page, "Shift+Tab");
+  expect(up.end, `what ended the walk up, after ${up.met} controls`).toBe("round");
   expect(up.hidden).toEqual([]);
 });
 
