@@ -51,6 +51,9 @@ function deps(people: PersonDay[], scores: Record<string, Record<string, number>
   };
 }
 
+/** The same lesson, of another absent teacher: no förtur runs between it and the rest. */
+const ofAnother = (entry: ProposalLesson): ProposalLesson => ({ ...entry, absentTeacherId: `absent-${entry.lessonId}` });
+
 const assignment = (proposal: ReturnType<typeof proposeDay>) =>
   Object.fromEntries(proposal.items.map((item) => [item.lessonId, item.userId]));
 
@@ -157,7 +160,7 @@ describe('Fördela veckan: the picks of the days before', () => {
     const afternoon = busy('given', 14, 15);
     const order: string[] = [];
     const base = carried([person('A'), person('B'), person('C')], {}, { A: [afternoon] });
-    const proposal = proposeDay([lesson('L1', 9, 10, ['B', 'C']), lesson('L2', 14, 15, ['A', 'B'])], {
+    const proposal = proposeDay([lesson('L1', 9, 10, ['B', 'C']), ofAnother(lesson('L2', 14, 15, ['A', 'B']))], {
       ...base,
       score: (entry, userId, picked) => {
         order.push(entry.lessonId);
@@ -234,7 +237,7 @@ describe('Fördela dagen (greedy proposal)', () => {
   });
 
   it('the counter moves with each pick: A’s second cover scores below B', () => {
-    const lessons = [lesson('L1', 8, 9, ['A', 'B']), lesson('L2', 10, 11, ['A', 'B'])];
+    const lessons = [lesson('L1', 8, 9, ['A', 'B']), ofAnother(lesson('L2', 10, 11, ['A', 'B']))];
     const proposal = proposeDay(lessons, deps([person('A'), person('B')], { L1: { A: 20, B: 18 }, L2: { A: 20, B: 18 } }, 5));
     expect(assignment(proposal)).toEqual({ L1: 'A', L2: 'B' });
   });
