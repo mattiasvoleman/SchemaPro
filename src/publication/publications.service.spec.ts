@@ -227,6 +227,25 @@ describe('PublicationsService (DIRECT)', () => {
     teachers.mockRestore();
   });
 
+  it('tells whoever was taken off a pass that a lesson made again took over, and nobody else of it for that', async () => {
+    const teachers = jest.spyOn(teacherNotices, 'tellTeachers').mockResolvedValue(undefined);
+    const tell = (service as unknown as { tellClasses: (...args: unknown[]) => Promise<void> }).tellClasses.bind(service);
+    const again = lesson({ id: 'new', teacherId: 'b' });
+
+    await tell(tx, SCHOOL_ID, [again], [], undefined, [{ ...again, extraGroupIds: [], studentIds: [] }], { from: '2026-10-19', to: '2026-12-18' }, 'me', {
+      taughtBefore: new Map(),
+      newToWeeks: new Set(),
+      takenFromTray: [],
+      exchanged: [{ lessonId: 'new', teacherIds: ['a'] }],
+    });
+
+    expect(teachers.mock.calls[0]![2].changes).toEqual([
+      { lessonId: 'new', teacherIds: ['a', null, null], subjectId: 'sub', dayOfWeek: 1, startTime: '08:00', endTime: '09:00' },
+    ]);
+    expect(notifications.notifyUsers).not.toHaveBeenCalled();
+    teachers.mockRestore();
+  });
+
   it('tells a lesson whose audience changed to those it had and those it has, and reads every changed lesson’s recipients at once, each lesson’s own', async () => {
     notifications.recipientsPerLesson.mockResolvedValueOnce([['ada', 'bo'], ['bo', 'cai'], ['cai', 'dan']]);
     const first = lesson({ id: 'm1' });

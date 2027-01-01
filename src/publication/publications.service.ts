@@ -608,7 +608,7 @@ export class PublicationsService {
     /** The lessons as published before this publication (carryDraft): for the notices of those gone or made again under another id. */
     publishedBefore?: LaidLesson[];
     /** What the notices ask beside it (carryDraft). */
-    carried?: Pick<DraftCarry, 'taughtBefore' | 'newToWeeks' | 'takenFromTray'>;
+    carried?: Pick<DraftCarry, 'taughtBefore' | 'newToWeeks' | 'takenFromTray' | 'exchanged'>;
     /** DIRECT: rows an unreversed bulk avbokning took again (DRAFT carries it in `draft`). */
     batchCancelled: number;
     gates: GateItem[];
@@ -634,7 +634,7 @@ export class PublicationsService {
     let changedMasterIds: string[] | undefined;
     let previousAudience: Map<string, PreviousAudience> | undefined;
     let publishedBefore: LaidLesson[] | undefined;
-    let carried: Pick<DraftCarry, 'taughtBefore' | 'newToWeeks' | 'takenFromTray'> | undefined;
+    let carried: Pick<DraftCarry, 'taughtBefore' | 'newToWeeks' | 'takenFromTray' | 'exchanged'> | undefined;
     let batchCancelled = 0;
     try {
       if (context.mode === 'DRAFT') {
@@ -768,7 +768,7 @@ export class PublicationsService {
     publishedBefore: readonly LaidLesson[] = [],
     days?: { from: string; to: string },
     actorId?: string,
-    carried?: Pick<DraftCarry, 'taughtBefore' | 'newToWeeks' | 'takenFromTray'>,
+    carried?: Pick<DraftCarry, 'taughtBefore' | 'newToWeeks' | 'takenFromTray' | 'exchanged'>,
   ): Promise<void> {
     const byId = new Map(masters.map((master) => [master.id, master]));
     const told = new Set<string>();
@@ -813,6 +813,11 @@ export class PublicationsService {
       ...masters.filter((master) => !heard.has(master.id) && carried?.newToWeeks.has(master.id)).map((master) => taughtChange(master.id, placed(master), held(master.id))),
       ...retaught.map(({ lesson, had }) => taughtChange(lesson.id, placed(lesson), had)),
     ];
+    // Who left a row that a lesson made again took over: they alone for that, since who stands on it still sees no change.
+    const exchanged = (carried?.exchanged ?? []).flatMap(({ lessonId, teacherIds }) => {
+      const master = byId.get(lessonId);
+      return master ? [taughtChange(lessonId, { ...placed(master), teacherId: null, coTeacherId: null }, teacherIds)] : [];
+    });
     await tellTeachers(tx, this.notifications, {
       schoolId,
       actorId,
@@ -825,6 +830,7 @@ export class PublicationsService {
         }),
         ...rest.map((lesson) => taughtChange(lesson.id, placed(lesson), held(lesson.id))),
         ...unheard,
+        ...exchanged,
       ],
     });
     const restRosters = rest.length === 0 ? [] : await this.notifications.recipientsPerLesson(tx, rest.map(scopeOfLaid));

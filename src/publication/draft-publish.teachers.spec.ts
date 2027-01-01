@@ -74,6 +74,11 @@ function school(snapshots: Record<string, Array<ReturnType<typeof snapshotOf>>>,
   tx.$queryRaw.mockImplementation(async (query: { strings?: readonly string[]; values?: unknown[] }) => {
     const sql = (query.strings ?? []).join('?');
     const asked = () => recorded.filter((row) => (query.values![0] as string[]).includes(row.id));
+    // Every row stands as its lesson was published: whom the statement names in `was` is on it, and is answered as taken off.
+    if (/DELETE FROM "CalendarLessonTeachers"[\s\S]*RETURNING/.test(sql)) {
+      const [ids, was] = query.values as [string[], Array<string | null>];
+      return ids.flatMap((id, index) => (was[index] ? [{ id, teacherId: was[index] }] : []));
+    }
     if (/FROM "PublicationPendingRemovals"/.test(sql)) return recorded.map(({ id, masterLessonId }) => ({ id, masterLessonId }));
     if (/"CalendarLessonGroups"/.test(sql)) {
       return asked().map(({ teachers: _teachers, masterLessonId: _master, ...row }) => ({
@@ -223,5 +228,49 @@ describe('carryDraft: what the teachers’ notices are given', () => {
         teacherIds: ['t1', 't2'],
       },
     ]);
+  });
+
+  /** One pass of the lesson `old`, deleted since, on a Tuesday at 08:00. */
+  const passOf = (id: string, date: string, teachers: string[]): Recorded => ({
+    id,
+    masterLessonId: 'old',
+    date,
+    startsAt: at(date, '08:00'),
+    endsAt: at(date, '09:00'),
+    subjectId: 'music',
+    teachers,
+  });
+  const again = (over: Record<string, unknown> = {}) => master('new', { subjectId: 'music', ...over });
+  const old = (over: Record<string, unknown> = {}) => snapshotOf('old', { subjectId: 'music', ...over });
+
+  it('says who was taken off a pass that a lesson made again took over from the tray, where nothing else names them', async () => {
+    const tx = school({ all: [snapshotOf('kept'), old({ isParked: true, teacherId: 'a' })] }, [passOf('row-1', '2026-09-08', ['a'])]);
+
+    const carry = await run(tx, [master('kept'), again({ teacherId: 'b' })]);
+
+    expect(carry.adopted).toBe(1);
+    expect(carry.exchanged).toEqual([{ lessonId: 'new', teacherIds: ['a'] }]);
+  });
+
+  it('says who was taken off the passes of an earlier period, where the lesson is made again as a later one had it', async () => {
+    jest.spyOn(published, 'snapshotRanges').mockResolvedValue(TWO_PERIODS);
+    const tx = school(
+      { autumn: [old({ teacherId: 'a' })], rest: [old({ teacherId: 'b' })] },
+      [passOf('row-1', '2026-09-08', ['a']), passOf('row-2', '2026-11-10', ['b'])],
+    );
+
+    const carry = await run(tx, [again({ teacherId: 'b' })]);
+
+    expect(carry.adopted).toBe(2);
+    expect(carry.exchanged).toEqual([{ lessonId: 'new', teacherIds: ['a'] }]);
+  });
+
+  it('says nobody was taken off where two who teach a pass change places', async () => {
+    const tx = school({ all: [old({ teacherId: 'a', coTeacherId: 'c' })] }, [passOf('row-1', '2026-09-08', ['a', 'c'])]);
+
+    const carry = await run(tx, [again({ teacherId: 'c', coTeacherId: 'a' })]);
+
+    expect(carry.adopted).toBe(1);
+    expect(carry.exchanged).toEqual([]);
   });
 });
