@@ -5647,6 +5647,7 @@
       "GROUP_DELETED_AT_SOURCE": "The group was deleted in the register. It stays in Rastra timetable.",
       "MEMBERSHIP_MULTIPLE_CLASSES": "The pupil is in several classes in the register.",
       "MEMBERSHIP_CLASS_NOT_LINKED": "The class is not linked to Rastra timetable yet.",
+      "MEMBERSHIP_PLACED_NEXT_YEAR": "The pupil is placed in a class of the next school year and is not moved before it is activated.",
       "MEMBERSHIP_ENDED_AT_SOURCE": "The membership has ended in the register. A sync never removes it; remove it by hand if it should go.",
       "RESPONSIBLE_NOT_PROVISIONED": "The guardian is not in Rastra timetable.",
       "RESPONSIBLE_ENDED_AT_SOURCE": "The register no longer names the guardian for the child. A sync never removes the link.",

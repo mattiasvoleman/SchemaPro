@@ -1,6 +1,7 @@
 import { BadRequestException, Injectable, Logger, Optional } from '@nestjs/common';
 import type { PrismaClient } from '@prisma/client';
 import { recordRead } from '../access-log/access-log';
+import { readPlacementYears } from '../users/placement';
 import { PrismaService } from '../database/prisma.service';
 import { askNewMentors, leaveNoticeEntries, type LeaveNoticeRow } from '../family/leave-notices';
 import { NotificationsService } from '../notifications/notifications.service';
@@ -128,6 +129,8 @@ export class Ss12000Service {
             email: true,
             isActive: true,
             studentGroupId: true,
+            // Whether the class is of the active läsår: /groups lists no other, and next year's intake waits for the activation.
+            studentGroup: { select: { academicYear: { select: { isActive: true } } } },
             guardianLinks: { select: { studentId: true } },
             studentLinks: { select: { guardianId: true } },
           },
@@ -168,9 +171,7 @@ export class Ss12000Service {
               : user.role === 'GUARDIAN'
                 ? 'Vårdnadshavare'
                 : 'Elev',
-          enrolments: user.studentGroupId
-            ? [{ groupId: user.studentGroupId }]
-            : [],
+          enrolments: user.studentGroupId && user.studentGroup?.academicYear.isActive ? [{ groupId: user.studentGroupId }] : [],
           responsibleFor: user.guardianLinks.map((link) => ({
             personId: link.studentId,
           })),
@@ -720,6 +721,16 @@ export class Ss12000Service {
           : [],
       );
 
+      // A pupil placed in a class of a läsår after the active one (next year's intake, users/placement.ts) is not
+      // moved by a push before that year is activated, whatever class the roster names: "7A" for next year's 7A
+      // would otherwise be this year's 7A, and the activation would take them on to 8A.
+      const later = activeYear ? [...(await readPlacementYears(tx, schoolId)).laterIds] : [];
+      const laterClasses = new Set(
+        later.length === 0
+          ? []
+          : (await tx.studentGroup.findMany({ where: { schoolId, academicYearId: { in: later } }, select: { id: true } })).map((group) => group.id),
+      );
+
       let updated = 0;
       let groupsCreated = 0;
       let guardianLinks = 0;
@@ -732,7 +743,7 @@ export class Ss12000Service {
         if (!email) continue;
         const user = await tx.user.findFirst({
           where: { schoolId, email: { in: [email], mode: 'insensitive' } }, // `in`: ILIKE (`equals`) reads `_` and `%` in an address as wildcards
-          select: { id: true, role: true },
+          select: { id: true, role: true, studentGroupId: true },
         });
         if (!user) {
           needsProvisioning.push(email);
@@ -741,7 +752,9 @@ export class Ss12000Service {
 
         // Group membership (students only), creating the class if unknown.
         let studentGroupId: string | undefined;
-        if (
+        if (person.groupDisplayName && user.role === 'STUDENT' && user.studentGroupId && laterClasses.has(user.studentGroupId)) {
+          classesKept++;
+        } else if (
           person.groupDisplayName &&
           user.role === 'STUDENT' &&
           activeYear &&
@@ -810,7 +823,9 @@ export class Ss12000Service {
           studentGroupId !== undefined &&
           (
             await tx.user.updateMany({
-              where: { id: user.id, role: 'STUDENT', OR: [{ studentGroupId: null }, { studentGroupId: { not: studentGroupId } }] },
+              // The classes of later years are asked of the row as it is written, as the role is: a PATCH that placed the pupil
+              // there since the read above is not overwritten.
+              where: { id: user.id, role: 'STUDENT', OR: [{ studentGroupId: null }, { studentGroupId: { notIn: [studentGroupId, ...laterClasses] } }] },
               data: { ...names, studentGroupId },
             })
           ).count === 1;

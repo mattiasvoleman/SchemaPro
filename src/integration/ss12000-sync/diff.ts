@@ -886,12 +886,20 @@ export function computeDiff(input: DiffInput): DiffResult {
       activeClasses.set(membership.personId, [...(activeClasses.get(membership.personId) ?? []), group]);
     }
   }
+  // The läsår after the active one: a pupil with a class there is next year's intake (users/placement.ts), and the
+  // register's class of this year does not move them before that year is activated.
+  const laterYears = new Set(activeYear ? local.years.filter((year) => year.startDate > activeYear.startDate).map((year) => year.id) : []);
   for (const [personId, classes] of [...activeClasses.entries()].sort((a, b) => (a[0] < b[0] ? -1 : 1))) {
     const plan = pupilPlan(personId);
     if (!plan || !activePupils.has(personId)) continue;
     const user = localUserOf(plan);
     if (user && (!user.isActive || deactivating.has(user.id))) continue;
     const isProt = protectedIds.has(personId);
+    const placed = user?.studentGroupId ? local.groups.find((g) => g.id === user.studentGroupId) : undefined;
+    if (placed && laterYears.has(placed.academicYearId)) {
+      note('CLASS_MEMBERSHIP', 'INFO', 'MEMBERSHIP_PLACED_NEXT_YEAR', personId, target(plan), { groupName: placed.name }, isProt);
+      continue;
+    }
     if (classes.length > 1) {
       note('CLASS_MEMBERSHIP', 'CONFLICT', 'MEMBERSHIP_MULTIPLE_CLASSES', personId, target(plan),
         { groups: classes.map((g) => ({ id: g.id, name: g.displayName })) }, isProt);

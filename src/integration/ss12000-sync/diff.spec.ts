@@ -821,6 +821,27 @@ describe('computeDiff: groups and memberships', () => {
     expect(codes(twice.changes)).toEqual(['MEMBERSHIP_MULTIPLE_CLASSES']);
   });
 
+  it('shows a pupil placed in next year\'s class as such and moves nobody, until that year is the active one', () => {
+    const NEXT = '0a0a0a0a-0000-4000-8000-000000000002';
+    const groups = [
+      { id: loc(70), name: '7A', kind: 'CLASS' as const, academicYearId: YEAR, gradeLevel: 7, ss12000Id: ext(70), updatedAt: new Date() },
+      { id: loc(90), name: '7A', kind: 'CLASS' as const, academicYearId: NEXT, gradeLevel: 7, ss12000Id: null, updatedAt: new Date() },
+    ];
+    const nextYear = { id: NEXT, startDate: '2027-08-16', endDate: '2028-06-09', isActive: false };
+    const local = slice({ groups, users: [user(1, { ss12000Id: ext(1), studentGroupId: loc(90) })] });
+    const register = roster({ people: [pupil(ext(1), 'Förnamn', 'Efternamn', 'user1@skola.se')], groups: [group(ext(70), '7A', 'Klass', [ext(1)])] });
+
+    const before = diff(register, { ...local, years: [...local.years, nextYear] });
+    expect(before.changes.filter((c) => c.entity === 'CLASS_MEMBERSHIP')).toEqual([
+      expect.objectContaining({ op: 'INFO', conflictCode: 'MEMBERSHIP_PLACED_NEXT_YEAR', selected: false, autoApplicable: false }),
+    ]);
+
+    // The same pupil once the year they were placed in is the active one: the register's class is compared as usual.
+    const activated = [...local.years.map((year) => ({ ...year, isActive: false })), { ...nextYear, isActive: true }];
+    const after = diff(register, { ...local, years: activated });
+    expect(after.changes.filter((c) => c.conflictCode === 'MEMBERSHIP_PLACED_NEXT_YEAR')).toEqual([]);
+  });
+
   it('never writes a future year\'s class membership, and keeps a class when no active one is listed', () => {
     const p = pupil(ext(1), 'Förnamn', 'Efternamn', 'user1@skola.se');
     const future = group(ext(80), '8A', 'Klass', [ext(1)], { startDate: '2027-08-15', endDate: '2028-06-10' });

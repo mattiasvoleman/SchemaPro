@@ -5647,6 +5647,7 @@
       "GROUP_DELETED_AT_SOURCE": "Gruppen är borttagen i registret. Den står kvar i Rastra Schema.",
       "MEMBERSHIP_MULTIPLE_CLASSES": "Eleven står i flera klasser i registret.",
       "MEMBERSHIP_CLASS_NOT_LINKED": "Klassen är inte kopplad till Rastra Schema ännu.",
+      "MEMBERSHIP_PLACED_NEXT_YEAR": "Eleven är placerad i en klass i nästa läsår och flyttas inte före aktiveringen.",
       "MEMBERSHIP_ENDED_AT_SOURCE": "Medlemskapet har upphört i registret. En synk tar aldrig bort det; ta bort det för hand om det ska bort.",
       "RESPONSIBLE_NOT_PROVISIONED": "Vårdnadshavaren finns inte i Rastra Schema.",
       "RESPONSIBLE_ENDED_AT_SOURCE": "Registret anger inte längre vårdnadshavaren för barnet. En synk tar aldrig bort kopplingen.",
