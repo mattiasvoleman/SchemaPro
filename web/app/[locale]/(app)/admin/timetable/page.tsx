@@ -203,7 +203,9 @@ export default function TimetablePage() {
               unlock: t("lockedByMove.unlock"),
               onUnlock: () =>
                 void updateLesson
-                  .mutateAsync({ id, isLocked: false })
+                  // Set aside since, it is said to stay there: without `isParked` the gateway judges it at the time it remembers, and refuses the unlock when another lesson has taken it.
+                  // And held to that (`expected`): one a colleague has laid again since this page read it is refused, and not set aside by the unlock.
+                  .mutateAsync({ id, isLocked: false, ...(onTrayNow.current(id) ? { isParked: true, expected: { isParked: true } } : {}) })
                   // What the gateway said of the unlock is said too: a lesson that has been given an exemption since loses it with its lock (EXEMPTION_ENDED), and the toast
                   // that says "upplåst" and no more would leave the reader to find that out from a lesson that has moved (g554).
                   .then((unlocked) => withPlacementLink(unlocked.warnings, (unlockedLink) => savedToast(tEngine, t("lockedByMove.unlocked", { count: 1 }), unlocked.warnings, undefined, undefined, more, unlockedLink)), showError),
@@ -220,6 +222,8 @@ export default function TimetablePage() {
     else toast.success(said);
   };
   const updateLesson = useUpdateMasterLesson();
+  /** Whether a lesson is on the tray now, for a button on a toast that outlives the render it was made in (set below, with the lessons). */
+  const onTrayNow = useRef<(id: string) => boolean>(() => false);
   const createLesson = useCreateMasterLesson();
   const deleteLesson = useDeleteMasterLesson();
   // A step back or forward is a change like any other: what its writes were told is said by the history (the lunch break a class is left without).
@@ -400,6 +404,11 @@ export default function TimetablePage() {
     lunchOf, pupilBuffers, conflictMap, exemptionMap, exemptionStanding, remoteEditors, placements,
     validateChange,
   } = engine;
+  useEffect(() => {
+    onTrayNow.current = (id) => lessonById.get(id)?.isParked === true;
+  }, [lessonById]);
+  // The lesson the dialog shows. One a colleague sets aside while the dialog is open is shown as parked, so that its save lays it and says so.
+  const editedLesson = editing && !editing.isParked && lessonById.get(editing.id)?.isParked ? { ...editing, isParked: true } : editing;
   // What each clashing card says, in words: made by a module fetched only when something clashes.
   const conflictNotes = useConflictNotes({
     conflictMap,
@@ -599,6 +608,8 @@ export default function TimetablePage() {
     onlyGroup !== null && lunchSettings?.lunchEnabled === true && shownYear != null;
   const lunchMode = placingLunch && canPlaceLunch;
   const trayRef = useRef<HTMLDivElement>(null);
+  /** Where the pointer went down on a tray card, to tell a press from a drag that comes back to it. */
+  const trayLeft = useRef(false);
   const gridRef = useRef<TimetableGridHandle>(null);
   /** The board's own box, which the first schedule's list of what was left scrolls to. */
   const boardRef = useRef<HTMLDivElement>(null);
@@ -814,6 +825,8 @@ export default function TimetablePage() {
         point.clientY >= rect.top &&
         point.clientY <= rect.bottom;
       if (!onTray) return;
+      // A card lifted off the tray and let go over it, a plain click among them, has nothing to set aside.
+      if (lesson?.isParked) return;
       // A block's card is set aside one lesson at a time, and says so. In a period nothing is set aside (see applyGridChange).
       if (period) return void toast.error(t("periodNoTray"));
       if (lesson) park(lesson);
@@ -1069,6 +1082,8 @@ export default function TimetablePage() {
     if (blockKit?.open(lessonId)) return;
     const lesson = lessonById.get(lessonId);
     if (!lesson) return;
+    // The dialog of a parked lesson lays it, and nothing is laid from the tray in a period: the drag's own no, said at the press.
+    if (period && lesson.isParked) return void toast.error(t("periodNoTray"));
     const remoteEditor = remoteEditors.get(lessonId);
     if (remoteEditor) {
       toast.warning(t("remoteEditingWarning", { name: remoteEditor }));
@@ -1091,7 +1106,11 @@ export default function TimetablePage() {
   };
 
   const doSaveEdit = async () => {
-    if (!editing) return;
+    if (!editing || !editedLesson) return;
+    // A lesson on the tray is LAID, as by a drag: `isParked: false` with the fields, whichever of them changed, and also with none. A PATCH without
+    // it would keep the lesson on the tray and move its published lessons.
+    const place = editedLesson.isParked;
+    if (place && period) return void toast.error(t("periodNoTray"));
     try {
       const patch = {
         dayOfWeek: Number(editDraft.dayOfWeek),
@@ -1099,7 +1118,10 @@ export default function TimetablePage() {
         endTime: editDraft.endTime,
         roomId: editDraft.roomId === NONE ? null : editDraft.roomId,
         teacherId: editDraft.teacherId === NONE ? null : editDraft.teacherId,
-        isLocked: editDraft.isLocked,
+        // Unsaid when the lesson and the switch are both unlocked: the gateway reads a put back that restates "unlocked" as the undo of a parking and
+        // leaves it free, and a lesson laid by hand is locked (a drag says nothing of the lock).
+        ...(place && !editDraft.isLocked && !editing.isLocked ? {} : { isLocked: editDraft.isLocked }),
+        ...(place ? { isParked: false } : {}),
         recurrence: editDraft.recurrence,
         // An empty field means "the academic year's own boundary", which the
         // API stores as null — not as an empty string.
@@ -1110,7 +1132,7 @@ export default function TimetablePage() {
         ...(editDraft.exempt && editDraft.exempt.length > 0 ? { exempt: editDraft.exempt } : editing.exemptFrom && editing.exemptFrom.length > 0 ? { exempt: [] } : {}),
       };
       // Ändra från vecka N (E6-3): its own write and step, fetched with the first of it.
-      if (editDraft.from) await (await import("./split-save")).saveFrom({ lesson: editing, from: editDraft.from, patch, history, ask: directReach.ask, queryClient, t, locale, announce: announceSaved });
+      if (editDraft.from && !place) await (await import("./split-save")).saveFrom({ lesson: editing, from: editDraft.from, patch, history, ask: directReach.ask, queryClient, t, locale, announce: announceSaved });
       else {
         const result = await undoableUpdate(editing, patch);
         if (!blockKit?.announce(editing, result)) announceSaved(result);
@@ -1123,9 +1145,9 @@ export default function TimetablePage() {
   };
 
   const doDelete = async () => {
-    if (!editing) return;
+    if (!editedLesson) return;
     try {
-      const result = await undoableDelete(editing);
+      const result = await undoableDelete(editedLesson);
       sayDeleted(result.removedCalendarLessons);
       setEditing(null);
       setRemoteEditing(null);
@@ -1775,7 +1797,7 @@ export default function TimetablePage() {
         {besideSaid}
       </p>
       <div className={cn(besideLesson && "space-y-4 2xl:grid 2xl:grid-cols-[minmax(0,3fr)_minmax(0,2fr)] 2xl:items-start 2xl:gap-4 2xl:space-y-0")}>
-      <div ref={boardRef} className="min-w-0 space-y-4">
+      <div ref={boardRef} className="min-w-0 scroll-mt-20 space-y-4">
       {isLoading || yearPending ? (
         <div aria-busy="true">
           <Skeleton className="h-96 w-full" />
@@ -2009,10 +2031,26 @@ export default function TimetablePage() {
                   data-writes-inert="SCHEMALAGGNING DRIFT"
                   className={cn(
                     "text-left",
-                    shownView === "board" ? "cursor-grab" : "cursor-default",
+                    readOnly ? "cursor-default" : shownView === "board" ? "cursor-grab" : "cursor-pointer",
                   )}
+                  // A press opens the lesson: its day and time are chosen there without dragging (WCAG 2.5.7), and Lägg på schemat lays it.
+                  onClick={
+                    readOnly
+                      ? undefined
+                      : (event) => {
+                          // Dragged off the card and let go over it again, it presses nothing. The keyboard's click (detail 0) has no pointer behind it.
+                          if (event.detail && trayLeft.current) return;
+                          openEditor(lesson.id);
+                        }
+                  }
                   onPointerDown={(event) => {
+                    trayLeft.current = false;
                     if (shownView === "board") beginTrayDrag(lesson, event);
+                  }}
+                  // The drag begins to do something when the pointer leaves the card with the button held: a press that trembles on it is still a press.
+                  // A finger's `pointerleave` comes after it is lifted (no button), and is none.
+                  onPointerLeave={(event) => {
+                    if (event.buttons) trayLeft.current = true;
                   }}
                 >
                   <span className="font-medium">{lessonName(lesson)}</span>
@@ -2115,7 +2153,7 @@ export default function TimetablePage() {
           <Suspense fallback={null}>
             <LessonEditDialog
               open={editing !== null}
-              lesson={editing}
+              lesson={editedLesson}
               wholeBlock={editing ? blockKit?.wholeBlockOf(editing.id) : undefined}
               onOpenChange={(open) => {
                 if (!open) closeEditor();

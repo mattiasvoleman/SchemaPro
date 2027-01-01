@@ -24,7 +24,7 @@ function AuthFrame({ children }: { children: React.ReactNode }) {
       </div>
       {/* The landmark a screen reader jumps to; the brand above is not the page. */}
       <main className="w-full max-w-sm">{children}</main>
-      {/* Reachable before signing in, as Digg asks of the statement. A plain
+      {/* Reachable before signing in, as the supervising authority asks of the statement. A plain
           <a>: next/link would put 3.3KB of client router on /no-profile,
           which has no other link, for a page that needs no prefetch. */}
       <footer className="mt-8 text-xs">

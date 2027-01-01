@@ -23,11 +23,11 @@ Vi strävar hela tiden efter att förbättra tjänstens tillgänglighet. Om du u
 
 ## Tillsyn
 
-Myndigheten för digital förvaltning (Digg) har ansvaret för tillsyn över lagen om tillgänglighet till digital offentlig service. Om du inte är nöjd med hur vi hanterar dina synpunkter kan du [göra en anmälan till Digg](https://www.digg.se/analys-och-uppfoljning/lagen-om-tillganglighet-till-digital-offentlig-service-dos-lagen/anmal-bristande-tillganglighet).
+Digitaliseringsmyndigheten har ansvaret för tillsyn över lagen om tillgänglighet till digital offentlig service. Om du inte är nöjd med hur vi hanterar dina synpunkter kan du [göra en anmälan till Digitaliseringsmyndigheten](https://digitaliseringsmyndigheten.se/omraden/digital-tillganglighet-och-inkludering/stod-for-att-bli-mer-digital/anmalan-om-bristande-tillganglighet-pa-offentlig-webbplats).
 
 ## Teknisk information om tjänstens tillgänglighet
 
-Rastra Schema är delvis förenlig med lagen om tillgänglighet till digital offentlig service, på grund av de brister som beskrivs nedan. Kraven är nivå AA i WCAG 2.1, som standarden EN 301 549 hänvisar till.
+Rastra Schema är delvis förenlig med lagen om tillgänglighet till digital offentlig service, på grund av de brister som beskrivs nedan. Kraven är nivå AA i WCAG 2.1, som standarden EN 301 549 hänvisar till. Vi har dessutom sett på det som är nytt i WCAG 2.2, se Hur vi har testat tjänsten.
 
 ## Innehåll som inte är tillgängligt
 
@@ -58,4 +58,11 @@ Sidan Pseudonymisera en fil lades till efter det datumet och ingår inte i den b
 
 Detsamma gäller övriga sidor och delar av tjänsten som tillkommit efter det datumet, bland dem flera på schemabrädet: de ingår inte i bedömningen, och för dem finns bara den automatiska granskningen ovan, och inget test med skärmläsare.
 
-Redogörelsen uppdaterades senast den 25 december 2026.
+Efter bedömningen har vi dessutom sett på de sex kriterier på nivå A och AA som är nya i WCAG 2.2. Det går utöver lagens krav, och det är ingen bedömning av att tjänsten uppfyller WCAG 2.2.
+
+- Automatiskt prövat vid varje ändring: målstorlek (2.5.8), med axe på de sidor och i de lägen som granskningen ovan öppnar, och att ett element med tangentbordsfokus inte döljs helt bakom det fästa sidhuvudet eller en fäst tabellkolumn (2.4.11 Fokus inte skymt), på några sidor och i Chromium.
+- Det finns ett känt fel i Safari. En inmatningsruta i en bred tabell kan hamna helt bakom den fästa första kolumnen när den får tangentbordsfokus (2.4.11).
+- Genomgånget i koden men inte prövat av en person: att det som går att dra också går att göra med enkla tryck (2.5.7), att hjälpen ligger på samma plats (3.2.6), att samma uppgift inte behöver skrivas in två gånger i ett och samma flöde (3.3.7) och att inloggningen går att göra utan att minnas eller skriva av något, med lösenordshanterare eller inklistring (3.3.8).
+- Inte prövat: hur något av detta fungerar med skärmläsare, om fokus skyms i öppnade dialoger eller av tillfälliga meddelanden, och mobilappen.
+
+Redogörelsen uppdaterades senast den 1 januari 2027.

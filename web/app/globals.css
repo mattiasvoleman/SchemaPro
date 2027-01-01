@@ -128,6 +128,21 @@
     @apply bg-background text-foreground antialiased;
     font-feature-settings: "cv02", "cv03", "cv04", "cv11";
   }
+
+  /*
+   * The signed-in header (app-shell.tsx, .top-row) is pinned to the top and 4rem tall. Without this a control the browser scrolls to the top
+   * of the window, Shift+Tab up a long page or a link to a section, ends under it and is hidden whole (WCAG 2.4.11 Focus Not Obscured).
+   * :has() keeps the offset off the pages that have no such header.
+   */
+  /* On the controls and not on html: a scroll padding there also moved the page when focus went to a control in the header or the footer itself. */
+  html:has(header.top-row) main,
+  html:has(header.top-row) main :is(a, button, input, select, textarea, summary, [tabindex], [id]):not([data-pinned-footer] *) {
+    scroll-margin-top: 5rem;
+  }
+
+  html:has([data-pinned-footer]) main :is(a, button, input, select, textarea, summary, [tabindex]):not([data-pinned-footer] *) {
+    scroll-margin-bottom: 8rem;
+  }
 }
 
 @layer components {

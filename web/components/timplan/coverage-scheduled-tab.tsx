@@ -337,7 +337,7 @@ function ScheduledDrillDown({
     <section
       id="tackning-scheduled-group"
       aria-labelledby="tackning-scheduled-title"
-      className="scroll-mt-4 space-y-4 rounded-lg border bg-card p-4"
+      className="scroll-mt-20 space-y-4 rounded-lg border bg-card p-4"
     >
       <div className="flex flex-wrap items-center gap-2">
         <h2 id="tackning-scheduled-title" className="text-base font-semibold">

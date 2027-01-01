@@ -1667,9 +1667,9 @@ function TimetableGridInner({
                             // against the card): the amber it had measured
                             // about 3:1, and the warning token 2.1:1 in light.
                             className={cn(
-                              "flex items-center gap-0.5 rounded px-0.5 hover:bg-warning/20 focus-visible:outline-2 focus-visible:outline-ring",
-                              // A finger's target where a tap picks it up: 24 px, the least WCAG 2.2 takes.
-                              drags ? "cursor-grab active:cursor-grabbing" : "min-h-6 px-1.5",
+                              // 24 px high, the least a target may be (WCAG 2.5.8): the grip and the cross stand side by side, so no spacing saves them.
+                              "flex min-h-6 items-center gap-0.5 rounded px-1.5 hover:bg-warning/20 focus-visible:outline-2 focus-visible:outline-ring",
+                              drags && "cursor-grab active:cursor-grabbing",
                               !drags && pickedBandId === band.id && "bg-warning/30 ring-2 ring-ring",
                             )}
                           >
@@ -1683,7 +1683,7 @@ function TimetableGridInner({
                               title={band.removeLabel}
                               onClick={() => onBandRemove(band.id)}
                               data-writes="SCHEMALAGGNING"
-                              className="rounded px-0.5 hover:bg-warning/20 focus-visible:outline-2 focus-visible:outline-ring"
+                              className="grid size-6 place-items-center rounded hover:bg-warning/20 focus-visible:outline-2 focus-visible:outline-ring"
                             >
                               <X aria-hidden className="size-2.5" />
                             </button>
