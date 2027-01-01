@@ -14,8 +14,11 @@ import type { DayProposal, ProposalItem } from './day-proposal';
  * when they are ranked.
  */
 
-/** The most rows one week's proposal is made for; a larger week is done a day at a time. */
-export const WEEK_PROPOSAL_CAP = 200;
+/**
+ * The most rows one week's proposal is made for, and one week's apply takes; a larger week is done a day at a time. Lower than the other bulk decisions: the notices
+ * of an apply are written after its commit a lesson at a time, within a bound on their time (cover.service.ts NOTICES_BUDGET_MS), and a week is what fills it.
+ */
+export const WEEK_PROPOSAL_CAP = 100;
 
 /** Per absent person, how many of their lessons of the week each vikarie has (the förtur, day-proposal.ts). */
 export type Held = Map<string, Map<string, number>>;

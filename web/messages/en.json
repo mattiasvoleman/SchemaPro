@@ -9400,7 +9400,7 @@
       "itemsLabel": "Proposed substitutes, {day}",
       "askedTitle": "Asked ({count})",
       "asked": "the question is out to {names}",
-      "writing": "Writing the substitutes and their notices. A whole week can take a minute.",
+      "writing": "Writing the substitutes and their notices. A whole week can take half a minute.",
       "staleDay": "Something changed on {day} after the proposal was made, so no substitute was put in. The week is being computed again.",
       "staleRow": "{lesson} on {day} no longer goes with the rest, so no substitute was put in. The week is being computed again.",
       "stale": "The week changed after the proposal was made, so no substitute was put in. The week is being computed again."

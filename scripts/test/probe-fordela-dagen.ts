@@ -31,7 +31,8 @@
  *          rows that had nothing on them puts their teachers back;
  *   (fd-i) Vikarie till markerade at the cap: the statements of sixty rows over a week beside those of thirty-five;
  *   (fd-j) Fördela veckan (G5b): random weeks; the week's proposal and its apply give the rows that Fördela dagen gives when it is proposed and written one day at a
- *          time, Monday to Friday, and the same rows are left without anybody, for the same reason;
+ *          time, Monday to Friday, and the same rows are left without anybody, for the same reason; the förtur for who has the absent person's other lessons (G5d)
+ *          is among what is carried, and counted;
  *   (fd-k) Fördela veckan: a day that moved after the proposal refuses the whole week, naming it, and nothing is written;
  *   (fd-l) Fördela veckan at the cap, two hundred rows over five days: the statements and the time of the proposal and of the write, with its locks;
  *   (fd-g) the real users.remove (its per-person lock first) and a real withdrawal against Ångra, Flera på en gång, the day's apply with a vikarie who is away part of the day, an
@@ -51,6 +52,7 @@ import { createPgAdapter } from '../../src/database/pool-config';
 import { PrismaService } from '../../src/database/prisma.service';
 import { CoverService } from '../../src/cover/cover.service';
 import { basisOf, CoverSuggestionsService } from '../../src/cover/cover-suggestions.service';
+import { WEEK_PROPOSAL_CAP } from '../../src/cover/week-proposal';
 import { TeacherAbsencesService } from '../../src/cover/teacher-absences.service';
 import { CoverRequestsService } from '../../src/cover/cover-requests.service';
 import { UsersService } from '../../src/users/users.service';
@@ -1012,7 +1014,10 @@ async function main(): Promise<void> {
     };
   }
 
-  async function sameAsByDay(seed: number, seen: { worlds: number; rows: number; unassigned: number; carried: number; away: number }): Promise<void> {
+  async function sameAsByDay(
+    seed: number,
+    seen: { worlds: number; rows: number; unassigned: number; carried: number; away: number; kept: number; keptFromBefore: number },
+  ): Promise<void> {
     await clone('probe_fd_w', TEMPLATE);
     const w = await weekWorld('probe_fd_w', seed);
     await clone('probe_fd_a', 'probe_fd_w');
@@ -1045,6 +1050,11 @@ async function main(): Promise<void> {
         const before = await untouched.suggestions.proposal(day, excluded, w.admin);
         seen.carried += alone.items.filter((x) => before.items.find((y) => row(y) === row(x))?.userId !== x.userId).length;
         seen.away += alone.items.filter((x) => w.absences.has(x.userId)).length;
+        // Förtur: the rows whose vikarie has the absent person's other lessons, and those of them where that is from another day (the same day proposed on the
+        // untouched week has no förtur there, or a smaller count).
+        const count = (x: (typeof alone.items)[number]) => Number(x.reasons.find((reason) => reason.code === 'HAS_ABSENT_LESSONS')?.params['count'] ?? 0);
+        seen.kept += alone.items.filter((x) => count(x) > 0).length;
+        seen.keptFromBefore += alone.items.filter((x) => count(x) > Math.max(0, ...before.items.filter((y) => row(y) === row(x) && y.userId === x.userId).map(count))).length;
         if (alone.items.length > 0) {
           const items = alone.items.map(({ lessonId, absenceId, userId }) => ({ lessonId, absenceId, userId }));
           assert.equal((await byDay.suggestions.apply(day, { basis: alone.basis, items }, w.admin)).applied, items.length);
@@ -1065,8 +1075,8 @@ async function main(): Promise<void> {
   }
 
   /**
-   * Two hundred open rows over five days, in a school of the size that fills them: ten teachers away all week with four lessons a day, fifty others with three, each
-   * with a post and a behörighet, and a class per lesson of an hour.
+   * As many open rows over five days as a week's apply takes, in a school of the size that fills them: a teacher away all week for every twenty of them, with four
+   * lessons a day, the others of the sixty with three, each with a post and a behörighet, and a class per lesson of an hour.
    */
   async function capWeek(database: string) {
     const owner = new PrismaClient({ adapter: createPgAdapter(urlOf(ownerUrl, database)) });
@@ -1101,15 +1111,16 @@ async function main(): Promise<void> {
         await owner.teachingRequirement.create({ data: { schoolId: S, academicYearId: year.id, studentGroupId: groups[i % groups.length]!, subjectId: subjects[i % subjects.length]!, teacherId: teacher.id, minutesPerWeek: 60 } as never }).catch(() => undefined);
       }
       await owner.staffingPolicy.create({ data: { schoolId: S, qualificationMode: 'WARN' } });
-      const absent = teachers.slice(0, 10);
+      const away = WEEK_PROPOSAL_CAP / 20;
+      const absent = teachers.slice(0, away);
       const absences = new Map<string, string>();
       for (const userId of absent) {
         absences.set(userId, (await owner.teacherAbsence.create({ data: { schoolId: S, userId, startsAt: at(1), endsAt: at(23, 0, WEEK[4]), wholeDays: false, status: 'ACTIVE' } })).id);
       }
       for (const day of WEEK) {
         const lessons: Array<{ id: string; teacherId: string; hour: number; i: number }> = [];
-        for (let i = 0; i < 10; i += 1) for (let k = 0; k < 4; k += 1) lessons.push({ id: randomUUID(), teacherId: absent[i]!, hour: 8 + ((i + k * 2) % 8), i: i + k });
-        for (let i = 10; i < 60; i += 1) for (let k = 0; k < 3; k += 1) lessons.push({ id: randomUUID(), teacherId: teachers[i]!, hour: 8 + ((i + k * 3) % 8), i: i + k });
+        for (let i = 0; i < away; i += 1) for (let k = 0; k < 4; k += 1) lessons.push({ id: randomUUID(), teacherId: absent[i]!, hour: 8 + ((i + k * 2) % 8), i: i + k });
+        for (let i = away; i < 60; i += 1) for (let k = 0; k < 3; k += 1) lessons.push({ id: randomUUID(), teacherId: teachers[i]!, hour: 8 + ((i + k * 3) % 8), i: i + k });
         await owner.calendarLesson.createMany({
           data: lessons.map((lesson) => ({ id: lesson.id, schoolId: S, subjectId: subjects[lesson.i % subjects.length]!, studentGroupId: groups[lesson.i % groups.length]!, date: new Date(`${day}T00:00:00.000Z`), startsAt: at(lesson.hour, 0, day), endsAt: at(lesson.hour + 1, 0, day), status: 'SCHEDULED' as const })),
         });
@@ -1543,13 +1554,14 @@ async function main(): Promise<void> {
     });
 
     await check('(fd-j) Fördela veckan ger samma rader som Fördela dagen skriven en dag i taget', async () => {
-      const seen = { worlds: 0, rows: 0, unassigned: 0, carried: 0, away: 0 };
+      const seen = { worlds: 0, rows: 0, unassigned: 0, carried: 0, away: 0, kept: 0, keptFromBefore: 0 };
       for (let seed = SEED; seed < SEED + Math.max(8, Math.ceil(WORLDS / 2)); seed += 1) await sameAsByDay(seed, seen);
-      console.log(`     ${seen.worlds} veckor, ${seen.rows} rader, ${seen.unassigned} utan vikarie, ${seen.carried} rader som en tidigare dag avgjorde, ${seen.away} frånvarande som vikarie en annan dag`);
+      console.log(`     ${seen.worlds} veckor, ${seen.rows} rader, ${seen.unassigned} utan vikarie, ${seen.carried} rader som en tidigare dag avgjorde, ${seen.away} frånvarande som vikarie en annan dag, ${seen.kept} rader till någon med fler av den frånvarandes lektioner, ${seen.keptFromBefore} av dem från en annan dag`);
       assert.ok(seen.rows > 100, `${seen.rows} rows`);
       assert.ok(seen.carried > 0, 'no week where an earlier day decided anything: the comparison proved nothing of what is carried');
       assert.ok(seen.away > 0, 'no week where somebody away one day covered another');
       assert.ok(seen.unassigned > 0, 'no row left without anybody');
+      assert.ok(seen.keptFromBefore > 0, 'no row where another day’s lessons gave anybody the förtur: the comparison proved nothing of it');
     });
 
     await check('(fd-k) en dag som ändrats efter förslaget nekar hela veckan, med dagen, och ingenting skrivs', async () => {
@@ -1581,7 +1593,7 @@ async function main(): Promise<void> {
       }
     });
 
-    await check('(fd-l) Fördela veckan vid taket: 200 rader över fem dagar', async () => {
+    await check(`(fd-l) Fördela veckan vid taket: ${WEEK_PROPOSAL_CAP} rader över fem dagar`, async () => {
       await clone('probe_fd_w', TEMPLATE);
       const w = await capWeek('probe_fd_w');
       const branch = await services('probe_fd_w', 'branch');
@@ -1590,8 +1602,8 @@ async function main(): Promise<void> {
         const proposed = await counted(() => branch.suggestions.weekProposal(DAY, [], w.admin));
         const proposalMs = Date.now() - started;
         const proposal = proposed.answer;
-        assert.equal(proposal.rows, 200);
-        assert.equal(proposal.items.length, 200, `${proposal.unassigned.length} rows without anybody`);
+        assert.equal(proposal.rows, WEEK_PROPOSAL_CAP);
+        assert.equal(proposal.items.length, WEEK_PROPOSAL_CAP, `${proposal.unassigned.length} rows without anybody`);
         const items = proposal.items.map(({ lessonId, absenceId, userId }) => ({ lessonId, absenceId, userId }));
         // The transaction that decides, and the whole call: over thirty lessons the notices are written after its commit.
         let committed = 0;
@@ -1612,7 +1624,7 @@ async function main(): Promise<void> {
           prototype.query = query;
         }
         const total = Date.now() - started;
-        assert.equal(written.answer.applied, 200);
+        assert.equal(written.answer.applied, WEEK_PROPOSAL_CAP);
         console.log(
           `     förslaget: ${proposed.sent} satser, ${proposalMs} ms; skrivningen: ${written.sent} satser i beslutets transaktion, ${committed - started} ms till commit; hela anropet ${whole} satser, ${total} ms med beskeden`,
         );

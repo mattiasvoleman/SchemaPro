@@ -1,6 +1,10 @@
+import 'reflect-metadata';
+import { plainToInstance } from 'class-transformer';
+import { validate } from 'class-validator';
 import type { DayRead } from './cover-context';
 import type { PersonDay, PersonLesson } from './cover-rules';
-import { addHeld, asWritten, countedAsWritten, datesFrom, heldBy, type Taken } from './week-proposal';
+import { ApplyWeekDto } from './dto/cover.dto';
+import { addHeld, asWritten, countedAsWritten, datesFrom, heldBy, WEEK_PROPOSAL_CAP, type Taken } from './week-proposal';
 
 const H = 3_600_000;
 const MON = '2026-10-12';
@@ -140,5 +144,23 @@ describe('who has the absent person’s lessons that week', () => {
     addHeld(held, 'c', 't');
     expect(held.get('a')!.get('t')).toBe(2);
     expect([...held.get('c')!]).toEqual([['t', 1]]);
+  });
+});
+
+describe('the most rows of a week', () => {
+  const id = '11111111-1111-4111-8111-111111111111';
+  const refused = async (count: number) =>
+    (
+      await validate(
+        plainToInstance(ApplyWeekDto, {
+          basis: [{ date: MON, basis: 'a'.repeat(64) }],
+          items: Array.from({ length: count }, () => ({ lessonId: id, absenceId: id, userId: id })),
+        }),
+      )
+    ).map((error) => error.property);
+
+  it('are as many in one apply as in one proposal, and no more', async () => {
+    await expect(refused(WEEK_PROPOSAL_CAP)).resolves.toEqual([]);
+    await expect(refused(WEEK_PROPOSAL_CAP + 1)).resolves.toEqual(['items']);
   });
 });

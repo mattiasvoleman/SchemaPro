@@ -617,7 +617,7 @@ describe("Fördela veckan", () => {
     from: DATE,
     to: "2030-10-20",
     rows: 2,
-    cap: 200,
+    cap: 100,
     basis: [
       { date: DATE, basis: "a".repeat(64) },
       { date: TUE, basis: "b".repeat(64) },
@@ -714,7 +714,7 @@ describe("Fördela veckan", () => {
     const apply = await within(dialog).findByRole("button", { name: "Tillämpa 2" });
     expect(within(dialog).queryByRole("status")).not.toBeInTheDocument();
     await user.click(apply);
-    expect(await within(dialog).findByRole("status")).toHaveTextContent("Vikarierna skrivs och får sina besked. För en hel vecka kan det ta en minut.");
+    expect(await within(dialog).findByRole("status")).toHaveTextContent("Vikarierna skrivs och får sina besked. För en hel vecka kan det ta en halv minut.");
     expect(apply).toBeDisabled();
     expect(within(dialog).getByRole("button", { name: "Räkna om" })).toBeDisabled();
     expect(within(dialog).getByRole("button", { name: "Uteslut Bo Ek och räkna om" })).toBeDisabled();
@@ -728,10 +728,10 @@ describe("Fördela veckan", () => {
   });
 
   it("proposes nothing above the cap and says how many rows the week has", async () => {
-    post.mockImplementation(async () => ({ ...WEEK, rows: 201, basis: [], items: [], asked: [] }));
+    post.mockImplementation(async () => ({ ...WEEK, rows: 101, basis: [], items: [], asked: [] }));
     const { dialog } = await openWeek();
     expect(
-      await within(dialog).findByText("Veckan har 201 öppna lektioner. Högst 200 går att fördela på en gång: använd Fördela dagen, en dag i taget."),
+      await within(dialog).findByText("Veckan har 101 öppna lektioner. Högst 100 går att fördela på en gång: använd Fördela dagen, en dag i taget."),
     ).toBeInTheDocument();
     expect(within(dialog).queryByText(/Det finns inga öppna lektioner/)).not.toBeInTheDocument();
     expect(within(dialog).getByRole("button", { name: "Tillämpa 0" })).toBeDisabled();
