@@ -30,8 +30,8 @@ export async function requestPasswordReset(email: string, locale: Locale): Promi
   const web = webAddress();
   if (web === null) return 'noAnswer';
   try {
-    const { error } = await withinTime(() =>
-      passwordResetClient().auth.resetPasswordForEmail(email, { redirectTo: `${web}/${locale}/update-password` }),
+    const { error } = await withinTime((signal) =>
+      passwordResetClient(signal).auth.resetPasswordForEmail(email, { redirectTo: `${web}/${locale}/update-password` }),
     );
     // Status 0 is auth-js's "the request got no answer"; a gateway's 502 to 504 is an answer.
     return error && isAuthRetryableFetchError(error) && !error.status ? 'noAnswer' : 'answered';

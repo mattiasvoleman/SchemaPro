@@ -63,12 +63,16 @@ describe('asking for a reset', () => {
     await expect(requestPasswordReset('anna@example.com', 'sv')).resolves.toBe('noAnswer');
   });
 
-  it('gives up after the time limit', async () => {
+  it('gives up after the time limit, and the request with it', async () => {
     jest.useFakeTimers();
     fetchMock.mockImplementation(() => new Promise(() => undefined));
     const outcome = requestPasswordReset('anna@example.com', 'sv');
-    await jest.advanceTimersByTimeAsync(ANSWER_WITHIN_MS);
+    await jest.advanceTimersByTimeAsync(ANSWER_WITHIN_MS - 1);
+    const [, init] = fetchMock.mock.calls[0]! as [string, { signal: AbortSignal }];
+    expect(init.signal.aborted).toBe(false);
+    await jest.advanceTimersByTimeAsync(1);
     await expect(outcome).resolves.toBe('noAnswer');
+    expect(init.signal.aborted).toBe(true);
   });
 
   it('sends nothing from a build without the web’s address', async () => {
