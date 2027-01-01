@@ -647,7 +647,7 @@
     "resetTitle": "Återställ lösenord",
     "resetSubtitle": "Vi mejlar dig en återställningslänk",
     "sendResetLink": "Skicka länk",
-    "resetSent": "Finns det ett konto för adressen kommer ett mejl med en länk. Välj ett nytt lösenord där och logga sedan in här. Kommer inget mejl på några minuter, titta i skräpposten eller försök igen.",
+    "resetSent": "Finns det ett konto för adressen kommer ett mejl med en länk. Välj ett nytt lösenord där. Kommer inget mejl på några minuter, titta i skräpposten eller försök igen.",
     "resetOffline": "Inget skickades, ingen uppkoppling.",
     "resetNoAnswer": "Inget svar kom, så det går inte att säga om mejlet skickades. Försök igen om en stund.",
     "backToSignIn": "Tillbaka till inloggning",

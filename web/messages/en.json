@@ -647,7 +647,7 @@
     "resetTitle": "Reset password",
     "resetSubtitle": "We will email you a reset link",
     "sendResetLink": "Send reset link",
-    "resetSent": "If there is an account for the address, a mail with a link is on its way. Choose a new password there, then sign in here. If no mail comes within a few minutes, look in the junk folder or try again.",
+    "resetSent": "If there is an account for the address, a mail with a link is on its way. Choose a new password there. If no mail comes within a few minutes, look in the junk folder or try again.",
     "resetOffline": "Nothing was sent, there is no connection.",
     "resetNoAnswer": "No answer came, so there is no telling whether the mail was sent. Try again in a moment.",
     "backToSignIn": "Back to sign in",
