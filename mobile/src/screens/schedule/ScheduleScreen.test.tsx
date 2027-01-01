@@ -36,7 +36,14 @@ const mockSetParams = jest.fn();
 jest.mock('expo-router', () => ({
   useRouter: () => ({ push: mockPush, replace: jest.fn(), back: jest.fn(), setParams: mockSetParams }),
   useLocalSearchParams: () => mockParams,
+  // As a focused tab: the count of open lessons is read when the schedule is seen.
+  useFocusEffect: (effect: () => void | (() => void)) => {
+    // eslint-disable-next-line @typescript-eslint/no-require-imports
+    require('react').useEffect(effect, [effect]);
+  },
 }));
+jest.mock('../../services/openLessons', () => ({ fetchOpenLessons: jest.fn(async () => null) }));
+jest.mock('../../services/queuedRegisters', () => ({ queuedLessonIds: jest.fn(async () => new Set<string>()) }));
 let mockWho = { role: 'TEACHER', teaches: false };
 jest.mock('../../context/AuthContext', () => {
   // One object per person, so that a render does not reload the screen without end.
@@ -89,6 +96,8 @@ jest.mock('../../services/supervisionWeek', () => ({
 }));
 
 import { fetchSupervisionWeek } from '../../services/supervisionWeek';
+import { fetchOpenLessons, type OpenLesson } from '../../services/openLessons';
+import { queuedLessonIds } from '../../services/queuedRegisters';
 import { ScheduleScreen } from './ScheduleScreen';
 import { formatDayHeading } from '../../i18n/format';
 
@@ -180,6 +189,8 @@ beforeEach(() => {
   mockGroupError = null;
   mockGroupAsked.length = 0;
   jest.mocked(fetchSupervisionWeek).mockResolvedValue([]);
+  jest.mocked(fetchOpenLessons).mockReset().mockResolvedValue({ openAfterDays: 2, open: [] });
+  jest.mocked(queuedLessonIds).mockReset().mockResolvedValue(new Set<string>());
 });
 
 afterEach(async () => {
@@ -188,6 +199,81 @@ afterEach(async () => {
 });
 
 describe('ScheduleScreen', () => {
+  describe('the lessons waiting for their register', () => {
+    afterEach(() => {
+      mockWho = { role: 'TEACHER', teaches: false };
+    });
+
+    const open = (count: number) => ({ openAfterDays: 2, open: Array.from({ length: count }, (_, index) => ({ lessonId: `l${index}` }) as OpenLesson) });
+
+    it.each([
+      [1, '1 lektion saknar närvaro'],
+      [3, '3 lektioner saknar närvaro'],
+    ])('says how many there are (%i) and opens the list', async (count, words) => {
+      jest.mocked(fetchOpenLessons).mockResolvedValue(open(count));
+      tree = await render();
+
+      expect(hasText(tree, words)).toBe(true);
+      const row = tree.root.find(
+        (n) => typeof n.props.onPress === 'function' && n.findAll((m) => isHostOf(m, 'Text') && textOf(m) === words).length > 0 && !isHostOf(n, 'View'),
+      );
+      await act(async () => row.props.onPress());
+      expect(mockPush).toHaveBeenCalledWith('/(app)/open-lessons');
+    });
+
+    it.each([
+      ['there are none', { openAfterDays: 2, open: [] }],
+      ['the gateway has no such list', null],
+    ])('says nothing where %s', async (_when, answer) => {
+      jest.mocked(fetchOpenLessons).mockResolvedValue(answer);
+      tree = await render();
+
+      expect(hasText(tree, t('openLessons.row', { count: 0 }))).toBe(false);
+      expect(hasText(tree, t('openLessons.loadFailed'))).toBe(false);
+    });
+
+    it('says that they could not be read, beside the lessons, and reads again on the button', async () => {
+      mockLessonRows = [LESSON];
+      jest.mocked(fetchOpenLessons).mockRejectedValueOnce(new Error('offline')).mockResolvedValue(open(2));
+      tree = await render();
+
+      expect(hasText(tree, t('openLessons.loadFailed'))).toBe(true);
+      expect(hasText(tree, 'Svenska')).toBe(true);
+
+      const retry = tree.root.find(
+        (n) => typeof n.props.onPress === 'function' && n.findAll((m) => isHostOf(m, 'Text') && textOf(m) === t('openLessons.retry')).length > 0 && !isHostOf(n, 'View'),
+      );
+      await act(async () => retry.props.onPress());
+      await settle();
+      expect(hasText(tree, '2 lektioner saknar närvaro')).toBe(true);
+    });
+
+    it('does not count a lesson whose register waits on this phone', async () => {
+      jest.mocked(fetchOpenLessons).mockResolvedValue(open(3));
+      jest.mocked(queuedLessonIds).mockResolvedValue(new Set(['l1']));
+      tree = await render();
+
+      expect(queuedLessonIds).toHaveBeenCalledWith('t1');
+      expect(hasText(tree, '2 lektioner saknar närvaro')).toBe(true);
+    });
+
+    it('reads the count again on a pull', async () => {
+      tree = await render();
+      jest.mocked(fetchOpenLessons).mockResolvedValue(open(1));
+
+      await refresh(tree);
+
+      expect(hasText(tree, '1 lektion saknar närvaro')).toBe(true);
+    });
+
+    it('is not asked for an administrator who does not teach', async () => {
+      mockWho = { role: 'SCHOOL_ADMIN', teaches: false };
+      tree = await render();
+
+      expect(fetchOpenLessons).not.toHaveBeenCalled();
+    });
+  });
+
   describe('the entry to one’s own absence', () => {
     afterEach(() => {
       mockWho = { role: 'TEACHER', teaches: false };
@@ -301,6 +387,32 @@ describe('ScheduleScreen', () => {
       const own = cardOf(`${t('schedule.openA11y', { subject: 'Matematik' })}, Franska 7`);
       expect(textsIn(own)).toContain('Franska 7  ·  A1');
       expect(textsIn(own)).not.toContain(t('schedule.substitute'));
+    });
+
+    it('says on a moved lesson where it stood, on the card and aloud', async () => {
+      const moved = lessonOf('a', 'LEAD', null, 'Svenska');
+      mockLessonRows = [
+        { ...moved, lesson: { ...moved.lesson, movedFromDate: '2026-10-16', movedFromStartsAt: '2026-10-16T10:15:00+00:00' } },
+        lessonOf('b', 'LEAD', null, 'Matematik'),
+      ];
+      tree = await render();
+      const words = t('marks.movedFrom', { when: 'fre 16 okt 10:15' });
+      const marked = cardOf(`${t('schedule.openA11y', { subject: 'Svenska' })}, ${words}`);
+      expect(textsIn(marked)).toContain(words);
+      expect(textsIn(cardOf(t('schedule.openA11y', { subject: 'Matematik' })))).not.toContain(words);
+    });
+
+    it('says nothing of a move on a cancelled lesson', async () => {
+      const moved = lessonOf('a', 'LEAD', null, 'Svenska');
+      mockLessonRows = [
+        {
+          ...moved,
+          lesson: { ...moved.lesson, status: 'CANCELLED', movedFromDate: '2026-10-16', movedFromStartsAt: '2026-10-16T10:15:00+00:00' },
+        },
+      ];
+      tree = await render();
+      const card = cardOf(`Svenska, ${t('common.cancelled')}`);
+      expect(textsIn(card).join(' ')).not.toContain('Flyttad');
     });
 
     it('keeps the lessons when the names cannot be read', async () => {

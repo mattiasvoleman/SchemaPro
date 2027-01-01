@@ -1,8 +1,8 @@
 "use client";
 
-import { Suspense, useEffect, useMemo, useState } from "react";
+import { Suspense, useCallback, useEffect, useMemo, useState } from "react";
 import { useSearchParams } from "next/navigation";
-import { useTranslations } from "next-intl";
+import { useLocale, useTranslations } from "next-intl";
 import { useProfile } from "@/components/profile-context";
 import { useRouter } from "@/i18n/navigation";
 import {
@@ -12,8 +12,9 @@ import {
   useSubjects,
   useTeacherLessons,
 } from "@/lib/queries";
-import { calendarLessonToGrid, calendarRastToBand } from "@/lib/lesson-mapper";
+import { calendarLessonToGrid, calendarRastToBand, gridClock } from "@/lib/lesson-mapper";
 import { teacherRastBands } from "@/lib/teacher-rast-bands";
+import { movedFromWhen } from "@/lib/family-schedule";
 import { sheetFromGrid } from "@/lib/print-sheet";
 import { isPassEntry, useSupervisionWeek, weekPassesToGrid } from "@/lib/supervision-week";
 import { addDays, startOfIsoWeek, toDateString } from "@/lib/utils";
@@ -37,6 +38,7 @@ function WeekFromAddress({ onWeek }: { onWeek: (weekStart: Date) => void }) {
 
 export default function TeacherSchedulePage() {
   const t = useTranslations("schedule");
+  const locale = useLocale();
   const { profile, school } = useProfile();
   const router = useRouter();
   const [weekStart, setWeekStart] = useState(() => startOfIsoWeek(new Date()));
@@ -67,17 +69,25 @@ export default function TeacherSchedulePage() {
   );
 
   // A lesson the teacher covers says so under its group: "7A · Vikarie".
-  // Marked here, not in the shared mapper every schedule draws through.
+  // Marked here, not in the shared mapper every schedule draws through. So is
+  // one moved for its day, with where it stood, on the same clock as the cards.
   const substituteMarker = t("substituteMarker");
+  const movedMark = t("mark.moved");
+  const movedFrom = useCallback((when: string) => t("mark.movedFrom", { when }), [t]);
   const gridLessons = useMemo(
     () =>
       (lessons ?? []).map((lesson) => {
         const grid = calendarLessonToGrid(lesson, subjectById, groupById, roomById);
+        const from =
+          lesson.status !== "CANCELLED" && lesson.movedFromDate && lesson.movedFromStartsAt
+            ? { date: lesson.movedFromDate.slice(0, 10), start: gridClock(lesson.movedFromStartsAt) }
+            : null;
+        const marked = from ? { ...grid, mark: movedMark, markLabel: movedFrom(movedFromWhen(from, lesson.date, locale)) } : grid;
         return lesson.assignmentRole === "SUBSTITUTE"
-          ? { ...grid, subtitle: grid.subtitle ? `${grid.subtitle} · ${substituteMarker}` : substituteMarker }
-          : grid;
+          ? { ...marked, subtitle: marked.subtitle ? `${marked.subtitle} · ${substituteMarker}` : substituteMarker }
+          : marked;
       }),
-    [lessons, subjectById, groupById, roomById, substituteMarker],
+    [lessons, subjectById, groupById, roomById, substituteMarker, movedMark, movedFrom, locale],
   );
 
   // Their passes as blocks beside the lessons, and on the printed week.

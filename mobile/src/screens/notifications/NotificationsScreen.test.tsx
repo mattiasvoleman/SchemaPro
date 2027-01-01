@@ -249,6 +249,25 @@ describe('NotificationsScreen', () => {
     expect(mockPush).toHaveBeenCalledWith(target);
   });
 
+  it('opens the list of open lessons when a teacher taps the reminder, and is plain text for an administrator who does not teach', async () => {
+    const reminder = row('n10', 'LESSON_REPORT_REMINDER', { count: 2, limitDays: 2 });
+    mockRole = 'TEACHER';
+    read([reminder]);
+    tree = await render();
+    const words = texts(tree).find((text) => text.includes('lektioner'))!;
+    const button = pressableAt(tree, words)!;
+    expect(button.props.accessibilityHint).toBe(t('openLessons.openHint'));
+    await act(async () => {
+      button.props.onPress();
+    });
+    expect(mockPush).toHaveBeenLastCalledWith('/(app)/open-lessons');
+    await act(async () => tree!.unmount());
+
+    mockRole = 'SCHOOL_ADMIN';
+    tree = await render();
+    expect(pressableAt(tree, words)).toBeNull();
+  });
+
   it.each(['TEACHER', 'SCHOOL_ADMIN', 'STUDENT', null])('leaves a Kvittens row plain text for %s, who has no Meddelanden tab', async (role) => {
     mockRole = role;
     read([ASKED]);

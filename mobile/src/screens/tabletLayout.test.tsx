@@ -115,6 +115,21 @@ jest.mock('../services/supabase', () => {
   for (const step of ['select', 'eq', 'gte', 'lte']) query[step] = () => query;
   return { ...jest.requireActual('../services/supabase'), getSupabase: () => ({ from: () => query }) };
 });
+jest.mock('../services/openLessons', () => ({
+  ...jest.requireActual('../services/openLessons'),
+  fetchOpenLessons: jest.fn(async () => ({
+    openAfterDays: 2,
+    open: [
+      {
+        lessonId: 'o1', date: '2026-10-12', startsAt: '2026-10-12T08:10:00Z', endsAt: '2026-10-12T09:00:00Z',
+        subjectName: 'Matematik', groupName: '7A', overdue: true,
+      },
+    ],
+  })),
+}));
+jest.mock('../services/registerPrefill', () => ({
+  fetchPrefill: jest.fn(async () => ({ reported: new Set(['s1']), fill: [], unread: true })),
+}));
 jest.mock('../services/children', () => ({
   ...jest.requireActual('../services/children'),
   fetchChildren: jest.fn(async () => [
@@ -338,6 +353,7 @@ import { AppThemeProvider, useAppTheme, type AppTheme } from '../theme/ThemeCont
 import { fetchFamilySchedule } from '../services/familySchedule';
 import { TabGlyph } from './TabGlyph';
 import { AttendanceScreen } from './attendance/AttendanceScreen';
+import { OpenLessonsScreen } from './attendance/OpenLessonsScreen';
 import { ScheduleScreen } from './schedule/ScheduleScreen';
 import { NotificationsScreen } from './notifications/NotificationsScreen';
 import { SettingsScreen } from './settings/SettingsScreen';
@@ -464,6 +480,7 @@ const SCREENS: ReadonlyArray<[string, React.ComponentType, string, 'list' | 'col
   ['login', LoginScreen, 'TEACHER', 'form'],
   ['schedule', ScheduleScreen, 'TEACHER', 'list'],
   ['attendance', AttendanceScreen, 'TEACHER', 'list'],
+  ['open lessons', OpenLessonsScreen, 'TEACHER', 'list'],
   ['notifications', NotificationsScreen, 'TEACHER', 'list'],
   ['cover requests', CoverRequestsScreen, 'TEACHER', 'list'],
   ['alarm, a teacher’s roll call', CrisisScreen, 'TEACHER', 'list'],
