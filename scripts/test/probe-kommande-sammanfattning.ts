@@ -289,8 +289,14 @@ async function main(): Promise<void> {
     const rows = await q<{ userId: string }>(`DELETE FROM "Notifications" WHERE "schoolId" = $1 AND type = 'COMING_DIGEST' RETURNING "userId"`, [w.school]);
     return rows.map((row) => row.userId).sort();
   };
-  /** The last run was yesterday's: the next one runs. */
-  const nextDay = (w: World) => q(`UPDATE "ComingDigests" SET day = day - 1 WHERE "schoolId" = $1`, [w.school]);
+  /**
+   * The last run was yesterday's: the next one runs. In two steps, far away and back: a school's day is its key, and one statement that
+   * takes each run a day back meets the day before it whenever the table holds the later run first.
+   */
+  const nextDay = async (w: World) => {
+    await q(`UPDATE "ComingDigests" SET day = day - 10000 WHERE "schoolId" = $1`, [w.school]);
+    await q(`UPDATE "ComingDigests" SET day = day + 9999 WHERE "schoolId" = $1`, [w.school]);
+  };
 
   async function fill(w: World, rng: Rng, n: { tasks: number; homework: number; exams: number }) {
     for (let i = 0; i < n.tasks; i += 1) await task(w, rng);
@@ -509,8 +515,7 @@ async function main(): Promise<void> {
       // All of it is taken back, the statistics too.
       await q('BEGIN');
       try {
-        const days = await q<{ day: string }>(`SELECT day::text FROM "ComingDigests" WHERE "schoolId" = $1 ORDER BY day`, [w.school]);
-        for (const { day: ran } of days) await q(`UPDATE "ComingDigests" SET day = day - 1 WHERE "schoolId" = $1 AND day = $2::date`, [w.school, ran]);
+        await nextDay(w);
         await q(`UPDATE "ComingTasks" SET "dueDate" = "dueDate" + 1 WHERE "schoolId" = $1 AND id IN (SELECT id FROM "ComingTasks" WHERE "schoolId" = $1 ORDER BY id LIMIT 500)`, [w.school]);
         await q(`DELETE FROM pg_statistic WHERE starelid IN (SELECT oid FROM pg_class WHERE relnamespace = 'public'::regnamespace)`);
         await q(`UPDATE pg_class SET reltuples = -1, relpages = 0 WHERE relnamespace = 'public'::regnamespace AND relkind IN ('r', 'i')`);

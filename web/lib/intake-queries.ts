@@ -14,6 +14,8 @@ export function useIntake() {
     // cache held from the last visit. The counts are cheap and the person came here to see them as they are now.
     staleTime: 0,
     refetchOnMount: "always",
+    // The app's queries do not read again when the window is looked at; this one does: the gap is often mended in another tab (G1).
+    refetchOnWindowFocus: "always",
     queryFn: () => api.get<IntakeView>("/api/v1/intake"),
   });
 }
