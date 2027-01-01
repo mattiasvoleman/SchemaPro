@@ -79,6 +79,15 @@ export function reportsOwnAbsence(role: string | null, teaches: boolean): boolea
 }
 
 /**
+ * Who is offered the lessons waiting for their register, as the web offers
+ * Min rapportering: a teacher, and an administrator who teaches (the database
+ * counts them as their lessons' teacher).
+ */
+export function seesOpenLessons(role: string | null, teaches: boolean): boolean {
+  return role === 'TEACHER' || (role === 'SCHOOL_ADMIN' && teaches === true);
+}
+
+/**
  * Which of the staff shell's role-bound tabs a person has. Vikarie (cover
  * requests) is a teacher's alone: the gateway refuses every route of it to an
  * administrator, marked or not (SP409: an administrator is never in the
@@ -99,6 +108,7 @@ export type TapTarget =
   | ReturnType<typeof homeOf>['notifications']
   | '/(app)/cover-requests'
   | '/(app)/crisis'
+  | '/(app)/open-lessons'
   | '/(guardian)/acknowledgements'
   | '/(guardian)/leave'
   | NonNullable<ReturnType<typeof comingTarget>>;
@@ -166,6 +176,16 @@ export function comingTarget(role: string | null, type: string | null): '/(stude
 }
 
 /**
+ * The list of lessons waiting for their register, for whoever has one
+ * (seesOpenLessons) and the reminder about it; null for anyone else and
+ * anything else. A push tap (tapTarget) and a tap on the same notice in the
+ * Notiser tab both go here.
+ */
+export function openLessonsTarget(role: string | null, type: string | null, teaches: boolean = false): '/(app)/open-lessons' | null {
+  return type === 'LESSON_REPORT_REMINDER' && seesOpenLessons(role, teaches) ? '/(app)/open-lessons' : null;
+}
+
+/**
  * What a tap on a push opens. The type is what the gateway put in the push's
  * data (notification-delivery.service: { notificationId, type }); a tap that
  * carries none, or one the role has no screen for, opens the Notiser tab as
@@ -184,6 +204,8 @@ export function tapTarget(role: string | null, type: string | null, teaches: boo
   if (leave !== null) return leave;
   const coming = comingTarget(role, type);
   if (coming !== null) return coming;
+  const open = openLessonsTarget(role, type, teaches);
+  if (open !== null) return open;
   const tabs = appTabs(role, teaches);
   if (type !== null && tabs.crisis && CRISIS_ALARM_TYPES.has(type)) return '/(app)/crisis';
   if (type !== null && tabs.cover && COVER_QUESTION_TYPES.has(type)) return '/(app)/cover-requests';

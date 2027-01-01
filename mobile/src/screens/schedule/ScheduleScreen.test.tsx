@@ -26,7 +26,15 @@ const mockGroupAsked: string[][] = [];
 
 jest.mock('react-native-safe-area-context', () => require('react-native-safe-area-context/jest/mock').default);
 const mockPush = jest.fn();
-jest.mock('expo-router', () => ({ useRouter: () => ({ push: mockPush, replace: jest.fn(), back: jest.fn() }) }));
+jest.mock('expo-router', () => ({
+  useRouter: () => ({ push: mockPush, replace: jest.fn(), back: jest.fn() }),
+  // As a focused tab: the count of open lessons is read when the schedule is seen.
+  useFocusEffect: (effect: () => void | (() => void)) => {
+    // eslint-disable-next-line @typescript-eslint/no-require-imports
+    require('react').useEffect(effect, [effect]);
+  },
+}));
+jest.mock('../../services/openLessons', () => ({ fetchOpenLessons: jest.fn(async () => null) }));
 let mockWho = { role: 'TEACHER', teaches: false };
 jest.mock('../../context/AuthContext', () => {
   // One object per person, so that a render does not reload the screen without end.
@@ -71,6 +79,7 @@ jest.mock('../../services/supervisionWeek', () => ({
 }));
 
 import { fetchSupervisionWeek } from '../../services/supervisionWeek';
+import { fetchOpenLessons, type OpenLesson } from '../../services/openLessons';
 import { ScheduleScreen } from './ScheduleScreen';
 
 type Tree = TestRenderer.ReactTestRenderer;
@@ -161,6 +170,7 @@ beforeEach(() => {
   mockGroupError = null;
   mockGroupAsked.length = 0;
   jest.mocked(fetchSupervisionWeek).mockResolvedValue([]);
+  jest.mocked(fetchOpenLessons).mockReset().mockResolvedValue({ openAfterDays: 2, open: [] });
 });
 
 afterEach(async () => {
@@ -169,6 +179,72 @@ afterEach(async () => {
 });
 
 describe('ScheduleScreen', () => {
+  describe('the lessons waiting for their register', () => {
+    afterEach(() => {
+      mockWho = { role: 'TEACHER', teaches: false };
+    });
+
+    const open = (count: number) => ({ openAfterDays: 2, open: Array.from({ length: count }, (_, index) => ({ lessonId: `l${index}` }) as OpenLesson) });
+
+    it.each([
+      [1, '1 lektion saknar närvaro'],
+      [3, '3 lektioner saknar närvaro'],
+    ])('says how many there are (%i) and opens the list', async (count, words) => {
+      jest.mocked(fetchOpenLessons).mockResolvedValue(open(count));
+      tree = await render();
+
+      expect(hasText(tree, words)).toBe(true);
+      const row = tree.root.find(
+        (n) => typeof n.props.onPress === 'function' && n.findAll((m) => isHostOf(m, 'Text') && textOf(m) === words).length > 0 && !isHostOf(n, 'View'),
+      );
+      await act(async () => row.props.onPress());
+      expect(mockPush).toHaveBeenCalledWith('/(app)/open-lessons');
+    });
+
+    it.each([
+      ['there are none', { openAfterDays: 2, open: [] }],
+      ['the gateway has no such list', null],
+    ])('says nothing where %s', async (_when, answer) => {
+      jest.mocked(fetchOpenLessons).mockResolvedValue(answer);
+      tree = await render();
+
+      expect(hasText(tree, t('openLessons.row', { count: 0 }))).toBe(false);
+      expect(hasText(tree, t('openLessons.loadFailed'))).toBe(false);
+    });
+
+    it('says that they could not be read, beside the lessons, and reads again on the button', async () => {
+      mockLessonRows = [LESSON];
+      jest.mocked(fetchOpenLessons).mockRejectedValueOnce(new Error('offline')).mockResolvedValue(open(2));
+      tree = await render();
+
+      expect(hasText(tree, t('openLessons.loadFailed'))).toBe(true);
+      expect(hasText(tree, 'Svenska')).toBe(true);
+
+      const retry = tree.root.find(
+        (n) => typeof n.props.onPress === 'function' && n.findAll((m) => isHostOf(m, 'Text') && textOf(m) === t('openLessons.retry')).length > 0 && !isHostOf(n, 'View'),
+      );
+      await act(async () => retry.props.onPress());
+      await settle();
+      expect(hasText(tree, '2 lektioner saknar närvaro')).toBe(true);
+    });
+
+    it('reads the count again on a pull', async () => {
+      tree = await render();
+      jest.mocked(fetchOpenLessons).mockResolvedValue(open(1));
+
+      await refresh(tree);
+
+      expect(hasText(tree, '1 lektion saknar närvaro')).toBe(true);
+    });
+
+    it('is not asked for an administrator who does not teach', async () => {
+      mockWho = { role: 'SCHOOL_ADMIN', teaches: false };
+      tree = await render();
+
+      expect(fetchOpenLessons).not.toHaveBeenCalled();
+    });
+  });
+
   describe('the entry to one’s own absence', () => {
     afterEach(() => {
       mockWho = { role: 'TEACHER', teaches: false };
