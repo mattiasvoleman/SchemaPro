@@ -105,6 +105,7 @@ export const GAP_DEFINITIONS = [
   { code: 'NO_STUDENTS', area: 'PEOPLE', level: 'SOFT' },
   { code: 'STUDENTS_WITHOUT_CLASS', area: 'PEOPLE', level: 'INFO' },
   { code: 'PUPILS_WITHOUT_PLACE', area: 'PEOPLE', level: 'INFO' },
+  { code: 'PLANNED_CHANGES_REFUSED', area: 'PEOPLE', level: 'INFO' },
   { code: 'TIMPLAN_MISSING', area: 'TIMPLAN', level: 'INFO' },
   { code: 'TIMPLAN_NOT_DECIDED', area: 'TIMPLAN', level: 'INFO' },
   { code: 'NO_REQUIREMENTS', area: 'REQUIREMENTS', level: 'HARD' },
@@ -164,6 +165,8 @@ export interface IntakeFacts {
   teachers: number;
   students: number;
   studentsWithoutClass: number;
+  /** Planned class changes and ends that a rule refused, and that wait for a person (20270508090000). */
+  plannedChangesRefused: number;
   /** The läsår the page may show: the active one and the one that follows it. */
   choices: readonly { id: string; name: string; isActive: boolean }[];
   /** Pupils placed in the following year's classes, said on the active year's page; null when none are, and on that year's own page. */
@@ -277,6 +280,7 @@ export function assess(facts: IntakeFacts): IntakeView {
     NO_STUDENTS: presence(facts.students === 0),
     STUDENTS_WITHOUT_CLASS: { count: facts.studentsWithoutClass, items: [], more: 0 },
     PUPILS_WITHOUT_PLACE: { count: facts.pupilsWithoutPlace, items: [], more: 0 },
+    PLANNED_CHANGES_REFUSED: { count: facts.plannedChangesRefused, items: [], more: 0 },
     EMPTY_CLASSES: named({ count: emptyClasses.length, names: emptyClasses }),
     TIMPLAN_MISSING: yearBound(asItems(withoutTimplan)),
     TIMPLAN_NOT_DECIDED: yearBound(asItems(notDecided)),

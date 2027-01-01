@@ -193,6 +193,9 @@ export const SUBJECT_ACCESS: Readonly<Record<string, PersonTableDecision>> = {
   UserRoleChanges: withOwnOnly(dump(['userId', 'actorId']), 'userId', ['fromAdultFrom', 'toAdultFrom']),
   // The day itself is a column of data/personer.csv, in the extract of the pupil it is about and in no other person's.
   PupilAdultDates: { covered: 'data/personer.csv (kolumnen myndig_fran, bara för den utdraget gäller)' },
+  // A class change or a last day from a date (20270508090000): the pupil's own, as their classes are. In the extract of the member of staff who planned it,
+  // the pupil and what was planned are empty, and only who planned and when stays.
+  PupilChanges: aboutPupil(dump(['studentId', 'createdById'], 'ROSTER'), 'studentId', ['kind', 'date', 'studentGroupId', 'doneAt', 'refusedAt', 'refusedCode']),
   PersonProtections: dump(['userId']),
   // The person's code in the löneunderlag while marked (20270206091000): theirs, as the mark is.
   PayrollPseudonyms: dump(['userId']),

@@ -391,6 +391,8 @@ export const TABLE_WRITE_GATES: Readonly<Record<string, TableWriteGates>> = {
   PersonProtections: { insert: ['PERSONAL'], update: ['PERSONAL'], delete: ['DECIDES'] },
   // The day a pupil is of age (20270402090000): read by every administrator, written by Personal as the person is.
   PupilAdultDates: only('PERSONAL'),
+  // A pupil's class change and end from a day (20270508090000): planned by Personal; the job writes only why one was refused.
+  PupilChanges: only('PERSONAL'),
   PersonProtectionEvents: readOnly,
   // Skyddad identitet i löneunderlaget (20270206091000): written by the mark's trigger alone.
   PayrollPseudonyms: readOnly,

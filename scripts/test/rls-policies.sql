@@ -20618,6 +20618,7 @@ INSERT INTO area_gates (tbl, ins, upd, del, rd) VALUES
   ('PublishedLessons', '{PUBLICERING}', '{PUBLICERING}', '{}', '{}'),
   ('PublishedLunchSittings', '{PUBLICERING}', '{}', '{}', '{}'),
   ('PupilAdultDates', '{PERSONAL}', '{PERSONAL}', '{PERSONAL}', '{}'),
+  ('PupilChanges', '{PERSONAL}', '{PERSONAL}', '{PERSONAL}', '{}'),
   ('Rasts', '{PLANERING}', '{PLANERING}', '{PLANERING}', '{}'),
   ('ReportingDigests', '{}', '{}', '{}', '{}'),
   ('ReportingSettings', '{DRIFT}', '{DRIFT}', '{}', '{}'),
@@ -74505,5 +74506,280 @@ BEGIN
     't t t f f');
 
   RAISE NOTICE 'ut 720: % checks', current_setting('vo.checks');
+END $$;
+ROLLBACK;
+
+-- ---------------------------------------------------------------------------
+-- Ett klassbyte och ett avslut har ett datum (20270508090000), section 760.
+--
+-- In the matrix school, as the API's role, through the policies and the
+-- triggers:
+--   * the school's administrators read the planned changes, and those who
+--     hold PERSONAL write them; nobody else reads or writes one, another
+--     school's administrator and PostgREST's role included;
+--   * a day that has passed, a plan marked done by hand, a last day before
+--     the class change, and a second plan of a kind are refused;
+--   * the SS12000 sync's identity writes only why a change was refused, and
+--     the job's door answers no login;
+--   * the pupil and the guardian get a waiting class change from their own
+--     function, never a last day, and read nothing of the table;
+--   * a hand change marks the plan done or removes it.
+-- The history's day is prisma-adapter-probe's (probe-ss12000-sync ss-l).
+-- ---------------------------------------------------------------------------
+
+BEGIN;
+SELECT set_config('vo.checks', '0', true);
+SELECT set_config('vo.student_b', :'student_b', true), set_config('vo.group_b', :'group_b', true), set_config('vo.admin_a', :'admin_auth_id', true);
+CREATE FUNCTION pg_temp.e760_user(p_school uuid, p_name text, p_role text, p_class uuid) RETURNS jsonb LANGUAGE plpgsql AS $f$
+DECLARE
+  sub uuid := gen_random_uuid();
+  made uuid;
+BEGIN
+  INSERT INTO "Users" ("schoolId", email, "firstName", "lastName", role, "authId", "isActive", "studentGroupId", "updatedAt")
+  VALUES (p_school, format('e760-%s@example.invalid', p_name), 'E760', p_name, p_role::"UserRole", sub, true, p_class, now())
+  RETURNING id INTO made;
+  RETURN jsonb_build_object('id', made, 'sub', sub);
+END $f$;
+-- The statement of one planned change.
+CREATE FUNCTION pg_temp.e760_plan(p_school uuid, p_pupil uuid, p_kind text, p_day date, p_class uuid) RETURNS text LANGUAGE sql AS $f$
+  SELECT format('INSERT INTO "PupilChanges" ("schoolId", "studentId", kind, date, "studentGroupId") VALUES (%L, %L, %L, %L, %L)',
+                p_school, p_pupil, p_kind, p_day, p_class);
+$f$;
+-- What a statement would do, without doing it.
+CREATE FUNCTION pg_temp.e760_did(p_stmt text) RETURNS text LANGUAGE plpgsql AS $f$
+DECLARE got text;
+BEGIN
+  BEGIN
+    got := pg_temp.vo_did(p_stmt);
+    RAISE EXCEPTION 'undo' USING ERRCODE = 'P0760';
+  EXCEPTION WHEN SQLSTATE 'P0760' THEN NULL;
+  END;
+  RETURN got;
+END $f$;
+-- A pupil's plans, as the asker reads them.
+CREATE FUNCTION pg_temp.e760_plans(p_pupil uuid) RETURNS text LANGUAGE sql AS $f$
+  SELECT coalesce(string_agg(kind::text || CASE WHEN "doneAt" IS NOT NULL THEN ' done' ELSE ' waiting' END, ', ' ORDER BY kind), '-')
+    FROM "PupilChanges" WHERE "studentId" = p_pupil;
+$f$;
+-- The family's answer, as the asker gets it.
+CREATE FUNCTION pg_temp.e760_family() RETURNS text LANGUAGE sql AS $f$
+  SELECT coalesce(string_agg(concat_ws(' / ', kind, current_class_name, class_name, day::text), ', ' ORDER BY day, class_name), '-')
+    FROM app.family_planned_class_changes();
+$f$;
+
+DO $$
+DECLARE
+  full_admin constant text := '00000000-0000-4000-8000-000000000105';
+  today date := (now() AT TIME ZONE 'Europe/Stockholm')::date;
+  s uuid;
+  yr uuid;
+  class_a uuid; class_b uuid; class_c uuid;
+  move_p jsonb; end_p jsonb; due_p jsonb; ended_p jsonb; fresh_p jsonb; guardian jsonb;
+  done_p jsonb; stays_p jsonb; gone_p jsonb; both_p jsonb;
+  move_id uuid; end_id uuid; due_id uuid; ended_id uuid; fresh_id uuid;
+  mine uuid[];
+  seen_sql text;
+  due_sql text;
+  r record;
+  n bigint;
+BEGIN
+  PERFORM pg_temp.vo_as(full_admin);
+  s := app.current_school_id();
+  UPDATE "AcademicYears" SET "isActive" = false WHERE "schoolId" = s AND "isActive";
+  INSERT INTO "AcademicYears" ("schoolId", name, "startDate", "endDate", "isActive", "updatedAt")
+  VALUES (s, 'E760', today - 100, today + 200, true, now()) RETURNING id INTO yr;
+  INSERT INTO "StudentGroups" ("schoolId", "academicYearId", name, "gradeLevel", "updatedAt") VALUES (s, yr, '760 A', 7, now()) RETURNING id INTO class_a;
+  INSERT INTO "StudentGroups" ("schoolId", "academicYearId", name, "gradeLevel", "updatedAt") VALUES (s, yr, '760 B', 7, now()) RETURNING id INTO class_b;
+  INSERT INTO "StudentGroups" ("schoolId", "academicYearId", name, "gradeLevel", "updatedAt") VALUES (s, yr, '760 C', 7, now()) RETURNING id INTO class_c;
+  move_p := pg_temp.e760_user(s, 'move', 'STUDENT', class_a);
+  end_p := pg_temp.e760_user(s, 'end', 'STUDENT', class_a);
+  due_p := pg_temp.e760_user(s, 'due', 'STUDENT', class_a);
+  ended_p := pg_temp.e760_user(s, 'ended', 'STUDENT', class_a);
+  fresh_p := pg_temp.e760_user(s, 'fresh', 'STUDENT', class_a);
+  guardian := pg_temp.e760_user(s, 'guardian', 'GUARDIAN', NULL);
+  move_id := move_p ->> 'id';
+  end_id := end_p ->> 'id';
+  due_id := due_p ->> 'id';
+  ended_id := ended_p ->> 'id';
+  fresh_id := fresh_p ->> 'id';
+  mine := ARRAY[move_id, end_id, due_id, ended_id];
+  INSERT INTO "GuardianStudents" ("schoolId", "guardianId", "studentId") VALUES (s, (guardian ->> 'id')::uuid, move_id), (s, (guardian ->> 'id')::uuid, end_id);
+  PERFORM pg_temp.vo_expect('760 a class change is planned', pg_temp.vo_did(pg_temp.e760_plan(s, move_id, 'MOVE', today + 5, class_b)), '1');
+  PERFORM pg_temp.vo_expect('760 a last day is planned', pg_temp.vo_did(pg_temp.e760_plan(s, end_id, 'END', today + 5, NULL)), '1');
+  PERFORM pg_temp.vo_expect('760 a change is planned for today', pg_temp.vo_did(pg_temp.e760_plan(s, due_id, 'MOVE', today, class_b)), '1');
+  PERFORM pg_temp.vo_expect('760 a last day that was yesterday is recorded', pg_temp.vo_did(pg_temp.e760_plan(s, ended_id, 'END', today - 1, NULL)), '1');
+
+  -- Who reads and who writes.
+  seen_sql := format('SELECT count(*)::text FROM "PupilChanges" WHERE "studentId" = ANY (%L::uuid[])', mine);
+  FOR r IN SELECT * FROM (VALUES
+      ('full', full_admin, '4', '1', '1', '1'),
+      ('rektor', '00000000-0000-4000-8000-000000000106', '4', '1', '1', '1'),
+      ('expedition', '00000000-0000-4000-8000-000000000108', '4', '1', '1', '1'),
+      ('expedition with HR', '00000000-0000-4000-8000-000000000110', '4', '1', '1', '1'),
+      ('schemalaggare', '00000000-0000-4000-8000-000000000107', '4', '42501 rls', '42501 rls', '0'),
+      ('schemalaggare with HR', '00000000-0000-4000-8000-000000000109', '4', '42501 rls', '42501 rls', '0'),
+      ('lasare', '00000000-0000-4000-8000-000000000115', '4', '42501 rls', '42501 rls', '0'),
+      ('lasare with HR', '00000000-0000-4000-8000-000000000116', '4', '42501 rls', '42501 rls', '0'),
+      ('teacher', '00000000-0000-4000-8000-000000000111', '0', '42501 rls', '0', '0'),
+      ('pupil', '00000000-0000-4000-8000-000000000112', '0', '42501 rls', '0', '0'),
+      ('guardian', guardian ->> 'sub', '0', '42501 rls', '0', '0'),
+      ('the pupil of the plan', move_p ->> 'sub', '0', '42501 rls', '0', '0'),
+      ('another school''s admin', current_setting('vo.admin_a'), '0', '42501 rls', '0', '0')
+    ) AS t(who, sub, reads, inserts, updates, deletes)
+  LOOP
+    PERFORM pg_temp.vo_as(r.sub);
+    PERFORM pg_temp.vo_expect('760 ' || r.who || ' reads', pg_temp.vo_val(seen_sql), r.reads);
+    PERFORM pg_temp.vo_expect('760 ' || r.who || ' plans', pg_temp.e760_did(pg_temp.e760_plan(s, fresh_id, 'MOVE', today + 3, class_b)), r.inserts);
+    PERFORM pg_temp.vo_expect('760 ' || r.who || ' moves the day',
+      pg_temp.e760_did(format('UPDATE "PupilChanges" SET date = %L WHERE "studentId" = %L', today + 6, move_id)), r.updates);
+    PERFORM pg_temp.vo_expect('760 ' || r.who || ' removes',
+      pg_temp.e760_did(format('DELETE FROM "PupilChanges" WHERE "studentId" = %L', move_id)), r.deletes);
+  END LOOP;
+
+  -- The school boundary in the keys.
+  PERFORM pg_temp.vo_as(full_admin);
+  PERFORM pg_temp.vo_expect('760 another school''s pupil is no pupil here',
+    pg_temp.e760_did(pg_temp.e760_plan(s, current_setting('vo.student_b')::uuid, 'END', today + 1, NULL)), '23503 PupilChanges_studentId_schoolId_fkey');
+  PERFORM pg_temp.vo_expect('760 another school''s class is no class here',
+    pg_temp.e760_did(pg_temp.e760_plan(s, fresh_id, 'MOVE', today + 1, current_setting('vo.group_b')::uuid)), '23503 PupilChanges_studentGroupId_schoolId_fkey');
+  PERFORM pg_temp.vo_expect('760 another school''s person planned nothing here',
+    pg_temp.e760_did(format('UPDATE "PupilChanges" SET "createdById" = %L WHERE "studentId" = %L', current_setting('vo.student_b'), move_id)),
+    '23503 PupilChanges_createdById_schoolId_fkey');
+
+  -- The guard and the constraints.
+  FOR r IN SELECT * FROM (VALUES
+      ('a move that was yesterday', pg_temp.e760_plan(s, fresh_id, 'MOVE', today - 1, class_b), '23514'),
+      ('a move today', pg_temp.e760_plan(s, fresh_id, 'MOVE', today, class_b), '1'),
+      ('a start that was yesterday', pg_temp.e760_plan(s, fresh_id, 'START', today - 1, class_b), '23514'),
+      ('a last day yesterday', pg_temp.e760_plan(s, fresh_id, 'END', today - 1, NULL), '1'),
+      ('a last day the day before', pg_temp.e760_plan(s, fresh_id, 'END', today - 2, NULL), '23514'),
+      ('a plan born done', format('INSERT INTO "PupilChanges" ("schoolId", "studentId", kind, date, "doneAt") VALUES (%L, %L, %L, %L, now())', s, fresh_id, 'END', today + 1), '23514'),
+      ('marked done by hand', format('UPDATE "PupilChanges" SET "doneAt" = now() WHERE "studentId" = %L', move_id), '23514'),
+      ('the day moved into the past', format('UPDATE "PupilChanges" SET date = %L WHERE "studentId" = %L', today - 1, move_id), '23514'),
+      ('a last day before the class change', pg_temp.e760_plan(s, move_id, 'END', today + 4, NULL), '23514'),
+      ('a last day the day of the change', pg_temp.e760_plan(s, move_id, 'END', today + 5, NULL), '1'),
+      ('a change after the last day', pg_temp.e760_plan(s, end_id, 'MOVE', today + 6, class_b), '23514'),
+      ('a change on the last day', pg_temp.e760_plan(s, end_id, 'MOVE', today + 5, class_b), '1'),
+      ('a second move', pg_temp.e760_plan(s, move_id, 'MOVE', today + 7, class_c), '23505 PupilChanges_one_class_change_per_pupil'),
+      ('a start beside a move', pg_temp.e760_plan(s, move_id, 'START', today + 7, class_c), '23505 PupilChanges_one_class_change_per_pupil'),
+      ('a second last day', pg_temp.e760_plan(s, end_id, 'END', today + 9, NULL), '23505 PupilChanges_one_end_per_pupil'),
+      ('a last day in a class', pg_temp.e760_plan(s, fresh_id, 'END', today + 1, class_b), '23514 PupilChanges_an_end_names_no_class'),
+      ('a refusal without a reason', format('UPDATE "PupilChanges" SET "refusedAt" = now() WHERE "studentId" = %L', move_id), '23514 PupilChanges_a_refusal_says_why')
+    ) AS t(label, stmt, want)
+  LOOP
+    PERFORM pg_temp.vo_expect('760 ' || r.label, pg_temp.e760_did(r.stmt), r.want);
+  END LOOP;
+
+  -- The job's door: no login, and what has come due by the school's day.
+  due_sql := format($q$SELECT coalesce(string_agg(m.k, ', ' ORDER BY m.k), '-') FROM app.pupil_changes_due(500, %%L) d
+    JOIN (VALUES (%L::uuid, 'move'), (%L::uuid, 'end'), (%L::uuid, 'due'), (%L::uuid, 'ended')) m(pupil, k)
+      ON d.id IN (SELECT c.id FROM "PupilChanges" c WHERE c."studentId" = m.pupil)$q$, move_id, end_id, due_id, ended_id);
+  PERFORM pg_temp.vo_expect('760 the job''s door answers no login', pg_temp.vo_val('SELECT count(*)::text FROM app.pupil_changes_due(500)'), 'E:SS403');
+
+  -- The family's function.
+  PERFORM pg_temp.vo_as(move_p ->> 'sub');
+  PERFORM pg_temp.vo_expect('760 the pupil gets the waiting change', pg_temp.e760_family(), format('MOVE / 760 A / 760 B / %s', today + 5));
+  PERFORM pg_temp.vo_as(guardian ->> 'sub');
+  PERFORM pg_temp.vo_expect('760 the guardian gets the child''s change and no last day', pg_temp.e760_family(), format('MOVE / 760 A / 760 B / %s', today + 5));
+  PERFORM pg_temp.vo_as(end_p ->> 'sub');
+  PERFORM pg_temp.vo_expect('760 a last day is not the pupil''s to get', pg_temp.e760_family(), '-');
+  PERFORM pg_temp.vo_as(fresh_p ->> 'sub');
+  PERFORM pg_temp.vo_expect('760 another pupil gets nothing', pg_temp.e760_family(), '-');
+  PERFORM pg_temp.vo_as('00000000-0000-4000-8000-000000000111');
+  PERFORM pg_temp.vo_expect('760 a teacher gets nothing from the family''s function', pg_temp.e760_family(), '-');
+
+  -- The job: no claims. The policies cannot see the pupils' rows here, so the door is asked through the sync identity's
+  -- reading of the table.
+  PERFORM set_config('request.jwt.claims', '', true);
+  PERFORM set_config('app.sync_school_id', s::text, true);
+  PERFORM pg_temp.vo_expect('760 what has come due', pg_temp.vo_val(format(due_sql, now())), 'due, ended');
+  PERFORM pg_temp.vo_expect('760 ... and in five days', pg_temp.vo_val(format(due_sql, now() + interval '5 days')), 'due, ended, move');
+  PERFORM pg_temp.vo_expect('760 ... a last day the day after it', pg_temp.vo_val(format(due_sql, now() + interval '6 days')), 'due, end, ended, move');
+
+  -- The sync identity, which the job writes as.
+  PERFORM pg_temp.vo_expect('760 the job reads the plans', pg_temp.vo_val(seen_sql), '4');
+  FOR r IN SELECT * FROM (VALUES
+      ('plans nothing', pg_temp.e760_plan(s, fresh_id, 'MOVE', today + 3, class_b), 'SS403'),
+      ('moves no day', format('UPDATE "PupilChanges" SET date = %L WHERE "studentId" = %L', today + 6, move_id), 'SS403'),
+      ('marks nothing done', format('UPDATE "PupilChanges" SET "doneAt" = now() WHERE "studentId" = %L', due_id), 'SS403'),
+      ('removes nothing', format('DELETE FROM "PupilChanges" WHERE "studentId" = %L', due_id), '0')
+    ) AS t(label, stmt, want)
+  LOOP
+    PERFORM pg_temp.vo_expect('760 the job ' || r.label, pg_temp.e760_did(r.stmt), r.want);
+  END LOOP;
+  PERFORM pg_temp.vo_expect('760 the job says why a change was refused',
+    pg_temp.vo_did(format('UPDATE "PupilChanges" SET "refusedAt" = now(), "refusedCode" = %L, "updatedAt" = now() WHERE "studentId" = %L',
+                          'PUPIL_CHANGE_CLASS_GONE', due_id)), '1');
+  PERFORM pg_temp.vo_expect('760 a refused change is not tried again', pg_temp.vo_val(format(due_sql, now())), 'ended');
+  PERFORM set_config('app.sync_school_id', '', true);
+  PERFORM pg_temp.vo_as(due_p ->> 'sub');
+  PERFORM pg_temp.vo_expect('760 a refused change is not the family''s', pg_temp.e760_family(), '-');
+
+  -- A hand change.
+  PERFORM pg_temp.vo_as(full_admin);
+  done_p := pg_temp.e760_user(s, 'done', 'STUDENT', class_a);
+  stays_p := pg_temp.e760_user(s, 'stays', 'STUDENT', class_a);
+  gone_p := pg_temp.e760_user(s, 'gone', 'STUDENT', class_a);
+  both_p := pg_temp.e760_user(s, 'both', 'STUDENT', class_a);
+  PERFORM pg_temp.vo_did(pg_temp.e760_plan(s, (done_p ->> 'id')::uuid, 'MOVE', today, class_b));
+  PERFORM pg_temp.vo_did(pg_temp.e760_plan(s, (stays_p ->> 'id')::uuid, 'END', today + 5, NULL));
+  PERFORM pg_temp.vo_did(pg_temp.e760_plan(s, (gone_p ->> 'id')::uuid, 'END', today - 1, NULL));
+  PERFORM pg_temp.vo_did(pg_temp.e760_plan(s, (both_p ->> 'id')::uuid, 'MOVE', today + 3, class_b));
+  PERFORM pg_temp.vo_did(pg_temp.e760_plan(s, (both_p ->> 'id')::uuid, 'END', today + 5, NULL));
+
+  UPDATE "Users" SET "lastName" = 'renamed' WHERE id = move_id;
+  PERFORM pg_temp.vo_expect('760 a name change leaves the plan', pg_temp.e760_plans(move_id), 'MOVE waiting');
+  UPDATE "Users" SET "studentGroupId" = class_b WHERE id = move_id;
+  PERFORM pg_temp.vo_expect('760 a class change before the day removes the plan', pg_temp.e760_plans(move_id), '-');
+  UPDATE "Users" SET "studentGroupId" = class_b WHERE id = (done_p ->> 'id')::uuid;
+  PERFORM pg_temp.vo_expect('760 the planned change made by hand on its day is done', pg_temp.e760_plans((done_p ->> 'id')::uuid), 'MOVE done');
+  PERFORM pg_temp.vo_expect('760 ... and a done one does not stand in the way of the next',
+    pg_temp.e760_did(pg_temp.e760_plan(s, (done_p ->> 'id')::uuid, 'MOVE', today + 2, class_c)), '1');
+  UPDATE "Users" SET "studentGroupId" = class_b WHERE id = (stays_p ->> 'id')::uuid;
+  PERFORM pg_temp.vo_expect('760 a class change keeps the last day', pg_temp.e760_plans((stays_p ->> 'id')::uuid), 'END waiting');
+  UPDATE "Users" SET "isActive" = false WHERE id = (stays_p ->> 'id')::uuid;
+  PERFORM pg_temp.vo_expect('760 ended by hand before the day, the plan is removed', pg_temp.e760_plans((stays_p ->> 'id')::uuid), '-');
+  UPDATE "Users" SET "isActive" = false WHERE id = (gone_p ->> 'id')::uuid;
+  PERFORM pg_temp.vo_expect('760 ended after the last day, it is done', pg_temp.e760_plans((gone_p ->> 'id')::uuid), 'END done');
+  UPDATE "Users" SET "isActive" = false WHERE id = (both_p ->> 'id')::uuid;
+  PERFORM pg_temp.vo_expect('760 ending a pupil removes everything waiting', pg_temp.e760_plans((both_p ->> 'id')::uuid), '-');
+
+  -- The keys' actions.
+  PERFORM pg_temp.vo_did(pg_temp.e760_plan(s, fresh_id, 'MOVE', today + 3, class_c));
+  DELETE FROM "StudentGroups" WHERE id = class_c;
+  PERFORM pg_temp.vo_expect('760 a class removed leaves the plan, without a class',
+    (SELECT concat_ws(' ', count(*), count("studentGroupId")) FROM "PupilChanges" WHERE "studentId" = fresh_id), '1 0');
+  DELETE FROM "Users" WHERE id = fresh_id;
+  PERFORM pg_temp.vo_expect('760 a pupil removed takes the plans along', pg_temp.e760_plans(fresh_id), '-');
+
+  -- PostgREST's role, and the catalogue.
+  SET LOCAL ROLE authenticated;
+  BEGIN
+    SELECT count(*) INTO n FROM "PupilChanges";
+  EXCEPTION WHEN insufficient_privilege THEN
+    n := -1;
+  END;
+  SET LOCAL ROLE app_authenticated;
+  PERFORM pg_temp.vo_expect('760 PostgREST''s role reads nothing', n::text, '-1');
+  PERFORM pg_temp.vo_expect('760 the table''s privileges',
+    concat_ws(' ', has_table_privilege('authenticated', '"PupilChanges"', 'SELECT, INSERT, UPDATE, DELETE'),
+              has_table_privilege('anon', '"PupilChanges"', 'SELECT, INSERT, UPDATE, DELETE'),
+              has_table_privilege('app_authenticated', '"PupilChanges"', 'TRUNCATE, REFERENCES, TRIGGER')),
+    'f f f');
+  FOR r IN SELECT * FROM (VALUES
+      ('app.pupil_changes_are_checked()', 'f'), ('app.pupil_changes_follow_users()', 'f'), ('app.student_enrollments_follow_the_class()', 'f'),
+      ('app.pupil_changes_due(integer, timestamptz)', 't'), ('app.family_planned_class_changes()', 't')
+    ) AS t(fn, api)
+  LOOP
+    PERFORM pg_temp.vo_expect('760 ' || r.fn || ' is its owner''s with a fixed search_path',
+      (SELECT concat_ws(' ', prosecdef, proconfig[1] LIKE 'search_path=%',
+                        has_function_privilege('app_authenticated', oid, 'EXECUTE'),
+                        has_function_privilege('authenticated', oid, 'EXECUTE'),
+                        has_function_privilege('anon', oid, 'EXECUTE'))
+         FROM pg_proc WHERE oid = r.fn::regprocedure),
+      format('t t %s f f', r.api));
+  END LOOP;
+
+  RAISE NOTICE 'ut 760: % checks', current_setting('vo.checks');
 END $$;
 ROLLBACK;

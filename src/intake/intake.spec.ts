@@ -21,6 +21,7 @@ function healthy(overrides: Partial<IntakeFacts> = {}): IntakeFacts {
     startingNextYear: null,
     classSizes: [],
     pupilsWithoutPlace: 0,
+    plannedChangesRefused: 0,
     subjects: 8,
     subjectsWithoutPost: none,
     subjectsNeedingMissingRoomType: none,
@@ -291,6 +292,15 @@ describe('the names a gap lists', () => {
   it('count more than the list holds when the service read only the first names', () => {
     const gap = gapOf(assess(healthy({ classesWithoutGrade: { count: 20, names: ['A', 'B', 'C'] } })), 'CLASSES_WITHOUT_GRADE');
     expect(gap).toMatchObject({ count: 20, items: ['A', 'B', 'C'], more: 17 });
+  });
+});
+
+describe('planned changes a rule refused (20270508090000)', () => {
+  it('are one gap among the people, a count with no name, INFO', () => {
+    const view = assess(healthy({ plannedChangesRefused: 2 }));
+    expect(there(view)).toEqual(['PLANNED_CHANGES_REFUSED']);
+    expect(gapOf(view, 'PLANNED_CHANGES_REFUSED')).toEqual({ code: 'PLANNED_CHANGES_REFUSED', level: 'INFO', count: 2, items: [], more: 0 });
+    expect(view.areas.find((area) => area.gaps.some((gap) => gap.code === 'PLANNED_CHANGES_REFUSED'))!.area).toBe('PEOPLE');
   });
 });
 

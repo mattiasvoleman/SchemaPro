@@ -2045,8 +2045,10 @@ export const STUDENT_HOME_GROUP_NOT_A_CLASS = 'STUDENT_HOME_GROUP_NOT_A_CLASS';
  *
  * `current` is the person's row before the write, or null for a person who is
  * made by it. Their class's läsår is read only when the answer turns on it.
+ *
+ * Exported: a planned class change (src/pupil-changes) asks the same.
  */
-async function assertPlaceable(
+export async function assertPlaceable(
   tx: PrismaClient,
   schoolId: string,
   groupId: string,
