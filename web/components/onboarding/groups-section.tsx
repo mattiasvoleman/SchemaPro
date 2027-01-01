@@ -32,6 +32,14 @@ export function GroupsSection({ data, onYear }: { data: PupilOnboarding; onYear:
   const [half, setHalf] = useState<string | null>(null);
   const [adding, setAdding] = useState("");
   const [busy, setBusy] = useState(false);
+  // What is chosen belongs to the läsår it was chosen in. The section stays when another is shown, and the focus with it on the year's button.
+  const yearId = data.year?.id;
+  const [chosenIn, setChosenIn] = useState(yearId);
+  if (chosenIn !== yearId) {
+    setChosenIn(yearId);
+    setHalf(null);
+    setAdding("");
+  }
 
   const chosenHalf = half ?? data.halfId ?? NO_HALF;
   const inGroups = new Set(data.groups.map((group) => group.id));

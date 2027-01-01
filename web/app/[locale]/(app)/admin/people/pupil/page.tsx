@@ -92,7 +92,7 @@ export default function PupilPage() {
           <RemainingSection data={data} />
           <DetailsSection key={`details-${data.pupil.id}`} data={data} onCreated={onCreated} />
           <GuardiansSection key={`guardians-${data.pupil.id}`} data={data} />
-          <GroupsSection key={`groups-${data.pupil.id}-${data.year?.id ?? ""}`} data={data} onYear={showYear} />
+          <GroupsSection key={`groups-${data.pupil.id}`} data={data} onYear={showYear} />
           <InvitationsSection data={data} />
         </>
       )}

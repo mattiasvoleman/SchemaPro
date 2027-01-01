@@ -628,6 +628,8 @@ describe("the läsår", () => {
     const groups = await screen.findByRole("region", { name: "Halva och grupper, läsåret 2027/2028" });
     expect(window.location.search).toBe(`?id=${ID}&lasar=year-2`);
     expect(within(groups).getByRole("button", { name: "2027/2028" })).toHaveAttribute("aria-pressed", "true");
+    // Where the press was: the section is not drawn anew under it.
+    expect(within(groups).getByRole("button", { name: "2027/2028" })).toHaveFocus();
     expect(within(region("Kvar att göra")).getByRole("status")).toBeEmptyDOMElement();
   });
 
@@ -767,5 +769,70 @@ describe("vilka sidan erbjuder och bjuder in", () => {
     open();
     await loaded();
     expect(screen.queryByRole("button", { name: "Skicka inbjudan till Gun Ek" })).toBeNull();
+  });
+});
+
+describe("the focus after the question Koppla bort", () => {
+  const button = (name: string) => screen.getByRole("button", { name: `Koppla bort ${name}` });
+  const dialog = () => within(screen.getByRole("dialog"));
+
+  it("a refused unlink keeps the question, and Escape then gives the focus back to the button", async () => {
+    del.mockRejectedValueOnce(new ApiError(409, "Nej."));
+    open();
+    await loaded();
+    const unlink = button("Gun Ek");
+    await userEvent.click(unlink);
+    const confirm = dialog().getByRole("button", { name: "Koppla bort" });
+    await userEvent.click(confirm);
+    await waitFor(() => expect(confirm).toBeEnabled());
+    expect(screen.getByRole("dialog")).toBeInTheDocument();
+    await userEvent.keyboard("{Escape}");
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    await waitFor(() => expect(unlink).toHaveFocus());
+  });
+
+  it("Escape and Avbryt do nothing while the request is on its way, and the section takes the focus when it lands", async () => {
+    let land: (value: unknown) => void = () => undefined;
+    del.mockImplementationOnce(() => new Promise((resolve) => (land = resolve)));
+    open();
+    await loaded();
+    await userEvent.click(button("Gun Ek"));
+    await userEvent.click(dialog().getByRole("button", { name: "Koppla bort" }));
+    await userEvent.keyboard("{Escape}");
+    expect(screen.getByRole("dialog")).toBeInTheDocument();
+    expect(dialog().getByRole("button", { name: "Avbryt" })).toBeDisabled();
+    expect(dialog().getByRole("button", { name: /^Stäng$/ })).toBeDisabled();
+    await act(async () => land({ member: false }));
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    await waitFor(() => expect(region("Vårdnadshavare")).toHaveFocus());
+  });
+
+  it("the next guardian's question, after one is unlinked, gives the focus back to its own button", async () => {
+    const gun = pupilOf().guardians[0]!;
+    state.onboarding = pupilOf({ guardians: [gun, { ...gun, linkId: "link-2", guardianId: "gu-9", firstName: "Per", email: "per@example.com" }] });
+    del.mockImplementationOnce(async () => {
+      state.onboarding = pupilOf({ guardians: [{ ...gun, linkId: "link-2", guardianId: "gu-9", firstName: "Per", email: "per@example.com" }] });
+      return { member: false };
+    });
+    open();
+    await loaded();
+    await userEvent.click(button("Gun Ek"));
+    await userEvent.click(dialog().getByRole("button", { name: "Koppla bort" }));
+    await waitFor(() => expect(screen.queryByRole("button", { name: "Koppla bort Gun Ek" })).toBeNull());
+    await waitFor(() => expect(region("Vårdnadshavare")).toHaveFocus());
+    const per = button("Per Ek");
+    await userEvent.click(per);
+    await userEvent.keyboard("{Escape}");
+    await waitFor(() => expect(per).toHaveFocus());
+  });
+
+  it("the section takes the focus as the question closes, without waiting for the page to be read again", async () => {
+    open();
+    await loaded();
+    await userEvent.click(button("Gun Ek"));
+    get.mockImplementation(() => new Promise(() => undefined));
+    await userEvent.click(dialog().getByRole("button", { name: "Koppla bort" }));
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    await waitFor(() => expect(region("Vårdnadshavare")).toHaveFocus());
   });
 });
