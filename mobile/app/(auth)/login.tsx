@@ -88,6 +88,7 @@ export default function LoginScreen(): React.JSX.Element {
               autoCapitalize="none"
               autoCorrect={false}
               keyboardType="email-address"
+              autoComplete="email"
               textContentType="emailAddress"
               returnKeyType="next"
             />
@@ -99,6 +100,7 @@ export default function LoginScreen(): React.JSX.Element {
               value={password}
               onChangeText={setPassword}
               secureTextEntry
+              autoComplete="current-password"
               textContentType="password"
               returnKeyType="done"
               onSubmitEditing={() => {

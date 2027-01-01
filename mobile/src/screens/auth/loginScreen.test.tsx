@@ -53,6 +53,12 @@ it('takes the typed address along to Glömt lösenordet?', async () => {
   await act(async () => tree.unmount());
 });
 
+it('says what its two fields hold, so that autofill need not guess', async () => {
+  const tree = await render();
+  expect(tree.root.findAllByType(TextInput).map((field) => field.props.autoComplete)).toEqual(['email', 'current-password']);
+  await act(async () => tree.unmount());
+});
+
 it('has no such link in a build without the web’s address', async () => {
   mockWeb = null;
   const tree = await render();
