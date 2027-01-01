@@ -117,6 +117,14 @@ vi.mock("./use-supervision", () => ({
     remove: { mutateAsync: mutations.removeShift, isPending: false },
   }),
 }));
+// The dialog has its own test (proposal-panel.test.tsx): here only that the page asks for it.
+vi.mock("./proposal-panel", () => ({
+  ProposalPanel: ({ yearId, open }: { yearId: string; open: boolean }) => (
+    <div data-testid="proposal-panel">
+      {yearId} {open ? "open" : "closed"}
+    </div>
+  ),
+}));
 vi.mock("../rooms/use-sites", () => ({ useSites: () => ({ data: { sites: [], travelTimes: [], roomsWithoutSite: 0 } }) }));
 vi.mock("@/lib/queries", () => ({
   usePeople: () => ({
@@ -169,6 +177,19 @@ describe("SupervisionPage", () => {
     ]);
     // A weekday inside a sentence is the lower-case name.
     expect(within(gaps).getAllByRole("listitem")[0]).toHaveTextContent("where(Skolgården|dayName(2)|10:00|10:20)");
+  });
+
+  it("offers a proposal beside the gaps, fetched on the press, and not to a läsare", async () => {
+    const user = userEvent.setup();
+    const { unmount } = render(<SupervisionPage />);
+    expect(screen.queryByTestId("proposal-panel")).not.toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "propose" }));
+    expect(await screen.findByTestId("proposal-panel")).toHaveTextContent(`${YEAR.id} open`);
+    unmount();
+
+    state.readOnly = true;
+    render(<SupervisionPage />);
+    expect(screen.queryByRole("button", { name: "propose" })).not.toBeInTheDocument();
   });
 
   it("says nothing of gaps when no break needs a rastvakt", () => {

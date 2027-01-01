@@ -1,11 +1,13 @@
 "use client";
 
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useEffect } from "react";
 import { api } from "@/lib/api";
 import { AFTER_PUBLISH, PUBLICATION_KEYS } from "@/lib/publication-keys";
 import type {
   DraftState,
   ModeSwitchResult,
+  PendingLessons,
   PublicationOutcome,
   PublicationPreview,
   PublicationSettings,
@@ -83,6 +85,46 @@ export function useDraftState(academicYearId: string | null, enabled: boolean, r
     queryFn: () =>
       api.get<DraftState>(`/api/v1/publications/state?academicYearId=${academicYearId}`),
   });
+}
+
+/** The board's count in Direkt is asked at most this often by one tab, unless a publication was just made. */
+export const PENDING_LESSONS_EVERY_MS = 30_000;
+
+/**
+ * The lessons not in the calendar, for the board in Direkt. Asked when the
+ * board's lessons have been read, and again after they change (`revision`, as
+ * useDraftState) but no oftener than every 30 seconds: where something is
+ * missing the gateway walks the whole rest of the läsår. The figure on screen
+ * stands until the next one is here. A publication asks at once
+ * (AFTER_PUBLISH): the figure it has just made old would be wrong to keep. A
+ * read that fails is put again after as long, so that a figure is not left
+ * standing, or missing, until the next edit.
+ */
+export function usePendingLessons(academicYearId: string | null, enabled: boolean, revision: number) {
+  const on = enabled && academicYearId !== null && revision > 0;
+  const query = useQuery({
+    queryKey: [...PUBLICATION_KEYS.pendingLessons, academicYearId],
+    enabled: on,
+    retry: false,
+    staleTime: PENDING_LESSONS_EVERY_MS,
+    refetchInterval: (held) => (held.state.status === "error" ? PENDING_LESSONS_EVERY_MS : false),
+    queryFn: async () => {
+      const askedAt = Date.now();
+      const answer = await api.get<PendingLessons>(`/api/v1/publications/pending-lessons?academicYearId=${academicYearId}`);
+      return { ...answer, askedAt };
+    },
+  });
+  // When the question behind what is held was put, answered or refused.
+  const askedAt = Math.max(query.data?.askedAt ?? 0, query.errorUpdatedAt);
+  const { refetch } = query;
+  useEffect(() => {
+    // Never asked: the query's own first fetch does that. Asked after the lessons were last read: the figure covers them.
+    if (!on || askedAt === 0 || revision <= askedAt) return;
+    const wait = Math.max(0, askedAt + PENDING_LESSONS_EVERY_MS - Date.now());
+    const timer = setTimeout(() => void refetch({ cancelRefetch: false }), wait);
+    return () => clearTimeout(timer);
+  }, [on, askedAt, revision, refetch]);
+  return query;
 }
 
 export interface PublicationWindow {

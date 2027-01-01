@@ -161,7 +161,7 @@ import { lessonLogChecks, sweepLessonLogSchool } from './probe-lesson-log';
 import { scheduleActivityChecks, sweepScheduleActivitySchool } from './probe-schemabrytande';
 import { scheduleActivityPublicationChecks, sweepScheduleActivityPublicationSchools } from './probe-schemabrytande-publication';
 import { examChecks, sweepExamSchool } from './probe-prov';
-import { rastvaktChecks, sweepRastvaktSchool } from './probe-rastvakt';
+import { rastvaktChecks, rastvaktProposalChecks, rastvaktReadingChecks, sweepRastvaktSchool } from './probe-rastvakt';
 import { coverRequestsChecks, sweepCoverRequestsSchool } from './probe-cover-requests';
 import { krislageChecks, sweepKrislageSchool } from './probe-krislage';
 import { kvittensChecks, sweepKvittensSchool } from './probe-kvittens';
@@ -6547,6 +6547,7 @@ async function runChecks(
   });
 
   await publicationChecks(owner, api);
+  await pendingLessonsChecks(owner, api);
   await draftChecks(owner, api);
   await equivalenceCheck(owner, api);
   await weekEdgeChecks(owner, api);
@@ -6590,6 +6591,8 @@ async function runChecks(
   await scheduleActivityPublicationChecks(owner, api, MARKER, check);
   await examChecks(owner, api, MARKER, check);
   await rastvaktChecks(owner, api, MARKER, check);
+  await rastvaktProposalChecks(owner, api, MARKER, check);
+  await rastvaktReadingChecks(owner, api, MARKER, check);
   await tenantKeyChecks(owner, api, MARKER, check);
   await coverRequestsChecks(owner, api, MARKER, check);
   await krislageChecks(owner, api, MARKER, check);
@@ -7200,7 +7203,7 @@ async function sweep(owner: Client, schoolId: string): Promise<void> {
   await owner.query(`DELETE FROM "Schools" WHERE slug = $1 || '-fas3'`, [MARKER]);
   // The publicering checks' schools, whole, for a run that stopped inside them.
   await owner.query(
-    `DELETE FROM "Schools" WHERE slug IN ($1 || '-publicering', $1 || '-utkast', $1 || '-tvilling-a', $1 || '-tvilling-b', $1 || '-avbokning', $1 || '-visare')`,
+    `DELETE FROM "Schools" WHERE slug IN ($1 || '-publicering', $1 || '-utkast', $1 || '-tvilling-a', $1 || '-tvilling-b', $1 || '-avbokning', $1 || '-visare', $1 || '-inte-i-kalendern')`,
     [MARKER],
   );
   // (u2d)'s pupils and year, for a run that stopped inside it.
@@ -7307,7 +7310,7 @@ async function givenFas3School(owner: Client): Promise<Fas3School> {
   await owner.query(`DELETE FROM "Schools" WHERE slug = $1 || '-fas3'`, [MARKER]);
   // The publicering checks' schools, whole, for a run that stopped inside them.
   await owner.query(
-    `DELETE FROM "Schools" WHERE slug IN ($1 || '-publicering', $1 || '-utkast', $1 || '-tvilling-a', $1 || '-tvilling-b', $1 || '-avbokning', $1 || '-visare')`,
+    `DELETE FROM "Schools" WHERE slug IN ($1 || '-publicering', $1 || '-utkast', $1 || '-tvilling-a', $1 || '-tvilling-b', $1 || '-avbokning', $1 || '-visare', $1 || '-inte-i-kalendern')`,
     [MARKER],
   );
   const one = async <T extends object>(sql: string, params: unknown[]): Promise<T> => (await owner.query<T>(sql, params)).rows[0]!;
@@ -10246,6 +10249,76 @@ async function pastRowChecks(owner: Client, api: PrismaService): Promise<void> {
     });
   } finally {
     await owner.query(`DELETE FROM "Schools" WHERE slug = $1 || '-dagens'`, [MARKER]);
+  }
+}
+
+/**
+ * "Inte i kalendern" (G2, PublicationsService.pendingLessons) against Postgres,
+ * in a school of its own: the figure is the preview's `created` over the same
+ * days, nothing is written in counting, and the statement that asks whether
+ * anything is to be counted (lessons-not-laid.ts) says yes where a lesson has
+ * no row at all.
+ */
+async function pendingLessonsChecks(owner: Client, api: PrismaService): Promise<void> {
+  const school = await givenPublicationSchool(owner, 'inte-i-kalendern');
+  const { publications } = publicationServicesFor(api);
+  const written = async () =>
+    (
+      await owner.query(
+        `SELECT (SELECT count(*) FROM "CalendarLessons" WHERE "schoolId" = $1)::int AS lessons,
+                (SELECT count(*) FROM "CalendarLunches" WHERE "schoolId" = $1)::int AS lunches,
+                (SELECT count(*) FROM "CalendarRasts" WHERE "schoolId" = $1)::int AS rasts`,
+        [school.schoolId],
+      )
+    ).rows[0] as { lessons: number; lunches: number; rasts: number };
+  const pending = async () => (await publications.pendingLessons(school.yearId, school.admin)).created;
+  const previewed = async () => (await publications.preview({ academicYearId: school.yearId }, school.admin)).result.created;
+  try {
+    await check('(pub-p) with nothing in the calendar the count is the preview\'s, and counting writes nothing', async () => {
+      const count = await pending();
+      assert.ok(count > 0, 'an empty calendar was answered 0');
+      assert.equal(count, await previewed());
+      assert.deepEqual(await written(), { lessons: 0, lunches: 0, rasts: 0 });
+    });
+
+    await check('(pub-p) a year that is all out answers 0, and a lesson with no row at all is counted as the preview counts it', async () => {
+      await publications.publish({ academicYearId: school.yearId, acknowledgeWarnings: true }, school.admin);
+      assert.equal(await pending(), 0);
+      const removed = await owner.query(`DELETE FROM "CalendarLessons" WHERE "schoolId" = $1 AND "masterLessonId" = $2`, [school.schoolId, school.wednesday]);
+      assert.ok((removed.rowCount ?? 0) > 1);
+      assert.equal(await pending(), removed.rowCount);
+      assert.equal(await previewed(), removed.rowCount);
+    });
+
+    await check('(pub-p) a lesson that has rows and lacks one day is not seen by the board, only by the preview', async () => {
+      await publications.publish({ academicYearId: school.yearId, acknowledgeWarnings: true }, school.admin);
+      await owner.query(
+        `DELETE FROM "CalendarLessons" WHERE id = (SELECT id FROM "CalendarLessons" WHERE "schoolId" = $1 AND "masterLessonId" = $2 ORDER BY date LIMIT 1)`,
+        [school.schoolId, school.monday],
+      );
+      assert.equal(await pending(), 0);
+      assert.equal(await previewed(), 1);
+    });
+
+    await check('(pub-p) a parked lesson is not counted, and a lesson of a period later in the year is', async () => {
+      await publications.publish({ academicYearId: school.yearId, acknowledgeWarnings: true }, school.admin);
+      const added = (day: number, start: string, end: string, parked: boolean, from: string | null, to: string | null) =>
+        owner.query(
+          `INSERT INTO "MasterLessons" ("schoolId", "academicYearId", "subjectId", "studentGroupId", "teacherId", "dayOfWeek", "startTime", "endTime", "isParked", "startDate", "endDate", "updatedAt")
+           VALUES ($1, $2, $3, $4, $5, $6, $7::time, $8::time, $9, $10::date, $11::date, now())`,
+          [school.schoolId, school.yearId, school.subject, school.class7a, school.teacherId, day, start, end, parked, from, to],
+        );
+      await added(4, '08:00', '09:00', true, null, null);
+      assert.equal(await pending(), 0);
+      assert.equal(await previewed(), 0);
+      // Inside the year at both ends: neither the window's first day nor its last is of the period.
+      await added(2, '13:00', '14:00', false, '2097-01-07', '2097-03-01');
+      const count = await pending();
+      assert.ok(count > 0, 'a lesson of a period later in the year was answered 0');
+      assert.equal(count, await previewed());
+    });
+  } finally {
+    await owner.query(`DELETE FROM "Schools" WHERE slug = $1 || '-inte-i-kalendern'`, [MARKER]);
   }
 }
 

@@ -15,7 +15,7 @@ import { parseTimeString } from '../common/utils/time';
 import { parseUtcDate, toDateString } from '../calendar/publish-days';
 import { readSchoolDayBasis, schoolDaysOf } from './school-days';
 import type { CreateAbsenceReportDto, CreateGuardianLinkDto } from './dto/family.dto';
-import { absenceReportRemoval, assertMayActForStudent, pupilIsOfAge, schoolIdOf, schoolToday } from './family-access';
+import { absenceReportRemoval, assertMayActForStudent, pupilIsOfAge, schoolIdOfActivePupil, schoolToday } from './family-access';
 import {
   ABSENCE_ALREADY_REPORTED,
   ABSENCE_ONLY_REPORTER,
@@ -144,7 +144,7 @@ export class FamilyService {
       if (user.role === Role.STUDENT && !(await pupilIsOfAge(tx, dto.studentId))) {
         throw new ForbiddenException({ message: 'Only the guardian and a pupil of age report absence.', code: FAMILY_PUPIL_NOT_OF_AGE });
       }
-      const schoolId = await schoolIdOf(tx, dto.studentId);
+      const schoolId = await schoolIdOfActivePupil(tx, dto.studentId);
       // A day before today at the pupil's school is reported to the school: a guardian and a pupil report from today on, the administrator any day.
       // `date` is the first of several, so a report that begins before today is refused whole and nothing is written.
       if (user.role !== Role.SCHOOL_ADMIN && parseUtcDate(dto.date) < (await schoolToday(tx, schoolId))) {

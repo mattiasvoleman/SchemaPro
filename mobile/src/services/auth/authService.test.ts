@@ -50,7 +50,7 @@ const emit = (event: string): void => authListeners.forEach((listener) => listen
 
 function supabase(options: {
   signIn?: { data: { user: { id: string } | null }; error: { message: string; status?: number; code?: string } | null };
-  profile?: { id: string; role: string; teaches?: unknown } | null;
+  profile?: { id: string; role: string; teaches?: unknown; ofAge?: unknown } | null;
   session?: { user: { id: string } } | null;
   sessionError?: Error | null;
   getSessionThrows?: boolean;
@@ -847,7 +847,7 @@ describe('the mark that an administrator teaches (Users.teaches)', () => {
       role: 'SCHOOL_ADMIN',
       teaches: true,
     });
-    expect(select).toHaveBeenCalledWith('id, role, teaches');
+    expect(select).toHaveBeenCalledWith('id, role, teaches, ofAge');
     expect(saved).toHaveBeenCalledWith('u-1', 'SCHOOL_ADMIN', 'auth-1', true);
   });
 
@@ -981,5 +981,54 @@ describe('the mark that an administrator teaches (Users.teaches)', () => {
       await expect(AuthService.login({ email: 'a@b.se', password: 'x' })).rejects.toMatchObject({ code: refusal });
       expect(saved).not.toHaveBeenCalled();
     }
+  });
+});
+
+// A pupil of age (public."ofAge"): read strictly with the person's row and never cached, so a phone holds no record of it.
+describe('whether a pupil is of age (public."ofAge")', () => {
+  const saved = SecureTokenStore.saveTeacherSession as jest.Mock;
+  const pupil = { isAuthenticated: true, teacherId: 'u-1', role: 'STUDENT', teaches: false } as const;
+  const session = { user: { id: 'auth-1' } };
+
+  beforeEach(() => {
+    saved.mockClear();
+    (currentApp as jest.Mock).mockReturnValue('rastra');
+  });
+
+  it('is carried into the state at sign-in, and not kept beside the role', async () => {
+    supabase({ signIn: { data: { user: { id: 'auth-1' } }, error: null }, profile: { id: 'u-1', role: 'STUDENT', ofAge: true } });
+    await expect(AuthService.login({ email: 'a@b.se', password: 'x' })).resolves.toEqual({ ...pupil, ofAge: true });
+    expect(saved.mock.calls).toEqual([['u-1', 'STUDENT', 'auth-1', false]]);
+  });
+
+  it.each([
+    ['false', false],
+    ['absent', undefined],
+    ['null', null],
+    ['the string "true"', 'true'],
+    ['the number 1', 1],
+  ])('reads %s as not of age', async (_name, ofAge) => {
+    supabase({ signIn: { data: { user: { id: 'auth-1' } }, error: null }, profile: { id: 'u-1', role: 'STUDENT', ofAge } });
+    await expect(AuthService.login({ email: 'a@b.se', password: 'x' })).resolves.not.toHaveProperty('ofAge');
+  });
+
+  it('is learnt by the recheck after a start from the cache, which has none', async () => {
+    supabase({ session, profile: { id: 'u-1', role: 'STUDENT', ofAge: true } });
+    await expect(AuthService.recheckProfile(pupil)).resolves.toEqual({ ...pupil, ofAge: true });
+  });
+
+  it('is read at a start that finds a session and no cached profile', async () => {
+    (SecureTokenStore.getTeacherSession as jest.Mock).mockResolvedValue(null);
+    supabase({ session, profile: { id: 'u-1', role: 'STUDENT', ofAge: true } });
+    await expect(AuthService.restoreSession()).resolves.toEqual({ ...pupil, ofAge: true });
+  });
+
+  it('leaves the state as it is while the answer is the same, and takes it away when the school does', async () => {
+    const of = { ...pupil, ofAge: true } as const;
+    supabase({ session, profile: { id: 'u-1', role: 'STUDENT', ofAge: true } });
+    await expect(AuthService.recheckProfile(of)).resolves.toBe(of);
+    supabase({ session, profile: { id: 'u-1', role: 'STUDENT', ofAge: false } });
+    await expect(AuthService.recheckProfile(of)).resolves.toEqual(pupil);
+    await expect(AuthService.recheckProfile(of)).resolves.not.toHaveProperty('ofAge');
   });
 });

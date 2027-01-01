@@ -189,6 +189,17 @@ describe('the data files', () => {
       expect(l.named).toContainEqual(['LEAVE_REQUESTS', [PUPIL]]);
     });
 
+    it('keeps a row that names no reporter or requester: that person is a LEFT JOIN', async () => {
+      for (const [file, join] of [
+        [FRANVARO, 'LEFT JOIN "Users" rp ON rp."id" = a."reportedById"'],
+        [LEDIGHETER, 'LEFT JOIN "Users" rq ON rq."id" = l."requestedById"'],
+      ] as const) {
+        const h = harness([[]]);
+        await rowsOf(file, h.env);
+        expect(textOf(h.calls[0]!)).toContain(join);
+      }
+    });
+
     it('asks the database for the contact as a third party\'s: hidden by the name, in an extract of somebody else and where it names a marked person', async () => {
       const h = harness([[], [{ held: 0 }]], { markedOut: [MARKED] });
       await rowsOf(LEDIGHETER, h.env);
