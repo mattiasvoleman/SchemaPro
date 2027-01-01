@@ -7359,7 +7359,10 @@
     per elev. Det är summan av listan under den, med 15 minuter som minsta
     lucka och varje lucka gånger de elever som sitter i den, och det är samma
     siffra som genereringen räknar för sitt schema, utom i de fall rutan
-    nedan nämner. Står minsta luckan i
+    nedan nämner. Har lektionerna datum räknar sidan de lektioner vars datum gäller
+    den valda veckan (5.3). Har veckan lektioner på udda eller jämna veckor är
+    siffran ett snitt av udda och jämna veckor i den delen av läsåret där veckan
+    ligger. Står minsta luckan i
     listan på något annat än 15 minuter ändras listan men inte siffran.
   </p>
   <div class="note">
@@ -7456,7 +7459,8 @@
       <span class="ui">Från och med</span> och
       <span class="ui">Till och med</span> bara går en del av läsåret räknar
       generatorn i den delen (4.2), och en vanlig vecka är då varje del efter
-      hur många veckor den är. En halvklass terminsvis eller på halva terminer
+      hur många veckor den är. Sidan räknar i stället den vecka du har valt, så
+      siffrorna kan skilja sig när delarna gör det. En halvklass terminsvis eller på halva terminer
       i block på samma tider (4.2) räknas däremot som en lektion för hela
       klassen under båda perioderna, medan sidan ser en lucka för den halva
       som inte läser ämnet i perioden. I det fallet skiljer sig också siffran
@@ -9891,7 +9895,8 @@
   </p>
   <p>
     Under varje förslag ser du vad det kostar i de mjuka reglerna, före och
-    efter: elevernas håltimmar (räknade som i rapporten Håltimmar), lärarnas
+    efter: elevernas håltimmar (räknade som i rapporten Håltimmar, men för alla
+    delar av läsåret på en gång), lärarnas
     håltimmar, ämnesfördelningens brott och lärarens dag (längd, antal dagar
     och sammanhängande undervisning). För lärarens dag visas bara antal brott,
     aldrig gränserna, eftersom de hör till tjänsten. Bäst först: förslagen
@@ -10266,17 +10271,44 @@
     </li>
   </ol>
 
+  <h4>Veckan som sidan räknar</h4>
+  <p>
+    Ett läsår som är delat i perioder har lektioner som aldrig går samma vecka. Har
+    någon lektion i grundschemat <span class="ui">Från och med</span> eller
+    <span class="ui">Till och med</span> står överst på sidan
+    <span class="path">Schemaläggning › Luckor och håltimmar</span> fältet
+    <span class="ui">En dag i veckan som ska räknas</span>. Håltimmarna räknar då
+    de lektioner vars datum gäller den veckan, var och en efter datumet för sin
+    veckodag, och en veckodag utanför läsåret räknas inte. Udda och jämna veckor
+    visas var för sig. Finns sådana lektioner i veckan är generatorns siffra
+    bredvid ett snitt av udda och jämna veckor i den delen av läsåret där veckan
+    ligger. Står det en dag utanför läsåret i fältet räknas ingenting för veckan,
+    och det står vid fältet. Byter du läsår börjar fältet om på det årets vecka.
+  </p>
+  <p>
+    <em>Ledig tid</em> och <em>Vem är ledig då?</em> räknar hela läsåret: en tid
+    som de visar som ledig är ledig varje vecka den är märkt för, och det är vad
+    man vill veta när något ska ligga på samma tid hela året. Kryssa i
+    <span class="ui">Bara vecka</span> med veckans nummer för att fråga om den
+    valda veckan i stället, till exempel när någon behövs just då. Då läses bara
+    den veckan: en lektion som går den andra sortens vecka, udda eller jämn, tar
+    ingen tid, och en veckodag utanför läsåret räknas inte som ledig. I <em>Vem är ledig då?</em> är <span class="ui">Veckor</span> då
+    avstängd och visar om veckan är udda eller jämn.
+  </p>
+
   <h4>Planeringstid och raster per lärare</h4>
   <p>
     Längst ned på sidan <span class="path">Schemaläggning › Luckor och håltimmar</span>
     finns <span class="ui">Visa planeringstid och raster</span>. Tabellen gäller
-    <em>en</em> vecka av grundschemat: välj en dag i den under <span class="ui">En
-    dag i veckan som ska räknas</span>. Då räknas bara de lektioner,
+    <em>en</em> vecka av grundschemat: välj en dag i den under <span class="ui">Vecka
+    för planeringstid och håltimmar</span> (utan datumsatta lektioner heter fältet
+    <span class="ui">En dag i veckan som ska räknas</span>). Då räknas bara de lektioner,
     rastvaktspass och uppdragstider som går just den veckan, udda eller jämn efter
     veckans nummer. En uppdragstid är ett uppdrags fasta tid (4.3), till exempel
     mentorstid eller arbetslagsmöte, och räknas de datum uppdraget gäller.
-    Lektioner i två olika perioder läggs alltså inte på varandra. Håltimmarna
-    ovanför läser hela läsårets lektioner på en gång.
+    Lektioner i två olika perioder läggs alltså inte på varandra. Har
+    grundschemat datumsatta lektioner är det samma veckoval som överst på sidan,
+    och att byta här byter också håltimmarnas vecka.
   </p>
   <ul>
     <li><strong>Varje dag</strong> visar det längsta sammanhängande blocket utan
@@ -11124,7 +11156,8 @@
     Håltimmarna räknas som på sidan
     <span class="path">Schemaläggning › Luckor och håltimmar</span>: en lucka
     på minst 15 minuter, med lunchen avräknad. En lektion varannan vecka
-    räknas till hälften, och en parkerad lektion räknas inte.
+    räknas till hälften, och en parkerad lektion räknas inte. Här finns inget
+    veckoval: lektioner ur alla delar av läsåret räknas på en gång.
   </p>
   <p>
     Under <span class="ui">Granska ett förslag</span> väljer du ett förslag i
