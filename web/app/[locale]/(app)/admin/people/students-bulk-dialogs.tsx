@@ -1,15 +1,18 @@
 "use client";
 
 import { useMemo, useRef, useState } from "react";
-import { useTranslations } from "next-intl";
+import { useLocale, useTranslations } from "next-intl";
 import { toast } from "sonner";
 import { BulkDeleteDialog, BulkEditDialog, BulkSelectField, type DeleteLines } from "@/components/bulk/bulk-dialogs";
 import { Button } from "@/components/ui/button";
+import { DateField } from "@/components/ui/date-field";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { FormField } from "@/components/ui/form-field";
 import { NativeSelect } from "@/components/ui/native-select";
 import { apiErrorText } from "@/lib/api-error-text";
 import { useBulkActions, type BulkResult, type BulkUpdateBody, type StudentRemovalConsequences } from "@/lib/bulk-api";
+import { usePupilChangeWrites } from "@/lib/pupil-change-queries";
+import { formatDay } from "@/lib/staffing-day";
 import type { AcademicYear, Person, StudentGroup } from "@/lib/types";
 import { homeClassOptions, nextYearOf } from "@/lib/year-scope";
 
@@ -43,6 +46,8 @@ export const STUDENT_BULK_KEYS = [
   ["groupMembers"],
   ["lessonRoster"],
   ["studentGuardians"],
+  // A class or a status changed by hand removes what was waiting (the database does it).
+  ["pupilChanges"],
 ] as const;
 
 const NONE = "__none__";
@@ -244,8 +249,8 @@ export type PupilMode = "delete" | "end" | "return";
 /**
  * One pupil's row. A delete asks the same dry run as several pupils'; where the
  * pupil has marks, absence reports or leave requests, ending the pupil's time at
- * the school is offered first. Neither Avsluta nor Börja igen takes a date: it
- * is the day of the click.
+ * the school is offered first. Avsluta takes a last day at school, or none and
+ * is made at once; Börja igen is always at once.
  */
 export function PupilDialog({
   mode,
@@ -277,6 +282,10 @@ export function PupilDialog({
   // The class the pupil left, where it is still one of this läsår's; otherwise the reader chooses.
   const [chosen, setChosen] = useState(() => classes.find((option) => option.id === person.studentGroupId)?.id ?? "");
   const [saving, setSaving] = useState(false);
+  // Avsluta's last day at school: none is now.
+  const [lastDay, setLastDay] = useState("");
+  const locale = useLocale();
+  const { plan } = usePupilChangeWrites();
   // The row's button that opened this, kept across Avsluta i stället: the second dialog opens as the first one's
   // focused button goes, so DialogContent finds no opener of its own and focus would fall to the page.
   const [opener] = useState(() => document.activeElement as HTMLElement | null);
@@ -322,12 +331,16 @@ export function PupilDialog({
   const save = async () => {
     setSaving(true);
     try {
-      await update(
-        returning
-          ? { id: person.id, isActive: true, studentGroupId: chosen === NONE ? null : chosen }
-          : { id: person.id, isActive: false },
-      );
-      toast.success(returning ? t("pupil.returned", { name }) : t("pupil.ended", { name }));
+      if (returning) {
+        await update({ id: person.id, isActive: true, studentGroupId: chosen === NONE ? null : chosen });
+        toast.success(t("pupil.returned", { name }));
+      } else if (lastDay !== "") {
+        await plan.mutateAsync({ studentId: person.id, kind: "END", date: lastDay });
+        toast.success(t("pupil.endPlanned", { name, date: formatDay(lastDay, locale) }));
+      } else {
+        await update({ id: person.id, isActive: false });
+        toast.success(t("pupil.ended", { name }));
+      }
       saved.current = true;
       onClose();
     } catch (error) {
@@ -372,13 +385,23 @@ export function PupilDialog({
               <option value={NONE}>{t("studentFields.classNone")}</option>
             </NativeSelect>
           </FormField>
-        ) : null}
+        ) : (
+          <FormField id="pupil-last-day" label={t("pupil.lastDay")} optional hint={t("pupil.lastDayHint")}>
+            <DateField
+              id="pupil-last-day"
+              label={t("pupil.lastDay")}
+              min={new Date().toLocaleDateString("sv-SE", { timeZone: "Europe/Stockholm" })}
+              value={lastDay}
+              onChange={setLastDay}
+            />
+          </FormField>
+        )}
         <DialogFooter>
           <Button variant="outline" onClick={onClose} disabled={saving}>
             {tCommon("cancel")}
           </Button>
           <Button onClick={() => void save()} disabled={saving || (returning && chosen === "")}>
-            {returning ? t("pupil.returnConfirm") : t("pupil.endConfirm")}
+            {returning ? t("pupil.returnConfirm") : lastDay !== "" ? t("pupil.endPlan") : t("pupil.endConfirm")}
           </Button>
         </DialogFooter>
       </DialogContent>

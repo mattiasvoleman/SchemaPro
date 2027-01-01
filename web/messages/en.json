@@ -273,6 +273,15 @@
       "PERSON_RECORDED_TIMPLAN_DECISION": "This person is recorded as the one who registered {what, select, DECISION {the decision on} SPAN {the span of grades for} other {the decision or the span of grades for}} {plans, select, NONE {a decided local timplan} ONE {the decided local timplan {names}} other {the decided local timplans {names}}} and cannot be removed. Deactivate the account instead; the decision keeps their name.",
       "PUBLIC_LINK_NOT_FOUND": "The link no longer exists.",
       "PUBLIC_SCHEDULE_NOT_FOUND": "The timetable does not exist.",
+      "PUPIL_CHANGE_ALREADY_IN_CLASS": "The student is already in that class.",
+      "PUPIL_CHANGE_CLASS_GONE": "The class no longer exists.",
+      "PUPIL_CHANGE_CLASS_NOT_THIS_YEAR": "The class is not in the active school year.",
+      "PUPIL_CHANGE_DATE_OUTSIDE": "The day is outside the active school year or has passed. A class change starts tomorrow at the soonest.",
+      "PUPIL_CHANGE_ENDS_BEFORE_IT_STARTS": "The last day at school is before the day of the class change.",
+      "PUPIL_CHANGE_NEEDS_AN_ACTIVE_PUPIL": "A change is planned for a student who attends the school only.",
+      "PUPIL_CHANGE_NEEDS_A_CLASS_NOW": "A class change is planned for a student who is in a class this year.",
+      "PUPIL_CHANGE_NOT_FOUND": "The waiting change no longer exists.",
+      "PUPIL_CHANGE_NO_ACTIVE_YEAR": "There is no active school year to plan in.",
       "QUALIFICATION_ENDS_BEFORE_START": "Row {row}: the qualification ends ({to}) before it begins ({from}).",
       "QUALIFICATION_GRADES_REVERSED": "Row {row}: the highest grade ({max}) cannot be lower than the lowest ({min}). A span is written as 7–9, not 9–7.",
       "QUALIFICATION_SUBJECT_TWICE": "Row {row}: the subject is already on row {first}. A teacher has one span of grades per subject – write 1–9 instead of two rows.",
@@ -983,6 +992,10 @@
         "title": "{count, plural, one {# pupil belongs} other {# pupils belong}} to no class",
         "hint": "A pupil with no class gets no timetable. An import cannot give a class afterwards: set it under People."
       },
+      "PLANNED_CHANGES_REFUSED": {
+        "title": "{count, plural, one {# planned change could not be made} other {# planned changes could not be made}}",
+        "hint": "The class change or the end is waiting for you. Open the person under People and choose Do it now or Remove."
+      },
       "PUPILS_WITHOUT_PLACE": {
         "title": "{count, plural, one {# pupil gets} other {# pupils get}} no class at the year change",
         "hint": "The class they are in now does not continue in that year. The preview of the activation under School years says who they are."
@@ -1389,6 +1402,7 @@
     }
   },
   "groups": {
+    "deleteArrivals": "{count, plural, one {# student is waiting to start in the class. That change will not be made by itself.} other {# students are waiting to start in the class. Those changes will not be made by themselves.}}",
     "title": "Classes",
     "deletePlaced": "{count, plural, one {# pupil placed in the class is left without a class.} other {# pupils placed in the class are left without a class.}}",
     "subtitle": "Student groups that are scheduled together",
@@ -1450,7 +1464,29 @@
       "deleteHalf": "{name} is left with one half, and cannot be split again until that one is deleted too."
     }
   },
+  "pupilChanges": {
+    "title": "Upcoming changes",
+    "none": "No planned changes.",
+    "loadFailed": "The upcoming changes could not be loaded.",
+    "moves": "In {group} from {date}",
+    "starts": "Starts in {group} {date}",
+    "classGone": "Class change {date}, but the class no longer exists",
+    "ends": "Last day at school {date}",
+    "refused": "Could not be made: {reason}",
+    "apply": "Do it now",
+    "applyNamed": "Do it now: {what}",
+    "remove": "Remove",
+    "removeNamed": "Remove: {what}",
+    "removed": "The planned change is removed.",
+    "applied": "The change is made.",
+    "confirmTitle": "Make the change for {name} now?",
+    "confirmMove": "{name} is in {group} from today.",
+    "confirmEnd": "{name} leaves now: the student cannot sign in and disappears from the class lists."
+  },
   "people": {
+    "classFrom": "From",
+    "classFromHint": "Empty: the change is made now. With a day it is made then, tomorrow at the soonest.",
+    "classPlanned": "The class change is planned for {date}.",
     "teaching": {
       "mark": "teaches"
     },
@@ -7446,6 +7482,8 @@
     "activationTitle": "Activate {name}",
     "activationIntro": "The preview shows which pupils move to which class.",
     "activationHandOver": "{name} becomes the school’s active year instead of {from}, and pupils move to their new classes.",
+    "plannedClassChanges": "{count, plural, one {# planned class change is waiting. It will not be made once this school year is active: open the person and choose Do it now or Remove.} other {# planned class changes are waiting. They will not be made once this school year is active: open the people and choose Do it now or Remove.}}",
+    "plannedEnds": "{count, plural, one {# planned end stays and is made on its day.} other {# planned ends stay and are made on their days.}}",
     "activationFirst": "{name} becomes the school’s active year, and pupils move to their new classes.",
     "activationStrands": "{name} becomes the school’s active year instead of {from}, but no pupils move: {count, plural, one {# pupil stays} other {# pupils stay}} in classes of {from}, which stops being the active year. Their schedule and attendance lists stay with {from}. If it was next year you meant to create, Roll over on {from} is the way, and the classes move with it.",
     "activationStrandsConfirm": "I understand that {count, plural, one {# pupil is} other {# pupils are}} not moved and stay in a year that is not active.",
@@ -11037,6 +11075,7 @@
       "attendanceMarks": "{count, plural, one {# attendance mark} other {# attendance marks}} on those lessons",
       "homePupils": "{count, plural, one {# student is} other {# students are}} left without a class",
       "enrolments": "{count, plural, one {# entry} other {# entries}} in the students' class history lose the class",
+      "plannedArrivals": "{count, plural, one {# student is waiting to start in the class, and that change will not be made by itself} other {# students are waiting to start in the classes, and those changes will not be made by themselves}}",
       "mentorDuties": "{count, plural, one {# mentor duty loses} other {# mentor duties lose}} the class",
       "classTeacher": "{count, plural, one {# row} other {# rows}} of the class teacher’s schedule (appointment, open times, drafts)",
       "comingTasks": "{count, plural, one {# coming test or hand-in} other {# coming tests and hand-ins}}",
@@ -11053,8 +11092,12 @@
       "successors": "{count, plural, one {# class} other {# classes}} in next school year lose the link to their predecessor"
     },
     "pupil": {
+      "lastDay": "Last day at school",
+      "lastDayHint": "Empty: it takes effect now. With a day it is made the day after.",
+      "endPlan": "Plan the end",
+      "endPlanned": "{name} is leaving: last day at school {date}.",
       "endTitle": "End enrolment for {name}?",
-      "endBody": "It takes effect now, so do it the day after the last school day. {name} cannot sign in, leaves the class lists and the guardians' timetable, and calendar subscriptions end. Attendance and reports are kept.",
+      "endBody": "{name} cannot sign in, leaves the class lists and the guardians' timetable, and calendar subscriptions end. Attendance and reports are kept.",
       "endConfirm": "End enrolment",
       "ended": "{name} has left.",
       "endInstead": "End enrolment instead",

@@ -1,7 +1,7 @@
 "use client";
 
 import { Fragment, Suspense, lazy, useEffect, useMemo, useState } from "react";
-import { useTranslations } from "next-intl";
+import { useLocale, useTranslations } from "next-intl";
 import { toast } from "sonner";
 import { ApiError } from "@/lib/api";
 import {
@@ -106,6 +106,8 @@ const AdminRoleFields = lazy(() =>
 const RoleHistory = lazy(() =>
   import("@/components/people/role-history").then((module) => ({ default: module.RoleHistory })),
 );
+// Kommande ändringar (E3a): a pupil's waiting class change and end, on an opened row only.
+const PupilChanges = lazy(() => import("@/components/people/pupil-changes").then((module) => ({ default: module.PupilChanges })));
 // Skyddad identitet: the mark, read and set on an opened row only.
 const ProtectedIdentity = lazy(() =>
   import("@/components/people/protected-identity").then((module) => ({ default: module.ProtectedIdentity })),
@@ -150,6 +152,8 @@ import { Page } from "@/components/layout/page";
 import { PageHeader } from "@/components/layout/page-header";
 import { Button } from "@/components/ui/button";
 import { DateField } from "@/components/ui/date-field";
+import { usePupilChangeWrites } from "@/lib/pupil-change-queries";
+import { formatDay } from "@/lib/staffing-day";
 import { Input } from "@/components/ui/input";
 import { filterByQuery } from "@/lib/search";
 import { groupLabel, homeClassOptions, laterYearIds, nextYearOf } from "@/lib/year-scope";
@@ -219,6 +223,12 @@ const PEOPLE_INLINE_ACTIONS = 4;
  */
 const MAY_HAVE_WORK_TIME: UserRole[] = ["TEACHER", "SCHOOL_ADMIN"];
 
+/** The day after today in Sweden, the soonest a class change can be planned for. */
+const tomorrow = (): string => {
+  const today = new Date().toLocaleDateString("sv-SE", { timeZone: "Europe/Stockholm" });
+  return new Date(Date.parse(`${today}T12:00:00Z`) + 86_400_000).toISOString().slice(0, 10);
+};
+
 /** Only a pupil or a guardian may be added with no address (Personer utan e-postadress): a teacher or an administrator is invited. */
 const mayHaveNoAddress = (role: UserRole): boolean => role === "STUDENT" || role === "GUARDIAN";
 
@@ -251,6 +261,8 @@ interface PersonForm {
   teachesTouched: boolean;
   /** The day a pupil is of age (PupilAdultDates), "" for none: sent only when the dialog changed it, on a pupil already in the register. */
   adultFrom: string;
+  /** The day a pupil's change of class is made, "" for now (E3a). */
+  classFrom: string;
 }
 
 const EMPTY_FORM: PersonForm = {
@@ -269,6 +281,7 @@ const EMPTY_FORM: PersonForm = {
   teaches: false,
   teachesTouched: false,
   adultFrom: "",
+  classFrom: "",
 };
 
 /**
@@ -447,6 +460,8 @@ function PersonDetail({
 
 export default function PeoplePage() {
   const t = useTranslations("people");
+  const locale = useLocale();
+  const changes = usePupilChangeWrites();
   const tWorkTime = useTranslations("teacherWorkTime");
   const tStaffing = useTranslations("staffing");
   const tCommon = useTranslations("common");
@@ -611,7 +626,8 @@ export default function PeoplePage() {
     // A pupil moved to another class leaves the old class's halves
     // (Halvklasser), which the database does as the class is written: the
     // memberships and the rosters drawn from them are stale with the people.
-    [["people"], ["groupMemberships"], ["groupMembers"], ["lessonRoster"]],
+    // And a class changed by hand removes a waiting class change (the database does it).
+    [["people"], ["groupMemberships"], ["groupMembers"], ["lessonRoster"], ["pupilChanges"]],
   );
 
   const [filter, setFilter] = useState<"ALL" | UserRole>("ALL");
@@ -763,6 +779,7 @@ export default function PeoplePage() {
       teaches: administrators?.get(person.id)?.teaches === true,
       teachesTouched: false,
       adultFrom: person.adultFrom ?? "",
+      classFrom: "",
     });
     setDialogOpen(true);
   };
@@ -825,14 +842,29 @@ export default function PeoplePage() {
   const setsPastAdultDay =
     sendsAdultFrom && form.adultFrom !== "" && form.adultFrom <= new Date().toLocaleDateString("sv-SE", { timeZone: "Europe/Stockholm" });
 
+  // A change of class from a day (E3a): for a pupil at school who moves between two classes of the active läsår.
+  const yearOfClass = (id: string | null) => groups?.find((group) => group.id === id)?.academicYearId;
+  const classCanWait =
+    editing !== null &&
+    editing.role === "STUDENT" &&
+    editing.isActive &&
+    form.role === "STUDENT" &&
+    activeYearId !== null &&
+    form.studentGroupId !== editing.studentGroupId &&
+    yearOfClass(editing.studentGroupId) === activeYearId &&
+    yearOfClass(form.studentGroupId) === activeYearId;
+  const plansMove = classCanWait && form.classFrom !== "";
+
   const submit = async () => {
     const body = {
       firstName: form.firstName.trim(),
       lastName: form.lastName.trim(),
       phone: form.phone.trim() || null,
       role: form.role,
-      studentGroupId:
-        form.role === "STUDENT" && form.studentGroupId !== NO_GROUP
+      // A change that waits for its day leaves the class as it is until then.
+      studentGroupId: plansMove
+        ? editing.studentGroupId
+        : form.role === "STUDENT" && form.studentGroupId !== NO_GROUP
           ? form.studentGroupId
           : null,
       // The profile and HR-läs travel only from somebody who may change them,
@@ -852,6 +884,11 @@ export default function PeoplePage() {
     const invite = sendInvitation && address !== "";
     try {
       let userId = editing?.id ?? null;
+      // The plan first: a day or a class it refuses leaves everything unsaved.
+      if (plansMove) {
+        await changes.plan.mutateAsync({ studentId: editing.id, kind: "MOVE", date: form.classFrom, studentGroupId: form.studentGroupId });
+        toast.success(t("classPlanned", { date: formatDay(form.classFrom, locale) }));
+      }
       if (editing) {
         // An address given to a person who has none, or corrected on one who was never invited (the gateway refuses it for an
         // invited person, whose login has the address it has); the dialog leaves the field alone for those.
@@ -1380,6 +1417,9 @@ export default function PeoplePage() {
                       />
                       <div className="mt-3 space-y-3">
                         <Suspense fallback={null}>
+                          {person.role === "STUDENT" ? (
+                            <PupilChanges studentId={person.id} name={`${person.firstName} ${person.lastName}`} writes={writesPeople} />
+                          ) : null}
                           <RoleHistory userId={person.id} />
                           <ProtectedIdentity userId={person.id} writes={writesPeople} decides={profileDecides(myProfile)} />
                         </Suspense>
@@ -1559,6 +1599,19 @@ export default function PeoplePage() {
                     </SelectContent>
                   </Select>
                 )}
+              </FormField>
+            ) : null}
+
+            {classCanWait ? (
+              <FormField id="person-class-from" label={t("classFrom")} optional hint={t("classFromHint")}>
+                <DateField
+                  id="person-class-from"
+                  label={t("classFrom")}
+                  min={tomorrow()}
+                  max={activeYear?.endDate.slice(0, 10)}
+                  value={form.classFrom}
+                  onChange={(classFrom) => setForm({ ...form, classFrom })}
+                />
               </FormField>
             ) : null}
 

@@ -189,8 +189,8 @@ vi.mock("@/lib/queries", () => ({
   useGroupMemberships: () => ({ data: memberships }),
   useAcademicYears: () => ({
     data: [
-      { id: "year-1", name: "2026/2027", isActive: true, startDate: "2026-08-17", predecessorId: null },
-      { id: "year-2", name: "2027/2028", isActive: false, startDate: "2027-08-16", predecessorId: "year-1" },
+      { id: "year-1", name: "2026/2027", isActive: true, startDate: "2026-08-17", endDate: "2099-06-11", predecessorId: null },
+      { id: "year-2", name: "2027/2028", isActive: false, startDate: "2027-08-16", endDate: "2099-06-10", predecessorId: "year-1" },
     ],
   }),
   useRequirements: () => ({ data: requirements }),
@@ -265,6 +265,15 @@ vi.mock("@/lib/staffing-queries", () => ({
 // (components/people/protected-identity.test.tsx): it reads through react-query.
 vi.mock("@/components/people/protected-identity", () => ({
   ProtectedIdentity: ({ userId }: { userId: string }) => <p data-testid="protected-identity">{userId}</p>,
+}));
+
+// Kommande ändringar (E3a) has a test of its own (components/people/pupil-changes.test.tsx); here the planning write alone.
+const planChange = vi.hoisted(() => vi.fn());
+vi.mock("@/components/people/pupil-changes", () => ({
+  PupilChanges: ({ studentId }: { studentId: string }) => <p data-testid="pupil-changes">{studentId}</p>,
+}));
+vi.mock("@/lib/pupil-change-queries", () => ({
+  usePupilChangeWrites: () => ({ plan: { mutateAsync: planChange, isPending: false } }),
 }));
 
 vi.mock("./students-bulk-dialogs", () => ({
@@ -802,6 +811,45 @@ describe("People page", () => {
       } finally {
         alma.adultFrom = undefined;
       }
+    });
+
+    it("plans a change of class from a day, and leaves the class as it is until then (E3a)", async () => {
+      const user = userEvent.setup();
+      planChange.mockResolvedValue([]);
+      render(<PeoplePage />);
+
+      await user.click(editButton("Alma Berg"));
+      // No day is asked for until another class is chosen.
+      expect(screen.queryByRole("textbox", { name: /^classFrom/ })).toBeNull();
+      await user.click(screen.getAllByRole("combobox")[1]!);
+      await user.click(screen.getByRole("option", { name: "7B" }));
+      await user.type(screen.getByRole("textbox", { name: /^classFrom/ }), "2099-03-15");
+      await user.click(screen.getByRole("button", { name: "save" }));
+
+      expect(planChange).toHaveBeenCalledWith({ studentId: "st-1", kind: "MOVE", date: "2099-03-15", studentGroupId: "g-7b" });
+      expect(updatePerson).toHaveBeenLastCalledWith(expect.objectContaining({ id: "st-1", studentGroupId: "g-7a" }));
+    });
+
+    it("changes the class now when no day is given, and saves nothing when the plan is refused (E3a)", async () => {
+      const user = userEvent.setup();
+      render(<PeoplePage />);
+
+      await user.click(editButton("Alma Berg"));
+      await user.click(screen.getAllByRole("combobox")[1]!);
+      await user.click(screen.getByRole("option", { name: "7B" }));
+      await user.click(screen.getByRole("button", { name: "save" }));
+      expect(planChange).not.toHaveBeenCalled();
+      expect(updatePerson).toHaveBeenLastCalledWith(expect.objectContaining({ id: "st-1", studentGroupId: "g-7b" }));
+
+      updatePerson.mockClear();
+      planChange.mockRejectedValueOnce(new Error("refused"));
+      await user.click(editButton("Alma Berg"));
+      await user.click(screen.getAllByRole("combobox")[1]!);
+      await user.click(screen.getByRole("option", { name: "7B" }));
+      await user.type(screen.getByRole("textbox", { name: /^classFrom/ }), "2099-03-15");
+      await user.click(screen.getByRole("button", { name: "save" }));
+      expect(planChange).toHaveBeenCalledTimes(1);
+      expect(updatePerson).not.toHaveBeenCalled();
     });
 
     it("takes a stored day away, and sends null", async () => {

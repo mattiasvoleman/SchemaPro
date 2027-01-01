@@ -273,6 +273,15 @@
       "PERSON_RECORDED_TIMPLAN_DECISION": "Personen står som den som registrerade {what, select, DECISION {beslutet om} SPAN {årskurspannet för} other {beslutet eller årskurspannet för}} {plans, select, NONE {en beslutad lokal timplan} ONE {den beslutade lokala timplanen {names}} other {de beslutade lokala timplanerna {names}}} och kan inte tas bort. Inaktivera kontot i stället; beslutet behåller sitt namn.",
       "PUBLIC_LINK_NOT_FOUND": "Länken finns inte längre.",
       "PUBLIC_SCHEDULE_NOT_FOUND": "Schemat finns inte.",
+      "PUPIL_CHANGE_ALREADY_IN_CLASS": "Eleven går redan i den klassen.",
+      "PUPIL_CHANGE_CLASS_GONE": "Klassen finns inte längre.",
+      "PUPIL_CHANGE_CLASS_NOT_THIS_YEAR": "Klassen hör inte till det aktiva läsåret.",
+      "PUPIL_CHANGE_DATE_OUTSIDE": "Dagen ligger utanför det aktiva läsåret eller har passerat. Ett klassbyte börjar tidigast i morgon.",
+      "PUPIL_CHANGE_ENDS_BEFORE_IT_STARTS": "Sista skoldagen ligger före dagen för klassbytet.",
+      "PUPIL_CHANGE_NEEDS_AN_ACTIVE_PUPIL": "En ändring planeras bara för en elev som går på skolan.",
+      "PUPIL_CHANGE_NEEDS_A_CLASS_NOW": "Ett klassbyte planeras för en elev som går i en klass i år.",
+      "PUPIL_CHANGE_NOT_FOUND": "Den väntande ändringen finns inte längre.",
+      "PUPIL_CHANGE_NO_ACTIVE_YEAR": "Det finns inget aktivt läsår att planera i.",
       "QUALIFICATION_ENDS_BEFORE_START": "Rad {row}: behörigheten slutar ({to}) innan den börjar ({from}).",
       "QUALIFICATION_GRADES_REVERSED": "Rad {row}: högsta årskurs ({max}) kan inte vara lägre än lägsta ({min}). Ett spann skrivs som 7–9, inte 9–7.",
       "QUALIFICATION_SUBJECT_TWICE": "Rad {row}: ämnet står redan på rad {first}. En lärare har ett årskursspann per ämne – skriv 1–9 i stället för två rader.",
@@ -983,6 +992,10 @@
         "title": "{count, plural, one {# elev tillhör} other {# elever tillhör}} ingen klass",
         "hint": "En elev utan klass får inget schema. Importen kan inte ge en klass i efterhand: sätt den under Personer."
       },
+      "PLANNED_CHANGES_REFUSED": {
+        "title": "{count, plural, one {# planerad ändring gick inte att göra} other {# planerade ändringar gick inte att göra}}",
+        "hint": "Klassbytet eller avslutet väntar på dig. Öppna personen under Personer och välj Gör nu eller Ta bort."
+      },
       "PUPILS_WITHOUT_PLACE": {
         "title": "{count, plural, one {# elev får} other {# elever får}} ingen klass efter läsårsskiftet",
         "hint": "Klassen de går i nu fortsätter inte i det läsåret. Förhandsvisningen av aktiveringen på Läsår säger vilka de är."
@@ -1389,6 +1402,7 @@
     }
   },
   "groups": {
+    "deleteArrivals": "{count, plural, one {# elev väntar på att börja i klassen. Det bytet görs inte av sig självt.} other {# elever väntar på att börja i klassen. De bytena görs inte av sig själva.}}",
     "title": "Klasser",
     "deletePlaced": "{count, plural, one {# elev som är placerad i klassen blir utan klass.} other {# elever som är placerade i klassen blir utan klass.}}",
     "subtitle": "Elevgrupper som schemaläggs tillsammans",
@@ -1450,7 +1464,29 @@
       "deleteHalf": "{name} blir kvar med en halva, och kan inte delas på nytt förrän den också är borttagen."
     }
   },
+  "pupilChanges": {
+    "title": "Kommande ändringar",
+    "none": "Inga planerade ändringar.",
+    "loadFailed": "Kommande ändringar kunde inte hämtas.",
+    "moves": "Går i {group} från {date}",
+    "starts": "Börjar i {group} {date}",
+    "classGone": "Klassbyte {date}, men klassen finns inte längre",
+    "ends": "Sista skoldag {date}",
+    "refused": "Gick inte att göra: {reason}",
+    "apply": "Gör nu",
+    "applyNamed": "Gör nu: {what}",
+    "remove": "Ta bort",
+    "removeNamed": "Ta bort: {what}",
+    "removed": "Den planerade ändringen är borttagen.",
+    "applied": "Ändringen är gjord.",
+    "confirmTitle": "Gör ändringen för {name} nu?",
+    "confirmMove": "{name} går i {group} från i dag.",
+    "confirmEnd": "{name} slutar nu: eleven kan inte logga in och försvinner ur klasslistorna."
+  },
   "people": {
+    "classFrom": "Från och med",
+    "classFromHint": "Tomt: bytet görs nu. Med en dag görs det då, tidigast i morgon.",
+    "classPlanned": "Klassbytet är planerat till {date}.",
     "teaching": {
       "mark": "undervisar"
     },
@@ -7446,6 +7482,8 @@
     "activationTitle": "Aktivera {name}",
     "activationIntro": "Förhandsvisningen visar vilka elever som flyttar till vilken klass.",
     "activationHandOver": "{name} blir skolans aktiva läsår i stället för {from}, och eleverna flyttar till sina nya klasser.",
+    "plannedClassChanges": "{count, plural, one {# planerat klassbyte väntar. Det görs inte när det här läsåret blir aktivt: öppna personen och välj Gör nu eller Ta bort.} other {# planerade klassbyten väntar. De görs inte när det här läsåret blir aktivt: öppna personerna och välj Gör nu eller Ta bort.}}",
+    "plannedEnds": "{count, plural, one {# planerat avslut står kvar och görs på sin dag.} other {# planerade avslut står kvar och görs på sina dagar.}}",
     "activationFirst": "{name} blir skolans aktiva läsår, och eleverna flyttar till sina nya klasser.",
     "activationStrands": "{name} blir skolans aktiva läsår i stället för {from}, men inga elever flyttas: {count, plural, one {# elev stannar} other {# elever stannar}} i klasser som hör till {from}, som slutar vara det aktiva läsåret. Deras schema och närvarolistor följer med {from}. Var det nästa läsår du ville skapa är Rulla vidare på {from} vägen, så flyttas klasserna med.",
     "activationStrandsConfirm": "Jag förstår att {count, plural, one {# elev} other {# elever}} inte flyttas och blir kvar i ett läsår som inte är aktivt.",
@@ -11037,6 +11075,7 @@
       "attendanceMarks": "{count, plural, one {# närvaromarkering} other {# närvaromarkeringar}} på de lektionerna",
       "homePupils": "{count, plural, one {# elev blir} other {# elever blir}} utan klass",
       "enrolments": "{count, plural, one {# avsnitt} other {# avsnitt}} i elevernas klasshistorik tappar klassen",
+      "plannedArrivals": "{count, plural, one {# elev väntar på att börja i klassen, och det bytet görs inte av sig självt} other {# elever väntar på att börja i klasserna, och de bytena görs inte av sig själva}}",
       "mentorDuties": "{count, plural, one {# mentorsuppdrag} other {# mentorsuppdrag}} tappar klassen",
       "classTeacher": "{count, plural, one {# rad} other {# rader}} i klasslärarens schema (utnämning, öppna tider, utkast)",
       "comingTasks": "{count, plural, one {# prov eller inlämning} other {# prov och inlämningar}} under Kommande",
@@ -11053,8 +11092,12 @@
       "successors": "{count, plural, one {# klass} other {# klasser}} i nästa läsår tappar kopplingen till sin föregångare"
     },
     "pupil": {
+      "lastDay": "Sista skoldag",
+      "lastDayHint": "Tomt: det gäller från nu. Med en dag görs det dagen efter.",
+      "endPlan": "Planera avslutet",
+      "endPlanned": "{name} slutar: sista skoldag {date}.",
       "endTitle": "Avsluta {name}?",
-      "endBody": "Det gäller från nu, så gör det dagen efter sista skoldagen. {name} kan inte logga in, försvinner ur klasslistorna och ur vårdnadshavarnas schema, och kalenderprenumerationerna upphör. Närvaro och anmälningar sparas.",
+      "endBody": "{name} kan inte logga in, försvinner ur klasslistorna och ur vårdnadshavarnas schema, och kalenderprenumerationerna upphör. Närvaro och anmälningar sparas.",
       "endConfirm": "Avsluta",
       "ended": "{name} har slutat.",
       "endInstead": "Avsluta i stället",

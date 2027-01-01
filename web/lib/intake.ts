@@ -96,6 +96,7 @@ const OWNER_OF_GAP: Readonly<Record<string, GapOwner>> = {
   NO_STUDENTS: OWNER.people,
   STUDENTS_WITHOUT_CLASS: OWNER.people,
   PUPILS_WITHOUT_PLACE: OWNER.years,
+  PLANNED_CHANGES_REFUSED: OWNER.people,
   TIMPLAN_MISSING: OWNER.timplan,
   TIMPLAN_NOT_DECIDED: OWNER.timplan,
   NO_REQUIREMENTS: OWNER.requirements,

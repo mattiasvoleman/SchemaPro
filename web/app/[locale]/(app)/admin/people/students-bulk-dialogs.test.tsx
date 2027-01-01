@@ -11,8 +11,13 @@ import { PupilDialog, STUDENT_BULK_KEYS, StudentsBulkDialogs, describeStudentRem
 
 // Echo the key and its values, so assertions read against stable text.
 vi.mock("next-intl", () => ({
+  useLocale: () => "sv",
   useTranslations: () => (key: string, values?: Record<string, unknown>) =>
     values && Object.keys(values).length > 0 ? `${key}(${Object.values(values).join("|")})` : key,
+}));
+const planChange = vi.hoisted(() => vi.fn());
+vi.mock("@/lib/pupil-change-queries", () => ({
+  usePupilChangeWrites: () => ({ plan: { mutateAsync: planChange, isPending: false } }),
 }));
 vi.mock("sonner", () => ({ toast: { success: vi.fn(), error: vi.fn() } }));
 
@@ -234,6 +239,18 @@ describe("one pupil's row", () => {
       expect(onMode).toHaveBeenCalledWith("end");
     },
   );
+
+  it("ends a pupil now with no day, and plans the end with a last day at school (E3a)", async () => {
+    const user = userEvent.setup();
+    planChange.mockReset().mockResolvedValue([]);
+    const { update, onClose } = one("end");
+    await user.type(screen.getByRole("textbox", { name: /^pupil\.lastDay/ }), "2099-03-15");
+    await user.click(screen.getByRole("button", { name: "pupil.endPlan" }));
+    expect(planChange).toHaveBeenCalledWith({ studentId: "st-1", kind: "END", date: "2099-03-15" });
+    expect(update).not.toHaveBeenCalled();
+    expect(onClose).toHaveBeenCalled();
+    expect(vi.mocked(toast.success).mock.calls[0]![0]).toContain("pupil.endPlanned");
+  });
 
   it("asks as for several when the pupil has none of those, or has already left", async () => {
     dry(counts({ guardianLinks: 1, memberships: 1 }));
