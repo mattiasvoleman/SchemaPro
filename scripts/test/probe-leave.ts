@@ -17,6 +17,8 @@
  *       filing transaction (two LEAVE_REQUESTED rows, the delivery handed
  *       their addresses, no reason anywhere in the notice); both read it in
  *       their inbox with its facts, and a teacher who mentors nobody does not;
+ *   lw  whom a decision reaches, asked with the statement the list sends, as
+ *       rektor and as a mentor;
  *   ld  the two mentors decide at once: the second waits for the first's row
  *       lock, then finds nothing pending and is a 409; the absence is
  *       written once, on the request's skoldagar, and the guardian reads that
@@ -80,11 +82,15 @@
  *       (400, LEAVE_REQUEST_TOO_LONG) and by LeaveRequests_a_year_at_most,
  *       and app.leave_school_days counts no further than a year from its
  *       first day;
- *   lh  rektor's inbox, timed: 600 pupils and 300 requests, read as admin.
+ *   lh  rektor's inbox, timed: 600 pupils and 300 requests, read as admin;
+ *   lx  a guardian who filed a request and a report is removed through
+ *       UsersService: rektor reads both without a filer, and the decision of
+ *       the minor's request is written and sends nothing.
  *
  * Imported by prisma-adapter-probe.ts, which hands in its `check`.
  */
 import { strict as assert } from 'node:assert';
+import { randomUUID } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { performance } from 'node:perf_hooks';
@@ -94,7 +100,8 @@ import { Client } from 'pg';
 import { Role } from '../../src/auth/enums/role.enum';
 import type { AuthenticatedUser } from '../../src/auth/interfaces/authenticated-user.interface';
 import type { PrismaService } from '../../src/database/prisma.service';
-import { LeaveService } from '../../src/family/leave.service';
+import { FamilyReadsService } from '../../src/family/family-reads.service';
+import { LeaveService, requestsNobodyIsToldOf } from '../../src/family/leave.service';
 import { readSchoolDayBasis, schoolDaysOf, type SchoolDayBreak, type SchoolDayEnrollment, type SchoolDayYear } from '../../src/family/school-days';
 import { GallringJob } from '../../src/gallring/gallring.job';
 import { Ss12000Service } from '../../src/integration/ss12000.service';
@@ -449,6 +456,18 @@ export async function leaveChecks(owner: Client, api: PrismaService, marker: str
     assert.deepEqual(await inbox(davidUser), [], 'a teacher who mentors nobody reads a request');
     const fromAdmin = await inbox(admin, 'PENDING');
     assert.deepEqual(fromAdmin.map((row) => [row.id, row.decides]), [[made.id, 'MENTOR']]);
+  });
+
+  // ---------------------------------------------------------------------
+  // (lw) whom a decision reaches
+  // ---------------------------------------------------------------------
+  await check('(lw) the list’s question of whom a decision reaches: a waiting request has somebody, for rektor and for a mentor, and an id that is no request has nobody', async () => {
+    const none = randomUUID();
+    for (const who of [admin, annaUser]) {
+      assert.deepEqual(await api.withRls(who, (tx) => requestsNobodyIsToldOf(tx, [shortId, none])), [none]);
+      const [row] = (await inbox(who, 'PENDING')).filter((candidate) => candidate.id === shortId);
+      assert.equal(row?.decisionNoticeReachesNobody, false);
+    }
   });
 
   // ---------------------------------------------------------------------
@@ -1058,6 +1077,45 @@ export async function leaveChecks(owner: Client, api: PrismaService, marker: str
     assert.ok(mentor.rows > 0, 'the mentor’s timing measured an empty inbox');
     // A bound for a broken plan, not a target: the numbers are logged above.
     assert.ok(pendingAdmin.median < 3000 && approvedAdmin.median < 3000 && mentor.median < 3000, 'an inbox took over three seconds');
+  });
+
+  // ---------------------------------------------------------------------
+  // (lx) whoever filed is removed (20270430090000)
+  // ---------------------------------------------------------------------
+  await check('(lx) a removed guardian’s request and report stay: rektor reads both without a filer, and the decision of a minor’s request is written and sent to nobody', async () => {
+    const wilma = await person('GUARDIAN', 'wilma', 'Wilma');
+    const hugo = await person('STUDENT', 'hugo', 'Hugo', g7b);
+    await owner.query(`INSERT INTO "GuardianStudents" ("schoolId", "guardianId", "studentId") VALUES ($1, $2, $3)`, [s, wilma.id, hugo.id]);
+    const made = await file(addDays(M, 58), addDays(M, 58), 'Probe: anmälaren tas bort', as(wilma, Role.GUARDIAN), hugo);
+    await owner.query(`INSERT INTO "AbsenceReports" ("schoolId", "studentId", "reportedById", date) VALUES ($1, $2, $3, $4::date)`, [
+      s,
+      hugo.id,
+      wilma.id,
+      addDays(M, 30),
+    ]);
+
+    await new UsersService(api, {} as SupabaseAdminService, notifications).remove(wilma.id, admin);
+
+    const [row] = (await inbox(admin, 'PENDING')).filter((candidate) => candidate.id === made.id);
+    assert.equal(row?.requestedById, null);
+    assert.equal(row?.requestedBy, null);
+    assert.equal(row?.decisionNoticeReachesNobody, true);
+    const reports = await new FamilyReadsService(api).absenceReports({ studentId: hugo.id }, admin);
+    assert.deepEqual(reports.map((report) => report.reportedById), [null]);
+
+    await leave.decideLeaveRequest(made.id, { status: 'APPROVED' }, admin);
+    const notices = await one<{ count: string }>(
+      `SELECT count(*) AS count FROM "Notifications" WHERE "schoolId" = $1 AND type = 'LEAVE_DECIDED' AND meta ->> 'leaveRequestId' = $2`,
+      [s, made.id],
+    );
+    assert.equal(Number(notices.count), 0, 'a decision with nobody to tell wrote a notice');
+    // The approval's absence is written as for any request: on the request's skoldagar.
+    const { rows: skoldagar } = await owner.query<{ day: string }>(`SELECT d::text AS day FROM app.leave_school_days($1, $2, $3::date, $3::date) d`, [
+      s,
+      hugo.id,
+      addDays(M, 58),
+    ]);
+    assert.deepEqual(await absenceDays(hugo), skoldagar.map((entry) => entry.day));
   });
 
   await sweepLeaveSchool(owner, marker);

@@ -176,9 +176,10 @@ export const STUDENT_KEYS: readonly InventoryKey<StudentKeyKind>[] = [
   key('GuardianStudents', ['studentId', 'schoolId'], 'CASCADE', { counted: 'guardianLinks' }),
   key('GuardianStudents', ['guardianId', 'schoolId'], 'CASCADE', others),
   key('AbsenceReports', ['studentId', 'schoolId'], 'CASCADE', { counted: 'absenceReports' }),
-  key('AbsenceReports', ['reportedById', 'schoolId'], 'CASCADE', { counted: 'absenceReports' }),
+  // Whoever filed is emptied and the row stays (20270430090000); a pupil's own rows go with the pupil through "studentId".
+  key('AbsenceReports', ['reportedById', 'schoolId'], 'SET NULL', { counted: 'absenceReports' }),
   key('LeaveRequests', ['studentId', 'schoolId'], 'CASCADE', { counted: 'leaveRequests' }),
-  key('LeaveRequests', ['requestedById', 'schoolId'], 'CASCADE', { counted: 'leaveRequests' }),
+  key('LeaveRequests', ['requestedById', 'schoolId'], 'SET NULL', { counted: 'leaveRequests' }),
   key('StudentGroupMembers', ['studentId', 'schoolId'], 'CASCADE', { counted: 'memberships' }),
   key('StudentEnrollments', ['studentId', 'schoolId'], 'CASCADE', { counted: 'enrolments' }),
   key('TimplanStatements', ['studentId', 'schoolId'], 'CASCADE', { counted: 'teachingTimeStatements' }),
@@ -287,6 +288,7 @@ export const STUDENT_KEYS: readonly InventoryKey<StudentKeyKind>[] = [
   key('ComingTasks', ['createdById', 'schoolId'], 'SET NULL', kept),
   key('ComingTasks', ['updatedById', 'schoolId'], 'SET NULL', kept),
   key('GuardianAttendanceSettings', ['updatedById', 'schoolId'], 'SET NULL', kept),
+  key('SchoolContacts', ['updatedById', 'schoolId'], 'SET NULL', kept),
   key('TeachingRequirementShares', ['teacherId', 'schoolId'], 'SET NULL', kept),
   // Förlägg delade lektioner (20270208090000): the lesson a school placed on a post that shares its lessons is its teacher's, and
   // stays, unstaffed, when the person goes (the post's and the share's own keys do the same): the row keeps its day, time and room.

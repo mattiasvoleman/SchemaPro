@@ -3426,6 +3426,8 @@ The three packages with a lockfile (the API at the root, `web/` and `mobile/`) e
 
   While a version the lockfile holds is younger than seven days, a bare `npm update` in that package can stop with `ETARGET`; that is the rule working. From npm 11.18.0, when `npm audit fix` meets the rule it keeps the vulnerable version, says so and exits non-zero. Waiting is the other way: until the fix is seven days old, an entry with an end date in `scripts/security/audit-allowlist.json` keeps the security job green, which is the owner's decision and not a step of the fix. Dependabot's security updates run with `--min-release-age=0` (read in `dependabot-core`, 2026-12-23), so this file does not hold them back: check the publish time of what such a pull request brings in.
 
+**The engine** has no lockfile. `optimization-engine/requirements.txt` names an exact version of every package its image installs, also of those the others bring with them, and the Dockerfile names pip's: Railway builds the image anew on every merge, and an unnamed one would be whatever PyPI held that minute. Nothing here holds pip to an age (pip 26.1 and later has `--uploaded-prior-to P7D`, which the build does not pass), so whoever changes a version reads its upload date on PyPI and takes one at least seven days old (a security fix that cannot wait: alone, with the reason in the pull request). `optimization-engine/tests/test_requirements_pinned.py` fails when a package comes along that the file does not name. The tools CI alone uses (`requirements-dev.txt`) are not pinned, and not in the image.
+
 ## 11. School-account sign-in ("Logga in med skolkonto")
 
 Staff sign in with the account they already have in their organisation's
@@ -9502,7 +9504,7 @@ It takes `ACCESS EXCLUSIVE` on `Users`, `UserRoleChanges`, `LeaveRequests`, `Abs
 
 ### 55.3 What is not done
 
-- **A guardian still reads the timetable, attendance and absence reports of a pupil of age**, and is asked by Kvittens as before. Whether they should is the school's question and a lawyer's. The notice of an unreported absence and the absence watch do not reach them (§72).
+- **A guardian still reads the timetable and attendance of a pupil of age**, and is asked by Kvittens as before (absence reports: §81). Whether they should is the school's question and a lawyer's. The notice of an unreported absence and the absence watch do not reach them (§72).
 - **A guardian no longer takes back a request they filed** once the pupil is of age: it is the pupil's to take back (or the school's to reject).
 - **A pupil's absence report** does not ask for the date.
 - **The mobile app has no form for pupils.** The web does, on *Mitt schema*.
@@ -10312,6 +10314,117 @@ The migration stays. Revert the code of the merge (`student-attendance.service.t
 ### 77.4 Tests
 
 `src/attendance/student-attendance.service.spec.ts` and `test/student-attendance.e2e-spec.ts`. On a real database: section 690 of `scripts/test/rls-policies.sql` (who gets what, the 200 latest and their order, PostgREST's role) with sections 126 and 127, and `scripts/test/probe-elevens-narvaro.ts`, run by the adapter probe.
+
+## 78. The absence counts keep their time without statistics
+
+Migration `20270429100000_franvarons_rakningar_haller_tiden_utan_statistik`.
+
+### 78.1 What changes
+
+Four functions count a school's attendance marks: `app.absence_watch_evaluate` (the nightly watch), `app.absence_stats_month` (the month's sums), `app.absence_stats_class_pupils` (a class's pupils) and `app.absence_stats_pupil` (a pupil's months). When the database has no statistics of the tables, or statistics from when they were nearly empty, it read the school's whole index for every lesson or mark, and paired every lesson with every pupil: 13 to 18 seconds for three of them in a school of 1 000 pupils, where the job gives a count 9 and the page 2. They now take half a second at the most in the same school, with or without statistics, and answer the same.
+
+Where a row is already found by its own key, the school is a test of the row (`IS NOT DISTINCT FROM`, which no index answers) and not a way to it. Whoever replaces one of the functions keeps that form. The migration changes named places in the text the catalogue holds, all four functions in one statement (Prisma sends a file without a `DO` block one statement at a time and without a transaction), and changes none of them if one is not as it expects, so the settings, the owner and the grants are as they were.
+
+### 78.2 Order and rollback
+
+The migration touches no row and locks no table, and may run before or after the merge. To go back, read the four functions with `pg_get_functiondef` on a database at the migration before this one, and run what it answers: no migration file holds all of them in the form they had. `scripts/prod-checks/jobbdorrar-aterstallning.sql` restores an older text of `app.absence_stats_month` and of the watch, and takes this change away from them.
+
+After a restore, run `ANALYZE`: `app.absence_stats_patterns` takes some seconds for a class without statistics, and other queries have not been measured without them. Tables that were emptied and not shrunk (`reltuples` 0 with pages left in `pg_class`) still send the month and the class past their limit until `ANALYZE` has run.
+
+### 78.3 Tests
+
+`scripts/test/probe-franvaro-utan-statistik.ts`, in CI: a school of 1 000 pupils in a transaction that is rolled back, the pages each function reads without statistics (pages, not seconds: a slow machine does not change them), and the same answers as with them. That the sums are right is the adapter probe's (`probe-franvarostatistik.ts`, `probe-franvarobevakning.ts`) and sections 392o and 513o of `rls-owner-checks.sql`.
+
+## 79. A report and a request stay when whoever filed them is removed
+
+Migrations `20270430090000_anmalan_star_kvar_nar_anmalaren_tas_bort` and `20270430090100_anmalan_star_kvar_nar_anmalaren_tas_bort_validera`.
+
+### 79.1 The rule
+
+An absence report and a leave request are the pupil's. They go with the pupil and with the school. When whoever filed one is removed, `AbsenceReports.reportedById` or `LeaveRequests.requestedById` is emptied and the row stays, as `decidedById` does. Empty means one thing: the person is removed.
+
+- Nobody writes a report or a request without a filer, and nobody empties the field by hand (23502). A request's filer is fixed (LV409).
+- A waiting request without a requester is decided as any other. A pupil of age is told the decision; for a minor nobody is, and the list says so before the decision. A guardian's no to consent ends it and writes no notice. Only a pupil of age takes it back.
+- The school's export and a pupil's extract have the row with the filer's id and address empty.
+
+### 79.2 Order
+
+Apply the migrations before merging, and only once the release whose API reads an empty filer is live (`schema.prisma` has `reportedById String?` and `requestedById String?`). An API from before that release fails the whole list of leave requests or of absence reports as soon as one row in it has an empty filer.
+
+The first migration takes `AbsenceReports`, `LeaveRequests` and `Users` together, without queueing for any of them, and retries for 30 s. It reads no row under the locks. The second validates the two keys while reads and writes go on. If the first gives up nothing is changed: `prisma migrate resolve --rolled-back 20270430090000_anmalan_star_kvar_nar_anmalaren_tas_bort`, then deploy again.
+
+### 79.3 Rollback
+
+The migrations stay. The API reads the rows with or without the merge, so the code needs no revert. The two columns cannot be made required again once a row has an empty one; the rows that have are these:
+
+```sql
+SELECT 'AbsenceReports' AS "table", count(*) FROM "AbsenceReports" WHERE "reportedById" IS NULL
+UNION ALL
+SELECT 'LeaveRequests', count(*) FROM "LeaveRequests" WHERE "requestedById" IS NULL;
+```
+
+### 79.4 Tests
+
+Section 700 of `scripts/test/rls-policies.sql` and 700o of `rls-owner-checks.sql`, and section 334 of the latter for the two keys. On a real database through the services: `(lx)` in `scripts/test/probe-leave.ts`, run by the adapter probe, and `(k-x)` in `scripts/test/probe-school-export.ts`. `src/common/removal-inventory.spec.ts` holds the inventory of keys to the schema.
+
+## 80. The school's telephone and e-mail
+
+Migration `20270501090000_skolans_telefon_och_epost`.
+
+### 80.1 The rule
+
+`SchoolContacts` holds at most one row per school: the number absence is reported to, the office's number and the school's address. Each may be empty. They are the school's and no person's, and the form says so. Everyone signed in at the school reads them (`GET /api/v1/school-contact`); an administrator with Drift writes them (`PUT`, on *Skolans dag*), and the database asks the same and stamps who and when. No read or write of them is in the read log: they name nobody.
+
+The web shows them last on every page of a pupil's and a guardian's, in the same place on each (the layouts of `/student` and `/guardian`, and for those two roles of `/notifications` and `/calendar-feed`). One number for both is said once, as the school's telephone that also takes absence reports. A field that is empty is not shown, and with nothing filled in there is no line.
+
+### 80.2 Order and rollback
+
+Apply the migration before merging: the API of the merge reads the table. The running API reads none of it. The migration waits at most 30 s for `Schools` and `Users` without queueing for them; if it gives up, run `prisma migrate resolve --rolled-back 20270501090000_skolans_telefon_och_epost` and deploy again. Rollback: revert the merge and leave the table.
+
+### 80.3 What is not done
+
+- No number per unit of a school, and no opening hours.
+- The sign-in pages show no number: no school is known there.
+- The app does not show them.
+
+### 80.4 Tests
+
+`src/school-contact/*.spec.ts`, `web/lib/school-contact.contract.test.ts`, `web/components/school-contact-line.test.tsx` and the card's own test. On a real database: section 710 of `scripts/test/rls-owner-checks.sql` (who reads and who writes, the stamp, the rule for a number and an address, PostgREST's roles), with the profile matrix in section 116 of `rls-policies.sql`.
+
+## 81. A pupil of age's absence reports are the pupil's and the school's
+
+Migration `20270502090000_en_myndig_elevs_franvaroanmalan_ar_elevens_och_skolans`. A pupil is of age from *Myndig från* (§55), judged by the school's day today, not by the day the report is about.
+
+### 81.1 The rule
+
+- **A guardian of a pupil of age** reads none of the pupil's absence reports, files none (`403 ABSENCE_PUPIL_IS_OF_AGE`) and takes none back (`404 ABSENCE_REPORT_NOT_FOUND`). Their reports for a child who is not of age are unchanged.
+- **The pupil of age** reads every report about them and takes back, from today on, their own, a guardian's, and one whose filer is removed (§79). Not the school's own and not the absence a granted leave wrote: `403 ABSENCE_ONLY_REPORTER`.
+- **The school** reads and writes as before, and a report filed before the pupil came of age stays.
+
+In the database: the guardian's read and insert arms and the reporter's delete arm on `AbsenceReports` also ask that the pupil is not among `app.current_guardian_adult_child_ids()`, and `absence_reports_student_delete`, for the API's role, is the pupil's arm. `app.current_pupil_guardian_reporter_ids()` answers a pupil which of those who filed a report about them are guardians.
+
+### 81.2 Order
+
+**Run the migration before the merge** (§20.2): the API of this release calls `app.current_pupil_guardian_reporter_ids()`. With the migration in place and the release not yet live, the policies already refuse a guardian of a pupil of age.
+
+It takes `ACCESS EXCLUSIVE` on `AbsenceReports` with `NOWAIT`, tried for 30 seconds, and writes no row. If it stops with *"was not free in 30 s"*, nothing is changed: run `prisma migrate resolve --rolled-back 20270502090000_en_myndig_elevs_franvaroanmalan_ar_elevens_och_skolans`, then deploy again.
+
+Before: the file's sha256, which Prisma records, is `1cedfa9ce8d8d6b19672931b9cb361ae303e15c1a703dd019ef076473998e6fe`. After: `SELECT roles::text FROM pg_policies WHERE tablename = 'AbsenceReports' AND policyname = 'absence_reports_student_delete'` gives `{app_authenticated}`.
+
+An app from before this release still shows the report form for a child of age, and the API answers it `403`.
+
+### 81.3 Rollback
+
+The code can be rolled back and the migration can stay: the policies keep the rule for the guardian, and the older API takes back only the asker's own. Switching the rule off means restoring the three policies from the migrations before and dropping `absence_reports_student_delete`, which is a decision about who may read what.
+
+### 81.4 What is not done
+
+- A guardian still reads the timetable and the calendar feed of a pupil of age.
+- A pupil of age gets no notice about a guardian's report that is on file about them.
+
+### 81.5 Tests
+
+Section 720 of `scripts/test/rls-policies.sql`, and 596o of `rls-owner-checks.sql`. On a real database through the services: `(ea3)` and `(ea7)` in `scripts/test/probe-elevens-franvaroanmalan.ts`, run by the adapter probe. `src/family/family.service.spec.ts`, `src/family/family-reads.service.spec.ts` and `test/portal.e2e-spec.ts`.
 
 ## 82. A guardian's notice names the child
 

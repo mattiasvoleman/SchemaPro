@@ -1525,6 +1525,21 @@ async function main(): Promise<void> {
       await assert.rejects(() => access.extract(b.admins.FULL, a.students[0]!.id, false), /finns inte/, "B's administrator cannot see A's person");
       await assert.rejects(() => access.extract(a.admins.FULL, randomUUID(), false), /finns inte/);
     });
+
+    await check('(k-x) the report and the leave a removed guardian filed stay in the pupil’s extract, the filer’s id and address empty', async () => {
+      const pupil = b.students[0]!;
+      await owner.user.delete({ where: { id: b.guardians[0]!.id } });
+      const answer = await access.extract(b.admins.FULL, pupil.id, false);
+      const { dir, files } = unzip(Buffer.from(answer.contentBase64, 'base64'));
+      cleanup.push(async () => rmSync(dir, { recursive: true, force: true }));
+      // No cell of these rows holds a semicolon, so a split gives the columns.
+      const cells = (name: string, columns: string[]) => {
+        const [header, ...rows] = csvLines(files.get(name)).map((line) => line.split(';'));
+        return rows.map((row) => columns.map((column) => row[header!.indexOf(column)]));
+      };
+      assert.deepEqual(cells('data/ledigheter.csv', ['elev_id', 'begard_av_id', 'begard_av_epost']), [[pupil.id, '', '']]);
+      assert.deepEqual(cells('data/franvaroanmalningar.csv', ['elev_id', 'anmald_av_id', 'anmald_av_epost']), [[pupil.id, '', '']]);
+    });
   } finally {
     for (const undo of cleanup.reverse()) await undo().catch((error) => console.error('cleanup:', error));
     await owner.$disconnect();

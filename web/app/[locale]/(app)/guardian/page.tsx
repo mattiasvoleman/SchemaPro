@@ -3,11 +3,9 @@
 import { lazy, Suspense, useMemo, useState } from "react";
 import { useLocale, useTranslations } from "next-intl";
 import { toast } from "sonner";
-import { Loader2, Send, Trash2, Users } from "lucide-react";
+import { Loader2, Send, Users } from "lucide-react";
 import { useProfile } from "@/components/profile-context";
 import {
-  useAbsenceReportActions,
-  useAbsenceReports,
   useLeaveRequestActions,
   useLeaveRequests,
   useMyChildren,
@@ -17,19 +15,16 @@ import { lastLeaveDay, leaveRequestError } from "@/lib/leave-errors";
 import { EMPTY_CONTACT, contactFields, contactProblem, hasLeaveExtras, policyAsks } from "@/lib/leave-policy";
 import { useLeavePolicy } from "@/lib/leave-policy-queries";
 import { LEAVE_STATUS_VARIANT } from "@/lib/status-variants";
-import type { AbsenceReport, AbsenceReportType, LeaveContact, LeavePolicy, LeaveRequest, MySchool } from "@/lib/types";
+import type { LeaveContact, LeavePolicy, LeaveRequest, MySchool } from "@/lib/types";
 import { toDateString } from "@/lib/utils";
 import { nameAmong, wholeNameAmong } from "@/lib/child-name";
 import { Page } from "@/components/layout/page";
 import { PageHeader } from "@/components/layout/page-header";
-import { DialogLoadBoundary } from "@/components/schedule/dialog-load-boundary";
+import { AbsenceCards, useAbsenceForm } from "@/components/absence/absence-cards";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
-import { Input } from "@/components/ui/input";
 import { DateField } from "@/components/ui/date-field";
 import { FormField } from "@/components/ui/form-field";
-import { Label } from "@/components/ui/label";
-import { Switch } from "@/components/ui/switch";
 import { Textarea } from "@/components/ui/textarea";
 import { EmptyState } from "@/components/ui/empty-state";
 import { PurgedNotice } from "@/components/retention/purged-notice";
@@ -37,10 +32,6 @@ import { LoadError } from "@/components/ui/load-error";
 import { SectionCard } from "@/components/ui/section-card";
 import { Skeleton } from "@/components/ui/skeleton";
 import { NativeSelect } from "@/components/ui/native-select";
-import { ApiError } from "@/lib/api";
-import { apiErrorText } from "@/lib/api-error-text";
-
-const TYPES: AbsenceReportType[] = ["SICK", "APPOINTMENT", "OTHER"];
 
 /*
  * "Undervisningstid" (timplan P4): each child's hours over their current
@@ -121,16 +112,6 @@ const LeaveRowExtras = lazy<React.ComponentType<{ leave: LeaveRequest; name: str
   ),
 );
 
-/*
- * The confirmation before a report is taken back, fetched on its first open:
- * /guardian is the heaviest route of its tier, and Radix Dialog is in none of
- * its chunks. A chunk that does not arrive is said in a toast, and the next
- * open fetches afresh.
- */
-const lazyConfirmDialog = () =>
-  lazy(() => import("@/components/ui/confirm-dialog").then((module) => ({ default: module.ConfirmDialog })));
-let ConfirmDialog = lazyConfirmDialog();
-
 /**
  * Today for a child: its school's day as the gateway said (schoolToday), the
  * browser's own only from a gateway that did not say one. The gateway holds a
@@ -154,37 +135,18 @@ export default function GuardianPage() {
   const { data: children, isLoading, isError, refetch: refetchChildren } = useMyChildren(
     profile.role === "GUARDIAN" ? profile.id : null,
   );
-  const reportsQuery = useAbsenceReports();
+  // Here and not in the cards: it outlives the skeleton and the load error below, and the reports are asked for at once.
+  const absenceForm = useAbsenceForm();
   const leavesQuery = useLeaveRequests();
   const policyQuery = useLeavePolicy();
-  const absenceActions = useAbsenceReportActions();
   const leaveActions = useLeaveRequestActions();
-  const reports = reportsQuery.data ?? [];
   const leaves = leavesQuery.data ?? [];
-
-  const [childId, setChildId] = useState<string>("");
-  // The dates are null until the guardian picks one: the child's today.
-  const [date, setDate] = useState<string | null>(null);
-  // The last day of a report of several; null, or a day before the first, is the first day alone.
-  const [until, setUntil] = useState<string | null>(null);
-  const [fullDay, setFullDay] = useState(true);
-  const [startTime, setStartTime] = useState("08:00");
-  const [endTime, setEndTime] = useState("12:00");
-  const [type, setType] = useState<AbsenceReportType>("SICK");
-  const [note, setNote] = useState("");
 
   const [leaveChildId, setLeaveChildId] = useState<string>("");
   const [leaveStart, setLeaveStart] = useState<string | null>(null);
   const [leaveEnd, setLeaveEnd] = useState<string | null>(null);
   const [leaveReason, setLeaveReason] = useState("");
   const [leaveContact, setLeaveContact] = useState<LeaveContact>(EMPTY_CONTACT);
-
-  // The report a confirmation is about stays set while the dialog closes, so
-  // its title does not empty under the fade.
-  const [deleting, setDeleting] = useState<AbsenceReport | null>(null);
-  const [confirmOpen, setConfirmOpen] = useState(false);
-  const [confirmUsed, setConfirmUsed] = useState(false);
-  const [confirmLoad, setConfirmLoad] = useState(0);
 
   const childById = useMemo(
     () => new Map((children ?? []).map((child) => [child.id, child])),
@@ -194,15 +156,10 @@ export default function GuardianPage() {
   // gateway answers their week with 404, so the card would offer a child
   // (even by default) whose week can never load.
   const activeChildren = (children ?? []).filter((child) => child.isActive);
-  const selectedChildId = childId || (children?.[0]?.id ?? "");
-  // A child of age applies for their own leave (K6b): left out of the leave form, with a line that says why.
-  const leaveChildren = (children ?? []).filter((child) => !child.ofAge);
+  // A child of age reports their own absence and applies for their own leave: left out of both forms, with a line in each.
+  const minors = (children ?? []).filter((child) => !child.ofAge);
   const ofAgeNames = (children ?? []).filter((child) => child.ofAge).map((child) => nameAmong(child, children ?? []));
-  const selectedLeaveChildId = leaveChildren.some((child) => child.id === leaveChildId) ? leaveChildId : (leaveChildren[0]?.id ?? "");
-  const reportToday = todayFor(childById.get(selectedChildId));
-  const reportDate = date ?? reportToday;
-  const reportUntil = until !== null && until > reportDate ? until : reportDate;
-  const several = reportUntil > reportDate;
+  const selectedLeaveChildId = minors.some((child) => child.id === leaveChildId) ? leaveChildId : (minors[0]?.id ?? "");
   const leaveToday = todayFor(childById.get(selectedLeaveChildId));
   const leaveFrom = leaveStart ?? leaveToday;
   const leaveTo = leaveEnd ?? leaveToday;
@@ -217,48 +174,15 @@ export default function GuardianPage() {
     return child ? `${child.firstName} ${child.lastName}` : "—";
   };
 
-  // A report's day and a leave's span are dates, not instants: written in the
-  // reader's language, read on the UTC noon of that day so no timezone moves them.
-  const dates = useMemo(() => {
-    const tag = locale === "en" ? "en-GB" : "sv-SE";
-    return {
-      day: new Intl.DateTimeFormat(tag, { weekday: "short", day: "numeric", month: "short", year: "numeric", timeZone: "UTC" }),
-      span: new Intl.DateTimeFormat(tag, { day: "numeric", month: "short", year: "numeric", timeZone: "UTC" }),
-    };
-  }, [locale]);
+  // A leave's span is dates, not instants: written in the reader's language, read on the UTC noon of the day so no
+  // timezone moves them.
+  const span = useMemo(
+    () => new Intl.DateTimeFormat(locale === "en" ? "en-GB" : "sv-SE", { day: "numeric", month: "short", year: "numeric", timeZone: "UTC" }),
+    [locale],
+  );
   const noon = (value: string) => new Date(`${value.slice(0, 10)}T12:00:00Z`);
-  const dayText = (value: string) => dates.day.format(noon(value));
   const spanText = (from: string, to: string) =>
-    from.slice(0, 10) === to.slice(0, 10)
-      ? dates.span.format(noon(from))
-      : dates.span.formatRange(noon(from), noon(to));
-
-  const doReport = async () => {
-    if (!selectedChildId) return;
-    try {
-      // Several days are whole days: the times are one date's.
-      const written = await absenceActions.report.mutateAsync({
-        studentId: selectedChildId,
-        date: reportDate,
-        ...(several ? { endDate: reportUntil } : fullDay ? {} : { startTime, endTime }),
-        type,
-        ...(note.trim() ? { note: note.trim() } : {}),
-      });
-      const left = written?.alreadyReported?.length ?? 0;
-      toast.success(written?.dates ? t("reportedDays", { count: written.dates.length }) : t("reported"), left > 0 ? { description: t("alreadyReported", { count: left }) } : undefined);
-      setUntil(null);
-      setNote("");
-    } catch (error) {
-      // The day turned while the page stood: the children are read again for their school's today and the form goes there,
-      // so that whoever meant today sends again.
-      if (error instanceof ApiError && error.code === "ABSENCE_REPORT_PAST" && (await refetchChildren()).isSuccess) {
-        setDate(null);
-        toast.error(t("passedDayReset"));
-        return;
-      }
-      toast.error(apiErrorText(error, tCommon));
-    }
-  };
+    from.slice(0, 10) === to.slice(0, 10) ? span.format(noon(from)) : span.formatRange(noon(from), noon(to));
 
   // Ledighetspolicy: the contact the school asks for, and what keeps it from being sent. Off as delivered.
   const policy = policyQuery.data;
@@ -291,22 +215,6 @@ export default function GuardianPage() {
         }),
       );
     }
-  };
-
-  const doDeleteReport = async (id: string) => {
-    try {
-      await absenceActions.remove.mutateAsync(id);
-      toast.success(tCommon("deleted"));
-      setConfirmOpen(false);
-    } catch (error) {
-      toast.error(apiErrorText(error, tCommon));
-    }
-  };
-
-  const askDelete = (report: AbsenceReport) => {
-    setConfirmUsed(true);
-    setDeleting(report);
-    setConfirmOpen(true);
   };
 
   const header = (
@@ -356,12 +264,6 @@ export default function GuardianPage() {
     );
   }
 
-  const childOptions = (children ?? []).map((child) => (
-    <option key={child.id} value={child.id}>
-      {nameAmong(child, children ?? [])}
-    </option>
-  ));
-
   return (
     <Page>
       {header}
@@ -381,160 +283,18 @@ export default function GuardianPage() {
           items-start: a short list keeps its own height instead of
           stretching to the form's beside it. */}
       <div className="grid items-start gap-4 lg:grid-cols-2 [&>*]:min-w-0">
-        <SectionCard id="absence-report" title={t("reportTitle")} description={t("reportBody")}>
-          <div className="space-y-4">
-            <FormField id="absence-child" label={t("child")}>
-              <NativeSelect value={selectedChildId} onChange={(e) => setChildId(e.target.value)}>
-                {childOptions}
-              </NativeSelect>
-            </FormField>
-            <div className="grid gap-4 sm:grid-cols-2 [&>*]:min-w-0">
-              <FormField id="absence-date" label={t("date")}>
-                <DateField
-                  label={t("date")}
-                  id="absence-date"
-                  min={reportToday}
-                  value={reportDate}
-                  onChange={(value) => {
-                    setDate(value);
-                    // A last day the first is moved past is forgotten, so it does not come back when the first is moved back.
-                    setUntil((last) => (last !== null && value > last ? null : last));
-                  }}
-                />
-              </FormField>
-              <FormField id="absence-until" label={t("until")}>
-                <DateField
-                  label={t("until")}
-                  id="absence-until"
-                  min={reportDate}
-                  value={reportUntil}
-                  onChange={(value) => setUntil(value)}
-                />
-              </FormField>
-              <FormField id="absence-type" label={t("absenceType")}>
-                <NativeSelect
-                  value={type}
-                  onChange={(e) => setType(e.target.value as AbsenceReportType)}
-                >
-                  {TYPES.map((value) => (
-                    <option key={value} value={value}>
-                      {t(`type${value}`)}
-                    </option>
-                  ))}
-                </NativeSelect>
-              </FormField>
-            </div>
-            {/* The limit, and where a longer planned absence goes: the leave form below, where this child applies here. */}
-            <p className="break-words text-sm text-muted-foreground">
-              {t("spanHint")}{" "}
-              {leaveChildren.some((child) => child.id === selectedChildId) ? (
-                <a href="#leave-request" className="font-medium text-foreground underline underline-offset-4">
-                  {t("spanHintLink")}
-                </a>
-              ) : null}
-            </p>
-            {several ? (
-              <p className="text-sm text-muted-foreground">{t("severalDays")}</p>
-            ) : (
-              <div className="flex items-center justify-between gap-4 rounded-md border p-3">
-                <Label htmlFor="full-day">{t("fullDay")}</Label>
-                <Switch id="full-day" checked={fullDay} onCheckedChange={setFullDay} />
-              </div>
-            )}
-            {!several && !fullDay ? (
-              <div className="grid gap-4 sm:grid-cols-2 [&>*]:min-w-0">
-                <FormField id="absence-start" label={t("from")}>
-                  <Input
-                    type="time"
-                    className="tabular-nums"
-                    value={startTime}
-                    onChange={(e) => setStartTime(e.target.value)}
-                  />
-                </FormField>
-                <FormField id="absence-end" label={t("to")}>
-                  <Input
-                    type="time"
-                    className="tabular-nums"
-                    value={endTime}
-                    onChange={(e) => setEndTime(e.target.value)}
-                  />
-                </FormField>
-              </div>
-            ) : null}
-            <FormField id="absence-note" label={t("note")} optional>
-              <Textarea rows={2} value={note} onChange={(e) => setNote(e.target.value)} />
-            </FormField>
-            <Button
-              className="w-full"
-              onClick={doReport}
-              disabled={absenceActions.report.isPending || !selectedChildId || !reportDate}
-            >
-              {absenceActions.report.isPending ? (
-                <>
-                  <Loader2 className="animate-spin" aria-hidden="true" />
-                  {t("sending")}
-                </>
-              ) : (
-                <>
-                  <Send aria-hidden="true" />
-                  {t("reportSubmit")}
-                </>
-              )}
-            </Button>
-          </div>
-        </SectionCard>
-
-        <SectionCard id="absence-reports" title={t("reportsTitle")}>
-          {reportsQuery.isLoading ? (
-            <div aria-busy="true">
-              <Skeleton className="h-16 w-full" />
-            </div>
-          ) : reportsQuery.isError ? (
-            <LoadError variant="inline" title={t("reportsLoadFailed")} hint={t("listsLoadFailedHint")} />
-          ) : reports.length === 0 ? (
-            <p className="text-sm text-muted-foreground">{t("reportsEmpty")}</p>
-          ) : (
-            <ul className="divide-y rounded-md border">
-              {reports.map((report) => {
-                const name = childName(report.studentId);
-                const day = dayText(report.date);
-                return (
-                  <li
-                    key={report.id}
-                    className="flex items-center justify-between gap-2 px-3 py-2 text-sm"
-                  >
-                    <div className="min-w-0 space-y-1">
-                      <p className="font-medium">{name}</p>
-                      <div className="flex flex-wrap items-center gap-2 text-muted-foreground">
-                        <span className="tabular-nums">
-                          {day}
-                          {report.startTime
-                            ? ` · ${report.startTime.slice(0, 5)}–${report.endTime?.slice(0, 5) ?? ""}`
-                            : ` · ${t("fullDay")}`}
-                        </span>
-                        <Badge variant="secondary">{t(`type${report.type}`)}</Badge>
-                      </div>
-                    </div>
-                    {/* The gateway says (removable): its reporter, from the
-                        school's today on, wherever the browser is. */}
-                    {(report.removable ?? report.date.slice(0, 10) >= todayFor(childById.get(report.studentId))) ? (
-                      <Button
-                        size="icon"
-                        variant="ghost"
-                        onClick={() => askDelete(report)}
-                        disabled={absenceActions.remove.isPending}
-                        aria-label={t("deleteReportNamed", { name, date: day })}
-                      >
-                        <Trash2 aria-hidden="true" />
-                      </Button>
-                    ) : null}
-                  </li>
-                );
-              })}
-            </ul>
-          )}
-          <PurgedNotice kind="ABSENCE_REPORTS" />
-        </SectionCard>
+        <AbsenceCards
+          form={absenceForm}
+          students={minors.map((child) => ({
+            id: child.id,
+            today: todayFor(child),
+            leaveHref: "#leave-request",
+            named: { choice: nameAmong(child, children ?? []), row: childName(child.id) },
+          }))}
+          note={ofAgeNames.length > 0 ? t("reportChildrenOfAge", { count: ofAgeNames.length, names: ofAgeNames.join(", ") }) : null}
+          // The school's today is the children's: read again before the form goes there.
+          onPastDay={async () => (await refetchChildren()).isSuccess}
+        />
 
         {/*
           Below the absence report and what was reported, which are what a morning is about, and across both columns on a wide screen.
@@ -556,13 +316,13 @@ export default function GuardianPage() {
           {ofAgeNames.length > 0 ? (
             <p className="mb-4 text-sm text-muted-foreground">{t("leaveChildrenOfAge", { count: ofAgeNames.length, names: ofAgeNames.join(", ") })}</p>
           ) : null}
-          <div className="space-y-4" hidden={leaveChildren.length === 0}>
+          <div className="space-y-4" hidden={minors.length === 0}>
             <FormField id="leave-child" label={t("child")}>
               <NativeSelect
                 value={selectedLeaveChildId}
                 onChange={(e) => setLeaveChildId(e.target.value)}
               >
-                {leaveChildren.map((child) => (
+                {minors.map((child) => (
                   <option key={child.id} value={child.id}>
                     {nameAmong(child, children ?? [])}
                   </option>
@@ -685,39 +445,6 @@ export default function GuardianPage() {
             <TeachingTimeCard key={child.id} studentId={child.id} childName={nameAmong(child, children ?? [])} />
           ))}
         </Suspense>
-      ) : null}
-
-      {confirmUsed ? (
-        <DialogLoadBoundary
-          key={confirmLoad}
-          onError={() => {
-            // A chunk that failed to load says so in the reader's language;
-            // the error's own text is English and technical.
-            toast.error(tCommon("confirmLoadFailed"));
-            ConfirmDialog = lazyConfirmDialog();
-            setConfirmOpen(false);
-            setConfirmUsed(false);
-            setConfirmLoad((attempt) => attempt + 1);
-          }}
-        >
-          <Suspense fallback={null}>
-            <ConfirmDialog
-              open={confirmOpen}
-              onOpenChange={setConfirmOpen}
-              title={
-                deleting
-                  ? t("deleteReportTitle", { name: childName(deleting.studentId), date: dayText(deleting.date) })
-                  : ""
-              }
-              description={t("deleteReportBody")}
-              confirmLabel={tCommon("delete")}
-              loading={absenceActions.remove.isPending}
-              onConfirm={() => {
-                if (deleting) void doDeleteReport(deleting.id);
-              }}
-            />
-          </Suspense>
-        </DialogLoadBoundary>
       ) : null}
     </Page>
   );

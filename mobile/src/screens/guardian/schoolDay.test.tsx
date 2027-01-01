@@ -334,13 +334,23 @@ describe('GuardianHomeScreen', () => {
       expect(dayField(tree, UNTIL).props.min).toBe('2099-03-02');
     });
 
-    it('offers a child of age no button to the leave form when the gateway refuses the span', async () => {
-      jest.mocked(fetchChildren).mockResolvedValue([{ ...ELLA, ofAge: true }]);
-      jest.mocked(reportAbsence).mockRejectedValue(new ApiError(400, 'refused', 'ABSENCE_REPORT_TOO_LONG', { max: 5 }));
+    it('starts on the child who can be reported for, and has a line and no form for the one of age', async () => {
+      jest.mocked(fetchChildren).mockResolvedValue([{ ...ELLA, ofAge: true }, LIAM]);
       tree = await render(GuardianHomeScreen);
-      await pick(tree, UNTIL, '2099-01-20');
       await press(tree, t('guardian.submit'));
-      expect(Alert.alert).toHaveBeenLastCalledWith(t('guardian.alertTitle'), t('guardian.tooLong'), undefined);
+      expect(reportAbsence).toHaveBeenLastCalledWith(expect.objectContaining({ studentId: LIAM.id }));
+      await press(tree, 'Ella');
+      expect(textNode(tree, t('guardian.childOfAge', { name: 'Ella' }))).toBeTruthy();
+      expect(tree.root.findAll((n) => isHostOf(n, 'Text') && textOf(n) === t('guardian.submit'))).toHaveLength(0);
+    });
+
+    it('reads the children again when the gateway says that the child has come of age', async () => {
+      jest.mocked(reportAbsence).mockRejectedValue(new ApiError(403, 'refused', 'ABSENCE_PUPIL_IS_OF_AGE'));
+      tree = await render(GuardianHomeScreen);
+      jest.mocked(fetchChildren).mockResolvedValue([{ ...ELLA, ofAge: true }, LIAM]);
+      await press(tree, t('guardian.submit'));
+      expect(Alert.alert).toHaveBeenLastCalledWith(t('guardian.alertTitle'), t('guardian.childCameOfAge'), undefined);
+      expect(textNode(tree, t('guardian.childOfAge', { name: 'Ella' }))).toBeTruthy();
     });
 
     it('takes the last day along when the first is moved past it', async () => {
@@ -411,10 +421,11 @@ describe('GuardianHomeScreen', () => {
       expect(dayOf(tree, DATE)).toBe('2099-02-03');
     });
 
-    it('offers a child of age no way to the leave form from here', async () => {
+    it('offers a child of age no form and no way to the leave form from here', async () => {
       jest.mocked(fetchChildren).mockResolvedValue([{ ...ELLA, ofAge: true }]);
       tree = await render(GuardianHomeScreen);
-      expect(textNode(tree, t('guardian.spanHint'))).toBeTruthy();
+      expect(textNode(tree, t('guardian.childOfAge', { name: 'Ella' }))).toBeTruthy();
+      expect(tree.root.findAll((n) => isHostOf(n, 'Text') && textOf(n) === t('guardian.submit'))).toHaveLength(0);
       expect(tree.root.findAll((n) => isHostOf(n, 'Text') && textOf(n) === t('guardian.applyLeave'))).toHaveLength(0);
     });
   });

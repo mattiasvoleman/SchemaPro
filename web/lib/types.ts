@@ -769,7 +769,8 @@ export interface GuardianLink {
 export interface AbsenceReport {
   id: string;
   studentId: string;
-  reportedById: string;
+  /** Null on a report that names no reporter. */
+  reportedById: string | null;
   date: string;
   startTime: string | null;
   endTime: string | null;
@@ -783,7 +784,8 @@ export interface AbsenceReport {
 export interface LeaveRequest {
   id: string;
   studentId: string;
-  requestedById: string;
+  /** Null on a request that names no requester. */
+  requestedById: string | null;
   startDate: string;
   endDate: string;
   reason: string;

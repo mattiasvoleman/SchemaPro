@@ -338,6 +338,8 @@ export const TABLE_WRITE_GATES: Readonly<Record<string, TableWriteGates>> = {
   // Vårdnadshavaren ser barnets frånvaro (20270424090000): whether guardians
   // read attendance at all is a decision.
   GuardianAttendanceSettings: just('DECIDES', 'insert', 'update'),
+  // Skolans telefon och e-post (20270501090000): the expedition keeps its own number right.
+  SchoolContacts: just('DRIFT', 'insert', 'update'),
   Notifications: just('DRIFT', 'insert'),
   // Vikariefrågan (20270102091000): a request to colleagues, its lessons, its
   // recipients and the vikarie's confirmations. Drift sends and ends them; a

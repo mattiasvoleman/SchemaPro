@@ -6,7 +6,7 @@ import { requireUserId } from '../common/utils/request-context';
 import { parseDateString } from '../common/utils/time';
 import { PrismaService } from '../database/prisma.service';
 import type { AbsenceReportsQueryDto, GuardianLinksQueryDto } from './dto/family-reads.dto';
-import { absenceReportRemoval, schoolToday } from './family-access';
+import { absenceReportRemoval, guardianReportersOf, schoolToday } from './family-access';
 
 /** A guardian's child, as the family's pages list them: no contact details. */
 export interface ChildView {
@@ -33,7 +33,8 @@ export interface ChildView {
 export interface AbsenceReportView {
   id: string;
   studentId: string;
-  reportedById: string;
+  /** Null on a report that names no reporter. */
+  reportedById: string | null;
   date: string;
   startTime: string | null;
   endTime: string | null;
@@ -42,8 +43,9 @@ export interface AbsenceReportView {
   createdAt: string;
   /**
    * Whether the caller may take the report back now: the withdrawal's own
-   * rule (absenceReportRemoval), its reporter or the administrator, from the
-   * school's today on. Not PostgREST's, and added after it: a client that
+   * rule (absenceReportRemoval), its reporter, the administrator or, for a
+   * guardian's report, a pupil of age, from the school's today on. Not
+   * PostgREST's, and added after it: a client that
    * does not know it decides as it did.
    */
   removable: boolean;
@@ -174,19 +176,21 @@ export class FamilyReadsService {
           type: true,
           note: true,
           createdAt: true,
+          grantedLeave: true,
         },
         orderBy: [{ date: 'desc' }, { createdAt: 'desc' }, { id: 'asc' }],
         take: FAMILY_READ_LIMIT,
       });
       await recordRead(tx, 'ABSENCE_REPORTS', rows.map((row) => row.studentId), user.channel);
       const todays = await schoolTodays(tx, rows.map((row) => row.schoolId));
-      return rows.map(({ schoolId, ...row }) => ({
+      const guardians = rows.length > 0 ? await guardianReportersOf(tx, user) : null;
+      return rows.map(({ schoolId, grantedLeave, ...row }) => ({
         ...row,
         date: day(row.date),
         startTime: clock(row.startTime),
         endTime: clock(row.endTime),
         createdAt: row.createdAt.toISOString(),
-        removable: absenceReportRemoval(row, user, todays.get(schoolId)!) === 'ALLOWED',
+        removable: absenceReportRemoval({ ...row, grantedLeave }, user, todays.get(schoolId)!, guardians) === 'ALLOWED',
       }));
     });
   }

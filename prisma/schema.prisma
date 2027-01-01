@@ -407,6 +407,7 @@ model School {
   comingDigestItems       ComingDigestItem[]
   comingDigests           ComingDigest[]
   guardianAttendanceSettings GuardianAttendanceSettings?
+  contact                 SchoolContact?
 
   @@map("Schools")
 }
@@ -612,6 +613,7 @@ model User {
   comingTasksCreated ComingTask[] @relation("ComingTaskCreator")
   comingTasksUpdated ComingTask[] @relation("ComingTaskUpdater")
   guardianAttendanceUpdated GuardianAttendanceSettings[] @relation("GuardianAttendanceUpdater")
+  schoolContactUpdated      SchoolContact[]              @relation("SchoolContactUpdater")
 
   @@unique([schoolId, email])
   @@unique([authId, schoolId])
@@ -3372,6 +3374,27 @@ model GuardianAttendanceSettings {
   @@map("GuardianAttendanceSettings")
 }
 
+/// Skolans telefon och e-post (20270501090000): what "Kontakta skolan" points at. The school's own, never a person's; no row
+/// until somebody has filled it in. Everybody signed in at the school reads it, an administrator with Drift writes it.
+model SchoolContact {
+  schoolId     String   @id @db.Uuid
+  /// Where absence is reported by telephone.
+  absencePhone String?
+  /// The office's number.
+  phone        String?
+  email        String?
+  /// Stamped by the database when something is changed.
+  updatedById  String?  @db.Uuid
+  createdAt    DateTime @default(now()) @db.Timestamptz(6)
+  updatedAt    DateTime @default(now()) @db.Timestamptz(6)
+  school       School   @relation(fields: [schoolId], references: [id], onDelete: Cascade)
+  /// ON DELETE SET NULL ("updatedById"), which the migration does.
+  updatedBy    User?    @relation("SchoolContactUpdater", fields: [updatedById, schoolId], references: [id, schoolId], onDelete: SetNull, onUpdate: NoAction)
+
+  @@index([updatedById, schoolId])
+  @@map("SchoolContacts")
+}
+
 /// A note to the substitute from the lesson's own teacher: read by the
 /// lesson's teachers, its substitute among them, and nobody else: never an
 /// administrator (who learns only that one exists,
@@ -3940,7 +3963,9 @@ model AbsenceReport {
   id           String            @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
   schoolId     String            @db.Uuid
   studentId    String            @db.Uuid
-  reportedById String            @db.Uuid
+  /// Empty when whoever reported is deleted (ON DELETE SET NULL ("reportedById"), 20270430090000): the report is the
+  /// pupil's and stays. A report is never written without one, and nobody empties it by hand (the database answers 23502).
+  reportedById String?           @db.Uuid
   date         DateTime          @db.Date
   startTime    DateTime?         @db.Time(0)
   endTime      DateTime?         @db.Time(0)
@@ -3955,7 +3980,7 @@ model AbsenceReport {
 
   school     School @relation(fields: [schoolId], references: [id], onDelete: Cascade)
   student    User   @relation("AbsenceStudent", fields: [studentId, schoolId], references: [id, schoolId], onDelete: Cascade, onUpdate: NoAction)
-  reportedBy User   @relation("AbsenceReporter", fields: [reportedById, schoolId], references: [id, schoolId], onDelete: Cascade, onUpdate: NoAction)
+  reportedBy User?  @relation("AbsenceReporter", fields: [reportedById, schoolId], references: [id, schoolId], onDelete: SetNull, onUpdate: NoAction)
 
   @@index([schoolId, date])
   @@index([studentId, date])
@@ -3968,7 +3993,9 @@ model LeaveRequest {
   id            String             @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
   schoolId      String             @db.Uuid
   studentId     String             @db.Uuid
-  requestedById String             @db.Uuid
+  /// Empty when whoever applied is deleted (ON DELETE SET NULL ("requestedById"), 20270430090000): the request is the
+  /// pupil's and stays. A request is never written without one, and nobody empties it by hand (the database answers 23502).
+  requestedById String?            @db.Uuid
   startDate     DateTime           @db.Date
   endDate       DateTime           @db.Date
   reason        String
@@ -4000,7 +4027,7 @@ model LeaveRequest {
 
   school      School @relation(fields: [schoolId], references: [id], onDelete: Cascade)
   student     User   @relation("LeaveStudent", fields: [studentId, schoolId], references: [id, schoolId], onDelete: Cascade, onUpdate: NoAction)
-  requestedBy User   @relation("LeaveRequester", fields: [requestedById, schoolId], references: [id, schoolId], onDelete: Cascade, onUpdate: NoAction)
+  requestedBy User?  @relation("LeaveRequester", fields: [requestedById, schoolId], references: [id, schoolId], onDelete: SetNull, onUpdate: NoAction)
   decidedBy   User?  @relation("LeaveDecider", fields: [decidedById, schoolId], references: [id, schoolId], onDelete: SetNull, onUpdate: NoAction)
   referredBy  User?  @relation("LeaveReferrer", fields: [referredById, schoolId], references: [id, schoolId], onDelete: SetNull, onUpdate: NoAction)
 

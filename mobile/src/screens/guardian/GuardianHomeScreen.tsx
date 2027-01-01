@@ -62,7 +62,8 @@ export function GuardianHomeScreen(): React.JSX.Element {
       ]);
       setChildren(kids);
       setReports(existing);
-      setSelectedChild((current) => current ?? kids[0]?.id ?? null);
+      // The first child the guardian may report for, where there is one.
+      setSelectedChild((current) => current ?? (kids.find((kid) => !kid.ofAge) ?? kids[0])?.id ?? null);
       setError(null);
       return true;
     } catch {
@@ -109,6 +110,8 @@ export function GuardianHomeScreen(): React.JSX.Element {
   // Also a child of age: the screen says why it shows nothing. Not a pupil who has left, about whom the gateway answers nothing.
   const attendanceOf = children.find((child) => child.id === selectedChild && child.isActive);
   const toLeave = useCallback(() => router.push('/(guardian)/leave'), [router]);
+  // A child of age reports their own absence: chosen here, there is a line and no form.
+  const ofAge = children.find((child) => child.id === selectedChild && child.ofAge);
 
   const submit = useCallback(async () => {
     if (!selectedChild) {
@@ -146,6 +149,8 @@ export function GuardianHomeScreen(): React.JSX.Element {
         setDate(null);
         key = 'guardian.passedDayReset';
       }
+      // The child came of age while the screen stood: read again, so that the form gives way to the line that says so.
+      if (key === 'guardian.childCameOfAge') await load();
       // Too long a span is a leave request: the way there is beside the sentence.
       Alert.alert(
         t('guardian.alertTitle'),
@@ -245,74 +250,80 @@ export function GuardianHomeScreen(): React.JSX.Element {
                 </TouchableOpacity>
               ) : null}
 
-              <DateButton label={t('guardian.from')} value={reportDate} min={todayFor(selectedChild)} onChange={pickFirstDay} />
-              <DateButton label={t('guardian.until')} value={reportUntil} min={reportDate} onChange={setUntil} />
-              <Text style={styles.hint}>{t('guardian.spanHint')}</Text>
-              {mayApplyForLeave ? (
-                <TouchableOpacity accessibilityRole="link" style={styles.link} onPress={toLeave}>
-                  <Text style={styles.linkText}>{t('guardian.applyLeave')}</Text>
-                </TouchableOpacity>
-              ) : null}
-
-              {several ? (
-                <Text style={styles.hint}>{t('guardian.severalDays')}</Text>
+              {ofAge ? (
+                <Text style={styles.hint}>{t('guardian.childOfAge', { name: nameAmong(ofAge, children) })}</Text>
               ) : (
-                <View style={[styles.chipRow, styles.dayPart]}>
-                  {[false, true].map((part) => (
-                    <TouchableOpacity
-                      key={String(part)}
-                      accessibilityRole="button"
-                      accessibilityState={{ selected: partOfDay === part }}
-                      onPress={() => setPartOfDay(part)}
-                      style={[styles.chip, styles.dayChip, partOfDay === part && styles.chipActive]}
-                    >
-                      <Text style={[styles.chipText, partOfDay === part && styles.chipTextActive]}>
-                        {part ? t('guardian.partOfDay') : t('guardian.wholeDay')}
-                      </Text>
+                <>
+                  <DateButton label={t('guardian.from')} value={reportDate} min={todayFor(selectedChild)} onChange={pickFirstDay} />
+                  <DateButton label={t('guardian.until')} value={reportUntil} min={reportDate} onChange={setUntil} />
+                  <Text style={styles.hint}>{t('guardian.spanHint')}</Text>
+                  {mayApplyForLeave ? (
+                    <TouchableOpacity accessibilityRole="link" style={styles.link} onPress={toLeave}>
+                      <Text style={styles.linkText}>{t('guardian.applyLeave')}</Text>
                     </TouchableOpacity>
-                  ))}
-                </View>
-              )}
-              {!several && partOfDay ? (
-                <View style={styles.times}>
-                  <View style={styles.time}>
-                    <TimeButton label={t('guardian.fromTime')} value={fromTime} onChange={setFromTime} />
-                  </View>
-                  <View style={styles.time}>
-                    <TimeButton label={t('guardian.toTime')} value={toTime} onChange={setToTime} />
-                  </View>
-                </View>
-              ) : null}
+                  ) : null}
 
-              <Text style={styles.label}>{t('guardian.reasonLabel')}</Text>
-              <View style={styles.chipRow}>
-                {TYPES.map((value) => (
+                  {several ? (
+                    <Text style={styles.hint}>{t('guardian.severalDays')}</Text>
+                  ) : (
+                    <View style={[styles.chipRow, styles.dayPart]}>
+                      {[false, true].map((part) => (
+                        <TouchableOpacity
+                          key={String(part)}
+                          accessibilityRole="button"
+                          accessibilityState={{ selected: partOfDay === part }}
+                          onPress={() => setPartOfDay(part)}
+                          style={[styles.chip, styles.dayChip, partOfDay === part && styles.chipActive]}
+                        >
+                          <Text style={[styles.chipText, partOfDay === part && styles.chipTextActive]}>
+                            {part ? t('guardian.partOfDay') : t('guardian.wholeDay')}
+                          </Text>
+                        </TouchableOpacity>
+                      ))}
+                    </View>
+                  )}
+                  {!several && partOfDay ? (
+                    <View style={styles.times}>
+                      <View style={styles.time}>
+                        <TimeButton label={t('guardian.fromTime')} value={fromTime} onChange={setFromTime} />
+                      </View>
+                      <View style={styles.time}>
+                        <TimeButton label={t('guardian.toTime')} value={toTime} onChange={setToTime} />
+                      </View>
+                    </View>
+                  ) : null}
+
+                  <Text style={styles.label}>{t('guardian.reasonLabel')}</Text>
+                  <View style={styles.chipRow}>
+                    {TYPES.map((value) => (
+                      <TouchableOpacity
+                        key={value}
+                        accessibilityRole="button"
+                        accessibilityState={{ selected: type === value }}
+                        onPress={() => setType(value)}
+                        style={[styles.chip, type === value && styles.chipActive]}
+                      >
+                        <Text style={[styles.chipText, type === value && styles.chipTextActive]}>
+                          {t(`guardian.types.${value}`)}
+                        </Text>
+                      </TouchableOpacity>
+                    ))}
+                  </View>
+
                   <TouchableOpacity
-                    key={value}
                     accessibilityRole="button"
-                    accessibilityState={{ selected: type === value }}
-                    onPress={() => setType(value)}
-                    style={[styles.chip, type === value && styles.chipActive]}
+                    style={[styles.submit, isSubmitting && styles.submitDisabled]}
+                    onPress={() => void submit()}
+                    disabled={isSubmitting}
                   >
-                    <Text style={[styles.chipText, type === value && styles.chipTextActive]}>
-                      {t(`guardian.types.${value}`)}
-                    </Text>
+                    {isSubmitting ? (
+                      <ActivityIndicator color={colors.onPrimary} />
+                    ) : (
+                      <Text style={styles.submitText}>{t('guardian.submit')}</Text>
+                    )}
                   </TouchableOpacity>
-                ))}
-              </View>
-
-              <TouchableOpacity
-                accessibilityRole="button"
-                style={[styles.submit, isSubmitting && styles.submitDisabled]}
-                onPress={() => void submit()}
-                disabled={isSubmitting}
-              >
-                {isSubmitting ? (
-                  <ActivityIndicator color={colors.onPrimary} />
-                ) : (
-                  <Text style={styles.submitText}>{t('guardian.submit')}</Text>
-                )}
-              </TouchableOpacity>
+                </>
+              )}
             </View>
           )}
           </View>

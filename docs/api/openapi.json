@@ -247,6 +247,9 @@
       "name": "SchoolBreaks"
     },
     {
+      "name": "SchoolContact"
+    },
+    {
       "name": "SchoolDay"
     },
     {
@@ -26635,6 +26638,108 @@
         }
       }
     },
+    "/api/v1/school-contact": {
+      "get": {
+        "tags": [
+          "SchoolContact"
+        ],
+        "operationId": "SchoolContactController_read",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/SchoolId"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "429": {
+            "$ref": "#/components/responses/TooManyRequests"
+          },
+          "503": {
+            "$ref": "#/components/responses/ServiceUnavailable"
+          }
+        },
+        "x-roles": [
+          "SCHOOL_ADMIN",
+          "TEACHER",
+          "STUDENT",
+          "GUARDIAN"
+        ]
+      },
+      "put": {
+        "tags": [
+          "SchoolContact"
+        ],
+        "operationId": "SchoolContactController_save",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/SchoolId"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SchoolContactDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "429": {
+            "$ref": "#/components/responses/TooManyRequests"
+          },
+          "503": {
+            "$ref": "#/components/responses/ServiceUnavailable"
+          }
+        },
+        "x-roles": [
+          "SCHOOL_ADMIN"
+        ],
+        "x-admin-write": {
+          "areas": [
+            "DRIFT"
+          ]
+        }
+      }
+    },
     "/api/v1/school-day": {
       "get": {
         "tags": [
@@ -43839,6 +43944,30 @@
             "maximum": 20
           }
         }
+      },
+      "SchoolContactDto": {
+        "type": "object",
+        "properties": {
+          "absencePhone": {
+            "type": "string",
+            "nullable": true
+          },
+          "phone": {
+            "type": "string",
+            "nullable": true
+          },
+          "email": {
+            "type": "string",
+            "format": "email",
+            "nullable": true,
+            "maxLength": 254
+          }
+        },
+        "required": [
+          "absencePhone",
+          "phone",
+          "email"
+        ]
       },
       "SchoolDaySettingsDto": {
         "type": "object",

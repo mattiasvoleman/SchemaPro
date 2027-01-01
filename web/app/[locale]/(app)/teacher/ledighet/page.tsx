@@ -164,7 +164,8 @@ export default function TeacherLeavePage() {
           labels={{ approve: t("approve"), reject: t("reject"), note: t("noteLabel") }}
           rejectCopy={(request) => {
             const leave = requests.find((candidate) => candidate.id === request.id);
-            return { title: t("rejectTitle", { name: leave?.student.name ?? "—" }), body: t("rejectBody") };
+            const body = leave?.decisionNoticeReachesNobody ? tInbox("rejectBodyNobodyTold") : t("rejectBody");
+            return { title: t("rejectTitle", { name: leave?.student.name ?? "—" }), body };
           }}
           extra={{
             label: t("refer"),
