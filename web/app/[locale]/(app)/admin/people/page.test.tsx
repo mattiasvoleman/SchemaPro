@@ -269,12 +269,12 @@ vi.mock("@/components/people/protected-identity", () => ({
 
 // Kommande ändringar (E3a) has a test of its own (components/people/pupil-changes.test.tsx); here the planning write alone.
 const planChange = vi.hoisted(() => vi.fn());
-const waitingChanges = vi.hoisted(() => ({ rows: [] as unknown[] }));
+const waitingChanges = vi.hoisted(() => ({ rows: [] as unknown[], isError: false }));
 vi.mock("@/components/people/pupil-changes", () => ({
   PupilChanges: ({ studentId }: { studentId: string }) => <p data-testid="pupil-changes">{studentId}</p>,
 }));
 vi.mock("@/lib/pupil-change-queries", () => ({
-  usePupilChanges: () => ({ data: waitingChanges.rows }),
+  usePupilChanges: () => ({ data: waitingChanges.isError ? undefined : waitingChanges.rows, isError: waitingChanges.isError }),
   usePupilChangeWrites: () => ({ plan: { mutateAsync: planChange, isPending: false } }),
 }));
 
@@ -877,9 +877,47 @@ describe("People page", () => {
 
         expect(screen.getByText(/^willRemoveMove\(7B\|/)).toBeInTheDocument();
         expect(screen.queryByText(/^willRemoveEnd/)).toBeNull();
+
+        // A new day takes the waiting class change's place, and leaves the last day too.
+        await user.click(screen.getByRole("radio", { name: "onDate" }));
+        expect(screen.getByText(/^willRemoveMove\(7B\|/)).toBeInTheDocument();
+        expect(screen.queryByText(/^willRemoveEnd/)).toBeNull();
       } finally {
         waitingChanges.rows = [];
       }
+    });
+
+    it("says so when what waits could not be read, once the class is another (E3a)", async () => {
+      const user = userEvent.setup();
+      waitingChanges.isError = true;
+      try {
+        render(<PeoplePage />);
+        await user.click(editButton("Alma Berg"));
+        expect(screen.queryByText("willRemoveUnknown")).toBeNull();
+
+        await user.click(screen.getAllByRole("combobox")[1]!);
+        await user.click(screen.getByRole("option", { name: "7B" }));
+        expect(screen.getByText("willRemoveUnknown")).toBeInTheDocument();
+      } finally {
+        waitingChanges.isError = false;
+      }
+    });
+
+    it("changes the class now when Direkt is chosen again after a day was given (E3a)", async () => {
+      const user = userEvent.setup();
+      planChange.mockClear();
+      render(<PeoplePage />);
+
+      await user.click(editButton("Alma Berg"));
+      await user.click(screen.getAllByRole("combobox")[1]!);
+      await user.click(screen.getByRole("option", { name: "7B" }));
+      await user.click(screen.getByRole("radio", { name: "onDate" }));
+      await user.type(screen.getByRole("textbox", { name: /^classFrom/ }), "2099-03-15");
+      await user.click(screen.getByRole("radio", { name: "now" }));
+      await user.click(screen.getByRole("button", { name: "save" }));
+
+      expect(planChange).not.toHaveBeenCalled();
+      expect(updatePerson).toHaveBeenLastCalledWith(expect.objectContaining({ id: "st-1", studentGroupId: "g-7b" }));
     });
 
     it("takes a stored day away, and sends null", async () => {

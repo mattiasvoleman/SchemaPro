@@ -737,6 +737,17 @@ export async function ss12000SyncChecks(owner: Client, api: PrismaService, marke
           '7A -30 -5; 7C -5 0',
         ],
         [
+          'a class begun the day after the last day keeps its days',
+          async (id) => {
+            await move(id, c);
+            await arrange(`UPDATE "StudentEnrollments" SET "validTo" = ${today} - 5 WHERE "studentId" = $1 AND "studentGroupId" = $2`, [id, a]);
+            await arrange(`UPDATE "StudentEnrollments" SET "validFrom" = ${today} - 5 WHERE "studentId" = $1 AND "studentGroupId" = $2`, [id, c]);
+            await plan(id, 'END', -6, null);
+            await end(id);
+          },
+          '7A -30 -5; 7C -5 0',
+        ],
+        [
           'a class begun on the last day ends the day after it',
           async (id) => {
             await move(id, c);

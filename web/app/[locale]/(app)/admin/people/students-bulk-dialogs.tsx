@@ -320,7 +320,8 @@ export function PupilDialog({
   const { plan } = usePupilChangeWrites();
   const tChanges = useTranslations("pupilChanges");
   // What is waiting for the pupil, which ending them takes away; a new last day takes the place of a waiting one.
-  const waiting = usePupilChanges(person.id, mode === "end").data ?? [];
+  const changes = usePupilChanges(person.id, mode === "end");
+  const waiting = changes.data ?? [];
   const removed = when === "date" ? waiting.filter((change) => change.kind === "END") : waiting;
   const dayMissing = mode === "end" && when === "date" && lastDay === "";
   // The row's button that opened this, kept across Avsluta i stället: the second dialog opens as the first one's
@@ -436,7 +437,7 @@ export function PupilDialog({
                 />
               </FormField>
             ) : null}
-            <RemovedPlans changes={removed} />
+            <RemovedPlans changes={removed} unknown={changes.isError && !changes.data} />
           </div>
         )}
         <DialogFooter>

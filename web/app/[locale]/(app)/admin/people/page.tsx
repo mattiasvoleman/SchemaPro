@@ -867,7 +867,8 @@ export default function PeoplePage() {
   // With Ett datum chosen nothing is saved without a day: an empty field never stands for now.
   const dayMissing = classCanWait && form.classWhen === "date" && form.classFrom === "";
   // What the pupil has waiting, and what this save takes away of it (the database does the taking).
-  const waitingChanges = usePupilChanges(editing?.id ?? "", editing?.role === "STUDENT").data ?? [];
+  const waitingQuery = usePupilChanges(editing?.id ?? "", editing?.role === "STUDENT");
+  const waitingChanges = waitingQuery.data ?? [];
   const removedPlans =
     editing?.role !== "STUDENT"
       ? []
@@ -882,6 +883,10 @@ export default function PeoplePage() {
               activeYearId,
               today: new Date().toLocaleDateString("sv-SE", { timeZone: "Europe/Stockholm" }),
             });
+  const plansUnknown =
+    waitingQuery.isError &&
+    !waitingQuery.data &&
+    (form.role !== "STUDENT" || form.studentGroupId !== (editing?.studentGroupId ?? NO_GROUP));
 
   const submit = async () => {
     const body = {
@@ -1652,7 +1657,7 @@ export default function PeoplePage() {
                 ) : null}
               </div>
             ) : null}
-            <RemovedPlans changes={removedPlans} />
+            <RemovedPlans changes={removedPlans} unknown={plansUnknown} />
 
             {editing && form.role === "STUDENT" ? (
               <div className="space-y-1">

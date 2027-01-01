@@ -16,9 +16,9 @@ vi.mock("next-intl", () => ({
     values && Object.keys(values).length > 0 ? `${key}(${Object.values(values).join("|")})` : key,
 }));
 const planChange = vi.hoisted(() => vi.fn());
-const waiting = vi.hoisted(() => ({ changes: [] as unknown[] }));
+const waiting = vi.hoisted(() => ({ changes: [] as unknown[], isError: false }));
 vi.mock("@/lib/pupil-change-queries", () => ({
-  usePupilChanges: () => ({ data: waiting.changes }),
+  usePupilChanges: () => ({ data: waiting.isError ? undefined : waiting.changes, isError: waiting.isError }),
   usePupilChangeWrites: () => ({ plan: { mutateAsync: planChange, isPending: false } }),
 }));
 vi.mock("sonner", () => ({ toast: { success: vi.fn(), error: vi.fn() } }));
@@ -260,6 +260,7 @@ describe("one pupil's row", () => {
 
   beforeEach(() => {
     waiting.changes = [];
+    waiting.isError = false;
     calls.remove.mockReset();
     vi.mocked(toast.success).mockClear();
     vi.mocked(toast.error).mockClear();
@@ -325,6 +326,27 @@ describe("one pupil's row", () => {
 
     expect(screen.queryByText(/^willRemoveMove/)).toBeNull();
     expect(screen.getByText(/^willRemoveEnd\(/)).toBeInTheDocument();
+  });
+
+  it("says so when what waits could not be read, and ends the pupil all the same (E3a)", async () => {
+    const user = userEvent.setup();
+    waiting.isError = true;
+    const { update } = one("end");
+    expect(screen.getByText("willRemoveUnknown")).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "pupil.endConfirm" }));
+    expect(update).toHaveBeenCalledWith({ id: "st-1", isActive: false });
+  });
+
+  it("ends now when Direkt is chosen again after a day was given (E3a)", async () => {
+    const user = userEvent.setup();
+    planChange.mockReset();
+    const { update } = one("end");
+    await user.click(screen.getByRole("radio", { name: "onDate" }));
+    await user.type(screen.getByRole("textbox", { name: /^pupil\.lastDay/ }), "2099-03-15");
+    await user.click(screen.getByRole("radio", { name: "now" }));
+    await user.click(screen.getByRole("button", { name: "pupil.endConfirm" }));
+    expect(planChange).not.toHaveBeenCalled();
+    expect(update).toHaveBeenCalledWith({ id: "st-1", isActive: false });
   });
 
   it("asks as for several when the pupil has none of those, or has already left", async () => {
