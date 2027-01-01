@@ -106,7 +106,9 @@ async function standIn(input: RequestInfo | URL, init?: RequestInit): Promise<Re
     if (body.token_hash === "school-account") return schoolAccountOnly();
     if (!body.token_hash?.startsWith("good-") || auth.spent.has(body.token_hash)) return refusal(403, "otp_expired", "Email link is invalid or has expired");
     auth.spent.add(body.token_hash);
-    return answer(200, auth.noSession ? userOf(LINKED) : session(LINKED));
+    const none = auth.noSession;
+    auth.noSession = false;
+    return answer(200, none ? userOf(LINKED) : session(LINKED));
   }
   if (route === "/token:pkce") {
     if (body.auth_code === "school-account") return schoolAccountOnly();
@@ -177,6 +179,7 @@ const labels = {
   notReached: "Inloggningen svarade inte, så vi vet inte om lösenordet sparades.",
   confirm: "Lösenordet gäller {email}. Tryck en gång till.",
   confirmOther: "Lösenordet gäller {email}, men {other} är inloggad. Tryck en gång till.",
+  confirmUnnamed: "Lösenordet gäller {email}, men ett annat konto är inloggat. Tryck en gång till.",
   weak: "Lösenordet är för lätt att gissa.",
   characters: "Lösenordet saknar en teckentyp som krävs.",
   tooLong: "Lösenordet är för långt.",
@@ -623,6 +626,18 @@ describe("what the page says and does besides", () => {
     expect(auth.changed).toEqual([LINKED.id]);
   });
 
+  it("says that another account is signed in where that one has no address to name", async () => {
+    await signInAs({ id: OTHER.id, email: "" });
+    open("?token_hash=good-invite&type=recovery");
+
+    await save();
+
+    expect(await screen.findByText(labels.confirmUnnamed.replace("{email}", LINKED.email))).toBeInTheDocument();
+    expect(auth.changed).toEqual([]);
+    await agree();
+    await waitFor(() => expect(auth.changed).toEqual([LINKED.id]));
+  });
+
   it("says the link no longer holds where redeeming it gives no session to name", async () => {
     auth.noSession = true;
     open("?token_hash=good-invite&type=recovery");
@@ -663,7 +678,8 @@ describe("what the page says and does besides", () => {
   });
 
   it("tells Next's router of the clean address too, with no state of its own", async () => {
-    // As under Next: the entry carries the router's state, which the page's own cleaning keeps.
+    // As under Next: the entry carries the router's state. The page's first cleaning keeps it; a second call, with none,
+    // is the one the router takes the address from.
     window.history.replaceState({ __NA: true }, "", "/sv/update-password?token_hash=good-invite&type=invite");
     const replaced = vi.spyOn(window.history, "replaceState");
     render(form());

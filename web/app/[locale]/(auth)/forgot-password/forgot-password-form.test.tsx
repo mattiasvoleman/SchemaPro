@@ -1,7 +1,7 @@
 import { act, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { renderToStaticMarkup } from "react-dom/server";
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { ForgotPasswordForm } from "./forgot-password-form";
 
 /**
@@ -52,6 +52,12 @@ async function requestLink(user = userEvent.setup()) {
 beforeEach(() => {
   authMocks.resetPasswordForEmail.mockReset();
   authMocks.unavailable = false;
+});
+
+// Also where a test failed half way.
+afterEach(() => {
+  vi.useRealTimers();
+  vi.restoreAllMocks();
 });
 
 describe("ForgotPasswordForm", () => {
@@ -112,18 +118,30 @@ describe("ForgotPasswordForm", () => {
     await act(() => vi.advanceTimersByTimeAsync(15_000));
 
     expect(screen.getByRole("alert")).toHaveTextContent(labels.noAnswer);
-    vi.useRealTimers();
   });
 
   it("sends nothing while the browser says it is offline", async () => {
-    const online = vi.spyOn(window.navigator, "onLine", "get").mockReturnValue(false);
+    vi.spyOn(window.navigator, "onLine", "get").mockReturnValue(false);
     renderForm();
 
     await requestLink();
 
     expect(await screen.findByRole("alert")).toHaveTextContent(labels.offline);
     expect(authMocks.resetPasswordForEmail).not.toHaveBeenCalled();
-    online.mockRestore();
+  });
+
+  it("can send to an address typed while the one before was on its way", async () => {
+    let answer: (value: { error: null }) => void = () => undefined;
+    authMocks.resetPasswordForEmail.mockReturnValue(new Promise((resolve) => (answer = resolve)));
+    renderForm();
+    const user = userEvent.setup();
+    await requestLink(user);
+    await user.type(screen.getByLabelText("E-post"), "x");
+
+    await act(async () => answer({ error: null }));
+
+    expect(await screen.findByText(labels.resetSent)).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Skicka länk" })).toBeEnabled();
   });
 
   it("does not ask for the same address again for a minute", async () => {
@@ -146,7 +164,6 @@ describe("ForgotPasswordForm", () => {
     expect(button).toBeEnabled();
     await user.click(button);
     expect(authMocks.resetPasswordForEmail).toHaveBeenCalledTimes(2);
-    vi.useRealTimers();
   });
 
   it("does not claim a link was sent when the client could not even load", async () => {

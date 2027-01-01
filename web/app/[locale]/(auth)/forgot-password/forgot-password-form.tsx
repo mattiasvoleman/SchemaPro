@@ -86,14 +86,16 @@ export function ForgotPasswordForm({
 
   const handleSubmit = async (event: React.FormEvent<HTMLFormElement>) => {
     event.preventDefault();
-    const email = String(new FormData(event.currentTarget).get("email") ?? "");
+    const form = event.currentTarget;
+    const held = () => String(new FormData(form).get("email") ?? "");
+    const email = held();
     if (inFlight.current || email === asked) return;
     inFlight.current = true;
     setSaid(null);
     setLoading(true);
     const outcome = await ask(email);
     if (outcome === "resetSent") {
-      setTyped(email);
+      setTyped(held());
       setAsked(email);
     }
     setSaid(outcome);

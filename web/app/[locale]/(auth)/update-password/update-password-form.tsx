@@ -149,6 +149,8 @@ export function UpdatePasswordForm({
     confirm: string;
     /** With `{email}` and `{other}`. */
     confirmOther: string;
+    /** With `{email}`: somebody else is signed in, whose account has no address to name. */
+    confirmUnnamed: string;
     weak: string;
     characters: string;
     tooLong: string;
@@ -326,7 +328,9 @@ export function UpdatePasswordForm({
   const message = problem ? messages[problem] : undefined;
   const email = link?.kind === "session" ? link.email : null;
   const asks = question
-    ? (question.other ? labels.confirmOther : labels.confirm).replace(/\{(email|other)\}/g, (_, name) => String(question[name as keyof Question]))
+    ? (question.other === null ? labels.confirm : question.other ? labels.confirmOther : labels.confirmUnnamed).replace(/\{(email|other)\}/g, (_, name) =>
+        String(question[name as keyof Question]),
+      )
     : null;
 
   return (

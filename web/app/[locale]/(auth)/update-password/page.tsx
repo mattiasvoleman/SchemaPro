@@ -42,6 +42,7 @@ export default async function UpdatePasswordPage() {
             notReached: t("passwordNotReached"),
             confirm: t.raw("passwordConfirm") as string,
             confirmOther: t.raw("passwordConfirmOther") as string,
+            confirmUnnamed: t.raw("passwordConfirmUnnamed") as string,
             weak: t("passwordWeak"),
             characters: t("passwordCharacters"),
             tooLong: t("passwordTooLong"),
