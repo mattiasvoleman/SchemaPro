@@ -1,6 +1,8 @@
 /**
  * Rastra Schema's tillgänglighetsredogörelse, after Digg's model for lagen
- * (2018:1937) om tillgänglighet till digital offentlig service.
+ * (2018:1937) om tillgänglighet till digital offentlig service. Digg and PTS
+ * became Digitaliseringsmyndigheten on 2027-01-01 (förordning 2026:1769),
+ * which is who the statement names for supervision and reports.
  *
  * The law binds the school's huvudman — a kommun, or the board of a
  * fristående skola — and not Rastra Schema: the huvudman publishes the statement
@@ -34,14 +36,14 @@ export interface Section {
 const p = (...content: Inline[]): Block => ({ kind: "p", content });
 const ul = (...items: Inline[][]): Block => ({ kind: "ul", items });
 
-/** Digg's form for reporting a public body's inaccessible service. */
-export const DIGG_REPORT_URL =
-  "https://www.digg.se/analys-och-uppfoljning/lagen-om-tillganglighet-till-digital-offentlig-service-dos-lagen/anmal-bristande-tillganglighet";
+/** Digitaliseringsmyndigheten's form for reporting a public body's inaccessible service (Digg's old address sends there). */
+export const REPORT_URL =
+  "https://digitaliseringsmyndigheten.se/omraden/digital-tillganglighet-och-inkludering/stod-for-att-bli-mer-digital/anmalan-om-bristande-tillganglighet-pa-offentlig-webbplats";
 
 /** When the self-assessment below was made. */
 export const ASSESSED = "14 oktober 2026";
-/** The statement's own last change: the buttons that a press brings into a page are pressed too, 2026-12-25 (before it, how what opens on a page is tested with the keyboard, and what is not, 2026-12-23; before that, the public page Pseudonymisera en fil, in its scope and in how it is tested, 2026-11-24). */
-export const UPDATED = "25 december 2026";
+/** The statement's own last change: the supervising authority's new name and what was tried of WCAG 2.2, 2027-01-01 (before it, the buttons that a press brings into a page are pressed too, 2026-12-25 (before it, how what opens on a page is tested with the keyboard, and what is not, 2026-12-23; before that, the public page Pseudonymisera en fil, in its scope and in how it is tested, 2026-11-24). */
+export const UPDATED = "1 januari 2027";
 
 export const TITLE = "Tillgänglighetsredogörelse för Rastra Schema";
 
@@ -89,7 +91,7 @@ export function statement(contact: Contact): { intro: Block[]; sections: Section
     ),
   ];
   const missing = p(
-    "Kontaktuppgifterna för tillgänglighetsfrågor är inte inlagda ännu. Till dess kan du kontakta din skola som du brukar, och du kan alltid göra en anmälan till Digg (se Tillsyn nedan).",
+    "Kontaktuppgifterna för tillgänglighetsfrågor är inte inlagda ännu. Till dess kan du kontakta din skola som du brukar, och du kan alltid göra en anmälan till Digitaliseringsmyndigheten (se Tillsyn nedan).",
   );
   const sections: Section[] = [
     {
@@ -142,8 +144,8 @@ export function statement(contact: Contact): { intro: Block[]; sections: Section
       level: 2,
       blocks: [
         p(
-          "Myndigheten för digital förvaltning (Digg) har ansvaret för tillsyn över lagen om tillgänglighet till digital offentlig service. Om du inte är nöjd med hur vi hanterar dina synpunkter kan du ",
-          { text: "göra en anmälan till Digg", href: DIGG_REPORT_URL },
+          "Digitaliseringsmyndigheten har ansvaret för tillsyn över lagen om tillgänglighet till digital offentlig service. Om du inte är nöjd med hur vi hanterar dina synpunkter kan du ",
+          { text: "göra en anmälan till Digitaliseringsmyndigheten", href: REPORT_URL },
           ".",
         ),
       ],
@@ -153,7 +155,7 @@ export function statement(contact: Contact): { intro: Block[]; sections: Section
       level: 2,
       blocks: [
         p(
-          "Rastra Schema är delvis förenlig med lagen om tillgänglighet till digital offentlig service, på grund av de brister som beskrivs nedan. Kraven är nivå AA i WCAG 2.1, som standarden EN 301 549 hänvisar till.",
+          "Rastra Schema är delvis förenlig med lagen om tillgänglighet till digital offentlig service, på grund av de brister som beskrivs nedan. Kraven är nivå AA i WCAG 2.1, som standarden EN 301 549 hänvisar till. Vi har dessutom sett på det som är nytt i WCAG 2.2, se Hur vi har testat tjänsten.",
         ),
       ],
     },
@@ -205,6 +207,14 @@ export function statement(contact: Contact): { intro: Block[]; sections: Section
         // D3 (g773 F4): more than thirty other pages came after the assessment too, and the board's newer parts (Byt plats 2026-11-08, the tray and the fill dialog 2026-11-28, Vad kan ligga här 2026-12-15); said in
         // general words, with no list of pages.
         p("Detsamma gäller övriga sidor och delar av tjänsten som tillkommit efter det datumet, bland dem flera på schemabrädet: de ingår inte i bedömningen, och för dem finns bara den automatiska granskningen ovan, och inget test med skärmläsare."),
+        // W3, 2027-01-01: WCAG 2.2 is more than the law asks, so it stands apart from the assessment and claims no conformance. What is only
+        // read in the code is said to be that (statement.test.ts holds the three lines to what is tried).
+        p("Efter bedömningen har vi dessutom sett på de sex kriterier på nivå A och AA som är nya i WCAG 2.2. Det går utöver lagens krav, och det är ingen bedömning av att tjänsten uppfyller WCAG 2.2."),
+        ul(
+          ["Automatiskt prövat vid varje ändring: målstorlek (2.5.8), med axe på de sidor och i de lägen som granskningen ovan öppnar, och att ett element med tangentbordsfokus inte döljs helt bakom det fästa sidhuvudet eller en fäst tabellkolumn (2.4.11 Fokus inte skymt), på några sidor."],
+          ["Genomgånget i koden men inte prövat av en person: att det som går att dra också går att göra med enkla tryck (2.5.7), att hjälpen ligger på samma plats (3.2.6), att samma uppgift inte behöver skrivas in två gånger i ett och samma flöde (3.3.7) och att inloggningen går att göra utan att minnas eller skriva av något, med lösenordshanterare eller inklistring (3.3.8)."],
+          ["Inte prövat: hur något av detta fungerar med skärmläsare, om fokus skyms i öppnade dialoger eller av tillfälliga meddelanden, och mobilappen."],
+        ),
         p(`Redogörelsen uppdaterades senast den ${UPDATED}.`),
       ],
     },

@@ -9,17 +9,17 @@
     - heading "Hur tillgänglig är tjänsten?" [level=2]
     - paragraph: Vi är medvetna om att delar av tjänsten inte är helt tillgängliga. Se avsnittet om innehåll som inte är tillgängligt nedan.
     - heading "Vad kan du göra om du inte kan använda delar av tjänsten?" [level=3]
-    - paragraph: Kontaktuppgifterna för tillgänglighetsfrågor är inte inlagda ännu. Till dess kan du kontakta din skola som du brukar, och du kan alltid göra en anmälan till Digg (se Tillsyn nedan).
+    - paragraph: Kontaktuppgifterna för tillgänglighetsfrågor är inte inlagda ännu. Till dess kan du kontakta din skola som du brukar, och du kan alltid göra en anmälan till Digitaliseringsmyndigheten (se Tillsyn nedan).
     - heading "Rapportera brister i tjänstens tillgänglighet" [level=2]
     - paragraph: Vi strävar hela tiden efter att förbättra tjänstens tillgänglighet. Om du upptäcker problem som inte beskrivs på den här sidan, eller om du anser att vi inte uppfyller lagens krav, meddela din skola så att problemet blir känt. Kontaktuppgifterna för tillgänglighetsfrågor är inte inlagda ännu.
     - heading "Tillsyn" [level=2]
     - paragraph:
-      - text: Myndigheten för digital förvaltning (Digg) har ansvaret för tillsyn över lagen om tillgänglighet till digital offentlig service. Om du inte är nöjd med hur vi hanterar dina synpunkter kan du
-      - link "göra en anmälan till Digg":
-        - /url: https://www.digg.se/analys-och-uppfoljning/lagen-om-tillganglighet-till-digital-offentlig-service-dos-lagen/anmal-bristande-tillganglighet
+      - text: Digitaliseringsmyndigheten har ansvaret för tillsyn över lagen om tillgänglighet till digital offentlig service. Om du inte är nöjd med hur vi hanterar dina synpunkter kan du
+      - link "göra en anmälan till Digitaliseringsmyndigheten":
+        - /url: https://digitaliseringsmyndigheten.se/omraden/digital-tillganglighet-och-inkludering/stod-for-att-bli-mer-digital/anmalan-om-bristande-tillganglighet-pa-offentlig-webbplats
       - text: .
     - heading "Teknisk information om tjänstens tillgänglighet" [level=2]
-    - paragraph: Rastra Schema är delvis förenlig med lagen om tillgänglighet till digital offentlig service, på grund av de brister som beskrivs nedan. Kraven är nivå AA i WCAG 2.1, som standarden EN 301 549 hänvisar till.
+    - paragraph: Rastra Schema är delvis förenlig med lagen om tillgänglighet till digital offentlig service, på grund av de brister som beskrivs nedan. Kraven är nivå AA i WCAG 2.1, som standarden EN 301 549 hänvisar till. Vi har dessutom sett på det som är nytt i WCAG 2.2, se Hur vi har testat tjänsten.
     - heading "Innehåll som inte är tillgängligt" [level=2]
     - paragraph: Det innehåll som beskrivs nedan är på ett eller annat sätt inte helt tillgängligt.
     - heading "Bristande förenlighet med lagkraven" [level=3]
@@ -39,6 +39,11 @@
     - paragraph: Senaste bedömningen gjordes den <datum>.
     - paragraph: "Sidan Pseudonymisera en fil lades till efter det datumet och ingår inte i den bedömningen: för den finns bara den automatiska granskningen ovan, och inget test med skärmläsare."
     - paragraph: "Detsamma gäller övriga sidor och delar av tjänsten som tillkommit efter det datumet, bland dem flera på schemabrädet: de ingår inte i bedömningen, och för dem finns bara den automatiska granskningen ovan, och inget test med skärmläsare."
+    - paragraph: Efter bedömningen har vi dessutom sett på de sex kriterier på nivå A och AA som är nya i WCAG 2.2. Det går utöver lagens krav, och det är ingen bedömning av att tjänsten uppfyller WCAG 2.2.
+    - list:
+      - listitem: "Automatiskt prövat vid varje ändring: målstorlek (2.5.8), med axe på de sidor och i de lägen som granskningen ovan öppnar, och att ett element med tangentbordsfokus inte döljs helt bakom det fästa sidhuvudet eller en fäst tabellkolumn (2.4.11 Fokus inte skymt), på några sidor."
+      - listitem: "Genomgånget i koden men inte prövat av en person: att det som går att dra också går att göra med enkla tryck (2.5.7), att hjälpen ligger på samma plats (3.2.6), att samma uppgift inte behöver skrivas in två gånger i ett och samma flöde (3.3.7) och att inloggningen går att göra utan att minnas eller skriva av något, med lösenordshanterare eller inklistring (3.3.8)."
+      - listitem: "Inte prövat: hur något av detta fungerar med skärmläsare, om fokus skyms i öppnade dialoger eller av tillfälliga meddelanden, och mobilappen."
     - paragraph: Redogörelsen uppdaterades senast den <datum>.
 - contentinfo:
   - link "Till Rastra Schema":
