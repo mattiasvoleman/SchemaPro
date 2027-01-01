@@ -883,6 +883,7 @@
     "open": "Öppna {page}",
     "more": "och {count} till",
     "grade": "åk {grade}",
+    "pupilLinks": "Elever",
     "appliesTo": "Gäller: {items}",
     "areas": {
       "YEAR": "Läsår",
@@ -966,9 +967,17 @@
         "title": "{count, plural, one {# klass nås} other {# klasser nås}} av ingen timplanspost",
         "hint": "Klassen har ingen post, ingen halva av den har en, och ingen av dess elever går i en grupp som har en. Då får den inga lektioner."
       },
+      "PUPILS_WITHOUT_HALF": {
+        "title": "{count, plural, one {# elev saknar halva} other {# elever saknar halva}}",
+        "hint": "Klassen är delad i halvor och eleven står inte i någon av dem, så halvornas lektioner når inte eleven. Öppna elevens sida och välj halva."
+      },
       "TEACHING_GROUPS_WITHOUT_MEMBERS": {
         "title": "{count, plural, one {# undervisningsgrupp med poster saknar} other {# undervisningsgrupper med poster saknar}} årskurs",
         "hint": "Årskursen härleds ur medlemmarnas hemklasser, eller ur gruppens egen. Här finns ingen av dem, så ramtider och raster binder inte gruppens lektioner. Lägg till medlemmarna eller en årskurs under Klasser."
+      },
+      "PUPILS_OUTSIDE_PARALLEL_GROUPS": {
+        "title": "{count, plural, one {# elev går inte i någon av klassens parallella grupper} other {# elever går inte i någon av klassens parallella grupper}}",
+        "hint": "Klasskamraterna går i grupper som ligger parallellt, i samma block eller i samma ämne. Det kan vara som det ska. Öppna elevens sida om eleven ska gå i en av grupperna."
       },
       "NO_TEACHERS": {
         "title": "Inga lärare är inlagda",
@@ -1450,6 +1459,9 @@
     }
   },
   "people": {
+    "newPupil": "Ny elev",
+    "pupilPage": "Elevsidan",
+    "pupilPageFor": "Öppna elevsidan för {name}",
     "teaching": {
       "mark": "undervisar"
     },
@@ -15079,5 +15091,87 @@
     "decidedByRektor": "Rektor eller full administratör slår på och av det.",
     "loadFailed": "Inställningen kunde inte hämtas",
     "loadFailedHint": "Försök ladda om sidan."
+  },
+  "pupilOnboarding": {
+    "pageTitle": "Elev",
+    "newTitle": "Ny elev",
+    "newSubtitle": "Lägg upp eleven, koppla vårdnadshavare och lägg eleven i grupper",
+    "subtitle": "Det som är kvar för eleven, och var det görs",
+    "backToPeople": "Till Personer",
+    "notFound": "Ingen elev finns på den adressen",
+    "notFoundHint": "Eleven kan vara borttagen, eller så är länken fel.",
+    "loadFailed": "Elevens uppgifter kunde inte hämtas",
+    "endedTitle": "Eleven är avslutad",
+    "endedBody": "Börja igen under Personer innan något läggs till.",
+    "remainingTitle": "Kvar att göra",
+    "count": "{count, plural, =0 {Inget kvar att göra} one {# sak kvar} other {# saker kvar}}",
+    "nothingLeft": "Inget kvar att göra för {name}.",
+    "newsDone": "Klart: {row}.",
+    "newsAdded": "Nytt: {row}.",
+    "doneBy": "Det gör {writers}",
+    "goTo": "Gå dit",
+    "goToFor": "Gå dit: {row}",
+    "openChecklists": "Öppna Checklistor",
+    "row": {
+      "NO_CLASS": "Eleven har ingen klass",
+      "NO_GUARDIAN": "Ingen vårdnadshavare är kopplad",
+      "NO_HALF": "Ingen halva är vald ({groups})",
+      "PARALLEL_GROUP": "Klassen är delad i {groups}. Hen går inte i någon av dem",
+      "PUPIL_NOT_INVITED": "Eleven är inte inbjuden",
+      "GUARDIAN_NOT_INVITED": "{name} är inte inbjuden",
+      "CONSENT_NOT_ASKED": "Inget svar och ingen förfrågan om samtycket {title}"
+    },
+    "detailsTitle": "Uppgifter och klass",
+    "emailFixed": "Eleven är inbjuden, så adressen ändras inte.",
+    "startsNow": "Eleven står i klassens listor direkt.",
+    "startsLater": "Eleven står i klassens listor från läsårets första dag, {date}.",
+    "create": "Lägg upp eleven",
+    "saveDetails": "Spara uppgifter",
+    "onlyPersonalAdds": "Nya elever läggs upp av {writers}.",
+    "changedBy": "Det ändrar {writers}.",
+    "name": "Namn",
+    "noAddress": "Ingen adress",
+    "guardiansTitle": "Vårdnadshavare",
+    "ofAge": "{name} är myndig. Vårdnadshavare behövs inte, och {name} svarar själv på samtycken.",
+    "ended": "Avslutad",
+    "searchGuardian": "Sök bland vårdnadshavarna på namn eller adress",
+    "registerFailed": "Registret kunde inte hämtas",
+    "noGuardianFound": "Ingen vårdnadshavare matchar. Lägg upp en ny.",
+    "searchResults": "Träffar",
+    "linkName": "Koppla {name}",
+    "linked": "{name} är kopplad",
+    "moreMatches": "{count, plural, one {# träff till} other {# träffar till}}. Skriv mer av namnet.",
+    "newGuardian": "Ny vårdnadshavare",
+    "createGuardian": "Lägg upp och koppla",
+    "taken": {
+      "guardian": "Adressen finns redan hos {name}",
+      "linked": "Adressen finns hos {name}, som redan är kopplad",
+      "other": "Adressen finns redan hos {name} ({role}). En vårdnadshavare behöver en egen adress."
+    },
+    "groupsTitle": "Halva och grupper",
+    "half": "Halva i {className}",
+    "noHalf": "Ingen halva",
+    "saveHalf": "Spara halva",
+    "teachingGroups": "Undervisningsgrupper",
+    "noGroups": "Eleven går inte i någon undervisningsgrupp.",
+    "removeFrom": "Ta ur",
+    "removeFromName": "Ta ur {group}",
+    "removedFrom": "Borttagen ur {group}",
+    "halfRemoved": "Eleven är tagen ur halvan",
+    "addedTo": "Lagd i {group}",
+    "divided": "Klassen är delad i {groups}. Hen går inte i någon av dem.",
+    "addToName": "Lägg i {group}",
+    "addGroup": "Lägg i en grupp",
+    "chooseGroup": "Välj grupp",
+    "addTo": "Lägg i",
+    "invitationsTitle": "Inbjudan",
+    "invitationsHelp": "Den som bjuds in får ett e-postmeddelande med en länk för att välja lösenord. Inget skickas förrän någon trycker här.",
+    "notStarted": "Eleven börjar i {year}. Den som redan har konto ser klassen direkt, andra när de bjuds in. Schemat visas när läsåret är öppnat och schemat publicerat.",
+    "thePupil": "Eleven",
+    "aGuardian": "Vårdnadshavare",
+    "invitedOn": "Inbjuden {when}",
+    "notInvited": "Inte inbjuden",
+    "cannotInvite": "Ingen adress, så ingen inbjudan kan skickas",
+    "invitedBy": "Inbjudan skickar {writers}."
   }
 }

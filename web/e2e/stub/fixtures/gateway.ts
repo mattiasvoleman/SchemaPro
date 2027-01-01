@@ -21,6 +21,7 @@ import { lessonLogRoutes } from "./gateway-lesson-logs";
 import { comingRoutes } from "./gateway-coming";
 import { lessonMoveRoutes } from "./gateway-lesson-moves";
 import { personProtectionRoutes } from "./gateway-person-protections";
+import { pupilOnboardingRoutes } from "./gateway-pupil-onboarding";
 import { schoolBreakRoutes } from "./gateway-school-breaks";
 import { localRoutes } from "./gateway-local";
 import { mealRoutes } from "./gateway-meals";
@@ -80,6 +81,7 @@ export const ROUTE_FILES: Array<{ file: string; routes: GatewayRoute[] }> = [
   { file: "gateway-class-teachers.ts", routes: classTeachersRoutes },
   { file: "gateway-checklists.ts", routes: checklistsRoutes },
   { file: "gateway-analysis.ts", routes: analysisRoutes },
+  { file: "gateway-pupil-onboarding.ts", routes: pupilOnboardingRoutes },
 ];
 
 export const gatewayRoutes: GatewayRoute[] = ROUTE_FILES.flatMap((entry) => entry.routes);

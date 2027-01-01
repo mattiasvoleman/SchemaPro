@@ -1754,6 +1754,41 @@
     något. Kryssrutorna visas för dem som ändrar personerna: expeditionen,
     rektor och en fullständig administratör.
   </p>
+  <h4>Ny elev, och elevens egen sida</h4>
+  <p>
+    <span class="ui">Ny elev</span> överst på Personer öppnar en sida där en
+    elev läggs upp i en följd: uppgifter och klass, vårdnadshavare, halva och
+    undervisningsgrupper, och sist inbjudan. Varje del sparas för sig, och du
+    kan lämna sidan när som helst. Samma sida nås för en elev som redan finns:
+    <span class="ui">Elevsidan</span> på elevens rad, under
+    <span class="ui">Fler åtgärder</span> där raden har en sådan. Adressen på sidan gäller
+    den eleven, så du kan skicka den till den som ska göra resten.
+  </p>
+  <p>
+    Överst står <span class="ui">Kvar att göra</span>. Listan räknas ur det som
+    finns registrerat: ingen bockar av något, och en rad försvinner när någon
+    har gjort den, vem det än är. Den säger till om eleven saknar klass,
+    vårdnadshavare eller halva, om eleven eller en vårdnadshavare med adress
+    inte är inbjuden och om ett öppet samtycke för klassen saknar både svar och
+    förfrågan. Går klasskamraterna i grupper som ligger parallellt och eleven
+    inte i någon av dem säger sidan det, utan att kalla det ett fel. För en
+    myndig elev finns ingen rad om vårdnadshavare.
+  </p>
+  <p>
+    Vid vårdnadshavare söker du först bland dem skolan redan har, på namn eller
+    adress. Finns ingen lägger du upp en ny. Har adressen du skriver redan en
+    vårdnadshavare erbjuder sidan att koppla den personen i stället för att
+    göra en till. Inget skickas till någon förrän du trycker på
+    <span class="ui">Skicka inbjudan</span>.
+  </p>
+  <p>
+    En klass i det läsår som pågår har eleven i sina listor direkt, och en
+    klass i nästa läsår från läsårets första dag. Sidan visar alla
+    administratörer allt, men en del erbjuds bara den som ändrar området. Där
+    du inte gör det står uppgiften som text, med vem som ändrar den:
+    uppgifterna, vårdnadshavarna och inbjudan hör till personalområdet, halva
+    och grupper till planeringen.
+  </p>
   <p>
     <strong>En elev som slutar.</strong> <span class="ui">Avsluta</span> på
     elevens rad, under <span class="ui">Fler åtgärder</span>, gäller från nu, så
@@ -2117,7 +2152,9 @@
       <tr data-gap="CLASSES_WITHOUT_GRADE" data-level="SOFT"><td class="k">Klass utan årskurs</td><td>Ger ett sämre schema</td><td>En klass utan årskurs binds inte av ramtider och raster (5.2).</td></tr>
       <tr data-gap="EMPTY_CLASSES" data-level="INFO"><td class="k">Klass utan elever efter läsårsskiftet</td><td>För andra steg</td><td>Visas bara för det förberedda läsåret: en klass som varken har en placerad nybörjare eller får någon som flyttas upp.</td></tr>
       <tr data-gap="CLASSES_WITHOUT_POSTS" data-level="SOFT"><td class="k">Klass som ingen post når</td><td>Ger ett sämre schema</td><td>Klassen har ingen post, ingen halva av den har en, och ingen av dess elever går i en undervisningsgrupp som har en. Ett högstadium som lägger nästan alla ämnen i grupper har klasser utan egna poster, och de räknas inte hit. Visas inte alls om skolan inte har någon post, eftersom <em>Läsåret har inga timplansposter</em> då säger det en gång.</td></tr>
+      <tr data-gap="PUPILS_WITHOUT_HALF" data-level="SOFT"><td class="k">Elev utan halva</td><td>Ger ett sämre schema</td><td>Klassen är delad i halvor och eleven står inte i någon av dem, så halvornas lektioner når inte eleven. Varje namn är en länk till elevens sida (3.5).</td></tr>
       <tr data-gap="TEACHING_GROUPS_WITHOUT_MEMBERS" data-level="SOFT"><td class="k">Undervisningsgrupp utan årskurs</td><td>Ger ett sämre schema</td><td>En grupp som har poster i läsåret men ingen årskurs att binda till: ingen av dess elever går i en klass med årskurs, och gruppen har ingen egen. Motorn läser ingen årskurs som obegränsad, så ramtider och raster binder inte gruppens lektioner (5.2). En halva som just delats har sin klass årskurs, och en grupp utan poster läggs inte alls, så ingen av dem räknas hit.</td></tr>
+      <tr data-gap="PUPILS_OUTSIDE_PARALLEL_GROUPS" data-level="INFO"><td class="k">Elev utanför klassens parallella grupper</td><td>För andra steg</td><td>Klasskamraterna går i grupper i samma block, eller i samma ämne, och eleven går inte i någon av dem. Det räknas när minst två av grupperna har någon ur klassen och tillsammans mer än halva klassen. Det kan vara som det ska. Varje namn är en länk till elevens sida (3.5).</td></tr>
       <tr data-gap="NO_TEACHERS" data-level="HARD"><td class="k">Inga lärare</td><td>Stoppar Generera</td><td>Aktiva lärare, och administratörer som undervisar (2.6), räknas. Generera-sidan kräver minst en.</td></tr>
       <tr data-gap="NO_STUDENTS" data-level="SOFT"><td class="k">Inga elever</td><td>Ger ett sämre schema</td><td>Generera går att köra, men salarnas kapacitet och matsalens platser prövas mot klassernas storlek, och en klass utan elever har ingen.</td></tr>
       <tr data-gap="STUDENTS_WITHOUT_CLASS" data-level="INFO"><td class="k">Elever utan klass</td><td>För andra steg</td><td>Aktiva elever som inte tillhör någon klass. Importen kan inte ge dem en klass i efterhand (3.6).</td></tr>

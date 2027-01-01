@@ -17,6 +17,8 @@ export interface IntakeGap {
   items: string[];
   /** How many more than `items` lists. */
   more: number;
+  /** On a gap about pupils: which pupil each of `items` is, in the same order. */
+  pupilIds?: string[];
 }
 
 export interface IntakeArea {
@@ -92,6 +94,8 @@ const OWNER_OF_GAP: Readonly<Record<string, GapOwner>> = {
   EMPTY_CLASSES: OWNER.groups,
   CLASSES_WITHOUT_POSTS: OWNER.requirements,
   TEACHING_GROUPS_WITHOUT_MEMBERS: OWNER.groups,
+  PUPILS_WITHOUT_HALF: OWNER.groups,
+  PUPILS_OUTSIDE_PARALLEL_GROUPS: OWNER.groups,
   NO_TEACHERS: OWNER.people,
   NO_STUDENTS: OWNER.people,
   STUDENTS_WITHOUT_CLASS: OWNER.people,

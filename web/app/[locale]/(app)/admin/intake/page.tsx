@@ -197,7 +197,7 @@ function GapRow({ gap }: { gap: IntakeGap }) {
         <span className="text-sm font-medium">{known ? t(`gaps.${gap.code}.title`, { count: gap.count }) : gap.code}</span>
       </div>
       {hint !== null ? <p className="text-sm text-muted-foreground">{hint}</p> : null}
-      {items.length > 0 ? <p className="text-sm">{t("appliesTo", { items: items.join(", ") })}</p> : null}
+      {items.length === 0 ? null : gap.pupilIds ? <PupilLinks ids={gap.pupilIds} names={gap.items} more={gap.more} /> : <p className="text-sm">{t("appliesTo", { items: items.join(", ") })}</p>}
       {owner !== null ? (
         <Button asChild variant="ghost" size="sm">
           <Link href={owner.href}>
@@ -207,5 +207,22 @@ function GapRow({ gap }: { gap: IntakeGap }) {
         </Button>
       ) : null}
     </li>
+  );
+}
+
+/** The pupils of a gap, each a link to the pupil's own page, where it is mended. */
+function PupilLinks({ ids, names, more }: { ids: string[]; names: string[]; more: number }) {
+  const t = useTranslations("intake");
+  return (
+    <ul aria-label={t("pupilLinks")} className="flex flex-wrap gap-x-4 gap-y-1 text-sm">
+      {ids.map((id, index) => (
+        <li key={id}>
+          <Link href={`/admin/people/pupil?id=${id}`} className="inline-flex min-h-6 items-center underline underline-offset-2">
+            {names[index]}
+          </Link>
+        </li>
+      ))}
+      {more > 0 ? <li className="inline-flex min-h-6 items-center text-muted-foreground">{t("more", { count: more })}</li> : null}
+    </ul>
   );
 }

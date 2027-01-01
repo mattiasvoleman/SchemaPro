@@ -293,3 +293,22 @@ describe("an area a newer gateway has", () => {
     expect(screen.queryByText(/intake\.areas\./)).toBeNull();
   });
 });
+
+describe("a gap about pupils", () => {
+  const pupils = (level: IntakeGap["level"]): IntakeGap => ({ ...gap("PUPILS_WITHOUT_HALF", level, 10, ["Elsa Ek", "Nils Berg"], 8), pupilIds: ["p1", "p2"] });
+
+  it("names each pupil as a link to the pupil's own page, says how many more there are, and links the page that owns it", () => {
+    state.query = { ...state.query, data: view([area("CLASSES", { classes: 2 }, [pupils("SOFT")])]) };
+    render(<IntakePage />);
+    const classes = within(card("CLASSES"));
+    const list = within(classes.getByRole("list", { name: "intake.pupilLinks" }));
+    expect(list.getAllByRole("link").map((link) => [link.textContent, link.getAttribute("href")])).toEqual([
+      ["Elsa Ek", "/admin/people/pupil?id=p1"],
+      ["Nils Berg", "/admin/people/pupil?id=p2"],
+    ]);
+    expect(list.getByText("intake.more(8)")).toBeInTheDocument();
+    // The names are said once: not in the sentence of the other gaps as well.
+    expect(classes.queryByText(/^intake\.appliesTo/)).toBeNull();
+    expect(classes.getByRole("link", { name: "intake.open(nav.groups)" })).toHaveAttribute("href", "/admin/groups");
+  });
+});
