@@ -6023,7 +6023,31 @@
     "loadFailedHint": "The answers here are computed from the whole timetable, with the school’s rules and class lists. When part of it is missing, the page shows no answers rather than wrong ones. Nothing has changed. Reload the page.",
     "noYearTitle": "No active school year",
     "noYearHint": "The questions are asked of a school year’s base schedule. Create and activate the school year first; then there is a schedule to ask.",
-    "noYearAction": "Go to school years"
+    "noYearAction": "Go to school years",
+    "planning": {
+      "title": "Planning time and breaks",
+      "hint": "Teachers' free time during one week of the weekly timetable, counted from lessons and break duties.",
+      "show": "Show planning time and breaks",
+      "weekLabel": "A day in the week to count",
+      "weekOdd": "Week {week}, odd.",
+      "weekEven": "Week {week}, even.",
+      "compareLabel": "Compare with a saved version",
+      "compareNone": "None",
+      "versionReading": "Reading the version…",
+      "versionFailed": "The version could not be read.",
+      "versionNote": "A version does not save break duties or closed times, so today's are used for both.",
+      "inVersion": "in the version",
+      "now": "now",
+      "reading": "Reading the break duties…",
+      "shiftsFailed": "The break duties could not be read, and no figures are shown without them. Reload the page.",
+      "none": "No teacher has a lesson or a break duty that week.",
+      "tableLabel": "Longest free block per teacher and day, short gaps and days without a break",
+      "teacher": "Teacher",
+      "shortHoles": "Short gaps",
+      "daysOver": "Days over 5 h without a break",
+      "stretch": "{duration} without a break",
+      "footnote": "Each day shows the longest unbroken block with no lesson, break duty or closed time, with lunch taken out once. The day runs from the first lesson or break duty to the last. A short gap is 15–29 minutes. A break is at least 30 minutes with no lesson and no break duty, so working days that start earlier or end later may be longer. The report judges nothing and stops nothing."
+    }
   },
   "rasts": {
     "title": "Breaks",

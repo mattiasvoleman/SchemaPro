@@ -397,6 +397,24 @@ const pick = async (
 // 1. Ledig tid
 // ---------------------------------------------------------------------------
 
+vi.mock("./planning-time", () => ({
+  default: (props: { year: { id: string }; teachers: unknown[]; lessons: unknown[]; lunch: unknown }) => (
+    <p data-testid="planning-time">{`${props.year.id} ${props.teachers.length} ${props.lessons.length} ${props.lunch === null ? "no-lunch" : "lunch"}`}</p>
+  ),
+}));
+
+describe("Gaps page — planning time (G3)", () => {
+  it("draws the table only when it is asked for, from what the page has read", async () => {
+    const user = userEvent.setup();
+    render(<GapsPage />);
+    expect(screen.queryByTestId("planning-time")).toBeNull();
+    await user.click(screen.getByRole("button", { name: "gaps.planning.show" }));
+    const drawn = await screen.findByTestId("planning-time");
+    // The year, every active teacher, the year's lessons and the school's lunch.
+    expect(drawn.textContent).toMatch(/^\S+ [1-9]\d* [1-9]\d* (no-)?lunch$/);
+  });
+});
+
 describe("Gaps page — free time", () => {
   it("answers with whole windows, in day and time order", async () => {
     const user = userEvent.setup();

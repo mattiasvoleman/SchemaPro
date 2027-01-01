@@ -100,6 +100,11 @@ describe("planningWeek: the numbers", () => {
     expect(monday({ lessons, lunch: LUNCH })).toMatchObject({ longestBlock: 120, shortHoles: 0 });
   });
 
+  it("takes a meal that fits in no hole from what the window has, as the håltimmar do", () => {
+    expect(monday({ lessons: [lesson("08:00", "11:00"), lesson("11:20", "14:00")], lunch: LUNCH })).toMatchObject({ longestBlock: 0, shortHoles: 0 });
+    expect(monday({ lessons: [lesson("08:00", "11:00"), lesson("11:20", "12:00"), lesson("12:20", "14:00")], lunch: LUNCH })).toMatchObject({ longestBlock: 10, shortHoles: 0 });
+  });
+
   it("counts a short hole from fifteen minutes up to half an hour, as the håltimmar read it", () => {
     const lessons = [lesson("08:00", "09:00"), lesson("09:14", "10:00"), lesson("10:15", "11:00"), lesson("12:00", "13:00"), lesson("13:29", "14:00"), lesson("14:30", "15:00")];
     // 14 and 30 minutes are no short holes; 15 and 29 are. The hour at 11:00 is lunch and half an hour more.
@@ -179,15 +184,19 @@ function oracle(inputs: PlanningInputs): TeacherWeek[] {
         if (eaten.length > 0) longestBlock = Math.max(...eaten);
       }
 
+      // What is left of each hole when the meal is taken minute by minute, in clock order.
       let left = lunch?.minutes ?? 0;
-      let shortHoles = 0;
-      for (const [start, end] of runs(free, first, last)) {
-        let inWindow = 0;
-        for (let at = start; at < end; at += 1) if (lunch && at >= lunch.startMinutes && at < lunch.endMinutes) inWindow += 1;
-        const meal = Math.min(inWindow, left);
-        left -= meal;
-        if (end - start - meal >= 15 && end - start - meal < 30) shortHoles += 1;
-      }
+      const idle = runs(free, first, last).map(([start, end]) => {
+        let minutes = 0;
+        for (let at = start; at < end; at += 1) {
+          if (left > 0 && lunch && at >= lunch.startMinutes && at < lunch.endMinutes) left -= 1;
+          else minutes += 1;
+        }
+        return minutes;
+      });
+      const shortHoles = idle.filter((minutes) => minutes >= 15 && minutes < 30).length;
+      const whole = lunch && lunch.minutes > 0 && runs(free, Math.max(first, lunch.startMinutes), Math.min(last, lunch.endMinutes)).some(([start, end]) => end - start >= lunch.minutes);
+      if (lunch && lunch.minutes > 0 && !whole) longestBlock = Math.max(0, ...idle);
 
       const stretches: Array<[number, number]> = [];
       for (const [start, end] of runs(work, first, last)) {

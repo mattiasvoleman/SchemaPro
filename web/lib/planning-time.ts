@@ -103,8 +103,8 @@ function longestBlockOf(holes: readonly Span[], lunch: LunchWindow | null): numb
       best = best === null ? left : Math.max(best, left);
     }
   });
-  // No hole holds the whole meal: nothing is taken out of the blocks, and a day with no rast says so in its stretch.
-  return best ?? longest;
+  // No hole holds the whole meal: it is eaten in what the window has, as the håltimmar deduct it, so that a short lunch is not read as time to plan in.
+  return best ?? Math.max(0, ...creditLunch([...holes], lunch).map((hole) => hole.idleMinutes));
 }
 
 function longestStretchOf(work: readonly Span[]): number {

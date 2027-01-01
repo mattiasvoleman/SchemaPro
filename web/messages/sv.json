@@ -6023,7 +6023,31 @@
     "loadFailedHint": "Svaren här räknas ur hela schemat, med skolans regler och klasslistor. När en del av det saknas visar sidan inga svar hellre än felaktiga. Inget har ändrats. Ladda om sidan.",
     "noYearTitle": "Inget aktivt läsår",
     "noYearHint": "Frågorna ställs till ett läsårs grundschema. Skapa och aktivera läsåret först, så finns det ett schema att fråga.",
-    "noYearAction": "Till läsåren"
+    "noYearAction": "Till läsåren",
+    "planning": {
+      "title": "Planeringstid och raster",
+      "hint": "Lärarnas lediga tid under en vecka av grundschemat, räknad ur lektioner och rastvaktspass.",
+      "show": "Visa planeringstid och raster",
+      "weekLabel": "En dag i veckan som ska räknas",
+      "weekOdd": "Vecka {week}, udda.",
+      "weekEven": "Vecka {week}, jämn.",
+      "compareLabel": "Jämför med en sparad version",
+      "compareNone": "Ingen",
+      "versionReading": "Läser versionen…",
+      "versionFailed": "Versionen kunde inte läsas.",
+      "versionNote": "En version sparar inte rastvaktspass eller stängda tider, så dagens används för båda.",
+      "inVersion": "i versionen",
+      "now": "nu",
+      "reading": "Läser rastvaktspassen…",
+      "shiftsFailed": "Rastvaktspassen kunde inte läsas, och utan dem visas inga tal. Ladda om sidan.",
+      "none": "Ingen lärare har en lektion eller ett rastvaktspass den veckan.",
+      "tableLabel": "Längsta lediga block per lärare och dag, korta hål och dagar utan rast",
+      "teacher": "Lärare",
+      "shortHoles": "Korta hål",
+      "daysOver": "Dagar utan rast i över 5 h",
+      "stretch": "{duration} utan rast",
+      "footnote": "Varje dag visar det längsta sammanhängande blocket utan lektion, rastvakt eller stängd tid, med lunchen dragen en gång. Dagen går från första till sista lektionen eller rastvakten. Ett kort hål är 15–29 minuter. Rast räknas som minst 30 minuter utan lektion och rastvakt, så arbetsdagar som börjar tidigare eller slutar senare kan vara längre. Rapporten bedömer inget och stoppar inget."
+    }
   },
   "rasts": {
     "title": "Raster",
