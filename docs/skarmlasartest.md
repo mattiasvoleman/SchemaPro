@@ -165,7 +165,7 @@ Gör det här med VoiceOver på iPhone, eller i en smal webbläsare.
 | 5.1 | Välj "Öppna meny" i sidhuvudet | En dialog "Huvudmeny" öppnas, och fokus står på "Stäng". Svep eller Tabb stannar i dialogen. |
 | 5.2 | Tryck Escape eller välj "Stäng" | Dialogen stängs, och fokus går tillbaka till "Öppna meny" |
 | 5.3 | Öppna en tabell som är bredare än skärmen (till exempel Personer) | Tabellen går att nå med Tabb, och piltangenterna rullar den i sidled |
-| 5.4 | Öppna Tillgänglighetsredogörelse | Rubrik nivå 1 "Tillgänglighetsredogörelse för Rastra Schema", rubriker nivå 2 och 3 i den ordning Diggs mall har dem, och länken "göra en anmälan till Digg" |
+| 5.4 | Öppna Tillgänglighetsredogörelse | Rubrik nivå 1 "Tillgänglighetsredogörelse för Rastra Schema", rubriker nivå 2 och 3 i den ordning Diggs mall har dem, och länken "göra en anmälan till Digitaliseringsmyndigheten" |
 
 ## 6. Utan inloggning: Pseudonymisera en fil
 

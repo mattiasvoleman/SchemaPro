@@ -88,7 +88,8 @@ export async function tellChanged(input: {
 export function changedBy(lesson: object, patch: Record<string, unknown>): Record<string, unknown> {
   const seen = seenOf(lesson, patch);
   const same = (a: unknown, b: unknown) => (Array.isArray(a) && Array.isArray(b) ? a.length === b.length && a.every((item) => b.includes(item)) : a === b);
-  return Object.fromEntries(Object.entries(patch).filter(([field, value]) => !(field in seen) || !same(seen[field], value)));
+  // `isParked` is never a restatement: without it a lesson a colleague has set aside since would be changed where it lies, and its published lessons moved.
+  return Object.fromEntries(Object.entries(patch).filter(([field, value]) => field === "isParked" || !(field in seen) || !same(seen[field], value)));
 }
 
 /**

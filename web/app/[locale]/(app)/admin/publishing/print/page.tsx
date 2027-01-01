@@ -189,7 +189,7 @@ export default function PrintTimetablesPage() {
                 <ul className="grid grid-cols-2 gap-x-4 gap-y-1 sm:grid-cols-4 lg:grid-cols-6">
                   {data.sheets.map((sheet) => (
                     <li key={sheet.id}>
-                      <label className="flex items-center gap-2 text-sm">
+                      <label className="flex min-h-6 items-center gap-2 text-sm">
                         <input
                           type="checkbox"
                           checked={!left.has(sheet.id)}

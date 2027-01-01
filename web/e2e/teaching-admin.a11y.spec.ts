@@ -57,7 +57,7 @@ for (const entry of PAGES) {
     await page.setViewportSize(PHONE);
     await settle(page);
     results.push(...(await scanBothSchemes(page, `${entry.name} phone`, true)));
-    expect(results.join("\n"), "WCAG 2.1 AA violations").toBe("");
+    expect(results.join("\n"), "WCAG 2.2 AA violations").toBe("");
     const overflow = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
     expect(overflow, "the page scrolls sideways on a phone").toBeLessThanOrEqual(0);
     expect(refusedRoutes, "reads of a teacher's alone route").toEqual([]);
@@ -131,5 +131,5 @@ test("Personer: the switch Undervisar on an administrator, with its explanation,
   await page.setViewportSize(PHONE);
   await settle(page);
   results.push(...(await scanBothSchemes(page, "people dialog phone", true)));
-  expect(results.join("\n"), "WCAG 2.1 AA violations").toBe("");
+  expect(results.join("\n"), "WCAG 2.2 AA violations").toBe("");
 });

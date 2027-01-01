@@ -19,6 +19,15 @@ function reducedMotionBlock() {
   return css.slice(start, end + 2);
 }
 
+describe("what is pinned over the content (WCAG 2.4.11)", () => {
+  it("keeps the controls in main clear of the header and of a pinned row at the bottom, by a margin on them and not a padding on the page", () => {
+    // A scroll padding on html also moves the page when focus goes to a control of the header or of the pinned row itself.
+    expect(css).not.toMatch(/scroll-padding/);
+    expect(css).toMatch(/html:has\(header\.top-row\) main :is\(a, button, input, select, textarea, summary, \[tabindex\], \[id\]\):not\(\[data-pinned-footer\] \*\) \{\s*scroll-margin-top: 5rem;/);
+    expect(css).toMatch(/html:has\(\[data-pinned-footer\]\) main :is\(a, button, input, select, textarea, summary, \[tabindex\]\):not\(\[data-pinned-footer\] \*\) \{\s*scroll-margin-bottom: 8rem;/);
+  });
+});
+
 describe("globals.css under prefers-reduced-motion", () => {
   it("finishes every animation and transition at once, over the class utilities", () => {
     const block = reducedMotionBlock();
