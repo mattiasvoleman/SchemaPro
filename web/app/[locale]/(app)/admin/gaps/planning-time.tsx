@@ -11,7 +11,7 @@ import { useScheduleVersionDetail, useScheduleVersions } from "@/lib/queries";
 import type { AvailabilityConstraint } from "@/lib/types";
 import { useTeacherDuties } from "@/lib/staffing-queries";
 import { isoWeek } from "@/lib/utils";
-import { localDay, mondayOf, parsedDay, startWeek } from "@/lib/week-choice";
+import { inYear, localDay, mondayOf, parsedDay, startWeek } from "@/lib/week-choice";
 import { useSupervisionRota } from "../supervision/use-supervision";
 
 /*
@@ -40,7 +40,7 @@ export default function PlanningTime({ year, lessons, constraints, lunch, teache
   const t = useTranslations("gaps.planning");
   const tDays = useTranslations("days");
   const tGaps = useTranslations("gaps");
-  const ids = { week: useId(), version: useId() };
+  const ids = { week: useId(), version: useId(), caption: useId() };
   const [ownDay, setOwnDay] = useState(() => startWeek(year, localDay(new Date())));
   const date = day ?? ownDay;
   const [versionId, setVersionId] = useState(NONE);
@@ -52,17 +52,20 @@ export default function PlanningTime({ year, lessons, constraints, lunch, teache
   const monday = mondayOf(date);
   const week = isoWeek(parsedDay(monday));
   const teacherIds = useMemo(() => teachers.map((teacher) => teacher.id), [teachers]);
+  const within = useMemo(() => ({ from: year.startDate.slice(0, 10), to: year.endDate.slice(0, 10) }), [year.startDate, year.endDate]);
+  // The field keeps what is written, since a date is typed a figure at a time; a day that is not of the year is only not counted.
+  const outsideYear = !inYear(date, year);
   const shifts = rota.data?.shifts;
   const uppdrag = duties.data;
 
   const now = useMemo(
-    () => (shifts && uppdrag ? planningWeek({ lessons, shifts, duties: uppdrag, constraints, lunch, monday, teacherIds }) : null),
-    [shifts, uppdrag, lessons, constraints, lunch, monday, teacherIds],
+    () => (shifts && uppdrag && !outsideYear ? planningWeek({ lessons, shifts, duties: uppdrag, constraints, lunch, monday, teacherIds, within }) : null),
+    [shifts, uppdrag, outsideYear, lessons, constraints, lunch, monday, teacherIds, within],
   );
   const versionLessons = version.data?.lessons;
   const before = useMemo(
     () =>
-      shifts && uppdrag && versionLessons
+      shifts && uppdrag && versionLessons && !outsideYear
         ? planningWeek({
             lessons: versionLessons.map((lesson) => ({ ...lesson, coTeacherId: lesson.coTeacherId ?? null, startDate: lesson.startDate ?? null, endDate: lesson.endDate ?? null })),
             shifts,
@@ -71,9 +74,10 @@ export default function PlanningTime({ year, lessons, constraints, lunch, teache
             lunch,
             monday,
             teacherIds,
+            within,
           })
         : null,
-    [shifts, uppdrag, versionLessons, constraints, lunch, monday, teacherIds],
+    [shifts, uppdrag, outsideYear, versionLessons, constraints, lunch, monday, teacherIds, within],
   );
 
   const duration = (minutes: number) => {
@@ -84,7 +88,8 @@ export default function PlanningTime({ year, lessons, constraints, lunch, teache
     return tGaps("durationHours", { hours, minutes: rest });
   };
 
-  if (rota.isError || duties.isError) {
+  // A re-read that fails leaves the table of what was read before; only with nothing to show is it said.
+  if ((rota.isError && !rota.data) || (duties.isError && !duties.data)) {
     return (
       <p className={`text-sm font-medium ${PROSE}`} role="alert">
         {t("readFailed")}
@@ -167,21 +172,24 @@ export default function PlanningTime({ year, lessons, constraints, lunch, teache
         </div>
       </div>
       <p className={`text-sm ${PROSE}`} role="status">
-        {t(week % 2 === 1 ? "weekOdd" : "weekEven", { week })}
+        {outsideYear ? t("outsideYear") : t(week % 2 === 1 ? "weekOdd" : "weekEven", { week })}
         {versionId !== NONE && version.isPending ? ` ${t("versionReading")}` : ""}
         {version.isError ? ` ${t("versionFailed")}` : ""}
+        {versions.isError && !versions.data ? ` ${t("versionsFailed")}` : ""}
       </p>
 
-      {now === null ? (
+      {outsideYear ? null : now === null ? (
         <p className={`text-sm ${PROSE}`} aria-busy="true">
           {t("reading")}
         </p>
       ) : rows.length === 0 ? (
         <p className={`text-sm ${PROSE}`}>{t("none")}</p>
       ) : (
-        <div className="overflow-x-auto" tabIndex={0} role="region" aria-label={t("tableLabel")}>
+        <div className="overflow-x-auto" tabIndex={0} role="region" aria-labelledby={ids.caption}>
           <table className="w-full text-left text-sm">
-            <caption className="sr-only">{t("tableLabel")}</caption>
+            <caption id={ids.caption} className="pb-2 text-left font-medium">
+              {t("tableLabel")}
+            </caption>
             <thead>
               <tr className="border-b">
                 <th scope="col" className="py-2 pr-3 font-medium">

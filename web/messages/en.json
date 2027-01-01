@@ -6042,7 +6042,9 @@
       "compareNone": "None",
       "versionReading": "Reading the version…",
       "versionFailed": "The version could not be read.",
-      "versionNote": "The version's figure is before the arrow and today's after it. A version does not save break duties, duty times or closed times, so today's are used for both.",
+      "versionsFailed": "The versions could not be read.",
+      "outsideYear": "The day is outside the school year, so nothing is counted.",
+      "versionNote": "The version's figure is before the arrow and today's after it. A version does not save break duties, duty times or closed times, so today's are used for both. Teachers who are no longer in the list are not shown.",
       "inVersion": "in the version",
       "now": "now",
       "reading": "Reading the duties…",
@@ -6053,7 +6055,7 @@
       "shortHoles": "Short gaps",
       "daysOver": "Days over 5 h without a break",
       "stretch": "{duration} without a break",
-      "footnote": "Each day shows the longest unbroken block with no lesson, break duty, duty time or closed time, with lunch taken out once. The day runs from the first lesson, break duty or duty time to the last. A short gap is 15–29 minutes. A break is at least 30 minutes with no lesson, break duty or duty time. Closed time with no duty behind it is not counted as work, so a working day may be longer. The report judges nothing and stops nothing."
+      "footnote": "Each day shows the longest unbroken block with no lesson, break duty, duty time or closed time, with lunch taken out once. The day runs from the first lesson, break duty or duty time to the last. A short gap is 15–29 minutes. A break is at least 30 minutes with no lesson, break duty or duty time. The measure is Rastra's own, and a pause in the timetable need not be a break. Closed time with no duty behind it is not counted as work, so a stretch without a break may be longer than the one shown. The report judges nothing and stops nothing."
     }
   },
   "rasts": {

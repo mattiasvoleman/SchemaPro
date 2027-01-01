@@ -397,11 +397,18 @@ const pick = async (
 // 1. Ledig tid
 // ---------------------------------------------------------------------------
 
-vi.mock("./planning-time", () => ({
-  default: (props: { year: { id: string }; teachers: unknown[]; lessons: unknown[]; lunch: unknown }) => (
-    <p data-testid="planning-time">{`${props.year.id} ${props.teachers.length} ${props.lessons.length} ${props.lunch === null ? "no-lunch" : "lunch"}`}</p>
-  ),
-}));
+vi.mock("./planning-time", async () => {
+  const { useState } = await import("react");
+  return {
+    default: function Stub(props: { year: { id: string }; teachers: unknown[]; lessons: unknown[]; lunch: unknown; constraints: unknown[] }) {
+      // The year it was mounted for: the real part holds its date and version in state.
+      const [mountedFor] = useState(props.year.id);
+      return (
+        <p data-testid="planning-time" data-mounted-for={mountedFor} data-closed={props.constraints.length}>{`${props.year.id} ${props.teachers.length} ${props.lessons.length} ${props.lunch === null ? "no-lunch" : "lunch"}`}</p>
+      );
+    },
+  };
+});
 
 describe("Gaps page — planning time (G3)", () => {
   it("draws the table only when it is asked for, from what the page has read", async () => {
@@ -410,8 +417,32 @@ describe("Gaps page — planning time (G3)", () => {
     expect(screen.queryByTestId("planning-time")).toBeNull();
     await user.click(screen.getByRole("button", { name: "gaps.planning.show" }));
     const drawn = await screen.findByTestId("planning-time");
+    // The button is gone: the focus is on the part it opened, not on the body.
+    expect(document.activeElement).toContainElement(drawn);
+    expect(document.activeElement).not.toBe(document.body);
     // The year, every active teacher, the year's lessons and the school's lunch.
-    expect(drawn.textContent).toMatch(/^\S+ [1-9]\d* [1-9]\d* (no-)?lunch$/);
+    expect(drawn.textContent).toMatch(/^\S+ [1-9]\d* [1-9]\d* lunch$/);
+  });
+
+  it("passes the closed times on", async () => {
+    state.constraints = [unavailable("t-karin", 3, "14:00", "17:00")];
+    const user = userEvent.setup();
+    render(<GapsPage />);
+    await user.click(screen.getByRole("button", { name: "gaps.planning.show" }));
+    expect((await screen.findByTestId("planning-time")).getAttribute("data-closed")).toBe("1");
+  });
+});
+
+describe("Gaps page — planning time when the year changes (G3)", () => {
+  it("starts over for the other year, so that no date or version of the first is read against it", async () => {
+    const user = userEvent.setup();
+    const view = render(<GapsPage />);
+    await user.click(screen.getByRole("button", { name: "gaps.planning.show" }));
+    const first = await screen.findByTestId("planning-time");
+    expect(first.getAttribute("data-mounted-for")).toBe(THIS_YEAR.id);
+    years.year = { ...THIS_YEAR, id: "y-2" };
+    view.rerender(<GapsPage />);
+    expect((await screen.findByTestId("planning-time")).getAttribute("data-mounted-for")).toBe("y-2");
   });
 });
 
@@ -1256,6 +1287,50 @@ describe("Gaps page — håltimmar of one week", () => {
     state.lessons = [...WEEK, SPRING];
     render(<GapsPage />);
     expect(screen.getByLabelText("gaps.week.label")).toHaveValue("2026-08-17");
+  });
+
+  it("counts nothing of a day outside the year, keeps it in the field, and does not call that no håltimmar", async () => {
+    const user = userEvent.setup();
+    inWeek(new Date(2026, 8, 16, 12));
+    state.lessons = [...WEEK, SPRING];
+    render(<GapsPage />);
+    choose("2027-07-21");
+    expect(screen.getByLabelText("gaps.week.label")).toHaveValue("2027-07-21");
+    expect(statusOf("gaps.idleTitle")).toHaveTextContent("gaps.planning.outsideYear");
+    expect(statusOf("gaps.idleTitle")).not.toHaveTextContent("gaps.idleNone");
+    expect(within(region("gaps.idleTitle")).queryByRole("article")).toBeNull();
+    expect(screen.getByTestId("generator-pupil-minutes")).not.toBeVisible();
+    expect(screen.queryByText(/gaps\.week\.hint/)).toBeNull();
+
+    // The searches of the whole year still answer; those asked of this week do not.
+    const who = () => within(region("gaps.whoTitle"));
+    await user.click(who().getByRole("button", { name: "gaps.whoSearch" }));
+    expect(statusOf("gaps.whoTitle")).toHaveTextContent("gaps.whoCount");
+    await user.click(who().getByRole("checkbox", { name: /gaps\.week\.only/ }));
+    await user.click(who().getByRole("button", { name: "gaps.whoSearch" }));
+    expect(statusOf("gaps.whoTitle")).toHaveTextContent("gaps.planning.outsideYear");
+    expect(who().queryByText("Karin Ek")).toBeNull();
+
+    const free = () => within(region("gaps.freeTitle"));
+    await user.click(free().getByRole("checkbox", { name: "Karin Ek" }));
+    await user.click(free().getByRole("checkbox", { name: /gaps\.week\.only/ }));
+    await user.click(free().getByRole("button", { name: "gaps.freeSearch" }));
+    expect(statusOf("gaps.freeTitle")).toHaveTextContent("gaps.planning.outsideYear");
+    expect(free().queryByRole("table")).toBeNull();
+  });
+
+  it("starts at the other year's own week when the year is changed", () => {
+    inWeek(new Date(2026, 8, 16, 12));
+    state.lessons = [...WEEK, SPRING];
+    const view = render(<GapsPage />);
+    choose("2027-01-20");
+    years.year = { ...THIS_YEAR, id: "y-2", startDate: "2027-08-16", endDate: "2028-06-09" };
+    view.rerender(<GapsPage />);
+    expect(screen.getByLabelText("gaps.week.label")).toHaveValue("2027-08-16");
+    // And back: the day picked before the change is not kept for later.
+    years.year = THIS_YEAR;
+    view.rerender(<GapsPage />);
+    expect(screen.getByLabelText("gaps.week.label")).toHaveValue("2026-09-16");
   });
 
   it("draws no choice where no lesson has a date", () => {

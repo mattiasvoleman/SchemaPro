@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { dateOfWeekday, lessonsOfWeek, mondayOf, runsOn, startWeek } from "./week-choice";
+import { dateOfWeekday, inYear, lessonsOfWeek, mondayOf, runsOn, startWeek } from "./week-choice";
 
 const YEAR = { startDate: "2026-08-15", endDate: "2027-06-11" };
 
@@ -19,6 +19,12 @@ describe("week-choice", () => {
     expect(startWeek(YEAR, "2026-08-14")).toBe("2026-08-17");
     expect(startWeek(YEAR, "2027-06-12")).toBe("2026-08-17");
     expect(startWeek({ startDate: "2026-08-17T00:00:00.000Z", endDate: "2027-06-11T00:00:00.000Z" }, "2026-01-01")).toBe("2026-08-17");
+  });
+
+  it("knows a day of the year from another, also one of a year of six figures", () => {
+    expect(["2026-08-15", "2027-06-11"].map((day) => inYear(day, YEAR))).toEqual([true, true]);
+    // 202608-01-01 sorts between the two as text.
+    expect(["2026-08-14", "2027-06-12", "0002-01-13", "202608-01-01"].map((day) => inYear(day, YEAR))).toEqual([false, false, false, false]);
   });
 
   it("holds both ends of a lesson's dates, and an open end", () => {

@@ -24,9 +24,13 @@ export function dateOfWeekday(monday: string, day: number): string {
   return localDay(date);
 }
 
+/** Whether a written date is a day of the läsår. A date field lets through any year, also one of five or six figures, which compares wrong as text. */
+export const inYear = (day: string, year: { startDate: string; endDate: string }): boolean =>
+  /^\d{4}-/.test(day) && day >= year.startDate.slice(0, 10) && day <= year.endDate.slice(0, 10);
+
 /** Today where the year holds it; else the first whole week of the year, since a year may start on a Saturday. */
 export function startWeek(year: { startDate: string; endDate: string }, today: string): string {
-  if (today >= year.startDate.slice(0, 10) && today <= year.endDate.slice(0, 10)) return today;
+  if (inYear(today, year)) return today;
   const first = parsedDay(year.startDate.slice(0, 10));
   const monday = startOfIsoWeek(first);
   if (monday < first) monday.setDate(monday.getDate() + 7);

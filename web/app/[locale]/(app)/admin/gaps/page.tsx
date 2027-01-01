@@ -95,7 +95,7 @@ import {
   type IdleGap,
   type ScheduleData,
 } from "@/lib/gaps";
-import { lessonsOfWeek, localDay, mondayOf, parsedDay, startWeek } from "@/lib/week-choice";
+import { inYear, lessonsOfWeek, localDay, mondayOf, parsedDay, startWeek } from "@/lib/week-choice";
 import { IDLE_MINIMUM_MINUTES, pupilMinutesOf } from "@/lib/candidates/idle";
 import { usePlanningYear } from "@/lib/planning-year";
 import { isProjectable, withProjectedHomes } from "@/lib/projected-rosters";
@@ -355,6 +355,11 @@ export default function GapsPage() {
   const planning = usePlanningYear();
   const year = planning.year;
   const [planningShown, setPlanningShown] = useState(false);
+  // The button that opens the part goes with the click: the focus goes to the part, and only then.
+  const planningPart = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (planningShown) planningPart.current?.focus();
+  }, [planningShown]);
   // For the state ladder only: usePlanningYear reads the same cached query.
   const years = useAcademicYears();
   const { data: lessons, isLoading, isError: lessonsFailed } = useMasterLessons(year?.id ?? null);
@@ -529,9 +534,17 @@ export default function GapsPage() {
    */
   const dated = useMemo(() => placements.some((placement) => placement.startDate || placement.endDate), [placements]);
   const [pickedDay, setPickedDay] = useState<string | null>(null);
+  // A day picked in one läsår is not a day of the next: the other year starts at a week of its own.
+  const [pickedFor, setPickedFor] = useState(year?.id);
+  if (pickedFor !== year?.id) {
+    setPickedFor(year?.id);
+    setPickedDay(null);
+  }
   const weekDay = pickedDay ?? (dated && year ? startWeek(year, localDay(new Date())) : null);
   const monday = weekDay ? mondayOf(weekDay) : null;
   const weekNumber = monday ? isoWeek(parsedDay(monday)) : 0;
+  // The field keeps what is written. A day that is not of the year has no week to count, and an empty count must not read as no håltimmar.
+  const weekOutside = Boolean(dated && year && weekDay && !inYear(weekDay, year));
   const weekData: ScheduleData = useMemo(
     () => (dated && monday ? { ...scheduleData, placements: lessonsOfWeek(placements, monday) } : scheduleData),
     [dated, monday, placements, scheduleData],
@@ -615,7 +628,7 @@ export default function GapsPage() {
   } | null>(null);
 
   const freeWindows = useMemo(() => {
-    if (!freeQuery) return null;
+    if (!freeQuery || (freeQuery.oneWeek && weekOutside)) return null;
     return findFreeWindows({
       ...(freeQuery.oneWeek ? weekData : scheduleData),
       studentGroupIds: freeQuery.groupIds,
@@ -626,7 +639,7 @@ export default function GapsPage() {
       dayStartMinutes: daySpan.start,
       dayEndMinutes: daySpan.end,
     });
-  }, [freeQuery, scheduleData, weekData, searchDays, daySpan]);
+  }, [freeQuery, weekOutside, scheduleData, weekData, searchDays, daySpan]);
 
   const freeWho = freeQuery
     ? [...freeQuery.groupIds, ...freeQuery.teacherIds, ...freeQuery.roomIds]
@@ -698,15 +711,17 @@ export default function GapsPage() {
   // render: the whole school at once measures ~50ms.
   const gapReports = useMemo(
     () =>
-      findIdleGaps({
-        ...weekData,
-        studentGroupIds: classIds,
-        teacherIds: teacherOptions.map((option) => option.id),
-        lunch: lunchSettings ?? null,
-        minimumMinutes: Number(gapMinimum),
-        groups: yearGroups,
-      }),
-    [weekData, classIds, teacherOptions, lunchSettings, gapMinimum, yearGroups],
+      weekOutside
+        ? []
+        : findIdleGaps({
+            ...weekData,
+            studentGroupIds: classIds,
+            teacherIds: teacherOptions.map((option) => option.id),
+            lunch: lunchSettings ?? null,
+            minimumMinutes: Number(gapMinimum),
+            groups: yearGroups,
+          }),
+    [weekOutside, weekData, classIds, teacherOptions, lunchSettings, gapMinimum, yearGroups],
   );
 
   /*
@@ -767,7 +782,7 @@ export default function GapsPage() {
   const [whoInvalid, setWhoInvalid] = useState(false);
 
   const whoResult = useMemo(() => {
-    if (!whoQuery) return null;
+    if (!whoQuery || (whoQuery.oneWeek && weekOutside)) return null;
     return whoIsFree({
       ...(whoQuery.oneWeek ? weekData : scheduleData),
       dayOfWeek: whoQuery.dayOfWeek,
@@ -778,7 +793,7 @@ export default function GapsPage() {
       teacherIds: teacherOptions.map((option) => option.id),
       roomIds: roomOptions.map((option) => option.id),
     });
-  }, [whoQuery, scheduleData, weekData, groupOptions, teacherOptions, roomOptions]);
+  }, [whoQuery, weekOutside, scheduleData, weekData, groupOptions, teacherOptions, roomOptions]);
 
   const submitWho = (event: React.FormEvent) => {
     event.preventDefault();
@@ -1007,7 +1022,7 @@ export default function GapsPage() {
               />
             </FilterField>
           </FilterBar>
-          <p className={cn("text-sm", PROSE)}>{t("week.hint", { week: weekNumber })}</p>
+          <p className={cn("text-sm", PROSE)}>{weekOutside ? t("planning.outsideYear") : t("week.hint", { week: weekNumber })}</p>
         </div>
       ) : null}
 
@@ -1088,7 +1103,9 @@ export default function GapsPage() {
           screen readers — only a change inside an existing one is.
         */}
         <p role="status" aria-live="polite" aria-atomic="true" className="text-sm font-medium text-foreground">
-          {freeEmptySelection
+          {freeQuery?.oneWeek && weekOutside
+            ? t("planning.outsideYear")
+            : freeEmptySelection
             ? t("freeNobody")
             : freeWindows === null
               ? ""
@@ -1186,7 +1203,7 @@ export default function GapsPage() {
           {pupilBuffers !== undefined && pupilBuffers.size > 0 && <p>{t("idlePupilTime")}</p>}
           <p>{t("lengthLegend")}</p>
           {/* The generator's number, and whether Generera is held to it. */}
-          <p data-testid="generator-pupil-minutes">
+          <p data-testid="generator-pupil-minutes" hidden={weekOutside}>
             {t("generatorFigure", {
               minutes: generatorMinutes,
               perPupil: classPupils > 0 ? Math.round((generatorMinutes / classPupils) * 10) / 10 : 0,
@@ -1253,7 +1270,9 @@ export default function GapsPage() {
           with four reports is not told it is seeing all four.
         */}
         <p role="status" aria-live="polite" aria-atomic="true" className="text-sm font-medium text-foreground">
-          {visibleReports.length === 0
+          {weekOutside
+            ? t("planning.outsideYear")
+            : visibleReports.length === 0
             ? t("idleNone", { minutes: duration(t, Number(gapMinimum)) })
             : visibleReports.length > IDLE_PAGE_SIZE
               ? `${t("idleCount", { count: visibleReports.length })} ${
@@ -1413,7 +1432,9 @@ export default function GapsPage() {
         </form>
 
         <p role="status" aria-live="polite" aria-atomic="true" className="text-sm font-medium text-foreground">
-          {whoInvalid
+          {whoQuery?.oneWeek && weekOutside
+            ? t("planning.outsideYear")
+            : whoInvalid
             ? t("whoInvalid")
             : whoResult === null || whoQuery === null
               ? ""
@@ -1462,9 +1483,11 @@ export default function GapsPage() {
       {year ? (
         <SectionCard id="gaps-planning" title={t("planning.title")} icon={NotebookPen} description={t("planning.hint")} descriptionClassName={PROSE}>
           {planningShown ? (
-            <Suspense fallback={<p className={cn("text-sm", PROSE)} aria-busy="true">{t("planning.reading")}</p>}>
-              <PlanningTime year={year} lessons={lessons ?? []} constraints={constraints ?? []} lunch={lunchWindow} teachers={teacherOptions} day={weekDay ?? undefined} onDay={setPickedDay} />
-            </Suspense>
+            <div ref={planningPart} tabIndex={-1}>
+              <Suspense fallback={<p className={cn("text-sm", PROSE)} aria-busy="true">{t("planning.reading")}</p>}>
+                <PlanningTime key={year.id} year={year} lessons={lessons ?? []} constraints={constraints ?? []} lunch={lunchWindow} teachers={teacherOptions} day={weekDay ?? undefined} onDay={setPickedDay} />
+              </Suspense>
+            </div>
           ) : (
             <Button type="button" variant="outline" className={CONTROL} onClick={() => setPlanningShown(true)}>
               {t("planning.show")}
