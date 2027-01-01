@@ -234,8 +234,9 @@ async function main(): Promise<void> {
   /** What a pupil sees of the lesson, as the pupil: through row security. */
   const seenBy = (pupil: AuthenticatedUser, s: School) =>
     api.withRls(pupil, (tx) => tx.calendarLesson.count({ where: { masterLessonId: s.wednesday } }));
+  /** The families' notices: the lesson's teachers are told of the change too (teacher-notices.ts), and counted by `taughtNoticesOf`. */
   const noticesOf = async (s: School) => {
-    const rows = await owner.notification.findMany({ where: { schoolId: s.schoolId, type: 'SCHEDULE_CHANGED' }, select: { userId: true } });
+    const rows = await owner.notification.findMany({ where: { schoolId: s.schoolId, type: 'SCHEDULE_CHANGED', user: { role: { not: 'TEACHER' } } }, select: { userId: true } });
     return rows.map((row) => row.userId).sort();
   };
 
@@ -446,6 +447,7 @@ async function main(): Promise<void> {
         // 7B goes and 7C comes. The pupil of 7B is named on the lesson, so stays; the pupil of 7A stays: all three are told, once.
         await svc.masters.update(s.wednesday, { extraGroupIds: [s.c.groupId] }, s.admin);
         assert.deepEqual(await noticesOf(s), [s.a.pupilId, s.b.pupilId, s.c.pupilId].sort(), 'the sum of the lesson\'s people before and after (before: only the one who came)');
+        assert.equal(await owner.notification.count({ where: { schoolId: s.schoolId, type: 'SCHEDULE_CHANGED', user: { role: 'TEACHER' } } }), 1, 'and the lesson\'s teacher, once');
 
         // Nobody else but the lesson's own class: the pupil of 7C goes, and the named pupil of 7B.
         await svc.masters.update(s.wednesday, { extraGroupIds: [], studentIds: [] }, s.admin);

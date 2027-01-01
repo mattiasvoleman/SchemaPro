@@ -144,22 +144,22 @@ const LESSONS: readonly NotificationKind[] = [
 export const TYPES_BY_ROLE: Record<ChoosingRole, readonly NotificationKind[]> = {
   GUARDIAN: [...LESSONS, 'LESSON_PUPIL_MOVED', 'LEAVE_DECIDED', 'ABSENCE_UNREPORTED', 'ABSENCE_WATCH_DIGEST', 'CRISIS_GUARDIAN_AFTER', 'ACK_REQUESTED', 'ACK_REMINDER', 'LEAVE_CONSENT_REQUESTED', 'LEAVE_CONSENT_REMINDER', 'LEAVE_CONSENT_REFUSED', 'COMING_DIGEST'],
   STUDENT: [...LESSONS, 'LEAVE_DECIDED', 'COMING_DIGEST'],
-  TEACHER: [...STAFF, 'LESSON_PUPIL_MOVED', 'LEAVE_REQUESTED', 'ABSENCE_WATCH_DIGEST', 'COVER_REQUESTED', 'COVER_REQUEST_CLOSED', 'LESSON_REPORT_REMINDER'],
+  TEACHER: [...STAFF, 'SCHEDULE_CHANGED', 'LESSON_PUPIL_MOVED', 'LEAVE_REQUESTED', 'ABSENCE_WATCH_DIGEST', 'COVER_REQUESTED', 'COVER_REQUEST_CLOSED', 'LESSON_REPORT_REMINDER'],
   SCHOOL_ADMIN: [...STAFF, 'ABSENCE_WATCH_DIGEST', 'COVER_REQUEST_ACCEPTED', 'COVER_REQUEST_CLOSED', 'REPORTING_RATE_DIGEST', 'EXTERNAL_BOOKING_CLASH', 'TEACHER_ABSENCE_REPORTED'],
 };
 
 /**
- * What an administrator who teaches (Users.teaches) is told besides what an administrator is: the teacher's three
+ * What an administrator who teaches (Users.teaches) is told besides what an administrator is: the teacher's four
  * notices for what the person now is, a mentor (LEAVE_REQUESTED), the one a lesson's register is owed to
- * (LESSON_REPORT_REMINDER) and the lesson's teacher (LESSON_PUPIL_MOVED). The database writes each of them for a
- * person it counts as one (app.leave_mentors, app.reporting_lessons, the lesson's teachers), so the switch must be
- * offered, or a notice the person gets is one they cannot turn off. Not COVER_REQUESTED: a teaching administrator is
+ * (LESSON_REPORT_REMINDER) and the lesson's teacher (LESSON_PUPIL_MOVED, SCHEDULE_CHANGED). Each of them is written for a person
+ * counted as one (app.leave_mentors, app.reporting_lessons, the lesson's teachers), so the switch must be offered, or
+ * a notice the person gets is one they cannot turn off. Not COVER_REQUESTED: a teaching administrator is
  * never asked to cover a colleague (SP409).
  */
-const TEACHING_ADMINISTRATOR_TYPES: readonly NotificationKind[] = ['LESSON_PUPIL_MOVED', 'LEAVE_REQUESTED', 'LESSON_REPORT_REMINDER'];
+const TEACHING_ADMINISTRATOR_TYPES: readonly NotificationKind[] = ['SCHEDULE_CHANGED', 'LESSON_PUPIL_MOVED', 'LEAVE_REQUESTED', 'LESSON_REPORT_REMINDER'];
 const TYPES_FOR_A_TEACHING_ADMINISTRATOR: readonly NotificationKind[] = [...TYPES_BY_ROLE.SCHOOL_ADMIN, ...TEACHING_ADMINISTRATOR_TYPES];
 
-/** The types a person may choose among: their role's, and for an administrator who teaches the teacher's three besides. */
+/** The types a person may choose among: their role's, and for an administrator who teaches the teacher's four besides. */
 export function typesFor(role: ChoosingRole, teaches: boolean | undefined): readonly NotificationKind[] {
   return role === 'SCHOOL_ADMIN' && teaches === true ? TYPES_FOR_A_TEACHING_ADMINISTRATOR : TYPES_BY_ROLE[role];
 }
