@@ -499,6 +499,7 @@ async function main(): Promise<void> {
           select: { id: true, startsAt: true, endsAt: true, teachers: { select: { teacherId: true, role: true } } },
         });
       // Stale decisions: a vikarie put in who is then away, with their confirmation and now and then a second decision of theirs.
+      // Each is dated before this run, as in production: the write stamps with the computer's clock, and Ångra is refused on a decision older than another on the lesson.
       for (const lesson of r.some((await rows()).filter((l) => l.teachers.some((t) => absences.has(t.teacherId))), r.int(0, 3))) {
         const absent = lesson.teachers.find((t) => absences.has(t.teacherId));
         if (!absent) continue;
@@ -507,7 +508,7 @@ async function main(): Promise<void> {
         await owner.calendarLessonTeacher.deleteMany({ where: { calendarLessonId: lesson.id, teacherId: absent.teacherId } });
         await owner.calendarLessonTeacher.create({ data: { schoolId: S, calendarLessonId: lesson.id, teacherId: vikarie, role: 'SUBSTITUTE' } });
         await owner.teacherAbsenceCover.create({
-          data: { schoolId: S, absenceId: absences.get(absent.teacherId)!, calendarLessonId: lesson.id, absentTeacherId: absent.teacherId, decision: 'SUBSTITUTE', removedTeachers: [{ teacherId: absent.teacherId, role: absent.role }], substituteId: vikarie, decidedByUserId: other.id, decidedAt: new Date('2096-11-01T10:00:00Z') },
+          data: { schoolId: S, absenceId: absences.get(absent.teacherId)!, calendarLessonId: lesson.id, absentTeacherId: absent.teacherId, decision: 'SUBSTITUTE', removedTeachers: [{ teacherId: absent.teacherId, role: absent.role }], substituteId: vikarie, decidedByUserId: other.id, decidedAt: new Date('2026-11-01T10:00:00Z') },
         });
         if (r.chance(0.5)) await owner.coverConfirmation.create({ data: { schoolId: S, absenceId: absences.get(absent.teacherId)!, calendarLessonId: lesson.id, userId: vikarie } }).catch(() => undefined);
         await away(vikarie, at(1), at(23));
