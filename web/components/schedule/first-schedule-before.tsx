@@ -36,7 +36,7 @@ const PAGE_OF: Readonly<Record<string, { href: string; nav: string }>> = {
   TEACHING_GROUPS_WITHOUT_MEMBERS: { href: "/admin/groups", nav: "groups" },
 };
 
-export function FirstScheduleBefore({ yearId }: { yearId: string }) {
+export function FirstScheduleBefore({ yearId, writable }: { yearId: string; writable: boolean }) {
   const t = useTranslations("firstSchedule.before");
   const tNav = useTranslations("nav");
   const intake = useIntake();
@@ -119,7 +119,7 @@ export function FirstScheduleBefore({ yearId }: { yearId: string }) {
         </details>
       ) : null}
       {otherYear ? <p className="text-xs text-muted-foreground">{t("otherYear")}</p> : null}
-      {failed ? <p className="text-xs text-muted-foreground">{t("failed")}</p> : null}
+      {failed ? <p className="text-xs text-muted-foreground">{writable ? `${t("failed")} ${t("failedStart")}` : t("failed")}</p> : null}
       <p className="text-xs text-muted-foreground">
         <Link href="/admin/intake" className="underline underline-offset-2">
           {t("intake")}

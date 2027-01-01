@@ -14471,7 +14471,7 @@
         "NO_ROOMS": "No rooms have been added, so the lessons are placed without a room.",
         "ROOM_TYPE_WITHOUT_ROOM": "{count, plural, one {# subject needs} other {# subjects need}} a room type that no room has. Those lessons are placed without a room.",
         "NO_FRAME_TIMES": "No frame times have been added. Lessons can then be placed Monday to Friday between 07.00 and 18.00.",
-        "FRAME_TIMES_MISSING": "{count, plural, one {One year with classes has no frame time and is} other {# years with classes have no frame time and are}} not bound to any hours.",
+        "FRAME_TIMES_MISSING": "{count, plural, one {One year with classes has no frame time. It is} other {# years with classes have no frame time. They are}} placed within the hours the school's other frame times span.",
         "LUNCH_OFF": "Lunch is off, so no time is kept free for the classes' lunch.",
         "CLASSES_WITHOUT_POSTS": "{count, plural, one {# class is reached by no curriculum entry and gets} other {# classes are reached by no curriculum entry and get}} no lessons.",
         "CLASSES_WITHOUT_GRADE": "{count, plural, one {# class has no year group and is} other {# classes have no year group and are}} not bound by frame times or breaks.",
@@ -14483,7 +14483,8 @@
       "untaughtRefuse": "The school's choice Generation without teachers: Refuse applies to the Generate schedule button, not to this run.",
       "lowersSummary": "{count, plural, one {# thing can make the result worse} other {# things can make the result worse}}",
       "otherYear": "This is not the active school year. Only the lessons, the rooms and lunch are checked here.",
-      "failed": "Not everything could be checked just now. You can start anyway.",
+      "failed": "Not everything could be checked just now.",
+      "failedStart": "You can start anyway.",
       "intake": "Everything that is missing is listed in What came in"
     },
     "next": {

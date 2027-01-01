@@ -36,12 +36,12 @@ const tray = (bricks: object[] = [brick()]) => ({ bricks, groups: [], tally: { l
 let intakeAnswer: () => unknown;
 let trayAnswer: () => unknown;
 
-function mount(locale: "sv" | "en" = "sv", yearId = "y1") {
+function mount(locale: "sv" | "en" = "sv", yearId = "y1", writable = true) {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false, refetchOnWindowFocus: false } } });
   return render(
     <QueryClientProvider client={client}>
       <NextIntlClientProvider locale={locale} messages={locale === "sv" ? sv : en}>
-        <FirstScheduleBefore yearId={yearId} />
+        <FirstScheduleBefore yearId={yearId} writable={writable} />
       </NextIntlClientProvider>
     </QueryClientProvider>,
   );
@@ -133,7 +133,8 @@ describe("FirstScheduleBefore", () => {
     cleanup();
     intakeAnswer = () => intake({ FRAME_TIMES_MISSING: 3 }, { frameTimes: 2 });
     mount();
-    expect((await screen.findByTestId("first-schedule-before")).textContent).toContain("3 årskurser med klasser saknar ramtid");
+    // A year with no ramtid of its own is asked about within what the other ramtider span (src/board-fill/fill-plan.ts, windowOfFrames), and the sentence says so.
+    expect((await screen.findByTestId("first-schedule-before")).textContent).toContain("3 årskurser med klasser saknar ramtid. De läggs inom de tider som skolans övriga ramtider spänner över.");
   });
 
   it.each([["y0"], [null]])("says of a year that is not the one Vad kom in read only the lessons, the rooms and lunch, and that the rest is not checked (intake's year %s)", async (yearId) => {
@@ -154,7 +155,14 @@ describe("FirstScheduleBefore", () => {
   ])("says on one line that not everything could be checked when %s cannot be read", async (_what, broken) => {
     broken();
     mount();
+    expect(await screen.findByText(`${sv.firstSchedule.before.failed} ${sv.firstSchedule.before.failedStart}`)).toBeInTheDocument();
+  });
+
+  it("does not tell a reader, who has no button, that they can start all the same", async () => {
+    trayAnswer = () => Promise.reject(new Error("no"));
+    mount("sv", "y1", false);
     expect(await screen.findByText(sv.firstSchedule.before.failed)).toBeInTheDocument();
+    expect(panel()!.textContent).not.toContain(sv.firstSchedule.before.failedStart);
   });
 
   it("reads both again when the window is looked at again, so that a gap mended in another tab goes", async () => {

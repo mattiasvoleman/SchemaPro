@@ -610,6 +610,37 @@ describe("FirstSchedulePanel: what comes next for what was left (G1)", () => {
     await waitFor(() => expect(post).toHaveBeenCalledWith("/api/v1/first-schedule", { academicYearId: "y1", mayMoveStanding: true }));
   });
 
+  const box = () => screen.getByRole("checkbox", { name: "Får även flytta lektioner som redan låg" });
+
+  it.each([
+    ["prepared from a row", () => fireEvent.click(screen.getByRole("button", { name: "Förbered en ny körning med krysset" }))],
+    [
+      "ticked by hand",
+      () => {
+        fireEvent.click(screen.getByRole("button", { name: "Ny körning" }));
+        fireEvent.click(box());
+      },
+    ],
+  ])("drops the tick %s when the form is left by Tillbaka: the next form opens without it", async (_how, tick) => {
+    await ended("STANDING_IN_THE_WAY");
+    tick();
+    expect(box()).toBeChecked();
+    fireEvent.click(screen.getByRole("button", { name: "Tillbaka" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Ny körning" }));
+    expect(box()).not.toBeChecked();
+    expect(post).not.toHaveBeenCalled();
+  });
+
+  it("drops the tick once the prepared run has begun: a later form opens without it", async () => {
+    await ended("STANDING_IN_THE_WAY");
+    fireEvent.click(screen.getByRole("button", { name: "Förbered en ny körning med krysset" }));
+    get.mockImplementation(answers(run({ id: "run-2" })));
+    fireEvent.click(screen.getByRole("button", { name: "Starta" }));
+    await waitFor(() => expect(post).toHaveBeenCalledWith("/api/v1/first-schedule", { academicYearId: "y1", mayMoveStanding: true }));
+    fireEvent.click(await screen.findByRole("button", { name: "Ny körning" }));
+    expect(box()).not.toBeChecked();
+  });
+
   it("opens the brick of the row, read when it is pressed", async () => {
     const { props, invalidate } = await ended("NO_FREE_START");
     // Laid by someone else or not, the tray is asked now and not when the run ended.

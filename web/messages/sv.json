@@ -14471,7 +14471,7 @@
         "NO_ROOMS": "Inga salar är inlagda, så lektionerna läggs utan sal.",
         "ROOM_TYPE_WITHOUT_ROOM": "{count, plural, one {# ämne kräver} other {# ämnen kräver}} en salstyp som ingen sal har. De lektionerna läggs utan sal.",
         "NO_FRAME_TIMES": "Inga ramtider är inlagda. Lektioner kan då läggas måndag till fredag mellan 07.00 och 18.00.",
-        "FRAME_TIMES_MISSING": "{count, plural, one {En årskurs med klasser saknar} other {# årskurser med klasser saknar}} ramtid och binds inte till några tider.",
+        "FRAME_TIMES_MISSING": "{count, plural, one {En årskurs med klasser saknar ramtid. Den läggs} other {# årskurser med klasser saknar ramtid. De läggs}} inom de tider som skolans övriga ramtider spänner över.",
         "LUNCH_OFF": "Lunchen är av, så ingen tid hålls fri för klassernas lunch.",
         "CLASSES_WITHOUT_POSTS": "{count, plural, one {# klass nås av ingen timplanspost och får} other {# klasser nås av ingen timplanspost och får}} inga lektioner.",
         "CLASSES_WITHOUT_GRADE": "{count, plural, one {# klass saknar årskurs och binds} other {# klasser saknar årskurs och binds}} inte av ramtider och raster.",
@@ -14483,7 +14483,8 @@
       "untaughtRefuse": "Skolans val Generering utan lärare: Vägra gäller knappen Generera schema, inte den här körningen.",
       "lowersSummary": "{count, plural, one {# sak kan ge ett sämre resultat} other {# saker kan ge ett sämre resultat}}",
       "otherYear": "Läsåret är inte det aktiva. Här kontrolleras bara lektionerna, salarna och lunchen.",
-      "failed": "Allt kunde inte kontrolleras just nu. Du kan starta ändå.",
+      "failed": "Allt kunde inte kontrolleras just nu.",
+      "failedStart": "Du kan starta ändå.",
       "intake": "Allt som saknas står i Vad kom in"
     },
     "next": {

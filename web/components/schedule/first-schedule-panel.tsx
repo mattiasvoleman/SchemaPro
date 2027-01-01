@@ -1,6 +1,6 @@
 "use client";
 
-import { useRef, useState, type ReactNode } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { useLocale, useTranslations } from "next-intl";
 import { X } from "lucide-react";
@@ -168,6 +168,12 @@ function Body({
   const queryClient = useQueryClient();
   const handWork = useHandWorkAsk();
   const [mayMove, setMayMove] = useState(false);
+  // The tick is the form's that is on the screen: once the form is left, by Tillbaka, by a start or by a run begun elsewhere, the next one opens without it,
+  // so that a run is never let move what stood by a box the person has not seen ticked.
+  const formShown = run === null || run.undoneAt !== null || startOver;
+  useEffect(() => {
+    if (!formShown) setMayMove(false);
+  }, [formShown]);
   const [confirming, setConfirming] = useState(false);
 
   const readAgain = () => queryClient.invalidateQueries({ queryKey: firstScheduleKey(yearId) });
@@ -322,7 +328,7 @@ function StartForm({ yearId, mayMove, onMayMove, onStart, onBack, busy, writable
       <p className="max-w-prose text-sm text-muted-foreground">{t("introUndo")}</p>
       <p className="max-w-prose text-sm text-muted-foreground">{t("duration")}</p>
       <p className="max-w-prose text-sm text-muted-foreground">{t("busyNote")}</p>
-      <FirstScheduleBefore yearId={yearId} />
+      <FirstScheduleBefore yearId={yearId} writable={writable} />
       {writable ? (
         <div data-writes="SCHEMALAGGNING" className="space-y-2">
           <label className="flex min-h-11 items-start gap-2 text-sm sm:min-h-0">
