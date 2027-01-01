@@ -12206,6 +12206,7 @@
     "split": "Split into days",
     "cancel": "Cancel",
     "back": "Back to the text",
+    "found": "{count, plural, one {# day found} other {# days found}}. Nothing is saved yet.",
     "nothingFound": "No days found. Begin each day with a weekday or a date.",
     "unplacedTitle": "Lines that did not fall on a day are not saved",
     "include": "Save {day}",

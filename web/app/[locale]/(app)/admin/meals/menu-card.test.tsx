@@ -1,5 +1,5 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { configure, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { act, configure, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { NextIntlClientProvider } from "next-intl";
 import { toast } from "sonner";
@@ -14,8 +14,8 @@ import { MenuCard } from "./menu-card";
  *
  * What this guards: the week opens on the next with school; only what was changed is sent, with what the page had
  * read; a pasted text is shown split by day before anything is saved, with what it replaces, what has no school
- * and what disagrees with itself left unticked; nothing typed is lost to a refused save; and whoever may not
- * write the menu reads it.
+ * and what disagrees with itself left unticked; nothing typed is lost to a refused save; focus follows what a
+ * press opens and no button that goes away or is blocked drops it; and whoever may not write the menu reads it.
  */
 
 const api = vi.hoisted(() => ({ get: vi.fn(), put: vi.fn() }));
@@ -53,6 +53,17 @@ function renderCard(locale: "sv" | "en" = "sv") {
 const box = (name: string) => screen.findByRole("textbox", { name });
 const save = () => screen.getByRole("button", { name: "Spara" });
 const sent = () => api.put.mock.calls.at(-1)![1] as { days: unknown[] };
+const blocked = () => expect(save()).toHaveAttribute("aria-disabled", "true");
+const button = (name: string) => screen.getByRole("button", { name });
+
+/** Opens the paste box, fills it and asks for the split. */
+async function paste(text: string) {
+  const user = userEvent.setup();
+  await user.click(await screen.findByRole("button", { name: "Klistra in en matsedel" }));
+  fireEvent.change(screen.getByRole("textbox", { name: "Matsedeln" }), { target: { value: text } });
+  await user.click(button("Dela upp per dag"));
+  return user;
+}
 
 beforeEach(() => {
   // Friday 8 January 2027: the next week with school begins on the 11th.
@@ -85,7 +96,7 @@ describe("the week's fields", () => {
     expect(await box("Tisdag 12 januari")).toHaveValue("Soppa");
     expect(screen.getByText("Vecka 2 · 11 januari–15 januari")).toBeInTheDocument();
     expect(screen.getByText("Skriv bara rätterna. Inga namn och inget om någons kost.")).toBeInTheDocument();
-    expect(save()).toBeDisabled();
+    blocked();
 
     await user.type(await box("Måndag 11 januari"), "Fisk{Enter}{Enter}Ris ");
     await user.clear(await box("Tisdag 12 januari"));
@@ -97,7 +108,7 @@ describe("the week's fields", () => {
       { date: "2027-01-12", text: null, previous: "Soppa" },
     ]);
     await waitFor(() => expect(toast.success).toHaveBeenCalledWith("Matsedeln sparades."));
-    await waitFor(() => expect(save()).toBeDisabled());
+    await waitFor(() => blocked());
   });
 
   it("passes over a week of lov", async () => {
@@ -124,7 +135,9 @@ describe("the week's fields", () => {
     renderCard();
     fireEvent.change(await box("Måndag 11 januari"), { target: { value: "a\n".repeat(13) } });
     expect(screen.getByText("Högst 12 rader.")).toBeInTheDocument();
-    expect(save()).toBeDisabled();
+    blocked();
+    fireEvent.click(save());
+    expect(api.put).not.toHaveBeenCalled();
   });
 
   it("is read, not written, by a läsare", async () => {
@@ -145,14 +158,6 @@ describe("the week's fields", () => {
 });
 
 describe("a pasted menu", () => {
-  const paste = async (text: string) => {
-    const user = userEvent.setup();
-    await user.click(await screen.findByRole("button", { name: "Klistra in en matsedel" }));
-    fireEvent.change(screen.getByRole("textbox", { name: "Matsedeln" }), { target: { value: text } });
-    await user.click(screen.getByRole("button", { name: "Dela upp per dag" }));
-    return user;
-  };
-
   it("is shown split by day before anything is saved, and saves the ticked days", async () => {
     stored.set("2027-01-11", "Gammal rätt");
     school.breaks = [{ startDate: "2027-01-13", endDate: "2027-01-13", minGradeLevel: null, maxGradeLevel: null }];
@@ -205,5 +210,92 @@ describe("a pasted menu", () => {
     fireEvent.change(screen.getByRole("textbox", { name: "The menu" }), { target: { value: "Tuesday 14/1: Soup" } });
     await user.click(screen.getByRole("button", { name: "Split into days" }));
     expect(await screen.findByText("It says Tuesday, but January 14 is a Thursday.")).toBeInTheDocument();
+  });
+});
+
+describe("where focus goes", () => {
+  const found = (name: string) => screen.findByRole("heading", { name });
+
+  it("Klistra in en matsedel: to the box it opens", async () => {
+    const user = userEvent.setup();
+    renderCard();
+    await user.click(await screen.findByRole("button", { name: "Klistra in en matsedel" }));
+    expect(screen.getByRole("textbox", { name: "Matsedeln" })).toHaveFocus();
+  });
+
+  it("Dela upp per dag: to the preview's heading, which says how many days were found", async () => {
+    renderCard();
+    await paste("Måndag: Fisk\nTisdag: Soppa");
+    expect(await found("2 dagar hittades. Inget är sparat än.")).toHaveFocus();
+  });
+
+  it("Dela upp per dag that finds nothing: stays on the button, and the reason is announced", async () => {
+    renderCard();
+    await paste("Fisk och potatis");
+    expect(await screen.findByRole("alert")).toHaveTextContent("Hittade inga dagar.");
+    expect(button("Dela upp per dag")).toHaveFocus();
+  });
+
+  it("Tillbaka till texten: to the box", async () => {
+    renderCard();
+    const user = await paste("Måndag: Fisk");
+    await found("1 dag hittades. Inget är sparat än.");
+    await user.click(button("Tillbaka till texten"));
+    expect(screen.getByRole("textbox", { name: "Matsedeln" })).toHaveFocus();
+  });
+
+  it("Avbryt: to the button that opens the box", async () => {
+    const user = userEvent.setup();
+    renderCard();
+    await user.click(await screen.findByRole("button", { name: "Klistra in en matsedel" }));
+    await user.click(button("Avbryt"));
+    expect(button("Klistra in en matsedel")).toHaveFocus();
+  });
+
+  it("Avbryt while the days are being read: opens nothing when they arrive", async () => {
+    renderCard();
+    await box("Måndag 11 januari");
+    let answer: (value: { days: never[] }) => void = () => {};
+    api.get.mockImplementationOnce(() => new Promise((resolve) => (answer = resolve)));
+    const user = await paste("Måndag: Fisk");
+    await user.click(button("Avbryt"));
+    await act(async () => answer({ days: [] }));
+    expect(screen.queryByRole("checkbox")).not.toBeInTheDocument();
+    expect(button("Klistra in en matsedel")).toHaveFocus();
+  });
+
+  it("Spara from the preview: stays on Spara, which stays when the preview goes", async () => {
+    renderCard();
+    const user = await paste("Måndag: Fisk");
+    await found("1 dag hittades. Inget är sparat än.");
+    await user.click(save());
+    await waitFor(() => expect(screen.queryByRole("checkbox")).not.toBeInTheDocument());
+    expect(save()).toHaveFocus();
+  });
+
+  it("Spara in the week: stays on Spara when there is nothing left to send", async () => {
+    const user = userEvent.setup();
+    renderCard();
+    await user.type(await box("Måndag 11 januari"), "Fisk");
+    await user.click(save());
+    await waitFor(() => expect(toast.success).toHaveBeenCalled());
+    blocked();
+    expect(save()).toHaveFocus();
+  });
+
+  it("the week arrows keep focus, and stand still over a preview", async () => {
+    const user = userEvent.setup();
+    renderCard();
+    await box("Måndag 11 januari");
+    await user.click(button("Nästa vecka"));
+    expect(await box("Måndag 18 januari")).toBeInTheDocument();
+    expect(button("Nästa vecka")).toHaveFocus();
+
+    await paste("Måndag: Fisk");
+    await found("1 dag hittades. Inget är sparat än.");
+    await user.click(button("Nästa vecka"));
+    expect(button("Nästa vecka")).toHaveAttribute("aria-disabled", "true");
+    expect(button("Nästa vecka")).toHaveFocus();
+    expect(screen.getByText("Vecka 3 · 18 januari–22 januari")).toBeInTheDocument();
   });
 });

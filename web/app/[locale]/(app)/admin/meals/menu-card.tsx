@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useLocale, useTranslations } from "next-intl";
 import { ChevronLeft, ChevronRight, ClipboardPaste } from "lucide-react";
 import { toast } from "sonner";
@@ -34,6 +34,9 @@ interface PastedDraft extends Draft {
   noSchool: boolean;
   writtenWeekday?: number;
 }
+
+/** A button that cannot act says so and keeps focus: a `disabled` one that had it would drop it to the top of the page. */
+const BLOCKED = "aria-disabled:cursor-not-allowed aria-disabled:opacity-50";
 
 /** A lov or studiedag of the whole school: one for some årskurser only is a day the kitchen cooks. */
 const closedOn = (date: string, breaks: readonly SchoolBreak[]): boolean =>
@@ -96,6 +99,20 @@ function MenuEditor({ breaks }: { breaks: readonly SchoolBreak[] }) {
   const [splitting, setSplitting] = useState(false);
   const [splitFailed, setSplitFailed] = useState<"nothing" | "load" | null>(null);
   const [changed, setChanged] = useState<string[]>([]);
+  // Where focus goes when the button that was pressed goes away with the press: to the thing it opened, once that is drawn.
+  const focusNext = useRef<"box" | "found" | "opener" | null>(null);
+  const box = useRef<HTMLTextAreaElement>(null);
+  const found = useRef<HTMLHeadingElement>(null);
+  const opener = useRef<HTMLButtonElement>(null);
+  useEffect(() => {
+    if (focusNext.current === null) return;
+    const target = { box, found, opener }[focusNext.current].current;
+    if (!target) return;
+    focusNext.current = null;
+    target.focus();
+  });
+  // Counts the splits: one that is answered after *Avbryt* opens nothing.
+  const splitRun = useRef(0);
 
   const stored = menuByDate(menu.data?.days ?? []);
   const dayMonth = (date: string) =>
@@ -122,9 +139,14 @@ function MenuEditor({ breaks }: { breaks: readonly SchoolBreak[] }) {
     previous: draft.previous,
   }));
   const broken = (preview ? chosen : edited.map(([, draft]) => draft)).some((draft) => menuTextProblem(draft.text) !== null);
+  const unsendable = save.isPending || sending.length === 0 || sending.length > MENU_SAVE_DAYS_MAX || broken;
+  const step = (days: number) => {
+    // While a pasted text is on screen its days were read against this week.
+    if (preview === null) setPicked(shiftDate(monday, days));
+  };
 
   const submit = () => {
-    if (save.isPending || sending.length === 0 || sending.length > MENU_SAVE_DAYS_MAX || broken) return;
+    if (unsendable) return;
     const sent = sending;
     const pasted = preview !== null;
     setChanged([]);
@@ -151,7 +173,8 @@ function MenuEditor({ breaks }: { breaks: readonly SchoolBreak[] }) {
   };
 
   const split = async () => {
-    if (paste === null || splitting) return;
+    if (paste === null || paste.trim() === "" || splitting) return;
+    const run = ++splitRun.current;
     const parsed = parsePastedMenu(paste, monday);
     if (parsed.days.length === 0) {
       setSplitFailed("nothing");
@@ -161,6 +184,8 @@ function MenuEditor({ breaks }: { breaks: readonly SchoolBreak[] }) {
     setSplitFailed(null);
     try {
       const existing = menuByDate(await fetchSchoolMenuSpan(parsed.days[0]!.date, parsed.days[parsed.days.length - 1]!.date));
+      if (run !== splitRun.current) return;
+      focusNext.current = "found";
       setPreview({
         unplaced: parsed.unplaced,
         days: parsed.days.map((day) => {
@@ -177,9 +202,9 @@ function MenuEditor({ breaks }: { breaks: readonly SchoolBreak[] }) {
         }),
       });
     } catch {
-      setSplitFailed("load");
+      if (run === splitRun.current) setSplitFailed("load");
     } finally {
-      setSplitting(false);
+      if (run === splitRun.current) setSplitting(false);
     }
   };
 
@@ -189,17 +214,27 @@ function MenuEditor({ breaks }: { breaks: readonly SchoolBreak[] }) {
   return (
     <div className="space-y-4">
       <div className="flex flex-wrap items-center gap-3">
-        <Button variant="outline" size="icon" aria-label={t("previousWeek")} onClick={() => setPicked(shiftDate(monday, -7))} disabled={preview !== null}>
+        <Button variant="outline" size="icon" aria-label={t("previousWeek")} onClick={() => step(-7)} aria-disabled={preview !== null || undefined} className={BLOCKED}>
           <ChevronLeft aria-hidden="true" />
         </Button>
         <span className="text-sm font-medium tabular-nums" aria-live="polite">
           {t("week", { week: weekNumberOf(monday), from: dayMonth(monday), to: dayMonth(shiftDate(monday, 4)) })}
         </span>
-        <Button variant="outline" size="icon" aria-label={t("nextWeek")} onClick={() => setPicked(shiftDate(monday, 7))} disabled={preview !== null}>
+        <Button variant="outline" size="icon" aria-label={t("nextWeek")} onClick={() => step(7)} aria-disabled={preview !== null || undefined} className={BLOCKED}>
           <ChevronRight aria-hidden="true" />
         </Button>
         {writes && paste === null ? (
-          <Button variant="outline" size="sm" className="ml-auto" onClick={() => setPaste("")} data-writes="DRIFT">
+          <Button
+            ref={opener}
+            variant="outline"
+            size="sm"
+            className="ml-auto"
+            onClick={() => {
+              focusNext.current = "box";
+              setPaste("");
+            }}
+            data-writes="DRIFT"
+          >
             <ClipboardPaste aria-hidden="true" />
             {t("paste")}
           </Button>
@@ -207,7 +242,7 @@ function MenuEditor({ breaks }: { breaks: readonly SchoolBreak[] }) {
       </div>
 
       {changed.length > 0 ? (
-        <Notice tone="warning" title={t("changedTitle")}>
+        <Notice tone="warning" role="alert" title={t("changedTitle")}>
           {t("changedBody", { days: changed.map(dayInSentence).join(", ") })}
         </Notice>
       ) : null}
@@ -216,6 +251,7 @@ function MenuEditor({ breaks }: { breaks: readonly SchoolBreak[] }) {
         <div className="space-y-2">
           <FormField id="school-menu-paste" label={t("pasteLabel")} hint={t("pasteHint", { week: weekNumberOf(monday) })}>
             <Textarea
+              ref={box}
               rows={10}
               value={paste}
               onChange={(event) => {
@@ -224,12 +260,26 @@ function MenuEditor({ breaks }: { breaks: readonly SchoolBreak[] }) {
               }}
             />
           </FormField>
-          {splitFailed ? <Notice tone="warning">{t(splitFailed === "nothing" ? "nothingFound" : "loadFailed")}</Notice> : null}
+          {splitFailed ? (
+            <Notice tone="warning" role="alert">
+              {t(splitFailed === "nothing" ? "nothingFound" : "loadFailed")}
+            </Notice>
+          ) : null}
           <div className="flex flex-wrap gap-2">
-            <Button size="sm" onClick={() => void split()} disabled={paste.trim() === "" || splitting} data-writes="DRIFT">
+            <Button size="sm" className={BLOCKED} onClick={() => void split()} aria-disabled={paste.trim() === "" || splitting || undefined} data-writes="DRIFT">
               {t("split")}
             </Button>
-            <Button variant="ghost" size="sm" onClick={() => setPaste(null)}>
+            <Button
+              variant="ghost"
+              size="sm"
+              onClick={() => {
+                splitRun.current += 1;
+                setSplitting(false);
+                focusNext.current = "opener";
+                setSplitFailed(null);
+                setPaste(null);
+              }}
+            >
               {t("cancel")}
             </Button>
           </div>
@@ -238,6 +288,9 @@ function MenuEditor({ breaks }: { breaks: readonly SchoolBreak[] }) {
 
       {preview !== null ? (
         <>
+          <h3 ref={found} tabIndex={-1} className="rounded-sm text-sm font-semibold focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
+            {t("found", { count: preview.days.length })}
+          </h3>
           {preview.unplaced.length > 0 ? (
             <Notice tone="warning" title={t("unplacedTitle")}>
               <ul className="list-disc pl-5">
@@ -305,11 +358,18 @@ function MenuEditor({ breaks }: { breaks: readonly SchoolBreak[] }) {
           <p className="text-sm text-muted-foreground">{t("note")}</p>
           {sending.length > MENU_SAVE_DAYS_MAX ? <Notice tone="warning">{t("tooMany", { max: MENU_SAVE_DAYS_MAX })}</Notice> : null}
           <div className="flex flex-wrap items-center gap-3">
-            <Button size="sm" onClick={submit} disabled={sending.length === 0 || sending.length > MENU_SAVE_DAYS_MAX || broken || save.isPending} data-writes="DRIFT">
+            <Button size="sm" className={BLOCKED} onClick={submit} aria-disabled={unsendable || undefined} data-writes="DRIFT">
               {t("save")}
             </Button>
             {preview !== null ? (
-              <Button variant="ghost" size="sm" onClick={() => setPreview(null)}>
+              <Button
+                variant="ghost"
+                size="sm"
+                onClick={() => {
+                  focusNext.current = "box";
+                  setPreview(null);
+                }}
+              >
                 {t("back")}
               </Button>
             ) : null}

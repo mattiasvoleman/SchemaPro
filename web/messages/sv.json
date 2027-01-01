@@ -12206,6 +12206,7 @@
     "split": "Dela upp per dag",
     "cancel": "Avbryt",
     "back": "Tillbaka till texten",
+    "found": "{count, plural, one {# dag hittades} other {# dagar hittades}}. Inget är sparat än.",
     "nothingFound": "Hittade inga dagar. Börja varje dag med en veckodag eller ett datum.",
     "unplacedTitle": "Rader som inte hamnade på någon dag sparas inte",
     "include": "Spara {day}",
