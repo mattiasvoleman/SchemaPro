@@ -79,4 +79,10 @@ describe("pupilWeekGrid, a lesson's marks", () => {
     const both = drawn([study, moved, switched]);
     expect([both.subtitle, both.mark]).toEqual(["Bytt lektion · Självstudier", "Flyttad"]);
   });
+
+  it("keeps what the line says of a change, for a card that draws no line", () => {
+    expect(drawn([study, moved, switched]).lineMarks).toEqual(["Självstudier", "Bytt lektion"]);
+    expect(drawn([moved])).not.toHaveProperty("lineMarks");
+    expect(drawn([])).not.toHaveProperty("lineMarks");
+  });
 });

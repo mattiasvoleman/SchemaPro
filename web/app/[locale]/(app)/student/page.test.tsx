@@ -128,7 +128,7 @@ describe("the pupil's week", () => {
     expect(screen.getAllByText(/schedule\.substituteMarker/).length).toBeGreaterThan(0);
   });
 
-  it("says a lesson's marks on its card, and lists the moved ones under the week", () => {
+  it("says a lesson's marks on its card, and lists its changes under the week", () => {
     const [first] = week().lessons;
     state.answer = week({
       lessons: [{ ...first!, teachers: [], movedHere: true, supervisedStudy: true, movedFrom: { date: "2026-09-04", start: "10:15" } }],
@@ -137,17 +137,26 @@ describe("the pupil's week", () => {
     const card = document.querySelector<HTMLElement>('[data-lesson-id="l-1"]')!;
     expect(card.querySelector("[data-lesson-mark]")!.textContent).toMatch(/schedule\.mark\.movedFrom\(fre 4 sep\.? 10:15\)/);
     expect(card.textContent).toContain("schedule.mark.otherGroup · schedule.mark.study");
-    const list = screen.getByRole("region", { name: "schedule.mark.movedThisWeek" });
+    const list = screen.getByRole("region", { name: "schedule.mark.changedThisWeek" });
     expect(within(list).getAllByRole("listitem").map((item) => item.textContent)).toEqual([
-      expect.stringMatching(/^Matematik, mån 08:00–09:00\. schedule\.mark\.movedFrom\(fre 4 sep\.? 10:15\)$/),
+      expect.stringMatching(/^Matematik, mån 08:00–09:00\. schedule\.mark\.movedFrom\(fre 4 sep\.? 10:15\)\. schedule\.mark\.study\. schedule\.mark\.otherGroup$/),
     ]);
   });
 
-  it("has no list where nothing was moved", () => {
+  it.each([
+    ["otherGroup", { movedHere: true }],
+    ["study", { supervisedStudy: true, teachers: [] as string[] }],
+  ])("lists a lesson marked %s though nothing was moved", (word, change) => {
     const [first] = week().lessons;
-    state.answer = week({ lessons: [{ ...first!, movedHere: true }] });
+    state.answer = week({ lessons: [{ ...first!, ...change }] });
     render(<StudentSchedulePage />);
-    expect(screen.queryByText("schedule.mark.movedThisWeek")).toBeNull();
+    const list = screen.getByRole("region", { name: "schedule.mark.changedThisWeek" });
+    expect(within(list).getAllByRole("listitem").map((item) => item.textContent)).toEqual([`Matematik, mån 08:00–09:00. schedule.mark.${word}`]);
+  });
+
+  it("has no list where nothing changed", () => {
+    render(<StudentSchedulePage />);
+    expect(screen.queryByText("schedule.mark.changedThisWeek")).toBeNull();
   });
 
   it("still draws a week that holds only a meal, and says when it holds nothing", () => {

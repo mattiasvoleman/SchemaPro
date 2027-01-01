@@ -112,7 +112,61 @@ describe("WeekSheet", () => {
     unmount();
     render(<WeekSheet document={{ ...WEEK, kind: "PUPIL", title: "Alva" }} locale="sv" t={t} tDays={tDays} variant="print" notes />);
     // A pupil's sheet is of no group: its lessons name theirs.
-    expect(screen.getByText("7A, Grupp · Vikarie")).toBeInTheDocument();
+    // First in the line: paper cuts a short block's line from its end.
+    expect(screen.getByText("Vikarie · 7A, Grupp")).toBeInTheDocument();
+  });
+
+  /** A pupil's Monday, drawn for the printer: what is listed under the grid. */
+  function listed(lessons: Array<{ start: string; end: string; subject: string; changes?: string[] }>, notes = true): string[] {
+    const document: SheetDocument = {
+      ...WEEK,
+      kind: "PUPIL",
+      title: "Alva",
+      days: [
+        { date: "2026-10-12", lessons: lessons.map((lesson) => ({ groups: [], room: null, teachers: [], cancelled: false, ...lesson })) },
+        ...WEEK.days.slice(1),
+      ],
+    };
+    const { unmount } = render(<WeekSheet document={document} locale="sv" t={t} tDays={tDays} variant="print" notes={notes} />);
+    const heading = screen.queryByRole("heading", { name: "Ändringar" });
+    const items = heading ? within(heading.parentElement!).getAllByRole("listitem").map((item) => item.textContent!.replace(/; $/, "")) : [];
+    unmount();
+    return items;
+  }
+  const changes = ["Flyttad från tis 13:00", "Självstudier"];
+
+  it("says a change under the grid where its block is too short for it on paper", () => {
+    expect(
+      listed([
+        { start: "08:00", end: "08:20", subject: "Bild", changes },
+        { start: "09:00", end: "09:44", subject: "Engelska", changes },
+        { start: "10:00", end: "10:45", subject: "Svenska", changes },
+        { start: "11:00", end: "12:00", subject: "Matematik", changes },
+        { start: "13:00", end: "13:20", subject: "Idrott" },
+        // The day to 16:00, so that the heights are those of an ordinary one.
+        { start: "15:00", end: "16:00", subject: "Slöjd" },
+      ]),
+    ).toEqual([
+      "Bild, mån 08:00–08:20. Flyttad från tis 13:00. Självstudier",
+      "Engelska, mån 09:00–09:44. Flyttad från tis 13:00. Självstudier",
+    ]);
+  });
+
+  it("asks twice the room of a lesson beside another, and more of a longer day's", () => {
+    const beside = [
+      { start: "08:00", end: "09:00", subject: "Matematik", changes },
+      { start: "08:00", end: "09:00", subject: "Svenska" },
+      { start: "15:00", end: "16:00", subject: "Slöjd" },
+    ];
+    expect(listed(beside)).toEqual(["Matematik, mån 08:00–09:00. Flyttad från tis 13:00. Självstudier"]);
+    // The same 50 minutes: whole between 08 and 16, cut when the day runs from 07 to 18.
+    const fifty = { start: "09:00", end: "09:50", subject: "Engelska", changes };
+    expect(listed([fifty, { start: "15:00", end: "16:00", subject: "Slöjd" }])).toEqual([]);
+    expect(listed([fifty, { start: "07:00", end: "08:00", subject: "Bild" }, { start: "17:00", end: "18:00", subject: "Slöjd" }])).toHaveLength(1);
+  });
+
+  it("lists nothing on a sheet that was not asked for notes", () => {
+    expect(listed([{ start: "08:00", end: "08:20", subject: "Bild", changes }], false)).toEqual([]);
   });
 
   it("as a page and in a frame offers the phone's list beside the grid, and keeps its actions off paper", () => {

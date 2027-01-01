@@ -58,8 +58,23 @@ describe("sheetFromGrid", () => {
         { dayOfWeek: 1, startMinutes: 540, endMinutes: 590, title: "Svenska" },
       ],
     });
-    expect(sheet.days[0]!.lessons[0]).toMatchObject({ note: "Flyttad från tis 13:00" });
+    expect(sheet.days[0]!.lessons[0]).toMatchObject({ note: "Flyttad från tis 13:00", changes: ["Flyttad från tis 13:00"] });
     expect(sheet.days[0]!.lessons[1]).not.toHaveProperty("note");
+    expect(sheet.days[0]!.lessons[1]).not.toHaveProperty("changes");
+  });
+
+  it("keeps a pupil's changes the card says on its line, the move before them", () => {
+    const sheet = sheetFromGrid({
+      kind: "PUPIL",
+      title: "Alva",
+      school: "Skolan",
+      weekStart: new Date(2026, 9, 12),
+      lessons: [
+        { dayOfWeek: 1, startMinutes: 480, endMinutes: 530, title: "Engelska", subtitle: "Bytt lektion · Självstudier", markLabel: "Flyttad från tis 13:00", lineMarks: ["Självstudier", "Bytt lektion"] },
+        { dayOfWeek: 1, startMinutes: 540, endMinutes: 590, title: "Svenska", subtitle: "Självstudier", lineMarks: ["Självstudier"] },
+      ],
+    });
+    expect(sheet.days[0]!.lessons.map((lesson) => lesson.changes)).toEqual([["Flyttad från tis 13:00", "Självstudier", "Bytt lektion"], ["Självstudier"]]);
   });
 
   it("lays a page's lessons and meals into the week's seven days, sorted, with the line the page draws", () => {
@@ -126,6 +141,8 @@ describe("sheetFromFamily", () => {
   it("writes a lesson's marks on the paper beside Vikarie", () => {
     const sheet = sheetFromFamily(schedule, "Skolan i Exempelby", "Vikarie", "Alva", (lesson) => (lesson.id === "l-2" ? ["Flyttad från tis 13:00"] : []));
     expect(sheet.days[1]!.lessons.map((lesson) => lesson.note)).toEqual([null, "Vikarie, Flyttad från tis 13:00"]);
+    // Vikarie is not one of them: the list under the grid is of the marked changes.
+    expect(sheet.days[1]!.lessons.map((lesson) => lesson.changes)).toEqual([undefined, ["Flyttad från tis 13:00"]]);
   });
 
   it("keeps the school's clock, names teachers as the family's page does, says Vikarie, and leaves the rasts off paper", () => {

@@ -25,6 +25,11 @@ export interface SheetLesson extends PublicLesson {
   /** A person's own week only: "Vikarie" on a lesson their teacher covers, or they cover. */
   note?: string | null;
   /**
+   * A person's own week only: what has changed about the lesson, in words ("Flyttad från tis 10:15", "Självstudier"). Its line
+   * says them; a block too short to hold that line says them under the grid as well (week-sheet.tsx).
+   */
+  changes?: string[];
+  /**
    * A teacher's own week only: a rastvaktspass (Rastvakt i vardagen), one
    * line on paper — its time, "Rastvakt", whose it is that day and where —
    * as a 15-minute block holds no more; `relieved` when somebody else has it.
@@ -100,7 +105,15 @@ export interface GridLessonLike {
   relieved?: boolean;
   /** What the page says about a marked lesson ("Flyttad från tis 10:15"): the paper says it too. */
   markLabel?: string;
+  /** The changes the card says on its line, which the subtitle holds already ("Bytt lektion", "Självstudier"). */
+  lineMarks?: string[];
 }
+
+/** What has changed about a lesson of a person's own week: the move first, then what the card's line says. */
+export const changesOf = (lesson: Pick<GridLessonLike, "markLabel" | "lineMarks">): string[] => [
+  ...(lesson.markLabel ? [lesson.markLabel] : []),
+  ...(lesson.lineMarks ?? []),
+];
 
 export interface GridBandLike {
   dayOfWeek: number;
@@ -128,6 +141,7 @@ export function sheetFromGrid(input: {
   for (const lesson of input.lessons) {
     const day = days[lesson.dayOfWeek - 1];
     if (!day) continue;
+    const changes = changesOf(lesson);
     day.lessons.push({
       start: clockOf(lesson.startMinutes),
       end: clockOf(lesson.endMinutes),
@@ -137,6 +151,7 @@ export function sheetFromGrid(input: {
       teachers: [],
       cancelled: lesson.cancelled ?? false,
       ...(lesson.markLabel ? { note: lesson.markLabel } : {}),
+      ...(changes.length > 0 ? { changes } : {}),
       ...(lesson.duty ? { duty: true } : {}),
       ...(lesson.relieved ? { relieved: true } : {}),
     });
@@ -174,6 +189,7 @@ export function sheetFromFamily(
   for (const lesson of schedule.lessons) {
     const day = dayAt.get(lesson.date);
     if (!day) continue;
+    const marks = marksOf(lesson);
     day.lessons.push({
       start: lesson.start,
       end: lesson.end,
@@ -182,7 +198,8 @@ export function sheetFromFamily(
       room: lesson.room,
       teachers: lesson.teachers,
       cancelled: lesson.status === "CANCELLED",
-      note: [...(lesson.substitute && lesson.status !== "CANCELLED" ? [substitute] : []), ...marksOf(lesson)].join(", ") || null,
+      note: [...(lesson.substitute && lesson.status !== "CANCELLED" ? [substitute] : []), ...marks].join(", ") || null,
+      ...(marks.length > 0 ? { changes: marks } : {}),
     });
   }
   for (const lunch of schedule.lunches) {

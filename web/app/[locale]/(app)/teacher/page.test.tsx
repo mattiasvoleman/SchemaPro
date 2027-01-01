@@ -143,7 +143,7 @@ describe("the teacher's week", () => {
     for (const id of ["l-own", "l-off"]) {
       expect(document.querySelector<HTMLElement>(`[data-lesson-id="${id}"]`)!.textContent).not.toContain("schedule.mark");
     }
-    const list = screen.getByRole("region", { name: "schedule.mark.movedThisWeek" });
+    const list = screen.getByRole("region", { name: "schedule.mark.changedThisWeek" });
     expect(within(list).getAllByRole("listitem").map((item) => item.textContent)).toEqual([
       expect.stringMatching(/^Svenska, mån 10:00–11:00\. schedule\.mark\.movedFrom\(fre 4 sep\.? 09:15\)$/),
     ]);

@@ -14,7 +14,7 @@ import { EmptyState } from "@/components/ui/empty-state";
 import { LoadError } from "@/components/ui/load-error";
 import { Skeleton } from "@/components/ui/skeleton";
 import { PrintWeekButton } from "@/components/timetable-sheet/print-week-button";
-import type { SheetDocument } from "@/lib/print-sheet";
+import { changesOf, type SheetDocument } from "@/lib/print-sheet";
 
 interface WeekScheduleProps {
   weekStart: Date;
@@ -46,25 +46,25 @@ interface WeekScheduleProps {
 const clockOf = (minutes: number): string => `${String(Math.floor(minutes / 60)).padStart(2, "0")}:${String(minutes % 60).padStart(2, "0")}`;
 
 /**
- * The shown week's moved lessons in words under the grid: a card has room for "Flyttad", and where a lesson stood before
- * is otherwise on the hover alone, which a phone does not have. A person's own week marks moved lessons only, so a lesson
- * with a mark's sentence is a moved one. The printed sheet says it at each lesson, and this list is not on paper.
+ * What has changed in the shown week, in words under the grid. A card has room for "Flyttad" and not for where the lesson
+ * stood, which is otherwise on the hover alone and a phone has none; and a card with room for its heading alone draws no
+ * line, so "Självstudier" and "Bytt lektion" are said here too. The printed sheet says them for itself: this is not on paper.
  */
-function MovedLessons({ lessons, weekStart }: { lessons: TimetableLesson[]; weekStart: Date }) {
+function ChangedLessons({ lessons, weekStart }: { lessons: TimetableLesson[]; weekStart: Date }) {
   const tMark = useTranslations("schedule.mark");
   const locale = useLocale();
   const heading = useId();
   const day = new Intl.DateTimeFormat(locale, { weekday: "short" });
-  const moved = [...lessons].sort((a, b) => a.dayOfWeek - b.dayOfWeek || a.startMinutes - b.startMinutes);
+  const inOrder = [...lessons].sort((a, b) => a.dayOfWeek - b.dayOfWeek || a.startMinutes - b.startMinutes);
   return (
     <section aria-labelledby={heading} className="space-y-1 text-sm print:hidden">
       <h2 id={heading} className="font-semibold">
-        {tMark("movedThisWeek")}
+        {tMark("changedThisWeek")}
       </h2>
       <ul className="space-y-1">
-        {moved.map((lesson) => (
+        {inOrder.map((lesson) => (
           <li key={lesson.id}>
-            {`${lesson.title}, ${day.format(addDays(weekStart, lesson.dayOfWeek - 1))} ${clockOf(lesson.startMinutes)}–${clockOf(lesson.endMinutes)}. ${lesson.markLabel}`}
+            {`${lesson.title}, ${day.format(addDays(weekStart, lesson.dayOfWeek - 1))} ${clockOf(lesson.startMinutes)}–${clockOf(lesson.endMinutes)}. ${changesOf(lesson).join(". ")}`}
           </li>
         ))}
       </ul>
@@ -88,7 +88,7 @@ export function WeekSchedule({
   const dates = Array.from({ length: 7 }, (_, i) => addDays(weekStart, i));
   const thisWeek = startOfIsoWeek(new Date());
   const onThisWeek = startOfIsoWeek(weekStart).getTime() === thisWeek.getTime();
-  const moved = lessons.filter((lesson) => lesson.markLabel);
+  const changed = lessons.filter((lesson) => changesOf(lesson).length > 0);
   // Never `disabled`: a disabled button that has focus drops it to <body>, so
   // at a bound the button says so (aria-disabled) and a press does nothing.
   const blocked = (direction: -1 | 1) => {
@@ -166,7 +166,7 @@ export function WeekSchedule({
             onLessonClick={onLessonClick}
             bands={bands}
           />
-          {moved.length > 0 ? <MovedLessons lessons={moved} weekStart={weekStart} /> : null}
+          {changed.length > 0 ? <ChangedLessons lessons={changed} weekStart={weekStart} /> : null}
         </>
       )}
     </div>

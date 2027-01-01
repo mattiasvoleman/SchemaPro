@@ -118,4 +118,9 @@ describe('lessonMarks', () => {
     expect(lessonMarks(marked, t, 'sv')).toEqual(['Flyttad från fre 16 okt 10:15']);
     expect(lessonMarks(marked, translatorFor('en'), 'en')).toEqual(['Moved from Fri 16 Oct 10:15']);
   });
+
+  it('says the weekday alone for another day of the same week', () => {
+    const marked = lesson('a', '2026-10-22', '08:00', { movedFrom: { date: '2026-10-20', start: '10:15' } });
+    expect(lessonMarks(marked, t, 'sv')).toEqual(['Flyttad från tis 10:15']);
+  });
 });

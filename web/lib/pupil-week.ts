@@ -44,9 +44,11 @@ export function pupilWeekGrid(
       // Who holds it, as the school names them to the family; a substituted lesson is marked and names nobody, and
       // supervised study is said in the teachers' place.
       const who = study ?? (lesson.substitute ? words.substitute : lesson.teachers.join(", "));
+      const onLine = [study, switched].filter((text): text is string => Boolean(text));
       return {
         ...at(lesson),
         ...(moved ? { mark: moved.word, markLabel: moved.text } : {}),
+        ...(onLine.length > 0 ? { lineMarks: onLine } : {}),
         title: lesson.subject,
         subtitle: [switched, who].filter(Boolean).join(" · ") || undefined,
         room: lesson.room ?? undefined,

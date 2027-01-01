@@ -4921,7 +4921,7 @@
       "movedFrom": "Flyttad från {when}",
       "study": "Självstudier",
       "otherGroup": "Bytt lektion",
-      "movedThisWeek": "Flyttade lektioner den här veckan"
+      "changedThisWeek": "Ändrade lektioner den här veckan"
     },
     "subtitleTeacher": "Dina lektioner och rastvaktspass vecka för vecka, också de du tar som vikarie",
     "subtitleStudent": "Dina lektioner, lunch och raster vecka för vecka",
@@ -9091,6 +9091,7 @@
   "publicViewer": {
     "title": "Schema",
     "week": "Vecka {week}",
+    "changes": "Ändringar",
     "previous": "Föregående vecka",
     "thisWeek": "Denna vecka",
     "next": "Nästa vecka",
