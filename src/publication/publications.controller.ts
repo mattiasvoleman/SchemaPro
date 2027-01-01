@@ -27,6 +27,7 @@ import {
   type PublicationPreview,
   type PublicationSettingsResponse,
   type PublicationTimeline,
+  type PendingLessons,
 } from './publications.service';
 
 /**
@@ -68,6 +69,15 @@ export class PublicationsController {
     @CurrentUser() user: AuthenticatedUser,
   ): Promise<PublicationTimeline> {
     return this.publications.timeline(query.academicYearId, user);
+  }
+
+  /** The lessons not in the calendar from today to the läsår's end, which the board in Direkt says (G2). Read by every administrator. */
+  @Get('publications/pending-lessons')
+  pendingLessons(
+    @Query() query: PublicationListQueryDto,
+    @CurrentUser() user: AuthenticatedUser,
+  ): Promise<PendingLessons> {
+    return this.publications.pendingLessons(query.academicYearId, user);
   }
 
   @Post('publications/preview')

@@ -235,6 +235,7 @@ export const NOT_FOUND_ANSWERS: ReadonlySet<string> = new Set<string>([
   'PrintController_timetables',
   'PublicLinksController_revoke',
   'PublicationsController_discard',
+  'PublicationsController_pendingLessons',
   'PublicationsController_preview',
   'PublicationsController_publish',
   'PublicationsController_refill',

@@ -256,6 +256,62 @@ describe('CalendarService', () => {
     ...overrides,
   });
 
+  describe('counting without writing (countOnly, G2)', () => {
+    const closed = (overrides: Record<string, unknown>) => ({
+      type: 'UNAVAILABLE',
+      userId: null,
+      roomId: null,
+      studentGroupId: null,
+      minGradeLevel: null,
+      maxGradeLevel: null,
+      startTime: time(0),
+      endTime: time(0),
+      ...overrides,
+    });
+    /** Two weeks with one of every answer the walk gives: laid already, off for a lov of some years, cancelled for a teacher, and written. */
+    const fortnight = () =>
+      arrangePublish(
+        [
+          template(),
+          template({ id: 'tuesdays', studentGroupId: EXTRA_GROUP_ID, teacherId: CO_TEACHER_ID, dayOfWeek: 2 }),
+          template({ id: 'wednesdays', studentGroupId: EXTRA_GROUP_ID, dayOfWeek: 3 }),
+        ],
+        {
+          existing: [{ masterLessonId: ML_ID, date: day('2026-08-10'), status: 'SCHEDULED' }],
+          breaks: [schoolBreakFixture({ startDate: day('2026-08-17'), endDate: day('2026-08-17'), minGradeLevel: 4, maxGradeLevel: 6 })],
+          closures: [closed({ resourceType: 'TEACHER', userId: CO_TEACHER_ID, date: day('2026-08-11') })],
+          sittings: [{ studentGroupId: GROUP_ID, dayOfWeek: 1, startTime: time(11), endTime: time(11, 30), startDate: null, endDate: null }],
+          rasts: [rastRow()],
+          groups: [
+            { id: GROUP_ID, gradeLevel: 5, kind: 'CLASS' },
+            { id: EXTRA_GROUP_ID, gradeLevel: 9, kind: 'CLASS' },
+          ],
+        },
+      );
+    const twoWeeks = () => dto({ toDate: '2026-08-23' });
+    const counted = () => service.materialise(tx as never, SCHOOL_ID, twoWeeks(), { countOnly: true });
+
+    it('answers what a publication of the same days would write', async () => {
+      fortnight();
+      const published = await service.publish(twoWeeks(), testUser());
+      expect(published).toMatchObject({ created: 3, cancelled: 1, skipped: 2 });
+
+      fortnight();
+      await expect(counted()).resolves.toEqual(published);
+    });
+
+    it('writes nothing, and reads neither meals nor rasts', async () => {
+      fortnight();
+
+      await counted();
+
+      expect(tx.$executeRaw).not.toHaveBeenCalled();
+      expect(tx.calendarRast.deleteMany).not.toHaveBeenCalled();
+      expect(tx.lunchSitting.findMany).not.toHaveBeenCalled();
+      expect(tx.rast.findMany).not.toHaveBeenCalled();
+    });
+  });
+
   describe('publish', () => {
     it('gives the event loop back between the dates it lays, and waits for it', async () => {
       // The walk converts every lesson, meal and rast of a date to the school's time zone, and a läsår is a couple of hundred dates: one stretch of it holds every other request of the API.
