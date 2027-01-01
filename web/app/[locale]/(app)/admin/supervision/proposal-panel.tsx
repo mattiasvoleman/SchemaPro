@@ -74,19 +74,37 @@ const REASONS: readonly Reason[] = ["LESSON", "PASS", "OTHER_SCHOOL", "CLOSED", 
 /** The gateway takes this many passes in one batch (MAX_BATCH_SHIFTS). */
 const BATCH_LIMIT = 300;
 
+/** The break a row is on, whatever its dates. */
+const breakOf = (row: ProposedShift) => `${row.areaId}|${row.dayOfWeek}|${row.startTime}|${row.endTime}`;
 /** The stretch of a break a row fills. Its last date, not its first: the first moves as the days go. */
-const stretchOf = (row: ProposedShift) => `${row.areaId}|${row.dayOfWeek}|${row.startTime}|${row.endTime}|${row.to}`;
+const stretchOf = (row: ProposedShift) => `${breakOf(row)}|${row.to}`;
 
-/** A pass the administrator took out: its stretch and who was proposed. Not its place, which moves when the proposal is worked out anew. */
+/** A pass the administrator took out: its stretch, who was proposed and for which dates. Not its place in the list, which moves when the proposal is worked out anew. */
 interface TakenOut {
   stretch: string;
+  breakKey: string;
   userId: string;
+  from: string;
+  to: string;
 }
 
-/** The rows without a tick: in each stretch as many as were taken out there, the same teacher's first and then from the bottom. */
+const takenOutOf = (row: ProposedShift): TakenOut => ({ stretch: stretchOf(row), breakKey: breakOf(row), userId: row.userId, from: row.from, to: row.to });
+
+/**
+ * Whether the row is the pass taken out, in a stretch cut anew (the passes or the uppdrag change): the same break and teacher, on dates that overlap. Only in
+ * another stretch: the parts of a break share no date, and the later part of a cut keeps the last date.
+ */
+const standsFor = (row: ProposedShift, entry: TakenOut) =>
+  stretchOf(row) !== entry.stretch && row.userId === entry.userId && breakOf(row) === entry.breakKey && row.from <= entry.to && row.to >= entry.from;
+
+/**
+ * The rows without a tick: in each stretch as many as were taken out there, the same teacher's first and then from the bottom; and in the other stretches, the
+ * rows that stand for what was taken out.
+ */
 function untickedRows(rows: readonly ProposedShift[], out: readonly TakenOut[]): ReadonlySet<number> {
   const unticked = new Set<number>();
-  const elsewhere = out.filter((entry) => {
+  const stretches = new Set(rows.map(stretchOf));
+  const elsewhere = out.filter((entry) => stretches.has(entry.stretch)).filter((entry) => {
     const at = rows.findIndex((row, index) => !unticked.has(index) && row.userId === entry.userId && stretchOf(row) === entry.stretch);
     if (at >= 0) unticked.add(at);
     return at < 0;
@@ -98,6 +116,11 @@ function untickedRows(rows: readonly ProposedShift[], out: readonly TakenOut[]):
         break;
       }
     }
+  }
+  for (const entry of out) {
+    rows.forEach((row, index) => {
+      if (standsFor(row, entry)) unticked.add(index);
+    });
   }
   return unticked;
 }
@@ -129,9 +152,20 @@ export function ProposalPanel({ yearId, open, onOpenChange, nameOf, areaName, da
   const sending = kept.slice(0, BATCH_LIMIT);
   /** What was taken out of the stretch is said anew from its rows as they stand after the tick. */
   const tick = (at: number, ticked: boolean) => {
-    const stretch = stretchOf(rows[at]!);
-    const now = rows.filter((row, index) => stretchOf(row) === stretch && (index === at ? !ticked : unticked.has(index)));
-    setTakenOut([...takenOut.filter((entry) => entry.stretch !== stretch), ...now.map((row) => ({ stretch, userId: row.userId }))]);
+    const next = new Set(unticked);
+    if (ticked) next.delete(at);
+    else next.add(at);
+    // What other rows stand for is said anew from them: from their stretches, and from its own where that is still there.
+    const carried = takenOut.filter((entry) => rows.some((row) => standsFor(row, entry)));
+    const anew = new Set([
+      stretchOf(rows[at]!),
+      ...carried.map((entry) => entry.stretch),
+      ...rows.filter((row) => carried.some((entry) => standsFor(row, entry))).map(stretchOf),
+    ]);
+    setTakenOut([
+      ...takenOut.filter((entry) => !anew.has(entry.stretch)),
+      ...rows.filter((row, index) => anew.has(stretchOf(row)) && next.has(index)).map(takenOutOf),
+    ]);
   };
   /** The line about a refused batch is of the opening it happened in. */
   const openChange = (next: boolean) => {

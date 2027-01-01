@@ -291,6 +291,20 @@ describe('SupervisionProposalService', () => {
       expect((await refused(batch(row(ANNA)))).params).toMatchObject({ reason: 'LUNCH' });
     });
 
+    it('holds the teacher’s own lunch at its own length', async () => {
+      // 09.30–10.40 around the rast: 30 minutes fit before it, 45 do not.
+      tx.teacherWorkRule.findMany.mockResolvedValue([{ userId: ANNA, lunchMinutes: 45, lunchStartTime: time('09:30'), lunchEndTime: time('10:40') }]);
+      expect((await propose()).unfilled).toEqual([expect.objectContaining({ reasons: { LUNCH: 1 } })]);
+    });
+
+    it('counts the first and the last date an absence touches', async () => {
+      // Twelve of the twenty-three Mondays ahead, the first from nine o’clock and the last until one: without either it is not most of them.
+      tx.teacherAbsence.findMany.mockResolvedValue([
+        { userId: ANNA, startsAt: new Date('2027-01-04T08:00:00.000Z'), endsAt: new Date('2027-03-22T12:00:00.000Z') },
+      ]);
+      expect((await propose()).unfilled).toEqual([expect.objectContaining({ reasons: { AWAY: 1 } })]);
+    });
+
     it('asks a vikariepool member only with a tjänst or the uppdrag Rastvakt', async () => {
       tx.substitutePoolMember.findMany.mockResolvedValue([{ userId: ANNA }]);
       expect(await propose()).toMatchObject({ shifts: [], unfilled: [expect.objectContaining({ reasons: {} })] });
@@ -310,7 +324,10 @@ describe('SupervisionProposalService', () => {
         duty(ANNA, { kind: 'RASTVAKT', validTo: day('2027-01-08'), slots: [{ availabilityConstraintId: 'autumn' }] }),
         duty(ANNA, { kind: 'RASTVAKT', validFrom: day('2027-01-11'), slots: [{ availabilityConstraintId: 'spring' }] }),
       ]);
-      expect((await propose()).shifts).toEqual([expect.objectContaining({ userId: ANNA })]);
+      expect((await propose()).shifts).toEqual([
+        expect.objectContaining({ userId: ANNA, from: '2027-01-04', to: '2027-01-04' }),
+        expect.objectContaining({ userId: ANNA, from: '2027-01-11', to: '2027-06-07' }),
+      ]);
     });
 
     it('takes the passes already written from the uppdrag’s time, and the batch asks the same', async () => {
@@ -323,6 +340,22 @@ describe('SupervisionProposalService', () => {
       expect(tx.supervisionShift.create).not.toHaveBeenCalled();
     });
 
+    it('counts the uppdrag from its first day to its last, and asks nobody without it while one runs', async () => {
+      // From May: the Mondays before are a part of their own, with no time in it.
+      tx.teacherDuty.findMany.mockResolvedValue([duty(ANNA, { kind: 'RASTVAKT', minutesPerWeek: 45, validFrom: day('2027-05-01') })]);
+      expect(await propose()).toMatchObject({
+        basis: 'UPPDRAG',
+        shifts: [{ userId: ANNA, ramLeft: 45, from: '2027-05-03', to: '2027-06-07', validFrom: '2027-05-03', validTo: null }],
+        unfilled: [{ from: '2027-01-04', to: '2027-04-26', reasons: { RAM: 1 } }],
+      });
+      // One that ends today still runs: nobody else is turned to.
+      tx.user.findMany.mockResolvedValue([person(ANNA, 'Anna'), person(BO, 'Bo')]);
+      tx.teacherDuty.findMany.mockResolvedValue([duty(BO, { kind: 'RASTVAKT', minutesPerWeek: 45, validTo: day('2027-01-01') })]);
+      expect(await propose()).toMatchObject({ basis: 'UPPDRAG', shifts: [] });
+      // And the batch refuses the one without it.
+      expect((await refused(batch(row(ANNA)))).params).toMatchObject({ reason: 'RAM' });
+    });
+
     it('counts a written pass as a pass in the way', async () => {
       rotaRows = [rota(), rota(pass(ANNA, '10:10', '10:30', 1))].map((entry, index) => (index === 1 ? { ...entry, areaId: HALL, name: 'Hallen', duringRasts: false } : entry));
       expect((await propose()).unfilled).toEqual([expect.objectContaining({ reasons: { PASS: 1 } })]);
@@ -331,6 +364,85 @@ describe('SupervisionProposalService', () => {
     it('sets no ceiling once every uppdrag Rastvakt has ended', async () => {
       tx.teacherDuty.findMany.mockResolvedValue([duty(ANNA, { kind: 'RASTVAKT', minutesPerWeek: 5, validTo: day('2026-12-20') })]);
       expect(await propose()).toMatchObject({ basis: 'ALL_TEACHERS', shifts: [{ userId: ANNA, ramLeft: null }] });
+    });
+  });
+
+  describe('the parts a gap is cut in where the uppdrag Rastvakt change', () => {
+    // Asked before the läsår: the whole of it is ahead.
+    const EARLY = new Date('2026-08-01T08:00:00.000Z');
+    const rasts = (days: readonly number[]) =>
+      tx.rast.findMany.mockResolvedValue(
+        days.map((dayOfWeek) => ({ name: 'Förmiddagsrast', minGradeLevel: 0, maxGradeLevel: 6, dayOfWeek, startTime: time('10:00'), endTime: time('10:20') })),
+      );
+    const rastvakt = (userId: string, minutesPerWeek: number, validFrom: string | null, validTo: string | null) =>
+      duty(userId, { kind: 'RASTVAKT', minutesPerWeek, validFrom: validFrom && day(validFrom), validTo: validTo && day(validTo) });
+    const proposed = (now = EARLY) => service.proposal(YEAR_ID, testUser(), now);
+    const rowsOf = (result: Awaited<ReturnType<typeof proposed>>) =>
+      result.shifts.map(({ areaId, userId, dayOfWeek, startTime, endTime, validFrom, validTo }) => ({ areaId, userId, dayOfWeek, startTime, endTime, validFrom, validTo }));
+    const batchOf = (rows: ReturnType<typeof rowsOf>, now = EARLY) => service.createBatch({ academicYearId: YEAR_ID, shifts: rows }, testUser(), now);
+    /** The batch takes the proposal as it stands: every row a pass. */
+    const taken = async (result: Awaited<ReturnType<typeof proposed>>, now = EARLY) => {
+      expect((await batchOf(rowsOf(result), now)).shifts).toHaveLength(result.shifts.length);
+    };
+
+    it('gives 20 minutes a week in an autumn of 20 and 100 in a spring of 100', async () => {
+      rasts([1, 2, 3, 4, 5]);
+      tx.teacherDuty.findMany.mockResolvedValue([rastvakt(ANNA, 20, null, '2026-12-31'), rastvakt(ANNA, 100, '2027-01-01', null)]);
+      const result = await proposed();
+      const autumn = result.shifts.filter((entry) => entry.to < '2027-01-01');
+      const spring = result.shifts.filter((entry) => entry.from >= '2027-01-01');
+      expect([autumn.length, spring.length, result.shifts.length]).toEqual([1, 5, 6]);
+      expect(result.unfilled.map((left) => [left.to < '2027-01-01', left.reasons])).toEqual([1, 2, 3, 4].map(() => [true, { RAM: 1 }]));
+      await taken(result);
+      // One more of the autumn's is one too many.
+      const left = result.unfilled[0]!;
+      const more = { ...rowsOf(result)[0]!, dayOfWeek: left.dayOfWeek, validTo: left.to };
+      expect((await refused(batchOf([...rowsOf(result), more]))).params).toMatchObject({ row: 7, reason: 'RAM' });
+    });
+
+    it('proposes the autumn alone for an uppdrag of the autumn', async () => {
+      tx.teacherDuty.findMany.mockResolvedValue([rastvakt(ANNA, 60, null, '2026-12-31')]);
+      const result = await proposed();
+      expect(result.shifts).toEqual([expect.objectContaining({ validFrom: null, validTo: '2026-12-28', from: '2026-08-17', to: '2026-12-28' })]);
+      expect(result.unfilled).toEqual([expect.objectContaining({ from: '2027-01-04', to: '2027-06-07', reasons: { RAM: 1 } })]);
+      await taken(result);
+    });
+
+    it('proposes from its first week for a teacher whose uppdrag starts in October', async () => {
+      tx.teacherDuty.findMany.mockResolvedValue([rastvakt(ANNA, 60, '2026-10-15', null)]);
+      const result = await proposed();
+      expect(result.shifts).toEqual([expect.objectContaining({ validFrom: '2026-10-19', validTo: null, from: '2026-10-19', to: '2027-06-07' })]);
+      expect(result.unfilled).toEqual([expect.objectContaining({ from: '2026-08-17', to: '2026-10-12', reasons: { RAM: 1 } })]);
+      await taken(result);
+    });
+
+    it('hands the pass over where one uppdrag ends the day another starts', async () => {
+      tx.user.findMany.mockResolvedValue([person(ANNA, 'Anna'), person(BO, 'Bo')]);
+      tx.teacherDuty.findMany.mockResolvedValue([rastvakt(ANNA, 20, null, '2027-01-08'), rastvakt(BO, 20, '2027-01-09', null)]);
+      const result = await proposed();
+      expect(result.shifts.map((entry) => [entry.userId, entry.validFrom, entry.validTo])).toEqual([
+        [ANNA, null, '2027-01-04'],
+        [BO, '2027-01-11', null],
+      ]);
+      expect(result.unfilled).toEqual([]);
+      await taken(result);
+    });
+
+    it('cuts nothing for an uppdrag that started before today', async () => {
+      tx.teacherDuty.findMany.mockResolvedValue([rastvakt(ANNA, 60, '2026-10-15', null)]);
+      const result = await proposed(NOW);
+      expect(result.shifts).toEqual([expect.objectContaining({ validFrom: '2027-01-04', validTo: null })]);
+      expect(result.unfilled).toEqual([]);
+      await taken(result, NOW);
+    });
+
+    it('knows the other part again when one part has been written', async () => {
+      tx.user.findMany.mockResolvedValue([person(ANNA, 'Anna'), person(BO, 'Bo')]);
+      tx.teacherDuty.findMany.mockResolvedValue([rastvakt(ANNA, 20, null, '2027-01-08'), rastvakt(BO, 20, '2027-01-09', null)]);
+      rotaRows = [rota(pass(ANNA, '10:00', '10:20', 1, 'written'))].map((entry) => ({ ...entry, validTo: day('2027-01-04') }));
+      const result = await proposed();
+      expect(result.shifts.map((entry) => [entry.userId, entry.validFrom, entry.validTo])).toEqual([[BO, '2027-01-11', null]]);
+      await taken(result);
     });
   });
 
@@ -404,6 +516,16 @@ describe('SupervisionProposalService', () => {
 
     it('refuses somebody who is not an active teacher of the school', async () => {
       await expect(batch(row(DAN))).rejects.toThrow(/avaktiverad/);
+      expect(tx.supervisionShift.create).not.toHaveBeenCalled();
+    });
+
+    it('counts the rows of one batch against the uppdrag, on whatever weekdays', async () => {
+      tx.rast.findMany.mockResolvedValue(
+        [1, 2].map((dayOfWeek) => ({ name: 'Förmiddagsrast', minGradeLevel: 0, maxGradeLevel: 6, dayOfWeek, startTime: time('10:00'), endTime: time('10:20') })),
+      );
+      tx.teacherDuty.findMany.mockResolvedValue([duty(ANNA, { kind: 'RASTVAKT', minutesPerWeek: 30 })]);
+      const answer = await refused(batch(row(ANNA), row(ANNA, { dayOfWeek: 2, validFrom: '2027-01-05' })));
+      expect(answer).toMatchObject({ code: SUPERVISION_PROPOSAL_STALE, params: { row: 2, reason: 'RAM' } });
       expect(tx.supervisionShift.create).not.toHaveBeenCalled();
     });
 

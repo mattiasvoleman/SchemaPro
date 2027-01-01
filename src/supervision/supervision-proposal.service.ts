@@ -15,11 +15,13 @@ import { teacherWhere } from '../staffing/teaching-staff';
 import type { CreateSupervisionBatchDto, UndoSupervisionBatchDto } from './dto/supervision.dto';
 import {
   basisOf,
+  cutGap,
   proposalSteps,
   ramLeftFor,
   ramRefusal,
   refusalOf,
   sitePair,
+  uppdragCuts,
   type AwaySpan,
   type CoverBooking,
   type Engagement,
@@ -145,7 +147,7 @@ async function readBasis(tx: PrismaClient, schoolId: string, academicYearId: str
   const today = asDay(todayInZone(timezone, now));
   const ahead = today > year.startDate ? today : year.startDate;
 
-  const gaps: ServiceGap[] = [];
+  const uncut: ServiceGap[] = [];
   for (const gap of coverage.gaps) {
     const area = areaById.get(gap.areaId)!;
     // A pass made today is for the days ahead: a stretch already begun starts at the next of its weekdays.
@@ -154,7 +156,7 @@ async function readBasis(tx: PrismaClient, schoolId: string, academicYearId: str
     const days: string[] = [];
     for (let day = from; day <= gap.to; day = addDays(day, 7)) if (!closedFor(area, closures, day)) days.push(day);
     if (days.length === 0) continue;
-    gaps.push({
+    uncut.push({
       areaId: gap.areaId,
       areaName: area.name,
       siteId: area.siteId,
@@ -266,6 +268,17 @@ async function readBasis(tx: PrismaClient, schoolId: string, academicYearId: str
     ram: ramOf(person.id),
     minutes: held.get(person.id) ?? 0,
   }));
+
+  // Cut where the uppdrag Rastvakt change: each part is a pass of its own, for those who have time then. The batch reads the same and so knows the rows again.
+  const cuts = uppdragCuts(teachers, today, year.endDate);
+  const gaps: ServiceGap[] = uncut.flatMap((gap) =>
+    cutGap(gap, cuts).map((part) => ({
+      ...gap,
+      ...part,
+      validFrom: part.from === gap.from ? gap.validFrom : part.from,
+      validTo: part.to === gap.to ? gap.validTo : part.to,
+    })),
+  );
 
   const engagements: Engagement[] = [];
   const lessons = await tx.masterLesson.findMany({

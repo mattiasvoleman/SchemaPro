@@ -1,8 +1,10 @@
 import {
+  cutGap,
   proposeShifts,
   ramLeftFor,
   refusalOf,
   sitePair,
+  uppdragCuts,
   type Engagement,
   type ProposalGap,
   type ProposalInput,
@@ -244,26 +246,82 @@ describe('ramLeftFor: what is left of the uppdrag for a pass', () => {
     expect(ramLeftFor(wanted, ram(60), [passFrom('2026-08-17', { to: '2026-12-29' })])).toBe(60);
   });
 
-  it('says what is left on at least half of the dates', () => {
-    // Four Mondays. A pass from the third week leaves 60 on two of them and 40 on two: 60 is left on half.
-    expect(ramLeftFor(wanted, ram(60), [passFrom('2027-01-18')])).toBe(60);
-    // From the second week: 60 on one alone.
+  it('says the least left on any of the dates', () => {
+    // Four Mondays. A pass on one of them alone is taken from the figure for all.
+    expect(ramLeftFor(wanted, ram(60), [passFrom('2027-01-25')])).toBe(40);
     expect(ramLeftFor(wanted, ram(60), [passFrom('2027-01-11')])).toBe(40);
+    expect(ramLeftFor(wanted, ram(60), [passFrom('2026-08-17', { to: '2027-01-08' }), passFrom('2027-01-18', { dayOfWeek: 3 }), passFrom('2027-01-18', { dayOfWeek: 4 })])).toBe(20);
+    // An autumn of 20 and a spring of 100 leave 20 for a pass that runs through both.
+    expect(ramLeftFor(wanted, [...ram(20, '2026-08-17', '2027-01-10'), ...ram(100, '2027-01-11')], [])).toBe(20);
+  });
+
+  it('takes a pass of another weekday by the week it is in, not by the date of the gap', () => {
+    // A Friday gap in the week of 4 January: a Monday pass that ended that Monday was in the week.
+    expect(ramLeftFor(gap('10:00', '10:20', { dayOfWeek: 5, days: ['2027-01-08'] }), ram(60), [passFrom('2026-08-17', { dayOfWeek: 1, to: '2027-01-04' })])).toBe(40);
+  });
+
+  it('asks the one with the most left first, whatever minutes they hold', () => {
+    const teachers = [teacher('a', { ram: ram(40) }), teacher('b', { ram: ram(100) })];
+    expect(proposeShifts(input({ gaps: [wanted], teachers })).passes.map((entry) => entry.userId)).toEqual(['b']);
   });
 
   it('counts an uppdrag on its own dates only, never as the year’s average, and two in turn do not add up', () => {
-    expect(ramLeftFor(wanted, ram(60, '2026-08-17', '2027-01-11'), [])).toBe(60);
-    expect(ramLeftFor(wanted, ram(60, '2026-08-17', '2027-01-10'), [])).toBe(0);
+    expect(ramLeftFor(wanted, ram(60, '2026-08-17', '2027-01-25'), [])).toBe(60);
+    expect(ramLeftFor(wanted, ram(60, '2026-08-17', '2027-01-24'), [])).toBe(0);
     expect(ramLeftFor(wanted, [...ram(30, '2026-08-17', '2027-01-17'), ...ram(30, '2027-01-18', '2027-06-11')], [])).toBe(30);
     // Two at once do.
     expect(ramLeftFor(wanted, [...ram(30), ...ram(30)], [])).toBe(60);
   });
 
-  it('proposes on the uppdrag that covers the dates left, and stops on one that ends before them', () => {
-    const half = proposeShifts(input({ gaps: [wanted], teachers: [teacher('a', { ram: ram(60, '2026-08-17', '2027-01-03') })] }));
-    expect([half.basis, half.passes, half.unfilled[0]!.reasons]).toEqual(['UPPDRAG', [], { RAM: 1 }]);
-    const late = proposeShifts(input({ gaps: [wanted], teachers: [teacher('a', { ram: ram(60, '2027-01-18') })] }));
-    expect(late.passes.map((pass) => pass.ramLeft)).toEqual([60]);
+  it('asks nothing of an uppdrag that does not run on all the dates of the pass', () => {
+    for (const person of [teacher('a', { ram: ram(60, '2026-08-17', '2027-01-03') }), teacher('a', { ram: ram(60, '2027-01-18') })]) {
+      const result = proposeShifts(input({ gaps: [wanted], teachers: [person] }));
+      expect([result.basis, result.passes, result.unfilled[0]!.reasons]).toEqual(['UPPDRAG', [], { RAM: 1 }]);
+    }
+  });
+});
+
+describe('uppdragCuts and cutGap: where a gap is cut in parts', () => {
+  const person = (...spans: (readonly [string, string])[]) => ({ ram: spans.map(([from, to]) => ({ minutes: 20, from, to })) });
+  const cuts = (...spans: (readonly [string, string])[]) => uppdragCuts([person(...spans)], '2027-01-01', '2027-06-11');
+  const parts = (wanted: ProposalGap, dates: readonly string[]) => cutGap(wanted, dates).map((part) => [part.from, part.to, part.days.length]);
+
+  it('cuts at the days after today where an uppdrag starts, and the day after one ends', () => {
+    expect(cuts(['2027-01-11', '2027-01-20'])).toEqual(['2027-01-11', '2027-01-21']);
+    // Today and before, and past the year: no cut.
+    expect(cuts(['2027-01-01', '2027-06-11'])).toEqual([]);
+    expect(cuts(['2026-08-17', '2027-01-01'])).toEqual(['2027-01-02']);
+    expect(cuts(['2026-08-17', '2026-12-31'])).toEqual([]);
+    // Two that change on the same day are one cut.
+    expect(cuts(['2026-08-17', '2027-01-17'], ['2027-01-18', '2027-06-11'])).toEqual(['2027-01-18']);
+    expect(uppdragCuts([{ ram: null }, person(['2027-02-01', '2027-06-11']), person(['2027-01-11', '2027-06-11'])], '2027-01-01', '2027-06-11')).toEqual([
+      '2027-01-11',
+      '2027-02-01',
+    ]);
+  });
+
+  it('gives each part the weekday’s dates it runs on, from the first date on or after the cut', () => {
+    const wanted = gap('10:00', '10:20');
+    expect(parts(wanted, [])).toEqual([['2027-01-04', '2027-01-25', 4]]);
+    // A Wednesday: the part starts the Monday after, and the one before ends a week before that.
+    expect(parts(wanted, ['2027-01-13'])).toEqual([
+      ['2027-01-04', '2027-01-11', 2],
+      ['2027-01-18', '2027-01-25', 2],
+    ]);
+    // Two cuts in one week are one, and a cut before the first date or after the last is none.
+    expect(parts(wanted, ['2027-01-02', '2027-01-12', '2027-01-15', '2027-01-26'])).toEqual([
+      ['2027-01-04', '2027-01-11', 2],
+      ['2027-01-18', '2027-01-25', 2],
+    ]);
+  });
+
+  it('drops a part with no date to run on', () => {
+    // The second week is a lov: a part of that week alone is none.
+    const wanted = gap('10:00', '10:20', { days: ['2027-01-04', '2027-01-18', '2027-01-25'] });
+    expect(parts(wanted, ['2027-01-11', '2027-01-18'])).toEqual([
+      ['2027-01-04', '2027-01-04', 1],
+      ['2027-01-18', '2027-01-25', 2],
+    ]);
   });
 });
 
@@ -355,7 +413,30 @@ function leftByDate(wanted: ProposalGap, person: ProposalTeacher, passes: readon
     return left;
   });
 }
-const enough = (left: readonly number[], length: number) => left.filter((value) => value >= length).length * 2 >= left.length;
+const enough = (left: readonly number[], length: number) => left.every((value) => value >= length);
+
+/**
+ * The weeks in which the proposal itself gave somebody more than the uppdrag says: a week it gave them a pass in, where all their passes come to more minutes than
+ * the uppdrag has on any of the dates proposed that week. A week somebody is over in already gets nothing new.
+ */
+function weeksOver(all: ProposalInput, after: readonly Engagement[], passes: ReturnType<typeof proposeShifts>['passes']): string[] {
+  return all.teachers.flatMap((person) =>
+    MONDAYS.flatMap((monday) => {
+      const sunday = new Date(Date.parse(`${monday}T00:00:00Z`) + 6 * DAY * 60_000).toISOString().slice(0, 10);
+      const dates = passes.filter((pass) => pass.userId === person.userId).flatMap((pass) => pass.gap.days.filter((date) => date >= monday && date <= sunday));
+      if (dates.length === 0) return [];
+      const most = Math.max(...dates.map((date) => person.ram!.filter((span) => span.from <= date && span.to >= date).reduce((sum, span) => sum + span.minutes, 0)));
+      const held = after
+        .filter((entry) => entry.teacherId === person.userId && entry.kind === 'PASS')
+        .filter((entry) => {
+          const on = new Date(Date.parse(`${monday}T00:00:00Z`) + (entry.dayOfWeek - 1) * DAY * 60_000).toISOString().slice(0, 10);
+          return entry.from <= on && on <= entry.to;
+        })
+        .reduce((sum, entry) => sum + entry.end - entry.start, 0);
+      return held > most ? [`${person.userId} ${monday}: ${held} > ${most}`] : [];
+    }),
+  );
+}
 
 function random(seed: number) {
   let state = seed >>> 0;
@@ -414,7 +495,9 @@ function school(seed: number): ProposalInput {
   };
   // Passes on other weekdays: they are in nobody's way on a Monday, and take the uppdrag's time.
   const others = many(5, () => has('PASS', '09:00', '10:00', { ...span(30), teacherId: pick(ids), dayOfWeek: pick([2, 3, 5]), from: pick(starts), to: pick(ends) }));
-  return { ...school, engagements: [...school.engagements, ...others] };
+  // Only a lesson and a pass have a place, as the service builds them: an uppdrag's time and a closed time have none.
+  const placed = school.engagements.map((entry) => (entry.kind === 'LESSON' || entry.kind === 'PASS' ? entry : { ...entry, siteId: null }));
+  return { ...school, engagements: [...placed, ...others] };
 }
 
 describe('proposeShifts against the oracle', () => {
@@ -422,8 +505,13 @@ describe('proposeShifts against the oracle', () => {
     let proposed = 0;
     let unfilled = 0;
     let outOfTime = 0;
+    let cut = 0;
     for (let seed = 1; seed <= 1500; seed += 1) {
-      const all = school(seed);
+      const made = school(seed);
+      // Cut as the service cuts, on the Friday before the first Monday.
+      const cuts = uppdragCuts(made.teachers, '2027-01-01', '2027-06-11');
+      const all = { ...made, gaps: made.gaps.flatMap((wanted) => cutGap(wanted, cuts).map((part) => ({ ...wanted, ...part }))) };
+      cut += all.gaps.length - made.gaps.length;
       const result = proposeShifts(all);
       const asPass = (pass: (typeof result.passes)[number]): Engagement =>
         has('PASS', '00:00', '00:00', {
@@ -443,7 +531,7 @@ describe('proposeShifts against the oracle', () => {
           may: true,
         });
       }
-      // The uppdrag's time, pass by pass in the order they were given: each fitted what was left then, and the figure said is the most left on half the dates.
+      // The uppdrag's time, pass by pass in the order they were given: each fitted what was left then on every date, and the figure said is the least of those.
       result.passes.forEach((pass, index) => {
         const person = all.teachers.find((entry) => entry.userId === pass.userId)!;
         if (result.basis === 'ALL_TEACHERS') {
@@ -452,9 +540,10 @@ describe('proposeShifts against the oracle', () => {
         }
         const left = leftByDate(pass.gap, person, [...all.engagements, ...result.passes.slice(0, index).map(asPass)]);
         const length = pass.gap.end - pass.gap.start;
-        expect({ seed, fits: enough(left, length), said: pass.ramLeft }).toEqual({ seed, fits: true, said: Math.max(...left.filter((value) => enough(left, value))) });
+        expect({ seed, fits: enough(left, length), said: pass.ramLeft }).toEqual({ seed, fits: true, said: Math.min(...left) });
       });
       const after = [...all.engagements, ...result.passes.map(asPass)];
+      if (result.basis === 'UPPDRAG') expect({ seed, over: weeksOver(all, after, result.passes) }).toEqual({ seed, over: [] });
       for (const left of result.unfilled) {
         const could = all.teachers.filter(
           (entry) =>
@@ -477,5 +566,6 @@ describe('proposeShifts against the oracle', () => {
     expect(proposed).toBeGreaterThan(1500);
     expect(unfilled).toBeGreaterThan(200);
     expect(outOfTime).toBeGreaterThan(100);
+    expect(cut).toBeGreaterThan(200);
   });
 });

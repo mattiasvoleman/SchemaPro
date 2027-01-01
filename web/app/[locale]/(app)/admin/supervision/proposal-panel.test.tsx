@@ -120,7 +120,7 @@ describe("ProposalPanel", () => {
     const box = await dialog();
     await within(box).findByRole("list", { name: "Föreslagna pass" });
     expect(box).toHaveTextContent("40 min kvar av uppdraget före passet");
-    expect(box).toHaveTextContent("Av de tillfrågade: 2 har inte tid kvar i uppdraget.");
+    expect(box).toHaveTextContent("Av de tillfrågade: 2 har inte tid kvar i uppdraget då.");
     expect(box).toHaveTextContent("Bara lärare med uppdraget Rastvakt föreslås, först den med mest kvar av uppdragets tid. Ingen får mer rastvakt i veckan än uppdraget säger.");
   });
 
@@ -229,6 +229,57 @@ describe("ProposalPanel", () => {
     await reopen(user);
     // The same teacher first: Bo again.
     expect(await box(/Bo Ek/)).not.toBeChecked();
+    expect(await box(/cia/)).toBeChecked();
+  });
+
+  it("keeps a pass taken out when its stretch is cut in two or ends elsewhere, and gives the tick back part by part", async () => {
+    const autumn = { to: "2027-03-29", validTo: "2027-03-29" };
+    const spring = { from: "2027-04-05", validFrom: "2027-04-05" };
+    server.get
+      .mockResolvedValueOnce({ ...TWO, shifts: [row("anna", 1), row("bo", 1)] })
+      // The break is two parts now, the later one ending where the whole one did.
+      .mockResolvedValueOnce({ ...TWO, shifts: [row("anna", 1, autumn), row("bo", 1, autumn), row("anna", 1, spring)] })
+      // Only the autumn is short of anybody, and it ends a week earlier.
+      .mockResolvedValue({ ...TWO, shifts: [row("anna", 1, { to: "2027-03-22", validTo: "2027-03-22" })] });
+    const user = userEvent.setup();
+    render(<Harness />);
+    await user.click(await box(/Anna Lind/));
+    await user.click(screen.getByRole("button", { name: "Avbryt" }));
+    await reopen(user);
+    const parts = async () => within(await dialog()).findAllByRole("checkbox", { name: /Anna Lind/ });
+    expect((await parts()).map((part) => (part as HTMLInputElement).checked)).toEqual([false, false]);
+    expect(await box(/Bo Ek/)).toBeChecked();
+    // The tick of one part is that part's alone, the earlier one's and the later one's.
+    const ticks = async () => (await parts()).map((part) => (part as HTMLInputElement).checked);
+    await user.click((await parts())[0]!);
+    expect(await ticks()).toEqual([true, false]);
+    await user.click((await parts())[0]!);
+    await user.click((await parts())[1]!);
+    expect(await ticks()).toEqual([false, true]);
+    await user.click(screen.getByRole("button", { name: "Avbryt" }));
+    await reopen(user);
+    expect(await box(/Anna Lind/)).not.toBeChecked();
+  });
+
+  it("keeps what was taken out of a stretch with fewer rows now, when a row of another is ticked", async () => {
+    const cia = row("cia", 2);
+    server.get
+      .mockResolvedValueOnce({ ...TWO, shifts: [row("anna", 1), row("bo", 1), cia] })
+      // A place of Monday's is filled by hand for now: one row shows of the two taken out.
+      .mockResolvedValueOnce({ ...TWO, shifts: [row("anna", 1), cia] })
+      .mockResolvedValue({ ...TWO, shifts: [row("anna", 1), row("dan", 1), cia] });
+    const user = userEvent.setup();
+    render(<Harness />);
+    await user.click(await box(/Anna Lind/));
+    await user.click(await box(/Bo Ek/));
+    await user.click(screen.getByRole("button", { name: "Avbryt" }));
+    await reopen(user);
+    await user.click(await box(/cia/));
+    await user.click(await box(/cia/));
+    await user.click(screen.getByRole("button", { name: "Avbryt" }));
+    await reopen(user);
+    expect(await box(/Anna Lind/)).not.toBeChecked();
+    expect(await box(/dan/)).not.toBeChecked();
     expect(await box(/cia/)).toBeChecked();
   });
 

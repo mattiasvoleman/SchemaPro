@@ -6109,7 +6109,7 @@
         "LUNCH": "{count} who would lose lunch",
         "RAST": "{count} who would work more than five hours without a break",
         "TRAVEL": "{count} who cannot get there or back in time",
-        "RAM": "{count} with no time left in the assignment"
+        "RAM": "{count} with no time left in the assignment then"
       },
       "limit": "The first {count} shifts are created. Open the suggestion again for the rest.",
       "create": "{count, plural, one {Create one shift} other {Create # shifts}}",

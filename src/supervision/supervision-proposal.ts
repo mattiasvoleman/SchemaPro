@@ -19,10 +19,12 @@
  * THE UPPDRAG RASTVAKT'S OWN FIXED TIME is set aside for this: it is work, but a
  * pass that fits within it is not stopped by it, and it takes no lunch from it.
  *
- * THE UPPDRAG'S TIME IS A CEILING. Where somebody has the uppdrag Rastvakt,
- * only they are asked, and nobody gets more minutes a week than it says:
- * `ramLeftFor` counts it week by week on the gap's own dates, never as the
- * year's average, and the one with the most left goes first. A pass there is no
+ * THE UPPDRAG'S TIME IS A CEILING, IN EVERY WEEK. Where somebody has the uppdrag
+ * Rastvakt, only they are asked, and the proposal gives nobody more minutes in
+ * any week than it says: `ramLeftFor` is the least left on any of the gap's
+ * dates, never the year's average, and the one with the most left goes first. A
+ * gap is cut where the uppdrag change (`cutGap`), so that the autumn's teachers
+ * can take the autumn's pass and the spring's the spring's. A pass there is no
  * time for stays without a proposal. A school with no such uppdrag: every
  * teacher, the fewest rastvakt minutes for their tjänstgöringsgrad first, and
  * no ceiling. Equal teachers are split by name, never by id. A gap nobody can
@@ -306,6 +308,34 @@ export function refusalOf(
   return null;
 }
 
+/**
+ * The dates after `today` where the uppdrag Rastvakt change: one starts, or it is the day after one ends. None where nobody has the uppdrag, or where every one of
+ * them runs from before today to the läsår's end.
+ */
+export function uppdragCuts(teachers: readonly Pick<ProposalTeacher, 'ram'>[], today: string, yearEnd: string): string[] {
+  const cuts = new Set<string>();
+  for (const teacher of teachers) {
+    for (const span of teacher.ram ?? []) {
+      for (const day of [span.from, addDays(span.to, 1)]) if (day > today && day <= yearEnd) cuts.add(day);
+    }
+  }
+  return [...cuts].sort();
+}
+
+/**
+ * A gap in the parts the cuts make of it, each with the dates of the weekday it runs on: the same uppdrag run all through a part. A part with no date to run on
+ * (a lov, or two cuts in one week) is no part.
+ */
+export function cutGap(gap: Pick<ProposalGap, 'dayOfWeek' | 'from' | 'to' | 'days'>, cuts: readonly string[]): { from: string; to: string; days: string[] }[] {
+  const starts = [...new Set([gap.from, ...cuts.map((cut) => onOrAfter(cut, gap.dayOfWeek)).filter((day) => day > gap.from && day <= gap.to)])];
+  return starts
+    .map((from, index) => {
+      const to = index + 1 < starts.length ? addDays(starts[index + 1]!, -7) : gap.to;
+      return { from, to, days: gap.days.filter((day) => day >= from && day <= to) };
+    })
+    .filter((part) => part.days.length > 0);
+}
+
 const mondays = new WeakMap<ProposalGap, string[]>();
 
 /** The Monday of each of the gap's dates, worked out once for the gap. */
@@ -321,9 +351,9 @@ function mondaysOf(gap: ProposalGap): string[] {
 /**
  * What is left of the uppdrag Rastvakt's minutes a week for a pass in the gap.
  * On each of the gap's dates: the uppdrag that run that day, less every pass
- * the teacher has in that week, on any weekday. The figure is what is left on
- * at least half of the dates, the half rule an absence is judged by. `held` is
- * all the teacher has; only passes count.
+ * the teacher has in that week, on any weekday. The figure is the LEAST left
+ * on any of the dates: the pass is there every week. `held` is all the teacher
+ * has; only passes count.
  */
 export function ramLeftFor(gap: ProposalGap, ram: readonly RamSpan[], held: readonly Engagement[]): number {
   // A pass is there in a week when its weekday's date of that week is within its dates: the week's Monday, against the dates moved back to Monday.
@@ -337,7 +367,7 @@ export function ramLeftFor(gap: ProposalGap, ram: readonly RamSpan[], held: read
     for (const pass of passes) if (pass.from <= weeks[index]! && pass.to >= weeks[index]!) minutes -= pass.minutes;
     return minutes;
   });
-  return left.sort((a, b) => b - a)[Math.ceil(left.length / 2) - 1] ?? 0;
+  return left.length === 0 ? 0 : Math.min(...left);
 }
 
 /** 'RAM' when what is left of the uppdrag's time is shorter than the pass. */

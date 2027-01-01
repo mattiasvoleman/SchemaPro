@@ -6109,7 +6109,7 @@
         "LUNCH": "{count} skulle bli utan lunch",
         "RAST": "{count} skulle få mer än fem timmar utan rast",
         "TRAVEL": "{count} hinner inte dit eller därifrån",
-        "RAM": "{count} har inte tid kvar i uppdraget"
+        "RAM": "{count} har inte tid kvar i uppdraget då"
       },
       "limit": "De första {count} passen skapas. Öppna förslaget igen för resten.",
       "create": "{count, plural, one {Skapa ett pass} other {Skapa # pass}}",

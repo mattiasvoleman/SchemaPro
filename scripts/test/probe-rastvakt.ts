@@ -65,7 +65,10 @@
  *   rv-s  odd and even weeks are two days, and a dated lesson keeps its dates;
  *   rv-t  the lesson's skolområde and the time to walk from it;
  *   rv-u  Ångra keeps a pass whose area, weekday, end or first date changed;
- *   rv-v  Ångra waits for a decision being written, and keeps its pass.
+ *   rv-v  Ångra waits for a decision being written, and keeps its pass;
+ *   rv-w  an uppdrag a term cuts the gaps where the terms change, and neither
+ *         term's weeks get more than its own minutes: the proposal, the batch
+ *         and Ångra.
  *
  * And in rv-a, the dates a pass is stored with are on its weekday: a typed
  * Friday Till is the Wednesday before, a Tuesday Från the Wednesday after.
@@ -833,6 +836,46 @@ export async function rastvaktReadingChecks(owner: Client, api: PrismaService, m
         throw error;
       }
       assert.deepEqual(await pending, { removed: [], kept: [{ id: shift!.id, reason: 'HAS_COVER' }] });
+    });
+
+    await rule('(rv-w) an uppdrag a term: 20 minutes in the autumn and 100 in the spring give one autumn pass and one every spring day, through the proposal, the batch and Ångra', async () => {
+      const [autumnEnd, springStart] = [ahead('2030-12-20'), ahead('2030-12-21')];
+      await duty('RASTVAKT', 20, { from: first, to: autumnEnd });
+      await duty('RASTVAKT', 100, { from: springStart, to: last });
+      const answer = await asked();
+      // Each weekday's rast is two parts: the autumn's up to the last week before the change, the spring's from the week after.
+      assert.deepEqual(
+        answer.shifts.map((row) => [row.dayOfWeek, row.to <= autumnEnd ? 'autumn' : 'spring', row.ramLeft]),
+        [[1, 'autumn', 20], [1, 'spring', 100], [2, 'spring', 80], [3, 'spring', 60], [4, 'spring', 40], [5, 'spring', 20]],
+      );
+      assert.deepEqual(
+        answer.shifts.slice(0, 2).map((row) => [row.validFrom, row.validTo]),
+        [[null, ahead('2030-12-16')], [ahead('2030-12-23'), null]],
+      );
+      assert.deepEqual(
+        answer.unfilled.map((row) => [row.dayOfWeek, row.to, row.reasons]),
+        [2, 3, 4, 5].map((day) => [day, ahead(`2030-12-${15 + day}`), { RAM: 1 }]),
+      );
+      const passes = async () => (await one<{ n: number }>(`SELECT count(*)::int AS n FROM "SupervisionShifts" WHERE "schoolId" = $1`, [s])).n;
+      const rows = await rowsOf();
+      // One more autumn pass is one too many, and writes none of the batch.
+      const more = { areaId: yard, userId: anna.id, dayOfWeek: 2, startTime: '10:00', endTime: '10:20', validFrom: null, validTo: ahead('2030-12-17') };
+      await assert.rejects(
+        proposals.createBatch({ academicYearId: year, shifts: [...rows, more] }, asAdmin),
+        (error: unknown) => (error as { getResponse: () => { params: { reason: string } } }).getResponse().params.reason === 'RAM',
+      );
+      assert.equal(await passes(), 0);
+      const created = await made();
+      assert.equal(await passes(), 6);
+      // Read again with the passes written: the same parts are short, and nobody has time for them.
+      const after = await asked();
+      assert.deepEqual(
+        [after.basis, after.shifts, after.unfilled.map((row) => [row.dayOfWeek, row.reasons])],
+        ['UPPDRAG', [], [2, 3, 4, 5].map((day) => [day, { RAM: 1 }])],
+      );
+      const undone = await proposals.undoBatch({ shifts: created }, asAdmin);
+      assert.deepEqual([undone.removed.length, undone.kept, await passes()], [6, [], 0]);
+      assert.deepEqual(await rowsOf(), rows);
     });
   } finally {
     await owner.query(`DELETE FROM "Schools" WHERE slug = $1`, [readingSlug(marker)]);
