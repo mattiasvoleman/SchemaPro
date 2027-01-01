@@ -21,7 +21,7 @@ describe("anvandarmanual 6.3: the notices of a decision", () => {
     expect(MANUAL).toContain("Gäller beslutet högst 200 lektioner skrivs beskeden till klassen, vårdnadshavarna och lärarna i samma ögonblick som beslutet");
     // Not a promise: a transaction that has spent its time on the decision, and one whose notices cannot be written, leave them to the pieces (g579).
     expect(SERVICE).toContain("export const NOTICES_IN_THE_DECISION_BEFORE_MS = 20_000;");
-    expect(MANUAL).toContain("Går det inte just då, för att beslutet tog lång tid eller för att något gick fel, skrivs de strax efter.");
+    expect(MANUAL).toContain("Går det inte just då, för att beslutet tog lång tid eller för att något gick fel, skrivs de strax efter, och detsamma när det gäller fler lektioner än så");
     expect(MANUAL).toContain("Då skrivs beskeden strax efter, 25 lektioner i taget, och varje bit försöks tre gånger utan att någon får samma besked två gånger");
   });
 
