@@ -414,6 +414,7 @@ export const en: Messages = {
       errorNotGuardian: 'Only a guardian can answer the request.',
       errorOffline: 'The answer could not be sent. Check your connection and try again.',
       errorFailed: 'The answer could not be sent. Try again.',
+      noAnswer: 'The app got no answer. Check whether your answer is on the request before you try again.',
     },
   },
   studentSchedule: {

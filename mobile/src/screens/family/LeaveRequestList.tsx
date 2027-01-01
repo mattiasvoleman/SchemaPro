@@ -6,6 +6,7 @@ import { ApiError } from '../../services/api';
 import {
   answerLeaveConsent,
   consentErrorText,
+  unansweredConsent,
   deciderOf,
   isUnanswered,
   omitKey,
@@ -103,11 +104,19 @@ export function LeaveRequestList({
         void reload().catch(() => undefined);
       } catch (answerFailure) {
         console.warn(`[Leave] Consent failed: ${answerFailure instanceof Error ? answerFailure.name : 'unknown'}`);
-        const failure = consentErrorText(answerFailure, t);
-        if (alive.current) setAnswerNotes((current) => ({ ...current, [leave.id]: failure.text }));
-        announce(failure.text);
-        // The request has moved on without the guardian: the list says how.
-        if (failure.moved) void reload().catch(() => undefined);
+        if (isUnanswered(answerFailure)) {
+          // No answer is no refusal: the gateway may have recorded it before the answer was lost, so the list says which.
+          const rows = await withinTime(() => reload()).catch(() => undefined);
+          const said = unansweredConsent(rows?.find((row) => row.id === leave.id), consent, answerFailure instanceof ApiError, t);
+          if (alive.current && !said.recorded) setAnswerNotes((current) => ({ ...current, [leave.id]: said.text }));
+          announce(said.text);
+        } else {
+          const failure = consentErrorText(answerFailure, t);
+          if (alive.current) setAnswerNotes((current) => ({ ...current, [leave.id]: failure.text }));
+          announce(failure.text);
+          // The request has moved on without the guardian: the list says how.
+          if (failure.moved) void reload().catch(() => undefined);
+        }
       } finally {
         inFlight.current.delete(leave.id);
         if (alive.current) setAnswering((current) => omitKey(current, leave.id));

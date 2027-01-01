@@ -1246,3 +1246,82 @@ describe('reading again', () => {
     expect(fieldOf(tree, REASON).props.value).toBe('Familjeresa');
   });
 });
+
+describe('a consent that got no answer', () => {
+  const asked = leave('l1', { consent: consent('WAITING', 'WAITING') });
+  const NO_ANSWER_OF_IT = sv('leave.consent.noAnswer');
+  const lost = new TypeError('Network request failed');
+
+  /** The guardian taps yes (or no, and confirms it), the answer is lost, and the list says `rows` when it is read for it. */
+  const answerAfter = async (rows: LeaveRequestRow[] | Error, failure: Error = lost, yes = true): Promise<void> => {
+    read([asked]);
+    tree = await render();
+    jest.mocked(answerLeaveConsent).mockRejectedValue(failure);
+    if (rows instanceof Error) jest.mocked(fetchLeaveRequests).mockRejectedValue(rows);
+    else read(rows);
+    await press(buttonsLabelled(tree, yes ? AGREE : DECLINE)[0]!);
+    if (!yes) {
+      const confirm = jest.mocked(Alert.alert).mock.lastCall![2]!.find((choice) => choice.text === sv('leave.consent.confirmDecline'))!;
+      await act(async () => confirm.onPress!());
+      await settle();
+    }
+  };
+
+  it.each([
+    ['a yes', true, leave('l1', { consent: consent('WAITING', 'GIVEN') }), 'Du har samtyckt', sv('leave.consent.announceGiven')],
+    ['a no', false, leave('l1', { status: 'GUARDIAN_DECLINED', consent: consent('REFUSED', 'REFUSED') }), 'Du har inte samtyckt', sv('leave.consent.announceRefused')],
+  ])('says %s arrived where the list has it, and writes no failure', async (_what, yes, row, shown, said) => {
+    await answerAfter([row], lost, yes);
+    expect(fetchLeaveRequests).toHaveBeenCalledTimes(2);
+    expect(hasText(tree!, shown)).toBe(true);
+    expect(hasText(tree!, sv('leave.consent.errorOffline'))).toBe(false);
+    expect(AccessibilityInfo.announceForAccessibility).toHaveBeenLastCalledWith(said);
+  });
+
+  it.each([
+    ['nothing at all', lost, sv('leave.consent.errorOffline')],
+    ['none in time', new Error('No answer in time.'), sv('leave.consent.errorOffline')],
+    ['a 502 from a server on the way', new ApiError(502, 'HTTP 502'), sv('leave.consent.errorFailed')],
+  ])('says it did not arrive where the question still stands after %s, and leaves the buttons', async (_what, failure, said) => {
+    await answerAfter([asked], failure);
+    expect(hasText(tree!, said)).toBe(true);
+    expect(buttonsLabelled(tree!, AGREE)[0]!.props.disabled).toBeFalsy();
+  });
+
+  it.each([
+    ['ended', leave('l1', { status: 'GUARDIAN_DECLINED', consent: consent('REFUSED', 'WAITING') }), sv('leave.consent.errorEnded')],
+    ['answered the other way', leave('l1', { consent: consent('WAITING', 'REFUSED') }), sv('leave.consent.errorAnswered')],
+    ['past the guardian’s custody', leave('l1', { consent: consent('WAITING', 'ENDED') }), sv('leave.consent.errorCustodyEnded')],
+  ])('says what the list says where the request has %s', async (_what, row, said) => {
+    await answerAfter([row]);
+    expect(AccessibilityInfo.announceForAccessibility).toHaveBeenLastCalledWith(said);
+  });
+
+  it('says to look at the request where the list cannot be read either', async () => {
+    await answerAfter(new TypeError('Network request failed'));
+    expect(hasText(tree!, NO_ANSWER_OF_IT)).toBe(true);
+  });
+
+  it('is busy until the list has been read, and not for ever where it never comes', async () => {
+    read([asked]);
+    tree = await render();
+    jest.mocked(answerLeaveConsent).mockRejectedValue(lost);
+    jest.mocked(fetchLeaveRequests).mockReturnValue(new Promise(() => undefined));
+    const button = buttonsLabelled(tree, AGREE)[0]!;
+    jest.useFakeTimers();
+    try {
+      await act(async () => button.props.onPress());
+      await act(async () => {
+        await jest.advanceTimersByTimeAsync(ANSWER_WITHIN_MS - 1);
+      });
+      expect(buttonsLabelled(tree, AGREE)[0]!.props.disabled).toBe(true);
+      await act(async () => {
+        await jest.advanceTimersByTimeAsync(1);
+      });
+      expect(buttonsLabelled(tree, AGREE)[0]!.props.disabled).toBeFalsy();
+      expect(hasText(tree, NO_ANSWER_OF_IT)).toBe(true);
+    } finally {
+      jest.useRealTimers();
+    }
+  });
+});

@@ -173,6 +173,7 @@ describe('a time limit', () => {
     ['the list', () => fetchLeaveRequests()],
     ['a filing', () => requestLeave({ studentId: CHILD, startDate: '2026-11-02', endDate: '2026-11-06', reason: 'Familjeresa' })],
     ['a withdrawal', () => withdrawLeaveRequest(REQUEST)],
+    ['a consent', () => answerLeaveConsent(REQUEST, true)],
   ];
 
   it.each(calls)('gives %s up when no answer comes, and stops the request', async (_what, call) => {

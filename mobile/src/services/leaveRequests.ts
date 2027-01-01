@@ -40,10 +40,10 @@ import type { LeaveContactMode, LeavePolicy, LeaveRequestRow, LeaveRequestStatus
  * takes it back with POST .../withdraw. The gateway refuses anybody else, and
  * a request that has been decided or ended in the meantime (withdrawErrorText).
  *
- * The list, a filing and a withdrawal each have a time limit (answerLimit.ts),
- * and a filing or a withdrawal that gets no answer is not taken as refused:
- * the gateway may have done it, so the list is read before anything is said
- * (isUnanswered).
+ * The list, a filing, a consent and a withdrawal each have a time limit
+ * (answerLimit.ts), and one of the three writes that gets no answer is not
+ * taken as refused: the gateway may have done it, so the list is read before
+ * anything is said (isUnanswered).
  */
 
 const LEAVES_SHOWN = 50;
@@ -187,10 +187,7 @@ export interface LeaveConsentAnswered {
  * final too. Throws the gateway's ApiError (consentErrorText words it).
  */
 export function answerLeaveConsent(id: string, consent: boolean): Promise<LeaveConsentAnswered> {
-  return apiRequest(`/api/v1/leave-requests/${encodeURIComponent(id)}/consent`, {
-    method: 'POST',
-    body: { consent },
-  });
+  return withinTime((signal) => apiRequest(`/api/v1/leave-requests/${encodeURIComponent(id)}/consent`, { method: 'POST', body: { consent }, signal }));
 }
 
 /** POST /api/v1/leave-requests/:id/withdraw: the filer's own request, taken back before it is decided. */
@@ -322,6 +319,23 @@ export function consentErrorText(error: unknown, t: Translate): ConsentFailure {
     }
   }
   return { text: isNetworkError(error) ? t('leave.consent.errorOffline') : t('leave.consent.errorFailed'), moved: false };
+}
+
+/**
+ * What to say where no answer came to a consent: the network can drop after the gateway has recorded it, so the list is read
+ * first and `row` is what it says now of the request; undefined where the list could not be read or no longer has it.
+ * `recorded` where the answer that was sent is there. `serverError`: something answered, with a 5xx.
+ */
+export function unansweredConsent(row: LeaveRequestRow | undefined, consent: boolean, serverError: boolean, t: Translate): { readonly text: string; readonly recorded: boolean } {
+  const mine = row?.consent?.mine;
+  if (mine === (consent ? 'GIVEN' : 'REFUSED')) return { text: t(consent ? 'leave.consent.announceGiven' : 'leave.consent.announceRefused'), recorded: true };
+  const not = (text: string) => ({ text, recorded: false });
+  if (!row) return not(t('leave.consent.noAnswer'));
+  if (mine === 'GIVEN' || mine === 'REFUSED') return not(t('leave.consent.errorAnswered'));
+  if (mine === 'ENDED') return not(t('leave.consent.errorCustodyEnded'));
+  if (row.status !== 'PENDING') return not(t('leave.consent.errorEnded'));
+  // Still asked after a 5xx: the connection is not what failed.
+  return not(t(serverError ? 'leave.consent.errorFailed' : 'leave.consent.errorOffline'));
 }
 
 /** Who decided, as the list says it: the mentor, rektor, or nothing (still waiting, or decided before roles were recorded). */

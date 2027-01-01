@@ -418,6 +418,7 @@ export const sv = {
       errorNotGuardian: 'Bara en vårdnadshavare kan svara på ansökan.',
       errorOffline: 'Svaret gick inte att skicka. Kontrollera anslutningen och försök igen.',
       errorFailed: 'Svaret gick inte att skicka. Försök igen.',
+      noAnswer: 'Appen fick inget svar. Se om ditt svar finns på ansökan innan du försöker igen.',
     },
   },
   studentSchedule: {
