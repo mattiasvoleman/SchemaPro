@@ -1,6 +1,6 @@
 import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import GapsPage from "./page";
 import svMessages from "@/messages/sv.json";
 import type { AvailabilityConstraint, LessonRecurrence, MasterLesson } from "@/lib/types";
@@ -79,7 +79,7 @@ const state = vi.hoisted(() => ({
  * default this year's, with no next year to plan, so the choice itself draws
  * nothing; the ladder tests below take the year away or hold the years back.
  */
-const THIS_YEAR = { id: "y-1", name: "2026/27", isActive: true, predecessorId: null };
+const THIS_YEAR = { id: "y-1", name: "2026/27", startDate: "2026-08-17", endDate: "2027-06-11", isActive: true, predecessorId: null };
 const years = vi.hoisted(() => ({
   year: null as unknown,
   active: null as unknown,
@@ -1205,6 +1205,107 @@ const freeListOf = (heading: string) =>
   )
     .queryAllByRole("listitem")
     .map((item) => item.textContent);
+
+/*
+ * ONE WEEK AT A TIME. A läsår cut into periods has lessons that never share a week. Laid on top of each other, a lesson of one period fills a hole of another.
+ */
+describe("Gaps page — håltimmar of one week", () => {
+  // A spring course on Wednesday morning, over the hole 7A and Karin Ek have the rest of the year.
+  const SPRING: MasterLesson = { ...lesson("sp", "g-7a", "t-karin", "r-a12", 3, "09:00", "10:20"), startDate: "2027-01-11", endDate: "2027-06-11" };
+  const first = (name: string) => within(reportFor(name)).getAllByRole("listitem")[0]!.textContent;
+
+  afterEach(() => vi.useRealTimers());
+
+  const figure = () => screen.getByTestId("generator-pupil-minutes").textContent;
+  const inWeek = (day: Date) => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(day);
+  };
+  const choose = (day: string) => fireEvent.change(screen.getByLabelText("gaps.week.label"), { target: { value: day } });
+
+  it("does not let a lesson of another part of the year fill a håltimme", () => {
+    inWeek(new Date(2026, 8, 16, 12));
+    state.lessons = [...WEEK, SPRING];
+    render(<GapsPage />);
+    expect(first("7A")).toContain("days.3 09:00–10:20");
+    expect(first("Karin Ek")).toContain("days.3 09:00–10:20");
+    expect(figure()).toContain("gaps.week.generatorNote(38)");
+  });
+
+  it("counts the lessons of the week that is chosen, and says which week", () => {
+    inWeek(new Date(2026, 8, 16, 12));
+    state.lessons = [...WEEK, SPRING];
+    render(<GapsPage />);
+    const autumn = figure()!.split(" ")[0];
+    choose("2027-01-20");
+    expect(screen.getByText("gaps.week.hint(3)")).toBeInTheDocument();
+    // The spring course is on: the hole after 7A's first lesson is gone, and the generator's figure with it.
+    expect(first("7A")).not.toContain("09:00–10:20");
+    expect(figure()!.split(" ")[0]).not.toBe(autumn);
+  });
+
+  it("judges each weekday on its own date, so a course that ends on a Tuesday is gone on the Wednesday", () => {
+    inWeek(new Date(2027, 0, 11, 12));
+    state.lessons = [...WEEK, { ...SPRING, startDate: "2026-08-17", endDate: "2027-01-12" }];
+    render(<GapsPage />);
+    expect(first("7A")).toContain("days.3 09:00–10:20");
+  });
+
+  it("starts at the first whole week of a year that does not hold today", () => {
+    inWeek(new Date(2026, 6, 1, 12));
+    state.lessons = [...WEEK, SPRING];
+    render(<GapsPage />);
+    expect(screen.getByLabelText("gaps.week.label")).toHaveValue("2026-08-17");
+  });
+
+  it("draws no choice where no lesson has a date", () => {
+    render(<GapsPage />);
+    expect(screen.queryByLabelText("gaps.week.label")).toBeNull();
+    expect(screen.queryByRole("checkbox", { name: /gaps\.week\.only/ })).toBeNull();
+    expect(figure()).not.toContain("gaps.week");
+  });
+
+  it("asks who is free of the whole year, and of the chosen week when the box is ticked", async () => {
+    const user = userEvent.setup();
+    inWeek(new Date(2026, 8, 16, 12));
+    state.lessons = [...WEEK, SPRING];
+    render(<GapsPage />);
+    const who = () => within(region("gaps.whoTitle"));
+    // Wednesday 09:00-10:00, where only the spring course has 7A and Karin.
+    fireEvent.change(who().getByLabelText("gaps.whoStart"), { target: { value: "09:15" } });
+    fireEvent.change(who().getByLabelText("gaps.whoEnd"), { target: { value: "09:45" } });
+    await user.click(who().getByRole("button", { name: "gaps.whoSearch" }));
+    expect(who().queryByText("Karin Ek")).toBeNull();
+    expect(statusOf("gaps.whoTitle")).not.toHaveTextContent("gaps.week.inAnswer");
+
+    await user.click(who().getByRole("checkbox", { name: "gaps.week.only(38)" }));
+    await user.click(who().getByRole("button", { name: "gaps.whoSearch" }));
+    expect(who().getByText("Karin Ek")).toBeInTheDocument();
+    expect(statusOf("gaps.whoTitle")).toHaveTextContent("gaps.week.inAnswer(38)");
+  });
+
+  it("looks for free time in the whole year, and in the chosen week when the box is ticked", async () => {
+    const user = userEvent.setup();
+    inWeek(new Date(2026, 8, 16, 12));
+    state.lessons = [...WEEK, SPRING];
+    render(<GapsPage />);
+    const free = () => within(region("gaps.freeTitle"));
+    await user.click(free().getByRole("checkbox", { name: "Karin Ek" }));
+    const wednesday = () =>
+      within(free().getByRole("table"))
+        .getAllByRole("row")
+        .map((row) => row.textContent ?? "")
+        .filter((text) => text.startsWith("days.3"))
+        .join(" ");
+    await user.click(free().getByRole("button", { name: "gaps.freeSearch" }));
+    expect(wednesday()).not.toContain("09:00");
+
+    await user.click(free().getByRole("checkbox", { name: "gaps.week.only(38)" }));
+    await user.click(free().getByRole("button", { name: "gaps.freeSearch" }));
+    expect(wednesday()).toContain("09:00");
+    expect(statusOf("gaps.freeTitle")).toHaveTextContent("gaps.week.inAnswer(38)");
+  });
+});
 
 describe("Gaps page — who is free then", () => {
   it("answers with the ones who are free and without the ones who are not", async () => {

@@ -1,0 +1,41 @@
+import { describe, expect, it } from "vitest";
+import { dateOfWeekday, lessonsOfWeek, mondayOf, runsOn, startWeek } from "./week-choice";
+
+const YEAR = { startDate: "2026-08-15", endDate: "2027-06-11" };
+
+describe("week-choice", () => {
+  it("finds the week's Monday and the dates of its weekdays, over a month and a year's end", () => {
+    expect(mondayOf("2027-01-03")).toBe("2026-12-28");
+    expect(mondayOf("2026-12-28")).toBe("2026-12-28");
+    expect(dateOfWeekday("2026-12-28", 4)).toBe("2026-12-31");
+    expect(dateOfWeekday("2026-12-28", 5)).toBe("2027-01-01");
+    expect(dateOfWeekday("2027-03-22", 7)).toBe("2027-03-28");
+  });
+
+  it("starts at today where the year holds it, else at the year's first whole week", () => {
+    expect(startWeek(YEAR, "2026-08-15")).toBe("2026-08-15");
+    expect(startWeek(YEAR, "2027-06-11")).toBe("2027-06-11");
+    // The year starts on a Saturday: its first whole week is the next one.
+    expect(startWeek(YEAR, "2026-08-14")).toBe("2026-08-17");
+    expect(startWeek(YEAR, "2027-06-12")).toBe("2026-08-17");
+    expect(startWeek({ startDate: "2026-08-17T00:00:00.000Z", endDate: "2027-06-11T00:00:00.000Z" }, "2026-01-01")).toBe("2026-08-17");
+  });
+
+  it("holds both ends of a lesson's dates, and an open end", () => {
+    const span = { startDate: "2027-01-04", endDate: "2027-01-08" };
+    expect(["2027-01-03", "2027-01-04", "2027-01-08", "2027-01-09"].map((on) => runsOn(span, on))).toEqual([false, true, true, false]);
+    expect(runsOn({ startDate: "2027-01-04T00:00:00.000Z" }, "2027-01-04")).toBe(true);
+    expect(runsOn({ startDate: null, endDate: null }, "2027-01-04")).toBe(true);
+  });
+
+  it("judges each lesson on the date of its own weekday", () => {
+    const lessons = [
+      { id: "ends-tuesday", dayOfWeek: 2, startDate: null, endDate: "2027-01-05" },
+      { id: "ends-tuesday-on-wednesday", dayOfWeek: 3, startDate: null, endDate: "2027-01-05" },
+      { id: "starts-wednesday", dayOfWeek: 3, startDate: "2027-01-06", endDate: null },
+      { id: "starts-wednesday-on-tuesday", dayOfWeek: 2, startDate: "2027-01-06", endDate: null },
+      { id: "undated", dayOfWeek: 1 },
+    ];
+    expect(lessonsOfWeek(lessons, "2027-01-04").map((lesson) => lesson.id)).toEqual(["ends-tuesday", "starts-wednesday", "undated"]);
+  });
+});

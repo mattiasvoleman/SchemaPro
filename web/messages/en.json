@@ -6024,6 +6024,13 @@
     "noYearTitle": "No active school year",
     "noYearHint": "The questions are asked of a school year’s base schedule. Create and activate the school year first; then there is a schedule to ask.",
     "noYearAction": "Go to school years",
+    "week": {
+      "label": "A day in the week to count",
+      "hint": "Week {week}. Some lessons this school year have dates, so the idle gaps count only those that run that week. Free time and Who is free count the whole year unless you tick the box: a time they then show as free is free every week.",
+      "only": "Week {week} only",
+      "inAnswer": "(week {week})",
+      "generatorNote": "The figure is for week {week}. The generator weighs the parts of the school year by their number of weeks, so its figure may differ."
+    },
     "planning": {
       "title": "Planning time and breaks",
       "hint": "Teachers' free time during one week of the weekly timetable, counted from lessons, break duties and the fixed times of other duties.",

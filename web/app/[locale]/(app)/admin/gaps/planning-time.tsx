@@ -10,7 +10,8 @@ import { planningWeek, STRETCH_LIMIT_MINUTES, type PlanningLesson, type TeacherW
 import { useScheduleVersionDetail, useScheduleVersions } from "@/lib/queries";
 import type { AvailabilityConstraint } from "@/lib/types";
 import { useTeacherDuties } from "@/lib/staffing-queries";
-import { isoWeek, startOfIsoWeek } from "@/lib/utils";
+import { isoWeek } from "@/lib/utils";
+import { localDay, mondayOf, parsedDay, startWeek } from "@/lib/week-choice";
 import { useSupervisionRota } from "../supervision/use-supervision";
 
 /*
@@ -25,6 +26,9 @@ export interface PlanningTimeProps {
   constraints: readonly AvailabilityConstraint[];
   lunch: LunchWindow | null;
   teachers: ReadonlyArray<{ id: string; label: string }>;
+  /** The page's chosen day, where it has one: the same week is asked of the håltimmar and of this table. */
+  day?: string;
+  onDay?: (day: string) => void;
 }
 
 const NONE = "none";
@@ -32,36 +36,21 @@ const NONE = "none";
 const CONTROL = "h-11 w-full border-muted-foreground sm:w-64";
 const PROSE = "max-w-prose leading-relaxed text-foreground";
 
-const localDay = (date: Date) => `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, "0")}-${String(date.getDate()).padStart(2, "0")}`;
-
-function parsed(day: string): Date {
-  const [year, month, date] = day.split("-").map(Number);
-  return new Date(year!, month! - 1, date!);
-}
-
-/** Today where the year holds it; else the first whole week of the year, since a year may start on a Saturday. */
-function startWeek(year: { startDate: string; endDate: string }, today: string): string {
-  if (today >= year.startDate.slice(0, 10) && today <= year.endDate.slice(0, 10)) return today;
-  const first = parsed(year.startDate.slice(0, 10));
-  const monday = startOfIsoWeek(first);
-  if (monday < first) monday.setDate(monday.getDate() + 7);
-  return localDay(monday);
-}
-
-export default function PlanningTime({ year, lessons, constraints, lunch, teachers }: PlanningTimeProps) {
+export default function PlanningTime({ year, lessons, constraints, lunch, teachers, day, onDay }: PlanningTimeProps) {
   const t = useTranslations("gaps.planning");
   const tDays = useTranslations("days");
   const tGaps = useTranslations("gaps");
   const ids = { week: useId(), version: useId() };
-  const [date, setDate] = useState(() => startWeek(year, localDay(new Date())));
+  const [ownDay, setOwnDay] = useState(() => startWeek(year, localDay(new Date())));
+  const date = day ?? ownDay;
   const [versionId, setVersionId] = useState(NONE);
   const rota = useSupervisionRota(year.id);
   const duties = useTeacherDuties(year.id);
   const versions = useScheduleVersions(year.id);
   const version = useScheduleVersionDetail(versionId === NONE ? null : versionId);
 
-  const monday = localDay(startOfIsoWeek(parsed(date)));
-  const week = isoWeek(parsed(monday));
+  const monday = mondayOf(date);
+  const week = isoWeek(parsedDay(monday));
   const teacherIds = useMemo(() => teachers.map((teacher) => teacher.id), [teachers]);
   const shifts = rota.data?.shifts;
   const uppdrag = duties.data;
@@ -151,7 +140,11 @@ export default function PlanningTime({ year, lessons, constraints, lunch, teache
             min={year.startDate.slice(0, 10)}
             max={year.endDate.slice(0, 10)}
             value={date}
-            onChange={(event) => event.target.value && setDate(event.target.value)}
+            onChange={(event) => {
+              if (!event.target.value) return;
+              setOwnDay(event.target.value);
+              onDay?.(event.target.value);
+            }}
           />
         </div>
         <div className="space-y-1">
