@@ -316,7 +316,7 @@ describe("Ledighet, the mentor's inbox", () => {
     decide.mockResolvedValue({ absenceDays: 2 });
     const user = userEvent.setup();
     renderPage();
-    await user.type(screen.getByRole("textbox", { name: /Kommentar till familjen/ }), "Trevlig resa");
+    await user.type(screen.getByRole("textbox", { name: /Kommentar till beslutet/ }), "Trevlig resa");
     await user.click(screen.getByRole("button", { name: /^Bevilja Ella Elev/ }));
     await waitFor(() => expect(decide).toHaveBeenCalledWith({ id: "l-1", status: "APPROVED", note: "Trevlig resa" }));
     expect(toast.success).toHaveBeenCalledWith("Beviljad — 2 frånvarodagar registrerade");

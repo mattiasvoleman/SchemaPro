@@ -18687,7 +18687,7 @@ BEGIN
   IF NOT FOUND THEN RAISE EXCEPTION 'check: a request of a whole leap year was refused'; END IF;
 END $$;
 
--- 99d: the functions as written: the gateway's six are SECURITY DEFINER
+-- 99d: the functions as written: the gateway's eight are SECURITY DEFINER
 -- with a pinned search_path and the API's alone; the five internal ones and
 -- the dates' trigger function run as their caller, the notice's trigger
 -- function as its owner, and none is anybody's to call.
@@ -18697,7 +18697,7 @@ BEGIN
   FOREACH fn IN ARRAY ARRAY['app.leave_mine_to_decide(uuid, uuid, date, date)', 'app.leave_request_refer(uuid)',
                             'app.leave_request_facts(uuid[])', 'app.leave_request_notices(uuid)',
                             'app.leave_requests_tell_new_mentors()', 'app.leave_request_taken(uuid)',
-                            'app.leave_request_withdraw(uuid)'] LOOP
+                            'app.leave_request_withdraw(uuid)', 'app.leave_untold_pupil_of_age(uuid)'] LOOP
     IF NOT (SELECT prosecdef FROM pg_proc WHERE oid = fn::regprocedure) THEN RAISE EXCEPTION 'functions: % is not SECURITY DEFINER', fn; END IF;
     IF NOT coalesce((SELECT 'search_path="public", "pg_temp"' = ANY (proconfig) OR 'search_path=public, pg_temp' = ANY (proconfig)
                        FROM pg_proc WHERE oid = fn::regprocedure), false) THEN
@@ -18734,12 +18734,13 @@ BEGIN
     END IF;
   END LOOP;
   IF (SELECT count(*) FROM pg_proc p JOIN pg_namespace n ON n.oid = p.pronamespace
-       WHERE n.nspname = 'app' AND p.proname LIKE 'leave\_%' AND has_function_privilege('app_authenticated', p.oid, 'EXECUTE')) <> 17 THEN
+       WHERE n.nspname = 'app' AND p.proname LIKE 'leave\_%' AND has_function_privilege('app_authenticated', p.oid, 'EXECUTE')) <> 18 THEN
     -- Six of the mentor's delegation, and eight of Ledighetspolicyn (20270205091000): the policy, the
     -- filing check, the policies' question about consent, its facts, the filing's notices, the answer, the job's pass and
     -- the guardians' answers for the export, the one of K6 (20270315090100): the person who filed a request takes it back,
-    -- and two of K6b (20270402090000): whether a pupil is of age, and who is told what was decided.
-    RAISE EXCEPTION 'functions: the API runs a leave function beyond its seventeen';
+    -- two of K6b (20270402090000): whether a pupil is of age, and who is told what was decided, and one of
+    -- 20270506090000: whether the pupil is of age, where nobody is told.
+    RAISE EXCEPTION 'functions: the API runs a leave function beyond its eighteen';
   END IF;
   IF (SELECT string_agg(conname || (CASE WHEN convalidated THEN '' ELSE ' (not valid)' END), ',' ORDER BY conname) FROM pg_constraint
        WHERE conrelid = '"LeaveRequests"'::regclass AND contype = 'c')
@@ -61348,6 +61349,7 @@ INSERT INTO tl_want SELECT 'F', v.name, v.owner FROM (VALUES
     ('app.leave_decision_recipient(p_request uuid)', 'ADMIN_TOO'),
     ('app.leave_request_facts(p_requests uuid[])', 'ADMIN_TOO'),
     ('app.leave_requests_tell_new_mentors()', 'ADMIN_TOO'),
+    ('app.leave_untold_pupil_of_age(p_request uuid)', 'ADMIN_TOO'),
     ('app.lesson_move_may(p_student uuid, p_lessons uuid[], p_on date)', 'ADMIN_TOO'),
     ('app.lesson_move_may_correct(p_lesson uuid)', 'ADMIN_TOO'),
     ('app.lesson_pupil_move(p_student uuid, p_from uuid, p_to uuid)', 'ADMIN_TOO'),
@@ -74550,7 +74552,7 @@ DECLARE
   fn constant text := 'app.leave_requester_is_told(uuid, uuid, uuid)';
   s uuid;
   admin_id uuid;
-  kept jsonb; gone jsonb; off_g jsonb; other jsonb; child jsonb; grown jsonb; sibling jsonb;
+  kept jsonb; gone jsonb; off_g jsonb; other jsonb; child jsonb; grown jsonb; sibling jsonb; teacher jsonb;
   r_kept uuid; r_gone uuid; r_off uuid; r_admin uuid; r_grown uuid; r_own uuid; r_grown_admin uuid;
   n_gone uuid := gen_random_uuid(); n_refused uuid := gen_random_uuid(); n_kept uuid := gen_random_uuid();
   n_admin uuid := gen_random_uuid(); n_grown uuid := gen_random_uuid();
@@ -74566,6 +74568,7 @@ BEGIN
   child := pg_temp.e740_user(s, 'child', 'STUDENT');
   grown := pg_temp.e740_user(s, 'grown', 'STUDENT');
   sibling := pg_temp.e740_user(s, 'sibling', 'STUDENT');
+  teacher := pg_temp.e740_user(s, 'teacher', 'TEACHER');
   INSERT INTO "GuardianStudents" ("schoolId", "guardianId", "studentId")
   VALUES (s, (kept ->> 'id')::uuid, (child ->> 'id')::uuid), (s, (gone ->> 'id')::uuid, (child ->> 'id')::uuid),
          (s, (off_g ->> 'id')::uuid, (child ->> 'id')::uuid), (s, (other ->> 'id')::uuid, (child ->> 'id')::uuid),
@@ -74660,6 +74663,10 @@ BEGIN
     pg_temp.vo_did(format('UPDATE "Users" SET "isActive" = false WHERE id = %L', grown ->> 'id')), '1');
   PERFORM pg_temp.vo_expect('740 ... and then nobody is told of either request', pg_temp.e740_told(ARRAY[r_grown, r_own]), 'nobody / nobody');
   PERFORM pg_temp.vo_expect('740 ... and the staff are told that the pupil is of age', pg_temp.vo_val(format(of_age, r_grown, 'told')), 'true');
+  PERFORM pg_temp.vo_as(teacher ->> 'sub');
+  PERFORM pg_temp.vo_expect('740 ... a teacher too', pg_temp.vo_val(format(of_age, r_grown, 'told')), 'true');
+  PERFORM pg_temp.vo_as('00000000-0000-4000-8000-000000000006');
+  PERFORM pg_temp.vo_expect('740 ... not an administrator of another school', pg_temp.vo_val(format(of_age, r_grown, 'told')), 'told');
   PERFORM pg_temp.vo_as(kept ->> 'sub');
   PERFORM pg_temp.vo_expect('740 which a guardian is not', pg_temp.vo_val(format(of_age, r_grown, 'told')), 'told');
   PERFORM pg_temp.vo_as(full_admin);

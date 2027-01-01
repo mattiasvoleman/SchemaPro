@@ -175,7 +175,7 @@ describe("Ledighetsansökningar", () => {
     const user = userEvent.setup();
     renderPage();
     expect(screen.getByRole("tablist", { name: "Visa ansökningar" })).toBeInTheDocument();
-    await user.type(screen.getByRole("textbox", { name: /Kommentar till vårdnadshavaren/ }), "Ha det fint");
+    await user.type(screen.getByRole("textbox", { name: /Kommentar till beslutet/ }), "Ha det fint");
     await user.click(screen.getByRole("button", { name: /^Bevilja Ada Berg/ }));
     await waitFor(() => expect(decide).toHaveBeenCalledWith({ id: "l-1", status: "APPROVED", note: "Ha det fint" }));
     expect(toast.success).toHaveBeenCalledWith("Beviljad — 3 frånvarodagar registrerade");
