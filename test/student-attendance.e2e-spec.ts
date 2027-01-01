@@ -29,6 +29,7 @@ describe('the pupil’s own attendance (e2e)', () => {
     const { tx } = harness;
     tx.$queryRaw.mockReset();
     tx.$queryRaw.mockResolvedValue([]);
+    harness.prisma.withRls.mockClear();
   });
 
   it('answers a pupil, about themselves whatever the request says', async () => {
@@ -36,6 +37,7 @@ describe('the pupil’s own attendance (e2e)', () => {
     const response = await get(student, `?studentId=${OTHER}`).expect(200);
     expect(response.body).toEqual({ purgedBefore: null, records: [] });
     expect(response.headers['cache-control']).toBe('private, no-store');
+    expect(harness.prisma.withRls).toHaveBeenCalledTimes(1);
     // The database's function takes no id, and nothing of the request is bound into the call.
     expect(markCalls()).toHaveLength(1);
     expect(markCalls()[0]).toHaveLength(1);
@@ -43,6 +45,7 @@ describe('the pupil’s own attendance (e2e)', () => {
 
   it.each(['GUARDIAN', 'TEACHER', 'SCHOOL_ADMIN'])('refuses a %s with 403 before reading anything', async (role) => {
     await get(asUser({ role: role as never, schoolId: SCHOOL })).expect(403);
-    expect(markCalls()).toHaveLength(0);
+    // No transaction at all: the one door to the database, whatever the read would have been called.
+    expect(harness.prisma.withRls).not.toHaveBeenCalled();
   });
 });
