@@ -12,6 +12,7 @@
 //   cm-h  körningar äldre än 60 dagar tas bort av nästa körning
 //   cm-i  två samtidiga körningar ger en notis var och en
 //   cm-f  en stor skola (1 000 elever): körningen tar under 2 sekunder
+//   cm-k  funktionen räknar utan nästlade loopar: annars hänger tiden i cm-f på om tabellerna har statistik (uppmätt över 9 sekunder utan, 0,2 med)
 //
 // Körs som de andra: DATABASE_URL (app_authenticated) och PROBE_OWNER_URL (ägaren). Skapar egna skolor (probe-sammanfattning-*) och tar bort dem. Dagens
 // lektioner och prov ligger i dag och framåt, läxorna också på förflutna lektioner (klasshistoriken flyttas då till läsårets start, som för en elev som
@@ -497,6 +498,12 @@ async function main(): Promise<void> {
       console.log(`     ${notices} notices in ${ms} ms`);
       assert.ok(notices > 1000, `${notices} notices`);
       assert.ok(ms < 2000, `${ms} ms`);
+    });
+
+    await check('(cm-k) the run does not lean on the tables’ statistics: its function joins without nested loops', async () => {
+      const [row] = await q<{ set: string[] | null }>(`SELECT proconfig AS set FROM pg_proc WHERE oid = 'app.coming_digest(uuid, date)'::regprocedure`);
+      assert.ok(row?.set?.includes('enable_nestloop=off'), `the function sets ${row?.set?.join(', ') ?? 'nothing'}`);
+      assert.ok(row.set.some((one) => one.startsWith('search_path=')), 'and its search_path');
     });
   } finally {
     await sweep();
