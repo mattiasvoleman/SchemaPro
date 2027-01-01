@@ -397,14 +397,16 @@ const pick = async (
 // 1. Ledig tid
 // ---------------------------------------------------------------------------
 
+/** The day the stub of the planning time sends the page when it is clicked. */
+const sends = vi.hoisted(() => ({ day: "2027-07-21" }));
 vi.mock("./planning-time", async () => {
   const { useState } = await import("react");
   return {
-    default: function Stub(props: { year: { id: string }; teachers: unknown[]; lessons: unknown[]; lunch: unknown; constraints: unknown[] }) {
+    default: function Stub(props: { year: { id: string }; teachers: unknown[]; lessons: unknown[]; lunch: unknown; constraints: unknown[]; day?: string; onDay?: (day: string) => void; shared?: boolean }) {
       // The year it was mounted for: the real part holds its date and version in state.
       const [mountedFor] = useState(props.year.id);
       return (
-        <p data-testid="planning-time" data-mounted-for={mountedFor} data-closed={props.constraints.length}>{`${props.year.id} ${props.teachers.length} ${props.lessons.length} ${props.lunch === null ? "no-lunch" : "lunch"}`}</p>
+        <p onClick={() => props.onDay?.(sends.day)} data-day={props.day ?? "none"} data-shared={props.shared} data-testid="planning-time" data-mounted-for={mountedFor} data-closed={props.constraints.length}>{`${props.year.id} ${props.teachers.length} ${props.lessons.length} ${props.lunch === null ? "no-lunch" : "lunch"}`}</p>
       );
     },
   };
@@ -1260,7 +1262,18 @@ describe("Gaps page — håltimmar of one week", () => {
     render(<GapsPage />);
     expect(first("7A")).toContain("days.3 09:00–10:20");
     expect(first("Karin Ek")).toContain("days.3 09:00–10:20");
+    // The week has lessons of odd or even weeks: the figure is their average, and the list keeps them apart.
+    expect(figure()).toContain("gaps.week.generatorNoteParity(38)");
+    expect(screen.getByText(/gaps\.week\.hint\(38\|yes\)/)).toBeInTheDocument();
+    expect(statusOf("gaps.idleTitle")).toHaveTextContent("gaps.week.inAnswer(38)");
+  });
+
+  it("says nothing of odd and even weeks where the chosen week has no such lesson", () => {
+    inWeek(new Date(2026, 8, 16, 12));
+    state.lessons = [...WEEK.filter((entry) => (entry.recurrence ?? "ALL_WEEKS") === "ALL_WEEKS"), SPRING];
+    render(<GapsPage />);
     expect(figure()).toContain("gaps.week.generatorNote(38)");
+    expect(screen.getByText(/gaps\.week\.hint\(38\|no\)/)).toBeInTheDocument();
   });
 
   it("counts the lessons of the week that is chosen, and says which week", () => {
@@ -1269,7 +1282,10 @@ describe("Gaps page — håltimmar of one week", () => {
     render(<GapsPage />);
     const autumn = figure()!.split(" ")[0];
     choose("2027-01-20");
-    expect(screen.getByText("gaps.week.hint(3)")).toBeInTheDocument();
+    expect(screen.getByText(/gaps\.week\.hint\(3\|/)).toBeInTheDocument();
+    // The week is part of what is said of the list, and describes the field.
+    expect(statusOf("gaps.idleTitle")).toHaveTextContent("gaps.week.inAnswer(3)");
+    expect(screen.getByLabelText("gaps.week.label")).toHaveAccessibleDescription("gaps.week.number(3)");
     // The spring course is on: the hole after 7A's first lesson is gone, and the generator's figure with it.
     expect(first("7A")).not.toContain("09:00–10:20");
     expect(figure()!.split(" ")[0]).not.toBe(autumn);
@@ -1295,12 +1311,19 @@ describe("Gaps page — håltimmar of one week", () => {
     state.lessons = [...WEEK, SPRING];
     render(<GapsPage />);
     choose("2027-07-21");
-    expect(screen.getByLabelText("gaps.week.label")).toHaveValue("2027-07-21");
-    expect(statusOf("gaps.idleTitle")).toHaveTextContent("gaps.planning.outsideYear");
-    expect(statusOf("gaps.idleTitle")).not.toHaveTextContent("gaps.idleNone");
+    const field = screen.getByLabelText("gaps.week.label");
+    expect(field).toHaveValue("2027-07-21");
+    expect(field).toHaveAccessibleDescription("gaps.planning.outsideYear");
+    // Seen at the list, and said by one live region alone: the field's.
+    const saying = () => screen.getAllByRole("status").filter((status) => status.textContent?.includes("gaps.planning.outsideYear"));
+    const seen = (title: string) => within(region(title)).getByText("gaps.planning.outsideYear");
+    expect(statusOf("gaps.idleTitle")).toBeEmptyDOMElement();
+    expect(seen("gaps.idleTitle")).toBeInTheDocument();
     expect(within(region("gaps.idleTitle")).queryByRole("article")).toBeNull();
     expect(screen.getByTestId("generator-pupil-minutes")).not.toBeVisible();
     expect(screen.queryByText(/gaps\.week\.hint/)).toBeNull();
+    // No week to number: the boxes say the chosen one.
+    expect(screen.getAllByRole("checkbox", { name: "gaps.week.onlyChosen" })).toHaveLength(2);
 
     // The searches of the whole year still answer; those asked of this week do not.
     const who = () => within(region("gaps.whoTitle"));
@@ -1308,15 +1331,45 @@ describe("Gaps page — håltimmar of one week", () => {
     expect(statusOf("gaps.whoTitle")).toHaveTextContent("gaps.whoCount");
     await user.click(who().getByRole("checkbox", { name: /gaps\.week\.only/ }));
     await user.click(who().getByRole("button", { name: "gaps.whoSearch" }));
-    expect(statusOf("gaps.whoTitle")).toHaveTextContent("gaps.planning.outsideYear");
+    expect(statusOf("gaps.whoTitle")).toBeEmptyDOMElement();
+    expect(seen("gaps.whoTitle")).toBeInTheDocument();
     expect(who().queryByText("Karin Ek")).toBeNull();
+    // No week, so no parity of it to show.
+    expect(who().queryByText(/gaps\.week\.parity/)).toBeNull();
 
     const free = () => within(region("gaps.freeTitle"));
     await user.click(free().getByRole("checkbox", { name: "Karin Ek" }));
     await user.click(free().getByRole("checkbox", { name: /gaps\.week\.only/ }));
     await user.click(free().getByRole("button", { name: "gaps.freeSearch" }));
-    expect(statusOf("gaps.freeTitle")).toHaveTextContent("gaps.planning.outsideYear");
+    expect(statusOf("gaps.freeTitle")).toBeEmptyDOMElement();
+    expect(seen("gaps.freeTitle")).toBeInTheDocument();
     expect(free().queryByRole("table")).toBeNull();
+    expect(saying()).toHaveLength(1);
+  });
+
+  it("shows the chosen week's parity in the weeks field, which is then no choice", async () => {
+    const user = userEvent.setup();
+    inWeek(new Date(2026, 8, 16, 12));
+    state.lessons = [...WEEK, SPRING];
+    render(<GapsPage />);
+    const who = () => within(region("gaps.whoTitle"));
+    const weeks = () => who().getByRole("combobox", { name: "gaps.whoWeeks" });
+    await pick(user, "gaps.whoWeeks", "timetable.recurrenceOdd");
+    const box = who().getByRole("checkbox", { name: "gaps.week.only(38)" });
+    await user.click(box);
+    // Week 38 is even.
+    expect(weeks()).toBeDisabled();
+    expect(weeks()).toHaveTextContent("timetable.recurrenceEven");
+    expect(box).toHaveAccessibleDescription("gaps.week.parityEven(38)");
+    choose("2026-09-23");
+    expect(weeks()).toHaveTextContent("timetable.recurrenceOdd");
+    expect(who().getByText("gaps.week.parityOdd(39)")).toBeInTheDocument();
+    // The box off again: the choice made before is back.
+    choose("2026-09-16");
+    await user.click(who().getByRole("checkbox", { name: "gaps.week.only(38)" }));
+    expect(weeks()).toBeEnabled();
+    expect(weeks()).toHaveTextContent("timetable.recurrenceOdd");
+    expect(who().queryByText(/gaps\.week\.parity/)).toBeNull();
   });
 
   it("starts at the other year's own week when the year is changed", () => {
@@ -1379,6 +1432,55 @@ describe("Gaps page — håltimmar of one week", () => {
     await user.click(free().getByRole("button", { name: "gaps.freeSearch" }));
     expect(wednesday()).toContain("09:00");
     expect(statusOf("gaps.freeTitle")).toHaveTextContent("gaps.week.inAnswer(38)");
+  });
+});
+
+/*
+ * RÖDA på 98269d9f8: "Bara vecka 38" tar hänsyn till datumen men inte till udda och jämna veckor. Vecka 38 är jämn.
+ */
+describe("Gaps page — one week is odd or even (g906)", () => {
+  const SPRING: MasterLesson = { ...lesson("sp", "g-9c", "t-ola", "r-a12", 5, "14:00", "15:00"), startDate: "2027-01-11", endDate: "2027-06-11" };
+  const EVEN_MON = lesson("ev", "g-7a", "t-karin", "r-a12", 1, "10:00", "11:00", "EVEN_WEEKS");
+  const ODD_TUE = lesson("od", "g-7a", "t-karin", "r-a12", 2, "10:00", "11:00", "ODD_WEEKS");
+  beforeEach(() => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(new Date(2026, 8, 16, 12));
+    state.lessons = [SPRING, EVEN_MON, ODD_TUE];
+  });
+  afterEach(() => vi.useRealTimers());
+
+  it("offers no free window that the chosen week has a lesson in", async () => {
+    const user = userEvent.setup();
+    render(<GapsPage />);
+    await check(user, "Karin Ek");
+    await user.click(within(region("gaps.freeTitle")).getByRole("checkbox", { name: /gaps\.week\.only/ }));
+    await searchFree(user);
+    const monday = within(region("gaps.freeTitle"))
+      .getAllByRole("row")
+      .map((row) => [...row.querySelectorAll("td")].map((cell) => cell.textContent))
+      .filter((cells) => cells[0] === "days.1")
+      .map((cells) => cells[1]);
+    expect(monday).toEqual(["08:00–10:00", "11:00–17:00"]);
+  });
+
+  const ask = async (day: number, weeks: string | null) => {
+    const user = userEvent.setup();
+    render(<GapsPage />);
+    await pick(user, "gaps.whoDay", `days.${day}`);
+    if (weeks) await pick(user, "gaps.whoWeeks", weeks);
+    setTime("gaps.whoStart", "10:00");
+    setTime("gaps.whoEnd", "11:00");
+    await user.click(within(region("gaps.whoTitle")).getByRole("checkbox", { name: /gaps\.week\.only/ }));
+    await searchWho(user);
+    return within(region("gaps.whoTitle")).queryByText("Karin Ek");
+  };
+
+  it("names the teacher whose lesson goes the other week", async () => {
+    expect(await ask(2, null)).not.toBeNull();
+  });
+
+  it("does not name the teacher who has a lesson that week, whatever the weeks select says", async () => {
+    expect(await ask(1, "timetable.recurrenceOdd")).toBeNull();
   });
 });
 
@@ -1776,5 +1878,96 @@ describe("the generator's number", () => {
     expect(sv("generatorFigure", { minutes: 12400, perPupil: 41.3 })).toMatch(
       /^Generatorns siffra: 12\s400 elevminuter håltid på en vanlig vecka, 41,3 minuter per elev\./,
     );
+  });
+});
+
+describe("Gaps page — the chosen week, what the first tests leave open (g906)", () => {
+  const SPRING: MasterLesson = { ...lesson("sp", "g-7a", "t-karin", "r-a12", 3, "09:00", "10:20"), startDate: "2027-01-11", endDate: "2027-06-11" };
+  beforeEach(() => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(new Date(2026, 8, 16, 12));
+    state.lessons = [...WEEK, SPRING];
+  });
+  afterEach(() => vi.useRealTimers());
+  const choose = (day: string) => fireEvent.change(screen.getByLabelText("gaps.week.label"), { target: { value: day } });
+
+  it("keeps answering the whole-year search for free time outside the year, with no week on the answer", async () => {
+    const user = userEvent.setup();
+    render(<GapsPage />);
+    choose("2027-07-21");
+    await check(user, "Karin Ek");
+    await searchFree(user);
+    expect(statusOf("gaps.freeTitle")).toHaveTextContent("gaps.freeCount");
+    expect(statusOf("gaps.freeTitle")).not.toHaveTextContent("gaps.week.inAnswer");
+  });
+
+  it("goes back to the ten heaviest when another week is chosen", async () => {
+    elevenReports();
+    state.lessons = [...(state.lessons as MasterLesson[]), { ...SPRING, studentGroupId: "g-9c" }];
+    const user = userEvent.setup();
+    render(<GapsPage />);
+    await user.click(screen.getByRole("button", { name: /gaps\.idleShowAll/ }));
+    choose("2026-09-23");
+    expect(screen.getByRole("button", { name: /gaps\.idleShowAll/ })).toBeInTheDocument();
+  });
+
+  it("counts the generator's figure on the chosen week also when the list asks for longer holes", async () => {
+    const user = userEvent.setup();
+    render(<GapsPage />);
+    const figure = () => screen.getByTestId("generator-pupil-minutes").textContent;
+    // Week 38: the spring course is not on, so the week's figure is not the whole year's.
+    const week = figure();
+    await pick(user, "gaps.idleMinimum", "gaps.durationHoursOnly(1)");
+    expect(figure()).toBe(week);
+  });
+
+  it.each([
+    ["only a first day", { startDate: "2027-01-11", endDate: null }],
+    ["only a last day", { startDate: null, endDate: "2027-01-08" }],
+  ])("draws the choice for a lesson with %s", (_, dates) => {
+    state.lessons = [...WEEK, { ...SPRING, ...dates }];
+    render(<GapsPage />);
+    expect(screen.getByLabelText("gaps.week.label")).toBeInTheDocument();
+  });
+
+  it("starts the list over when the week is chosen at the planning time", async () => {
+    elevenReports();
+    state.lessons = [...(state.lessons as MasterLesson[]), { ...SPRING, studentGroupId: "g-9c" }];
+    const user = userEvent.setup();
+    render(<GapsPage />);
+    await user.click(screen.getByRole("button", { name: /gaps\.idleShowAll/ }));
+    await user.click(screen.getByRole("button", { name: "gaps.planning.show" }));
+    const drawn = await screen.findByTestId("planning-time");
+    // Another week of the year, chosen there and not in the page's own field.
+    sends.day = "2026-09-23";
+    try {
+      await user.click(drawn);
+    } finally {
+      sends.day = "2027-07-21";
+    }
+    expect(screen.getByLabelText("gaps.week.label")).toHaveValue("2026-09-23");
+    expect(screen.getByRole("button", { name: /gaps\.idleShowAll/ })).toBeInTheDocument();
+  });
+
+  it("gives the planning time the same day, and takes the day it sends back", async () => {
+    const user = userEvent.setup();
+    render(<GapsPage />);
+    choose("2027-01-20");
+    await user.click(screen.getByRole("button", { name: "gaps.planning.show" }));
+    const drawn = await screen.findByTestId("planning-time");
+    expect(drawn.getAttribute("data-day")).toBe("2027-01-20");
+    await user.click(drawn);
+    expect(screen.getByLabelText("gaps.week.label")).toHaveValue("2027-07-21");
+    expect(screen.getByLabelText("gaps.week.label")).toHaveAccessibleDescription("gaps.planning.outsideYear");
+    expect(drawn).toHaveAttribute("data-shared", "true");
+  });
+
+  it("does not call a day outside the year anything where no lesson has a date", async () => {
+    state.lessons = WEEK;
+    const user = userEvent.setup();
+    render(<GapsPage />);
+    await user.click(screen.getByRole("button", { name: "gaps.planning.show" }));
+    await user.click(await screen.findByTestId("planning-time"));
+    expect(statusOf("gaps.idleTitle")).toHaveTextContent("gaps.idleCount(4)");
   });
 });

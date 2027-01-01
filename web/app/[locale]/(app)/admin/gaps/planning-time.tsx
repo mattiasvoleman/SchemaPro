@@ -29,6 +29,8 @@ export interface PlanningTimeProps {
   /** The page's chosen day, where it has one: the same week is asked of the håltimmar and of this table. */
   day?: string;
   onDay?: (day: string) => void;
+  /** The page draws the week's field itself: this one is the same choice, and the page says aloud when the day is outside the läsår. */
+  shared?: boolean;
 }
 
 const NONE = "none";
@@ -36,11 +38,11 @@ const NONE = "none";
 const CONTROL = "h-11 w-full border-muted-foreground sm:w-64";
 const PROSE = "max-w-prose leading-relaxed text-foreground";
 
-export default function PlanningTime({ year, lessons, constraints, lunch, teachers, day, onDay }: PlanningTimeProps) {
+export default function PlanningTime({ year, lessons, constraints, lunch, teachers, day, onDay, shared = false }: PlanningTimeProps) {
   const t = useTranslations("gaps.planning");
   const tDays = useTranslations("days");
   const tGaps = useTranslations("gaps");
-  const ids = { week: useId(), version: useId(), caption: useId() };
+  const ids = { week: useId(), same: useId(), version: useId(), caption: useId() };
   const [ownDay, setOwnDay] = useState(() => startWeek(year, localDay(new Date())));
   const date = day ?? ownDay;
   const [versionId, setVersionId] = useState(NONE);
@@ -137,7 +139,7 @@ export default function PlanningTime({ year, lessons, constraints, lunch, teache
     <div className="space-y-3">
       <div className="flex flex-wrap items-end gap-3">
         <div className="space-y-1">
-          <Label htmlFor={ids.week}>{t("weekLabel")}</Label>
+          <Label htmlFor={ids.week}>{t(shared ? "weekLabelShared" : "weekLabel")}</Label>
           <Input
             id={ids.week}
             type="date"
@@ -145,6 +147,7 @@ export default function PlanningTime({ year, lessons, constraints, lunch, teache
             min={year.startDate.slice(0, 10)}
             max={year.endDate.slice(0, 10)}
             value={date}
+            aria-describedby={shared ? ids.same : undefined}
             onChange={(event) => {
               if (!event.target.value) return;
               setOwnDay(event.target.value);
@@ -171,8 +174,14 @@ export default function PlanningTime({ year, lessons, constraints, lunch, teache
           </Select>
         </div>
       </div>
+      {shared ? (
+        <p id={ids.same} className={`text-sm ${PROSE}`}>
+          {t("sameAsTop")}
+        </p>
+      ) : null}
+      {shared && outsideYear ? <p className={`text-sm ${PROSE}`}>{t("outsideYear")}</p> : null}
       <p className={`text-sm ${PROSE}`} role="status">
-        {outsideYear ? t("outsideYear") : t(week % 2 === 1 ? "weekOdd" : "weekEven", { week })}
+        {outsideYear ? (shared ? "" : t("outsideYear")) : t(week % 2 === 1 ? "weekOdd" : "weekEven", { week })}
         {versionId !== NONE && version.isPending ? ` ${t("versionReading")}` : ""}
         {version.isError ? ` ${t("versionFailed")}` : ""}
         {versions.isError && !versions.data ? ` ${t("versionsFailed")}` : ""}

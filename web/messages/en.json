@@ -6035,16 +6035,23 @@
     "noYearAction": "Go to school years",
     "week": {
       "label": "A day in the week to count",
-      "hint": "Week {week}. Some lessons this school year have dates, so the idle gaps count only those that run that week. Free time and Who is free count the whole year unless you tick the box: a time they then show as free is free every week.",
+      "number": "Week {week}.",
+      "hint": "Some lessons this school year have dates. The idle gaps count the lessons whose dates cover week {week}.{parity, select, yes { Odd and even weeks are shown separately.} other {}} Free time and Who is free count the whole year unless you tick the box: a time they then show as free is free every week it is marked for.",
       "only": "Week {week} only",
       "inAnswer": "(week {week})",
-      "generatorNote": "The figure is for week {week}. The generator weighs the parts of the school year by their number of weeks, so its figure may differ."
+      "generatorNote": "The figure is for week {week}. The generator weighs the parts of the school year by their number of weeks, so its figure may differ.",
+      "generatorNoteParity": "The figure is an average of odd and even weeks in the part of the school year where week {week} falls. The generator weighs the parts of the school year by their number of weeks, so its figure may differ.",
+      "onlyChosen": "The chosen week only",
+      "parityOdd": "Week {week} is odd",
+      "parityEven": "Week {week} is even"
     },
     "planning": {
       "title": "Planning time and breaks",
       "hint": "Teachers' free time during one week of the weekly timetable, counted from lessons, break duties and the fixed times of other duties.",
       "show": "Show planning time and breaks",
       "weekLabel": "A day in the week to count",
+      "weekLabelShared": "Week for planning time and idle gaps",
+      "sameAsTop": "The same choice as at the top of the page.",
       "weekOdd": "Week {week}, odd.",
       "weekEven": "Week {week}, even.",
       "compareLabel": "Compare with a saved version",

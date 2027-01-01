@@ -6035,16 +6035,23 @@
     "noYearAction": "Till läsåren",
     "week": {
       "label": "En dag i veckan som ska räknas",
-      "hint": "Vecka {week}. Lektioner har datum i det här läsåret, så håltimmarna räknar bara dem som går den veckan. Ledig tid och Vem är ledig räknar hela läsåret om du inte kryssar i rutan: en tid de då visar som ledig är ledig varje vecka.",
+      "number": "Vecka {week}.",
+      "hint": "Lektioner har datum i det här läsåret. Håltimmarna räknar de lektioner vars datum gäller vecka {week}.{parity, select, yes { Udda och jämna veckor visas var för sig.} other {}} Ledig tid och Vem är ledig räknar hela läsåret om du inte kryssar i rutan: en tid de då visar som ledig är ledig varje vecka den är märkt för.",
       "only": "Bara vecka {week}",
       "inAnswer": "(vecka {week})",
-      "generatorNote": "Siffran gäller vecka {week}. Generatorn väger läsårets delar efter hur många veckor de är, så dess siffra kan vara en annan."
+      "generatorNote": "Siffran gäller vecka {week}. Generatorn väger läsårets delar efter hur många veckor de är, så dess siffra kan vara en annan.",
+      "generatorNoteParity": "Siffran är ett snitt av udda och jämna veckor i den delen av läsåret där vecka {week} ligger. Generatorn väger läsårets delar efter hur många veckor de är, så dess siffra kan vara en annan.",
+      "onlyChosen": "Bara den valda veckan",
+      "parityOdd": "Vecka {week} är udda",
+      "parityEven": "Vecka {week} är jämn"
     },
     "planning": {
       "title": "Planeringstid och raster",
       "hint": "Lärarnas lediga tid under en vecka av grundschemat, räknad ur lektioner, rastvaktspass och uppdragens fasta tider.",
       "show": "Visa planeringstid och raster",
       "weekLabel": "En dag i veckan som ska räknas",
+      "weekLabelShared": "Vecka för planeringstid och håltimmar",
+      "sameAsTop": "Samma val som överst på sidan.",
       "weekOdd": "Vecka {week}, udda.",
       "weekEven": "Vecka {week}, jämn.",
       "compareLabel": "Jämför med en sparad version",
