@@ -9269,6 +9269,7 @@
     "date": "Date",
     "weekLabel": "Week {week}",
     "distributeDay": "Cover the day",
+    "distributeWeek": "Cover the week",
     "publishing": "A publish is in progress. The board waits – try again in a moment.",
     "bulkSelected": "{count} selected",
     "bulkCancel": "Cancel selected ({count})",
@@ -9456,7 +9457,22 @@
     "alreadyApplied": "{count, plural, one {The proposal had already been applied: # substitute was already assigned.} other {The proposal had already been applied: # substitutes were already assigned.}}",
     "timedOut": "It took longer than the server allows, so nothing was saved. Try again, or untick some rows and apply fewer at a time.",
     "failed": "The proposal could not be computed",
-    "failedHint": "No substitute has been assigned. Try again with Recompute."
+    "failedHint": "No substitute has been assigned. Try again with Recompute.",
+    "week": {
+      "title": "Cover the week – week {week}",
+      "body": "A proposal for the week's lessons from today that need a substitute, day by day with the same rules as Cover the day: what a person is given one day counts on the days after. Untick what you do not want, or leave a person out and compute again, and apply the rest in one go.",
+      "empty": "There are no open lessons to cover for the rest of the week.",
+      "tooMany": "The week has {count} open lessons. At most {cap} can be covered at once: use Cover the day, one day at a time.",
+      "itemsLabel": "Proposed substitutes, {day}",
+      "askedTitle": "Asked ({count})",
+      "asked": "the question is out to {names}",
+      "askedNote": "Whoever is asked counts as busy at that time and is not proposed for anything else then.",
+      "staleUnticked": "A row earlier in the week that is unticked may be the reason. Include it, or untick the refused row too.",
+      "writing": "Writing the substitutes and their notices. A whole week can take half a minute.",
+      "staleDay": "Something changed on {day} after the proposal was made, so no substitute was put in. The week is being computed again.",
+      "staleRow": "{lesson} on {day} no longer goes with the rest, so no substitute was put in. The week is being computed again.",
+      "stale": "The week changed after the proposal was made, so no substitute was put in. The week is being computed again."
+    }
   },
   "coverBulkSubstitute": {
     "title": "Substitute for {count, plural, one {# selected lesson} other {# selected lessons}}",

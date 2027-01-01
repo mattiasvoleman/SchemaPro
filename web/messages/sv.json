@@ -9269,6 +9269,7 @@
     "date": "Datum",
     "weekLabel": "Vecka {week}",
     "distributeDay": "Fördela dagen",
+    "distributeWeek": "Fördela veckan",
     "publishing": "En publicering pågår. Tavlan väntar – försök igen om en stund.",
     "bulkSelected": "{count} valda",
     "bulkCancel": "Ställ in valda ({count})",
@@ -9456,7 +9457,22 @@
     "alreadyApplied": "{count, plural, one {Förslaget var redan tillämpat: # vikarie var redan tillsatt.} other {Förslaget var redan tillämpat: # vikarier var redan tillsatta.}}",
     "timedOut": "Det tog längre tid än servern tillåter, så ingenting sparades. Försök igen, eller bocka ur några rader och tillämpa färre åt gången.",
     "failed": "Förslaget kunde inte räknas fram",
-    "failedHint": "Ingen vikarie har tillsatts. Försök igen med Räkna om."
+    "failedHint": "Ingen vikarie har tillsatts. Försök igen med Räkna om.",
+    "week": {
+      "title": "Fördela veckan – vecka {week}",
+      "body": "Ett förslag för veckans lektioner från i dag som behöver vikarie, dag för dag med samma regler som Fördela dagen: det en person har fått en dag räknas med dagarna efter. Bocka ur det du inte vill ha, eller uteslut en person och räkna om, och tillämpa resten i ett svep.",
+      "empty": "Det finns inga öppna lektioner att fördela resten av veckan.",
+      "tooMany": "Veckan har {count} öppna lektioner. Högst {cap} går att fördela på en gång: använd Fördela dagen, en dag i taget.",
+      "itemsLabel": "Föreslagna vikarier, {day}",
+      "askedTitle": "Frågade ({count})",
+      "asked": "frågan är ute till {names}",
+      "askedNote": "Den som är tillfrågad räknas som upptagen den tiden och föreslås inte till något annat då.",
+      "staleUnticked": "Det kan bero på en rad tidigare i veckan som är urbockad. Ta med den, eller bocka ur den nekade raden också.",
+      "writing": "Vikarierna skrivs och får sina besked. För en hel vecka kan det ta en halv minut.",
+      "staleDay": "Något har ändrats {day} sedan förslaget gjordes, så ingen vikarie tillsattes. Veckan räknas om.",
+      "staleRow": "{lesson} {day} går inte längre ihop med resten, så ingen vikarie tillsattes. Veckan räknas om.",
+      "stale": "Veckan har ändrats sedan förslaget gjordes, så ingen vikarie tillsattes. Veckan räknas om."
+    }
   },
   "coverBulkSubstitute": {
     "title": "Vikarie till {count, plural, one {# markerad lektion} other {# markerade lektioner}}",

@@ -538,7 +538,7 @@
   </p>
   <p>
     <strong>En enskild dag.</strong> Vikarietavlan och förslagen (6.3),
-    Fördela dagen, rastvakterna, en lektion som flyttas för dagen (6.1),
+    Fördela dagen och Fördela veckan, rastvakterna, en lektion som flyttas för dagen (6.1),
     provvakterna, överlämningen av ett prov, de lediga lärarna i Skolans
     dag (6.15) och svaret på <span class="ui">Ångra</span> (6.3) tar också hänsyn till när en delad lärare är på den andra
     skolan just den dagen, med restiden före och efter. Upptagen är läraren
@@ -11728,7 +11728,7 @@
     lektioner skrivs beskeden till klassen, vårdnadshavarna och lärarna i
     samma ögonblick som beslutet. Går det inte just då, för att beslutet tog
     lång tid eller för att något gick fel, skrivs de strax efter. Gäller det
-    fler (en bulk av en hel dag, Fördela dagen eller en frånvaro som tas
+    fler (en bulk av en hel dag, Fördela dagen, Fördela veckan eller en frånvaro som tas
     tillbaka) skrivs beskeden strax efter, 25 lektioner i taget, och varje bit
     försöks tre gånger utan att någon får samma besked två gånger. Går en bit
     ändå inte att skriva, eller går det längre än en minut, står beslutet kvar,
@@ -11811,6 +11811,34 @@
     att förslaget hade tillämpats, och du trycker en gång till, säger sidan att
     det redan var gjort. Skulle tillämpningen ta längre tid än servern tillåter
     sparas ingenting alls: försök igen, eller tillämpa färre rader åt gången.
+  </p>
+
+  <h4>Fördela veckan</h4>
+  <p>
+    I veckovyn gör <span class="ui">Fördela veckan</span> samma sak för alla
+    lektioner från i dag och veckan ut som behöver vikarie. Förslaget räknas
+    dag för dag, med samma regler och samma rangordning: det en person har
+    fått en dag räknas med dagarna efter, för dygnsvilan, för arbetsdagarna
+    och för vem som står på tur. Raderna står dag för dag, och du bockar ur,
+    utesluter en person (ur hela veckan) och räknar om på samma sätt. Det du
+    har bockat ur förblir urbockat när veckan räknas om, så länge samma person
+    föreslås. En lektion där en fråga till kollegorna är ute föreslås inte,
+    utan står under <em>Frågade</em> med namnen på dem som inte har svarat.
+    Den som inte har svarat räknas i förslaget som upptagen den lektionens
+    tid, så att förslaget inte ger hen något annat då. Har alla svarat nej
+    föreslås lektionen som de andra.
+  </p>
+  <p>
+    <span class="ui">Tillämpa</span> skriver alla ibockade rader eller ingen,
+    och varje vikarie får ett besked per lektion. Har en dag med en ibockad rad
+    ändrats sedan förslaget gjordes, har en ibockad rad fått en fråga ute eller
+    går en rad inte längre ihop med resten, tillsätts ingen: dialogen står
+    kvar, säger vilken dag eller vilken rad det var och räknar om veckan. Att
+    en rad inte går ihop kan bero på en rad tidigare i veckan som du har bockat
+    ur: ta med den, eller bocka ur den nekade raden också. Det går högst 100
+    lektioner åt gången. Har veckan fler
+    fördelar du den dag för dag. Rastvaktspassen följer inte med: är pass öppna
+    den veckan säger dialogen hur många, med en länk till dem.
   </p>
 
   <h4>Vikarie till markerade lektioner</h4>
@@ -11954,7 +11982,8 @@
     annat pass då, eller som själv är borta, kan inte tillsättas.
   </p>
   <p>
-    Dagens förslag (<span class="ui">Fördela dagen</span>) gäller bara
+    Förslagen för en dag och en vecka (<span class="ui">Fördela dagen</span> och
+    <span class="ui">Fördela veckan</span>) gäller bara
     lektionerna. Passen bestämmer du ett i taget. En lärare som har tagit ett
     pass föreslås inte för en lektion samtidigt.
   </p>

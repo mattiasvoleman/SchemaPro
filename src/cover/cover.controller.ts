@@ -39,9 +39,11 @@ import {
   type PassWarning,
 } from './supervision-cover.service';
 import type { DayProposal } from './day-proposal';
+import type { WeekProposal } from './week-proposal';
 import {
   AbsenceChangeResponse,
   ApplyDto,
+  ApplyWeekDto,
   AvailabilityQueryDto,
   BoardQueryDto,
   BulkDto,
@@ -275,6 +277,25 @@ export class CoverController {
     @CurrentUser() user: AuthenticatedUser,
   ): Promise<CoverApplyResponse> {
     return this.suggestions.apply(isoDate(date), dto, user);
+  }
+
+  /** "Fördela veckan": `date` is any day of the week; the days from today to Sunday are proposed. */
+  @Post('weeks/:date/proposal')
+  @HttpCode(HttpStatus.OK)
+  @Throttle({ default: { limit: 30, ttl: 60_000 } })
+  weekProposal(
+    @Param('date') date: string,
+    @Body() dto: ProposalDto,
+    @CurrentUser() user: AuthenticatedUser,
+  ): Promise<WeekProposal> {
+    return this.suggestions.weekProposal(isoDate(date), dto.excludeUserIds ?? [], user);
+  }
+
+  @Post('weeks/:date/apply')
+  @HttpCode(HttpStatus.OK)
+  @Throttle({ default: { limit: 10, ttl: 60_000 } })
+  weekApply(@Param('date') date: string, @Body() dto: ApplyWeekDto, @CurrentUser() user: AuthenticatedUser): Promise<CoverApplyResponse> {
+    return this.suggestions.applyWeek(isoDate(date), dto, user);
   }
 
   // Rastvakt i vardagen (20261210090000): an absent rastvakt's pass on a
