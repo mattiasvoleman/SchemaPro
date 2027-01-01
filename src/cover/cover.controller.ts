@@ -24,6 +24,7 @@ import { RolesGuard } from '../auth/roles.guard';
 import type { AuthenticatedUser } from '../auth/interfaces/authenticated-user.interface';
 import { CoverService, type BoardResponse } from './cover.service';
 import { CoverSuggestionsService, type CandidatesResponse } from './cover-suggestions.service';
+import { CoverSubstituteService, type SubstitutePreview } from './cover-substitute.service';
 import { CoverReportsService, type CounterView, type HoursResponse } from './cover-reports.service';
 import {
   CoverSettingsService,
@@ -60,6 +61,8 @@ import {
   PassDecisionDto,
   PoolMemberDto,
   ProposalDto,
+  SubstituteApplyDto,
+  SubstitutePreviewDto,
   UndoQueryDto,
   UpdateAbsenceDto,
   UpdateReasonDto,
@@ -179,6 +182,7 @@ export class CoverController {
   constructor(
     private readonly cover: CoverService,
     private readonly suggestions: CoverSuggestionsService,
+    private readonly substitutes: CoverSubstituteService,
     private readonly reports: CoverReportsService,
     private readonly settings: CoverSettingsService,
     private readonly passes: SupervisionCoverService,
@@ -224,6 +228,23 @@ export class CoverController {
   @Throttle({ default: { limit: 30, ttl: 60_000 } })
   bulk(@Body() dto: BulkDto, @CurrentUser() user: AuthenticatedUser): Promise<CoverBulkResponse> {
     return this.cover.bulk(dto, user);
+  }
+
+  /** Vikarie till markerade: who can take how many of the ticked rows, and once somebody is chosen what each row would say. Writes nothing. */
+  @Post('bulk/substitute/preview')
+  @HttpCode(HttpStatus.OK)
+  // A call for every tick, and a school's administrators behind one address.
+  @Throttle({ default: { limit: 120, ttl: 60_000 } })
+  substitutePreview(@Body() dto: SubstitutePreviewDto, @CurrentUser() user: AuthenticatedUser): Promise<SubstitutePreview> {
+    return this.substitutes.preview(dto, user);
+  }
+
+  /** The ticked rows, all of them or none; a warning not ticked through writes nothing. */
+  @Post('bulk/substitute')
+  @HttpCode(HttpStatus.OK)
+  @Throttle({ default: { limit: 10, ttl: 60_000 } })
+  substitute(@Body() dto: SubstituteApplyDto, @CurrentUser() user: AuthenticatedUser): Promise<CoverApplyResponse> {
+    return this.substitutes.apply(dto, user);
   }
 
   @Get('lessons/:lessonId/candidates')
