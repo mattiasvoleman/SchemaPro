@@ -75,8 +75,7 @@ export async function readClassGaps(
     return {
       id: group.id,
       name: group.name,
-      blockIds: own.flatMap((post) => (post.blockId === null ? [] : [post.blockId])),
-      subjectIds: own.map((post) => post.subjectId),
+      posts: own,
       replaces: group.replacesSubjectId != null,
       memberIds: memberIds.get(group.id) ?? new Set(),
     };

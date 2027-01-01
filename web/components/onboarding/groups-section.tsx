@@ -98,6 +98,8 @@ export function GroupsSection({ data, onYear }: { data: PupilOnboarding; onYear:
               ? t("classOfYear", { year: data.year.name, className: data.yearClass.name })
               : t("noClassOfYear", { year: data.year.name })}
         </p>
+      ) : data.year && !data.yearClass && !data.classListsRefused ? (
+        <p className="text-sm">{t("noClassOfYear", { year: data.year.name })}</p>
       ) : null}
       {data.classListsRefused && data.year ? <p className="text-sm">{t("classListsRefused", { year: data.year.name })}</p> : null}
       {data.halves.length > 0 ? (

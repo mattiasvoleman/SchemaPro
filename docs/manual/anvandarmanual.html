@@ -1776,7 +1776,10 @@
   </p>
   <p>
     Klassens parallella grupper är grupper i samma block eller i samma ämne,
-    de som ersätter ett ämne oräknade. Går mer än halva klassen i dem, högst tre
+    de som ersätter ett ämne oräknade. Ett block vars grupper läser olika ämnen,
+    som ett språkval, hålls dock ihop bara av blocket, så att en nivå- eller
+    stödgrupp i ett av ämnena inte döljer den som inte har valt språk. Går mer än
+    halva klassen i dem, högst tre
     i klassen står utanför och eleven är en av dem, står det bland det som är
     kvar, utan att kallas ett fel. Är fler än tre utanför ställs ingen fråga;
     under <span class="ui">Halva och grupper</span> står då bara hur klassen är
@@ -2186,7 +2189,7 @@
       <tr data-gap="CLASSES_WITHOUT_POSTS" data-level="SOFT"><td class="k">Klass som ingen post når</td><td>Ger ett sämre schema</td><td>Klassen har ingen post, ingen halva av den har en, och ingen av dess elever går i en undervisningsgrupp som har en. Ett högstadium som lägger nästan alla ämnen i grupper har klasser utan egna poster, och de räknas inte hit. Visas inte alls om skolan inte har någon post, eftersom <em>Läsåret har inga timplansposter</em> då säger det en gång.</td></tr>
       <tr data-gap="PUPILS_WITHOUT_HALF" data-level="SOFT"><td class="k">Elev utan halva</td><td>Ger ett sämre schema</td><td>Klassen är delad i halvor och eleven står inte i någon av dem, så halvornas lektioner når inte eleven. <span class="ui">Visa eleverna</span> ger namnen.</td></tr>
       <tr data-gap="TEACHING_GROUPS_WITHOUT_MEMBERS" data-level="SOFT"><td class="k">Undervisningsgrupp utan årskurs</td><td>Ger ett sämre schema</td><td>En grupp som har poster i läsåret men ingen årskurs att binda till: ingen av dess elever går i en klass med årskurs, och gruppen har ingen egen. Motorn läser ingen årskurs som obegränsad, så ramtider och raster binder inte gruppens lektioner (5.2). En halva som just delats har sin klass årskurs, och en grupp utan poster läggs inte alls, så ingen av dem räknas hit.</td></tr>
-      <tr data-gap="PUPILS_OUTSIDE_PARALLEL_GROUPS" data-level="INFO"><td class="k">Elev utanför klassens parallella grupper</td><td>För andra steg</td><td>Klasskamraterna går i grupper i samma block, eller i samma ämne, och eleven går inte i någon av dem. Grupper som ersätter ett ämne räknas inte, och grupper som delar block eller ämne i flera led är en och samma delning. Det räknas när minst två av grupperna har någon ur klassen, mer än halva klassen går i dem och högst tre i klassen står utanför. Det kan vara som det ska. <span class="ui">Visa eleverna</span> ger namnen.</td></tr>
+      <tr data-gap="PUPILS_OUTSIDE_PARALLEL_GROUPS" data-level="INFO"><td class="k">Elev utanför klassens parallella grupper</td><td>För andra steg</td><td>Klasskamraterna går i grupper i samma block, eller i samma ämne, och eleven går inte i någon av dem. Grupper som ersätter ett ämne räknas inte, och grupper som delar block eller ämne i flera led är en och samma delning; grupperna i ett block med olika ämnen, som ett språkval, hör dock bara ihop genom blocket. Det räknas när minst två av grupperna har någon ur klassen, mer än halva klassen går i dem och högst tre i klassen står utanför. Det kan vara som det ska. <span class="ui">Visa eleverna</span> ger namnen.</td></tr>
       <tr data-gap="NO_TEACHERS" data-level="HARD"><td class="k">Inga lärare</td><td>Stoppar Generera</td><td>Aktiva lärare, och administratörer som undervisar (2.6), räknas. Generera-sidan kräver minst en.</td></tr>
       <tr data-gap="NO_STUDENTS" data-level="SOFT"><td class="k">Inga elever</td><td>Ger ett sämre schema</td><td>Generera går att köra, men salarnas kapacitet och matsalens platser prövas mot klassernas storlek, och en klass utan elever har ingen.</td></tr>
       <tr data-gap="STUDENTS_WITHOUT_CLASS" data-level="INFO"><td class="k">Elever utan klass</td><td>För andra steg</td><td>Aktiva elever som inte tillhör någon klass. Importen kan inte ge dem en klass i efterhand (3.6).</td></tr>

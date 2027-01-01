@@ -325,6 +325,40 @@ describe("the class", () => {
     await waitFor(() => expect(patch.mock.calls).toEqual([[`/api/v1/users/${ID}`, { phone: "070", email: "ny@example.com" }]]));
   });
 
+  it.each([
+    ["a detail", async () => userEvent.type(within(region("Uppgifter och klass")).getByLabelText(/^Telefon/), "070")],
+    [
+      "a new guardian",
+      async () => {
+        await userEvent.click(screen.getByRole("button", { name: "Ny vårdnadshavare" }));
+        await userEvent.type(within(screen.getByRole("form", { name: "Ny vårdnadshavare" })).getByLabelText("Förnamn"), "Bo");
+      },
+    ],
+  ])("asks before the page is left with only %s typed", async (_what, type) => {
+    const confirm = vi.spyOn(window, "confirm").mockReturnValue(false);
+    onTestFinished(() => confirm.mockRestore());
+    open();
+    await loaded();
+    await type();
+    await userEvent.click(screen.getByRole("link", { name: "Till Personer" }));
+    expect(confirm).toHaveBeenCalledTimes(1);
+  });
+
+  it.each(["the detail", "the new guardian"])("keeps asking when %s of two typed forms is emptied again", async (emptied) => {
+    const confirm = vi.spyOn(window, "confirm").mockReturnValue(false);
+    onTestFinished(() => confirm.mockRestore());
+    open();
+    await loaded();
+    const phone = within(region("Uppgifter och klass")).getByLabelText(/^Telefon/);
+    await userEvent.type(phone, "070");
+    await userEvent.click(screen.getByRole("button", { name: "Ny vårdnadshavare" }));
+    const name = within(screen.getByRole("form", { name: "Ny vårdnadshavare" })).getByLabelText("Förnamn");
+    await userEvent.type(name, "Bo");
+    await userEvent.clear(emptied === "the detail" ? phone : name);
+    await userEvent.click(screen.getByRole("link", { name: "Till Personer" }));
+    expect(confirm).toHaveBeenCalledTimes(1);
+  });
+
   it("asks once before the page is left with something typed, and not when nothing is", async () => {
     const confirm = vi.spyOn(window, "confirm").mockReturnValue(false);
     // A listener of the test's own, so that jsdom is not asked to navigate when the page lets the click through.
@@ -550,6 +584,23 @@ describe("the läsår", () => {
     expect(within(region("Halva och grupper, läsåret 2027/2028")).queryByText(/i år/)).toBeNull();
   });
 
+  it("says that a pupil placed next year has no class in the year shown", async () => {
+    const placed = { classId: "g-next", className: "8A", academicYearId: "year-2", academicYearName: "2027/2028", isActive: false, starts: "2027-08-16" };
+    state.onboarding = pupilOf({ ...THIS(), placement: placed, yearClass: null, halves: [], remaining: [] });
+    open();
+    await loaded();
+    const groups = within(region("Halva och grupper, läsåret 2026/2027"));
+    expect(groups.getByText("Läsåret 2026/2027: ingen klass.")).toBeInTheDocument();
+    expect(groups.queryByText(/i år/)).toBeNull();
+  });
+
+  it("does not say it of a pupil who has a class there", async () => {
+    state.onboarding = THIS();
+    open();
+    await loaded();
+    expect(within(region("Halva och grupper, läsåret 2026/2027")).queryByText(/ingen klass/)).toBeNull();
+  });
+
   it("is switched on the page, into the address, with nothing said to be done", async () => {
     state.onboarding = THIS();
     state.byYear = { "year-2": NEXT() };
@@ -560,6 +611,21 @@ describe("the läsår", () => {
     expect(window.location.search).toBe(`?id=${ID}&lasar=year-2`);
     expect(within(groups).getByRole("button", { name: "2027/2028" })).toHaveAttribute("aria-pressed", "true");
     expect(within(region("Kvar att göra")).getByRole("status")).toBeEmptyDOMElement();
+  });
+
+  it("carries no half chosen in one year into another, and offers the shown year's groups alone", async () => {
+    state.onboarding = THIS();
+    state.byYear = { "year-2": NEXT() };
+    open();
+    await loaded();
+    const before = within(region("Halva och grupper, läsåret 2026/2027"));
+    await userEvent.click(before.getByRole("radio", { name: "7A halva B" }));
+    await userEvent.click(before.getByRole("button", { name: "2027/2028" }));
+    const groups = within(await screen.findByRole("region", { name: "Halva och grupper, läsåret 2027/2028" }));
+    expect(groups.getByRole("radio", { name: "Ingen halva" })).toBeChecked();
+    expect(groups.getByRole("button", { name: "Spara halva" })).toBeDisabled();
+    // The register holds no teaching group of the next year: nothing of this year is offered there.
+    expect(groups.queryByRole("combobox")).toBeNull();
   });
 
   it("is left out of the address when the page cannot show it", async () => {
@@ -577,6 +643,8 @@ describe("the läsår", () => {
     const groups = within(region("Halva och grupper, läsåret 2027/2028"));
     expect(groups.getByText("Klasslistorna för läsåret 2027/2028 går inte att räkna ännu, eftersom året före inte är aktiverat.")).toBeInTheDocument();
     expect(groups.getByText("Går i 7A i år.")).toBeInTheDocument();
+    // Nothing is known of the class there, which is not the same as none.
+    expect(groups.queryByText(/ingen klass/)).toBeNull();
     expect(region("Vårdnadshavare")).toBeInTheDocument();
   });
 });

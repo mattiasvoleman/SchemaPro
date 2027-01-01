@@ -16,6 +16,8 @@ const YEARS = [
 const CLASSES: Record<string, { name: string; academicYearId: string }> = {
   c7a: { name: '7A', academicYearId: 'y1' },
   c8a: { name: '8A', academicYearId: 'y2' },
+  // Of a year before the active one.
+  c6a: { name: '6A', academicYearId: 'y0' },
 };
 
 interface Stand {
@@ -214,6 +216,52 @@ describe('PupilOnboardingService.read', () => {
       ]);
       expect(view.yearClass).toEqual({ id: 'c7a', name: '7A' });
       expect(view.classListsRefused).toBe(false);
+    });
+
+    it('is next year’s for a newcomer whose class is of next year, when none is asked for', async () => {
+      const newcomer = { id: PUPIL, firstName: 'Ny', lastName: 'Elev', email: null, phone: null, isActive: true, invitedAt: null, adultDate: null,
+        studentGroup: { id: 'c8a', name: '8A', academicYearId: 'y2', academicYear: { name: '2027/28', isActive: false, startDate: new Date('2027-08-16') } } };
+      const { service } = setup({ pupil: newcomer });
+      const view = await service.read(PUPIL, admin);
+      expect(view.year).toMatchObject({ id: 'y2' });
+      expect(view.yearClass).toEqual({ id: 'c8a', name: '8A' });
+    });
+
+    it('switches between the active, the following and the class’s own year, and no other', async () => {
+      const { tx, service } = setup();
+      tx['academicYear']!['findMany']!.mockResolvedValue([
+        { id: 'y0', name: '2025/26', isActive: false, startDate: new Date('2025-08-18'), predecessorId: null },
+        ...YEARS,
+        { id: 'y3', name: '2028/29', isActive: false, startDate: new Date('2028-08-14'), predecessorId: 'y2' },
+      ]);
+      expect((await service.read(PUPIL, admin)).years.map((year) => year.id)).toEqual(['y1', 'y2']);
+      await expect(service.read(PUPIL, admin, 'y0')).rejects.toMatchObject({ status: 404 });
+    });
+
+    it('offers the class’s own year when it is neither the active one nor the following, and shows it', async () => {
+      const own = { id: 'y0', name: '2025/26', isActive: false, startDate: new Date('2025-08-18'), predecessorId: null };
+      const { tx, service } = setup({
+        pupil: { id: PUPIL, firstName: 'Ny', lastName: 'Elev', email: null, phone: null, isActive: true, invitedAt: null, adultDate: null,
+          studentGroup: { id: 'c6a', name: '6A', academicYearId: 'y0', academicYear: own } },
+      });
+      tx['academicYear']!['findMany']!.mockResolvedValue([own, ...YEARS]);
+      const view = await service.read(PUPIL, admin);
+      expect(view.years.map((year) => year.id)).toEqual(['y0', 'y1', 'y2']);
+      expect(view.year).toMatchObject({ id: 'y0' });
+      expect(view.yearClass).toEqual({ id: 'c6a', name: '6A' });
+    });
+
+    it('hands on that a division is not asked about, and gives it no row', async () => {
+      const mates = Array.from({ length: 8 }, (_, i) => `d0000000-0000-4000-8000-0000000001${10 + i}`);
+      const { tx, service } = setup({
+        teaching: [{ id: 'fr', name: 'Franska' }, { id: 'es', name: 'Spanska' }],
+        posts: [{ studentGroupId: 'fr', blockId: 'b1', subjectId: 's-fr' }, { studentGroupId: 'es', blockId: 'b1', subjectId: 's-es' }],
+        members: mates.slice(0, 5).map((studentId, i) => ({ studentGroupId: i < 3 ? 'es' : 'fr', studentId })),
+      });
+      tx['user']!['findMany']!.mockResolvedValue([PUPIL, ...mates].map((id) => ({ id, studentGroupId: 'c7a' })));
+      const view = await service.read(PUPIL, admin);
+      expect(view.divisions).toEqual([expect.objectContaining({ member: false, asked: false })]);
+      expect(view.remaining.map((row) => row.code)).not.toContain('PARALLEL_GROUP');
     });
 
     it('is the one asked for, with the class the activation would leave the pupil in, and the register’s class beside it', async () => {

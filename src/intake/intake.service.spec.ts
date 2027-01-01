@@ -400,6 +400,40 @@ describe('the pupils in no half and in no parallel group (Ny elev)', () => {
     await expect(service.pupils(admin, 'PUPILS_OUTSIDE_PARALLEL_GROUPS')).resolves.toEqual({ pupils: [{ id: PUPILS[2], name: 'Bo Alm', className: '7A' }] });
   });
 
+  it('counts nobody for a group that replaces a subject, nor for a division that too many are outside', async () => {
+    const { tx, service } = divided();
+    // SvA holds two of the three: it replaces a subject, so the third is not asked about it.
+    tx['studentGroup']!['findMany']!.mockImplementation(async (args: { where: { kind: string } }) =>
+      args.where.kind === 'CLASS'
+        ? [{ id: 'c7a', name: '7A', gradeLevel: 7, halves: [] }]
+        : [{ id: 'sva1', name: 'SvA 1', replacesSubjectId: 's-sv' }, { id: 'sva2', name: 'SvA 2', replacesSubjectId: 's-sv' }],
+    );
+    tx['teachingRequirement']!['findMany']!.mockResolvedValue([
+      { studentGroupId: 'sva1', blockId: null, subjectId: 's-sva' },
+      { studentGroupId: 'sva2', blockId: null, subjectId: 's-sva' },
+    ]);
+    tx['studentGroupMember']!['findMany']!.mockResolvedValue([
+      { studentGroupId: 'sva1', studentId: PUPILS[0] },
+      { studentGroupId: 'sva2', studentId: PUPILS[1] },
+    ]);
+    await expect(service.pupils(admin, 'PUPILS_OUTSIDE_PARALLEL_GROUPS')).resolves.toEqual({ pupils: [] });
+
+    // Two language groups that hold five of nine: four outside, and none of them is asked about.
+    const nine = Array.from({ length: 9 }, (_, i) => `d0000000-0000-4000-8000-0000000002${10 + i}`);
+    tx['studentGroup']!['findMany']!.mockImplementation(async (args: { where: { kind: string } }) =>
+      args.where.kind === 'CLASS'
+        ? [{ id: 'c7a', name: '7A', gradeLevel: 7, halves: [] }]
+        : [{ id: 'fr', name: 'Franska', replacesSubjectId: null }, { id: 'es', name: 'Spanska', replacesSubjectId: null }],
+    );
+    tx['teachingRequirement']!['findMany']!.mockResolvedValue([
+      { studentGroupId: 'fr', blockId: 'b1', subjectId: 's-fr' },
+      { studentGroupId: 'es', blockId: 'b1', subjectId: 's-es' },
+    ]);
+    tx['studentGroupMember']!['findMany']!.mockResolvedValue(nine.slice(0, 5).map((studentId, i) => ({ studentGroupId: i < 3 ? 'es' : 'fr', studentId })));
+    tx['user']!['findMany']!.mockResolvedValue(nine.map((id) => ({ id, studentGroupId: 'c7a', firstName: 'X', lastName: 'Y' })));
+    await expect(service.pupils(admin, 'PUPILS_OUTSIDE_PARALLEL_GROUPS')).resolves.toEqual({ pupils: [] });
+  });
+
   it('are asked of the active year or the one that follows it, and of no other', async () => {
     const { tx, service } = divided(NEXT);
     await expect(service.pupils(admin, 'PUPILS_WITHOUT_HALF', 'cccccccc-cccc-4ccc-8ccc-cccccccccccc')).rejects.toMatchObject({ status: 404 });
