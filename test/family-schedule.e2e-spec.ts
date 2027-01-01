@@ -106,6 +106,9 @@ describe('the family schedule (e2e)', () => {
           homework: null,
           // Elevens lektion för dagen: the child is on this lesson as the class has it.
           movedHere: false,
+          // The lesson is cancelled: nothing is said of a move or of supervised study.
+          movedFrom: null,
+          supervisedStudy: false,
         },
       ],
       lunches: [],

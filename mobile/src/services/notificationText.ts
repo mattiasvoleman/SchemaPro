@@ -136,7 +136,7 @@ function sentence(entry: NotificationRow, t: Translate, locale: Locale): string 
       // never which lesson, its subject, its class or its time. The count is
       // the teacher's own and is of the lessons that crossed the limit since
       // the last notice ("new": older ones may remain), so it may be said;
-      // where to save the register is the attendance tab.
+      // where to save the register is the list of open lessons, which a tap opens.
       const count = Math.max(0, Math.trunc(Number(meta['count'])) || 0);
       const limitDays = Math.max(0, Math.trunc(Number(meta['limitDays'])) || 0);
       return t('notifications.text.lessonReportReminder', {

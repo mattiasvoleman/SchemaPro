@@ -22,6 +22,12 @@ function minutesOf(timestamp: string): number {
   return date.getHours() * 60 + date.getMinutes();
 }
 
+/** "10:15": an instant on the clock the cards are placed by, so that what is said of a card reads as the card does. */
+export function gridClock(timestamp: string): string {
+  const minutes = minutesOf(timestamp);
+  return `${String(Math.floor(minutes / 60)).padStart(2, "0")}:${String(minutes % 60).padStart(2, "0")}`;
+}
+
 export function calendarLessonToGrid(
   lesson: CalendarLessonRow,
   subjectById: Map<string, Subject>,
