@@ -647,7 +647,9 @@ export class SupervisionProposalService {
             placedAt.set(pass.gap, (placedAt.get(pass.gap) ?? new Map<string, number>()).set(pass.userId, at));
           }
           const rank = (entry: (typeof judged)[number]) => placedAt.get(entry.part)?.get(entry.row.userId) ?? Number.MAX_SAFE_INTEGER;
-          if (judge([...judged].sort((a, b) => rank(a) - rank(b) || a.index - b.index))) throw refusal;
+          const again = judge([...judged].sort((a, b) => rank(a) - rank(b) || a.index - b.index));
+          // Where the ceiling refused in the rows' order that may be the order's doing: what still stands in the proposal's order is said.
+          if (again) throw (refusal.getResponse() as { params?: { reason?: string } }).params?.reason === 'RAM' ? again : refusal;
         }
         const created: SupervisionShiftView[] = [];
         // No lesson clashes to say: a lesson in the way refused its row above.

@@ -622,6 +622,41 @@ describe('SupervisionProposalService', () => {
       ]);
       await taken(await proposed(today), today);
     });
+
+    it('takes a proposal of two guards as it stands where an uppdrag ends in the middle of a week', async () => {
+      const today = new Date('2026-12-19T08:00:00.000Z');
+      rotaRows = [{ ...rota(), guardsNeeded: 2 }];
+      tx.rast.findMany.mockResolvedValue(
+        [1, 2, 3, 4, 5].map((dayOfWeek) => ({ name: 'Rast', minGradeLevel: 0, maxGradeLevel: 6, dayOfWeek, startTime: time('10:00'), endTime: time('10:15') })),
+      );
+      const CIA = '33333333-3333-4333-8333-333333333399';
+      tx.user.findMany.mockResolvedValue([person(ANNA, 'Anna'), person(BO, 'Bo'), person(CIA, 'Cia')]);
+      tx.teacherDuty.findMany.mockResolvedValue([
+        rastvakt(ANNA, 20, '2026-09-27', null),
+        rastvakt(ANNA, 90, '2027-03-16', '2027-06-08'),
+        rastvakt(CIA, 20, '2026-09-27', null),
+        rastvakt(CIA, 90, '2027-03-16', '2027-06-08'),
+        rastvakt(BO, 30, '2027-06-01', '2027-06-09'),
+      ]);
+      await taken(await proposed(today), today);
+    });
+
+    it('says what has changed, not what the rows’ order alone would refuse', async () => {
+      const today = new Date('2026-12-19T08:00:00.000Z');
+      tx.rast.findMany.mockResolvedValue(
+        [1, 2, 3, 4, 5].map((dayOfWeek) => ({ name: 'Rast', minGradeLevel: 0, maxGradeLevel: 6, dayOfWeek, startTime: time('10:00'), endTime: time('10:15') })),
+      );
+      tx.user.findMany.mockResolvedValue([person(ANNA, 'Anna'), person(BO, 'Bo')]);
+      tx.teacherDuty.findMany.mockResolvedValue([
+        rastvakt(ANNA, 20, '2026-09-27', null),
+        rastvakt(ANNA, 90, '2027-03-16', '2027-06-08'),
+        rastvakt(BO, 30, '2027-06-01', '2027-06-09'),
+      ]);
+      const rows = rowsOf(await proposed(today));
+      // A lesson on Fridays, the fifth row's day. In the rows' order Thursday's pass is refused first, for the uppdrag, though it can be taken.
+      tx.masterLesson.findMany.mockResolvedValue([lesson(ANNA, '10:00', '11:00', { dayOfWeek: 5 })]);
+      await expect(batchOf(rows, today)).rejects.toMatchObject({ response: { params: { row: 5, reason: 'LESSON' } } });
+    });
   });
 
   describe('createBatch', () => {

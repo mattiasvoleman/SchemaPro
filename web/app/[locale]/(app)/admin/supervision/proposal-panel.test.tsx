@@ -418,6 +418,38 @@ describe("ProposalPanel", () => {
     ]);
   });
 
+  it("ticks only the row clicked where a joined row stands above it", async () => {
+    server.get.mockResolvedValue({ ...TWO, shifts: [row("anna", 1, JOINED), row("bo", 1), row("cia", 1)] });
+    const user = userEvent.setup();
+    render(<Harness />);
+    await user.click(await box(/Bo Ek/));
+    await user.click(await box(/cia/));
+    expect(await box(/Anna Lind/)).toBeChecked();
+    expect(await box(/Bo Ek/)).not.toBeChecked();
+    expect(await box(/cia/)).not.toBeChecked();
+  });
+
+  it("keeps what a joined row was unticked for, part by part, when another row is clicked and the joined row is cut again", async () => {
+    const FEB = { to: "2027-02-15", validTo: "2027-02-15" };
+    const REST = { from: "2027-02-22", validFrom: "2027-02-22" };
+    server.get
+      .mockResolvedValueOnce({ ...TWO, shifts: [row("anna", 1, AUTUMN), row("cia", 2)] })
+      .mockResolvedValueOnce({ ...TWO, shifts: [row("anna", 1, { parts: [{ from: "2027-01-04", to: "2027-02-15" }, { from: "2027-02-22", to: "2027-06-07" }] }), row("cia", 2)] })
+      .mockResolvedValue({ ...TWO, shifts: [row("anna", 1, FEB), row("anna", 1, REST), row("cia", 2)] });
+    const user = userEvent.setup();
+    render(<Harness />);
+    const again = async () => {
+      await user.click(screen.getByRole("button", { name: "Avbryt" }));
+      await reopen(user);
+    };
+    await user.click(await box(/Anna Lind/));
+    await again();
+    await user.click(await box(/cia/));
+    await again();
+    const ticks = within(await dialog()).getAllByRole("checkbox").map((part) => (part as HTMLInputElement).checked);
+    expect(ticks).toEqual([false, false, false]);
+  });
+
   it("creates 300 at a time and says so", async () => {
     // Two places in each stretch: the keys tell them apart.
     const many = Array.from({ length: 302 }, (_, index) => row(`t${index}`, 1, { startTime: `${String(Math.floor(index / 2)).padStart(4, "0")}` }));
