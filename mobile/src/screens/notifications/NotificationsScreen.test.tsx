@@ -234,6 +234,21 @@ describe('NotificationsScreen', () => {
     });
   });
 
+  it.each([
+    ['STUDENT', '/(student)/schedule?view=coming'],
+    ['GUARDIAN', '/(guardian)/schedule?view=coming'],
+  ])('opens Kommande when %s taps the notice of its daily summary', async (role, target) => {
+    mockRole = role;
+    read([row('n9', 'COMING_DIGEST', {})]);
+    tree = await render();
+    const button = pressableAt(tree, t('notifications.text.comingDigest'))!;
+    expect(button.props.accessibilityHint).toBe('Öppnar Kommande i schemat');
+    await act(async () => {
+      button.props.onPress();
+    });
+    expect(mockPush).toHaveBeenCalledWith(target);
+  });
+
   it.each(['TEACHER', 'SCHOOL_ADMIN', 'STUDENT', null])('leaves a Kvittens row plain text for %s, who has no Meddelanden tab', async (role) => {
     mockRole = role;
     read([ASKED]);

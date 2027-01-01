@@ -58,7 +58,10 @@ export default function GuardianAttendancePage() {
                   aria-pressed={child.id === selected.id}
                   onClick={() => setChildId(child.id)}
                 >
-                  {child.firstName}
+                  {/* Two with one first name are told apart by the whole name. */}
+                  {active.some((other) => other.id !== child.id && other.firstName === child.firstName)
+                    ? `${child.firstName} ${child.lastName}`
+                    : child.firstName}
                 </Button>
               ))}
             </div>

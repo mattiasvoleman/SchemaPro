@@ -46,7 +46,8 @@ export type NotificationTypeName =
   | "EXTERNAL_BOOKING_CLASH"
   | "CRISIS_GUARDIAN_AFTER"
   | "LESSON_REPORT_REMINDER"
-  | "REPORTING_RATE_DIGEST";
+  | "REPORTING_RATE_DIGEST"
+  | "COMING_DIGEST";
 
 export interface NotificationPreference {
   type: NotificationTypeName;

@@ -71,6 +71,22 @@ const outsideOf = (page: Page, selector: string, framed = false) =>
       .map((element) => `${element.tagName.toLowerCase()} "${element.textContent?.trim().slice(0, 40)}" ${Math.round(element.getBoundingClientRect().left)}..${Math.round(element.getBoundingClientRect().right)}`);
   }, framed);
 
+/** The words drawn past the sides of `selector` or of the window, where they are drawn: a long word overflows its line without widening its box, so `outsideOf` does not see it. */
+const wordsOutside = (page: Page, selector: string) =>
+  page.locator(selector).evaluate((root) => {
+    const own = root.getBoundingClientRect();
+    const [from, to] = [Math.max(0, own.left), Math.min(window.innerWidth, own.right)];
+    const texts = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
+    const out: string[] = [];
+    for (let node = texts.nextNode(); node; node = texts.nextNode()) {
+      const range = document.createRange();
+      range.selectNodeContents(node);
+      const past = [...range.getClientRects()].filter((box) => box.right > to + 0.5 || box.left < from - 0.5);
+      if (past.length > 0) out.push(`"${node.textContent?.slice(0, 40)}" ${Math.round(Math.max(...past.map((box) => box.right)) - to)} px past`);
+    }
+    return out;
+  });
+
 /** The menu that opens from the top row's button number `index` (menu, language, theme, bell, account), where it has come to rest. */
 async function openMenu(page: Page, index: number) {
   await page.locator("header:has(+ #main) button").nth(index).click();
@@ -147,6 +163,13 @@ for (const locale of ["sv", "en"] as const satisfies readonly Locale[]) {
     await expect(items.last()).toBeInViewport({ ratio: 0.99 });
     // The list scrolls, not the menu around it.
     expect(await page.getByRole("menu").evaluate((menu) => menu.scrollHeight - menu.clientHeight)).toBeLessThanOrEqual(0);
+  });
+
+  test(`the card for Kommande's daily summary in ${locale} keeps its words inside itself at 320 px with 200 % text`, async ({ page, baseURL }) => {
+    await open(page, baseURL!, "admin", `/${locale}/admin/kommande`, 320, "200%");
+    await expect(page.locator("#coming-digest").getByRole("checkbox")).toBeVisible();
+    expect(await outsideOf(page, "#coming-digest")).toEqual([]);
+    expect(await wordsOutside(page, "#coming-digest")).toEqual([]);
   });
 
   for (const persona of ["admin", "guardian"] as const) {

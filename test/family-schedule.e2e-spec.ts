@@ -40,7 +40,7 @@ describe('the family schedule (e2e)', () => {
       args.where.id === OWN_CHILD ? { id: OWN_CHILD, firstName: 'Ella', studentGroupId: HOME } : null,
     );
     tx.school.findUnique.mockResolvedValue({ timezone: 'Europe/Stockholm' });
-    tx.academicYear.findFirst.mockResolvedValue({ endDate: day('2027-06-11') });
+    tx.academicYear.findFirst.mockResolvedValue({ startDate: day('2026-08-17'), endDate: day('2027-06-11') });
     tx.studentGroupMember.findMany.mockResolvedValue([]);
     tx.studentEnrollment.findMany.mockResolvedValue([{ validFrom: day('2026-08-17'), validTo: null }]);
     tx.calendarLesson.findMany.mockReset();
@@ -152,6 +152,15 @@ describe('the family schedule (e2e)', () => {
     const response = await get(student, `?studentId=${OWN_CHILD}`).expect(200);
     expect(response.body.student).toEqual({ id: OWN_CHILD, firstName: 'Ella' });
     expect(response.body.lessons.map((lesson: { id: string }) => lesson.id)).toEqual(['l-1']);
+  });
+
+  it('lets the pupil, and not the guardian, back to the school year’s first week', async () => {
+    const own = await get(student, `?studentId=${OWN_CHILD}&week=2026-08-17`).expect(200);
+    expect(own.body.bounds).toEqual({ earliest: '2026-08-17', latest: '2027-06-07' });
+    for (const [who, week] of [[student, '2026-08-10'], [guardian, '2026-08-17']] as const) {
+      const refused = await get(who, `?studentId=${OWN_CHILD}&week=${week}`).expect(400);
+      expect(refused.body.code).toBe('WEEK_OUT_OF_RANGE');
+    }
   });
 
   it('answers a pupil asking about another with the 404, before reading anything', async () => {

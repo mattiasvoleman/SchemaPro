@@ -141,6 +141,8 @@ enum NotificationType {
   LEAVE_CONSENT_REFUSED
   /// To rektor and the full administrators of a school that has not decided about the fixed cleanings: they are paused from 2027-01-01, a week before and when it takes effect (P4, 20270407090000). Says only which of the two and the date; the page has the rest.
   FIXED_CLEANINGS_PAUSE
+  /// Kommande has changed in the eight weeks it opens with: one a day to the pupil and the guardians, when the school has it on (20270425090000).
+  COMING_DIGEST
 }
 
 /// A decision on an absent rastvakt's pass (20261210090000).
@@ -402,6 +404,8 @@ model School {
   publishedLunchSittings  PublishedLunchSitting[]
   comingTasks             ComingTask[]
   comingTaskSettings      ComingTaskSettings?
+  comingDigestItems       ComingDigestItem[]
+  comingDigests           ComingDigest[]
   guardianAttendanceSettings GuardianAttendanceSettings?
 
   @@map("Schools")
@@ -3313,11 +3317,42 @@ model ComingTask {
 model ComingTaskSettings {
   schoolId    String   @id @db.Uuid
   weeklyLimit Int?     @default(3)
+  /// The daily summary to pupils and guardians (20270425100000). Off until the school turns it on.
+  dailyDigest Boolean  @default(false)
   createdAt   DateTime @default(now()) @db.Timestamptz(6)
   updatedAt   DateTime @default(now()) @updatedAt @db.Timestamptz(6)
   school      School   @relation(fields: [schoolId], references: [id], onDelete: Cascade)
 
   @@map("ComingTaskSettings")
+}
+
+/// One coming item as it stood when the daily summary last ran (20270425100000): no title, no text, no person. Written by app.coming_digest alone.
+model ComingDigestItem {
+  schoolId  String    @db.Uuid
+  kind      String
+  itemId    String    @db.Uuid
+  subjectId String    @db.Uuid
+  groupIds  String[]  @db.Uuid
+  day       DateTime  @db.Date
+  startTime DateTime? @db.Time(6)
+  cancelled Boolean
+  school    School    @relation(fields: [schoolId], references: [id], onDelete: Cascade)
+
+  @@id([schoolId, kind, itemId])
+  @@map("ComingDigestItems")
+}
+
+/// The daily summary's runs, one per school and day, with counts (20270425100000). Written by app.coming_digest alone.
+model ComingDigest {
+  schoolId   String   @db.Uuid
+  day        DateTime @db.Date
+  composedAt DateTime @default(dbgenerated("clock_timestamp()")) @db.Timestamptz(6)
+  items      Int      @default(0)
+  recipients Int      @default(0)
+  school     School   @relation(fields: [schoolId], references: [id], onDelete: Cascade)
+
+  @@id([schoolId, day])
+  @@map("ComingDigests")
 }
 
 /// Vårdnadshavaren ser barnets frånvaro (N1, migration 20270424090000): the school's switch, off while there is no row. The

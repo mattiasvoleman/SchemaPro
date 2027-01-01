@@ -2,11 +2,12 @@ import { createHash } from "node:crypto";
 import type { FamilyLesson, FamilyMeal, FamilyRast, FamilySchedule } from "../../../lib/family-schedule";
 import type { NotificationPreference, NotificationTypeName } from "../../../lib/notification-preferences-queries";
 import type { GroupMember, RosterPupil } from "../../../lib/queries";
-import type { ActivationPreview, ActivationProblem, Person } from "../../../lib/types";
+import type { ActivationPreview, ActivationProblem, OwnAttendance, Person } from "../../../lib/types";
 import { Reply, route, type GatewayContext, type GatewayRoute } from "../gateway-routes";
 import { KIND, uid, type Persona } from "../sessions";
-import { addDays, mondayOf, stockholmInstant, THIS_MONDAY, TODAY, YEAR_END } from "./calendar";
-import { ABSENCE_REPORTS, CALENDAR_LUNCHES, CALENDAR_RASTS, GROUP_MEMBERS, LEAVE_REQUESTS, SCHOOL_BREAKS } from "./school-days";
+import { addDays, mondayOf, stockholmInstant, THIS_MONDAY, TODAY, YEAR_END, YEAR_START } from "./calendar";
+import { ABSENCE_REPORTS, ATTENDANCE_RECORDS, CALENDAR_LUNCHES, CALENDAR_RASTS, GROUP_MEMBERS, LEAVE_REQUESTS, SCHOOL_BREAKS } from "./school-days";
+import { PURGED_BEFORE } from "./misc-school";
 import { LESSON_LOGS } from "./lesson-logs";
 import {
   byId,
@@ -121,6 +122,12 @@ const BOUNDS: FamilySchedule["bounds"] = {
   earliest: lastWeek > YEAR_END ? THIS_MONDAY : lastWeek,
   latest: yearsLastWeek < THIS_MONDAY ? THIS_MONDAY : yearsLastWeek,
 };
+/** The pupil reads their own weeks back to the läsår's first. */
+const firstWeek = mondayOf(YEAR_START);
+const PUPIL_BOUNDS: FamilySchedule["bounds"] = {
+  ...BOUNDS,
+  earliest: firstWeek < BOUNDS.earliest ? firstWeek : BOUNDS.earliest,
+};
 
 const onBreak = (date: string) => SCHOOL_BREAKS.some((entry) => entry.startDate <= date && date <= entry.endDate);
 
@@ -133,7 +140,7 @@ const weekRowId = (kind: number, weeks: number, index: number) => uid(kind, 0x10
  * is the same weekly pattern published again, without this week's
  * cancellation and substitute, and with nothing on a lov or studiedag.
  */
-function familyWeek(student: Person, monday: string): FamilySchedule {
+function familyWeek(student: Person, monday: string, bounds: FamilySchedule["bounds"]): FamilySchedule {
   const shift = daysBetween(THIS_MONDAY, monday);
   const weeks = shift / 7;
   const shown = (date: string) => shift === 0 || !onBreak(date);
@@ -196,7 +203,7 @@ function familyWeek(student: Person, monday: string): FamilySchedule {
     student: { id: student.id, firstName: student.firstName },
     week: { from: monday, to: addDays(monday, 6), isoWeek: isoWeekLabel(monday) },
     today: TODAY,
-    bounds: BOUNDS,
+    bounds,
     timezone: "Europe/Stockholm",
     lessons,
     lunches,
@@ -221,10 +228,30 @@ function familySchedule(context: GatewayContext): FamilySchedule | Reply {
   const student = linked ? STUDENT_LIST.find((candidate) => candidate.id === studentId && candidate.isActive) : null;
   if (!student) return new Reply(404, { message: "Eleven finns inte.", code: "STUDENT_NOT_FOUND" });
   const monday = mondayOf(week ?? TODAY);
-  if (monday !== THIS_MONDAY && (monday < BOUNDS.earliest || (BOUNDS.latest !== null && monday > BOUNDS.latest))) {
+  const bounds = context.person!.persona === "student" ? PUPIL_BOUNDS : BOUNDS;
+  if (monday !== THIS_MONDAY && (monday < bounds.earliest || (bounds.latest !== null && monday > bounds.latest))) {
     return new Reply(400, { message: "Veckan ligger utanför det som går att visa.", code: "WEEK_OUT_OF_RANGE" });
   }
-  return familyWeek(student, monday);
+  return familyWeek(student, monday, bounds);
+}
+
+/** GET /api/v1/attendance/mine: the pupil's own marks, the latest saved first. */
+function ownAttendance(context: GatewayContext): OwnAttendance | Reply {
+  const refused = refuse(context, ["student"]);
+  if (refused) return refused;
+  const records = ATTENDANCE_RECORDS.filter((record) => record.studentId === context.person!.userId)
+    .sort((a, b) => (b.recordedAt ?? "").localeCompare(a.recordedAt ?? "") || b.id.localeCompare(a.id))
+    .slice(0, 200)
+    .map((record) => {
+      const lesson = CALENDAR_LESSONS.find((candidate) => candidate.id === record.calendarLessonId);
+      return {
+        status: record.status,
+        lesson: lesson
+          ? { date: lesson.date, start: schoolClock(lesson.startsAt), end: schoolClock(lesson.endsAt), subject: byId(SUBJECT_LIST, lesson.subjectId)!.name }
+          : null,
+      };
+    });
+  return { purgedBefore: PURGED_BEFORE.find((row) => row.dataType === "ATTENDANCE")?.purgedBefore ?? null, records };
 }
 
 // --- The register ----------------------------------------------------------------
@@ -452,6 +479,7 @@ function notificationPreferences(context: GatewayContext): { types: Notification
 
 export const familyRoutes: GatewayRoute[] = [
   route("GET", "/api/v1/family/schedule", familySchedule),
+  route("GET", "/api/v1/attendance/mine", ownAttendance),
   route("GET", "/api/v1/attendance/lessons/:calendarLessonId/roster", (context): { students: RosterPupil[] } | Reply => {
     const lesson = registerLesson(context);
     if (lesson instanceof Reply) return lesson;

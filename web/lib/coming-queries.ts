@@ -2,7 +2,7 @@
 
 import { keepPreviousData, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { api } from "@/lib/api";
-import type { ComingAdvice, ComingDraft, ComingList, ComingTaskAnswer } from "@/lib/coming";
+import type { ComingAdvice, ComingDraft, ComingList, ComingSettings, ComingTaskAnswer } from "@/lib/coming";
 
 /**
  * Kommande's reads and writes, all through the gateway (src/coming): PostgREST reads neither table. A module of its own, imported only by the Kommande pages and the lazy
@@ -78,10 +78,18 @@ export function useRemoveComingTask() {
   });
 }
 
+/** The school's settings, as the administrator's page reads them. */
+export function useComingSettings() {
+  return useQuery({ queryKey: COMING_KEYS.settings, queryFn: () => api.get<ComingSettings>("/api/v1/coming/settings") });
+}
+
 export function useSaveComingSettings() {
   const client = useQueryClient();
   return useMutation({
-    mutationFn: (weeklyLimit: number | null) => api.put<{ weeklyLimit: number | null }>("/api/v1/coming/settings", { weeklyLimit }),
+    // The daily summary left out stays as it is.
+    mutationFn: (settings: { weeklyLimit?: number | null; dailyDigest?: boolean }) => api.put<ComingSettings>("/api/v1/coming/settings", settings),
+    // What the gateway answered is what is saved: the cards show it without waiting for the read below.
+    onSuccess: (saved) => client.setQueryData(COMING_KEYS.settings, saved),
     onSettled: () => void client.invalidateQueries({ queryKey: COMING_KEYS.all }),
   });
 }

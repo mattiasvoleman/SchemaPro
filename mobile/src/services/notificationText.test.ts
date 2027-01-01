@@ -384,6 +384,12 @@ const CASES: Array<[string, NotificationRow, string, string]> = [
     "Reporting rate 2 Nov – 8 Nov: the week's summary for the school is in Rastra timetable on the web.",
   ],
   [
+    'COMING_DIGEST, that something changed and nothing of what',
+    row('COMING_DIGEST', { day: '2026-11-02' }),
+    'Något i Kommande har lagts till, flyttats, strukits eller tagits bort.',
+    'Something in Coming up has been added, moved, called off or removed.',
+  ],
+  [
     'FIXED_CLEANINGS_PAUSE, a week ahead',
     row('FIXED_CLEANINGS_PAUSE', { phase: 'AHEAD', pausedFrom: '2027-01-01' }),
     'Från 1 januari 2027 pausas de fasta städningarna för en skola som inte har beslutat före dess. Se Dataskydd i Rastra Schema på webben.',
@@ -439,9 +445,9 @@ describe('notificationText', () => {
     expect(notificationText(entry, translatorFor('en'), 'en')).toBe(enText);
   });
 
-  it('covers all thirty-two types the gateway writes', () => {
+  it('covers all thirty-three types the gateway writes', () => {
     const types = new Set(CASES.map(([, entry]) => entry.type));
-    expect(types.size).toBe(32);
+    expect(types.size).toBe(33);
   });
 
   describe('the three notices of Ledighetspolicy', () => {

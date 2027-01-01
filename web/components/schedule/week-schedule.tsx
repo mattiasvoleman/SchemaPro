@@ -2,7 +2,7 @@
 
 import { useTranslations } from "next-intl";
 import { ChevronLeft, ChevronRight, CalendarDays } from "lucide-react";
-import { addDays, isoWeek, startOfIsoWeek } from "@/lib/utils";
+import { addDays, isoWeek, startOfIsoWeek, toDateString } from "@/lib/utils";
 import {
   TimetableGrid,
   type TimetableBand,
@@ -34,6 +34,12 @@ interface WeekScheduleProps {
    * draws (lib/print-sheet.ts sheetFromGrid). Absent: no print button.
    */
   printSheet?: () => SheetDocument;
+  /**
+   * The Mondays of the first and last week that may be stepped to (latest
+   * null: no end). Null: not known yet, so neither arrow steps. Absent: any
+   * week.
+   */
+  bounds?: { earliest: string; latest: string | null } | null;
 }
 
 export function WeekSchedule({
@@ -45,12 +51,24 @@ export function WeekSchedule({
   onLessonClick,
   bands,
   printSheet,
+  bounds,
 }: WeekScheduleProps) {
   const t = useTranslations("schedule");
 
   const dates = Array.from({ length: 7 }, (_, i) => addDays(weekStart, i));
   const thisWeek = startOfIsoWeek(new Date());
   const onThisWeek = startOfIsoWeek(weekStart).getTime() === thisWeek.getTime();
+  // Never `disabled`: a disabled button that has focus drops it to <body>, so
+  // at a bound the button says so (aria-disabled) and a press does nothing.
+  const blocked = (direction: -1 | 1) => {
+    if (bounds === undefined) return false;
+    if (bounds === null) return true;
+    const next = toDateString(addDays(weekStart, 7 * direction));
+    return next < bounds.earliest || (bounds.latest !== null && next > bounds.latest);
+  };
+  const step = (direction: -1 | 1) => {
+    if (!blocked(direction)) onWeekChange(addDays(weekStart, 7 * direction));
+  };
 
   return (
     <div className="space-y-4">
@@ -58,7 +76,9 @@ export function WeekSchedule({
         <Button
           variant="outline"
           size="icon"
-          onClick={() => onWeekChange(addDays(weekStart, -7))}
+          onClick={() => step(-1)}
+          aria-disabled={blocked(-1) || undefined}
+          className={blocked(-1) ? "cursor-not-allowed opacity-50" : undefined}
           aria-label={t("previousWeek")}
         >
           <ChevronLeft />
@@ -70,7 +90,9 @@ export function WeekSchedule({
         <Button
           variant="outline"
           size="icon"
-          onClick={() => onWeekChange(addDays(weekStart, 7))}
+          onClick={() => step(1)}
+          aria-disabled={blocked(1) || undefined}
+          className={blocked(1) ? "cursor-not-allowed opacity-50" : undefined}
           aria-label={t("nextWeek")}
         >
           <ChevronRight />
