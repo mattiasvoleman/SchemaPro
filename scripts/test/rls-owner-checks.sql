@@ -11255,8 +11255,8 @@ BEGIN
   INSERT INTO "StudentGroups" ("schoolId", "academicYearId", name, "updatedAt") VALUES (s, y_now, 'RLS 750 7A', now()) RETURNING id INTO c_now;
   INSERT INTO "StudentGroups" ("schoolId", "academicYearId", name, "updatedAt") VALUES (s, y_next, 'RLS 750 7A', now()) RETURNING id INTO c_next;
   FOREACH who IN ARRAY ARRAY['now', 'newa', 'newb', 'closed', 'none'] LOOP
-    INSERT INTO "Users" ("schoolId", email, "firstName", "lastName", role, "studentGroupId", "updatedAt")
-    VALUES (s, 'rls-750-' || who || '@example.invalid', 'E', who, 'STUDENT',
+    INSERT INTO "Users" ("schoolId", email, "firstName", "lastName", role, "authId", "studentGroupId", "updatedAt")
+    VALUES (s, 'rls-750-' || who || '@example.invalid', 'E', who, 'STUDENT', gen_random_uuid(),
             CASE who WHEN 'now' THEN c_now WHEN 'newa' THEN c_next WHEN 'newb' THEN c_next END, now());
   END LOOP;
   SELECT id INTO p_closed FROM "Users" WHERE "schoolId" = s AND "lastName" = 'closed';
