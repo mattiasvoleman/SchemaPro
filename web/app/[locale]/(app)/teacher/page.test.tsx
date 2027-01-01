@@ -1,4 +1,4 @@
-import { cleanup, render, screen } from "@testing-library/react";
+import { cleanup, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import TeacherSchedulePage from "./page";
@@ -47,6 +47,24 @@ vi.mock("@/lib/queries", () => ({
         status: "SCHEDULED",
         note: null,
         assignmentRole: "SUBSTITUTE",
+        // Moved for its day, from the Friday before.
+        movedFromDate: "2026-09-04",
+        movedFromStartsAt: "2026-09-04T09:15:00.000Z",
+      },
+      {
+        // Moved and then cancelled: nothing is said of the move.
+        id: "l-off",
+        subjectId: "s-ma",
+        studentGroupId: "g-7a",
+        roomId: null,
+        date: MONDAY,
+        startsAt: `${MONDAY}T13:00:00.000Z`,
+        endsAt: `${MONDAY}T14:00:00.000Z`,
+        status: "CANCELLED",
+        note: null,
+        assignmentRole: "LEAD",
+        movedFromDate: "2026-09-04",
+        movedFromStartsAt: "2026-09-04T09:15:00.000Z",
       },
     ],
     isLoading: false,
@@ -121,6 +139,20 @@ beforeEach(() => {
 });
 
 describe("the teacher's week", () => {
+  it("says on a moved lesson where it stood, on the cards' own clock, and nothing on one as laid or cancelled", () => {
+    render(<TeacherSchedulePage />);
+    const moved = document.querySelector<HTMLElement>('[data-lesson-id="l-cover"]')!;
+    // The reader's clock, as the card's own hours are (the tests run in UTC): not the school's 11:15.
+    expect(moved.textContent).toMatch(/schedule\.mark\.movedFrom\(fre 4 sep\.? 09:15\)/);
+    for (const id of ["l-own", "l-off"]) {
+      expect(document.querySelector<HTMLElement>(`[data-lesson-id="${id}"]`)!.textContent).not.toContain("schedule.mark");
+    }
+    const list = screen.getByRole("region", { name: "schedule.mark.changedThisWeek" });
+    expect(within(list).getAllByRole("listitem").map((item) => item.textContent)).toEqual([
+      expect.stringMatching(/^Svenska, mån 10:00–11:00\. schedule\.mark\.movedFrom\(fre 4 sep\.? 09:15\)$/),
+    ]);
+  });
+
   it("opens a lesson's page when the lesson is chosen, a covered one too", async () => {
     const user = userEvent.setup();
     render(<TeacherSchedulePage />);

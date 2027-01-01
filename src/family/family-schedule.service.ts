@@ -7,6 +7,7 @@ import { keptByOf, leavesLesson, replacedSubjectOf, replacementsOf, yearsOf } fr
 import { requireSchoolId } from '../common/utils/request-context';
 import { asDay, dayDate, isoWeekOf, localDateOf, schoolTimezone, shiftDay } from '../cover/cover-context';
 import { PrismaService } from '../database/prisma.service';
+import { SUPERVISED_STUDY_NOTE } from '../cover/cover-decisions';
 import type { FamilyScheduleQueryDto } from './dto/family-schedule.dto';
 import { STUDENT_NOT_FOUND } from '../common/problems';
 import { FAMILY_WEEK_INVALID } from '../common/kept-sentences';
@@ -40,7 +41,9 @@ import { FAMILY_WEEK_INVALID } from '../common/kept-sentences';
  *     count as of today;
  *   * the whitelist. No note (it carries "Inställd: <aktivitet>" and
  *     "Självstudier under tillsyn"), no cancel cause, no teacher id, no other
- *     pupil, no roster. The lesson's topic and homework (Lektionslogg) are
+ *     pupil, no roster. What a lesson is marked with is a fact and not the
+ *     text it was read from: that it is held as supervised study, and the day
+ *     and start it had before it was moved. The lesson's topic and homework (Lektionslogg) are
  *     the teacher's, written for the class; the note to the substitute is
  *     never read here. Teachers are named only by app.family_lesson_staff,
  *     the SECURITY DEFINER function that applies the school's
@@ -85,6 +88,13 @@ export interface FamilyLesson {
    * them, and nothing of the lesson they left.
    */
   movedHere: boolean;
+  /**
+   * The day and start the lesson had before it was moved for its day (CalendarLessons.movedFrom*); null where it stands where it
+   * was laid, and on a cancelled one. Nothing of why or by whom, and no room.
+   */
+  movedFrom: { date: string; start: string } | null;
+  /** The lesson is held as supervised study: its teacher is away and nobody stands in. Never true of a cancelled one. */
+  supervisedStudy: boolean;
 }
 
 export interface FamilyMeal {
@@ -259,6 +269,8 @@ export async function childLessonsAmong(
         date: true,
         startsAt: true,
         endsAt: true,
+        movedFromDate: true,
+        movedFromStartsAt: true,
         status: true,
         subjectId: true,
         studentGroupId: true,
@@ -419,6 +431,10 @@ export class FamilyScheduleService {
         tx,
         lessons.map((lesson) => lesson.id),
       );
+      const study = await this.supervisedStudy(
+        tx,
+        lessons.filter((lesson) => lesson.status !== 'CANCELLED').map((lesson) => lesson.id),
+      );
 
       const [lunches, rasts] = home
         ? await Promise.all([
@@ -471,6 +487,12 @@ export class FamilyScheduleService {
             topic: logs.get(row.id)?.topic ?? null,
             homework: logs.get(row.id)?.homework ?? null,
             movedHere: movedHere.has(row.id),
+            movedFrom:
+              row.status !== 'CANCELLED' && row.movedFromDate && row.movedFromStartsAt
+                ? { date: asDay(row.movedFromDate), start: schoolClock(row.movedFromStartsAt, timezone) }
+                : null,
+            // The note stays where a vikarie is put in afterwards (assignSubstitute writes a note only when one is sent): then somebody does stand in.
+            supervisedStudy: study.has(row.id) && !said?.substitute,
           };
         }),
         lunches: (lunches ?? [])
@@ -567,6 +589,24 @@ export class FamilyScheduleService {
         select: { calendarLessonId: true, topic: true, homework: true },
       })) ?? [];
     return new Map(rows.map((row) => [row.calendarLessonId, { topic: row.topic, homework: row.homework }]));
+  }
+
+  /**
+   * Which of these lessons are held as supervised study. The note says it: cover.service.ts writes SUPERVISED_STUDY_NOTE, and a
+   * later move may add words of its own after " · " (calendar-lessons.service.ts). The database decides that and answers with
+   * ids only, so no note's text is read here.
+   */
+  private async supervisedStudy(tx: PrismaClient, lessonIds: string[]): Promise<Set<string>> {
+    if (lessonIds.length === 0) return new Set();
+    const rows =
+      (await tx.calendarLesson.findMany({
+        where: {
+          id: { in: lessonIds },
+          OR: [{ note: SUPERVISED_STUDY_NOTE }, { note: { startsWith: `${SUPERVISED_STUDY_NOTE} · ` } }],
+        },
+        select: { id: true },
+      })) ?? [];
+    return new Set(rows.map((row) => row.id));
   }
 
   /** app.family_lesson_staff: the substitute flag and the teachers as the school names them to families. */
