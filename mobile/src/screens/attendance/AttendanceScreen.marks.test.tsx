@@ -9,13 +9,15 @@ import { Alert, BackHandler } from 'react-native';
 jest.mock('react-native-safe-area-context', () => require('react-native-safe-area-context/jest/mock').default);
 jest.mock('expo-system-ui', () => ({ setBackgroundColorAsync: jest.fn(async () => undefined) }));
 const mockNavigate = jest.fn();
+/** False as for a screen that is mounted and not the one seen: its focus effects do not run. */
+let mockFocused = true;
 jest.mock('expo-router', () => {
   const router = { push: jest.fn(), navigate: (...args: unknown[]) => mockNavigate(...args) };
   return {
     useRouter: () => router,
     useFocusEffect: (effect: () => void | (() => void)) => {
       // eslint-disable-next-line @typescript-eslint/no-require-imports
-      require('react').useEffect(effect, [effect]);
+      require('react').useEffect(() => (mockFocused ? effect() : undefined), [effect]);
     },
   };
 });
@@ -126,6 +128,7 @@ const save = (): Promise<void> => press(sv('attendance.submitA11y'));
 beforeEach(() => {
   mockLesson = lessonOf('a');
   mockFromList = false;
+  mockFocused = true;
   mockNavigate.mockReset();
   prefill.mockReset();
   mockEnqueue.mockClear();
@@ -315,6 +318,18 @@ describe('unmarked pupils at saving', () => {
     expect(mockEnqueue.mock.calls).toEqual([['a', 's1', 'present', 'u1']]);
   });
 
+  it('counts the unmarked in the question, not the marked', async () => {
+    mockLesson = lessonOf('a', ['s1', 's2', 's3'], EARLIER);
+    await render();
+    await press(mark('Ada Andersson', 'present'));
+
+    await save();
+
+    expect(alert.mock.calls.at(-1)![1]).toBe(
+      '2 elever saknar markering och sparas inte. Har någon börjat i gruppen efter lektionen ska hen lämnas omarkerad.',
+    );
+  });
+
   it('needs one mark for an earlier day’s lesson too', async () => {
     mockLesson = lessonOf('a', ['s1', 's2'], EARLIER);
     await render();
@@ -379,6 +394,17 @@ describe('a register opened from the list of open lessons', () => {
     mockNavigate.mockReset();
     expect(hardware!()).toBe(true);
     expect(mockNavigate).toHaveBeenCalledWith('/(app)/open-lessons');
+  });
+
+  // The tabs keep the register mounted: Android's button on another tab must not lead to the list.
+  it('leaves Android’s button alone while the register is not the screen that is seen', async () => {
+    mockFocused = false;
+    mockFromList = true;
+    mockLesson = lessonOf('a', ['s1']);
+    await render();
+
+    expect(listed()).toBe(true);
+    expect(hardware).toBeNull();
   });
 
   it('has neither from the schedule, and lets go of Android’s button when another lesson is opened', async () => {
