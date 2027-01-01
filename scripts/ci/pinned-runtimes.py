@@ -6,11 +6,12 @@ import json
 import re
 import urllib.request
 
-# The last day the publisher fixes anything (nodejs/Release schedule.json; PEP 664: "until approximately October 2027"). A Dockerfile on a new line gets its row here.
+# The last day the publisher fixes anything (nodejs/Release schedule.json; PEP 664 and PEP 693: "until approximately October 2027" and 2028). A Dockerfile on a new line gets its row here.
 SUPPORT_ENDS = {
     ("node", 22): datetime.date(2027, 4, 30),
     ("node", 24): datetime.date(2028, 4, 30),
     ("python", 3, 11): datetime.date(2027, 10, 1),
+    ("python", 3, 12): datetime.date(2028, 10, 1),
 }
 WARN_DAYS = 90
 
