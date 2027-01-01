@@ -34,6 +34,10 @@ import type { LeaveContactMode, LeavePolicy, LeaveRequestRow, LeaveRequestStatus
  * `params.days`. A guardian answers a request that waits for every
  * guardian's consent with POST .../consent (answerLeaveConsent); the answer
  * cannot be changed, so it is sent live and never queued.
+ *
+ * Whoever filed a request that still waits takes it back with POST
+ * .../withdraw. Only the filer may: the gateway refuses anybody else, and a
+ * request that has been decided or ended in the meantime (withdrawErrorText).
  */
 
 const LEAVES_SHOWN = 50;
@@ -150,6 +154,32 @@ export function answerLeaveConsent(id: string, consent: boolean): Promise<LeaveC
     method: 'POST',
     body: { consent },
   });
+}
+
+/** POST /api/v1/leave-requests/:id/withdraw: the filer's own request, taken back before it is decided. */
+export function withdrawLeaveRequest(id: string): Promise<{ readonly id: string; readonly status: 'WITHDRAWN' }> {
+  return apiRequest(`/api/v1/leave-requests/${encodeURIComponent(id)}/withdraw`, { method: 'POST' });
+}
+
+/**
+ * The sentence for a request that was not taken back, the web's where it has
+ * one (leaveWithdrawError): decided or ended in between, another guardian's,
+ * or gone (custody over, or no such request). A 404 without a code is a
+ * gateway that has no such route.
+ */
+export function withdrawErrorText(error: unknown, t: Translate): string {
+  if (error instanceof ApiError) {
+    switch (error.code) {
+      case 'LEAVE_REQUEST_DECIDED':
+        return t('leave.withdraw.decided');
+      case 'LEAVE_WITHDRAW_NOT_YOURS':
+        return t('leave.withdraw.notYours');
+      case 'LEAVE_REQUEST_NOT_FOUND':
+        return t('leave.withdraw.gone');
+    }
+    if (error.status === 404 && !error.code) return t('leave.withdraw.notHere');
+  }
+  return isNetworkError(error) ? t('leave.withdraw.offline') : t('leave.withdraw.failed');
 }
 
 /** The record without `key`: a per-request flag or note taken off when its request is done with. */

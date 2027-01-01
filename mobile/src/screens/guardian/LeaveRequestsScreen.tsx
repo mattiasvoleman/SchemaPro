@@ -31,6 +31,8 @@ import {
   omitKey,
   requestLeave,
   withConsentAnswer,
+  withdrawErrorText,
+  withdrawLeaveRequest,
   type LeaveRequestFiled,
 } from '../../services/leaveRequests';
 import { useAuth } from '../../context/AuthContext';
@@ -81,6 +83,10 @@ async function readPolicy(): Promise<LeavePolicy | null> {
  * that says so, and neither is ever queued: a phone with no network is told
  * so and the buttons stay. Read again whenever the tab is seen, as a push
  * about a request opens it (appGate leaveConsentTarget).
+ *
+ * WHOEVER FILED A WAITING REQUEST TAKES IT BACK from its row, after a question
+ * that names the child and the days. What became of it is said in an alert,
+ * which stays when the row is gone, and the list is read again either way.
  */
 export function LeaveRequestsScreen(): React.JSX.Element {
   const { colors } = useAppTheme();
@@ -104,6 +110,8 @@ export function LeaveRequestsScreen(): React.JSX.Element {
   // Per request: the answer that is in the air (true: consent), and what became of a tap that was not recorded.
   const [answering, setAnswering] = useState<Readonly<Record<string, boolean>>>({});
   const [answerNotes, setAnswerNotes] = useState<Readonly<Record<string, string>>>({});
+  // Per request: a withdrawal in the air.
+  const [withdrawing, setWithdrawing] = useState<Readonly<Record<string, true>>>({});
   const [isLoading, setIsLoading] = useState(true);
   const [isRefreshing, setIsRefreshing] = useState(false);
   const [isSubmitting, setIsSubmitting] = useState(false);
@@ -111,7 +119,7 @@ export function LeaveRequestsScreen(): React.JSX.Element {
   /** The newest read: an older answer arriving late never replaces it. */
   const newest = useRef(0);
   const alive = useRef(true);
-  /** One answer per request in the air: a second tap before the render is dropped. */
+  /** One write per request in the air, an answer or a withdrawal: a second tap before the render is dropped. */
   const inFlight = useRef(new Set<string>());
 
   useEffect(() => {
@@ -268,6 +276,42 @@ export function LeaveRequestsScreen(): React.JSX.Element {
       ]);
     },
     [childName, send, t],
+  );
+
+  const takeBack = useCallback(
+    async (leave: LeaveRequestRow): Promise<void> => {
+      if (inFlight.current.has(leave.id)) return;
+      inFlight.current.add(leave.id);
+      setWithdrawing((current) => ({ ...current, [leave.id]: true }));
+      let said: string;
+      try {
+        await withdrawLeaveRequest(leave.id);
+        // Over the list at once; the read after it is the gateway's own word.
+        if (alive.current) setLeaves((rows) => rows.map((row) => (row.id === leave.id ? { ...row, status: 'WITHDRAWN' } : row)));
+        said = t('leave.withdraw.done');
+      } catch (failure) {
+        console.warn(`[Leave] Withdrawal failed: ${failure instanceof Error ? failure.name : 'unknown'}`);
+        said = withdrawErrorText(failure, t);
+      }
+      // An alert is heard on both platforms, and is still there when the row is not.
+      Alert.alert(t('leave.alertTitle'), said);
+      // Read again whichever way it went: a refusal says the row is stale.
+      await load().catch(() => undefined);
+      inFlight.current.delete(leave.id);
+      if (alive.current) setWithdrawing((current) => omitKey(current, leave.id));
+    },
+    [load, t],
+  );
+
+  const onWithdraw = useCallback(
+    (leave: LeaveRequestRow): void => {
+      const days = { from: leave.startDate.slice(0, 10), to: leave.endDate.slice(0, 10) };
+      Alert.alert(t('leave.withdraw.confirmTitle'), t('leave.withdraw.confirmBody', { name: childName(leave.studentId), ...days }), [
+        { text: t('common.cancel'), style: 'cancel' },
+        { text: t('leave.withdraw.confirm'), style: 'destructive', onPress: () => void takeBack(leave) },
+      ]);
+    },
+    [childName, takeBack, t],
   );
 
   if (isLoading) {
@@ -428,6 +472,9 @@ export function LeaveRequestsScreen(): React.JSX.Element {
               answering={answering[leave.id]}
               note={answerNotes[leave.id] ?? null}
               onAnswer={onAnswer}
+              mayWithdraw={leave.status === 'PENDING' && leave.requestedById === authState.teacherId}
+              withdrawing={withdrawing[leave.id] === true}
+              onWithdraw={onWithdraw}
             />
           ))}
           </View>
@@ -463,6 +510,9 @@ function LeaveRow({
   answering,
   note,
   onAnswer,
+  mayWithdraw,
+  withdrawing,
+  onWithdraw,
 }: {
   readonly leave: LeaveRequestRow;
   readonly name: string;
@@ -470,6 +520,10 @@ function LeaveRow({
   readonly answering: boolean | undefined;
   readonly note: string | null;
   readonly onAnswer: (leave: LeaveRequestRow, consent: boolean) => void;
+  /** The signed-in person filed it and it still waits. */
+  readonly mayWithdraw: boolean;
+  readonly withdrawing: boolean;
+  readonly onWithdraw: (leave: LeaveRequestRow) => void;
 }): React.JSX.Element {
   const { colors } = useAppTheme();
   const styles = useStyles();
@@ -556,6 +610,18 @@ function LeaveRow({
             </TouchableOpacity>
           </View>
         </View>
+      ) : null}
+      {mayWithdraw ? (
+        <TouchableOpacity
+          style={[styles.withdrawButton, withdrawing && styles.disabled]}
+          onPress={() => onWithdraw(leave)}
+          disabled={withdrawing}
+          accessibilityRole="button"
+          accessibilityLabel={t('leave.withdraw.a11y', { name, from, to })}
+          accessibilityState={{ disabled: withdrawing, busy: withdrawing }}
+        >
+          {withdrawing ? <ActivityIndicator color={colors.primary} /> : <Text style={styles.withdrawText}>{t('leave.withdraw.button')}</Text>}
+        </TouchableOpacity>
       ) : null}
       {/* Always mounted, so a screen reader that follows live regions says what became of the tap. */}
       <View accessibilityLiveRegion="polite" collapsable={false}>{note !== null ? <Note tone="danger" text={note} /> : null}</View>
@@ -646,6 +712,19 @@ const useStyles = makeStyles((c) => ({
   consentAgreeText: { color: c.onPrimary, fontWeight: '700', textAlign: 'center' },
   consentDecline: { backgroundColor: c.surface, borderColor: c.primary, borderWidth: 1 },
   consentDeclineText: { color: c.primary, fontWeight: '700', textAlign: 'center' },
+  withdrawButton: {
+    alignSelf: 'flex-start',
+    minHeight: 44,
+    minWidth: 120,
+    borderRadius: 10,
+    borderColor: c.borderStrong,
+    borderWidth: 1,
+    alignItems: 'center',
+    justifyContent: 'center',
+    paddingHorizontal: 14,
+    marginTop: 10,
+  },
+  withdrawText: { color: c.text, fontWeight: '700' },
   disabled: { opacity: DISABLED_OPACITY },
   footerSpace: { height: 32 },
   split: { flexDirection: 'row', alignItems: 'flex-start' },

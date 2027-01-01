@@ -54,6 +54,7 @@ jest.mock('../../services/leaveRequests', () => ({
   fetchLeavePolicy: jest.fn(),
   requestLeave: jest.fn(),
   answerLeaveConsent: jest.fn(),
+  withdrawLeaveRequest: jest.fn(),
 }));
 
 import { fetchChildren } from '../../services/children';
@@ -63,6 +64,7 @@ import {
   fetchLeavePolicy,
   fetchLeaveRequests,
   requestLeave,
+  withdrawLeaveRequest,
 } from '../../services/leaveRequests';
 import { LeaveRequestsScreen } from './LeaveRequestsScreen';
 
@@ -208,6 +210,7 @@ beforeEach(() => {
   readPolicy({});
   jest.mocked(requestLeave).mockResolvedValue({ id: 'new', studentId: 'c1', status: 'PENDING' });
   jest.mocked(answerLeaveConsent).mockResolvedValue({ id: 'l1', answer: 'GIVEN', state: 'GIVEN' });
+  jest.mocked(withdrawLeaveRequest).mockResolvedValue({ id: 'l1', status: 'WITHDRAWN' });
   jest.spyOn(Alert, 'alert').mockImplementation(() => undefined);
   jest.spyOn(console, 'warn').mockImplementation(() => undefined);
 });
@@ -881,6 +884,95 @@ describe('a request in the list', () => {
     tree = await render();
     expect(texts(tree).filter((w) => /\b[123]\b.*vårdnadshavare|vårdnadshavare.*\b[123]\b/.test(w))).toEqual([]);
     expect(texts(tree).filter((w) => /^[123]$/.test(w))).toEqual([]);
+  });
+});
+
+describe('taking a request back', () => {
+  const TAKE = sv('leave.withdraw.a11y', { name: 'Ella Svensson', from: '2026-11-02', to: '2026-11-06' });
+  /** The signed-in guardian's own. */
+  const own = (over: Partial<LeaveRequestRow> = {}) => leave('l1', { requestedById: 'g1', ...over });
+
+  type Choice = { readonly text: string; readonly style?: string; readonly onPress?: () => void };
+  const choices = (): Choice[] => jest.mocked(Alert.alert).mock.calls[0]![2] as Choice[];
+  const lastSaid = (): unknown[] => jest.mocked(Alert.alert).mock.calls.at(-1)!.slice(0, 2);
+  const answerYes = async (): Promise<void> => {
+    await act(async () => {
+      choices()[1]!.onPress!();
+    });
+    await settle();
+  };
+
+  it('is offered to whoever filed a request that still waits, and to nobody else', async () => {
+    read([
+      own(),
+      leave('l2', { requestedById: 'g2' }),
+      leave('l3', { requestedById: null }),
+      own({ id: 'l4', status: 'APPROVED' }),
+      own({ id: 'l5', status: 'WITHDRAWN' }),
+    ]);
+    tree = await render();
+    expect(buttons(tree).filter((b) => b.props.accessibilityLabel === TAKE)).toHaveLength(1);
+    expect(texts(tree).filter((words) => words === sv('leave.withdraw.button'))).toHaveLength(1);
+  });
+
+  it('asks first, naming the child and the days, and sends nothing until it is answered', async () => {
+    read([own()]);
+    tree = await render();
+    await press(buttonsLabelled(tree, TAKE)[0]!);
+    expect(lastSaid()).toEqual([
+      sv('leave.withdraw.confirmTitle'),
+      sv('leave.withdraw.confirmBody', { name: 'Ella Svensson', from: '2026-11-02', to: '2026-11-06' }),
+    ]);
+    expect(choices().map((choice) => [choice.text, choice.style])).toEqual([
+      [sv('common.cancel'), 'cancel'],
+      [sv('leave.withdraw.confirm'), 'destructive'],
+    ]);
+    expect(choices()[0]!.onPress).toBeUndefined();
+    expect(withdrawLeaveRequest).not.toHaveBeenCalled();
+  });
+
+  it('takes it back once, however many times the answer is tapped, and says so', async () => {
+    const held = deferred<{ id: string; status: 'WITHDRAWN' }>();
+    jest.mocked(withdrawLeaveRequest).mockReturnValue(held.promise);
+    read([own()]);
+    tree = await render();
+    await press(buttonsLabelled(tree, TAKE)[0]!);
+    await act(async () => {
+      choices()[1]!.onPress!();
+      choices()[1]!.onPress!();
+    });
+    expect(jest.mocked(withdrawLeaveRequest).mock.calls).toEqual([['l1']]);
+    expect(buttonsLabelled(tree, TAKE)[0]!.props.disabled).toBe(true);
+
+    read([own({ status: 'WITHDRAWN' })]);
+    await act(async () => held.resolve({ id: 'l1', status: 'WITHDRAWN' }));
+    await settle();
+    expect(hasText(tree, sv('leave.status.WITHDRAWN'))).toBe(true);
+    expect(buttonsLabelled(tree, TAKE)).toHaveLength(0);
+    expect(lastSaid()).toEqual([sv('leave.alertTitle'), sv('leave.withdraw.done')]);
+  });
+
+  it('says what happened when the school decided while the question was open, and the button is gone', async () => {
+    jest.mocked(withdrawLeaveRequest).mockRejectedValue(new ApiError(409, 'x', 'LEAVE_REQUEST_DECIDED'));
+    read([own()]);
+    tree = await render();
+    await press(buttonsLabelled(tree, TAKE)[0]!);
+    read([own({ status: 'APPROVED' })]);
+    await answerYes();
+    expect(lastSaid()).toEqual([sv('leave.alertTitle'), sv('leave.withdraw.decided')]);
+    expect(hasText(tree, sv('leave.status.APPROVED'))).toBe(true);
+    expect(buttonsLabelled(tree, TAKE)).toHaveLength(0);
+  });
+
+  it('keeps the row and its button where the phone could not send it', async () => {
+    jest.mocked(withdrawLeaveRequest).mockRejectedValue(new TypeError('Network request failed'));
+    read([own()]);
+    tree = await render();
+    await press(buttonsLabelled(tree, TAKE)[0]!);
+    await answerYes();
+    expect(lastSaid()).toEqual([sv('leave.alertTitle'), sv('leave.withdraw.offline')]);
+    expect(hasText(tree, sv('leave.status.PENDING'))).toBe(true);
+    expect(buttonsLabelled(tree, TAKE)[0]!.props.disabled).toBe(false);
   });
 });
 

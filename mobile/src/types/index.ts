@@ -239,6 +239,8 @@ export interface LeaveConsent {
 export interface LeaveRequestRow {
   readonly id: string;
   readonly studentId: string;
+  /** Who filed it: that person takes it back while it waits. Null once their account is gone. */
+  readonly requestedById?: string | null;
   readonly startDate: string;
   readonly endDate: string;
   readonly reason: string;
