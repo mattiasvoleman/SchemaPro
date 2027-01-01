@@ -51,7 +51,7 @@ vi.mock("@/lib/queries", async (importOriginal) => ({
   useGroups: () => ({ data: GROUPS }),
   useAcademicYears: () => ({
     data: [
-      { id: "year-1", name: "2026/2027", isActive: true, startDate: "2026-08-17", predecessorId: null },
+      { id: "year-1", name: "2026/2027", isActive: true, startDate: "2026-08-17", endDate: "2100-06-11", predecessorId: null },
       { id: "year-2", name: "2027/2028", isActive: false, startDate: "2027-08-16", predecessorId: "year-1" },
     ],
   }),
@@ -266,6 +266,96 @@ describe("a new pupil", () => {
     expect(await screen.findByText("Nya elever läggs upp av rektor, en fullständig administratör eller expeditionen.")).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Lägg upp eleven" })).toBeNull();
     expect(get).not.toHaveBeenCalled();
+  });
+});
+
+describe("a first day ahead", () => {
+  const day = () => screen.getByRole("textbox", { name: /^Startdag/ });
+
+  it("makes a new pupil in no class and plans the start in the class chosen", async () => {
+    open("/sv/admin/people/pupil");
+    await userEvent.type(await screen.findByLabelText("Förnamn"), "Elsa");
+    await userEvent.type(screen.getByLabelText("Efternamn"), "Ek");
+    expect(screen.queryByRole("radio", { name: "Ett datum" })).toBeNull();
+    await userEvent.click(screen.getByRole("combobox", { name: /^Klass/ }));
+    await userEvent.click(await screen.findByRole("option", { name: "7A" }));
+    await userEvent.click(screen.getByRole("radio", { name: "Ett datum" }));
+    const create = screen.getByRole("button", { name: "Lägg upp eleven" });
+    expect(create).toBeDisabled();
+    await userEvent.type(day(), "2099-03-15");
+    // The button's words follow the choice.
+    expect(create).toHaveAccessibleName("Lägg upp eleven och planera starten");
+    state.onboarding = pupilOf({ placement: null, start: { date: "2099-03-15", classId: "g-7a", className: "7A" } });
+    await userEvent.click(create);
+
+    await loaded();
+    expect(post).toHaveBeenCalledWith("/api/v1/users", expect.objectContaining({ studentGroupId: null }));
+    expect(put).toHaveBeenCalledWith("/api/v1/users/new-1/changes", { kind: "START", date: "2099-03-15", studentGroupId: "g-7a" });
+    expect(window.location.search).toBe("?id=new-1");
+  });
+
+  it("says the planned start, and that a class chosen to hold at once takes it away", async () => {
+    state.onboarding = pupilOf({ placement: null, start: { date: "2099-03-15", classId: "g-7a", className: "7A" } });
+    open();
+    await loaded();
+    expect(screen.getByText("Börjar i 7A den 15 mars 2099.")).toBeInTheDocument();
+    await userEvent.click(screen.getByRole("combobox", { name: /^Klass/ }));
+    await userEvent.click(await screen.findByRole("option", { name: "7A" }));
+    expect(screen.getByRole("radio", { name: "Direkt" })).toBeChecked();
+    expect(screen.getByText(/^Den planerade starten i 7A den .+ tas bort\.$/)).toBeInTheDocument();
+    await userEvent.click(screen.getByRole("button", { name: "Spara uppgifter" }));
+    await waitFor(() => expect(patch.mock.calls).toEqual([[`/api/v1/users/${ID}`, { studentGroupId: "g-7a" }]]));
+    expect(put).not.toHaveBeenCalled();
+  });
+
+  it("says of a first day that has passed that the pupil should have started", async () => {
+    state.onboarding = pupilOf({ placement: null, start: { date: "2020-03-16", classId: "g-7a", className: "7A", overdue: true } });
+    open();
+    await loaded();
+    expect(screen.getByText("Skulle ha börjat i 7A den 16 mars 2020.")).toBeInTheDocument();
+  });
+
+  it("refuses a typed day that has passed before the pupil is made", async () => {
+    open("/sv/admin/people/pupil");
+    await userEvent.type(await screen.findByLabelText("Förnamn"), "Elsa");
+    await userEvent.type(screen.getByLabelText("Efternamn"), "Ek");
+    await userEvent.click(screen.getByRole("combobox", { name: /^Klass/ }));
+    await userEvent.click(await screen.findByRole("option", { name: "7A" }));
+    await userEvent.click(screen.getByRole("radio", { name: "Ett datum" }));
+    await userEvent.type(day(), "2020-03-15");
+    expect(screen.getByText("Välj en dag från i morgon till och med läsårets sista dag.")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Lägg upp eleven och planera starten" })).toBeDisabled();
+    expect(post).not.toHaveBeenCalled();
+  });
+
+  it("offers no teaching group before the first day", async () => {
+    state.onboarding = pupilOf({ placement: null, start: { date: "2099-03-15", classId: "g-7a", className: "7A" }, halves: [], groups: [], divisions: [] });
+    open();
+    await loaded();
+    const groups = within(region(GROUPS_REGION));
+    expect(groups.getByText("Undervisningsgrupper väljs från startdagen.")).toBeInTheDocument();
+    expect(groups.queryByText("Eleven går inte i någon undervisningsgrupp.")).toBeNull();
+    expect(groups.queryByRole("combobox")).toBeNull();
+  });
+
+  it("lists a group the register has put somebody in before their first day, with the way out of it", async () => {
+    state.onboarding = pupilOf({ placement: null, start: { date: "2099-03-15", classId: "g-7a", className: "7A" }, halves: [], divisions: [] });
+    open();
+    await loaded();
+    expect(within(region(GROUPS_REGION)).getByRole("button", { name: "Ta ur Ma71" })).toBeInTheDocument();
+  });
+
+  it("plans the start of a pupil in no class without changing the class now", async () => {
+    state.onboarding = pupilOf({ placement: null });
+    open();
+    await loaded();
+    await userEvent.click(screen.getByRole("combobox", { name: /^Klass/ }));
+    await userEvent.click(await screen.findByRole("option", { name: "7A" }));
+    await userEvent.click(screen.getByRole("radio", { name: "Ett datum" }));
+    await userEvent.type(day(), "2099-03-15");
+    await userEvent.click(screen.getByRole("button", { name: "Spara och planera starten" }));
+    await waitFor(() => expect(put).toHaveBeenCalledWith(`/api/v1/users/${ID}/changes`, { kind: "START", date: "2099-03-15", studentGroupId: "g-7a" }));
+    expect(patch).not.toHaveBeenCalled();
   });
 });
 
