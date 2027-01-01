@@ -138,6 +138,21 @@ beforeEach(() => {
   ];
 });
 
+describe("what was reported about a child who has left", () => {
+  it("stays listed under the child's name, beside a child the forms still offer", async () => {
+    state.children = [
+      { linkId: "l-1", id: "c-1", firstName: "Alva", lastName: "Elev", isActive: false, studentGroupId: "g-7a" },
+      { linkId: "l-2", id: "c-2", firstName: "Bo", lastName: "Elev", isActive: true, studentGroupId: "g-7a" },
+    ];
+    state.reports = [{ id: "r-1", studentId: "c-1", reportedById: "g-1", date: "2026-10-19", startTime: null, endTime: null, type: "SICK", note: null, removable: false }];
+    render(<GuardianPage />);
+    await screen.findByText("guardian.reportsTitle");
+    expect(screen.getByText("Alva Elev")).toBeInTheDocument();
+    const options = [...(document.getElementById("absence-child") as HTMLSelectElement).options].map((o) => o.value);
+    expect(options).toEqual(["c-2"]);
+  });
+});
+
 describe("the guardian's leave requests", () => {
   const leave = (id: string, status: string, decidedAs: string | null) => ({
     id,
@@ -477,7 +492,7 @@ describe("a child of age (K6b)", () => {
 describe("the children in the form's two choices", () => {
   const rows = (id: string) => [...(document.getElementById(id) as HTMLSelectElement).options].map((o) => o.textContent);
 
-  it("are named as everywhere, and two with the same first and last name never alike, also when one has left", async () => {
+  it("are named as everywhere, two with the same first and last name never alike, and one who has left is offered in neither", async () => {
     state.children = [
       { linkId: "l-1", id: "c-1", firstName: "Alva", lastName: "Elev", isActive: true, studentGroupId: "g-7a", className: "7A" },
       { linkId: "l-2", id: "c-2", firstName: "Alva", lastName: "Elev", isActive: true, studentGroupId: "g-7b", className: "7B" },
@@ -486,7 +501,7 @@ describe("the children in the form's two choices", () => {
     ];
     render(<GuardianPage />);
     await screen.findByText("guardian.reportTitle");
-    const said = ["Alva Elev, 7A", "Alva Elev, 7B", "Alva Elev (3)", "Bo"];
+    const said = ["Alva Elev, 7A", "Alva Elev, 7B", "Bo"];
     expect(rows("absence-child")).toEqual(said);
     expect(rows("leave-child")).toEqual(said);
   });
@@ -575,7 +590,11 @@ describe("the guardian's Schema card", () => {
       { linkId: "l-1", id: "c-1", firstName: "Alva", lastName: "Elev", isActive: false, studentGroupId: "g-7a" },
     ];
     render(<GuardianPage />);
-    expect(await screen.findByText("guardian.reportTitle")).toBeInTheDocument();
+    // What was reported and applied for stays; nothing new is offered about a child who has left.
+    expect(await screen.findByText("guardian.reportsTitle")).toBeInTheDocument();
+    expect(screen.getByText("guardian.leavesTitle")).toBeInTheDocument();
+    expect(screen.queryByText("guardian.reportTitle")).not.toBeInTheDocument();
+    expect(screen.queryByText("guardian.leaveTitle")).not.toBeInTheDocument();
     expect(screen.queryByText(/^child-schedule/)).not.toBeInTheDocument();
   });
 

@@ -24,7 +24,7 @@ import {
   type RecordLeaveDelegationDto,
   type RecordLeavePolicyDto,
 } from './dto/family.dto';
-import { assertMayActForStudent, pupilIsOfAge, schoolIdOf } from './family-access';
+import { assertMayActForStudent, pupilIsOfAge, schoolIdOfActivePupil } from './family-access';
 import { consentNoticeEntries, deliverConsentNotices, deliverLeaveNotices, tellNewMentors, type ConsentNoticeRow, type LeaveNoticeRow } from './leave-notices';
 import { readSchoolDayBasis, schoolDaysOf } from './school-days';
 import { LEAVE_REQUEST_NOT_FOUND } from '../common/problems';
@@ -345,7 +345,7 @@ export class LeaveService {
       return await this.prisma.withRls(user, async (tx) => {
         await assertMayActForStudent(tx, dto.studentId, user);
         await assertWhoseLeaveItIs(tx, user, dto.studentId);
-        const schoolId = await schoolIdOf(tx, dto.studentId);
+        const schoolId = await schoolIdOfActivePupil(tx, dto.studentId);
 
         // The school's policy, answered in the families' own words. The database holds the same
         // rules on every path (LeaveRequests_policy) and stamps what the request met.

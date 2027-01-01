@@ -109,7 +109,7 @@ describe('LeaveService', () => {
 
     const arrange = (told: unknown[] = []) => {
       tx.user.findUnique.mockImplementation(({ where, select }: { where?: { id?: string }; select?: Record<string, unknown> }) =>
-        Promise.resolve(where?.id === STUDENT_ID ? asSelected({ id: STUDENT_ID, role: 'STUDENT', schoolId: SCHOOL_ID }, select) : null),
+        Promise.resolve(where?.id === STUDENT_ID ? asSelected({ id: STUDENT_ID, role: 'STUDENT', schoolId: SCHOOL_ID, isActive: true }, select) : null),
       );
       tx.guardianStudent.findFirst.mockResolvedValue({ id: LINK_ID });
       tx.leaveRequest.create.mockResolvedValue({ id: REQUEST_ID, studentId: STUDENT_ID, status: 'PENDING', consentRequired: false, shortNotice: false });
@@ -124,6 +124,13 @@ describe('LeaveService', () => {
       expect((error as BadRequestException).message).toBe('endDate must not be before startDate.');
       expect((error as BadRequestException).getResponse()).toMatchObject({ code: LEAVE_REQUEST_ENDS_BEFORE_START });
       expect(prisma.withRls).not.toHaveBeenCalled();
+    });
+
+    it('refuses a request about a pupil who has left, and writes nothing', async () => {
+      arrange();
+      tx.user.findUnique.mockResolvedValue({ schoolId: SCHOOL_ID, isActive: false });
+      await expect(service.createLeaveRequest(leaveDto() as never, guardianUser())).rejects.toMatchObject({ status: 409, response: { code: 'FAMILY_PUPIL_INACTIVE' } });
+      expect(tx.leaveRequest.create).not.toHaveBeenCalled();
     });
 
     it('persists the request undecided, with the pupil’s school and the requester', async () => {

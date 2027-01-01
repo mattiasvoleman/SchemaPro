@@ -72,7 +72,7 @@ describe('FamilyService', () => {
       ({ where, select }: { where?: { id?: string }; select?: Record<string, unknown> }) =>
         Promise.resolve(
           where?.id === STUDENT_ID
-            ? asSelected({ id: STUDENT_ID, role: 'STUDENT', schoolId: SCHOOL_ID }, select)
+            ? asSelected({ id: STUDENT_ID, role: 'STUDENT', schoolId: SCHOOL_ID, isActive: true }, select)
             : null,
         ),
     );
@@ -348,6 +348,18 @@ describe('FamilyService', () => {
           data: expect.objectContaining({ reportedById: STUDENT_ID }),
         }),
       );
+    });
+
+    it('refuses a report about a pupil who has left, whoever sends it, and writes nothing', async () => {
+      tx.user.findUnique.mockResolvedValue({ schoolId: SCHOOL_ID, isActive: false });
+      tx.guardianStudent.findFirst.mockResolvedValue({ id: LINK_ID });
+      for (const user of [guardianUser(), testUser({ role: Role.SCHOOL_ADMIN, schoolId: SCHOOL_ID })]) {
+        for (const dto of [reportDto(), { ...reportDto(), date: '2027-03-04', endDate: '2027-03-08' }]) {
+          await expect(service.createAbsenceReport(dto as any, user)).rejects.toMatchObject({ status: 409, response: { code: 'FAMILY_PUPIL_INACTIVE' } });
+        }
+      }
+      expect(tx.absenceReport.create).not.toHaveBeenCalled();
+      expect(tx.absenceReport.createManyAndReturn).not.toHaveBeenCalled();
     });
 
     it('refuses a pupil who is not of age, by the database’s answer, and writes nothing', async () => {

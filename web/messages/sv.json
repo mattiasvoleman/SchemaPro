@@ -166,6 +166,7 @@
       "EXTERNAL_BOOKING_NOT_FOUND": "Bokningen finns inte längre.",
       "EXTERNAL_BOOKING_RULE_NO_DAYS": "Regeln ger inga dagar.",
       "FAMILY_NOT_GUARDIAN": "Du är inte vårdnadshavare för eleven.",
+      "FAMILY_PUPIL_INACTIVE": "Eleven går inte längre på skolan. Det går inte att anmäla frånvaro eller ansöka om ledighet.",
       "FAMILY_PUPIL_NOT_OF_AGE": "Bara vårdnadshavaren och en myndig elev anmäler frånvaro.",
       "FAMILY_ROLE_CANNOT_REPORT": "Din roll kan inte anmäla frånvaro.",
       "FAMILY_STUDENT_ONLY_SELF": "En elev kan bara anmäla frånvaro för sig själv.",

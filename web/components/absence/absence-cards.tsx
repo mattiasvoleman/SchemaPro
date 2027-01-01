@@ -45,6 +45,8 @@ export interface AbsenceStudent {
   leaveHref: string | null;
   /** What the choice in the form and a reported row call them. Absent for the reader themself: nothing is chosen and no name written. */
   named?: { choice: string; row: string };
+  /** No longer at the school: what was reported about them is still listed under their name, and nothing new is offered. */
+  left?: boolean;
 }
 
 /*
@@ -89,7 +91,8 @@ export function AbsenceCards({
   const own = students[0] !== undefined && students[0].named === undefined ? students[0] : null;
   const reports = (reportsQuery.data ?? []).filter((report) => own === null || report.studentId === own.id);
 
-  const selectedId = chosen || (students[0]?.id ?? "");
+  const choices = students.filter((student) => !student.left);
+  const selectedId = choices.some((student) => student.id === chosen) ? chosen : (choices[0]?.id ?? "");
   const selected = byId.get(selectedId);
   const todayOf = (id: string) => byId.get(id)?.today ?? toDateString(new Date());
   const reportToday = todayOf(selectedId);
@@ -152,12 +155,13 @@ export function AbsenceCards({
 
   return (
     <>
+      {choices.length === 0 ? null : (
       <SectionCard id="absence-report" title={t("reportTitle")} description={t("reportBody")}>
         <div className="space-y-4">
           {own === null ? (
             <FormField id="absence-child" label={t("child")}>
               <NativeSelect value={selectedId} onChange={(e) => setChosen(e.target.value)}>
-                {students.map((student) => (
+                {choices.map((student) => (
                   <option key={student.id} value={student.id}>
                     {student.named?.choice}
                   </option>
@@ -260,6 +264,7 @@ export function AbsenceCards({
           </Button>
         </div>
       </SectionCard>
+      )}
 
       <SectionCard id="absence-reports" title={t("reportsTitle")}>
         {reportsQuery.isLoading ? (
