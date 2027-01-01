@@ -122,8 +122,13 @@ export class NotificationsService {
        * A migration that makes the key `(id, schoolId)` (as `tenant-keys-composite-sweep`) is the other way to close it, and is not made.
        */
       idempotencyKey?: string;
-      /** Put on the row of the guardian it is keyed by, as `meta.children`, and nowhere else: the push and the mail are built of `meta` alone. */
+      /** Put on the row of the guardian it is keyed by, as `meta.children`, and nowhere else: the push and the mail are built of the notice's meta alone. */
       children?: NoticeChildren;
+      /**
+       * For a notice that says something else to some of them: the `meta` of the person keyed by, in place of `meta`. The rows are still written together, and what
+       * leaves the inbox goes out one entry per `meta`, each to the people whose rows hold it.
+       */
+      metaFor?: ReadonlyMap<string, Record<string, unknown>>;
     },
   ): Promise<number> {
     const userIds = [...new Set(options.userIds)];
@@ -133,12 +138,13 @@ export class NotificationsService {
 
     for (let at = 0; at < userIds.length; at += RECIPIENT_CHUNK) {
       const chunk = userIds.slice(at, at + RECIPIENT_CHUNK);
+      const metaOf = (userId: string) => options.metaFor?.get(userId) ?? options.meta;
       const rows = chunk.map((userId) => ({
         id: options.idempotencyKey === undefined ? randomUUID() : noticeId(options.idempotencyKey, userId, options.type),
         schoolId: options.schoolId,
         userId,
         type: options.type,
-        meta: (options.children?.has(userId) ? { ...options.meta, children: options.children.get(userId) } : options.meta) as Prisma.InputJsonValue,
+        meta: (options.children?.has(userId) ? { ...metaOf(userId), children: options.children.get(userId) } : metaOf(userId)) as Prisma.InputJsonValue,
       }));
       await tx.notification.createMany({ data: rows, ...(options.idempotencyKey === undefined ? {} : { skipDuplicates: true }) });
       if (!external) continue;
@@ -162,15 +168,21 @@ export class NotificationsService {
         if (at === 0) this.logger.warn(`Notice not delivered: no transaction to wait for [type=${options.type}]`);
         continue;
       }
-      outbox.push({
-        schoolId: options.schoolId,
-        type: options.type,
-        meta: options.meta,
-        recipients: rows.map((row) => ({ userId: row.userId, notificationId: row.id })),
-        ...(options.email
-          ? { email: { subject: options.email.subject, body: options.email.body, recipients: emailRecipients } }
-          : {}),
-      });
+      // One entry per meta: everybody's, where the notice says the same to all.
+      const byMeta = new Map<Record<string, unknown>, typeof rows>();
+      for (const row of rows) byMeta.set(metaOf(row.userId), [...(byMeta.get(metaOf(row.userId)) ?? []), row]);
+      for (const [meta, told] of byMeta) {
+        const theirs = new Set(told.map((row) => row.userId));
+        outbox.push({
+          schoolId: options.schoolId,
+          type: options.type,
+          meta,
+          recipients: told.map((row) => ({ userId: row.userId, notificationId: row.id })),
+          ...(options.email
+            ? { email: { subject: options.email.subject, body: options.email.body, recipients: emailRecipients.filter((r) => theirs.has(r.userId)) } }
+            : {}),
+        });
+      }
     }
 
     return userIds.length;

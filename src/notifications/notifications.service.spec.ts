@@ -794,6 +794,42 @@ describe('NotificationsService', () => {
     });
   });
 
+  describe('a notice that says something else to some of them (metaFor)', () => {
+    const own = { subjectName: 'Svenska' };
+    const theirs = { subjectName: 'Matematik' };
+    const shared = { subjectName: 'Bild' };
+    const metaFor = new Map([['a', own], ['b', theirs], ['c', own]]);
+
+    it('is written in one go, each row saying its person’s, and the rest saying `meta`', async () => {
+      await inTransaction((c) => service.notifyUsers(c, { schoolId: SCHOOL_ID, userIds: ['a', 'b', 'c', 'd'], type: 'SCHEDULE_CHANGED', meta: shared, metaFor }));
+      expect(tx.notification.createMany).toHaveBeenCalledTimes(1);
+      expect(tx.notification.createMany).toHaveBeenCalledWith({
+        data: [
+          expect.objectContaining({ userId: 'a', meta: own }),
+          expect.objectContaining({ userId: 'b', meta: theirs }),
+          expect.objectContaining({ userId: 'c', meta: own }),
+          expect.objectContaining({ userId: 'd', meta: shared }),
+        ],
+      });
+    });
+
+    it('leaves the inbox one entry per meta, each to the people whose rows hold it, with their addresses alone', async () => {
+      process.env.RESEND_API_KEY = 'resend-key';
+      addressed(['a', 'b', 'c', 'd'].map((id) => ({ id, email: `${id}@school.se` })));
+      const enqueue = jest.spyOn(delivery, 'enqueue');
+      await inTransaction((c) =>
+        service.notifyUsers(c, { schoolId: SCHOOL_ID, userIds: ['a', 'b', 'c', 'd'], type: 'SCHEDULE_CHANGED', meta: shared, metaFor, email: { subject: 'S', body: 'B' } }),
+      );
+      await flushDelivery();
+      const entries = enqueue.mock.calls[0]![0];
+      expect(entries.map((entry) => [entry.meta, entry.recipients.map((r) => r.userId), entry.email!.recipients.map((r) => r.userId)])).toEqual([
+        [own, ['a', 'c'], ['a', 'c']],
+        [theirs, ['b'], ['b']],
+        [shared, ['d'], ['d']],
+      ]);
+    });
+  });
+
   describe('childrenToName', () => {
     const row = (guardianId: string, id: string, firstName: string, lastName: string, className: string | null = '7B') => ({ guardianId, id, firstName, lastName, className });
 

@@ -48,7 +48,7 @@ export async function tellTeachers(
   if (named.length === 0) return;
   const subjectIds = [...new Set(changes.map((change) => change.subjectId))];
   const lessonIds = [...new Set(changes.map((change) => change.lessonId))];
-  // The three things the notices need, in ONE statement: a mass edit's transaction has a statement or two to spare (mass-edit.dto.ts).
+  // The three things the notices need, in ONE statement: a mass edit's transaction has a statement or two to spare (mass-edit.dto.ts), and the notices take one.
   const rows = await tx.$queryRaw<Array<{ kind: 'ACCOUNT' | 'SUBJECT' | 'DAY'; id: string; value: string | null }>>`
     SELECT 'ACCOUNT' AS "kind", u."id"::text AS "id", NULL AS "value" FROM "Users" u WHERE u."id" = ANY(${named}::uuid[]) AND u."isActive"
     UNION ALL
@@ -66,23 +66,20 @@ export async function tellTeachers(
     (a, b) =>
       dayOf(a).localeCompare(dayOf(b)) || a.dayOfWeek - b.dayOfWeek || a.startTime.localeCompare(b.startTime) || a.lessonId.localeCompare(b.lessonId),
   );
-  const told = new Set<string>();
+  // Each teacher's notice is of the first of the changes that names them. All of them are written in one go, however many lessons changed (mass-edit.dto.ts).
+  const told = new Map<string, Record<string, unknown>>();
   for (const change of ordered) {
-    const untold = [...new Set(change.teacherIds)].filter((id): id is string => id !== null && active.has(id) && !told.has(id));
-    if (untold.length === 0) continue;
-    for (const id of untold) told.add(id);
     const date = firstDay.get(change.lessonId);
-    await notifications.notifyUsers(tx, {
-      schoolId,
-      userIds: untold,
-      type: 'SCHEDULE_CHANGED',
-      meta: {
-        subjectName: nameOf.get(change.subjectId) ?? '',
-        dayOfWeek: change.dayOfWeek,
-        startTime: change.startTime,
-        endTime: change.endTime,
-        ...(date === undefined ? {} : { date }),
-      },
-    });
+    const meta = {
+      subjectName: nameOf.get(change.subjectId) ?? '',
+      dayOfWeek: change.dayOfWeek,
+      startTime: change.startTime,
+      endTime: change.endTime,
+      ...(date === undefined ? {} : { date }),
+    };
+    for (const id of change.teacherIds) if (id !== null && active.has(id) && !told.has(id)) told.set(id, meta);
   }
+  const [first] = told.values();
+  if (first === undefined) return;
+  await notifications.notifyUsers(tx, { schoolId, userIds: [...told.keys()], type: 'SCHEDULE_CHANGED', meta: first, metaFor: told });
 }

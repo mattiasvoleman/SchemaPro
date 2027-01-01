@@ -1,4 +1,7 @@
 import type { PrismaClient } from '@prisma/client';
+import type { PrismaService } from '../database/prisma.service';
+import type { NotificationDeliveryService } from '../notifications/notification-delivery.service';
+import { NotificationsService } from '../notifications/notifications.service';
 import { tellTeachers, taughtChange, type TaughtChange } from './teacher-notices';
 
 const SCHOOL = '11111111-1111-4111-8111-111111111111';
@@ -9,7 +12,13 @@ describe('tellTeachers', () => {
   /** The first day each lesson still shows, as the calendar answers it. */
   let days: Record<string, string>;
   const notifications = () => ({ notifyUsers });
-  const told = () => notifyUsers.mock.calls.map(([, options]) => [options.userIds, options.meta]);
+  /** Who was told what: the people of each notice that says one thing, in the order they were told. */
+  const told = () =>
+    notifyUsers.mock.calls.flatMap(([, options]) => {
+      const said = new Map<unknown, string[]>();
+      for (const id of options.userIds as string[]) said.set(options.metaFor.get(id), [...(said.get(options.metaFor.get(id)) ?? []), id]);
+      return [...said].map(([meta, ids]) => [ids, meta]);
+    });
   /** What the one statement was asked with: the accounts, the subjects, the school, the lessons and the first day. */
   const asked = (call = 0) => queryRaw.mock.calls[call]!.slice(1);
 
@@ -67,6 +76,23 @@ describe('tellTeachers', () => {
       [['b'], { subjectName: 'Svenska', dayOfWeek: 1, startTime: '08:10', endTime: '09:00', date: '2027-03-15' }],
     ]);
     expect(queryRaw).toHaveBeenCalledTimes(1);
+  });
+
+  it('writes the notices of ten lessons with ten teachers in one go', async () => {
+    const createMany = jest.fn().mockResolvedValue({ count: 10 });
+    const service = new NotificationsService({} as unknown as PrismaService, { wants: () => false, emailConfigured: () => false } as unknown as NotificationDeliveryService);
+    const teachers = Array.from({ length: 10 }, (_, i) => `t${i}`);
+    const changes = teachers.map((teacher, i) => change(`l${i}`, (i % 5) + 1, teacher, [], i % 2 === 0 ? 'sv' : 'ma'));
+    await tellTeachers({ $queryRaw: queryRaw, notification: { createMany } } as unknown as PrismaClient, service, { schoolId: SCHOOL, actorId: undefined, changes });
+    expect(queryRaw).toHaveBeenCalledTimes(1);
+    expect(createMany).toHaveBeenCalledTimes(1);
+    const rows = createMany.mock.calls[0]![0].data as Array<{ userId: string; meta: { subjectName: string; dayOfWeek: number } }>;
+    expect(rows.map((row) => row.userId).sort()).toEqual(teachers);
+    // And each row says what its own lesson is.
+    for (const row of rows) {
+      const i = Number(row.userId.slice(1));
+      expect(row.meta).toMatchObject({ subjectName: i % 2 === 0 ? 'Svenska' : 'Matematik', dayOfWeek: (i % 5) + 1 });
+    }
   });
 
   it('asks for the school’s lessons, and none before the first day a publication covers', async () => {
