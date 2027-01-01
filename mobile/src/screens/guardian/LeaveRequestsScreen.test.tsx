@@ -728,6 +728,34 @@ describe('a list that cannot be read', () => {
     expect(hasText(tree, words)).toBe(false);
   });
 
+  const noNetwork = (): void => {
+    const offline = new TypeError('Network request failed');
+    jest.mocked(fetchChildren).mockRejectedValue(offline);
+    jest.mocked(fetchLeaveRequests).mockRejectedValue(offline);
+    jest.mocked(fetchLeavePolicy).mockRejectedValue(offline);
+  };
+
+  it('says so when nothing at all can be read the first time the screen is opened', async () => {
+    noNetwork();
+    tree = await render();
+    expect(hasText(tree, sv('common.loadError'))).toBe(true);
+    expect(AccessibilityInfo.announceForAccessibility).toHaveBeenCalledWith(sv('common.loadError'));
+  });
+
+  it('says so when nothing at all can be read after a read, and keeps the children and the requests that stood there', async () => {
+    read([leave('l1')]);
+    tree = await render();
+    expect(hasText(tree, sv('common.loadError'))).toBe(false);
+    noNetwork();
+    await act(async () => {
+      mockFocusEffect!();
+    });
+    await settle();
+    expect(hasText(tree, sv('common.loadError'))).toBe(true);
+    expect(hasText(tree, 'Ella')).toBe(true);
+    expect(hasText(tree, 'Familjeresa')).toBe(true);
+  });
+
   it('says nothing of it when the list is read and holds nothing', async () => {
     tree = await render();
     expect(hasText(tree, sv('common.loadError'))).toBe(false);

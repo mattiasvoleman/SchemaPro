@@ -84,7 +84,11 @@ export function LeaveRequestsScreen(): React.JSX.Element {
     if (!authState.teacherId) return undefined;
     const mine = ++newest.current;
     // A list that fails, or runs out of time, takes neither the children nor the policy with it: the form still works.
-    const [kids, rows, read] = await Promise.all([fetchChildren(), fetchLeaveRequests().catch(() => undefined), readLeavePolicy()]);
+    const [kids, rows, read] = await Promise.all([fetchChildren(), fetchLeaveRequests().catch(() => undefined), readLeavePolicy()]).catch((error: unknown) => {
+      // No children, no read at all (a phone with no network): said too, and what already stands is kept.
+      if (alive.current && mine === newest.current) setFailed(true);
+      throw error;
+    });
     if (!alive.current || mine !== newest.current) return rows;
     setChildren(kids);
     if (rows) setLeaves(rows);
