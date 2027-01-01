@@ -7,9 +7,9 @@
  *   en1  the pupil gets their own marks, the latest saved first, each with the
  *        lesson's day, times and subject, and nobody else's, nothing else of the
  *        mark, and no row in the read log;
- *   en2  after a change of class and of teaching group, the lessons the pupil
- *        reads today have day, times and subject, and the others are null: the
- *        answer as it stands, which a later migration changes;
+ *   en2  after a change of class and of teaching group, every mark still has
+ *        its lesson's day, times and subject, also the class's and the group's
+ *        that were left;
  *   en3  the school's purge cutoff comes with the marks.
  *
  * Imported by prisma-adapter-probe.ts, which hands in its `check`.
@@ -121,15 +121,15 @@ export async function ownAttendanceChecks(owner: Client, api: PrismaService, mar
       assert.equal(await logged(), 0);
     });
 
-    await check('(en2) after a change of class and group, only the lessons the pupil reads today have day, times and subject', async () => {
+    await check('(en2) after a change of class and of teaching group, every mark still has its lesson’s day, times and subject', async () => {
       await owner.query(`UPDATE "Users" SET "studentGroupId" = $2 WHERE id = $1`, [child.id, newClass]);
       await owner.query(`DELETE FROM "StudentGroupMembers" WHERE "studentId" = $1 AND "studentGroupId" = $2`, [child.id, leftGroup]);
       await mark(ofNewClass.id, child.id, 'PRESENT', 1);
       assert.deepEqual((await service.own(as(child))).records, [
         { status: 'PRESENT', lesson: ofNewClass.said },
         { status: 'EXCUSED', lesson: ofKeptGroup.said },
-        { status: 'LATE', lesson: null },
-        { status: 'PRESENT', lesson: null },
+        { status: 'LATE', lesson: ofLeftGroup.said },
+        { status: 'PRESENT', lesson: ofOldClass.said },
       ]);
     });
 

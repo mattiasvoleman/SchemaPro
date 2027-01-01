@@ -1,53 +1,64 @@
 import { createPrismaMock, createTxMock, testUser, type TxMock } from '../../test/utils/prisma-mock';
 import { recordedReads } from '../../test/utils/recorded-reads';
 import type { PrismaService } from '../database/prisma.service';
-import { OWN_ATTENDANCE_LIMIT, StudentAttendanceService } from './student-attendance.service';
+import { StudentAttendanceService } from './student-attendance.service';
 
 const PUPIL = '55555555-5555-4555-8555-555555555555';
 const SCHOOL = '33333333-3333-4333-8333-333333333333';
 
 const day = (value: string) => new Date(`${value}T00:00:00.000Z`);
 
+/** The statement text of one $queryRaw call, made with a tagged template or with a Prisma.sql object. */
+const textOf = (first: unknown): string => {
+  const statement = first as TemplateStringsArray | { sql: string };
+  return 'sql' in statement ? statement.sql : statement.join('?');
+};
+
 describe('StudentAttendanceService', () => {
   let tx: TxMock;
   let prisma: ReturnType<typeof createPrismaMock>;
   let service: StudentAttendanceService;
+  let marks: unknown[];
+  let purged: unknown[];
   const pupil = testUser({ role: 'STUDENT' as never, userId: PUPIL, schoolId: SCHOOL, channel: 'WEB' as never });
+
+  /** The calls of the function that answers the marks. */
+  const markCalls = () => tx.$queryRaw.mock.calls.filter((call) => textOf(call[0]).includes('pupil_own_attendance'));
 
   beforeEach(() => {
     tx = createTxMock();
     prisma = createPrismaMock(tx);
     service = new StudentAttendanceService(prisma as unknown as PrismaService);
-    tx.attendanceRecord.findMany.mockResolvedValue([
-      // What a row carries beyond the select must never come out.
-      { id: 'r-2', calendarLessonId: 'l-2', status: 'LATE', note: 'Kom efter tio minuter', recordedById: 'teacher', recordedAt: new Date() },
-      { id: 'r-1', calendarLessonId: 'l-hidden', status: 'PRESENT', note: null, recordedById: 'teacher', recordedAt: new Date() },
-    ]);
-    tx.calendarLesson.findMany.mockResolvedValue([
+    marks = [
+      // What a row carries beyond what is mapped must never come out. 06:00 UTC is 08:00 at the school in October.
       {
-        id: 'l-2',
-        date: day('2026-10-13'),
+        status: 'LATE',
+        day: day('2026-10-13'),
         startsAt: new Date('2026-10-13T06:00:00.000Z'),
         endsAt: new Date('2026-10-13T06:45:00.000Z'),
-        subject: { name: 'Matematik' },
-        note: 'Inställd: Friluftsdag',
+        subject: 'Matematik',
+        note: 'Kom efter tio minuter',
       },
-    ]);
-    tx.$queryRaw = jest.fn().mockResolvedValue([{ purged_before: day('2025-10-12') }]);
+      {
+        status: 'PRESENT',
+        day: day('2026-10-12'),
+        startsAt: new Date('2026-10-12T07:00:00.000Z'),
+        endsAt: new Date('2026-10-12T07:40:00.000Z'),
+        subject: 'Slöjd',
+        recordedById: 'teacher',
+      },
+    ];
+    purged = [{ purged_before: day('2025-10-12') }];
+    tx.$queryRaw = jest.fn((first: unknown) => Promise.resolve(textOf(first).includes('pupil_own_attendance') ? marks : purged));
     tx.school.findUnique.mockResolvedValue({ timezone: 'Europe/Stockholm' });
   });
 
-  it('answers the lesson’s day, time and subject with the mark, in the order the marks were saved, and nothing else', async () => {
+  it('answers the lesson’s day, time and subject with the mark, in the database’s order, and nothing else', async () => {
     await expect(service.own(pupil)).resolves.toStrictEqual({
       purgedBefore: '2025-10-12',
       records: [
-        {
-          status: 'LATE',
-          // 06:00 UTC is 08:00 at the school in October.
-          lesson: { date: '2026-10-13', start: '08:00', end: '08:45', subject: 'Matematik' },
-        },
-        // A lesson the pupil no longer reads: the mark stands, the lesson is not said.
-        { status: 'PRESENT', lesson: null },
+        { status: 'LATE', lesson: { date: '2026-10-13', start: '08:00', end: '08:45', subject: 'Matematik' } },
+        { status: 'PRESENT', lesson: { date: '2026-10-12', start: '09:00', end: '09:40', subject: 'Slöjd' } },
       ],
     });
   });
@@ -59,32 +70,29 @@ describe('StudentAttendanceService', () => {
     expect(tx.school.findUnique).toHaveBeenCalledWith({ where: { id: SCHOOL }, select: { timezone: true } });
   });
 
-  it('asks for the signed-in pupil’s own marks, the latest 200, under their own principal', async () => {
+  it('asks the database’s function under the pupil’s own principal, with no argument, and no table for the marks', async () => {
     await service.own(pupil);
     expect(prisma.withRls).toHaveBeenCalledTimes(1);
     expect(prisma.withRls.mock.calls[0][0]).toBe(pupil);
-    expect(OWN_ATTENDANCE_LIMIT).toBe(200);
-    expect(tx.attendanceRecord.findMany).toHaveBeenCalledWith({
-      where: { schoolId: SCHOOL, studentId: PUPIL },
-      select: { calendarLessonId: true, status: true },
-      orderBy: [{ recordedAt: 'desc' }, { id: 'desc' }],
-      take: 200,
-    });
-    expect(tx.calendarLesson.findMany).toHaveBeenCalledWith({
-      where: { schoolId: SCHOOL, id: { in: ['l-2', 'l-hidden'] } },
-      select: { id: true, date: true, startsAt: true, endsAt: true, subject: { select: { name: true } } },
-    });
+    const calls = markCalls();
+    expect(calls).toHaveLength(1);
+    // The call is the template alone: nothing is bound into it.
+    expect(calls[0]).toHaveLength(1);
+    expect(textOf(calls[0]![0]).trim()).toBe(
+      'SELECT status, day, starts_at AS "startsAt", ends_at AS "endsAt", subject FROM app.pupil_own_attendance()',
+    );
+    expect(tx.attendanceRecord.findMany).not.toHaveBeenCalled();
+    expect(tx.calendarLesson.findMany).not.toHaveBeenCalled();
   });
 
   it('says null where nothing has been purged', async () => {
-    tx.$queryRaw = jest.fn().mockResolvedValue([]);
+    purged = [];
     await expect(service.own(pupil)).resolves.toMatchObject({ purgedBefore: null });
   });
 
-  it('asks for no lesson for a pupil without a mark', async () => {
-    tx.attendanceRecord.findMany.mockResolvedValue([]);
+  it('answers an empty list for a pupil without a mark', async () => {
+    marks = [];
     await expect(service.own(pupil)).resolves.toStrictEqual({ purgedBefore: '2025-10-12', records: [] });
-    expect(tx.calendarLesson.findMany).not.toHaveBeenCalled();
   });
 
   it('asks the read log as every read of attendance does: the database records nobody reading their own', async () => {
@@ -94,8 +102,8 @@ describe('StudentAttendanceService', () => {
 
   it('asks for the purge cutoff of attendance and of no other kind', async () => {
     await service.own(pupil);
-    const [query] = (tx.$queryRaw as jest.Mock).mock.calls[0] as [{ sql: string }];
-    expect(query.sql).toContain("data_type = 'ATTENDANCE'");
+    const cutoff = tx.$queryRaw.mock.calls.map((call) => textOf(call[0])).filter((sql) => sql.includes('retention_purged_before'));
+    expect(cutoff).toHaveLength(1);
+    expect(cutoff[0]).toContain("data_type = 'ATTENDANCE'");
   });
-
 });

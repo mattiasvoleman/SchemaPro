@@ -25,10 +25,19 @@ let mockGroupError: { message: string } | null = null;
 const mockGroupAsked: string[][] = [];
 
 jest.mock('react-native-safe-area-context', () => require('react-native-safe-area-context/jest/mock').default);
-jest.mock('expo-router', () => ({ useRouter: () => ({ push: jest.fn(), replace: jest.fn(), back: jest.fn() }) }));
+const mockPush = jest.fn();
+jest.mock('expo-router', () => ({ useRouter: () => ({ push: mockPush, replace: jest.fn(), back: jest.fn() }) }));
+let mockWho = { role: 'TEACHER', teaches: false };
 jest.mock('../../context/AuthContext', () => {
-  const value = { authState: { isAuthenticated: true, teacherId: 't1', role: 'TEACHER' }, isLoading: false };
-  return { useAuth: () => value };
+  // One object per person, so that a render does not reload the screen without end.
+  const values = new Map<string, unknown>();
+  return {
+    useAuth: () => {
+      const key = JSON.stringify(mockWho);
+      if (!values.has(key)) values.set(key, { authState: { isAuthenticated: true, teacherId: 't1', ...mockWho }, isLoading: false });
+      return values.get(key);
+    },
+  };
 });
 jest.mock('../../context/LocaleContext', () => {
   // One object, built in the factory: a new t per render would reload the screen without end.
@@ -160,6 +169,31 @@ afterEach(async () => {
 });
 
 describe('ScheduleScreen', () => {
+  describe('the entry to one’s own absence', () => {
+    afterEach(() => {
+      mockWho = { role: 'TEACHER', teaches: false };
+    });
+
+    it.each([
+      ['a teacher', 'TEACHER', false, true],
+      ['an administrator who teaches', 'SCHOOL_ADMIN', true, true],
+      ['an administrator who does not', 'SCHOOL_ADMIN', false, false],
+    ])('for %s', async (_name, role, teaches, offered) => {
+      mockWho = { role, teaches };
+      tree = await render();
+      expect(hasText(tree, t('absence.entry'))).toBe(offered);
+    });
+
+    it('opens the screen', async () => {
+      tree = await render();
+      const entry = tree.root.find(
+        (n) => typeof n.props.onPress === 'function' && n.findAll((m) => isHostOf(m, 'Text') && textOf(m) === t('absence.entry')).length > 0 && !isHostOf(n, 'View'),
+      );
+      await act(async () => entry.props.onPress());
+      expect(mockPush).toHaveBeenCalledWith('/(app)/absence');
+    });
+  });
+
   describe('the list is empty only when it has neither a lesson nor a pass', () => {
     it.each([
       ['no lesson and no pass', [], [], true],

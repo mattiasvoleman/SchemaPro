@@ -199,7 +199,8 @@ export class TeacherAbsencesService {
       });
     });
     this.logger.log(`Absence registered [absence=${row.id}]`);
-    if (!isAdmin) await this.tellAdmins(user, row);
+    // A person's own report, a teacher's or an administrator's; a registration of somebody else's tells nobody.
+    if (dto.userId === me) await this.tellAdmins(user, row);
     await this.boardChanged(user, row.startsAt, row.endsAt);
     return viewOf(row, now, undefined);
   }
@@ -536,8 +537,8 @@ export class TeacherAbsencesService {
   }
 
   /**
-   * A self-report: the school's active admins are told who and when — the
-   * teacher's name (their own row, read under their RLS), the period and
+   * A self-report: the school's other active admins are told who and when — the
+   * person's name (their own row, read under their RLS), the period and
    * whether it is whole days, so the bell can say "Karin Ek, 12 okt" — and
    * never why. The e-mail (K6), when the school has one set up and the
    * administrator has not switched it off, says only that a teacher has
@@ -548,7 +549,8 @@ export class TeacherAbsencesService {
     const schoolId = requireSchoolId(user);
     await this.prisma
       .withRls(user, async (tx) => {
-        const admins = await tx.user.findMany({ where: { role: 'SCHOOL_ADMIN', isActive: true }, select: { id: true } });
+        // Nobody is told about their own report: an administrator who reports sick is not one of those who hear of it.
+        const admins = await tx.user.findMany({ where: { role: 'SCHOOL_ADMIN', isActive: true, id: { not: row.userId } }, select: { id: true } });
         const teacher = await tx.user.findUnique({ where: { id: row.userId }, select: { firstName: true, lastName: true } });
         // One mail for a teacher's reports within ABSENCE_MAIL_QUIET_MS (withdrawn ones count: they stay as rows), so that
         // reporting and withdrawing again does not mail every administrator every time. The inbox notice is written each time.

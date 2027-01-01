@@ -81,7 +81,8 @@ async function main() {
   const release = new FillReleaseService(api, masters, versions);
   const whatFits = new WhatFitsService(api, possible);
   const swaps = new SwapsService(api, masters, versions, realtime, notifications);
-  const writer = new FirstScheduleWriter(api, tray, fill, swaps, whatFits, release, masters);
+  // With no configuration the engine's step is off (M15 B), so the call to the engine is never made.
+  const writer = new FirstScheduleWriter(api, tray, fill, swaps, whatFits, release, masters, {} as never);
   const service = new FirstScheduleService(api, tray, versions, writer);
   const publications = new PublicationsService(api, calendar, new TimplanCoverageService(api), new StaffingLoadService(api), notifications, realtime, versions);
   const reach = new DirectReachService(api);

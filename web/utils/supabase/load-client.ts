@@ -36,7 +36,7 @@ export async function loadClient() {
   return createClient();
 }
 
-/** The client a password link is redeemed with (utils/supabase/client.ts): its session is the link's alone. */
+/** The client a password link is asked for and redeemed with (utils/supabase/client.ts): its session is the link's alone. */
 export async function loadLinkClient() {
   const { createLinkClient } = await importClient();
   return createLinkClient();

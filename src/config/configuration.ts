@@ -144,7 +144,13 @@ export interface LeaveConsentConfig {
   background: boolean;
 }
 
+export interface FirstScheduleConfig {
+  /** *Lägg ett första schema* asks the engine first (FIRST_SCHEDULE_ENGINE, default off). */
+  engine: boolean;
+}
+
 /** Schemaförslag (src/optimization/schedule-candidates.service.ts). */
+
 export interface CandidatesConfig {
   /** CANDIDATE_MAX_SECONDS: the solve budget of every candidate, KEEP's included, 5..120 (30). */
   maxSeconds: number;
@@ -204,6 +210,7 @@ export interface Configuration {
   leaveConsent: LeaveConsentConfig;
   candidates: CandidatesConfig;
   staffingSearch: StaffingSearchConfig;
+  firstSchedule: FirstScheduleConfig;
 }
 
 /** AUTH_EMAIL_LIMIT_PER_HOUR as a limit: a whole number from 1 to 100 000, blank as none; anything else is none, and said. */
@@ -314,6 +321,9 @@ export function loadConfiguration(env: EnvironmentVariables): Configuration {
     },
     leaveConsent: {
       background: env.LEAVE_CONSENT_BACKGROUND !== 'off',
+    },
+    firstSchedule: {
+      engine: env.FIRST_SCHEDULE_ENGINE === 'on',
     },
     candidates: {
       maxSeconds: env.CANDIDATE_MAX_SECONDS ?? DEFAULT_CANDIDATES_CONFIG.maxSeconds,
