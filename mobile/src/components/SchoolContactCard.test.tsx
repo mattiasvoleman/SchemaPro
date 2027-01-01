@@ -25,6 +25,7 @@ jest.mock('../services/supabase', () => ({ getAccessToken: jest.fn(), getSupabas
 
 import { SchoolContactProvider } from '../context/SchoolContactContext';
 import { fetchSchoolContact, keepSchoolContact, keptSchoolContact } from '../services/schoolContact';
+import { SecureTokenStore } from '../services/auth/secureTokenStore';
 import { SchoolContactCard } from './SchoolContactCard';
 
 type Tree = TestRenderer.ReactTestRenderer;
@@ -130,6 +131,19 @@ it('shows nobody another’s school, and keeps no answer that comes after the si
   await act(async () => tree.unmount());
 });
 
+it('keeps no answer that comes after the keychain was emptied, before the app has drawn the sign-out', async () => {
+  const tree = await render();
+  await settle();
+  let give!: (contact: SchoolContact) => void;
+  ask.mockReturnValue(new Promise((resolve) => (give = resolve)));
+  await act(async () => appState!('active'));
+  (keepSchoolContact as jest.Mock).mockClear();
+  await SecureTokenStore.clearSession();
+  await act(async () => give(NEW));
+  expect(keepSchoolContact).not.toHaveBeenCalled();
+  await act(async () => tree.unmount());
+});
+
 it('dials the number, and says so where nothing can', async () => {
   const open = jest.spyOn(Linking, 'openURL').mockResolvedValue(true);
   const alert = jest.spyOn(Alert, 'alert').mockImplementation(() => undefined);
@@ -150,10 +164,12 @@ it('stands on the screens that say to ring or ask the school, and the number is 
   for (const [screen, card] of [
     ['settings/SettingsScreen.tsx', /<SchoolContactCard staff=\{staff\} \/>/g],
     ['absence/OwnAbsenceScreen.tsx', /<SchoolContactCard staff \/>/g],
-    ['guardian/GuardianHomeScreen.tsx', /<SchoolContactCard \/>/g],
+    ['guardian/ChildAttendanceScreen.tsx', /<SchoolContactCard \/>/g],
   ] as const) {
     expect([screen, read('src', 'screens', screen).match(card)?.length]).toEqual([screen, 1]);
   }
+  // While it loads too.
+  expect(read('src', 'screens', 'guardian/GuardianHomeScreen.tsx').match(/<SchoolContactCard \/>/g)).toHaveLength(2);
   // With the form, and where the school does not have the pupil as of age.
   expect(read('src', 'screens', 'student/StudentAbsenceScreen.tsx').match(/<SchoolContactCard \/>/g)).toHaveLength(2);
   expect(read('app', '_layout.tsx')).toMatch(/<AuthProvider>\s*<SchoolContactProvider>/);

@@ -95,9 +95,13 @@ export function GuardianHomeScreen(): React.JSX.Element {
   if (isLoading) {
     return (
       <SafeAreaView style={styles.container} edges={TAB_SCREEN_EDGES}>
-        <View style={styles.center}>
-          <ActivityIndicator size="large" color={colors.primary} />
-        </View>
+        <Column max={READABLE_MAX}>
+          <View style={styles.center}>
+            <ActivityIndicator size="large" color={colors.primary} />
+          </View>
+          {/* Also while the screen loads: offline, the sign-in's refresh can hold it for half a minute. */}
+          <SchoolContactCard />
+        </Column>
       </SafeAreaView>
     );
   }

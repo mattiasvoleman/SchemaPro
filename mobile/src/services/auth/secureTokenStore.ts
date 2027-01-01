@@ -24,7 +24,14 @@ const STORE_OPTIONS: SecureStore.SecureStoreOptions = {
   keychainAccessible: SecureStore.WHEN_UNLOCKED_THIS_DEVICE_ONLY,
 };
 
+/** How often the session has been cleared since the app started: an answer asked for before the last time is not kept after it. */
+let cleared = 0;
+
 export const SecureTokenStore = {
+  sessionsCleared(): number {
+    return cleared;
+  },
+
   async saveToken(token: string): Promise<void> {
     await SecureStore.setItemAsync(TOKEN_KEY, token, STORE_OPTIONS);
   },
@@ -71,6 +78,8 @@ export const SecureTokenStore = {
   },
 
   async clearSession(): Promise<void> {
+    // Before the first await: see `cleared`.
+    cleared += 1;
     await Promise.all([
       SecureStore.deleteItemAsync(TOKEN_KEY, STORE_OPTIONS),
       SecureStore.deleteItemAsync(TEACHER_ID_KEY, STORE_OPTIONS),

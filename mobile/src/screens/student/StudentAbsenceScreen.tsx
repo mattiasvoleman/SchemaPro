@@ -152,9 +152,9 @@ export function StudentAbsenceScreen(): React.JSX.Element {
                 </View>
               )}
             </>
-          ) : (
-            <SchoolContactCard />
-          )}
+          ) : null}
+          {/* Where there is no form to stand beside: while it loads, and where the school does not have the pupil as of age. */}
+          {!ofAge || isLoading ? <SchoolContactCard /> : null}
           <View style={styles.footerSpace} />
         </Column>
       </ScrollView>

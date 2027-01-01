@@ -1,6 +1,7 @@
 import React, { createContext, useContext, useEffect, useState } from 'react';
 import { AppState } from 'react-native';
 import { fetchSchoolContact, keepSchoolContact, keptSchoolContact, type SchoolContact } from '../services/schoolContact';
+import { SecureTokenStore } from '../services/auth/secureTokenStore';
 import { useAuth } from './AuthContext';
 
 const SchoolContactContext = createContext<SchoolContact | null>(null);
@@ -19,9 +20,11 @@ export function SchoolContactProvider({ children }: { readonly children: React.R
     if (!userId) return undefined;
     let here = true;
     const read = async (): Promise<void> => {
+      const before = SecureTokenStore.sessionsCleared();
       try {
         const contact = await fetchSchoolContact();
-        if (!here) return;
+        // `here` turns false only at the next render, after the sign-out has emptied the keychain.
+        if (!here || before !== SecureTokenStore.sessionsCleared()) return;
         setHeld({ userId, contact });
         await keepSchoolContact(userId, contact);
       } catch {

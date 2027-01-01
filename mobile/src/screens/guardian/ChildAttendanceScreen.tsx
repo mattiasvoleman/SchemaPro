@@ -11,6 +11,7 @@ import { formatDate } from '../../i18n/format';
 import { fetchChildren, scheduleChildren } from '../../services/children';
 import { fetchChildAttendance, hasAbsence, type AttendanceMonth, type ChildAttendance } from '../../services/childAttendance';
 import { AttendanceMonthCard } from '../family/AttendanceMonthCard';
+import { SchoolContactCard } from '../../components/SchoolContactCard';
 import type { ChildRow } from '../../types';
 import { nameAmong, wholeNameAmong } from '../../utils/childName';
 
@@ -165,6 +166,8 @@ export function ChildAttendanceScreen(): React.JSX.Element {
           ) : (
             <Answer key={shown.id} view={answer.view} name={nameAmong(shown, children)} />
           )}
+          {/* The screen says "kontakta skolan" in three places. */}
+          <SchoolContactCard />
           <View style={styles.footerSpace} />
         </Column>
       </ScrollView>

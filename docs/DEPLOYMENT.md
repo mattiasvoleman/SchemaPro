@@ -10324,7 +10324,7 @@ Migration `20270501090000_skolans_telefon_och_epost`.
 
 The web shows them last on every page of a pupil's and a guardian's, in the same place on each (the layouts of `/student` and `/guardian`, and for those two roles of `/notifications` and `/calendar-feed`). One number for both is said once, as the school's telephone that also takes absence reports. A field that is empty is not shown, and with nothing filled in there is no line.
 
-The app shows them where it says to ring or ask the school: under *Mina barn* for a guardian, on *Anmäl frånvaro* for a pupil and, for everyone, in *Inställningar*. A tap dials or opens a mail. Staff, on *Jag är sjuk* and in *Inställningar*, are given the office's number and the address but not the number for pupils' absence. The last answer is kept in the phone's keychain for the one signed in, so the number is there without a network, and it goes with the sign-out.
+The app shows them where it says to ring or ask the school: under *Mina barn* and on the child's *Närvaro* for a guardian, on *Anmäl frånvaro* for a pupil and, for everyone, in *Inställningar*. The two forms and *Mina barn* show them while the screen still loads too. A tap dials or opens a mail. Staff, on *Jag är sjuk* and in *Inställningar*, are given the office's number and the address but not the number for pupils' absence. The last answer is kept in the phone's keychain for the one signed in, so the number is there without a network, and it goes with the sign-out.
 
 ### 80.2 Order and rollback
 

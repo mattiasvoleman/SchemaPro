@@ -451,7 +451,7 @@ export function OwnAbsenceScreen(): React.JSX.Element {
           ) : null}
 
           {/* Where "ring the school" is said: beside the form, and where there is none. */}
-          {!loading ? <SchoolContactCard staff /> : null}
+          <SchoolContactCard staff />
 
           {!loading ? (
             <View>

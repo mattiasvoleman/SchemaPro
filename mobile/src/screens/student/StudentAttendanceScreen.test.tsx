@@ -12,6 +12,7 @@ jest.mock('react-native-safe-area-context', () => require('react-native-safe-are
 /** The screen's focus effect and what it gave back, so a test can leave the screen and come back. */
 const mockFocus: { effect: (() => void | (() => void)) | null; blur: void | (() => void) } = { effect: null, blur: undefined };
 jest.mock('expo-router', () => ({
+  Tabs: Object.assign(({ children }: { children: unknown }) => children, { Screen: () => null }),
   useFocusEffect: (effect: () => void | (() => void)) => {
     // eslint-disable-next-line @typescript-eslint/no-require-imports
     require('react').useEffect(() => {
@@ -34,6 +35,9 @@ jest.mock('../../services/supabase', () => ({ getAccessToken: jest.fn(), getSupa
 import { fetchOwnAttendanceYear } from '../../services/ownAttendance';
 import { ApiError } from '../../services/api';
 import { StudentAttendanceScreen } from './StudentAttendanceScreen';
+import StudentLayout from '../../../app/(student)/_layout';
+import AttendanceRoute from '../../../app/(student)/attendance';
+import { Tabs } from 'expo-router';
 
 type Tree = TestRenderer.ReactTestRenderer;
 type Instance = TestRenderer.ReactTestInstance;
@@ -203,6 +207,7 @@ describe('another läsår', () => {
     fetchYear.mockClear();
     await press(tree, '2025/26');
     expect(fetchYear).not.toHaveBeenCalled();
+    expect(texts(tree)).toContain('1 av 1 registrerad lektion');
     await act(async () => tree.unmount());
   });
 
@@ -292,4 +297,15 @@ describe('asking again', () => {
     expect(fetchYear).toHaveBeenCalledTimes(4);
     await act(async () => tree.unmount());
   });
+});
+
+it('is a tab of the pupil’s shell, and the tab is this screen', async () => {
+  let shell!: Tree;
+  await act(async () => {
+    shell = TestRenderer.create(<StudentLayout />);
+  });
+  const tabs = shell.root.findAllByType(Tabs.Screen as React.ComponentType).map((n) => [n.props.name, n.props.options.href === null ? null : n.props.options.title]);
+  expect(tabs.slice(0, 2)).toEqual([['schedule', t('tabs.schedule')], ['attendance', t('tabs.attendance')]]);
+  expect(AttendanceRoute).toBe(StudentAttendanceScreen);
+  await act(async () => shell.unmount());
 });
