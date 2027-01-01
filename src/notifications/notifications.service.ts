@@ -293,7 +293,6 @@ export class NotificationsService {
     return byPupil;
   }
 
-  /** Guardians of the given students. */
   /**
    * The children to name in a notice about lessons, by guardian: each of `userIds` with more than one child at school, and those of the children that are
    * among `concerned`, each called as the guardian's own pages call them (family/child-name.ts). A lesson's recipients hold its pupils beside their
@@ -320,6 +319,7 @@ export class NotificationsService {
     return named;
   }
 
+  /** Guardians of the given students. */
   async guardiansOf(tx: PrismaClient, studentIds: string[]): Promise<string[]> {
     if (studentIds.length === 0) return [];
     const links = await tx.guardianStudent.findMany({

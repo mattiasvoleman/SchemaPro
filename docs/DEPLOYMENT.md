@@ -10333,5 +10333,5 @@ To roll back, revert the code of the merge and leave the migration: the function
 
 ### 82.3 Tests
 
-`src/family/child-name.spec.ts`, `src/notifications/notifications.service.spec.ts`, the specs of the services that send the notices, `web/components/layout/notice-text.test.ts` and `mobile/src/services/notificationText.test.ts`. On a real database: section 730 of `scripts/test/rls-policies.sql` (a deleted and a pseudonymised pupil leave the notices), and the lookup of the names in the adapter probe.
+`src/family/child-name.spec.ts`, `src/notifications/notifications.service.spec.ts`, the specs of the services that send the notices, `web/components/layout/notice-text.test.ts` and `mobile/src/services/notificationText.test.ts`. On a real database: section 730o of `scripts/test/rls-owner-checks.sql` (a deleted and a pseudonymised pupil leave the notices), and the lookup of the names in the adapter probe.
 
