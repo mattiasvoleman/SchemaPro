@@ -122,6 +122,8 @@ describe('SchoolMenuService', () => {
     return { tx, withRls, menu: new SchoolMenuService({ withRls } as unknown as PrismaService) };
   };
 
+  // A save refuses a day older than the school keeps, so these are read on the day their dates are written for.
+  beforeEach(() => jest.useFakeTimers().setSystemTime(new Date('2027-01-11T12:00:00Z')));
   afterEach(() => jest.useRealTimers());
 
   it('answers with the days of the school in the range, in order', async () => {
@@ -198,8 +200,24 @@ describe('SchoolMenuService', () => {
     expect(tx.schoolMenuDay.update).toHaveBeenCalledTimes(2);
   });
 
+  it('reads a single day', async () => {
+    const { menu, tx } = service();
+    await expect(menu.read({ from: '2027-01-11', to: '2027-01-11' }, user)).resolves.toEqual({ days: [] });
+    expect(tx.schoolMenuDay.findMany).toHaveBeenCalledTimes(1);
+  });
+
+  it('takes no day older than it keeps, and writes nothing of a save that names one', async () => {
+    const { menu, tx, withRls } = service();
+    const back = (days: number) => new Date(at('2027-01-11').getTime() - days * 86_400_000).toISOString().slice(0, 10);
+    await expect(menu.save({ days: [{ date: '2027-01-11', text: 'Soppa' }, { date: back(MENU_KEPT_DAYS + 1), text: 'Gröt' }] }, user)).rejects.toMatchObject({
+      response: { code: 'RANGE_TOO_LONG', params: { max: MENU_KEPT_DAYS } },
+    });
+    expect(withRls).not.toHaveBeenCalled();
+    await expect(menu.save({ days: [{ date: back(MENU_KEPT_DAYS), text: 'Gröt' }] }, user)).resolves.toEqual({ changed: [] });
+    expect(tx.schoolMenuDay.createMany).toHaveBeenCalledTimes(1);
+  });
+
   it('holds the school’s menu while it saves and removes what is older than it keeps', async () => {
-    jest.useFakeTimers().setSystemTime(new Date('2027-01-11T12:00:00Z'));
     const { menu, tx } = service();
     await menu.save({ days: [{ date: '2027-01-11', text: 'Soppa' }] }, user);
     expect(tx.$executeRaw.mock.calls[0]![0].values).toEqual([`SchoolMenu:${SCHOOL}`]);

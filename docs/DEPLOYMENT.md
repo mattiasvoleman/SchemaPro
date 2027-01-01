@@ -10596,9 +10596,9 @@ Migration `20270510090000_skolans_matsedel`.
 
 `SchoolMenuDays` holds at most one row per school and day: what is served, one dish per line, at most 12 lines and 1000 characters. The text is about the food and names nobody, and the form says so. Everyone signed in at the school reads it (`GET /api/v1/menu?from&to`, at most 42 days); an administrator with Drift writes it (`PUT`, on *Måltidskollen*), and the database asks the same and stamps who and when. No read of it is in the read log, no notice is sent, and it is not in the public viewer, a calendar feed or the SS12000 output.
 
-A save names days, at most 60 of them: a text writes the day, `null` removes it, a day not named is left alone, and the same save sent twice is one save. Where a day's text has changed since the page read it, the save is made all the same and the answer names the day. A save also removes the school's days older than 400 days; no job does.
+A save names days, at most 60 of them: a text writes the day, `null` removes it, a day not named is left alone, and the same save sent twice is one save. Where a day's text has changed since the page read it, the save is made all the same and the answer names the day. A save also removes the school's days older than 400 days, and a save that names such a day is refused; no job removes anything.
 
-A pasted menu is split into days by the web and shown before it is saved. The server reads no pasted text.
+A pasted menu is split into days by the web and shown before it is saved. The server reads no pasted text. A day begins with a weekday or a date; a date wins, and where the weekday written beside it says otherwise the day is left unticked. A line that names two days ("onsdag och torsdag") is both, and "vecka 3" or a line that is only a span of dates moves to that week.
 
 The web shows the week's menu to a pupil and a teacher under the week on their start page, and to a guardian in the child's week, at the day's lunch or above the day. A week without a menu draws nothing; a failed read is said and the schedule is still shown.
 
@@ -10611,6 +10611,7 @@ Apply the migration before merging: the API of the merge reads the table. The ru
 - The app does not show the menu yet.
 - No fields for allergies, diets, counts or names, and no way to tie a dish to a person.
 - A table with the weekdays as its column headings is not split: the day stands in the first column.
+- Some pasted forms are read wrong, and the preview is where it is seen: a sentence that begins with a weekday ("Fredag serverar vi dessert") is taken for that day's line, an English date with the month first ("January 21") is not read as a date, and a quotation mark that is never closed in a table's cell takes the rows after it into that cell.
 
 ### 88.4 Tests
 

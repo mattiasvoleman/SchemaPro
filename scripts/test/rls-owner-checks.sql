@@ -11553,6 +11553,15 @@ BEGIN
   PERFORM pg_temp.ut_expect('780o nor does anybody move a day to another school',
     pg_temp.ut_try(format('UPDATE "SchoolMenuDays" SET "schoolId" = %L WHERE "schoolId" = %L', b, a)), '42501');
 
+  -- A statement with no WHERE reads no column, so the select policy is not asked: the write's own arm holds it to the school.
+  PERFORM set_config('request.jwt.claims', json_build_object('sub', subs ->> 'full')::text, true);
+  PERFORM pg_temp.ut_expect('780o nor does a move with no WHERE leave the school',
+    pg_temp.ut_try(format('UPDATE "SchoolMenuDays" SET "schoolId" = %L', b)), '42501');
+  PERFORM set_config('request.jwt.claims', json_build_object('sub', subs ->> 'admin_b')::text, true);
+  DELETE FROM "SchoolMenuDays";
+  PERFORM set_config('request.jwt.claims', json_build_object('sub', subs ->> 'full')::text, true);
+  PERFORM pg_temp.ut_expect('780o another school''s removal of everything leaves ours', (SELECT count(*)::text FROM "SchoolMenuDays" WHERE "schoolId" = a), '1');
+
   -- 4. What a text is.
   FOREACH bad IN ARRAY ARRAY['', ' ', chr(10), repeat('a', 1001), repeat('a' || chr(10), 12) || 'a', 'a' || chr(9) || 'b', 'a' || chr(13) || chr(10) || 'b'] LOOP
     PERFORM pg_temp.ut_expect(format('780o no menu: %L', left(bad, 20)),

@@ -22,7 +22,7 @@ export interface SchoolMenuSaved {
   changed: string[];
 }
 
-/** A day older than this is removed at the school's next save. */
+/** A day older than this is removed at the school's next save, and a save that names one is refused. */
 export const MENU_KEPT_DAYS = 400;
 
 const DAY_MS = 86_400_000;
@@ -58,6 +58,10 @@ export class SchoolMenuService {
     const schoolId = requireSchoolId(user);
     const days = dto.days.map((day) => ({ ...day, at: parseDateString(day.date) }));
     const oldest = new Date(todayInZone('Europe/Stockholm').getTime() - MENU_KEPT_DAYS * DAY_MS);
+    // Written now it would be removed at the next save: refused instead, before anything is read or removed.
+    if (days.some((day) => day.at < oldest)) {
+      throw new BadRequestException({ message: `date must be at most ${MENU_KEPT_DAYS} days back.`, code: RANGE_TOO_LONG, params: { max: MENU_KEPT_DAYS } });
+    }
     return this.prisma.withRls(user, async (tx) => {
       // One save of a school's menu at a time, so that nothing is written between the read below and the writes.
       await tx.$executeRaw(Prisma.sql`SELECT pg_advisory_xact_lock(hashtextextended(${`SchoolMenu:${schoolId}`}, 0))`);

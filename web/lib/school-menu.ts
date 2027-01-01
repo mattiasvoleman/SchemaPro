@@ -29,6 +29,8 @@ export const MENU_TEXT_MAX = 1000;
 export const MENU_LINES_MAX = 12;
 export const MENU_SAVE_DAYS_MAX = 60;
 export const MENU_READ_DAYS_MAX = 42;
+/** A day older than this is removed at the school's next save, and cannot be written. */
+export const MENU_KEPT_DAYS = 400;
 
 const READABLE = /[\p{L}\p{N}\p{P}\p{S}]/u;
 

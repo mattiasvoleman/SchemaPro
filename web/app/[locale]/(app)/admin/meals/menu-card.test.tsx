@@ -41,13 +41,15 @@ const stored = new Map<string, string>();
 
 function renderCard(locale: "sv" | "en" = "sv") {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: false } } });
-  return render(
+  render(
     <NextIntlClientProvider locale={locale} messages={locale === "sv" ? sv : en} timeZone="Europe/Stockholm">
       <QueryClientProvider client={client}>
         <MenuCard />
+        <a href="/admin/people">Personal</a>
       </QueryClientProvider>
     </NextIntlClientProvider>,
   );
+  return { client };
 }
 
 const box = (name: string) => screen.findByRole("textbox", { name });
@@ -129,6 +131,25 @@ describe("the week's fields", () => {
     api.put.mockResolvedValueOnce({ changed: ["2027-01-11"] });
     await user.click(save());
     expect(await screen.findByText("Din text gäller nu för måndag 11 januari.")).toBeInTheDocument();
+  });
+
+  it("does not call what was typed while a save was on its way somebody else's change", async () => {
+    const user = userEvent.setup();
+    renderCard();
+    const monday = await box("Måndag 11 januari");
+    await user.type(monday, "Fisk");
+    let release: () => void = () => {};
+    api.put.mockImplementationOnce(() => {
+      stored.set("2027-01-11", "Fisk");
+      return new Promise((resolve) => (release = () => resolve({ changed: [] })));
+    });
+    await user.click(save());
+    await user.type(monday, " och ris");
+    await act(async () => release());
+    await waitFor(() => expect(toast.success).toHaveBeenCalled());
+    await user.click(save());
+    await waitFor(() => expect(api.put).toHaveBeenCalledTimes(2));
+    expect(sent().days).toEqual([{ date: "2027-01-11", text: "Fisk och ris", previous: "Fisk" }]);
   });
 
   it("does not send a text the gateway would refuse", async () => {
@@ -297,5 +318,133 @@ describe("where focus goes", () => {
     expect(button("Nästa vecka")).toHaveAttribute("aria-disabled", "true");
     expect(button("Nästa vecka")).toHaveFocus();
     expect(screen.getByText("Vecka 3 · 18 januari–22 januari")).toBeInTheDocument();
+  });
+});
+
+describe("what a pasted day says about itself", () => {
+  const row = (day: string) => screen.getByRole("checkbox", { name: `Spara ${day}` }).closest("li")!;
+
+  it("is read out with its field and its box", async () => {
+    stored.set("2027-01-11", "Gammal rätt");
+    renderCard();
+    await paste("Måndag: Fisk\nTisdag 14/1: Soppa");
+    const monday = await box("Måndag 11 januari");
+    expect(monday).toHaveAccessibleDescription("Ersätter befintlig text");
+    expect(screen.getByRole("checkbox", { name: "Spara måndag 11 januari" })).toHaveAccessibleDescription("Ersätter befintlig text");
+    const conflict = "Det står tisdag, men 14 januari är en torsdag.";
+    expect(screen.getByRole("textbox", { name: "Torsdag 14 januari" })).toHaveAccessibleDescription(conflict);
+    expect(screen.getByRole("checkbox", { name: "Spara torsdag 14 januari" })).toHaveAccessibleDescription(conflict);
+  });
+
+  it("says that an emptied ticked day is removed, not replaced", async () => {
+    stored.set("2027-01-11", "Gammal rätt");
+    renderCard();
+    const user = await paste("Måndag: Fisk");
+    await user.clear(await box("Måndag 11 januari"));
+    expect(within(row("måndag 11 januari")).getByText("Dagen tas bort")).toBeInTheDocument();
+    expect(screen.queryByText("Ersätter befintlig text")).not.toBeInTheDocument();
+    await user.click(screen.getByRole("checkbox", { name: "Spara måndag 11 januari" }));
+    // Unticked it is neither.
+    expect(screen.queryByText("Dagen tas bort")).not.toBeInTheDocument();
+    await user.click(screen.getByRole("checkbox", { name: "Spara måndag 11 januari" }));
+    await user.click(save());
+    await waitFor(() => expect(api.put).toHaveBeenCalledTimes(1));
+    expect(sent().days).toEqual([{ date: "2027-01-11", text: null, previous: "Gammal rätt" }]);
+  });
+
+  it("leaves a day with no lines unticked, so that a heading alone removes nothing", async () => {
+    stored.set("2027-01-11", "Gammal rätt");
+    renderCard();
+    await paste("Måndag\nTisdag: Soppa");
+    expect(await screen.findByRole("checkbox", { name: "Spara måndag 11 januari" })).not.toBeChecked();
+    expect(screen.getByRole("checkbox", { name: "Spara tisdag 12 januari" })).toBeChecked();
+  });
+
+  it("counts a weekend as no school, and a lov for some årskurser as school", async () => {
+    school.breaks = [{ startDate: "2027-01-12", endDate: "2027-01-12", minGradeLevel: 7, maxGradeLevel: 9 }];
+    renderCard();
+    await paste("Tisdag: Soppa\nLördag: Gröt");
+    expect(await screen.findByRole("checkbox", { name: "Spara tisdag 12 januari" })).toBeChecked();
+    expect(screen.getByRole("checkbox", { name: "Spara lördag 16 januari" })).not.toBeChecked();
+    expect(within(row("lördag 16 januari")).getByText("Ingen skola")).toBeInTheDocument();
+  });
+
+  it("does not let a day older than the school keeps be ticked", async () => {
+    renderCard();
+    await paste("2025-01-13: Gammal soppa\n2027-01-11: Fisk");
+    const old = await screen.findByRole("checkbox", { name: "Spara måndag 13 januari" });
+    expect(old).not.toBeChecked();
+    expect(old).toBeDisabled();
+    expect(old).toHaveAccessibleDescription("Äldre än 400 dagar, så den sparas inte");
+    expect(screen.getByRole("checkbox", { name: "Spara måndag 11 januari" })).toBeChecked();
+  });
+
+  it("sends at most 60 days at a time", async () => {
+    const dates = Array.from({ length: 90 }, (_, i) => new Date(Date.UTC(2027, 0, 11 + i)))
+      .filter((date) => date.getUTCDay() % 6 !== 0)
+      .slice(0, 61)
+      .map((date) => date.toISOString().slice(0, 10));
+    renderCard();
+    await paste(dates.map((date) => `${date}: Soppa`).join("\n"));
+    expect(await screen.findByText("Högst 60 dagar kan sparas på en gång.")).toBeInTheDocument();
+    blocked();
+  });
+});
+
+describe("what is typed", () => {
+  it("is sent with what the day held when the typing began", async () => {
+    const user = userEvent.setup();
+    const { client } = renderCard();
+    await user.type(await box("Måndag 11 januari"), "Fi");
+    stored.set("2027-01-11", "Annans soppa");
+    await act(async () => client.invalidateQueries());
+    await user.type(await box("Måndag 11 januari"), "sk");
+    await user.click(save());
+    await waitFor(() => expect(api.put).toHaveBeenCalledTimes(1));
+    expect(sent().days).toEqual([{ date: "2027-01-11", text: "Fisk", previous: null }]);
+  });
+
+  it("is asked about before a link leaves the page, until it is saved", async () => {
+    const asked = vi.spyOn(window, "confirm").mockReturnValue(false);
+    const user = userEvent.setup();
+    renderCard();
+    const link = screen.getByRole("link", { name: "Personal" });
+    await box("Måndag 11 januari");
+    expect(fireEvent.click(link)).toBe(true);
+    expect(asked).not.toHaveBeenCalled();
+
+    await user.type(await box("Måndag 11 januari"), "Fisk");
+    expect(fireEvent.click(link)).toBe(false);
+    expect(asked).toHaveBeenCalledWith("Det du har skrivit är inte sparat. Lämna sidan ändå?");
+
+    stored.set("2027-01-11", "Fisk");
+    await user.click(save());
+    await waitFor(() => blocked());
+    asked.mockClear();
+    expect(fireEvent.click(link)).toBe(true);
+    expect(asked).not.toHaveBeenCalled();
+    asked.mockRestore();
+  });
+
+  it("is asked about while a pasted text waits", async () => {
+    const asked = vi.spyOn(window, "confirm").mockReturnValue(false);
+    renderCard();
+    await paste("Måndag: Fisk");
+    await screen.findByRole("checkbox", { name: "Spara måndag 11 januari" });
+    expect(fireEvent.click(screen.getByRole("link", { name: "Personal" }))).toBe(false);
+    asked.mockRestore();
+  });
+
+  it("turns no further back than the school keeps", async () => {
+    // 400 days before Friday 8 January 2027 is Thursday 4 December 2025: week 50, of 8 December, is the first whole one.
+    const user = userEvent.setup();
+    renderCard();
+    await box("Måndag 11 januari");
+    const back = button("Föregående vecka");
+    for (let week = 0; week < 70 && back.getAttribute("aria-disabled") !== "true"; week += 1) fireEvent.click(back);
+    expect(screen.getByText("Vecka 50 · 8 december–12 december")).toBeInTheDocument();
+    expect(back).toHaveAttribute("aria-disabled", "true");
+    await user.click(back);
+    expect(screen.getByText("Vecka 50 · 8 december–12 december")).toBeInTheDocument();
   });
 });
