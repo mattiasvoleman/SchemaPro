@@ -10581,7 +10581,7 @@
     "logSaved": "Ämne och läxa sparade",
     "logRemoved": "Ämne och läxa borttagna",
     "logEmpty": "Inget ämne eller läxa är skrivet för lektionen.",
-    "notAMessage": "Eleverna och vårdnadshavarna kan inte svara här, och ingen får någon notis om det du skriver. Frågor och meddelanden går via skolans lärplattform.",
+    "notAMessage": "Eleverna och vårdnadshavarna kan inte svara här, och får ingen notis om vad du skriver. Har skolan slagit på den dagliga sammanfattningen kan den säga att något i Kommande har ändrats, till exempel när en läxa får ett datum. Frågor och meddelanden går via skolans lärplattform.",
     "logStale": "Någon annan har ändrat ämne och läxa sedan du öppnade sidan",
     "noteStale": "Någon annan har ändrat notisen sedan du öppnade sidan",
     "staleHint": "Läs in den senaste versionen innan du sparar, så att inget skrivs över.",

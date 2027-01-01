@@ -798,7 +798,7 @@ export const en: Messages = {
     empty: 'No topic or homework is written for the lesson.',
     writtenBy: 'Written by {name}, {when}',
     writtenAt: 'Written {when}',
-    notAMessage: 'Pupils and guardians cannot reply here, and nobody is notified of what you write.',
+    notAMessage: 'Pupils and guardians cannot reply here, and get no notification of what you write. If the school has turned on the daily summary, it may say that something in Coming up has changed, for example when homework gets a date.',
     offline: 'Not saved, no connection. The text is still here.',
     notSaved: 'Not saved. The text is still here, try again.',
     unknown: 'We do not know whether it was saved. The text is still here, try again.',

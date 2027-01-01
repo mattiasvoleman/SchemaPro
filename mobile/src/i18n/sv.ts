@@ -802,7 +802,7 @@ export const sv = {
     empty: 'Inget ämne eller läxa är skrivet för lektionen.',
     writtenBy: 'Skrivet av {name}, {when}',
     writtenAt: 'Skrivet {when}',
-    notAMessage: 'Eleverna och vårdnadshavarna kan inte svara här, och ingen får någon notis om det du skriver.',
+    notAMessage: 'Eleverna och vårdnadshavarna kan inte svara här, och får ingen notis om vad du skriver. Har skolan slagit på den dagliga sammanfattningen kan den säga att något i Kommande har ändrats, till exempel när en läxa får ett datum.',
     offline: 'Inte sparat, ingen uppkoppling. Texten står kvar.',
     notSaved: 'Inte sparat. Texten står kvar, försök igen.',
     unknown: 'Vi vet inte om det sparades. Texten står kvar, försök igen.',
