@@ -244,6 +244,35 @@ describe("the guardian's leave requests", () => {
     expect(state.refetchLeaves).toHaveBeenCalledTimes(1);
   });
 
+  const sendOne = async () => {
+    const user = userEvent.setup();
+    render(<GuardianPage />);
+    await user.type(screen.getByRole("textbox", { name: "guardian.reason" }), "Familjeresa");
+    await user.click(screen.getByRole("button", { name: /guardian.leaveSubmit/ }));
+  };
+
+  it.each([
+    ["the list does not have it", { data: [], isError: false }, "guardian.leaveNotListed"],
+    ["the list cannot be read either", { data: [], isError: true }, "guardian.leaveNoAnswer"],
+  ])("says one thing and no more where %s", async (_what, read, said) => {
+    state.requestLeave.mockRejectedValue(new ApiError(0, "Failed to fetch", "CLIENT_NETWORK_FAILURE"));
+    state.refetchLeaves.mockResolvedValue(read);
+    await sendOne();
+    await waitFor(() => expect(toast.error).toHaveBeenCalledWith(said));
+    expect(toast.error).toHaveBeenCalledTimes(1);
+    expect(screen.getByRole("textbox", { name: "guardian.reason" })).toHaveValue("Familjeresa");
+  });
+
+  it("keeps the button busy until the list has been read", async () => {
+    let answer!: (read: { data: unknown[]; isError: boolean }) => void;
+    state.requestLeave.mockRejectedValue(new ApiError(0, "Failed to fetch", "CLIENT_NETWORK_FAILURE"));
+    state.refetchLeaves.mockReturnValue(new Promise((resolve) => (answer = resolve)));
+    await sendOne();
+    expect(await screen.findByRole("button", { name: /guardian.sending/ })).toBeDisabled();
+    answer({ data: [], isError: false });
+    await waitFor(() => expect(screen.getByRole("button", { name: /guardian.leaveSubmit/ })).toBeEnabled());
+  });
+
   it("offers no last day before the first, or more than a year after it", () => {
     render(<GuardianPage />);
     const start = (document.getElementById("leave-start") as HTMLInputElement).value;

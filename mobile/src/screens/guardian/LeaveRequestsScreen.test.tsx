@@ -652,6 +652,20 @@ describe('a filing that got no answer', () => {
     expect(pressable(tree, SUBMIT).props.disabled).toBe(false);
   });
 
+  it('is busy after a sent request too, until the list that has it is read', async () => {
+    const held = deferred<LeaveRequestRow[]>();
+    jest.mocked(requestLeave).mockResolvedValue({ id: 'new', studentId: 'c1', status: 'PENDING' });
+    tree = await render();
+    await type(tree, REASON, 'Familjeresa');
+    const button = pressable(tree, SUBMIT);
+    jest.mocked(fetchLeaveRequests).mockReturnValue(held.promise);
+    await press(button);
+    expect(button.props.disabled).toBe(true);
+    await act(async () => held.resolve([sentRow()]));
+    await settle();
+    expect(pressable(tree, SUBMIT).props.disabled).toBe(false);
+  });
+
   it('is not busy for ever where the list never comes', async () => {
     jest.mocked(requestLeave).mockRejectedValue(new TypeError('Network request failed'));
     tree = await render();
