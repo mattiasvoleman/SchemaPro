@@ -545,8 +545,8 @@ export default function GuardianPage() {
           </div>
         ) : null}
 
-        {/* The report form's link lands here, clear of the sticky header: the page's scroll padding (globals.css) sees to it. */}
-        <SectionCard id="leave-request" title={t("leaveTitle")} description={t("leaveBody")}>
+        {/* The report form's link lands here: clear of the sticky header. */}
+        <SectionCard id="leave-request" className="scroll-mt-20" title={t("leaveTitle")} description={t("leaveBody")}>
           {ofAgeNames.length > 0 ? (
             <p className="mb-4 text-sm text-muted-foreground">{t("leaveChildrenOfAge", { count: ofAgeNames.length, names: ofAgeNames.join(", ") })}</p>
           ) : null}

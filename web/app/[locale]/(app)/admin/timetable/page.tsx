@@ -1796,7 +1796,7 @@ export default function TimetablePage() {
         {besideSaid}
       </p>
       <div className={cn(besideLesson && "space-y-4 2xl:grid 2xl:grid-cols-[minmax(0,3fr)_minmax(0,2fr)] 2xl:items-start 2xl:gap-4 2xl:space-y-0")}>
-      <div ref={boardRef} className="min-w-0 space-y-4">
+      <div ref={boardRef} className="min-w-0 scroll-mt-20 space-y-4">
       {isLoading || yearPending ? (
         <div aria-busy="true">
           <Skeleton className="h-96 w-full" />

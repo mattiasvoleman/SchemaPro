@@ -134,13 +134,14 @@
    * of the window, Shift+Tab up a long page or a link to a section, ends under it and is hidden whole (WCAG 2.4.11 Focus Not Obscured).
    * :has() keeps the offset off the pages that have no such header.
    */
-  html:has(header.top-row) {
-    scroll-padding-top: 5rem;
+  /* On the controls and not on html: a scroll padding there also moved the page when focus went to a control in the header or the footer itself. */
+  html:has(header.top-row) main,
+  html:has(header.top-row) main :is(a, button, input, select, textarea, summary, [tabindex], [id]):not([data-pinned-footer] *) {
+    scroll-margin-top: 5rem;
   }
 
-  /* The same at the bottom, where a row of buttons is held (data-pinned-footer): the attendance save, the bar for ticked rows. */
-  html:has([data-pinned-footer]) {
-    scroll-padding-bottom: 8rem;
+  html:has([data-pinned-footer]) main :is(a, button, input, select, textarea, summary, [tabindex]):not([data-pinned-footer] *) {
+    scroll-margin-bottom: 8rem;
   }
 }
 
