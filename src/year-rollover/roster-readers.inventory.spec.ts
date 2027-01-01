@@ -456,6 +456,12 @@ describe('the roster-reader inventory', () => {
       // running year, so a year two steps ahead answering R6's 409 there is
       // the same answer the old vikarie PATCH gives.
       //
+      // Vikarie till markerade lektioner (CoverController.substitutePreview and
+      // .substitute) makes that same SUBSTITUTE decision for each ticked row,
+      // the preview without writing it, so both ask behörighet through
+      // assignInTransaction and answer the same 409. The preview gives each row
+      // its own refusal, but not this one, which is the year's.
+      //
       // Vikariefrågan's yes (CoverRequestsTeacherController.accept) is that
       // same SUBSTITUTE decision, placed as the administrator who asked, so it
       // asks behörighet through assignInTransaction and answers the same 409.
@@ -603,6 +609,8 @@ describe('the roster-reader inventory', () => {
         'CoverController.candidates',
         'CoverController.decide',
         'CoverController.proposal',
+        'CoverController.substitute',
+        'CoverController.substitutePreview',
         'CoverRequestsTeacherController.accept',
         'FirstScheduleController.continueRun',
         'FirstScheduleController.start',

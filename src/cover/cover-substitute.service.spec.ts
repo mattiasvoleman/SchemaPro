@@ -4,6 +4,7 @@ import { CalendarLessonsService } from '../calendar/calendar-lessons.service';
 import type { PrismaService } from '../database/prisma.service';
 import type { NotificationsService } from '../notifications/notifications.service';
 import type { RealtimeService } from '../realtime/realtime.service';
+import { notActivated } from '../year-rollover/projected-rosters';
 import { readPersonDays, type DayRead } from './cover-context';
 import type { PersonDay } from './cover-rules';
 import { COVER_NEW_WARNING, CoverSubstituteService } from './cover-substitute.service';
@@ -216,6 +217,11 @@ describe('CoverSubstituteService', () => {
     // A preview writes nothing at all.
     expect(written()).toEqual({ teachers: [], decisions: [] });
     expect(recordedReads(tx).map((read) => [read.kind, read.ids])).toEqual([['EMPLOYMENT', [S]]]);
+  });
+
+  it('answers with the year’s refusal when its class lists cannot be counted yet, and does not call it each row’s (R6)', async () => {
+    jest.spyOn(cover, 'decideInTransaction').mockRejectedValue(notActivated('2028/29', '2027/28'));
+    await expect(preview({ substituteId: S })).rejects.toMatchObject({ response: { code: 'ROLLOVER_NOT_ACTIVATED' } });
   });
 
   it('judges a row by the ticks as the person sets them: a lesson not taken frees its time, a warned one ticked counts for the next', async () => {

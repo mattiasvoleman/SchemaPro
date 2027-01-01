@@ -8,6 +8,7 @@ import { requireSchoolId } from '../common/utils/request-context';
 import { PrismaService } from '../database/prisma.service';
 import { enterGrundschemaWrite } from '../publication/publish-mode';
 import type { StaffingWarning } from '../staffing/staffing-checks';
+import { ROLLOVER_NOT_ACTIVATED } from '../year-rollover/projected-rosters';
 import type { CoverStatus } from './cover-board';
 import { isoWeekOf, readCounter, readPersonDays, schoolTimezone, type CounterRow, type DayRead } from './cover-context';
 import { lockAbsent, lockCoverDay, lockLessonsTogether, lockTeachersTogether } from './cover-decisions';
@@ -322,8 +323,8 @@ export class CoverSubstituteService {
           );
           return { warnings: effects.warnings, refusal: null };
         } catch (error) {
-          // Every refusal is thrown before the store is written.
-          if (!(error instanceof HttpException)) throw error;
+          // Every refusal is thrown before the store is written. The year's own (R6: its class lists cannot be counted yet) is no row's, and answers the request.
+          if (!(error instanceof HttpException) || refusalOf(error).code === ROLLOVER_NOT_ACTIVATED) throw error;
           return { warnings: [], refusal: refusalOf(error) };
         }
       };
