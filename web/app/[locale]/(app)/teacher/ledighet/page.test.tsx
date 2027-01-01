@@ -40,7 +40,7 @@ vi.mock("@/components/profile-context", () => ({
   useProfile: () => ({ profile: { id: "t-anna", role: who.role, firstName: "Anna", lastName: "Mentor" }, school: null }),
 }));
 vi.mock("@/lib/retention-queries", () => ({ usePurgedBefore: () => ({ of: () => null }) }));
-vi.mock("sonner", () => ({ toast: { success: vi.fn(), error: vi.fn() } }));
+vi.mock("sonner", () => ({ toast: { success: vi.fn(), error: vi.fn(), warning: vi.fn() } }));
 
 const DELEGATION = { mentorMaxSchoolDays: 3, reference: null, decidedAt: "2026-08-10T08:00:00.000Z", decidedBy: "Rut Rektor" };
 const REQUEST = {
@@ -281,6 +281,35 @@ describe("Ledighet, the mentor's inbox", () => {
     const dialog = await screen.findByRole("dialog");
     expect(dialog).toHaveTextContent("Ingen får besked om beslutet i Rastra.");
     expect(dialog).not.toHaveTextContent("Familjen får beskedet");
+  });
+
+  it("names the pupil as the one to tell where the pupil is of age", async () => {
+    state.inbox = {
+      data: [{ ...REQUEST, decisionNoticeReachesNobody: true, decisionNoticePupilOfAge: true }],
+      isLoading: false,
+      isError: false,
+    };
+    const user = userEvent.setup();
+    renderPage();
+    const told = "Ingen får besked om beslutet i Rastra. Meddela eleven.";
+    expect(screen.getByRole("button", { name: /^Bevilja Ella Elev/ })).toHaveAccessibleDescription(told);
+    await user.click(screen.getByRole("button", { name: /^Avslå Ella Elev/ }));
+    expect(await screen.findByRole("dialog")).toHaveTextContent(`${told} Ett beslut kan inte ändras efteråt.`);
+  });
+
+  it.each([
+    [false, false, null],
+    [true, false, "Ingen får besked om beslutet i Rastra. Meddela hemmet."],
+    [true, true, "Ingen får besked om beslutet i Rastra. Meddela eleven."],
+  ])("says with the decision when nobody was told (%s, of age %s)", async (nobody, ofAge, said) => {
+    vi.mocked(toast.warning).mockClear();
+    decide.mockResolvedValue({ absenceDays: 1, decisionNoticeReachesNobody: nobody, decisionNoticePupilOfAge: ofAge });
+    const user = userEvent.setup();
+    renderPage();
+    await user.click(screen.getByRole("button", { name: /^Bevilja Ella Elev/ }));
+    await waitFor(() => expect(toast.success).toHaveBeenCalled());
+    if (said === null) expect(toast.warning).not.toHaveBeenCalled();
+    else expect(toast.warning).toHaveBeenCalledWith(said, { duration: 20_000 });
   });
 
   it("approves with the note, and says how many absence days it wrote", async () => {

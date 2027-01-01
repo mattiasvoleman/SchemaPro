@@ -74514,8 +74514,11 @@ ROLLBACK;
 --
 -- In the matrix school, as the API's role, through the policies:
 --   * a guardian who applied is told while the link stands and the account is on, and nobody once either has gone;
---   * an administrator is told of a request they registered, and a pupil of age of their own and of a guardian's,
---     and nobody once the pupil's account is off;
+--   * an administrator is told of a request they registered, and a pupil of age of their own and of a guardian's (also
+--     one whose guardian has since changed role), and nobody once the pupil's account is off;
+--   * when nobody is told, the staff are told whether the pupil is of age, and nothing otherwise;
+--   * a waiting mail or push of the decision to a guardian whose link has gone is not sent; the pupil's and the
+--     administrator's go;
 --   * a guardian's no to consent writes its notice to the same person or to nobody;
 --   * the helper that asks about the applicant is its owner's alone.
 -- ---------------------------------------------------------------------------
@@ -74547,8 +74550,11 @@ DECLARE
   fn constant text := 'app.leave_requester_is_told(uuid, uuid, uuid)';
   s uuid;
   admin_id uuid;
-  kept jsonb; gone jsonb; off_g jsonb; other jsonb; child jsonb; grown jsonb;
-  r_kept uuid; r_gone uuid; r_off uuid; r_admin uuid; r_grown uuid; r_own uuid;
+  kept jsonb; gone jsonb; off_g jsonb; other jsonb; child jsonb; grown jsonb; sibling jsonb;
+  r_kept uuid; r_gone uuid; r_off uuid; r_admin uuid; r_grown uuid; r_own uuid; r_grown_admin uuid;
+  n_gone uuid := gen_random_uuid(); n_refused uuid := gen_random_uuid(); n_kept uuid := gen_random_uuid();
+  n_admin uuid := gen_random_uuid(); n_grown uuid := gen_random_uuid();
+  of_age constant text := 'SELECT coalesce(app.leave_untold_pupil_of_age(%L)::text, %L)';
 BEGIN
   PERFORM pg_temp.vo_as(full_admin);
   s := app.current_school_id();
@@ -74559,10 +74565,11 @@ BEGIN
   other := pg_temp.e740_user(s, 'other', 'GUARDIAN');
   child := pg_temp.e740_user(s, 'child', 'STUDENT');
   grown := pg_temp.e740_user(s, 'grown', 'STUDENT');
+  sibling := pg_temp.e740_user(s, 'sibling', 'STUDENT');
   INSERT INTO "GuardianStudents" ("schoolId", "guardianId", "studentId")
   VALUES (s, (kept ->> 'id')::uuid, (child ->> 'id')::uuid), (s, (gone ->> 'id')::uuid, (child ->> 'id')::uuid),
          (s, (off_g ->> 'id')::uuid, (child ->> 'id')::uuid), (s, (other ->> 'id')::uuid, (child ->> 'id')::uuid),
-         (s, (gone ->> 'id')::uuid, (grown ->> 'id')::uuid);
+         (s, (gone ->> 'id')::uuid, (grown ->> 'id')::uuid), (s, (gone ->> 'id')::uuid, (sibling ->> 'id')::uuid);
   -- Every guardian with custody is asked, so that a no has a request to end.
   INSERT INTO "LeavePolicies" ("schoolId", "requireAllGuardians") VALUES (s, true)
   ON CONFLICT ("schoolId") DO UPDATE SET "requireAllGuardians" = true;
@@ -74583,6 +74590,8 @@ BEGIN
   INSERT INTO "LeaveRequests" ("schoolId", "studentId", "requestedById", "startDate", "endDate", reason)
   VALUES (s, (child ->> 'id')::uuid, admin_id, current_date + 42, current_date + 42, 'e740 administrator') RETURNING id INTO r_admin;
   INSERT INTO "PupilAdultDates" ("userId", "schoolId", "adultFrom") VALUES ((grown ->> 'id')::uuid, s, DATE '2020-01-01');
+  INSERT INTO "LeaveRequests" ("schoolId", "studentId", "requestedById", "startDate", "endDate", reason)
+  VALUES (s, (grown ->> 'id')::uuid, admin_id, current_date + 48, current_date + 48, 'e740 grown administrator') RETURNING id INTO r_grown_admin;
   PERFORM pg_temp.vo_as(grown ->> 'sub');
   INSERT INTO "LeaveRequests" ("schoolId", "studentId", "requestedById", "startDate", "endDate", reason)
   VALUES (s, (grown ->> 'id')::uuid, (grown ->> 'id')::uuid, current_date + 45, current_date + 45, 'e740 own') RETURNING id INTO r_own;
@@ -74592,15 +74601,48 @@ BEGIN
     pg_temp.e740_told(ARRAY[r_kept, r_gone, r_off, r_admin]), 'kept / gone / off / the administrator');
   PERFORM pg_temp.vo_expect('740 a pupil of age is told a guardian''s request and their own',
     pg_temp.e740_told(ARRAY[r_grown, r_own]), 'grown / grown');
+  PERFORM pg_temp.vo_expect('740 an administrator is told of the one they registered for a pupil of age',
+    pg_temp.e740_told(ARRAY[r_grown_admin]), 'the administrator');
+  PERFORM pg_temp.vo_as(kept ->> 'sub');
+  PERFORM pg_temp.vo_expect('740 a guardian asks the database nothing',
+    pg_temp.vo_val(format('SELECT coalesce(app.leave_decision_recipient(%L)::text, %L)', r_kept, 'nobody')), 'nobody');
+  PERFORM pg_temp.vo_as('00000000-0000-4000-8000-000000000006');
+  PERFORM pg_temp.vo_expect('740 nor does an administrator of another school',
+    pg_temp.vo_val(format('SELECT coalesce(app.leave_decision_recipient(%L)::text, %L)', r_kept, 'nobody')), 'nobody');
+  PERFORM pg_temp.vo_as(full_admin);
+
+  PERFORM pg_temp.vo_expect('740 the guardian who applied for the pupil of age becomes a teacher, the link kept',
+    pg_temp.vo_did(format('UPDATE "Users" SET role = %L WHERE id = %L', 'TEACHER', gone ->> 'id')), '1');
+  PERFORM pg_temp.vo_expect('740 ... and the pupil is told, not they', pg_temp.e740_told(ARRAY[r_grown]), 'grown');
+  PERFORM pg_temp.vo_expect('740 ... a guardian again',
+    pg_temp.vo_did(format('UPDATE "Users" SET role = %L WHERE id = %L', 'GUARDIAN', gone ->> 'id')), '1');
 
   PERFORM pg_temp.vo_expect('740 the links of one guardian are removed',
-    pg_temp.vo_did(format('DELETE FROM "GuardianStudents" WHERE "guardianId" = %L', gone ->> 'id')), '2');
+    pg_temp.vo_did(format('DELETE FROM "GuardianStudents" WHERE "guardianId" = %L AND "studentId" <> %L', gone ->> 'id', sibling ->> 'id')), '2');
   PERFORM pg_temp.vo_expect('740 another''s account is deactivated',
     pg_temp.vo_did(format('UPDATE "Users" SET "isActive" = false WHERE id = %L', off_g ->> 'id')), '1');
   PERFORM pg_temp.vo_expect('740 not once the link is gone or the account is off',
     pg_temp.e740_told(ARRAY[r_kept, r_gone, r_off, r_admin]), 'kept / nobody / nobody / the administrator');
   PERFORM pg_temp.vo_expect('740 ... and a pupil of age is told as before',
     pg_temp.e740_told(ARRAY[r_grown, r_own]), 'grown / grown');
+  PERFORM pg_temp.vo_expect('740 nobody is told of the removed guardian''s request: the pupil is not of age',
+    pg_temp.vo_val(format(of_age, r_gone, 'told')), 'false');
+  PERFORM pg_temp.vo_expect('740 ... and of a request somebody is told of, no age is said',
+    pg_temp.vo_val(format(of_age, r_grown, 'told')), 'told');
+
+  -- The queue. Notices written while the links stood, asked about by the send job, which has no login.
+  INSERT INTO "Notifications" (id, "schoolId", "userId", type, meta) VALUES
+    (n_gone, s, (gone ->> 'id')::uuid, 'LEAVE_DECIDED', jsonb_build_object('leaveRequestId', r_gone)),
+    (n_refused, s, (gone ->> 'id')::uuid, 'LEAVE_CONSENT_REFUSED', jsonb_build_object('leaveRequestId', r_gone)),
+    (n_kept, s, (kept ->> 'id')::uuid, 'LEAVE_DECIDED', jsonb_build_object('leaveRequestId', r_kept)),
+    (n_admin, s, admin_id, 'LEAVE_DECIDED', jsonb_build_object('leaveRequestId', r_admin)),
+    (n_grown, s, (grown ->> 'id')::uuid, 'LEAVE_DECIDED', jsonb_build_object('leaveRequestId', r_grown));
+  PERFORM set_config('request.jwt.claims', '', true);
+  PERFORM set_config('request.jwt.claim.sub', '', true);
+  PERFORM pg_temp.vo_expect('740 the decision and the declined consent are not sent to a guardian whose link is gone; the others are',
+    (SELECT concat_ws(' ', count(*), bool_and(h.notification_id IN (n_gone, n_refused)))
+       FROM app.outbound_hidden_leave_notices(s, ARRAY[n_gone, n_refused, n_kept, n_admin, n_grown]) h), '2 t');
+  PERFORM pg_temp.vo_as(full_admin);
 
   -- A guardian's no ends each request; the notice of it goes to the applicant who may be told, and to nobody else.
   PERFORM pg_temp.vo_as(other ->> 'sub');
@@ -74617,6 +74659,10 @@ BEGIN
   PERFORM pg_temp.vo_expect('740 the pupil of age is deactivated',
     pg_temp.vo_did(format('UPDATE "Users" SET "isActive" = false WHERE id = %L', grown ->> 'id')), '1');
   PERFORM pg_temp.vo_expect('740 ... and then nobody is told of either request', pg_temp.e740_told(ARRAY[r_grown, r_own]), 'nobody / nobody');
+  PERFORM pg_temp.vo_expect('740 ... and the staff are told that the pupil is of age', pg_temp.vo_val(format(of_age, r_grown, 'told')), 'true');
+  PERFORM pg_temp.vo_as(kept ->> 'sub');
+  PERFORM pg_temp.vo_expect('740 which a guardian is not', pg_temp.vo_val(format(of_age, r_grown, 'told')), 'told');
+  PERFORM pg_temp.vo_as(full_admin);
 
   -- The catalogue.
   PERFORM pg_temp.vo_expect('740 the helper is its owner''s, with a fixed search_path, and nobody else runs it',
@@ -74626,6 +74672,13 @@ BEGIN
                       has_function_privilege('anon', oid, 'EXECUTE'))
        FROM pg_proc WHERE oid = fn::regprocedure),
     't t f f f');
+  PERFORM pg_temp.vo_expect('740 whether the pupil is of age is the API''s to ask, with a fixed search_path',
+    (SELECT concat_ws(' ', prosecdef, proconfig[1] LIKE 'search_path=%',
+                      has_function_privilege('app_authenticated', oid, 'EXECUTE'),
+                      has_function_privilege('authenticated', oid, 'EXECUTE'),
+                      has_function_privilege('anon', oid, 'EXECUTE'))
+       FROM pg_proc WHERE oid = 'app.leave_untold_pupil_of_age(uuid)'::regprocedure),
+    't t t f f');
 
   RAISE NOTICE 'ut 740: % checks', current_setting('vo.checks');
 END $$;

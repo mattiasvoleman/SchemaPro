@@ -434,6 +434,8 @@ describe('LeaveService', () => {
         { startDate: day('2027-02-22'), endDate: day('2027-02-26'), minGradeLevel: null, maxGradeLevel: null },
       ]);
       tx.studentEnrollment.findMany.mockResolvedValue([{ validFrom: day('2026-08-17'), validTo: null, gradeLevel: 8 }]);
+      // The database names somebody to tell, unless a test says otherwise.
+      tx.$queryRaw = jest.fn().mockResolvedValue([{ userId: GUARDIAN_ID }]);
     };
 
     const absenceDates = () =>
@@ -451,6 +453,8 @@ describe('LeaveService', () => {
 
       await service.decideLeaveRequest(REQUEST_ID, { status: 'REJECTED' }, testUser());
 
+      // The question is about the request being decided.
+      expect(rawCall(tx.$queryRaw as jest.Mock)).toEqual({ sql: expect.stringContaining('app.leave_decision_recipient('), values: [REQUEST_ID] });
       expect(notifications.notifyUsers).toHaveBeenCalledWith(tx, expect.objectContaining({ type: 'LEAVE_DECIDED', userIds: told }));
     });
 
@@ -465,6 +469,21 @@ describe('LeaveService', () => {
       expect(notifications.notifyUsers).toHaveBeenCalledWith(tx, expect.objectContaining({ type: 'LEAVE_DECIDED', userIds: [] }));
     });
 
+    it.each([
+      [{ userId: GUARDIAN_ID, ofAge: null }, false, false],
+      [{ userId: null, ofAge: false }, true, false],
+      [{ userId: null, ofAge: true }, true, true],
+    ])('answers the decision with whether anyone was told, and whom to tell otherwise (%j)', async (answered, nobody, ofAge) => {
+      arrangePending();
+      tx.$queryRaw = jest.fn().mockResolvedValue([answered]);
+
+      await expect(service.decideLeaveRequest(REQUEST_ID, { status: 'REJECTED' }, testUser())).resolves.toMatchObject({
+        decisionNoticeReachesNobody: nobody,
+        decisionNoticePupilOfAge: ofAge,
+      });
+      expect(rawCall(tx.$queryRaw as jest.Mock).sql).toContain('app.leave_untold_pupil_of_age(');
+    });
+
     it('records rektor’s approval as ADMIN, conditionally on the request still being pending', async () => {
       arrangePending();
 
@@ -473,6 +492,8 @@ describe('LeaveService', () => {
         status: 'APPROVED',
         decidedAs: 'ADMIN',
         absenceDays: 4,
+        decisionNoticeReachesNobody: false,
+        decisionNoticePupilOfAge: false,
       });
 
       expect(tx.leaveRequest.updateMany).toHaveBeenCalledWith({
@@ -632,6 +653,8 @@ describe('LeaveService', () => {
         status: 'APPROVED',
         decidedAs: 'MENTOR',
         absenceDays: 4,
+        decisionNoticeReachesNobody: false,
+        decisionNoticePupilOfAge: false,
       });
 
       expect(tx.leaveRequest.updateMany).toHaveBeenCalledWith({
@@ -658,6 +681,8 @@ describe('LeaveService', () => {
         status: 'REJECTED',
         decidedAs: 'ADMIN',
         absenceDays: 0,
+        decisionNoticeReachesNobody: false,
+        decisionNoticePupilOfAge: false,
       });
       expect(tx.absenceReport.createMany).not.toHaveBeenCalled();
       expect(tx.leaveRequest.updateMany).toHaveBeenCalledWith(
@@ -1074,6 +1099,7 @@ describe('LeaveService', () => {
         schoolDays: 2,
         decides: 'MENTOR',
         decisionNoticeReachesNobody: false,
+        decisionNoticePupilOfAge: false,
         mentors: [{ id: ANNA, name: 'Anna Mentor' }],
         decidingMentors: [{ id: ANNA, name: 'Anna Mentor' }],
         year: { name: '2026/27', startDate: '2026-08-17', endDate: '2027-06-11', approvedDays: 5, approvedRequests: 2, pendingRequests: 1 },
@@ -1258,6 +1284,24 @@ describe('LeaveService', () => {
       expect(askedWhom()).toEqual([{ sql: expect.stringContaining('IS NULL'), values: [[REQUEST_ID]] }]);
       // No name is looked up for nobody.
       expect((tx.user.findMany.mock.calls[0] as [{ where: { id: { in: unknown[] } } }])[0].where.id.in).not.toContain(null);
+    });
+
+    it('says of a request nobody is told of whether its pupil is of age', async () => {
+      tx.leaveRequest.findMany.mockResolvedValue([pending, { ...pending, id: OTHER_ID }]);
+      tx.$queryRaw = jest.fn().mockImplementation((strings: TemplateStringsArray) => {
+        const sql = strings.join('?');
+        if (sql.includes('app.leave_decision_recipient(')) return Promise.resolve([{ id: REQUEST_ID, ofAge: true }, { id: OTHER_ID, ofAge: false }]);
+        if (sql.includes('app.leave_consent_facts(')) return Promise.resolve([consentFact(REQUEST_ID), consentFact(OTHER_ID)]);
+        return Promise.resolve([fact(REQUEST_ID), fact(OTHER_ID)]);
+      });
+
+      const result = await service.listLeaveRequests({}, testUser({ schoolId: SCHOOL_ID }));
+
+      expect(result.map((row) => [row.decisionNoticeReachesNobody, row.decisionNoticePupilOfAge])).toEqual([
+        [true, true],
+        [true, false],
+      ]);
+      expect(askedWhom()[0]!.sql).toContain('app.leave_untold_pupil_of_age(');
     });
 
     it('asks nothing of the kind for a family, whatever the request names', async () => {

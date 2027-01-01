@@ -139,7 +139,7 @@ export function useLeaveRows(
       open,
       // Nobody decides a request that waits for a guardian's consent; the gateway answers 409 LEAVE_AWAITING_CONSENT.
       ...(open && consent?.state === "WAITING" ? { blocked: t("consentBlocked") } : {}),
-      ...(open && request.decisionNoticeReachesNobody ? { warning: t("nobodyTold") } : {}),
+      ...(open && request.decisionNoticeReachesNobody ? { warning: t(request.decisionNoticePupilOfAge ? "nobodyToldPupil" : "nobodyTold") } : {}),
       status: { label: tGuardian(`status${request.status}`), variant: LEAVE_STATUS_VARIANT[request.status] },
     };
   };
