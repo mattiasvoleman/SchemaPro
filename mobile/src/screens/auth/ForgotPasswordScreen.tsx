@@ -87,7 +87,8 @@ export function ForgotPasswordScreen(): React.JSX.Element {
       <KeyboardAvoidingView style={styles.keyboard} behavior={Platform.OS === 'ios' ? 'padding' : 'height'}>
         <ScrollView keyboardShouldPersistTaps="handled">
           <View style={styles.inner}>
-            <TouchableOpacity accessibilityRole="button" style={styles.back} onPress={() => router.navigate('/(auth)/login')}>
+            {/* Named without the arrow, which a screen reader would read out. */}
+            <TouchableOpacity accessibilityRole="button" accessibilityLabel={t('reset.back')} style={styles.back} onPress={() => router.dismissTo('/(auth)/login')}>
               <Text style={styles.backText}>{`‹ ${t('reset.back')}`}</Text>
             </TouchableOpacity>
             <Text style={styles.title} accessibilityRole="header">
@@ -104,13 +105,15 @@ export function ForgotPasswordScreen(): React.JSX.Element {
               editable={!sending}
               autoCapitalize="none"
               autoCorrect={false}
+              autoComplete="email"
               keyboardType="email-address"
               textContentType="emailAddress"
               returnKeyType="send"
               onSubmitEditing={() => void send()}
             />
-            {/* Always mounted, so a screen reader that follows live regions reads what appears in it. */}
-            <View accessibilityLiveRegion="polite">
+            {/* Always mounted, so a screen reader that follows live regions reads what appears in it. Not collapsable:
+                a View that only lays out is flattened away, and its live region with it. */}
+            <View accessibilityLiveRegion="polite" collapsable={false}>
               {said !== null ? (
                 <View style={[styles.note, { backgroundColor: colors.toneTint[said.tone], borderColor: colors[said.tone] }]} accessibilityRole="alert">
                   <Text style={[styles.noteText, { color: colors[said.tone] }]}>{said.text}</Text>

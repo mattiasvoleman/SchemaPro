@@ -192,6 +192,10 @@ export default ({ config, projectRoot }: ConfigContext): ExpoConfig => {
     if (!env.EXPO_PUBLIC_WEB_URL!.startsWith('https://')) {
       throw new Error(`EXPO_PUBLIC_WEB_URL must start with https:// in a ${variant} build.`);
     }
+    // The link is this address and /<language>/update-password: a path, a query or a space in it gives a link to nowhere.
+    if (!/^https:\/\/[^\s/?#]+\/*$/.test(env.EXPO_PUBLIC_WEB_URL!)) {
+      throw new Error(`EXPO_PUBLIC_WEB_URL must be the web's address alone, without a path, in a ${variant} build.`);
+    }
   }
 
   const rastraName = required(config.name, 'expo.name');

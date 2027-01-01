@@ -108,12 +108,12 @@ All in the Supabase dashboard:
 
    and the same with `type=recovery` in *Reset password*. `{{ .RedirectTo }}`
    is the address the invitation or the reset asked for: `/update-password` on
-   your web origin, with the language for a reset asked for on the web. It has
-   to be under the Redirect URLs of step 2, and the first administrator's
-   invitation needs `--web-url` (§7). Supabase's documentation does not say what
-   the variable holds when a call names no address, or one that is not allowed,
-   so do not invite from Supabase's dashboard with this template, and try both
-   mails after a change (§9).
+   your web origin, with the language for a reset asked for on the web or in the
+   apps. It has to be under the Redirect URLs of step 2, and the first
+   administrator's invitation needs `--web-url` (§7). Supabase's documentation
+   does not say what the variable holds when a call names no address, or one
+   that is not allowed, so do not invite from Supabase's dashboard with this
+   template, and try both mails after a change (§9).
 
    For real deliverability, configure custom SMTP (Authentication → SMTP):
    Supabase's built-in sender is rate-limited to a handful of emails per hour,

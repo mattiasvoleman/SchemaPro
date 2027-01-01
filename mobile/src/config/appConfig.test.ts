@@ -213,6 +213,18 @@ describe('app.config on the EAS builder', () => {
     expect(() => resolve({ ...builder, APP: 'rastra', APP_VARIANT: 'production', EXPO_PUBLIC_WEB_URL: 'http://app.example.test' })).toThrow(
       'EXPO_PUBLIC_WEB_URL must start with https:// in a production build',
     );
+    // Preview too, not only the build that reaches the store.
+    expect(() => resolve({ ...builder, APP: 'rastra', APP_VARIANT: 'preview', EXPO_PUBLIC_WEB_URL: 'http://app.example.test' })).toThrow(
+      'EXPO_PUBLIC_WEB_URL must start with https:// in a preview build',
+    );
+    for (const address of ['https://app.example.test/sv', 'https://app.example.test/sv/login', 'https://app.example.test?a=1', 'https://app.example.test ', 'https://']) {
+      expect(() => resolve({ ...builder, APP: 'rastra', APP_VARIANT: 'production', EXPO_PUBLIC_WEB_URL: address })).toThrow(
+        'EXPO_PUBLIC_WEB_URL must be the web',
+      );
+    }
+    for (const address of ['https://app.example.test/', 'https://app.example.test:8443']) {
+      expect(() => resolve({ ...builder, APP: 'rastra', APP_VARIANT: 'production', EXPO_PUBLIC_WEB_URL: address })).not.toThrow();
+    }
     expect(() => resolve({ ...builder, APP: 'vardnadshavare', APP_VARIANT: 'production', EXPO_PUBLIC_SUPABASE_URL: '' })).toThrow(
       'needs EXPO_PUBLIC_SUPABASE_URL in the EAS "production" environment',
     );

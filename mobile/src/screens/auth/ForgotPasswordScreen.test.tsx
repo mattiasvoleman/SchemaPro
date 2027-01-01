@@ -7,10 +7,10 @@ import TestRenderer, { act, type ReactTestInstance } from 'react-test-renderer';
 jest.mock('react-native-safe-area-context', () => require('react-native-safe-area-context/jest/mock').default);
 jest.mock('expo-system-ui', () => ({ setBackgroundColorAsync: jest.fn(async () => undefined) }));
 
-const mockNavigate = jest.fn();
+const mockDismissTo = jest.fn();
 let mockParams: { email?: string } = {};
 jest.mock('expo-router', () => ({
-  useRouter: () => ({ navigate: mockNavigate }),
+  useRouter: () => ({ dismissTo: mockDismissTo }),
   useLocalSearchParams: () => mockParams,
 }));
 jest.mock('../../context/LocaleContext', () => {
@@ -114,6 +114,39 @@ it('can send to the same address again after a minute', async () => {
   expect(button().props.disabled).toBe(true);
 });
 
+it('gives the latest address its own minute', async () => {
+  jest.useFakeTimers();
+  await render();
+  await type('anna@example.com');
+  await press();
+  await act(async () => {
+    await jest.advanceTimersByTimeAsync(30_000);
+  });
+  await type('berit@example.com');
+  await press();
+  await act(async () => {
+    await jest.advanceTimersByTimeAsync(30_000);
+  });
+  expect(button().props.disabled).toBe(true);
+});
+
+it('holds the same address back also where it was typed with spaces', async () => {
+  await render();
+  await type('  anna@example.com ');
+  await press();
+  expect(button().props.disabled).toBe(true);
+});
+
+it('leaves the answer to the live region on Android, and tells it only once', async () => {
+  jest.replaceProperty(Platform, 'OS', 'android');
+  const told = jest.spyOn(AccessibilityInfo, 'announceForAccessibility').mockImplementation(() => undefined);
+  await render();
+  await type('anna@example.com');
+  await press();
+  expect(texts()).toContain(sv('reset.sent'));
+  expect(told).not.toHaveBeenCalled();
+});
+
 it('sends nothing without a network, and can be tried again when it is back', async () => {
   mockConnected = false;
   await render();
@@ -136,11 +169,17 @@ it('says that no answer came, keeps the button, and tells iOS', async () => {
   expect(button().props.disabled).toBe(false);
 });
 
+it('keeps a native view for the region the answer appears in', async () => {
+  await render();
+  const region = tree.root.findAll((n) => isHost(n, 'View') && n.props.accessibilityLiveRegion === 'polite');
+  expect(region.map((n) => n.props.collapsable)).toEqual([false]);
+});
+
 it('goes back to the sign-in screen', async () => {
   await render();
   const back = tree.root
     .findAll((n) => typeof n.props.onPress === 'function')
     .find((n) => n.findAll((m) => isHost(m, 'Text') && textOf(m) === `‹ ${sv('reset.back')}`).length > 0)!;
   await act(async () => back.props.onPress());
-  expect(mockNavigate).toHaveBeenCalledWith('/(auth)/login');
+  expect(mockDismissTo).toHaveBeenCalledWith('/(auth)/login');
 });

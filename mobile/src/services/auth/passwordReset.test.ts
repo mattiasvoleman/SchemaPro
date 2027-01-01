@@ -58,6 +58,12 @@ describe('asking for a reset', () => {
     await expect(requestPasswordReset('anna@example.com', 'sv')).resolves.toBe('answered');
   });
 
+  // A proxy's own page is an answer too: reading it apart from the others would tell the addresses apart.
+  it.each([404, 429])('reads a %i without JSON like any other answer', async (status) => {
+    fetchMock.mockResolvedValue(new Response('<html>', { status }));
+    await expect(requestPasswordReset('anna@example.com', 'sv')).resolves.toBe('answered');
+  });
+
   it('says that no answer came where the request fails', async () => {
     fetchMock.mockRejectedValue(new TypeError('Network request failed'));
     await expect(requestPasswordReset('anna@example.com', 'sv')).resolves.toBe('noAnswer');
