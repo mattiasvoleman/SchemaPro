@@ -95,7 +95,7 @@ import {
   type IdleGap,
   type ScheduleData,
 } from "@/lib/gaps";
-import { inYear, lessonsOfWeek, localDay, mondayOf, parsedDay, startWeek } from "@/lib/week-choice";
+import { dateOfWeekday, inYear, lessonsOfWeek, localDay, mondayOf, parsedDay, startWeek } from "@/lib/week-choice";
 import { IDLE_MINIMUM_MINUTES, pupilMinutesOf } from "@/lib/candidates/idle";
 import { usePlanningYear } from "@/lib/planning-year";
 import { isProjectable, withProjectedHomes } from "@/lib/projected-rosters";
@@ -547,7 +547,10 @@ export default function GapsPage() {
   // The field keeps what is written. A day that is not of the year has no week to count, and an empty count must not read as no håltimmar.
   const weekOutside = Boolean(dated && year && weekDay && !inYear(weekDay, year));
   // The report of the whole school is counted a step behind the field, so that the field does not wait for it. Its figures, its week and its sentences are all of this one day.
-  const reportDay = useDeferredValue(weekDay);
+  const shown = useMemo(() => ({ year: year?.id, day: weekDay }), [year?.id, weekDay]);
+  const behind = useDeferredValue(shown);
+  // Only a day of the same läsår may lag: at the first read and at a change of year there is no earlier week to show.
+  const reportDay = behind.year === shown.year && behind.day ? behind.day : weekDay;
   const reportMonday = reportDay ? mondayOf(reportDay) : null;
   const reportWeek = reportMonday ? isoWeek(parsedDay(reportMonday)) : 0;
   const reportOutside = Boolean(dated && year && reportDay && !inYear(reportDay, year));
@@ -609,6 +612,12 @@ export default function GapsPage() {
     [placements],
   );
 
+  // Asked of one week, a weekday of it that is no day of the läsår is not free: nothing is taught then because there is no school.
+  const weekDays = useMemo(
+    () => (dated && year && monday ? searchDays.filter((day) => inYear(dateOfWeekday(monday, day), year)) : searchDays),
+    [dated, year, monday, searchDays],
+  );
+
   /**
    * The school day, widened to hold every lesson. findFreeWindows defaults to
    * 08:00–17:00; a school with a 07:30 first period would otherwise be told its
@@ -648,18 +657,20 @@ export default function GapsPage() {
   } | null>(null);
 
   const freeWindows = useMemo(() => {
-    if (!freeQuery || (freeQuery.oneWeek && weekOutside)) return null;
+    if (!freeQuery || (freeQuery.oneWeek && (weekOutside || weekDays.length === 0))) return null;
     return findFreeWindows({
       ...(freeQuery.oneWeek ? searchData : scheduleData),
       studentGroupIds: freeQuery.groupIds,
       teacherIds: freeQuery.teacherIds,
       roomIds: freeQuery.roomIds,
       minimumMinutes: freeQuery.minimumMinutes,
-      days: searchDays,
+      days: freeQuery.oneWeek ? weekDays : searchDays,
       dayStartMinutes: daySpan.start,
       dayEndMinutes: daySpan.end,
     });
-  }, [freeQuery, weekOutside, scheduleData, searchData, searchDays, daySpan]);
+  }, [freeQuery, weekOutside, scheduleData, searchData, searchDays, weekDays, daySpan]);
+  // A week whose every weekday is outside the läsår, asked from a weekend inside it: no list, and not "no free time".
+  const freeNoDays = Boolean(freeQuery?.oneWeek && !weekOutside && weekDays.length === 0);
 
   const freeWho = freeQuery
     ? [...freeQuery.groupIds, ...freeQuery.teacherIds, ...freeQuery.roomIds]
@@ -675,7 +686,8 @@ export default function GapsPage() {
       teacherIds: [...pickedTeachers],
       roomIds: [...pickedRooms],
       minimumMinutes: Number(freeLength),
-      oneWeek: freeOneWeek,
+      // The box is kept over a change of year; a year with no dated lesson draws none and has no week to ask about.
+      oneWeek: dated && freeOneWeek,
     });
   };
 
@@ -801,8 +813,11 @@ export default function GapsPage() {
   } | null>(null);
   const [whoInvalid, setWhoInvalid] = useState(false);
 
+  // The weekday asked about can be outside the läsår though the field's day is inside it: then nobody is free, and nobody is listed.
+  const whoDayOutside = Boolean(dated && year && monday && whoQuery?.oneWeek && !weekOutside && !inYear(dateOfWeekday(monday, whoQuery.dayOfWeek), year));
+
   const whoResult = useMemo(() => {
-    if (!whoQuery || (whoQuery.oneWeek && weekOutside)) return null;
+    if (!whoQuery || (whoQuery.oneWeek && weekOutside) || whoDayOutside) return null;
     return whoIsFree({
       ...(whoQuery.oneWeek ? searchData : scheduleData),
       dayOfWeek: whoQuery.dayOfWeek,
@@ -813,7 +828,7 @@ export default function GapsPage() {
       teacherIds: teacherOptions.map((option) => option.id),
       roomIds: roomOptions.map((option) => option.id),
     });
-  }, [whoQuery, weekOutside, scheduleData, searchData, groupOptions, teacherOptions, roomOptions]);
+  }, [whoQuery, weekOutside, whoDayOutside, scheduleData, searchData, groupOptions, teacherOptions, roomOptions]);
 
   const submitWho = (event: React.FormEvent) => {
     event.preventDefault();
@@ -832,7 +847,7 @@ export default function GapsPage() {
       startMinutes,
       endMinutes,
       weeks: whoWeeks,
-      oneWeek: whoOneWeek,
+      oneWeek: dated && whoOneWeek,
     });
   };
 
@@ -1145,6 +1160,8 @@ export default function GapsPage() {
             ? ""
             : freeEmptySelection
             ? t("freeNobody")
+            : freeNoDays
+              ? t("week.noDays", { week: weekNumber })
             : freeWindows === null
               ? ""
               : freeWindows.length === 0
@@ -1201,7 +1218,7 @@ export default function GapsPage() {
                     </TableCell>
                     <TableCell className={cn(TD, "pr-0")}>
                       <Tag emphasis={window.weeks !== "ALL_WEEKS"}>
-                        {tTimetable(RECURRENCE_KEY[window.weeks])}
+                        {freeQuery?.oneWeek ? t("week.only", { week: weekNumber }) : tTimetable(RECURRENCE_KEY[window.weeks])}
                       </Tag>
                     </TableCell>
                   </TableRow>
@@ -1486,6 +1503,8 @@ export default function GapsPage() {
             ? ""
             : whoInvalid
             ? t("whoInvalid")
+            : whoDayOutside && whoQuery
+              ? t("week.dayOutside", { day: tDays(String(whoQuery.dayOfWeek)), week: weekNumber })
             : whoResult === null || whoQuery === null
               ? ""
               : t("whoCount", {
@@ -1536,7 +1555,7 @@ export default function GapsPage() {
           {planningShown ? (
             <div ref={planningPart} tabIndex={-1}>
               <Suspense fallback={<p className={cn("text-sm", PROSE)} aria-busy="true">{t("planning.reading")}</p>}>
-                <PlanningTime key={year.id} year={year} lessons={lessons ?? []} constraints={constraints ?? []} lunch={lunchWindow} teachers={teacherOptions} day={weekDay ?? undefined} onDay={chooseDay} shared={dated} />
+                <PlanningTime key={year.id} year={year} lessons={lessons ?? []} constraints={constraints ?? []} lunch={lunchWindow} teachers={teacherOptions} day={weekDay ?? undefined} onDay={dated ? chooseDay : setPickedDay} shared={dated} />
               </Suspense>
             </div>
           ) : (

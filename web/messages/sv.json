@@ -6043,7 +6043,9 @@
       "generatorNoteParity": "Siffran är ett snitt av udda och jämna veckor i den delen av läsåret där vecka {week} ligger. Generatorn väger läsårets delar efter hur många veckor de är, så dess siffra kan vara en annan.",
       "onlyChosen": "Bara den valda veckan",
       "parityOdd": "Vecka {week} är udda",
-      "parityEven": "Vecka {week} är jämn"
+      "parityEven": "Vecka {week} är jämn",
+      "noDays": "Ingen vardag i vecka {week} ligger inom läsåret, så inget räknas.",
+      "dayOutside": "{day} vecka {week} ligger utanför läsåret, så ingen räknas upp."
     },
     "planning": {
       "title": "Planeringstid och raster",

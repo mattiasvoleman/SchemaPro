@@ -55,3 +55,12 @@ describe("week-choice", () => {
     expect(lessonsOfWeek(lessons, "2027-01-04", { startDate: "2026-08-17T00:00:00.000Z", endDate: "2027-01-06T00:00:00.000Z" }).map((lesson) => lesson.id)).toEqual(["1", "3"]);
   });
 });
+
+describe("week-choice — a week that is partly of the year (g906)", () => {
+  it("stays at today where any weekday of today's week is a day of the year", () => {
+    // The year from a Wednesday: the Thursday of that week is today and stays.
+    expect(startWeek({ startDate: "2026-08-19", endDate: "2027-06-11" }, "2026-08-20")).toBe("2026-08-20");
+    // The year to a Wednesday: the Tuesday of that week is today and stays.
+    expect(startWeek({ startDate: "2026-08-17", endDate: "2027-06-09" }, "2027-06-08")).toBe("2027-06-08");
+  });
+});
