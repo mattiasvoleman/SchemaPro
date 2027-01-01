@@ -68,6 +68,11 @@ export interface FamilyComing {
   items: FamilyComingItem[];
 }
 
+export interface ComingSettings {
+  weeklyLimit: number | null;
+  dailyDigest: boolean;
+}
+
 export interface ComingList {
   today: string;
   from: string;

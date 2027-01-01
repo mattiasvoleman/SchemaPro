@@ -47,6 +47,8 @@ describe('notification preferences', () => {
     expect(preferenceLabel(translatorFor('en'), 'LESSON_REPORT_REMINDER', true)).toBe('Reminders about open lessons');
     expect(preferenceLabel(t, 'REPORTING_RATE_DIGEST', true)).toBe('Veckobesked om rapporteringsgrad');
     expect(preferenceLabel(translatorFor('en'), 'REPORTING_RATE_DIGEST', true)).toBe('Weekly reporting-rate note');
+    expect(preferenceLabel(t, 'COMING_DIGEST', true)).toBe('Daglig sammanfattning av Kommande');
+    expect(preferenceLabel(translatorFor('en'), 'COMING_DIGEST', true)).toBe('Daily summary of Coming up');
     expect(preferenceLabel(t, 'EXTERNAL_BOOKING_CLASH', true)).toBe('Externa bokningar som krockar med en lektion');
     expect(preferenceLabel(translatorFor('en'), 'EXTERNAL_BOOKING_CLASH', true)).toBe('External bookings that clash with a lesson');
     expect(preferenceLabel(t, 'ACK_REQUESTED', true)).toBe('Meddelanden som ber om bekräftelse');

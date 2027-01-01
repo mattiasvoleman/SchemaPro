@@ -17,9 +17,10 @@
  */
 import React from 'react';
 import TestRenderer, { act } from 'react-test-renderer';
+import { AppState } from 'react-native';
 import * as Notifications from 'expo-notifications';
 import RootLayout from '../../../app/_layout';
-import { ensureAndroidChannel, foregroundPresentation, forgetTap, startSignedIn, takeLastTap } from '../pushRegistration';
+import { ensureAndroidChannel, followPhonePermission, foregroundPresentation, forgetTap, startSignedIn, takeLastTap } from '../pushRegistration';
 import { handleCrisisPush } from '../crisisOffline';
 
 type AuthShape = { authState: { isAuthenticated: boolean; teacherId: string | null; role: string | null; teaches: boolean }; isLoading: boolean };
@@ -57,6 +58,7 @@ jest.mock('../pushRegistration', () => ({
   foregroundPresentation: jest.fn((notification: unknown) => ({ shown: notification })),
   forgetTap: jest.fn(),
   startSignedIn: jest.fn(async () => undefined),
+  followPhonePermission: jest.fn(async () => undefined),
   takeLastTap: jest.fn((): { type: string | null; notification?: unknown } | null => null),
 }));
 jest.mock('../../context/AuthContext', () => ({
@@ -394,6 +396,22 @@ describe('AuthGate (app/_layout.tsx)', () => {
       await mount(signedIn('GUARDIAN'), ['(guardian)', 'children']);
       expect(startSignedIn).toHaveBeenCalledTimes(1);
       expect(startSignedIn).toHaveBeenCalledWith('u1');
+    });
+
+    it('lets the registration follow the phone’s permission each time the app comes back', async () => {
+      const remove = jest.fn();
+      const listen = jest.spyOn(AppState, 'addEventListener').mockReturnValue({ remove } as never);
+      await mount(signedIn('GUARDIAN'), ['(guardian)', 'children']);
+      const changed = listen.mock.calls.at(-1)?.[1] as (next: string) => void;
+      await act(async () => changed('background'));
+      expect(followPhonePermission).not.toHaveBeenCalled();
+      await act(async () => changed('active'));
+      expect(followPhonePermission).toHaveBeenCalledTimes(1);
+      expect(followPhonePermission).toHaveBeenCalledWith('u1');
+      await act(async () => tree?.unmount());
+      tree = null;
+      expect(remove).toHaveBeenCalledTimes(1);
+      listen.mockRestore();
     });
 
     it('does not begin, listen or take a launching tap while nobody is signed in', async () => {

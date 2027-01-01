@@ -22,7 +22,7 @@ import { FamilyWeek } from '../family/FamilyWeek';
  * which the pupil's own schedule draws too.
  */
 
-export function ChildScheduleScreen(): React.JSX.Element {
+export function ChildScheduleScreen({ comingAsked }: { readonly comingAsked?: number }): React.JSX.Element {
   const { colors } = useAppTheme();
   const styles = useStyles();
   const { authState } = useAuth();
@@ -95,6 +95,7 @@ export function ChildScheduleScreen(): React.JSX.Element {
       title={t('childSchedule.title', { name: selected.firstName })}
       subtitle={t('childSchedule.body')}
       reload={loadChildren}
+      comingAsked={comingAsked}
       listName={children.length > 1 ? selected.firstName : undefined}
       ofAgeName={selected.ofAge ? selected.firstName : undefined}
       selector={
