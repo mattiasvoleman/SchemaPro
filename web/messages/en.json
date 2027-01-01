@@ -1,6 +1,7 @@
 {
   "dateField": {
     "placeholder": "yyyy-mm-dd",
+    "notADay": "“{text}” is not a date. Write yyyy-mm-dd.",
     "openCalendar": "Open calendar",
     "weekNumber": "Week {week}",
     "openCalendarFor": "Open calendar for {field}",
