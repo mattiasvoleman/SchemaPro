@@ -17,6 +17,7 @@ import { over } from '../../theme/contrast';
 import { DISABLED_OPACITY } from '../../theme/tokens';
 import { useAuth } from '../../context/AuthContext';
 import { useI18n } from '../../context/LocaleContext';
+import { SchoolContactCard } from '../../components/SchoolContactCard';
 import { Column } from '../../layout/Column';
 import { READABLE_MAX } from '../../layout/responsive';
 import { LOCALES, type Locale, type MessageKey } from '../../i18n';
@@ -41,8 +42,8 @@ import {
  * Settings, the same screen for every role: the language, push on this
  * device (offered only when the school's gateway sends push), what may leave
  * Rastra as e-mail and push per notice type (the school's required ones
- * shown on and locked), and logging out — which also takes this device off
- * the person's push.
+ * shown on and locked), how the school is reached, and logging out — which
+ * also takes this device off the person's push.
  */
 
 const STAFF = new Set(['TEACHER', 'SCHOOL_ADMIN']);
@@ -250,6 +251,8 @@ export function SettingsScreen(): React.JSX.Element {
               })
             )}
           </View>
+
+          <SchoolContactCard staff={staff} />
 
           <TouchableOpacity accessibilityRole="button" style={styles.logout} onPress={() => void logout()}>
             <Text style={styles.logoutText}>{t('settings.logout')}</Text>

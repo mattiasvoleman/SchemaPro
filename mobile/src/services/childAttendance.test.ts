@@ -68,7 +68,7 @@ describe('fetchChildAttendance', () => {
   });
 
   it('has no way to the app’s database or secure store, in the service or the screen', () => {
-    const files = ['childAttendance.ts', join('..', 'screens', 'guardian', 'ChildAttendanceScreen.tsx')];
+    const files = ['childAttendance.ts', join('..', 'screens', 'guardian', 'ChildAttendanceScreen.tsx'), join('..', 'screens', 'family', 'AttendanceMonthCard.tsx')];
     for (const file of files) {
       const source = readFileSync(join(__dirname, file), 'utf8');
       const imported = [...source.matchAll(/from '([^']+)'|require\('([^']+)'\)|import\('([^']+)'\)/g)].map((match) => match[1] ?? match[2] ?? match[3]);

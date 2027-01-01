@@ -11,6 +11,7 @@ import { useNetwork } from '../../context/NetworkContext';
 import { localDate, shiftDate } from '../../i18n/format';
 import type { MessageKey } from '../../i18n';
 import { DateButton } from '../../components/DateButton';
+import { SchoolContactCard } from '../../components/SchoolContactCard';
 import { TimeButton } from '../../components/TimeButton';
 import { Column } from '../../layout/Column';
 import { READABLE_MAX } from '../../layout/responsive';
@@ -448,6 +449,9 @@ export function OwnAbsenceScreen(): React.JSX.Element {
               </TouchableOpacity>
             </View>
           ) : null}
+
+          {/* Where "ring the school" is said: beside the form, and where there is none. */}
+          <SchoolContactCard staff />
 
           {!loading ? (
             <View>

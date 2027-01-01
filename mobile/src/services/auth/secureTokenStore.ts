@@ -17,12 +17,21 @@ const ROLE_KEY = 'sp_role';
 const TEACHES_KEY = 'sp_teaches';
 /** Whose profile it is: the Supabase user id, so a start never pairs one person's session with another's cached profile. */
 const AUTH_ID_KEY = 'sp_auth_id';
+/** How the signed-in person's school is reached, as services/schoolContact.ts writes it: there to read without a network. */
+const SCHOOL_CONTACT_KEY = 'sp_school_contact';
 
 const STORE_OPTIONS: SecureStore.SecureStoreOptions = {
   keychainAccessible: SecureStore.WHEN_UNLOCKED_THIS_DEVICE_ONLY,
 };
 
+/** How often the session has been cleared since the app started: an answer asked for before the last time is not kept after it. */
+let cleared = 0;
+
 export const SecureTokenStore = {
+  sessionsCleared(): number {
+    return cleared;
+  },
+
   async saveToken(token: string): Promise<void> {
     await SecureStore.setItemAsync(TOKEN_KEY, token, STORE_OPTIONS);
   },
@@ -60,13 +69,24 @@ export const SecureTokenStore = {
     return { teacherId, role, authId: authId || null, teaches: teaches === 'true' };
   },
 
+  async saveSchoolContact(contact: string): Promise<void> {
+    await SecureStore.setItemAsync(SCHOOL_CONTACT_KEY, contact, STORE_OPTIONS);
+  },
+
+  async getSchoolContact(): Promise<string | null> {
+    return SecureStore.getItemAsync(SCHOOL_CONTACT_KEY, STORE_OPTIONS);
+  },
+
   async clearSession(): Promise<void> {
+    // Before the first await: see `cleared`.
+    cleared += 1;
     await Promise.all([
       SecureStore.deleteItemAsync(TOKEN_KEY, STORE_OPTIONS),
       SecureStore.deleteItemAsync(TEACHER_ID_KEY, STORE_OPTIONS),
       SecureStore.deleteItemAsync(ROLE_KEY, STORE_OPTIONS),
       SecureStore.deleteItemAsync(AUTH_ID_KEY, STORE_OPTIONS),
       SecureStore.deleteItemAsync(TEACHES_KEY, STORE_OPTIONS),
+      SecureStore.deleteItemAsync(SCHOOL_CONTACT_KEY, STORE_OPTIONS),
     ]);
   },
 } as const;

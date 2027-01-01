@@ -6,6 +6,7 @@ import * as Notifications from 'expo-notifications';
 import { AuthProvider, useAuth } from '../src/context/AuthContext';
 import { LocaleProvider, useI18n } from '../src/context/LocaleContext';
 import { NetworkProvider } from '../src/context/NetworkContext';
+import { SchoolContactProvider } from '../src/context/SchoolContactContext';
 import { SyncProvider } from '../src/context/SyncContext';
 import { AppThemeProvider, useAppTheme } from '../src/theme/ThemeContext';
 import { homeOf, tapTarget, tapTypeOf } from '../src/services/auth/appGate';
@@ -141,7 +142,8 @@ function PushBridge(): null {
 //   LocaleProvider  (no deps; every screen's words, the login's included)
 //     └─ NetworkProvider  (no deps)
 //          └─ AuthProvider  (reads secure store on mount)
-//               └─ SyncProvider  (needs auth state to start workers)
+//               └─ SchoolContactProvider  (needs auth state to read whose school)
+//                    └─ SyncProvider  (needs auth state to start workers)
 //                    └─ PushBridge + AuthGate  (need auth state)
 // ─────────────────────────────────────────────────────────────────────────────
 
@@ -156,11 +158,13 @@ export default function RootLayout(): React.JSX.Element {
       <LocaleProvider>
         <NetworkProvider>
           <AuthProvider>
-            <SyncProvider>
-              <ThemedStatusBar />
-              <PushBridge />
-              <AuthGate />
-            </SyncProvider>
+            <SchoolContactProvider>
+              <SyncProvider>
+                <ThemedStatusBar />
+                <PushBridge />
+                <AuthGate />
+              </SyncProvider>
+            </SchoolContactProvider>
           </AuthProvider>
         </NetworkProvider>
       </LocaleProvider>
