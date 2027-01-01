@@ -1,6 +1,7 @@
 "use client";
 
-import { useTranslations } from "next-intl";
+import { useId } from "react";
+import { useLocale, useTranslations } from "next-intl";
 import { ChevronLeft, ChevronRight, CalendarDays } from "lucide-react";
 import { addDays, isoWeek, startOfIsoWeek, toDateString } from "@/lib/utils";
 import {
@@ -42,6 +43,35 @@ interface WeekScheduleProps {
   bounds?: { earliest: string; latest: string | null } | null;
 }
 
+const clockOf = (minutes: number): string => `${String(Math.floor(minutes / 60)).padStart(2, "0")}:${String(minutes % 60).padStart(2, "0")}`;
+
+/**
+ * The shown week's moved lessons in words under the grid: a card has room for "Flyttad", and where a lesson stood before
+ * is otherwise on the hover alone, which a phone does not have. A person's own week marks moved lessons only, so a lesson
+ * with a mark's sentence is a moved one. The printed sheet says it at each lesson, and this list is not on paper.
+ */
+function MovedLessons({ lessons, weekStart }: { lessons: TimetableLesson[]; weekStart: Date }) {
+  const t = useTranslations("schedule.mark");
+  const locale = useLocale();
+  const heading = useId();
+  const day = new Intl.DateTimeFormat(locale, { weekday: "short" });
+  const moved = [...lessons].sort((a, b) => a.dayOfWeek - b.dayOfWeek || a.startMinutes - b.startMinutes);
+  return (
+    <section aria-labelledby={heading} className="space-y-1 text-sm print:hidden">
+      <h2 id={heading} className="font-semibold">
+        {t("movedThisWeek")}
+      </h2>
+      <ul className="space-y-1">
+        {moved.map((lesson) => (
+          <li key={lesson.id}>
+            {`${lesson.title}, ${day.format(addDays(weekStart, lesson.dayOfWeek - 1))} ${clockOf(lesson.startMinutes)}–${clockOf(lesson.endMinutes)}. ${lesson.markLabel}`}
+          </li>
+        ))}
+      </ul>
+    </section>
+  );
+}
+
 export function WeekSchedule({
   weekStart,
   onWeekChange,
@@ -58,6 +88,7 @@ export function WeekSchedule({
   const dates = Array.from({ length: 7 }, (_, i) => addDays(weekStart, i));
   const thisWeek = startOfIsoWeek(new Date());
   const onThisWeek = startOfIsoWeek(weekStart).getTime() === thisWeek.getTime();
+  const moved = lessons.filter((lesson) => lesson.markLabel);
   // Never `disabled`: a disabled button that has focus drops it to <body>, so
   // at a bound the button says so (aria-disabled) and a press does nothing.
   const blocked = (direction: -1 | 1) => {
@@ -128,12 +159,15 @@ export function WeekSchedule({
         // most needs the answer to is a day whose only entry is lunch.
         <EmptyState icon={CalendarDays} title={t("noLessons")} headingLevel={2} />
       ) : (
-        <TimetableGrid
-          lessons={lessons}
-          dates={dates}
-          onLessonClick={onLessonClick}
-          bands={bands}
-        />
+        <>
+          <TimetableGrid
+            lessons={lessons}
+            dates={dates}
+            onLessonClick={onLessonClick}
+            bands={bands}
+          />
+          {moved.length > 0 ? <MovedLessons lessons={moved} weekStart={weekStart} /> : null}
+        </>
       )}
     </div>
   );

@@ -560,17 +560,21 @@ export class FamilyScheduleService {
   }
 
   /**
-   * Which of these lessons are held as supervised study. The note says it (cover.service.ts writes SUPERVISED_STUDY_NOTE), and it
-   * is asked for the lessons whose note is exactly that: any other note is not read at all.
+   * Which of these lessons are held as supervised study. The note says it: cover.service.ts writes SUPERVISED_STUDY_NOTE, and a
+   * later move may add words of its own after " · " (calendar-lessons.service.ts). The database decides that and answers with
+   * ids only, so no note's text is read here.
    */
   private async supervisedStudy(tx: PrismaClient, lessonIds: string[]): Promise<Set<string>> {
     if (lessonIds.length === 0) return new Set();
     const rows =
       (await tx.calendarLesson.findMany({
-        where: { id: { in: lessonIds }, note: SUPERVISED_STUDY_NOTE },
-        select: { id: true, note: true },
+        where: {
+          id: { in: lessonIds },
+          OR: [{ note: SUPERVISED_STUDY_NOTE }, { note: { startsWith: `${SUPERVISED_STUDY_NOTE} · ` } }],
+        },
+        select: { id: true },
       })) ?? [];
-    return new Set(rows.filter((row) => row.note === SUPERVISED_STUDY_NOTE).map((row) => row.id));
+    return new Set(rows.map((row) => row.id));
   }
 
   /** app.family_lesson_staff: the substitute flag and the teachers as the school names them to families. */

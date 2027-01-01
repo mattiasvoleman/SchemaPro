@@ -218,7 +218,7 @@ describe('a lesson that was changed', () => {
       };
     });
     const tree = await drawn();
-    expect(texts(tree)).toContain('Självstudier · Flyttad från fre 16 okt 10:15 · Annan grupp');
+    expect(texts(tree)).toContain('Självstudier · Flyttad från fre 16 okt 10:15 · Bytt lektion');
     await act(async () => tree.unmount());
     read.mockImplementation(async (id) => weekOf(id, 'Matematik'));
     const plain = await drawn();

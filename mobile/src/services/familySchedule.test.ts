@@ -110,7 +110,7 @@ describe('lessonMarks', () => {
 
   it('says supervised study, then where the lesson stood, then the other group, in words', () => {
     const marked = lesson('a', '2026-10-20', '08:00', { movedHere: true, supervisedStudy: true, movedFrom: { date: '2026-10-20', start: '13:00' } });
-    expect(lessonMarks(marked, t, 'sv')).toEqual(['Självstudier', 'Flyttad från tis 13:00', 'Annan grupp']);
+    expect(lessonMarks(marked, t, 'sv')).toEqual(['Självstudier', 'Flyttad från tis 13:00', 'Bytt lektion']);
   });
 
   it('says the date as well when the lesson was moved from another week', () => {

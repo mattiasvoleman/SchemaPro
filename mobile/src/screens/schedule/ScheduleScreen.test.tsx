@@ -297,6 +297,19 @@ describe('ScheduleScreen', () => {
       expect(textsIn(cardOf(t('schedule.openA11y', { subject: 'Matematik' })))).not.toContain(words);
     });
 
+    it('says nothing of a move on a cancelled lesson', async () => {
+      const moved = lessonOf('a', 'LEAD', null, 'Svenska');
+      mockLessonRows = [
+        {
+          ...moved,
+          lesson: { ...moved.lesson, status: 'CANCELLED', movedFromDate: '2026-10-16', movedFromStartsAt: '2026-10-16T10:15:00+00:00' },
+        },
+      ];
+      tree = await render();
+      const card = cardOf(`Svenska, ${t('common.cancelled')}`);
+      expect(textsIn(card).join(' ')).not.toContain('Flyttad');
+    });
+
     it('keeps the lessons when the names cannot be read', async () => {
       mockLessonRows = [lessonOf('a', 'LEAD', 'g1', 'Svenska')];
       mockGroupError = { message: 'offline' };

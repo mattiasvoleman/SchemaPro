@@ -174,15 +174,19 @@ export interface MarkWords {
   otherGroup: string;
 }
 
-/**
- * What a lesson is marked with: a short word for a card's corner and the sentence a list, a screen reader and the paper say.
- * Supervised study first, then the move in time, then the other group. Nothing of why, or by whom.
- */
-export function lessonMarks(lesson: FamilyLesson, locale: string, words: MarkWords): Array<{ word: string; text: string }> {
-  const marks: Array<{ word: string; text: string }> = [];
-  if (lesson.supervisedStudy) marks.push({ word: words.study, text: words.study });
-  if (lesson.movedFrom) marks.push({ word: words.moved, text: words.movedFrom(movedFromWhen(lesson.movedFrom, lesson.date, locale)) });
-  if (lesson.movedHere) marks.push({ word: words.otherGroup, text: words.otherGroup });
+/** One mark of a lesson: what it is about, a short word, and the sentence a list, a screen reader and the paper say. */
+export interface LessonMark {
+  kind: "study" | "moved" | "otherGroup";
+  word: string;
+  text: string;
+}
+
+/** What a lesson is marked with: supervised study first, then the move in time, then the switch of lesson. Nothing of why, or by whom. */
+export function lessonMarks(lesson: FamilyLesson, locale: string, words: MarkWords): LessonMark[] {
+  const marks: LessonMark[] = [];
+  if (lesson.supervisedStudy) marks.push({ kind: "study", word: words.study, text: words.study });
+  if (lesson.movedFrom) marks.push({ kind: "moved", word: words.moved, text: words.movedFrom(movedFromWhen(lesson.movedFrom, lesson.date, locale)) });
+  if (lesson.movedHere) marks.push({ kind: "otherGroup", word: words.otherGroup, text: words.otherGroup });
   return marks;
 }
 

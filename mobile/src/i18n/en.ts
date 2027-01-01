@@ -360,7 +360,7 @@ export const en: Messages = {
   marks: {
     movedFrom: 'Moved from {when}',
     study: 'Supervised study',
-    otherGroup: 'Another group',
+    otherGroup: 'Switched lesson',
   },
   childSchedule: {
     title: 'Schedule for {name}',

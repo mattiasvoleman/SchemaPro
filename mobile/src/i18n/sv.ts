@@ -365,7 +365,7 @@ export const sv = {
   marks: {
     movedFrom: 'Flyttad från {when}',
     study: 'Självstudier',
-    otherGroup: 'Annan grupp',
+    otherGroup: 'Bytt lektion',
   },
   childSchedule: {
     title: 'Schema för {name}',

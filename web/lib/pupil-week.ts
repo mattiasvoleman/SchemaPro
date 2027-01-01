@@ -1,4 +1,4 @@
-import { weekdayOf, type FamilySchedule } from "@/lib/family-schedule";
+import { weekdayOf, type FamilySchedule, type LessonMark } from "@/lib/family-schedule";
 import { subjectColor } from "@/lib/utils";
 import type { TimetableBand, TimetableLesson } from "@/components/schedule/timetable-grid";
 
@@ -22,8 +22,11 @@ export function pupilWeekGrid(
   words: {
     substitute: string;
     meal: string;
-    /** What a lesson is marked with (lessonMarks): the first word stands in the card's corner, and all are said. */
-    marks?: (lesson: FamilySchedule["lessons"][number]) => Array<{ word: string; text: string }>;
+    /**
+     * What a lesson is marked with (lessonMarks). A card's corner has room for one short word, the move's; supervised study and
+     * a switched lesson stand on the card's line, so that a card with two marks shows both and the subject keeps its room.
+     */
+    marks?: (lesson: FamilySchedule["lessons"][number]) => LessonMark[];
   },
 ): PupilWeekGrid {
   const at = (entry: { id: string; date: string; start: string; end: string }) => ({
@@ -35,12 +38,17 @@ export function pupilWeekGrid(
   return {
     lessons: schedule.lessons.map((lesson) => {
       const marks = words.marks?.(lesson) ?? [];
+      const moved = marks.find((mark) => mark.kind === "moved");
+      const study = marks.find((mark) => mark.kind === "study")?.text;
+      const switched = marks.find((mark) => mark.kind === "otherGroup")?.text;
+      // Who holds it, as the school names them to the family; a substituted lesson is marked and names nobody, and
+      // supervised study is said in the teachers' place.
+      const who = study ?? (lesson.substitute ? words.substitute : lesson.teachers.join(", "));
       return {
         ...at(lesson),
-        ...(marks.length > 0 ? { mark: marks[0]!.word, markLabel: marks.map((mark) => mark.text).join(", ") } : {}),
+        ...(moved ? { mark: moved.word, markLabel: moved.text } : {}),
         title: lesson.subject,
-        // Who holds it, as the school names them to the family; a substituted lesson is marked and names nobody.
-        subtitle: (lesson.substitute ? words.substitute : lesson.teachers.join(", ")) || undefined,
+        subtitle: [switched, who].filter(Boolean).join(" · ") || undefined,
         room: lesson.room ?? undefined,
         color: subjectColor(lesson.subjectId, lesson.subjectColor),
         cancelled: lesson.status === "CANCELLED",

@@ -59,18 +59,24 @@ describe("pupilWeekGrid", () => {
 });
 
 describe("pupilWeekGrid, a lesson's marks", () => {
-  it("puts the first mark's word on the card and all of them in what is said of it, and nothing on a plain lesson", () => {
-    const { lessons } = pupilWeekGrid(
-      { lessons: [lesson({ id: "marked" }), lesson({ id: "plain" })], lunches: [], rasts: [] },
-      {
-        ...words,
-        marks: (entry) => (entry.id === "marked" ? [{ word: "Flyttad", text: "Flyttad från tis 10:15" }, { word: "Annan grupp", text: "Annan grupp" }] : []),
-      },
-    );
-    expect(lessons.map((l) => [l.id, l.mark, l.markLabel])).toEqual([
-      ["marked", "Flyttad", "Flyttad från tis 10:15, Annan grupp"],
-      ["plain", undefined, undefined],
-    ]);
-    expect(lessons[1]).not.toHaveProperty("mark");
+  const moved = { kind: "moved" as const, word: "Flyttad", text: "Flyttad från tis 10:15" };
+  const study = { kind: "study" as const, word: "Självstudier", text: "Självstudier" };
+  const switched = { kind: "otherGroup" as const, word: "Bytt lektion", text: "Bytt lektion" };
+  const drawn = (marks: Array<typeof moved | typeof study | typeof switched>, over: Partial<FamilyLesson> = {}) =>
+    pupilWeekGrid({ lessons: [lesson(over)], lunches: [], rasts: [] }, { ...words, marks: () => marks }).lessons[0]!;
+
+  it("puts the move's word in the card's corner and its sentence with it, and nothing on a plain lesson", () => {
+    expect([drawn([moved]).mark, drawn([moved]).markLabel, drawn([moved]).subtitle]).toEqual(["Flyttad", "Flyttad från tis 10:15", "AB, CD"]);
+    expect(drawn([])).not.toHaveProperty("mark");
+    expect(drawn([study])).not.toHaveProperty("mark");
+    expect(drawn([switched])).not.toHaveProperty("markLabel");
+  });
+
+  it("says supervised study in the teachers' place and a switched lesson before whoever holds it", () => {
+    expect(drawn([study], { teachers: [] }).subtitle).toBe("Självstudier");
+    expect(drawn([switched]).subtitle).toBe("Bytt lektion · AB, CD");
+    expect(drawn([switched], { substitute: true, teachers: [] }).subtitle).toBe("Bytt lektion · Vikarie");
+    const both = drawn([study, moved, switched]);
+    expect([both.subtitle, both.mark]).toEqual(["Bytt lektion · Självstudier", "Flyttad"]);
   });
 });

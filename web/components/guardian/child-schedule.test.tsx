@@ -363,6 +363,24 @@ describe("the guardian's Schema card", () => {
     vi.unstubAllGlobals();
   });
 
+  it.each(["today", "week"])("prints what a changed lesson is marked with, from the %s view", async (view) => {
+    vi.stubGlobal("print", vi.fn());
+    const read = state.answer;
+    state.answer = async (path) => {
+      if (path.startsWith("/api/v1/timetable-validity")) return { week: { from: "2026-10-19", to: "2026-10-25" }, validity: [] };
+      const shown = (await read(path)) as FamilySchedule;
+      return { ...shown, lessons: shown.lessons.map((lesson) => (lesson.subject === "Matematik Alva" ? { ...lesson, movedHere: true } : lesson)) };
+    };
+    const user = userEvent.setup();
+    renderCard([{ id: ALVA, firstName: "Alva", lastName: "Ek" }]);
+    await screen.findByText("Matematik Alva");
+    if (view === "week") await user.click(screen.getByRole("tab", { name: "guardian.schedule.week" }));
+    await user.click(await screen.findByRole("button", { name: "printWeek.print" }));
+    await waitFor(() => expect(document.body.querySelector(".print-sheet-root")).toHaveTextContent("schedule.mark.otherGroup"));
+    window.dispatchEvent(new Event("afterprint"));
+    vi.unstubAllGlobals();
+  });
+
   it("heads the printed week with the whole name where two children have the same first name", async () => {
     vi.stubGlobal("print", vi.fn());
     const read = state.answer;

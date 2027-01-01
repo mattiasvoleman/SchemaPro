@@ -502,11 +502,16 @@ describe('FamilyScheduleService', () => {
 
   describe('what a lesson is marked with', () => {
     const STUDY = 'Självstudier under tillsyn';
-    /** The week's read, and the read of which lessons carry the note of supervised study. */
+    type Wanted = Array<{ note: string | { startsWith: string } }>;
+    /** The week's read, and the read of which lessons' notes say supervised study, answered as the database answers it. */
     const answer = (rows: Array<Record<string, unknown>>) => {
-      tx.calendarLesson.findMany.mockImplementation((args: { where: { note?: string; id?: { in: string[] } } }) =>
-        Promise.resolve(args.where.note === undefined ? rows : rows.filter((row) => args.where.id!.in.includes(row.id as string) && row.note === args.where.note)),
-      );
+      tx.calendarLesson.findMany.mockImplementation((args: { where: { OR?: Wanted; id?: { in: string[] } }; select?: object }) => {
+        const wanted = args.where.OR;
+        if (wanted === undefined || args.where.id === undefined) return Promise.resolve(rows);
+        const says = (note: unknown): boolean =>
+          wanted.some((one) => (typeof one.note === 'string' ? note === one.note : typeof note === 'string' && note.startsWith(one.note.startsWith)));
+        return Promise.resolve(rows.filter((row) => args.where.id!.in.includes(row.id as string) && says(row.note)).map((row) => ({ id: row.id })));
+      });
     };
     const marked = (overrides: Record<string, unknown>, id = 'l-1') => ({ ...lesson(id, '2026-10-14'), ...overrides });
 
@@ -522,19 +527,25 @@ describe('FamilyScheduleService', () => {
       ]);
     });
 
-    it('says a lesson is held as supervised study where its note says exactly that, and sends no note', async () => {
-      answer([marked({ note: STUDY }), marked({ note: `${STUDY} i B12` }, 'l-2'), marked({}, 'l-3')]);
+    it('says a lesson is held as supervised study where its note says so, words added after it or not, and reads no note', async () => {
+      answer([
+        marked({ note: STUDY }),
+        marked({ note: `${STUDY} · ta med boken` }, 'l-2'),
+        marked({ note: `${STUDY} i B12` }, 'l-3'),
+        marked({}, 'l-4'),
+      ]);
       const result = await run('2026-10-13');
       expect(result.lessons.map((l) => [l.id, l.supervisedStudy])).toEqual([
         ['l-1', true],
-        ['l-2', false],
+        ['l-2', true],
         ['l-3', false],
+        ['l-4', false],
       ]);
       expect(JSON.stringify(result)).not.toContain(STUDY);
-      // Only the note of supervised study is asked for, of the week's own lessons.
+      // The database is asked which of the week's own lessons say it, and hands back ids and nothing else.
       expect(tx.calendarLesson.findMany).toHaveBeenLastCalledWith({
-        where: { id: { in: ['l-1', 'l-2', 'l-3'] }, note: STUDY },
-        select: { id: true, note: true },
+        where: { id: { in: ['l-1', 'l-2', 'l-3', 'l-4'] }, OR: [{ note: STUDY }, { note: { startsWith: `${STUDY} · ` } }] },
+        select: { id: true },
       });
     });
 

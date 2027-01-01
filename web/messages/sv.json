@@ -4920,7 +4920,8 @@
       "moved": "Flyttad",
       "movedFrom": "Flyttad från {when}",
       "study": "Självstudier",
-      "otherGroup": "Annan grupp"
+      "otherGroup": "Bytt lektion",
+      "movedThisWeek": "Flyttade lektioner den här veckan"
     },
     "subtitleTeacher": "Dina lektioner och rastvaktspass vecka för vecka, också de du tar som vikarie",
     "subtitleStudent": "Dina lektioner, lunch och raster vecka för vecka",
