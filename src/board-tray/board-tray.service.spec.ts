@@ -311,6 +311,22 @@ describe('BoardTrayService: Att lägga', () => {
     }
   });
 
+  // A swap that lays a lesson from the tray tells its teachers once for the whole swap: the list it gives goes on to the write (LessonWriteOptions.taughtByCaller).
+  it('hands the caller\'s list for the lessons\' teachers on to the write, for a new lesson and for one laid back from the tray', async () => {
+    const written = { id: 'laid', warnings: [] };
+    const masters = { createIn: jest.fn(async () => written), updateIn: jest.fn(async () => written) };
+    const writer = new BoardTrayService(createPrismaMock(tx) as unknown as PrismaService, masters as never);
+    const brick = { studentGroupId: G7A, subjectId: MATH, teacherId: ANNA, coTeacherId: null, minutes: 60, recurrence: 'ALL_WEEKS', startDate: null, endDate: null } as never;
+    const taught: never[] = [];
+    const place = { academicYearId: YEAR, postId: POST_MATH, dayOfWeek: 2, startTime: '10:00', roomId: null, ownLessonIds: new Set(['parked-1']), proposal: true, taught };
+    await writer.writeBrick(tx as never, brick, place, testUser());
+    await writer.writeBrick(tx as never, brick, { ...place, lessonId: 'parked-1' }, testUser());
+    const created = (masters.createIn.mock.calls as unknown[][])[0]![3] as { taughtByCaller?: unknown };
+    const laidBack = (masters.updateIn.mock.calls as unknown[][])[0]![5] as { taughtByCaller?: unknown };
+    expect(created.taughtByCaller).toBe(taught);
+    expect(laidBack.taughtByCaller).toBe(taught);
+  });
+
   describe("the years of each group's pupils, by the rule a year of Lägg det som går is asked by (E15b)", () => {
     const MA71 = '12121212-1212-4212-8212-121212121212';
     const PIA = '13131313-1313-4313-8313-131313131313';

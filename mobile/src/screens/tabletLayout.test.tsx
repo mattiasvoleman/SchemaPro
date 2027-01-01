@@ -143,6 +143,8 @@ jest.mock('../services/leaveRequests', () => ({
         ...row, id: 'l2', status: 'GUARDIAN_DECLINED', shortNotice: true, contact: { name: 'Anna Lind', phone: '070-123 45 67', relation: 'Faster' },
         consent: { required: true, state: 'REFUSED', mine: 'NOT_ASKED', asked: null, given: null, waiting: null },
       },
+      // The signed-in person's own, still waiting: the button that takes it back.
+      { ...row, id: 'l3', status: 'PENDING', requestedById: 'u1' },
     ];
   }),
   fetchLeavePolicy: jest.fn(async () => ({ requireAllGuardians: true, minDaysAhead: 7, shortNotice: 'FLAG', contact: 'OPTIONAL' })),

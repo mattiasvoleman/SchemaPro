@@ -314,6 +314,14 @@ describe('CalendarLessonsService', () => {
       );
     });
 
+    it('does not tell the teacher who cancels their own lesson', async () => {
+      arrangeCancel();
+
+      await service.cancel(LESSON_ID, { reason: 'Fire drill' }, testUser({ userId: TEACHER_ID }));
+
+      expect(notifications.notifyUsers).toHaveBeenCalledWith(tx, expect.objectContaining({ userIds: [STUDENT_ID, GUARDIAN_ID], type: 'LESSON_CANCELLED' }));
+    });
+
     it('deduplicates a teacher who is also a group recipient', async () => {
       arrangeCancel();
       notifications.recipientsForLessons.mockResolvedValue([STUDENT_ID, TEACHER_ID]);

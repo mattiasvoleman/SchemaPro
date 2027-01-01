@@ -238,7 +238,8 @@ async function main(): Promise<void> {
         assert.equal(answered.audience, null, 'nobody is counted when nothing is asked');
         const moved = await svc.masters.update(s.monday, { dayOfWeek: 2 }, s.admin);
         assert.ok(moved.propagatedLessons > 0, 'published lessons moved');
-        assert.deepEqual(spy.sent.map((notice) => notice.type), ['SCHEDULE_CHANGED']);
+        // The class is told, and the lesson's teacher (teacher-notices.ts), one notice each.
+        assert.deepEqual(spy.sent.map((notice) => [notice.type, notice.userIds.includes(s.teacherId)]), [['SCHEDULE_CHANGED', false], ['SCHEDULE_CHANGED', true]]);
         assert.match(await standing(s.monday), /^2\|/);
         assert.equal((await svc.reach.read(s.admin)).ask, false);
       });
@@ -433,7 +434,8 @@ async function main(): Promise<void> {
         await owner.$executeRaw`UPDATE "PublicationSettings" SET "directReachAcknowledgedAt" = NULL WHERE "schoolId" = ${s.schoolId}::uuid`;
         assert.equal(await answerOf(s), null, 'the question is open again');
         spy.sent.length = 0; // the park itself told the class (the school had answered): the check starts from here
-        const told = (): string[] => spy.sent.map((notice) => notice.type);
+        // The class's notices: the lesson's teacher is told too (teacher-notices.ts).
+        const told = (): string[] => spy.sent.filter((notice) => !notice.userIds.includes(s.teacherId)).map((notice) => notice.type);
         const rowsBefore = await standing(tuesday.id);
         assert.ok(rowsBefore.split('|')[1]!.length > 0, 'the parked lesson still has calendar rows');
         const brickOf = async () => {

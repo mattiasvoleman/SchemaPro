@@ -14,11 +14,15 @@ vi.mock("@/i18n/navigation", () => ({
   useRouter: () => ({ push: nav.push, replace: vi.fn() }),
 }));
 
+/** The address's query, and the dates each read of the teacher's lessons asked for. */
+const address = vi.hoisted(() => ({ query: "", asked: [] as string[] }));
+vi.mock("next/navigation", () => ({ useSearchParams: () => new URLSearchParams(address.query) }));
+
 /** A Monday: the grid places a lesson by its weekday. */
 const MONDAY = "2026-09-07";
 
 vi.mock("@/lib/queries", () => ({
-  useTeacherLessons: () => ({
+  useTeacherLessons: (_teacher: string, from: string, to: string) => (address.asked.push(`${from} ${to}`), {
     data: [
       {
         id: "l-own",
@@ -166,5 +170,29 @@ describe("the teacher's week", () => {
     render(<TeacherSchedulePage />);
     expect(screen.getByText("schedule.passesLoadFailed")).toBeInTheDocument();
     expect(document.querySelector('[data-lesson-id="l-own"]')).not.toBeNull();
+  });
+});
+
+describe("the week the address names", () => {
+  beforeEach(() => {
+    address.query = "";
+    address.asked.length = 0;
+  });
+
+  it("opens the week that day is in, and follows the address when it changes", async () => {
+    address.query = "week=2027-03-11";
+    const view = render(<TeacherSchedulePage />);
+    await vi.waitFor(() => expect(address.asked.at(-1)).toBe("2027-03-08 2027-03-14"));
+    address.query = "week=2027-04-06";
+    view.rerender(<TeacherSchedulePage />);
+    await vi.waitFor(() => expect(address.asked.at(-1)).toBe("2027-04-05 2027-04-11"));
+    cleanup();
+  });
+
+  it.each(["", "week=nästa", "week=2027-13-45"])("opens this week for the address %j", (query) => {
+    address.query = query;
+    render(<TeacherSchedulePage />);
+    expect(new Set(address.asked).size).toBe(1);
+    cleanup();
   });
 });
