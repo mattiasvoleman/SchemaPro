@@ -156,9 +156,11 @@ export default function GuardianPage() {
   // gateway answers their week with 404, so the card would offer a child
   // (even by default) whose week can never load.
   const activeChildren = (children ?? []).filter((child) => child.isActive);
-  // A child of age applies for their own leave (K6b): left out of the leave form, with a line that says why.
-  const leaveChildren = (children ?? []).filter((child) => !child.ofAge);
-  const ofAgeNames = (children ?? []).filter((child) => child.ofAge).map((child) => nameAmong(child, children ?? []));
+  // A child of age applies for their own leave (K6b): left out of the leave form, with a line that says why. A child who
+  // has left is offered in neither form; what was reported and applied for stays listed.
+  const leaveChildren = activeChildren.filter((child) => !child.ofAge);
+  const allLeft = (children?.length ?? 0) > 0 && activeChildren.length === 0;
+  const ofAgeNames = activeChildren.filter((child) => child.ofAge).map((child) => nameAmong(child, children ?? []));
   const selectedLeaveChildId = leaveChildren.some((child) => child.id === leaveChildId) ? leaveChildId : (leaveChildren[0]?.id ?? "");
   const leaveToday = todayFor(childById.get(selectedLeaveChildId));
   const leaveFrom = leaveStart ?? leaveToday;
@@ -219,7 +221,7 @@ export default function GuardianPage() {
 
   const header = (
     <>
-      <PageHeader title={t("title")} subtitle={t("subtitle")} />
+      <PageHeader title={t("title")} subtitle={t(allLeft ? "subtitleAllLeft" : "subtitle")} />
       {otherSchools.length > 0 ? (
         <Suspense fallback={null}>
           <OtherSchools schools={otherSchools} />
@@ -283,6 +285,7 @@ export default function GuardianPage() {
           items-start: a short list keeps its own height instead of
           stretching to the form's beside it. */}
       <div className="grid items-start gap-4 lg:grid-cols-2 [&>*]:min-w-0">
+        {allLeft ? <p className="text-sm text-muted-foreground lg:col-span-2">{t("allLeft", { count: children?.length ?? 0 })}</p> : null}
         <AbsenceCards
           form={absenceForm}
           students={(children ?? []).map((child) => ({
@@ -291,6 +294,7 @@ export default function GuardianPage() {
             // A child of age applies for their own leave: no link to a form that does not take them.
             leaveHref: child.ofAge ? null : "#leave-request",
             named: { choice: nameAmong(child, children ?? []), row: childName(child.id) },
+            left: !child.isActive,
           }))}
           // The school's today is the children's: read again before the form goes there.
           onPastDay={async () => (await refetchChildren()).isSuccess}
@@ -312,76 +316,78 @@ export default function GuardianPage() {
         ) : null}
 
         {/* The report form's link lands here: clear of the sticky header. */}
-        <SectionCard id="leave-request" className="scroll-mt-20" title={t("leaveTitle")} description={t("leaveBody")}>
-          {ofAgeNames.length > 0 ? (
-            <p className="mb-4 text-sm text-muted-foreground">{t("leaveChildrenOfAge", { count: ofAgeNames.length, names: ofAgeNames.join(", ") })}</p>
-          ) : null}
-          <div className="space-y-4" hidden={leaveChildren.length === 0}>
-            <FormField id="leave-child" label={t("child")}>
-              <NativeSelect
-                value={selectedLeaveChildId}
-                onChange={(e) => setLeaveChildId(e.target.value)}
-              >
-                {leaveChildren.map((child) => (
-                  <option key={child.id} value={child.id}>
-                    {nameAmong(child, children ?? [])}
-                  </option>
-                ))}
-              </NativeSelect>
-            </FormField>
-            <div className="grid gap-4 sm:grid-cols-2 [&>*]:min-w-0">
-              <FormField id="leave-start" label={t("from")}>
-                <DateField
-                  label={t("from")}
-                  id="leave-start"
-                  min={leaveToday}
-                  value={leaveFrom}
-                  onChange={(value) => setLeaveStart(value)}
-                />
-              </FormField>
-              <FormField id="leave-end" label={t("to")}>
-                <DateField
-                  label={t("to")}
-                  id="leave-end"
-                  min={leaveFrom}
-                  max={lastLeaveDay(leaveFrom)}
-                  value={leaveTo}
-                  onChange={(value) => setLeaveEnd(value)}
-                />
-              </FormField>
-            </div>
-            {policyAsks(policy) ? (
-              <Suspense fallback={null}>
-                <LeavePolicyFields policy={policy} contact={leaveContact} problem={contactIssue} onChange={setLeaveContact} />
-              </Suspense>
+        {activeChildren.length === 0 ? null : (
+          <SectionCard id="leave-request" className="scroll-mt-20" title={t("leaveTitle")} description={t("leaveBody")}>
+            {ofAgeNames.length > 0 ? (
+              <p className="mb-4 text-sm text-muted-foreground">{t("leaveChildrenOfAge", { count: ofAgeNames.length, names: ofAgeNames.join(", ") })}</p>
             ) : null}
-            <FormField id="leave-reason" label={t("reason")}>
-              <Textarea rows={3} value={leaveReason} onChange={(e) => setLeaveReason(e.target.value)} />
-            </FormField>
-            <Button
-              className="w-full"
-              onClick={doRequestLeave}
-              disabled={
-                leaveActions.request.isPending ||
-                !selectedLeaveChildId ||
-                leaveReason.trim().length < 3 ||
-                contactIssue !== null
-              }
-            >
-              {leaveActions.request.isPending ? (
-                <>
-                  <Loader2 className="animate-spin" aria-hidden="true" />
-                  {t("sending")}
-                </>
-              ) : (
-                <>
-                  <Send aria-hidden="true" />
-                  {t("leaveSubmit")}
-                </>
-              )}
-            </Button>
-          </div>
-        </SectionCard>
+            <div className="space-y-4" hidden={leaveChildren.length === 0}>
+              <FormField id="leave-child" label={t("child")}>
+                <NativeSelect
+                  value={selectedLeaveChildId}
+                  onChange={(e) => setLeaveChildId(e.target.value)}
+                >
+                  {leaveChildren.map((child) => (
+                    <option key={child.id} value={child.id}>
+                      {nameAmong(child, children ?? [])}
+                    </option>
+                  ))}
+                </NativeSelect>
+              </FormField>
+              <div className="grid gap-4 sm:grid-cols-2 [&>*]:min-w-0">
+                <FormField id="leave-start" label={t("from")}>
+                  <DateField
+                    label={t("from")}
+                    id="leave-start"
+                    min={leaveToday}
+                    value={leaveFrom}
+                    onChange={(value) => setLeaveStart(value)}
+                  />
+                </FormField>
+                <FormField id="leave-end" label={t("to")}>
+                  <DateField
+                    label={t("to")}
+                    id="leave-end"
+                    min={leaveFrom}
+                    max={lastLeaveDay(leaveFrom)}
+                    value={leaveTo}
+                    onChange={(value) => setLeaveEnd(value)}
+                  />
+                </FormField>
+              </div>
+              {policyAsks(policy) ? (
+                <Suspense fallback={null}>
+                  <LeavePolicyFields policy={policy} contact={leaveContact} problem={contactIssue} onChange={setLeaveContact} />
+                </Suspense>
+              ) : null}
+              <FormField id="leave-reason" label={t("reason")}>
+                <Textarea rows={3} value={leaveReason} onChange={(e) => setLeaveReason(e.target.value)} />
+              </FormField>
+              <Button
+                className="w-full"
+                onClick={doRequestLeave}
+                disabled={
+                  leaveActions.request.isPending ||
+                  !selectedLeaveChildId ||
+                  leaveReason.trim().length < 3 ||
+                  contactIssue !== null
+                }
+              >
+                {leaveActions.request.isPending ? (
+                  <>
+                    <Loader2 className="animate-spin" aria-hidden="true" />
+                    {t("sending")}
+                  </>
+                ) : (
+                  <>
+                    <Send aria-hidden="true" />
+                    {t("leaveSubmit")}
+                  </>
+                )}
+              </Button>
+            </div>
+          </SectionCard>
+        )}
 
         <SectionCard id="leave-requests" title={t("leavesTitle")}>
           {leavesQuery.isLoading ? (

@@ -1,10 +1,10 @@
-import { ForbiddenException, NotFoundException } from '@nestjs/common';
+import { ConflictException, ForbiddenException, NotFoundException } from '@nestjs/common';
 import type { PrismaClient } from '@prisma/client';
 import { Role } from '../auth/enums/role.enum';
 import type { AuthenticatedUser } from '../auth/interfaces/authenticated-user.interface';
 import { todayInZone } from '../common/utils/time';
 import { schoolTimezone } from '../cover/cover-context';
-import { FAMILY_NOT_GUARDIAN, FAMILY_ROLE_CANNOT_REPORT, FAMILY_STUDENT_ONLY_SELF, STUDENT_NOT_FOUND } from '../common/problems';
+import { FAMILY_NOT_GUARDIAN, FAMILY_PUPIL_INACTIVE, FAMILY_ROLE_CANNOT_REPORT, FAMILY_STUDENT_ONLY_SELF, STUDENT_NOT_FOUND } from '../common/problems';
 
 /*
  * Who may act for a pupil: report an absence (FamilyService) or file a leave
@@ -44,13 +44,20 @@ export async function pupilIsOfAge(tx: PrismaClient, studentId: string): Promise
   return pupil?.ofAge === true;
 }
 
-/** The pupil's school, as the caller reads the pupil; 404 when they cannot. */
-export async function schoolIdOf(tx: PrismaClient, studentId: string): Promise<string> {
+/**
+ * The pupil's school, for a new report or request about the pupil, as the
+ * caller reads the pupil: 404 when they cannot, 409 for a pupil who has left
+ * (inactive), about whom neither is filed, whoever asks.
+ */
+export async function schoolIdOfActivePupil(tx: PrismaClient, studentId: string): Promise<string> {
   const student = await tx.user.findUnique({
     where: { id: studentId },
-    select: { schoolId: true },
+    select: { schoolId: true, isActive: true },
   });
   if (!student) throw new NotFoundException({ message: 'Student not found.', code: STUDENT_NOT_FOUND });
+  if (!student.isActive) {
+    throw new ConflictException({ message: 'The pupil is no longer at the school.', code: FAMILY_PUPIL_INACTIVE });
+  }
   return student.schoolId;
 }
 
