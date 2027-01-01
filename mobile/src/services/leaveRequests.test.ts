@@ -441,6 +441,8 @@ describe('withdrawLeaveRequest', () => {
     expect(await words(404, 'LEAVE_REQUEST_NOT_FOUND')).toBe(sv('leave.withdraw.gone'));
     // A gateway with no such route says 404 and names nothing.
     expect(await words(404)).toBe(sv('leave.withdraw.notHere'));
+    // A 404 that names something else is a route that is there: nothing is said of where it can be done.
+    expect(await words(404, 'SOMETHING_ELSE')).toBe(sv('leave.withdraw.failed'));
     expect(await words(500)).toBe(sv('leave.withdraw.failed'));
     expect(withdrawErrorText(new TypeError('Network request failed'), sv)).toBe(sv('leave.withdraw.offline'));
     expect(withdrawErrorText(await refused(409, 'LEAVE_REQUEST_DECIDED'), en)).toBe(en('leave.withdraw.decided'));

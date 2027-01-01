@@ -355,7 +355,7 @@ describe('ScheduleScreen opened by the notice that the schedule changed', () => 
   ])('keeps the week when the read of the days from today answers after it, with %s', async (_, late) => {
     const answerToday = held();
     mockLessonRows = [ofSubject('Matematik')];
-    const tree = await render();
+    tree = await render();
     expect(draws(tree, 'Matematik')).toBe(true);
     await answerToday(late);
     await settle();
@@ -367,7 +367,7 @@ describe('ScheduleScreen opened by the notice that the schedule changed', () => 
   it('keeps spinning while the week is on its way, though the read of the days from today has answered', async () => {
     const answerToday = held();
     const answerWeek = held();
-    const tree = await render();
+    tree = await render();
     await answerToday({ data: [ofSubject('Bild')], error: null });
     await settle();
     expect(tree.root.findAll((n) => isHostOf(n, 'ActivityIndicator'))).toHaveLength(1);
@@ -379,7 +379,7 @@ describe('ScheduleScreen opened by the notice that the schedule changed', () => 
   });
 
   it('reads and names the week of the day the notice names, and goes back to the days from today', async () => {
-    const tree = await render();
+    tree = await render();
     expect(mockAsked.slice(-2)).toEqual([`gte ${monday}`, `lte ${sunday}`]);
     expect(hasText(tree, t('schedule.weekOf', { date: formatDayHeading(monday, 'sv') }))).toBe(true);
     const back = tree.root.findAll((n) => n.props.accessibilityRole === 'button' && n.findAll((c) => isHostOf(c, 'Text') && textOf(c) === t('schedule.fromToday')).length > 0)[0]!;
@@ -397,7 +397,7 @@ describe('ScheduleScreen opened by the notice that the schedule changed', () => 
     ['a row that names no day', () => ({})],
   ])('stays on the days from today for %s', async (_, meta) => {
     mockNoticeMeta = meta();
-    const tree = await render();
+    tree = await render();
     expect(mockAsked.filter((step) => step.startsWith('gte')).every((step) => step === `gte ${today}`)).toBe(true);
     expect(hasText(tree, t('schedule.fromToday'))).toBe(false);
   });
