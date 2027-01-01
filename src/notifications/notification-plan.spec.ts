@@ -94,6 +94,9 @@ describe('planNotice, a week’s vikarie lessons told as one (G5c)', () => {
 
   it('adds up with the lessons told one at a time, in one push of each kind', async () => {
     expect(await bodies([week(false), one(false)])).toEqual(['6 lektioner har vikarie.']);
-    expect((await bodies([week(true), one(true), one(false)])).sort()).toEqual([expect.any(String), 'Du har 6 nya vikariepass.'].sort());
+    // The class's notice of another lesson is its own push: the two kinds do not add up.
+    const both = await bodies([week(true), one(true), one(false)]);
+    expect(both).toHaveLength(2);
+    expect(both).toContain('Du har 6 nya vikariepass.');
   });
 });
