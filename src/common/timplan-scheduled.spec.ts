@@ -1,4 +1,4 @@
-import { timeBound } from '../../test/utils/stryker-bound';
+import { cpuMillis, timeBound } from '../../test/utils/stryker-bound';
 import { teachingWeeks } from '../staffing/teaching-weeks';
 import type {
   PlannedCoverageInput,
@@ -443,15 +443,14 @@ describe('schemalagt mot planerat', () => {
     ]);
     lessons.push(...langs.map((l) => lesson(l, S.SPA, '08:00', '09:00', { extraGroupIds: [classes[0]!.id] })));
     const pupils = Array.from({ length: 600 }, (_, i) => pupil(classes[i % 24]!, [langs[i % 12]!]));
-    const started = Date.now();
-    const coverage = compute({
+    const { result: coverage, ms } = cpuMillis(timeBound(1000), () => compute({
       groups: [...classes, ...langs],
       closures: [{ startDate: '2026-10-26', endDate: '2026-10-30' }, { startDate: '2027-02-15', endDate: '2027-02-19', minGradeLevel: 7, maxGradeLevel: 9 }],
       requirements,
       lessons,
       pupils,
-    });
-    expect(Date.now() - started).toBeLessThan(timeBound(1000));
+    }));
+    expect(ms).toBeLessThan(timeBound(1000));
     expect(coverage.pupilCount).toBe(600);
   });
 });

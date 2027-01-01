@@ -1,4 +1,4 @@
-import { timeBound } from '../../test/utils/stryker-bound';
+import { cpuMillis, timeBound } from '../../test/utils/stryker-bound';
 import { teachingWeeks } from '../staffing/teaching-weeks';
 import plannedFixture from './__fixtures__/timplan-planned-cases.json';
 import { nationalCellOf } from './timplan-coverage';
@@ -1408,14 +1408,12 @@ describe('computePlannedCoverage', () => {
         pupils,
       });
 
-      const started = performance.now();
-      const coverage = computePlannedCoverage(world);
-      const elapsed = performance.now() - started;
+      const { result: coverage, ms } = cpuMillis(timeBound(2000), () => computePlannedCoverage(world));
 
       expect(pupils).toHaveLength(600);
       expect(coverage.pupilCount).toBe(600);
       expect(coverage.groups).toHaveLength(24);
-      expect(elapsed).toBeLessThan(timeBound(2000));
+      expect(ms).toBeLessThan(timeBound(2000));
     });
   });
 

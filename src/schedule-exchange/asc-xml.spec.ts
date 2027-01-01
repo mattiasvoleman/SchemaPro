@@ -1,4 +1,4 @@
-import { timeBound } from '../../test/utils/stryker-bound';
+import { cpuMillis, timeBound } from '../../test/utils/stryker-bound';
 import { decodeAscBytes, readAscXml, writeAscXml } from './asc-xml';
 import { highSchoolDocument, smallSchoolDocument } from './__fixtures__/documents';
 import {
@@ -683,16 +683,14 @@ describe('CHOICE 8: terms and dates', () => {
     });
 
     it.each([0, 100, 32_000])('reads a name of a dash, %i blanks and an x in no time (it was quadratic)', (blanks) => {
-      const started = Date.now();
-      const r = readTerm(`–${' '.repeat(blanks)}x`);
-      expect(Date.now() - started).toBeLessThan(timeBound(1000));
+      const { result: r, ms } = cpuMillis(timeBound(1000), () => readTerm(`–${' '.repeat(blanks)}x`));
+      expect(ms).toBeLessThan(timeBound(1000));
       expect(r.lessons[0]).toMatchObject({ from: null, to: null });
     });
 
     it.each([0, 50, 32_000])('reads a name of a date, %i blanks, a dash, the same blanks and an x in no time', (blanks) => {
-      const started = Date.now();
-      readTerm(`2026-08-17${' '.repeat(blanks)}–${' '.repeat(blanks)}x`);
-      expect(Date.now() - started).toBeLessThan(timeBound(1000));
+      const { ms } = cpuMillis(timeBound(1000), () => readTerm(`2026-08-17${' '.repeat(blanks)}–${' '.repeat(blanks)}x`));
+      expect(ms).toBeLessThan(timeBound(1000));
     });
 
     it.each([
@@ -1818,9 +1816,8 @@ describe('CHOICE 20: limits and invalid files', () => {
     });
 
     it('costs the cards of a lesson with a megabyte of ones in its weeks the length check, not the megabyte', () => {
-      const started = Date.now();
-      const r = readAscXml(mini({ lessons: [lessonRow({ weeks: '1'.repeat(1_000_000) })], cards: Array.from({ length: 4000 }, () => cardRow({ weeks: null })) }));
-      expect(Date.now() - started).toBeLessThan(timeBound(2000));
+      const { result: r, ms } = cpuMillis(timeBound(2000), () => readAscXml(mini({ lessons: [lessonRow({ weeks: '1'.repeat(1_000_000) })], cards: Array.from({ length: 4000 }, () => cardRow({ weeks: null })) })));
+      expect(ms).toBeLessThan(timeBound(2000));
       expect(r.problems).toHaveLength(MAX_PROBLEMS + 1);
     });
   });
@@ -1832,9 +1829,8 @@ describe('CHOICE 20: limits and invalid files', () => {
       const groups = Array.from({ length: n }, (_, i) => `<group id="G${i}" classid="C${i}" name="g${i}" entireclass="0"/>`).join('');
       const ids = (prefix: string): string => Array.from({ length: n }, (_, i) => `${prefix}${i}`).join(',');
       const xml = mini({ groups: `<groups>${groups}</groups>`, lessons: [lessonRow({ classids: ids('C'), groupids: ids('G') })] }).replace('<classes><class id="C1" name="7A"/><class id="C2" name="7B"/></classes>', `<classes>${classes}</classes>`);
-      const started = Date.now();
-      const r = readAscXml(xml);
-      expect(Date.now() - started).toBeLessThan(timeBound(3000));
+      const { result: r, ms } = cpuMillis(timeBound(3000), () => readAscXml(xml));
+      expect(ms).toBeLessThan(timeBound(3000));
       expect(r.problems).toEqual([]);
       expect(r.lessons).toHaveLength(1);
       expect(r.lessons[0]!.extraGroups).toHaveLength(n - 1);
@@ -1842,9 +1838,8 @@ describe('CHOICE 20: limits and invalid files', () => {
 
     it('30 000 cards of a lesson that wants two periods in a row (were copied once per card: 1.8 s)', () => {
       const cards = Array.from({ length: 40_000 }, (_, i) => cardRow({ period: String(1 + (i % 2)), days: '10000' }));
-      const started = Date.now();
-      const r = readAscXml(mini({ lessons: [lessonRow({ periodspercard: '2' })], cards }));
-      expect(Date.now() - started).toBeLessThan(timeBound(1500));
+      const { result: r, ms } = cpuMillis(timeBound(1500), () => readAscXml(mini({ lessons: [lessonRow({ periodspercard: '2' })], cards })));
+      expect(ms).toBeLessThan(timeBound(1500));
       expect(r.problems.length).toBeGreaterThan(0);
     });
   });
