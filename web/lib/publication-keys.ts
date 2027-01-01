@@ -24,13 +24,12 @@ export const PUBLICATION_KEYS = {
 
 /**
  * What a write to the calendar makes stale: every calendar read (the
- * teacher's, the pupil's, the day planner's, the absence page's), the meal
- * and rast rows publish dates, and the figures read off the calendar — P3's
+ * teacher's, the day planner's, the absence page's), the rast rows publish
+ * dates, and the figures read off the calendar — P3's
  * delivered time and the staffing reconciliation.
  */
 export const AFTER_CALENDAR_WRITE: readonly (readonly string[])[] = [
   ["calendarLessons"],
-  ["calendar-lunches"],
   ["calendar-rasts"],
   ["dayLessons"],
   ["teacherLessons"],

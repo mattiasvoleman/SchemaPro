@@ -123,18 +123,44 @@ describe('Kommande (e2e)', () => {
     await request(http()).post('/api/v1/coming/tasks').set('x-test-user', admin('EXPEDITION')).send(body).expect(201);
   });
 
+  /** The school's row of settings as the database keeps it: an upsert changes only what it is given. */
+  function keepSettings(): void {
+    let row: { weeklyLimit: number | null; dailyDigest: boolean } | null = null;
+    harness.tx.comingTaskSettings.upsert.mockImplementation(async ({ create, update }: { create: object; update: object }) => {
+      row = row ? { ...row, ...update } : { weeklyLimit: 3, dailyDigest: false, ...create };
+      return row;
+    });
+    harness.tx.comingTaskSettings.findUnique.mockImplementation(async () => row);
+  }
+
+  it('saves the summary alone and keeps a limit another has changed since it was read', async () => {
+    keepSettings();
+    const put = (who: string, body: object) => request(http()).put('/api/v1/coming/settings').set('x-test-user', who).send(body).expect(200);
+    const read = await request(http()).get('/api/v1/coming/settings').set('x-test-user', admin('REKTOR')).expect(200);
+    expect(read.body).toEqual({ weeklyLimit: 3, dailyDigest: false });
+    await put(admin('FULL'), { weeklyLimit: 5 });
+    expect((await put(admin('REKTOR'), { dailyDigest: true })).body).toEqual({ weeklyLimit: 5, dailyDigest: true });
+    expect(harness.tx.comingTaskSettings.upsert).toHaveBeenLastCalledWith(expect.objectContaining({ update: { dailyDigest: true } }));
+    expect((await put(admin('FULL'), { weeklyLimit: null })).body).toEqual({ weeklyLimit: null, dailyDigest: true });
+  });
+
   it('lets those who decide set the school’s weekly limit, and no one else', async () => {
+    keepSettings();
     for (const who of [admin('FULL'), admin('REKTOR')]) {
       const saved = await request(http()).put('/api/v1/coming/settings').set('x-test-user', who).send({ weeklyLimit: 3 }).expect(200);
-      expect(saved.body).toEqual({ weeklyLimit: 3 });
+      expect(saved.body).toEqual({ weeklyLimit: 3, dailyDigest: false });
     }
     await request(http()).put('/api/v1/coming/settings').set('x-test-user', admin('FULL')).send({ weeklyLimit: null }).expect(200);
     expect(harness.tx.comingTaskSettings.upsert).toHaveBeenCalledTimes(3);
+    // The daily summary left out is left alone: the weekly limit's card must not turn it off (and drop its picture).
+    for (const [call] of harness.tx.comingTaskSettings.upsert.mock.calls as Array<[{ update: object }]>) expect(call.update).not.toHaveProperty('dailyDigest');
     for (const who of [as('TEACHER'), admin('SCHEMALAGGARE'), admin('EXPEDITION'), admin('LASARE')]) {
       await request(http()).put('/api/v1/coming/settings').set('x-test-user', who).send({ weeklyLimit: 3 }).expect(403);
     }
     expect(harness.tx.comingTaskSettings.upsert).toHaveBeenCalledTimes(3);
-    await request(http()).get('/api/v1/coming/settings').set('x-test-user', as('TEACHER')).expect(200);
+    const read = await request(http()).get('/api/v1/coming/settings').set('x-test-user', as('TEACHER')).expect(200);
+    // The last that was saved.
+    expect(read.body).toEqual({ weeklyLimit: null, dailyDigest: false });
   });
 
   it('refuses before the service what the DTOs do not take', async () => {
@@ -151,7 +177,7 @@ describe('Kommande (e2e)', () => {
     for (const wrong of [{ cancelled: 'ja' }, { basis: 'igår' }, { dueDate: 20261027 }, { kind: null }]) {
       await request(http()).put(`/api/v1/coming/tasks/${TASK_ID}`).set('x-test-user', as('TEACHER')).send(wrong).expect(400);
     }
-    for (const wrong of [{}, { weeklyLimit: 0 }, { weeklyLimit: 21 }, { weeklyLimit: 1.5 }]) {
+    for (const wrong of [{}, { weeklyLimit: 0 }, { weeklyLimit: 21 }, { weeklyLimit: 1.5 }, { weeklyLimit: 3, dailyDigest: 'ja' }, { weeklyLimit: 3, dailyDigest: null }]) {
       await request(http()).put('/api/v1/coming/settings').set('x-test-user', admin('FULL')).send(wrong).expect(400);
     }
     await request(http()).put('/api/v1/coming/tasks/not-a-uuid').set('x-test-user', as('TEACHER')).send({ title: 'x' }).expect(400);

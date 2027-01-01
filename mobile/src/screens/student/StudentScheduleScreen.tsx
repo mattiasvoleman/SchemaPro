@@ -11,9 +11,9 @@ import { FamilyWeek } from '../family/FamilyWeek';
  * show (publicTeacherDisplay, nobody by default), a substitute is marked and not
  * named, and the meal and the breaks are drawn among the lessons.
  */
-export function StudentScheduleScreen(): React.JSX.Element | null {
+export function StudentScheduleScreen({ comingAsked }: { readonly comingAsked?: number }): React.JSX.Element | null {
   const { authState } = useAuth();
   const { t } = useI18n();
   if (!authState.teacherId) return null;
-  return <FamilyWeek studentId={authState.teacherId} title={t('studentSchedule.title')} subtitle={t('childSchedule.body')} />;
+  return <FamilyWeek studentId={authState.teacherId} title={t('studentSchedule.title')} subtitle={t('childSchedule.body')} comingAsked={comingAsked} />;
 }

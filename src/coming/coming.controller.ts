@@ -7,7 +7,7 @@ import { Role } from '../auth/enums/role.enum';
 import { JwtAuthGuard } from '../auth/jwt-auth.guard';
 import { RolesGuard } from '../auth/roles.guard';
 import type { AuthenticatedUser } from '../auth/interfaces/authenticated-user.interface';
-import { ComingService, type ComingTaskAnswer, type ComingWarningAnswer, type StaffComing } from './coming.service';
+import { ComingService, type ComingSettingsAnswer, type ComingTaskAnswer, type ComingWarningAnswer, type StaffComing } from './coming.service';
 import {
   ComingListQueryDto,
   ComingWarningQueryDto,
@@ -24,7 +24,7 @@ import {
  *   POST   coming/tasks           a test or a hand-in
  *   PUT    coming/tasks/:id       changed, moved or called off
  *   DELETE coming/tasks/:id       removed, the day it was made
- *   GET    coming/settings        the school's weekly limit
+ *   GET    coming/settings        the school's weekly limit and whether the daily summary is on
  *   PUT    coming/settings        rektor's or a full administrator's
  *
  * A pupil and a guardian read theirs at GET family/coming. An administrator's write of a task is DRIFT's, as a lesson log's; one who teaches writes DRIFT too (only LASARE does not, and does
@@ -77,14 +77,14 @@ export class ComingController {
 
   @Get('settings')
   @Roles(Role.TEACHER, Role.SCHOOL_ADMIN)
-  settings(@CurrentUser() user: AuthenticatedUser): Promise<{ weeklyLimit: number | null }> {
+  settings(@CurrentUser() user: AuthenticatedUser): Promise<ComingSettingsAnswer> {
     return this.coming.settings(user);
   }
 
   @Put('settings')
   @Roles(Role.SCHOOL_ADMIN)
   @Decides()
-  saveSettings(@Body() dto: PutComingSettingsDto, @CurrentUser() user: AuthenticatedUser): Promise<{ weeklyLimit: number | null }> {
+  saveSettings(@Body() dto: PutComingSettingsDto, @CurrentUser() user: AuthenticatedUser): Promise<ComingSettingsAnswer> {
     return this.coming.saveSettings(dto, user);
   }
 }
