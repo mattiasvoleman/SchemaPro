@@ -123,9 +123,13 @@ const CLASSIFIED: Record<string, { basis: Basis; why: string }> = {
     why: 'a membership file’s rows placing pupils in a half (Halvklasser): each pupil’s class and placement as written, the facts the half trigger holds them to',
   },
   'src/users/users.service.ts': { basis: 'CURRENT', why: 'a user’s own class, read before it is written' },
+  'src/intake/prepared-year.ts': {
+    basis: 'PROJECTED',
+    why: 'Vad kom in for the following year: its classes and pupils as the activation would leave them; memberships as they are',
+  },
   'src/intake/intake.service.ts': {
     basis: 'CURRENT',
-    why: 'Vad kom in: what the school holds now, of the ACTIVE year alone (the route takes no year, because a rolled year’s classes have no pupils in them until the activation): the classes a post reaches through a pupil’s teaching group, the groups with no members, the pupils with no class; it lists no pupil and no lesson roster',
+    why: 'Vad kom in: what the school holds now, of the ACTIVE year (the following year’s pupils are prepared-year.ts’s, since a rolled year’s classes have no pupils in them until the activation): the classes a post reaches through a pupil’s teaching group, the groups with no members, the pupils with no class; it lists no pupil and no lesson roster',
   },
   'src/timplan/timplan-stage.service.ts': {
     basis: 'CURRENT',
@@ -460,6 +464,9 @@ describe('the roster-reader inventory', () => {
       // same SUBSTITUTE decision, placed as the administrator who asked, so it
       // asks behörighet through assignInTransaction and answers the same 409.
       //
+      // Vad kom in (IntakeController.read) reads a basis only when it is asked for the following läsår (prepared-year.ts):
+      // that year's classes as its activation would leave them. The active year is counted as it is.
+      //
       // Planerat mot timplan's pupil read for one class
       // (TimplanCoverageController.plannedPupils) reads the year's rosters as
       // the overview does and answers for one class, so it answers the 409 the
@@ -608,6 +615,7 @@ describe('the roster-reader inventory', () => {
         'FirstScheduleController.start',
         'FirstScheduleController.undo',
         'ImportController.importRequirements',
+        'IntakeController.read',
         'LessonSplitController.merge',
         'LessonSplitController.mergeCard',
         'LessonSplitController.split',

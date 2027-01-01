@@ -12,9 +12,11 @@ import IntakePage from "./page";
 
 const state = vi.hoisted(() => ({
   query: { data: undefined as unknown, isLoading: false, isError: false, refetch: vi.fn() },
+  /** The following year's read, by its id. */
+  other: undefined as undefined | { data: unknown; isLoading: boolean; isError: boolean; refetch: () => void },
 }));
 
-vi.mock("@/lib/intake-queries", () => ({ useIntake: () => state.query }));
+vi.mock("@/lib/intake-queries", () => ({ useIntake: (id?: string) => (id && state.other ? state.other : state.query) }));
 vi.mock("@/i18n/navigation", () => ({
   Link: ({ href, children }: { href: string; children: ReactNode }) => <a href={href}>{children}</a>,
 }));
@@ -35,6 +37,9 @@ const view = (areas: IntakeArea[], year: IntakeView["year"] = { id: "y", name: "
   const there = areas.flatMap((entry) => entry.gaps).filter((entry) => entry.count > 0);
   return {
     year,
+    choices: year === null ? [] : [year],
+    startingNextYear: null,
+    classSizes: [],
     areas,
     hard: there.filter((entry) => entry.level === "HARD").length,
     soft: there.filter((entry) => entry.level === "SOFT").length,
@@ -46,6 +51,60 @@ const card = (name: string) => screen.getByRole("region", { name: `intake.areas.
 
 beforeEach(() => {
   state.query = { data: undefined, isLoading: false, isError: false, refetch: vi.fn() };
+  state.other = undefined;
+});
+
+describe("the following school year", () => {
+  const choices = [
+    { id: "y", name: "2026/27", isActive: true },
+    { id: "n", name: "2027/28", isActive: false },
+  ];
+
+  it("offers no choice to a school with one year", () => {
+    state.query = { ...state.query, data: view([]) };
+    render(<IntakePage />);
+    expect(screen.queryByRole("group", { name: "intake.yearChoice" })).toBeNull();
+  });
+
+  it("says how many are placed there, and shows that year's classes when it is chosen", async () => {
+    state.query = { ...state.query, data: { ...view([]), choices, startingNextYear: { count: 4, yearName: "2027/28" } } };
+    state.other = {
+      data: {
+        ...view([], choices[1]!),
+        choices,
+        classSizes: [
+          { name: "7A", gradeLevel: 7, pupils: 4, isNew: true },
+          { name: "8A", gradeLevel: 8, pupils: 0, isNew: false },
+        ],
+      },
+      isLoading: false,
+      isError: false,
+      refetch: vi.fn(),
+    };
+    const user = userEvent.setup();
+    render(<IntakePage />);
+    expect(screen.getByText("intake.startingNext(4|2027/28)")).toBeInTheDocument();
+    expect(screen.queryByRole("region", { name: "intake.classSizesTitle" })).toBeNull();
+    await user.click(screen.getByRole("button", { name: "2027/28" }));
+    expect(screen.getByRole("button", { name: "2027/28" })).toHaveAttribute("aria-pressed", "true");
+    const sizes = screen.getByRole("region", { name: "intake.classSizesTitle" });
+    expect(within(sizes).getByText("intake.classSize(4)")).toBeInTheDocument();
+    expect(within(sizes).getAllByText("intake.newClass")).toHaveLength(1);
+    expect(screen.getByText("intake.introPrepared")).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "2026/27" }));
+    expect(screen.getByText("intake.intro")).toBeInTheDocument();
+  });
+
+  it("keeps the choice when the other year cannot be read", async () => {
+    state.query = { ...state.query, data: { ...view([]), choices } };
+    state.other = { data: undefined, isLoading: false, isError: true, refetch: vi.fn() };
+    const user = userEvent.setup();
+    render(<IntakePage />);
+    await user.click(screen.getByRole("button", { name: "2027/28" }));
+    expect(screen.getByText("intake.loadFailed")).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "2026/27" }));
+    expect(screen.getByText("intake.intro")).toBeInTheDocument();
+  });
 });
 
 describe("while it is read, and when it cannot be", () => {

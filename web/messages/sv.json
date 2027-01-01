@@ -853,7 +853,7 @@
   "intake": {
     "title": "Vad kom in",
     "subtitle": "Vad skolans grunddata innehåller, och vad som saknas för att Generera ska kunna köra",
-    "intro": "Sidan räknar det som finns i skolan under det aktiva läsåret och ändrar ingenting. Ett läsår som planeras inför nästa termin räknas inte här: dess poster och klasser prövas på Generera-sidan när du väljer det läsåret. Den säger inte att en vecka går att lägga: det kan bara Kontrollera veckan på Generera-sidan svara på, och bara ibland.",
+    "intro": "Sidan räknar det som finns i skolan under det aktiva läsåret och ändrar ingenting. Finns läsåret efter kan du välja det och se vad läsårsskiftet ger inför nästa termin: klasserna med sina elever och vad som saknas. Den säger inte att en vecka går att lägga: det kan bara Kontrollera veckan på Generera-sidan svara på, och bara ibland.",
     "year": "Aktivt läsår: {name}",
     "loadFailed": "Det som kom in kunde inte hämtas",
     "loadFailedHint": "Inga siffror visas, eftersom en tom lista inte ska läsas som en skola utan grunddata. Ladda om sidan.",
@@ -954,6 +954,10 @@
         "title": "{count, plural, one {# klass saknar} other {# klasser saknar}} årskurs",
         "hint": "En klass utan årskurs binds inte av ramtider och raster."
       },
+      "EMPTY_CLASSES": {
+        "title": "{count, plural, one {# klass får} other {# klasser får}} inga elever",
+        "hint": "Ingen elev är placerad i klassen och ingen flyttas upp i den. Placera eleverna under Personer, eller ta bort klassen."
+      },
       "CLASSES_WITHOUT_POSTS": {
         "title": "{count, plural, one {# klass nås} other {# klasser nås}} av ingen timplanspost",
         "hint": "Klassen har ingen post, ingen halva av den har en, och ingen av dess elever går i en grupp som har en. Då får den inga lektioner."
@@ -973,6 +977,10 @@
       "STUDENTS_WITHOUT_CLASS": {
         "title": "{count, plural, one {# elev tillhör} other {# elever tillhör}} ingen klass",
         "hint": "En elev utan klass får inget schema. Importen kan inte ge en klass i efterhand: sätt den under Personer."
+      },
+      "PUPILS_WITHOUT_PLACE": {
+        "title": "{count, plural, one {# elev får} other {# elever får}} ingen klass efter läsårsskiftet",
+        "hint": "Klassen de går i nu fortsätter inte i det läsåret. Förhandsvisningen av aktiveringen på Läsår säger vilka de är."
       },
       "TIMPLAN_MISSING": {
         "title": "{count, plural, one {En årskurs med klasser saknar} other {# årskurser med klasser saknar}} lokal timplan",
@@ -1031,7 +1039,14 @@
         "title": "Lärarnas egen sjukanmälan är av",
         "hint": "En lärare kan inte sjukanmäla sig själv i appen: frånvaron läggs in av en administratör. Den slås på bland inställningarna under Lärarfrånvaro."
       }
-    }
+    },
+    "introPrepared": "Sidan visar läsåret som det blir efter läsårsskiftet: nybörjarna som redan är placerade och eleverna som flyttas upp, klass för klass. Ingenting ändras. Lärare, salar och övriga uppgifter räknas som de är i dag.",
+    "yearPrepared": "Förberett läsår: {name}",
+    "yearChoice": "Läsår att visa",
+    "startingNext": "{count, plural, one {# elev är placerad} other {# elever är placerade}} i {year} och räknas inte i årets siffror.",
+    "classSizesTitle": "Klasserna efter läsårsskiftet",
+    "classSize": "{count, plural, one {# elev} other {# elever}}",
+    "newClass": "Ny klass"
   },
   "search": {
     "title": "Sök",
@@ -4283,8 +4298,8 @@
     "warnings": {
       "title": "Varningar",
       "label": "Varning:",
-      "badge": "\u26a0\ufe0e Varning",
-      "badgeRefuses": "\u26a0\ufe0e Vägrar",
+      "badge": "⚠︎ Varning",
+      "badgeRefuses": "⚠︎ Vägrar",
       "said": "{count, plural, one {En varning:} other {# varningar:}} {sentences}",
       "legend": "Märket Varning: veckan säger något om lektionen, som är sparad. Generera vägrar inte veckan för just det, men kan vägra den av något annat. Märket Vägrar: Generera kommer att vägra veckan på grund av lektionen.",
       "refuses": "Generera kommer att vägra veckan på grund av detta.",

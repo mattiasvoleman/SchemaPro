@@ -853,7 +853,7 @@
   "intake": {
     "title": "What came in",
     "subtitle": "What the school's base data holds, and what is missing before Generera can run",
-    "intro": "This page counts what is in the school for the active school year and changes nothing. A year planned for the next term is not counted here: its posts and classes are checked on the Generera page when you pick that year. It does not say that a week can be laid: only Kontrollera veckan on the Generera page can answer that, and only sometimes.",
+    "intro": "This page counts what is in the school for the active school year and changes nothing. If the year after it exists you can choose it and see what the year change gives for the next term: the classes with their pupils and what is missing. It does not say that a week can be laid: only Kontrollera veckan on the Generera page can answer that, and only sometimes.",
     "year": "Active school year: {name}",
     "loadFailed": "What came in could not be fetched",
     "loadFailedHint": "No figures are shown, because an empty list must not be read as a school with no base data. Reload the page.",
@@ -954,6 +954,10 @@
         "title": "{count, plural, one {# class has} other {# classes have}} no year group",
         "hint": "A class with no year group is bound by no frame time or break."
       },
+      "EMPTY_CLASSES": {
+        "title": "{count, plural, one {# class gets} other {# classes get}} no pupils",
+        "hint": "No pupil is placed in the class and none moves up into it. Place pupils under People, or delete the class."
+      },
       "CLASSES_WITHOUT_POSTS": {
         "title": "{count, plural, one {# class is} other {# classes are}} reached by no curriculum entry",
         "hint": "The class has no entry, none of its halves has one, and none of its pupils is in a group that has one. It then gets no lessons."
@@ -973,6 +977,10 @@
       "STUDENTS_WITHOUT_CLASS": {
         "title": "{count, plural, one {# pupil belongs} other {# pupils belong}} to no class",
         "hint": "A pupil with no class gets no timetable. An import cannot give a class afterwards: set it under People."
+      },
+      "PUPILS_WITHOUT_PLACE": {
+        "title": "{count, plural, one {# pupil gets} other {# pupils get}} no class at the year change",
+        "hint": "The class they are in now does not continue in that year. The preview of the activation under School years says who they are."
       },
       "TIMPLAN_MISSING": {
         "title": "{count, plural, one {One year with classes has} other {# years with classes have}} no local timplan",
@@ -1031,7 +1039,14 @@
         "title": "Teachers' own sick reporting is off",
         "hint": "A teacher cannot report themselves sick in the app: an administrator enters the absence. It is turned on among the settings under Teacher absence."
       }
-    }
+    },
+    "introPrepared": "This page shows the school year as it will be after the year change: the newcomers already placed and the pupils who move up, class by class. Nothing is changed. Teachers, rooms and the rest are counted as they are today.",
+    "yearPrepared": "Prepared school year: {name}",
+    "yearChoice": "School year to show",
+    "startingNext": "{count, plural, one {# pupil is placed} other {# pupils are placed}} in {year} and not counted in this year's figures.",
+    "classSizesTitle": "The classes after the year change",
+    "classSize": "{count, plural, one {# pupil} other {# pupils}}",
+    "newClass": "New class"
   },
   "search": {
     "title": "Search",
@@ -4283,8 +4298,8 @@
     "warnings": {
       "title": "Warnings",
       "label": "Warning:",
-      "badge": "\u26a0\ufe0e Warning",
-      "badgeRefuses": "\u26a0\ufe0e Refuses",
+      "badge": "⚠︎ Warning",
+      "badgeRefuses": "⚠︎ Refuses",
       "said": "{count, plural, one {One warning:} other {# warnings:}} {sentences}",
       "legend": "The Warning mark: the week says something about the lesson, which is saved. Generate will not refuse the week for that alone, but it may still refuse it for something else. The Refuses mark: Generate will refuse the week because of the lesson.",
       "refuses": "Generate will refuse the week because of this.",

@@ -74,14 +74,14 @@ function view(school: School, gaps: Record<string, IntakeGap>): IntakeView {
       area: "CLASSES",
       waitsForYear: waits,
       found: { classes: school.classes },
-      gaps: [presence("NO_CLASSES", "SOFT", school.year !== null && school.classes === 0), g("CLASSES_WITHOUT_GRADE", "SOFT"), g("CLASSES_WITHOUT_POSTS", "SOFT")],
+      gaps: [presence("NO_CLASSES", "SOFT", school.year !== null && school.classes === 0), g("CLASSES_WITHOUT_GRADE", "SOFT"), g("EMPTY_CLASSES", "INFO"), g("CLASSES_WITHOUT_POSTS", "SOFT")],
     },
     { area: "TEACHING_GROUPS", found: { teachingGroups: school.teachingGroups }, waitsForYear: waits, gaps: [g("TEACHING_GROUPS_WITHOUT_MEMBERS", "SOFT")] },
     {
       area: "PEOPLE",
       waitsForYear: false,
       found: { teachers: school.teachers, students: school.students },
-      gaps: [presence("NO_TEACHERS", "HARD", school.teachers === 0), presence("NO_STUDENTS", "SOFT", school.students === 0), g("STUDENTS_WITHOUT_CLASS", "INFO")],
+      gaps: [presence("NO_TEACHERS", "HARD", school.teachers === 0), presence("NO_STUDENTS", "SOFT", school.students === 0), g("STUDENTS_WITHOUT_CLASS", "INFO"), g("PUPILS_WITHOUT_PLACE", "INFO")],
     },
     { area: "TIMPLAN", found: { gradesWithTimplan: school.gradesWithTimplan }, waitsForYear: waits, gaps: [g("TIMPLAN_MISSING", "INFO"), g("TIMPLAN_NOT_DECIDED", "INFO")] },
     {
@@ -101,6 +101,9 @@ function view(school: School, gaps: Record<string, IntakeGap>): IntakeView {
   const there = areas.flatMap((area) => area.gaps).filter((entry) => entry.count > 0);
   return {
     year: school.year,
+    choices: school.year === null ? [] : [school.year],
+    startingNextYear: null,
+    classSizes: [],
     areas,
     hard: there.filter((entry) => entry.level === "HARD").length,
     soft: there.filter((entry) => entry.level === "SOFT").length,
@@ -184,6 +187,15 @@ const DEMO_SCHOOL: IntakeView = {
     name: "2026/2027",
     isActive: true
   },
+  choices: [
+    {
+      id: YEAR.id,
+      name: "2026/2027",
+      isActive: true
+    }
+  ],
+  startingNextYear: null,
+  classSizes: [],
   areas: [
     {
       area: "YEAR",
@@ -361,6 +373,13 @@ const DEMO_SCHOOL: IntakeView = {
           more: 0
         },
         {
+          code: "EMPTY_CLASSES",
+          level: "INFO",
+          count: 0,
+          items: [],
+          more: 0
+        },
+        {
           code: "CLASSES_WITHOUT_POSTS",
           level: "SOFT",
           count: 0,
@@ -409,6 +428,13 @@ const DEMO_SCHOOL: IntakeView = {
         },
         {
           code: "STUDENTS_WITHOUT_CLASS",
+          level: "INFO",
+          count: 0,
+          items: [],
+          more: 0
+        },
+        {
+          code: "PUPILS_WITHOUT_PLACE",
           level: "INFO",
           count: 0,
           items: [],

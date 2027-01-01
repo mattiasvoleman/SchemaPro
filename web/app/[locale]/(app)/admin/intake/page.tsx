@@ -1,9 +1,10 @@
 "use client";
 
+import { useState } from "react";
 import { useTranslations } from "next-intl";
 import { ArrowRight } from "lucide-react";
 import { Link } from "@/i18n/navigation";
-import { GRADE_GAPS, ownerOf, type IntakeArea, type IntakeGap, type IntakeLevel } from "@/lib/intake";
+import { GRADE_GAPS, ownerOf, type IntakeArea, type IntakeGap, type IntakeLevel, type IntakeView } from "@/lib/intake";
 import { useIntake } from "@/lib/intake-queries";
 import { Page } from "@/components/layout/page";
 import { PageHeader } from "@/components/layout/page-header";
@@ -36,8 +37,14 @@ const BADGE: Record<IntakeLevel, NonNullable<BadgeProps["variant"]>> = {
 export default function IntakePage() {
   const t = useTranslations("intake");
   const tCommon = useTranslations("common");
-  const intake = useIntake();
+  // The following läsår when it is chosen; the active one otherwise. The choice is the active read's, so it stays while the other loads.
+  const [chosen, setChosen] = useState<string>();
+  const current = useIntake();
+  const other = useIntake(chosen);
+  const intake = chosen === undefined ? current : other;
   const view = intake.data;
+  const choices = current.data?.choices ?? [];
+  const prepared = view?.year != null && !view.year.isActive;
   // A read that fails over figures already in hand leaves them standing (the query keeps its data), and "Inget som sidan räknar stoppar
   // Generera" must not be said over a school as it was a minute ago without saying so: the figures stay, and the page says they may be old.
   const refetchFailed = intake.isError && view !== undefined;
@@ -45,6 +52,19 @@ export default function IntakePage() {
   return (
     <Page width="wide">
       <PageHeader title={t("title")} subtitle={t("subtitle")} />
+
+      {choices.length > 1 ? (
+        <div role="group" aria-label={t("yearChoice")} className="flex flex-wrap gap-2">
+          {choices.map((choice) => {
+            const selected = choice.isActive ? chosen === undefined : chosen === choice.id;
+            return (
+              <Button key={choice.id} size="sm" variant={selected ? "default" : "outline"} aria-pressed={selected} onClick={() => setChosen(choice.isActive ? undefined : choice.id)}>
+                {choice.name}
+              </Button>
+            );
+          })}
+        </div>
+      ) : null}
 
       {intake.isLoading ? (
         <div aria-busy="true" className="space-y-4">
@@ -65,8 +85,15 @@ export default function IntakePage() {
       ) : (
         <>
           {refetchFailed ? <LoadError variant="inline" title={t("loadFailed")} hint={tCommon("refetchFailedHint")} /> : null}
-          <Summary hard={view.hard} soft={view.soft} info={view.info} yearName={view.year?.name ?? null} />
-          <p className="max-w-3xl text-sm text-muted-foreground">{t("intro")}</p>
+          <Summary
+            hard={view.hard}
+            soft={view.soft}
+            info={view.info}
+            year={view.year === null ? null : t(prepared ? "yearPrepared" : "year", { name: view.year.name })}
+          />
+          <p className="max-w-3xl text-sm text-muted-foreground">{t(prepared ? "introPrepared" : "intro")}</p>
+          {view.startingNextYear ? <p className="text-sm">{t("startingNext", { count: view.startingNextYear.count, year: view.startingNextYear.yearName })}</p> : null}
+          {prepared && view.classSizes.length > 0 ? <ClassSizes classes={view.classSizes} /> : null}
           <div className="grid gap-4 lg:grid-cols-2 [&>*]:min-w-0">
             {view.areas.map((area) => (
               <AreaCard key={area.area} area={area} />
@@ -78,7 +105,24 @@ export default function IntakePage() {
   );
 }
 
-function Summary({ hard, soft, info, yearName }: { hard: number; soft: number; info: number; yearName: string | null }) {
+function ClassSizes({ classes }: { classes: IntakeView["classSizes"] }) {
+  const t = useTranslations("intake");
+  return (
+    <SectionCard id="intake-class-sizes" title={t("classSizesTitle")}>
+      <ul className="grid gap-x-4 gap-y-1 text-sm sm:grid-cols-2 lg:grid-cols-4">
+        {classes.map((entry) => (
+          <li key={entry.name} className="flex min-w-0 flex-wrap items-center gap-2">
+            <span className="font-medium">{entry.name}</span>
+            <span className="text-muted-foreground">{t("classSize", { count: entry.pupils })}</span>
+            {entry.isNew ? <Badge variant="secondary">{t("newClass")}</Badge> : null}
+          </li>
+        ))}
+      </ul>
+    </SectionCard>
+  );
+}
+
+function Summary({ hard, soft, info, year }: { hard: number; soft: number; info: number; year: string | null }) {
   const t = useTranslations("intake");
   const others = [soft > 0 ? t("summary.soft", { count: soft }) : null, info > 0 ? t("summary.info", { count: info }) : null].filter(
     (text): text is string => text !== null,
@@ -98,9 +142,7 @@ function Summary({ hard, soft, info, yearName }: { hard: number; soft: number; i
       }
     >
       <p>{hard > 0 ? t("summary.hardBody") : t("summary.okBody")}</p>
-      {yearName !== null || others.length > 0 ? (
-        <p className="mt-1">{[yearName !== null ? t("year", { name: yearName }) : null, ...others].filter(Boolean).join(" · ")}</p>
-      ) : null}
+      {year !== null || others.length > 0 ? <p className="mt-1">{[year, ...others].filter(Boolean).join(" · ")}</p> : null}
     </Notice>
   );
 }
