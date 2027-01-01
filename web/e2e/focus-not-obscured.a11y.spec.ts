@@ -54,15 +54,15 @@ async function from(page: Page, end: "start" | "end") {
   }, end);
 }
 
-/** Walks until focus comes back to a control already met; returns how many were met and the ones covered at every point. */
-async function walk(page: Page, key: "Tab" | "Shift+Tab") {
+/** Walks until focus comes back to a control already met, or after `most` presses; returns how many were met and the ones covered at every point. */
+async function walk(page: Page, key: "Tab" | "Shift+Tab", most = 160) {
   await page.evaluate(() => {
     (window as unknown as { met: Set<Element> }).met = new Set();
   });
   const hidden: string[] = [];
   let met = 0;
   // Bounded: a page has at most a few hundred stops, and the first ones show what is pinned.
-  for (let press = 0; press < 160; press++) {
+  for (let press = 0; press < most; press++) {
     await page.keyboard.press(key);
     const at = await page.evaluate(() => {
       const el = document.activeElement as HTMLElement | null;
@@ -114,13 +114,15 @@ test("focus is not hidden whole under the bar a ticked row pins on /sv/admin/peo
   await page.getByRole("checkbox", { name: "Markera Klara Dal" }).check();
   await expect(page.locator("[data-pinned-footer]")).toBeVisible();
 
+  // The bar comes after every row, so this walk has to go through the whole page: the list alone has about a hundred stops.
+  const whole = 400;
   await from(page, "start");
-  const down = await walk(page, "Tab");
-  expect(await metBy(page.locator("[data-pinned-footer]").getByRole("button", { name: "Avmarkera" })), "the bar's own button met").toBe(true);
+  const down = await walk(page, "Tab", whole);
+  expect(await metBy(page.locator("[data-pinned-footer]").getByRole("button", { name: "Avmarkera" })), `the bar's own button met among ${down.met} controls`).toBe(true);
   expect(down.hidden).toEqual([]);
 
   await from(page, "end");
-  const up = await walk(page, "Shift+Tab");
+  const up = await walk(page, "Shift+Tab", whole);
   expect(up.met, "controls met going up").toBeGreaterThan(5);
   expect(up.hidden).toEqual([]);
 });
