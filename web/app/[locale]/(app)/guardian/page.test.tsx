@@ -30,6 +30,11 @@ const state = vi.hoisted(() => ({
   reportAbsence: vi.fn(),
   /** The children read again; the page asks when the gateway says a day has passed. */
   refetchChildren: vi.fn(),
+  /** The read of the children as the query says it: not yet answered, or failed. */
+  childrenLoading: false,
+  childrenFailed: false,
+  /** How often the list of reports was asked for. */
+  reportsAsked: 0,
   /** What the school asks of a leave request (Ledighetspolicy); as delivered: nothing. */
   policy: undefined as LeavePolicy | undefined,
   answerConsent: vi.fn(),
@@ -66,9 +71,12 @@ vi.mock("@/lib/retention-queries", () => ({ usePurgedBefore: () => ({ of: () => 
 vi.mock("@/lib/guardian-queries", () => ({
   useMyChildren: (guardianUserId: string | null) => {
     state.childrenAskedFor.push(guardianUserId);
-    return { data: state.children, isLoading: false, refetch: state.refetchChildren };
+    return { data: state.children, isLoading: state.childrenLoading, isError: state.childrenFailed, refetch: state.refetchChildren };
   },
-  useAbsenceReports: () => ({ data: state.reports }),
+  useAbsenceReports: () => {
+    state.reportsAsked += 1;
+    return { data: state.reports };
+  },
   useLeaveRequests: () => ({ data: state.leaves }),
   useAbsenceReportActions: () => ({ report: { isPending: false, mutateAsync: state.reportAbsence }, remove: { isPending: false } }),
   useLeaveRequestActions: () => ({ request: { isPending: false, mutateAsync: state.requestLeave } }),
@@ -128,6 +136,9 @@ beforeEach(() => {
   state.childrenAskedFor = [];
   state.leaves = [];
   state.policy = NO_POLICY;
+  state.childrenLoading = false;
+  state.childrenFailed = false;
+  state.reportsAsked = 0;
   state.requestLeave.mockResolvedValue({ id: "l-new", studentId: "c-1", status: "PENDING", consentRequired: false, shortNotice: false });
   state.answerConsent.mockResolvedValue({ id: "l-1", answer: "GIVEN", state: "WAITING" });
   state.withdraw.mockResolvedValue({ id: "l-1", status: "WITHDRAWN" });
@@ -720,12 +731,14 @@ describe("a report of several days (A1)", () => {
       state.children = [{ ...state.children[0]!, schoolToday: "2099-03-05" }, state.children[1]!];
       return { isSuccess: true };
     });
-    render(<GuardianPage />);
+    const page = render(<GuardianPage />);
     // The day the form held when it was sent: the school has moved past it since the page was drawn.
     fireEvent.change(field("absence-date"), { target: { value: "2099-03-03" } });
     await send();
     await waitFor(() => expect(toast.error).toHaveBeenLastCalledWith("guardian.passedDayReset"));
     expect(state.refetchChildren).toHaveBeenCalledTimes(1);
+    // The query draws the page again with what it read; the mock does not of itself.
+    page.rerender(<GuardianPage />);
     expect([field("absence-date").value, field("absence-date").dataset["min"]]).toEqual(["2099-03-05", "2099-03-05"]);
   });
 
@@ -772,5 +785,27 @@ describe("a report of several days (A1)", () => {
     expect(document.getElementById("leave-request")).not.toBeNull();
     fireEvent.change(field("absence-child"), { target: { value: "c-2" } });
     expect(screen.queryByRole("link", { name: "guardian.spanHintLink" })).toBeNull();
+  });
+});
+
+describe("the report form and the page around it", () => {
+  const value = (id: string) => (document.getElementById(id) as HTMLInputElement).value;
+
+  it("asks for the reports while the children are still being read", () => {
+    state.childrenLoading = true;
+    render(<GuardianPage />);
+    expect(state.reportsAsked).toBeGreaterThan(0);
+  });
+
+  it("keeps what was filled in when a reread of the children fails and then succeeds", () => {
+    const page = render(<GuardianPage />);
+    fireEvent.change(document.getElementById("absence-child")!, { target: { value: "c-2" } });
+    fireEvent.change(document.getElementById("absence-note")!, { target: { value: "magsjuk" } });
+    state.childrenFailed = true;
+    page.rerender(<GuardianPage />);
+    expect(document.getElementById("absence-note")).toBeNull();
+    state.childrenFailed = false;
+    page.rerender(<GuardianPage />);
+    expect([value("absence-child"), value("absence-note")]).toEqual(["c-2", "magsjuk"]);
   });
 });

@@ -32,6 +32,7 @@ const DECISION: LeaveDecisionDocument = {
   note: "Trevlig resa",
   reason: "Resa till släkt",
   requestedBy: "Vera Nord",
+  requesterRemoved: false,
   requestedAt: "2027-02-20T09:00:00.000Z",
 };
 
@@ -108,6 +109,20 @@ describe("DecisionPrintButton", () => {
     expect(paper).toHaveTextContent("5 mars 2027");
     expect(paper).not.toHaveTextContent("skoldag");
     expect(paper).not.toHaveTextContent("Beslutskommentar");
+  });
+
+  it("says on the paper that the person who applied has been removed", async () => {
+    button({ decision: { ...DECISION, requestedBy: null, requesterRemoved: true } });
+    await userEvent.click(screen.getByRole("button"));
+    await waitFor(() => expect(sheet()).not.toBeNull());
+    expect(sheet()).toHaveTextContent("Ansökt avEn person som är borttagen");
+  });
+
+  it("leaves out who applied where the reader may not know it", async () => {
+    button({ decision: { ...DECISION, requestedBy: null } });
+    await userEvent.click(screen.getByRole("button"));
+    await waitFor(() => expect(sheet()).not.toBeNull());
+    expect(sheet()).not.toHaveTextContent("Ansökt av");
   });
 
   it("is written in English too", async () => {

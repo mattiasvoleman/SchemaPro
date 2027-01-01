@@ -287,6 +287,7 @@ export const STUDENT_KEYS: readonly InventoryKey<StudentKeyKind>[] = [
   key('ComingTasks', ['createdById', 'schoolId'], 'SET NULL', kept),
   key('ComingTasks', ['updatedById', 'schoolId'], 'SET NULL', kept),
   key('GuardianAttendanceSettings', ['updatedById', 'schoolId'], 'SET NULL', kept),
+  key('SchoolContacts', ['updatedById', 'schoolId'], 'SET NULL', kept),
   key('TeachingRequirementShares', ['teacherId', 'schoolId'], 'SET NULL', kept),
   // Förlägg delade lektioner (20270208090000): the lesson a school placed on a post that shares its lessons is its teacher's, and
   // stays, unstaffed, when the person goes (the post's and the share's own keys do the same): the row keeps its day, time and room.

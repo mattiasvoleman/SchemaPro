@@ -17,6 +17,8 @@
  *       filing transaction (two LEAVE_REQUESTED rows, the delivery handed
  *       their addresses, no reason anywhere in the notice); both read it in
  *       their inbox with its facts, and a teacher who mentors nobody does not;
+ *   lw  whom a decision reaches, asked with the statement the list sends, as
+ *       rektor and as a mentor;
  *   ld  the two mentors decide at once: the second waits for the first's row
  *       lock, then finds nothing pending and is a 409; the absence is
  *       written once, on the request's skoldagar, and the guardian reads that
@@ -85,6 +87,7 @@
  * Imported by prisma-adapter-probe.ts, which hands in its `check`.
  */
 import { strict as assert } from 'node:assert';
+import { randomUUID } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { performance } from 'node:perf_hooks';
@@ -94,7 +97,7 @@ import { Client } from 'pg';
 import { Role } from '../../src/auth/enums/role.enum';
 import type { AuthenticatedUser } from '../../src/auth/interfaces/authenticated-user.interface';
 import type { PrismaService } from '../../src/database/prisma.service';
-import { LeaveService } from '../../src/family/leave.service';
+import { LeaveService, requestsNobodyIsToldOf } from '../../src/family/leave.service';
 import { readSchoolDayBasis, schoolDaysOf, type SchoolDayBreak, type SchoolDayEnrollment, type SchoolDayYear } from '../../src/family/school-days';
 import { GallringJob } from '../../src/gallring/gallring.job';
 import { Ss12000Service } from '../../src/integration/ss12000.service';
@@ -449,6 +452,18 @@ export async function leaveChecks(owner: Client, api: PrismaService, marker: str
     assert.deepEqual(await inbox(davidUser), [], 'a teacher who mentors nobody reads a request');
     const fromAdmin = await inbox(admin, 'PENDING');
     assert.deepEqual(fromAdmin.map((row) => [row.id, row.decides]), [[made.id, 'MENTOR']]);
+  });
+
+  // ---------------------------------------------------------------------
+  // (lw) whom a decision reaches
+  // ---------------------------------------------------------------------
+  await check('(lw) the list’s question of whom a decision reaches: a waiting request has somebody, for rektor and for a mentor, and an id that is no request has nobody', async () => {
+    const none = randomUUID();
+    for (const who of [admin, annaUser]) {
+      assert.deepEqual(await api.withRls(who, (tx) => requestsNobodyIsToldOf(tx, [shortId, none])), [none]);
+      const [row] = (await inbox(who, 'PENDING')).filter((candidate) => candidate.id === shortId);
+      assert.equal(row?.decisionNoticeReachesNobody, false);
+    }
   });
 
   // ---------------------------------------------------------------------

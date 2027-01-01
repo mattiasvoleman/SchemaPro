@@ -46,7 +46,7 @@ export function policyAsks(policy: LeavePolicy | undefined): policy is LeavePoli
  * none of the fields, and the list then looks as it always did.
  */
 export function hasLeaveExtras(
-  leave: Pick<LeaveRequest, "status" | "contact" | "consent"> & { requestedById?: string },
+  leave: Pick<LeaveRequest, "status" | "contact" | "consent"> & { requestedById?: string | null },
   /** The signed-in person: a request they filed that still waits can be taken back (K6). */
   me?: string,
 ): boolean {
