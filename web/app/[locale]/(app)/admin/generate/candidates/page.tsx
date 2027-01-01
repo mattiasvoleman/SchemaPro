@@ -240,12 +240,15 @@ export default function CandidatesPage() {
   // A day that is not of the year has no week to count, and an empty count must not read as no håltimmar.
   const countedOutside = Boolean(dated && year && countedDay && !inYear(countedDay, year));
   const counted = useMemo(() => {
-    if (!weeks || !dated || !countedMonday) return weeks;
+    if (!weeks || !dated || !year || !countedMonday) return weeks;
     return {
-      current: lessonsOfWeek(weeks.current, countedMonday),
-      candidates: weeks.candidates.map(({ id, week }) => ({ id, week: lessonsOfWeek(week, countedMonday) })),
+      current: lessonsOfWeek(weeks.current, countedMonday, year),
+      candidates: weeks.candidates.map(({ id, week }) => ({ id, week: lessonsOfWeek(week, countedMonday, year) })),
     };
-  }, [weeks, dated, countedMonday]);
+  }, [weeks, dated, year, countedMonday]);
+  const countedWeek = countedMonday ? Number(isoWeekOf(countedMonday).split("W")[1]) : 0;
+  // A week with lessons of odd or even weeks is counted as their average (a lesson every other week counts half), and the page says so.
+  const oddOrEven = Boolean(counted && [counted.current, ...counted.candidates.map((entry) => entry.week)].some((week) => week.some((lesson) => lesson.recurrence && lesson.recurrence !== "ALL_WEEKS")));
 
   const [idleResult, setIdleResult] = useState<IdleComparison | null>(null);
   const onIdle = useCallback((result: IdleComparison) => setIdleResult(result), []);
@@ -743,6 +746,7 @@ export default function CandidatesPage() {
                         min={year.startDate.slice(0, 10)}
                         max={year.endDate.slice(0, 10)}
                         value={countedDay}
+                        aria-describedby={`${weekId}-week`}
                         onChange={(event) => {
                           if (event.target.value) setPickedDay(event.target.value);
                         }}
@@ -750,7 +754,11 @@ export default function CandidatesPage() {
                     </FilterField>
                   </FilterBar>
                   <p className="text-sm text-foreground">
-                    {countedOutside ? t("idleWeek.outside") : t("idleWeek.hint", { week: Number(isoWeekOf(countedMonday!).split("W")[1]) })}
+                    {/* The week's number, or that the day is outside the läsår: heard when it changes, and what describes the field. */}
+                    <span id={`${weekId}-week`} role="status" aria-live="polite" aria-atomic="true">
+                      {countedOutside ? t("idleWeek.outside") : t("idleWeek.number", { week: countedWeek })}
+                    </span>
+                    {countedOutside ? null : ` ${t("idleWeek.hint", { week: countedWeek, parity: oddOrEven ? "yes" : "no" })}`}
                   </p>
                 </div>
               ) : null}

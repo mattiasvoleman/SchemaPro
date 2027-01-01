@@ -337,7 +337,8 @@ describe("the comparison table", () => {
         within(table()).getByRole("rowheader", { name: /scheduleCandidates\.row\.teachers/ }).closest("tr")!.querySelector("td")!;
       const field = screen.getByLabelText<HTMLInputElement>("scheduleCandidates.idleWeek.label");
       expect(field.value).toBe("2026-10-14");
-      expect(screen.getByText("scheduleCandidates.idleWeek.hint(42)")).toBeInTheDocument();
+      expect(screen.getByText(/scheduleCandidates\.idleWeek\.hint\(42\|no\)/)).toBeInTheDocument();
+      expect(field).toHaveAccessibleDescription("scheduleCandidates.idleWeek.number(42)");
       await waitFor(() => expect(current().textContent).toContain("scheduleCandidates.cell.minutes(120)"), { timeout: 10_000 });
 
       fireEvent.change(field, { target: { value: "2027-03-10" } });
@@ -347,6 +348,25 @@ describe("the comparison table", () => {
       fireEvent.change(field, { target: { value: "2027-07-01" } });
       expect(current().textContent).toBe("scheduleCandidates.cell.outside");
       expect(screen.getAllByText("scheduleCandidates.idleWeek.outside").length).toBeGreaterThan(0);
+      // Said by one live region, the field's.
+      expect(screen.getAllByRole("status").filter((status) => status.textContent === "scheduleCandidates.idleWeek.outside")).toHaveLength(1);
+      expect(field).toHaveAccessibleDescription("scheduleCandidates.idleWeek.outside");
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("says the figures are an average where the counted week has lessons of odd or even weeks", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(new Date("2026-10-14T10:00:00"));
+    try {
+      state.origin = [
+        master("g-7a", "s-ma", "t-1", 1, "08:00", "09:00"),
+        master("g-7a", "s-ma", "t-1", 1, "11:00", "12:00", { startDate: "2026-08-17", endDate: "2026-12-18" }),
+        master("g-7a", "s-sv", "t-1", 2, "09:00", "10:00", { recurrence: "ODD_WEEKS" }),
+      ];
+      render(<CandidatesPage />);
+      expect(await screen.findByText(/scheduleCandidates\.idleWeek\.hint\(42\|yes\)/)).toBeInTheDocument();
     } finally {
       vi.useRealTimers();
     }

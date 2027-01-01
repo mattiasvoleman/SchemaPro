@@ -10582,7 +10582,8 @@
     },
     "idleWeek": {
       "label": "En dag i veckan som håltimmarna räknas för",
-      "hint": "Vecka {week}. Lektioner har datum i det här läsåret, så håltimmarna räknar bara dem som går den veckan.",
+      "number": "Vecka {week}.",
+      "hint": "Lektioner har datum i det här läsåret. Håltimmarna räknar de lektioner vars datum gäller vecka {week}.{parity, select, yes { Siffrorna är ett snitt av udda och jämna veckor i den delen av läsåret där vecka {week} ligger.} other {}}",
       "outside": "Dagen ligger utanför läsåret, så inga håltimmar räknas."
     },
     "worse": {

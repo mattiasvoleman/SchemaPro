@@ -10582,7 +10582,8 @@
     },
     "idleWeek": {
       "label": "A day in the week the gaps are counted for",
-      "hint": "Week {week}. Some lessons this school year have dates, so the gaps count only those that run that week.",
+      "number": "Week {week}.",
+      "hint": "Some lessons this school year have dates. The gaps count the lessons whose dates cover week {week}.{parity, select, yes { The figures are an average of odd and even weeks in the part of the school year where week {week} falls.} other {}}",
       "outside": "The day is outside the school year, so no gaps are counted."
     },
     "worse": {
