@@ -4,9 +4,10 @@ import { makeStyles } from '../../theme/ThemeContext';
 import { useI18n } from '../../context/LocaleContext';
 import { formatDate } from '../../i18n/format';
 import { mayWithdraw, removeAbsenceReport, removeErrorKey } from '../../services/absenceReports';
+import { withinTime } from '../../services/answerLimit';
 import type { AbsenceReportRow } from '../../types';
 
-/** How many are shown before the reader asks for the rest. */
+/** How many are shown before the reader asks for the rest; one they may take back is shown wherever it stands. */
 const SHOWN = 30;
 
 export interface AbsenceReportListProps {
@@ -34,21 +35,22 @@ export function AbsenceReportList({ reports, me, todayFor, nameOf, onRemoved }: 
       if (inFlight.current) return;
       inFlight.current = true;
       setRemoving(id);
-      try {
-        await removeAbsenceReport(id).catch((error: unknown) => Alert.alert(t('guardian.alertTitle'), t(removeErrorKey(error))));
-        // Also after a refusal: the report may be gone, or its day past.
-        await onRemoved();
-      } finally {
-        inFlight.current = false;
-        setRemoving(null);
-      }
+      await removeAbsenceReport(id).catch((error: unknown) => Alert.alert(t('guardian.alertTitle'), t(removeErrorKey(error))));
+      // Also after a refusal: the report may be gone, or its day past. An answer that never comes leaves no button off.
+      await withinTime(() => onRemoved()).catch(() => undefined);
+      inFlight.current = false;
+      setRemoving(null);
     },
     [onRemoved, t],
   );
 
-  const dayOf = (report: AbsenceReportRow): string => formatDate(report.date.slice(0, 10), locale);
+  const timesOf = (report: AbsenceReportRow): string | null =>
+    report.startTime ? `${report.startTime.slice(0, 5)}–${report.endTime?.slice(0, 5) ?? ''}` : null;
+  // Two parts of one day are told apart by their times.
+  const whenOf = (report: AbsenceReportRow): string =>
+    [formatDate(report.date.slice(0, 10), locale), timesOf(report)].filter(Boolean).join(', ');
   const askToRemove = (report: AbsenceReportRow): void => {
-    const date = dayOf(report);
+    const date = whenOf(report);
     Alert.alert(
       nameOf ? t('guardian.deleteTitle', { name: nameOf(report.studentId), date }) : t('studentAbsence.deleteTitle', { date }),
       t(nameOf ? 'guardian.deleteBody' : 'studentAbsence.deleteBody'),
@@ -60,9 +62,10 @@ export function AbsenceReportList({ reports, me, todayFor, nameOf, onRemoved }: 
   };
 
   if (reports.length === 0) return <Text style={styles.empty}>{t('guardian.reportsEmpty')}</Text>;
+  const shown = reports.filter((report, i) => all || i < SHOWN || mayWithdraw(report, me, todayFor(report.studentId)));
   return (
     <>
-      {(all ? reports : reports.slice(0, SHOWN)).map((report) => (
+      {shown.map((report) => (
         <View key={report.id} style={styles.row}>
           <View style={styles.info}>
             {nameOf ? <Text style={styles.name}>{nameOf(report.studentId)}</Text> : null}
@@ -70,9 +73,7 @@ export function AbsenceReportList({ reports, me, todayFor, nameOf, onRemoved }: 
               {[
                 report.date.slice(0, 10),
                 t(`guardian.types.${report.type}`),
-                report.startTime
-                  ? `${report.startTime.slice(0, 5)}–${report.endTime?.slice(0, 5) ?? ''}`
-                  : t('common.fullDay'),
+                timesOf(report) ?? t('common.fullDay'),
               ].join(' · ')}
             </Text>
           </View>
@@ -85,8 +86,8 @@ export function AbsenceReportList({ reports, me, todayFor, nameOf, onRemoved }: 
               accessibilityRole="button"
               accessibilityLabel={
                 nameOf
-                  ? t('guardian.deleteA11y', { name: nameOf(report.studentId), date: dayOf(report) })
-                  : t('studentAbsence.deleteA11y', { date: dayOf(report) })
+                  ? t('guardian.deleteA11y', { name: nameOf(report.studentId), date: whenOf(report) })
+                  : t('studentAbsence.deleteA11y', { date: whenOf(report) })
               }
               accessibilityState={{ disabled: removing !== null, busy: removing === report.id }}
               disabled={removing !== null}
@@ -98,7 +99,7 @@ export function AbsenceReportList({ reports, me, todayFor, nameOf, onRemoved }: 
           ) : null}
         </View>
       ))}
-      {!all && reports.length > SHOWN ? (
+      {shown.length < reports.length ? (
         <TouchableOpacity accessibilityRole="button" onPress={() => setAll(true)} style={styles.more}>
           <Text style={styles.moreText}>{t('guardian.showAllReports', { count: reports.length })}</Text>
         </TouchableOpacity>
@@ -124,7 +125,7 @@ const useStyles = makeStyles((c) => ({
   info: { flexShrink: 1 },
   name: { color: c.text, fontWeight: '600' },
   meta: { color: c.textMuted, fontSize: 12, marginTop: 2 },
-  // 44 to touch, and the row no taller for it.
+  // 44 to touch, without the row growing by as much.
   delete: { minHeight: 44, minWidth: 44, marginVertical: -10, marginLeft: 8, justifyContent: 'center', alignItems: 'flex-end' },
   disabled: { opacity: 0.5 },
   deleteText: { color: c.danger, fontWeight: '600' },

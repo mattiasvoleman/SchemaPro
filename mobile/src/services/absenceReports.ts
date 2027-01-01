@@ -1,3 +1,4 @@
+import { withinTime } from './answerLimit';
 import { ApiError, apiRequest } from './api';
 import type { MessageKey } from '../i18n';
 import type { AbsenceReportRow, AbsenceReportType } from '../types';
@@ -86,15 +87,18 @@ export function mayWithdraw(report: AbsenceReportRow, me: string | null | undefi
 
 /**
  * Withdraws a report for today or later. The gateway refuses a past one (400),
- * and one another guardian made (403): only the reporter may withdraw it.
+ * and one another guardian made (403): only the reporter may withdraw it. An
+ * answer that does not come in time is a failure, and may still have been done.
  */
 export function removeAbsenceReport(id: string): Promise<{ id: string }> {
-  return apiRequest(`/api/v1/absence-reports/${encodeURIComponent(id)}`, { method: 'DELETE' });
+  return withinTime((signal) => apiRequest(`/api/v1/absence-reports/${encodeURIComponent(id)}`, { method: 'DELETE', signal }));
 }
 
 /** The sentence for a report that could not be taken back. */
 export function removeErrorKey(error: unknown): MessageKey {
-  if (error instanceof ApiError && error.code === 'ABSENCE_REPORT_NOT_FOUND') return 'guardian.removeGone';
-  if (error instanceof ApiError && error.params?.['reason'] === 'PAST_ABSENCE_REPORTS_CANNOT_BE') return 'guardian.removePast';
+  // No answer, or a server that failed: nobody knows whether the report went, so the list is pointed at.
+  if (!(error instanceof ApiError) || error.status >= 500) return 'guardian.removeUnknown';
+  if (error.code === 'ABSENCE_REPORT_NOT_FOUND') return 'guardian.removeGone';
+  if (error.params?.['reason'] === 'PAST_ABSENCE_REPORTS_CANNOT_BE') return 'guardian.removePast';
   return 'guardian.removeFailed';
 }

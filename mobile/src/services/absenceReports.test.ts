@@ -1,4 +1,5 @@
 import { getAccessToken, getSupabase } from './supabase';
+import { ANSWER_WITHIN_MS } from './answerLimit';
 import { ApiError } from './api';
 import { fetchAbsenceReports, mayWithdraw, removeAbsenceReport, removeErrorKey, reportAbsence, reportErrorKey } from './absenceReports';
 import type { AbsenceReportRow } from '../types';
@@ -154,7 +155,21 @@ describe('removeAbsenceReport', () => {
     expect(fetchMock).toHaveBeenCalledWith(`${BASE}/${REPORT}`, {
       method: 'DELETE',
       headers: { 'X-SchemaPro-Client': 'app', Authorization: 'Bearer jwt-guardian' },
+      signal: expect.anything(),
     });
+  });
+
+  it('gives up on an answer that never comes, and the reader is told that nobody knows', async () => {
+    jest.useFakeTimers();
+    try {
+      fetchMock.mockReturnValue(new Promise(() => undefined));
+      const gone = removeAbsenceReport(REPORT).catch((error: unknown) => error);
+      await jest.advanceTimersByTimeAsync(ANSWER_WITHIN_MS);
+      expect(removeErrorKey(await gone)).toBe('guardian.removeUnknown');
+      expect(fetchMock.mock.calls[0]![1].signal.aborted).toBe(true);
+    } finally {
+      jest.useRealTimers();
+    }
   });
 
   it('keeps an id inside its own path segment', async () => {
@@ -177,6 +192,8 @@ describe('removeAbsenceReport', () => {
     [400, { code: 'REQUEST_NOT_VALID', params: { reason: 'PAST_ABSENCE_REPORTS_CANNOT_BE' } }, 'guardian.removePast'],
     [400, { code: 'REQUEST_NOT_VALID', params: { reason: 'OTHER' } }, 'guardian.removeFailed'],
     [403, { code: 'ABSENCE_ONLY_REPORTER' }, 'guardian.removeFailed'],
+    [429, {}, 'guardian.removeFailed'],
+    [500, {}, 'guardian.removeUnknown'],
   ] as const)('says what a %i %o means for the reader', async (status, problem, says) => {
     fetchMock.mockResolvedValue(answer(status, { message: 'refused', ...problem }));
     expect(removeErrorKey(await removeAbsenceReport(REPORT).catch((error: unknown) => error))).toBe(says);

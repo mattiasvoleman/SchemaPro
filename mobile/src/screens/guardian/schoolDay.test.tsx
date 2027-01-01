@@ -260,6 +260,16 @@ describe('GuardianHomeScreen', () => {
       expect(removeAbsenceReport).not.toHaveBeenCalled();
     });
 
+    it('asks about the row that was pressed, with its child and day, and not about the first', async () => {
+      jest.mocked(fetchAbsenceReports).mockResolvedValue([report('r1', 'c1', '2099-01-02'), report('r2', 'c2', '2000-01-03')]);
+      tree = await render(GuardianHomeScreen);
+      const label = 'Ta bort anmälan för Liam Svensson, 3 januari 2000';
+      const button = tree.root.find((n) => isHost(n) && n.props.accessibilityLabel === label);
+      await act(async () => [button, ...ancestors(button)].find((n) => typeof n.props.onPress === 'function')!.props.onPress());
+      expect(Alert.alert).toHaveBeenLastCalledWith(`${label}?`, t('guardian.deleteBody'), expect.anything());
+      expect(removeAbsenceReport).not.toHaveBeenCalled();
+    });
+
     it("follows the gateway's removable over the day when it has said one, whichever way it points", async () => {
       // The rows above carry no removable, which is a gateway from before the
       // field. A gateway that has it answers with the withdrawal's own rule, in

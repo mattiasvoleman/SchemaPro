@@ -9,7 +9,7 @@
 import React from 'react';
 import * as fs from 'fs';
 import * as path from 'path';
-import { AccessibilityInfo, Alert, AppState, Platform } from 'react-native';
+import { AccessibilityInfo, Alert, AppState, Platform, StyleSheet } from 'react-native';
 import TestRenderer, { act } from 'react-test-renderer';
 import { translatorFor } from '../../i18n';
 import type { AbsenceReportRow } from '../../types';
@@ -61,6 +61,7 @@ jest.mock('../family/FamilyWeek', () => {
 });
 
 import { DateButton } from '../../components/DateButton';
+import { ANSWER_WITHIN_MS } from '../../services/answerLimit';
 import { ApiError } from '../../services/api';
 import { fetchAbsenceReports, removeAbsenceReport, reportAbsence } from '../../services/absenceReports';
 import { fetchFamilySchedule, type FamilySchedule } from '../../services/familySchedule';
@@ -255,17 +256,83 @@ describe('a pupil of age', () => {
     expect(jest.mocked(removeAbsenceReport).mock.calls).toEqual([['r1'], ['r2']]);
   });
 
-  it('is shown 30 reports, and the rest when asked for', async () => {
-    const many = Array.from({ length: 32 }, (_, i) => report(`r${i}`, `2099-0${i < 16 ? 2 : 1}-${String(28 - (i % 16)).padStart(2, '0')}`, i === 31));
+  it('takes back the row that was pressed, and asks with the safe answer marked', async () => {
+    jest.mocked(fetchAbsenceReports).mockResolvedValue([report('r1', '2099-01-02', true), report('r2', '2099-01-03', true)]);
+    await render();
+    await act(async () => pressables(t('common.delete'))[1]!.props.onPress());
+    const [title, , buttons] = jest.mocked(Alert.alert).mock.lastCall!;
+    expect(title).toBe('Ta bort anmälan, 3 januari 2099?');
+    expect(buttons!.map((button) => [button.text, button.style])).toEqual([[t('common.cancel'), 'cancel'], [t('common.delete'), 'destructive']]);
+    await answer(t('common.delete'));
+    expect(jest.mocked(removeAbsenceReport).mock.calls).toEqual([['r2']]);
+  });
+
+  it('keeps the buttons off until the list has been read again, dims them, and waits no longer than the time limit', async () => {
+    jest.mocked(fetchAbsenceReports).mockResolvedValueOnce([report('r1', '2099-01-02', true)]);
+    jest.mocked(fetchAbsenceReports).mockReturnValue(new Promise(() => undefined));
+    await render();
+    const style = (): Record<string, unknown> => StyleSheet.flatten(pressables(t('common.delete'))[0]!.props.style) as Record<string, unknown>;
+    expect(style()).toMatchObject({ minHeight: 44, minWidth: 44, marginVertical: -10 });
+    expect(style()['opacity']).toBeUndefined();
+    await press(t('common.delete'));
+    // The faked clock runs with the real one, so that settle() is answered.
+    jest.useFakeTimers({ advanceTimers: true });
+    try {
+      await answer(t('common.delete'));
+      // The gateway has answered; the list has not.
+      expect(removeAbsenceReport).toHaveBeenCalledTimes(1);
+      await act(async () => void jest.advanceTimersByTime(ANSWER_WITHIN_MS - 3_000));
+      expect(pressables(t('common.delete'))[0]!.props.disabled).toBe(true);
+      expect(style()['opacity']).toBe(0.5);
+      await act(async () => void jest.advanceTimersByTime(3_000));
+      expect(pressables(t('common.delete'))[0]!.props.disabled).toBe(false);
+      expect(style()['opacity']).toBeUndefined();
+    } finally {
+      jest.useRealTimers();
+    }
+  });
+
+  it('tells two parts of one day apart', async () => {
+    jest.mocked(fetchAbsenceReports).mockResolvedValue([
+      { ...report('r1', '2099-01-02', true), startTime: '08:00:00', endTime: '09:30:00' },
+      { ...report('r2', '2099-01-02', true), startTime: '13:00:00', endTime: '14:00:00' },
+    ]);
+    await render();
+    expect(pressables(t('common.delete')).map((button) => button.props.accessibilityLabel)).toEqual([
+      'Ta bort anmälan, 2 januari 2099, 08:00–09:30',
+      'Ta bort anmälan, 2 januari 2099, 13:00–14:00',
+    ]);
+    await act(async () => pressables(t('common.delete'))[1]!.props.onPress());
+    expect(jest.mocked(Alert.alert).mock.lastCall![0]).toBe('Ta bort anmälan, 2 januari 2099, 13:00–14:00?');
+  });
+
+  it('is offered the rest as a button of 44', async () => {
+    jest.mocked(fetchAbsenceReports).mockResolvedValue(Array.from({ length: 31 }, (_, i) => report(`r${i}`, '2099-01-02', false)));
+    await render();
+    const [more] = pressables('Visa alla 31 anmälningar');
+    expect(more!.props.accessibilityRole).toBe('button');
+    expect((StyleSheet.flatten(more!.props.style) as Record<string, unknown>)['minHeight']).toBe(44);
+  });
+
+  it('is shown 30 reports and every later one they may take back, and the rest when asked for', async () => {
+    const many = Array.from({ length: 33 }, (_, i) => report(`r${i}`, `2099-0${i < 16 ? 3 : i < 32 ? 2 : 1}-${String(28 - (i % 16)).padStart(2, '0')}`, i === 31));
     jest.mocked(fetchAbsenceReports).mockResolvedValue(many);
     await render();
-    const rows = (): string[] => texts(tree).filter((text) => text.startsWith('2099-0'));
-    expect(rows()).toHaveLength(30);
-    expect(texts(tree)).not.toContain(t('common.delete'));
-    await press('Visa alla 32 anmälningar');
-    expect(rows()).toHaveLength(32);
-    expect(texts(tree)).toContain(t('common.delete'));
-    expect(pressables('Visa alla 32 anmälningar')).toEqual([]);
+    const rows = (): string[] => texts(tree).filter((text) => text.startsWith('2099-0')).map((text) => text.slice(0, 10));
+    const days = many.map((row) => row.date.slice(0, 10));
+    expect(rows()).toEqual([...days.slice(0, 30), days[31]]);
+    expect(pressables(t('common.delete')).length).toBe(1);
+    await press('Visa alla 33 anmälningar');
+    expect(rows()).toEqual(days);
+    // A number, not the instances: printing the instances of a failure hangs the runner.
+    expect(pressables('Visa alla 33 anmälningar').length).toBe(0);
+  });
+
+  it('is offered no more where the one past 30 is shown already', async () => {
+    jest.mocked(fetchAbsenceReports).mockResolvedValue(Array.from({ length: 31 }, (_, i) => report(`r${i}`, '2099-01-02', i === 30)));
+    await render();
+    expect(pressables(t('common.delete')).length).toBe(1);
+    expect(texts(tree).filter((text) => text.startsWith('Visa alla'))).toEqual([]);
   });
 
   it('is offered no more where 30 is all there is', async () => {
@@ -389,7 +456,8 @@ describe('what the pupil is shown and told', () => {
   });
 
   it.each([
-    ['could not be sent', new Error('offline'), 'guardian.removeFailed'],
+    ['got no answer', new Error('offline'), 'guardian.removeUnknown'],
+    ['was refused', new ApiError(403, 'refused', 'ABSENCE_ONLY_REPORTER'), 'guardian.removeFailed'],
     ['is gone already', new ApiError(404, 'refused', 'ABSENCE_REPORT_NOT_FOUND'), 'guardian.removeGone'],
     ['is about a day that has passed', new ApiError(400, 'refused', 'REQUEST_NOT_VALID', { reason: 'PAST_ABSENCE_REPORTS_CANNOT_BE' }), 'guardian.removePast'],
   ] as const)('is told when the withdrawal of a report %s, and the list is read again', async (_case, refusal, says) => {
