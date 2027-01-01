@@ -19,6 +19,7 @@ import { TAB_SCREEN_EDGES } from '../tabScreenEdges';
 import { makeStyles, useAppTheme } from '../../theme/ThemeContext';
 import { DISABLED_OPACITY, type Tone } from '../../theme/tokens';
 import { fetchChildren } from '../../services/children';
+import { ApiError } from '../../services/api';
 import {
   DEFAULT_LEAVE_POLICY,
   answerLeaveConsent,
@@ -30,7 +31,10 @@ import {
   filingErrorText,
   omitKey,
   requestLeave,
+  unansweredWithdrawText,
   withConsentAnswer,
+  withdrawErrorText,
+  withdrawLeaveRequest,
   type LeaveRequestFiled,
 } from '../../services/leaveRequests';
 import { useAuth } from '../../context/AuthContext';
@@ -81,6 +85,10 @@ async function readPolicy(): Promise<LeavePolicy | null> {
  * that says so, and neither is ever queued: a phone with no network is told
  * so and the buttons stay. Read again whenever the tab is seen, as a push
  * about a request opens it (appGate leaveConsentTarget).
+ *
+ * WHOEVER FILED A WAITING REQUEST TAKES IT BACK from its row, after a question
+ * that names the child and the days. What became of it is said in an alert,
+ * which stays when the row is gone, and the list is read again either way.
  */
 export function LeaveRequestsScreen(): React.JSX.Element {
   const { colors } = useAppTheme();
@@ -104,6 +112,8 @@ export function LeaveRequestsScreen(): React.JSX.Element {
   // Per request: the answer that is in the air (true: consent), and what became of a tap that was not recorded.
   const [answering, setAnswering] = useState<Readonly<Record<string, boolean>>>({});
   const [answerNotes, setAnswerNotes] = useState<Readonly<Record<string, string>>>({});
+  // Per request: a withdrawal in the air.
+  const [withdrawing, setWithdrawing] = useState<Readonly<Record<string, true>>>({});
   const [isLoading, setIsLoading] = useState(true);
   const [isRefreshing, setIsRefreshing] = useState(false);
   const [isSubmitting, setIsSubmitting] = useState(false);
@@ -111,7 +121,7 @@ export function LeaveRequestsScreen(): React.JSX.Element {
   /** The newest read: an older answer arriving late never replaces it. */
   const newest = useRef(0);
   const alive = useRef(true);
-  /** One answer per request in the air: a second tap before the render is dropped. */
+  /** One write per request in the air, an answer or a withdrawal: a second tap before the render is dropped. */
   const inFlight = useRef(new Set<string>());
 
   useEffect(() => {
@@ -121,16 +131,18 @@ export function LeaveRequestsScreen(): React.JSX.Element {
     };
   }, []);
 
-  const load = useCallback(async () => {
-    if (!authState.teacherId) return;
+  /** Returns the requests as read, for the one who has to know what the gateway says now. */
+  const load = useCallback(async (): Promise<readonly LeaveRequestRow[] | undefined> => {
+    if (!authState.teacherId) return undefined;
     const mine = ++newest.current;
     const [kids, rows, read] = await Promise.all([fetchChildren(), fetchLeaveRequests(), readPolicy()]);
-    if (!alive.current || mine !== newest.current) return;
+    if (!alive.current || mine !== newest.current) return rows;
     setChildren(kids);
     setLeaves(rows);
     if (read) setPolicy(read);
     // A child of age applies for their own leave (K6b): the form never stands on one.
     setSelectedChild((current) => (kids.some((kid) => kid.id === current && !kid.ofAge) ? current : (kids.find((kid) => !kid.ofAge)?.id ?? null)));
+    return rows;
   }, [authState.teacherId]);
 
   // A tab stays mounted once opened, and a push about a request opens it: read again whenever it is seen.
@@ -268,6 +280,51 @@ export function LeaveRequestsScreen(): React.JSX.Element {
       ]);
     },
     [childName, send, t],
+  );
+
+  const takeBack = useCallback(
+    async (leave: LeaveRequestRow): Promise<void> => {
+      if (inFlight.current.has(leave.id)) return;
+      inFlight.current.add(leave.id);
+      setWithdrawing((current) => ({ ...current, [leave.id]: true }));
+      /** Null where the gateway's own answer did not come: nothing at all, or a 5xx, which a server on the way may have given. */
+      let said: string | null;
+      let serverError = false;
+      try {
+        await withdrawLeaveRequest(leave.id);
+        // Over the list at once; the read after it is the gateway's own word.
+        if (alive.current) setLeaves((rows) => rows.map((row) => (row.id === leave.id ? { ...row, status: 'WITHDRAWN' } : row)));
+        said = t('leave.withdraw.done');
+      } catch (failure) {
+        console.warn(`[Leave] Withdrawal failed: ${failure instanceof Error ? failure.name : 'unknown'}`);
+        serverError = failure instanceof ApiError && failure.status >= 500;
+        said = failure instanceof ApiError && !serverError ? withdrawErrorText(failure, t) : null;
+      }
+      // An alert is heard on both platforms, and is still there when the row is not.
+      if (said !== null) Alert.alert(t('leave.alertTitle'), said);
+      // Read again whichever way it went: a refusal says the row is stale.
+      const rows = await load().catch(() => undefined);
+      // No answer is no refusal: the gateway may have taken it back before the answer was lost, so the list says which.
+      if (said === null) {
+        const status = rows?.find((row) => row.id === leave.id)?.status;
+        // Still waiting after a 5xx: the connection is not what failed.
+        Alert.alert(t('leave.alertTitle'), serverError && status === 'PENDING' ? t('leave.withdraw.failed') : unansweredWithdrawText(status, t));
+      }
+      inFlight.current.delete(leave.id);
+      if (alive.current) setWithdrawing((current) => omitKey(current, leave.id));
+    },
+    [load, t],
+  );
+
+  const onWithdraw = useCallback(
+    (leave: LeaveRequestRow): void => {
+      const days = { from: leave.startDate.slice(0, 10), to: leave.endDate.slice(0, 10) };
+      Alert.alert(t('leave.withdraw.confirmTitle'), t('leave.withdraw.confirmBody', { name: childName(leave.studentId), ...days }), [
+        { text: t('common.cancel'), style: 'cancel' },
+        { text: t('leave.withdraw.confirm'), style: 'destructive', onPress: () => void takeBack(leave) },
+      ]);
+    },
+    [childName, takeBack, t],
   );
 
   if (isLoading) {
@@ -428,6 +485,9 @@ export function LeaveRequestsScreen(): React.JSX.Element {
               answering={answering[leave.id]}
               note={answerNotes[leave.id] ?? null}
               onAnswer={onAnswer}
+              mayWithdraw={leave.status === 'PENDING' && leave.requestedById === authState.teacherId}
+              withdrawing={withdrawing[leave.id] === true}
+              onWithdraw={onWithdraw}
             />
           ))}
           </View>
@@ -463,6 +523,9 @@ function LeaveRow({
   answering,
   note,
   onAnswer,
+  mayWithdraw,
+  withdrawing,
+  onWithdraw,
 }: {
   readonly leave: LeaveRequestRow;
   readonly name: string;
@@ -470,6 +533,10 @@ function LeaveRow({
   readonly answering: boolean | undefined;
   readonly note: string | null;
   readonly onAnswer: (leave: LeaveRequestRow, consent: boolean) => void;
+  /** The signed-in person filed it and it still waits. */
+  readonly mayWithdraw: boolean;
+  readonly withdrawing: boolean;
+  readonly onWithdraw: (leave: LeaveRequestRow) => void;
 }): React.JSX.Element {
   const { colors } = useAppTheme();
   const styles = useStyles();
@@ -556,6 +623,18 @@ function LeaveRow({
             </TouchableOpacity>
           </View>
         </View>
+      ) : null}
+      {mayWithdraw ? (
+        <TouchableOpacity
+          style={[styles.withdrawButton, withdrawing && styles.disabled]}
+          onPress={() => onWithdraw(leave)}
+          disabled={withdrawing}
+          accessibilityRole="button"
+          accessibilityLabel={t('leave.withdraw.a11y', { name, from, to })}
+          accessibilityState={{ disabled: withdrawing, busy: withdrawing }}
+        >
+          {withdrawing ? <ActivityIndicator color={colors.primary} /> : <Text style={styles.withdrawText}>{t('leave.withdraw.button')}</Text>}
+        </TouchableOpacity>
       ) : null}
       {/* Always mounted, so a screen reader that follows live regions says what became of the tap. */}
       <View accessibilityLiveRegion="polite" collapsable={false}>{note !== null ? <Note tone="danger" text={note} /> : null}</View>
@@ -646,6 +725,19 @@ const useStyles = makeStyles((c) => ({
   consentAgreeText: { color: c.onPrimary, fontWeight: '700', textAlign: 'center' },
   consentDecline: { backgroundColor: c.surface, borderColor: c.primary, borderWidth: 1 },
   consentDeclineText: { color: c.primary, fontWeight: '700', textAlign: 'center' },
+  withdrawButton: {
+    alignSelf: 'flex-start',
+    minHeight: 44,
+    minWidth: 120,
+    borderRadius: 10,
+    borderColor: c.borderStrong,
+    borderWidth: 1,
+    alignItems: 'center',
+    justifyContent: 'center',
+    paddingHorizontal: 14,
+    marginTop: 10,
+  },
+  withdrawText: { color: c.text, fontWeight: '700' },
   disabled: { opacity: DISABLED_OPACITY },
   footerSpace: { height: 32 },
   split: { flexDirection: 'row', alignItems: 'flex-start' },
