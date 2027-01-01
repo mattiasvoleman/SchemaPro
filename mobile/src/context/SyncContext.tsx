@@ -33,7 +33,12 @@ interface SyncContextValue {
    * the lesson replaces them with the gateway's list, and this with false.
    */
   readonly activeLessonFromCache: boolean;
-  readonly setActiveLesson: (lesson: CalendarLesson | null, options?: { readonly fromCache?: boolean }) => void;
+  /** The active lesson was opened from the list of open lessons: the register offers the way back to it. */
+  readonly activeLessonFromList: boolean;
+  readonly setActiveLesson: (
+    lesson: CalendarLesson | null,
+    options?: { readonly fromCache?: boolean; readonly fromList?: boolean },
+  ) => void;
   /** Request an immediate sync cycle (e.g. after queuing new records). */
   readonly triggerManualSync: () => Promise<void>;
   /**
@@ -77,12 +82,24 @@ export function SyncProvider({ children }: { readonly children: ReactNode }): Re
     pendingCount: 0,
     problem: null,
   });
-  const [active, setActive] = useState<{ lesson: CalendarLesson; fromCache: boolean } | null>(null);
+  const signedInAs = authState.isAuthenticated ? authState.teacherId : null;
+  const [active, setActive] = useState<{
+    lesson: CalendarLesson;
+    fromCache: boolean;
+    fromList: boolean;
+    openedBy: string | null;
+  } | null>(null);
   const setActiveLesson = useCallback(
-    (lesson: CalendarLesson | null, options?: { readonly fromCache?: boolean }): void =>
-      setActive(lesson ? { lesson, fromCache: options?.fromCache === true } : null),
-    [],
+    (lesson: CalendarLesson | null, options?: { readonly fromCache?: boolean; readonly fromList?: boolean }): void =>
+      setActive(
+        lesson
+          ? { lesson, fromCache: options?.fromCache === true, fromList: options?.fromList === true, openedBy: signedInAs }
+          : null,
+      ),
+    [signedInAs],
   );
+  // An opened lesson is its opener's: whoever signs in next starts with none.
+  const mine = active !== null && active.openedBy === signedInAs ? active : null;
   const [isDbReady, setIsDbReady] = useState(false);
   const [crisisUpdate, setCrisisUpdate] = useState<CrisisUpdatedPayload | null>(null);
 
@@ -119,7 +136,7 @@ export function SyncProvider({ children }: { readonly children: ReactNode }): Re
         void upsertCalendarLesson(payload.updatedLesson).then(() => {
           setActive((prev) =>
             prev?.lesson.id === payload.lessonId
-              ? { lesson: payload.updatedLesson, fromCache: false }
+              ? { ...prev, lesson: payload.updatedLesson, fromCache: false }
               : prev,
           );
         });
@@ -189,8 +206,9 @@ export function SyncProvider({ children }: { readonly children: ReactNode }): Re
     <SyncContext.Provider
       value={{
         syncState,
-        activeLesson: active?.lesson ?? null,
-        activeLessonFromCache: active?.fromCache ?? false,
+        activeLesson: mine?.lesson ?? null,
+        activeLessonFromCache: mine?.fromCache ?? false,
+        activeLessonFromList: mine?.fromList ?? false,
         setActiveLesson,
         triggerManualSync,
         crisisUpdate,
