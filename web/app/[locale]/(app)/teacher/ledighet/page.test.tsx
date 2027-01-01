@@ -275,11 +275,11 @@ describe("Ledighet, the mentor's inbox", () => {
     const user = userEvent.setup();
     renderPage();
     expect(screen.getByRole("button", { name: /^Bevilja Ella Elev/ })).toHaveAccessibleDescription(
-      "Den som ansökte är borttagen, så ingen får besked i Rastra. Meddela hemmet.",
+      "Ingen får besked om beslutet i Rastra. Meddela hemmet.",
     );
     await user.click(screen.getByRole("button", { name: /^Avslå Ella Elev/ }));
     const dialog = await screen.findByRole("dialog");
-    expect(dialog).toHaveTextContent("så ingen får besked i Rastra");
+    expect(dialog).toHaveTextContent("Ingen får besked om beslutet i Rastra.");
     expect(dialog).not.toHaveTextContent("Familjen får beskedet");
   });
 

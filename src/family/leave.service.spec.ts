@@ -433,10 +433,11 @@ describe('LeaveService', () => {
       );
 
     it.each([
-      ['the pupil, where the database names the pupil', STUDENT_ID, [STUDENT_ID]],
-      ['nobody, where the database names nobody', null, []],
-    ])('tells %s of the decision on a request that names no requester', async (_case, recipient, told) => {
-      arrangePending({ requestedById: null });
+      ['the pupil, where the database names the pupil', null, STUDENT_ID, [STUDENT_ID]],
+      ['nobody, where the database names nobody', null, null, []],
+      ['nobody, though the request names who applied', GUARDIAN_ID, null, []],
+    ])('tells %s of the decision', async (_case, requestedById, recipient, told) => {
+      arrangePending({ requestedById });
       tx.$queryRaw = jest.fn().mockResolvedValue([{ userId: recipient }]);
 
       await service.decideLeaveRequest(REQUEST_ID, { status: 'REJECTED' }, testUser());
@@ -631,6 +632,7 @@ describe('LeaveService', () => {
 
     it('tells the requester, bilingually, with the role the decision was made in', async () => {
       arrangePending();
+      tx.$queryRaw = jest.fn().mockResolvedValue([{ userId: GUARDIAN_ID }]);
 
       await service.decideLeaveRequest(REQUEST_ID, { status: 'APPROVED', note: 'Ok' }, testUser());
 
@@ -970,11 +972,13 @@ describe('LeaveService', () => {
       mine: 'NOT_ASKED',
       ...overrides,
     });
-    /** The list's two raw questions by what they ask: the facts for staff, and the consent for everybody. */
+    /** The list's raw questions by what they ask: the facts for staff, the consent for everybody, and whose decision reaches nobody. */
     const routedRaw = (facts: unknown[], consents: unknown[] = [consentFact(REQUEST_ID), consentFact(OTHER_ID)]) =>
-      jest.fn().mockImplementation((strings: TemplateStringsArray) =>
-        Promise.resolve(strings.join('?').includes('app.leave_consent_facts(') ? consents : facts),
-      );
+      jest.fn().mockImplementation((strings: TemplateStringsArray) => {
+        const sql = strings.join('?');
+        if (sql.includes('app.leave_decision_recipient(')) return Promise.resolve([]);
+        return Promise.resolve(sql.includes('app.leave_consent_facts(') ? consents : facts);
+      });
     const PEOPLE = [
       { id: STUDENT_ID, firstName: 'Ella', lastName: 'Elev', studentGroup: { name: '7A' } },
       { id: GUARDIAN_ID, firstName: 'Vera', lastName: 'Vårdnadshavare', studentGroup: null },
@@ -1005,7 +1009,11 @@ describe('LeaveService', () => {
       const consent = rawCall(tx.$queryRaw as jest.Mock, 1);
       expect(consent.sql).toContain('app.leave_consent_facts(');
       expect(consent.values).toEqual([[REQUEST_ID, OTHER_ID]]);
-      expect(tx.$queryRaw).toHaveBeenCalledTimes(2);
+      // And whether the decision of the ones that wait reaches anybody.
+      const whom = rawCall(tx.$queryRaw as jest.Mock, 2);
+      expect(whom.sql).toContain('app.leave_decision_recipient(');
+      expect(whom.values).toEqual([[REQUEST_ID]]);
+      expect(tx.$queryRaw).toHaveBeenCalledTimes(3);
     });
 
     it('answers each row as the families have read it, and adds who decides it now, the mentors, the läsår so far and the names', async () => {
@@ -1182,8 +1190,8 @@ describe('LeaveService', () => {
       expect(result[1]!.consent).toMatchObject({ required: true, state: 'WAITING' });
     });
 
-    /** The list's raw questions where a waiting request names no requester: the facts, the consent, and whom the decision would reach. */
-    const routedUnnamed = (untold: string[]) =>
+    /** The list's raw questions: the facts, the consent, and the waiting requests whose decision would reach nobody. */
+    const routedUntold = (untold: string[]) =>
       jest.fn().mockImplementation((strings: TemplateStringsArray) => {
         const sql = strings.join('?');
         if (sql.includes('app.leave_decision_recipient(')) return Promise.resolve(untold.map((id) => ({ id })));
@@ -1196,20 +1204,22 @@ describe('LeaveService', () => {
         .filter((call) => call.sql.includes('app.leave_decision_recipient('));
 
     it.each([
-      [[REQUEST_ID], true],
-      [[] as string[], false],
-    ])('says of a waiting request that names no requester whether anyone is told, as app.leave_decision_recipient answers %j', async (untold, nobody) => {
+      [null, [REQUEST_ID], true],
+      [null, [] as string[], false],
+      [GUARDIAN_ID, [REQUEST_ID], true],
+      [GUARDIAN_ID, [] as string[], false],
+    ])('says of a waiting request filed by %s whether anyone is told, as app.leave_decision_recipient answers %j', async (requestedById, untold, nobody) => {
       tx.leaveRequest.findMany.mockResolvedValue([
-        { ...pending, requestedById: null },
-        { ...decided, requestedById: null },
+        { ...pending, requestedById },
+        { ...decided, requestedById },
       ]);
-      tx.$queryRaw = routedUnnamed(untold);
+      tx.$queryRaw = routedUntold(untold);
 
       const result = await service.listLeaveRequests({}, testUser({ schoolId: SCHOOL_ID }));
 
-      expect(result[0]).toMatchObject({ requestedById: null, requestedBy: null, decisionNoticeReachesNobody: nobody });
+      expect(result[0]).toMatchObject({ requestedById, decisionNoticeReachesNobody: nobody });
       // A decided request has had its notice: only the waiting one is asked about.
-      expect(result[1]).toMatchObject({ requestedById: null, decisionNoticeReachesNobody: false });
+      expect(result[1]).toMatchObject({ requestedById, decisionNoticeReachesNobody: false });
       expect(askedWhom()).toEqual([{ sql: expect.stringContaining('IS NULL'), values: [[REQUEST_ID]] }]);
       // No name is looked up for nobody.
       expect((tx.user.findMany.mock.calls[0] as [{ where: { id: { in: unknown[] } } }])[0].where.id.in).not.toContain(null);
@@ -1217,7 +1227,7 @@ describe('LeaveService', () => {
 
     it('asks nothing of the kind for a family, whatever the request names', async () => {
       tx.leaveRequest.findMany.mockResolvedValue([{ ...pending, requestedById: null }]);
-      tx.$queryRaw = routedUnnamed([REQUEST_ID]);
+      tx.$queryRaw = routedUntold([REQUEST_ID]);
 
       const result = await service.listLeaveRequests({}, testUser({ role: Role.GUARDIAN, userId: GUARDIAN_ID, schoolId: SCHOOL_ID }));
 

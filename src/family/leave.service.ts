@@ -441,7 +441,6 @@ export class LeaveService {
           id: true,
           schoolId: true,
           studentId: true,
-          requestedById: true,
           startDate: true,
           endDate: true,
           status: true,
@@ -505,12 +504,12 @@ export class LeaveService {
       const studentName = `${request.student.firstName} ${request.student.lastName}`;
       const range = `${from} – ${to}`;
       const approved = dto.status === 'APPROVED';
-      // Whoever applied is told, or the pupil where a guardian applied and the pupil has since come of age (K6b). A request that names no requester may
-      // have nobody to tell.
+      // app.leave_decision_recipient says who is told: whoever applied, while they are the pupil's guardian, or the pupil where a guardian applied and
+      // the pupil has since come of age (K6b). Nobody where it says so.
       const [recipient] = await tx.$queryRaw<Array<{ userId: string | null }>>`SELECT app.leave_decision_recipient(${id}::uuid) AS "userId"`;
       await this.notifications.notifyUsers(tx, {
         schoolId: request.schoolId,
-        userIds: [recipient?.userId ?? request.requestedById].filter((userId): userId is string => userId !== null),
+        userIds: recipient?.userId ? [recipient.userId] : [],
         type: 'LEAVE_DECIDED',
         meta: {
           leaveRequestId: id,
@@ -695,9 +694,9 @@ export class LeaveService {
       const nameOfId = (id: string | null) => (id ? nameOf(byId.get(id)) : null);
       const mentorsOf = (ids: readonly string[]) => ids.map((id) => ({ id, name: nameOfId(id) ?? '—' }));
 
-      // Only a waiting request that names no requester can have nobody to tell, so only those are asked about.
-      const unnamed = staff ? answered.filter((row) => row.status === 'PENDING' && row.requestedById === null).map((row) => row.id) : [];
-      const untold = new Set(unnamed.length === 0 ? [] : await requestsNobodyIsToldOf(tx, unnamed));
+      // Said before the decision, to the staff: of the requests that still wait, the ones whose decision reaches nobody.
+      const waiting = staff ? answered.filter((row) => row.status === 'PENDING').map((row) => row.id) : [];
+      const untold = new Set(waiting.length === 0 ? [] : await requestsNobodyIsToldOf(tx, waiting));
 
       const requests: LeaveRequestView[] = answered.map((row) => {
         const fact = factsById.get(row.id);

@@ -162,7 +162,7 @@ describe("Ledighetsansökningar", () => {
   });
 
   it("says who applied is removed, and before the decision that no one is told", async () => {
-    const told = "Den som ansökte är borttagen, så ingen får besked i Rastra. Meddela hemmet.";
+    const told = "Ingen får besked om beslutet i Rastra. Meddela hemmet.";
     state.inbox = {
       data: [request({ requestedById: null, requestedBy: null, decisionNoticeReachesNobody: true })],
       isLoading: false,

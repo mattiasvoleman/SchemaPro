@@ -10448,3 +10448,25 @@ To roll back, revert the code of the merge and leave the migration: the function
 
 `src/family/child-name.spec.ts`, `src/notifications/notifications.service.spec.ts`, the specs of the services that send the notices, `web/components/layout/notice-text.test.ts` and `mobile/src/services/notificationText.test.ts`. On a real database: section 730o of `scripts/test/rls-owner-checks.sql` (a deleted and a pseudonymised pupil leave the notices), and the lookup of the names in the adapter probe.
 
+## 84. The decision on a leave request reaches a guardian only while they are one
+
+Migration `20270506090000_ledighetsbeskedet_gar_bara_till_den_som_an_ar_vardnadshavare`.
+
+### 84.1 The rule
+
+Notice, e-mail and push of a decision go to whoever applied, while they are the pupil's guardian (a row in `GuardianStudents`).
+
+- For a pupil of age, the decision on a guardian's request goes to the pupil.
+- A pupil is told the decision on their own request, and an administrator on one they registered.
+- Nobody whose account is deactivated is told.
+- Anybody else is told nothing, and then nobody is: `app.leave_decision_recipient` answers NULL and the school's list says so before the decision (`decisionNoticeReachesNobody`).
+
+The notice that a guardian declined consent follows the same rule (`app.leave_consent_answer`).
+
+### 84.2 Order and rollback
+
+The migration creates one function and replaces two. It takes no table lock and writes no row: apply it before merging. The rule for the decision's own notice takes effect with the release of the merge. Rollback: revert the merge and leave the migration.
+
+### 84.3 Tests
+
+Section 740 of `scripts/test/rls-policies.sql`, and `src/family/leave.service.spec.ts`.
