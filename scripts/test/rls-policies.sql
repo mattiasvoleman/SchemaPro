@@ -74094,10 +74094,11 @@ BEGIN
        FROM pg_proc p CROSS JOIN LATERAL aclexplode(p.proacl) a LEFT JOIN pg_roles r ON r.oid = a.grantee
       WHERE p.oid = 'app.pupil_own_attendance()'::regprocedure AND a.grantee <> p.proowner),
     'app_authenticated');
+  -- The whole list of read arms: a condition can be written in more ways than a pattern finds.
   PERFORM pg_temp.vo_expect('690 no arm is the pupil''s',
     (SELECT coalesce(string_agg(policyname, ', ' ORDER BY policyname), '-') FROM pg_policies
-      WHERE schemaname = 'public' AND tablename = 'AttendanceRecords' AND cmd IN ('SELECT', 'ALL') AND qual LIKE '%"studentId" = %current_user_id%'),
-    '-');
+      WHERE schemaname = 'public' AND tablename = 'AttendanceRecords' AND cmd IN ('SELECT', 'ALL')),
+    'attendance_admin_select, attendance_staff_select');
   PERFORM pg_temp.vo_expect('690 no arm reads the table outside the API',
     (SELECT coalesce(string_agg(policyname, ', ' ORDER BY policyname), '-') FROM pg_policies
       WHERE schemaname = 'public' AND tablename = 'AttendanceRecords' AND cmd IN ('SELECT', 'ALL') AND roles && ARRAY['authenticated', 'anon', 'public']::name[]),

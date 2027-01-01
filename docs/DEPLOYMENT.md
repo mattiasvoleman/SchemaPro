@@ -10310,11 +10310,12 @@ The migration waits at most 30 s for `AttendanceRecords` without queueing for it
 The migrations stay. The code before the function (`student-attendance.service.ts`, its spec and e2e spec, and `probe-elevens-narvaro.ts`) reads the table through the pupil's arm. Since `20270429090000` the arm is gone, so a revert to that code needs it back first, in a new migration:
 
 ```sql
+SET lock_timeout = '5s';
 CREATE POLICY "attendance_student_select" ON "AttendanceRecords" FOR SELECT TO "app_authenticated"
   USING ("studentId" = (select app.current_user_id()));
 ```
 
-Without it every pupil's attendance page is empty. Sections 126, 127 and 690 of `rls-policies.sql` hold that the arm is gone and go back with it. If the pupil's pages are reverted to reading the database directly as well, the arm is created `TO "authenticated"` instead.
+`CREATE POLICY` queues for the whole table, and while it waits every read and write of `AttendanceRecords` waits behind it: the first line gives up after 5 s instead, and changes nothing (`prisma migrate resolve --rolled-back` of the new migration, then deploy again). Without the arm every pupil's attendance page is empty. Sections 127 and 690 of `rls-policies.sql` hold that the arm is gone and go back with it. If the pupil's pages are reverted to reading the database directly as well, the arm is created `TO "authenticated"` instead, and section 126's list of own-row arms gets it back.
 
 ### 77.4 Tests
 
