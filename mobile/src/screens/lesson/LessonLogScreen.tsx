@@ -85,6 +85,7 @@ function LessonLog({ lessonId, drafts }: { readonly lessonId: string | null; rea
   const [form, setForm] = useState<Draft>({ saved: null, fields: NOTHING });
   const [said, setSaid] = useState<Said | null>(null);
   const [saving, setSaving] = useState(false);
+  const [retrying, setRetrying] = useState(false);
   /** Somebody else's text is there: offered to be read in place of what is typed. */
   const [stale, setStale] = useState(false);
 
@@ -126,12 +127,15 @@ function LessonLog({ lessonId, drafts }: { readonly lessonId: string | null; rea
     }
   }, [lessonId, drafts]);
 
-  // A tab stays mounted once opened: read again whenever it is seen, and say nothing of an earlier visit.
+  // A tab stays mounted once opened: read again whenever it is seen. What was said is cleared on leaving, not on
+  // coming back: a save that ends while the teacher is elsewhere is still there to be read.
   useFocusEffect(
     useCallback(() => {
-      setSaid(null);
-      setStale(false);
       void load();
+      return () => {
+        setSaid(null);
+        setStale(false);
+      };
     }, [load]),
   );
 
@@ -147,6 +151,23 @@ function LessonLog({ lessonId, drafts }: { readonly lessonId: string | null; rea
   const noHomework = cleanText(fields.homework) === null;
   const removing = changed && cleanText(fields.topic) === null && noHomework;
   const blocked = saving || !changed || topicTooLong || homeworkTooLong;
+
+  // Why Spara is off is said as a text becomes too long, not at every letter after that.
+  useEffect(() => {
+    if (topicTooLong && Platform.OS === 'ios') AccessibilityInfo.announceForAccessibility(t('lessonLog.topicTooLong', { max: TOPIC_MAX }));
+  }, [topicTooLong, t]);
+  useEffect(() => {
+    if (homeworkTooLong && Platform.OS === 'ios') AccessibilityInfo.announceForAccessibility(t('lessonLog.homeworkTooLong', { max: HOMEWORK_MAX }));
+  }, [homeworkTooLong, t]);
+
+  /** Reads again after a read that failed. The sentence is taken away, so that it is said anew if this one fails too. */
+  const retry = (): void => {
+    setRetrying(true);
+    setLoadProblem(null);
+    void load().finally(() => {
+      if (alive.current) setRetrying(false);
+    });
+  };
 
   const edit = (patch: Partial<LogFields>): void => {
     if (lessonId === null) return;
@@ -164,6 +185,8 @@ function LessonLog({ lessonId, drafts }: { readonly lessonId: string | null; rea
     }
     inFlight.current = true;
     setSaving(true);
+    // The draft this save carries: one typed since, on the same lesson opened again, is not it.
+    const sent = drafts.get(lessonId);
     setSaid(null);
     setStale(false);
     try {
@@ -171,7 +194,9 @@ function LessonLog({ lessonId, drafts }: { readonly lessonId: string | null; rea
       if (outcome.kind === 'SAVED') {
         // A read still on its way may have been answered before this text was written: it is let go.
         newest.current += 1;
-        drafts.delete(lessonId);
+        if (drafts.get(lessonId) === sent) drafts.delete(lessonId);
+        // A read that had failed is no longer the news: the lesson was just written to.
+        setLoadProblem(null);
       }
       if (!alive.current) return;
       if (outcome.kind === 'SAVED') {
@@ -202,7 +227,8 @@ function LessonLog({ lessonId, drafts }: { readonly lessonId: string | null; rea
 
   const leave = (): void => {
     const back = (): void => router.navigate('/(app)/attendance');
-    if (lessonId === null || !changed) {
+    // On its way already: nothing can be thrown away, so nothing is asked.
+    if (lessonId === null || !changed || saving) {
       back();
       return;
     }
@@ -252,6 +278,7 @@ function LessonLog({ lessonId, drafts }: { readonly lessonId: string | null; rea
                   .join(' · ')}
               </Text>
             ) : null}
+            {lesson?.lesson.status === 'CANCELLED' ? <Text style={styles.cancelled}>{t('common.cancelled')}</Text> : null}
           </View>
 
           {loading ? <ActivityIndicator size="large" color={colors.primary} style={styles.spinner} /> : null}
@@ -260,9 +287,16 @@ function LessonLog({ lessonId, drafts }: { readonly lessonId: string | null; rea
           <View accessibilityLiveRegion="polite" collapsable={false} style={styles.gutter}>
             {!loading && loadProblem !== null ? <Note said={{ tone: 'danger', text: t(loadProblem) }} /> : null}
           </View>
-          {!loading && loadProblem !== null && lessonId !== null ? (
-            <TouchableOpacity accessibilityRole="button" style={[styles.action, styles.retry]} onPress={() => void load()}>
-              <Text style={styles.actionText}>{t('lessonLog.retry')}</Text>
+          {!loading && (loadProblem !== null || retrying) && lessonId !== null ? (
+            <TouchableOpacity
+              accessibilityRole="button"
+              accessibilityLabel={t('lessonLog.retry')}
+              accessibilityState={{ disabled: retrying, busy: retrying }}
+              style={[styles.action, styles.retry]}
+              disabled={retrying}
+              onPress={retry}
+            >
+              {retrying ? <ActivityIndicator color={colors.primary} /> : <Text style={styles.actionText}>{t('lessonLog.retry')}</Text>}
             </TouchableOpacity>
           ) : null}
 
@@ -278,9 +312,11 @@ function LessonLog({ lessonId, drafts }: { readonly lessonId: string | null; rea
                 editable={!saving}
                 onChangeText={(topic) => edit({ topic })}
               />
-              <Text style={[styles.hint, topicTooLong && styles.tooLong]}>
-                {topicTooLong ? t('lessonLog.tooLong', { max: TOPIC_MAX }) : t('lessonLog.topicHint', { max: TOPIC_MAX })}
-              </Text>
+              {/* In the tree before the words are, so that a screen reader that follows live regions says them. */}
+              <View accessibilityLiveRegion="polite" collapsable={false}>
+                {topicTooLong ? <Text style={[styles.hint, styles.tooLong]}>{t('lessonLog.topicTooLong', { max: TOPIC_MAX })}</Text> : null}
+              </View>
+              {topicTooLong ? null : <Text style={styles.hint}>{t('lessonLog.topicHint', { max: TOPIC_MAX })}</Text>}
 
               <Text style={styles.label}>{t('lessonLog.homework')}</Text>
               <TextInput
@@ -291,9 +327,10 @@ function LessonLog({ lessonId, drafts }: { readonly lessonId: string | null; rea
                 multiline
                 onChangeText={(homework) => edit({ homework })}
               />
-              <Text style={[styles.hint, homeworkTooLong && styles.tooLong]}>
-                {homeworkTooLong ? t('lessonLog.tooLong', { max: HOMEWORK_MAX }) : t('lessonLog.homeworkHint', { max: HOMEWORK_MAX })}
-              </Text>
+              <View accessibilityLiveRegion="polite" collapsable={false}>
+                {homeworkTooLong ? <Text style={[styles.hint, styles.tooLong]}>{t('lessonLog.homeworkTooLong', { max: HOMEWORK_MAX })}</Text> : null}
+              </View>
+              {homeworkTooLong ? null : <Text style={styles.hint}>{t('lessonLog.homeworkHint', { max: HOMEWORK_MAX })}</Text>}
 
               {fields.due === null ? (
                 <TouchableOpacity
@@ -306,7 +343,7 @@ function LessonLog({ lessonId, drafts }: { readonly lessonId: string | null; rea
                 </TouchableOpacity>
               ) : (
                 <View style={styles.dueBox}>
-                  <DateButton label={t('lessonLog.due')} value={fields.due} min={lesson.lesson.date} onChange={(due) => edit({ due })} />
+                  <DateButton label={t('lessonLog.due')} value={fields.due} min={lesson.lesson.date} disabled={saving} onChange={(due) => edit({ due })} />
                   <TouchableOpacity accessibilityRole="button" style={[styles.action, styles.dueButton]} disabled={saving} onPress={() => edit({ due: null })}>
                     <Text style={styles.actionText}>{t('lessonLog.removeDue')}</Text>
                   </TouchableOpacity>
@@ -325,6 +362,8 @@ function LessonLog({ lessonId, drafts }: { readonly lessonId: string | null; rea
 
               <TouchableOpacity
                 accessibilityRole="button"
+                // Named also while it shows nothing but the spinner.
+                accessibilityLabel={t(removing ? 'lessonLog.remove' : 'lessonLog.save')}
                 accessibilityState={{ disabled: blocked, busy: saving }}
                 style={[styles.submit, blocked && styles.disabled]}
                 disabled={blocked}
@@ -404,6 +443,7 @@ const useStyles = makeStyles((c) => ({
   label: { color: c.textMuted, fontSize: 12, marginBottom: 6, marginTop: 14 },
   hint: { color: c.textMuted, fontSize: 13, lineHeight: 18, marginTop: 6 },
   tooLong: { color: c.danger, fontWeight: '600' },
+  cancelled: { color: c.danger, fontSize: 14, fontWeight: '700', marginTop: 4 },
   input: {
     backgroundColor: c.background,
     borderColor: c.borderStrong,

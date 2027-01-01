@@ -24,7 +24,7 @@ const log = (over: Partial<LogText> = {}): LogText => ({
 });
 
 const view = (over: Partial<LogText> | null) => ({
-  lesson: { id: 'l-1', date: '2026-10-14', start: '08:00', end: '09:00', subject: 'Matematik', groups: ['7A'], room: 'A1' },
+  lesson: { id: 'l-1', date: '2026-10-14', start: '08:00', end: '09:00', status: 'SCHEDULED', subject: 'Matematik', groups: ['7A'], room: 'A1' },
   may: { writeLog: true },
   log: over === null ? null : log(over),
 });
@@ -96,11 +96,31 @@ describe('saveLessonLog', () => {
     [403, 'LESSON_LOG_NOT_YOURS', 'lessonLog.notYours'],
     [400, 'LESSON_LOG_DUE_BEFORE_LESSON', 'lessonLog.dueBeforeLesson'],
     [404, 'LESSON_NOT_FOUND', 'lessonLog.notFound'],
-    [429, undefined, 'lessonLog.refused'],
+    [429, undefined, 'lessonLog.notNow'],
+    [409, 'WRITE_CONFLICT', 'lessonLog.notNow'],
+    [409, 'PUBLISH_IN_PROGRESS', 'lessonLog.notNow'],
   ])('words a refusal (%s %s) without reading again', async (status, code, message) => {
     fetchMock.mockResolvedValue(answer(status as number, code ? { code } : {}));
     await expect(saveLessonLog('l-1', log(), fields)).resolves.toEqual({ kind: 'REFUSED', message });
     expect(fetchMock).toHaveBeenCalledTimes(1);
+  });
+
+  it('keeps the id one segment of the path, whatever the screen’s address held', async () => {
+    fetchMock.mockResolvedValue(answer(200, { log: log() }));
+    await saveLessonLog('../family?x=1', log(), fields);
+    expect(asked()[0]!.url).toContain('/api/v1/lesson-logs/lessons/..%2Ffamily%3Fx%3D1');
+  });
+
+  it('says there was no log where there was none, so that a colleague’s first one is not written over', async () => {
+    fetchMock.mockResolvedValue(answer(200, { log: log() }));
+    await saveLessonLog('l-1', null, { topic: 'Bråk', homework: '', due: null });
+    expect(asked()[0]!.body).toMatchObject({ basis: null });
+  });
+
+  it('takes a 408 for no answer, not for a refusal', async () => {
+    fetchMock.mockResolvedValueOnce(answer(408));
+    fetchMock.mockResolvedValueOnce(answer(200, view({})));
+    await expect(saveLessonLog('l-1', log(), fields)).resolves.toEqual({ kind: 'NOT_SAVED' });
   });
 
   it('says somebody else has written where the log says something else', async () => {
@@ -158,6 +178,7 @@ describe('saveLessonLog', () => {
       const outcome = saveLessonLog('l-1', log(), fields);
       await jest.advanceTimersByTimeAsync(ANSWER_WITHIN_MS);
       await expect(outcome).resolves.toEqual({ kind: 'NOT_SAVED' });
+      expect(fetchMock.mock.calls[0][1].signal.aborted).toBe(true);
     } finally {
       jest.useRealTimers();
     }

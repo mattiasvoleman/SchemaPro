@@ -38,6 +38,8 @@ export interface LogLesson {
     readonly start: string;
     readonly end: string;
     readonly subject: string;
+    /** CANCELLED is a lesson that is not held. */
+    readonly status: string;
     readonly groups: readonly string[];
     readonly room: string | null;
   };
@@ -87,8 +89,9 @@ export function logChanged(saved: LogText | null, fields: LogFields): boolean {
   return !sameText(saved, fields);
 }
 
+// The id comes from the screen's address: encoded, it stays one segment of the path.
 export function fetchLessonLog(lessonId: string): Promise<LogLesson> {
-  return withinTime((signal) => apiRequest<LogLesson>(`/api/v1/lesson-logs/lessons/${lessonId}`, { noStore: true, signal }));
+  return withinTime((signal) => apiRequest<LogLesson>(`/api/v1/lesson-logs/lessons/${encodeURIComponent(lessonId)}`, { noStore: true, signal }));
 }
 
 export type SaveOutcome =
@@ -110,7 +113,7 @@ export async function saveLessonLog(lessonId: string, saved: LogText | null, fie
   const { topic, homework, homeworkDueDate } = stored(fields);
   try {
     const answer = await withinTime((signal) =>
-      apiRequest<{ log: LogText | null }>(`/api/v1/lesson-logs/lessons/${lessonId}`, {
+      apiRequest<{ log: LogText | null }>(`/api/v1/lesson-logs/lessons/${encodeURIComponent(lessonId)}`, {
         method: 'PUT',
         body: {
           topic,
@@ -125,6 +128,10 @@ export async function saveLessonLog(lessonId: string, saved: LogText | null, fie
     return { kind: 'SAVED', log: answer.log };
   } catch (error) {
     const refused = error instanceof ApiError && error.status < 500 && error.status !== 408 ? error : null;
+    // Refused for a reason that passes: the same save a moment later may be taken.
+    if (refused && (refused.status === 429 || refused.code === 'PUBLISH_IN_PROGRESS' || refused.code === 'WRITE_CONFLICT')) {
+      return { kind: 'REFUSED', message: 'lessonLog.notNow' };
+    }
     if (refused && refused.code !== 'LESSON_LOG_STALE') {
       return { kind: 'REFUSED', message: REFUSALS[refused.code ?? ''] ?? 'lessonLog.refused' };
     }
