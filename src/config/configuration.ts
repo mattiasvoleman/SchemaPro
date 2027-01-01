@@ -124,6 +124,11 @@ export interface ReportingRateConfig {
   background: boolean;
 }
 
+export interface ComingDigestConfig {
+  /** Kommande's daily summary (COMING_DIGEST_BACKGROUND, default on). */
+  background: boolean;
+}
+
 export interface AbsenceStatsConfig {
   /** The nightly months' sums of Frånvarostatistik (ABSENCE_STATS_BACKGROUND, default on). */
   background: boolean;
@@ -193,6 +198,7 @@ export interface Configuration {
   absenceWatch: AbsenceWatchConfig;
   mealLetter: MealLetterConfig;
   reportingRate: ReportingRateConfig;
+  comingDigest: ComingDigestConfig;
   absenceStats: AbsenceStatsConfig;
   ack: AckConfig;
   leaveConsent: LeaveConsentConfig;
@@ -296,6 +302,9 @@ export function loadConfiguration(env: EnvironmentVariables): Configuration {
     },
     reportingRate: {
       background: env.REPORTING_RATE_BACKGROUND !== 'off',
+    },
+    comingDigest: {
+      background: env.COMING_DIGEST_BACKGROUND !== 'off',
     },
     absenceStats: {
       background: env.ABSENCE_STATS_BACKGROUND !== 'off',

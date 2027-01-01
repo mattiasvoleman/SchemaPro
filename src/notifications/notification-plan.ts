@@ -1,7 +1,7 @@
 import { SEND_CHUNK } from './expo-push.client';
 import type { Plan, PlannedMail, PlannedPush, QueuedNotice } from './notification-queue';
 import { RECIPIENT_CHUNK } from './notification-outbox';
-import { NEVER_PUSHED, deliveredRegardless } from './notification-types';
+import { NEVER_PUSHED, PUSHED_OR_MAILED, deliveredRegardless } from './notification-types';
 import type { NotificationKind } from './notifications.service';
 import { pushKindOf, pushText, type PushKind, type PushLocale } from './push-messages';
 
@@ -80,7 +80,7 @@ interface PushNotice {
 
 export async function planNotice(row: QueuedNotice, channels: Channels, sources: PlanSources): Promise<Plan> {
   const entries = entriesOf(row);
-  const mail = channels.mail ? await planMail(row.schoolId, entries, sources) : [];
+  const mail = channels.mail ? await planMail(row.schoolId, entries, sources, channels.push) : [];
   const push = channels.push ? await planPush(row.schoolId, entries, sources) : [];
   return { from: channels.from, mail, push };
 }
@@ -89,8 +89,9 @@ export async function planNotice(row: QueuedNotice, channels: Channels, sources:
  * The mail of each entry: its caller's subject and body, unchanged, to the people the entry names who have an address,
  * minus the recipients who opted out of the type (NotificationOptOuts) — except for the notices the school must deliver
  * (deliveredRegardless) — in packets of EMAIL_BCC_CHUNK addresses. TEACHER_ABSENCE_REPORTED goes as a mail and never as a push (K6).
+ * A type of PUSHED_OR_MAILED is mailed to nobody the push reaches (`pushing`: push is on).
  */
-async function planMail(schoolId: string, entries: ReturnType<typeof entriesOf>, sources: PlanSources): Promise<PlannedMail[]> {
+async function planMail(schoolId: string, entries: ReturnType<typeof entriesOf>, sources: PlanSources, pushing: boolean): Promise<PlannedMail[]> {
   const packets: PlannedMail[] = [];
   for (const [e, entry] of entries.entries()) {
     if (!entry.email) continue;
@@ -98,12 +99,20 @@ async function planMail(schoolId: string, entries: ReturnType<typeof entriesOf>,
     const addresses = await sources.addresses(schoolId, ids);
     const withAddress = ids.filter((id) => addresses.has(id));
     if (withAddress.length === 0) continue;
-    const optedOut = deliveredRegardless(entry.type, entry.meta) ? new Set<string>() : await sources.optOuts(schoolId, withAddress, entry.type);
+    const required = deliveredRegardless(entry.type, entry.meta);
+    const optedOut = required ? new Set<string>() : await sources.optOuts(schoolId, withAddress, entry.type);
+    const pushed = new Set<string>();
+    if (pushing && PUSHED_OR_MAILED.has(entry.type)) {
+      for (let at = 0; at < withAddress.length; at += RECIPIENT_CHUNK) {
+        const targets = await sources.pushTargets(schoolId, withAddress.slice(at, at + RECIPIENT_CHUNK), entry.type, required);
+        for (const target of targets) pushed.add(target.user_id);
+      }
+    }
     // One address once, whoever shares it (a guardian's two children's mails go to one box, not two).
     const seen = new Set<string>();
     const bcc: string[] = [];
     for (const id of withAddress) {
-      if (optedOut.has(id)) continue;
+      if (optedOut.has(id) || pushed.has(id)) continue;
       const address = addresses.get(id)!;
       const key = address.toLowerCase();
       if (seen.has(key)) continue;

@@ -71,7 +71,7 @@ describe('FamilyScheduleService', () => {
     today = '2026-10-14';
     tx.user.findFirst.mockResolvedValue({ id: CHILD, firstName: 'Ella', studentGroupId: HOME });
     tx.school.findUnique.mockResolvedValue({ timezone: 'Europe/Stockholm' });
-    tx.academicYear.findFirst.mockResolvedValue({ endDate: day('2027-06-11') });
+    tx.academicYear.findFirst.mockResolvedValue({ startDate: day('2026-08-17'), endDate: day('2027-06-11') });
     tx.studentGroupMember.findMany.mockResolvedValue([{ studentGroupId: TG }]);
     tx.studentEnrollment.findMany.mockResolvedValue([{ validFrom: day('2026-08-17'), validTo: null }]);
     tx.calendarLunch.findMany.mockResolvedValue([]);
@@ -119,6 +119,11 @@ describe('FamilyScheduleService', () => {
     expect(error).toBeInstanceOf(NotFoundException);
     expect((error as NotFoundException).getResponse()).toEqual({ message: 'Eleven finns inte.', code: STUDENT_NOT_FOUND });
     expect(tx.calendarLesson.findMany).not.toHaveBeenCalled();
+  });
+
+  it('answers last week on a Sunday, whose own Sunday is exactly seven days back', async () => {
+    today = '2026-10-18';
+    await expect(run('2026-10-05')).resolves.toMatchObject({ week: { to: '2026-10-11' } });
   });
 
   it('refuses a date that does not exist before reading anything', async () => {
@@ -571,6 +576,80 @@ describe('FamilyScheduleService', () => {
     tx.calendarLesson.findMany.mockResolvedValue([lesson('tue', '2026-10-13'), lesson('wed', '2026-10-14')]);
     const result = await run('2026-10-13');
     expect(result.lessons.map((l) => l.id)).toEqual(['tue']);
+  });
+
+  describe('the pupil’s own weeks', () => {
+    const pupil = testUser({ role: 'STUDENT' as never, userId: CHILD });
+    const own = (week?: string) => service.week({ studentId: CHILD, ...(week ? { week } : {}) }, pupil);
+    const outOfRange = { response: { code: WEEK_OUT_OF_RANGE } };
+
+    beforeEach(() => {
+      // A läsår that starts on a Saturday: its first week is 10–16 August.
+      tx.academicYear.findFirst.mockResolvedValue({ startDate: day('2026-08-15'), endDate: day('2027-06-11') });
+    });
+
+    it('go back to the first week of the active läsår, and no further', async () => {
+      await expect(own('2026-08-10')).resolves.toMatchObject({
+        week: { from: '2026-08-10' },
+        bounds: { earliest: '2026-08-10', latest: '2027-06-07' },
+      });
+      tx.calendarLesson.findMany.mockClear();
+      await expect(own('2026-08-09')).rejects.toMatchObject(outOfRange);
+      await expect(own('2026-08-03')).rejects.toMatchObject(outOfRange);
+      expect(tx.calendarLesson.findMany).not.toHaveBeenCalled();
+    });
+
+    it('leave the guardian and the administrator at last week', async () => {
+      for (const role of ['GUARDIAN', 'SCHOOL_ADMIN']) {
+        const reader = testUser({ role: role as never });
+        const week = (value?: string) => service.week({ studentId: CHILD, ...(value ? { week: value } : {}) }, reader);
+        await expect(week()).resolves.toMatchObject({ bounds: { earliest: '2026-10-05', latest: '2027-06-07' } });
+        await expect(week('2026-09-28')).rejects.toMatchObject(outOfRange);
+        await expect(week('2026-08-10')).rejects.toMatchObject(outOfRange);
+      }
+    });
+
+    it('keep the home class’s lessons to the days the class history names it, however far back', async () => {
+      // In this class since 1 September: the week of 31 August is split.
+      tx.studentEnrollment.findMany.mockResolvedValue([{ validFrom: day('2026-09-01'), validTo: null }]);
+      tx.calendarLesson.findMany.mockResolvedValue([
+        lesson('mon-home', '2026-08-31'),
+        lesson('mon-tg', '2026-08-31', { studentGroupId: TG }),
+        lesson('tue-home', '2026-09-01'),
+      ]);
+      tx.calendarLunch.findMany.mockResolvedValue([
+        { id: 'm-mon', date: day('2026-08-31'), startsAt: at('2026-08-31', '09:20'), endsAt: at('2026-08-31', '09:50') },
+        { id: 'm-tue', date: day('2026-09-01'), startsAt: at('2026-09-01', '09:20'), endsAt: at('2026-09-01', '09:50') },
+      ]);
+      const result = await own('2026-09-02');
+      expect(result.lessons.map((l) => l.id)).toEqual(['mon-tg', 'tue-home']);
+      expect(result.lunches.map((m) => m.id)).toEqual(['m-tue']);
+    });
+
+    it('can be stepped through from the summer back into the year', async () => {
+      today = '2027-07-01';
+      await expect(own()).resolves.toMatchObject({
+        week: { from: '2027-06-28' },
+        lessons: [],
+        bounds: { earliest: '2026-08-10', latest: '2027-06-28' },
+      });
+      await expect(own('2027-06-21')).resolves.toMatchObject({ lessons: [] });
+      await expect(own('2027-06-14')).resolves.toMatchObject({ lessons: [] });
+      expect(tx.calendarLesson.findMany).not.toHaveBeenCalled();
+      await own('2027-06-07');
+      expect(tx.calendarLesson.findMany).toHaveBeenCalledTimes(1);
+      await expect(own('2027-07-05')).rejects.toMatchObject(outOfRange);
+      await expect(own('2026-08-03')).rejects.toMatchObject(outOfRange);
+    });
+
+    it('are the guardian’s where the läsår has not begun, or none is active', async () => {
+      tx.academicYear.findFirst.mockResolvedValue({ startDate: day('2026-10-19'), endDate: day('2027-06-11') });
+      await expect(own()).resolves.toMatchObject({ bounds: { earliest: '2026-10-05' } });
+      await expect(own('2026-09-28')).rejects.toMatchObject(outOfRange);
+      tx.academicYear.findFirst.mockResolvedValue(null);
+      await expect(own()).resolves.toMatchObject({ bounds: { earliest: '2026-10-05', latest: null } });
+      await expect(own('2026-09-28')).rejects.toMatchObject(outOfRange);
+    });
   });
 
   it('gives times on the school clock across the change to winter time', async () => {

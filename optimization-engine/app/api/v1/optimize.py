@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import asyncio
 import time
-from typing import Any
+from typing import Any, TypeVar
 
 from fastapi import APIRouter, Depends, Request, status
 
@@ -17,6 +17,7 @@ from app.solver.scheduler_solver import SchedulerSolver, settings_for_search
 from app.timing import BUILD_HEADROOM_SECONDS, ceiling_seconds, generation_limits
 
 logger = get_logger(__name__)
+_Answer = TypeVar("_Answer")
 router = APIRouter(prefix="/api/v1", tags=["optimization"])
 
 # Head-room added on top of the solver wall-clock limit to cover the synchronous
@@ -85,11 +86,11 @@ async def _until_gone(caller: Request) -> None:
 
 
 async def _stopped_with_its_caller(
-    work: asyncio.Future[OptimizeScheduleResponse],
+    work: asyncio.Future[_Answer],
     caller: Request | None,
     cancel: CancelToken,
     request_id: str,
-) -> OptimizeScheduleResponse:
+) -> _Answer:
     """`work`, stopped if `caller` goes first. Without a caller (a direct call, a test) it is `work`."""
     if caller is None:
         return await work
@@ -111,6 +112,22 @@ async def _stopped_with_its_caller(
         raise
     finally:
         gone.cancel()
+
+
+def say_if_beside_analysis(request_id: str) -> None:
+    """Asked by a solve counted as a Generera, on its own thread once it is counted."""
+    beside, analysis_id, analysis_age = SOLVE_LOAD.oldest(ANALYSIS)
+    if beside:
+        # The one case the count does not close: an analysis is already running on the cores this solve
+        # asks for. Said in the log so that how often it happens is measured and not guessed, with the
+        # analysis's own id and how long it had run, so that how long the two shared the cores can be read.
+        logger.warning(
+            "generation_beside_analysis",
+            request_id=request_id,
+            analyses_running=beside,
+            analysis_request_id=analysis_id,
+            analysis_seconds=round(analysis_age, 1),
+        )
 
 
 async def run_solver(
@@ -136,18 +153,7 @@ async def run_solver(
     def counted() -> OptimizeScheduleResponse:
         # The thread's life is what is counted (app.solve_load): a 503 ends the wait, not this.
         with SOLVE_LOAD.running(GENERATION, str(payload.request_id)):
-            beside, analysis_id, analysis_age = SOLVE_LOAD.oldest(ANALYSIS)
-            if beside:
-                # The one case the count does not close: an analysis is already running on the cores this solve
-                # asks for. Said in the log so that how often it happens is measured and not guessed, with the
-                # analysis's own id and how long it had run, so that how long the two shared the cores can be read.
-                logger.warning(
-                    "generation_beside_analysis",
-                    request_id=str(payload.request_id),
-                    analyses_running=beside,
-                    analysis_request_id=analysis_id,
-                    analysis_seconds=round(analysis_age, 1),
-                )
+            say_if_beside_analysis(str(payload.request_id))
             return solver.solve(payload)
 
     cancel = CancelToken()

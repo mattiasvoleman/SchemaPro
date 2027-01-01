@@ -331,6 +331,7 @@ export const en: Messages = {
     showWhole: 'Show the whole text',
     showLess: 'Show less',
     update: 'Update the app to see everything.',
+    openHint: 'Opens Coming up in the schedule',
   },
   notifications: {
     title: 'Notifications',
@@ -385,6 +386,7 @@ export const en: Messages = {
       fixedCleaningsPauseAhead: 'From 1 January 2027 the fixed cleanings are paused for a school that has not decided before then. See Data protection in Rastra timetable on the web.',
       fixedCleaningsPauseStarted: 'Since 1 January 2027 the fixed cleanings are paused for a school that has not decided. See Data protection in Rastra timetable on the web.',
       reportingRateDigest: 'Reporting rate {span}: the week\'s summary for the school is in Rastra timetable on the web.',
+      comingDigest: 'Something in Coming up has been added, moved, called off or removed.',
       fallback: 'Notification',
     },
   },
@@ -433,6 +435,7 @@ export const en: Messages = {
       CRISIS_GUARDIAN_AFTER: 'That the school has had an alarm',
       LESSON_REPORT_REMINDER: 'Reminders about open lessons',
       REPORTING_RATE_DIGEST: 'Weekly reporting-rate note',
+      COMING_DIGEST: 'Daily summary of Coming up',
       ACK_REQUESTED: 'Messages that ask for confirmation',
       LESSON_PUPIL_MOVED: 'Pupils who change lesson for a day',
       EXTERNAL_BOOKING_CLASH: 'External bookings that clash with a lesson',

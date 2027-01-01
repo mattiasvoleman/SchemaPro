@@ -182,6 +182,14 @@ describe("the guardian's attendance page", () => {
     expect(asked()).toEqual([ALVA, BO].map((id) => `/api/v1/family/attendance?studentId=${id}`));
   });
 
+  it("names two children with the same first name in full in the choice, and only them", async () => {
+    state.children = [...CHILDREN, { linkId: "l4", id: "11111111-1111-4111-8111-111111111111", firstName: "Alva", lastName: "Ek", isActive: true, studentGroupId: null }];
+    renderPage();
+    await screen.findByRole("region", { name: "Oktober 2026" });
+    const picker = screen.getByRole("group", { name: "Välj barn" });
+    expect(within(picker).getAllByRole("button").map((button) => button.textContent)).toEqual(["Alva Berg", "Bo", "Alva Ek"]);
+  });
+
   it("shows nothing of the child before while the next child's answer is on its way", async () => {
     const user = userEvent.setup();
     let answer: (view: ChildAttendance) => void = () => {};

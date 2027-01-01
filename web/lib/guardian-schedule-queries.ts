@@ -5,18 +5,16 @@ import { api } from "@/lib/api";
 import type { FamilySchedule } from "@/lib/family-schedule";
 
 /**
- * The family schedule's one read: a child's published week.
+ * The family schedule's one read: a child's published week, or the pupil's own.
  *
- * A module of its own, imported ONLY by components/guardian/child-schedule.tsx,
- * which /guardian loads with lazy(), and by components/student/week-staff.tsx,
- * which /student loads the same way (a pupil asks about their own week).
- * /guardian sits in the core tier at about
- * 167 of its 170KB, and a hook imported from the page — or from
- * lib/guardian-queries.ts, which the page imports — would put react-query's
- * use of it and this module into the route's own JS. Here it rides in the
- * lazy chunk with the card.
+ * A module of its own, imported by components/guardian/child-schedule.tsx,
+ * which /guardian loads with lazy(), and by /student's page (a pupil asks
+ * about their own week). /guardian sits in the core tier at about 167 of its
+ * 170KB, and a hook imported from that page — or from lib/guardian-queries.ts,
+ * which it imports — would put react-query's use of it and this module into
+ * the route's own JS. Here it rides in the lazy chunk with the card.
  *
- * The gateway answers under the guardian's own RLS (20261013090000): another
+ * The gateway answers under the caller's own RLS (20261013090000): another
  * family's child is the same 404 as an unknown id, and the week is the
  * published calendar, never a draft. `week` is any day of the week asked for;
  * without it, the school's own today.

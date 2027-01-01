@@ -1,4 +1,4 @@
-import { ackTarget, alarmViews, appRefusal, appTabs, homeOf, leaveConsentTarget, tapTarget, tapTypeOf } from './appGate';
+import { ackTarget, alarmViews, appRefusal, appTabs, comingTarget, homeOf, leaveConsentTarget, tapTarget, tapTypeOf } from './appGate';
 
 /**
  * Each app admits only its own roles, and tells everyone else which app is
@@ -259,5 +259,21 @@ describe('tapTarget for an administrator who teaches', () => {
     expect(homeOf('SCHOOL_ADMIN')).toEqual({ group: '(app)', home: '/(app)/schedule', notifications: '/(app)/notifications' });
     expect(appRefusal('rastra', 'SCHOOL_ADMIN')).toBeNull();
     expect(appRefusal('vardnadshavare', 'SCHOOL_ADMIN')).toBe('USE_SCHOOL_APP');
+  });
+});
+
+describe('tapTarget and comingTarget (the daily summary of Kommande)', () => {
+  it.each([
+    ['STUDENT', 'COMING_DIGEST', '/(student)/schedule?view=coming'],
+    ['GUARDIAN', 'COMING_DIGEST', '/(guardian)/schedule?view=coming'],
+    // Nobody else is sent one, and nobody else has the list in their Schema.
+    ['TEACHER', 'COMING_DIGEST', '/(app)/notifications'],
+    ['SCHOOL_ADMIN', 'COMING_DIGEST', '/(app)/notifications'],
+    [null, 'COMING_DIGEST', '/(app)/notifications'],
+    ['STUDENT', 'LESSON_CANCELLED', '/(student)/notifications'],
+    ['GUARDIAN', null, '/(guardian)/notifications'],
+  ])('takes %s’s tap on %s to %s', (role, type, target) => {
+    expect(tapTarget(role, type)).toBe(target);
+    expect(comingTarget(role, type)).toBe(target.endsWith('?view=coming') ? target : null);
   });
 });

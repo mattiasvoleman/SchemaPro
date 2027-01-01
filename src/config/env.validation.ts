@@ -314,6 +314,14 @@ export class EnvironmentVariables {
   REPORTING_RATE_BACKGROUND: string = 'on';
 
   /**
+   * Kommande's daily summary (src/coming/coming-digest.job.ts): at 17:00 it
+   * tells pupils and guardians whose list has changed, for the schools that
+   * turned it on. `on` unless set to `off`; the test setup turns it off.
+   */
+  @IsIn(['on', 'off'])
+  COMING_DIGEST_BACKGROUND: string = 'on';
+
+  /**
    * The nightly months' sums of Frånvarostatistik (src/absence-stats/absence-stats.job.ts):
    * it counts the school's and each class's absence by month, without a pupil's
    * id, for every school with lessons. `on` unless set to `off`; the test setup
