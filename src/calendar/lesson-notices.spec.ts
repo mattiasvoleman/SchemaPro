@@ -99,31 +99,36 @@ describe('substituteWeeks', () => {
     expect(taken.size).toBe(0);
   });
 
-  it('says at each line which child it is about, when the lessons are not about the same ones', () => {
-    const named = new Map([['guardian', [{ id: 'ada', name: 'Ada' }, { id: 'bo', name: 'Bo' }]]]);
-    const { notices } = substituteWeeks({
-      told: [
-        { lesson: monday, recipients: ['ada', 'guardian'] },
-        { lesson: wednesday, recipients: ['ada', 'bo', 'guardian'] },
-      ],
-      named,
-      timezone: TZ,
-      idempotencyKey: 'key',
-    });
+  const named = new Map([['guardian', [{ id: 'ada', name: 'Ada' }, { id: 'bo', name: 'Bo' }]]]);
+  const lines = '2 lektioner har vikarie vecka 2:\n\nMatematik mån 11 jan 08:00\nEngelska ons 13 jan 10:00';
+  const see = '\n\nSe schemat i Rastra Schema.';
+  const ofChildren = [
+    { lesson: monday, recipients: ['ada', 'guardian'] },
+    { lesson: wednesday, recipients: ['ada', 'bo', 'guardian'] },
+  ];
+
+  it('names no child in the e-mail: lessons that are not about the same children add that the schedule shows which', () => {
+    const { notices } = substituteWeeks({ told: ofChildren, named, timezone: TZ, idempotencyKey: 'key' });
     const guardians = notices.find((notice) => notice.userIds.includes('guardian'))!;
-    expect(guardians.email!.body).toContain('Ada: Matematik mån 11 jan 08:00\nAda och Bo: Engelska ons 13 jan 10:00');
+    expect(guardians.email!.body).toBe(`${lines}\n\nSchemat i Rastra Schema visar vilket barn varje lektion gäller.${see}`);
+    // The names are for Rastra: before the notice, from the row's `children`.
     expect(guardians.children!.get('guardian')!.map((child) => child.id)).toEqual(['ada', 'bo']);
-    // The child's own notice names no child.
-    expect(notices.find((notice) => notice.userIds.includes('ada'))!.email!.body).not.toContain('Ada:');
+    // The child's own notice is about the child alone.
+    expect(notices.find((notice) => notice.userIds.includes('ada'))!.email!.body).toBe(`${lines}${see}`);
   });
 
-  it('names no child when every lesson is about the same ones', () => {
-    const named = new Map([['guardian', [{ id: 'ada', name: 'Ada' }, { id: 'bo', name: 'Bo' }]]]);
+  it('adds nothing when every lesson is about the same children', () => {
     const both = [monday, wednesday].map((one) => ({ lesson: one, recipients: ['ada', 'bo', 'guardian'] }));
     const { notices } = substituteWeeks({ told: both, named, timezone: TZ, idempotencyKey: 'key' });
     expect(notices).toHaveLength(1);
-    expect(notices[0]!.email!.body).not.toContain('Ada');
+    expect(notices[0]!.email!.body).toBe(`${lines}${see}`);
     expect(notices[0]!.children!.get('guardian')!).toHaveLength(2);
+  });
+
+  it('never writes a child’s name in the subject or the body of an e-mail', () => {
+    const { notices } = substituteWeeks({ told: ofChildren, named, timezone: TZ, idempotencyKey: 'key' });
+    expect(notices.length).toBeGreaterThan(0);
+    for (const notice of notices) expect(`${notice.email!.subject}\n${notice.email!.body}`).not.toMatch(/\bAda\b|\bBo\b/);
   });
 
   it('keeps apart people who are told of different lessons', () => {

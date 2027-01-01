@@ -62,8 +62,8 @@ export interface WeekLessonNamed {
  * order. Who is told of a lesson is decided as before (`told`: the lesson's class, their guardians and the teachers who left it); this only gathers it by person and week. Whoever
  * is told of one lesson of a week is not among these, and gets that lesson's own notice.
  *
- * A guardian of several children is told which child each line is about, when the lessons are not all about the same ones. Those who are told the same, by the same lines, are one
- * notice and so one e-mail to many (BCC).
+ * The e-mail names no child, as no push or e-mail of a lesson does (N3): the names stand before the notice in Rastra (`meta.children`). A guardian whose lessons are not all about
+ * the same of their children is told in one sentence that the schedule shows which. Those who are told the same are one notice and so one e-mail to many (BCC).
  */
 export function substituteWeeks<L extends WeekLessonNamed>(options: {
   told: ReadonlyArray<{ lesson: L; recipients: readonly string[] }>;
@@ -79,25 +79,25 @@ export function substituteWeeks<L extends WeekLessonNamed>(options: {
     timezone,
   ).filter((week) => week.lessons.length > 1);
 
-  /** The guardian's children each lesson is about, when not all are about the same; else undefined. */
-  const namesByLine = (week: WeekOfLessons<L>): string[] | undefined => {
+  /** Whether the week's lessons are about different ones of a guardian's children. */
+  const differs = (week: WeekOfLessons<L>): boolean => {
     const children = named.get(week.userId);
-    if (!children) return undefined;
-    const lines = week.lessons.map((lesson) => namesIn(children.filter((child) => recipientsOf.get(lesson.id)!.has(child.id))));
-    return lines.every((line) => line === lines[0]) ? undefined : lines;
+    if (!children) return false;
+    const about = week.lessons.map((lesson) => children.filter((child) => recipientsOf.get(lesson.id)!.has(child.id)).map((child) => child.id).join());
+    return about.some((ids) => ids !== about[0]);
   };
-  const alike = new Map<string, { week: WeekOfLessons<L>; names: string[] | undefined; userIds: string[]; children: Map<string, readonly NoticeChild[]> }>();
+  const alike = new Map<string, { week: WeekOfLessons<L>; byChild: boolean; userIds: string[]; children: Map<string, readonly NoticeChild[]> }>();
   for (const week of gathered) {
-    const names = namesByLine(week);
-    const key = `${week.monday}|${week.lessons.map((lesson) => lesson.id).join(',')}|${names?.join(';') ?? ''}`;
+    const byChild = differs(week);
+    const key = `${week.monday}|${week.lessons.map((lesson) => lesson.id).join(',')}|${byChild}`;
     let entry = alike.get(key);
-    if (!entry) alike.set(key, (entry = { week, names, userIds: [], children: new Map() }));
+    if (!entry) alike.set(key, (entry = { week, byChild, userIds: [], children: new Map() }));
     entry.userIds.push(week.userId);
     const own = (named.get(week.userId) ?? []).filter((child) => week.lessons.some((lesson) => recipientsOf.get(lesson.id)!.has(child.id)));
     if (own.length > 0) entry.children.set(week.userId, own);
   }
 
-  const notices = [...alike.values()].map(({ week, names, userIds, children }): NoticeInput => {
+  const notices = [...alike.values()].map(({ week, byChild, userIds, children }): NoticeInput => {
     const first = week.lessons[0]!;
     const count = week.lessons.length;
     return {
@@ -116,18 +116,12 @@ export function substituteWeeks<L extends WeekLessonNamed>(options: {
         subject: `Vikarie vecka ${week.week}: ${count} lektioner`,
         body:
           `${count} lektioner har vikarie vecka ${week.week}:\n\n` +
-          week.lessons.map((lesson, at) => `${names?.[at] ? `${names[at]}: ` : ''}${lesson.subject.name} ${swedishWhen(lesson.startsAt, timezone)}`).join('\n') +
+          week.lessons.map((lesson) => `${lesson.subject.name} ${swedishWhen(lesson.startsAt, timezone)}`).join('\n') +
+          (byChild ? '\n\nSchemat i Rastra Schema visar vilket barn varje lektion gäller.' : '') +
           '\n\nSe schemat i Rastra Schema.',
       },
       idempotencyKey: `${options.idempotencyKey}:WEEK:${week.monday}:CLASS`,
     };
   });
   return { notices, taken: new Set(gathered.flatMap((week) => week.lessons.map((lesson) => `${week.userId}:${lesson.id}`))) };
-}
-
-/** "Ada", "Ada och Bo", "Ada, Bo och Cim". */
-function namesIn(children: readonly NoticeChild[]): string {
-  const names = children.map((child) => child.name);
-  const last = names.pop();
-  return last === undefined ? '' : names.length === 0 ? last : `${names.join(', ')} och ${last}`;
 }
