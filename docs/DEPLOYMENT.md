@@ -10324,6 +10324,8 @@ Migration `20270501090000_skolans_telefon_och_epost`.
 
 The web shows them last on every page of a pupil's and a guardian's, in the same place on each (the layouts of `/student` and `/guardian`, and for those two roles of `/notifications` and `/calendar-feed`). One number for both is said once, as the school's telephone that also takes absence reports. A field that is empty is not shown, and with nothing filled in there is no line.
 
+The app shows them where it says to ring or ask the school: under *Mina barn* for a guardian, on *Anmäl frånvaro* for a pupil and, for everyone, in *Inställningar*. A tap dials or opens a mail. Staff, on *Jag är sjuk* and in *Inställningar*, are given the office's number and the address but not the number for pupils' absence. The last answer is kept in the phone's keychain for the one signed in, so the number is there without a network, and it goes with the sign-out.
+
 ### 80.2 Order and rollback
 
 Apply the migration before merging: the API of the merge reads the table. The running API reads none of it. The migration waits at most 30 s for `Schools` and `Users` without queueing for them; if it gives up, run `prisma migrate resolve --rolled-back 20270501090000_skolans_telefon_och_epost` and deploy again. Rollback: revert the merge and leave the table.
@@ -10332,11 +10334,11 @@ Apply the migration before merging: the API of the merge reads the table. The ru
 
 - No number per unit of a school, and no opening hours.
 - The sign-in pages show no number: no school is known there.
-- The app does not show them.
+- The app has no form for them: they are written on the web.
 
 ### 80.4 Tests
 
-`src/school-contact/*.spec.ts`, `web/lib/school-contact.contract.test.ts`, `web/components/school-contact-line.test.tsx` and the card's own test. On a real database: section 710 of `scripts/test/rls-owner-checks.sql` (who reads and who writes, the stamp, the rule for a number and an address, PostgREST's roles), with the profile matrix in section 116 of `rls-policies.sql`.
+`src/school-contact/*.spec.ts`, `web/lib/school-contact.contract.test.ts`, `web/components/school-contact-line.test.tsx` and the card's own test. In the app: `mobile/src/services/schoolContact.test.ts` (also that it dials and says what the web does) and `mobile/src/components/SchoolContactCard.test.tsx`. On a real database: section 710 of `scripts/test/rls-owner-checks.sql` (who reads and who writes, the stamp, the rule for a number and an address, PostgREST's roles), with the profile matrix in section 116 of `rls-policies.sql`.
 
 ## 83. A pupil sees their whole läsår of attendance
 
@@ -10347,6 +10349,8 @@ Migration `20270505090000_elevens_narvaro_for_en_period`.
 `/student/attendance` shows a läsår by months, as the guardian's page does: excused and unexcused minutes, late arrivals, the days with an absence or a late arrival, and the attendance rate of the läsår. Every figure says how many marked lessons it is counted on. A lesson nobody has marked is not in the answer, and the page says so.
 
 `GET /api/v1/attendance/mine/year` answers it, for a pupil about themselves. `yearId` chooses the läsår; without it the running one is shown, or the latest that has ended. A pupil may choose among the läsår that have begun and that their class history has them in; any other is a 404.
+
+The app's tab *Närvaro* for a pupil shows the same answer and the same figures, and keeps none of it on the phone.
 
 `app.pupil_own_attendance_between(from, to)` answers the marks: a signed-in, active pupil's own, on the lessons held in the period, without a limit. The marks nobody has taken and the lessons that were not held are left out. It takes no person, and it is the API role's to execute.
 
@@ -10362,4 +10366,4 @@ Revert the merge. The function can stay, unused; to remove it: `DROP FUNCTION ap
 
 ### 83.4 Tests
 
-`src/attendance/student-attendance.service.spec.ts`, `test/student-attendance.e2e-spec.ts`, `web/app/[locale]/(app)/student/attendance/page.test.tsx` and `web/lib/own-attendance.contract.test.ts`. On a real database: section 690 of `scripts/test/rls-policies.sql`, and `scripts/test/probe-elevens-narvaro.ts` (en4, en5), run by the adapter probe.
+`src/attendance/student-attendance.service.spec.ts`, `test/student-attendance.e2e-spec.ts`, `web/app/[locale]/(app)/student/attendance/page.test.tsx` and `web/lib/own-attendance.contract.test.ts`; in the app `mobile/src/services/ownAttendance.test.ts` and `mobile/src/screens/student/StudentAttendanceScreen.test.tsx`. On a real database: section 690 of `scripts/test/rls-policies.sql`, and `scripts/test/probe-elevens-narvaro.ts` (en4, en5), run by the adapter probe.

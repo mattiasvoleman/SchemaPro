@@ -224,7 +224,7 @@ Added since 2026-10-11:
 
 *The other two parts of the product*
 - `optimization-engine/`: The engine (motorn): a FastAPI service on OR-Tools CP-SAT that lays the grundschema, rooms, staffing and exams, checks a week and names refusal causes. [A 5.1, 5.2]
-- `mobile/`: Expo apps: staff and pupils (schedule, offline attendance, vikarie requests, Krisläge) and guardians (Mina barn week, sick report, leave, Kvittens); only Krisläge for administrators. [L 4; V 8]
+- `mobile/`: Expo apps: staff and pupils (schedule, offline attendance, a pupil's own attendance, vikarie requests, Krisläge) and guardians (Mina barn week, sick report, leave, Kvittens); only Krisläge for administrators. [L 4; V 8]
 
 Three directories under `src/` have no module of their own: `common` (shared rules and readers that many modules import), `demo-school` (when the demo school may be deleted and made again) and `operator` (helpers for the script that makes a school and its first administrator).
 

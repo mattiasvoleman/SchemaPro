@@ -207,9 +207,10 @@ const STAFF_SHELL = [
   'src/services/ownAbsence.ts',
   // Närvaro: ämne och läxa of the lesson.
   'src/services/lessonLog.ts',
-  // Inställningar and push, which every shell has.
+  // Inställningar, push and how the school is reached, which every shell has.
   'src/services/notificationPreferences.ts',
   'src/services/pushRegistration.ts',
+  'src/services/schoolContact.ts',
 ];
 const VIKARIE_TAB = ['src/services/coverRequests.ts'];
 const FAMILY_SHELLS = [
@@ -220,6 +221,7 @@ const FAMILY_SHELLS = [
   'src/services/familyComing.ts',
   'src/services/familySchedule.ts',
   'src/services/leaveRequests.ts',
+  'src/services/ownAttendance.ts',
 ];
 
 const callsIn = (files: readonly string[]): Call[] => ALL_CALLS.filter((call) => files.includes(call.file));
@@ -272,6 +274,7 @@ describe('every call the staff shell makes admits an administrator who teaches (
         'GET /api/v1/lesson-logs/lessons/:x',
         'GET /api/v1/notification-preferences',
         'GET /api/v1/push/config',
+        'GET /api/v1/school-contact',
         'GET /api/v1/supervision/week',
         'GET /api/v1/teacher-absence-reasons',
         'GET /api/v1/teacher-absences',
