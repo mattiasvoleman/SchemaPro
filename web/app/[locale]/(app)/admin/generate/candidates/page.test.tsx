@@ -1,4 +1,4 @@
-import { render as renderPlain, screen, waitFor, within } from "@testing-library/react";
+import { fireEvent, render as renderPlain, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { beforeEach, describe, expect, it, vi } from "vitest";
@@ -302,6 +302,8 @@ describe("the comparison table", () => {
     // slow part on a loaded runner; waitFor's default second is not a bound
     // on the page, only on this test's patience.
     await waitFor(() => expect(teachers.querySelector('[aria-busy="true"]')).toBeNull(), { timeout: 10_000 });
+    // No lesson has a date: every week is the same, and there is no week to pick.
+    expect(screen.queryByLabelText("scheduleCandidates.idleWeek.label")).toBeNull();
     const cells = [...teachers.querySelectorAll("td")].map((cell) => cell.textContent);
     // Now: Anna's two hours. Förslag 1 keeps them; Förslag 2 trades them for Bo's.
     expect(cells[0]).toContain("scheduleCandidates.cell.minutes(120)");
@@ -318,6 +320,36 @@ describe("the comparison table", () => {
     expect(pupilCells[0]).toContain("scheduleCandidates.cell.pupilsDetail(1|120)");
     expect(pupilCells[2]).toContain("scheduleCandidates.cell.perPupil(60)");
     expect(pupilCells[2]).toContain("scheduleCandidates.cell.delta(±scheduleCandidates.cell.minutes(0))");
+  });
+
+  it("counts one week at a time where lessons have dates, so that one period does not fill another's håltimme", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(new Date("2026-10-14T10:00:00"));
+    try {
+      // 7A's Monday: 08–09 all year, 11–12 in the autumn, 09–11 in the spring. Laid on top of each other there is no hole in any week.
+      state.origin = [
+        master("g-7a", "s-ma", "t-1", 1, "08:00", "09:00"),
+        master("g-7a", "s-ma", "t-1", 1, "11:00", "12:00", { startDate: "2026-08-17", endDate: "2026-12-18" }),
+        master("g-7a", "s-sv", "t-1", 1, "09:00", "11:00", { startDate: "2027-01-11", endDate: "2027-06-11" }),
+      ];
+      render(<CandidatesPage />);
+      const current = () =>
+        within(table()).getByRole("rowheader", { name: /scheduleCandidates\.row\.teachers/ }).closest("tr")!.querySelector("td")!;
+      const field = screen.getByLabelText<HTMLInputElement>("scheduleCandidates.idleWeek.label");
+      expect(field.value).toBe("2026-10-14");
+      expect(screen.getByText("scheduleCandidates.idleWeek.hint(42)")).toBeInTheDocument();
+      await waitFor(() => expect(current().textContent).toContain("scheduleCandidates.cell.minutes(120)"), { timeout: 10_000 });
+
+      fireEvent.change(field, { target: { value: "2027-03-10" } });
+      await waitFor(() => expect(current().textContent).toContain("scheduleCandidates.cell.minutes(0)"), { timeout: 10_000 });
+
+      // Outside the läsår nothing is counted, and no figure stands.
+      fireEvent.change(field, { target: { value: "2027-07-01" } });
+      expect(current().textContent).toBe("scheduleCandidates.cell.outside");
+      expect(screen.getAllByText("scheduleCandidates.idleWeek.outside").length).toBeGreaterThan(0);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   /*

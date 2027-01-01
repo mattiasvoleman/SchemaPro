@@ -10515,6 +10515,7 @@
       "movedOf": "{moved} of {of}",
       "notApplicable": "Not applicable",
       "notMeasured": "Not measured",
+      "outside": "Not counted",
       "computing": "Computing…",
       "failed": "Could not be computed"
     },
@@ -10550,6 +10551,11 @@
     },
     "deviations": {
       "daysHidden": "A teacher's limit on how many days a week they teach gave way in this timetable. The days are shown to the principal, a full administrator and anyone with HR read access."
+    },
+    "idleWeek": {
+      "label": "A day in the week the gaps are counted for",
+      "hint": "Week {week}. Some lessons this school year have dates, so the gaps count only those that run that week.",
+      "outside": "The day is outside the school year, so no gaps are counted."
     },
     "worse": {
       "title": "Worse for",

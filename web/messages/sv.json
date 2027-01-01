@@ -10515,6 +10515,7 @@
       "movedOf": "{moved} av {of}",
       "notApplicable": "Ej tillämpligt",
       "notMeasured": "Inte mätt",
+      "outside": "Räknas inte",
       "computing": "Räknar…",
       "failed": "Kunde inte räknas"
     },
@@ -10550,6 +10551,11 @@
     },
     "deviations": {
       "daysHidden": "En lärares gräns för hur många dagar i veckan hen undervisar gav vika i det här schemat. Dagarna visas för rektor, en fullständig administratör och den som har HR-läs."
+    },
+    "idleWeek": {
+      "label": "En dag i veckan som håltimmarna räknas för",
+      "hint": "Vecka {week}. Lektioner har datum i det här läsåret, så håltimmarna räknar bara dem som går den veckan.",
+      "outside": "Dagen ligger utanför läsåret, så inga håltimmar räknas."
     },
     "worse": {
       "title": "Blir sämre för",
