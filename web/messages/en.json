@@ -994,7 +994,7 @@
       },
       "PLANNED_CHANGES_REFUSED": {
         "title": "{count, plural, one {# planned change could not be made} other {# planned changes could not be made}}",
-        "hint": "The class change or the end is waiting for you. Open the person under People and choose Do it now or Remove."
+        "hint": "The class change or the end is waiting for you. Open the person under People and choose Do it now or Remove. If the class is not in this school year: plan it again into a class of this school year, or remove it."
       },
       "PUPILS_WITHOUT_PLACE": {
         "title": "{count, plural, one {# pupil gets} other {# pupils get}} no class at the year change",
@@ -1465,6 +1465,15 @@
     }
   },
   "pupilChanges": {
+    "when": "When",
+    "now": "Right away",
+    "onDate": "On a date",
+    "dayMissing": "Fill in a day (YYYY-MM-DD) to save.",
+    "replan": "Plan it again into a class of this school year, or remove it.",
+    "willRemoveMove": "The planned change to {group} on {date} will be removed.",
+    "willRemoveStart": "The planned start in {group} on {date} will be removed.",
+    "willRemoveGone": "The planned class change on {date} will be removed.",
+    "willRemoveEnd": "The planned last day at school, {date}, will be removed.",
     "title": "Upcoming changes",
     "none": "No planned changes.",
     "loadFailed": "The upcoming changes could not be loaded.",
@@ -1485,7 +1494,8 @@
   },
   "people": {
     "classFrom": "From",
-    "classFromHint": "Empty: the change is made now. With a day it is made then, tomorrow at the soonest.",
+    "classFromHint": "The change is made that day, tomorrow at the soonest.",
+    "saveAndPlan": "Save and plan the change",
     "classPlanned": "The class change is planned for {date}.",
     "teaching": {
       "mark": "teaches"
@@ -7482,7 +7492,7 @@
     "activationTitle": "Activate {name}",
     "activationIntro": "The preview shows which pupils move to which class.",
     "activationHandOver": "{name} becomes the school’s active year instead of {from}, and pupils move to their new classes.",
-    "plannedClassChanges": "{count, plural, one {# planned class change is waiting. It will not be made once this school year is active: open the person and choose Do it now or Remove.} other {# planned class changes are waiting. They will not be made once this school year is active: open the people and choose Do it now or Remove.}}",
+    "plannedClassChanges": "{count, plural, one {# planned class change is waiting. It will not be made once this school year is active: after activating, open the person and plan it again into a class of that year, or remove it.} other {# planned class changes are waiting. They will not be made once this school year is active: after activating, open the people and plan them again into a class of that year, or remove them.}}",
     "plannedEnds": "{count, plural, one {# planned end stays and is made on its day.} other {# planned ends stay and are made on their days.}}",
     "activationFirst": "{name} becomes the school’s active year, and pupils move to their new classes.",
     "activationStrands": "{name} becomes the school’s active year instead of {from}, but no pupils move: {count, plural, one {# pupil stays} other {# pupils stay}} in classes of {from}, which stops being the active year. Their schedule and attendance lists stay with {from}. If it was next year you meant to create, Roll over on {from} is the way, and the classes move with it.",
@@ -11050,6 +11060,8 @@
     "refusedEdit": "{count, plural, one {# cannot be changed that way} other {# cannot be changed that way}}",
     "nothingSaved": "Nothing was saved.",
     "nothingSavedOthers": "Nothing was saved. The other {count} can be saved without them.",
+    "plannedRemoved": "{count, plural, one {# of the chosen students has a planned change that will be removed.} other {# of the chosen students have planned changes that will be removed.}}",
+    "plannedUnknown": "Could not count which planned changes will be removed.",
     "saveCount": "Save for {count}",
     "saveOthers": "Save for the other {count}",
     "saved": "Saved for {count}",
@@ -11101,7 +11113,7 @@
     },
     "pupil": {
       "lastDay": "Last day at school",
-      "lastDayHint": "Empty: it takes effect now. With a day it is made the day after.",
+      "lastDayHint": "The student is ended the day after the last day at school.",
       "endPlan": "Plan the end",
       "endPlanned": "{name} is leaving: last day at school {date}.",
       "endTitle": "End enrolment for {name}?",
@@ -11752,6 +11764,7 @@
       "building": "Building…",
       "recorded": "The extract is written to the read log for the persons it holds data about. A person with a protected identity is in nobody else's extract.",
       "failed": "The extract could not be fetched.",
+      "plannedLastDay": "The extract holds a planned last day at school that the family does not see in Rastra. Read it through before you hand it over.",
       "subjectMarked": "The person has a protected identity. The extract holds only the person's own data and no one else's. Hand it to the person themself, after checking who is asking.",
       "relatedHeldOut": "{count, plural, one {# related person with a protected identity is left out.} other {# related persons with a protected identity are left out.}}",
       "done": "{count, plural, =0 {The extract is fetched.} one {The extract is fetched, with # related person.} other {The extract is fetched, with # related persons.}}",

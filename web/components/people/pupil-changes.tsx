@@ -9,12 +9,27 @@ import { apiErrorText } from "@/lib/api-error-text";
 import { usePupilChanges, usePupilChangeWrites, type PupilChange } from "@/lib/pupil-change-queries";
 import { formatDay } from "@/lib/staffing-day";
 
+/** What the gateway answers where the class a change names can no longer be moved into (pupil-changes.ts). */
+const CLASS_OUT_OF_REACH: readonly string[] = ["PUPIL_CHANGE_CLASS_GONE", "PUPIL_CHANGE_CLASS_NOT_THIS_YEAR"];
+
 /**
  * Kommande ändringar on a pupil's row (E3a): the waiting class change and end, with the day, and what a rule answered when the
  * day came. Gör nu makes the change today; Ta bort removes the plan. A new date or class is planned again from the form or
- * Avsluta, which replaces the waiting one.
+ * Avsluta, which replaces the waiting one. A class change into a class that is gone, or of another läsår than the active
+ * one, is not made by Gör nu: it is planned again or removed.
  */
-export function PupilChanges({ studentId, name, writes }: { studentId: string; name: string; writes: boolean }) {
+export function PupilChanges({
+  studentId,
+  name,
+  writes,
+  classesThisYear,
+}: {
+  studentId: string;
+  name: string;
+  writes: boolean;
+  /** The active läsår's groups; null until they are read. */
+  classesThisYear: ReadonlySet<string> | null;
+}) {
   const t = useTranslations("pupilChanges");
   const tCodes = useTranslations("common.codes");
   const tCommon = useTranslations("common");
@@ -29,6 +44,12 @@ export function PupilChanges({ studentId, name, writes }: { studentId: string; n
     if (!change.studentGroup) return t("classGone", { date });
     return t(change.kind === "START" ? "starts" : "moves", { group: change.studentGroup.name, date });
   };
+
+  const outOfReach = (change: PupilChange) =>
+    change.kind !== "END" &&
+    (!change.studentGroup ||
+      (change.refusedCode !== null && CLASS_OUT_OF_REACH.includes(change.refusedCode)) ||
+      (classesThisYear !== null && !classesThisYear.has(change.studentGroup.id)));
 
   const run = async (change: PupilChange, write: typeof remove | typeof applyNow, done: string) => {
     try {
@@ -62,19 +83,22 @@ export function PupilChanges({ studentId, name, writes }: { studentId: string; n
               {change.refusedCode ? (
                 <span className="text-warning-strong">{t("refused", { reason: tCodes(change.refusedCode) })}</span>
               ) : null}
+              {outOfReach(change) ? <span>{t("replan")}</span> : null}
               {writes ? (
                 <>
-                  <Button
-                    type="button"
-                    variant="outline"
-                    size="sm"
-                    aria-label={t("applyNamed", { what: said(change) })}
-                    onClick={() => setConfirming(change)}
-                    disabled={applyNow.isPending || remove.isPending}
-                    data-writes="PERSONAL"
-                  >
-                    {t("apply")}
-                  </Button>
+                  {outOfReach(change) ? null : (
+                    <Button
+                      type="button"
+                      variant="outline"
+                      size="sm"
+                      aria-label={t("applyNamed", { what: said(change) })}
+                      onClick={() => setConfirming(change)}
+                      disabled={applyNow.isPending || remove.isPending}
+                      data-writes="PERSONAL"
+                    >
+                      {t("apply")}
+                    </Button>
+                  )}
                   <Button
                     type="button"
                     variant="ghost"

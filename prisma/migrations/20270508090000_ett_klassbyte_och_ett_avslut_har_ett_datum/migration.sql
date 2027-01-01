@@ -110,10 +110,32 @@ BEGIN
   END IF;
 
   IF app.current_user_id() IS NOT NULL THEN
-    IF NEW."doneAt" IS NOT NULL AND (TG_OP = 'INSERT' OR NEW."doneAt" IS DISTINCT FROM OLD."doneAt") THEN
-      RAISE EXCEPTION 'PUPIL_CHANGE_DONE_IS_THE_DATABASES: bara databasen säger att ett byte är gjort' USING ERRCODE = 'check_violation';
+    -- Row-level security refuses everybody but an administrator of the row's school, after this trigger. Answering them here
+    -- would tell them what the school's rows hold.
+    IF app.current_user_role() IS DISTINCT FROM 'SCHOOL_ADMIN' OR NEW."schoolId" IS DISTINCT FROM app.current_school_id() THEN
+      RETURN NEW;
     END IF;
-    IF TG_OP = 'INSERT' OR NEW."date" IS DISTINCT FROM OLD."date" OR NEW."kind" IS DISTINCT FROM OLD."kind" THEN
+    IF TG_OP = 'INSERT' THEN
+      IF NEW."doneAt" IS NOT NULL THEN
+        RAISE EXCEPTION 'PUPIL_CHANGE_DONE_IS_THE_DATABASES: bara databasen säger att ett byte är gjort' USING ERRCODE = 'check_violation';
+      END IF;
+      IF NEW."createdById" IS DISTINCT FROM app.current_user_id() THEN
+        RAISE EXCEPTION 'PUPIL_CHANGE_IS_PLANNED_IN_ONES_OWN_NAME: den som planerar är den som skriver' USING ERRCODE = 'SS403';
+      END IF;
+      IF NOT EXISTS (SELECT 1 FROM "Users" u WHERE u."id" = NEW."studentId" AND u."schoolId" = NEW."schoolId" AND u."role" = 'STUDENT') THEN
+        RAISE EXCEPTION 'PUPIL_CHANGE_IS_ABOUT_A_PUPIL: en ändring planeras för en elev i skolan' USING ERRCODE = 'check_violation';
+      END IF;
+    ELSE
+      IF NEW."doneAt" IS DISTINCT FROM OLD."doneAt" THEN
+        RAISE EXCEPTION 'PUPIL_CHANGE_DONE_IS_THE_DATABASES: bara databasen säger att ett byte är gjort' USING ERRCODE = 'check_violation';
+      END IF;
+      IF NEW."studentId" IS DISTINCT FROM OLD."studentId" OR NEW."kind" IS DISTINCT FROM OLD."kind"
+         OR NEW."createdById" IS DISTINCT FROM OLD."createdById" THEN
+        RAISE EXCEPTION 'PUPIL_CHANGE_KEEPS_WHOSE_AND_WHAT: eleven, slaget och den som planerade ändras inte' USING ERRCODE = 'check_violation';
+      END IF;
+    END IF;
+    -- A row that waits after the write has a day that has not passed (a last day: yesterday at the earliest), whatever was changed.
+    IF NEW."doneAt" IS NULL THEN
       SELECT (now() AT TIME ZONE s."timezone")::date INTO today FROM "Schools" s WHERE s."id" = NEW."schoolId";
       IF NEW."date" < today - (CASE WHEN NEW."kind" = 'END' THEN 1 ELSE 0 END) THEN
         RAISE EXCEPTION 'PUPIL_CHANGE_DATE_HAS_PASSED: dagen har passerat' USING ERRCODE = 'check_violation';
@@ -208,6 +230,7 @@ DECLARE
   tz text;
   today date;
   planned date;
+  ends boolean := false;
   want_open boolean := NEW."role" = 'STUDENT' AND NEW."isActive" AND NEW."studentGroupId" IS NOT NULL;
   -- The class asked for and its year.
   g_id uuid;
@@ -243,6 +266,7 @@ BEGIN
   IF TG_OP = 'UPDATE' THEN
     IF OLD."isActive" AND NOT NEW."isActive" THEN
       -- The END's day is the last at school: the segment closes the day after it.
+      ends := true;
       SELECT c."date" + 1 INTO planned FROM "PupilChanges" c
        WHERE c."studentId" = NEW."id" AND c."schoolId" = NEW."schoolId" AND c."kind" = 'END'
          AND c."date" < today AND c."doneAt" IS NULL AND c."refusedAt" IS NULL;
@@ -297,6 +321,10 @@ BEGIN
    WHERE e."studentId" = NEW."id" AND e."validTo" IS NULL
      FOR UPDATE;
   has_open := FOUND;
+  -- A segment that began after the last day was not ended by it: the day the ending is made is its last.
+  IF ends AND planned IS NOT NULL AND has_open AND o_from >= planned THEN
+    today := (now() AT TIME ZONE tz)::date;
+  END IF;
 
   IF want_open AND has_open AND o_year <> y_id THEN
     -- The activation's hint: only for a move out of an EARLIER year's class.

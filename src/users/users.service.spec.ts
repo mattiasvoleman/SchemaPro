@@ -2855,6 +2855,37 @@ describe('UsersService', () => {
         expect(told()).toEqual([]);
       });
 
+      it('a dry run says for how many pupils a planned change would go, by what the database left, and writes nothing', async () => {
+        table = [pupil(P1), pupil(P2), pupil(P3)];
+        tx.pupilChange!.findMany!
+          .mockResolvedValueOnce([
+            { id: 'a', studentId: P1 },
+            { id: 'b', studentId: P1 },
+            { id: 'c', studentId: P2 },
+          ])
+          .mockResolvedValueOnce([{ id: 'c' }]);
+
+        const result = await service.bulkUpdateStudents({ ids: [P1, P2, P3], changes: { isActive: false }, dryRun: true }, user);
+
+        // P1 loses two and is one pupil; P2 keeps theirs; P3 had none.
+        expect(result).toEqual({ applied: false, dryRun: true, done: [P1, P2, P3], refused: [], consequences: { plannedChanges: 1 } });
+        expect(tx.pupilChange!.findMany).toHaveBeenNthCalledWith(1, { where: { studentId: { in: [P1, P2, P3] }, doneAt: null }, select: { id: true, studentId: true } });
+        expect(tx.pupilChange!.findMany).toHaveBeenNthCalledWith(2, { where: { id: { in: ['a', 'b', 'c'] } }, select: { id: true } });
+        await expectRolledBack();
+      });
+
+      it('counts no plans when the call writes, and reads none again where there were none', async () => {
+        table = [pupil(P1)];
+        tx.pupilChange!.findMany!.mockResolvedValue([]);
+
+        await service.bulkUpdateStudents({ ids: [P1], changes: { isActive: false }, dryRun: false }, user);
+        expect(tx.pupilChange!.findMany).not.toHaveBeenCalled();
+
+        const dry = await service.bulkUpdateStudents({ ids: [P1], changes: { isActive: false }, dryRun: true }, user);
+        expect(dry).not.toHaveProperty('consequences');
+        expect(tx.pupilChange!.findMany).toHaveBeenCalledTimes(1);
+      });
+
       it('refuses a member of staff, a administrator and a guardian as no pupil, and writes nothing', async () => {
         table = [pupil(P1), staff(TEACHER, 'TEACHER'), staff(P2, 'SCHOOL_ADMIN'), staff(P3, 'GUARDIAN')];
 

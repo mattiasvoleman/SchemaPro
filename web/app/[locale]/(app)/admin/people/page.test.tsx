@@ -269,10 +269,12 @@ vi.mock("@/components/people/protected-identity", () => ({
 
 // Kommande ändringar (E3a) has a test of its own (components/people/pupil-changes.test.tsx); here the planning write alone.
 const planChange = vi.hoisted(() => vi.fn());
+const waitingChanges = vi.hoisted(() => ({ rows: [] as unknown[] }));
 vi.mock("@/components/people/pupil-changes", () => ({
   PupilChanges: ({ studentId }: { studentId: string }) => <p data-testid="pupil-changes">{studentId}</p>,
 }));
 vi.mock("@/lib/pupil-change-queries", () => ({
+  usePupilChanges: () => ({ data: waitingChanges.rows }),
   usePupilChangeWrites: () => ({ plan: { mutateAsync: planChange, isPending: false } }),
 }));
 
@@ -819,12 +821,18 @@ describe("People page", () => {
       render(<PeoplePage />);
 
       await user.click(editButton("Alma Berg"));
-      // No day is asked for until another class is chosen.
-      expect(screen.queryByRole("textbox", { name: /^classFrom/ })).toBeNull();
+      // Nothing is asked about a day until another class is chosen, and then Direkt is chosen.
+      expect(screen.queryByRole("radio", { name: "onDate" })).toBeNull();
       await user.click(screen.getAllByRole("combobox")[1]!);
       await user.click(screen.getByRole("option", { name: "7B" }));
+      expect(screen.getByRole("radio", { name: "now" })).toBeChecked();
+      expect(screen.queryByRole("textbox", { name: /^classFrom/ })).toBeNull();
+      await user.click(screen.getByRole("radio", { name: "onDate" }));
+      // With a day asked for nothing is saved without one.
+      expect(screen.getByRole("button", { name: "saveAndPlan" })).toBeDisabled();
+      expect(screen.getByText("dayMissing")).toBeInTheDocument();
       await user.type(screen.getByRole("textbox", { name: /^classFrom/ }), "2099-03-15");
-      await user.click(screen.getByRole("button", { name: "save" }));
+      await user.click(screen.getByRole("button", { name: "saveAndPlan" }));
 
       expect(planChange).toHaveBeenCalledWith({ studentId: "st-1", kind: "MOVE", date: "2099-03-15", studentGroupId: "g-7b" });
       expect(updatePerson).toHaveBeenLastCalledWith(expect.objectContaining({ id: "st-1", studentGroupId: "g-7a" }));
@@ -846,10 +854,32 @@ describe("People page", () => {
       await user.click(editButton("Alma Berg"));
       await user.click(screen.getAllByRole("combobox")[1]!);
       await user.click(screen.getByRole("option", { name: "7B" }));
+      await user.click(screen.getByRole("radio", { name: "onDate" }));
       await user.type(screen.getByRole("textbox", { name: /^classFrom/ }), "2099-03-15");
-      await user.click(screen.getByRole("button", { name: "save" }));
+      await user.click(screen.getByRole("button", { name: "saveAndPlan" }));
       expect(planChange).toHaveBeenCalledTimes(1);
       expect(updatePerson).not.toHaveBeenCalled();
+    });
+
+    it("says which waiting class change the save takes away, and that the last day stays (E3a)", async () => {
+      const user = userEvent.setup();
+      waitingChanges.rows = [
+        { id: "c-1", kind: "MOVE", date: "2099-03-15", studentGroup: { id: "g-7b", name: "7B" }, refusedCode: null },
+        { id: "c-2", kind: "END", date: "2099-06-09", studentGroup: null, refusedCode: null },
+      ];
+      try {
+        render(<PeoplePage />);
+        await user.click(editButton("Alma Berg"));
+        expect(screen.queryByText(/^willRemove/)).toBeNull();
+
+        await user.click(screen.getAllByRole("combobox")[1]!);
+        await user.click(screen.getByRole("option", { name: "7B" }));
+
+        expect(screen.getByText(/^willRemoveMove\(7B\|/)).toBeInTheDocument();
+        expect(screen.queryByText(/^willRemoveEnd/)).toBeNull();
+      } finally {
+        waitingChanges.rows = [];
+      }
     });
 
     it("takes a stored day away, and sends null", async () => {

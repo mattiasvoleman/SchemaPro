@@ -10495,7 +10495,8 @@ The school plans a change of a pupil's class, or a pupil's last day at school, f
 
 - **Who.** Every administrator reads the plans; those who may write people (*Personal*) make, change and remove them. A pupil and a guardian have no access to them. The database has a function that gives them a waiting start or class change and never a last day.
 - **The day.** A start or a class change: the first day in the class. A last day: the pupil is ended the day after. A day that has passed is refused (a last day may be yesterday), and the last day is not before the day of the class change that waits with it. A pupil may have one class change and one last day waiting.
-- **The history** is dated with the planned day, also when the change is made later than that. *Gör nu* moves the day to today (a last day: to yesterday, and the pupil is ended now).
+- **The history** is dated with the planned day, also when the change is made later than that. A last day dates it only where the pupil's open class segment began before the day after it; otherwise the day the ending is made applies. *Gör nu* moves the day to today (a last day: to yesterday, and the pupil is ended now). A job that runs late dates the class history with the planned day; the record of the inactive period and the revoking of the calendar feeds are dated when it runs.
+- **Whose and what.** The database holds that a plan is written in the writer's own name, about a pupil of the school; that the pupil, the sort and who planned it do not change; that only the database says it is done; and that a row that waits after a write has a day that has not passed (a last day: yesterday at the earliest).
 - **A change by hand** before the day: a class change removes the waiting start or class change and keeps the last day; *Avsluta* removes everything waiting. The SS12000 push and sync remove a plan only when they themselves change a class or a status.
 - **A no from a rule** (the class is gone, the läsår is not the active one) is kept on the row with its reason and not tried again; a person chooses *Gör nu* or *Ta bort*. That the person who planned has lost the right since is no reason to refuse.
 - No notice is sent about a planned change. The plan says who made it (`createdById`); the register is not written as its source.
@@ -10516,7 +10517,13 @@ Apply the migration before merging. It takes `SHARE ROW EXCLUSIVE` on `Schools`,
 
 ### 87.5 Rollback
 
-The migration stays. Revert the code of the merge: the job and the routes go with it, and rows left waiting are not made by anything. No SQL is needed.
+The migration stays. Revert the code of the merge: the job and the routes go with it, and rows left waiting are not made by anything. Then remove them, as the database's owner:
+
+```sql
+DELETE FROM "PupilChanges" WHERE "doneAt" IS NULL;
+```
+
+The class history's trigger still reads a waiting plan's day, so a later change by hand of the same pupil would otherwise be dated by a plan nothing will make.
 
 ### 87.6 Tests
 

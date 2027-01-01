@@ -21,7 +21,7 @@
  * change by hand, by massflytt, by the sync and by the planned changes' job
  * leaves a pupil the same way; a change and a last day the job makes are the
  * planner's and never the register's, the next night holds them for changed
- * and ended by hand, and the history carries the planned day (ss-l,
+ * and ended by hand, and the history carries the planned day (ss-l and ss-m,
  * 20270508090000). In a school of its own (slug <marker>-ss12000), swept
  * whole before and after.
  *
@@ -576,6 +576,27 @@ export async function ss12000SyncChecks(owner: Client, api: PrismaService, marke
              FROM "Users" u, d WHERE u.id = $1::uuid`,
           [pupilId, c7a.id, c7b.id],
         );
+      // Every row that points at the pupil, by the catalogue's own foreign keys, and the pupil's own row: what a way of changing a pupil leaves, less the plan itself, the row ids and the
+      // moments (a time is a time whichever way wrote it) and the name the pupil has.
+      const pointing = await all<{ t: string; c: string }>(
+        `SELECT DISTINCT k.conrelid::regclass::text AS t, a.attname::text AS c
+           FROM pg_constraint k CROSS JOIN LATERAL unnest(k.conkey) AS n(attnum) JOIN pg_attribute a ON a.attrelid = k.conrelid AND a.attnum = n.attnum
+          WHERE k.contype = 'f' AND k.confrelid = '"Users"'::regclass AND a.attname <> 'schoolId' ORDER BY 1, 2`,
+        [],
+      );
+      assert.ok(pointing.some(({ t }) => t === '"StudentEnrollments"') && pointing.some(({ t }) => t === '"UserDeactivations"'), 'the catalogue names no table that points at a person');
+      const everything = async (pupilId: string) => {
+        const rows: string[] = [];
+        for (const { t, c } of [...pointing, { t: '"Users"', c: 'id' }]) {
+          if (t === '"PupilChanges"') continue;
+          const found = await all<{ row: string }>(
+            `SELECT (to_jsonb(x) - ARRAY['id', 'createdAt', 'updatedAt', 'recordedAt', 'authId', 'firstName', 'lastName', 'email', 'externalId'])::text AS row FROM ${t} x WHERE x."${c}" = $1::uuid`,
+            [pupilId],
+          );
+          for (const { row } of found) rows.push(`${t}.${c} ${row.split(pupilId).join('PUPIL').replace(/"\d{4}-\d\d-\d\dT[^"]*"/g, '"TIME"')}`);
+        }
+        return rows.sort();
+      };
       const plannedRow = (pupilId: string) =>
         one<{ done: boolean; createdById: string | null; refusedCode: string | null }>(
           `SELECT "doneAt" IS NOT NULL AS done, "createdById", "refusedCode" FROM "PupilChanges" WHERE "studentId" = $1 ORDER BY "createdAt" DESC LIMIT 1`,
@@ -611,6 +632,16 @@ export async function ss12000SyncChecks(owner: Client, api: PrismaService, marke
           )
         ).map((row) => row.k);
       for (const externalId of [P5, P6, P8]) assert.deepEqual(await proposals(externalId), ['MOVE:LOCAL_EDIT_SINCE_LAST_SYNC:false']);
+      const byHand = await everything(hand.id);
+      for (const [how, pupil] of [['by massflytt', bulk], ['by the sync', synced], ['by the job', byJob]] as const) {
+        assert.deepEqual(await everything(pupil.id), byHand, `the class change ${how} left other rows than one by hand`);
+      }
+      // The same end by the job and by hand, on two pupils alike so far: a last day that was yesterday.
+      await planned.plan(bulk.id, { kind: 'END', date: isoDay(3) }, admin);
+      await dayComes(bulk.id, 1);
+      await job.tick();
+      await users.update(synced.id, { isActive: false }, admin);
+      assert.deepEqual(await everything(bulk.id), await everything(synced.id), 'an end by the job left other rows than an end by hand');
 
       // A move the job makes five days late, and then a last day three days ago: the history carries the planned days,
       // which is the history's trigger reading the plan before the bookkeeping marks it done.
@@ -626,6 +657,8 @@ export async function ss12000SyncChecks(owner: Client, api: PrismaService, marke
       assert.equal(await syncChanges(), unchanged, 'the job wrote an end in the register’s name');
       assert.deepEqual(await snapshot(byJob.id), { active: false, class: '7A', history: '7B -30 -5; 7A -5 -2', halves: 0 });
       assert.deepEqual(await plannedRow(byJob.id), { done: true, createdById: admin.userId, refusedCode: null });
+      // The history says no more of who made it than of a change by hand.
+      assert.deepEqual(await all<{ k: string }>(`SELECT DISTINCT "source"::text AS k FROM "StudentEnrollments" WHERE "studentId" = ANY($1::uuid[])`, [[hand.id, byJob.id]]), [{ k: 'RECORDED' }]);
       // And the night after: ended by hand, as far as the register can tell.
       await users.update(hand.id, { isActive: false }, admin);
       run = await manualRun('FULL');
@@ -639,6 +672,118 @@ export async function ss12000SyncChecks(owner: Client, api: PrismaService, marke
         assert.ok(keys.includes(`CONFLICT:PERSON_DEACTIVATED_LOCALLY:${pupil.id}`), `the end was not held for a hand end: ${keys.join(' ')}`);
         assert.ok(!keys.includes(`REACTIVATE::${pupil.id}`), `the register proposes to bring back a pupil: ${keys.join(' ')}`);
       }
+    });
+
+    await check('(ss-m) the class history takes a plan’s day only where the plan says so, and a plan left long ago stands in nobody’s way', async () => {
+      const users = new UsersService(api, {} as SupabaseAdminService, notifications);
+      const today = `(now() AT TIME ZONE 'Europe/Stockholm')::date`;
+      const year = await one<{ id: string }>(`SELECT id FROM "AcademicYears" WHERE "schoolId" = $1 AND "isActive"`, [school.id]);
+      const newClass = async (name: string) =>
+        (await one<{ id: string }>(`INSERT INTO "StudentGroups" ("schoolId", "academicYearId", name, "gradeLevel", "updatedAt") VALUES ($1, $2, $3, 7, now()) RETURNING id`, [school.id, year.id, name])).id;
+      const [a, b, c] = [await newClass('h 7A'), await newClass('h 7B'), await newClass('h 7C')];
+      // The history is written by its trigger alone (SE403): the probe's owner arranges the past with the triggers off.
+      const arrange = async (sql: string, values: unknown[]) => {
+        await owner.query(`SET session_replication_role = replica`);
+        try {
+          await owner.query(sql, values);
+        } finally {
+          await owner.query(`RESET session_replication_role`);
+        }
+      };
+      let made = 0;
+      const pupil = async () => {
+        const { id } = await one<{ id: string }>(
+          `INSERT INTO "Users" ("schoolId", email, "firstName", "lastName", role, "isActive", "studentGroupId", "updatedAt") VALUES ($1, $2, 'Historik', 'Provelev', 'STUDENT', true, $3, now()) RETURNING id`,
+          [school.id, `historik-${(made += 1)}@ekskolan.example`, a],
+        );
+        await arrange(`UPDATE "StudentEnrollments" SET "validFrom" = ${today} - 30 WHERE "studentId" = $1`, [id]);
+        return id;
+      };
+      // As the owner, whose writes no rule of the trigger asks about: a plan as it stands when its day has passed and the job has not run.
+      const plan = async (pupilId: string, kind: 'MOVE' | 'END', days: number, classId: string | null, refused = false) =>
+        (
+          await one<{ id: string }>(
+            `INSERT INTO "PupilChanges" ("schoolId", "studentId", kind, date, "studentGroupId", "refusedAt", "refusedCode")
+             VALUES ($1, $2, $3, ${today} + $4::int, $5, CASE WHEN $6::boolean THEN now() END, CASE WHEN $6::boolean THEN 'PUPIL_CHANGE_CLASS_GONE' END) RETURNING id`,
+            [school.id, pupilId, kind, days, classId, refused],
+          )
+        ).id;
+      const history = async (pupilId: string) =>
+        (
+          await one<{ h: string }>(
+            `SELECT coalesce(string_agg(concat_ws(' ', right(g.name, 2), e."validFrom" - ${today}, coalesce((e."validTo" - ${today})::text, '-')), '; ' ORDER BY e."validFrom"), '') AS h
+               FROM "StudentEnrollments" e JOIN "StudentGroups" g ON g.id = e."studentGroupId" WHERE e."studentId" = $1`,
+            [pupilId],
+          )
+        ).h;
+      const end = (pupilId: string) => users.update(pupilId, { isActive: false }, admin);
+      const move = (pupilId: string, classId: string) => users.update(pupilId, { studentGroupId: classId }, admin);
+      const cases: [string, (id: string) => Promise<unknown>, string][] = [
+        ['a last day to come does not date an end made today', async (id) => { await plan(id, 'END', 5, null); await end(id); }, '7A -30 0'],
+        ['a refused last day does not', async (id) => { await plan(id, 'END', -5, null, true); await end(id); }, '7A -30 0'],
+        ['a move planned into another class does not date a change into this one', async (id) => { await plan(id, 'MOVE', -3, b); await move(id, c); }, '7A -30 0; 7C 0 -'],
+        ['a refused move does not', async (id) => { await plan(id, 'MOVE', -3, b, true); await move(id, b); }, '7A -30 0; 7B 0 -'],
+        ['a move to come does not', async (id) => { await plan(id, 'MOVE', 5, b); await move(id, b); }, '7A -30 0; 7B 0 -'],
+        ['a last day that has passed dates the end', async (id) => { await plan(id, 'END', -3, null); await end(id); }, '7A -30 -2'],
+        [
+          'a class begun after the last day keeps its days',
+          async (id) => {
+            await move(id, c);
+            await arrange(`UPDATE "StudentEnrollments" SET "validTo" = ${today} - 5 WHERE "studentId" = $1 AND "studentGroupId" = $2`, [id, a]);
+            await arrange(`UPDATE "StudentEnrollments" SET "validFrom" = ${today} - 5 WHERE "studentId" = $1 AND "studentGroupId" = $2`, [id, c]);
+            await plan(id, 'END', -14, null);
+            await end(id);
+          },
+          '7A -30 -5; 7C -5 0',
+        ],
+        [
+          'a class begun on the last day ends the day after it',
+          async (id) => {
+            await move(id, c);
+            await arrange(`UPDATE "StudentEnrollments" SET "validTo" = ${today} - 5 WHERE "studentId" = $1 AND "studentGroupId" = $2`, [id, a]);
+            await arrange(`UPDATE "StudentEnrollments" SET "validFrom" = ${today} - 5 WHERE "studentId" = $1 AND "studentGroupId" = $2`, [id, c]);
+            await plan(id, 'END', -5, null);
+            await end(id);
+          },
+          '7A -30 -5; 7C -5 -4',
+        ],
+      ];
+      for (const [what, act, want] of cases) {
+        const id = await pupil();
+        await act(id);
+        assert.equal(await history(id), want, what);
+      }
+
+      // The dry run of a mass change says for how many pupils a waiting plan goes, by the trigger's own rule, and writes nothing.
+      const [moving, leaving, unplanned] = [await pupil(), await pupil(), await pupil()];
+      await plan(moving, 'MOVE', 5, b);
+      await plan(leaving, 'END', 5, null);
+      const ids = [moving, leaving, unplanned];
+      const dry = (changes: { studentGroupId?: string; isActive?: boolean }) => users.bulkUpdateStudents({ ids, changes, dryRun: true }, admin);
+      assert.deepEqual((await dry({ studentGroupId: c })).consequences, { plannedChanges: 1 }, 'a class change takes the move and keeps the last day');
+      assert.deepEqual((await dry({ isActive: false })).consequences, { plannedChanges: 2 }, 'an end takes every plan');
+      const { n: still } = await one<{ n: number }>(`SELECT count(*)::int AS n FROM "PupilChanges" WHERE "studentId" = ANY($1::uuid[]) AND "doneAt" IS NULL`, [ids]);
+      assert.equal(still, 2, 'a dry run took a plan');
+
+      // A refused move whose day is long gone: nobody writes it back to waiting, its class can still be removed, and so can the one who planned it.
+      const stale = await pupil();
+      const doomed = await newClass('h 7D');
+      const row = await plan(stale, 'MOVE', -5, doomed, true);
+      await assert.rejects(
+        api.withRls(admin, (tx) => tx.pupilChange.update({ where: { id: row }, data: { refusedAt: null, refusedCode: null } })),
+        // A CHECK violation reaches the caller with the database's sentence under the adapter's cause.
+        (error: { message?: string; meta?: { driverAdapterError?: { cause?: { originalMessage?: string } } } }) =>
+          `${error.meta?.driverAdapterError?.cause?.originalMessage ?? ''} ${error.message ?? ''}`.includes('PUPIL_CHANGE_DATE_HAS_PASSED'),
+        'a row with a passed day was put back to waiting',
+      );
+      const { id: planner } = await one<{ id: string }>(
+        `INSERT INTO "Users" ("schoolId", email, "firstName", "lastName", role, "isActive", "updatedAt") VALUES ($1, $2, 'Planerar', 'Lärare', 'TEACHER', true, now()) RETURNING id`,
+        [school.id, 'planerar@ekskolan.example'],
+      );
+      await owner.query(`UPDATE "PupilChanges" SET "createdById" = $2 WHERE id = $1`, [row, planner]);
+      await api.withRls(admin, (tx) => tx.studentGroup.delete({ where: { id: doomed } }));
+      await api.withRls(admin, (tx) => tx.user.delete({ where: { id: planner } }));
+      assert.deepEqual(await one(`SELECT "studentGroupId", "createdById" FROM "PupilChanges" WHERE id = $1`, [row]), { studentGroupId: null, createdById: null });
     });
 
     await check('(ss-h) no credential in any row but the sealed one, and none in a log line', async () => {

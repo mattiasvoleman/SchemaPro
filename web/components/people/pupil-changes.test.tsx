@@ -31,9 +31,9 @@ const change = (over: Partial<PupilChange>): PupilChange => ({
   ...over,
 });
 
-const show = (rows: PupilChange[], writesPeople = true) => {
+const show = (rows: PupilChange[], writesPeople = true, classesThisYear: ReadonlySet<string> | null = null) => {
   state.data = rows;
-  render(<PupilChanges studentId="st-1" name="Alma Berg" writes={writesPeople} />);
+  render(<PupilChanges studentId="st-1" name="Alma Berg" writes={writesPeople} classesThisYear={classesThisYear} />);
 };
 
 describe("Kommande ändringar", () => {
@@ -102,6 +102,30 @@ describe("Kommande ändringar", () => {
 
     expect(toast.error).toHaveBeenCalledTimes(1);
     expect(screen.queryByRole("dialog")).toBeNull();
+  });
+
+  it.each([
+    ["the class is gone", change({ studentGroup: null }), null],
+    ["a rule said the class is gone", change({ refusedCode: "PUPIL_CHANGE_CLASS_GONE" }), null],
+    ["a rule said the class is another year's", change({ refusedCode: "PUPIL_CHANGE_CLASS_NOT_THIS_YEAR" }), null],
+    ["the class is not in the active year", change({}), new Set(["g-8b"])],
+  ])("offers to plan again, and no Gör nu, where %s", (_what, row, classes) => {
+    show([row], true, classes);
+
+    expect(screen.getByRole("listitem")).toHaveTextContent("replan");
+    expect(screen.queryByRole("button", { name: /^applyNamed/ })).toBeNull();
+    expect(screen.getByRole("button", { name: /^removeNamed/ })).toBeInTheDocument();
+  });
+
+  it.each([
+    ["the class is in the active year", change({}), new Set(["g-7b"])],
+    ["another rule said no", change({ refusedCode: "PUPIL_CHANGE_ALREADY_IN_CLASS" }), new Set(["g-7b"])],
+    ["it is a last day", change({ kind: "END", studentGroup: null }), new Set<string>()],
+  ])("offers Gör nu where %s", (_what, row, classes) => {
+    show([row], true, classes);
+
+    expect(screen.getByRole("listitem")).not.toHaveTextContent("replan");
+    expect(screen.getByRole("button", { name: /^applyNamed/ })).toBeInTheDocument();
   });
 
   it("offers a reader who may not write people nothing to press", () => {

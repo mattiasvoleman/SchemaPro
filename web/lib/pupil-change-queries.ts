@@ -26,10 +26,11 @@ export const PUPIL_CHANGES_KEY = ["pupilChanges"] as const;
 /** What a change made now makes stale: as the person form's save of a class or a status. */
 const AFTER_A_CHANGE = [PUPIL_CHANGES_KEY, ["people"], ["groupMemberships"], ["groupMembers"], ["lessonRoster"]] as const;
 
-export function usePupilChanges(studentId: string) {
+export function usePupilChanges(studentId: string, enabled = true) {
   return useQuery({
     queryKey: [...PUPIL_CHANGES_KEY, studentId],
     queryFn: () => api.get<PupilChange[]>(`/api/v1/users/${studentId}/changes`),
+    enabled,
   });
 }
 

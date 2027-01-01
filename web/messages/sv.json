@@ -994,7 +994,7 @@
       },
       "PLANNED_CHANGES_REFUSED": {
         "title": "{count, plural, one {# planerad ändring gick inte att göra} other {# planerade ändringar gick inte att göra}}",
-        "hint": "Klassbytet eller avslutet väntar på dig. Öppna personen under Personer och välj Gör nu eller Ta bort."
+        "hint": "Klassbytet eller avslutet väntar på dig. Öppna personen under Personer och välj Gör nu eller Ta bort. Finns klassen inte i årets läsår: planera om i en klass i årets läsår, eller ta bort."
       },
       "PUPILS_WITHOUT_PLACE": {
         "title": "{count, plural, one {# elev får} other {# elever får}} ingen klass efter läsårsskiftet",
@@ -1465,6 +1465,15 @@
     }
   },
   "pupilChanges": {
+    "when": "När",
+    "now": "Direkt",
+    "onDate": "Ett datum",
+    "dayMissing": "Fyll i en dag (ÅÅÅÅ-MM-DD) för att kunna spara.",
+    "replan": "Planera om i en klass i årets läsår, eller ta bort.",
+    "willRemoveMove": "Det planerade bytet till {group} den {date} tas bort.",
+    "willRemoveStart": "Den planerade starten i {group} den {date} tas bort.",
+    "willRemoveGone": "Det planerade klassbytet den {date} tas bort.",
+    "willRemoveEnd": "Den planerade sista skoldagen {date} tas bort.",
     "title": "Kommande ändringar",
     "none": "Inga planerade ändringar.",
     "loadFailed": "Kommande ändringar kunde inte hämtas.",
@@ -1485,7 +1494,8 @@
   },
   "people": {
     "classFrom": "Från och med",
-    "classFromHint": "Tomt: bytet görs nu. Med en dag görs det då, tidigast i morgon.",
+    "classFromHint": "Bytet görs den dagen, tidigast i morgon.",
+    "saveAndPlan": "Spara och planera bytet",
     "classPlanned": "Klassbytet är planerat till {date}.",
     "teaching": {
       "mark": "undervisar"
@@ -7482,7 +7492,7 @@
     "activationTitle": "Aktivera {name}",
     "activationIntro": "Förhandsvisningen visar vilka elever som flyttar till vilken klass.",
     "activationHandOver": "{name} blir skolans aktiva läsår i stället för {from}, och eleverna flyttar till sina nya klasser.",
-    "plannedClassChanges": "{count, plural, one {# planerat klassbyte väntar. Det görs inte när det här läsåret blir aktivt: öppna personen och välj Gör nu eller Ta bort.} other {# planerade klassbyten väntar. De görs inte när det här läsåret blir aktivt: öppna personerna och välj Gör nu eller Ta bort.}}",
+    "plannedClassChanges": "{count, plural, one {# planerat klassbyte väntar. Det görs inte när det här läsåret blir aktivt: öppna personen efter aktiveringen och planera om i en klass i årets läsår, eller ta bort.} other {# planerade klassbyten väntar. De görs inte när det här läsåret blir aktivt: öppna personerna efter aktiveringen och planera om i en klass i årets läsår, eller ta bort.}}",
     "plannedEnds": "{count, plural, one {# planerat avslut står kvar och görs på sin dag.} other {# planerade avslut står kvar och görs på sina dagar.}}",
     "activationFirst": "{name} blir skolans aktiva läsår, och eleverna flyttar till sina nya klasser.",
     "activationStrands": "{name} blir skolans aktiva läsår i stället för {from}, men inga elever flyttas: {count, plural, one {# elev stannar} other {# elever stannar}} i klasser som hör till {from}, som slutar vara det aktiva läsåret. Deras schema och närvarolistor följer med {from}. Var det nästa läsår du ville skapa är Rulla vidare på {from} vägen, så flyttas klasserna med.",
@@ -11050,6 +11060,8 @@
     "refusedEdit": "{count, plural, one {# kan inte ändras så} other {# kan inte ändras så}}",
     "nothingSaved": "Inget sparades.",
     "nothingSavedOthers": "Inget sparades. De {count} andra kan sparas utan dem.",
+    "plannedRemoved": "{count, plural, one {# av de valda har en planerad ändring som tas bort.} other {# av de valda har planerade ändringar som tas bort.}}",
+    "plannedUnknown": "Det gick inte att räkna vilka planerade ändringar som tas bort.",
     "saveCount": "Spara för {count}",
     "saveOthers": "Spara för de {count} andra",
     "saved": "Sparat för {count}",
@@ -11101,7 +11113,7 @@
     },
     "pupil": {
       "lastDay": "Sista skoldag",
-      "lastDayHint": "Tomt: det gäller från nu. Med en dag görs det dagen efter.",
+      "lastDayHint": "Eleven avslutas dagen efter sista skoldagen.",
       "endPlan": "Planera avslutet",
       "endPlanned": "{name} slutar: sista skoldag {date}.",
       "endTitle": "Avsluta {name}?",
@@ -11752,6 +11764,7 @@
       "building": "Bygger…",
       "recorded": "Utdraget skrivs i läsloggen för de personer det innehåller uppgifter om. En person med skyddad identitet finns inte i någon annans utdrag.",
       "failed": "Utdraget kunde inte hämtas.",
+      "plannedLastDay": "Utdraget innehåller en planerad sista skoldag som familjen inte ser i Rastra. Läs igenom det innan du lämnar ut det.",
       "subjectMarked": "Personen har skyddad identitet. Utdraget innehåller bara personens egna uppgifter och ingen annan. Lämna det till personen själv, efter att du kontrollerat vem som frågar.",
       "relatedHeldOut": "{count, plural, one {# närstående med skyddad identitet är utelämnad.} other {# närstående med skyddad identitet är utelämnade.}}",
       "done": "{count, plural, =0 {Utdraget är hämtat.} one {Utdraget är hämtat, med # närstående.} other {Utdraget är hämtat, med # närstående.}}",

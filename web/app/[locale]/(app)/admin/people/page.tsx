@@ -152,7 +152,8 @@ import { Page } from "@/components/layout/page";
 import { PageHeader } from "@/components/layout/page-header";
 import { Button } from "@/components/ui/button";
 import { DateField } from "@/components/ui/date-field";
-import { usePupilChangeWrites } from "@/lib/pupil-change-queries";
+import { usePupilChanges, usePupilChangeWrites } from "@/lib/pupil-change-queries";
+import { RemovedPlans, removedByClassChange, WhenChoice, type When } from "@/components/people/planned-change-notes";
 import { formatDay } from "@/lib/staffing-day";
 import { Input } from "@/components/ui/input";
 import { filterByQuery } from "@/lib/search";
@@ -261,7 +262,8 @@ interface PersonForm {
   teachesTouched: boolean;
   /** The day a pupil is of age (PupilAdultDates), "" for none: sent only when the dialog changed it, on a pupil already in the register. */
   adultFrom: string;
-  /** The day a pupil's change of class is made, "" for now (E3a). */
+  /** Whether a pupil's change of class is made now or on a day, and that day (E3a). */
+  classWhen: When;
   classFrom: string;
 }
 
@@ -281,6 +283,7 @@ const EMPTY_FORM: PersonForm = {
   teaches: false,
   teachesTouched: false,
   adultFrom: "",
+  classWhen: "now",
   classFrom: "",
 };
 
@@ -465,6 +468,7 @@ export default function PeoplePage() {
   const tWorkTime = useTranslations("teacherWorkTime");
   const tStaffing = useTranslations("staffing");
   const tCommon = useTranslations("common");
+  const tChanges = useTranslations("pupilChanges");
   const tRoles = useTranslations("roles");
   const tAreas = useTranslations("adminAreas");
   const tCsvImport = useTranslations("csvImport");
@@ -498,6 +502,11 @@ export default function PeoplePage() {
   // the fallback above, which a file could not be read back into.
   const exportYearId = years?.find((year) => year.isActive)?.id ?? null;
   const activeYearId = activeYear?.id ?? null;
+  // Kommande ändringar: a class of another läsår than the active one is not moved into.
+  const classesThisYear = useMemo(
+    () => (groups && exportYearId ? new Set(groups.filter((group) => group.academicYearId === exportYearId).map((group) => group.id)) : null),
+    [groups, exportYearId],
+  );
   const requirementsQuery = useRequirements(activeYearId);
   const requirements = requirementsQuery.data;
   /**
@@ -779,6 +788,7 @@ export default function PeoplePage() {
       teaches: administrators?.get(person.id)?.teaches === true,
       teachesTouched: false,
       adultFrom: person.adultFrom ?? "",
+      classWhen: "now",
       classFrom: "",
     });
     setDialogOpen(true);
@@ -853,7 +863,25 @@ export default function PeoplePage() {
     form.studentGroupId !== editing.studentGroupId &&
     yearOfClass(editing.studentGroupId) === activeYearId &&
     yearOfClass(form.studentGroupId) === activeYearId;
-  const plansMove = classCanWait && form.classFrom !== "";
+  const plansMove = classCanWait && form.classWhen === "date" && form.classFrom !== "";
+  // With Ett datum chosen nothing is saved without a day: an empty field never stands for now.
+  const dayMissing = classCanWait && form.classWhen === "date" && form.classFrom === "";
+  // What the pupil has waiting, and what this save takes away of it (the database does the taking).
+  const waitingChanges = usePupilChanges(editing?.id ?? "", editing?.role === "STUDENT").data ?? [];
+  const removedPlans =
+    editing?.role !== "STUDENT"
+      ? []
+      : form.role !== "STUDENT"
+        ? waitingChanges
+        : classCanWait && form.classWhen === "date"
+          ? waitingChanges.filter((change) => change.kind !== "END")
+          : removedByClassChange(waitingChanges, {
+              from: editing.studentGroupId,
+              to: form.studentGroupId === NO_GROUP ? null : form.studentGroupId,
+              groups: groups ?? [],
+              activeYearId,
+              today: new Date().toLocaleDateString("sv-SE", { timeZone: "Europe/Stockholm" }),
+            });
 
   const submit = async () => {
     const body = {
@@ -1418,7 +1446,12 @@ export default function PeoplePage() {
                       <div className="mt-3 space-y-3">
                         <Suspense fallback={null}>
                           {person.role === "STUDENT" ? (
-                            <PupilChanges studentId={person.id} name={`${person.firstName} ${person.lastName}`} writes={writesPeople} />
+                            <PupilChanges
+                              studentId={person.id}
+                              name={`${person.firstName} ${person.lastName}`}
+                              writes={writesPeople}
+                              classesThisYear={classesThisYear}
+                            />
                           ) : null}
                           <RoleHistory userId={person.id} />
                           <ProtectedIdentity userId={person.id} writes={writesPeople} decides={profileDecides(myProfile)} />
@@ -1603,17 +1636,23 @@ export default function PeoplePage() {
             ) : null}
 
             {classCanWait ? (
-              <FormField id="person-class-from" label={t("classFrom")} optional hint={t("classFromHint")}>
-                <DateField
-                  id="person-class-from"
-                  label={t("classFrom")}
-                  min={tomorrow()}
-                  max={activeYear?.endDate.slice(0, 10)}
-                  value={form.classFrom}
-                  onChange={(classFrom) => setForm({ ...form, classFrom })}
-                />
-              </FormField>
+              <div className="space-y-2">
+                <WhenChoice id="person-class" value={form.classWhen} onChange={(classWhen) => setForm({ ...form, classWhen })} />
+                {form.classWhen === "date" ? (
+                  <FormField id="person-class-from" label={t("classFrom")} hint={dayMissing ? tChanges("dayMissing") : t("classFromHint")}>
+                    <DateField
+                      id="person-class-from"
+                      label={t("classFrom")}
+                      min={tomorrow()}
+                      max={activeYear?.endDate.slice(0, 10)}
+                      value={form.classFrom}
+                      onChange={(classFrom) => setForm({ ...form, classFrom })}
+                    />
+                  </FormField>
+                ) : null}
+              </div>
             ) : null}
+            <RemovedPlans changes={removedPlans} />
 
             {editing && form.role === "STUDENT" ? (
               <div className="space-y-1">
@@ -1696,12 +1735,13 @@ export default function PeoplePage() {
                 form.lastName.trim().length === 0 ||
                 needsAddress ||
                 postProblem !== null ||
+                dayMissing ||
                 mutations.create.isPending ||
                 mutations.update.isPending ||
                 employmentActions.save.isPending
               }
             >
-              {tCommon("save")}
+              {classCanWait && form.classWhen === "date" ? t("saveAndPlan") : tCommon("save")}
             </Button>
           </DialogFooter>
         </DialogContent>
