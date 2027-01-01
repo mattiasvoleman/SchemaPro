@@ -105,7 +105,7 @@ export interface DayRead {
   poolMembers: Set<string>;
 }
 
-const HOLDING: LessonStatusValue[] = ['SCHEDULED', 'COMPLETED'];
+export const HOLDING: LessonStatusValue[] = ['SCHEDULED', 'COMPLETED'];
 
 /**
  * Every person's day as cover-rules.ts reads it. Defensive about rows it did

@@ -481,6 +481,10 @@ describe('the roster-reader inventory', () => {
       // assignInTransaction and answer the same 409. The preview gives each row
       // its own refusal, but not this one, which is the year's.
       //
+      // Fördela veckan (CoverController.weekProposal and .weekApply) is the day
+      // proposal and its apply over the days from today to Sunday, so the same
+      // grade spans and the same decision, and the same 409.
+      //
       // Vikariefrågan's yes (CoverRequestsTeacherController.accept) is that
       // same SUBSTITUTE decision, placed as the administrator who asked, so it
       // asks behörighet through assignInTransaction and answers the same 409.
@@ -639,6 +643,8 @@ describe('the roster-reader inventory', () => {
         'CoverController.proposal',
         'CoverController.substitute',
         'CoverController.substitutePreview',
+        'CoverController.weekApply',
+        'CoverController.weekProposal',
         'CoverRequestsTeacherController.accept',
         'FirstScheduleController.continueRun',
         'FirstScheduleController.start',
