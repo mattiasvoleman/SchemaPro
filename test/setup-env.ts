@@ -68,6 +68,8 @@ process.env['COMING_DIGEST_BACKGROUND'] = 'off';
 // The nightly months' sums of Frånvarostatistik (src/absence-stats): no tick in
 // tests either; a spec drives AbsenceStatsJob.tick itself.
 process.env['ABSENCE_STATS_BACKGROUND'] = 'off';
+// The planned class changes and ends (src/pupil-changes): no tick in tests either; a spec drives PupilChangesJob.tick itself.
+process.env['PUPIL_CHANGES_BACKGROUND'] = 'off';
 // Kvittens' reminder pass: a spec drives AckJob.tick itself.
 process.env['ACK_BACKGROUND'] = 'off';
 // Ledighetspolicyn's pass over the requests that wait for consent: no tick in tests either; a spec

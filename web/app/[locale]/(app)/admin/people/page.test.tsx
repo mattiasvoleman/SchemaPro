@@ -200,8 +200,8 @@ vi.mock("@/lib/queries", () => ({
   useGroupMemberships: () => ({ data: memberships }),
   useAcademicYears: () => ({
     data: [
-      { id: "year-1", name: "2026/2027", isActive: true, startDate: "2026-08-17", predecessorId: null },
-      { id: "year-2", name: "2027/2028", isActive: false, startDate: "2027-08-16", predecessorId: "year-1" },
+      { id: "year-1", name: "2026/2027", isActive: true, startDate: "2026-08-17", endDate: "2099-06-11", predecessorId: null },
+      { id: "year-2", name: "2027/2028", isActive: false, startDate: "2027-08-16", endDate: "2099-06-10", predecessorId: "year-1" },
     ],
   }),
   useRequirements: () => ({ data: requirements }),
@@ -276,6 +276,17 @@ vi.mock("@/lib/staffing-queries", () => ({
 // (components/people/protected-identity.test.tsx): it reads through react-query.
 vi.mock("@/components/people/protected-identity", () => ({
   ProtectedIdentity: ({ userId }: { userId: string }) => <p data-testid="protected-identity">{userId}</p>,
+}));
+
+// Kommande ändringar (E3a) has a test of its own (components/people/pupil-changes.test.tsx); here the planning write alone.
+const planChange = vi.hoisted(() => vi.fn());
+const waitingChanges = vi.hoisted(() => ({ rows: [] as unknown[], isError: false }));
+vi.mock("@/components/people/pupil-changes", () => ({
+  PupilChanges: ({ studentId }: { studentId: string }) => <p data-testid="pupil-changes">{studentId}</p>,
+}));
+vi.mock("@/lib/pupil-change-queries", () => ({
+  usePupilChanges: () => ({ data: waitingChanges.isError ? undefined : waitingChanges.rows, isError: waitingChanges.isError }),
+  usePupilChangeWrites: () => ({ plan: { mutateAsync: planChange, isPending: false } }),
 }));
 
 vi.mock("./students-bulk-dialogs", () => ({
@@ -833,6 +844,112 @@ describe("People page", () => {
       } finally {
         alma.adultFrom = undefined;
       }
+    });
+
+    it("plans a change of class from a day, and leaves the class as it is until then (E3a)", async () => {
+      const user = userEvent.setup();
+      planChange.mockResolvedValue([]);
+      render(<PeoplePage />);
+
+      await user.click(editButton("Alma Berg"));
+      // Nothing is asked about a day until another class is chosen, and then Direkt is chosen.
+      expect(screen.queryByRole("radio", { name: "onDate" })).toBeNull();
+      await user.click(screen.getAllByRole("combobox")[1]!);
+      await user.click(screen.getByRole("option", { name: "7B" }));
+      expect(screen.getByRole("radio", { name: "now" })).toBeChecked();
+      expect(screen.queryByRole("textbox", { name: /^classFrom/ })).toBeNull();
+      await user.click(screen.getByRole("radio", { name: "onDate" }));
+      // With a day asked for nothing is saved without one.
+      expect(screen.getByRole("button", { name: "saveAndPlan" })).toBeDisabled();
+      expect(screen.getByText("dayMissing")).toBeInTheDocument();
+      await user.type(screen.getByRole("textbox", { name: /^classFrom/ }), "2099-03-15");
+      await user.click(screen.getByRole("button", { name: "saveAndPlan" }));
+
+      expect(planChange).toHaveBeenCalledWith({ studentId: "st-1", kind: "MOVE", date: "2099-03-15", studentGroupId: "g-7b" });
+      // Only what was changed is sent, and the class waits for its day: none is sent.
+      expect(updatePerson).toHaveBeenLastCalledWith({ id: "st-1" });
+    });
+
+    it("changes the class now when no day is given, and saves nothing when the plan is refused (E3a)", async () => {
+      const user = userEvent.setup();
+      render(<PeoplePage />);
+
+      await user.click(editButton("Alma Berg"));
+      await user.click(screen.getAllByRole("combobox")[1]!);
+      await user.click(screen.getByRole("option", { name: "7B" }));
+      await user.click(screen.getByRole("button", { name: "save" }));
+      expect(planChange).not.toHaveBeenCalled();
+      expect(updatePerson).toHaveBeenLastCalledWith(expect.objectContaining({ id: "st-1", studentGroupId: "g-7b" }));
+
+      updatePerson.mockClear();
+      planChange.mockRejectedValueOnce(new Error("refused"));
+      await user.click(editButton("Alma Berg"));
+      await user.click(screen.getAllByRole("combobox")[1]!);
+      await user.click(screen.getByRole("option", { name: "7B" }));
+      await user.click(screen.getByRole("radio", { name: "onDate" }));
+      await user.type(screen.getByRole("textbox", { name: /^classFrom/ }), "2099-03-15");
+      await user.click(screen.getByRole("button", { name: "saveAndPlan" }));
+      expect(planChange).toHaveBeenCalledTimes(1);
+      expect(updatePerson).not.toHaveBeenCalled();
+    });
+
+    it("says which waiting class change the save takes away, and that the last day stays (E3a)", async () => {
+      const user = userEvent.setup();
+      waitingChanges.rows = [
+        { id: "c-1", kind: "MOVE", date: "2099-03-15", studentGroup: { id: "g-7b", name: "7B" }, refusedCode: null },
+        { id: "c-2", kind: "END", date: "2099-06-09", studentGroup: null, refusedCode: null },
+      ];
+      try {
+        render(<PeoplePage />);
+        await user.click(editButton("Alma Berg"));
+        expect(screen.queryByText(/^willRemove/)).toBeNull();
+
+        await user.click(screen.getAllByRole("combobox")[1]!);
+        await user.click(screen.getByRole("option", { name: "7B" }));
+
+        expect(screen.getByText(/^willRemoveMove\(7B\|/)).toBeInTheDocument();
+        expect(screen.queryByText(/^willRemoveEnd/)).toBeNull();
+
+        // A new day takes the waiting class change's place, and leaves the last day too.
+        await user.click(screen.getByRole("radio", { name: "onDate" }));
+        expect(screen.getByText(/^willRemoveMove\(7B\|/)).toBeInTheDocument();
+        expect(screen.queryByText(/^willRemoveEnd/)).toBeNull();
+      } finally {
+        waitingChanges.rows = [];
+      }
+    });
+
+    it("says so when what waits could not be read, once the class is another (E3a)", async () => {
+      const user = userEvent.setup();
+      waitingChanges.isError = true;
+      try {
+        render(<PeoplePage />);
+        await user.click(editButton("Alma Berg"));
+        expect(screen.queryByText("willRemoveUnknown")).toBeNull();
+
+        await user.click(screen.getAllByRole("combobox")[1]!);
+        await user.click(screen.getByRole("option", { name: "7B" }));
+        expect(screen.getByText("willRemoveUnknown")).toBeInTheDocument();
+      } finally {
+        waitingChanges.isError = false;
+      }
+    });
+
+    it("changes the class now when Direkt is chosen again after a day was given (E3a)", async () => {
+      const user = userEvent.setup();
+      planChange.mockClear();
+      render(<PeoplePage />);
+
+      await user.click(editButton("Alma Berg"));
+      await user.click(screen.getAllByRole("combobox")[1]!);
+      await user.click(screen.getByRole("option", { name: "7B" }));
+      await user.click(screen.getByRole("radio", { name: "onDate" }));
+      await user.type(screen.getByRole("textbox", { name: /^classFrom/ }), "2099-03-15");
+      await user.click(screen.getByRole("radio", { name: "now" }));
+      await user.click(screen.getByRole("button", { name: "save" }));
+
+      expect(planChange).not.toHaveBeenCalled();
+      expect(updatePerson).toHaveBeenLastCalledWith(expect.objectContaining({ id: "st-1", studentGroupId: "g-7b" }));
     });
 
     it("takes a stored day away, and sends null", async () => {

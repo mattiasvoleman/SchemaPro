@@ -144,7 +144,7 @@ Added since 2026-10-11:
 - changing many lessons: *Byt plats*, *Gör plats*, *Annan ledig sal*, *Flera på en gång* (move, room, teacher, parking, lock and removal for a selection, with the answer before the write, and an *Ångra*), and a change from week N for a lesson, a block card or a selection;
 - seeing and keeping the week: *Översikten* (a row for every class, teacher or room), the view beside the board with a lesson's class, teacher and room, an address that holds what the page shows, a saved version at every publication and a history with a way back to each step, and a refusal with a message when someone else changed the lesson first. The database itself holds a teacher, a room and a class once at a time: a double booking is refused at commit (DEPLOYMENT §53).
 
-**Modules on main** (2026-12-12, the `gallring` line of 2026-12-14, the `board-fill`, `swaps`, `calendar` and `gallring` lines of 2026-12-16, the `first-schedule` line of 2026-12-25, the `teacher-handover` line of 2026-12-26, the `coming`, `today`, `search` and `guardian-attendance` lines of 2026-12-31; one line each, the user manual's chapter in brackets: A for the administrator's manual, L for the teacher's and V for the guardian's). The gateway has 60 modules under `src/` (53 that are the product and 7 that are plumbing), beside the engine and the apps.
+**Modules on main** (2026-12-12, the `gallring` line of 2026-12-14, the `board-fill`, `swaps`, `calendar` and `gallring` lines of 2026-12-16, the `first-schedule` line of 2026-12-25, the `teacher-handover` line of 2026-12-26, the `coming`, `today`, `search` and `guardian-attendance` lines of 2026-12-31, the `pupil-changes` line of 2027-01-01; one line each, the user manual's chapter in brackets: A for the administrator's manual, L for the teacher's and V for the guardian's). The gateway has 61 modules under `src/` (54 that are the product and 7 that are plumbing), beside the engine and the apps.
 
 *Planning: grunddata, timplan and tjänst*
 - `src/resources`: The school's grunddata: läsår, ämnen, salar, klasser, timplansposter, ramtider, raster, lunchsittningar, lov and availability, kept by the administrator; teachers set their own arbetstid. [A 3.1-3.4, 4.2, 4.4, 4.5, 5.1]
@@ -199,6 +199,7 @@ Added since 2026-10-11:
 
 *People and access*
 - `src/users`: The school's people: invitations, administrator profiles and role changes, pupils in bulk, skyddad identitet, and the list of schools a login belongs to. Administrator. [A 3.5, 2.2, 2.3]
+- `src/pupil-changes`: A pupil's class change or last school day from a date: *Kommande ändringar* on the person, where it can be removed or made at once, and the job that makes it on the day; a change the school's rules refuse stays with its reason. Administrator. [A 3.5]
 - `src/sign-in`: Logga in med skolkonto: the administrator chooses Microsoft or Google sign-in per e-mail domain and may require it for staff; the operator turns it on. [A 7.5]
 - `src/huvudman`: Huvudman: a kommun or friskola owner keeps its members, its schools and its SS12000 keys; its members read the owned schools as läsare. Kommunadministratör. [A 2.4, 7.4]
 - `src/sharing`: Delade lokaler och lärare: the minutes between schools of one huvudman, teachers two schools share, and salslån between the schools. Administrator. [A 2.5]

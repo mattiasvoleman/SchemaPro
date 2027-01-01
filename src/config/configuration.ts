@@ -129,6 +129,11 @@ export interface ComingDigestConfig {
   background: boolean;
 }
 
+export interface PupilChangesConfig {
+  /** The 5-minute pass that makes the planned class changes and ends whose day has come (PUPIL_CHANGES_BACKGROUND, default on). */
+  background: boolean;
+}
+
 export interface AbsenceStatsConfig {
   /** The nightly months' sums of Frånvarostatistik (ABSENCE_STATS_BACKGROUND, default on). */
   background: boolean;
@@ -206,6 +211,7 @@ export interface Configuration {
   reportingRate: ReportingRateConfig;
   comingDigest: ComingDigestConfig;
   absenceStats: AbsenceStatsConfig;
+  pupilChanges: PupilChangesConfig;
   ack: AckConfig;
   leaveConsent: LeaveConsentConfig;
   candidates: CandidatesConfig;
@@ -315,6 +321,9 @@ export function loadConfiguration(env: EnvironmentVariables): Configuration {
     },
     absenceStats: {
       background: env.ABSENCE_STATS_BACKGROUND !== 'off',
+    },
+    pupilChanges: {
+      background: env.PUPIL_CHANGES_BACKGROUND !== 'off',
     },
     ack: {
       background: env.ACK_BACKGROUND !== 'off',

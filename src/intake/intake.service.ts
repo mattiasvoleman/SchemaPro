@@ -104,6 +104,7 @@ export async function readFacts(
     teachers,
     students,
     studentsWithoutClass,
+    plannedChangesRefused,
     policy,
     lunch,
     lunchServings,
@@ -122,6 +123,7 @@ export async function readFacts(
     tx.user.count({ where: TEACHES }),
     tx.user.count({ where: { role: 'STUDENT', isActive: true, ...notYet } }),
     tx.user.count({ where: { role: 'STUDENT', isActive: true, studentGroupId: null } }),
+    tx.pupilChange.count({ where: { doneAt: null, refusedAt: { not: null } } }),
     tx.staffingPolicy.findUnique({ where: { schoolId }, select: { unstaffedGeneration: true } }),
     // The switches and settings below are each a row of the school's with no row meaning off (their defaults are all off), and each is
     // read by every administrator: a läsare sees the same as a full administrator. Only the one flag of each is selected.
@@ -162,6 +164,7 @@ export async function readFacts(
     teachers,
     students,
     studentsWithoutClass,
+    plannedChangesRefused,
     unstaffedMode: (policy?.unstaffedGeneration === 'REFUSE' ? 'REFUSE' : 'ALLOW') as IntakeFacts['unstaffedMode'],
     switches: { absenceWatch: watch?.enabled === true, ack: ack?.enabled === true, viewer: viewerOn, sickReport: cover?.teacherSelfReport === true },
   };

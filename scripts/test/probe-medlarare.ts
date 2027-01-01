@@ -10,7 +10,7 @@
 //   mc-d  ett rum som ändrats för en dag står kvar när bara medläraren byts
 //   mc-e  ett tillfälle där medläraren tagits bort för dagen: den nya medläraren får det, i båda lägena; Ångra tar bort beslutet och säger att dagen fick en annan
 //   mc-f  delning från en vecka med ny medlärare: före snittet den gamla, från snittet den nya
-//   mc-g  familjerna får besked som vid byte av huvudlärare, lärarna inget (som för huvudläraren)
+//   mc-g  familjerna får besked som vid byte av huvudlärare, och lektionernas lärare före och efter bytet (inte vikarien)
 //   mc-h  ett andra byte, bara medläraren, publicerat eller sparat för sig: följer med, och familjen får besked
 //   mc-i  Utkast: en lektion som gjorts om under nytt id behåller sina rader, och de får de nya lärarna, utom raderna med närvaro eller vikarie
 //   mc-j  medläraren väljs som huvudlärare utan att medlärarfältet nämns (brädets dialog): personen står en gång, och kalendern går att publicera vidare
@@ -700,10 +700,11 @@ async function main(): Promise<void> {
         const after = [...new Set(rows.filter((row) => iso(row.date) >= cut).map((row) => shapeOf(row.teachers)))];
         assert.deepEqual([before, after], [['A:LEAD+B:ASSISTANT'], ['A:LEAD+C:ASSISTANT']]);
       });
-      await check(`${mode} mc-g: familjerna får besked, lärarna inget`, async () => {
+      await check(`${mode} mc-g: familjerna får besked, och lektionernas lärare före och efter bytet`, async () => {
         const told = await owner.notification.findMany({ where: { schoolId: S, type: 'SCHEDULE_CHANGED' }, select: { userId: true } });
         assert.ok(told.some((row) => row.userId === pupil.id), 'eleven har fått besked');
-        assert.equal(told.filter((row) => Object.values(id).includes(row.userId)).length, 0);
+        const teachers = [...new Set(told.flatMap((row) => names.get(row.userId) ?? []))].sort();
+        assert.deepEqual(teachers, ['A', 'B', 'C'], 'de som hade eller har lektionerna, inte vikarien och inte de som inte berörs');
         if (mode === 'DIRECT') assert.equal(answers.bytt.propagatedLessons, rowCount, 'ett byte av enbart medlärare räknar sina tillfällen');
       });
       if (remade) {

@@ -11,8 +11,15 @@ import { PupilDialog, STUDENT_BULK_KEYS, StudentsBulkDialogs, describeStudentRem
 
 // Echo the key and its values, so assertions read against stable text.
 vi.mock("next-intl", () => ({
+  useLocale: () => "sv",
   useTranslations: () => (key: string, values?: Record<string, unknown>) =>
     values && Object.keys(values).length > 0 ? `${key}(${Object.values(values).join("|")})` : key,
+}));
+const planChange = vi.hoisted(() => vi.fn());
+const waiting = vi.hoisted(() => ({ changes: [] as unknown[], isError: false }));
+vi.mock("@/lib/pupil-change-queries", () => ({
+  usePupilChanges: () => ({ data: waiting.isError ? undefined : waiting.changes, isError: waiting.isError }),
+  usePupilChangeWrites: () => ({ plan: { mutateAsync: planChange, isPending: false } }),
 }));
 vi.mock("sonner", () => ({ toast: { success: vi.fn(), error: vi.fn() } }));
 
@@ -176,6 +183,43 @@ describe("StudentsBulkDialogs", () => {
     expect(calls.update).toHaveBeenCalledWith({ ids: ["st-1"], changes: { studentGroupId: null }, dryRun: false });
   });
 
+  it.each([
+    ["a class", "studentFields.class", "7B", { studentGroupId: "g-7b" }],
+    ["the status inactive", "studentFields.status", "studentFields.inactive", { isActive: false }],
+  ])("says for how many of the ticked a planned change goes with %s, asked of a dry run", async (_what, field, option, changes) => {
+    calls.update.mockResolvedValue({ applied: false, dryRun: true, done: ["st-1", "st-2"], refused: [], consequences: { plannedChanges: 2 } });
+    open("edit", ["st-1", "st-2"]);
+    await choose(field, option);
+
+    expect(await screen.findByText("plannedRemoved(2)")).toBeInTheDocument();
+    expect(calls.update).toHaveBeenCalledWith({ ids: ["st-1", "st-2"], changes, dryRun: true });
+    expect(calls.update).not.toHaveBeenCalledWith(expect.objectContaining({ dryRun: false }));
+  });
+
+  it("says nothing of plans where none goes, asks none for making pupils active, and says when it could not count", async () => {
+    calls.update.mockReset().mockResolvedValue({ applied: false, dryRun: true, done: ["st-3"], refused: [] });
+    open("edit", ["st-3"]);
+    await choose("studentFields.status", "studentFields.active");
+    expect(calls.update).not.toHaveBeenCalled();
+
+    await choose("studentFields.class", "7B");
+    await waitFor(() => expect(screen.getByRole("button", { name: "saveCount(1)" })).toBeEnabled());
+    expect(screen.queryByText(/^plannedRemoved/)).toBeNull();
+
+    calls.update.mockRejectedValue(new Error("down"));
+    await choose("studentFields.class", "studentFields.classNone");
+    expect(await screen.findByText("plannedUnknown")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "saveCount(1)" })).toBeEnabled();
+  });
+
+  it("does not offer to save before the count is said", async () => {
+    calls.update.mockReset().mockReturnValue(new Promise(() => undefined));
+    open("edit", ["st-1"]);
+    await choose("studentFields.class", "7B");
+
+    expect(screen.getByRole("button", { name: "saveCount(1)" })).toBeDisabled();
+  });
+
   it("asks the delete's dry run of the ticked pupils, names them, and says what goes with them", async () => {
     calls.remove.mockResolvedValueOnce({
       applied: false,
@@ -215,6 +259,8 @@ describe("one pupil's row", () => {
     calls.remove.mockResolvedValue({ applied: false, dryRun: true, done: ["st-1"], refused: [], consequences });
 
   beforeEach(() => {
+    waiting.changes = [];
+    waiting.isError = false;
     calls.remove.mockReset();
     vi.mocked(toast.success).mockClear();
     vi.mocked(toast.error).mockClear();
@@ -234,6 +280,86 @@ describe("one pupil's row", () => {
       expect(onMode).toHaveBeenCalledWith("end");
     },
   );
+
+  it("plans the end with a last day at school when Ett datum is chosen (E3a)", async () => {
+    const user = userEvent.setup();
+    planChange.mockReset().mockResolvedValue([]);
+    const { update, onClose } = one("end");
+    // Direkt is chosen to begin with, and asks for no day.
+    expect(screen.getByRole("radio", { name: "now" })).toBeChecked();
+    expect(screen.queryByRole("textbox", { name: /^pupil\.lastDay/ })).toBeNull();
+    await user.click(screen.getByRole("radio", { name: "onDate" }));
+    expect(screen.getByRole("button", { name: "pupil.endPlan" })).toBeDisabled();
+    expect(screen.getByText("dayMissing")).toBeInTheDocument();
+    await user.type(screen.getByRole("textbox", { name: /^pupil\.lastDay/ }), "2099-03-15");
+    await user.click(screen.getByRole("button", { name: "pupil.endPlan" }));
+    expect(planChange).toHaveBeenCalledWith({ studentId: "st-1", kind: "END", date: "2099-03-15" });
+    expect(update).not.toHaveBeenCalled();
+    expect(onClose).toHaveBeenCalled();
+    expect(vi.mocked(toast.success).mock.calls[0]![0]).toContain("pupil.endPlanned");
+  });
+
+  // What a date field passes on nothing of never stands for now.
+  it.each(["2027-06-1", "2027-06-31"])("does not end a pupil now for a last day typed as %s", async (typed) => {
+    const user = userEvent.setup();
+    planChange.mockReset();
+    const { update } = one("end");
+    await user.click(screen.getByRole("radio", { name: "onDate" }));
+    await user.type(screen.getByRole("textbox", { name: /^pupil\.lastDay/ }), typed);
+    await user.click(screen.getByRole("button", { name: "pupil.endPlan" }));
+
+    expect(update).not.toHaveBeenCalled();
+    expect(planChange).not.toHaveBeenCalled();
+  });
+
+  it.each(["2027-6-11", "11/6 2027"])("plans the end on the day the field reads %s as, and ends nobody now", async (typed) => {
+    const user = userEvent.setup();
+    planChange.mockReset().mockResolvedValue([]);
+    const { update } = one("end");
+    await user.click(screen.getByRole("radio", { name: "onDate" }));
+    await user.type(screen.getByRole("textbox", { name: /^pupil\.lastDay/ }), typed);
+    await user.click(screen.getByRole("button", { name: "pupil.endPlan" }));
+
+    expect(planChange).toHaveBeenCalledWith({ studentId: "st-1", kind: "END", date: "2027-06-11" });
+    expect(update).not.toHaveBeenCalled();
+  });
+
+  it("says which planned changes an Avsluta takes away: every one at once, and the waiting last day for a new one (E3a)", async () => {
+    const user = userEvent.setup();
+    waiting.changes = [
+      { id: "c-1", kind: "MOVE", date: "2099-03-15", studentGroup: { id: "g-7b", name: "7B" }, refusedCode: null },
+      { id: "c-2", kind: "END", date: "2099-06-09", studentGroup: null, refusedCode: null },
+    ];
+    one("end");
+    expect(screen.getByText(/^willRemoveMove\(7B\|/)).toBeInTheDocument();
+    expect(screen.getByText(/^willRemoveEnd\(/)).toBeInTheDocument();
+
+    await user.click(screen.getByRole("radio", { name: "onDate" }));
+
+    expect(screen.queryByText(/^willRemoveMove/)).toBeNull();
+    expect(screen.getByText(/^willRemoveEnd\(/)).toBeInTheDocument();
+  });
+
+  it("says so when what waits could not be read, and ends the pupil all the same (E3a)", async () => {
+    const user = userEvent.setup();
+    waiting.isError = true;
+    const { update } = one("end");
+    expect(screen.getByText("willRemoveUnknown")).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "pupil.endConfirm" }));
+    expect(update).toHaveBeenCalledWith({ id: "st-1", isActive: false });
+  });
+
+  it("ends now when Direkt is chosen again after a day was given (E3a)", async () => {
+    const user = userEvent.setup();
+    planChange.mockReset();
+    const { update } = one("end");
+    await user.click(screen.getByRole("radio", { name: "onDate" }));
+    await user.type(screen.getByRole("textbox", { name: /^pupil\.lastDay/ }), "2099-03-15");
+    await user.click(screen.getByRole("radio", { name: "now" }));
+    await user.click(screen.getByRole("button", { name: "pupil.endConfirm" }));
+    expect(planChange).not.toHaveBeenCalled();
+    expect(update).toHaveBeenCalledWith({ id: "st-1", isActive: false });
+  });
 
   it("asks as for several when the pupil has none of those, or has already left", async () => {
     dry(counts({ guardianLinks: 1, memberships: 1 }));

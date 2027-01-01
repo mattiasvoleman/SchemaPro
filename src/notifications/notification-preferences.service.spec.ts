@@ -122,7 +122,8 @@ describe('NotificationPreferencesService', () => {
     ['SCHOOL_ADMIN', 'LESSON_COVER_WITHDRAWN', NOTIFICATION_TYPE_REQUIRED],
     ['STUDENT', 'ABSENCE_UNREPORTED', NOTIFICATION_TYPE_NOT_OFFERED],
     ['GUARDIAN', 'ROOM_BOOKING_DECIDED', NOTIFICATION_TYPE_NOT_OFFERED],
-    ['TEACHER', 'SCHEDULE_CHANGED', NOTIFICATION_TYPE_NOT_OFFERED],
+    // A teacher is told when the week's timetable changes under them; an administrator who does not teach holds no lesson.
+    ['SCHOOL_ADMIN', 'SCHEDULE_CHANGED', NOTIFICATION_TYPE_NOT_OFFERED],
     // A teacher's own report of an absence is offered to the school's administrators (the e-mail, K6), and to nobody else.
     ['TEACHER', 'TEACHER_ABSENCE_REPORTED', NOTIFICATION_TYPE_NOT_OFFERED],
     ['GUARDIAN', 'TEACHER_ABSENCE_REPORTED', NOTIFICATION_TYPE_NOT_OFFERED],
@@ -134,15 +135,15 @@ describe('NotificationPreferencesService', () => {
     expect(prisma.withRls).not.toHaveBeenCalled();
   });
 
-  // Administratör som lärare (Users.teaches): the database writes the teacher's three notices for a person it counts as one,
+  // Administratör som lärare (Users.teaches): the teacher's four notices are written for a person who is counted as one,
   // so the switches are offered to that person, and to nobody else: not to an administrator who does not teach, not COVER_REQUESTED.
   describe('an administrator who teaches (Users.teaches)', () => {
-    const THREE = ['LESSON_PUPIL_MOVED', 'LEAVE_REQUESTED', 'LESSON_REPORT_REMINDER'];
+    const FOUR = ['SCHEDULE_CHANGED', 'LESSON_PUPIL_MOVED', 'LEAVE_REQUESTED', 'LESSON_REPORT_REMINDER'];
     const teaching = (teaches: boolean | undefined) =>
       testUser({ role: 'SCHOOL_ADMIN' as never, userId: USER, schoolId: SCHOOL, ...(teaches === undefined ? {} : { teaches }) });
 
-    it('is offered the administrator’s types and the teacher’s three, in that order, and not the cover request, which is never theirs (SP409)', () => {
-      expect(typesFor('SCHOOL_ADMIN', true)).toEqual([...TYPES_BY_ROLE.SCHOOL_ADMIN, ...THREE]);
+    it('is offered the administrator’s types and the teacher’s four, in that order, and not the cover request, which is never theirs (SP409)', () => {
+      expect(typesFor('SCHOOL_ADMIN', true)).toEqual([...TYPES_BY_ROLE.SCHOOL_ADMIN, ...FOUR]);
       expect(typesFor('SCHOOL_ADMIN', true)).not.toContain('COVER_REQUESTED');
       // Every other combination is the role's own list, the same array: the mark is read for an administrator only.
       expect(typesFor('SCHOOL_ADMIN', false)).toBe(TYPES_BY_ROLE.SCHOOL_ADMIN);
@@ -150,25 +151,25 @@ describe('NotificationPreferencesService', () => {
       expect(typesFor('TEACHER', true)).toBe(TYPES_BY_ROLE.TEACHER);
       expect(typesFor('GUARDIAN', true)).toBe(TYPES_BY_ROLE.GUARDIAN);
       expect(typesFor('STUDENT', true)).toBe(TYPES_BY_ROLE.STUDENT);
-      // The three are the teacher's: not an invention here.
-      for (const type of THREE) expect(TYPES_BY_ROLE.TEACHER).toContain(type);
+      // The four are the teacher's: not an invention here.
+      for (const type of FOUR) expect(TYPES_BY_ROLE.TEACHER).toContain(type);
     });
 
-    it('lists the three, on, beside the administrator’s own, and the required ones as an administrator’s', async () => {
+    it('lists the four, on, beside the administrator’s own, and the required ones as an administrator’s', async () => {
       const { types } = await service.get(teaching(true));
-      expect(types.map((t) => t.type)).toEqual([...TYPES_BY_ROLE.SCHOOL_ADMIN, ...THREE]);
-      expect(types.filter((t) => THREE.includes(t.type)).every((t) => t.enabled && !t.required)).toBe(true);
+      expect(types.map((t) => t.type)).toEqual([...TYPES_BY_ROLE.SCHOOL_ADMIN, ...FOUR]);
+      expect(types.filter((t) => FOUR.includes(t.type)).every((t) => t.enabled && !t.required)).toBe(true);
       expect(types.filter((t) => t.required).map((t) => t.type)).toEqual(['LESSON_COVER_WITHDRAWN', 'SUPERVISION_COVER', 'SUPERVISION_COVER_WITHDRAWN']);
       // Not marked: the list as it was.
       const plain = await service.get(teaching(false));
       expect(plain.types.map((t) => t.type)).toEqual(TYPES_BY_ROLE.SCHOOL_ADMIN);
     });
 
-    it('may turn the three off, and the answer says so', async () => {
-      const chosen = ['LEAVE_REQUESTED', 'LESSON_REPORT_REMINDER', 'LESSON_PUPIL_MOVED'];
+    it('may turn them off, and the answer says so', async () => {
+      const chosen = ['LEAVE_REQUESTED', 'LESSON_REPORT_REMINDER', 'LESSON_PUPIL_MOVED', 'SCHEDULE_CHANGED'];
       const result = await service.put({ optOut: chosen }, teaching(true));
       expect(tx.notificationOptOut.createMany).toHaveBeenCalledWith({ data: chosen.map((type) => ({ userId: USER, schoolId: SCHOOL, type })) });
-      expect(result.types.filter((t) => THREE.includes(t.type)).map((t) => t.enabled)).toEqual([false, false, false]);
+      expect(result.types.filter((t) => FOUR.includes(t.type)).map((t) => t.enabled)).toEqual([false, false, false, false]);
     });
 
     it.each([

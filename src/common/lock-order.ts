@@ -84,6 +84,10 @@ import { Prisma, type PrismaClient } from '@prisma/client';
  *   writes the pupils in the order of the roster it was sent, so it queues
  *   behind an apply but is not ordered against a write that holds pupils in
  *   id order.
+ *   Steps 1 to 3: PupilChangesService (plan of a class change, and "Gör nu"):
+ *   the class it moves to, then the pupil. Its job takes steps 1 and 3 alone:
+ *   the sync identity it writes as has no row lock on StudentGroups, and a
+ *   deadlock against a class's delete is tried again at the next pass.
  *   Step 1 alone: PersonProtectionsService.set and remove. A mark's insert
  *   or delete holds the person's row by its key and, for the sync's mark
  *   with a kind, the person's SS12000 version row (20270111090000), which an

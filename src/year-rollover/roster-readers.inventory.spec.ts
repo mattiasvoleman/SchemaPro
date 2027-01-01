@@ -131,6 +131,8 @@ const CLASSIFIED: Record<string, { basis: Basis; why: string }> = {
     why: 'a membership file’s rows placing pupils in a half (Halvklasser): each pupil’s class and placement as written, the facts the half trigger holds them to',
   },
   'src/users/users.service.ts': { basis: 'CURRENT', why: 'a user’s own class, read before it is written' },
+  'src/pupil-changes/pupil-changes.service.ts': { basis: 'CURRENT', why: 'one pupil’s own class, locked before a change of it is planned or made' },
+  'src/pupil-changes/pupil-changes.job.ts': { basis: 'CURRENT', why: 'one pupil’s own class, locked on the day a planned change is made' },
   'src/intake/prepared-year.ts': {
     basis: 'PROJECTED',
     why: 'Vad kom in for the following year: its classes and pupils as the activation would leave them; memberships as they are',
@@ -479,6 +481,10 @@ describe('the roster-reader inventory', () => {
       // assignInTransaction and answer the same 409. The preview gives each row
       // its own refusal, but not this one, which is the year's.
       //
+      // Fördela veckan (CoverController.weekProposal and .weekApply) is the day
+      // proposal and its apply over the days from today to Sunday, so the same
+      // grade spans and the same decision, and the same 409.
+      //
       // Vikariefrågan's yes (CoverRequestsTeacherController.accept) is that
       // same SUBSTITUTE decision, placed as the administrator who asked, so it
       // asks behörighet through assignInTransaction and answers the same 409.
@@ -637,6 +643,8 @@ describe('the roster-reader inventory', () => {
         'CoverController.proposal',
         'CoverController.substitute',
         'CoverController.substitutePreview',
+        'CoverController.weekApply',
+        'CoverController.weekProposal',
         'CoverRequestsTeacherController.accept',
         'FirstScheduleController.continueRun',
         'FirstScheduleController.start',

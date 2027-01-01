@@ -472,7 +472,7 @@ describe('a notification tap', () => {
     mockLastResponse = {
       notification: { request: { identifier: 'n-3', content: { data: { notificationId: 'n-3', type: 'COVER_REQUESTED' } } } },
     };
-    expect(takeLastTap()).toMatchObject({ type: 'COVER_REQUESTED' });
+    expect(takeLastTap()).toMatchObject({ type: 'COVER_REQUESTED', noticeId: 'n-3' });
     expect(takeLastTap()).toBeNull();
   });
 

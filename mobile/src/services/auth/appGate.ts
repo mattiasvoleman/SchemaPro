@@ -101,7 +101,8 @@ export type TapTarget =
   | '/(app)/crisis'
   | '/(guardian)/acknowledgements'
   | '/(guardian)/leave'
-  | NonNullable<ReturnType<typeof comingTarget>>;
+  | NonNullable<ReturnType<typeof comingTarget>>
+  | NonNullable<ReturnType<typeof scheduleTarget>>;
 
 /**
  * The notice types whose push is a question for a teacher (Vikariefrågan):
@@ -166,6 +167,16 @@ export function comingTarget(role: string | null, type: string | null): '/(stude
 }
 
 /**
+ * The person's own schedule, for one who teaches and the notice that their schedule has changed (SCHEDULE_CHANGED); null for anyone else and anything else. With the
+ * notice's id the screen opens on the week the notice names (ScheduleScreen reads the day off the row). A push tap (tapTarget) and a tap on the same notice in the
+ * Notiser tab both go here.
+ */
+export function scheduleTarget(role: string | null, type: string | null, teaches: boolean, noticeId: string | null = null): '/(app)/schedule' | `/(app)/schedule?notice=${string}` | null {
+  if (type !== 'SCHEDULE_CHANGED' || !reportsOwnAbsence(role, teaches)) return null;
+  return noticeId === null ? '/(app)/schedule' : `/(app)/schedule?notice=${encodeURIComponent(noticeId)}`;
+}
+
+/**
  * What a tap on a push opens. The type is what the gateway put in the push's
  * data (notification-delivery.service: { notificationId, type }); a tap that
  * carries none, or one the role has no screen for, opens the Notiser tab as
@@ -177,17 +188,27 @@ export function comingTarget(role: string | null, type: string | null): '/(stude
  * leave request is answered; and a student or a guardian never leaves their
  * own shell. A tap never opens a tab the person does not have.
  */
-export function tapTarget(role: string | null, type: string | null, teaches: boolean = false): TapTarget {
+export function tapTarget(role: string | null, type: string | null, teaches: boolean = false, noticeId: string | null = null): TapTarget {
   const messages = ackTarget(role, type);
   if (messages !== null) return messages;
   const leave = leaveConsentTarget(role, type);
   if (leave !== null) return leave;
   const coming = comingTarget(role, type);
   if (coming !== null) return coming;
+  const schedule = scheduleTarget(role, type, teaches, noticeId);
+  if (schedule !== null) return schedule;
   const tabs = appTabs(role, teaches);
   if (type !== null && tabs.crisis && CRISIS_ALARM_TYPES.has(type)) return '/(app)/crisis';
   if (type !== null && tabs.cover && COVER_QUESTION_TYPES.has(type)) return '/(app)/cover-requests';
   return homeOf(role).notifications;
+}
+
+/** The notice's id in a notification response (the push's data), or null where the push carried none. */
+export function tapNoticeOf(response: unknown): string | null {
+  const content = (response as { notification?: { request?: { content?: { data?: unknown } } } } | null | undefined)?.notification
+    ?.request?.content;
+  const id = (content?.data as { notificationId?: unknown } | null | undefined)?.notificationId;
+  return typeof id === 'string' ? id : null;
 }
 
 /** The notice type in a notification response (expo-notifications), or null where the push carried none. */
