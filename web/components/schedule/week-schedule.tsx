@@ -51,7 +51,7 @@ const clockOf = (minutes: number): string => `${String(Math.floor(minutes / 60))
  * with a mark's sentence is a moved one. The printed sheet says it at each lesson, and this list is not on paper.
  */
 function MovedLessons({ lessons, weekStart }: { lessons: TimetableLesson[]; weekStart: Date }) {
-  const t = useTranslations("schedule.mark");
+  const tMark = useTranslations("schedule.mark");
   const locale = useLocale();
   const heading = useId();
   const day = new Intl.DateTimeFormat(locale, { weekday: "short" });
@@ -59,7 +59,7 @@ function MovedLessons({ lessons, weekStart }: { lessons: TimetableLesson[]; week
   return (
     <section aria-labelledby={heading} className="space-y-1 text-sm print:hidden">
       <h2 id={heading} className="font-semibold">
-        {t("movedThisWeek")}
+        {tMark("movedThisWeek")}
       </h2>
       <ul className="space-y-1">
         {moved.map((lesson) => (
