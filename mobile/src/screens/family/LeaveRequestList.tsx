@@ -244,7 +244,9 @@ function LeaveRow({
       ? null
       : consent.state === 'WAITING'
         ? 'leave.consent.waiting'
-        : consent.state === 'GIVEN'
+        : // Not on the pupil's own row: the gateway waits for no guardian of a pupil of age, and answers GIVEN also where
+          // one never answered.
+          consent.state === 'GIVEN' && !own
           ? 'leave.consent.allGiven'
           : null;
 
@@ -340,7 +342,7 @@ const useStyles = makeStyles((c) => ({
     marginHorizontal: 16,
     marginBottom: 8,
   },
-  leaveHeader: { flexDirection: 'row', justifyContent: 'space-between' },
+  leaveHeader: { flexDirection: 'row', flexWrap: 'wrap', justifyContent: 'space-between', columnGap: 8 },
   leaveName: { color: c.text, fontWeight: '600' },
   leaveStatus: { fontWeight: '700', fontSize: 12 },
   leaveMeta: { color: c.textMuted, fontSize: 12, marginTop: 2 },

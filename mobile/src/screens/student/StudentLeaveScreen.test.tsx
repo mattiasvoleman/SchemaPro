@@ -299,6 +299,15 @@ describe('a pupil of age', () => {
     expect(answerLeaveConsent).not.toHaveBeenCalled();
   });
 
+  it('is not told that every guardian consented, on a row a guardian filed before the day', async () => {
+    jest.mocked(fetchLeaveRequests).mockResolvedValue([
+      leave('r1', { requestedById: 'g1', consent: { required: true, state: 'GIVEN', mine: 'NOT_ASKED' } }),
+    ]);
+    await render();
+    expect(texts(tree)).toContain('Familjeresa');
+    expect(texts(tree)).not.toContain(t('leave.consent.allGiven'));
+  });
+
   it('is asked before one is taken back, in words that name the days, and it is sent on a yes', async () => {
     jest.mocked(fetchLeaveRequests).mockResolvedValueOnce([leave('r1', { requestedById: 'g1' })]);
     jest.mocked(fetchLeaveRequests).mockResolvedValue([leave('r1', { requestedById: 'g1', status: 'WITHDRAWN' })]);
@@ -361,6 +370,70 @@ describe('a pupil of age', () => {
     await render(StudentScheduleScreen);
     await press(t('studentLeave.link'));
     expect(mockPush).toHaveBeenCalledWith('/(student)/leave');
+  });
+});
+
+describe('a pupil of age, when an answer is late, lost or refused', () => {
+  /** What the submit button says of itself: its words give way to a spinner while it sends. */
+  const submitButton = (): Instance =>
+    tree.root.find(
+      (n) =>
+        typeof n.props.onPress === 'function' &&
+        !isHostOf(n, 'View') &&
+        n.findAll((c) => isHostOf(c, 'ActivityIndicator') || (isHostOf(c, 'Text') && textOf(c) === t('leave.submit'))).length > 0 &&
+        n.findAll((c) => isHostOf(c, 'TextInput')).length === 0 &&
+        'disabled' in n.props,
+    );
+
+  it('is told from the list read again that a withdrawal whose answer was lost did go through', async () => {
+    jest.mocked(fetchLeaveRequests).mockResolvedValueOnce([leave('r1')]).mockResolvedValue([leave('r1', { status: 'WITHDRAWN' })]);
+    jest.mocked(withdrawLeaveRequest).mockRejectedValue(new TypeError('Network request failed'));
+    await render();
+    await act(async () => takeBackButtons()[0]!.props.onPress());
+    await answer(t('leave.withdraw.confirm'));
+    expect(Alert.alert).toHaveBeenLastCalledWith(t('leave.alertTitle'), t('leave.withdraw.done'));
+  });
+
+  it('cannot send the request twice while the first is on its way', async () => {
+    jest.mocked(requestLeave).mockReturnValue(new Promise(() => undefined));
+    await render();
+    await writeReason('Familjeresa');
+    expect(submitButton().props.disabled).toBe(false);
+    await act(async () => {
+      submitButton().props.onPress();
+    });
+    expect(submitButton().props.disabled).toBe(true);
+  });
+
+  it('hears on iOS that the list could not be read', async () => {
+    jest.mocked(fetchLeaveRequests).mockRejectedValue(new TypeError('Network request failed'));
+    await render();
+    expect(AccessibilityInfo.announceForAccessibility).toHaveBeenCalledWith(t('common.loadError'));
+  });
+
+  it('is shown no list from before when a later read fails', async () => {
+    jest.mocked(fetchLeaveRequests).mockResolvedValueOnce([leave('r1')]).mockRejectedValue(new TypeError('Network request failed'));
+    await render();
+    expect(texts(tree)).toContain('Familjeresa');
+    await act(async () => appState!('active'));
+    await settle();
+    expect(texts(tree)).toContain(t('common.loadError'));
+    expect(texts(tree)).not.toContain('Familjeresa');
+  });
+
+  it('is shown the latest read also where an earlier one answers after it', async () => {
+    let late: (rows: LeaveRequestRow[]) => void = () => undefined;
+    jest
+      .mocked(fetchLeaveRequests)
+      .mockReturnValueOnce(new Promise((resolve) => (late = resolve)))
+      .mockResolvedValue([leave('r1', { reason: 'Den nya' })]);
+    await render();
+    await act(async () => appState!('active'));
+    await settle();
+    await act(async () => late([leave('r1', { reason: 'Den gamla' })]));
+    await settle();
+    expect(texts(tree)).toContain('Den nya');
+    expect(texts(tree)).not.toContain('Den gamla');
   });
 });
 
