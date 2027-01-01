@@ -357,7 +357,7 @@ describe('a register opened from the list of open lessons', () => {
   beforeEach(() => {
     hardware = null;
     listen.mockImplementation((_event, handler) => {
-      hardware = handler;
+      hardware = () => handler({} as Parameters<typeof handler>[0]);
       return { remove };
     });
     prefill.mockResolvedValue(answer([], []));
