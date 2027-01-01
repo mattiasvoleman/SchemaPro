@@ -10294,6 +10294,24 @@ async function pendingLessonsChecks(owner: Client, api: PrismaService): Promise<
       assert.equal(await pending(), 0);
       assert.equal(await previewed(), 1);
     });
+
+    await check('(pub-p) a parked lesson is not counted, and a lesson of a period later in the year is', async () => {
+      await publications.publish({ academicYearId: school.yearId, acknowledgeWarnings: true }, school.admin);
+      const added = (day: number, start: string, end: string, parked: boolean, from: string | null, to: string | null) =>
+        owner.query(
+          `INSERT INTO "MasterLessons" ("schoolId", "academicYearId", "subjectId", "studentGroupId", "teacherId", "dayOfWeek", "startTime", "endTime", "isParked", "startDate", "endDate", "updatedAt")
+           VALUES ($1, $2, $3, $4, $5, $6, $7::time, $8::time, $9, $10::date, $11::date, now())`,
+          [school.schoolId, school.yearId, school.subject, school.class7a, school.teacherId, day, start, end, parked, from, to],
+        );
+      await added(4, '08:00', '09:00', true, null, null);
+      assert.equal(await pending(), 0);
+      assert.equal(await previewed(), 0);
+      // Inside the year at both ends: neither the window's first day nor its last is of the period.
+      await added(2, '13:00', '14:00', false, '2097-01-07', '2097-03-01');
+      const count = await pending();
+      assert.ok(count > 0, 'a lesson of a period later in the year was answered 0');
+      assert.equal(count, await previewed());
+    });
   } finally {
     await owner.query(`DELETE FROM "Schools" WHERE slug = $1 || '-inte-i-kalendern'`, [MARKER]);
   }

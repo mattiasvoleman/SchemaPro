@@ -96,7 +96,9 @@ export const PENDING_LESSONS_EVERY_MS = 30_000;
  * useDraftState) but no oftener than every 30 seconds: where something is
  * missing the gateway walks the whole rest of the läsår. The figure on screen
  * stands until the next one is here. A publication asks at once
- * (AFTER_PUBLISH): the figure it has just made old would be wrong to keep.
+ * (AFTER_PUBLISH): the figure it has just made old would be wrong to keep. A
+ * read that fails is put again after as long, so that a figure is not left
+ * standing, or missing, until the next edit.
  */
 export function usePendingLessons(academicYearId: string | null, enabled: boolean, revision: number) {
   const on = enabled && academicYearId !== null && revision > 0;
@@ -105,6 +107,7 @@ export function usePendingLessons(academicYearId: string | null, enabled: boolea
     enabled: on,
     retry: false,
     staleTime: PENDING_LESSONS_EVERY_MS,
+    refetchInterval: (held) => (held.state.status === "error" ? PENDING_LESSONS_EVERY_MS : false),
     queryFn: async () => {
       const askedAt = Date.now();
       const answer = await api.get<PendingLessons>(`/api/v1/publications/pending-lessons?academicYearId=${academicYearId}`);

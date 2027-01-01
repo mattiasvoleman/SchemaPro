@@ -96,11 +96,15 @@ describe("the board's word in Direkt", () => {
   });
 
   it("is not asked before the board's lessons are read, nor by a school in utkast", async () => {
-    renderBadge(0);
-    await vi.waitFor(() => expect(get).toHaveBeenCalledWith("/api/v1/publication-settings"));
-    await act(async () => {});
+    const { client, rereadBoard } = renderBadge(0);
+    // The mode is known to be Direkt, and still nothing is asked until the board has its lessons.
+    await vi.waitFor(() => expect(client.getQueryData(PUBLICATION_KEYS.settings)).toEqual({ publishMode: "DIRECT" }));
+    await act(() => new Promise((resolve) => setTimeout(resolve, 20)));
     expect(asked()).toBe(0);
+    rereadBoard(Date.now());
+    await vi.waitFor(() => expect(asked()).toBe(1));
     cleanup();
+    get.mockClear();
 
     server.mode = "DRAFT";
     renderBadge(1);
@@ -129,6 +133,53 @@ describe("the board's word in Direkt", () => {
     expect(await screen.findByRole("button", { name: "Inte i kalendern: 13 lektioner" })).toBeInTheDocument();
 
     // Read, nothing since: nothing more to ask.
+    await act(() => vi.advanceTimersByTimeAsync(120_000));
+    expect(asked()).toBe(2);
+  });
+
+  it("asks again for an edit made while a question was out: its answer does not cover it", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    let answer!: (value: unknown) => void;
+    const usual = get.getMockImplementation()!;
+    let held = true;
+    get.mockImplementation(async (path: string) => {
+      if (path !== PENDING || !held) return usual(path);
+      held = false;
+      return new Promise((resolve) => {
+        answer = resolve;
+      });
+    });
+    const { rereadBoard } = renderBadge(Date.now());
+    await vi.waitFor(() => expect(asked()).toBe(1));
+    await act(() => vi.advanceTimersByTimeAsync(2_000));
+    // The board is read anew while the first question is out, and then it is answered with the figure from before.
+    rereadBoard(Date.now());
+    await act(() => vi.advanceTimersByTimeAsync(2_000));
+    server.created = 13;
+    await act(async () => answer({ academicYearId: "y26", publishMode: "DIRECT", created: 12 }));
+    await screen.findByRole("button", { name: "Inte i kalendern: 12 lektioner" });
+    await act(() => vi.advanceTimersByTimeAsync(30_000));
+    expect(asked()).toBe(2);
+    expect(await screen.findByRole("button", { name: "Inte i kalendern: 13 lektioner" })).toBeInTheDocument();
+  });
+
+  it("puts a question that failed again after 30 seconds, and no more once one is answered", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    const usual = get.getMockImplementation()!;
+    let fails = true;
+    get.mockImplementation(async (path: string) => {
+      if (path !== PENDING || !fails) return usual(path);
+      fails = false;
+      throw new Error("no");
+    });
+    renderBadge(Date.now());
+    await vi.waitFor(() => expect(asked()).toBe(1));
+    await act(() => vi.advanceTimersByTimeAsync(25_000));
+    expect(asked()).toBe(1);
+    expect(screen.getByTestId("place")).toBeEmptyDOMElement();
+    await act(() => vi.advanceTimersByTimeAsync(6_000));
+    expect(await screen.findByRole("button", { name: "Inte i kalendern: 12 lektioner" })).toBeInTheDocument();
+    expect(asked()).toBe(2);
     await act(() => vi.advanceTimersByTimeAsync(120_000));
     expect(asked()).toBe(2);
   });
