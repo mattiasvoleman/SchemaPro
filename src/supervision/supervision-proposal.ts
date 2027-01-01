@@ -97,8 +97,8 @@ export interface LunchWindow {
 
 export type Refusal = 'LESSON' | 'PASS' | 'CLOSED' | 'AWAY' | 'LUNCH' | 'RAST' | 'TRAVEL';
 
-export interface ProposedPass {
-  gap: ProposalGap;
+export interface ProposedPass<G extends ProposalGap = ProposalGap> {
+  gap: G;
   userId: string;
   /** Rastvakt minutes a week the teacher held before this pass, proposals counted. */
   minutesBefore: number;
@@ -106,22 +106,22 @@ export interface ProposedPass {
   ramLeft: number | null;
 }
 
-export interface Unfilled {
-  gap: ProposalGap;
+export interface Unfilled<G extends ProposalGap = ProposalGap> {
+  gap: G;
   missing: number;
   /** How many of the teachers asked were stopped by what, each counted once. */
   reasons: Partial<Record<Refusal, number>>;
 }
 
-export interface Proposal {
+export interface Proposal<G extends ProposalGap = ProposalGap> {
   /** UPPDRAG: only teachers with the uppdrag Rastvakt were asked. */
   basis: 'UPPDRAG' | 'ALL_TEACHERS';
-  passes: ProposedPass[];
-  unfilled: Unfilled[];
+  passes: ProposedPass<G>[];
+  unfilled: Unfilled<G>[];
 }
 
-export interface ProposalInput {
-  gaps: readonly ProposalGap[];
+export interface ProposalInput<G extends ProposalGap = ProposalGap> {
+  gaps: readonly G[];
   teachers: readonly ProposalTeacher[];
   engagements: readonly Engagement[];
   covers: readonly CoverBooking[];
@@ -261,7 +261,7 @@ export function refusalOf(
 
 const byName = (a: ProposalTeacher, b: ProposalTeacher) => a.name.localeCompare(b.name, 'sv') || (a.userId < b.userId ? -1 : 1);
 
-export function proposeShifts(input: ProposalInput): Proposal {
+export function proposeShifts<G extends ProposalGap>(input: ProposalInput<G>): Proposal<G> {
   const basis = input.teachers.some((teacher) => teacher.ramMinutes !== null) ? 'UPPDRAG' : 'ALL_TEACHERS';
   const asked = input.teachers.filter((teacher) => basis === 'ALL_TEACHERS' || teacher.ramMinutes !== null);
   const held = new Map<string, Engagement[]>();
@@ -291,8 +291,8 @@ export function proposeShifts(input: ProposalInput): Proposal {
       a.from.localeCompare(b.from),
   );
 
-  const passes: ProposedPass[] = [];
-  const unfilled: Unfilled[] = [];
+  const passes: ProposedPass<G>[] = [];
+  const unfilled: Unfilled<G>[] = [];
   const load = (teacher: ProposalTeacher) =>
     basis === 'UPPDRAG' ? minutes.get(teacher.userId)! - teacher.ramMinutes! : minutes.get(teacher.userId)! / (teacher.percent || 100);
 

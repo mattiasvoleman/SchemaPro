@@ -1,4 +1,8 @@
+import { Type } from 'class-transformer';
 import {
+  ArrayMaxSize,
+  ArrayMinSize,
+  IsArray,
   IsBoolean,
   IsInt,
   IsOptional,
@@ -10,6 +14,7 @@ import {
   Min,
   MinLength,
   ValidateIf,
+  ValidateNested,
 } from 'class-validator';
 import { MaxCodePoints } from '../../common/utils/max-code-points';
 import { IsCalendarDate } from '../../resources/dto/is-calendar-date';
@@ -218,4 +223,68 @@ export class SupervisionWeekQueryDto {
 
   @IsCalendarDate({ message: 'to: anges som ett datum (ÅÅÅÅ-MM-DD).' })
   to!: string;
+}
+
+/** One batch of proposed passes: a large school's week of rasts, with room to spare. */
+export const MAX_BATCH_SHIFTS = 300;
+
+/** GET /supervision-proposal?academicYearId= */
+export class SupervisionProposalQueryDto {
+  @IsUUID('4', { message: 'academicYearId: anges som läsårets id.' })
+  academicYearId!: string;
+}
+
+/** One pass of a batch: a CreateSupervisionShiftDto without the läsår, which the batch names once. */
+export class BatchShiftDto {
+  @IsUUID('4', { message: 'areaId: anges som rastvaktsområdets id.' })
+  areaId!: string;
+
+  @IsUUID('4', { message: 'userId: anges som lärarens id.' })
+  userId!: string;
+
+  @IsInt({ message: 'dayOfWeek: anges som veckodag 1 (måndag) till 7 (söndag).' })
+  @Min(1, { message: 'dayOfWeek: anges som veckodag 1 (måndag) till 7 (söndag).' })
+  @Max(7, { message: 'dayOfWeek: anges som veckodag 1 (måndag) till 7 (söndag).' })
+  dayOfWeek!: number;
+
+  @Matches(TIME, { message: 'startTime: anges som HH:MM.' })
+  startTime!: string;
+
+  @Matches(TIME, { message: 'endTime: anges som HH:MM.' })
+  endTime!: string;
+
+  @IsOptional()
+  @IsCalendarDate({ message: 'validFrom: anges som ett datum som finns, ÅÅÅÅ-MM-DD.' })
+  validFrom?: string | null;
+
+  @IsOptional()
+  @IsCalendarDate({ message: 'validTo: anges som ett datum som finns, ÅÅÅÅ-MM-DD.' })
+  validTo?: string | null;
+}
+
+export class CreateSupervisionBatchDto {
+  @IsUUID('4', { message: 'academicYearId: anges som läsårets id.' })
+  academicYearId!: string;
+
+  @IsArray({ message: 'shifts: anges som en lista med pass.' })
+  @ArrayMinSize(1, { message: 'shifts: minst ett pass.' })
+  @ArrayMaxSize(MAX_BATCH_SHIFTS, { message: `shifts: högst ${MAX_BATCH_SHIFTS} pass i taget.` })
+  @ValidateNested({ each: true })
+  @Type(() => BatchShiftDto)
+  shifts!: BatchShiftDto[];
+}
+
+/** A pass the batch made, as it was made: what Ångra holds the row to. */
+export class CreatedShiftDto extends BatchShiftDto {
+  @IsUUID('4', { message: 'id: anges som passets id.' })
+  id!: string;
+}
+
+export class UndoSupervisionBatchDto {
+  @IsArray({ message: 'shifts: anges som en lista med pass.' })
+  @ArrayMinSize(1, { message: 'shifts: minst ett pass.' })
+  @ArrayMaxSize(MAX_BATCH_SHIFTS, { message: `shifts: högst ${MAX_BATCH_SHIFTS} pass i taget.` })
+  @ValidateNested({ each: true })
+  @Type(() => CreatedShiftDto)
+  shifts!: CreatedShiftDto[];
 }
