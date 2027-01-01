@@ -10353,7 +10353,8 @@ Migrations `20270430090000_anmalan_star_kvar_nar_anmalaren_tas_bort` and `202704
 
 An absence report and a leave request are the pupil's. They go with the pupil and with the school. When whoever filed one is removed, `AbsenceReports.reportedById` or `LeaveRequests.requestedById` is emptied and the row stays, as `decidedById` does. Empty means one thing: the person is removed.
 
-- Nobody writes a report or a request without a filer, and nobody empties the field by hand (23502). A request's filer is fixed (LV409).
+- Nobody writes a report or a request without a filer (23502). Nobody empties a report's filer by hand (23502), and a request's filer is fixed, emptying it by hand included (LV409).
+- No report ends before it starts (`AbsenceReports_ends_after_it_starts`, validated by the second migration). Emptying the filer is an update of the row, which the check is tried on.
 - A waiting request without a requester is decided as any other. A pupil of age is told the decision; for a minor nobody is, and the list says so before the decision. A guardian's no to consent ends it and writes no notice. Only a pupil of age takes it back.
 - The school's export and a pupil's extract have the row with the filer's id and address empty.
 
@@ -10361,7 +10362,13 @@ An absence report and a leave request are the pupil's. They go with the pupil an
 
 Apply the migrations before merging, and only once the release whose API reads an empty filer is live (`schema.prisma` has `reportedById String?` and `requestedById String?`). An API from before that release fails the whole list of leave requests or of absence reports as soon as one row in it has an empty filer.
 
-The first migration takes `AbsenceReports`, `LeaveRequests` and `Users` together, without queueing for any of them, and retries for 30 s. It reads no row under the locks. The second validates the two keys while reads and writes go on. If the first gives up nothing is changed: `prisma migrate resolve --rolled-back 20270430090000_anmalan_star_kvar_nar_anmalaren_tas_bort`, then deploy again.
+The first migration takes `AbsenceReports`, `LeaveRequests` and `Users` together, without queueing for any of them, and retries for 30 s. It reads no row under the locks. The second validates the check on a report's times and the two keys while reads and writes go on. If the first gives up nothing is changed: `prisma migrate resolve --rolled-back 20270430090000_anmalan_star_kvar_nar_anmalaren_tas_bort`, then deploy again.
+
+If the second stops, the first stays and applies. It stops when a report ends before it starts: correct or remove the report, then `prisma migrate resolve --rolled-back 20270430090100_anmalan_star_kvar_nar_anmalaren_tas_bort_validera` and deploy again. The rows are these:
+
+```sql
+SELECT id, "schoolId" FROM "AbsenceReports" WHERE "endTime" <= "startTime";
+```
 
 ### 79.3 Rollback
 

@@ -3994,7 +3994,8 @@ model LeaveRequest {
   schoolId      String             @db.Uuid
   studentId     String             @db.Uuid
   /// Empty when whoever applied is deleted (ON DELETE SET NULL ("requestedById"), 20270430090000): the request is the
-  /// pupil's and stays. A request is never written without one, and nobody empties it by hand (the database answers 23502).
+  /// pupil's and stays. A request is never written without one (the database answers 23502), and nobody empties it by hand
+  /// (LV409).
   requestedById String?            @db.Uuid
   startDate     DateTime           @db.Date
   endDate       DateTime           @db.Date
