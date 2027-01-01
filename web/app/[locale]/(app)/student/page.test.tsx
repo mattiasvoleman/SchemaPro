@@ -284,5 +284,15 @@ describe("a pupil who has not started yet", () => {
     render(<StudentSchedulePage />);
     expect(screen.queryByText(/schedule\.upcomingClass/)).toBeNull();
   });
+
+  it("is told of a planned move with what the timetable shows until then, and of a start", () => {
+    state.answer = week({ classChange: { kind: "MOVE", date: "2027-03-15", className: "7B", currentClassName: "7A" } });
+    const { unmount } = render(<StudentSchedulePage />);
+    expect(screen.getByText("schedule.classMove(7B|7A|15 mars 2027)")).toBeInTheDocument();
+    unmount();
+    state.answer = week({ classChange: { kind: "START", date: "2027-03-15", className: "7B", currentClassName: null } });
+    render(<StudentSchedulePage />);
+    expect(screen.getByText("schedule.classStart(7B||15 mars 2027)")).toBeInTheDocument();
+  });
 });
 

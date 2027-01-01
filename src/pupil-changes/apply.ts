@@ -6,6 +6,7 @@ import {
   PUPIL_CHANGE_CLASS_GONE,
   PUPIL_CHANGE_CLASS_NOT_THIS_YEAR,
   PUPIL_CHANGE_NEEDS_AN_ACTIVE_PUPIL,
+  PUPIL_CHANGE_START_HAS_A_CLASS,
   type PupilChangeRefusal,
 } from './pupil-changes';
 
@@ -51,6 +52,8 @@ export async function applyPupilChange(
   const years = await readPlacementYears(tx, schoolId);
   if (group.academicYearId !== years.activeId) return { refused: PUPIL_CHANGE_CLASS_NOT_THIS_YEAR };
   if (pupil.studentGroupId === groupId) return { refused: PUPIL_CHANGE_ALREADY_IN_CLASS };
+  // A start is for a pupil in no class. One who has been placed by hand since (next year's class keeps the plan) is not moved.
+  if (change.kind === 'START' && pupil.studentGroupId !== null) return { refused: PUPIL_CHANGE_START_HAS_A_CLASS };
   await assertPlaceable(tx, schoolId, groupId, pupil);
   await tx.user.update({ where: { id: change.studentId }, data: { studentGroupId: groupId } });
   return { refused: null };

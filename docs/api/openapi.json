@@ -22952,6 +22952,63 @@
         ]
       }
     },
+    "/api/v1/pupil-changes/bulk": {
+      "post": {
+        "tags": [
+          "PupilChangeCounts"
+        ],
+        "operationId": "PupilChangeCountsController_planMoves",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/SchoolId"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/BulkPlanMoveDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "OK"
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
+          },
+          "429": {
+            "$ref": "#/components/responses/TooManyRequests"
+          },
+          "503": {
+            "$ref": "#/components/responses/ServiceUnavailable"
+          }
+        },
+        "x-roles": [
+          "SCHOOL_ADMIN"
+        ],
+        "x-admin-write": {
+          "areas": [
+            "PERSONAL"
+          ]
+        }
+      }
+    },
     "/api/v1/pupil-onboarding/{studentId}": {
       "get": {
         "tags": [
@@ -38427,6 +38484,35 @@
           "expected"
         ]
       },
+      "BulkPlanMoveDto": {
+        "type": "object",
+        "properties": {
+          "studentGroupId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "date": {
+            "type": "string"
+          },
+          "ids": {
+            "type": "array",
+            "minItems": 1,
+            "items": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          "dryRun": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "studentGroupId",
+          "date",
+          "ids",
+          "dryRun"
+        ]
+      },
       "BulkStudentChangesDto": {
         "type": "object",
         "properties": {
@@ -44151,7 +44237,8 @@
             "type": "string",
             "enum": [
               "END",
-              "MOVE"
+              "MOVE",
+              "START"
             ]
           },
           "date": {
