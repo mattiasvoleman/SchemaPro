@@ -9,6 +9,7 @@ import { READABLE_MAX } from '../../layout/responsive';
 import { useI18n } from '../../context/LocaleContext';
 import { formatDate } from '../../i18n/format';
 import { attendedIn, fetchOwnAttendanceYear, type OwnAttendanceYear } from '../../services/ownAttendance';
+import { ApiError } from '../../services/api';
 import { AttendanceMonthCard } from '../family/AttendanceMonthCard';
 
 /**
@@ -18,10 +19,10 @@ import { AttendanceMonthCard } from '../family/AttendanceMonthCard';
  * is neither presence nor absence, and how many those are is not in it, so the screen says what it counts.
  *
  * The answer lives in this screen's memory and nowhere else on the phone. It is asked for again whenever the screen is
- * looked at, and a failed ask shows the failure and nothing kept from before.
+ * looked at; when that fails, what was read stands, said to be the last.
  */
 
-type Loaded = { readonly kind: 'LOADING' } | { readonly kind: 'FAILED' } | { readonly kind: 'READY'; readonly view: OwnAttendanceYear };
+type Loaded = { readonly kind: 'LOADING' } | { readonly kind: 'FAILED'; readonly gone: boolean } | { readonly kind: 'READY'; readonly view: OwnAttendanceYear; readonly stale?: boolean };
 
 export function StudentAttendanceScreen(): React.JSX.Element {
   const { colors } = useAppTheme();
@@ -42,15 +43,16 @@ export function StudentAttendanceScreen(): React.JSX.Element {
     let next: Loaded;
     try {
       next = { kind: 'READY', view: await fetchOwnAttendanceYear(yearId) };
-    } catch {
-      next = { kind: 'FAILED' };
+    } catch (error) {
+      next = { kind: 'FAILED', gone: error instanceof ApiError && error.status === 404 };
     }
     if (mine !== asked.current) return;
     if (next.kind === 'READY') {
       setYears(next.view.years);
       setShownId(next.view.year?.id ?? null);
     }
-    setLoaded(next);
+    // A läsår chosen starts from LOADING, so what is on the screen is the one asked for.
+    setLoaded((now) => (next.kind === 'FAILED' && now.kind === 'READY' ? { ...now, stale: true } : next));
   }, [yearId]);
 
   useFocusEffect(
@@ -82,11 +84,12 @@ export function StudentAttendanceScreen(): React.JSX.Element {
 
   // A failure is said, not only shown. iOS has no live regions: it is told. Android reads the region the box appears in.
   const failed = loaded.kind === 'FAILED';
+  const stale = loaded.kind === 'READY' && loaded.stale === true;
   useEffect(() => {
-    if (failed && Platform.OS === 'ios') {
-      AccessibilityInfo.announceForAccessibility(`${t('studentAttendance.loadFailed')}. ${t('studentAttendance.loadFailedHint')}`);
-    }
-  }, [failed, t]);
+    if (Platform.OS !== 'ios') return;
+    if (failed) AccessibilityInfo.announceForAccessibility(`${t('studentAttendance.loadFailed')}. ${t('studentAttendance.loadFailedHint')}`);
+    if (stale) AccessibilityInfo.announceForAccessibility(t('studentAttendance.refreshFailed'));
+  }, [failed, stale, t]);
 
   return (
     <SafeAreaView style={styles.container} edges={TAB_SCREEN_EDGES}>
@@ -121,6 +124,7 @@ export function StudentAttendanceScreen(): React.JSX.Element {
           {/* In the tree before a failure is: a region that appears with its words is not read out. */}
           <View accessibilityLiveRegion="polite" collapsable={false}>
             {failed ? <Notice alert title={t('studentAttendance.loadFailed')} body={t('studentAttendance.loadFailedHint')} /> : null}
+            {stale ? <Text style={[styles.muted, styles.about]}>{t('studentAttendance.refreshFailed')}</Text> : null}
           </View>
           {loaded.kind === 'LOADING' ? (
             <View style={styles.center}>
@@ -132,7 +136,9 @@ export function StudentAttendanceScreen(): React.JSX.Element {
               style={styles.button}
               onPress={() => {
                 setLoaded({ kind: 'LOADING' });
-                void load();
+                // The läsår chosen is no longer there to ask for: today's is, and asking follows from it.
+                if (loaded.gone && yearId !== null) setYearId(null);
+                else void load();
               }}
             >
               <Text style={styles.buttonText}>{t('studentAttendance.retry')}</Text>

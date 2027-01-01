@@ -226,6 +226,7 @@ export const en: Messages = {
     loading: 'Loading the attendance',
     loadFailed: 'Your attendance could not be loaded',
     loadFailedHint: 'Nothing in your attendance has changed.',
+    refreshFailed: 'Your attendance could not be read again. This is what was read last.',
     retry: 'Try again',
   },
   childAttendance: {

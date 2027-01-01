@@ -230,6 +230,7 @@ export const sv = {
     loading: 'Hämtar närvaron',
     loadFailed: 'Din närvaro kunde inte hämtas',
     loadFailedHint: 'Ingenting i din närvaro har ändrats.',
+    refreshFailed: 'Din närvaro kunde inte hämtas igen. Det här är det som hämtades senast.',
     retry: 'Försök igen',
   },
   childAttendance: {

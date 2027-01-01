@@ -32,6 +32,7 @@ jest.mock('../../services/ownAttendance', () => ({ ...jest.requireActual('../../
 jest.mock('../../services/supabase', () => ({ getAccessToken: jest.fn(), getSupabase: jest.fn() }));
 
 import { fetchOwnAttendanceYear } from '../../services/ownAttendance';
+import { ApiError } from '../../services/api';
 import { StudentAttendanceScreen } from './StudentAttendanceScreen';
 
 type Tree = TestRenderer.ReactTestRenderer;
@@ -235,6 +236,36 @@ describe('asking again', () => {
     await press(tree, 'Försök igen');
     expect(fetchYear).toHaveBeenLastCalledWith('y1');
     expect(texts(tree)).toContain('1 av 1 registrerad lektion');
+    await act(async () => tree.unmount());
+  });
+
+  it('keeps what was read when it could not be read again, says so, and takes the words away when it could', async () => {
+    Platform.OS = 'ios';
+    const said = jest.spyOn(AccessibilityInfo, 'announceForAccessibility').mockImplementation(() => undefined);
+    const words = 'Din närvaro kunde inte hämtas igen. Det här är det som hämtades senast.';
+    const tree = await render();
+    fetchYear.mockRejectedValue(new Error('offline'));
+    await act(async () => appState!('active'));
+    await act(async () => appState!('active'));
+    expect(texts(tree)).toEqual(expect.arrayContaining([words, '57 av 60 registrerade lektioner']));
+    expect(texts(tree)).not.toContain('Din närvaro kunde inte hämtas');
+    expect(said.mock.calls).toEqual([[words]]);
+    fetchYear.mockResolvedValue(view());
+    await act(async () => appState!('active'));
+    expect(texts(tree)).toContain('57 av 60 registrerade lektioner');
+    expect(texts(tree)).not.toContain(words);
+    await act(async () => tree.unmount());
+  });
+
+  it('goes to today’s läsår when the one chosen is no longer there', async () => {
+    const tree = await render();
+    fetchYear.mockRejectedValueOnce(new ApiError(404, 'gone'));
+    await press(tree, '2025/26');
+    await act(async () => undefined);
+    await press(tree, 'Försök igen');
+    await act(async () => undefined);
+    expect(fetchYear.mock.calls.slice(1)).toEqual([['y1'], [null]]);
+    expect(texts(tree)).toContain('57 av 60 registrerade lektioner');
     await act(async () => tree.unmount());
   });
 
