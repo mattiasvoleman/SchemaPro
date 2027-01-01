@@ -19,6 +19,8 @@ export interface LeaveDecisionDocument {
   note: string | null;
   reason: string;
   requestedBy: string | null;
+  /** The request names no requester. */
+  requesterRemoved: boolean;
   requestedAt: string;
 }
 

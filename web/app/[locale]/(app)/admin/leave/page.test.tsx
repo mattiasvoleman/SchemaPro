@@ -161,6 +161,36 @@ describe("Ledighetsansökningar", () => {
     expect(toast.success).toHaveBeenCalledWith("Beviljad — 3 frånvarodagar registrerade");
   });
 
+  it("says who applied is removed, and before the decision that no one is told", async () => {
+    const told = "Den som ansökte är borttagen, så ingen får besked i Rastra. Meddela hemmet.";
+    state.inbox = {
+      data: [request({ requestedById: null, requestedBy: null, decisionNoticeReachesNobody: true })],
+      isLoading: false,
+      isError: false,
+    };
+    const user = userEvent.setup();
+    renderPage();
+    expect(screen.getByText(/Ansökt av en person som är borttagen/)).toBeInTheDocument();
+    expect(screen.getByText(told)).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /^Bevilja Ada Berg/ })).toHaveAccessibleDescription(told);
+    await user.click(screen.getByRole("button", { name: /^Avslå Ada Berg/ }));
+    const dialog = await screen.findByRole("dialog");
+    expect(dialog).toHaveTextContent(`${told} Ett beslut kan inte ändras efteråt.`);
+    expect(dialog).not.toHaveTextContent("Vårdnadshavaren får beskedet");
+  });
+
+  it("names a requester it may not read as a dash, and warns of nothing when someone is told", () => {
+    state.inbox = {
+      data: [request({ requestedBy: null }), request({ id: "l-2", requestedById: null, requestedBy: null, decisionNoticeReachesNobody: false })],
+      isLoading: false,
+      isError: false,
+    };
+    renderPage();
+    expect(screen.getByText(/Ansökt av —/)).toBeInTheDocument();
+    expect(screen.getByText(/Ansökt av en person som är borttagen/)).toBeInTheDocument();
+    expect(screen.queryByText(/ingen får besked/)).not.toBeInTheDocument();
+  });
+
   it("says an approval that covered no skoldag wrote no absence", async () => {
     decide.mockResolvedValue({ absenceDays: 0 });
     const user = userEvent.setup();
