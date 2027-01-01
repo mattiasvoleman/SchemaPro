@@ -95,7 +95,7 @@ async function main() {
 
     // --- the service, on the API's role ----------------------------------------------------------
     const realtime = { notifyMasterTimetableChanged: () => undefined };
-    const notifications = { recipientsForLessons: async () => [], notifyUsers: async () => undefined };
+    const notifications = { childrenToName: async () => new Map(), recipientsForLessons: async () => [], notifyUsers: async () => undefined };
     const masterLessons = new MasterLessonsService(api, realtime as never, notifications as never);
     const swaps = new SwapsService(api, masterLessons, new ScheduleVersionsService(api, notifications as never), realtime as never, notifications as never);
     const asAdmin: AuthenticatedUser = { authId: adminAuth, role: Role.SCHOOL_ADMIN, userId: admin, schoolId: school, channel: 'WEB', adminProfile: 'FULL' as never, hrRead: false };

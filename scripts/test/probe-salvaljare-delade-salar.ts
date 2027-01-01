@@ -27,7 +27,7 @@ async function main() {
   await owner.connect();
   const api = new PrismaService();
   await api.onModuleInit();
-  const masters = new MasterLessonsService(api, { notifyMasterTimetableChanged: () => undefined } as never, { recipientsForLessons: async () => [], notifyUsers: async () => undefined } as never);
+  const masters = new MasterLessonsService(api, { notifyMasterTimetableChanged: () => undefined } as never, { childrenToName: async () => new Map(), recipientsForLessons: async () => [], notifyUsers: async () => undefined } as never);
   const fitting = new WhatFitsService(api, new PossibleTimesService(api, masters));
   const one = async <T extends object>(sql: string, params: unknown[] = []): Promise<T> => (await owner.query<T>(sql, params)).rows[0]!;
   try {

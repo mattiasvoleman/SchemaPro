@@ -40,8 +40,8 @@ export function isPreserved(lesson: OriginMaster): boolean {
 /**
  * The grundschema as it stands: every lesson on the grid. A parked lesson
  * occupies nothing — it is on the tray, its day and time only a memory of
- * where it was — so it is left out here as the timetable page leaves it out
- * (and as /admin/gaps does not, which is that page's bug and not a rule).
+ * where it was — so it is left out here as the timetable page and /admin/gaps
+ * leave it out.
  */
 export function currentWeek(draft: readonly OriginMaster[]): MasterLesson[] {
   return draft.filter((lesson) => !lesson.isParked);

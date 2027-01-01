@@ -8741,7 +8741,7 @@ A page, `/admin/intake` (menu: Grunddata › Vad kom in), and one route behind i
 
 - **Deploy order.** Either. The route is new and nothing calls it but the page; a web that is ahead of the API shows "Det som kom in kunde inte hämtas" (a 404 is a failed read, never "nothing is missing"), and an API that is ahead is a route nobody calls. Nothing to run in production and nothing to roll back but the two deployments.
 - **What it reads.** Counts, and the names of classes, subjects and årskurser, as the person asking, under row security: every administrator profile, the läsare and the huvudman's reader included (`huvudman-gets` holds the shape). It selects no person's name, no e-mail address, no percentage of a post and no signature; a post is a row that exists. A teacher, a pupil and a guardian have no route.
-- **The active year only.** The route takes no year. A rolled year that is not yet activated has its classes' pupils still in the old classes (förberäknade klasslistor), and a count of what the school holds now cannot answer for it; `src/year-rollover/roster-readers.inventory.spec.ts` classifies the file CURRENT on purpose, and `src/staffing/employment-readers.inventory.spec.ts` POST (the existence of a row, never a figure).
+- **The active year, or the one that follows it.** Without a parameter the route counts the active year; `?academicYearId=` takes the following year and no other (any other id is a 404). The following year's pupils and classes are read as its activation would leave them (`src/intake/prepared-year.ts`, over the förberäknade klasslistor), and a pupil already placed there is in none of the active year's pupil counts. `src/year-rollover/roster-readers.inventory.spec.ts` classifies `intake.service.ts` CURRENT on purpose, and `src/staffing/employment-readers.inventory.spec.ts` POST (the existence of a row, never a figure).
 - **What the page never says.** That a week can be laid, or that the school is ready. A page with no gap is the absence of the gaps counted, and the first thing it says under a clean count is to run Kontrollera veckan (5.2 of the manual).
 - **The proofs.** `src/intake/intake.spec.ts` (the rules), `src/intake/intake.service.spec.ts` and `test/intake.e2e-spec.ts` (what is read, the gates and the shape, with the database faked), and `scripts/test/probe-intake.ts`, which CI's Database job runs after the schedule exchange probe: its own schools, each count against the rows it made, another school's and an inactive year's rows never counted, a TIOARIG läsår held against the frames in NIOARIG. Run it by hand against a scratch database:
   `DATABASE_URL='postgresql://app_authenticated:app_authenticated_local@localhost:<port>/schemapro?schema=public&connection_limit=2' PROBE_OWNER_URL='postgresql://postgres:postgres_local@localhost:<port>/schemapro' npx ts-node --transpile-only scripts/test/probe-intake.ts`
@@ -10447,6 +10447,28 @@ The code can be rolled back and the migration can stay: the policies keep the ru
 
 Section 720 of `scripts/test/rls-policies.sql`, and 596o of `rls-owner-checks.sql`. On a real database through the services: `(ea3)` and `(ea7)` in `scripts/test/probe-elevens-franvaroanmalan.ts`, run by the adapter probe. `src/family/family.service.spec.ts`, `src/family/family-reads.service.spec.ts` and `test/portal.e2e-spec.ts`.
 
+## 82. A guardian's notice names the child
+
+Migration `20270503090000_en_raderad_elevs_namn_lamnar_vardnadshavarens_notiser`.
+
+### 82.1 The rule
+
+A notice about lessons to a guardian with more than one child at school carries, on that guardian's own inbox row, `meta.children`: `{id, name}` of the children it is about, each called as the guardian's pages call them (the first name; the whole name where two share it; the class or a number where the whole name is the same too). That is a lesson called off, going ahead, covered, supervised or moved to another room, a changed weekly schedule, an avbokning and a pupil moved to a parallel lesson. The web's bell and the app say the names before the sentence. The push and the e-mail carry none of it. A change of a whole year that is written in pieces (a handover of a teacher's lessons) names nobody: a piece does not see the children a later piece reaches.
+
+A notice of one lesson moved for the day says where the lesson stood and where it stands (`meta.fromStartsAt` and `meta.startsAt`).
+
+A pupil who is deleted or pseudonymised leaves `meta.children`, name and all, in the same transaction.
+
+### 82.2 Order and rollback
+
+Apply the migration before merging. It replaces one function and locks no table. An app from before the release shows the notices without the names.
+
+To roll back, revert the code of the merge and leave the migration: the function only takes entries out, and a row already written with `meta.children` is read by the older code as it reads any other key it does not know.
+
+### 82.3 Tests
+
+`src/family/child-name.spec.ts`, `src/notifications/notifications.service.spec.ts`, the specs of the services that send the notices, `web/components/layout/notice-text.test.ts` and `mobile/src/services/notificationText.test.ts`. On a real database: section 730o of `scripts/test/rls-owner-checks.sql` (a deleted and a pseudonymised pupil leave the notices), and the lookup of the names in the adapter probe.
+
 ## 83. A pupil sees their whole läsår of attendance
 
 Migration `20270505090000_elevens_narvaro_for_en_period`.
@@ -10474,3 +10496,12 @@ The migration stays. Revert the code of the merge, not the migration or section 
 ### 83.4 Tests
 
 `src/attendance/student-attendance.service.spec.ts`, `test/student-attendance.e2e-spec.ts`, `web/app/[locale]/(app)/student/attendance/page.test.tsx` and `web/lib/own-attendance.contract.test.ts`; in the app `mobile/src/services/ownAttendance.test.ts` and `mobile/src/screens/student/StudentAttendanceScreen.test.tsx`. On a real database: section 690 of `scripts/test/rls-policies.sql`, and `scripts/test/probe-elevens-narvaro.ts` (en4, en5), run by the adapter probe.
+
+## 86. Next year's intake is placed before the shift
+
+A pupil's home class may be in the active läsår or in the one that follows it (`src/users/placement.ts`). `POST` and `PATCH /api/v1/users` (Börja igen too), the batch an import makes and massflytt ask that rule; the SS12000 push and sync choose among the active läsår's classes only. A pupil who is in a class this year is not placed in next year's; the activation moves them.
+
+- **Deploy order.** Run `20270507090000_aktiveringen_ger_de_placerade_eleverna_en_ny_person_version` before the merge; the API before it works beside it. It adds to `app.ss12000_v_years()` at one named place, as one `DO` block, and stops with nothing changed unless the md5 of the function's body is `92b6bfb0e2765710d83605f11b1ca37a` (`bbe788ae7f5e1b363c43d6c82b65c672` after). No table, trigger or index is touched and no table lock is taken. After that, API and web in either order: an API that is ahead answers the two new refusals (`STUDENT_CLASS_YEAR_NOT_OPEN`, `STUDENT_HAS_CLASS_THIS_YEAR`) with its own sentence on a web that has none for them; a web that is ahead offers next year's classes, which the old API accepts as before.
+- **SS12000 out.** v1 (`/api/v1/integration/persons`) gives an `enrolments` row only for a class of the active läsår. v2.0 gives a pupil placed next year an `Enrolment` dated from that läsår's first day when they are placed, and lists them in the class's `groupMemberships` from the activation, which is when the classes of that year are first given out. The activation gives the pupils placed in it a new `Person` version, in one statement; a läsår that stops being given out does the same for its pupils. A school with no active läsår gives a läsår out from its first day instead, and that day writes no version.
+- **SS12000 in.** Push and sync leave a pupil placed in a later läsår where they are until the activation; the sync's diff says `MEMBERSHIP_PLACED_NEXT_YEAR`. Such a pupil whom a FULL run does not find, and a guardian of theirs whom no pupil of today names, are proposed deselected and never automatically (`ABSENT_BUT_PLACED_NEXT_YEAR`).
+- **Who counts them.** Until the first day of the läsår they are placed in, they are not on a crisis roll call, not in Direkt's reach, not in the pupil figure of Översikt and not in the active year's figures of *Vad kom in*; `students.csv` of the school export names no class for them. Lists of the whole school (Personer, search, the pupil picker of kvittens, the crisis search) write such a class with its läsår, "7A (2027/28)".

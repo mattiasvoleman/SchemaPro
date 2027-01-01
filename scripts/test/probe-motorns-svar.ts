@@ -298,14 +298,14 @@ export async function motornsSvarChecks(owner: Client, api: PrismaService, check
 
   const engine = new EngineStub();
   // Förlagda poster are judged by the hand edit's clash rule (MasterLessonsService), which the proxy is built with when a week has one.
-  const masters = new MasterLessonsService(api, { notifyMasterTimetableChanged: () => undefined } as never, { recipientsForLessons: async () => [], notifyUsers: async () => undefined } as never);
+  const masters = new MasterLessonsService(api, { notifyMasterTimetableChanged: () => undefined } as never, { childrenToName: async () => new Map(), recipientsForLessons: async () => [], notifyUsers: async () => undefined } as never);
   const proxy = new OptimizationProxyService(api, engine.http as never, { getOrThrow: () => ({ baseUrl: 'http://engine.invalid', apiKey: 'k'.repeat(32), timeoutMs: 120_000 }) } as never, masters);
   const notices: string[] = [];
   const realtime = {
     notifyMasterTimetableChanged: (schoolId: string) => notices.push(schoolId),
     notifyLessonChanged: async () => undefined,
   } as unknown as RealtimeService;
-  const silent = { recipientsForLessons: async () => [], recipientsPerLesson: async (_tx: unknown, scopes: unknown[]) => scopes.map(() => []), notifyUsers: async () => undefined } as unknown as NotificationsService;
+  const silent = { childrenToName: async () => new Map(), recipientsForLessons: async () => [], recipientsPerLesson: async (_tx: unknown, scopes: unknown[]) => scopes.map(() => []), notifyUsers: async () => undefined } as unknown as NotificationsService;
   const versions = new ScheduleVersionsService(api, silent as never);
   const configOf = { get: (key: string) => (key === 'candidates' ? { maxSeconds: 30, runsMax: 2, solverWorkers: 4, background: false } : undefined) } as never;
   const candidates = new ScheduleCandidatesService(api, proxy, versions, realtime, configOf);

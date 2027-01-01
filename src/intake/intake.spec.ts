@@ -17,6 +17,10 @@ function healthy(overrides: Partial<IntakeFacts> = {}): IntakeFacts {
   return {
     year: { id: 'year-1', name: '2026/2027', isActive: true, gradeNumbering: 'NIOARIG' },
     years: 1,
+    choices: [{ id: 'year-1', name: '2026/2027', isActive: true }],
+    startingNextYear: null,
+    classSizes: [],
+    pupilsWithoutPlace: 0,
     subjects: 8,
     subjectsWithoutPost: none,
     subjectsNeedingMissingRoomType: none,

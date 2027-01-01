@@ -142,7 +142,7 @@ async function givenSchool(owner: Owner, suffix: string): Promise<School> {
 }
 
 /** Nobody to tell: what a publication notifies is asked by (us), which gives its own. */
-const NOBODY = { recipientsForLessons: async () => [randomUUID()], recipientsPerLesson: async (_tx: unknown, scopes: unknown[]) => scopes.map(() => []), notifyUsers: async () => 1 } as unknown as NotificationsService;
+const NOBODY = { childrenToName: async () => new Map(), recipientsForLessons: async () => [randomUUID()], recipientsPerLesson: async (_tx: unknown, scopes: unknown[]) => scopes.map(() => []), notifyUsers: async () => 1 } as unknown as NotificationsService;
 
 function servicesOf(api: PrismaService, notifications: NotificationsService = NOBODY) {
   const realtime = { notifyMasterTimetableChanged: () => undefined } as unknown as RealtimeService;
@@ -712,6 +712,7 @@ async function main(): Promise<void> {
       const school = await givenSchool(owner, 'us');
       const told: Array<{ dayOfWeek?: number; startTime?: string; endTime?: string }> = [];
       const families = {
+        childrenToName: async () => new Map(),
         recipientsForLessons: async () => [school.teacherId],
         recipientsPerLesson: async (_tx: unknown, scopes: unknown[]) => scopes.map(() => [school.teacherId]),
         notifyUsers: async (_tx: unknown, input: { meta: { dayOfWeek?: number; startTime?: string; endTime?: string } }) => {

@@ -116,7 +116,7 @@ async function givenSchool(owner: PrismaClient, suffix: string): Promise<School>
 
 function servicesOf(api: PrismaService) {
   const realtime = { notifyMasterTimetableChanged: () => undefined } as unknown as RealtimeService;
-  const notifications = { recipientsForLessons: async () => [randomUUID()], recipientsPerLesson: async () => [[], []], notifyUsers: async () => 1 } as unknown as NotificationsService;
+  const notifications = { childrenToName: async () => new Map(), recipientsForLessons: async () => [randomUUID()], recipientsPerLesson: async () => [[], []], notifyUsers: async () => 1 } as unknown as NotificationsService;
   const calendar = new CalendarService(api);
   const tellingFamilies = new NotificationsService(api, { wants: () => false, emailConfigured: () => false } as unknown as NotificationDeliveryService);
   const versions = new ScheduleVersionsService(api, tellingFamilies);

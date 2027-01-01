@@ -178,7 +178,7 @@ describe('ScheduleVersionsService', () => {
   let service: ScheduleVersionsService;
   let tx: TxMock;
   let prisma: PrismaMock;
-  let notifications: { recipientsPerLesson: jest.Mock; notifyUsers: jest.Mock };
+  let notifications: { recipientsPerLesson: jest.Mock; notifyUsers: jest.Mock; childrenToName: jest.Mock };
 
   /** The after-commit hooks run on a later turn, as production's do (test/utils/prisma-mock.ts). */
   const afterCommit = async () => {
@@ -189,7 +189,7 @@ describe('ScheduleVersionsService', () => {
     jest.spyOn(Logger.prototype, 'log').mockImplementation(() => undefined);
     tx = createTxMock();
     prisma = createPrismaMock(tx);
-    notifications = { recipientsPerLesson: jest.fn().mockResolvedValue([]), notifyUsers: jest.fn().mockResolvedValue(0) };
+    notifications = { recipientsPerLesson: jest.fn().mockResolvedValue([]), notifyUsers: jest.fn().mockResolvedValue(0), childrenToName: jest.fn().mockResolvedValue(new Map()) };
     service = new ScheduleVersionsService(prisma as unknown as PrismaService, notifications as unknown as NotificationsService);
     // The restore writes its lessons with set statements (writeOver, makeLessons). What it writes to which lesson is asked of it here as the one call for each lesson that Prisma
     // would make of it; the statements themselves are held by 'the set statements a restore writes its lessons with' below, and their effect by
@@ -1715,12 +1715,14 @@ describe('ScheduleVersionsService', () => {
               schoolId: SCHOOL_ID,
               userIds: ['p1', 'g1'],
               type: 'SCHEDULE_CHANGED',
+              children: new Map(),
               meta: { subjectName: 'Svenska', dayOfWeek: 2, startTime: '08:05', endTime: '09:30' },
             },
             {
               schoolId: SCHOOL_ID,
               userIds: ['p2'],
               type: 'SCHEDULE_CHANGED',
+              children: new Map(),
               meta: { subjectName: 'Matematik', dayOfWeek: 4, startTime: '08:05', endTime: '09:30' },
             },
           ]);

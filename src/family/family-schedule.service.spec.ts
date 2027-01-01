@@ -94,8 +94,30 @@ describe('FamilyScheduleService', () => {
     expect(prisma.withRls.mock.calls[0][0]).toBe(guardian);
     expect(tx.user.findFirst).toHaveBeenCalledWith({
       where: { id: CHILD, role: 'STUDENT', isActive: true },
-      select: { id: true, firstName: true, studentGroupId: true },
+      select: {
+        id: true,
+        firstName: true,
+        studentGroupId: true,
+        studentGroup: { select: { name: true, academicYear: { select: { isActive: true, startDate: true } } } },
+      },
     });
+  });
+
+  it('names the class of next year’s intake with its first day, until that day has come or the läsår is active', async () => {
+    const childOf = (isActive: boolean, startDate: string) =>
+      tx.user.findFirst.mockResolvedValue({
+        id: CHILD,
+        firstName: 'Ella',
+        studentGroupId: HOME,
+        studentGroup: { name: '7A', academicYear: { isActive, startDate: day(startDate) } },
+      });
+    childOf(false, '2027-08-16');
+    expect((await run()).upcomingClass).toEqual({ name: '7A', from: '2027-08-16' });
+    childOf(true, '2026-08-17');
+    expect((await run()).upcomingClass).toBeNull();
+    // The first day has come and the läsår is not activated yet: nothing is to come.
+    childOf(false, '2026-10-14');
+    expect((await run()).upcomingClass).toBeNull();
   });
 
   it('falls back to the school clock when the database names no day', async () => {
@@ -461,7 +483,7 @@ describe('FamilyScheduleService', () => {
         : [];
     expect(new Set(keysOf(result))).toEqual(
       new Set([
-        'student', 'student.id', 'student.firstName',
+        'student', 'student.id', 'student.firstName', 'upcomingClass',
         'week', 'week.from', 'week.to', 'week.isoWeek',
         'today', 'bounds', 'bounds.earliest', 'bounds.latest',
         'timezone',

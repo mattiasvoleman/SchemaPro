@@ -141,6 +141,7 @@ import { absenceWatchChecks, sweepAbsenceWatchSchool } from './probe-franvarobev
 import { reportingRateChecks, sweepReportingRateSchool } from './probe-rapporteringsgrad';
 import { absenceStatsChecks, sweepAbsenceStatsSchool } from './probe-franvarostatistik';
 import { calendarFeedChecks, sweepCalendarFeedSchool } from './probe-calendar-feed';
+import { noticeChildrenChecks, sweepNoticeChildrenSchool } from './probe-notisens-barn';
 import { generateQueueChecks, sweepGenerateQueueSchool } from './probe-generera-ko';
 import { suggestionsChecks, sweepSuggestionsSchools } from './probe-forslag-vagran';
 import { leaveChecks, sweepLeaveSchool } from './probe-leave';
@@ -204,6 +205,7 @@ const MARKER = 'prisma-adapter-probe';
 
 /** The notice service the version service is built with where a restore tells nobody (restore-calendar.ts, tellFamilies). */
 const silentNotices = {
+  childrenToName: async () => new Map(),
   recipientsPerLesson: async (_tx: unknown, scopes: unknown[]) => scopes.map(() => []),
   notifyUsers: async () => 0,
 } as unknown as NotificationsService;
@@ -4582,7 +4584,7 @@ async function runChecks(
       assert.deepEqual((error as ConflictException).getResponse(), {
         message:
           'Läsåret har klasser som är hemklass för 1 elever, varav 1 inaktiva. ' +
-          'Flytta eleverna, eller aktivera ett annat läsår som tar över dem, innan läsåret tas bort.',
+          'Flytta dem under Personer (markera dem och välj Redigera), eller aktivera ett annat läsår som tar över dem, innan läsåret tas bort.',
         code: 'YEAR_HAS_HOME_PUPILS',
         params: { pupils: 1, inactive: 1 },
       });
@@ -5243,7 +5245,9 @@ async function runChecks(
         assert.deepEqual(await segmentsOf('p4'), [], 'an inactive pupil got a segment');
         // The straggler: p4 comes back, still in last year's 7A, and the
         // ACTIVE year's activation moves them — recorded from today, no hint.
-        await users.update(eh.p4, { isActive: true }, ehAdmin);
+        // Börja igen asks for a class of a year that is open to them (users/placement.ts), so the straggler is made past the API.
+        await assert.rejects(users.update(eh.p4, { isActive: true }, ehAdmin), BadRequestException);
+        await owner.query(`UPDATE "Users" SET "isActive" = true, "deactivatedAt" = NULL WHERE id = $1`, [eh.p4]);
         assert.deepEqual(await segmentsOf('p4'), [['förra', '7A', 7, eh.prevEnd1, null, 'RECORDED']]);
         const straggler = await rollover.previewActivation(curYear, ehAdmin);
         await rollover.executeActivation(curYear, { planHash: straggler.planHash }, ehAdmin);
@@ -5759,6 +5763,7 @@ async function runChecks(
     try {
       const admin = budget.admin;
       const notifications = {
+        childrenToName: async () => new Map(),
         recipientsForLessons: async () => [],
         // A change of who attends asks for the roster before and after (two lists); the roster reads are the notification service's own, stubbed here as for the rest.
         recipientsPerLesson: async () => [[], []],
@@ -6213,6 +6218,7 @@ async function runChecks(
   {
     const f3 = await givenFas3School(owner);
     const notifications = {
+      childrenToName: async () => new Map(),
       recipientsForLessons: async () => [],
       recipientsPerLesson: async (_tx: unknown, scopes: unknown[]) => scopes.map(() => []),
       notifyUsers: async () => undefined,
@@ -6575,6 +6581,7 @@ async function runChecks(
   await reportingRateChecks(owner, api, MARKER, check);
   await absenceStatsChecks(owner, api, MARKER, check);
   await calendarFeedChecks(owner, api, MARKER, check);
+  await noticeChildrenChecks(owner, api, MARKER, check);
   await generateQueueChecks(owner, api, MARKER, check);
   await suggestionsChecks(owner, api, MARKER, check);
   await leaveChecks(owner, api, MARKER, check);
@@ -7103,6 +7110,7 @@ async function sweep(owner: Client, schoolId: string): Promise<void> {
   await sweepAbsenceStatsSchool(owner, MARKER);
   // Kalenderprenumeration's school, likewise.
   await sweepCalendarFeedSchool(owner, MARKER);
+  await sweepNoticeChildrenSchool(owner, MARKER);
   await sweepGenerateQueueSchool(owner, MARKER);
   // Åtgärdsförslag vid vägran's two schools, likewise.
   await sweepSuggestionsSchools(owner, MARKER);
@@ -8430,6 +8438,7 @@ async function teacherDayChecks(owner: Client, api: PrismaService): Promise<void
     notifyCoverBoardChanged: () => undefined,
   } as unknown as RealtimeService;
   const notifications = {
+    childrenToName: async () => new Map(),
     recipientsForLessons: async () => [],
     recipientsPerLesson: async (_tx: unknown, scopes: unknown[]) => scopes.map(() => []),
     notifyUsers: async () => undefined,
@@ -9288,7 +9297,7 @@ function publicationServicesFor(api: PrismaService): { calendar: CalendarService
     calendar,
     new TimplanCoverageService(api),
     new StaffingLoadService(api),
-    { recipientsForLessons: async () => [], recipientsPerLesson: async (_tx: unknown, scopes: unknown[]) => scopes.map(() => []), notifyUsers: async () => undefined } as unknown as NotificationsService,
+    { childrenToName: async () => new Map(), recipientsForLessons: async () => [], recipientsPerLesson: async (_tx: unknown, scopes: unknown[]) => scopes.map(() => []), notifyUsers: async () => undefined } as unknown as NotificationsService,
     { notifyMasterTimetableChanged: () => undefined } as unknown as RealtimeService,
     new RealScheduleVersionsService(api, silentNotices),
   );
@@ -9446,6 +9455,7 @@ async function draftChecks(owner: Client, api: PrismaService): Promise<void> {
     { notifyMasterTimetableChanged: () => undefined } as unknown as RealtimeService,
   );
   const silent = {
+    childrenToName: async () => new Map(),
     recipientsForLessons: async () => [],
     recipientsPerLesson: async (_tx: unknown, scopes: unknown[]) => scopes.map(() => []),
     notifyUsers: async () => undefined,
@@ -9746,7 +9756,7 @@ async function equivalenceCheck(owner: Client, api: PrismaService): Promise<void
   const lessons = new MasterLessonsService(
     api,
     { notifyMasterTimetableChanged: () => undefined } as unknown as RealtimeService,
-    { recipientsForLessons: async () => [], recipientsPerLesson: async (_tx: unknown, scopes: unknown[]) => scopes.map(() => []), notifyUsers: async () => undefined } as unknown as NotificationsService,
+    { childrenToName: async () => new Map(), recipientsForLessons: async () => [], recipientsPerLesson: async (_tx: unknown, scopes: unknown[]) => scopes.map(() => []), notifyUsers: async () => undefined } as unknown as NotificationsService,
   );
   const shape = async (schoolId: string) =>
     (
@@ -9799,7 +9809,7 @@ async function weekEdgeChecks(owner: Client, api: PrismaService): Promise<void> 
   const lessons = new MasterLessonsService(
     api,
     { notifyMasterTimetableChanged: () => undefined } as unknown as RealtimeService,
-    { recipientsForLessons: async () => [], recipientsPerLesson: async (_tx: unknown, scopes: unknown[]) => scopes.map(() => []), notifyUsers: async () => undefined } as unknown as NotificationsService,
+    { childrenToName: async () => new Map(), recipientsForLessons: async () => [], recipientsPerLesson: async (_tx: unknown, scopes: unknown[]) => scopes.map(() => []), notifyUsers: async () => undefined } as unknown as NotificationsService,
   );
   const rows = async (from: string, to: string, masterLessonId: string) =>
     (
@@ -10017,7 +10027,7 @@ async function batchMoveChecks(owner: Client, api: PrismaService): Promise<void>
   const lessons = new MasterLessonsService(
     api,
     { notifyMasterTimetableChanged: () => undefined } as unknown as RealtimeService,
-    { recipientsForLessons: async () => [], recipientsPerLesson: async (_tx: unknown, scopes: unknown[]) => scopes.map(() => []), notifyUsers: async () => undefined } as unknown as NotificationsService,
+    { childrenToName: async () => new Map(), recipientsForLessons: async () => [], recipientsPerLesson: async (_tx: unknown, scopes: unknown[]) => scopes.map(() => []), notifyUsers: async () => undefined } as unknown as NotificationsService,
   );
   const batches = new CancellationBatchesService(
     api,
@@ -10074,7 +10084,7 @@ async function batchMoveDirectChecks(owner: Client, api: PrismaService): Promise
   const lessons = new MasterLessonsService(
     api,
     realtime,
-    { recipientsForLessons: async () => [], recipientsPerLesson: async (_tx: unknown, scopes: unknown[]) => scopes.map(() => []), notifyUsers: async () => undefined } as unknown as NotificationsService,
+    { childrenToName: async () => new Map(), recipientsForLessons: async () => [], recipientsPerLesson: async (_tx: unknown, scopes: unknown[]) => scopes.map(() => []), notifyUsers: async () => undefined } as unknown as NotificationsService,
   );
   const batches = new CancellationBatchesService(api, realtime, noNotifications);
   const week = async () =>
@@ -10151,7 +10161,7 @@ async function pastRowChecks(owner: Client, api: PrismaService): Promise<void> {
   const lessons = new MasterLessonsService(
     api,
     { notifyMasterTimetableChanged: () => undefined } as unknown as RealtimeService,
-    { recipientsForLessons: async () => [], recipientsPerLesson: async (_tx: unknown, scopes: unknown[]) => scopes.map(() => []), notifyUsers: async () => undefined } as unknown as NotificationsService,
+    { childrenToName: async () => new Map(), recipientsForLessons: async () => [], recipientsPerLesson: async (_tx: unknown, scopes: unknown[]) => scopes.map(() => []), notifyUsers: async () => undefined } as unknown as NotificationsService,
   );
   const ss12000 = new Ss12000Service(api);
   const load = new StaffingLoadService(api);

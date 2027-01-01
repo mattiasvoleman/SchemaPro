@@ -4,6 +4,7 @@ import { recordRead } from '../access-log/access-log';
 import type { AuthenticatedUser } from '../auth/interfaces/authenticated-user.interface';
 import { requireSchoolId } from '../common/utils/request-context';
 import { PrismaService } from '../database/prisma.service';
+import { CLASS_WITH_YEAR, classLabel } from '../users/placement';
 
 /** The most hits one search answers, of the three kinds together. */
 export const SEARCH_LIMIT = 20;
@@ -77,7 +78,7 @@ export class SearchService {
       const found = (where: Prisma.UserWhereInput, take: number) =>
         tx.user.findMany({
           where,
-          select: { id: true, role: true, firstName: true, lastName: true, isActive: true, teaches: true, studentGroupId: true, studentGroup: { select: { name: true, academicYearId: true } } },
+          select: { id: true, role: true, firstName: true, lastName: true, isActive: true, teaches: true, studentGroupId: true, studentGroup: { select: { ...CLASS_WITH_YEAR, academicYearId: true } } },
           orderBy: [{ isActive: 'desc' }, { lastName: 'asc' }, { firstName: 'asc' }, { id: 'asc' }],
           take,
         });
@@ -97,7 +98,7 @@ export class SearchService {
         people: answered.map(({ studentGroupId, studentGroup, ...person }) => ({
           ...person,
           classId: studentGroup && studentGroup.academicYearId === year?.id ? studentGroupId : null,
-          className: studentGroup?.name ?? null,
+          className: classLabel(studentGroup, new Date()),
         })),
         more: groups.length > SEARCH_PLACES || rooms.length > SEARCH_PLACES || people.length > left,
       };

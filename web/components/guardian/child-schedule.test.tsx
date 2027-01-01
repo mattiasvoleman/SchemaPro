@@ -360,3 +360,12 @@ describe("the guardian's Schema card", () => {
     vi.unstubAllGlobals();
   });
 });
+
+describe("a child who has not started yet", () => {
+  it("says the class and its first day under the child's name", async () => {
+    state.answer = () => Promise.resolve({ ...week(ALVA, "Alva"), upcomingClass: { name: "7A", from: "2027-08-16" }, lessons: [], lunches: [] });
+    renderCard();
+    expect(await screen.findByText("guardian.schedule.upcomingClass(7A|16 augusti 2027)")).toBeInTheDocument();
+  });
+});
+

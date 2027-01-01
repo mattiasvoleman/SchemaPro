@@ -130,7 +130,7 @@ async function main(): Promise<void> {
   process.env['DATABASE_URL'] = previous;
   const announced: string[][] = [];
   const realtime = { notifyMasterTimetableChanged: (_school: string, change: { lessonIds: string[] }) => void announced.push(change.lessonIds) } as unknown as RealtimeService;
-  const splits = new LessonSplitService(api, realtime, new MasterLessonsService(api, realtime as never, { recipientsForLessons: async () => [], notifyUsers: async () => undefined } as never));
+  const splits = new LessonSplitService(api, realtime, new MasterLessonsService(api, realtime as never, { childrenToName: async () => new Map(), recipientsForLessons: async () => [], notifyUsers: async () => undefined } as never));
   const notifications = new NotificationsService(api, { wants: () => false, emailConfigured: () => false } as unknown as NotificationDeliveryService);
   const versions = new ScheduleVersionsService(api, notifications);
   const drafts = new DraftService(api, new CalendarService(api), versions, realtime);
@@ -591,7 +591,7 @@ async function main(): Promise<void> {
       const a = await lessonOf(s, { dayOfWeek: 3, extra: { isLocked: true } });
       await owner.$executeRaw`INSERT INTO "TeachingRequirements" ("schoolId", "academicYearId", "subjectId", "studentGroupId", "teacherId", "lessonsPerWeek", "minutesPerLesson", recurrence, "updatedAt")
         VALUES (${s.schoolId}::uuid, ${s.yearId}::uuid, ${s.subjectId}::uuid, ${s.groupId}::uuid, ${s.teacherId}::uuid, 3, 60, 'ALL_WEEKS'::"LessonRecurrence", now())`;
-      const masters = new MasterLessonsService(api, realtime as never, { recipientsForLessons: async () => [], notifyUsers: async () => undefined } as never);
+      const masters = new MasterLessonsService(api, realtime as never, { childrenToName: async () => new Map(), recipientsForLessons: async () => [], notifyUsers: async () => undefined } as never);
       const tray = new BoardTrayService(api, masters);
       const config = { getOrThrow: () => ({ baseUrl: 'http://127.0.0.1:1', apiKey: 'x', timeoutMs: 1000 }) } as unknown as ConfigService;
       const http = { post: () => { throw new Error('the pre-flight wakes no engine'); } } as unknown as HttpService;
@@ -619,7 +619,7 @@ async function main(): Promise<void> {
 
     // (sk): a lesson GENERERA laid, unlocked, then changed from a week. (si) above is a locked lesson of the school's own; this is the machine's, whose whole copy the next run deletes.
     await check('(sk) a generated, unlocked lesson cut from a week (another teacher, room or time, to a week, a middle period, or nothing changed) stays one of the post\'s lessons: Generera deletes no part and is asked for no more', async () => {
-      const masters = new MasterLessonsService(api, realtime as never, { recipientsForLessons: async () => [], notifyUsers: async () => undefined } as never);
+      const masters = new MasterLessonsService(api, realtime as never, { childrenToName: async () => new Map(), recipientsForLessons: async () => [], notifyUsers: async () => undefined } as never);
       const config = { getOrThrow: () => ({ baseUrl: 'http://127.0.0.1:1', apiKey: 'x', timeoutMs: 1000 }) } as unknown as ConfigService;
       const http = { post: () => { throw new Error('the pre-flight wakes no engine'); } } as unknown as HttpService;
       const proxy = new OptimizationProxyService(api, http, config, masters) as unknown as { prepareSchedule: (tx: unknown, year: string, user: unknown) => Promise<{ ready: boolean; demand?: Array<{ lessonsPerWeek: number }> }> };
@@ -657,7 +657,7 @@ async function main(): Promise<void> {
       await owner.$executeRaw`INSERT INTO "TeachingRequirements" ("schoolId", "academicYearId", "subjectId", "studentGroupId", "teacherId", "lessonsPerWeek", "minutesPerLesson", recurrence, "updatedAt")
         VALUES (${s.schoolId}::uuid, ${s.yearId}::uuid, ${s.subjectId}::uuid, ${s.groupId}::uuid, ${s.teacherId}::uuid, 3, 60, 'ALL_WEEKS'::"LessonRecurrence", now())`;
       const a = await lessonOf(s, { dayOfWeek: 3, extra: { isGenerated: true } });
-      const masters = new MasterLessonsService(api, realtime as never, { recipientsForLessons: async () => [], notifyUsers: async () => undefined } as never);
+      const masters = new MasterLessonsService(api, realtime as never, { childrenToName: async () => new Map(), recipientsForLessons: async () => [], notifyUsers: async () => undefined } as never);
       const config = { getOrThrow: () => ({ baseUrl: 'http://127.0.0.1:1', apiKey: 'x', timeoutMs: 1000 }) } as unknown as ConfigService;
       const http = { post: () => { throw new Error('the pre-flight wakes no engine'); } } as unknown as HttpService;
       const proxy = new OptimizationProxyService(api, http, config, masters) as unknown as { prepareSchedule: (tx: unknown, year: string, user: unknown) => Promise<{ ready: boolean; demand?: Array<{ lessonsPerWeek: number }> }> };
@@ -682,7 +682,7 @@ async function main(): Promise<void> {
 
     // (sk3) and (sk4): Lås upp keeps what Generera counts only together (answeringTogether), whatever band the lessons have.
     const handOver = () => {
-      const masters = new MasterLessonsService(api, realtime as never, { recipientsForLessons: async () => [], notifyUsers: async () => undefined } as never);
+      const masters = new MasterLessonsService(api, realtime as never, { childrenToName: async () => new Map(), recipientsForLessons: async () => [], notifyUsers: async () => undefined } as never);
       const config = { getOrThrow: () => ({ baseUrl: 'http://127.0.0.1:1', apiKey: 'x', timeoutMs: 1000 }) } as unknown as ConfigService;
       const http = { post: () => { throw new Error('the pre-flight wakes no engine'); } } as unknown as HttpService;
       const proxy = new OptimizationProxyService(api, http, config, masters) as unknown as { prepareSchedule: (tx: unknown, year: string, user: unknown) => Promise<{ ready: boolean; demand?: Array<{ lessonsPerWeek: number }> }> };
@@ -852,7 +852,7 @@ async function main(): Promise<void> {
       await owner.$executeRaw`INSERT INTO "TeachingRequirements" ("schoolId", "academicYearId", "subjectId", "studentGroupId", "teacherId", "lessonsPerWeek", "minutesPerLesson", recurrence, "updatedAt")
         VALUES (${s.schoolId}::uuid, ${s.yearId}::uuid, ${s.subjectId}::uuid, ${s.groupId}::uuid, ${s.teacherId}::uuid, 1, 60, 'ALL_WEEKS'::"LessonRecurrence", now())`;
       const post = (await owner.teachingRequirement.findFirstOrThrow({ where: { schoolId: s.schoolId }, select: { id: true } })).id;
-      const masters = new MasterLessonsService(api, realtime as never, { recipientsForLessons: async () => [], notifyUsers: async () => undefined } as never);
+      const masters = new MasterLessonsService(api, realtime as never, { childrenToName: async () => new Map(), recipientsForLessons: async () => [], notifyUsers: async () => undefined } as never);
       const tray = new BoardTrayService(api, masters);
       const bricks = async () => (await tray.trayOfYear(s.yearId, undefined, s.admin)).bricks;
       assert.equal((await bricks()).length, 0, 'the lesson answers the post');

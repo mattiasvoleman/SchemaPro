@@ -946,7 +946,8 @@ export class ClassTeacherEngine {
       schoolId,
       userIds: [...recipients, ...lesson.teachers.map((row) => row.teacherId)],
       type: 'SCHEDULE_CHANGED',
-      meta: { subjectName: lesson.subject.name, startsAt: startsAt.toISOString() },
+      children: await this.notifications.childrenToName(tx, recipients),
+      meta: { subjectName: lesson.subject.name, startsAt: startsAt.toISOString(), fromStartsAt: lesson.startsAt.toISOString() },
     });
     const from = lesson.date.toISOString().slice(0, 10);
     after.push(this.lessonAndBoard(actor, lesson.id, () => this.realtime.notifyCoverBoardChanged(schoolId, from < targetDate ? from : targetDate, from < targetDate ? targetDate : from)));

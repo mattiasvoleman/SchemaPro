@@ -205,7 +205,8 @@ export class DayMoveService {
         schoolId,
         userIds: [...new Set([...recipients, ...row.teachers.map((teacher) => teacher.teacherId)])],
         type: 'SCHEDULE_CHANGED',
-        meta: { subjectName: row.subject.name, startsAt: span.startsAt.toISOString() },
+        children: await this.notifications.childrenToName(tx, recipients),
+        meta: { subjectName: row.subject.name, startsAt: span.startsAt.toISOString(), fromStartsAt: row.startsAt.toISOString() },
       });
       return { result: { id: row.id, status: row.status, note: row.note }, from: lesson.date };
     });

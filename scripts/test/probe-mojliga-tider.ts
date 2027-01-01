@@ -72,7 +72,7 @@ export async function mojligaTiderChecks(owner: Client, api: PrismaService, chec
   const wanted = Number(process.env['MOJLIGA_WORLDS'] ?? worlds.length);
 
   const realtime = { notifyMasterTimetableChanged: () => undefined };
-  const notifications = { recipientsForLessons: async () => [], notifyUsers: async () => undefined };
+  const notifications = { childrenToName: async () => new Map(), recipientsForLessons: async () => [], notifyUsers: async () => undefined };
   const masters = new MasterLessonsService(api, realtime as never, notifications as never);
   const possible = new PossibleTimesService(api, masters);
   const fitting = new WhatFitsService(api, possible);

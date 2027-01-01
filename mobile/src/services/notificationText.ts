@@ -19,8 +19,20 @@ import type { NotificationRow } from '../types';
  * one reminder) in acks.notice. The three of Ledighetspolicy (a request for a
  * guardian's consent to a leave request, its one reminder, and the end of a
  * request a guardian did not consent to) in notifications.text.leaveConsent*.
+ *
+ * A guardian with more than one child is told first which of them a notice is
+ * about (meta.children, written on that guardian's own row, each name as the
+ * guardian's pages say it): "Ada och Bo: …", as the web's bell does.
  */
 export function notificationText(entry: NotificationRow, t: Translate, locale: Locale): string {
+  const children = entry.meta?.['children'];
+  const names = Array.isArray(children) ? (children as Array<{ name: string }>).map((child) => child.name) : [];
+  const text = sentence(entry, t, locale);
+  const last = names.pop();
+  return last ? `${names.length ? t('notifications.text.namesAnd', { first: names.join(', '), last }) : last}: ${text}` : text;
+}
+
+function sentence(entry: NotificationRow, t: Translate, locale: Locale): string {
   const meta = entry.meta ?? {};
   const str = (key: string): string => {
     const value = meta[key];
@@ -110,7 +122,8 @@ export function notificationText(entry: NotificationRow, t: Translate, locale: L
     case 'LESSON_PUPIL_MOVED':
       // Elevens lektion för dagen: the two subjects and the time, never who moved the pupil and never the
       // pupil: a teacher finds them in the register, a guardian is told of their own child.
-      return t(meta['undone'] === true ? 'notifications.text.lessonPupilMovedUndone' : 'notifications.text.lessonPupilMoved', {
+      // With the child named before it, the sentence does not say "a pupil" again.
+      return t(meta['undone'] === true ? 'notifications.text.lessonPupilMovedUndone' : meta['children'] ? 'notifications.text.lessonMoved' : 'notifications.text.lessonPupilMoved', {
         from: str('fromSubjectName'),
         to: str('toSubjectName'),
         when: when('startsAt'),
@@ -146,8 +159,15 @@ export function notificationText(entry: NotificationRow, t: Translate, locale: L
     }
     case 'LESSON_ROOM_CHANGED':
       return t('notifications.text.lessonRoomChanged', { subject: str('subjectName'), when: when('startsAt') });
-    case 'SCHEDULE_CHANGED':
-      return t('notifications.text.scheduleChanged', { subject: str('subjectName') });
+    case 'SCHEDULE_CHANGED': {
+      const subject = str('subjectName');
+      // With a time it is one lesson that was moved for the day, said with both times and never as the weekly
+      // schedule. An older notice has no time it was moved from; where the two are the same, its length or room changed.
+      if (!meta['startsAt']) return t('notifications.text.scheduleChanged', { subject });
+      if (!meta['fromStartsAt']) return t('notifications.text.lessonMovedTo', { subject, to: when('startsAt') });
+      if (meta['fromStartsAt'] === meta['startsAt']) return t('notifications.text.lessonChanged', { subject, when: when('startsAt') });
+      return t('notifications.text.lessonMovedFrom', { subject, from: when('fromStartsAt'), to: when('startsAt') });
+    }
     case 'ROOM_BOOKING_DECIDED':
       return t(
         str('status') === 'APPROVED' ? 'notifications.text.roomBookingApproved' : 'notifications.text.roomBookingRejected',

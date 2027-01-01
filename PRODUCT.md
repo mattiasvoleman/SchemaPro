@@ -156,7 +156,7 @@ Added since 2026-10-11:
 - `src/requirement-placements`: Förlagda poster: the administrator places a timplanspost's lessons, or a parallel block's, at fixed times before Generera, judged by the board's own clash rule. [A 4.2]
 - `src/supervision`: Rastvaktsschema: rastvaktsområden and the passes of the year laid over the raster, showing breaks nobody watches and each teacher's passes. Administrator writes; teachers read. [A 4.6]
 - `src/analysis`: Analys och planering: nyckeltal per teacher and school, cost basis per pupil and löneunderlag with konton; every administrator reads figures, payroll needs HR-läs. [A 6.21]
-- `src/year-rollover`: Rulla vidare: carries a läsår, its tjänster and uppdrag into the next, then Aktivera moves the pupils on. Administrator, each June. [A 8, 8.1-8.3]
+- `src/year-rollover`: Rulla vidare: carries a läsår, its tjänster and uppdrag into the next, then Aktivera moves the pupils on; next year's newcomers can be placed in their classes before that, and are shown their class and first day. Administrator, each June. [A 8, 8.1-8.3]
 
 *Scheduling and the board*
 - `src/optimization`: Generera: runs the engine for the grundschema as a queue entry, Kontrollera veckan, room and staffing proposals, Schemaförslag and the school's optimization profile. Administrator. [A 5.1, 5.2, 5.4, 5.9, 4.3]

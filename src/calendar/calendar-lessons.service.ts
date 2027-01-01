@@ -1225,6 +1225,7 @@ export class CalendarLessonsService {
       schoolId: lesson.schoolId,
       userIds: recipients,
       type: options.type,
+      children: await this.notifications.childrenToName(tx, recipients),
       meta: {
         subjectName: lesson.subject.name,
         startsAt: lesson.startsAt.toISOString(),

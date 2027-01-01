@@ -80,7 +80,7 @@ async function main(): Promise<void> {
   const api = new PrismaService();
   await api.onModuleInit();
   const realtime = { notifyMasterTimetableChanged: () => undefined } as never;
-  const notifications = { recipientsForLessons: async () => [], recipientsPerLesson: async (_tx: unknown, scopes: readonly unknown[]) => scopes.map(() => []), notifyUsers: async () => 0, deliverCommitted: async () => undefined } as never;
+  const notifications = { childrenToName: async () => new Map(), recipientsForLessons: async () => [], recipientsPerLesson: async (_tx: unknown, scopes: readonly unknown[]) => scopes.map(() => []), notifyUsers: async () => 0, deliverCommitted: async () => undefined } as never;
   const masters = new MasterLessonsService(api, realtime, notifications);
   const tray = new BoardTrayService(api, masters);
   const versions = new ScheduleVersionsService(api, notifications as never);
