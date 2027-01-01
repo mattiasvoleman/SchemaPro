@@ -107,7 +107,7 @@ export function LeaveRequestList({
         if (isUnanswered(answerFailure)) {
           // No answer is no refusal: the gateway may have recorded it before the answer was lost, so the list says which.
           const rows = await withinTime(() => reload()).catch(() => undefined);
-          const said = unansweredConsent(rows?.find((row) => row.id === leave.id), consent, answerFailure instanceof ApiError, t);
+          const said = unansweredConsent(rows?.find((row) => row.id === leave.id), consent, answerFailure, t);
           if (alive.current && !said.recorded) setAnswerNotes((current) => ({ ...current, [leave.id]: said.text }));
           announce(said.text);
         } else {

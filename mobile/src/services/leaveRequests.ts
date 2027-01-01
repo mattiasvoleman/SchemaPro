@@ -324,9 +324,9 @@ export function consentErrorText(error: unknown, t: Translate): ConsentFailure {
 /**
  * What to say where no answer came to a consent: the network can drop after the gateway has recorded it, so the list is read
  * first and `row` is what it says now of the request; undefined where the list could not be read or no longer has it.
- * `recorded` where the answer that was sent is there. `serverError`: something answered, with a 5xx.
+ * `recorded` where the answer that was sent is there.
  */
-export function unansweredConsent(row: LeaveRequestRow | undefined, consent: boolean, serverError: boolean, t: Translate): { readonly text: string; readonly recorded: boolean } {
+export function unansweredConsent(row: LeaveRequestRow | undefined, consent: boolean, failure: unknown, t: Translate): { readonly text: string; readonly recorded: boolean } {
   const mine = row?.consent?.mine;
   if (mine === (consent ? 'GIVEN' : 'REFUSED')) return { text: t(consent ? 'leave.consent.announceGiven' : 'leave.consent.announceRefused'), recorded: true };
   const not = (text: string) => ({ text, recorded: false });
@@ -334,8 +334,10 @@ export function unansweredConsent(row: LeaveRequestRow | undefined, consent: boo
   if (mine === 'GIVEN' || mine === 'REFUSED') return not(t('leave.consent.errorAnswered'));
   if (mine === 'ENDED') return not(t('leave.consent.errorCustodyEnded'));
   if (row.status !== 'PENDING') return not(t('leave.consent.errorEnded'));
+  // The gateway may still be at work: the question standing in the list settles nothing, and nobody is asked to answer again.
+  if (mayStillArrive(failure)) return not(t('leave.consent.noAnswer'));
   // Still asked after a 5xx: the connection is not what failed.
-  return not(t(serverError ? 'leave.consent.errorFailed' : 'leave.consent.errorOffline'));
+  return not(t(failure instanceof ApiError ? 'leave.consent.errorFailed' : 'leave.consent.errorOffline'));
 }
 
 /** Who decided, as the list says it: the mentor, rektor, or nothing (still waiting, or decided before roles were recorded). */

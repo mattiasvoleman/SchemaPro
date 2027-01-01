@@ -1282,9 +1282,12 @@ describe('a consent that got no answer', () => {
 
   it.each([
     ['nothing at all', lost, sv('leave.consent.errorOffline')],
-    ['none in time', new Error('No answer in time.'), sv('leave.consent.errorOffline')],
-    ['a 502 from a server on the way', new ApiError(502, 'HTTP 502'), sv('leave.consent.errorFailed')],
-  ])('says it did not arrive where the question still stands after %s, and leaves the buttons', async (_what, failure, said) => {
+    ['a 500', new ApiError(500, 'HTTP 500'), sv('leave.consent.errorFailed')],
+    // The gateway may still be at work on these three: the guardian is told to look, not to answer again.
+    ['none in time', new Error('No answer in time.'), sv('leave.consent.noAnswer')],
+    ['a 502 from a server on the way', new ApiError(502, 'HTTP 502'), sv('leave.consent.noAnswer')],
+    ['a 504 from a server on the way', new ApiError(504, 'HTTP 504'), sv('leave.consent.noAnswer')],
+  ])('says so where the question still stands after %s, and leaves the buttons', async (_what, failure, said) => {
     await answerAfter([asked], failure);
     expect(hasText(tree!, said)).toBe(true);
     expect(buttonsLabelled(tree!, AGREE)[0]!.props.disabled).toBeFalsy();
