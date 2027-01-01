@@ -6,6 +6,7 @@ import {
   filingErrorText,
   isUnanswered,
   listedAsSent,
+  mayStillArrive,
   requestLeave,
   type LeaveRequestFiled,
 } from '../../services/leaveRequests';
@@ -122,7 +123,7 @@ export function LeaveRequestForm({
         // The answer is what was lost, perhaps, and not the request: a second tap would then file it twice.
         const rows = await readAgain();
         if (rows === undefined) refuse(t('leave.filing.noAnswer'));
-        else if (!listedAsSent(rows, sent)) refuse(t('leave.filing.notListed'));
+        else if (!listedAsSent(rows, sent)) refuse(t(mayStillArrive(submitFailure) ? 'leave.filing.noAnswer' : 'leave.filing.notListed'));
         else {
           empty();
           Alert.alert(t('leave.alertTitle'), t('leave.filing.arrived'));

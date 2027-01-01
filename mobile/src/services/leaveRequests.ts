@@ -1,5 +1,5 @@
 import { ApiError, apiRequest } from './api';
-import { withinTime } from './answerLimit';
+import { NO_ANSWER_IN_TIME, withinTime } from './answerLimit';
 import { isNetworkError } from './coverRequests';
 import type { Translate } from '../i18n';
 import type { LeaveContactMode, LeavePolicy, LeaveRequestRow, LeaveRequestStatus, LeaveShortNotice } from '../types';
@@ -108,6 +108,15 @@ export function requestLeave(input: LeaveRequestInput): Promise<LeaveRequestFile
  */
 export function isUnanswered(error: unknown): boolean {
   return !(error instanceof ApiError) || error.status >= 500;
+}
+
+/**
+ * The gateway may still be at work: the app gave up waiting for it, or a server on the way did. A list without the
+ * request settles nothing then, so the person is not told that it is not there and to try again.
+ */
+export function mayStillArrive(error: unknown): boolean {
+  if (error instanceof ApiError) return error.status === 502 || error.status === 504;
+  return error instanceof Error && error.message === NO_ANSWER_IN_TIME;
 }
 
 /** Whether the list holds a waiting request like the one that was sent: the same pupil, days and reason. */

@@ -604,11 +604,19 @@ describe('a filing that got no answer', () => {
     expect(requestLeave).toHaveBeenCalledTimes(1);
   });
 
-  it.each(unanswered)('says the list does not have it after %s, and keeps what was written', async (_what, failure) => {
+  it.each([unanswered[0]!, unanswered[2]!])('says the list does not have it after %s, and keeps what was written', async (_what, failure) => {
     await fileAfter([], failure);
     expect(hasText(tree!, NOT_LISTED)).toBe(true);
     expect(fieldOf(tree!, REASON).props.value).toBe('  Familjeresa ');
     expect(Alert.alert).not.toHaveBeenCalled();
+  });
+
+  // The gateway may still be at work on these two, so a list without the request is not taken to settle it.
+  it.each([unanswered[1]!, unanswered[3]!])('does not ask for another try after %s where the list does not have it yet', async (_what, failure) => {
+    await fileAfter([], failure);
+    expect(hasText(tree!, NO_ANSWER)).toBe(true);
+    expect(hasText(tree!, NOT_LISTED)).toBe(false);
+    expect(fieldOf(tree!, REASON).props.value).toBe('  Familjeresa ');
   });
 
   it.each([
