@@ -443,7 +443,9 @@
       "VERSION_NAME_INVALID": "Versionen behöver ett namn som syns och som inte har några styrtecken.",
       "VERSION_SNAPSHOT_INVALID": "Versionen går inte att läsa: innehållet är skadat. Välj en annan version.",
       "WORK_RULES_TEACHERS_ONLY": "En arbetstid hör till en lärare. Elever och vårdnadshavare undervisar inte.",
-      "WORK_RULE_DAY_IS_PLANNED": "Dagstaket och den önskade lediga dagen sätts av en administratör som planerar."
+      "WORK_RULE_DAY_IS_PLANNED": "Dagstaket och den önskade lediga dagen sätts av en administratör som planerar.",
+      "STUDENT_CLASS_YEAR_NOT_OPEN": "Eleven kan bara läggas i en klass i det aktiva läsåret eller i det som följer närmast.",
+      "STUDENT_HAS_CLASS_THIS_YEAR": "Eleven går i en klass i år och flyttas till nästa års klass vid läsårsskiftet."
     },
     "problemNetwork": "Servern gick inte att nå. Kontrollera anslutningen och försök igen.",
     "problemSignedOut": "Din inloggning har gått ut. Logga in igen.",
@@ -1547,7 +1549,8 @@
     "detailsFailed": "Några uppgifter om personerna kunde inte hämtas",
     "detailsFailedHint": "Klass, grupper, tjänst eller arbetstid kan visas som — eller saknas, fast de finns. Inget har ändrats; ladda om sidan för att försöka igen.",
     "guardiansLoadFailed": "Elevens vårdnadshavare kunde inte hämtas",
-    "guardiansLoadFailedHint": "Ingen koppling har ändrats. Stäng och öppna igen för att försöka på nytt."
+    "guardiansLoadFailedHint": "Ingen koppling har ändrats. Stäng och öppna igen för att försöka på nytt.",
+    "nextYearClass": "Eleven börjar i {year}. Den som redan har konto, till exempel en vårdnadshavare med ett syskon på skolan, ser klassen direkt; andra när de bjuds in."
   },
   "requirements": {
     "title": "Timplansposter",
@@ -10919,7 +10922,8 @@
       "status": "Status",
       "active": "Aktiv",
       "inactive": "Inaktiv",
-      "statusHint": "En inaktiv elev finns kvar med sin historik."
+      "statusHint": "En inaktiv elev finns kvar med sin historik.",
+      "classHintNextYear": "Eleverna börjar i {year}, och konton som redan finns ser klassen direkt, andra när de bjuds in. En elev som går i en klass i år flyttas först vid läsårsskiftet."
     },
     "studentConsequences": {
       "memberships": "{count, plural, one {# medlemskap} other {# medlemskap}} i undervisningsgrupper",

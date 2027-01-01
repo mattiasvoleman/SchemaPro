@@ -443,7 +443,9 @@
       "VERSION_NAME_INVALID": "A version needs a name that can be seen and has no control characters.",
       "VERSION_SNAPSHOT_INVALID": "The version cannot be read: its content is damaged. Choose another version.",
       "WORK_RULES_TEACHERS_ONLY": "Working time belongs to a teacher. Pupils and guardians do not teach.",
-      "WORK_RULE_DAY_IS_PLANNED": "The daily cap and the wished-for free day are set by an administrator who plans."
+      "WORK_RULE_DAY_IS_PLANNED": "The daily cap and the wished-for free day are set by an administrator who plans.",
+      "STUDENT_CLASS_YEAR_NOT_OPEN": "A pupil can only be placed in a class of the active school year or of the one that follows it.",
+      "STUDENT_HAS_CLASS_THIS_YEAR": "The pupil is in a class this year and moves to next year’s class at the year change."
     },
     "problemNetwork": "The server could not be reached. Check your connection and try again.",
     "problemSignedOut": "Your session has expired. Sign in again.",
@@ -1547,7 +1549,8 @@
     "detailsFailed": "Some details about the people could not be loaded",
     "detailsFailedHint": "Class, groups, post or working time may show as — or be missing although they exist. Nothing has changed; reload the page to try again.",
     "guardiansLoadFailed": "The pupil's guardians could not be loaded",
-    "guardiansLoadFailedHint": "No link has changed. Close and open it again to retry."
+    "guardiansLoadFailedHint": "No link has changed. Close and open it again to retry.",
+    "nextYearClass": "The pupil starts in {year}. Someone who already has an account, such as a guardian with a sibling at the school, sees the class at once; others when they are invited."
   },
   "requirements": {
     "title": "Curriculum entries",
@@ -10919,7 +10922,8 @@
       "status": "Status",
       "active": "Active",
       "inactive": "Inactive",
-      "statusHint": "An inactive student is kept with their history."
+      "statusHint": "An inactive student is kept with their history.",
+      "classHintNextYear": "The pupils start in {year}, and existing accounts see the class at once, others when they are invited. A pupil in a class this year is moved only at the year change."
     },
     "studentConsequences": {
       "memberships": "{count, plural, one {# membership} other {# memberships}} in teaching groups",

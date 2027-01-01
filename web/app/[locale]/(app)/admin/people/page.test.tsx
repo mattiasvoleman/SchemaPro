@@ -109,6 +109,8 @@ const state = vi.hoisted(() => ({
   noTeachers: false,
   administratorsFailed: false,
   roleChanges: [] as unknown[],
+  /** Whether next year is rolled: its classes beside this year's, and both years dated. */
+  nextYear: false,
   /** Whether the school has an active guardian, who is what makes the guardians export available. */
   withGuardian: false,
   /** Whether the school also has a pupil and a guardian with no address (Personer utan e-postadress). */
@@ -179,12 +181,12 @@ vi.mock("@/lib/queries", () => ({
       isLoading: false,
     };
   },
-  useGroups: () => ({ data: groups }),
+  useGroups: () => ({ data: state.nextYear ? [...groups, { id: "g-27-7a", academicYearId: "year-2", name: "7A", kind: "CLASS", gradeLevel: 7 }] : groups }),
   useGroupMemberships: () => ({ data: memberships }),
   useAcademicYears: () => ({
     data: [
-      { id: "year-1", name: "2026/2027", isActive: true },
-      { id: "year-2", name: "2027/2028", isActive: false },
+      { id: "year-1", name: "2026/2027", isActive: true, startDate: "2026-08-17", predecessorId: null },
+      { id: "year-2", name: "2027/2028", isActive: false, startDate: "2027-08-16", predecessorId: "year-1" },
     ],
   }),
   useRequirements: () => ({ data: requirements }),
@@ -326,6 +328,7 @@ describe("People page", () => {
     state.noTeachers = false;
     state.roleChanges = [];
     state.withGuardian = false;
+    state.nextYear = false;
     state.withoutAddress = false;
     state.channel = undefined;
     state.marks = [];
@@ -2176,6 +2179,28 @@ describe("People page", () => {
  * (`import type` and `export type` are erased and do not count, `import()`
  * is the lazy edge and is not followed) must be neither of the two.
  */
+describe("a pupil placed in the following year", () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    state.nextYear = true;
+    createPerson.mockResolvedValue({ id: "s-new" });
+  });
+  afterEach(() => {
+    state.nextYear = false;
+  });
+
+  it("offers that year's classes to a new pupil and says when they start and who sees it", async () => {
+    const user = userEvent.setup();
+    render(<PeoplePage />);
+    await user.click(screen.getByRole("button", { name: "addPerson" }));
+    const dialog = await screen.findByRole("dialog");
+    expect(within(dialog).queryByText("nextYearClass(2027/2028)")).toBeNull();
+    await user.click(within(dialog).getByRole("combobox", { name: /^class/ }));
+    await user.click(await screen.findByRole("option", { name: "7A (2027/2028)" }));
+    expect(within(dialog).getByText("nextYearClass(2027/2028)")).toBeInTheDocument();
+  });
+});
+
 describe("Massval: ticking pupils and acting on them", () => {
   beforeEach(() => {
     vi.clearAllMocks();

@@ -6,7 +6,7 @@ import { toast } from "sonner";
 import { BulkDeleteDialog, BulkEditDialog, BulkSelectField, type DeleteLines } from "@/components/bulk/bulk-dialogs";
 import { useBulkActions, type BulkResult, type BulkUpdateBody, type StudentRemovalConsequences } from "@/lib/bulk-api";
 import type { AcademicYear, Person, StudentGroup } from "@/lib/types";
-import { homeClassOptions } from "@/lib/year-scope";
+import { homeClassOptions, nextYearOf } from "@/lib/year-scope";
 
 /*
  * Massåtgärder on Personer, for pupils: the shared dialogs
@@ -174,6 +174,8 @@ function StudentsEditDialog({
   // The active year's classes, as the person form offers them, and the class
   // every ticked pupil is in now when it is another year's: shown as it is.
   const classes = homeClassOptions(groups, years, activeYearId, sharedClass === NONE ? null : sharedClass);
+  const followingYear = nextYearOf(years, activeYearId);
+  const chosenNextYear = groups.find((group) => group.id === studentGroup)?.academicYearId === followingYear?.id ? followingYear : undefined;
   const changes: StudentChanges | null =
     studentGroup === null && status === null
       ? null
@@ -198,7 +200,7 @@ function StudentsEditDialog({
       <BulkSelectField
         id="bulk-student-class"
         label={t("studentFields.class")}
-        hint={t("studentFields.classHint")}
+        hint={chosenNextYear ? t("studentFields.classHintNextYear", { year: chosenNextYear.name }) : t("studentFields.classHint")}
         options={[
           { value: NONE, label: t("studentFields.classNone") },
           ...classes.map((option) => ({ value: option.id, label: option.label })),
