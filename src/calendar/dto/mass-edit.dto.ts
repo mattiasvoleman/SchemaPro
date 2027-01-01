@@ -85,7 +85,7 @@ export type MassEditCapKind = keyof typeof MASS_EDIT_CAPS;
  * counts at each cap: a move of 12 is 546, the undo of 14 set aside 574, the undo of 7 from a week 575.
  *
  * A write that tells the lessons' teachers (teacher-notices.ts) sends two statements for it however many lessons it changes, one read and one insert of their notices, and with them the dearest such
- * write is 580 of 585 (teacher, time and room on 11 lessons with pupils named on them).
+ * write is 578 of 585 (a new teacher from a week on 7 lessons with pupils named on them).
  */
 export const MASS_EDIT_MIXED_CAP = 11;
 /**
