@@ -684,7 +684,7 @@
     "passwordNotRedeemed": "The sign-in service did not answer, so the password was not saved. Try again in a moment.",
     "passwordNotReached": "The sign-in service did not answer, so we do not know whether the password was saved. Try again in a moment.",
     "passwordConfirm": "This password is for {email}. Press Update password once more to change it.",
-    "passwordConfirmOther": "This password is for {email}, but {other} is signed in in this browser. Pressing Update password once more changes the password of {email}, and you are signed in as that account instead.",
+    "passwordConfirmOther": "This password is for {email}, but {other} is signed in in this browser. Pressing Update password once more changes the password of {email}, and signs you in with that address instead.",
     "passwordConfirmUnnamed": "This password is for {email}, but another account is signed in in this browser. Pressing Update password once more changes the password of {email}, and signs you in with that address instead.",
     "passwordWeak": "That password is too easy to guess. Choose a longer or less common one.",
     "passwordCharacters": "The password is missing a required kind of character. Mix lower-case and upper-case letters, digits and symbols.",
