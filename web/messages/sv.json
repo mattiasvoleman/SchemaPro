@@ -9862,7 +9862,10 @@
   "pupilAbsence": {
     "deleteNamed": "Ta bort anmälan, {date}",
     "deleteTitle": "Ta bort anmälan, {date}?",
-    "deleteBody": "Skolan och dina lärare ser inte längre anmälan. Är du ändå borta den dagen behöver du anmäla igen."
+    "deleteBody": "Skolan och dina lärare ser inte längre anmälan. Är du ändå borta den dagen behöver du anmäla igen.",
+    "loadFailed": "Frånvaroanmälan kunde inte hämtas",
+    "leaveLoadFailed": "Ledighetsansökan kunde inte hämtas",
+    "loadFailedHint": "Ladda om sidan om en stund."
   },
   "pupilLeave": {
     "body": "Rektor beslutar, eller din mentor när rektor har delegerat beslut om kortare ledighet. Du är myndig och ansöker själv: dina vårdnadshavare tillfrågas inte och ser inte din ledighet.",
