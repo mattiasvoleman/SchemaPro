@@ -9,7 +9,7 @@ import { SCHOOL_PHONE, SchoolContactDto } from './dto/school-contact.dto';
 import { SchoolContactService } from './school-contact.service';
 
 const SCHOOL = '11111111-1111-4111-8111-111111111111';
-const user = { id: '22222222-2222-4222-8222-222222222222', schoolId: SCHOOL, role: Role.SCHOOL_ADMIN } as AuthenticatedUser;
+const user: AuthenticatedUser = { authId: '33333333-3333-4333-8333-333333333333', userId: '22222222-2222-4222-8222-222222222222', schoolId: SCHOOL, role: Role.SCHOOL_ADMIN, channel: 'WEB' };
 
 const read = async (body: unknown) => {
   const dto = plainToInstance(SchoolContactDto, body);
