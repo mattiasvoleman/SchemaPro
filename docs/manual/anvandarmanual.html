@@ -288,7 +288,7 @@
       </tr>
       <tr>
         <td class="k">Elev</td>
-        <td>Sitt eget schema och sin egen närvaro. Från den dag eleven är myndig ansöker eleven också om sin egen ledighet (3.5).</td>
+        <td>Sitt eget schema och sin egen närvaro. Från den dag eleven är myndig anmäler eleven också sin egen frånvaro och ansöker om sin egen ledighet (3.5).</td>
         <td>Endast sig själv</td>
       </tr>
     </tbody>
@@ -1653,11 +1653,11 @@
     femton år framåt från i dag: det är dagen eleven fyller 18, inte födelsedagen, och en dag utanför gränserna
     nekas med ett svar som nämner de två gränserna. En dag som redan står där, till exempel synkens, prövas inte
     när den lämnas som den är.
-    Från den dagen ansöker eleven på <span class="path">Mitt schema</span> (6.7), och ingen vårdnadshavare tillfrågas om
-    samtycke. Hämtar skolan från elevregistret sätter synken dagen ur födelsedatumet; en dag du satt för hand står kvar,
+    Från den dagen anmäler eleven sin frånvaro och ansöker om ledighet på <span class="path">Mitt schema</span> (6.7), och
+    ingen vårdnadshavare tillfrågas om samtycke. Hämtar skolan från elevregistret sätter synken dagen ur födelsedatumet; en dag du satt för hand står kvar,
     men en dag du tagit bort sätter synken igen (7.2). Töm fältet <span class="ui">Myndig från</span> för att låta synken
     sätta registrets dag igen. Det går också när den dagen ligger längre bak än fem år (en elev över 23, i praktiken
-    vuxenutbildning), som du inte kan skriva in för hand. En elev utan datum kan inte ansöka själv. Tar du bort datumet, eller byter personen roll, upphör rätten;
+    vuxenutbildning), som du inte kan skriva in för hand. En elev utan datum kan varken anmäla frånvaro eller ansöka själv. Tar du bort datumet, eller byter personen roll, upphör rätten;
     en ansökan som redan väntar ändras inte. Vem som satte, ändrade eller tog bort datumet och när står i
     <span class="ui">Rollhistorik</span>.
   </p>
@@ -11936,8 +11936,8 @@
     Läraren registrerar närvaro under <span class="path">Närvaro</span>, som
     visar dagens lektioner. I lektionsvyn markeras varje elev, med möjlighet att
     markera alla närvarande och därefter justera undantagen — det är oftast
-    snabbast. Elever som anmälts frånvarande av vårdnadshavare visas redan
-    markerade. Vårdnadshavare ser markeringarna för sina omyndiga barn bara om
+    snabbast. Elever som anmälts frånvarande, av en vårdnadshavare eller
+    av en myndig elev själv, visas redan markerade. Vårdnadshavare ser markeringarna för sina omyndiga barn bara om
     skolan har slagit på det (6.13).
   </p>
 
@@ -11953,6 +11953,12 @@
     frånvaron automatiskt för elevens skoldagar. Helger, lov och studiedagar
     får ingen frånvaro, och inte heller lov och studiedagar som bara gäller
     elevens årskurs.
+  </p>
+  <p>
+    En myndig elev (3.5) anmäler sin egen frånvaro under <span class="ui">Anmäl frånvaro</span> på
+    <span class="path">Mitt schema</span> på webben, på samma villkor som en vårdnadshavare: en hel dag eller en del av
+    den, eller högst fem skoldagar, från och med i dag. Eleven ser där alla anmälningar om sig själv, också en
+    vårdnadshavares, och kan ta bort dem hen själv har skickat, från och med i dag. Appen har inte formuläret för elever.
   </p>
   <p>
     En myndig elev (3.5) ansöker själv, under <span class="ui">Ansök om ledighet</span> på
