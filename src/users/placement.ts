@@ -58,6 +58,24 @@ export function startedBy(day: Date): Prisma.UserWhereInput {
   return { OR: [{ studentGroupId: null }, { studentGroup: { academicYear: { OR: [{ isActive: true }, { startDate: { lte: day } }] } } }] };
 }
 
+/** What to select of a pupil's class for `classLabel`. */
+export const CLASS_WITH_YEAR = { name: true, academicYear: { select: { name: true, isActive: true, startDate: true } } } as const;
+
+interface ClassWithYear {
+  name: string;
+  academicYear?: { name: string; isActive: boolean; startDate: Date } | null;
+}
+
+/**
+ * A pupil's class as a list of the whole school says it: with its läsår while the pupil has not started in it
+ * ("7A (2027/28)"), so that next year's 7A is not taken for this year's.
+ */
+export function classLabel(group: ClassWithYear | null | undefined, day: Date): string | null {
+  if (!group) return null;
+  const year = group.academicYear;
+  return year && !year.isActive && year.startDate.getTime() > day.getTime() ? `${group.name} (${year.name})` : group.name;
+}
+
 /** The refusal of a class in this läsår for any pupil, or null. */
 export function yearRefusal(years: PlacementYears, targetYearId: string): BadRequestException | null {
   if (years.activeId === null || targetYearId === years.activeId || targetYearId === years.nextId) return null;

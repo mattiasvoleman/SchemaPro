@@ -36,7 +36,7 @@ import {
   type PupilView,
 } from './crisis-views';
 import type { AlarmListQueryDto, EndAlarmDto, MarkDto, StartAlarmDto, UpdateCrisisSettingsDto } from './dto/crisis.dto';
-import { startedBy } from '../users/placement';
+import { CLASS_WITH_YEAR, classLabel, startedBy } from '../users/placement';
 
 export const CRISIS_ALARM_OPEN = 'CRISIS_ALARM_OPEN';
 export const CRISIS_ALARM_NOT_FOUND = 'CRISIS_ALARM_NOT_FOUND';
@@ -820,12 +820,12 @@ export class CrisisService {
             ],
           })),
         },
-        select: { id: true, firstName: true, lastName: true, studentGroup: { select: { name: true } } },
+        select: { id: true, firstName: true, lastName: true, studentGroup: { select: CLASS_WITH_YEAR } },
         orderBy: [{ lastName: 'asc' }, { firstName: 'asc' }, { id: 'asc' }],
         take: 25,
       });
       await recordRead(tx, 'PEOPLE', rows.map((row) => row.id), user.channel);
-      return rows.map((row) => ({ studentId: row.id, firstName: row.firstName, lastName: row.lastName, className: row.studentGroup?.name ?? null }));
+      return rows.map((row) => ({ studentId: row.id, firstName: row.firstName, lastName: row.lastName, className: classLabel(row.studentGroup, new Date()) }));
     });
   }
 

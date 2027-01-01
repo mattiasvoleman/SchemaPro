@@ -2199,6 +2199,17 @@ describe("a pupil placed in the following year", () => {
     await user.click(await screen.findByRole("option", { name: "7A (2027/2028)" }));
     expect(within(dialog).getByText("nextYearClass(2027/2028)")).toBeInTheDocument();
   });
+
+  it("says the year beside a class the pupil has not started in, and not beside this year's", () => {
+    people.push(person("st-27", "Nora", "Ny", "STUDENT", "g-27-7a"));
+    try {
+      render(<PeoplePage />);
+      expect(within(screen.getByRole("row", { name: /Nora Ny/ })).getByText("7A (2027/2028)")).toBeInTheDocument();
+      expect(within(screen.getByRole("row", { name: /Alma Berg/ })).getByText("7A")).toBeInTheDocument();
+    } finally {
+      people.pop();
+    }
+  });
 });
 
 describe("Massval: ticking pupils and acting on them", () => {

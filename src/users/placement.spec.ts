@@ -1,7 +1,7 @@
 import { UserRole } from '@prisma/client';
 import { createPrismaMock, createTxMock, testUser, type PrismaMock, type TxMock } from '../../test/utils/prisma-mock';
 import type { PrismaService } from '../database/prisma.service';
-import { moveRefusal, placementYearsOf, yearRefusal, STUDENT_CLASS_YEAR_NOT_OPEN, STUDENT_HAS_CLASS_THIS_YEAR } from './placement';
+import { STUDENT_CLASS_YEAR_NOT_OPEN, STUDENT_HAS_CLASS_THIS_YEAR, classLabel, moveRefusal, placementYearsOf, yearRefusal } from './placement';
 import type { SupabaseAdminService } from './supabase-admin.service';
 import { UsersService } from './users.service';
 
@@ -183,3 +183,18 @@ describe('the läsår rule at the doors of UsersService', () => {
     expect(tx.user.updateMany).not.toHaveBeenCalled();
   });
 });
+
+describe('a class as a list of the whole school says it', () => {
+  const day = new Date('2027-01-01T00:00:00.000Z');
+  const of = (isActive: boolean, startDate: string) => ({ name: '7A', academicYear: { name: '2027/28', isActive, startDate: new Date(`${startDate}T00:00:00.000Z`) } });
+
+  it('names the läsår only while the pupil has not started in the class', () => {
+    expect(classLabel(of(false, '2027-08-16'), day)).toBe('7A (2027/28)');
+    expect(classLabel(of(true, '2026-08-17'), day)).toBe('7A');
+    // A past year's class, kept by somebody who left, stands as it did.
+    expect(classLabel(of(false, '2025-08-18'), day)).toBe('7A');
+    expect(classLabel({ name: '7A' }, day)).toBe('7A');
+    expect(classLabel(null, day)).toBeNull();
+  });
+});
+

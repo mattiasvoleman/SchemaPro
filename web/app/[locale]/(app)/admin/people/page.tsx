@@ -148,7 +148,7 @@ import { Button } from "@/components/ui/button";
 import { DateField } from "@/components/ui/date-field";
 import { Input } from "@/components/ui/input";
 import { filterByQuery } from "@/lib/search";
-import { homeClassOptions, laterYearIds, nextYearOf } from "@/lib/year-scope";
+import { groupLabel, homeClassOptions, laterYearIds, nextYearOf } from "@/lib/year-scope";
 import {
   taughtGroupsOf,
   teachingGroupsOf,
@@ -654,8 +654,12 @@ export default function PeoplePage() {
           return null;
         });
 
-  const groupName = (id: string | null) =>
-    id ? (groups?.find((group) => group.id === id)?.name ?? "—") : "—";
+  // A class of a later läsår is said with its year: next year's 7A is not this year's.
+  const groupName = (id: string | null) => {
+    const group = id ? groups?.find((candidate) => candidate.id === id) : undefined;
+    if (!group) return "—";
+    return laterYearIds(years, activeYearId).has(group.academicYearId) ? groupLabel(group, years, activeYearId) : group.name;
+  };
   const [dialogOpen, setDialogOpen] = useState(false);
   const [importOpen, setImportOpen] = useState(false);
   const [editing, setEditing] = useState<Person | null>(null);
