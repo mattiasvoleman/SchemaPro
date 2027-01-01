@@ -26,6 +26,8 @@ import {
 } from '../../services/familySchedule';
 import { Column } from '../../layout/Column';
 import { FamilyComingList } from './FamilyComingList';
+import { DayMenu } from '../menu/DayMenu';
+import { useSchoolMenu } from '../menu/useSchoolMenu';
 import { useFamilyComing } from './useFamilyComing';
 import { READABLE_MAX, weekColumns } from '../../layout/responsive';
 
@@ -44,6 +46,11 @@ import { READABLE_MAX, weekColumns } from '../../layout/responsive';
  * connection) leaves the week there, with the sentence over it. Another child or
  * week is emptied before it is asked for, so what stays is always the one asked
  * for; and a week the server refuses (403, 404) is taken down.
+ *
+ * The school's menu for the week on screen is its own read (menu/useSchoolMenu):
+ * the dishes stand in the day's lunch card, and at the top of a day whose lunch
+ * the school does not publish. A menu that cannot be read is said, and the week
+ * is shown all the same.
  *
  * The third view, "Kommande", is its own read (FamilyComingList.tsx,
  * useFamilyComing.ts), made only when it is chosen.
@@ -120,18 +127,21 @@ export function FamilyWeek({ studentId, title, subtitle, selector, reload, comin
     void loadWeek();
   }, [loadWeek]);
 
+  const shown = schedule && schedule.student.id === studentId ? schedule : null;
+  const menu = useSchoolMenu(shown?.week.from ?? null, shown ? shiftDate(shown.week.from, 6) : null, studentId);
+
   const onRefresh = useCallback(async () => {
     setIsRefreshing(true);
     await reload?.();
     // Another child or week chosen meanwhile has been asked for already: reading the one left would take its place.
     if (onScreen.current === loadWeek) {
-      if (view !== 'coming') await loadWeek();
+      // The menu of the week that stood there; another week reads its own.
+      if (view !== 'coming') await Promise.all([loadWeek(), menu.reload()]);
       else if (!ofAgeName) await coming.reload();
     }
     setIsRefreshing(false);
-  }, [reload, loadWeek, view, ofAgeName, coming.reload]);
+  }, [reload, loadWeek, menu.reload, view, ofAgeName, coming.reload]);
 
-  const shown = schedule && schedule.student.id === studentId ? schedule : null;
   const days = useMemo(() => (shown ? familyDays(shown) : []), [shown]);
   const todayDay = shown ? days.find((day) => day.date === shown.today) ?? null : null;
   const columns = view === 'week' ? weekColumns(width, days.length) : 1;
@@ -164,12 +174,12 @@ export function FamilyWeek({ studentId, title, subtitle, selector, reload, comin
     }
     if (view === 'today') {
       return todayDay ? (
-        <DayBlock day={todayDay} title={formatDayHeading(todayDay.date, locale)} empty={t('childSchedule.emptyToday')} />
+        <DayBlock day={todayDay} title={formatDayHeading(todayDay.date, locale)} empty={t('childSchedule.emptyToday')} menu={menu.dishes.get(todayDay.date)} />
       ) : (
         <Text style={styles.emptyBody}>{t('childSchedule.emptyToday')}</Text>
       );
     }
-    if (days.every((day) => day.entries.length === 0)) {
+    if (days.every((day) => day.entries.length === 0 && !menu.dishes.has(day.date))) {
       return (
         <Column max={READABLE_MAX}>
           <Text style={styles.emptyBody}>{t('childSchedule.emptyWeek')}</Text>
@@ -180,7 +190,7 @@ export function FamilyWeek({ studentId, title, subtitle, selector, reload, comin
       <View style={columns > 1 ? styles.grid : null}>
         {days.map((day) => (
           <View key={day.date} style={columns > 1 ? { width: `${100 / columns}%` } : null}>
-            <DayBlock day={day} title={formatDayHeading(day.date, locale)} empty={t('childSchedule.emptyDay')} />
+            <DayBlock day={day} title={formatDayHeading(day.date, locale)} empty={t('childSchedule.emptyDay')} menu={menu.dishes.get(day.date)} />
           </View>
         ))}
       </View>
@@ -262,6 +272,12 @@ export function FamilyWeek({ studentId, title, subtitle, selector, reload, comin
               <Text style={styles.errorText}>{error}</Text>
             </View>
           ) : null}
+
+          {view !== 'coming' && menu.failed && shown ? (
+            <View style={styles.body}>
+              <Text style={styles.emptyBody}>{t('schoolMenu.loadFailed')}.</Text>
+            </View>
+          ) : null}
         </Column>
 
         <Column max={bodyColumns > 1 ? 1376 : READABLE_MAX}>
@@ -273,22 +289,29 @@ export function FamilyWeek({ studentId, title, subtitle, selector, reload, comin
   );
 }
 
-function DayBlock({ day, title, empty }: { day: FamilyDay; title: string; empty: string }): React.JSX.Element {
+function DayBlock({ day, title, empty, menu }: { day: FamilyDay; title: string; empty: string; menu?: string }): React.JSX.Element {
   const { colors } = useAppTheme();
   const styles = useStyles();
+  // The dishes stand at the day's lunch, and at the top of a day whose lunch the school does not publish.
+  const atLunch = day.entries.find((entry) => entry.kind === 'LUNCH')?.key;
   return (
     <View style={styles.day}>
       <Text style={styles.dayTitle}>{title}</Text>
+      {menu && atLunch === undefined ? <DayMenu date={day.date} text={menu} named style={styles.menuBox} /> : null}
       {day.entries.length === 0 ? (
         <Text style={styles.emptyBody}>{empty}</Text>
       ) : (
-        day.entries.map((entry) => <EntryRow key={entry.key} entry={entry} />)
+        day.entries.map((entry) => (
+          <EntryRow key={entry.key} entry={entry}>
+            {menu && entry.key === atLunch ? <DayMenu date={day.date} text={menu} /> : null}
+          </EntryRow>
+        ))
       )}
     </View>
   );
 }
 
-function EntryRow({ entry }: { entry: FamilyEntry }): React.JSX.Element {
+function EntryRow({ entry, children }: { entry: FamilyEntry; children?: React.ReactNode }): React.JSX.Element {
   const { colors } = useAppTheme();
   const styles = useStyles();
   const { t } = useI18n();
@@ -300,6 +323,7 @@ function EntryRow({ entry }: { entry: FamilyEntry }): React.JSX.Element {
           {entry.kind === 'LUNCH' ? t('common.lunch') : entry.name}
         </Text>
         <Text style={styles.cardMeta}>{time}</Text>
+        {children}
       </View>
     );
   }
@@ -385,5 +409,6 @@ const useStyles = makeStyles((c) => ({
   emptyTitle: { color: c.text, fontSize: 16, fontWeight: '700' },
   emptyBody: { color: c.textMuted, paddingHorizontal: 16, paddingBottom: 8 },
   footerSpace: { height: 32 },
+  menuBox: { marginHorizontal: 16 },
   grid: { flexDirection: 'row', flexWrap: 'wrap' },
 }));

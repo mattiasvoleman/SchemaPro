@@ -70,7 +70,15 @@ jest.mock('../../services/supervisionWeek', () => ({
   fetchSupervisionWeek: jest.fn(),
 }));
 
+jest.mock('../../services/schoolMenu', () => ({
+  ...jest.requireActual('../../services/schoolMenu'),
+  fetchSchoolMenu: jest.fn(async () => ({ days: [] })),
+}));
+
 import { fetchSupervisionWeek } from '../../services/supervisionWeek';
+import { ApiError } from '../../services/api';
+import { fetchSchoolMenu } from '../../services/schoolMenu';
+import { shiftDate } from '../../i18n/format';
 import { ScheduleScreen } from './ScheduleScreen';
 
 type Tree = TestRenderer.ReactTestRenderer;
@@ -161,6 +169,7 @@ beforeEach(() => {
   mockGroupError = null;
   mockGroupAsked.length = 0;
   jest.mocked(fetchSupervisionWeek).mockResolvedValue([]);
+  jest.mocked(fetchSchoolMenu).mockResolvedValue({ days: [] });
 });
 
 afterEach(async () => {
@@ -299,5 +308,62 @@ describe('ScheduleScreen', () => {
       expect(mockGroupAsked).toEqual([]);
       expect(hasText(tree, 'Svenska')).toBe(true);
     });
+  });
+});
+
+describe('the school’s menu in the teacher’s schedule', () => {
+  const MONDAY = { date: '2026-10-19', text: 'Köttbullar\nPotatis' };
+  const menu = jest.mocked(fetchSchoolMenu);
+  const FAILED = `${t('schoolMenu.loadFailed')}.`;
+  /** Every text of the screen, in the order it is drawn. */
+  const drawnTexts = (tree: Tree): string[] => tree.root.findAll((n) => isHostOf(n, 'Text')).map(textOf);
+
+  it('is asked for the days the schedule shows, and stands first under the day’s heading', async () => {
+    mockLessonRows = [LESSON];
+    menu.mockResolvedValue({ days: [MONDAY] });
+    tree = await render();
+    const [from, to] = menu.mock.calls[menu.mock.calls.length - 1]!;
+    expect(to).toBe(shiftDate(from, 7));
+    const texts = drawnTexts(tree);
+    const heading = texts.indexOf('måndag 19 oktober');
+    expect(heading).toBeGreaterThanOrEqual(0);
+    expect(texts.indexOf(t('schoolMenu.menu'))).toBe(heading + 1);
+    expect(texts.indexOf('Svenska')).toBeGreaterThan(texts.indexOf('Köttbullar\nPotatis'));
+    const dishes = tree.root.findAll((n) => isHostOf(n, 'Text') && n.props.accessibilityLabel === 'Matsedel måndag: Köttbullar, Potatis');
+    expect(dishes).toHaveLength(1);
+    expect(dishes[0]!.props.accessibilityLanguage).toBe('sv-SE');
+  });
+
+  it('gives a day without lessons its heading too, and still says that there are none', async () => {
+    menu.mockResolvedValue({ days: [MONDAY] });
+    tree = await render();
+    expect(hasText(tree, 'måndag 19 oktober')).toBe(true);
+    expect(hasText(tree, 'Köttbullar\nPotatis')).toBe(true);
+    expect(hasText(tree, t('schedule.emptyTitle'))).toBe(true);
+    expect(listStyle(tree).flexGrow).toBeUndefined();
+  });
+
+  it.each([
+    ['a school that has written none', () => Promise.resolve({ days: [] })],
+    ['a gateway from before the menu', () => Promise.reject(new ApiError(404, 'Cannot GET /api/v1/menu'))],
+  ])('draws nothing and says nothing for %s', async (_case, answer) => {
+    mockLessonRows = [LESSON];
+    menu.mockImplementation(answer);
+    tree = await render();
+    expect(hasText(tree, t('schoolMenu.menu'))).toBe(false);
+    expect(hasText(tree, FAILED)).toBe(false);
+    expect(hasText(tree, 'Svenska')).toBe(true);
+  });
+
+  it('says that it cannot be read without costing a lesson, and a pull reads it again', async () => {
+    mockLessonRows = [LESSON];
+    menu.mockRejectedValue(new Error('offline'));
+    tree = await render();
+    expect(hasText(tree, FAILED)).toBe(true);
+    expect(hasText(tree, 'Svenska')).toBe(true);
+    menu.mockResolvedValue({ days: [MONDAY] });
+    await refresh(tree);
+    expect(hasText(tree, FAILED)).toBe(false);
+    expect(hasText(tree, 'Köttbullar\nPotatis')).toBe(true);
   });
 });

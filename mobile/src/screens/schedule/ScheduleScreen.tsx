@@ -20,6 +20,8 @@ import { openLessonForAttendance } from '../../services/roster';
 import { fetchSupervisionWeek, passCardsOf, type PassCard } from '../../services/supervisionWeek';
 import { useColumnLayout } from '../../layout/responsive';
 import { reportsOwnAbsence } from '../../services/auth/appGate';
+import { DayMenu } from '../menu/DayMenu';
+import { useSchoolMenu } from '../menu/useSchoolMenu';
 
 // ─────────────────────────────────────────────────────────────────────────────
 // Read-only schedule for the signed-in teacher.
@@ -39,6 +41,11 @@ import { reportsOwnAbsence } from '../../services/auth/appGate';
 //
 // A teacher, and an administrator who teaches, reports their own absence from
 // the top of it (Jag är sjuk, screens/absence).
+//
+// The school's menu of the same days (screens/menu) stands first under each
+// day's heading, on a day without lessons too. It is a row of the list and not
+// part of the heading, which iOS holds at the top while the day scrolls by. A
+// menu that cannot be read is said and costs the schedule nothing.
 // ─────────────────────────────────────────────────────────────────────────────
 
 const DAYS_AHEAD = 7;
@@ -80,8 +87,16 @@ function scheduleWindow(): { from: string; to: string } {
   };
 }
 
-/** A lesson or a pass, as the list draws them. */
-type ScheduleItem = { readonly kind: 'LESSON'; readonly row: ScheduleRow } | { readonly kind: 'PASS'; readonly card: PassCard };
+/** A lesson, a pass or a day's menu, as the list draws them. */
+type ScheduleItem =
+  | { readonly kind: 'LESSON'; readonly row: ScheduleRow }
+  | { readonly kind: 'PASS'; readonly card: PassCard }
+  | { readonly kind: 'MENU'; readonly date: string; readonly text: string };
+
+/** As instants: the lessons' times come from PostgREST (+00:00) and the passes' from the gateway (Z), so the strings do not compare. */
+const startOf = (item: Exclude<ScheduleItem, { kind: 'MENU' }>): number => Date.parse(item.kind === 'LESSON' ? item.row.startsAt : item.card.startsAt);
+
+const keyOf = (item: ScheduleItem): string => (item.kind === 'LESSON' ? item.row.id : item.kind === 'PASS' ? item.card.key : `MENU:${item.date}`);
 
 /**
  * The lessons' classes and groups by name. Read by id rather than embedded: a lesson reaches StudentGroups by more
@@ -146,6 +161,8 @@ export function ScheduleScreen(): React.JSX.Element {
   const [error, setError] = useState<string | null>(null);
   const [openingId, setOpeningId] = useState<string | null>(null);
   const { gutter } = useColumnLayout();
+  const shownDays = scheduleWindow();
+  const menu = useSchoolMenu(shownDays.from, shownDays.to, authState.teacherId ?? null);
 
   /** True when the schedule shown is the one just read. */
   const load = useCallback(async (): Promise<boolean> => {
@@ -184,25 +201,28 @@ export function ScheduleScreen(): React.JSX.Element {
 
   const onRefresh = useCallback((): void => {
     setIsRefreshing(true);
-    void load().finally(() => setIsRefreshing(false));
-  }, [load]);
+    void Promise.all([load(), menu.reload()]).finally(() => setIsRefreshing(false));
+  }, [load, menu.reload]);
 
   const sections = useMemo(() => {
-    const byDate = new Map<string, ScheduleItem[]>();
-    const add = (date: string, item: ScheduleItem) => byDate.set(date, [...(byDate.get(date) ?? []), item]);
+    const byDate = new Map<string, Exclude<ScheduleItem, { kind: 'MENU' }>[]>();
+    const add = (date: string, item: Exclude<ScheduleItem, { kind: 'MENU' }>) => byDate.set(date, [...(byDate.get(date) ?? []), item]);
     for (const row of rows) add(row.date, { kind: 'LESSON', row });
     for (const card of passes) add(card.date, { kind: 'PASS', card });
-    // As instants: the lessons' times come from PostgREST (+00:00) and the
-    // passes' from the gateway (Z), so the strings do not compare.
-    const startOf = (item: ScheduleItem) => Date.parse(item.kind === 'LESSON' ? item.row.startsAt : item.card.startsAt);
+    // A day with a menu and nothing of the teacher's own has its heading too.
+    for (const date of menu.dishes.keys()) if (!byDate.has(date)) byDate.set(date, []);
     return [...byDate.entries()]
       .sort(([a], [b]) => a.localeCompare(b))
-      .map(([date, data]) => ({
-        key: date,
-        title: formatDayHeading(date, locale),
-        data: [...data].sort((a, b) => startOf(a) - startOf(b)),
-      }));
-  }, [rows, passes, locale]);
+      .map(([date, data]) => {
+        const dishes = menu.dishes.get(date);
+        const held: ScheduleItem[] = [...data].sort((a, b) => startOf(a) - startOf(b));
+        return {
+          key: date,
+          title: formatDayHeading(date, locale),
+          data: dishes ? [{ kind: 'MENU' as const, date, text: dishes }, ...held] : held,
+        };
+      });
+  }, [rows, passes, locale, menu.dishes]);
 
   const openLesson = useCallback(
     async (row: ScheduleRow): Promise<void> => {
@@ -247,6 +267,14 @@ export function ScheduleScreen(): React.JSX.Element {
     );
   }
 
+  const nothing = rows.length === 0 && passes.length === 0;
+  const noLessons = (
+    <>
+      <Text style={styles.emptyTitle}>{t('schedule.emptyTitle')}</Text>
+      <Text style={styles.emptySubtitle}>{t('schedule.emptyBody', { count: DAYS_AHEAD })}</Text>
+    </>
+  );
+
   return (
     <SafeAreaView style={styles.container} edges={TAB_SCREEN_EDGES}>
       <View style={[styles.header, { paddingHorizontal: gutter }]}>
@@ -265,10 +293,11 @@ export function ScheduleScreen(): React.JSX.Element {
       {passesFailed && error === null && (
         <Text style={[styles.errorText, { paddingHorizontal: gutter }]}>{t('schedule.passesError')}</Text>
       )}
+      {menu.failed ? <Text style={[styles.menuFailed, { paddingHorizontal: gutter }]}>{t('schoolMenu.loadFailed')}.</Text> : null}
 
       <SectionList
         sections={sections}
-        keyExtractor={(item) => (item.kind === 'LESSON' ? item.row.id : item.card.key)}
+        keyExtractor={keyOf}
         refreshControl={
           <RefreshControl refreshing={isRefreshing} onRefresh={onRefresh} tintColor={colors.primary} colors={[colors.primary]} progressBackgroundColor={colors.surface} />
         }
@@ -276,6 +305,7 @@ export function ScheduleScreen(): React.JSX.Element {
           <Text style={styles.sectionHeader}>{section.title}</Text>
         )}
         renderItem={({ item: entry }) => {
+          if (entry.kind === 'MENU') return <DayMenu date={entry.date} text={entry.text} named />;
           if (entry.kind === 'PASS') {
             // A rastvaktspass: the place and the time, and whose it is that
             // day. Nothing to open: the card is all there is to it.
@@ -357,13 +387,10 @@ export function ScheduleScreen(): React.JSX.Element {
             </TouchableOpacity>
           );
         }}
-        ListEmptyComponent={
-          <View style={styles.center}>
-            <Text style={styles.emptyTitle}>{t('schedule.emptyTitle')}</Text>
-            <Text style={styles.emptySubtitle}>{t('schedule.emptyBody', { count: DAYS_AHEAD })}</Text>
-          </View>
-        }
-        contentContainerStyle={[rows.length === 0 && passes.length === 0 ? styles.listEmpty : styles.list, { paddingHorizontal: gutter }]}
+        ListEmptyComponent={<View style={styles.center}>{noLessons}</View>}
+        // Days that hold a menu and nothing else are not an empty list to the list: the words stand above them.
+        ListHeaderComponent={nothing && sections.length > 0 ? <View style={styles.above}>{noLessons}</View> : null}
+        contentContainerStyle={[sections.length === 0 ? styles.listEmpty : styles.list, { paddingHorizontal: gutter }]}
       />
     </SafeAreaView>
   );
@@ -425,6 +452,8 @@ const useStyles = makeStyles((c) => ({
   listEmpty: {
     flexGrow: 1,
   },
+  above: { alignItems: 'center', paddingHorizontal: 18, paddingTop: 24 },
+  menuFailed: { fontSize: 13, color: c.textMuted, textAlign: 'center', paddingTop: 10 },
   sectionHeader: {
     fontSize: 12,
     fontWeight: '700',

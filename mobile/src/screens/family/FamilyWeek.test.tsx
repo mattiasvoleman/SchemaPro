@@ -8,6 +8,7 @@ import TestRenderer, { act } from 'react-test-renderer';
 import { translatorFor } from '../../i18n';
 import { ApiError } from '../../services/api';
 import { fetchFamilySchedule, type FamilySchedule } from '../../services/familySchedule';
+import { fetchSchoolMenu, type SchoolMenuAnswer } from '../../services/schoolMenu';
 import { AppThemeProvider } from '../../theme/ThemeContext';
 import { FamilyWeek } from './FamilyWeek';
 
@@ -23,8 +24,14 @@ jest.mock('../../services/familySchedule', () => ({
   fetchFamilySchedule: jest.fn(),
 }));
 
+jest.mock('../../services/schoolMenu', () => ({
+  ...jest.requireActual('../../services/schoolMenu'),
+  fetchSchoolMenu: jest.fn(),
+}));
+
 const t = translatorFor('sv');
 const read = jest.mocked(fetchFamilySchedule);
+const menu = jest.mocked(fetchSchoolMenu);
 
 /** A week of one lesson, named after whose it is and which week. */
 const weekOf = (studentId: string, subject: string, from = '2026-10-19', isoWeek = '2026-W43'): FamilySchedule => ({
@@ -79,6 +86,8 @@ const offline = () => Promise.reject(new TypeError('Network request failed'));
 beforeEach(() => {
   read.mockReset();
   read.mockImplementation(async (id) => weekOf(id, 'Matematik'));
+  menu.mockReset();
+  menu.mockResolvedValue({ days: [] });
 });
 
 describe('a week that cannot be read again', () => {
@@ -208,3 +217,125 @@ describe('a child who has not started yet', () => {
   });
 });
 
+
+describe('the school’s menu beside the week', () => {
+  const MONDAY = { date: '2026-10-19', text: 'Köttbullar\nPotatis' };
+  const TUESDAY = { date: '2026-10-20', text: 'Fisksoppa' };
+  const SPOKEN_MONDAY = 'Matsedel måndag: Köttbullar, Potatis';
+  const FAILED = `${t('schoolMenu.loadFailed')}.`;
+  /** What a screen reader is told of each day's dishes, in the order drawn. */
+  const spoken = (tree: Tree): string[] =>
+    tree.root
+      .findAllByType(Text)
+      .map((node) => node.props.accessibilityLabel as unknown)
+      .filter((label): label is string => typeof label === 'string' && label.startsWith('Matsedel '));
+  const withLunch = () =>
+    read.mockImplementation(async (id) => ({ ...weekOf(id, 'Matematik'), lunches: [{ id: 'lu', date: '2026-10-19', start: '11:30', end: '12:00' }] }));
+  const headings = (tree: Tree): number => texts(tree).split('\n').filter((line) => line === t('schoolMenu.menu')).length;
+
+  it('stands in the day’s lunch card, said as one unit in Swedish', async () => {
+    withLunch();
+    menu.mockResolvedValue({ days: [MONDAY] });
+    const tree = await drawn();
+    expect(menu).toHaveBeenLastCalledWith('2026-10-19', '2026-10-25');
+    expect(spoken(tree)).toEqual([SPOKEN_MONDAY]);
+    const dishes = tree.root.findAllByType(Text).find((node) => node.props.accessibilityLabel === SPOKEN_MONDAY)!;
+    expect(dishes.props.children).toBe('Köttbullar\nPotatis');
+    expect(dishes.props.accessibilityLanguage).toBe('sv-SE');
+    expect(dishes.props.numberOfLines).toBeUndefined();
+    // The lunch card says what it is: no heading of the menu's own.
+    expect(headings(tree)).toBe(0);
+    await act(async () => tree.unmount());
+  });
+
+  it('stands over a day whose lunch is not published, under its own heading, which is not read out twice', async () => {
+    withLunch();
+    menu.mockResolvedValue({ days: [MONDAY, TUESDAY] });
+    const tree = await drawn();
+    await press(tree, t('childSchedule.week'));
+    expect(spoken(tree)).toEqual([SPOKEN_MONDAY, 'Matsedel tisdag: Fisksoppa']);
+    expect(headings(tree)).toBe(1);
+    const heading = tree.root.findAllByType(Text).find((node) => node.props.children === t('schoolMenu.menu'))!;
+    expect(heading.props).toMatchObject({ accessibilityElementsHidden: true, importantForAccessibility: 'no-hide-descendants' });
+    await act(async () => tree.unmount());
+  });
+
+  it('makes a week with dishes and no lessons no empty week', async () => {
+    read.mockImplementation(async (id) => ({ ...weekOf(id, 'Matematik'), lessons: [] }));
+    menu.mockResolvedValue({ days: [TUESDAY] });
+    const tree = await drawn();
+    await press(tree, t('childSchedule.week'));
+    expect(texts(tree)).not.toContain(t('childSchedule.emptyWeek'));
+    expect(spoken(tree)).toEqual(['Matsedel tisdag: Fisksoppa']);
+    await act(async () => tree.unmount());
+  });
+
+  it.each([
+    ['a school that has written none', () => Promise.resolve({ days: [] })],
+    ['a gateway from before the menu', () => Promise.reject(new ApiError(404, 'Cannot GET /api/v1/menu'))],
+  ])('draws nothing and says nothing for %s', async (_case, answer) => {
+    menu.mockImplementation(answer);
+    const tree = await drawn();
+    expect(spoken(tree)).toEqual([]);
+    expect(texts(tree)).not.toContain(t('schoolMenu.loadFailed'));
+    expect(texts(tree)).toContain('Matematik');
+    await act(async () => tree.unmount());
+  });
+
+  it('says that it cannot be read, and shows the week all the same', async () => {
+    menu.mockImplementation(offline);
+    const tree = await drawn();
+    expect(texts(tree)).toContain(FAILED);
+    expect(texts(tree)).toContain('Matematik');
+    await act(async () => tree.unmount());
+  });
+
+  it('is read again on a pull, and a read that then fails leaves the dishes there', async () => {
+    menu.mockResolvedValue({ days: [MONDAY] });
+    const tree = await drawn();
+    await pull(tree);
+    expect(menu).toHaveBeenCalledTimes(2);
+    menu.mockImplementation(offline);
+    await pull(tree);
+    expect(spoken(tree)).toEqual([SPOKEN_MONDAY]);
+    expect(texts(tree)).toContain(FAILED);
+    menu.mockResolvedValue({ days: [MONDAY] });
+    await pull(tree);
+    expect(texts(tree)).not.toContain(FAILED);
+    await act(async () => tree.unmount());
+  });
+
+  it('is asked for the week stepped to, and the week left is not shown there', async () => {
+    menu.mockResolvedValue({ days: [MONDAY] });
+    const tree = await drawn();
+    await press(tree, t('childSchedule.week'));
+    read.mockImplementation(async (id) => weekOf(id, 'Engelska', '2026-10-26', '2026-W44'));
+    menu.mockResolvedValue({ days: [] });
+    await press(tree, '›');
+    expect(menu).toHaveBeenLastCalledWith('2026-10-26', '2026-11-01');
+    expect(spoken(tree)).toEqual([]);
+    await act(async () => tree.unmount());
+  });
+
+  it('never shows under another child what was read for the one before, and drops a late answer', async () => {
+    let late!: (answer: SchoolMenuAnswer) => void;
+    menu.mockResolvedValueOnce({ days: [MONDAY] });
+    const tree = await drawn('ella');
+    expect(spoken(tree)).toEqual([SPOKEN_MONDAY]);
+
+    // Olle's read has not answered: Ella's dishes are gone from under his name.
+    menu.mockImplementationOnce(() => new Promise((resolve) => (late = resolve)));
+    await act(async () => tree.update(screen('olle')));
+    await settle();
+    expect(texts(tree)).toContain('Matematik');
+    expect(spoken(tree)).toEqual([]);
+
+    // Back to Ella before it does: what arrives for Olle is not drawn.
+    await act(async () => tree.update(screen('ella')));
+    await settle();
+    await act(async () => late({ days: [TUESDAY] }));
+    await press(tree, t('childSchedule.week'));
+    expect(spoken(tree)).toEqual([]);
+    await act(async () => tree.unmount());
+  });
+});
