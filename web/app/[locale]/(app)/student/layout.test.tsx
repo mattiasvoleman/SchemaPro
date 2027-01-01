@@ -1,4 +1,6 @@
+import { Children, type ReactElement } from "react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import { SchoolContactLine } from "@/components/school-contact-line";
 import StudentLayout from "./layout";
 
 /** The pupil's pages are a pupil's: anyone else goes to their own start page. */
@@ -23,8 +25,11 @@ beforeEach(() => {
 });
 
 describe("the pupil's area", () => {
-  it("is drawn for a pupil", async () => {
-    await expect(render()).resolves.not.toBeNull();
+  it("is drawn for a pupil, with how the school is reached last", async () => {
+    const drawn = (await render()) as ReactElement<{ children: React.ReactNode }>;
+    const parts = Children.toArray(drawn.props.children);
+    expect(parts[0]).toBe("the page");
+    expect((parts.at(-1) as ReactElement).type).toBe(SchoolContactLine);
     expect(state.redirects).toEqual([]);
   });
 

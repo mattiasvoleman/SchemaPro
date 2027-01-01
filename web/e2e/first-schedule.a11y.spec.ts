@@ -84,6 +84,6 @@ for (const state of STATES) {
         await expect(page.getByRole("dialog")).toHaveCount(0);
       }
     }
-    expect(results.join("\n"), "WCAG 2.1 AA violations").toBe("");
+    expect(results.join("\n"), "WCAG 2.2 AA violations").toBe("");
   });
 }

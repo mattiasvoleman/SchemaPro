@@ -328,7 +328,7 @@ export default function LessonAttendancePage({
 
       {/* Held at the bottom of the screen on a long roster, so the teacher
           does not scroll back past thirty pupils to save. */}
-      <div className="sticky bottom-0 z-10 bg-background py-3">
+      <div data-pinned-footer className="sticky bottom-0 z-10 bg-background py-3">
         <Button
           className="w-full"
           size="lg"

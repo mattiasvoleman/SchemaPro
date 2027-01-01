@@ -112,7 +112,7 @@ test("the menu drawer on a phone is a named modal dialog that holds the menu, an
   await expect(drawer).toBeVisible();
   await expectAriaBaseline(drawer, "teacher-menylada");
   // And axe, open, in both themes: the page scans see it closed.
-  expect((await scanBothSchemes(page, "drawer open", true)).join("\n"), "WCAG 2.1 AA violations").toBe("");
+  expect((await scanBothSchemes(page, "drawer open", true)).join("\n"), "WCAG 2.2 AA violations").toBe("");
   await expect(drawer).toBeVisible();
 });
 
@@ -123,7 +123,7 @@ test("the notification menu names its unread count, lists the notices, and passe
   await expect(bell).toHaveAccessibleName(/^Notiser, \d+ olästa?$/);
   await bell.click();
   await expectAriaBaseline(page.getByRole("menu"), "guardian-notismeny");
-  expect((await scanBothSchemes(page, "menu open", true)).join("\n"), "WCAG 2.1 AA violations").toBe("");
+  expect((await scanBothSchemes(page, "menu open", true)).join("\n"), "WCAG 2.2 AA violations").toBe("");
   await expect(page.getByRole("menu")).toBeVisible();
 });
 
@@ -140,7 +140,7 @@ test("an absent rastvakt's pass on the Vikarietavla opens its candidates, named 
   await settle(page);
   expect(misses, MISSES).toEqual([]);
   await expectAriaBaseline(dialog, "admin-rastvakt-kandidater");
-  expect((await scanBothSchemes(page, "pass candidates open", true)).join("\n"), "WCAG 2.1 AA violations").toBe("");
+  expect((await scanBothSchemes(page, "pass candidates open", true)).join("\n"), "WCAG 2.2 AA violations").toBe("");
 });
 
 test("the parallel blocks panel on Timplansposter names its block and what each action does, and passes axe open", async ({
@@ -156,7 +156,7 @@ test("the parallel blocks panel on Timplansposter names its block and what each 
   await settle(page);
   expect(misses, MISSES).toEqual([]);
   await expectAriaBaseline(panel, "admin-block");
-  expect((await scanBothSchemes(page, "blocks open", true)).join("\n"), "WCAG 2.1 AA violations").toBe("");
+  expect((await scanBothSchemes(page, "blocks open", true)).join("\n"), "WCAG 2.2 AA violations").toBe("");
 });
 
 test("a class half names its class on Klasser, and Placera elever names each pupil's half, and passes axe open", async ({
@@ -174,7 +174,7 @@ test("a class half names its class on Klasser, and Placera elever names each pup
   await settle(page);
   expect(misses, MISSES).toEqual([]);
   await expectAriaBaseline(dialog, "admin-halvor");
-  expect((await scanBothSchemes(page, "class halves open", true)).join("\n"), "WCAG 2.1 AA violations").toBe("");
+  expect((await scanBothSchemes(page, "class halves open", true)).join("\n"), "WCAG 2.2 AA violations").toBe("");
 });
 
 test("ticking classes shows the selection bar, and Ta bort's dialog says what goes and what goes with it, and passes axe open", async ({
@@ -194,7 +194,7 @@ test("ticking classes shows the selection bar, and Ta bort's dialog says what go
   await settle(page);
   expect(misses, MISSES).toEqual([]);
   await expectAriaBaseline(dialog, "admin-massval");
-  expect((await scanBothSchemes(page, "bulk delete open", true)).join("\n"), "WCAG 2.1 AA violations").toBe("");
+  expect((await scanBothSchemes(page, "bulk delete open", true)).join("\n"), "WCAG 2.2 AA violations").toBe("");
 });
 
 test("the school's decision on attendance for integrations names its state, its decider and what never leaves, and passes axe open", async ({
@@ -212,7 +212,7 @@ test("the school's decision on attendance for integrations names its state, its 
   await settle(page);
   expect(misses, MISSES).toEqual([]);
   await expectAriaBaseline(card, "admin-narvaro-integrationer");
-  expect((await scanBothSchemes(page, "keys tab open", true)).join("\n"), "WCAG 2.1 AA violations").toBe("");
+  expect((await scanBothSchemes(page, "keys tab open", true)).join("\n"), "WCAG 2.2 AA violations").toBe("");
 });
 
 test("a parallel block on the grundschema is one card, and its dialog names each lesson and the lock, and passes axe open", async ({
@@ -231,7 +231,7 @@ test("a parallel block on the grundschema is one card, and its dialog names each
   await settle(page);
   expect(misses, MISSES).toEqual([]);
   await expectAriaBaseline(dialog, "admin-blockkort");
-  expect((await scanBothSchemes(page, "block card open", true)).join("\n"), "WCAG 2.1 AA violations").toBe("");
+  expect((await scanBothSchemes(page, "block card open", true)).join("\n"), "WCAG 2.2 AA violations").toBe("");
 });
 
 test("the SCB file saves the gateway's text as it came, names what the school fills in, and passes axe open", async ({
@@ -261,7 +261,7 @@ test("the SCB file saves the gateway's text as it came, names what the school fi
   await expect(exports.getByText(/^Rad \d+: David Berg, .*Saknar tjänst och anställningsform/)).toBeVisible();
   await settle(page);
   expect(misses, MISSES).toEqual([]);
-  expect((await scanBothSchemes(page, "SCB file listed", true)).join("\n"), "WCAG 2.1 AA violations").toBe("");
+  expect((await scanBothSchemes(page, "SCB file listed", true)).join("\n"), "WCAG 2.2 AA violations").toBe("");
 
   // The CSV is the same rows from the answer held: SCB's names as its header.
   const [csv] = await Promise.all([
@@ -287,7 +287,7 @@ test("Frånvarostatistik: the school's months, a class and a pupil's card each h
   await expect(page.getByRole("table", { name: "Skolans frånvaro per månad" })).toBeVisible();
   await expect(page.getByText("Ingen siffra: färre än 5 elever har markeringar").first()).toBeVisible();
   await settle(page);
-  expect((await scanBothSchemes(page, "absence statistics, the school", true)).join("\n"), "WCAG 2.1 AA violations").toBe("");
+  expect((await scanBothSchemes(page, "absence statistics, the school", true)).join("\n"), "WCAG 2.2 AA violations").toBe("");
 
   // A class: its months, its patterns and its pupils; focus moves to the class.
   await page.getByRole("button", { name: "Visa klass 7A" }).click();
@@ -296,13 +296,13 @@ test("Frånvarostatistik: the school's months, a class and a pupil's card each h
   await expect(page.getByRole("table", { name: "Frånvaro per veckodag" })).toBeVisible();
   await expect(page.getByRole("table", { name: "Elevernas frånvaro i klassen" })).toBeVisible();
   await settle(page);
-  expect((await scanBothSchemes(page, "absence statistics, a class", true)).join("\n"), "WCAG 2.1 AA violations").toBe("");
+  expect((await scanBothSchemes(page, "absence statistics, a class", true)).join("\n"), "WCAG 2.2 AA violations").toBe("");
 
   // A pupil's card, with the months the marks do not reach said as 'ingen registrering'.
   await page.getByRole("button", { name: /^Visa elevkort för / }).first().click();
   await expect(page.getByRole("button", { name: "Skriv ut" })).toBeVisible();
   await expect(page.getByText("Ingen registrering").first()).toBeVisible();
   await settle(page);
-  expect((await scanBothSchemes(page, "absence statistics, a pupil's card", true)).join("\n"), "WCAG 2.1 AA violations").toBe("");
+  expect((await scanBothSchemes(page, "absence statistics, a pupil's card", true)).join("\n"), "WCAG 2.2 AA violations").toBe("");
   expect(misses, MISSES).toEqual([]);
 });

@@ -152,7 +152,7 @@ export function EngineReleaseCard({
       id={ENGINE_RELEASE_ANCHOR}
       // Focusable by script only, like the unstaffed panel: a link to #engine-release can land focus here.
       tabIndex={-1}
-      className="scroll-mt-4"
+      className="scroll-mt-20"
       title={t("title")}
       description={t("hint")}
     >

@@ -9,6 +9,7 @@ import { sheetFromGrid } from "@/lib/print-sheet";
 import { startOfIsoWeek, toDateString } from "@/lib/utils";
 import { Page } from "@/components/layout/page";
 import { PageHeader } from "@/components/layout/page-header";
+import { LoadError } from "@/components/ui/load-error";
 import { useProfile } from "@/components/profile-context";
 import { WeekSchedule } from "@/components/schedule/week-schedule";
 
@@ -52,14 +53,34 @@ const FamilyComing = lazy<React.ComponentType<FamilyComingProps>>(() =>
 );
 
 /*
+ * The two parts of a pupil of age below are theirs to use, so one whose chunk does not arrive says so. The cards above are
+ * optional and render nothing.
+ */
+function PartFailed({ leave }: { leave?: boolean }) {
+  const tOwn = useTranslations("pupilAbsence");
+  return <LoadError variant="inline" title={leave ? tOwn("leaveLoadFailed") : tOwn("loadFailed")} hint={tOwn("loadFailedHint")} />;
+}
+
+/*
  * A pupil of age applies for their own leave (K6b). Only a pupil whose day of age has come is offered it, and only they
- * download it. A chunk that does not arrive renders nothing, as the cards above.
+ * download it. The id is the one the absence form's link points at.
  */
 type AdultPupilLeaveProps = React.ComponentProps<typeof import("@/components/student/adult-leave").AdultPupilLeave>;
 const AdultPupilLeave = lazy<React.ComponentType<AdultPupilLeaveProps>>(() =>
   import("@/components/student/adult-leave").then(
     (module) => ({ default: module.AdultPupilLeave }),
-    () => ({ default: () => null }),
+    () => ({ default: () => <div id="own-leave-request"><PartFailed leave /></div> }),
+  ),
+);
+
+/*
+ * A pupil of age reports their own absence. Offered to them alone, and downloaded by them alone, as the leave above.
+ */
+type OwnAbsenceProps = React.ComponentProps<typeof import("@/components/student/own-absence").OwnAbsence>;
+const OwnAbsence = lazy<React.ComponentType<OwnAbsenceProps>>(() =>
+  import("@/components/student/own-absence").then(
+    (module) => ({ default: module.OwnAbsence }),
+    () => ({ default: () => <PartFailed /> }),
   ),
 );
 
@@ -121,6 +142,11 @@ export default function StudentSchedulePage() {
         <StudentLessonLog lessons={week?.lessons} isError={isError} />
         <TeachingTimeCard studentId={profile.id} />
       </Suspense>
+      {profile.ofAge ? (
+        <Suspense fallback={null}>
+          <OwnAbsence pupilId={profile.id} school={school ?? null} />
+        </Suspense>
+      ) : null}
       {profile.ofAge ? (
         <Suspense fallback={null}>
           <AdultPupilLeave pupilId={profile.id} name={`${profile.firstName} ${profile.lastName}`} school={school ?? null} />

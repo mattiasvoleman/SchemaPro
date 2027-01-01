@@ -114,12 +114,12 @@ All in the Supabase dashboard:
 
    and the same with `type=recovery` in *Reset password*. `{{ .RedirectTo }}`
    is the address the invitation or the reset asked for: `/update-password` on
-   your web origin, with the language for a reset asked for on the web. It has
-   to be under the Redirect URLs of step 2, and the first administrator's
-   invitation needs `--web-url` (§7). Supabase's documentation does not say what
-   the variable holds when a call names no address, or one that is not allowed,
-   so do not invite from Supabase's dashboard with this template, and try both
-   mails after a change (§9).
+   your web origin, with the language for a reset asked for on the web or in the
+   apps. It has to be under the Redirect URLs of step 2, and the first
+   administrator's invitation needs `--web-url` (§7). Supabase's documentation
+   does not say what the variable holds when a call names no address, or one
+   that is not allowed, so do not invite from Supabase's dashboard with this
+   template, and try both mails after a change (§9).
 
    For real deliverability, configure custom SMTP (Authentication → SMTP):
    Supabase's built-in sender is rate-limited to a handful of emails per hour,
@@ -879,6 +879,7 @@ to the same API and the same Supabase project.
 | --- | --- | --- |
 | `EXPO_PUBLIC_API_BASE_URL` | the API origin, `https://`; plain `http://` only to localhost, in a development build | nothing loads; a preview or production build on EAS stops before it builds |
 | `EXPO_PUBLIC_SUPABASE_URL`, `EXPO_PUBLIC_SUPABASE_PUBLISHABLE_KEY` | from step 1 | no sign-in; a preview or production build on EAS stops before it builds |
+| `EXPO_PUBLIC_WEB_URL` | your web origin, the Site URL of §1, `https://`; plain `http://` only to localhost, in a development build | no *Glömt lösenordet?* in the apps; a preview or production build on EAS stops before it builds, also for an `http://` address |
 | `EXPO_PUBLIC_WS_BASE_URL` | the API origin, `wss://` | no live schedule updates; the schedule still loads |
 | `EXPO_PUBLIC_SCHOOL_ACCOUNTS` | `on` | no *Logga in med skolkonto* in Rastra (§11.1). Rastra vårdnadshavare never offers it, whatever the value |
 
@@ -3425,6 +3426,8 @@ The three packages with a lockfile (the API at the root, `web/` and `mobile/`) e
 
   While a version the lockfile holds is younger than seven days, a bare `npm update` in that package can stop with `ETARGET`; that is the rule working. From npm 11.18.0, when `npm audit fix` meets the rule it keeps the vulnerable version, says so and exits non-zero. Waiting is the other way: until the fix is seven days old, an entry with an end date in `scripts/security/audit-allowlist.json` keeps the security job green, which is the owner's decision and not a step of the fix. Dependabot's security updates run with `--min-release-age=0` (read in `dependabot-core`, 2026-12-23), so this file does not hold them back: check the publish time of what such a pull request brings in.
 
+**The engine** has no lockfile. `optimization-engine/requirements.txt` names an exact version of every package its image installs, also of those the others bring with them, and the Dockerfile names pip's: Railway builds the image anew on every merge, and an unnamed one would be whatever PyPI held that minute. Nothing here holds pip to an age (pip 26.1 and later has `--uploaded-prior-to P7D`, which the build does not pass), so whoever changes a version reads its upload date on PyPI and takes one at least seven days old (a security fix that cannot wait: alone, with the reason in the pull request). `optimization-engine/tests/test_requirements_pinned.py` fails when a package comes along that the file does not name. The tools CI alone uses (`requirements-dev.txt`) are not pinned, and not in the image.
+
 ## 11. School-account sign-in ("Logga in med skolkonto")
 
 Staff sign in with the account they already have in their organisation's
@@ -4403,10 +4406,11 @@ password manager, never in this repository: the repository is public.
 
    On EAS, a preview or production build stops while it reads the app
    config, before anything is compiled, unless its environment has
-   `EXPO_PUBLIC_API_BASE_URL`, `EXPO_PUBLIC_SUPABASE_URL` and
-   `EXPO_PUBLIC_SUPABASE_PUBLISHABLE_KEY`, and for Android also
-   `GOOGLE_SERVICES_JSON` (§15.3): without them it would install and then
-   fail at the sign-in screen, or never receive a push. The error names what
+   `EXPO_PUBLIC_API_BASE_URL`, `EXPO_PUBLIC_SUPABASE_URL`,
+   `EXPO_PUBLIC_SUPABASE_PUBLISHABLE_KEY` and `EXPO_PUBLIC_WEB_URL`, and for
+   Android also `GOOGLE_SERVICES_JSON` (§15.3): without them it would install
+   and then fail at the sign-in screen, leave somebody who has forgotten a
+   password without a way in, or never receive a push. The error names what
    is missing. A development build is not checked. Its JavaScript comes from
    the developer's own `npm start`, which reads `mobile/.env.local`;
    `eas env:pull --environment development` writes one from the development
@@ -10273,7 +10277,7 @@ No migration.
 | Page | Read |
 | --- | --- |
 | `/student` | `GET /api/v1/family/schedule` with the pupil's own id, as the app. The class history, the day's moves and replacing groups apply, and teachers are named as the school chose for Schemavisaren. Ämne och läxa under the week come from the same answer. |
-| `/student/attendance` | `GET /api/v1/attendance/mine`: the latest 200 marks, each with the lesson's day, start and end (HH:MM on the school's clock, as `family/schedule`) and subject and nothing else of the mark, and the day the school has purged before. |
+| `/student/attendance` | Until section 83: `GET /api/v1/attendance/mine`: the latest 200 marks, each with the lesson's day, start and end (HH:MM on the school's clock, as `family/schedule`) and subject and nothing else of the mark, and the day the school has purged before. |
 
 A pupil pages `family/schedule` back to the first week of the active läsår, on the web and in the app; a guardian and an administrator from last week as before. The class's lessons, lunch and rasts are shown from the day the class history has the pupil in the class, so earlier weeks can be empty of them. Both new reads are of the caller's own data and write no row in the read log. `/student` and `/student/attendance` send anyone who is not a pupil to their own start page.
 
@@ -10334,3 +10338,53 @@ After a restore, run `ANALYZE`: other queries have not been measured without sta
 ### 78.4 The patterns
 
 Migration `20270504090000_franvarons_monster_haller_tiden_utan_statistik` gives `app.absence_stats_patterns` (the weekdays, times and subjects of a class or a pupil) the same form, in three named places. In a school of 1 000 pupils with tables that were emptied and not shrunk, a class took 7 seconds and now takes about one, and a pupil 0.3 seconds and now 0.01. In tables that were never counted a class goes from 0.2 to 0.05. The answers are the same. 78.2 holds for it too. The probe of 78.3 counts both, in emptied tables: in never counted ones the old form keeps the limit as well.
+
+## 80. The school's telephone and e-mail
+
+Migration `20270501090000_skolans_telefon_och_epost`.
+
+### 80.1 The rule
+
+`SchoolContacts` holds at most one row per school: the number absence is reported to, the office's number and the school's address. Each may be empty. They are the school's and no person's, and the form says so. Everyone signed in at the school reads them (`GET /api/v1/school-contact`); an administrator with Drift writes them (`PUT`, on *Skolans dag*), and the database asks the same and stamps who and when. No read or write of them is in the read log: they name nobody.
+
+The web shows them last on every page of a pupil's and a guardian's, in the same place on each (the layouts of `/student` and `/guardian`, and for those two roles of `/notifications` and `/calendar-feed`). One number for both is said once, as the school's telephone that also takes absence reports. A field that is empty is not shown, and with nothing filled in there is no line.
+
+### 80.2 Order and rollback
+
+Apply the migration before merging: the API of the merge reads the table. The running API reads none of it. The migration waits at most 30 s for `Schools` and `Users` without queueing for them; if it gives up, run `prisma migrate resolve --rolled-back 20270501090000_skolans_telefon_och_epost` and deploy again. Rollback: revert the merge and leave the table.
+
+### 80.3 What is not done
+
+- No number per unit of a school, and no opening hours.
+- The sign-in pages show no number: no school is known there.
+- The app does not show them.
+
+### 80.4 Tests
+
+`src/school-contact/*.spec.ts`, `web/lib/school-contact.contract.test.ts`, `web/components/school-contact-line.test.tsx` and the card's own test. On a real database: section 710 of `scripts/test/rls-owner-checks.sql` (who reads and who writes, the stamp, the rule for a number and an address, PostgREST's roles), with the profile matrix in section 116 of `rls-policies.sql`.
+
+## 83. A pupil sees their whole läsår of attendance
+
+Migration `20270505090000_elevens_narvaro_for_en_period`.
+
+### 83.1 The rule
+
+`/student/attendance` shows a läsår by months, as the guardian's page does: excused and unexcused minutes, late arrivals, the days with an absence or a late arrival, and the attendance rate of the läsår. Every figure says how many marked lessons it is counted on. A lesson nobody has marked is not in the answer, and the page says so.
+
+`GET /api/v1/attendance/mine/year` answers it, for a pupil about themselves. `yearId` chooses the läsår; without it the running one is shown, or the latest that has ended. A pupil may choose the läsår shown without `yearId` and those begun that their class history has them in or that they have a mark in; any other is a 404. The first is offered also to a pupil who had neither (one who starts after the summer is shown the läsår that ended). A mark on a lesson outside every läsår's dates is in none of them.
+
+`app.pupil_own_attendance_between(from, to)` answers the marks: a signed-in, active pupil's own, on the lessons held in the period, without a limit. The marks nobody has taken and the lessons that were not held are left out. It takes no person, and it is the API role's to execute.
+
+`GET /api/v1/attendance/mine` and `app.pupil_own_attendance()` stay for a page that was open when the release came.
+
+### 83.2 Order
+
+Apply the migration before merging. It adds one function, changes no row and locks no table, and the running API does not call it. A web that is ahead of the API shows the attendance page's *could not be read* until the API has the route.
+
+### 83.3 Rollback
+
+The migration stays. Revert the code of the merge, not the migration or section 690: the function stays unused. No SQL is needed.
+
+### 83.4 Tests
+
+`src/attendance/student-attendance.service.spec.ts`, `test/student-attendance.e2e-spec.ts`, `web/app/[locale]/(app)/student/attendance/page.test.tsx` and `web/lib/own-attendance.contract.test.ts`. On a real database: section 690 of `scripts/test/rls-policies.sql`, and `scripts/test/probe-elevens-narvaro.ts` (en4, en5), run by the adapter probe.

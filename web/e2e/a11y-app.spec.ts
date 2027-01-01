@@ -68,7 +68,7 @@ for (const route of APP_ROUTES) {
       await settle(page);
       expect(page.url(), "the English page sent this person somewhere else").toContain(route.url);
       results.push(...(await scanBothSchemes(page, "desktop, English", true, keep)));
-      expect(results.join("\n"), "WCAG 2.1 AA violations").toBe("");
+      expect(results.join("\n"), "WCAG 2.2 AA violations").toBe("");
     });
   }
 }
@@ -231,7 +231,7 @@ test("a guardian at two schools: the switcher and the other school's children", 
   await expect(sidebar.getByRole("button", { name: /Granskolan/ })).toBeEnabled();
   await expect(sidebar.getByRole("button", { name: /Exempelskolan/ })).toBeDisabled();
   const results = await scanBothSchemes(page, "desktop", true, (violations) => unexplained(violations, "/guardian"));
-  expect(results.join("\n"), "WCAG 2.1 AA violations").toBe("");
+  expect(results.join("\n"), "WCAG 2.2 AA violations").toBe("");
 
   await sidebar.getByRole("button", { name: /Granskolan/ }).click();
   await page.waitForURL(/\/sv\/guardian$/);
@@ -262,7 +262,7 @@ test("a huvudman's kommunadministratör: the huvudman's pages, and the school re
   await expect(page.getByRole("button", { name: "Dra tillbaka förfrågan till Granskolan" })).toBeVisible();
   await expect(page.getByRole("heading", { level: 2, name: "SS12000-nycklar" })).toBeVisible();
   let results = await scanBothSchemes(page, "desktop", true, (violations) => unexplained(violations, "/huvudman"));
-  expect(results.join("\n"), "WCAG 2.1 AA violations").toBe("");
+  expect(results.join("\n"), "WCAG 2.2 AA violations").toBe("");
 
   // Letting a school go is asked about first, through the act route, with
   // the question where the browser lands; nothing is sent until "Ja".
@@ -273,7 +273,7 @@ test("a huvudman's kommunadministratör: the huvudman's pages, and the school re
   await expect(question).toBeVisible();
   await expect(question.getByRole("button", { name: "Ja, gör det" })).toBeVisible();
   results = await scanBothSchemes(page, "desktop", true, (violations) => unexplained(violations, "/huvudman"));
-  expect(results.join("\n"), "WCAG 2.1 AA violations").toBe("");
+  expect(results.join("\n"), "WCAG 2.2 AA violations").toBe("");
   await question.getByRole("link", { name: "Avbryt" }).click();
   await page.waitForURL(/\/sv\/huvudman\?h=/);
 
@@ -288,5 +288,5 @@ test("a huvudman's kommunadministratör: the huvudman's pages, and the school re
   const hidden = await page.locator("style").evaluateAll((styles) => styles.map((style) => style.textContent ?? "").join("\n"));
   for (const gate of ["PERSONAL", "PLANERING", "DECIDES"]) expect(hidden).toContain(`[data-writes~="${gate}"]`);
   results = await scanBothSchemes(page, "desktop", true, (violations) => unexplained(violations, "/admin"));
-  expect(results.join("\n"), "WCAG 2.1 AA violations").toBe("");
+  expect(results.join("\n"), "WCAG 2.2 AA violations").toBe("");
 });

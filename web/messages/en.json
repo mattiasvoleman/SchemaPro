@@ -3666,7 +3666,9 @@
     "judgeOk": "The check finds nothing in the way.",
     "judgeOkStaffing": "The teacher's qualification for the subject is checked only when you save.",
     "judgeRefused": "This cannot be saved as it stands:",
+    "judgeRefusedPlace": "The lesson cannot be placed like this:",
     "judgeFailed": "The check did not answer. Saving checks it anyway.",
+    "judgeFailedPlace": "The check did not answer. Place on the timetable checks anyway.",
     "exemptRuleFRAME": "the stage’s time frame",
     "exemptRuleLUNCH": "the class’s lunch",
     "exemptMark": "Exemption",
@@ -3829,17 +3831,18 @@
     "sharedCardTitle": "The block's lessons belong to several classes",
     "sharedCardBody": "Moving {name} moves its lessons for {classes}. Pupils in those classes get the new time in their timetables.",
     "trayTitle": "Tray",
-    "trayHint": "Drag a lesson here to set it aside — to swap two, for instance. A parked lesson occupies no time, is not published and is not sent to the engine. Drag it back onto the grid, or put it back where it was.",
+    "trayHint": "Drag a lesson here to set it aside — to swap two, for instance. A parked lesson occupies no time, is not published and is not sent to the engine. Drag it back onto the grid, or put it back where it was. Without dragging: press the parked lesson, choose its day and time, and choose Place on the timetable.",
     "trayEmpty": "No parked lessons.",
     "park": "Park",
     "putBack": "Put back",
+    "placeLesson": "Place on the timetable",
     "parkedAll": "{lesson} parked for every week, not only the period",
     "parked": "{lesson} parked",
     "putBackDone": "{lesson} back on the grid",
     "putBackCalendar": "{count, plural, one {# calendar lesson moved along} other {# calendar lessons moved along}}",
     "putBackAudience": "{count, plural, one {# lesson got new participants} other {# lessons got new participants}}",
     "parkedFrom": "from {day} {start}–{end}",
-    "dragToPlace": "Drag {lesson} onto the grid",
+    "dragToPlace": "{lesson}: change its time or drag it onto the grid",
     "noSittingsYear": "No lunch has been placed for this year yet. Breaks are drawn as soon as they are declared, but the meal is placed by the engine and appears only after a generation run.",
     "noSittingsYearLink": "Generate the timetable",
     "noSittingsPlace": "Place the lunch yourself",
@@ -4075,6 +4078,7 @@
       "kept": {
         "WEEKS": "Locked for the engine: other weeks make the lesson hand-made, and Generate leaves it as it is.",
         "MOVED": "Locked for the engine: Save locks a lesson that is moved, and Generate leaves it where you put it.",
+        "PLACING": "Locked for the engine: a lesson placed from the tray is locked, and Generate leaves it where you put it.",
         "LOCKED": "Locked for the generator: Generera leaves the lesson where it is.",
         "HANDMADE": "Locked for the generator: the lesson is made by hand, and Generera leaves it.",
         "PUPILS": "Locked for the generator: the lesson has an extra class or chosen pupils, and Generera leaves it."
@@ -4908,15 +4912,24 @@
   },
   "studentAttendance": {
     "title": "My attendance",
-    "subtitle": "Your attendance history",
+    "subtitle": "Your attendance during the school year, month by month.",
+    "yearLabel": "Choose school year",
+    "year": "School year {year}: {from} – {to}",
+    "recordedNote": "Lessons where a teacher has recorded your attendance are counted here. Lessons with nothing recorded are not.",
+    "lateNote": "Late arrivals are not counted in the minutes here. The school may count them.",
+    "wrongNote": "If something is wrong, tell your teacher. What the school corrects shows here.",
     "rate": "Attendance rate",
-    "empty": "Attendance shows here once a teacher has recorded it for one of your lessons.",
-    "loadFailed": "Your attendance could not be loaded",
-    "loadFailedHint": "Nothing in your attendance has changed. Reload the page in a moment.",
-    "emptyTitle": "No attendance recorded yet",
     "rateNone": "No lesson has been recorded yet",
     "rateDetail": "{present} of {counted} recorded lessons",
-    "tableCaption": "Your attendance per lesson: day, time, subject and status"
+    "month": "You were at {attended} of {lessons, plural, one {# recorded lesson} other {# recorded lessons}}.",
+    "emptyTitle": "No attendance recorded",
+    "empty": "Attendance shows here once a teacher has recorded it for one of your lessons.",
+    "noYearTitle": "No school year to show",
+    "noYear": "Your attendance shows once the school year has started.",
+    "loadFailed": "Your attendance could not be loaded",
+    "loadFailedHint": "Nothing in your attendance has changed.",
+    "refreshFailed": "Your attendance could not be read again. This is what was read last.",
+    "retry": "Try again"
   },
   "guardian": {
     "otherSchoolsTitle": "Children at other schools",
@@ -9859,6 +9872,14 @@
     "CHECKLISTS": "Instruction proofs and consents for pupils who left before {date} have been purged under the school's decision.",
     "EXTERNAL_BOOKINGS": "External bookings that ended before {date} have been purged under the school's decision."
   },
+  "pupilAbsence": {
+    "deleteNamed": "Delete the report, {date}",
+    "deleteTitle": "Delete the report, {date}?",
+    "deleteBody": "The school and your teachers no longer see the report. If you are away that day after all, report it again.",
+    "loadFailed": "The absence report could not be loaded",
+    "leaveLoadFailed": "The leave request could not be loaded",
+    "loadFailedHint": "Reload the page in a moment."
+  },
   "pupilLeave": {
     "body": "The head teacher decides, or your mentor when the head has delegated shorter leave. You are of age and apply yourself: your guardians are not asked and do not see your leave.",
     "notOfAge": "The school does not have you as of age. Ask the school."
@@ -11856,6 +11877,28 @@
       "noAlarm": "No alarm is going",
       "noAlarmBody": "When the school starts an alarm your groups are shown here, and you get a notice.",
       "managementView": "Management view"
+    }
+  },
+  "schoolContact": {
+    "title": "The school's telephone and email",
+    "description": "Pupils and guardians see the details at the bottom of their pages. Enter the school's own details, not a person's. An empty field is not shown.",
+    "absencePhone": "Telephone for reporting absence",
+    "absencePhoneHint": "Leave it empty if you do not take absence reports by telephone.",
+    "phone": "The office's telephone",
+    "email": "The school's email",
+    "wrongPhone": "Enter a telephone number, for example 08-123 45 67.",
+    "wrongEmail": "Enter an email address, for example name@skola.se.",
+    "save": "Save the contact details",
+    "saved": "The contact details are saved.",
+    "readOnly": "You can read the details but not change them.",
+    "loadFailed": "The contact details could not be loaded.",
+    "loadFailedHint": "Reload the page and try again.",
+    "line": {
+      "title": "Contact the school",
+      "absence": "Report absence by telephone:",
+      "office": "The office:",
+      "phone": "The school's telephone, also to report absence:",
+      "email": "The school's email:"
     }
   },
   "schoolDay": {
@@ -14462,7 +14505,47 @@
     "noUndoNothing": "The run wrote nothing, so there is nothing to undo.",
     "noUndoNoVersion": "The version Before the first timetable has been removed, so the run cannot be undone.",
     "noUndoNoVersionContinue": "The version Before the first timetable has been removed, so the run can neither be undone nor continued. A new run saves a new version.",
-    "noUndoOther": "This run cannot be undone."
+    "noUndoOther": "This run cannot be undone.",
+    "before": {
+      "reading": "Checking what has been entered…",
+      "title": "Before you start",
+      "gaps": {
+        "NO_REQUIREMENTS": "The school year has no curriculum entries, so there is nothing to place.",
+        "NO_ROOMS": "No rooms have been added, so the lessons are placed without a room.",
+        "ROOM_TYPE_WITHOUT_ROOM": "{count, plural, one {# subject needs} other {# subjects need}} a room type that no room has. Those lessons are placed without a room.",
+        "NO_FRAME_TIMES": "No frame times have been added. Lessons can then be placed Monday to Friday between 07.00 and 18.00.",
+        "FRAME_TIMES_MISSING": "{count, plural, one {One year group with classes has no frame time. It is} other {# year groups with classes have no frame time. They are}} placed within the hours the school's other frame times span.",
+        "LUNCH_OFF": "Lunch is off, so no time is kept free for the classes' lunch.",
+        "CLASSES_WITHOUT_POSTS": "{count, plural, one {# class is reached by no curriculum entry and gets} other {# classes are reached by no curriculum entry and get}} no lessons.",
+        "CLASSES_WITHOUT_GRADE": "{count, plural, one {# class has no year group, so no year group's breaks apply to it. It is} other {# classes have no year group, so no year group's breaks apply to them. They are}} placed within the hours the school's frame times span (with no frame times, 07.00–18.00).",
+        "TEACHING_GROUPS_WITHOUT_MEMBERS": "{count, plural, one {# teaching group has no year group, so no year group's breaks apply to its lessons. They are} other {# teaching groups have no year group, so no year group's breaks apply to their lessons. They are}} placed within the hours the school's frame times span (with no frame times, 07.00–18.00)."
+      },
+      "shared": "{count, plural, one {# lesson is not placed: a part of a shared entry has no teacher.} other {# lessons are not placed: parts of shared entries have no teacher.}}",
+      "block": "{count, plural, one {# lesson in a parallel block is} other {# lessons in parallel blocks are}} not placed by the run.",
+      "untaught": "{count, plural, one {# lesson is placed without a teacher, and no teacher clash is checked for it.} other {# lessons are placed without a teacher, and no teacher clashes are checked for them.}}",
+      "untaughtRefuse": "The school's choice Generation without teachers: Refuse applies to the Generate schedule button, not to this run.",
+      "lowersSummary": "{count, plural, one {# thing can make the result worse} other {# things can make the result worse}}",
+      "otherYear": "This is not the active school year. Only the lessons, the rooms and lunch are checked here.",
+      "failed": "Not everything could be checked just now.",
+      "failedStart": "You can start anyway.",
+      "intake": "Everything that is missing is listed in What came in"
+    },
+    "next": {
+      "openBrick": "Open the brick",
+      "openBrickFor": "Open the brick for {subject} in {group}",
+      "prepare": "Prepare a new run with the box ticked",
+      "pressContinue": "Press Continue below to try again.",
+      "pressNew": "Press New run below to try again.",
+      "hint": {
+        "NO_FREE_START": "The brick shows possible times. If there are none, type a time and press Place: Make room is offered if something can be moved. Also check the frame times, the closed times and the teaching posts.",
+        "NO_ROOM": "In the brick you can choose No room.",
+        "BLOCK": "Placing the block lays all of it, and so does the Generate schedule button."
+      },
+      "gone": "{subject} in {group} is already placed. There is no brick left to open.",
+      "ofABlock": "{subject} in {group} is in a parallel block and is placed under Place in the week.",
+      "noTeacher": "A part of {subject} in {group} has no teacher. Give the entry one, and the brick gets a form.",
+      "readFailed": "The bricks could not be read. Try again."
+    }
   },
   "teacherHandover": {
     "title": "Hand over a position",

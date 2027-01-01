@@ -15,7 +15,7 @@ import sv from "@/messages/sv.json";
 
 const get = vi.hoisted(() => vi.fn());
 const post = vi.hoisted(() => vi.fn());
-const toast = vi.hoisted(() => ({ success: vi.fn(), error: vi.fn() }));
+const toast = vi.hoisted(() => ({ success: vi.fn(), error: vi.fn(), info: vi.fn() }));
 vi.mock("sonner", () => ({ toast }));
 vi.mock("@/lib/api", async (original) => ({ ...(await original<typeof import("@/lib/api")>()), api: { get, post } }));
 
@@ -59,8 +59,16 @@ const subjects = new Map([
   ["sv", { name: "Svenska" }],
 ]);
 
+/** The tray as the gateway answers it, and Vad kom in with no gap: both are read by the panel beside the run. */
+let trayBricks: object[] = [];
+const answers = (current: FirstScheduleRun | null) => async (url: string) => {
+  if (url.startsWith("/api/v1/board-tray")) return { bricks: trayBricks, groups: [], tally: { lessons: trayBricks.length, left: trayBricks.length } };
+  if (url.startsWith("/api/v1/intake")) return { year: { id: "y1", name: "2026/2027", isActive: true }, areas: [], hard: 0, soft: 0, info: 0 };
+  return { run: current };
+};
+
 function mount(current: FirstScheduleRun | null, over: Partial<FirstSchedulePanelProps> = {}, locale: "sv" | "en" = "sv") {
-  get.mockImplementation(async () => ({ run: current }));
+  get.mockImplementation(answers(current));
   const guard = vi.fn(async (go: () => Promise<unknown>, _options?: unknown) => go());
   const props: FirstSchedulePanelProps = {
     yearId: "y1",
@@ -69,6 +77,7 @@ function mount(current: FirstScheduleRun | null, over: Partial<FirstSchedulePane
     groupById: groups,
     subjectById: subjects,
     onShowGroup: vi.fn(),
+    onOpenBrick: vi.fn(),
     onClose: vi.fn(),
     guard: guard as unknown as FirstSchedulePanelProps["guard"],
     onRestored: vi.fn(),
@@ -95,6 +104,8 @@ beforeEach(() => {
   post.mockResolvedValue({ runId: "run-2" });
   toast.success.mockReset();
   toast.error.mockReset();
+  toast.info.mockReset();
+  trayBricks = [];
   window.localStorage.clear();
 });
 afterEach(() => cleanup());
@@ -146,12 +157,12 @@ describe("FirstSchedulePanel: starting", () => {
     render(
       <QueryClientProvider client={client}>
         <NextIntlClientProvider locale="sv" messages={sv}>
-          <FirstSchedulePanel yearId="y1" yearName="2026/2027" writable groupById={groups} subjectById={subjects} onShowGroup={vi.fn()} onClose={vi.fn()} guard={(go) => go()} onRestored={vi.fn()} />
+          <FirstSchedulePanel yearId="y1" yearName="2026/2027" writable groupById={groups} subjectById={subjects} onShowGroup={vi.fn()} onOpenBrick={vi.fn()} onClose={vi.fn()} guard={(go) => go()} onRestored={vi.fn()} />
         </NextIntlClientProvider>
       </QueryClientProvider>,
     );
     expect(await screen.findByText("Det gick inte att läsa körningen.")).toBeInTheDocument();
-    get.mockResolvedValue({ run: null });
+    get.mockImplementation(answers(null));
     fireEvent.click(screen.getByRole("button", { name: "Försök igen" }));
     expect(await screen.findByRole("button", { name: "Starta" })).toBeInTheDocument();
   });
@@ -237,8 +248,8 @@ describe("FirstSchedulePanel: when it has ended", () => {
     const rows = within(screen.getByRole("list")).getAllByRole("listitem");
     expect(rows.map((row) => row.textContent)).toEqual([
       "7A, Matematik: 1 lektionEn orsak som sidan inte har ord för än. Ladda om sidan.Visa 7A",
-      "7A, Svenska: 3 lektionerTid finns, men ingen ledig sal.Visa 7A",
-      "8B, Matematik: 1 lektionLektioner som redan låg står i vägen. Kryssa i ”Får även flytta lektioner som redan låg” och starta en ny körning.Visa 8B",
+      `7A, Svenska: 3 lektionerTid finns, men ingen ledig sal.Visa 7A${sv.firstSchedule.next.hint.NO_ROOM}Öppna brickanSalar`,
+      "8B, Matematik: 1 lektionLektioner som redan låg står i vägen. Kryssa i ”Får även flytta lektioner som redan låg” och starta en ny körning.Visa 8BFörbered en ny körning med krysset",
     ]);
     fireEvent.click(within(rows[2]!).getByRole("button", { name: "Visa 8B" }));
     expect(props.onShowGroup).toHaveBeenCalledWith("g2");
@@ -523,5 +534,209 @@ describe("FirstSchedulePanel: what it says around the run", () => {
     // Stopped before it saved a version: it can still be continued, so nothing is said to be removed.
     mount(run({ status: "STOPPED", canContinue: true, canUndo: false, versionId: null, placed: 0, moved: 0 }));
     expect((await screen.findByTestId("first-schedule-no-undo")).textContent).toBe(sv.firstSchedule.noUndoNothing);
+  });
+});
+
+describe("FirstSchedulePanel: what comes next for what was left (G1)", () => {
+  const leftOf = (reason: string) => [{ postId: "p1", studentGroupId: "g1", subjectId: "ma", reason, count: 1 }];
+  const brick = (over: object = {}) => ({ postId: "p1", nth: 1, partKey: "k", lessonId: null, studentGroupId: "g1", subjectId: "ma", teacherId: "t1", minutes: 60, cannotPlace: null, ...over });
+  const next = () => screen.queryByTestId("first-schedule-next");
+  const ended = async (reason: string, over: Partial<FirstScheduleRun> = {}, panel: Partial<FirstSchedulePanelProps> = {}) => {
+    const mounted = mount(run({ laid: 39, leftover: leftOf(reason), ...over }), panel);
+    await screen.findByTestId("first-schedule-ended");
+    return mounted;
+  };
+  const links = () => within(next()!).queryAllByRole("link").map((link) => [link.textContent, link.getAttribute("href")]);
+  const buttons = () => within(next()!).queryAllByRole("button").map((button) => button.textContent);
+
+  it.each([
+    ["NO_FREE_START", ["Öppna brickan"], []],
+    ["NO_ROOM", ["Öppna brickan"], [["Salar", "/sv/admin/rooms"]]],
+    ["JUDGE", ["Öppna brickan"], []],
+    ["REFUSED", ["Öppna brickan"], []],
+    ["LOCK_NO_ROOM", [], [["Tillgänglighet", "/sv/admin/constraints#salslasningar"]]],
+    ["NO_TEACHER", [], [["Tjänstefördelning", "/sv/admin/staffing"]]],
+    ["BLOCK", [], [["Förlägg i veckan", "/sv/admin/placements"]]],
+    ["STANDING_IN_THE_WAY", ["Förbered en ny körning med krysset"], []],
+    ["LOCKED_IN_THE_WAY", ["Förbered en ny körning med krysset"], []],
+    ["TIME", [], []],
+    ["NOT_TRIED", [], []],
+    ["BOARD_CHANGED", [], []],
+  ])("offers after %s its own way on", async (reason, expectedButtons, expectedLinks) => {
+    await ended(reason);
+    expect(buttons()).toEqual(expectedButtons);
+    expect(links()).toEqual(expectedLinks);
+    expect(next()!.textContent).not.toContain("firstSchedule");
+  });
+
+  it("has a case above for every reason the run can give", async () => {
+    const { LEFT_REASONS } = await import("@/lib/first-schedule");
+    const { NEXT_OF } = await import("@/components/schedule/first-schedule-next");
+    expect(Object.keys(NEXT_OF).sort()).toEqual([...LEFT_REASONS, "OTHER"].sort());
+  });
+
+  it("offers nothing after a reason the page has no words for: the sentence says to load it again", async () => {
+    await ended("A_NEW_ONE");
+    expect(next()).toBeNull();
+  });
+
+  it.each(["TIME", "NOT_TRIED", "BOARD_CHANGED"])("points after %s at the button below that the run offers", async (reason) => {
+    await ended(reason, { status: "STOPPED", canContinue: true });
+    expect(next()!.textContent).toBe(sv.firstSchedule.next.pressContinue);
+    cleanup();
+    await ended(reason);
+    expect(next()!.textContent).toBe(sv.firstSchedule.next.pressNew);
+  });
+
+  it("gives a reader the pages and no button", async () => {
+    await ended("NO_ROOM", {}, { writable: false });
+    expect(buttons()).toEqual([]);
+    expect(links()).toEqual([["Salar", "/sv/admin/rooms"]]);
+    cleanup();
+    await ended("STANDING_IN_THE_WAY", {}, { writable: false });
+    expect(next()?.textContent ?? "").toBe("");
+    cleanup();
+    await ended("TIME", {}, { writable: false });
+    expect(next()?.textContent ?? "").toBe("");
+  });
+
+  it("leads a block's card to the block and offers no brick, whatever the reason", async () => {
+    await ended("NO_FREE_START", { leftover: [{ postId: "p", studentGroupId: "g1", subjectId: "ma", reason: "NO_FREE_START", count: 1, card: true }] });
+    expect(screen.queryByRole("button", { name: "Öppna brickan för Matematik i 7A" })).toBeNull();
+    expect(next()!.textContent).toContain(sv.firstSchedule.next.hint.BLOCK);
+    expect(screen.getByRole("link", { name: sv.nav.placementWeek })).toHaveAttribute("href", "/sv/admin/placements");
+  });
+
+  const ofOne = (postId: string, card?: true) => ({ postId, studentGroupId: "g1", subjectId: "ma", reason: "NO_FREE_START", count: 1, ...(card ? { card } : {}) });
+  it.each([
+    ["the block's first", [ofOne("p", true), ofOne("q")]],
+    ["the block's last", [ofOne("p"), ofOne("q", true)]],
+  ])("offers the brick where only some of a row's lessons are a block's card (%s)", async (_, leftover) => {
+    await ended("NO_FREE_START", { leftover });
+    expect(screen.getByRole("button", { name: "Öppna brickan för Matematik i 7A" })).toBeInTheDocument();
+    expect(screen.queryByRole("link", { name: sv.nav.placementWeek })).toBeNull();
+    expect(next()!.textContent).toContain(sv.firstSchedule.next.hint.NO_FREE_START);
+  });
+
+  it("says what to do beside the reasons whose door does not, to a writer alone", async () => {
+    await ended("NO_FREE_START");
+    expect(next()!.textContent).toContain(sv.firstSchedule.next.hint.NO_FREE_START);
+    cleanup();
+    await ended("BLOCK");
+    expect(next()!.textContent).toContain(sv.firstSchedule.next.hint.BLOCK);
+    cleanup();
+    await ended("NO_ROOM", {}, { writable: false });
+    expect(next()!.textContent).not.toContain(sv.firstSchedule.next.hint.NO_ROOM);
+  });
+
+  it("prepares a new run with the box ticked, and starts nothing", async () => {
+    await ended("STANDING_IN_THE_WAY");
+    fireEvent.click(screen.getByRole("button", { name: "Förbered en ny körning med krysset" }));
+    expect(screen.getByRole("checkbox", { name: "Får även flytta lektioner som redan låg" })).toBeChecked();
+    expect(screen.getByRole("button", { name: "Starta" })).toBeInTheDocument();
+    expect(post).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole("button", { name: "Starta" }));
+    await waitFor(() => expect(post).toHaveBeenCalledWith("/api/v1/first-schedule", { academicYearId: "y1", mayMoveStanding: true }));
+  });
+
+  const box = () => screen.getByRole("checkbox", { name: "Får även flytta lektioner som redan låg" });
+
+  it.each([
+    ["prepared from a row", () => fireEvent.click(screen.getByRole("button", { name: "Förbered en ny körning med krysset" }))],
+    [
+      "ticked by hand",
+      () => {
+        fireEvent.click(screen.getByRole("button", { name: "Ny körning" }));
+        fireEvent.click(box());
+      },
+    ],
+  ])("drops the tick %s when the form is left by Tillbaka: the next form opens without it", async (_how, tick) => {
+    await ended("STANDING_IN_THE_WAY");
+    tick();
+    expect(box()).toBeChecked();
+    fireEvent.click(screen.getByRole("button", { name: "Tillbaka" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Ny körning" }));
+    expect(box()).not.toBeChecked();
+    expect(post).not.toHaveBeenCalled();
+  });
+
+  it("drops the tick once the prepared run has begun: a later form opens without it", async () => {
+    await ended("STANDING_IN_THE_WAY");
+    fireEvent.click(screen.getByRole("button", { name: "Förbered en ny körning med krysset" }));
+    get.mockImplementation(answers(run({ id: "run-2" })));
+    fireEvent.click(screen.getByRole("button", { name: "Starta" }));
+    await waitFor(() => expect(post).toHaveBeenCalledWith("/api/v1/first-schedule", { academicYearId: "y1", mayMoveStanding: true }));
+    fireEvent.click(await screen.findByRole("button", { name: "Ny körning" }));
+    expect(box()).not.toBeChecked();
+  });
+
+  it("opens the brick of the row, read when it is pressed", async () => {
+    const { props, invalidate } = await ended("NO_FREE_START");
+    // Laid by someone else or not, the tray is asked now and not when the run ended.
+    trayBricks = [brick({ subjectId: "sv" }), brick({ cannotPlace: "NO_TEACHER", nth: 2 }), brick({ nth: 3, lessonId: "lesson-9" })];
+    fireEvent.click(screen.getByRole("button", { name: "Öppna brickan för Matematik i 7A" }));
+    await waitFor(() => expect(props.onOpenBrick).toHaveBeenCalledWith({ key: "lesson-9", groupId: "g1" }));
+    // The tray that is opened reads again first.
+    expect(invalidate).toHaveBeenCalledWith({ queryKey: ["boardTray"] });
+    expect(toast.info).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    [[], "next.gone"],
+    [[brick({ studentGroupId: "g2" }), brick({ subjectId: "sv" })], "next.gone"],
+    [[brick({ card: 1, cannotPlace: "BLOCK" })], "next.ofABlock"],
+  ] as const)("opens no empty tray when there is no brick to open: says it (%#)", async (bricks, key) => {
+    const { props } = await ended("NO_FREE_START");
+    trayBricks = [...bricks];
+    fireEvent.click(screen.getByRole("button", { name: "Öppna brickan för Matematik i 7A" }));
+    const sentence = sv.firstSchedule.next[key.split(".")[1] as "gone" | "ofABlock"].replace("{subject}", "Matematik").replace("{group}", "7A");
+    await waitFor(() => expect(toast.info).toHaveBeenCalledWith(sentence));
+    expect(props.onOpenBrick).not.toHaveBeenCalled();
+  });
+
+  it("says of a share with no teacher that it has none, not that it is laid", async () => {
+    await ended("NO_FREE_START");
+    trayBricks = [brick({ teacherId: null, cannotPlace: "NO_TEACHER" })];
+    fireEvent.click(screen.getByRole("button", { name: "Öppna brickan för Matematik i 7A" }));
+    await waitFor(() => expect(toast.info).toHaveBeenCalledWith(sv.firstSchedule.next.noTeacher.replace("{subject}", "Matematik").replace("{group}", "7A")));
+  });
+
+  it("opens nothing once the panel has been closed while the bricks were read", async () => {
+    const { props } = await ended("NO_FREE_START");
+    let answer!: (value: unknown) => void;
+    get.mockImplementation(() => new Promise((resolve) => (answer = resolve)));
+    fireEvent.click(screen.getByRole("button", { name: "Öppna brickan för Matematik i 7A" }));
+    await waitFor(() => expect(answer).toBeDefined());
+    cleanup();
+    answer({ bricks: [brick()], groups: [], tally: { lessons: 1, left: 1 } });
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(props.onOpenBrick).not.toHaveBeenCalled();
+  });
+
+  it("says that the bricks could not be read", async () => {
+    const { props } = await ended("NO_FREE_START");
+    get.mockRejectedValue(new ApiError(500, "x", undefined));
+    fireEvent.click(screen.getByRole("button", { name: "Öppna brickan för Matematik i 7A" }));
+    await waitFor(() => expect(toast.error).toHaveBeenCalledWith(sv.firstSchedule.next.readFailed));
+    expect(props.onOpenBrick).not.toHaveBeenCalled();
+  });
+});
+
+describe("FirstSchedulePanel: before a start (G1)", () => {
+  it("says above Starta what stands in the way, and starts all the same", async () => {
+    trayBricks = [{ postId: "p1", nth: 1, studentGroupId: "g1", subjectId: "ma", teacherId: null, cannotPlace: "NO_TEACHER" }];
+    mount(null);
+    const section = await screen.findByTestId("first-schedule-before");
+    const start = screen.getByRole("button", { name: "Starta" });
+    expect(section.compareDocumentPosition(start) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(start).toBeEnabled();
+    fireEvent.click(start);
+    await waitFor(() => expect(post).toHaveBeenCalled());
+  });
+
+  it("says it to a reader too", async () => {
+    trayBricks = [{ postId: "p1", nth: 1, studentGroupId: "g1", subjectId: "ma", teacherId: null, cannotPlace: "NO_TEACHER" }];
+    mount(null, { writable: false });
+    expect(await screen.findByTestId("first-schedule-before")).toBeInTheDocument();
   });
 });

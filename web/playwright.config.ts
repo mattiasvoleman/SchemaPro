@@ -6,7 +6,7 @@ import { STUB_ORIGIN } from "./e2e/stub/sessions";
  * onto the engineering spec's gates:
  *
  *   smoke         — functional: locale routing, auth gating, login form
- *   a11y          — axe-core WCAG 2.1 AA, zero violations (§2), on the public
+ *   a11y          — axe-core WCAG 2.2 AA, zero violations (§2), on the public
  *                   pages and on every signed-in route for its role(s), plus
  *                   the accessibility-tree baselines of the key screens
  *   visual        — pixel diff vs committed baselines, ≤0.1% variance (§2)
