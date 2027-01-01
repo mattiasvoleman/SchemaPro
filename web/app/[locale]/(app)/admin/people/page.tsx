@@ -155,7 +155,7 @@ import { PageHeader } from "@/components/layout/page-header";
 import { Button } from "@/components/ui/button";
 import { DateField } from "@/components/ui/date-field";
 import { usePupilChanges, usePupilChangeWrites } from "@/lib/pupil-change-queries";
-import { RemovedPlans, removedByClassChange, tomorrow, WhenChoice, type When } from "@/components/people/planned-change-notes";
+import { dayIsOutside, RemovedPlans, removedByClassChange, todayInSweden, tomorrow, WhenChoice, type When } from "@/components/people/planned-change-notes";
 import { formatDay } from "@/lib/staffing-day";
 import { Input } from "@/components/ui/input";
 import { filterByQuery } from "@/lib/search";
@@ -868,6 +868,8 @@ export default function PeoplePage() {
   const plansChange = classCanWait && form.classWhen === "date" && form.classFrom !== "";
   // With Ett datum chosen nothing is saved without a day: an empty field never stands for now.
   const dayMissing = classCanWait && form.classWhen === "date" && form.classFrom === "";
+  // Said before anything is made: the gateway's refusal of a typed day would come after a new pupil is saved.
+  const dayOutside = plansChange && dayIsOutside(form.classFrom, activeYear?.endDate.slice(0, 10));
   // What the pupil has waiting, and what this save takes away of it (the database does the taking).
   const waitingQuery = usePupilChanges(editing?.id ?? "", editing?.role === "STUDENT");
   const waitingChanges = waitingQuery.data ?? [];
@@ -927,7 +929,8 @@ export default function PeoplePage() {
         email: address || null,
         phone: body.phone,
         isActive: true,
-        invitedAt: null,
+        // Made and invited is both or neither in the gateway: a second save does not invite them again.
+        invitedAt: invite ? new Date().toISOString() : null,
         studentGroupId: body.studentGroupId,
       });
     const planTheChange = async (studentId: string) => {
@@ -1444,7 +1447,11 @@ export default function PeoplePage() {
                     {person.studentGroupId ? (
                       groupName(person.studentGroupId)
                     ) : person.start ? (
-                      t("startsOn", { group: person.start.className, date: formatDay(person.start.date, locale) })
+                      person.start.date < todayInSweden() ? (
+                        t("startOverdue", { date: formatDay(person.start.date, locale) })
+                      ) : (
+                        t("startsOn", { group: person.start.className, date: formatDay(person.start.date, locale) })
+                      )
                     ) : (
                       <span className="text-muted-foreground">—</span>
                     )}
@@ -1695,6 +1702,7 @@ export default function PeoplePage() {
                     id="person-class-from"
                     label={t(changeKind === "START" ? "startDate" : "classFrom")}
                     hint={dayMissing ? tChanges("dayMissing") : t(changeKind === "START" ? "startDateHint" : "classFromHint")}
+                    error={dayOutside ? tChanges("dayOutside") : undefined}
                   >
                     <DateField
                       id="person-class-from"
@@ -1792,6 +1800,7 @@ export default function PeoplePage() {
                 needsAddress ||
                 postProblem !== null ||
                 dayMissing ||
+                dayOutside ||
                 mutations.create.isPending ||
                 mutations.update.isPending ||
                 employmentActions.save.isPending

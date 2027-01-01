@@ -121,7 +121,14 @@ export class PupilOnboardingService {
               starts: !home.academicYear.isActive && home.academicYear.startDate.getTime() > now.getTime() ? dayOf(home.academicYear.startDate) : null,
             }
           : null,
-        start: planned?.studentGroup ? { date: dayOf(planned.date), classId: planned.studentGroup.id, className: planned.studentGroup.name } : null,
+        start: planned?.studentGroup
+          ? {
+              date: dayOf(planned.date),
+              classId: planned.studentGroup.id,
+              className: planned.studentGroup.name,
+              ...(dayOf(planned.date) < dayOf(todayInZone('Europe/Stockholm', now)) ? { overdue: true as const } : {}),
+            }
+          : null,
         year: year && { id: year.id, name: year.name, isActive: year.isActive },
         years: shown.map((row) => ({ id: row.id, name: row.name, isActive: row.isActive })),
         yearClass,

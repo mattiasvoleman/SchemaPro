@@ -141,7 +141,8 @@ describe('IntakeService.read', () => {
       role: 'STUDENT',
       isActive: true,
       studentGroupId: null,
-      pupilChanges: { none: { kind: 'START', doneAt: null, refusedAt: null, studentGroupId: { not: null } } },
+      // A start whose day has passed unmade counts as none: the pupil is without a class again.
+      pupilChanges: { none: { kind: 'START', doneAt: null, refusedAt: null, studentGroupId: { not: null }, date: { gte: expect.any(Date) } } },
     });
   });
 

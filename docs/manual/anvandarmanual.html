@@ -1828,6 +1828,13 @@
     räknas till dess inte med i upprop vid larm eller bland skolans elever. I
     klasskolumnen på Personer står dagen och klassen. Går det inte att planera
     dagen finns eleven ändå kvar, utan klass, och sidan säger varför.
+    Undervisningsgrupper väljs från startdagen: till dess kan eleven inte läggas
+    i någon av årets undervisningsgrupper, varken på elevsidan, i grupplistan
+    eller genom en importfil, och en elev som redan går i en sådan tas ur den
+    innan en startdag planeras. Får eleven en klass före dagen, i vilket läsår
+    det än är, försvinner startdagen. Passerar dagen utan att bytet har gjorts
+    står det <span class="ui">Skulle ha börjat</span> med dagen, och eleven
+    räknas åter bland dem som saknar klass.
   </p>
   <p>
     <strong>En elev som slutar.</strong> <span class="ui">Avsluta</span> på
@@ -1863,8 +1870,10 @@
     <span class="ui">Ett datum</span>. Bytet planeras för alla eller för ingen:
     den som inte går i en klass i år, eller har sin sista skoldag före dagen,
     står med sitt skäl, och du kan spara för de andra. Ett väntande klassbyte
-    eller en startdag som redan finns ersätts av det nya, och dialogen säger
-    för hur många.
+    ersätts av det nya, och dialogen säger för hur många. De som redan går i
+    klassen behåller sitt väntande byte, och dialogen säger hur många de är.
+    Ett datum och en ny status sparas inte på samma gång: har du valt det ena
+    går det andra inte att välja.
   </p>
   <p>
     <strong>Kommande ändringar.</strong> Det som är planerat för en elev står på

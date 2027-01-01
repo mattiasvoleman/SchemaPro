@@ -8,7 +8,7 @@ import { JwtAuthGuard } from '../auth/jwt-auth.guard';
 import { RolesGuard } from '../auth/roles.guard';
 import type { BulkResult } from '../common/bulk';
 import { BulkPlanMoveDto, PlanPupilChangeDto } from './dto/pupil-change.dto';
-import { PupilChangesService, type PupilChangeView } from './pupil-changes.service';
+import { PupilChangesService, type PlannedMovesConsequences, type PupilChangeView } from './pupil-changes.service';
 
 const uuid = new ParseUUIDPipe({ version: '4' });
 
@@ -28,7 +28,7 @@ export class PupilChangeCountsController {
   @Post('bulk')
   @HttpCode(HttpStatus.OK)
   @Area('PERSONAL')
-  planMoves(@Body() dto: BulkPlanMoveDto, @CurrentUser() user: AuthenticatedUser): Promise<BulkResult<{ plannedChanges: number }>> {
+  planMoves(@Body() dto: BulkPlanMoveDto, @CurrentUser() user: AuthenticatedUser): Promise<BulkResult<PlannedMovesConsequences>> {
     return this.changes.planMoves(dto, user);
   }
 }

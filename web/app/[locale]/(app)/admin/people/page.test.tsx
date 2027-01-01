@@ -936,11 +936,59 @@ describe("People page", () => {
       expect(planChange).toHaveBeenLastCalledWith({ studentId: "s-new", kind: "START", date: "2099-03-15", studentGroupId: "g-7b" });
     });
 
+    it("makes no pupil for a typed first day that has passed (E3b)", async () => {
+      const user = userEvent.setup();
+      render(<PeoplePage />);
+
+      await user.click(screen.getByRole("button", { name: "addPerson" }));
+      await user.type(screen.getByLabelText("firstName"), "Ny");
+      await user.type(screen.getByLabelText("lastName"), "Elev");
+      await user.click(within(screen.getByRole("dialog")).getByRole("combobox", { name: /^class/ }));
+      await user.click(await screen.findByRole("option", { name: "7B" }));
+      await user.click(screen.getByRole("radio", { name: "onDate" }));
+      await user.type(screen.getByRole("textbox", { name: /^startDate/ }), "2020-03-15");
+      expect(screen.getByRole("button", { name: "saveAndPlanStart" })).toBeDisabled();
+      expect(createPerson).not.toHaveBeenCalled();
+    });
+
+    it("invites a pupil who was made once, however often the first day is tried (E3b)", async () => {
+      const user = userEvent.setup();
+      createPerson.mockResolvedValue({ id: "s-new" });
+      planChange.mockRejectedValueOnce(new Error("refused")).mockResolvedValue([]);
+      render(<PeoplePage />);
+
+      await user.click(screen.getByRole("button", { name: "addPerson" }));
+      await user.type(screen.getByLabelText("firstName"), "Ny");
+      await user.type(screen.getByLabelText("lastName"), "Elev");
+      await user.type(screen.getByLabelText(/^email/), "ny.elev@example.com");
+      await user.click(screen.getByRole("switch", { name: "sendInvitation" }));
+      await user.click(within(screen.getByRole("dialog")).getByRole("combobox", { name: /^class/ }));
+      await user.click(await screen.findByRole("option", { name: "7B" }));
+      await user.click(screen.getByRole("radio", { name: "onDate" }));
+      await user.type(screen.getByRole("textbox", { name: /^startDate/ }), "2099-03-15");
+      await user.click(screen.getByRole("button", { name: "saveAndPlanStart" }));
+      expect(createPerson).toHaveBeenCalledWith(expect.objectContaining({ sendInvitation: true }));
+
+      await user.click(screen.getByRole("button", { name: "saveAndPlanStart" }));
+      expect(planChange).toHaveBeenCalledTimes(2);
+      expect(inviteOne).not.toHaveBeenCalled();
+    });
+
     it("says in the list when a pupil in no class starts, and in which (E3b)", () => {
       people.push({ ...person("st-9", "Nora", "Ny", "STUDENT", null), start: { date: "2099-03-15", className: "7B" } } as (typeof people)[number]);
       try {
         render(<PeoplePage />);
         expect(within(screen.getByRole("row", { name: /Nora Ny/ })).getByText(/^startsOn\(7B\|/)).toBeInTheDocument();
+      } finally {
+        people.pop();
+      }
+    });
+
+    it("says of a first day that has passed that the pupil should have started (E3b)", () => {
+      people.push({ ...person("st-9", "Nora", "Ny", "STUDENT", null), start: { date: "2020-03-15", className: "7B" } } as (typeof people)[number]);
+      try {
+        render(<PeoplePage />);
+        expect(within(screen.getByRole("row", { name: /Nora Ny/ })).getByText(/^startOverdue\(/)).toBeInTheDocument();
       } finally {
         people.pop();
       }

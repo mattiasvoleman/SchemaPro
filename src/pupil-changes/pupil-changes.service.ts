@@ -18,6 +18,7 @@ import {
   PUPIL_CHANGE_ALREADY_IN_CLASS,
   PUPIL_CHANGE_CLASS_NOT_THIS_YEAR,
   PUPIL_CHANGE_DATE_OUTSIDE,
+  PUPIL_CHANGE_START_DATE_OUTSIDE,
   PUPIL_CHANGE_ENDS_BEFORE_IT_STARTS,
   PUPIL_CHANGE_MESSAGES,
   PUPIL_CHANGE_NEEDS_A_CLASS_NOW,
@@ -25,6 +26,7 @@ import {
   PUPIL_CHANGE_NO_ACTIVE_YEAR,
   PUPIL_CHANGE_NOT_FOUND,
   PUPIL_CHANGE_START_HAS_A_CLASS,
+  PUPIL_CHANGE_START_IN_TEACHING_GROUPS,
 } from './pupil-changes';
 
 export interface PupilChangeView {
@@ -55,6 +57,13 @@ const notFound = () => new NotFoundException({ message: PUPIL_CHANGE_MESSAGES[PU
  * (pupil-changes.job.ts); "Gör nu" makes one today. RLS holds the school, the area and the day: a day that has passed is
  * refused by the database too.
  */
+/** What a class change planned for several answers besides the rows: what it replaces, who is in the class already, and of them who keeps a waiting change. */
+export interface PlannedMovesConsequences {
+  plannedChanges?: number;
+  alreadyThere?: number;
+  keptChanges?: number;
+}
+
 @Injectable()
 export class PupilChangesService {
   constructor(
@@ -108,7 +117,7 @@ export class PupilChangesService {
             ? null
             : dto.kind === 'MOVE'
               ? await classToMoveTo(tx, schoolId, year.id, pupil, dto.studentGroupId!)
-              : await classToStartIn(tx, schoolId, year.id, pupil, dto.studentGroupId!);
+              : await classToStartIn(tx, schoolId, year.id, studentId, pupil, dto.studentGroupId!);
 
         const other = await tx.pupilChange.findFirst({
           where: {
@@ -138,7 +147,7 @@ export class PupilChangesService {
    * judged as the single plan judges them; one who is in the class already is left as they are, as the direct move leaves
    * them. The plans are written when no row is refused.
    */
-  async planMoves(dto: BulkPlanMoveDto, user: AuthenticatedUser): Promise<BulkResult<{ plannedChanges: number }>> {
+  async planMoves(dto: BulkPlanMoveDto, user: AuthenticatedUser): Promise<BulkResult<PlannedMovesConsequences>> {
     const schoolId = requireSchoolId(user);
     const createdById = requireUserId(user);
     const ids = uniqueIds(dto.ids);
@@ -200,6 +209,16 @@ export class PupilChangesService {
                 select: { studentId: true },
               });
         const replaced = new Set(waiting.map((row) => row.studentId)).size;
+        // Those in the class already are written nothing and keep what waits for them: counted, so that the dialog says it.
+        const there = done.filter((id) => byId.get(id)!.studentGroupId === studentGroupId);
+        const keeping =
+          there.length === 0
+            ? []
+            : await tx.pupilChange.findMany({
+                where: { schoolId, studentId: { in: there }, doneAt: null, kind: { in: ['START', 'MOVE'] } },
+                select: { studentId: true },
+              });
+        const kept = new Set(keeping.map((row) => row.studentId)).size;
 
         if (writing.length > 0 && refused.length === 0) {
           await tx.pupilChange.deleteMany({
@@ -210,7 +229,12 @@ export class PupilChangesService {
           });
           await recordRead(tx, 'PEOPLE', writing, user.channel);
         }
-        return { done, refused, ...(replaced > 0 ? { consequences: { plannedChanges: replaced } } : {}) };
+        const consequences: PlannedMovesConsequences = {
+          ...(replaced > 0 ? { plannedChanges: replaced } : {}),
+          ...(there.length > 0 ? { alreadyThere: there.length } : {}),
+          ...(kept > 0 ? { keptChanges: kept } : {}),
+        };
+        return { done, refused, ...(Object.keys(consequences).length > 0 ? { consequences } : {}) };
       });
     } catch (error) {
       if (error instanceof HttpException) throw error;
@@ -294,7 +318,7 @@ async function dayWithin(
   const today = todayInZone(await schoolTimezone(tx, schoolId));
   const date = parseUtcDate(day);
   const tooSoon = kind === 'END' ? date < today : date <= today;
-  if (tooSoon || date > year.endDate) throw badRequest(PUPIL_CHANGE_DATE_OUTSIDE);
+  if (tooSoon || date > year.endDate) throw badRequest(kind === 'START' ? PUPIL_CHANGE_START_DATE_OUTSIDE : PUPIL_CHANGE_DATE_OUTSIDE);
   return date;
 }
 
@@ -305,16 +329,26 @@ async function classThisYear(tx: PrismaClient, schoolId: string, yearId: string,
   if (group.kind !== 'CLASS' || group.academicYearId !== yearId) throw badRequest(PUPIL_CHANGE_CLASS_NOT_THIS_YEAR);
 }
 
-/** The class a START names: a class of the active läsår, for a pupil who is in no class. */
+/** The class a START names: a class of the active läsår, for a pupil who is in no class and no teaching group of the läsår. */
 async function classToStartIn(
   tx: PrismaClient,
   schoolId: string,
   yearId: string,
+  studentId: string,
   pupil: PupilRow,
   studentGroupId: string,
 ): Promise<string> {
   await classThisYear(tx, schoolId, yearId, studentGroupId);
   if (pupil.studentGroupId !== null) throw conflict(PUPIL_CHANGE_START_HAS_A_CLASS);
+  // No lists name a pupil before the first day: one already in teaching groups of the läsår is taken out of them first.
+  const groups = await tx.studentGroupMember.count({ where: { studentId, studentGroup: { academicYearId: yearId } } });
+  if (groups > 0) {
+    throw new ConflictException({
+      message: PUPIL_CHANGE_MESSAGES[PUPIL_CHANGE_START_IN_TEACHING_GROUPS],
+      code: PUPIL_CHANGE_START_IN_TEACHING_GROUPS,
+      params: { count: groups },
+    });
+  }
   return studentGroupId;
 }
 

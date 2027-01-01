@@ -64,7 +64,9 @@ import { Prisma, type PrismaClient } from '@prisma/client';
  *   (update when the class changes, bulkUpdateStudents, bulkRemoveStudents) and
  *   ImportService.importMemberships, whose pupils placed in a half are held
  *   in id order before the members are inserted, as the member trigger would
- *   otherwise hold them in the order of the file.
+ *   otherwise hold them in the order of the file. It holds its pupils in no
+ *   class first, before it reads their planned starts: no write that holds a
+ *   group goes on to hold a pupil in no class.
  *   Steps 1 and 3: ImportService.importGuardians. It holds no group. The
  *   pupils its rows name, and the guardians that already exist, are held in
  *   one id-ordered statement (holdPupils) before the new guardians and the

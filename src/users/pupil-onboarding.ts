@@ -59,8 +59,11 @@ export interface OnboardingFacts {
   };
   /** The class the register holds for the pupil today, whichever läsår the page shows. */
   placement: OnboardingPlacement | null;
-  /** The first day and class of a pupil whose start is planned (a waiting START), who has no class until then. */
-  start: { date: string; classId: string; className: string } | null;
+  /**
+   * The first day and class of a pupil whose start is planned (a waiting START), who has no class until then; `overdue`
+   * where the day has passed with the change unmade.
+   */
+  start: { date: string; classId: string; className: string; overdue?: true } | null;
   /** The läsår the halves, groups and divisions below are of; null in a school with none to show. */
   year: OnboardingYear | null;
   /** What the page may switch between: the active läsår, the one that follows it, and the class's own. */
@@ -102,8 +105,8 @@ export function remainingOf(facts: OnboardingFacts): RemainingRow[] {
   const { pupil } = facts;
   if (!pupil.isActive) return [];
   const rows: RemainingRow[] = [];
-  // A pupil with a planned start has the class they will begin in.
-  if (!facts.placement && !facts.start) rows.push({ code: 'NO_CLASS', area: 'PERSONAL' });
+  // A pupil with a planned start has the class they will begin in; one whose day has passed unmade has none.
+  if (!facts.placement && (!facts.start || facts.start.overdue)) rows.push({ code: 'NO_CLASS', area: 'PERSONAL' });
   // A pupil of age needs none. One whose age the school does not know is asked for one.
   if (pupil.ofAge !== true && !facts.guardians.some((guardian) => guardian.isActive)) {
     rows.push({ code: 'NO_GUARDIAN', area: 'PERSONAL', ended: facts.guardians.length > 0 });

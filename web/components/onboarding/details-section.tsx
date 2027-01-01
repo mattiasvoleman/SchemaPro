@@ -4,7 +4,7 @@ import { useState } from "react";
 import { useLocale, useTranslations } from "next-intl";
 import { toast } from "sonner";
 import { keepFocus, useAccess, useLeaveGuard } from "@/components/onboarding/access";
-import { RemovedPlans, removedByClassChange, tomorrow, WhenChoice, type When } from "@/components/people/planned-change-notes";
+import { dayIsOutside, RemovedPlans, removedByClassChange, tomorrow, WhenChoice, type When } from "@/components/people/planned-change-notes";
 import { ProtectedIdentity } from "@/components/people/protected-identity";
 import { Button } from "@/components/ui/button";
 import { DateField } from "@/components/ui/date-field";
@@ -87,6 +87,8 @@ export function DetailsSection({ data, onCreated }: { data: PupilOnboarding | nu
   const canWait = inNoClass && value.classId !== NO_CLASS && chosenYear !== undefined && chosenYear.id === activeYearId;
   const plansStart = canWait && when === "date" && startDay !== "";
   const dayMissing = canWait && when === "date" && startDay === "";
+  // Said before anything is made: the gateway's refusal would come after a new pupil is saved.
+  const dayOutside = plansStart && dayIsOutside(startDay, activeYear?.endDate.slice(0, 10));
   // The planned start as it stands, and whether this save takes it away (the database does the taking).
   const planned: PupilChange[] = data?.start
     ? [{ id: "start", kind: "START", date: data.start.date, studentGroup: { id: data.start.classId, name: data.start.className }, refusedCode: null }]
@@ -129,7 +131,7 @@ export function DetailsSection({ data, onCreated }: { data: PupilOnboarding | nu
   useLeaveGuard(writes("PERSONAL") && dirty, t("leave"));
 
   const save = async () => {
-    if (pending || !complete || emptied || dayMissing || (data !== null && !dirty)) return;
+    if (pending || !complete || emptied || dayMissing || dayOutside || (data !== null && !dirty)) return;
     const planStart = async (studentId: string) => {
       await plan.mutateAsync({ studentId, kind: "START", date: startDay, studentGroupId: value.classId });
       toast.success(tPeople("startPlanned", { date: day(startDay) }));
@@ -162,7 +164,7 @@ export function DetailsSection({ data, onCreated }: { data: PupilOnboarding | nu
     }
   };
 
-  const plannedText = data?.start ? t("startsPlanned", { className: data.start.className, date: day(data.start.date) }) : null;
+  const plannedText = data?.start ? t(data.start.overdue ? "startOverdue" : "startsPlanned", { className: data.start.className, date: day(data.start.date) }) : null;
   const startText =
     value.classId === NO_CLASS ? plannedText : canWait && when === "date" ? null : startsOn ? t("startsLater", { date: day(startsOn) }) : t("startsNow");
 
@@ -218,7 +220,7 @@ export function DetailsSection({ data, onCreated }: { data: PupilOnboarding | nu
             <div className="space-y-2">
               <WhenChoice id="pupil-class" value={when} onChange={setWhen} />
               {when === "date" ? (
-                <FormField id="pupil-start" label={tPeople("startDate")} hint={dayMissing ? tChanges("dayMissing") : tPeople("startDateHint")}>
+                <FormField id="pupil-start" label={tPeople("startDate")} hint={dayMissing ? tChanges("dayMissing") : tPeople("startDateHint")} error={dayOutside ? tChanges("dayOutside") : undefined}>
                   <DateField
                     id="pupil-start"
                     label={tPeople("startDate")}
@@ -236,9 +238,9 @@ export function DetailsSection({ data, onCreated }: { data: PupilOnboarding | nu
             type="submit"
             aria-disabled={pending || undefined}
             aria-busy={pending}
-            disabled={!complete || emptied || dayMissing || (data !== null && !dirty)}
+            disabled={!complete || emptied || dayMissing || dayOutside || (data !== null && !dirty)}
           >
-            {data === null ? t("create") : t("saveDetails")}
+            {data === null ? t(plansStart ? "createAndPlanStart" : "create") : t(plansStart ? "saveAndPlanStart" : "saveDetails")}
           </Button>
         </form>
       ) : data === null ? (

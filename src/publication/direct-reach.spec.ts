@@ -144,6 +144,15 @@ describe('DirectReachService', () => {
     });
   });
 
+  it('leaves out the guardians of a pupil whose first day is planned ahead', async () => {
+    answers('DIRECT', [row()], 1);
+    await service.read(testUser({ schoolId: SCHOOL }));
+    const guardians = tx.$queryRaw.mock.calls.map((call) => (call[0] as { sql?: string }).sql ?? '').find((sql) => /GuardianStudents/.test(sql));
+    expect(guardians).toMatch(
+      /NOT EXISTS \(SELECT 1 FROM "PupilChanges" p WHERE p\."studentId" = s\."id" AND p\."kind" = 'START' AND p\."doneAt" IS NULL AND p\."date" > CURRENT_DATE\)/,
+    );
+  });
+
   it('does not ask, and counts nobody, once the school has answered', async () => {
     const at = new Date('2026-08-02T10:00:00Z');
     answers('DIRECT', [row({ answered: true, acknowledgedAt: at })]);

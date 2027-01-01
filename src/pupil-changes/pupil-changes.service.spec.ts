@@ -308,13 +308,24 @@ describe('PupilChangesService', () => {
 
     it('is not planned for today, nor for a pupil who is in a class', async () => {
       await expect(world({ pupil: classless }).service.plan(PUPIL, start('2027-01-12'), admin)).rejects.toMatchObject({
-        response: { code: 'PUPIL_CHANGE_DATE_OUTSIDE' },
+        response: { code: 'PUPIL_CHANGE_START_DATE_OUTSIDE' },
       });
       const placed = world();
       await expect(placed.service.plan(PUPIL, start('2027-01-13'), admin)).rejects.toMatchObject({
         response: { code: 'PUPIL_CHANGE_START_HAS_A_CLASS' },
       });
       expect(placed.tx.pupilChange!.create).not.toHaveBeenCalled();
+    });
+
+    it('is not planned for a pupil who is in teaching groups of the läsår, and says how many', async () => {
+      const { tx, service } = world({ pupil: classless });
+      tx.studentGroupMember!.count!.mockResolvedValue(2);
+      await expect(service.plan(PUPIL, start('2027-01-13'), admin)).rejects.toMatchObject({
+        status: 409,
+        response: { code: 'PUPIL_CHANGE_START_IN_TEACHING_GROUPS', params: { count: 2 } },
+      });
+      expect(tx.studentGroupMember!.count).toHaveBeenCalledWith({ where: { studentId: PUPIL, studentGroup: { academicYearId: YEAR } } });
+      expect(tx.pupilChange!.create).not.toHaveBeenCalled();
     });
   });
 
@@ -349,6 +360,16 @@ describe('PupilChangesService', () => {
         data: moved.map((studentId) => ({ schoolId: SCHOOL, studentId, kind: 'MOVE', date: day('2027-02-01'), studentGroupId: TO, createdById: admin.userId })),
       });
       expect(recordedReads(tx)).toEqual([{ kind: 'PEOPLE', channel: 'WEB', ids: moved }]);
+    });
+
+    it('counts those in the class already, and who of them keeps a waiting change', async () => {
+      const { tx, answer } = run([pupil(PUPIL), pupil(OTHER, { studentGroupId: TO }), pupil(HERE, { studentGroupId: TO })], { waiting: [HERE] });
+      await expect(answer).resolves.toMatchObject({ applied: true, consequences: { alreadyThere: 2, keptChanges: 1 } });
+      expect(tx.pupilChange!.findMany).toHaveBeenLastCalledWith({
+        where: { schoolId: SCHOOL, studentId: { in: [OTHER, HERE].sort() }, doneAt: null, kind: { in: ['START', 'MOVE'] } },
+        select: { studentId: true },
+      });
+      expect(tx.pupilChange!.createMany!.mock.calls[0]![0].data).toEqual([expect.objectContaining({ studentId: PUPIL })]);
     });
 
     it('writes none when one is refused, and says why for each', async () => {
