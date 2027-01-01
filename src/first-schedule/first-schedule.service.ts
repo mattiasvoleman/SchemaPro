@@ -43,7 +43,8 @@ export const FIRST_SCHEDULE_VERSION_NAME = 'Före första schemat';
 const BEGIN_TRIES = 3;
 /**
  * The runs this process works on at once; the others wait as PENDING with a live lease. A proposal of the job holds one of the request pool's connections for as long as it
- * counts (up to 90 s: 60 s of counting, and the reads around it), so each run at work takes one of the pool's ten from everybody else (DEPLOYMENT §61).
+ * counts (up to 90 s: 60 s of counting, and the reads around it; up to 210 s for the count of the engine's step, where that is switched on), so each run at work takes one of the
+ * pool's ten from everybody else (DEPLOYMENT §61).
  */
 export const FIRST_SCHEDULE_CONCURRENT = 2;
 

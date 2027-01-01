@@ -13,6 +13,12 @@ export interface RunSearch {
   frozen: ReadonlySet<string>;
   /** The time a proposal of the run may take, in ms. Absent: the request's own. A job has no web request waiting for it. */
   budgetMs?: number;
+  /**
+   * The proposal is only counted and never taken in, so it may be of more bricks than one *Ta in* lays (M15 B: the engine's answer for the whole tray is held against it).
+   */
+  countOnly?: boolean;
+  /** Asked between two units of the proposal's counting, where it gives the event loop back: once true the proposal ends with WorkStopped and answers nothing (common/breather.ts). */
+  stopAsked?: () => boolean;
 }
 
 /** What one write of the run put on the board. */

@@ -331,6 +331,13 @@ export class EnvironmentVariables {
   ABSENCE_STATS_BACKGROUND: string = 'on';
 
   /**
+   * M15 B: whether *Lägg ett första schema* asks the engine first, for as many of the tray's lessons as go (src/first-schedule/first-schedule.engine.ts, DEPLOYMENT §61). `off`
+   * unless set to `on`: with it off the run is the board's own steps alone.
+   */
+  @IsIn(['on', 'off'])
+  FIRST_SCHEDULE_ENGINE: string = 'off';
+
+  /**
    * Kvittens' reminder pass (src/ack/ack.job.ts): once to each guardian who has
    * not confirmed a request whose time the school chose has come. `on` unless
    * set to `off`; the test setup turns it off. A school without kvittens, or
