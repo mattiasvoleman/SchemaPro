@@ -33,6 +33,7 @@ const MAX_DAYS = 366;
 export function LeaveRequestForm({
   own = false,
   studentId,
+  me,
   today,
   policy,
   reload,
@@ -41,6 +42,8 @@ export function LeaveRequestForm({
   readonly own?: boolean;
   /** Whom the request is about; null while there is nobody to choose. */
   readonly studentId: string | null;
+  /** The signed-in person: whose request in the list can be the one that was sent. */
+  readonly me: string | null;
   /** Today by that pupil's school (yyyy-mm-dd). */
   readonly today: string;
   readonly policy: LeavePolicy;
@@ -123,7 +126,7 @@ export function LeaveRequestForm({
         // The answer is what was lost, perhaps, and not the request: a second tap would then file it twice.
         const rows = await readAgain();
         if (rows === undefined) refuse(t('leave.filing.noAnswer'));
-        else if (!listedAsSent(rows, sent)) refuse(t(mayStillArrive(submitFailure) ? 'leave.filing.noAnswer' : 'leave.filing.notListed'));
+        else if (!listedAsSent(rows, sent, me)) refuse(t(mayStillArrive(submitFailure) ? 'leave.filing.noAnswer' : 'leave.filing.notListed'));
         else {
           empty();
           Alert.alert(t('leave.alertTitle'), t('leave.filing.arrived'));
@@ -140,7 +143,7 @@ export function LeaveRequestForm({
     } finally {
       setIsSubmitting(false);
     }
-  }, [own, studentId, startDate, endDate, reason, contactMode, contactName, contactPhone, contactRelation, policy.minDaysAhead, reload, announce, t]);
+  }, [own, studentId, startDate, endDate, reason, contactMode, contactName, contactPhone, contactRelation, policy.minDaysAhead, me, reload, announce, t]);
 
   const fieldLabel = (key: 'leave.contactName' | 'leave.contactPhone' | 'leave.contactRelation' | 'studentLeave.contactRelation'): string =>
     t(contactMode === 'REQUIRED' ? 'leave.fieldRequired' : 'leave.fieldOptional', { label: t(key) });

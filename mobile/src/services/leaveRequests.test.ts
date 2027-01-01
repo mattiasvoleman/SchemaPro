@@ -152,8 +152,9 @@ describe('no answer', () => {
   it('finds the request that was sent among the waiting ones: the same pupil, days and trimmed reason', () => {
     const sent = { studentId: CHILD, startDate: '2026-11-02', endDate: '2026-11-06', reason: '  Familjeresa ' };
     const row = { ...leave('l-1', '2026-10-13T08:00:00.000Z'), startDate: '2026-11-02T00:00:00.000Z', endDate: '2026-11-06T00:00:00.000Z' } as LeaveRequestRow;
-    expect(listedAsSent([row], sent)).toBe(true);
-    expect(listedAsSent([], sent)).toBe(false);
+    const me = row.requestedById!;
+    expect(listedAsSent([row], sent, me)).toBe(true);
+    expect(listedAsSent([], sent, me)).toBe(false);
     const others: Partial<LeaveRequestRow>[] = [
       { studentId: 'another' },
       { startDate: '2026-11-03T00:00:00.000Z' },
@@ -161,8 +162,9 @@ describe('no answer', () => {
       { reason: 'Tandläkare' },
       { status: 'WITHDRAWN' },
       { status: 'APPROVED' },
+      { requestedById: 'the-other-guardian' },
     ];
-    for (const other of others) expect(listedAsSent([{ ...row, ...other }], sent)).toBe(false);
+    for (const other of others) expect(listedAsSent([{ ...row, ...other }], sent, me)).toBe(false);
   });
 });
 

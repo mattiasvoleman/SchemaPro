@@ -131,7 +131,7 @@ describe("lostLeaveAnswer", () => {
   it("reads no list for an answer of the gateway's own, and says nothing of it", async () => {
     const reread = vi.fn(holding(row()));
     for (const refusal of [new ApiError(400, "x", "LEAVE_REQUEST_TOO_LATE"), new ApiError(403, "x"), new ApiError(401, "Not authenticated."), new Error("boom")]) {
-      expect(await lostLeaveAnswer(refusal, sent, reread)).toBeNull();
+      expect(await lostLeaveAnswer(refusal, sent, "g-1", reread)).toBeNull();
     }
     expect(reread).not.toHaveBeenCalled();
   });
@@ -141,27 +141,28 @@ describe("lostLeaveAnswer", () => {
     ["a 500", new ApiError(500, "HTTP 500")],
     ["a 502 from a server on the way", new ApiError(502, "HTTP 502")],
   ])("says what the list shows after %s", async (_what, error) => {
-    expect(await lostLeaveAnswer(error, sent, holding(row()))).toBe("arrived");
-    expect(await lostLeaveAnswer(error, sent, holding())).toBe("notListed");
+    expect(await lostLeaveAnswer(error, sent, "g-1", holding(row()))).toBe("arrived");
+    expect(await lostLeaveAnswer(error, sent, "g-1", holding())).toBe("notListed");
   });
 
   it("takes dates with a time in the list for the days that were sent", async () => {
     const stamped = row({ startDate: "2027-03-08T00:00:00.000Z", endDate: "2027-03-09T00:00:00.000Z" });
-    expect(await lostLeaveAnswer(lost, sent, holding(stamped))).toBe("arrived");
+    expect(await lostLeaveAnswer(lost, sent, "g-1", holding(stamped))).toBe("arrived");
   });
 
   it.each([
     ["another pupil", { studentId: "c-2" }],
+    ["the other guardian's with the same words", { requestedById: "g-2" }],
     ["another first day", { startDate: "2027-03-07" }],
     ["another last day", { endDate: "2027-03-10" }],
     ["another reason", { reason: "Tandläkare" }],
     ["a request already decided", { status: "REJECTED" as const }],
   ])("does not take %s for the one that was sent", async (_what, over) => {
-    expect(await lostLeaveAnswer(lost, sent, holding(row(over)))).toBe("notListed");
+    expect(await lostLeaveAnswer(lost, sent, "g-1", holding(row(over)))).toBe("notListed");
   });
 
   it("does not know where the list cannot be read, whatever was read before", async () => {
-    expect(await lostLeaveAnswer(lost, sent, async () => ({ data: [row()], isError: true }))).toBe("unknown");
-    expect(await lostLeaveAnswer(lost, sent, async () => ({ data: undefined, isError: false }))).toBe("unknown");
+    expect(await lostLeaveAnswer(lost, sent, "g-1", async () => ({ data: [row()], isError: true }))).toBe("unknown");
+    expect(await lostLeaveAnswer(lost, sent, "g-1", async () => ({ data: undefined, isError: false }))).toBe("unknown");
   });
 });

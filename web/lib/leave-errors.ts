@@ -134,6 +134,8 @@ export function leaveConsentError(
 export async function lostLeaveAnswer(
   error: unknown,
   sent: { studentId: string; startDate: string; endDate: string; reason: string },
+  /** The signed-in person: another guardian's request with the same words is not the one that was sent. */
+  me: string,
   reread: () => Promise<{ data?: readonly LeaveRequest[]; isError: boolean }>,
 ): Promise<"arrived" | "notListed" | "unknown" | null> {
   if (!(error instanceof ApiError) || (error.status < 500 && error.code !== NETWORK_FAILURE)) return null;
@@ -142,6 +144,7 @@ export async function lostLeaveAnswer(
   const listed = read.data.some(
     (leave) =>
       leave.status === "PENDING" &&
+      (leave.requestedById === undefined || leave.requestedById === me) &&
       leave.studentId === sent.studentId &&
       leave.startDate.slice(0, 10) === sent.startDate &&
       leave.endDate.slice(0, 10) === sent.endDate &&

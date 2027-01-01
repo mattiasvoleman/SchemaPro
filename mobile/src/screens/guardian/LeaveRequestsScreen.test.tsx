@@ -624,6 +624,7 @@ describe('a filing that got no answer', () => {
     ['other days', { endDate: '2026-10-20T00:00:00.000Z' }],
     ['another first day', { startDate: '2026-10-18T00:00:00.000Z' }],
     ['another child', { studentId: 'c2' }],
+    ['the other guardian’s with the same words', { requestedById: 'g2' }],
     ['a request already decided', { status: 'REJECTED' as const }],
   ])('does not take %s in the list for the one that was sent', async (_what, over) => {
     await fileAfter([sentRow(over)], new TypeError('Network request failed'));

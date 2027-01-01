@@ -214,7 +214,7 @@ export default function GuardianPage() {
       empty();
     } catch (error) {
       setLeaveChecking(true);
-      const lost = await lostLeaveAnswer(error, body, () => leavesQuery.refetch());
+      const lost = await lostLeaveAnswer(error, body, profile.id, () => leavesQuery.refetch());
       setLeaveChecking(false);
       if (lost === "arrived") {
         toast.success(t("leaveArrived"));

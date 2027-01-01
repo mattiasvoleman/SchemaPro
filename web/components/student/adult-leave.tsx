@@ -73,7 +73,7 @@ export function AdultPupilLeave({ pupilId, name, school }: { pupilId: string; na
       empty();
     } catch (error) {
       setChecking(true);
-      const lost = await lostLeaveAnswer(error, sent, () => leavesQuery.refetch());
+      const lost = await lostLeaveAnswer(error, sent, pupilId, () => leavesQuery.refetch());
       setChecking(false);
       if (lost === "arrived") {
         toast.success(t("leaveArrived"));

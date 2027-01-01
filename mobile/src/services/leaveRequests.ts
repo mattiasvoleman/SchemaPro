@@ -119,11 +119,15 @@ export function mayStillArrive(error: unknown): boolean {
   return error instanceof Error && error.message === NO_ANSWER_IN_TIME;
 }
 
-/** Whether the list holds a waiting request like the one that was sent: the same pupil, days and reason. */
-export function listedAsSent(rows: readonly LeaveRequestRow[], sent: LeaveRequestInput): boolean {
+/**
+ * Whether the list holds a waiting request like the one that was sent: the same pupil, days and reason, filed by `me`.
+ * Another guardian's with the same words is not this one. A row that does not say who filed it counts.
+ */
+export function listedAsSent(rows: readonly LeaveRequestRow[], sent: LeaveRequestInput, me: string | null): boolean {
   return rows.some(
     (row) =>
       row.status === 'PENDING' &&
+      (row.requestedById === undefined || row.requestedById === me) &&
       row.studentId === sent.studentId &&
       row.startDate.slice(0, 10) === sent.startDate &&
       row.endDate.slice(0, 10) === sent.endDate &&
