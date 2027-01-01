@@ -6,7 +6,7 @@ import { GROUPS } from "./stub/fixtures/world";
 import { ORPHAN } from "./stub/sessions";
 
 /**
- * WCAG 2.1 AA gate (§2: "100% compliance at AA level"), for the pages a
+ * WCAG 2.2 AA gate (§2: "100% compliance at AA level"), for the pages a
  * visitor sees without a school's session. Everything under (app) is in
  * a11y-app.spec.ts, signed in as each role.
  *
@@ -62,19 +62,19 @@ async function scanEveryWay(page: Page, path: string, themed: boolean): Promise<
 }
 
 for (const route of ROUTES) {
-  test(`${route.name} has no WCAG 2.1 AA violations`, async ({ page }) => {
-    expect(await scanEveryWay(page, route.path, route.themed ?? true), "WCAG 2.1 AA violations").toBe("");
+  test(`${route.name} has no WCAG 2.2 AA violations`, async ({ page }) => {
+    expect(await scanEveryWay(page, route.path, route.themed ?? true), "WCAG 2.2 AA violations").toBe("");
   });
 }
 
 // Reached only signed in without a school: the (app) layout sends such a
 // session here, and the proxy sends anyone without a session to /login.
 for (const locale of ["sv", "en"]) {
-  test(`/${locale}/no-profile has no WCAG 2.1 AA violations`, async ({ page, context, baseURL }) => {
+  test(`/${locale}/no-profile has no WCAG 2.2 AA violations`, async ({ page, context, baseURL }) => {
     await signInAs(context, ORPHAN, baseURL!);
     await page.goto(`/${locale}/admin`);
     await expect(page).toHaveURL(new RegExp(`/${locale}/no-profile$`));
-    expect(await scanEveryWay(page, `/${locale}/no-profile`, true), "WCAG 2.1 AA violations").toBe("");
+    expect(await scanEveryWay(page, `/${locale}/no-profile`, true), "WCAG 2.2 AA violations").toBe("");
   });
 }
 

@@ -67,7 +67,7 @@ test("Lektionslistan passes axe in both themes, with lessons marked", async ({ p
   const misses = await open(page, baseURL!, { width: 1280, height: 800 }, "light", "?view=list");
   await list(page).getByRole("checkbox").first().check();
   await expect(page.getByText("1 valda")).toBeVisible();
-  expect((await scanBothSchemes(page, "Lektionslistan", true)).join("\n"), "WCAG 2.1 AA violations").toBe("");
+  expect((await scanBothSchemes(page, "Lektionslistan", true)).join("\n"), "WCAG 2.2 AA violations").toBe("");
   expect(misses, MISSES).toEqual([]);
 });
 
@@ -86,7 +86,7 @@ test("Brädet: the day's name marks the day, and Ctrl+A on a lesson marks the we
   await page.locator("[data-lesson-grid] [data-lesson-id]").first().focus();
   await page.keyboard.press("Control+a");
   await expect(page.getByText(`${week} valda`)).toBeVisible();
-  expect((await scanBothSchemes(page, "Brädet med markerade lektioner", true)).join("\n"), "WCAG 2.1 AA violations").toBe("");
+  expect((await scanBothSchemes(page, "Brädet med markerade lektioner", true)).join("\n"), "WCAG 2.2 AA violations").toBe("");
   expect(misses, MISSES).toEqual([]);
 });
 
@@ -102,7 +102,7 @@ test("Ta bort asks first with the number, passes axe open, and removes the marke
   await page.getByRole("button", { name: "Ta bort", exact: true }).click();
   const dialog = page.getByRole("dialog", { name: marked === 1 ? "Ta bort 1 lektion?" : `Ta bort ${marked} lektioner?` });
   await expect(dialog).toBeVisible();
-  expect((await scanBothSchemes(page, "Frågan före Ta bort", true)).join("\n"), "WCAG 2.1 AA violations").toBe("");
+  expect((await scanBothSchemes(page, "Frågan före Ta bort", true)).join("\n"), "WCAG 2.2 AA violations").toBe("");
   expect(asked).toEqual([]);
   await dialog.getByRole("button", { name: "Ta bort" }).click();
   await expect(page.getByText(marked === 1 ? "1 lektion togs bort" : `${marked} lektioner togs bort`)).toBeVisible();
@@ -122,7 +122,7 @@ test("Att lägga: the marked bricks are asked of Lägg det som går, and the pan
   const panel = page.getByRole("region", { name: "Att lägga" });
   await panel.getByRole("checkbox", { name: "Markera alla (1)" }).check();
   expect(await sideways(page), "the page scrolls sideways").toBeLessThanOrEqual(0);
-  expect((await scanBothSchemes(page, "Att lägga med en markerad bricka", true)).join("\n"), "WCAG 2.1 AA violations").toBe("");
+  expect((await scanBothSchemes(page, "Att lägga med en markerad bricka", true)).join("\n"), "WCAG 2.2 AA violations").toBe("");
   await panel.getByRole("button", { name: "Lägg det som går för de markerade (1)" }).click();
   const dialog = page.getByRole("dialog", { name: "Lägg det som går" });
   await expect(dialog.getByRole("radio", { name: "De markerade brickorna (1)" })).toBeChecked();

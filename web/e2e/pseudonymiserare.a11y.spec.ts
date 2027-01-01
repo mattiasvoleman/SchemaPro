@@ -37,7 +37,7 @@ const CASES: { path: string; stage: Stage; name: string }[] = [
 ];
 
 for (const { path, stage, name } of CASES) {
-  test(`${name} has no WCAG 2.1 AA violations`, async ({ page }) => {
+  test(`${name} has no WCAG 2.2 AA violations`, async ({ page }) => {
     const reports: string[] = [];
     await page.setViewportSize(DESKTOP);
     await setScheme(page, "light", false);
@@ -48,6 +48,6 @@ for (const { path, stage, name } of CASES) {
     await page.reload();
     await reach(page, path, stage);
     reports.push(...(await scanBothSchemes(page, "mobile", true)));
-    expect(reports.join("\n"), "WCAG 2.1 AA violations").toBe("");
+    expect(reports.join("\n"), "WCAG 2.2 AA violations").toBe("");
   });
 }

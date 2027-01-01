@@ -300,6 +300,6 @@ for (const surface of SURFACES) {
       problems.push(...(await checkOverlay(page, dialog, where)));
     }
     expect.soft(problems, "what the keyboard meets").toEqual([]);
-    expect(reports.join("\n"), "WCAG 2.1 AA violations").toBe("");
+    expect(reports.join("\n"), "WCAG 2.2 AA violations").toBe("");
   });
 }

@@ -38,7 +38,7 @@ async function scanPage(page: Page, label: string) {
   await page.reload();
   await settle(page);
   results.push(...(await scanBothSchemes(page, `${label} mobile`, true)));
-  expect(results.join("\n"), "WCAG 2.1 AA violations").toBe("");
+  expect(results.join("\n"), "WCAG 2.2 AA violations").toBe("");
 }
 
 const comparison = (page: Page) => page.getByRole("table", { name: /^Förslagen jämförda med grundschemat/ });
@@ -160,7 +160,7 @@ test.describe("Schemaförslag", () => {
     await expect(dialog.getByRole("link", { name: "Byt till utkastläge först" })).toHaveAttribute("href", "/sv/admin/publishing");
     await expect(dialog.getByRole("button", { name: "Tillämpa direkt" })).toBeEnabled();
     expect(misses, MISSES).toEqual([]);
-    expect((await scanBothSchemes(page, "direct apply dialog open", true)).join("\n"), "WCAG 2.1 AA violations").toBe("");
+    expect((await scanBothSchemes(page, "direct apply dialog open", true)).join("\n"), "WCAG 2.2 AA violations").toBe("");
     await expect(dialog).toBeVisible();
   });
 });

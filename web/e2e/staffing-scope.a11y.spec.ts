@@ -66,7 +66,7 @@ test("Min tjänst: the scope card is drawn for a teacher, axe finds nothing on i
   expect(edge, "the card, measured whole (a heading alone is one element)").toMatchObject({ cards: 1, beyond: 0 });
   expect(edge.measured, "elements of the card measured").toBeGreaterThan(10);
   reports.push(...(await scanBothSchemes(page, "Min tjänst 320", true)));
-  expect(reports.join("\n"), "WCAG 2.1 AA violations").toBe("");
+  expect(reports.join("\n"), "WCAG 2.2 AA violations").toBe("");
 });
 
 for (const teacher of [
@@ -102,6 +102,6 @@ for (const teacher of [
     expect(edge.measured, "elements of the two cards measured: more than their headings").toBeGreaterThan(15);
     expect(edge.beyond, "elements of the cards past the page's edge at 320 px").toBe(0);
     reports.push(...(await scanBothSchemes(page, `drawer of ${teacher.name} 320`, true)));
-    expect(reports.join("\n"), "WCAG 2.1 AA violations").toBe("");
+    expect(reports.join("\n"), "WCAG 2.2 AA violations").toBe("");
   });
 }
