@@ -9,8 +9,10 @@
 -- token's to say. A mark nobody has taken (UNKNOWN) and a lesson that was not held say nothing of where the pupil was, as in the
 -- guardian's answer (20270424090000) and in the school's sums, and are left out.
 --
--- The school is a test of the row a key has found (IS NOT DISTINCT FROM, which no index answers), and the lesson is looked up from the
--- mark, so that the answer keeps its time in a database without statistics (20270429100000).
+-- The school is a test of the row a key has found (IS NOT DISTINCT FROM, which no index answers). The marks are looked up from the pupil
+-- and each lesson from its mark (LATERAL ... OFFSET 0), by those keys alone: the period and the status are asked of the row the lesson's
+-- key gives. So the answer keeps its time in a database without statistics (20270429100000), where a period beside the key can be taken
+-- for the way in, and every school's lessons of it read for each mark.
 --
 -- Apply it before the code that calls it. No row is changed and no table is locked; the running API does not call it, and the function
 -- without arguments stays for it.
@@ -23,20 +25,24 @@ LANGUAGE sql STABLE SECURITY DEFINER SET search_path = "public", "pg_temp" AS $$
     SELECT u."id", u."schoolId" AS school
       FROM "Users" u
      WHERE u."id" = (SELECT app.current_user_id())
-       AND u."schoolId" = (SELECT app.current_school_id())
+       AND u."schoolId" IS NOT DISTINCT FROM (SELECT app.current_school_id())
        AND u."role" = 'STUDENT'
        AND u."isActive"
   )
   SELECT a."status"::text, l."date", l."startsAt", l."endsAt", su."name"::text
     FROM me
-    JOIN "AttendanceRecords" a ON a."studentId" = me."id" AND a."schoolId" IS NOT DISTINCT FROM me.school AND a."status" <> 'UNKNOWN'
    CROSS JOIN LATERAL (
-         SELECT c."date", c."startsAt", c."endsAt", c."subjectId"
+         SELECT r."id", r."status", r."calendarLessonId"
+           FROM "AttendanceRecords" r
+          WHERE r."studentId" = me."id" AND r."schoolId" IS NOT DISTINCT FROM me.school AND r."status" <> 'UNKNOWN'
+         OFFSET 0) a
+   CROSS JOIN LATERAL (
+         SELECT c."date", c."startsAt", c."endsAt", c."subjectId", c."status"
            FROM "CalendarLessons" c
           WHERE c."id" = a."calendarLessonId" AND c."schoolId" IS NOT DISTINCT FROM me.school
-            AND c."date" BETWEEN p_from AND p_to AND c."status" IN ('SCHEDULED', 'COMPLETED')
          OFFSET 0) l
     JOIN "Subjects" su ON su."id" = l."subjectId"
+   WHERE l."date" BETWEEN p_from AND p_to AND l."status" IN ('SCHEDULED', 'COMPLETED')
    ORDER BY l."startsAt", l."endsAt", a."id"
 $$;
 
