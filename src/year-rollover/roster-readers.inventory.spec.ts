@@ -137,8 +137,13 @@ const CLASSIFIED: Record<string, { basis: Basis; why: string }> = {
   },
   'src/intake/intake.service.ts': {
     basis: 'CURRENT',
-    why: 'Vad kom in: what the school holds now, of the ACTIVE year (the following year’s pupils are prepared-year.ts’s, since a rolled year’s classes have no pupils in them until the activation): the classes a post reaches through a pupil’s teaching group, the groups with no members, the pupils with no class; it lists no pupil and no lesson roster',
+    why: 'Vad kom in: what the school holds now, of the ACTIVE year (the following year’s pupils are prepared-year.ts’s, since a rolled year’s classes have no pupils in them until the activation): the classes a post reaches through a pupil’s teaching group, the groups with no members, the pupils with no class; the pupils in no half or parallel group are pupil-gaps.read.ts’s, and here only their names are read, by id, when they are asked for',
   },
+  'src/users/pupil-gaps.read.ts': {
+    basis: 'PROJECTED',
+    why: 'Ny elev and Vad kom in: the pupils of each class, and one pupil’s class, as the year’s activation would leave them, against its halves and parallel groups; memberships as they are',
+  },
+  'src/users/pupil-onboarding.service.ts': { basis: 'CURRENT', why: 'one pupil’s own row and own memberships, as they are; the class of the läsår shown and its pupils are pupil-gaps.read.ts’s' },
   'src/timplan/timplan-stage.service.ts': {
     basis: 'CURRENT',
     why: 'stage totals: home classes from the class history (ENROLLED, below); teaching-group memberships as they are — they carry no dates — for the pupils the history names',
@@ -481,6 +486,12 @@ describe('the roster-reader inventory', () => {
       // Vad kom in (IntakeController.read) reads a basis only when it is asked for the following läsår (prepared-year.ts):
       // that year's classes as its activation would leave them. The active year is counted as it is.
       //
+      // Ny elev (PupilOnboardingController.read) reads the pupil's class of the läsår shown and counts its classmates: of the
+      // active year or the one that follows it, for the latter as its activation would leave the class. A year two steps
+      // ahead is said on the page (classListsRefused), not refused: the rest of the page stands.
+      //
+      // Vad kom in's names (IntakeController.pupils) reads the same basis for the same years as the page that counts them.
+      //
       // Planerat mot timplan's pupil read for one class
       // (TimplanCoverageController.plannedPupils) reads the year's rosters as
       // the overview does and answers for one class, so it answers the 409 the
@@ -631,6 +642,7 @@ describe('the roster-reader inventory', () => {
         'FirstScheduleController.start',
         'FirstScheduleController.undo',
         'ImportController.importRequirements',
+        'IntakeController.pupils',
         'IntakeController.read',
         'LessonSplitController.merge',
         'LessonSplitController.mergeCard',
@@ -660,6 +672,7 @@ describe('the roster-reader inventory', () => {
         'PlacementWriteInController.write',
         'PublicationsController.preview',
         'PublicationsController.publish',
+        'PupilOnboardingController.read',
         'RequirementPlacementsController.boardOfYear',
         'RequirementPlacementsController.listOfPost',
         'RequirementPlacementsController.replace',

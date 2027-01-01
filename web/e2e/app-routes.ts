@@ -2,7 +2,7 @@ import { readdirSync, readFileSync, statSync } from "node:fs";
 import path from "node:path";
 import type { Persona } from "./stub/sessions";
 import { addDays, THIS_MONDAY } from "./stub/fixtures/calendar";
-import { CALENDAR_LESSON_TEACHERS, CALENDAR_LESSONS, GROUPS, TEACHERS, YEAR } from "./stub/fixtures/world";
+import { CALENDAR_LESSON_TEACHERS, CALENDAR_LESSONS, GROUPS, STUDENTS, TEACHERS, YEAR } from "./stub/fixtures/world";
 
 /**
  * Every signed-in page, and who it is checked as.
@@ -92,6 +92,8 @@ const QUERY: Record<string, string> = {
   "/admin/timplan/tackning": "",
   // ?guardians= opens one pupil's guardians, from the integration review.
   "/admin/people": "",
+  // One pupil's page; without ?id= it is the empty form for a new one. Ines: a half to choose, a guardian to invite.
+  "/admin/people/pupil": `id=${STUDENTS.ines.id}`,
   // ?filter=GUARDIAN_DECLINED opens the tab of the requests a guardian's no ended, from the bell's link.
   "/admin/leave": "",
   // ?date= and ?filter=unreported open a day's lessons without a register, from the start page; without them, today's lessons.

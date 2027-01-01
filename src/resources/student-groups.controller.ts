@@ -120,4 +120,24 @@ export class StudentGroupsController {
   ) {
     return this.studentGroups.setMembers(id, dto, user);
   }
+
+  /** One pupil into a group, or into a half and out of the other (Ny elev). */
+  @Put(':id/members/:studentId')
+  addMember(
+    @Param('id', new ParseUUIDPipe({ version: '4' })) id: string,
+    @Param('studentId', new ParseUUIDPipe({ version: '4' })) studentId: string,
+    @CurrentUser() user: AuthenticatedUser,
+  ) {
+    return this.studentGroups.setMember(id, studentId, true, user);
+  }
+
+  /** One pupil out of a group. */
+  @Delete(':id/members/:studentId')
+  removeMember(
+    @Param('id', new ParseUUIDPipe({ version: '4' })) id: string,
+    @Param('studentId', new ParseUUIDPipe({ version: '4' })) studentId: string,
+    @CurrentUser() user: AuthenticatedUser,
+  ) {
+    return this.studentGroups.setMember(id, studentId, false, user);
+  }
 }
