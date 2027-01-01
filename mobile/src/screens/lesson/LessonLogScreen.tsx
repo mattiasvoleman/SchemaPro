@@ -253,7 +253,7 @@ function LessonLog({ lessonId, drafts }: { readonly lessonId: string | null; rea
           {loading ? <ActivityIndicator size="large" color={colors.primary} style={styles.spinner} /> : null}
 
           {/* Always mounted, so a screen reader that follows live regions says what could not be read. */}
-          <View accessibilityLiveRegion="polite" style={styles.gutter}>
+          <View accessibilityLiveRegion="polite" collapsable={false} style={styles.gutter}>
             {!loading && loadProblem !== null ? <Note said={{ tone: 'danger', text: t(loadProblem) }} /> : null}
           </View>
           {!loading && loadProblem !== null && lessonId !== null ? (
@@ -312,7 +312,7 @@ function LessonLog({ lessonId, drafts }: { readonly lessonId: string | null; rea
                 {t(fields.due !== null && noHomework ? 'lessonLog.dueNeedsText' : 'lessonLog.dueHint')}
               </Text>
 
-              <View accessibilityLiveRegion="polite">{said !== null ? <Note said={said} /> : null}</View>
+              <View accessibilityLiveRegion="polite" collapsable={false}>{said !== null ? <Note said={said} /> : null}</View>
               {stale ? (
                 <TouchableOpacity accessibilityRole="button" style={[styles.action, styles.dueButton]} onPress={reread}>
                   <Text style={styles.actionText}>{t('lessonLog.reread')}</Text>

@@ -393,7 +393,7 @@ export function OwnAbsenceScreen(): React.JSX.Element {
           {loading ? <ActivityIndicator size="large" color={colors.primary} style={styles.spinner} /> : null}
 
           {/* Always mounted, so a screen reader that follows live regions says what could not be read. */}
-          <View accessibilityLiveRegion="polite" style={styles.gutter}>
+          <View accessibilityLiveRegion="polite" collapsable={false} style={styles.gutter}>
             {!loading && loadProblem !== null ? <Note said={{ tone: 'danger', text: t(loadProblem) }} /> : null}
             {refreshFailed && loadProblem === null ? <Note said={{ tone: 'warning', text: t('absence.refreshFailed') }} /> : null}
           </View>
@@ -432,7 +432,7 @@ export function OwnAbsenceScreen(): React.JSX.Element {
                 {offered.map((reason) => chip(reason.id, reasonName(reason, t), reasonId === reason.id, () => setReasonPick(reason.id)))}
               </View>
               <Text style={styles.hint}>{t('absence.privacy')}</Text>
-              <View accessibilityLiveRegion="polite">{formSaid !== null ? <Note said={formSaid} /> : null}</View>
+              <View accessibilityLiveRegion="polite" collapsable={false}>{formSaid !== null ? <Note said={formSaid} /> : null}</View>
               <TouchableOpacity
                 accessibilityRole="button"
                 // Named also while it shows nothing but the spinner.
@@ -452,7 +452,7 @@ export function OwnAbsenceScreen(): React.JSX.Element {
               <Text style={[styles.sectionTitle, styles.gutter]} accessibilityRole="header">
                 {t('absence.mine')}
               </Text>
-              <View accessibilityLiveRegion="polite" style={styles.gutter}>
+              <View accessibilityLiveRegion="polite" collapsable={false} style={styles.gutter}>
                 {listSaid !== null ? <Note said={listSaid} /> : null}
               </View>
               {absences === null ? <Text style={[styles.text, styles.gutter]}>{t('absence.listFailed')}</Text> : null}
