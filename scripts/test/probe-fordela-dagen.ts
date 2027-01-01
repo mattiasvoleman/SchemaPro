@@ -708,7 +708,7 @@ async function main(): Promise<void> {
   // ---- Vikarie till markerade ----------------------------------------------
 
   const WEEK = [DAY, '2096-11-06', '2096-11-07', '2096-11-08', '2096-11-09'];
-  const marked = { worlds: 0, rows: 0, written: 0, applied: 0, multiDate: 0, warnings: 0, undone: 0, refused: new Map<string, number>() };
+  const marked = { weeks: 0, worlds: 0, rows: 0, written: 0, applied: 0, multiDate: 0, warnings: 0, undone: 0, refused: new Map<string, number>() };
 
   /** The statements of the first transaction a call commits (the write's), with its answer. */
   async function counted<T>(call: () => Promise<T>): Promise<{ sent: number; answer: T }> {
@@ -738,8 +738,15 @@ async function main(): Promise<void> {
     return { code: body.code ?? 'none', lessonId: body.params?.lessonId ?? null };
   };
 
-  /** One random week: the world of `build`, its absences run to Friday with lessons of the absent on the other days, and one substitute for some of the board's pairs. */
+  /**
+   * One random week: the world of `build`, its absences run to Friday with lessons of the absent on the other days, and one substitute for some of the board's pairs.
+   * Most weeks are ticked with care (only rows that can be taken), so that they end in a write; every third is meant to be refused: a row that cannot be taken
+   * ticked all the same, or every sixth a warning nobody approved.
+   */
   async function week(seed: number): Promise<void> {
+    marked.weeks += 1;
+    const stubborn = seed % 6 === 3;
+    const unapproved = seed % 6 === 0;
     const r = rng(seed * 977);
     await clone('probe_fd_w', TEMPLATE);
     const w = await build('probe_fd_w', r, { lessonsPerClass: [3, 5], classCount: r.int(4, 7) });
@@ -768,16 +775,19 @@ async function main(): Promise<void> {
       items = r.some(board.items.map((item) => ({ lessonId: item.lessonId, absenceId: item.absenceId })), r.int(3, 25));
       if (items.length === 0) return;
       const present = w.teachers.filter((t) => !w.absences.has(t));
-      substituteId = present.length > 0 && r.chance(0.9) ? r.pick(present) : r.pick(w.teachers);
+      substituteId = present.length > 0 && !(stubborn && r.chance(0.3)) ? r.pick(present) : r.pick(w.teachers);
       const before = await snapshot('probe_fd_w', w.S);
       const first = await mine.substitutes!.preview({ substituteId, items }, w.admin);
-      // The person's ticks: a few turned, and now and then a row that cannot be taken ticked all the same.
+      // The person's ticks: most of the rows that can be taken, and in a stubborn week one that cannot.
+      const cannot = (row: { verdict: string }) => row.verdict === 'REFUSED' || row.verdict === 'DECIDED';
+      const forced = stubborn ? first.rows!.find(cannot) : undefined;
       items = items.map((item) => {
         const row = first.rows!.find((x) => x.lessonId === item.lessonId && x.absenceId === item.absenceId)!;
-        if (row.verdict === 'OK' || row.verdict === 'WARNING') return { ...item, take: row.take !== r.chance(0.25) };
-        return { ...item, take: r.chance(0.05) };
+        return { ...item, take: cannot(row) ? row === forced : r.chance(0.85) };
       });
       const second = await mine.substitutes!.preview({ substituteId, items }, w.admin);
+      // A tick can make a later row impossible: the preview says which, and it is unticked (a refused row counts for no row after it).
+      if (!forced) items = items.map((item) => ({ ...item, take: second.rows!.find((x) => x.lessonId === item.lessonId && x.absenceId === item.absenceId)!.take }));
       basis = second.basis;
       rows = second.rows;
       // A preview writes nothing but its log.
@@ -788,7 +798,7 @@ async function main(): Promise<void> {
     }
 
     const key = (item: { lessonId: string; absenceId: string }) => `${starts.get(item.lessonId)} ${item.lessonId} ${item.absenceId}`;
-    const drop = r.chance(0.15);
+    const drop = unapproved;
     const body = items.map((item) => {
       const row = rows!.find((x) => x.lessonId === item.lessonId && x.absenceId === item.absenceId)!;
       const codes = row.warnings.map((warning) => warning.code);
@@ -1254,8 +1264,9 @@ async function main(): Promise<void> {
 
     await check(`(fd-h) Vikarie till markerade: slumpade veckor mot tavlans beslut en rad i taget`, async () => {
       for (let seed = SEED; seed < SEED + Math.max(6, Math.ceil(WORLDS / 2)); seed += 1) await week(seed);
-      console.log(`     ${marked.worlds} veckor, ${marked.rows} rader, ${marked.written} skrivna i ${marked.applied} skrivningar över flera dagar ${marked.multiDate}, ${marked.warnings} varningar, ${marked.undone} ångrade, nekade ${JSON.stringify(Object.fromEntries(marked.refused))}`);
+      console.log(`     ${marked.weeks} veckor (${marked.worlds} med kryss), ${marked.rows} rader, ${marked.written} skrivna i ${marked.applied} skrivningar över flera dagar ${marked.multiDate}, ${marked.warnings} varningar, ${marked.undone} ångrade, nekade ${JSON.stringify(Object.fromEntries(marked.refused))}`);
       assert.ok(marked.applied > 0 && marked.refused.size > 0 && marked.warnings > 0 && marked.multiDate > 0 && marked.undone > 0, 'applies over several days, refusals, warnings and undos among them');
+      assert.ok(marked.applied * 2 >= marked.weeks, `only ${marked.applied} of ${marked.weeks} weeks ended in a write`);
     });
 
     await check('(fd-i) Vikarie till markerade vid taket: transaktionens satser växer inte med raderna', async () => {
