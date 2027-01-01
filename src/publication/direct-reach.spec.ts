@@ -139,7 +139,9 @@ describe('DirectReachService', () => {
       audience: { pupils: 412, guardians: 689 },
     });
     // Only active pupils are counted, by role: no list, no name.
-    expect(tx['user']!['count']).toHaveBeenCalledWith({ where: { role: 'STUDENT', isActive: true, email: { not: null } } });
+    expect(tx['user']!['count']).toHaveBeenCalledWith({
+      where: { role: 'STUDENT', isActive: true, email: { not: null }, OR: [{ studentGroupId: null }, { studentGroup: { academicYear: { OR: [{ isActive: true }, { startDate: { lte: expect.any(Date) } }] } } }] },
+    });
   });
 
   it('does not ask, and counts nobody, once the school has answered', async () => {
@@ -180,7 +182,9 @@ describe('DirectReachService', () => {
   it('counts the people who can be reached: not a pupil or a guardian the school added without an address, who has no login and is sent no mail (g502 L-6)', async () => {
     answers('DIRECT', [row()], 5);
     await service.read(testUser({ schoolId: SCHOOL }));
-    expect(tx['user']!['count']).toHaveBeenCalledWith({ where: { role: 'STUDENT', isActive: true, email: { not: null } } });
+    expect(tx['user']!['count']).toHaveBeenCalledWith({
+      where: { role: 'STUDENT', isActive: true, email: { not: null }, OR: [{ studentGroupId: null }, { studentGroup: { academicYear: { OR: [{ isActive: true }, { startDate: { lte: expect.any(Date) } }] } } }] },
+    });
     const guardians = (tx.$queryRaw.mock.calls as Array<[{ sql?: string }]>).map(([query]) => query.sql ?? '').find((text) => /GuardianStudents/.test(text));
     expect(guardians).toMatch(/g\."email" IS NOT NULL/);
     // The guardian of a pupil who has no address is still reached, through the pupil's lesson.

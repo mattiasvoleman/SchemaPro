@@ -54,6 +54,10 @@ const CLASSIFIED: Record<string, { basis: Basis; why: string }> = {
     basis: 'PROJECTED',
     why: 'PUB_CLASHES: pupils shared between groups, the board’s question asked of the whole year; memberships as they are',
   },
+  'src/publication/direct-reach.service.ts': {
+    basis: 'CURRENT',
+    why: 'who a change in Direkt can reach at most, as pupils are now: a count of guardians that leaves out those whose child is only placed in a later year’s class and has not started',
+  },
   'src/publication/public-links.service.ts': {
     basis: 'CURRENT',
     why: 'whether a share link answers: app.public_timetable counts a teaching group’s active members as they are, so the list asks the same',

@@ -50,6 +50,14 @@ export async function readPlacementYears(tx: Prisma.TransactionClient, schoolId:
   return placementYearsOf(years);
 }
 
+/**
+ * The pupils who have started by `day`, for a reader that takes every pupil of the school: not one who is only placed,
+ * whose class is in a läsår that is not the active one and starts after the day. Spread into a `where` with no OR of its own.
+ */
+export function startedBy(day: Date): Prisma.UserWhereInput {
+  return { OR: [{ studentGroupId: null }, { studentGroup: { academicYear: { OR: [{ isActive: true }, { startDate: { lte: day } }] } } }] };
+}
+
 /** The refusal of a class in this läsår for any pupil, or null. */
 export function yearRefusal(years: PlacementYears, targetYearId: string): BadRequestException | null {
   if (years.activeId === null || targetYearId === years.activeId || targetYearId === years.nextId) return null;
