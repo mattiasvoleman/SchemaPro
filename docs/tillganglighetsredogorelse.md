@@ -60,7 +60,8 @@ Detsamma gäller övriga sidor och delar av tjänsten som tillkommit efter det d
 
 Efter bedömningen har vi dessutom sett på de sex kriterier på nivå A och AA som är nya i WCAG 2.2. Det går utöver lagens krav, och det är ingen bedömning av att tjänsten uppfyller WCAG 2.2.
 
-- Automatiskt prövat vid varje ändring: målstorlek (2.5.8), med axe på de sidor och i de lägen som granskningen ovan öppnar, och att ett element med tangentbordsfokus inte döljs helt bakom det fästa sidhuvudet eller en fäst tabellkolumn (2.4.11 Fokus inte skymt), på några sidor.
+- Automatiskt prövat vid varje ändring: målstorlek (2.5.8), med axe på de sidor och i de lägen som granskningen ovan öppnar, och att ett element med tangentbordsfokus inte döljs helt bakom det fästa sidhuvudet eller en fäst tabellkolumn (2.4.11 Fokus inte skymt), på några sidor och i Chromium.
+- Det finns ett känt fel i Safari. En inmatningsruta i en bred tabell kan hamna helt bakom den fästa första kolumnen när den får tangentbordsfokus (2.4.11).
 - Genomgånget i koden men inte prövat av en person: att det som går att dra också går att göra med enkla tryck (2.5.7), att hjälpen ligger på samma plats (3.2.6), att samma uppgift inte behöver skrivas in två gånger i ett och samma flöde (3.3.7) och att inloggningen går att göra utan att minnas eller skriva av något, med lösenordshanterare eller inklistring (3.3.8).
 - Inte prövat: hur något av detta fungerar med skärmläsare, om fokus skyms i öppnade dialoger eller av tillfälliga meddelanden, och mobilappen.
 
