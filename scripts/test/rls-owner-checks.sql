@@ -3930,6 +3930,8 @@ DECLARE
   g uuid := pg_temp.d6o_school('d6o-grd', 5, 0);
   five constant text := 'a1=PRESENT,a2=ABSENT,a3=PRESENT,a4=PRESENT,a5=PRESENT';
   counted constant text := 'school 5/5 250/0/50/0/0 1/1 | A 5/5 250/0/50/0/0 1/1';
+  -- Yesterday by the school's day, as the function counts it: the session's own day is another one around midnight.
+  yesterday constant date := (clock_timestamp() AT TIME ZONE 'Europe/Stockholm')::date - 1;
 BEGIN
   PERFORM pg_temp.d6o_lesson(s, 'd6o-ctl', 'A', '2026-02-02', 8, 50, 'SCHEDULED', five);
   PERFORM pg_temp.d6o_lesson(g, 'd6o-grd', 'A', '2026-02-02', 8, 50, 'SCHEDULED', five);
@@ -3956,7 +3958,7 @@ BEGIN
   PERFORM pg_temp.d6o_expect('392o and the sums stand', pg_temp.d6o_rows(g, '2026-02-01'), counted);
   -- A month inside the period of the decision is counted as usual: the month of today.
   PERFORM pg_temp.d6o_expect('392o the month of today is counted',
-    (SELECT count(*)::text FROM app.absence_stats_plan(g, current_date - 1) p WHERE p.month = date_trunc('month', current_date - 1)::date), '1');
+    (SELECT count(*)::text FROM app.absence_stats_plan(g, yesterday) p WHERE p.month = date_trunc('month', yesterday)::date), '1');
 END $$;
 ROLLBACK;
 
