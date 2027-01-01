@@ -695,7 +695,7 @@ export class LeaveService {
       const nameOfId = (id: string | null) => (id ? nameOf(byId.get(id)) : null);
       const mentorsOf = (ids: readonly string[]) => ids.map((id) => ({ id, name: nameOfId(id) ?? '—' }));
 
-      // Only a waiting request that names no requester can have nobody to tell, so only those are asked about.
+      // Only a waiting request that names no requester can be without a recipient, so only those are asked about.
       const unnamed = staff ? answered.filter((row) => row.status === 'PENDING' && row.requestedById === null).map((row) => row.id) : [];
       const untold = new Set(unnamed.length === 0 ? [] : await requestsNobodyIsToldOf(tx, unnamed));
 

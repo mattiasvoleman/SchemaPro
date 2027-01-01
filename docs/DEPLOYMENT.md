@@ -10355,7 +10355,7 @@ The first migration takes `AbsenceReports`, `LeaveRequests` and `Users` together
 
 ### 79.3 Rollback
 
-The migrations stay. The API reads the rows with or without the merge, so the code needs no revert. The two columns cannot be made required again once a row has an empty one; the rows that have are these:
+The migrations stay. The API reads the rows with or without the merge, so the code needs no revert. Once they are applied it is not taken back past the release that reads an empty filer (79.2): an older API fails the whole list of leave requests or of absence reports as soon as one row in it has an empty filer. A fault there is put right forward, in a new release. The two columns cannot be made required again once a row has an empty one; the rows that have are these:
 
 ```sql
 SELECT 'AbsenceReports' AS "table", count(*) FROM "AbsenceReports" WHERE "reportedById" IS NULL
