@@ -514,7 +514,8 @@ export class LeaveService {
       const [recipient] = await tx.$queryRaw<Array<{ userId: string | null }>>`SELECT app.leave_decision_recipient(${id}::uuid) AS "userId"`;
       await this.notifications.notifyUsers(tx, {
         schoolId: request.schoolId,
-        userIds: [recipient?.userId ?? request.requestedById].filter((userId): userId is string => userId !== null),
+        // The function's answer stands when it answers, NULL too: who filed may have been removed since the request was read above.
+        userIds: (recipient ? [recipient.userId] : [request.requestedById]).filter((userId): userId is string => userId !== null),
         type: 'LEAVE_DECIDED',
         meta: {
           leaveRequestId: id,
@@ -699,7 +700,7 @@ export class LeaveService {
       const nameOfId = (id: string | null) => (id ? nameOf(byId.get(id)) : null);
       const mentorsOf = (ids: readonly string[]) => ids.map((id) => ({ id, name: nameOfId(id) ?? '—' }));
 
-      // Only a waiting request that names no requester can have nobody to tell, so only those are asked about.
+      // Only a waiting request that names no requester can be without a recipient, so only those are asked about.
       const unnamed = staff ? answered.filter((row) => row.status === 'PENDING' && row.requestedById === null).map((row) => row.id) : [];
       const untold = new Set(unnamed.length === 0 ? [] : await requestsNobodyIsToldOf(tx, unnamed));
 
