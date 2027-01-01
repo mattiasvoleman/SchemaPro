@@ -65,8 +65,10 @@ export function LeftNext({
 }) {
   const t = useTranslations("firstSchedule.next");
   const tNav = useTranslations("nav");
-  const doors = NEXT_OF[row.reason];
-  const hint = HINTS[row.reason];
+  // A block's card has no brick of its own: where a brick would be opened, the block is the way (the reason's sentence stands).
+  const ofBlock = row.card === true && NEXT_OF[row.reason].includes("brick");
+  const doors: readonly Door[] = ofBlock ? ["block"] : NEXT_OF[row.reason];
+  const hint = ofBlock ? "BLOCK" : HINTS[row.reason];
   const named = { group: row.group, subject: row.subject };
   if (doors.length === 0) return null;
   return (

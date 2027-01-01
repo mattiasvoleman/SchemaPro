@@ -231,16 +231,23 @@ function Body({
       if (tray === null) throw new Error("the tray was not read");
       const mine = tray.bricks.filter((brick) => brick.studentGroupId === row.studentGroupId && brick.subjectId === row.subjectId);
       // Only a brick with no `cannotPlace` has a form of its own; a block's card the run could not lay is left for its block.
-      return { brick: mine.find((brick) => brick.cannotPlace === null), ofABlock: mine.some((brick) => brick.card !== undefined) };
-    },
-    onSuccess: async ({ brick, ofABlock }, row) => {
-      if (brick === undefined) return void toast.info(t(ofABlock ? "next.ofABlock" : "next.gone", { group: row.group, subject: row.subject }));
+      const brick = mine.find((entry) => entry.cannotPlace === null);
       // Att lägga reads again before it shows: its own last read may be older than this one.
-      await queryClient.invalidateQueries({ queryKey: ["boardTray"] });
-      onOpenBrick({ key: brickKey(brick), groupId: row.studentGroupId });
+      if (brick !== undefined) await queryClient.invalidateQueries({ queryKey: ["boardTray"] });
+      // "Redan lagd" only when no brick is left: one that is there and has no form of its own is a block's, or a share with no teacher.
+      const why = mine.length === 0 ? "next.gone" : mine.some((entry) => entry.teacherId === null && entry.cannotPlace === "NO_TEACHER") ? "next.noTeacher" : "next.ofABlock";
+      return { brick, why } as const;
     },
-    onError: () => void toast.error(t("next.readFailed")),
   });
+  // The callbacks of the call and not of the mutation: a panel that has been closed, or a year that has been left, opens nothing and says nothing.
+  const openBrick = (row: LeftRow) =>
+    find.mutate(row, {
+      onSuccess: ({ brick, why }) => {
+        if (brick === undefined) return void toast.info(t(why, { group: row.group, subject: row.subject }));
+        onOpenBrick({ key: brickKey(brick), groupId: row.studentGroupId });
+      },
+      onError: () => void toast.error(t("next.readFailed")),
+    });
   const busy = start.isPending || stop.isPending || resume.isPending || undo.isPending;
 
   const spoken = run === null || run.undoneAt !== null ? "" : isActive(run) ? spokenPhase(t, run) : endedText(t, run);
@@ -280,7 +287,7 @@ function Body({
           groupById={groupById}
           subjectById={subjectById}
           onShowGroup={onShowGroup}
-          onOpenBrick={(row) => find.mutate(row)}
+          onOpenBrick={openBrick}
           onPrepare={() => {
             setMayMove(true);
             onStartOver();

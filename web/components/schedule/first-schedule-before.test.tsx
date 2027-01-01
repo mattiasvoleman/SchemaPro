@@ -148,6 +148,59 @@ describe("FirstScheduleBefore", () => {
     expect(section.textContent).not.toContain(sv.firstSchedule.before.gaps.NO_REQUIREMENTS);
   });
 
+  it("says of a year Vad kom in did not read that it has no entries, from the tray", async () => {
+    intakeAnswer = () => intake({}, { yearId: "y0" });
+    trayAnswer = () => tray([]);
+    mount();
+    expect((await screen.findByTestId("first-schedule-before")).textContent).toContain(sv.firstSchedule.before.gaps.NO_REQUIREMENTS);
+  });
+
+  it.each([
+    ["NO_REQUIREMENTS", true, "/sv/admin/requirements"],
+    ["NO_ROOMS", false, "/sv/admin/rooms"],
+    ["ROOM_TYPE_WITHOUT_ROOM", false, "/sv/admin/rooms"],
+    ["FRAME_TIMES_MISSING", false, "/sv/admin/frame-times"],
+    ["LUNCH_OFF", false, "/sv/admin/constraints#skolregler"],
+    ["CLASSES_WITHOUT_POSTS", false, "/sv/admin/requirements"],
+    ["CLASSES_WITHOUT_GRADE", false, "/sv/admin/groups"],
+    ["TEACHING_GROUPS_WITHOUT_MEMBERS", false, "/sv/admin/groups"],
+  ] as const)("says %s where it weighs it, with the page that mends it", async (code, stops, href) => {
+    intakeAnswer = () => intake({ [code]: 1 });
+    mount();
+    const section = await screen.findByTestId("first-schedule-before");
+    const link = section.querySelector("li a")!;
+    expect(link.getAttribute("href")).toBe(href);
+    expect(link.closest("details") === null).toBe(stops);
+  });
+
+  it("puts what no run lays above the fold and what lowers under it, each with its page", async () => {
+    trayAnswer = () => tray([brick({ teacherId: null, cannotPlace: "NO_TEACHER" }), brick({ cannotPlace: "BLOCK" }), brick({ teacherId: null })]);
+    mount();
+    const section = await screen.findByTestId("first-schedule-before");
+    const links = [...section.querySelectorAll("li a")].map((link) => [link.getAttribute("href"), link.closest("details") !== null]);
+    expect(links).toEqual([["/sv/admin/staffing", false], ["/sv/admin/placements", false], ["/sv/admin/staffing", true]]);
+  });
+
+  it("says only that it is reading while the tray is on its way, never that something failed", async () => {
+    trayAnswer = () => new Promise(() => undefined);
+    mount();
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(document.body.textContent).toBe(sv.firstSchedule.before.reading);
+  });
+
+  const never = () => new Promise(() => undefined);
+  it.each([
+    ["Vad kom in", () => ((intakeAnswer = () => intake({ LUNCH_OFF: 1 })), (trayAnswer = never)), sv.firstSchedule.before.gaps.LUNCH_OFF],
+    ["the tray", () => ((intakeAnswer = never), (trayAnswer = () => tray([brick({ cannotPlace: "BLOCK" })]))), "parallellblock läggs inte"],
+  ])("shows what %s knows while the other is still read, says that it is reading, and not that something failed", async (_what, given, known) => {
+    given();
+    mount();
+    const section = await screen.findByTestId("first-schedule-before");
+    expect(section.textContent).toContain(known);
+    expect(section.textContent).toContain(sv.firstSchedule.before.reading);
+    expect(section.textContent).not.toContain(sv.firstSchedule.before.failed);
+  });
+
   it.each([
     ["Vad kom in", () => (intakeAnswer = () => Promise.reject(new Error("no")))],
     ["the tray", () => (trayAnswer = () => Promise.reject(new Error("no")))],

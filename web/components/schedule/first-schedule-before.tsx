@@ -49,14 +49,8 @@ export function FirstScheduleBefore({ yearId, writable }: { yearId: string; writ
     refetchOnWindowFocus: "always",
   });
 
-  if (intake.isPending || tray.isPending) {
-    return (
-      <p className="text-xs text-muted-foreground" aria-busy="true">
-        {t("reading")}
-      </p>
-    );
-  }
-
+  // One read that has answered says what it knows while the other is on its way.
+  const reading = intake.isPending || tray.isPending;
   const view = intake.data && Array.isArray(intake.data.areas) ? intake.data : null;
   const ofTheYear = view !== null && view.year?.id === yearId;
   const gaps: IntakeGap[] = view?.areas.flatMap((area) => area.gaps) ?? [];
@@ -72,6 +66,8 @@ export function FirstScheduleBefore({ yearId, writable }: { yearId: string; writ
   }
   if (tray.data) {
     const check = trayCheck(tray.data.bricks);
+    // Vad kom in reads the active year alone; the tray says of any year that it has no lesson to lay.
+    if (tray.data.tally.lessons === 0 && !lines.some((line) => line.id === "NO_REQUIREMENTS")) lines.push({ id: "NO_REQUIREMENTS", weight: "stops", text: t("gaps.NO_REQUIREMENTS"), ...PAGE_OF.NO_REQUIREMENTS! });
     // Vad kom in grades the unstaffed posts HARD where the school has chosen Vägra, with none unstaffed too; the run does not ask.
     const refuses = gaps.some((gap) => gap.code === "UNSTAFFED_POSTS" && gap.level === "HARD");
     if (check.sharedWithoutTeacher > 0) lines.push({ id: "SHARED", weight: "stops", text: t("shared", { count: check.sharedWithoutTeacher }), href: "/admin/staffing", nav: "staffing" });
@@ -87,9 +83,14 @@ export function FirstScheduleBefore({ yearId, writable }: { yearId: string; writ
     }
   }
 
-  const failed = view === null || tray.isError || !tray.data;
+  const failed = !reading && (view === null || tray.isError || !tray.data);
   const otherYear = view !== null && !ofTheYear;
-  if (lines.length === 0 && !failed && !otherYear) return null;
+  const waiting = reading ? (
+    <p className="text-xs text-muted-foreground" aria-busy="true">
+      {t("reading")}
+    </p>
+  ) : null;
+  if (lines.length === 0 && !failed && !otherYear) return waiting;
   const stops = lines.filter((line) => line.weight === "stops");
   const lowers = lines.filter((line) => line.weight === "lowers");
   const item = (line: Line): ReactNode => (
@@ -119,6 +120,7 @@ export function FirstScheduleBefore({ yearId, writable }: { yearId: string; writ
         </details>
       ) : null}
       {otherYear ? <p className="text-xs text-muted-foreground">{t("otherYear")}</p> : null}
+      {waiting}
       {failed ? <p className="text-xs text-muted-foreground">{writable ? `${t("failed")} ${t("failedStart")}` : t("failed")}</p> : null}
       <p className="text-xs text-muted-foreground">
         <Link href="/admin/intake" className="underline underline-offset-2">
