@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { useTranslations } from "next-intl";
 import { toast } from "sonner";
 import { keepFocus, useAccess, useLeaveGuard } from "@/components/onboarding/access";
@@ -46,6 +46,8 @@ export function GuardiansSection({ data }: { data: PupilOnboarding }) {
   const [form, setForm] = useState(EMPTY);
   const [taken, setTaken] = useState<Taken | null>(null);
   const [unlinking, setUnlinking] = useState<{ linkId: string; name: string } | null>(null);
+  // Whether the dialog closes on an unlinked guardian, whose button then goes: the section takes the focus instead of it.
+  const unlinked = useRef(false);
   const [busy, setBusy] = useState(false);
   const searching = query.trim().length >= 2;
   const register = useRegister(searching);
@@ -137,7 +139,10 @@ export function GuardiansSection({ data }: { data: PupilOnboarding }) {
                   variant="outline"
                   size="sm"
                   aria-label={tPeople("unlinkGuardian", { name: fullName(guardian) })}
-                  onClick={() => setUnlinking({ linkId: guardian.linkId, name: fullName(guardian) })}
+                  onClick={() => {
+                    unlinked.current = false;
+                    setUnlinking({ linkId: guardian.linkId, name: fullName(guardian) });
+                  }}
                 >
                   {tPeople("unlinkConfirm")}
                 </Button>
@@ -263,10 +268,12 @@ export function GuardiansSection({ data }: { data: PupilOnboarding }) {
         onConfirm={() =>
           void run(async () => {
             await links.unlink.mutateAsync(unlinking!.linkId);
+            unlinked.current = true;
             setUnlinking(null);
           })
         }
         onCloseAutoFocus={(event) => {
+          if (!unlinked.current) return;
           event.preventDefault();
           document.getElementById(SECTIONS.guardians)?.focus();
         }}

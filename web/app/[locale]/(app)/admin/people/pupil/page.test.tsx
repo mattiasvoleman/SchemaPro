@@ -410,6 +410,24 @@ describe("guardians", () => {
     await waitFor(() => expect(readsOf("/api/v1/pupil-onboarding/")).toBe(2));
   });
 
+  it("gives the focus back to Koppla bort when the question is left, and to the section when the guardian is gone", async () => {
+    open();
+    await loaded();
+    const unlink = screen.getByRole("button", { name: "Koppla bort Gun Ek" });
+    await userEvent.click(unlink);
+    await userEvent.keyboard("{Escape}");
+    await waitFor(() => expect(unlink).toHaveFocus());
+    await userEvent.click(unlink);
+    await userEvent.click(within(screen.getByRole("dialog")).getByRole("button", { name: "Avbryt" }));
+    await waitFor(() => expect(unlink).toHaveFocus());
+    expect(del).not.toHaveBeenCalled();
+
+    await userEvent.click(unlink);
+    await userEvent.click(within(screen.getByRole("dialog")).getByRole("button", { name: "Koppla bort" }));
+    await waitFor(() => expect(region("Vårdnadshavare")).toHaveFocus());
+    expect(del).toHaveBeenCalledTimes(1);
+  });
+
   it("offers to link the guardian who has the address, instead of making a second person", async () => {
     open();
     await loaded();
