@@ -100,7 +100,7 @@ function build(rows: ReturnType<typeof row>[], updateIn: jest.Mock, card: CardFi
       calls.push('write');
       return updateIn(...args);
     }),
-    tellOnce: jest.fn(async (_tx: unknown, _school: string, lessons: readonly unknown[]) => lessons.length * 10),
+    tellOnce: jest.fn(async (_tx: unknown, _school: string, lessons: readonly unknown[], _actorId?: string) => lessons.length * 10),
     moveBlockCardIn: card.move ?? jest.fn(),
     lockBlockIn: card.lock ?? jest.fn(async () => ({ lessonIds: [] as string[] })),
   };
@@ -399,6 +399,8 @@ describe('MassEditService', () => {
     const result = await write.service.edit(dto(items), user);
     expect(write.masters.tellOnce).toHaveBeenCalledTimes(1);
     expect((write.masters.tellOnce.mock.calls[0]![2] as Array<{ id: string }>).map((lesson) => lesson.id)).toEqual([L1, L3]);
+    // Whoever made the change is said, so that their own lessons tell them nothing (teacher-notices.ts).
+    expect(write.masters.tellOnce.mock.calls[0]![3]).toBe(user.userId);
     expect(result.told).toBe(20);
     // The same list reaches every write (a lesson set aside too), and not a one of them tells by itself.
     expect(updateIn.mock.calls.every((call) => Array.isArray(call[4]))).toBe(true);

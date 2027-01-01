@@ -114,6 +114,37 @@ describe('rearrangedLessons: the lessons a publication made again or took away u
     expect(ids(rearrangedLessons([lesson('a')], [lesson('b'), lesson('c')])).fresh).toHaveLength(1);
   });
 
+  describe('a lesson made again under another second teacher', () => {
+    const retaught = (result: ReturnType<typeof rearrangedLessons>) => result.retaught.map((pair) => [pair.lesson.id, pair.had]);
+
+    it('says nothing to the families, and names who stood on the old one', () => {
+      const result = rearrangedLessons([lesson('old', { coTeacherId: 'bo' })], [lesson('new', { coTeacherId: 'cy' })]);
+      expect(ids(result)).toEqual({ gone: [], fresh: [] });
+      expect(retaught(result)).toEqual([['new', ['ek', 'bo']]]);
+    });
+
+    it('pairs two alike lessons by their second teacher first, so that a swap of ids is no change', () => {
+      const published = [lesson('a', { coTeacherId: 'bo' }), lesson('b', { coTeacherId: 'cy' })];
+      const draft = [lesson('c', { coTeacherId: 'cy' }), lesson('d', { coTeacherId: 'bo' })];
+      expect(retaught(rearrangedLessons(published, draft))).toEqual([]);
+    });
+
+    it('finds the one that changed beside one that did not', () => {
+      const published = [lesson('a', { coTeacherId: 'bo' }), lesson('b', { coTeacherId: 'cy' })];
+      const draft = [lesson('c', { coTeacherId: 'di' }), lesson('d', { coTeacherId: 'bo' })];
+      expect(retaught(rearrangedLessons(published, draft))).toEqual([['c', ['ek', 'cy']]]);
+    });
+
+    it('finds it on halves cut at another date, whose weeks together are the same', () => {
+      const day = (value: string) => new Date(`${value}T00:00:00.000Z`);
+      const published = [lesson('a', { endDate: day('2096-12-20'), coTeacherId: 'bo' }), lesson('c', { startDate: day('2096-12-21'), coTeacherId: 'bo' })];
+      const draft = [lesson('a', { endDate: day('2096-10-04'), coTeacherId: 'bo' }), lesson('later', { startDate: day('2096-10-05'), coTeacherId: 'cy' })];
+      const result = rearrangedLessons(published, draft);
+      expect(ids(result)).toEqual({ gone: [], fresh: [] });
+      expect(retaught(result)).toEqual([['a', ['ek', 'bo', 'ek', 'bo']]]);
+    });
+  });
+
   it('counts a parked lesson as standing nowhere: neither gone nor fresh', () => {
     expect(ids(rearrangedLessons([lesson('old', { isParked: true })], [lesson('new')]))).toEqual({ gone: [], fresh: [] });
     expect(ids(rearrangedLessons([lesson('old')], [lesson('new', { isParked: true, dayOfWeek: 1 })]))).toEqual({ gone: ['old'], fresh: [] });

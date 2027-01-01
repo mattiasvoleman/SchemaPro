@@ -34,6 +34,7 @@ import {
   RoomOptimizationService,
   type RoomMove,
 } from './room-optimization.service';
+import * as teacherNotices from '../calendar/teacher-notices';
 
 const YEAR = '44444444-4444-4444-8444-444444444444';
 const SCHOOL = '33333333-3333-4333-8333-333333333333';
@@ -2104,6 +2105,18 @@ describe('RoomOptimizationService', () => {
             { subjectId: SUBJECT, groupIds: [GROUP_7B], participantIds: [] },
           ]),
         );
+      });
+
+      it('tells the teachers of those lessons by one call, and says who applied the rooms', async () => {
+        const teachers = jest.spyOn(teacherNotices, 'tellTeachers').mockResolvedValue(undefined);
+        calendar = [published(CAL(1), ELIN_SECOND, ROOM_10), published(CAL(2), ALEX_SECOND, ROOM_1)];
+
+        await applyProposal();
+
+        expect(teachers).toHaveBeenCalledTimes(1);
+        expect(teachers).toHaveBeenCalledWith(tx, notifications, expect.objectContaining({ schoolId: SCHOOL, actorId: user.userId }));
+        expect(teachers.mock.calls[0]![2].changes).toHaveLength(2);
+        teachers.mockRestore();
       });
 
       it('tells a person once, however many of their lessons moved', async () => {

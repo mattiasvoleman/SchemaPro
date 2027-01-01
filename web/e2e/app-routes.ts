@@ -78,6 +78,8 @@ const QUERY: Record<string, string> = {
   "/teacher/tjanst/uppdragsbeskrivning": `year=${YEAR.id}`,
   // Grundschemat as the menu opens it; ?first=1, from Generera's time-limit card, opens Lägg ett första schema.
   "/admin/timetable": "",
+  // The current week; ?week= comes from the link of the notice that the schedule has changed.
+  "/teacher": "",
   // Today by day; ?date= and ?view=week come from the board's own controls.
   "/admin/cover": "",
   // Krisläge; ?alarm= opens the live view on an alarm, from a refused start's link.
