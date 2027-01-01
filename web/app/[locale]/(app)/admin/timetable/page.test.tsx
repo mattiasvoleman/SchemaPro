@@ -4432,6 +4432,78 @@ describe("the state ladder", () => {
     }
   });
 
+  it("opens Att lägga on the row's brick, with its form, from the panel's list of what was not laid (G1), and shows the whole year again once it has been closed or opened by its own button", async () => {
+    const scrolled = vi.fn();
+    const original = Element.prototype.scrollIntoView;
+    Element.prototype.scrollIntoView = scrolled;
+    const brick = { partKey: "0123456789abcdef", lessonId: null, coTeacherId: null, teacherId: "t-1", minutes: 60, recurrence: "ALL_WEEKS", startDate: null, endDate: null, blockId: null, cannotPlace: null, possibleTimes: null };
+    try {
+      blockApi.tray.mockResolvedValue({
+        academicYearId: "y-1",
+        bricks: [
+          { ...brick, postId: "p-1", nth: 1, studentGroupId: "g-51", subjectId: "s-sl" },
+          { ...brick, postId: "p-2", nth: 1, studentGroupId: "g-42", subjectId: "s-sl" },
+        ],
+        tally: { lessons: 10, laid: 8, placedByRow: 0, left: 2 },
+        groups: [
+          { studentGroupId: "g-51", left: 1 },
+          { studentGroupId: "g-42", left: 1 },
+        ],
+      });
+      firstSchedule.read.mockResolvedValue({
+        run: {
+          id: "run-1",
+          academicYearId: "y-1",
+          status: "SUCCEEDED",
+          attempt: 1,
+          total: 10,
+          laid: 9,
+          placed: 9,
+          moved: 0,
+          leftover: [{ postId: "p-2", studentGroupId: "g-42", subjectId: "s-sl", reason: "NO_FREE_START", count: 1 }],
+          startedBy: null,
+          createdAt: new Date().toISOString(),
+          finishedAt: new Date().toISOString(),
+          undoneAt: null,
+          versionId: "v-1",
+          canContinue: false,
+          canUndo: false,
+          changed: null,
+          publishedSince: null,
+        },
+      });
+      window.history.replaceState({}, "", "/sv/admin/timetable?first=1");
+      const user = userEvent.setup();
+      withClient();
+
+      const panel = await screen.findByRole("region", { name: "firstSchedule.title" }, { timeout: 10_000 });
+      await user.click(await within(panel).findByRole("button", { name: /firstSchedule\.next\.openBrickFor/ }, { timeout: 10_000 }));
+      const tray = await screen.findByRole("region", { name: "boardTray.title" }, { timeout: 10_000 });
+      const open = await within(tray).findByRole("button", { expanded: true }, { timeout: 10_000 });
+      expect(open.getAttribute("aria-label")).toContain("4.2");
+      await waitFor(() => expect(open).toHaveFocus());
+      expect(within(tray).queryByText("boardTray.brick(Slöjd|5.1)")).toBeNull();
+
+      await user.click(within(tray).getByRole("button", { name: "boardTray.close" }));
+      await user.click(screen.getByRole("button", { name: /boardTray\.button/ }));
+      const again = await screen.findByRole("region", { name: "boardTray.title" });
+      expect(await within(again).findByText("boardTray.brick(Slöjd|5.1)")).toBeInTheDocument();
+      expect(within(again).queryByRole("button", { expanded: true })).toBeNull();
+
+      // Asked for once more, and this time closed by the button in the toolbar.
+      await user.click(within(panel).getByRole("button", { name: /firstSchedule\.next\.openBrickFor/ }));
+      await waitFor(() => expect(within(screen.getByRole("region", { name: "boardTray.title" })).getByRole("button", { expanded: true })).toBeInTheDocument());
+      await user.click(screen.getByRole("button", { name: /boardTray\.button/ }));
+      expect(screen.queryByRole("region", { name: "boardTray.title" })).toBeNull();
+      await user.click(screen.getByRole("button", { name: /boardTray\.button/ }));
+      const third = await screen.findByRole("region", { name: "boardTray.title" });
+      expect(await within(third).findByText("boardTray.brick(Slöjd|5.1)")).toBeInTheDocument();
+      expect(within(third).queryByRole("button", { expanded: true })).toBeNull();
+    } finally {
+      Element.prototype.scrollIntoView = original;
+    }
+  });
+
   it("says the board could not be read when the first read fails", () => {
     state.lessons = undefined;
     state.lessonsFailed = true;
