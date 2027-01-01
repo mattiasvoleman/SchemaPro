@@ -4928,6 +4928,7 @@
     "noYear": "Your attendance shows once the school year has started.",
     "loadFailed": "Your attendance could not be loaded",
     "loadFailedHint": "Nothing in your attendance has changed.",
+    "refreshFailed": "Your attendance could not be read again. This is what was read last.",
     "retry": "Try again"
   },
   "guardian": {

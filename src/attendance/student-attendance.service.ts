@@ -31,11 +31,18 @@ export interface OwnAttendance {
   records: OwnAttendanceRecord[];
 }
 
+interface BegunYear {
+  id: string;
+  name: string;
+  startDate: Date;
+  endDate: Date;
+}
+
 /** A pupil's own läsår, for /student/attendance. */
 export interface OwnAttendanceYear {
   /** The läsår shown and how much of it: to its last day, or to today while it runs. Null when the school has had none yet. */
   year: { id: string; name: string; from: string; to: string } | null;
-  /** The läsår the pupil has been in a class in, and the one shown, newest first. */
+  /** The läsår the pupil has been in a class in or has a mark in, and today's (or the latest that has ended), newest first. */
   years: Array<{ id: string; name: string }>;
   /** How far the school has purged its attendance: marks from before this day are gone. Null when none has been. */
   purgedBefore: string | null;
@@ -65,11 +72,11 @@ export class StudentAttendanceService {
     const schoolId = requireSchoolId(user);
     return this.prisma.withRls(user, async (tx) => {
       const today = await databaseToday(tx);
-      const own = await this.yearsOf(tx, user.userId!, today);
+      const own = await this.yearsOf(tx, schoolId, user.userId!, today);
       const current = await yearToShow(tx, today);
       const choices = current && !own.some((year) => year.id === current.id) ? [current, ...own] : own;
       const shown = yearId === undefined ? current : choices.find((year) => year.id === yearId);
-      // A läsår of another school, one that has not begun and one the pupil was not at the school in are one answer.
+      // A läsår of another school, one that has not begun and an earlier one the pupil had neither a class nor a mark in are one answer.
       if (shown === undefined) throw new NotFoundException({ message: 'Läsåret finns inte.', code: ACADEMIC_YEAR_NOT_FOUND });
       await recordRead(tx, 'ATTENDANCE', [user.userId], user.channel);
       const purgedBefore = await this.purgedBefore(tx);
@@ -98,12 +105,20 @@ export class StudentAttendanceService {
     });
   }
 
-  /** The läsår that have begun and that the pupil has been in a class in: their own rows of the class history, by the database's rule. */
-  private async yearsOf(tx: PrismaClient, pupilId: string, today: string): Promise<Array<{ id: string; name: string; startDate: Date; endDate: Date }>> {
-    return tx.academicYear.findMany({
-      where: { startDate: { lte: new Date(`${today}T00:00:00.000Z`) }, studentEnrollments: { some: { studentId: pupilId } } },
-      select: { id: true, name: true, startDate: true, endDate: true },
-    });
+  /**
+   * The läsår that have begun and that the pupil has been in a class in (their own rows of the class history, by the database's rule)
+   * or has a mark in: the class history begins with the class a pupil had when it was introduced, and a pupil may be marked in a
+   * teaching group while in no class.
+   */
+  private async yearsOf(tx: PrismaClient, schoolId: string, pupilId: string, today: string): Promise<BegunYear[]> {
+    const begun = { schoolId, startDate: { lte: new Date(`${today}T00:00:00.000Z`) } };
+    const select = { id: true, name: true, startDate: true, endDate: true };
+    const withClass = await tx.academicYear.findMany({ where: { ...begun, studentEnrollments: { some: { studentId: pupilId } } }, select });
+    const withMark = await tx.$queryRaw<BegunYear[]>`
+      SELECT y."id", y."name", y."startDate", y."endDate" FROM "AcademicYears" y
+       WHERE y."schoolId" = ${schoolId}::uuid AND y."startDate" <= ${today}::date AND y."id" <> ALL (${withClass.map((year) => year.id)}::uuid[])
+         AND EXISTS (SELECT 1 FROM app.pupil_own_attendance_between(y."startDate", least(y."endDate", ${today}::date)))`;
+    return [...withClass, ...withMark];
   }
 
   private async purgedBefore(tx: PrismaClient): Promise<string | null> {

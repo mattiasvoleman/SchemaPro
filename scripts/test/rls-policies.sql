@@ -74020,6 +74020,8 @@ BEGIN
   l_off := pg_temp.e690_lesson(s, subj, now_in, DATE '2071-08-17', TIME '08:00');
   PERFORM pg_temp.e690_mark(s, l_off, (pupil ->> 'id')::uuid, 'ABSENT', t0 - interval '5 hours');
   UPDATE "CalendarLessons" SET status = 'CANCELLED' WHERE id = l_off;
+  -- A lesson marked completed was held too: it stays in the answer below.
+  UPDATE "CalendarLessons" SET status = 'COMPLETED' WHERE id = l_now;
   PERFORM pg_temp.vo_as(pupil ->> 'sub');
   PERFORM pg_temp.vo_expect('690 the pupil, a period', pg_temp.e690_between('2071-08-01', '2071-08-31'),
     'LATE 2071-08-16 08:00-09:00 ämne | ABSENT 2071-08-17 10:00-11:00 språk | PRESENT 2071-08-18 13:00-14:00 ämne');
