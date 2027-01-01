@@ -453,6 +453,17 @@ describe('LeaveService', () => {
       expect(notifications.notifyUsers).toHaveBeenCalledWith(tx, expect.objectContaining({ type: 'LEAVE_DECIDED', userIds: told }));
     });
 
+    it('tells nobody, and keeps the decision, when who filed was removed after the request was read', async () => {
+      arrangePending();
+      // The function answers after the removal: a row, and no one in it.
+      tx.$queryRaw = jest.fn().mockResolvedValue([{ userId: null }]);
+
+      await expect(service.decideLeaveRequest(REQUEST_ID, { status: 'REJECTED' }, testUser())).resolves.toMatchObject({ status: 'REJECTED' });
+
+      expect(tx.leaveRequest.updateMany).toHaveBeenCalledTimes(1);
+      expect(notifications.notifyUsers).toHaveBeenCalledWith(tx, expect.objectContaining({ type: 'LEAVE_DECIDED', userIds: [] }));
+    });
+
     it('records rektor’s approval as ADMIN, conditionally on the request still being pending', async () => {
       arrangePending();
 

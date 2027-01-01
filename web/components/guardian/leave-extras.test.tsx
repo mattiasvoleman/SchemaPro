@@ -234,6 +234,15 @@ describe("the list's part: where the consent stands", () => {
     expect(screen.getByRole("button", { name: /^Spara beslutet för/ })).toBeInTheDocument();
   });
 
+  it("says on the family's saved decision that the person who applied has been removed", async () => {
+    vi.stubGlobal("print", vi.fn());
+    row(leave({ status: "APPROVED", requestedById: null, requestedBy: null }));
+    await userEvent.click(screen.getByRole("button", { name: /^Spara beslutet för/ }));
+    await waitFor(() => expect(document.querySelector("body > .print-sheet-root")).toHaveTextContent("Ansökt avEn person som är borttagen"));
+    document.documentElement.classList.remove("printing-sheet");
+    vi.unstubAllGlobals();
+  });
+
   it("shows the contact the family wrote as a plain line, with its name, relation and phone", () => {
     row(leave({ contact: FULL }));
     expect(screen.getByText("Kontakt under ledigheten").parentElement).toHaveTextContent("Kontakt under ledigheten: Maria Ek (Mormor), 070-123 45 67");
