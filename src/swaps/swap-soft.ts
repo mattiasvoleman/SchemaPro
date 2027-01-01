@@ -26,7 +26,8 @@ import type { SoftCost, SwapLesson, SwapMove, SwapSlot } from './swap-types';
  * before the moves and after them over the bodies the moves touch:
  *
  *   PUPIL_GAPS      the pupils' idle minutes, weighted by pupils (swap-gaps.ts,
- *                   the håltimmesrapport's number)
+ *                   the håltimmesrapport's rule, but with every part of the läsår
+ *                   laid together: a dated window counts as every week)
  *   TEACHER_GAPS    the teachers' idle minutes between lessons, the same hole
  *   DISTRIBUTION    the ämnesfördelning's breaches on the posts of the moved
  *                   lessons (common/subject-distribution.ts, the rule the
@@ -100,7 +101,7 @@ interface Body {
 }
 
 export interface SoftMeasure {
-  /** The whole timetable's idle minutes today: the number the håltimmesrapport gives. */
+  /** The whole timetable's idle minutes today, all parts of the läsår at once. The håltimmesrapport counts one week of a läsår with dated lessons. */
   baseline(): { pupilIdleMinutes: number; teacherIdleMinutes: number };
   /** The four figures and the lessons moved, for these moves (parallel lessons included). */
   evaluate(moves: readonly SwapMove[]): { costs: SoftCost[]; score: number };

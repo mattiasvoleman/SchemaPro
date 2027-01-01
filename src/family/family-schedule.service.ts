@@ -100,6 +100,11 @@ export interface FamilyRast extends FamilyMeal {
 
 export interface FamilySchedule {
   student: { id: string; firstName: string };
+  /**
+   * The class a pupil is placed in before they start in it: next year's intake (users/placement.ts). Null once the
+   * läsår is the active one or its first day has come, and for a pupil in this year's class.
+   */
+  upcomingClass: { name: string; from: string } | null;
   week: { from: string; to: string; isoWeek: string };
   /** The school's today, so the reader's "i dag" is the school's and not the device's. */
   today: string;
@@ -313,6 +318,14 @@ async function homeClassDays(tx: PrismaClient, studentId: string, home: string |
   return days;
 }
 
+type HomeClass = { name: string; academicYear: { isActive: boolean; startDate: Date } } | null | undefined;
+
+function upcomingClassOf(home: HomeClass, today: string): FamilySchedule['upcomingClass'] {
+  if (!home || home.academicYear.isActive) return null;
+  const from = asDay(home.academicYear.startDate);
+  return from > today ? { name: home.name, from } : null;
+}
+
 @Injectable()
 export class FamilyScheduleService {
   constructor(private readonly prisma: PrismaService) {}
@@ -330,12 +343,18 @@ export class FamilyScheduleService {
       // same 404 as a stranger.
       const child = await tx.user.findFirst({
         where: { id: query.studentId, role: 'STUDENT', isActive: true },
-        select: { id: true, firstName: true, studentGroupId: true },
+        select: {
+          id: true,
+          firstName: true,
+          studentGroupId: true,
+          studentGroup: { select: { name: true, academicYear: { select: { isActive: true, startDate: true } } } },
+        },
       });
       if (!child) throw studentNotFound();
 
       const timezone = await schoolTimezone(tx, schoolId);
       const today = await this.schoolToday(tx, timezone);
+      const upcomingClass = upcomingClassOf(child.studentGroup, today);
       const { from, to } = isoWeekOf(query.week ?? today);
       const { bounds, pastYear } = await this.assertWeekInRange(tx, from, to, today, user.role === Role.STUDENT);
       if (pastYear) {
@@ -344,6 +363,7 @@ export class FamilyScheduleService {
         // the reader did anything.
         return {
           student: { id: child.id, firstName: child.firstName },
+          upcomingClass,
           week: { from, to, isoWeek: isoWeekLabel(from) },
           today,
           bounds,
@@ -395,6 +415,7 @@ export class FamilyScheduleService {
 
       return {
         student: { id: child.id, firstName: child.firstName },
+        upcomingClass,
         week: { from, to, isoWeek: isoWeekLabel(from) },
         today,
         bounds,

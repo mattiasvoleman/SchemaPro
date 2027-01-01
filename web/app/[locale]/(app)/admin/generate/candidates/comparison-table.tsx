@@ -39,7 +39,8 @@ export function LockedNights({ draftNotes, candidates }: { draftNotes: readonly 
 }
 
 /** Where the håltimmar stand: being computed, impossible (a read failed), or measured. */
-export type IdleState = { status: "loading" } | { status: "failed" } | ({ status: "ready" } & IdleComparison);
+/** "outside": the day picked for the count is not a day of the läsår, so nothing is counted. */
+export type IdleState = { status: "loading" } | { status: "failed" } | { status: "outside" } | ({ status: "ready" } & IdleComparison);
 
 export interface ComparisonTableProps {
   candidates: readonly CandidateView[];
@@ -100,7 +101,7 @@ export function ComparisonTable({
   );
   const notApplicable = <span className="text-muted-foreground">{t("cell.notApplicable")}</span>;
 
-  const idleOf = (candidate: CandidateView | null): IdleSummary | "loading" | "failed" | null => {
+  const idleOf = (candidate: CandidateView | null): IdleSummary | "loading" | "failed" | "outside" | null => {
     if (candidate && !isApplicable(candidate)) return null;
     if (candidate && lessonsFailed.has(candidate.id)) return "failed";
     if (idle.status !== "ready") return idle.status;
@@ -111,6 +112,7 @@ export function ComparisonTable({
     const summary = idleOf(candidate);
     if (summary === null) return notApplicable;
     if (summary === "failed") return <span className="text-muted-foreground">{t("cell.failed")}</span>;
+    if (summary === "outside") return <span className="text-muted-foreground">{t("cell.outside")}</span>;
     if (summary === "loading") {
       return (
         <div aria-busy="true">

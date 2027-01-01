@@ -179,6 +179,8 @@ describe('Ss12000Service', () => {
 
   describe('persons', () => {
     const user = (overrides: Record<string, unknown> = {}) => ({
+      // A pupil with a class has one of the active läsår unless a test says otherwise.
+      studentGroup: overrides['studentGroupId'] ? { academicYear: { isActive: true } } : null,
       id: 'u1',
       role: 'STUDENT',
       firstName: 'Karin',
@@ -300,6 +302,13 @@ describe('Ss12000Service', () => {
 
       const result = await service.persons(SCHOOL_ID);
       expect(result.data[0]).toMatchObject({ enabled: false });
+    });
+
+    it('names no enrolment into a class of a läsår that is not the active one', async () => {
+      arrangeList('user', 1, [user({ id: 'a', studentGroupId: 'g-next', studentGroup: { academicYear: { isActive: false } } })]);
+
+      const result = await service.persons(SCHOOL_ID);
+      expect((result.data[0] as { enrolments: unknown[] }).enrolments).toEqual([]);
     });
 
     it('maps a person to the SS12000 person shape', async () => {
@@ -1218,7 +1227,7 @@ describe('Ss12000Service', () => {
           schoolId: SCHOOL_ID,
           email: { in: ['karin.andersson@example.test'], mode: 'insensitive' },
         },
-        select: { id: true, role: true },
+        select: { id: true, role: true, studentGroupId: true },
       });
     });
 
@@ -1323,7 +1332,7 @@ describe('Ss12000Service', () => {
         await service.importPersons(SCHOOL_ID, [{ email: 'karin@example.test', groupDisplayName: '7B', givenName: 'Karin' }]);
 
         expect(tx.user.updateMany).toHaveBeenCalledWith({
-          where: { id: STUDENT_ID, role: 'STUDENT', OR: [{ studentGroupId: null }, { studentGroupId: { not: 'g-new' } }] },
+          where: { id: STUDENT_ID, role: 'STUDENT', OR: [{ studentGroupId: null }, { studentGroupId: { notIn: ['g-new'] } }] },
           data: { firstName: 'Karin', studentGroupId: 'g-new' },
         });
         expect(tx.user.update).toHaveBeenCalledWith({ where: { id: STUDENT_ID }, data: { firstName: 'Karin' } });
@@ -1348,11 +1357,62 @@ describe('Ss12000Service', () => {
       // Keyed on the role as well as the id: the role was read without a lock,
       // so the write is where it is judged.
       expect(tx.user.updateMany).toHaveBeenCalledWith({
-        where: { id: STUDENT_ID, role: 'STUDENT', OR: [{ studentGroupId: null }, { studentGroupId: { not: 'g-existing' } }] },
+        where: { id: STUDENT_ID, role: 'STUDENT', OR: [{ studentGroupId: null }, { studentGroupId: { notIn: ['g-existing'] } }] },
         data: { studentGroupId: 'g-existing' },
       });
       expect(tx.user.update).not.toHaveBeenCalled();
       expect(result).toMatchObject({ updated: 1, groupsCreated: 0 });
+    });
+
+    /** Next year's 7A holds the pupil; the roster names "7A", which this year also has. `activeId` is the year that is active. */
+    const placedNextYear = (activeId: string) => {
+      const NEXT_YEAR_ID = 'dddddddd-dddd-4ddd-8ddd-dddddddddddd';
+      const day = (value: string) => new Date(`${value}T00:00:00.000Z`);
+      const years = [
+        { id: YEAR_ID, startDate: day('2026-08-17'), isActive: activeId === YEAR_ID, predecessorId: null },
+        { id: NEXT_YEAR_ID, startDate: day('2027-08-16'), isActive: activeId !== YEAR_ID, predecessorId: YEAR_ID },
+      ];
+      const classes = [
+        { id: 'g-next-7a', academicYearId: NEXT_YEAR_ID },
+        { id: 'g-this-7a', academicYearId: YEAR_ID },
+      ];
+      arrangeUsers({ id: STUDENT_ID, role: 'STUDENT', studentGroupId: 'g-next-7a' } as never);
+      tx.academicYear.findMany.mockResolvedValue(years);
+      tx.academicYear.findFirst.mockResolvedValue({ id: activeId, predecessorId: null, graduatingGradeLevel: null });
+      tx.studentGroup.findMany.mockImplementation(async ({ where }: { where: { academicYearId?: { in: string[] } } }) =>
+        classes.filter((group) => where.academicYearId?.in.includes(group.academicYearId)),
+      );
+      tx.studentGroup.findFirst.mockImplementation(async ({ where }: { where: { name?: string; academicYearId?: string } }) =>
+        where.name === undefined
+          ? { name: '7A', predecessor: null, successor: null }
+          : { id: classes.find((group) => group.academicYearId === where.academicYearId)!.id },
+      );
+      return NEXT_YEAR_ID;
+    };
+
+    it('leaves a pupil placed in next year’s class where they are, whatever class the roster names, before the activation', async () => {
+      placedNextYear(YEAR_ID);
+
+      const result = await service.importPersons(SCHOOL_ID, [{ email: 'karin@example.test', givenName: 'Karin', groupDisplayName: '7A' }]);
+
+      expect(tx.user.updateMany).not.toHaveBeenCalled();
+      expect(tx.studentGroup.create).not.toHaveBeenCalled();
+      expect(tx.user.update).toHaveBeenCalledWith({ where: { id: STUDENT_ID }, data: { firstName: 'Karin' } });
+      expect(result).toMatchObject({ updated: 1, classesKept: 1 });
+    });
+
+    it('compares the same pupil as usual once their year is the active one', async () => {
+      const nextYearId = 'dddddddd-dddd-4ddd-8ddd-dddddddddddd';
+      placedNextYear(nextYearId);
+
+      const result = await service.importPersons(SCHOOL_ID, [{ email: 'karin@example.test', groupDisplayName: '7A' }]);
+
+      // "7A" of the active year is the class they are in: the write finds them there and moves nobody.
+      expect(tx.user.updateMany).toHaveBeenCalledWith({
+        where: { id: STUDENT_ID, role: 'STUDENT', OR: [{ studentGroupId: null }, { studentGroupId: { notIn: ['g-next-7a'] } }] },
+        data: { studentGroupId: 'g-next-7a' },
+      });
+      expect(result).toMatchObject({ classesKept: 0 });
     });
 
     it('puts a pupil in the active läsår’s 8A when next year has an 8A too', async () => {
@@ -1379,7 +1439,7 @@ describe('Ss12000Service', () => {
       await service.importPersons(SCHOOL_ID, [{ email: 'karin@example.test', groupDisplayName: '8A' }]);
 
       expect(tx.user.updateMany).toHaveBeenCalledWith({
-        where: { id: STUDENT_ID, role: 'STUDENT', OR: [{ studentGroupId: null }, { studentGroupId: { not: 'g-this-8a' } }] },
+        where: { id: STUDENT_ID, role: 'STUDENT', OR: [{ studentGroupId: null }, { studentGroupId: { notIn: ['g-this-8a'] } }] },
         data: { studentGroupId: 'g-this-8a' },
       });
       expect(tx.studentGroup.create).not.toHaveBeenCalled();
@@ -1463,13 +1523,13 @@ describe('Ss12000Service', () => {
         homeOf = 'b-8a';
         await service.importPersons(SCHOOL_ID, [{ email: 'karin@example.test', groupDisplayName: '9A' }]);
         expect(tx.user.updateMany).toHaveBeenCalledWith({
-          where: { id: STUDENT_ID, role: 'STUDENT', OR: [{ studentGroupId: null }, { studentGroupId: { not: 'b-9a' } }] },
+          where: { id: STUDENT_ID, role: 'STUDENT', OR: [{ studentGroupId: null }, { studentGroupId: { notIn: ['b-9a'] } }] },
           data: { studentGroupId: 'b-9a' },
         });
         tx.user.updateMany.mockClear();
         const same = await service.importPersons(SCHOOL_ID, [{ email: 'karin@example.test', groupDisplayName: '8A' }]);
         expect(tx.user.updateMany).toHaveBeenCalledWith({
-          where: { id: STUDENT_ID, role: 'STUDENT', OR: [{ studentGroupId: null }, { studentGroupId: { not: 'b-8a' } }] },
+          where: { id: STUDENT_ID, role: 'STUDENT', OR: [{ studentGroupId: null }, { studentGroupId: { notIn: ['b-8a'] } }] },
           data: { studentGroupId: 'b-8a' },
         });
         expect(same).toMatchObject({ classesKept: 0 });
@@ -1525,7 +1585,7 @@ describe('Ss12000Service', () => {
         select: { id: true },
       });
       expect(tx.user.updateMany).toHaveBeenCalledWith({
-        where: { id: STUDENT_ID, role: 'STUDENT', OR: [{ studentGroupId: null }, { studentGroupId: { not: 'g-new' } }] },
+        where: { id: STUDENT_ID, role: 'STUDENT', OR: [{ studentGroupId: null }, { studentGroupId: { notIn: ['g-new'] } }] },
         data: { studentGroupId: 'g-new' },
       });
       expect(result.groupsCreated).toBe(1);

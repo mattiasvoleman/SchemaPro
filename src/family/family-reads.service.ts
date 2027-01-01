@@ -5,6 +5,7 @@ import { recordRead } from '../access-log/access-log';
 import { requireUserId } from '../common/utils/request-context';
 import { parseDateString } from '../common/utils/time';
 import { PrismaService } from '../database/prisma.service';
+import { CLASS_WITH_YEAR, classLabel } from '../users/placement';
 import type { AbsenceReportsQueryDto, GuardianLinksQueryDto } from './dto/family-reads.dto';
 import { absenceReportRemoval, guardianReportersOf, schoolToday } from './family-access';
 
@@ -131,7 +132,9 @@ export class FamilyReadsService {
         select: {
           id: true,
           schoolId: true,
-          student: { select: { id: true, firstName: true, lastName: true, isActive: true, studentGroupId: true, studentGroup: { select: { name: true, kind: true } } } },
+          student: {
+            select: { id: true, firstName: true, lastName: true, isActive: true, studentGroupId: true, studentGroup: { select: { ...CLASS_WITH_YEAR, kind: true } } },
+          },
         },
         orderBy: { id: 'asc' },
       });
@@ -144,9 +147,9 @@ export class FamilyReadsService {
         return {
           linkId: link.id,
           ...student,
-          // The class the pupil is in, never a teaching group.
+          // The class the pupil is in, never a teaching group; next year's intake with the year, "7A (2027/28)".
           // Not for one who has left: row security shows their old class where a sibling at school is in it.
-          className: student.isActive && studentGroup?.kind === 'CLASS' ? studentGroup.name : null,
+          className: student.isActive && studentGroup?.kind === 'CLASS' ? classLabel(studentGroup, todays.get(link.schoolId)!) : null,
           schoolToday: day(todays.get(link.schoolId)!),
           ofAge: ofAge.has(link.student.id),
         };

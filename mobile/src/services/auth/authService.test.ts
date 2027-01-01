@@ -1017,6 +1017,12 @@ describe('whether a pupil is of age (public."ofAge")', () => {
     await expect(AuthService.recheckProfile(pupil)).resolves.toEqual({ ...pupil, ofAge: true });
   });
 
+  it('is read at a start that finds a session and no cached profile', async () => {
+    (SecureTokenStore.getTeacherSession as jest.Mock).mockResolvedValue(null);
+    supabase({ session, profile: { id: 'u-1', role: 'STUDENT', ofAge: true } });
+    await expect(AuthService.restoreSession()).resolves.toEqual({ ...pupil, ofAge: true });
+  });
+
   it('leaves the state as it is while the answer is the same, and takes it away when the school does', async () => {
     const of = { ...pupil, ofAge: true } as const;
     supabase({ session, profile: { id: 'u-1', role: 'STUDENT', ofAge: true } });

@@ -222,7 +222,7 @@ export interface BoardResponse {
 }
 
 /** One pair, read inside a write's transaction after its locks. */
-interface PairState {
+export interface PairState {
   absence: { id: string; userId: string; startsAt: Date; endsAt: Date; status: 'ACTIVE' | 'WITHDRAWN' };
   lesson: LessonForAction;
   decisions: DecisionRow[];
@@ -1221,6 +1221,14 @@ export class CoverService {
     } catch (error) {
       rethrowCoverError(error);
     }
+  }
+
+  /**
+   * The pair as a decision on it would find it (status, its decision, whether it is still affected), read from `reads`: what the substitute's preview says of a row
+   * before anything is decided (Vikarie till markerade). The refusals of a decision are `decideInTransaction`'s own.
+   */
+  pairState(reads: PairReads, absenceId: string, lessonId: string): Promise<PairState> {
+    return this.readPair(reads, absenceId, lessonId, this.now());
   }
 
   /** The pair's reads as they go to the transaction: the statements the board has always sent. */

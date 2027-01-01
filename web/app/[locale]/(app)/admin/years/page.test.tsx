@@ -329,7 +329,7 @@ describe("YearsPage", () => {
     await user.click(within(await screen.findByRole("dialog")).getByRole("button", { name: "Ta bort" }));
     await waitFor(() =>
       expect(toast.error).toHaveBeenCalledWith(
-        "34 elever har sina klasser i läsåret, varav 1 inaktiv. Flytta dem, eller aktivera ett läsår som tar över dem, innan läsåret tas bort.",
+        "34 elever har sina klasser i läsåret, varav 1 inaktiv. Flytta dem under Personer (markera dem och välj Redigera), eller aktivera ett läsår som tar över dem, innan läsåret tas bort.",
       ),
     );
     expect(del).toHaveBeenCalledWith("/api/v1/academic-years/y27");

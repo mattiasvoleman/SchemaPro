@@ -70,7 +70,7 @@ export interface CandidatesResponse {
   excluded: { userId: string; codes: RuleFinding[] }[];
 }
 
-interface LessonInfo {
+export interface LessonInfo {
   id: string;
   schoolId: string;
   date: string;
@@ -261,7 +261,7 @@ export class CoverSuggestionsService {
         given.set(item.userId, [...earlier, pickOf(target)]);
       }
 
-      const day = await loadDayStore(tx, { schoolId, date, timezone, user, items: dto.items, days: read, yearId: year?.id ?? null });
+      const day = await loadDayStore(tx, { schoolId, timezone, user, items: dto.items, days: new Map([[date, read]]), yearId: year?.id ?? null });
       const all = emptyEffects();
       for (const item of dto.items) {
         try {
@@ -304,7 +304,7 @@ export class CoverSuggestionsService {
    * item-by-item path names it (404 COVER_NOT_AFFECTED, with the lesson), and not the bare 400 COVER_INVALID a foreign key gives. Any other failure, and a key that is
    * refused for another reason, goes out as the write would have sent it.
    */
-  private async nameWhatIsGone(error: unknown, dto: ApplyDto, user: AuthenticatedUser): Promise<never> {
+  async nameWhatIsGone(error: unknown, dto: { items: ReadonlyArray<{ lessonId: string; absenceId: string }> }, user: AuthenticatedUser): Promise<never> {
     if (!(error instanceof DayKeyRefused)) throw error;
     const ids = [...new Set(dto.items.map((item) => item.absenceId))];
     const found = await this.prisma.withRls(user, (tx) => tx.teacherAbsence.findMany({ where: { id: { in: ids } }, select: { id: true } }));
@@ -534,7 +534,7 @@ export class CoverSuggestionsService {
     };
   }
 
-  private async readLessons(tx: PrismaClient, ids: readonly string[]): Promise<LessonInfo[]> {
+  async readLessons(tx: PrismaClient, ids: readonly string[]): Promise<LessonInfo[]> {
     if (ids.length === 0) return [];
     const rows =
       (await tx.calendarLesson.findMany({
@@ -569,7 +569,7 @@ export class CoverSuggestionsService {
   }
 
   /** The läsår of a class, with its flags (for the roster basis) and its dates (for the term). */
-  private async yearOf(tx: PrismaClient, studentGroupId: string): Promise<YearInfo | null> {
+  async yearOf(tx: PrismaClient, studentGroupId: string): Promise<YearInfo | null> {
     const year = await tx.academicYear.findFirst({
       where: { studentGroups: { some: { id: studentGroupId } } },
       select: { id: true, isActive: true, predecessorId: true, startDate: true, endDate: true, gradeNumbering: true },
@@ -587,7 +587,7 @@ export class CoverSuggestionsService {
   }
 }
 
-function targetOf(lesson: LessonInfo): CoverTarget {
+export function targetOf(lesson: LessonInfo): CoverTarget {
   return {
     id: lesson.id,
     date: lesson.date,
@@ -598,7 +598,7 @@ function targetOf(lesson: LessonInfo): CoverTarget {
   };
 }
 
-function pickOf(target: CoverTarget): PersonLesson {
+export function pickOf(target: CoverTarget): PersonLesson {
   return {
     id: target.id,
     date: target.date,
@@ -620,13 +620,13 @@ const placed = (row: { id: string; start: number; end: number; roomId?: string |
 });
 
 /** A key the day's writes were refused for (23503, P2003): carried out of the transaction, which it aborts, to be named after the rollback. */
-class DayKeyRefused extends Error {
+export class DayKeyRefused extends Error {
   constructor(readonly refusal: unknown) {
     super('The day\'s writes were refused by a key.');
   }
 }
 
-function isKeyRefusal(error: unknown): boolean {
+export function isKeyRefusal(error: unknown): boolean {
   return (error instanceof Prisma.PrismaClientKnownRequestError && error.code === 'P2003') || rawKeyRefusal(error) === 'FOREIGN_KEY';
 }
 
@@ -637,7 +637,7 @@ function isKeyRefusal(error: unknown): boolean {
  * whole race: a withdrawal that reads the absence's decisions before this commits and commits after it leaves them, as before; closing that needs a lock
  * the two do not share today.
  */
-async function refuseWithdrawn(
+export async function refuseWithdrawn(
   tx: PrismaClient,
   items: ApplyDto['items'],
   lessons: ReadonlyMap<string, { startsAt: Date; endsAt: Date }>,
@@ -664,7 +664,7 @@ async function refuseWithdrawn(
  * Whether every item is already a vikarie's decision of `userId`: that absence and lesson, given to THAT vikarie. A decision is found by
  * the three together: an item that names another person for a pair that is decided is not done (nobody put that person in).
  */
-async function alreadyDecided(
+export async function alreadyDecided(
   tx: PrismaClient,
   items: ApplyDto['items'],
   userId: string | null,
@@ -683,7 +683,7 @@ async function alreadyDecided(
   return items.every((item) => found.has(`${item.absenceId}:${item.lessonId}:${item.userId}`));
 }
 
-function proposalStale(lessonId?: string): ConflictException {
+export function proposalStale(lessonId?: string): ConflictException {
   return new ConflictException({
     message: 'Dagen har ändrats sedan förslaget gjordes. Gör ett nytt förslag.',
     code: COVER_PROPOSAL_STALE,

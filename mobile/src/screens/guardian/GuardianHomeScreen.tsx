@@ -19,6 +19,7 @@ import { AbsenceReportForm, useAbsenceFormStyles } from '../family/AbsenceReport
 import { AbsenceReportList } from '../family/AbsenceReportList';
 import { useAuth } from '../../context/AuthContext';
 import { useI18n } from '../../context/LocaleContext';
+import { SchoolContactCard } from '../../components/SchoolContactCard';
 import { schoolDate } from '../../i18n/format';
 import { useWindowDimensions } from 'react-native';
 import { Column } from '../../layout/Column';
@@ -97,9 +98,13 @@ export function GuardianHomeScreen(): React.JSX.Element {
   if (isLoading) {
     return (
       <SafeAreaView style={styles.container} edges={TAB_SCREEN_EDGES}>
-        <View style={styles.center}>
-          <ActivityIndicator size="large" color={colors.primary} />
-        </View>
+        <Column max={READABLE_MAX}>
+          <View style={styles.center}>
+            <ActivityIndicator size="large" color={colors.primary} />
+          </View>
+          {/* Also while the screen loads: offline, the sign-in's refresh can hold it for half a minute. */}
+          <SchoolContactCard />
+        </Column>
       </SafeAreaView>
     );
   }
@@ -176,6 +181,7 @@ export function GuardianHomeScreen(): React.JSX.Element {
               }
             />
           )}
+          <SchoolContactCard />
           </View>
 
           <View style={wide ? styles.half : null}>

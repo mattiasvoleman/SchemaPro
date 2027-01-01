@@ -225,3 +225,23 @@ describe("PlanningTime", () => {
     expect(await screen.findByText(sv.gaps.planning.none)).toBeInTheDocument();
   });
 });
+
+describe("PlanningTime — the day it shares with the page (g906)", () => {
+  it("shows the page's day and tells the page the day chosen here", async () => {
+    const onDay = vi.fn();
+    mount({ day: "2027-01-13", onDay });
+    const field = screen.getByLabelText(sv.gaps.planning.weekLabel);
+    expect(field).toHaveValue("2027-01-13");
+    fireEvent.change(field, { target: { value: "2027-01-20" } });
+    expect(onDay).toHaveBeenCalledWith("2027-01-20");
+  });
+
+  it("says it is the page's own choice where the page draws the field, and leaves saying a day outside the year to the page", async () => {
+    mount({ day: "2027-07-21", shared: true });
+    const field = screen.getByLabelText(sv.gaps.planning.weekLabelShared);
+    expect(field).toHaveAccessibleDescription(sv.gaps.planning.sameAsTop);
+    // Seen, and not said here.
+    expect(screen.getByText(sv.gaps.planning.outsideYear)).not.toHaveAttribute("role");
+    expect(screen.getByRole("status")).toHaveTextContent("");
+  });
+});
