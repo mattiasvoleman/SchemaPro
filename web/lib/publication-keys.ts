@@ -16,6 +16,7 @@ export const PUBLICATION_KEYS = {
   timeline: ["publicationTimeline"],
   state: ["publicationState"],
   preview: ["publicationPreview"],
+  pendingLessons: ["publicationPendingLessons"],
   links: ["publicLinks"],
   hiddenTeachers: ["teacherPublicLabels"],
   hiddenTargets: ["viewerHidden"],
@@ -47,6 +48,7 @@ export const AFTER_PUBLISH: readonly (readonly string[])[] = [
   PUBLICATION_KEYS.timeline,
   PUBLICATION_KEYS.state,
   PUBLICATION_KEYS.preview,
+  PUBLICATION_KEYS.pendingLessons,
   PUBLICATION_KEYS.batches,
 ];
 

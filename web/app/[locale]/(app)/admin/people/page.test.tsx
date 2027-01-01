@@ -115,6 +115,8 @@ const state = vi.hoisted(() => ({
   withGuardian: false,
   /** Whether the school also has a pupil and a guardian with no address (Personer utan e-postadress). */
   withoutAddress: false,
+  /** The pupils who have left. */
+  departed: [] as string[],
   /** GET /users/invitation-channel as the page reads it for the mass invitation's estimate; undefined while it is not read. */
   channel: undefined as { configured: boolean; smtp: "CUSTOM" | "NOT_STATED"; perHour: number | null } | undefined,
   /** Skyddad identitet: the marks the exports read at the click, or a read that fails. */
@@ -177,7 +179,9 @@ vi.mock("@/lib/queries", () => ({
       (one) => !(state.noTeachers && one.role === "TEACHER"),
     );
     return {
-      data: all.map((one) => (state.marked.includes(one.id) ? { ...one, teaches: true } : one)),
+      data: all
+        .map((one) => (state.marked.includes(one.id) ? { ...one, teaches: true } : one))
+        .map((one) => (state.departed.includes(one.id) ? { ...one, isActive: false } : one)),
       isLoading: false,
     };
   },
@@ -269,6 +273,21 @@ vi.mock("./students-bulk-dialogs", () => ({
       {ids.join(",")}
     </div>
   ),
+  PupilDialog: ({ mode, person, activeYearId, update, onMode, onClose }: {
+    mode: string;
+    person: { id: string };
+    activeYearId: string | null;
+    update: (body: { id: string; isActive: boolean }) => Promise<unknown>;
+    onMode: (mode: string) => void;
+    onClose: () => void;
+  }) => (
+    <div role="dialog" aria-label={`pupil-${mode}`}>
+      {person.id} {activeYearId}
+      <button type="button" onClick={() => onMode("end")}>instead-pupil</button>
+      <button type="button" onClick={() => void update({ id: person.id, isActive: false })}>write-pupil</button>
+      <button type="button" onClick={onClose}>close-pupil</button>
+    </div>
+  ),
 }));
 
 const importDialog = vi.hoisted(() => ({ mayWritePosts: undefined as boolean | undefined }));
@@ -330,6 +349,7 @@ describe("People page", () => {
     state.withGuardian = false;
     state.nextYear = false;
     state.withoutAddress = false;
+    state.departed = [];
     state.channel = undefined;
     state.marks = [];
     state.marksFail = false;
@@ -381,10 +401,53 @@ describe("People page", () => {
       "deleteNamed(Karin Ek)",
     ]);
     expect(within(row).queryByRole("button", { name: /moreActionsFor/ })).not.toBeInTheDocument();
-    // A pupil's row: edit, guardians, the invitation, delete — all in sight too.
+    // An active pupil's row has five: the invitation stays in sight, Avsluta and delete are behind the menu.
     const pupil = screen.getAllByRole("row").find((candidate) => candidate.textContent?.includes("alma@skolan.se"))!;
     expect(within(pupil).getByRole("button", { name: "sendInvitationTo(Alma Berg)" })).toBeInTheDocument();
-    expect(within(pupil).queryByRole("button", { name: /moreActionsFor/ })).not.toBeInTheDocument();
+    expect(within(pupil).getByRole("button", { name: "moreActionsFor(Alma Berg)" })).toBeInTheDocument();
+    expect(within(pupil).queryByRole("button", { name: "deleteNamed(Alma Berg)" })).not.toBeInTheDocument();
+  });
+
+  it("offers Avsluta and delete in an active pupil's menu, and neither deletes nor ends by the click alone", async () => {
+    const user = userEvent.setup();
+    render(<PeoplePage />);
+    const row = () => screen.getAllByRole("row").find((candidate) => candidate.textContent?.includes("alma@skolan.se"))!;
+
+    await user.click(within(row()).getByRole("button", { name: "moreActionsFor(Alma Berg)" }));
+    await user.click(await screen.findByRole("menuitem", { name: "endPupilNamed(Alma Berg)" }));
+    expect(await screen.findByRole("dialog", { name: "pupil-end" })).toHaveTextContent("st-1");
+    expect(updatePerson).not.toHaveBeenCalled();
+    await user.click(screen.getByRole("button", { name: "close-pupil" }));
+
+    await user.click(within(row()).getByRole("button", { name: "moreActionsFor(Alma Berg)" }));
+    await user.click(await screen.findByRole("menuitem", { name: "deleteNamed(Alma Berg)" }));
+    // The pupil's delete is the counting one, not the page's plain question.
+    expect(await screen.findByRole("dialog", { name: "pupil-delete" })).toHaveTextContent("st-1");
+    expect(screen.queryByText(/deleteConfirmTitle/)).not.toBeInTheDocument();
+  });
+
+  it("wires the pupil's dialog: the active year, Avsluta i stället and the write", async () => {
+    updatePerson.mockResolvedValue(undefined);
+    const user = userEvent.setup();
+    render(<PeoplePage />);
+    const row = screen.getAllByRole("row").find((candidate) => candidate.textContent?.includes("alma@skolan.se"))!;
+    await user.click(within(row).getByRole("button", { name: "moreActionsFor(Alma Berg)" }));
+    await user.click(await screen.findByRole("menuitem", { name: "deleteNamed(Alma Berg)" }));
+    expect(await screen.findByRole("dialog", { name: "pupil-delete" })).toHaveTextContent("year-1");
+    await user.click(screen.getByRole("button", { name: "instead-pupil" }));
+    await user.click(within(await screen.findByRole("dialog", { name: "pupil-end" })).getByRole("button", { name: "write-pupil" }));
+    expect(updatePerson).toHaveBeenCalledWith({ id: "st-1", isActive: false });
+  });
+
+  it("offers Börja igen, on the row, for a pupil who has left", async () => {
+    state.departed = ["st-1"];
+    const user = userEvent.setup();
+    render(<PeoplePage />);
+    const row = screen.getAllByRole("row").find((candidate) => candidate.textContent?.includes("alma@skolan.se"))!;
+    expect(within(row).queryByRole("button", { name: /moreActionsFor/ })).not.toBeInTheDocument();
+    expect(within(row).queryByRole("button", { name: "endPupilNamed(Alma Berg)" })).not.toBeInTheDocument();
+    await user.click(within(row).getByRole("button", { name: "returnPupilNamed(Alma Berg)" }));
+    expect(await screen.findByRole("dialog", { name: "pupil-return" })).toHaveTextContent("st-1");
   });
 
   it("says when an invitation moved a login and nobody was told, so the admin tells the person", async () => {

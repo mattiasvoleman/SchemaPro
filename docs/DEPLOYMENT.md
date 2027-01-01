@@ -6936,7 +6936,7 @@ mark adds one view and takes nothing away.
 - **No Ledighet in the app.** The app has no staff view of leave: Ledighet is the guardian's (answering a request for consent) and
   the mentor's inbox is the web's (§20.7), so there is nothing for the mark to narrow on the phone.
 - **Where the mark comes from.** The profile read the app makes at sign-in and at every start with a network is
-  `Users` `select('id, role, teaches')` for the person's own row, under RLS through PostgREST, as the web's session read is (§20.7).
+  `Users` `select('id, role, teaches, ofAge')` for the person's own row, under RLS through PostgREST, as the web's session read is (§20.7).
   It is read strictly (`teaches === true`; a null, an absent field, the string "true" are not a mark), cached beside the role
   (the keychain key `sp_teaches`, `'true'` or `'false'`, written every time, removed at sign-out) and re-read by the recheck at every
   start with a network and every time the app returns to the front, so a mark given or taken away reaches a phone within the next
@@ -9507,7 +9507,7 @@ It takes `ACCESS EXCLUSIVE` on `Users`, `UserRoleChanges`, `LeaveRequests`, `Abs
 - **A guardian still reads the timetable, attendance and absence reports of a pupil of age**, and is asked by Kvittens as before. Whether they should is the school's question and a lawyer's. The notice of an unreported absence and the absence watch do not reach them (§72).
 - **A guardian no longer takes back a request they filed** once the pupil is of age: it is the pupil's to take back (or the school's to reject).
 - **A pupil's absence report** does not ask for the date.
-- **The mobile app has no form for pupils.** The web does, on *Mitt schema*.
+- **The mobile app has no leave form for pupils.** The web does, on *Mitt schema*.
 
 ### 55.4 The SS12000 sync sets the date
 
@@ -9865,6 +9865,7 @@ Revert the API first. Then `ALTER TABLE "CalendarLessons" DROP COLUMN "teachersW
 - **A pupil's own report** asks that the pupil is of age (*Myndig från*, §55): `403 FAMILY_PUPIL_NOT_OF_AGE` from the API, and the insert arm on `AbsenceReports` asks the same. A pupil with no date is not of age.
 - **A guardian and a pupil report from the school's today on:** `400 ABSENCE_REPORT_PAST`. The first day decides for a report of several. The administrator reports any day. The web and the app then read the children again, set the date to today and say so.
 - **Every client writes `AbsenceReports` through the API**, so the arms that write a report of one's own (the pupil's and the guardian's insert, the reporter's delete) belong to the API's role, `app_authenticated`.
+- **The app's form for a pupil of age** is *Anmäl frånvaro* on the pupil's schedule, offered when the profile read says `ofAge` (`public."ofAge"`, migration `20270402090000`, §20.7). The field is read strictly and is not kept on the phone: a start from the cached profile learns it at the recheck. It decides what is offered and nothing else. A build of the app needs that migration in the database it reads, as it needs `Users.teaches`, and no new route: the form uses `/api/v1/absence-reports` and the pupil's own `/api/v1/family/schedule`.
 
 ### 64.2 Deploy order and operations
 
@@ -9880,11 +9881,11 @@ The gateway, the web and the app can be rolled back and the policies can stay: t
 
 ### 64.4 What is not done
 
-A pupil of age has no absence form, on the web or in the app, and their guardian reports for them as before.
+The app's form for a pupil asks for no note, so that no free text about health is gathered there, and the app has no leave form for pupils (§55.3). A guardian reports for a child of age as for any child.
 
 ### 64.5 Tests
 
-Sections 33, 35 and 127 of `scripts/test/rls-policies.sql`; `src/family/family.service.spec.ts`; `test/portal.e2e-spec.ts`; the guardian page's test on the web and `schoolDay.test.tsx` in the app.
+Sections 33, 35 and 127 of `scripts/test/rls-policies.sql`; `src/family/family.service.spec.ts`; `test/portal.e2e-spec.ts`; the guardian page's test on the web, and `schoolDay.test.tsx` and `StudentAbsenceScreen.test.tsx` in the app.
 
 ## 65. A lesson moved for its date remembers where it stood (omgång 21, V1a)
 

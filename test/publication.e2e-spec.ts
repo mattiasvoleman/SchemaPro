@@ -220,6 +220,61 @@ describe('Publicering (e2e)', () => {
     });
   });
 
+  // G2: what the board in Direkt says is not in the calendar. The year is far ahead, so "from today" is the whole of it whenever this runs.
+  describe('the lessons not in the calendar', () => {
+    const ask = (user = admin(), yearId = YEAR_ID) => request(http()).get(`/api/v1/publications/pending-lessons?academicYearId=${yearId}`).set('x-test-user', user);
+    const asks = (query: { strings?: string[] }) => query.strings?.join('?').includes('NOT EXISTS') === true;
+    const yearOf = (start: string, end: string) =>
+      harness.tx.academicYear.findUnique.mockResolvedValue({ id: YEAR_ID, startDate: day(start), endDate: day(end), isActive: true, predecessorId: null, school: { timezone: 'Europe/Stockholm' } });
+    const missing = (value: boolean) => harness.tx.$queryRaw.mockImplementation(async (query: { strings?: string[] }) => (asks(query) ? [{ missing: value }] : []));
+
+    beforeEach(() => yearOf('2096-08-13', '2097-06-07'));
+    afterEach(() => {
+      harness.tx.$queryRaw.mockReset();
+      harness.tx.$queryRaw.mockResolvedValue([]);
+    });
+
+    it('counts where a lesson is not in the calendar, the figure the preview gives, and writes nothing', async () => {
+      missing(true);
+      const counted = await ask().expect(200);
+      expect(counted.body).toMatchObject({ academicYearId: YEAR_ID, publishMode: 'DIRECT' });
+      expect(counted.body.created).toBeGreaterThan(30);
+      expect(harness.tx.$executeRaw).not.toHaveBeenCalled();
+      expect(harness.tx.calendarRast.deleteMany).not.toHaveBeenCalled();
+
+      const preview = await request(http()).post('/api/v1/publications/preview').set('x-test-user', admin()).send({ academicYearId: YEAR_ID }).expect(200);
+      expect(counted.body.created).toBe(preview.body.result.created);
+    });
+
+    it('answers 0 without counting where no lesson is wholly missing, asked of the year from its start to its end', async () => {
+      missing(false);
+      const response = await ask().expect(200);
+      expect(response.body).toEqual({ academicYearId: YEAR_ID, publishMode: 'DIRECT', created: 0 });
+      expect(harness.tx.masterLesson.findMany).not.toHaveBeenCalled();
+      const [asked] = harness.tx.$queryRaw.mock.calls.map(([query]) => query as { strings: string[]; values: unknown[] }).filter(asks);
+      expect(asked!.values).toEqual(expect.arrayContaining([YEAR_ID, '2096-08-13', '2097-06-07']));
+    });
+
+    it('counts nothing for a school in utkast, or for a year that is over', async () => {
+      harness.tx.$queryRaw.mockImplementation(async (query: { strings?: string[] }) => (query.strings?.join('?').includes('school_publish_mode') ? [{ mode: 'DRAFT' }] : [{ missing: true }]));
+      expect((await ask().expect(200)).body).toEqual({ academicYearId: YEAR_ID, publishMode: 'DRAFT', created: 0 });
+
+      missing(true);
+      yearOf('2020-08-17', '2021-06-11');
+      expect((await ask().expect(200)).body).toEqual({ academicYearId: YEAR_ID, publishMode: 'DIRECT', created: 0 });
+      expect(harness.tx.masterLesson.findMany).not.toHaveBeenCalled();
+    });
+
+    it('is read by every administrator, the läsare included, and by no teacher; a year that is not an id is refused', async () => {
+      missing(false);
+      for (const adminProfile of ['FULL', 'REKTOR', 'SCHEMALAGGARE', 'EXPEDITION', 'LASARE']) {
+        await ask(asUser({ role: 'SCHOOL_ADMIN' as never, adminProfile: adminProfile as never })).expect(200);
+      }
+      await ask(asUser({ role: 'TEACHER' as never })).expect(403);
+      await ask(admin(), 'none').expect(400);
+    });
+  });
+
   describe('the draft layer', () => {
     it('switches to DRAFT, recording a BASELINE per year with a grundschema', async () => {
       harness.tx.school.findUnique.mockResolvedValue({ timezone: 'Europe/Stockholm' });

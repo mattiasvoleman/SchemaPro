@@ -1,4 +1,7 @@
 import React from 'react';
+import { Text, TouchableOpacity } from 'react-native';
+import { useRouter } from 'expo-router';
+import { makeStyles } from '../../theme/ThemeContext';
 import { useAuth } from '../../context/AuthContext';
 import { useI18n } from '../../context/LocaleContext';
 import { FamilyWeek } from '../family/FamilyWeek';
@@ -10,10 +13,26 @@ import { FamilyWeek } from '../family/FamilyWeek';
  * asked about the pupil's own id: who holds a lesson is what the school chose to
  * show (publicTeacherDisplay, nobody by default), a substitute is marked and not
  * named, and the meal and the breaks are drawn among the lessons.
+ *
+ * A pupil of age finds their own absence report under the title (StudentAbsenceScreen.tsx).
  */
 export function StudentScheduleScreen({ comingAsked }: { readonly comingAsked?: number }): React.JSX.Element | null {
   const { authState } = useAuth();
   const { t } = useI18n();
+  const router = useRouter();
+  const styles = useStyles();
   if (!authState.teacherId) return null;
-  return <FamilyWeek studentId={authState.teacherId} title={t('studentSchedule.title')} subtitle={t('childSchedule.body')} comingAsked={comingAsked} />;
+  const absence = authState.ofAge ? (
+    <TouchableOpacity accessibilityRole="link" style={styles.link} onPress={() => router.push('/(student)/absence')}>
+      <Text style={styles.linkText}>{t('studentAbsence.link')}</Text>
+    </TouchableOpacity>
+  ) : undefined;
+  return (
+    <FamilyWeek studentId={authState.teacherId} title={t('studentSchedule.title')} subtitle={t('childSchedule.body')} selector={absence} comingAsked={comingAsked} />
+  );
 }
+
+const useStyles = makeStyles((c) => ({
+  link: { minHeight: 44, justifyContent: 'center', alignSelf: 'flex-start', marginHorizontal: 16 },
+  linkText: { color: c.text, fontWeight: '600', textDecorationLine: 'underline' },
+}));

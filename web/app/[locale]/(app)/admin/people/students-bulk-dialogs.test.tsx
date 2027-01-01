@@ -1,12 +1,13 @@
 import { render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
+import { useState } from "react";
 import { toast } from "sonner";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { StudentRemovalConsequences } from "@/lib/bulk-api";
 import type { AcademicYear, Person, StudentGroup } from "@/lib/types";
 import en from "@/messages/en.json";
 import sv from "@/messages/sv.json";
-import { STUDENT_BULK_KEYS, StudentsBulkDialogs, describeStudentRemoval } from "./students-bulk-dialogs";
+import { PupilDialog, STUDENT_BULK_KEYS, StudentsBulkDialogs, describeStudentRemoval, type PupilMode } from "./students-bulk-dialogs";
 
 // Echo the key and its values, so assertions read against stable text.
 vi.mock("next-intl", () => ({
@@ -192,5 +193,178 @@ describe("StudentsBulkDialogs", () => {
     expect(screen.getByText("studentConsequences.deactivateInstead")).toBeInTheDocument();
     expect(screen.getByRole("list", { name: "goesTitle(students|2)" })).toHaveTextContent("Alma BergNils Berg");
     expect(calls.remove).toHaveBeenCalledWith({ ids: ["st-1", "st-2"], dryRun: true });
+  });
+});
+
+describe("one pupil's row", () => {
+  const counts = (over: Partial<StudentRemovalConsequences> = {}) =>
+    ({
+      memberships: 0, enrolments: 0, guardianLinks: 0, absenceReports: 0, leaveRequests: 0, attendanceMarks: 0,
+      lessonParticipations: 0, teachingTimeStatements: 0, otherRows: 0, otherLinks: 0, logins: 0, fromSource: 0, ...over,
+    }) as StudentRemovalConsequences;
+  const one = (mode: PupilMode, person: Person = PEOPLE[0]!) => {
+    const onClose = vi.fn();
+    const onMode = vi.fn();
+    const update = vi.fn().mockResolvedValue(undefined);
+    render(
+      <PupilDialog mode={mode} person={person} groups={GROUPS} years={YEARS} activeYearId="year-1" update={update} onMode={onMode} onClose={onClose} />,
+    );
+    return { onClose, onMode, update };
+  };
+  const dry = (consequences: StudentRemovalConsequences) =>
+    calls.remove.mockResolvedValue({ applied: false, dryRun: true, done: ["st-1"], refused: [], consequences });
+
+  beforeEach(() => {
+    calls.remove.mockReset();
+    vi.mocked(toast.success).mockClear();
+    vi.mocked(toast.error).mockClear();
+  });
+
+  it.each(["attendanceMarks", "absenceReports", "leaveRequests"] as const)(
+    "puts Avsluta i stället first for a pupil with %s, and still deletes on the other button",
+    async (kind) => {
+      dry(counts({ [kind]: 2 }));
+      const user = userEvent.setup();
+      const { onMode } = one("delete");
+      const instead = await screen.findByRole("button", { name: "pupil.endInstead" });
+      expect(instead).toHaveFocus();
+      expect(screen.getByRole("button", { name: "pupil.deleteAnyway" })).toBeInTheDocument();
+      expect(calls.remove).toHaveBeenCalledWith({ ids: ["st-1"], dryRun: true });
+      await user.click(instead);
+      expect(onMode).toHaveBeenCalledWith("end");
+    },
+  );
+
+  it("asks as for several when the pupil has none of those, or has already left", async () => {
+    dry(counts({ guardianLinks: 1, memberships: 1 }));
+    one("delete");
+    expect(await screen.findByRole("button", { name: "deleteCount(1)" })).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "pupil.endInstead" })).not.toBeInTheDocument();
+  });
+
+  it("offers a pupil who has left the delete alone", async () => {
+    dry(counts({ attendanceMarks: 4 }));
+    one("delete", PEOPLE[2]);
+    expect(await screen.findByRole("button", { name: "deleteCount(1)" })).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "pupil.endInstead" })).not.toBeInTheDocument();
+    // The bulk dialog's note sends the reader to Redigera's status, which one row's Redigera has not.
+    expect(screen.queryByText("studentConsequences.deactivateInstead")).not.toBeInTheDocument();
+  });
+
+  it("hands focus back to what opened the delete, also after Avsluta i stället", async () => {
+    dry(counts({ attendanceMarks: 1 }));
+    const Row = () => {
+      const [mode, setMode] = useState<PupilMode | null>(null);
+      return (
+        <>
+          <button type="button" onClick={() => setMode("delete")}>
+            row
+          </button>
+          {mode ? (
+            <PupilDialog mode={mode} person={PEOPLE[0]!} groups={GROUPS} years={YEARS} activeYearId="year-1" update={vi.fn()} onMode={setMode} onClose={() => setMode(null)} />
+          ) : null}
+        </>
+      );
+    };
+    const user = userEvent.setup();
+    render(<Row />);
+    await user.click(screen.getByRole("button", { name: "row" }));
+    await user.click(await screen.findByRole("button", { name: "pupil.endInstead" }));
+    await user.keyboard("{Escape}");
+    await waitFor(() => expect(screen.getByRole("button", { name: "row" })).toHaveFocus());
+  });
+
+  it("ends by writing isActive false alone, and says so", async () => {
+    const user = userEvent.setup();
+    const { update, onClose } = one("end");
+    expect(screen.getByRole("dialog", { name: "pupil.endTitle(Alma Berg)" })).toHaveTextContent("pupil.endBody(Alma Berg)");
+    await user.click(screen.getByRole("button", { name: "pupil.endConfirm" }));
+    expect(update).toHaveBeenCalledWith({ id: "st-1", isActive: false });
+    expect(toast.success).toHaveBeenCalledWith("pupil.ended(Alma Berg)");
+    await waitFor(() => expect(onClose).toHaveBeenCalled());
+  });
+
+  it("stays open and says why when the write is refused", async () => {
+    const user = userEvent.setup();
+    const { update, onClose } = one("end");
+    update.mockRejectedValue(new Error("nej"));
+    await user.click(screen.getByRole("button", { name: "pupil.endConfirm" }));
+    await waitFor(() => expect(toast.error).toHaveBeenCalled());
+    expect(onClose).not.toHaveBeenCalled();
+    expect(screen.getByRole("button", { name: "pupil.endConfirm" })).toBeEnabled();
+  });
+
+  it("enrols again in the class the pupil left, when it is this läsår's", async () => {
+    const user = userEvent.setup();
+    const { update } = one("return", PEOPLE[2]);
+    expect(screen.getByRole("combobox", { name: "studentFields.class" })).toHaveValue("g-7b");
+    await user.click(screen.getByRole("button", { name: "pupil.returnConfirm" }));
+    expect(update).toHaveBeenCalledWith({ id: "st-3", isActive: true, studentGroupId: "g-7b" });
+  });
+
+  it("has the class chosen first when the old one is another läsår's, and offers no class", async () => {
+    const user = userEvent.setup();
+    const { update } = one("return", pupil("st-4", "Eli", "g-next-8a", false));
+    const select = screen.getByRole("combobox", { name: "studentFields.class" });
+    expect(select).toHaveValue("");
+    expect(screen.getByRole("button", { name: "pupil.returnConfirm" })).toBeDisabled();
+    expect([...(select as HTMLSelectElement).options].map((option) => option.value)).toEqual(["", "g-7a", "g-7b", "__none__"]);
+    await user.selectOptions(select, "__none__");
+    await user.click(screen.getByRole("button", { name: "pupil.returnConfirm" }));
+    expect(update).toHaveBeenCalledWith({ id: "st-4", isActive: true, studentGroupId: null });
+  });
+
+  it("says under the class what follows from the one chosen", async () => {
+    const user = userEvent.setup();
+    one("return", pupil("st-4", "Eli", "g-next-8a", false));
+    const select = screen.getByRole("combobox", { name: "studentFields.class" });
+    // Nothing is chosen yet, so nothing follows.
+    expect(screen.queryByText(/pupil\.return(Listed|Halves|NoClasses)/)).not.toBeInTheDocument();
+    await user.selectOptions(select, "g-7a");
+    expect(select).toHaveAccessibleDescription("pupil.returnListed(Eli Berg) pupil.returnHalves");
+    await user.selectOptions(select, "__none__");
+    expect(select).toHaveAccessibleDescription("pupil.returnHalves");
+  });
+
+  it("speaks of the class lists alone for the class the pupil left", () => {
+    one("return", PEOPLE[2]);
+    expect(screen.getByRole("combobox", { name: "studentFields.class" })).toHaveAccessibleDescription("pupil.returnListed(Ida Berg)");
+  });
+
+  it("says why only Ingen klass can be chosen where there is no class", () => {
+    render(
+      <PupilDialog mode="return" person={pupil("st-5", "Ea", null, false)} groups={[]} years={[]} activeYearId={null} update={vi.fn()} onMode={vi.fn()} onClose={vi.fn()} />,
+    );
+    expect(screen.getByRole("combobox", { name: "studentFields.class" })).toHaveAccessibleDescription("pupil.returnNoClasses");
+  });
+
+  it.each([
+    ["end", PEOPLE[0]!, "pupil.endConfirm"],
+    ["return", PEOPLE[2]!, "pupil.returnConfirm"],
+  ] as const)("puts focus on the row's first button after a saved %s, whose own button goes", async (mode, person, confirm) => {
+    const Row = () => {
+      const [shown, setShown] = useState(false);
+      const [gone, setGone] = useState(false);
+      return (
+        <>
+          <div data-person-actions={person.id}>
+            <button type="button">edit</button>
+            {gone ? null : (
+              <button type="button" onClick={() => setShown(true)}>
+                action
+              </button>
+            )}
+          </div>
+          {shown ? (
+            <PupilDialog mode={mode} person={person} groups={GROUPS} years={YEARS} activeYearId="year-1" update={async () => setGone(true)} onMode={vi.fn()} onClose={() => setShown(false)} />
+          ) : null}
+        </>
+      );
+    };
+    const user = userEvent.setup();
+    render(<Row />);
+    await user.click(screen.getByRole("button", { name: "action" }));
+    await user.click(screen.getByRole("button", { name: confirm }));
+    await waitFor(() => expect(screen.getByRole("button", { name: "edit" })).toHaveFocus());
   });
 });

@@ -114,6 +114,11 @@ export interface BulkDeleteDialogProps<Consequences> {
   nameOf: (id: string) => string;
   remove: (body: BulkDeleteBody) => Promise<BulkResult<Consequences>>;
   describe: (consequences: Consequences) => DeleteLines;
+  /**
+   * Something else to do instead, for what the dry run counted: its button
+   * takes the focus and the delete's becomes the other choice. Null for none.
+   */
+  instead?: (consequences: Consequences) => { label: string; anyway: string; onSelect: () => void } | null;
   onClose: () => void;
   onDeleted: (count: number) => void;
 }
@@ -130,6 +135,7 @@ export function BulkDeleteDialog<Consequences>({
   nameOf,
   remove,
   describe,
+  instead,
   onClose,
   onDeleted,
 }: BulkDeleteDialogProps<Consequences>) {
@@ -216,6 +222,7 @@ export function BulkDeleteDialog<Consequences>({
     ? describe(report.consequences)
     : { goes: [], loses: [], notes: [], exhaustive: false };
   const going = report?.done.length ?? 0;
+  const other = report?.consequences && going > 0 && instead ? instead(report.consequences) : null;
 
   return (
     <Dialog open onOpenChange={(open) => !open && busy !== "deleting" && onClose()}>
@@ -320,7 +327,12 @@ export function BulkDeleteDialog<Consequences>({
           </Button>
           {report && going > 0 ? (
             <Button variant="destructive" onClick={() => void confirm()} disabled={busy !== null}>
-              {report.refused.length > 0 ? t("deleteOthers", { count: going }) : t("deleteCount", { count: going })}
+              {other ? other.anyway : report.refused.length > 0 ? t("deleteOthers", { count: going }) : t("deleteCount", { count: going })}
+            </Button>
+          ) : null}
+          {other ? (
+            <Button autoFocus onClick={other.onSelect} disabled={busy !== null}>
+              {other.label}
             </Button>
           ) : null}
         </DialogFooter>
