@@ -461,7 +461,8 @@ export class CoverSuggestionsService {
   ) {
     const { schoolId, timezone, items, lessons, reads, yearId } = input;
     const day = await loadDayStore(tx, { schoolId, timezone, user, items, days: reads, yearId });
-    const all = emptyEffects();
+    // Fördela dagen and Fördela veckan: each person is told once for the week, not once for each lesson.
+    const all = { ...emptyEffects(), byWeek: true };
     for (const item of items) {
       try {
         merge(

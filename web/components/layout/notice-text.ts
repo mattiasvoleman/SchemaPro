@@ -224,6 +224,8 @@ function sentence(entry: NotificationRow, meta: Record<string, unknown>, t: Noti
       // the group and room; neither says whom they replace, or why.
       const own = { subject: str("subjectName"), when, group: str("groupName"), room: str("roomName") };
       if (entry.type === "LESSON_COVER_WITHDRAWN") return t("lessonCoverWithdrawn", own);
+      // A week told as one: how many, and the first of them.
+      if (gathered(meta)) return t(meta.cover === true ? "lessonSubstituteCoverWeek" : "lessonSubstituteWeek", { count: Number(meta.lessonCount), week: Number(meta.week), when });
       return meta.cover === true ? t("lessonSubstituteCover", own) : t("lessonSubstitute", { subject: own.subject, when });
     }
     case "SUPERVISION_COVER":
@@ -300,6 +302,15 @@ function sentence(entry: NotificationRow, meta: Record<string, unknown>, t: Noti
   }
 }
 
+/** Several lessons of one week told in one notice (the gateway puts them in `meta.lessons`). */
+const gathered = (meta: Record<string, unknown> | null): boolean => Array.isArray(meta?.lessons) && (meta.lessons as unknown[]).length > 1;
+
+/** The teacher's week that holds the day the notice names, or their schedule where it names none. */
+function weekHref(meta: Record<string, unknown> | null): string {
+  const day = String(meta?.date ?? meta?.startsAt ?? meta?.fromDate ?? "").slice(0, 10);
+  return /^\d{4}-\d{2}-\d{2}$/.test(day) ? `/teacher?week=${day}` : "/teacher";
+}
+
 /**
  * The page a notice leads to, or undefined for one that has none of its own.
  * `role` is the reader's (an alarm leads a teacher and an administrator to
@@ -317,10 +328,11 @@ export function noticeHref(entry: NotificationRow, role?: UserRole, teaches?: bo
   // the new time of a lesson moved for its date, or the day a handover of lessons begins). A family's notice has no page
   // of its own.
   if (entry.type === "SCHEDULE_CHANGED" && (role === "TEACHER" || (role === "SCHOOL_ADMIN" && teaches === true))) {
-    const day = String(entry.meta?.date ?? entry.meta?.startsAt ?? entry.meta?.fromDate ?? "").slice(0, 10);
-    return /^\d{4}-\d{2}-\d{2}$/.test(day) ? `/teacher?week=${day}` : "/teacher";
+    return weekHref(entry.meta);
   }
   // Kommande's daily summary: the start page that lists it.
   if (entry.type === "COMING_DIGEST") return role === "STUDENT" ? "/student" : "/guardian";
+  // A week's substitutes told as one (meta.lessons) leads one who teaches to their own week, the first lesson's. A family has no page of a week, as for one lesson's notice.
+  if (entry.type === "LESSON_SUBSTITUTE" && gathered(entry.meta) && (role === "TEACHER" || (role === "SCHOOL_ADMIN" && teaches === true))) return weekHref(entry.meta);
   return entry.meta?.reason === "UNANSWERED" ? "/admin/cover" : HREF[entry.type];
 }

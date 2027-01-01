@@ -5241,6 +5241,8 @@
     "leaveRejected": "Leave for {student} ({from} – {to}) was rejected.",
     "lessonCancelled": "{subject} on {when} was cancelled.",
     "lessonSubstitute": "{subject} on {when} has a substitute teacher.",
+    "lessonSubstituteWeek": "{count} lessons have a substitute teacher in week {week}, the first on {when}.",
+    "lessonSubstituteCoverWeek": "You have {count} new cover lessons in week {week}, the first on {when}.",
     "lessonRoomChanged": "{subject} on {when} has moved to a different room.",
     "scheduleChanged": "The weekly schedule for {subject} was changed.",
     "lessonMovedFrom": "{subject} {from} has been moved to {to}.",

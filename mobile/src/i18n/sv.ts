@@ -428,6 +428,8 @@ export const sv = {
       lessonPupilMoved: 'En elev byter lektion ({when}): {to} i stället för {from}.',
       lessonPupilMovedUndone: 'Bytet av lektion ({when}) är ångrat: det är {from} som gäller.',
       lessonSubstitute: '{subject} ({when}) har en vikarie.',
+      lessonSubstituteWeek: '{count} lektioner har vikarie vecka {week}, den första {when}.',
+      lessonSubstituteCoverWeek: 'Du har {count} nya vikariepass vecka {week}, det första {when}.',
       lessonSubstituteCover: 'Du vikarierar: {subject} ({when}), {group}, {room}.',
       lessonCoverWithdrawn: 'Vikariepasset är avbokat: {subject} ({when}), {group}, {room}. Du behöver inte komma.',
       supervisionCover: 'Du är inbokad som rastvakt: {area} ({when}–{end}).',

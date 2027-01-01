@@ -5241,6 +5241,8 @@
     "leaveRejected": "Ledighet för {student} ({from} – {to}) avslogs.",
     "lessonCancelled": "{subject} den {when} ställdes in.",
     "lessonSubstitute": "{subject} den {when} har en vikarie.",
+    "lessonSubstituteWeek": "{count} lektioner har vikarie vecka {week}, den första {when}.",
+    "lessonSubstituteCoverWeek": "Du har {count} nya vikariepass vecka {week}, det första {when}.",
     "lessonRoomChanged": "{subject} den {when} har flyttat till en annan sal.",
     "scheduleChanged": "Veckoschemat för {subject} har ändrats.",
     "lessonMovedFrom": "{subject} {from} har flyttats till {to}.",

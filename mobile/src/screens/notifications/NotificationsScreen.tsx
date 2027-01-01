@@ -12,7 +12,7 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 import { TAB_SCREEN_EDGES } from '../tabScreenEdges';
 import { makeStyles, useAppTheme } from '../../theme/ThemeContext';
 import { fetchNotifications, markAllRead as markOwnRead } from '../../services/notifications';
-import { notificationText } from '../../services/notificationText';
+import { isGathered, notificationText } from '../../services/notificationText';
 import { ackTarget, comingTarget, leaveConsentTarget, scheduleTarget } from '../../services/auth/appGate';
 import { useAuth } from '../../context/AuthContext';
 import { useI18n } from '../../context/LocaleContext';
@@ -32,8 +32,9 @@ import type { NotificationRow } from '../../types';
  * guardian's row about consent to a leave request (LEAVE_CONSENT_REQUESTED, its
  * reminder LEAVE_CONSENT_REMINDER, and LEAVE_CONSENT_REFUSED, Ledighetspolicy):
  * it opens the Ledighet tab, where the request is answered or its end is read.
- * A row that says the schedule has changed (SCHEDULE_CHANGED) opens the schedule
- * of one who teaches, on the week it names. No other row goes anywhere.
+ * A row that says the schedule has changed (SCHEDULE_CHANGED), and one that tells
+ * a week's substitutes as one (LESSON_SUBSTITUTE with meta.lessons), open the
+ * schedule of one who teaches, on the week it names. No other row goes anywhere.
  *
  * READ AGAIN WHEN THE TAB IS SEEN. A tab stays mounted once opened, and the
  * inbox changes without it: confirming a message in Meddelanden reads that
@@ -113,7 +114,7 @@ export function NotificationsScreen(): React.JSX.Element {
         renderItem={({ item }) => {
           const ack = ackTarget(role, item.type);
           const coming = comingTarget(role, item.type);
-          const schedule = scheduleTarget(role, item.type, authState.teaches, item.id);
+          const schedule = scheduleTarget(role, item.type, authState.teaches, item.id, isGathered(item.meta));
           const target = ack ?? leaveConsentTarget(role, item.type) ?? coming ?? schedule;
           const cardStyle = [styles.card, item.readAt === null && styles.cardUnread];
           const words = (
