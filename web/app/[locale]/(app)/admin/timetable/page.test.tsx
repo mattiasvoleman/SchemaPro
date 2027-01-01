@@ -2761,7 +2761,7 @@ describe("the tray", () => {
     state.lessons = parkedSlojd();
     toasts.success.mockClear();
     noMutation.mutateAsync.mockResolvedValue({ id: "l-slojd", propagatedLessons: 1, lockedByMove: true });
-    render(<TimetablePage />);
+    const view = render(<TimetablePage />);
 
     await user.click(screen.getByRole("button", { name: "timetable.putBack" }));
 
@@ -2771,9 +2771,11 @@ describe("the tray", () => {
     expect(title).toBe("timetable.putBackDone(Slöjd · 5.1 · K. Ek) — timetable.putBackCalendar(1)");
     expect(options.description).toBe("timetable.lockedByMove.note(1)");
     expect(options.action.label).toBe("timetable.lockedByMove.unlock");
-    // The button is the move's own: a plain unlock of that lesson.
+    // The button is the move's own: a plain unlock of that lesson, which the lessons by then say is back on the board.
     noMutation.mutateAsync.mockClear();
     noMutation.mutateAsync.mockResolvedValue({ id: "l-slojd" });
+    state.lessons = LESSONS;
+    view.rerender(<TimetablePage />);
     options.action.onClick();
     await waitFor(() => expect(toasts.success).toHaveBeenCalledWith("timetable.lockedByMove.unlocked(1)"));
     expect(noMutation.mutateAsync).toHaveBeenCalledWith({ id: "l-slojd", isLocked: false });
@@ -3020,11 +3022,6 @@ describe("the tray", () => {
     fireEvent.click(handle, { detail: 1, clientX: 700, clientY: 100 });
     await noDialog();
 
-    // Along the card without leaving it.
-    fireEvent.pointerDown(handle, { pointerId: 2, button: 0, clientX: 700, clientY: 100 });
-    fireEvent.pointerUp(window, { pointerId: 2, clientX: 760, clientY: 100 });
-    fireEvent.click(handle, { detail: 1, clientX: 760, clientY: 100 });
-    await noDialog();
     expect(noMutation.mutateAsync).not.toHaveBeenCalled();
 
     // Let go beside the card, where no click follows. The keyboard's press after it has no pointer to have travelled, and opens it still.
@@ -3104,6 +3101,222 @@ describe("the tray", () => {
     expect(noMutation.mutateAsync).toHaveBeenCalledWith(
       expect.objectContaining({ id: "l-slojd", dayOfWeek: 1, startTime: "08:00" }),
     );
+  });
+
+  /*
+   * H1: the dialog of a parked lesson LAYS it (the way without a drag, WCAG 2.5.7). A PATCH of a lesson that stays parked moves its published lessons in Direkt,
+   * so every write the dialog can make says `isParked`, and it is `false` on the save, whatever was changed.
+   */
+  describe("the dialog of a parked lesson", () => {
+    const CARD = "timetable.dragToPlace(Slöjd · 5.1 · K. Ek)";
+    const parked = (over: Record<string, unknown> = {}) => LESSONS.map((l) => (l.id === "l-slojd" ? { ...l, isParked: true, ...over } : l));
+    const LAID = { id: "l-slojd", dayOfWeek: 1, startTime: "11:00", endTime: "12:00", roomId: null, teacherId: "t-1", isParked: false, recurrence: "ALL_WEEKS", startDate: null, endDate: null };
+    const opened = async (user: ReturnType<typeof userEvent.setup>) => {
+      await user.click(screen.getByRole("button", { name: CARD }));
+      return within(await screen.findByRole("dialog"));
+    };
+    /** What the only write said, without what it expected of the lesson. */
+    const written = (call = 0) => {
+      const { expected: _expected, ...patch } = noMutation.mutateAsync.mock.calls[call]![0] as Record<string, unknown>;
+      return patch;
+    };
+    beforeEach(() => {
+      state.lessons = parked();
+      toasts.success.mockClear();
+      toasts.error.mockClear();
+      noMutation.mutateAsync.mockResolvedValue({ id: "l-slojd", propagatedLessons: 0 });
+    });
+
+    it("lays it with Lägg på schemat, isParked false also with nothing changed, and offers no Spara, Parkera, byten or weeks to change from", async () => {
+      const user = userEvent.setup();
+      render(<TimetablePage />);
+      const dialog = await opened(user);
+      for (const name of ["common.save", "timetable.park", "swaps.openButton"]) expect(dialog.queryByRole("button", { name })).toBeNull();
+      expect(dialog.queryByRole("combobox", { name: "timetable.editFrom" })).toBeNull();
+
+      await user.click(dialog.getByRole("button", { name: "timetable.placeLesson" }));
+
+      await waitFor(() => expect(noMutation.mutateAsync).toHaveBeenCalledTimes(1));
+      expect(written()).toEqual(LAID);
+      expect((noMutation.mutateAsync.mock.calls[0]![0] as { expected: unknown }).expected).toMatchObject({ isParked: true });
+      await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    });
+
+    it("asks the judge of a placement as soon as it opens, and says a refusal of one", async () => {
+      blockApi.post.mockImplementation((path: string) =>
+        path === "/api/v1/master-lessons/judge"
+          ? Promise.resolve({ ok: false, moves: [{ lessonId: "l-slojd", ok: false, refusals: [{ reason: "LUNCH", text: "Lunch.", params: {} }] }] })
+          : Promise.reject(new Error("not asked")),
+      );
+      const user = userEvent.setup();
+      render(<TimetablePage />);
+      const dialog = await opened(user);
+
+      expect(await dialog.findByText("timetable.judgeRefusedPlace")).toBeInTheDocument();
+      expect(blockApi.post).toHaveBeenCalledWith("/api/v1/master-lessons/judge", { moves: [{ lessonId: "l-slojd", isParked: false }] }, expect.anything());
+    });
+
+    it.each([
+      ["the room", "timetable.editRoom", "A1", { roomId: "r-sal" }],
+      ["the teacher", "timetable.editTeacher", null, { teacherId: "t-2" }],
+    ])("sends isParked false when only %s is changed", async (_what, field, option, changed) => {
+      const user = userEvent.setup();
+      render(<TimetablePage />);
+      const dialog = await opened(user);
+      await user.click(dialog.getByRole("combobox", { name: field }));
+      const options = await screen.findAllByRole("option");
+      const other = PEOPLE.find((person) => person.id === "t-2")!;
+      await user.click(options.find((entry) => entry.textContent === (option ?? `${other.firstName} ${other.lastName}`))!);
+      await user.click(dialog.getByRole("button", { name: "timetable.placeLesson" }));
+
+      await waitFor(() => expect(noMutation.mutateAsync).toHaveBeenCalledTimes(1));
+      expect(written()).toEqual({ ...LAID, ...changed });
+    });
+
+    it("locks it when the switch is set, and leaves the lock unsaid when the lesson and the switch are unlocked, as a drag does", async () => {
+      const user = userEvent.setup();
+      render(<TimetablePage />);
+      const dialog = await opened(user);
+      await user.click(dialog.getByRole("switch", { name: "timetable.lockLabel" }));
+      await user.click(dialog.getByRole("button", { name: "timetable.placeLesson" }));
+
+      await waitFor(() => expect(noMutation.mutateAsync).toHaveBeenCalledTimes(1));
+      expect(written()).toEqual({ ...LAID, isLocked: true });
+    });
+
+    it("says the unlock of a lesson that was locked", async () => {
+      state.lessons = parked({ isLocked: true });
+      const user = userEvent.setup();
+      render(<TimetablePage />);
+      const dialog = await opened(user);
+      await user.click(dialog.getByRole("switch", { name: "timetable.lockLabel" }));
+      await user.click(dialog.getByRole("button", { name: "timetable.placeLesson" }));
+
+      await waitFor(() => expect(noMutation.mutateAsync).toHaveBeenCalledTimes(1));
+      expect(written()).toEqual({ ...LAID, isLocked: false });
+    });
+
+    it("stays open with the lesson on the tray when the gateway says no", async () => {
+      noMutation.mutateAsync.mockRejectedValue(new ApiError(409, "Tiden ligger på klassens lunch.", "MASTER_LESSON_REFUSED", { reason: "LUNCH", reasons: "LUNCH" }));
+      const user = userEvent.setup();
+      render(<TimetablePage />);
+      const dialog = await opened(user);
+      await user.click(dialog.getByRole("button", { name: "timetable.placeLesson" }));
+
+      await waitFor(() => expect(toasts.error).toHaveBeenCalledTimes(1));
+      expect(screen.getByRole("dialog")).toBeInTheDocument();
+      expect(within(screen.getByTestId("lesson-tray")).getByRole("button", { name: CARD, hidden: true })).toBeInTheDocument();
+      expect(toasts.success).not.toHaveBeenCalled();
+    });
+
+    it("is taken back to the tray with its old time by Ångra, and laid again by Gör om", async () => {
+      const user = userEvent.setup();
+      render(<TimetablePage />);
+      const dialog = await opened(user);
+      await user.click(dialog.getByRole("button", { name: "timetable.placeLesson" }));
+      await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+
+      await user.click(screen.getByRole("button", { name: "timetable.undo" }));
+      await waitFor(() => expect(noMutation.mutateAsync).toHaveBeenCalledTimes(2));
+      expect(written(1)).toMatchObject({ id: "l-slojd", isParked: true, dayOfWeek: 1, startTime: "11:00", endTime: "12:00" });
+
+      await user.click(screen.getByRole("button", { name: "timetable.redo" }));
+      await waitFor(() => expect(noMutation.mutateAsync).toHaveBeenCalledTimes(3));
+      expect(written(2)).toMatchObject({ id: "l-slojd", isParked: false });
+    });
+
+    it("is removed and put back by the routes that keep it parked, and never by a create that would lay it", async () => {
+      blockApi.post.mockImplementation((path: string) => {
+        if (path === "/api/v1/master-lessons/bulk/delete") return Promise.resolve({ deleted: 1, removedCalendarLessons: 2, versionId: "v-1" });
+        if (path === "/api/v1/master-lessons/bulk/restore") return Promise.resolve({ lessonIds: ["l-slojd"] });
+        return Promise.reject(new Error("not asked"));
+      });
+      const user = userEvent.setup();
+      render(<TimetablePage />);
+      const dialog = await opened(user);
+      await user.click(dialog.getByRole("button", { name: "timetable.deleteLesson" }));
+
+      await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+      expect(blockApi.post).toHaveBeenCalledWith("/api/v1/master-lessons/bulk/delete", { lessonIds: ["l-slojd"] });
+      expect(toasts.success).toHaveBeenCalledWith("timetable.deleted(2)", expect.anything());
+
+      await user.click(screen.getByRole("button", { name: "timetable.undo" }));
+      await waitFor(() => expect(blockApi.post).toHaveBeenCalledWith("/api/v1/master-lessons/bulk/restore", { versionId: "v-1", lessonIds: ["l-slojd"] }));
+      blockApi.post.mockClear();
+      await user.click(screen.getByRole("button", { name: "timetable.redo" }));
+      await waitFor(() => expect(blockApi.post).toHaveBeenCalledWith("/api/v1/master-lessons/bulk/delete", { lessonIds: ["l-slojd"] }));
+      expect(noMutation.mutateAsync).not.toHaveBeenCalled();
+    });
+
+    it("writes nothing to it when it is duplicated", async () => {
+      const user = userEvent.setup();
+      render(<TimetablePage />);
+      const dialog = await opened(user);
+      await user.click(dialog.getByRole("button", { name: "timetable.duplicateLesson" }));
+
+      expect(await screen.findByRole("dialog")).toBeInTheDocument();
+      expect(noMutation.mutateAsync).not.toHaveBeenCalled();
+    });
+
+    it("becomes the dialog that lays it when a colleague sets the lesson aside while it is open", async () => {
+      state.lessons = LESSONS;
+      const user = userEvent.setup();
+      const { rerender } = render(<TimetablePage />);
+      const card = screen.queryAllByRole("button").find((el) => el.textContent?.includes("Slöjd"))!;
+      fireEvent.pointerDown(card, { pointerId: 1, button: 0, clientX: 100, clientY: 60 });
+      fireEvent.pointerUp(window, { pointerId: 1, clientX: 100, clientY: 60 });
+      const dialog = within(await screen.findByRole("dialog"));
+      expect(dialog.getByRole("combobox", { name: "timetable.editFrom" })).toBeInTheDocument();
+
+      state.lessons = parked();
+      rerender(<TimetablePage />);
+      await user.click(dialog.getByRole("button", { name: "timetable.placeLesson" }));
+
+      // What the page saw when it opened is said too, so that the gateway says somebody else changed the lesson.
+      await waitFor(() => expect(noMutation.mutateAsync).toHaveBeenCalledTimes(1));
+      expect(written()).toMatchObject({ id: "l-slojd", isParked: false });
+      expect((noMutation.mutateAsync.mock.calls[0]![0] as { expected: unknown }).expected).toMatchObject({ isParked: false });
+    });
+
+    it("says the lesson stays on the tray when the lock of an earlier move is taken off after it was set aside again", async () => {
+      const user = userEvent.setup();
+      noMutation.mutateAsync.mockResolvedValue({ id: "l-slojd", propagatedLessons: 0, lockedByMove: true });
+      render(<TimetablePage />);
+      await user.click(screen.getByRole("button", { name: "timetable.putBack" }));
+      await waitFor(() => expect(toasts.success).toHaveBeenCalledTimes(1));
+      noMutation.mutateAsync.mockClear();
+
+      // The lessons the mock answers with still have it parked.
+      (toasts.success.mock.calls[0]![1] as { action: { onClick: () => void } }).action.onClick();
+
+      await waitFor(() => expect(noMutation.mutateAsync).toHaveBeenCalledWith({ id: "l-slojd", isLocked: false, isParked: true }));
+    });
+
+    it("opens for a finger: the pointerleave that comes after it is lifted, with no button, is not a drag off the card", async () => {
+      render(<TimetablePage />);
+      const handle = screen.getByRole("button", { name: CARD });
+      fireEvent.pointerDown(handle, { pointerId: 1, button: 0, clientX: 700, clientY: 100 });
+      fireEvent.pointerUp(window, { pointerId: 1, clientX: 700, clientY: 100 });
+      fireEvent.pointerOut(handle, { buttons: 0, relatedTarget: document.body });
+      fireEvent.click(handle, { detail: 1, clientX: 700, clientY: 100 });
+
+      expect(await screen.findByRole("dialog")).toBeInTheDocument();
+    });
+
+    it.each([
+      ["sideways", 712, 100],
+      ["downwards", 700, 109],
+    ])("opens for a press that trembles %s on the card", async (_how, clientX, clientY) => {
+      render(<TimetablePage />);
+      const handle = screen.getByRole("button", { name: CARD });
+      fireEvent.pointerDown(handle, { pointerId: 1, button: 0, clientX: 700, clientY: 100 });
+      fireEvent.pointerMove(window, { pointerId: 1, clientX, clientY });
+      fireEvent.pointerUp(window, { pointerId: 1, clientX, clientY });
+      fireEvent.click(handle, { detail: 1, clientX, clientY });
+
+      expect(await screen.findByRole("dialog")).toBeInTheDocument();
+      expect(noMutation.mutateAsync).not.toHaveBeenCalled();
+    });
   });
 });
 
@@ -7166,6 +7379,23 @@ describe("the board by week and by period (E6-3)", () => {
     fireEvent.pointerUp(window, { pointerId: 1, clientX: 200, clientY: 60 });
     await waitFor(() => expect(toasts.error).toHaveBeenCalledWith("timetable.periodNoTray"));
     expect(splitSave.saveFrom).not.toHaveBeenCalled();
+    expect(noMutation.mutateAsync).not.toHaveBeenCalled();
+  });
+
+  it("opens no dialog for a parked lesson in a period, and says why once, at the press", async () => {
+    state.lessons = [...LESSONS, { ...lesson("l-borta", "s-mu", "g-ma2", "14:00"), isParked: true }];
+    toasts.error.mockClear();
+    const { container } = render(<TimetablePage />);
+    await choose("2026-08-17", "2026-08-24");
+    const handle = within(container.querySelector('[data-testid="lesson-tray"]') as HTMLElement).getByRole("button", { name: /^timetable\.dragToPlace/ });
+    fireEvent.pointerDown(handle, { pointerId: 1, button: 0, clientX: 700, clientY: 100 });
+    fireEvent.pointerUp(window, { pointerId: 1, clientX: 700, clientY: 100 });
+    fireEvent.click(handle, { detail: 1, clientX: 700, clientY: 100 });
+
+    // Let go on the tray it says nothing (the lesson is there already); the press says it.
+    expect(toasts.error).toHaveBeenCalledTimes(1);
+    expect(toasts.error).toHaveBeenCalledWith("timetable.periodNoTray");
+    expect(screen.queryByRole("dialog")).toBeNull();
     expect(noMutation.mutateAsync).not.toHaveBeenCalled();
   });
 });

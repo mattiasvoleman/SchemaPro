@@ -48,6 +48,7 @@
     { "key": "timetable.duplicateLesson", "where": "Justera lektion", "owner": "editDialog" },
     { "key": "timetable.deleteLesson", "where": "Justera lektion", "owner": "editDialog" },
     { "key": "timetable.park", "where": "Justera lektion", "owner": "editDialog" },
+    { "key": "timetable.placeLesson", "where": "Justera lektion", "owner": "editDialog" },
     { "key": "swaps.openButton", "where": "Justera lektion", "owner": "editDialog" },
     { "key": "timetable.besideShow", "where": "Justera lektion", "owner": "editDialog" },
     { "key": "timetable.besideClose", "where": "I lektionens dialog, och i vyn", "owner": "beside" },

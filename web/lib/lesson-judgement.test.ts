@@ -227,3 +227,21 @@ describe("the question asked while the dialog is filled in", () => {
     expect(view.result.current).toEqual({ status: "idle" });
   });
 });
+
+describe("a lesson on the tray is asked as a placement (H1: the dialog lays it on the timetable)", () => {
+  const parked = { ...lesson, isParked: true } as MasterLesson;
+
+  it("asks with isParked false also when nothing is moved, so that the lunch and the ramtid are said before the press", () => {
+    expect(moveOf(parked, standing, NONE)).toEqual({ lessonId: "l-1", isParked: false });
+  });
+
+  it("says the same for a change of the room or the teacher alone, which is a placement all the same", () => {
+    expect(moveOf(parked, { ...standing, roomId: "r-2" }, NONE)).toEqual({ lessonId: "l-1", isParked: false, roomId: "r-2" });
+    expect(moveOf(parked, { ...standing, teacherId: "t-2" }, NONE)).toEqual({ lessonId: "l-1", isParked: false, teacherId: "t-2" });
+    expect(moveOf(parked, { ...standing, exempt: ["LUNCH"] }, NONE)).toEqual({ lessonId: "l-1", isParked: false, exempt: ["LUNCH"] });
+  });
+
+  it("asks nothing of a clock the gateway would not read", () => {
+    expect(moveOf(parked, { ...standing, startTime: "" }, NONE)).toBeNull();
+  });
+});

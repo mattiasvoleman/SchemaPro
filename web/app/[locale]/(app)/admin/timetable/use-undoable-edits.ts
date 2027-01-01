@@ -7,13 +7,13 @@ import type {
   useDeleteMasterLesson,
   useUpdateMasterLesson,
 } from "@/lib/queries";
-import { ApiError } from "@/lib/api";
+import { api, ApiError } from "@/lib/api";
 import { DirectReachDeclined } from "@/lib/direct-reach";
 import { LESSON_IS_PLACED } from "@/lib/lesson-is-placed";
 import type { useHandWorkAsk } from "@/lib/use-hand-work-ask";
 import { seenOf } from "@/lib/lesson-expected";
 import { staffingRefusal, refusalText } from "@/lib/staffing-warnings";
-import type { MasterLesson } from "@/lib/types";
+import type { MasterLesson, StaffingWarning } from "@/lib/types";
 import { restorableInput } from "@/lib/lesson-restore";
 import { type HistoryEntry, useHistoryKeyboard, type useScheduleHistory, WriteUnanswered } from "@/lib/use-schedule-history";
 import type { MessageLookup } from "@/lib/engine-message";
@@ -208,8 +208,47 @@ export function useUndoableEdits(inputs: {
     [createLesson, deleteLesson, history],
   );
 
+  /**
+   * A parked lesson is taken away and put back by the bulk routes: the version they save holds that it was parked, while the create that undoes a single
+   * delete cannot say so, and would lay it on the board at its remembered time.
+   */
+  const deleteFromTray = useCallback(
+    (lesson: MasterLesson) => {
+      const lessonIds = [lesson.id];
+      let removed = { versionId: "", removedCalendarLessons: 0 };
+      const readAgain = () => {
+        for (const key of ["masterLessons", "calendarLessons", "teacherLessons", "boardTray"]) void queryClient?.invalidateQueries({ queryKey: [key] });
+      };
+      const remove = async (): Promise<void> => {
+        removed = await api.post<typeof removed>("/api/v1/master-lessons/bulk/delete", { lessonIds });
+        readAgain();
+      };
+      return ask(() =>
+        history.write(async (push) => {
+          await remove();
+          push({
+            label: "delete",
+            meta: { what: "delete", lesson },
+            refusedUndo: (error) => error instanceof ApiError && /^RESTORE_/.test(error.code ?? ""),
+            undo: async () => {
+              const back = await api.post<{ warnings?: StaffingWarning[] }>("/api/v1/master-lessons/bulk/restore", { versionId: removed.versionId, lessonIds });
+              readAgain();
+              return back;
+            },
+            redo: async () => {
+              await remove();
+            },
+          });
+          return removed;
+        }),
+      );
+    },
+    [history, ask, queryClient],
+  );
+
   const undoableDelete = useCallback(
     (lesson: MasterLesson) => {
+      if (lesson.isParked) return deleteFromTray(lesson);
       const input: CreateMasterLessonInput = restorableInput(lesson);
       return ask(() =>
         history.write(async (push) => {
@@ -239,7 +278,7 @@ export function useUndoableEdits(inputs: {
         }),
       );
     },
-    [deleteLesson, createLesson, history, ask],
+    [deleteLesson, createLesson, history, ask, deleteFromTray],
   );
 
   useHistoryKeyboard(
