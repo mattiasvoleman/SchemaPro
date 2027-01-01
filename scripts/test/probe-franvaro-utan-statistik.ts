@@ -113,7 +113,7 @@ async function main(): Promise<void> {
     /** As a table never analyzed has its sizes (-1 rows in 0 pages), and as one that was emptied, counted then and not shrunk (0 rows, the pages left). */
     const NEVER = 'aldrig räknade';
     const EMPTIED = 'tömda';
-    const STATES = [NEVER, EMPTIED];
+    const STATES = [NEVER, EMPTIED] as const;
     const DOORS = [
       { label: 'fu-a nattens frånvarobevakning', call: 'app.absence_watch_evaluate($1::uuid, $2::date)', values: [school, yesterday], caller: NOBODY, left: FOUND, limit: PER_MARK.evaluate },
       { label: 'fu-b månadens summor', call: 'app.absence_stats_month($1::uuid, $2::date, $3::date)', values: [school, month, yesterday], caller: NOBODY, left: SUMS, limit: PER_MARK.month },
@@ -164,8 +164,8 @@ async function main(): Promise<void> {
 }
 
 /**
- * Pages for each mark of the school. Measured, in the order of the limits: 1.13, 1.12, 0.08, 0.003, 0.08, 0.003 and 0.003 in tables never analyzed; 1.09, 1.76, between 0.10 and
- * 0.35, 0.003, 0.08, 0.003 and 0.005 in emptied ones. How the tables lie decides the plan, and other probes have run before this one. In the form before 20270429100000 the
+ * Pages for each mark of the school. Measured, in the order of the limits: 1.13, 1.14, 0.08, 0.003, 0.08, 0.003 and 0.003 in tables never analyzed; 1.13, between 1.76 and 2.19,
+ * between 0.09 and 0.35, 0.003, 0.08, 0.003 and 0.006 in emptied ones. How the tables lie decides the plan, and other probes have run before this one. In the form before 20270429100000 the
  * first four took 122, 5.6, 8.2 and 0.32 in tables never analyzed. In the form before 20270504090000 the month and the class did not finish in 45 seconds in emptied ones, and the
  * patterns took 3.1 and 0.11.
  */
