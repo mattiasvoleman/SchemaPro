@@ -55,7 +55,7 @@ const pupil = (id: string, firstName: string, studentGroupId: string | null, isA
 
 const PEOPLE = [pupil("st-1", "Alma", "g-7a"), pupil("st-2", "Nils", "g-7a"), pupil("st-3", "Ida", "g-7b", false)];
 
-const open = (mode: "edit" | "delete", ids: string[]) => {
+const open = (mode: "edit" | "delete", ids: string[], years: AcademicYear[] = YEARS) => {
   const onClose = vi.fn();
   const onDeleted = vi.fn();
   render(
@@ -64,7 +64,7 @@ const open = (mode: "edit" | "delete", ids: string[]) => {
       ids={ids}
       people={PEOPLE}
       groups={GROUPS}
-      years={YEARS}
+      years={years}
       activeYearId="year-1"
       onClose={onClose}
       onDeleted={onDeleted}
@@ -205,6 +205,16 @@ describe("StudentsBulkDialogs", () => {
     await choose("studentFields.status", "studentFields.inactive");
     expect(screen.getByRole("radio", { name: "onDate" })).toBeDisabled();
     expect(screen.getByText("studentFields.dateWithStatus")).toBeInTheDocument();
+  });
+
+  // Pupils of two classes are offered next year's too; a day is only for a class of the läsår that is on.
+  it("asks no day for a class of the next läsår", async () => {
+    calls.update.mockResolvedValue({ applied: false, dryRun: true, done: ["st-1", "st-3"], refused: [] });
+    // Without what follows year-1 the dialog has no next läsår, and offers none of its classes.
+    open("edit", ["st-1", "st-3"], [YEARS[0]!, { ...YEARS[1]!, predecessorId: "year-1" }]);
+    await userEvent.setup().click(screen.getByRole("combobox", { name: "studentFields.class" }));
+    await userEvent.setup().click(await screen.findByRole("option", { name: /8A/ }));
+    expect(screen.queryByRole("radio", { name: "onDate" })).toBeNull();
   });
 
   it("turns the status off while a day is chosen, and drops no day when the class can no longer take one (E3b)", async () => {

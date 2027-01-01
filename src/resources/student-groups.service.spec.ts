@@ -2100,6 +2100,11 @@ describe('StudentGroupsService — a pupil who has not started', () => {
   const PUPIL = 'd0000000-0000-4000-8000-000000000001';
   const OTHER = 'd0000000-0000-4000-8000-000000000002';
   const REFUSED = { status: 409, response: { code: 'GROUP_PUPIL_NOT_STARTED', params: { count: 1, date: '2027-02-01' } } };
+  const FIRST_DAY = new Date('2027-02-01T00:00:00Z');
+  const at = (now: string) => jest.useFakeTimers({ now: new Date(now), doNotFake: ['setImmediate', 'nextTick', 'queueMicrotask'] });
+
+  beforeEach(() => at('2027-01-15T11:00:00Z'));
+  afterEach(() => jest.useRealTimers());
 
   function world({ active = true, members = [] as string[] } = {}) {
     const tx: TxMock = createTxMock();
@@ -2107,8 +2112,8 @@ describe('StudentGroupsService — a pupil who has not started', () => {
     tx.studentGroup.findUnique.mockResolvedValue({ id: GROUP, halfOfId: null, halfOf: null });
     tx.studentGroup.findFirst.mockResolvedValue(active ? { id: GROUP } : null);
     tx.user.findMany.mockImplementation(async ({ where }: { where: { id: { in: string[] } } }) => where.id.in.map((id) => ({ id })));
-    tx.pupilChange.findMany.mockImplementation(async ({ where }: { where: { studentId: { in: string[] } } }) =>
-      where.studentId.in.includes(PUPIL) ? [{ studentId: PUPIL, date: new Date('2027-02-01T00:00:00Z') }] : [],
+    tx.pupilChange.findMany.mockImplementation(async ({ where }: { where: { studentId: { in: string[] }; date?: { gte: Date } } }) =>
+      where.studentId.in.includes(PUPIL) && (!where.date || FIRST_DAY >= where.date.gte) ? [{ studentId: PUPIL, date: FIRST_DAY }] : [],
     );
     tx.studentGroupMember.findMany.mockResolvedValue(members.map((studentId) => ({ studentId })));
     const written = () => [...tx.studentGroupMember.createMany.mock.calls, ...tx.studentGroupMember.deleteMany.mock.calls].length;
@@ -2121,11 +2126,29 @@ describe('StudentGroupsService — a pupil who has not started', () => {
     await expect(one.service.setMembers(GROUP, { studentIds: [OTHER, PUPIL] }, testUser())).rejects.toMatchObject(REFUSED);
     expect(one.written()).toBe(0);
     expect(one.tx.pupilChange.findMany).toHaveBeenLastCalledWith({
-      where: { schoolId: testUser().schoolId, studentId: { in: [OTHER, PUPIL] }, kind: 'START', doneAt: null, refusedAt: null, studentGroupId: { not: null } },
+      where: {
+        schoolId: testUser().schoolId,
+        studentId: { in: [OTHER, PUPIL] },
+        kind: 'START',
+        doneAt: null,
+        refusedAt: null,
+        studentGroupId: { not: null },
+        date: { gte: new Date('2027-01-15T00:00:00Z') },
+      },
       select: { studentId: true, date: true },
       orderBy: { date: 'asc' },
     });
     expect(one.tx.studentGroup.findFirst).toHaveBeenLastCalledWith({ where: { id: GROUP, academicYear: { isActive: true } }, select: { id: true } });
+  });
+
+  // §87.7: a start whose day has passed with the change unmade counts as none.
+  it('is held back on the first day, and no longer the day after, by Sweden’s day', async () => {
+    at('2027-02-01T22:30:00Z');
+    await expect(world().service.setMember(GROUP, PUPIL, true, testUser())).rejects.toMatchObject(REFUSED);
+
+    at('2027-02-01T23:30:00Z');
+    await expect(world().service.setMember(GROUP, PUPIL, true, testUser())).resolves.toEqual({ member: true });
+    await expect(world().service.setMembers(GROUP, { studentIds: [PUPIL] }, testUser())).resolves.toEqual({ count: 1 });
   });
 
   // The plan of a start takes the pupil's row FOR NO KEY UPDATE (pupil-changes.service), which FOR SHARE waits for.
