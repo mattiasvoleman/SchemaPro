@@ -1021,9 +1021,10 @@ async function main(): Promise<void> {
     const byDay = await services('probe_fd_b', 'branch');
     const untouched = await services('probe_fd_w', 'branch');
     try {
-      // Some weeks with few left to choose from, so that rows are left without anybody.
-      const r = rng(seed * 2027);
-      const excluded = r.chance(0.35) ? r.some([...w.teachers].sort(), w.teachers.length - 3) : [];
+      // Every third week with two colleagues left to choose from, so that rows are left without anybody. The ids are random, so a run's worlds are not the last
+      // run's: what the totals are asked for must not hang on which two they are.
+      const left = w.teachers.filter((t) => !w.absences.has(t)).slice(0, 2);
+      const excluded = (seed - SEED) % 3 === 0 ? w.teachers.filter((t) => !left.includes(t)) : [];
       const week = await byWeek.suggestions.weekProposal(DAY, excluded, w.admin);
       assert.deepEqual(week.asked, []);
       const row = (x: { lessonId: string; absenceId: string }) => `${x.lessonId} ${x.absenceId}`;
@@ -1049,13 +1050,13 @@ async function main(): Promise<void> {
           assert.equal((await byDay.suggestions.apply(day, { basis: alone.basis, items }, w.admin)).applied, items.length);
         }
       }
+      seen.unassigned += week.unassigned.length;
       if (week.items.length === 0) return;
       const items = week.items.map(({ lessonId, absenceId, userId }) => ({ lessonId, absenceId, userId }));
       assert.equal((await byWeek.suggestions.applyWeek(DAY, { basis: week.basis, items }, w.admin)).applied, items.length, `applied (seed ${seed})`);
       assert.deepEqual(await decidedIn('probe_fd_a', w.S), await decidedIn('probe_fd_b', w.S), `the rows written (seed ${seed})`);
       seen.worlds += 1;
       seen.rows += week.items.length;
-      seen.unassigned += week.unassigned.length;
     } finally {
       await byWeek.close();
       await byDay.close();
@@ -1558,10 +1559,10 @@ async function main(): Promise<void> {
       try {
         const proposal = await branch.suggestions.weekProposal(DAY, [], w.admin);
         const items = proposal.items.map(({ lessonId, absenceId, userId }) => ({ lessonId, absenceId, userId }));
-        assert.ok(new Set(proposal.items.map((item) => item.date)).size > 2, 'rows on fewer than three days');
-        // A lesson of the third day cancelled by somebody else, after the proposal.
+        // A lesson of the third day cancelled by somebody else, after the proposal: the rows of the days before it are not written either.
         const owner = new PrismaClient({ adapter: createPgAdapter(urlOf(ownerUrl, 'probe_fd_w')) });
         const moved = proposal.basis[2]!.date;
+        assert.ok(proposal.items.some((item) => item.date < moved), 'no row before the day that moves');
         const lesson = await owner.calendarLesson.findFirstOrThrow({ where: { schoolId: w.S, date: new Date(`${moved}T00:00:00.000Z`) }, orderBy: { id: 'asc' } });
         await owner.calendarLesson.update({ where: { id: lesson.id }, data: { endsAt: new Date(lesson.endsAt.getTime() + 60_000) } });
         await owner.$disconnect();
