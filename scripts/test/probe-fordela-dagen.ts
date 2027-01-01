@@ -1073,7 +1073,7 @@ async function main(): Promise<void> {
       const school = await owner.school.create({ data: { name: 'probe-fordela-dagen', slug: 'probe-fordela-dagen-cap', timezone: TZ } });
       const S = school.id;
       let n = 0;
-      const person = (role: 'SCHOOL_ADMIN' | 'TEACHER' | 'STUDENT') => {
+      const person = (role: 'SCHOOL_ADMIN' | 'TEACHER' | 'STUDENT' | 'GUARDIAN') => {
         n += 1;
         return owner.user.create({ data: { schoolId: S, authId: randomUUID(), role, firstName: `C${n}`, lastName: 'Dag', email: `c${n}@probe.example.com`, ...(role === 'SCHOOL_ADMIN' ? { adminProfile: 'FULL' as const } : {}) } });
       };
@@ -1085,7 +1085,11 @@ async function main(): Promise<void> {
       for (let i = 0; i < 30; i += 1) {
         const group = await owner.studentGroup.create({ data: { schoolId: S, academicYearId: year.id, name: `${4 + (i % 6)}${'ABCDE'[Math.floor(i / 6)]}`, kind: 'CLASS', gradeLevel: 4 + (i % 6) } });
         groups.push(group.id);
-        for (let p = 0; p < 20; p += 1) await owner.user.update({ where: { id: (await person('STUDENT')).id }, data: { studentGroupId: group.id } });
+        for (let p = 0; p < 20; p += 1) {
+          const pupil = await person('STUDENT');
+          await owner.user.update({ where: { id: pupil.id }, data: { studentGroupId: group.id } });
+          await owner.guardianStudent.create({ data: { schoolId: S, guardianId: (await person('GUARDIAN')).id, studentId: pupil.id } });
+        }
       }
       const teachers: string[] = [];
       for (let i = 0; i < 60; i += 1) {
@@ -1590,10 +1594,12 @@ async function main(): Promise<void> {
         const items = proposal.items.map(({ lessonId, absenceId, userId }) => ({ lessonId, absenceId, userId }));
         // The transaction that decides, and the whole call: over thirty lessons the notices are written after its commit.
         let committed = 0;
+        let whole = 0;
         const prototype = Client.prototype as unknown as { query: (...args: unknown[]) => unknown };
         const query = prototype.query;
         prototype.query = function (this: Client, ...args: unknown[]) {
           const text = typeof args[0] === 'string' ? args[0] : (args[0] as { text?: string }).text;
+          whole += 1;
           if (committed === 0 && /^COMMIT/i.test(String(text))) committed = Date.now();
           return query.apply(this, args);
         };
@@ -1607,7 +1613,7 @@ async function main(): Promise<void> {
         const total = Date.now() - started;
         assert.equal(written.answer.applied, 200);
         console.log(
-          `     förslaget: ${proposed.sent} satser, ${proposalMs} ms; skrivningen: ${written.sent} satser i beslutets transaktion, ${committed - started} ms till commit, ${total} ms med beskeden`,
+          `     förslaget: ${proposed.sent} satser, ${proposalMs} ms; skrivningen: ${written.sent} satser i beslutets transaktion, ${committed - started} ms till commit; hela anropet ${whole} satser, ${total} ms med beskeden`,
         );
         // The transaction has sixty seconds; with the network of a hosted database each statement costs more than here.
         assert.ok(written.sent <= 300, `${written.sent} statements in the deciding transaction`);

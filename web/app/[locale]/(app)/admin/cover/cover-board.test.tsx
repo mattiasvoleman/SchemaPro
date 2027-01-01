@@ -707,6 +707,26 @@ describe("Fördela veckan", () => {
     expect(within(dialog).queryByRole("alert")).not.toBeInTheDocument();
   });
 
+  it("says that it is writing, and takes no second press and no closing until the answer has come", async () => {
+    let answer!: (value: { applied: number }) => void;
+    post.mockImplementation((path: string) => (path.endsWith("/proposal") ? Promise.resolve(WEEK) : new Promise((resolve) => (answer = resolve))));
+    const { user, dialog } = await openWeek();
+    const apply = await within(dialog).findByRole("button", { name: "Tillämpa 2" });
+    expect(within(dialog).queryByRole("status")).not.toBeInTheDocument();
+    await user.click(apply);
+    expect(await within(dialog).findByRole("status")).toHaveTextContent("Vikarierna skrivs och får sina besked. För en hel vecka kan det ta en minut.");
+    expect(apply).toBeDisabled();
+    expect(within(dialog).getByRole("button", { name: "Räkna om" })).toBeDisabled();
+    expect(within(dialog).getByRole("button", { name: "Uteslut Bo Ek och räkna om" })).toBeDisabled();
+    expect(within(dialog).getByRole("button", { name: "Stäng" })).toBeDisabled();
+    await user.click(apply);
+    await user.keyboard("{Escape}");
+    expect(screen.getByRole("dialog")).toBeInTheDocument();
+    expect(post.mock.calls.filter(([path]) => String(path).endsWith("/apply"))).toHaveLength(1);
+    answer({ applied: 2 });
+    await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
+  });
+
   it("proposes nothing above the cap and says how many rows the week has", async () => {
     post.mockImplementation(async () => ({ ...WEEK, rows: 201, basis: [], items: [], asked: [] }));
     const { dialog } = await openWeek();

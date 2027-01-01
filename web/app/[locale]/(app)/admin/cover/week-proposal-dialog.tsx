@@ -117,9 +117,10 @@ export function WeekProposalDialog({
     }
   };
 
+  // A whole week's notices take a while: the dialog stays until the answer has come, and the button takes no second press meanwhile.
   return (
-    <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="max-w-2xl">
+    <Dialog open={open} onOpenChange={(next) => (apply.isPending ? undefined : onOpenChange(next))}>
+      <DialogContent className="max-w-2xl" closeDisabled={apply.isPending}>
         <DialogHeader>
           <DialogTitle>{t("week.title", { week })}</DialogTitle>
           <DialogDescription>{t("week.body")}</DialogDescription>
@@ -155,7 +156,7 @@ export function WeekProposalDialog({
                       unticked={unticked}
                       onUnticked={setUnticked}
                       onExclude={exclude}
-                      excludeDisabled={propose.isPending}
+                      excludeDisabled={propose.isPending || apply.isPending}
                       lessonText={lessonText}
                       absentName={absentName}
                       nameOf={nameOf}
@@ -185,6 +186,12 @@ export function WeekProposalDialog({
             <OpenPasses date={date} onShowPasses={onShowPasses} />
           </div>
         )}
+
+        {apply.isPending ? (
+          <p role="status" className="text-sm text-muted-foreground">
+            {t("week.writing")}
+          </p>
+        ) : null}
 
         <DialogFooter>
           <Button variant="outline" onClick={() => run(excluded)} disabled={propose.isPending || apply.isPending}>
