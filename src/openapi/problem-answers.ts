@@ -509,6 +509,7 @@ export const CONFLICT_ANSWERS: ReadonlySet<string> = new Set<string>([
   'ExternalBookingsController_update',
   'FamilyController_answerLeaveConsent',
   'FamilyController_createAbsenceReport',
+  'FamilyController_createLeaveRequest',
   'FamilyController_decideLeaveRequest',
   'FamilyController_referLeaveRequest',
   'FamilyController_withdrawLeaveRequest',
