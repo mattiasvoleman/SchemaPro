@@ -15,11 +15,12 @@ import { AdultPupilLeave } from "./adult-leave";
 
 const state = vi.hoisted(() => ({
   leaves: { data: [] as unknown[], isLoading: false, isError: false },
+  refetch: vi.fn(),
   policy: { data: undefined as unknown },
 }));
 const request = vi.hoisted(() => ({ mutateAsync: vi.fn(), isPending: false }));
 vi.mock("@/lib/guardian-queries", () => ({
-  useLeaveRequests: () => state.leaves,
+  useLeaveRequests: () => ({ ...state.leaves, refetch: state.refetch }),
   useLeaveRequestActions: () => ({ request }),
 }));
 vi.mock("@/lib/leave-policy-queries", () => ({ useLeavePolicy: () => state.policy }));
@@ -88,6 +89,64 @@ describe("AdultPupilLeave", () => {
     await userEvent.type(screen.getByRole("textbox", { name: "Anledning" }), "Körkortsprov");
     await userEvent.click(screen.getByRole("button", { name: "Skicka ansökan" }));
     await waitFor(() => expect(toast.error).toHaveBeenCalledWith("Skolan har inte dig som myndig. Fråga skolan."));
+  });
+
+  const lost = () => new ApiError(0, "Failed to fetch", "CLIENT_NETWORK_FAILURE");
+  const send = async (reason = "Körkortsprov") => {
+    await userEvent.type(screen.getByRole("textbox", { name: "Anledning" }), reason);
+    await userEvent.click(screen.getByRole("button", { name: "Skicka ansökan" }));
+  };
+  /** The list as it reads after the send: the request as it was sent, with the days the form stood on. */
+  const listedAfterSend = () =>
+    state.refetch.mockImplementation(async () => {
+      const sent = request.mutateAsync.mock.calls.at(-1)![0] as Record<string, string>;
+      return { data: [leave({ startDate: sent.startDate, endDate: sent.endDate, reason: sent.reason })], isError: false };
+    });
+
+  it("says a request whose answer was lost arrived where the list has it, and empties the form", async () => {
+    request.mutateAsync.mockRejectedValue(lost());
+    listedAfterSend();
+    draw();
+    await send();
+    await waitFor(() => expect(toast.success).toHaveBeenCalledWith("Inget svar kom, men ansökan finns i listan. Den har kommit fram."));
+    expect(screen.getByRole("textbox", { name: "Anledning" })).toHaveValue("");
+    expect(toast.error).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ["the list does not have it", { data: [], isError: false }, "Inget svar kom, och ansökan finns inte i listan. Försök igen."],
+    ["the list cannot be read either", { data: [], isError: true }, "Inget svar kom. Kontrollera anslutningen och se om ansökan finns i listan innan du skickar igen."],
+  ])("keeps what was written and says so where %s", async (_what, read, said) => {
+    request.mutateAsync.mockRejectedValue(lost());
+    state.refetch.mockResolvedValue(read);
+    draw();
+    await send();
+    await waitFor(() => expect(toast.error).toHaveBeenCalledWith(said));
+    expect(screen.getByRole("textbox", { name: "Anledning" })).toHaveValue("Körkortsprov");
+    expect(toast.success).not.toHaveBeenCalled();
+  });
+
+  it("keeps the button busy until the list has been read", async () => {
+    let answer!: (read: { data: unknown[]; isError: boolean }) => void;
+    request.mutateAsync.mockRejectedValue(lost());
+    state.refetch.mockReturnValue(new Promise((resolve) => (answer = resolve)));
+    draw();
+    await send();
+    const busy = await screen.findByRole("button", { name: /Skickar/ });
+    expect(busy).toBeDisabled();
+    answer({ data: [], isError: false });
+    await waitFor(() => expect(screen.getByRole("button", { name: "Skicka ansökan" })).toBeEnabled());
+  });
+
+  it("does not say that every guardian consented, on a row a guardian filed before the day", () => {
+    state.leaves = {
+      data: [leave({ requestedById: "g-1", consent: { required: true, state: "GIVEN", mine: "NOT_ASKED", asked: 2, given: 2, waiting: 0 } })],
+      isLoading: false,
+      isError: false,
+    };
+    draw();
+    expect(screen.getByText("Körkortsprov")).toBeInTheDocument();
+    expect(screen.queryByText(sv.guardian.consent.allGiven)).not.toBeInTheDocument();
   });
 
   it("lists the pupil's own requests with the way to take one back, and nobody else's", () => {

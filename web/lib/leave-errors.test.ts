@@ -1,6 +1,8 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { ApiError } from "@/lib/api";
-import { lastLeaveDay, leaveActionError, leaveConsentError, leaveRequestError, leaveWithdrawError } from "./leave-errors";
+import { NETWORK_FAILURE } from "@/lib/network-failure";
+import type { LeaveRequest } from "@/lib/types";
+import { lastLeaveDay, leaveActionError, leaveConsentError, leaveRequestError, leaveWithdrawError, lostLeaveAnswer } from "./leave-errors";
 
 /**
  * What the leave forms say when the gateway refuses. A family's request has
@@ -117,5 +119,49 @@ describe("leaveWithdrawError", () => {
     expect(leaveWithdrawError(new ApiError(404, "Not found.", "NOT_FOUND"), words)).toBe("Not found.");
     expect(leaveWithdrawError(new ApiError(500, "Boom.", "LEAVE_REQUEST_DECIDED"), words)).toBe("Boom.");
     expect(leaveWithdrawError("boom", words)).toBe("fel");
+  });
+});
+
+describe("lostLeaveAnswer", () => {
+  const sent = { studentId: "c-1", startDate: "2027-03-08", endDate: "2027-03-09", reason: "Familjeresa" };
+  const row = (over: Partial<LeaveRequest> = {}) => ({ ...sent, id: "l-1", status: "PENDING", ...over }) as LeaveRequest;
+  const holding = (...rows: LeaveRequest[]) => async () => ({ data: rows, isError: false });
+  const lost = new ApiError(0, "Failed to fetch", NETWORK_FAILURE);
+
+  it("reads no list for an answer of the gateway's own, and says nothing of it", async () => {
+    const reread = vi.fn(holding(row()));
+    for (const refusal of [new ApiError(400, "x", "LEAVE_REQUEST_TOO_LATE"), new ApiError(403, "x"), new ApiError(401, "Not authenticated."), new Error("boom")]) {
+      expect(await lostLeaveAnswer(refusal, sent, reread)).toBeNull();
+    }
+    expect(reread).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ["nothing at all", lost],
+    ["a 500", new ApiError(500, "HTTP 500")],
+    ["a 502 from a server on the way", new ApiError(502, "HTTP 502")],
+  ])("says what the list shows after %s", async (_what, error) => {
+    expect(await lostLeaveAnswer(error, sent, holding(row()))).toBe("arrived");
+    expect(await lostLeaveAnswer(error, sent, holding())).toBe("notListed");
+  });
+
+  it("takes dates with a time in the list for the days that were sent", async () => {
+    const stamped = row({ startDate: "2027-03-08T00:00:00.000Z", endDate: "2027-03-09T00:00:00.000Z" });
+    expect(await lostLeaveAnswer(lost, sent, holding(stamped))).toBe("arrived");
+  });
+
+  it.each([
+    ["another pupil", { studentId: "c-2" }],
+    ["another first day", { startDate: "2027-03-07" }],
+    ["another last day", { endDate: "2027-03-10" }],
+    ["another reason", { reason: "Tandläkare" }],
+    ["a request already decided", { status: "REJECTED" as const }],
+  ])("does not take %s for the one that was sent", async (_what, over) => {
+    expect(await lostLeaveAnswer(lost, sent, holding(row(over)))).toBe("notListed");
+  });
+
+  it("does not know where the list cannot be read, whatever was read before", async () => {
+    expect(await lostLeaveAnswer(lost, sent, async () => ({ data: [row()], isError: true }))).toBe("unknown");
+    expect(await lostLeaveAnswer(lost, sent, async () => ({ data: undefined, isError: false }))).toBe("unknown");
   });
 });

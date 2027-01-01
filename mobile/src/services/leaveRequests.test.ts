@@ -10,6 +10,8 @@ import {
   fetchLeavePolicy,
   fetchLeaveRequests,
   filingErrorText,
+  isUnanswered,
+  listedAsSent,
   omitKey,
   requestLeave,
   unansweredWithdrawText,
@@ -17,6 +19,7 @@ import {
   withdrawErrorText,
   withdrawLeaveRequest,
 } from './leaveRequests';
+import { ANSWER_WITHIN_MS } from './answerLimit';
 import type { LeaveRequestRow } from '../types';
 
 jest.mock('./supabase', () => ({ getAccessToken: jest.fn(), getSupabase: jest.fn() }));
@@ -76,6 +79,7 @@ describe('fetchLeaveRequests', () => {
     expect(fetchMock).toHaveBeenCalledWith(BASE, {
       method: 'GET',
       headers: { 'X-SchemaPro-Client': 'app', Authorization: 'Bearer jwt-guardian' },
+      signal: expect.any(AbortSignal),
     });
     expect(shown).toHaveLength(50);
     expect(shown.map((row) => row.id)).toEqual(rows.slice(0, 50).map((row) => row.id));
@@ -134,6 +138,57 @@ describe('requestLeave', () => {
     await expect(
       requestLeave({ studentId: CHILD, startDate: '2026-11-06', endDate: '2026-11-02', reason: 'Familjeresa' }),
     ).rejects.toMatchObject({ name: 'ApiError', status: 400, message: 'endDate must not be before startDate.' });
+  });
+});
+
+describe('no answer', () => {
+  it('is nothing at all, none in time and a 5xx, and never a refusal', () => {
+    for (const lost of [new TypeError('Network request failed'), new Error('No answer in time.'), new ApiError(500, 'HTTP 500'), new ApiError(504, 'HTTP 504')]) {
+      expect(isUnanswered(lost)).toBe(true);
+    }
+    for (const status of [0, 400, 401, 403, 404, 409, 429, 499]) expect(isUnanswered(new ApiError(status, 'x'))).toBe(false);
+  });
+
+  it('finds the request that was sent among the waiting ones: the same pupil, days and trimmed reason', () => {
+    const sent = { studentId: CHILD, startDate: '2026-11-02', endDate: '2026-11-06', reason: '  Familjeresa ' };
+    const row = { ...leave('l-1', '2026-10-13T08:00:00.000Z'), startDate: '2026-11-02T00:00:00.000Z', endDate: '2026-11-06T00:00:00.000Z' } as LeaveRequestRow;
+    expect(listedAsSent([row], sent)).toBe(true);
+    expect(listedAsSent([], sent)).toBe(false);
+    const others: Partial<LeaveRequestRow>[] = [
+      { studentId: 'another' },
+      { startDate: '2026-11-03T00:00:00.000Z' },
+      { endDate: '2026-11-07T00:00:00.000Z' },
+      { reason: 'Tandläkare' },
+      { status: 'WITHDRAWN' },
+      { status: 'APPROVED' },
+    ];
+    for (const other of others) expect(listedAsSent([{ ...row, ...other }], sent)).toBe(false);
+  });
+});
+
+describe('a time limit', () => {
+  const calls: ReadonlyArray<[string, () => Promise<unknown>]> = [
+    ['the list', () => fetchLeaveRequests()],
+    ['a filing', () => requestLeave({ studentId: CHILD, startDate: '2026-11-02', endDate: '2026-11-06', reason: 'Familjeresa' })],
+    ['a withdrawal', () => withdrawLeaveRequest(REQUEST)],
+  ];
+
+  it.each(calls)('gives %s up when no answer comes, and stops the request', async (_what, call) => {
+    jest.useFakeTimers();
+    try {
+      fetchMock.mockReturnValue(new Promise(() => undefined));
+      const result = call().then(
+        () => 'answered',
+        (error: unknown) => (error as Error).message,
+      );
+      await jest.advanceTimersByTimeAsync(ANSWER_WITHIN_MS - 1);
+      expect((fetchMock.mock.calls[0]![1] as RequestInit).signal!.aborted).toBe(false);
+      await jest.advanceTimersByTimeAsync(1);
+      await expect(result).resolves.toBe('No answer in time.');
+      expect((fetchMock.mock.calls[0]![1] as RequestInit).signal!.aborted).toBe(true);
+    } finally {
+      jest.useRealTimers();
+    }
   });
 });
 
@@ -418,6 +473,7 @@ describe('withdrawLeaveRequest', () => {
     expect(fetchMock).toHaveBeenCalledWith(`${BASE}/${REQUEST}/withdraw`, {
       method: 'POST',
       headers: { 'X-SchemaPro-Client': 'app', Authorization: 'Bearer jwt-guardian' },
+      signal: expect.any(AbortSignal),
     });
   });
 

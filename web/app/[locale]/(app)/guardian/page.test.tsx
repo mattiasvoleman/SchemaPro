@@ -27,6 +27,7 @@ const state = vi.hoisted(() => ({
   reports: [] as Record<string, unknown>[],
   leaves: [] as Record<string, unknown>[],
   requestLeave: vi.fn(),
+  refetchLeaves: vi.fn(),
   reportAbsence: vi.fn(),
   /** The children read again; the page asks when the gateway says a day has passed. */
   refetchChildren: vi.fn(),
@@ -77,7 +78,7 @@ vi.mock("@/lib/guardian-queries", () => ({
     state.reportsAsked += 1;
     return { data: state.reports };
   },
-  useLeaveRequests: () => ({ data: state.leaves }),
+  useLeaveRequests: () => ({ data: state.leaves, refetch: state.refetchLeaves }),
   useAbsenceReportActions: () => ({ report: { isPending: false, mutateAsync: state.reportAbsence }, remove: { isPending: false } }),
   useLeaveRequestActions: () => ({ request: { isPending: false, mutateAsync: state.requestLeave } }),
 }));
@@ -222,6 +223,25 @@ describe("the guardian's leave requests", () => {
     await user.click(screen.getByRole("button", { name: /guardian.leaveSubmit/ }));
     await waitFor(() => expect(toast.error).toHaveBeenCalledWith(said));
     expect(toast.error).not.toHaveBeenCalledWith(error.message);
+  });
+
+  it.each([
+    ["arrived", true, "guardian.leaveArrived"],
+    ["notListed", false, "guardian.leaveNotListed"],
+  ])("reads the list before it speaks where a request got no answer (%s)", async (_what, listed, said) => {
+    state.requestLeave.mockRejectedValue(new ApiError(0, "Failed to fetch", "CLIENT_NETWORK_FAILURE"));
+    state.refetchLeaves.mockImplementation(async () => {
+      const sent = state.requestLeave.mock.calls.at(-1)![0] as Record<string, string>;
+      return { data: listed ? [{ ...sent, id: "l-new", status: "PENDING" }] : [], isError: false };
+    });
+    const user = userEvent.setup();
+    render(<GuardianPage />);
+    const reason = screen.getByRole("textbox", { name: "guardian.reason" });
+    await user.type(reason, "Familjeresa");
+    await user.click(screen.getByRole("button", { name: /guardian.leaveSubmit/ }));
+    await waitFor(() => expect(listed ? toast.success : toast.error).toHaveBeenCalledWith(said));
+    expect(reason).toHaveValue(listed ? "" : "Familjeresa");
+    expect(state.refetchLeaves).toHaveBeenCalledTimes(1);
   });
 
   it("offers no last day before the first, or more than a year after it", () => {

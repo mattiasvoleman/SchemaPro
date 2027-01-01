@@ -1,5 +1,7 @@
 import { ApiError } from "@/lib/api";
 import { failureText, type ProblemLookup } from "@/lib/api-error-text";
+import { NETWORK_FAILURE } from "@/lib/network-failure";
+import type { LeaveRequest } from "@/lib/types";
 
 /**
  * What an inbox says of a decision or a referral that failed. A 409
@@ -121,4 +123,29 @@ export function leaveConsentError(
     }
   }
   return failureText(error, copy.fallback);
+}
+
+/**
+ * What became of a filing that got no answer of the gateway's own: nothing at all, or a 5xx, which a server on the way may have
+ * given. The request may have reached the school, so the list is read before anything is said, and a second click does not file it
+ * twice. "arrived": the list holds a waiting request with the same pupil, days and reason. "notListed": it does not. "unknown": the
+ * list could not be read either. Null: the gateway did answer, and the answer is worded as usual (leaveRequestError).
+ */
+export async function lostLeaveAnswer(
+  error: unknown,
+  sent: { studentId: string; startDate: string; endDate: string; reason: string },
+  reread: () => Promise<{ data?: readonly LeaveRequest[]; isError: boolean }>,
+): Promise<"arrived" | "notListed" | "unknown" | null> {
+  if (!(error instanceof ApiError) || (error.status < 500 && error.code !== NETWORK_FAILURE)) return null;
+  const read = await reread();
+  if (read.isError || !read.data) return "unknown";
+  const listed = read.data.some(
+    (leave) =>
+      leave.status === "PENDING" &&
+      leave.studentId === sent.studentId &&
+      leave.startDate.slice(0, 10) === sent.startDate &&
+      leave.endDate.slice(0, 10) === sent.endDate &&
+      leave.reason === sent.reason,
+  );
+  return listed ? "arrived" : "notListed";
 }

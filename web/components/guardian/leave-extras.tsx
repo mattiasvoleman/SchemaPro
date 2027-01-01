@@ -135,6 +135,7 @@ export function LeaveRowExtras({
   span,
   mayWithdraw = false,
   school = "",
+  own = false,
 }: {
   leave: LeaveRequest;
   name: string;
@@ -145,6 +146,8 @@ export function LeaveRowExtras({
   school?: string;
   /** The signed-in person may take this request back while it waits (K6): they filed it, or they are the pupil of age it is about. */
   mayWithdraw?: boolean;
+  /** The row is a pupil of age's own: no sentence says that the guardians consented. */
+  own?: boolean;
 }) {
   const t = useTranslations("guardian");
   const tCommon = useTranslations("common");
@@ -213,7 +216,8 @@ export function LeaveRowExtras({
       ) : null}
       {leave.status === "GUARDIAN_DECLINED" ? <p className={note}>{t("consent.declined")}</p> : null}
       {open && consent?.state === "WAITING" ? <p className={note}>{t("consent.waiting")}</p> : null}
-      {open && consent?.state === "GIVEN" ? <p className={note}>{t("consent.allGiven")}</p> : null}
+      {/* Not on the pupil's own row: no guardian of a pupil of age is waited for, and the gateway answers GIVEN also where one never answered. */}
+      {open && consent?.state === "GIVEN" && !own ? <p className={note}>{t("consent.allGiven")}</p> : null}
       {told && mine === "GIVEN" ? <p className={note}>{t("consent.mineGiven")}</p> : null}
       {told && mine === "REFUSED" ? <p className={note}>{t("consent.mineRefused")}</p> : null}
       {told && mine === "ENDED" ? <p className={note}>{t("consent.mineEnded")}</p> : null}

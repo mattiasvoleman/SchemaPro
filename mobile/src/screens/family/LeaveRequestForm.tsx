@@ -1,11 +1,19 @@
 import React, { useCallback, useState } from 'react';
 import { AccessibilityInfo, ActivityIndicator, Alert, Platform, Text, TextInput, TouchableOpacity, View } from 'react-native';
 import { makeStyles, useAppTheme } from '../../theme/ThemeContext';
-import { asksForContact, filingErrorText, requestLeave, type LeaveRequestFiled } from '../../services/leaveRequests';
+import {
+  asksForContact,
+  filingErrorText,
+  isUnanswered,
+  listedAsSent,
+  requestLeave,
+  type LeaveRequestFiled,
+} from '../../services/leaveRequests';
+import { withinTime } from '../../services/answerLimit';
 import { useI18n } from '../../context/LocaleContext';
 import { shiftDate } from '../../i18n/format';
 import { DateButton } from '../../components/DateButton';
-import type { LeaveContactMode, LeavePolicy } from '../../types';
+import type { LeaveContactMode, LeavePolicy, LeaveRequestRow } from '../../types';
 import { LeaveNote } from './LeaveNote';
 
 /** The most days one request covers, as the gateway counts them (LEAVE_REQUEST_MAX_DAYS), the first included. */
@@ -17,13 +25,16 @@ const MAX_DAYS = 366;
  * signed-in pupil alone.
  *
  * It draws text fields, so the screen that draws it keeps it above the keyboard (screenLayout.test).
+ *
+ * A filing that gets no answer may have reached the school, so the list is read before anything is said: the form is
+ * emptied where the request is in it, and otherwise keeps what was written.
  */
 export function LeaveRequestForm({
   own = false,
   studentId,
   today,
   policy,
-  onFiled,
+  reload,
   children,
 }: {
   readonly own?: boolean;
@@ -32,8 +43,8 @@ export function LeaveRequestForm({
   /** Today by that pupil's school (yyyy-mm-dd). */
   readonly today: string;
   readonly policy: LeavePolicy;
-  /** The request went through: the list is read again, and the button stays busy until it has been. */
-  onFiled(): Promise<unknown>;
+  /** Reads the list again, and answers what it says now; the button stays busy until it has, or the time is up. */
+  reload(): Promise<readonly LeaveRequestRow[] | undefined>;
   readonly children?: React.ReactNode;
 }): React.JSX.Element {
   const { colors } = useAppTheme();
@@ -78,44 +89,57 @@ export function LeaveRequestForm({
     }
     setSubmitError(null);
     setIsSubmitting(true);
+    const refuse = (text: string): void => {
+      setSubmitError(text);
+      announce(text);
+    };
+    const empty = (): void => {
+      setReason('');
+      setContactName('');
+      setContactPhone('');
+      setContactRelation('');
+      setContactAsked(false);
+    };
+    /** The list as it is now, or undefined where it could not be read in time. */
+    const readAgain = (): Promise<readonly LeaveRequestRow[] | undefined> => withinTime(() => reload()).catch(() => undefined);
     try {
       // No status: a new request is undecided, and the school decides it. The
       // gateway takes the school from the pupil and the requester from the
       // session, and the pupil's mentor is told when the school's delegation
       // gives it to them to decide. The contact goes only when the form
       // showed its fields; the gateway judges whether it is enough.
+      const sent = { studentId, startDate, endDate, reason, ...(contactMode !== 'OFF' ? { contactName, contactPhone, contactRelation } : {}) };
       let filed: LeaveRequestFiled;
       try {
-        filed = await requestLeave({
-          studentId,
-          startDate,
-          endDate,
-          reason,
-          ...(contactMode !== 'OFF' ? { contactName, contactPhone, contactRelation } : {}),
-        });
+        filed = await requestLeave(sent);
       } catch (submitFailure) {
         console.warn(`[Leave] Request failed: ${submitFailure instanceof Error ? submitFailure.name : 'unknown'}`);
         if (asksForContact(submitFailure)) setContactAsked(true);
-        const text = filingErrorText(submitFailure, t, policy.minDaysAhead);
-        setSubmitError(text);
-        announce(text);
+        if (!isUnanswered(submitFailure)) {
+          refuse(filingErrorText(submitFailure, t, policy.minDaysAhead));
+          return;
+        }
+        // The answer is what was lost, perhaps, and not the request: a second tap would then file it twice.
+        const rows = await readAgain();
+        if (rows === undefined) refuse(t('leave.filing.noAnswer'));
+        else if (!listedAsSent(rows, sent)) refuse(t('leave.filing.notListed'));
+        else {
+          empty();
+          Alert.alert(t('leave.alertTitle'), t('leave.filing.arrived'));
+        }
         return;
       }
-      setReason('');
-      setContactName('');
-      setContactPhone('');
-      setContactRelation('');
-      setContactAsked(false);
+      empty();
       // What the answer says about this request, after the usual sentence: that every guardian is asked, that it was flagged.
       const sentences = [t('leave.submitted')];
       if (filed?.consentRequired) sentences.push(t('leave.submittedConsent'));
       if (filed?.shortNotice) sentences.push(t('leave.submittedFlagged'));
       Alert.alert(t('leave.alertTitle'), sentences.join(' '));
-      await onFiled().catch(() => undefined);
+      await readAgain();
     } finally {
       setIsSubmitting(false);
     }
-  }, [own, studentId, startDate, endDate, reason, contactMode, contactName, contactPhone, contactRelation, policy.minDaysAhead, onFiled, announce, t]);
+  }, [own, studentId, startDate, endDate, reason, contactMode, contactName, contactPhone, contactRelation, policy.minDaysAhead, reload, announce, t]);
 
   const fieldLabel = (key: 'leave.contactName' | 'leave.contactPhone' | 'leave.contactRelation' | 'studentLeave.contactRelation'): string =>
     t(contactMode === 'REQUIRED' ? 'leave.fieldRequired' : 'leave.fieldOptional', { label: t(key) });

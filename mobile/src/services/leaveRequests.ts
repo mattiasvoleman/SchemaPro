@@ -1,4 +1,5 @@
 import { ApiError, apiRequest } from './api';
+import { withinTime } from './answerLimit';
 import { isNetworkError } from './coverRequests';
 import type { Translate } from '../i18n';
 import type { LeaveContactMode, LeavePolicy, LeaveRequestRow, LeaveRequestStatus, LeaveShortNotice } from '../types';
@@ -38,12 +39,17 @@ import type { LeaveContactMode, LeavePolicy, LeaveRequestRow, LeaveRequestStatus
  * Whoever filed a request that still waits, or the pupil of age it is about,
  * takes it back with POST .../withdraw. The gateway refuses anybody else, and
  * a request that has been decided or ended in the meantime (withdrawErrorText).
+ *
+ * The list, a filing and a withdrawal each have a time limit (answerLimit.ts),
+ * and a filing or a withdrawal that gets no answer is not taken as refused:
+ * the gateway may have done it, so the list is read before anything is said
+ * (isUnanswered).
  */
 
 const LEAVES_SHOWN = 50;
 
 export async function fetchLeaveRequests(): Promise<LeaveRequestRow[]> {
-  const rows = await apiRequest<LeaveRequestRow[]>('/api/v1/leave-requests');
+  const rows = await withinTime((signal) => apiRequest<LeaveRequestRow[]>('/api/v1/leave-requests', { signal }));
   return rows.slice(0, LEAVES_SHOWN);
 }
 
@@ -84,18 +90,36 @@ export function requestLeave(input: LeaveRequestInput): Promise<LeaveRequestFile
     contactPhone: filled(input.contactPhone),
     contactRelation: filled(input.contactRelation),
   };
-  return apiRequest('/api/v1/leave-requests', {
-    method: 'POST',
-    body: {
-      studentId: input.studentId,
-      startDate: input.startDate,
-      endDate: input.endDate,
-      reason: input.reason.trim(),
-      ...(contact.contactName !== undefined ? { contactName: contact.contactName } : {}),
-      ...(contact.contactPhone !== undefined ? { contactPhone: contact.contactPhone } : {}),
-      ...(contact.contactRelation !== undefined ? { contactRelation: contact.contactRelation } : {}),
-    },
-  });
+  const body = {
+    studentId: input.studentId,
+    startDate: input.startDate,
+    endDate: input.endDate,
+    reason: input.reason.trim(),
+    ...(contact.contactName !== undefined ? { contactName: contact.contactName } : {}),
+    ...(contact.contactPhone !== undefined ? { contactPhone: contact.contactPhone } : {}),
+    ...(contact.contactRelation !== undefined ? { contactRelation: contact.contactRelation } : {}),
+  };
+  return withinTime((signal) => apiRequest('/api/v1/leave-requests', { method: 'POST', body, signal }));
+}
+
+/**
+ * No answer of the gateway's own: nothing at all, none in time, or a 5xx, which a server on the way may have given.
+ * What was asked for may have been done.
+ */
+export function isUnanswered(error: unknown): boolean {
+  return !(error instanceof ApiError) || error.status >= 500;
+}
+
+/** Whether the list holds a waiting request like the one that was sent: the same pupil, days and reason. */
+export function listedAsSent(rows: readonly LeaveRequestRow[], sent: LeaveRequestInput): boolean {
+  return rows.some(
+    (row) =>
+      row.status === 'PENDING' &&
+      row.studentId === sent.studentId &&
+      row.startDate.slice(0, 10) === sent.startDate &&
+      row.endDate.slice(0, 10) === sent.endDate &&
+      row.reason === sent.reason.trim(),
+  );
 }
 
 /** What a school that has chosen nothing has: no consent, no minimum, no contact. */
@@ -158,7 +182,7 @@ export function answerLeaveConsent(id: string, consent: boolean): Promise<LeaveC
 
 /** POST /api/v1/leave-requests/:id/withdraw: the filer's own request, taken back before it is decided. */
 export function withdrawLeaveRequest(id: string): Promise<{ readonly id: string; readonly status: 'WITHDRAWN' }> {
-  return apiRequest(`/api/v1/leave-requests/${encodeURIComponent(id)}/withdraw`, { method: 'POST' });
+  return withinTime((signal) => apiRequest(`/api/v1/leave-requests/${encodeURIComponent(id)}/withdraw`, { method: 'POST', signal }));
 }
 
 /**

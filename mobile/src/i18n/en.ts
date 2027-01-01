@@ -317,6 +317,11 @@ export const en: Messages = {
     submittedConsent: 'The school asks all guardians to consent before the request is decided.',
     submittedFlagged: 'The request came later than the school’s minimum and has been flagged for whoever decides.',
     submitFailed: 'The request could not be submitted.',
+    filing: {
+      arrived: 'No answer came, but the request is in the list. It has arrived.',
+      notListed: 'No answer came, and the request is not in the list. Try again.',
+      noAnswer: 'The app got no answer. Check your connection, and whether the request is in the list, before you send it again.',
+    },
     status: { PENDING: 'Pending', APPROVED: 'Approved', REJECTED: 'Rejected', GUARDIAN_DECLINED: 'Ended', WITHDRAWN: 'Withdrawn' },
     note: 'Note: {note}',
     decidedByMentor: 'Decided by the mentor',

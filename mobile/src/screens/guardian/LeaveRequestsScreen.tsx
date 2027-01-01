@@ -161,7 +161,7 @@ export function LeaveRequestsScreen(): React.JSX.Element {
 
           <View style={wide ? styles.split : null}>
           <View style={wide ? styles.half : null}>
-            <LeaveRequestForm studentId={selectedChild} today={today} policy={policy} onFiled={load}>
+            <LeaveRequestForm studentId={selectedChild} today={today} policy={policy} reload={load}>
               {ofAgeNames.length > 0 ? (
                 <Text style={styles.headerSubtitle}>{t('leave.childrenOfAge', { names: ofAgeNames.join(', ') })}</Text>
               ) : null}

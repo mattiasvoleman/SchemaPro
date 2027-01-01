@@ -7,12 +7,14 @@ import {
   answerLeaveConsent,
   consentErrorText,
   deciderOf,
+  isUnanswered,
   omitKey,
   unansweredWithdrawText,
   withConsentAnswer,
   withdrawErrorText,
   withdrawLeaveRequest,
 } from '../../services/leaveRequests';
+import { withinTime } from '../../services/answerLimit';
 import { useI18n } from '../../context/LocaleContext';
 import type { LeaveRequestRow, LeaveRequestStatus } from '../../types';
 import { LeaveNote } from './LeaveNote';
@@ -145,12 +147,13 @@ export function LeaveRequestList({
       } catch (failure) {
         console.warn(`[Leave] Withdrawal failed: ${failure instanceof Error ? failure.name : 'unknown'}`);
         serverError = failure instanceof ApiError && failure.status >= 500;
-        said = failure instanceof ApiError && !serverError ? withdrawErrorText(failure, t) : null;
+        said = isUnanswered(failure) ? null : withdrawErrorText(failure, t);
       }
       // An alert is heard on both platforms, and is still there when the row is not.
       if (said !== null) Alert.alert(t('leave.alertTitle'), said);
       // Read again whichever way it went: a refusal says the row is stale.
-      const rows = await reload().catch(() => undefined);
+      // Within a time limit: the button is not busy for ever because the list never came.
+      const rows = await withinTime(() => reload()).catch(() => undefined);
       // No answer is no refusal: the gateway may have taken it back before the answer was lost, so the list says which.
       if (said === null) {
         const status = rows?.find((row) => row.id === leave.id)?.status;

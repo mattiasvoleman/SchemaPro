@@ -321,6 +321,11 @@ export const sv = {
     submittedConsent: 'Skolan ber alla vårdnadshavare samtycka innan ansökan går till beslut.',
     submittedFlagged: 'Ansökan kom senare än skolans minimum och har flaggats för den som beslutar.',
     submitFailed: 'Ansökan gick inte att skicka.',
+    filing: {
+      arrived: 'Inget svar kom, men ansökan finns i listan. Den har kommit fram.',
+      notListed: 'Inget svar kom, och ansökan finns inte i listan. Försök igen.',
+      noAnswer: 'Appen fick inget svar. Kontrollera anslutningen och se om ansökan finns i listan innan du skickar igen.',
+    },
     status: { PENDING: 'Väntar', APPROVED: 'Beviljad', REJECTED: 'Avslagen', GUARDIAN_DECLINED: 'Avslutad', WITHDRAWN: 'Tillbakadragen' },
     note: 'Kommentar: {note}',
     decidedByMentor: 'Beslutad av mentor',
