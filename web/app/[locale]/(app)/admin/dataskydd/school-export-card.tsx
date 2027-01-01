@@ -200,6 +200,7 @@ function SubjectAccess() {
         </Button>
       </div>
       <p className="text-xs text-muted-foreground">{t("extract.recorded")}</p>
+      {answer?.plannedLastDay ? <Notice tone="warning">{t("extract.plannedLastDay")}</Notice> : null}
       {answer?.subjectIsMarked ? <Notice tone="warning">{t("extract.subjectMarked")}</Notice> : null}
       {answer && answer.relatedHeldOut > 0 ? <Notice tone="neutral">{t("extract.relatedHeldOut", { count: answer.relatedHeldOut })}</Notice> : null}
       {answer && !answer.subjectIsMarked ? <p className="text-sm">{t("extract.done", { count: answer.relatedIncluded })}</p> : null}

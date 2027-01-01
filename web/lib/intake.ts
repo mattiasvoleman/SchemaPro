@@ -19,6 +19,13 @@ export interface IntakeGap {
   more: number;
 }
 
+/** The gaps about single pupils: the gateway answers how many, and who they are only when asked (GET /api/v1/intake/pupils). */
+export const PUPIL_GAPS: ReadonlySet<string> = new Set(["PUPILS_WITHOUT_HALF", "PUPILS_OUTSIDE_PARALLEL_GROUPS"]);
+
+export interface IntakeGapPupils {
+  pupils: { id: string; name: string; className: string }[];
+}
+
 export interface IntakeArea {
   area: string;
   found: Record<string, number>;
@@ -92,10 +99,13 @@ const OWNER_OF_GAP: Readonly<Record<string, GapOwner>> = {
   EMPTY_CLASSES: OWNER.groups,
   CLASSES_WITHOUT_POSTS: OWNER.requirements,
   TEACHING_GROUPS_WITHOUT_MEMBERS: OWNER.groups,
+  PUPILS_WITHOUT_HALF: OWNER.groups,
+  PUPILS_OUTSIDE_PARALLEL_GROUPS: OWNER.groups,
   NO_TEACHERS: OWNER.people,
   NO_STUDENTS: OWNER.people,
   STUDENTS_WITHOUT_CLASS: OWNER.people,
   PUPILS_WITHOUT_PLACE: OWNER.years,
+  PLANNED_CHANGES_REFUSED: OWNER.people,
   TIMPLAN_MISSING: OWNER.timplan,
   TIMPLAN_NOT_DECIDED: OWNER.timplan,
   NO_REQUIREMENTS: OWNER.requirements,

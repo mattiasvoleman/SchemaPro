@@ -139,6 +139,17 @@ const { saveEmployment, createPerson, updatePerson, unlinkGuardian, inviteOne, i
     apiGet: vi.fn(),
   }));
 
+// The row's way to the pupil's page, and the header's link to a new one: there is no app router here.
+const { routerPush } = vi.hoisted(() => ({ routerPush: vi.fn() }));
+vi.mock("@/i18n/navigation", () => ({
+  useRouter: () => ({ push: routerPush }),
+  Link: ({ href, children, ...rest }: { href: string; children: React.ReactNode }) => (
+    <a href={href} {...rest}>
+      {children}
+    </a>
+  ),
+}));
+
 // The gateway, for the one read the page's files make themselves: the marks of
 // a protected identity (lib/protected-people.ts, loaded at the click).
 vi.mock("@/lib/api", async (importOriginal) => {
@@ -189,8 +200,8 @@ vi.mock("@/lib/queries", () => ({
   useGroupMemberships: () => ({ data: memberships }),
   useAcademicYears: () => ({
     data: [
-      { id: "year-1", name: "2026/2027", isActive: true, startDate: "2026-08-17", predecessorId: null },
-      { id: "year-2", name: "2027/2028", isActive: false, startDate: "2027-08-16", predecessorId: "year-1" },
+      { id: "year-1", name: "2026/2027", isActive: true, startDate: "2026-08-17", endDate: "2099-06-11", predecessorId: null },
+      { id: "year-2", name: "2027/2028", isActive: false, startDate: "2027-08-16", endDate: "2099-06-10", predecessorId: "year-1" },
     ],
   }),
   useRequirements: () => ({ data: requirements }),
@@ -265,6 +276,17 @@ vi.mock("@/lib/staffing-queries", () => ({
 // (components/people/protected-identity.test.tsx): it reads through react-query.
 vi.mock("@/components/people/protected-identity", () => ({
   ProtectedIdentity: ({ userId }: { userId: string }) => <p data-testid="protected-identity">{userId}</p>,
+}));
+
+// Kommande ändringar (E3a) has a test of its own (components/people/pupil-changes.test.tsx); here the planning write alone.
+const planChange = vi.hoisted(() => vi.fn());
+const waitingChanges = vi.hoisted(() => ({ rows: [] as unknown[], isError: false }));
+vi.mock("@/components/people/pupil-changes", () => ({
+  PupilChanges: ({ studentId }: { studentId: string }) => <p data-testid="pupil-changes">{studentId}</p>,
+}));
+vi.mock("@/lib/pupil-change-queries", () => ({
+  usePupilChanges: () => ({ data: waitingChanges.isError ? undefined : waitingChanges.rows, isError: waitingChanges.isError }),
+  usePupilChangeWrites: () => ({ plan: { mutateAsync: planChange, isPending: false } }),
 }));
 
 vi.mock("./students-bulk-dialogs", () => ({
@@ -437,6 +459,26 @@ describe("People page", () => {
     await user.click(screen.getByRole("button", { name: "instead-pupil" }));
     await user.click(within(await screen.findByRole("dialog", { name: "pupil-end" })).getByRole("button", { name: "write-pupil" }));
     expect(updatePerson).toHaveBeenCalledWith({ id: "st-1", isActive: false });
+  });
+
+  it("opens an active pupil's own page from the row's menu, and a new pupil's from the header", async () => {
+    const user = userEvent.setup();
+    render(<PeoplePage />);
+    expect(screen.getByRole("link", { name: "newPupil" })).toHaveAttribute("href", "/admin/people/pupil");
+    const row = screen.getAllByRole("row").find((candidate) => candidate.textContent?.includes("alma@skolan.se"))!;
+    await user.click(within(row).getByRole("button", { name: "moreActionsFor(Alma Berg)" }));
+    await user.click(await screen.findByRole("menuitem", { name: "pupilPageFor(Alma Berg)" }));
+    expect(routerPush).toHaveBeenCalledWith("/admin/people/pupil?id=st-1");
+    const teacher = screen.getAllByRole("row").find((candidate) => candidate.textContent?.includes("karin@skolan.se"))!;
+    expect(within(teacher).queryByRole("button", { name: /pupilPage/ })).not.toBeInTheDocument();
+  });
+
+  it("offers no new pupil to somebody who does not add people, and still the pupil's page", () => {
+    state.myProfile = "SCHEMALAGGARE";
+    render(<PeoplePage />);
+    expect(screen.queryByRole("link", { name: "newPupil" })).not.toBeInTheDocument();
+    const row = screen.getAllByRole("row").find((candidate) => candidate.textContent?.includes("alma@skolan.se"))!;
+    expect(within(row).getByRole("button", { name: "pupilPageFor(Alma Berg)" })).toBeInTheDocument();
   });
 
   it("offers Börja igen, on the row, for a pupil who has left", async () => {
@@ -804,6 +846,112 @@ describe("People page", () => {
       }
     });
 
+    it("plans a change of class from a day, and leaves the class as it is until then (E3a)", async () => {
+      const user = userEvent.setup();
+      planChange.mockResolvedValue([]);
+      render(<PeoplePage />);
+
+      await user.click(editButton("Alma Berg"));
+      // Nothing is asked about a day until another class is chosen, and then Direkt is chosen.
+      expect(screen.queryByRole("radio", { name: "onDate" })).toBeNull();
+      await user.click(screen.getAllByRole("combobox")[1]!);
+      await user.click(screen.getByRole("option", { name: "7B" }));
+      expect(screen.getByRole("radio", { name: "now" })).toBeChecked();
+      expect(screen.queryByRole("textbox", { name: /^classFrom/ })).toBeNull();
+      await user.click(screen.getByRole("radio", { name: "onDate" }));
+      // With a day asked for nothing is saved without one.
+      expect(screen.getByRole("button", { name: "saveAndPlan" })).toBeDisabled();
+      expect(screen.getByText("dayMissing")).toBeInTheDocument();
+      await user.type(screen.getByRole("textbox", { name: /^classFrom/ }), "2099-03-15");
+      await user.click(screen.getByRole("button", { name: "saveAndPlan" }));
+
+      expect(planChange).toHaveBeenCalledWith({ studentId: "st-1", kind: "MOVE", date: "2099-03-15", studentGroupId: "g-7b" });
+      // Only what was changed is sent, and the class waits for its day: none is sent.
+      expect(updatePerson).toHaveBeenLastCalledWith({ id: "st-1" });
+    });
+
+    it("changes the class now when no day is given, and saves nothing when the plan is refused (E3a)", async () => {
+      const user = userEvent.setup();
+      render(<PeoplePage />);
+
+      await user.click(editButton("Alma Berg"));
+      await user.click(screen.getAllByRole("combobox")[1]!);
+      await user.click(screen.getByRole("option", { name: "7B" }));
+      await user.click(screen.getByRole("button", { name: "save" }));
+      expect(planChange).not.toHaveBeenCalled();
+      expect(updatePerson).toHaveBeenLastCalledWith(expect.objectContaining({ id: "st-1", studentGroupId: "g-7b" }));
+
+      updatePerson.mockClear();
+      planChange.mockRejectedValueOnce(new Error("refused"));
+      await user.click(editButton("Alma Berg"));
+      await user.click(screen.getAllByRole("combobox")[1]!);
+      await user.click(screen.getByRole("option", { name: "7B" }));
+      await user.click(screen.getByRole("radio", { name: "onDate" }));
+      await user.type(screen.getByRole("textbox", { name: /^classFrom/ }), "2099-03-15");
+      await user.click(screen.getByRole("button", { name: "saveAndPlan" }));
+      expect(planChange).toHaveBeenCalledTimes(1);
+      expect(updatePerson).not.toHaveBeenCalled();
+    });
+
+    it("says which waiting class change the save takes away, and that the last day stays (E3a)", async () => {
+      const user = userEvent.setup();
+      waitingChanges.rows = [
+        { id: "c-1", kind: "MOVE", date: "2099-03-15", studentGroup: { id: "g-7b", name: "7B" }, refusedCode: null },
+        { id: "c-2", kind: "END", date: "2099-06-09", studentGroup: null, refusedCode: null },
+      ];
+      try {
+        render(<PeoplePage />);
+        await user.click(editButton("Alma Berg"));
+        expect(screen.queryByText(/^willRemove/)).toBeNull();
+
+        await user.click(screen.getAllByRole("combobox")[1]!);
+        await user.click(screen.getByRole("option", { name: "7B" }));
+
+        expect(screen.getByText(/^willRemoveMove\(7B\|/)).toBeInTheDocument();
+        expect(screen.queryByText(/^willRemoveEnd/)).toBeNull();
+
+        // A new day takes the waiting class change's place, and leaves the last day too.
+        await user.click(screen.getByRole("radio", { name: "onDate" }));
+        expect(screen.getByText(/^willRemoveMove\(7B\|/)).toBeInTheDocument();
+        expect(screen.queryByText(/^willRemoveEnd/)).toBeNull();
+      } finally {
+        waitingChanges.rows = [];
+      }
+    });
+
+    it("says so when what waits could not be read, once the class is another (E3a)", async () => {
+      const user = userEvent.setup();
+      waitingChanges.isError = true;
+      try {
+        render(<PeoplePage />);
+        await user.click(editButton("Alma Berg"));
+        expect(screen.queryByText("willRemoveUnknown")).toBeNull();
+
+        await user.click(screen.getAllByRole("combobox")[1]!);
+        await user.click(screen.getByRole("option", { name: "7B" }));
+        expect(screen.getByText("willRemoveUnknown")).toBeInTheDocument();
+      } finally {
+        waitingChanges.isError = false;
+      }
+    });
+
+    it("changes the class now when Direkt is chosen again after a day was given (E3a)", async () => {
+      const user = userEvent.setup();
+      planChange.mockClear();
+      render(<PeoplePage />);
+
+      await user.click(editButton("Alma Berg"));
+      await user.click(screen.getAllByRole("combobox")[1]!);
+      await user.click(screen.getByRole("option", { name: "7B" }));
+      await user.click(screen.getByRole("radio", { name: "onDate" }));
+      await user.type(screen.getByRole("textbox", { name: /^classFrom/ }), "2099-03-15");
+      await user.click(screen.getByRole("radio", { name: "now" }));
+      await user.click(screen.getByRole("button", { name: "save" }));
+
+      expect(planChange).not.toHaveBeenCalled();
+      expect(updatePerson).toHaveBeenLastCalledWith(expect.objectContaining({ id: "st-1", studentGroupId: "g-7b" }));
+    });
+
     it("takes a stored day away, and sends null", async () => {
       const user = userEvent.setup();
       const alma = people[0]!;
@@ -829,6 +977,17 @@ describe("People page", () => {
       await user.click(screen.getByRole("button", { name: "cancel" }));
       await user.click(screen.getByRole("button", { name: "addPerson" }));
       expect(screen.queryByRole("textbox", { name: /^adultFrom/ })).toBeNull();
+    });
+
+    it("is saved with the changed fields alone, so that nothing else somebody wrote since is undone", async () => {
+      const user = userEvent.setup();
+      render(<PeoplePage />);
+
+      await user.click(editButton("Alma Berg")); // in 7A
+      await user.type(screen.getByLabelText(/^phone/), "070");
+      await user.click(screen.getByRole("button", { name: "save" }));
+
+      expect(updatePerson).toHaveBeenCalledWith({ id: "st-1", phone: "070" });
     });
 
     it("is given an address by editing, which is saved as the address and nothing else, and can invite at once", async () => {
@@ -1769,10 +1928,7 @@ describe("People page", () => {
       expect(screen.getByRole("switch", { name: "hrReadLabel" })).toBeChecked();
       // A name change leaves the profile as it is stored.
       await user.click(screen.getByRole("button", { name: "save" }));
-      const unchanged = updatePerson.mock.calls[0]![0] as Record<string, unknown>;
-      expect(unchanged).toMatchObject({ id: "a-1", role: "SCHOOL_ADMIN" });
-      expect(unchanged).not.toHaveProperty("adminProfile");
-      expect(unchanged).not.toHaveProperty("hrRead");
+      expect(updatePerson.mock.calls[0]![0]).toEqual({ id: "a-1" });
 
       await user.click(editButton("Rita Nilsson"));
       await user.click(await screen.findByRole("switch", { name: "hrReadLabel" }));
@@ -1894,9 +2050,9 @@ describe("People page", () => {
       expect(screen.queryByRole("button", { name: /^inviteAll/ })).toBeNull();
       expect(screen.queryByRole("button", { name: "button" })).toBeNull();
       // No row has an action that changes it: only the name that opens it,
-      // and on a pupil's row the guardians to read.
+      // and on a pupil's row the guardians and the pupil's page to read.
       const reading = (button: HTMLElement) =>
-        button.hasAttribute("aria-expanded") || /^guardiansTitle\(/.test(button.getAttribute("aria-label") ?? "");
+        button.hasAttribute("aria-expanded") || /^(guardiansTitle|pupilPageFor)\(/.test(button.getAttribute("aria-label") ?? "");
       for (const row of screen.getAllByRole("row").slice(1)) {
         expect(within(row).getAllByRole("button").every(reading)).toBe(true);
       }

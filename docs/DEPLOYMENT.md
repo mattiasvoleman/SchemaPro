@@ -488,6 +488,7 @@ Run it with (see `.env.example` for the full annotated list):
 | `REPORTING_RATE_BACKGROUND` | `on` (default) or `off`: the 5-minute tick of Rapporteringsgrad's nightly job. A school's night starts at 06:00 its local time, once a night, for every school with a lesson in the last 90 days (the count is not a switch; only the reminders and the weekly notice are, under `/admin/reporting-rate`). The night stores each teacher's held and reported lessons per day, tells the teachers of lessons that stood open past the school's limit (if the school turned that on) and, on Mondays, tells rektor and the full administrators the week's totals (likewise). **Off, this is the emergency brake:** nothing is counted, reminded or sent, the days already stored stay and the pages show them unchanged (they stop getting newer), and a teacher's list of open lessons, which reads the lessons live, still answers. A value that is neither `on` nor `off` is refused at start |
 | `COMING_DIGEST_BACKGROUND` | `on` (default) or `off`: the 5-minute tick of the daily summary of *Kommande* (§74). A school's run starts at 17:00 its local time, once a day, and only for a school that has turned the summary on (off until then). Off, nothing is compared or sent and each school's picture stays; the first run after it is on again tells everything that changed since the last one. A value that is neither `on` nor `off` is refused at start |
 | `ABSENCE_STATS_BACKGROUND` | `on` (default) or `off`: the 5-minute tick of Frånvarostatistik's nightly job. A school's night starts at 07:00 its local time, once a night, for every school with a lesson in the last 90 days (the count is not a switch). The night stores the sums of absence per class and month, and for the whole school, without a pupil's id, for the months of the last 62 days and up to three older months a night until the three läsår are filled in. **Off, this is the emergency brake:** no month is counted, the sums already stored stay and the pages show them unchanged; the doors that count a pupil's own months from the marks (`/admin/reports?tab=absence-stats`, `/teacher/absence-stats`) still answer. A value that is neither `on` nor `off` is refused at start |
+| `PUPIL_CHANGES_BACKGROUND` | `on` (default) or `off`: the 5-minute pass that makes the planned class changes and ends whose day has come (§87). Off, nothing is made by itself; *Gör nu* still works |
 | `ACK_BACKGROUND` | `on` (default) or `off`: the quarter-hourly pass of Kvittens' reminders (`ack-reminders` in `JobRuns`). It reminds, once, each guardian who has not confirmed themself a request whose time the school chose has come, one request at a time and each in a transaction of its own; a school with kvittens off, or with no reminder time, has nothing for it to do. `off` stops every reminder in every school; the requests, the confirmations and the notices of a new request go on. The test setup turns it off. |
 | `LEAVE_CONSENT_BACKGROUND` | `on` (default) or `off`: the quarter-hourly pass of Ledighetspolicyns påminnelser (`leave-consent` in `JobRuns`). It reminds, once, each guardian who has not answered a request for consent two days after it was filed, while the request waits and the leave is not over, and tells the mentors of a request that became clear because a custody ended; a school that asks for no consent has nothing for it to do. The pass calls `app.leave_consent_pass`, which answers nothing to any login (claims set, a person or not; the guard is the one Kvittens' three doors have). |
 | `MEAL_LETTER_BACKGROUND` | `on` (default) or `off`: the two-minute look of Måltidskollen's daily letter to the kitchen (`meal-letter` in `JobRuns`). It asks which schools have the letter on, an address and a cut-off that has passed today by no more than three hours, with a sitting today, takes each school's day once (`JobClaims`, claimed by one instance) and sends the letter through the delivery that is already there (`sendLetter`, one mail at the mail pace, so it needs `RESEND_API_KEY` like every mail). The letter is off for every school until its administrator turns it on under Drift › Måltidskollen, so `on` does nothing for a school that has not. `off` stops every letter in every school; the page, the file and the counts go on. The test setup turns it off. |
@@ -8737,10 +8738,10 @@ In the gateway `src/optimization/lay-what-fits.ts` asks it: the week as Generera
 
 ## 36. What the school's base data holds, and what is missing ("Vad kom in", P1 Pilotkit, part 2)
 
-A page, `/admin/intake` (menu: Grunddata › Vad kom in), and one route behind it, `GET /api/v1/intake`. It counts the active läsår's base data (the year, subjects, rooms and room types, frame times, rasts, the year's lov and studiedagar, the lunch, the rastvakt, classes, teaching groups, teachers and pupils, the lokal timplan, the posts, the staffing, and the four switches that reach families and staff: frånvarobevakning, kvittens, Schemavisaren and the teachers' own sjukanmälan) against what Generera and the steps after it ask for, and names each gap at one of three levels (stops Generera, gives a worse timetable, only another step reads). What the school has not laid or turned on (no lov, lunch off, no rastvakt, no room types, a switch off) is always the third level and never a recommendation: a school that does not want kvittens reads "Kvittens är av" and is right (P5, part 1). The rules are `src/intake/intake.ts`; the page gives each gap its words and the page that owns it. It writes nothing and holds no migration.
+A page, `/admin/intake` (menu: Grunddata › Vad kom in), and two routes behind it: `GET /api/v1/intake`, which counts, and `GET /api/v1/intake/pupils`, which names the pupils of one of the two gaps about single pupils when the reader asks. It counts the active läsår's base data (the year, subjects, rooms and room types, frame times, rasts, the year's lov and studiedagar, the lunch, the rastvakt, classes, teaching groups, teachers and pupils, the lokal timplan, the posts, the staffing, and the four switches that reach families and staff: frånvarobevakning, kvittens, Schemavisaren and the teachers' own sjukanmälan) against what Generera and the steps after it ask for, and names each gap at one of three levels (stops Generera, gives a worse timetable, only another step reads). What the school has not laid or turned on (no lov, lunch off, no rastvakt, no room types, a switch off) is always the third level and never a recommendation: a school that does not want kvittens reads "Kvittens är av" and is right (P5, part 1). The rules are `src/intake/intake.ts`; the page gives each gap its words and the page that owns it. The page changes nothing, and the section holds no migration.
 
-- **Deploy order.** Either. The route is new and nothing calls it but the page; a web that is ahead of the API shows "Det som kom in kunde inte hämtas" (a 404 is a failed read, never "nothing is missing"), and an API that is ahead is a route nobody calls. Nothing to run in production and nothing to roll back but the two deployments.
-- **What it reads.** Counts, and the names of classes, subjects and årskurser, as the person asking, under row security: every administrator profile, the läsare and the huvudman's reader included (`huvudman-gets` holds the shape). It selects no person's name, no e-mail address, no percentage of a post and no signature; a post is a row that exists. A teacher, a pupil and a guardian have no route.
+- **Deploy order.** Either. Nothing calls the routes but the page; a web that is ahead of the API shows "Det som kom in kunde inte hämtas" (a 404 is a failed read, never "nothing is missing"), and an API that is ahead is a route nobody calls. Nothing to run in production and nothing to roll back but the two deployments.
+- **What it reads.** As the person asking, under row security: every administrator profile, the läsare and the huvudman's reader included (`huvudman-gets` holds the shape). `GET /api/v1/intake` answers counts and the names of classes, subjects and årskurser: no person's name and no id of one, no e-mail address, no percentage of a post and no signature; a post is a row that exists. `GET /api/v1/intake/pupils?gap=PUPILS_WITHOUT_HALF|PUPILS_OUTSIDE_PARALLEL_GROUPS` answers every pupil of that gap with name and class, and writes that read in the läslogg for the pupils it names. A teacher, a pupil and a guardian have no route.
 - **The active year, or the one that follows it.** Without a parameter the route counts the active year; `?academicYearId=` takes the following year and no other (any other id is a 404). The following year's pupils and classes are read as its activation would leave them (`src/intake/prepared-year.ts`, over the förberäknade klasslistor), and a pupil already placed there is in none of the active year's pupil counts. `src/year-rollover/roster-readers.inventory.spec.ts` classifies `intake.service.ts` CURRENT on purpose, and `src/staffing/employment-readers.inventory.spec.ts` POST (the existence of a row, never a figure).
 - **What the page never says.** That a week can be laid, or that the school is ready. A page with no gap is the absence of the gaps counted, and the first thing it says under a clean count is to run Kontrollera veckan (5.2 of the manual).
 - **The proofs.** `src/intake/intake.spec.ts` (the rules), `src/intake/intake.service.spec.ts` and `test/intake.e2e-spec.ts` (what is read, the gates and the shape, with the database faked), and `scripts/test/probe-intake.ts`, which CI's Database job runs after the schedule exchange probe: its own schools, each count against the rows it made, another school's and an inactive year's rows never counted, a TIOARIG läsår held against the frames in NIOARIG. Run it by hand against a scratch database:
@@ -10385,7 +10386,6 @@ SELECT 'LeaveRequests', count(*) FROM "LeaveRequests" WHERE "requestedById" IS N
 
 Section 700 of `scripts/test/rls-policies.sql` and 700o of `rls-owner-checks.sql`, and section 334 of the latter for the two keys. On a real database through the services: `(lx)` in `scripts/test/probe-leave.ts`, run by the adapter probe, and `(k-x)` in `scripts/test/probe-school-export.ts`. `src/common/removal-inventory.spec.ts` holds the inventory of keys to the schema.
 
-
 ## 80. The school's telephone and e-mail
 
 Migration `20270501090000_skolans_telefon_och_epost`.
@@ -10495,6 +10495,32 @@ The migration stays. Revert the code of the merge, not the migration or section 
 
 ### 83.4 Tests
 
+`src/attendance/student-attendance.service.spec.ts`, `test/student-attendance.e2e-spec.ts`, `web/app/[locale]/(app)/student/attendance/page.test.tsx` and `web/lib/own-attendance.contract.test.ts`. On a real database: section 690 of `scripts/test/rls-policies.sql`, and `scripts/test/probe-elevens-narvaro.ts` (en4, en5), run by the adapter probe.
+
+## 84. The decision on a leave request reaches a guardian only while they are one
+
+Migration `20270506090000_ledighetsbeskedet_gar_bara_till_den_som_an_ar_vardnadshavare`.
+
+### 84.1 The rule
+
+Notice, e-mail and push of a decision go to whoever applied, while they are the pupil's guardian (a row in `GuardianStudents`).
+
+- For a pupil of age they go to the pupil instead, unless an administrator registered the request.
+- A pupil is told the decision on their own request, and an administrator on one they registered.
+- Nobody whose account is deactivated is told.
+- Anybody else is told nothing, and then nobody is: `app.leave_decision_recipient` answers NULL. The school's list says so before the decision, and the answer to the decision says so (`decisionNoticeReachesNobody`). `decisionNoticePupilOfAge` (`app.leave_untold_pupil_of_age`, which answers only where nobody is told) says whether the school tells the pupil or the home.
+- A mail or push of the decision that still waits in the queue for a guardian whose link to the pupil is gone is not sent (`app.outbound_hidden_leave_notices`).
+
+The notice that a guardian declined consent follows the same rules (`app.leave_consent_answer`, and the queue's).
+
+### 84.2 Order and rollback
+
+The migration creates two functions and replaces three. It takes no table lock and writes no row: apply it before merging, and merge directly after. The rule takes effect when the migration is run. Rollback: revert the merge and leave the migration.
+
+### 84.3 Tests
+
+Section 740 of `scripts/test/rls-policies.sql`, `src/family/leave.service.spec.ts`, and the page tests of `/admin/leave` and `/teacher/ledighet`.
+
 `src/attendance/student-attendance.service.spec.ts`, `test/student-attendance.e2e-spec.ts`, `web/app/[locale]/(app)/student/attendance/page.test.tsx` and `web/lib/own-attendance.contract.test.ts`; in the app `mobile/src/services/ownAttendance.test.ts` and `mobile/src/screens/student/StudentAttendanceScreen.test.tsx`. On a real database: section 690 of `scripts/test/rls-policies.sql`, and `scripts/test/probe-elevens-narvaro.ts` (en4, en5), run by the adapter probe.
 
 ## 86. Next year's intake is placed before the shift
@@ -10505,3 +10531,47 @@ A pupil's home class may be in the active läsår or in the one that follows it 
 - **SS12000 out.** v1 (`/api/v1/integration/persons`) gives an `enrolments` row only for a class of the active läsår. v2.0 gives a pupil placed next year an `Enrolment` dated from that läsår's first day when they are placed, and lists them in the class's `groupMemberships` from the activation, which is when the classes of that year are first given out. The activation gives the pupils placed in it a new `Person` version, in one statement; a läsår that stops being given out does the same for its pupils. A school with no active läsår gives a läsår out from its first day instead, and that day writes no version.
 - **SS12000 in.** Push and sync leave a pupil placed in a later läsår where they are until the activation; the sync's diff says `MEMBERSHIP_PLACED_NEXT_YEAR`. Such a pupil whom a FULL run does not find, and a guardian of theirs whom no pupil of today names, are proposed deselected and never automatically (`ABSENT_BUT_PLACED_NEXT_YEAR`).
 - **Who counts them.** Until the first day of the läsår they are placed in, they are not on a crisis roll call, not in Direkt's reach, not in the pupil figure of Översikt and not in the active year's figures of *Vad kom in*; `students.csv` of the school export names no class for them. Lists of the whole school (Personer, search, the pupil picker of kvittens, the crisis search) write such a class with its läsår, "7A (2027/28)".
+
+## 87. A class change and a last day have a date
+
+Migration `20270508090000_ett_klassbyte_och_ett_avslut_har_ett_datum`.
+
+### 87.1 The rule
+
+The school plans a change of a pupil's class, or a pupil's last day at school, for a day. The change is made on that day, by the same rules as a change made by hand: class lists, attendance, the schedule and the SS12000 output follow from the pupil's row when it is made, and no sooner.
+
+- **Who.** Every administrator reads the plans; those who may write people (*Personal*) make, change and remove them. A pupil and a guardian have no access to them. The database has a function that gives them a waiting start or class change and never a last day.
+- **The day.** A start or a class change: the first day in the class. A last day: the pupil is ended the day after. A day that has passed is refused (a last day may be yesterday), and the last day is not before the day of the class change that waits with it. A pupil may have one class change and one last day waiting.
+- **The history** is dated with the planned day, also when the change is made later than that. A last day dates it only where the pupil's open class segment began before the day after it; otherwise the day the ending is made applies. *Gör nu* moves the day to today (a last day: to yesterday, and the pupil is ended now). A job that runs late dates the class history with the planned day; the record of the inactive period and the revoking of the calendar feeds are dated when it runs.
+- **Whose and what.** The database holds that a plan is written in the writer's own name, about a pupil of the school; that the pupil, the sort and who planned it do not change; that only the database says it is done; and that a row that waits after a write has a day that has not passed (a last day: yesterday at the earliest).
+- **A change by hand** before the day: a class change removes the waiting start or class change and keeps the last day; *Avsluta* removes everything waiting. The SS12000 push and sync remove a plan only when they themselves change a class or a status.
+- **A no from a rule** (the class is gone, the läsår is not the active one) is kept on the row with its reason and not tried again; a person chooses *Gör nu* or *Ta bort*. That the person who planned has lost the right since is no reason to refuse.
+- No notice is sent about a planned change. The plan says who made it (`createdById`); the register is not written as its source.
+
+### 87.2 The job
+
+The job `pupil-changes` runs every five minutes and makes the changes whose day has come in the school's time zone, one pupil per transaction. It writes as the SS12000 sync's identity (`app.sync_school_id`), which may change a pupil's class and deactivate a pupil; no right is added to it on `Users`, `StudentGroups`, `AcademicYears` or `Notifications`. A technical failure is tried again at the next pass. The log carries counts, no ids and no names.
+
+`PUPIL_CHANGES_BACKGROUND=off` stops the job. Nothing is then made by itself; *Gör nu* works.
+
+### 87.3 The next sync
+
+A change the job has made is a change made in the school to the SS12000 sync: where the register still names the old class the run says `LOCAL_EDIT_SINCE_LAST_SYNC` and does not apply it by itself, and a pupil who was ended and is still in the register is `PERSON_DEACTIVATED_LOCALLY`.
+
+### 87.4 Order
+
+Apply the migration before merging. It takes `SHARE ROW EXCLUSIVE` on `Schools`, `Users` and `StudentGroups`, all three at once or not at all, and gives up after 30 s with nothing changed (then run `prisma migrate resolve --rolled-back 20270508090000_ett_klassbyte_och_ett_avslut_har_ett_datum` and deploy again). It adds the table, four functions and two triggers and replaces the function of the class history, which does what it did where nothing is planned. The API before it works beside it. API and web in either order after that: a web that is ahead of the API says under *Kommande ändringar* that the list could not be loaded.
+
+### 87.5 Rollback
+
+The migration stays. Revert the code of the merge: the job and the routes go with it, and rows left waiting are not made by anything. Then remove them, as the database's owner:
+
+```sql
+DELETE FROM "PupilChanges" WHERE "doneAt" IS NULL;
+```
+
+The class history's trigger still reads a waiting plan's day, so a later change by hand of the same pupil would otherwise be dated by a plan nothing will make.
+
+### 87.6 Tests
+
+`src/pupil-changes/*.spec.ts` and `web/components/people/pupil-changes.test.tsx`. On a real database: section 760 of `scripts/test/rls-policies.sql`, and `scripts/test/probe-ss12000-sync.ts` (ss-l), run by the adapter probe.

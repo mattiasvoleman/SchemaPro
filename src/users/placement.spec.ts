@@ -96,6 +96,8 @@ describe('the läsår rule at the doors of UsersService', () => {
     tx.user.update.mockImplementation(async ({ data }: { data: object }) => ({ id: P1, role: 'STUDENT', ...data }));
     tx.user.updateMany.mockImplementation(async ({ where }: { where: { id: { in: string[] } } }) => ({ count: where.id.in.length }));
     tx.user.createManyAndReturn.mockImplementation(async ({ data }: { data: { id: string }[] }) => data.map((row) => ({ id: row.id })));
+    // No planned changes: a dry run of a mass move asks for them.
+    tx.pupilChange!.findMany!.mockResolvedValue([]);
   });
 
   /** The row update() and bulkUpdateStudents() read under their lock. */

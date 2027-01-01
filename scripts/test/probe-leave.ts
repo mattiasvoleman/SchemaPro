@@ -464,7 +464,7 @@ export async function leaveChecks(owner: Client, api: PrismaService, marker: str
   await check('(lw) the list’s question of whom a decision reaches: a waiting request has somebody, for rektor and for a mentor, and an id that is no request has nobody', async () => {
     const none = randomUUID();
     for (const who of [admin, annaUser]) {
-      assert.deepEqual(await api.withRls(who, (tx) => requestsNobodyIsToldOf(tx, [shortId, none])), [none]);
+      assert.deepEqual([...(await api.withRls(who, (tx) => requestsNobodyIsToldOf(tx, [shortId, none])))], [[none, false]]);
       const [row] = (await inbox(who, 'PENDING')).filter((candidate) => candidate.id === shortId);
       assert.equal(row?.decisionNoticeReachesNobody, false);
     }
@@ -496,7 +496,7 @@ export async function leaveChecks(owner: Client, api: PrismaService, marker: str
     }
     release();
     const [won, lost] = await Promise.all([first, second]);
-    assert.deepEqual(won, { id: shortId, status: 'APPROVED', decidedAs: 'MENTOR', absenceDays: 3 });
+    assert.deepEqual(won, { id: shortId, status: 'APPROVED', decidedAs: 'MENTOR', absenceDays: 3, decisionNoticeReachesNobody: false, decisionNoticePupilOfAge: false });
     assert.ok(lost instanceof ConflictException, `the second decision was ${String(lost)}`);
     assert.deepEqual(await absenceDays(ella), [M, addDays(M, 1), addDays(M, 2)]);
     const seen = await api.withRls(guardian, (tx) => tx.leaveRequest.findMany({ where: { id: shortId }, select: { status: true, decidedAs: true } }));
@@ -556,6 +556,8 @@ export async function leaveChecks(owner: Client, api: PrismaService, marker: str
       status: 'REJECTED',
       decidedAs: 'ADMIN',
       absenceDays: 0,
+      decisionNoticeReachesNobody: false,
+      decisionNoticePupilOfAge: false,
     });
 
     const passed = await file(addDays(M, 35), addDays(M, 35), 'Probe: till rektor');

@@ -838,20 +838,18 @@ export async function rastvaktReadingChecks(owner: Client, api: PrismaService, m
       assert.deepEqual(await pending, { removed: [], kept: [{ id: shift!.id, reason: 'HAS_COVER' }] });
     });
 
-    await rule('(rv-w) an uppdrag a term: 20 minutes in the autumn and 100 in the spring give one autumn pass and one every spring day, through the proposal, the batch and Ångra', async () => {
+    await rule('(rv-w) an uppdrag a term: 20 minutes in the autumn and 100 in the spring give Monday one pass all year and the other days a spring pass, through the proposal, the batch and Ångra', async () => {
       const [autumnEnd, springStart] = [ahead('2030-12-20'), ahead('2030-12-21')];
       await duty('RASTVAKT', 20, { from: first, to: autumnEnd });
       await duty('RASTVAKT', 100, { from: springStart, to: last });
       const answer = await asked();
-      // Each weekday's rast is two parts: the autumn's up to the last week before the change, the spring's from the week after.
+      // Each weekday's rast is two parts: the autumn's up to the last week before the change, the spring's from the week after. Monday's two are the same teacher's
+      // and said as one pass, with the least left of the two.
       assert.deepEqual(
-        answer.shifts.map((row) => [row.dayOfWeek, row.to <= autumnEnd ? 'autumn' : 'spring', row.ramLeft]),
-        [[1, 'autumn', 20], [1, 'spring', 100], [2, 'spring', 80], [3, 'spring', 60], [4, 'spring', 40], [5, 'spring', 20]],
+        answer.shifts.map((row) => [row.dayOfWeek, row.from <= autumnEnd, row.to >= springStart, row.ramLeft]),
+        [[1, true, true, 20], [2, false, true, 80], [3, false, true, 60], [4, false, true, 40], [5, false, true, 20]],
       );
-      assert.deepEqual(
-        answer.shifts.slice(0, 2).map((row) => [row.validFrom, row.validTo]),
-        [[null, ahead('2030-12-16')], [ahead('2030-12-23'), null]],
-      );
+      assert.deepEqual([answer.shifts[0]!.validFrom, answer.shifts[0]!.validTo], [null, null]);
       assert.deepEqual(
         answer.unfilled.map((row) => [row.dayOfWeek, row.to, row.reasons]),
         [2, 3, 4, 5].map((day) => [day, ahead(`2030-12-${15 + day}`), { RAM: 1 }]),
@@ -866,7 +864,7 @@ export async function rastvaktReadingChecks(owner: Client, api: PrismaService, m
       );
       assert.equal(await passes(), 0);
       const created = await made();
-      assert.equal(await passes(), 6);
+      assert.equal(await passes(), 5);
       // Read again with the passes written: the same parts are short, and nobody has time for them.
       const after = await asked();
       assert.deepEqual(
@@ -874,7 +872,7 @@ export async function rastvaktReadingChecks(owner: Client, api: PrismaService, m
         ['UPPDRAG', [], [2, 3, 4, 5].map((day) => [day, { RAM: 1 }])],
       );
       const undone = await proposals.undoBatch({ shifts: created }, asAdmin);
-      assert.deepEqual([undone.removed.length, undone.kept, await passes()], [6, [], 0]);
+      assert.deepEqual([undone.removed.length, undone.kept, await passes()], [5, [], 0]);
       assert.deepEqual(await rowsOf(), rows);
     });
   } finally {
