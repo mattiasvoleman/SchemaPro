@@ -1275,6 +1275,8 @@ describe('a consent that got no answer', () => {
     expect(fetchLeaveRequests).toHaveBeenCalledTimes(2);
     expect(hasText(tree!, shown)).toBe(true);
     expect(hasText(tree!, sv('leave.consent.errorOffline'))).toBe(false);
+    // Said aloud, and written nowhere: the row itself shows it.
+    expect(hasText(tree!, said)).toBe(false);
     expect(AccessibilityInfo.announceForAccessibility).toHaveBeenLastCalledWith(said);
   });
 
