@@ -22,7 +22,7 @@
     - paragraph: Dagen läxan ska vara klar. Med ett datum står den också under Kommande.
     - button "Spara ämne och läxa" [disabled]
     - text: Skrivet av Anna Lind, <datum> 10:00
-    - paragraph: Eleverna och vårdnadshavarna kan inte svara här, och ingen får någon notis om det du skriver. Frågor och meddelanden går via skolans lärplattform.
+    - paragraph: Eleverna och vårdnadshavarna kan inte svara här, och får ingen notis om vad du skriver. Har skolan slagit på den dagliga sammanfattningen kan den säga att något i Kommande har ändrats, till exempel när en läxa får ett datum. Frågor och meddelanden går via skolans lärplattform.
   - region "Notis till vikarien":
     - heading "Notis till vikarien" [level=2]
     - text: Bara lektionens lärare och den som vikarierar läser notisen. Skolans administratörer ser på vikarietavlan att det finns en. Eleverna och vårdnadshavarna ser den aldrig. Notis (valfritt)

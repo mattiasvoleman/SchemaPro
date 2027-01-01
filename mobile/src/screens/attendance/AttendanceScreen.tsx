@@ -8,6 +8,7 @@ import {
   View,
   useWindowDimensions,
 } from 'react-native';
+import { useRouter } from 'expo-router';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { TAB_SCREEN_EDGES } from '../tabScreenEdges';
 import { FlashList } from '@shopify/flash-list';
@@ -212,6 +213,7 @@ function StudentRow({ item, onStatusChange, large }: StudentRowProps): React.JSX
  */
 export function AttendanceScreen(): React.JSX.Element {
   const { activeLesson, activeLessonFromCache, syncState, triggerManualSync } = useSync();
+  const router = useRouter();
   const { authState } = useAuth();
   const { t } = useI18n();
   const { colors } = useAppTheme();
@@ -349,6 +351,13 @@ export function AttendanceScreen(): React.JSX.Element {
         <Text style={styles.headerProgress}>
           {t('attendance.recorded', { done: attendanceMap.size, total: students.length })}
         </Text>
+        <TouchableOpacity
+          accessibilityRole="button"
+          style={styles.logButton}
+          onPress={() => router.push({ pathname: '/(app)/lesson-log', params: { id: activeLesson.id } })}
+        >
+          <Text style={styles.logButtonText}>{t('lessonLog.title')}</Text>
+        </TouchableOpacity>
         {activeLessonFromCache && (
           <Text style={styles.headerCached}>{t('attendance.cachedList')}</Text>
         )}
@@ -447,6 +456,17 @@ const useStyles = makeStyles((c) => ({
     fontSize: 12,
     color: c.textMuted,
   },
+  logButton: {
+    alignSelf: 'flex-start',
+    minHeight: 44,
+    justifyContent: 'center',
+    borderColor: c.primary,
+    borderWidth: 1,
+    borderRadius: 10,
+    paddingHorizontal: 14,
+    marginTop: 8,
+  },
+  logButtonText: { color: c.primary, fontWeight: '700' },
   headerCached: {
     fontSize: 12,
     color: c.warning,

@@ -10598,7 +10598,7 @@
     "logSaved": "Topic and homework saved",
     "logRemoved": "Topic and homework removed",
     "logEmpty": "No topic or homework has been written for this lesson.",
-    "notAMessage": "Pupils and guardians cannot reply here, and nobody is notified of what you write. Questions and messages go through the school’s learning platform.",
+    "notAMessage": "Pupils and guardians cannot reply here, and get no notification of what you write. If the school has turned on the daily summary, it may say that something in Coming up has changed, for example when homework gets a date. Questions and messages go through the school’s learning platform.",
     "logStale": "Someone else has changed the topic and homework since you opened the page",
     "noteStale": "Someone else has changed the note since you opened the page",
     "staleHint": "Load the latest version before you save, so that nothing is overwritten.",
