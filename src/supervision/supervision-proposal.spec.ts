@@ -1,5 +1,7 @@
 import {
   cutGap,
+  followsOn,
+  inRuns,
   proposeShifts,
   ramLeftFor,
   refusalOf,
@@ -230,6 +232,69 @@ describe('proposeShifts: who is chosen', () => {
       [at('11:40'), 'a'],
       [at('09:00'), 'b'],
     ]);
+  });
+});
+
+describe('inRuns: parts that follow on each other and say the same', () => {
+  const part = (whole: number, from: string, to: string, who = 'a') => ({ whole, from, to, who });
+  const runs = (items: ReturnType<typeof part>[]) =>
+    inRuns(
+      items,
+      (item) => item,
+      (item) => item.who,
+    ).map((run) => run.map((item) => `${item.whole}:${item.from}:${item.who}`));
+
+  it('joins them by date, and a run stands where its first item stood', () => {
+    expect(runs([part(0, '2027-01-18', '2027-01-25'), part(1, '2027-01-04', '2027-01-04', 'b'), part(0, '2027-01-04', '2027-01-11')])).toEqual([
+      ['0:2027-01-04:a', '0:2027-01-18:a'],
+      ['1:2027-01-04:b'],
+    ]);
+  });
+
+  it('joins neither another gap’s part, nor another answer, nor over a week that no part has', () => {
+    // The week after, and the same gap: the batch asks this of a row that names more than one part.
+    expect(followsOn(part(0, '2027-01-04', '2027-01-11'), part(0, '2027-01-18', '2027-01-25'))).toBe(true);
+    expect(followsOn(part(0, '2027-01-04', '2027-01-11'), part(1, '2027-01-18', '2027-01-25'))).toBe(false);
+    expect(runs([part(0, '2027-01-04', '2027-01-11'), part(1, '2027-01-18', '2027-01-25')])).toHaveLength(2);
+    expect(runs([part(0, '2027-01-04', '2027-01-11'), part(0, '2027-01-18', '2027-01-25', 'b')])).toHaveLength(2);
+    expect(runs([part(0, '2027-01-04', '2027-01-11'), part(0, '2027-01-25', '2027-02-01')])).toHaveLength(2);
+    // One answer between two alike: they do not follow on each other.
+    expect(runs([part(0, '2027-01-04', '2027-01-04'), part(0, '2027-01-11', '2027-01-11', 'b'), part(0, '2027-01-18', '2027-01-18')])).toHaveLength(3);
+  });
+
+  it('keeps the same weeks for everybody, whatever the parts', () => {
+    const week = (index: number) => new Date(Date.parse('2027-01-04T00:00:00.000Z') + index * 7 * 86400000).toISOString().slice(0, 10);
+    let seed = 7;
+    const random = (below: number) => (seed = (seed * 48271) % 2147483647) % below;
+    let joined = 0;
+    for (let round = 0; round < 500; round += 1) {
+      const items: ReturnType<typeof part>[] = [];
+      for (let whole = 0; whole < 3; whole += 1) {
+        for (let at = 0; at < 12; ) {
+          const length = 1 + random(3);
+          // Now and then a part that has no date, and is not there.
+          if (random(5) > 0) for (const who of ['a', 'b', 'c'].filter(() => random(2) === 0)) items.push(part(whole, week(at), week(at + length - 1), who));
+          at += length;
+        }
+      }
+      items.sort(() => random(3) - 1);
+      const weeksOf = (whole: number, who: string, from: string, to: string) => {
+        const list: string[] = [];
+        for (let index = 0; week(index) <= to; index += 1) if (week(index) >= from) list.push(`${whole}|${who}|${week(index)}`);
+        return list;
+      };
+      const before = items.flatMap((item) => weeksOf(item.whole, item.who, item.from, item.to)).sort();
+      const result = inRuns(
+        items,
+        (item) => item,
+        (item) => item.who,
+      );
+      const after = result.flatMap((run) => weeksOf(run[0]!.whole, run[0]!.who, run[0]!.from, run[run.length - 1]!.to)).sort();
+      expect({ round, weeks: after }).toEqual({ round, weeks: before });
+      expect(result.flat()).toHaveLength(items.length);
+      joined += items.length - result.length;
+    }
+    expect(joined).toBeGreaterThan(1000);
   });
 });
 

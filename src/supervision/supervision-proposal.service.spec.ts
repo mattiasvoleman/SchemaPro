@@ -324,10 +324,8 @@ describe('SupervisionProposalService', () => {
         duty(ANNA, { kind: 'RASTVAKT', validTo: day('2027-01-08'), slots: [{ availabilityConstraintId: 'autumn' }] }),
         duty(ANNA, { kind: 'RASTVAKT', validFrom: day('2027-01-11'), slots: [{ availabilityConstraintId: 'spring' }] }),
       ]);
-      expect((await propose()).shifts).toEqual([
-        expect.objectContaining({ userId: ANNA, from: '2027-01-04', to: '2027-01-04' }),
-        expect.objectContaining({ userId: ANNA, from: '2027-01-11', to: '2027-06-07' }),
-      ]);
+      // One row of the two parts: had either been refused there would be one without a proposal.
+      expect(await propose()).toMatchObject({ shifts: [{ userId: ANNA, from: '2027-01-04', to: '2027-06-07' }], unfilled: [] });
     });
 
     it('takes the passes already written from the uppdrag’s time, and the batch asks the same', async () => {
@@ -389,15 +387,20 @@ describe('SupervisionProposalService', () => {
       rasts([1, 2, 3, 4, 5]);
       tx.teacherDuty.findMany.mockResolvedValue([rastvakt(ANNA, 20, null, '2026-12-31'), rastvakt(ANNA, 100, '2027-01-01', null)]);
       const result = await proposed();
-      const autumn = result.shifts.filter((entry) => entry.to < '2027-01-01');
-      const spring = result.shifts.filter((entry) => entry.from >= '2027-01-01');
-      expect([autumn.length, spring.length, result.shifts.length]).toEqual([1, 5, 6]);
+      // Monday's two parts are hers: one pass all year. The other days have the spring's alone.
+      expect(result.shifts.map((entry) => [entry.dayOfWeek, entry.from < '2027-01-01', entry.to > '2027-01-01', entry.ramLeft])).toEqual([
+        [1, true, true, 20],
+        [2, false, true, 80],
+        [3, false, true, 60],
+        [4, false, true, 40],
+        [5, false, true, 20],
+      ]);
       expect(result.unfilled.map((left) => [left.to < '2027-01-01', left.reasons])).toEqual([1, 2, 3, 4].map(() => [true, { RAM: 1 }]));
       await taken(result);
       // One more of the autumn's is one too many.
       const left = result.unfilled[0]!;
       const more = { ...rowsOf(result)[0]!, dayOfWeek: left.dayOfWeek, validTo: left.to };
-      expect((await refused(batchOf([...rowsOf(result), more]))).params).toMatchObject({ row: 7, reason: 'RAM' });
+      expect((await refused(batchOf([...rowsOf(result), more]))).params).toMatchObject({ row: 6, reason: 'RAM' });
     });
 
     it('proposes the autumn alone for an uppdrag of the autumn', async () => {
@@ -434,6 +437,63 @@ describe('SupervisionProposalService', () => {
       expect(result.shifts).toEqual([expect.objectContaining({ validFrom: '2027-01-04', validTo: null })]);
       expect(result.unfilled).toEqual([]);
       await taken(result, NOW);
+    });
+
+    /** One teacher with an uppdrag of the autumn and a smaller one of the spring: both parts of Monday's rast are hers. */
+    const bothTerms = () => tx.teacherDuty.findMany.mockResolvedValue([rastvakt(ANNA, 60, null, '2026-12-31'), rastvakt(ANNA, 40, '2027-01-01', null)]);
+
+    it('says one pass where the same teacher has parts that follow on each other, and the batch writes one', async () => {
+      bothTerms();
+      const result = await proposed();
+      expect(result).toEqual({
+        basis: 'UPPDRAG',
+        // The least left of the two: the ceiling holds in every week.
+        shifts: [expect.objectContaining({ userId: ANNA, validFrom: null, validTo: null, from: '2026-08-17', to: '2027-06-07', ramLeft: 40 })],
+        unfilled: [],
+      });
+      await taken(result);
+      expect(tx.supervisionShift.create).toHaveBeenCalledTimes(1);
+      expect(tx.supervisionShift.create).toHaveBeenCalledWith({ data: expect.objectContaining({ validFrom: null, validTo: null }) });
+    });
+
+    it('asks every part of such a pass when it is written', async () => {
+      bothTerms();
+      const rows = rowsOf(await proposed());
+      // A lesson in the spring alone, given after the proposal.
+      tx.masterLesson.findMany.mockResolvedValue([lesson(ANNA, '10:00', '11:00', { startDate: day('2027-02-01') })]);
+      expect((await refused(batchOf(rows))).params).toMatchObject({ row: 1, reason: 'LESSON' });
+      tx.masterLesson.findMany.mockResolvedValue([]);
+
+      // The same rows twice: the parts have no place left the second time, nor has one part of them alone.
+      expect(await refused(batchOf([...rows, ...rows]))).toMatchObject({ code: SUPERVISION_GAP_FILLED, params: { row: 2 } });
+      const autumn = { ...rows[0]!, validTo: '2026-12-28' };
+      expect(await refused(batchOf([...rows, autumn]))).toMatchObject({ code: SUPERVISION_GAP_FILLED, params: { row: 2 } });
+      const spring = { ...rows[0]!, validFrom: '2027-01-04' };
+      expect(await refused(batchOf([...rows, spring]))).toMatchObject({ code: SUPERVISION_GAP_FILLED, params: { row: 2 } });
+      expect(await refused(batchOf([spring, ...rows]))).toMatchObject({ code: SUPERVISION_GAP_FILLED, params: { row: 2 } });
+
+      // The spring's part filled by hand meanwhile: the row is no longer of a gap.
+      rotaRows = [{ ...rota(pass(BO, '10:00', '10:20', 1, 'written')), validFrom: day('2027-01-04') }];
+      expect(await refused(batchOf(rows))).toMatchObject({ code: SUPERVISION_GAP_FILLED, params: { row: 1 } });
+      expect(tx.supervisionShift.create).not.toHaveBeenCalled();
+    });
+
+    it('says nobody once for parts that follow on each other with the same reasons', async () => {
+      tx.teacherDuty.findMany.mockResolvedValue([rastvakt(ANNA, 5, null, '2026-12-31'), rastvakt(ANNA, 5, '2027-01-01', null)]);
+      expect((await proposed()).unfilled).toEqual([expect.objectContaining({ from: '2026-08-17', to: '2027-06-07', missing: 1, reasons: { RAM: 1 } })]);
+    });
+
+    it('joins nothing across a week that no part has', async () => {
+      // An uppdrag to the Friday before höstlovet and one from the Monday after.
+      tx.teacherDuty.findMany.mockResolvedValue([rastvakt(ANNA, 60, null, '2026-10-23'), rastvakt(ANNA, 60, '2026-11-02', null)]);
+      tx.schoolBreak.findMany.mockResolvedValue([{ startDate: day('2026-10-26'), endDate: day('2026-10-30'), minGradeLevel: null, maxGradeLevel: null }]);
+      const result = await proposed();
+      expect(result.shifts.map((entry) => [entry.from, entry.to])).toEqual([
+        ['2026-08-17', '2026-10-19'],
+        ['2026-11-02', '2027-06-07'],
+      ]);
+      await taken(result);
+      expect(await refused(batchOf([{ ...rowsOf(result)[0]!, validTo: null }]))).toMatchObject({ code: SUPERVISION_GAP_FILLED });
     });
 
     it('knows the other part again when one part has been written', async () => {
@@ -527,6 +587,30 @@ describe('SupervisionProposalService', () => {
       const answer = await refused(batch(row(ANNA), row(ANNA, { dayOfWeek: 2, validFrom: '2027-01-05' })));
       expect(answer).toMatchObject({ code: SUPERVISION_PROPOSAL_STALE, params: { row: 2, reason: 'RAM' } });
       expect(tx.supervisionShift.create).not.toHaveBeenCalled();
+    });
+
+    it('lets a walk lead by way of a pass further down the batch', async () => {
+      const [SOUTH, MIDDLE, NORTH] = ['site-a', 'site-b', 'site-c'];
+      rotaRows = [
+        { ...rota(), siteId: NORTH },
+        { ...rota(), areaId: HALL, name: 'Hallen', siteId: MIDDLE },
+      ];
+      tx.rast.findMany.mockResolvedValue(
+        [
+          ['09:45', '09:55'],
+          ['10:00', '10:20'],
+        ].map(([start, end]) => ({ name: 'Rast', minGradeLevel: 0, maxGradeLevel: 6, dayOfWeek: 1, startTime: time(start!), endTime: time(end!) })),
+      );
+      tx.masterLesson.findMany.mockResolvedValue([lesson(ANNA, '09:00', '09:40', { room: { siteId: SOUTH } })]);
+      // No figure from the south to the north: only by way of the middle.
+      tx.siteTravelTime.findMany.mockResolvedValue([
+        { siteAId: SOUTH, siteBId: MIDDLE, minutes: 5 },
+        { siteAId: MIDDLE, siteBId: NORTH, minutes: 5 },
+      ]);
+      const north = row(ANNA);
+      const middle = row(ANNA, { areaId: HALL, startTime: '09:45', endTime: '09:55' });
+      expect((await refused(batch(north))).params).toMatchObject({ reason: 'TRAVEL' });
+      expect((await batch(north, middle)).shifts).toHaveLength(2);
     });
 
     it('lets the rows of one batch count against each other', async () => {

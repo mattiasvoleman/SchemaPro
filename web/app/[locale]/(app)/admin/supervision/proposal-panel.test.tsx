@@ -38,6 +38,8 @@ const row = (userId: string, dayOfWeek: number, rest: Partial<Proposal["shifts"]
   ramLeft: null,
   ...rest,
 });
+/** A second pass with dates of its own: what names a row by them must name the right one. */
+const SPRING = row("bo", 2, { minutesBefore: 0, from: "2027-03-02", to: "2027-06-08", validFrom: "2027-03-02" });
 const PROPOSAL: Proposal = {
   basis: "ALL_TEACHERS",
   shifts: [row("anna", 1), row("bo", 2, { minutesBefore: 0 })],
@@ -149,7 +151,8 @@ describe("ProposalPanel", () => {
     expect(within(box).getByRole("button", { name: "Skapa 0 pass" })).toBeDisabled();
   });
 
-  it("says a refused batch with its pass by weekday, time and area, and asks for the proposal again", async () => {
+  it("says a refused batch with its pass by weekday, time, area and dates, and asks for the proposal again", async () => {
+    server.get.mockResolvedValue({ ...PROPOSAL, shifts: [row("anna", 1), SPRING] });
     server.post.mockRejectedValueOnce(
       new ApiError(409, "Läraren…", "SUPERVISION_PROPOSAL_STALE", { row: 2, area: "Skolgården", day: 2, start: "10:00", end: "10:20", reason: "LESSON" }),
     );
@@ -158,7 +161,7 @@ describe("ProposalPanel", () => {
     const box = await dialog();
     await user.click(await within(box).findByRole("button", { name: "Skapa 2 pass" }));
     expect(await within(box).findByRole("alert")).toHaveTextContent(
-      "Inget pass skapades. tisdag 10:00–10:20, Skolgården: passet går inte längre – en lektion ligger i vägen. Förslaget är hämtat på nytt.",
+      "Inget pass skapades. tisdag 10:00–10:20, Skolgården, 2027-03-02 – 2027-06-08: passet går inte längre – en lektion ligger i vägen. Förslaget är hämtat på nytt.",
     );
     await waitFor(() => expect(server.get).toHaveBeenCalledTimes(2));
     expect(screen.queryByRole("status")).not.toBeInTheDocument();
@@ -186,7 +189,7 @@ describe("ProposalPanel", () => {
     render(<Harness />);
     const box = await dialog();
     await user.click(await within(box).findByRole("button", { name: "Skapa 2 pass" }));
-    expect(await within(box).findByRole("alert")).toHaveTextContent("måndag 10:00–10:20, Skolgården: luckan har ändrats eller fyllts sedan förslaget hämtades.");
+    expect(await within(box).findByRole("alert")).toHaveTextContent("måndag 10:00–10:20, Skolgården, 2027-01-04 – 2027-06-07: luckan har ändrats eller fyllts sedan förslaget hämtades.");
     await user.click(within(box).getByRole("button", { name: "Avbryt" }));
     await user.click(screen.getByRole("button", { name: "öppna" }));
     const again = await dialog();
@@ -359,6 +362,7 @@ describe("ProposalPanel", () => {
   });
 
   it("takes back what it made, sends each pass as it was made, and names the ones that stayed", async () => {
+    server.get.mockResolvedValue({ ...PROPOSAL, shifts: [row("anna", 1), SPRING] });
     server.post
       .mockResolvedValueOnce({ shifts: [created("new-1", "anna", 1), created("new-2", "bo", 2)] })
       .mockResolvedValueOnce({ removed: ["new-1"], kept: [{ id: "new-2", reason: "HAS_COVER" }] });
@@ -375,7 +379,7 @@ describe("ProposalPanel", () => {
     const notice = await screen.findByRole("status");
     expect(notice).toHaveTextContent("Ett pass togs bort.");
     expect(notice).toHaveTextContent("Ett pass står kvar:");
-    expect(notice).toHaveTextContent("tisdag 10:00–10:20, Skolgården: Bo Ek – har ett beslut på vikarietavlan");
+    expect(notice).toHaveTextContent("tisdag 10:00–10:20, Skolgården, 2027-03-02 – 2027-06-08: Bo Ek – har ett beslut på vikarietavlan");
     expect(screen.queryByRole("button", { name: "Ångra" })).not.toBeInTheDocument();
   });
 
