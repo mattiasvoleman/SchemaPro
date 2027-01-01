@@ -1500,6 +1500,7 @@
     "loadFailed": "The upcoming changes could not be loaded.",
     "moves": "In {group} from {date}",
     "starts": "Starts in {group} {date}",
+    "startOverdue": "Should have started in {group} {date}",
     "classGone": "Class change {date}, but the class no longer exists",
     "ends": "Last day at school {date}",
     "refused": "Could not be made: {reason}",

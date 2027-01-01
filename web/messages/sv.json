@@ -1500,6 +1500,7 @@
     "loadFailed": "Kommande ändringar kunde inte hämtas.",
     "moves": "Går i {group} från {date}",
     "starts": "Börjar i {group} {date}",
+    "startOverdue": "Skulle ha börjat i {group} {date}",
     "classGone": "Klassbyte {date}, men klassen finns inte längre",
     "ends": "Sista skoldag {date}",
     "refused": "Gick inte att göra: {reason}",
