@@ -1,7 +1,8 @@
 import { fireEvent, render as renderPlain, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
+import { Profiler } from "react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { ApiError } from "@/lib/api";
 import { DirectReachDeclined } from "@/lib/direct-reach";
 import CandidatesPage from "./page";
@@ -107,15 +108,14 @@ const state = vi.hoisted(() => ({
 }));
 
 // A pass-through: the håltimmar are still computed for real, and the test can read the inputs the page handed them.
-// `held`: the count never comes back, which is what the page draws before the effect has run.
-const idleSeen = vi.hoisted(() => ({ teacherIds: undefined as readonly string[] | undefined, memberships: undefined as readonly unknown[] | undefined, held: false, dropped: () => {} }));
+const idleSeen = vi.hoisted(() => ({ teacherIds: undefined as readonly string[] | undefined, memberships: undefined as readonly unknown[] | undefined }));
 vi.mock("./idle-calculator", async (importOriginal) => {
   const original = await importOriginal<typeof import("./idle-calculator")>();
   return {
     default: (props: Parameters<typeof original.default>[0]) => {
       idleSeen.teacherIds = props.inputs.teacherIds;
       idleSeen.memberships = props.inputs.memberships;
-      return original.default(idleSeen.held ? { ...props, onResult: idleSeen.dropped } : props);
+      return original.default(props);
     },
   };
 });
@@ -357,34 +357,6 @@ describe("the comparison table", () => {
     }
   });
 
-  it("shows no figure of another week under the chosen week's number while that week is counted", async () => {
-    vi.useFakeTimers({ toFake: ["Date"] });
-    vi.setSystemTime(new Date("2026-10-14T10:00:00"));
-    try {
-      state.origin = [
-        master("g-7a", "s-ma", "t-1", 1, "08:00", "09:00"),
-        master("g-7a", "s-ma", "t-1", 1, "11:00", "12:00", { startDate: "2026-08-17", endDate: "2026-12-18" }),
-        master("g-7a", "s-sv", "t-1", 1, "09:00", "11:00", { startDate: "2027-01-11", endDate: "2027-06-11" }),
-      ];
-      render(<CandidatesPage />);
-      const current = () =>
-        within(table()).getByRole("rowheader", { name: /scheduleCandidates\.row\.teachers/ }).closest("tr")!.querySelector("td")!;
-      const field = screen.getByLabelText<HTMLInputElement>("scheduleCandidates.idleWeek.label");
-      await waitFor(() => expect(current().textContent).toContain("scheduleCandidates.cell.minutes(120)"), { timeout: 10_000 });
-
-      idleSeen.held = true;
-      fireEvent.change(field, { target: { value: "2027-03-10" } });
-      expect(current().textContent).toBe("scheduleCandidates.cell.computing");
-      // And back from a day outside the year: the autumn's count is the last one there is.
-      fireEvent.change(field, { target: { value: "2027-07-01" } });
-      fireEvent.change(field, { target: { value: "2027-03-10" } });
-      expect(current().textContent).toBe("scheduleCandidates.cell.computing");
-    } finally {
-      idleSeen.held = false;
-      vi.useRealTimers();
-    }
-  });
-
   it("says the figures are an average where the counted week has lessons of odd or even weeks", async () => {
     vi.useFakeTimers({ toFake: ["Date"] });
     vi.setSystemTime(new Date("2026-10-14T10:00:00"));
@@ -399,6 +371,177 @@ describe("the comparison table", () => {
     } finally {
       vi.useRealTimers();
     }
+  });
+
+  /* One week for every column, the week's Monday, and what the field starts on. */
+  describe("the counted week", () => {
+    const row = () => within(table()).getByRole("rowheader", { name: /scheduleCandidates\.row\.teachers/ }).closest("tr")!;
+    const cells = () => [...row().querySelectorAll("td")];
+    const field = () => screen.getByLabelText<HTMLInputElement>("scheduleCandidates.idleWeek.label");
+    const at = (now: string) => {
+      vi.useFakeTimers({ toFake: ["Date"] });
+      vi.setSystemTime(new Date(`${now}T10:00:00`));
+    };
+    const lesson = (startTime: string, endTime: string, extra: Record<string, unknown> = {}) => ({
+      ...placed("g-7a", "s-ma", "t-1", 1, startTime, endTime),
+      ...extra,
+    });
+    afterEach(() => {
+      vi.useRealTimers();
+    });
+
+    it("counts each proposal in the week of the current one, each lesson on the date of its own weekday", async () => {
+      at("2026-10-14");
+      // The period of the 11 o'clock lesson starts on the Tuesday of week 42: that week's Monday has no such lesson.
+      state.origin = [
+        master("g-7a", "s-ma", "t-1", 1, "08:00", "09:00"),
+        master("g-7a", "s-ma", "t-1", 1, "11:00", "12:00", { startDate: "2026-10-13", endDate: "2027-06-11" }),
+      ];
+      // Both proposals: the same, and a spring lesson that would fill the hole if the whole year were counted.
+      const proposal = [
+        lesson("08:00", "09:00"),
+        lesson("11:00", "12:00", { startDate: "2026-08-17", endDate: "2027-06-11" }),
+        lesson("09:00", "11:00", { startDate: "2027-01-11", endDate: "2027-06-11" }),
+      ];
+      state.lessons = { "c-1": proposal, "c-2": proposal };
+      render(<CandidatesPage />);
+      await waitFor(() => expect(cells()[1]!.textContent).toContain("scheduleCandidates.cell.minutes(120)"), { timeout: 10_000 });
+      expect(cells()[0]!.textContent).toContain("scheduleCandidates.cell.minutes(0)");
+    });
+
+    it.each([
+      ["before the year, which starts on a Wednesday", "2026-08-01", "2026-08-19", "2026-08-24"],
+      ["after the year", "2027-07-01", "2026-08-17", "2026-08-17"],
+      ["on the Saturday the year starts", "2026-08-15", "2026-08-15", "2026-08-17"],
+    ])("starts on the first whole week %s", async (_when, today, startDate, value) => {
+      at(today);
+      const years = SCHOOL.years;
+      SCHOOL.years = [{ ...ACTIVE, startDate }];
+      try {
+        state.origin = [master("g-7a", "s-ma", "t-1", 1, "08:00", "09:00", { startDate })];
+        render(<CandidatesPage />);
+        expect(field().value).toBe(value);
+      } finally {
+        SCHOOL.years = years;
+      }
+    });
+
+    it("starts over when the läsår changes: a day picked in one is no day of the next", () => {
+      at("2026-10-14");
+      const years = SCHOOL.years;
+      try {
+        state.origin = [master("g-7a", "s-ma", "t-1", 1, "08:00", "09:00", { startDate: "2026-08-17" })];
+        const { rerender } = render(<CandidatesPage />);
+        fireEvent.change(field(), { target: { value: "2027-03-10" } });
+        SCHOOL.years = [{ ...ACTIVE, id: "y-2", startDate: "2027-08-16", endDate: "2028-06-09" }];
+        rerender(<CandidatesPage />);
+        expect(field().value).toBe("2027-08-16");
+      } finally {
+        SCHOOL.years = years;
+      }
+    });
+
+    it("draws the field where only a proposal has dates, and only an end date", () => {
+      at("2026-10-14");
+      state.lessons = { "c-1": [lesson("08:00", "09:00", { endDate: "2026-12-18" })], "c-2": MOVED };
+      render(<CandidatesPage />);
+      expect(field().value).toBe("2026-10-14");
+    });
+
+    it("says average for a proposal's even weeks, and not for a parity the counted week does not have", async () => {
+      at("2026-10-14");
+      state.origin = [
+        master("g-7a", "s-ma", "t-1", 1, "08:00", "09:00", { startDate: "2026-08-17" }),
+        master("g-7a", "s-sv", "t-1", 2, "09:00", "10:00", { recurrence: "ODD_WEEKS", startDate: "2027-01-11" }),
+      ];
+      state.lessons = { "c-1": [lesson("13:00", "14:00", { recurrence: "EVEN_WEEKS", startDate: "2027-01-11" })], "c-2": MOVED };
+      render(<CandidatesPage />);
+      // Week 42 holds neither of them.
+      expect(screen.getByText(/scheduleCandidates\.idleWeek\.hint\(42\|no\)/)).toBeInTheDocument();
+      fireEvent.change(field(), { target: { value: "2027-03-10" } });
+      expect(screen.getByText(/scheduleCandidates\.idleWeek\.hint\(10\|yes\)/)).toBeInTheDocument();
+      // The draft's odd lesson ends here, the proposal's even one is what is left.
+      state.origin = [master("g-7a", "s-ma", "t-1", 1, "08:00", "09:00", { startDate: "2026-08-17" })];
+      fireEvent.change(field(), { target: { value: "2027-03-17" } });
+      expect(screen.getByText(/scheduleCandidates\.idleWeek\.hint\(11\|yes\)/)).toBeInTheDocument();
+    });
+
+    /* The same school as on /admin/gaps, and the same figure: a parked lesson in the middle of the hole is on the tray, not on the schedule. */
+    it("counts a hole with a parked lesson in it as the hole it is", async () => {
+      at("2026-10-14");
+      state.origin = [
+        master("g-7a", "s-ma", "t-1", 1, "08:00", "09:00"),
+        master("g-7a", "s-sv", "t-1", 1, "09:00", "11:00", { isParked: true }),
+        master("g-7a", "s-ma", "t-1", 1, "11:00", "12:00"),
+      ];
+      render(<CandidatesPage />);
+      await waitFor(() => expect(cells()[0]!.textContent).toContain("scheduleCandidates.cell.minutes(120)"), { timeout: 10_000 });
+    });
+
+    it("draws the proposal's week of the field's day, and starts over at it when the day moves to another week", () => {
+      at("2026-10-14");
+      state.origin = [master("g-7a", "s-ma", "t-1", 1, "08:00", "09:00", { startDate: "2026-08-17" })];
+      state.lessons = { "c-1": [lesson("08:00", "09:00", { recurrence: "ODD_WEEKS" })], "c-2": MOVED };
+      render(<CandidatesPage />);
+      const which = () => screen.getByLabelText<HTMLSelectElement>("scheduleCandidates.week.week");
+      const offered = () => [...which().options].map((option) => option.textContent);
+      expect(offered()).toEqual(["scheduleCandidates.week.even(42)", "scheduleCandidates.week.odd(43)"]);
+      fireEvent.change(which(), { target: { value: "next" } });
+      // Another day of the same week leaves the choice.
+      fireEvent.change(field(), { target: { value: "2026-10-16" } });
+      expect(which().value).toBe("next");
+      fireEvent.change(field(), { target: { value: "2027-03-10" } });
+      expect(offered()).toEqual(["scheduleCandidates.week.even(10)", "scheduleCandidates.week.odd(11)"]);
+      expect(which().value).toBe("this");
+    });
+
+    it("names the counted week under 'worse for', and no week where none is counted", () => {
+      at("2026-10-14");
+      state.origin = [master("g-7a", "s-ma", "t-1", 1, "08:00", "09:00", { startDate: "2026-08-17" })];
+      render(<CandidatesPage />);
+      expect(screen.getByText("scheduleCandidates.worse.hintWeek(42)")).toBeInTheDocument();
+      fireEvent.change(field(), { target: { value: "2027-08-01" } });
+      expect(screen.getByText("scheduleCandidates.worse.hint")).toBeInTheDocument();
+    });
+
+    it("never stands one week's figure under another week's number", async () => {
+      at("2026-10-14");
+      state.origin = [
+        master("g-7a", "s-ma", "t-1", 1, "08:00", "09:00"),
+        master("g-7a", "s-ma", "t-1", 1, "11:00", "12:00", { startDate: "2026-08-17", endDate: "2026-12-18" }),
+      ];
+      const seen: string[] = [];
+      const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+      renderPlain(
+        <QueryClientProvider client={client}>
+          <Profiler
+            id="p"
+            onRender={() => {
+              const figure = document.querySelector("tbody tr th[scope=row]") ? cells()[0]!.textContent! : "";
+              seen.push(`${document.querySelector('[role="status"]')?.textContent} ${figure}`);
+            }}
+          >
+            <CandidatesPage />
+          </Profiler>
+        </QueryClientProvider>,
+      );
+      await waitFor(() => expect(cells()[0]!.textContent).toContain("scheduleCandidates.cell.minutes(120)"), { timeout: 10_000 });
+      fireEvent.change(field(), { target: { value: "2027-03-10" } });
+      await waitFor(() => expect(cells()[0]!.textContent).toContain("scheduleCandidates.cell.minutes(0)"), { timeout: 10_000 });
+      expect(seen.filter((line) => line.startsWith("scheduleCandidates.idleWeek.number(10)") && line.includes("scheduleCandidates.cell.minutes(120)"))).toEqual([]);
+    });
+
+    it("says outside under 'worse for' too, with no skeleton left, and keeps the day when the field is emptied", async () => {
+      at("2026-10-14");
+      state.origin = [master("g-7a", "s-ma", "t-1", 1, "08:00", "09:00", { startDate: "2026-08-17" })];
+      render(<CandidatesPage />);
+      const worse = () => screen.getByRole("heading", { name: "scheduleCandidates.worse.title" }).closest("section")!;
+      fireEvent.change(field(), { target: { value: "" } });
+      expect(field().value).toBe("2026-10-14");
+      fireEvent.change(field(), { target: { value: "2027-07-01" } });
+      expect(within(worse()).getByText("scheduleCandidates.idleWeek.outside")).toBeInTheDocument();
+      expect(worse().querySelector('[aria-busy="true"]')).toBeNull();
+    });
   });
 
   /*

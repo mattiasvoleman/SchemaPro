@@ -29,6 +29,7 @@ import { movedLessons } from "@/lib/candidates/moved";
 import type { CandidateBatch, CandidateView } from "@/lib/candidates/types";
 import { alternates, otherParityMonday, referenceMonday, type WeekNames, type WeekTargetKind } from "@/lib/candidates/week";
 import { buildRosterIndex } from "@/lib/lesson-audience";
+import type { MasterLesson } from "@/lib/types";
 import { isoWeekOf, plusDays } from "@/lib/print-sheet";
 import { inYear, lessonsOfWeek, localDay, mondayOf, startWeek } from "@/lib/week-choice";
 import { usePlanningYear } from "@/lib/planning-year";
@@ -250,10 +251,8 @@ export default function CandidatesPage() {
   // A week with lessons of odd or even weeks is counted as their average (a lesson every other week counts half), and the page says so.
   const oddOrEven = Boolean(counted && [counted.current, ...counted.candidates.map((entry) => entry.week)].some((week) => week.some((lesson) => lesson.recurrence && lesson.recurrence !== "ALL_WEEKS")));
 
-  // A result is the week it was counted for: until the effect has run for another one, the field names a week the old figures are not of.
-  const idleOfWeek = `${year?.id}|${countedMonday}`;
-  const [idleResult, setIdleResult] = useState<{ of: string; result: IdleComparison } | null>(null);
-  const onIdle = useCallback((result: IdleComparison) => setIdleResult({ of: idleOfWeek, result }), [idleOfWeek]);
+  const [idleResult, setIdleResult] = useState<(IdleComparison & { of: readonly MasterLesson[] }) | null>(null);
+  const onIdle = useCallback((result: IdleComparison, of: readonly MasterLesson[]) => setIdleResult({ ...result, of }), []);
   const idleFailed =
     planning.rostersFailed ||
     [constraintsQuery, groupsQuery, peopleQuery, membershipsQuery, frameTimesQuery, lunchQuery, requirementsQuery, originQuery].some(
@@ -263,8 +262,8 @@ export default function CandidatesPage() {
     ? { status: "failed" }
     : countedOutside
       ? { status: "outside" }
-      : idleResult?.of === idleOfWeek && idleInputs && counted
-        ? { status: "ready", ...idleResult.result }
+      : idleResult && idleInputs && counted && idleResult.of === counted.current
+        ? { status: "ready", ...idleResult }
         : { status: "loading" };
 
   // -------------------------------------------------------------------
@@ -372,11 +371,11 @@ export default function CandidatesPage() {
     [peopleQuery.data, people, memberships, groups],
   );
   /*
-   * This week, held inside the läsår, and the next: two weeks are both
-   * parities, which is all an alternating lesson needs to be seen in.
+   * The week of the day the håltimmar are counted for, or this week where no lesson has dates, held inside the läsår; and the week beside it: two weeks
+   * are both parities, which is all an alternating lesson needs to be seen in.
    */
   const [today] = useState(() => new Date().toISOString().slice(0, 10));
-  const thisMonday = year ? referenceMonday(year, today) : null;
+  const thisMonday = year ? referenceMonday(year, countedDay ?? today) : null;
   // Offered only while the week under review alternates, or while this week
   // is the läsår's first and a mid-week start cuts it short (its days before
   // the start are drawn empty, so the next is the first whole week). A
@@ -740,7 +739,7 @@ export default function CandidatesPage() {
               {dated && year && countedDay ? (
                 <div className="mb-3 space-y-2">
                   <FilterBar>
-                    <FilterField id={weekId} label={t("idleWeek.label")} className="w-64">
+                    <FilterField id={weekId} label={t("idleWeek.label")} className="w-full max-w-64">
                       <Input
                         id={weekId}
                         type="date"
@@ -750,7 +749,11 @@ export default function CandidatesPage() {
                         value={countedDay}
                         aria-describedby={`${weekId}-week`}
                         onChange={(event) => {
-                          if (event.target.value) setPickedDay(event.target.value);
+                          const day = event.target.value;
+                          if (!day) return;
+                          // The week view starts over at the field's week.
+                          if (mondayOf(day) !== countedMonday) setNextWeek(false);
+                          setPickedDay(day);
                         }}
                       />
                     </FilterField>
@@ -829,7 +832,9 @@ export default function CandidatesPage() {
                     <h3 id="review-worse" className="text-sm font-semibold">
                       {t("worse.title")}
                     </h3>
-                    <p className="text-sm text-muted-foreground">{t("worse.hint")}</p>
+                    <p className="text-sm text-muted-foreground">
+                      {dated && countedDay && !countedOutside ? t("worse.hintWeek", { week: countedWeek }) : t("worse.hint")}
+                    </p>
                     {idle.status === "failed" || lessons.failed.has(selected.id) ? (
                       <p className="text-sm text-foreground">{t("worse.failed")}</p>
                     ) : idle.status === "outside" ? (

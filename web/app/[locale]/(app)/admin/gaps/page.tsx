@@ -482,8 +482,9 @@ export default function GapsPage() {
   );
   // Wrapped rather than passed by reference: toPlacement takes the pupil-buffer
   // map as its second argument, which `map` would fill with the array index.
+  // A parked lesson is on the tray, not on the schedule: nothing on this page is counted with it.
   const placements = useMemo(
-    () => (lessons ?? []).map((lesson) => toPlacement(lesson, pupilBuffers)),
+    () => (lessons ?? []).filter((lesson) => !lesson.isParked).map((lesson) => toPlacement(lesson, pupilBuffers)),
     [lessons, pupilBuffers],
   );
 
