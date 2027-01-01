@@ -876,6 +876,9 @@ describe('ClassTeacherEngine.publishOne', () => {
       tx['calendarLesson']!['findUnique']!.mockImplementation(async (args: { select: Record<string, unknown> }) =>
         args.select['status'] ? lessonRow : { ...lessonRow, roomId: 'room-1', endsAt: new Date('2027-03-22T09:30:00.000Z') },
       );
+      // A guardian of two is told which child (N3): read for everybody the notice goes to, and put on the notice.
+      const children = new Map([['guardian-1', [{ id: 'pupil-1', name: 'Ada' }]]]);
+      notifications.childrenToName.mockResolvedValueOnce(children);
       expect(await engine.publishOne(actor, moved)).toEqual({ id: 'change-1', outcome: 'PUBLISHED' });
       const write = tx['calendarLesson']!['update']!.mock.calls[0]![0];
       expect(write.where).toEqual({ id: 'lesson-1' });
@@ -900,6 +903,11 @@ describe('ClassTeacherEngine.publishOne', () => {
       expect(notifications.notifyUsers).toHaveBeenCalledWith(
         tx,
         expect.objectContaining({ schoolId: 'school-1', userIds: ['pupil-1', 'guardian-1', 'teacher-1'], type: 'SCHEDULE_CHANGED' }),
+      );
+      expect(notifications.childrenToName).toHaveBeenCalledWith(tx, ['pupil-1', 'guardian-1']);
+      expect(notifications.notifyUsers).toHaveBeenCalledWith(
+        tx,
+        expect.objectContaining({ children, meta: expect.objectContaining({ fromStartsAt: '2027-03-22T08:30:00.000Z', startsAt: '2027-03-23T09:00:00.000Z' }) }),
       );
       expect(realtime.notifyCoverBoardChanged).toHaveBeenCalledWith('school-1', '2027-03-22', '2027-03-23');
     });

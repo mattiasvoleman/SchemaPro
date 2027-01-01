@@ -64,7 +64,8 @@ describe('the avbokning digest', () => {
 
   it('sends one notifyUsers per count and days, each person once, with the meta a push may read', async () => {
     const notifyUsers = jest.fn(async (_tx: unknown, options: { userIds: string[] }) => options.userIds.length);
-    const childrenToName = jest.fn().mockResolvedValue(new Map());
+    const children = new Map([['g1', [{ id: 'ada', name: 'Ada' }]]]);
+    const childrenToName = jest.fn().mockResolvedValue(children);
     const notifications = { notifyUsers, childrenToName } as unknown as NotificationsService;
     const told = await sendDigest(notifications, client(), 'school', { id: 'batch', name: 'Prao åk 9' }, await digestAudience(client(), lessons), false);
     expect(told).toBe(7);
@@ -78,6 +79,8 @@ describe('the avbokning digest', () => {
       [['cy', 't2'], 1, '2026-10-20', '2026-10-20'],
     ]);
     expect(calls.every((call) => call.type === 'CANCELLATION_DIGEST')).toBe(true);
+    // And put on every one of the notices (N3).
+    expect(notifyUsers.mock.calls.map(([, options]) => (options as { children?: unknown }).children)).toEqual([children, children, children]);
     expect(calls[0]!.meta).toEqual({ batchId: 'batch', name: 'Prao åk 9', lessonCount: 3, startDate: '2026-10-19', endDate: '2026-10-20', reversed: false });
     expect(calls[2]!.email.subject).toBe('Inställda lektioner: Prao åk 9');
   });
