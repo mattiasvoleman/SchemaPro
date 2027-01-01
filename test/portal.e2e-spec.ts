@@ -467,7 +467,7 @@ describe('Portal and platform surfaces (e2e)', () => {
     it('answers a decision before the consent as 409 with its code, and a late filing as 400', async () => {
       harness.tx['leaveRequest']!['findUnique']!.mockResolvedValue({
         id: RECORD_ID, schoolId: SCHOOL_ID, studentId: STUDENT_ID, requestedById: GUARDIAN_ID, status: 'PENDING', consentRequired: true,
-        startDate: new Date('2027-03-01T00:00:00Z'), endDate: new Date('2027-03-02T00:00:00Z'), student: { firstName: 'E', lastName: 'E' },
+        startDate: new Date('2027-03-01T00:00:00Z'), endDate: new Date('2027-03-02T00:00:00Z'), student: { firstName: 'E', lastName: 'E', isActive: true },
       });
       Object.assign(harness.tx, { $queryRaw: jest.fn().mockResolvedValue([{ met: false }]) });
       const held = await request(http())

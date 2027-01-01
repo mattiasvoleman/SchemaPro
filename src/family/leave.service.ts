@@ -27,7 +27,7 @@ import {
 import { assertMayActForStudent, pupilIsOfAge, schoolIdOfActivePupil } from './family-access';
 import { consentNoticeEntries, deliverConsentNotices, deliverLeaveNotices, tellNewMentors, type ConsentNoticeRow, type LeaveNoticeRow } from './leave-notices';
 import { readSchoolDayBasis, schoolDaysOf } from './school-days';
-import { LEAVE_REQUEST_NOT_FOUND } from '../common/problems';
+import { LEAVE_PUPIL_INACTIVE, LEAVE_REQUEST_NOT_FOUND } from '../common/problems';
 
 /** What every absence an approved leave writes says (decisions of 20261015090000 and 20261023091000). */
 export const APPROVED_LEAVE_NOTE = 'Approved leave';
@@ -434,11 +434,15 @@ export class LeaveService {
           endDate: true,
           status: true,
           consentRequired: true,
-          student: { select: { firstName: true, lastName: true } },
+          student: { select: { firstName: true, lastName: true, isActive: true } },
         },
       });
       if (!request) throw await this.missing(tx, id, asMentor);
       if (request.status !== 'PENDING') throw alreadyDecided();
+      // Granting writes absence, and a pupil who has left has none: such a request is rejected or taken back, never granted.
+      if (dto.status === 'APPROVED' && !request.student.isActive) {
+        throw new ConflictException({ message: 'The pupil is no longer at the school. The request can be rejected but not granted.', code: LEAVE_PUPIL_INACTIVE });
+      }
       // The school asked every guardian to consent: a request is granted when they have (a custody that ended holds
       // nobody up). The database refuses an approval before it (LV412). A rejection grants nothing and is not held back,
       // so a guardian who never answers cannot keep a request waiting for ever (the review of #292, MEDEL-1).

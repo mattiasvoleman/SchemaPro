@@ -217,6 +217,7 @@ export const PROBLEM_CODES: Readonly<Record<string, readonly string[]>> = {
   LANGUAGE_NOT_M2: ["row", "subject"],
   LANGUAGE_WITHOUT_TIME: ["row", "subject", "grade"],
   LAST_DECIDER: [],
+  LEAVE_PUPIL_INACTIVE: [],
   LEAVE_REQUEST_NOT_FOUND: [],
   LESSON_CHANGED: [],
   LESSON_DATE_FORM: [],

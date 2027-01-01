@@ -159,6 +159,7 @@ export default function GuardianPage() {
   // A child of age applies for their own leave (K6b): left out of the leave form, with a line that says why. A child who
   // has left is offered in neither form; what was reported and applied for stays listed.
   const leaveChildren = activeChildren.filter((child) => !child.ofAge);
+  const allLeft = (children?.length ?? 0) > 0 && activeChildren.length === 0;
   const ofAgeNames = activeChildren.filter((child) => child.ofAge).map((child) => nameAmong(child, children ?? []));
   const selectedLeaveChildId = leaveChildren.some((child) => child.id === leaveChildId) ? leaveChildId : (leaveChildren[0]?.id ?? "");
   const leaveToday = todayFor(childById.get(selectedLeaveChildId));
@@ -220,7 +221,7 @@ export default function GuardianPage() {
 
   const header = (
     <>
-      <PageHeader title={t("title")} subtitle={t("subtitle")} />
+      <PageHeader title={t("title")} subtitle={t(allLeft ? "subtitleAllLeft" : "subtitle")} />
       {otherSchools.length > 0 ? (
         <Suspense fallback={null}>
           <OtherSchools schools={otherSchools} />
@@ -284,6 +285,7 @@ export default function GuardianPage() {
           items-start: a short list keeps its own height instead of
           stretching to the form's beside it. */}
       <div className="grid items-start gap-4 lg:grid-cols-2 [&>*]:min-w-0">
+        {allLeft ? <p className="text-sm text-muted-foreground lg:col-span-2">{t("allLeft", { count: children?.length ?? 0 })}</p> : null}
         <AbsenceCards
           form={absenceForm}
           students={(children ?? []).map((child) => ({

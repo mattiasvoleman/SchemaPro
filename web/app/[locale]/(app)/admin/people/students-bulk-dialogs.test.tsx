@@ -313,5 +313,58 @@ describe("one pupil's row", () => {
     await user.click(screen.getByRole("button", { name: "pupil.returnConfirm" }));
     expect(update).toHaveBeenCalledWith({ id: "st-4", isActive: true, studentGroupId: null });
   });
-});
 
+  it("says under the class what follows from the one chosen", async () => {
+    const user = userEvent.setup();
+    one("return", pupil("st-4", "Eli", "g-next-8a", false));
+    const select = screen.getByRole("combobox", { name: "studentFields.class" });
+    // Nothing is chosen yet, so nothing follows.
+    expect(screen.queryByText(/pupil\.return(Listed|Halves|NoClasses)/)).not.toBeInTheDocument();
+    await user.selectOptions(select, "g-7a");
+    expect(select).toHaveAccessibleDescription("pupil.returnListed(Eli Berg) pupil.returnHalves");
+    await user.selectOptions(select, "__none__");
+    expect(select).toHaveAccessibleDescription("pupil.returnHalves");
+  });
+
+  it("speaks of the class lists alone for the class the pupil left", () => {
+    one("return", PEOPLE[2]);
+    expect(screen.getByRole("combobox", { name: "studentFields.class" })).toHaveAccessibleDescription("pupil.returnListed(Ida Berg)");
+  });
+
+  it("says why only Ingen klass can be chosen where there is no class", () => {
+    render(
+      <PupilDialog mode="return" person={pupil("st-5", "Ea", null, false)} groups={[]} years={[]} activeYearId={null} update={vi.fn()} onMode={vi.fn()} onClose={vi.fn()} />,
+    );
+    expect(screen.getByRole("combobox", { name: "studentFields.class" })).toHaveAccessibleDescription("pupil.returnNoClasses");
+  });
+
+  it.each([
+    ["end", PEOPLE[0]!, "pupil.endConfirm"],
+    ["return", PEOPLE[2]!, "pupil.returnConfirm"],
+  ] as const)("puts focus on the row's first button after a saved %s, whose own button goes", async (mode, person, confirm) => {
+    const Row = () => {
+      const [shown, setShown] = useState(false);
+      const [gone, setGone] = useState(false);
+      return (
+        <>
+          <div data-person-actions={person.id}>
+            <button type="button">edit</button>
+            {gone ? null : (
+              <button type="button" onClick={() => setShown(true)}>
+                action
+              </button>
+            )}
+          </div>
+          {shown ? (
+            <PupilDialog mode={mode} person={person} groups={GROUPS} years={YEARS} activeYearId="year-1" update={async () => setGone(true)} onMode={vi.fn()} onClose={() => setShown(false)} />
+          ) : null}
+        </>
+      );
+    };
+    const user = userEvent.setup();
+    render(<Row />);
+    await user.click(screen.getByRole("button", { name: "action" }));
+    await user.click(screen.getByRole("button", { name: confirm }));
+    await waitFor(() => expect(screen.getByRole("button", { name: "edit" })).toHaveFocus());
+  });
+});

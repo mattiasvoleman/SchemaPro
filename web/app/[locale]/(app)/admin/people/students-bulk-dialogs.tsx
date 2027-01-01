@@ -1,6 +1,6 @@
 "use client";
 
-import { useMemo, useState } from "react";
+import { useMemo, useRef, useState } from "react";
 import { useTranslations } from "next-intl";
 import { toast } from "sonner";
 import { BulkDeleteDialog, BulkEditDialog, BulkSelectField, type DeleteLines } from "@/components/bulk/bulk-dialogs";
@@ -277,6 +277,9 @@ export function PupilDialog({
   // The row's button that opened this, kept across Avsluta i stället: the second dialog opens as the first one's
   // focused button goes, so DialogContent finds no opener of its own and focus would fall to the page.
   const [opener] = useState(() => document.activeElement as HTMLElement | null);
+  // A saved Avsluta or Börja igen changes the row's buttons once the list is read again, so the one that opened
+  // this may be gone then: the row's first button, Redigera, is the one that stays.
+  const saved = useRef(false);
 
   if (mode === "delete") {
     return (
@@ -301,6 +304,15 @@ export function PupilDialog({
   }
 
   const returning = mode === "return";
+  // What follows from the class chosen, under the field.
+  const picked = chosen !== "" && chosen !== NONE;
+  const chosenSays = [
+    classes.length === 0 ? t("pupil.returnNoClasses") : null,
+    picked ? t("pupil.returnListed", { name }) : null,
+    chosen !== "" && person.studentGroupId !== null && chosen !== person.studentGroupId ? t("pupil.returnHalves") : null,
+  ]
+    .filter(Boolean)
+    .join(" ");
   const save = async () => {
     setSaving(true);
     try {
@@ -310,6 +322,7 @@ export function PupilDialog({
           : { id: person.id, isActive: false },
       );
       toast.success(returning ? t("pupil.returned", { name }) : t("pupil.ended", { name }));
+      saved.current = true;
       onClose();
     } catch (error) {
       toast.error(apiErrorText(error, tCommon));
@@ -323,9 +336,10 @@ export function PupilDialog({
         className="max-w-md"
         closeDisabled={saving}
         onCloseAutoFocus={(event) => {
-          if (!opener?.isConnected || opener === document.body) return;
+          const target = saved.current ? document.querySelector<HTMLElement>(`[data-person-actions="${person.id}"] button`) : opener;
+          if (!target?.isConnected || target === document.body) return;
           event.preventDefault();
-          opener.focus();
+          target.focus();
         }}
         onEscapeKeyDown={(event) => {
           if (saving) event.preventDefault();
@@ -339,7 +353,7 @@ export function PupilDialog({
           <DialogDescription>{returning ? t("pupil.returnBody", { name }) : t("pupil.endBody", { name })}</DialogDescription>
         </DialogHeader>
         {returning ? (
-          <FormField id="pupil-return-class" label={t("studentFields.class")}>
+          <FormField id="pupil-return-class" label={t("studentFields.class")} hint={chosenSays || undefined}>
             <NativeSelect value={chosen} onChange={(e) => setChosen(e.target.value)}>
               <option value="" disabled>
                 {t("pupil.chooseClass")}

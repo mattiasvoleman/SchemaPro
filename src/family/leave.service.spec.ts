@@ -421,7 +421,7 @@ describe('LeaveService', () => {
         endDate: day('2027-03-02'),
         status: 'PENDING',
         reason: 'Familjeresa',
-        student: { firstName: 'Ella', lastName: 'Elev', email: 'ella@skolan.se' },
+        student: { firstName: 'Ella', lastName: 'Elev', email: 'ella@skolan.se', isActive: true },
         ...overrides,
       };
       tx.leaveRequest.findUnique.mockImplementation(({ where, select }: { where?: { id?: string }; select?: Record<string, unknown> }) =>
@@ -440,6 +440,21 @@ describe('LeaveService', () => {
       (tx.absenceReport.createMany.mock.calls as Array<[{ data: Array<{ date: Date }> }]>).flatMap(([arg]) =>
         arg.data.map((row) => row.date.toISOString().slice(0, 10)),
       );
+
+    it('does not grant the request of a pupil who has left, whoever decides, and writes nothing', async () => {
+      for (const user of [testUser(), testUser({ role: Role.TEACHER, schoolId: SCHOOL_ID })]) {
+        arrangePending({ student: { firstName: 'Ella', lastName: 'Elev', isActive: false }, consentRequired: true });
+        await expect(service.decideLeaveRequest(REQUEST_ID, { status: 'APPROVED' }, user)).rejects.toMatchObject({ status: 409, response: { code: 'LEAVE_PUPIL_INACTIVE' } });
+      }
+      expect(tx.leaveRequest.updateMany).not.toHaveBeenCalled();
+      expect(tx.absenceReport.createMany).not.toHaveBeenCalled();
+    });
+
+    it('rejects the request of a pupil who has left as any other', async () => {
+      arrangePending({ student: { firstName: 'Ella', lastName: 'Elev', isActive: false } });
+      await expect(service.decideLeaveRequest(REQUEST_ID, { status: 'REJECTED' }, testUser())).resolves.toMatchObject({ status: 'REJECTED', absenceDays: 0 });
+      expect(tx.absenceReport.createMany).not.toHaveBeenCalled();
+    });
 
     it('records rektor’s approval as ADMIN, conditionally on the request still being pending', async () => {
       arrangePending();

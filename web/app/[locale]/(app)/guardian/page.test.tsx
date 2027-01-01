@@ -611,6 +611,8 @@ describe("the guardian's Schema card", () => {
     ];
     const { unmount } = render(<GuardianPage />);
     expect(await screen.findByText("child-schedule c-2")).toBeInTheDocument();
+    expect(screen.getByText("guardian.subtitle")).toBeInTheDocument();
+    expect(screen.queryByText("guardian.allLeft")).not.toBeInTheDocument();
     unmount();
     state.children = [
       { linkId: "l-1", id: "c-1", firstName: "Alva", lastName: "Elev", isActive: false, studentGroupId: "g-7a" },
@@ -622,6 +624,10 @@ describe("the guardian's Schema card", () => {
     expect(screen.queryByText("guardian.reportTitle")).not.toBeInTheDocument();
     expect(screen.queryByText("guardian.leaveTitle")).not.toBeInTheDocument();
     expect(screen.queryByText(/^child-schedule/)).not.toBeInTheDocument();
+    // Where the forms would be the page says why there are none, and the subtitle invites to nothing.
+    expect(screen.getByText("guardian.allLeft")).toBeInTheDocument();
+    expect(screen.getByText("guardian.subtitleAllLeft")).toBeInTheDocument();
+    expect(screen.queryByText("guardian.subtitle")).not.toBeInTheDocument();
   });
 
   it("is not there for another role or for a guardian without children", async () => {
