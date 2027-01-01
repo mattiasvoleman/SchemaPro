@@ -1686,5 +1686,66 @@ describe('CoverSuggestionsService', () => {
       }
       expect(cover.decideInTransaction).not.toHaveBeenCalled();
     });
+
+    // GRANSKNING G5b: det mutanterna m22, m26 och m09 visar att inget prov håller. Gröna på den riktiga koden.
+    it('H1 (m22): every colleague a question is out to is busy, not only the first', async () => {
+      lessons = [
+        { id: LW, date: WED, teachers: [A] },
+        { id: LT, date: WED, teachers: [B] },
+      ];
+      absences = [
+        { id: ABS_A, userId: A, date: WED },
+        { id: ABS_B, userId: B, date: WED },
+      ];
+      tx.coverRequestLesson.findMany.mockResolvedValue([{ absenceId: ABS_A, calendarLessonId: LW, request: { recipients: [{ userId: S }, { userId: T }] } }]);
+      const answer = await week([A, B]);
+      expect(picked(answer)).toEqual([]);
+    });
+
+    it('H2 (m26): who is asked about two lessons is busy at both', async () => {
+      const [LW2, LT2] = ['33333333-3333-4333-8333-333333333333', '77777777-7777-4777-8777-777777777777'];
+      lessons = [
+        { id: LW, date: WED, teachers: [A] },
+        { id: LW2, date: WED, teachers: [A], start: 10 },
+        { id: LT, date: WED, teachers: [B] },
+        { id: LT2, date: WED, teachers: [B], start: 10 },
+      ];
+      absences = [
+        { id: ABS_A, userId: A, date: WED },
+        { id: ABS_B, userId: B, date: WED },
+      ];
+      tx.coverRequestLesson.findMany.mockResolvedValue(
+        [LW, LW2].map((calendarLessonId) => ({ absenceId: ABS_A, calendarLessonId, request: { recipients: [{ userId: S }] } })),
+      );
+      const answer = await week([A, B, T]);
+      expect(picked(answer)).toEqual([]);
+    });
+
+    it('H3 (m09): a vikarie who is away has that cover taken off their counter for the later days', async () => {
+      // S stands on Wednesday's lesson as a vikarie and is away that day; it is S's one cover this week.
+      lessons[0] = { id: LW, date: WED, teachers: [S] };
+      absences = [
+        { id: ABS_A, userId: S, date: WED },
+        { id: ABS_B, userId: B, date: THU },
+      ];
+      const rowsOf = tx.$queryRaw.getMockImplementation()!;
+      tx.$queryRaw.mockImplementation(async (statement: unknown) =>
+        ((await rowsOf(statement)) as { lessonId: string; teachers: { teacherId: string; role: string }[] }[]).map((row) =>
+          row.lessonId === LW ? { ...row, teachers: [{ teacherId: S, role: 'SUBSTITUTE' }] } : row,
+        ),
+      );
+      const teacherRows = tx.calendarLessonTeacher.findMany.getMockImplementation()!;
+      tx.calendarLessonTeacher.findMany.mockImplementation(async (query: { where: { role?: string } }) =>
+        query.where.role === 'SUBSTITUTE'
+          ? [{ teacherId: S, calendarLesson: { date: day(WED), startsAt: at(WED, 8), endsAt: at(WED, 9) } }]
+          : teacherRows(query),
+      );
+      const answer = await week([A, B]);
+      expect(picked(answer)).toEqual([
+        [WED, LW, T],
+        [THU, LT, S],
+      ]);
+      expect(answer.items[1]!.reasons.filter((reason) => reason.code.startsWith('COUNTER_'))).toEqual([]);
+    });
   });
 });

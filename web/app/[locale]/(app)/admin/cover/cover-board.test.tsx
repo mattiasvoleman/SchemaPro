@@ -674,7 +674,7 @@ describe("Fördela veckan", () => {
     expect(within(dialog).getAllByRole("heading", { name: "Frågade (1)" })).toHaveLength(2);
     expect(within(dialog).getByText("frågan är ute till Dan Ström, Eva Lund")).toBeInTheDocument();
     expect(
-      within(dialog).getAllByText("Den som är tillfrågad räknas som upptagen den tiden och föreslås inte till något annat då."),
+      within(dialog).getAllByText("Den som är tillfrågad räknas som upptagen den tiden och föreslås inte till något annat då. Lektionen räknas också in i dagens tak, dygnsvilan och veckans arbetsdagar."),
     ).toHaveLength(2);
 
     await user.click(within(monday).getByRole("checkbox"));
@@ -765,6 +765,23 @@ describe("Fördela veckan", () => {
     await user.click(within(dialog).getByRole("button", { name: "Räkna om" }));
     expect(await within(dialog).findByRole("button", { name: "Tillämpa 2" })).toBeEnabled();
     expect(within(await monday()).getByRole("checkbox")).toBeChecked();
+  });
+
+  // GRANSKNING G5b, huvud 95d644d64: G4 anpassad till rättningen.
+  it("G4: a reopened dialog starts with every row ticked, and a refusal with nothing unticked says nothing about unticked rows", async () => {
+    post.mockImplementation(async (path: string) => {
+      if (path.endsWith("/proposal")) return WEEK;
+      throw new ApiError(409, "Dagen har ändrats.", "COVER_PROPOSAL_STALE", { lessonId: "l-sv", date: TUE });
+    });
+    const { user, dialog } = await openWeek();
+    const monday = await within(dialog).findByRole("list", { name: "Föreslagna vikarier, måndag 14 oktober" });
+    await user.click(within(monday).getByRole("checkbox"));
+    await user.click(within(dialog).getByRole("button", { name: "Stäng" }));
+    await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
+    await user.click(screen.getByRole("button", { name: /Fördela veckan/ }));
+    const again = await screen.findByRole("dialog");
+    await user.click(await within(again).findByRole("button", { name: "Tillämpa 2" }));
+    expect(await within(again).findByRole("alert")).not.toHaveTextContent(/urbockad/);
   });
 
   it("says when there is nothing left to distribute", async () => {
