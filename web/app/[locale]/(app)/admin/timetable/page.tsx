@@ -203,7 +203,7 @@ export default function TimetablePage() {
               unlock: t("lockedByMove.unlock"),
               onUnlock: () =>
                 void updateLesson
-                  // Set aside since, it is said to stay there: a PATCH of a parked lesson without `isParked` moves its published lessons.
+                  // Set aside since, it is said to stay there: without `isParked` the gateway judges it at the time it remembers, and refuses the unlock when another lesson has taken it.
                   .mutateAsync({ id, isLocked: false, ...(onTrayNow.current(id) ? { isParked: true } : {}) })
                   // What the gateway said of the unlock is said too: a lesson that has been given an exemption since loses it with its lock (EXEMPTION_ENDED), and the toast
                   // that says "upplåst" and no more would leave the reader to find that out from a lesson that has moved (g554).
