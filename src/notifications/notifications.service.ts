@@ -149,9 +149,13 @@ export class NotificationsService {
    * Several notices written together, as `notifyUsers` writes each: the rows of all of them in one statement for every RECIPIENT_CHUNK rows, the addresses of all who are
    * mailed read once (RECIPIENT_CHUNK people at a time), and then the same outbox entries, in the order the notices came. A bulk decision writes the notices of two hundred
    * lessons in the statements of one (cover.service.ts). Answers the recipients of all the notices, counted once for each notice.
+   *
+   * The bell and the app list a person's notices by `createdAt`, newest first, and Prisma gives every row of one `createMany` the same. Several notices written together are
+   * therefore stamped a millisecond apart, in the order they came and ending now, so that they are listed as when each was written on its own.
    */
   async notifyMany(tx: PrismaClient, notices: readonly NoticeInput[]): Promise<number> {
-    const prepared = notices.flatMap((notice) => {
+    const now = Date.now();
+    const prepared = notices.flatMap((notice, at) => {
       const userIds = [...new Set(notice.userIds)];
       if (userIds.length === 0) return [];
       const metaOf = (userId: string) => notice.metaFor?.get(userId) ?? notice.meta;
@@ -161,6 +165,7 @@ export class NotificationsService {
         userId,
         type: notice.type,
         meta: (notice.children?.has(userId) ? { ...metaOf(userId), children: notice.children.get(userId) } : metaOf(userId)) as Prisma.InputJsonValue,
+        ...(notices.length > 1 ? { createdAt: new Date(now - (notices.length - 1 - at)) } : {}),
       }));
       const external = this.delivery.wants({ type: notice.type, email: notice.email });
       return [{ notice, userIds, rows, metaOf, external, mails: external && Boolean(notice.email) && this.delivery.emailConfigured() }];

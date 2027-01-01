@@ -19,6 +19,7 @@
  *   (vb-e) ett databasfel som ett steg i en bit sväljer (sändningen till lärarnas appar sväljer sina egna) lämnar bitens transaktion avbruten och dess COMMIT blir en tyst ROLLBACK: biten tas inte för skriven, den försöks igen och alla besked finns;
  *   (vb-d) en liten `bulk` (10 lektioner) skriver beskeden i beslutets egen transaktion: kommer beslutet, kommer beskeden, och en `bulk` som nekas skriver inga.
  *   (vb-f) beskeden är verkligen i beslutets transaktion: när varje bit efter commit nekas har en `bulk` på 100 lektioner ändå alla sina besked och säger inget som förlorat.
+ *   (vb-j) fem lektioner i ett tryck kommer i elevens lista (nyast först, på `createdAt`) i den ordning de skrevs, som när varje besked skrevs för sig;
  *   (vb-h) lärarnas appar får sändningen för varje lektion i en `bulk` exakt en gång, också för lektionerna i en bit vars besked inte gick att skriva (appen hör om en lektion bara genom sändningen); den riktiga
  *          RealtimeService läser lektionerna som API-rollen med beslutsfattarens claims och en inspelande gateway tar emot det den skickar: bara lektionens egen lärare, lektionens nya status;
  *   (vb-i) tiden för beskeden är slut efter den första biten: lektionerna i bitarna som inte prövades sänds en gång vardera, och den första bitens sänds inte en gång till;
@@ -274,6 +275,24 @@ async function main(): Promise<void> {
       }
       assert.equal(await cancelled(school), 100);
       assert.equal((await noticesOf(school)).length, expectedNotices(school), 'every notice is written, with the decision');
+    });
+
+    await check('(vb-j) five lessons of one class in one bulk are listed to each pupil, newest first as the bell and the app read them, in the reverse of the order they were told, as when each notice was written on its own', async () => {
+      const school = await plant(owner, 'j', 5);
+      await cover.bulk({ action: 'CANCELLED', items: items(school) } as never, school.admin);
+      const startOf = await owner.$queryRawUnsafe<Array<{ id: string; startsAt: string }>>(
+        `SELECT id::text AS id, to_char("startsAt" AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"') AS "startsAt" FROM "CalendarLessons" WHERE "schoolId"='${school.schoolId}'`,
+      );
+      const told = school.lessons.map((lesson) => startOf.find((row) => row.id === lesson.lessonId)!.startsAt);
+      const pupils = await owner.$queryRawUnsafe<Array<{ id: string }>>(`SELECT id::text AS id FROM "Users" WHERE "schoolId"='${school.schoolId}' AND "role"='STUDENT'`);
+      assert.equal(pupils.length, 3);
+      for (const pupil of pupils) {
+        const listed = await owner.$queryRawUnsafe<Array<{ startsAt: string; createdAt: string }>>(
+          `SELECT meta->>'startsAt' AS "startsAt", "createdAt"::text AS "createdAt" FROM "Notifications" WHERE "userId"='${pupil.id}' ORDER BY "createdAt" DESC`,
+        );
+        assert.deepEqual(listed.map((row) => row.startsAt), [...told].reverse());
+        assert.equal(new Set(listed.map((row) => row.createdAt)).size, listed.length, 'no two at the same time');
+      }
     });
 
     /** The real RealtimeService (its reads run as the API role under the decision's claims) with a gateway that records what it is told to emit, one entry for each lesson and each time. */

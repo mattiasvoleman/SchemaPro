@@ -901,6 +901,22 @@ describe('NotificationsService', () => {
       ]);
     });
 
+    it('stamps the notices in the order they came, a millisecond apart and ending now, so that a person’s five lessons of one write are listed as when each was written on its own', async () => {
+      jest.spyOn(Date, 'now').mockReturnValue(Date.parse('2026-10-14T06:00:00.000Z'));
+      await service.notifyMany(client(), [1, 2, 3, 4, 5].map((lesson) => notice(['a', 'b'], 'LESSON_CANCELLED', `lesson ${lesson}`)));
+      const [{ data }] = tx.notification.createMany.mock.calls[0] as [{ data: Array<{ userId: string; meta: { subjectName: string }; createdAt: Date }> }];
+      // The list as the bell and the app read it: newest first, so the lesson told last is on top.
+      const listOfA = data.filter((row) => row.userId === 'a').sort((x, y) => y.createdAt.getTime() - x.createdAt.getTime());
+      expect(listOfA.map((row) => row.meta.subjectName)).toEqual(['lesson 5', 'lesson 4', 'lesson 3', 'lesson 2', 'lesson 1']);
+      expect(listOfA.map((row) => row.createdAt.toISOString())).toEqual(
+        ['06:00:00.000', '05:59:59.999', '05:59:59.998', '05:59:59.997', '05:59:59.996'].map((time) => `2026-10-14T${time}Z`),
+      );
+      // One notice alone is stamped as before, by Prisma.
+      tx.notification.createMany.mockClear();
+      await service.notifyUsers(client(), notice(['a'], 'LESSON_CANCELLED', 'alone'));
+      expect((tx.notification.createMany.mock.calls[0]![0] as { data: object[] }).data[0]).not.toHaveProperty('createdAt');
+    });
+
     it('cuts the rows at 500 whichever notices they are, and asks nothing when there is nobody to tell', async () => {
       const ids = (from: number) => Array.from({ length: 300 }, (_, i) => `u${from + i}`);
       await service.notifyMany(client(), [notice(ids(0), 'LESSON_CANCELLED', 'one'), notice(ids(300), 'LESSON_CANCELLED', 'two')]);
