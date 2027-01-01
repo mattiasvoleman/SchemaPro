@@ -237,7 +237,7 @@ function AckCard({
       <Text style={styles.rule}>{item.rule === 'ALL' ? t('acks.ruleAll') : t('acks.ruleAny')}</Text>
       {note ? <Note tone={note.tone} text={note.text} /> : null}
       {/* Always mounted, so a screen reader that follows live regions says what the button turned into. */}
-      <View style={styles.action} accessibilityLiveRegion="polite">
+      <View style={styles.action} accessibilityLiveRegion="polite" collapsable={false}>
         {confirmedWhen !== null ? (
           <View
             style={styles.confirmed}
