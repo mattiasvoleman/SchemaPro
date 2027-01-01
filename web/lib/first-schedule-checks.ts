@@ -43,6 +43,9 @@ export const CHECK_OF_GAP: Readonly<Record<string, CheckWeight | null>> = {
   ACK_OFF: null,
   VIEWER_OFF: null,
   SICK_REPORT_OFF: null,
+  // Whose group a pupil is in changes no lesson a run lays.
+  PUPILS_WITHOUT_HALF: null,
+  PUPILS_OUTSIDE_PARALLEL_GROUPS: null,
 };
 
 /** The gaps that are the school's and not a läsår's: said of a year the intake did not read too (it reads the active one alone). */

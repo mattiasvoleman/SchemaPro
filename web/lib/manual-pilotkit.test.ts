@@ -112,6 +112,8 @@ const LABEL_HOME: Readonly<Record<string, string>> = {
   "Stoppar Generera": "intake.levels.HARD",
   "Ger ett sämre schema": "intake.levels.SOFT",
   "För andra steg": "intake.levels.INFO",
+  // Vad kom in: the names of the pupils of a gap are read on this press.
+  "Visa eleverna": "intake.showPupils",
   "Från ett annat program": "scheduleExchange.table.title",
   Förutsättningar: "generate.prerequisites",
   "Generera schema": "generate.run",
