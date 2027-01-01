@@ -1,10 +1,15 @@
-// Sond: frånvarons räkningar håller tiden när databasen saknar statistik över tabellerna (20270429100000), som efter en återläsning eller en första stor
+// Sond: frånvarons räkningar håller tiden när databasen saknar statistik över tabellerna (20270429100000, mönstren 20270504090000), som efter en återläsning eller en första stor
 // inläsning. Den räknar sidorna varje funktion läser (EXPLAIN med BUFFERS tar med allt funktionen kör), inte tiden: en upptagen dator ändrar inte dem.
 //
 //   fu-a  nattens frånvarobevakning   app.absence_watch_evaluate
 //   fu-b  månadens summor             app.absence_stats_month
 //   fu-c  klassens elever             app.absence_stats_class_pupils
 //   fu-d  elevens månader             app.absence_stats_pupil
+//   fu-e  klassens mönster            app.absence_stats_patterns
+//   fu-f  elevens mönster             app.absence_stats_patterns
+//
+// Mönstren räknas som i tabeller som tömts och inte krympt (0 rader, sidorna kvar): i en tabell som aldrig räknats går också deras gamla form fort. De andra håller
+// inte tiden där förrän ANALYZE har körts (docs/DEPLOYMENT.md 78.2).
 //
 // För var och en: högst så många sidor per markering utan statistik som gränsen säger (PER_MARK), och samma svar som med statistik.
 //
@@ -95,7 +100,8 @@ async function main(): Promise<void> {
         const plan = ((await q(`EXPLAIN (ANALYZE, BUFFERS, FORMAT JSON) SELECT * FROM ${call}`, values))[0]!['QUERY PLAN'] as Array<{ Plan: Plan }>)[0]!.Plan;
         return plan['Shared Hit Blocks'] + plan['Shared Read Blocks'];
       });
-      const answer = await step(async () => ({ rows: await q(`SELECT * FROM ${call}`, values), left: await q(left, [school]) }));
+      // The rows as a set: the patterns are answered in no order of their own.
+      const answer = await step(async () => ({ rows: (await q(`SELECT * FROM ${call}`, values)).map((row) => JSON.stringify(row)).sort(), left: await q(left, [school]) }));
       return { pages, answer: JSON.stringify(answer) };
     };
 
@@ -107,6 +113,8 @@ async function main(): Promise<void> {
       { label: 'fu-b månadens summor', call: 'app.absence_stats_month($1::uuid, $2::date, $3::date)', values: [school, month, yesterday], asAdmin: false, left: SUMS, limit: PER_MARK.month },
       { label: 'fu-c klassens elever', call: 'app.absence_stats_class_pupils($1::uuid, $2::date, $3::date)', values: [klass.id, first, last], asAdmin: true, left: NOTHING, limit: PER_MARK.classPupils },
       { label: 'fu-d elevens månader', call: 'app.absence_stats_pupil($1::uuid, $2::date, $3::date)', values: [pupil, first, last], asAdmin: true, left: NOTHING, limit: PER_MARK.pupil },
+      { label: 'fu-e klassens mönster', call: 'app.absence_stats_patterns($1::uuid, NULL::uuid, $2::date, $3::date)', values: [klass.id, first, last], asAdmin: true, left: NOTHING, limit: PER_MARK.classPatterns, emptied: true },
+      { label: 'fu-f elevens mönster', call: 'app.absence_stats_patterns(NULL::uuid, $1::uuid, $2::date, $3::date)', values: [pupil, first, last], asAdmin: true, left: NOTHING, limit: PER_MARK.pupilPatterns, emptied: true },
     ];
 
     await q(`DELETE FROM pg_statistic WHERE starelid = ANY (SELECT format('public.%I', t)::regclass FROM unnest($1::text[]) t)`, [TABLES]);
@@ -117,7 +125,15 @@ async function main(): Promise<void> {
     await q(`LOCK TABLE ${TABLES.map((t) => `"${t}"`).join(', ')} IN SHARE UPDATE EXCLUSIVE MODE`);
     await q(`UPDATE pg_class SET reltuples = -1, relpages = 0, relallvisible = 0 WHERE oid = ANY (SELECT format('public.%I', t)::regclass FROM unnest($1::text[]) t)`, [TABLES]);
     const without = [];
-    for (const door of DOORS) without.push(await run(door.call, door.values, door.asAdmin, door.left));
+    // The emptied ones come last: the sizes are changed once.
+    let emptied = false;
+    for (const door of DOORS) {
+      if (door.emptied && !emptied) {
+        emptied = true;
+        await q(`UPDATE pg_class c SET reltuples = 0, relpages = greatest(pg_relation_size(c.oid) / 8192, 1) WHERE oid = ANY (SELECT format('public.%I', t)::regclass FROM unnest($1::text[]) t)`, [TABLES]);
+      }
+      without.push(await run(door.call, door.values, door.asAdmin, door.left));
+    }
     await q(`ANALYZE ${TABLES.map((t) => `"${t}"`).join(', ')}`);
     for (const [i, door] of DOORS.entries()) {
       const given = await run(door.call, door.values, door.asAdmin, door.left);
@@ -135,7 +151,7 @@ async function main(): Promise<void> {
     await sql.end();
   }
   if (failures > 0) {
-    console.error(`${failures} av 4 håller inte`);
+    console.error(`${failures} håller inte`);
     process.exit(1);
   }
   console.log('Frånvarons räkningar håller tiden utan statistik.');
@@ -143,9 +159,9 @@ async function main(): Promise<void> {
 
 /**
  * Pages for each mark of the school. Measured with the change: 1.13, 1.14, 0.15 and 0.003; the month between 0.6 and 2.0 in a database where other probes have run (how the
- * tables lie decides the plan). The same school without it: 122, 5.6, 8.2 and 0.32.
+ * tables lie decides the plan). The same school without it: 122, 5.6, 8.2 and 0.32. The patterns 0.99 and 0.003, and without their change 3.1 and 0.11.
  */
-const PER_MARK = { evaluate: 4, month: 3.5, classPupils: 0.8, pupil: 0.03 };
+const PER_MARK = { evaluate: 4, month: 3.5, classPupils: 0.8, pupil: 0.03, classPatterns: 2, pupilPatterns: 0.02 };
 
 main().catch((error: unknown) => {
   console.error(error);
