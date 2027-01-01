@@ -30,6 +30,10 @@
  * no ceiling. Equal teachers are split by name, never by id. A gap nobody can
  * take is said, with how many were stopped by what.
  *
+ * TWO PARTS ARE SAID AS ONE where they follow on each other and say the same
+ * thing (`inRuns`): the same teacher, or nobody for the same reasons. Never
+ * across a week that no part has.
+ *
  * PURE. The service reads the rows and hands them in.
  */
 
@@ -334,6 +338,42 @@ export function cutGap(gap: Pick<ProposalGap, 'dayOfWeek' | 'from' | 'to' | 'day
       return { from, to, days: gap.days.filter((day) => day >= from && day <= to) };
     })
     .filter((part) => part.days.length > 0);
+}
+
+/** A part of a gap: which gap it is of, before the cutting, and the first and the last of its dates. */
+export interface PartOfGap {
+  whole: number;
+  from: string;
+  to: string;
+}
+
+/** Whether `next` is the part that follows on `part`: the same gap, and no week between them. */
+export const followsOn = (part: PartOfGap, next: PartOfGap): boolean => next.whole === part.whole && next.from === addDays(part.to, 7);
+
+/** The items in runs: those of parts that follow on each other and answer the same to `same` are one run, by date. A run stands where its first item stood. */
+export function inRuns<T>(items: readonly T[], partOf: (item: T) => PartOfGap, same: (item: T) => string): T[][] {
+  const alike = new Map<string, { item: T; at: number }[]>();
+  items.forEach((item, at) => {
+    const key = `${partOf(item).whole}|${same(item)}`;
+    const list = alike.get(key);
+    if (list) list.push({ item, at });
+    else alike.set(key, [{ item, at }]);
+  });
+  const runs: { items: T[]; at: number }[] = [];
+  for (const list of alike.values()) {
+    list.sort((a, b) => partOf(a.item).from.localeCompare(partOf(b.item).from));
+    let run: (typeof runs)[number] | null = null;
+    for (const { item, at } of list) {
+      if (run && followsOn(partOf(run.items[run.items.length - 1]!), partOf(item))) {
+        run.items.push(item);
+        run.at = Math.min(run.at, at);
+      } else {
+        run = { items: [item], at };
+        runs.push(run);
+      }
+    }
+  }
+  return runs.sort((a, b) => a.at - b.at).map((run) => run.items);
 }
 
 const mondays = new WeakMap<ProposalGap, string[]>();

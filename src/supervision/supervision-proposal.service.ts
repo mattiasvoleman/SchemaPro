@@ -16,6 +16,8 @@ import type { CreateSupervisionBatchDto, UndoSupervisionBatchDto } from './dto/s
 import {
   basisOf,
   cutGap,
+  followsOn,
+  inRuns,
   proposalSteps,
   ramLeftFor,
   ramRefusal,
@@ -25,6 +27,7 @@ import {
   type AwaySpan,
   type CoverBooking,
   type Engagement,
+  type PartOfGap,
   type Proposal,
   type ProposalGap,
   type ProposalInput,
@@ -57,7 +60,8 @@ import { chargedShift, supervisionOfTeachers, type LoadShift } from './supervisi
  * The proposal reads and writes nothing. The batch takes the same locks as a
  * pass by hand, in the same order, reads everything again under them and asks
  * each row what the proposal asked it, so a preview that has gone stale is
- * refused with its reason and nothing is written. Ångra removes only a pass
+ * refused with its reason and nothing is written. A row that stands for several
+ * parts is asked part by part and written as one pass. Ångra removes only a pass
  * that still stands as it was made and that the vikarietavla has decided
  * nothing about; the others are named.
  */
@@ -75,8 +79,8 @@ const addDays = (day: string, days: number) => asDay(new Date(parseDateString(da
 const isoWeekday = (day: string) => parseDateString(day).getUTCDay() || 7;
 const onOrAfter = (day: string, weekday: number) => addDays(day, (weekday - isoWeekday(day) + 7) % 7);
 
-/** A gap as the proposal asks it, with the dates a pass made for it is written with. */
-export interface ServiceGap extends ProposalGap {
+/** A gap as the proposal asks it, with the dates a pass made for it is written with, and which gap it was cut from. */
+export interface ServiceGap extends ProposalGap, PartOfGap {
   validFrom: string | null;
   validTo: string | null;
 }
@@ -92,6 +96,8 @@ export interface ProposedShiftView {
   /** The first and the last date the pass would run on. */
   from: string;
   to: string;
+  /** The parts the row stands for, each with its first and last date, in order: one where nothing was joined. */
+  parts: { from: string; to: string }[];
   /** Rastvakt minutes a week the teacher has before it, the rows above counted. */
   minutesBefore: number;
   /** Left of the uppdrag's minutes a week before it; null where no teacher has such an uppdrag. */
@@ -147,7 +153,7 @@ async function readBasis(tx: PrismaClient, schoolId: string, academicYearId: str
   const today = asDay(todayInZone(timezone, now));
   const ahead = today > year.startDate ? today : year.startDate;
 
-  const uncut: ServiceGap[] = [];
+  const uncut: Omit<ServiceGap, 'whole'>[] = [];
   for (const gap of coverage.gaps) {
     const area = areaById.get(gap.areaId)!;
     // A pass made today is for the days ahead: a stretch already begun starts at the next of its weekdays.
@@ -271,10 +277,11 @@ async function readBasis(tx: PrismaClient, schoolId: string, academicYearId: str
 
   // Cut where the uppdrag Rastvakt change: each part is a pass of its own, for those who have time then. The batch reads the same and so knows the rows again.
   const cuts = uppdragCuts(teachers, today, year.endDate);
-  const gaps: ServiceGap[] = uncut.flatMap((gap) =>
+  const gaps: ServiceGap[] = uncut.flatMap((gap, whole) =>
     cutGap(gap, cuts).map((part) => ({
       ...gap,
       ...part,
+      whole,
       validFrom: part.from === gap.from ? gap.validFrom : part.from,
       validTo: part.to === gap.to ? gap.validTo : part.to,
     })),
@@ -460,6 +467,23 @@ function stale(code: string, message: string, gap: { areaName: string; dayOfWeek
   });
 }
 
+/** The part a row of the batch names, or the parts that follow on each other from its first date to its last; null where there is none. */
+function partsOf(gaps: readonly ServiceGap[], row: Pick<ServiceGap, 'areaId' | 'dayOfWeek' | 'start' | 'end' | 'validFrom' | 'validTo'>): ServiceGap[] | null {
+  const here = gaps.filter((gap) => gap.areaId === row.areaId && gap.dayOfWeek === row.dayOfWeek && gap.start === row.start && gap.end === row.end);
+  for (const first of here.filter((gap) => gap.validFrom === row.validFrom)) {
+    const run = [first];
+    let last = first;
+    while (last.validTo !== row.validTo) {
+      const next = here.find((gap) => followsOn(last, gap));
+      if (!next) break;
+      run.push(next);
+      last = next;
+    }
+    if (last.validTo === row.validTo) return run;
+  }
+  return null;
+}
+
 @Injectable()
 export class SupervisionProposalService {
   constructor(private readonly prisma: PrismaService) {}
@@ -472,31 +496,46 @@ export class SupervisionProposalService {
       // Tjänstgöringsgrad and ram decide who is named; an absence ahead decides who is not.
       await recordRead(tx, 'EMPLOYMENT', basis.teachers.map((teacher) => teacher.userId), user.channel);
       await recordRead(tx, 'STAFF_ABSENCES', basis.absent, user.channel);
+      // Parts that follow on each other and say the same are one row: the same teacher, or as many missing for the same reasons.
+      const passes = inRuns(result.passes, (pass) => pass.gap, (pass) => pass.userId);
+      const unfilled = inRuns(
+        result.unfilled,
+        (left) => left.gap,
+        (left) => JSON.stringify([left.missing, Object.entries(left.reasons).sort()]),
+      );
       return {
         basis: result.basis,
-        shifts: result.passes.map(({ gap, userId, minutesBefore, ramLeft }) => ({
-          areaId: gap.areaId,
-          userId,
-          dayOfWeek: gap.dayOfWeek,
-          startTime: clock(gap.start),
-          endTime: clock(gap.end),
-          validFrom: gap.validFrom,
-          validTo: gap.validTo,
-          from: gap.from,
-          to: gap.to,
-          minutesBefore,
-          ramLeft,
-        })),
-        unfilled: result.unfilled.map(({ gap, missing, reasons }) => ({
-          areaId: gap.areaId,
-          dayOfWeek: gap.dayOfWeek,
-          startTime: clock(gap.start),
-          endTime: clock(gap.end),
-          from: gap.from,
-          to: gap.to,
-          missing,
-          reasons,
-        })),
+        shifts: passes.map((run) => {
+          const [{ gap, userId, minutesBefore, ramLeft }, last] = [run[0]!, run[run.length - 1]!.gap];
+          return {
+            areaId: gap.areaId,
+            userId,
+            dayOfWeek: gap.dayOfWeek,
+            startTime: clock(gap.start),
+            endTime: clock(gap.end),
+            validFrom: gap.validFrom,
+            validTo: last.validTo,
+            from: gap.from,
+            to: last.to,
+            parts: run.map(({ gap: part }) => ({ from: part.from, to: part.to })),
+            minutesBefore,
+            // The least left for any of the parts: the ceiling holds in every week.
+            ramLeft: ramLeft === null ? null : Math.min(...run.map((pass) => pass.ramLeft!)),
+          };
+        }),
+        unfilled: unfilled.map((run) => {
+          const { gap, missing, reasons } = run[0]!;
+          return {
+            areaId: gap.areaId,
+            dayOfWeek: gap.dayOfWeek,
+            startTime: clock(gap.start),
+            endTime: clock(gap.end),
+            from: gap.from,
+            to: run[run.length - 1]!.gap.to,
+            missing,
+            reasons,
+          };
+        }),
       };
     });
   }
@@ -520,25 +559,31 @@ export class SupervisionProposalService {
         const basis = await readBasis(tx, schoolId, dto.academicYearId, now);
         const ramOf = new Map(basis.teachers.map((teacher) => [teacher.userId, teacher.ram]));
         const limited = basisOf(basis.teachers) === 'UPPDRAG';
-        const held = [...basis.engagements];
         const left = new Map(basis.gaps.map((gap) => [gap, gap.missing]));
-        // Every row is judged before the first is written.
-        const writes: Prisma.SupervisionShiftUncheckedCreateInput[] = [];
-        for (const [index, row] of dto.shifts.entries()) {
+        // What each row is of, and the passes it is when asked: one for each part.
+        const asked = dto.shifts.map((row) => {
           const start = minutesOfTime(parseTimeString(row.startTime));
           const end = minutesOfTime(parseTimeString(row.endTime));
           const validFrom = row.validFrom ?? null;
           const validTo = row.validTo ?? null;
-          const gap = basis.gaps.find(
-            (entry) =>
-              entry.areaId === row.areaId &&
-              entry.dayOfWeek === row.dayOfWeek &&
-              entry.start === start &&
-              entry.end === end &&
-              entry.validFrom === validFrom &&
-              entry.validTo === validTo,
-          );
-          if (!gap || left.get(gap) === 0) {
+          const parts = partsOf(basis.gaps, { areaId: row.areaId, dayOfWeek: row.dayOfWeek, start, end, validFrom, validTo });
+          const passes: Engagement[] = (parts ?? []).map((part) => ({
+            teacherId: row.userId,
+            kind: 'PASS',
+            dayOfWeek: row.dayOfWeek,
+            start,
+            end,
+            from: part.from,
+            to: part.to,
+            weeks: 'ALL_WEEKS',
+            siteId: part.siteId,
+          }));
+          return { row, start, end, validFrom, validTo, parts, passes };
+        });
+        // Every row is judged before the first is written.
+        const writes: Prisma.SupervisionShiftUncheckedCreateInput[] = [];
+        for (const [index, { row, start, end, validFrom, validTo, parts }] of asked.entries()) {
+          if (!parts || parts.some((part) => left.get(part) === 0)) {
             throw stale(
               SUPERVISION_GAP_FILLED,
               `Luckan ${passWords(basis.areaNames.get(row.areaId) ?? '', row.dayOfWeek, start, end)} har ändrats eller fyllts sedan förslaget hämtades. Inget pass skapades; hämta förslaget på nytt.`,
@@ -549,31 +594,7 @@ export class SupervisionProposalService {
           if (!basis.active.has(row.userId)) {
             throw new ConflictException({ message: 'Läraren är avaktiverad och kan inte få ett rastvaktspass.', code: SUPERVISION_TEACHER_INACTIVE });
           }
-          const own = held.filter((entry) => entry.teacherId === row.userId);
-          const reason =
-            refusalOf(gap, row.userId, own.filter((entry) => entry.dayOfWeek === row.dayOfWeek), basis) ??
-            (limited ? ramRefusal(gap, ramLeftFor(gap, ramOf.get(row.userId) ?? [], own)) : null);
-          if (reason) {
-            throw stale(
-              SUPERVISION_PROPOSAL_STALE,
-              `Läraren kan inte längre ta passet ${passWords(gap.areaName, row.dayOfWeek, start, end)}. Inget pass skapades; hämta förslaget på nytt.`,
-              gap,
-              index + 1,
-              reason,
-            );
-          }
-          left.set(gap, left.get(gap)! - 1);
-          held.push({
-            teacherId: row.userId,
-            kind: 'PASS',
-            dayOfWeek: row.dayOfWeek,
-            start,
-            end,
-            from: gap.from,
-            to: gap.to,
-            weeks: 'ALL_WEEKS',
-            siteId: gap.siteId,
-          });
+          for (const part of parts) left.set(part, left.get(part)! - 1);
           const typedFrom = validFrom ? parseDateString(validFrom) : null;
           const typedTo = validTo ? parseDateString(validTo) : null;
           assertDates(bounds, typedFrom, typedTo);
@@ -589,6 +610,46 @@ export class SupervisionProposalService {
             ...stored,
             note: null,
           });
+        }
+        const judged = asked.flatMap((entry, index) => entry.parts!.map((part, at) => ({ ...entry, index, part, pass: entry.passes[at]! })));
+        /** The refusal the parts meet when judged in this order, or null. */
+        const judge = (order: typeof judged): ConflictException | null => {
+          const held = [...basis.engagements];
+          for (const [at, { index, row, start, end, part, pass }] of order.entries()) {
+            const own = held.filter((entry) => entry.teacherId === row.userId);
+            const onTheDay = (entries: readonly Engagement[]) => entries.filter((entry) => entry.dayOfWeek === row.dayOfWeek);
+            let reason = refusalOf(part, row.userId, onTheDay(own), basis);
+            // A walk can lead by way of a pass not yet judged, which the proposal had placed before this part: the day as it will be decides.
+            if (reason === 'TRAVEL') {
+              const later = order.slice(at + 1).flatMap((other) => (other.row.userId === row.userId ? [other.pass] : []));
+              reason = refusalOf(part, row.userId, onTheDay([...own, ...later]), basis);
+            }
+            reason ??= limited ? ramRefusal(part, ramLeftFor(part, ramOf.get(row.userId) ?? [], own)) : null;
+            if (reason) {
+              return stale(
+                SUPERVISION_PROPOSAL_STALE,
+                `Läraren kan inte längre ta passet ${passWords(part.areaName, row.dayOfWeek, start, end)}. Inget pass skapades; hämta förslaget på nytt.`,
+                part,
+                index + 1,
+                reason,
+              );
+            }
+            held.push(pass);
+          }
+          return null;
+        };
+        const refusal = judge(judged);
+        if (refusal) {
+          // The rows' order is not the proposal's once a row is several parts, and where an uppdrag changes in the middle of a week the ceiling differs from
+          // day to day: then the order the proposal placed the parts in decides.
+          const placedAt = new Map<ServiceGap, Map<string, number>>();
+          for (const [at, pass] of (await propose(basis)).passes.entries()) {
+            placedAt.set(pass.gap, (placedAt.get(pass.gap) ?? new Map<string, number>()).set(pass.userId, at));
+          }
+          const rank = (entry: (typeof judged)[number]) => placedAt.get(entry.part)?.get(entry.row.userId) ?? Number.MAX_SAFE_INTEGER;
+          const again = judge([...judged].sort((a, b) => rank(a) - rank(b) || a.index - b.index));
+          // Where the ceiling refused in the rows' order that may be the order's doing: what still stands in the proposal's order is said.
+          if (again) throw (refusal.getResponse() as { params?: { reason?: string } }).params?.reason === 'RAM' ? again : refusal;
         }
         const created: SupervisionShiftView[] = [];
         // No lesson clashes to say: a lesson in the way refused its row above.

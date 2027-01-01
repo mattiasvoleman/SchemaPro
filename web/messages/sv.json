@@ -6225,10 +6225,10 @@
       "undo": "Ångra",
       "undone": "{count, plural, =0 {Inga pass togs bort.} one {Ett pass togs bort.} other {# pass togs bort.}}",
       "kept": "{count, plural, one {Ett pass står kvar:} other {# pass står kvar:}}",
-      "keptRow": "{day} {start}–{end}, {area}: {teacher} – {reason, select, HAS_COVER {har ett beslut på vikarietavlan} other {har ändrats sedan det skapades}}",
+      "keptRow": "{day} {start}–{end}, {area}, {from} – {to}: {teacher} – {reason, select, HAS_COVER {har ett beslut på vikarietavlan} other {har ändrats sedan det skapades}}",
       "errors": {
-        "SUPERVISION_GAP_FILLED": "Inget pass skapades. {day} {start}–{end}, {area}: luckan har ändrats eller fyllts sedan förslaget hämtades. Förslaget är hämtat på nytt.",
-        "SUPERVISION_PROPOSAL_STALE": "Inget pass skapades. {day} {start}–{end}, {area}: passet går inte längre – {reason, select, LESSON {en lektion ligger i vägen} PASS {ett annat pass ligger i vägen} OTHER_SCHOOL {läraren är på en annan skola då} CLOSED {tiden är stängd} AWAY {läraren är borta de flesta av dagarna} LUNCH {ingen lunch skulle bli kvar} RAST {det blir mer än fem timmar utan rast} TRAVEL {läraren hinner inte dit eller därifrån} RAM {lärarens tid i uppdraget räcker inte} other {något har ändrats}}. Förslaget är hämtat på nytt.",
+        "SUPERVISION_GAP_FILLED": "Inget pass skapades. {day} {start}–{end}, {area}, {from} – {to}: luckan har ändrats eller fyllts sedan förslaget hämtades. Förslaget är hämtat på nytt.",
+        "SUPERVISION_PROPOSAL_STALE": "Inget pass skapades. {day} {start}–{end}, {area}, {from} – {to}: passet går inte längre – {reason, select, LESSON {en lektion ligger i vägen} PASS {ett annat pass ligger i vägen} OTHER_SCHOOL {läraren är på en annan skola då} CLOSED {tiden är stängd} AWAY {läraren är borta de flesta av dagarna} LUNCH {ingen lunch skulle bli kvar} RAST {det blir mer än fem timmar utan rast} TRAVEL {läraren hinner inte dit eller därifrån} RAM {lärarens tid i uppdraget räcker inte} other {något har ändrats}}. Förslaget är hämtat på nytt.",
         "SUPERVISION_TEACHER_INACTIVE": "Inget pass skapades. En av lärarna har avaktiverats. Förslaget är hämtat på nytt.",
         "SUPERVISION_SHIFT_CLASH": "Inget pass skapades. Någon annan hann ge läraren ett pass på samma tid. Förslaget är hämtat på nytt.",
         "SUPERVISION_SHIFT_LIMIT": "Inget pass skapades. Läsåret har nått sitt största antal rastvaktspass."
