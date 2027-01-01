@@ -150,7 +150,7 @@ export function ChildAttendanceScreen(): React.JSX.Element {
             </View>
           ) : null}
           {/* In the tree before a failure is: a region that appears with its words is not read out. */}
-          <View accessibilityLiveRegion="polite">
+          <View accessibilityLiveRegion="polite" collapsable={false}>
             {answer.kind === 'FAILED' ? <Notice alert title={t('childAttendance.loadFailed')} body={t('childAttendance.loadFailedHint')} /> : null}
           </View>
           {answer.kind === 'LOADING' ? (
