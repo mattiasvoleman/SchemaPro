@@ -78,6 +78,18 @@ async function putBack(browser: BrowserClient, previous: Session | null, now: st
   return null;
 }
 
+/**
+ * Ends the link's session at Auth, as the page is left. A plain request: no client has to be loaded for it, and
+ * `keepalive` lets it arrive after the page has gone. Auth takes it only with a token that has not expired.
+ */
+function endLinkSession(accessToken: string): void {
+  void fetch(`${process.env.NEXT_PUBLIC_SUPABASE_URL}/auth/v1/logout?scope=local`, {
+    method: "POST",
+    headers: { apikey: process.env.NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY!, authorization: `Bearer ${accessToken}` },
+    keepalive: true,
+  }).catch(() => {});
+}
+
 /** Signs this browser in as the person whose password was just chosen. */
 async function signIn(browser: BrowserClient, linkClient: LinkClient, before: string | null): Promise<boolean> {
   try {
@@ -113,6 +125,11 @@ async function signIn(browser: BrowserClient, linkClient: LinkClient, before: st
  * unless its person is the one signed in: nothing before the press has said
  * whose it is, and it may be anybody's. A `code` is one this browser asked for.
  * Whoever was signed in stays so until the password has been changed.
+ *
+ * Leaving the page ends the link's session, unless the browser has become
+ * signed in with it: a link after the # stays in the browser's history, and
+ * would otherwise still hold there. Nothing is sent for a link that has given
+ * no session: a `token_hash` or a `code` that nobody has pressed Save with.
  *
  * A link for staff at a school that requires the school account is refused by
  * the access-token hook, either before the browser gets here (the refusal is
@@ -179,15 +196,34 @@ export function UpdatePasswordForm({
   const stripped = useRef(false);
   /** A change of password went unanswered: Auth may have made it. */
   const unanswered = useRef(false);
+  /** The access token of the link's session, while that session is not this browser's own: leaving the page ends it. */
+  const toEnd = useRef<string | null>(null);
+  /** The page has been left and that session ended: brought back by Back, it has no link any more. */
+  const gone = useRef(false);
 
   // Before any effect that could make a client, which would act on the address by itself.
   useLayoutEffect(() => {
-    current.current ??= readPasswordLink(window.location.hash, window.location.search);
+    if (!current.current) {
+      current.current = readPasswordLink(window.location.hash, window.location.search);
+      if (current.current.kind === "session") toEnd.current = current.current.accessToken;
+    }
     if (window.location.hash || window.location.search) {
       window.history.replaceState(window.history.state, "", window.location.pathname);
       stripped.current = true;
     }
     setLink(current.current);
+  }, []);
+
+  // `pagehide`, not a cleanup of an effect: React also runs those while the page stays.
+  useLayoutEffect(() => {
+    const leave = () => {
+      if (!toEnd.current) return;
+      endLinkSession(toEnd.current);
+      toEnd.current = null;
+      gone.current = true;
+    };
+    window.addEventListener("pagehide", leave);
+    return () => window.removeEventListener("pagehide", leave);
   }, []);
 
   // Next's router keeps a copy of the address of its own, and writes it back on a refresh. It learns of the clean one
@@ -202,6 +238,7 @@ export function UpdatePasswordForm({
   const takeFocus = useCallback((node: HTMLElement | null) => node?.focus(), []);
 
   const save = async (password: string): Promise<Outcome> => {
+    if (gone.current) return "linkOld";
     const browser = await loadClient();
     // Asked at every press: another tab may have signed somebody in or out since the last one.
     const kept = await browser.auth.getSession();
@@ -224,6 +261,8 @@ export function UpdatePasswordForm({
         }
         held = current.current = { kind: "session", accessToken: data.session.access_token, refreshToken: data.session.refresh_token, email: null };
         previous = await putBack(browser, previous, data.session.user.id);
+        // The browser is somebody else's again, so the link's session is this page's alone.
+        if (previous && previous.user.id !== data.session.user.id) toEnd.current = data.session.access_token;
       }
       linkClient = await loadLinkClient();
       const { data, error } =
@@ -231,13 +270,18 @@ export function UpdatePasswordForm({
           ? await linkClient.auth.verifyOtp({ token_hash: held.tokenHash, type: held.type })
           : await linkClient.auth.setSession({ access_token: held.accessToken, refresh_token: held.refreshToken });
       if (error) return redeemProblem(error);
+      // A `code` was traded by the browser's own client: whose its session is has been settled above.
+      if (link?.kind !== "code") toEnd.current = data.session?.access_token ?? toEnd.current;
       // The address on the page is read out of a token nothing has checked: an expired one that names the reader, beside
       // another's refresh token, would change that other account's password under the reader's own address.
       if (held.kind === "session" && held.email && data.session?.user.email?.toLowerCase() !== held.email.toLowerCase()) return "linkOld";
       redeemed.current = linkClient;
     }
 
-    const person = (await linkClient.auth.getSession()).data.session?.user;
+    const linked = (await linkClient.auth.getSession()).data.session;
+    // The client may have renewed it since it was redeemed.
+    if (linked && toEnd.current) toEnd.current = linked.access_token;
+    const person = linked?.user;
     // Without an address there is nothing to say whose password it is.
     if (!person?.email) return "linkOld";
     const here = previous?.user;
@@ -256,7 +300,10 @@ export function UpdatePasswordForm({
       unanswered.current ||= problem === "notReached";
       return problem;
     }
-    return (await signIn(browser, linkClient, here?.id ?? null)) ? "signedIn" : "savedOnly";
+    if (!(await signIn(browser, linkClient, here?.id ?? null))) return "savedOnly";
+    // The session is the browser's own now, and stays when the next page is loaded.
+    toEnd.current = null;
+    return "signedIn";
   };
 
   const handleSubmit = async (event: React.FormEvent<HTMLFormElement>) => {

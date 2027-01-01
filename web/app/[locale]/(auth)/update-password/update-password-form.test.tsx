@@ -73,6 +73,8 @@ const auth = {
   noSession: false,
   /** GET /user stops answering once a password has been changed: the hand-over to the browser then fails. */
   dropAfterChange: false,
+  /** What the page itself has asked to be ended as it was left. */
+  ended: [] as { token: string; scope: string | null; apikey: string | null }[],
 };
 
 function session(person: Person) {
@@ -121,7 +123,10 @@ async function standIn(input: RequestInfo | URL, init?: RequestInit): Promise<Re
     return owner ? answer(200, session(owner)) : refusal(400, "refresh_token_not_found", "Invalid Refresh Token: Refresh Token Not Found");
   }
   if (route === "/recover") return answer(200, {});
-  if (route === "/logout") return new Response(null, { status: 204 });
+  if (route === "/logout") {
+    if (init?.keepalive) auth.ended.push({ token: bearer, scope: url.searchParams.get("scope"), apikey: new Headers(init.headers).get("apikey") });
+    return new Response(null, { status: 204 });
+  }
   if (route === "/user") {
     if (method === "GET" && auth.dropAfterChange && auth.changed.length > 0) throw new TypeError("fetch failed");
     if (!person) return refusal(403, "bad_jwt", "invalid JWT");
@@ -271,6 +276,7 @@ beforeEach(() => {
   auth.noSession = false;
   auth.passwords.clear();
   auth.dropAfterChange = false;
+  auth.ended.length = 0;
   pages.load.mockReset();
   vi.stubGlobal("fetch", vi.fn(standIn));
   for (const entry of document.cookie.split("; ").filter(Boolean)) document.cookie = `${entry.split("=")[0]}=; max-age=0; path=/`;
@@ -819,5 +825,166 @@ describe("what the page says and does besides", () => {
 
     expect(sent.querySelector("form")!.method).toBe("post");
     expect(sent.querySelector("button")!.disabled).toBe(true);
+  });
+});
+
+describe("leaving the page", () => {
+  const leave = () => act(async () => void window.dispatchEvent(new Event("pagehide")));
+  const ready = () => waitFor(() => expect(screen.getByRole("button")).toBeEnabled());
+  const endedTokens = () => auth.ended.map((request) => request.token);
+  const ownerOfEnded = () => auth.ended.map((request) => auth.access.get(request.token)?.id);
+
+  it("ends the session of a link after the #, once, also where nothing was pressed", async () => {
+    const tokens = session(LINKED);
+    open(fragmentOf(tokens));
+    await ready();
+    expect(auth.calls).toEqual([]);
+
+    await leave();
+    await leave();
+
+    expect(auth.calls).toEqual(["POST /logout"]);
+    expect(auth.ended).toEqual([{ token: tokens.access_token, scope: "local", apikey: "publishable-test-key" }]);
+  });
+
+  it.each([
+    ["a token_hash nobody has pressed Save with", "?token_hash=good-invite&type=invite"],
+    ["a code nobody has pressed Save with", "?code=good-code"],
+    ["a link Auth refused", "#error=access_denied&error_code=otp_expired"],
+    ["no link", ""],
+  ])("sends nothing for %s", async (_name, carried) => {
+    open(carried);
+    await act(async () => {});
+
+    await leave();
+
+    expect(auth.calls).toEqual([]);
+  });
+
+  it("sends nothing where redeeming gave no session", async () => {
+    open("?token_hash=used-up&type=recovery");
+    await save();
+    await screen.findByText(labels.linkOld);
+
+    await leave();
+
+    expect(auth.ended).toEqual([]);
+  });
+
+  it("ends the session a token_hash has given", async () => {
+    open("?token_hash=good-invite&type=invite");
+    await save();
+    await screen.findByText(question());
+
+    await leave();
+
+    expect(ownerOfEnded()).toEqual([LINKED.id]);
+  });
+
+  it("ends a code's session where somebody else is the browser's again, and not theirs", async () => {
+    await signInAs(OTHER);
+    await (await browserClient()).auth.resetPasswordForEmail(LINKED.email);
+    open("?code=good-code");
+    await save();
+    await screen.findByText(question(OTHER));
+
+    await leave();
+
+    expect(ownerOfEnded()).toEqual([LINKED.id]);
+    expect(await signedInNow()).toBe(OTHER.id);
+  });
+
+  it("leaves a code's session where it is the browser's own, also after a password that was refused", async () => {
+    await (await browserClient()).auth.resetPasswordForEmail(LINKED.email);
+    auth.weakOnce = true;
+    open("?code=good-code");
+    await save();
+    await screen.findByText(labels.weak);
+
+    await leave();
+
+    expect(auth.ended).toEqual([]);
+    expect(await signedInNow()).toBe(LINKED.id);
+  });
+
+  it("leaves the session the browser has been signed in with, as the next page loads", async () => {
+    open(fragmentOf(session(LINKED)));
+    await save();
+    await waitFor(() => expect(pages.load).toHaveBeenCalledWith("/sv"));
+
+    await leave();
+
+    expect(auth.ended).toEqual([]);
+    expect(await signedInNow()).toBe(LINKED.id);
+  });
+
+  it("ends it where the password was saved but this browser could not be signed in", async () => {
+    auth.dropAfterChange = true;
+    open(fragmentOf(session(LINKED)));
+    await save();
+    await screen.findByText(labels.saved);
+
+    await leave();
+
+    expect(ownerOfEnded()).toEqual([LINKED.id]);
+  });
+
+  it("names the token the session has now, not the one the link came with", async () => {
+    const tokens = session(LINKED);
+    const old = accessToken(LINKED, seconds() - 60);
+    auth.weakOnce = true;
+    open(fragmentOf({ access_token: old, refresh_token: tokens.refresh_token }));
+    await save();
+    await screen.findByText(labels.weak);
+    const renewed = [...auth.access.keys()].at(-1)!;
+    expect(renewed).not.toBe(old);
+
+    const later = vi.spyOn(Date, "now").mockReturnValue(Date.now() + 2 * 3600 * 1000);
+    auth.weakOnce = true;
+    await save("ett-annat-långt-lösenord");
+    await waitFor(() => expect([...auth.access.keys()].at(-1)).not.toBe(renewed));
+    await screen.findByText(labels.weak);
+    later.mockRestore();
+    const again = [...auth.access.keys()].at(-1)!;
+
+    await leave();
+
+    expect(endedTokens()).toEqual([again]);
+  });
+
+  it("does not end it for an effect React runs twice or for the form going, only for the page being left", async () => {
+    window.history.replaceState(null, "", `/sv/update-password${fragmentOf(session(LINKED))}`);
+    const view = render(<StrictMode>{form()}</StrictMode>);
+    await ready();
+    expect(auth.ended).toEqual([]);
+
+    await leave();
+    expect(auth.ended).toHaveLength(1);
+
+    view.unmount();
+    open(fragmentOf(session(LINKED))).unmount();
+    await leave();
+    expect(auth.ended).toHaveLength(1);
+  });
+
+  it.each([
+    ["before anything was pressed", false],
+    ["after the question", true],
+  ])("says the link no longer holds when the page is brought back %s, and asks nothing of Auth", async (_name, pressed) => {
+    await signInAs(OTHER);
+    open(fragmentOf(session(LINKED)));
+    await ready();
+    if (pressed) {
+      await save();
+      await screen.findByText(question(OTHER));
+    }
+    await leave();
+    auth.calls.length = 0;
+
+    await save();
+
+    expect(await screen.findByRole("alert")).toHaveTextContent(labels.linkOld);
+    expect(auth.calls).toEqual([]);
+    expect(auth.changed).toEqual([]);
   });
 });

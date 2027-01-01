@@ -97,7 +97,12 @@ All in the Supabase dashboard:
    templates send, so they work unchanged. A link to the page itself is
    recommended instead: it is used up only when somebody presses Save, while
    the default one is used up by whoever opens it first, which a mail scanner
-   that follows links does before the person. A link to the page itself names no
+   that follows links does before the person. The default templates also open
+   an address with a session in it: the page ends that session when it is left,
+   unless the browser has become signed in with it, but where the browser is shut
+   down abruptly, or the page has stood open longer than the session's access
+   token lives (an hour as Supabase comes), the session can stay live in the
+   browser's history. A link to the page itself names no
    address, so unless its person is the one already signed in, the page says
    whose password it is at the first press and changes it at the second. It does
    the same, whatever the link, wherever somebody else is signed in. In
