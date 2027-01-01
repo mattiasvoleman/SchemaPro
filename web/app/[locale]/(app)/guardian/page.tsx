@@ -20,7 +20,7 @@ import { toDateString } from "@/lib/utils";
 import { nameAmong, wholeNameAmong } from "@/lib/child-name";
 import { Page } from "@/components/layout/page";
 import { PageHeader } from "@/components/layout/page-header";
-import { AbsenceCards } from "@/components/absence/absence-cards";
+import { AbsenceCards, useAbsenceForm } from "@/components/absence/absence-cards";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { DateField } from "@/components/ui/date-field";
@@ -135,6 +135,8 @@ export default function GuardianPage() {
   const { data: children, isLoading, isError, refetch: refetchChildren } = useMyChildren(
     profile.role === "GUARDIAN" ? profile.id : null,
   );
+  // Here and not in the cards: it outlives the skeleton and the load error below, and the reports are asked for at once.
+  const absenceForm = useAbsenceForm();
   const leavesQuery = useLeaveRequests();
   const policyQuery = useLeavePolicy();
   const leaveActions = useLeaveRequestActions();
@@ -282,6 +284,7 @@ export default function GuardianPage() {
           stretching to the form's beside it. */}
       <div className="grid items-start gap-4 lg:grid-cols-2 [&>*]:min-w-0">
         <AbsenceCards
+          form={absenceForm}
           students={(children ?? []).map((child) => ({
             id: child.id,
             today: todayFor(child),

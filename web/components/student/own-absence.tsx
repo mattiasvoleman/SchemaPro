@@ -1,7 +1,7 @@
 "use client";
 
 import { useState } from "react";
-import { AbsenceCards } from "@/components/absence/absence-cards";
+import { AbsenceCards, useAbsenceForm } from "@/components/absence/absence-cards";
 import { schoolToday } from "@/lib/scope-assessment-form";
 import type { School } from "@/lib/types";
 import { toDateString } from "@/lib/utils";
@@ -16,9 +16,11 @@ export function OwnAbsence({ pupilId, school }: { pupilId: string; school: Schoo
   // Read when the page is drawn, and again when the gateway says that the day has passed.
   const [now, setNow] = useState(() => new Date());
   const today = todayAt(now);
+  const form = useAbsenceForm();
   return (
     <div className="grid items-start gap-4 lg:grid-cols-2 [&>*]:min-w-0">
       <AbsenceCards
+        form={form}
         students={[{ id: pupilId, today, leaveHref: "#own-leave-request" }]}
         onPastDay={async () => {
           const next = new Date();

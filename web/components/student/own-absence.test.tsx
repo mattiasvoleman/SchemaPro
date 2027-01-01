@@ -46,10 +46,10 @@ const report = (overrides: Record<string, unknown> = {}) => ({
   ...overrides,
 });
 
-const draw = () =>
+const draw = (school: typeof SCHOOL | null = SCHOOL) =>
   render(
     <NextIntlClientProvider locale="sv" messages={sv} timeZone="Europe/Stockholm">
-      <OwnAbsence pupilId="p-1" school={SCHOOL} />
+      <OwnAbsence pupilId="p-1" school={school} />
     </NextIntlClientProvider>,
   );
 const field = (id: string) => document.getElementById(id) as HTMLInputElement;
@@ -77,6 +77,11 @@ describe("OwnAbsence", () => {
     await send();
     expect(actions.report.mutateAsync).toHaveBeenCalledWith({ studentId: "p-1", date: "2027-03-02", type: "SICK" });
     await waitFor(() => expect(toast.success).toHaveBeenCalledWith("Frånvaro anmäld", undefined));
+  });
+
+  it("starts on the browser's day while the school has not been read", () => {
+    draw(null);
+    expect([field("absence-date").value, field("absence-date").dataset["min"]]).toEqual(["2027-03-01", "2027-03-01"]);
   });
 
   it("lists the reports about the pupil with no name, and takes back only what the gateway says they may", () => {
