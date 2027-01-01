@@ -15132,7 +15132,7 @@
     "name": "Namn",
     "noAddress": "Ingen adress",
     "guardiansTitle": "Vårdnadshavare",
-    "ofAge": "{name} är myndig. Vårdnadshavare behövs inte, och {name} svarar själv på samtycken.",
+    "ofAge": "{name} är myndig. Vårdnadshavare behövs inte. Samtycken lämnar {name} själv, och svaret antecknas i Checklistor.",
     "ended": "Avslutad",
     "searchGuardian": "Sök bland vårdnadshavarna på namn eller adress",
     "registerFailed": "Registret kunde inte hämtas",

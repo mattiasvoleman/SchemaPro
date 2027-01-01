@@ -351,7 +351,7 @@ describe("guardians", () => {
     state.onboarding = pupilOf({ pupil: { ...pupilOf().pupil, ofAge: true } });
     open();
     await loaded();
-    expect(screen.getByText("Elsa är myndig. Vårdnadshavare behövs inte, och Elsa svarar själv på samtycken.")).toBeInTheDocument();
+    expect(screen.getByText("Elsa är myndig. Vårdnadshavare behövs inte. Samtycken lämnar Elsa själv, och svaret antecknas i Checklistor.")).toBeInTheDocument();
   });
 });
 

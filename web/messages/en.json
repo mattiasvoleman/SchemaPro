@@ -15132,7 +15132,7 @@
     "name": "Name",
     "noAddress": "No address",
     "guardiansTitle": "Guardians",
-    "ofAge": "{name} is of age. No guardian is needed, and {name} answers consents themselves.",
+    "ofAge": "{name} is of age. No guardian is needed. {name} gives consent themselves, and the answer is recorded in Checklists.",
     "ended": "Left",
     "searchGuardian": "Search the guardians by name or address",
     "registerFailed": "The register could not be loaded",
