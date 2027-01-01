@@ -10315,6 +10315,26 @@ The migration stays. Revert the code of the merge (`student-attendance.service.t
 
 `src/attendance/student-attendance.service.spec.ts` and `test/student-attendance.e2e-spec.ts`. On a real database: section 690 of `scripts/test/rls-policies.sql` (who gets what, the 200 latest and their order, PostgREST's role) with sections 126 and 127, and `scripts/test/probe-elevens-narvaro.ts`, run by the adapter probe.
 
+## 78. The absence counts keep their time without statistics
+
+Migration `20270429100000_franvarons_rakningar_haller_tiden_utan_statistik`.
+
+### 78.1 What changes
+
+Four functions count a school's attendance marks: `app.absence_watch_evaluate` (the nightly watch), `app.absence_stats_month` (the month's sums), `app.absence_stats_class_pupils` (a class's pupils) and `app.absence_stats_pupil` (a pupil's months). When the database has no statistics of the tables, or statistics from when they were nearly empty, it read the school's whole index for every lesson or mark, and paired every lesson with every pupil: 13 to 18 seconds for three of them in a school of 1 000 pupils, where the job gives a count 9 and the page 2. They now take half a second at the most in the same school, with or without statistics, and answer the same.
+
+Where a row is already found by its own key, the school is a test of the row (`IS NOT DISTINCT FROM`, which no index answers) and not a way to it. Whoever replaces one of the functions keeps that form. The migration changes named places in the text the catalogue holds, all four functions in one statement (Prisma sends a file without a `DO` block one statement at a time and without a transaction), and changes none of them if one is not as it expects, so the settings, the owner and the grants are as they were.
+
+### 78.2 Order and rollback
+
+The migration touches no row and locks no table, and may run before or after the merge. To go back, read the four functions with `pg_get_functiondef` on a database at the migration before this one, and run what it answers: no migration file holds all of them in the form they had. `scripts/prod-checks/jobbdorrar-aterstallning.sql` restores an older text of `app.absence_stats_month` and of the watch, and takes this change away from them.
+
+After a restore, run `ANALYZE`: `app.absence_stats_patterns` takes some seconds for a class without statistics, and other queries have not been measured without them. Tables that were emptied and not shrunk (`reltuples` 0 with pages left in `pg_class`) still send the month and the class past their limit until `ANALYZE` has run.
+
+### 78.3 Tests
+
+`scripts/test/probe-franvaro-utan-statistik.ts`, in CI: a school of 1 000 pupils in a transaction that is rolled back, the pages each function reads without statistics (pages, not seconds: a slow machine does not change them), and the same answers as with them. That the sums are right is the adapter probe's (`probe-franvarostatistik.ts`, `probe-franvarobevakning.ts`) and sections 392o and 513o of `rls-owner-checks.sql`.
+
 ## 80. The school's telephone and e-mail
 
 Migration `20270501090000_skolans_telefon_och_epost`.
