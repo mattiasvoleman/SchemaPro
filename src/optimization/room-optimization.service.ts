@@ -13,6 +13,7 @@ import type { AuthenticatedUser } from '../auth/interfaces/authenticated-user.in
 import { weeksCanOverlap } from '../calendar/lesson-recurrence';
 import { reconcilableLessons } from '../calendar/master-lessons.service';
 import { tellFamilies } from '../calendar/restore-calendar';
+import { taughtChange, tellTeachers } from '../calendar/teacher-notices';
 import { ScheduleVersionsService } from '../calendar/schedule-versions.service';
 import { PrismaService } from '../database/prisma.service';
 import { insertInPieces } from '../common/insert-pieces';
@@ -405,6 +406,12 @@ export class RoomOptimizationService {
         state.schoolId,
         state.lessons.filter((lesson) => reached.has(lesson.id)).map(toldOf),
       );
+      // And the lessons' teachers (teacher-notices.ts); a room is all that moved, so they are the same before and after.
+      await tellTeachers(tx, this.notifications, {
+        schoolId: state.schoolId,
+        actorId: user.userId,
+        changes: state.lessons.filter((lesson) => reached.has(lesson.id)).map((lesson) => taughtChange(lesson.id, { ...toldOf(lesson), teacherId: lesson.teacherId, coTeacherId: lesson.coTeacherId })),
+      });
 
       // The basis of what is now stored, computed from what was read with the
       // moves laid over it. Only roomId was written, and the year's lock keeps

@@ -873,7 +873,7 @@ export class MassEditService {
     }
 
     // Written in this transaction, so a request that is refused or rolled back tells nobody, and delivered after the commit. A question tells nobody.
-    const people = dryRun ? 0 : await this.masters.tellOnce(tx, requireSchoolId(user), told);
+    const people = dryRun ? 0 : await this.masters.tellOnce(tx, requireSchoolId(user), told, user.userId);
 
     // Read for the days a change was written on: a refused one put hours nowhere, and its day would be told what another change did to the parts of the läsår there.
     const writtenDays = new Set(outcome.applied.filter(({ item }) => takesHours(byId.get(item.lessonId)!, item)).map(({ item }) => item.patch.dayOfWeek ?? byId.get(item.lessonId)!.dayOfWeek));
