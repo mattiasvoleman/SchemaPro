@@ -14247,7 +14247,9 @@
       du själv har slagit på automatisk tillämpning, och den gör bara det som
       är säkert (se nedan). Ingenting raderas någonsin: den som har försvunnit
       ur registret avaktiveras, och klassbyten och borttagna vårdnadshavare
-      sparas i historiken.
+      sparas i historiken. Undantaget är en nybörjare som är placerad i en
+      klass i nästa läsår, och hens vårdnadshavare: att registret inte har dem i
+      dag räcker inte. Raden är då inte förvald, och du väljer själv.
     </p>
   </div>
 
@@ -14451,7 +14453,8 @@
     vårdnadshavare. Allt annat väntar på dig: nya personer, kopplingar, ändrad
     e-post, återaktivering, avaktivering av personal, det du själv har ändrat
     sedan förra synken och allt som rör en person med skyddad identitet.
-    Skulle natten avaktivera fler än fem personer, eller fler än två procent
+    Saknar registret en placerad nybörjare eller hens vårdnadshavare
+    avaktiverar natten dem inte. Skulle natten avaktivera fler än fem personer, eller fler än två procent
     av de kopplade om det är fler, gör den ingenting alls. Tillämpar natten
     ingenting står orsaken i <span class="ui">Synkhistorik</span>: för många
     avaktiveringar, att skolan ändrades under natten, eller att allt som
@@ -15818,8 +15821,10 @@
     elevfil (3.6). En elev kan bara läggas i en klass i det aktiva läsåret
     eller i det som följer närmast, och en elev som går i en klass i år
     flyttas av aktiveringen och inte för hand. Granskningen av en fil visar
-    klass och läsår per rad och frågar om namn som redan finns i årets
-    klasser.
+    klass och läsår per rad och frågar om namn åt båda håll: en fil till nästa
+    läsår om namn som redan finns i årets klasser, och en fil till det aktiva
+    läsåret om namn som redan är placerade i nästa läsårs klasser. Det är en
+    fråga och stoppar aldrig filen.
   </p>
   <p>
     Före skolstarten räknas nybörjarna inte i uppropet vid ett larm, inte i
