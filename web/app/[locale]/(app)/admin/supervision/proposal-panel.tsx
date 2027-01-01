@@ -34,6 +34,8 @@ export interface ProposedShift {
   validTo: string | null;
   from: string;
   to: string;
+  /** The parts the row stands for, in order: one where nothing was joined. */
+  parts: { from: string; to: string }[];
   minutesBefore: number;
   ramLeft: number | null;
 }
@@ -151,24 +153,34 @@ export function ProposalPanel({ yearId, open, onOpenChange, nameOf, areaName, da
   });
   const proposal = query.data;
   const rows = proposal?.shifts ?? [];
-  const unticked = untickedRows(rows, takenOut);
+  /**
+   * The ticks are counted on the parts, each a row of its own with the part's dates: what was taken out of the autumn stays taken out when the row is joined with
+   * the spring, or cut from it again. A row is without a tick when any of its parts is.
+   */
+  const parts = rows.flatMap((row, at) => row.parts.map(({ from, to }) => ({ ...row, from, to, at })));
+  const untickedParts = untickedRows(parts, takenOut);
+  const unticked = new Set([...untickedParts].map((index) => parts[index]!.at));
   const kept = rows.filter((_, index) => !unticked.has(index));
   const sending = kept.slice(0, BATCH_LIMIT);
   /** What was taken out of the stretch is said anew from its rows as they stand after the tick. */
   const tick = (at: number, ticked: boolean) => {
-    const next = new Set(unticked);
-    if (ticked) next.delete(at);
-    else next.add(at);
+    const next = new Set(untickedParts);
+    // The tick is the row's: every part of it.
+    const mine = parts.flatMap((part, index) => (part.at === at ? [index] : []));
+    for (const index of mine) {
+      if (ticked) next.delete(index);
+      else next.add(index);
+    }
     // What other rows stand for is said anew from them: from their stretches, and from its own where that is still there.
-    const carried = takenOut.filter((entry) => rows.some((row) => standsFor(row, entry)));
+    const carried = takenOut.filter((entry) => parts.some((part) => standsFor(part, entry)));
     const anew = new Set([
-      stretchOf(rows[at]!),
+      ...mine.map((index) => stretchOf(parts[index]!)),
       ...carried.map((entry) => entry.stretch),
-      ...rows.filter((row) => carried.some((entry) => standsFor(row, entry))).map(stretchOf),
+      ...parts.filter((part) => carried.some((entry) => standsFor(part, entry))).map(stretchOf),
     ]);
     setTakenOut([
       ...takenOut.filter((entry) => !anew.has(entry.stretch)),
-      ...rows.filter((row, index) => anew.has(stretchOf(row)) && next.has(index)).map(takenOutOf),
+      ...parts.filter((part, index) => anew.has(stretchOf(part)) && next.has(index)).map(takenOutOf),
     ]);
   };
   /** The line about a refused batch is of the opening it happened in. */

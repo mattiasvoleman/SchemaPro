@@ -171,6 +171,7 @@ describe('SupervisionProposalService', () => {
             validTo: null,
             from: '2027-01-04',
             to: '2027-06-07',
+            parts: [{ from: '2027-01-04', to: '2027-06-07' }],
             minutesBefore: 0,
             ramLeft: null,
           },
@@ -448,8 +449,21 @@ describe('SupervisionProposalService', () => {
       const result = await proposed();
       expect(result).toEqual({
         basis: 'UPPDRAG',
-        // The least left of the two: the ceiling holds in every week.
-        shifts: [expect.objectContaining({ userId: ANNA, validFrom: null, validTo: null, from: '2026-08-17', to: '2027-06-07', ramLeft: 40 })],
+        // The least left of the two: the ceiling holds in every week. The parts say their own dates, which is what the page counts its ticks on.
+        shifts: [
+          expect.objectContaining({
+            userId: ANNA,
+            validFrom: null,
+            validTo: null,
+            from: '2026-08-17',
+            to: '2027-06-07',
+            parts: [
+              { from: '2026-08-17', to: '2026-12-28' },
+              { from: '2027-01-04', to: '2027-06-07' },
+            ],
+            ramLeft: 40,
+          }),
+        ],
         unfilled: [],
       });
       await taken(result);
@@ -532,9 +546,43 @@ describe('SupervisionProposalService', () => {
       expect(tx.supervisionShift.create).not.toHaveBeenCalled();
     });
 
+    /* A row that is two parts is asked about both, holds both, and counts both against the uppdrag. */
+    it('asks and holds each part of a joined row, the first as well as the last', async () => {
+      bothTerms();
+      const [both] = rowsOf(await proposed());
+      // A lesson in the autumn alone.
+      tx.masterLesson.findMany.mockResolvedValue([lesson(ANNA, '10:00', '11:00', { endDate: day('2026-12-31') })]);
+      expect((await refused(batchOf([both!]))).params).toMatchObject({ row: 1, reason: 'LESSON' });
+      tx.masterLesson.findMany.mockResolvedValue([]);
+      // The spring's uppdrag made smaller than the pass after the proposal.
+      tx.teacherDuty.findMany.mockResolvedValue([rastvakt(ANNA, 60, null, '2026-12-31'), rastvakt(ANNA, 10, '2027-01-01', null)]);
+      expect((await refused(batchOf([both!]))).params).toMatchObject({ row: 1, reason: 'RAM' });
+      // A second row at the same time in the spring: the joined row's spring part is in its way.
+      bothTerms();
+      rotaRows = [rota(), { ...rota(), areaId: HALL, name: 'Hallen' }];
+      const hall = { ...both!, areaId: HALL, validFrom: '2027-01-04' };
+      expect((await refused(batchOf([both!, hall]))).params).toMatchObject({ row: 2, reason: 'PASS' });
+      expect(tx.supervisionShift.create).not.toHaveBeenCalled();
+    });
+
     it('says nobody once for parts that follow on each other with the same reasons', async () => {
       tx.teacherDuty.findMany.mockResolvedValue([rastvakt(ANNA, 5, null, '2026-12-31'), rastvakt(ANNA, 5, '2027-01-01', null)]);
       expect((await proposed()).unfilled).toEqual([expect.objectContaining({ from: '2026-08-17', to: '2027-06-07', missing: 1, reasons: { RAM: 1 } })]);
+    });
+
+    it('says a part of its own where more are missing than in the part before, for the same reasons', async () => {
+      // Two guards. Anna is one of them in the autumn; in the spring she has a pass in the hall then, and nobody is left for either place.
+      rotaRows = [
+        { ...rota(), guardsNeeded: 2 },
+        { ...rota(pass(ANNA, '10:00', '10:20', 1)), areaId: HALL, name: 'Hallen', duringRasts: false, validFrom: day('2027-01-04') },
+      ];
+      tx.user.findMany.mockResolvedValue([person(ANNA, 'Anna'), person(BO, 'Bo')]);
+      tx.teacherDuty.findMany.mockResolvedValue([rastvakt(ANNA, 60, null, '2026-12-31'), rastvakt(ANNA, 61, '2027-01-01', null), rastvakt(BO, 5, null, null)]);
+      expect((await proposed()).unfilled.map((left) => [left.from, left.to, left.missing, left.reasons])).toEqual([
+        // The hardest first: the spring's two.
+        ['2027-01-04', '2027-06-07', 2, { PASS: 1, RAM: 1 }],
+        ['2026-08-17', '2026-12-28', 1, { PASS: 1, RAM: 1 }],
+      ]);
     });
 
     it('joins nothing across a week that no part has', async () => {
@@ -557,6 +605,22 @@ describe('SupervisionProposalService', () => {
       const result = await proposed();
       expect(result.shifts.map((entry) => [entry.userId, entry.validFrom, entry.validTo])).toEqual([[BO, '2027-01-11', null]]);
       await taken(result);
+    });
+
+    /* In a week where one uppdrag ends or starts on a weekday the ceiling differs between the days, so the order the passes are judged in matters. */
+    it('takes a proposal with joined parts as it stands where an uppdrag ends in the middle of a week', async () => {
+      const today = new Date('2026-12-19T08:00:00.000Z');
+      tx.rast.findMany.mockResolvedValue(
+        [1, 2, 3, 4, 5].map((dayOfWeek) => ({ name: 'Rast', minGradeLevel: 0, maxGradeLevel: 6, dayOfWeek, startTime: time('10:00'), endTime: time('10:15') })),
+      );
+      tx.user.findMany.mockResolvedValue([person(ANNA, 'Anna'), person(BO, 'Bo')]);
+      // 20 minutes all year and 90 more from Tuesday 16 March to Tuesday 8 June; Bo for a week in June.
+      tx.teacherDuty.findMany.mockResolvedValue([
+        rastvakt(ANNA, 20, '2026-09-27', null),
+        rastvakt(ANNA, 90, '2027-03-16', '2027-06-08'),
+        rastvakt(BO, 30, '2027-06-01', '2027-06-09'),
+      ]);
+      await taken(await proposed(today), today);
     });
   });
 
@@ -664,6 +728,9 @@ describe('SupervisionProposalService', () => {
       const north = row(ANNA);
       const middle = row(ANNA, { areaId: HALL, startTime: '09:45', endTime: '09:55' });
       expect((await refused(batch(north))).params).toMatchObject({ reason: 'TRAVEL' });
+      // Somebody else's pass in the middle is no way for her.
+      tx.user.findMany.mockResolvedValue([person(ANNA, 'Anna'), person(BO, 'Bo')]);
+      expect((await refused(batch(north, { ...middle, userId: BO }))).params).toMatchObject({ row: 1, reason: 'TRAVEL' });
       expect((await batch(north, middle)).shifts).toHaveLength(2);
     });
 

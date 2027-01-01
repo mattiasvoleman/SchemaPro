@@ -251,6 +251,14 @@ describe('inRuns: parts that follow on each other and say the same', () => {
     ]);
   });
 
+  it('stands a run where its first item stood, also where a later run of the same kind comes after another’s', () => {
+    expect(runs([part(0, '2027-01-04', '2027-01-04'), part(1, '2027-01-04', '2027-01-04', 'b'), part(0, '2027-01-18', '2027-01-18')])).toEqual([
+      ['0:2027-01-04:a'],
+      ['1:2027-01-04:b'],
+      ['0:2027-01-18:a'],
+    ]);
+  });
+
   it('joins neither another gap’s part, nor another answer, nor over a week that no part has', () => {
     // The week after, and the same gap: the batch asks this of a row that names more than one part.
     expect(followsOn(part(0, '2027-01-04', '2027-01-11'), part(0, '2027-01-18', '2027-01-25'))).toBe(true);

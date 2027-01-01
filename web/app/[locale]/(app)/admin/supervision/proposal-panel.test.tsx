@@ -24,7 +24,9 @@ vi.mock("next-intl", () => ({
   useTranslations: (namespace: string) => createTranslator({ locale: "sv", messages: sv, namespace: namespace as "supervision" }),
 }));
 
+/** A row stands for one part, its own dates, unless the parts are said. */
 const row = (userId: string, dayOfWeek: number, rest: Partial<Proposal["shifts"][number]> = {}): Proposal["shifts"][number] => ({
+  parts: [{ from: rest.from ?? "2027-01-04", to: rest.to ?? "2027-06-07" }],
   areaId: "garden",
   userId,
   dayOfWeek,
@@ -345,6 +347,75 @@ describe("ProposalPanel", () => {
     expect(await box(/Bo Ek/)).not.toBeChecked();
     await user.click(await box(/Bo Ek/));
     expect(screen.getByRole("button", { name: "Skapa 2 pass" })).toBeEnabled();
+  });
+
+  /** The autumn, the spring after it, and a row joined of the two. */
+  const AUTUMN = { to: "2027-03-15", validTo: "2027-03-15" };
+  const LATER = { from: "2027-03-22", validFrom: "2027-03-22" };
+  const JOINED = { parts: [{ from: "2027-01-04", to: "2027-03-15" }, { from: "2027-03-22", to: "2027-06-07" }] };
+
+  it("keeps a joined row unticked that holds what was taken out, and gives the tick to all its parts", async () => {
+    server.get
+      .mockResolvedValueOnce({ ...TWO, shifts: [row("anna", 1, AUTUMN), row("bo", 1, LATER)] })
+      // The autumn is proposed for the spring's teacher too: one row of two parts.
+      .mockResolvedValueOnce({ ...TWO, shifts: [row("bo", 1, JOINED)] })
+      .mockResolvedValue({ ...TWO, shifts: [row("anna", 1, AUTUMN), row("bo", 1, LATER)] });
+    const user = userEvent.setup();
+    render(<Harness />);
+    await user.click(await box(/Anna Lind/));
+    await user.click(screen.getByRole("button", { name: "Avbryt" }));
+    await reopen(user);
+    await waitFor(() => expect(server.get).toHaveBeenCalledTimes(2));
+    expect(await box(/Bo Ek/)).not.toBeChecked();
+    expect(screen.getByRole("button", { name: "Skapa 0 pass" })).toBeDisabled();
+    await user.click(await box(/Bo Ek/));
+    expect(await box(/Bo Ek/)).toBeChecked();
+    await user.click(screen.getByRole("button", { name: "Avbryt" }));
+    await reopen(user);
+    expect(await box(/Anna Lind/)).toBeChecked();
+    expect(await box(/Bo Ek/)).toBeChecked();
+  });
+
+  it("takes every part of a joined row out with one click, and puts every part back with one", async () => {
+    const one = { ...TWO, shifts: [row("anna", 1, JOINED)] };
+    const two = { ...TWO, shifts: [row("anna", 1, AUTUMN), row("anna", 1, LATER)] };
+    server.get.mockResolvedValueOnce(one).mockResolvedValueOnce(two).mockResolvedValueOnce(one).mockResolvedValue(two);
+    const user = userEvent.setup();
+    render(<Harness />);
+    const boxes = async () => within(await dialog()).findAllByRole("checkbox");
+    const ticks = async () => (await boxes()).map((part) => (part as HTMLInputElement).checked);
+    const again = async () => {
+      await user.click(screen.getByRole("button", { name: "Avbryt" }));
+      await reopen(user);
+    };
+    await user.click(await box(/Anna Lind/));
+    await again();
+    expect(await ticks()).toEqual([false, false]);
+    // The autumn back: the spring is still out, so the joined row is too.
+    await user.click((await boxes())[0]!);
+    await again();
+    expect(await ticks()).toEqual([false]);
+    await user.click(await box(/Anna Lind/));
+    await again();
+    expect(await ticks()).toEqual([true, true]);
+  });
+
+  it("takes out as many joined rows as were taken out where another teacher is proposed, and sends a row without its parts", async () => {
+    server.get
+      .mockResolvedValueOnce({ ...TWO, shifts: [row("anna", 1, JOINED), row("bo", 2, JOINED)] })
+      .mockResolvedValue({ ...TWO, shifts: [row("cia", 1, JOINED), row("bo", 2, JOINED)] });
+    server.post.mockResolvedValueOnce({ shifts: [created("new-1", "bo", 2)] });
+    const user = userEvent.setup();
+    render(<Harness />);
+    await user.click(await box(/Anna Lind/));
+    await user.click(screen.getByRole("button", { name: "Avbryt" }));
+    await reopen(user);
+    expect(await box(/cia/)).not.toBeChecked();
+    expect(await box(/Bo Ek/)).toBeChecked();
+    await user.click(screen.getByRole("button", { name: "Skapa ett pass" }));
+    expect(server.post.mock.calls[0]![1].shifts).toEqual([
+      { areaId: "garden", userId: "bo", dayOfWeek: 2, startTime: "10:00", endTime: "10:20", validFrom: "2027-01-04", validTo: null },
+    ]);
   });
 
   it("creates 300 at a time and says so", async () => {
