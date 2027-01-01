@@ -15,10 +15,11 @@ import { parseTimeString } from '../common/utils/time';
 import { parseUtcDate, toDateString } from '../calendar/publish-days';
 import { readSchoolDayBasis, schoolDaysOf } from './school-days';
 import type { CreateAbsenceReportDto, CreateGuardianLinkDto } from './dto/family.dto';
-import { absenceReportRemoval, assertMayActForStudent, pupilIsOfAge, schoolIdOf, schoolToday } from './family-access';
+import { absenceReportRemoval, assertMayActForStudent, guardianReportersOf, pupilIsOfAge, schoolIdOf, schoolToday } from './family-access';
 import {
   ABSENCE_ALREADY_REPORTED,
   ABSENCE_ONLY_REPORTER,
+  ABSENCE_PUPIL_IS_OF_AGE,
   ABSENCE_REPORT_NOT_FOUND,
   ABSENCE_REPORT_NO_SCHOOL_DAY,
   ABSENCE_REPORT_PAST,
@@ -139,10 +140,17 @@ export class FamilyService {
     if (several && (parseUtcDate(until).getTime() - parseUtcDate(dto.date).getTime()) / 86_400_000 >= ABSENCE_REPORT_SPAN_DAYS_MAX) throw tooLong();
     return this.prisma.withRls(user, async (tx) => {
       await assertMayActForStudent(tx, dto.studentId, user);
-      // A pupil reports their own absence from the day they are of age (absence_reports_student_insert asks the same):
-      // said here as a 403 with a code, not as the database's 42501.
-      if (user.role === Role.STUDENT && !(await pupilIsOfAge(tx, dto.studentId))) {
-        throw new ForbiddenException({ message: 'Only the guardian and a pupil of age report absence.', code: FAMILY_PUPIL_NOT_OF_AGE });
+      // A pupil reports their own absence from the day they are of age, and a guardian only until then
+      // (absence_reports_student_insert, absence_reports_guardian_insert): said here as a 403 with a code, not as the
+      // database's 42501.
+      if (user.role === Role.STUDENT || user.role === Role.GUARDIAN) {
+        const ofAge = await pupilIsOfAge(tx, dto.studentId);
+        if (user.role === Role.STUDENT && !ofAge) {
+          throw new ForbiddenException({ message: 'Only the guardian and a pupil of age report absence.', code: FAMILY_PUPIL_NOT_OF_AGE });
+        }
+        if (user.role === Role.GUARDIAN && ofAge) {
+          throw new ForbiddenException({ message: 'The pupil is of age and reports their own absence.', code: ABSENCE_PUPIL_IS_OF_AGE });
+        }
       }
       const schoolId = await schoolIdOf(tx, dto.studentId);
       // A day before today at the pupil's school is reported to the school: a guardian and a pupil report from today on, the administrator any day.
@@ -202,13 +210,13 @@ export class FamilyService {
     return this.prisma.withRls(user, async (tx) => {
       const report = await tx.absenceReport.findUnique({
         where: { id },
-        select: { id: true, schoolId: true, reportedById: true, date: true },
+        select: { id: true, schoolId: true, reportedById: true, date: true, grantedLeave: true },
       });
       if (!report) throw new NotFoundException({ message: 'Absence report not found.', code: ABSENCE_REPORT_NOT_FOUND });
       // The school's today, not UTC's: the report's date is a school-local
       // day, and for the hour or two after midnight in Stockholm UTC is still
       // on yesterday, which made yesterday's report removable in that window.
-      const removal = absenceReportRemoval(report, user, await schoolToday(tx, report.schoolId));
+      const removal = absenceReportRemoval(report, user, await schoolToday(tx, report.schoolId), await guardianReportersOf(tx, user));
       if (removal === 'NOT_REPORTER') {
         throw new ForbiddenException({ message: 'Only the reporter may remove this report.', code: ABSENCE_ONLY_REPORTER });
       }

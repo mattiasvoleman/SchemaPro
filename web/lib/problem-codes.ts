@@ -27,6 +27,7 @@
 export const PROBLEM_CODES: Readonly<Record<string, readonly string[]>> = {
   ABSENCE_ALREADY_REPORTED: [],
   ABSENCE_ONLY_REPORTER: [],
+  ABSENCE_PUPIL_IS_OF_AGE: [],
   ABSENCE_REPORT_NOT_FOUND: [],
   ABSENCE_REPORT_NO_SCHOOL_DAY: [],
   ABSENCE_REPORT_PAST: [],

@@ -461,22 +461,25 @@ describe("the children read", () => {
 describe("a child of age (K6b)", () => {
   const options = (id: string) => [...(document.getElementById(id) as HTMLSelectElement).options].map((o) => o.value);
 
-  it("is left out of the leave form, with a line that says why, and stays in the absence report", async () => {
+  it("is left out of the leave form and of the absence report, with a line in each that says why", async () => {
     state.children = [
       { linkId: "l-1", id: "c-1", firstName: "Alva", lastName: "Elev", isActive: true, studentGroupId: "g-7a", ofAge: true },
       { linkId: "l-2", id: "c-2", firstName: "Bo", lastName: "Elev", isActive: true, studentGroupId: "g-7a", ofAge: false },
     ];
     render(<GuardianPage />);
     expect(await screen.findByText("guardian.leaveChildrenOfAge")).toBeInTheDocument();
+    expect(screen.getByText("guardian.reportChildrenOfAge")).toBeInTheDocument();
     expect(options("leave-child")).toEqual(["c-2"]);
-    expect(options("absence-child")).toEqual(["c-1", "c-2"]);
+    expect(options("absence-child")).toEqual(["c-2"]);
   });
 
-  it("leaves no leave form where every child is of age", async () => {
+  it("leaves neither form where every child is of age", async () => {
     state.children = [{ linkId: "l-1", id: "c-1", firstName: "Alva", lastName: "Elev", isActive: true, studentGroupId: "g-7a", ofAge: true }];
     render(<GuardianPage />);
     expect(await screen.findByText("guardian.leaveChildrenOfAge")).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: /guardian.leaveSubmit/ })).toBeNull();
+    expect(screen.getByText("guardian.reportChildrenOfAge")).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /guardian.reportSubmit/ })).toBeNull();
   });
 });
 
@@ -511,6 +514,7 @@ describe("the children in the form's two choices", () => {
     render(<GuardianPage />);
     await screen.findByText("guardian.reportTitle");
     expect(rows("leave-child")).toEqual(["Alva Elev"]);
+    expect(rows("absence-child")).toEqual(["Alva Elev"]);
     expect(state.ofAgeSaid.at(-1)).toBe("Alva Nord");
   });
 
@@ -778,13 +782,19 @@ describe("a report of several days (A1)", () => {
     expect(state.reportAbsence).toHaveBeenLastCalledWith({ studentId: "c-1", date: "2099-03-02", type: "SICK" });
   });
 
-  it("says the limit with the way to the leave form, which a child of age has not here", () => {
-    state.children = [{ ...state.children[0]!, ofAge: false }, { ...state.children[1]!, ofAge: true }];
+  it("says the limit with the way to the leave form", () => {
     render(<GuardianPage />);
     expect(screen.getByRole("link", { name: "guardian.spanHintLink" })).toHaveAttribute("href", "#leave-request");
     expect(document.getElementById("leave-request")).not.toBeNull();
+  });
+
+  it("does not keep a choice of a child who has come of age since", () => {
+    state.children = [{ ...state.children[0]!, ofAge: false }, { ...state.children[1]!, ofAge: false }];
+    const page = render(<GuardianPage />);
     fireEvent.change(field("absence-child"), { target: { value: "c-2" } });
-    expect(screen.queryByRole("link", { name: "guardian.spanHintLink" })).toBeNull();
+    state.children = [state.children[0]!, { ...state.children[1]!, ofAge: true }];
+    page.rerender(<GuardianPage />);
+    expect(field("absence-child").value).toBe("c-1");
   });
 });
 

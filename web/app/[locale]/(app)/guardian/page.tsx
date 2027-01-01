@@ -156,10 +156,10 @@ export default function GuardianPage() {
   // gateway answers their week with 404, so the card would offer a child
   // (even by default) whose week can never load.
   const activeChildren = (children ?? []).filter((child) => child.isActive);
-  // A child of age applies for their own leave (K6b): left out of the leave form, with a line that says why.
-  const leaveChildren = (children ?? []).filter((child) => !child.ofAge);
+  // A child of age reports their own absence and applies for their own leave: left out of both forms, with a line in each.
+  const minors = (children ?? []).filter((child) => !child.ofAge);
   const ofAgeNames = (children ?? []).filter((child) => child.ofAge).map((child) => nameAmong(child, children ?? []));
-  const selectedLeaveChildId = leaveChildren.some((child) => child.id === leaveChildId) ? leaveChildId : (leaveChildren[0]?.id ?? "");
+  const selectedLeaveChildId = minors.some((child) => child.id === leaveChildId) ? leaveChildId : (minors[0]?.id ?? "");
   const leaveToday = todayFor(childById.get(selectedLeaveChildId));
   const leaveFrom = leaveStart ?? leaveToday;
   const leaveTo = leaveEnd ?? leaveToday;
@@ -285,13 +285,13 @@ export default function GuardianPage() {
       <div className="grid items-start gap-4 lg:grid-cols-2 [&>*]:min-w-0">
         <AbsenceCards
           form={absenceForm}
-          students={(children ?? []).map((child) => ({
+          students={minors.map((child) => ({
             id: child.id,
             today: todayFor(child),
-            // A child of age applies for their own leave: no link to a form that does not take them.
-            leaveHref: child.ofAge ? null : "#leave-request",
+            leaveHref: "#leave-request",
             named: { choice: nameAmong(child, children ?? []), row: childName(child.id) },
           }))}
+          note={ofAgeNames.length > 0 ? t("reportChildrenOfAge", { count: ofAgeNames.length, names: ofAgeNames.join(", ") }) : null}
           // The school's today is the children's: read again before the form goes there.
           onPastDay={async () => (await refetchChildren()).isSuccess}
         />
@@ -316,13 +316,13 @@ export default function GuardianPage() {
           {ofAgeNames.length > 0 ? (
             <p className="mb-4 text-sm text-muted-foreground">{t("leaveChildrenOfAge", { count: ofAgeNames.length, names: ofAgeNames.join(", ") })}</p>
           ) : null}
-          <div className="space-y-4" hidden={leaveChildren.length === 0}>
+          <div className="space-y-4" hidden={minors.length === 0}>
             <FormField id="leave-child" label={t("child")}>
               <NativeSelect
                 value={selectedLeaveChildId}
                 onChange={(e) => setLeaveChildId(e.target.value)}
               >
-                {leaveChildren.map((child) => (
+                {minors.map((child) => (
                   <option key={child.id} value={child.id}>
                     {nameAmong(child, children ?? [])}
                   </option>
