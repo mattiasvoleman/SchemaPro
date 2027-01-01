@@ -3026,9 +3026,28 @@ describe("the tray", () => {
 
     // Let go beside the card, where no click follows. The keyboard's press after it has no pointer to have travelled, and opens it still.
     fireEvent.pointerDown(handle, { pointerId: 3, button: 0, clientX: 700, clientY: 100 });
+    fireEvent.pointerOut(handle, { pointerId: 3, buttons: 1, relatedTarget: document.body });
     fireEvent.pointerUp(window, { pointerId: 3, clientX: 760, clientY: 100 });
     fireEvent.click(handle);
     expect(await screen.findByText("timetable.editTitle")).toBeTruthy();
+  });
+
+  it("opens on the next press of a mouse after the card was dragged off and let go beside it", async () => {
+    state.lessons = parkedSlojd();
+    noMutation.mutateAsync.mockClear();
+    render(<TimetablePage />);
+    const handle = screen.getByRole("button", { name: "timetable.dragToPlace(Slöjd · 5.1 · K. Ek)" });
+
+    fireEvent.pointerDown(handle, { pointerId: 1, button: 0, clientX: 700, clientY: 100 });
+    fireEvent.pointerOut(handle, { pointerId: 1, buttons: 1, relatedTarget: document.body });
+    fireEvent.pointerUp(window, { pointerId: 1, clientX: 760, clientY: 100 });
+
+    // A new press starts clean: what the pointer did in the last one is not held against it.
+    fireEvent.pointerDown(handle, { pointerId: 2, button: 0, clientX: 700, clientY: 100 });
+    fireEvent.pointerUp(window, { pointerId: 2, clientX: 700, clientY: 100 });
+    fireEvent.click(handle, { detail: 1, clientX: 700, clientY: 100 });
+    expect(await screen.findByText("timetable.editTitle")).toBeTruthy();
+    expect(noMutation.mutateAsync).not.toHaveBeenCalled();
   });
 
   it("puts a lesson from the tray back at the time picked in the suggestions, locked in sight, when the drop was refused (g554)", async () => {
@@ -3278,6 +3297,27 @@ describe("the tray", () => {
       expect((noMutation.mutateAsync.mock.calls[0]![0] as { expected: unknown }).expected).toMatchObject({ isParked: false });
     });
 
+    it("is removed by the route that keeps it parked also when a colleague sets it aside while the dialog is open", async () => {
+      blockApi.post.mockImplementation((path: string) =>
+        path === "/api/v1/master-lessons/bulk/delete" ? Promise.resolve({ deleted: 1, removedCalendarLessons: 0, versionId: "v-1" }) : Promise.reject(new Error("not asked")),
+      );
+      state.lessons = LESSONS;
+      const user = userEvent.setup();
+      const { rerender } = render(<TimetablePage />);
+      const card = screen.queryAllByRole("button").find((el) => el.textContent?.includes("Slöjd"))!;
+      fireEvent.pointerDown(card, { pointerId: 1, button: 0, clientX: 100, clientY: 60 });
+      fireEvent.pointerUp(window, { pointerId: 1, clientX: 100, clientY: 60 });
+      const dialog = within(await screen.findByRole("dialog"));
+
+      state.lessons = parked();
+      rerender(<TimetablePage />);
+      await user.click(dialog.getByRole("button", { name: "timetable.deleteLesson" }));
+
+      // Read as the page has it now: the other way removes it one at a time, and its Ångra would lay it on the board with a create.
+      await waitFor(() => expect(blockApi.post).toHaveBeenCalledWith("/api/v1/master-lessons/bulk/delete", { lessonIds: ["l-slojd"] }));
+      expect(noMutation.mutateAsync).not.toHaveBeenCalled();
+    });
+
     it("says the lesson stays on the tray when the lock of an earlier move is taken off after it was set aside again", async () => {
       const user = userEvent.setup();
       noMutation.mutateAsync.mockResolvedValue({ id: "l-slojd", propagatedLessons: 0, lockedByMove: true });
@@ -3289,7 +3329,7 @@ describe("the tray", () => {
       // The lessons the mock answers with still have it parked.
       (toasts.success.mock.calls[0]![1] as { action: { onClick: () => void } }).action.onClick();
 
-      await waitFor(() => expect(noMutation.mutateAsync).toHaveBeenCalledWith({ id: "l-slojd", isLocked: false, isParked: true }));
+      await waitFor(() => expect(noMutation.mutateAsync).toHaveBeenCalledWith({ id: "l-slojd", isLocked: false, isParked: true, expected: { isParked: true } }));
     });
 
     it("opens for a finger: the pointerleave that comes after it is lifted, with no button, is not a drag off the card", async () => {

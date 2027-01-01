@@ -422,7 +422,7 @@ function StageDrillDown({ yearId, groupId, name, subjectName, pupilName, gradeNa
     <section
       id="tackning-stage-class"
       aria-labelledby="tackning-stage-title"
-      className="scroll-mt-4 space-y-4 rounded-lg border bg-card p-4"
+      className="scroll-mt-20 space-y-4 rounded-lg border bg-card p-4"
     >
       <h2 id="tackning-stage-title" className="text-base font-semibold">
         {name}

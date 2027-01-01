@@ -204,7 +204,8 @@ export default function TimetablePage() {
               onUnlock: () =>
                 void updateLesson
                   // Set aside since, it is said to stay there: without `isParked` the gateway judges it at the time it remembers, and refuses the unlock when another lesson has taken it.
-                  .mutateAsync({ id, isLocked: false, ...(onTrayNow.current(id) ? { isParked: true } : {}) })
+                  // And held to that (`expected`): one a colleague has laid again since this page read it is refused, and not set aside by the unlock.
+                  .mutateAsync({ id, isLocked: false, ...(onTrayNow.current(id) ? { isParked: true, expected: { isParked: true } } : {}) })
                   // What the gateway said of the unlock is said too: a lesson that has been given an exemption since loses it with its lock (EXEMPTION_ENDED), and the toast
                   // that says "upplåst" and no more would leave the reader to find that out from a lesson that has moved (g554).
                   .then((unlocked) => withPlacementLink(unlocked.warnings, (unlockedLink) => savedToast(tEngine, t("lockedByMove.unlocked", { count: 1 }), unlocked.warnings, undefined, undefined, more, unlockedLink)), showError),
