@@ -62,7 +62,8 @@ describe('fetchAbsenceReports', () => {
     const shown = await fetchAbsenceReports();
     expect(fetchMock).toHaveBeenCalledWith(BASE, {
       method: 'GET',
-      headers: { 'X-SchemaPro-Client': 'app', Authorization: 'Bearer jwt-guardian' },
+      // Not kept by the phone's HTTP cache: a report can say that a child is ill.
+      headers: { 'X-SchemaPro-Client': 'app', 'Cache-Control': 'no-store', Authorization: 'Bearer jwt-guardian' },
     });
     expect(shown).toHaveLength(30);
     expect(shown.map((row) => row.id)).toEqual(rows.slice(0, 30).map((row) => row.id));
@@ -139,6 +140,7 @@ describe('reportErrorKey', () => {
     const refused = (code?: string) => reportErrorKey(new ApiError(400, 'refused', code));
     expect(refused('ABSENCE_REPORT_PAST')).toBe('guardian.passedDay');
     expect(refused('ABSENCE_REPORT_TOO_LONG')).toBe('guardian.tooLong');
+    expect(refused('FAMILY_PUPIL_NOT_OF_AGE')).toBe('studentAbsence.notOfAge');
     expect(refused('ABSENCE_REPORT_NO_SCHOOL_DAY')).toBe('guardian.noSchoolDay');
     expect(refused('ABSENCE_ALREADY_REPORTED')).toBe('guardian.alreadyAll');
     expect(refused('REQUEST_NOT_VALID')).toBe('guardian.reportFailed');
