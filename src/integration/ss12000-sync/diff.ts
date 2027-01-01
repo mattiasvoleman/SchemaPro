@@ -81,7 +81,9 @@ import { activeOn, isProtected, type DutyRole, type S1Duty, type S1Group, type S
  * linked person whose record was refused is PERSON_RECORD_INVALID, and while
  * any person record of the run was refused, a deactivation inferred from
  * absence (ABSENT_FROM_SOURCE, NO_ACTIVE_CHILD — the refused record may be
- * the child) is ROSTER_HAS_INVALID_RECORDS: deselected, never automatic. REACTIVATE only undoes a deactivation an applied sync
+ * the child) is ROSTER_HAS_INVALID_RECORDS: deselected, never automatic. A pupil placed in a class of a later läsår (next
+ * year's intake) and that pupil's guardian are not in the register of today: a deactivation inferred from absence is
+ * ABSENT_BUT_PLACED_NEXT_YEAR, deselected and never automatic. REACTIVATE only undoes a deactivation an applied sync
  * made; one an admin made is PERSON_DEACTIVATED_LOCALLY.
  *
  * LOCAL EDITS WIN. A name or class that differs while the row was edited
@@ -735,6 +737,16 @@ export function computeDiff(input: DiffInput): DiffResult {
     plans.set(person.id, { localId: null, role: primary, linked: false });
   }
 
+  // The läsår after the active one: a pupil with a class there is next year's intake (users/placement.ts). The register's
+  // class of this year does not move them before that year is activated, and their absence from it today does not
+  // preselect a deactivation, theirs or their guardian's.
+  const laterYears = new Set(activeYear ? local.years.filter((year) => year.startDate > activeYear.startDate).map((year) => year.id) : []);
+  const laterGroups = new Set(local.groups.filter((group) => laterYears.has(group.academicYearId)).map((group) => group.id));
+  const placedAhead = new Set(
+    local.users.filter((user) => user.isActive && user.studentGroupId !== null && laterGroups.has(user.studentGroupId)).map((user) => user.id),
+  );
+  const guardiansAhead = new Set(local.guardianLinks.filter((link) => placedAhead.has(link.studentId)).map((link) => link.guardianId));
+
   // ---------------------------------------------------------------------
   // Deactivation of linked people (never a SCHOOL_ADMIN)
   // ---------------------------------------------------------------------
@@ -761,17 +773,19 @@ export function computeDiff(input: DiffInput): DiffResult {
       if (!present) reason = user.role === 'GUARDIAN' ? 'NO_ACTIVE_CHILD' : 'ABSENT_FROM_SOURCE';
     }
     if (!reason) continue;
-    // Absence is only evidence when every record was read.
+    // Absence is only evidence when every record was read, and none at all of someone who starts next läsår.
     const doubtful = invalidPersons.size > 0 && (reason === 'ABSENT_FROM_SOURCE' || reason === 'NO_ACTIVE_CHILD');
+    const ahead = (reason === 'ABSENT_FROM_SOURCE' && placedAhead.has(user.id)) || (reason === 'NO_ACTIVE_CHILD' && guardiansAhead.has(user.id));
+    const held = doubtful ? 'ROSTER_HAS_INVALID_RECORDS' : ahead ? 'ABSENT_BUT_PLACED_NEXT_YEAR' : null;
     push({
       entity: 'PERSON', op: 'DEACTIVATE', externalId: ext, localId: user.id,
       before: { isActive: true, firstName: user.firstName, lastName: user.lastName, role: user.role },
       after: { isActive: false, reason },
-      conflictCode: doubtful ? 'ROSTER_HAS_INVALID_RECORDS' : null,
-      selected: !doubtful,
+      conflictCode: held,
+      selected: held === null,
       // Staff are never deactivated automatically: a wrong end date at the
       // source would lock a teacher out the next morning.
-      autoApplicable: !doubtful && (user.role === 'STUDENT' || user.role === 'GUARDIAN'),
+      autoApplicable: held === null && (user.role === 'STUDENT' || user.role === 'GUARDIAN'),
       protectedIdentity: protectedIds.has(ext),
     });
   }
@@ -886,9 +900,6 @@ export function computeDiff(input: DiffInput): DiffResult {
       activeClasses.set(membership.personId, [...(activeClasses.get(membership.personId) ?? []), group]);
     }
   }
-  // The läsår after the active one: a pupil with a class there is next year's intake (users/placement.ts), and the
-  // register's class of this year does not move them before that year is activated.
-  const laterYears = new Set(activeYear ? local.years.filter((year) => year.startDate > activeYear.startDate).map((year) => year.id) : []);
   for (const [personId, classes] of [...activeClasses.entries()].sort((a, b) => (a[0] < b[0] ? -1 : 1))) {
     const plan = pupilPlan(personId);
     if (!plan || !activePupils.has(personId)) continue;

@@ -3,8 +3,10 @@ import type { Prisma } from '@prisma/client';
 
 /**
  * Which läsår a pupil's home class may be in (Users.studentGroupId): the active one, or the one that follows it,
- * where next year's intake is placed before the shift. Every door that writes the class of a pupil asks here
- * (POST and PATCH /users, the batch an import makes, massflytt, the SS12000 push and sync).
+ * where next year's intake is placed before the shift. Every door where somebody chooses a pupil's class asks here
+ * (POST and PATCH /users, the batch an import makes, massflytt). The SS12000 push and sync choose among the active
+ * läsår's classes only and leave a pupil placed in a later läsår where they are, each with a guard of its own
+ * (integration/ss12000.service.ts, integration/ss12000-sync/diff.ts).
  *
  * ONE CLASS. A pupil has one home class, so a pupil who is in a class this year is not placed in next year's:
  * that would take them out of this year's class, lists and schedule the same day. The läsårsskiftet moves them
