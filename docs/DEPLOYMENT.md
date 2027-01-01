@@ -10384,3 +10384,13 @@ The migration stays. Revert the code of the merge, not the migration or section 
 ### 83.4 Tests
 
 `src/attendance/student-attendance.service.spec.ts`, `test/student-attendance.e2e-spec.ts`, `web/app/[locale]/(app)/student/attendance/page.test.tsx` and `web/lib/own-attendance.contract.test.ts`. On a real database: section 690 of `scripts/test/rls-policies.sql`, and `scripts/test/probe-elevens-narvaro.ts` (en4, en5), run by the adapter probe.
+
+## 84. Next year's intake is placed before the shift
+
+A pupil's home class may be in the active läsår or in the one that follows it (`src/users/placement.ts`), through every door that writes it: `POST` and `PATCH /api/v1/users`, the batch an import makes, massflytt, and the SS12000 push and sync. A pupil who is in a class this year is not placed in next year's; the activation moves them.
+
+- **Deploy order.** Either. No migration. An API that is ahead answers the two new refusals (`STUDENT_CLASS_YEAR_NOT_OPEN`, `STUDENT_HAS_CLASS_THIS_YEAR`) with its own sentence on a web that has none for them; a web that is ahead offers next year's classes, which the old API accepts as before.
+- **SS12000 out.** v1 (`/api/v1/integration/persons`) gives an `enrolments` row only for a class of the active läsår. v2.0 gives a pupil placed next year an `Enrolment` dated from that läsår's first day when they are placed, and lists them in the class's `groupMemberships` from the activation, which is when the classes of that year are first given out and their versions move.
+- **SS12000 in.** Push and sync leave a pupil placed in a later läsår where they are until the activation; the sync's diff says `MEMBERSHIP_PLACED_NEXT_YEAR`.
+- **Who counts them.** Until the first day of the läsår they are placed in, they are not on a crisis roll call, not in Direkt's reach and not in the active year's figures of *Vad kom in*; `students.csv` of the school export names no class for them.
+
