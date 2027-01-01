@@ -21,7 +21,7 @@ describe("parsePastedMenu", () => {
   });
 
   it("reads English days and short forms, and a ring written apart", () => {
-    expect(days("Mon: Fish\nTue Soup\nWed. Pasta\nMa\u030Angdag: Gröt")).toEqual({
+    expect(days("Mon: Fish\nTue Soup\nWed. Pasta\nMa\u030Andag: Gröt")).toEqual({
       "2027-01-11": ["Fish"],
       "2027-01-12": ["Soup"],
       "2027-01-13": ["Pasta"],
