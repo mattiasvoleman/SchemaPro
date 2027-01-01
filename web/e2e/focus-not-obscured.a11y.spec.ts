@@ -133,7 +133,11 @@ test("focus is not hidden whole under the bar a ticked row pins on /sv/admin/peo
   await from(page, "start");
   const down = await walk(page, "Tab");
   expect(down.end, `what ended the walk down, after ${down.met} controls`).toBe("round");
-  expect(await metBy(page.locator("[data-pinned-footer]").getByRole("button", { name: "Avmarkera" })), "the bar's own button met").toBe(true);
+  const clear = page.locator("[data-pinned-footer]").getByRole("button", { name: "Avmarkera" });
+  const stop = await clear.evaluate((el) => Array.from((window as unknown as { met: Set<Element> }).met).indexOf(el) + 1);
+  // Written to the log: how far down the page the bar is, which a walk with a short bound would not reach.
+  console.log(`A ticked row's bar: its Avmarkera is stop ${stop} of ${down.met} going down.`);
+  expect(stop, "the bar's own button met").toBeGreaterThan(0);
   expect(down.hidden).toEqual([]);
 
   await from(page, "end");
