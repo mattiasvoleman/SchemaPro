@@ -111,6 +111,8 @@ export interface UndoResult {
 }
 
 interface Basis extends ProposalInput<ServiceGap> {
+  /** Every area's name, also of one that is short of nobody any more. */
+  areaNames: ReadonlyMap<string, string>;
   /** Teachers with an active absence ahead: their absences shaped the answer. */
   absent: string[];
 }
@@ -363,6 +365,7 @@ async function readBasis(tx: PrismaClient, schoolId: string, academicYearId: str
       : null,
     travel: new Map(pairs.map((row) => [sitePair(row.siteAId, row.siteBId), row.minutes])),
     absent: [...absent],
+    areaNames: new Map([...areaById].map(([id, area]) => [id, area.name])),
   };
 }
 
@@ -435,7 +438,8 @@ export class SupervisionProposalService {
         const asked = new Set(basis.teachers.map((teacher) => teacher.userId));
         const held = [...basis.engagements];
         const left = new Map(basis.gaps.map((gap) => [gap, gap.missing]));
-        const created: SupervisionShiftView[] = [];
+        // Every row is judged before the first is written.
+        const writes: Prisma.SupervisionShiftUncheckedCreateInput[] = [];
         for (const [index, row] of dto.shifts.entries()) {
           const start = minutesOfTime(parseTimeString(row.startTime));
           const end = minutesOfTime(parseTimeString(row.endTime));
@@ -451,11 +455,10 @@ export class SupervisionProposalService {
               entry.validTo === validTo,
           );
           if (!gap || left.get(gap) === 0) {
-            const area = basis.gaps.find((entry) => entry.areaId === row.areaId)?.areaName ?? '';
             throw stale(
               SUPERVISION_GAP_FILLED,
               `Luckan ${clock(start)}–${clock(end)} behöver inte längre den vakten. Inget pass skapades; hämta förslaget på nytt.`,
-              { areaName: gap?.areaName ?? area, dayOfWeek: row.dayOfWeek, start, end },
+              { areaName: basis.areaNames.get(row.areaId) ?? '', dayOfWeek: row.dayOfWeek, start, end },
               index + 1,
             );
           }
@@ -488,22 +491,21 @@ export class SupervisionProposalService {
           const typedTo = validTo ? parseDateString(validTo) : null;
           assertDates(bounds, typedFrom, typedTo);
           const stored = datesOnTheWeekday(bounds, typedFrom, typedTo, row.dayOfWeek);
-          const shift = await tx.supervisionShift.create({
-            data: {
-              schoolId,
-              academicYearId: dto.academicYearId,
-              areaId: row.areaId,
-              userId: row.userId,
-              dayOfWeek: row.dayOfWeek,
-              startTime: parseTimeString(row.startTime),
-              endTime: parseTimeString(row.endTime),
-              ...stored,
-              note: null,
-            },
+          writes.push({
+            schoolId,
+            academicYearId: dto.academicYearId,
+            areaId: row.areaId,
+            userId: row.userId,
+            dayOfWeek: row.dayOfWeek,
+            startTime: parseTimeString(row.startTime),
+            endTime: parseTimeString(row.endTime),
+            ...stored,
+            note: null,
           });
-          // No lesson clashes: a lesson in the way refused the row above.
-          created.push(shiftView(shift, null, []));
         }
+        const created: SupervisionShiftView[] = [];
+        // No lesson clashes to say: a lesson in the way refused its row above.
+        for (const data of writes) created.push(shiftView(await tx.supervisionShift.create({ data }), null, []));
         return { shifts: created };
       });
     } catch (error) {
