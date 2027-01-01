@@ -32,7 +32,8 @@ import { reapplyActiveBatches } from './cancellation-batches.service';
 import { readDraftMasters, snapshotMasters, snapshotSittings, type PublishedMaster } from './published-grundschema';
 import { rearrangedLessons, scopeOfLaid, type LaidLesson } from './rearranged-lessons';
 import { taughtChange, tellTeachers } from '../calendar/teacher-notices';
-import { claimYearPublication, enterGrundschemaWrite, enterPublication } from './publish-mode';
+import { claimYearPublication, enterGrundschemaWrite, enterPublication, publishModeOf } from './publish-mode';
+import { anyLessonNotLaid } from './lessons-not-laid';
 import { teacherHandoverRunning, yearHasRunningHandover } from '../teacher-handover/teacher-handover.running';
 import {
   DEFAULT_GATE_POLICY,
@@ -151,6 +152,14 @@ export interface PublicationTimeline {
   segments: ValiditySegment[];
   /** The publication valid today, or null. */
   validNow: string | null;
+}
+
+/** What the board in Direkt says is not in the calendar (pendingLessons). */
+export interface PendingLessons {
+  academicYearId: string;
+  publishMode: PublishModeName;
+  /** The preview's `result.created` over the web's default window: from today to the läsår's end. 0 in Utkast, where nothing is counted. */
+  created: number;
 }
 
 export interface PublicationPreview {
@@ -406,6 +415,37 @@ export class PublicationsService {
         validNow: now?.publicationId ?? null,
       };
     });
+  }
+
+  /**
+   * How many lessons of the läsår are not in the calendar from today to its
+   * end, for the board in Direkt (G2): the materialiser's own `created`, as
+   * the review shows it, counted without writing. In Utkast the board has its
+   * own word (`publications/state`), and nothing is counted.
+   *
+   * Asked in two steps (lessons-not-laid.ts): where no lesson of the
+   * grundschema is wholly missing from the calendar, the answer is 0 and
+   * nothing is counted. No lock: it reads, and a publication under way is
+   * counted as far as it is committed.
+   */
+  async pendingLessons(academicYearId: string, user: AuthenticatedUser): Promise<PendingLessons> {
+    const schoolId = requireSchoolId(user);
+    return this.prisma.withRls(
+      user,
+      async (tx) => {
+        const publishMode = await publishModeOf(tx, schoolId);
+        const nothing = { academicYearId, publishMode, created: 0 };
+        if (publishMode === 'DRAFT') return nothing;
+        const year = await this.requireYear(tx, academicYearId);
+        // A läsår that is over has no day from today, though publishWindow would clamp to its last one.
+        if (asDay(todayInZone(year.timezone)) > asDay(year.endDate)) return nothing;
+        const { fromDate, toDate } = publishWindow(year, {});
+        if (!(await anyLessonNotLaid(tx, schoolId, academicYearId, fromDate, toDate))) return nothing;
+        const { created } = await this.calendar.materialise(tx, schoolId, { academicYearId, fromDate, toDate }, { countOnly: true });
+        return { ...nothing, created };
+      },
+      { timeoutMs: 30_000 },
+    );
   }
 
   // ---------------------------------------------------------------------

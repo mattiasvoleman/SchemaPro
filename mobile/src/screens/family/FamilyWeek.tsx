@@ -58,7 +58,7 @@ export interface FamilyWeekProps {
   readonly studentId: string;
   readonly title: string;
   readonly subtitle: string;
-  /** Drawn under the title: the guardian's choice of child. */
+  /** Drawn under the title: the guardian's choice of child, or a pupil of age's way to their absence report. */
   readonly selector?: React.ReactNode;
   /** What else a pull to refresh reads again (the guardian's children). */
   reload?(): Promise<void>;

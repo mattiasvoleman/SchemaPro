@@ -197,6 +197,15 @@ export const sv = {
     noChildrenTitle: 'Inga barn kopplade',
     noChildrenBody: 'Be skolans administratör koppla ditt konto till dina barn.',
   },
+  studentAbsence: {
+    link: 'Anmäl frånvaro',
+    back: 'Tillbaka',
+    title: 'Anmäl frånvaro',
+    subtitle: 'Skolan och berörda lärare ser anmälan direkt.',
+    spanHint: 'En anmälan gäller högst fem skoldagar. Längre planerad frånvaro är en ledighetsansökan, som du gör på webben.',
+    tooLong: 'En anmälan gäller högst fem skoldagar. Planerad frånvaro som är längre är en ledighetsansökan, som du gör på webben. Är du fortfarande sjuk anmäler du igen.',
+    notOfAge: 'Skolan har inte dig som myndig. Fråga skolan.',
+  },
   childAttendance: {
     title: 'Närvaro',
     forChild: 'Närvaro för {name}',

@@ -19,6 +19,8 @@ export default function StudentLayout(): React.JSX.Element {
           tabBarIcon: ({ color, focused }) => <TabGlyph glyph="▦" color={color} focused={focused} />,
         }}
       />
+      {/* A pupil of age's own absence report, opened from the schedule and not a tab of its own. */}
+      <Tabs.Screen name="absence" options={{ href: null }} />
       <Tabs.Screen
         name="notifications"
         options={{

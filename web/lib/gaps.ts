@@ -1185,7 +1185,7 @@ interface CreditedHole extends Interval {
  * write this, pays for a meal nobody eats: a day whose lunch window holds two
  * holes then reads as clean while the second one is real idle time.
  */
-function creditLunch(holes: Interval[], lunch: LunchWindow | null): CreditedHole[] {
+export function creditLunch(holes: Interval[], lunch: LunchWindow | null): CreditedHole[] {
   let remaining = lunch ? lunch.minutes : 0;
   return holes.map((hole) => {
     const minutes = hole.end - hole.start;
