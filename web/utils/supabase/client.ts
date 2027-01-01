@@ -1,4 +1,5 @@
 import { createBrowserClient } from "@supabase/ssr";
+import { createClient as createMemoryClient } from "@supabase/supabase-js";
 import { pageSchool, SCHOOL_HEADER } from "@/lib/school-choice";
 
 const supabaseUrl = process.env.NEXT_PUBLIC_SUPABASE_URL;
@@ -30,3 +31,15 @@ export const fetchNamingTheSchool: typeof fetch = (input, init) => {
 
 export const createClient = () =>
   createBrowserClient(supabaseUrl!, supabaseKey!, { global: { fetch: fetchNamingTheSchool } });
+
+/**
+ * A client for one password link and nothing else (/update-password). Its
+ * session is kept in memory, never in the cookies the browser's own client
+ * reads, so what it changes can only be the person's the link signed it in as:
+ * whoever else was signed in here, and whatever another tab writes meanwhile.
+ */
+export const createLinkClient = () =>
+  createMemoryClient(supabaseUrl!, supabaseKey!, {
+    global: { fetch: fetchNamingTheSchool },
+    auth: { persistSession: false, autoRefreshToken: false, detectSessionInUrl: false, storageKey: "rastra-password-link" },
+  });

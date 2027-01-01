@@ -3,8 +3,8 @@ import { asUser, createTestApp, type TestHarness } from './utils/test-app';
 
 /**
  * GET /api/v1/attendance/mine over HTTP: who may ask, and that nothing in the
- * request says whose marks are read. That the arms confine the pupil to their
- * own rows is the RLS suite's and the adapter probe's, against Postgres.
+ * request says whose marks are read. That the database answers a pupil their
+ * own marks alone is the RLS suite's and the adapter probe's, against Postgres.
  */
 
 const SCHOOL = '33333333-3333-4333-8333-333333333333';
@@ -15,6 +15,8 @@ describe('the pupil’s own attendance (e2e)', () => {
   let harness: TestHarness;
   const http = () => harness.app.getHttpServer();
   const get = (who: string, query = '') => request(http()).get(`/api/v1/attendance/mine${query}`).set('x-test-user', who);
+  /** The calls of the function that answers the marks: a tagged template, so its text is its pieces. */
+  const markCalls = () => harness.tx.$queryRaw.mock.calls.filter((call) => String(call[0]).includes('pupil_own_attendance'));
 
   beforeAll(async () => {
     harness = await createTestApp();
@@ -25,10 +27,9 @@ describe('the pupil’s own attendance (e2e)', () => {
 
   beforeEach(() => {
     const { tx } = harness;
-    tx.attendanceRecord.findMany.mockReset();
-    tx.attendanceRecord.findMany.mockResolvedValue([]);
     tx.$queryRaw.mockReset();
     tx.$queryRaw.mockResolvedValue([]);
+    harness.prisma.withRls.mockClear();
   });
 
   it('answers a pupil, about themselves whatever the request says', async () => {
@@ -36,11 +37,15 @@ describe('the pupil’s own attendance (e2e)', () => {
     const response = await get(student, `?studentId=${OTHER}`).expect(200);
     expect(response.body).toEqual({ purgedBefore: null, records: [] });
     expect(response.headers['cache-control']).toBe('private, no-store');
-    expect(harness.tx.attendanceRecord.findMany.mock.calls[0][0].where).toEqual({ schoolId: SCHOOL, studentId: PUPIL });
+    expect(harness.prisma.withRls).toHaveBeenCalledTimes(1);
+    // The database's function takes no id, and nothing of the request is bound into the call.
+    expect(markCalls()).toHaveLength(1);
+    expect(markCalls()[0]).toHaveLength(1);
   });
 
   it.each(['GUARDIAN', 'TEACHER', 'SCHOOL_ADMIN'])('refuses a %s with 403 before reading anything', async (role) => {
     await get(asUser({ role: role as never, schoolId: SCHOOL })).expect(403);
-    expect(harness.tx.attendanceRecord.findMany).not.toHaveBeenCalled();
+    // No transaction at all: the one door to the database, whatever the read would have been called.
+    expect(harness.prisma.withRls).not.toHaveBeenCalled();
   });
 });

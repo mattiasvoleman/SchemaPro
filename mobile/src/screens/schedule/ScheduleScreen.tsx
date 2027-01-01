@@ -19,6 +19,7 @@ import { getSupabase } from '../../services/supabase';
 import { openLessonForAttendance } from '../../services/roster';
 import { fetchSupervisionWeek, passCardsOf, type PassCard } from '../../services/supervisionWeek';
 import { useColumnLayout } from '../../layout/responsive';
+import { reportsOwnAbsence } from '../../services/auth/appGate';
 
 // ─────────────────────────────────────────────────────────────────────────────
 // Read-only schedule for the signed-in teacher.
@@ -35,6 +36,9 @@ import { useColumnLayout } from '../../layout/responsive';
 // beside them (services/supervisionWeek.ts) and are drawn among the lessons
 // as cards that open nothing. A pass read that fails says so and costs the
 // schedule none of its lessons.
+//
+// A teacher, and an administrator who teaches, reports their own absence from
+// the top of it (Jag är sjuk, screens/absence).
 // ─────────────────────────────────────────────────────────────────────────────
 
 const DAYS_AHEAD = 7;
@@ -246,8 +250,15 @@ export function ScheduleScreen(): React.JSX.Element {
   return (
     <SafeAreaView style={styles.container} edges={TAB_SCREEN_EDGES}>
       <View style={[styles.header, { paddingHorizontal: gutter }]}>
-        <Text style={styles.headerTitle}>{t('schedule.title')}</Text>
-        <Text style={styles.headerSubtitle}>{t('schedule.nextDays', { count: DAYS_AHEAD })}</Text>
+        <View style={styles.headerWords}>
+          <Text style={styles.headerTitle}>{t('schedule.title')}</Text>
+          <Text style={styles.headerSubtitle}>{t('schedule.nextDays', { count: DAYS_AHEAD })}</Text>
+        </View>
+        {reportsOwnAbsence(authState.role, authState.teaches) ? (
+          <TouchableOpacity accessibilityRole="button" style={styles.sick} onPress={() => router.push('/(app)/absence')}>
+            <Text style={styles.sickText}>{t('absence.entry')}</Text>
+          </TouchableOpacity>
+        ) : null}
       </View>
 
       {error !== null && <Text style={[styles.errorText, { paddingHorizontal: gutter }]}>{error}</Text>}
@@ -371,6 +382,10 @@ const useStyles = makeStyles((c) => ({
     paddingVertical: 60,
   },
   header: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    alignItems: 'center',
+    gap: 12,
     paddingHorizontal: 18,
     paddingVertical: 14,
     borderBottomWidth: 1,
@@ -381,6 +396,17 @@ const useStyles = makeStyles((c) => ({
     fontWeight: '700',
     color: c.text,
   },
+  headerWords: { flexGrow: 1 },
+  sick: {
+    minHeight: 44,
+    justifyContent: 'center',
+    borderColor: c.primary,
+    borderWidth: 1,
+    borderRadius: 10,
+    paddingHorizontal: 14,
+    paddingVertical: 8,
+  },
+  sickText: { color: c.primary, fontWeight: '700' },
   headerSubtitle: {
     fontSize: 13,
     color: c.textMuted,

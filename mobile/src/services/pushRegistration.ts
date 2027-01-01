@@ -44,6 +44,12 @@ import { NOTIFICATION_ACCENT } from '../theme/tokens';
  * notices at once. And startSignedIn() releases a stored token whose holder
  * has not turned push on, whoever left it, before refreshing the signed-in
  * person's own registration.
+ *
+ * A PHONE THAT REFUSES IS NOT REGISTERED. A notice that is mailed only to
+ * those without a registered device (Kommande's daily summary) would otherwise
+ * reach somebody who turned notifications off in the phone's settings neither
+ * way. The row goes while the permission is off and the person's switch stays,
+ * so the permission coming back registers again (followPhonePermission).
  */
 
 const ENABLED_PREFIX = 'sp_push_enabled_';
@@ -187,7 +193,10 @@ export async function refreshRegistration(userId: string, locale: Locale): Promi
   if (!(await serverPushEnabled())) return 'SERVER_OFF';
   try {
     const permission = await Notifications.getPermissionsAsync();
-    if (!permission.granted) return 'DENIED';
+    if (!permission.granted) {
+      await unregisterWhileRefused();
+      return 'DENIED';
+    }
     const token = await deviceToken();
     if (!token) return 'UNSUPPORTED';
     await register(token, locale);
@@ -204,6 +213,30 @@ export async function refreshRegistration(userId: string, locale: Locale): Promi
   } catch {
     return 'FAILED';
   }
+}
+
+/** The phone shows nothing while its permission is off: this device's row goes. A failure keeps the token, and the next refresh tries again. */
+async function unregisterWhileRefused(): Promise<void> {
+  const token = await readKey(TOKEN_KEY);
+  if (!token) return;
+  try {
+    await apiRequest<void>('/api/v1/devices/unregister', { method: 'POST', body: { token } });
+    await dropKey(TOKEN_KEY);
+  } catch {
+    // The token stays stored.
+  }
+}
+
+/**
+ * The app comes back to the front, perhaps from the phone's settings. Where the permission and the registration no longer agree, the registration follows
+ * the permission; while they agree the gateway is asked nothing.
+ */
+export async function followPhonePermission(userId: string): Promise<void> {
+  if (!(await isPushEnabledFor(userId))) return;
+  const permission = await Notifications.getPermissionsAsync().catch(() => null);
+  if (!permission) return;
+  if (permission.granted === ((await readKey(TOKEN_KEY)) !== null)) return;
+  await refreshRegistration(userId, await loadLocale());
 }
 
 /**

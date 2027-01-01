@@ -138,6 +138,12 @@ const nameOf = (person: { firstName: string; lastName: string } | null | undefin
 
 const trimmed = (value: string): string => value.replace(/\r\n?/g, '\n').replace(/^[ \t\n]+|[ \t\n]+$/g, '');
 
+/** The school's settings for Kommande. */
+export interface ComingSettingsAnswer {
+  weeklyLimit: number | null;
+  dailyDigest: boolean;
+}
+
 /** Characters, as char_length counts them: a code point each. */
 const length = (value: string): number => [...value].length;
 
@@ -402,20 +408,29 @@ export class ComingService {
     });
   }
 
-  async settings(user: AuthenticatedUser): Promise<{ weeklyLimit: number | null }> {
-    const schoolId = requireSchoolId(user);
-    return this.prisma.withRls(user, async (tx) => ({ weeklyLimit: await weeklyLimit(tx, schoolId) }));
-  }
-
-  async saveSettings(dto: PutComingSettingsDto, user: AuthenticatedUser): Promise<{ weeklyLimit: number | null }> {
+  async settings(user: AuthenticatedUser): Promise<ComingSettingsAnswer> {
     const schoolId = requireSchoolId(user);
     return this.prisma.withRls(user, async (tx) => {
-      await tx.comingTaskSettings.upsert({
+      const row = await tx.comingTaskSettings.findUnique({ where: { schoolId }, select: { dailyDigest: true } });
+      return { weeklyLimit: await weeklyLimit(tx, schoolId), dailyDigest: row?.dailyDigest ?? false };
+    });
+  }
+
+  async saveSettings(dto: PutComingSettingsDto, user: AuthenticatedUser): Promise<ComingSettingsAnswer> {
+    const schoolId = requireSchoolId(user);
+    return this.prisma.withRls(user, async (tx) => {
+      // Only what was sent: the other stays as the school has it, and a school's first row takes the column's default.
+      const written = {
+        ...(dto.weeklyLimit === undefined ? {} : { weeklyLimit: dto.weeklyLimit }),
+        ...(dto.dailyDigest === undefined ? {} : { dailyDigest: dto.dailyDigest }),
+      };
+      const row = await tx.comingTaskSettings.upsert({
         where: { schoolId },
-        create: { schoolId, weeklyLimit: dto.weeklyLimit },
-        update: { weeklyLimit: dto.weeklyLimit },
+        create: { schoolId, ...written },
+        update: written,
+        select: { weeklyLimit: true, dailyDigest: true },
       });
-      return { weeklyLimit: dto.weeklyLimit };
+      return { weeklyLimit: row.weeklyLimit, dailyDigest: row.dailyDigest };
     });
   }
 

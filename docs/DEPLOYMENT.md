@@ -93,9 +93,31 @@ All in the Supabase dashboard:
      guardians sign in with a password, and that app offers no school
      account (§11.5)
 3. **Email templates** (Authentication → Emails): review the *Invite user* and
-   *Reset password* templates; the defaults work. For real deliverability,
-   configure custom SMTP (Authentication → SMTP) — Supabase's built-in sender
-   is rate-limited to a handful of emails per hour.
+   *Reset password* templates. `/update-password` takes the links Supabase's own
+   templates send, so they work unchanged. A link to the page itself is
+   recommended instead: it is used up only when somebody presses Save, while
+   the default one is used up by whoever opens it first, which a mail scanner
+   that follows links does before the person. It also works on any device,
+   where a reset asked for on the web works with the default template only in
+   the browser that asked. In *Invite user*:
+
+   ```html
+   <a href="{{ .RedirectTo }}?token_hash={{ .TokenHash }}&type=invite">Choose your password</a>
+   ```
+
+   and the same with `type=recovery` in *Reset password*. `{{ .RedirectTo }}`
+   is the address the invitation or the reset asked for: `/update-password` on
+   your web origin, with the language for a reset asked for on the web. It has
+   to be under the Redirect URLs of step 2, and the first administrator's
+   invitation needs `--web-url` (§7). Supabase's documentation does not say what
+   the variable holds when a call names no address, or one that is not allowed,
+   so do not invite from Supabase's dashboard with this template, and try both
+   mails after a change (§9).
+
+   For real deliverability, configure custom SMTP (Authentication → SMTP):
+   Supabase's built-in sender is rate-limited to a handful of emails per hour,
+   and a free project created since June 2026 cannot edit its templates while
+   it uses that sender.
 4. **Disable public signups** (Authentication → Providers → Email): turn off
    "Allow new users to sign up". All accounts are created by admin invitation
    through the API.
@@ -448,6 +470,7 @@ Run it with (see `.env.example` for the full annotated list):
 | `SS12000_BACKGROUND` | `on` (default) or `off`: the 5-minute tick that runs scheduled syncs and marks stale and expired runs, and the 1-minute tick that delivers v2.0 subscription notices and purges old tombstones and delivery rows. A school's sync runs at night only once its admin turns the schedule on, and auto-applies only once the admin turns that on too; a notice goes out only once a consumer has registered a subscription |
 | `RAILWAY_DEPLOYMENT_DRAINING_SECONDS` | recommended `15` (Railway's own default is `0`): the seconds between SIGTERM and SIGKILL when a deploy replaces the instance. On SIGTERM the API marks a Schemaförslag run that was solving as interrupted, stops taking requests, lets the ones in flight finish, and only then closes its database pool. With `0` it is killed before any of that: the run is left to its lease (about three minutes), and a request in flight is cut off as before |
 | `CANDIDATES_BACKGROUND` | `on` (default) or `off`: the quarter-hourly sweep that marks abandoned candidate runs FAILED, deletes runs older than seven days, and deletes the emptied rows "Ta bort förslagen" left of runs whose engine call was still out, once that call could have ended. Every start in any school sweeps first, so off only delays those deletions. It also turns off the five-minute `generate-runs-sweep` that fails Generera runs whose lease has run out (§27.1); a Generera start sweeps first too, and the page reads an expired lease as abandoned, so that is delayed in the same way. It turns off the `staffing-search-sweep` of §32, the `first-schedule-sweep` of §61 and the one-minute `teacher-handover-sweep` (`app.teacher_handover_sweep()`, migration 20270413090000: marks a teacher handover whose lease has run out FAILED, and empties the list of who pressed 30 days after it ended; then `app.teacher_handover_notify()`, migration 20270414090000: tells the two teachers of a run that was interrupted or abandoned after it wrote something) as well |
+| `FIRST_SCHEDULE_ENGINE` | `off` (default) or `on`: whether *Lägg ett första schema* asks the engine first, for as many of the week's lessons as go (§61.1, phase `ENGINE`). Off, the job is the board's own steps and asks nothing of the engine. **Any other value, `ON`, `true` and the empty string among them, stops the API's start** (and Railway has no healthcheck to hold the old one). **Not to be set in production before it has been measured with and without** |
 | `STAFFING_SEARCH_BUDGET_SECONDS` | optional, `60`–`3600`, default `900`: how long a search for the choice of teachers (§32) may run. It is an anytime search, so the budget only decides how far it gets; time spent waiting for a Generera run of the year is not counted |
 | `STAFFING_SEARCH_CONCURRENCY` | optional, `1`–`6`, default `1`: counts one search asks of the engine at once (each is one core for about 3–9 s). The engine is shared by every school (production has one replica) and counts ONE candidate at a time in a gate of its own that is not a setting (`optimization-engine/app/api/v1/week_bounds.py`): a count beyond it is answered 429, the search waits and asks again, and the wait is not counted in its budget (§32.4). A number above one only pays when the engine has more replicas, each with its own gate; the old `WEEK_BOUNDS_CONCURRENCY` is ignored if it is still set |
 | `COVER_REQUESTS_BACKGROUND` | `on` (default) or `off`: the 5-minute tick that settles the open vikarieförfrågningar: the ones whose time is out end `EXPIRED` and the administrator who asked is told nobody said yes, the ones whose lesson or absence went away end `CLOSED` and the colleagues they waited on are told. A question past its time cannot be answered whether or not it has run; the tick settles the stored status, frees the lesson for a new question and tells who it concerns |
@@ -456,6 +479,7 @@ Run it with (see `.env.example` for the full annotated list):
 | `SCHOOL_EXPORT_BACKGROUND` | `on` (default) or `off`: the 30-second job of the whole-school export (`/admin/dataskydd`). It takes the oldest order, if any, builds the zip as the administrator who ordered it (their login and school under row-level security) and stores it in pieces in `SchoolExportChunks`; a file is fetchable for three days and then deleted. With no order a pass is one expiry check and one claim. Needs migration `20270114090000`: run it before the API that has this job |
 | `ABSENCE_WATCH_BACKGROUND` | `on` (default) or `off`: the 5-minute tick of Frånvarobevakning's nightly count. A school's night starts at 05:00 its local time, once a night, and only for a school whose administrator has turned the bevakning on (`/admin/absence-watch`; off for every school until then). The night counts the pupils over the school's limits as of yesterday and, on the first day after a whole week or month, writes the digest of each group that has a limit. Off, nothing is counted or sent and the findings already made stay |
 | `REPORTING_RATE_BACKGROUND` | `on` (default) or `off`: the 5-minute tick of Rapporteringsgrad's nightly job. A school's night starts at 06:00 its local time, once a night, for every school with a lesson in the last 90 days (the count is not a switch; only the reminders and the weekly notice are, under `/admin/reporting-rate`). The night stores each teacher's held and reported lessons per day, tells the teachers of lessons that stood open past the school's limit (if the school turned that on) and, on Mondays, tells rektor and the full administrators the week's totals (likewise). **Off, this is the emergency brake:** nothing is counted, reminded or sent, the days already stored stay and the pages show them unchanged (they stop getting newer), and a teacher's list of open lessons, which reads the lessons live, still answers. A value that is neither `on` nor `off` is refused at start |
+| `COMING_DIGEST_BACKGROUND` | `on` (default) or `off`: the 5-minute tick of the daily summary of *Kommande* (§74). A school's run starts at 17:00 its local time, once a day, and only for a school that has turned the summary on (off until then). Off, nothing is compared or sent and each school's picture stays; the first run after it is on again tells everything that changed since the last one. A value that is neither `on` nor `off` is refused at start |
 | `ABSENCE_STATS_BACKGROUND` | `on` (default) or `off`: the 5-minute tick of Frånvarostatistik's nightly job. A school's night starts at 07:00 its local time, once a night, for every school with a lesson in the last 90 days (the count is not a switch). The night stores the sums of absence per class and month, and for the whole school, without a pupil's id, for the months of the last 62 days and up to three older months a night until the three läsår are filled in. **Off, this is the emergency brake:** no month is counted, the sums already stored stay and the pages show them unchanged; the doors that count a pupil's own months from the marks (`/admin/reports?tab=absence-stats`, `/teacher/absence-stats`) still answer. A value that is neither `on` nor `off` is refused at start |
 | `ACK_BACKGROUND` | `on` (default) or `off`: the quarter-hourly pass of Kvittens' reminders (`ack-reminders` in `JobRuns`). It reminds, once, each guardian who has not confirmed themself a request whose time the school chose has come, one request at a time and each in a transaction of its own; a school with kvittens off, or with no reminder time, has nothing for it to do. `off` stops every reminder in every school; the requests, the confirmations and the notices of a new request go on. The test setup turns it off. |
 | `LEAVE_CONSENT_BACKGROUND` | `on` (default) or `off`: the quarter-hourly pass of Ledighetspolicyns påminnelser (`leave-consent` in `JobRuns`). It reminds, once, each guardian who has not answered a request for consent two days after it was filed, while the request waits and the leave is not over, and tells the mentors of a request that became clear because a custody ended; a school that asks for no consent has nothing for it to do. The pass calls `app.leave_consent_pass`, which answers nothing to any login (claims set, a person or not; the guard is the one Kvittens' three doors have). |
@@ -921,8 +945,12 @@ device is gone, 180 days unseen).
 
 Walk the full product loop once, in order:
 
-1. **Auth**: sign in as the bootstrap admin; use *Forgot password* once to
-   confirm email delivery and the `/update-password` redirect.
+1. **Auth**: sign in as the bootstrap admin. Use *Forgot password* once and
+   choose the new password through the link, and invite one address of your
+   own (People) and choose its password through that mail. A mail that arrives
+   does not show that its link works. Choosing a password signs the browser in
+   as that person, so open the invitation in a private window; a reset mail of
+   the default template has to be opened in the window that asked for it.
 2. **Setup wizard** (`/admin/setup`): create an academic year (mark active),
    3+ subjects, 2+ rooms, 2+ groups.
 3. **People** (`/admin/people`): invite one teacher and a few students
@@ -8666,7 +8694,7 @@ Every run passed both checks. The measurement model's run from the fill made 70 
 
 ### 35.27 Lay as many lessons as go: the model in the engine (M15 A1, omgång 21)
 
-`app/solver/unplaced.py`, with `unplaced_week.py` and `unplaced_fields.py`, is road B of §35.26 as the engine's own code: `lay_what_fits(request, settings)` answers which lessons go and how many of each requirement do not. §35.26 decided that B was not to be a button of its own; it was decided afterwards (2026-12-28) that its answer becomes the first step of *Lägg ett första schema*, with the board's steps after it, and that the job does what it does without it wherever the engine cannot answer. **Nothing calls it yet** (M15 B). There is no route, and Generera is as it was. `benchmarks/unplaced.py` stays as the record of §35.26's measurement and is not the source of truth for anything else.
+`app/solver/unplaced.py`, with `unplaced_week.py` and `unplaced_fields.py`, is road B of §35.26 as the engine's own code: `lay_what_fits(request, settings)` answers which lessons go and how many of each requirement do not. §35.26 decided that B was not to be a button of its own; it was decided afterwards (2026-12-28) that its answer becomes the first step of *Lägg ett första schema*, with the board's steps after it, and that the job does what it does without it wherever the engine cannot answer. `POST /api/v1/lay-what-fits` runs it (M15 B, below). *Lägg ett första schema* asks for it only where `FIRST_SCHEDULE_ENGINE` is `on` (§61.1; off unless set), no screen does, and Generera is as it was. `benchmarks/unplaced.py` stays as the record of §35.26's measurement and is not the source of truth for anything else.
 
 **What it takes and what it refuses.** The table in `unplaced_fields.py` names every field of a request as held, refused or ignored, and a test holds the table against the schema. Refused, by name and before any search: travel times, rasts that ask for a lesson before them, servings, lunches placed by hand, a lunch per part of the year, delade lektioner, periods, dining seats, a teacher's day limits, the limits of teachers' work rules (lunch, rest, teaching a day, consecutive) and placement rules. Ignored: a closed time on one date, of anyone, which acts at publishing as in Generera's model (refused, one old row would stop every run the school ever made); and, as wishes and hints, preferred times, the previous schedule, a schedule to start from, the weights and a preferred free day. M15 A2 added second teachers, split lesson lengths, a post's spread over the week (ämnesfördelning, with its locked days), rasts, and closed times of classes, years and rooms. A rast that asks for a lesson before it stays refused, with its own code `UNPLACED_RAST_ASKS_LESSON_BEFORE`: with it, taking a lesson away can break another. Every refusal is logged with its rules, so that how often each stands in the way can be counted.
 
@@ -8680,17 +8708,21 @@ Every run passed both checks. The measurement model's run from the fill made 70 
 
 **Rooms** are counted by class: rooms that every post treats alike. That count is exact only where no lesson of every week meets one of odd or even weeks in a class and no lesson stands in one of its rooms. Where it is not, each such room is its own class, and the search runs twice: first with the counted classes (two thirds of the rounds and of the clock), since it searches far faster from nothing, then the exact one. Between the two, and at the end, rooms are given by a sweep in start order, and a lesson left without one is dropped, a block's with all its halves. The pinned lessons are not left to the sweep, which can miss the one way they fit: between the parts their rooms are taken from the exact week, and the others are given theirs around them.
 
-**The search** frees a part of the week each step (lessons around some without a place, a few teachers', one day's, one year's, or any), keeps the rest where it stands and keeps the answer when it lays no fewer lessons, and no fewer minutes at equal count. Every other step forgets two fifths of its hint, so that it may stand somewhere else. A run is at most 80 steps of 2.0 deterministic time units. It uses 8 workers unless the request names a number, always said to CP-SAT, whose own choice may count the machine's cores and not the container's limit; the engine's check at the end is not told the number. With several workers one step is also held to 4 s by the clock, since the deterministic time does not bound them and one step could take all that is left; with one worker it is not, and the same request, seed and one worker give the same answer. The steps run with CP-SAT's probing off (`cp_model_probing_level = 0`): rooms closed at different times make many classes of room, probing then takes seconds, and a step held to its time ends in presolve and lays nothing. The check at the end keeps CP-SAT's own setting. The clock is `SOLVER_MAX_TIME_SECONDS` (540 in production); a request's `maxSeconds` and `deadlineSeconds` only shorten it. The search ends early by a second and 4 ms a lesson, never more than a quarter of the clock, so that the engine's check fits inside it. It can still go over: by the step under way when the time runs out (4 s with several workers), by what the check takes beyond that margin (2 to 3 s for 960 lessons on a loaded machine; its own limit is 60 s) and by the trial of the pins and of a start (30 s at most each, seconds in practice), so M15 B leaves a margin of its own. A caller may stop it between steps and go on from its answer later.
+**The search** frees a part of the week each step (lessons around some without a place, a few teachers', one day's, one year's, or any), keeps the rest where it stands and keeps the answer when it lays no fewer lessons, and no fewer minutes at equal count. Every other step forgets two fifths of its hint, so that it may stand somewhere else. A run is at most 80 steps of 2.0 deterministic time units. It uses 8 workers unless the request names a number, and the number is said to CP-SAT, both in the search and in the check at the end: CP-SAT's own choice may count the machine's cores and not the container's limit. The solves that explain a refusal of that check set no number, as in Generera. With several workers one step is also held to 4 s by the clock, since the deterministic time does not bound them and one step could take all that is left; with one worker it is not, and the same request, seed and one worker give the same answer. The steps run with CP-SAT's probing off (`cp_model_probing_level = 0`): rooms closed at different times make many classes of room, probing then takes seconds, and a step held to its time ends in presolve and lays nothing. The check at the end keeps CP-SAT's own setting. The clock is `SOLVER_MAX_TIME_SECONDS` (540 in production); a request's `maxSeconds` and `deadlineSeconds` only shorten it. The search ends early by a second and 4 ms a lesson, and 0.1 ms more a lesson for each weekly closed time of a room (one on no weekday counting once for every teaching day), which the check writes out lesson by lesson; never more than a quarter of the clock. The engine's check is to fit inside that. It can still go over: by the step under way when the time runs out (4 s with several workers), by what the check takes beyond that margin (2 to 3 s for 960 lessons on a loaded machine; its own limit is 60 s) and by the trial of the pins and of a start (30 s at most each, seconds in practice), which is what the route's margin below is for. A caller may stop it between steps and go on from its answer later.
 
-**Why the search ended** is in the answer (`ended`): `ALL_LAID` (every lesson that has a start and a room is laid), `ROUNDS`, `CLOCK` or `STOPPED`. Only the first two say that what is left out found no place; after the clock or a stop more may have gone, and M15 B may not say that it cannot. None of the four says it of an answer that is not approved: every lesson is then among those left out. A part of a two-part run that was cut short counts for the whole.
+**Why the search ended** is in the answer (`ended`): `ALL_LAID` (every lesson that has a start and a room is laid), `ROUNDS`, `CLOCK` or `STOPPED`. Only the first two say that what is left out found no place; after the clock or a stop more may have gone, and whoever reads the answer may not say that it cannot. None of the four says it of an answer that is not approved: every lesson is then among those left out. A part of a two-part run that was cut short counts for the whole.
 
 **No order and no tie follows an id.** The gateway's ids are new with every call, so the rows of shared pupils are cut by each group's place in the request: the same week with new ids gives the same answer with one worker.
 
-**The engine's refusals come first** (`_validate_request`, the blocks' and the pins' among them), with their codes, and a time or day the grid does not have is refused as Generera refuses it. Two are not refusals here, since each says no more than that not everything fits, so what does not fit is left out. `ROOM_LOCK_WEEK_TOO_SMALL` is caught, and the lunch is then asked about on its own, so that a lunch that cannot be held is still refused with its code. `SUBJECT_DISTRIBUTION_WEEK_TOO_SHORT` is never raised: the pre-flights are asked about the request without the two fields of the spread. The size of the model, which reads them too, is then asked about the request as sent, since the engine's check at the end is. The other refusals of this job have no code yet; the route that calls it (M15 B) gives each its sentence.
+**The engine's refusals come first** (`_validate_request`, the blocks' and the pins' among them), with their codes, and a time or day the grid does not have is refused as Generera refuses it. Two are not refusals here, since each says no more than that not everything fits, so what does not fit is left out. `ROOM_LOCK_WEEK_TOO_SMALL` is caught, and the lunch is then asked about on its own, so that a lunch that cannot be held is still refused with its code. `SUBJECT_DISTRIBUTION_WEEK_TOO_SHORT` is never raised: the pre-flights are asked about the request without the two fields of the spread. The size of the model, which reads them too, is then asked about the request as sent, since the engine's check at the end is. The other refusals of this job have no code: the route answers them 400 with the engine's English, which no school reads, since its caller goes on without the answer.
 
 **The engine's word.** An answer is given only if `solve()` accepts exactly the placed lessons, every one pinned where it is, and a check of its own says that no block is laid in part: the engine with pins reads a member without a lesson as a smaller block. Otherwise, and where a pinned lesson is missing, no lesson is given and `approved` is false: that is a fault of Rastra's, logged with the codes, and not something the school can correct by changing its week. No lesson is released one by one to get past it.
 
-**Tests** (`tests/test_unplaced_model.py`): each rule in a week where keeping it and breaking it lay different numbers, the refusals by name, a walk of the whole request that falls on a new field or a new word, the same answer for new ids, and an oracle of 80 drawn weeks (frames and corridor, closed times, odd and even weeks, blocks, two halves of a class, room types, years and locks, standing lessons, lunch and the day's cap) and the same weeks again with A2's rules drawn over them. On those the model's rows accept what the engine laid, the engine and `validate_schedule.py` accept what the model answers, it lays everything where the engine does, and lessons the engine laid, pinned, are kept while the rest are laid; a week where the engine goes over the day's cap is left out of those comparisons, and no answer of the model goes over it. The oracle found, once two halves of a class were drawn, that the lunch row held them apart as one class; the engine splits that row by who sits the lesson, and so does the model now.
+**The route and the call (M15 B).** `POST /api/v1/lay-what-fits` (`app/api/v1/lay_what_fits.py`) takes the request Generera sends, where what already stands is sent as fixed lessons, and answers `approved`, the `lessons`, what is `leftOut` by requirement, the `codes`, the `rounds` and `phases` of the run, `ended` and `elapsedMs`. A caller that hangs up stops it, as it stops a Generera, and while it runs it is counted as one, so that an analysis of a refusal waits. Its ceiling is the run's clock and 30 s, or `deadlineSeconds` less 5 s where that is less, and the run's own clock ends 8 s before the caller's deadline. Past the ceiling the search is stopped, the stop said again until the run's thread has ended, and the answer is 503 `SOLVER_TIMEOUT`. The log says of each run how it was asked (`lay_what_fits_requested`), and of each run that answered what came of it (`lay_what_fits_completed`: the steps, `ended`, whether it was approved, the lessons, what was left out, the seconds), with no name of anyone; a run stopped with its caller says `solve_cancelled`, and one that starts beside an analysis says `generation_beside_analysis`, as a Generera does.
+
+In the gateway `src/optimization/lay-what-fits.ts` asks it: the week as Generera reads it with the school's saved rules (the lunch, the day's cap on lessons and the dining seats), every list in the school's own order, so that the same week is the same request but for the ids (the engine's choices follow the order it is sent), a clock of 180 s on 8 workers with seed 0, and a wait of 220 s. An answer whose lessons and left-out counts are not together what each post asked for is read as the engine failing. The one caller is *Lägg ett första schema*'s engine step (§61.1), which is off unless switched on.
+
+**Tests** (`tests/test_unplaced_model.py`; the route in `tests/test_lay_what_fits_route.py`): each rule in a week where keeping it and breaking it lay different numbers, the refusals by name, a walk of the whole request that falls on a new field or a new word, the same answer for new ids, and an oracle of 80 drawn weeks (frames and corridor, closed times, odd and even weeks, blocks, two halves of a class, room types, years and locks, standing lessons, lunch and the day's cap) and the same weeks again with A2's rules drawn over them. On those the model's rows accept what the engine laid, the engine and `validate_schedule.py` accept what the model answers, it lays everything where the engine does, and lessons the engine laid, pinned, are kept while the rest are laid; a week where the engine goes over the day's cap is left out of those comparisons, and no answer of the model goes over it. The oracle found, once two halves of a class were drawn, that the lunch row held them apart as one class; the engine splits that row by who sits the lesson, and so does the model now.
 
 ## 36. What the school's base data holds, and what is missing ("Vad kom in", P1 Pilotkit, part 2)
 
@@ -8909,6 +8941,7 @@ K6 is made in parts, each its own release; this section grows with them.
 A teacher who reports their own absence (`TeacherAbsencesService.tellAdmins`) has always written an inbox notice, `TEACHER_ABSENCE_REPORTED`, to the school's active administrators. It could not leave the inbox: a `CHECK` on `NotificationOptOuts` (`NotificationOptOuts_absence_report_is_never_a_type`, 20261013100000) kept an opt-out row for it from existing, and the gateway kept the type out of every list and out of the delivery (`NEVER_EXTERNAL`). It now can go as a **mail**, and never as a push:
 
 - **The mail says that a teacher has reported an absence, and nothing more**: no name, no day, no reason (`ABSENCE_REPORTED_MAIL_BODY`, bilingual like the other fixed letters). A mail is read on any screen; the notice in the inbox keeps who and when, behind the login, as before. Never why.
+- **Who is told**: the school's other active administrators, of a person's own report, a teacher's or an administrator's. A registration of somebody else's tells nobody, and nobody is told of their own.
 - **It goes to the same administrators as the inbox notice, through the queue of §40**, and only where `RESEND_API_KEY` is set (production today: it is not, so nothing is sent and nothing is queued; §40.3).
 - **An administrator can switch it off** under their notification settings, like any other type (`TYPES_BY_ROLE.SCHOOL_ADMIN`, the label *Lärarfrånvaro* was already in both apps' lists): the opt-out is read by user when the row is planned. A teacher, a guardian and a pupil are not offered the switch (`NOTIFICATION_TYPE_NOT_OFFERED`).
 - **It is never pushed**: `NEVER_PUSHED` replaces `NEVER_EXTERNAL`, and `app.push_targets` still answers nothing for the type, so the database says the same behind the gateway.
@@ -9702,6 +9735,27 @@ room for the run's own lessons that stand without one), as the administrator who
   at most 30 attempts a second apart, a stop read between them). A phase that lays nothing while writes were missed is asked again three times; a fourth ends the run as
   `FAILED` with `FIRST_SCHEDULE_BOARD_BUSY`, so that *Fortsätt* is there.
 - **The row holds ids, counts and codes.** A refusal of the judge or of the database names teachers and classes: its code is stored, never its sentence.
+- **The engine first, when it is switched on** (M15 B; `FIRST_SCHEDULE_ENGINE=on`, **off unless set**: with it off the run is the steps above and asks nothing of the
+  engine). Before the rounds the job asks the engine (§35.27) to lay as many of the tray's lessons as go (phase `ENGINE`), once, and only for a run that has written
+  nothing: a continued run with lessons of its own goes on by the board's steps. The week is the one Generera builds, with every lesson that stands held where it
+  stands, so the box *Får även flytta* is nothing to the engine. A lesson that was written from a förläggning is not held as a lesson: the förläggning is sent in its
+  place, as a locked lesson when it has a room and as a pinned one when it has none. A pinned one comes back among the post's lessons and is taken out of the answer,
+  since the tray has no brick for it (Generera writes it); an answer that lacks one is not used (`PINNED_MISSING`).
+- **What is taken in of the engine's answer.** It is used only if it lays at least as many as *Lägg det som går*'s own proposal of the whole tray (not asked when it lays
+  every brick; a proposal that is only counted may be of more bricks than one *Ta in* lays and has three minutes, and one that runs out of them says nothing, so the
+  answer is not used; only the number is read, so the questions that say why a brick was left are not asked). It is written through *Ta in*, in whole classes of at most
+  160 lessons a step (a parallel block only when the engine laid all its lessons, and in one step), and judged there as any *Ta in* is. A part the judge refuses is
+  halved and each half is asked, down to one lesson or one block; after 24 refusals in the run a refused part is no longer halved and is left whole. A part the board
+  changed under is keyed anew and written again, three times at most. The steps after lay what is left, as they would have.
+- **Nothing of the question ends a run**, and each way of going on without the engine is logged, with no name in it: `First schedule went on without the engine` with
+  the refusal code of the gateway or the engine, `NOT_APPROVED` and the engine's codes, `PINNED_MISSING`, the error's class when there is no code (an engine that is not
+  reached or answers late), `FEWER` (with both counts) or `NOT_COUNTED` (a count that failed says `First schedule could not count the fill's proposal` first). An answer
+  that was not set aside ends in one line, `First schedule wrote the engine's answer`, in lessons: `offered` had a brick, `laid` were written, `refused` were given up
+  because the judge said no, `left` are the rest. A failure of a write that no service answered with says `First schedule left the engine's answer`: nothing more of
+  the answer is written and the run goes on from the board as it is.
+- ***Stoppa* in the engine's step.** During the search it hangs up the call, which stops the search; during the count it ends the count at its next pause, within
+  seconds, and nothing is compared or logged; during a write, the step finishes. The engine's `ended` is not shown to the school: what is left is said by the board's
+  steps, in their words. The call waits 220 s; the engine counts it as a Generera while it goes.
 - **A restart is not resumed.** On SIGTERM the instance takes no new step and fails its own runs at once (`FIRST_SCHEDULE_INTERRUPTED`), so that *Fortsätt* can be
   pressed straight away: the same version, a new attempt, what is left in the tray. An administrator who loses the right to write mid-run is refused by the policies at
   the next write; the run stops and the sweep takes the row.
@@ -9712,7 +9766,7 @@ room for the run's own lessons that stand without one), as the administrator who
   edit made meanwhile waits up to 5 s and is then `409 SCHEDULE_BUSY`. While the job only counts, the board is free.
 - **Time, and how many at once.** A proposal of the job has 60 s (the web's own stays 20 s), and *Gör plats* stops after four minutes in all. The API has one replica:
   the counting releases the event loop as a proposal's does (§35). A proposal holds one connection of the request pool (`connection_limit=10`) for as long as it counts,
-  up to 90 s with the reads around it, so ten runs at once would leave nothing for anybody else. **The process works two runs at a time** (`FIRST_SCHEDULE_CONCURRENT`);
+  up to 90 s with the reads around it (up to 210 s for the count of the engine's step, where that is switched on), so ten runs at once would leave nothing for anybody else. **The process works two runs at a time** (`FIRST_SCHEDULE_CONCURRENT`);
   the others wait as `PENDING` with no phase and a live lease (the panel says *väntar på sin tur*, F1c) and can be stopped while they wait. A run's three hours count from
   when it begins, but the sweep cannot tell a wait from them: one that has waited three hours since the start or *Fortsätt* is ended by the sweep as
   `FIRST_SCHEDULE_ABANDONED` without having written anything, and can be continued. With two at work that takes a long queue of schools at once.
@@ -10125,6 +10179,49 @@ Known limits. Nothing keeps a history of teaching groups, so:
 
 Sections 660o and 661o of `scripts/test/rls-owner-checks.sql` (660o also sets one week of the guardian's read beside *I dag* and *Rapporteringsgrad* and names every lesson they differ on; 661o has a case for each rule on which lessons were the pupil's), `scripts/test/probe-franvaro-vardnadshavare.ts` (with a pupil for each case where the groups have to be worked out), `src/guardian-attendance/`, `web/e2e/guardian-attendance.smoke.spec.ts` (nothing outside its box at 320 px and double text), `web/app/[locale]/(app)/guardian/attendance/page.test.tsx`, `web/app/[locale]/(app)/admin/reporting-rate/page.test.tsx` and `web/lib/guardian-attendance.contract.test.ts`.
 
+## 74. The daily summary of Coming up (U1, PR 5)
+
+### 74.1 What it is
+
+At 17:00 in the school's own time, every day, a pupil whose *Kommande* list has changed gets one notice (`COMING_DIGEST`), and so do their guardians unless the pupil has come of age. An item counts when it is new, gone, moved (day, or the clock of a booked exam) or struck, and its old or new date is today or one of the 55 days after: the eight weeks the list opens with (`DEFAULT_DAYS`, which a spec holds the migration to). A new title or text does not count, nor does a change of class. The notice says that something has changed and nothing of what.
+
+**Known limit:** what is put further ahead than eight weeks is not told, neither then nor when its date comes within eight weeks. It is in the list as usual.
+
+It is off until rektor or a full administrator turns it on (*Kommande*, at the bottom). The first run after that takes the picture and sends nothing, and turning it off drops the picture. A homework the school publishes a week's lessons with becomes new, and is told.
+
+A push to whoever has a registered device (push turned on in the app), an e-mail to the address of whoever has none, also one who has the app with push off; never both to one person. With push off for the whole server (`PUSH_NOTIFICATIONS=off`, the default, §8) the e-mail goes to everybody. The notice is always in the app, and each person can turn it off outside the app, which stops both.
+
+A phone whose notifications are switched off in its settings is taken off the register when the app next starts or comes to the front, so that its person is mailed from then on. A device Expo answers for as gone gets nothing that day, and its person is mailed from the next notice.
+
+### 74.2 How it decides
+
+`app.coming_digest(school, today)` keeps the school's coming items as they stood at its last run (`ComingDigestItems`: kind, id, subject, groups, date, clock, struck; no title, text or person) and compares them with what stands now, in one statement with the notices and the new picture. A pupil's groups are asked as they are at this run for both the old and the new item, so a change of class alone tells nobody. Whether a pupil has come of age is asked at the run, not again when the notice is handed over.
+
+The family's list stays the truth. The summary does not follow the lessons a pupil reaches another way than through their groups, so a homework on such a lesson is told to the wrong pupils or to none:
+
+- a pupil named on the lesson (`CalendarLessonStudents`);
+- a pupil moved to or off the lesson for a day;
+- the class the pupil had when the lesson was held: the summary asks the class they have now.
+
+Two more limits:
+
+- the items of a group that is removed leave the list with no notice, since its memberships go with it;
+- an item made again under a new id with the same contents (a booked exam removed and put back, a group replaced by a new one that the homework and tasks move to) is told once, though the list looks the same.
+
+### 74.3 Migrate before merging
+
+`20270425090000_kommandes_sammanfattning_ar_en_notistyp` adds the notice type. `20270425100000_kommandes_dagliga_sammanfattning` adds the column `ComingTaskSettings.dailyDigest` (false), the two tables, the job's two functions and a trigger on the settings that drops the picture when the school turns the summary on or off; it waits at most 30 s for `Schools` and `ComingTaskSettings` and changes nothing if they are not free. It is then recorded as failed (P3018): run `prisma migrate resolve --rolled-back 20270425100000_kommandes_dagliga_sammanfattning` and then `prisma migrate deploy` again. Run both **before** the pull request is merged: the new API reads the column, and without it the school's Kommande settings and the job fail. The API before it does not know the column or the type and keeps working.
+
+The job runs with the API (`COMING_DIGEST_BACKGROUND=off` stops it). It reads every coming item of the school once a day and writes one notice to each person told. A school's rows of its runs (`ComingDigests`: the day, the time and two counts) older than 60 days are removed by the next run.
+
+### 74.4 Rollback
+
+Turn it off per school, or set `COMING_DIGEST_BACKGROUND=off`. Reverting the deploy leaves the column, the tables and the type in place. The older API reads neither the column nor the tables, but its notification settings fail for a person who has turned this type off, since its client does not know the value: delete those rows with `DELETE FROM "NotificationOptOuts" WHERE "type" = 'COMING_DIGEST'`. The notices already written are shown by the older web and app as a general notice; `DELETE FROM "Notifications" WHERE "type" = 'COMING_DIGEST'` removes them.
+
+### 74.5 Tests
+
+Section 670 of `scripts/test/rls-policies.sql` (who reaches what, and the doors under every setting), `scripts/test/probe-kommande-sammanfattning.ts` (whom a run tells against whose own list differs, in random worlds, and the time for a large school), `src/coming/coming-digest.job.spec.ts`, `src/notifications/notification-plan.spec.ts`, and the web's and the app's tests of the card and the notice.
+
 ## 75. A queued notice of absence does not go to a guardian once the pupil is of age (N1)
 
 ### 75.1 The rule
@@ -10177,10 +10274,30 @@ Merge as usual; the API and the web deploy from the same merge. A web that is ah
 
 ### 76.3 What is not done
 
-- The pupil's row policy on `AttendanceRecords` is unchanged; moving it to the API's role is a migration of its own, after this is in production.
 - The pupil's direct read of `CalendarLessons` is unchanged.
-- A mark on a lesson of a class or a teaching group the pupil has left has no day, time or subject (*—*).
 
 ### 76.4 Tests
 
-`src/attendance/student-attendance.service.spec.ts`, `test/student-attendance.e2e-spec.ts`, `src/family/family-schedule.service.spec.ts`, `test/family-schedule.e2e-spec.ts`, `web/app/[locale]/(app)/student/page.test.tsx`, `web/app/[locale]/(app)/student/attendance/page.test.tsx`, `web/app/[locale]/(app)/student/layout.test.tsx`, `web/lib/pupil-week.test.ts`, `web/lib/own-attendance.contract.test.ts` and `web/lib/direct-reads.test.ts`. On a real database: `scripts/test/probe-elevens-narvaro.ts`, run by the adapter probe (the pupil's own marks and nobody else's, no row in the read log, and after a change of class which lessons still have day, time and subject).
+`src/attendance/student-attendance.service.spec.ts`, `test/student-attendance.e2e-spec.ts`, `src/family/family-schedule.service.spec.ts`, `test/family-schedule.e2e-spec.ts`, `web/app/[locale]/(app)/student/page.test.tsx`, `web/app/[locale]/(app)/student/attendance/page.test.tsx`, `web/app/[locale]/(app)/student/layout.test.tsx`, `web/lib/pupil-week.test.ts`, `web/lib/own-attendance.contract.test.ts` and `web/lib/direct-reads.test.ts`. On a real database: `scripts/test/probe-elevens-narvaro.ts`, run by the adapter probe (the pupil's own marks and nobody else's, no row in the read log, every mark with its lesson after a change of class, and the purge cutoff).
+
+## 77. A pupil reads their attendance through a database function
+
+Migration `20270427090000_eleven_laser_sin_narvaro_genom_en_funktion`.
+
+### 77.1 The rule
+
+`app.pupil_own_attendance()` answers a signed-in, active pupil their own latest 200 marks, the latest saved first, each with the lesson's day, start, end and subject, also for a class or a teaching group they have left, and nothing else of the mark. It takes no argument and is the API role's to execute. `GET /api/v1/attendance/mine` reads it, and its answer has the shape of the section on the pupil's own pages. The pupil's arm on `AttendanceRecords` (`attendance_student_select`) is the API role's: no arm reads the table for PostgREST's role.
+
+### 77.2 Order
+
+Apply the migration before merging, and only once the release of *The pupil's own pages read through the API* is live. A web from before that release reads the table itself: after the migration its attendance page shows no marks until it is reloaded. The API running before the merge reads as before.
+
+The migration waits at most 30 s for `AttendanceRecords` without queueing for it; teachers write there, and an autovacuum can hold it past that, so run it in a quiet moment. It is one transaction: if it gives up nothing is changed (`prisma migrate resolve --rolled-back 20270427090000_eleven_laser_sin_narvaro_genom_en_funktion`, then deploy again).
+
+### 77.3 Rollback
+
+The migration stays. Revert the code of the merge (`student-attendance.service.ts`, its spec and e2e spec, and `probe-elevens-narvaro.ts`), not the migration or the sections of `rls-policies.sql`: the API reads the table through the pupil's arm again, which the API's role has, and the function stays unused. No SQL is needed. If the pupil's pages are reverted to reading the database directly as well, the arm must go back to PostgREST's role in a new migration (`ALTER POLICY "attendance_student_select" ON "AttendanceRecords" TO "authenticated";`).
+
+### 77.4 Tests
+
+`src/attendance/student-attendance.service.spec.ts` and `test/student-attendance.e2e-spec.ts`. On a real database: section 690 of `scripts/test/rls-policies.sql` (who gets what, the 200 latest and their order, PostgREST's role) with sections 126 and 127, and `scripts/test/probe-elevens-narvaro.ts`, run by the adapter probe.

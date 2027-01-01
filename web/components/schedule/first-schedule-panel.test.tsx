@@ -181,6 +181,8 @@ describe("FirstSchedulePanel: while it goes", () => {
   });
 
   it.each([
+    [{ status: "RUNNING", phase: "ENGINE", round: 0, rounds: 0, roundGrade: null }, "Söker tider för hela veckans lektioner på en gång. Det tar några minuter."],
+    [{ status: "RUNNING", phase: "ENGINE", round: 2, rounds: 5, roundGrade: null }, "Lägger det som hittades: 2 av 5."],
     [{ status: "RUNNING", phase: "ROUNDS", round: 1, rounds: 4, roundGrade: 0 }, "Lägger omgång 1 av 4, förskoleklass."],
     [{ status: "RUNNING", phase: "ROUNDS", round: 1, rounds: 4, roundGrade: null }, "Lägger omgång 1 av 4."],
     [{ status: "RUNNING", phase: "PASSES", pass: 2, round: 3, rounds: 5, roundGrade: 4 }, "Lägger det som blev över, varv 2: omgång 3 av 5, årskurs 4."],
@@ -190,6 +192,11 @@ describe("FirstSchedulePanel: while it goes", () => {
     [{ status: "RUNNING", phase: null }, "Körningen börjar."],
     [{ status: "PENDING", phase: null }, "Väntar på att börja. Högst två körningar går samtidigt, och en publicering väntas ut."],
     [{ status: "STOPPING", phase: "ROUNDS", round: 1, rounds: 4 }, "Stoppar. Steget som skriver blir klart först, och det som redan lagts står kvar."],
+    [{ status: "STOPPING", phase: "ENGINE", round: 0, rounds: 0, placed: 0, moved: 0 }, "Stoppar. Inget har lagts än."],
+    [{ status: "STOPPING", phase: "ROOM", round: 1, rounds: 4, placed: 0, moved: 1 }, "Stoppar. Steget som skriver blir klart först, och det som redan lagts står kvar."],
+    // The first write is open: its lessons are not in the row's counts yet, and it finishes all the same.
+    [{ status: "STOPPING", phase: "ROUNDS", round: 1, rounds: 4, placed: 0, moved: 0 }, "Stoppar. Steget som skriver blir klart först, och det som redan lagts står kvar."],
+    [{ status: "STOPPING", phase: "ENGINE", round: 1, rounds: 5, placed: 0, moved: 0 }, "Stoppar. Steget som skriver blir klart först, och det som redan lagts står kvar."],
   ] as const)("says %j as '%s'", async (over, sentence) => {
     mount(run({ ...over, finishedAt: null, canUndo: false }));
     expect((await screen.findByTestId("first-schedule-phase")).textContent).toBe(sentence);

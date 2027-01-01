@@ -203,6 +203,8 @@ const STAFF_SHELL = [
   'src/services/sync/attendance_sync_worker.ts',
   // Larm: the roll call of her own groups and the administration's view of the alarm, both in one file.
   'src/services/crisis.ts',
+  // Schema: Jag är sjuk, one’s own absence.
+  'src/services/ownAbsence.ts',
   // Inställningar and push, which every shell has.
   'src/services/notificationPreferences.ts',
   'src/services/pushRegistration.ts',
@@ -261,12 +263,15 @@ describe('every call the staff shell makes admits an administrator who teaches (
     expect(distinct.map((call) => `${call.verb} ${call.path}`).sort()).toEqual(
       [
         'GET /api/v1/attendance/lessons/:x/roster',
+        'GET /api/v1/cover/settings',
         'GET /api/v1/crisis/alarms',
         'GET /api/v1/crisis/alarms/:x',
         'GET /api/v1/crisis/mine',
         'GET /api/v1/notification-preferences',
         'GET /api/v1/push/config',
         'GET /api/v1/supervision/week',
+        'GET /api/v1/teacher-absence-reasons',
+        'GET /api/v1/teacher-absences',
         'POST /api/v1/attendance/report',
         'POST /api/v1/crisis/alarms',
         'POST /api/v1/crisis/alarms/:x/end',
@@ -276,6 +281,9 @@ describe('every call the staff shell makes admits an administrator who teaches (
         'POST /api/v1/devices',
         'POST /api/v1/devices/release',
         'POST /api/v1/devices/unregister',
+        'POST /api/v1/teacher-absences',
+        'POST /api/v1/teacher-absences/:x/end',
+        'POST /api/v1/teacher-absences/:x/withdraw',
         'PUT /api/v1/notification-preferences',
       ].sort(),
     );

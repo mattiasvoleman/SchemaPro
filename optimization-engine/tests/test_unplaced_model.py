@@ -301,6 +301,23 @@ def test_the_number_of_workers_is_always_said(said, used, monkeypatch):
     assert seen and set(seen) == {used}
 
 
+@pytest.mark.parametrize(("said", "used"), [(None, unplaced.DEFAULT_WORKERS), (3, 3)])
+def test_the_check_of_the_answer_says_the_number_of_workers_too(said, used, monkeypatch):
+    asked: list[int | None] = []
+    solved = SchedulerSolver.solve
+
+    def recorded(self, request):
+        asked.append(request.search.workers if request.search else None)
+        return solved(self, request)
+
+    monkeypatch.setattr(SchedulerSolver, "solve", recorded)
+    request = week([post("maths", group="7a", teacher="t", lessons=1)])
+    if said is not None:
+        request["search"] = {"workers": said}
+    answer = unplaced.lay_what_fits(OptimizeScheduleRequest.model_validate(request), SETTINGS, rounds=1)
+    assert answer.approved and len(answer.lessons) == 1 and asked == [used]
+
+
 def test_the_lunch_is_kept_clear_of_new_and_standing_lessons():
     rules = {"lunchStartTime": "10:00:00", "lunchEndTime": "11:00:00", "lunchMinutes": 30}
     request = week([post("maths", group="7a", teacher="t", lessons=10)], closes="12:00:00", rules=rules, fixedLessons=[fixed("monday", day=1, start="10:30:00", end="12:00:00", group="7a")])
@@ -567,7 +584,7 @@ def test_nothing_laid_needs_no_word():
 
 
 def test_an_answer_the_engine_does_not_accept_is_not_given(monkeypatch):
-    monkeypatch.setattr(unplaced, "check_answer", lambda *args: ["NO_SUCH_THING"])
+    monkeypatch.setattr(unplaced, "check_answer", lambda *args, **more: ["NO_SUCH_THING"])
     answer = unplaced.lay_what_fits(OptimizeScheduleRequest.model_validate(week([post("maths", group="7a", teacher="t", lessons=2)])), SETTINGS, rounds=2, workers=1)
     assert (answer.approved, answer.lessons, answer.codes, list(answer.unplaced.values())) == (False, [], ["NO_SUCH_THING"], [2])
 
@@ -717,6 +734,31 @@ def test_the_clock_of_a_run_is_the_engines_budget_and_a_request_can_only_shorten
     # The search ends early by what the check of its answer is given: a second and a little a lesson, and never more than a quarter of the clock.
     check = unplaced.CHECK_RESERVE_SECONDS + 3 * unplaced.CHECK_RESERVE_PER_LESSON
     assert seen == pytest.approx([1030 - check, 1007 - check, 1030 - check, 1012 - check, 1001.5])
+
+
+def test_the_check_is_left_more_of_the_clock_for_each_weekly_closed_time_of_a_room(monkeypatch):
+    seen: list[float] = []
+
+    def spy(week_, state, *, deadline, **more):
+        seen.append(deadline)
+        return state, 0
+
+    monkeypatch.setattr(unplaced, "search", spy)
+    monkeypatch.setattr(unplaced.time, "monotonic", lambda: 1000.0)
+    closed = room_closed(0, "08:00:00", "09:00:00") + room_closed(1, "09:00:00", "10:00:00")  # ten rows that count
+    others = [
+        {**closed[0], "id": made_up("dated"), "date": "2030-01-07"},  # one date acts at publishing
+        {**closed[0], "id": made_up("elsewhere"), "resourceId": made_up("room/7")},  # a room the request does not hold
+        closed_teacher("t", 1, "08:00:00", "09:00:00"),
+    ]
+    for rows in (closed + others, others):
+        lay(week([post("maths", group="7a", teacher="t", lessons=20)], rooms=2, constraints=rows))
+    a_lesson = unplaced.CHECK_RESERVE_PER_LESSON
+    a_row = unplaced.CHECK_RESERVE_PER_LESSON_AND_CLOSED_ROOM_TIME
+    assert seen == pytest.approx([
+        1030 - unplaced.CHECK_RESERVE_SECONDS - 20 * (a_lesson + 10 * a_row),
+        1030 - unplaced.CHECK_RESERVE_SECONDS - 20 * a_lesson,
+    ], abs=1e-6, rel=0)
 
 
 # ---- A2: two teachers, closed times of classes, years and rooms, split lengths, the spread of a post over the week, rasts ----------------------------------

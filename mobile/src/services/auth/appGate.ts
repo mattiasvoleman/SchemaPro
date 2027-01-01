@@ -71,6 +71,14 @@ export function countsGroups(role: string | null, teaches: boolean): boolean {
 }
 
 /**
+ * Who is offered "Jag är sjuk" on the schedule, as the web offers its page of
+ * one's own absence: a teacher, and an administrator who teaches.
+ */
+export function reportsOwnAbsence(role: string | null, teaches: boolean): boolean {
+  return role === 'TEACHER' || (role === 'SCHOOL_ADMIN' && teaches === true);
+}
+
+/**
  * Which of the staff shell's role-bound tabs a person has. Vikarie (cover
  * requests) is a teacher's alone: the gateway refuses every route of it to an
  * administrator, marked or not (SP409: an administrator is never in the
@@ -85,14 +93,15 @@ export function appTabs(role: string | null, teaches: boolean): { readonly cover
 /**
  * Where a push tap goes: the role's Notiser tab, the cover requests a teacher
  * is asked in, the roll call of an alarm, the messages a guardian is asked to
- * confirm, or the leave requests a guardian is asked to consent to.
+ * confirm, the leave requests a guardian is asked to consent to, or Kommande.
  */
 export type TapTarget =
   | ReturnType<typeof homeOf>['notifications']
   | '/(app)/cover-requests'
   | '/(app)/crisis'
   | '/(guardian)/acknowledgements'
-  | '/(guardian)/leave';
+  | '/(guardian)/leave'
+  | NonNullable<ReturnType<typeof comingTarget>>;
 
 /**
  * The notice types whose push is a question for a teacher (Vikariefrågan):
@@ -144,6 +153,19 @@ export function leaveConsentTarget(role: string | null, type: string | null): '/
 }
 
 /**
+ * Kommande, for a pupil or a guardian and the notice of its daily summary
+ * (COMING_DIGEST); null for anyone else and anything else. The notice says only
+ * that the list has changed, so the tap opens the list: a view of their Schema,
+ * named in the route (screens/family/useComingAsked.ts). A push tap (tapTarget)
+ * and a tap on the same notice in the Notiser tab both go here.
+ */
+export function comingTarget(role: string | null, type: string | null): '/(student)/schedule?view=coming' | '/(guardian)/schedule?view=coming' | null {
+  if (type !== 'COMING_DIGEST') return null;
+  if (role === 'STUDENT') return '/(student)/schedule?view=coming';
+  return role === 'GUARDIAN' ? '/(guardian)/schedule?view=coming' : null;
+}
+
+/**
  * What a tap on a push opens. The type is what the gateway put in the push's
  * data (notification-delivery.service: { notificationId, type }); a tap that
  * carries none, or one the role has no screen for, opens the Notiser tab as
@@ -160,6 +182,8 @@ export function tapTarget(role: string | null, type: string | null, teaches: boo
   if (messages !== null) return messages;
   const leave = leaveConsentTarget(role, type);
   if (leave !== null) return leave;
+  const coming = comingTarget(role, type);
+  if (coming !== null) return coming;
   const tabs = appTabs(role, teaches);
   if (type !== null && tabs.crisis && CRISIS_ALARM_TYPES.has(type)) return '/(app)/crisis';
   if (type !== null && tabs.cover && COVER_QUESTION_TYPES.has(type)) return '/(app)/cover-requests';

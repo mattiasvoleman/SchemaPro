@@ -8,6 +8,7 @@ import {
   easProjectId,
   enablePush,
   ensureAndroidChannel,
+  followPhonePermission,
   foregroundPresentation,
   forgetTap,
   isPushEnabledFor,
@@ -224,6 +225,73 @@ describe('consent is per person on a shared device', () => {
     await enablePush(A, 'sv');
     (Notifications.getPermissionsAsync as jest.Mock).mockResolvedValue({ granted: false, canAskAgain: false });
     await expect(refreshRegistration(A, 'sv')).resolves.toBe('DENIED');
+  });
+
+  // Kommande's daily summary is mailed to those without a registered device: a phone that refuses must not count as one.
+  it('drops the row while the phone refuses, keeps A’s switch, and registers again once it allows', async () => {
+    await enablePush(A, 'sv');
+    (apiRequest as jest.Mock).mockClear();
+    (Notifications.getPermissionsAsync as jest.Mock).mockResolvedValue({ granted: false, canAskAgain: false });
+    await expect(startSignedIn(A)).resolves.toBe('DENIED');
+    expect(calls()).toEqual([
+      ['/api/v1/push/config', null],
+      ['/api/v1/devices/unregister', { token: TOKEN }],
+    ]);
+    expect(mockStore.has('sp_push_token')).toBe(false);
+    expect(mockStore.has('sp_push_release')).toBe(false);
+    expect(await isPushEnabledFor(A)).toBe(true);
+    // Nothing is left to unregister the next time.
+    (apiRequest as jest.Mock).mockClear();
+    await expect(startSignedIn(A)).resolves.toBe('DENIED');
+    expect(calls()).toEqual([['/api/v1/push/config', null]]);
+
+    (apiRequest as jest.Mock).mockClear();
+    (Notifications.getPermissionsAsync as jest.Mock).mockResolvedValue({ granted: true, canAskAgain: true });
+    await expect(startSignedIn(A)).resolves.toBe('ENABLED');
+    expect(calls()).toContainEqual(['/api/v1/devices', { token: TOKEN, platform: 'ANDROID', locale: 'sv' }]);
+    expect(mockStore.get('sp_push_token')).toBe(TOKEN);
+  });
+
+  it('goes on when the row cannot be dropped, and tries again the next time', async () => {
+    await enablePush(A, 'sv');
+    (Notifications.getPermissionsAsync as jest.Mock).mockResolvedValue({ granted: false, canAskAgain: false });
+    route = async (path) => {
+      if (path === '/api/v1/push/config') return { enabled: true };
+      throw new Error('network');
+    };
+    await expect(refreshRegistration(A, 'sv')).resolves.toBe('DENIED');
+    expect(mockStore.get('sp_push_token')).toBe(TOKEN);
+    (apiRequest as jest.Mock).mockClear();
+    route = async (path) => (path === '/api/v1/push/config' ? { enabled: true } : undefined);
+    await expect(refreshRegistration(A, 'sv')).resolves.toBe('DENIED');
+    expect(calls()).toContainEqual(['/api/v1/devices/unregister', { token: TOKEN }]);
+    expect(mockStore.has('sp_push_token')).toBe(false);
+  });
+
+  it('follows the permission when the app comes back, and asks the gateway nothing while the two agree', async () => {
+    await enablePush(A, 'sv');
+    (apiRequest as jest.Mock).mockClear();
+    (Notifications.getPermissionsAsync as jest.Mock).mockResolvedValue({ granted: true, canAskAgain: true });
+    await followPhonePermission(A);
+    expect(calls()).toEqual([]);
+
+    (Notifications.getPermissionsAsync as jest.Mock).mockResolvedValue({ granted: false, canAskAgain: false });
+    await followPhonePermission(A);
+    expect(calls()).toContainEqual(['/api/v1/devices/unregister', { token: TOKEN }]);
+    (apiRequest as jest.Mock).mockClear();
+    await followPhonePermission(A);
+    expect(calls()).toEqual([]);
+
+    (Notifications.getPermissionsAsync as jest.Mock).mockResolvedValue({ granted: true, canAskAgain: true });
+    await followPhonePermission(A);
+    expect(calls()).toContainEqual(['/api/v1/devices', { token: TOKEN, platform: 'ANDROID', locale: 'sv' }]);
+    expect(Notifications.requestPermissionsAsync).toHaveBeenCalledTimes(1);
+
+    // B never turned push on: nothing of the phone's permission is B's to act on.
+    (apiRequest as jest.Mock).mockClear();
+    (Notifications.getPermissionsAsync as jest.Mock).mockResolvedValue({ granted: false, canAskAgain: false });
+    await followPhonePermission(B);
+    expect(calls()).toEqual([]);
   });
 
   it('releases a registration that landed after a logout or a refusal had already unregistered A', async () => {
