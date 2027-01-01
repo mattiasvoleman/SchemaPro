@@ -11953,7 +11953,7 @@ BEGIN
   IF arms IS DISTINCT FROM 'absence_reports_admin_delete,absence_reports_admin_insert,absence_reports_admin_select,absence_reports_admin_update,'
                            'absence_reports_guardian_insert,absence_reports_guardian_select,'
                            'absence_reports_mentor_leave_insert,'
-                           'absence_reports_reporter_delete,absence_reports_student_insert,absence_reports_student_select' THEN
+                           'absence_reports_reporter_delete,absence_reports_student_delete,absence_reports_student_insert,absence_reports_student_select' THEN
     RAISE EXCEPTION 'absence: the arms on AbsenceReports are %', arms;
   END IF;
   IF (SELECT roles FROM pg_policies WHERE schemaname = 'public' AND tablename = 'AbsenceReports'
@@ -74333,5 +74333,177 @@ BEGIN
     'AbsenceReports_reporter_is_named_on_insert O, AbsenceReports_reporter_is_named_on_update O');
 
   RAISE NOTICE 'ut 700: % checks', current_setting('vo.checks');
+END $$;
+ROLLBACK;
+
+-- ---------------------------------------------------------------------------
+-- En myndig elevs frånvaroanmälningar är elevens och skolans (20270502090000), section 720.
+--
+-- In the matrix school, as the API's role, through the policies:
+--   * the guardian of a pupil of age, from the day itself, reads none of the pupil's reports, files none and takes none
+--     back; a pupil who is of age tomorrow is still the guardian's;
+--   * the pupil of age takes back their own, a guardian's and one whose reporter is removed, never the school's own and
+--     never a granted leave; a pupil not of age and a classmate take back none of them;
+--   * PostgREST's role removes nothing, and the function that names the guardian reporters is the API's alone.
+-- ---------------------------------------------------------------------------
+
+BEGIN;
+SELECT set_config('vo.checks', '0', true);
+CREATE FUNCTION pg_temp.e720_user(p_school uuid, p_name text, p_role text) RETURNS jsonb LANGUAGE plpgsql AS $f$
+DECLARE
+  sub uuid := gen_random_uuid();
+  made uuid;
+BEGIN
+  INSERT INTO "Users" ("schoolId", email, "firstName", "lastName", role, "adminProfile", "authId", "isActive", "updatedAt")
+  VALUES (p_school, format('e720-%s@example.invalid', p_name), 'E720', p_name, p_role::"UserRole",
+          CASE WHEN p_role = 'SCHOOL_ADMIN' THEN 'FULL'::"AdminProfile" END, sub, true, now())
+  RETURNING id INTO made;
+  RETURN jsonb_build_object('id', made, 'sub', sub);
+END $f$;
+-- The section's reports the asker reads, by their notes.
+CREATE FUNCTION pg_temp.e720_seen() RETURNS text LANGUAGE sql AS $f$
+  SELECT coalesce(string_agg(substr(note, 6), ', ' ORDER BY substr(note, 6) COLLATE "C"), '-') FROM "AbsenceReports" WHERE note LIKE 'e720 %';
+$f$;
+
+DO $$
+DECLARE
+  full_admin constant text := '00000000-0000-4000-8000-000000000105';
+  today date := (now() AT TIME ZONE 'Europe/Stockholm')::date;
+  fn constant text := 'app.current_pupil_guardian_reporter_ids()';
+  s uuid;
+  admin_id uuid;
+  g1 jsonb; g2 jsonb; gone jsonb; old_p jsonb; young_p jsonb; turns_p jsonb; tomorrow_p jsonb; mate_p jsonb;
+  old_id uuid; young_id uuid; turns_id uuid; tomorrow_id uuid; mate_id uuid;
+  r record;
+  n bigint;
+BEGIN
+  PERFORM pg_temp.vo_as(full_admin);
+  s := app.current_school_id();
+  admin_id := app.current_user_id();
+  g1 := pg_temp.e720_user(s, 'g1', 'GUARDIAN');
+  g2 := pg_temp.e720_user(s, 'g2', 'GUARDIAN');
+  gone := pg_temp.e720_user(s, 'gone', 'GUARDIAN');
+  old_p := pg_temp.e720_user(s, 'old', 'STUDENT');
+  young_p := pg_temp.e720_user(s, 'young', 'STUDENT');
+  turns_p := pg_temp.e720_user(s, 'turns', 'STUDENT');
+  tomorrow_p := pg_temp.e720_user(s, 'tomorrow', 'STUDENT');
+  mate_p := pg_temp.e720_user(s, 'mate', 'STUDENT');
+  old_id := old_p ->> 'id';
+  young_id := young_p ->> 'id';
+  turns_id := turns_p ->> 'id';
+  tomorrow_id := tomorrow_p ->> 'id';
+  mate_id := mate_p ->> 'id';
+  INSERT INTO "GuardianStudents" ("schoolId", "guardianId", "studentId")
+  VALUES (s, (g1 ->> 'id')::uuid, old_id), (s, (g1 ->> 'id')::uuid, young_id), (s, (g1 ->> 'id')::uuid, turns_id),
+         (s, (g1 ->> 'id')::uuid, tomorrow_id), (s, (g2 ->> 'id')::uuid, old_id), (s, (g2 ->> 'id')::uuid, mate_id),
+         (s, (gone ->> 'id')::uuid, old_id), (s, (gone ->> 'id')::uuid, young_id);
+
+  -- The guardians report while the pupils are not of age.
+  FOR r IN SELECT * FROM (VALUES
+      (g1, old_id, -5, 'old g1 before'), (g1, old_id, 1, 'old g1'), (g2, old_id, 2, 'old g2'), (gone, old_id, 8, 'old gone'),
+      (g1, young_id, 1, 'young g1'), (gone, young_id, 8, 'young gone'), (g1, turns_id, 1, 'turns g1'),
+      (g1, tomorrow_id, 1, 'tomorrow g1'), (g2, mate_id, 1, 'mate g2')
+    ) AS t(who, pupil, days, label)
+  LOOP
+    PERFORM pg_temp.vo_as(r.who ->> 'sub');
+    INSERT INTO "AbsenceReports" ("schoolId", "studentId", "reportedById", date, note)
+    VALUES (s, r.pupil, (r.who ->> 'id')::uuid, today + r.days, 'e720 ' || r.label);
+  END LOOP;
+
+  -- The school's own, and granted leave: one of them naming a guardian, one whose reporter will be removed.
+  PERFORM pg_temp.vo_as(full_admin);
+  INSERT INTO "AbsenceReports" ("schoolId", "studentId", "reportedById", date, type, note, "grantedLeave")
+  VALUES (s, old_id, admin_id, today + 4, 'OTHER', 'e720 old school', false),
+         (s, old_id, admin_id, today + 6, 'OTHER', 'e720 old leave', true),
+         (s, old_id, (g1 ->> 'id')::uuid, today + 7, 'OTHER', 'e720 old leave g1', true),
+         (s, old_id, (gone ->> 'id')::uuid, today + 9, 'OTHER', 'e720 old gone leave', true),
+         (s, young_id, admin_id, today + 2, 'OTHER', 'e720 young school', false);
+  PERFORM pg_temp.vo_expect('720 a guardian is removed', pg_temp.vo_did(format('DELETE FROM "Users" WHERE id = %L', gone ->> 'id')), '1');
+
+  INSERT INTO "PupilAdultDates" ("userId", "schoolId", "adultFrom")
+  VALUES (old_id, s, DATE '2020-01-01'), (mate_id, s, DATE '2020-01-01'), (turns_id, s, today), (tomorrow_id, s, today + 1);
+  PERFORM pg_temp.vo_as(old_p ->> 'sub');
+  INSERT INTO "AbsenceReports" ("schoolId", "studentId", "reportedById", date, note) VALUES (s, old_id, old_id, today + 3, 'e720 old own');
+
+  -- The guardian.
+  PERFORM pg_temp.vo_as(g1 ->> 'sub');
+  PERFORM pg_temp.vo_expect('720 the guardian reads the children not of age alone', pg_temp.e720_seen(),
+    'tomorrow g1, young g1, young gone, young school');
+  FOR r IN SELECT * FROM (VALUES (old_id, 'of age', '42501 rls'), (turns_id, 'of age today', '42501 rls'),
+                                 (young_id, 'not of age', 'ok'), (tomorrow_id, 'of age tomorrow', 'ok')) AS t(pupil, label, want)
+  LOOP
+    PERFORM pg_temp.vo_case('720 the guardian reports for a pupil ' || r.label,
+      format('INSERT INTO "AbsenceReports" ("schoolId", "studentId", "reportedById", date, note) VALUES (%L, %L, %L, %L, %L)',
+             s, r.pupil, g1 ->> 'id', today + 20, CASE r.pupil WHEN young_id THEN 'e720 young new' ELSE 'e720 tomorrow new' END),
+      r.want);
+  END LOOP;
+  -- A DELETE that reads no column asks the DELETE arms alone (no SELECT arm hides anything): what the arms themselves let go.
+  BEGIN
+    n := pg_temp.vo_rows('DELETE FROM "AbsenceReports"');
+    RAISE EXCEPTION 'undo' USING ERRCODE = 'P0720';
+  EXCEPTION WHEN SQLSTATE 'P0720' THEN NULL;
+  END;
+  PERFORM pg_temp.vo_expect('720 the guardian''s DELETE arms alone reach their own of the children not of age', n::text, '4');
+  PERFORM pg_temp.vo_expect('720 the guardian takes back nothing of a pupil of age',
+    pg_temp.vo_rows(format('DELETE FROM "AbsenceReports" WHERE "studentId" IN (%L, %L)', old_id, turns_id))::text, '0');
+  PERFORM pg_temp.vo_expect('720 the guardian takes back their own of a child not of age, and no other',
+    pg_temp.vo_rows(format('DELETE FROM "AbsenceReports" WHERE "studentId" = %L', young_id))::text, '2');
+  PERFORM pg_temp.vo_expect('720 the function answers a guardian nothing',
+    pg_temp.vo_val('SELECT cardinality(app.current_pupil_guardian_reporter_ids())::text'), '0');
+
+  -- The pupil of age.
+  PERFORM pg_temp.vo_as(old_p ->> 'sub');
+  PERFORM pg_temp.vo_expect('720 the pupil of age reads every report about them', pg_temp.e720_seen(),
+    'old g1, old g1 before, old g2, old gone, old gone leave, old leave, old leave g1, old own, old school');
+  PERFORM pg_temp.vo_expect('720 the function names the guardians who have reported',
+    pg_temp.vo_val('SELECT cardinality(app.current_pupil_guardian_reporter_ids())::text'), '2');
+  BEGIN
+    n := pg_temp.vo_rows('DELETE FROM "AbsenceReports"');
+    RAISE EXCEPTION 'undo' USING ERRCODE = 'P0720';
+  EXCEPTION WHEN SQLSTATE 'P0720' THEN NULL;
+  END;
+  PERFORM pg_temp.vo_expect('720 the pupil''s DELETE arms alone reach their own rows and no one else''s', n::text, '5');
+  PERFORM pg_temp.vo_expect('720 the pupil of age takes back their own, the guardians'' and the one with no reporter',
+    pg_temp.vo_rows('DELETE FROM "AbsenceReports" WHERE note LIKE ''e720 %''')::text, '5');
+  PERFORM pg_temp.vo_expect('720 the school''s own and the granted leave stay', pg_temp.e720_seen(),
+    'old gone leave, old leave, old leave g1, old school');
+  PERFORM pg_temp.vo_as(turns_p ->> 'sub');
+  PERFORM pg_temp.vo_expect('720 of age today takes back the guardian''s', pg_temp.vo_rows('DELETE FROM "AbsenceReports" WHERE note LIKE ''e720 %''')::text, '1');
+
+  -- Nobody else among the pupils.
+  FOR r IN SELECT * FROM (VALUES (young_p, 'a pupil not of age'), (tomorrow_p, 'a pupil of age tomorrow')) AS t(who, label)
+  LOOP
+    PERFORM pg_temp.vo_as(r.who ->> 'sub');
+    PERFORM pg_temp.vo_expect('720 ' || r.label || ' takes back nothing', pg_temp.vo_rows('DELETE FROM "AbsenceReports" WHERE note LIKE ''e720 %''')::text, '0');
+  END LOOP;
+  PERFORM pg_temp.vo_as(mate_p ->> 'sub');
+  PERFORM pg_temp.vo_expect('720 a classmate of age takes back nothing of another''s',
+    pg_temp.vo_rows(format('DELETE FROM "AbsenceReports" WHERE "studentId" = %L', old_id))::text, '0');
+  SET LOCAL ROLE authenticated;
+  DELETE FROM "AbsenceReports" WHERE note = 'e720 mate g2';
+  GET DIAGNOSTICS n = ROW_COUNT;
+  SET LOCAL ROLE app_authenticated;
+  PERFORM pg_temp.vo_expect('720 PostgREST''s role removes nothing', n::text, '0');
+  PERFORM pg_temp.vo_expect('720 ... and the API''s role removes the guardian''s',
+    pg_temp.vo_rows('DELETE FROM "AbsenceReports" WHERE note = ''e720 mate g2''')::text, '1');
+
+  PERFORM pg_temp.vo_as(full_admin);
+  PERFORM pg_temp.vo_expect('720 the school reads what is left', pg_temp.e720_seen(),
+    'old gone leave, old leave, old leave g1, old school, tomorrow g1, tomorrow new, young gone, young school');
+
+  -- The catalogue.
+  PERFORM pg_temp.vo_expect('720 the pupil''s arm is a DELETE for the API''s role',
+    (SELECT concat_ws(' ', cmd, roles::text) FROM pg_policies
+      WHERE schemaname = 'public' AND tablename = 'AbsenceReports' AND policyname = 'absence_reports_student_delete'),
+    'DELETE {app_authenticated}');
+  PERFORM pg_temp.vo_expect('720 the function is its owner''s with a fixed search_path, and the API''s alone',
+    (SELECT concat_ws(' ', prosecdef, proconfig[1] LIKE 'search_path=%',
+                      has_function_privilege('app_authenticated', oid, 'EXECUTE'),
+                      has_function_privilege('authenticated', oid, 'EXECUTE'),
+                      has_function_privilege('anon', oid, 'EXECUTE'))
+       FROM pg_proc WHERE oid = fn::regprocedure),
+    't t t f f');
+
+  RAISE NOTICE 'ut 720: % checks', current_setting('vo.checks');
 END $$;
 ROLLBACK;

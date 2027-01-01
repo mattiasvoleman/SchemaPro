@@ -9504,7 +9504,7 @@ It takes `ACCESS EXCLUSIVE` on `Users`, `UserRoleChanges`, `LeaveRequests`, `Abs
 
 ### 55.3 What is not done
 
-- **A guardian still reads the timetable, attendance and absence reports of a pupil of age**, and is asked by Kvittens as before. Whether they should is the school's question and a lawyer's. The notice of an unreported absence and the absence watch do not reach them (§72).
+- **A guardian still reads the timetable and the calendar feed of a pupil of age**, and is asked by Kvittens as before. Whether they should is the school's question and a lawyer's. They do not read the pupil's attendance or absence reports (§81), and the notice of an unreported absence and the absence watch do not reach them (§72).
 - **A guardian no longer takes back a request they filed** once the pupil is of age: it is the pupil's to take back (or the school's to reject).
 - **A pupil's absence report** does not ask for the date.
 - **The mobile app has no leave form for pupils.** The web does, on *Mitt schema*.
@@ -9881,7 +9881,7 @@ The gateway, the web and the app can be rolled back and the policies can stay: t
 
 ### 64.4 What is not done
 
-The app's form for a pupil asks for no note, so that no free text about health is gathered there, and the app has no leave form for pupils (§55.3). A guardian reports for a child of age as for any child.
+The app's form for a pupil asks for no note, so that no free text about health is gathered there, and the app has no leave form for pupils (§55.3). A guardian reports nothing for a child of age (§81).
 
 ### 64.5 Tests
 
@@ -10396,6 +10396,8 @@ Migration `20270501090000_skolans_telefon_och_epost`.
 
 The web shows them last on every page of a pupil's and a guardian's, in the same place on each (the layouts of `/student` and `/guardian`, and for those two roles of `/notifications` and `/calendar-feed`). One number for both is said once, as the school's telephone that also takes absence reports. A field that is empty is not shown, and with nothing filled in there is no line.
 
+The app shows them where it says to ring or ask the school: under *Mina barn* and on the child's *Närvaro* for a guardian, on *Anmäl frånvaro* for a pupil and, for everyone, in *Inställningar*. The two forms and *Mina barn* show them while the screen still loads too. A tap dials or opens a mail. Staff, on *Jag är sjuk* and in *Inställningar*, are given the office's number and the address but not the number for pupils' absence. The last answer is kept in the phone's keychain for the one signed in, so the number is there without a network, and it goes with the sign-out.
+
 ### 80.2 Order and rollback
 
 Apply the migration before merging: the API of the merge reads the table. The running API reads none of it. The migration waits at most 30 s for `Schools` and `Users` without queueing for them; if it gives up, run `prisma migrate resolve --rolled-back 20270501090000_skolans_telefon_och_epost` and deploy again. Rollback: revert the merge and leave the table.
@@ -10404,11 +10406,46 @@ Apply the migration before merging: the API of the merge reads the table. The ru
 
 - No number per unit of a school, and no opening hours.
 - The sign-in pages show no number: no school is known there.
-- The app does not show them.
+- The app has no form for them: they are written on the web.
 
 ### 80.4 Tests
 
-`src/school-contact/*.spec.ts`, `web/lib/school-contact.contract.test.ts`, `web/components/school-contact-line.test.tsx` and the card's own test. On a real database: section 710 of `scripts/test/rls-owner-checks.sql` (who reads and who writes, the stamp, the rule for a number and an address, PostgREST's roles), with the profile matrix in section 116 of `rls-policies.sql`.
+`src/school-contact/*.spec.ts`, `web/lib/school-contact.contract.test.ts`, `web/components/school-contact-line.test.tsx` and the card's own test. In the app: `mobile/src/services/schoolContact.test.ts` (also that it dials and says what the web does) and `mobile/src/components/SchoolContactCard.test.tsx`. On a real database: section 710 of `scripts/test/rls-owner-checks.sql` (who reads and who writes, the stamp, the rule for a number and an address, PostgREST's roles), with the profile matrix in section 116 of `rls-policies.sql`.
+
+## 81. A pupil of age's absence reports are the pupil's and the school's
+
+Migration `20270502090000_en_myndig_elevs_franvaroanmalan_ar_elevens_och_skolans`. A pupil is of age from *Myndig från* (§55), judged by the school's day today, not by the day the report is about.
+
+### 81.1 The rule
+
+- **A guardian of a pupil of age** reads none of the pupil's absence reports, files none (`403 ABSENCE_PUPIL_IS_OF_AGE`) and takes none back (`404 ABSENCE_REPORT_NOT_FOUND`). Their reports for a child who is not of age are unchanged.
+- **The pupil of age** reads every report about them and takes back, from today on, their own, a guardian's, and one whose filer is removed (§79). Not the school's own and not the absence a granted leave wrote: `403 ABSENCE_ONLY_REPORTER`.
+- **The school** reads and writes as before, and a report filed before the pupil came of age stays.
+
+In the database: the guardian's read and insert arms and the reporter's delete arm on `AbsenceReports` also ask that the pupil is not among `app.current_guardian_adult_child_ids()`, and `absence_reports_student_delete`, for the API's role, is the pupil's arm. `app.current_pupil_guardian_reporter_ids()` answers a pupil which of those who filed a report about them are guardians.
+
+### 81.2 Order
+
+**Run the migration before the merge** (§20.2): the API of this release calls `app.current_pupil_guardian_reporter_ids()`. With the migration in place and the release not yet live, the policies already refuse a guardian of a pupil of age.
+
+It takes `ACCESS EXCLUSIVE` on `AbsenceReports` with `NOWAIT`, tried for 30 seconds, and writes no row. If it stops with *"was not free in 30 s"*, nothing is changed: run `prisma migrate resolve --rolled-back 20270502090000_en_myndig_elevs_franvaroanmalan_ar_elevens_och_skolans`, then deploy again.
+
+Before: the file's sha256, which Prisma records, is `1cedfa9ce8d8d6b19672931b9cb361ae303e15c1a703dd019ef076473998e6fe`. After: `SELECT roles::text FROM pg_policies WHERE tablename = 'AbsenceReports' AND policyname = 'absence_reports_student_delete'` gives `{app_authenticated}`.
+
+An app from before this release still shows the report form for a child of age, and the API answers it `403`.
+
+### 81.3 Rollback
+
+The code can be rolled back and the migration can stay: the policies keep the rule for the guardian, and the older API takes back only the asker's own. Switching the rule off means restoring the three policies from the migrations before and dropping `absence_reports_student_delete`, which is a decision about who may read what.
+
+### 81.4 What is not done
+
+- A guardian still reads the timetable and the calendar feed of a pupil of age, and is asked by Kvittens as before. Attendance they do not read (§55.3).
+- A pupil of age gets no notice about a guardian's report that is on file about them.
+
+### 81.5 Tests
+
+Section 720 of `scripts/test/rls-policies.sql`, and 596o of `rls-owner-checks.sql`. On a real database through the services: `(ea3)` and `(ea7)` in `scripts/test/probe-elevens-franvaroanmalan.ts`, run by the adapter probe. `src/family/family.service.spec.ts`, `src/family/family-reads.service.spec.ts` and `test/portal.e2e-spec.ts`.
 
 ## 83. A pupil sees their whole läsår of attendance
 
@@ -10419,6 +10456,8 @@ Migration `20270505090000_elevens_narvaro_for_en_period`.
 `/student/attendance` shows a läsår by months, as the guardian's page does: excused and unexcused minutes, late arrivals, the days with an absence or a late arrival, and the attendance rate of the läsår. Every figure says how many marked lessons it is counted on. A lesson nobody has marked is not in the answer, and the page says so.
 
 `GET /api/v1/attendance/mine/year` answers it, for a pupil about themselves. `yearId` chooses the läsår; without it the running one is shown, or the latest that has ended. A pupil may choose the läsår shown without `yearId` and those begun that their class history has them in or that they have a mark in; any other is a 404. The first is offered also to a pupil who had neither (one who starts after the summer is shown the läsår that ended). A mark on a lesson outside every läsår's dates is in none of them.
+
+The app's tab *Närvaro* for a pupil shows the same answer and the same figures, and keeps none of it on the phone.
 
 `app.pupil_own_attendance_between(from, to)` answers the marks: a signed-in, active pupil's own, on the lessons held in the period, without a limit. The marks nobody has taken and the lessons that were not held are left out. It takes no person, and it is the API role's to execute.
 
@@ -10434,4 +10473,4 @@ The migration stays. Revert the code of the merge, not the migration or section 
 
 ### 83.4 Tests
 
-`src/attendance/student-attendance.service.spec.ts`, `test/student-attendance.e2e-spec.ts`, `web/app/[locale]/(app)/student/attendance/page.test.tsx` and `web/lib/own-attendance.contract.test.ts`. On a real database: section 690 of `scripts/test/rls-policies.sql`, and `scripts/test/probe-elevens-narvaro.ts` (en4, en5), run by the adapter probe.
+`src/attendance/student-attendance.service.spec.ts`, `test/student-attendance.e2e-spec.ts`, `web/app/[locale]/(app)/student/attendance/page.test.tsx` and `web/lib/own-attendance.contract.test.ts`; in the app `mobile/src/services/ownAttendance.test.ts` and `mobile/src/screens/student/StudentAttendanceScreen.test.tsx`. On a real database: section 690 of `scripts/test/rls-policies.sql`, and `scripts/test/probe-elevens-narvaro.ts` (en4, en5), run by the adapter probe.

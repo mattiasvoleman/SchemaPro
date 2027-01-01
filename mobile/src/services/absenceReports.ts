@@ -66,6 +66,7 @@ export function reportAbsence(input: AbsenceReportInput): Promise<AbsenceReporte
 export function reportErrorKey(error: unknown): MessageKey {
   const code = error instanceof ApiError ? error.code : undefined;
   if (code === 'ABSENCE_REPORT_PAST') return 'guardian.passedDay';
+  if (code === 'ABSENCE_PUPIL_IS_OF_AGE') return 'guardian.childCameOfAge';
   if (code === 'ABSENCE_REPORT_TOO_LONG') return 'guardian.tooLong';
   if (code === 'ABSENCE_REPORT_NO_SCHOOL_DAY') return 'guardian.noSchoolDay';
   if (code === 'ABSENCE_ALREADY_REPORTED') return 'guardian.alreadyAll';

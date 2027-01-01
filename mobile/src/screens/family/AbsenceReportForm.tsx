@@ -20,6 +20,10 @@ export interface AbsenceReportFormProps {
   readonly own?: boolean;
   /** The way to the leave request, where the app has one for the reader. */
   readonly applyLeave?: () => void;
+  /** Said in place of the fields, where nothing may be reported about whoever is chosen. */
+  readonly closed?: string;
+  /** The gateway said the child has come of age: the children are read again. A pupil's own form never hears it. */
+  onCameOfAge?(): Promise<unknown>;
   /** The gateway said the day has passed: true once the school's today has been read again. */
   onPastDay(): Promise<boolean>;
   /** A report went through. */
@@ -30,7 +34,7 @@ export interface AbsenceReportFormProps {
  * The frånvaroanmälan: a guardian's about the child chosen, and a pupil of age's about themself. A whole day, a part of
  * one day, or several school days, from the school's today on. It asks for no note.
  */
-export function AbsenceReportForm({ studentId, today, header, own = false, applyLeave, onPastDay, onReported }: AbsenceReportFormProps): React.JSX.Element {
+export function AbsenceReportForm({ studentId, today, header, own = false, applyLeave, closed, onCameOfAge, onPastDay, onReported }: AbsenceReportFormProps): React.JSX.Element {
   const { colors } = useAppTheme();
   const styles = useAbsenceFormStyles();
   const { t } = useI18n();
@@ -89,6 +93,8 @@ export function AbsenceReportForm({ studentId, today, header, own = false, apply
         setDate(null);
         key = 'guardian.passedDayReset';
       }
+      // The child came of age while the screen stood: read again, so that the form gives way to the line that says so.
+      if (key === 'guardian.childCameOfAge') await onCameOfAge?.();
       const tooLong = key === 'guardian.tooLong';
       // Too long a span is a leave request: the way there is beside the sentence.
       Alert.alert(
@@ -99,7 +105,17 @@ export function AbsenceReportForm({ studentId, today, header, own = false, apply
     } finally {
       setIsSubmitting(false);
     }
-  }, [studentId, reportDate, reportUntil, several, partOfDay, fromTime, toTime, type, own, applyLeave, onPastDay, onReported, t]);
+  }, [studentId, reportDate, reportUntil, several, partOfDay, fromTime, toTime, type, own, applyLeave, onCameOfAge, onPastDay, onReported, t]);
+
+  // After the hooks: what was picked is still picked when a child who can be reported for is chosen again.
+  if (closed) {
+    return (
+      <View style={styles.card}>
+        {header}
+        <Text style={styles.hint}>{closed}</Text>
+      </View>
+    );
+  }
 
   return (
     <View style={styles.card}>

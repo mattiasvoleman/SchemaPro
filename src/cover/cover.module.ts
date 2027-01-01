@@ -3,6 +3,7 @@ import { CalendarModule } from '../calendar/calendar.module';
 import { CoverController, TeacherAbsenceReasonsController, TeacherAbsencesController } from './cover.controller';
 import { CoverService } from './cover.service';
 import { CoverSuggestionsService } from './cover-suggestions.service';
+import { CoverSubstituteService } from './cover-substitute.service';
 import { CoverReportsService } from './cover-reports.service';
 import { CoverSettingsService } from './cover-settings.service';
 import { TeacherAbsencesService } from './teacher-absences.service';
@@ -34,6 +35,7 @@ import { CoverRequestsService } from './cover-requests.service';
   providers: [
     CoverService,
     CoverSuggestionsService,
+    CoverSubstituteService,
     CoverReportsService,
     CoverSettingsService,
     TeacherAbsencesService,

@@ -9093,9 +9093,9 @@ BEGIN
       CASE WHEN who IN ('p1', 'g1', 'g2') THEN 'true' ELSE 'false' END);
   END LOOP;
   PERFORM set_config('request.jwt.claims', json_build_object('sub', subs ->> 'g1')::text, true);
-  PERFORM pg_temp.ut_expect('596o on the day, the guardian reads no request, also their own; the reported absence stands; the leave notice is gone',
+  PERFORM pg_temp.ut_expect('596o on the day, the guardian reads no request and no reported absence, also their own; the leave notice is gone',
     concat_ws('/', (SELECT count(*) FROM "LeaveRequests"), (SELECT count(*) FROM "AbsenceReports"), (SELECT string_agg(type::text, ',') FROM "Notifications" WHERE "userId" = g1),
-              (SELECT count(*) FROM app.leave_consent_facts(ARRAY[r1]))), '0/1/LESSON_CANCELLED/0');
+              (SELECT count(*) FROM app.leave_consent_facts(ARRAY[r1]))), '0/0/LESSON_CANCELLED/0');
   PERFORM pg_temp.ut_expect('596o ... files nothing', pg_temp.ut_try(format(
     'INSERT INTO "LeaveRequests" ("schoolId", "studentId", "requestedById", "startDate", "endDate", reason) VALUES (%L, %L, %L, ''2034-03-09'', ''2034-03-09'', ''596o sent'')', a, p1, g1)), '42501');
   PERFORM pg_temp.ut_expect('596o ... takes nothing back, also what they filed', app.leave_request_withdraw(r1)::text, 'false');

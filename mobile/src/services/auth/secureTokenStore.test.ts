@@ -61,9 +61,11 @@ describe('SecureTokenStore.saveTeacherSession and getTeacherSession', () => {
     await expect(SecureTokenStore.getTeacherSession()).resolves.toBeNull();
   });
 
-  it('forgets the mark with the rest of the session, so the next person on the phone does not inherit it', async () => {
+  it('forgets the mark and the school’s number with the rest of the session, so the next person on the phone does not inherit them', async () => {
     await SecureTokenStore.saveTeacherSession('u-1', 'SCHOOL_ADMIN', 'auth-1', true);
     await SecureTokenStore.saveToken('jwt');
+    await SecureTokenStore.saveSchoolContact('{}');
+    await expect(SecureTokenStore.getSchoolContact()).resolves.toBe('{}');
     await SecureTokenStore.clearSession();
     expect([...mockItems.keys()]).toEqual([]);
     expect(SecureStore.deleteItemAsync).toHaveBeenCalledWith('sp_teaches', expect.anything());

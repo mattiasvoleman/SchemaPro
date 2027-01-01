@@ -435,7 +435,7 @@ describe('the view among the pupil’s tabs', () => {
   it('is a route and no tab of its own', async () => {
     mockTabs.length = 0;
     await render(StudentLayout);
-    expect(mockTabs.filter((tab) => tab.options?.href !== null).map((tab) => tab.name)).toEqual(['schedule', 'notifications', 'settings']);
+    expect(mockTabs.filter((tab) => tab.options?.href !== null).map((tab) => tab.name)).toEqual(['schedule', 'attendance', 'notifications', 'settings']);
     expect(mockTabs.map((tab) => tab.name)).toContain('absence');
     expect(AbsenceRoute).toBe(StudentAbsenceScreen);
   });
