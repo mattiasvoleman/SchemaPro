@@ -167,8 +167,8 @@ export function ScheduleScreen(): React.JSX.Element {
   const [rows, setRows] = useState<ScheduleRow[]>([]);
   const [passes, setPasses] = useState<PassCard[]>([]);
   const [passesFailed, setPassesFailed] = useState(false);
-  /** The newest pass read: an older answer arriving late never replaces it. */
-  const passRead = useRef(0);
+  /** The newest read of the lessons and the passes: an older answer arriving late never replaces it. */
+  const latestRead = useRef(0);
   const [isLoading, setIsLoading] = useState(true);
   const [isRefreshing, setIsRefreshing] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -177,20 +177,27 @@ export function ScheduleScreen(): React.JSX.Element {
 
   /** True when the schedule shown is the one just read. */
   const load = useCallback(async (): Promise<boolean> => {
-    if (!authState.teacherId) return false;
+    // Only the newest read lands, in every part of it: a notice changes the week while the days from today may still be on their way.
+    const read = ++latestRead.current;
+    /** Ends a read. One a newer read has overtaken leaves the spinners to that one, and shows nothing. */
+    const end = (shown: boolean): boolean => {
+      if (read !== latestRead.current) return false;
+      setIsLoading(false);
+      setIsRefreshing(false);
+      return shown;
+    };
+    if (!authState.teacherId) return end(false);
     const { from, to } = week === null ? scheduleWindow() : { from: week, to: dayAfter(week, 6) };
     // The passes beside the lessons, and never in their way: not awaited, so
-    // a slow gateway keeps neither the spinner nor a refresh waiting, and
-    // only the newest read lands.
-    const read = ++passRead.current;
+    // a slow gateway keeps neither the spinner nor a refresh waiting.
     void fetchSupervisionWeek(from, to).then(
       (fetched) => {
-        if (read !== passRead.current) return;
+        if (read !== latestRead.current) return;
         setPasses(passCardsOf(fetched));
         setPassesFailed(false);
       },
       () => {
-        if (read !== passRead.current) return;
+        if (read !== latestRead.current) return;
         setPasses([]);
         setPassesFailed(true);
       },
@@ -198,21 +205,21 @@ export function ScheduleScreen(): React.JSX.Element {
     try {
       setError(null);
       const fetched = await fetchSchedule(authState.teacherId, { from, to });
-      setRows(fetched);
-      return true;
+      if (read === latestRead.current) setRows(fetched);
+      return end(true);
     } catch (err) {
-      setError(t('schedule.loadError'));
-      return false;
+      if (read === latestRead.current) setError(t('schedule.loadError'));
+      return end(false);
     }
   }, [authState.teacherId, t, week]);
 
   useEffect(() => {
-    void load().finally(() => setIsLoading(false));
+    void load();
   }, [load]);
 
   const onRefresh = useCallback((): void => {
     setIsRefreshing(true);
-    void load().finally(() => setIsRefreshing(false));
+    void load();
   }, [load]);
 
   const sections = useMemo(() => {

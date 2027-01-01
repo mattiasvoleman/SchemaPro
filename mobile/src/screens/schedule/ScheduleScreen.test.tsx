@@ -19,6 +19,8 @@ import type { WeekPass } from '../../services/supervisionWeek';
 
 let mockLessonRows: unknown[] = [];
 let mockLessonError: { message: string } | null = null;
+/** Answers held back, in the order the lessons are asked for: a read with none gets the rows above at once. */
+let mockHeldLessons: Promise<{ data: unknown; error: unknown }>[] = [];
 let mockGroups: { id: string; name: string }[] = [];
 let mockGroupError: { message: string } | null = null;
 /** The ids the group read asked about, one entry a read. */
@@ -75,7 +77,7 @@ jest.mock('../../services/supabase', () => {
     };
     return query;
   };
-  const lessons = answering(() => (mockLessonError ? { data: null, error: mockLessonError } : { data: mockLessonRows, error: null }));
+  const lessons = answering(() => mockHeldLessons.shift() ?? (mockLessonError ? { data: null, error: mockLessonError } : { data: mockLessonRows, error: null }));
   const groups = answering(() => (mockGroupError ? { data: null, error: mockGroupError } : { data: mockGroups, error: null }));
   const notices = answering(() => ({ data: null, error: null }));
   return { getSupabase: () => ({ from: (table: string) => (table === 'StudentGroups' ? groups : table === 'Notifications' ? notices : lessons) }) };
@@ -336,6 +338,44 @@ describe('ScheduleScreen opened by the notice that the schedule changed', () => 
   afterEach(() => {
     mockParams = {};
     mockNoticeMeta = null;
+    mockHeldLessons = [];
+  });
+
+  const held = () => {
+    let answer!: (value: { data: unknown; error: unknown }) => void;
+    mockHeldLessons.push(new Promise((resolve) => (answer = resolve)));
+    return (value: { data: unknown; error: unknown }) => act(async () => answer(value));
+  };
+  const ofSubject = (name: string) => ({ lesson: { ...LESSON.lesson, subject: { name } } });
+  const draws = (tree: Tree, name: string) => tree.root.findAll((n) => isHostOf(n, 'Text') && textOf(n).includes(name)).length > 0;
+
+  it.each([
+    ['its lessons', { data: [ofSubject('Bild')], error: null }],
+    ['its failure', { data: null, error: { message: 'timeout' } }],
+  ])('keeps the week when the read of the days from today answers after it, with %s', async (_, late) => {
+    const answerToday = held();
+    mockLessonRows = [ofSubject('Matematik')];
+    const tree = await render();
+    expect(draws(tree, 'Matematik')).toBe(true);
+    await answerToday(late);
+    await settle();
+    expect(draws(tree, 'Matematik')).toBe(true);
+    expect(draws(tree, 'Bild')).toBe(false);
+    expect(hasText(tree, t('schedule.loadError'))).toBe(false);
+  });
+
+  it('keeps spinning while the week is on its way, though the read of the days from today has answered', async () => {
+    const answerToday = held();
+    const answerWeek = held();
+    const tree = await render();
+    await answerToday({ data: [ofSubject('Bild')], error: null });
+    await settle();
+    expect(tree.root.findAll((n) => isHostOf(n, 'ActivityIndicator'))).toHaveLength(1);
+    await answerWeek({ data: [ofSubject('Matematik')], error: null });
+    await settle();
+    expect(tree.root.findAll((n) => isHostOf(n, 'ActivityIndicator'))).toHaveLength(0);
+    expect(draws(tree, 'Matematik')).toBe(true);
+    expect(draws(tree, 'Bild')).toBe(false);
   });
 
   it('reads and names the week of the day the notice names, and goes back to the days from today', async () => {
