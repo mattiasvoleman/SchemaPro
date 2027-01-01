@@ -276,3 +276,52 @@ describe("the daily summary of Kommande (COMING_DIGEST)", () => {
     expect(say("en", row("COMING_DIGEST", meta))).toMatch(/Coming up/);
   });
 });
+
+describe("a guardian's notice names the children it is about", () => {
+  const meta = { subjectName: "Matematik", startsAt: startedAt };
+  const when = new Date(startedAt).toLocaleString();
+  const ada = { id: "a", name: "Ada" };
+  const bo = { id: "b", name: "Bo" };
+
+  it("puts one name, or the names of several, before the sentence, in both languages", () => {
+    expect(say("sv", row("LESSON_CANCELLED", { ...meta, children: [ada] }))).toBe(`Ada: Matematik den ${when} ställdes in.`);
+    expect(say("sv", row("LESSON_CANCELLED", { ...meta, children: [ada, bo] }))).toBe(`Ada och Bo: Matematik den ${when} ställdes in.`);
+    expect(say("en", row("LESSON_CANCELLED", { ...meta, children: [ada, bo, { id: "c", name: "Cy" }] }))).toBe(`Ada, Bo and Cy: Matematik on ${when} was cancelled.`);
+  });
+
+  it("is the sentence as before where the meta names nobody, and after a named pupil is gone", () => {
+    for (const children of [undefined, []]) {
+      expect(say("sv", row("LESSON_CANCELLED", { ...meta, children }))).toBe(`Matematik den ${when} ställdes in.`);
+    }
+  });
+
+  it("does not say \"a pupil\" of a pupil it has just named", () => {
+    expect(say("sv", row("LESSON_PUPIL_MOVED", { ...meta, children: [ada] }))).toBe(`Ada: Lektionen ${when} är nu Matematik.`);
+    expect(say("en", row("LESSON_PUPIL_MOVED", { ...meta, children: [ada] }))).toBe(`Ada: The lesson (${when}) is now Matematik.`);
+  });
+});
+
+describe("the notice of one lesson moved for the day", () => {
+  const to = new Date(endedAt).toLocaleString();
+  const from = new Date(startedAt).toLocaleString();
+  const meta = { subjectName: "Matematik", startsAt: endedAt };
+
+  it("says where the lesson stood and where it stands, and never the weekly schedule", () => {
+    expect(say("sv", row("SCHEDULE_CHANGED", { ...meta, fromStartsAt: startedAt }))).toBe(`Matematik ${from} har flyttats till ${to}.`);
+    expect(say("en", row("SCHEDULE_CHANGED", { ...meta, fromStartsAt: startedAt }))).toBe(`Matematik ${from} has been moved to ${to}.`);
+  });
+
+  it("says only where it stands in a notice written without the time it was moved from", () => {
+    expect(say("sv", row("SCHEDULE_CHANGED", meta))).toBe(`Matematik har flyttats till ${to}.`);
+    expect(say("en", row("SCHEDULE_CHANGED", meta))).toBe(`Matematik has been moved to ${to}.`);
+  });
+
+  it("says that it changed where it starts when it did before: its length or its room", () => {
+    expect(say("sv", row("SCHEDULE_CHANGED", { ...meta, fromStartsAt: endedAt }))).toBe(`Matematik den ${to} har ändrats.`);
+    expect(say("en", row("SCHEDULE_CHANGED", { ...meta, fromStartsAt: endedAt }))).toBe(`Matematik on ${to} was changed.`);
+  });
+
+  it("is the weekly schedule's sentence when the notice has no time: the weekly schedule is what changed", () => {
+    expect(say("sv", row("SCHEDULE_CHANGED", { subjectName: "Matematik", dayOfWeek: 2, startTime: "08:00" }))).toBe("Veckoschemat för Matematik har ändrats.");
+  });
+});

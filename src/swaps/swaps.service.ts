@@ -1249,6 +1249,7 @@ export class SwapsService {
           schoolId: before.school.id,
           userIds: recipients,
           type: 'SCHEDULE_CHANGED',
+          children: await this.notifications.childrenToName(tx, recipients),
           meta: {
             subjectName: context.lessonById.get(before.id)?.subjectName ?? '',
             dayOfWeek: after.dayOfWeek,

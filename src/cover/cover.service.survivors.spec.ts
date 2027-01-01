@@ -27,7 +27,7 @@ describe('CoverService: what the mutants of the review asked for', () => {
   let tx: TxMock;
   let prisma: PrismaMock;
   let realtime: { notifyLessonChanged: jest.Mock; notifyLessonsChanged: jest.Mock; notifyCoverBoardChanged: jest.Mock };
-  let notifications: { notifyUsers: jest.Mock; recipientsForLessons: jest.Mock; outboxMark: jest.Mock; outboxTruncate: jest.Mock };
+  let notifications: { notifyUsers: jest.Mock; recipientsForLessons: jest.Mock; outboxMark: jest.Mock; outboxTruncate: jest.Mock; childrenToName: jest.Mock };
   let cover: CoverService;
   let pause: jest.SpyInstance;
 
@@ -35,7 +35,7 @@ describe('CoverService: what the mutants of the review asked for', () => {
     tx = createTxMock();
     prisma = createPrismaMock(tx);
     realtime = { notifyLessonChanged: jest.fn(), notifyLessonsChanged: jest.fn().mockResolvedValue(undefined), notifyCoverBoardChanged: jest.fn() };
-    notifications = { notifyUsers: jest.fn().mockResolvedValue(1), recipientsForLessons: jest.fn().mockResolvedValue(['pupil', 'parent']), outboxMark: jest.fn().mockReturnValue(0), outboxTruncate: jest.fn() };
+    notifications = { notifyUsers: jest.fn().mockResolvedValue(1), recipientsForLessons: jest.fn().mockResolvedValue(['pupil', 'parent']), outboxMark: jest.fn().mockReturnValue(0), outboxTruncate: jest.fn(), childrenToName: jest.fn().mockResolvedValue(new Map()) };
     const calendar = new CalendarLessonsService(prisma as unknown as PrismaService, realtime as unknown as RealtimeService, notifications as unknown as NotificationsService);
     cover = new CoverService(prisma as unknown as PrismaService, realtime as unknown as RealtimeService, notifications as unknown as NotificationsService, calendar);
     jest.spyOn(cover, 'now').mockReturnValue(NOW);

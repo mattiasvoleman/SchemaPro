@@ -424,7 +424,7 @@ async function main() {
   await owner.connect();
   const api = new PrismaService();
   await api.onModuleInit();
-  const masters = new MasterLessonsService(api, { notifyMasterTimetableChanged: () => undefined } as never, { recipientsForLessons: async () => [], notifyUsers: async () => undefined } as never);
+  const masters = new MasterLessonsService(api, { notifyMasterTimetableChanged: () => undefined } as never, { childrenToName: async () => new Map(), recipientsForLessons: async () => [], notifyUsers: async () => undefined } as never);
   const possible = new PossibleTimesService(api, masters);
   // What is asked is whether the answer is right, not how fast: the judge gets all the time it needs on a loaded host.
   possible.judgeBudgetMs = 10 * 60_000;

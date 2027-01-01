@@ -133,6 +133,7 @@ async function main(): Promise<void> {
   const realtime = { notifyMasterTimetableChanged: () => undefined } as never;
   const family = '00000000-0000-4000-8000-000000000001';
   const notifications = {
+    childrenToName: async () => new Map(),
     recipientsForLessons: async () => [family],
     recipientsPerLesson: async (_tx: unknown, scopes: readonly unknown[]) => scopes.map(() => [family]),
     notifyUsers: async () => 1,

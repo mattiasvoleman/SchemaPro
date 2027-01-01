@@ -85,7 +85,7 @@ describe('PublicationsService (DIRECT)', () => {
   let calendar: { materialise: jest.Mock };
   let coverage: { scheduled: jest.Mock; planned: jest.Mock };
   let load: { load: jest.Mock };
-  let notifications: { recipientsPerLesson: jest.Mock; notifyUsers: jest.Mock };
+  let notifications: { recipientsPerLesson: jest.Mock; notifyUsers: jest.Mock; childrenToName: jest.Mock };
   let versions: { snapshotInTransaction: jest.Mock };
   let realtime: { notifyMasterTimetableChanged: jest.Mock };
 
@@ -111,7 +111,7 @@ describe('PublicationsService (DIRECT)', () => {
       planned: jest.fn().mockResolvedValue({ verdicts: [] }),
     };
     load = { load: jest.fn() };
-    notifications = { recipientsPerLesson: jest.fn(async (_tx: unknown, scopes: unknown[]) => scopes.map(() => [])), notifyUsers: jest.fn() };
+    notifications = { recipientsPerLesson: jest.fn(async (_tx: unknown, scopes: unknown[]) => scopes.map(() => [])), notifyUsers: jest.fn(), childrenToName: jest.fn().mockResolvedValue(new Map()) };
     versions = { snapshotInTransaction: jest.fn().mockResolvedValue({ id: 'version-1' }) };
     realtime = { notifyMasterTimetableChanged: jest.fn() };
     prisma = createPrismaMock(tx);
@@ -164,6 +164,20 @@ describe('PublicationsService (DIRECT)', () => {
     expect(notifications.notifyUsers.mock.calls.map(([, options]) => [options.userIds, options.meta.subjectName])).toEqual([
       [['ada', 'bo', 'cai'], 'Matematik'],
       [['dan'], 'Bild'],
+    ]);
+  });
+
+  it('names a guardian’s children by everything the publication reaches them with, not by the one lesson its notice names', async () => {
+    notifications.recipientsPerLesson.mockResolvedValueOnce([['ada', 'g'], ['eli', 'g']]);
+    const children = new Map([['g', [{ id: 'ada', name: 'Ada' }, { id: 'eli', name: 'Eli' }]]]);
+    notifications.childrenToName.mockResolvedValueOnce(children);
+    const tell = (service as unknown as { tellClasses: (...args: unknown[]) => Promise<void> }).tellClasses.bind(service);
+    await tell(tx, SCHOOL_ID, [lesson({ id: 'm1' }), lesson({ id: 'm2', studentGroupId: '8B', subject: { name: 'Bild' } })], ['m1', 'm2']);
+    // Asked once, of everybody either lesson reaches, before the first notice is written.
+    expect(notifications.childrenToName.mock.calls).toEqual([[tx, ['ada', 'g', 'eli']]]);
+    expect(notifications.notifyUsers.mock.calls.map(([, options]) => [options.userIds, options.children])).toEqual([
+      [['ada', 'g'], children],
+      [['eli'], children],
     ]);
   });
 

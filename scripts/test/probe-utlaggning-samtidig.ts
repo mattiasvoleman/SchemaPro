@@ -97,7 +97,7 @@ async function main(): Promise<void> {
   const owner = new PrismaClient({ adapter: createPgAdapter(required('PROBE_OWNER_URL')) });
   const api = new PrismaService();
   const realtime = { notifyMasterTimetableChanged: () => undefined };
-  const notifications = { recipientsForLessons: async () => [], recipientsPerLesson: async (_tx: unknown, scopes: unknown[]) => scopes.map(() => []), notifyUsers: async () => 0 };
+  const notifications = { childrenToName: async () => new Map(), recipientsForLessons: async () => [], recipientsPerLesson: async (_tx: unknown, scopes: unknown[]) => scopes.map(() => []), notifyUsers: async () => 0 };
   const calendar = new CalendarService(api);
   const publications = new PublicationsService(
     api,

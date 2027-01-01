@@ -135,7 +135,7 @@ function build(world: World, tx: unknown) {
       seen.sentAfterCommit = seen.committed;
     }),
   };
-  const notifications = { recipientsForLessons: jest.fn(async () => ['pupil-1']), notifyUsers: jest.fn() };
+  const notifications = { recipientsForLessons: jest.fn(async () => ['pupil-1']), notifyUsers: jest.fn(), childrenToName: jest.fn().mockResolvedValue(new Map()) };
   const swaps = new SwapsService(
     prisma as never,
     new MasterLessonsService({} as never, {} as never, {} as never),

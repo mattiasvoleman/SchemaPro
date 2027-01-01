@@ -82,7 +82,7 @@ async function main(): Promise<void> {
   await owner.connect();
   const api = new PrismaService();
   const realtime = { notifyMasterTimetableChanged: () => undefined } as unknown as RealtimeService;
-  const splits = new LessonSplitService(api, realtime, new MasterLessonsService(api, realtime as never, { recipientsForLessons: async () => [], notifyUsers: async () => undefined } as never));
+  const splits = new LessonSplitService(api, realtime, new MasterLessonsService(api, realtime as never, { childrenToName: async () => new Map(), recipientsForLessons: async () => [], notifyUsers: async () => undefined } as never));
   const notifications = new NotificationsService(api, { wants: () => false, emailConfigured: () => false } as unknown as NotificationDeliveryService);
   const versions = new ScheduleVersionsService(api, notifications);
   const calendar = new CalendarService(api);

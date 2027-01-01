@@ -439,8 +439,9 @@ export const WITHOUT_KEY: Readonly<Record<string, readonly string[]>> = {
  *
  * Two shapes. A table with no person column of its own is dumped by these columns (`inside`), narrowed to the person as every json column
  * is (narrowToPersons). Notifications has its recipient in a column and is written by data/notiser.csv: meta names others than the
- * recipient (studentId, and pupilIds of a guardians' digest), written there as it is and empty when it names a marked person. A pupil who
- * is deleted or pseudonymised leaves pupilIds (app.notices_forget_pupils, 20270426090000).
+ * recipient (studentId, pupilIds of a guardians' digest, and the children a guardian's notice of a lesson names), written there as it is and
+ * empty when it names a marked person. A pupil who is deleted or pseudonymised leaves pupilIds and children, name and all
+ * (app.notices_forget_pupils, 20270426090000 and 20270503090000).
  */
 export const NAMED_IN_JSON: Readonly<Record<string, readonly string[]>> = {
   CalendarLessons: ['teachersWhenLeft'],

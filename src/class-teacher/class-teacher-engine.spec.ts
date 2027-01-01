@@ -112,7 +112,7 @@ function setup(world: World = {}) {
     // The service's own write, so that the specs see what goes onto the row (it asks nothing of the service).
     moveIn: jest.fn((...args: Parameters<CalendarLessonsService['moveIn']>) => CalendarLessonsService.prototype.moveIn.apply(null as never, args)),
   };
-  const notifications = { recipientsForLessons: jest.fn().mockResolvedValue(['pupil-1', 'guardian-1']), notifyUsers: jest.fn().mockResolvedValue(2) };
+  const notifications = { recipientsForLessons: jest.fn().mockResolvedValue(['pupil-1', 'guardian-1']), notifyUsers: jest.fn().mockResolvedValue(2), childrenToName: jest.fn().mockResolvedValue(new Map()) };
   const realtime = { notifyLessonChanged: jest.fn().mockResolvedValue(undefined), notifyCoverBoardChanged: jest.fn() };
   const state = { frame: world.frame ?? null, version: world.version === undefined ? 'v1' : world.version, snapshot: world.snapshot ?? { status: 'SCHEDULED', roomId: 'room-1' } };
   tx['$queryRaw']!.mockImplementation(async (statement: unknown) => {

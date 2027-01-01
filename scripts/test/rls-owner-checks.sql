@@ -11060,3 +11060,73 @@ BEGIN
   RAISE NOTICE 'ut 680o: % checks', current_setting('ut.checks');
 END $$;
 ROLLBACK;
+
+-- 730o ----------------------------------------------------------------------
+-- En raderad eller pseudonymiserad elevs namn lämnar vårdnadshavarens notiser (20270503090000): meta.children, i alla slags
+-- notiser. En egen skola planteras som ägaren och allt rullas tillbaka.
+--
+--   * en ändring av ett namn rör inget: notisen säger vad som sades;
+--   * en elev som pseudonymiseras eller raderas lämnar varje notis som namnger hen, post och allt, och de andra barnens poster
+--     står kvar i sin ordning; flera elever i samma sats tas alla;
+--   * en notis utan children, eller med något annat än en lista där, rörs inte;
+--   * funktionen får ingen kalla på.
+BEGIN;
+DO $$
+DECLARE
+  a uuid;
+  who text;
+  ids jsonb := '{}'::jsonb;
+  g1 uuid; g2 uuid; p1 uuid; p2 uuid; p3 uuid; p4 uuid;
+  got text;
+  -- Each planted notice with the names it says: '-' where it has no children, the value where that is no list.
+  said text := $q$SELECT string_agg((n.meta ->> 'tag') || ':' || CASE jsonb_typeof(n.meta -> 'children')
+                     WHEN 'array' THEN '[' || coalesce((SELECT string_agg(c.entry ->> 'name', ',' ORDER BY c.at)
+                                                          FROM jsonb_array_elements(n.meta -> 'children') WITH ORDINALITY AS c(entry, at)), '') || ']'
+                     ELSE coalesce(n.meta ->> 'children', '-') END, ' ' ORDER BY n.meta ->> 'tag')
+                   FROM "Notifications" n WHERE n."schoolId" = %L::uuid$q$;
+BEGIN
+  INSERT INTO "Schools" (name, slug, "updatedAt") VALUES ('RLS 730 A', 'rls-730-a', now()) RETURNING id INTO a;
+  FOR who IN SELECT unnest(ARRAY['g1', 'g2', 'p1', 'p2', 'p3', 'p4']) LOOP
+    INSERT INTO "Users" ("schoolId", email, "firstName", "lastName", role, "authId", "isActive", "updatedAt")
+    VALUES (a, 'rls-730-' || who || '@example.invalid', 'O', who, (CASE WHEN who LIKE 'g%' THEN 'GUARDIAN' ELSE 'STUDENT' END)::"UserRole",
+            gen_random_uuid(), true, now());
+    ids := ids || jsonb_build_object(who, (SELECT id FROM "Users" WHERE email = 'rls-730-' || who || '@example.invalid'));
+  END LOOP;
+  g1 := ids ->> 'g1'; g2 := ids ->> 'g2'; p1 := ids ->> 'p1'; p2 := ids ->> 'p2'; p3 := ids ->> 'p3'; p4 := ids ->> 'p4';
+  INSERT INTO "Notifications" ("schoolId", "userId", type, meta) VALUES
+    (a, g1, 'LESSON_CANCELLED', jsonb_build_object('tag', 'a-lektion', 'children', jsonb_build_array(
+       jsonb_build_object('id', p1, 'name', 'Ett'), jsonb_build_object('id', p2, 'name', 'Tva'), jsonb_build_object('id', p3, 'name', 'Tre')))),
+    (a, g1, 'SCHEDULE_CHANGED', jsonb_build_object('tag', 'b-vecka', 'children', jsonb_build_array(jsonb_build_object('id', p2, 'name', 'Tva')))),
+    (a, g2, 'CANCELLATION_DIGEST', jsonb_build_object('tag', 'c-avbokning', 'children', jsonb_build_array(
+       jsonb_build_object('id', p4, 'name', 'Fyra'), jsonb_build_object('id', p3, 'name', 'Tre')))),
+    (a, g1, 'LESSON_CANCELLED', jsonb_build_object('tag', 'd-utan')),
+    (a, g1, 'LESSON_CANCELLED', jsonb_build_object('tag', 'e-annat', 'children', 'ingen lista'));
+
+  EXECUTE format(said, a) INTO got;
+  PERFORM pg_temp.ut_expect('730o what is planted', got, 'a-lektion:[Ett,Tva,Tre] b-vecka:[Tva] c-avbokning:[Fyra,Tre] d-utan:- e-annat:ingen lista');
+
+  UPDATE "Users" SET "firstName" = 'Q', "updatedAt" = now() WHERE id = p2;
+  EXECUTE format(said, a) INTO got;
+  PERFORM pg_temp.ut_expect('730o a change of a name leaves what is said', got, 'a-lektion:[Ett,Tva,Tre] b-vecka:[Tva] c-avbokning:[Fyra,Tre] d-utan:- e-annat:ingen lista');
+
+  UPDATE "Users" SET "pseudonymisedAt" = now(), "isActive" = false, "updatedAt" = now() WHERE id = p2;
+  EXECUTE format(said, a) INTO got;
+  PERFORM pg_temp.ut_expect('730o a pseudonymised pupil leaves every notice', got, 'a-lektion:[Ett,Tre] b-vecka:[] c-avbokning:[Fyra,Tre] d-utan:- e-annat:ingen lista');
+  PERFORM pg_temp.ut_expect('730o and the id with the name',
+    (SELECT count(*)::text FROM "Notifications" n WHERE n."schoolId" = a AND n.meta::text LIKE '%' || p2 || '%'), '0');
+
+  DELETE FROM "Users" WHERE id = p1;
+  EXECUTE format(said, a) INTO got;
+  PERFORM pg_temp.ut_expect('730o a deleted pupil leaves every notice', got, 'a-lektion:[Tre] b-vecka:[] c-avbokning:[Fyra,Tre] d-utan:- e-annat:ingen lista');
+
+  DELETE FROM "Users" WHERE id IN (p3, p4);
+  EXECUTE format(said, a) INTO got;
+  PERFORM pg_temp.ut_expect('730o two pupils in one statement both leave', got, 'a-lektion:[] b-vecka:[] c-avbokning:[] d-utan:- e-annat:ingen lista');
+
+  PERFORM pg_temp.ut_expect('730o the function is nobody''s to call',
+    (SELECT coalesce(string_agg(r.rolname, ',' ORDER BY r.rolname), '-') FROM pg_roles r
+      WHERE r.rolname IN ('anon', 'authenticated', 'service_role', 'app_authenticated')
+        AND has_function_privilege(r.rolname, 'app.notices_forget_pupils()', 'EXECUTE')), '-');
+  RAISE NOTICE 'ut 730o: % checks', current_setting('ut.checks');
+END $$;
+ROLLBACK;

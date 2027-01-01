@@ -750,7 +750,7 @@ export const NOTISER: DataFile = {
     { name: 'mottagare_id', doc: 'Mottagarens id (personer.csv).' },
     { name: 'mottagare_epost', doc: 'Mottagarens e-postadress.' },
     { name: 'typ', doc: 'Notisens typ, till exempel LEAVE_DECIDED eller LESSON_CANCELLED.' },
-    { name: 'innehall', doc: 'Notisens innehåll som JSON-text. I vårdnadshavarens sammanställning av frånvaro namnger pupilIds de egna barn den bygger på. Tomt om innehållet nämner en person med skyddad identitet, och i ett registerutdrag för en notis om en kollegas egen frånvaroanmälan (TEACHER_ABSENCE_REPORTED).' },
+    { name: 'innehall', doc: 'Notisens innehåll som JSON-text. I vårdnadshavarens sammanställning av frånvaro namnger pupilIds de egna barn den bygger på, och i en notis om en lektion namnger children de av barnen den gäller. Tomt om innehållet nämner en person med skyddad identitet, och i ett registerutdrag för en notis om en kollegas egen frånvaroanmälan (TEACHER_ABSENCE_REPORTED).' },
     { name: 'last', doc: 'När mottagaren läste notisen (UTC), tomt om den inte lästs.' },
     { name: 'epostad', doc: 'När notisen skickades som e-post (UTC), tomt om den inte gjorts.' },
     { name: 'skapad', doc: 'När notisen skapades (UTC).' },

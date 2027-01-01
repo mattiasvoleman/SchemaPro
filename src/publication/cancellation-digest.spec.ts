@@ -64,9 +64,13 @@ describe('the avbokning digest', () => {
 
   it('sends one notifyUsers per count and days, each person once, with the meta a push may read', async () => {
     const notifyUsers = jest.fn(async (_tx: unknown, options: { userIds: string[] }) => options.userIds.length);
-    const notifications = { notifyUsers } as unknown as NotificationsService;
+    const childrenToName = jest.fn().mockResolvedValue(new Map());
+    const notifications = { notifyUsers, childrenToName } as unknown as NotificationsService;
     const told = await sendDigest(notifications, client(), 'school', { id: 'batch', name: 'Prao åk 9' }, await digestAudience(client(), lessons), false);
     expect(told).toBe(7);
+    // The children are read once, for everybody the avbokning reaches.
+    expect(childrenToName).toHaveBeenCalledTimes(1);
+    expect([...(childrenToName.mock.calls[0]![1] as string[])].sort()).toEqual(['ada', 'bo', 'cy', 'g1', 'g2', 't1', 't2']);
     const calls = notifyUsers.mock.calls.map(([, options]) => options as unknown as { userIds: string[]; type: string; meta: Record<string, unknown>; email: { subject: string } });
     expect(calls.map((call) => [call.userIds.sort(), call.meta.lessonCount, call.meta.startDate, call.meta.endDate])).toEqual([
       [['ada', 'g1'], 3, '2026-10-19', '2026-10-20'],
@@ -106,7 +110,7 @@ describe('the avbokning digest', () => {
 
     // The same kind of notice and the same meta, plus a flag; a responsible teacher is told apart in the e-mail only.
     const notifyUsers = jest.fn(async (_tx: unknown, options: { userIds: string[] }) => options.userIds.length);
-    const notifications = { notifyUsers } as unknown as NotificationsService;
+    const notifications = { notifyUsers, childrenToName: jest.fn().mockResolvedValue(new Map()) } as unknown as NotificationsService;
     const audience = await digestAudience(client(), lessons);
     await sendDigest(notifications, client(), 'school', { id: 'batch', name: 'Friluftsdag' }, audience, false, {
       responsible: new Map([['t1', ['9A']]]),
@@ -131,7 +135,7 @@ describe('the avbokning digest', () => {
     });
 
     const notifyUsers = jest.fn(async (_tx: unknown, options: { userIds: string[] }) => options.userIds.length);
-    const notifications = { notifyUsers } as unknown as NotificationsService;
+    const notifications = { notifyUsers, childrenToName: jest.fn().mockResolvedValue(new Map()) } as unknown as NotificationsService;
     const audience = await digestAudience(client(), lessons);
     // Ada and her guardian have nothing replacing the lessons; the rest do.
     await sendDigest(notifications, client(), 'school', { id: 'batch', name: 'Friluftsdag' }, audience, false, {

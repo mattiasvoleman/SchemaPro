@@ -5138,6 +5138,10 @@
     "lessonSubstitute": "{subject} den {when} har en vikarie.",
     "lessonRoomChanged": "{subject} den {when} har flyttat till en annan sal.",
     "scheduleChanged": "Veckoschemat för {subject} har ändrats.",
+    "lessonMovedFrom": "{subject} {from} har flyttats till {to}.",
+    "lessonMovedTo": "{subject} har flyttats till {to}.",
+    "lessonChanged": "{subject} den {when} har ändrats.",
+    "namesAnd": "{first} och {last}",
     "roomBookingApproved": "Din bokning av {room} den {when} godkändes.",
     "roomBookingRejected": "Din bokning av {room} den {when} avslogs.",
     "lessonSubstituteCover": "Du vikarierar: {subject} den {when}, {group}, {room}.",
@@ -5166,6 +5170,7 @@
       "ACK_REMINDER": "Påminnelse: skolan väntar på din bekräftelse av {title}"
     },
     "lessonPupilMoved": "En elevs lektion {when} är nu {subject}.",
+    "lessonMoved": "Lektionen {when} är nu {subject}.",
     "externalBookingClash": "{days, plural, one {# dag} other {# dagar}} av externa bokningar står nu i en sal som har en lektion. Se Externa bokningar.",
     "lessonReportReminder": "{count, plural, one {# ny lektion hölls} other {# nya lektioner hölls}} för minst {limitDays, plural, one {# dag} other {# dagar}} sedan och saknar sparat register. Äldre öppna lektioner kan finnas kvar. Se Min rapportering.",
     "fixedCleaningsPause": "{phase, select, STARTED {Sedan 1 januari 2027 är de fasta städningarna pausade för en skola som inte har beslutat. Besluta under Dataskydd.} other {Från 1 januari 2027 pausas de fasta städningarna för en skola som inte har beslutat före dess. Besluta under Dataskydd.}}",

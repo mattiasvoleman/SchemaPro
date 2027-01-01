@@ -704,13 +704,14 @@ export type ToldLesson = { id: string } & Pick<TemplateFields, 'subjectId' | 'st
  */
 export async function tellFamilies(
   tx: PrismaClient,
-  notifications: Pick<NotificationsService, 'recipientsPerLesson' | 'notifyUsers'>,
+  notifications: Pick<NotificationsService, 'recipientsPerLesson' | 'notifyUsers' | 'childrenToName'>,
   schoolId: string,
   lessons: ReadonlyArray<ToldLesson>,
   /** A caller that writes in pieces tells each person once over all of them: it hands each piece the people the earlier ones told. They are added to it, and the count is of all of them. */
-  told: Set<string> = new Set<string>(),
+  earlier?: Set<string>,
 ): Promise<number> {
   if (lessons.length === 0) return 0;
+  const told = earlier ?? new Set<string>();
   const ordered = [...lessons].sort(
     (a, b) => a.dayOfWeek - b.dayOfWeek || (a.startTime < b.startTime ? -1 : a.startTime > b.startTime ? 1 : 0) || byId(a, b),
   );
@@ -727,6 +728,9 @@ export async function tellFamilies(
     select: { id: true, name: true },
   });
   const nameOf = new Map(subjects.map((subject) => [subject.id, subject.name]));
+  // A guardian's one notice names every one of their children these lessons reach. A piece of a run cut in pieces sees only its own lessons, and a
+  // name there could leave a child out that a later piece reaches: it names nobody.
+  const children = earlier ? undefined : await notifications.childrenToName(tx, [...new Set(recipients.flat())]);
   for (const [index, lesson] of ordered.entries()) {
     const untold = [...new Set(recipients[index] ?? [])].filter((userId) => !told.has(userId));
     if (untold.length === 0) continue;
@@ -735,6 +739,7 @@ export async function tellFamilies(
       schoolId,
       userIds: untold,
       type: 'SCHEDULE_CHANGED',
+      children,
       meta: { subjectName: nameOf.get(lesson.subjectId) ?? '', dayOfWeek: lesson.dayOfWeek, startTime: lesson.startTime, endTime: lesson.endTime },
     });
   }

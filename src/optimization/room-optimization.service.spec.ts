@@ -321,7 +321,7 @@ describe('RoomOptimizationService', () => {
   let versions: ScheduleVersionsService;
   let realtime: { notifyMasterTimetableChanged: jest.Mock };
   /** The notices: who each lesson reaches is by its classes (`reaches`), and what was told is notifyUsers' calls. */
-  let notifications: { recipientsPerLesson: jest.Mock; notifyUsers: jest.Mock };
+  let notifications: { recipientsPerLesson: jest.Mock; notifyUsers: jest.Mock; childrenToName: jest.Mock };
   let reaches: Record<string, string[]>;
   let service: RoomOptimizationService;
   /** The MasterLessons table: read by findMany, written by updateMany. */
@@ -365,12 +365,13 @@ describe('RoomOptimizationService', () => {
     );
     // The real versions service over the same mock: the apply's snapshot is
     // part of what is under test, not something to stub away.
-    versions = new ScheduleVersionsService(prisma as unknown as PrismaService, { recipientsPerLesson: jest.fn().mockResolvedValue([]), notifyUsers: jest.fn() } as never);
+    versions = new ScheduleVersionsService(prisma as unknown as PrismaService, { recipientsPerLesson: jest.fn().mockResolvedValue([]), notifyUsers: jest.fn(), childrenToName: jest.fn().mockResolvedValue(new Map()) } as never);
     realtime = { notifyMasterTimetableChanged: jest.fn() };
     reaches = { [GROUP_7A]: ['pupil-7a', 'guardian-7a'], [GROUP_7B]: ['pupil-7b'] };
     notifications = {
       recipientsPerLesson: jest.fn(async (_tx: unknown, scopes: { groupIds: string[] }[]) => scopes.map((scope) => scope.groupIds.flatMap((groupId) => reaches[groupId] ?? []))),
       notifyUsers: jest.fn().mockResolvedValue(1),
+      childrenToName: jest.fn().mockResolvedValue(new Map()),
     };
     service = new RoomOptimizationService(
       prisma as unknown as PrismaService,
@@ -2092,8 +2093,8 @@ describe('RoomOptimizationService', () => {
         expect(told()).toHaveLength(2);
         expect(told()).toEqual(
           expect.arrayContaining([
-            { schoolId: SCHOOL, type: 'SCHEDULE_CHANGED', userIds: ['pupil-7a', 'guardian-7a'], meta },
-            { schoolId: SCHOOL, type: 'SCHEDULE_CHANGED', userIds: ['pupil-7b'], meta },
+            { schoolId: SCHOOL, type: 'SCHEDULE_CHANGED', userIds: ['pupil-7a', 'guardian-7a'], meta, children: new Map() },
+            { schoolId: SCHOOL, type: 'SCHEDULE_CHANGED', userIds: ['pupil-7b'], meta, children: new Map() },
           ]),
         );
         // The roster is asked of who attends the lesson: its classes and its named pupils.

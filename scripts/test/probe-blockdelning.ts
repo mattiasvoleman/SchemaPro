@@ -67,6 +67,7 @@ async function main() {
   const realtime = { notifyMasterTimetableChanged: () => undefined };
   const people = ['00000000-0000-4000-8000-0000000000a1'];
   const notifications = {
+    childrenToName: async () => new Map(),
     recipientsForLessons: async () => people,
     recipientsPerLesson: async (_tx: unknown, scopes: readonly unknown[]) => scopes.map(() => people),
     notifyUsers: async (_tx: unknown, input: { userIds: string[] }) => input.userIds.length,

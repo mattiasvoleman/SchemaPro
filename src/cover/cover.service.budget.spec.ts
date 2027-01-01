@@ -16,7 +16,7 @@ const A = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa';
 describe('CoverService: the time of the notices', () => {
   let tx: TxMock;
   let prisma: PrismaMock;
-  let notifications: { notifyUsers: jest.Mock; recipientsForLessons: jest.Mock; outboxMark: jest.Mock; outboxTruncate: jest.Mock };
+  let notifications: { notifyUsers: jest.Mock; recipientsForLessons: jest.Mock; outboxMark: jest.Mock; outboxTruncate: jest.Mock; childrenToName: jest.Mock };
   let cover: CoverService;
   let pause: jest.SpyInstance;
   let logger: { warn: jest.SpyInstance; error: jest.SpyInstance };
@@ -32,7 +32,7 @@ describe('CoverService: the time of the notices', () => {
     tx = createTxMock();
     prisma = createPrismaMock(tx);
     const realtime = { notifyLessonChanged: jest.fn(), notifyLessonsChanged: jest.fn().mockResolvedValue(undefined), notifyCoverBoardChanged: jest.fn() };
-    notifications = { notifyUsers: jest.fn().mockResolvedValue(1), recipientsForLessons: jest.fn().mockResolvedValue(['pupil']), outboxMark: jest.fn().mockReturnValue(0), outboxTruncate: jest.fn() };
+    notifications = { notifyUsers: jest.fn().mockResolvedValue(1), recipientsForLessons: jest.fn().mockResolvedValue(['pupil']), outboxMark: jest.fn().mockReturnValue(0), outboxTruncate: jest.fn(), childrenToName: jest.fn().mockResolvedValue(new Map()) };
     const calendar = new CalendarLessonsService(prisma as unknown as PrismaService, realtime as unknown as RealtimeService, notifications as unknown as NotificationsService);
     cover = new CoverService(prisma as unknown as PrismaService, realtime as unknown as RealtimeService, notifications as unknown as NotificationsService, calendar);
     tx.school.findUnique.mockResolvedValue({ timezone: 'Europe/Stockholm' });
