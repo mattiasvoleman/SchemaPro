@@ -250,8 +250,10 @@ export default function CandidatesPage() {
   // A week with lessons of odd or even weeks is counted as their average (a lesson every other week counts half), and the page says so.
   const oddOrEven = Boolean(counted && [counted.current, ...counted.candidates.map((entry) => entry.week)].some((week) => week.some((lesson) => lesson.recurrence && lesson.recurrence !== "ALL_WEEKS")));
 
-  const [idleResult, setIdleResult] = useState<IdleComparison | null>(null);
-  const onIdle = useCallback((result: IdleComparison) => setIdleResult(result), []);
+  // A result is the week it was counted for: until the effect has run for another one, the field names a week the old figures are not of.
+  const idleOfWeek = `${year?.id}|${countedMonday}`;
+  const [idleResult, setIdleResult] = useState<{ of: string; result: IdleComparison } | null>(null);
+  const onIdle = useCallback((result: IdleComparison) => setIdleResult({ of: idleOfWeek, result }), [idleOfWeek]);
   const idleFailed =
     planning.rostersFailed ||
     [constraintsQuery, groupsQuery, peopleQuery, membershipsQuery, frameTimesQuery, lunchQuery, requirementsQuery, originQuery].some(
@@ -261,8 +263,8 @@ export default function CandidatesPage() {
     ? { status: "failed" }
     : countedOutside
       ? { status: "outside" }
-      : idleResult && idleInputs && counted
-        ? { status: "ready", ...idleResult }
+      : idleResult?.of === idleOfWeek && idleInputs && counted
+        ? { status: "ready", ...idleResult.result }
         : { status: "loading" };
 
   // -------------------------------------------------------------------

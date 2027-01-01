@@ -107,14 +107,15 @@ const state = vi.hoisted(() => ({
 }));
 
 // A pass-through: the håltimmar are still computed for real, and the test can read the inputs the page handed them.
-const idleSeen = vi.hoisted(() => ({ teacherIds: undefined as readonly string[] | undefined, memberships: undefined as readonly unknown[] | undefined }));
+// `held`: the count never comes back, which is what the page draws before the effect has run.
+const idleSeen = vi.hoisted(() => ({ teacherIds: undefined as readonly string[] | undefined, memberships: undefined as readonly unknown[] | undefined, held: false, dropped: () => {} }));
 vi.mock("./idle-calculator", async (importOriginal) => {
   const original = await importOriginal<typeof import("./idle-calculator")>();
   return {
     default: (props: Parameters<typeof original.default>[0]) => {
       idleSeen.teacherIds = props.inputs.teacherIds;
       idleSeen.memberships = props.inputs.memberships;
-      return original.default(props);
+      return original.default(idleSeen.held ? { ...props, onResult: idleSeen.dropped } : props);
     },
   };
 });
@@ -352,6 +353,34 @@ describe("the comparison table", () => {
       expect(screen.getAllByRole("status").filter((status) => status.textContent === "scheduleCandidates.idleWeek.outside")).toHaveLength(1);
       expect(field).toHaveAccessibleDescription("scheduleCandidates.idleWeek.outside");
     } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("shows no figure of another week under the chosen week's number while that week is counted", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(new Date("2026-10-14T10:00:00"));
+    try {
+      state.origin = [
+        master("g-7a", "s-ma", "t-1", 1, "08:00", "09:00"),
+        master("g-7a", "s-ma", "t-1", 1, "11:00", "12:00", { startDate: "2026-08-17", endDate: "2026-12-18" }),
+        master("g-7a", "s-sv", "t-1", 1, "09:00", "11:00", { startDate: "2027-01-11", endDate: "2027-06-11" }),
+      ];
+      render(<CandidatesPage />);
+      const current = () =>
+        within(table()).getByRole("rowheader", { name: /scheduleCandidates\.row\.teachers/ }).closest("tr")!.querySelector("td")!;
+      const field = screen.getByLabelText<HTMLInputElement>("scheduleCandidates.idleWeek.label");
+      await waitFor(() => expect(current().textContent).toContain("scheduleCandidates.cell.minutes(120)"), { timeout: 10_000 });
+
+      idleSeen.held = true;
+      fireEvent.change(field, { target: { value: "2027-03-10" } });
+      expect(current().textContent).toBe("scheduleCandidates.cell.computing");
+      // And back from a day outside the year: the autumn's count is the last one there is.
+      fireEvent.change(field, { target: { value: "2027-07-01" } });
+      fireEvent.change(field, { target: { value: "2027-03-10" } });
+      expect(current().textContent).toBe("scheduleCandidates.cell.computing");
+    } finally {
+      idleSeen.held = false;
       vi.useRealTimers();
     }
   });
