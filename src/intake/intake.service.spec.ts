@@ -100,6 +100,7 @@ describe('IntakeService.read', () => {
       role: 'STUDENT',
       isActive: true,
       AND: [{ OR: [{ studentGroupId: null }, { studentGroup: { academicYearId: { notIn: [NEXT.id] } } }] }],
+      NOT: { pupilChanges: { some: { kind: 'START', doneAt: null, date: { gt: expect.any(Date) } } } },
     });
   });
 
@@ -134,8 +135,15 @@ describe('IntakeService.read', () => {
     await service.read(admin);
     const wheres = tx['user']!['count']!.mock.calls.map((call) => call[0].where);
     expect(wheres[0]).toEqual({ isActive: true, OR: [{ role: 'TEACHER' }, { role: 'SCHOOL_ADMIN', teaches: true }] });
-    expect(wheres).toContainEqual({ role: 'STUDENT', isActive: true });
-    expect(wheres).toContainEqual({ role: 'STUDENT', isActive: true, studentGroupId: null });
+    // A pupil whose first day is planned ahead has not started, and one with a planned start is not without a class.
+    expect(wheres).toContainEqual({ role: 'STUDENT', isActive: true, NOT: { pupilChanges: { some: { kind: 'START', doneAt: null, date: { gt: expect.any(Date) } } } } });
+    expect(wheres).toContainEqual({
+      role: 'STUDENT',
+      isActive: true,
+      studentGroupId: null,
+      // A start whose day has passed unmade counts as none: the pupil is without a class again.
+      pupilChanges: { none: { kind: 'START', doneAt: null, refusedAt: null, studentGroupId: { not: null }, date: { gte: expect.any(Date) } } },
+    });
   });
 
   it('reads the school\'s choice about a post with no teacher by the school it is asked for', async () => {

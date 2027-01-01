@@ -60,6 +60,7 @@ describe('FamilyScheduleService', () => {
   let staffRows: Array<{ lesson_id: string; substitute: boolean; labels: string[] | null }>;
   let staffCalls: unknown[][];
   let today: string | null;
+  let plannedRows: Array<{ kind: 'START' | 'MOVE'; day: Date; class_name: string; current_class_name: string | null }>;
   const guardian = testUser({ role: 'GUARDIAN' as never });
 
   beforeEach(() => {
@@ -68,6 +69,7 @@ describe('FamilyScheduleService', () => {
     service = new FamilyScheduleService(prisma as unknown as PrismaService);
     staffRows = [];
     staffCalls = [];
+    plannedRows = [];
     today = '2026-10-14';
     tx.user.findFirst.mockResolvedValue({ id: CHILD, firstName: 'Ella', studentGroupId: HOME });
     tx.school.findUnique.mockResolvedValue({ timezone: 'Europe/Stockholm' });
@@ -78,6 +80,7 @@ describe('FamilyScheduleService', () => {
     tx.calendarRast.findMany.mockResolvedValue([]);
     tx.$queryRaw = jest.fn((first: unknown, ...rest: unknown[]) => {
       if (Array.isArray(first)) return Promise.resolve(today === null ? [] : [{ today }]);
+      if ((first as { strings?: string[] }).strings?.[0]?.includes('family_planned_class_changes')) return Promise.resolve(plannedRows);
       staffCalls.push([first, ...rest]);
       return Promise.resolve(staffRows);
     });
@@ -269,6 +272,28 @@ describe('FamilyScheduleService', () => {
     expect(result.lessons.map((l) => l.id)).toEqual(['l-home', 'l-tg', 'l-extra', 'l-named']);
     expect(staffCalls).toHaveLength(1);
     expect(staffCalls[0][0]).toMatchObject({ values: [['l-home', 'l-tg', 'l-extra', 'l-named']] });
+  });
+
+  describe('a planned change of class', () => {
+    const move = { kind: 'MOVE' as const, day: day('2026-11-02'), class_name: '7B', current_class_name: '7A' };
+
+    it('is said to the family, the class and its first day, and is no key where there is none', async () => {
+      expect(await run()).not.toHaveProperty('classChange');
+      plannedRows = [move];
+      await expect(run()).resolves.toMatchObject({ classChange: { kind: 'MOVE', date: '2026-11-02', className: '7B', currentClassName: '7A' } });
+    });
+
+    it('says nothing of a day that has come, which is the job’s', async () => {
+      plannedRows = [{ ...move, day: day('2026-10-14') }];
+      expect(await run()).not.toHaveProperty('classChange');
+    });
+
+    it('is not asked for by an administrator, who has the person’s row', async () => {
+      plannedRows = [move];
+      const result = await service.week({ studentId: CHILD }, testUser());
+      expect(result).not.toHaveProperty('classChange');
+      expect(tx.$queryRaw.mock.calls.filter((call) => JSON.stringify(call[0]).includes('family_planned_class_changes'))).toHaveLength(0);
+    });
   });
 
   describe('a pupil asks about their own week', () => {

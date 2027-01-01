@@ -2093,3 +2093,61 @@ describe('StudentGroupsService.setMember — ordning, försvunnen grupp och avsl
     expect(tx.studentGroupMember.deleteMany).not.toHaveBeenCalled();
   });
 });
+
+// E3b: a pupil whose start is planned is in no teaching group of the active läsår before the day.
+describe('StudentGroupsService — a pupil who has not started', () => {
+  const GROUP = 'c0000000-0000-4000-8000-000000000004';
+  const PUPIL = 'd0000000-0000-4000-8000-000000000001';
+  const OTHER = 'd0000000-0000-4000-8000-000000000002';
+  const REFUSED = { status: 409, response: { code: 'GROUP_PUPIL_NOT_STARTED', params: { count: 1, date: '2027-02-01' } } };
+
+  function world({ active = true, members = [] as string[] } = {}) {
+    const tx: TxMock = createTxMock();
+    const service = new StudentGroupsService(createPrismaMock(tx) as unknown as PrismaService);
+    tx.studentGroup.findUnique.mockResolvedValue({ id: GROUP, halfOfId: null, halfOf: null });
+    tx.studentGroup.findFirst.mockResolvedValue(active ? { id: GROUP } : null);
+    tx.user.findMany.mockImplementation(async ({ where }: { where: { id: { in: string[] } } }) => where.id.in.map((id) => ({ id })));
+    tx.pupilChange.findMany.mockImplementation(async ({ where }: { where: { studentId: { in: string[] } } }) =>
+      where.studentId.in.includes(PUPIL) ? [{ studentId: PUPIL, date: new Date('2027-02-01T00:00:00Z') }] : [],
+    );
+    tx.studentGroupMember.findMany.mockResolvedValue(members.map((studentId) => ({ studentId })));
+    const written = () => [...tx.studentGroupMember.createMany.mock.calls, ...tx.studentGroupMember.deleteMany.mock.calls].length;
+    return { tx, service, written };
+  }
+
+  it('is put in none, by the single write or the whole list, and the answer says the day', async () => {
+    const one = world();
+    await expect(one.service.setMember(GROUP, PUPIL, true, testUser())).rejects.toMatchObject(REFUSED);
+    await expect(one.service.setMembers(GROUP, { studentIds: [OTHER, PUPIL] }, testUser())).rejects.toMatchObject(REFUSED);
+    expect(one.written()).toBe(0);
+    expect(one.tx.pupilChange.findMany).toHaveBeenLastCalledWith({
+      where: { schoolId: testUser().schoolId, studentId: { in: [OTHER, PUPIL] }, kind: 'START', doneAt: null, refusedAt: null, studentGroupId: { not: null } },
+      select: { studentId: true, date: true },
+      orderBy: { date: 'asc' },
+    });
+    expect(one.tx.studentGroup.findFirst).toHaveBeenLastCalledWith({ where: { id: GROUP, academicYear: { isActive: true } }, select: { id: true } });
+  });
+
+  // The plan of a start takes the pupil's row FOR NO KEY UPDATE (pupil-changes.service), which FOR SHARE waits for.
+  it('holds the pupils’ rows before it asks about their plans', async () => {
+    const one = world();
+    await one.service.setMembers(GROUP, { studentIds: [OTHER] }, testUser());
+    const [held] = one.tx.$queryRaw.mock.calls[0]! as [readonly string[]];
+    expect(held.join('?')).toMatch(/FROM "Users" .* FOR SHARE/);
+    expect(one.tx.$queryRaw.mock.invocationCallOrder[0]!).toBeLessThan(one.tx.pupilChange.findMany.mock.invocationCallOrder[0]!);
+  });
+
+  it('is put in a group of another läsår', async () => {
+    const one = world({ active: false });
+    await expect(one.service.setMember(GROUP, PUPIL, true, testUser())).resolves.toEqual({ member: true });
+    await expect(one.service.setMembers(GROUP, { studentIds: [PUPIL] }, testUser())).resolves.toEqual({ count: 1 });
+  });
+
+  it('is left in a group the register has put them in, and is taken out of it as anybody is', async () => {
+    const one = world({ members: [PUPIL] });
+    await expect(one.service.setMembers(GROUP, { studentIds: [PUPIL, OTHER] }, testUser())).resolves.toEqual({ count: 2 });
+    const out = world();
+    await expect(out.service.setMember(GROUP, PUPIL, false, testUser())).resolves.toEqual({ member: false });
+    expect(out.tx.pupilChange.findMany).not.toHaveBeenCalled();
+  });
+});

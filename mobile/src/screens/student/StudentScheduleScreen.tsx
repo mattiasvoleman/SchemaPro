@@ -34,7 +34,7 @@ export function StudentScheduleScreen({ comingAsked }: { readonly comingAsked?: 
     </View>
   ) : undefined;
   return (
-    <FamilyWeek studentId={authState.teacherId} title={t('studentSchedule.title')} subtitle={t('childSchedule.body')} selector={ownForms} comingAsked={comingAsked} />
+    <FamilyWeek studentId={authState.teacherId} own title={t('studentSchedule.title')} subtitle={t('childSchedule.body')} selector={ownForms} comingAsked={comingAsked} />
   );
 }
 

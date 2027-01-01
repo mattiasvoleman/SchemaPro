@@ -1091,6 +1091,34 @@ describe('ImportService', () => {
       });
     });
 
+    // E3b: a pupil whose start is planned is in no teaching group of the active läsår before the day.
+    it.each([
+      ['refuses the row of a pupil who has not started, naming the day', { id: YEAR_ID }, 0],
+      ['adds them to a group of another läsår', null, 1],
+    ])('%s', async (_name, activeYear, created) => {
+      tx.user.findMany.mockResolvedValue([{ id: STUDENT_ID, email: 'alma@example.com', studentGroupId: null }]);
+      tx.pupilChange.findMany.mockResolvedValue([{ studentId: STUDENT_ID, date: new Date('2027-02-01T00:00:00Z') }]);
+      tx.academicYear.findFirst.mockResolvedValue(activeYear);
+
+      const report = await service.importMemberships(
+        { academicYearId: YEAR_ID, rows: [{ groupName: 'Ma71', email: 'alma@example.com' }] },
+        testUser(),
+      );
+
+      expect(report.created).toBe(created);
+      expect(report.errors).toEqual(
+        created === 0
+          ? [{ row: 1, message: 'Eleven med e-postadressen "alma@example.com" börjar den 2027-02-01 och läggs i undervisningsgrupper från den dagen.' }]
+          : [],
+      );
+      expect(tx.studentGroupMember.createMany).toHaveBeenCalledTimes(created);
+      expect(tx.pupilChange.findMany).toHaveBeenCalledWith({
+        where: { schoolId: testUser().schoolId, studentId: { in: [STUDENT_ID] }, kind: 'START', doneAt: null, refusedAt: null, studentGroupId: { not: null } },
+        select: { studentId: true, date: true },
+      });
+      expect(tx.academicYear.findFirst).toHaveBeenCalledWith({ where: { id: YEAR_ID, schoolId: testUser().schoolId, isActive: true }, select: { id: true } });
+    });
+
     it('creates the group as a teaching group of the posted läsår, its name trimmed', async () => {
       // A group a membership file names cuts across home classes by
       // definition; that is what the file exists to say.
