@@ -274,7 +274,9 @@ export class CoverSuggestionsService {
    * "Fördela veckan": the day's proposal for each day from today to Sunday, in
    * date order, each as though the days before had been written
    * (week-proposal.ts). A row with a question still out is left to whoever was
-   * asked and listed apart. Writes nothing but its läslogg row.
+   * asked and listed apart, and they count as busy at its time: a yes would be
+   * refused if the week had given them something else then. Writes nothing but
+   * its läslogg row.
    */
   async weekProposal(date: string, excludeUserIds: readonly string[], user: AuthenticatedUser): Promise<WeekProposal> {
     const schoolId = requireSchoolId(user);
@@ -302,7 +304,11 @@ export class CoverSuggestionsService {
         if (free.length === 0 || free.length > WEEK_PROPOSAL_CAP) return answer;
         for (const day of dates) answer.basis.push({ date: day, basis: await basisOf(tx, schoolId, day, timezone) });
 
-        const lessons = new Map((await this.readLessons(tx, free.map((item) => item.lessonId))).map((lesson) => [lesson.id, lesson]));
+        const askedIds = answer.asked.map((entry) => entry.lessonId);
+        const lessons = new Map(
+          (await this.readLessons(tx, [...free.map((item) => item.lessonId), ...askedIds])).map((lesson) => [lesson.id, lesson]),
+        );
+        const busy = busyWithQuestions(answer.asked, lessons);
         // Every lesson's attendance from one read of the year's rosters, not one per lesson.
         const spans = batchedQualificationSource(
           tx,
@@ -325,7 +331,7 @@ export class CoverSuggestionsService {
           reads.set(day, await readPersonDays(tx, { schoolId, date: day, timezone, academicYearId: year?.id ?? null, withPeriods: true, otherSchool: true }));
           const read = asWritten(reads, day, taken);
           const context = await this.rankContext(tx, user, schoolId, dayLessons, day, year, read.employments, spans);
-          const proposal = this.proposeFrom(theirs, lessons, read, { ...context, ...countedAsWritten(context, taken, day, year) }, excluded, picks);
+          const proposal = this.proposeFrom(theirs, lessons, read, { ...context, ...countedAsWritten(context, taken, day, year) }, excluded, picks, busy);
           for (const item of proposal.items) {
             const lesson = lessons.get(item.lessonId)!;
             const pair = theirs.find((row) => row.lessonId === item.lessonId && row.absenceId === item.absenceId)!;
@@ -344,11 +350,13 @@ export class CoverSuggestionsService {
 
   /**
    * The week's reviewed proposal in ONE transaction, as the day's: every day
-   * it looked at is locked, in date order, and its basis recomputed. One day
-   * moved and nothing is written (409 COVER_PROPOSAL_STALE with `date`); a row
-   * that no longer goes, alone or with an earlier day's, is named
-   * (`lessonId`, `date`). A press again whose every row is already decided is
-   * answered as done.
+   * it looked at is locked, in date order, and the basis of each day with a
+   * ticked row recomputed. One of those moved and nothing is written (409
+   * COVER_PROPOSAL_STALE with `date`); a day nothing is written on refuses
+   * nothing, and every row is tried by the rules whatever day it is. So is a
+   * row a question has gone out about since (`date`), and a row that no longer
+   * goes, alone or with an earlier day's, is named (`lessonId`, `date`). A press
+   * again whose every row is already decided is answered as done.
    */
   async applyWeek(date: string, dto: ApplyWeekDto, user: AuthenticatedUser): Promise<{ applied: number; alreadyApplied?: number } & Partial<NoticeReport>> {
     const schoolId = requireSchoolId(user);
@@ -363,9 +371,12 @@ export class CoverSuggestionsService {
       await enterGrundschemaWrite(tx, schoolId);
       for (const day of claimed) await lockCoverDay(tx, schoolId, day.date);
       const timezone = await schoolTimezone(tx, schoolId);
+      const ticked = new Set(
+        ((await tx.calendarLesson.findMany({ where: { id: { in: lessonIds } }, select: { date: true } })) ?? []).map((row) => asDay(row.date)),
+      );
       let moved: string | undefined;
       for (const day of claimed) {
-        if ((await basisOf(tx, schoolId, day.date, timezone)) !== day.basis) {
+        if (ticked.has(day.date) && (await basisOf(tx, schoolId, day.date, timezone)) !== day.basis) {
           moved = day.date;
           break;
         }
@@ -388,6 +399,10 @@ export class CoverSuggestionsService {
         const key = (item: (typeof dto.items)[number]) => `${lessons.get(item.lessonId)!.startsAt.toISOString()} ${item.lessonId} ${item.absenceId}`;
         return key(a) < key(b) ? -1 : key(a) > key(b) ? 1 : 0;
       });
+      // A question sent since the proposal: whoever was asked may yet say yes, and the write would close it without a word.
+      const questions = await openQuestions(tx, lessonIds, this.cover.now());
+      const questioned = items.find((item) => questions.has(`${item.lessonId}:${item.absenceId}`));
+      if (questioned) throw proposalStale(undefined, lessons.get(questioned.lessonId)!.date);
       const absent = new Map(
         (
           (await tx.teacherAbsence.findMany({
@@ -506,7 +521,7 @@ export class CoverSuggestionsService {
     const year = await this.yearOf(tx, [...lessons.values()][0]!.studentGroupId);
     const read = await readPersonDays(tx, { schoolId, date, timezone, academicYearId: year?.id ?? null, withPeriods: true, otherSchool: true });
     const context = await this.rankContext(tx, user, schoolId, [...lessons.values()], date, year, read.employments);
-    return this.proposeFrom(open, lessons, read, context, new Set(excludeUserIds), new Map());
+    return this.proposeFrom(open, lessons, read, context, new Set(excludeUserIds), new Map(), new Map());
   }
 
   /** The open, not yet held pairs of the dates that a proposal decides. */
@@ -525,6 +540,7 @@ export class CoverSuggestionsService {
     context: RankContext,
     excluded: ReadonlySet<string>,
     already: ReadonlyMap<string, readonly PersonLesson[]>,
+    busy: ReadonlyMap<string, readonly PersonLesson[]>,
   ): DayProposal {
     const candidates = [...read.days.keys()].filter((id) => !excluded.has(id)).sort();
     const proposalLessons: ProposalLesson[] = open.flatMap((item) => {
@@ -534,6 +550,7 @@ export class CoverSuggestionsService {
     return proposeDay(proposalLessons, {
       day: (userId) => read.days.get(userId),
       already: (userId) => already.get(userId) ?? [],
+      busy: (userId) => busy.get(userId) ?? [],
       score: (entry, userId, picked) => {
         const lesson = lessons.get(entry.lessonId)!;
         const candidate = this.candidateOf(lesson, userId, read, context, picked);
@@ -920,6 +937,17 @@ function takenBy(pair: BoardItem, lesson: LessonInfo): Taken {
     minutes: Math.round((lesson.endsAt.getTime() - lesson.startsAt.getTime()) / 60_000),
     asSubstitute: pair.absentRole === 'SUBSTITUTE',
   };
+}
+
+/** The lessons each person is asked about and has not answered, once each: what they are busy with in a week's proposal. */
+function busyWithQuestions(asked: WeekProposal['asked'], lessons: ReadonlyMap<string, LessonInfo>): Map<string, PersonLesson[]> {
+  const busy = new Map<string, Map<string, PersonLesson>>();
+  for (const entry of asked) {
+    const lesson = lessons.get(entry.lessonId);
+    if (!lesson) continue;
+    for (const userId of entry.userIds) busy.set(userId, (busy.get(userId) ?? new Map()).set(lesson.id, pickOf(targetOf(lesson))));
+  }
+  return new Map([...busy].map(([userId, theirs]) => [userId, [...theirs.values()]]));
 }
 
 /** The pairs of these lessons with a question somebody has still not answered, by `lessonId:absenceId`: who is asked. */

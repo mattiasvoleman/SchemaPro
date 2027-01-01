@@ -54,6 +54,8 @@ export interface ProposalDeps {
   day(userId: string): PersonDay | undefined;
   /** The lessons given to them on earlier days of the same proposal, which is written as one; none for a day alone. */
   already?(userId: string): readonly PersonLesson[];
+  /** Lessons they may still say yes to (a question is out to them): lessons of theirs to the hard rules, and to nothing the ranking reads. */
+  busy?(userId: string): readonly PersonLesson[];
   /**
    * The score of `userId` for `lesson`, given the lessons already given to
    * them in this proposal (`picked`): their presence and counter move.
@@ -104,9 +106,10 @@ export function proposeDay(lessons: readonly ProposalLesson[], deps: ProposalDep
   const pickedOf = (userId: string) => [...alreadyOf(userId), ...(picks.get(userId) ?? []).map(asPick)];
   /** Feasible against `picked`; never a second pair of a lesson this person already has. */
   const feasible = (lesson: ProposalLesson, userId: string, picked: readonly PersonLesson[]) => {
-    if (picked.some((pick) => pick.id === lesson.target.id)) return false;
+    const theirs = [...picked, ...(deps.busy?.(userId) ?? [])];
+    if (theirs.some((pick) => pick.id === lesson.target.id)) return false;
     const day = deps.day(userId);
-    return day !== undefined && isFeasible(day, lesson.target, picked);
+    return day !== undefined && isFeasible(day, lesson.target, theirs);
   };
 
   // The day as it is: with the days before it, as it would be had they been written.

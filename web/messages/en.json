@@ -9399,6 +9399,8 @@
       "itemsLabel": "Proposed substitutes, {day}",
       "askedTitle": "Asked ({count})",
       "asked": "the question is out to {names}",
+      "askedNote": "Whoever is asked counts as busy at that time and is not proposed for anything else then.",
+      "staleUnticked": "A row earlier in the week that is unticked may be the reason. Include it, or untick the refused row too.",
       "writing": "Writing the substitutes and their notices. A whole week can take half a minute.",
       "staleDay": "Something changed on {day} after the proposal was made, so no substitute was put in. The week is being computed again.",
       "staleRow": "{lesson} on {day} no longer goes with the rest, so no substitute was put in. The week is being computed again.",

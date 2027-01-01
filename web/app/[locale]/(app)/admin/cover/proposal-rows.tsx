@@ -1,6 +1,5 @@
 "use client";
 
-import type { Dispatch, SetStateAction } from "react";
 import { useTranslations } from "next-intl";
 import { UserMinus } from "lucide-react";
 import type { MessageLookup } from "@/lib/engine-message";
@@ -22,7 +21,7 @@ export function ProposalItems({
   items,
   label,
   unticked,
-  onUnticked,
+  onTick,
   onExclude,
   excludeDisabled,
   lessonText,
@@ -32,7 +31,7 @@ export function ProposalItems({
   items: DayProposal["items"];
   label: string;
   unticked: ReadonlySet<string>;
-  onUnticked: Dispatch<SetStateAction<Set<string>>>;
+  onTick: (item: DayProposal["items"][number], ticked: boolean) => void;
   onExclude: (userId: string) => void;
   excludeDisabled: boolean;
 }) {
@@ -50,14 +49,7 @@ export function ProposalItems({
               className="mt-1"
               aria-label={t("keep", { lesson: lessonText(item.lessonId) })}
               checked={!unticked.has(key)}
-              onChange={(event) =>
-                onUnticked((current) => {
-                  const next = new Set(current);
-                  if (event.target.checked) next.delete(key);
-                  else next.add(key);
-                  return next;
-                })
-              }
+              onChange={(event) => onTick(item, event.target.checked)}
             />
             <div className="flex-1">
               <p className="font-medium">{lessonText(item.lessonId)}</p>
