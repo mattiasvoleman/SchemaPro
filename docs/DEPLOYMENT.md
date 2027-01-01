@@ -10295,7 +10295,7 @@ Migration `20270427090000_eleven_laser_sin_narvaro_genom_en_funktion`.
 
 ### 77.1 The rule
 
-`app.pupil_own_attendance()` answers a signed-in, active pupil their own latest 200 marks, the latest saved first, each with the lesson's day, start, end and subject, also for a class or a teaching group they have left, and nothing else of the mark. It takes no argument and is the API role's to execute. `GET /api/v1/attendance/mine` reads it, and its answer has the shape of the section on the pupil's own pages. The pupil's arm on `AttendanceRecords` (`attendance_student_select`) is the API role's: no arm reads the table for PostgREST's role.
+`app.pupil_own_attendance()` answers a signed-in, active pupil their own latest 200 marks, the latest saved first, each with the lesson's day, start, end and subject, also for a class or a teaching group they have left, and nothing else of the mark. It takes no argument and is the API role's to execute. `GET /api/v1/attendance/mine` reads it, and its answer has the shape of the section on the pupil's own pages. No arm reads the table for PostgREST's role, and since `20270429090000_elevens_radarm_pa_narvaron_tas_bort` none reads it for a pupil in any role: the arm `attendance_student_select`, which no code read any longer, is dropped.
 
 ### 77.2 Order
 
@@ -10303,9 +10303,18 @@ Apply the migration before merging, and only once the release of *The pupil's ow
 
 The migration waits at most 30 s for `AttendanceRecords` without queueing for it; teachers write there, and an autovacuum can hold it past that, so run it in a quiet moment. It is one transaction: if it gives up nothing is changed (`prisma migrate resolve --rolled-back 20270427090000_eleven_laser_sin_narvaro_genom_en_funktion`, then deploy again).
 
+`20270429090000_elevens_radarm_pa_narvaron_tas_bort` drops the arm. Apply it once the API that reads the function has been live for a day, before or after merging: no code reads through the arm. It waits for the table in the same way, and gives up in the same way.
+
 ### 77.3 Rollback
 
-The migration stays. Revert the code of the merge (`student-attendance.service.ts`, its spec and e2e spec, and `probe-elevens-narvaro.ts`), not the migration or the sections of `rls-policies.sql`: the API reads the table through the pupil's arm again, which the API's role has, and the function stays unused. No SQL is needed. If the pupil's pages are reverted to reading the database directly as well, the arm must go back to PostgREST's role in a new migration (`ALTER POLICY "attendance_student_select" ON "AttendanceRecords" TO "authenticated";`).
+The migrations stay. The code before the function (`student-attendance.service.ts`, its spec and e2e spec, and `probe-elevens-narvaro.ts`) reads the table through the pupil's arm. Since `20270429090000` the arm is gone, so a revert to that code needs it back first, in a new migration:
+
+```sql
+CREATE POLICY "attendance_student_select" ON "AttendanceRecords" FOR SELECT TO "app_authenticated"
+  USING ("studentId" = (select app.current_user_id()));
+```
+
+Without it every pupil's attendance page is empty. Sections 126, 127 and 690 of `rls-policies.sql` hold that the arm is gone and go back with it. If the pupil's pages are reverted to reading the database directly as well, the arm is created `TO "authenticated"` instead.
 
 ### 77.4 Tests
 
