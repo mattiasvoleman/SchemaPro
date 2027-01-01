@@ -80,6 +80,18 @@ const CASES: Array<[string, NotificationRow, string, string]> = [
     'You are covering: Matematik (Tue 13 Oct 08:00), 7A, B204.',
   ],
   [
+    'LESSON_SUBSTITUTE a week’s lessons for the class',
+    row('LESSON_SUBSTITUTE', { subjectName: 'Matematik', startsAt: at, lessonCount: 5, week: 42, lessons: [{}, {}] }),
+    '5 lektioner har vikarie vecka 42, den första tis 13 okt 08:00.',
+    '5 lessons have a substitute teacher in week 42, the first on Tue 13 Oct 08:00.',
+  ],
+  [
+    'LESSON_SUBSTITUTE a week’s cover lessons',
+    row('LESSON_SUBSTITUTE', { subjectName: 'Matematik', startsAt: at, groupName: '7A', roomName: 'B204', cover: true, lessonCount: 5, week: 42, lessons: [{}, {}] }),
+    'Du har 5 nya vikariepass vecka 42, det första tis 13 okt 08:00.',
+    'You have 5 new cover lessons in week 42, the first on Tue 13 Oct 08:00.',
+  ],
+  [
     'LESSON_COVER_WITHDRAWN',
     row('LESSON_COVER_WITHDRAWN', { subjectName: 'Matematik', startsAt: at, groupName: '7A', roomName: 'B204' }),
     'Vikariepasset är avbokat: Matematik (tis 13 okt 08:00), 7A, B204. Du behöver inte komma.',

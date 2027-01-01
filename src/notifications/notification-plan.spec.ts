@@ -73,3 +73,27 @@ describe('planNotice, a type that is pushed or mailed', () => {
     expect(pushed(plan)).toEqual(['token-app']);
   });
 });
+
+describe('planNotice, a week’s vikarie lessons told as one (G5c)', () => {
+  const substitutes = (metas: Record<string, unknown>[]): QueuedNotice =>
+    ({
+      schoolId: 'school',
+      entries: metas.map((meta) => ({ type: 'LESSON_SUBSTITUTE', meta, n: 1 })),
+      recipientIds: metas.map(() => 'app'),
+      notificationIds: metas.map((_, i) => `notice-${i}`),
+    }) as unknown as QueuedNotice;
+  const week = (cover: boolean) => ({ startsAt: '2027-01-11T07:00:00.000Z', lessonCount: 5, week: 2, lessons: [{}, {}], ...(cover ? { cover: true } : {}) });
+  const one = (cover: boolean) => ({ startsAt: '2027-01-18T07:00:00.000Z', ...(cover ? { cover: true } : {}) });
+  const bodies = async (metas: Record<string, unknown>[]) =>
+    (await planNotice(substitutes(metas), channels(), sources(['app']))).push.flat().map((push) => push.b);
+
+  it('says how many lessons one week’s notice holds', async () => {
+    expect(await bodies([week(false)])).toEqual(['5 lektioner har vikarie.']);
+    expect(await bodies([week(true)])).toEqual(['Du har 5 nya vikariepass.']);
+  });
+
+  it('adds up with the lessons told one at a time, in one push of each kind', async () => {
+    expect(await bodies([week(false), one(false)])).toEqual(['6 lektioner har vikarie.']);
+    expect((await bodies([week(true), one(true), one(false)])).sort()).toEqual([expect.any(String), 'Du har 6 nya vikariepass.'].sort());
+  });
+});
