@@ -33,9 +33,10 @@ const WRAPS = "h-auto min-h-8 max-w-full whitespace-normal py-1";
 /** The gateway no longer gives this reader the list (the link or the child is gone): unlike a fetch that failed, what was read before is taken down. */
 const isRefusal = (error: unknown) => error instanceof ApiError && (error.status === 403 || error.status === 404);
 
+/** `name` is what the page calls the child (nameAmong), so that two with one first name are told apart here too. */
 export interface ComingChild {
   id: string;
-  firstName: string;
+  name: string;
 }
 
 export function FamilyComingCard({ childList, ofAgeNames = [] }: { childList: ComingChild[]; ofAgeNames?: string[] }) {
@@ -66,7 +67,7 @@ export function FamilyComingCard({ childList, ofAgeNames = [] }: { childList: Co
 
   if (!selected && ofAgeNames.length === 0) return null;
 
-  const notShown = shown?.ofAge ? [...ofAgeNames, selected!.firstName] : ofAgeNames;
+  const notShown = shown?.ofAge ? [...ofAgeNames, selected!.name] : ofAgeNames;
   const items = shown && !shown.ofAge ? shown.items : [];
   const open = all ? items : items.slice(0, OPEN);
   const hidden = items.length - open.length;
@@ -85,7 +86,7 @@ export function FamilyComingCard({ childList, ofAgeNames = [] }: { childList: Co
       id="family-coming"
       className="hyphens-auto [overflow-wrap:anywhere]"
       // With a second child, at home or of age, the list says whose it is: the week above may show another one.
-      title={selected && childList.length + ofAgeNames.length > 1 ? t("family.titleFor", { name: selected.firstName }) : t("title")}
+      title={selected && childList.length + ofAgeNames.length > 1 ? t("family.titleFor", { name: selected.name }) : t("title")}
       description={t("family.description")}
     >
       {childList.length > 1 ? (
@@ -107,7 +108,7 @@ export function FamilyComingCard({ childList, ofAgeNames = [] }: { childList: Co
                 setAll(false);
               }}
             >
-              {child.firstName}
+              {child.name}
             </Button>
           ))}
         </div>

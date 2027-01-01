@@ -40,6 +40,7 @@ import { DateButton } from '../../components/DateButton';
 import { Column } from '../../layout/Column';
 import { READABLE_MAX, TWO_COLUMN_MAX, sideBySide } from '../../layout/responsive';
 import type { ChildRow, LeaveContactMode, LeavePolicy, LeaveRequestRow, LeaveRequestStatus } from '../../types';
+import { nameAmong, wholeNameAmong } from '../../utils/childName';
 
 /** One meaning per colour, as the web's LEAVE_STATUS_VARIANT: an undecided request needs action. */
 const STATUS_TONE: Record<LeaveRequestStatus, Tone> = {
@@ -152,13 +153,13 @@ export function LeaveRequestsScreen(): React.JSX.Element {
   const childName = useCallback(
     (id: string): string => {
       const child = children.find((entry) => entry.id === id);
-      return child ? `${child.firstName} ${child.lastName}` : t('common.noValue');
+      return child ? wholeNameAmong(child, children) : t('common.noValue');
     },
     [children, t],
   );
 
   const leaveChildren = useMemo(() => children.filter((child) => !child.ofAge), [children]);
-  const ofAgeNames = children.filter((child) => child.ofAge).map((child) => child.firstName);
+  const ofAgeNames = children.filter((child) => child.ofAge).map((child) => nameAmong(child, children));
 
   // The child's today is its school's (schoolToday), not the phone's.
   const today = schoolDate(children.find((entry) => entry.id === selectedChild)?.schoolToday);
@@ -327,7 +328,7 @@ export function LeaveRequestsScreen(): React.JSX.Element {
                   <Text
                     style={[styles.chipText, selectedChild === child.id && styles.chipTextActive]}
                   >
-                    {`${child.firstName} ${child.lastName}`}
+                    {nameAmong(child, children)}
                   </Text>
                 </TouchableOpacity>
               ))}

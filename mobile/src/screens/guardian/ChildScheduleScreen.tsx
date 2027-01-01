@@ -14,6 +14,7 @@ import { useAuth } from '../../context/AuthContext';
 import { useI18n } from '../../context/LocaleContext';
 import { childListState, fetchChildren, scheduleChildren } from '../../services/children';
 import type { ChildRow } from '../../types';
+import { nameAmong } from '../../utils/childName';
 import { FamilyWeek } from '../family/FamilyWeek';
 
 /**
@@ -92,12 +93,12 @@ export function ChildScheduleScreen({ comingAsked }: { readonly comingAsked?: nu
   return (
     <FamilyWeek
       studentId={selected.id}
-      title={t('childSchedule.title', { name: selected.firstName })}
+      title={t('childSchedule.title', { name: nameAmong(selected, children) })}
       subtitle={t('childSchedule.body')}
       reload={loadChildren}
       comingAsked={comingAsked}
-      listName={children.length > 1 ? selected.firstName : undefined}
-      ofAgeName={selected.ofAge ? selected.firstName : undefined}
+      listName={children.length > 1 ? nameAmong(selected, children) : undefined}
+      ofAgeName={selected.ofAge ? nameAmong(selected, children) : undefined}
       selector={
         children.length > 1 ? (
           <View style={styles.chipRow}>
@@ -110,7 +111,7 @@ export function ChildScheduleScreen({ comingAsked }: { readonly comingAsked?: nu
                 style={[styles.chip, child.id === selected.id && styles.chipActive]}
               >
                 <Text style={[styles.chipText, child.id === selected.id && styles.chipTextActive]}>
-                  {child.firstName}
+                  {nameAmong(child, children)}
                 </Text>
               </TouchableOpacity>
             ))}
