@@ -2,6 +2,7 @@ import { render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import type { ReactNode } from "react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import { ApiError } from "@/lib/api";
 import type { IntakeArea, IntakeGap, IntakeView } from "@/lib/intake";
 import IntakePage from "./page";
 
@@ -13,7 +14,7 @@ import IntakePage from "./page";
 const state = vi.hoisted(() => ({
   query: { data: undefined as unknown, isLoading: false, isError: false, refetch: vi.fn() },
   /** The following year's read, by its id. */
-  other: undefined as undefined | { data: unknown; isLoading: boolean; isError: boolean; refetch: () => void },
+  other: undefined as undefined | { data: unknown; isLoading: boolean; isError: boolean; error?: unknown; refetch: () => void },
 }));
 
 vi.mock("@/lib/intake-queries", () => ({ useIntake: (id?: string) => (id && state.other ? state.other : state.query) }));
@@ -104,6 +105,15 @@ describe("the following school year", () => {
     expect(screen.getByText("intake.loadFailed")).toBeInTheDocument();
     await user.click(screen.getByRole("button", { name: "2026/27" }));
     expect(screen.getByText("intake.intro")).toBeInTheDocument();
+  });
+
+  it("says why the other year cannot be counted, when the gateway says why", async () => {
+    state.query = { ...state.query, data: { ...view([]), choices } };
+    const refused = new ApiError(409, "x", "ROLLOVER_NOT_ACTIVATED", { year: "2027/28", predecessor: "2026/27" });
+    state.other = { data: undefined, isLoading: false, isError: true, error: refused, refetch: vi.fn() };
+    render(<IntakePage />);
+    await userEvent.setup().click(screen.getByRole("button", { name: "2027/28" }));
+    expect(screen.getByText("years.errors.ROLLOVER_NOT_ACTIVATED(2027/28|2026/27)")).toBeInTheDocument();
   });
 });
 

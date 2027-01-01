@@ -11,6 +11,7 @@ import { PageHeader } from "@/components/layout/page-header";
 import { Badge, type BadgeProps } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { LoadError } from "@/components/ui/load-error";
+import { ApiError } from "@/lib/api";
 import { Notice } from "@/components/ui/notice";
 import { SectionCard } from "@/components/ui/section-card";
 import { Skeleton } from "@/components/ui/skeleton";
@@ -48,6 +49,9 @@ export default function IntakePage() {
   // A read that fails over figures already in hand leaves them standing (the query keeps its data), and "Inget som sidan räknar stoppar
   // Generera" must not be said over a school as it was a minute ago without saying so: the figures stay, and the page says they may be old.
   const refetchFailed = intake.isError && view !== undefined;
+  // A year whose class lists cannot be counted yet (the year before it is not activated) is refused: the reason is said.
+  const tYearErrors = useTranslations("years.errors");
+  const notActivated = intake.error instanceof ApiError && intake.error.code === "ROLLOVER_NOT_ACTIVATED" ? intake.error.params : undefined;
 
   return (
     <Page width="wide">
@@ -74,7 +78,7 @@ export default function IntakePage() {
       ) : view === undefined ? (
         <LoadError
           title={t("loadFailed")}
-          hint={t("loadFailedHint")}
+          hint={notActivated ? tYearErrors("ROLLOVER_NOT_ACTIVATED", notActivated) : t("loadFailedHint")}
           headingLevel={2}
           action={
             <Button variant="outline" size="sm" onClick={() => void intake.refetch()}>
