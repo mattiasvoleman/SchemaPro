@@ -3,10 +3,10 @@ import type { MessageKey } from '../i18n';
 import type { AbsenceReportRow, AbsenceReportType } from '../types';
 
 /**
- * A guardian's absence reports (frånvaroanmälan), through the gateway.
+ * A guardian's and a pupil of age's absence reports (frånvaroanmälan), through the gateway.
  *
  * GET /api/v1/absence-reports answers the reports row security shows the
- * caller, a guardian's own children's, and records the read in the read log
+ * caller, a guardian's own children's or a pupil's own, and records the read in the read log
  * (Läslogg). It orders them by date, newest first (then by when they were
  * made), and answers at most 200; the home screen shows the first 30 in that
  * order, as it did when it asked Supabase itself. reportedById decides
@@ -24,7 +24,8 @@ import type { AbsenceReportRow, AbsenceReportType } from '../types';
 const REPORTS_SHOWN = 30;
 
 export async function fetchAbsenceReports(): Promise<AbsenceReportRow[]> {
-  const rows = await apiRequest<AbsenceReportRow[]>('/api/v1/absence-reports');
+  // Health data: the phone's HTTP cache is not to keep the answer past a sign-out.
+  const rows = await apiRequest<AbsenceReportRow[]>('/api/v1/absence-reports', { noStore: true });
   return rows.slice(0, REPORTS_SHOWN);
 }
 
@@ -71,6 +72,8 @@ export function reportErrorKey(error: unknown): MessageKey {
   if (code === 'ABSENCE_REPORT_TOO_LONG') return 'guardian.tooLong';
   if (code === 'ABSENCE_REPORT_NO_SCHOOL_DAY') return 'guardian.noSchoolDay';
   if (code === 'ABSENCE_ALREADY_REPORTED') return 'guardian.alreadyAll';
+  // A pupil's report alone: the school no longer has them as of age.
+  if (code === 'FAMILY_PUPIL_NOT_OF_AGE') return 'studentAbsence.notOfAge';
   return 'guardian.reportFailed';
 }
 

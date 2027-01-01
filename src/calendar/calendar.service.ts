@@ -28,7 +28,7 @@ import {
   toDateString,
   type PublishDaysContext,
 } from './publish-days';
-import { rastsForSpan } from './rasts-for-span';
+import { publishedRastsFor } from './rasts-for-span';
 import { writeLessons, writeLunches, writeRasts, type LessonInsert, type LunchUpsert, type RastInsert } from './materialise-writes';
 import { asModelError } from './materialise-refusals';
 import { createBreather } from '../common/breather';
@@ -106,6 +106,13 @@ export interface MaterialiseOptions {
   sittings?: MaterialiseSitting[];
   /** Write no lesson starting at or before this instant (DRAFT never writes the past). */
   notBefore?: Date;
+  /**
+   * Count and write nothing (G2: the board's "Inte i kalendern"). The same walk
+   * answers, so the figure is the one a publication of the window would give.
+   * Meals and rasts are neither read nor cleared: neither decides whether a
+   * lesson is written.
+   */
+  countOnly?: boolean;
 }
 
 /**
@@ -394,7 +401,7 @@ export class CalendarService {
     // The rasts add a third reason to want it, and an unconditional one: a
     // rast is declared for a SPAN OF YEARS and published to a CLASS, so the
     // walk below cannot start without knowing which year each class is in.
-    const rasts = await tx.rast.findMany({
+    const rasts = options.countOnly ? [] : await tx.rast.findMany({
       where: { school: { academicYears: { some: { id: dto.academicYearId } } } },
       select: {
         name: true,
@@ -404,6 +411,8 @@ export class CalendarService {
         startTime: true,
         endTime: true,
       },
+      // Of two rasts with the same start and end the first is published: the web board's order, so the name does not turn with the heap.
+      orderBy: [{ minGradeLevel: 'asc' }, { id: 'asc' }],
     });
 
     const gradeOfGroup = new Map<string, number | null>();
@@ -476,7 +485,7 @@ export class CalendarService {
      * "Lunch". Both are read straight from the browser through PostgREST
      * with no server DTO to filter at.
      */
-    const sittings: MaterialiseSitting[] = options.sittings ?? await tx.lunchSitting.findMany({
+    const sittings: MaterialiseSitting[] = options.countOnly ? [] : options.sittings ?? await tx.lunchSitting.findMany({
       where: { academicYearId: dto.academicYearId },
       select: {
         studentGroupId: true,
@@ -515,7 +524,7 @@ export class CalendarService {
      * Scoped to this publish's own window and this year's classes, so a
      * republish of one week does not touch another.
      */
-    {
+    if (!options.countOnly) {
       await tx.calendarRast.deleteMany({
         where: {
           studentGroup: { is: { academicYearId: dto.academicYearId } },
@@ -578,7 +587,7 @@ export class CalendarService {
        * The rasts, in the same walk and through the same lov question.
        *
        * Resolved per class rather than per span because that is what a
-       * pupil reads, and resolved through rastsForSpan so the every-day and
+       * pupil reads, and resolved through rastsForSpan (publishedRastsFor) so the every-day and
        * weekday rows compose by the ONE rule the engine also applies — a
        * second reading of "which rasts does this stage have on a Friday"
        * would be the third copy, and the one that drifts.
@@ -595,7 +604,7 @@ export class CalendarService {
         }
         // Rasts are school-wide and NIOARIG (grade-numbering.ts): the class's
         // årskurs is read so.
-        for (const rast of rastsForSpan(rasts, toNioarig(grade, year.gradeNumbering ?? 'NIOARIG')!, weekday)) {
+        for (const rast of publishedRastsFor(rasts, toNioarig(grade, year.gradeNumbering ?? 'NIOARIG')!, weekday)) {
           const startsAt = instantOf(date, timeToString(rast.startTime));
           const endsAt = instantOf(date, timeToString(rast.endTime));
           rastRows.push({ studentGroupId, name: rast.name, date, startsAt, endsAt });
@@ -703,6 +712,8 @@ export class CalendarService {
         else cancelled++;
       }
     }
+
+    if (options.countOnly) return { created, cancelled, skipped, fromDate, toDate };
 
     // The rows, then the meals and the rasts, each as set statements.
     try {

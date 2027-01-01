@@ -6,15 +6,17 @@
 -- skrev den. Tas den personen bort töms "reportedById" respektive "requestedById" och raden står kvar, som
 -- "decidedById" redan gör. Tomt betyder bara en sak: personen är borttagen.
 --
---   * Ingen skriver en rad med tomt fält, och ingen tömmer det själv. Databasen svarar 23502, som kolumnen gjorde.
---   * Den som ansökte byts fortfarande inte ut (LV409). Enda undantaget är tömningen inifrån borttagningen.
+--   * Ingen skriver en rad med tomt fält (23502), och ingen tömmer en anmälans fält för hand (23502).
+--   * Den som ansökte byts inte ut, och en ansöknings fält töms inte för hand (LV409). Enda undantaget är tömningen
+--     inifrån borttagningen.
 --   * Ett villkor som jämför den tomma kolumnen med en inloggad person svarar nej, aldrig ja.
 --
 -- ## Bredvid API:t som kör
 --
--- API:t före denna migrering läser båda kolumnerna som obligatoriska. Därför ska koden som tål tomt vara utlagd
--- FÖRE filen körs (PR E0a). Filen ändrar två nycklar: att ta bort en nyckel kräver ACCESS EXCLUSIVE på både barnet
--- och "Users" (mätt i 20270115090000), så de tre tabellerna tas tillsammans, NOWAIT, i en slinga: ett nekat lås
+-- API:t som kör när filen körs ska läsa båda kolumnerna som valfria (reportedById String?, requestedById String?):
+-- för ett API som kräver dem faller hela listan så snart en rad har ett tomt fält. Filen ändrar två nycklar: att ta
+-- bort en nyckel kräver ACCESS EXCLUSIVE på både barnet och "Users" (mätt i 20270115090000), så de tre tabellerna tas
+-- tillsammans, NOWAIT, i en slinga: ett nekat lås
 -- lämnar tillbaka allt och försöker igen efter 50 ms. Ingenting läses igenom under låsen (nycklarna är NOT VALID;
 -- 20270430090100 validerar). Efter 30 s stoppar filen utan att ha ändrat något och kan köras om
 -- (prisma migrate resolve --rolled-back 20270430090000_anmalan_star_kvar_nar_anmalaren_tas_bort, sedan deploy).
@@ -63,7 +65,7 @@ ALTER TABLE "LeaveRequests" ADD CONSTRAINT "LeaveRequests_requestedById_schoolId
 -- ---------------------------------------------------------------------------
 -- 3. Tomt uppstår bara genom en borttagning.
 --
--- AFTER INSERT, inte BEFORE: radsäkerheten (WITH CHECK) svarar då först, som den gjorde före NOT NULL-villkoret.
+-- AFTER INSERT, inte BEFORE: radsäkerheten (WITH CHECK) svarar då först.
 -- BEFORE UPDATE: nyckelns tömning körs inifrån borttagningens utlösare (pg_trigger_depth() > 1); en AFTER-utlösare
 -- köas till den yttre satsen och kan inte skilja dem åt.
 -- ---------------------------------------------------------------------------

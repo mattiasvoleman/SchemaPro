@@ -49,7 +49,8 @@ jest.mock('../context/AuthContext', () => {
   const states: Record<string, unknown> = {};
   const value = (role: string) =>
     (states[role] ??= {
-      authState: { isAuthenticated: true, teacherId: 'u1', role, teaches: false },
+      // The pupil is of age: the schedule draws the way to their absence report, and the report draws its form.
+      authState: { isAuthenticated: true, teacherId: 'u1', role, teaches: false, ofAge: role === 'STUDENT' },
       isLoading: false,
       error: null,
       login: jest.fn(),
@@ -321,6 +322,7 @@ import { ScheduleScreen } from './schedule/ScheduleScreen';
 import { NotificationsScreen } from './notifications/NotificationsScreen';
 import { SettingsScreen } from './settings/SettingsScreen';
 import { StudentScheduleScreen } from './student/StudentScheduleScreen';
+import { StudentAbsenceScreen } from './student/StudentAbsenceScreen';
 import { GuardianHomeScreen } from './guardian/GuardianHomeScreen';
 import { ChildScheduleScreen } from './guardian/ChildScheduleScreen';
 import { LeaveRequestsScreen } from './guardian/LeaveRequestsScreen';
@@ -446,6 +448,7 @@ const SCREENS: ReadonlyArray<[string, React.ComponentType, string, 'list' | 'col
   ['alarm, the administration’s', CrisisScreen, 'SCHOOL_ADMIN', 'column'],
   ['settings', SettingsScreen, 'TEACHER', 'column'],
   ['student schedule', StudentScheduleScreen, 'STUDENT', 'column'],
+  ['student absence', StudentAbsenceScreen, 'STUDENT', 'split'],
   ['guardian home', GuardianHomeScreen, 'GUARDIAN', 'split'],
   ['child schedule', ChildScheduleScreen, 'GUARDIAN', 'column'],
   ['leave requests', LeaveRequestsScreen, 'GUARDIAN', 'split'],
@@ -500,8 +503,9 @@ describe('two columns only where they help', () => {
   it.each([
     ['guardian home', GuardianHomeScreen],
     ['leave requests', LeaveRequestsScreen],
-  ] as const)('puts the %s form beside its list when the window is expanded, above it below that', async (_name, Screen) => {
-    mockRole = 'GUARDIAN';
+    ['student absence', StudentAbsenceScreen],
+  ] as const)('puts the %s form beside its list when the window is expanded, above it below that', async (name, Screen) => {
+    mockRole = name === 'student absence' ? 'STUDENT' : 'GUARDIAN';
     const narrow = await renderAt(820, 1180, Screen);
     expect(splitRows(narrow)).toHaveLength(0);
     await act(async () => narrow.unmount());

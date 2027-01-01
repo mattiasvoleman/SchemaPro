@@ -40,6 +40,8 @@ interface ProfileRow {
   readonly role: string;
   /** Users.teaches, read strictly: only a true is a mark. */
   readonly teaches: boolean;
+  /** public."ofAge" of the person's own row, read as strictly. */
+  readonly ofAge: boolean;
 }
 
 const SIGNED_OUT: AuthState = { isAuthenticated: false, teacherId: null, role: null, teaches: false };
@@ -133,7 +135,12 @@ async function adoptProfile(userId: string): Promise<AuthState> {
   // Cache the profile so restoreSession() works with no connectivity.
   await SecureTokenStore.saveTeacherSession(profile.id, profile.role, userId, profile.teaches);
 
-  return { isAuthenticated: true, teacherId: profile.id, role: profile.role, teaches: profile.teaches };
+  return signedIn(profile);
+}
+
+/** The state of a profile just read. */
+function signedIn(profile: ProfileRow): AuthState {
+  return { isAuthenticated: true, teacherId: profile.id, role: profile.role, teaches: profile.teaches, ...(profile.ofAge ? { ofAge: true } : {}) };
 }
 
 /**
@@ -141,15 +148,17 @@ async function adoptProfile(userId: string): Promise<AuthState> {
  * read as `=== true`, so a row without it (or a null) is not marked, as for the web (lib/auth.ts). The
  * column is in migration 20270212090000: a database without it answers this read with an error, and
  * nobody signs in, in either app (docs/DEPLOYMENT.md, "The Rastra app and an administrator who teaches").
+ * `ofAge` is the database's yes or no about a signed-in pupil (public."ofAge", migration 20270402090000,
+ * which the read needs in the same way); it is not cached.
  */
 async function fetchProfile(authId: string): Promise<ProfileRow | null> {
   const { data, error } = await getSupabase()
     .from('Users')
-    .select('id, role, teaches')
+    .select('id, role, teaches, ofAge')
     .eq('authId', authId)
-    .maybeSingle<{ readonly id: string; readonly role: string; readonly teaches?: boolean | null }>();
+    .maybeSingle<{ readonly id: string; readonly role: string; readonly teaches?: boolean | null; readonly ofAge?: boolean | null }>();
   if (error) throw new Error(error.message);
-  return data ? { id: data.id, role: data.role, teaches: data.teaches === true } : null;
+  return data ? { id: data.id, role: data.role, teaches: data.teaches === true, ofAge: data.ofAge === true } : null;
 }
 
 /** A cached or fetched profile, through the gate: the state, or the refusal thrown. */
@@ -210,9 +219,10 @@ async function restore(): Promise<AuthState> {
     return SIGNED_OUT;
   }
   if (!profile) return SIGNED_OUT;
-  const state = admitted(profile.id, profile.role, profile.teaches);
+  // The gate first: it throws for a role of the other app.
+  admitted(profile.id, profile.role, profile.teaches);
   await SecureTokenStore.saveTeacherSession(profile.id, profile.role, data.session.user.id, profile.teaches);
-  return state;
+  return signedIn(profile);
 }
 
 /** Sign-outs the app is making now: the SIGNED_OUT each one causes is not a session the server ended (onSessionEnded). */
@@ -451,13 +461,15 @@ export const AuthService = {
     if (superseded()) return current;
     // No row: deactivated or removed. The gateway refuses it, and the queue
     // banner says so; signing out here would strand unsent attendance.
-    if (!profile || (profile.id === current.teacherId && profile.role === current.role && profile.teaches === current.teaches)) return current;
+    const unchanged = (found: ProfileRow): boolean =>
+      found.id === current.teacherId && found.role === current.role && found.teaches === current.teaches && found.ofAge === (current.ofAge === true);
+    if (!profile || unchanged(profile)) return current;
     const refusal = appRefusal(currentApp(), profile.role);
     if (refusal) {
       await endSession('local').catch(() => undefined);
       throw new AuthError(refusal, `The ${profile.role} role signs in to the other app.`);
     }
     await SecureTokenStore.saveTeacherSession(profile.id, profile.role, data.session.user.id, profile.teaches);
-    return { isAuthenticated: true, teacherId: profile.id, role: profile.role, teaches: profile.teaches };
+    return signedIn(profile);
   },
 } as const;
