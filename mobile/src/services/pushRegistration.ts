@@ -3,7 +3,7 @@ import Constants from 'expo-constants';
 import * as Notifications from 'expo-notifications';
 import * as SecureStore from 'expo-secure-store';
 import { ApiError, apiRequest } from './api';
-import { tapTypeOf } from './auth/appGate';
+import { tapNoticeOf, tapTypeOf } from './auth/appGate';
 import { currentApp } from '../config/appIdentity';
 import { translatorFor } from '../i18n';
 import { loadLocale } from '../i18n/localeStore';
@@ -339,12 +339,13 @@ export async function startSignedIn(userId: string): Promise<PushOutcome> {
  * the last response until it is cleared, so without clearing it every later
  * sign-in or role change in the same process would replay it.
  */
-export function takeLastTap(): { readonly type: string | null; readonly notification?: unknown } | null {
+export function takeLastTap(): { readonly type: string | null; readonly noticeId?: string | null; readonly notification?: unknown } | null {
   try {
     const response = Notifications.getLastNotificationResponse();
     if (!response) return null;
     Notifications.clearLastNotificationResponse();
-    return { type: tapTypeOf(response), notification: (response as { notification?: unknown }).notification };
+    const noticeId = tapNoticeOf(response);
+    return { type: tapTypeOf(response), ...(noticeId === null ? {} : { noticeId }), notification: (response as { notification?: unknown }).notification };
   } catch {
     return null;
   }

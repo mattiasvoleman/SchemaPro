@@ -6,9 +6,10 @@ import * as Notifications from 'expo-notifications';
 import { AuthProvider, useAuth } from '../src/context/AuthContext';
 import { LocaleProvider, useI18n } from '../src/context/LocaleContext';
 import { NetworkProvider } from '../src/context/NetworkContext';
+import { SchoolContactProvider } from '../src/context/SchoolContactContext';
 import { SyncProvider } from '../src/context/SyncContext';
 import { AppThemeProvider, useAppTheme } from '../src/theme/ThemeContext';
-import { homeOf, tapTarget, tapTypeOf } from '../src/services/auth/appGate';
+import { homeOf, tapTarget, tapNoticeOf, tapTypeOf } from '../src/services/auth/appGate';
 import { handleCrisisPush } from '../src/services/crisisOffline';
 import {
   ensureAndroidChannel,
@@ -111,11 +112,11 @@ function PushBridge(): null {
 
   useEffect(() => {
     if (!userId) return;
-    const open = (type: string | null): void => router.push(tapTarget(role, type, teaches));
+    const open = (type: string | null, noticeId: string | null): void => router.push(tapTarget(role, type, teaches, noticeId));
     const subscription = Notifications.addNotificationResponseReceivedListener((response) => {
       forgetTap();
       void handleCrisisPush((response as { notification?: unknown } | null)?.notification);
-      open(tapTypeOf(response));
+      open(tapTypeOf(response), tapNoticeOf(response));
     });
     // A push that arrives while the app is open is not a tap, and is still the news.
     const arrival = Notifications.addNotificationReceivedListener((notification) => {
@@ -125,7 +126,7 @@ function PushBridge(): null {
     const launching = takeLastTap();
     if (launching) {
       void handleCrisisPush(launching.notification);
-      open(launching.type);
+      open(launching.type, launching.noticeId ?? null);
     }
     return () => {
       subscription.remove();
@@ -141,7 +142,8 @@ function PushBridge(): null {
 //   LocaleProvider  (no deps; every screen's words, the login's included)
 //     └─ NetworkProvider  (no deps)
 //          └─ AuthProvider  (reads secure store on mount)
-//               └─ SyncProvider  (needs auth state to start workers)
+//               └─ SchoolContactProvider  (needs auth state to read whose school)
+//                    └─ SyncProvider  (needs auth state to start workers)
 //                    └─ PushBridge + AuthGate  (need auth state)
 // ─────────────────────────────────────────────────────────────────────────────
 
@@ -156,11 +158,13 @@ export default function RootLayout(): React.JSX.Element {
       <LocaleProvider>
         <NetworkProvider>
           <AuthProvider>
-            <SyncProvider>
-              <ThemedStatusBar />
-              <PushBridge />
-              <AuthGate />
-            </SyncProvider>
+            <SchoolContactProvider>
+              <SyncProvider>
+                <ThemedStatusBar />
+                <PushBridge />
+                <AuthGate />
+              </SyncProvider>
+            </SchoolContactProvider>
           </AuthProvider>
         </NetworkProvider>
       </LocaleProvider>

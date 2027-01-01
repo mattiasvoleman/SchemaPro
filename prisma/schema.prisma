@@ -407,6 +407,7 @@ model School {
   comingDigestItems       ComingDigestItem[]
   comingDigests           ComingDigest[]
   guardianAttendanceSettings GuardianAttendanceSettings?
+  pupilChanges               PupilChange[]
   contact                 SchoolContact?
 
   @@map("Schools")
@@ -557,6 +558,9 @@ model User {
   /// The home-class history (timplan P4), written only by a trigger on this
   /// table; see StudentEnrollment.
   enrollments         StudentEnrollment[]     @relation("EnrollmentStudent")
+  /// Planned class changes and ends of this pupil, and the ones this person planned.
+  pupilChanges        PupilChange[]           @relation("PupilChangeStudent")
+  pupilChangesPlanned PupilChange[]           @relation("PupilChangeCreator")
   /// The school's published "Undervisningstid" statement about this pupil (timplan P4).
   timplanStatements   TimplanStatement[]      @relation("StatementStudent")
   /// Statements this admin published; SET NULL when the admin is removed.
@@ -2407,6 +2411,7 @@ model StudentGroup {
   timplanCredits          TimplanCredit[]
   /// The pupils' segments in this class (StudentEnrollment.studentGroupId).
   enrollments             StudentEnrollment[]
+  pupilChanges            PupilChange[]
   /// The class's absence by month (AbsenceStatsMonth); a deleted class takes its history.
   absenceStatsMonths      AbsenceStatsMonth[]
   comingTasks ComingTask[]
@@ -3963,7 +3968,9 @@ model AbsenceReport {
   id           String            @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
   schoolId     String            @db.Uuid
   studentId    String            @db.Uuid
-  reportedById String            @db.Uuid
+  /// Empty when whoever reported is deleted (ON DELETE SET NULL ("reportedById"), 20270430090000): the report is the
+  /// pupil's and stays. A report is never written without one, and nobody empties it by hand (the database answers 23502).
+  reportedById String?           @db.Uuid
   date         DateTime          @db.Date
   startTime    DateTime?         @db.Time(0)
   endTime      DateTime?         @db.Time(0)
@@ -3978,7 +3985,7 @@ model AbsenceReport {
 
   school     School @relation(fields: [schoolId], references: [id], onDelete: Cascade)
   student    User   @relation("AbsenceStudent", fields: [studentId, schoolId], references: [id, schoolId], onDelete: Cascade, onUpdate: NoAction)
-  reportedBy User   @relation("AbsenceReporter", fields: [reportedById, schoolId], references: [id, schoolId], onDelete: Cascade, onUpdate: NoAction)
+  reportedBy User?  @relation("AbsenceReporter", fields: [reportedById, schoolId], references: [id, schoolId], onDelete: SetNull, onUpdate: NoAction)
 
   @@index([schoolId, date])
   @@index([studentId, date])
@@ -3991,7 +3998,10 @@ model LeaveRequest {
   id            String             @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
   schoolId      String             @db.Uuid
   studentId     String             @db.Uuid
-  requestedById String             @db.Uuid
+  /// Empty when whoever applied is deleted (ON DELETE SET NULL ("requestedById"), 20270430090000): the request is the
+  /// pupil's and stays. A request is never written without one (the database answers 23502), and nobody empties it by hand
+  /// (LV409).
+  requestedById String?            @db.Uuid
   startDate     DateTime           @db.Date
   endDate       DateTime           @db.Date
   reason        String
@@ -4023,7 +4033,7 @@ model LeaveRequest {
 
   school      School @relation(fields: [schoolId], references: [id], onDelete: Cascade)
   student     User   @relation("LeaveStudent", fields: [studentId, schoolId], references: [id, schoolId], onDelete: Cascade, onUpdate: NoAction)
-  requestedBy User   @relation("LeaveRequester", fields: [requestedById, schoolId], references: [id, schoolId], onDelete: Cascade, onUpdate: NoAction)
+  requestedBy User?  @relation("LeaveRequester", fields: [requestedById, schoolId], references: [id, schoolId], onDelete: SetNull, onUpdate: NoAction)
   decidedBy   User?  @relation("LeaveDecider", fields: [decidedById, schoolId], references: [id, schoolId], onDelete: SetNull, onUpdate: NoAction)
   referredBy  User?  @relation("LeaveReferrer", fields: [referredById, schoolId], references: [id, schoolId], onDelete: SetNull, onUpdate: NoAction)
 
@@ -7891,4 +7901,46 @@ model ImportMappingTemplate {
   @@unique([id, schoolId])
   @@index([schoolId, kind])
   @@map("ImportMappingTemplates")
+}
+
+enum PupilChangeKind {
+  START
+  MOVE
+  END
+}
+
+/// A change of a pupil's class, or the end of their time at school, planned for a day (20270508090000). A job makes it
+/// on the day through the same rules as a hand change; the database marks it done and takes away the ones it replaces
+/// (app.pupil_changes_follow_users). At most one class change and one end waiting a pupil, by partial unique indexes
+/// that cannot be stated here. A pupil and a guardian have no arm on the table: app.family_planned_class_changes()
+/// answers them, and never with an END.
+model PupilChange {
+  id             String          @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  schoolId       String          @db.Uuid
+  studentId      String          @db.Uuid
+  kind           PupilChangeKind
+  /// START and MOVE: the first day in the class. END: the last day at school.
+  date           DateTime        @db.Date
+  /// Null for an END, and for a plan whose class has been deleted.
+  studentGroupId String?         @db.Uuid
+  createdById    String?         @db.Uuid
+  /// Set by the database alone.
+  doneAt         DateTime?       @db.Timestamptz(6)
+  /// A rule said no: the job leaves the row until a person asks for it or takes it away.
+  refusedAt      DateTime?       @db.Timestamptz(6)
+  refusedCode    String?
+  createdAt      DateTime        @default(now()) @db.Timestamptz(6)
+  updatedAt      DateTime        @default(now()) @updatedAt @db.Timestamptz(6)
+
+  school       School        @relation(fields: [schoolId], references: [id], onDelete: Cascade)
+  student      User          @relation("PupilChangeStudent", fields: [studentId, schoolId], references: [id, schoolId], onDelete: Cascade, onUpdate: NoAction)
+  /// ON DELETE SET NULL ("studentGroupId") and ("createdById"), which the migration does.
+  studentGroup StudentGroup? @relation(fields: [studentGroupId, schoolId], references: [id, schoolId], onDelete: SetNull, onUpdate: NoAction)
+  createdBy    User?         @relation("PupilChangeCreator", fields: [createdById, schoolId], references: [id, schoolId], onDelete: SetNull, onUpdate: NoAction)
+
+  @@index([schoolId, studentId])
+  @@index([studentId, schoolId])
+  @@index([studentGroupId, schoolId])
+  @@index([createdById, schoolId])
+  @@map("PupilChanges")
 }

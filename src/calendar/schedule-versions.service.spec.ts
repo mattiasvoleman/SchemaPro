@@ -21,6 +21,7 @@ import {
   ScheduleVersionsService,
   type VersionLesson,
 } from './schedule-versions.service';
+import * as teacherNotices from './teacher-notices';
 
 const YEAR_ID = '44444444-4444-4444-8444-444444444444';
 const VERSION_ID = '55555555-5555-4555-8555-555555555555';
@@ -178,7 +179,7 @@ describe('ScheduleVersionsService', () => {
   let service: ScheduleVersionsService;
   let tx: TxMock;
   let prisma: PrismaMock;
-  let notifications: { recipientsPerLesson: jest.Mock; notifyUsers: jest.Mock };
+  let notifications: { recipientsPerLesson: jest.Mock; notifyUsers: jest.Mock; childrenToName: jest.Mock };
 
   /** The after-commit hooks run on a later turn, as production's do (test/utils/prisma-mock.ts). */
   const afterCommit = async () => {
@@ -189,7 +190,7 @@ describe('ScheduleVersionsService', () => {
     jest.spyOn(Logger.prototype, 'log').mockImplementation(() => undefined);
     tx = createTxMock();
     prisma = createPrismaMock(tx);
-    notifications = { recipientsPerLesson: jest.fn().mockResolvedValue([]), notifyUsers: jest.fn().mockResolvedValue(0) };
+    notifications = { recipientsPerLesson: jest.fn().mockResolvedValue([]), notifyUsers: jest.fn().mockResolvedValue(0), childrenToName: jest.fn().mockResolvedValue(new Map()) };
     service = new ScheduleVersionsService(prisma as unknown as PrismaService, notifications as unknown as NotificationsService);
     // The restore writes its lessons with set statements (writeOver, makeLessons). What it writes to which lesson is asked of it here as the one call for each lesson that Prisma
     // would make of it; the statements themselves are held by 'the set statements a restore writes its lessons with' below, and their effect by
@@ -1696,6 +1697,7 @@ describe('ScheduleVersionsService', () => {
         };
 
         it('tells each person once, by the first lesson of the week that reaches them: a lesson that went by the place it had, a moved lesson by its place now', async () => {
+          const teachers = jest.spyOn(teacherNotices, 'tellTeachers');
           reaching();
           given({ rows: fridayRows(), swept: 6, answered: true });
           // In the order the lessons are asked: Tuesday's (the one that went), then Thursday's (the one that moved). p1 is on both.
@@ -1715,16 +1717,25 @@ describe('ScheduleVersionsService', () => {
               schoolId: SCHOOL_ID,
               userIds: ['p1', 'g1'],
               type: 'SCHEDULE_CHANGED',
+              children: new Map(),
               meta: { subjectName: 'Svenska', dayOfWeek: 2, startTime: '08:05', endTime: '09:30' },
             },
             {
               schoolId: SCHOOL_ID,
               userIds: ['p2'],
               type: 'SCHEDULE_CHANGED',
+              children: new Map(),
               meta: { subjectName: 'Matematik', dayOfWeek: 4, startTime: '08:05', endTime: '09:30' },
             },
           ]);
           expect(result.calendar).toMatchObject({ moved: 2, removed: 6, told: 3 });
+          // The teachers of the lessons that moved or went are told by one call, and not the one who restores (teacher-notices.ts).
+          expect(teachers).toHaveBeenCalledTimes(1);
+          expect(teachers).toHaveBeenCalledWith(tx, notifications, expect.objectContaining({ schoolId: SCHOOL_ID, actorId: testUser().userId }));
+          const changes = teachers.mock.calls[0]![2].changes;
+          expect(changes.map((change) => change.subjectId)).toEqual(expect.arrayContaining([SUBJECT_ID, OTHER_SUBJECT]));
+          expect(changes.every((change) => change.teacherIds.includes(TEACHER_ID))).toBe(true);
+          teachers.mockRestore();
         });
 
         it('is written in the restore\'s own transaction, after the lessons are written and the rows moved and taken, and is what the log of the restore says', async () => {

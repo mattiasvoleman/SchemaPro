@@ -2,7 +2,7 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import type { ReactNode } from "react";
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import GroupsPage from "./page";
 
 /**
@@ -117,6 +117,10 @@ vi.mock("@/lib/queries", () => ({
 
 /** The classes the page hands the skolenheter card (tested on its own, school-units-card.test.tsx). */
 const unitCard = vi.hoisted(() => ({ classes: [] as Array<{ name: string }> }));
+const arrivals = vi.hoisted(() => ({ byClass: {} as Record<string, number> }));
+vi.mock("@/lib/pupil-change-queries", () => ({
+  useWaitingArrivals: () => ({ data: arrivals }),
+}));
 vi.mock("./school-units-card", () => ({
   SchoolUnitsCard: ({ classes }: { classes: Array<{ name: string }> }) => {
     unitCard.classes = classes;
@@ -594,6 +598,18 @@ describe("Halvklasser: what the placement will not do", () => {
     expect(screen.getAllByRole("button", { name: "halves.placeTitle(7A)" }).length).toBeGreaterThan(0);
   });
 
+  it("says how many wait to start in a class before it is deleted (E3a)", async () => {
+    const user = userEvent.setup();
+    arrivals.byClass = { "g-7a": 2 };
+    try {
+      render(<GroupsPage />);
+      await user.click(screen.getByRole("button", { name: "deleteNamed(7A)" }));
+      expect(await screen.findByRole("dialog")).toHaveTextContent("deleteArrivals(2)");
+    } finally {
+      arrivals.byClass = {};
+    }
+  });
+
   it("says what goes with a split class, and what a half leaves behind, before deleting", async () => {
     const user = userEvent.setup();
     showPage();
@@ -639,6 +655,31 @@ describe("Läsbehörighet: the controls that write are marked with planering", (
     yearState.years = [];
     render(<GroupsPage />);
     expect(writes(screen.getByRole("link", { name: "noYearAction" }))).toBeUndefined();
+  });
+});
+
+describe("removing a class with pupils placed ahead", () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    yearState.years = [
+      { ...YEAR, startDate: "2026-08-17", endDate: "2027-06-11" },
+      { ...NEXT_YEAR, startDate: "2027-08-16", endDate: "2028-06-09" },
+    ];
+    groupState.groups = groups;
+    people.push({ ...people[0]!, id: "st-new", firstName: "Siri", email: "siri@skolan.se", studentGroupId: "g-next-8a" });
+  });
+  afterEach(() => {
+    people.pop();
+  });
+
+  it("says how many are left without a class for next year's class, and nothing of it for this year's", async () => {
+    const user = userEvent.setup();
+    render(<GroupsPage />);
+    await user.click(screen.getByRole("button", { name: "deleteNamed(8A)" }));
+    expect(await screen.findByRole("dialog")).toHaveTextContent("deletePlaced(1)");
+    await user.keyboard("{Escape}");
+    await user.click(screen.getByRole("button", { name: "deleteNamed(7A)" }));
+    expect(await screen.findByRole("dialog")).not.toHaveTextContent("deletePlaced");
   });
 });
 

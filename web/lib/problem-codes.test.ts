@@ -200,7 +200,9 @@ const SELECTING = new Set(["MASTER_LESSON_REFUSED", "LESSON_LOG_TOO_LONG", "SWAP
   // V2b2: the reasons of the handover's *Ångra allt*, and which of the two teachers is gone.
   "TEACHER_HANDOVER_NOT_UNDOABLE", "TEACHER_HANDOVER_PERSON_GONE",
   // K2d, likewise.
-  "ADDRESS_REQUIRED", "BOARD_FILL_TOO_MANY", "DAY_MOVE_NOT_SCHEDULED", "DAY_MOVE_RULES", "HALF_HAS_SUBJECT", "IMPORT_NO_ROW_FITS_THE_YEAR", "IMPORT_UNREADABLE", "IMPORT_XLSX_UNREADABLE", "MERGE_NOT_THE_SAME", "RESOURCE_IS_LET_OUT", "SCHOOL_PART_OVERLAPS", "TERM_ADJUSTED_POST_INVALID"]);
+  "ADDRESS_REQUIRED", "BOARD_FILL_TOO_MANY", "DAY_MOVE_NOT_SCHEDULED", "DAY_MOVE_RULES", "HALF_HAS_SUBJECT", "IMPORT_NO_ROW_FITS_THE_YEAR", "IMPORT_UNREADABLE", "IMPORT_XLSX_UNREADABLE", "MERGE_NOT_THE_SAME", "RESOURCE_IS_LET_OUT", "SCHOOL_PART_OVERLAPS", "TERM_ADJUSTED_POST_INVALID",
+  // A pupil whose first day is ahead: both choose on how many.
+  "GROUP_PUPIL_NOT_STARTED", "PUPIL_CHANGE_START_IN_TEACHING_GROUPS"]);
 
 const CODES = Object.keys(PROBLEM_CODES);
 
@@ -722,6 +724,10 @@ describe("K2c and K2d, the sentences that choose", () => {
     ["TEACHER_HANDOVER_NOT_UNDOABLE", { reason: "MOVED_ON" }, "Överlämningen har ändrats sedan du tryckte. Läs om sidan och försök igen.", "The handover has changed since you pressed. Reload the page and try again."],
     ["TEACHER_HANDOVER_PERSON_GONE", { who: "FROM" }, "Den lärare som slutar finns inte kvar som aktiv lärare, så körningen kan inte gå vidare.", "The teacher who is leaving is no longer an active teacher, so the run cannot go on."],
     ["TEACHER_HANDOVER_PERSON_GONE", { who: "TO" }, "Efterträdaren finns inte kvar som aktiv lärare, så körningen kan inte gå vidare.", "The successor is no longer an active teacher, so the run cannot go on."],
+    ["GROUP_PUPIL_NOT_STARTED", { count: 1, date: "2027-08-16" }, "Eleven börjar den 2027-08-16. Undervisningsgrupper väljs från startdagen.", "The student starts on 2027-08-16. Teaching groups are chosen from the first day."],
+    ["GROUP_PUPIL_NOT_STARTED", { count: 3, date: "2027-08-16" }, "3 av eleverna har inte börjat än, den första börjar den 2027-08-16. Undervisningsgrupper väljs från startdagen.", "3 of the students have not started yet, the first on 2027-08-16. Teaching groups are chosen from the first day."],
+    ["PUPIL_CHANGE_START_IN_TEACHING_GROUPS", { count: 1 }, "Eleven går redan i 1 undervisningsgrupp i år. Ta bort eleven ur gruppen innan en startdag planeras.", "The student is already in 1 teaching group this school year. Remove the student from it before planning a first day."],
+    ["PUPIL_CHANGE_START_IN_TEACHING_GROUPS", { count: 2 }, "Eleven går redan i 2 undervisningsgrupper i år. Ta bort eleven ur grupperna innan en startdag planeras.", "The student is already in 2 teaching groups this school year. Remove the student from them before planning a first day."],
   ];
 
   it.each(CASES)("%s %j", (code, params, sv, en) => {

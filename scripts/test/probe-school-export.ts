@@ -1477,7 +1477,7 @@ async function main(): Promise<void> {
 
       const publisher = a.admins.SCHEMALAGGARE;
       assert.equal(publisher.hrRead, false);
-      const quiet = { recipientsForLessons: async () => [], recipientsPerLesson: async () => [], notifyUsers: async () => 0 } as unknown as NotificationsService;
+      const quiet = { childrenToName: async () => new Map(), recipientsForLessons: async () => [], recipientsPerLesson: async () => [], notifyUsers: async () => 0 } as unknown as NotificationsService;
       const Publications = PublicationsService as unknown as new (...args: unknown[]) => PublicationsService;
       const publications = new Publications(
         api, new CalendarService(api), new TimplanCoverageService(api), new StaffingLoadService(api), quiet, realtime,
@@ -1524,6 +1524,30 @@ async function main(): Promise<void> {
       }
       await assert.rejects(() => access.extract(b.admins.FULL, a.students[0]!.id, false), /finns inte/, "B's administrator cannot see A's person");
       await assert.rejects(() => access.extract(a.admins.FULL, randomUUID(), false), /finns inte/);
+    });
+
+    await check('(k-x) the report and the leave a removed guardian filed stay in the pupil’s extract and in the school’s export, the filer’s id and address empty', async () => {
+      const pupil = b.students[0]!;
+      await owner.user.delete({ where: { id: b.guardians[0]!.id } });
+      // No cell of these rows holds a semicolon, so a split gives the columns.
+      const filedBy = async (bytes: Buffer) => {
+        const { dir, files } = unzip(bytes);
+        cleanup.push(async () => rmSync(dir, { recursive: true, force: true }));
+        const cells = (name: string, columns: string[]) => {
+          const [header, ...rows] = csvLines(files.get(name)).map((line) => line.split(';'));
+          return rows.map((row) => columns.map((column) => row[header!.indexOf(column)])).filter((row) => row[0] === pupil.id);
+        };
+        return {
+          leaves: cells('data/ledigheter.csv', ['elev_id', 'begard_av_id', 'begard_av_epost']),
+          reports: cells('data/franvaroanmalningar.csv', ['elev_id', 'anmald_av_id', 'anmald_av_epost']),
+        };
+      };
+      const emptied = { leaves: [[pupil.id, '', '']], reports: [[pupil.id, '', '']] };
+      const answer = await access.extract(b.admins.FULL, pupil.id, false);
+      assert.deepEqual(await filedBy(Buffer.from(answer.contentBase64, 'base64')), emptied, 'the pupil’s extract');
+      const order = await service.order(b.admins.FULL);
+      await runJobUntilIdle(job);
+      assert.deepEqual(await filedBy(await fetchFile(service, order.id, b.admins.FULL)), emptied, 'the school’s export');
     });
   } finally {
     for (const undo of cleanup.reverse()) await undo().catch((error) => console.error('cleanup:', error));

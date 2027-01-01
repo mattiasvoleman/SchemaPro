@@ -22,14 +22,16 @@ describe('/api/v1/intake (e2e)', () => {
   });
   beforeEach(() => {
     jest.clearAllMocks();
-    harness.tx['academicYear']!['findFirst']!.mockResolvedValue({ id: YEAR, name: '2026/2027', isActive: true, gradeNumbering: 'NIOARIG' });
-    harness.tx['academicYear']!['count']!.mockResolvedValue(1);
+    harness.tx['academicYear']!['findMany']!.mockResolvedValue([
+      { id: YEAR, name: '2026/2027', isActive: true, gradeNumbering: 'NIOARIG', startDate: new Date('2026-08-17'), predecessorId: null },
+    ]);
     harness.tx['subject']!['count']!.mockResolvedValue(8);
     harness.tx['room']!['count']!.mockResolvedValue(7);
     harness.tx['rast']!['count']!.mockResolvedValue(2);
     harness.tx['user']!['count']!.mockResolvedValue(10);
     harness.tx['teachingRequirement']!['count']!.mockResolvedValue(30);
     harness.tx['teacherEmployment']!['count']!.mockResolvedValue(10);
+    harness.tx['pupilChange']!['count']!.mockResolvedValue(0);
     harness.tx['staffingPolicy']!['findUnique']!.mockResolvedValue(null);
     // What the school has turned on and set up beyond what Generera asks: no row of any of them is "off", as it is for a school that never touched them.
     for (const model of ['lunchSetting', 'absenceWatchSetting', 'ackSetting', 'publicationSettings', 'coverSettings']) {
@@ -43,7 +45,7 @@ describe('/api/v1/intake (e2e)', () => {
 
   it.each(['TEACHER', 'STUDENT', 'GUARDIAN'])('refuses %s: the school\'s base data is the administrators\'', async (role) => {
     await http().get('/api/v1/intake').set('x-test-user', asUser({ role: role as never })).expect(403);
-    expect(harness.tx['academicYear']!['findFirst']).not.toHaveBeenCalled();
+    expect(harness.tx['academicYear']!['findMany']).not.toHaveBeenCalled();
     expect(harness.tx['room']!['count']).not.toHaveBeenCalled();
   });
 
@@ -60,7 +62,7 @@ describe('/api/v1/intake (e2e)', () => {
 
   it('answers one shape: fifteen areas, each with what it found, whether it waits for a year and every gap it has, and the three counts', async () => {
     const response = await http().get('/api/v1/intake').set('x-test-user', asUser({})).expect(200);
-    expect(Object.keys(response.body).sort()).toEqual(['areas', 'hard', 'info', 'soft', 'year']);
+    expect(Object.keys(response.body).sort()).toEqual(['areas', 'choices', 'classSizes', 'hard', 'info', 'soft', 'startingNextYear', 'year']);
     expect(response.body.areas.map((area: { area: string }) => area.area)).toEqual([
       'YEAR',
       'SUBJECTS',
@@ -87,20 +89,44 @@ describe('/api/v1/intake (e2e)', () => {
     }
   });
 
-  it('holds no person: nothing in the answer is a name, an address or a number of a post', async () => {
+  it('holds no person where no pupil is short of a half or a group: nothing in the answer is a name, an address or a number of a post', async () => {
     harness.tx['studentGroup']!['findMany']!.mockImplementation(async (args: { where: { kind: string } }) =>
-      args.where.kind === 'CLASS' ? [{ name: 'Förberedelse', gradeLevel: null }] : [{ name: 'En74' }],
+      args.where.kind === 'CLASS' ? [{ name: 'Förberedelse', gradeLevel: null, halves: [] }] : [{ name: 'En74' }],
     );
     const response = await http().get('/api/v1/intake').set('x-test-user', asUser({})).expect(200);
     expect(JSON.stringify(response.body)).toContain('Förberedelse');
     expect(JSON.stringify(response.body)).not.toMatch(/@|employmentPercent|firstName|lastName|personnummer/i);
   });
 
-  it('takes no year: it reads the active one, whatever a query names', async () => {
-    await http().get('/api/v1/intake').set('x-test-user', asUser({})).expect(200);
-    await http().get('/api/v1/intake?academicYearId=aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa').set('x-test-user', asUser({})).expect(200);
-    for (const call of harness.tx['academicYear']!['findFirst']!.mock.calls) expect(call[0]).toMatchObject({ where: { isActive: true } });
-    expect(harness.tx['academicYear']!['findFirst']).toHaveBeenCalledTimes(2);
+  it('takes the active year or the one that follows it, and no other', async () => {
+    await http().get(`/api/v1/intake?academicYearId=${YEAR}`).set('x-test-user', asUser({})).expect(200);
+    await http().get('/api/v1/intake?academicYearId=cccccccc-cccc-4ccc-8ccc-cccccccccccc').set('x-test-user', asUser({})).expect(404);
+    await http().get('/api/v1/intake?academicYearId=inte-ett-id').set('x-test-user', asUser({})).expect(400);
+  });
+
+  describe('/api/v1/intake/pupils', () => {
+    const path = '/api/v1/intake/pupils?gap=PUPILS_WITHOUT_HALF';
+
+    it('is read by every administrator profile, and answers a list of pupils', async () => {
+      for (const adminProfile of ADMIN_PROFILES) {
+        const response = await http().get(path).set('x-test-user', asUser({ adminProfile: adminProfile as never })).expect(200);
+        expect(response.body).toEqual({ pupils: [] });
+      }
+    });
+
+    it.each(['TEACHER', 'STUDENT', 'GUARDIAN'])('refuses %s', async (role) => {
+      await http().get(path).set('x-test-user', asUser({ role: role as never })).expect(403);
+      expect(harness.tx['academicYear']!['findMany']).not.toHaveBeenCalled();
+    });
+
+    it('refuses no token, no gap, a gap that is not about pupils, a year that is no id and a year that is not open', async () => {
+      await http().get(path).expect(401);
+      await http().get('/api/v1/intake/pupils').set('x-test-user', asUser({})).expect(400);
+      await http().get('/api/v1/intake/pupils?gap=NO_ROOMS').set('x-test-user', asUser({})).expect(400);
+      await http().get(`${path}&academicYearId=inte-ett-id`).set('x-test-user', asUser({})).expect(400);
+      await http().get(`${path}&academicYearId=cccccccc-cccc-4ccc-8ccc-cccccccccccc`).set('x-test-user', asUser({})).expect(404);
+      await http().get(`${path}&academicYearId=${YEAR}`).set('x-test-user', asUser({})).expect(200);
+    });
   });
 
   it('has no write: every other verb is refused as no route', async () => {

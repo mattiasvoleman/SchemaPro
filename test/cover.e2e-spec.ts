@@ -110,8 +110,12 @@ describe('Vikarieplanering (e2e)', () => {
       ['post', `/api/v1/cover/lessons/${LESSON}/decision`, { absenceId: ABSENCE, kind: 'CANCELLED', expected: 'OPEN' }],
       ['delete', `/api/v1/cover/lessons/${LESSON}/decision?absenceId=${ABSENCE}`],
       ['post', '/api/v1/cover/bulk', { action: 'UNDO', items: [{ lessonId: LESSON, absenceId: ABSENCE, expected: 'COVERED' }] }],
+      ['post', '/api/v1/cover/bulk/substitute/preview', { items: [{ lessonId: LESSON, absenceId: ABSENCE }] }],
+      ['post', '/api/v1/cover/bulk/substitute', { basis: 'a'.repeat(64), substituteId: SUB_ID, items: [{ lessonId: LESSON, absenceId: ABSENCE, take: true, fingerprint: 'a'.repeat(64) }] }],
       ['post', `/api/v1/cover/days/${FUTURE}/proposal`, {}],
       ['post', `/api/v1/cover/days/${FUTURE}/apply`, { basis: 'a'.repeat(64), items: [{ lessonId: LESSON, absenceId: ABSENCE, userId: SUB_ID }] }],
+      ['post', `/api/v1/cover/weeks/${FUTURE}/proposal`, {}],
+      ['post', `/api/v1/cover/weeks/${FUTURE}/apply`, { basis: [{ date: FUTURE, basis: 'a'.repeat(64) }], items: [{ lessonId: LESSON, absenceId: ABSENCE, userId: SUB_ID }] }],
       ['get', `/api/v1/cover/counter?date=${FUTURE}`],
       ['get', `/api/v1/cover/hours?from=${isoDay(-30)}&to=${isoDay(0)}`],
       ['put', '/api/v1/cover/settings', { poolPreference: 'NEUTRAL', teacherSelfReport: true }],
@@ -293,6 +297,28 @@ describe('Vikarieplanering (e2e)', () => {
       expect(board.body.code).toBe('COVER_RANGE');
       await request(http()).get(`/api/v1/cover/hours?from=${isoDay(-100)}&to=${isoDay(0)}`).set('x-test-user', admin()).expect(400);
       await request(http()).post('/api/v1/cover/days/not-a-day/proposal').set('x-test-user', admin()).send({}).expect(400);
+      // Vikarie till markerade: sixty rows and no more, and a write says which rows were ticked.
+      const rows = Array.from({ length: 61 }, () => ({ lessonId: LESSON, absenceId: ABSENCE }));
+      await request(http()).post('/api/v1/cover/bulk/substitute/preview').set('x-test-user', admin()).send({ items: rows }).expect(400);
+      await request(http())
+        .post('/api/v1/cover/bulk/substitute')
+        .set('x-test-user', admin())
+        .send({ basis: 'a'.repeat(64), substituteId: SUB_ID, items: [{ lessonId: LESSON, absenceId: ABSENCE }] })
+        .expect(400);
+      // Fördela veckan: a date that is one, a basis per day (seven at most, each a fingerprint) and a hundred rows at most.
+      await request(http()).post('/api/v1/cover/weeks/not-a-day/proposal').set('x-test-user', admin()).send({}).expect(400);
+      const item = { lessonId: LESSON, absenceId: ABSENCE, userId: SUB_ID };
+      const line = { date: FUTURE, basis: 'a'.repeat(64) };
+      for (const body of [
+        { basis: line.basis, items: [item] },
+        { basis: [], items: [item] },
+        { basis: Array.from({ length: 8 }, () => line), items: [item] },
+        { basis: [{ date: FUTURE, basis: 'short' }], items: [item] },
+        { basis: [line], items: [] },
+        { basis: [line], items: Array.from({ length: 101 }, () => item) },
+      ]) {
+        await request(http()).post(`/api/v1/cover/weeks/${FUTURE}/apply`).set('x-test-user', admin()).send(body).expect(400);
+      }
     });
   });
 

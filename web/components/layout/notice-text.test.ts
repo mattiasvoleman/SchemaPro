@@ -276,3 +276,72 @@ describe("the daily summary of Kommande (COMING_DIGEST)", () => {
     expect(say("en", row("COMING_DIGEST", meta))).toMatch(/Coming up/);
   });
 });
+
+describe("a guardian's notice names the children it is about", () => {
+  const meta = { subjectName: "Matematik", startsAt: startedAt };
+  const when = new Date(startedAt).toLocaleString();
+  const ada = { id: "a", name: "Ada" };
+  const bo = { id: "b", name: "Bo" };
+
+  it("puts one name, or the names of several, before the sentence, in both languages", () => {
+    expect(say("sv", row("LESSON_CANCELLED", { ...meta, children: [ada] }))).toBe(`Ada: Matematik den ${when} ställdes in.`);
+    expect(say("sv", row("LESSON_CANCELLED", { ...meta, children: [ada, bo] }))).toBe(`Ada och Bo: Matematik den ${when} ställdes in.`);
+    expect(say("en", row("LESSON_CANCELLED", { ...meta, children: [ada, bo, { id: "c", name: "Cy" }] }))).toBe(`Ada, Bo and Cy: Matematik on ${when} was cancelled.`);
+  });
+
+  it("is the sentence as before where the meta names nobody, and after a named pupil is gone", () => {
+    for (const children of [undefined, []]) {
+      expect(say("sv", row("LESSON_CANCELLED", { ...meta, children }))).toBe(`Matematik den ${when} ställdes in.`);
+    }
+  });
+
+  it("does not say \"a pupil\" of a pupil it has just named", () => {
+    expect(say("sv", row("LESSON_PUPIL_MOVED", { ...meta, children: [ada] }))).toBe(`Ada: Lektionen ${when} är nu Matematik.`);
+    expect(say("en", row("LESSON_PUPIL_MOVED", { ...meta, children: [ada] }))).toBe(`Ada: The lesson (${when}) is now Matematik.`);
+  });
+});
+
+describe("the notice of one lesson moved for the day", () => {
+  const to = new Date(endedAt).toLocaleString();
+  const from = new Date(startedAt).toLocaleString();
+  const meta = { subjectName: "Matematik", startsAt: endedAt };
+
+  it("says where the lesson stood and where it stands, and never the weekly schedule", () => {
+    expect(say("sv", row("SCHEDULE_CHANGED", { ...meta, fromStartsAt: startedAt }))).toBe(`Matematik ${from} har flyttats till ${to}.`);
+    expect(say("en", row("SCHEDULE_CHANGED", { ...meta, fromStartsAt: startedAt }))).toBe(`Matematik ${from} has been moved to ${to}.`);
+  });
+
+  it("says only where it stands in a notice written without the time it was moved from", () => {
+    expect(say("sv", row("SCHEDULE_CHANGED", meta))).toBe(`Matematik har flyttats till ${to}.`);
+    expect(say("en", row("SCHEDULE_CHANGED", meta))).toBe(`Matematik has been moved to ${to}.`);
+  });
+
+  it("says that it changed where it starts when it did before: its length or its room", () => {
+    expect(say("sv", row("SCHEDULE_CHANGED", { ...meta, fromStartsAt: endedAt }))).toBe(`Matematik den ${to} har ändrats.`);
+    expect(say("en", row("SCHEDULE_CHANGED", { ...meta, fromStartsAt: endedAt }))).toBe(`Matematik on ${to} was changed.`);
+  });
+
+  it("is the weekly schedule's sentence when the notice has no time: the weekly schedule is what changed", () => {
+    expect(say("sv", row("SCHEDULE_CHANGED", { subjectName: "Matematik", dayOfWeek: 2, startTime: "08:00" }))).toBe("Veckoschemat för Matematik har ändrats.");
+  });
+});
+
+describe("the notice that the schedule has changed", () => {
+  const weekly = row("SCHEDULE_CHANGED", { subjectName: "Svenska", dayOfWeek: 2, startTime: "08:10", endTime: "09:00", date: "2027-03-09" });
+  const moved = row("SCHEDULE_CHANGED", { subjectName: "Svenska", startsAt: "2027-03-10T07:10:00.000Z", fromStartsAt: "2027-03-09T07:10:00.000Z" });
+
+  it("leads one who teaches to their own week, the one it names", () => {
+    expect(noticeHref(weekly, "TEACHER")).toBe("/teacher?week=2027-03-09");
+    expect(noticeHref(moved, "SCHOOL_ADMIN", true)).toBe("/teacher?week=2027-03-10");
+    expect(noticeHref(row("SCHEDULE_CHANGED", { subjectName: "Svenska", dayOfWeek: 2 }), "TEACHER")).toBe("/teacher");
+  });
+
+  it("opens the week a handover of lessons begins, which is the day its notice names", () => {
+    const handover = row("SCHEDULE_CHANGED", { subjectName: "Svenska", handoverId: "h", direction: "TO", fromDate: "2027-04-05" });
+    expect(noticeHref(handover, "TEACHER")).toBe("/teacher?week=2027-04-05");
+  });
+
+  it.each(["GUARDIAN", "STUDENT", "SCHOOL_ADMIN"] as const)("leads nowhere for one who does not teach (%s)", (role) => {
+    expect(noticeHref(weekly, role)).toBeUndefined();
+  });
+});

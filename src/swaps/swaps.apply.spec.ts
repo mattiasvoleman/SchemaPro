@@ -16,6 +16,7 @@ import { readSwapData } from './swap-snapshot';
 import type { SwapLesson, SwapMove } from './swap-types';
 import { SWAP_BREAKS_BOARD_RULE, SWAP_LOCKED, SWAP_SPLITS_PARALLEL, SWAP_STALE, SwapsService } from './swaps.service';
 import * as weekRules from './week-rules-of-a-write';
+import * as teacherNotices from '../calendar/teacher-notices';
 
 jest.mock('./swap-snapshot', () => ({ readSwapData: jest.fn() }));
 jest.mock('../calendar/grundschema-state', () => ({ grundschemaState: jest.fn(async () => 'f'.repeat(32)) }));
@@ -135,7 +136,7 @@ function build(world: World, tx: unknown) {
       seen.sentAfterCommit = seen.committed;
     }),
   };
-  const notifications = { recipientsForLessons: jest.fn(async () => ['pupil-1']), notifyUsers: jest.fn() };
+  const notifications = { recipientsForLessons: jest.fn(async () => ['pupil-1']), notifyUsers: jest.fn(), childrenToName: jest.fn().mockResolvedValue(new Map()) };
   const swaps = new SwapsService(
     prisma as never,
     new MasterLessonsService({} as never, {} as never, {} as never),
@@ -189,6 +190,7 @@ describe('SwapsService.apply', () => {
   });
 
   it('writes a proposal as one move: a safety version first, then every lesson, the calendar following, a log row each', async () => {
+    const teachers = jest.spyOn(teacherNotices, 'tellTeachers');
     const { lesson, swap } = await aGoodSwap(world);
     const { tx, written, changeLog, calls } = applyTx(world);
     const { swaps, snapshot, realtime, notifications, seen } = build(world, tx);
@@ -196,6 +198,8 @@ describe('SwapsService.apply', () => {
       calls.push('snapshot');
       return { id: 'version-1' };
     });
+    const children = new Map([['guardian-1', [{ id: 'pupil-1', name: 'Ada' }]]]);
+    notifications.childrenToName.mockResolvedValue(children);
 
     const result = await swaps.apply(
       {
@@ -227,6 +231,14 @@ describe('SwapsService.apply', () => {
     expect(realtime.notifyMasterTimetableChanged).toHaveBeenCalledTimes(1);
     expect(realtime.notifyMasterTimetableChanged).toHaveBeenCalledWith(SCHOOL, { lessonIds: swap.moves.map((move) => move.lessonId).sort() });
     expect(notifications.notifyUsers).toHaveBeenCalledTimes(2);
+    // The lessons' teachers are told once for the swap, and not the one who makes it (teacher-notices.ts).
+    expect(teachers).toHaveBeenCalledTimes(1);
+    expect(teachers).toHaveBeenCalledWith(tx, notifications, expect.objectContaining({ schoolId: SCHOOL, actorId: 'u1' }));
+    expect(teachers.mock.calls[0]![2].changes.map((change) => change.lessonId).sort()).toEqual(swap.moves.map((move) => move.lessonId).sort());
+    teachers.mockRestore();
+    // Each lesson's notice names a guardian's children (N3).
+    expect(notifications.childrenToName).toHaveBeenCalledWith(tx, ['pupil-1']);
+    expect(notifications.notifyUsers.mock.calls.map(([, options]) => (options as { children?: unknown }).children)).toEqual([children, children]);
     expect(result.versionId).toBe('version-1');
     expect(result.propagatedLessons).toBe(2);
     // The undo is the same moves reversed.
@@ -1616,6 +1628,28 @@ describe('SwapsService.apply: the brick the moves made room for is laid in the s
     }
   });
 
+  it('tells each teacher once of the moves and the laid lesson together', async () => {
+    const teachers = jest.spyOn(teacherNotices, 'tellTeachers').mockResolvedValue(undefined);
+    const asked = jest.spyOn(parkedClashes, 'parkedRowsWarnings').mockResolvedValue([]);
+    const ofLay = { lessonId: 'laid-1', teacherIds: ['t-laid'], subjectId: 's', dayOfWeek: 3, startTime: '10:00', endTime: '11:00' };
+    const laying = jest.spyOn(BoardTrayService.prototype, 'layIn').mockImplementation(async (_tx, _dto, _user, _proposal, taught) => {
+      taught?.push(ofLay);
+      return { lesson: laidLesson, noRoom: false };
+    });
+    try {
+      const world = makeWorld({ seed: 7 });
+      const [mover] = world.data.lessons as [SwapLesson];
+      const request = { forBrick: true, lay, moves: [moveOf(mover, { dayOfWeek: 5, startMinutes: 19 * 60, endMinutes: 20 * 60 })] };
+      await build(world, applyTx(world).tx).swaps.apply(request as never, user);
+      expect(teachers).toHaveBeenCalledTimes(1);
+      expect(teachers.mock.calls[0]![2].changes.map((change) => change.lessonId)).toEqual([mover.id, 'laid-1']);
+    } finally {
+      teachers.mockRestore();
+      asked.mockRestore();
+      laying.mockRestore();
+    }
+  });
+
   it('asks nothing in Utkast, where nothing is written to the calendar and the publication asks', async () => {
     const asked = jest.spyOn(parkedClashes, 'parkedRowsWarnings').mockResolvedValue([]);
     const laying = jest.spyOn(BoardTrayService.prototype, 'layIn').mockResolvedValue({ lesson: laidLesson, noRoom: false });
@@ -1743,7 +1777,7 @@ describe('SwapsService.apply: the brick the moves made room for is laid in the s
     });
     const result = await build(world, tx).swaps.apply({ forBrick: true, lay, moves: [moveOf(mover, { dayOfWeek: 5, startMinutes: 19 * 60, endMinutes: 20 * 60 })] } as never, user);
     expect(layIn).toHaveBeenCalledTimes(1);
-    expect(layIn).toHaveBeenCalledWith(tx, lay, user, true);
+    expect(layIn).toHaveBeenCalledWith(tx, lay, user, true, []);
     // After the move it made room with, so that the hand edit's judge reads the room that was made.
     expect(calls.indexOf('write')).toBeGreaterThanOrEqual(0);
     expect(calls.indexOf('write')).toBeLessThan(calls.indexOf('lay'));

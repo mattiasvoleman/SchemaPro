@@ -55,7 +55,7 @@ const randomOf = (seed: number) => {
   return () => ((state = (state * 1664525 + 1013904223) >>> 0) / 2 ** 32);
 };
 
-const notifications = { recipientsForLessons: async () => [], notifyUsers: async () => 0 } as unknown as NotificationsService;
+const notifications = { childrenToName: async () => new Map(), recipientsForLessons: async () => [], notifyUsers: async () => 0 } as unknown as NotificationsService;
 const realtime = {
   notifyMasterTimetableChanged: () => undefined,
   notifyLessonChanged: async () => undefined,

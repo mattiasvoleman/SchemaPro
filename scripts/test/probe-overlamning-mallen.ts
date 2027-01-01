@@ -162,6 +162,7 @@ async function main(): Promise<void> {
   process.env['DATABASE_URL'] = previous;
   const realtime = { notifyMasterTimetableChanged: () => undefined } as unknown as RealtimeService;
   const notifications = {
+    childrenToName: async () => new Map(),
     recipientsForLessons: async () => [],
     recipientsPerLesson: async (_tx: unknown, scopes: unknown[]) => scopes.map(() => []),
     notifyUsers: async () => 1,

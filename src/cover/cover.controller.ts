@@ -24,6 +24,7 @@ import { RolesGuard } from '../auth/roles.guard';
 import type { AuthenticatedUser } from '../auth/interfaces/authenticated-user.interface';
 import { CoverService, type BoardResponse } from './cover.service';
 import { CoverSuggestionsService, type CandidatesResponse } from './cover-suggestions.service';
+import { CoverSubstituteService, type SubstitutePreview } from './cover-substitute.service';
 import { CoverReportsService, type CounterView, type HoursResponse } from './cover-reports.service';
 import {
   CoverSettingsService,
@@ -38,9 +39,11 @@ import {
   type PassWarning,
 } from './supervision-cover.service';
 import type { DayProposal } from './day-proposal';
+import type { WeekProposal } from './week-proposal';
 import {
   AbsenceChangeResponse,
   ApplyDto,
+  ApplyWeekDto,
   AvailabilityQueryDto,
   BoardQueryDto,
   BulkDto,
@@ -60,6 +63,8 @@ import {
   PassDecisionDto,
   PoolMemberDto,
   ProposalDto,
+  SubstituteApplyDto,
+  SubstitutePreviewDto,
   UndoQueryDto,
   UpdateAbsenceDto,
   UpdateReasonDto,
@@ -179,6 +184,7 @@ export class CoverController {
   constructor(
     private readonly cover: CoverService,
     private readonly suggestions: CoverSuggestionsService,
+    private readonly substitutes: CoverSubstituteService,
     private readonly reports: CoverReportsService,
     private readonly settings: CoverSettingsService,
     private readonly passes: SupervisionCoverService,
@@ -226,6 +232,23 @@ export class CoverController {
     return this.cover.bulk(dto, user);
   }
 
+  /** Vikarie till markerade: who can take how many of the ticked rows, and once somebody is chosen what each row would say. Writes nothing. */
+  @Post('bulk/substitute/preview')
+  @HttpCode(HttpStatus.OK)
+  // A call for every tick, and a school's administrators behind one address.
+  @Throttle({ default: { limit: 120, ttl: 60_000 } })
+  substitutePreview(@Body() dto: SubstitutePreviewDto, @CurrentUser() user: AuthenticatedUser): Promise<SubstitutePreview> {
+    return this.substitutes.preview(dto, user);
+  }
+
+  /** The ticked rows, all of them or none; a warning not ticked through writes nothing. */
+  @Post('bulk/substitute')
+  @HttpCode(HttpStatus.OK)
+  @Throttle({ default: { limit: 10, ttl: 60_000 } })
+  substitute(@Body() dto: SubstituteApplyDto, @CurrentUser() user: AuthenticatedUser): Promise<CoverApplyResponse> {
+    return this.substitutes.apply(dto, user);
+  }
+
   @Get('lessons/:lessonId/candidates')
   candidates(
     @Param('lessonId', uuid()) lessonId: string,
@@ -254,6 +277,25 @@ export class CoverController {
     @CurrentUser() user: AuthenticatedUser,
   ): Promise<CoverApplyResponse> {
     return this.suggestions.apply(isoDate(date), dto, user);
+  }
+
+  /** "Fördela veckan": `date` is any day of the week; the days from today to Sunday are proposed. */
+  @Post('weeks/:date/proposal')
+  @HttpCode(HttpStatus.OK)
+  @Throttle({ default: { limit: 30, ttl: 60_000 } })
+  weekProposal(
+    @Param('date') date: string,
+    @Body() dto: ProposalDto,
+    @CurrentUser() user: AuthenticatedUser,
+  ): Promise<WeekProposal> {
+    return this.suggestions.weekProposal(isoDate(date), dto.excludeUserIds ?? [], user);
+  }
+
+  @Post('weeks/:date/apply')
+  @HttpCode(HttpStatus.OK)
+  @Throttle({ default: { limit: 10, ttl: 60_000 } })
+  weekApply(@Param('date') date: string, @Body() dto: ApplyWeekDto, @CurrentUser() user: AuthenticatedUser): Promise<CoverApplyResponse> {
+    return this.suggestions.applyWeek(isoDate(date), dto, user);
   }
 
   // Rastvakt i vardagen (20261210090000): an absent rastvakt's pass on a

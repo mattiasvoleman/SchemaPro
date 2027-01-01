@@ -453,8 +453,8 @@ export const FRANVARO: DataFile = {
     { name: 'typ', doc: 'Typ av frånvaro: SICK (sjukdom), APPOINTMENT (besök) eller OTHER. Tom i ett registerutdrag om anmälan inte gäller personen utdraget är om.' },
     { name: 'elev_id', doc: 'Elevens id (personer.csv). Tomt i ett registerutdrag om anmälan inte gäller personen utdraget är om.' },
     { name: 'elev_epost', doc: 'Elevens e-postadress.' },
-    { name: 'anmald_av_id', doc: 'Id på den som anmälde (vårdnadshavare eller eleven). Tomt om personen har skyddad identitet. I ett utdrag om en person med skyddad identitet är den alltid tom, utom när personen själv anmälde.' },
-    { name: 'anmald_av_epost', doc: 'E-postadress till den som anmälde.' },
+    { name: 'anmald_av_id', doc: 'Id på den som anmälde (vårdnadshavare eller eleven). Tomt om personen är borttagen eller har skyddad identitet. I ett utdrag om en person med skyddad identitet är den alltid tom, utom när personen själv anmälde.' },
+    { name: 'anmald_av_epost', doc: 'E-postadress till den som anmälde. Tom på samma villkor som id:t.' },
     { name: 'anteckning', doc: 'Anteckning till anmälan, om det finns en. Tom om den nämner en person med skyddad identitet, och i ett registerutdrag om anmälan inte gäller personen utdraget är om.' },
     { name: 'beviljad_ledighet', doc: 'ja om skolan beviljat frånvaron som ledighet.' },
     { name: 'skapad', doc: 'När anmälan gjordes (UTC).' },
@@ -477,7 +477,7 @@ export const FRANVARO: DataFile = {
                  ${shown(reporterHidden, Prisma.sql`rp."email"`)} AS "reporterEmail",
                  ${shown(noteHidden, Prisma.sql`a."note"`)} AS note, a."grantedLeave" AS granted, ${ISO(Prisma.sql`a."createdAt"`)} AS created, a."date"::text AS key,
                  (${cut(studentHidden, about)} + ${cut(reporterHidden, Prisma.sql`a."reportedById"`)} + ${cut(kindHidden, Prisma.sql`a."type"`)} + ${cut(noteHidden, Prisma.sql`a."note"`)}) AS hid
-            FROM "AbsenceReports" a JOIN "Users" st ON st."id" = a."studentId" JOIN "Users" rp ON rp."id" = a."reportedById"
+            FROM "AbsenceReports" a JOIN "Users" st ON st."id" = a."studentId" LEFT JOIN "Users" rp ON rp."id" = a."reportedById"
            WHERE a."schoolId" = ${env.schoolId}::uuid
              AND NOT (a."studentId" = ANY(${markedOut}::uuid[]))
              ${env.scope.ids === null ? Prisma.empty : Prisma.sql`AND (a."studentId" = ANY(${[...env.scope.ids]}::uuid[]) OR a."reportedById" = ANY(${[...env.scope.ids]}::uuid[]))`}
@@ -551,8 +551,8 @@ export const LEDIGHETER: DataFile = {
     { name: 'id', doc: 'Ansökans id.' },
     { name: 'elev_id', doc: 'Elevens id (personer.csv). Tomt i ett registerutdrag om ansökan inte gäller personen utdraget är om (en lärare som beslutat, en vårdnadshavare som ansökt).' },
     { name: 'elev_epost', doc: 'Elevens e-postadress.' },
-    { name: 'begard_av_id', doc: 'Id på den som ansökte. Tomt om personen har skyddad identitet. I ett utdrag om en person med skyddad identitet är den alltid tom, utom när personen själv ansökte.' },
-    { name: 'begard_av_epost', doc: 'E-postadress till den som ansökte.' },
+    { name: 'begard_av_id', doc: 'Id på den som ansökte. Tomt om personen är borttagen eller har skyddad identitet. I ett utdrag om en person med skyddad identitet är den alltid tom, utom när personen själv ansökte.' },
+    { name: 'begard_av_epost', doc: 'E-postadress till den som ansökte. Tom på samma villkor som id:t.' },
     { name: 'fran', doc: 'Första dagen (ÅÅÅÅ-MM-DD).' },
     { name: 'till', doc: 'Sista dagen (ÅÅÅÅ-MM-DD).' },
     { name: 'skal', doc: 'Skälet som ansökan gavs. Tomt om det nämner en person med skyddad identitet, och i ett registerutdrag om ansökan inte gäller personen utdraget är om.' },
@@ -603,7 +603,7 @@ export const LEDIGHETER: DataFile = {
                  (${cut(studentHidden, about)} + ${cut(requesterHidden, Prisma.sql`l."requestedById"`)} + ${cut(deciderHidden, Prisma.sql`l."decidedById"`)}
                   + ${cut(referrerHidden, Prisma.sql`l."referredById"`)} + ${cut(reasonHidden, Prisma.sql`l."reason"`)} + ${cut(noteHidden, Prisma.sql`l."decisionNote"`)}
                   + ${cut(contactHidden, Prisma.sql`l."contactName"`)} + ${cut(contactHidden, Prisma.sql`l."contactPhone"`)} + ${cut(contactHidden, Prisma.sql`l."contactRelation"`)}) AS hid
-            FROM "LeaveRequests" l JOIN "Users" st ON st."id" = l."studentId" JOIN "Users" rq ON rq."id" = l."requestedById"
+            FROM "LeaveRequests" l JOIN "Users" st ON st."id" = l."studentId" LEFT JOIN "Users" rq ON rq."id" = l."requestedById"
             LEFT JOIN "Users" dc ON dc."id" = l."decidedById"
            WHERE l."schoolId" = ${env.schoolId}::uuid
              AND NOT (l."studentId" = ANY(${markedOut}::uuid[]))
@@ -750,7 +750,7 @@ export const NOTISER: DataFile = {
     { name: 'mottagare_id', doc: 'Mottagarens id (personer.csv).' },
     { name: 'mottagare_epost', doc: 'Mottagarens e-postadress.' },
     { name: 'typ', doc: 'Notisens typ, till exempel LEAVE_DECIDED eller LESSON_CANCELLED.' },
-    { name: 'innehall', doc: 'Notisens innehåll som JSON-text. I vårdnadshavarens sammanställning av frånvaro namnger pupilIds de egna barn den bygger på. Tomt om innehållet nämner en person med skyddad identitet, och i ett registerutdrag för en notis om en kollegas egen frånvaroanmälan (TEACHER_ABSENCE_REPORTED).' },
+    { name: 'innehall', doc: 'Notisens innehåll som JSON-text. I vårdnadshavarens sammanställning av frånvaro namnger pupilIds de egna barn den bygger på, och i en notis om en lektion namnger children de av barnen den gäller. Tomt om innehållet nämner en person med skyddad identitet, och i ett registerutdrag för en notis om en kollegas egen frånvaroanmälan (TEACHER_ABSENCE_REPORTED).' },
     { name: 'last', doc: 'När mottagaren läste notisen (UTC), tomt om den inte lästs.' },
     { name: 'epostad', doc: 'När notisen skickades som e-post (UTC), tomt om den inte gjorts.' },
     { name: 'skapad', doc: 'När notisen skapades (UTC).' },

@@ -17,12 +17,16 @@ import type {
   CounterRow,
   CoverSettings,
   DayProposal,
+  WeekProposal,
   DecisionInput,
   Hours,
   PassCandidates,
   PassDecisionInput,
   PoolWindow,
   PoolWindowInput,
+  SubstituteApplyInput,
+  SubstitutePreview,
+  SubstitutePreviewInput,
 } from "@/lib/cover-types";
 import type { StaffingWarning } from "@/lib/types";
 
@@ -301,6 +305,35 @@ export function usePassActions() {
 }
 
 /**
+ * "Vikarie till markerade": the preview writes nothing (it is a POST because of what it carries), and is asked again for each change of the
+ * substitute or the ticks; the write sends its basis back and is refused as COVER_PROPOSAL_STALE or COVER_NEW_WARNING when something moved.
+ */
+export function useSubstitutePreview(input: SubstitutePreviewInput | null) {
+  return useQuery({
+    // Not under a key a cover write invalidates: the write closes the dialog, and it asks anew when it opens.
+    queryKey: ["coverSubstitutePreview", input],
+    enabled: input !== null,
+    retry: false,
+    staleTime: 0,
+    gcTime: 0,
+    // Counted again per tick: the last answer for the same substitute stays on screen meanwhile, never another's.
+    placeholderData: (previous, previousQuery) =>
+      (previousQuery?.queryKey[1] as SubstitutePreviewInput | null | undefined)?.substituteId === input?.substituteId ? previous : undefined,
+    queryFn: () => api.post<SubstitutePreview>("/api/v1/cover/bulk/substitute/preview", input),
+  });
+}
+
+export function useSubstituteApply() {
+  const invalidate = useInvalidate();
+  const warn = useCoverAnswerWarnings();
+  return useMutation({
+    mutationFn: (input: SubstituteApplyInput) => api.post<ApplyDayAnswer>("/api/v1/cover/bulk/substitute", input),
+    onSuccess: warn,
+    onSettled: () => invalidate(),
+  });
+}
+
+/**
  * "Fördela dagen": a proposal is a POST that writes nothing, asked for on a
  * click (it reads the whole school's day), so it is a mutation here; apply
  * sends the proposal's basis back and is refused as COVER_PROPOSAL_STALE when
@@ -336,6 +369,33 @@ export function useApplyProposal() {
       basis: string;
       items: { lessonId: string; absenceId: string; userId: string }[];
     }) => api.post<ApplyDayAnswer>(`/api/v1/cover/days/${date}/apply`, { basis, items }),
+    onSuccess: warn,
+    onSettled: () => invalidate(),
+  });
+}
+
+/** Fördela veckan: `date` is any day of the week. Writes nothing. */
+export function useWeekProposal() {
+  return useMutation({
+    mutationFn: ({ date, excludeUserIds }: { date: string; excludeUserIds?: string[] }) =>
+      api.post<WeekProposal>(`/api/v1/cover/weeks/${date}/proposal`, excludeUserIds?.length ? { excludeUserIds } : {}),
+  });
+}
+
+/** The week's apply answers as the day's does (cover-apply.contract.test.ts). */
+export function useApplyWeek() {
+  const invalidate = useInvalidate();
+  const warn = useCoverAnswerWarnings();
+  return useMutation({
+    mutationFn: ({
+      date,
+      basis,
+      items,
+    }: {
+      date: string;
+      basis: WeekProposal["basis"];
+      items: { lessonId: string; absenceId: string; userId: string }[];
+    }) => api.post<ApplyDayAnswer>(`/api/v1/cover/weeks/${date}/apply`, { basis, items }),
     onSuccess: warn,
     onSettled: () => invalidate(),
   });

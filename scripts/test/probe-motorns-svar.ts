@@ -298,14 +298,14 @@ export async function motornsSvarChecks(owner: Client, api: PrismaService, check
 
   const engine = new EngineStub();
   // Förlagda poster are judged by the hand edit's clash rule (MasterLessonsService), which the proxy is built with when a week has one.
-  const masters = new MasterLessonsService(api, { notifyMasterTimetableChanged: () => undefined } as never, { recipientsForLessons: async () => [], notifyUsers: async () => undefined } as never);
+  const masters = new MasterLessonsService(api, { notifyMasterTimetableChanged: () => undefined } as never, { childrenToName: async () => new Map(), recipientsForLessons: async () => [], notifyUsers: async () => undefined } as never);
   const proxy = new OptimizationProxyService(api, engine.http as never, { getOrThrow: () => ({ baseUrl: 'http://engine.invalid', apiKey: 'k'.repeat(32), timeoutMs: 120_000 }) } as never, masters);
   const notices: string[] = [];
   const realtime = {
     notifyMasterTimetableChanged: (schoolId: string) => notices.push(schoolId),
     notifyLessonChanged: async () => undefined,
   } as unknown as RealtimeService;
-  const silent = { recipientsForLessons: async () => [], recipientsPerLesson: async (_tx: unknown, scopes: unknown[]) => scopes.map(() => []), notifyUsers: async () => undefined } as unknown as NotificationsService;
+  const silent = { childrenToName: async () => new Map(), recipientsForLessons: async () => [], recipientsPerLesson: async (_tx: unknown, scopes: unknown[]) => scopes.map(() => []), notifyUsers: async () => undefined } as unknown as NotificationsService;
   const versions = new ScheduleVersionsService(api, silent as never);
   const configOf = { get: (key: string) => (key === 'candidates' ? { maxSeconds: 30, runsMax: 2, solverWorkers: 4, background: false } : undefined) } as never;
   const candidates = new ScheduleCandidatesService(api, proxy, versions, realtime, configOf);
@@ -1059,7 +1059,9 @@ export async function motornsSvarChecks(owner: Client, api: PrismaService, check
       (await one<{ n: number }>(`SELECT count(*)::int AS n FROM "CalendarLessons" WHERE "masterLessonId" = $1 AND "roomId" = $2`, [moved.id, moved.to])).n,
       (await one<{ n: number }>(`SELECT count(*)::int AS n FROM "ScheduleVersions" WHERE "schoolId" = $1`, [w.school])).n,
     ];
-    const told = async () => (await all<{ userId: string }>(`SELECT "userId" FROM "Notifications" WHERE "schoolId" = $1 AND type = 'SCHEDULE_CHANGED'`, [w.school])).map((row) => row.userId).sort();
+    // The families: the lessons' teachers are told too (teacher-notices.ts) and are not counted here.
+    const told = async () =>
+      (await all<{ userId: string }>(`SELECT n."userId" FROM "Notifications" n JOIN "Users" u ON u.id = n."userId" WHERE n."schoolId" = $1 AND n.type = 'SCHEDULE_CHANGED' AND u.role <> 'TEACHER'`, [w.school])).map((row) => row.userId).sort();
     const inTheLesson = (
       await all<{ id: string }>(`SELECT u.id FROM "Users" u JOIN "MasterLessons" m ON m."studentGroupId" = u."studentGroupId" WHERE m.id = $1 AND u.role = 'STUDENT'`, [moved.id])
     ).map((row) => row.id);

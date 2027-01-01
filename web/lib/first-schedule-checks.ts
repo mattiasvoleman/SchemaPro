@@ -17,6 +17,10 @@ export const CHECK_OF_GAP: Readonly<Record<string, CheckWeight | null>> = {
   LUNCH_OFF: "lowers",
   CLASSES_WITHOUT_POSTS: "lowers",
   CLASSES_WITHOUT_GRADE: "lowers",
+  // The following year's alone, which this page does not read.
+  EMPTY_CLASSES: null,
+  PUPILS_WITHOUT_PLACE: null,
+  PLANNED_CHANGES_REFUSED: null,
   TEACHING_GROUPS_WITHOUT_MEMBERS: "lowers",
   // Said from the tray, which counts the lessons themselves: a post of a share with no teacher is laid in part, and the post count cannot say which.
   UNSTAFFED_POSTS: null,
@@ -39,6 +43,9 @@ export const CHECK_OF_GAP: Readonly<Record<string, CheckWeight | null>> = {
   ACK_OFF: null,
   VIEWER_OFF: null,
   SICK_REPORT_OFF: null,
+  // Whose group a pupil is in changes no lesson a run lays.
+  PUPILS_WITHOUT_HALF: null,
+  PUPILS_OUTSIDE_PARALLEL_GROUPS: null,
 };
 
 /** The gaps that are the school's and not a läsår's: said of a year the intake did not read too (it reads the active one alone). */

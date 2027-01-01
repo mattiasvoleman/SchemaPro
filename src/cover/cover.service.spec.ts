@@ -31,7 +31,7 @@ describe('CoverService', () => {
   let tx: TxMock;
   let prisma: PrismaMock;
   let realtime: { notifyLessonChanged: jest.Mock; notifyLessonsChanged: jest.Mock; notifyCoverBoardChanged: jest.Mock };
-  let notifications: { notifyUsers: jest.Mock; recipientsForLessons: jest.Mock; outboxMark: jest.Mock; outboxTruncate: jest.Mock };
+  let notifications: { notifyUsers: jest.Mock; recipientsForLessons: jest.Mock; outboxMark: jest.Mock; outboxTruncate: jest.Mock; childrenToName: jest.Mock };
   let cover: CoverService;
   let calendar: CalendarLessonsService;
 
@@ -43,7 +43,7 @@ describe('CoverService', () => {
       notifyLessonsChanged: jest.fn().mockResolvedValue(undefined),
       notifyCoverBoardChanged: jest.fn(),
     };
-    notifications = { notifyUsers: jest.fn().mockResolvedValue(1), recipientsForLessons: jest.fn().mockResolvedValue([]), outboxMark: jest.fn().mockReturnValue(0), outboxTruncate: jest.fn() };
+    notifications = { notifyUsers: jest.fn().mockResolvedValue(1), recipientsForLessons: jest.fn().mockResolvedValue([]), outboxMark: jest.fn().mockReturnValue(0), outboxTruncate: jest.fn(), childrenToName: jest.fn().mockResolvedValue(new Map()) };
     calendar = new CalendarLessonsService(
       prisma as unknown as PrismaService,
       realtime as unknown as RealtimeService,
@@ -114,6 +114,19 @@ describe('CoverService', () => {
     const error = await promise.then(() => null, (e: unknown) => e);
     return (error as { getResponse?: () => { code?: string } } | null)?.getResponse?.().code ?? String(error);
   };
+
+  describe('the notices of a decision', () => {
+    it('tells somebody who comes onto a released pass that it goes ahead, but not when they are the one deciding', async () => {
+      const arrive = jest.spyOn(calendar, 'notifyLessonTeacher').mockResolvedValue(undefined as never);
+      tx.school.findUnique.mockResolvedValue({ timezone: 'Europe/Stockholm' });
+      const admin = testUser({ schoolId: SCHOOL, userId: A });
+      const effects = { lessonIds: [], dates: [], notices: [{ kind: 'ARRIVING', userId: A, lessonId: LESSON }, { kind: 'ARRIVING', userId: S, lessonId: LESSON }], classNotices: [] };
+
+      await (cover as unknown as { tellIn: (...args: unknown[]) => Promise<void> }).tellIn(tx, admin, effects, 'key', false);
+
+      expect(arrive.mock.calls.map((call) => call[2])).toEqual([S]);
+    });
+  });
 
   describe('decide', () => {
     it('decides through the store it is given (a day’s apply): the pair is read from it and the assignment is handed it, and the transaction is asked for neither', async () => {
@@ -336,6 +349,7 @@ describe('CoverService', () => {
         schoolId: SCHOOL,
         idempotencyKey: expect.any(String),
         userIds: ['pupil', 'parent', A],
+        children: new Map(),
         type: 'LESSON_SUPERVISED_STUDY',
         meta: { subjectName: 'Matematik', startsAt: START.toISOString() },
         email: {
@@ -737,6 +751,7 @@ describe('CoverService', () => {
             schoolId: SCHOOL,
             idempotencyKey: expect.any(String),
             userIds: ['pupil', 'parent', A],
+            children: new Map(),
             type: 'LESSON_REINSTATED',
             meta: { subjectName: 'Matematik', startsAt: START.toISOString() },
             email: {

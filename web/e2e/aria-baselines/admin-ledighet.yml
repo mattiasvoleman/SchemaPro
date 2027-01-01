@@ -19,8 +19,8 @@
         - paragraph: "Läsåret <läsår>: ingen ledighet beviljad, 1 ansökan till väntar"
         - paragraph: Resa
         - paragraph: Ansökt av Tom Vik · <datum>
-        - text: Kommentar till vårdnadshavaren , Ines Vik, <datum>–<datum> (valfritt)
-        - textbox "Kommentar till vårdnadshavaren , Ines Vik, <datum>–<datum> (valfritt)"
+        - text: Kommentar till beslutet , Ines Vik, <datum>–<datum> (valfritt)
+        - textbox "Kommentar till beslutet , Ines Vik, <datum>–<datum> (valfritt)"
         - button "Bevilja Ines Vik, <datum>–<datum>": Bevilja
         - button "Avslå Ines Vik, <datum>–<datum>": Avslå
   - region "Hos elevens mentor":
@@ -32,8 +32,8 @@
         - paragraph: "Läsåret <läsår>: ingen ledighet beviljad, 1 ansökan till väntar"
         - paragraph: Familjeresa till mormor
         - paragraph: Ansökt av Sara Nord · <datum>
-        - text: Kommentar till vårdnadshavaren , Ella Nord, <datum>–<datum> (valfritt)
-        - textbox "Kommentar till vårdnadshavaren , Ella Nord, <datum>–<datum> (valfritt)"
+        - text: Kommentar till beslutet , Ella Nord, <datum>–<datum> (valfritt)
+        - textbox "Kommentar till beslutet , Ella Nord, <datum>–<datum> (valfritt)"
         - button "Bevilja Ella Nord, <datum>–<datum>": Bevilja
         - button "Avslå Ella Nord, <datum>–<datum>": Avslå
   - region "Så tar skolan emot ledighetsansökningar":

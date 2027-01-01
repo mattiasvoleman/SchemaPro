@@ -246,6 +246,23 @@ export interface DayProposal {
   unassigned: { lessonId: string; absenceId: string; why: "NO_FEASIBLE_CANDIDATE" | "CONSUMED" }[];
 }
 
+/**
+ * "Fördela veckan" (cover-suggestions.service.ts `weekProposal`): the day's proposal for each day from today to Sunday, each counting what the
+ * days before it gave. Above `cap` open rows nothing is proposed.
+ */
+export interface WeekProposal {
+  from: string;
+  to: string;
+  rows: number;
+  cap: number;
+  /** One fingerprint per day that was looked at, sent back with the apply. */
+  basis: { date: string; basis: string }[];
+  items: (DayProposal["items"][number] & { date: string })[];
+  unassigned: (DayProposal["unassigned"][number] & { date: string })[];
+  /** Rows with a question still out: left to whoever was asked. */
+  asked: { date: string; lessonId: string; absenceId: string; userIds: string[] }[];
+}
+
 export interface DecisionInput {
   lessonId: string;
   absenceId: string;
@@ -257,6 +274,55 @@ export interface DecisionInput {
 export interface BulkInput {
   action: "CANCELLED" | "SUPERVISED_STUDY" | "UNDO";
   items: { lessonId: string; absenceId: string; expected: CoverStatus }[];
+}
+
+/** Vikarie till markerade (cover-substitute.service.ts): at most so many rows at a time (the gateway's SUBSTITUTE_ROWS_MAX). */
+export const SUBSTITUTE_ROWS_MAX = 60;
+
+export interface SubstituteCandidate {
+  userId: string;
+  kind: CoverPersonKind;
+  rows: number;
+  clean: number;
+  counter: { weekLessons: number; termLessons: number };
+}
+
+export interface SubstituteRow {
+  lessonId: string;
+  absenceId: string;
+  take: boolean;
+  verdict: "OK" | "WARNING" | "REFUSED" | "DECIDED" | "FOLLOWS";
+  warnings: { code: string; params?: Record<string, string | number> | null; message?: string }[];
+  /** The warnings with their values as one string; the write sends it back for a ticked row. */
+  fingerprint: string;
+  /** FOLLOWS: the absence of the row of the same lesson this one goes with. */
+  follows: string | null;
+  refusal: { code: string } | null;
+  current: {
+    status: CoverStatus;
+    decision: CoverDecisionKind | null;
+    substituteId: string | null;
+    stale: boolean;
+    asked: number;
+  } | null;
+}
+
+export interface SubstitutePreview {
+  basis: string;
+  rows: SubstituteRow[] | null;
+  candidates: SubstituteCandidate[] | null;
+  outOfReach: number;
+}
+
+export interface SubstitutePreviewInput {
+  substituteId?: string;
+  items: { lessonId: string; absenceId: string; take?: boolean; approved?: string[] }[];
+}
+
+export interface SubstituteApplyInput {
+  substituteId: string;
+  basis: string;
+  items: { lessonId: string; absenceId: string; take: boolean; fingerprint: string }[];
 }
 
 /** cover-reports.service.ts CounterView. */

@@ -12,7 +12,10 @@ import {
   filingErrorText,
   omitKey,
   requestLeave,
+  unansweredWithdrawText,
   withConsentAnswer,
+  withdrawErrorText,
+  withdrawLeaveRequest,
 } from './leaveRequests';
 import type { LeaveRequestRow } from '../types';
 
@@ -399,6 +402,42 @@ describe('consentErrorText', () => {
     expect(consentErrorText(await refused(500), sv)).toEqual({ text: 'Svaret gick inte att skicka. Försök igen.', moved: false });
     expect(consentErrorText(await refused(409, 'SOMETHING_NEW'), en)).toEqual({ text: 'The answer could not be sent. Try again.', moved: false });
     expect(consentErrorText('boom', en).text).toBe('The answer could not be sent. Try again.');
+  });
+});
+
+describe('withdrawLeaveRequest', () => {
+  it('posts to the request’s own withdraw route with nothing in it, and hands back the gateway’s answer', async () => {
+    fetchMock.mockResolvedValue(answer(201, { id: REQUEST, status: 'WITHDRAWN' }));
+    await expect(withdrawLeaveRequest(REQUEST)).resolves.toEqual({ id: REQUEST, status: 'WITHDRAWN' });
+    expect(fetchMock).toHaveBeenCalledWith(`${BASE}/${REQUEST}/withdraw`, {
+      method: 'POST',
+      headers: { 'X-SchemaPro-Client': 'app', Authorization: 'Bearer jwt-guardian' },
+    });
+  });
+
+  it('says what the list says where no answer came', () => {
+    expect(unansweredWithdrawText('WITHDRAWN', sv)).toBe(sv('leave.withdraw.done'));
+    expect(unansweredWithdrawText('PENDING', sv)).toBe(sv('leave.withdraw.offline'));
+    expect(unansweredWithdrawText(undefined, sv)).toBe(sv('leave.withdraw.noAnswer'));
+    for (const decided of ['APPROVED', 'REJECTED', 'GUARDIAN_DECLINED'] as const) {
+      expect(unansweredWithdrawText(decided, sv)).toBe(sv('leave.withdraw.decided'));
+    }
+  });
+
+  it('says each refusal in the reader’s language', async () => {
+    const refused = async (status: number, code?: string): Promise<unknown> => {
+      fetchMock.mockResolvedValue(answer(status, code ? { message: 'x', code } : { message: 'x' }));
+      return withdrawLeaveRequest(REQUEST).catch((e: unknown) => e);
+    };
+    const words = async (status: number, code?: string): Promise<string> => withdrawErrorText(await refused(status, code), sv);
+    expect(await words(409, 'LEAVE_REQUEST_DECIDED')).toBe(sv('leave.withdraw.decided'));
+    expect(await words(403, 'LEAVE_WITHDRAW_NOT_YOURS')).toBe(sv('leave.withdraw.notYours'));
+    expect(await words(404, 'LEAVE_REQUEST_NOT_FOUND')).toBe(sv('leave.withdraw.gone'));
+    // A gateway with no such route says 404 and names nothing.
+    expect(await words(404)).toBe(sv('leave.withdraw.notHere'));
+    expect(await words(500)).toBe(sv('leave.withdraw.failed'));
+    expect(withdrawErrorText(new TypeError('Network request failed'), sv)).toBe(sv('leave.withdraw.offline'));
+    expect(withdrawErrorText(await refused(409, 'LEAVE_REQUEST_DECIDED'), en)).toBe(en('leave.withdraw.decided'));
   });
 });
 

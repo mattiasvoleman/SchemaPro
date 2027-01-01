@@ -213,9 +213,14 @@ async function main(): Promise<void> {
   // The people of every class are the same one person here, so that a notice written lesson by lesson and one written once for all can be told apart by their number.
   const family = randomUUID();
   const notifications = {
+    childrenToName: async () => new Map(),
     recipientsForLessons: async () => [family],
     recipientsPerLesson: async (_tx: unknown, scopes: readonly unknown[]) => scopes.map(() => [family]),
-    notifyUsers: async (_tx: unknown, input: { type: string }) => (sent.push(input.type), 1),
+    // `sent` is what the FAMILY is told: the lessons' teachers are told of a change too (teacher-notices.ts), and that notice is not one of the classes'.
+    notifyUsers: async (_tx: unknown, input: { type: string; userIds: string[] }) => {
+      if (input.type !== 'SCHEDULE_CHANGED' || input.userIds.includes(family)) sent.push(input.type);
+      return 1;
+    },
   } as never;
   const masters = new MasterLessonsService(api, realtime, notifications);
   const tray = new BoardTrayService(api, masters);

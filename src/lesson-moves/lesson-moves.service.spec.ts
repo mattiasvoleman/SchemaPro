@@ -51,7 +51,7 @@ describe('LessonMovesService', () => {
   let tx: TxMock;
   let prisma: PrismaMock;
   let realtime: { notifyLessonsChanged: jest.Mock };
-  let notifications: { notifyUsers: jest.Mock; guardiansOf: jest.Mock };
+  let notifications: { notifyUsers: jest.Mock; guardiansOf: jest.Mock; childrenToName: jest.Mock };
   let service: LessonMovesService;
   let lessons: Record<string, ReturnType<typeof row>>;
   /** The roster of each lesson, by id, as the one roster reader would answer it. */
@@ -67,7 +67,7 @@ describe('LessonMovesService', () => {
     tx = createTxMock();
     prisma = createPrismaMock(tx);
     realtime = { notifyLessonsChanged: jest.fn().mockResolvedValue(undefined) };
-    notifications = { notifyUsers: jest.fn().mockResolvedValue(1), guardiansOf: jest.fn().mockResolvedValue([GUARDIAN]) };
+    notifications = { notifyUsers: jest.fn().mockResolvedValue(1), guardiansOf: jest.fn().mockResolvedValue([GUARDIAN]), childrenToName: jest.fn().mockResolvedValue(new Map()) };
     service = new LessonMovesService(
       prisma as unknown as PrismaService,
       realtime as unknown as RealtimeService,
@@ -129,6 +129,18 @@ describe('LessonMovesService', () => {
       expect(guardianNotice).toBeDefined();
       expect(guardianNotice.email.subject).toMatch(/byter lektion/);
       expect(JSON.stringify(guardianNotice)).not.toMatch(/Elev|Klass 1|Sal/);
+    });
+
+    it('names the moved child, and no sibling, in the guardian’s notice in the inbox', async () => {
+      tx['schoolDaySettings']!['findUnique']!.mockResolvedValue({ guardianNoticeOnMove: true });
+      const children = new Map([[GUARDIAN, [{ id: PUPIL, name: 'Ada' }]]]);
+      notifications.childrenToName.mockResolvedValue(children);
+      await service.move(PUPIL, X, Y, admin());
+      expect(notifications.childrenToName.mock.calls).toEqual([[tx, [GUARDIAN], [PUPIL]]]);
+      const guardianNotice = notifications.notifyUsers.mock.calls.map(([, input]) => input).find((input) => input.userIds.includes(GUARDIAN));
+      expect(guardianNotice.children).toBe(children);
+      // Never in the mail, which names no child.
+      expect(JSON.stringify(guardianNotice.email)).not.toContain('Ada');
     });
 
     it('does not tell the teacher who made the move', async () => {

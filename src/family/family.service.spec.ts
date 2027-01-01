@@ -72,7 +72,7 @@ describe('FamilyService', () => {
       ({ where, select }: { where?: { id?: string }; select?: Record<string, unknown> }) =>
         Promise.resolve(
           where?.id === STUDENT_ID
-            ? asSelected({ id: STUDENT_ID, role: 'STUDENT', schoolId: SCHOOL_ID }, select)
+            ? asSelected({ id: STUDENT_ID, role: 'STUDENT', schoolId: SCHOOL_ID, isActive: true }, select)
             : null,
         ),
     );
@@ -350,6 +350,20 @@ describe('FamilyService', () => {
       );
     });
 
+    it('refuses a report about a pupil who has left, whoever sends it, and writes nothing', async () => {
+      tx.user.findUnique.mockResolvedValue({ schoolId: SCHOOL_ID, isActive: false });
+      tx.guardianStudent.findFirst.mockResolvedValue({ id: LINK_ID });
+      // Of age as well: who has left is answered so, whatever their age.
+      tx.$queryRaw.mockResolvedValue([{ ofAge: true }]);
+      for (const user of [guardianUser(), testUser({ role: Role.SCHOOL_ADMIN, schoolId: SCHOOL_ID })]) {
+        for (const dto of [reportDto(), { ...reportDto(), date: '2027-03-04', endDate: '2027-03-08' }]) {
+          await expect(service.createAbsenceReport(dto as any, user)).rejects.toMatchObject({ status: 409, response: { code: 'FAMILY_PUPIL_INACTIVE' } });
+        }
+      }
+      expect(tx.absenceReport.create).not.toHaveBeenCalled();
+      expect(tx.absenceReport.createManyAndReturn).not.toHaveBeenCalled();
+    });
+
     it('refuses a pupil who is not of age, by the database’s answer, and writes nothing', async () => {
       // The day itself is PupilAdultDates', which the pupil does not read: the database answers yes or no, and no for a
       // pupil with no day on record (rls-policies.sql section 35 holds where the line goes).
@@ -368,15 +382,26 @@ describe('FamilyService', () => {
       expect(tx.absenceReport.create).not.toHaveBeenCalled();
     });
 
-    it('asks no age of a guardian or an administrator', async () => {
+    it('asks no age of an administrator', async () => {
       arrangeStudent();
-      tx.guardianStudent.findFirst.mockResolvedValue({ id: LINK_ID });
 
-      await service.createAbsenceReport(reportDto() as any, guardianUser());
       await service.createAbsenceReport(reportDto() as any, testUser());
 
       expect(tx.$queryRaw).not.toHaveBeenCalled();
-      expect(tx.absenceReport.create).toHaveBeenCalledTimes(2);
+      expect(tx.absenceReport.create).toHaveBeenCalledTimes(1);
+    });
+
+    it('refuses a guardian of a pupil of age, one day or several, and writes nothing', async () => {
+      arrangeStudent();
+      tx.guardianStudent.findFirst.mockResolvedValue({ id: LINK_ID });
+      tx.$queryRaw.mockResolvedValue([{ ofAge: true }]);
+      for (const dto of [reportDto(), { ...reportDto(), date: '2027-03-04', endDate: '2027-03-08' }]) {
+        await expect(service.createAbsenceReport(dto as any, guardianUser())).rejects.toMatchObject({
+          status: 403,
+          response: { code: 'ABSENCE_PUPIL_IS_OF_AGE' },
+        });
+      }
+      expect(tx.absenceReport.create).not.toHaveBeenCalled();
     });
 
     it('forbids a student reporting for another student', async () => {
@@ -461,6 +486,7 @@ describe('FamilyService', () => {
         // NOW is 2026-08-07T08:00Z, 10:00 in Stockholm, so this is the school's today.
         date: new Date('2026-08-07T00:00:00.000Z'),
         type: 'SICK',
+        grantedLeave: false,
         ...overrides,
       };
       // Found by its id only; any other id is a report RLS does not show.
@@ -499,6 +525,14 @@ describe('FamilyService', () => {
       ).resolves.toEqual({ id: REPORT_ID });
     });
 
+    it('lets the school, and no guardian, remove a report that names no reporter', async () => {
+      arrangeReport({ reportedById: null });
+
+      await expect(service.removeAbsenceReport(REPORT_ID, guardianUser())).rejects.toThrow('Only the reporter may remove this report.');
+      expect(tx.absenceReport.delete).not.toHaveBeenCalled();
+      await expect(service.removeAbsenceReport(REPORT_ID, testUser())).resolves.toEqual({ id: REPORT_ID });
+    });
+
     it('forbids a non-admin who is not the reporter', async () => {
       arrangeReport();
 
@@ -508,6 +542,40 @@ describe('FamilyService', () => {
           testUser({ role: Role.GUARDIAN, userId: 'someone-else' }),
         ),
       ).rejects.toThrow('Only the reporter may remove this report.');
+      expect(tx.absenceReport.delete).not.toHaveBeenCalled();
+    });
+
+    /*
+     * A pupil of age takes back what a guardian reported about them. The database says who is of age and whose the
+     * reports are (app.leave_pupil_of_age, then app.current_pupil_guardian_reporter_ids), in that order.
+     */
+    const pupil = () => testUser({ role: Role.STUDENT, userId: STUDENT_ID, schoolId: SCHOOL_ID });
+    const answersAs = (ofAge: boolean, guardians: string[]) =>
+      tx.$queryRaw.mockImplementation((strings: TemplateStringsArray) =>
+        Promise.resolve(strings.join('?').includes('current_pupil_guardian_reporter_ids') ? [{ ids: guardians }] : [{ ofAge }]),
+      );
+
+    it.each([
+      ['a guardian’s', GUARDIAN_ID],
+      ['one whose reporter is removed', null],
+    ])('lets a pupil of age remove %s report', async (_label, reportedById) => {
+      arrangeReport({ reportedById });
+      answersAs(true, [GUARDIAN_ID]);
+
+      await expect(service.removeAbsenceReport(REPORT_ID, pupil())).resolves.toEqual({ id: REPORT_ID });
+    });
+
+    it.each([
+      ['the school’s own', { reportedById: 'the-teacher' }, true],
+      ['a granted leave, also one a guardian is named on', { grantedLeave: true }, true],
+      ['a granted leave whose reporter is removed', { reportedById: null, grantedLeave: true }, true],
+      ['a guardian’s, before the pupil is of age', {}, false],
+      ['one with no reporter, before the pupil is of age', { reportedById: null }, false],
+    ])('keeps a pupil from removing %s', async (_label, row, ofAge) => {
+      arrangeReport(row);
+      answersAs(ofAge, [GUARDIAN_ID]);
+
+      await expect(service.removeAbsenceReport(REPORT_ID, pupil())).rejects.toMatchObject({ response: { code: 'ABSENCE_ONLY_REPORTER' } });
       expect(tx.absenceReport.delete).not.toHaveBeenCalled();
     });
 
@@ -598,16 +666,20 @@ describe('FamilyService', () => {
       arrangeStudentRow();
       arrangeZones();
       tx.guardianStudent.findFirst.mockResolvedValue({ id: LINK_ID });
-      tx.$queryRaw.mockResolvedValue([{ ofAge: true }]);
       tx.absenceReport.create.mockResolvedValue({ id: REPORT_ID });
     });
 
     it('refuses a guardian and a pupil yesterday, writing nothing, and takes today', async () => {
+      // The pupil of age reports for themselves; the guardian's pupil is not of age.
+      const reports = (date: string, user: ReturnType<typeof testUser>) => {
+        tx.$queryRaw.mockResolvedValue([{ ofAge: user.role === Role.STUDENT }]);
+        return service.createAbsenceReport(on(date) as any, user);
+      };
       for (const user of [guardianUser(), pupil()]) {
-        await expect(service.createAbsenceReport(on('2026-08-06') as any, user)).rejects.toMatchObject(passed);
+        await expect(reports('2026-08-06', user)).rejects.toMatchObject(passed);
       }
       expect(tx.absenceReport.create).not.toHaveBeenCalled();
-      for (const user of [guardianUser(), pupil()]) await service.createAbsenceReport(on('2026-08-07') as any, user);
+      for (const user of [guardianUser(), pupil()]) await reports('2026-08-07', user);
       expect(tx.absenceReport.create).toHaveBeenCalledTimes(2);
     });
 

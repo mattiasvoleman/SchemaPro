@@ -62,6 +62,7 @@ import {
 } from "@/components/ui/select";
 import { TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { apiErrorText } from "@/lib/api-error-text";
+import { useWaitingArrivals } from "@/lib/pupil-change-queries";
 
 /*
  * Massåtgärder's dialogs, fetched on the first click of Redigera or Ta bort in
@@ -120,6 +121,8 @@ export default function GroupsPage() {
   const [importOpen, setImportOpen] = useState(false);
   const [editing, setEditing] = useState<StudentGroup | null>(null);
   const [deleting, setDeleting] = useState<StudentGroup | null>(null);
+  // Pupils waiting to start in the class are said before it is deleted (E3a).
+  const arrivals = useWaitingArrivals(deleting?.kind === "CLASS");
   const [membersFor, setMembersFor] = useState<StudentGroup | null>(null);
   // Halvklasser: "Dela klassen" or "Placera elever", for one class.
   const [halvesFor, setHalvesFor] = useState<{ mode: "split" | "place"; theClass: StudentGroup } | null>(null);
@@ -380,6 +383,25 @@ export default function GroupsPage() {
    */
   const deleteBody = (group: StudentGroup | null): string => {
     if (!group) return tCommon("deleteConfirmBody");
+    const placed = placedAhead(group);
+    const waiting = arrivals.data?.byClass[group.id] ?? 0;
+    const said = [
+      placed > 0 ? t("deletePlaced", { count: placed }) : null,
+      waiting > 0 ? t("deleteArrivals", { count: waiting }) : null,
+      consequencesOf(group),
+    ];
+    return said.filter(Boolean).join(" ");
+  };
+
+  // Pupils placed in a class of a later läsår (next year's intake) are left without a class by its removal.
+  const placedAhead = (group: StudentGroup): number => {
+    const active = years.find((year) => year.isActive);
+    const own = years.find((year) => year.id === group.academicYearId);
+    if (!active || !own || !(own.startDate > active.startDate)) return 0;
+    return (people ?? []).filter((person) => person.role === "STUDENT" && person.studentGroupId === group.id).length;
+  };
+
+  const consequencesOf = (group: StudentGroup): string => {
     const halvesOf = (groups ?? []).filter((other) => other.halfOfId === group.id).map((half) => half.name);
     if (halvesOf.length > 0) {
       return `${t("halves.deleteClass", { halves: halvesOf.sort((a, b) => a.localeCompare(b, "sv")).join(", ") })} ${tCommon("deleteConfirmBody")}`;

@@ -2,7 +2,7 @@ import { readdirSync, readFileSync, statSync } from "node:fs";
 import path from "node:path";
 import type { Persona } from "./stub/sessions";
 import { addDays, THIS_MONDAY } from "./stub/fixtures/calendar";
-import { CALENDAR_LESSON_TEACHERS, CALENDAR_LESSONS, GROUPS, TEACHERS, YEAR } from "./stub/fixtures/world";
+import { CALENDAR_LESSON_TEACHERS, CALENDAR_LESSONS, GROUPS, STUDENTS, TEACHERS, YEAR } from "./stub/fixtures/world";
 
 /**
  * Every signed-in page, and who it is checked as.
@@ -78,6 +78,8 @@ const QUERY: Record<string, string> = {
   "/teacher/tjanst/uppdragsbeskrivning": `year=${YEAR.id}`,
   // Grundschemat as the menu opens it; ?first=1, from Generera's time-limit card, opens Lägg ett första schema.
   "/admin/timetable": "",
+  // The current week; ?week= comes from the link of the notice that the schedule has changed.
+  "/teacher": "",
   // Today by day; ?date= and ?view=week come from the board's own controls.
   "/admin/cover": "",
   // Krisläge; ?alarm= opens the live view on an alarm, from a refused start's link.
@@ -92,6 +94,8 @@ const QUERY: Record<string, string> = {
   "/admin/timplan/tackning": "",
   // ?guardians= opens one pupil's guardians, from the integration review.
   "/admin/people": "",
+  // One pupil's page; without ?id= it is the empty form for a new one. Ines: a half to choose, a guardian to invite.
+  "/admin/people/pupil": `id=${STUDENTS.ines.id}`,
   // ?filter=GUARDIAN_DECLINED opens the tab of the requests a guardian's no ended, from the bell's link.
   "/admin/leave": "",
   // ?date= and ?filter=unreported open a day's lessons without a register, from the start page; without them, today's lessons.

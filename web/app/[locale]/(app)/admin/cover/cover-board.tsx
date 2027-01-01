@@ -26,7 +26,7 @@ import { useCoverRequestActions } from "@/lib/cover-request-queries";
 import { requestErrorText } from "@/lib/cover-request-errors";
 import { MAX_REQUEST_LESSONS, canAskColleagues } from "@/lib/cover-request-view";
 import type { BoardRequest } from "@/lib/cover-request-types";
-import type { BoardItem, BulkInput, CounterRow, CoverDecisionKind } from "@/lib/cover-types";
+import { SUBSTITUTE_ROWS_MAX, type BoardItem, type BulkInput, type CounterRow, type CoverDecisionKind } from "@/lib/cover-types";
 import { shiftDate } from "@/lib/cover-absence-form";
 import {
   absentIds,
@@ -90,6 +90,12 @@ const CandidatesDialog = lazy(() =>
 );
 const ProposalDialog = lazy(() =>
   import("./proposal-dialog").then((module) => ({ default: module.ProposalDialog })),
+);
+const WeekProposalDialog = lazy(() =>
+  import("./week-proposal-dialog").then((module) => ({ default: module.WeekProposalDialog })),
+);
+const BulkSubstituteDialog = lazy(() =>
+  import("./bulk-substitute-dialog").then((module) => ({ default: module.BulkSubstituteDialog })),
 );
 /*
  * "Fråga kollegor" (Vikariefrågan) is lazy too, and mounted on the first
@@ -290,6 +296,8 @@ export function CoverBoard({ initialDate, initialView }: { initialDate: string |
   const [proposalMounted, setProposalMounted] = useState(false);
   const [cancelling, setCancelling] = useState<BoardItem | null>(null);
   const [confirmingBulk, setConfirmingBulk] = useState<"CANCELLED" | "UNDO" | null>(null);
+  const [substituteFor, setSubstituteFor] = useState<BoardItem[] | null>(null);
+  const [substituteMounted, setSubstituteMounted] = useState(false);
   // When a write met a DRAFT publish in progress (0 = no banner). The banner
   // goes with the next read of the board after it — a realtime refetch on
   // master_timetable_updated, the poll, another day — or the next write.
@@ -351,6 +359,8 @@ export function CoverBoard({ initialDate, initialView }: { initialDate: string |
   };
   const dayText = (day: string) =>
     new Date(`${day}T12:00:00`).toLocaleDateString(locale, { weekday: "long", day: "numeric", month: "long" });
+  const absentName = (lessonId: string, absenceId: string) =>
+    nameOf(items.find((item) => item.lessonId === lessonId && item.absenceId === absenceId)?.absentTeacherId ?? "");
 
   const failed = (error: unknown) => {
     const code = errorCode(error);
@@ -442,6 +452,16 @@ export function CoverBoard({ initialDate, initialView }: { initialDate: string |
   const busy = decide.isPending || undo.isPending || bulk.isPending;
   // Fråga kollegor: the chosen pairs a question can be asked about, by the same rules as the dialog's button.
   const askable = selectedItems.filter((item) => canAskColleagues(item, now, requests));
+  // Vikarie till markerade: the open pairs of the ticked ones are what can be given; the decided ones go along to be said as such.
+  const assignable = selectedItems.filter((item) => bulkEligible("SUPERVISED_STUDY", item, now)).length;
+  /** The week's rastvaktspass are below the lessons, and only a week shows all of them. */
+  const showWeekPasses = () => {
+    setSubstituteFor(null);
+    setProposalOpen(false);
+    setView("week");
+    // The panel is drawn after the week is read.
+    setTimeout(() => document.getElementById("cover-passes")?.scrollIntoView({ block: "start" }), 300);
+  };
   const summary = board?.summary;
 
   const dash = <span className="text-muted-foreground">—</span>;
@@ -641,19 +661,17 @@ export function CoverBoard({ initialDate, initialView }: { initialDate: string |
         title={t("title")}
         subtitle={t("subtitle")}
         actions={
-          view === "day" ? (
-            <Button
-              onClick={() => {
-                setProposalMounted(true);
-                setProposalOpen(true);
-              }}
-              disabled={!summary || summary.open === 0}
-              data-writes="DRIFT"
-            >
-              <Sparkles />
-              {t("distributeDay")}
-            </Button>
-          ) : null
+          <Button
+            onClick={() => {
+              setProposalMounted(true);
+              setProposalOpen(true);
+            }}
+            disabled={!summary || summary.open === 0}
+            data-writes="DRIFT"
+          >
+            <Sparkles />
+            {view === "day" ? t("distributeDay") : t("distributeWeek")}
+          </Button>
         }
       />
 
@@ -709,6 +727,22 @@ export function CoverBoard({ initialDate, initialView }: { initialDate: string |
       {selected.size > 0 ? (
         <div className="flex flex-wrap items-center gap-2 rounded-md border bg-muted/40 px-3 py-2 text-sm">
           <span className="font-medium">{t("bulkSelected", { count: selected.size })}</span>
+          <Button
+            size="sm"
+            variant="outline"
+            disabled={busy || assignable === 0 || selectedItems.length > SUBSTITUTE_ROWS_MAX}
+            onClick={() => {
+              setSubstituteMounted(true);
+              setSubstituteFor(selectedItems);
+            }}
+            data-writes="DRIFT"
+          >
+            <UserPlus />
+            {t("bulkSubstitute", { count: assignable })}
+          </Button>
+          {selectedItems.length > SUBSTITUTE_ROWS_MAX ? (
+            <span className="text-xs text-muted-foreground">{t("bulkSubstituteLimit", { max: SUBSTITUTE_ROWS_MAX })}</span>
+          ) : null}
           <Button
             size="sm"
             variant="outline"
@@ -898,6 +932,21 @@ export function CoverBoard({ initialDate, initialView }: { initialDate: string |
         </Suspense>
       ) : null}
 
+      {substituteMounted ? (
+        <Suspense fallback={null}>
+          <BulkSubstituteDialog
+            rows={substituteFor}
+            date={date}
+            nameOf={nameOf}
+            describe={(item) => `${dayText(item.date)} ${lessonText(item.lessonId)}`}
+            lookup={tWarnings}
+            onOpenChange={(open) => !open && setSubstituteFor(null)}
+            onDone={() => setSelected(new Set())}
+            onShowPasses={showWeekPasses}
+          />
+        </Suspense>
+      ) : null}
+
       {askMounted ? (
         <Suspense fallback={null}>
           <RequestDialog
@@ -927,17 +976,29 @@ export function CoverBoard({ initialDate, initialView }: { initialDate: string |
 
       {proposalMounted ? (
         <Suspense fallback={null}>
-          <ProposalDialog
-            open={proposalOpen}
-            onOpenChange={setProposalOpen}
-            date={date}
-            dateText={dayText(date)}
-            lessonText={lessonText}
-            absentName={(lessonId, absenceId) =>
-              nameOf(items.find((item) => item.lessonId === lessonId && item.absenceId === absenceId)?.absentTeacherId ?? "")
-            }
-            nameOf={nameOf}
-          />
+          {view === "day" ? (
+            <ProposalDialog
+              open={proposalOpen}
+              onOpenChange={setProposalOpen}
+              date={date}
+              dateText={dayText(date)}
+              lessonText={lessonText}
+              absentName={absentName}
+              nameOf={nameOf}
+            />
+          ) : (
+            <WeekProposalDialog
+              open={proposalOpen}
+              onOpenChange={setProposalOpen}
+              date={date}
+              week={week}
+              dayText={dayText}
+              lessonText={lessonText}
+              absentName={absentName}
+              nameOf={nameOf}
+              onShowPasses={showWeekPasses}
+            />
+          )}
         </Suspense>
       ) : null}
     </Page>

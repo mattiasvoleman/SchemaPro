@@ -58,3 +58,19 @@ export function rastsForSpan(
     (a, b) => minutesOf(a.startTime) - minutesOf(b.startTime),
   );
 }
+
+/**
+ * The rasts a class's day is published with: rastsForSpan, and of several that
+ * begin at the same minute the longest. Two stages that overlap (1-3 and 3-6)
+ * may each have the 09:30 rast, and the pupil reads one band; the engine keeps
+ * both windows free already. CalendarRasts holds one row per class, day and start.
+ */
+export function publishedRastsFor(rasts: RastRow[], grade: number, dayOfWeek: number): RastRow[] {
+  const byStart = new Map<number, RastRow>();
+  for (const rast of rastsForSpan(rasts, grade, dayOfWeek)) {
+    const start = minutesOf(rast.startTime);
+    const held = byStart.get(start);
+    if (!held || minutesOf(rast.endTime) > minutesOf(held.endTime)) byStart.set(start, rast);
+  }
+  return [...byStart.values()];
+}

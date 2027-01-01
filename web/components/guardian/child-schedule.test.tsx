@@ -360,3 +360,19 @@ describe("the guardian's Schema card", () => {
     vi.unstubAllGlobals();
   });
 });
+
+describe("a child who has not started yet", () => {
+  it("says the class and its first day under the child's name", async () => {
+    state.answer = () => Promise.resolve({ ...week(ALVA, "Alva"), upcomingClass: { name: "7A", from: "2027-08-16" }, lessons: [], lunches: [] });
+    renderCard();
+    expect(await screen.findByText("guardian.schedule.upcomingClass(7A|16 augusti 2027)")).toBeInTheDocument();
+  });
+
+  it("says a planned move of the child's by name", async () => {
+    state.answer = () =>
+      Promise.resolve({ ...week(ALVA, "Alva"), classChange: { kind: "MOVE" as const, date: "2027-03-15", className: "7B", currentClassName: "7A" } });
+    renderCard();
+    expect(await screen.findByText("guardian.schedule.classMove(Alva|7B|7A|15 mars 2027)")).toBeInTheDocument();
+  });
+});
+

@@ -108,6 +108,11 @@ export interface AuthState {
    * mark was kept. The mark changes no app and no tab but Larm (services/auth/appGate.ts appTabs).
    */
   readonly teaches: boolean;
+  /**
+   * The signed-in pupil has come of age (public."ofAge", the database's own answer): they report their own
+   * absence. Set only when true, and not kept on the phone: a cached sign-in has none until the recheck.
+   */
+  readonly ofAge?: boolean;
 }
 
 // ─── Sync ─────────────────────────────────────────────────────────────────────
@@ -175,7 +180,7 @@ export interface AbsenceReportRow {
   readonly id: string;
   readonly studentId: string;
   /** Who reported it: only the reporter may take it back (the gateway's 403 otherwise). */
-  readonly reportedById: string;
+  readonly reportedById: string | null;
   readonly date: string;
   readonly startTime: string | null;
   readonly endTime: string | null;
@@ -234,6 +239,8 @@ export interface LeaveConsent {
 export interface LeaveRequestRow {
   readonly id: string;
   readonly studentId: string;
+  /** Who filed it: that person takes it back while it waits. Null once their account is gone. */
+  readonly requestedById?: string | null;
   readonly startDate: string;
   readonly endDate: string;
   readonly reason: string;

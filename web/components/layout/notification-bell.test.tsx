@@ -548,6 +548,8 @@ describe("NotificationBell inbox", () => {
   });
 
   it("leaves the menu open and goes nowhere on a notice that has no page of its own", async () => {
+    // A family's notice of a changed schedule: one who teaches is led to their week.
+    who.role = "GUARDIAN";
     const user = userEvent.setup();
     supabaseState.selectResults.push(ok([notif({ meta: { subjectName: "Biologi" } })]));
     renderBell();

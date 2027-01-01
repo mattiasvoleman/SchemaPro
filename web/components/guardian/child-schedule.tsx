@@ -24,7 +24,7 @@ import { ChevronLeft, ChevronRight } from "lucide-react";
 import { ApiError } from "@/lib/api";
 import {
   canStep,
-  familyDays,
+  dayWithYear, familyDays,
   lessonState,
   shiftDate,
   weekNumber,
@@ -243,6 +243,21 @@ export function ChildSchedule({ childList, school = "" }: { childList: ChildSche
       ) : null}
 
       <div className="space-y-4">
+        {shown?.upcomingClass ? (
+          <Notice tone="neutral">
+            {t("upcomingClass", { className: shown.upcomingClass.name, date: dayWithYear(shown.upcomingClass.from, locale) })}
+          </Notice>
+        ) : null}
+        {shown?.classChange ? (
+          <Notice tone="neutral">
+            {t(shown.classChange.kind === "MOVE" && shown.classChange.currentClassName ? "classMove" : "classStart", {
+              name: shown.student.firstName,
+              className: shown.classChange.className,
+              current: shown.classChange.currentClassName ?? "",
+              date: dayWithYear(shown.classChange.date, locale),
+            })}
+          </Notice>
+        ) : null}
         {message ? (
           <Notice tone="destructive">{message}</Notice>
         ) : isLoading || !shown || (view === "today" && isPlaceholderData) ? (

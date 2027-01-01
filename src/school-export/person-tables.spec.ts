@@ -457,9 +457,9 @@ describe('the rows of a table that is about a pupil', () => {
   const OTHER = '22222222-2222-4222-8222-222222222222';
   const TEACHER = '33333333-3333-4333-8333-333333333333';
 
-  it('are the crisis tables, where a teacher marks a pupil found, the two tables of Checklistor, where a teacher ticks a pupil and a mentor writes what a guardian decided, and the moves of a pupil to a parallel lesson, and the pupil is one of the columns the dump reads', () => {
+  it('are the crisis tables, where a teacher marks a pupil found, the two tables of Checklistor, where a teacher ticks a pupil and a mentor writes what a guardian decided, the moves of a pupil to a parallel lesson and the planned class changes, and the pupil is one of the columns the dump reads', () => {
     // A table added here has to be said to be about a pupil on purpose: this list fails when one is, and when one is left out.
-    expect(files.map((file) => file.table).sort()).toEqual(['ConsentEntries', 'CrisisPupils', 'CrisisReports', 'InstructionProofs', 'LessonPupilMoves']);
+    expect(files.map((file) => file.table).sort()).toEqual(['ConsentEntries', 'CrisisPupils', 'CrisisReports', 'InstructionProofs', 'LessonPupilMoves', 'PupilChanges']);
     for (const file of files) expect(file.dump.columns).toContain(file.dump.pupil!.column);
   });
 
@@ -507,6 +507,18 @@ describe('the rows of a table that is about a pupil', () => {
     expect(emptyPupilPart(moves, own, new Set([PUPIL]))).toBe(0);
     expect(own[0]!.displacedMark).toEqual({ note: 'sjuk' });
     expect(own[0]!.studentId).toBe(PUPIL);
+  });
+
+  it('hold back, in the extract of the member of staff who planned a class change or a last day, the pupil and what was planned', () => {
+    const changes = files.find((file) => file.table === 'PupilChanges')!;
+    expect(changes.dump.columns).toEqual(['studentId', 'createdById']);
+    const row = () => ({ id: 'p1', studentId: OTHER, kind: 'END', date: '2027-06-11', studentGroupId: null, createdById: TEACHER, doneAt: null, refusedAt: null, refusedCode: null, createdAt: '2027-05-03T09:00:00Z' });
+    const planners = [row()];
+    expect(emptyPupilPart(changes, planners, new Set([TEACHER]))).toBeGreaterThan(0);
+    expect(planners[0]).toEqual({ ...row(), studentId: null, kind: null, date: null });
+    const own = [{ ...row(), studentId: PUPIL }];
+    expect(emptyPupilPart(changes, own, new Set([PUPIL]))).toBe(0);
+    expect(own[0]).toEqual({ ...row(), studentId: PUPIL });
   });
 
   it("lose the pupil and the pupil's state when the pupil is not asked for, and keep the act and everything for a pupil that is", () => {

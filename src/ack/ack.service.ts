@@ -51,6 +51,7 @@ import type {
   AckUsage,
 } from './ack-views';
 import type { AckPageQueryDto, AckSettingsDto, CreateAckRequestDto } from './dto/ack.dto';
+import { CLASS_WITH_YEAR, classLabel } from '../users/placement';
 
 /** The database's rows of app.ack_status. */
 interface StatusRow {
@@ -173,7 +174,7 @@ export class AckService {
       if (mentees?.length === 0) return [];
       const pupils = await tx.user.findMany({
         where: { schoolId, role: 'STUDENT', isActive: true, ...(mentees ? { id: { in: mentees } } : {}) },
-        select: { id: true, firstName: true, lastName: true, studentGroup: { select: { name: true } } },
+        select: { id: true, firstName: true, lastName: true, studentGroup: { select: CLASS_WITH_YEAR } },
         orderBy: [{ lastName: 'asc' }, { firstName: 'asc' }],
       });
       const links = await tx.guardianStudent.findMany({
@@ -186,7 +187,8 @@ export class AckService {
       return pupils.map((pupil) => ({
         id: pupil.id,
         name: fullName(pupil),
-        className: pupil.studentGroup?.name ?? null,
+        // Next year's 7A is not this year's: choosing a whole class takes the one it names.
+        className: classLabel(pupil.studentGroup, new Date()),
         guardians: guardians.get(pupil.id) ?? 0,
       }));
     });

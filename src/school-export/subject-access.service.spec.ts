@@ -20,6 +20,7 @@ describe('SubjectAccessService', () => {
     service = new SubjectAccessService(prisma as unknown as PrismaService);
     tx.user.findUnique.mockResolvedValue({ id: PUPIL });
     tx.school.findUniqueOrThrow.mockResolvedValue({ name: 'Provskolan' });
+    tx.pupilChange!.count!.mockResolvedValue(0);
   });
 
   /** The protected persons of the school, as the marks query answers; every other statement answers nothing. */
@@ -72,6 +73,18 @@ describe('SubjectAccessService', () => {
     // The persons asked for are the pupil and the unmarked guardian: the personer query is given exactly those.
     const asked = (tx.$queryRaw.mock.calls as Array<[{ values?: unknown[] }]>).flatMap(([sql]) => sql.values ?? []).filter((v): v is string[] => Array.isArray(v) && v.length === 2);
     expect(asked.some((ids) => ids.includes(PUPIL) && ids.includes(GUARDIAN) && !ids.includes(GUARDIAN_2))).toBe(true);
+  });
+
+  it('says that a planned last day waits for somebody the extract holds, and asks of no one else', async () => {
+    tx.guardianStudent.findMany.mockResolvedValue([{ guardianId: GUARDIAN, studentId: PUPIL }]);
+    marks([]);
+    expect(await service.extract(testUser({ schoolId: SCHOOL }), GUARDIAN, true)).toMatchObject({ plannedLastDay: false });
+    tx.pupilChange!.count!.mockResolvedValue(1);
+    expect(await service.extract(testUser({ schoolId: SCHOOL }), GUARDIAN, true)).toMatchObject({ plannedLastDay: true });
+    expect(tx.pupilChange!.count).toHaveBeenLastCalledWith({ where: { studentId: { in: [GUARDIAN, PUPIL] }, kind: 'END', doneAt: null } });
+    // Without the related the pupil is not in the extract, and is not asked about.
+    await service.extract(testUser({ schoolId: SCHOOL }), GUARDIAN, false);
+    expect(tx.pupilChange!.count).toHaveBeenLastCalledWith({ where: { studentId: { in: [GUARDIAN] }, kind: 'END', doneAt: null } });
   });
 
   it('gives a protected person their own data and no one else\'s, and says so', async () => {

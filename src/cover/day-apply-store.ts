@@ -6,7 +6,7 @@ import type { AuthenticatedUser } from '../auth/interfaces/authenticated-user.in
 import { LESSON_FOR_ACTION_SELECT, type LessonForAction } from '../calendar/calendar-lessons.service';
 import { readSiteMap, type SiteMap } from '../common/site-travel';
 import { batchedQualificationSource } from '../staffing/staffing-enforcement';
-import { asDay, readPersonDays, type DayRead } from './cover-context';
+import { asDay, isoWeekOf, readPersonDays, type DayRead } from './cover-context';
 import { decisionsOn, mergeRemoved, type DecisionRow, type writeDecision } from './cover-decisions';
 import { holdsTime, type PersonDay, type PersonLesson } from './cover-rules';
 import type { CoverStore, OpenQuestion, PairAbsence } from './cover-store';
@@ -38,12 +38,12 @@ export interface DayStore {
 
 export interface DayStoreInput {
   schoolId: string;
-  date: string;
   timezone: string;
   user: AuthenticatedUser;
-  items: ReadonlyArray<{ lessonId: string; absenceId: string; userId: string }>;
-  /** The apply's own read of the substitutes' day, of the läsår `yearId`. */
-  days: DayRead;
+  /** `userId`: the substitute an item puts in; none where only the rows' state is read (the ranking of substitutes). */
+  items: ReadonlyArray<{ lessonId: string; absenceId: string; userId?: string }>;
+  /** The caller's own read of the substitutes' days, by date (one date for Fördela dagen, those of a week's rows for Vikarie till markerade), of the läsår `yearId`. */
+  days: ReadonlyMap<string, DayRead>;
   yearId: string | null;
 }
 
@@ -60,9 +60,9 @@ interface DecisionState extends DecisionRow {
 const HOLDING = ['SCHEDULED', 'COMPLETED'] as const;
 
 export async function loadDayStore(tx: PrismaClient, input: DayStoreInput): Promise<DayStore> {
-  const { schoolId, date, timezone, user, items } = input;
+  const { schoolId, timezone, user, items } = input;
   const lessonIds = [...new Set(items.map((item) => item.lessonId))];
-  const substituteIds = [...new Set(items.map((item) => item.userId))];
+  const substituteIds = [...new Set(items.flatMap((item) => (item.userId ? [item.userId] : [])))];
 
   const lessons = new Map<string, LessonState>(
     ((await tx.calendarLesson.findMany({ where: { id: { in: lessonIds } }, select: LESSON_FOR_ACTION_SELECT })) ?? []).map((row) => [row.id, row]),
@@ -200,16 +200,17 @@ export async function loadDayStore(tx: PrismaClient, input: DayStoreInput): Prom
     academicYearId: string | null;
     substitute: { id: string; role: string; isActive: boolean };
   }): Promise<PersonDay | undefined> => {
-    if (args.date !== date) throw new Error('A day apply reads the days of its own date.');
-    let base: DayRead = input.days;
+    const given_ = input.days.get(args.date);
+    if (!given_) throw new Error('A day apply reads the days of its own date.');
+    let base: DayRead = given_;
     if (args.academicYearId !== input.yearId) {
-      // A lesson of another läsår than the day's first one: the rules read that year's posts and passes. Once per year.
-      const key = args.academicYearId ?? '';
+      // A lesson of another läsår than the first one's: the rules read that year's posts and passes. Once per date and year.
+      const key = `${args.date}|${args.academicYearId ?? ''}`;
       let other = otherDays.get(key);
       if (!other) {
         other = readPersonDays(tx, {
           schoolId: input.schoolId,
-          date,
+          date: args.date,
           timezone,
           academicYearId: args.academicYearId,
           userIds: substituteIds,
@@ -226,12 +227,15 @@ export async function loadDayStore(tx: PrismaClient, input: DayStoreInput): Prom
     const removed = taken.get(day.userId) ?? new Set<string>();
     const added = [...(given.get(day.userId)?.values() ?? [])];
     const lessonsNow = [...day.lessons.filter((lesson) => !removed.has(lesson.id)), ...added];
-    // The week's teaching dates, read only of a post that limits days: of the week, only today can have changed.
+    // The week's teaching dates, read only of a post that limits days: of the week, today can have changed, and a day of the same week that a lesson was given on before this one.
     let weekDates = day.weekTeachingDates ?? [];
     const limited = day.maxTeachingDaysPerWeek !== null && day.maxTeachingDaysPerWeek !== undefined;
     if (limited && (removed.size > 0 || added.length > 0)) {
-      const others = weekDates.filter((on) => on !== date);
-      weekDates = lessonsNow.some((lesson) => lesson.date === date && holdsTime(lesson)) ? [...others, date].sort() : others;
+      const week = isoWeekOf(args.date);
+      const earlier = added.filter((lesson) => lesson.date !== args.date && lesson.date >= week.from && lesson.date <= week.to && holdsTime(lesson)).map((lesson) => lesson.date);
+      const others = weekDates.filter((on) => on !== args.date);
+      const today = lessonsNow.some((lesson) => lesson.date === args.date && holdsTime(lesson)) ? [args.date] : [];
+      weekDates = [...new Set([...others, ...earlier, ...today])].sort();
     }
     return { ...day, lessons: lessonsNow, absences: [], weekTeachingDates: weekDates };
   };

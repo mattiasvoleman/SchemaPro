@@ -203,9 +203,10 @@ export class DayMoveService {
       const recipients = await this.notifications.recipientsForLessons(tx, [scopeOf({ ...row, movedOff: [] })]);
       await this.notifications.notifyUsers(tx, {
         schoolId,
-        userIds: [...new Set([...recipients, ...row.teachers.map((teacher) => teacher.teacherId)])],
+        userIds: [...new Set([...recipients, ...row.teachers.map((teacher) => teacher.teacherId).filter((id) => id !== user.userId)])],
         type: 'SCHEDULE_CHANGED',
-        meta: { subjectName: row.subject.name, startsAt: span.startsAt.toISOString() },
+        children: await this.notifications.childrenToName(tx, recipients),
+        meta: { subjectName: row.subject.name, startsAt: span.startsAt.toISOString(), fromStartsAt: row.startsAt.toISOString() },
       });
       return { result: { id: row.id, status: row.status, note: row.note }, from: lesson.date };
     });

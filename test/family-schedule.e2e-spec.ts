@@ -23,6 +23,8 @@ const day = (value: string) => new Date(`${value}T00:00:00.000Z`);
 
 describe('the family schedule (e2e)', () => {
   let harness: TestHarness;
+  /** What app.family_planned_class_changes answers: no planned change, unless a case sets one. */
+  let planned: Array<{ kind: 'START' | 'MOVE'; day: Date; class_name: string; current_class_name: string | null }>;
   const http = () => harness.app.getHttpServer();
 
   beforeAll(async () => {
@@ -64,10 +66,13 @@ describe('the family schedule (e2e)', () => {
     ]);
     tx.calendarLunch.findMany.mockResolvedValue([]);
     tx.calendarRast.findMany.mockResolvedValue([]);
+    planned = [];
     tx.$queryRaw.mockReset();
-    tx.$queryRaw.mockImplementation(async (first: unknown) =>
-      Array.isArray(first) ? [{ today: '2026-10-14' }] : [{ lesson_id: 'l-1', substitute: false, labels: [] }],
-    );
+    tx.$queryRaw.mockImplementation(async (first: unknown) => {
+      if (Array.isArray(first)) return [{ today: '2026-10-14' }];
+      if (JSON.stringify(first).includes('family_planned_class_changes')) return planned;
+      return [{ lesson_id: 'l-1', substitute: false, labels: [] }];
+    });
   });
 
   const get = (who: string, query: string) => request(http()).get(`/api/v1/family/schedule${query}`).set('x-test-user', who);
@@ -78,6 +83,7 @@ describe('the family schedule (e2e)', () => {
       student: { id: OWN_CHILD, firstName: 'Ella' },
       week: { from: '2026-10-12', to: '2026-10-18', isoWeek: '2026-W42' },
       today: '2026-10-14',
+      upcomingClass: null,
       bounds: { earliest: '2026-10-05', latest: '2027-06-07' },
       timezone: 'Europe/Stockholm',
       lessons: [
@@ -113,6 +119,13 @@ describe('the family schedule (e2e)', () => {
     const response = await get(guardian, `?studentId=${OWN_CHILD}`).expect(200);
     expect(response.body.week.from).toBe('2026-10-12');
     expect(response.body.lessons).toHaveLength(1);
+  });
+
+  it('tells the family of a class change that is planned for a later day, and the administrator of none', async () => {
+    planned = [{ kind: 'MOVE', day: day('2026-11-02'), class_name: '7B', current_class_name: '7A' }];
+    const response = await get(guardian, `?studentId=${OWN_CHILD}`).expect(200);
+    expect(response.body.classChange).toEqual({ kind: 'MOVE', date: '2026-11-02', className: '7B', currentClassName: '7A' });
+    expect((await get(admin, `?studentId=${OWN_CHILD}`).expect(200)).body).not.toHaveProperty('classChange');
   });
 
   it('tells the browser and the phone to keep neither the week nor a refusal', async () => {

@@ -20,6 +20,7 @@ import { lockYearForGrundschemaEdit, lockYearsOfLessonsForGrundschemaEdit } from
 import { propagateTemplateChange, reconcilableLessons, type LostDayOperation } from './propagate-template';
 import { holdRowsOfLessons } from './hold-lesson-rows';
 import { tellFamilies } from './restore-calendar';
+import { taughtChange, tellTeachers, type TaughtChange } from './teacher-notices';
 import { noteTrayRows, takeTrayRowsOfUndo, trayWeeksOf, type TrayWeeks } from './tray-rows';
 import { NotificationsService } from '../notifications/notifications.service';
 import { parseTimeString } from '../common/utils/time';
@@ -405,6 +406,8 @@ export interface LessonWriteOptions {
    * judge or of the behörighet, and a lesson from a förläggning may change teacher. Only for a change of teacher, and only with `propagate: false`.
    */
   judged?: boolean;
+  /** The caller tells the lessons' teachers itself, once for all it writes (a swap that lays a brick): the lessons are put here. The families are told as ever. */
+  taughtByCaller?: TaughtChange[];
 }
 
 /**
@@ -602,13 +605,18 @@ export class MasterLessonsService {
    * notice to the classes is not written lesson by lesson: the lesson, as it is after the edit, is put on the list when published lessons moved or went, and the caller
    * tells every person once for all of them (tellOnce).
    */
-  updateIn(tx: PrismaClient, id: string, dto: UpdateMasterLessonDto, user: AuthenticatedUser, told?: MasterLessonResult[], options?: LessonWriteOptions): Promise<UpdateMasterLessonResult> {
+  updateIn(tx: PrismaClient, id: string, dto: UpdateMasterLessonDto, user: AuthenticatedUser, told?: ToldResult[], options?: LessonWriteOptions): Promise<UpdateMasterLessonResult> {
     return this.update(id, dto, user, tx, told, options);
   }
 
-  /** The notice to the classes of the lessons a transaction has changed (updateIn's `told`): SCHEDULE_CHANGED once per person, with the earliest of the lessons that reached them (restore-calendar.ts). Returns how many people were told. */
-  tellOnce(tx: PrismaClient, schoolId: string, lessons: readonly MasterLessonResult[]): Promise<number> {
-    return tellFamilies(tx, this.notifications, schoolId, lessons);
+  /**
+   * The notice of the lessons a transaction has changed (updateIn's `told`): SCHEDULE_CHANGED once per person, to the classes with the earliest of the lessons that reached
+   * them (restore-calendar.ts) and to the lessons' teachers, before and after (teacher-notices.ts). Returns how many pupils and guardians were told.
+   */
+  async tellOnce(tx: PrismaClient, schoolId: string, lessons: readonly ToldResult[], actorId: string | undefined): Promise<number> {
+    const people = await tellFamilies(tx, this.notifications, schoolId, lessons);
+    await tellTeachers(tx, this.notifications, { schoolId, actorId, changes: lessons.map((lesson) => taughtChange(lesson.id, lesson, lesson.taughtBefore)) });
+    return people;
   }
 
   /** The work in the caller's transaction when it holds one, else in a transaction of its own under the caller's row-level security. */
@@ -1003,7 +1011,7 @@ export class MasterLessonsService {
     dto: UpdateMasterLessonDto,
     user: AuthenticatedUser,
     held?: PrismaClient,
-    told?: MasterLessonResult[],
+    told?: ToldResult[],
     options?: LessonWriteOptions,
   ): Promise<UpdateMasterLessonResult> {
     // The hand edit's own request, not a write inside a transaction another caller holds (updateIn). Said here: `held` means something else further down.
@@ -1661,7 +1669,7 @@ export class MasterLessonsService {
       // hear about just as much.
       // Told together by the mass edit (told) only for a change that moved or took rows. A change of who attends is told here, to those who had the lesson and those who have it.
       if (told && audienceRows === 0 && (propagatedLessons > 0 || removedCalendarLessons > 0)) {
-        told.push(after);
+        told.push({ ...after, taughtBefore: [before.teacherId, before.coTeacherId] });
       } else if (propagatedLessons > 0 || removedCalendarLessons > 0 || audienceRows > 0) {
         // The notice describes the lesson as it is after this update, so it
         // goes to the roster attending it after this update. Read off the
@@ -1700,6 +1708,7 @@ export class MasterLessonsService {
           schoolId: lesson.school.id,
           userIds: recipients,
           type: 'SCHEDULE_CHANGED',
+          children: await this.notifications.childrenToName(tx, recipients),
           meta: {
             subjectName: subject?.name ?? '',
             dayOfWeek: place.dayOfWeek,
@@ -1707,6 +1716,9 @@ export class MasterLessonsService {
             endTime: place.endTime,
           },
         });
+        const taught = taughtChange(after.id, { ...after, ...place, teacherId: after.teacherId, coTeacherId: after.coTeacherId, subjectId: after.subjectId }, [before.teacherId, before.coTeacherId]);
+        if (options?.taughtByCaller) options.taughtByCaller.push(taught);
+        else await tellTeachers(tx, this.notifications, { schoolId: lesson.school.id, actorId: user.userId, changes: [taught] });
       }
 
       return {
@@ -1880,7 +1892,7 @@ export class MasterLessonsService {
    * the one transaction, judged and locked and logged as the card's own move is. `told`: as updateIn's, the lessons whose published lessons moved or went are put on the
    * list and the classes are told once by the caller, and not once for each member here.
    */
-  async moveBlockCardIn(tx: PrismaClient, dto: MoveBlockCardDto, user: AuthenticatedUser, told?: MasterLessonResult[], reach?: { total: number }, options?: LessonWriteOptions): Promise<MoveBlockCardResult> {
+  async moveBlockCardIn(tx: PrismaClient, dto: MoveBlockCardDto, user: AuthenticatedUser, told?: ToldResult[], reach?: { total: number }, options?: LessonWriteOptions): Promise<MoveBlockCardResult> {
     const startTime = parseTimeString(dto.startTime);
     const endTime = parseTimeString(dto.endTime);
     if (toMinutes(startTime) >= toMinutes(endTime)) {
@@ -1895,7 +1907,7 @@ export class MasterLessonsService {
     startTime: Date,
     endTime: Date,
     held?: PrismaClient,
-    told?: MasterLessonResult[],
+    told?: ToldResult[],
     /** A caller that writes more than one card in its transaction adds up what they reach, and asks the school once itself (the card split, E6-5). */
     reach?: { total: number },
     options?: LessonWriteOptions,
@@ -2278,7 +2290,8 @@ export class MasterLessonsService {
       // As update() tells a class its published lessons moved: one notice per
       // member, to the roster attending it, about its own subject. A caller that writes many lessons in one transaction (Flera på en gång) tells every person
       // once for all of them, as updateIn's `told` says, and the members are put on its list.
-      if (told) told.push(...notices.map((notice) => notice.after));
+      const taughtBefore = (lesson: (typeof lessons)[number]) => [lesson.teacherId, lesson.coTeacherId];
+      if (told) told.push(...notices.map(({ lesson, after }) => ({ ...after, taughtBefore: taughtBefore(lesson) })));
       else for (const { lesson, after } of notices) {
         const recipients = await this.notifications.recipientsForLessons(tx, [
           {
@@ -2291,6 +2304,7 @@ export class MasterLessonsService {
           schoolId: lesson.school.id,
           userIds: recipients,
           type: 'SCHEDULE_CHANGED',
+          children: await this.notifications.childrenToName(tx, recipients),
           meta: {
             subjectName: lesson.subject.name,
             dayOfWeek: after.dayOfWeek,
@@ -2298,6 +2312,10 @@ export class MasterLessonsService {
             endTime: after.endTime,
           },
         });
+      }
+      if (!told) {
+        const changes = notices.map(({ lesson, after }) => taughtChange(after.id, after, taughtBefore(lesson)));
+        await tellTeachers(tx, this.notifications, { schoolId: leader.school.id, actorId: user.userId, changes });
       }
       return {
         lessons: results.map((moved) => (lockedIds.has(moved.id) ? { ...moved, isLocked: true } : moved)),
@@ -4572,6 +4590,9 @@ export interface LessonRecord {
   extraGroups: Array<{ studentGroupId: string }>;
   participants: Array<{ studentId: string }>;
 }
+
+/** A lesson on updateIn's `told`: as it is after the edit, and who held it before. */
+export type ToldResult = MasterLessonResult & { taughtBefore?: ReadonlyArray<string | null> };
 
 export function toResult(lesson: LessonRecord): MasterLessonResult {
   return {

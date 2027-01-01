@@ -193,6 +193,9 @@ export const SUBJECT_ACCESS: Readonly<Record<string, PersonTableDecision>> = {
   UserRoleChanges: withOwnOnly(dump(['userId', 'actorId']), 'userId', ['fromAdultFrom', 'toAdultFrom']),
   // The day itself is a column of data/personer.csv, in the extract of the pupil it is about and in no other person's.
   PupilAdultDates: { covered: 'data/personer.csv (kolumnen myndig_fran, bara för den utdraget gäller)' },
+  // A class change or a last day from a date (20270508090000): the pupil's own, as their classes are. In the extract of the member of staff who planned it,
+  // the pupil and what was planned are empty, and only who planned and when stays.
+  PupilChanges: aboutPupil(dump(['studentId', 'createdById'], 'ROSTER'), 'studentId', ['kind', 'date', 'studentGroupId', 'doneAt', 'refusedAt', 'refusedCode']),
   PersonProtections: dump(['userId']),
   // The person's code in the löneunderlag while marked (20270206091000): theirs, as the mark is.
   PayrollPseudonyms: dump(['userId']),
@@ -440,8 +443,9 @@ export const WITHOUT_KEY: Readonly<Record<string, readonly string[]>> = {
  *
  * Two shapes. A table with no person column of its own is dumped by these columns (`inside`), narrowed to the person as every json column
  * is (narrowToPersons). Notifications has its recipient in a column and is written by data/notiser.csv: meta names others than the
- * recipient (studentId, and pupilIds of a guardians' digest), written there as it is and empty when it names a marked person. A pupil who
- * is deleted or pseudonymised leaves pupilIds (app.notices_forget_pupils, 20270426090000).
+ * recipient (studentId, pupilIds of a guardians' digest, and the children a guardian's notice of a lesson names), written there as it is and
+ * empty when it names a marked person. A pupil who is deleted or pseudonymised leaves pupilIds and children, name and all
+ * (app.notices_forget_pupils, 20270426090000 and 20270503090000).
  */
 export const NAMED_IN_JSON: Readonly<Record<string, readonly string[]>> = {
   CalendarLessons: ['teachersWhenLeft'],

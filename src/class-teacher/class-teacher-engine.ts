@@ -818,7 +818,7 @@ export class ClassTeacherEngine {
         return undefined;
       }
       case 'OCCASION_ROOM': {
-        const done = await this.dated.changeRoomIn(tx, change.calendarLessonId!, { roomId: change.targetRoomId! }, { broadcastLesson: false });
+        const done = await this.dated.changeRoomIn(tx, change.calendarLessonId!, { roomId: change.targetRoomId! }, { broadcastLesson: false, actorId: actor.userId });
         after.push(this.lessonAndBoard(actor, change.calendarLessonId!, done.announce));
         return undefined;
       }
@@ -944,9 +944,10 @@ export class ClassTeacherEngine {
     const recipients = await this.notifications.recipientsForLessons(tx, [scopeOf({ ...lesson, movedOff: lesson.movesFrom })]);
     await this.notifications.notifyUsers(tx, {
       schoolId,
-      userIds: [...recipients, ...lesson.teachers.map((row) => row.teacherId)],
+      userIds: [...recipients, ...lesson.teachers.map((row) => row.teacherId).filter((id) => id !== actor.userId)],
       type: 'SCHEDULE_CHANGED',
-      meta: { subjectName: lesson.subject.name, startsAt: startsAt.toISOString() },
+      children: await this.notifications.childrenToName(tx, recipients),
+      meta: { subjectName: lesson.subject.name, startsAt: startsAt.toISOString(), fromStartsAt: lesson.startsAt.toISOString() },
     });
     const from = lesson.date.toISOString().slice(0, 10);
     after.push(this.lessonAndBoard(actor, lesson.id, () => this.realtime.notifyCoverBoardChanged(schoolId, from < targetDate ? from : targetDate, from < targetDate ? targetDate : from)));

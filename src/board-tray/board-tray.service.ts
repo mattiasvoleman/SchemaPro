@@ -6,6 +6,7 @@ import type { PrismaClient } from '@prisma/client';
 import type { LessonRecurrence } from '@prisma/client';
 import type { AuthenticatedUser } from '../auth/interfaces/authenticated-user.interface';
 import { MasterLessonsService, type CreateMasterLessonResult, type MasterLessonResult, type UpdateMasterLessonResult } from '../calendar/master-lessons.service';
+import type { TaughtChange } from '../calendar/teacher-notices';
 import type { RoomLockRule } from '../calendar/room-locks';
 import { requireSchoolId } from '../common/utils/request-context';
 import { PrismaService } from '../database/prisma.service';
@@ -234,7 +235,7 @@ export class BoardTrayService {
    * question takes the moves back with it and nobody is left with a timetable moved for a brick that was not laid (g514 L-7). `proposal`: the place is the swap's proposal
    * (Gör plats), not the person's own choice.
    */
-  async layIn(tx: PrismaClient, dto: LayBrickDto, user: AuthenticatedUser, proposal = false): Promise<LayBrickResult> {
+  async layIn(tx: PrismaClient, dto: LayBrickDto, user: AuthenticatedUser, proposal = false, taught?: TaughtChange[]): Promise<LayBrickResult> {
     const year = await tx.academicYear.findUnique({ where: { id: dto.academicYearId }, select: { id: true } });
     if (!year) throw new NotFoundException({ message: 'Läsåret finns inte.', code: ACADEMIC_YEAR_NOT_FOUND });
     const post = await tx.teachingRequirement.findUnique({ where: { id: dto.postId }, select: { academicYearId: true } });
@@ -279,6 +280,7 @@ export class BoardTrayService {
         exempt: dto.exempt,
         ownLessonIds: new Set(bricks.flatMap((entry) => (entry.lessonId === null ? [] : [entry.lessonId]))),
         ...(proposal ? { proposal: true } : {}),
+        ...(taught ? { taught } : {}),
       },
       user,
     );
@@ -315,10 +317,16 @@ export class BoardTrayService {
       proposal?: boolean;
       /** The caller counts "Max lektioner per dag" over the finished week itself (a Ta in that moves lessons). */
       capByCaller?: boolean;
+      /** The caller tells the lessons' teachers itself, once for all it writes (LessonWriteOptions.taughtByCaller). */
+      taught?: TaughtChange[];
     },
     user: AuthenticatedUser,
   ): Promise<LayBrickResult> {
-    const options = at.proposal === true ? ({ proposal: true, ...(at.capByCaller === true ? { capByCaller: true } : {}) } as const) : undefined;
+    const asked = {
+      ...(at.proposal === true ? { proposal: true, ...(at.capByCaller === true ? { capByCaller: true } : {}) } : {}),
+      ...(at.taught ? { taughtByCaller: at.taught } : {}),
+    };
+    const options = Object.keys(asked).length > 0 ? asked : undefined;
     const roomId = at.roomId;
     // A room the generator would not put the lesson in is refused as such, and "Utan sal" (no room) is the way to lay the brick all the same.
     // The room is asked the needs the proposal chose it for: a brick that is a lesson on the tray brings its other classes and its named pupils (g528 L-3).

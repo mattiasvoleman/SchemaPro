@@ -24,10 +24,10 @@ import {
   type RecordLeaveDelegationDto,
   type RecordLeavePolicyDto,
 } from './dto/family.dto';
-import { assertMayActForStudent, pupilIsOfAge, schoolIdOf } from './family-access';
+import { assertMayActForStudent, pupilIsOfAge, schoolIdOfActivePupil } from './family-access';
 import { consentNoticeEntries, deliverConsentNotices, deliverLeaveNotices, tellNewMentors, type ConsentNoticeRow, type LeaveNoticeRow } from './leave-notices';
 import { readSchoolDayBasis, schoolDaysOf } from './school-days';
-import { LEAVE_REQUEST_NOT_FOUND } from '../common/problems';
+import { LEAVE_PUPIL_INACTIVE, LEAVE_REQUEST_NOT_FOUND } from '../common/problems';
 
 /** What every absence an approved leave writes says (decisions of 20261015090000 and 20261023091000). */
 export const APPROVED_LEAVE_NOTE = 'Approved leave';
@@ -120,7 +120,8 @@ export interface LeaveDelegationView {
 export interface LeaveRequestView {
   id: string;
   studentId: string;
-  requestedById: string;
+  /** Null on a request that names no requester. */
+  requestedById: string | null;
   startDate: string;
   endDate: string;
   /** The family's words. RLS gives them to the family, the admin and the deciding mentor only. */
@@ -146,6 +147,10 @@ export interface LeaveRequestView {
   schoolDays: number | null;
   /** Who decides it now: the mentors when the delegation covers it, else the admin. Null once decided, and for a family. */
   decides: 'MENTOR' | 'ADMIN' | null;
+  /** Staff's waiting request whose decision no one is told of in Rastra: the decider is to tell the home, or the pupil of age. */
+  decisionNoticeReachesNobody: boolean;
+  /** With the one above: the pupil is of age, so it is the pupil the decider tells. False wherever somebody is told. */
+  decisionNoticePupilOfAge: boolean;
   /** The pupil's mentors on the request's dates, whoever decides. */
   mentors: Array<{ id: string; name: string }>;
   /** The mentors who may decide it now; empty when the admin does. */
@@ -195,6 +200,16 @@ interface FactRow {
 
 const nameOf = (person: { firstName: string; lastName: string } | null | undefined): string | null =>
   person ? `${person.firstName} ${person.lastName}` : null;
+
+/**
+ * Of the waiting requests given, those whose decision nobody is told of, each with whether its pupil is of age.
+ * app.leave_decision_recipient holds the rule, and answers the school's staff alone: for anybody else every id given comes
+ * back, none of them as of age.
+ */
+export async function requestsNobodyIsToldOf(tx: PrismaClient, ids: string[]): Promise<Map<string, boolean>> {
+  const rows = await tx.$queryRaw<Array<{ id: string; ofAge: boolean | null }>>`SELECT r."id", app.leave_untold_pupil_of_age(r."id") AS "ofAge" FROM unnest(${ids}::uuid[]) AS r("id") WHERE app.leave_decision_recipient(r."id") IS NULL`;
+  return new Map(rows.map((row) => [row.id, row.ofAge === true]));
+}
 
 /**
  * A request's consent as the view tells it. The facts answer for every row the caller reads; a row
@@ -345,7 +360,7 @@ export class LeaveService {
       return await this.prisma.withRls(user, async (tx) => {
         await assertMayActForStudent(tx, dto.studentId, user);
         await assertWhoseLeaveItIs(tx, user, dto.studentId);
-        const schoolId = await schoolIdOf(tx, dto.studentId);
+        const schoolId = await schoolIdOfActivePupil(tx, dto.studentId);
 
         // The school's policy, answered in the families' own words. The database holds the same
         // rules on every path (LeaveRequests_policy) and stamps what the request met.
@@ -397,7 +412,8 @@ export class LeaveService {
    * The admin's decision, or the deciding mentor's (a TEACHER, whose
    * transaction finds the request only when it is theirs to decide).
    * Recorded with the role it was made in. Approval writes the absence of
-   * each skoldag; the requester is told either way.
+   * each skoldag. The notice goes to whom app.leave_decision_recipient names;
+   * where that is nobody, the answer says so.
    */
   async decideLeaveRequest(id: string, dto: DecideLeaveRequestDto, user: AuthenticatedUser) {
     const asMentor = user.role === Role.TEACHER;
@@ -429,16 +445,19 @@ export class LeaveService {
           id: true,
           schoolId: true,
           studentId: true,
-          requestedById: true,
           startDate: true,
           endDate: true,
           status: true,
           consentRequired: true,
-          student: { select: { firstName: true, lastName: true } },
+          student: { select: { firstName: true, lastName: true, isActive: true } },
         },
       });
       if (!request) throw await this.missing(tx, id, asMentor);
       if (request.status !== 'PENDING') throw alreadyDecided();
+      // Granting writes absence, and a pupil who has left has none: such a request is rejected or taken back, never granted.
+      if (dto.status === 'APPROVED' && !request.student.isActive) {
+        throw new ConflictException({ message: 'The pupil is no longer at the school. The request can be rejected but not granted.', code: LEAVE_PUPIL_INACTIVE });
+      }
       // The school asked every guardian to consent: a request is granted when they have (a custody that ended holds
       // nobody up). The database refuses an approval before it (LV412). A rejection grants nothing and is not held back,
       // so a guardian who never answers cannot keep a request waiting for ever (the review of #292, MEDEL-1).
@@ -493,11 +512,14 @@ export class LeaveService {
       const studentName = `${request.student.firstName} ${request.student.lastName}`;
       const range = `${from} – ${to}`;
       const approved = dto.status === 'APPROVED';
-      // Whoever applied is told, or the pupil where a guardian applied and the pupil has since come of age (K6b).
-      const [recipient] = await tx.$queryRaw<Array<{ userId: string | null }>>`SELECT app.leave_decision_recipient(${id}::uuid) AS "userId"`;
+      // app.leave_decision_recipient says who is told: whoever applied, while they are the pupil's guardian, or the pupil once of age (K6b; an
+      // administrator keeps the notice of one they registered). Nobody where it says so, and then the answer says whom the school is to tell.
+      const [recipient] = await tx.$queryRaw<
+        Array<{ userId: string | null; ofAge: boolean | null }>
+      >`SELECT app.leave_decision_recipient(x."id") AS "userId", app.leave_untold_pupil_of_age(x."id") AS "ofAge" FROM (SELECT ${id}::uuid AS "id") x`;
       await this.notifications.notifyUsers(tx, {
         schoolId: request.schoolId,
-        userIds: [recipient?.userId ?? request.requestedById],
+        userIds: recipient?.userId ? [recipient.userId] : [],
         type: 'LEAVE_DECIDED',
         meta: {
           leaveRequestId: id,
@@ -520,7 +542,14 @@ export class LeaveService {
       this.logger.log(
         `Leave request decided [request=${id}, status=${dto.status}, as=${decidedAs}, absenceDays=${absenceDays}]`,
       );
-      return { id, status: dto.status, decidedAs, absenceDays };
+      return {
+        id,
+        status: dto.status,
+        decidedAs,
+        absenceDays,
+        decisionNoticeReachesNobody: !recipient?.userId,
+        decisionNoticePupilOfAge: recipient?.ofAge === true,
+      };
     });
   }
 
@@ -666,7 +695,7 @@ export class LeaveService {
       const named = new Set<string>();
       for (const row of answered) {
         named.add(row.studentId);
-        named.add(row.requestedById);
+        if (row.requestedById) named.add(row.requestedById);
         if (row.decidedById) named.add(row.decidedById);
         if (row.referredById) named.add(row.referredById);
       }
@@ -681,6 +710,10 @@ export class LeaveService {
       const byId = new Map(people.map((person) => [person.id, person]));
       const nameOfId = (id: string | null) => (id ? nameOf(byId.get(id)) : null);
       const mentorsOf = (ids: readonly string[]) => ids.map((id) => ({ id, name: nameOfId(id) ?? '—' }));
+
+      // Said before the decision, to the staff: of the requests that still wait, the ones whose decision reaches nobody.
+      const waiting = staff ? answered.filter((row) => row.status === 'PENDING').map((row) => row.id) : [];
+      const untold = waiting.length === 0 ? new Map<string, boolean>() : await requestsNobodyIsToldOf(tx, waiting);
 
       const requests: LeaveRequestView[] = answered.map((row) => {
         const fact = factsById.get(row.id);
@@ -714,6 +747,8 @@ export class LeaveService {
           referral: row.referredAt ? { by: nameOfId(row.referredById), at: row.referredAt.toISOString() } : null,
           schoolDays: fact ? fact.schoolDays : null,
           decides: fact && pending ? (fact.decidingMentorIds.length > 0 ? 'MENTOR' : 'ADMIN') : null,
+          decisionNoticeReachesNobody: untold.has(row.id),
+          decisionNoticePupilOfAge: untold.get(row.id) === true,
           mentors: fact ? mentorsOf(fact.mentorIds) : [],
           decidingMentors: fact ? mentorsOf(fact.decidingMentorIds) : [],
           year:

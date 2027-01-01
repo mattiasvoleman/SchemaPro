@@ -222,7 +222,7 @@ export interface BoardResponse {
 }
 
 /** One pair, read inside a write's transaction after its locks. */
-interface PairState {
+export interface PairState {
   absence: { id: string; userId: string; startsAt: Date; endsAt: Date; status: 'ACTIVE' | 'WITHDRAWN' };
   lesson: LessonForAction;
   decisions: DecisionRow[];
@@ -1124,11 +1124,11 @@ export class CoverService {
       const timezone = await schoolTimezone(tx, schoolId);
       await sendNotices(this.notifications, tx, schoolId, timezone, notices.filter((notice): notice is PendingNotice => notice.kind !== 'ARRIVING'), key);
       for (const notice of notices) {
-        if (notice.kind === 'ARRIVING') await this.calendarLessons.notifyLessonTeacher(tx, notice.lessonId, notice.userId, timezone, key);
+        if (notice.kind === 'ARRIVING' && notice.userId !== user.userId) await this.calendarLessons.notifyLessonTeacher(tx, notice.lessonId, notice.userId, timezone, key);
       }
       await sendPassNotices(this.notifications, tx, schoolId, timezone, passNotices, key);
       for (const notice of classNotices) {
-        await this.calendarLessons.notifyLessonClass(tx, notice.lessonId, notice.type, notice.teacherIds, timezone, key);
+        await this.calendarLessons.notifyLessonClass(tx, notice.lessonId, notice.type, notice.teacherIds, timezone, key, user.userId);
       }
       // The colleagues asked who did not get it: it is taken (Vikariefrågan).
       for (const closed of closedRequests) {
@@ -1221,6 +1221,14 @@ export class CoverService {
     } catch (error) {
       rethrowCoverError(error);
     }
+  }
+
+  /**
+   * The pair as a decision on it would find it (status, its decision, whether it is still affected), read from `reads`: what the substitute's preview says of a row
+   * before anything is decided (Vikarie till markerade). The refusals of a decision are `decideInTransaction`'s own.
+   */
+  pairState(reads: PairReads, absenceId: string, lessonId: string): Promise<PairState> {
+    return this.readPair(reads, absenceId, lessonId, this.now());
   }
 
   /** The pair's reads as they go to the transaction: the statements the board has always sent. */

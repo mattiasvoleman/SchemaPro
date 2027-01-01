@@ -255,6 +255,7 @@ export class CalendarLessonsService {
     await this.notifyLessonAudience(tx, lesson, {
       type: 'LESSON_CANCELLED',
       teacherIds: lesson.teachers.map((t) => t.teacherId),
+      actorId: user.userId,
       reason: dto.reason,
     });
     this.logger.log(`Lesson cancelled [lesson=${id}]`);
@@ -354,6 +355,7 @@ export class CalendarLessonsService {
       await this.notifyLessonAudience(tx, lesson, {
         type: 'LESSON_REINSTATED',
         teacherIds: teaching.map((t) => t.teacherId),
+        actorId: user.userId,
       });
       this.logger.log(`Lesson reinstated [lesson=${id}]`);
       return { updated, board: boardOf(lesson) };
@@ -429,6 +431,7 @@ export class CalendarLessonsService {
         teacherIds: outcome.removed
           .map((row) => row.teacherId)
           .filter((teacherId) => !withdrawn.has(teacherId) && teacherId !== dto.teacherId),
+        actorId: user.userId,
         timezone: outcome.timezone,
       });
       await this.notifyInTransaction(tx, outcome);
@@ -815,7 +818,7 @@ export class CalendarLessonsService {
   ): Promise<LessonActionResult> {
     const { updated, announce } = await this.prisma.withRls(user, async (tx) => {
       await enterGrundschemaWrite(tx, requireSchoolId(user));
-      return this.changeRoomIn(tx, id, dto);
+      return this.changeRoomIn(tx, id, dto, { actorId: user.userId });
     });
     announce();
     return updated;
@@ -826,7 +829,7 @@ export class CalendarLessonsService {
     tx: PrismaClient,
     id: string,
     dto: ChangeRoomDto,
-    options: { broadcastLesson?: boolean } = {},
+    options: { broadcastLesson?: boolean; actorId?: string } = {},
   ): Promise<{ updated: LessonActionResult; announce: () => void }> {
     // The row first and the day's lock below, as the move takes them.
     await lockLessons(tx, [id]);
@@ -905,6 +908,7 @@ export class CalendarLessonsService {
     await this.notifyLessonAudience(tx, lesson, {
       type: 'LESSON_ROOM_CHANGED',
       teacherIds: lesson.teachers.map((t) => t.teacherId),
+      actorId: options.actorId,
     });
     this.logger.log(`Lesson room changed [lesson=${id}]`);
     const board = boardOf(lesson);
@@ -1172,9 +1176,11 @@ export class CalendarLessonsService {
     timezone?: string,
     /** Told under this key, a notice that is told again writes nobody twice (NotificationsService.notifyUsers). */
     idempotencyKey?: string,
+    /** Users.id of whoever decided, who is not told of their own decision. */
+    actorId?: string,
   ): Promise<void> {
     const lesson = await this.requireLesson(tx, lessonId);
-    await this.notifyLessonAudience(tx, lesson, { type, teacherIds, timezone, ...(idempotencyKey === undefined ? {} : { idempotencyKey: `${idempotencyKey}:${lessonId}:${type}` }) });
+    await this.notifyLessonAudience(tx, lesson, { type, teacherIds, actorId, timezone, ...(idempotencyKey === undefined ? {} : { idempotencyKey: `${idempotencyKey}:${lessonId}:${type}` }) });
   }
 
   /**
@@ -1208,6 +1214,8 @@ export class CalendarLessonsService {
     options: {
       type: LessonNoticeType;
       teacherIds: string[];
+      /** Users.id of whoever made the change: left out of the teachers, who hear of what others change. */
+      actorId?: string;
       /** A cancellation's reason, as the lesson's note says it. */
       reason?: string | null;
       /** The school's clock, when the caller has read it. */
@@ -1218,13 +1226,14 @@ export class CalendarLessonsService {
     // (A pupil moved off the lesson for the day is not told what becomes of it; one moved onto it is a named
     // pupil, read before the change, so a cancellation still reaches the pupil who was to be there.)
     const pupilsAndGuardians = await this.notifications.recipientsForLessons(tx, [scopeOf({ ...lesson, movedOff: lesson.movesFrom })]);
-    const recipients = [...new Set([...pupilsAndGuardians, ...options.teacherIds])];
+    const recipients = [...new Set([...pupilsAndGuardians, ...options.teacherIds.filter((id) => id !== options.actorId)])];
     if (recipients.length === 0) return;
     const timezone = options.timezone ?? (await schoolTimezone(tx, lesson.schoolId));
     await this.notifications.notifyUsers(tx, {
       schoolId: lesson.schoolId,
       userIds: recipients,
       type: options.type,
+      children: await this.notifications.childrenToName(tx, recipients),
       meta: {
         subjectName: lesson.subject.name,
         startsAt: lesson.startsAt.toISOString(),

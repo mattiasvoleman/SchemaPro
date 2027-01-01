@@ -390,6 +390,8 @@ export interface Person {
   teaches?: boolean;
   /** The day a pupil is of age (PupilAdultDates, YYYY-MM-DD): GET /users answers an administrator with it. */
   adultFrom?: string | null;
+  /** A pupil in no class whose first day is planned: the day (YYYY-MM-DD) and the class. Only where there is one. */
+  start?: { date: string; className: string };
 }
 
 /** A parallel block of one läsår: "Språkval åk 7". Its posts carry its id. */
@@ -756,7 +758,8 @@ export interface GuardianLink {
 export interface AbsenceReport {
   id: string;
   studentId: string;
-  reportedById: string;
+  /** Null on a report that names no reporter. */
+  reportedById: string | null;
   date: string;
   startTime: string | null;
   endTime: string | null;
@@ -770,7 +773,8 @@ export interface AbsenceReport {
 export interface LeaveRequest {
   id: string;
   studentId: string;
-  requestedById: string;
+  /** Null on a request that names no requester. */
+  requestedById: string | null;
   startDate: string;
   endDate: string;
   reason: string;
@@ -1369,6 +1373,8 @@ export interface ActivationPreview {
   inLaterYear: number;
   otherOrNone: number;
   inactiveUntouched: number;
+  /** Planned class changes and ends that wait; the class changes are not made once this year is active. */
+  plannedChanges?: { classChanges: number; ends: number };
   problems: ActivationProblem[];
   blocking: boolean;
   planHash: string;

@@ -35,7 +35,8 @@ export interface LeaveDelegation {
 export interface LeaveInboxRequest {
   id: string;
   studentId: string;
-  requestedById: string;
+  /** Null on a request that names no requester. */
+  requestedById: string | null;
   startDate: string;
   endDate: string;
   reason: string;
@@ -59,6 +60,10 @@ export interface LeaveInboxRequest {
   schoolDays: number | null;
   /** Who decides it now; null once decided. */
   decides: LeaveDecider | null;
+  /** No one is told of the decision in Rastra (GET /api/v1/leave-requests says so to staff); absent from a gateway older than the field. */
+  decisionNoticeReachesNobody?: boolean;
+  /** With the one above: the pupil is of age, so it is the pupil and not the home that is told. */
+  decisionNoticePupilOfAge?: boolean;
   mentors: Array<{ id: string; name: string }>;
   decidingMentors: Array<{ id: string; name: string }>;
   year: {
@@ -102,7 +107,7 @@ export function useLeaveInboxActions() {
   };
   const decide = useMutation({
     mutationFn: ({ id, status, note }: { id: string; status: "APPROVED" | "REJECTED"; note?: string }) =>
-      api.patch<{ id: string; status: string; decidedAs: LeaveDecider; absenceDays: number }>(
+      api.patch<{ id: string; status: string; decidedAs: LeaveDecider; absenceDays: number; decisionNoticeReachesNobody?: boolean; decisionNoticePupilOfAge?: boolean }>(
         `/api/v1/leave-requests/${id}/decide`,
         { status, ...(note ? { note } : {}) },
       ),

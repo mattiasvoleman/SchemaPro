@@ -99,7 +99,8 @@ export type GroupKeyKind =
   | 'consentLists'
   | 'enrolments'
   | 'classTeacher'
-  | 'comingTasks';
+  | 'comingTasks'
+  | 'plannedArrivals';
 
 /** Every key to StudentGroups. Each is counted, but the class's monthly sums, which no administrator reads row by row. */
 export const GROUP_KEYS: readonly InventoryKey<GroupKeyKind>[] = [
@@ -136,6 +137,9 @@ export const GROUP_KEYS: readonly InventoryKey<GroupKeyKind>[] = [
   key('ClassTeacherChanges', ['studentGroupId', 'academicYearId', 'schoolId'], 'CASCADE', { counted: 'classTeacher' }),
   // Kommande (20270419090000): the group's tests and hand-ins go with it.
   key('ComingTasks', ['studentGroupId', 'academicYearId', 'schoolId'], 'CASCADE', { counted: 'comingTasks' }),
+  // A planned class change (20270508090000) keeps its day and loses the class: the job then answers that the class is gone. Only the waiting
+  // ones are said (groupRemovalConsequences counts them); a change already made loses the link and nothing else.
+  key('PupilChanges', ['studentGroupId', 'schoolId'], 'SET NULL', { counted: 'plannedArrivals' }),
 ];
 
 /** The consequences a pupil delete counts by key (StudentRemovalConsequences adds the rest). */
@@ -176,9 +180,10 @@ export const STUDENT_KEYS: readonly InventoryKey<StudentKeyKind>[] = [
   key('GuardianStudents', ['studentId', 'schoolId'], 'CASCADE', { counted: 'guardianLinks' }),
   key('GuardianStudents', ['guardianId', 'schoolId'], 'CASCADE', others),
   key('AbsenceReports', ['studentId', 'schoolId'], 'CASCADE', { counted: 'absenceReports' }),
-  key('AbsenceReports', ['reportedById', 'schoolId'], 'CASCADE', { counted: 'absenceReports' }),
+  // Whoever filed is emptied and the row stays (20270430090000); a pupil's own rows go with the pupil through "studentId".
+  key('AbsenceReports', ['reportedById', 'schoolId'], 'SET NULL', { counted: 'absenceReports' }),
   key('LeaveRequests', ['studentId', 'schoolId'], 'CASCADE', { counted: 'leaveRequests' }),
-  key('LeaveRequests', ['requestedById', 'schoolId'], 'CASCADE', { counted: 'leaveRequests' }),
+  key('LeaveRequests', ['requestedById', 'schoolId'], 'SET NULL', { counted: 'leaveRequests' }),
   key('StudentGroupMembers', ['studentId', 'schoolId'], 'CASCADE', { counted: 'memberships' }),
   key('StudentEnrollments', ['studentId', 'schoolId'], 'CASCADE', { counted: 'enrolments' }),
   key('TimplanStatements', ['studentId', 'schoolId'], 'CASCADE', { counted: 'teachingTimeStatements' }),
@@ -186,6 +191,9 @@ export const STUDENT_KEYS: readonly InventoryKey<StudentKeyKind>[] = [
   // The day of age (20270402090000): the pupil's own, goes with them.
   key('PupilAdultDates', ['userId', 'schoolId'], 'CASCADE', others),
   key('UserDeactivations', ['userId', 'schoolId'], 'CASCADE', others),
+  // Planned changes (20270508090000): the pupil's go with the pupil; who planned one is forgotten.
+  key('PupilChanges', ['studentId', 'schoolId'], 'CASCADE', others),
+  key('PupilChanges', ['createdById', 'schoolId'], 'SET NULL', kept),
   key('RoomBookings', ['bookedById', 'schoolId'], 'CASCADE', others),
   key('CalendarLessonTeachers', ['teacherId', 'schoolId'], 'CASCADE', others),
   key('AvailabilityConstraints', ['userId', 'schoolId'], 'CASCADE', others),

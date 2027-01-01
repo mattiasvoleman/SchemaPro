@@ -143,6 +143,7 @@ async function main(): Promise<void> {
   const asked: number[] = [];
   const realtime = { notifyMasterTimetableChanged: () => undefined } as unknown as RealtimeService;
   const notifications = {
+    childrenToName: async () => new Map(),
     recipientsForLessons: async () => {
       asked.push(1);
       return [];

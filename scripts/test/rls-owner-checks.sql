@@ -1559,7 +1559,7 @@ $$;
 CREATE FUNCTION pg_temp.tk_keys() RETURNS TABLE (child text, col text, parent text, del char, row_n int, victim_n int)
 LANGUAGE sql AS $$
   SELECT * FROM (VALUES
-    ('AbsenceReports',          'reportedById',       'Users',           'c', 60,  5),
+    ('AbsenceReports',          'reportedById',       'Users',           'n', 60,  5),
     ('AbsenceReports',          'studentId',          'Users',           'c', 60,  4),
     ('AttendanceRecords',       'calendarLessonId',   'CalendarLessons', 'c', 38, 13),
     ('AttendanceRecords',       'recordedById',       'Users',           'n', 38,  3),
@@ -1579,7 +1579,7 @@ LANGUAGE sql AS $$
     ('CalendarLessons',         'subjectId',          'Subjects',        'c', 13, 11),
     ('LeaveRequests',           'decidedById',        'Users',           'n', 15,  2),
     ('LeaveRequests',           'referredById',       'Users',           'n', 15,  3),
-    ('LeaveRequests',           'requestedById',      'Users',           'c', 15,  5),
+    ('LeaveRequests',           'requestedById',      'Users',           'n', 15,  5),
     ('LeaveRequests',           'studentId',          'Users',           'c', 15,  4),
     ('MasterLessonGroups',      'masterLessonId',     'MasterLessons',   'c', 33, 12),
     ('MasterLessonStudents',    'masterLessonId',     'MasterLessons',   'c', 34, 12),
@@ -9093,9 +9093,9 @@ BEGIN
       CASE WHEN who IN ('p1', 'g1', 'g2') THEN 'true' ELSE 'false' END);
   END LOOP;
   PERFORM set_config('request.jwt.claims', json_build_object('sub', subs ->> 'g1')::text, true);
-  PERFORM pg_temp.ut_expect('596o on the day, the guardian reads no request, also their own; the reported absence stands; the leave notice is gone',
+  PERFORM pg_temp.ut_expect('596o on the day, the guardian reads no request and no reported absence, also their own; the leave notice is gone',
     concat_ws('/', (SELECT count(*) FROM "LeaveRequests"), (SELECT count(*) FROM "AbsenceReports"), (SELECT string_agg(type::text, ',') FROM "Notifications" WHERE "userId" = g1),
-              (SELECT count(*) FROM app.leave_consent_facts(ARRAY[r1]))), '0/1/LESSON_CANCELLED/0');
+              (SELECT count(*) FROM app.leave_consent_facts(ARRAY[r1]))), '0/0/LESSON_CANCELLED/0');
   PERFORM pg_temp.ut_expect('596o ... files nothing', pg_temp.ut_try(format(
     'INSERT INTO "LeaveRequests" ("schoolId", "studentId", "requestedById", "startDate", "endDate", reason) VALUES (%L, %L, %L, ''2034-03-09'', ''2034-03-09'', ''596o sent'')', a, p1, g1)), '42501');
   PERFORM pg_temp.ut_expect('596o ... takes nothing back, also what they filed', app.leave_request_withdraw(r1)::text, 'false');
@@ -11061,6 +11061,96 @@ BEGIN
 END $$;
 ROLLBACK;
 
+-- 700o ----------------------------------------------------------------------
+-- En anmälan och en ansökan utan anmälare (20270430090000): vad bara en skrivning utan inloggad person når. Row security keeps
+-- the API's role out of it, so it is asked as the owner, in a school of its own that is rolled back.
+--
+--   * a report and a request without a filer are refused (23502), and so is emptying a report's reporter by hand; a request's
+--     requester is fixed (LV409);
+--   * no report ends before it starts, neither a new one nor a written one, and the check is validated: emptying the reporter is
+--     an UPDATE the check is tried on, so no such row can stand in the way of a removal;
+--   * the removal of who filed empties the field, on a decided, a referred and a stopped request too;
+--   * another trigger writes no report without a reporter and changes no request's requester;
+--   * a request left without a requester is not withdrawn by a write that names no person: NULL IS DISTINCT FROM NULL is false,
+--     and the gate must refuse all the same (LV418).
+BEGIN;
+DO $$
+DECLARE
+  s uuid;
+  g uuid;
+  p uuid;
+  rep uuid;
+  req uuid;
+BEGIN
+  PERFORM set_config('request.jwt.claims', '', true);
+  PERFORM set_config('request.jwt.claim.sub', '', true);
+  INSERT INTO "Schools" (name, slug, "updatedAt") VALUES ('RLS 700', 'rls-700', now()) RETURNING id INTO s;
+  INSERT INTO "Users" ("schoolId", email, "firstName", "lastName", role, "authId", "updatedAt")
+  VALUES (s, 'rls-700-g@example.invalid', 'O', 'G', 'GUARDIAN', gen_random_uuid(), now()) RETURNING id INTO g;
+  INSERT INTO "Users" ("schoolId", email, "firstName", "lastName", role, "authId", "updatedAt")
+  VALUES (s, 'rls-700-p@example.invalid', 'O', 'P', 'STUDENT', gen_random_uuid(), now()) RETURNING id INTO p;
+  INSERT INTO "AbsenceReports" ("schoolId", "studentId", "reportedById", date) VALUES (s, p, g, current_date + 10) RETURNING id INTO rep;
+  INSERT INTO "LeaveRequests" ("schoolId", "studentId", "requestedById", "startDate", "endDate", reason)
+  VALUES (s, p, g, current_date + 20, current_date + 21, '700o') RETURNING id INTO req;
+
+  PERFORM pg_temp.ut_expect('700o a report without a reporter', pg_temp.ut_try(format(
+    'INSERT INTO "AbsenceReports" ("schoolId", "studentId", "reportedById", date) VALUES (%L, %L, NULL, current_date + 11)', s, p)), '23502');
+  PERFORM pg_temp.ut_expect('700o a request without a requester', pg_temp.ut_try(format(
+    'INSERT INTO "LeaveRequests" ("schoolId", "studentId", "requestedById", "startDate", "endDate", reason) VALUES (%L, %L, NULL, current_date + 22, current_date + 22, ''700o'')', s, p)), '23502');
+  PERFORM pg_temp.ut_expect('700o emptying a report''s reporter by hand', pg_temp.ut_try(format(
+    'UPDATE "AbsenceReports" SET "reportedById" = NULL WHERE id = %L', rep)), '23502');
+  PERFORM pg_temp.ut_expect('700o emptying a request''s requester by hand', pg_temp.ut_try(format(
+    'UPDATE "LeaveRequests" SET "requestedById" = NULL WHERE id = %L', req)), 'LV409');
+
+  PERFORM pg_temp.ut_expect('700o the check on a report''s times is validated',
+    (SELECT convalidated::text FROM pg_constraint
+      WHERE conrelid = '"AbsenceReports"'::regclass AND conname = 'AbsenceReports_ends_after_it_starts'), 'true');
+  PERFORM pg_temp.ut_expect('700o a new report that ends before it starts', pg_temp.ut_try(format(
+    'INSERT INTO "AbsenceReports" ("schoolId", "studentId", "reportedById", date, "startTime", "endTime") VALUES (%L, %L, %L, current_date + 13, ''10:00'', ''09:00'')', s, p, g)), '23514 AbsenceReports_ends_after_it_starts');
+  PERFORM pg_temp.ut_expect('700o a written report made to end before it starts', pg_temp.ut_try(format(
+    'UPDATE "AbsenceReports" SET "startTime" = ''10:00'', "endTime" = ''09:00'' WHERE id = %L', rep)), '23514 AbsenceReports_ends_after_it_starts');
+
+  INSERT INTO "LeaveRequests" ("schoolId", "studentId", "requestedById", "startDate", "endDate", reason, status, "decidedAt")
+  VALUES (s, p, g, current_date + 30, current_date + 30, '700o', 'REJECTED', now());
+  INSERT INTO "LeaveRequests" ("schoolId", "studentId", "requestedById", "startDate", "endDate", reason, "referredAt")
+  VALUES (s, p, g, current_date + 32, current_date + 32, '700o', now());
+  INSERT INTO "LeaveRequests" ("schoolId", "studentId", "requestedById", "startDate", "endDate", reason, status, "consentRequired")
+  VALUES (s, p, g, current_date + 34, current_date + 34, '700o', 'GUARDIAN_DECLINED', true);
+
+  DELETE FROM "Users" WHERE id = g;
+  PERFORM pg_temp.ut_expect('700o the removal empties a decided, a referred and a stopped request, each left as it stood',
+    (SELECT string_agg(concat_ws(' ', status::text, ("referredAt" IS NOT NULL)::text, ("requestedById" IS NULL)::text), ', ' ORDER BY "startDate")
+       FROM "LeaveRequests" WHERE "studentId" = p AND "startDate" >= current_date + 30),
+    'REJECTED false true, PENDING true true, GUARDIAN_DECLINED false true');
+  PERFORM pg_temp.ut_expect('700o the removal empties both',
+    (SELECT concat_ws(' ', (SELECT "reportedById" IS NULL FROM "AbsenceReports" WHERE id = rep),
+                           (SELECT "requestedById" IS NULL FROM "LeaveRequests" WHERE id = req))), 't t');
+  PERFORM pg_temp.ut_expect('700o a write that names no person does not withdraw it', pg_temp.ut_try(format(
+    'UPDATE "LeaveRequests" SET status = ''WITHDRAWN'', "decidedAt" = now() WHERE id = %L', req)), 'LV418');
+
+  -- What no trigger does today, asked through one made here (rolled back): the exceptions are for an emptying UPDATE alone.
+  PERFORM pg_temp.ut_expect('700o emptying a reporter that is empty already is no change', pg_temp.ut_try(format(
+    'UPDATE "AbsenceReports" SET "reportedById" = NULL WHERE id = %L', rep)), 'ok');
+  CREATE TEMP TABLE e700o_nest (what text);
+  EXECUTE format($f$
+    CREATE FUNCTION pg_temp.e700o_nested() RETURNS trigger LANGUAGE plpgsql AS $t$
+    BEGIN
+      IF NEW.what = 'insert' THEN
+        INSERT INTO "AbsenceReports" ("schoolId", "studentId", "reportedById", date) VALUES (%L, %L, NULL, current_date + 12);
+      ELSE
+        UPDATE "LeaveRequests" SET "requestedById" = %L WHERE id = %L;
+      END IF;
+      RETURN NEW;
+    END $t$ $f$, s, p, p, req);
+  CREATE TRIGGER e700o_nested AFTER INSERT ON e700o_nest FOR EACH ROW EXECUTE FUNCTION pg_temp.e700o_nested();
+  PERFORM pg_temp.ut_expect('700o another trigger writes no report without a reporter',
+    pg_temp.ut_try('INSERT INTO e700o_nest VALUES (''insert'')'), '23502');
+  PERFORM pg_temp.ut_expect('700o another trigger does not change a request''s requester',
+    pg_temp.ut_try('INSERT INTO e700o_nest VALUES (''swap'')'), 'LV409');
+  RAISE NOTICE 'ut 700o: % checks', current_setting('ut.checks');
+END $$;
+ROLLBACK;
+
 -- 710o ----------------------------------------------------------------------
 -- ---------------------------------------------------------------------------
 -- Section 710: the school's telephone and e-mail (20270501090000). The owner plants, the roles ask.
@@ -11203,5 +11293,161 @@ BEGIN
   PERFORM pg_temp.ut_expect('710o and goes with its school', (SELECT count(*)::text FROM "SchoolContacts" WHERE "schoolId" = c), '0');
 
   RAISE NOTICE 'ut 710o: % checks', current_setting('ut.checks');
+END $$;
+ROLLBACK;
+
+-- 730o ----------------------------------------------------------------------
+-- En raderad eller pseudonymiserad elevs namn lämnar vårdnadshavarens notiser (20270503090000): meta.children, i alla slags
+-- notiser. En egen skola planteras som ägaren och allt rullas tillbaka.
+--
+--   * en ändring av ett namn rör inget: notisen säger vad som sades;
+--   * en elev som pseudonymiseras eller raderas lämnar varje notis som namnger hen, post och allt, och de andra barnens poster
+--     står kvar i sin ordning; flera elever i samma sats tas alla;
+--   * en notis utan children, eller med något annat än en lista där, rörs inte;
+--   * funktionen får ingen kalla på.
+BEGIN;
+DO $$
+DECLARE
+  a uuid;
+  who text;
+  ids jsonb := '{}'::jsonb;
+  g1 uuid; g2 uuid; p1 uuid; p2 uuid; p3 uuid; p4 uuid;
+  got text;
+  -- Each planted notice with the names it says: '-' where it has no children, the value where that is no list.
+  said text := $q$SELECT string_agg((n.meta ->> 'tag') || ':' || CASE jsonb_typeof(n.meta -> 'children')
+                     WHEN 'array' THEN '[' || coalesce((SELECT string_agg(c.entry ->> 'name', ',' ORDER BY c.at)
+                                                          FROM jsonb_array_elements(n.meta -> 'children') WITH ORDINALITY AS c(entry, at)), '') || ']'
+                     ELSE coalesce(n.meta ->> 'children', '-') END, ' ' ORDER BY n.meta ->> 'tag')
+                   FROM "Notifications" n WHERE n."schoolId" = %L::uuid$q$;
+BEGIN
+  INSERT INTO "Schools" (name, slug, "updatedAt") VALUES ('RLS 730 A', 'rls-730-a', now()) RETURNING id INTO a;
+  FOR who IN SELECT unnest(ARRAY['g1', 'g2', 'p1', 'p2', 'p3', 'p4']) LOOP
+    INSERT INTO "Users" ("schoolId", email, "firstName", "lastName", role, "authId", "isActive", "updatedAt")
+    VALUES (a, 'rls-730-' || who || '@example.invalid', 'O', who, (CASE WHEN who LIKE 'g%' THEN 'GUARDIAN' ELSE 'STUDENT' END)::"UserRole",
+            gen_random_uuid(), true, now());
+    ids := ids || jsonb_build_object(who, (SELECT id FROM "Users" WHERE email = 'rls-730-' || who || '@example.invalid'));
+  END LOOP;
+  g1 := ids ->> 'g1'; g2 := ids ->> 'g2'; p1 := ids ->> 'p1'; p2 := ids ->> 'p2'; p3 := ids ->> 'p3'; p4 := ids ->> 'p4';
+  INSERT INTO "Notifications" ("schoolId", "userId", type, meta) VALUES
+    (a, g1, 'LESSON_CANCELLED', jsonb_build_object('tag', 'a-lektion', 'children', jsonb_build_array(
+       jsonb_build_object('id', p1, 'name', 'Ett'), jsonb_build_object('id', p2, 'name', 'Tva'), jsonb_build_object('id', p3, 'name', 'Tre')))),
+    (a, g1, 'SCHEDULE_CHANGED', jsonb_build_object('tag', 'b-vecka', 'children', jsonb_build_array(jsonb_build_object('id', p2, 'name', 'Tva')))),
+    (a, g2, 'CANCELLATION_DIGEST', jsonb_build_object('tag', 'c-avbokning', 'children', jsonb_build_array(
+       jsonb_build_object('id', p4, 'name', 'Fyra'), jsonb_build_object('id', p3, 'name', 'Tre')))),
+    (a, g1, 'LESSON_CANCELLED', jsonb_build_object('tag', 'd-utan')),
+    (a, g1, 'LESSON_CANCELLED', jsonb_build_object('tag', 'e-annat', 'children', 'ingen lista'));
+
+  EXECUTE format(said, a) INTO got;
+  PERFORM pg_temp.ut_expect('730o what is planted', got, 'a-lektion:[Ett,Tva,Tre] b-vecka:[Tva] c-avbokning:[Fyra,Tre] d-utan:- e-annat:ingen lista');
+
+  UPDATE "Users" SET "firstName" = 'Q', "updatedAt" = now() WHERE id = p2;
+  EXECUTE format(said, a) INTO got;
+  PERFORM pg_temp.ut_expect('730o a change of a name leaves what is said', got, 'a-lektion:[Ett,Tva,Tre] b-vecka:[Tva] c-avbokning:[Fyra,Tre] d-utan:- e-annat:ingen lista');
+
+  UPDATE "Users" SET "pseudonymisedAt" = now(), "isActive" = false, "updatedAt" = now() WHERE id = p2;
+  EXECUTE format(said, a) INTO got;
+  PERFORM pg_temp.ut_expect('730o a pseudonymised pupil leaves every notice', got, 'a-lektion:[Ett,Tre] b-vecka:[] c-avbokning:[Fyra,Tre] d-utan:- e-annat:ingen lista');
+  PERFORM pg_temp.ut_expect('730o and the id with the name',
+    (SELECT count(*)::text FROM "Notifications" n WHERE n."schoolId" = a AND n.meta::text LIKE '%' || p2 || '%'), '0');
+
+  DELETE FROM "Users" WHERE id = p1;
+  EXECUTE format(said, a) INTO got;
+  PERFORM pg_temp.ut_expect('730o a deleted pupil leaves every notice', got, 'a-lektion:[Tre] b-vecka:[] c-avbokning:[Fyra,Tre] d-utan:- e-annat:ingen lista');
+
+  DELETE FROM "Users" WHERE id IN (p3, p4);
+  EXECUTE format(said, a) INTO got;
+  PERFORM pg_temp.ut_expect('730o two pupils in one statement both leave', got, 'a-lektion:[] b-vecka:[] c-avbokning:[] d-utan:- e-annat:ingen lista');
+
+  PERFORM pg_temp.ut_expect('730o the function is nobody''s to call',
+    (SELECT coalesce(string_agg(r.rolname, ',' ORDER BY r.rolname), '-') FROM pg_roles r
+      WHERE r.rolname IN ('anon', 'authenticated', 'service_role', 'app_authenticated')
+        AND has_function_privilege(r.rolname, 'app.notices_forget_pupils()', 'EXECUTE')), '-');
+  RAISE NOTICE 'ut 730o: % checks', current_setting('ut.checks');
+END $$;
+ROLLBACK;
+
+-- 750o ----------------------------------------------------------------------
+-- ---------------------------------------------------------------------------
+-- Section 750: the pupils of the year that is activated get a new Person version (20270507090000). The owner plants and writes.
+--   * the pupils placed in the year get one when its flag goes up, all in one statement;
+--   * a pupil of the year that was active, and a pupil whose row in the year is closed, get none;
+--   * a change of a year's dates gives no pupil one;
+--   * the year that stops being given out raises its pupils, whether the statement that takes the flag away sees it or not.
+-- ---------------------------------------------------------------------------
+BEGIN;
+-- The closed row below is planted by hand; the guard comes back with the rollback.
+ALTER TABLE "StudentEnrollments" DISABLE TRIGGER "StudentEnrollments_written_by_trigger";
+CREATE FUNCTION pg_temp.ylv_count() RETURNS trigger LANGUAGE plpgsql AS $f$
+BEGIN
+  IF EXISTS (SELECT 1 FROM n WHERE n."resource" = 'Person') THEN
+    PERFORM set_config('ut.raises', (coalesce(nullif(current_setting('ut.raises', true), ''), '0')::integer + 1)::text, true);
+  END IF;
+  RETURN NULL;
+END $f$;
+CREATE TRIGGER rls750_count AFTER INSERT ON "Ss12000EntityVersions" REFERENCING NEW TABLE AS n FOR EACH STATEMENT EXECUTE FUNCTION pg_temp.ylv_count();
+-- The pupils whose Person has been raised since the last look, by name, and in how many statements; then the versions are taken away again.
+CREATE FUNCTION pg_temp.ylv_raised(p_school uuid) RETURNS text LANGUAGE plpgsql AS $f$
+DECLARE
+  found text;
+BEGIN
+  SELECT coalesce(string_agg(u."lastName", ',' ORDER BY u."lastName"), '-') INTO found
+    FROM "Ss12000EntityVersions" v JOIN "Users" u ON u."id" = v."entityId"
+   WHERE v."schoolId" = p_school AND v."resource" = 'Person';
+  found := found || ' in ' || coalesce(nullif(current_setting('ut.raises', true), ''), '0');
+  PERFORM set_config('app.ss12000_housekeeping', 'on', true);
+  DELETE FROM "Ss12000EntityVersions" WHERE "schoolId" = p_school AND "resource" = 'Person';
+  PERFORM set_config('app.ss12000_housekeeping', 'off', true);
+  PERFORM set_config('ut.raises', '0', true);
+  RETURN found;
+END $f$;
+DO $$
+DECLARE
+  s uuid; y_now uuid; y_next uuid; c_now uuid; c_next uuid; p_closed uuid;
+  who text;
+BEGIN
+  PERFORM set_config('request.jwt.claims', '', true);
+  PERFORM set_config('request.jwt.claim.sub', '', true);
+  INSERT INTO "Schools" (name, slug, "updatedAt") VALUES ('RLS 750', 'rls-750', now()) RETURNING id INTO s;
+  INSERT INTO "AcademicYears" ("schoolId", name, "startDate", "endDate", "isActive", "updatedAt")
+  VALUES (s, 'RLS 750 now', current_date - 400, current_date - 20, true, now()) RETURNING id INTO y_now;
+  INSERT INTO "AcademicYears" ("schoolId", name, "startDate", "endDate", "isActive", "predecessorId", "updatedAt")
+  VALUES (s, 'RLS 750 next', current_date - 10, current_date + 300, false, y_now, now()) RETURNING id INTO y_next;
+  INSERT INTO "StudentGroups" ("schoolId", "academicYearId", name, "updatedAt") VALUES (s, y_now, 'RLS 750 7A', now()) RETURNING id INTO c_now;
+  INSERT INTO "StudentGroups" ("schoolId", "academicYearId", name, "updatedAt") VALUES (s, y_next, 'RLS 750 7A', now()) RETURNING id INTO c_next;
+  FOREACH who IN ARRAY ARRAY['now', 'newa', 'newb', 'closed', 'none'] LOOP
+    INSERT INTO "Users" ("schoolId", email, "firstName", "lastName", role, "authId", "studentGroupId", "updatedAt")
+    VALUES (s, 'rls-750-' || who || '@example.invalid', 'E', who, 'STUDENT', gen_random_uuid(),
+            CASE who WHEN 'now' THEN c_now WHEN 'newa' THEN c_next WHEN 'newb' THEN c_next END, now());
+  END LOOP;
+  SELECT id INTO p_closed FROM "Users" WHERE "schoolId" = s AND "lastName" = 'closed';
+  INSERT INTO "StudentEnrollments" ("schoolId", "studentId", "academicYearId", "studentGroupId", "validFrom", "validTo", "updatedAt")
+  VALUES (s, p_closed, y_next, c_next, current_date - 10, current_date - 5, now());
+  PERFORM pg_temp.ylv_raised(s);
+
+  -- The activation, in the gateway's two statements.
+  UPDATE "AcademicYears" SET "isActive" = false WHERE "schoolId" = s AND "isActive";
+  UPDATE "AcademicYears" SET "isActive" = true WHERE id = y_next;
+  PERFORM pg_temp.ut_expect('750o the activation raises the pupils placed in the year, in one statement', pg_temp.ylv_raised(s), 'newa,newb in 1');
+
+  UPDATE "AcademicYears" SET "endDate" = "endDate" + 1 WHERE "schoolId" = s;
+  UPDATE "AcademicYears" SET "startDate" = "startDate" - 1 WHERE "schoolId" = s;
+  PERFORM pg_temp.ut_expect('750o dates alone raise nobody', pg_temp.ylv_raised(s), '- in 0');
+
+  -- The earlier year again. After the first statement the school has no active year and the later one, which has begun, is still given out.
+  UPDATE "AcademicYears" SET "isActive" = false WHERE "schoolId" = s AND "isActive";
+  PERFORM pg_temp.ut_expect('750o a begun year is still given out without an active year', pg_temp.ylv_raised(s), '- in 0');
+  UPDATE "AcademicYears" SET "isActive" = true WHERE id = y_now;
+  PERFORM pg_temp.ut_expect('750o the earlier year activated raises its pupils and those of the years no longer given out',
+    pg_temp.ylv_raised(s), 'newa,newb,now in 1');
+
+  -- A year that has not begun, activated early and then switched off: its classes stop being given out at once.
+  UPDATE "AcademicYears" SET "isActive" = false WHERE "schoolId" = s AND "isActive";
+  UPDATE "AcademicYears" SET "startDate" = current_date + 30 WHERE id = y_next;
+  UPDATE "AcademicYears" SET "isActive" = true WHERE id = y_next;
+  PERFORM pg_temp.ylv_raised(s);
+  UPDATE "AcademicYears" SET "isActive" = false WHERE id = y_next;
+  PERFORM pg_temp.ut_expect('750o a year that stops being given out raises its pupils', pg_temp.ylv_raised(s), 'newa,newb in 1');
+
+  RAISE NOTICE 'ut 750o: % checks', current_setting('ut.checks');
 END $$;
 ROLLBACK;

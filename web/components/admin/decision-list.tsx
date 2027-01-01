@@ -24,7 +24,9 @@
  * A row may be `blocked` with the reason (a leave request that still waits
  * for a guardian's consent, Ledighetspolicy): its buttons are off and the
  * reason is said under them, linked to each, rather than the buttons
- * vanishing or a 409 being the way the decider learns it.
+ * vanishing or a 409 being the way the decider learns it. A row may also
+ * carry a `warning` that stops nothing: what the decider has to see to
+ * themselves once they have decided.
  */
 
 import { useState } from "react";
@@ -52,6 +54,8 @@ export interface DecisionRequest {
   open: boolean;
   /** Why an open row cannot be approved yet: Godkänn is off and this is said beside it. A rejection grants nothing and stays on. */
   blocked?: string;
+  /** Something to know before deciding an open row either way: said above the buttons and read with them. */
+  warning?: string;
   /** The decided state's Badge (lib/status-variants.ts), for a request that is not open. */
   status: { label: string; variant: StatusVariant };
 }
@@ -118,6 +122,9 @@ export function DecisionList({
           const approveOff = busy || blocked;
           const noteId = `${id}-note-${request.id}`;
           const blockedId = `${id}-blocked-${request.id}`;
+          const warningId = `${id}-warning-${request.id}`;
+          const warned = request.warning !== undefined;
+          const describes = (...ids: Array<string | false>) => ids.filter(Boolean).join(" ") || undefined;
           return (
             <li
               key={request.id}
@@ -155,11 +162,16 @@ export function DecisionList({
                       {request.blocked}
                     </p>
                   ) : null}
+                  {warned ? (
+                    <p id={warningId} className="text-xs font-medium">
+                      {request.warning}
+                    </p>
+                  ) : null}
                   <div className="flex flex-wrap gap-2 sm:justify-end">
                     <Button
                       size="sm"
                       aria-label={named(labels.approve, request)}
-                      aria-describedby={blocked ? blockedId : undefined}
+                      aria-describedby={describes(blocked && blockedId, warned && warningId)}
                       onClick={() => void onDecide(request.id, "APPROVED", noteOf(request.id))}
                       disabled={approveOff}
                     >
@@ -171,6 +183,7 @@ export function DecisionList({
                       size="sm"
                       variant="outline"
                       aria-label={named(labels.reject, request)}
+                      aria-describedby={describes(warned && warningId)}
                       onClick={() => setRejecting(request)}
                       disabled={off}
                     >

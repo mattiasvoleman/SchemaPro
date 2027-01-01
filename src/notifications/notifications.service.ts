@@ -3,6 +3,7 @@ import { Injectable, Logger } from '@nestjs/common';
 import type { Prisma, PrismaClient } from '@prisma/client';
 import { rostersOf, type RosterScope } from '../calendar/lesson-roster';
 import { PrismaService } from '../database/prisma.service';
+import { nameAmong, type NamedChild } from '../family/child-name';
 import { NotificationDeliveryService } from './notification-delivery.service';
 import { RECIPIENT_CHUNK, type OutboxEntry, type OutboxSettled } from './notification-outbox';
 
@@ -58,6 +59,15 @@ export type NotificationKind =
 /** Pupils asked for their guardians in one statement: a bind parameter each, and Postgres takes 32 767. */
 const GUARDIAN_CHUNK = 5_000;
 
+/** A child a guardian's notice names (`meta.children`): the id lets a pupil's removal take the name with it (app.notices_forget_pupils). */
+export interface NoticeChild {
+  id: string;
+  name: string;
+}
+
+/** The children to name, by the guardian whose notice names them (NotificationsService.childrenToName). */
+export type NoticeChildren = ReadonlyMap<string, readonly NoticeChild[]>;
+
 /** Where a transaction's outbox is kept (PrismaService.commitLocal). */
 const OUTBOX = {};
 
@@ -112,6 +122,13 @@ export class NotificationsService {
        * A migration that makes the key `(id, schoolId)` (as `tenant-keys-composite-sweep`) is the other way to close it, and is not made.
        */
       idempotencyKey?: string;
+      /** Put on the row of the guardian it is keyed by, as `meta.children`, and nowhere else: the push and the mail are built of the notice's meta alone. */
+      children?: NoticeChildren;
+      /**
+       * For a notice that says something else to some of them: the `meta` of the person keyed by, in place of `meta`. The rows are still written together, and what
+       * leaves the inbox goes out one entry per `meta`, each to the people whose rows hold it.
+       */
+      metaFor?: ReadonlyMap<string, Record<string, unknown>>;
     },
   ): Promise<number> {
     const userIds = [...new Set(options.userIds)];
@@ -121,12 +138,13 @@ export class NotificationsService {
 
     for (let at = 0; at < userIds.length; at += RECIPIENT_CHUNK) {
       const chunk = userIds.slice(at, at + RECIPIENT_CHUNK);
+      const metaOf = (userId: string) => options.metaFor?.get(userId) ?? options.meta;
       const rows = chunk.map((userId) => ({
         id: options.idempotencyKey === undefined ? randomUUID() : noticeId(options.idempotencyKey, userId, options.type),
         schoolId: options.schoolId,
         userId,
         type: options.type,
-        meta: options.meta as Prisma.InputJsonValue,
+        meta: (options.children?.has(userId) ? { ...metaOf(userId), children: options.children.get(userId) } : metaOf(userId)) as Prisma.InputJsonValue,
       }));
       await tx.notification.createMany({ data: rows, ...(options.idempotencyKey === undefined ? {} : { skipDuplicates: true }) });
       if (!external) continue;
@@ -150,15 +168,21 @@ export class NotificationsService {
         if (at === 0) this.logger.warn(`Notice not delivered: no transaction to wait for [type=${options.type}]`);
         continue;
       }
-      outbox.push({
-        schoolId: options.schoolId,
-        type: options.type,
-        meta: options.meta,
-        recipients: rows.map((row) => ({ userId: row.userId, notificationId: row.id })),
-        ...(options.email
-          ? { email: { subject: options.email.subject, body: options.email.body, recipients: emailRecipients } }
-          : {}),
-      });
+      // One entry per meta: everybody's, where the notice says the same to all.
+      const byMeta = new Map<Record<string, unknown>, typeof rows>();
+      for (const row of rows) byMeta.set(metaOf(row.userId), [...(byMeta.get(metaOf(row.userId)) ?? []), row]);
+      for (const [meta, told] of byMeta) {
+        const theirs = new Set(told.map((row) => row.userId));
+        outbox.push({
+          schoolId: options.schoolId,
+          type: options.type,
+          meta,
+          recipients: told.map((row) => ({ userId: row.userId, notificationId: row.id })),
+          ...(options.email
+            ? { email: { subject: options.email.subject, body: options.email.body, recipients: emailRecipients.filter((r) => theirs.has(r.userId)) } }
+            : {}),
+        });
+      }
     }
 
     return userIds.length;
@@ -279,6 +303,32 @@ export class NotificationsService {
         FROM app.absence_notice_guardians(${studentIds}::uuid[])`;
     for (const link of links) byPupil.set(link.studentId, [...(byPupil.get(link.studentId) ?? []), link.guardianId]);
     return byPupil;
+  }
+
+  /**
+   * The children to name in a notice about lessons, by guardian: each of `userIds` with more than one child at school, and those of the children that are
+   * among `concerned`, each called as the guardian's own pages call them (family/child-name.ts). A lesson's recipients hold its pupils beside their
+   * guardians, so they are `concerned` unless the caller says otherwise. One statement a call, however many are asked about; some paths call once for
+   * each lesson they tell about.
+   */
+  async childrenToName(tx: PrismaClient, userIds: readonly string[], concerned: readonly string[] = userIds): Promise<NoticeChildren> {
+    const named = new Map<string, NoticeChild[]>();
+    if (userIds.length === 0) return named;
+    const rows = await tx.$queryRaw<Array<NamedChild & { guardianId: string }>>`
+      SELECT gs."guardianId"::text AS "guardianId", s."id"::text AS "id", s."firstName", s."lastName", g."name" AS "className"
+        FROM "GuardianStudents" gs
+        JOIN "Users" s ON s."id" = gs."studentId" AND s."schoolId" = gs."schoolId" AND s."role" = 'STUDENT' AND s."isActive"
+        LEFT JOIN "StudentGroups" g ON g."id" = s."studentGroupId" AND g."kind" = 'CLASS'
+       WHERE gs."guardianId" = ANY (${[...userIds]}::uuid[])`;
+    const families = new Map<string, NamedChild[]>();
+    for (const { guardianId, ...child } of rows) families.set(guardianId, [...(families.get(guardianId) ?? []), child]);
+    const asked = new Set(concerned);
+    for (const [guardianId, children] of families) {
+      if (children.length < 2) continue;
+      const here = children.filter((child) => asked.has(child.id)).map((child) => ({ id: child.id, name: nameAmong(child, children) }));
+      if (here.length > 0) named.set(guardianId, here.sort((a, b) => a.name.localeCompare(b.name, 'sv')));
+    }
+    return named;
   }
 
   /** Guardians of the given students. */

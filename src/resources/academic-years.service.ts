@@ -204,7 +204,7 @@ export class AcademicYearsService {
             message:
               `Läsåret har klasser som är hemklass för ${pupils} elever` +
               (inactive > 0 ? `, varav ${inactive} inaktiva` : '') +
-              '. Flytta eleverna, eller aktivera ett annat läsår som tar över dem, innan läsåret tas bort.',
+              '. Flytta dem under Personer (markera dem och välj Redigera), eller aktivera ett annat läsår som tar över dem, innan läsåret tas bort.',
             code: YEAR_HAS_HOME_PUPILS,
             params: { pupils, inactive },
           });

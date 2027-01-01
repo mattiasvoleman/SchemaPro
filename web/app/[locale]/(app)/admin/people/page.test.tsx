@@ -109,10 +109,14 @@ const state = vi.hoisted(() => ({
   noTeachers: false,
   administratorsFailed: false,
   roleChanges: [] as unknown[],
+  /** Whether next year is rolled: its classes beside this year's, and both years dated. */
+  nextYear: false,
   /** Whether the school has an active guardian, who is what makes the guardians export available. */
   withGuardian: false,
   /** Whether the school also has a pupil and a guardian with no address (Personer utan e-postadress). */
   withoutAddress: false,
+  /** The pupils who have left. */
+  departed: [] as string[],
   /** GET /users/invitation-channel as the page reads it for the mass invitation's estimate; undefined while it is not read. */
   channel: undefined as { configured: boolean; smtp: "CUSTOM" | "NOT_STATED"; perHour: number | null } | undefined,
   /** Skyddad identitet: the marks the exports read at the click, or a read that fails. */
@@ -134,6 +138,17 @@ const { saveEmployment, createPerson, updatePerson, unlinkGuardian, inviteOne, i
     guardiansCsvFor: vi.fn(),
     apiGet: vi.fn(),
   }));
+
+// The row's way to the pupil's page, and the header's link to a new one: there is no app router here.
+const { routerPush } = vi.hoisted(() => ({ routerPush: vi.fn() }));
+vi.mock("@/i18n/navigation", () => ({
+  useRouter: () => ({ push: routerPush }),
+  Link: ({ href, children, ...rest }: { href: string; children: React.ReactNode }) => (
+    <a href={href} {...rest}>
+      {children}
+    </a>
+  ),
+}));
 
 // The gateway, for the one read the page's files make themselves: the marks of
 // a protected identity (lib/protected-people.ts, loaded at the click).
@@ -175,16 +190,18 @@ vi.mock("@/lib/queries", () => ({
       (one) => !(state.noTeachers && one.role === "TEACHER"),
     );
     return {
-      data: all.map((one) => (state.marked.includes(one.id) ? { ...one, teaches: true } : one)),
+      data: all
+        .map((one) => (state.marked.includes(one.id) ? { ...one, teaches: true } : one))
+        .map((one) => (state.departed.includes(one.id) ? { ...one, isActive: false } : one)),
       isLoading: false,
     };
   },
-  useGroups: () => ({ data: groups }),
+  useGroups: () => ({ data: state.nextYear ? [...groups, { id: "g-27-7a", academicYearId: "year-2", name: "7A", kind: "CLASS", gradeLevel: 7 }] : groups }),
   useGroupMemberships: () => ({ data: memberships }),
   useAcademicYears: () => ({
     data: [
-      { id: "year-1", name: "2026/2027", isActive: true },
-      { id: "year-2", name: "2027/2028", isActive: false },
+      { id: "year-1", name: "2026/2027", isActive: true, startDate: "2026-08-17", endDate: "2099-06-11", predecessorId: null },
+      { id: "year-2", name: "2027/2028", isActive: false, startDate: "2027-08-16", endDate: "2099-06-10", predecessorId: "year-1" },
     ],
   }),
   useRequirements: () => ({ data: requirements }),
@@ -261,10 +278,36 @@ vi.mock("@/components/people/protected-identity", () => ({
   ProtectedIdentity: ({ userId }: { userId: string }) => <p data-testid="protected-identity">{userId}</p>,
 }));
 
+// Kommande ändringar (E3a) has a test of its own (components/people/pupil-changes.test.tsx); here the planning write alone.
+const planChange = vi.hoisted(() => vi.fn());
+const waitingChanges = vi.hoisted(() => ({ rows: [] as unknown[], isError: false }));
+vi.mock("@/components/people/pupil-changes", () => ({
+  PupilChanges: ({ studentId }: { studentId: string }) => <p data-testid="pupil-changes">{studentId}</p>,
+}));
+vi.mock("@/lib/pupil-change-queries", () => ({
+  usePupilChanges: () => ({ data: waitingChanges.isError ? undefined : waitingChanges.rows, isError: waitingChanges.isError }),
+  usePupilChangeWrites: () => ({ plan: { mutateAsync: planChange, isPending: false } }),
+}));
+
 vi.mock("./students-bulk-dialogs", () => ({
   StudentsBulkDialogs: ({ mode, ids }: { mode: string; ids: string[] }) => (
     <div role="dialog" aria-label={`bulk-${mode}`}>
       {ids.join(",")}
+    </div>
+  ),
+  PupilDialog: ({ mode, person, activeYearId, update, onMode, onClose }: {
+    mode: string;
+    person: { id: string };
+    activeYearId: string | null;
+    update: (body: { id: string; isActive: boolean }) => Promise<unknown>;
+    onMode: (mode: string) => void;
+    onClose: () => void;
+  }) => (
+    <div role="dialog" aria-label={`pupil-${mode}`}>
+      {person.id} {activeYearId}
+      <button type="button" onClick={() => onMode("end")}>instead-pupil</button>
+      <button type="button" onClick={() => void update({ id: person.id, isActive: false })}>write-pupil</button>
+      <button type="button" onClick={onClose}>close-pupil</button>
     </div>
   ),
 }));
@@ -326,7 +369,9 @@ describe("People page", () => {
     state.noTeachers = false;
     state.roleChanges = [];
     state.withGuardian = false;
+    state.nextYear = false;
     state.withoutAddress = false;
+    state.departed = [];
     state.channel = undefined;
     state.marks = [];
     state.marksFail = false;
@@ -378,10 +423,73 @@ describe("People page", () => {
       "deleteNamed(Karin Ek)",
     ]);
     expect(within(row).queryByRole("button", { name: /moreActionsFor/ })).not.toBeInTheDocument();
-    // A pupil's row: edit, guardians, the invitation, delete — all in sight too.
+    // An active pupil's row has five: the invitation stays in sight, Avsluta and delete are behind the menu.
     const pupil = screen.getAllByRole("row").find((candidate) => candidate.textContent?.includes("alma@skolan.se"))!;
     expect(within(pupil).getByRole("button", { name: "sendInvitationTo(Alma Berg)" })).toBeInTheDocument();
-    expect(within(pupil).queryByRole("button", { name: /moreActionsFor/ })).not.toBeInTheDocument();
+    expect(within(pupil).getByRole("button", { name: "moreActionsFor(Alma Berg)" })).toBeInTheDocument();
+    expect(within(pupil).queryByRole("button", { name: "deleteNamed(Alma Berg)" })).not.toBeInTheDocument();
+  });
+
+  it("offers Avsluta and delete in an active pupil's menu, and neither deletes nor ends by the click alone", async () => {
+    const user = userEvent.setup();
+    render(<PeoplePage />);
+    const row = () => screen.getAllByRole("row").find((candidate) => candidate.textContent?.includes("alma@skolan.se"))!;
+
+    await user.click(within(row()).getByRole("button", { name: "moreActionsFor(Alma Berg)" }));
+    await user.click(await screen.findByRole("menuitem", { name: "endPupilNamed(Alma Berg)" }));
+    expect(await screen.findByRole("dialog", { name: "pupil-end" })).toHaveTextContent("st-1");
+    expect(updatePerson).not.toHaveBeenCalled();
+    await user.click(screen.getByRole("button", { name: "close-pupil" }));
+
+    await user.click(within(row()).getByRole("button", { name: "moreActionsFor(Alma Berg)" }));
+    await user.click(await screen.findByRole("menuitem", { name: "deleteNamed(Alma Berg)" }));
+    // The pupil's delete is the counting one, not the page's plain question.
+    expect(await screen.findByRole("dialog", { name: "pupil-delete" })).toHaveTextContent("st-1");
+    expect(screen.queryByText(/deleteConfirmTitle/)).not.toBeInTheDocument();
+  });
+
+  it("wires the pupil's dialog: the active year, Avsluta i stället and the write", async () => {
+    updatePerson.mockResolvedValue(undefined);
+    const user = userEvent.setup();
+    render(<PeoplePage />);
+    const row = screen.getAllByRole("row").find((candidate) => candidate.textContent?.includes("alma@skolan.se"))!;
+    await user.click(within(row).getByRole("button", { name: "moreActionsFor(Alma Berg)" }));
+    await user.click(await screen.findByRole("menuitem", { name: "deleteNamed(Alma Berg)" }));
+    expect(await screen.findByRole("dialog", { name: "pupil-delete" })).toHaveTextContent("year-1");
+    await user.click(screen.getByRole("button", { name: "instead-pupil" }));
+    await user.click(within(await screen.findByRole("dialog", { name: "pupil-end" })).getByRole("button", { name: "write-pupil" }));
+    expect(updatePerson).toHaveBeenCalledWith({ id: "st-1", isActive: false });
+  });
+
+  it("opens an active pupil's own page from the row's menu, and a new pupil's from the header", async () => {
+    const user = userEvent.setup();
+    render(<PeoplePage />);
+    expect(screen.getByRole("link", { name: "newPupil" })).toHaveAttribute("href", "/admin/people/pupil");
+    const row = screen.getAllByRole("row").find((candidate) => candidate.textContent?.includes("alma@skolan.se"))!;
+    await user.click(within(row).getByRole("button", { name: "moreActionsFor(Alma Berg)" }));
+    await user.click(await screen.findByRole("menuitem", { name: "pupilPageFor(Alma Berg)" }));
+    expect(routerPush).toHaveBeenCalledWith("/admin/people/pupil?id=st-1");
+    const teacher = screen.getAllByRole("row").find((candidate) => candidate.textContent?.includes("karin@skolan.se"))!;
+    expect(within(teacher).queryByRole("button", { name: /pupilPage/ })).not.toBeInTheDocument();
+  });
+
+  it("offers no new pupil to somebody who does not add people, and still the pupil's page", () => {
+    state.myProfile = "SCHEMALAGGARE";
+    render(<PeoplePage />);
+    expect(screen.queryByRole("link", { name: "newPupil" })).not.toBeInTheDocument();
+    const row = screen.getAllByRole("row").find((candidate) => candidate.textContent?.includes("alma@skolan.se"))!;
+    expect(within(row).getByRole("button", { name: "pupilPageFor(Alma Berg)" })).toBeInTheDocument();
+  });
+
+  it("offers Börja igen, on the row, for a pupil who has left", async () => {
+    state.departed = ["st-1"];
+    const user = userEvent.setup();
+    render(<PeoplePage />);
+    const row = screen.getAllByRole("row").find((candidate) => candidate.textContent?.includes("alma@skolan.se"))!;
+    expect(within(row).queryByRole("button", { name: /moreActionsFor/ })).not.toBeInTheDocument();
+    expect(within(row).queryByRole("button", { name: "endPupilNamed(Alma Berg)" })).not.toBeInTheDocument();
+    await user.click(within(row).getByRole("button", { name: "returnPupilNamed(Alma Berg)" }));
+    expect(await screen.findByRole("dialog", { name: "pupil-return" })).toHaveTextContent("st-1");
   });
 
   it("says when an invitation moved a login and nobody was told, so the admin tells the person", async () => {
@@ -738,6 +846,213 @@ describe("People page", () => {
       }
     });
 
+    it("plans a change of class from a day, and leaves the class as it is until then (E3a)", async () => {
+      const user = userEvent.setup();
+      planChange.mockResolvedValue([]);
+      render(<PeoplePage />);
+
+      await user.click(editButton("Alma Berg"));
+      // Nothing is asked about a day until another class is chosen, and then Direkt is chosen.
+      expect(screen.queryByRole("radio", { name: "onDate" })).toBeNull();
+      await user.click(screen.getAllByRole("combobox")[1]!);
+      await user.click(screen.getByRole("option", { name: "7B" }));
+      expect(screen.getByRole("radio", { name: "now" })).toBeChecked();
+      expect(screen.queryByRole("textbox", { name: /^classFrom/ })).toBeNull();
+      await user.click(screen.getByRole("radio", { name: "onDate" }));
+      // With a day asked for nothing is saved without one.
+      expect(screen.getByRole("button", { name: "saveAndPlan" })).toBeDisabled();
+      expect(screen.getByText("dayMissing")).toBeInTheDocument();
+      await user.type(screen.getByRole("textbox", { name: /^classFrom/ }), "2099-03-15");
+      await user.click(screen.getByRole("button", { name: "saveAndPlan" }));
+
+      expect(planChange).toHaveBeenCalledWith({ studentId: "st-1", kind: "MOVE", date: "2099-03-15", studentGroupId: "g-7b" });
+      // Only what was changed is sent, and the class waits for its day: none is sent.
+      expect(updatePerson).toHaveBeenLastCalledWith({ id: "st-1" });
+    });
+
+    it("changes the class now when no day is given, and saves nothing when the plan is refused (E3a)", async () => {
+      const user = userEvent.setup();
+      render(<PeoplePage />);
+
+      await user.click(editButton("Alma Berg"));
+      await user.click(screen.getAllByRole("combobox")[1]!);
+      await user.click(screen.getByRole("option", { name: "7B" }));
+      await user.click(screen.getByRole("button", { name: "save" }));
+      expect(planChange).not.toHaveBeenCalled();
+      expect(updatePerson).toHaveBeenLastCalledWith(expect.objectContaining({ id: "st-1", studentGroupId: "g-7b" }));
+
+      updatePerson.mockClear();
+      planChange.mockRejectedValueOnce(new Error("refused"));
+      await user.click(editButton("Alma Berg"));
+      await user.click(screen.getAllByRole("combobox")[1]!);
+      await user.click(screen.getByRole("option", { name: "7B" }));
+      await user.click(screen.getByRole("radio", { name: "onDate" }));
+      await user.type(screen.getByRole("textbox", { name: /^classFrom/ }), "2099-03-15");
+      await user.click(screen.getByRole("button", { name: "saveAndPlan" }));
+      expect(planChange).toHaveBeenCalledTimes(1);
+      expect(updatePerson).not.toHaveBeenCalled();
+    });
+
+    it("plans a first day for a new pupil, who is made in no class until it (E3b)", async () => {
+      const user = userEvent.setup();
+      createPerson.mockResolvedValue({ id: "s-new" });
+      planChange.mockResolvedValue([]);
+      render(<PeoplePage />);
+
+      await user.click(screen.getByRole("button", { name: "addPerson" }));
+      await user.type(screen.getByLabelText("firstName"), "Ny");
+      await user.type(screen.getByLabelText("lastName"), "Elev");
+      const dialog = screen.getByRole("dialog");
+      await user.click(within(dialog).getByRole("combobox", { name: /^class/ }));
+      await user.click(await screen.findByRole("option", { name: "7B" }));
+      expect(screen.getByRole("radio", { name: "now" })).toBeChecked();
+      await user.click(screen.getByRole("radio", { name: "onDate" }));
+      expect(screen.getByRole("button", { name: "saveAndPlanStart" })).toBeDisabled();
+      await user.type(screen.getByRole("textbox", { name: /^startDate/ }), "2099-03-15");
+      await user.click(screen.getByRole("button", { name: "saveAndPlanStart" }));
+
+      expect(createPerson).toHaveBeenCalledWith(expect.objectContaining({ role: "STUDENT", studentGroupId: null }));
+      expect(planChange).toHaveBeenCalledWith({ studentId: "s-new", kind: "START", date: "2099-03-15", studentGroupId: "g-7b" });
+    });
+
+    it("keeps the dialog on a pupil who was made when the first day is refused, and makes none twice (E3b)", async () => {
+      const user = userEvent.setup();
+      createPerson.mockResolvedValue({ id: "s-new" });
+      planChange.mockRejectedValueOnce(new Error("refused")).mockResolvedValue([]);
+      render(<PeoplePage />);
+
+      await user.click(screen.getByRole("button", { name: "addPerson" }));
+      await user.type(screen.getByLabelText("firstName"), "Ny");
+      await user.type(screen.getByLabelText("lastName"), "Elev");
+      await user.click(within(screen.getByRole("dialog")).getByRole("combobox", { name: /^class/ }));
+      await user.click(await screen.findByRole("option", { name: "7B" }));
+      await user.click(screen.getByRole("radio", { name: "onDate" }));
+      await user.type(screen.getByRole("textbox", { name: /^startDate/ }), "2099-03-15");
+      await user.click(screen.getByRole("button", { name: "saveAndPlanStart" }));
+      expect(vi.mocked(toast.error)).toHaveBeenCalledWith(expect.stringContaining("startNotPlanned"));
+
+      await user.click(screen.getByRole("button", { name: "saveAndPlanStart" }));
+      expect(createPerson).toHaveBeenCalledTimes(1);
+      expect(planChange).toHaveBeenLastCalledWith({ studentId: "s-new", kind: "START", date: "2099-03-15", studentGroupId: "g-7b" });
+    });
+
+    it("makes no pupil for a typed first day that has passed (E3b)", async () => {
+      const user = userEvent.setup();
+      render(<PeoplePage />);
+
+      await user.click(screen.getByRole("button", { name: "addPerson" }));
+      await user.type(screen.getByLabelText("firstName"), "Ny");
+      await user.type(screen.getByLabelText("lastName"), "Elev");
+      await user.click(within(screen.getByRole("dialog")).getByRole("combobox", { name: /^class/ }));
+      await user.click(await screen.findByRole("option", { name: "7B" }));
+      await user.click(screen.getByRole("radio", { name: "onDate" }));
+      await user.type(screen.getByRole("textbox", { name: /^startDate/ }), "2020-03-15");
+      expect(screen.getByRole("button", { name: "saveAndPlanStart" })).toBeDisabled();
+      expect(createPerson).not.toHaveBeenCalled();
+    });
+
+    it("invites a pupil who was made once, however often the first day is tried (E3b)", async () => {
+      const user = userEvent.setup();
+      createPerson.mockResolvedValue({ id: "s-new" });
+      planChange.mockRejectedValueOnce(new Error("refused")).mockResolvedValue([]);
+      render(<PeoplePage />);
+
+      await user.click(screen.getByRole("button", { name: "addPerson" }));
+      await user.type(screen.getByLabelText("firstName"), "Ny");
+      await user.type(screen.getByLabelText("lastName"), "Elev");
+      await user.type(screen.getByLabelText(/^email/), "ny.elev@example.com");
+      await user.click(screen.getByRole("switch", { name: "sendInvitation" }));
+      await user.click(within(screen.getByRole("dialog")).getByRole("combobox", { name: /^class/ }));
+      await user.click(await screen.findByRole("option", { name: "7B" }));
+      await user.click(screen.getByRole("radio", { name: "onDate" }));
+      await user.type(screen.getByRole("textbox", { name: /^startDate/ }), "2099-03-15");
+      await user.click(screen.getByRole("button", { name: "saveAndPlanStart" }));
+      expect(createPerson).toHaveBeenCalledWith(expect.objectContaining({ sendInvitation: true }));
+
+      await user.click(screen.getByRole("button", { name: "saveAndPlanStart" }));
+      expect(planChange).toHaveBeenCalledTimes(2);
+      expect(inviteOne).not.toHaveBeenCalled();
+    });
+
+    it("says in the list when a pupil in no class starts, and in which (E3b)", () => {
+      people.push({ ...person("st-9", "Nora", "Ny", "STUDENT", null), start: { date: "2099-03-15", className: "7B" } } as (typeof people)[number]);
+      try {
+        render(<PeoplePage />);
+        expect(within(screen.getByRole("row", { name: /Nora Ny/ })).getByText(/^startsOn\(7B\|/)).toBeInTheDocument();
+      } finally {
+        people.pop();
+      }
+    });
+
+    it("says of a first day that has passed that the pupil should have started (E3b)", () => {
+      people.push({ ...person("st-9", "Nora", "Ny", "STUDENT", null), start: { date: "2020-03-15", className: "7B" } } as (typeof people)[number]);
+      try {
+        render(<PeoplePage />);
+        expect(within(screen.getByRole("row", { name: /Nora Ny/ })).getByText(/^startOverdue\(/)).toBeInTheDocument();
+      } finally {
+        people.pop();
+      }
+    });
+
+    it("says which waiting class change the save takes away, and that the last day stays (E3a)", async () => {
+      const user = userEvent.setup();
+      waitingChanges.rows = [
+        { id: "c-1", kind: "MOVE", date: "2099-03-15", studentGroup: { id: "g-7b", name: "7B" }, refusedCode: null },
+        { id: "c-2", kind: "END", date: "2099-06-09", studentGroup: null, refusedCode: null },
+      ];
+      try {
+        render(<PeoplePage />);
+        await user.click(editButton("Alma Berg"));
+        expect(screen.queryByText(/^willRemove/)).toBeNull();
+
+        await user.click(screen.getAllByRole("combobox")[1]!);
+        await user.click(screen.getByRole("option", { name: "7B" }));
+
+        expect(screen.getByText(/^willRemoveMove\(7B\|/)).toBeInTheDocument();
+        expect(screen.queryByText(/^willRemoveEnd/)).toBeNull();
+
+        // A new day takes the waiting class change's place, and leaves the last day too.
+        await user.click(screen.getByRole("radio", { name: "onDate" }));
+        expect(screen.getByText(/^willRemoveMove\(7B\|/)).toBeInTheDocument();
+        expect(screen.queryByText(/^willRemoveEnd/)).toBeNull();
+      } finally {
+        waitingChanges.rows = [];
+      }
+    });
+
+    it("says so when what waits could not be read, once the class is another (E3a)", async () => {
+      const user = userEvent.setup();
+      waitingChanges.isError = true;
+      try {
+        render(<PeoplePage />);
+        await user.click(editButton("Alma Berg"));
+        expect(screen.queryByText("willRemoveUnknown")).toBeNull();
+
+        await user.click(screen.getAllByRole("combobox")[1]!);
+        await user.click(screen.getByRole("option", { name: "7B" }));
+        expect(screen.getByText("willRemoveUnknown")).toBeInTheDocument();
+      } finally {
+        waitingChanges.isError = false;
+      }
+    });
+
+    it("changes the class now when Direkt is chosen again after a day was given (E3a)", async () => {
+      const user = userEvent.setup();
+      planChange.mockClear();
+      render(<PeoplePage />);
+
+      await user.click(editButton("Alma Berg"));
+      await user.click(screen.getAllByRole("combobox")[1]!);
+      await user.click(screen.getByRole("option", { name: "7B" }));
+      await user.click(screen.getByRole("radio", { name: "onDate" }));
+      await user.type(screen.getByRole("textbox", { name: /^classFrom/ }), "2099-03-15");
+      await user.click(screen.getByRole("radio", { name: "now" }));
+      await user.click(screen.getByRole("button", { name: "save" }));
+
+      expect(planChange).not.toHaveBeenCalled();
+      expect(updatePerson).toHaveBeenLastCalledWith(expect.objectContaining({ id: "st-1", studentGroupId: "g-7b" }));
+    });
+
     it("takes a stored day away, and sends null", async () => {
       const user = userEvent.setup();
       const alma = people[0]!;
@@ -763,6 +1078,17 @@ describe("People page", () => {
       await user.click(screen.getByRole("button", { name: "cancel" }));
       await user.click(screen.getByRole("button", { name: "addPerson" }));
       expect(screen.queryByRole("textbox", { name: /^adultFrom/ })).toBeNull();
+    });
+
+    it("is saved with the changed fields alone, so that nothing else somebody wrote since is undone", async () => {
+      const user = userEvent.setup();
+      render(<PeoplePage />);
+
+      await user.click(editButton("Alma Berg")); // in 7A
+      await user.type(screen.getByLabelText(/^phone/), "070");
+      await user.click(screen.getByRole("button", { name: "save" }));
+
+      expect(updatePerson).toHaveBeenCalledWith({ id: "st-1", phone: "070" });
     });
 
     it("is given an address by editing, which is saved as the address and nothing else, and can invite at once", async () => {
@@ -1703,10 +2029,7 @@ describe("People page", () => {
       expect(screen.getByRole("switch", { name: "hrReadLabel" })).toBeChecked();
       // A name change leaves the profile as it is stored.
       await user.click(screen.getByRole("button", { name: "save" }));
-      const unchanged = updatePerson.mock.calls[0]![0] as Record<string, unknown>;
-      expect(unchanged).toMatchObject({ id: "a-1", role: "SCHOOL_ADMIN" });
-      expect(unchanged).not.toHaveProperty("adminProfile");
-      expect(unchanged).not.toHaveProperty("hrRead");
+      expect(updatePerson.mock.calls[0]![0]).toEqual({ id: "a-1" });
 
       await user.click(editButton("Rita Nilsson"));
       await user.click(await screen.findByRole("switch", { name: "hrReadLabel" }));
@@ -1828,9 +2151,9 @@ describe("People page", () => {
       expect(screen.queryByRole("button", { name: /^inviteAll/ })).toBeNull();
       expect(screen.queryByRole("button", { name: "button" })).toBeNull();
       // No row has an action that changes it: only the name that opens it,
-      // and on a pupil's row the guardians to read.
+      // and on a pupil's row the guardians and the pupil's page to read.
       const reading = (button: HTMLElement) =>
-        button.hasAttribute("aria-expanded") || /^guardiansTitle\(/.test(button.getAttribute("aria-label") ?? "");
+        button.hasAttribute("aria-expanded") || /^(guardiansTitle|pupilPageFor)\(/.test(button.getAttribute("aria-label") ?? "");
       for (const row of screen.getAllByRole("row").slice(1)) {
         expect(within(row).getAllByRole("button").every(reading)).toBe(true);
       }
@@ -2176,6 +2499,39 @@ describe("People page", () => {
  * (`import type` and `export type` are erased and do not count, `import()`
  * is the lazy edge and is not followed) must be neither of the two.
  */
+describe("a pupil placed in the following year", () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    state.nextYear = true;
+    createPerson.mockResolvedValue({ id: "s-new" });
+  });
+  afterEach(() => {
+    state.nextYear = false;
+  });
+
+  it("offers that year's classes to a new pupil and says when they start and who sees it", async () => {
+    const user = userEvent.setup();
+    render(<PeoplePage />);
+    await user.click(screen.getByRole("button", { name: "addPerson" }));
+    const dialog = await screen.findByRole("dialog");
+    expect(within(dialog).queryByText("nextYearClass(2027/2028)")).toBeNull();
+    await user.click(within(dialog).getByRole("combobox", { name: /^class/ }));
+    await user.click(await screen.findByRole("option", { name: "7A (2027/2028)" }));
+    expect(within(dialog).getByText("nextYearClass(2027/2028)")).toBeInTheDocument();
+  });
+
+  it("says the year beside a class the pupil has not started in, and not beside this year's", () => {
+    people.push(person("st-27", "Nora", "Ny", "STUDENT", "g-27-7a"));
+    try {
+      render(<PeoplePage />);
+      expect(within(screen.getByRole("row", { name: /Nora Ny/ })).getByText("7A (2027/2028)")).toBeInTheDocument();
+      expect(within(screen.getByRole("row", { name: /Alma Berg/ })).getByText("7A")).toBeInTheDocument();
+    } finally {
+      people.pop();
+    }
+  });
+});
+
 describe("Massval: ticking pupils and acting on them", () => {
   beforeEach(() => {
     vi.clearAllMocks();

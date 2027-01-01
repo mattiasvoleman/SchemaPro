@@ -194,3 +194,39 @@ describe('a pull still out when the reader moves on', () => {
     await act(async () => tree.unmount());
   });
 });
+
+describe('a child who has not started yet', () => {
+  it('says the class and its first day, and nothing of it when there is none to come', async () => {
+    read.mockImplementation(async (id) => ({ ...weekOf(id, 'Matematik'), upcomingClass: { name: '7A', from: '2027-08-16' } }));
+    const tree = await drawn();
+    expect(texts(tree)).toContain(t('childSchedule.upcomingClass', { className: '7A', date: '16 augusti 2027' }));
+    await act(async () => tree.unmount());
+    read.mockImplementation(async (id) => ({ ...weekOf(id, 'Matematik'), upcomingClass: null }));
+    const later = await drawn();
+    expect(texts(later)).not.toContain('Klass 7A');
+    await act(async () => later.unmount());
+  });
+});
+
+describe('a planned change of class', () => {
+  const planned = (classChange: NonNullable<FamilySchedule['classChange']>) =>
+    read.mockImplementation(async (id) => ({ ...weekOf(id, 'Matematik'), classChange }));
+
+  it('says a move from the class the child is in, and a start, and nothing when there is none', async () => {
+    planned({ kind: 'MOVE', date: '2027-03-15', className: '7B', currentClassName: '7A' });
+    const moving = await drawn();
+    const name = weekOf('ella', 'Matematik').student.firstName;
+    expect(texts(moving)).toContain(t('childSchedule.classMove', { name, className: '7B', current: '7A', date: '15 mars 2027' }));
+    await act(async () => moving.unmount());
+
+    planned({ kind: 'START', date: '2027-03-15', className: '7B', currentClassName: null });
+    const starting = await drawn();
+    expect(texts(starting)).toContain(t('childSchedule.classStart', { name, className: '7B', date: '15 mars 2027' }));
+    await act(async () => starting.unmount());
+
+    read.mockImplementation(async (id) => weekOf(id, 'Matematik'));
+    const plain = await drawn();
+    expect(texts(plain)).not.toContain('7B');
+    await act(async () => plain.unmount());
+  });
+});

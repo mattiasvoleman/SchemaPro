@@ -26,13 +26,17 @@ function setup(
     roomTypes?: number;
     breaks?: number;
     shifts?: number;
+    /** The läsår after the active one, when the school has one. */
+    next?: object;
   } = {},
 ) {
   const tx: TxMock = createTxMock();
   const prisma = createPrismaMock(tx);
   const year = stand.year === undefined ? { id: YEAR, name: '2026/2027', isActive: true, gradeNumbering: 'NIOARIG' } : stand.year;
-  tx['academicYear']!['findFirst']!.mockResolvedValue(year);
-  tx['academicYear']!['count']!.mockResolvedValue(1);
+  tx['academicYear']!['findMany']!.mockResolvedValue([
+    ...(year ? [{ startDate: new Date('2026-08-17'), predecessorId: null, ...year }] : []),
+    ...(stand.next ? [stand.next] : []),
+  ]);
   tx['subject']!['count']!.mockResolvedValue(8);
   tx['room']!['count']!.mockResolvedValue(7);
   tx['rast']!['count']!.mockResolvedValue(2);
@@ -44,7 +48,7 @@ function setup(
       ? (stand.classes ?? [
           { name: '7A', gradeLevel: 7 },
           { name: '8A', gradeLevel: 8 },
-        ])
+        ]).map((row) => ({ halves: [], ...row }))
       : (stand.groups ?? []),
   );
   tx['studentGroup']!['count']!.mockResolvedValue(stand.groupCount ?? 1);
@@ -66,13 +70,44 @@ function setup(
   return { tx, service };
 }
 
+const NEXT = {
+  id: 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb', name: '2027/2028', isActive: false, gradeNumbering: 'NIOARIG', startDate: new Date('2027-08-16'), predecessorId: YEAR,
+};
+
 describe('IntakeService.read', () => {
-  it('reads the school\'s active year, and no other: it takes no year', async () => {
-    const { tx, service } = setup();
-    await service.read(admin);
-    expect(tx['academicYear']!['findFirst']!.mock.calls).toHaveLength(1);
-    expect(tx['academicYear']!['findFirst']!.mock.calls[0]![0]).toMatchObject({ where: { isActive: true } });
-    expect(service.read.length).toBe(1);
+  it('reads the school\'s active year when none is asked for', async () => {
+    const { tx, service } = setup({ next: NEXT });
+    const view = await service.read(admin);
+    expect(view.year).toEqual({ id: YEAR, name: '2026/2027', isActive: true });
+    expect(view.choices).toEqual([
+      { id: YEAR, name: '2026/2027', isActive: true },
+      { id: NEXT.id, name: '2027/2028', isActive: false },
+    ]);
+    for (const call of tx['teachingRequirement']!['count']!.mock.calls) expect(call[0].where.academicYearId).toBe(YEAR);
+    // No projection is computed for a page about the active year.
+    expect(tx['user']!['findMany']).not.toHaveBeenCalled();
+  });
+
+  it('keeps next year\'s intake out of this year\'s pupils, and says how many are coming', async () => {
+    const { tx, service } = setup({ next: NEXT });
+    tx['user']!['count']!.mockImplementation(async (args: { where: { studentGroup?: unknown; AND?: unknown } }) =>
+      args.where.studentGroup ? 4 : 10,
+    );
+    const view = await service.read(admin);
+    expect(view.startingNextYear).toEqual({ count: 4, yearName: '2027/2028' });
+    const wheres = tx['user']!['count']!.mock.calls.map((call) => call[0].where);
+    expect(wheres).toContainEqual({
+      role: 'STUDENT',
+      isActive: true,
+      AND: [{ OR: [{ studentGroupId: null }, { studentGroup: { academicYearId: { notIn: [NEXT.id] } } }] }],
+      NOT: { pupilChanges: { some: { kind: 'START', doneAt: null, date: { gt: expect.any(Date) } } } },
+    });
+  });
+
+  it('refuses a year that is neither the active one nor the one that follows it', async () => {
+    const { tx, service } = setup({ next: NEXT });
+    await expect(service.read(admin, 'cccccccc-cccc-4ccc-8ccc-cccccccccccc')).rejects.toMatchObject({ status: 404 });
+    expect(tx['teachingRequirement']!['count']).not.toHaveBeenCalled();
   });
 
   it('answers a school with no active year as one with no year, and reads nothing of a year', async () => {
@@ -100,8 +135,15 @@ describe('IntakeService.read', () => {
     await service.read(admin);
     const wheres = tx['user']!['count']!.mock.calls.map((call) => call[0].where);
     expect(wheres[0]).toEqual({ isActive: true, OR: [{ role: 'TEACHER' }, { role: 'SCHOOL_ADMIN', teaches: true }] });
-    expect(wheres).toContainEqual({ role: 'STUDENT', isActive: true });
-    expect(wheres).toContainEqual({ role: 'STUDENT', isActive: true, studentGroupId: null });
+    // A pupil whose first day is planned ahead has not started, and one with a planned start is not without a class.
+    expect(wheres).toContainEqual({ role: 'STUDENT', isActive: true, NOT: { pupilChanges: { some: { kind: 'START', doneAt: null, date: { gt: expect.any(Date) } } } } });
+    expect(wheres).toContainEqual({
+      role: 'STUDENT',
+      isActive: true,
+      studentGroupId: null,
+      // A start whose day has passed unmade counts as none: the pupil is without a class again.
+      pupilChanges: { none: { kind: 'START', doneAt: null, refusedAt: null, studentGroupId: { not: null }, date: { gte: expect.any(Date) } } },
+    });
   });
 
   it('reads the school\'s choice about a post with no teacher by the school it is asked for', async () => {
@@ -295,5 +337,129 @@ describe('IntakeService.read', () => {
     // Nor a percentage of a post: the employment table is counted, never selected from.
     for (const call of tx['teacherEmployment']!['count']!.mock.calls) expect(call[0].select).toBeUndefined();
     expect(tx['teacherEmployment']!['findMany']).not.toHaveBeenCalled();
+  });
+});
+
+describe('the pupils in no half and in no parallel group (Ny elev)', () => {
+  const PUPILS = [1, 2, 3].map((n) => `d0000000-0000-4000-8000-00000000000${n}`) as [string, string, string];
+
+  /** 7A with one half and a language block; Bo and Cleo are in no half, Cleo in neither language. */
+  function divided(next?: object) {
+    const { tx, service } = setup({
+      classes: [{ id: 'c7a', name: '7A', gradeLevel: 7, halves: [{ id: 'h1', name: '7A-1' }] }],
+      groups: [
+        { id: 'fr', name: 'Franska' },
+        { id: 'es', name: 'Spanska' },
+      ],
+      next,
+    });
+    tx['academicYear']!['findUnique']!.mockResolvedValue({ isActive: true, predecessorId: null });
+    tx['user']!['findMany']!.mockImplementation(async (args: { where: { studentGroupId?: unknown; id?: unknown } }) =>
+      args.where.studentGroupId
+        ? PUPILS.map((id) => ({ id, studentGroupId: 'c7a' }))
+        : [
+            { id: PUPILS[0], firstName: 'Anna', lastName: 'Berg' },
+            { id: PUPILS[1], firstName: 'Cleo', lastName: 'Ek' },
+            { id: PUPILS[2], firstName: 'Bo', lastName: 'Alm' },
+          ],
+    );
+    tx['teachingRequirement']!['findMany']!.mockResolvedValue([
+      { studentGroupId: 'fr', blockId: 'b1', subjectId: 's-fr' },
+      { studentGroupId: 'es', blockId: 'b1', subjectId: 's-es' },
+    ]);
+    tx['studentGroupMember']!['findMany']!.mockResolvedValue([
+      { studentGroupId: 'fr', studentId: PUPILS[0] },
+      { studentGroupId: 'es', studentId: PUPILS[1] },
+      { studentGroupId: 'h1', studentId: PUPILS[0] },
+    ]);
+    return { tx, service };
+  }
+
+  const reads = (tx: TxMock) =>
+    (tx.$executeRaw.mock.calls as unknown[][])
+      .map(([statement]) => (statement as { values: unknown[] }).values)
+      .filter((values) => values.length === 3)
+      .map(([kind, , ids]) => [kind, [...(ids as string[])].sort()]);
+
+  it('are counted by the page’s read, which names nobody and records nothing', async () => {
+    const { tx, service } = divided();
+    const view = await service.read(admin);
+    const gaps = view.areas.flatMap((area) => area.gaps);
+    expect(gaps.find((gap) => gap.code === 'PUPILS_WITHOUT_HALF')).toMatchObject({ count: 2, items: [], more: 0 });
+    expect(gaps.find((gap) => gap.code === 'PUPILS_OUTSIDE_PARALLEL_GROUPS')).toMatchObject({ count: 1, items: [] });
+    expect(JSON.stringify(view)).not.toMatch(/d0000000|Cleo|Alm/);
+    expect(reads(tx)).toEqual([]);
+    // No person's name is read.
+    for (const call of tx['user']!['findMany']!.mock.calls) expect(call[0].select).toEqual({ id: true, studentGroupId: true });
+  });
+
+  it('are all named with their class when asked for, by name, and then read in the läslogg', async () => {
+    const { tx, service } = divided();
+    await expect(service.pupils(admin, 'PUPILS_WITHOUT_HALF')).resolves.toEqual({
+      pupils: [
+        { id: PUPILS[2], name: 'Bo Alm', className: '7A' },
+        { id: PUPILS[1], name: 'Cleo Ek', className: '7A' },
+      ],
+    });
+    expect(reads(tx)).toEqual([
+      ['PEOPLE', [PUPILS[1], PUPILS[2]]],
+      ['ROSTER', [PUPILS[1], PUPILS[2]]],
+    ]);
+    await expect(service.pupils(admin, 'PUPILS_OUTSIDE_PARALLEL_GROUPS')).resolves.toEqual({ pupils: [{ id: PUPILS[2], name: 'Bo Alm', className: '7A' }] });
+  });
+
+  it('counts nobody for a group that replaces a subject, nor for a division that too many are outside', async () => {
+    const { tx, service } = divided();
+    // SvA holds two of the three: it replaces a subject, so the third is not asked about it.
+    tx['studentGroup']!['findMany']!.mockImplementation(async (args: { where: { kind: string } }) =>
+      args.where.kind === 'CLASS'
+        ? [{ id: 'c7a', name: '7A', gradeLevel: 7, halves: [] }]
+        : [{ id: 'sva1', name: 'SvA 1', replacesSubjectId: 's-sv' }, { id: 'sva2', name: 'SvA 2', replacesSubjectId: 's-sv' }],
+    );
+    tx['teachingRequirement']!['findMany']!.mockResolvedValue([
+      { studentGroupId: 'sva1', blockId: null, subjectId: 's-sva' },
+      { studentGroupId: 'sva2', blockId: null, subjectId: 's-sva' },
+    ]);
+    tx['studentGroupMember']!['findMany']!.mockResolvedValue([
+      { studentGroupId: 'sva1', studentId: PUPILS[0] },
+      { studentGroupId: 'sva2', studentId: PUPILS[1] },
+    ]);
+    await expect(service.pupils(admin, 'PUPILS_OUTSIDE_PARALLEL_GROUPS')).resolves.toEqual({ pupils: [] });
+
+    // Two language groups that hold five of nine: four outside, and none of them is asked about.
+    const nine = Array.from({ length: 9 }, (_, i) => `d0000000-0000-4000-8000-0000000002${10 + i}`);
+    tx['studentGroup']!['findMany']!.mockImplementation(async (args: { where: { kind: string } }) =>
+      args.where.kind === 'CLASS'
+        ? [{ id: 'c7a', name: '7A', gradeLevel: 7, halves: [] }]
+        : [{ id: 'fr', name: 'Franska', replacesSubjectId: null }, { id: 'es', name: 'Spanska', replacesSubjectId: null }],
+    );
+    tx['teachingRequirement']!['findMany']!.mockResolvedValue([
+      { studentGroupId: 'fr', blockId: 'b1', subjectId: 's-fr' },
+      { studentGroupId: 'es', blockId: 'b1', subjectId: 's-es' },
+    ]);
+    tx['studentGroupMember']!['findMany']!.mockResolvedValue(nine.slice(0, 5).map((studentId, i) => ({ studentGroupId: i < 3 ? 'es' : 'fr', studentId })));
+    tx['user']!['findMany']!.mockResolvedValue(nine.map((id) => ({ id, studentGroupId: 'c7a', firstName: 'X', lastName: 'Y' })));
+    await expect(service.pupils(admin, 'PUPILS_OUTSIDE_PARALLEL_GROUPS')).resolves.toEqual({ pupils: [] });
+  });
+
+  it('are asked of the active year or the one that follows it, and of no other', async () => {
+    const { tx, service } = divided(NEXT);
+    await expect(service.pupils(admin, 'PUPILS_WITHOUT_HALF', 'cccccccc-cccc-4ccc-8ccc-cccccccccccc')).rejects.toMatchObject({ status: 404 });
+    expect(tx['studentGroup']!['findMany']).not.toHaveBeenCalled();
+    await service.pupils(admin, 'PUPILS_WITHOUT_HALF', NEXT.id);
+    for (const call of tx['studentGroup']!['findMany']!.mock.calls) expect(call[0].where.academicYearId).toBe(NEXT.id);
+  });
+
+  it('are none in a school with no active year', async () => {
+    const { tx, service } = setup({ year: null });
+    await expect(service.pupils(admin, 'PUPILS_WITHOUT_HALF')).resolves.toEqual({ pupils: [] });
+    expect(tx['studentGroup']!['findMany']).not.toHaveBeenCalled();
+    expect(tx.$executeRaw).not.toHaveBeenCalled();
+  });
+
+  it('are nobody in a school with no halves and no groups: no pupil is read', async () => {
+    const { tx, service } = setup();
+    await expect(service.pupils(admin, 'PUPILS_OUTSIDE_PARALLEL_GROUPS')).resolves.toEqual({ pupils: [] });
+    expect(tx['user']!['findMany']).not.toHaveBeenCalled();
   });
 });

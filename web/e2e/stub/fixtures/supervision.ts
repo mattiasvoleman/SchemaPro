@@ -1,3 +1,4 @@
+import type { Proposal } from "../../../app/[locale]/(app)/admin/supervision/proposal-panel";
 import type { SupervisionArea, SupervisionBreak, SupervisionRota, SupervisionShift } from "../../../lib/supervision";
 import type { AcademicYear } from "../../../lib/types";
 import { KIND, uid } from "../sessions";
@@ -172,6 +173,32 @@ export function supervisionRota(year: AcademicYear, current: boolean): Supervisi
           ANNA_LINE,
         ]
       : [],
+  };
+}
+
+/**
+ * GET /api/v1/supervision-proposal (Föreslå rastvakter): Bo has the uppdrag Rastvakt, so he alone is asked. Two yard passes are proposed for him and a
+ * lunch he has no time left for, so the dialog has both its lists.
+ */
+export function supervisionProposal(year: AcademicYear): Proposal {
+  const dates = (day: number) => ({ from: weekdayFrom(year.startDate, day, 1), to: weekdayFrom(year.endDate, day, -1) });
+  const pass = (dayOfWeek: number, minutesBefore: number, ramLeft: number) => ({
+    areaId: garden,
+    userId: TEACHERS.bo.id,
+    dayOfWeek,
+    startTime: "09:10",
+    endTime: "09:25",
+    validFrom: null,
+    validTo: null,
+    ...dates(dayOfWeek),
+    parts: [dates(dayOfWeek)],
+    minutesBefore,
+    ramLeft,
+  });
+  return {
+    basis: "UPPDRAG",
+    shifts: [pass(2, 0, 30), pass(3, 15, 15)],
+    unfilled: [{ areaId: hall, dayOfWeek: 5, startTime: "11:30", endTime: "12:15", ...dates(5), missing: 1, reasons: { RAM: 1 } }],
   };
 }
 

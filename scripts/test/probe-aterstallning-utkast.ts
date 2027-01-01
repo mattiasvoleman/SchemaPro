@@ -142,7 +142,7 @@ async function givenSchool(owner: Owner, suffix: string): Promise<School> {
 }
 
 /** Nobody to tell: what a publication notifies is asked by (us), which gives its own. */
-const NOBODY = { recipientsForLessons: async () => [randomUUID()], recipientsPerLesson: async (_tx: unknown, scopes: unknown[]) => scopes.map(() => []), notifyUsers: async () => 1 } as unknown as NotificationsService;
+const NOBODY = { childrenToName: async () => new Map(), recipientsForLessons: async () => [randomUUID()], recipientsPerLesson: async (_tx: unknown, scopes: unknown[]) => scopes.map(() => []), notifyUsers: async () => 1 } as unknown as NotificationsService;
 
 function servicesOf(api: PrismaService, notifications: NotificationsService = NOBODY) {
   const realtime = { notifyMasterTimetableChanged: () => undefined } as unknown as RealtimeService;
@@ -712,6 +712,7 @@ async function main(): Promise<void> {
       const school = await givenSchool(owner, 'us');
       const told: Array<{ dayOfWeek?: number; startTime?: string; endTime?: string }> = [];
       const families = {
+        childrenToName: async () => new Map(),
         recipientsForLessons: async () => [school.teacherId],
         recipientsPerLesson: async (_tx: unknown, scopes: unknown[]) => scopes.map(() => [school.teacherId]),
         notifyUsers: async (_tx: unknown, input: { meta: { dayOfWeek?: number; startTime?: string; endTime?: string } }) => {
@@ -725,7 +726,8 @@ async function main(): Promise<void> {
       await svc.versions.restore(version.id, school.admin);
       told.length = 0;
       await publishDraft(school, svc);
-      assert.deepEqual(told.map((meta) => [meta.dayOfWeek, meta.startTime, meta.endTime]), [[4, '13:00', '14:00']]);
+      // Two notices, the lesson's teacher's and then the families', and both name the place the rows had.
+      assert.deepEqual(told.map((meta) => [meta.dayOfWeek, meta.startTime, meta.endTime]), [[4, '13:00', '14:00'], [4, '13:00', '14:00']]);
     });
 
     await check('(ux) the board\'s Ångra of a lift while a restore waits for its publication names the weeks the note keeps: the rows the note takes are not kept by it', async () => {

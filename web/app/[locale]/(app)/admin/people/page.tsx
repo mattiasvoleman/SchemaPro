@@ -1,12 +1,14 @@
 "use client";
 
 import { Fragment, Suspense, lazy, useEffect, useMemo, useState } from "react";
-import { useTranslations } from "next-intl";
+import { useLocale, useTranslations } from "next-intl";
 import { toast } from "sonner";
+import { Link, useRouter } from "@/i18n/navigation";
 import { ApiError } from "@/lib/api";
 import {
   ChevronRight,
   Clock,
+  ClipboardList,
   Link2,
   Mail,
   Pencil,
@@ -15,6 +17,8 @@ import {
   Unlink,
   Upload,
   UserCheck,
+  UserMinus,
+  UserPlus,
 } from "lucide-react";
 import { LazyCsvImportDialog } from "@/components/import/lazy-csv-import-dialog";
 import { CsvExportButton } from "@/components/import/csv-export-button";
@@ -85,7 +89,9 @@ const InviteAllDialog = lazy(() => import("./invite-all-dialog").then((module) =
 const StudentsBulkDialogs = lazy(() =>
   import("./students-bulk-dialogs").then((module) => ({ default: module.StudentsBulkDialogs })),
 );
-import type { BulkMode } from "./students-bulk-dialogs";
+// One pupil's Ta bort, Avsluta and Börja igen: the same chunk, fetched on the first click.
+const PupilDialog = lazy(() => import("./students-bulk-dialogs").then((module) => ({ default: module.PupilDialog })));
+import type { BulkMode, PupilMode } from "./students-bulk-dialogs";
 import { useBulkSelection } from "@/lib/bulk-selection";
 import { BulkSelectionBar, SelectAllCheckbox, SelectRowCheckbox } from "@/components/bulk/bulk-selection";
 import { studentsToCsv, teacherQualificationsToCsv, teachersToCsv } from "@/lib/csv-export";
@@ -102,6 +108,8 @@ const AdminRoleFields = lazy(() =>
 const RoleHistory = lazy(() =>
   import("@/components/people/role-history").then((module) => ({ default: module.RoleHistory })),
 );
+// Kommande ändringar (E3a): a pupil's waiting class change and end, on an opened row only.
+const PupilChanges = lazy(() => import("@/components/people/pupil-changes").then((module) => ({ default: module.PupilChanges })));
 // Skyddad identitet: the mark, read and set on an opened row only.
 const ProtectedIdentity = lazy(() =>
   import("@/components/people/protected-identity").then((module) => ({ default: module.ProtectedIdentity })),
@@ -146,9 +154,12 @@ import { Page } from "@/components/layout/page";
 import { PageHeader } from "@/components/layout/page-header";
 import { Button } from "@/components/ui/button";
 import { DateField } from "@/components/ui/date-field";
+import { usePupilChanges, usePupilChangeWrites } from "@/lib/pupil-change-queries";
+import { dayIsOutside, RemovedPlans, removedByClassChange, todayInSweden, tomorrow, WhenChoice, type When } from "@/components/people/planned-change-notes";
+import { formatDay } from "@/lib/staffing-day";
 import { Input } from "@/components/ui/input";
 import { filterByQuery } from "@/lib/search";
-import { homeClassOptions } from "@/lib/year-scope";
+import { groupLabel, homeClassOptions, laterYearIds, nextYearOf } from "@/lib/year-scope";
 import {
   taughtGroupsOf,
   teachingGroupsOf,
@@ -191,9 +202,9 @@ const NO_GROUP = "__none__";
 /** The register's columns; the detail row spans them all. */
 const COLUMNS = 7;
 /**
- * Every action a row can have — edit, guardians or working time, the
- * invitation, delete — as an icon, none behind "Fler åtgärder". Four, the
- * most any row has; the Åtgärder column is w-40 to hold them.
+ * A row shows at most four icons; the Åtgärder column is w-40 to hold them.
+ * Only an active pupil's row has five (edit, guardians, invitation, Avsluta,
+ * delete): there Avsluta and delete are behind "Fler åtgärder".
  */
 const PEOPLE_INLINE_ACTIONS = 4;
 
@@ -247,6 +258,9 @@ interface PersonForm {
   teachesTouched: boolean;
   /** The day a pupil is of age (PupilAdultDates), "" for none: sent only when the dialog changed it, on a pupil already in the register. */
   adultFrom: string;
+  /** Whether a pupil's change of class is made now or on a day, and that day (E3a). */
+  classWhen: When;
+  classFrom: string;
 }
 
 const EMPTY_FORM: PersonForm = {
@@ -265,6 +279,8 @@ const EMPTY_FORM: PersonForm = {
   teaches: false,
   teachesTouched: false,
   adultFrom: "",
+  classWhen: "now",
+  classFrom: "",
 };
 
 /**
@@ -443,9 +459,12 @@ function PersonDetail({
 
 export default function PeoplePage() {
   const t = useTranslations("people");
+  const locale = useLocale();
+  const changes = usePupilChangeWrites();
   const tWorkTime = useTranslations("teacherWorkTime");
   const tStaffing = useTranslations("staffing");
   const tCommon = useTranslations("common");
+  const tChanges = useTranslations("pupilChanges");
   const tRoles = useTranslations("roles");
   const tAreas = useTranslations("adminAreas");
   const tCsvImport = useTranslations("csvImport");
@@ -456,6 +475,7 @@ export default function PeoplePage() {
    * profile for the role chooser. A profile not read with the session (a
    * fixture) reads as full, as every administrator was before profiles.
    */
+  const router = useRouter();
   const me = useProfile().profile;
   const myProfile = me?.adminProfile === undefined ? "FULL" : me.adminProfile;
   const decides = profileDecides(myProfile);
@@ -479,6 +499,11 @@ export default function PeoplePage() {
   // the fallback above, which a file could not be read back into.
   const exportYearId = years?.find((year) => year.isActive)?.id ?? null;
   const activeYearId = activeYear?.id ?? null;
+  // Kommande ändringar: a class of another läsår than the active one is not moved into.
+  const classesThisYear = useMemo(
+    () => (groups && exportYearId ? new Set(groups.filter((group) => group.academicYearId === exportYearId).map((group) => group.id)) : null),
+    [groups, exportYearId],
+  );
   const requirementsQuery = useRequirements(activeYearId);
   const requirements = requirementsQuery.data;
   /**
@@ -607,7 +632,8 @@ export default function PeoplePage() {
     // A pupil moved to another class leaves the old class's halves
     // (Halvklasser), which the database does as the class is written: the
     // memberships and the rosters drawn from them are stale with the people.
-    [["people"], ["groupMemberships"], ["groupMembers"], ["lessonRoster"]],
+    // And a class changed by hand removes a waiting class change (the database does it).
+    [["people"], ["groupMemberships"], ["groupMembers"], ["lessonRoster"], ["pupilChanges"]],
   );
 
   const [filter, setFilter] = useState<"ALL" | UserRole>("ALL");
@@ -630,9 +656,14 @@ export default function PeoplePage() {
   const subjectName = (id: string) =>
     subjects?.find((subject) => subject.id === id)?.name ?? "—";
 
-  /** Class name for export: blank rather than an em dash when there is none. */
-  const exportClassName = (id: string | null) =>
-    id ? (groups?.find((group) => group.id === id)?.name ?? "") : "";
+  /**
+   * Class name for export: blank rather than an em dash when there is none, and for a class of a later läsår. The file names no
+   * year and is read back into the active one, where next year's 7A would be this year's.
+   */
+  const exportClassName = (id: string | null) => {
+    const group = id ? groups?.find((candidate) => candidate.id === id) : undefined;
+    return group && !laterYearIds(years, activeYearId).has(group.academicYearId) ? group.name : "";
+  };
 
   /**
    * A file of people without those the school has marked as having a
@@ -649,12 +680,18 @@ export default function PeoplePage() {
           return null;
         });
 
-  const groupName = (id: string | null) =>
-    id ? (groups?.find((group) => group.id === id)?.name ?? "—") : "—";
+  // A class of a later läsår is said with its year: next year's 7A is not this year's.
+  const groupName = (id: string | null) => {
+    const group = id ? groups?.find((candidate) => candidate.id === id) : undefined;
+    if (!group) return "—";
+    return laterYearIds(years, activeYearId).has(group.academicYearId) ? groupLabel(group, years, activeYearId) : group.name;
+  };
   const [dialogOpen, setDialogOpen] = useState(false);
   const [importOpen, setImportOpen] = useState(false);
   const [editing, setEditing] = useState<Person | null>(null);
   const [deleting, setDeleting] = useState<Person | null>(null);
+  /** The pupil whose Ta bort, Avsluta or Börja igen is open. */
+  const [pupil, setPupil] = useState<{ mode: PupilMode; person: Person } | null>(null);
   /**
    * The home classes the form offers: the active year's classes, plus the
    * class the pupil is in now when that is elsewhere, named with its year.
@@ -667,6 +704,9 @@ export default function PeoplePage() {
     [groups, years, activeYearId, editing],
   );
   const [form, setForm] = useState<PersonForm>(EMPTY_FORM);
+  // A class of the following year is a start date to come: the form says it, and who sees the class before then.
+  const followingYear = nextYearOf(years, activeYearId);
+  const chosenNextYear = groups?.find((group) => group.id === form.studentGroupId)?.academicYearId === followingYear?.id ? followingYear : undefined;
   const [sendInvitation, setSendInvitation] = useState(false);
   const invitations = useInvitations();
 
@@ -745,6 +785,8 @@ export default function PeoplePage() {
       teaches: administrators?.get(person.id)?.teaches === true,
       teachesTouched: false,
       adultFrom: person.adultFrom ?? "",
+      classWhen: "now",
+      classFrom: "",
     });
     setDialogOpen(true);
   };
@@ -807,14 +849,59 @@ export default function PeoplePage() {
   const setsPastAdultDay =
     sendsAdultFrom && form.adultFrom !== "" && form.adultFrom <= new Date().toLocaleDateString("sv-SE", { timeZone: "Europe/Stockholm" });
 
+  // A class from a day (E3a, E3b), asked where the chosen one is of the active läsår: a move from another of its classes for a
+  // pupil at school, or a first day for a pupil who is new or in no class.
+  const yearOfClass = (id: string | null) => groups?.find((group) => group.id === id)?.academicYearId;
+  const atSchool = editing !== null && editing.role === "STUDENT" && editing.isActive;
+  const startsFromNoClass = editing === null || (atSchool && editing.studentGroupId === null);
+  const movesBetweenClasses =
+    atSchool &&
+    editing.studentGroupId !== null &&
+    form.studentGroupId !== editing.studentGroupId &&
+    yearOfClass(editing.studentGroupId) === activeYearId;
+  const classCanWait =
+    form.role === "STUDENT" &&
+    activeYearId !== null &&
+    yearOfClass(form.studentGroupId) === activeYearId &&
+    (startsFromNoClass || movesBetweenClasses);
+  const changeKind = startsFromNoClass ? "START" : "MOVE";
+  const plansChange = classCanWait && form.classWhen === "date" && form.classFrom !== "";
+  // With Ett datum chosen nothing is saved without a day: an empty field never stands for now.
+  const dayMissing = classCanWait && form.classWhen === "date" && form.classFrom === "";
+  // Said before anything is made: the gateway's refusal of a typed day would come after a new pupil is saved.
+  const dayOutside = plansChange && dayIsOutside(form.classFrom, activeYear?.endDate.slice(0, 10));
+  // What the pupil has waiting, and what this save takes away of it (the database does the taking).
+  const waitingQuery = usePupilChanges(editing?.id ?? "", editing?.role === "STUDENT");
+  const waitingChanges = waitingQuery.data ?? [];
+  const removedPlans =
+    editing?.role !== "STUDENT"
+      ? []
+      : form.role !== "STUDENT"
+        ? waitingChanges
+        : classCanWait && form.classWhen === "date"
+          ? waitingChanges.filter((change) => change.kind !== "END")
+          : removedByClassChange(waitingChanges, {
+              from: editing.studentGroupId,
+              to: form.studentGroupId === NO_GROUP ? null : form.studentGroupId,
+              groups: groups ?? [],
+              activeYearId,
+              today: new Date().toLocaleDateString("sv-SE", { timeZone: "Europe/Stockholm" }),
+            });
+  const plansUnknown =
+    waitingQuery.isError &&
+    !waitingQuery.data &&
+    (form.role !== "STUDENT" || form.studentGroupId !== (editing?.studentGroupId ?? NO_GROUP));
+
   const submit = async () => {
     const body = {
       firstName: form.firstName.trim(),
       lastName: form.lastName.trim(),
       phone: form.phone.trim() || null,
       role: form.role,
-      studentGroupId:
-        form.role === "STUDENT" && form.studentGroupId !== NO_GROUP
+      // A change that waits for its day leaves the class as it is until then.
+      studentGroupId: plansChange
+        ? (editing?.studentGroupId ?? null)
+        : form.role === "STUDENT" && form.studentGroupId !== NO_GROUP
           ? form.studentGroupId
           : null,
       // The profile and HR-läs travel only from somebody who may change them,
@@ -832,13 +919,45 @@ export default function PeoplePage() {
     // An invitation goes to an address: with none there is nothing to send (Personer utan e-postadress).
     const address = form.email.trim();
     const invite = sendInvitation && address !== "";
+    // A person just created is the one being edited from here on, so that a second save does not create them again.
+    const stayOn = (id: string) =>
+      setEditing({
+        id,
+        role: form.role,
+        firstName: body.firstName,
+        lastName: body.lastName,
+        email: address || null,
+        phone: body.phone,
+        isActive: true,
+        // Made and invited is both or neither in the gateway: a second save does not invite them again.
+        invitedAt: invite ? new Date().toISOString() : null,
+        studentGroupId: body.studentGroupId,
+      });
+    const planTheChange = async (studentId: string) => {
+      await changes.plan.mutateAsync({ studentId, kind: changeKind, date: form.classFrom, studentGroupId: form.studentGroupId });
+      toast.success(t(changeKind === "START" ? "startPlanned" : "classPlanned", { date: formatDay(form.classFrom, locale) }));
+    };
     try {
       let userId = editing?.id ?? null;
+      // The plan first where the pupil is there already: a day or a class it refuses leaves everything unsaved.
+      if (plansChange && editing) await planTheChange(editing.id);
       if (editing) {
+        // Only what was changed in the dialog is sent: a field left as it was when the dialog opened must not undo what
+        // somebody else has written since (a class move above all: it takes the halves with it).
+        const opened: Partial<Record<keyof typeof body, unknown>> = {
+          firstName: editing.firstName,
+          lastName: editing.lastName,
+          phone: editing.phone ?? null,
+          role: editing.role,
+          studentGroupId: editing.studentGroupId ?? null,
+        };
+        const changed = Object.fromEntries(
+          Object.entries(body).filter(([key, value]) => !(key in opened) || opened[key as keyof typeof body] !== value),
+        );
         // An address given to a person who has none, or corrected on one who was never invited (the gateway refuses it for an
         // invited person, whose login has the address it has); the dialog leaves the field alone for those.
         const addressChanged = address !== "" && address !== (editing.email ?? "");
-        await mutations.update.mutateAsync({ id: editing.id, ...body, ...(addressChanged ? { email: address } : {}) });
+        await mutations.update.mutateAsync({ id: editing.id, ...changed, ...(addressChanged ? { email: address } : {}) });
         if (invite && editing.invitedAt === null) {
           await invitations.inviteOne.mutateAsync(editing.id);
           said(t("addressGivenAndInvited"));
@@ -853,6 +972,16 @@ export default function PeoplePage() {
         })) as { id?: string } | undefined;
         userId = created?.id ?? null;
         said(invite ? t("createdAndInvited") : tCommon("created"));
+        if (plansChange && userId) {
+          try {
+            await planTheChange(userId);
+          } catch (error) {
+            // The pupil is saved, in no class: the dialog stays on them, and a second save plans the start.
+            stayOn(userId);
+            toast.error(t("startNotPlanned", { reason: apiErrorText(error, tCommon) }));
+            return;
+          }
+        }
       }
       /*
        * The post, written only when the dialog SAYS something about it. An
@@ -882,19 +1011,7 @@ export default function PeoplePage() {
         try {
           await mutations.update.mutateAsync({ id: userId, teaches: shownTeaches });
         } catch (error) {
-          if (!editing) {
-            setEditing({
-              id: userId,
-              role: form.role,
-              firstName: body.firstName,
-              lastName: body.lastName,
-              email: form.email.trim() || null,
-              phone: body.phone,
-              isActive: true,
-              invitedAt: null,
-              studentGroupId: body.studentGroupId,
-            });
-          }
+          if (!editing) stayOn(userId);
           const refused = teachesErrorOf(error);
           const why = refused ? tAreas(`teaches.errors.${refused}`) : apiErrorText(error, tCommon);
           toast.error(tAreas("teaches.markRefused", { reason: why }));
@@ -978,10 +1095,9 @@ export default function PeoplePage() {
 
   /**
    * A row's actions in order of use: edit first, then what only that role
-   * has (guardians, working time), then the invitation, then delete last.
-   * All of them stay icons on the row (PEOPLE_INLINE_ACTIONS): a row has at
-   * most four, as before the 2026-10-11 overhaul, and the manual sends the
-   * reader to the envelope on the row to invite one person.
+   * has (guardians, working time), then the invitation, then a pupil's Avsluta
+   * or Börja igen, and delete last. The invitation stays an icon on every row
+   * (PEOPLE_INLINE_ACTIONS): the manual sends the reader to the envelope.
    */
   // The imports this profile writes: the register personal's, behörigheter and uppdrag planering's.
   const importKinds = [
@@ -1040,12 +1156,32 @@ export default function PeoplePage() {
         disabled: invitations.inviteOne.isPending || lockedAdmin || person.email === null,
       });
     }
+    // The pupil's own page: what is left to do, section by section. Read by every administrator. Not for a pupil who has left:
+    // the page has nothing to fill in, and a fifth action would put Börja igen behind the menu.
+    if (person.role === "STUDENT" && person.isActive) {
+      actions.push({
+        label: t("pupilPage"),
+        icon: ClipboardList,
+        ariaLabel: t("pupilPageFor", { name }),
+        onSelect: () => router.push(`/admin/people/pupil?id=${person.id}`),
+      });
+    }
+    // A pupil who leaves is ended, and keeps their history; one who returns is enrolled again.
+    if (person.role === "STUDENT" && writesPeople) {
+      actions.push({
+        label: person.isActive ? t("endPupil") : t("returnPupil"),
+        icon: person.isActive ? UserMinus : UserPlus,
+        ariaLabel: person.isActive ? t("endPupilNamed", { name }) : t("returnPupilNamed", { name }),
+        onSelect: () => setPupil({ mode: person.isActive ? "end" : "return", person }),
+      });
+    }
     if (writesPeople) {
       actions.push({
         label: tCommon("delete"),
         icon: Trash2,
         ariaLabel: tCommon("deleteNamed", { name }),
-        onSelect: () => setDeleting(person),
+        // A pupil's delete counts what goes with it first, as for several.
+        onSelect: () => (person.role === "STUDENT" ? setPupil({ mode: "delete", person }) : setDeleting(person)),
         disabled: lockedAdmin,
       });
     }
@@ -1162,6 +1298,14 @@ export default function PeoplePage() {
               <Button variant="outline" onClick={() => setImportOpen(true)}>
                 <Upload aria-hidden="true" />
                 {tCsvImport("button")}
+              </Button>
+            ) : null}
+            {writesPeople ? (
+              <Button asChild variant="outline">
+                <Link href="/admin/people/pupil">
+                  <UserPlus aria-hidden="true" />
+                  {t("newPupil")}
+                </Link>
               </Button>
             ) : null}
             {writesPeople ? (
@@ -1302,6 +1446,12 @@ export default function PeoplePage() {
                   <TableCell>
                     {person.studentGroupId ? (
                       groupName(person.studentGroupId)
+                    ) : person.start ? (
+                      person.start.date < todayInSweden() ? (
+                        t("startOverdue", { date: formatDay(person.start.date, locale) })
+                      ) : (
+                        t("startsOn", { group: person.start.className, date: formatDay(person.start.date, locale) })
+                      )
                     ) : (
                       <span className="text-muted-foreground">—</span>
                     )}
@@ -1353,6 +1503,14 @@ export default function PeoplePage() {
                       />
                       <div className="mt-3 space-y-3">
                         <Suspense fallback={null}>
+                          {person.role === "STUDENT" ? (
+                            <PupilChanges
+                              studentId={person.id}
+                              name={`${person.firstName} ${person.lastName}`}
+                              writes={writesPeople}
+                              classesThisYear={classesThisYear}
+                            />
+                          ) : null}
                           <RoleHistory userId={person.id} />
                           <ProtectedIdentity userId={person.id} writes={writesPeople} decides={profileDecides(myProfile)} />
                         </Suspense>
@@ -1392,6 +1550,22 @@ export default function PeoplePage() {
               setBulkMode(null);
               selection.clear();
             }}
+          />
+        </Suspense>
+      ) : null}
+
+      {pupil ? (
+        <Suspense fallback={null}>
+          <PupilDialog
+            key={pupil.person.id}
+            mode={pupil.mode}
+            person={pupil.person}
+            groups={groups ?? []}
+            years={years ?? []}
+            activeYearId={activeYearId}
+            update={(body) => mutations.update.mutateAsync(body)}
+            onMode={(mode) => setPupil({ mode, person: pupil.person })}
+            onClose={() => setPupil(null)}
           />
         </Suspense>
       ) : null}
@@ -1493,11 +1667,16 @@ export default function PeoplePage() {
               </Suspense>
             ) : null}
             {form.role === "STUDENT" ? (
-              <FormField id="person-class" label={t("class")}>
+              <FormField
+                id="person-class"
+                label={t("class")}
+                hint={chosenNextYear ? t("nextYearClass", { year: chosenNextYear.name }) : undefined}
+              >
                 {(control) => (
                   <Select
                     value={form.studentGroupId}
-                    onValueChange={(value) => setForm({ ...form, studentGroupId: value })}
+                    // Radix reports "" when the value has no item: that is no choice.
+                    onValueChange={(value) => value !== "" && setForm({ ...form, studentGroupId: value })}
                   >
                     <SelectTrigger {...control}>
                       <SelectValue />
@@ -1514,6 +1693,30 @@ export default function PeoplePage() {
                 )}
               </FormField>
             ) : null}
+
+            {classCanWait ? (
+              <div className="space-y-2">
+                <WhenChoice id="person-class" value={form.classWhen} onChange={(classWhen) => setForm({ ...form, classWhen })} />
+                {form.classWhen === "date" ? (
+                  <FormField
+                    id="person-class-from"
+                    label={t(changeKind === "START" ? "startDate" : "classFrom")}
+                    hint={dayMissing ? tChanges("dayMissing") : t(changeKind === "START" ? "startDateHint" : "classFromHint")}
+                    error={dayOutside ? tChanges("dayOutside") : undefined}
+                  >
+                    <DateField
+                      id="person-class-from"
+                      label={t(changeKind === "START" ? "startDate" : "classFrom")}
+                      min={tomorrow()}
+                      max={activeYear?.endDate.slice(0, 10)}
+                      value={form.classFrom}
+                      onChange={(classFrom) => setForm({ ...form, classFrom })}
+                    />
+                  </FormField>
+                ) : null}
+              </div>
+            ) : null}
+            <RemovedPlans changes={removedPlans} unknown={plansUnknown} />
 
             {editing && form.role === "STUDENT" ? (
               <div className="space-y-1">
@@ -1596,12 +1799,14 @@ export default function PeoplePage() {
                 form.lastName.trim().length === 0 ||
                 needsAddress ||
                 postProblem !== null ||
+                dayMissing ||
+                dayOutside ||
                 mutations.create.isPending ||
                 mutations.update.isPending ||
                 employmentActions.save.isPending
               }
             >
-              {tCommon("save")}
+              {classCanWait && form.classWhen === "date" ? t(changeKind === "START" ? "saveAndPlanStart" : "saveAndPlan") : tCommon("save")}
             </Button>
           </DialogFooter>
         </DialogContent>

@@ -41,10 +41,12 @@ export interface AbsenceStudent {
   id: string;
   /** Today where their school is, YYYY-MM-DD: the gateway holds a report to it, and a browser abroad is on another day. */
   today: string;
-  /** Where on the page a longer absence is applied for; null where it cannot be. */
-  leaveHref: string | null;
+  /** Where on the page a longer absence is applied for. */
+  leaveHref: string;
   /** What the choice in the form and a reported row call them. Absent for the reader themself: nothing is chosen and no name written. */
   named?: { choice: string; row: string };
+  /** No longer at the school: what was reported about them is still listed under their name, and nothing new is offered. */
+  left?: boolean;
 }
 
 /*
@@ -88,11 +90,18 @@ export function useAbsenceForm() {
 export function AbsenceCards({
   students,
   onPastDay,
+  onCameOfAge,
   form,
+  note: aside,
 }: {
+  /** Whom a report can be made about; none leaves the note alone in the form's card. */
   students: AbsenceStudent[];
+  /** Said above the form: who is not offered, and why. */
+  note?: string | null;
   /** The gateway said the day has passed: answers true once today can be read again, and the form then goes there. */
   onPastDay: () => Promise<boolean>;
+  /** The gateway said the child has come of age: the children are read again. A pupil's own page never hears it. */
+  onCameOfAge?: () => Promise<unknown>;
   form: ReturnType<typeof useAbsenceForm>;
 }) {
   const t = useTranslations("guardian");
@@ -110,7 +119,9 @@ export function AbsenceCards({
   const own = students[0] !== undefined && students[0].named === undefined ? students[0] : null;
   const reports = (reportsQuery.data ?? []).filter((report) => own === null || report.studentId === own.id);
 
-  const selectedId = chosen || (students[0]?.id ?? "");
+  const choices = students.filter((student) => !student.left);
+  // One chosen before who is no longer offered (they have come of age, or left) is not kept.
+  const selectedId = choices.some((student) => student.id === chosen) ? chosen : (choices[0]?.id ?? "");
   const selected = byId.get(selectedId);
   const todayOf = (id: string) => byId.get(id)?.today ?? toDateString(new Date());
   const reportToday = todayOf(selectedId);
@@ -151,6 +162,8 @@ export function AbsenceCards({
         toast.error(t("passedDayReset"));
         return;
       }
+      // The child came of age while the page stood: read again, so that the form offers them no more.
+      if (error instanceof ApiError && error.code === "ABSENCE_PUPIL_IS_OF_AGE") await onCameOfAge?.();
       toast.error(apiErrorText(error, tCommon));
     }
   };
@@ -173,12 +186,14 @@ export function AbsenceCards({
 
   return (
     <>
+      {choices.length === 0 && !aside ? null : (
       <SectionCard id="absence-report" title={t("reportTitle")} description={t("reportBody")}>
-        <div className="space-y-4">
+        {aside ? <p className="mb-4 text-sm text-muted-foreground">{aside}</p> : null}
+        <div className="space-y-4" hidden={choices.length === 0}>
           {own === null ? (
             <FormField id="absence-child" label={t("child")}>
               <NativeSelect value={selectedId} onChange={(e) => setChosen(e.target.value)}>
-                {students.map((student) => (
+                {choices.map((student) => (
                   <option key={student.id} value={student.id}>
                     {student.named?.choice}
                   </option>
@@ -281,6 +296,7 @@ export function AbsenceCards({
           </Button>
         </div>
       </SectionCard>
+      )}
 
       <SectionCard id="absence-reports" title={t("reportsTitle")}>
         {reportsQuery.isLoading ? (

@@ -11,11 +11,12 @@ import { entriesOf } from './notification-plan';
  *     whoever filed it, decided, or ended by a guardian's no. The delivery asks the
  *     database (app.outbound_closed_leave_requests) when it plans the row and again
  *     before each packet, so a row that waited out a provider's outage is stopped too.
- *     What TELLS an outcome (LEAVE_DECIDED, LEAVE_CONSENT_REFUSED) is never held back.
+ *     What TELLS an outcome (LEAVE_DECIDED, LEAVE_CONSENT_REFUSED) is not held back by that.
  *
  *   - What would go to a guardian of a pupil who has come of age is not sent: the
  *     pupil's leave is the pupil's own from that day (app.outbound_hidden_leave_notices,
- *     20270402090000), also what was written before it.
+ *     20270402090000), also what was written before it. Nor is an outcome that waits for a
+ *     guardian whose link to the pupil is gone (the same function, 20270506090000).
  *
  *   - The mail names the school: a login may have a row in two schools, and two
  *     identical mails say nothing about which. The name is put in the subject and the

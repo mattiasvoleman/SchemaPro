@@ -112,7 +112,7 @@ function setup(world: World = {}) {
     // The service's own write, so that the specs see what goes onto the row (it asks nothing of the service).
     moveIn: jest.fn((...args: Parameters<CalendarLessonsService['moveIn']>) => CalendarLessonsService.prototype.moveIn.apply(null as never, args)),
   };
-  const notifications = { recipientsForLessons: jest.fn().mockResolvedValue(['pupil-1', 'guardian-1']), notifyUsers: jest.fn().mockResolvedValue(2) };
+  const notifications = { recipientsForLessons: jest.fn().mockResolvedValue(['pupil-1', 'guardian-1']), notifyUsers: jest.fn().mockResolvedValue(2), childrenToName: jest.fn().mockResolvedValue(new Map()) };
   const realtime = { notifyLessonChanged: jest.fn().mockResolvedValue(undefined), notifyCoverBoardChanged: jest.fn() };
   const state = { frame: world.frame ?? null, version: world.version === undefined ? 'v1' : world.version, snapshot: world.snapshot ?? { status: 'SCHEDULED', roomId: 'room-1' } };
   tx['$queryRaw']!.mockImplementation(async (statement: unknown) => {
@@ -587,7 +587,7 @@ describe('ClassTeacherEngine.publishOne', () => {
     claims(tx, draft);
     tx['calendarLesson']!['findUnique']!.mockResolvedValue(null);
     await engine.publishOne(actor, draft);
-    expect(dated.changeRoomIn).toHaveBeenCalledWith(tx, 'lesson-1', { roomId: 'room-2' }, { broadcastLesson: false });
+    expect(dated.changeRoomIn).toHaveBeenCalledWith(tx, 'lesson-1', { roomId: 'room-2' }, { broadcastLesson: false, actorId: actor.userId });
   });
 
   it('says the cover board changed after the commit, not in the transaction: what a service leaves for after its commit is said when the transaction is over', async () => {
@@ -876,6 +876,9 @@ describe('ClassTeacherEngine.publishOne', () => {
       tx['calendarLesson']!['findUnique']!.mockImplementation(async (args: { select: Record<string, unknown> }) =>
         args.select['status'] ? lessonRow : { ...lessonRow, roomId: 'room-1', endsAt: new Date('2027-03-22T09:30:00.000Z') },
       );
+      // A guardian of two is told which child (N3): read for everybody the notice goes to, and put on the notice.
+      const children = new Map([['guardian-1', [{ id: 'pupil-1', name: 'Ada' }]]]);
+      notifications.childrenToName.mockResolvedValueOnce(children);
       expect(await engine.publishOne(actor, moved)).toEqual({ id: 'change-1', outcome: 'PUBLISHED' });
       const write = tx['calendarLesson']!['update']!.mock.calls[0]![0];
       expect(write.where).toEqual({ id: 'lesson-1' });
@@ -901,7 +904,22 @@ describe('ClassTeacherEngine.publishOne', () => {
         tx,
         expect.objectContaining({ schoolId: 'school-1', userIds: ['pupil-1', 'guardian-1', 'teacher-1'], type: 'SCHEDULE_CHANGED' }),
       );
+      expect(notifications.childrenToName).toHaveBeenCalledWith(tx, ['pupil-1', 'guardian-1']);
+      expect(notifications.notifyUsers).toHaveBeenCalledWith(
+        tx,
+        expect.objectContaining({ children, meta: expect.objectContaining({ fromStartsAt: '2027-03-22T08:30:00.000Z', startsAt: '2027-03-23T09:00:00.000Z' }) }),
+      );
       expect(realtime.notifyCoverBoardChanged).toHaveBeenCalledWith('school-1', '2027-03-22', '2027-03-23');
+    });
+
+    it('does not tell the one who publishes the move when they are the lesson’s teacher', async () => {
+      const { engine, tx, notifications } = setup();
+      claims(tx, moved);
+      tx['calendarLesson']!['findUnique']!.mockImplementation(async (args: { select: Record<string, unknown> }) =>
+        args.select['status'] ? lessonRow : { ...lessonRow, roomId: 'room-1', endsAt: new Date('2027-03-22T09:30:00.000Z') },
+      );
+      await engine.publishOne({ ...actor, userId: 'teacher-1' }, moved);
+      expect(notifications.notifyUsers).toHaveBeenCalledWith(tx, expect.objectContaining({ userIds: ['pupil-1', 'guardian-1'], type: 'SCHEDULE_CHANGED' }));
     });
 
     it('does not tell a pupil moved off the lesson for the day that it has moved, as the day operations do not', async () => {

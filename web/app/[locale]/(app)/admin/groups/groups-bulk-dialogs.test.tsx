@@ -92,6 +92,7 @@ describe("describeGroupRemoval", () => {
     mentorDuties: 0,
     classTeacher: 0,
     comingTasks: 0,
+    plannedArrivals: 0,
     consentLists: 0,
     fromSource: 0,
   };
@@ -226,7 +227,7 @@ describe("GroupsBulkDialogs", () => {
         consequences: {
           halves: 1, homePupils: 20, successors: 0, memberships: 0, requirements: 9, masterLessons: 0, sharedLessons: 0,
           calendarLessons: 0, attendanceMarks: 0, lessonLogs: 0, lessonMoves: 0, availabilityConstraints: 0, lunchSittings: 0,
-          calendarBreaks: 0, timplanCredits: 0, publicLinks: 0, enrolments: 20, mentorDuties: 0, consentLists: 0, classTeacher: 0, comingTasks: 0, fromSource: 0,
+          calendarBreaks: 0, timplanCredits: 0, publicLinks: 0, enrolments: 20, mentorDuties: 0, consentLists: 0, classTeacher: 0, comingTasks: 0, plannedArrivals: 0, fromSource: 0,
         },
       })
       .mockResolvedValueOnce({ applied: true, dryRun: false, done: ["g-7a", "g-7a1"], refused: [] });

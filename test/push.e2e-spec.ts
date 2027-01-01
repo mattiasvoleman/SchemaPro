@@ -137,11 +137,7 @@ describe('push (e2e)', () => {
 
     it('notifies after the response with exactly one send, and no name, note or title in it', async () => {
       arrangeLeaveDecision();
-      harness.tx.$queryRaw.mockImplementation(async (sql: { strings?: string[] }) =>
-        sql.strings?.join('?').includes('app.push_targets(')
-          ? [{ token_id: 'tok-1', user_id: GUARDIAN, token: TOKEN, locale: 'sv', timezone: 'Europe/Stockholm' }]
-          : [],
-      );
+      harness.tx.$queryRaw.mockImplementation(decisionRaw([{ token_id: 'tok-1', user_id: GUARDIAN, token: TOKEN, locale: 'sv', timezone: 'Europe/Stockholm' }]));
       await request(http())
         .patch(`/api/v1/leave-requests/${REQUEST}/decide`)
         .set('x-test-user', who('SCHOOL_ADMIN'))
@@ -178,11 +174,7 @@ describe('push (e2e)', () => {
 
     it('revokes a device Expo answers DeviceNotRegistered for', async () => {
       arrangeLeaveDecision();
-      harness.tx.$queryRaw.mockImplementation(async (sql: { strings?: string[] }) =>
-        sql.strings?.join('?').includes('app.push_targets(')
-          ? [{ token_id: 'tok-dead', user_id: GUARDIAN, token: TOKEN, locale: 'en', timezone: 'Europe/Stockholm' }]
-          : [],
-      );
+      harness.tx.$queryRaw.mockImplementation(decisionRaw([{ token_id: 'tok-dead', user_id: GUARDIAN, token: TOKEN, locale: 'en', timezone: 'Europe/Stockholm' }]));
       fetchMock.mockImplementationOnce(async () => ({
         ok: true,
         status: 200,
@@ -205,6 +197,15 @@ describe('push (e2e)', () => {
       expect(settled.values).toEqual([['ticket-dead-1'], ['ticket-dead-1']]);
     });
   });
+
+  /** A decision's raw statements: whom the database says is told (a template), and the devices of that person (Prisma.sql). */
+  function decisionRaw(targets: unknown[]) {
+    return async (sql: readonly string[] | { strings?: string[] }) => {
+      const text = ('strings' in sql ? sql.strings : (sql as readonly string[]))?.join('?') ?? '';
+      if (text.includes('app.leave_decision_recipient(')) return [{ userId: GUARDIAN }];
+      return text.includes('app.push_targets(') ? targets : [];
+    };
+  }
 
   /** A pending (or already decided) leave request of Ella's, requested by her guardian. */
   function arrangeLeaveDecision(status = 'PENDING'): void {

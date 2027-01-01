@@ -149,6 +149,36 @@ beforeEach(() => {
   ];
 });
 
+describe("what was reported about a child who has left", () => {
+  it("stays listed under the child's name, beside a child the forms still offer", async () => {
+    state.children = [
+      { linkId: "l-1", id: "c-1", firstName: "Alva", lastName: "Elev", isActive: false, studentGroupId: "g-7a" },
+      { linkId: "l-2", id: "c-2", firstName: "Bo", lastName: "Elev", isActive: true, studentGroupId: "g-7a" },
+    ];
+    state.reports = [{ id: "r-1", studentId: "c-1", reportedById: "g-1", date: "2026-10-19", startTime: null, endTime: null, type: "SICK", note: null, removable: false }];
+    render(<GuardianPage />);
+    await screen.findByText("guardian.reportsTitle");
+    expect(screen.getByText("Alva Elev")).toBeInTheDocument();
+    const options = [...(document.getElementById("absence-child") as HTMLSelectElement).options].map((o) => o.value);
+    expect(options).toEqual(["c-2"]);
+    // The child who left is the first of the two: what is sent must still be about the one the form shows.
+    state.reportAbsence.mockResolvedValue({ id: "r-2" });
+    await userEvent.click(screen.getByRole("button", { name: "guardian.reportSubmit" }));
+    expect(state.reportAbsence).toHaveBeenCalledWith(expect.objectContaining({ studentId: "c-2" }));
+  });
+
+  it("does not name a child of age who has left in the line over the leave form", async () => {
+    state.children = [
+      { linkId: "l-1", id: "c-1", firstName: "Alva", lastName: "Elev", isActive: false, studentGroupId: "g-7a", ofAge: true },
+      { linkId: "l-2", id: "c-2", firstName: "Bo", lastName: "Elev", isActive: true, studentGroupId: "g-7a" },
+    ];
+    state.ofAgeSaid = [];
+    render(<GuardianPage />);
+    await screen.findByText("guardian.leaveTitle");
+    expect(screen.queryByText("guardian.leaveChildrenOfAge")).not.toBeInTheDocument();
+  });
+});
+
 describe("the guardian's leave requests", () => {
   const leave = (id: string, status: string, decidedAs: string | null) => ({
     id,
@@ -461,22 +491,25 @@ describe("the children read", () => {
 describe("a child of age (K6b)", () => {
   const options = (id: string) => [...(document.getElementById(id) as HTMLSelectElement).options].map((o) => o.value);
 
-  it("is left out of the leave form, with a line that says why, and stays in the absence report", async () => {
+  it("is left out of the leave form and of the absence report, with a line in each that says why", async () => {
     state.children = [
       { linkId: "l-1", id: "c-1", firstName: "Alva", lastName: "Elev", isActive: true, studentGroupId: "g-7a", ofAge: true },
       { linkId: "l-2", id: "c-2", firstName: "Bo", lastName: "Elev", isActive: true, studentGroupId: "g-7a", ofAge: false },
     ];
     render(<GuardianPage />);
     expect(await screen.findByText("guardian.leaveChildrenOfAge")).toBeInTheDocument();
+    expect(screen.getByText("guardian.reportChildrenOfAge")).toBeInTheDocument();
     expect(options("leave-child")).toEqual(["c-2"]);
-    expect(options("absence-child")).toEqual(["c-1", "c-2"]);
+    expect(options("absence-child")).toEqual(["c-2"]);
   });
 
-  it("leaves no leave form where every child is of age", async () => {
+  it("leaves neither form where every child is of age", async () => {
     state.children = [{ linkId: "l-1", id: "c-1", firstName: "Alva", lastName: "Elev", isActive: true, studentGroupId: "g-7a", ofAge: true }];
     render(<GuardianPage />);
     expect(await screen.findByText("guardian.leaveChildrenOfAge")).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: /guardian.leaveSubmit/ })).toBeNull();
+    expect(screen.getByText("guardian.reportChildrenOfAge")).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /guardian.reportSubmit/ })).toBeNull();
   });
 });
 
@@ -488,7 +521,7 @@ describe("a child of age (K6b)", () => {
 describe("the children in the form's two choices", () => {
   const rows = (id: string) => [...(document.getElementById(id) as HTMLSelectElement).options].map((o) => o.textContent);
 
-  it("are named as everywhere, and two with the same first and last name never alike, also when one has left", async () => {
+  it("are named as everywhere, two with the same first and last name never alike, and one who has left is offered in neither", async () => {
     state.children = [
       { linkId: "l-1", id: "c-1", firstName: "Alva", lastName: "Elev", isActive: true, studentGroupId: "g-7a", className: "7A" },
       { linkId: "l-2", id: "c-2", firstName: "Alva", lastName: "Elev", isActive: true, studentGroupId: "g-7b", className: "7B" },
@@ -497,7 +530,7 @@ describe("the children in the form's two choices", () => {
     ];
     render(<GuardianPage />);
     await screen.findByText("guardian.reportTitle");
-    const said = ["Alva Elev, 7A", "Alva Elev, 7B", "Alva Elev (3)", "Bo"];
+    const said = ["Alva Elev, 7A", "Alva Elev, 7B", "Bo"];
     expect(rows("absence-child")).toEqual(said);
     expect(rows("leave-child")).toEqual(said);
   });
@@ -511,6 +544,7 @@ describe("the children in the form's two choices", () => {
     render(<GuardianPage />);
     await screen.findByText("guardian.reportTitle");
     expect(rows("leave-child")).toEqual(["Alva Elev"]);
+    expect(rows("absence-child")).toEqual(["Alva Elev"]);
     expect(state.ofAgeSaid.at(-1)).toBe("Alva Nord");
   });
 
@@ -581,13 +615,23 @@ describe("the guardian's Schema card", () => {
     ];
     const { unmount } = render(<GuardianPage />);
     expect(await screen.findByText("child-schedule c-2")).toBeInTheDocument();
+    expect(screen.getByText("guardian.subtitle")).toBeInTheDocument();
+    expect(screen.queryByText("guardian.allLeft")).not.toBeInTheDocument();
     unmount();
     state.children = [
       { linkId: "l-1", id: "c-1", firstName: "Alva", lastName: "Elev", isActive: false, studentGroupId: "g-7a" },
     ];
     render(<GuardianPage />);
-    expect(await screen.findByText("guardian.reportTitle")).toBeInTheDocument();
+    // What was reported and applied for stays; nothing new is offered about a child who has left.
+    expect(await screen.findByText("guardian.reportsTitle")).toBeInTheDocument();
+    expect(screen.getByText("guardian.leavesTitle")).toBeInTheDocument();
+    expect(screen.queryByText("guardian.reportTitle")).not.toBeInTheDocument();
+    expect(screen.queryByText("guardian.leaveTitle")).not.toBeInTheDocument();
     expect(screen.queryByText(/^child-schedule/)).not.toBeInTheDocument();
+    // Where the forms would be the page says why there are none, and the subtitle invites to nothing.
+    expect(screen.getByText("guardian.allLeft")).toBeInTheDocument();
+    expect(screen.getByText("guardian.subtitleAllLeft")).toBeInTheDocument();
+    expect(screen.queryByText("guardian.subtitle")).not.toBeInTheDocument();
   });
 
   it("is not there for another role or for a guardian without children", async () => {
@@ -753,6 +797,20 @@ describe("a report of several days (A1)", () => {
     expect(field("absence-date").value).toBe("2099-03-04");
   });
 
+  it("reads the children again when the gateway says that the child has come of age, and offers them no more", async () => {
+    state.reportAbsence.mockRejectedValue(new ApiError(403, "The pupil is of age and reports their own absence.", "ABSENCE_PUPIL_IS_OF_AGE"));
+    state.refetchChildren.mockImplementation(async () => {
+      state.children = [{ ...state.children[0]!, ofAge: true }, state.children[1]!];
+      return { isSuccess: true };
+    });
+    const page = render(<GuardianPage />);
+    await send();
+    await waitFor(() => expect(toast.error).toHaveBeenCalled());
+    expect(state.refetchChildren).toHaveBeenCalledTimes(1);
+    page.rerender(<GuardianPage />);
+    expect([...(document.getElementById("absence-child") as HTMLSelectElement).options].map((option) => option.value)).toEqual(["c-2"]);
+  });
+
   it("sends the times of a part of one day", async () => {
     render(<GuardianPage />);
     await userEvent.click(screen.getByRole("switch"));
@@ -778,13 +836,23 @@ describe("a report of several days (A1)", () => {
     expect(state.reportAbsence).toHaveBeenLastCalledWith({ studentId: "c-1", date: "2099-03-02", type: "SICK" });
   });
 
-  it("says the limit with the way to the leave form, which a child of age has not here", () => {
-    state.children = [{ ...state.children[0]!, ofAge: false }, { ...state.children[1]!, ofAge: true }];
+  it("says the limit with the way to the leave form", () => {
     render(<GuardianPage />);
     expect(screen.getByRole("link", { name: "guardian.spanHintLink" })).toHaveAttribute("href", "#leave-request");
     expect(document.getElementById("leave-request")).not.toBeNull();
+  });
+
+  it("does not keep a choice of a child who has come of age since", async () => {
+    state.children = [{ ...state.children[0]!, ofAge: false }, { ...state.children[1]!, ofAge: false }];
+    const page = render(<GuardianPage />);
     fireEvent.change(field("absence-child"), { target: { value: "c-2" } });
-    expect(screen.queryByRole("link", { name: "guardian.spanHintLink" })).toBeNull();
+    state.children = [state.children[0]!, { ...state.children[1]!, ofAge: true }];
+    page.rerender(<GuardianPage />);
+    expect(field("absence-child").value).toBe("c-1");
+    // A select shows its first option for a value it does not have, so the DOM alone says nothing: what is sent does.
+    fireEvent.click(screen.getByRole("button", { name: /guardian.reportSubmit/ }));
+    await waitFor(() => expect(state.reportAbsence).toHaveBeenCalled());
+    expect(state.reportAbsence).toHaveBeenLastCalledWith(expect.objectContaining({ studentId: "c-1" }));
   });
 });
 

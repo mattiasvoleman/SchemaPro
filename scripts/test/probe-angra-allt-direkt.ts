@@ -64,6 +64,7 @@ async function main() {
   const sent: number[] = [];
   const realtime = { notifyMasterTimetableChanged: () => undefined } as never;
   const notifications = {
+    childrenToName: async () => new Map(),
     recipientsForLessons: async () => [PUPIL],
     recipientsPerLesson: async (_tx: unknown, scopes: readonly unknown[]) => scopes.map(() => [PUPIL]),
     notifyUsers: async (_tx: unknown, input: { userIds: string[] }) => {

@@ -102,9 +102,20 @@ const LEAVE_REFUSED_HREF: Partial<Record<UserRole, string>> = {
   SCHOOL_ADMIN: "/admin/leave?filter=GUARDIAN_DECLINED",
 };
 
-/** The notice as one sentence, in the reader's language. */
+/**
+ * The notice as one sentence, in the reader's language. A guardian with more than one child is told first which of
+ * them it is about (meta.children, written by the gateway on that guardian's own row, each name as the guardian's
+ * pages say it): "Ada och Bo: …".
+ */
 export function noticeText(entry: NotificationRow, t: NoticeTranslator): string {
   const meta = entry.meta ?? {};
+  const names = Array.isArray(meta.children) ? (meta.children as Array<{ name: string }>).map((child) => child.name) : [];
+  const text = sentence(entry, meta, t);
+  const last = names.pop();
+  return last ? `${names.length ? t("namesAnd", { first: names.join(", "), last }) : last}: ${text}` : text;
+}
+
+function sentence(entry: NotificationRow, meta: Record<string, unknown>, t: NoticeTranslator): string {
   const str = (key: string) => String(meta[key] ?? "");
   // Most notices name the lesson's time; the ones that do not never read it.
   const when = new Date(str("startsAt")).toLocaleString();
@@ -154,7 +165,8 @@ export function noticeText(entry: NotificationRow, t: NoticeTranslator): string 
       // Elevens lektion för dagen: the lesson the pupil is on now (where they went, or where they are back when
       // the move is undone) and its time, never who moved them or who they are. One sentence for both, because
       // this chunk is in every route's own JavaScript and the admin tier has bytes to spare for no more.
-      return t("lessonPupilMoved", { subject: str("subjectName"), when });
+      // With the child named before it, the sentence does not say "a pupil" again.
+      return t(meta.children ? "lessonMoved" : "lessonPupilMoved", { subject: str("subjectName"), when });
     case "LEAVE_CONSENT_REQUESTED":
     case "LEAVE_CONSENT_REMINDER":
     case "LEAVE_CONSENT_REFUSED":
@@ -267,8 +279,15 @@ export function noticeText(entry: NotificationRow, t: NoticeTranslator): string 
         subject: str("subjectName"),
         when,
       });
-    case "SCHEDULE_CHANGED":
-      return t("scheduleChanged", { subject: str("subjectName") });
+    case "SCHEDULE_CHANGED": {
+      const subject = str("subjectName");
+      // With a time it is one lesson that was moved for the day, said with both times and never as the weekly
+      // schedule. An older notice has no time it was moved from; where the two are the same, its length or room changed.
+      if (!meta.startsAt) return t("scheduleChanged", { subject });
+      if (!meta.fromStartsAt) return t("lessonMovedTo", { subject, to: when });
+      if (meta.fromStartsAt === meta.startsAt) return t("lessonChanged", { subject, when });
+      return t("lessonMovedFrom", { subject, from: new Date(str("fromStartsAt")).toLocaleString(), to: when });
+    }
     case "ROOM_BOOKING_DECIDED":
       return t(
         str("status") === "APPROVED" ? "roomBookingApproved" : "roomBookingRejected",
@@ -294,6 +313,13 @@ export function noticeHref(entry: NotificationRow, role?: UserRole, teaches?: bo
     return role === "SCHOOL_ADMIN" && teaches !== true ? CRISIS_HREF.SCHOOL_ADMIN : CRISIS_HREF.TEACHER;
   }
   if (entry.type === "LEAVE_CONSENT_REFUSED" && role) return LEAVE_REFUSED_HREF[role];
+  // A changed schedule leads one who teaches to their own week, the one the notice names (the day the change first shows,
+  // the new time of a lesson moved for its date, or the day a handover of lessons begins). A family's notice has no page
+  // of its own.
+  if (entry.type === "SCHEDULE_CHANGED" && (role === "TEACHER" || (role === "SCHOOL_ADMIN" && teaches === true))) {
+    const day = String(entry.meta?.date ?? entry.meta?.startsAt ?? entry.meta?.fromDate ?? "").slice(0, 10);
+    return /^\d{4}-\d{2}-\d{2}$/.test(day) ? `/teacher?week=${day}` : "/teacher";
+  }
   // Kommande's daily summary: the start page that lists it.
   if (entry.type === "COMING_DIGEST") return role === "STUDENT" ? "/student" : "/guardian";
   return entry.meta?.reason === "UNANSWERED" ? "/admin/cover" : HREF[entry.type];

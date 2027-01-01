@@ -70,6 +70,7 @@ jest.mock('../../context/LocaleContext', () => {
   return { LocaleProvider: ({ children }: { children: React.ReactNode }) => children, useI18n: () => value };
 });
 jest.mock('../../context/NetworkContext', () => ({ NetworkProvider: ({ children }: { children: React.ReactNode }) => children }));
+jest.mock('../../context/SchoolContactContext', () => ({ SchoolContactProvider: ({ children }: { children: React.ReactNode }) => children }));
 jest.mock('../../context/SyncContext', () => ({ SyncProvider: ({ children }: { children: React.ReactNode }) => children }));
 jest.mock('../../theme/ThemeContext', () => ({
   AppThemeProvider: ({ children }: { children: React.ReactNode }) => children,

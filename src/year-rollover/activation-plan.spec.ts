@@ -117,10 +117,25 @@ describe('planActivation', () => {
     // A, once B holds pupils, is superseded.
     const moved = school();
     moved.yearId = 'A';
+    // After the shift B is the active year, not A: an active A with pupils in B is next year's intake (placed ahead).
+    moved.years = moved.years.map((candidate) => ({ ...candidate, isActive: candidate.id === 'B' }));
     const superseded = planActivation(moved, '2027-07-01');
     expect(superseded.problems).toEqual([
       expect.objectContaining({ code: 'YEAR_IS_SUPERSEDED', params: { year: '2026/27', successor: '2027/28', pupils: 1 } }),
     ]);
+  });
+
+  it('moves the stragglers into the active year while the next läsår’s newcomers are placed there', () => {
+    // B is active and C's intake is placed ahead: those still in A's classes move as before.
+    const source = school();
+    source.years = source.years.map((candidate) => ({ ...candidate, isActive: candidate.id === 'B' }));
+    source.students.push(pupil('n1', 'c9'));
+    const plan = planActivation(source, '2027-10-01');
+    expect(plan.problems.filter((problem) => problem.blocking)).toEqual([]);
+    expect(plan.blocking).toBe(false);
+    expect(plan.inLaterYear).toBe(1);
+    expect(plan.moves.flatMap((move) => move.studentIds)).toEqual(['p1', 'p2', 'p3']);
+    expect(homeClassOverlay(plan).has('n1')).toBe(false);
   });
 
   it('refuses a year two links back when a later year of its chain holds the pupils, naming that year', () => {

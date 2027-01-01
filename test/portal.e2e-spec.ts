@@ -67,6 +67,7 @@ describe('Portal and platform surfaces (e2e)', () => {
       });
       harness.tx['user']!['findUnique']!.mockResolvedValue({
         schoolId: SCHOOL_ID,
+        isActive: true,
       });
       harness.tx['absenceReport']!['create']!.mockResolvedValue({
         id: RECORD_ID,
@@ -80,7 +81,7 @@ describe('Portal and platform surfaces (e2e)', () => {
     });
 
     it('takes a pupil’s own report from the day they are of age, and refuses it before', async () => {
-      harness.tx['user']!['findUnique']!.mockResolvedValue({ schoolId: SCHOOL_ID });
+      harness.tx['user']!['findUnique']!.mockResolvedValue({ schoolId: SCHOOL_ID, isActive: true });
       harness.tx['absenceReport']!['create']!.mockResolvedValue({ id: RECORD_ID });
       const earlier = harness.tx.$queryRaw.getMockImplementation();
       const pupil = asUser({ role: 'STUDENT' as never, userId: STUDENT_ID, schoolId: SCHOOL_ID });
@@ -97,9 +98,39 @@ describe('Portal and platform surfaces (e2e)', () => {
       if (earlier) harness.tx.$queryRaw.mockImplementation(earlier);
     });
 
+    it('takes neither a report nor a leave request for a pupil who has left', async () => {
+      harness.tx['guardianStudent']!['findFirst']!.mockResolvedValue({ id: RECORD_ID, guardianId: GUARDIAN_ID, studentId: STUDENT_ID });
+      harness.tx['user']!['findUnique']!.mockResolvedValue({ schoolId: SCHOOL_ID, isActive: false });
+      for (const [path, body] of [
+        ['/api/v1/absence-reports', { studentId: STUDENT_ID, date: dateOnly(1), type: 'SICK' }],
+        ['/api/v1/leave-requests', { studentId: STUDENT_ID, startDate: dateOnly(60), endDate: dateOnly(61), reason: 'Familjeresa' }],
+      ] as const) {
+        const refused = await request(http()).post(path).set('x-test-user', guardian()).send(body).expect(409);
+        expect(refused.body).toMatchObject({ code: 'FAMILY_PUPIL_INACTIVE' });
+      }
+    });
+
+    it('refuses a guardian whose child is of age, and writes nothing', async () => {
+      harness.tx['guardianStudent']!['findFirst']!.mockResolvedValue({ id: RECORD_ID, guardianId: GUARDIAN_ID, studentId: STUDENT_ID });
+      harness.tx['user']!['findUnique']!.mockResolvedValue({ schoolId: SCHOOL_ID, isActive: true });
+      harness.tx['absenceReport']!['create']!.mockClear();
+      const earlier = harness.tx.$queryRaw.getMockImplementation();
+      harness.tx.$queryRaw.mockImplementation(() => Promise.resolve([{ ofAge: true }]));
+
+      const refused = await request(http())
+        .post('/api/v1/absence-reports')
+        .set('x-test-user', guardian())
+        .send({ studentId: STUDENT_ID, date: dateOnly(1), type: 'SICK' })
+        .expect(403);
+      expect(refused.body).toMatchObject({ code: 'ABSENCE_PUPIL_IS_OF_AGE' });
+      expect(harness.tx['absenceReport']!['create']).not.toHaveBeenCalled();
+
+      if (earlier) harness.tx.$queryRaw.mockImplementation(earlier);
+    });
+
     it('takes a report of several days with endDate, a row for each school day, and no endDate that is not a date', async () => {
       harness.tx['guardianStudent']!['findFirst']!.mockResolvedValue({ id: RECORD_ID, guardianId: GUARDIAN_ID, studentId: STUDENT_ID });
-      harness.tx['user']!['findUnique']!.mockResolvedValue({ schoolId: SCHOOL_ID });
+      harness.tx['user']!['findUnique']!.mockResolvedValue({ schoolId: SCHOOL_ID, isActive: true });
       harness.tx['academicYear']!['findMany']!.mockResolvedValue([{ startDate: new Date('2100-01-11T00:00:00.000Z'), endDate: new Date('2100-06-11T00:00:00.000Z') }]);
       harness.tx['absenceReport']!['createManyAndReturn']!.mockImplementation(({ data }: { data: Array<{ date: Date }> }) => Promise.resolve(data.map((row) => ({ id: RECORD_ID, studentId: STUDENT_ID, date: row.date }))));
       const send = (body: Record<string, unknown>) =>
@@ -124,14 +155,17 @@ describe('Portal and platform surfaces (e2e)', () => {
 
     it('takes no passed day from a guardian or a pupil, and any day from the administrator', async () => {
       harness.tx['guardianStudent']!['findFirst']!.mockResolvedValue({ id: RECORD_ID, guardianId: GUARDIAN_ID, studentId: STUDENT_ID });
-      harness.tx['user']!['findUnique']!.mockResolvedValue({ schoolId: SCHOOL_ID });
+      harness.tx['user']!['findUnique']!.mockResolvedValue({ schoolId: SCHOOL_ID, isActive: true });
       harness.tx['absenceReport']!['create']!.mockResolvedValue({ id: RECORD_ID });
       const earlier = harness.tx.$queryRaw.getMockImplementation();
-      harness.tx.$queryRaw.mockImplementation(() => Promise.resolve([{ ofAge: true }]));
+      // The pupil of age reports for themselves; the guardian's child is not of age.
+      let ofAge = false;
+      harness.tx.$queryRaw.mockImplementation(() => Promise.resolve([{ ofAge }]));
       // Yesterday by UTC is a passed day in Stockholm at any hour.
       const send = (as: string) => request(http()).post('/api/v1/absence-reports').set('x-test-user', as).send({ studentId: STUDENT_ID, date: dateOnly(-1), type: 'SICK' });
 
       for (const who of [guardian(), asUser({ role: 'STUDENT' as never, userId: STUDENT_ID, schoolId: SCHOOL_ID })]) {
+        ofAge = who !== guardian();
         const refused = await send(who).expect(400);
         expect(refused.body).toMatchObject({ code: 'ABSENCE_REPORT_PAST' });
       }
@@ -156,6 +190,7 @@ describe('Portal and platform surfaces (e2e)', () => {
       });
       harness.tx['user']!['findUnique']!.mockResolvedValue({
         schoolId: SCHOOL_ID,
+        isActive: true,
       });
       harness.tx['leaveRequest']!['create']!.mockResolvedValue({
         id: RECORD_ID,
@@ -183,6 +218,7 @@ describe('Portal and platform surfaces (e2e)', () => {
       const pupil = asUser({ role: 'STUDENT' as never, userId: STUDENT_ID, schoolId: SCHOOL_ID });
       harness.tx['user']!['findUnique']!.mockResolvedValue({
         schoolId: SCHOOL_ID,
+        isActive: true,
       });
       // Whether the pupil is of age is the database's answer (20270402090000).
       let ofAge = true;
@@ -452,7 +488,7 @@ describe('Portal and platform surfaces (e2e)', () => {
     it('answers a decision before the consent as 409 with its code, and a late filing as 400', async () => {
       harness.tx['leaveRequest']!['findUnique']!.mockResolvedValue({
         id: RECORD_ID, schoolId: SCHOOL_ID, studentId: STUDENT_ID, requestedById: GUARDIAN_ID, status: 'PENDING', consentRequired: true,
-        startDate: new Date('2027-03-01T00:00:00Z'), endDate: new Date('2027-03-02T00:00:00Z'), student: { firstName: 'E', lastName: 'E' },
+        startDate: new Date('2027-03-01T00:00:00Z'), endDate: new Date('2027-03-02T00:00:00Z'), student: { firstName: 'E', lastName: 'E', isActive: true },
       });
       Object.assign(harness.tx, { $queryRaw: jest.fn().mockResolvedValue([{ met: false }]) });
       const held = await request(http())
@@ -464,7 +500,7 @@ describe('Portal and platform surfaces (e2e)', () => {
       expect(harness.tx['leaveRequest']!['updateMany']).not.toHaveBeenCalled();
 
       harness.tx['guardianStudent']!['findFirst']!.mockResolvedValue({ id: RECORD_ID, studentId: STUDENT_ID });
-      harness.tx['user']!['findUnique']!.mockResolvedValue({ schoolId: SCHOOL_ID });
+      harness.tx['user']!['findUnique']!.mockResolvedValue({ schoolId: SCHOOL_ID, isActive: true });
       Object.assign(harness.tx, { $queryRaw: jest.fn().mockResolvedValue([{ code: 'LEAVE_REQUEST_TOO_LATE', days: 7 }]) });
       const late = await request(http())
         .post('/api/v1/leave-requests')
@@ -500,7 +536,7 @@ describe('Portal and platform surfaces (e2e)', () => {
       expect(asked).not.toHaveBeenCalled();
       // An empty string is none, as a form sends it.
       harness.tx['guardianStudent']!['findFirst']!.mockResolvedValue({ id: RECORD_ID, studentId: STUDENT_ID });
-      harness.tx['user']!['findUnique']!.mockResolvedValue({ schoolId: SCHOOL_ID });
+      harness.tx['user']!['findUnique']!.mockResolvedValue({ schoolId: SCHOOL_ID, isActive: true });
       harness.tx['leaveRequest']!['create']!.mockResolvedValue({ id: RECORD_ID });
       Object.assign(harness.tx, { $queryRaw: jest.fn().mockResolvedValue([]) });
       await filed({ contactName: '', contactPhone: '', contactRelation: '' }).expect(201);

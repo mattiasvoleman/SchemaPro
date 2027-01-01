@@ -6,7 +6,7 @@ import { api } from "@/lib/api";
 import { KpiStrip, KpiTile } from "@/components/ui/kpi";
 import { LoadError } from "@/components/ui/load-error";
 
-/** GET /api/v1/users/counts: every Users row of the school, active or not. */
+/** GET /api/v1/users/counts: the school's people per role, active or not; next year's intake is counted from its first day. */
 interface UserCounts {
   byRole: Record<"STUDENT" | "TEACHER" | "GUARDIAN" | "SCHOOL_ADMIN", number>;
 }

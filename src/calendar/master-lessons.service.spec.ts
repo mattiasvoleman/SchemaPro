@@ -27,6 +27,7 @@ import * as layRoom from '../board-tray/lay-room';
 import type { RoomRefusal } from '../board-tray/lay-room';
 import { rostersOfYear } from '../year-rollover/projected-rosters';
 import { MasterLessonsService, teacherDayWarning, LESSON_IS_PLACED } from './master-lessons.service';
+import * as teacherNotices from './teacher-notices';
 
 /** Monday. `remove`/`propagate` floor "today" to 2026-08-03T00:00:00Z. */
 const NOW = new Date('2026-08-03T08:00:00.000Z');
@@ -159,7 +160,7 @@ describe('MasterLessonsService', () => {
   let tx: TxMock;
   let prisma: PrismaMock;
   let realtime: { notifyMasterTimetableChanged: jest.Mock };
-  let notifications: { recipientsForLessons: jest.Mock; recipientsPerLesson: jest.Mock; notifyUsers: jest.Mock };
+  let notifications: { recipientsForLessons: jest.Mock; recipientsPerLesson: jest.Mock; notifyUsers: jest.Mock; childrenToName: jest.Mock };
   /** The turn after a write's commit, on which what is said of it is said. */
   const afterCommit = async () => {
     for (let turn = 0; turn < 3; turn += 1) await new Promise<void>((resolve) => setImmediate(resolve));
@@ -175,6 +176,7 @@ describe('MasterLessonsService', () => {
       recipientsForLessons: jest.fn().mockResolvedValue([]),
       recipientsPerLesson: jest.fn().mockResolvedValue([[], []]),
       notifyUsers: jest.fn().mockResolvedValue(0),
+      childrenToName: jest.fn().mockResolvedValue(new Map()),
     };
     service = new MasterLessonsService(
       prisma as unknown as PrismaService,
@@ -4290,6 +4292,54 @@ describe('MasterLessonsService', () => {
       );
     });
 
+    it('tells the lesson’s teachers too, and says who made the change', async () => {
+      const teachers = jest.spyOn(teacherNotices, 'tellTeachers').mockResolvedValue(undefined);
+      arrangeUpdate({}, { recurrence: 'ODD_WEEKS' });
+      tx.calendarLesson.findMany.mockResolvedValue([{ id: CAL_LESSON_ID, date: new Date('2026-08-17T00:00:00.000Z') }]);
+      tx.subject.findUnique.mockResolvedValue({ name: 'Mathematics' });
+
+      await service.update(LESSON_ID, { recurrence: 'ODD_WEEKS' }, testUser());
+
+      expect(teachers).toHaveBeenCalledWith(tx, notifications, {
+        schoolId: SCHOOL_ID,
+        actorId: testUser().userId,
+        changes: [expect.objectContaining({ lessonId: LESSON_ID, subjectId: SUBJECT_ID })],
+      });
+      teachers.mockRestore();
+    });
+
+    it('hands the teachers to a caller that tells them with its own lessons, and tells the families as ever', async () => {
+      const teachers = jest.spyOn(teacherNotices, 'tellTeachers').mockResolvedValue(undefined);
+      arrangeUpdate({}, { recurrence: 'ODD_WEEKS' });
+      tx.calendarLesson.findMany.mockResolvedValue([{ id: CAL_LESSON_ID, date: new Date('2026-08-17T00:00:00.000Z') }]);
+      tx.subject.findUnique.mockResolvedValue({ name: 'Mathematics' });
+      notifications.recipientsForLessons.mockResolvedValue([STUDENT_ID]);
+      const taughtByCaller: teacherNotices.TaughtChange[] = [];
+
+      await service.updateIn(tx as never, LESSON_ID, { recurrence: 'ODD_WEEKS' }, testUser(), undefined, { taughtByCaller });
+
+      expect(teachers).not.toHaveBeenCalled();
+      expect(taughtByCaller).toEqual([expect.objectContaining({ lessonId: LESSON_ID, subjectId: SUBJECT_ID })]);
+      expect(notifications.notifyUsers).toHaveBeenCalledWith(tx, expect.objectContaining({ userIds: [STUDENT_ID] }));
+      teachers.mockRestore();
+    });
+
+    it('tellOnce tells the families and then the teachers before and after, once for all the lessons it is handed', async () => {
+      const teachers = jest.spyOn(teacherNotices, 'tellTeachers').mockResolvedValue(undefined);
+      notifications.recipientsPerLesson.mockResolvedValue([[]]);
+      tx.subject.findMany.mockResolvedValue([]);
+      const after = { id: 'm1', subjectId: 'sub', studentGroupId: 'grp', extraGroupIds: [], studentIds: [], teacherId: 'new', coTeacherId: null, dayOfWeek: 2, startTime: '08:00', endTime: '09:00' };
+
+      await service.tellOnce(tx as never, SCHOOL_ID, [{ ...after, taughtBefore: ['old', null] } as never], 'me');
+
+      expect(teachers).toHaveBeenCalledWith(tx, notifications, {
+        schoolId: SCHOOL_ID,
+        actorId: 'me',
+        changes: [{ lessonId: 'm1', teacherIds: ['old', null, 'new', null], subjectId: 'sub', dayOfWeek: 2, startTime: '08:00', endTime: '09:00' }],
+      });
+      teachers.mockRestore();
+    });
+
     it('leaves the LEAD teacher of a dropped lesson alone', async () => {
       // The row is about to be deleted; rewriting its teacher first would be
       // work on a lesson that no longer exists.
@@ -5854,6 +5904,7 @@ describe('MasterLessonsService', () => {
       expect(notifications.notifyUsers).toHaveBeenCalledWith(tx, {
         schoolId: SCHOOL_ID,
         userIds: recipients,
+        children: new Map(),
         type: 'SCHEDULE_CHANGED',
         meta: {
           subjectName: 'Mathematics',

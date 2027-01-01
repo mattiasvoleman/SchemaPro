@@ -49,7 +49,8 @@ jest.mock('../context/AuthContext', () => {
   const states: Record<string, unknown> = {};
   const value = (role: string) =>
     (states[role] ??= {
-      authState: { isAuthenticated: true, teacherId: 'u1', role, teaches: false },
+      // The pupil is of age: the schedule draws the way to their absence report, and the report draws its form.
+      authState: { isAuthenticated: true, teacherId: 'u1', role, teaches: false, ofAge: role === 'STUDENT' },
       isLoading: false,
       error: null,
       login: jest.fn(),
@@ -142,10 +143,28 @@ jest.mock('../services/leaveRequests', () => ({
         ...row, id: 'l2', status: 'GUARDIAN_DECLINED', shortNotice: true, contact: { name: 'Anna Lind', phone: '070-123 45 67', relation: 'Faster' },
         consent: { required: true, state: 'REFUSED', mine: 'NOT_ASKED', asked: null, given: null, waiting: null },
       },
+      // The signed-in person's own, still waiting: the button that takes it back.
+      { ...row, id: 'l3', status: 'PENDING', requestedById: 'u1' },
     ];
   }),
   fetchLeavePolicy: jest.fn(async () => ({ requireAllGuardians: true, minDaysAhead: 7, shortNotice: 'FLAG', contact: 'OPTIONAL' })),
   requestLeave: jest.fn(),
+}));
+// A pupil's own attendance: two läsår to choose between, a purge, and a month with a lesson away.
+jest.mock('../services/ownAttendance', () => ({
+  ...jest.requireActual('../services/ownAttendance'),
+  fetchOwnAttendanceYear: jest.fn(async () => ({
+    year: { id: 'y2', name: '2026/27', from: '2026-08-18', to: '2026-10-14' },
+    years: [{ id: 'y2', name: '2026/27' }, { id: 'y1', name: '2025/26' }],
+    purgedBefore: '2026-09-01', marked: 120, attended: 118,
+    months: [{
+      month: '2026-10', lessons: 60, unreported: 0, sums: { excusedMinutes: 45, unexcusedMinutes: 45, lateCount: 1 },
+      days: [{
+        date: '2026-10-14', sums: { excusedMinutes: 45, unexcusedMinutes: 45, lateCount: 1 },
+        lessons: [{ start: '08:10', end: '08:55', subject: 'Matematik', mark: 'ABSENT', cover: null }],
+      }],
+    }],
+  })),
 }));
 // A child's attendance (N1): a month with a sum and one without, and a lesson of each mark, so every part is drawn.
 jest.mock('../services/childAttendance', () => ({
@@ -321,6 +340,8 @@ import { ScheduleScreen } from './schedule/ScheduleScreen';
 import { NotificationsScreen } from './notifications/NotificationsScreen';
 import { SettingsScreen } from './settings/SettingsScreen';
 import { StudentScheduleScreen } from './student/StudentScheduleScreen';
+import { StudentAbsenceScreen } from './student/StudentAbsenceScreen';
+import { StudentAttendanceScreen } from './student/StudentAttendanceScreen';
 import { GuardianHomeScreen } from './guardian/GuardianHomeScreen';
 import { ChildScheduleScreen } from './guardian/ChildScheduleScreen';
 import { LeaveRequestsScreen } from './guardian/LeaveRequestsScreen';
@@ -446,6 +467,8 @@ const SCREENS: ReadonlyArray<[string, React.ComponentType, string, 'list' | 'col
   ['alarm, the administration’s', CrisisScreen, 'SCHOOL_ADMIN', 'column'],
   ['settings', SettingsScreen, 'TEACHER', 'column'],
   ['student schedule', StudentScheduleScreen, 'STUDENT', 'column'],
+  ['student absence', StudentAbsenceScreen, 'STUDENT', 'split'],
+  ['student attendance', StudentAttendanceScreen, 'STUDENT', 'column'],
   ['guardian home', GuardianHomeScreen, 'GUARDIAN', 'split'],
   ['child schedule', ChildScheduleScreen, 'GUARDIAN', 'column'],
   ['leave requests', LeaveRequestsScreen, 'GUARDIAN', 'split'],
@@ -500,8 +523,9 @@ describe('two columns only where they help', () => {
   it.each([
     ['guardian home', GuardianHomeScreen],
     ['leave requests', LeaveRequestsScreen],
-  ] as const)('puts the %s form beside its list when the window is expanded, above it below that', async (_name, Screen) => {
-    mockRole = 'GUARDIAN';
+    ['student absence', StudentAbsenceScreen],
+  ] as const)('puts the %s form beside its list when the window is expanded, above it below that', async (name, Screen) => {
+    mockRole = name === 'student absence' ? 'STUDENT' : 'GUARDIAN';
     const narrow = await renderAt(820, 1180, Screen);
     expect(splitRows(narrow)).toHaveLength(0);
     await act(async () => narrow.unmount());

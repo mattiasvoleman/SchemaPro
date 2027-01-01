@@ -62,6 +62,7 @@ const POSTS: Record<string, { basis: Basis; why: string; proof?: string }> = {
   'src/timplan/timplan-requirements.service.ts': { basis: 'WRITES', why: 'fills the year’s posts from the timplan' },
 
   'src/timplan/timplan-coverage.service.ts': { basis: 'NONE', why: 'minutes per class and subject against the timplan' },
+  'src/users/pupil-gaps.read.ts': { basis: 'NONE', why: 'which block and subject each teaching group has posts in' },
   'src/publication/publication-gates.reader.ts': { basis: 'NONE', why: 'lesson counts per week, blocks and buffers' },
   'src/board-fill/board-fill.service.ts': { basis: 'NONE', why: 'a count and newest change of the year’s posts, in the fill’s basis' },
   'src/board-fill/fill-release.service.ts': { basis: 'NONE', why: 'the posts’ weeks, for which lessons run them only together' },
@@ -74,6 +75,7 @@ const POSTS: Record<string, { basis: Basis; why: string; proof?: string }> = {
   'src/common/lunch-year-reads.ts': { basis: 'NONE', why: 'the förläggningar’s times and weeks' },
   'src/common/placement-locks.ts': { basis: 'NONE', why: 'counts the posts that have a förläggning, to know whether the rows are read at all' },
   'src/intake/intake.service.ts': { basis: 'NONE', why: 'counts of posts, and of those with no teacher now' },
+  'src/intake/prepared-year.ts': { basis: 'NONE', why: 'which classes the following year’s posts reach; no teacher is read' },
   'src/resources/academic-years.service.ts': { basis: 'NONE', why: 'posts a new year bound would strand, by their dates' },
   'src/resources/rooms.service.ts': { basis: 'NONE', why: 'the names on a room’s förläggningar' },
   'src/swaps/swap-snapshot.ts': { basis: 'NONE', why: 'the posts’ blocks and weeks; the lessons are moved as they are, with their own teachers' },

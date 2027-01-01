@@ -1,17 +1,24 @@
-import { Injectable } from '@nestjs/common';
+import { Injectable, NotFoundException } from '@nestjs/common';
 import { Prisma, type PrismaClient } from '@prisma/client';
+import { recordRead } from '../access-log/access-log';
 import type { AuthenticatedUser } from '../auth/interfaces/authenticated-user.interface';
 import { requireSchoolId } from '../common/utils/request-context';
 import { unstaffedRequirementsWhere } from '../staffing/unstaffed-requirements';
+import { todayInZone } from '../common/utils/time';
+import { plannedStartFrom, placementYearsOf, startsAfter } from '../users/placement';
+import { pupilsOutsideDivisions, pupilsWithoutHalf, readClassGaps } from '../users/pupil-gaps.read';
 import { PrismaService } from '../database/prisma.service';
-import { assess, type IntakeFacts, type IntakeView, type Named } from './intake';
+import { assess, sortGapPupils, type IntakeFacts, type IntakeGapPupils, type IntakeView, type Named, type PupilGapCode } from './intake';
+import { readPreparedYear } from './prepared-year';
 
 /**
  * Vad kom in (/admin/intake): the school's base data counted against what Generera and the steps after it ask for.
  *
- * READ ONLY, and COUNTS ONLY. Nothing here selects a person's name, an e-mail address, a percentage of a post or a
- * signature: a person is a row to count and a post is a row that exists. What is named is a class, a subject, an
- * årskurs. The read runs as the person asking, under row security, so the answer is what that person's role sees of the
+ * READ ONLY. The page's answer is counts: nothing in it selects a person's name, an e-mail address, a percentage of a
+ * post or a signature, and a person is a row to count and a post is a row that exists. What it names is a class, a
+ * subject, an årskurs. Who the pupils of the two gaps about pupils are (in no half, or in no group of a divided class)
+ * is answered by `pupils` alone, when somebody asks to see them, and only that read is written in the läslogg (PEOPLE
+ * and ROSTER). Both run as the person asking, under row security, so the answer is what that person's role sees of the
  * school: an administrator of any profile reads every table counted here (the tjänst's percentage is hidden from a
  * profile without HR-läs by the gateway, and never leaves here at all).
  *
@@ -21,11 +28,46 @@ import { assess, type IntakeFacts, type IntakeView, type Named } from './intake'
 export class IntakeService {
   constructor(private readonly prisma: PrismaService) {}
 
-  /** The school's active läsår, and its base data. */
-  async read(user: AuthenticatedUser): Promise<IntakeView> {
+  /** The school's base data for the active läsår, or for the one that follows it when that is asked for. */
+  async read(user: AuthenticatedUser, academicYearId?: string): Promise<IntakeView> {
     const schoolId = requireSchoolId(user);
-    return this.prisma.withRls(user, async (tx) => assess(await readFacts(tx, schoolId)));
+    return this.prisma.withRls(user, async (tx) => assess(await readFacts(tx, schoolId, user, academicYearId)));
   }
+
+  /** Every pupil of one of the two gaps about pupils, with their class, for the same läsår as `read` counts them. */
+  async pupils(user: AuthenticatedUser, gap: PupilGapCode, academicYearId?: string): Promise<IntakeGapPupils> {
+    requireSchoolId(user);
+    return this.prisma.withRls(user, async (tx) => {
+      const { chosen } = await readYears(tx, academicYearId);
+      if (chosen === null) return { pupils: [] };
+      const of = gap === 'PUPILS_WITHOUT_HALF' ? pupilsWithoutHalf : pupilsOutsideDivisions;
+      const listed = (await readClassGaps(tx, user, chosen.id)).flatMap((group) => of([group]).map((id) => ({ id, className: group.name })));
+      const ids = listed.map((pupil) => pupil.id);
+      const rows = ids.length === 0 ? [] : await tx.user.findMany({ where: { id: { in: ids } }, select: { id: true, firstName: true, lastName: true } });
+      const names = new Map(rows.map((row) => [row.id, `${row.firstName} ${row.lastName}`]));
+      // The pupils the answer names, and no other: who they are, and which groups they are not in.
+      await recordRead(tx, 'PEOPLE', ids, user.channel);
+      await recordRead(tx, 'ROSTER', ids, user.channel);
+      return { pupils: sortGapPupils(listed.map((pupil) => ({ ...pupil, name: names.get(pupil.id) ?? '' }))) };
+    });
+  }
+}
+
+/**
+ * The school's läsår, and the one the answer is for: the ACTIVE year unless the following one is asked for. Any other
+ * year that is asked for is not there (404).
+ */
+async function readYears(tx: PrismaClient, wanted?: string) {
+  const all = await tx.academicYear.findMany({
+    select: { id: true, name: true, isActive: true, gradeNumbering: true, startDate: true, predecessorId: true },
+    orderBy: { startDate: 'asc' },
+  });
+  const active = all.find((row) => row.isActive) ?? null;
+  const placement = placementYearsOf(all);
+  const next = all.find((row) => row.id === placement.nextId) ?? null;
+  const prepared = wanted !== undefined && wanted !== active?.id;
+  if (prepared && wanted !== next?.id) throw new NotFoundException('The requested record does not exist.');
+  return { all, active, next, placement, prepared, chosen: prepared ? next : active };
 }
 
 /** Who teaches: a teacher, or an administrator marked as one (Users.teaches). */
@@ -39,13 +81,22 @@ const named = (rows: readonly { name: string }[]): Named => ({ count: rows.lengt
  * Every fact `assess` needs, read in one transaction. Exported for the database probe, which reads the same facts from a
  * school it builds; nothing else calls it.
  */
-export async function readFacts(tx: PrismaClient, schoolId: string): Promise<IntakeFacts> {
-  // The ACTIVE year only: the pupils of a year that is rolled and not yet activated are still in the old classes, and what the
-  // school holds now is not what that year will hold (the roster-readers inventory classifies this file CURRENT, on purpose).
-  const year = await tx.academicYear.findFirst({ where: { isActive: true }, select: { id: true, name: true, isActive: true, gradeNumbering: true } });
+export async function readFacts(
+  tx: PrismaClient,
+  schoolId: string,
+  viewer: { role: AuthenticatedUser['role'] },
+  wanted?: string,
+): Promise<IntakeFacts> {
+  // This file counts what the school holds now (the roster-readers inventory classifies it CURRENT, on purpose); the
+  // following year's pupils and classes are prepared-year.ts's, which reads them as its activation would leave them.
+  const { all, active, next, placement, prepared, chosen } = await readYears(tx, wanted);
+  const year = chosen && { id: chosen.id, name: chosen.name, isActive: chosen.isActive, gradeNumbering: chosen.gradeNumbering };
+  // Next year's intake, placed already: in no count of this year's pupils.
+  const notYet = placement.laterIds.size === 0 ? {} : { AND: [{ OR: [{ studentGroupId: null }, { studentGroup: { academicYearId: { notIn: [...placement.laterIds] } } }] }] };
+  const choices = [active, next].flatMap((row) => (row ? [{ id: row.id, name: row.name, isActive: row.isActive }] : []));
 
   const [
-    years,
+    startingNext,
     subjects,
     rooms,
     roomTypes,
@@ -54,6 +105,7 @@ export async function readFacts(tx: PrismaClient, schoolId: string): Promise<Int
     teachers,
     students,
     studentsWithoutClass,
+    plannedChangesRefused,
     policy,
     lunch,
     lunchServings,
@@ -63,15 +115,17 @@ export async function readFacts(tx: PrismaClient, schoolId: string): Promise<Int
     publication,
     cover,
   ] = await Promise.all([
-    tx.academicYear.count(),
+    next ? tx.user.count({ where: { role: 'STUDENT', isActive: true, studentGroup: { academicYearId: next.id } } }) : Promise.resolve(0),
     tx.subject.count(),
     tx.room.count(),
     tx.roomType.count(),
     tx.rast.count(),
     tx.frameTime.findMany({ select: { minGradeLevel: true, maxGradeLevel: true } }),
     tx.user.count({ where: TEACHES }),
-    tx.user.count({ where: { role: 'STUDENT', isActive: true } }),
-    tx.user.count({ where: { role: 'STUDENT', isActive: true, studentGroupId: null } }),
+    // A pupil whose first day is planned ahead has not started, and one with a planned start is not without a class.
+    tx.user.count({ where: { role: 'STUDENT', isActive: true, ...notYet, NOT: { pupilChanges: { some: startsAfter(new Date()) } } } }),
+    tx.user.count({ where: { role: 'STUDENT', isActive: true, studentGroupId: null, pupilChanges: { none: plannedStartFrom(todayInZone('Europe/Stockholm')) } } }),
+    tx.pupilChange.count({ where: { doneAt: null, refusedAt: { not: null } } }),
     tx.staffingPolicy.findUnique({ where: { schoolId }, select: { unstaffedGeneration: true } }),
     // The switches and settings below are each a row of the school's with no row meaning off (their defaults are all off), and each is
     // read by every administrator: a läsare sees the same as a full administrator. Only the one flag of each is selected.
@@ -96,7 +150,11 @@ export async function readFacts(tx: PrismaClient, schoolId: string): Promise<Int
     );
 
   const school = {
-    years,
+    years: all.length,
+    choices,
+    startingNextYear: !prepared && next && startingNext > 0 ? { count: startingNext, yearName: next.name } : null,
+    classSizes: [] as IntakeFacts['classSizes'],
+    pupilsWithoutPlace: 0,
     subjects,
     rooms,
     roomTypes,
@@ -108,6 +166,7 @@ export async function readFacts(tx: PrismaClient, schoolId: string): Promise<Int
     teachers,
     students,
     studentsWithoutClass,
+    plannedChangesRefused,
     unstaffedMode: (policy?.unstaffedGeneration === 'REFUSE' ? 'REFUSE' : 'ALLOW') as IntakeFacts['unstaffedMode'],
     switches: { absenceWatch: watch?.enabled === true, ack: ack?.enabled === true, viewer: viewerOn, sickReport: cover?.teacherSelfReport === true },
   };
@@ -127,6 +186,8 @@ export async function readFacts(tx: PrismaClient, schoolId: string): Promise<Int
       classesWithoutPost: empty,
       teachingGroups: 0,
       teachingGroupsWithoutMembers: empty,
+      pupilsWithoutHalf: 0,
+      pupilsOutsideParallelGroups: 0,
       timplanGrades: [],
       requirements: 0,
       unstaffedRequirements: 0,
@@ -183,17 +244,23 @@ export async function readFacts(tx: PrismaClient, schoolId: string): Promise<Int
     ]);
 
   const noGrade = classes.filter((row) => row.gradeLevel === null);
+  const classGaps = await readClassGaps(tx, viewer, academicYearId);
+  const coming = prepared ? await readPreparedYear(tx, viewer, academicYearId) : null;
+
   return {
     ...school,
+    ...(coming ? { students: coming.pupils, classSizes: coming.classSizes, pupilsWithoutPlace: coming.withoutPlace } : {}),
     year,
     subjectsWithoutPost: named(subjectsWithoutPost),
     subjectsNeedingMissingRoomType: named(needingMissingRoomType),
     classes: classes.length,
     classGrades: classes.map((row) => row.gradeLevel),
     classesWithoutGrade: named(noGrade),
-    classesWithoutPost: withoutPost,
+    classesWithoutPost: coming ? coming.classesWithoutPost : withoutPost,
     teachingGroups,
     teachingGroupsWithoutMembers: named(spanlessGroups),
+    pupilsWithoutHalf: pupilsWithoutHalf(classGaps).length,
+    pupilsOutsideParallelGroups: pupilsOutsideDivisions(classGaps).length,
     timplanGrades: timplans.map((row) => ({ gradeLevel: row.gradeLevel, decided: row.localTimplan.status === 'DECIDED' })),
     requirements,
     unstaffedRequirements: unstaffed,

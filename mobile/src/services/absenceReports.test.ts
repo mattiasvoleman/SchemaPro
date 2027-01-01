@@ -1,6 +1,7 @@
 import { getAccessToken, getSupabase } from './supabase';
+import { ANSWER_WITHIN_MS } from './answerLimit';
 import { ApiError } from './api';
-import { fetchAbsenceReports, mayWithdraw, removeAbsenceReport, reportAbsence, reportErrorKey } from './absenceReports';
+import { fetchAbsenceReports, mayWithdraw, removeAbsenceReport, removeErrorKey, reportAbsence, reportErrorKey } from './absenceReports';
 import type { AbsenceReportRow } from '../types';
 
 jest.mock('./supabase', () => ({ getAccessToken: jest.fn(), getSupabase: jest.fn() }));
@@ -48,7 +49,7 @@ beforeEach(() => {
 });
 
 describe('fetchAbsenceReports', () => {
-  it('asks the gateway, and shows the first 30 in the gateway’s order', async () => {
+  it('asks the gateway, and answers every report in the gateway’s order', async () => {
     // Newest day first, two reports on one day newest first: the order a
     // re-sort by date alone would be free to swap.
     const rows = [
@@ -62,11 +63,10 @@ describe('fetchAbsenceReports', () => {
     const shown = await fetchAbsenceReports();
     expect(fetchMock).toHaveBeenCalledWith(BASE, {
       method: 'GET',
-      headers: { 'X-SchemaPro-Client': 'app', Authorization: 'Bearer jwt-guardian' },
+      // Not kept by the phone's HTTP cache: a report can say that a child is ill.
+      headers: { 'X-SchemaPro-Client': 'app', 'Cache-Control': 'no-store', Authorization: 'Bearer jwt-guardian' },
     });
-    expect(shown).toHaveLength(30);
-    expect(shown.map((row) => row.id)).toEqual(rows.slice(0, 30).map((row) => row.id));
-    expect(shown[0]).toEqual(rows[0]);
+    expect(shown).toEqual(rows);
     expect(getSupabase).not.toHaveBeenCalled();
   });
 
@@ -139,6 +139,7 @@ describe('reportErrorKey', () => {
     const refused = (code?: string) => reportErrorKey(new ApiError(400, 'refused', code));
     expect(refused('ABSENCE_REPORT_PAST')).toBe('guardian.passedDay');
     expect(refused('ABSENCE_REPORT_TOO_LONG')).toBe('guardian.tooLong');
+    expect(refused('FAMILY_PUPIL_NOT_OF_AGE')).toBe('studentAbsence.notOfAge');
     expect(refused('ABSENCE_REPORT_NO_SCHOOL_DAY')).toBe('guardian.noSchoolDay');
     expect(refused('ABSENCE_ALREADY_REPORTED')).toBe('guardian.alreadyAll');
     expect(refused('REQUEST_NOT_VALID')).toBe('guardian.reportFailed');
@@ -154,7 +155,21 @@ describe('removeAbsenceReport', () => {
     expect(fetchMock).toHaveBeenCalledWith(`${BASE}/${REPORT}`, {
       method: 'DELETE',
       headers: { 'X-SchemaPro-Client': 'app', Authorization: 'Bearer jwt-guardian' },
+      signal: expect.anything(),
     });
+  });
+
+  it('gives up on an answer that never comes, and the reader is told that nobody knows', async () => {
+    jest.useFakeTimers();
+    try {
+      fetchMock.mockReturnValue(new Promise(() => undefined));
+      const gone = removeAbsenceReport(REPORT).catch((error: unknown) => error);
+      await jest.advanceTimersByTimeAsync(ANSWER_WITHIN_MS);
+      expect(removeErrorKey(await gone)).toBe('guardian.removeUnknown');
+      expect(fetchMock.mock.calls[0]![1].signal.aborted).toBe(true);
+    } finally {
+      jest.useRealTimers();
+    }
   });
 
   it('keeps an id inside its own path segment', async () => {
@@ -170,6 +185,18 @@ describe('removeAbsenceReport', () => {
       status: 400,
       message: 'Past absence reports cannot be removed.',
     });
+  });
+
+  it.each([
+    [404, { code: 'ABSENCE_REPORT_NOT_FOUND' }, 'guardian.removeGone'],
+    [400, { code: 'REQUEST_NOT_VALID', params: { reason: 'PAST_ABSENCE_REPORTS_CANNOT_BE' } }, 'guardian.removePast'],
+    [400, { code: 'REQUEST_NOT_VALID', params: { reason: 'OTHER' } }, 'guardian.removeFailed'],
+    [403, { code: 'ABSENCE_ONLY_REPORTER' }, 'guardian.removeFailed'],
+    [429, {}, 'guardian.removeFailed'],
+    [500, {}, 'guardian.removeUnknown'],
+  ] as const)('says what a %i %o means for the reader', async (status, problem, says) => {
+    fetchMock.mockResolvedValue(answer(status, { message: 'refused', ...problem }));
+    expect(removeErrorKey(await removeAbsenceReport(REPORT).catch((error: unknown) => error))).toBe(says);
   });
 });
 

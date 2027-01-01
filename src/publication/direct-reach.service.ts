@@ -5,6 +5,7 @@ import { PrismaService } from '../database/prisma.service';
 import { requireSchoolId } from '../common/utils/request-context';
 import { mustAsk, readDirectReachFacts } from './direct-reach';
 import { publishModeOf, type PublishMode } from './publish-mode';
+import { startedBy } from '../users/placement';
 
 /**
  * Frågan före en ändring i Direkt som når familjer, som sidan läser den (direct-reach.ts har reglerna).
@@ -75,16 +76,22 @@ export class DirectReachService {
    * Counted, never listed. Pupils who are active, and the guardians linked to an active pupil who are active themselves: what the notice
    * (notifications.recipientsForLessons) can reach at most. A change reaches the pupils of the lessons it moves and their guardians. A person the school added without an address
    * has no login and is sent no mail (schema.prisma, Users.email), so the notice reaches nobody there and the person is not counted (g502 L-6); a guardian is reached through the
-   * pupil's lesson, so a pupil without an address does not take the guardian out.
+   * pupil's lesson, so a pupil without an address does not take the guardian out. A pupil who is placed in next year's class, or whose first day is planned ahead,
+   * and has not started (users/placement.ts) has no lesson to be told about, and is counted neither here nor as a guardian's child.
    */
   private async audience(tx: PrismaClient): Promise<{ pupils: number; guardians: number }> {
-    const pupils = await tx.user.count({ where: { role: 'STUDENT', isActive: true, email: { not: null } } });
+    const pupils = await tx.user.count({ where: { role: 'STUDENT', isActive: true, email: { not: null }, ...startedBy(new Date()) } });
     const rows = await tx.$queryRaw<Array<{ n: number }>>(Prisma.sql`
       SELECT count(DISTINCT gs."guardianId")::int AS "n"
         FROM "GuardianStudents" gs
         JOIN "Users" s ON s."id" = gs."studentId" AND s."schoolId" = gs."schoolId"
         JOIN "Users" g ON g."id" = gs."guardianId" AND g."schoolId" = gs."schoolId"
        WHERE s."role" = 'STUDENT' AND s."isActive" AND g."isActive" AND g."email" IS NOT NULL
+         AND NOT EXISTS (SELECT 1 FROM "PupilChanges" p WHERE p."studentId" = s."id" AND p."kind" = 'START' AND p."doneAt" IS NULL AND p."date" > CURRENT_DATE)
+         AND NOT EXISTS (
+           SELECT 1 FROM "StudentGroups" c JOIN "AcademicYears" y ON y."id" = c."academicYearId"
+            WHERE c."id" = s."studentGroupId" AND NOT y."isActive" AND y."startDate" > CURRENT_DATE
+         )
     `);
     return { pupils, guardians: rows?.[0]?.n ?? 0 };
   }
