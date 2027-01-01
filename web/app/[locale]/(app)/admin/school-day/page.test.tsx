@@ -101,6 +101,7 @@ beforeEach(() => {
       if (state.gridError) throw state.gridError;
       return state.grid(...rangeOf(path));
     }
+    if (path === "/api/v1/school-contact") return { absencePhone: null, phone: null, email: null };
     throw new Error(`unexpected read ${path}`);
   });
   api.put.mockImplementation(async (_path: string, body: SchoolDaySettings) => body);

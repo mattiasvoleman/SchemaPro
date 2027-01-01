@@ -9863,6 +9863,14 @@
     "CHECKLISTS": "Instruction proofs and consents for pupils who left before {date} have been purged under the school's decision.",
     "EXTERNAL_BOOKINGS": "External bookings that ended before {date} have been purged under the school's decision."
   },
+  "pupilAbsence": {
+    "deleteNamed": "Delete the report, {date}",
+    "deleteTitle": "Delete the report, {date}?",
+    "deleteBody": "The school and your teachers no longer see the report. If you are away that day after all, report it again.",
+    "loadFailed": "The absence report could not be loaded",
+    "leaveLoadFailed": "The leave request could not be loaded",
+    "loadFailedHint": "Reload the page in a moment."
+  },
   "pupilLeave": {
     "body": "The head teacher decides, or your mentor when the head has delegated shorter leave. You are of age and apply yourself: your guardians are not asked and do not see your leave.",
     "notOfAge": "The school does not have you as of age. Ask the school."
@@ -11860,6 +11868,28 @@
       "noAlarm": "No alarm is going",
       "noAlarmBody": "When the school starts an alarm your groups are shown here, and you get a notice.",
       "managementView": "Management view"
+    }
+  },
+  "schoolContact": {
+    "title": "The school's telephone and email",
+    "description": "Pupils and guardians see the details at the bottom of their pages. Enter the school's own details, not a person's. An empty field is not shown.",
+    "absencePhone": "Telephone for reporting absence",
+    "absencePhoneHint": "Leave it empty if you do not take absence reports by telephone.",
+    "phone": "The office's telephone",
+    "email": "The school's email",
+    "wrongPhone": "Enter a telephone number, for example 08-123 45 67.",
+    "wrongEmail": "Enter an email address, for example name@skola.se.",
+    "save": "Save the contact details",
+    "saved": "The contact details are saved.",
+    "readOnly": "You can read the details but not change them.",
+    "loadFailed": "The contact details could not be loaded.",
+    "loadFailedHint": "Reload the page and try again.",
+    "line": {
+      "title": "Contact the school",
+      "absence": "Report absence by telephone:",
+      "office": "The office:",
+      "phone": "The school's telephone, also to report absence:",
+      "email": "The school's email:"
     }
   },
   "schoolDay": {
@@ -14466,7 +14496,47 @@
     "noUndoNothing": "The run wrote nothing, so there is nothing to undo.",
     "noUndoNoVersion": "The version Before the first timetable has been removed, so the run cannot be undone.",
     "noUndoNoVersionContinue": "The version Before the first timetable has been removed, so the run can neither be undone nor continued. A new run saves a new version.",
-    "noUndoOther": "This run cannot be undone."
+    "noUndoOther": "This run cannot be undone.",
+    "before": {
+      "reading": "Checking what has been entered…",
+      "title": "Before you start",
+      "gaps": {
+        "NO_REQUIREMENTS": "The school year has no curriculum entries, so there is nothing to place.",
+        "NO_ROOMS": "No rooms have been added, so the lessons are placed without a room.",
+        "ROOM_TYPE_WITHOUT_ROOM": "{count, plural, one {# subject needs} other {# subjects need}} a room type that no room has. Those lessons are placed without a room.",
+        "NO_FRAME_TIMES": "No frame times have been added. Lessons can then be placed Monday to Friday between 07.00 and 18.00.",
+        "FRAME_TIMES_MISSING": "{count, plural, one {One year group with classes has no frame time. It is} other {# year groups with classes have no frame time. They are}} placed within the hours the school's other frame times span.",
+        "LUNCH_OFF": "Lunch is off, so no time is kept free for the classes' lunch.",
+        "CLASSES_WITHOUT_POSTS": "{count, plural, one {# class is reached by no curriculum entry and gets} other {# classes are reached by no curriculum entry and get}} no lessons.",
+        "CLASSES_WITHOUT_GRADE": "{count, plural, one {# class has no year group, so no year group's breaks apply to it. It is} other {# classes have no year group, so no year group's breaks apply to them. They are}} placed within the hours the school's frame times span (with no frame times, 07.00–18.00).",
+        "TEACHING_GROUPS_WITHOUT_MEMBERS": "{count, plural, one {# teaching group has no year group, so no year group's breaks apply to its lessons. They are} other {# teaching groups have no year group, so no year group's breaks apply to their lessons. They are}} placed within the hours the school's frame times span (with no frame times, 07.00–18.00)."
+      },
+      "shared": "{count, plural, one {# lesson is not placed: a part of a shared entry has no teacher.} other {# lessons are not placed: parts of shared entries have no teacher.}}",
+      "block": "{count, plural, one {# lesson in a parallel block is} other {# lessons in parallel blocks are}} not placed by the run.",
+      "untaught": "{count, plural, one {# lesson is placed without a teacher, and no teacher clash is checked for it.} other {# lessons are placed without a teacher, and no teacher clashes are checked for them.}}",
+      "untaughtRefuse": "The school's choice Generation without teachers: Refuse applies to the Generate schedule button, not to this run.",
+      "lowersSummary": "{count, plural, one {# thing can make the result worse} other {# things can make the result worse}}",
+      "otherYear": "This is not the active school year. Only the lessons, the rooms and lunch are checked here.",
+      "failed": "Not everything could be checked just now.",
+      "failedStart": "You can start anyway.",
+      "intake": "Everything that is missing is listed in What came in"
+    },
+    "next": {
+      "openBrick": "Open the brick",
+      "openBrickFor": "Open the brick for {subject} in {group}",
+      "prepare": "Prepare a new run with the box ticked",
+      "pressContinue": "Press Continue below to try again.",
+      "pressNew": "Press New run below to try again.",
+      "hint": {
+        "NO_FREE_START": "The brick shows possible times. If there are none, type a time and press Place: Make room is offered if something can be moved. Also check the frame times, the closed times and the teaching posts.",
+        "NO_ROOM": "In the brick you can choose No room.",
+        "BLOCK": "Placing the block lays all of it, and so does the Generate schedule button."
+      },
+      "gone": "{subject} in {group} is already placed. There is no brick left to open.",
+      "ofABlock": "{subject} in {group} is in a parallel block and is placed under Place in the week.",
+      "noTeacher": "A part of {subject} in {group} has no teacher. Give the entry one, and the brick gets a form.",
+      "readFailed": "The bricks could not be read. Try again."
+    }
   },
   "teacherHandover": {
     "title": "Hand over a position",

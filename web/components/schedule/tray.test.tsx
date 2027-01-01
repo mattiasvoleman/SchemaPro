@@ -766,3 +766,48 @@ describe("in Direkt, where the school is asked before a change that reaches fami
     expect(await screen.findByRole("alert")).toBeInTheDocument();
   });
 });
+
+describe("a brick asked for from outside (Lägg ett första schema's Öppna brickan)", () => {
+  const focused = (seq: number, over: Partial<{ key: string; groupId: string }> = {}) => ({ key: "p1:t1:60:2", groupId: "g1", ...over, seq });
+  const lay = () => screen.getAllByRole("button", { name: /^Lägg Matematik 7A, Anna Ek, 60 min/ });
+
+  it("shows the brick's class, opens its form and puts the focus on its button", async () => {
+    gateway();
+    panel({ focus: focused(1) });
+    await waitFor(() => expect(lay()[1]).toHaveAttribute("aria-expanded", "true"));
+    expect(lay()[1]).toHaveFocus();
+    expect(lay()[0]).toHaveAttribute("aria-expanded", "false");
+    // The other class's bricks are gone: the panel shows the one class.
+    expect(screen.getByRole("list", { name: "3 brickor" }).textContent).not.toContain("7B");
+  });
+
+  it("opens it once for each asking: closed by hand it stays closed until it is asked for again", async () => {
+    gateway();
+    const props = { yearId: "y1", revision: 1, groupById: groups, subjectById: subjects, teacherById: teachers, writable: true, onSwapped: vi.fn(), onClose: vi.fn() };
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const ui = (focus: ReturnType<typeof focused>) => (
+      <QueryClientProvider client={client}>
+        <NextIntlClientProvider locale="sv" messages={sv as never}>
+          <TrayPanel {...props} focus={focus} />
+        </NextIntlClientProvider>
+      </QueryClientProvider>
+    );
+    const first = focused(1);
+    const view = render(ui(first));
+    await waitFor(() => expect(lay()[1]).toHaveAttribute("aria-expanded", "true"));
+    fireEvent.click(lay()[1]!);
+    expect(lay()[1]).toHaveAttribute("aria-expanded", "false");
+    view.rerender(ui({ ...first }));
+    expect(lay()[1]).toHaveAttribute("aria-expanded", "false");
+    view.rerender(ui(focused(2)));
+    await waitFor(() => expect(lay()[1]).toHaveAttribute("aria-expanded", "true"));
+  });
+
+  it("opens no form for a brick that is no longer there, and shows every class", async () => {
+    gateway();
+    panel({ focus: focused(1, { key: "gone" }) });
+    const list = await screen.findByRole("list", { name: "5 brickor" });
+    expect(list.textContent).toContain("7B");
+    expect(screen.queryByRole("button", { expanded: true })).toBeNull();
+  });
+});
