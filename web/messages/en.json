@@ -9306,6 +9306,7 @@
     "absent": "Absent: {name}",
     "ok": "Fine.",
     "follows": "Goes with the row for {name}: it is the same lesson.",
+    "followsRefused": "Goes with {name}’s row, which cannot be done.",
     "dropped": "{count, plural, one {One row has a warning now and is no longer ticked.} other {# rows have a warning now and are no longer ticked.}}",
     "warning": "Warning:",
     "cannot": "Not possible:",

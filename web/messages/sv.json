@@ -9306,6 +9306,7 @@
     "absent": "Frånvarande: {name}",
     "ok": "Går.",
     "follows": "Följer med raden för {name}: det är samma lektion.",
+    "followsRefused": "Följer med raden för {name}, som inte går.",
     "dropped": "{count, plural, one {En rad har fått en varning och är inte längre ibockad.} other {# rader har fått en varning och är inte längre ibockade.}}",
     "warning": "Varning:",
     "cannot": "Går inte:",

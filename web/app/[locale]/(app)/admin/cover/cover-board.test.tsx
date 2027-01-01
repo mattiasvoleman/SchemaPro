@@ -1083,6 +1083,20 @@ describe("Vikarie till markerade", () => {
     expect(await within(dialog).findByText("2 av 2 lektioner är ibockade.")).toBeInTheDocument();
   });
 
+  it("keeps an earlier press when another box is pressed while the first is counted", async () => {
+    const { user, boxes, dialog } = await forBo((body) => (body.items.every((item) => item.take === undefined) ? judged(body) : new Promise(() => {})));
+    await within(dialog).findByText("1 av 2 lektioner är ibockade.");
+    // The first out and the second in, neither counted yet.
+    await user.click(boxes()[0]!);
+    await user.click(boxes()[1]!);
+    expect(boxes()[0]).not.toBeChecked();
+    expect(boxes()[1]).toBeChecked();
+    expect(post).toHaveBeenLastCalledWith("/api/v1/cover/bulk/substitute/preview", {
+      substituteId: "t-bo",
+      items: [{ ...ITEMS[0], take: false }, { ...ITEMS[1], take: true, approved: ["COVER_BREAKS_LUNCH"] }],
+    });
+  });
+
   it("keeps the rows and the ticks when a count is refused, says why, and asks again", async () => {
     let refuse = true;
     const { user, boxes, dialog } = await forBo((body) => {
@@ -1128,7 +1142,8 @@ describe("Vikarie till markerade", () => {
     expect(boxes()[0]).toBeDisabled();
   });
 
-  it("shuts the row that goes with another of the same lesson, and says whose", async () => {
+  /** Two absences on the one lesson: Anna's and Eva's. */
+  const twoOnOneLesson = () => {
     const both = [pair({ lessonId: "l-ma" }), pair({ lessonId: "l-ma", absenceId: "a-eva", absentTeacherId: "t-eva" })];
     get.mockImplementation(async (path: string) => {
       if (path.startsWith("/api/v1/cover/board")) return { ...BOARD, items: both };
@@ -1137,16 +1152,10 @@ describe("Vikarie till markerade", () => {
       if (path === "/api/v1/retention/purged-before") return [];
       throw new Error(`unexpected GET ${path}`);
     });
-    post.mockImplementation(async (_path: string, body: { substituteId?: string }) =>
-      body.substituteId
-        ? {
-            basis: "d".repeat(64),
-            candidates: null,
-            outOfReach: 0,
-            rows: [row("l-ma", { absenceId: "a-eva" }), row("l-ma", { take: false, verdict: "FOLLOWS", follows: "a-eva" })],
-          }
-        : ranking(),
-    );
+  };
+
+  /** Ticks both and picks Bo. */
+  async function bothForBo() {
     const user = userEvent.setup();
     renderBoard();
     await screen.findAllByRole("cell", { name: "Matematik" });
@@ -1154,11 +1163,65 @@ describe("Vikarie till markerade", () => {
     await user.click(screen.getByRole("button", { name: "Vikarie … (2)" }));
     const dialog = await screen.findByRole("dialog");
     await user.click(await within(dialog).findByRole("button", { name: /Bo Ek/ }));
-    const [leader, follower] = await within(dialog).findAllByRole("checkbox");
+    await within(dialog).findAllByRole("checkbox");
+    return { user, dialog };
+  }
+
+  it("shuts the row that goes with another of the same lesson, and says whose", async () => {
+    twoOnOneLesson();
+    post.mockImplementation(async (_path: string, body: { substituteId?: string; items?: { absenceId: string; take?: boolean }[] }) =>
+      body.substituteId
+        ? {
+            basis: "d".repeat(64),
+            candidates: null,
+            outOfReach: 0,
+            rows: [
+              row("l-ma", { absenceId: "a-eva", take: body.items!.find((item) => item.absenceId === "a-eva")?.take !== false }),
+              row("l-ma", { take: false, verdict: "FOLLOWS", follows: "a-eva" }),
+            ],
+          }
+        : ranking(),
+    );
+    const { user, dialog } = await bothForBo();
+    const [leader, follower] = within(dialog).getAllByRole("checkbox");
     expect(leader).toBeChecked();
     expect(follower).toBeDisabled();
-    expect(follower).not.toBeChecked();
+    expect(follower).toBeChecked();
     expect(follower).toHaveAccessibleDescription("Följer med raden för Eva Lund: det är samma lektion.");
+    // Counted with its leader, as the list counts it.
+    expect(within(dialog).getByText("2 av 2 lektioner är ibockade.")).toBeInTheDocument();
+    await user.click(leader!);
+    expect(await within(dialog).findByText("0 av 2 lektioner är ibockade.")).toBeInTheDocument();
+    expect(within(dialog).getByRole("button", { name: "Tillsätt på 0 lektioner" })).toBeDisabled();
+    expect(within(dialog).getAllByRole("checkbox")[1]).not.toBeChecked();
+    await user.click(within(dialog).getAllByRole("checkbox")[0]!);
+    await within(dialog).findByText("2 av 2 lektioner är ibockade.");
+    // The gateway writes the leader's row alone and says one; both are covered.
+    post.mockImplementationOnce(async () => ({ applied: 1 }));
+    await user.click(within(dialog).getByRole("button", { name: "Tillsätt på 2 lektioner" }));
+    await waitFor(() => expect(toast.success).toHaveBeenCalledWith("Bo Ek är tillsatt på 2 lektioner."));
+  });
+
+  it("says that a follower's leader cannot be done", async () => {
+    twoOnOneLesson();
+    post.mockImplementation(async (_path: string, body: { substituteId?: string }) =>
+      body.substituteId
+        ? {
+            basis: "d".repeat(64),
+            candidates: null,
+            outOfReach: 0,
+            rows: [
+              row("l-ma", { absenceId: "a-eva", take: false, verdict: "REFUSED", refusal: { code: "SUBSTITUTE_ON_LESSON" } }),
+              row("l-ma", { take: false, verdict: "FOLLOWS", follows: "a-eva" }),
+            ],
+          }
+        : ranking(),
+    );
+    const { dialog } = await bothForBo();
+    const [, follower] = within(dialog).getAllByRole("checkbox");
+    expect(follower).not.toBeChecked();
+    expect(follower).toHaveAccessibleDescription("Följer med raden för Eva Lund, som inte går.");
+    expect(within(dialog).getByText("0 av 2 lektioner är ibockade.")).toBeInTheDocument();
   });
 
   it("says what a decided row has today and leaves it unticked and shut, and an open question on a row that can be ticked", async () => {

@@ -135,10 +135,20 @@ export function BulkSubstituteDialog({ rows, date, nameOf, describe, lookup, onO
     setKept({ substituteId: chosen, answer: judged.data });
   }
   const shown = (judged.data ?? (kept?.substituteId === chosen ? kept?.answer : undefined))?.rows ?? null;
-  const taken = (shown ?? []).filter((row) => row.take);
   const counting = judged.isFetching;
   // The rows on screen are the answer to what was asked last, and not an earlier one held while it is counted or after it was refused.
   const answered = !judged.isPlaceholderData && !judged.isError;
+  /** The row of the same lesson a follower goes with. */
+  const leaderOf = (row: SubstituteRow) => (row.follows === null ? undefined : (shown ?? []).find((other) => other.lessonId === row.lessonId && other.absenceId === row.follows));
+  // A box as it stands: a follower's is its leader's; else the answer's, or the press while that is counted or refused. The count and the button say the same.
+  const boxed = (row: SubstituteRow): boolean => {
+    const leader = leaderOf(row);
+    if (leader) return boxed(leader);
+    return answered ? row.take : (ticks?.[pairKey(row)] ?? row.take);
+  };
+  const taken = (shown ?? []).filter(boxed);
+  // The gateway counts the rows it wrote; a follower is covered by its leader's and is counted here, as the button counted it.
+  const followers = taken.filter((row) => row.follows !== null).length;
   const dropped = answered && !counting ? (shown ?? []).filter((row) => !row.take && row.warnings.length > 0 && ticks?.[pairKey(row)] === true).length : 0;
 
   const toggle = (key: string, on: boolean) => {
@@ -171,8 +181,8 @@ export function BulkSubstituteDialog({ rows, date, nameOf, describe, lookup, onO
       });
       toast.success(
         result.alreadyApplied
-          ? t("alreadyApplied", { count: result.alreadyApplied })
-          : t("applied", { count: result.applied, name: nameOf(chosen) }),
+          ? t("alreadyApplied", { count: result.alreadyApplied + followers })
+          : t("applied", { count: result.applied + followers, name: nameOf(chosen) }),
       );
       onDone();
       onOpenChange(false);
@@ -273,7 +283,7 @@ export function BulkSubstituteDialog({ rows, date, nameOf, describe, lookup, onO
                 aria-label={t("take", { lesson, absent: nameOf(item.absentTeacherId) })}
                 aria-describedby={hint}
                 // The box follows the press at once; the answer to the press decides when it comes.
-                checked={answered ? row.take : (ticks?.[key] ?? row.take)}
+                checked={boxed(row)}
                 disabled={blocked || apply.isPending}
                 onChange={(event) => toggle(key, event.target.checked)}
               />
@@ -287,7 +297,11 @@ export function BulkSubstituteDialog({ rows, date, nameOf, describe, lookup, onO
                     </p>
                   ))}
                   {/* An icon and a word, never a colour alone; the words stay in the foreground (Notice's rule). */}
-                  {leader ? <p className="text-muted-foreground">{t("follows", { name: nameOf(leader.absentTeacherId) })}</p> : null}
+                  {leader ? (
+                    <p className="text-muted-foreground">
+                      {t(leaderOf(row)?.verdict === "REFUSED" ? "followsRefused" : "follows", { name: nameOf(leader.absentTeacherId) })}
+                    </p>
+                  ) : null}
                   {row.warnings.map((warning, index) => (
                     <p key={`${warning.code}-${index}`} className="flex items-start gap-1.5">
                       <TriangleAlert aria-hidden className="mt-0.5 size-3.5 shrink-0 text-warning-strong" />
