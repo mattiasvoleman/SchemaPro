@@ -9645,11 +9645,12 @@
     för hand. En lektion som ligger <strong>på parkeringen</strong> (brickan säger
     <em>På parkeringen</em>) har kvar sina publicerade lektioner i kalendern, så
     när den läggs tillbaka flyttas de, som vid en flytt för hand: eleverna i
-    lektionen och deras vårdnadshavare får en notis om att schemat har ändrats, och
-    lärarna ser ändringen i sin kalender. En lektion som förslaget flyttar för att
+    lektionen, deras vårdnadshavare och lektionens lärare får en notis om att
+    schemat har ändrats. En lektion som förslaget flyttar för att
     få plats åt en bricka flyttas som vid en flytt för hand: dess publicerade
-    lektioner följer med, och eleverna i lektionen och deras vårdnadshavare får en
-    notis om att schemat har ändrats. I utkastläge (5.7) går inget av det till
+    lektioner följer med, och eleverna i lektionen, deras
+    vårdnadshavare och lektionens lärare får en notis om att schemat har
+    ändrats. I utkastläge (5.7) går inget av det till
     familjerna förrän du publicerar.
   </p>
   <p>
@@ -10287,8 +10288,8 @@
       följde med, och <span class="ui">Ångra</span> flyttar tillbaka dem.
     </p>
     <p>
-      Eleverna i de lektioner som följer med och deras vårdnadshavare får en
-      notis om att schemat har ändrats, som när du byter sal på en lektion för
+      Eleverna i de lektioner som följer med, deras vårdnadshavare och lektionernas
+      lärare får en notis om att schemat har ändrats, som när du byter sal på en lektion för
       hand: en notis var, hur många av deras lektioner som än byter sal. Även
       <span class="ui">Ångra</span> skickar en.
     </p>
@@ -10371,7 +10372,8 @@
     många publicerade lektioner som flyttades och togs bort. De elever och
     vårdnadshavare vars lektioner flyttades eller togs bort får ett besked om
     att veckoschemat har ändrats, ett för varje person, med den tidigaste
-    lektionen i veckan som berördes. Tar
+    lektionen i veckan som berördes. Lektionernas lärare, före och efter
+    återställningen, får samma besked, men inte den som återställer. Tar
     återställningen bort lektioner som någon har arbetat med (en vikarie, en
     ändrad sal, en anteckning, en lektionslogg, en tid eller en elev som
     flyttats för dagen eller ett beslut om en frånvaro) frågar Rastra om det, <em>varje gång</em>
@@ -10623,8 +10625,8 @@
     period som ännu gäller, och en ändring i Schema flyttar eller tar bort
     publicerade lektioner, öppnas frågan <em>Ändringen når familjerna direkt</em>
     innan något händer. Den säger vilken period som är publicerad, att eleverna
-    i lektionen och deras vårdnadshavare får en notis om att schemat har
-    ändrats, och hur många elever och vårdnadshavare skolan har som kan få en
+    i lektionen, deras vårdnadshavare och lektionens lärare får en notis om att
+    schemat har ändrats, och hur många elever och vårdnadshavare skolan har som kan få en
     notis. Du väljer <em>Fortsätt i Direkt</em>, <em>Använd utkast</em> (skolan
     byter till utkastläge, och ändringen görs som ett utkast) eller
     <em>Avbryt</em>, och då har ingenting ändrats. Frågan ställs en gång och
@@ -10641,8 +10643,8 @@
     för dem de ersätter, och de nya syns först när du publicerar igen (med
     <span class="ui">Håll resten</span> ersätts bara de lektioner som inte längre
     stämmer med sin post), och för dem skickas ingen notis. Salsoptimeringen
-    ger lektionerna en annan sal, och eleverna i dem och deras vårdnadshavare
-    får en notis om att schemat har ändrats (5.4). Vid
+    ger lektionerna en annan sal, och eleverna i dem, deras vårdnadshavare och
+    lektionernas lärare får en notis om att schemat har ändrats (5.4). Vid
     <span class="ui">Skriv in det</span> erbjuds inte utkast, eftersom svaret
     bara går att skriva in i det läge det räknades i.
   </p>
@@ -12371,9 +12373,21 @@
     <tbody>
       <tr><td class="k">Vårdnadshavare</td><td>Inställd lektion, sammanfattning av avbokning, lektion som blir av igen, vikarie, självstudier, bytt sal, ändrat schema, beslut om ledighet, sammanställning av frånvaro (6.12), daglig sammanfattning av Kommande</td><td>Oanmäld frånvaro</td></tr>
       <tr><td class="k">Elev</td><td>Inställd lektion, sammanfattning av avbokning, lektion som blir av igen, vikarie, självstudier, bytt sal, ändrat schema, beslut om ledighet, daglig sammanfattning av Kommande</td><td>—</td></tr>
-      <tr><td class="k">Lärare och administratör</td><td>Inställd lektion, sammanfattning av avbokning, lektion som blir av igen, vikarier på mina lektioner, självstudier, bytt sal, beslut om lokalbokning, sammanställning av frånvaro (6.12), för administratör mejlet om att en lärare har anmält frånvaro (6.2), och för lärare ledighetsansökningar att besluta om som mentor, påminnelse om lektioner utan sparat register (lärare) och veckobesked om rapporteringsgrad (rektor och fullständig administratör) (6.13)</td><td>Egna vikariepass och avbokade vikariepass, rastvaktspass som vikarie och avbokade rastvaktspass</td></tr>
+      <tr><td class="k">Lärare och administratör</td><td>Inställd lektion, sammanfattning av avbokning, lektion som blir av igen, vikarier på mina lektioner, självstudier, bytt sal, ändrat schema (lärare och administratör som undervisar), beslut om lokalbokning, sammanställning av frånvaro (6.12), för administratör mejlet om att en lärare har anmält frånvaro (6.2), och för lärare ledighetsansökningar att besluta om som mentor, påminnelse om lektioner utan sparat register (lärare) och veckobesked om rapporteringsgrad (rektor och fullständig administratör) (6.13)</td><td>Egna vikariepass och avbokade vikariepass, rastvaktspass som vikarie och avbokade rastvaktspass</td></tr>
     </tbody>
   </table>
+  <p>
+    När veckoschemat ändras (en publicering, en ändring i läget Direkt, flera på
+    en gång, ett byte, en återställning eller salsoptimeringen) får lektionens
+    lärare och medlärare, före och efter ändringen, en notis om att schemat har
+    ändrats, en för varje person och händelse. Den som gör ändringen får ingen,
+    och det gäller också notiserna om en enskild lektion som hen ställer in, tar
+    tillbaka, byter sal på eller flyttar för dagen. Ett tryck på notisen öppnar
+    lärarens eget schema i den vecka ändringen gäller, i webben och i appen.
+    När någon tar bort en hel lektion direkt ur veckoschemat skickas ingen
+    notis; en publicering eller en återställning som tar bort lektioner meddelar
+    lärarna som eleverna.
+  </p>
   <p>
     Oanmäld frånvaro skickas alltid, eftersom skolan ska underrätta
     vårdnadshavarna samma dag. Om en myndig elev skickas den inte (3.5). En lärares egna vikariepass och rastvaktspass

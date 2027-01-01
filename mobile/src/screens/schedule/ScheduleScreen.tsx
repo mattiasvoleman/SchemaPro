@@ -10,13 +10,14 @@ import {
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { TAB_SCREEN_EDGES } from '../tabScreenEdges';
 import { makeStyles, useAppTheme } from '../../theme/ThemeContext';
-import { useRouter } from 'expo-router';
+import { useLocalSearchParams, useRouter } from 'expo-router';
 import { useAuth } from '../../context/AuthContext';
 import { useI18n } from '../../context/LocaleContext';
 import { useSync } from '../../context/SyncContext';
 import { formatDayHeading, formatTime } from '../../i18n/format';
 import { getSupabase } from '../../services/supabase';
 import { openLessonForAttendance } from '../../services/roster';
+import { fetchNoticeDay } from '../../services/notifications';
 import { fetchSupervisionWeek, passCardsOf, type PassCard } from '../../services/supervisionWeek';
 import { useColumnLayout } from '../../layout/responsive';
 import { reportsOwnAbsence } from '../../services/auth/appGate';
@@ -80,6 +81,14 @@ function scheduleWindow(): { from: string; to: string } {
   };
 }
 
+const dayAfter = (day: string, days: number): string => new Date(Date.parse(`${day}T00:00:00.000Z`) + days * 86_400_000).toISOString().slice(0, 10);
+
+/** The Monday of `day`'s week, when `day` lies after the days from today: the week a notice opens the screen on. null when those days already show it, or it has passed. */
+function laterWeekOf(day: string | null): string | null {
+  if (day === null || day <= scheduleWindow().to) return null;
+  return dayAfter(day, -((new Date(`${day}T00:00:00.000Z`).getUTCDay() + 6) % 7));
+}
+
 /** A lesson or a pass, as the list draws them. */
 type ScheduleItem = { readonly kind: 'LESSON'; readonly row: ScheduleRow } | { readonly kind: 'PASS'; readonly card: PassCard };
 
@@ -97,8 +106,7 @@ async function groupNames(ids: readonly string[]): Promise<ReadonlyMap<string, s
   return new Map(((data ?? []) as { id: string; name: string }[]).map((group) => [group.id, group.name]));
 }
 
-async function fetchSchedule(teacherId: string): Promise<ScheduleRow[]> {
-  const { from, to } = scheduleWindow();
+async function fetchSchedule(teacherId: string, { from, to }: { from: string; to: string }): Promise<ScheduleRow[]> {
 
   const { data, error } = await getSupabase()
     .from('CalendarLessonTeachers')
@@ -135,6 +143,26 @@ export function ScheduleScreen(): React.JSX.Element {
   const { t, locale } = useI18n();
   const { setActiveLesson } = useSync();
   const router = useRouter();
+  const notice = useLocalSearchParams<{ notice?: string }>().notice ?? null;
+  /** The Monday of the later week a notice opened the screen on; null for the days from today. */
+  const [week, setWeek] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (notice === null) return;
+    let current = true;
+    void fetchNoticeDay(notice).then((day) => {
+      if (current) setWeek(laterWeekOf(day));
+    });
+    return () => {
+      current = false;
+    };
+  }, [notice]);
+
+  /** Back to the days from today. The notice is let go of, so that a tap on it again opens its week again. */
+  const showFromToday = useCallback((): void => {
+    setWeek(null);
+    router.setParams({ notice: undefined });
+  }, [router]);
 
   const [rows, setRows] = useState<ScheduleRow[]>([]);
   const [passes, setPasses] = useState<PassCard[]>([]);
@@ -150,7 +178,7 @@ export function ScheduleScreen(): React.JSX.Element {
   /** True when the schedule shown is the one just read. */
   const load = useCallback(async (): Promise<boolean> => {
     if (!authState.teacherId) return false;
-    const { from, to } = scheduleWindow();
+    const { from, to } = week === null ? scheduleWindow() : { from: week, to: dayAfter(week, 6) };
     // The passes beside the lessons, and never in their way: not awaited, so
     // a slow gateway keeps neither the spinner nor a refresh waiting, and
     // only the newest read lands.
@@ -169,14 +197,14 @@ export function ScheduleScreen(): React.JSX.Element {
     );
     try {
       setError(null);
-      const fetched = await fetchSchedule(authState.teacherId);
+      const fetched = await fetchSchedule(authState.teacherId, { from, to });
       setRows(fetched);
       return true;
     } catch (err) {
       setError(t('schedule.loadError'));
       return false;
     }
-  }, [authState.teacherId, t]);
+  }, [authState.teacherId, t, week]);
 
   useEffect(() => {
     void load().finally(() => setIsLoading(false));
@@ -252,7 +280,14 @@ export function ScheduleScreen(): React.JSX.Element {
       <View style={[styles.header, { paddingHorizontal: gutter }]}>
         <View style={styles.headerWords}>
           <Text style={styles.headerTitle}>{t('schedule.title')}</Text>
-          <Text style={styles.headerSubtitle}>{t('schedule.nextDays', { count: DAYS_AHEAD })}</Text>
+          <Text style={styles.headerSubtitle}>
+            {week === null ? t('schedule.nextDays', { count: DAYS_AHEAD }) : t('schedule.weekOf', { date: formatDayHeading(week, locale) })}
+          </Text>
+          {week === null ? null : (
+            <TouchableOpacity accessibilityRole="button" onPress={showFromToday}>
+              <Text style={styles.fromToday}>{t('schedule.fromToday')}</Text>
+            </TouchableOpacity>
+          )}
         </View>
         {reportsOwnAbsence(authState.role, authState.teaches) ? (
           <TouchableOpacity accessibilityRole="button" style={styles.sick} onPress={() => router.push('/(app)/absence')}>
@@ -360,7 +395,7 @@ export function ScheduleScreen(): React.JSX.Element {
         ListEmptyComponent={
           <View style={styles.center}>
             <Text style={styles.emptyTitle}>{t('schedule.emptyTitle')}</Text>
-            <Text style={styles.emptySubtitle}>{t('schedule.emptyBody', { count: DAYS_AHEAD })}</Text>
+            <Text style={styles.emptySubtitle}>{week === null ? t('schedule.emptyBody', { count: DAYS_AHEAD }) : t('schedule.emptyWeekBody')}</Text>
           </View>
         }
         contentContainerStyle={[rows.length === 0 && passes.length === 0 ? styles.listEmpty : styles.list, { paddingHorizontal: gutter }]}
@@ -407,6 +442,7 @@ const useStyles = makeStyles((c) => ({
     paddingVertical: 8,
   },
   sickText: { color: c.primary, fontWeight: '700' },
+  fromToday: { color: c.primary, fontWeight: '700', paddingVertical: 8 },
   headerSubtitle: {
     fontSize: 13,
     color: c.textMuted,

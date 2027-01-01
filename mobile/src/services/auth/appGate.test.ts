@@ -1,4 +1,4 @@
-import { ackTarget, alarmViews, appRefusal, appTabs, comingTarget, homeOf, leaveConsentTarget, tapTarget, tapTypeOf } from './appGate';
+import { ackTarget, alarmViews, appRefusal, appTabs, comingTarget, homeOf, leaveConsentTarget, scheduleTarget, tapNoticeOf, tapTarget, tapTypeOf } from './appGate';
 
 /**
  * Each app admits only its own roles, and tells everyone else which app is
@@ -275,5 +275,28 @@ describe('tapTarget and comingTarget (the daily summary of Kommande)', () => {
   ])('takes %s’s tap on %s to %s', (role, type, target) => {
     expect(tapTarget(role, type)).toBe(target);
     expect(comingTarget(role, type)).toBe(target.endsWith('?view=coming') ? target : null);
+  });
+});
+
+describe('the notice that the schedule has changed (SCHEDULE_CHANGED)', () => {
+  it.each([
+    ['TEACHER', false],
+    ['SCHOOL_ADMIN', true],
+  ])('opens the own schedule of one who teaches, on the notice tapped (%s, teaches %s)', (role, teaches) => {
+    expect(scheduleTarget(role, 'SCHEDULE_CHANGED', teaches, 'n 1')).toBe('/(app)/schedule?notice=n%201');
+    expect(tapTarget(role, 'SCHEDULE_CHANGED', teaches, 'n1')).toBe('/(app)/schedule?notice=n1');
+    expect(tapTarget(role, 'SCHEDULE_CHANGED', teaches)).toBe('/(app)/schedule');
+  });
+
+  it.each(['SCHOOL_ADMIN', 'STUDENT', 'GUARDIAN', null])('leaves the tap of one who does not teach in the Notiser tab (%s)', (role) => {
+    expect(scheduleTarget(role, 'SCHEDULE_CHANGED', false, 'n1')).toBeNull();
+    expect(tapTarget(role, 'SCHEDULE_CHANGED', false, 'n1')).toBe(homeOf(role).notifications);
+  });
+
+  it('reads the notice’s id off the push, and none where there is none', () => {
+    const push = (data: unknown) => ({ notification: { request: { content: { data } } } });
+    expect(tapNoticeOf(push({ notificationId: 'n1', type: 'SCHEDULE_CHANGED' }))).toBe('n1');
+    expect(tapNoticeOf(push({ type: 'SCHEDULE_CHANGED' }))).toBeNull();
+    expect(tapNoticeOf(null)).toBeNull();
   });
 });

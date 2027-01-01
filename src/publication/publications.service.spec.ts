@@ -24,6 +24,7 @@ import {
 import * as movedClashes from './moved-clashes';
 import * as parkedClashes from './parked-clashes';
 import { DEFAULT_GATE_POLICY } from './publication-gates';
+import * as teacherNotices from '../calendar/teacher-notices';
 
 const YEAR_ID = '44444444-4444-4444-8444-444444444444';
 const SCHOOL_ID = '33333333-3333-4333-8333-333333333333';
@@ -147,6 +148,22 @@ describe('PublicationsService (DIRECT)', () => {
       [['ada', 'ada-guardian'], 'Matematik'],
       [['eli'], 'Bild'],
     ]);
+  });
+
+  it('tells the teachers of a changed lesson, those it had and those it has, from the publication’s first day, and says who publishes', async () => {
+    const teachers = jest.spyOn(teacherNotices, 'tellTeachers').mockResolvedValue(undefined);
+    const tell = (service as unknown as { tellClasses: (...args: unknown[]) => Promise<void> }).tellClasses.bind(service);
+    const now = lesson({ id: 'm1', teacherId: 'new', coTeacherId: 'second' });
+
+    await tell(tx, SCHOOL_ID, [now], ['m1'], undefined, [lesson({ id: 'm1', teacherId: 'old' })], { from: '2026-10-19', to: '2026-12-18' }, 'me');
+
+    expect(teachers).toHaveBeenCalledWith(tx, notifications, {
+      schoolId: SCHOOL_ID,
+      actorId: 'me',
+      from: '2026-10-19',
+      changes: [{ lessonId: 'm1', teacherIds: ['old', null, 'new', 'second'], subjectId: 'sub', dayOfWeek: 1, startTime: '08:00', endTime: '09:00' }],
+    });
+    teachers.mockRestore();
   });
 
   it('tells a lesson whose audience changed to those it had and those it has, and reads every changed lesson’s recipients at once, each lesson’s own', async () => {

@@ -38,7 +38,7 @@
  *   (ri) every kind of hand work on a published lesson that goes with it is counted in what the restore says it took: a vikarie, a note on the
  *        row, another room, a lesson log, a note to the substitute, a pupil moved to the lesson for the day, a decision on a teacher's absence;
  *   (rt) the families are told, once each, of what a restore moves or takes (SCHEDULE_CHANGED): the pupils and guardians of the class, nobody of
- *        another, nobody when the restore is refused or changes nothing (g527);
+ *        another, nobody when the restore is refused or changes nothing (g527); the teachers of those lessons are told once each too;
  *   (ru) a pupil moved to a parallel lesson for the day is let go by the database when the lesson moves out of the hour; that is hand work that
  *        goes, and the school is asked as for a vikarie. A lesson that moves within the hour keeps the move and asks nothing (g527);
  *   (rv) a restore of what the school has changes nothing in the SS12000 flow (no event version, no activity, no tombstone: before, every lesson got a new id
@@ -905,7 +905,11 @@ async function main(): Promise<void> {
 
         const restored = await svc.versions.restore(earlier.id, s.admin);
         assert.equal(restored.calendar?.told, 4, 'the two pupils of 7A and their two guardians');
-        const rows = await told();
+        const everyone = await told();
+        // The teachers of the lesson that moved and of the one that went, once each; the families are counted by themselves, below.
+        const staff = [s.teacherId, s.secondTeacherId];
+        assert.deepEqual(everyone.flatMap((row) => (staff.includes(row.userId) ? [row.userId] : [])).sort(), [...staff].sort());
+        const rows = everyone.filter((row) => !staff.includes(row.userId));
         assert.deepEqual(rows.map((row) => row.userId).sort(), [p1.id, p2.id, g1.id, g2.id].sort(), 'each person of the class once (g1 has two children in it), and nobody of 7B or who has left');
         for (const row of rows) {
           // The earliest lesson of the week that reaches them: the Tuesday lesson that went, by the place it had.
@@ -916,7 +920,7 @@ async function main(): Promise<void> {
         const now = await svc.versions.create(s.yearId, 'som det är nu', s.admin);
         const again = await svc.versions.restore(now.id, s.admin);
         assert.deepEqual([again.calendar?.moved, again.calendar?.removed, again.calendar?.told], [0, 0, 0]);
-        assert.equal((await told()).length, 4, 'and wrote no new notice');
+        assert.equal((await told()).length, 6, 'and wrote no new notice');
       });
     });
 
@@ -936,7 +940,12 @@ async function main(): Promise<void> {
         const restored = await svc.versions.restore(earlier.id, s.admin);
         assert.ok((restored.calendar?.moved ?? 0) > 0 && restored.calendar?.removed === 0, `only moves: ${JSON.stringify(restored.calendar)}`);
         assert.equal(restored.calendar?.told, 2, 'the pupil and the guardian');
-        const rows = await owner.notification.findMany({ where: { schoolId: s.schoolId, type: 'SCHEDULE_CHANGED' }, select: { userId: true, meta: true } });
+        const everyone = await owner.notification.findMany({ where: { schoolId: s.schoolId, type: 'SCHEDULE_CHANGED' }, select: { userId: true, meta: true } });
+        const taught = everyone.filter((row) => row.userId === s.secondTeacherId);
+        assert.equal(taught.length, 1, 'the teacher of the moved lesson, once');
+        assert.equal((taught[0]!.meta as { dayOfWeek: number }).dayOfWeek, 4);
+        assert.match((taught[0]!.meta as { date: string }).date, /^\d{4}-\d{2}-\d{2}$/, 'the day the teacher’s schedule opens on');
+        const rows = everyone.filter((row) => row.userId !== s.secondTeacherId);
         assert.deepEqual(rows.map((row) => row.userId).sort(), [pupil.id, guardian.id].sort());
         for (const row of rows) assert.deepEqual(row.meta, { subjectName: `${MARKER}-rtm matte`, dayOfWeek: 4, startTime: '13:00', endTime: '14:00' });
       });
@@ -1565,10 +1574,11 @@ async function main(): Promise<void> {
         const version = await svc.versions.create(s.yearId, 'onsdagen på brickan', s.admin);
         await lay(s, svc, s.wednesday, 2, '13:00', '14:00');
         await publish(s, svc);
-        const before = await owner.notification.count({ where: { schoolId: s.schoolId, type: 'SCHEDULE_CHANGED' } });
+        const families = { schoolId: s.schoolId, type: 'SCHEDULE_CHANGED' as const, userId: { notIn: [s.teacherId, s.secondTeacherId] } };
+        const before = await owner.notification.count({ where: families });
         const restored = await svc.versions.restore(version.id, s.admin);
         assert.equal(restored.calendar?.told, 1);
-        assert.equal((await owner.notification.count({ where: { schoolId: s.schoolId, type: 'SCHEDULE_CHANGED' } })) - before, 1);
+        assert.equal((await owner.notification.count({ where: families })) - before, 1);
       });
     });
 
@@ -1740,7 +1750,7 @@ async function main(): Promise<void> {
         const done = (await svc.masters.update(s.wednesday, { ...undo, confirmHandChanged: 1 }, s.admin)) as { removedCalendarLessons: number; removedWithDayWork: number };
         inner.notifications.notifyUsers = real;
         assert.deepEqual([done.removedCalendarLessons, done.removedWithDayWork], [laid.length, 1]);
-        assert.deepEqual(notices.map((meta) => [meta.dayOfWeek, meta.startTime?.slice(0, 5)]), [[4, '13:00']], 'the families are told by the place the lesson had, not the tray\'s');
+        assert.deepEqual(notices.map((meta) => [meta.dayOfWeek, meta.startTime?.slice(0, 5)]), [[4, '13:00'], [4, '13:00']], 'the families, and the lesson\'s teacher, are told by the place the lesson had, not the tray\'s');
         assert.deepEqual(await rowsUnder(s, s.wednesday), []);
       });
     });

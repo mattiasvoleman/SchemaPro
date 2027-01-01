@@ -19,6 +19,8 @@ export interface LaidLesson {
   extraGroupIds: readonly string[];
   studentIds: readonly string[];
   teacherId: string | null;
+  /** The second teacher: told of the lesson (teacher-notices.ts), and no part of what two lessons are paired by. */
+  coTeacherId?: string | null;
   roomId: string | null;
   dayOfWeek: number;
   startTime: Date;

@@ -313,6 +313,13 @@ export function noticeHref(entry: NotificationRow, role?: UserRole, teaches?: bo
     return role === "SCHOOL_ADMIN" && teaches !== true ? CRISIS_HREF.SCHOOL_ADMIN : CRISIS_HREF.TEACHER;
   }
   if (entry.type === "LEAVE_CONSENT_REFUSED" && role) return LEAVE_REFUSED_HREF[role];
+  // A changed schedule leads one who teaches to their own week, the one the notice names (the day the change first shows,
+  // the new time of a lesson moved for its date, or the day a handover of lessons begins). A family's notice has no page
+  // of its own.
+  if (entry.type === "SCHEDULE_CHANGED" && (role === "TEACHER" || (role === "SCHOOL_ADMIN" && teaches === true))) {
+    const day = String(entry.meta?.date ?? entry.meta?.startsAt ?? entry.meta?.fromDate ?? "").slice(0, 10);
+    return /^\d{4}-\d{2}-\d{2}$/.test(day) ? `/teacher?week=${day}` : "/teacher";
+  }
   // Kommande's daily summary: the start page that lists it.
   if (entry.type === "COMING_DIGEST") return role === "STUDENT" ? "/student" : "/guardian";
   return entry.meta?.reason === "UNANSWERED" ? "/admin/cover" : HREF[entry.type];

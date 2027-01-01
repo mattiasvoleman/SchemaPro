@@ -27,6 +27,7 @@ import * as layRoom from '../board-tray/lay-room';
 import type { RoomRefusal } from '../board-tray/lay-room';
 import { rostersOfYear } from '../year-rollover/projected-rosters';
 import { MasterLessonsService, teacherDayWarning, LESSON_IS_PLACED } from './master-lessons.service';
+import * as teacherNotices from './teacher-notices';
 
 /** Monday. `remove`/`propagate` floor "today" to 2026-08-03T00:00:00Z. */
 const NOW = new Date('2026-08-03T08:00:00.000Z');
@@ -4289,6 +4290,38 @@ describe('MasterLessonsService', () => {
           type: 'SCHEDULE_CHANGED',
         }),
       );
+    });
+
+    it('tells the lesson’s teachers too, and says who made the change', async () => {
+      const teachers = jest.spyOn(teacherNotices, 'tellTeachers').mockResolvedValue(undefined);
+      arrangeUpdate({}, { recurrence: 'ODD_WEEKS' });
+      tx.calendarLesson.findMany.mockResolvedValue([{ id: CAL_LESSON_ID, date: new Date('2026-08-17T00:00:00.000Z') }]);
+      tx.subject.findUnique.mockResolvedValue({ name: 'Mathematics' });
+
+      await service.update(LESSON_ID, { recurrence: 'ODD_WEEKS' }, testUser());
+
+      expect(teachers).toHaveBeenCalledWith(tx, notifications, {
+        schoolId: SCHOOL_ID,
+        actorId: testUser().userId,
+        changes: [expect.objectContaining({ lessonId: LESSON_ID, subjectId: SUBJECT_ID })],
+      });
+      teachers.mockRestore();
+    });
+
+    it('tellOnce tells the families and then the teachers before and after, once for all the lessons it is handed', async () => {
+      const teachers = jest.spyOn(teacherNotices, 'tellTeachers').mockResolvedValue(undefined);
+      notifications.recipientsPerLesson.mockResolvedValue([[]]);
+      tx.subject.findMany.mockResolvedValue([]);
+      const after = { id: 'm1', subjectId: 'sub', studentGroupId: 'grp', extraGroupIds: [], studentIds: [], teacherId: 'new', coTeacherId: null, dayOfWeek: 2, startTime: '08:00', endTime: '09:00' };
+
+      await service.tellOnce(tx as never, SCHOOL_ID, [{ ...after, taughtBefore: ['old', null] } as never], 'me');
+
+      expect(teachers).toHaveBeenCalledWith(tx, notifications, {
+        schoolId: SCHOOL_ID,
+        actorId: 'me',
+        changes: [{ lessonId: 'm1', teacherIds: ['old', null, 'new', null], subjectId: 'sub', dayOfWeek: 2, startTime: '08:00', endTime: '09:00' }],
+      });
+      teachers.mockRestore();
     });
 
     it('leaves the LEAD teacher of a dropped lesson alone', async () => {

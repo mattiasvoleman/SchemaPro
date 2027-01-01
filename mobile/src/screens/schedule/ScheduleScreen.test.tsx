@@ -23,10 +23,18 @@ let mockGroups: { id: string; name: string }[] = [];
 let mockGroupError: { message: string } | null = null;
 /** The ids the group read asked about, one entry a read. */
 const mockGroupAsked: string[][] = [];
+/** The meta of the notice a screen opened by one reads, and the days each lesson read asked for. */
+let mockNoticeMeta: Record<string, unknown> | null = null;
+const mockAsked: string[] = [];
 
 jest.mock('react-native-safe-area-context', () => require('react-native-safe-area-context/jest/mock').default);
 const mockPush = jest.fn();
-jest.mock('expo-router', () => ({ useRouter: () => ({ push: mockPush, replace: jest.fn(), back: jest.fn() }) }));
+let mockParams: { notice?: string } = {};
+const mockSetParams = jest.fn();
+jest.mock('expo-router', () => ({
+  useRouter: () => ({ push: mockPush, replace: jest.fn(), back: jest.fn(), setParams: mockSetParams }),
+  useLocalSearchParams: () => mockParams,
+}));
 let mockWho = { role: 'TEACHER', teaches: false };
 jest.mock('../../context/AuthContext', () => {
   // One object per person, so that a render does not reload the screen without end.
@@ -53,7 +61,14 @@ jest.mock('../../services/roster', () => ({ openLessonForAttendance: jest.fn() }
 jest.mock('../../services/supabase', () => {
   const answering = (answer: () => unknown) => {
     const query: Record<string, unknown> = { then: (resolve: (value: unknown) => unknown) => resolve(answer()) };
-    for (const step of ['select', 'eq', 'gte', 'lte']) query[step] = () => query;
+    for (const step of ['select', 'eq']) query[step] = () => query;
+    for (const step of ['gte', 'lte']) {
+      query[step] = (_column: string, day: string) => {
+        mockAsked.push(`${step} ${day}`);
+        return query;
+      };
+    }
+    query.maybeSingle = () => Promise.resolve({ data: { meta: mockNoticeMeta }, error: null });
     query.in = (_column: string, ids: string[]) => {
       mockGroupAsked.push(ids);
       return query;
@@ -62,7 +77,8 @@ jest.mock('../../services/supabase', () => {
   };
   const lessons = answering(() => (mockLessonError ? { data: null, error: mockLessonError } : { data: mockLessonRows, error: null }));
   const groups = answering(() => (mockGroupError ? { data: null, error: mockGroupError } : { data: mockGroups, error: null }));
-  return { getSupabase: () => ({ from: (table: string) => (table === 'StudentGroups' ? groups : lessons) }) };
+  const notices = answering(() => ({ data: null, error: null }));
+  return { getSupabase: () => ({ from: (table: string) => (table === 'StudentGroups' ? groups : table === 'Notifications' ? notices : lessons) }) };
 });
 // passCardsOf is the real one: the cards the screen draws are the service's.
 jest.mock('../../services/supervisionWeek', () => ({
@@ -72,6 +88,7 @@ jest.mock('../../services/supervisionWeek', () => ({
 
 import { fetchSupervisionWeek } from '../../services/supervisionWeek';
 import { ScheduleScreen } from './ScheduleScreen';
+import { formatDayHeading } from '../../i18n/format';
 
 type Tree = TestRenderer.ReactTestRenderer;
 type Instance = TestRenderer.ReactTestInstance;
@@ -299,5 +316,49 @@ describe('ScheduleScreen', () => {
       expect(mockGroupAsked).toEqual([]);
       expect(hasText(tree, 'Svenska')).toBe(true);
     });
+  });
+});
+
+describe('ScheduleScreen opened by the notice that the schedule changed', () => {
+  const DAY = 86_400_000;
+  const later = new Date(Date.now() + 30 * DAY);
+  const day = later.toISOString().slice(0, 10);
+  const monday = new Date(later.getTime() - ((later.getUTCDay() + 6) % 7) * DAY).toISOString().slice(0, 10);
+  const sunday = new Date(Date.parse(`${monday}T00:00:00.000Z`) + 6 * DAY).toISOString().slice(0, 10);
+  const today = new Date().toISOString().slice(0, 10);
+
+  beforeEach(() => {
+    mockAsked.length = 0;
+    mockSetParams.mockClear();
+    mockNoticeMeta = { date: day };
+    mockParams = { notice: 'n1' };
+  });
+  afterEach(() => {
+    mockParams = {};
+    mockNoticeMeta = null;
+  });
+
+  it('reads and names the week of the day the notice names, and goes back to the days from today', async () => {
+    const tree = await render();
+    expect(mockAsked.slice(-2)).toEqual([`gte ${monday}`, `lte ${sunday}`]);
+    expect(hasText(tree, t('schedule.weekOf', { date: formatDayHeading(monday, 'sv') }))).toBe(true);
+    const back = tree.root.findAll((n) => n.props.accessibilityRole === 'button' && n.findAll((c) => isHostOf(c, 'Text') && textOf(c) === t('schedule.fromToday')).length > 0)[0]!;
+    await act(async () => {
+      back.props.onPress();
+    });
+    await settle();
+    expect(mockSetParams).toHaveBeenCalledWith({ notice: undefined });
+    expect(mockAsked[mockAsked.length - 2]).toBe(`gte ${today}`);
+  });
+
+  it.each([
+    ['a day the days from today already show', () => ({ date: new Date(Date.now() + DAY).toISOString().slice(0, 10) })],
+    ['a lesson moved to tomorrow', () => ({ startsAt: new Date(Date.now() + DAY).toISOString() })],
+    ['a row that names no day', () => ({})],
+  ])('stays on the days from today for %s', async (_, meta) => {
+    mockNoticeMeta = meta();
+    const tree = await render();
+    expect(mockAsked.filter((step) => step.startsWith('gte')).every((step) => step === `gte ${today}`)).toBe(true);
+    expect(hasText(tree, t('schedule.fromToday'))).toBe(false);
   });
 });

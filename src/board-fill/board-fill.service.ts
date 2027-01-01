@@ -1057,7 +1057,7 @@ export class BoardFillService {
           laid.push({ key: item.key, lessonId: result.lesson.id, created: brick.lessonId === null, noRoom: result.noRoom });
           writes.push(result.lesson);
         }
-        const people = await this.masters.tellOnce(tx, requireSchoolId(user), told);
+        const people = await this.masters.tellOnce(tx, requireSchoolId(user), told, user.userId);
         endBatch(tx);
         // A day past the maximum now was not in the week the proposal read: someone else's lesson, or a maximum lowered since.
         if (cap !== null && (await dayCapBrought(tx, capWorld, new ConflictReads(), heldBefore!, await readDays(), cap)).length > 0) throw staleRules();

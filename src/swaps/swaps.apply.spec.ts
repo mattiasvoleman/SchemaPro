@@ -16,6 +16,7 @@ import { readSwapData } from './swap-snapshot';
 import type { SwapLesson, SwapMove } from './swap-types';
 import { SWAP_BREAKS_BOARD_RULE, SWAP_LOCKED, SWAP_SPLITS_PARALLEL, SWAP_STALE, SwapsService } from './swaps.service';
 import * as weekRules from './week-rules-of-a-write';
+import * as teacherNotices from '../calendar/teacher-notices';
 
 jest.mock('./swap-snapshot', () => ({ readSwapData: jest.fn() }));
 jest.mock('../calendar/grundschema-state', () => ({ grundschemaState: jest.fn(async () => 'f'.repeat(32)) }));
@@ -189,6 +190,7 @@ describe('SwapsService.apply', () => {
   });
 
   it('writes a proposal as one move: a safety version first, then every lesson, the calendar following, a log row each', async () => {
+    const teachers = jest.spyOn(teacherNotices, 'tellTeachers');
     const { lesson, swap } = await aGoodSwap(world);
     const { tx, written, changeLog, calls } = applyTx(world);
     const { swaps, snapshot, realtime, notifications, seen } = build(world, tx);
@@ -227,6 +229,11 @@ describe('SwapsService.apply', () => {
     expect(realtime.notifyMasterTimetableChanged).toHaveBeenCalledTimes(1);
     expect(realtime.notifyMasterTimetableChanged).toHaveBeenCalledWith(SCHOOL, { lessonIds: swap.moves.map((move) => move.lessonId).sort() });
     expect(notifications.notifyUsers).toHaveBeenCalledTimes(2);
+    // The lessons' teachers are told once for the swap, and not the one who makes it (teacher-notices.ts).
+    expect(teachers).toHaveBeenCalledTimes(1);
+    expect(teachers).toHaveBeenCalledWith(tx, notifications, expect.objectContaining({ schoolId: SCHOOL, actorId: user.userId }));
+    expect(teachers.mock.calls[0]![2].changes.map((change) => change.lessonId).sort()).toEqual(swap.moves.map((move) => move.lessonId).sort());
+    teachers.mockRestore();
     expect(result.versionId).toBe('version-1');
     expect(result.propagatedLessons).toBe(2);
     // The undo is the same moves reversed.
