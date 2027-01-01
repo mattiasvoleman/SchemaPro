@@ -4,8 +4,10 @@ import { useState } from "react";
 import { useLocale, useTranslations } from "next-intl";
 import { toast } from "sonner";
 import { keepFocus, useAccess, useLeaveGuard } from "@/components/onboarding/access";
+import { RemovedPlans, removedByClassChange, tomorrow, WhenChoice, type When } from "@/components/people/planned-change-notes";
 import { ProtectedIdentity } from "@/components/people/protected-identity";
 import { Button } from "@/components/ui/button";
+import { DateField } from "@/components/ui/date-field";
 import { FormField } from "@/components/ui/form-field";
 import { Input } from "@/components/ui/input";
 import { SectionCard } from "@/components/ui/section-card";
@@ -13,6 +15,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { apiErrorText } from "@/lib/api-error-text";
 import { useSaved } from "@/lib/pupil-onboarding-queries";
 import { SECTIONS, type PupilOnboarding } from "@/lib/pupil-onboarding";
+import { usePupilChangeWrites, type PupilChange } from "@/lib/pupil-change-queries";
 import { useAcademicYears, useCrudMutations, useGroups } from "@/lib/queries";
 import { homeClassOptions, laterYearIds } from "@/lib/year-scope";
 
@@ -52,6 +55,7 @@ function useDay() {
 export function DetailsSection({ data, onCreated }: { data: PupilOnboarding | null; onCreated: (id: string) => void }) {
   const t = useTranslations("pupilOnboarding");
   const tPeople = useTranslations("people");
+  const tChanges = useTranslations("pupilChanges");
   const tCommon = useTranslations("common");
   const { writes, writersOf, decides } = useAccess();
   const day = useDay();
@@ -62,6 +66,10 @@ export function DetailsSection({ data, onCreated }: { data: PupilOnboarding | nu
   // Only what the reader has changed: every other field shows what the register holds, follows it when somebody else changes
   // it, and is not sent.
   const [draft, setDraft] = useState<Partial<Draft>>({});
+  // A first day ahead, for a pupil who is in no class: now, or on a day.
+  const [when, setWhen] = useState<When>("now");
+  const [startDay, setStartDay] = useState("");
+  const { plan } = usePupilChangeWrites();
 
   const stored = data ? draftOf(data) : EMPTY;
   const value = { ...stored, ...draft };
@@ -73,7 +81,25 @@ export function DetailsSection({ data, onCreated }: { data: PupilOnboarding | nu
   // For the class the register holds, the gateway says whether it has started; for one only chosen here, its läsår does.
   const unchanged = data !== null && value.classId === (data.placement?.classId ?? NO_CLASS);
   const startsOn = unchanged ? (data.placement?.starts ?? null) : chosenLater ? chosenYear.startDate : null;
-  const pending = mutations.create.isPending || mutations.update.isPending;
+  const pending = mutations.create.isPending || mutations.update.isPending || plan.isPending;
+  const activeYear = years?.find((year) => year.id === activeYearId);
+  const inNoClass = data === null || (data.placement === null && data.pupil.isActive);
+  const canWait = inNoClass && value.classId !== NO_CLASS && chosenYear !== undefined && chosenYear.id === activeYearId;
+  const plansStart = canWait && when === "date" && startDay !== "";
+  const dayMissing = canWait && when === "date" && startDay === "";
+  // The planned start as it stands, and whether this save takes it away (the database does the taking).
+  const planned: PupilChange[] = data?.start
+    ? [{ id: "start", kind: "START", date: data.start.date, studentGroup: { id: data.start.classId, name: data.start.className }, refusedCode: null }]
+    : [];
+  const removedPlans = plansStart
+    ? planned
+    : removedByClassChange(planned, {
+        from: data?.placement?.classId ?? null,
+        to: value.classId === NO_CLASS ? null : value.classId,
+        groups: groups ?? [],
+        activeYearId,
+        today: new Date().toLocaleDateString("sv-SE", { timeZone: "Europe/Stockholm" }),
+      });
   const complete = value.firstName.trim() !== "" && value.lastName.trim() !== "";
   const invited = data !== null && data.pupil.invitedAt !== null;
 
@@ -82,7 +108,8 @@ export function DetailsSection({ data, onCreated }: { data: PupilOnboarding | nu
     firstName: value.firstName.trim(),
     lastName: value.lastName.trim(),
     phone: value.phone.trim() || null,
-    studentGroupId: value.classId === NO_CLASS ? null : value.classId,
+    // With a first day ahead the pupil is in no class until it.
+    studentGroupId: value.classId === NO_CLASS || plansStart ? null : value.classId,
   };
   // What a save of somebody already made sends: the fields the reader changed to something the register does not hold.
   const changes: Partial<typeof body> & { email?: string } = {};
@@ -90,7 +117,7 @@ export function DetailsSection({ data, onCreated }: { data: PupilOnboarding | nu
     if (draft.firstName !== undefined && body.firstName !== stored.firstName) changes.firstName = body.firstName;
     if (draft.lastName !== undefined && body.lastName !== stored.lastName) changes.lastName = body.lastName;
     if (draft.phone !== undefined && body.phone !== (data.pupil.phone ?? null)) changes.phone = body.phone;
-    if (draft.classId !== undefined && value.classId !== stored.classId) changes.studentGroupId = body.studentGroupId;
+    if (draft.classId !== undefined && value.classId !== stored.classId && !plansStart) changes.studentGroupId = body.studentGroupId;
     if (draft.email !== undefined && email !== "" && email !== stored.email) changes.email = email;
   }
   // The gateway takes a new address and removes none: an emptied field is said at the field, and nothing is saved.
@@ -98,22 +125,36 @@ export function DetailsSection({ data, onCreated }: { data: PupilOnboarding | nu
   const dirty =
     data === null
       ? [value.firstName, value.lastName, value.email, value.phone].some((field) => field.trim() !== "") || value.classId !== NO_CLASS
-      : Object.keys(changes).length > 0 || emptied;
+      : Object.keys(changes).length > 0 || emptied || plansStart;
   useLeaveGuard(writes("PERSONAL") && dirty, t("leave"));
 
   const save = async () => {
-    if (pending || !complete || emptied || (data !== null && !dirty)) return;
+    if (pending || !complete || emptied || dayMissing || (data !== null && !dirty)) return;
+    const planStart = async (studentId: string) => {
+      await plan.mutateAsync({ studentId, kind: "START", date: startDay, studentGroupId: value.classId });
+      toast.success(tPeople("startPlanned", { date: day(startDay) }));
+    };
     try {
       if (data === null) {
         // No invitation from here: that is the last section's, and only on a press.
         const created = (await mutations.create.mutateAsync({ ...body, role: "STUDENT", email: email || null, sendInvitation: false })) as { id: string };
         toast.success(tCommon("created"));
+        if (plansStart) {
+          // The pupil is saved whatever the plan answers, and the page goes on with them.
+          await planStart(created.id).catch((error: unknown) => toast.error(tPeople("startNotPlanned", { reason: apiErrorText(error, tCommon) })));
+        }
         onCreated(created.id);
       } else {
-        await mutations.update.mutateAsync({ id: data.pupil.id, ...changes });
-        toast.success(tCommon("updated"));
+        // The plan first: a day or a class it refuses leaves everything unsaved.
+        if (plansStart) await planStart(data.pupil.id);
+        if (Object.keys(changes).length > 0) {
+          await mutations.update.mutateAsync({ id: data.pupil.id, ...changes });
+          toast.success(tCommon("updated"));
+        }
       }
       setDraft({});
+      setWhen("now");
+      setStartDay("");
       await saved();
       keepFocus(SECTIONS.details);
     } catch (error) {
@@ -121,7 +162,9 @@ export function DetailsSection({ data, onCreated }: { data: PupilOnboarding | nu
     }
   };
 
-  const startText = value.classId === NO_CLASS ? null : startsOn ? t("startsLater", { date: day(startsOn) }) : t("startsNow");
+  const plannedText = data?.start ? t("startsPlanned", { className: data.start.className, date: day(data.start.date) }) : null;
+  const startText =
+    value.classId === NO_CLASS ? plannedText : canWait && when === "date" ? null : startsOn ? t("startsLater", { date: day(startsOn) }) : t("startsNow");
 
   return (
     <SectionCard id={SECTIONS.details} tabIndex={-1} className="scroll-mt-20" title={t("detailsTitle")}>
@@ -171,7 +214,30 @@ export function DetailsSection({ data, onCreated }: { data: PupilOnboarding | nu
               )}
             </FormField>
           </div>
-          <Button type="submit" aria-disabled={pending || undefined} aria-busy={pending} disabled={!complete || emptied || (data !== null && !dirty)}>
+          {canWait ? (
+            <div className="space-y-2">
+              <WhenChoice id="pupil-class" value={when} onChange={setWhen} />
+              {when === "date" ? (
+                <FormField id="pupil-start" label={tPeople("startDate")} hint={dayMissing ? tChanges("dayMissing") : tPeople("startDateHint")}>
+                  <DateField
+                    id="pupil-start"
+                    label={tPeople("startDate")}
+                    min={tomorrow()}
+                    max={activeYear?.endDate.slice(0, 10)}
+                    value={startDay}
+                    onChange={setStartDay}
+                  />
+                </FormField>
+              ) : null}
+            </div>
+          ) : null}
+          <RemovedPlans changes={removedPlans} />
+          <Button
+            type="submit"
+            aria-disabled={pending || undefined}
+            aria-busy={pending}
+            disabled={!complete || emptied || dayMissing || (data !== null && !dirty)}
+          >
             {data === null ? t("create") : t("saveDetails")}
           </Button>
         </form>
@@ -189,7 +255,7 @@ export function DetailsSection({ data, onCreated }: { data: PupilOnboarding | nu
             <dt className="text-muted-foreground">{tPeople("class")}</dt>
             <dd>
               {data.placement ? data.placement.className : tCommon("none")}
-              {startText && data.placement ? <span className="block text-muted-foreground">{startText}</span> : null}
+              {startText && (data.placement || data.start) ? <span className="block text-muted-foreground">{startText}</span> : null}
             </dd>
           </dl>
           <p className="text-sm text-muted-foreground">{t("changedBy", { writers: writersOf("PERSONAL") })}</p>

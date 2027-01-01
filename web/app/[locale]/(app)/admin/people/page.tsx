@@ -155,7 +155,7 @@ import { PageHeader } from "@/components/layout/page-header";
 import { Button } from "@/components/ui/button";
 import { DateField } from "@/components/ui/date-field";
 import { usePupilChanges, usePupilChangeWrites } from "@/lib/pupil-change-queries";
-import { RemovedPlans, removedByClassChange, WhenChoice, type When } from "@/components/people/planned-change-notes";
+import { RemovedPlans, removedByClassChange, tomorrow, WhenChoice, type When } from "@/components/people/planned-change-notes";
 import { formatDay } from "@/lib/staffing-day";
 import { Input } from "@/components/ui/input";
 import { filterByQuery } from "@/lib/search";
@@ -225,12 +225,6 @@ const PEOPLE_INLINE_ACTIONS = 4;
  * button to draw.
  */
 const MAY_HAVE_WORK_TIME: UserRole[] = ["TEACHER", "SCHOOL_ADMIN"];
-
-/** The day after today in Sweden, the soonest a class change can be planned for. */
-const tomorrow = (): string => {
-  const today = new Date().toLocaleDateString("sv-SE", { timeZone: "Europe/Stockholm" });
-  return new Date(Date.parse(`${today}T12:00:00Z`) + 86_400_000).toISOString().slice(0, 10);
-};
 
 /** Only a pupil or a guardian may be added with no address (Personer utan e-postadress): a teacher or an administrator is invited. */
 const mayHaveNoAddress = (role: UserRole): boolean => role === "STUDENT" || role === "GUARDIAN";
@@ -855,18 +849,23 @@ export default function PeoplePage() {
   const setsPastAdultDay =
     sendsAdultFrom && form.adultFrom !== "" && form.adultFrom <= new Date().toLocaleDateString("sv-SE", { timeZone: "Europe/Stockholm" });
 
-  // A change of class from a day (E3a): for a pupil at school who moves between two classes of the active läsår.
+  // A class from a day (E3a, E3b), asked where the chosen one is of the active läsår: a move from another of its classes for a
+  // pupil at school, or a first day for a pupil who is new or in no class.
   const yearOfClass = (id: string | null) => groups?.find((group) => group.id === id)?.academicYearId;
+  const atSchool = editing !== null && editing.role === "STUDENT" && editing.isActive;
+  const startsFromNoClass = editing === null || (atSchool && editing.studentGroupId === null);
+  const movesBetweenClasses =
+    atSchool &&
+    editing.studentGroupId !== null &&
+    form.studentGroupId !== editing.studentGroupId &&
+    yearOfClass(editing.studentGroupId) === activeYearId;
   const classCanWait =
-    editing !== null &&
-    editing.role === "STUDENT" &&
-    editing.isActive &&
     form.role === "STUDENT" &&
     activeYearId !== null &&
-    form.studentGroupId !== editing.studentGroupId &&
-    yearOfClass(editing.studentGroupId) === activeYearId &&
-    yearOfClass(form.studentGroupId) === activeYearId;
-  const plansMove = classCanWait && form.classWhen === "date" && form.classFrom !== "";
+    yearOfClass(form.studentGroupId) === activeYearId &&
+    (startsFromNoClass || movesBetweenClasses);
+  const changeKind = startsFromNoClass ? "START" : "MOVE";
+  const plansChange = classCanWait && form.classWhen === "date" && form.classFrom !== "";
   // With Ett datum chosen nothing is saved without a day: an empty field never stands for now.
   const dayMissing = classCanWait && form.classWhen === "date" && form.classFrom === "";
   // What the pupil has waiting, and what this save takes away of it (the database does the taking).
@@ -893,8 +892,8 @@ export default function PeoplePage() {
       phone: form.phone.trim() || null,
       role: form.role,
       // A change that waits for its day leaves the class as it is until then.
-      studentGroupId: plansMove
-        ? editing.studentGroupId
+      studentGroupId: plansChange
+        ? (editing?.studentGroupId ?? null)
         : form.role === "STUDENT" && form.studentGroupId !== NO_GROUP
           ? form.studentGroupId
           : null,
@@ -913,13 +912,27 @@ export default function PeoplePage() {
     // An invitation goes to an address: with none there is nothing to send (Personer utan e-postadress).
     const address = form.email.trim();
     const invite = sendInvitation && address !== "";
+    // A person just created is the one being edited from here on, so that a second save does not create them again.
+    const stayOn = (id: string) =>
+      setEditing({
+        id,
+        role: form.role,
+        firstName: body.firstName,
+        lastName: body.lastName,
+        email: address || null,
+        phone: body.phone,
+        isActive: true,
+        invitedAt: null,
+        studentGroupId: body.studentGroupId,
+      });
+    const planTheChange = async (studentId: string) => {
+      await changes.plan.mutateAsync({ studentId, kind: changeKind, date: form.classFrom, studentGroupId: form.studentGroupId });
+      toast.success(t(changeKind === "START" ? "startPlanned" : "classPlanned", { date: formatDay(form.classFrom, locale) }));
+    };
     try {
       let userId = editing?.id ?? null;
-      // The plan first: a day or a class it refuses leaves everything unsaved.
-      if (plansMove) {
-        await changes.plan.mutateAsync({ studentId: editing.id, kind: "MOVE", date: form.classFrom, studentGroupId: form.studentGroupId });
-        toast.success(t("classPlanned", { date: formatDay(form.classFrom, locale) }));
-      }
+      // The plan first where the pupil is there already: a day or a class it refuses leaves everything unsaved.
+      if (plansChange && editing) await planTheChange(editing.id);
       if (editing) {
         // Only what was changed in the dialog is sent: a field left as it was when the dialog opened must not undo what
         // somebody else has written since (a class move above all: it takes the halves with it).
@@ -951,6 +964,16 @@ export default function PeoplePage() {
         })) as { id?: string } | undefined;
         userId = created?.id ?? null;
         said(invite ? t("createdAndInvited") : tCommon("created"));
+        if (plansChange && userId) {
+          try {
+            await planTheChange(userId);
+          } catch (error) {
+            // The pupil is saved, in no class: the dialog stays on them, and a second save plans the start.
+            stayOn(userId);
+            toast.error(t("startNotPlanned", { reason: apiErrorText(error, tCommon) }));
+            return;
+          }
+        }
       }
       /*
        * The post, written only when the dialog SAYS something about it. An
@@ -980,19 +1003,7 @@ export default function PeoplePage() {
         try {
           await mutations.update.mutateAsync({ id: userId, teaches: shownTeaches });
         } catch (error) {
-          if (!editing) {
-            setEditing({
-              id: userId,
-              role: form.role,
-              firstName: body.firstName,
-              lastName: body.lastName,
-              email: form.email.trim() || null,
-              phone: body.phone,
-              isActive: true,
-              invitedAt: null,
-              studentGroupId: body.studentGroupId,
-            });
-          }
+          if (!editing) stayOn(userId);
           const refused = teachesErrorOf(error);
           const why = refused ? tAreas(`teaches.errors.${refused}`) : apiErrorText(error, tCommon);
           toast.error(tAreas("teaches.markRefused", { reason: why }));
@@ -1427,6 +1438,8 @@ export default function PeoplePage() {
                   <TableCell>
                     {person.studentGroupId ? (
                       groupName(person.studentGroupId)
+                    ) : person.start ? (
+                      t("startsOn", { group: person.start.className, date: formatDay(person.start.date, locale) })
                     ) : (
                       <span className="text-muted-foreground">—</span>
                     )}
@@ -1673,10 +1686,14 @@ export default function PeoplePage() {
               <div className="space-y-2">
                 <WhenChoice id="person-class" value={form.classWhen} onChange={(classWhen) => setForm({ ...form, classWhen })} />
                 {form.classWhen === "date" ? (
-                  <FormField id="person-class-from" label={t("classFrom")} hint={dayMissing ? tChanges("dayMissing") : t("classFromHint")}>
+                  <FormField
+                    id="person-class-from"
+                    label={t(changeKind === "START" ? "startDate" : "classFrom")}
+                    hint={dayMissing ? tChanges("dayMissing") : t(changeKind === "START" ? "startDateHint" : "classFromHint")}
+                  >
                     <DateField
                       id="person-class-from"
-                      label={t("classFrom")}
+                      label={t(changeKind === "START" ? "startDate" : "classFrom")}
                       min={tomorrow()}
                       max={activeYear?.endDate.slice(0, 10)}
                       value={form.classFrom}
@@ -1775,7 +1792,7 @@ export default function PeoplePage() {
                 employmentActions.save.isPending
               }
             >
-              {classCanWait && form.classWhen === "date" ? t("saveAndPlan") : tCommon("save")}
+              {classCanWait && form.classWhen === "date" ? t(changeKind === "START" ? "saveAndPlanStart" : "saveAndPlan") : tCommon("save")}
             </Button>
           </DialogFooter>
         </DialogContent>

@@ -16,10 +16,11 @@ vi.mock("next-intl", () => ({
     values && Object.keys(values).length > 0 ? `${key}(${Object.values(values).join("|")})` : key,
 }));
 const planChange = vi.hoisted(() => vi.fn());
+const planMoves = vi.hoisted(() => vi.fn());
 const waiting = vi.hoisted(() => ({ changes: [] as unknown[] }));
 vi.mock("@/lib/pupil-change-queries", () => ({
   usePupilChanges: () => ({ data: waiting.changes }),
-  usePupilChangeWrites: () => ({ plan: { mutateAsync: planChange, isPending: false } }),
+  usePupilChangeWrites: () => ({ plan: { mutateAsync: planChange, isPending: false }, planMoves: { mutateAsync: planMoves } }),
 }));
 vi.mock("sonner", () => ({ toast: { success: vi.fn(), error: vi.fn() } }));
 
@@ -38,8 +39,8 @@ vi.mock("@/lib/bulk-api", () => ({
 }));
 
 const YEARS = [
-  { id: "year-1", name: "2026/2027", isActive: true },
-  { id: "year-2", name: "2027/2028", isActive: false },
+  { id: "year-1", name: "2026/2027", isActive: true, endDate: "2100-06-11" },
+  { id: "year-2", name: "2027/2028", isActive: false, endDate: "2101-06-11" },
 ] as AcademicYear[];
 
 const GROUPS = [
@@ -163,6 +164,46 @@ describe("StudentsBulkDialogs", () => {
     expect(calls.update).toHaveBeenCalledWith({ ids: ["st-1", "st-2"], changes: { studentGroupId: "g-7b" }, dryRun: false });
     await waitFor(() => expect(onClose).toHaveBeenCalled());
     expect(toast.success).toHaveBeenCalledWith("saved(2)");
+  });
+
+  it("plans the move from a day for all of them when Ett datum is chosen, and asks the count of the plan's own dry run (E3b)", async () => {
+    calls.update.mockResolvedValue({ applied: false, dryRun: true, done: ["st-1", "st-2"], refused: [] });
+    planMoves.mockImplementation(async (body: { dryRun: boolean }) => ({
+      applied: !body.dryRun,
+      dryRun: body.dryRun,
+      done: ["st-1", "st-2"],
+      refused: [],
+      consequences: { plannedChanges: 1 },
+    }));
+    const { onClose } = open("edit", ["st-1", "st-2"]);
+    await choose("studentFields.class", "7B");
+    expect(screen.getByRole("radio", { name: "now" })).toBeChecked();
+    await userEvent.setup().click(screen.getByRole("radio", { name: "onDate" }));
+    // With a day asked for nothing is saved without one.
+    expect(screen.getByRole("button", { name: "saveCount(2)" })).toBeDisabled();
+    calls.update.mockClear();
+    await userEvent.setup().type(screen.getByRole("textbox", { name: /^classFrom/ }), "2099-03-15");
+
+    expect(await screen.findByText("plannedRemoved(1)")).toBeInTheDocument();
+    const move = { ids: ["st-1", "st-2"], studentGroupId: "g-7b", date: "2099-03-15" };
+    expect(planMoves).toHaveBeenCalledWith({ ...move, dryRun: true });
+    await userEvent.setup().click(screen.getByRole("button", { name: "saveCount(2)" }));
+    expect(planMoves).toHaveBeenLastCalledWith({ ...move, dryRun: false });
+    await waitFor(() => expect(onClose).toHaveBeenCalled());
+    // Nothing is changed now.
+    expect(calls.update).not.toHaveBeenCalled();
+    expect(vi.mocked(toast.success).mock.calls[0]![0]).toMatch(/^classPlanned\(/);
+  });
+
+  it("asks no day for a class of another läsår, no class at all, or a change of status beside it (E3b)", async () => {
+    calls.update.mockResolvedValue({ applied: false, dryRun: true, done: ["st-1"], refused: [] });
+    open("edit", ["st-1"]);
+    await choose("studentFields.class", "studentFields.classNone");
+    expect(screen.queryByRole("radio", { name: "onDate" })).toBeNull();
+    await choose("studentFields.class", "7B");
+    expect(screen.getByRole("radio", { name: "onDate" })).toBeInTheDocument();
+    await choose("studentFields.status", "studentFields.inactive");
+    expect(screen.queryByRole("radio", { name: "onDate" })).toBeNull();
   });
 
   it("shows Olika värden for pupils in different classes and statuses, and makes them inactive", async () => {

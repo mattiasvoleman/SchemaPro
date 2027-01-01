@@ -28,7 +28,7 @@ export class PupilChangeCountsController {
   @Post('bulk')
   @HttpCode(HttpStatus.OK)
   @Area('PERSONAL')
-  planMoves(@Body() dto: BulkPlanMoveDto, @CurrentUser() user: AuthenticatedUser): Promise<BulkResult> {
+  planMoves(@Body() dto: BulkPlanMoveDto, @CurrentUser() user: AuthenticatedUser): Promise<BulkResult<{ plannedChanges: number }>> {
     return this.changes.planMoves(dto, user);
   }
 }

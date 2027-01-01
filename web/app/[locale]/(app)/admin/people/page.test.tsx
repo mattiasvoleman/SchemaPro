@@ -893,6 +893,59 @@ describe("People page", () => {
       expect(updatePerson).not.toHaveBeenCalled();
     });
 
+    it("plans a first day for a new pupil, who is made in no class until it (E3b)", async () => {
+      const user = userEvent.setup();
+      createPerson.mockResolvedValue({ id: "s-new" });
+      planChange.mockResolvedValue([]);
+      render(<PeoplePage />);
+
+      await user.click(screen.getByRole("button", { name: "addPerson" }));
+      await user.type(screen.getByLabelText("firstName"), "Ny");
+      await user.type(screen.getByLabelText("lastName"), "Elev");
+      const dialog = screen.getByRole("dialog");
+      await user.click(within(dialog).getByRole("combobox", { name: /^class/ }));
+      await user.click(await screen.findByRole("option", { name: "7B" }));
+      expect(screen.getByRole("radio", { name: "now" })).toBeChecked();
+      await user.click(screen.getByRole("radio", { name: "onDate" }));
+      expect(screen.getByRole("button", { name: "saveAndPlanStart" })).toBeDisabled();
+      await user.type(screen.getByRole("textbox", { name: /^startDate/ }), "2099-03-15");
+      await user.click(screen.getByRole("button", { name: "saveAndPlanStart" }));
+
+      expect(createPerson).toHaveBeenCalledWith(expect.objectContaining({ role: "STUDENT", studentGroupId: null }));
+      expect(planChange).toHaveBeenCalledWith({ studentId: "s-new", kind: "START", date: "2099-03-15", studentGroupId: "g-7b" });
+    });
+
+    it("keeps the dialog on a pupil who was made when the first day is refused, and makes none twice (E3b)", async () => {
+      const user = userEvent.setup();
+      createPerson.mockResolvedValue({ id: "s-new" });
+      planChange.mockRejectedValueOnce(new Error("refused")).mockResolvedValue([]);
+      render(<PeoplePage />);
+
+      await user.click(screen.getByRole("button", { name: "addPerson" }));
+      await user.type(screen.getByLabelText("firstName"), "Ny");
+      await user.type(screen.getByLabelText("lastName"), "Elev");
+      await user.click(within(screen.getByRole("dialog")).getByRole("combobox", { name: /^class/ }));
+      await user.click(await screen.findByRole("option", { name: "7B" }));
+      await user.click(screen.getByRole("radio", { name: "onDate" }));
+      await user.type(screen.getByRole("textbox", { name: /^startDate/ }), "2099-03-15");
+      await user.click(screen.getByRole("button", { name: "saveAndPlanStart" }));
+      expect(vi.mocked(toast.error)).toHaveBeenCalledWith(expect.stringContaining("startNotPlanned"));
+
+      await user.click(screen.getByRole("button", { name: "saveAndPlanStart" }));
+      expect(createPerson).toHaveBeenCalledTimes(1);
+      expect(planChange).toHaveBeenLastCalledWith({ studentId: "s-new", kind: "START", date: "2099-03-15", studentGroupId: "g-7b" });
+    });
+
+    it("says in the list when a pupil in no class starts, and in which (E3b)", () => {
+      people.push({ ...person("st-9", "Nora", "Ny", "STUDENT", null), start: { date: "2099-03-15", className: "7B" } } as (typeof people)[number]);
+      try {
+        render(<PeoplePage />);
+        expect(within(screen.getByRole("row", { name: /Nora Ny/ })).getByText(/^startsOn\(7B\|/)).toBeInTheDocument();
+      } finally {
+        people.pop();
+      }
+    });
+
     it("says which waiting class change the save takes away, and that the last day stays (E3a)", async () => {
       const user = userEvent.setup();
       waitingChanges.rows = [

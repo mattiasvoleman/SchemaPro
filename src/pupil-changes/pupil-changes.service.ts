@@ -138,7 +138,7 @@ export class PupilChangesService {
    * judged as the single plan judges them; one who is in the class already is left as they are, as the direct move leaves
    * them. The plans are written when no row is refused.
    */
-  async planMoves(dto: BulkPlanMoveDto, user: AuthenticatedUser): Promise<BulkResult> {
+  async planMoves(dto: BulkPlanMoveDto, user: AuthenticatedUser): Promise<BulkResult<{ plannedChanges: number }>> {
     const schoolId = requireSchoolId(user);
     const createdById = requireUserId(user);
     const ids = uniqueIds(dto.ids);
@@ -191,6 +191,16 @@ export class PupilChangesService {
           }
         }
 
+        // How many of them have a waiting start or move that this one takes the place of.
+        const waiting =
+          writing.length === 0
+            ? []
+            : await tx.pupilChange.findMany({
+                where: { schoolId, studentId: { in: writing }, doneAt: null, kind: { in: ['START', 'MOVE'] } },
+                select: { studentId: true },
+              });
+        const replaced = new Set(waiting.map((row) => row.studentId)).size;
+
         if (writing.length > 0 && refused.length === 0) {
           await tx.pupilChange.deleteMany({
             where: { schoolId, studentId: { in: writing }, doneAt: null, kind: { in: ['START', 'MOVE'] } },
@@ -200,7 +210,7 @@ export class PupilChangesService {
           });
           await recordRead(tx, 'PEOPLE', writing, user.channel);
         }
-        return { done, refused };
+        return { done, refused, ...(replaced > 0 ? { consequences: { plannedChanges: replaced } } : {}) };
       });
     } catch (error) {
       if (error instanceof HttpException) throw error;

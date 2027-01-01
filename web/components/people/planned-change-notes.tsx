@@ -12,6 +12,12 @@ import { formatDay } from "@/lib/staffing-day";
 
 export type When = "now" | "date";
 
+/** The day after today in Sweden, the soonest a class change or a first day can be planned for. */
+export const tomorrow = (): string => {
+  const today = new Date().toLocaleDateString("sv-SE", { timeZone: "Europe/Stockholm" });
+  return new Date(Date.parse(`${today}T12:00:00Z`) + 86_400_000).toISOString().slice(0, 10);
+};
+
 /** Direkt or Ett datum. An empty day never stands for now: the choice does. */
 export function WhenChoice({ id, value, onChange }: { id: string; value: When; onChange: (when: When) => void }) {
   const t = useTranslations("pupilChanges");

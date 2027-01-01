@@ -10528,3 +10528,12 @@ The class history's trigger still reads a waiting plan's day, so a later change 
 ### 87.6 Tests
 
 `src/pupil-changes/*.spec.ts` and `web/components/people/pupil-changes.test.tsx`. On a real database: section 760 of `scripts/test/rls-policies.sql`, and `scripts/test/probe-ss12000-sync.ts` (ss-l), run by the adapter probe.
+
+### 87.7 A start, several pupils, and what the family sees
+
+No migration.
+
+- **A start** is planned for a pupil who is in no class, from tomorrow, into a class of the active läsår. The pupil is an active account from the day it is made, in no class until the day: they are in no class list, and are counted neither among the school's pupils nor among those without a class, and the crisis register and the reach of a Direkt notice leave them and their guardians out (`startedBy` in `src/users/placement.ts`).
+- **Several pupils** are moved from one day by `POST /api/v1/pupil-changes/bulk`, all of them or none, with a dry run that says how many waiting changes it takes the place of.
+- **The family** is told of a waiting start or class change, with the class and the first day, by `GET` of the week (`classChange`), read from `app.family_planned_class_changes()`; never a last day. The weeks after the day show the class the pupil is in until the change is made.
+- **Order.** API and web in either order: a web that is ahead of the API is told no line, and its bulk save from a day is refused with nothing written; an app or a web that is behind shows the week without the line.

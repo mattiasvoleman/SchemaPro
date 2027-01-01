@@ -4,7 +4,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { useLocale, useTranslations } from "next-intl";
 import { toast } from "sonner";
 import { BulkDeleteDialog, BulkEditDialog, BulkSelectField, type DeleteLines } from "@/components/bulk/bulk-dialogs";
-import { RemovedPlans, WhenChoice, type When } from "@/components/people/planned-change-notes";
+import { RemovedPlans, tomorrow, WhenChoice, type When } from "@/components/people/planned-change-notes";
 import { Button } from "@/components/ui/button";
 import { DateField } from "@/components/ui/date-field";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
@@ -40,6 +40,9 @@ export interface StudentChanges {
   studentGroupId?: string | null;
   isActive?: boolean;
 }
+
+/** The dialog's change: with `from` the class is planned from that day (POST /pupil-changes/bulk) instead of set now. */
+type Edit = StudentChanges & { from?: string };
 
 /** What a bulk pupil write makes stale: as a pupil's edit or delete one at a time, and the guardian links a delete takes. */
 export const STUDENT_BULK_KEYS = [
@@ -186,6 +189,12 @@ function StudentsEditDialog({
   onClose: () => void;
 }) {
   const t = useTranslations("bulk");
+  const tPeople = useTranslations("people");
+  const tChanges = useTranslations("pupilChanges");
+  const locale = useLocale();
+  const { planMoves } = usePupilChangeWrites();
+  const [when, setWhen] = useState<When>("now");
+  const [from, setFrom] = useState("");
   const [studentGroup, setStudentGroup] = useState<string | null>(null);
   const [status, setStatus] = useState<string | null>(null);
   // For how many of the ticked a planned change goes: asked of a dry run, which the database's own rule answers.
@@ -197,23 +206,34 @@ function StudentsEditDialog({
   const classes = homeClassOptions(groups, years, activeYearId, sharedClass === NONE ? null : sharedClass);
   const followingYear = nextYearOf(years, activeYearId);
   const chosenNextYear = groups.find((group) => group.id === studentGroup)?.academicYearId === followingYear?.id ? followingYear : undefined;
-  const changes: StudentChanges | null =
+  // A class from a day: a move into a class of the active läsår, with nothing else changed.
+  const canWait =
+    status === null && studentGroup !== null && groups.find((group) => group.id === studentGroup)?.academicYearId === activeYearId && activeYearId !== null;
+  const planned = canWait && when === "date";
+  // With Ett datum chosen nothing is saved without a day: an empty field never stands for now.
+  const dayMissing = planned && from === "";
+  const changes: Edit | null =
     studentGroup === null && status === null
       ? null
       : {
           ...(studentGroup !== null ? { studentGroupId: studentGroup === NONE ? null : studentGroup } : {}),
           ...(status !== null ? { isActive: status === ACTIVE } : {}),
+          ...(planned && from !== "" ? { from } : {}),
         };
+  const write = (body: BulkUpdateBody<Edit>) =>
+    body.changes.from === undefined
+      ? update(body)
+      : planMoves.mutateAsync({ ids: body.ids, studentGroupId: body.changes.studentGroupId!, date: body.changes.from, dryRun: body.dryRun });
   const asks = studentGroup !== null || status === INACTIVE;
-  const asked = JSON.stringify(changes);
+  const asked = JSON.stringify([changes, planned]);
   useEffect(() => {
-    if (!asks || changes === null) {
+    if (!asks || changes === null || dayMissing) {
       setLose(0);
       return;
     }
     let stale = false;
     setLose("counting");
-    update({ ids, changes, dryRun: true }).then(
+    write({ ids, changes, dryRun: true }).then(
       (result) => {
         const consequences = result.consequences as { plannedChanges?: number } | undefined;
         if (!stale) setLose(consequences?.plannedChanges ?? 0);
@@ -234,12 +254,12 @@ function StudentsEditDialog({
       entity="students"
       ids={ids}
       nameOf={nameOf}
-      update={update}
+      update={write}
       // Not saved before the count is said.
-      changes={lose === "counting" ? null : changes}
+      changes={lose === "counting" || dayMissing ? null : changes}
       onClose={onClose}
       onSaved={(count) => {
-        toast.success(t("saved", { count }));
+        toast.success(planned ? tPeople("classPlanned", { date: formatDay(from, locale) }) : t("saved", { count }));
         onClose();
       }}
     >
@@ -256,6 +276,23 @@ function StudentsEditDialog({
         onChange={setStudentGroup}
         count={ids.length}
       />
+      {canWait ? (
+        <div className="space-y-2">
+          <WhenChoice id="bulk-student-class" value={when} onChange={setWhen} />
+          {when === "date" ? (
+            <FormField id="bulk-class-from" label={tPeople("classFrom")} hint={dayMissing ? tChanges("dayMissing") : tPeople("classFromHint")}>
+              <DateField
+                id="bulk-class-from"
+                label={tPeople("classFrom")}
+                min={tomorrow()}
+                max={years.find((year) => year.id === activeYearId)?.endDate.slice(0, 10)}
+                value={from}
+                onChange={setFrom}
+              />
+            </FormField>
+          ) : null}
+        </div>
+      ) : null}
       <BulkSelectField
         id="bulk-student-status"
         label={t("studentFields.status")}

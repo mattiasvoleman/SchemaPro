@@ -322,7 +322,7 @@ describe('PupilChangesService', () => {
     const OTHER = '55555555-5555-4555-8555-555555555555';
     const HERE = '66666666-6666-4666-8666-666666666666';
     const ids = [PUPIL, OTHER, HERE].sort();
-    const run = (rows: unknown[], options: { dryRun?: boolean; ending?: string[] } = {}) => {
+    const run = (rows: unknown[], options: { dryRun?: boolean; ending?: string[]; waiting?: string[] } = {}) => {
       const built = world();
       const { tx } = built;
       tx.$queryRaw = jest.fn(async () => rows);
@@ -330,7 +330,9 @@ describe('PupilChangesService', () => {
         { id: FROM, academicYearId: YEAR },
         { id: TO, academicYearId: YEAR },
       ]);
-      tx.pupilChange!.findMany!.mockResolvedValue((options.ending ?? []).map((studentId) => ({ studentId })));
+      tx.pupilChange!.findMany!.mockImplementation(async ({ where }: { where: { kind: unknown } }) =>
+        ((where.kind === 'END' ? options.ending : options.waiting) ?? []).map((studentId) => ({ studentId })),
+      );
       tx.pupilChange!.createMany!.mockResolvedValue({ count: 0 });
       return { ...built, answer: built.service.planMoves({ ids, studentGroupId: TO, date: '2027-02-01', dryRun: options.dryRun === true }, admin) };
     };
@@ -360,9 +362,19 @@ describe('PupilChangesService', () => {
       expect(tx.pupilChange!.deleteMany).not.toHaveBeenCalled();
     });
 
-    it('is a dry run that writes nothing', async () => {
-      const { answer } = run([pupil(PUPIL), pupil(OTHER), pupil(HERE)], { dryRun: true });
-      await expect(answer).resolves.toMatchObject({ applied: false, dryRun: true, done: ids, refused: [] });
+    it('is a dry run that writes nothing, and says how many waiting changes it would take the place of', async () => {
+      const { tx, answer } = run([pupil(PUPIL), pupil(OTHER), pupil(HERE)], { dryRun: true, waiting: [OTHER, OTHER, HERE] });
+      await expect(answer).resolves.toMatchObject({
+        applied: false,
+        dryRun: true,
+        done: ids,
+        refused: [],
+        consequences: { plannedChanges: 2 },
+      });
+      expect(tx.pupilChange!.findMany).toHaveBeenCalledWith({
+        where: { schoolId: SCHOOL, studentId: { in: ids }, doneAt: null, kind: { in: ['START', 'MOVE'] } },
+        select: { studentId: true },
+      });
     });
   });
 });

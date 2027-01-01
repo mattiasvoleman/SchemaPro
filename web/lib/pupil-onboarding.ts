@@ -71,6 +71,8 @@ export interface PupilOnboarding {
   };
   /** The class the register holds for the pupil today, whichever läsår the page shows. */
   placement: OnboardingPlacement | null;
+  /** The first day and class of a pupil whose start is planned, who has no class until then. */
+  start?: { date: string; classId: string; className: string } | null;
   /** The läsår the halves, groups and divisions are of. */
   year: OnboardingYear | null;
   /** What the page may switch between: the active läsår, the one that follows it and the class's own. */
