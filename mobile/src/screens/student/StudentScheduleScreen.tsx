@@ -1,5 +1,5 @@
 import React from 'react';
-import { Text, TouchableOpacity } from 'react-native';
+import { Text, TouchableOpacity, View } from 'react-native';
 import { useRouter } from 'expo-router';
 import { makeStyles } from '../../theme/ThemeContext';
 import { useAuth } from '../../context/AuthContext';
@@ -14,7 +14,8 @@ import { FamilyWeek } from '../family/FamilyWeek';
  * show (publicTeacherDisplay, nobody by default), a substitute is marked and not
  * named, and the meal and the breaks are drawn among the lessons.
  *
- * A pupil of age finds their own absence report under the title (StudentAbsenceScreen.tsx).
+ * A pupil of age finds their own absence report and leave request under the title (StudentAbsenceScreen.tsx,
+ * StudentLeaveScreen.tsx).
  */
 export function StudentScheduleScreen({ comingAsked }: { readonly comingAsked?: number }): React.JSX.Element | null {
   const { authState } = useAuth();
@@ -22,17 +23,23 @@ export function StudentScheduleScreen({ comingAsked }: { readonly comingAsked?: 
   const router = useRouter();
   const styles = useStyles();
   if (!authState.teacherId) return null;
-  const absence = authState.ofAge ? (
-    <TouchableOpacity accessibilityRole="link" style={styles.link} onPress={() => router.push('/(student)/absence')}>
-      <Text style={styles.linkText}>{t('studentAbsence.link')}</Text>
-    </TouchableOpacity>
+  const ownForms = authState.ofAge ? (
+    <View style={styles.links}>
+      <TouchableOpacity accessibilityRole="link" style={styles.link} onPress={() => router.push('/(student)/absence')}>
+        <Text style={styles.linkText}>{t('studentAbsence.link')}</Text>
+      </TouchableOpacity>
+      <TouchableOpacity accessibilityRole="link" style={styles.link} onPress={() => router.push('/(student)/leave')}>
+        <Text style={styles.linkText}>{t('studentLeave.link')}</Text>
+      </TouchableOpacity>
+    </View>
   ) : undefined;
   return (
-    <FamilyWeek studentId={authState.teacherId} title={t('studentSchedule.title')} subtitle={t('childSchedule.body')} selector={absence} comingAsked={comingAsked} />
+    <FamilyWeek studentId={authState.teacherId} title={t('studentSchedule.title')} subtitle={t('childSchedule.body')} selector={ownForms} comingAsked={comingAsked} />
   );
 }
 
 const useStyles = makeStyles((c) => ({
-  link: { minHeight: 44, justifyContent: 'center', alignSelf: 'flex-start', marginHorizontal: 16 },
+  links: { flexDirection: 'row', flexWrap: 'wrap', columnGap: 24, marginHorizontal: 16 },
+  link: { minHeight: 44, justifyContent: 'center' },
   linkText: { color: c.text, fontWeight: '600', textDecorationLine: 'underline' },
 }));

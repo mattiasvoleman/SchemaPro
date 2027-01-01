@@ -359,6 +359,12 @@ describe('filingErrorText', () => {
     expect(filingErrorText(required, sv)).not.toContain('Gatewayns');
   });
 
+  it('tells a pupil the school no longer has as of age to ask the school', async () => {
+    const error = await refused('LEAVE_PUPIL_NOT_OF_AGE');
+    expect(filingErrorText(error, sv)).toBe('Skolan har inte dig som myndig. Fråga skolan.');
+    expect(filingErrorText(error, en)).toBe('The school does not have you as of age. Ask the school.');
+  });
+
   it('asks the form to show the contact only for the two contact refusals', async () => {
     expect(asksForContact(await refused('LEAVE_CONTACT_REQUIRED'))).toBe(true);
     expect(asksForContact(await refused('LEAVE_CONTACT_INCOMPLETE'))).toBe(true);
