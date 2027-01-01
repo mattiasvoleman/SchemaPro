@@ -1700,6 +1700,7 @@ export class MasterLessonsService {
           schoolId: lesson.school.id,
           userIds: recipients,
           type: 'SCHEDULE_CHANGED',
+          children: await this.notifications.childrenToName(tx, recipients),
           meta: {
             subjectName: subject?.name ?? '',
             dayOfWeek: place.dayOfWeek,
@@ -2291,6 +2292,7 @@ export class MasterLessonsService {
           schoolId: lesson.school.id,
           userIds: recipients,
           type: 'SCHEDULE_CHANGED',
+          children: await this.notifications.childrenToName(tx, recipients),
           meta: {
             subjectName: lesson.subject.name,
             dayOfWeek: after.dayOfWeek,

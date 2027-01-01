@@ -665,4 +665,35 @@ describe('notificationText', () => {
       '— har anmält frånvaro . Se Lärarfrånvaro på webben.',
     );
   });
+
+  it('puts the children a guardian’s notice names before the sentence, and says the sentence as before where it names none', () => {
+    const meta = { subjectName: 'Matematik', startsAt: at };
+    const ada = { id: 'a', name: 'Ada' };
+    const bo = { id: 'b', name: 'Bo' };
+    const say = (locale: 'sv' | 'en', type: NotificationType, children?: unknown[]) =>
+      notificationText(row(type, { ...meta, ...(children ? { children } : {}) }), translatorFor(locale), locale);
+    const plain = say('sv', 'LESSON_CANCELLED');
+    expect(say('sv', 'LESSON_CANCELLED', [ada])).toBe(`Ada: ${plain}`);
+    expect(say('sv', 'LESSON_CANCELLED', [ada, bo])).toBe(`Ada och Bo: ${plain}`);
+    expect(say('en', 'LESSON_CANCELLED', [ada, bo, { id: 'c', name: 'Cy' }])).toBe(`Ada, Bo and Cy: ${say('en', 'LESSON_CANCELLED')}`);
+    expect(say('sv', 'LESSON_CANCELLED', [])).toBe(plain);
+  });
+
+  it('does not say “a pupil” of a pupil it has just named', () => {
+    const meta = { fromSubjectName: 'Svenska', toSubjectName: 'Engelska', startsAt: at, children: [{ id: 'a', name: 'Ada' }] };
+    expect(notificationText(row('LESSON_PUPIL_MOVED', meta), translatorFor('sv'), 'sv')).toBe('Ada: Byte av lektion (tis 13 okt 08:00): Engelska i stället för Svenska.');
+    expect(notificationText(row('LESSON_PUPIL_MOVED', meta), translatorFor('en'), 'en')).toBe('Ada: Change of lesson (Tue 13 Oct 08:00): Engelska instead of Svenska.');
+  });
+
+  it('says one lesson moved for the day with both its times, and never as the weekly schedule', () => {
+    const to = '2026-10-15T13:00:00.000Z';
+    const say = (locale: 'sv' | 'en', meta: Record<string, unknown>) =>
+      notificationText(row('SCHEDULE_CHANGED', { subjectName: 'Matematik', startsAt: to, ...meta }), translatorFor(locale), locale);
+    expect(say('sv', { fromStartsAt: at })).toBe('Matematik (tis 13 okt 08:00) har flyttats till tors 15 okt 13:00.');
+    expect(say('en', { fromStartsAt: at })).toBe('Matematik (Tue 13 Oct 08:00) has been moved to Thu 15 Oct 13:00.');
+    // A notice written without the time it was moved from, and one whose lesson starts when it did.
+    expect(say('sv', {})).toBe('Matematik har flyttats till tors 15 okt 13:00.');
+    expect(say('sv', { fromStartsAt: to })).toBe('Matematik (tors 15 okt 13:00) har ändrats.');
+    expect(say('en', { fromStartsAt: to })).toBe('Matematik (Thu 15 Oct 13:00) was changed.');
+  });
 });

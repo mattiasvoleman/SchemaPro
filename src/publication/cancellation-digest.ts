@@ -186,11 +186,13 @@ export async function sendDigest(
       });
   }
   let told = 0;
+  const children = await notifications.childrenToName(tx, [...audience.people.keys()]);
   for (const group of groups.values()) {
     told += await notifications.notifyUsers(tx, {
       schoolId,
       userIds: group.userIds,
       type: 'CANCELLATION_DIGEST',
+      children,
       meta: {
         batchId: batch.id,
         name: batch.name,

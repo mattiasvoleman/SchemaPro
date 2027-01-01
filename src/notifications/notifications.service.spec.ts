@@ -793,4 +793,59 @@ describe('NotificationsService', () => {
       });
     });
   });
+
+  describe('childrenToName', () => {
+    const row = (guardianId: string, id: string, firstName: string, lastName: string, className: string | null = '7B') => ({ guardianId, id, firstName, lastName, className });
+
+    it('asks nothing when nobody is told', async () => {
+      tx.$queryRaw = jest.fn();
+      await expect(service.childrenToName(client(), [])).resolves.toEqual(new Map());
+      expect(tx.$queryRaw).not.toHaveBeenCalled();
+    });
+
+    it('names, for each guardian with more than one child at school, those of them the notice is about, and asks once for everybody', async () => {
+      tx.$queryRaw = jest.fn().mockResolvedValue([
+        row('two', 'pupil-b', 'Bo', 'Nord'),
+        row('two', 'pupil-a', 'Ada', 'Nord'),
+        row('one', 'pupil-a', 'Ada', 'Nord'),
+        row('elsewhere', 'pupil-c', 'Cy', 'Berg'),
+        row('elsewhere', 'pupil-d', 'Di', 'Berg'),
+      ]);
+      // The recipients hold the pupils beside their guardians, so by default they are the ones concerned. The two of one guardian are sorted by name.
+      const named = await service.childrenToName(client(), ['two', 'one', 'elsewhere', 'pupil-a', 'pupil-b']);
+      expect([...named]).toEqual([['two', [{ id: 'pupil-a', name: 'Ada' }, { id: 'pupil-b', name: 'Bo' }]]]);
+      expect(tx.$queryRaw).toHaveBeenCalledTimes(1);
+      // Somebody with one child needs no name to know whom it is about, and somebody whose children are not among the concerned gets none.
+      expect(named.has('one')).toBe(false);
+      expect(named.has('elsewhere')).toBe(false);
+    });
+
+    it('takes the concerned from the third argument where the recipients hold no pupils, and calls two of one first name apart', async () => {
+      tx.$queryRaw = jest.fn().mockResolvedValue([row('two', 'pupil-a', 'Ada', 'Nord'), row('two', 'pupil-b', 'Ada', 'Berg')]);
+      const named = await service.childrenToName(client(), ['two'], ['pupil-b']);
+      expect([...named]).toEqual([['two', [{ id: 'pupil-b', name: 'Ada Berg' }]]]);
+    });
+
+    it('is put on the guardian’s row only: the other rows, and the meta the push and the mail are made of, have no children', async () => {
+      const meta = { subjectName: 'Matematik' };
+      const children = new Map([['guardian', [{ id: 'pupil-a', name: 'Ada' }]]]);
+      process.env.RESEND_API_KEY = 'resend-key';
+      addressed([{ id: 'guardian', email: 'g@school.se' }, { id: 'pupil-a', email: 'a@school.se' }]);
+      const enqueue = jest.spyOn(delivery, 'enqueue');
+      await inTransaction((c) =>
+        service.notifyUsers(c, { schoolId: SCHOOL_ID, userIds: ['guardian', 'pupil-a'], type: 'SCHEDULE_CHANGED', meta, children, email: { subject: 'S', body: 'B' } }),
+      );
+      await flushDelivery();
+      // What waited for the commit to be delivered.
+      expect(enqueue).toHaveBeenCalledWith([expect.objectContaining({ meta })]);
+      expect(JSON.stringify(enqueue.mock.calls)).not.toContain('Ada');
+      expect(tx.notification.createMany).toHaveBeenCalledWith({
+        data: [
+          expect.objectContaining({ userId: 'guardian', meta: { subjectName: 'Matematik', children: [{ id: 'pupil-a', name: 'Ada' }] } }),
+          expect.objectContaining({ userId: 'pupil-a', meta }),
+        ],
+      });
+      expect(meta).toEqual({ subjectName: 'Matematik' });
+    });
+  });
 });

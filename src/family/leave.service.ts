@@ -147,8 +147,10 @@ export interface LeaveRequestView {
   schoolDays: number | null;
   /** Who decides it now: the mentors when the delegation covers it, else the admin. Null once decided, and for a family. */
   decides: 'MENTOR' | 'ADMIN' | null;
-  /** Staff's waiting request whose decision no one is told of in Rastra: the decider is to tell the home. */
+  /** Staff's waiting request whose decision no one is told of in Rastra: the decider is to tell the home, or the pupil of age. */
   decisionNoticeReachesNobody: boolean;
+  /** With the one above: the pupil is of age, so it is the pupil the decider tells. False wherever somebody is told. */
+  decisionNoticePupilOfAge: boolean;
   /** The pupil's mentors on the request's dates, whoever decides. */
   mentors: Array<{ id: string; name: string }>;
   /** The mentors who may decide it now; empty when the admin does. */
@@ -200,12 +202,13 @@ const nameOf = (person: { firstName: string; lastName: string } | null | undefin
   person ? `${person.firstName} ${person.lastName}` : null;
 
 /**
- * Of the waiting requests given, those whose decision nobody is told of. app.leave_decision_recipient holds the rule, and
- * answers the school's staff alone: for anybody else every id given comes back.
+ * Of the waiting requests given, those whose decision nobody is told of, each with whether its pupil is of age.
+ * app.leave_decision_recipient holds the rule, and answers the school's staff alone: for anybody else every id given comes
+ * back, none of them as of age.
  */
-export async function requestsNobodyIsToldOf(tx: PrismaClient, ids: string[]): Promise<string[]> {
-  const rows = await tx.$queryRaw<Array<{ id: string }>>`SELECT r."id" FROM unnest(${ids}::uuid[]) AS r("id") WHERE app.leave_decision_recipient(r."id") IS NULL`;
-  return rows.map((row) => row.id);
+export async function requestsNobodyIsToldOf(tx: PrismaClient, ids: string[]): Promise<Map<string, boolean>> {
+  const rows = await tx.$queryRaw<Array<{ id: string; ofAge: boolean | null }>>`SELECT r."id", app.leave_untold_pupil_of_age(r."id") AS "ofAge" FROM unnest(${ids}::uuid[]) AS r("id") WHERE app.leave_decision_recipient(r."id") IS NULL`;
+  return new Map(rows.map((row) => [row.id, row.ofAge === true]));
 }
 
 /**
@@ -409,7 +412,8 @@ export class LeaveService {
    * The admin's decision, or the deciding mentor's (a TEACHER, whose
    * transaction finds the request only when it is theirs to decide).
    * Recorded with the role it was made in. Approval writes the absence of
-   * each skoldag; the requester is told either way.
+   * each skoldag. The notice goes to whom app.leave_decision_recipient names;
+   * where that is nobody, the answer says so.
    */
   async decideLeaveRequest(id: string, dto: DecideLeaveRequestDto, user: AuthenticatedUser) {
     const asMentor = user.role === Role.TEACHER;
@@ -441,7 +445,6 @@ export class LeaveService {
           id: true,
           schoolId: true,
           studentId: true,
-          requestedById: true,
           startDate: true,
           endDate: true,
           status: true,
@@ -509,13 +512,14 @@ export class LeaveService {
       const studentName = `${request.student.firstName} ${request.student.lastName}`;
       const range = `${from} – ${to}`;
       const approved = dto.status === 'APPROVED';
-      // Whoever applied is told, or the pupil where a guardian applied and the pupil has since come of age (K6b). A request that names no requester may
-      // have nobody to tell.
-      const [recipient] = await tx.$queryRaw<Array<{ userId: string | null }>>`SELECT app.leave_decision_recipient(${id}::uuid) AS "userId"`;
+      // app.leave_decision_recipient says who is told: whoever applied, while they are the pupil's guardian, or the pupil once of age (K6b; an
+      // administrator keeps the notice of one they registered). Nobody where it says so, and then the answer says whom the school is to tell.
+      const [recipient] = await tx.$queryRaw<
+        Array<{ userId: string | null; ofAge: boolean | null }>
+      >`SELECT app.leave_decision_recipient(x."id") AS "userId", app.leave_untold_pupil_of_age(x."id") AS "ofAge" FROM (SELECT ${id}::uuid AS "id") x`;
       await this.notifications.notifyUsers(tx, {
         schoolId: request.schoolId,
-        // The function's answer stands when it answers, NULL too: who filed may have been removed since the request was read above.
-        userIds: (recipient ? [recipient.userId] : [request.requestedById]).filter((userId): userId is string => userId !== null),
+        userIds: recipient?.userId ? [recipient.userId] : [],
         type: 'LEAVE_DECIDED',
         meta: {
           leaveRequestId: id,
@@ -538,7 +542,14 @@ export class LeaveService {
       this.logger.log(
         `Leave request decided [request=${id}, status=${dto.status}, as=${decidedAs}, absenceDays=${absenceDays}]`,
       );
-      return { id, status: dto.status, decidedAs, absenceDays };
+      return {
+        id,
+        status: dto.status,
+        decidedAs,
+        absenceDays,
+        decisionNoticeReachesNobody: !recipient?.userId,
+        decisionNoticePupilOfAge: recipient?.ofAge === true,
+      };
     });
   }
 
@@ -700,9 +711,9 @@ export class LeaveService {
       const nameOfId = (id: string | null) => (id ? nameOf(byId.get(id)) : null);
       const mentorsOf = (ids: readonly string[]) => ids.map((id) => ({ id, name: nameOfId(id) ?? '—' }));
 
-      // Only a waiting request that names no requester can be without a recipient, so only those are asked about.
-      const unnamed = staff ? answered.filter((row) => row.status === 'PENDING' && row.requestedById === null).map((row) => row.id) : [];
-      const untold = new Set(unnamed.length === 0 ? [] : await requestsNobodyIsToldOf(tx, unnamed));
+      // Said before the decision, to the staff: of the requests that still wait, the ones whose decision reaches nobody.
+      const waiting = staff ? answered.filter((row) => row.status === 'PENDING').map((row) => row.id) : [];
+      const untold = waiting.length === 0 ? new Map<string, boolean>() : await requestsNobodyIsToldOf(tx, waiting);
 
       const requests: LeaveRequestView[] = answered.map((row) => {
         const fact = factsById.get(row.id);
@@ -737,6 +748,7 @@ export class LeaveService {
           schoolDays: fact ? fact.schoolDays : null,
           decides: fact && pending ? (fact.decidingMentorIds.length > 0 ? 'MENTOR' : 'ADMIN') : null,
           decisionNoticeReachesNobody: untold.has(row.id),
+          decisionNoticePupilOfAge: untold.get(row.id) === true,
           mentors: fact ? mentorsOf(fact.mentorIds) : [],
           decidingMentors: fact ? mentorsOf(fact.decidingMentorIds) : [],
           year:

@@ -10386,7 +10386,6 @@ SELECT 'LeaveRequests', count(*) FROM "LeaveRequests" WHERE "requestedById" IS N
 
 Section 700 of `scripts/test/rls-policies.sql` and 700o of `rls-owner-checks.sql`, and section 334 of the latter for the two keys. On a real database through the services: `(lx)` in `scripts/test/probe-leave.ts`, run by the adapter probe, and `(k-x)` in `scripts/test/probe-school-export.ts`. `src/common/removal-inventory.spec.ts` holds the inventory of keys to the schema.
 
-
 ## 80. The school's telephone and e-mail
 
 Migration `20270501090000_skolans_telefon_och_epost`.
@@ -10448,6 +10447,28 @@ The code can be rolled back and the migration can stay: the policies keep the ru
 
 Section 720 of `scripts/test/rls-policies.sql`, and 596o of `rls-owner-checks.sql`. On a real database through the services: `(ea3)` and `(ea7)` in `scripts/test/probe-elevens-franvaroanmalan.ts`, run by the adapter probe. `src/family/family.service.spec.ts`, `src/family/family-reads.service.spec.ts` and `test/portal.e2e-spec.ts`.
 
+## 82. A guardian's notice names the child
+
+Migration `20270503090000_en_raderad_elevs_namn_lamnar_vardnadshavarens_notiser`.
+
+### 82.1 The rule
+
+A notice about lessons to a guardian with more than one child at school carries, on that guardian's own inbox row, `meta.children`: `{id, name}` of the children it is about, each called as the guardian's pages call them (the first name; the whole name where two share it; the class or a number where the whole name is the same too). That is a lesson called off, going ahead, covered, supervised or moved to another room, a changed weekly schedule, an avbokning and a pupil moved to a parallel lesson. The web's bell and the app say the names before the sentence. The push and the e-mail carry none of it. A change of a whole year that is written in pieces (a handover of a teacher's lessons) names nobody: a piece does not see the children a later piece reaches.
+
+A notice of one lesson moved for the day says where the lesson stood and where it stands (`meta.fromStartsAt` and `meta.startsAt`).
+
+A pupil who is deleted or pseudonymised leaves `meta.children`, name and all, in the same transaction.
+
+### 82.2 Order and rollback
+
+Apply the migration before merging. It replaces one function and locks no table. An app from before the release shows the notices without the names.
+
+To roll back, revert the code of the merge and leave the migration: the function only takes entries out, and a row already written with `meta.children` is read by the older code as it reads any other key it does not know.
+
+### 82.3 Tests
+
+`src/family/child-name.spec.ts`, `src/notifications/notifications.service.spec.ts`, the specs of the services that send the notices, `web/components/layout/notice-text.test.ts` and `mobile/src/services/notificationText.test.ts`. On a real database: section 730o of `scripts/test/rls-owner-checks.sql` (a deleted and a pseudonymised pupil leave the notices), and the lookup of the names in the adapter probe.
+
 ## 83. A pupil sees their whole läsår of attendance
 
 Migration `20270505090000_elevens_narvaro_for_en_period`.
@@ -10473,6 +10494,32 @@ Apply the migration before merging. It adds one function, changes no row and loc
 The migration stays. Revert the code of the merge, not the migration or section 690: the function stays unused. No SQL is needed.
 
 ### 83.4 Tests
+
+`src/attendance/student-attendance.service.spec.ts`, `test/student-attendance.e2e-spec.ts`, `web/app/[locale]/(app)/student/attendance/page.test.tsx` and `web/lib/own-attendance.contract.test.ts`. On a real database: section 690 of `scripts/test/rls-policies.sql`, and `scripts/test/probe-elevens-narvaro.ts` (en4, en5), run by the adapter probe.
+
+## 84. The decision on a leave request reaches a guardian only while they are one
+
+Migration `20270506090000_ledighetsbeskedet_gar_bara_till_den_som_an_ar_vardnadshavare`.
+
+### 84.1 The rule
+
+Notice, e-mail and push of a decision go to whoever applied, while they are the pupil's guardian (a row in `GuardianStudents`).
+
+- For a pupil of age they go to the pupil instead, unless an administrator registered the request.
+- A pupil is told the decision on their own request, and an administrator on one they registered.
+- Nobody whose account is deactivated is told.
+- Anybody else is told nothing, and then nobody is: `app.leave_decision_recipient` answers NULL. The school's list says so before the decision, and the answer to the decision says so (`decisionNoticeReachesNobody`). `decisionNoticePupilOfAge` (`app.leave_untold_pupil_of_age`, which answers only where nobody is told) says whether the school tells the pupil or the home.
+- A mail or push of the decision that still waits in the queue for a guardian whose link to the pupil is gone is not sent (`app.outbound_hidden_leave_notices`).
+
+The notice that a guardian declined consent follows the same rules (`app.leave_consent_answer`, and the queue's).
+
+### 84.2 Order and rollback
+
+The migration creates two functions and replaces three. It takes no table lock and writes no row: apply it before merging, and merge directly after. The rule takes effect when the migration is run. Rollback: revert the merge and leave the migration.
+
+### 84.3 Tests
+
+Section 740 of `scripts/test/rls-policies.sql`, `src/family/leave.service.spec.ts`, and the page tests of `/admin/leave` and `/teacher/ledighet`.
 
 `src/attendance/student-attendance.service.spec.ts`, `test/student-attendance.e2e-spec.ts`, `web/app/[locale]/(app)/student/attendance/page.test.tsx` and `web/lib/own-attendance.contract.test.ts`; in the app `mobile/src/services/ownAttendance.test.ts` and `mobile/src/screens/student/StudentAttendanceScreen.test.tsx`. On a real database: section 690 of `scripts/test/rls-policies.sql`, and `scripts/test/probe-elevens-narvaro.ts` (en4, en5), run by the adapter probe.
 

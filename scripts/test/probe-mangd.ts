@@ -189,6 +189,7 @@ async function main() {
   const told: number[] = [];
   const people = ['00000000-0000-4000-8000-0000000000a1', '00000000-0000-4000-8000-0000000000a2'];
   const notifications = {
+    childrenToName: async () => new Map(),
     recipientsForLessons: async () => people,
     recipientsPerLesson: async (_tx: unknown, scopes: readonly unknown[]) => {
       told.push(scopes.length);

@@ -44,7 +44,7 @@ async function main() {
   const api = new PrismaService();
   await api.onModuleInit();
   const realtime = { notifyMasterTimetableChanged: () => undefined };
-  const notifications = { recipientsForLessons: async () => [], notifyUsers: async () => undefined };
+  const notifications = { childrenToName: async () => new Map(), recipientsForLessons: async () => [], notifyUsers: async () => undefined };
   const masters = new MasterLessonsService(api, realtime as never, notifications as never);
   const mass = new MassEditService(api, masters, new ScheduleVersionsService(api, notifications as never), new LessonSplitService(api, realtime as never, masters));
   let failures = 0;

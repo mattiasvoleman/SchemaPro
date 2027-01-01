@@ -155,6 +155,7 @@
       <tr><td class="k"><span class="path">Planering › Timplansposter</span></td><td>En sökväg i menyn till vänster. Klicka posterna i angiven ordning.</td></tr>
       <tr><td class="k"><span class="ui">Generera schema</span></td><td>Namnet på en knapp, ett fält eller en rubrik så som det står i gränssnittet.</td></tr>
       <tr><td class="k">Kontrollera</td><td>Ett kort test som visar om momentet lyckades. Hoppa inte över dem — de fångar fel medan de fortfarande är billiga att rätta.</td></tr>
+      <tr><td class="k">Datum</td><td>I ett datumfält med en kalenderknapp bredvid rutan väljer du dagen i kalendern eller skriver den: <em>2027-06-11</em>, <em>2027-6-11</em>, <em>20270611</em>, <em>11/6 2027</em> eller <em>11.6.2027</em>. Året måste stå med. Rutan visar sedan dagen som <em>2027-06-11</em>. Går det du skrev inte att läsa som ett datum säger fältet det när du lämnar rutan, och det du skrev används inte.</td></tr>
       <tr><td class="k">Start och slut</td><td>När du ändrar starttiden följer sluttiden med, så att det du ändrar behåller sin längd, tills du själv har skrivit en sluttid; sluttiden går dock längst till 23.59. Det gäller lektioner, klasslärarens flyttar, bokningar, raster, lunchsittningar, rastvaktspass, aktiviteter och de tider ett uppdrag blockerar i schemat. Gränser som sätts var för sig, som ramtider och spärrade tider, flyttas inte med.</td></tr>
     </tbody>
   </table>
@@ -12388,10 +12389,18 @@
   <p>
     <strong>Frånvaroanmälan och ledighetsansökan är elevens.</strong> Tas den som anmälde eller ansökte bort står de
     kvar: en borttagning av den som anmälde tar dem inte med sig. Vid ansökan står då <em>Ansökt av en person som är borttagen</em>. En
-    väntande ansökan beslutas som andra, och bara en myndig elev kan dra tillbaka den. Beskedet går till en myndig elev.
-    För en omyndig elev får ingen det, och det står vid ansökan före beslutet: <em>Den som ansökte är borttagen, så ingen
-    får besked i Rastra. Meddela hemmet.</em> I skolans export och i registerutdraget är uppgiften om vem som anmälde
-    eller ansökte tom.
+    väntande ansökan beslutas som andra, och bara en myndig elev kan dra tillbaka den. I skolans export och i
+    registerutdraget är uppgiften om vem som anmälde eller ansökte tom.
+  </p>
+  <p>
+    <strong>Vem som får beskedet om en ledighetsansökan.</strong> Den som ansökte, så länge hen är barnets
+    vårdnadshavare. Är eleven myndig går beskedet till eleven i stället, utom när en administratör har lagt in ansökan.
+    Eleven får beskedet om sin egen ansökan, och en administratör om en ansökan hen har lagt in. Den vars konto är
+    avslutat får inget besked. Får ingen beskedet står det vid ansökan före beslutet, och sidan säger det igen när du
+    har beslutat: <em>Ingen får besked om beslutet i Rastra. Meddela hemmet.</em> För en myndig elev står
+    <em>Meddela eleven</em>. Samma regel gäller beskedet om att en vårdnadshavare inte samtyckte, och ett mejl eller en
+    pushnotis med beskedet som ännu inte har gått till en vårdnadshavare skickas inte när kopplingen till barnet är
+    borttagen.
   </p>
   <p>
     Ett beslut kan sparas som PDF. Under <span class="ui">Beviljade</span> och
@@ -14152,7 +14161,8 @@
       upphört (kopplingen är borttagen, eller hen eller eleven är inaktiv) håller inte upp ansökan, på samma sätt som
       i Kvittens (6.16). För en myndig elev har ingen vårdnadshavare vårdnaden: en ansökan om eleven frågar
       ingen (6.7). Ett <em>nej</em> avslutar ansökan: den får statusen
-      <em>Avslutad av vårdnadshavare</em>, ingen beslutar den, och den som ansökte får en notis som inte säger vem.
+      <em>Avslutad av vårdnadshavare</em>, ingen beslutar den, och den som ansökte får en notis som inte säger vem, så
+      länge hen är barnets vårdnadshavare eller har lagt in ansökan som administratör.
       Svaret kan inte ändras.</li>
     <li><strong>Minsta antal dagar i förväg</strong> (1–90 kalenderdagar, räknade från skolans dag till första dagen).
       Skolan väljer vad en senare ansökan möter: formuläret <em>nekar</em> den med ett tydligt besked, eller släpper in

@@ -96,7 +96,7 @@ function setup(over: { lesson?: MovingLesson | null; verdict?: DayMoveVerdict; v
     // The write's own is the day operations'; the judge is asked after it has answered.
     reinstate: jest.fn(async (id: string, _user: unknown) => ({ id, status: 'SCHEDULED', note: null })),
   };
-  const notifications = { recipientsForLessons: jest.fn().mockResolvedValue(['pupil-1', 'guardian-1']), notifyUsers: jest.fn().mockResolvedValue(3) };
+  const notifications = { recipientsForLessons: jest.fn().mockResolvedValue(['pupil-1', 'guardian-1']), notifyUsers: jest.fn().mockResolvedValue(3), childrenToName: jest.fn().mockResolvedValue(new Map()) };
   const realtime = { notifyCoverBoardChanged: jest.fn(), notifyLessonChanged: jest.fn().mockResolvedValue(undefined) };
   const service = new DayMoveService(
     prisma as unknown as PrismaService,
@@ -221,8 +221,9 @@ describe('DayMoveService.move', () => {
     expect(world.notifications.notifyUsers).toHaveBeenCalledWith(world.tx, {
       schoolId: SCHOOL,
       userIds: ['pupil-1', 'guardian-1', 'teacher-1', 'teacher-2'],
+      children: new Map(),
       type: 'SCHEDULE_CHANGED',
-      meta: { subjectName: 'Matematik', startsAt: '2099-03-26T13:00:00.000Z' },
+      meta: { subjectName: 'Matematik', startsAt: '2099-03-26T13:00:00.000Z', fromStartsAt: '2099-03-24T09:00:00.000Z' },
     });
   });
 

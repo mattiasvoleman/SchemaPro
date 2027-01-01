@@ -53,7 +53,7 @@ type Check = (label: string, body: () => Promise<void>) => Promise<void>;
 
 export async function brickorChecks(owner: Client, api: PrismaService, check: Check): Promise<void> {
   const realtime = { notifyMasterTimetableChanged: () => undefined };
-  const notifications = { recipientsForLessons: async () => [], notifyUsers: async () => undefined };
+  const notifications = { childrenToName: async () => new Map(), recipientsForLessons: async () => [], notifyUsers: async () => undefined };
   const masters = new MasterLessonsService(api, realtime as never, notifications as never);
   const slug = `${SLUG}-0`;
   await owner.query(`DELETE FROM "Schools" WHERE slug = $1`, [slug]);

@@ -179,6 +179,7 @@ async function main(): Promise<void> {
   await api.onModuleInit();
   const realtime = { notifyMasterTimetableChanged: () => undefined } as never;
   const notifications = {
+    childrenToName: async () => new Map(),
     recipientsForLessons: async () => [],
     recipientsPerLesson: async (_tx: unknown, scopes: readonly unknown[]) => scopes.map(() => []),
     notifyUsers: async () => 0,
