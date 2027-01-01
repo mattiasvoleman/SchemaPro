@@ -96,7 +96,7 @@ describe("useDirectReachAsk", () => {
     const dialog = await screen.findByRole("dialog");
     expect(dialog.textContent).toContain("Ändringen når familjerna direkt");
     expect(dialog.textContent).toContain("en publicering gäller 2026-08-01–2027-06-11");
-    expect(dialog.textContent).toContain("får eleverna i den och deras vårdnadshavare en notis");
+    expect(dialog.textContent).toContain("får eleverna i den, deras vårdnadshavare och lektionens lärare en notis");
     expect(dialog.textContent).toContain("412 elever och 689 vårdnadshavare");
     expect(run).not.toHaveBeenCalled();
 
@@ -189,7 +189,7 @@ describe("useDirectReachAsk", () => {
     expect(dialog.textContent).toContain("Ingen notis skickas");
     expect(dialog.textContent).toContain("som ser schemat");
     // It does not say that families get a notice: none is sent.
-    expect(dialog.textContent).not.toContain("får eleverna i den och deras vårdnadshavare en notis");
+    expect(dialog.textContent).not.toContain("får eleverna i den, deras vårdnadshavare och lektionens lärare en notis");
     await userEvent.click(screen.getByRole("button", { name: "Fortsätt i Direkt" }));
     await expect(outcome).resolves.toBe("saved");
     expect(run).toHaveBeenCalledWith("DIRECT");

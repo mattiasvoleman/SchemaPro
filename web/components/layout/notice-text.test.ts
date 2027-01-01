@@ -325,3 +325,23 @@ describe("the notice of one lesson moved for the day", () => {
     expect(say("sv", row("SCHEDULE_CHANGED", { subjectName: "Matematik", dayOfWeek: 2, startTime: "08:00" }))).toBe("Veckoschemat för Matematik har ändrats.");
   });
 });
+
+describe("the notice that the schedule has changed", () => {
+  const weekly = row("SCHEDULE_CHANGED", { subjectName: "Svenska", dayOfWeek: 2, startTime: "08:10", endTime: "09:00", date: "2027-03-09" });
+  const moved = row("SCHEDULE_CHANGED", { subjectName: "Svenska", startsAt: "2027-03-10T07:10:00.000Z", fromStartsAt: "2027-03-09T07:10:00.000Z" });
+
+  it("leads one who teaches to their own week, the one it names", () => {
+    expect(noticeHref(weekly, "TEACHER")).toBe("/teacher?week=2027-03-09");
+    expect(noticeHref(moved, "SCHOOL_ADMIN", true)).toBe("/teacher?week=2027-03-10");
+    expect(noticeHref(row("SCHEDULE_CHANGED", { subjectName: "Svenska", dayOfWeek: 2 }), "TEACHER")).toBe("/teacher");
+  });
+
+  it("opens the week a handover of lessons begins, which is the day its notice names", () => {
+    const handover = row("SCHEDULE_CHANGED", { subjectName: "Svenska", handoverId: "h", direction: "TO", fromDate: "2027-04-05" });
+    expect(noticeHref(handover, "TEACHER")).toBe("/teacher?week=2027-04-05");
+  });
+
+  it.each(["GUARDIAN", "STUDENT", "SCHOOL_ADMIN"] as const)("leads nowhere for one who does not teach (%s)", (role) => {
+    expect(noticeHref(weekly, role)).toBeUndefined();
+  });
+});

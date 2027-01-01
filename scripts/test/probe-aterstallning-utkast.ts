@@ -726,7 +726,8 @@ async function main(): Promise<void> {
       await svc.versions.restore(version.id, school.admin);
       told.length = 0;
       await publishDraft(school, svc);
-      assert.deepEqual(told.map((meta) => [meta.dayOfWeek, meta.startTime, meta.endTime]), [[4, '13:00', '14:00']]);
+      // Two notices, the lesson's teacher's and then the families', and both name the place the rows had.
+      assert.deepEqual(told.map((meta) => [meta.dayOfWeek, meta.startTime, meta.endTime]), [[4, '13:00', '14:00'], [4, '13:00', '14:00']]);
     });
 
     await check('(ux) the board\'s Ångra of a lift while a restore waits for its publication names the weeks the note keeps: the rows the note takes are not kept by it', async () => {

@@ -1124,11 +1124,11 @@ export class CoverService {
       const timezone = await schoolTimezone(tx, schoolId);
       await sendNotices(this.notifications, tx, schoolId, timezone, notices.filter((notice): notice is PendingNotice => notice.kind !== 'ARRIVING'), key);
       for (const notice of notices) {
-        if (notice.kind === 'ARRIVING') await this.calendarLessons.notifyLessonTeacher(tx, notice.lessonId, notice.userId, timezone, key);
+        if (notice.kind === 'ARRIVING' && notice.userId !== user.userId) await this.calendarLessons.notifyLessonTeacher(tx, notice.lessonId, notice.userId, timezone, key);
       }
       await sendPassNotices(this.notifications, tx, schoolId, timezone, passNotices, key);
       for (const notice of classNotices) {
-        await this.calendarLessons.notifyLessonClass(tx, notice.lessonId, notice.type, notice.teacherIds, timezone, key);
+        await this.calendarLessons.notifyLessonClass(tx, notice.lessonId, notice.type, notice.teacherIds, timezone, key, user.userId);
       }
       // The colleagues asked who did not get it: it is taken (Vikariefrågan).
       for (const closed of closedRequests) {

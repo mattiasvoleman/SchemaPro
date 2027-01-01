@@ -44,7 +44,7 @@ export class NotificationPreferencesService {
   async put(dto: NotificationPreferencesDto, user: AuthenticatedUser): Promise<{ types: NotificationPreference[] }> {
     const userId = requireUserId(user);
     const schoolId = requireSchoolId(user);
-    // An administrator who teaches (Users.teaches) is offered the teacher's three notices besides their own.
+    // An administrator who teaches (Users.teaches) is offered the teacher's four notices besides their own.
     const offered = isChoosingRole(user.role) ? typesFor(user.role, user.teaches) : [];
     const required = isChoosingRole(user.role) ? REQUIRED_BY_ROLE[user.role] : new Set<NotificationKind>();
     for (const type of dto.optOut as NotificationKind[]) {
