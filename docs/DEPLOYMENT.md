@@ -9508,7 +9508,7 @@ It takes `ACCESS EXCLUSIVE` on `Users`, `UserRoleChanges`, `LeaveRequests`, `Abs
 - **A guardian still reads the timetable and the calendar feed of a pupil of age**, and is asked by Kvittens as before. Whether they should is the school's question and a lawyer's. They do not read the pupil's attendance or absence reports (§81), and the notice of an unreported absence and the absence watch do not reach them (§72).
 - **A guardian no longer takes back a request they filed** once the pupil is of age: it is the pupil's to take back (or the school's to reject).
 - **A pupil's absence report** does not ask for the date.
-- **The mobile app has no leave form for pupils.** The web does, on *Mitt schema*.
+- **The app does not save the decision as a document** for a pupil of age. The web does, on *Mitt schema*. Applying and taking back are in both.
 
 ### 55.4 The SS12000 sync sets the date
 
@@ -9882,7 +9882,7 @@ The gateway, the web and the app can be rolled back and the policies can stay: t
 
 ### 64.4 What is not done
 
-The app's form for a pupil asks for no note, so that no free text about health is gathered there, and the app has no leave form for pupils (§55.3). A guardian reports nothing for a child of age (§81).
+The app's form for a pupil asks for no note, so that no free text about health is gathered there. A guardian reports nothing for a child of age (§81).
 
 ### 64.5 Tests
 
