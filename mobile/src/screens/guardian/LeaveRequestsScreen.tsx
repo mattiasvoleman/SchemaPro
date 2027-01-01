@@ -287,8 +287,9 @@ export function LeaveRequestsScreen(): React.JSX.Element {
       if (inFlight.current.has(leave.id)) return;
       inFlight.current.add(leave.id);
       setWithdrawing((current) => ({ ...current, [leave.id]: true }));
-      /** Null where no answer came. */
+      /** Null where the gateway's own answer did not come: nothing at all, or a 5xx, which a server on the way may have given. */
       let said: string | null;
+      let serverError = false;
       try {
         await withdrawLeaveRequest(leave.id);
         // Over the list at once; the read after it is the gateway's own word.
@@ -296,14 +297,19 @@ export function LeaveRequestsScreen(): React.JSX.Element {
         said = t('leave.withdraw.done');
       } catch (failure) {
         console.warn(`[Leave] Withdrawal failed: ${failure instanceof Error ? failure.name : 'unknown'}`);
-        said = failure instanceof ApiError ? withdrawErrorText(failure, t) : null;
+        serverError = failure instanceof ApiError && failure.status >= 500;
+        said = failure instanceof ApiError && !serverError ? withdrawErrorText(failure, t) : null;
       }
       // An alert is heard on both platforms, and is still there when the row is not.
       if (said !== null) Alert.alert(t('leave.alertTitle'), said);
       // Read again whichever way it went: a refusal says the row is stale.
       const rows = await load().catch(() => undefined);
       // No answer is no refusal: the gateway may have taken it back before the answer was lost, so the list says which.
-      if (said === null) Alert.alert(t('leave.alertTitle'), unansweredWithdrawText(rows?.find((row) => row.id === leave.id)?.status, t));
+      if (said === null) {
+        const status = rows?.find((row) => row.id === leave.id)?.status;
+        // Still waiting after a 5xx: the connection is not what failed.
+        Alert.alert(t('leave.alertTitle'), serverError && status === 'PENDING' ? t('leave.withdraw.failed') : unansweredWithdrawText(status, t));
+      }
       inFlight.current.delete(leave.id);
       if (alive.current) setWithdrawing((current) => omitKey(current, leave.id));
     },

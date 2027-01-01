@@ -996,6 +996,38 @@ describe('taking a request back', () => {
     await answerYes();
     expect(lastSaid()).toEqual([sv('leave.alertTitle'), sv('leave.withdraw.noAnswer')]);
   });
+
+  it('reads the list before it speaks where a server on the way answered for the gateway', async () => {
+    jest.mocked(withdrawLeaveRequest).mockRejectedValue(new ApiError(502, 'HTTP 502'));
+    read([own()]);
+    tree = await render();
+    await press(buttonsLabelled(tree, TAKE)[0]!);
+    read([own({ status: 'WITHDRAWN' })]);
+    await answerYes();
+    expect(jest.mocked(Alert.alert).mock.calls).toHaveLength(2);
+    expect(lastSaid()).toEqual([sv('leave.alertTitle'), sv('leave.withdraw.done')]);
+  });
+
+  it('says it did not go after such an answer where the list still has it waiting', async () => {
+    jest.mocked(withdrawLeaveRequest).mockRejectedValue(new ApiError(503, 'HTTP 503'));
+    read([own()]);
+    tree = await render();
+    await press(buttonsLabelled(tree, TAKE)[0]!);
+    await answerYes();
+    expect(lastSaid()).toEqual([sv('leave.alertTitle'), sv('leave.withdraw.failed')]);
+  });
+
+  it('can be sent again after a try that did not go', async () => {
+    jest.mocked(withdrawLeaveRequest).mockRejectedValueOnce(new TypeError('Network request failed'));
+    read([own()]);
+    tree = await render();
+    await press(buttonsLabelled(tree, TAKE)[0]!);
+    await answerYes();
+    jest.mocked(Alert.alert).mockClear();
+    await press(buttonsLabelled(tree, TAKE)[0]!);
+    await answerYes();
+    expect(jest.mocked(withdrawLeaveRequest).mock.calls).toHaveLength(2);
+  });
 });
 
 describe('reading again', () => {
