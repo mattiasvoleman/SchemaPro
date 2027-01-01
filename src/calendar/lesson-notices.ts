@@ -62,7 +62,7 @@ export interface WeekLessonNamed {
  * order. Who is told of a lesson is decided as before (`told`: the lesson's class, their guardians and the teachers who left it); this only gathers it by person and week. Whoever
  * is told of one lesson of a week is not among these, and gets that lesson's own notice.
  *
- * The e-mail names no child, as no push or e-mail of a lesson does (N3): the names stand before the notice in Rastra (`meta.children`). A guardian whose lessons are not all about
+ * The e-mail names no child, as no push or e-mail of a lesson does: the names stand before the notice in Rastra (`meta.children`). A guardian whose lessons are not all about
  * the same of their children is told in one sentence that the schedule shows which. Those who are told the same are one notice and so one e-mail to many (BCC).
  */
 export function substituteWeeks<L extends WeekLessonNamed>(options: {
