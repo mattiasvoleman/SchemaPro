@@ -1,3 +1,4 @@
+import { SchoolContactLine } from "@/components/school-contact-line";
 import { redirect } from "@/i18n/navigation";
 import { getSession, homePathForRole } from "@/lib/auth";
 
@@ -21,5 +22,10 @@ export default async function StudentLayout({
     return null;
   }
 
-  return <>{children}</>;
+  return (
+    <>
+      {children}
+      <SchoolContactLine />
+    </>
+  );
 }

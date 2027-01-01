@@ -407,6 +407,7 @@ model School {
   comingDigestItems       ComingDigestItem[]
   comingDigests           ComingDigest[]
   guardianAttendanceSettings GuardianAttendanceSettings?
+  contact                 SchoolContact?
 
   @@map("Schools")
 }
@@ -612,6 +613,7 @@ model User {
   comingTasksCreated ComingTask[] @relation("ComingTaskCreator")
   comingTasksUpdated ComingTask[] @relation("ComingTaskUpdater")
   guardianAttendanceUpdated GuardianAttendanceSettings[] @relation("GuardianAttendanceUpdater")
+  schoolContactUpdated      SchoolContact[]              @relation("SchoolContactUpdater")
 
   @@unique([schoolId, email])
   @@unique([authId, schoolId])
@@ -3370,6 +3372,27 @@ model GuardianAttendanceSettings {
 
   @@index([updatedById, schoolId])
   @@map("GuardianAttendanceSettings")
+}
+
+/// Skolans telefon och e-post (20270501090000): what "Kontakta skolan" points at. The school's own, never a person's; no row
+/// until somebody has filled it in. Everybody signed in at the school reads it, an administrator with Drift writes it.
+model SchoolContact {
+  schoolId     String   @id @db.Uuid
+  /// Where absence is reported by telephone.
+  absencePhone String?
+  /// The office's number.
+  phone        String?
+  email        String?
+  /// Stamped by the database when something is changed.
+  updatedById  String?  @db.Uuid
+  createdAt    DateTime @default(now()) @db.Timestamptz(6)
+  updatedAt    DateTime @default(now()) @db.Timestamptz(6)
+  school       School   @relation(fields: [schoolId], references: [id], onDelete: Cascade)
+  /// ON DELETE SET NULL ("updatedById"), which the migration does.
+  updatedBy    User?    @relation("SchoolContactUpdater", fields: [updatedById, schoolId], references: [id, schoolId], onDelete: SetNull, onUpdate: NoAction)
+
+  @@index([updatedById, schoolId])
+  @@map("SchoolContacts")
 }
 
 /// A note to the substitute from the lesson's own teacher: read by the
