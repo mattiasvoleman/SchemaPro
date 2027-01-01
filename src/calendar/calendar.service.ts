@@ -106,6 +106,13 @@ export interface MaterialiseOptions {
   sittings?: MaterialiseSitting[];
   /** Write no lesson starting at or before this instant (DRAFT never writes the past). */
   notBefore?: Date;
+  /**
+   * Count and write nothing (G2: the board's "Inte i kalendern"). The same walk
+   * answers, so the figure is the one a publication of the window would give.
+   * Meals and rasts are neither read nor cleared: neither decides whether a
+   * lesson is written.
+   */
+  countOnly?: boolean;
 }
 
 /**
@@ -394,7 +401,7 @@ export class CalendarService {
     // The rasts add a third reason to want it, and an unconditional one: a
     // rast is declared for a SPAN OF YEARS and published to a CLASS, so the
     // walk below cannot start without knowing which year each class is in.
-    const rasts = await tx.rast.findMany({
+    const rasts = options.countOnly ? [] : await tx.rast.findMany({
       where: { school: { academicYears: { some: { id: dto.academicYearId } } } },
       select: {
         name: true,
@@ -476,7 +483,7 @@ export class CalendarService {
      * "Lunch". Both are read straight from the browser through PostgREST
      * with no server DTO to filter at.
      */
-    const sittings: MaterialiseSitting[] = options.sittings ?? await tx.lunchSitting.findMany({
+    const sittings: MaterialiseSitting[] = options.countOnly ? [] : options.sittings ?? await tx.lunchSitting.findMany({
       where: { academicYearId: dto.academicYearId },
       select: {
         studentGroupId: true,
@@ -515,7 +522,7 @@ export class CalendarService {
      * Scoped to this publish's own window and this year's classes, so a
      * republish of one week does not touch another.
      */
-    {
+    if (!options.countOnly) {
       await tx.calendarRast.deleteMany({
         where: {
           studentGroup: { is: { academicYearId: dto.academicYearId } },
@@ -703,6 +710,8 @@ export class CalendarService {
         else cancelled++;
       }
     }
+
+    if (options.countOnly) return { created, cancelled, skipped, fromDate, toDate };
 
     // The rows, then the meals and the rasts, each as set statements.
     try {

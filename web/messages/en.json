@@ -8424,6 +8424,7 @@
     "validNow": "Published timetable valid today: {from} – {to}.",
     "validNowNone": "No published timetable is valid today.",
     "validFromHintDraft": "Next Monday is preselected. If the validity starts mid-week, a moved lesson may disappear or be held twice that week.",
+    "validFromHintDirect": "Today to the end of the school year is preselected. The board counts the same days when it says how many lessons are not in the calendar.",
     "windowInvalid": "Choose dates within the school year, with the start before the end.",
     "diffTitle": "The draft against the published timetable",
     "diffNone": "The draft is the same as the published timetable.",
@@ -8456,6 +8457,8 @@
     "badgeDraft": "Draft mode",
     "badgePending": "Draft: {count, plural, one {# change} other {# changes}} not published",
     "badgeClean": "Draft = published",
+    "pendingLessons": "Not in the calendar: {count, plural, one {# lesson} other {# lessons}}",
+    "pendingLessonsAbout": "Counted from today to the end of the school year.",
     "errors": {
       "PUBLISH_STALE": "The base timetable or the publications changed since the dry run. The dry run is fetched again; review it before publishing.",
       "PUBLISH_MODE_DRAFT": "The school publishes through drafts. Publish from Publishing or from the timetable, where the draft is reviewed first.",

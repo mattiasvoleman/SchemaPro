@@ -8424,6 +8424,7 @@
     "validNow": "Publicerat schema som gäller i dag: {from} – {to}.",
     "validNowNone": "Inget publicerat schema gäller i dag.",
     "validFromHintDraft": "Förvalt är nästa måndag. Börjar giltigheten mitt i en vecka kan en flyttad lektion försvinna eller hållas två gånger den veckan.",
+    "validFromHintDirect": "Förvalt är från i dag till läsårets slut. Samma dagar räknar brädet när det säger hur många lektioner som inte finns i kalendern.",
     "windowInvalid": "Välj datum inom läsåret, med fr.o.m. före t.o.m.",
     "diffTitle": "Utkastet mot det publicerade",
     "diffNone": "Utkastet är detsamma som det publicerade schemat.",
@@ -8456,6 +8457,8 @@
     "badgeDraft": "Utkastläge",
     "badgePending": "Utkast: {count, plural, one {# ändring} other {# ändringar}} ej publicerade",
     "badgeClean": "Utkast = publicerat",
+    "pendingLessons": "Inte i kalendern: {count, plural, one {# lektion} other {# lektioner}}",
+    "pendingLessonsAbout": "Räknat från i dag till läsårets slut.",
     "errors": {
       "PUBLISH_STALE": "Grundschemat eller publiceringarna har ändrats sedan provkörningen. Provkörningen hämtas igen; granska den innan du publicerar.",
       "PUBLISH_MODE_DRAFT": "Skolan publicerar via utkast. Publicera från Publicering eller från schemat, där utkastet granskas först.",

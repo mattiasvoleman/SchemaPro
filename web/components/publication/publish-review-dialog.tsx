@@ -250,6 +250,7 @@ export function PublishReviewDialog({
           </div>
         </div>
         {mode === "DRAFT" ? <p className="text-xs text-muted-foreground">{t("validFromHintDraft")}</p> : null}
+        {mode === "DIRECT" ? <p className="text-xs text-muted-foreground">{t("validFromHintDirect")}</p> : null}
         {range && !valid ? <Notice tone="destructive">{t("windowInvalid")}</Notice> : null}
 
         {mode === "DRAFT" ? (
