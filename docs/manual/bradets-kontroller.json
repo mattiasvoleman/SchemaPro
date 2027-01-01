@@ -76,7 +76,7 @@
     {"pattern": "^Utkast: \\d+ ändring(ar)? ej publicerade$", "what": "Utkast-märket under sidhuvudet", "manual": "märket Utkast", "count": 1},
     {"pattern": "^Att lägga \\d+$", "what": "Att lägga med antalet som är kvar", "manual": "antalet som är kvar", "count": 1},
     {"pattern": "^(Måndag|Tisdag|Onsdag|Torsdag|Fredag|Lördag|Söndag) \\d\\d:\\d\\d–\\d\\d:\\d\\d, ", "what": "En lektion på brädet (kortet), inte en kontroll av brädet", "manual": "klickar på en lektion", "count": 13},
-    {"pattern": "^Dra .+ till schemat$", "what": "En parkerad lektion (kortet i Parkering)", "manual": "Du drar tillbaka den till brädet", "count": 1},
+    {"pattern": "^.+: byt tid eller dra till schemat$", "what": "En parkerad lektion (kortet i Parkering)", "manual": "Du drar tillbaka den till brädet", "count": 1},
     {"pattern": "^Nästa steg: .+$", "what": "Länken till nästa steg under brädet (sidans eget sätt att gå vidare)", "manual": "Nästa steg: Luckor och håltimmar", "count": 1}
   ]
 }

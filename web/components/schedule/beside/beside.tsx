@@ -133,7 +133,7 @@ export function BesideView({ lesson, lessons, toGrid, blocks, names, title, edit
   };
 
   return (
-    <aside ref={asideRef} aria-label={t("besideLabel")} className="scroll-mt-20 space-y-4">
+    <aside ref={asideRef} aria-label={t("besideLabel")} className="space-y-4">
       <div className="flex items-start justify-between gap-2">
         <h2 ref={headingRef} tabIndex={-1} className="rounded-sm text-base font-semibold outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2">
           {t(lesson.isParked ? "besideTitleParked" : "besideTitle", { lesson: title })}

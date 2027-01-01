@@ -2972,6 +2972,21 @@ describe("the tray", () => {
     );
   });
 
+  it("opens a parked lesson on a press, where its day and time are changed without dragging, and parks nothing again", async () => {
+    state.lessons = parkedSlojd();
+    noMutation.mutateAsync.mockClear();
+    render(<TimetablePage />);
+    const handle = screen.getByRole("button", { name: "timetable.dragToPlace(Slöjd · 5.1 · K. Ek)" });
+
+    // A press where the card lies, on the tray: down, up on the same spot, and the click the browser then gives. The up was read as a drop on the tray.
+    fireEvent.pointerDown(handle, { pointerId: 1, button: 0, clientX: 700, clientY: 100 });
+    fireEvent.pointerUp(window, { pointerId: 1, clientX: 700, clientY: 100 });
+    fireEvent.click(handle);
+
+    expect(await screen.findByText("timetable.editTitle")).toBeTruthy();
+    expect(noMutation.mutateAsync).not.toHaveBeenCalled();
+  });
+
   it("puts a lesson from the tray back at the time picked in the suggestions, locked in sight, when the drop was refused (g554)", async () => {
     /*
      * Dragged from the tray onto Monday 08:00, which Matematik holds with the same teacher: the drop is refused and the free times are offered. The

@@ -814,6 +814,8 @@ export default function TimetablePage() {
         point.clientY >= rect.top &&
         point.clientY <= rect.bottom;
       if (!onTray) return;
+      // A card lifted off the tray and let go over it, a plain click among them, has nothing to set aside.
+      if (lesson?.isParked) return;
       // A block's card is set aside one lesson at a time, and says so. In a period nothing is set aside (see applyGridChange).
       if (period) return void toast.error(t("periodNoTray"));
       if (lesson) park(lesson);
@@ -2009,8 +2011,10 @@ export default function TimetablePage() {
                   data-writes-inert="SCHEMALAGGNING DRIFT"
                   className={cn(
                     "text-left",
-                    shownView === "board" ? "cursor-grab" : "cursor-default",
+                    shownView === "board" ? "cursor-grab" : "cursor-pointer",
                   )}
+                  // A press opens the lesson: its day and time are changed there without dragging (WCAG 2.5.7), and Sätt tillbaka places it.
+                  onClick={readOnly ? undefined : () => openEditor(lesson.id)}
                   onPointerDown={(event) => {
                     if (shownView === "board") beginTrayDrag(lesson, event);
                   }}

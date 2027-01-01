@@ -47,4 +47,18 @@ describe("TableScroll", () => {
     act(() => observed?.());
     expect((await findByRole("table")).parentElement).toHaveAttribute("tabindex", "0");
   });
+
+  // Without it a field under the pinned subject column of the timplan was hidden whole while it had focus (WCAG 2.4.11).
+  it("keeps what takes focus clear of a column pinned to the left edge", () => {
+    widths(900, 360);
+    vi.spyOn(HTMLElement.prototype, "offsetWidth", "get").mockReturnValue(208);
+    render(<TableScroll><table><thead><tr><th className="sticky left-0">Ämne</th></tr></thead></table></TableScroll>);
+    expect(screen.getByRole("table").parentElement!.style.scrollPaddingLeft).toBe("208px");
+  });
+
+  it("leaves a table with nothing pinned as it is", () => {
+    widths(900, 360);
+    render(<TableScroll><table><thead><tr><th>Ämne</th></tr></thead></table></TableScroll>);
+    expect(screen.getByRole("table").parentElement!.style.scrollPaddingLeft).toBe("");
+  });
 });

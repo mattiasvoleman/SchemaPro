@@ -22,7 +22,12 @@ export function TableScroll({ children, label, className }: { children: React.Re
   React.useEffect(() => {
     const box = ref.current;
     if (!box || typeof ResizeObserver === "undefined") return;
-    const measure = () => setScrolls(box.scrollWidth > box.clientWidth + 1);
+    const measure = () => {
+      setScrolls(box.scrollWidth > box.clientWidth + 1);
+      // A column pinned to the left edge lies over what scrolls under it: with the padding, a field that takes focus is scrolled clear of it (WCAG 2.4.11).
+      const pinned = box.querySelector<HTMLElement>("thead th.sticky.left-0");
+      box.style.scrollPaddingLeft = pinned ? `${pinned.offsetWidth}px` : "";
+    };
     measure();
     const observer = new ResizeObserver(measure);
     observer.observe(box);
