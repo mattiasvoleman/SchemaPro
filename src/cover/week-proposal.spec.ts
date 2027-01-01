@@ -4,7 +4,7 @@ import { validate } from 'class-validator';
 import type { DayRead } from './cover-context';
 import type { PersonDay, PersonLesson } from './cover-rules';
 import { ApplyWeekDto } from './dto/cover.dto';
-import { addHeld, asWritten, countedAsWritten, datesFrom, heldBy, WEEK_PROPOSAL_CAP, type Taken } from './week-proposal';
+import { addHeld, asWritten, countedAsWritten, datesFrom, heldBy, WEEK_PROPOSAL_CAP, type Held, type HeldRow, type Taken } from './week-proposal';
 
 const H = 3_600_000;
 const MON = '2026-10-12';
@@ -125,40 +125,35 @@ describe('Fördela veckan', () => {
   });
 });
 
-describe('who has the absent person’s lessons that week', () => {
-  const row = (absentTeacherId: string, status: string, substituteId: string | null) => ({ absentTeacherId, status, substituteId });
+describe('who stands as vikarie on each group’s lessons that week', () => {
+  const at = (hour: number) => new Date(Date.UTC(2026, 9, 12, hour));
+  const row = (teacherId: string, id: string, studentGroupId = '7a', hour = 8): HeldRow => ({
+    teacherId,
+    calendarLesson: { id, studentGroupId, startsAt: at(hour), endsAt: at(hour + 1) },
+  });
+  const shape = (held: Held) => [...held].map(([group, theirs]) => [group, ...[...theirs].map(([userId, lessons]) => `${userId}:${[...lessons].join('+')}`)]);
 
-  it('counts the covered rows per absent person and vikarie, and no other row', () => {
-    const held = heldBy([
-      row('a', 'COVERED', 's'),
-      row('a', 'COVERED', 's'),
-      row('a', 'COVERED', 't'),
-      row('b', 'COVERED', 's'),
-      row('a', 'OPEN', 's'),
-      row('a', 'HANDLED', 's'),
-      row('a', 'CANCELLED', null),
+  it('counts them per group: two on one lesson both', () => {
+    const held = heldBy([row('s', 'L1'), row('t', 'L1'), row('s', 'L2', '7a', 9), row('s', 'L3', '8a')], []);
+    expect(shape(held)).toEqual([
+      ['7a', 's:L1+L2', 't:L1'],
+      ['8a', 's:L3'],
     ]);
-    expect([...held.get('a')!]).toEqual([['s', 2], ['t', 1]]);
-    expect([...held.get('b')!]).toEqual([['s', 1]]);
-    addHeld(held, 'a', 't');
-    addHeld(held, 'c', 't');
-    expect(held.get('a')!.get('t')).toBe(2);
-    expect([...held.get('c')!]).toEqual([['t', 1]]);
+    addHeld(held, '7a', 't', 'L2');
+    addHeld(held, '7a', 't', 'L2');
+    addHeld(held, '9a', 't', 'L6');
+    expect([...held.get('7a')!.get('t')!]).toEqual(['L1', 'L2']);
+    expect([...held.get('9a')!.get('t')!]).toEqual(['L6']);
   });
 
-  it('counts the vikarie this pair’s decision named when the lesson has two, and the calendar’s when they have left it', () => {
-    const both = { status: 'COVERED', substituteId: 's', coveringSubstituteIds: ['s', 't'] };
-    const held = heldBy([
-      { ...both, absentTeacherId: 'a', decidedSubstituteId: 's' },
-      { ...both, absentTeacherId: 'b', decidedSubstituteId: 't' },
-      // Somebody else put on the lesson by hand since: the one decided is not on it any more.
-      { ...both, absentTeacherId: 'c', decidedSubstituteId: 'gone' },
+  it('counts nobody on a lesson they are away from, and counts them on the others', () => {
+    const rows = [row('s', 'L1'), row('t', 'L1'), row('s', 'L2', '7a', 9), row('s', 'L3', '7a', 11)];
+    // s is away 08:00–09:00 and from 11:00: an absence that ends when a lesson starts, or starts when it ends, is none of it.
+    const held = heldBy(rows, [
+      { userId: 's', startsAt: at(8), endsAt: at(9) },
+      { userId: 's', startsAt: at(11), endsAt: at(20) },
     ]);
-    expect([...held].map(([absent, theirs]) => [absent, ...theirs.keys()])).toEqual([
-      ['a', 's'],
-      ['b', 't'],
-      ['c', 's'],
-    ]);
+    expect(shape(held)).toEqual([['7a', 't:L1', 's:L2']]);
   });
 });
 

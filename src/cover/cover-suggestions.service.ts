@@ -21,6 +21,7 @@ import {
   asDay,
   dayBounds,
   dayDate,
+  HOLDING,
   isoWeekOf,
   localDateOf,
   readCounter,
@@ -50,7 +51,7 @@ import {
   type RuleFinding,
 } from './cover-rules';
 import { COVER_RANGE, CoverService, emptyEffects, merge, naming, notAffected, unsaid, type NoticeReport } from './cover.service';
-import { proposeDay, type DayProposal, type ProposalLesson } from './day-proposal';
+import { proposeDay, withGroupCount, type DayProposal, type ProposalLesson } from './day-proposal';
 import { addHeld, asWritten, countedAsWritten, datesFrom, heldBy, WEEK_PROPOSAL_CAP, type Held, type Taken, type WeekProposal } from './week-proposal';
 import type { ApplyDto, ApplyWeekDto } from './dto/cover.dto';
 import { LESSON_NOT_FOUND } from '../common/problems';
@@ -290,7 +291,7 @@ export class CoverSuggestionsService {
         // A day that is over has nothing left to cover.
         const dates = datesFrom(week, localDateOf(now, timezone));
         if (dates.length === 0) return answer;
-        const { open, held } = await this.weekPairs(tx, schoolId, dates[0]!, week.to, timezone);
+        const open = await this.openPairs(tx, schoolId, dates[0]!, week.to, timezone);
         const questions = await openQuestions(tx, open.map((item) => item.lessonId), now);
         const questionOf = (item: BoardItem) => questions.get(`${item.lessonId}:${item.absenceId}`);
         answer.asked = open
@@ -320,6 +321,7 @@ export class CoverSuggestionsService {
           })),
         );
         const excluded = new Set(excludeUserIds);
+        const held = await this.readHeld(tx, schoolId, date, timezone);
         const reads = new Map<string, DayRead>();
         const picks = new Map<string, PersonLesson[]>();
         const taken: Taken[] = [];
@@ -337,11 +339,17 @@ export class CoverSuggestionsService {
             const pair = theirs.find((row) => row.lessonId === item.lessonId && row.absenceId === item.absenceId)!;
             picks.set(item.userId, [...(picks.get(item.userId) ?? []), pickOf(targetOf(lesson))]);
             taken.push(takenBy(pair, lesson));
-            for (const absent of [pair.absentTeacherId, ...pair.alsoFor]) addHeld(held, absent, item.userId);
+            addHeld(held, lesson.studentGroupId, item.userId, item.lessonId);
           }
           answer.items.push(...proposal.items.map((item) => ({ ...item, date: day })));
           answer.unassigned.push(...proposal.unassigned.map((item) => ({ ...item, date: day })));
         }
+        // A row's count is what the school sees when every row is applied, later days' picks included.
+        answer.items = answer.items.map((item) => {
+          const theirs = new Set(held.get(lessons.get(item.lessonId)!.studentGroupId)?.get(item.userId));
+          theirs.delete(item.lessonId);
+          return { ...item, reasons: withGroupCount(item.reasons, theirs.size) };
+        });
         await recordRead(tx, 'EMPLOYMENT', answer.items.map((item) => item.userId), user.channel);
         return answer;
       },
@@ -516,35 +524,53 @@ export class CoverSuggestionsService {
     timezone: string,
     excludeUserIds: readonly string[],
   ): Promise<DayProposal> {
-    const { open, held } = await this.weekPairs(tx, schoolId, date, date, timezone);
+    const open = await this.openPairs(tx, schoolId, date, date, timezone);
     if (open.length === 0) return { items: [], unassigned: [] };
     const lessons = new Map((await this.readLessons(tx, open.map((item) => item.lessonId))).map((lesson) => [lesson.id, lesson]));
     const year = await this.yearOf(tx, [...lessons.values()][0]!.studentGroupId);
     const read = await readPersonDays(tx, { schoolId, date, timezone, academicYearId: year?.id ?? null, withPeriods: true, otherSchool: true });
     const context = await this.rankContext(tx, user, schoolId, [...lessons.values()], date, year, read.employments);
+    const held = await this.readHeld(tx, schoolId, date, timezone);
     return this.proposeFrom(open, lessons, read, context, new Set(excludeUserIds), new Map(), held, new Map());
   }
 
-  /**
-   * The week `from` and `to` lie in, read once: the open, not yet held pairs of those dates, which a proposal decides, and who has each absent person's
-   * lessons that week already, on any of its days (the förtur, day-proposal.ts).
-   */
-  private async weekPairs(tx: PrismaClient, schoolId: string, from: string, to: string, timezone: string): Promise<{ open: OpenPair[]; held: Held }> {
-    const week = isoWeekOf(from);
-    const window = { winFrom: dayBounds(week.from, timezone).start, winTo: dayBounds(week.to, timezone).end };
-    const rows = (await tx.$queryRaw<PairRow[]>(pairsStatement({ schoolId, kind: 'window', from: week.from, to: week.to, ...window }))) ?? [];
+  /** The open, not yet held pairs of the dates that a proposal decides. */
+  private async openPairs(tx: PrismaClient, schoolId: string, from: string, to: string, timezone: string): Promise<BoardItem[]> {
+    const window = { winFrom: dayBounds(from, timezone).start, winTo: dayBounds(to, timezone).end };
+    const rows = (await tx.$queryRaw<PairRow[]>(pairsStatement({ schoolId, kind: 'window', from, to, ...window }))) ?? [];
     const now = this.cover.now();
-    const items = rows.map((row) => toBoardItem(row, now));
-    const open = items.filter((item) => item.date >= from && item.date <= to && item.status === 'OPEN' && !item.passed);
-    const held = heldBy(
-      items.map((item, at) => ({ ...item, decidedSubstituteId: rows[at]!.decidedSubstituteId, coveringSubstituteIds: rows[at]!.coveringSubstituteIds })),
-    );
-    return { open: withThoseCovered(open), held };
+    return coveredTogether(rows.map((row) => toBoardItem(row, now)).filter((item) => item.status === 'OPEN' && !item.passed));
+  }
+
+  /**
+   * Who stands as vikarie on which of each group's lessons in the week of `date` (the förtur, day-proposal.ts): the rows the cover counter counts, also one put
+   * on a lesson from the calendar with no absence behind it.
+   */
+  private async readHeld(tx: PrismaClient, schoolId: string, date: string, timezone: string): Promise<Held> {
+    const week = isoWeekOf(date);
+    const rows =
+      (await tx.calendarLessonTeacher.findMany({
+        where: { role: 'SUBSTITUTE', calendarLesson: { schoolId, status: { in: HOLDING }, date: { gte: dayDate(week.from), lte: dayDate(week.to) } } },
+        select: { teacherId: true, calendarLesson: { select: { id: true, studentGroupId: true, startsAt: true, endsAt: true } } },
+      })) ?? [];
+    if (rows.length === 0) return new Map();
+    const away =
+      (await tx.teacherAbsence.findMany({
+        where: {
+          schoolId,
+          status: 'ACTIVE',
+          userId: { in: [...new Set(rows.map((row) => row.teacherId))] },
+          startsAt: { lt: dayBounds(week.to, timezone).end },
+          endsAt: { gt: dayBounds(week.from, timezone).start },
+        },
+        select: { userId: true, startsAt: true, endsAt: true },
+      })) ?? [];
+    return heldBy(rows, away);
   }
 
   /** One day's proposal from what was read for it; `already` are the picks of the days before (none for a day alone). */
   private proposeFrom(
-    open: readonly OpenPair[],
+    open: readonly BoardItem[],
     lessons: ReadonlyMap<string, LessonInfo>,
     read: DayRead,
     context: RankContext,
@@ -557,14 +583,14 @@ export class CoverSuggestionsService {
     const proposalLessons: ProposalLesson[] = open.flatMap((item) => {
       const lesson = lessons.get(item.lessonId);
       return lesson
-        ? [{ lessonId: lesson.id, absenceId: item.absenceId, absentTeacherId: item.absentTeacherId, alsoFor: item.alsoFor, target: targetOf(lesson), candidates }]
+        ? [{ lessonId: lesson.id, absenceId: item.absenceId, studentGroupId: lesson.studentGroupId, target: targetOf(lesson), candidates }]
         : [];
     });
     return proposeDay(proposalLessons, {
       day: (userId) => read.days.get(userId),
       already: (userId) => already.get(userId) ?? [],
       busy: (userId) => busy.get(userId) ?? [],
-      held: (absentTeacherId, userId) => held.get(absentTeacherId)?.get(userId) ?? 0,
+      held: (studentGroupId, userId) => held.get(studentGroupId)?.get(userId) ?? [],
       score: (entry, userId, picked) => {
         const lesson = lessons.get(entry.lessonId)!;
         const candidate = this.candidateOf(lesson, userId, read, context, picked);
@@ -1061,25 +1087,6 @@ export function coveredTogether<T extends { lessonId: string; absentTeacherId: s
         )
       ),
   );
-}
-
-/** A pair a proposal decides, and the others it covers by the same assignment. */
-export type OpenPair = BoardItem & { alsoFor: string[] };
-
-/**
- * `coveredTogether`, each pair it keeps saying whose lessons its assignment
- * covers besides the absent person's own: those of the pairs left out for it.
- * The förtur counts the lesson for them too, as the board does once written.
- */
-export function withThoseCovered(open: readonly BoardItem[]): OpenPair[] {
-  const kept = coveredTogether(open);
-  const left = open.filter((item) => !kept.includes(item));
-  return kept.map((item) => ({
-    ...item,
-    alsoFor: left
-      .filter((other) => other.lessonId === item.lessonId && other.teachers.some((t) => t.teacherId === item.absentTeacherId && t.role === 'SUBSTITUTE'))
-      .map((other) => other.absentTeacherId),
-  }));
 }
 
 /** The load policy a candidate's target is read with: the school's two figures, the rest as the ranking has always read them. */

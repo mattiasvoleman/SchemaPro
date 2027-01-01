@@ -9431,7 +9431,7 @@
     "POOL_PREFERRED": "Substitute pool – the school uses the pool first",
     "POOL": "Substitute pool",
     "POOL_LAST": "Substitute pool – used last",
-    "HAS_ABSENT_LESSONS": "{count, plural, one {Has # other lesson of the absent teacher this week} other {Has # other lessons of the absent teacher this week}}",
+    "HAS_GROUP_LESSONS": "{count, plural, one {Has the group for # other lesson this week, proposed ones included} other {Has the group for # other lessons this week, proposed ones included}}",
     "PREFERS_FREE": "Has asked to be free then",
     "FREE_DAY_WISH": "Has asked to have that weekday free",
     "TRAVEL_TOO_SHORT": "Cannot make it from {from} to {to}: {gap} min in between, the walk takes {minutes} min",

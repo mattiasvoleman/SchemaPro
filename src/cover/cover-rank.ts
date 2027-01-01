@@ -49,10 +49,10 @@ import type { Span } from './cover-rules';
  *       pool vikarie at −15 outranked a free colleague who was over target
  *       with two covers this week, at −30. The −40 stays as the reason the
  *       list shows.
- *   HAS_ABSENT_LESSONS 0 (a proposal only)
- *       The person has other lessons of the same absent teacher that week. No
- *       points: what it does to the order is the förtur of the day's and the
- *       week's proposal (day-proposal.ts), and this is the reason shown.
+ *   HAS_GROUP_LESSONS 0 (a proposal only)
+ *       The person stands as vikarie on other lessons of the same group that
+ *       week. No points: what it does to the order is the förtur of the day's
+ *       and the week's proposal (day-proposal.ts), and this is the reason shown.
  *   PREFERS_FREE −10
  *       A PREFERRED_FREE row is a wish, never a filter.
  *   FREE_DAY_WISH −10
@@ -97,7 +97,7 @@ export type RankReasonCode =
   | 'POOL_PREFERRED'
   | 'POOL'
   | 'POOL_LAST'
-  | 'HAS_ABSENT_LESSONS'
+  | 'HAS_GROUP_LESSONS'
   | 'PREFERS_FREE'
   | 'FREE_DAY_WISH'
   /** A rastvaktspass's own terms (pass-rank.ts, 20261210090000). */

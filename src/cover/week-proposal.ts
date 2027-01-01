@@ -20,35 +20,27 @@ import type { DayProposal, ProposalItem } from './day-proposal';
  */
 export const WEEK_PROPOSAL_CAP = 100;
 
-/** Per absent person, how many of their lessons of the week each vikarie has (the förtur, day-proposal.ts). */
-export type Held = Map<string, Map<string, number>>;
+/** Per group, the lessons of the week that each vikarie stands on (the förtur, day-proposal.ts). */
+export type Held = Map<string, Map<string, Set<string>>>;
 
-export function addHeld(held: Held, absentTeacherId: string, userId: string): void {
-  const theirs = held.get(absentTeacherId) ?? new Map<string, number>();
-  theirs.set(userId, (theirs.get(userId) ?? 0) + 1);
-  held.set(absentTeacherId, theirs);
+export function addHeld(held: Held, studentGroupId: string, userId: string, lessonId: string): void {
+  const group = held.get(studentGroupId) ?? new Map<string, Set<string>>();
+  group.set(userId, (group.get(userId) ?? new Set<string>()).add(lessonId));
+  held.set(studentGroupId, group);
 }
 
-/** A row of the board as the förtur reads it: the item's own figures, and of its statement row the two that tell two vikaries of one lesson apart. */
+/** A SUBSTITUTE row of the week as the förtur reads it. */
 export interface HeldRow {
-  absentTeacherId: string;
-  status: string;
-  substituteId: string | null;
-  decidedSubstituteId?: string | null;
-  coveringSubstituteIds?: readonly string[] | null;
+  teacherId: string;
+  calendarLesson: { id: string; studentGroupId: string; startsAt: Date; endsAt: Date };
 }
 
-/**
- * From the board's rows of one week: the covered ones, by whom the calendar has on them. A lesson whose two teachers are away may have two vikaries, and the
- * item names the same one for both: then it is the one this pair's decision named, if they are still on it. A question still out counts for nobody.
- */
-export function heldBy(rows: readonly HeldRow[]): Held {
+/** Two vikaries on one lesson both have it. One who is away then (`away`: their own active absences) does not. A question still out counts for nobody. */
+export function heldBy(rows: readonly HeldRow[], away: readonly { userId: string; startsAt: Date; endsAt: Date }[]): Held {
   const held: Held = new Map();
-  for (const row of rows) {
-    if (row.status !== 'COVERED') continue;
-    const named = row.decidedSubstituteId;
-    const who = named && row.coveringSubstituteIds?.includes(named) ? named : row.substituteId;
-    if (who) addHeld(held, row.absentTeacherId, who);
+  for (const { teacherId, calendarLesson: lesson } of rows) {
+    const gone = away.some((absence) => absence.userId === teacherId && absence.startsAt < lesson.endsAt && absence.endsAt > lesson.startsAt);
+    if (!gone) addHeld(held, lesson.studentGroupId, teacherId, lesson.id);
   }
   return held;
 }

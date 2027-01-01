@@ -97,11 +97,6 @@ export interface PairRow {
   teachers: { teacherId: string; role: TeacherAssignmentRole }[] | null;
   extraGroupIds: string[] | null;
   coveringSubstituteIds: string[] | null;
-  /**
-   * The vikarie the decision named. Audit: the board reads the calendar. Read only to tell apart the two vikaries of a lesson whose two teachers are away
-   * (week-proposal.ts heldBy).
-   */
-  decidedSubstituteId?: string | null;
   /** The school has marked a teacher as shared with another school: the same on every row. */
   sharesTeachers?: boolean;
 }
@@ -241,7 +236,7 @@ export function pairsStatement(scope: PairScope): Prisma.Sql {
     ),
     dec AS (
       SELECT d."id" AS "decisionId", d."absenceId", d."absentTeacherId", d."calendarLessonId" AS "lessonId",
-             d."decision", d."decidedAt", d."removedTeachers", d."substituteId" AS "decidedSubstituteId"
+             d."decision", d."decidedAt", d."removedTeachers"
         FROM "TeacherAbsenceCovers" d
         JOIN "TeacherAbsences" ta ON ta."id" = d."absenceId" AND ta."status" = 'ACTIVE'
         JOIN "CalendarLessons" cl ON cl."id" = d."calendarLessonId"
@@ -252,11 +247,11 @@ export function pairsStatement(scope: PairScope): Prisma.Sql {
              COALESCE(live."absentTeacherId", dec."absentTeacherId") AS "absentTeacherId",
              COALESCE(live."lessonId", dec."lessonId") AS "lessonId",
              (live."lessonId" IS NOT NULL) AS "isLive",
-             dec."decisionId", dec."decision", dec."decidedAt", dec."removedTeachers", dec."decidedSubstituteId"
+             dec."decisionId", dec."decision", dec."decidedAt", dec."removedTeachers"
         FROM live FULL JOIN dec ON dec."absenceId" = live."absenceId" AND dec."lessonId" = live."lessonId"
     )
     SELECT k."absenceId", k."absentTeacherId", k."lessonId", k."isLive", k."decisionId", k."decision", k."decidedAt",
-           k."removedTeachers", k."decidedSubstituteId",
+           k."removedTeachers",
            to_char(cl."date", 'YYYY-MM-DD') AS "date", cl."startsAt", cl."endsAt", cl."subjectId", cl."studentGroupId",
            cl."roomId", cl."status" AS "lessonStatus", cl."cancelCause",
            ta."startsAt" AS "absenceStartsAt", ta."endsAt" AS "absenceEndsAt", ta."status" AS "absenceStatus",

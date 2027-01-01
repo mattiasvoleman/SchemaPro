@@ -31,8 +31,8 @@
  *          rows that had nothing on them puts their teachers back;
  *   (fd-i) Vikarie till markerade at the cap: the statements of sixty rows over a week beside those of thirty-five;
  *   (fd-j) Fördela veckan (G5b): random weeks; the week's proposal and its apply give the rows that Fördela dagen gives when it is proposed and written one day at a
- *          time, Monday to Friday, and the same rows are left without anybody, for the same reason; the förtur for who has the absent person's other lessons (G5d)
- *          is among what is carried, and counted;
+ *          time, Monday to Friday, and the same rows are left without anybody, for the same reason; the förtur for who has the group's other lessons (G5d) is among
+ *          what is carried, and the count on a week's row is what the calendar shows once every row is written;
  *   (fd-k) Fördela veckan: a day with a ticked row that moved after the proposal refuses the whole week, naming it, and nothing is written;
  *   (fd-l) Fördela veckan at the cap, as many rows over five days as a week's apply takes: the statements and the time of the proposal and of the write, with its locks;
  *   (fd-g) the real users.remove (its per-person lock first) and a real withdrawal against Ångra, Flera på en gång, the day's apply with a vikarie who is away part of the day, an
@@ -1013,6 +1013,32 @@ async function main(): Promise<void> {
     };
   }
 
+  /** For each row, how many of the week's other lessons of its group the vikarie stands on, as the calendar has them, not counting one they are away from. */
+  async function groupLessonsIn(database: string, school: string, rows: ReadonlyArray<{ lessonId: string; userId: string }>): Promise<number[]> {
+    const owner = new PrismaClient({ adapter: createPgAdapter(urlOf(ownerUrl, database)) });
+    try {
+      const lessons = await owner.calendarLesson.findMany({
+        where: { schoolId: school, date: { gte: new Date(`${WEEK[0]}T00:00:00.000Z`), lte: new Date(`${WEEK[4]}T00:00:00.000Z`) } },
+        select: { id: true, studentGroupId: true, status: true, startsAt: true, endsAt: true, teachers: { where: { role: 'SUBSTITUTE' }, select: { teacherId: true } } },
+      });
+      const absences = await owner.teacherAbsence.findMany({ where: { schoolId: school, status: 'ACTIVE' } });
+      const groupOf = new Map(lessons.map((lesson) => [lesson.id, lesson.studentGroupId]));
+      return rows.map(
+        ({ lessonId, userId }) =>
+          lessons.filter(
+            (lesson) =>
+              lesson.id !== lessonId &&
+              lesson.studentGroupId === groupOf.get(lessonId) &&
+              lesson.status !== 'CANCELLED' &&
+              lesson.teachers.some((teacher) => teacher.teacherId === userId) &&
+              !absences.some((absence) => absence.userId === userId && absence.startsAt < lesson.endsAt && absence.endsAt > lesson.startsAt),
+          ).length,
+      );
+    } finally {
+      await owner.$disconnect();
+    }
+  }
+
   async function sameAsByDay(
     seed: number,
     seen: { worlds: number; rows: number; unassigned: number; carried: number; away: number; kept: number; keptFromBefore: number },
@@ -1032,12 +1058,16 @@ async function main(): Promise<void> {
       const week = await byWeek.suggestions.weekProposal(DAY, excluded, w.admin);
       assert.deepEqual(week.asked, []);
       const row = (x: { lessonId: string; absenceId: string }) => `${x.lessonId} ${x.absenceId}`;
+      // The count apart: a day proposed alone does not know the later days' picks, so the week's count is held to the calendar below.
+      const reasonsOf = (x: { reasons: ReadonlyArray<{ code: string }> }) => x.reasons.map((reason) => reason.code).filter((code) => code !== 'HAS_GROUP_LESSONS').join();
+      const count = (x: { reasons: ReadonlyArray<{ code: string; params: Record<string, unknown> }> }) =>
+        Number(x.reasons.find((reason) => reason.code === 'HAS_GROUP_LESSONS')?.params['count'] ?? 0);
       for (const day of WEEK) {
         const alone = await byDay.suggestions.proposal(day, excluded, w.admin);
         const wanted = (x: { date: string }) => x.date === day;
         assert.deepEqual(
-          week.items.filter(wanted).map((x) => `${row(x)} ${x.userId} ${x.score} ${x.reasons.map((reason) => reason.code).join()}`).sort(),
-          alone.items.map((x) => `${row(x)} ${x.userId} ${x.score} ${x.reasons.map((reason) => reason.code).join()}`).sort(),
+          week.items.filter(wanted).map((x) => `${row(x)} ${x.userId} ${x.score} ${reasonsOf(x)}`).sort(),
+          alone.items.map((x) => `${row(x)} ${x.userId} ${x.score} ${reasonsOf(x)}`).sort(),
           `the rows of ${day} (seed ${seed})`,
         );
         assert.deepEqual(
@@ -1049,9 +1079,8 @@ async function main(): Promise<void> {
         const before = await untouched.suggestions.proposal(day, excluded, w.admin);
         seen.carried += alone.items.filter((x) => before.items.find((y) => row(y) === row(x))?.userId !== x.userId).length;
         seen.away += alone.items.filter((x) => w.absences.has(x.userId)).length;
-        // Förtur: the rows whose vikarie has the absent person's other lessons, and those of them where that is from another day (the same day proposed on the
-        // untouched week has no förtur there, or a smaller count).
-        const count = (x: (typeof alone.items)[number]) => Number(x.reasons.find((reason) => reason.code === 'HAS_ABSENT_LESSONS')?.params['count'] ?? 0);
+        // Förtur: the rows whose vikarie has the group's other lessons, and those of them where that is from another day (the same day proposed on the untouched
+        // week has no förtur there, or a smaller count).
         seen.kept += alone.items.filter((x) => count(x) > 0).length;
         seen.keptFromBefore += alone.items.filter((x) => count(x) > Math.max(0, ...before.items.filter((y) => row(y) === row(x) && y.userId === x.userId).map(count))).length;
         if (alone.items.length > 0) {
@@ -1064,6 +1093,7 @@ async function main(): Promise<void> {
       const items = week.items.map(({ lessonId, absenceId, userId }) => ({ lessonId, absenceId, userId }));
       assert.equal((await byWeek.suggestions.applyWeek(DAY, { basis: week.basis, items }, w.admin)).applied, items.length, `applied (seed ${seed})`);
       assert.deepEqual(await decidedIn('probe_fd_a', w.S), await decidedIn('probe_fd_b', w.S), `the rows written (seed ${seed})`);
+      assert.deepEqual(week.items.map(count), await groupLessonsIn('probe_fd_a', w.S, week.items), `the count on each row (seed ${seed})`);
       seen.worlds += 1;
       seen.rows += week.items.length;
     } finally {
@@ -1556,7 +1586,7 @@ async function main(): Promise<void> {
     await check('(fd-j) Fördela veckan ger samma rader som Fördela dagen skriven en dag i taget', async () => {
       const seen = { worlds: 0, rows: 0, unassigned: 0, carried: 0, away: 0, kept: 0, keptFromBefore: 0 };
       for (let seed = SEED; seed < SEED + Math.max(8, Math.ceil(WORLDS / 2)); seed += 1) await sameAsByDay(seed, seen);
-      console.log(`     ${seen.worlds} veckor, ${seen.rows} rader, ${seen.unassigned} utan vikarie, ${seen.carried} rader som en tidigare dag avgjorde, ${seen.away} frånvarande som vikarie en annan dag, ${seen.kept} rader till någon med fler av den frånvarandes lektioner, ${seen.keptFromBefore} av dem från en annan dag`);
+      console.log(`     ${seen.worlds} veckor, ${seen.rows} rader, ${seen.unassigned} utan vikarie, ${seen.carried} rader som en tidigare dag avgjorde, ${seen.away} frånvarande som vikarie en annan dag, ${seen.kept} rader till någon med fler av gruppens lektioner, ${seen.keptFromBefore} av dem från en annan dag`);
       assert.ok(seen.rows > 100, `${seen.rows} rows`);
       assert.ok(seen.carried > 0, 'no week where an earlier day decided anything: the comparison proved nothing of what is carried');
       assert.ok(seen.away > 0, 'no week where somebody away one day covered another');

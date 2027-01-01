@@ -33,7 +33,7 @@ const busy = (id: string, from: number, to: number): PersonLesson => ({
 const lesson = (id: string, from: number, to: number, candidates: string[]): ProposalLesson => ({
   lessonId: id,
   absenceId: `abs-${id}`,
-  absentTeacherId: 'absent',
+  studentGroupId: 'g7',
   target: { id, date: D, start: t(from), end: t(to), teacherIds: ['absent'] },
   candidates,
 });
@@ -51,15 +51,15 @@ function deps(people: PersonDay[], scores: Record<string, Record<string, number>
   };
 }
 
-/** The same lesson, of another absent teacher: no förtur runs between it and the rest. */
-const ofAnother = (entry: ProposalLesson): ProposalLesson => ({ ...entry, absentTeacherId: `absent-${entry.lessonId}` });
+/** The same lesson, of another group: no förtur runs between it and the rest. */
+const ofAnother = (entry: ProposalLesson): ProposalLesson => ({ ...entry, studentGroupId: `g-${entry.lessonId}` });
 
 const assignment = (proposal: ReturnType<typeof proposeDay>) =>
   Object.fromEntries(proposal.items.map((item) => [item.lessonId, item.userId]));
 
-describe('förtur for who has the absent teacher’s other lessons', () => {
+describe('förtur for who has the group’s other lessons', () => {
   const people = [person('A'), person('B'), person('C')];
-  /** `held` are lessons of 'absent' outside the proposal; `levels` the behörighet, `tiers` 1 for a pool used last. */
+  /** `held` is how many of the group g7's lessons each has outside the proposal; `levels` the behörighet, `tiers` 1 for a pool used last. */
   const holding = (
     scores: Record<string, Record<string, number>>,
     held: Record<string, number>,
@@ -70,7 +70,7 @@ describe('förtur for who has the absent teacher’s other lessons', () => {
     const ranked = deps(who, scores);
     return {
       ...ranked,
-      held: (absentTeacherId, userId) => (absentTeacherId === 'absent' ? (held[userId] ?? 0) : 0),
+      held: (studentGroupId, userId) => (studentGroupId === 'g7' ? Array.from({ length: held[userId] ?? 0 }, (_, i) => `w${i}`) : []),
       score: (entry, userId, picked) => ({ ...ranked.score(entry, userId, picked), level: levels[userId] ?? 0, tier: tiers[userId] ?? 0 }),
     };
   };
@@ -81,7 +81,7 @@ describe('förtur for who has the absent teacher’s other lessons', () => {
     expect(assignment(proposeDay(one, holding(scores, {})))).toEqual({ L1: 'A' });
     const proposal = proposeDay(one, holding(scores, { B: 2 }));
     expect(assignment(proposal)).toEqual({ L1: 'B' });
-    expect(proposal.items[0]!.reasons).toEqual([{ code: 'HAS_ABSENT_LESSONS', params: { count: 2 }, points: 0 }]);
+    expect(proposal.items[0]!.reasons).toEqual([{ code: 'HAS_GROUP_LESSONS', params: { count: 2 }, points: 0 }]);
     expect(proposal.items[0]!.score).toBe(10);
   });
 
@@ -108,25 +108,61 @@ describe('förtur for who has the absent teacher’s other lessons', () => {
     expect(assignment(proposeDay(one, holding(scores, { B: 5 }, {}, {}, busyB)))).toEqual({ L1: 'A' });
   });
 
-  it('counts the picks of the same proposal, of the same absent person alone', () => {
+  it('counts the picks of the same proposal, of the same group alone', () => {
     const two = [lesson('L1', 8, 9, ['A', 'B']), lesson('L2', 9, 10, ['A', 'B'])];
     const later = { L1: { A: 50, B: 10 }, L2: { A: 10, B: 50 } };
     const proposal = proposeDay(two, holding(later, {}));
     expect(assignment(proposal)).toEqual({ L1: 'A', L2: 'A' });
     // Each row counts the other one, never itself.
     expect(proposal.items.map((item) => item.reasons[0]?.params)).toEqual([{ count: 1 }, { count: 1 }]);
-    const others = [two[0]!, { ...two[1]!, absentTeacherId: 'another' }];
+    const others = [two[0]!, { ...two[1]!, studentGroupId: 'g8' }];
     const apart = proposeDay(others, holding(later, {}));
     expect(assignment(apart)).toEqual({ L1: 'A', L2: 'B' });
     expect(apart.items.flatMap((item) => item.reasons)).toEqual([]);
   });
 
-  it('counts a pick that covers the absent person’s lesson through the one who stood in for them', () => {
-    // L1 is the row of somebody who stood in for 'absent' and is away: whoever takes it has that lesson of 'absent' too.
-    const two = [{ ...lesson('L1', 8, 9, ['A', 'B']), absentTeacherId: 'stand-in', alsoFor: ['absent'] }, lesson('L2', 9, 10, ['A', 'B'])];
-    const proposal = proposeDay(two, holding({ L1: { A: 10, B: 50 }, L2: { A: 50, B: 10 } }, {}));
-    expect(assignment(proposal)).toEqual({ L1: 'B', L2: 'B' });
-    expect(proposal.items[1]!.reasons[0]?.params).toEqual({ count: 1 });
+  it('applies among the pool too when nobody but the pool can take the lesson', () => {
+    expect(assignment(proposeDay(one, holding(scores, { B: 1 }, {}, { A: 1, B: 1, C: 1 })))).toEqual({ L1: 'B' });
+  });
+
+  it('is not given to who has asked to be free then, or would go over their target: they stand where the score puts them', () => {
+    for (const code of ['PREFERS_FREE', 'FREE_DAY_WISH', 'OVER_TARGET'] as const) {
+      const base = holding(scores, { B: 2, C: 1 });
+      const saying: ProposalDeps = {
+        ...base,
+        score: (entry, userId, picked) => ({ ...base.score(entry, userId, picked), reasons: userId === 'B' ? [{ code, params: {}, points: -10 }] : [] }),
+      };
+      // C has the group's lessons too and is asked for; B, who has more of them, is not.
+      expect(assignment(proposeDay(one, saying))).toEqual({ L1: 'C' });
+      const alone: ProposalDeps = { ...saying, held: (_, userId) => (userId === 'B' ? ['w0', 'w1'] : []) };
+      expect(assignment(proposeDay(one, alone))).toEqual({ L1: 'A' });
+      // By score all the same: the row says what it must, and the count after it.
+      const byScore = proposeDay([lesson('L1', 8, 9, ['B'])], alone);
+      expect(byScore.items[0]!.reasons.map((reason) => reason.code)).toEqual([code, 'HAS_GROUP_LESSONS']);
+    }
+  });
+
+  it('never counts the lesson itself among them', () => {
+    const base = holding(scores, {});
+    const itself: ProposalDeps = { ...base, held: (_, userId) => (userId === 'B' ? ['L1'] : []) };
+    const proposal = proposeDay(one, itself);
+    expect(assignment(proposal)).toEqual({ L1: 'A' });
+    expect(proposal.items[0]!.reasons).toEqual([]);
+  });
+
+  it('asks for a lesson that step 4 moves in the same order: the förtur, then the ranking, not the id', () => {
+    // L1 is the group's. A has two of its lessons and C one. L3 can only be taken by A, E or F, and E and F are needed elsewhere: A goes to L3, and L1 to C.
+    const lessons = [
+      lesson('L1', 8, 9, ['A', 'B', 'C']),
+      ofAnother(lesson('L3', 8, 9, ['A', 'E', 'F'])),
+      ofAnother(lesson('L4', 8, 9, ['E'])),
+      ofAnother(lesson('L5', 8, 9, ['F'])),
+    ];
+    const who = ['A', 'B', 'C', 'E', 'F'].map((id) => person(id));
+    const proposal = proposeDay(lessons, holding({ L1: { A: 50, B: 30, C: 20 } }, { A: 2, C: 1 }, {}, {}, who));
+    expect(assignment(proposal)).toEqual({ L1: 'C', L3: 'A', L4: 'E', L5: 'F' });
+    // Without anybody who has the group, the ranking's next.
+    expect(assignment(proposeDay(lessons, holding({ L1: { A: 50, B: 20, C: 30 } }, {}, {}, {}, who)))).toMatchObject({ L1: 'C', L3: 'A' });
   });
 });
 
@@ -295,7 +331,7 @@ describe('Fördela dagen (greedy proposal)', () => {
     const pair = (id: string, absenceId: string, from: number, to: number, candidates: string[]): ProposalLesson => ({
       lessonId: id,
       absenceId,
-      absentTeacherId: absenceId.slice(3),
+      studentGroupId: 'g7',
       target: { id, date: D, start: t(from), end: t(to), teacherIds: ['A', 'B'] },
       candidates,
     });
