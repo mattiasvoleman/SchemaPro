@@ -866,7 +866,8 @@ describe("People page", () => {
       await user.click(screen.getByRole("button", { name: "saveAndPlan" }));
 
       expect(planChange).toHaveBeenCalledWith({ studentId: "st-1", kind: "MOVE", date: "2099-03-15", studentGroupId: "g-7b" });
-      expect(updatePerson).toHaveBeenLastCalledWith(expect.objectContaining({ id: "st-1", studentGroupId: "g-7a" }));
+      // Only what was changed is sent, and the class waits for its day: none is sent.
+      expect(updatePerson).toHaveBeenLastCalledWith({ id: "st-1" });
     });
 
     it("changes the class now when no day is given, and saves nothing when the plan is refused (E3a)", async () => {
