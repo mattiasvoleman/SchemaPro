@@ -775,7 +775,8 @@ describe("a brick asked for from outside (Lägg ett första schema's Öppna bric
     gateway();
     panel({ focus: focused(1) });
     await waitFor(() => expect(lay()[1]).toHaveAttribute("aria-expanded", "true"));
-    expect(lay()[1]).toHaveFocus();
+    // The focus is moved after the form is drawn.
+    await waitFor(() => expect(lay()[1]).toHaveFocus());
     expect(lay()[0]).toHaveAttribute("aria-expanded", "false");
     // The other class's bricks are gone: the panel shows the one class.
     expect(screen.getByRole("list", { name: "3 brickor" }).textContent).not.toContain("7B");
