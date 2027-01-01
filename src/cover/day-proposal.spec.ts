@@ -166,6 +166,64 @@ describe('förtur for who has the group’s other lessons', () => {
   });
 });
 
+describe('Fördela veckan: a week’s groups are counted ahead', () => {
+  /** What the week counter was asked to count ahead, per lesson and person, as the order was decided; `final` counts the calls that ask for a row’s reasons. */
+  const run = (later?: ProposalDeps['later']) => {
+    const people = [person('A'), person('B'), person('C')];
+    const ranked = deps(people, { L1: { A: 9 }, L2: { A: 9 }, L3: { A: 9 } });
+    const asked: Record<string, number> = {};
+    let final = 0;
+    const proposal = proposeDay(
+      [
+        // Nobody can take the first, so it is passed over before the others are given out.
+        { ...lesson('L0', 7, 8, []), studentGroupId: 'g8' },
+        lesson('L1', 8, 9, ['A', 'B', 'C']),
+        { ...lesson('L2', 9, 10, ['A', 'B', 'C']), studentGroupId: 'g8' },
+        lesson('L3', 10, 11, ['A', 'B', 'C']),
+      ],
+      {
+        ...ranked,
+        // C stands on a lesson of g8 outside the proposal.
+        held: (studentGroupId, userId) => (studentGroupId === 'g8' && userId === 'C' ? ['w0'] : []),
+        later,
+        score: (entry, userId, picked, ahead) => {
+          if (ahead === undefined) final += 1;
+          else asked[`${entry.lessonId} ${userId}`] = ahead;
+          return ranked.score(entry, userId, picked);
+        },
+      },
+    );
+    return { proposal, asked, final };
+  };
+  const row = (lessonId: string, studentGroupId: string) => ({ lessonId, studentGroupId });
+
+  it('counts the rows still to give out, today’s and the later days’, of the groups somebody already has, the lesson at hand not among them', () => {
+    const { proposal, asked, final } = run([row('R1', 'g7'), row('R2', 'g7'), row('R3', 'g8')]);
+    expect(assignment(proposal)).toEqual({ L1: 'A', L2: 'C', L3: 'A' });
+    expect(asked).toEqual({
+      'L0 A': undefined,
+      'L1 A': 0,
+      'L1 B': 0,
+      // L2 and R3; the row passed over is not to come.
+      'L1 C': 2,
+      // L3, R1 and R2.
+      'L2 A': 3,
+      'L2 B': 0,
+      'L2 C': 1,
+      'L3 A': 2,
+      'L3 B': 0,
+      'L3 C': 1,
+    });
+    // A row’s own reasons count nothing ahead.
+    expect(final).toBe(proposal.items.length);
+  });
+
+  it('counts nothing ahead for a day alone', () => {
+    const { asked } = run();
+    expect(Object.values(asked)).toEqual(Object.values(asked).map(() => 0));
+  });
+});
+
 describe('Fördela veckan: the picks of the days before', () => {
   const EVE = '2026-10-13';
   /** A lesson they were given yesterday evening, 20:00–21:00. */

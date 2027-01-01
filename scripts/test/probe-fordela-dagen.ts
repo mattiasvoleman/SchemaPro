@@ -32,7 +32,8 @@
  *   (fd-i) Vikarie till markerade at the cap: the statements of sixty rows over a week beside those of thirty-five;
  *   (fd-j) Fördela veckan (G5b): random weeks; the week's proposal and its apply give the rows that Fördela dagen gives when it is proposed and written one day at a
  *          time, Monday to Friday, and the same rows are left without anybody, for the same reason; the förtur for who has the group's other lessons (G5d) is among
- *          what is carried, and the count on a week's row is what the calendar shows once every row is written;
+ *          what is carried, and the count on a week's row is what the calendar shows once every row is written. One thing a day alone does not do, the week's
+ *          counting ahead of the rows still to come, is switched off for that comparison; with it on, each week is proposed and written on a copy of its own;
  *   (fd-k) Fördela veckan: a day with a ticked row that moved after the proposal refuses the whole week, naming it, and nothing is written;
  *   (fd-l) Fördela veckan at the cap, as many rows over five days as a week's apply takes: the statements and the time of the proposal and of the write, with its locks;
  *   (fd-g) the real users.remove (its per-person lock first) and a real withdrawal against Ångra, Flera på en gång, the day's apply with a vikarie who is away part of the day, an
@@ -1041,13 +1042,15 @@ async function main(): Promise<void> {
 
   async function sameAsByDay(
     seed: number,
-    seen: { worlds: number; rows: number; unassigned: number; carried: number; away: number; kept: number; keptFromBefore: number },
+    seen: { worlds: number; rows: number; unassigned: number; carried: number; away: number; kept: number; keptFromBefore: number; moved: number },
   ): Promise<void> {
     await clone('probe_fd_w', TEMPLATE);
     const w = await weekWorld('probe_fd_w', seed);
     await clone('probe_fd_a', 'probe_fd_w');
     await clone('probe_fd_b', 'probe_fd_w');
+    await clone('probe_fd_c', 'probe_fd_w');
     const byWeek = await services('probe_fd_a', 'branch');
+    const countingAhead = await services('probe_fd_c', 'branch');
     const byDay = await services('probe_fd_b', 'branch');
     const untouched = await services('probe_fd_w', 'branch');
     try {
@@ -1055,6 +1058,10 @@ async function main(): Promise<void> {
       // run's: what the totals are asked for must not hang on which two they are.
       const left = w.teachers.filter((t) => !w.absences.has(t)).slice(0, 2);
       const excluded = (seed - SEED) % 3 === 0 ? w.teachers.filter((t) => !left.includes(t)) : [];
+      // The week as it is proposed, counting ahead: every row of it is one that can be written.
+      const ahead = await countingAhead.suggestions.weekProposal(DAY, excluded, w.admin);
+      // The week without that, which a day proposed alone does not have: what is left is what the days before carry.
+      (byWeek.suggestions as unknown as { rowsAfter: () => undefined }).rowsAfter = () => undefined;
       const week = await byWeek.suggestions.weekProposal(DAY, excluded, w.admin);
       assert.deepEqual(week.asked, []);
       const row = (x: { lessonId: string; absenceId: string }) => `${x.lessonId} ${x.absenceId}`;
@@ -1089,6 +1096,12 @@ async function main(): Promise<void> {
         }
       }
       seen.unassigned += week.unassigned.length;
+      if (ahead.items.length > 0) {
+        const items = ahead.items.map(({ lessonId, absenceId, userId }) => ({ lessonId, absenceId, userId }));
+        assert.equal((await countingAhead.suggestions.applyWeek(DAY, { basis: ahead.basis, items }, w.admin)).applied, items.length, `applied counting ahead (seed ${seed})`);
+        assert.deepEqual(ahead.items.map(count), await groupLessonsIn('probe_fd_c', w.S, ahead.items), `the count on each row, counting ahead (seed ${seed})`);
+        seen.moved += ahead.items.filter((x) => week.items.find((y) => row(y) === row(x))?.userId !== x.userId).length;
+      }
       if (week.items.length === 0) return;
       const items = week.items.map(({ lessonId, absenceId, userId }) => ({ lessonId, absenceId, userId }));
       assert.equal((await byWeek.suggestions.applyWeek(DAY, { basis: week.basis, items }, w.admin)).applied, items.length, `applied (seed ${seed})`);
@@ -1098,6 +1111,7 @@ async function main(): Promise<void> {
       seen.rows += week.items.length;
     } finally {
       await byWeek.close();
+      await countingAhead.close();
       await byDay.close();
       await untouched.close();
     }
@@ -1584,9 +1598,10 @@ async function main(): Promise<void> {
     });
 
     await check('(fd-j) Fördela veckan ger samma rader som Fördela dagen skriven en dag i taget', async () => {
-      const seen = { worlds: 0, rows: 0, unassigned: 0, carried: 0, away: 0, kept: 0, keptFromBefore: 0 };
+      const seen = { worlds: 0, rows: 0, unassigned: 0, carried: 0, away: 0, kept: 0, keptFromBefore: 0, moved: 0 };
       for (let seed = SEED; seed < SEED + Math.max(8, Math.ceil(WORLDS / 2)); seed += 1) await sameAsByDay(seed, seen);
-      console.log(`     ${seen.worlds} veckor, ${seen.rows} rader, ${seen.unassigned} utan vikarie, ${seen.carried} rader som en tidigare dag avgjorde, ${seen.away} frånvarande som vikarie en annan dag, ${seen.kept} rader till någon med fler av gruppens lektioner, ${seen.keptFromBefore} av dem från en annan dag`);
+      console.log(`     ${seen.worlds} veckor, ${seen.rows} rader, ${seen.unassigned} utan vikarie, ${seen.carried} rader som en tidigare dag avgjorde, ${seen.away} frånvarande som vikarie en annan dag, ${seen.kept} rader till någon med fler av gruppens lektioner, ${seen.keptFromBefore} av dem från en annan dag, ${seen.moved} rader som räkningen framåt gav någon annan`);
+      assert.ok(seen.moved > 0, 'counting ahead moved a row');
       assert.ok(seen.rows > 100, `${seen.rows} rows`);
       assert.ok(seen.carried > 0, 'no week where an earlier day decided anything: the comparison proved nothing of what is carried');
       assert.ok(seen.away > 0, 'no week where somebody away one day covered another');

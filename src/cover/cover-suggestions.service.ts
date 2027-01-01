@@ -51,7 +51,7 @@ import {
   type RuleFinding,
 } from './cover-rules';
 import { COVER_RANGE, CoverService, emptyEffects, merge, naming, notAffected, unsaid, type NoticeReport } from './cover.service';
-import { proposeDay, withGroupCount, type DayProposal, type ProposalLesson } from './day-proposal';
+import { proposeDay, withGroupCount, type DayProposal, type ProposalDeps, type ProposalLesson } from './day-proposal';
 import { addHeld, asWritten, countedAsWritten, datesFrom, heldBy, WEEK_PROPOSAL_CAP, type Held, type Taken, type WeekProposal } from './week-proposal';
 import type { ApplyDto, ApplyWeekDto } from './dto/cover.dto';
 import { LESSON_NOT_FOUND } from '../common/problems';
@@ -333,7 +333,8 @@ export class CoverSuggestionsService {
           reads.set(day, await readPersonDays(tx, { schoolId, date: day, timezone, academicYearId: year?.id ?? null, withPeriods: true, otherSchool: true }));
           const read = asWritten(reads, day, taken);
           const context = await this.rankContext(tx, user, schoolId, dayLessons, day, year, read.employments, spans);
-          const proposal = this.proposeFrom(theirs, lessons, read, { ...context, ...countedAsWritten(context, taken, day, year) }, excluded, picks, held, busy);
+          const counted = { ...context, ...countedAsWritten(context, taken, day, year) };
+          const proposal = this.proposeFrom(theirs, lessons, read, counted, excluded, picks, held, busy, this.rowsAfter(free, lessons, day));
           for (const item of proposal.items) {
             const lesson = lessons.get(item.lessonId)!;
             const pair = theirs.find((row) => row.lessonId === item.lessonId && row.absenceId === item.absenceId)!;
@@ -568,7 +569,15 @@ export class CoverSuggestionsService {
     return heldBy(rows, away);
   }
 
-  /** One day's proposal from what was read for it; `already` are the picks of the days before (none for a day alone). */
+  /** The rows of a week's proposal on the days after `day`, which its ranking counts ahead (day-proposal.ts). */
+  private rowsAfter(free: readonly BoardItem[], lessons: ReadonlyMap<string, LessonInfo>, day: string): ProposalDeps['later'] {
+    return free.flatMap((item) => {
+      const lesson = item.date > day ? lessons.get(item.lessonId) : undefined;
+      return lesson ? [{ lessonId: lesson.id, studentGroupId: lesson.studentGroupId }] : [];
+    });
+  }
+
+  /** One day's proposal from what was read for it; `already` are the picks of the days before (none for a day alone), `later` a week's rows after it. */
   private proposeFrom(
     open: readonly BoardItem[],
     lessons: ReadonlyMap<string, LessonInfo>,
@@ -578,6 +587,7 @@ export class CoverSuggestionsService {
     already: ReadonlyMap<string, readonly PersonLesson[]>,
     held: Held,
     busy: ReadonlyMap<string, readonly PersonLesson[]>,
+    later?: ProposalDeps['later'],
   ): DayProposal {
     const candidates = [...read.days.keys()].filter((id) => !excluded.has(id)).sort();
     const proposalLessons: ProposalLesson[] = open.flatMap((item) => {
@@ -591,9 +601,10 @@ export class CoverSuggestionsService {
       already: (userId) => already.get(userId) ?? [],
       busy: (userId) => busy.get(userId) ?? [],
       held: (studentGroupId, userId) => held.get(studentGroupId)?.get(userId) ?? [],
-      score: (entry, userId, picked) => {
+      later,
+      score: (entry, userId, picked, ahead) => {
         const lesson = lessons.get(entry.lessonId)!;
-        const candidate = this.candidateOf(lesson, userId, read, context, picked);
+        const candidate = this.candidateOf(lesson, userId, read, context, picked, ahead);
         return {
           score: candidate.score,
           reasons: candidate.reasons,
@@ -611,6 +622,8 @@ export class CoverSuggestionsService {
     read: DayRead,
     context: RankContext,
     picked: readonly PersonLesson[],
+    /** Lessons still to come that the week counter counts as well (a week's proposal). */
+    ahead = 0,
   ): Candidate {
     const day = read.days.get(userId)!;
     const target = targetOf(lesson);
@@ -654,7 +667,7 @@ export class CoverSuggestionsService {
     const kind: 'STAFF' | 'POOL' = day.pool.member && !day.pool.hasEmployment ? 'POOL' : 'STAFF';
     // A pick on an earlier day of a week's proposal can lie in the term before.
     const term = termOf(lesson.date, context.year);
-    const weekLessons = (counted?.weekLessons ?? 0) + picked.length;
+    const weekLessons = (counted?.weekLessons ?? 0) + picked.length + ahead;
     const termLessons = (counted?.termLessons ?? 0) + picked.filter((row) => row.date >= term.from && row.date <= term.to).length;
     const weekMinutes = Math.round((context.weekMinutes.get(userId) ?? 0) + pickedMinutes);
     const ranked = rankCandidate({

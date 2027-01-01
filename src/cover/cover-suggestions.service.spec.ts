@@ -1507,6 +1507,38 @@ describe('CoverSuggestionsService', () => {
       expect(counts(answer)).toEqual([2, 2, 2]);
     });
 
+    /** A away: 7a and 8a on Wednesday, and 7a again on Thursday and on Friday, `fridays` times. */
+    const sevenAOnward = (fridays: number) => {
+      const L8 = LT;
+      const rows: Row[] = [
+        { id: LW, date: WED, teachers: [A] },
+        { id: L8, date: WED, teachers: [A], start: 9, group: '8a' },
+        { id: LM, date: THU, teachers: [A] },
+        ...[8, 10].slice(0, fridays).map((start) => ({ id: start === 8 ? LF : '77777777-7777-4777-8777-777777777777', date: FRI, teachers: [A], start })),
+      ];
+      lessons = rows;
+      absences = [ABS_A, ABS_B, ABS_C].map((id, i) => ({ id, userId: A, date: [WED, THU, FRI][i]! }));
+      return L8;
+    };
+    const who = (answer: Awaited<ReturnType<typeof week>>, lessonId: string) => answer.items.find((item) => item.lessonId === lessonId)!.userId;
+
+    it('counts ahead the lessons still to come of a group somebody has, when the next group is given out', async () => {
+      const L8 = sevenAOnward(2);
+      const answer = await week([A, B]);
+      // S has 7a from its first lesson, with three to come: 8a goes to T, though S is in the building then.
+      expect([who(answer, LW), who(answer, L8), who(answer, LM), who(answer, LF)]).toEqual([S, T, S, S]);
+      // The row says the vikariepass that there are, none counted ahead.
+      const thursday = answer.items.find((item) => item.lessonId === LM)!;
+      expect(thursday.reasons.find((reason) => reason.code === 'COUNTER_WEEK')?.params).toEqual({ count: 1 });
+      // A day alone reads no later day: S takes both.
+      expect(await ofDay(WED)).toEqual([[LW, S], [L8, S]]);
+    });
+
+    it('counts each row to come once: with two of them S is still ahead for the next group', async () => {
+      const L8 = sevenAOnward(1);
+      expect(who(await week([A, B]), L8)).toBe(S);
+    });
+
     /** `userId` stands on a lesson as a vikarie, over and above what `coveredBy` says. */
     const alsoStanding = (userId: string, lessonId: string, on: string) => {
       const teacherRows = tx.calendarLessonTeacher.findMany.getMockImplementation()!;
