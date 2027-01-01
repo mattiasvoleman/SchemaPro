@@ -33,7 +33,8 @@ export interface ChildView {
 export interface AbsenceReportView {
   id: string;
   studentId: string;
-  reportedById: string;
+  /** Null on a report that names no reporter. */
+  reportedById: string | null;
   date: string;
   startTime: string | null;
   endTime: string | null;

@@ -129,7 +129,8 @@ export default function LeaveRequestsPage() {
       labels={{ approve: t("approve"), reject: t("reject"), note: t("noteLabel") }}
       rejectCopy={(request) => {
         const leave = rows.find((candidate) => candidate.id === request.id);
-        return { title: t("rejectTitle", { name: leave?.student.name ?? "—" }), body: t("rejectBody") };
+        const body = leave?.decisionNoticeReachesNobody ? tInbox("rejectBodyNobodyTold") : t("rejectBody");
+        return { title: t("rejectTitle", { name: leave?.student.name ?? "—" }), body };
       }}
       deciding={actions.decide.isPending ? (actions.decide.variables?.id ?? null) : null}
       onDecide={decide}

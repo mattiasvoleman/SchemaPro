@@ -27,6 +27,8 @@ export function normalize(tree: string): string {
       .replace(/\b\d{4}-\d{2}-\d{2}(T[\d:.]+Z?)?\b/g, "<datum>")
       // 13 okt 2026, 13 oktober, 13 okt.
       .replace(new RegExp(`\\b\\d{1,2}\\s(?:${MONTHS})[a-zé]*\\.?(?:\\s\\d{4})?`, "gi"), "<datum>")
+      // oktober 2026, standing alone: the heading of a month
+      .replace(new RegExp(`\\b(?:${MONTHS})[a-zé]*\\s20\\d{2}\\b`, "gi"), "<månad>")
       // 13/10, 13/10/2026
       .replace(/\b\d{1,2}\/\d{1,2}(\/\d{2,4})?\b/g, "<datum>")
       // vecka 42, v. 42, v42, week 42

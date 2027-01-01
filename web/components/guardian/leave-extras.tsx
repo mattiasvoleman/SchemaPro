@@ -236,6 +236,7 @@ export function LeaveRowExtras({
               note: leave.decisionNote,
               reason: leave.reason,
               requestedBy: leave.requestedBy ?? null,
+              requesterRemoved: leave.requestedById === null,
               requestedAt: leave.createdAt,
             }}
           />

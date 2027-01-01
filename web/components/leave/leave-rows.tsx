@@ -130,13 +130,16 @@ export function useLeaveRows(
         request.reason,
         ...(request.decisionNote ? [t("decisionNote", { note: request.decisionNote })] : []),
         <span key="who" className="text-xs">
-          {t("requestedBy", { name: request.requestedBy ?? "—" })} · {asked.format(new Date(request.createdAt))}
+          {/* The id says whether there is a requester; the name is null also where the reader may not know it. */}
+          {request.requestedById === null ? t("requestedByRemoved") : t("requestedBy", { name: request.requestedBy ?? "—" })} ·{" "}
+          {asked.format(new Date(request.createdAt))}
         </span>,
         ...(added ? [added] : []),
       ],
       open,
       // Nobody decides a request that waits for a guardian's consent; the gateway answers 409 LEAVE_AWAITING_CONSENT.
       ...(open && consent?.state === "WAITING" ? { blocked: t("consentBlocked") } : {}),
+      ...(open && request.decisionNoticeReachesNobody ? { warning: t("nobodyTold") } : {}),
       status: { label: tGuardian(`status${request.status}`), variant: LEAVE_STATUS_VARIANT[request.status] },
     };
   };

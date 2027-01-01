@@ -10278,7 +10278,7 @@ No migration.
 | Page | Read |
 | --- | --- |
 | `/student` | `GET /api/v1/family/schedule` with the pupil's own id, as the app. The class history, the day's moves and replacing groups apply, and teachers are named as the school chose for Schemavisaren. Ämne och läxa under the week come from the same answer. |
-| `/student/attendance` | `GET /api/v1/attendance/mine`: the latest 200 marks, each with the lesson's day, start and end (HH:MM on the school's clock, as `family/schedule`) and subject and nothing else of the mark, and the day the school has purged before. |
+| `/student/attendance` | Until section 83: `GET /api/v1/attendance/mine`: the latest 200 marks, each with the lesson's day, start and end (HH:MM on the school's clock, as `family/schedule`) and subject and nothing else of the mark, and the day the school has purged before. |
 
 A pupil pages `family/schedule` back to the first week of the active läsår, on the web and in the app; a guardian and an administrator from last week as before. The class's lessons, lunch and rasts are shown from the day the class history has the pupil in the class, so earlier weeks can be empty of them. Both new reads are of the caller's own data and write no row in the read log. `/student` and `/student/attendance` send anyone who is not a pupil to their own start page.
 
@@ -10330,11 +10330,21 @@ Where a row is already found by its own key, the school is a test of the row (`I
 
 The migration touches no row and locks no table, and may run before or after the merge. To go back, read the four functions with `pg_get_functiondef` on a database at the migration before this one, and run what it answers: no migration file holds all of them in the form they had. `scripts/prod-checks/jobbdorrar-aterstallning.sql` restores an older text of `app.absence_stats_month` and of the watch, and takes this change away from them.
 
-After a restore, run `ANALYZE`: `app.absence_stats_patterns` takes some seconds for a class without statistics, and other queries have not been measured without them. Tables that were emptied and not shrunk (`reltuples` 0 with pages left in `pg_class`) still send the month and the class past their limit until `ANALYZE` has run.
+After a restore, run `ANALYZE`: other queries have not been measured without statistics. In tables that were emptied and not shrunk (`reltuples` 0 with pages left in `pg_class`) the month and the class need 78.4 as well.
 
 ### 78.3 Tests
 
 `scripts/test/probe-franvaro-utan-statistik.ts`, in CI: a school of 1 000 pupils in a transaction that is rolled back, the pages each function reads without statistics (pages, not seconds: a slow machine does not change them), and the same answers as with them. That the sums are right is the adapter probe's (`probe-franvarostatistik.ts`, `probe-franvarobevakning.ts`) and sections 392o and 513o of `rls-owner-checks.sql`.
+
+### 78.4 Emptied tables, the patterns and the pupil's card
+
+Migration `20270504090000_franvarons_monster_haller_tiden_utan_statistik` takes the last step for `app.absence_stats_month` and `app.absence_stats_class_pupils`, and gives `app.absence_stats_patterns` (the weekdays, times and subjects of a class or a pupil) and `app.absence_stats_pupil_head` (the pupil's card, with the first and the last day of a mark) the same form: each mark is looked up from its pupil or its lesson, and each lesson from its mark, by that key alone. The period and the lesson's status are tested on the row the key gave: beside the key, the date can be taken for the way in, and every mark then reads the lessons of every school in the period. The enrolments of the class are counted once (`MATERIALIZED`).
+
+In a school of 1 000 pupils with tables that were emptied and not shrunk, the month and the class did not answer within 45 seconds and now take a second or less. With three läsår of marks the pupil's card did not answer within 30 and now takes some milliseconds. The answers are the same. With statistics the month goes from 0.19 to 0.23 seconds and a class's patterns from 0.04 to 0.02.
+
+The four are changed in one statement, in named places: if one of them is not the text the migration expects, none is changed. To go back, read these four with `pg_get_functiondef` on a database at the migration before this one, and run what it answers. Should the migration stop after that statement and before its last line (a lost connection), the functions are changed and a new run says "not as 20270504090000 expects": mark it with `prisma migrate resolve --applied`.
+
+The probe of 78.3 counts the pages in both states of the four of 78.1, of the patterns and the pupil's card, and of `app.pupil_own_attendance_between` (83). The other functions that read attendance marks are not counted.
 
 ## 80. The school's telephone and e-mail
 
@@ -10359,3 +10369,29 @@ Apply the migration before merging: the API of the merge reads the table. The ru
 ### 80.4 Tests
 
 `src/school-contact/*.spec.ts`, `web/lib/school-contact.contract.test.ts`, `web/components/school-contact-line.test.tsx` and the card's own test. On a real database: section 710 of `scripts/test/rls-owner-checks.sql` (who reads and who writes, the stamp, the rule for a number and an address, PostgREST's roles), with the profile matrix in section 116 of `rls-policies.sql`.
+
+## 83. A pupil sees their whole läsår of attendance
+
+Migration `20270505090000_elevens_narvaro_for_en_period`.
+
+### 83.1 The rule
+
+`/student/attendance` shows a läsår by months, as the guardian's page does: excused and unexcused minutes, late arrivals, the days with an absence or a late arrival, and the attendance rate of the läsår. Every figure says how many marked lessons it is counted on. A lesson nobody has marked is not in the answer, and the page says so.
+
+`GET /api/v1/attendance/mine/year` answers it, for a pupil about themselves. `yearId` chooses the läsår; without it the running one is shown, or the latest that has ended. A pupil may choose the läsår shown without `yearId` and those begun that their class history has them in or that they have a mark in; any other is a 404. The first is offered also to a pupil who had neither (one who starts after the summer is shown the läsår that ended). A mark on a lesson outside every läsår's dates is in none of them.
+
+`app.pupil_own_attendance_between(from, to)` answers the marks: a signed-in, active pupil's own, on the lessons held in the period, without a limit. The marks nobody has taken and the lessons that were not held are left out. It takes no person, and it is the API role's to execute.
+
+`GET /api/v1/attendance/mine` and `app.pupil_own_attendance()` stay for a page that was open when the release came.
+
+### 83.2 Order
+
+Apply the migration before merging. It adds one function, changes no row and locks no table, and the running API does not call it. A web that is ahead of the API shows the attendance page's *could not be read* until the API has the route.
+
+### 83.3 Rollback
+
+The migration stays. Revert the code of the merge, not the migration or section 690: the function stays unused. No SQL is needed.
+
+### 83.4 Tests
+
+`src/attendance/student-attendance.service.spec.ts`, `test/student-attendance.e2e-spec.ts`, `web/app/[locale]/(app)/student/attendance/page.test.tsx` and `web/lib/own-attendance.contract.test.ts`. On a real database: section 690 of `scripts/test/rls-policies.sql`, and `scripts/test/probe-elevens-narvaro.ts` (en4, en5), run by the adapter probe.
