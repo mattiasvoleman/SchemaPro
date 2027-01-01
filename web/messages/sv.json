@@ -4301,8 +4301,8 @@
     "warnings": {
       "title": "Varningar",
       "label": "Varning:",
-      "badge": "⚠︎ Varning",
-      "badgeRefuses": "⚠︎ Vägrar",
+      "badge": "\u26a0\ufe0e Varning",
+      "badgeRefuses": "\u26a0\ufe0e Vägrar",
       "said": "{count, plural, one {En varning:} other {# varningar:}} {sentences}",
       "legend": "Märket Varning: veckan säger något om lektionen, som är sparad. Generera vägrar inte veckan för just det, men kan vägra den av något annat. Märket Vägrar: Generera kommer att vägra veckan på grund av lektionen.",
       "refuses": "Generera kommer att vägra veckan på grund av detta.",

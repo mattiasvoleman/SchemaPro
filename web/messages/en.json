@@ -4301,8 +4301,8 @@
     "warnings": {
       "title": "Warnings",
       "label": "Warning:",
-      "badge": "⚠︎ Warning",
-      "badgeRefuses": "⚠︎ Refuses",
+      "badge": "\u26a0\ufe0e Warning",
+      "badgeRefuses": "\u26a0\ufe0e Refuses",
       "said": "{count, plural, one {One warning:} other {# warnings:}} {sentences}",
       "legend": "The Warning mark: the week says something about the lesson, which is saved. Generate will not refuse the week for that alone, but it may still refuse it for something else. The Refuses mark: Generate will refuse the week because of the lesson.",
       "refuses": "Generate will refuse the week because of this.",

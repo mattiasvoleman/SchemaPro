@@ -10395,7 +10395,7 @@ The migration stays. Revert the code of the merge, not the migration or section 
 
 `src/attendance/student-attendance.service.spec.ts`, `test/student-attendance.e2e-spec.ts`, `web/app/[locale]/(app)/student/attendance/page.test.tsx` and `web/lib/own-attendance.contract.test.ts`. On a real database: section 690 of `scripts/test/rls-policies.sql`, and `scripts/test/probe-elevens-narvaro.ts` (en4, en5), run by the adapter probe.
 
-## 84. Next year's intake is placed before the shift
+## 86. Next year's intake is placed before the shift
 
 A pupil's home class may be in the active läsår or in the one that follows it (`src/users/placement.ts`), through every door that writes it: `POST` and `PATCH /api/v1/users`, the batch an import makes, massflytt, and the SS12000 push and sync. A pupil who is in a class this year is not placed in next year's; the activation moves them.
 
