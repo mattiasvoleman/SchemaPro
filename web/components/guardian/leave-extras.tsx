@@ -131,12 +131,15 @@ export function LeavePolicyFields({
 export function LeaveRowExtras({
   leave,
   name,
+  pupil = name,
   span,
   mayWithdraw = false,
   school = "",
 }: {
   leave: LeaveRequest;
   name: string;
+  /** The name on a saved decision, where it differs: the sheet says the class itself, and no number of the page's belongs on it. */
+  pupil?: string;
   span: string;
   /** The school the signed-in person is at, named on a saved decision (K6b). */
   school?: string;
@@ -221,7 +224,7 @@ export function LeaveRowExtras({
             named={t("decisionNamed", { name, span })}
             decision={{
               school,
-              pupil: name,
+              pupil,
               className: leave.student?.className ?? null,
               startDate: leave.startDate,
               endDate: leave.endDate,

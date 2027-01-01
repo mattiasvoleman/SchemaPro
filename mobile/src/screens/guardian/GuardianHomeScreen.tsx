@@ -25,6 +25,7 @@ import { useWindowDimensions } from 'react-native';
 import { Column } from '../../layout/Column';
 import { READABLE_MAX, TWO_COLUMN_MAX, sideBySide } from '../../layout/responsive';
 import type { AbsenceReportRow, AbsenceReportType, ChildRow } from '../../types';
+import { nameAmong, wholeNameAmong } from '../../utils/childName';
 
 const TYPES: readonly AbsenceReportType[] = ['SICK', 'APPOINTMENT', 'OTHER'];
 
@@ -83,7 +84,7 @@ export function GuardianHomeScreen(): React.JSX.Element {
   const childName = useCallback(
     (id: string): string => {
       const child = children.find((entry) => entry.id === id);
-      return child ? `${child.firstName} ${child.lastName}` : t('common.noValue');
+      return child ? wholeNameAmong(child, children) : t('common.noValue');
     },
     [children, t],
   );
@@ -229,7 +230,7 @@ export function GuardianHomeScreen(): React.JSX.Element {
                         selectedChild === child.id && styles.chipTextActive,
                       ]}
                     >
-                      {`${child.firstName} ${child.lastName}`}
+                      {nameAmong(child, children)}
                     </Text>
                   </TouchableOpacity>
                 ))}
@@ -240,7 +241,7 @@ export function GuardianHomeScreen(): React.JSX.Element {
                   style={styles.link}
                   onPress={() => router.push({ pathname: '/(guardian)/attendance', params: { studentId: attendanceOf.id } })}
                 >
-                  <Text style={styles.linkText}>{t('childAttendance.forChild', { name: attendanceOf.firstName })}</Text>
+                  <Text style={styles.linkText}>{t('childAttendance.forChild', { name: nameAmong(attendanceOf, children) })}</Text>
                 </TouchableOpacity>
               ) : null}
 

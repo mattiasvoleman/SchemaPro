@@ -821,8 +821,8 @@ describe('what a screen reader and a locked switch are told', () => {
   );
 
   it.each([
-    ['guardian home', GuardianHomeScreen, [['Ella Svensson', 'Liam Svensson'], [t('guardian.types.SICK'), t('guardian.types.APPOINTMENT'), t('guardian.types.OTHER')]]],
-    ['leave requests', LeaveRequestsScreen, [['Ella Svensson', 'Liam Svensson']]],
+    ['guardian home', GuardianHomeScreen, [['Ella', 'Liam'], [t('guardian.types.SICK'), t('guardian.types.APPOINTMENT'), t('guardian.types.OTHER')]]],
+    ['leave requests', LeaveRequestsScreen, [['Ella', 'Liam']]],
     ['child schedule', ChildScheduleScreen, [['Ella', 'Liam'], [t('childSchedule.today'), t('childSchedule.week')]]],
   ] as const)('%s tells which chip of each row is chosen, and follows a tap', async (_name, Screen, rows) => {
     mockRole = 'GUARDIAN';

@@ -19,6 +19,7 @@ import { ApiError } from "@/lib/api";
 import { cn } from "@/lib/utils";
 import { feedUrl, useCalendarFeeds, useCreateCalendarFeed, useRevokeCalendarFeed, type CalendarFeed } from "@/lib/calendar-feed";
 import { useMyChildren } from "@/lib/guardian-queries";
+import { nameAmong } from "@/lib/child-name";
 
 /**
  * "Kalenderprenumeration": a person's own published week in their calendar
@@ -107,7 +108,7 @@ export default function CalendarFeedPage() {
         return (
           <FeedCard
             key={child.id}
-            title={t("childTitle", { name: child.firstName })}
+            title={t("childTitle", { name: nameAmong(child, active) })}
             studentId={child.id}
             feed={feed}
             address={shown(child.id, feed)}

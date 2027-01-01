@@ -46,8 +46,8 @@ vi.mock("@/components/student/adult-leave", () => ({
   AdultPupilLeave: ({ pupilId }: { pupilId: string }) => <p>own-leave {pupilId}</p>,
 }));
 vi.mock("@/components/coming/family-coming-card", () => ({
-  FamilyComingCard: ({ childList }: { childList: { id: string; firstName: string }[] }) => (
-    <p>coming {childList.map((child) => `${child.id} ${child.firstName}`).join(",")}</p>
+  FamilyComingCard: ({ childList }: { childList: { id: string; name: string }[] }) => (
+    <p>coming {childList.map((child) => `${child.id} ${child.name}`).join(",")}</p>
   ),
 }));
 vi.mock("@/components/teaching-time-card", () => ({
