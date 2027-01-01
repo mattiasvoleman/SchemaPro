@@ -11864,7 +11864,7 @@
   },
   "schoolContact": {
     "title": "Skolans telefon och e-post",
-    "description": "Det här ser elever, vårdnadshavare och lärare när de behöver kontakta skolan. Skriv skolans egna uppgifter, inte en persons. Ett tomt fält visas inte.",
+    "description": "Elever och vårdnadshavare ser uppgifterna längst ner på sina sidor. Skriv skolans egna uppgifter, inte en persons. Ett tomt fält visas inte.",
     "absencePhone": "Telefon för frånvaroanmälan",
     "absencePhoneHint": "Lämna tomt om ni inte tar emot frånvaro per telefon.",
     "phone": "Expeditionens telefon",
@@ -11875,7 +11875,14 @@
     "saved": "Kontaktuppgifterna är sparade.",
     "readOnly": "Du kan läsa uppgifterna men inte ändra dem.",
     "loadFailed": "Kontaktuppgifterna gick inte att hämta.",
-    "loadFailedHint": "Ladda om sidan och försök igen."
+    "loadFailedHint": "Ladda om sidan och försök igen.",
+    "line": {
+      "title": "Kontakta skolan",
+      "absence": "Anmäl frånvaro på telefon:",
+      "office": "Expeditionen:",
+      "phone": "Skolans telefon:",
+      "email": "Skolans e-post:"
+    }
   },
   "schoolDay": {
     "title": "Skolans dag",

@@ -11864,7 +11864,7 @@
   },
   "schoolContact": {
     "title": "The school's telephone and email",
-    "description": "Pupils, guardians and teachers see this when they need to contact the school. Enter the school's own details, not a person's. An empty field is not shown.",
+    "description": "Pupils and guardians see the details at the bottom of their pages. Enter the school's own details, not a person's. An empty field is not shown.",
     "absencePhone": "Telephone for reporting absence",
     "absencePhoneHint": "Leave it empty if you do not take absence reports by telephone.",
     "phone": "The office's telephone",
@@ -11875,7 +11875,14 @@
     "saved": "The contact details are saved.",
     "readOnly": "You can read the details but not change them.",
     "loadFailed": "The contact details could not be loaded.",
-    "loadFailedHint": "Reload the page and try again."
+    "loadFailedHint": "Reload the page and try again.",
+    "line": {
+      "title": "Contact the school",
+      "absence": "Report absence by telephone:",
+      "office": "The office:",
+      "phone": "The school's telephone:",
+      "email": "The school's email:"
+    }
   },
   "schoolDay": {
     "title": "School day",

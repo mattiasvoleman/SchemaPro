@@ -10321,7 +10321,7 @@ Migration `20270501090000_skolans_telefon_och_epost`.
 
 `SchoolContacts` holds at most one row per school: the number absence is reported to, the office's number and the school's address. Each may be empty. They are the school's and no person's, and the form says so. Everyone signed in at the school reads them (`GET /api/v1/school-contact`); an administrator with Drift writes them (`PUT`, on *Skolans dag*), and the database asks the same and stamps who and when. No read or write of them is in the read log: they name nobody.
 
-The pages and the app show them where a text sends a family to the school. With nothing filled in the text stands alone, as before.
+The web shows them last on every page of a pupil's and a guardian's, in the same place on each (the layouts of `/student` and `/guardian`). A field that is empty is not shown, and with nothing filled in there is no line.
 
 ### 80.2 Order and rollback
 
@@ -10331,7 +10331,8 @@ Apply the migration before merging: the API of the merge reads the table. The ru
 
 - No number per unit of a school, and no opening hours.
 - The sign-in pages show no number: no school is known there.
+- The app does not show them.
 
 ### 80.4 Tests
 
-`src/school-contact/*.spec.ts`, `web/lib/school-contact.contract.test.ts` and the card's own test. On a real database: section 710 of `scripts/test/rls-owner-checks.sql` (who reads and who writes, the stamp, the rule for a number and an address, PostgREST's roles), with the profile matrix in section 116 of `rls-policies.sql`.
+`src/school-contact/*.spec.ts`, `web/lib/school-contact.contract.test.ts`, `web/components/school-contact-line.test.tsx` and the card's own test. On a real database: section 710 of `scripts/test/rls-owner-checks.sql` (who reads and who writes, the stamp, the rule for a number and an address, PostgREST's roles), with the profile matrix in section 116 of `rls-policies.sql`.
