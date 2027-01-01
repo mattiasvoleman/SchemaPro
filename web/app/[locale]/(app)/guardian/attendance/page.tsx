@@ -6,6 +6,7 @@ import { Users } from "lucide-react";
 import { ChildAttendance } from "@/components/guardian/child-attendance";
 import { useProfile } from "@/components/profile-context";
 import { useMyChildren } from "@/lib/guardian-queries";
+import { nameAmong } from "@/lib/child-name";
 import { Page } from "@/components/layout/page";
 import { PageHeader } from "@/components/layout/page-header";
 import { Button } from "@/components/ui/button";
@@ -54,20 +55,18 @@ export default function GuardianAttendancePage() {
                 <Button
                   key={child.id}
                   size="sm"
+                  className="h-auto min-h-8 max-w-full whitespace-normal py-1"
                   variant={child.id === selected.id ? "secondary" : "ghost"}
                   aria-pressed={child.id === selected.id}
                   onClick={() => setChildId(child.id)}
                 >
-                  {/* Two with one first name are told apart by the whole name. */}
-                  {active.some((other) => other.id !== child.id && other.firstName === child.firstName)
-                    ? `${child.firstName} ${child.lastName}`
-                    : child.firstName}
+                  {nameAmong(child, active)}
                 </Button>
               ))}
             </div>
           ) : null}
           {/* Keyed by the child, so nothing of one child's stands under another's name. */}
-          <ChildAttendance key={selected.id} child={selected} />
+          <ChildAttendance key={selected.id} child={{ id: selected.id, name: nameAmong(selected, active) }} />
         </>
       )}
     </Page>

@@ -155,9 +155,10 @@ export function sheetFromGrid(input: {
  * (GET /family/schedule, recorded in the read log as SCHEDULE when it was
  * read): the times on the school's clock as they came, subject, room and
  * the teachers as the school names them to families, "Inställd", "Vikarie"
- * where the page says so, and the class's lunch.
+ * where the page says so, and the class's lunch. `name` heads the sheet: what
+ * the page calls the child, which is more than the first name where two share it.
  */
-export function sheetFromFamily(schedule: FamilySchedule, school: string, substitute: string): SheetDocument {
+export function sheetFromFamily(schedule: FamilySchedule, school: string, substitute: string, name = schedule.student.firstName): SheetDocument {
   const days = emptyWeek(schedule.week.from);
   const dayAt = new Map(days.map((day) => [day.date, day]));
   for (const lesson of schedule.lessons) {
@@ -185,5 +186,5 @@ export function sheetFromFamily(schedule: FamilySchedule, school: string, substi
   }
   // The week's Sunday from its Monday: the seven days drawn are that week's whatever else is said.
   const week = { from: schedule.week.from, to: plusDays(schedule.week.from, 6), isoWeek: schedule.week.isoWeek };
-  return { kind: "PUPIL", title: schedule.student.firstName, school, week, days };
+  return { kind: "PUPIL", title: name, school, week, days };
 }

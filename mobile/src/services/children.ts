@@ -10,6 +10,7 @@ interface ChildView {
   readonly lastName: string;
   readonly isActive: boolean;
   readonly studentGroupId: string | null;
+  readonly className?: string | null;
   readonly schoolToday?: string;
   readonly ofAge?: boolean;
 }
@@ -29,12 +30,13 @@ interface ChildView {
 export async function fetchChildren(): Promise<ChildRow[]> {
   const rows = await apiRequest<ChildView[]>('/api/v1/family/children');
   return rows
-    .map(({ linkId, id, firstName, lastName, isActive, schoolToday, ofAge }) => ({
+    .map(({ linkId, id, firstName, lastName, isActive, className, schoolToday, ofAge }) => ({
       linkId,
       id,
       firstName,
       lastName,
       isActive,
+      ...(className ? { className } : {}),
       ...(schoolToday ? { schoolToday } : {}),
       ...(ofAge ? { ofAge } : {}),
     }))

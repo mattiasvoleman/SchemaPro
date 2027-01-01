@@ -1,4 +1,4 @@
-import { strykerSize, timeBound } from '../../test/utils/stryker-bound';
+import { cpuMillis, strykerSize, timeBound } from '../../test/utils/stryker-bound';
 import { blankLesson, MAX_EXCHANGE_BYTES, MAX_EXCHANGE_LESSONS, type ExchangeDocument, type ExchangeLesson, type TeacherRef } from './exchange-model';
 import { highSchoolDocument, smallSchoolDocument } from './__fixtures__/documents';
 import { hasPersonalNumber } from './file-safety';
@@ -1319,38 +1319,12 @@ describe('the Gruppe field as a week pattern (CHOICE 9)', () => {
 // ─── What a stranger's file may cost (H4) ────────────────────────────────────
 
 /**
- * CPU time rather than the clock on the wall: the host these run on is shared and
- * the wall clock counts the other processes too. The bounds are many times what
- * the fixed reader needs (tens to a few hundred milliseconds) and far under what
- * the unfixed one needed (2 to 44 seconds), so a loaded machine does not fail
- * them and a regression does. Every case is the same input at several sizes, so
- * that a change that is only less bad is caught too.
+ * CPU time, the least of up to three measurements (cpuMillis). The bounds lie between
+ * what the fixed reader needs (tens to a few hundred milliseconds, up to 0.6 s in CI)
+ * and what the unfixed one needed (1.9 to 44 seconds). Every case is the same input at
+ * several sizes, so that a change that is only less bad is caught too.
  */
 const BOUND_MS = 1500;
-
-/**
- * The least of up to three measurements: one is enough when it is under the bound.
- * The process's CPU time also counts what its other threads did meanwhile and the
- * collection of a heap the reader did not fill. In CI every suite shares one process,
- * with a heap near 2 GB: a case that costs 0.4 to 0.6 s there read 1.5 s three times
- * on 2026-12-31, while fifteen measurements in a row on the same input stayed under 0.62.
- * What is added falls on single measurements; a reader that has become slow is slow in
- * all three, so the bound itself stands.
- */
-function cpuMillis<T>(body: () => T): { result: T; ms: number } {
-  const measure = (): { result: T; ms: number } => {
-    const before = process.cpuUsage();
-    const result = body();
-    const used = process.cpuUsage(before);
-    return { result, ms: (used.user + used.system) / 1000 };
-  };
-  let least = measure();
-  for (let again = 0; again < 2 && least.ms >= timeBound(BOUND_MS); again += 1) {
-    const next = measure();
-    if (next.ms < least.ms) least = next;
-  }
-  return least;
-}
 
 describe('what a stranger’s file may cost', () => {
   const longRow002 = (n: number, group: string): string => {
@@ -1372,7 +1346,7 @@ describe('what a stranger’s file may cost', () => {
         const rows = strykerSize(300, 10);
         for (const filler of fillers) {
           const gpu002 = Array.from({ length: rows }, (_v, i) => longRow002(i + 1, repeated(filler, length))).join('\r\n');
-          const { ms, result } = cpuMillis(() => readUntisGpu({ gpu001: lines001(rows), gpu002 }));
+          const { ms, result } = cpuMillis(timeBound(BOUND_MS), () => readUntisGpu({ gpu001: lines001(rows), gpu002 }));
           expect({ filler, length, tooSlow: ms >= timeBound(BOUND_MS) }).toEqual({ filler, length, tooSlow: false });
           expect(result.lessons).toHaveLength(rows);
         }
@@ -1391,7 +1365,7 @@ describe('what a stranger’s file may cost', () => {
           fields[index] = `"${long}"`;
           return fields.join(',');
         });
-        const { ms, result } = cpuMillis(() => readUntisGpu({ gpu001: lines.join('\r\n') }));
+        const { ms, result } = cpuMillis(timeBound(BOUND_MS), () => readUntisGpu({ gpu001: lines.join('\r\n') }));
         expect({ filler, tooSlow: ms >= timeBound(BOUND_MS) }).toEqual({ filler, tooSlow: false });
         expect(result.problems.length).toBeLessThanOrEqual(501);
       }
@@ -1401,7 +1375,7 @@ describe('what a stranger’s file may cost', () => {
       for (const filler of fillers) {
         const long = repeated(filler, 1990).slice(0, 1990).replace(/"/g, '');
         const lines = Array.from({ length: strykerSize(300, 5) }, (_v, i) => `${i + 1},"${long}","${long}","${long}","${long}",1,510,00:45`);
-        const { ms } = cpuMillis(() => readUntisGpu({ gpu001: lines.join('\r\n') }));
+        const { ms } = cpuMillis(timeBound(BOUND_MS), () => readUntisGpu({ gpu001: lines.join('\r\n') }));
         expect({ filler, tooSlow: ms >= timeBound(BOUND_MS) }).toEqual({ filler, tooSlow: false });
       }
     });
@@ -1411,7 +1385,7 @@ describe('what a stranger’s file may cost', () => {
     it.each(['1', '1 ', '-', ' - ', '0:', 'a,', '12345678-'])('%j, 40 rows', (filler) => {
       const long = repeated(filler, 1990).slice(0, 1990);
       const row = Array.from({ length: 45 }, () => `"${long.replace(/"/g, '')}"`).join(',');
-      const { ms, result } = cpuMillis(() =>
+      const { ms, result } = cpuMillis(timeBound(BOUND_MS), () =>
         readUntisGpu({ gpu001: text(row001('1', '7A', 'ABE', 'Matematik', 'A101', '1')), gpu002: Array.from({ length: strykerSize(40, 2) }, () => row).join('\r\n') }),
       );
       expect(ms).toBeLessThan(timeBound(BOUND_MS));
@@ -1424,7 +1398,7 @@ describe('what a stranger’s file may cost', () => {
 
     it('lines of one lesson that differ only in the teacher are merged without comparing every line with every other', () => {
       const lines = Array.from({ length: MANY }, (_v, i) => `1,"8A","T${i}","Matematik","A101",1,510,00:45`);
-      const { ms, result } = cpuMillis(() => readUntisGpu({ gpu001: lines.join('\r\n') }));
+      const { ms, result } = cpuMillis(timeBound(BOUND_MS), () => readUntisGpu({ gpu001: lines.join('\r\n') }));
       expect(ms).toBeLessThan(timeBound(BOUND_MS));
       expect(result.lessons).toEqual([]);
       expect(codes(result)).toEqual(['GPU_TOO_MANY_TEACHERS']);
@@ -1432,7 +1406,7 @@ describe('what a stranger’s file may cost', () => {
 
     it('lines of one lesson that differ only in the class are merged into one lesson with all of them', () => {
       const lines = Array.from({ length: MANY }, (_v, i) => `1,"C${i}","T","Matematik","A101",1,510,00:45`);
-      const { ms, result } = cpuMillis(() => readUntisGpu({ gpu001: lines.join('\r\n') }));
+      const { ms, result } = cpuMillis(timeBound(BOUND_MS), () => readUntisGpu({ gpu001: lines.join('\r\n') }));
       expect(ms).toBeLessThan(timeBound(BOUND_MS));
       expect(result.problems).toEqual([]);
       expect(result.lessons).toHaveLength(1);
@@ -1445,7 +1419,7 @@ describe('what a stranger’s file may cost', () => {
       const rows = strykerSize(fullRows, 600);
       const gpu001 = Array.from({ length: lessons }, (_v, i) => `1,"X${i}","TX${i}","S${i}","R${i}",1,510,00:45`).join('\r\n');
       const gpu002 = Array.from({ length: rows }, (_v, i) => `1,,,,"C${i}","T${i}","Sub${i}"`).join('\r\n');
-      const { ms, result } = cpuMillis(() => readUntisGpu({ gpu001, gpu002 }));
+      const { ms, result } = cpuMillis(timeBound(BOUND_MS * 2), () => readUntisGpu({ gpu001, gpu002 }));
       expect(ms).toBeLessThan(timeBound(BOUND_MS * 2));
       expect(result.lessons).toHaveLength(lessons);
       expect(codes(result)).toEqual(['GPU_TOO_MANY_ROWS']);
@@ -1456,7 +1430,7 @@ describe('what a stranger’s file may cost', () => {
       const rows = strykerSize(fullRows, 600);
       const gpu001 = Array.from({ length: lessons }, (_v, i) => `1,"X","TX","S","R${i}",1,510,00:45`).join('\r\n');
       const gpu002 = Array.from({ length: rows }, (_v, i) => `1,,,,"X","TX","S",,,,,"${i % 2 === 0 ? 'A' : 'B'}-vecka"`).join('\r\n');
-      const { ms, result } = cpuMillis(() => readUntisGpu({ gpu001, gpu002 }));
+      const { ms, result } = cpuMillis(timeBound(BOUND_MS * 2), () => readUntisGpu({ gpu001, gpu002 }));
       expect(ms).toBeLessThan(timeBound(BOUND_MS * 2));
       expect(result.lessons).toHaveLength(lessons);
       // The 500 rows that are read alternate between the weeks, so each lesson is ambiguous and says so.

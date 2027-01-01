@@ -34,3 +34,32 @@ export function timeBound(ms: number): number {
 export function strykerSize(full: number, underStryker: number): number {
   return (globalThis as { __stryker__?: unknown }).__stryker__ === undefined ? full : underStryker;
 }
+
+/**
+ * The CPU time a call takes, in milliseconds: the least of up to three measurements, where one is enough when it is under the bound.
+ * The bound is the one the spec then compares with, read through timeBound.
+ *
+ * CPU time rather than the clock on the wall: the machine is shared, and the wall clock counts the other processes too. It still counts
+ * what the process's other threads did meanwhile and the collection of a heap the code did not fill. In CI every suite shares one
+ * process, with a heap near 2 GB: a case of untis-gpu.spec.ts that costs 0.4 to 0.6 s there read 1.5 s three times on 2026-12-31, while
+ * five measurements in a row on each of three inputs stayed under 0.62. What is added falls on single measurements; code that is
+ * slow at every call is slow in all three, so the bound itself stands.
+ *
+ * The call is made again when the first was slow, so it must bear being made more than once, and each call must cost the same: code that
+ * remembers answers between calls is slow only in the first, and the least of three then hides it. No code measured here does today
+ * (the memos in lesson-table.ts and asc-xml.ts live for one call); a spec for code that does must give each call new input.
+ */
+export function cpuMillis<T>(bound: number, body: () => T): { result: T; ms: number } {
+  const measure = (): { result: T; ms: number } => {
+    const before = process.cpuUsage();
+    const result = body();
+    const used = process.cpuUsage(before);
+    return { result, ms: (used.user + used.system) / 1000 };
+  };
+  let least = measure();
+  for (let again = 0; again < 2 && least.ms >= bound; again += 1) {
+    const next = measure();
+    if (next.ms < least.ms) least = next;
+  }
+  return least;
+}

@@ -34,7 +34,7 @@ export function FamilyComingList({ coming, listName, ofAgeName }: FamilyComingLi
     </Text>
   );
   // The list of children may be older than the answer: a child who came of age since is said the same way.
-  const ofAge = ofAgeName ?? (shown?.ofAge ? shown.student.firstName : undefined);
+  const ofAge = ofAgeName ?? (shown?.ofAge ? (listName ?? shown.student.firstName) : undefined);
   if (ofAge) {
     return (
       <View>

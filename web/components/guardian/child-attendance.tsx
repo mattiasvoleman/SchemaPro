@@ -123,12 +123,12 @@ function MonthCard({ month, open }: { month: AttendanceMonth; open: boolean }) {
   );
 }
 
-export function ChildAttendance({ child }: { child: { id: string; firstName: string } }) {
+export function ChildAttendance({ child }: { child: { id: string; name: string } }) {
   const t = useTranslations("childAttendance");
   const locale = useLocale();
   const query = useChildAttendance(child.id);
   const view = query.data;
-  const name = child.firstName;
+  const name = child.name;
 
   if (query.isLoading) {
     return (
