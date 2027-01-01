@@ -216,7 +216,7 @@ export function LeaveRowExtras({
       ) : null}
       {leave.status === "GUARDIAN_DECLINED" ? <p className={note}>{t("consent.declined")}</p> : null}
       {open && consent?.state === "WAITING" ? <p className={note}>{t("consent.waiting")}</p> : null}
-      {/* Not on the pupil's own row: no guardian of a pupil of age is waited for, and the gateway answers GIVEN also where one never answered. */}
+      {/* Not on the pupil's own row: no guardian is asked for a pupil of age. */}
       {open && consent?.state === "GIVEN" && !own ? <p className={note}>{t("consent.allGiven")}</p> : null}
       {told && mine === "GIVEN" ? <p className={note}>{t("consent.mineGiven")}</p> : null}
       {told && mine === "REFUSED" ? <p className={note}>{t("consent.mineRefused")}</p> : null}
