@@ -6043,7 +6043,9 @@
       "generatorNoteParity": "The figure is an average of odd and even weeks in the part of the school year where week {week} falls. The generator weighs the parts of the school year by their number of weeks, so its figure may differ.",
       "onlyChosen": "The chosen week only",
       "parityOdd": "Week {week} is odd",
-      "parityEven": "Week {week} is even"
+      "parityEven": "Week {week} is even",
+      "noDays": "No weekday of week {week} is inside the school year, so nothing is counted.",
+      "dayOutside": "{day} of week {week} is outside the school year, so nobody is listed."
     },
     "planning": {
       "title": "Planning time and breaks",
