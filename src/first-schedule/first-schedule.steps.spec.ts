@@ -199,6 +199,17 @@ describe('partOf, layableOf and leftoverOf', () => {
     // A block the fill cannot lay is no card, and keeps what the tray says.
     expect(leftoverOf([brick({ cannotPlace: 'BLOCK' })], { ...nothing, reasons: new Map([['p1|t|60', 'NO_ROOM']]) })[0]!.reason).toBe('BLOCK');
   });
+
+  it('marks a line as a block card\u2019s only where every lesson of it is one: a post with lessons outside the block has a brick to open', () => {
+    const learnt = { reasons: new Map([['p1|t|60', 'NO_FREE_START']]), locked: new Set<string>(), standing: new Set<string>(), changed: new Set<string>(), changedRoom: new Set<string>(), stoppedBy: new Map<string, readonly string[]>() };
+    const card = brick({ cannotPlace: 'BLOCK', card: 1 });
+    expect(leftoverOf([card, brick({ nth: 2, cannotPlace: 'BLOCK', card: 2 })], learnt)).toEqual([expect.objectContaining({ count: 2, card: true })]);
+    for (const bricks of [[card, brick({ nth: 2 })], [brick(), brick({ nth: 2, cannotPlace: 'BLOCK', card: 1 })]]) {
+      const lines = leftoverOf(bricks, learnt);
+      expect(lines).toEqual([expect.objectContaining({ count: 2 })]);
+      expect(lines[0]).not.toHaveProperty('card');
+    }
+  });
 });
 
 describe('runFirstSchedule', () => {

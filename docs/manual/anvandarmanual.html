@@ -2386,7 +2386,10 @@
   <ul>
     <li><strong>Timplansposter</strong> för läsåret (4.2): klass eller grupp,
       ämne, antal lektioner och längd. Utan dem finns det ingenting att lägga.</li>
-    <li><strong>Tjänster</strong> (4.3): en lektion utan lärare läggs inte.</li>
+    <li><strong>Tjänster</strong> (4.3): en post utan lärare läggs, utan lärare,
+      och ingen lärarkrock prövas för den. I en delad post läggs inte den del
+      som saknar lärare. Skolans val <em>Generering utan lärare: Vägra</em>
+      gäller knappen <span class="ui">Generera schema</span>, inte körningen.</li>
     <li><strong>Salar</strong> med kapacitet, och salstyp på de salar som ämnen
       kräver (3.3). En lektion får den bästa lediga salen. Passar ingen sal
       klassen alls läggs den utan sal. En lektion kan också hamna utan sal för
@@ -2401,6 +2404,14 @@
       lektioner</strong> (4.4, 4.5): varje plats prövas mot samma kontroll som en
       flytt för hand.</li>
   </ul>
+  <p>
+    Panelen säger det mesta av detta själv, under <span class="ui">Innan du
+    startar</span>: vad som hindrar körningen, med en länk till sidan där det
+    rättas, och i en hopfälld lista vad som kan ge ett sämre resultat. Rättar du
+    något på en annan flik läses listan om när du kommer tillbaka. Den stänger
+    aldrig <span class="ui">Starta</span>. För ett läsår som inte är det aktiva
+    kontrolleras bara lektionerna, salarna och lunchen.
+  </p>
   <p>
     <span class="ui">Kontrollera veckan</span> på Generera-sidan (5.2) säger i
     förväg om veckan är trång. Säger den det är det värt att frigöra tid först,
@@ -2482,6 +2493,17 @@
     ämne och skäl, med en knapp som visar klassens vecka. Lektionerna ligger kvar
     som brickor i <span class="ui">Att lägga</span>.
   </p>
+  <p>
+    Vid raderna står också nästa steg: en länk till sidan där det rättas,
+    <span class="ui">Öppna brickan</span>, som öppnar <span class="ui">Att
+    lägga</span> på klassen med brickans formulär, eller
+    <span class="ui">Förbered en ny körning med krysset</span>, som visar
+    startformuläret med krysset satt. Ingenting startar förrän du trycker
+    <span class="ui">Starta</span>. Har någon redan lagt brickan säger sidan det.
+    Ligger radens alla lektioner i ett parallellt block har de ingen bricka att
+    öppna, och raden leder till <span class="ui">Förlägg i veckan</span>. En rad
+    med ett okänt skäl har inget nästa steg.
+  </p>
   <table class="delbar">
     <thead><tr><th style="width:30%">Skälet</th><th style="width:30%">Vad det betyder</th><th>Vad du gör</th></tr></thead>
     <tbody>
@@ -2491,7 +2513,7 @@
       <tr data-reason="LOCK_NO_ROOM"><td class="k"><em>Skolans regel för salar pekar på ingen sal som finns eller passar klassen. Rätta regeln under Låsta salar (Tillgänglighet).</em></td><td>En regel låser ämnet till salar som inte finns eller är för små.</td><td>Rätta regeln (4.4) och kör igen.</td></tr>
       <tr data-reason="TIME"><td class="k"><em>Hann inte prövas. Kör igen för resten.</em></td><td>Förslagets tid tog slut före de brickorna.</td><td>Starta en ny körning.</td></tr>
       <tr data-reason="BLOCK"><td class="k"><em>Ligger i ett parallellt block och läggs med blocket.</em></td><td>Blocket går inte att lägga i ett stycke: det delar tider med ett annat block, är förlagt, har en delad post, en olåst lektion som Generera har lagt, eller poster som saknar olika många lektioner.</td><td>Förlägg blocket (4.2), eller lägg det med Generera.</td></tr>
-      <tr data-reason="NO_TEACHER"><td class="k"><em>Saknar lärare.</em></td><td>Posten har ingen lärare.</td><td>Bemanna posten (4.3) och kör igen.</td></tr>
+      <tr data-reason="NO_TEACHER"><td class="k"><em>Saknar lärare.</em></td><td>En del av en delad post har ingen lärare.</td><td>Bemanna posten (4.3) och kör igen.</td></tr>
       <tr data-reason="REFUSED"><td class="k"><em>Kontrollen nekade att lägga dem. Lägg en bricka för hand för att se vad kontrollen säger.</em></td><td>Förslaget fann en tid, men kontrollen sa nej när det skulle skrivas.</td><td>Lägg en av brickorna för hand och läs skälet.</td></tr>
       <tr data-reason="STANDING_IN_THE_WAY"><td class="k"><em>Lektioner som redan låg står i vägen. Kryssa i ”Får även flytta lektioner som redan låg” och starta en ny körning.</em></td><td>Bara lektioner som körningen inte fick flytta står i vägen, och ingen av dem är låst.</td><td>Får de flyttas: kryssa i rutan och tryck <span class="ui">Starta</span> efter <span class="ui">Ny körning</span>.</td></tr>
       <tr data-reason="LOCKED_IN_THE_WAY"><td class="k"><em>Låsta lektioner står i vägen. Lås upp dem om de får flyttas, kryssa i ”Får även flytta lektioner som redan låg” och starta en ny körning.</em></td><td>Det som står i vägen är låst.</td><td>Lås upp det som får flyttas (5.3). Kryssa sedan i rutan i den nya körningen: en upplåst lektion som redan låg flyttas inte utan krysset.</td></tr>
@@ -8210,8 +8232,8 @@
       <tr><td class="k"><span class="ui">Veckor</span></td><td>Filterraden</td><td>En vecka av läsåret, eller <span class="ui">Till och med</span> en period; <span class="ui">Visa bara veckan</span> går tillbaka.</td></tr>
       <tr><td class="k"><span class="ui">Lektionstid</span></td><td>Filterraden</td><td>Panelen som jämför veckans minuter med timplansposterna (avsnittet om lektionstid mot timplansposterna).</td></tr>
       <tr><td class="k"><span class="ui">Visa vilka</span></td><td>Bredvid antalet konflikter</td><td>Listar de lektioner som står mot en regel, och de som står kvar med flit (<em>Lägg ändå</em>), så att de går att åtgärda en i taget. Knappen finns bara när något sådant finns.</td></tr>
-      <tr><td class="k"><span class="ui">Justera lektion</span></td><td>På en lektion</td><td>Dialogen som öppnas när du klickar på en lektion (avsnittet om att justera enskilda lektioner). Ändrar du <span class="ui">Start</span> följer <span class="ui">Slut</span> med, så att lektionen behåller sin längd, tills du själv har skrivit en sluttid. Blir lektionen en annan längd än den har står det vid fälten, till exempel <em>40 min, var 60</em>. Där finns också valet <span class="ui">Gäller</span> (<span class="ui">Hela läsåret</span> eller från en vecka), reglaget <span class="ui">Lås lektion</span> och knapparna <span class="ui">Ta bort</span>, <span class="ui">Duplicera</span>, <span class="ui">Parkera</span>, <span class="ui">Föreslå byten</span> (avsnittet om byten och bytkedjor) och <span class="ui">Visa bredvid</span>. Sist, för en delad lektion, <span class="ui">Slå ihop med halvan från läsårets början</span> eller <span class="ui">Slå ihop med halvan från …</span>, som slår ihop halvorna igen.</td></tr>
-      <tr><td class="k"><span class="ui">Parkering</span>, <span class="ui">Sätt tillbaka</span></td><td>Under brädet</td><td>Dra en lektion hit för att lyfta ut den tillfälligt, till exempel för att byta plats på två. En parkerad lektion upptar ingen tid, publiceras inte och skickas inte till motorn. Du drar tillbaka den till brädet i den kombinerade vyn, och <span class="ui">Sätt tillbaka</span> på kortet, som finns i alla vyer, lägger den där den stod.</td></tr>
+      <tr><td class="k"><span class="ui">Justera lektion</span></td><td>På en lektion</td><td>Dialogen som öppnas när du klickar på en lektion (avsnittet om att justera enskilda lektioner). Ändrar du <span class="ui">Start</span> följer <span class="ui">Slut</span> med, så att lektionen behåller sin längd, tills du själv har skrivit en sluttid. Blir lektionen en annan längd än den har står det vid fälten, till exempel <em>40 min, var 60</em>. Där finns också valet <span class="ui">Gäller</span> (<span class="ui">Hela läsåret</span> eller från en vecka), reglaget <span class="ui">Lås lektion</span> och knapparna <span class="ui">Ta bort</span>, <span class="ui">Duplicera</span>, <span class="ui">Parkera</span>, <span class="ui">Föreslå byten</span> (avsnittet om byten och bytkedjor) och <span class="ui">Visa bredvid</span>. Sist, för en delad lektion, <span class="ui">Slå ihop med halvan från läsårets början</span> eller <span class="ui">Slå ihop med halvan från …</span>, som slår ihop halvorna igen. För en parkerad lektion heter <span class="ui">Spara</span> i stället <span class="ui">Lägg på schemat</span>: den lägger lektionen på den dag och tid dialogen visar, och <span class="ui">Gäller</span>, <span class="ui">Parkera</span> och <span class="ui">Föreslå byten</span> visas inte. I en period öppnas inte dialogen för en parkerad lektion.</td></tr>
+      <tr><td class="k"><span class="ui">Parkering</span>, <span class="ui">Sätt tillbaka</span></td><td>Under brädet</td><td>Dra en lektion hit för att lyfta ut den tillfälligt, till exempel för att byta plats på två. En parkerad lektion upptar ingen tid, publiceras inte och skickas inte till motorn. Du drar tillbaka den till brädet i den kombinerade vyn, och <span class="ui">Sätt tillbaka</span> på kortet, som finns i alla vyer, lägger den där den stod. Utan att dra: tryck på lektionen på Parkering, välj <span class="ui">Dag</span> och tid i dialogen och tryck på <span class="ui">Lägg på schemat</span>. Lektionen prövas då som när du drar dit den; går det inte ligger den kvar på Parkering och dialogen är öppen.</td></tr>
       <tr><td class="k"><span class="ui">Byt plats</span>, <span class="ui">Flytta</span>, <span class="ui">Byt sal</span>, <span class="ui">Byt lärare</span>, <span class="ui">Parkera</span>, <span class="ui">Lås</span>, <span class="ui">Lås upp</span>, <span class="ui">Ta bort</span>, <span class="ui">Markera samma ämne</span>, <span class="ui">Rensa</span></td><td>Raden för markerade</td><td>Visas så snart en lektion är markerad (skift-klick, eller skift-Enter), med antalet markerade. <span class="ui">Byt plats</span> kräver exakt två; <span class="ui">Markera samma ämne</span> lägger till vyns lektioner i samma ämnen; <span class="ui">Rensa</span> tar bort markeringen; de andra gäller alla markerade på en gång (avsnitten om att flytta flera lektioner på en gång och om att byta sal eller lärare, parkera och låsa flera på en gång).</td></tr>
       <tr><td class="k"><span class="ui">Gör plats</span></td><td>På en upptagen tid</td><td>När tiden du släpper på är upptagen: erbjuder att flytta det som står där (avsnittet om att göra plats när tiden är upptagen).</td></tr>
       <tr><td class="k"><span class="ui">Visa bredvid</span>, <span class="ui">Stäng</span></td><td>I lektionens dialog, och i vyn</td><td>Visar lektionens klass, lärare och sal bredvid brädet, och tar bort vyn (avsnittet om vyn bredvid brädet).</td></tr>
@@ -9175,10 +9197,11 @@
     schemat tillfälligt. En parkerad lektion upptar ingen tid, publiceras inte
     och skickas inte till motorn, så platsen den stod på är fri för den andra
     på brädet.
-    Dra sedan tillbaka den från parkeringen till schemat, eller välj
+    Dra sedan tillbaka den från parkeringen till schemat, tryck på den och
+    välj dag och tid och <span class="ui">Lägg på schemat</span>, eller välj
     <span class="ui">Sätt tillbaka</span> för att lägga den där den stod.
-    Båda kontrolleras mot resten av schemat som vilken flytt som helst, och
-    båda går att ångra.
+    Alla tre kontrolleras mot resten av schemat som vilken flytt som helst, och
+    alla går att ångra.
   </p>
   <div class="note">
     <span class="label">Parkeringen är ett arbetsläge, inte en förvaring</span>
@@ -9206,7 +9229,8 @@
     Du behöver inte alltid låsa själv. Flyttar du en olåst lektion för hand —
     drar den, tar upp den med Mellanslag och flyttar den med pilarna eller ändrar dag, klockslag, längd
     eller veckor i <span class="ui">Justera lektion</span> — eller lägger tillbaka
-    den från Parkering, med <span class="ui">Sätt tillbaka</span> eller genom att
+    den från Parkering, med <span class="ui">Sätt tillbaka</span>, med
+    <span class="ui">Lägg på schemat</span> i dialogen eller genom att
     dra den till schemat, låses den när du sparar, annars lägger nästa generering
     den där den stod. Meddelandet efteråt säger det: <em>Flyttad och låst: nästa
     Generera lägger inte om lektionen.</em> Efter
@@ -12947,8 +12971,9 @@
     tvären. Sidan svarar på frågor som <em>vem är ledig klockan 10–11 i dag?</em>
     och <em>vilken sal är tom på fredag eftermiddag?</em> utan att du öppnar
     varje schema. Alla administratörsprofiler öppnar sidan, också läsaren, för
-    sidan ändrar ingenting i schemat. Det enda som kan sparas där är skolans
-    beslut om vad lärare ser (nedan).
+    sidan ändrar ingenting i schemat. Det som sparas där är skolans egna val
+    längst ner: vad lärare ser, om vårdnadshavaren får en notis när barnet byter
+    lektion för en dag, och skolans telefon och e-post.
   </p>
 
   <h4>Dagen och veckan</h4>
@@ -13055,6 +13080,19 @@
   </table>
   <p>
     Elever och vårdnadshavare har ingen sida och ser ingenting nytt.
+  </p>
+
+  <h4>Skolans telefon och e-post</h4>
+  <p>
+    Sist på sidan fyller du i hur skolan nås: <span class="ui">Telefon för
+    frånvaroanmälan</span>, <span class="ui">Expeditionens telefon</span> och
+    <span class="ui">Skolans e-post</span>. Elever och vårdnadshavare ser dem
+    längst ner på varje sida när de är inloggade på webben. Skriv skolans egna
+    uppgifter och inte en persons. Ett fält du lämnar tomt visas inte, och är
+    alla tomma visas ingen rad. Har ni samma nummer till båda skriver du det i
+    båda fälten: då står det en gång, och raden säger att det också tar emot
+    frånvaroanmälan. Den som får ändra Drift sparar; de
+    andra administratörerna läser.
   </p>
 
   <h4>Skyddad identitet</h4>

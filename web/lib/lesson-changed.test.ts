@@ -139,5 +139,7 @@ describe("what the reader changed", () => {
     expect(changedBy(lesson({ exemptFrom: ["FRAME", "LUNCH"] }), { roomId: "r-12", exempt: ["LUNCH", "FRAME"], dayOfWeek: 3, propagate: false })).toEqual({ dayOfWeek: 3, propagate: false });
     expect(changedBy(lesson(), { startTime: "10:00", endTime: "12:00", startDate: null })).toEqual({ endTime: "12:00" });
     expect(changedBy(lesson(), { exempt: [] })).toEqual({});
+    // Lägg på schemat of a lesson a colleague set aside while the dialog was open: the page saw it standing.
+    expect(changedBy(lesson(), { startTime: "12:00", isParked: false })).toEqual({ startTime: "12:00", isParked: false });
   });
 });

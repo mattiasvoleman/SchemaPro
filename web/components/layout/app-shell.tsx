@@ -168,7 +168,7 @@ export function AppShell({ role, sections, userName, email, schoolName, help, ch
         })}
       </nav>
 
-      {/* The tillgänglighetsredogörelse, from every page, as Digg asks. */}
+      {/* The tillgänglighetsredogörelse, from every page, after the supervising authority's guidance. */}
       {/* The handbook beside it. A click on a link shuts the drawer, by the frame around them; a tap on the room beside them does not. */}
       <div className="flex flex-col items-start gap-2 border-t border-sidebar-border px-5 py-3" onClick={(event) => (event.target as Element).closest("a") && setMobileOpen(false)}>
         {help}

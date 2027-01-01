@@ -44,3 +44,13 @@
         - cell "08:10–09:10"
         - cell "Svenska"
         - cell "Närvarande"
+  - region "Kontakta skolan":
+    - text: "Anmäl frånvaro på telefon:"
+    - link "010-123 45 67":
+      - /url: tel:0101234567
+    - text: "Expeditionen:"
+    - link "010-123 45 00":
+      - /url: tel:0101234500
+    - text: "Skolans e-post:"
+    - link "skolan@example.com":
+      - /url: mailto:skolan@example.com

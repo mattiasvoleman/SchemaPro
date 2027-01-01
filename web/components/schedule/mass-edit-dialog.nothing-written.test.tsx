@@ -5,6 +5,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { ApiError, api } from "@/lib/api";
 import type { MassEditAnswer, MassEditLesson, MassKind } from "@/lib/mass-edit";
 import type { MasterLesson } from "@/lib/types";
+import { WCAG_AA_TAGS } from "@/lib/wcag-tags";
 import { MassEditDialog } from "./mass-edit-dialog";
 
 /* A write that wrote nothing because every lesson already stood as asked is told as that, with no Ångra of nothing (g564). */
@@ -58,7 +59,7 @@ beforeEach(() => {
 
 const scan = async () => {
   const axe = (await import("axe-core")).default;
-  const result = await axe.run(document.body, { rules: { "color-contrast": { enabled: false } }, runOnly: ["wcag2a", "wcag2aa", "wcag21a", "wcag21aa", "best-practice"] });
+  const result = await axe.run(document.body, { rules: { "color-contrast": { enabled: false } }, runOnly: [...WCAG_AA_TAGS, "best-practice"] });
   return result.violations.map((violation) => `${violation.id}: ${violation.nodes.map((node) => node.target.join(" ")).join(" | ")} (${violation.help})`);
 };
 

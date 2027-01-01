@@ -1788,6 +1788,17 @@ BEGIN
   END IF;
 END $$;
 
+-- Skolans telefon och e-post (20270501090000): the matrix school's row, for section 116.
+DO $$
+DECLARE
+  m uuid;
+BEGIN
+  SELECT id INTO m FROM "Schools" WHERE slug = 'rls-roller-school';
+  IF m IS NOT NULL THEN
+    INSERT INTO "SchoolContacts" ("schoolId", "phone") VALUES (m, '010-123 45 67') ON CONFLICT DO NOTHING;
+  END IF;
+END $$;
+
 -- Flera skolor per inloggning (20261204090000): logins with a row in more
 -- than one school, for sections 240-244. A login with no school named
 -- resolves to the row that took the login first ("loginSince", which the

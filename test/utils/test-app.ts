@@ -80,6 +80,7 @@ import { AbsenceStatsModule } from '../../src/absence-stats/absence-stats.module
 import { AckModule } from '../../src/ack/ack.module';
 import { LessonMovesModule } from '../../src/lesson-moves/lesson-moves.module';
 import { ChecklistsModule } from '../../src/checklists/checklists.module';
+import { SchoolContactModule } from '../../src/school-contact/school-contact.module';
 import { SchoolDayModule } from '../../src/school-day/school-day.module';
 import { ExamsModule } from '../../src/exams/exams.module';
 import { ClassTeacherModule } from '../../src/class-teacher/class-teacher.module';
@@ -237,6 +238,7 @@ export const FEATURE_MODULES = [
   // Elevens lektion för dagen: moves a pupil to a parallel lesson for a day; no timer.
   LessonMovesModule,
   ChecklistsModule,
+  SchoolContactModule,
   SchoolDayModule,
   ExamsModule,
   ClassTeacherModule,

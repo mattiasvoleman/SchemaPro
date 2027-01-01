@@ -333,7 +333,7 @@ export function crawlPages(part: 0 | 1 | 2) {
         console.log(`overlays ${persona} ${route.page}: ${done.summary}`);
         if (route.page === BRINGS_OVERLAYS) expect(done.below, "what a press brings is pressed, and opens").toBeGreaterThan(0);
         expect.soft(done.problems, "what the keyboard meets in the dialogs, menus and lists this page opens").toEqual([]);
-        expect.soft(done.reports.join("\n"), "WCAG 2.1 AA violations with an overlay open").toBe("");
+        expect.soft(done.reports.join("\n"), "WCAG 2.2 AA violations with an overlay open").toBe("");
       });
     }
   }
@@ -351,7 +351,7 @@ export function crawlShell() {
       const done = await tryPage(page, "/notifications", SCOPE_SHELL, "shell");
       console.log(`overlays ${persona} shell: ${done.summary}`);
       expect.soft(done.problems, "what the keyboard meets in the shell's menus").toEqual([]);
-      expect.soft(done.reports.join("\n"), "WCAG 2.1 AA violations with a shell menu open").toBe("");
+      expect.soft(done.reports.join("\n"), "WCAG 2.2 AA violations with a shell menu open").toBe("");
     });
   }
 }

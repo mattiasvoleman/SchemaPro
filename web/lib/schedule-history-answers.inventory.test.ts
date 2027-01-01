@@ -73,6 +73,8 @@ describe("what every step of the undo history hands back to be said", () => {
         // Removing frees time and takes no break: the undo of a create and the redo of a delete are removals.
         "app/[locale]/(app)/admin/timetable/use-undoable-edits.ts create: undo silent, redo answers",
         "app/[locale]/(app)/admin/timetable/use-undoable-edits.ts delete: undo answers, redo silent",
+        // A parked lesson is removed and put back by the bulk routes, as the selection's are: the same answers.
+        "app/[locale]/(app)/admin/timetable/use-undoable-edits.ts delete: undo answers, redo silent",
         "app/[locale]/(app)/admin/timetable/use-undoable-edits.ts update: undo answers, redo answers",
         "components/schedule/block-cards.tsx block-move: undo answers, redo answers",
         "components/schedule/block-cards.tsx block-split: undo answers, redo answers",

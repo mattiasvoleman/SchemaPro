@@ -647,7 +647,7 @@ function ClassDrillDown({
     <SectionCard
       id="tackning-class"
       title={row.name}
-      className="scroll-mt-4"
+      className="scroll-mt-20"
       description={
         <div className="flex flex-wrap items-center gap-2">
           <Badge variant="outline">{gradeName(summary.gradeLevel)}</Badge>

@@ -34,7 +34,7 @@ export function WeekGrid({
   const { t, day, breakText, itemName, rowName } = useSchoolDayText();
 
   return (
-    <div role="region" aria-label={t("grid.regionWeek")} tabIndex={0} className="overflow-x-auto rounded-lg border bg-card">
+    <div role="region" aria-label={t("grid.regionWeek")} tabIndex={0} className="scroll-pl-36 overflow-x-auto rounded-lg border bg-card">
       <table className="w-full min-w-[900px] table-fixed border-collapse text-xs">
         <caption className="sr-only">{t("grid.captionWeek", { kind: t(`rows.${kind}`) })}</caption>
         <colgroup>
