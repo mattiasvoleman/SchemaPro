@@ -6,7 +6,7 @@
  *     11/1, 11 januari). A date wins over a weekday written beside it, and the day says that they disagree. "Onsdag och torsdag"
  *     is both days.
  *   - "Vecka 3", "v. 3" or a line that is only a span of dates moves to that week. With no such line, a weekday earlier than the
- *     one before it (or Monday again) begins the next week; in a table, two rows of one weekday are one day.
+ *     one before it begins the next week, and the same weekday again ("Måndag vegetariskt:", a table's row to a dish) is the same day.
  *   - The lines after a day's line, and what follows the day on it, are the day's text, one line each.
  *   - A table out of a spreadsheet (tabs): the first column is the day or the date, the other cells are lines.
  *   - What comes before the first day, and what cannot be placed, is handed back apart, and saved nowhere.
@@ -198,11 +198,14 @@ const TITLE_WEEK = /^[^\d]{0,60}?(?:matsedel|meny|menu|lunch)[^\d]{0,60}?(?<![\p
  * A "v" with no dot that words follow is a dish's name, "V8 grönsaksjuice". After a week's "v3" comes nothing, a mark, its dates,
  * its month, "meny", or a day.
  */
-const AFTER_BARE_V = new RegExp(String.raw`^(?:\s*$|\s*[:,(|]|\s+[-–—]|\s*[-–—](?=\s|\d)|\s+(?:${MONTH_NAMES}|matsedel|meny|menu|lunch)(?!\p{L}))`, "iu");
+const AFTER_BARE_V = new RegExp(String.raw`^(?:\s*$|\s*[:,(|]|\s+[-–—]|\s*[-–—](?=\s|\d)|\s+(?:${MONTH_NAMES}|lunch|\p{L}*(?:matsedel|meny|menu|terminen))(?!\p{L}))`, "iu");
 /** What a week's line often ends with: its dates, "(18–22 januari)". */
 const DATE_SPAN = /^[\s(,:\-–—]*\d[\d\s/.\-–—]*(?:\p{L}+)?[\s).]*$/u;
 const ONE_DATE = String.raw`(?:\d{4}-\d{2}-\d{2}|\d{1,2}\/\d{1,2}|\d{1,2}(?::e)?\s+(?:${MONTH_NAMES})\.?(?:\s+\d{4})?)`;
 const DAY_WORD = String.raw`(?:(?:${Object.keys({ ...FULL_DAYS, ...SHORT_DAYS }).join("|")})\.?\s+(?:den\s+)?)?`;
+const SPAN_TO = String.raw`(?:[-–—]|till och med|till|t\.o\.m\.|to)`;
+/** What may stand after a span and still leave it a week's title: its year, its week, "lunch". */
+const SPAN_AFTER = String.raw`(?:\s*,?\s*(?:20\d\d|\(?(?:vecka|week|v\.?)\s*\d{1,2}\)?|matsedel|meny|lunch))?`;
 /**
  * A line that is only a span of dates, with or without "Matsedel" before it: "18/1 - 22/1", "Måndag 18/1 - fredag 22/1",
  * "18–22 januari". It is the title of a week, and no day of it. The first group is the span's first date; where only the last one
@@ -210,13 +213,17 @@ const DAY_WORD = String.raw`(?:(?:${Object.keys({ ...FULL_DAYS, ...SHORT_DAYS })
  */
 const SPAN_LINE = new RegExp(
   String.raw`^(?:(?:matsedel|meny|lunchmeny|lunch|menu)(?!\p{L})[\s,:\-–—]*(?:för\s+)?)?\(?\s*${DAY_WORD}` +
-    String.raw`(?:(${ONE_DATE})\s*(?:[-–—]|till|to)\s*${DAY_WORD}${ONE_DATE}` +
-    String.raw`|\d{1,2}\s*[-–—]\s*(\d{1,2}(?:\/\d{1,2}|\s+(?:${MONTH_NAMES})\.?(?:\s+\d{4})?)))` +
-    String.raw`\s*\)?[.:]?$`,
+    String.raw`(?:(${ONE_DATE})\s*${SPAN_TO}\s*${DAY_WORD}${ONE_DATE}` +
+    String.raw`|\d{1,2}\s*${SPAN_TO}\s*${DAY_WORD}(\d{1,2}(?:\/\d{1,2}|\s+(?:${MONTH_NAMES})\.?(?:\s+\d{4})?)))` +
+    String.raw`\s*\)?${SPAN_AFTER}\s*[.:]?$`,
   "iu",
 );
 /** The mark of a list out of a document: "1.", "a)", a bullet of any font. */
 const LIST_MARK = /^(?:\d{1,2}[.)]|[a-z][.)]|o|[\p{P}\p{S}\p{Co}]{1,2})$/iu;
+
+/** A table's cell that is only a date, as a spreadsheet shows one: "18-jan", "18.1", "18/1.". */
+const asDate = (cell: string): string =>
+  cell.replace(/^(\d{1,2})-(?=(?:jan|feb|mar|apr|maj|jun|jul|aug|sep|okt|oct|nov|dec)\.?$)/iu, "$1 ").replace(/^(\d{1,2})[./](\d{1,2})\.?$/, "$1/$2");
 
 export function parsePastedMenu(pasted: string, firstMonday: string): PastedMenu {
   // A "måndag" copied out of a PDF may come with its ring apart.
@@ -237,7 +244,7 @@ export function parsePastedMenu(pasted: string, firstMonday: string): PastedMenu
     let date = heading.date;
     if (date === undefined) {
       const weekday = heading.weekday!;
-      if (weekday < lastWeekday || (weekday === 1 && lastWeekday === 1)) monday = shiftDate(monday, 7);
+      if (weekday < lastWeekday) monday = shiftDate(monday, 7);
       date = shiftDate(monday, weekday - 1);
     }
     monday = mondayOf(date);
@@ -266,7 +273,10 @@ export function parsePastedMenu(pasted: string, firstMonday: string): PastedMenu
       moveTo(mondayOf(from.date));
       return true;
     }
-    const week = WEEK_LINE.exec(line) ?? (headingOf(line, firstMonday) ? null : TITLE_WEEK.exec(line));
+    const plain = WEEK_LINE.exec(line);
+    const title = plain || headingOf(line, firstMonday) ? null : TITLE_WEEK.exec(line);
+    // Among the days such a line is a title only where it ends with its week: "Lunchsallad v. 3: Caesarsallad" is a dish.
+    const week = plain ?? (title && (days.size === 0 || DATE_SPAN.test(title[3]!) || content(title[3]!) === "") ? title : null);
     const rest = week?.[3] ?? "";
     const aDish = week?.[1]!.toLowerCase() === "v" && !AFTER_BARE_V.test(rest) && !DATE_SPAN.test(rest) && !headingOf(content(rest), firstMonday);
     const found = week && !aDish ? mondayOfWeek(Number(week[2]), firstMonday) : null;
@@ -289,18 +299,17 @@ export function parsePastedMenu(pasted: string, firstMonday: string): PastedMenu
     for (const row of readTable(text, "\t").rows) {
       const [label = "", ...cells] = row;
       const rest = cells.flatMap((cell) => cell.split(/\r\n|\r|\n/)).map(clean).filter((cell) => cell !== "");
-      let first = clean(label);
+      let first = asDate(clean(label));
       // A column of dates beside the days, "Måndag, 18/1, Köttbullar" in three cells: the date is the day's.
       const named = headingOf(first, firstMonday);
-      const beside = rest[0] === undefined ? null : headingOf(rest[0], firstMonday);
+      const dated = rest[0] === undefined ? "" : asDate(rest[0]);
+      const beside = dated === "" ? null : headingOf(dated, firstMonday);
       if (named?.weekday !== undefined && named.date === undefined && named.rest === "" && beside && beside.weekday === undefined && beside.rest === "") {
-        first = `${first} ${rest.shift()!}`;
+        first = `${first} ${dated}`;
+        rest.shift();
       }
       // A row with no label goes on with the day above it; a cell that is only a day's name is a heading row, not a dish.
-      // Two rows of the same weekday, one after the other, are one day: a row to a dish.
-      const again = current.length === 1 ? headingOf(first, firstMonday) : null;
-      if (again && again.date === undefined && again.weekday === lastWeekday) add(again.rest);
-      else if (first !== "" && !read(first)) {
+      if (first !== "" && !read(first)) {
         // A line with no tab is no row of the table; "Vegetariskt:<tab>linser" and "1.<tab>Fisk" are lines of the day above.
         const aMark = LIST_MARK.test(first);
         if (current.length > 0 && (row.length === 1 || aMark || first.endsWith(":"))) {

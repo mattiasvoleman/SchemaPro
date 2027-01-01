@@ -77,7 +77,14 @@ describe("parsePastedMenu", () => {
       "2027-01-20": ["d"],
       "2027-01-26": ["e"],
     });
-    expect(days("Måndag: a\nMåndag: b")).toEqual({ "2027-01-11": ["a"], "2027-01-18": ["b"] });
+  });
+
+  it("takes the same weekday again for the same day", () => {
+    expect(days("Måndag: Fisk\nMåndag vegetariskt: Linser\nTisdag: Soppa\nTisdag: Sallad\nMåndag: Korv")).toEqual({
+      "2027-01-11": ["Fisk", "vegetariskt: Linser"],
+      "2027-01-12": ["Soppa", "Sallad"],
+      "2027-01-18": ["Korv"],
+    });
   });
 
   it("reads a table out of a spreadsheet, the first column the day and the rest lines", () => {
@@ -206,6 +213,25 @@ describe("parsePastedMenu", () => {
       days: { "2027-01-15": ["a"], "2027-02-01": ["b"] },
       unplaced: ["Om köket"],
     });
+  });
+
+  it("takes a span of dates for a title also with its week, its year or the days' names", () => {
+    for (const title of ["18/1-22/1 (v. 3)", "18/1-22/1 vecka 3", "18/1 - 22/1 2027", "18/1 - 22/1 Lunch", "Måndag 18 – fredag 22 januari", "18/1 t.o.m. 22/1"]) {
+      expect(read(`${title}\nMåndag: Fisk\nTisdag: Soppa`, "2027-01-18"), title).toEqual({ days: { "2027-01-18": ["Fisk"], "2027-01-19": ["Soppa"] }, unplaced: [] });
+    }
+  });
+
+  it("does not take a note or a dish among the days for a week's title", () => {
+    for (const line of ["Matsedeln för vecka 4 kommer på fredag.", "Lunchsallad v. 4: Caesarsallad"]) {
+      expect(days(`Vecka 3\nMåndag: Fisk\n${line}\nTisdag: Soppa`)).toEqual({ "2027-01-18": ["Fisk", line], "2027-01-19": ["Soppa"] });
+    }
+    expect(days("Måndag: Fisk\nSkolmatsedel vecka 5\nMåndag: Soppa")).toEqual({ "2027-01-11": ["Fisk"], "2027-02-01": ["Soppa"] });
+  });
+
+  it("reads a week's short line before a menu's name, and a spreadsheet's date cells", () => {
+    expect(days("V 3 Lunchmatsedel\nMåndag: Fisk")).toEqual({ "2027-01-18": ["Fisk"] });
+    expect(days("Måndag\t18-jan\tFisk\nTisdag\t19.1\tSoppa")).toEqual({ "2027-01-18": ["Fisk"], "2027-01-19": ["Soppa"] });
+    expect(days("18-jan\tFisk\n19.1\tSoppa")).toEqual({ "2027-01-18": ["Fisk"], "2027-01-19": ["Soppa"] });
   });
 
   it("keeps apart what comes before the first day", () => {
