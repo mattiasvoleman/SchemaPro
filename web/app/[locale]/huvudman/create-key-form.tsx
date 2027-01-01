@@ -82,8 +82,8 @@ export function CreateKeyForm({
         <legend className={labelClassName}>{labels.scopes}</legend>
         <div className="grid gap-1 sm:grid-cols-3">
           {scopes.map((scope) => (
-            <label key={scope} className="flex items-center gap-2 font-mono text-xs">
-              <input type="checkbox" name="scopes" value={scope} defaultChecked={scope !== "responsibles.read"} />
+            <label key={scope} className="flex min-h-6 items-center gap-2 font-mono text-xs">
+              <input type="checkbox" className="size-4" name="scopes" value={scope} defaultChecked={scope !== "responsibles.read"} />
               {scope}
             </label>
           ))}

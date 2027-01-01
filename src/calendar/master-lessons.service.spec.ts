@@ -3811,6 +3811,19 @@ describe('MasterLessonsService', () => {
       expect(tx.masterLesson.update).not.toHaveBeenCalled();
     });
 
+    // The board's Lås upp, on a notice that is still up when the lesson has been set aside: the web sends `isParked: true` with it (W3). Without it the lesson
+    // is judged at the place it remembers, and the clash rule is not eased (lesson-judge.ts).
+    it('refuses an unlock of a lesson on the tray whose old time is taken, unless the request says it stays there', async () => {
+      arrangeUpdate({ isParked: true, isLocked: true }, { isParked: true, isLocked: false });
+      sameDay([otherLesson({ teacherId: TEACHER_ID })]);
+
+      await expect(service.update(LESSON_ID, { isLocked: false }, testUser())).rejects.toThrow(ConflictException);
+      expect(tx.masterLesson.update).not.toHaveBeenCalled();
+
+      await service.update(LESSON_ID, { isLocked: false, isParked: true }, testUser());
+      expect(tx.masterLesson.update).toHaveBeenCalledWith(expect.objectContaining({ data: expect.objectContaining({ isLocked: false, isParked: true }) }));
+    });
+
     it("409s when the stored co-teacher clashes, without updating", async () => {
       arrangeUpdate({ coTeacherId: CO_TEACHER_ID });
       sameDay([

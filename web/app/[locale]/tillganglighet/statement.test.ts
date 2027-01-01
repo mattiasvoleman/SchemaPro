@@ -1,7 +1,7 @@
 import { readdirSync, readFileSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { describe, expect, it } from "vitest";
-import { ASSESSED, contactFromEnv, DIGG_REPORT_URL, statement, TEMPLATE, toMarkdown } from "./statement";
+import { ASSESSED, contactFromEnv, REPORT_URL, statement, TEMPLATE, toMarkdown } from "./statement";
 
 const { intro, sections } = statement(TEMPLATE);
 
@@ -33,9 +33,10 @@ describe("tillgänglighetsredogörelsen", () => {
     ]);
   });
 
-  it("sends a complaint to Digg's own form", () => {
-    expect(toMarkdown()).toContain(`](${DIGG_REPORT_URL})`);
-    expect(new URL(DIGG_REPORT_URL).hostname).toBe("www.digg.se");
+  it("sends a complaint to the supervising authority's own form, and no longer names the one that ceased", () => {
+    expect(toMarkdown()).toContain(`](${REPORT_URL})`);
+    expect(new URL(REPORT_URL).hostname).toBe("digitaliseringsmyndigheten.se");
+    expect(toMarkdown(contactFromEnv({}))).not.toMatch(/\bDigg\b|digg\.se/);
   });
 
   it("keeps Digg's placeholders in the template, and invents no details", () => {
@@ -52,8 +53,8 @@ describe("tillgänglighetsredogörelsen", () => {
     expect(text).not.toMatch(/[{}]/);
     expect(text).toContain("Kontaktuppgifterna för tillgänglighetsfrågor är inte inlagda ännu.");
     expect(text).toContain("Rastra Schema är skolans tjänst");
-    // Still Digg's route, which needs no configuration.
-    expect(text).toContain(`](${DIGG_REPORT_URL})`);
+    // Still the authority's route, which needs no configuration.
+    expect(text).toContain(`](${REPORT_URL})`);
   });
 
   it("names the deployment's huvudman and contact details when they are configured", () => {
@@ -181,6 +182,27 @@ describe("tillgänglighetsredogörelsen", () => {
     it("says that the English version of the signed-in pages is scanned too, and the page test does it", () => {
       expect(text).toContain("och sidorna efter inloggningen dessutom i den engelska versionen, i datorbredd, i båda temana");
       expect(readFileSync(path.join(WEB, "e2e/a11y-app.spec.ts"), "utf8")).toContain('await page.goto(`/en${route.url}`);');
+    });
+  });
+
+  describe("what is said of WCAG 2.2 (W3)", () => {
+    const WEB = path.resolve(__dirname, "../../..");
+    const text = sections.flatMap((section) => section.blocks).map((block) => JSON.stringify(block)).join("\n");
+
+    it("leaves the law's requirement at WCAG 2.1, and says 2.2 was looked at beyond it, after the assessment", () => {
+      expect(text).toContain("Kraven är nivå AA i WCAG 2.1");
+      expect(text).toContain("Det går utöver lagens krav, och det är ingen bedömning av att tjänsten uppfyller WCAG 2.2.");
+      expect(text.indexOf("sex kriterier på nivå A och AA som är nya i WCAG 2.2")).toBeGreaterThan(text.indexOf(ASSESSED));
+    });
+
+    it("calls only 2.5.8 and 2.4.11 automatically tested, and they are", () => {
+      const automatic = /Automatiskt prövat vid varje ändring: [^"]*/.exec(text)![0];
+      expect(automatic.match(/\d\.\d\.\d+/g)).toEqual(["2.5.8", "2.4.11"]);
+      expect(readFileSync(path.join(WEB, "lib/wcag-tags.ts"), "utf8")).toContain('"wcag22aa"');
+      expect(readFileSync(path.join(WEB, "e2e/axe.ts"), "utf8")).toContain("builder.withTags(WCAG_AA_TAGS)");
+      expect(readFileSync(path.join(WEB, "e2e/focus-not-obscured.a11y.spec.ts"), "utf8")).toContain('walk(page, "Shift+Tab")');
+      const read = /Genomgånget i koden men inte prövat av en person: [^"]*/.exec(text)![0];
+      expect(read.match(/\d\.\d\.\d+/g)).toEqual(["2.5.7", "3.2.6", "3.3.7", "3.3.8"]);
     });
   });
 

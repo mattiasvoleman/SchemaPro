@@ -75,6 +75,7 @@ import { SharingModule } from './sharing/sharing.module';
 import { LessonLogModule } from './lesson-log/lesson-log.module';
 import { ComingModule } from './coming/coming.module';
 import { GuardianAttendanceModule } from './guardian-attendance/guardian-attendance.module';
+import { SchoolContactModule } from './school-contact/school-contact.module';
 import { SupervisionModule } from './supervision/supervision.module';
 import { SignInModule } from './sign-in/sign-in.module';
 import { CalendarFeedModule } from './calendar-feed/calendar-feed.module';
@@ -203,6 +204,7 @@ import type { ThrottleConfig } from './config/configuration';
     LessonLogModule,
     ComingModule,
     GuardianAttendanceModule,
+    SchoolContactModule,
     SupervisionModule,
     SignInModule,
     CalendarFeedModule,

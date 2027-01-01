@@ -6,6 +6,7 @@ import { ApiError, api } from "@/lib/api";
 import { DirectReachDeclined } from "@/lib/direct-reach";
 import { MASS_EDIT_RING_SENTENCE, type MassEditAnswer, type MassEditLesson } from "@/lib/mass-edit";
 import type { MasterLesson } from "@/lib/types";
+import { WCAG_AA_TAGS } from "@/lib/wcag-tags";
 import { MassEditDialog } from "./mass-edit-dialog";
 
 /**
@@ -104,7 +105,7 @@ const goingAll = () => answer({ going: 2, clashing: 0, lessons: [{ lessonId: "a"
 describe("Flytta: axe in each mode of the dialog", () => {
   const scan = async () => {
     const axe = (await import("axe-core")).default;
-    const result = await axe.run(document.body, { rules: { "color-contrast": { enabled: false } }, runOnly: ["wcag2a", "wcag2aa", "wcag21a", "wcag21aa", "best-practice"] });
+    const result = await axe.run(document.body, { rules: { "color-contrast": { enabled: false } }, runOnly: [...WCAG_AA_TAGS, "best-practice"] });
     return result.violations.map((violation) => `${violation.id}: ${violation.nodes.map((node) => node.target.join(" ")).join(" | ")} (${violation.help})`);
   };
   const asked = async (user: ReturnType<typeof userEvent.setup>, question: MassEditAnswer) => {

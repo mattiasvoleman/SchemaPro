@@ -107,6 +107,7 @@ const LABEL_HOME: Readonly<Record<string, string>> = {
   Aktivt: "setup.active",
   "Alla timplansposter har lärare": "generate.preStaffed",
   "Filen kommer från Skola24": "columnMapping.format.label",
+  "Förlägg i veckan": "nav.placementWeek",
   // Vad kom in: the three levels a gap has, as the page says them.
   "Stoppar Generera": "intake.levels.HARD",
   "Ger ett sämre schema": "intake.levels.SOFT",
@@ -155,6 +156,10 @@ const LABEL_HOME: Readonly<Record<string, string>> = {
   "Ny körning": "firstSchedule.startNew",
   "Ångra allt": "firstSchedule.undo",
   Tillbaka: "firstSchedule.back",
+  // 3.9, what the panel says before a start and offers after a run (G1), and the button of Generera-sidan the panel's line about Vägra names.
+  "Innan du startar": "firstSchedule.before.title",
+  "Öppna brickan": "firstSchedule.next.openBrick",
+  "Förbered en ny körning med krysset": "firstSchedule.next.prepare",
   Versioner: "timetable.versions",
   "Utgå från ett schema": "generate.startTitle",
 };

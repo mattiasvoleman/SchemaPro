@@ -70,7 +70,7 @@ export function UnstaffedPanel({
       id={UNSTAFFED_ANCHOR}
       // Focusable by script only: a link to #unstaffed lands focus here.
       tabIndex={-1}
-      className="scroll-mt-4"
+      className="scroll-mt-20"
       title={t("unstaffedTitle")}
       description={t("unstaffedHint")}
     >

@@ -127,9 +127,12 @@ export function TrayPanel({
   declined,
   onSwapped,
   onClose,
+  focus = null,
 }: {
   yearId: string;
   revision: number;
+  /** A brick to open, asked for from outside (Lägg ett första schema's Öppna brickan): `seq` tells one asking from the next. */
+  focus?: { key: string; groupId: string; seq: number } | null;
   groupById: ReadonlyMap<string, { name: string }>;
   subjectById: ReadonlyMap<string, { name: string }>;
   teacherById: ReadonlyMap<string, { firstName: string; lastName: string }>;
@@ -181,6 +184,26 @@ export function TrayPanel({
   const markable = writable ? bricks.filter((brick) => brick.cannotPlace === null) : [];
   const marked = markable.filter((brick) => marks.has(markKey(brick)));
   const markAll = (on: boolean) => setMarks(new Set(on ? markable.map(markKey) : []));
+  // A brick asked for from outside: its class alone, its form open, and the focus on its button. Once for each asking, when the tray is here to find it in.
+  const asked = useRef(0);
+  const toFocus = useRef<string | null>(null);
+  useEffect(() => {
+    if (focus === null || focus.seq === asked.current || !tray) return;
+    asked.current = focus.seq;
+    if (!tray.bricks.some((brick) => brickKey(brick) === focus.key)) return;
+    toFocus.current = focus.key;
+    setGroupId(focus.groupId);
+    setMarks(new Set());
+    setLaying(focus.key);
+  }, [focus, tray]);
+  useEffect(() => {
+    const key = toFocus.current;
+    const button = key === null || laying !== key ? null : layButtons.current.get(key);
+    if (!button) return;
+    toFocus.current = null;
+    button.focus({ preventScroll: true });
+    button.scrollIntoView?.({ block: "center" });
+  });
   // Said to the button in the toolbar, which asks about them; with the panel closed nothing is marked.
   useEffect(() => {
     markedBricks.set(yearId, marked);
