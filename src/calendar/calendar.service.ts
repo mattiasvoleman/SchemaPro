@@ -28,7 +28,7 @@ import {
   toDateString,
   type PublishDaysContext,
 } from './publish-days';
-import { rastsForSpan } from './rasts-for-span';
+import { publishedRastsFor } from './rasts-for-span';
 import { writeLessons, writeLunches, writeRasts, type LessonInsert, type LunchUpsert, type RastInsert } from './materialise-writes';
 import { asModelError } from './materialise-refusals';
 import { createBreather } from '../common/breather';
@@ -578,7 +578,7 @@ export class CalendarService {
        * The rasts, in the same walk and through the same lov question.
        *
        * Resolved per class rather than per span because that is what a
-       * pupil reads, and resolved through rastsForSpan so the every-day and
+       * pupil reads, and resolved through rastsForSpan (publishedRastsFor) so the every-day and
        * weekday rows compose by the ONE rule the engine also applies — a
        * second reading of "which rasts does this stage have on a Friday"
        * would be the third copy, and the one that drifts.
@@ -595,7 +595,7 @@ export class CalendarService {
         }
         // Rasts are school-wide and NIOARIG (grade-numbering.ts): the class's
         // årskurs is read so.
-        for (const rast of rastsForSpan(rasts, toNioarig(grade, year.gradeNumbering ?? 'NIOARIG')!, weekday)) {
+        for (const rast of publishedRastsFor(rasts, toNioarig(grade, year.gradeNumbering ?? 'NIOARIG')!, weekday)) {
           const startsAt = instantOf(date, timeToString(rast.startTime));
           const endsAt = instantOf(date, timeToString(rast.endTime));
           rastRows.push({ studentGroupId, name: rast.name, date, startsAt, endsAt });
