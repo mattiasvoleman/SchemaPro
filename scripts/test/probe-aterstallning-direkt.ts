@@ -183,7 +183,7 @@ async function givenSchool(owner: Owner, suffix: string, timezone = 'Europe/Stoc
 
 function servicesOf(api: PrismaService) {
   const realtime = { notifyMasterTimetableChanged: () => undefined } as unknown as RealtimeService;
-  const notifications = { recipientsForLessons: async () => [randomUUID()], recipientsPerLesson: async (_tx: unknown, scopes: unknown[]) => scopes.map(() => []), notifyUsers: async () => 1 } as unknown as NotificationsService;
+  const notifications = { childrenToName: async () => new Map(), recipientsForLessons: async () => [randomUUID()], recipientsPerLesson: async (_tx: unknown, scopes: unknown[]) => scopes.map(() => []), notifyUsers: async () => 1 } as unknown as NotificationsService;
   const calendar = new CalendarService(api);
   // The versions service tells the families of a restore for real, through the real roster and the real policies: the inbox rows are written, nothing
   // is sent beyond them (a delivery that wants nothing). The masters' own notices stay the stub they were.
@@ -908,8 +908,10 @@ async function main(): Promise<void> {
         const rows = await told();
         assert.deepEqual(rows.map((row) => row.userId).sort(), [p1.id, p2.id, g1.id, g2.id].sort(), 'each person of the class once (g1 has two children in it), and nobody of 7B or who has left');
         for (const row of rows) {
-          // The earliest lesson of the week that reaches them: the Tuesday lesson that went, by the place it had.
-          assert.deepEqual(row.meta, { subjectName: extraSubject, dayOfWeek: 2, startTime: '08:00', endTime: '09:00' });
+          // The earliest lesson of the week that reaches them: the Tuesday lesson that went, by the place it had. The guardian of two of the class's
+          // pupils is also told which of them it concerns (meta.children).
+          const children = row.userId === g1.id ? { children: [{ id: p1.id, name: 'P1' }, { id: p2.id, name: 'P2' }] } : {};
+          assert.deepEqual(row.meta, { subjectName: extraSubject, dayOfWeek: 2, startTime: '08:00', endTime: '09:00', ...children });
         }
 
         // A restore that moves and takes nothing says nothing: the version is what the grundschema is now.

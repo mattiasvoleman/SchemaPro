@@ -120,7 +120,7 @@ describe('CalendarLessonsService', () => {
   let tx: TxMock;
   let prisma: PrismaMock;
   let realtime: { notifyLessonChanged: jest.Mock };
-  let notifications: { notifyUsers: jest.Mock; recipientsForLessons: jest.Mock };
+  let notifications: { notifyUsers: jest.Mock; recipientsForLessons: jest.Mock; childrenToName: jest.Mock };
 
   beforeEach(() => {
     tx = createTxMock();
@@ -129,6 +129,7 @@ describe('CalendarLessonsService', () => {
     notifications = {
       notifyUsers: jest.fn().mockResolvedValue(2),
       recipientsForLessons: jest.fn().mockResolvedValue([STUDENT_ID, GUARDIAN_ID]),
+      childrenToName: jest.fn().mockResolvedValue(new Map()),
     };
     service = new CalendarLessonsService(
       prisma as unknown as PrismaService,
@@ -377,6 +378,7 @@ describe('CalendarLessonsService', () => {
       expect(notifications.notifyUsers).toHaveBeenCalledWith(tx, {
         schoolId: SCHOOL_ID,
         userIds: [STUDENT_ID, GUARDIAN_ID, TEACHER_ID],
+        children: new Map(),
         type: 'LESSON_REINSTATED',
         meta: { subjectName: 'Mathematics', startsAt: '2026-08-10T08:00:00.000Z' },
         email: {
@@ -1520,6 +1522,7 @@ describe('CalendarLessonsService', () => {
       expect(notifications.notifyUsers).toHaveBeenCalledWith(tx, {
         schoolId: SCHOOL_ID,
         userIds: [STUDENT_ID, GUARDIAN_ID, TEACHER_ID],
+        children: new Map(),
         type: 'LESSON_ROOM_CHANGED',
         meta: { subjectName: 'Mathematics', startsAt: '2026-08-10T08:00:00.000Z' },
         email: {

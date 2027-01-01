@@ -31,7 +31,7 @@ describe('CoverService', () => {
   let tx: TxMock;
   let prisma: PrismaMock;
   let realtime: { notifyLessonChanged: jest.Mock; notifyLessonsChanged: jest.Mock; notifyCoverBoardChanged: jest.Mock };
-  let notifications: { notifyUsers: jest.Mock; recipientsForLessons: jest.Mock; outboxMark: jest.Mock; outboxTruncate: jest.Mock };
+  let notifications: { notifyUsers: jest.Mock; recipientsForLessons: jest.Mock; outboxMark: jest.Mock; outboxTruncate: jest.Mock; childrenToName: jest.Mock };
   let cover: CoverService;
   let calendar: CalendarLessonsService;
 
@@ -43,7 +43,7 @@ describe('CoverService', () => {
       notifyLessonsChanged: jest.fn().mockResolvedValue(undefined),
       notifyCoverBoardChanged: jest.fn(),
     };
-    notifications = { notifyUsers: jest.fn().mockResolvedValue(1), recipientsForLessons: jest.fn().mockResolvedValue([]), outboxMark: jest.fn().mockReturnValue(0), outboxTruncate: jest.fn() };
+    notifications = { notifyUsers: jest.fn().mockResolvedValue(1), recipientsForLessons: jest.fn().mockResolvedValue([]), outboxMark: jest.fn().mockReturnValue(0), outboxTruncate: jest.fn(), childrenToName: jest.fn().mockResolvedValue(new Map()) };
     calendar = new CalendarLessonsService(
       prisma as unknown as PrismaService,
       realtime as unknown as RealtimeService,
@@ -336,6 +336,7 @@ describe('CoverService', () => {
         schoolId: SCHOOL,
         idempotencyKey: expect.any(String),
         userIds: ['pupil', 'parent', A],
+        children: new Map(),
         type: 'LESSON_SUPERVISED_STUDY',
         meta: { subjectName: 'Matematik', startsAt: START.toISOString() },
         email: {
@@ -737,6 +738,7 @@ describe('CoverService', () => {
             schoolId: SCHOOL,
             idempotencyKey: expect.any(String),
             userIds: ['pupil', 'parent', A],
+            children: new Map(),
             type: 'LESSON_REINSTATED',
             meta: { subjectName: 'Matematik', startsAt: START.toISOString() },
             email: {

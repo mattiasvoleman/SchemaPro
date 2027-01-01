@@ -1477,7 +1477,7 @@ async function main(): Promise<void> {
 
       const publisher = a.admins.SCHEMALAGGARE;
       assert.equal(publisher.hrRead, false);
-      const quiet = { recipientsForLessons: async () => [], recipientsPerLesson: async () => [], notifyUsers: async () => 0 } as unknown as NotificationsService;
+      const quiet = { childrenToName: async () => new Map(), recipientsForLessons: async () => [], recipientsPerLesson: async () => [], notifyUsers: async () => 0 } as unknown as NotificationsService;
       const Publications = PublicationsService as unknown as new (...args: unknown[]) => PublicationsService;
       const publications = new Publications(
         api, new CalendarService(api), new TimplanCoverageService(api), new StaffingLoadService(api), quiet, realtime,

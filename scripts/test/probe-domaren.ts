@@ -831,7 +831,7 @@ export async function domarenChecks(owner: Client, api: PrismaService, check: (l
   }
 
   const realtime = { notifyMasterTimetableChanged: () => undefined };
-  const notifications = { recipientsForLessons: async () => [], notifyUsers: async () => undefined };
+  const notifications = { childrenToName: async () => new Map(), recipientsForLessons: async () => [], notifyUsers: async () => undefined };
   const masters = new MasterLessonsService(api, realtime as never, notifications as never);
   const swaps = new SwapsService(api, masters, new ScheduleVersionsService(api, notifications as never), realtime as never, notifications as never);
 

@@ -169,6 +169,7 @@ function servicesOf(api: PrismaService, spy: Spy) {
     },
   } as unknown as RealtimeService;
   const notifications = {
+    childrenToName: async () => new Map(),
     recipientsForLessons: async () => [],
     recipientsPerLesson: async (_tx: unknown, scopes: unknown[]) => scopes.map(() => []),
     notifyUsers: async (_tx: unknown, input: { type: string; userIds: string[]; meta: Record<string, unknown> }) => {

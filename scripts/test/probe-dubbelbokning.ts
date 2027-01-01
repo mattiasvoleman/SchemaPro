@@ -69,7 +69,7 @@ async function main() {
   const api = new PrismaService();
   await api.onModuleInit();
   const realtime = { notifyMasterTimetableChanged: () => undefined };
-  const notifications = { recipientsForLessons: async () => [], notifyUsers: async () => undefined };
+  const notifications = { childrenToName: async () => new Map(), recipientsForLessons: async () => [], notifyUsers: async () => undefined };
   const masters = new MasterLessonsService(api, realtime as never, notifications as never);
   await owner.query(`DELETE FROM "Schools" WHERE slug = $1`, [SLUG]);
   let failures = 0;

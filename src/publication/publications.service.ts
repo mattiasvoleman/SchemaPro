@@ -23,7 +23,7 @@ import { readCheckPolicy } from '../staffing/staffing-enforcement';
 import type { PeriodLoad } from '../staffing/teacher-load';
 import { readsHr } from '../staffing/hr-visibility';
 import { TimplanCoverageService } from '../timplan/timplan-coverage.service';
-import { NotificationsService } from '../notifications/notifications.service';
+import { NotificationsService, type NoticeChildren } from '../notifications/notifications.service';
 import { flagAfterPublication } from '../local/external-clashes';
 import { RealtimeService } from '../realtime/realtime.service';
 import { audienceRecipients, type PreviousAudience } from '../calendar/lesson-audience';
@@ -774,27 +774,28 @@ export class PublicationsService {
     });
     // A lesson on the tray that lost rows had them where the last publication laid it, not where the tray has it: the families are told that place.
     const laidAt = new Map(publishedBefore.map((lesson) => [lesson.id, lesson]));
-    if (changed.length > 0) {
-      const rosters = await this.notifications.recipientsPerLesson(
-        tx,
-        changed.flatMap(({ master, earlier }) =>
-          earlier ? [{ subjectId: master.subjectId, groupIds: [master.studentGroupId, ...earlier.groupIds], participantIds: earlier.studentIds }, scopeOf(master)] : [scopeOf(master)],
-        ),
-      );
-      let at = 0;
-      for (const { master, earlier } of changed) {
-        const reached = rosters[at++] ?? [];
-        const recipients = (earlier ? audienceRecipients(reached, rosters[at++] ?? []) : reached).filter((userId) => !told.has(userId));
-        await this.tellOnce(tx, schoolId, told, recipients, master.subject.name, (master.isParked ? laidAt.get(master.id) : undefined) ?? master);
-      }
-    }
-
+    const changedRosters = changed.length === 0 ? [] : await this.notifications.recipientsPerLesson(
+      tx,
+      changed.flatMap(({ master, earlier }) =>
+        earlier ? [{ subjectId: master.subjectId, groupIds: [master.studentGroupId, ...earlier.groupIds], participantIds: earlier.studentIds }, scopeOf(master)] : [scopeOf(master)],
+      ),
+    );
     // The lessons that vanished under their id, and those that came under a new one, chosen by what they hold (rearranged-lessons.ts, g561 L-4; beslutet 2026-12-05): the new ones
     // first, so that whose lesson was made again hears of the new one, then those that only went. Everybody's rosters are read at once (after a Generera it is the school's).
     const { gone, fresh } = rearrangedLessons(publishedBefore, masters.map((master) => ({ ...master, extraGroupIds: master.extraGroups.map((entry) => entry.studentGroupId), studentIds: master.participants.map((entry) => entry.studentId) })), days);
     const rest = [...fresh, ...gone];
+    const restRosters = rest.length === 0 ? [] : await this.notifications.recipientsPerLesson(tx, rest.map(scopeOfLaid));
+    // Each person is told once for the whole publication, so a guardian's notice names every one of their children it reaches, not only those of the lesson it names.
+    const children = await this.notifications.childrenToName(tx, [...new Set([...changedRosters.flat(), ...restRosters.flat()])]);
+
+    let at = 0;
+    for (const { master, earlier } of changed) {
+      const reached = changedRosters[at++] ?? [];
+      const recipients = (earlier ? audienceRecipients(reached, changedRosters[at++] ?? []) : reached).filter((userId) => !told.has(userId));
+      await this.tellOnce(tx, schoolId, told, recipients, master.subject.name, (master.isParked ? laidAt.get(master.id) : undefined) ?? master, children);
+    }
+
     if (rest.length === 0) return;
-    const rosters = await this.notifications.recipientsPerLesson(tx, rest.map(scopeOfLaid));
     // A lesson that only went is not among the draft's: its subject's name is read once for all of them.
     const names = new Map(masters.map((master) => [master.subjectId, master.subject.name]));
     const unnamed = [...new Set(gone.map((lesson) => lesson.subjectId).filter((id) => !names.has(id)))];
@@ -802,7 +803,7 @@ export class PublicationsService {
       for (const subject of await tx.subject.findMany({ where: { id: { in: unnamed } }, select: { id: true, name: true } })) names.set(subject.id, subject.name);
     }
     for (const [index, lesson] of rest.entries()) {
-      await this.tellOnce(tx, schoolId, told, (rosters[index] ?? []).filter((userId) => !told.has(userId)), names.get(lesson.subjectId) ?? '', lesson);
+      await this.tellOnce(tx, schoolId, told, (restRosters[index] ?? []).filter((userId) => !told.has(userId)), names.get(lesson.subjectId) ?? '', lesson, children);
     }
   }
 
@@ -814,6 +815,7 @@ export class PublicationsService {
     recipients: string[],
     subjectName: string,
     lesson: { dayOfWeek: number; startTime: Date; endTime: Date },
+    children: NoticeChildren,
   ): Promise<void> {
     if (recipients.length === 0) return;
     for (const userId of recipients) told.add(userId);
@@ -821,6 +823,7 @@ export class PublicationsService {
       schoolId,
       userIds: recipients,
       type: 'SCHEDULE_CHANGED',
+      children,
       meta: {
         subjectName,
         dayOfWeek: lesson.dayOfWeek,
