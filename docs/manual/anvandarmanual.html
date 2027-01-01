@@ -155,6 +155,7 @@
       <tr><td class="k"><span class="path">Planering › Timplansposter</span></td><td>En sökväg i menyn till vänster. Klicka posterna i angiven ordning.</td></tr>
       <tr><td class="k"><span class="ui">Generera schema</span></td><td>Namnet på en knapp, ett fält eller en rubrik så som det står i gränssnittet.</td></tr>
       <tr><td class="k">Kontrollera</td><td>Ett kort test som visar om momentet lyckades. Hoppa inte över dem — de fångar fel medan de fortfarande är billiga att rätta.</td></tr>
+      <tr><td class="k">Datum</td><td>I ett datumfält med en kalenderknapp bredvid rutan väljer du dagen i kalendern eller skriver den: <em>2027-06-11</em>, <em>2027-6-11</em>, <em>20270611</em>, <em>11/6 2027</em> eller <em>11.6.2027</em>. Året måste stå med. Rutan visar sedan dagen som <em>2027-06-11</em>. Går det du skrev inte att läsa som ett datum säger fältet det när du lämnar rutan, och det du skrev används inte.</td></tr>
       <tr><td class="k">Start och slut</td><td>När du ändrar starttiden följer sluttiden med, så att det du ändrar behåller sin längd, tills du själv har skrivit en sluttid; sluttiden går dock längst till 23.59. Det gäller lektioner, klasslärarens flyttar, bokningar, raster, lunchsittningar, rastvaktspass, aktiviteter och de tider ett uppdrag blockerar i schemat. Gränser som sätts var för sig, som ramtider och spärrade tider, flyttas inte med.</td></tr>
     </tbody>
   </table>
@@ -1754,6 +1755,69 @@
     något. Kryssrutorna visas för dem som ändrar personerna: expeditionen,
     rektor och en fullständig administratör.
   </p>
+  <h4>Ny elev, och elevens egen sida</h4>
+  <p>
+    <span class="ui">Ny elev</span> överst på Personer öppnar en sida där en
+    elev läggs upp i en följd: uppgifter och klass, vårdnadshavare, halva och
+    undervisningsgrupper, och sist inbjudan. Varje del sparas för sig, och du
+    kan lämna sidan när som helst. Samma sida nås för en elev som redan finns:
+    <span class="ui">Elevsidan</span> på elevens rad, under
+    <span class="ui">Fler åtgärder</span> där raden har en sådan. Adressen på sidan gäller
+    den eleven, så du kan skicka den till den som ska göra resten.
+  </p>
+  <p>
+    Överst står <span class="ui">Kvar att göra</span>. Listan räknas ur det som
+    finns registrerat: ingen bockar av något, och en rad försvinner när någon
+    har gjort den, vem det än är. Den säger till om eleven saknar klass, en aktiv
+    vårdnadshavare eller halva, om eleven eller en vårdnadshavare med adress
+    inte är inbjuden och om ett öppet samtycke för klassen saknar både svar och
+    förfrågan. Är de vårdnadshavare som är kopplade avslutade säger raden det.
+    För en myndig elev finns ingen rad om vårdnadshavare, och ett samtycke utan
+    svar står som inte antecknat.
+  </p>
+  <p>
+    Klassens parallella grupper är grupper i samma block eller i samma ämne,
+    de som ersätter ett ämne oräknade. Ett block vars grupper läser olika ämnen,
+    som ett språkval, hålls dock ihop bara av blocket, så att en nivå- eller
+    stödgrupp i ett av ämnena inte döljer den som inte har valt språk. Går mer än
+    halva klassen i dem, högst tre
+    i klassen står utanför och eleven är en av dem, står det bland det som är
+    kvar, utan att kallas ett fel. Är fler än tre utanför ställs ingen fråga;
+    under <span class="ui">Halva och grupper</span> står då bara hur klassen är
+    delad.
+  </p>
+  <p>
+    <span class="ui">Halva och grupper</span> gäller det läsår avsnittets rubrik
+    säger. Finns både ett aktivt och ett förberett läsår går det att byta mellan
+    dem på sidan. För det förberedda året visas den klass läsårsskiftet ger
+    eleven, och elevens klass i år står kvar bredvid. Länkarna från
+    <a href="#vad-kom-in">Vad kom in</a> för nästa läsår öppnar sidan för det
+    året. Är året före inte aktiverat går klasslistorna inte att räkna än, och
+    avsnittet säger det.
+  </p>
+  <p>
+    Bara det du har ändrat sparas, så att en klassflytt som någon annan har gjort
+    under tiden står kvar. Detsamma gäller när du redigerar en person på
+    Personer. E-postadressen går att byta men inte att ta bort här. Har du skrivit
+    något som inte är sparat frågar sidan innan du laddar om, stänger fliken eller
+    följer en länk; webbläsarens bakåtknapp frågar inte.
+  </p>
+  <p>
+    Vid vårdnadshavare söker du först bland dem skolan redan har, på namn eller
+    adress. Finns ingen lägger du upp en ny. Har adressen du skriver redan en
+    vårdnadshavare erbjuder sidan att koppla den personen i stället för att
+    göra en till. Är personen med adressen avslutad kopplas den inte; sidan
+    säger det och länkar till Personer. Inget skickas till någon förrän du trycker på
+    <span class="ui">Skicka inbjudan</span>.
+  </p>
+  <p>
+    En klass i det läsår som pågår har eleven i sina listor direkt, och en
+    klass i nästa läsår från läsårets första dag. Sidan visar alla
+    administratörer allt, men en del erbjuds bara den som ändrar området. Där
+    du inte gör det står uppgiften som text, med vem som ändrar den:
+    uppgifterna, vårdnadshavarna och inbjudan hör till personalområdet, halva
+    och grupper till planeringen.
+  </p>
   <p>
     <strong>En elev som slutar.</strong> <span class="ui">Avsluta</span> på
     elevens rad, under <span class="ui">Fler åtgärder</span>, frågar när:
@@ -2089,9 +2153,16 @@
     lokal timplan, timplansposter, tjänstefördelning och inställningar som är
     av) har ett kort som säger vad som kom in och vad som saknas, och varje
     lucka länkar till sidan som äger den. Alla administratörer kan öppna den,
-    också läsaren. Den visar aldrig en person: inga namn, ingen
-    tjänstgöringsgrad och inga signaturer, bara antal och namnen på klasser,
-    ämnen och årskurser.
+    också läsaren. Sidan visar antal och namnen på klasser, ämnen och årskurser,
+    och ingen tjänstgöringsgrad eller signatur.
+  </p>
+  <p>
+    Två luckor gäller enskilda elever: <em>Elev utan halva</em> och <em>Elev
+    utanför klassens parallella grupper</em>. Sidan säger hur många de är. Namnen
+    visas först när du trycker på <span class="ui">Visa eleverna</span>: då
+    kommer alla i luckan, med klass, och varje namn är en länk till elevens sida
+    (3.5). Att namnen har lästs skrivs i läsloggen. Andra personer visar sidan
+    aldrig.
   </p>
   <p>
     Sidan läser det aktiva läsåret. Finns läsåret efter kan du välja det
@@ -2149,7 +2220,9 @@
       <tr data-gap="CLASSES_WITHOUT_GRADE" data-level="SOFT"><td class="k">Klass utan årskurs</td><td>Ger ett sämre schema</td><td>En klass utan årskurs binds inte av ramtider och raster (5.2).</td></tr>
       <tr data-gap="EMPTY_CLASSES" data-level="INFO"><td class="k">Klass utan elever efter läsårsskiftet</td><td>För andra steg</td><td>Visas bara för det förberedda läsåret: en klass som varken har en placerad nybörjare eller får någon som flyttas upp.</td></tr>
       <tr data-gap="CLASSES_WITHOUT_POSTS" data-level="SOFT"><td class="k">Klass som ingen post når</td><td>Ger ett sämre schema</td><td>Klassen har ingen post, ingen halva av den har en, och ingen av dess elever går i en undervisningsgrupp som har en. Ett högstadium som lägger nästan alla ämnen i grupper har klasser utan egna poster, och de räknas inte hit. Visas inte alls om skolan inte har någon post, eftersom <em>Läsåret har inga timplansposter</em> då säger det en gång.</td></tr>
+      <tr data-gap="PUPILS_WITHOUT_HALF" data-level="SOFT"><td class="k">Elev utan halva</td><td>Ger ett sämre schema</td><td>Klassen är delad i halvor och eleven står inte i någon av dem, så halvornas lektioner når inte eleven. <span class="ui">Visa eleverna</span> ger namnen.</td></tr>
       <tr data-gap="TEACHING_GROUPS_WITHOUT_MEMBERS" data-level="SOFT"><td class="k">Undervisningsgrupp utan årskurs</td><td>Ger ett sämre schema</td><td>En grupp som har poster i läsåret men ingen årskurs att binda till: ingen av dess elever går i en klass med årskurs, och gruppen har ingen egen. Motorn läser ingen årskurs som obegränsad, så ramtider och raster binder inte gruppens lektioner (5.2). En halva som just delats har sin klass årskurs, och en grupp utan poster läggs inte alls, så ingen av dem räknas hit.</td></tr>
+      <tr data-gap="PUPILS_OUTSIDE_PARALLEL_GROUPS" data-level="INFO"><td class="k">Elev utanför klassens parallella grupper</td><td>För andra steg</td><td>Klasskamraterna går i grupper i samma block, eller i samma ämne, och eleven går inte i någon av dem. Grupper som ersätter ett ämne räknas inte, och grupper som delar block eller ämne i flera led är en och samma delning; grupperna i ett block med olika ämnen, som ett språkval, hör dock bara ihop genom blocket. Det räknas när minst två av grupperna har någon ur klassen, mer än halva klassen går i dem och högst tre i klassen står utanför. Det kan vara som det ska. <span class="ui">Visa eleverna</span> ger namnen.</td></tr>
       <tr data-gap="NO_TEACHERS" data-level="HARD"><td class="k">Inga lärare</td><td>Stoppar Generera</td><td>Aktiva lärare, och administratörer som undervisar (2.6), räknas. Generera-sidan kräver minst en.</td></tr>
       <tr data-gap="NO_STUDENTS" data-level="SOFT"><td class="k">Inga elever</td><td>Ger ett sämre schema</td><td>Generera går att köra, men salarnas kapacitet och matsalens platser prövas mot klassernas storlek, och en klass utan elever har ingen.</td></tr>
       <tr data-gap="STUDENTS_WITHOUT_CLASS" data-level="INFO"><td class="k">Elever utan klass</td><td>För andra steg</td><td>Aktiva elever som inte tillhör någon klass. Importen kan inte ge dem en klass i efterhand (3.6).</td></tr>
@@ -12293,10 +12366,18 @@
   <p>
     <strong>Frånvaroanmälan och ledighetsansökan är elevens.</strong> Tas den som anmälde eller ansökte bort står de
     kvar: en borttagning av den som anmälde tar dem inte med sig. Vid ansökan står då <em>Ansökt av en person som är borttagen</em>. En
-    väntande ansökan beslutas som andra, och bara en myndig elev kan dra tillbaka den. Beskedet går till en myndig elev.
-    För en omyndig elev får ingen det, och det står vid ansökan före beslutet: <em>Den som ansökte är borttagen, så ingen
-    får besked i Rastra. Meddela hemmet.</em> I skolans export och i registerutdraget är uppgiften om vem som anmälde
-    eller ansökte tom.
+    väntande ansökan beslutas som andra, och bara en myndig elev kan dra tillbaka den. I skolans export och i
+    registerutdraget är uppgiften om vem som anmälde eller ansökte tom.
+  </p>
+  <p>
+    <strong>Vem som får beskedet om en ledighetsansökan.</strong> Den som ansökte, så länge hen är barnets
+    vårdnadshavare. Är eleven myndig går beskedet till eleven i stället, utom när en administratör har lagt in ansökan.
+    Eleven får beskedet om sin egen ansökan, och en administratör om en ansökan hen har lagt in. Den vars konto är
+    avslutat får inget besked. Får ingen beskedet står det vid ansökan före beslutet, och sidan säger det igen när du
+    har beslutat: <em>Ingen får besked om beslutet i Rastra. Meddela hemmet.</em> För en myndig elev står
+    <em>Meddela eleven</em>. Samma regel gäller beskedet om att en vårdnadshavare inte samtyckte, och ett mejl eller en
+    pushnotis med beskedet som ännu inte har gått till en vårdnadshavare skickas inte när kopplingen till barnet är
+    borttagen.
   </p>
   <p>
     Ett beslut kan sparas som PDF. Under <span class="ui">Beviljade</span> och
@@ -14057,7 +14138,8 @@
       upphört (kopplingen är borttagen, eller hen eller eleven är inaktiv) håller inte upp ansökan, på samma sätt som
       i Kvittens (6.16). För en myndig elev har ingen vårdnadshavare vårdnaden: en ansökan om eleven frågar
       ingen (6.7). Ett <em>nej</em> avslutar ansökan: den får statusen
-      <em>Avslutad av vårdnadshavare</em>, ingen beslutar den, och den som ansökte får en notis som inte säger vem.
+      <em>Avslutad av vårdnadshavare</em>, ingen beslutar den, och den som ansökte får en notis som inte säger vem, så
+      länge hen är barnets vårdnadshavare eller har lagt in ansökan som administratör.
       Svaret kan inte ändras.</li>
     <li><strong>Minsta antal dagar i förväg</strong> (1–90 kalenderdagar, räknade från skolans dag till första dagen).
       Skolan väljer vad en senare ansökan möter: formuläret <em>nekar</em> den med ett tydligt besked, eller släpper in

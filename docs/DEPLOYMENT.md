@@ -8738,10 +8738,10 @@ In the gateway `src/optimization/lay-what-fits.ts` asks it: the week as Generera
 
 ## 36. What the school's base data holds, and what is missing ("Vad kom in", P1 Pilotkit, part 2)
 
-A page, `/admin/intake` (menu: Grunddata › Vad kom in), and one route behind it, `GET /api/v1/intake`. It counts the active läsår's base data (the year, subjects, rooms and room types, frame times, rasts, the year's lov and studiedagar, the lunch, the rastvakt, classes, teaching groups, teachers and pupils, the lokal timplan, the posts, the staffing, and the four switches that reach families and staff: frånvarobevakning, kvittens, Schemavisaren and the teachers' own sjukanmälan) against what Generera and the steps after it ask for, and names each gap at one of three levels (stops Generera, gives a worse timetable, only another step reads). What the school has not laid or turned on (no lov, lunch off, no rastvakt, no room types, a switch off) is always the third level and never a recommendation: a school that does not want kvittens reads "Kvittens är av" and is right (P5, part 1). The rules are `src/intake/intake.ts`; the page gives each gap its words and the page that owns it. It writes nothing and holds no migration.
+A page, `/admin/intake` (menu: Grunddata › Vad kom in), and two routes behind it: `GET /api/v1/intake`, which counts, and `GET /api/v1/intake/pupils`, which names the pupils of one of the two gaps about single pupils when the reader asks. It counts the active läsår's base data (the year, subjects, rooms and room types, frame times, rasts, the year's lov and studiedagar, the lunch, the rastvakt, classes, teaching groups, teachers and pupils, the lokal timplan, the posts, the staffing, and the four switches that reach families and staff: frånvarobevakning, kvittens, Schemavisaren and the teachers' own sjukanmälan) against what Generera and the steps after it ask for, and names each gap at one of three levels (stops Generera, gives a worse timetable, only another step reads). What the school has not laid or turned on (no lov, lunch off, no rastvakt, no room types, a switch off) is always the third level and never a recommendation: a school that does not want kvittens reads "Kvittens är av" and is right (P5, part 1). The rules are `src/intake/intake.ts`; the page gives each gap its words and the page that owns it. The page changes nothing, and the section holds no migration.
 
-- **Deploy order.** Either. The route is new and nothing calls it but the page; a web that is ahead of the API shows "Det som kom in kunde inte hämtas" (a 404 is a failed read, never "nothing is missing"), and an API that is ahead is a route nobody calls. Nothing to run in production and nothing to roll back but the two deployments.
-- **What it reads.** Counts, and the names of classes, subjects and årskurser, as the person asking, under row security: every administrator profile, the läsare and the huvudman's reader included (`huvudman-gets` holds the shape). It selects no person's name, no e-mail address, no percentage of a post and no signature; a post is a row that exists. A teacher, a pupil and a guardian have no route.
+- **Deploy order.** Either. Nothing calls the routes but the page; a web that is ahead of the API shows "Det som kom in kunde inte hämtas" (a 404 is a failed read, never "nothing is missing"), and an API that is ahead is a route nobody calls. Nothing to run in production and nothing to roll back but the two deployments.
+- **What it reads.** As the person asking, under row security: every administrator profile, the läsare and the huvudman's reader included (`huvudman-gets` holds the shape). `GET /api/v1/intake` answers counts and the names of classes, subjects and årskurser: no person's name and no id of one, no e-mail address, no percentage of a post and no signature; a post is a row that exists. `GET /api/v1/intake/pupils?gap=PUPILS_WITHOUT_HALF|PUPILS_OUTSIDE_PARALLEL_GROUPS` answers every pupil of that gap with name and class, and writes that read in the läslogg for the pupils it names. A teacher, a pupil and a guardian have no route.
 - **The active year, or the one that follows it.** Without a parameter the route counts the active year; `?academicYearId=` takes the following year and no other (any other id is a 404). The following year's pupils and classes are read as its activation would leave them (`src/intake/prepared-year.ts`, over the förberäknade klasslistor), and a pupil already placed there is in none of the active year's pupil counts. `src/year-rollover/roster-readers.inventory.spec.ts` classifies `intake.service.ts` CURRENT on purpose, and `src/staffing/employment-readers.inventory.spec.ts` POST (the existence of a row, never a figure).
 - **What the page never says.** That a week can be laid, or that the school is ready. A page with no gap is the absence of the gaps counted, and the first thing it says under a clean count is to run Kontrollera veckan (5.2 of the manual).
 - **The proofs.** `src/intake/intake.spec.ts` (the rules), `src/intake/intake.service.spec.ts` and `test/intake.e2e-spec.ts` (what is read, the gates and the shape, with the database faked), and `scripts/test/probe-intake.ts`, which CI's Database job runs after the schedule exchange probe: its own schools, each count against the rows it made, another school's and an inactive year's rows never counted, a TIOARIG läsår held against the frames in NIOARIG. Run it by hand against a scratch database:
@@ -10386,7 +10386,6 @@ SELECT 'LeaveRequests', count(*) FROM "LeaveRequests" WHERE "requestedById" IS N
 
 Section 700 of `scripts/test/rls-policies.sql` and 700o of `rls-owner-checks.sql`, and section 334 of the latter for the two keys. On a real database through the services: `(lx)` in `scripts/test/probe-leave.ts`, run by the adapter probe, and `(k-x)` in `scripts/test/probe-school-export.ts`. `src/common/removal-inventory.spec.ts` holds the inventory of keys to the schema.
 
-
 ## 80. The school's telephone and e-mail
 
 Migration `20270501090000_skolans_telefon_och_epost`.
@@ -10448,6 +10447,28 @@ The code can be rolled back and the migration can stay: the policies keep the ru
 
 Section 720 of `scripts/test/rls-policies.sql`, and 596o of `rls-owner-checks.sql`. On a real database through the services: `(ea3)` and `(ea7)` in `scripts/test/probe-elevens-franvaroanmalan.ts`, run by the adapter probe. `src/family/family.service.spec.ts`, `src/family/family-reads.service.spec.ts` and `test/portal.e2e-spec.ts`.
 
+## 82. A guardian's notice names the child
+
+Migration `20270503090000_en_raderad_elevs_namn_lamnar_vardnadshavarens_notiser`.
+
+### 82.1 The rule
+
+A notice about lessons to a guardian with more than one child at school carries, on that guardian's own inbox row, `meta.children`: `{id, name}` of the children it is about, each called as the guardian's pages call them (the first name; the whole name where two share it; the class or a number where the whole name is the same too). That is a lesson called off, going ahead, covered, supervised or moved to another room, a changed weekly schedule, an avbokning and a pupil moved to a parallel lesson. The web's bell and the app say the names before the sentence. The push and the e-mail carry none of it. A change of a whole year that is written in pieces (a handover of a teacher's lessons) names nobody: a piece does not see the children a later piece reaches.
+
+A notice of one lesson moved for the day says where the lesson stood and where it stands (`meta.fromStartsAt` and `meta.startsAt`).
+
+A pupil who is deleted or pseudonymised leaves `meta.children`, name and all, in the same transaction.
+
+### 82.2 Order and rollback
+
+Apply the migration before merging. It replaces one function and locks no table. An app from before the release shows the notices without the names.
+
+To roll back, revert the code of the merge and leave the migration: the function only takes entries out, and a row already written with `meta.children` is read by the older code as it reads any other key it does not know.
+
+### 82.3 Tests
+
+`src/family/child-name.spec.ts`, `src/notifications/notifications.service.spec.ts`, the specs of the services that send the notices, `web/components/layout/notice-text.test.ts` and `mobile/src/services/notificationText.test.ts`. On a real database: section 730o of `scripts/test/rls-owner-checks.sql` (a deleted and a pseudonymised pupil leave the notices), and the lookup of the names in the adapter probe.
+
 ## 83. A pupil sees their whole läsår of attendance
 
 Migration `20270505090000_elevens_narvaro_for_en_period`.
@@ -10473,6 +10494,32 @@ Apply the migration before merging. It adds one function, changes no row and loc
 The migration stays. Revert the code of the merge, not the migration or section 690: the function stays unused. No SQL is needed.
 
 ### 83.4 Tests
+
+`src/attendance/student-attendance.service.spec.ts`, `test/student-attendance.e2e-spec.ts`, `web/app/[locale]/(app)/student/attendance/page.test.tsx` and `web/lib/own-attendance.contract.test.ts`. On a real database: section 690 of `scripts/test/rls-policies.sql`, and `scripts/test/probe-elevens-narvaro.ts` (en4, en5), run by the adapter probe.
+
+## 84. The decision on a leave request reaches a guardian only while they are one
+
+Migration `20270506090000_ledighetsbeskedet_gar_bara_till_den_som_an_ar_vardnadshavare`.
+
+### 84.1 The rule
+
+Notice, e-mail and push of a decision go to whoever applied, while they are the pupil's guardian (a row in `GuardianStudents`).
+
+- For a pupil of age they go to the pupil instead, unless an administrator registered the request.
+- A pupil is told the decision on their own request, and an administrator on one they registered.
+- Nobody whose account is deactivated is told.
+- Anybody else is told nothing, and then nobody is: `app.leave_decision_recipient` answers NULL. The school's list says so before the decision, and the answer to the decision says so (`decisionNoticeReachesNobody`). `decisionNoticePupilOfAge` (`app.leave_untold_pupil_of_age`, which answers only where nobody is told) says whether the school tells the pupil or the home.
+- A mail or push of the decision that still waits in the queue for a guardian whose link to the pupil is gone is not sent (`app.outbound_hidden_leave_notices`).
+
+The notice that a guardian declined consent follows the same rules (`app.leave_consent_answer`, and the queue's).
+
+### 84.2 Order and rollback
+
+The migration creates two functions and replaces three. It takes no table lock and writes no row: apply it before merging, and merge directly after. The rule takes effect when the migration is run. Rollback: revert the merge and leave the migration.
+
+### 84.3 Tests
+
+Section 740 of `scripts/test/rls-policies.sql`, `src/family/leave.service.spec.ts`, and the page tests of `/admin/leave` and `/teacher/ledighet`.
 
 `src/attendance/student-attendance.service.spec.ts`, `test/student-attendance.e2e-spec.ts`, `web/app/[locale]/(app)/student/attendance/page.test.tsx` and `web/lib/own-attendance.contract.test.ts`; in the app `mobile/src/services/ownAttendance.test.ts` and `mobile/src/screens/student/StudentAttendanceScreen.test.tsx`. On a real database: section 690 of `scripts/test/rls-policies.sql`, and `scripts/test/probe-elevens-narvaro.ts` (en4, en5), run by the adapter probe.
 

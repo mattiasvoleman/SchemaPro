@@ -141,6 +141,7 @@ import { absenceWatchChecks, sweepAbsenceWatchSchool } from './probe-franvarobev
 import { reportingRateChecks, sweepReportingRateSchool } from './probe-rapporteringsgrad';
 import { absenceStatsChecks, sweepAbsenceStatsSchool } from './probe-franvarostatistik';
 import { calendarFeedChecks, sweepCalendarFeedSchool } from './probe-calendar-feed';
+import { noticeChildrenChecks, sweepNoticeChildrenSchool } from './probe-notisens-barn';
 import { generateQueueChecks, sweepGenerateQueueSchool } from './probe-generera-ko';
 import { suggestionsChecks, sweepSuggestionsSchools } from './probe-forslag-vagran';
 import { leaveChecks, sweepLeaveSchool } from './probe-leave';
@@ -204,6 +205,7 @@ const MARKER = 'prisma-adapter-probe';
 
 /** The notice service the version service is built with where a restore tells nobody (restore-calendar.ts, tellFamilies). */
 const silentNotices = {
+  childrenToName: async () => new Map(),
   recipientsPerLesson: async (_tx: unknown, scopes: unknown[]) => scopes.map(() => []),
   notifyUsers: async () => 0,
 } as unknown as NotificationsService;
@@ -2962,6 +2964,122 @@ async function runChecks(
       // The year takes its classes and their halves with it.
       await years.remove(year.id, admin);
       await other.$disconnect();
+    }
+  });
+
+  // ---- (u2d2) one pupil in or out of a group (Ny elev): the whole-list write is the oracle
+  await check('(u2d2) one pupil put in a group or taken out leaves the same rows in every table as the group’s whole list written with that pupil in or out, touches no other pupil’s row, and refuses the same things', async () => {
+    const years = new AcademicYearsService(api);
+    const groups = new StudentGroupsService(api);
+    const year = await years.create({ name: `${MARKER} en rad`, startDate: '2097-08-16', endDate: '2098-06-10' } as never, admin);
+    const group = async (name: string, kind: 'CLASS' | 'TEACHING_GROUP') =>
+      (
+        await owner.query<{ id: string }>(
+          `INSERT INTO "StudentGroups" ("schoolId", "academicYearId", name, kind, "gradeLevel", "updatedAt")
+           VALUES ($1, $2, $3 || ' ' || $4, $5::"StudentGroupKind", 7, now()) RETURNING id`,
+          [fixture.schoolId, year.id, MARKER, name, kind],
+        )
+      ).rows[0].id;
+    const pupil = async (n: string, classId: string) =>
+      (
+        await owner.query<{ id: string }>(
+          `INSERT INTO "Users" ("schoolId", email, "firstName", "lastName", role, "authId", "isActive", "studentGroupId", "updatedAt")
+           VALUES ($1, $2 || '-enrad-' || $3 || '@example.invalid', 'Enrad', $3, 'STUDENT', gen_random_uuid(), true, $4, now())
+           RETURNING id`,
+          [fixture.schoolId, MARKER, n, classId],
+        )
+      ).rows[0].id;
+
+    // Every table's rows of the school, as the owner reads them. A row's clock and transaction, and a membership's own id
+    // (the whole-list write makes new rows), are the only things left out.
+    const { rows: tables } = await owner.query<{ name: string; bySchool: boolean }>(
+      `SELECT c.relname AS name,
+              EXISTS (SELECT 1 FROM pg_attribute a WHERE a.attrelid = c.oid AND a.attname = 'schoolId' AND NOT a.attisdropped) AS "bySchool"
+         FROM pg_class c
+        WHERE c.relnamespace = 'public'::regnamespace AND c.relkind IN ('r', 'p') AND NOT c.relispartition AND c.relname <> '_prisma_migrations'
+        ORDER BY c.relname`,
+    );
+    const everyTable = async () => {
+      const seen: Record<string, string[]> = {};
+      for (const { name, bySchool } of tables) {
+        const left = ['createdAt', 'updatedAt', 'modifiedAt', 'xid', ...(name === 'StudentGroupMembers' ? ['id'] : [])];
+        const { rows } = await owner.query<{ row: string }>(
+          `SELECT (to_jsonb(t) - $1::text[])::text AS row FROM "${name}" t ${bySchool ? 'WHERE t."schoolId" = $2' : ''} ORDER BY 1`,
+          bySchool ? [left, fixture.schoolId] : [left],
+        );
+        seen[name] = rows.map((r) => r.row);
+      }
+      return seen;
+    };
+    const idsOfOthers = async (studentId: string) =>
+      (await owner.query<{ id: string }>('SELECT id FROM "StudentGroupMembers" WHERE "schoolId" = $1 AND "studentId" <> $2 ORDER BY id', [fixture.schoolId, studentId]))
+        .rows.map((r) => r.id);
+    const codeOf = async (write: Promise<unknown>): Promise<string> => {
+      try {
+        await write;
+      } catch (error) {
+        assert.ok(error instanceof HttpException, `not an HTTP refusal: ${summarise(error)}`);
+        return `${error.getStatus()} ${(error.getResponse() as { code?: string }).code}`;
+      }
+      return assert.fail('the write went through');
+    };
+
+    try {
+      const klass = await group('7A', 'CLASS');
+      const b = await group('7B', 'CLASS');
+      const tg = await group('Spanska', 'TEACHING_GROUP');
+      const [p1, p2, p3, p4] = [await pupil('1', klass), await pupil('2', klass), await pupil('3', klass), await pupil('4', klass)];
+      const stranger = await pupil('5', b);
+      const gone = await pupil('6', klass);
+      await owner.query('UPDATE "Users" SET "isActive" = false WHERE id = $1', [gone]);
+      const [h1, h2] = (await groups.split(klass, { names: ['E1', 'E2'].map((name) => `${MARKER} ${name}`) }, admin))
+        .map((half) => half.id)
+        .sort();
+
+      const halves = (first: string[], second: string[]) =>
+        groups.placeHalves(klass, { halves: [{ groupId: h1, studentIds: first }, { groupId: h2, studentIds: second }] }, admin);
+      const start = async () => {
+        await groups.setMembers(tg, { studentIds: [p1, p2] }, admin);
+        await halves([p1, p2], [p3]);
+      };
+
+      const cases: { what: string; studentId: string; list: () => Promise<unknown>; one: () => Promise<unknown> }[] = [
+        { what: 'added to a teaching group', studentId: p3, list: () => groups.setMembers(tg, { studentIds: [p1, p2, p3] }, admin), one: () => groups.setMember(tg, p3, true, admin) },
+        { what: 'taken out of a teaching group', studentId: p1, list: () => groups.setMembers(tg, { studentIds: [p2] }, admin), one: () => groups.setMember(tg, p1, false, admin) },
+        { what: 'given a half', studentId: p4, list: () => groups.setMembers(h1, { studentIds: [p1, p2, p4] }, admin), one: () => groups.setMember(h1, p4, true, admin) },
+        { what: 'taken out of a half', studentId: p3, list: () => groups.setMembers(h2, { studentIds: [] }, admin), one: () => groups.setMember(h2, p3, false, admin) },
+        // One list cannot move a pupil (the one-half index); both halves in one write can, and is what Dela klassen sends.
+        { what: 'moved to the other half', studentId: p3, list: () => halves([p1, p2, p3], []), one: () => groups.setMember(h1, p3, true, admin) },
+        { what: 'added where already in', studentId: p1, list: () => groups.setMembers(tg, { studentIds: [p1, p2] }, admin), one: () => groups.setMember(tg, p1, true, admin) },
+        { what: 'taken out where never in', studentId: p3, list: () => groups.setMembers(tg, { studentIds: [p1, p2] }, admin), one: () => groups.setMember(tg, p3, false, admin) },
+      ];
+      for (const { what, studentId, list, one } of cases) {
+        await start();
+        const before = await everyTable();
+        await list();
+        const oracle = await everyTable();
+        await start();
+        assert.deepEqual(await everyTable(), before, `${what}: the start is not the same a second time, so the comparison says nothing`);
+        const others = await idsOfOthers(studentId);
+        await one();
+        assert.deepEqual(await everyTable(), oracle, what);
+        assert.deepEqual(await idsOfOthers(studentId), others, `${what}: another pupil’s row was written again`);
+      }
+
+      await start();
+      const untouched = await everyTable();
+      for (const [what, list, one] of [
+        ['another class’s pupil in a half', () => groups.setMembers(h1, { studentIds: [p1, p2, stranger] }, admin), () => groups.setMember(h1, stranger, true, admin)],
+        ['a pupil who has left', () => groups.setMembers(tg, { studentIds: [p1, p2, gone] }, admin), () => groups.setMember(tg, gone, true, admin)],
+        ['no such group', () => groups.setMembers(stranger, { studentIds: [p1] }, admin), () => groups.setMember(stranger, p1, true, admin)],
+      ] as const) {
+        assert.equal(await codeOf(one()), await codeOf(list()), what);
+      }
+      assert.deepEqual(await everyTable(), untouched, 'a refused write left something behind');
+    } finally {
+      await owner.query(`DELETE FROM "Users" WHERE "schoolId" = $1 AND email LIKE $2 || '-enrad-%'`, [fixture.schoolId, MARKER]);
+      // The year takes its classes, groups and halves with it.
+      await years.remove(year.id, admin);
     }
   });
 
@@ -5761,6 +5879,7 @@ async function runChecks(
     try {
       const admin = budget.admin;
       const notifications = {
+        childrenToName: async () => new Map(),
         recipientsForLessons: async () => [],
         // A change of who attends asks for the roster before and after (two lists); the roster reads are the notification service's own, stubbed here as for the rest.
         recipientsPerLesson: async () => [[], []],
@@ -6215,6 +6334,7 @@ async function runChecks(
   {
     const f3 = await givenFas3School(owner);
     const notifications = {
+      childrenToName: async () => new Map(),
       recipientsForLessons: async () => [],
       recipientsPerLesson: async (_tx: unknown, scopes: unknown[]) => scopes.map(() => []),
       notifyUsers: async () => undefined,
@@ -6577,6 +6697,7 @@ async function runChecks(
   await reportingRateChecks(owner, api, MARKER, check);
   await absenceStatsChecks(owner, api, MARKER, check);
   await calendarFeedChecks(owner, api, MARKER, check);
+  await noticeChildrenChecks(owner, api, MARKER, check);
   await generateQueueChecks(owner, api, MARKER, check);
   await suggestionsChecks(owner, api, MARKER, check);
   await leaveChecks(owner, api, MARKER, check);
@@ -7105,6 +7226,7 @@ async function sweep(owner: Client, schoolId: string): Promise<void> {
   await sweepAbsenceStatsSchool(owner, MARKER);
   // Kalenderprenumeration's school, likewise.
   await sweepCalendarFeedSchool(owner, MARKER);
+  await sweepNoticeChildrenSchool(owner, MARKER);
   await sweepGenerateQueueSchool(owner, MARKER);
   // Åtgärdsförslag vid vägran's two schools, likewise.
   await sweepSuggestionsSchools(owner, MARKER);
@@ -8432,6 +8554,7 @@ async function teacherDayChecks(owner: Client, api: PrismaService): Promise<void
     notifyCoverBoardChanged: () => undefined,
   } as unknown as RealtimeService;
   const notifications = {
+    childrenToName: async () => new Map(),
     recipientsForLessons: async () => [],
     recipientsPerLesson: async (_tx: unknown, scopes: unknown[]) => scopes.map(() => []),
     notifyUsers: async () => undefined,
@@ -9290,7 +9413,7 @@ function publicationServicesFor(api: PrismaService): { calendar: CalendarService
     calendar,
     new TimplanCoverageService(api),
     new StaffingLoadService(api),
-    { recipientsForLessons: async () => [], recipientsPerLesson: async (_tx: unknown, scopes: unknown[]) => scopes.map(() => []), notifyUsers: async () => undefined } as unknown as NotificationsService,
+    { childrenToName: async () => new Map(), recipientsForLessons: async () => [], recipientsPerLesson: async (_tx: unknown, scopes: unknown[]) => scopes.map(() => []), notifyUsers: async () => undefined } as unknown as NotificationsService,
     { notifyMasterTimetableChanged: () => undefined } as unknown as RealtimeService,
     new RealScheduleVersionsService(api, silentNotices),
   );
@@ -9448,6 +9571,7 @@ async function draftChecks(owner: Client, api: PrismaService): Promise<void> {
     { notifyMasterTimetableChanged: () => undefined } as unknown as RealtimeService,
   );
   const silent = {
+    childrenToName: async () => new Map(),
     recipientsForLessons: async () => [],
     recipientsPerLesson: async (_tx: unknown, scopes: unknown[]) => scopes.map(() => []),
     notifyUsers: async () => undefined,
@@ -9748,7 +9872,7 @@ async function equivalenceCheck(owner: Client, api: PrismaService): Promise<void
   const lessons = new MasterLessonsService(
     api,
     { notifyMasterTimetableChanged: () => undefined } as unknown as RealtimeService,
-    { recipientsForLessons: async () => [], recipientsPerLesson: async (_tx: unknown, scopes: unknown[]) => scopes.map(() => []), notifyUsers: async () => undefined } as unknown as NotificationsService,
+    { childrenToName: async () => new Map(), recipientsForLessons: async () => [], recipientsPerLesson: async (_tx: unknown, scopes: unknown[]) => scopes.map(() => []), notifyUsers: async () => undefined } as unknown as NotificationsService,
   );
   const shape = async (schoolId: string) =>
     (
@@ -9801,7 +9925,7 @@ async function weekEdgeChecks(owner: Client, api: PrismaService): Promise<void> 
   const lessons = new MasterLessonsService(
     api,
     { notifyMasterTimetableChanged: () => undefined } as unknown as RealtimeService,
-    { recipientsForLessons: async () => [], recipientsPerLesson: async (_tx: unknown, scopes: unknown[]) => scopes.map(() => []), notifyUsers: async () => undefined } as unknown as NotificationsService,
+    { childrenToName: async () => new Map(), recipientsForLessons: async () => [], recipientsPerLesson: async (_tx: unknown, scopes: unknown[]) => scopes.map(() => []), notifyUsers: async () => undefined } as unknown as NotificationsService,
   );
   const rows = async (from: string, to: string, masterLessonId: string) =>
     (
@@ -10019,7 +10143,7 @@ async function batchMoveChecks(owner: Client, api: PrismaService): Promise<void>
   const lessons = new MasterLessonsService(
     api,
     { notifyMasterTimetableChanged: () => undefined } as unknown as RealtimeService,
-    { recipientsForLessons: async () => [], recipientsPerLesson: async (_tx: unknown, scopes: unknown[]) => scopes.map(() => []), notifyUsers: async () => undefined } as unknown as NotificationsService,
+    { childrenToName: async () => new Map(), recipientsForLessons: async () => [], recipientsPerLesson: async (_tx: unknown, scopes: unknown[]) => scopes.map(() => []), notifyUsers: async () => undefined } as unknown as NotificationsService,
   );
   const batches = new CancellationBatchesService(
     api,
@@ -10076,7 +10200,7 @@ async function batchMoveDirectChecks(owner: Client, api: PrismaService): Promise
   const lessons = new MasterLessonsService(
     api,
     realtime,
-    { recipientsForLessons: async () => [], recipientsPerLesson: async (_tx: unknown, scopes: unknown[]) => scopes.map(() => []), notifyUsers: async () => undefined } as unknown as NotificationsService,
+    { childrenToName: async () => new Map(), recipientsForLessons: async () => [], recipientsPerLesson: async (_tx: unknown, scopes: unknown[]) => scopes.map(() => []), notifyUsers: async () => undefined } as unknown as NotificationsService,
   );
   const batches = new CancellationBatchesService(api, realtime, noNotifications);
   const week = async () =>
@@ -10153,7 +10277,7 @@ async function pastRowChecks(owner: Client, api: PrismaService): Promise<void> {
   const lessons = new MasterLessonsService(
     api,
     { notifyMasterTimetableChanged: () => undefined } as unknown as RealtimeService,
-    { recipientsForLessons: async () => [], recipientsPerLesson: async (_tx: unknown, scopes: unknown[]) => scopes.map(() => []), notifyUsers: async () => undefined } as unknown as NotificationsService,
+    { childrenToName: async () => new Map(), recipientsForLessons: async () => [], recipientsPerLesson: async (_tx: unknown, scopes: unknown[]) => scopes.map(() => []), notifyUsers: async () => undefined } as unknown as NotificationsService,
   );
   const ss12000 = new Ss12000Service(api);
   const load = new StaffingLoadService(api);

@@ -159,7 +159,7 @@ describe('MasterLessonsService', () => {
   let tx: TxMock;
   let prisma: PrismaMock;
   let realtime: { notifyMasterTimetableChanged: jest.Mock };
-  let notifications: { recipientsForLessons: jest.Mock; recipientsPerLesson: jest.Mock; notifyUsers: jest.Mock };
+  let notifications: { recipientsForLessons: jest.Mock; recipientsPerLesson: jest.Mock; notifyUsers: jest.Mock; childrenToName: jest.Mock };
   /** The turn after a write's commit, on which what is said of it is said. */
   const afterCommit = async () => {
     for (let turn = 0; turn < 3; turn += 1) await new Promise<void>((resolve) => setImmediate(resolve));
@@ -175,6 +175,7 @@ describe('MasterLessonsService', () => {
       recipientsForLessons: jest.fn().mockResolvedValue([]),
       recipientsPerLesson: jest.fn().mockResolvedValue([[], []]),
       notifyUsers: jest.fn().mockResolvedValue(0),
+      childrenToName: jest.fn().mockResolvedValue(new Map()),
     };
     service = new MasterLessonsService(
       prisma as unknown as PrismaService,
@@ -5854,6 +5855,7 @@ describe('MasterLessonsService', () => {
       expect(notifications.notifyUsers).toHaveBeenCalledWith(tx, {
         schoolId: SCHOOL_ID,
         userIds: recipients,
+        children: new Map(),
         type: 'SCHEDULE_CHANGED',
         meta: {
           subjectName: 'Mathematics',

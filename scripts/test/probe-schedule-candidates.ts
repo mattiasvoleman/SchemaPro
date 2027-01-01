@@ -590,7 +590,7 @@ export async function scheduleCandidateChecks(
     notifyMasterTimetableChanged: (schoolId: string, options?: { draft?: boolean }) => notices.push({ schoolId, draft: options?.draft === true }),
     notifyLessonChanged: async () => undefined,
   } as unknown as RealtimeService;
-  const silent = { recipientsForLessons: async () => [], recipientsPerLesson: async (_tx: unknown, scopes: unknown[]) => scopes.map(() => []), notifyUsers: async () => undefined } as unknown as NotificationsService;
+  const silent = { childrenToName: async () => new Map(), recipientsForLessons: async () => [], recipientsPerLesson: async (_tx: unknown, scopes: unknown[]) => scopes.map(() => []), notifyUsers: async () => undefined } as unknown as NotificationsService;
   const configOf = (runsMax: number) =>
     ({ get: (key: string) => (key === 'candidates' ? { maxSeconds: 30, runsMax, solverWorkers: 4, background: false } : undefined) }) as never;
   const versions = new ScheduleVersionsService(api, silent as never);

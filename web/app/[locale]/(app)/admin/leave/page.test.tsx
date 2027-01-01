@@ -50,7 +50,7 @@ vi.mock("@/lib/leave-policy-queries", () => ({
 }));
 vi.mock("@/lib/retention-queries", () => ({ usePurgedBefore: () => ({ of: () => null }) }));
 vi.mock("@/components/profile-context", () => ({ useProfile: () => state.profile }));
-vi.mock("sonner", () => ({ toast: { success: vi.fn(), error: vi.fn() } }));
+vi.mock("sonner", () => ({ toast: { success: vi.fn(), error: vi.fn(), warning: vi.fn() } }));
 // The router's address, read from the window each time the page is drawn: the tests move it with history.replaceState.
 vi.mock("next/navigation", async (importOriginal) => ({
   ...(await importOriginal<typeof import("next/navigation")>()),
@@ -175,14 +175,14 @@ describe("Ledighetsansökningar", () => {
     const user = userEvent.setup();
     renderPage();
     expect(screen.getByRole("tablist", { name: "Visa ansökningar" })).toBeInTheDocument();
-    await user.type(screen.getByRole("textbox", { name: /Kommentar till vårdnadshavaren/ }), "Ha det fint");
+    await user.type(screen.getByRole("textbox", { name: /Kommentar till beslutet/ }), "Ha det fint");
     await user.click(screen.getByRole("button", { name: /^Bevilja Ada Berg/ }));
     await waitFor(() => expect(decide).toHaveBeenCalledWith({ id: "l-1", status: "APPROVED", note: "Ha det fint" }));
     expect(toast.success).toHaveBeenCalledWith("Beviljad — 3 frånvarodagar registrerade");
   });
 
   it("says who applied is removed, and before the decision that no one is told", async () => {
-    const told = "Den som ansökte är borttagen, så ingen får besked i Rastra. Meddela hemmet.";
+    const told = "Ingen får besked om beslutet i Rastra. Meddela hemmet.";
     state.inbox = {
       data: [request({ requestedById: null, requestedBy: null, decisionNoticeReachesNobody: true })],
       isLoading: false,
@@ -209,6 +209,35 @@ describe("Ledighetsansökningar", () => {
     expect(screen.getByText(/Ansökt av —/)).toBeInTheDocument();
     expect(screen.getByText(/Ansökt av en person som är borttagen/)).toBeInTheDocument();
     expect(screen.queryByText(/ingen får besked/)).not.toBeInTheDocument();
+  });
+
+  it("names the pupil as the one to tell where the pupil is of age", async () => {
+    state.inbox = {
+      data: [request({ decisionNoticeReachesNobody: true, decisionNoticePupilOfAge: true })],
+      isLoading: false,
+      isError: false,
+    };
+    const user = userEvent.setup();
+    renderPage();
+    const told = "Ingen får besked om beslutet i Rastra. Meddela eleven.";
+    expect(screen.getByRole("button", { name: /^Bevilja Ada Berg/ })).toHaveAccessibleDescription(told);
+    await user.click(screen.getByRole("button", { name: /^Avslå Ada Berg/ }));
+    expect(await screen.findByRole("dialog")).toHaveTextContent(`${told} Ett beslut kan inte ändras efteråt.`);
+  });
+
+  it.each([
+    [false, false, null],
+    [true, false, "Ingen får besked om beslutet i Rastra. Meddela hemmet."],
+    [true, true, "Ingen får besked om beslutet i Rastra. Meddela eleven."],
+  ])("says with the decision when nobody was told (%s, of age %s)", async (nobody, ofAge, said) => {
+    vi.mocked(toast.warning).mockClear();
+    decide.mockResolvedValue({ absenceDays: 1, decisionNoticeReachesNobody: nobody, decisionNoticePupilOfAge: ofAge });
+    const user = userEvent.setup();
+    renderPage();
+    await user.click(screen.getByRole("button", { name: /^Bevilja Ada Berg/ }));
+    await waitFor(() => expect(toast.success).toHaveBeenCalled());
+    if (said === null) expect(toast.warning).not.toHaveBeenCalled();
+    else expect(toast.warning).toHaveBeenCalledWith(said, { duration: 20_000 });
   });
 
   it("says an approval that covered no skoldag wrote no absence", async () => {

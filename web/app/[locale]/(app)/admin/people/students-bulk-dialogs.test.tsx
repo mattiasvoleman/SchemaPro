@@ -300,7 +300,7 @@ describe("one pupil's row", () => {
   });
 
   // What a date field passes on nothing of never stands for now.
-  it.each(["2027-6-11", "11/6 2027", "2027-06-1", "2027-06-31"])("does not end a pupil now for a last day typed as %s", async (typed) => {
+  it.each(["2027-06-1", "2027-06-31"])("does not end a pupil now for a last day typed as %s", async (typed) => {
     const user = userEvent.setup();
     planChange.mockReset();
     const { update } = one("end");
@@ -310,6 +310,18 @@ describe("one pupil's row", () => {
 
     expect(update).not.toHaveBeenCalled();
     expect(planChange).not.toHaveBeenCalled();
+  });
+
+  it.each(["2027-6-11", "11/6 2027"])("plans the end on the day the field reads %s as, and ends nobody now", async (typed) => {
+    const user = userEvent.setup();
+    planChange.mockReset().mockResolvedValue([]);
+    const { update } = one("end");
+    await user.click(screen.getByRole("radio", { name: "onDate" }));
+    await user.type(screen.getByRole("textbox", { name: /^pupil\.lastDay/ }), typed);
+    await user.click(screen.getByRole("button", { name: "pupil.endPlan" }));
+
+    expect(planChange).toHaveBeenCalledWith({ studentId: "st-1", kind: "END", date: "2027-06-11" });
+    expect(update).not.toHaveBeenCalled();
   });
 
   it("says which planned changes an Avsluta takes away: every one at once, and the waiting last day for a new one (E3a)", async () => {

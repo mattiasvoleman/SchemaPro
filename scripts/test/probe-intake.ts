@@ -22,7 +22,10 @@
  *   (e) a läsare reads the same as a full administrator, the rows of a läsår that is not the active one are never counted, and a
  *       school with no active läsår waits for it;
  *   (f) A TIOARIG LÄSÅR is held against the frames in NIOARIG: its åk 8 is covered by a frame for 7;
- *   (g) the answer holds no person: nothing in it is an address, a name of a person or a percentage.
+ *   (g) the counting answer holds no person: nothing in it is an address, a name or an id of a person or a percentage, also where
+ *       pupils are in the two gaps about single pupils; they are named only when asked for, and that read is in the läslogg;
+ *   (k) a half of the following läsår, chosen for a pupil who moves up, closes the gap of that year on the pupil's page and in
+ *       Vad kom in, and this year's half stands.
  *
  * It builds its own schools and drops them, and counts on no number the seed or an earlier CI step left. The demo school is
  * not read.
@@ -36,7 +39,9 @@ import { createPgAdapter } from '../../src/database/pool-config';
 import { PrismaService } from '../../src/database/prisma.service';
 import type { IntakeGapCode, IntakeView } from '../../src/intake/intake';
 import { IntakeService } from '../../src/intake/intake.service';
+import { StudentGroupsService } from '../../src/resources/student-groups.service';
 import { readUnstaffedRequirements } from '../../src/staffing/unstaffed-requirements';
+import { PupilOnboardingService } from '../../src/users/pupil-onboarding.service';
 
 type Owner = PrismaClient;
 
@@ -503,6 +508,97 @@ async function main(): Promise<void> {
     await check('(g) the answer holds no address, no name of a person and no percentage of a post', async () => {
       const text = JSON.stringify(await service.read(built.admin));
       assert.doesNotMatch(text, /@|probe\.example|T1|T2|T3|S1|S2|Ada|Lars|Zed|employmentPercent|signature|ABE|ZED/, 'no person is named');
+    });
+
+    await check('(g) pupils without a half and outside the parallel groups are counted without being named, and named only when asked for, which is written in the läslogg', async () => {
+      const { schoolId } = await newSchool(owner, tag, 'luckor', cleanup);
+      const year = await owner.academicYear.create({ data: { schoolId, name: '2026/2027', startDate: new Date('2026-08-17'), endDate: new Date('2027-06-11'), gradeNumbering: 'NIOARIG', isActive: true } });
+      const klass = await owner.studentGroup.create({ data: { schoolId, academicYearId: year.id, name: '7A', kind: 'CLASS', gradeLevel: 7 } });
+      const group = (name: string, halfOfId: string | null = null) =>
+        owner.studentGroup.create({ data: { schoolId, academicYearId: year.id, name, kind: 'TEACHING_GROUP', gradeLevel: 7, halfOfId } });
+      const [first, second, spanish, french] = [await group('7A-1', klass.id), await group('7A-2', klass.id), await group('Sp7'), await group('Fr7')];
+      const languages = await owner.subject.create({ data: { schoolId, name: 'Moderna språk', code: 'M2' } });
+      for (const studentGroupId of [spanish.id, french.id]) {
+        await owner.teachingRequirement.create({ data: { schoolId, academicYearId: year.id, studentGroupId, subjectId: languages.id, lessonsPerWeek: 2, minutesPerLesson: 60 } });
+      }
+      const pupil = async (name: string, groups: string[]) => {
+        const row = await owner.user.create({
+          data: { schoolId, authId: randomUUID(), role: 'STUDENT', firstName: name, lastName: 'Luckan', email: `${name.toLowerCase()}-${tag}@probe.example.com`, studentGroupId: klass.id },
+        });
+        for (const studentGroupId of groups) await owner.studentGroupMember.create({ data: { schoolId, studentGroupId, studentId: row.id } });
+        return row;
+      };
+      const ids: string[] = [];
+      for (const [name, groups] of [
+        ['Zelda', [first.id, spanish.id]],
+        ['Yrsa', [first.id, spanish.id]],
+        ['Xander', [second.id, spanish.id]],
+        ['Wilma', [second.id, french.id]],
+      ] as const) ids.push((await pupil(name, [...groups])).id);
+      const noHalf = await pupil('Urban', [french.id]);
+      const noLanguage = await pupil('Viggo', [first.id]);
+      ids.push(noHalf.id, noLanguage.id);
+
+      const admin = await adminOf(owner, schoolId);
+      const logged = () => owner.personalDataAccess.findMany({ where: { schoolId }, select: { kind: true, subjectIds: true } });
+      const counted = await service.read(admin);
+      assert.equal(gap(counted, 'PUPILS_WITHOUT_HALF').count, 1);
+      assert.equal(gap(counted, 'PUPILS_OUTSIDE_PARALLEL_GROUPS').count, 1);
+      const text = JSON.stringify(counted);
+      assert.doesNotMatch(text, /Zelda|Yrsa|Xander|Wilma|Viggo|Urban|Luckan|@/, 'no pupil is named');
+      assert.deepEqual(ids.filter((id) => text.includes(id)), [], 'nor given by id');
+      assert.deepEqual(await logged(), [], 'counting is no read of a person');
+
+      assert.deepEqual(await service.pupils(admin, 'PUPILS_WITHOUT_HALF'), { pupils: [{ id: noHalf.id, name: 'Urban Luckan', className: '7A' }] });
+      assert.deepEqual(
+        (await logged()).map((row) => [row.kind, row.subjectIds]).sort(),
+        [['PEOPLE', [noHalf.id]], ['ROSTER', [noHalf.id]]],
+        'the pupil named, and no other',
+      );
+      assert.deepEqual(await service.pupils(admin, 'PUPILS_OUTSIDE_PARALLEL_GROUPS'), { pupils: [{ id: noLanguage.id, name: 'Viggo Luckan', className: '7A' }] });
+    });
+
+    // (k) a pupil who moves up: from Vad kom in for the following year to the pupil's page and back
+    await check('(k) a half of the following year chosen on the pupil’s page closes that year’s gap and leaves this year’s half', async () => {
+      const { schoolId } = await newSchool(owner, tag, 'flytt', cleanup);
+      const now = await owner.academicYear.create({ data: { schoolId, name: '2026/2027', startDate: new Date('2026-08-17'), endDate: new Date('2027-06-11'), gradeNumbering: 'NIOARIG', isActive: true } });
+      const next = await owner.academicYear.create({
+        data: { schoolId, name: '2027/2028', startDate: new Date('2027-08-16'), endDate: new Date('2028-06-09'), gradeNumbering: 'NIOARIG', isActive: false, predecessorId: now.id },
+      });
+      const seven = await owner.studentGroup.create({ data: { schoolId, academicYearId: now.id, name: '7A', kind: 'CLASS', gradeLevel: 7 } });
+      const eight = await owner.studentGroup.create({ data: { schoolId, academicYearId: next.id, name: '8A', kind: 'CLASS', gradeLevel: 8, predecessorId: seven.id } });
+      const half = (academicYearId: string, halfOfId: string, name: string, gradeLevel: number) =>
+        owner.studentGroup.create({ data: { schoolId, academicYearId, name, kind: 'TEACHING_GROUP', gradeLevel, halfOfId } });
+      const halfNow = await half(now.id, seven.id, '7A-1', 7);
+      await half(now.id, seven.id, '7A-2', 7);
+      const halfNext = await half(next.id, eight.id, '8A-1', 8);
+      await half(next.id, eight.id, '8A-2', 8);
+      const pupils: { id: string }[] = [];
+      for (const name of ['Xenia', 'Yngve']) {
+        const row = await owner.user.create({
+          data: { schoolId, authId: randomUUID(), role: 'STUDENT', firstName: name, lastName: 'Flytt', email: `${name.toLowerCase()}-${tag}@probe.example.com`, studentGroupId: seven.id },
+        });
+        await owner.studentGroupMember.create({ data: { schoolId, studentGroupId: halfNow.id, studentId: row.id } });
+        pupils.push(row);
+      }
+      const xenia = pupils[0]!;
+
+      const admin = await adminOf(owner, schoolId);
+      const page = new PupilOnboardingService(api);
+      const missing = async () => (await service.pupils(admin, 'PUPILS_WITHOUT_HALF', next.id)).pupils.map((row) => `${row.name} ${row.className}`);
+      assert.equal(gap(await service.read(admin, next.id), 'PUPILS_WITHOUT_HALF').count, 2);
+      assert.deepEqual(await missing(), ['Xenia Flytt 8A', 'Yngve Flytt 8A']);
+      const before = await page.read(xenia.id, admin, next.id);
+      assert.deepEqual(
+        [before.placement?.className, before.yearClass?.name, before.halves.map((row) => row.name), before.halfId],
+        ['7A', '8A', ['8A-1', '8A-2'], null],
+      );
+
+      await new StudentGroupsService(api).setMember(halfNext.id, xenia.id, true, admin);
+
+      assert.equal((await page.read(xenia.id, admin, next.id)).halfId, halfNext.id);
+      assert.deepEqual(await missing(), ['Yngve Flytt 8A']);
+      assert.equal((await page.read(xenia.id, admin)).halfId, halfNow.id, 'this year’s half stands');
     });
   } finally {
     for (const undo of cleanup.reverse()) await undo().catch((error) => console.error('cleanup:', error));

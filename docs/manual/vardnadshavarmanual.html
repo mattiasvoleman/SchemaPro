@@ -191,7 +191,7 @@
       <tr><td class="k">Inställd</td><td>Lektionen blir inte av. Skolan har fler detaljer om du behöver dem.</td></tr>
       <tr><td class="k">Vikarie</td><td>En annan lärare håller lektionen. Vem som är borta och varför står inte här.</td></tr>
       <tr><td class="k">Aktivitet</td><td>Klassens lektioner är inställda för en friluftsdag, prao eller ett prov, och en lektion i ett ämne som skolan döpt efter aktiviteten (till exempel <em>Friluftsdag</em>) står i stället. På den registreras närvaron som på vilken lektion som helst, så att ditt barn inte står som frånvarande från lektioner som inte hålls.</td></tr>
-      <tr><td class="k">Byter lektion</td><td>Barnet har flyttats till en annan lektion som pågår samtidigt, för den dagen. Då visas den lektion barnet går på, och inte den barnet annars hade haft. Skolan kan välja att ge dig en notis om det, och i så fall säger den bara att ett barns lektion ändrats och när.</td></tr>
+      <tr><td class="k">Byter lektion</td><td>Barnet har flyttats till en annan lektion som pågår samtidigt, för den dagen. Då visas den lektion barnet går på, och inte den barnet annars hade haft. Skolan kan välja att ge dig en notis om det. Den säger när lektionen är och vilket ämne barnet nu har, och har du mer än ett barn i skolan står barnets namn först.</td></tr>
       <tr><td class="k">Ämne och läxa</td><td>Vad lektionen handlar om och läxan till nästa gång, när läraren har valt att skriva det. Står inget skrivet visas inget. Visas på webben.</td></tr>
       <tr><td class="k">Lunch och raster</td><td>Klassens, när skolan har lagt in dem.</td></tr>
     </tbody>
@@ -364,7 +364,7 @@
   <p>Under <span class="ui">Anmäl frånvaro</span>:</p>
   <ol>
     <li>Välj <span class="ui">Barn</span>, om du har fler än ett.</li>
-    <li>Välj <span class="ui">Datum</span>. Gäller det flera dagar väljer du sista dagen i <span class="ui">Till och med</span>.</li>
+    <li>Välj <span class="ui">Datum</span>. Gäller det flera dagar väljer du sista dagen i <span class="ui">Till och med</span>. Välj dagen i kalendern eller skriv den, till exempel <em>2027-06-11</em> eller <em>11/6 2027</em>.</li>
     <li>Välj <span class="ui">Orsak</span>.</li>
     <li>Gäller det en dag: lämna <span class="ui">Heldag</span> påslaget, eller stäng av det och ange klockslag. Flera dagar anmäls som heldagar.</li>
     <li>Skriv eventuellt en kort <span class="ui">Anteckning</span>.</li>
@@ -450,7 +450,8 @@
     ansökan är beslutad ändras statusen till <span class="ui">Beviljad</span>
     eller <span class="ui">Avslagen</span>, det står om mentorn eller rektor
     beslutade, och du får en notis. Har skolan skrivit en
-    <span class="ui">Beslutskommentar</span> visas den vid ansökan.
+    <span class="ui">Beslutskommentar</span> visas den vid ansökan. Notisen om
+    beslutet får du så länge du är barnets vårdnadshavare.
   </p>
   <p>
     <strong>När barnet fyllt 18</strong> är ledigheten barnets egen: barnet ansöker själv, och du ser inte längre
@@ -511,8 +512,8 @@
       ansökan visas under <span class="ui">Ledighetsansökningar</span> med knapparna <span class="ui">Samtycker</span>
       och <span class="ui">Samtycker inte</span>. <strong>Svaret kan inte ändras</strong>, så du får en fråga innan
       ett nej. Säger en vårdnadshavare nej avslutas ansökan
-      (<span class="ui">Avslutad: en vårdnadshavare samtyckte inte</span>), och den som ansökte får veta det, men
-      inte vem. Du ser aldrig vad den andra vårdnadshavaren har svarat. Svarar en vårdnadshavare aldrig kan rektor avslå ansökan;
+      (<span class="ui">Avslutad: en vårdnadshavare samtyckte inte</span>), och den som ansökte får veta det så länge
+      hen är barnets vårdnadshavare, men inte vem som sade nej. Du ser aldrig vad den andra vårdnadshavaren har svarat. Svarar en vårdnadshavare aldrig kan rektor avslå ansökan;
       du får då ett vanligt besked om att ledigheten är avslagen. Har du inte längre vårdnaden om barnet i
       skolans register hindrar din saknade eller uteblivna röst ingen ansökan, och du kan inte heller svara.</li>
     <li><strong>Minst ett antal dagar i förväg.</strong> Formuläret säger hur många. Kommer ansökan senare får du ett
@@ -534,6 +535,14 @@
     Klockan uppe till höger, och fliken <span class="path">Notiser</span> i
     appen, visar olästa notiser.
   </p>
+  <p>
+    Har du mer än ett barn i skolan står barnets namn först i en notis om en
+    lektion, till exempel <em>Ella: Matematik den … ställdes in.</em> Gäller den
+    flera av dina barn står allas namn. När många lektioner ändras på en gång,
+    till exempel när en annan lärare tar över dem, kan namnet saknas. Heter två av barnen lika skiljs de åt som
+    på sidorna: med hela namnet, och med klassen eller en siffra. E-post och push
+    nämner inga namn.
+  </p>
   <table>
     <thead><tr><th style="width:42%">Notis</th><th>Betydelse</th></tr></thead>
     <tbody>
@@ -545,6 +554,7 @@
       <tr><td class="k">Ställdes in, har en vikarie, blir självstudier, har flyttat till en annan sal</td><td>En lektion som barnet går på har ändrats, i klassen, i en grupp som nivågrupp eller språkval, eller en lektion där barnet står med namn. Schemat (kapitel 3) visar den nu.</td></tr>
       <tr><td class="k">Blir av som planerat</td><td>En lektion som var inställd, hade vikarie eller skulle bli självstudier blir av som vanligt igen.</td></tr>
       <tr><td class="k">Lektioner är inställda (avbokning)</td><td>Skolan har ställt in flera lektioner för en aktivitet, till exempel prao eller en friluftsdag. Notisen säger hur många av barnets lektioner och vilka dagar. Tar skolan tillbaka avbokningen får du en notis till.</td></tr>
+      <tr><td class="k">Har flyttats till en annan tid</td><td>Skolan har flyttat en enskild lektion för den dagen. Notisen säger var den låg och var den ligger nu. Börjar den som förut, och har bara längden eller salen ändrats, står det att den har ändrats.</td></tr>
       <tr><td class="k">Veckoschemat har ändrats</td><td>Skolan har ändrat klassens vecka. Titta i schemat.</td></tr>
       <tr><td class="k">Kommande har ändrats (daglig sammanfattning)</td><td>Ett prov, en inlämning eller en läxa har lagts till, flyttats, strukits eller tagits bort. Finns bara när skolan har slagit på det. Se 3.2.</td></tr>
     </tbody>

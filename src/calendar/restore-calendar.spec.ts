@@ -687,7 +687,7 @@ describe('tellFamilies: SCHEDULE_CHANGED to the pupils and guardians the restore
   const lesson = (id: string, over: Partial<TemplateFields> = {}) => ({ id, ...template(over) });
   const setup = (recipients: string[][]) => {
     const tx = { subject: { findMany: jest.fn().mockResolvedValue([{ id: 'subject-1', name: 'Matematik' }, { id: 'subject-2', name: 'Svenska' }]) } };
-    const notifications = { recipientsPerLesson: jest.fn().mockResolvedValue(recipients), notifyUsers: jest.fn().mockResolvedValue(0) };
+    const notifications = { recipientsPerLesson: jest.fn().mockResolvedValue(recipients), notifyUsers: jest.fn().mockResolvedValue(0), childrenToName: jest.fn().mockResolvedValue(new Map()) };
     return { tx, notifications, run: (lessons: Array<ReturnType<typeof lesson>>) => tellFamilies(tx as never, notifications, 'school-1', lessons) };
   };
 
@@ -747,6 +747,24 @@ describe('tellFamilies: SCHEDULE_CHANGED to the pupils and guardians the restore
     await run([lesson(A), lesson(B, { dayOfWeek: 2 }), lesson(C, { dayOfWeek: 3 })]);
 
     expect(notifications.notifyUsers).toHaveBeenCalledTimes(1);
+  });
+
+  it('names a guardian’s children by all the lessons together, and nobody in a piece of a run cut in pieces, which cannot see the later ones', async () => {
+    const { tx, notifications, run } = setup([['p1', 'g'], ['p2', 'g']]);
+    const children = new Map([['g', [{ id: 'p1', name: 'Ada' }, { id: 'p2', name: 'Bo' }]]]);
+    notifications.childrenToName.mockResolvedValue(children);
+
+    await run([lesson(A), lesson(B, { dayOfWeek: 2 })]);
+    expect(notifications.childrenToName.mock.calls).toEqual([[tx, ['p1', 'g', 'p2']]]);
+    expect(notifications.notifyUsers.mock.calls.map((call) => call[1].children)).toEqual([children, children]);
+
+    notifications.childrenToName.mockClear();
+    notifications.notifyUsers.mockClear();
+    const told = new Set<string>();
+    await expect(tellFamilies(tx as never, notifications, 'school-1', [lesson(A)], told)).resolves.toBe(2);
+    expect(notifications.childrenToName).not.toHaveBeenCalled();
+    expect(notifications.notifyUsers.mock.calls[0]![1].children).toBeUndefined();
+    expect([...told]).toEqual(['p1', 'g']);
   });
 
   it('names a subject it cannot read as no subject rather than failing the restore', async () => {

@@ -62,6 +62,7 @@ const POSTS: Record<string, { basis: Basis; why: string; proof?: string }> = {
   'src/timplan/timplan-requirements.service.ts': { basis: 'WRITES', why: 'fills the year’s posts from the timplan' },
 
   'src/timplan/timplan-coverage.service.ts': { basis: 'NONE', why: 'minutes per class and subject against the timplan' },
+  'src/users/pupil-gaps.read.ts': { basis: 'NONE', why: 'which block and subject each teaching group has posts in' },
   'src/publication/publication-gates.reader.ts': { basis: 'NONE', why: 'lesson counts per week, blocks and buffers' },
   'src/board-fill/board-fill.service.ts': { basis: 'NONE', why: 'a count and newest change of the year’s posts, in the fill’s basis' },
   'src/board-fill/fill-release.service.ts': { basis: 'NONE', why: 'the posts’ weeks, for which lessons run them only together' },

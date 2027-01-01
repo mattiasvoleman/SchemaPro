@@ -135,7 +135,7 @@ function build(world: World, tx: unknown) {
       seen.sentAfterCommit = seen.committed;
     }),
   };
-  const notifications = { recipientsForLessons: jest.fn(async () => ['pupil-1']), notifyUsers: jest.fn() };
+  const notifications = { recipientsForLessons: jest.fn(async () => ['pupil-1']), notifyUsers: jest.fn(), childrenToName: jest.fn().mockResolvedValue(new Map()) };
   const swaps = new SwapsService(
     prisma as never,
     new MasterLessonsService({} as never, {} as never, {} as never),
@@ -196,6 +196,8 @@ describe('SwapsService.apply', () => {
       calls.push('snapshot');
       return { id: 'version-1' };
     });
+    const children = new Map([['guardian-1', [{ id: 'pupil-1', name: 'Ada' }]]]);
+    notifications.childrenToName.mockResolvedValue(children);
 
     const result = await swaps.apply(
       {
@@ -227,6 +229,9 @@ describe('SwapsService.apply', () => {
     expect(realtime.notifyMasterTimetableChanged).toHaveBeenCalledTimes(1);
     expect(realtime.notifyMasterTimetableChanged).toHaveBeenCalledWith(SCHOOL, { lessonIds: swap.moves.map((move) => move.lessonId).sort() });
     expect(notifications.notifyUsers).toHaveBeenCalledTimes(2);
+    // Each lesson's notice names a guardian's children (N3).
+    expect(notifications.childrenToName).toHaveBeenCalledWith(tx, ['pupil-1']);
+    expect(notifications.notifyUsers.mock.calls.map(([, options]) => (options as { children?: unknown }).children)).toEqual([children, children]);
     expect(result.versionId).toBe('version-1');
     expect(result.propagatedLessons).toBe(2);
     // The undo is the same moves reversed.

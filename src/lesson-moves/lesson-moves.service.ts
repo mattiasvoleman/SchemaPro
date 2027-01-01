@@ -482,6 +482,7 @@ export class LessonMovesService {
         schoolId: origin.schoolId,
         userIds: guardianIds,
         type: 'LESSON_PUPIL_MOVED',
+        children: await this.notifications.childrenToName(tx, guardianIds, [studentId]),
         meta: { ...meta },
         email: moveEmail(from, to, timezone, undone),
       });
