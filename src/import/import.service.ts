@@ -23,7 +23,8 @@ import { holdPupils, holdTheSchoolsPeople, lockGroups } from '../common/lock-ord
 import { decidedTimplanConflict, rethrowPrismaError } from '../common/utils/prisma-errors';
 import { parseDateString } from '../common/utils/time';
 import { readYearBoundsForShare } from '../resources/academic-year-bounds';
-import { PLANNED_START } from '../users/placement';
+import { plannedStartFrom } from '../users/placement';
+import { todayInZone } from '../common/utils/time';
 import {
   CREATE_DEFAULT_SHAPE,
   LESSON_LENGTHS_TOO_MANY_KINDS,
@@ -438,8 +439,9 @@ async function writeHeldBlocks(
 
 /**
  * The first day of each pupil of a membership file whose start is planned, where the file's läsår is the active one: they
- * are put in none of its teaching groups before the day (E3b, student-groups.service). Only a pupil in no class can have a
- * start planned, and those rows are held before the plans are read, as a plan of one holds the pupil's.
+ * are put in none of its teaching groups before the day (E3b, student-groups.service; a day that has passed unmade counts
+ * as no start). Only a pupil in no class can have a start planned, and those rows are held before the plans are read, as a
+ * plan of one holds the pupil's.
  */
 async function startsAwaited(
   tx: PrismaClient,
@@ -451,7 +453,7 @@ async function startsAwaited(
   if (classless.length === 0) return new Map();
   await holdPupils(tx, classless);
   const waiting = await tx.pupilChange.findMany({
-    where: { schoolId, studentId: { in: classless }, ...PLANNED_START },
+    where: { schoolId, studentId: { in: classless }, ...plannedStartFrom(todayInZone('Europe/Stockholm')) },
     select: { studentId: true, date: true },
   });
   if (waiting.length === 0) return new Map();

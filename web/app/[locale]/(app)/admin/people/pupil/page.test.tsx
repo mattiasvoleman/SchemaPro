@@ -338,6 +338,25 @@ describe("a first day ahead", () => {
     expect(groups.queryByRole("combobox")).toBeNull();
   });
 
+  it("offers teaching groups again once the first day has passed unmade", async () => {
+    state.onboarding = pupilOf({ placement: null, start: { date: "2020-03-16", classId: "g-7a", className: "7A", overdue: true }, halves: [], groups: [], divisions: [] });
+    open();
+    await loaded();
+    const groups = within(region(GROUPS_REGION));
+    expect(groups.queryByText("Undervisningsgrupper väljs från startdagen.")).toBeNull();
+    expect(groups.getByText("Eleven går inte i någon undervisningsgrupp.")).toBeInTheDocument();
+    expect(groups.getByRole("combobox")).toBeInTheDocument();
+  });
+
+  it("offers no first day for a class of the next läsår", async () => {
+    state.onboarding = pupilOf({ placement: null });
+    open();
+    await loaded();
+    await userEvent.click(screen.getByRole("combobox", { name: /^Klass/ }));
+    await userEvent.click(await screen.findByRole("option", { name: /8A/ }));
+    expect(screen.queryByRole("radio", { name: "Ett datum" })).toBeNull();
+  });
+
   it("lists a group the register has put somebody in before their first day, with the way out of it", async () => {
     state.onboarding = pupilOf({ placement: null, start: { date: "2099-03-15", classId: "g-7a", className: "7A" }, halves: [], divisions: [] });
     open();
