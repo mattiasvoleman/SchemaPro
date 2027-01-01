@@ -45,10 +45,10 @@
   - paragraph
   - region "Parkering":
     - heading "Parkering" [level=2]
-    - paragraph: Dra en lektion hit för att lyfta ut den tillfälligt — till exempel för att byta plats på två. En parkerad lektion upptar ingen tid, publiceras inte och skickas inte till motorn. Dra tillbaka den till schemat, eller sätt tillbaka den där den stod. Utan att dra: tryck på den parkerade lektionen, byt dag eller tid, spara och välj Sätt tillbaka.
+    - paragraph: "Dra en lektion hit för att lyfta ut den tillfälligt — till exempel för att byta plats på två. En parkerad lektion upptar ingen tid, publiceras inte och skickas inte till motorn. Dra tillbaka den till schemat, eller sätt tillbaka den där den stod. Utan att dra: tryck på den parkerade lektionen, byt dag eller tid, spara och välj Sätt tillbaka."
     - list:
       - listitem:
-        - button "Bild · 8A · Bildsalen: byt tid eller dra till schemat": Bild · 8A · Bildsalenfrån Fredag 10:40–12:00
+        - 'button "Bild · 8A · Bildsalen: byt tid eller dra till schemat"': Bild · 8A · Bildsalenfrån Fredag 10:40–12:00
         - button "Sätt tillbaka"
   - 'link "Nästa steg: Luckor och håltimmar"':
     - /url: /sv/admin/gaps
