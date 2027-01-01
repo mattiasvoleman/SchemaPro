@@ -270,6 +270,7 @@ export function PupilDialog({
 }) {
   const t = useTranslations("bulk");
   const tCommon = useTranslations("common");
+  const tPeople = useTranslations("people");
   const { remove } = useBulkActions<StudentChanges, StudentRemovalConsequences>("/api/v1/users/students", STUDENT_BULK_KEYS);
   const name = `${person.firstName} ${person.lastName}`;
   const classes = homeClassOptions(groups, years, activeYearId, null);
@@ -308,9 +309,12 @@ export function PupilDialog({
   const returning = mode === "return";
   // What follows from the class chosen, under the field.
   const picked = chosen !== "" && chosen !== NONE;
+  // A class of next läsår is not in the class lists yet (homeClassOptions offers them, as the person's form does).
+  const followingYear = nextYearOf(years, activeYearId);
+  const chosenNextYear = groups.find((group) => group.id === chosen)?.academicYearId === followingYear?.id ? followingYear : undefined;
   const chosenSays = [
     classes.length === 0 ? t("pupil.returnNoClasses") : null,
-    picked ? t("pupil.returnListed", { name }) : null,
+    picked ? (chosenNextYear ? tPeople("nextYearClass", { year: chosenNextYear.name }) : t("pupil.returnListed", { name })) : null,
     chosen !== "" && person.studentGroupId !== null && chosen !== person.studentGroupId ? t("pupil.returnHalves") : null,
   ]
     .filter(Boolean)

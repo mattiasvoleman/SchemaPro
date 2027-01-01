@@ -897,8 +897,10 @@ export class UsersService {
         if (studentGroupId && role !== 'STUDENT') {
           throw new BadRequestException({ message: 'Bara en elev kan läggas i en klass eller grupp.', code: STUDENTS_ONLY_IN_GROUPS });
         }
-        if (dto.studentGroupId && dto.studentGroupId !== current.studentGroupId) {
-          await assertPlaceable(tx, current.schoolId, dto.studentGroupId, current);
+        // Börja igen places the pupil anew, also in the class they left (placement.ts).
+        const returning = dto.isActive === true && !current.isActive;
+        if (studentGroupId && (returning || studentGroupId !== current.studentGroupId)) {
+          await assertPlaceable(tx, current.schoolId, studentGroupId, current);
         }
 
         if (isStaff(current.role) && !isStaff(role)) {
@@ -1232,6 +1234,29 @@ export class UsersService {
               refused.push(...kept);
               held = new Set(kept.map((refusal) => refusal.id));
             }
+          }
+          // A pupil who comes back is asked about the class they keep as about one they are given (placement.ts).
+          const staying = moving.filter(
+            (row) =>
+              isActive === true &&
+              !row.isActive &&
+              row.studentGroupId !== null &&
+              (studentGroupId === undefined || studentGroupId === row.studentGroupId),
+          );
+          if (staying.length > 0) {
+            const theirs = await tx.studentGroup.findMany({
+              where: { id: { in: [...new Set(staying.map((row) => row.studentGroupId as string))] } },
+              select: { id: true, academicYearId: true },
+            });
+            const years = await readPlacementYears(tx, schoolId);
+            const yearOf = new Map(theirs.map((group) => [group.id, group.academicYearId]));
+            const closed = staying.flatMap((row) => {
+              const yearId = yearOf.get(row.studentGroupId as string);
+              const refusal = yearId === undefined ? null : yearRefusal(years, yearId);
+              return refusal ? [refusalOf(row.id, refusal)!] : [];
+            });
+            refused.push(...closed);
+            held = new Set([...held, ...closed.map((refusal) => refusal.id)]);
           }
           refused.push(
             ...(await writeAll(

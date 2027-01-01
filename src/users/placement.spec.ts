@@ -175,6 +175,44 @@ describe('the läsår rule at the doors of UsersService', () => {
     expect(tx.user.updateMany).toHaveBeenCalledWith(expect.objectContaining({ where: { id: { in: [P2] } } }));
   });
 
+  it('takes a pupil back into a class of this year or the next, also the one they left', async () => {
+    for (const left of [CLASS_NOW, CLASS_NEXT]) {
+      stored({ id: P1, studentGroupId: left, isActive: false });
+      await service.update(P1, { isActive: true }, admin);
+    }
+    expect(tx.user.update).toHaveBeenCalledTimes(2);
+  });
+
+  it.each([
+    ['sent nothing about the class', { isActive: true }],
+    ['named the class they left', { isActive: true, studentGroupId: CLASS_AFTER }],
+  ])('does not take a pupil back into a class of a closed year when the call %s: nothing written', async (_how, body) => {
+    stored({ id: P1, studentGroupId: CLASS_AFTER, isActive: false });
+    await expect(service.update(P1, body, admin)).rejects.toMatchObject({ status: 400, response: { code: STUDENT_CLASS_YEAR_NOT_OPEN } });
+    expect(tx.user.update).not.toHaveBeenCalled();
+  });
+
+  it('takes a pupil back with no class, whatever class they left', async () => {
+    stored({ id: P1, studentGroupId: CLASS_AFTER, isActive: false });
+    await service.update(P1, { isActive: true, studentGroupId: null }, admin);
+    expect(tx.user.update).toHaveBeenCalledTimes(1);
+  });
+
+  it('in a mass reactivation refuses the pupil whose class is of a closed year and takes the others', async () => {
+    stored({ id: P1, studentGroupId: CLASS_AFTER, isActive: false }, { id: P2, studentGroupId: null, isActive: false });
+    const result = await service.bulkUpdateStudents({ ids: [P1, P2], changes: { isActive: true }, dryRun: true }, admin);
+    expect(result.refused).toEqual([expect.objectContaining({ id: P1, code: STUDENT_CLASS_YEAR_NOT_OPEN })]);
+    expect(result.done).toEqual([P2]);
+    expect(tx.user.updateMany).toHaveBeenCalledWith(expect.objectContaining({ where: { id: { in: [P2] } } }));
+  });
+
+  it('refuses the mass reactivation also when the call names the closed class the pupil is in', async () => {
+    stored({ id: P1, studentGroupId: CLASS_AFTER, isActive: false });
+    const result = await service.bulkUpdateStudents({ ids: [P1], changes: { isActive: true, studentGroupId: CLASS_AFTER }, dryRun: true }, admin);
+    expect(result.refused).toEqual([expect.objectContaining({ id: P1, code: STUDENT_CLASS_YEAR_NOT_OPEN })]);
+    expect(tx.user.updateMany).not.toHaveBeenCalled();
+  });
+
   it('refuses a mass move into a closed year as a whole', async () => {
     stored({ id: P1, studentGroupId: null });
     await expect(
