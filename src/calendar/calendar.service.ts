@@ -404,6 +404,8 @@ export class CalendarService {
         startTime: true,
         endTime: true,
       },
+      // Of two rasts with the same start and end the first is published: the web board's order, so the name does not turn with the heap.
+      orderBy: [{ minGradeLevel: 'asc' }, { id: 'asc' }],
     });
 
     const gradeOfGroup = new Map<string, number | null>();

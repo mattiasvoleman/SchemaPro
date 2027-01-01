@@ -490,7 +490,7 @@ describe('CalendarService', () => {
     });
 
     it.each([
-      ['23505', 'P2002', 'a lesson whose teacher is also its co-teacher'],
+      ['23505', 'P2002', 'a row that a unique key already holds'],
       ['23503', 'P2003', 'a template that names a subject, a room or a teacher that is gone'],
     ])('answers a %s refusal of the set statements as the nested create did (%s): %s', async (sqlstate, prismaCode) => {
       // A model call's refusal is P2002/P2003, which the HTTP filter turns into 409/400; a raw statement's is P2010, which it turns into 500.
@@ -689,6 +689,8 @@ describe('CalendarService', () => {
         await publishOneDay();
 
         expect(rastsWritten(tx).map((rast) => rast.name)).toEqual(['Lågstadiet']);
+        // Equal rows: the first one read is published, so the read has an order.
+        expect(tx.rast.findMany).toHaveBeenCalledWith(expect.objectContaining({ orderBy: [{ minGradeLevel: 'asc' }, { id: 'asc' }] }));
       });
 
       it('clears the window before it writes, so a deleted rast disappears', async () => {
