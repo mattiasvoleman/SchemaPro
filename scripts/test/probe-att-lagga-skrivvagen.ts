@@ -54,7 +54,7 @@ async function main() {
   await owner.connect();
   const api = new PrismaService();
   await api.onModuleInit();
-  const masters = new MasterLessonsService(api, { notifyMasterTimetableChanged: () => undefined } as never, { recipientsForLessons: async () => [], notifyUsers: async () => undefined } as never);
+  const masters = new MasterLessonsService(api, { notifyMasterTimetableChanged: () => undefined } as never, { childrenToName: async () => new Map(), recipientsForLessons: async () => [], notifyUsers: async () => undefined } as never);
   const tray = new BoardTrayService(api, masters);
   await owner.query(`DELETE FROM "Schools" WHERE slug = $1`, [SLUG]);
   let failures = 0;

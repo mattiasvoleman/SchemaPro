@@ -1763,7 +1763,8 @@
     ledighetsansökan tas emot om eleven. En ledighetsansökan som väntar när
     eleven avslutas kan avslås men inte beviljas.
     <span class="ui">Börja igen</span> på en avslutad elevs rad frågar efter
-    klass; kalenderprenumerationer får göras om. Är eleven inläst ur ett
+    klass, bland det här läsårets och nästa läsårs klasser;
+    kalenderprenumerationer får göras om. Är eleven inläst ur ett
     elevregister (7.2) och registret anger att eleven har slutat, avslutar nästa
     synk eleven igen: rätta registret först.
   </p>
@@ -2055,11 +2056,18 @@
     raster, lov, lunch, rastvakt, klasser, undervisningsgrupper, personer,
     lokal timplan, timplansposter, tjänstefördelning och inställningar som är
     av) har ett kort som säger vad som kom in och vad som saknas, och varje
-    lucka länkar till sidan som äger den. Sidan
-    läser det aktiva läsåret, och alla administratörer kan öppna den, också
-    läsaren. Den visar aldrig en person: inga namn, ingen tjänstgöringsgrad
-    och inga signaturer, bara antal och namnen på klasser, ämnen och
-    årskurser.
+    lucka länkar till sidan som äger den. Alla administratörer kan öppna den,
+    också läsaren. Den visar aldrig en person: inga namn, ingen
+    tjänstgöringsgrad och inga signaturer, bara antal och namnen på klasser,
+    ämnen och årskurser.
+  </p>
+  <p>
+    Sidan läser det aktiva läsåret. Finns läsåret efter kan du välja det
+    överst på sidan. Då står klasserna som läsårsskiftet ger dem, med
+    nybörjarna som redan är placerade och eleverna som flyttas upp, vilka
+    klasser som är nya eller tomma och vad som saknas för det året. Det
+    aktiva årets sida säger hur många som redan är placerade i det följande
+    och räknar inte in dem.
   </p>
   <p>
     Varje lucka har en nivå, och nivån står i ord på raden och inte bara i
@@ -2107,11 +2115,13 @@
       <tr data-gap="NO_SUPERVISION" data-level="INFO"><td class="k">Ingen rastvakt är lagd i läsåret</td><td>För andra steg</td><td>Rastvaktsschemat är områdena skolan vaktar och vem som vaktar när. Det påverkar inte Generera: en lärares pass syns i hens schema.</td></tr>
       <tr data-gap="NO_CLASSES" data-level="SOFT"><td class="k">Inga klasser</td><td>Ger ett sämre schema</td><td>Läsåret har inga klasser. Generera kräver ingen klass, eftersom en timplanspost hör till en klass eller en undervisningsgrupp, men utan klasser har ingen elev ett hem och ingen klass binds av ramtider och raster.</td></tr>
       <tr data-gap="CLASSES_WITHOUT_GRADE" data-level="SOFT"><td class="k">Klass utan årskurs</td><td>Ger ett sämre schema</td><td>En klass utan årskurs binds inte av ramtider och raster (5.2).</td></tr>
+      <tr data-gap="EMPTY_CLASSES" data-level="INFO"><td class="k">Klass utan elever efter läsårsskiftet</td><td>För andra steg</td><td>Visas bara för det förberedda läsåret: en klass som varken har en placerad nybörjare eller får någon som flyttas upp.</td></tr>
       <tr data-gap="CLASSES_WITHOUT_POSTS" data-level="SOFT"><td class="k">Klass som ingen post når</td><td>Ger ett sämre schema</td><td>Klassen har ingen post, ingen halva av den har en, och ingen av dess elever går i en undervisningsgrupp som har en. Ett högstadium som lägger nästan alla ämnen i grupper har klasser utan egna poster, och de räknas inte hit. Visas inte alls om skolan inte har någon post, eftersom <em>Läsåret har inga timplansposter</em> då säger det en gång.</td></tr>
       <tr data-gap="TEACHING_GROUPS_WITHOUT_MEMBERS" data-level="SOFT"><td class="k">Undervisningsgrupp utan årskurs</td><td>Ger ett sämre schema</td><td>En grupp som har poster i läsåret men ingen årskurs att binda till: ingen av dess elever går i en klass med årskurs, och gruppen har ingen egen. Motorn läser ingen årskurs som obegränsad, så ramtider och raster binder inte gruppens lektioner (5.2). En halva som just delats har sin klass årskurs, och en grupp utan poster läggs inte alls, så ingen av dem räknas hit.</td></tr>
       <tr data-gap="NO_TEACHERS" data-level="HARD"><td class="k">Inga lärare</td><td>Stoppar Generera</td><td>Aktiva lärare, och administratörer som undervisar (2.6), räknas. Generera-sidan kräver minst en.</td></tr>
       <tr data-gap="NO_STUDENTS" data-level="SOFT"><td class="k">Inga elever</td><td>Ger ett sämre schema</td><td>Generera går att köra, men salarnas kapacitet och matsalens platser prövas mot klassernas storlek, och en klass utan elever har ingen.</td></tr>
       <tr data-gap="STUDENTS_WITHOUT_CLASS" data-level="INFO"><td class="k">Elever utan klass</td><td>För andra steg</td><td>Aktiva elever som inte tillhör någon klass. Importen kan inte ge dem en klass i efterhand (3.6).</td></tr>
+      <tr data-gap="PUPILS_WITHOUT_PLACE" data-level="INFO"><td class="k">Elever utan klass efter läsårsskiftet</td><td>För andra steg</td><td>Visas bara för det förberedda läsåret: elever vars klass inte fortsätter i det. Vilka de är står i förhandsvisningen av aktiveringen på <span class="path">Grunddata › Läsår</span>.</td></tr>
       <tr data-gap="TIMPLAN_MISSING" data-level="INFO"><td class="k">Lokal timplan saknas för en årskurs</td><td>För andra steg</td><td>Årskurser med en klass som läsåret inte kopplat till någon lokal timplan (4.1). Det stoppar inte Generera: en brist är <em>under mål</em> och aldrig ett nej.</td></tr>
       <tr data-gap="TIMPLAN_NOT_DECIDED" data-level="INFO"><td class="k">Timplanen är inte beslutad</td><td>För andra steg</td><td>Årskurser med en klass vars lokala timplan är ett utkast. Beslutet fattas av rektor eller en fullständig administratör.</td></tr>
       <tr data-gap="NO_REQUIREMENTS" data-level="HARD"><td class="k">Läsåret har inga timplansposter</td><td>Stoppar Generera</td><td>Utan poster finns inget att lägga, och motorn vägrar en tom vecka.</td></tr>
@@ -10286,6 +10296,11 @@
     och det står vid fältet. Byter du läsår börjar fältet om på det årets vecka.
   </p>
   <p>
+    En parkerad lektion ligger inte på schemat, och sidan räknar den inte:
+    varken i håltimmarna, i generatorns siffra, under <em>Ledig tid</em>, under
+    <em>Vem är ledig då?</em> eller i planeringstiden.
+  </p>
+  <p>
     <em>Ledig tid</em> och <em>Vem är ledig då?</em> räknar hela läsåret: en tid
     som de visar som ledig är ledig varje vecka den är märkt för, och det är vad
     man vill veta när något ska ligga på samma tid hela året. Kryssa i
@@ -11156,20 +11171,30 @@
     Håltimmarna räknas som på sidan
     <span class="path">Schemaläggning › Luckor och håltimmar</span>: en lucka
     på minst 15 minuter, med lunchen avräknad. En lektion varannan vecka
-    räknas till hälften, och en parkerad lektion räknas inte. Här finns inget
-    veckoval: lektioner ur alla delar av läsåret räknas på en gång.
+    räknas till hälften, och en parkerad lektion räknas inte. Har lektioner
+    datum i läsåret, till exempel för att det är delat i perioder, står ett
+    datumfält ovanför tabellen, <span class="ui">En dag i veckan som
+    håltimmarna räknas för</span>, och bara de lektioner vars datum gäller den
+    veckan räknas, och en veckodag utanför läsåret räknas inte. Har veckan
+    lektioner på udda eller jämna veckor är minuterna ett snitt av udda och
+    jämna veckor i den delen av läsåret, medan antalet och värst räknar båda
+    veckorna. Resten av tabellen gäller hela schemat. Fältet börjar på i dag, eller på
+    läsårets första hela vecka när i dag ligger utanför läsåret eller i en
+    vecka utan någon skoldag i det. Ligger dagen du skriver utanför läsåret
+    räknas inga håltimmar.
   </p>
   <p>
     Under <span class="ui">Granska ett förslag</span> väljer du ett förslag i
     taget. <span class="ui">Blir sämre för</span> namnger de lärare vars
-    håltimmar ökar mest. <span class="ui">Flyttade lektioner</span> visar
+    håltimmar ökar mest, i datumfältets vecka när fältet finns. <span class="ui">Flyttade lektioner</span> visar
     klass, ämne, från och till, och sal. En lektion som bara byter sal står
     som <em>Samma tid, ny sal</em>. Under <span class="ui">Veckan i</span>
     och förslagets namn ser du en vecka av förslaget som den skulle se ut,
     för en klass, en undervisningsgrupp, en lärare eller en sal. Veckan för en
     klass har också lektionerna i de undervisningsgrupper som klassens elever
     går i, som när du filtrerar schemat på klassen. Det är den här veckan som
-    visas, och före läsåret dess första vecka. Dagar före läsårets första dag
+    visas, och före läsåret dess första vecka. Finns datumfältet visas i
+    stället veckan för den dag som står där. Dagar före läsårets första dag
     är tomma, och börjar läsåret mitt i veckan kan du också välja veckan
     efter. Har förslaget lektioner varannan vecka väljer du udda eller jämn
     vecka.
@@ -14372,7 +14397,9 @@
       du själv har slagit på automatisk tillämpning, och den gör bara det som
       är säkert (se nedan). Ingenting raderas någonsin: den som har försvunnit
       ur registret avaktiveras, och klassbyten och borttagna vårdnadshavare
-      sparas i historiken.
+      sparas i historiken. Undantaget är en nybörjare som är placerad i en
+      klass i nästa läsår, och hens vårdnadshavare: att registret inte har dem i
+      dag räcker inte. Raden är då inte förvald, och du väljer själv.
     </p>
   </div>
 
@@ -14576,7 +14603,8 @@
     vårdnadshavare. Allt annat väntar på dig: nya personer, kopplingar, ändrad
     e-post, återaktivering, avaktivering av personal, det du själv har ändrat
     sedan förra synken och allt som rör en person med skyddad identitet.
-    Skulle natten avaktivera fler än fem personer, eller fler än två procent
+    Saknar registret en placerad nybörjare eller hens vårdnadshavare
+    avaktiverar natten dem inte. Skulle natten avaktivera fler än fem personer, eller fler än två procent
     av de kopplade om det är fler, gör den ingenting alls. Tillämpar natten
     ingenting står orsaken i <span class="ui">Synkhistorik</span>: för många
     avaktiveringar, att skolan ändrades under natten, eller att allt som
@@ -15883,8 +15911,8 @@
     som för vilket läsår som helst.
   </p>
   <p>
-    Före aktiveringen har nästa läsårs klasser inga elever — eleverna går
-    kvar i årets klasser. Schemat räknas därför på <em>förberäknade
+    Före aktiveringen går årets elever kvar i årets klasser, och nästa läsårs
+    klasser har bara de nybörjare som redan är placerade. Schemat räknas därför på <em>förberäknade
     klasslistor</em>: de klasser som aktiveringen kommer att ge eleverna,
     räknade på samma sätt som aktiveringen själv räknar. Årets 7A:s elever
     räknas i 8A. Niorna som går ut, och elever vars klass inte rullades
@@ -15933,6 +15961,34 @@
       en vikarie sätts. Aktivera föregående läsår först.
     </p>
   </div>
+
+  <h4 id="intaget">Nybörjarna till nästa läsår</h4>
+  <p>
+    Nästa läsårs nybörjare kan läggas in i sina klasser innan läsåret är
+    aktivt. Välj en klass i det följande läsåret i personformuläret, markera
+    flera under <span class="path">Grunddata › Personer</span> och välj
+    <span class="ui">Redigera</span>, eller välj läsåret när du importerar en
+    elevfil (3.6). En elev kan bara läggas i en klass i det aktiva läsåret
+    eller i det som följer närmast, och en elev som går i en klass i år
+    flyttas av aktiveringen och inte för hand. Granskningen av en fil visar
+    klass och läsår per rad och frågar om namn åt båda håll: en fil till nästa
+    läsår om namn som redan finns i årets klasser, och en fil till det aktiva
+    läsåret om namn som redan är placerade i nästa läsårs klasser. Det är en
+    fråga och stoppar aldrig filen.
+  </p>
+  <p>
+    Före skolstarten räknas nybörjarna inte i uppropet vid ett larm, inte i
+    antalet som en ändring i Direkt når, inte i elevantalet på
+    <span class="path">Översikt</span> och inte i det aktiva årets siffror i
+    <span class="ui">Vad kom in</span>, och elevfilen i exporten anger ingen
+    klass för dem. Listor för hela skolan skriver läsåret efter klassen,
+    <em>7A (2027/28)</em>. Elevens och vårdnadshavarens schema säger vilken klass
+    eleven börjar i och när. Schemat visas när skolan har öppnat det nya
+    läsåret och publicerat schemat. Den som redan har konto ser klassen direkt,
+    andra när de bjuds in. Elevregistret (7.2) och en push flyttar inte en elev som
+    är placerad i nästa läsår före aktiveringen; synken visar raden som
+    <em>placerad i en klass i nästa läsår</em>.
+  </p>
 
   <h3 id="s83"><span class="num">8.3</span>Aktivera det nya läsåret</h3>
   <p>
@@ -16212,7 +16268,7 @@
       <tr>
         <td class="k">Ett läsår går inte att ta bort</td>
         <td>Elever, också inaktiva, har sina klasser i det — eller läsåret är avslutat, och dess närvaro skulle följa med.</td>
-        <td>Det skyddar eleverna från att bli utan klass. Före aktiveringen går det nya läsåret att ta bort.</td>
+        <td>Det skyddar eleverna från att bli utan klass. Ett läsår går att ta bort så länge ingen elev har sin klass i det: nybörjare som är placerade i det sätts först till <em>Ingen klass</em> under <span class="path">Grunddata › Personer</span>.</td>
       </tr>
       <tr>
         <td class="k">Ett externt system får inte kontakt</td>

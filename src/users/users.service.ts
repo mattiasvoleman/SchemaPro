@@ -47,6 +47,7 @@ import {
 import { STUDENT_KEYS, countByKind, grownSince, type StudentKeyKind } from '../common/removal-inventory';
 import { holdTheSchoolsPeople, lockGroups } from '../common/lock-order';
 import type { BulkUpdateStudentsDto, CreateUserDto, UpdateUserDto } from './dto/user.dto';
+import { moveRefusal, readPlacementYears, startedBy, yearRefusal } from './placement';
 import { insertInPieces } from '../common/insert-pieces';
 import { followReleasedPasses, forgetPersonInPasses, passesHeldByVikaries } from '../publication/held-passes';
 import { INVITATIONS_NOT_CONFIGURED, INVITATION_EMAIL_FAILED, PERSON_HAS_STAFF_ROWS, PERSON_RECORDED_TIMPLAN_DECISION, REQUEST_NOT_VALID, STUDENT_GROUP_NOT_FOUND } from '../common/problems';
@@ -364,8 +365,9 @@ export class UsersService {
     requireSchoolId(user);
     // One statement, as it was: the groups split by the mark, and added up again by role. The mark is true only on an
     // administrator (CHECK), so the groups that carry it are the teaching administrators.
+    // Next year's intake is not among the school's pupils until its first day (placement.ts).
     const groups = await this.prisma.queryWithRls(user, (db) =>
-      db.user.groupBy({ by: ['role', 'teaches'], _count: { _all: true } }),
+      db.user.groupBy({ by: ['role', 'teaches'], where: startedBy(new Date()), _count: { _all: true } }),
     );
     const byRole: Record<UserRole, number> = { STUDENT: 0, TEACHER: 0, SCHOOL_ADMIN: 0, GUARDIAN: 0 };
     let teachingAdministrators = 0;
@@ -421,7 +423,7 @@ export class UsersService {
     let created: User;
     try {
       created = await this.prisma.withRls(user, async (tx) => {
-        if (dto.role === 'STUDENT' && dto.studentGroupId) await assertHomeIsAClass(tx, dto.studentGroupId);
+        if (dto.role === 'STUDENT' && dto.studentGroupId) await assertPlaceable(tx, schoolId, dto.studentGroupId, null);
         if (email !== null) await assertAddressIsFree(tx, schoolId, email);
         return tx.user.create({
           data: {
@@ -491,11 +493,13 @@ export class UsersService {
       // And an apply holds the people lock alone and writes the addresses in its own order, against the order of the addresses here.
       if (people.length > 0) await holdTheSchoolsPeople(tx, schoolId);
       await lockGroups(tx, groupIds, 'KEY SHARE');
-      const notClasses = new Set(
-        groupIds.length === 0
-          ? []
-          : (await tx.studentGroup.findMany({ where: { id: { in: groupIds } }, select: { id: true, kind: true } })).filter((group) => group.kind !== 'CLASS').map((group) => group.id),
-      );
+      const homes = groupIds.length === 0 ? [] : await tx.studentGroup.findMany({ where: { id: { in: groupIds } }, select: { id: true, kind: true, academicYearId: true } });
+      const notClasses = new Set(homes.filter((group) => group.kind !== 'CLASS').map((group) => group.id));
+      const years = homes.length === 0 ? null : await readPlacementYears(tx, schoolId);
+      const closed = new Map(homes.flatMap((group) => {
+        const refusal = years && yearRefusal(years, group.academicYearId);
+        return refusal ? [[group.id, refusal] as const] : [];
+      }));
       for (const [index, person] of people.entries()) {
         if (person.studentGroupId && person.role !== 'STUDENT') {
           // This sentence goes out in the school's report of an import (rowRefusalText), so it is in Swedish, as the other refusals of this loop are (g676-677 L-3).
@@ -506,7 +510,10 @@ export class UsersService {
           refused.set(index, addressRequired(person.role));
           continue;
         }
-        if (person.role === 'STUDENT' && person.studentGroupId && notClasses.has(person.studentGroupId)) refused.set(index, homeIsNotAClass());
+        if (person.role === 'STUDENT' && person.studentGroupId) {
+          if (notClasses.has(person.studentGroupId)) refused.set(index, homeIsNotAClass());
+          else if (closed.has(person.studentGroupId)) refused.set(index, closed.get(person.studentGroupId));
+        }
       }
       // An address another person of the school has, in either case, is held (g481-L-4, as `create` asks it): the key of Users compares bytes, so `ANNA@skola.se` is no conflict to the
       // INSERT below, and a person of another role (or of the same file) with `anna@skola.se` would be given a second row for one address. One statement for the whole call, asked of the
@@ -890,8 +897,10 @@ export class UsersService {
         if (studentGroupId && role !== 'STUDENT') {
           throw new BadRequestException({ message: 'Bara en elev kan läggas i en klass eller grupp.', code: STUDENTS_ONLY_IN_GROUPS });
         }
-        if (dto.studentGroupId && dto.studentGroupId !== current.studentGroupId) {
-          await assertHomeIsAClass(tx, dto.studentGroupId);
+        // Börja igen places the pupil anew, also in the class they left (placement.ts).
+        const returning = dto.isActive === true && !current.isActive;
+        if (studentGroupId && (returning || studentGroupId !== current.studentGroupId)) {
+          await assertPlaceable(tx, current.schoolId, studentGroupId, current);
         }
 
         if (isStaff(current.role) && !isStaff(role)) {
@@ -1199,18 +1208,60 @@ export class UsersService {
               (studentGroupId !== undefined && row.studentGroupId !== studentGroupId) ||
               (isActive !== undefined && row.isActive !== isActive),
           );
+          // The pupils the call would move into a class of the next läsår while they are in one this year (placement.ts).
+          let held: ReadonlySet<string> = new Set();
           if (studentGroupId && moving.some((row) => row.studentGroupId !== studentGroupId)) {
             // A class the school does not have is the call's 400, as the
             // single route's (the class history's key answers it there), not
             // a refusal of every pupil in turn.
-            const home = await tx.studentGroup.findUnique({ where: { id: studentGroupId }, select: { kind: true } });
+            const home = await tx.studentGroup.findUnique({ where: { id: studentGroupId }, select: { kind: true, academicYearId: true } });
             if (!home) throw new BadRequestException({ message: 'studentGroupId: klassen finns inte i skolan.', code: STUDENT_GROUP_NOT_FOUND });
             if (home.kind !== 'CLASS') throw homeIsNotAClass();
+            const years = await readPlacementYears(tx, schoolId);
+            const closed = yearRefusal(years, home.academicYearId);
+            if (closed) throw closed;
+            const arriving = moving.filter((row) => row.studentGroupId !== studentGroupId && row.studentGroupId !== null);
+            if (home.academicYearId !== years.activeId && arriving.length > 0) {
+              const theirs = await tx.studentGroup.findMany({
+                where: { id: { in: [...new Set(arriving.map((row) => row.studentGroupId as string))] } },
+                select: { id: true, academicYearId: true },
+              });
+              const yearOf = new Map(theirs.map((group) => [group.id, group.academicYearId]));
+              const kept = arriving.flatMap((row) => {
+                const refusal = moveRefusal(years, home.academicYearId, { yearId: yearOf.get(row.studentGroupId as string) ?? null, isActive: row.isActive });
+                return refusal ? [refusalOf(row.id, refusal)!] : [];
+              });
+              refused.push(...kept);
+              held = new Set(kept.map((refusal) => refusal.id));
+            }
+          }
+          // A pupil who comes back is asked about the class they keep as about one they are given (placement.ts).
+          const staying = moving.filter(
+            (row) =>
+              isActive === true &&
+              !row.isActive &&
+              row.studentGroupId !== null &&
+              (studentGroupId === undefined || studentGroupId === row.studentGroupId),
+          );
+          if (staying.length > 0) {
+            const theirs = await tx.studentGroup.findMany({
+              where: { id: { in: [...new Set(staying.map((row) => row.studentGroupId as string))] } },
+              select: { id: true, academicYearId: true },
+            });
+            const years = await readPlacementYears(tx, schoolId);
+            const yearOf = new Map(theirs.map((group) => [group.id, group.academicYearId]));
+            const closed = staying.flatMap((row) => {
+              const yearId = yearOf.get(row.studentGroupId as string);
+              const refusal = yearId === undefined ? null : yearRefusal(years, yearId);
+              return refusal ? [refusalOf(row.id, refusal)!] : [];
+            });
+            refused.push(...closed);
+            held = new Set([...held, ...closed.map((refusal) => refusal.id)]);
           }
           refused.push(
             ...(await writeAll(
               tx,
-              moving.map((row) => row.id),
+              moving.map((row) => row.id).filter((id) => !held.has(id)),
               (rows) => tx.user.updateMany({ where: { id: { in: rows } }, data }),
               (id) => tx.user.update({ where: { id }, data }),
             )),
@@ -1988,12 +2039,29 @@ export const STUDENT_HOME_GROUP_NOT_A_CLASS = 'STUDENT_HOME_GROUP_NOT_A_CLASS';
  * rule of Ersättande grupper keeps a pupil on a teaching group's lessons by
  * membership, and the database's helper, the roster, the family's week and
  * the timplan would otherwise disagree about a pupil whose "home" is a
- * teaching group (20261211090000). Asked only when the home group is set or
- * changed, so a row written before this check stays editable.
+ * teaching group (20261211090000). And a class of a läsår that takes this
+ * pupil (placement.ts). Asked only when the home group is set or changed, so a
+ * row written before these checks stays editable.
+ *
+ * `current` is the person's row before the write, or null for a person who is
+ * made by it. Their class's läsår is read only when the answer turns on it.
  */
-async function assertHomeIsAClass(tx: PrismaClient, groupId: string): Promise<void> {
-  const group = await tx.studentGroup.findUnique({ where: { id: groupId }, select: { kind: true } });
-  if (group && group.kind !== 'CLASS') throw homeIsNotAClass();
+async function assertPlaceable(
+  tx: PrismaClient,
+  schoolId: string,
+  groupId: string,
+  current: { studentGroupId: string | null; isActive: boolean } | null,
+): Promise<void> {
+  const group = await tx.studentGroup.findUnique({ where: { id: groupId }, select: { kind: true, academicYearId: true } });
+  if (!group) return; // the write's foreign key answers a class the school does not have
+  if (group.kind !== 'CLASS') throw homeIsNotAClass();
+  const years = await readPlacementYears(tx, schoolId);
+  const closed = yearRefusal(years, group.academicYearId);
+  if (closed) throw closed;
+  if (group.academicYearId === years.activeId || !current?.studentGroupId) return;
+  const home = await tx.studentGroup.findUnique({ where: { id: current.studentGroupId }, select: { academicYearId: true } });
+  const held = moveRefusal(years, group.academicYearId, { yearId: home?.academicYearId ?? null, isActive: current.isActive });
+  if (held) throw held;
 }
 
 function homeIsNotAClass(): BadRequestException {

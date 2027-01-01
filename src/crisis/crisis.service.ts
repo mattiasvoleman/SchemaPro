@@ -36,6 +36,7 @@ import {
   type PupilView,
 } from './crisis-views';
 import type { AlarmListQueryDto, EndAlarmDto, MarkDto, StartAlarmDto, UpdateCrisisSettingsDto } from './dto/crisis.dto';
+import { CLASS_WITH_YEAR, classLabel, startedBy } from '../users/placement';
 
 export const CRISIS_ALARM_OPEN = 'CRISIS_ALARM_OPEN';
 export const CRISIS_ALARM_NOT_FOUND = 'CRISIS_ALARM_NOT_FOUND';
@@ -365,9 +366,9 @@ export class CrisisService {
     }));
     const calls = callsAt(at, dayLessons, new Set(absences.map((row) => row.userId)));
     const byId = new Map(lessons.map((lesson) => [lesson.id, lesson]));
-    // Every active pupil of the school is on the roll call: the ones no lesson has are one more group, with no
-    // teacher, that the administration answers for.
-    const everyone = await tx.user.findMany({ where: { schoolId, role: 'STUDENT', isActive: true }, select: { id: true } });
+    // Every active pupil who has started is on the roll call: the ones no lesson has are one more group, with no
+    // teacher, that the administration answers for. Next year's intake is placed in its classes before the start.
+    const everyone = await tx.user.findMany({ where: { schoolId, role: 'STUDENT', isActive: true, ...startedBy(day) }, select: { id: true } });
     const unlisted = withoutList(
       everyone.map((row) => row.id),
       calls,
@@ -819,12 +820,12 @@ export class CrisisService {
             ],
           })),
         },
-        select: { id: true, firstName: true, lastName: true, studentGroup: { select: { name: true } } },
+        select: { id: true, firstName: true, lastName: true, studentGroup: { select: CLASS_WITH_YEAR } },
         orderBy: [{ lastName: 'asc' }, { firstName: 'asc' }, { id: 'asc' }],
         take: 25,
       });
       await recordRead(tx, 'PEOPLE', rows.map((row) => row.id), user.channel);
-      return rows.map((row) => ({ studentId: row.id, firstName: row.firstName, lastName: row.lastName, className: row.studentGroup?.name ?? null }));
+      return rows.map((row) => ({ studentId: row.id, firstName: row.firstName, lastName: row.lastName, className: classLabel(row.studentGroup, new Date()) }));
     });
   }
 

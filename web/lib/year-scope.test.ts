@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { groupLabel, groupsOfYear, homeClassOptions } from "@/lib/year-scope";
+import { groupLabel, groupsOfYear, homeClassOptions, laterYearIds, nextYearOf } from "@/lib/year-scope";
 import type { StudentGroup } from "@/lib/types";
 
 const years = [
@@ -48,6 +48,42 @@ describe("homeClassOptions", () => {
 
   it("does not invent an option for a class it cannot see", () => {
     expect(homeClassOptions(groups, years, "y26", "gone")).toHaveLength(2);
+  });
+
+  const dated = [
+    { ...years[0]!, startDate: "2026-08-17", predecessorId: null },
+    { ...years[1]!, startDate: "2027-08-16", predecessorId: "y26" },
+  ];
+
+  it("offers the following year's classes, named with it, to a pupil with no class this year", () => {
+    expect(homeClassOptions(groups, dated, "y26", null).map((option) => option.label)).toEqual(["7A", "8A", "8A (2027/28)", "9A (2027/28)"]);
+    // Placed there already: the other classes of that year, and this year's.
+    expect(homeClassOptions(groups, dated, "y26", "g27-9a").map((option) => option.label)).toEqual(["7A", "8A", "8A (2027/28)", "9A (2027/28)"]);
+  });
+
+  it("offers a pupil in a class this year no class of the following one: the year change moves them", () => {
+    expect(homeClassOptions(groups, dated, "y26", "g26-8a").map((option) => option.label)).toEqual(["7A", "8A"]);
+  });
+});
+
+describe("the following year", () => {
+  const dated = [
+    { id: "y25", name: "2025/26", startDate: "2025-08-18", predecessorId: null },
+    { id: "y26", name: "2026/27", startDate: "2026-08-17", predecessorId: "y25" },
+    { id: "y28", name: "2028/29", startDate: "2028-08-14", predecessorId: null },
+    { id: "y27", name: "2027/28", startDate: "2027-08-16", predecessorId: null },
+  ];
+
+  it("is the successor, or the first that starts after the active one", () => {
+    expect(nextYearOf(dated, "y26")?.id).toBe("y27");
+    expect(nextYearOf([...dated, { id: "succ", name: "x", startDate: "2029-08-14", predecessorId: "y26" }], "y26")?.id).toBe("succ");
+    expect(nextYearOf(dated, null)).toBeUndefined();
+    expect(nextYearOf(dated, "y28")).toBeUndefined();
+  });
+
+  it("is one of the later years, which the past ones are not", () => {
+    expect([...laterYearIds(dated, "y26")].sort()).toEqual(["y27", "y28"]);
+    expect([...laterYearIds(dated, null)]).toEqual([]);
   });
 });
 

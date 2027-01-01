@@ -58,7 +58,7 @@ type Check = (label: string, body: () => Promise<void>) => Promise<void>;
 export async function versionerChecks(owner: Client, api: PrismaService, check: Check): Promise<void> {
   const names = new ScheduleVersionNamesService(api);
   // A restore in Direkt that moves or takes published lessons tells their families (restore-calendar.ts, tellFamilies); this probe tells nobody.
-  const quiet = { recipientsPerLesson: async (_tx: unknown, scopes: unknown[]) => scopes.map(() => []), notifyUsers: async () => 0 };
+  const quiet = { childrenToName: async () => new Map(), recipientsPerLesson: async (_tx: unknown, scopes: unknown[]) => scopes.map(() => []), notifyUsers: async () => 0 };
   const versions = new ScheduleVersionsService(api, quiet as never);
   const realtime = { notifyMasterTimetableChanged: () => undefined };
   const checks = new ScheduleVersionCheckService(api, new MasterLessonsService(api, realtime as never, quiet as never));

@@ -16,6 +16,7 @@ import {
   timplanToCsv,
   type GuardianExportRow,
 } from './csv-files';
+import { readPlacementYears } from '../users/placement';
 
 /**
  * The school's importable lists: the files its pages export as CSV, in the
@@ -51,6 +52,8 @@ export interface ListedPerson {
 
 export interface SchoolLists {
   activeYearId: string | null;
+  /** The läsår after the active one: a pupil's class there is not written into students.csv, which is read back into the active year. */
+  laterYearIds: ReadonlySet<string>;
   subjects: Array<{
     id: string;
     name: string;
@@ -116,6 +119,7 @@ export interface SchoolLists {
 export async function readLists(tx: PrismaClient, schoolId: string): Promise<SchoolLists> {
   const active = await tx.academicYear.findFirst({ where: { schoolId, isActive: true }, select: { id: true } });
   const activeYearId = active?.id ?? null;
+  const laterYearIds = activeYearId ? (await readPlacementYears(tx, schoolId)).laterIds : new Set<string>();
   const [subjects, roomTypes, rooms, groups, people, memberships, employments, qualifications, duties, requirements, plans] =
     await Promise.all([
       tx.subject.findMany({ where: { schoolId }, orderBy: { name: 'asc' } }),
@@ -152,6 +156,7 @@ export async function readLists(tx: PrismaClient, schoolId: string): Promise<Sch
 
   return {
     activeYearId,
+    laterYearIds,
     subjects: subjects.map((s) => ({
       id: s.id,
       name: s.name,
@@ -271,7 +276,7 @@ export function listFiles(
   const kept = lists.people.filter((person) => !marked.has(person.id));
   const yearGroups = lists.groups.filter((group) => group.academicYearId === lists.activeYearId);
   const typeNames = new Map(lists.roomTypes.map((type) => [type.id, type.name]));
-  const classNames = new Map(lists.groups.map((group) => [group.id, group.name]));
+  const classNames = new Map(lists.groups.filter((group) => !lists.laterYearIds.has(group.academicYearId)).map((group) => [group.id, group.name]));
   const hasYear = lists.activeYearId !== null;
   const out: Array<{ file: string; content: string }> = [];
   const add = (file: string, content: string) => out.push({ file, content });

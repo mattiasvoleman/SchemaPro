@@ -51,6 +51,8 @@ export interface FamilyRast extends FamilyMeal {
 
 export interface FamilySchedule {
   readonly student: { readonly id: string; readonly firstName: string };
+  /** The class a pupil is placed in before they start in it (next year's intake), and its first day. Absent from an older gateway. */
+  readonly upcomingClass?: { readonly name: string; readonly from: string } | null;
   readonly week: { readonly from: string; readonly to: string; readonly isoWeek: string };
   readonly today: string;
   readonly bounds: { readonly earliest: string; readonly latest: string | null };

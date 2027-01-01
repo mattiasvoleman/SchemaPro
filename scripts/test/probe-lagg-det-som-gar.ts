@@ -213,6 +213,7 @@ async function main(): Promise<void> {
   // The people of every class are the same one person here, so that a notice written lesson by lesson and one written once for all can be told apart by their number.
   const family = randomUUID();
   const notifications = {
+    childrenToName: async () => new Map(),
     recipientsForLessons: async () => [family],
     recipientsPerLesson: async (_tx: unknown, scopes: readonly unknown[]) => scopes.map(() => [family]),
     notifyUsers: async (_tx: unknown, input: { type: string }) => (sent.push(input.type), 1),

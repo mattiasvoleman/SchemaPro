@@ -153,6 +153,7 @@ async function givenSchool(owner: Owner, suffix: string): Promise<School> {
 function servicesOf(api: PrismaService, spy: Spy) {
   const realtime = { notifyMasterTimetableChanged: () => undefined } as unknown as RealtimeService;
   const notifications = {
+    childrenToName: async () => new Map(),
     recipientsForLessons: async () => [randomUUID()],
     recipientsPerLesson: async (_tx: unknown, scopes: readonly unknown[]) => scopes.map(() => [randomUUID()]),
     notifyUsers: async (_tx: unknown, input: { type: string; userIds: string[] }) => {
