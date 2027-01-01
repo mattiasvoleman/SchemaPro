@@ -623,7 +623,7 @@ export function CsvImportDialog({
                   {offersFollowing && targetYear !== null && activeYear !== null && preview.rows.length > 0 && preview.errors.length === 0 ? (
                     <Suspense fallback={null}>
                       <StudentPlacementReview
-                        rows={preview.rows as Parameters<typeof StudentPlacementReview>[0]["rows"]}
+                        rows={preview.rows as unknown as Parameters<typeof StudentPlacementReview>[0]["rows"]}
                         rowNumbers={preview.rowNumbers}
                         yearName={targetYear.name}
                         intoNextOf={intoFollowing ? activeYear.id : null}
