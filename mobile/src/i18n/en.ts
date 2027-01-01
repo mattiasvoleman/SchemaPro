@@ -196,6 +196,14 @@ export const en: Messages = {
     tooLong: 'A report covers at most five school days. Planned absence that is longer is a leave request, which you make on the web. If you are still ill, report again.',
     notOfAge: 'The school does not have you as of age. Ask the school.',
   },
+  schoolContact: {
+    title: 'Contact the school',
+    absence: 'Report absence by telephone:',
+    office: 'The office:',
+    phone: "The school's telephone, also to report absence:",
+    email: "The school's email:",
+    cannotOpen: 'It could not be opened from here: {way}',
+  },
   studentAttendance: {
     title: 'My attendance',
     subtitle: 'Your attendance during the school year, month by month.',

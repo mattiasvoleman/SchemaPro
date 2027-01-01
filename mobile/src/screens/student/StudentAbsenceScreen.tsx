@@ -17,6 +17,7 @@ import { TAB_SCREEN_EDGES } from '../tabScreenEdges';
 import { makeStyles, useAppTheme } from '../../theme/ThemeContext';
 import { useAuth } from '../../context/AuthContext';
 import { useI18n } from '../../context/LocaleContext';
+import { SchoolContactCard } from '../../components/SchoolContactCard';
 import { schoolDate } from '../../i18n/format';
 import { fetchAbsenceReports } from '../../services/absenceReports';
 import { fetchFamilySchedule } from '../../services/familySchedule';
@@ -134,6 +135,7 @@ export function StudentAbsenceScreen(): React.JSX.Element {
                       onPastDay={readToday}
                       onReported={load}
                     />
+                    <SchoolContactCard />
                   </View>
                   <View style={wide ? styles.half : null}>
                     {reports ? (
@@ -150,7 +152,9 @@ export function StudentAbsenceScreen(): React.JSX.Element {
                 </View>
               )}
             </>
-          ) : null}
+          ) : (
+            <SchoolContactCard />
+          )}
           <View style={styles.footerSpace} />
         </Column>
       </ScrollView>

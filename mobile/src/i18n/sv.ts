@@ -200,6 +200,14 @@ export const sv = {
     tooLong: 'En anmälan gäller högst fem skoldagar. Planerad frånvaro som är längre är en ledighetsansökan, som du gör på webben. Är du fortfarande sjuk anmäler du igen.',
     notOfAge: 'Skolan har inte dig som myndig. Fråga skolan.',
   },
+  schoolContact: {
+    title: 'Kontakta skolan',
+    absence: 'Anmäl frånvaro på telefon:',
+    office: 'Expeditionen:',
+    phone: 'Skolans telefon, också för att anmäla frånvaro:',
+    email: 'Skolans e-post:',
+    cannotOpen: 'Det gick inte att öppna härifrån: {way}',
+  },
   studentAttendance: {
     title: 'Min närvaro',
     subtitle: 'Din närvaro under läsåret, månad för månad.',

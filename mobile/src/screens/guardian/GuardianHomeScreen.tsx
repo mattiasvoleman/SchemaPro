@@ -19,6 +19,7 @@ import { AbsenceReportForm, useAbsenceFormStyles } from '../family/AbsenceReport
 import { AbsenceReportList } from '../family/AbsenceReportList';
 import { useAuth } from '../../context/AuthContext';
 import { useI18n } from '../../context/LocaleContext';
+import { SchoolContactCard } from '../../components/SchoolContactCard';
 import { schoolDate } from '../../i18n/format';
 import { useWindowDimensions } from 'react-native';
 import { Column } from '../../layout/Column';
@@ -171,6 +172,7 @@ export function GuardianHomeScreen(): React.JSX.Element {
               }
             />
           )}
+          <SchoolContactCard />
           </View>
 
           <View style={wide ? styles.half : null}>
