@@ -308,6 +308,7 @@ export const en: Messages = {
     body: "The week the school has published, in the school's times.",
     today: 'Today',
     week: 'Week',
+    upcomingClass: 'Class {className} from {date}. The timetable appears when it is published.',
     weekLabel: 'Week {week}',
     previousWeek: 'Previous week',
     nextWeek: 'Next week',

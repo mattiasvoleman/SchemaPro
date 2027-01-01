@@ -4899,7 +4899,8 @@
     "passCover": "Substitute",
     "passHandedOver": "A substitute takes it",
     "passNoCover": "Left uncovered",
-    "passesLoadFailed": "Your break duties could not be loaded. The lessons below are right; try again in a while for the break duties."
+    "passesLoadFailed": "Your break duties could not be loaded. The lessons below are right; try again in a while for the break duties.",
+    "upcomingClass": "Class {className} from {date}. The timetable appears when it is published."
   },
   "teacherAttendance": {
     "title": "Attendance",
@@ -5073,7 +5074,8 @@
       "emptyDay": "Nothing on the schedule.",
       "emptyWeek": "Nothing on the schedule this week.",
       "topic": "Topic",
-      "homework": "Homework"
+      "homework": "Homework",
+      "upcomingClass": "Class {className} from {date}. The timetable appears when it is published."
     },
     "loadFailed": "Your children could not be loaded",
     "loadFailedHint": "No reports or requests have changed. Reload the page in a moment.",

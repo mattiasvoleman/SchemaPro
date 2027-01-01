@@ -4899,7 +4899,8 @@
     "passCover": "Vikarie",
     "passHandedOver": "Vikarie tar passet",
     "passNoCover": "Utan ersättare",
-    "passesLoadFailed": "Dina rastvaktspass kunde inte hämtas. Lektionerna nedan stämmer; försök igen om en stund för passen."
+    "passesLoadFailed": "Dina rastvaktspass kunde inte hämtas. Lektionerna nedan stämmer; försök igen om en stund för passen.",
+    "upcomingClass": "Klass {className} från {date}. Schemat visas när det är publicerat."
   },
   "teacherAttendance": {
     "title": "Närvaro",
@@ -5073,7 +5074,8 @@
       "emptyDay": "Inget på schemat.",
       "emptyWeek": "Inget på schemat den här veckan.",
       "topic": "Ämne",
-      "homework": "Läxa"
+      "homework": "Läxa",
+      "upcomingClass": "Klass {className} från {date}. Schemat visas när det är publicerat."
     },
     "loadFailed": "Dina barn kunde inte hämtas",
     "loadFailedHint": "Inga anmälningar eller ansökningar har ändrats. Ladda om sidan om en stund.",
