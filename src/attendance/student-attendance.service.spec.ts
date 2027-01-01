@@ -116,8 +116,10 @@ describe('StudentAttendanceService.year', () => {
   let service: StudentAttendanceService;
   let today: string;
   let rows: unknown[];
+  let yearsWithMark: unknown[];
   const pupil = testUser({ role: 'STUDENT' as never, userId: PUPIL, schoolId: SCHOOL, channel: 'WEB' as never });
-  const markCalls = () => tx.$queryRaw.mock.calls.filter((call) => textOf(call[0]).includes('pupil_own_attendance'));
+  const markCalls = () => tx.$queryRaw.mock.calls.filter((call) => textOf(call[0]).includes('pupil_own_attendance') && !asksForYears(textOf(call[0])));
+  const asksForYears = (sql: string) => sql.includes('"AcademicYears"');
   const row = (status: string, date: string, hour = '07') => ({
     status,
     day: day(date),
@@ -132,10 +134,12 @@ describe('StudentAttendanceService.year', () => {
     prisma = createPrismaMock(tx);
     service = new StudentAttendanceService(prisma as unknown as PrismaService);
     today = '2026-11-03';
+    yearsWithMark = [];
     rows = [row('PRESENT', '2026-10-12'), row('ABSENT', '2026-10-13'), row('LATE', '2026-11-02', '08')];
     tx.$queryRaw = jest.fn((first: unknown) => {
       const sql = textOf(first);
       if (sql.includes('school_today')) return Promise.resolve([{ today }]);
+      if (asksForYears(sql)) return Promise.resolve(yearsWithMark);
       return Promise.resolve(sql.includes('pupil_own_attendance_between') ? rows : [{ purged_before: day('2025-10-12') }]);
     });
     tx.school.findUnique.mockResolvedValue({ timezone: 'Europe/Stockholm' });
@@ -200,7 +204,7 @@ describe('StudentAttendanceService.year', () => {
   it('offers the läsår the pupil has been in a class in, of those that have begun', async () => {
     await service.year(pupil);
     expect(tx.academicYear.findMany).toHaveBeenCalledWith(
-      expect.objectContaining({ where: { startDate: { lte: day('2026-11-03') }, studentEnrollments: { some: { studentId: PUPIL } } } }),
+      expect.objectContaining({ where: { schoolId: SCHOOL, startDate: { lte: day('2026-11-03') }, studentEnrollments: { some: { studentId: PUPIL } } } }),
     );
   });
 
@@ -209,6 +213,15 @@ describe('StudentAttendanceService.year', () => {
     const answer = await service.year(pupil);
     expect(answer.year?.id).toBe(THIS.id);
     expect(answer.years.map((year) => year.id)).toEqual([THIS.id, LAST.id]);
+  });
+
+  it('offers a läsår the pupil has a mark in and no class, asked for among the others the school has begun', async () => {
+    tx.academicYear.findMany.mockResolvedValue([THIS]);
+    yearsWithMark = [LAST];
+    expect((await service.year(pupil)).years.map((year) => year.id)).toEqual([THIS.id, LAST.id]);
+    const asked = tx.$queryRaw.mock.calls.filter((call) => asksForYears(textOf(call[0])));
+    expect(asked.map((call) => call.slice(1))).toEqual([[SCHOOL, '2026-11-03', [THIS.id], '2026-11-03']]);
+    expect((await service.year(pupil, LAST.id)).year?.id).toBe(LAST.id);
   });
 
   it('refuses a läsår that is not among them, before reading a mark or writing in the read log', async () => {

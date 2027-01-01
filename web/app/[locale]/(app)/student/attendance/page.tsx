@@ -12,6 +12,7 @@ import { KpiStrip, KpiTile } from "@/components/ui/kpi";
 import { LoadError } from "@/components/ui/load-error";
 import { Notice } from "@/components/ui/notice";
 import { Skeleton } from "@/components/ui/skeleton";
+import { ApiError } from "@/lib/api";
 import { fullDate } from "@/lib/guardian-attendance";
 import { attendedIn, useOwnAttendanceYear, type OwnAttendanceYear } from "@/lib/own-attendance";
 import { formatRetentionDay } from "@/lib/retention-types";
@@ -26,11 +27,16 @@ import { formatRetentionDay } from "@/lib/retention-types";
 export default function StudentAttendancePage() {
   const t = useTranslations("studentAttendance");
   const [yearId, setYearId] = useState<string | null>(null);
-  const { data, isLoading, isError, refetch } = useOwnAttendanceYear(yearId);
+  const { data, error, isLoading, refetch } = useOwnAttendanceYear(yearId);
   // The läsår to choose between stay on the page while another is fetched, and when it could not be.
   const [years, setYears] = useState<OwnAttendanceYear["years"]>([]);
   if (data && data.years !== years) setYears(data.years);
   const shownId = data?.year?.id ?? yearId;
+  const retry = () => {
+    // The läsår chosen is no longer there to ask for: today's is.
+    if (yearId !== null && error instanceof ApiError && error.status === 404) setYearId(null);
+    else void refetch();
+  };
 
   return (
     <Page width="narrow">
@@ -44,7 +50,10 @@ export default function StudentAttendancePage() {
               className="h-auto min-h-8 max-w-full whitespace-normal py-1"
               variant={year.id === shownId ? "secondary" : "ghost"}
               aria-pressed={year.id === shownId}
-              onClick={() => setYearId(year.id)}
+              onClick={() => {
+                // The one on screen is already asked for; today's is asked for without an id, so its id would be another question.
+                if (year.id !== shownId) setYearId(year.id);
+              }}
             >
               {year.name}
             </Button>
@@ -55,19 +64,23 @@ export default function StudentAttendancePage() {
         <div aria-busy="true">
           <Skeleton className="h-64 w-full" />
         </div>
-      ) : isError || !data ? (
+      ) : !data ? (
         <LoadError
           title={t("loadFailed")}
           hint={t("loadFailedHint")}
           headingLevel={2}
           action={
-            <Button variant="outline" size="sm" onClick={() => void refetch()}>
+            <Button variant="outline" size="sm" onClick={retry}>
               {t("retry")}
             </Button>
           }
         />
       ) : (
-        <YearOfAttendance view={data} />
+        <>
+          {/* What was read before stands: it is the pupil's own, and only as old as it was a moment ago. */}
+          {error ? <Notice tone="warning">{t("refreshFailed")}</Notice> : null}
+          <YearOfAttendance view={data} />
+        </>
       )}
     </Page>
   );

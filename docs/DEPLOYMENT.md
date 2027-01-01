@@ -10321,7 +10321,7 @@ Migration `20270505090000_elevens_narvaro_for_en_period`.
 
 `/student/attendance` shows a läsår by months, as the guardian's page does: excused and unexcused minutes, late arrivals, the days with an absence or a late arrival, and the attendance rate of the läsår. Every figure says how many marked lessons it is counted on. A lesson nobody has marked is not in the answer, and the page says so.
 
-`GET /api/v1/attendance/mine/year` answers it, for a pupil about themselves. `yearId` chooses the läsår; without it the running one is shown, or the latest that has ended. A pupil may choose among the läsår that have begun and that their class history has them in; any other is a 404.
+`GET /api/v1/attendance/mine/year` answers it, for a pupil about themselves. `yearId` chooses the läsår; without it the running one is shown, or the latest that has ended. A pupil may choose the läsår shown without `yearId` and those begun that their class history has them in or that they have a mark in; any other is a 404. The first is offered also to a pupil who had neither (one who starts after the summer is shown the läsår that ended). A mark on a lesson outside every läsår's dates is in none of them.
 
 `app.pupil_own_attendance_between(from, to)` answers the marks: a signed-in, active pupil's own, on the lessons held in the period, without a limit. The marks nobody has taken and the lessons that were not held are left out. It takes no person, and it is the API role's to execute.
 
@@ -10333,7 +10333,7 @@ Apply the migration before merging. It adds one function, changes no row and loc
 
 ### 83.3 Rollback
 
-Revert the merge. The function can stay, unused; to remove it: `DROP FUNCTION app.pupil_own_attendance_between(date, date);`.
+The migration stays. Revert the code of the merge, not the migration or section 690: the function stays unused. No SQL is needed.
 
 ### 83.4 Tests
 

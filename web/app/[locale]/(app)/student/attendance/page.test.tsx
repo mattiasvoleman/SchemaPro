@@ -4,7 +4,7 @@ import userEvent from "@testing-library/user-event";
 import { NextIntlClientProvider } from "next-intl";
 import { beforeEach, describe, expect, it, vi, type Mock } from "vitest";
 import sv from "@/messages/sv.json";
-import { api } from "@/lib/api";
+import { api, ApiError } from "@/lib/api";
 import type { OwnAttendanceYear } from "@/lib/own-attendance";
 import StudentAttendancePage from "./page";
 
@@ -114,6 +114,56 @@ describe("/student/attendance", () => {
     settle(answer({ year: { ...THEN, from: "2025-08-18", to: "2026-06-12" }, years: [NOW, THEN], marked: 4, attended: 2, months: [] }));
     expect(await screen.findByText("50 %")).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "2026/2027" })).toHaveAttribute("aria-pressed", "false");
+  });
+
+  it("keeps what is on screen when the läsår already shown is pressed", async () => {
+    const user = userEvent.setup();
+    get.mockResolvedValue(answer({ years: [NOW, THEN] }));
+    renderPage();
+    await screen.findByText("95 %");
+    await user.click(screen.getByRole("button", { name: "2026/2027" }));
+    expect(screen.getByText("95 %")).toBeInTheDocument();
+    expect(get.mock.calls).toEqual([["/api/v1/attendance/mine/year"]]);
+  });
+
+  it("keeps what was read when it could not be read again, and says that it is the last", async () => {
+    get.mockResolvedValueOnce(answer());
+    renderPage();
+    await screen.findByText("95 %");
+    get.mockRejectedValueOnce(new ApiError(0, "offline"));
+    window.dispatchEvent(new Event("visibilitychange"));
+    expect(await screen.findByText("Din närvaro kunde inte hämtas igen. Det här är det som hämtades senast.")).toBeInTheDocument();
+    expect(screen.getByText("95 %")).toBeInTheDocument();
+    expect(screen.queryByText("Din närvaro kunde inte hämtas")).not.toBeInTheDocument();
+    get.mockResolvedValueOnce(answer({ attended: 30 }));
+    window.dispatchEvent(new Event("visibilitychange"));
+    expect(await screen.findByText("50 %")).toBeInTheDocument();
+    expect(screen.queryByText(/hämtades senast/)).not.toBeInTheDocument();
+  });
+
+  it.each([
+    [404, undefined],
+    [500, "?yearId=y0"],
+  ])("tries again after %i: today's läsår when the chosen one is no longer there, the same one otherwise", async (status, query = "") => {
+    const user = userEvent.setup();
+    get.mockResolvedValueOnce(answer({ years: [NOW, THEN] }));
+    renderPage();
+    get.mockRejectedValueOnce(new ApiError(status, "no"));
+    await user.click(await screen.findByRole("button", { name: "2025/2026" }));
+    await screen.findByText("Din närvaro kunde inte hämtas");
+    get.mockResolvedValueOnce(answer());
+    await user.click(screen.getByRole("button", { name: "Försök igen" }));
+    expect(await screen.findByText("95 %")).toBeInTheDocument();
+    expect(get).toHaveBeenLastCalledWith(`/api/v1/attendance/mine/year${query}`);
+  });
+
+  it("opens the lessons of the newest month alone", async () => {
+    const two = answer();
+    get.mockResolvedValue({ ...two, months: [two.months[0]!, { ...two.months[0]!, month: "2026-10" }] });
+    const { container } = renderPage();
+    await screen.findByText("95 %");
+    expect([...container.querySelectorAll("details")].map((one) => one.open)).toEqual([true, false]);
+    expect(screen.getByText("Sena ankomster räknas inte i minuterna här. Skolan kan räkna dem.")).toBeInTheDocument();
   });
 
   it("says how far the school has purged, over a läsår with marks and over one with none", async () => {

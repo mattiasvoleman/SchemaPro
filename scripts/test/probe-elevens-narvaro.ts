@@ -13,8 +13,8 @@
  *   en3  the school's purge cutoff comes with the marks;
  *   en4  today's läsår by months: every mark, what it sums to and nobody
  *        else's, and no row in the read log;
- *   en5  an earlier läsår the pupil was in a class in is offered and answered;
- *        one they were not in, one that has not begun and another school's are
+ *   en5  an earlier läsår the pupil was in a class in, or has a mark in, is offered
+ *        and answered; one they have nothing in, one that has not begun and another school's are
  *        one 404.
  *
  * Imported by prisma-adapter-probe.ts, which hands in its `check`.
@@ -188,7 +188,7 @@ export async function ownAttendanceChecks(owner: Client, api: PrismaService, mar
       assert.equal(await logged(), 0);
     });
 
-    await check('(en5) an earlier läsår the pupil was in a class in is offered and answered, and any other is one 404', async () => {
+    await check('(en5) an earlier läsår the pupil was in a class in or has a mark in is offered and answered, and any other is one 404', async () => {
       const earlier = await yearOf('probe förra', -400, -101);
       const notTheirs = await yearOf('probe långt före', -800, -401);
       const coming = await yearOf('probe nästa', 201, 500);
@@ -222,8 +222,11 @@ export async function ownAttendanceChecks(owner: Client, api: PrismaService, mar
       for (const other of [notTheirs, coming, elsewhere, randomUUID()]) {
         await assert.rejects(service.year(as(child), other), (error: unknown) => error instanceof NotFoundException);
       }
-      // The classmate was not in a class that läsår: it is not theirs to ask for.
+      // The classmate was not in a class that läsår: it is not theirs to ask for, until they have a mark in it.
       await assert.rejects(service.year(as(classmate), earlier), (error: unknown) => error instanceof NotFoundException);
+      await mark(then.id, classmate.id, 'PRESENT', 3000);
+      const mates = await service.year(as(classmate), earlier);
+      assert.deepEqual([mates.years.map((each) => each.id), mates.year?.id, mates.marked, mates.attended], [[year, earlier], earlier, 1, 1]);
       assert.equal(await logged(), 0);
     });
   } finally {
