@@ -1559,7 +1559,7 @@ $$;
 CREATE FUNCTION pg_temp.tk_keys() RETURNS TABLE (child text, col text, parent text, del char, row_n int, victim_n int)
 LANGUAGE sql AS $$
   SELECT * FROM (VALUES
-    ('AbsenceReports',          'reportedById',       'Users',           'c', 60,  5),
+    ('AbsenceReports',          'reportedById',       'Users',           'n', 60,  5),
     ('AbsenceReports',          'studentId',          'Users',           'c', 60,  4),
     ('AttendanceRecords',       'calendarLessonId',   'CalendarLessons', 'c', 38, 13),
     ('AttendanceRecords',       'recordedById',       'Users',           'n', 38,  3),
@@ -1579,7 +1579,7 @@ LANGUAGE sql AS $$
     ('CalendarLessons',         'subjectId',          'Subjects',        'c', 13, 11),
     ('LeaveRequests',           'decidedById',        'Users',           'n', 15,  2),
     ('LeaveRequests',           'referredById',       'Users',           'n', 15,  3),
-    ('LeaveRequests',           'requestedById',      'Users',           'c', 15,  5),
+    ('LeaveRequests',           'requestedById',      'Users',           'n', 15,  5),
     ('LeaveRequests',           'studentId',          'Users',           'c', 15,  4),
     ('MasterLessonGroups',      'masterLessonId',     'MasterLessons',   'c', 33, 12),
     ('MasterLessonStudents',    'masterLessonId',     'MasterLessons',   'c', 34, 12),
@@ -11058,5 +11058,53 @@ BEGIN
   EXECUTE format(named, a) INTO got;
   PERFORM pg_temp.ut_expect('680o two pupils in one statement both leave what is named', got, 'admin:- g1:[] g2:[] g4:[]');
   RAISE NOTICE 'ut 680o: % checks', current_setting('ut.checks');
+END $$;
+ROLLBACK;
+
+-- 700o ----------------------------------------------------------------------
+-- En anmälan och en ansökan utan anmälare (20270430090000): vad bara en skrivning utan inloggad person når. Row security keeps
+-- the API's role out of it, so it is asked as the owner, in a school of its own that is rolled back.
+--
+--   * a report and a request without a filer are refused (23502), and so is emptying a report's reporter by hand; a request's
+--     requester is fixed (LV409);
+--   * the removal of who filed empties the field;
+--   * a request left without a requester is not withdrawn by a write that names no person: NULL IS DISTINCT FROM NULL is false,
+--     and the gate must refuse all the same (LV418).
+BEGIN;
+DO $$
+DECLARE
+  s uuid;
+  g uuid;
+  p uuid;
+  rep uuid;
+  req uuid;
+BEGIN
+  PERFORM set_config('request.jwt.claims', '', true);
+  PERFORM set_config('request.jwt.claim.sub', '', true);
+  INSERT INTO "Schools" (name, slug, "updatedAt") VALUES ('RLS 700', 'rls-700', now()) RETURNING id INTO s;
+  INSERT INTO "Users" ("schoolId", email, "firstName", "lastName", role, "authId", "updatedAt")
+  VALUES (s, 'rls-700-g@example.invalid', 'O', 'G', 'GUARDIAN', gen_random_uuid(), now()) RETURNING id INTO g;
+  INSERT INTO "Users" ("schoolId", email, "firstName", "lastName", role, "authId", "updatedAt")
+  VALUES (s, 'rls-700-p@example.invalid', 'O', 'P', 'STUDENT', gen_random_uuid(), now()) RETURNING id INTO p;
+  INSERT INTO "AbsenceReports" ("schoolId", "studentId", "reportedById", date) VALUES (s, p, g, current_date + 10) RETURNING id INTO rep;
+  INSERT INTO "LeaveRequests" ("schoolId", "studentId", "requestedById", "startDate", "endDate", reason)
+  VALUES (s, p, g, current_date + 20, current_date + 21, '700o') RETURNING id INTO req;
+
+  PERFORM pg_temp.ut_expect('700o a report without a reporter', pg_temp.ut_try(format(
+    'INSERT INTO "AbsenceReports" ("schoolId", "studentId", "reportedById", date) VALUES (%L, %L, NULL, current_date + 11)', s, p)), '23502');
+  PERFORM pg_temp.ut_expect('700o a request without a requester', pg_temp.ut_try(format(
+    'INSERT INTO "LeaveRequests" ("schoolId", "studentId", "requestedById", "startDate", "endDate", reason) VALUES (%L, %L, NULL, current_date + 22, current_date + 22, ''700o'')', s, p)), '23502');
+  PERFORM pg_temp.ut_expect('700o emptying a report''s reporter by hand', pg_temp.ut_try(format(
+    'UPDATE "AbsenceReports" SET "reportedById" = NULL WHERE id = %L', rep)), '23502');
+  PERFORM pg_temp.ut_expect('700o emptying a request''s requester by hand', pg_temp.ut_try(format(
+    'UPDATE "LeaveRequests" SET "requestedById" = NULL WHERE id = %L', req)), 'LV409');
+
+  DELETE FROM "Users" WHERE id = g;
+  PERFORM pg_temp.ut_expect('700o the removal empties both',
+    (SELECT concat_ws(' ', (SELECT "reportedById" IS NULL FROM "AbsenceReports" WHERE id = rep),
+                           (SELECT "requestedById" IS NULL FROM "LeaveRequests" WHERE id = req))), 't t');
+  PERFORM pg_temp.ut_expect('700o a write that names no person does not withdraw it', pg_temp.ut_try(format(
+    'UPDATE "LeaveRequests" SET status = ''WITHDRAWN'', "decidedAt" = now() WHERE id = %L', req)), 'LV418');
+  RAISE NOTICE 'ut 700o: % checks', current_setting('ut.checks');
 END $$;
 ROLLBACK;

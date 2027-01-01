@@ -10310,3 +10310,35 @@ The migration stays. Revert the code of the merge (`student-attendance.service.t
 ### 77.4 Tests
 
 `src/attendance/student-attendance.service.spec.ts` and `test/student-attendance.e2e-spec.ts`. On a real database: section 690 of `scripts/test/rls-policies.sql` (who gets what, the 200 latest and their order, PostgREST's role) with sections 126 and 127, and `scripts/test/probe-elevens-narvaro.ts`, run by the adapter probe.
+
+## 79. A report and a request stay when whoever filed them is removed
+
+Migrations `20270430090000_anmalan_star_kvar_nar_anmalaren_tas_bort` and `20270430090100_anmalan_star_kvar_nar_anmalaren_tas_bort_validera`.
+
+### 79.1 The rule
+
+An absence report and a leave request are the pupil's. They go with the pupil and with the school. When whoever filed one is removed, `AbsenceReports.reportedById` or `LeaveRequests.requestedById` is emptied and the row stays, as `decidedById` does. Empty means one thing: the person is removed.
+
+- Nobody writes a report or a request without a filer, and nobody empties the field by hand (23502). A request's filer is fixed (LV409).
+- A waiting request without a requester is decided as any other. A pupil of age is told the decision; for a minor nobody is, and the list says so before the decision. A guardian's no to consent ends it and writes no notice. Only a pupil of age takes it back.
+- The school's export and a pupil's extract have the row with the filer's id and address empty.
+
+### 79.2 Order
+
+Apply the migrations before merging, and only once the release whose API reads an empty filer is live (`schema.prisma` has `reportedById String?` and `requestedById String?`). An API from before that release fails the whole list of leave requests or of absence reports as soon as one row in it has an empty filer.
+
+The first migration takes `AbsenceReports`, `LeaveRequests` and `Users` together, without queueing for any of them, and retries for 30 s. It reads no row under the locks. The second validates the two keys while reads and writes go on. If the first gives up nothing is changed: `prisma migrate resolve --rolled-back 20270430090000_anmalan_star_kvar_nar_anmalaren_tas_bort`, then deploy again.
+
+### 79.3 Rollback
+
+The migrations stay. The API reads the rows with or without the merge, so the code needs no revert. The two columns cannot be made required again once a row has an empty one; the rows that have are these:
+
+```sql
+SELECT 'AbsenceReports' AS "table", count(*) FROM "AbsenceReports" WHERE "reportedById" IS NULL
+UNION ALL
+SELECT 'LeaveRequests', count(*) FROM "LeaveRequests" WHERE "requestedById" IS NULL;
+```
+
+### 79.4 Tests
+
+Section 700 of `scripts/test/rls-policies.sql` and 700o of `rls-owner-checks.sql`, and section 334 of the latter for the two keys. On a real database through the services: `(lx)` in `scripts/test/probe-leave.ts`, run by the adapter probe, and `(k-x)` in `scripts/test/probe-school-export.ts`. `src/common/removal-inventory.spec.ts` holds the inventory of keys to the schema.
