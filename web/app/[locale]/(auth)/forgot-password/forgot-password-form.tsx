@@ -62,7 +62,8 @@ export function ForgotPasswordForm({
   }
 
   return (
-    <form onSubmit={handleSubmit} onFocus={warmClient} className="space-y-4">
+    // `post`, so that a submit the script never saw cannot put what was typed in the address.
+    <form method="post" onSubmit={handleSubmit} onFocus={warmClient} className="space-y-4">
       {children}
       {failed ? <p className="text-sm text-destructive">{labels.failed}</p> : null}
       <button type="submit" className={submitClassName} disabled={loading}>
