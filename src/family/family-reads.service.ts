@@ -143,7 +143,8 @@ export class FamilyReadsService {
           linkId: link.id,
           ...student,
           // The class the pupil is in, never a teaching group.
-          className: studentGroup?.kind === 'CLASS' ? studentGroup.name : null,
+          // Not for one who has left: row security shows their old class where a sibling at school is in it.
+          className: student.isActive && studentGroup?.kind === 'CLASS' ? studentGroup.name : null,
           schoolToday: day(todays.get(link.schoolId)!),
           ofAge: ofAge.has(link.student.id),
         };

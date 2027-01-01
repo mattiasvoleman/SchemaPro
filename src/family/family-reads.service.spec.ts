@@ -63,6 +63,14 @@ describe('FamilyReadsService', () => {
       expect(prisma.withRls).toHaveBeenCalledTimes(1);
     });
 
+    it('names no class for a child who has left, also where the class is read because a sibling is in it', async () => {
+      tx.guardianStudent.findMany.mockResolvedValue([
+        { id: 'l1', schoolId: SCHOOL_ID, student: { id: CHILD_A, firstName: 'Alva', lastName: 'Ek', isActive: false, studentGroupId: 'g1', studentGroup: { name: '7B', kind: 'CLASS' } } },
+      ]);
+      const [child] = await service.children(guardian());
+      expect(child!.className).toBeNull();
+    });
+
     it('names no class where the group a pupil stands in is a teaching group', async () => {
       tx.guardianStudent.findMany.mockResolvedValue([
         { id: 'l1', schoolId: SCHOOL_ID, student: { id: CHILD_A, firstName: 'Alva', lastName: 'Ek', isActive: true, studentGroupId: 'g2', studentGroup: { name: 'Ma 7', kind: 'TEACHING_GROUP' } } },

@@ -462,6 +462,15 @@ describe('the guardian’s schedule screen', () => {
     await act(async () => tree.unmount());
   });
 
+  it('names the child as the chips do also where only the answer says they are of age', async () => {
+    jest.mocked(fetchChildren).mockResolvedValue([ELLA, { ...LIAM, firstName: 'Ella', lastName: 'Berg', ofAge: false }]);
+    read.mockImplementation(async (id) => listOf(id, [], { ofAge: true }));
+    const tree = await draw(<ChildScheduleScreen />);
+    await press(tree, t('coming.title'));
+    expect(texts(tree)).toContain(t('coming.ofAge', { name: 'Ella Nord' }));
+    await act(async () => tree.unmount());
+  });
+
   it('adds the class where two children have the same first and last name', async () => {
     jest.mocked(fetchChildren).mockResolvedValue([
       { ...ELLA, className: '7B' },

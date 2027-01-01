@@ -55,6 +55,7 @@ export default function GuardianAttendancePage() {
                 <Button
                   key={child.id}
                   size="sm"
+                  className="h-auto min-h-8 max-w-full whitespace-normal py-1"
                   variant={child.id === selected.id ? "secondary" : "ghost"}
                   aria-pressed={child.id === selected.id}
                   onClick={() => setChildId(child.id)}

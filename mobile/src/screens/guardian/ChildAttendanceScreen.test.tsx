@@ -534,6 +534,22 @@ describe('what the screen holds and says while the app is away, a fetch is on it
     await act(async () => tree.unmount());
   });
 
+  it('heads the screen with the class too, where two children have the same first and last name', async () => {
+    children.mockResolvedValue([{ ...ELLA, className: '7B' }, { ...ELLA, linkId: 'k3', id: 'c3', className: '8A' }]);
+    const tree = await render();
+    expect(texts(tree).filter((line) => line === 'Ella Svensson, 7B')).toHaveLength(2);
+    expect(texts(tree)).not.toContain('Ella Svensson');
+    await act(async () => tree.unmount());
+  });
+
+  it('says the whole name in the answer too, where two children have the same first name', async () => {
+    children.mockResolvedValue([ELLA, { linkId: 'k3', id: 'c3', firstName: 'Ella', lastName: 'Berg', isActive: true }]);
+    attendance.mockResolvedValue({ state: 'NOT_SHARED' });
+    const tree = await render();
+    expect(texts(tree)).toContain('Kontakta skolan om du vill veta hur det har sett ut för Ella Svensson.');
+    await act(async () => tree.unmount());
+  });
+
   it('names them in full on Barn too, on the chips and on the link to the chosen child’s attendance', async () => {
     const other: ChildRow = { linkId: 'k3', id: 'c3', firstName: 'Ella', lastName: 'Berg', isActive: true };
     children.mockResolvedValue([ELLA, LIAM, other]);

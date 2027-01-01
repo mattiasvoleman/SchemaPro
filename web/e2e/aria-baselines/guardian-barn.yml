@@ -22,8 +22,8 @@
     - heading "Anmäl frånvaro" [level=2]
     - text: Skolan och berörda lärare ser anmälan direkt. Barn
     - combobox "Barn":
-      - option "Ella Nord" [selected]
-      - option "Hugo Nord"
+      - option "Ella" [selected]
+      - option "Hugo"
     - text: Datum
     - textbox "Datum":
       - /placeholder: åååå-mm-dd
@@ -88,8 +88,8 @@
     - heading "Ansök om ledighet" [level=2]
     - text: Rektor beslutar, eller elevens mentor när rektor har delegerat beslut om kortare ledighet. Barn
     - combobox "Barn":
-      - option "Ella Nord" [selected]
-      - option "Hugo Nord"
+      - option "Ella" [selected]
+      - option "Hugo"
     - text: Från
     - textbox "Från":
       - /placeholder: åååå-mm-dd

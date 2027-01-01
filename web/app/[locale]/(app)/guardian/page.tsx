@@ -114,7 +114,7 @@ const LeavePolicyFields = lazy<
     () => ({ default: () => null }),
   ),
 );
-const LeaveRowExtras = lazy<React.ComponentType<{ leave: LeaveRequest; name: string; span: string; mayWithdraw?: boolean; school?: string }>>(() =>
+const LeaveRowExtras = lazy<React.ComponentType<{ leave: LeaveRequest; name: string; pupil?: string; span: string; mayWithdraw?: boolean; school?: string }>>(() =>
   import("@/components/guardian/leave-extras").then(
     (module) => ({ default: module.LeaveRowExtras }),
     () => ({ default: () => null }),
@@ -210,6 +210,11 @@ export default function GuardianPage() {
   const childName = (id: string) => {
     const child = childById.get(id);
     return child ? wholeNameAmong(child, children ?? []) : "—";
+  };
+  // On a saved decision: the name alone, without the class or the number the page tells two apart by.
+  const savedName = (id: string) => {
+    const child = childById.get(id);
+    return child ? `${child.firstName} ${child.lastName}` : "—";
   };
 
   // A report's day and a leave's span are dates, not instants: written in the
@@ -656,6 +661,7 @@ export default function GuardianPage() {
                       <LeaveRowExtras
                         leave={leave}
                         name={childName(leave.studentId)}
+                        pupil={savedName(leave.studentId)}
                         span={spanText(leave.startDate, leave.endDate)}
                         mayWithdraw={leave.requestedById === profile.id}
                         school={school?.name ?? ""}

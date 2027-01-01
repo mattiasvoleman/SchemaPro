@@ -34,6 +34,8 @@ const state = vi.hoisted(() => ({
   policy: undefined as LeavePolicy | undefined,
   answerConsent: vi.fn(),
   withdraw: vi.fn(),
+  /** The names the line over the leave form was given, the children of age. */
+  ofAgeSaid: [] as string[],
   /** The login's schools (Flera skolor per inloggning); none: one school. */
   schools: [] as MySchool[],
 }));
@@ -113,7 +115,10 @@ vi.mock("@/components/ui/confirm-dialog", () => {
 });
 vi.mock("next-intl", () => ({
   useLocale: () => "sv",
-  useTranslations: (namespace: string) => (key: string) => `${namespace}.${key}`,
+  useTranslations: (namespace: string) => (key: string, values?: { names?: string }) => {
+    if (key === "leaveChildrenOfAge") state.ofAgeSaid.push(values?.names ?? "");
+    return `${namespace}.${key}`;
+  },
 }));
 
 beforeEach(() => {
@@ -484,6 +489,18 @@ describe("the children in the form's two choices", () => {
     const said = ["Alva Elev, 7A", "Alva Elev, 7B", "Alva Elev (3)", "Bo"];
     expect(rows("absence-child")).toEqual(said);
     expect(rows("leave-child")).toEqual(said);
+  });
+
+  it("names the child offered for leave and the one of age in full where they share the first name", async () => {
+    state.children = [
+      { linkId: "l-1", id: "c-1", firstName: "Alva", lastName: "Elev", isActive: true, studentGroupId: "g-7a" },
+      { linkId: "l-2", id: "c-2", firstName: "Alva", lastName: "Nord", isActive: true, studentGroupId: "g-7a", ofAge: true },
+    ];
+    state.ofAgeSaid = [];
+    render(<GuardianPage />);
+    await screen.findByText("guardian.reportTitle");
+    expect(rows("leave-child")).toEqual(["Alva Elev"]);
+    expect(state.ofAgeSaid.at(-1)).toBe("Alva Nord");
   });
 
   it("are told apart in the lists of what was sent too, where two share the first and last name", async () => {

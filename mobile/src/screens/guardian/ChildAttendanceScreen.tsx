@@ -18,7 +18,7 @@ import {
   type ChildAttendance,
 } from '../../services/childAttendance';
 import type { ChildRow } from '../../types';
-import { nameAmong } from '../../utils/childName';
+import { nameAmong, wholeNameAmong } from '../../utils/childName';
 
 /*
  * One child's attendance for the guardian, opened from the Barn tab when the
@@ -130,7 +130,7 @@ export function ChildAttendanceScreen(): React.JSX.Element {
             <Text accessibilityRole="header" style={styles.title}>
               {t('childAttendance.title')}
             </Text>
-            {shown ? <Text style={styles.muted}>{`${shown.firstName} ${shown.lastName}`}</Text> : null}
+            {shown ? <Text style={styles.muted}>{wholeNameAmong(shown, children)}</Text> : null}
           </View>
           {shown && children.length > 1 ? (
             <View style={styles.chipRow}>
