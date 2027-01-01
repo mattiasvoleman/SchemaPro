@@ -57,10 +57,32 @@ describe('FamilyReadsService', () => {
       expect(query.where).toEqual({ guardianId: GUARDIAN_ID });
       // No contact details leave for a child.
       expect(Object.keys(query.select.student.select).sort()).toEqual(['firstName', 'id', 'isActive', 'lastName', 'studentGroup', 'studentGroupId']);
-      // Of the group, its name and whether it is a class.
-      expect(query.select.student.select).toMatchObject({ studentGroup: { select: { name: true, kind: true } } });
+      // Of the group, its name, whether it is a class, and the year that says whether it is next year's.
+      expect(query.select.student.select).toMatchObject({
+        studentGroup: { select: { name: true, kind: true, academicYear: { select: { name: true, isActive: true, startDate: true } } } },
+      });
       expect(recordedReads(tx)).toEqual([{ kind: 'PEOPLE', channel: 'APP', ids: [CHILD_A, CHILD_B] }]);
       expect(prisma.withRls).toHaveBeenCalledTimes(1);
+    });
+
+    it.each([
+      ['with the year, before the first day of a year that is not the active one', false, '2026-10-15', '7B (2027/28)'],
+      ['alone, on the first day itself', false, '2026-10-14', '7B'],
+      ['alone, in the active year', true, '2026-10-15', '7B'],
+    ])('names the class of a child placed ahead %s', async (_case, isActive, startDate, className) => {
+      // The school's today is 2026-10-14.
+      tx.guardianStudent.findMany.mockResolvedValue([
+        {
+          id: 'l1',
+          schoolId: SCHOOL_ID,
+          student: {
+            id: CHILD_A, firstName: 'Alva', lastName: 'Ek', isActive: true, studentGroupId: 'g1',
+            studentGroup: { name: '7B', kind: 'CLASS', academicYear: { name: '2027/28', isActive, startDate: new Date(`${startDate}T00:00:00.000Z`) } },
+          },
+        },
+      ]);
+      const [child] = await service.children(guardian());
+      expect(child).toMatchObject({ className, schoolToday: '2026-10-14' });
     });
 
     it('names no class for a child who has left, also where the class is read because a sibling is in it', async () => {
