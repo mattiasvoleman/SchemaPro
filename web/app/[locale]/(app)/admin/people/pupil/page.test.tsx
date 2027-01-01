@@ -2,7 +2,7 @@ import { QueryClient, QueryClientProvider, focusManager } from "@tanstack/react-
 import { act, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { NextIntlClientProvider } from "next-intl";
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
 import { ApiError } from "@/lib/api";
 import type { PupilOnboarding, RemainingRow } from "@/lib/pupil-onboarding";
 import sv from "@/messages/sv.json";
@@ -18,6 +18,8 @@ const state = vi.hoisted(() => ({
   profile: undefined as string | undefined,
   /** What GET /api/v1/pupil-onboarding answers; null is a 404. */
   onboarding: null as unknown,
+  /** What it answers when a läsår is named: a year with no entry is a 404. */
+  byYear: {} as Record<string, unknown>,
   register: [] as unknown[],
 }));
 
@@ -59,7 +61,7 @@ const ID = "d0000000-0000-4000-8000-000000000001";
 
 const EVERY_ROW: RemainingRow[] = [
   { code: "NO_CLASS", area: "PERSONAL" },
-  { code: "NO_GUARDIAN", area: "PERSONAL" },
+  { code: "NO_GUARDIAN", area: "PERSONAL", ended: false },
   { code: "NO_HALF", area: "PLANERING", groups: ["7A halva A", "7A halva B"] },
   { code: "PARALLEL_GROUP", area: "PLANERING", key: "block:b1", groups: ["Franska 7", "Spanska 7"] },
   { code: "PUPIL_NOT_INVITED", area: "PERSONAL" },
@@ -89,7 +91,10 @@ function pupilOf(over: Partial<PupilOnboarding> = {}): PupilOnboarding {
   return {
     pupil: { id: ID, firstName: "Elsa", lastName: "Ek", email: "elsa@example.com", phone: null, isActive: true, invitedAt: null, adultFrom: null, ofAge: null },
     placement: { classId: "g-7a", className: "7A", academicYearId: "year-1", academicYearName: "2026/2027", isActive: true, starts: null },
-    groupYearId: "year-1",
+    year: { id: "year-1", name: "2026/2027", isActive: true },
+    years: [{ id: "year-1", name: "2026/2027", isActive: true }],
+    yearClass: { id: "g-7a", name: "7A" },
+    classListsRefused: false,
     guardians: [{ linkId: "link-1", guardianId: "gu-1", firstName: "Gun", lastName: "Ek", email: "gun@example.com", invitedAt: null, isActive: true }],
     halves: [
       { id: "g-7a-a", name: "7A halva A" },
@@ -97,7 +102,7 @@ function pupilOf(over: Partial<PupilOnboarding> = {}): PupilOnboarding {
     ],
     halfId: null,
     groups: [{ id: "g-ma", name: "Ma71" }],
-    divisions: [{ key: "block:b1", groups: [{ id: "g-fr", name: "Franska 7" }, { id: "g-sp", name: "Spanska 7" }], member: false }],
+    divisions: [{ key: "block:b1", groups: [{ id: "g-fr", name: "Franska 7" }, { id: "g-sp", name: "Spanska 7" }], member: false, asked: true }],
     consents: [{ listId: "l-1", title: "Fotografering" }],
     remaining: EVERY_ROW,
     ...over,
@@ -109,12 +114,15 @@ const guardian = (id: string, firstName: string, email: string | null, role = "G
 beforeEach(() => {
   state.profile = "REKTOR";
   state.onboarding = pupilOf();
+  state.byYear = {};
   state.register = [guardian("gu-2", "Bo", "bo@example.com"), guardian("t-1", "Tor", "tor@example.com", "TEACHER")];
   vi.clearAllMocks();
   get.mockImplementation(async (path: string) => {
     if (path.startsWith("/api/v1/pupil-onboarding/")) {
-      if (state.onboarding === null) throw new ApiError(404, "Det finns ingen sådan elev.");
-      return structuredClone(state.onboarding);
+      const year = new URL(path, "http://gateway").searchParams.get("academicYearId");
+      const answer = year === null ? state.onboarding : (state.byYear[year] ?? null);
+      if (answer === null) throw new ApiError(404, "Det finns ingen sådan elev.");
+      return structuredClone(answer);
     }
     if (path.startsWith("/api/v1/person-protections/")) return { userId: ID, sources: [], linked: false, events: [] };
     if (path === "/api/v1/users") return structuredClone(state.register);
@@ -138,7 +146,8 @@ function open(address = `/sv/admin/people/pupil?id=${ID}`) {
   );
 }
 
-const region = (name: string) => screen.getByRole("region", { name });
+const region = (name: string | RegExp) => screen.getByRole("region", { name });
+const GROUPS_REGION = /^Halva och grupper/;
 const loaded = () => screen.findByRole("region", { name: "Kvar att göra" });
 const readsOf = (prefix: string) => get.mock.calls.filter(([path]) => String(path).startsWith(prefix)).length;
 
@@ -215,14 +224,14 @@ describe("the sections, per profile", () => {
     }
     // What is not theirs is still read.
     expect(within(region("Vårdnadshavare")).getByText(/gun@example\.com/)).toBeInTheDocument();
-    expect(within(region("Halva och grupper")).getByText("Ma71")).toBeInTheDocument();
+    expect(within(region(GROUPS_REGION)).getByText("Ma71")).toBeInTheDocument();
     if (!WRITES[profile]!.includes("PERSONAL")) {
       expect(within(region("Uppgifter och klass")).getByText("elsa@example.com")).toBeInTheDocument();
       expect(within(region("Uppgifter och klass")).getByText(/^Det ändrar rektor, en fullständig administratör eller expeditionen\.$/)).toBeInTheDocument();
       expect(within(region("Inbjudan")).getByText(/^Inbjudan skickar /)).toBeInTheDocument();
     }
     if (!WRITES[profile]!.includes("PLANERING")) {
-      expect(within(region("Halva och grupper")).getByText(/^Det ändrar rektor, en fullständig administratör eller en schemaläggare\.$/)).toBeInTheDocument();
+      expect(within(region(GROUPS_REGION)).getByText(/^Det ändrar rektor, en fullständig administratör eller en schemaläggare\.$/)).toBeInTheDocument();
       expect(screen.queryByRole("radio")).toBeNull();
     }
   });
@@ -277,13 +286,78 @@ describe("the class", () => {
     expect(within(region("Inbjudan")).getByText(/^Eleven börjar i 2027\/2028\./)).toBeInTheDocument();
   });
 
-  it("is saved as a change of the person, without the address left alone", async () => {
+  it("is saved with the changed fields alone", async () => {
     state.onboarding = pupilOf({ pupil: { ...pupilOf().pupil, invitedAt: "2026-09-01T08:00:00.000Z" } });
     open();
     await loaded();
+    const save = screen.getByRole("button", { name: "Spara uppgifter" });
+    expect(save).toBeDisabled();
     await userEvent.type(screen.getByLabelText(/^Telefon/), "070");
+    await userEvent.click(save);
+    await waitFor(() => expect(patch.mock.calls).toEqual([[`/api/v1/users/${ID}`, { phone: "070" }]]));
+  });
+
+  // 7B is not among the classes the page has read: the class chooser must not answer for the reader then.
+  it("does not move a pupil back who somebody else moved while a field was typed", async () => {
+    open();
+    await loaded();
+    await userEvent.type(screen.getByLabelText(/^Telefon/), "070");
+    state.onboarding = pupilOf({ placement: { ...pupilOf().placement!, classId: "g-7b", className: "7B" } });
+    act(() => {
+      focusManager.setFocused(false);
+      focusManager.setFocused(true);
+    });
+    await waitFor(() => expect(readsOf("/api/v1/pupil-onboarding/")).toBe(2));
     await userEvent.click(screen.getByRole("button", { name: "Spara uppgifter" }));
-    await waitFor(() => expect(patch).toHaveBeenCalledWith(`/api/v1/users/${ID}`, { firstName: "Elsa", lastName: "Ek", phone: "070", studentGroupId: "g-7a" }));
+    await waitFor(() => expect(patch.mock.calls).toEqual([[`/api/v1/users/${ID}`, { phone: "070" }]]));
+  });
+
+  it("says that an address is not taken away here, and saves nothing", async () => {
+    open();
+    await loaded();
+    await userEvent.clear(screen.getByLabelText(/^E-post/));
+    await userEvent.type(screen.getByLabelText(/^Telefon/), "070");
+    expect(screen.getByText("Adressen kan bytas men inte tas bort här.")).toBeInTheDocument();
+    expect(screen.getByLabelText(/^E-post/)).toHaveAttribute("aria-invalid", "true");
+    expect(screen.getByRole("button", { name: "Spara uppgifter" })).toBeDisabled();
+    await userEvent.type(screen.getByLabelText(/^E-post/), "ny@example.com");
+    await userEvent.click(screen.getByRole("button", { name: "Spara uppgifter" }));
+    await waitFor(() => expect(patch.mock.calls).toEqual([[`/api/v1/users/${ID}`, { phone: "070", email: "ny@example.com" }]]));
+  });
+
+  it("asks once before the page is left with something typed, and not when nothing is", async () => {
+    const confirm = vi.spyOn(window, "confirm").mockReturnValue(false);
+    // A listener of the test's own, so that jsdom is not asked to navigate when the page lets the click through.
+    const stay = (event: Event) => event.preventDefault();
+    document.body.addEventListener("click", stay);
+    onTestFinished(() => {
+      document.body.removeEventListener("click", stay);
+      confirm.mockRestore();
+    });
+    const view = open();
+    await loaded();
+    const back = () => userEvent.click(screen.getByRole("link", { name: "Till Personer" }));
+    // Only the link itself is clicked through `stay`: a submit or a toggle is not, so it is taken away in between.
+    await back();
+    expect(confirm).not.toHaveBeenCalled();
+    document.body.removeEventListener("click", stay);
+
+    const phone = () => within(region("Uppgifter och klass")).getByLabelText(/^Telefon/);
+    await userEvent.type(phone(), "070");
+    await userEvent.click(screen.getByRole("button", { name: "Ny vårdnadshavare" }));
+    const form = () => within(screen.getByRole("form", { name: "Ny vårdnadshavare" }));
+    await userEvent.type(form().getByLabelText("Förnamn"), "Bo");
+    document.body.addEventListener("click", stay);
+    await back();
+    expect(confirm.mock.calls).toEqual([["Det du har skrivit är inte sparat. Lämna sidan ändå?"]]);
+    document.body.removeEventListener("click", stay);
+
+    await userEvent.clear(phone());
+    await userEvent.click(form().getByRole("button", { name: "Avbryt" }));
+    document.body.addEventListener("click", stay);
+    await back();
+    expect(confirm).toHaveBeenCalledTimes(1);
+    view.unmount();
   });
 });
 
@@ -347,6 +421,36 @@ describe("guardians", () => {
     );
   });
 
+  it("offers no link to somebody who has left, and says where the person is", async () => {
+    state.register = [{ ...guardian("gu-2", "Bo", "bo@example.com"), isActive: false }];
+    open();
+    await loaded();
+    await userEvent.click(screen.getByRole("button", { name: "Ny vårdnadshavare" }));
+    const form = screen.getByRole("form", { name: "Ny vårdnadshavare" });
+    await userEvent.type(within(form).getByLabelText("Förnamn"), "Bo");
+    await userEvent.type(within(form).getByLabelText("Efternamn"), "Berg");
+    await userEvent.type(within(form).getByLabelText(/^E-post/), "bo@example.com");
+    await userEvent.click(within(form).getByRole("button", { name: "Lägg upp och koppla" }));
+    expect(await within(form).findByText("Adressen finns hos Bo Berg, som är avslutad i registret")).toBeInTheDocument();
+    expect(within(form).getByRole("link", { name: "Till Personer" })).toHaveAttribute("href", expect.stringContaining("/admin/people"));
+    expect(within(form).queryByRole("button", { name: /^Koppla / })).toBeNull();
+    // Said in the region that was there before it.
+    expect(within(region("Vårdnadshavare")).getByRole("status")).toHaveTextContent("Adressen finns hos Bo Berg, som är avslutad i registret");
+    expect(post).not.toHaveBeenCalled();
+  });
+
+  it("says how many the search found, in a region that is in the page before it", async () => {
+    open();
+    await loaded();
+    const said = within(region("Vårdnadshavare")).getByRole("status");
+    expect(said).toBeEmptyDOMElement();
+    const search = screen.getByLabelText("Sök bland vårdnadshavarna på namn eller adress");
+    await userEvent.type(search, "bo");
+    await waitFor(() => expect(said).toHaveTextContent("1 träff"));
+    await userEvent.type(search, "xx");
+    await waitFor(() => expect(said).toHaveTextContent("Ingen vårdnadshavare matchar. Lägg upp en ny."));
+  });
+
   it("says of a pupil of age that no guardian is needed", async () => {
     state.onboarding = pupilOf({ pupil: { ...pupilOf().pupil, ofAge: true } });
     open();
@@ -381,11 +485,115 @@ describe("half and groups", () => {
     await waitFor(() => expect(del).toHaveBeenCalledWith(member("g-7a-a")));
   });
 
-  it("asks nothing of a class that is not divided", async () => {
-    state.onboarding = pupilOf({ divisions: [{ key: "block:b1", groups: [{ id: "g-sp", name: "Spanska 7" }], member: true }] });
+  it("asks nothing of a class that is not divided, or of a pupil who is in one of the groups", async () => {
+    state.onboarding = pupilOf({ divisions: [] });
+    const first = open();
+    await loaded();
+    expect(within(region(GROUPS_REGION)).queryByText(/^Klassen är delad i /)).toBeNull();
+    first.unmount();
+
+    state.onboarding = pupilOf({ divisions: [{ ...pupilOf().divisions[0]!, member: true }] });
     open();
     await loaded();
-    expect(screen.queryByText(/^Klassen är delad i .*\.$/)).toBeNull();
+    expect(within(region(GROUPS_REGION)).queryByText(/^Klassen är delad i /)).toBeNull();
+  });
+
+  it("only says how a class is divided when too many are outside the groups for a question", async () => {
+    state.onboarding = pupilOf({ divisions: [{ ...pupilOf().divisions[0]!, asked: false }], remaining: [] });
+    open();
+    await loaded();
+    const groups = within(region(GROUPS_REGION));
+    expect(groups.getByText("Klassen är delad i Franska 7 och Spanska 7.")).toBeInTheDocument();
+    expect(groups.queryByRole("button", { name: /^Lägg i / })).toBeNull();
+  });
+});
+
+describe("the läsår", () => {
+  const NEXT = () =>
+    pupilOf({
+      year: { id: "year-2", name: "2027/2028", isActive: false },
+      years: [
+        { id: "year-1", name: "2026/2027", isActive: true },
+        { id: "year-2", name: "2027/2028", isActive: false },
+      ],
+      yearClass: { id: "g-next", name: "8A" },
+      halves: [
+        { id: "g-8a-a", name: "8A halva A" },
+        { id: "g-8a-b", name: "8A halva B" },
+      ],
+      groups: [],
+      divisions: [],
+      remaining: [{ code: "NO_HALF", area: "PLANERING", groups: ["8A halva A", "8A halva B"] }],
+    });
+  const THIS = () => pupilOf({ years: NEXT().years });
+  const readYear = (year: string) => get.mock.calls.filter(([path]) => path === `/api/v1/pupil-onboarding/${ID}?academicYearId=${year}`).length;
+
+  it("is the one the link names: its class, its halves and its name in what is left", async () => {
+    state.byYear = { "year-2": NEXT() };
+    open(`/sv/admin/people/pupil?id=${ID}&lasar=year-2`);
+    await loaded();
+    expect(readYear("year-2")).toBe(1);
+    const groups = within(region("Halva och grupper, läsåret 2027/2028"));
+    expect(groups.getByText("Går i 7A i år. Läsåret 2027/2028: 8A.")).toBeInTheDocument();
+    expect(groups.getByText("Halva i 8A")).toBeInTheDocument();
+    expect(within(region("Kvar att göra")).getByText("Ingen halva är vald (8A halva A och 8A halva B) (läsåret 2027/2028)")).toBeInTheDocument();
+    await userEvent.click(groups.getByRole("radio", { name: "8A halva A" }));
+    await userEvent.click(groups.getByRole("button", { name: "Spara halva" }));
+    await waitFor(() => expect(put.mock.calls).toEqual([[`/api/v1/student-groups/g-8a-a/members/${ID}`]]));
+  });
+
+  it("calls no class of another year this year’s", async () => {
+    const earlier = { classId: "g-6a", className: "6A", academicYearId: "year-0", academicYearName: "2025/2026", isActive: false, starts: null };
+    state.byYear = { "year-2": pupilOf({ ...NEXT(), placement: earlier, yearClass: null, halves: [], remaining: [] }) };
+    open(`/sv/admin/people/pupil?id=${ID}&lasar=year-2`);
+    await loaded();
+    expect(within(region("Halva och grupper, läsåret 2027/2028")).queryByText(/i år/)).toBeNull();
+  });
+
+  it("is switched on the page, into the address, with nothing said to be done", async () => {
+    state.onboarding = THIS();
+    state.byYear = { "year-2": NEXT() };
+    open();
+    await loaded();
+    await userEvent.click(within(region("Halva och grupper, läsåret 2026/2027")).getByRole("button", { name: "2027/2028" }));
+    const groups = await screen.findByRole("region", { name: "Halva och grupper, läsåret 2027/2028" });
+    expect(window.location.search).toBe(`?id=${ID}&lasar=year-2`);
+    expect(within(groups).getByRole("button", { name: "2027/2028" })).toHaveAttribute("aria-pressed", "true");
+    expect(within(region("Kvar att göra")).getByRole("status")).toBeEmptyDOMElement();
+  });
+
+  it("is left out of the address when the page cannot show it", async () => {
+    open(`/sv/admin/people/pupil?id=${ID}&lasar=year-0`);
+    await loaded();
+    expect(window.location.search).toBe(`?id=${ID}`);
+    expect(screen.queryByText("Ingen elev finns på den adressen")).toBeNull();
+    expect(region("Halva och grupper, läsåret 2026/2027")).toBeInTheDocument();
+  });
+
+  it("says when its class lists cannot be counted yet, and leaves the rest of the page", async () => {
+    state.byYear = { "year-2": pupilOf({ ...NEXT(), yearClass: null, halves: [], classListsRefused: true, remaining: [] }) };
+    open(`/sv/admin/people/pupil?id=${ID}&lasar=year-2`);
+    await loaded();
+    const groups = within(region("Halva och grupper, läsåret 2027/2028"));
+    expect(groups.getByText("Klasslistorna för läsåret 2027/2028 går inte att räkna ännu, eftersom året före inte är aktiverat.")).toBeInTheDocument();
+    expect(groups.getByText("Går i 7A i år.")).toBeInTheDocument();
+    expect(region("Vårdnadshavare")).toBeInTheDocument();
+  });
+});
+
+describe("the rows that name somebody who has left, or somebody of age", () => {
+  it("say that only guardians who have left are linked, and that a consent is not written down", async () => {
+    state.onboarding = pupilOf({
+      remaining: [
+        { code: "NO_GUARDIAN", area: "PERSONAL", ended: true },
+        { code: "CONSENT_NOT_RECORDED", area: "DRIFT", listId: "l-1", title: "Fotografering" },
+      ],
+    });
+    open();
+    const remaining = within(await loaded());
+    expect(remaining.getByText("Bara avslutade vårdnadshavare är kopplade")).toBeInTheDocument();
+    expect(remaining.getByText("Samtycket Fotografering är inte antecknat")).toBeInTheDocument();
+    expect(remaining.getByRole("link", { name: "Öppna Checklistor" })).toBeInTheDocument();
   });
 });
 
@@ -420,5 +628,58 @@ describe("a pupil the page has nothing to do for", () => {
     state.onboarding = null;
     open();
     expect(await screen.findByText("Ingen elev finns på den adressen")).toBeInTheDocument();
+  });
+});
+
+// Granskningen av E2: det sidans prov inte ser (mutanterna W2, W3, W12, W13 och W14 överlevde).
+describe("skyddad identitet på elevsidan, per profil", () => {
+  const marked = () => {
+    const before = get.getMockImplementation()!;
+    get.mockImplementation(async (path: string) =>
+      path.startsWith("/api/v1/person-protections/") ? { userId: ID, sources: ["MANUAL"], linked: false, events: [] } : before(path),
+    );
+  };
+
+  it.each([
+    ["REKTOR", true, true],
+    ["EXPEDITION", true, false],
+    ["SCHEMALAGGARE", false, false],
+    ["LASARE", false, false],
+  ])("%s: markera %s, ta bort %s", async (profile, sets, removes) => {
+    state.profile = profile;
+    const first = open();
+    await loaded();
+    await screen.findByText("Inte markerad.");
+    expect(screen.queryByRole("button", { name: "Markera skyddad identitet" }) !== null).toBe(sets);
+    first.unmount();
+
+    marked();
+    open();
+    await loaded();
+    await screen.findByText("Markerad för hand.");
+    expect(screen.queryByRole("button", { name: /^Ta bort mark/ }) !== null).toBe(removes);
+  });
+});
+
+describe("vilka sidan erbjuder och bjuder in", () => {
+  it("offers only active guardians in the search", async () => {
+    state.register = [
+      guardian("gu-2", "Bo", "bo@example.com"),
+      { ...guardian("gu-3", "Bodil", "bodil@example.com"), isActive: false },
+      guardian("t-1", "Boris", "boris@example.com", "TEACHER"),
+      guardian("s-1", "Bosse", "bosse@example.com", "STUDENT"),
+    ];
+    open();
+    await loaded();
+    await userEvent.type(screen.getByLabelText("Sök bland vårdnadshavarna på namn eller adress"), "bo");
+    await screen.findByRole("button", { name: "Koppla Bo Berg" });
+    for (const name of ["Bodil", "Boris", "Bosse"]) expect(screen.queryByRole("button", { name: `Koppla ${name} Berg` })).toBeNull();
+  });
+
+  it("invites no guardian who has left", async () => {
+    state.onboarding = pupilOf({ guardians: [{ ...pupilOf().guardians[0]!, isActive: false }] });
+    open();
+    await loaded();
+    expect(screen.queryByRole("button", { name: "Skicka inbjudan till Gun Ek" })).toBeNull();
   });
 });

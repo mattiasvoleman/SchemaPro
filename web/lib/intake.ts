@@ -17,8 +17,13 @@ export interface IntakeGap {
   items: string[];
   /** How many more than `items` lists. */
   more: number;
-  /** On a gap about pupils: which pupil each of `items` is, in the same order. */
-  pupilIds?: string[];
+}
+
+/** The gaps about single pupils: the gateway answers how many, and who they are only when asked (GET /api/v1/intake/pupils). */
+export const PUPIL_GAPS: ReadonlySet<string> = new Set(["PUPILS_WITHOUT_HALF", "PUPILS_OUTSIDE_PARALLEL_GROUPS"]);
+
+export interface IntakeGapPupils {
+  pupils: { id: string; name: string; className: string }[];
 }
 
 export interface IntakeArea {

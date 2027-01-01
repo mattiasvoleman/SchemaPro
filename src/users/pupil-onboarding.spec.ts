@@ -28,7 +28,10 @@ function done(over: Partial<Omit<OnboardingFacts, 'pupil'>> & { pupil?: Partial<
       ...pupil,
     },
     placement: { classId: 'c7a', className: '7A', academicYearId: 'y1', academicYearName: '2026/27', isActive: true, starts: null },
-    groupYearId: 'y1',
+    year: { id: 'y1', name: '2026/27', isActive: true },
+    years: [{ id: 'y1', name: '2026/27', isActive: true }],
+    yearClass: { id: 'c7a', name: '7A' },
+    classListsRefused: false,
     guardians: [guardian()],
     halves: [],
     halfId: null,
@@ -55,6 +58,12 @@ describe('what is left to do for a pupil', () => {
     expect(codes(done({ guardians: [], pupil: { adultFrom: '2026-01-01', ofAge: true } }))).toEqual([]);
   });
 
+  it('asks for a guardian where nobody linked is still there, and says that one has left', () => {
+    expect(remainingOf(done({ guardians: [] }))).toEqual([{ code: 'NO_GUARDIAN', area: 'PERSONAL', ended: false }]);
+    expect(remainingOf(done({ guardians: [guardian({ isActive: false })] }))).toEqual([{ code: 'NO_GUARDIAN', area: 'PERSONAL', ended: true }]);
+    expect(remainingOf(done({ guardians: [guardian({ isActive: false }), guardian({ linkId: 'l2', guardianId: 'g2' })] }))).toEqual([]);
+  });
+
   it('asks for a half where the class has halves, by their names, and not once the pupil is in one', () => {
     const halves = [
       { id: 'h1', name: '7A-1' },
@@ -64,12 +73,14 @@ describe('what is left to do for a pupil', () => {
     expect(remainingOf(done({ halves, halfId: 'h2' }))).toEqual([]);
   });
 
-  it('asks about each division the pupil is in no group of, by the names of its groups', () => {
+  it('asks about each division the pupil is in no group of, by the names of its groups, and about none that is not asked', () => {
     const divisions = [
-      { key: 'block:sprak', groups: [{ id: 'f', name: 'Franska 7' }, { id: 's', name: 'Spanska 7' }], member: false },
-      { key: 'block:slojd', groups: [{ id: 'a', name: 'Slöjd 1' }], member: true },
+      { key: 'f,s', groups: [{ id: 'f', name: 'Franska 7' }, { id: 's', name: 'Spanska 7' }], member: false, asked: true },
+      { key: 'a,b', groups: [{ id: 'a', name: 'Slöjd 1' }, { id: 'b', name: 'Slöjd 2' }], member: true, asked: true },
+      // Many of the class are outside it: how the school has set it up.
+      { key: 'm,n', groups: [{ id: 'm', name: 'Arabiska' }, { id: 'n', name: 'Somaliska' }], member: false, asked: false },
     ];
-    expect(remainingOf(done({ divisions }))).toEqual([{ code: 'PARALLEL_GROUP', area: 'PLANERING', key: 'block:sprak', groups: ['Franska 7', 'Spanska 7'] }]);
+    expect(remainingOf(done({ divisions }))).toEqual([{ code: 'PARALLEL_GROUP', area: 'PLANERING', key: 'f,s', groups: ['Franska 7', 'Spanska 7'] }]);
   });
 
   it('asks for the invitations that are not sent, to those with an address who are still there', () => {
@@ -83,8 +94,12 @@ describe('what is left to do for a pupil', () => {
     expect(remainingOf(done({ guardians }))).toEqual([{ code: 'GUARDIAN_NOT_INVITED', area: 'PERSONAL', guardianId: 'g1', name: 'Vera Vik' }]);
   });
 
-  it('asks for the consents nobody has asked for, list by list', () => {
-    expect(remainingOf(done({ consents: [{ listId: 'k1', title: 'Foto' }] }))).toEqual([{ code: 'CONSENT_NOT_ASKED', area: 'DRIFT', listId: 'k1', title: 'Foto' }]);
+  it('asks for the consents nobody has asked for, list by list; of a pupil of age it says they are not written down', () => {
+    const consents = [{ listId: 'k1', title: 'Foto' }];
+    expect(remainingOf(done({ consents }))).toEqual([{ code: 'CONSENT_NOT_ASKED', area: 'DRIFT', listId: 'k1', title: 'Foto' }]);
+    expect(remainingOf(done({ consents, pupil: { adultFrom: '2026-01-01', ofAge: true } }))).toEqual([
+      { code: 'CONSENT_NOT_RECORDED', area: 'DRIFT', listId: 'k1', title: 'Foto' },
+    ]);
   });
 
   it('asks nothing for a pupil who has left', () => {

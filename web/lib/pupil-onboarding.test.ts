@@ -30,12 +30,13 @@ const fieldsOf = (source: string, name: string) => {
 
 const ONE_OF_EACH: RemainingRow[] = [
   { code: "NO_CLASS", area: "PERSONAL" },
-  { code: "NO_GUARDIAN", area: "PERSONAL" },
+  { code: "NO_GUARDIAN", area: "PERSONAL", ended: false },
   { code: "NO_HALF", area: "PLANERING", groups: ["A"] },
   { code: "PARALLEL_GROUP", area: "PLANERING", key: "block:b1", groups: ["A", "B"] },
   { code: "PUPIL_NOT_INVITED", area: "PERSONAL" },
   { code: "GUARDIAN_NOT_INVITED", area: "PERSONAL", guardianId: "g1", name: "Gun Ek" },
   { code: "CONSENT_NOT_ASKED", area: "DRIFT", listId: "l1", title: "Foto" },
+  { code: "CONSENT_NOT_RECORDED", area: "DRIFT", listId: "l1", title: "Foto" },
 ];
 
 describe("what the web reads of the gateway's rows", () => {
@@ -49,7 +50,7 @@ describe("what the web reads of the gateway's rows", () => {
   });
 
   it("has the gateway's fields on the pupil, the guardian and the class", () => {
-    for (const name of ["OnboardingGuardian", "OnboardingPlacement", "OnboardingDivision"]) {
+    for (const name of ["OnboardingGuardian", "OnboardingPlacement", "OnboardingDivision", "OnboardingYear"]) {
       expect(fieldsOf(GATEWAY, name).length).toBeGreaterThan(2);
       expect(fieldsOf(WEB, name)).toEqual(fieldsOf(GATEWAY, name));
     }
@@ -68,7 +69,7 @@ describe("what the web reads of the gateway's rows", () => {
 
 describe("where a row is done", () => {
   it("is a section of the page for each but the consents, which are asked from Checklistor", () => {
-    expect(ONE_OF_EACH.map(sectionOf)).toEqual(["details", "guardians", "groups", "groups", "invitations", "invitations", null]);
+    expect(ONE_OF_EACH.map(sectionOf)).toEqual(["details", "guardians", "groups", "groups", "invitations", "invitations", null, null]);
     for (const row of ONE_OF_EACH) {
       const section = sectionOf(row);
       if (section) expect(SECTIONS[section]).toMatch(/^ny-elev-/);

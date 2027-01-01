@@ -391,8 +391,7 @@ const DEMO_SCHOOL: IntakeView = {
           level: "SOFT",
           count: 0,
           items: [],
-          more: 0,
-          pupilIds: []
+          more: 0
         }
       ]
     },
@@ -415,8 +414,7 @@ const DEMO_SCHOOL: IntakeView = {
           level: "INFO",
           count: 0,
           items: [],
-          more: 0,
-          pupilIds: []
+          more: 0
         }
       ]
     },

@@ -3,7 +3,7 @@
 import { useState } from "react";
 import { useTranslations } from "next-intl";
 import { toast } from "sonner";
-import { keepFocus, useAccess } from "@/components/onboarding/access";
+import { keepFocus, useAccess, useLeaveGuard } from "@/components/onboarding/access";
 import { Button } from "@/components/ui/button";
 import { ConfirmDialog } from "@/components/ui/confirm-dialog";
 import { FormField } from "@/components/ui/form-field";
@@ -12,6 +12,7 @@ import { LoadError } from "@/components/ui/load-error";
 import { Notice } from "@/components/ui/notice";
 import { SearchField } from "@/components/ui/search-field";
 import { SectionCard } from "@/components/ui/section-card";
+import { Link } from "@/i18n/navigation";
 import { apiErrorText } from "@/lib/api-error-text";
 import { useRegister, useSaved } from "@/lib/pupil-onboarding-queries";
 import { SECTIONS, type PupilOnboarding } from "@/lib/pupil-onboarding";
@@ -24,11 +25,12 @@ const SHOWN = 8;
 const fullName = (person: { firstName: string; lastName: string }) => `${person.firstName} ${person.lastName}`;
 
 /** The person the address already belongs to, and what can be done with that. */
-type Taken = { person: Person; as: "guardian" | "linked" | "other" };
+type Taken = { person: Person; as: "guardian" | "linked" | "ended" | "other" };
 
 /**
  * Vårdnadshavare: who is linked; search first, among the guardians the school already has; then a new one. An address the
- * school already has is never answered with an error: a guardian who has it is offered to be linked.
+ * school already has is never answered with an error: an active guardian who has it is offered to be linked, and one who
+ * has left is said to have left.
  */
 export function GuardiansSection({ data }: { data: PupilOnboarding }) {
   const t = useTranslations("pupilOnboarding");
@@ -88,7 +90,7 @@ export function GuardiansSection({ data }: { data: PupilOnboarding }) {
       if (email !== "") {
         const person = (await register.read()).find((other) => other.email?.toLowerCase() === email.toLowerCase());
         if (person) {
-          setTaken({ person, as: linked.has(person.id) ? "linked" : person.role === "GUARDIAN" ? "guardian" : "other" });
+          setTaken({ person, as: !person.isActive ? "ended" : linked.has(person.id) ? "linked" : person.role === "GUARDIAN" ? "guardian" : "other" });
           return;
         }
       }
@@ -109,6 +111,10 @@ export function GuardiansSection({ data }: { data: PupilOnboarding }) {
     });
 
   const complete = form.firstName.trim() !== "" && form.lastName.trim() !== "";
+  useLeaveGuard(writes("PERSONAL") && adding && Object.values(form).some((field) => field.trim() !== ""), t("leave"));
+
+  const takenText = taken ? t(`taken.${taken.as}`, { name: fullName(taken.person), role: tRoles(taken.person.role) }) : null;
+  const found = searching && register.data ? (matches.length === 0 ? t("noGuardianFound") : t("hits", { count: matches.length })) : "";
 
   return (
     <SectionCard id={SECTIONS.guardians} tabIndex={-1} className="scroll-mt-20" title={t("guardiansTitle")} description={tPeople("guardiansHint")}>
@@ -143,13 +149,15 @@ export function GuardiansSection({ data }: { data: PupilOnboarding }) {
 
       {writes("PERSONAL") ? (
         <div className="space-y-4">
+          {/* In the page before there is anything to say, so that what comes into it is read out. */}
+          <p role="status" className="sr-only">
+            {takenText ?? found}
+          </p>
           <SearchField id="pupil-guardian-search" label={t("searchGuardian")} autoComplete="off" value={query} onValueChange={setQuery} />
           {searching && register.isError ? <LoadError variant="inline" title={t("registerFailed")} /> : null}
           {searching && register.data ? (
             matches.length === 0 ? (
-              <p className="text-sm text-muted-foreground" role="status">
-                {t("noGuardianFound")}
-              </p>
+              <p className="text-sm text-muted-foreground">{t("noGuardianFound")}</p>
             ) : (
               <ul className="divide-y text-sm" aria-label={t("searchResults")}>
                 {matches.slice(0, SHOWN).map((person) => (
@@ -202,11 +210,16 @@ export function GuardiansSection({ data }: { data: PupilOnboarding }) {
               {taken ? (
                 <Notice
                   tone="warning"
-                  title={t(`taken.${taken.as}`, { name: fullName(taken.person), role: tRoles(taken.person.role) })}
+                  role={null}
+                  title={takenText}
                   action={
                     taken.as === "guardian" ? (
                       <Button type="button" variant="outline" size="sm" aria-disabled={busy || undefined} onClick={() => void link(taken.person)}>
                         {t("linkName", { name: fullName(taken.person) })}
+                      </Button>
+                    ) : taken.as === "ended" ? (
+                      <Button asChild variant="outline" size="sm">
+                        <Link href="/admin/people">{t("backToPeople")}</Link>
                       </Button>
                     ) : undefined
                   }

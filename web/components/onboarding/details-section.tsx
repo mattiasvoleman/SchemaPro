@@ -3,7 +3,7 @@
 import { useState } from "react";
 import { useLocale, useTranslations } from "next-intl";
 import { toast } from "sonner";
-import { keepFocus, useAccess } from "@/components/onboarding/access";
+import { keepFocus, useAccess, useLeaveGuard } from "@/components/onboarding/access";
 import { ProtectedIdentity } from "@/components/people/protected-identity";
 import { Button } from "@/components/ui/button";
 import { FormField } from "@/components/ui/form-field";
@@ -59,11 +59,13 @@ export function DetailsSection({ data, onCreated }: { data: PupilOnboarding | nu
   const groups = useGroups().data;
   const saved = useSaved();
   const mutations = useCrudMutations<Record<string, unknown>>("/api/v1/users", [["people"]]);
-  // null: the form shows what the register holds, and follows it when somebody else changes it.
-  const [draft, setDraft] = useState<Draft | null>(null);
+  // Only what the reader has changed: every other field shows what the register holds, follows it when somebody else changes
+  // it, and is not sent.
+  const [draft, setDraft] = useState<Partial<Draft>>({});
 
-  const value = draft ?? (data ? draftOf(data) : EMPTY);
-  const set = (part: Partial<Draft>) => setDraft({ ...value, ...part });
+  const stored = data ? draftOf(data) : EMPTY;
+  const value = { ...stored, ...draft };
+  const set = (part: Partial<Draft>) => setDraft({ ...draft, ...part });
   const activeYearId = years?.find((year) => year.isActive)?.id ?? null;
   const options = homeClassOptions(groups, years, activeYearId, data?.placement?.classId ?? null);
   const chosenYear = years?.find((year) => year.id === groups?.find((group) => group.id === value.classId)?.academicYearId);
@@ -75,15 +77,32 @@ export function DetailsSection({ data, onCreated }: { data: PupilOnboarding | nu
   const complete = value.firstName.trim() !== "" && value.lastName.trim() !== "";
   const invited = data !== null && data.pupil.invitedAt !== null;
 
+  const email = value.email.trim();
+  const body = {
+    firstName: value.firstName.trim(),
+    lastName: value.lastName.trim(),
+    phone: value.phone.trim() || null,
+    studentGroupId: value.classId === NO_CLASS ? null : value.classId,
+  };
+  // What a save of somebody already made sends: the fields the reader changed to something the register does not hold.
+  const changes: Partial<typeof body> & { email?: string } = {};
+  if (data !== null) {
+    if (draft.firstName !== undefined && body.firstName !== stored.firstName) changes.firstName = body.firstName;
+    if (draft.lastName !== undefined && body.lastName !== stored.lastName) changes.lastName = body.lastName;
+    if (draft.phone !== undefined && body.phone !== (data.pupil.phone ?? null)) changes.phone = body.phone;
+    if (draft.classId !== undefined && value.classId !== stored.classId) changes.studentGroupId = body.studentGroupId;
+    if (draft.email !== undefined && email !== "" && email !== stored.email) changes.email = email;
+  }
+  // The gateway takes a new address and removes none: an emptied field is said at the field, and nothing is saved.
+  const emptied = data !== null && !invited && data.pupil.email !== null && draft.email !== undefined && email === "";
+  const dirty =
+    data === null
+      ? [value.firstName, value.lastName, value.email, value.phone].some((field) => field.trim() !== "") || value.classId !== NO_CLASS
+      : Object.keys(changes).length > 0 || emptied;
+  useLeaveGuard(writes("PERSONAL") && dirty, t("leave"));
+
   const save = async () => {
-    if (pending || !complete) return;
-    const email = value.email.trim();
-    const body = {
-      firstName: value.firstName.trim(),
-      lastName: value.lastName.trim(),
-      phone: value.phone.trim() || null,
-      studentGroupId: value.classId === NO_CLASS ? null : value.classId,
-    };
+    if (pending || !complete || emptied || (data !== null && !dirty)) return;
     try {
       if (data === null) {
         // No invitation from here: that is the last section's, and only on a press.
@@ -91,11 +110,10 @@ export function DetailsSection({ data, onCreated }: { data: PupilOnboarding | nu
         toast.success(tCommon("created"));
         onCreated(created.id);
       } else {
-        const addressChanged = email !== "" && email !== (data.pupil.email ?? "");
-        await mutations.update.mutateAsync({ id: data.pupil.id, ...body, ...(addressChanged ? { email } : {}) });
+        await mutations.update.mutateAsync({ id: data.pupil.id, ...changes });
         toast.success(tCommon("updated"));
       }
-      setDraft(null);
+      setDraft({});
       await saved();
       keepFocus(SECTIONS.details);
     } catch (error) {
@@ -122,7 +140,13 @@ export function DetailsSection({ data, onCreated }: { data: PupilOnboarding | nu
             <FormField id="pupil-last" label={tPeople("lastName")}>
               <Input autoComplete="off" value={value.lastName} onChange={(e) => set({ lastName: e.target.value })} />
             </FormField>
-            <FormField id="pupil-email" label={tPeople("email")} optional hint={invited ? t("emailFixed") : tPeople("emailOptionalHint")}>
+            <FormField
+              id="pupil-email"
+              label={tPeople("email")}
+              optional
+              hint={invited ? t("emailFixed") : tPeople("emailOptionalHint")}
+              error={emptied ? t("emailKept") : undefined}
+            >
               <Input type="email" autoComplete="off" value={value.email} disabled={invited} onChange={(e) => set({ email: e.target.value })} />
             </FormField>
             <FormField id="pupil-phone" label={tPeople("phone")} optional>
@@ -130,7 +154,8 @@ export function DetailsSection({ data, onCreated }: { data: PupilOnboarding | nu
             </FormField>
             <FormField id="pupil-class" label={tPeople("class")} hint={startText ?? undefined}>
               {(control) => (
-                <Select value={value.classId} onValueChange={(classId) => set({ classId })}>
+                // Radix reports "" when the value has no item (a class this page has not read yet): that is no choice.
+                <Select value={value.classId} onValueChange={(classId) => classId !== "" && set({ classId })}>
                   <SelectTrigger {...control}>
                     <SelectValue />
                   </SelectTrigger>
@@ -146,7 +171,7 @@ export function DetailsSection({ data, onCreated }: { data: PupilOnboarding | nu
               )}
             </FormField>
           </div>
-          <Button type="submit" aria-disabled={pending || undefined} aria-busy={pending} disabled={!complete}>
+          <Button type="submit" aria-disabled={pending || undefined} aria-busy={pending} disabled={!complete || emptied || (data !== null && !dirty)}>
             {data === null ? t("create") : t("saveDetails")}
           </Button>
         </form>

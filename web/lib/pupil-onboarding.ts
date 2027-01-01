@@ -33,18 +33,29 @@ export interface OnboardingPlacement {
 export interface OnboardingDivision {
   key: string;
   groups: GroupRef[];
-  /** The pupil is in a group of the block or subject. */
+  /** The pupil is in one of the groups. */
   member: boolean;
+  /** Few enough of the class are outside them for the page to ask about the ones who are (src/users/pupil-gaps.ts). */
+  asked: boolean;
+}
+
+export interface OnboardingYear {
+  id: string;
+  name: string;
+  isActive: boolean;
 }
 
 export type RemainingRow =
   | { code: "NO_CLASS"; area: "PERSONAL" }
-  | { code: "NO_GUARDIAN"; area: "PERSONAL" }
+  /** No active guardian; `ended` when somebody who has left is still linked. */
+  | { code: "NO_GUARDIAN"; area: "PERSONAL"; ended: boolean }
   | { code: "NO_HALF"; area: "PLANERING"; groups: string[] }
   | { code: "PARALLEL_GROUP"; area: "PLANERING"; key: string; groups: string[] }
   | { code: "PUPIL_NOT_INVITED"; area: "PERSONAL" }
   | { code: "GUARDIAN_NOT_INVITED"; area: "PERSONAL"; guardianId: string; name: string }
-  | { code: "CONSENT_NOT_ASKED"; area: "DRIFT"; listId: string; title: string };
+  | { code: "CONSENT_NOT_ASKED"; area: "DRIFT"; listId: string; title: string }
+  /** A pupil of age is not asked: the answer they give is written down in Checklistor. */
+  | { code: "CONSENT_NOT_RECORDED"; area: "DRIFT"; listId: string; title: string };
 
 export interface PupilOnboarding {
   pupil: {
@@ -58,8 +69,16 @@ export interface PupilOnboarding {
     adultFrom: string | null;
     ofAge: boolean | null;
   };
+  /** The class the register holds for the pupil today, whichever läsår the page shows. */
   placement: OnboardingPlacement | null;
-  groupYearId: string | null;
+  /** The läsår the halves, groups and divisions are of. */
+  year: OnboardingYear | null;
+  /** What the page may switch between: the active läsår, the one that follows it and the class's own. */
+  years: OnboardingYear[];
+  /** The pupil's class in `year`: for a year not yet active, as its activation would leave them. */
+  yearClass: GroupRef | null;
+  /** The class lists of `year` cannot be counted yet. */
+  classListsRefused: boolean;
   guardians: OnboardingGuardian[];
   halves: GroupRef[];
   halfId: string | null;
@@ -93,6 +112,7 @@ export function sectionOf(row: RemainingRow): SectionKey | null {
     case "GUARDIAN_NOT_INVITED":
       return "invitations";
     case "CONSENT_NOT_ASKED":
+    case "CONSENT_NOT_RECORDED":
       return null;
   }
 }
@@ -105,6 +125,7 @@ export function rowKey(row: RemainingRow): string {
     case "PARALLEL_GROUP":
       return `${row.code}:${row.key}`;
     case "CONSENT_NOT_ASKED":
+    case "CONSENT_NOT_RECORDED":
       return `${row.code}:${row.listId}`;
     default:
       return row.code;

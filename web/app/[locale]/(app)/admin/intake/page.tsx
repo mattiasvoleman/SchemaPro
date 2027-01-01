@@ -1,11 +1,11 @@
 "use client";
 
-import { useState } from "react";
+import { useId, useState } from "react";
 import { useTranslations } from "next-intl";
 import { ArrowRight } from "lucide-react";
 import { Link } from "@/i18n/navigation";
-import { GRADE_GAPS, ownerOf, type IntakeArea, type IntakeGap, type IntakeLevel, type IntakeView } from "@/lib/intake";
-import { useIntake } from "@/lib/intake-queries";
+import { GRADE_GAPS, PUPIL_GAPS, ownerOf, type IntakeArea, type IntakeGap, type IntakeLevel, type IntakeView } from "@/lib/intake";
+import { useGapPupils, useIntake } from "@/lib/intake-queries";
 import { Page } from "@/components/layout/page";
 import { PageHeader } from "@/components/layout/page-header";
 import { Badge, type BadgeProps } from "@/components/ui/badge";
@@ -18,7 +18,8 @@ import { Skeleton } from "@/components/ui/skeleton";
 
 /**
  * Vad kom in: what the school's base data holds and what is missing from it, counted against what Generera and the steps after it
- * ask for. The page READS and counts; it writes nothing, and every gap is a link to the page that owns it.
+ * ask for. The page READS and counts; it writes nothing, and every gap is a link to the page that owns it. Of the gaps about
+ * single pupils it shows the number, and the names only when the reader asks for them.
  *
  * It never says that a week can be laid, or that the school is ready: a page with no gap is the absence of the gaps the gateway
  * counts (src/intake/intake.ts) and nothing more, and the first thing it says under a clean count is to run Kontrollera veckan.
@@ -98,9 +99,10 @@ export default function IntakePage() {
           <p className="max-w-3xl text-sm text-muted-foreground">{t(prepared ? "introPrepared" : "intro")}</p>
           {view.startingNextYear ? <p className="text-sm">{t("startingNext", { count: view.startingNextYear.count, year: view.startingNextYear.yearName })}</p> : null}
           {prepared && view.classSizes.length > 0 ? <ClassSizes classes={view.classSizes} /> : null}
-          <div className="grid gap-4 lg:grid-cols-2 [&>*]:min-w-0">
+          {/* Keyed by the year: a list of names opened for one year is not carried into the other. */}
+          <div key={view.year?.id ?? ""} className="grid gap-4 lg:grid-cols-2 [&>*]:min-w-0">
             {view.areas.map((area) => (
-              <AreaCard key={area.area} area={area} />
+              <AreaCard key={area.area} area={area} preparedId={prepared ? view.year!.id : undefined} />
             ))}
           </div>
         </>
@@ -151,7 +153,7 @@ function Summary({ hard, soft, info, year }: { hard: number; soft: number; info:
   );
 }
 
-function AreaCard({ area }: { area: IntakeArea }) {
+function AreaCard({ area, preparedId }: { area: IntakeArea; preparedId: string | undefined }) {
   const t = useTranslations("intake");
   const there = area.gaps.filter((gap) => gap.count > 0);
   // A count a newer gateway has and this build has no words for is left out of the line, never written as a key.
@@ -171,7 +173,7 @@ function AreaCard({ area }: { area: IntakeArea }) {
       ) : (
         <ul className="space-y-3">
           {there.map((gap) => (
-            <GapRow key={gap.code} gap={gap} />
+            <GapRow key={gap.code} gap={gap} preparedId={preparedId} />
           ))}
         </ul>
       )}
@@ -179,7 +181,8 @@ function AreaCard({ area }: { area: IntakeArea }) {
   );
 }
 
-function GapRow({ gap }: { gap: IntakeGap }) {
+/** `preparedId` is the shown year when it is not the active one. */
+function GapRow({ gap, preparedId }: { gap: IntakeGap; preparedId: string | undefined }) {
   const t = useTranslations("intake");
   const tNav = useTranslations("nav");
   const owner = ownerOf(gap.code);
@@ -197,7 +200,11 @@ function GapRow({ gap }: { gap: IntakeGap }) {
         <span className="text-sm font-medium">{known ? t(`gaps.${gap.code}.title`, { count: gap.count }) : gap.code}</span>
       </div>
       {hint !== null ? <p className="text-sm text-muted-foreground">{hint}</p> : null}
-      {items.length === 0 ? null : gap.pupilIds ? <PupilLinks ids={gap.pupilIds} names={gap.items} more={gap.more} /> : <p className="text-sm">{t("appliesTo", { items: items.join(", ") })}</p>}
+      {PUPIL_GAPS.has(gap.code) ? (
+        <GapPupils gap={gap} title={known ? t(`gaps.${gap.code}.title`, { count: gap.count }) : gap.code} preparedId={preparedId} />
+      ) : items.length === 0 ? null : (
+        <p className="text-sm">{t("appliesTo", { items: items.join(", ") })}</p>
+      )}
       {owner !== null ? (
         <Button asChild variant="ghost" size="sm">
           <Link href={owner.href}>
@@ -210,19 +217,44 @@ function GapRow({ gap }: { gap: IntakeGap }) {
   );
 }
 
-/** The pupils of a gap, each a link to the pupil's own page, where it is mended. */
-function PupilLinks({ ids, names, more }: { ids: string[]; names: string[]; more: number }) {
+/** The pupils of a gap, on a press: each with the class and a link to the pupil's own page, where it is mended. */
+function GapPupils({ gap, title, preparedId }: { gap: IntakeGap; title: string; preparedId: string | undefined }) {
   const t = useTranslations("intake");
+  const [open, setOpen] = useState(false);
+  const pupils = useGapPupils(gap.code, preparedId, gap.count, open);
+  const id = useId();
+  // The pupil's page shows the halves and groups of the year the link comes from.
+  const ofYear = preparedId === undefined ? "" : `&lasar=${preparedId}`;
   return (
-    <ul aria-label={t("pupilLinks")} className="flex flex-wrap gap-x-4 gap-y-1 text-sm">
-      {ids.map((id, index) => (
-        <li key={id}>
-          <Link href={`/admin/people/pupil?id=${id}`} className="inline-flex min-h-6 items-center underline underline-offset-2">
-            {names[index]}
-          </Link>
-        </li>
-      ))}
-      {more > 0 ? <li className="inline-flex min-h-6 items-center text-muted-foreground">{t("more", { count: more })}</li> : null}
-    </ul>
+    <div className="space-y-2">
+      <Button
+        variant="outline"
+        size="sm"
+        aria-expanded={open}
+        aria-controls={id}
+        aria-label={t(open ? "hidePupilsNamed" : "showPupilsNamed", { gap: title })}
+        onClick={() => setOpen(!open)}
+      >
+        {t(open ? "hidePupils" : "showPupils")}
+      </Button>
+      <div id={id}>
+        {!open ? null : pupils.data ? (
+          <ul aria-label={t("pupilLinks")} className="grid gap-x-4 gap-y-1 text-sm sm:grid-cols-2 [&>*]:min-w-0">
+            {pupils.data.pupils.map((pupil) => (
+              <li key={pupil.id} className="flex flex-wrap items-center gap-x-2">
+                <Link href={`/admin/people/pupil?id=${pupil.id}${ofYear}`} className="inline-flex min-h-6 items-center underline underline-offset-2 [overflow-wrap:anywhere]">
+                  {pupil.name}
+                </Link>
+                <span className="text-muted-foreground">{pupil.className}</span>
+              </li>
+            ))}
+          </ul>
+        ) : pupils.isError ? (
+          <LoadError variant="inline" title={t("pupilsFailed")} />
+        ) : (
+          <Skeleton className="h-16 w-full" />
+        )}
+      </div>
+    </div>
   );
 }

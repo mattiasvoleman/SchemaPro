@@ -862,6 +862,17 @@ describe("People page", () => {
       expect(screen.queryByRole("textbox", { name: /^adultFrom/ })).toBeNull();
     });
 
+    it("is saved with the changed fields alone, so that nothing else somebody wrote since is undone", async () => {
+      const user = userEvent.setup();
+      render(<PeoplePage />);
+
+      await user.click(editButton("Alma Berg")); // in 7A
+      await user.type(screen.getByLabelText(/^phone/), "070");
+      await user.click(screen.getByRole("button", { name: "save" }));
+
+      expect(updatePerson).toHaveBeenCalledWith({ id: "st-1", phone: "070" });
+    });
+
     it("is given an address by editing, which is saved as the address and nothing else, and can invite at once", async () => {
       inviteOne.mockResolvedValue({ id: "st-3", emailSent: true });
       const user = userEvent.setup();
@@ -1800,10 +1811,7 @@ describe("People page", () => {
       expect(screen.getByRole("switch", { name: "hrReadLabel" })).toBeChecked();
       // A name change leaves the profile as it is stored.
       await user.click(screen.getByRole("button", { name: "save" }));
-      const unchanged = updatePerson.mock.calls[0]![0] as Record<string, unknown>;
-      expect(unchanged).toMatchObject({ id: "a-1", role: "SCHOOL_ADMIN" });
-      expect(unchanged).not.toHaveProperty("adminProfile");
-      expect(unchanged).not.toHaveProperty("hrRead");
+      expect(updatePerson.mock.calls[0]![0]).toEqual({ id: "a-1" });
 
       await user.click(editButton("Rita Nilsson"));
       await user.click(await screen.findByRole("switch", { name: "hrReadLabel" }));

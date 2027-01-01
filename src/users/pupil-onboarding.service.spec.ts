@@ -1,5 +1,6 @@
 import { createPrismaMock, createTxMock, testUser, type TxMock } from '../../test/utils/prisma-mock';
 import type { PrismaService } from '../database/prisma.service';
+import * as rosters from '../year-rollover/projected-rosters';
 import { PupilOnboardingService } from './pupil-onboarding.service';
 
 const admin = testUser({ schoolId: 'school-1' });
@@ -7,6 +8,15 @@ const PUPIL = 'd0000000-0000-4000-8000-000000000001';
 const MATE = 'd0000000-0000-4000-8000-000000000002';
 const GUARDIAN = 'e0000000-0000-4000-8000-000000000001';
 const ACTIVE = { name: '2026/27', isActive: true, startDate: new Date('2026-08-17') };
+const YEARS = [
+  { id: 'y1', name: '2026/27', isActive: true, startDate: new Date('2026-08-17'), predecessorId: null },
+  { id: 'y2', name: '2027/28', isActive: false, startDate: new Date('2027-08-16'), predecessorId: 'y1' },
+];
+/** The classes as the database holds them: 7A of this year, 8A of the next. */
+const CLASSES: Record<string, { name: string; academicYearId: string }> = {
+  c7a: { name: '7A', academicYearId: 'y1' },
+  c8a: { name: '8A', academicYearId: 'y2' },
+};
 
 interface Stand {
   pupil?: object | null;
@@ -40,11 +50,16 @@ function setup(stand: Stand = {}) {
       : stand.pupil,
   );
   tx['guardianStudent']!['findMany']!.mockResolvedValue(stand.links ?? []);
-  tx['academicYear']!['findFirst']!.mockResolvedValue({ id: 'y1' });
-  tx['academicYear']!['findUnique']!.mockResolvedValue({ isActive: true, predecessorId: null });
-  tx['studentGroup']!['findMany']!.mockImplementation(async (args: { where: { kind: string } }) =>
-    args.where.kind === 'CLASS' ? [{ id: 'c7a', halves: stand.halves ?? [] }] : (stand.teaching ?? []),
+  tx['academicYear']!['findMany']!.mockResolvedValue(YEARS);
+  tx['studentGroup']!['findMany']!.mockImplementation(async (args: { where: { kind: string; id?: { in: string[] } } }) =>
+    args.where.kind === 'CLASS'
+      ? (args.where.id?.in ?? ['c7a']).map((id) => ({ id, name: CLASSES[id]!.name, halves: stand.halves ?? [] }))
+      : (stand.teaching ?? []),
   );
+  tx['studentGroup']!['findFirst']!.mockImplementation(async ({ where }: { where: { id: string; academicYearId: string } }) => {
+    const found = CLASSES[where.id];
+    return found?.academicYearId === where.academicYearId ? { id: where.id, name: found.name } : null;
+  });
   tx['user']!['findMany']!.mockResolvedValue([
     { id: PUPIL, studentGroupId: 'c7a' },
     { id: MATE, studentGroupId: 'c7a' },
@@ -85,6 +100,7 @@ describe('PupilOnboardingService.read', () => {
     expect(view.remaining.map((row) => row.code)).toEqual(['NO_GUARDIAN', 'PUPIL_NOT_INVITED']);
     // No halves and no groups: no roster of the class is read.
     expect(tx['user']!['findMany']).not.toHaveBeenCalled();
+    expect(tx['studentGroup']!['findFirst']).not.toHaveBeenCalled();
     expect(tx['consentEntry']!['findMany']).not.toHaveBeenCalled();
   });
 
@@ -135,10 +151,10 @@ describe('PupilOnboardingService.read', () => {
       { id: 'd3', studentGroupId: 'c7a' },
     ]);
     const view = await divided.service.read(PUPIL, admin);
-    expect(view.divisions).toEqual([{ key: 'block:b1', groups: [{ id: 'fr', name: 'Franska' }, { id: 'es', name: 'Spanska' }], member: false }]);
+    expect(view.divisions).toEqual([{ key: 'es,fr', groups: [{ id: 'fr', name: 'Franska' }, { id: 'es', name: 'Spanska' }], member: false, asked: true }]);
     expect(view.halfId).toBeNull();
     expect(view.remaining).toContainEqual({ code: 'NO_HALF', area: 'PLANERING', groups: ['7A-1'] });
-    expect(view.remaining).toContainEqual({ code: 'PARALLEL_GROUP', area: 'PLANERING', key: 'block:b1', groups: ['Franska', 'Spanska'] });
+    expect(view.remaining).toContainEqual({ code: 'PARALLEL_GROUP', area: 'PLANERING', key: 'es,fr', groups: ['Franska', 'Spanska'] });
   });
 
   it('says a class of a year that has not begun by its first day', async () => {
@@ -173,7 +189,74 @@ describe('PupilOnboardingService.read', () => {
     expect(young.pupil.ofAge).toBe(false);
     expect(young.remaining.map((row) => row.code)).toEqual(['NO_CLASS', 'NO_GUARDIAN']);
     // A pupil with no class chooses among the active year's groups.
-    expect(young.groupYearId).toBe('y1');
+    expect(young.year).toEqual({ id: 'y1', name: '2026/27', isActive: true });
+    expect(young.yearClass).toBeNull();
+  });
+
+  describe('the läsår the halves and groups are of', () => {
+    afterEach(() => jest.restoreAllMocks());
+
+    /** The projection of the next year: the pupil moves from 7A to 8A. */
+    const projected = () =>
+      jest.spyOn(rosters, 'rostersOfYear').mockImplementation(async (_tx, _viewer, yearId) =>
+        yearId === 'y2'
+          ? { kind: 'PROJECTED', homeOf: new Map([[PUPIL, 'c8a']]), counts: { moved: 1, graduates: 0, unplaced: 0 }, membershipsOutOfDate: { missing: 0, stale: 0 } }
+          : rosters.CURRENT,
+      );
+
+    it('is the class’s own, else the active one, when none is asked for', async () => {
+      const { service } = setup();
+      const view = await service.read(PUPIL, admin);
+      expect(view.year).toEqual({ id: 'y1', name: '2026/27', isActive: true });
+      expect(view.years).toEqual([
+        { id: 'y1', name: '2026/27', isActive: true },
+        { id: 'y2', name: '2027/28', isActive: false },
+      ]);
+      expect(view.yearClass).toEqual({ id: 'c7a', name: '7A' });
+      expect(view.classListsRefused).toBe(false);
+    });
+
+    it('is the one asked for, with the class the activation would leave the pupil in, and the register’s class beside it', async () => {
+      projected();
+      const { tx, service } = setup({
+        halves: [{ id: 'h8', name: '8A-1' }],
+        teaching: [{ id: 'es8', name: 'Spanska 8' }],
+        members: [{ studentGroupId: 'es8', studentId: PUPIL }],
+      });
+      tx['user']!['findMany']!.mockImplementation(async (args: { where: { id?: unknown } }) =>
+        args.where.id ? [{ id: PUPIL, studentGroupId: 'c7a' }] : [],
+      );
+      const view = await service.read(PUPIL, admin, 'y2');
+      expect(view.placement).toMatchObject({ classId: 'c7a', className: '7A', isActive: true });
+      expect(view.year).toEqual({ id: 'y2', name: '2027/28', isActive: false });
+      expect(view.yearClass).toEqual({ id: 'c8a', name: '8A' });
+      expect(view.halves).toEqual([{ id: 'h8', name: '8A-1' }]);
+      expect(view.remaining).toContainEqual({ code: 'NO_HALF', area: 'PLANERING', groups: ['8A-1'] });
+      // The memberships are the asked year's, and the consent lists the class's the pupil is in today.
+      expect(tx['studentGroupMember']!['findMany']!.mock.calls.at(-1)![0].where).toEqual({ studentId: PUPIL, studentGroup: { academicYearId: 'y2' } });
+      expect(tx['consentList']!['findMany']!.mock.calls[0]![0].where).toMatchObject({ studentGroupId: 'c7a' });
+    });
+
+    it('says a year whose class lists cannot be counted yet, and answers the rest', async () => {
+      jest.spyOn(rosters, 'rostersOfYear').mockRejectedValue(rosters.notActivated('2027/28', '2026/27'));
+      const { service } = setup({ halves: [{ id: 'h1', name: '7A-1' }], links: [LINK] });
+      const view = await service.read(PUPIL, admin, 'y2');
+      expect(view).toMatchObject({ classListsRefused: true, yearClass: null, halves: [], divisions: [] });
+      expect(view.guardians).toHaveLength(1);
+      expect(view.remaining.map((row) => row.code)).toEqual(['PUPIL_NOT_INVITED', 'GUARDIAN_NOT_INVITED']);
+    });
+
+    it('lets every other refusal of that reading through', async () => {
+      jest.spyOn(rosters, 'rostersOfYear').mockRejectedValue(new Error('databasen'));
+      const { service } = setup();
+      await expect(service.read(PUPIL, admin, 'y2')).rejects.toThrow('databasen');
+    });
+
+    it('answers 404 for a year the page does not switch between', async () => {
+      const { tx, service } = setup();
+      await expect(service.read(PUPIL, admin, 'y9')).rejects.toMatchObject({ status: 404 });
+      expect(reads(tx)).toEqual([]);
+    });
   });
 
   it('asks about the open lists with neither an answer nor a request that waits', async () => {

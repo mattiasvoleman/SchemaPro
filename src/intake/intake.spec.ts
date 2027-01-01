@@ -1,14 +1,4 @@
-import {
-  assess,
-  GAP_DEFINITIONS,
-  INTAKE_AREAS,
-  INTAKE_FOUND,
-  ITEM_CAP,
-  YEAR_BOUND_AREAS,
-  type IntakeFacts,
-  type IntakeGapCode,
-  type IntakeView,
-} from './intake';
+import { assess, GAP_DEFINITIONS, INTAKE_AREAS, INTAKE_FOUND, ITEM_CAP, YEAR_BOUND_AREAS, type IntakeFacts, type IntakeGapCode, type IntakeView, sortGapPupils } from './intake';
 
 const none = { count: 0, names: [] as string[] };
 
@@ -39,8 +29,8 @@ function healthy(overrides: Partial<IntakeFacts> = {}): IntakeFacts {
     classesWithoutPost: none,
     teachingGroups: 2,
     teachingGroupsWithoutMembers: none,
-    pupilsWithoutHalf: { count: 0, pupils: [] },
-    pupilsOutsideParallelGroups: { count: 0, pupils: [] },
+    pupilsWithoutHalf: 0,
+    pupilsOutsideParallelGroups: 0,
     teachers: 12,
     students: 80,
     studentsWithoutClass: 0,
@@ -297,29 +287,22 @@ describe('the names a gap lists', () => {
 });
 
 describe('the two gaps about pupils (Ny elev)', () => {
-  const pupils = ['Örjan Ek', 'Anna Berg', 'Åsa Alm', 'Zeb Ny'].map((name, index) => ({ id: `p${index}`, name }));
-
-  it('names the pupils in Swedish order, each with its id at the same place, and cuts the two alike', () => {
-    const many = Array.from({ length: ITEM_CAP + 3 }, (_, index) => ({ id: `id-${index}`, name: `Elev ${index}` }));
-    const view = assess(healthy({ pupilsWithoutHalf: { count: 4, pupils }, pupilsOutsideParallelGroups: { count: many.length, pupils: many } }));
-    expect(gapOf(view, 'PUPILS_WITHOUT_HALF')).toEqual({
-      code: 'PUPILS_WITHOUT_HALF',
-      level: 'SOFT',
-      count: 4,
-      items: ['Anna Berg', 'Zeb Ny', 'Åsa Alm', 'Örjan Ek'],
-      pupilIds: ['p1', 'p3', 'p2', 'p0'],
-      more: 0,
-    });
-    const outside = gapOf(view, 'PUPILS_OUTSIDE_PARALLEL_GROUPS');
-    expect(outside).toMatchObject({ level: 'INFO', count: ITEM_CAP + 3, more: 3 });
-    expect(outside.pupilIds).toEqual(outside.items.map((name) => `id-${name.slice('Elev '.length)}`));
-    expect(outside.pupilIds).toHaveLength(ITEM_CAP);
+  it('are counts with no name: who they are is asked for by itself', () => {
+    const view = assess(healthy({ pupilsWithoutHalf: 4, pupilsOutsideParallelGroups: ITEM_CAP + 3 }));
+    expect(gapOf(view, 'PUPILS_WITHOUT_HALF')).toEqual({ code: 'PUPILS_WITHOUT_HALF', level: 'SOFT', count: 4, items: [], more: 0 });
+    expect(gapOf(view, 'PUPILS_OUTSIDE_PARALLEL_GROUPS')).toEqual({ code: 'PUPILS_OUTSIDE_PARALLEL_GROUPS', level: 'INFO', count: ITEM_CAP + 3, items: [], more: 0 });
     expect(view).toMatchObject({ hard: 0, soft: 1, info: 1 });
   });
 
-  it('waits for the year like the rest of what is the year\'s', () => {
-    const view = assess(healthy({ year: null, pupilsWithoutHalf: { count: 4, pupils } }));
+  it('wait for the year like the rest of what is the year\'s', () => {
+    const view = assess(healthy({ year: null, pupilsWithoutHalf: 4 }));
     expect(gapOf(view, 'PUPILS_WITHOUT_HALF')).toMatchObject({ count: 0, items: [] });
+  });
+
+  it('are listed by class and then by name, in Swedish order with numbers as numbers', () => {
+    const pupil = (id: string, className: string, name: string) => ({ id, className, name });
+    const listed = sortGapPupils([pupil('1', '10A', 'Anna'), pupil('2', '7A', 'Örjan'), pupil('3', '7A', 'Åsa'), pupil('4', '7A', 'Zeb')]);
+    expect(listed.map((entry) => `${entry.className} ${entry.name}`)).toEqual(['7A Zeb', '7A Åsa', '7A Örjan', '10A Anna']);
   });
 });
 

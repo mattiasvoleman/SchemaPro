@@ -1,4 +1,4 @@
-import { Injectable, NotFoundException } from '@nestjs/common';
+import { ConflictException, Injectable, NotFoundException } from '@nestjs/common';
 import type { PrismaClient } from '@prisma/client';
 import { recordRead } from '../access-log/access-log';
 import type { AuthenticatedUser } from '../auth/interfaces/authenticated-user.interface';
@@ -6,7 +6,9 @@ import { consentStateOf, type ConsentKind, type StateAsk } from '../checklists/c
 import { requireSchoolId } from '../common/utils/request-context';
 import { todayInZone } from '../common/utils/time';
 import { PrismaService } from '../database/prisma.service';
-import { readClassGaps } from './pupil-gaps.read';
+import { ROLLOVER_NOT_ACTIVATED, rostersOfYear } from '../year-rollover/projected-rosters';
+import { placementYearsOf } from './placement';
+import { readClassGaps, readClassInYear, type ClassGaps } from './pupil-gaps.read';
 import { remainingOf, type OnboardingFacts, type PupilOnboarding } from './pupil-onboarding';
 
 /** app.ack_status's columns used here. */
@@ -18,19 +20,28 @@ interface AskRow {
   met: boolean;
 }
 
+interface ShownYear {
+  id: string;
+  name: string;
+  isActive: boolean;
+  predecessorId: string | null;
+}
+
 const byName = new Intl.Collator('sv', { numeric: true });
 const dayOf = (date: Date): string => date.toISOString().slice(0, 10);
 
 /**
  * Ny elev (GET /api/v1/pupil-onboarding/:studentId): one pupil's class, guardians, halves and groups and what is left to
- * do (pupil-onboarding.ts). It reads in one transaction as the person asking, under row security, and writes nothing:
+ * do (pupil-onboarding.ts). The halves and groups are those of one läsår: the one asked for, else the pupil's class's,
+ * else the active one. For a year not yet active the class is the one its activation would leave the pupil in, as
+ * *Vad kom in* counts it. It reads in one transaction as the person asking, under row security, and writes nothing:
  * every change the page makes goes through the route that owns it. Read in the läslogg as the pupil and their guardians.
  */
 @Injectable()
 export class PupilOnboardingService {
   constructor(private readonly prisma: PrismaService) {}
 
-  async read(studentId: string, user: AuthenticatedUser): Promise<PupilOnboarding> {
+  async read(studentId: string, user: AuthenticatedUser, academicYearId?: string): Promise<PupilOnboarding> {
     const schoolId = requireSchoolId(user);
     const now = new Date();
     return this.prisma.withRls(user, async (tx) => {
@@ -53,7 +64,16 @@ export class PupilOnboardingService {
       if (!pupil) throw new NotFoundException({ message: 'Personen finns inte.', code: 'PERSON_NOT_FOUND' });
 
       const home = pupil.studentGroup;
-      const yearId = home?.academicYearId ?? (await tx.academicYear.findFirst({ where: { schoolId, isActive: true }, select: { id: true } }))?.id ?? null;
+      const all = await tx.academicYear.findMany({
+        where: { schoolId },
+        select: { id: true, name: true, isActive: true, startDate: true, predecessorId: true },
+        orderBy: { startDate: 'asc' },
+      });
+      const placed = placementYearsOf(all);
+      const shown: ShownYear[] = all.filter((row) => row.id === placed.activeId || row.id === placed.nextId || row.id === home?.academicYearId);
+      const wanted = academicYearId ?? home?.academicYearId ?? placed.activeId;
+      const year = shown.find((row) => row.id === wanted) ?? null;
+      if (academicYearId !== undefined && !year) throw new NotFoundException('The requested record does not exist.');
 
       const links = await tx.guardianStudent.findMany({
         where: { studentId },
@@ -61,13 +81,13 @@ export class PupilOnboardingService {
         orderBy: [{ guardian: { lastName: 'asc' } }, { guardian: { firstName: 'asc' } }, { guardianId: 'asc' }],
       });
 
-      const [gaps] = home && yearId ? await readClassGaps(tx, user, yearId, [home.id]) : [];
+      const { yearClass, gaps, refused } = year ? await classOfYear(tx, user, year, home, studentId) : NO_CLASS_IN_YEAR;
       const halves = gaps?.halves ?? [];
       const memberships =
-        yearId === null
+        year === null
           ? []
           : await tx.studentGroupMember.findMany({
-              where: { studentId, studentGroup: { academicYearId: yearId } },
+              where: { studentId, studentGroup: { academicYearId: year.id } },
               select: { studentGroup: { select: { id: true, name: true, halfOfId: true } } },
             });
       const adultFrom = pupil.adultDate ? dayOf(pupil.adultDate.adultFrom) : null;
@@ -95,7 +115,10 @@ export class PupilOnboardingService {
               starts: !home.academicYear.isActive && home.academicYear.startDate.getTime() > now.getTime() ? dayOf(home.academicYear.startDate) : null,
             }
           : null,
-        groupYearId: yearId,
+        year: year && { id: year.id, name: year.name, isActive: year.isActive },
+        years: shown.map((row) => ({ id: row.id, name: row.name, isActive: row.isActive })),
+        yearClass,
+        classListsRefused: refused,
         guardians: links.map(({ id, guardian }) => ({
           linkId: id,
           guardianId: guardian.id,
@@ -112,7 +135,12 @@ export class PupilOnboardingService {
           .filter((group) => group.halfOfId === null)
           .map(({ id, name }) => ({ id, name }))
           .sort((a, b) => byName.compare(a.name, b.name) || (a.id < b.id ? -1 : 1)),
-        divisions: (gaps?.divisions ?? []).map((division) => ({ key: division.key, groups: division.groups, member: division.covered.has(studentId) })),
+        divisions: (gaps?.divisions ?? []).map((division) => ({
+          key: division.key,
+          groups: division.groups,
+          member: division.covered.has(studentId),
+          asked: division.asked,
+        })),
         consents: home && pupil.isActive ? await unaskedConsents(tx, schoolId, home.id, studentId) : [],
       };
 
@@ -122,6 +150,41 @@ export class PupilOnboardingService {
       await recordRead(tx, 'ROSTER', [studentId], user.channel);
       return { ...facts, remaining: remainingOf(facts) };
     });
+  }
+}
+
+interface ClassOfYear {
+  yearClass: { id: string; name: string } | null;
+  gaps: ClassGaps | undefined;
+  refused: boolean;
+}
+
+const NO_CLASS_IN_YEAR: ClassOfYear = { yearClass: null, gaps: undefined, refused: false };
+
+/**
+ * The pupil's class of the year with its halves and divisions; refused where the year's class lists cannot be counted
+ * yet. `home` is the class the register holds: of its own year it is the class, and for another year the activation's
+ * projection says which one it gives. A pupil with no class is moved nowhere.
+ */
+async function classOfYear(
+  tx: PrismaClient,
+  user: AuthenticatedUser,
+  year: ShownYear,
+  home: { id: string; name: string; academicYearId: string } | null,
+  studentId: string,
+): Promise<ClassOfYear> {
+  if (home === null) return NO_CLASS_IN_YEAR;
+  try {
+    const own = home.academicYearId === year.id;
+    const basis = own ? undefined : await rostersOfYear(tx, user, year.id, year);
+    const yearClass = basis ? await readClassInYear(tx, basis, year.id, studentId) : { id: home.id, name: home.name };
+    const [gaps] = yearClass ? await readClassGaps(tx, user, year.id, [yearClass.id], basis) : [];
+    return { yearClass, gaps, refused: false };
+  } catch (error) {
+    // The year is two steps ahead of the active one: said on the page, and the rest of it stands.
+    const code = error instanceof ConflictException ? (error.getResponse() as { code?: string }).code : undefined;
+    if (code !== ROLLOVER_NOT_ACTIVATED) throw error;
+    return { ...NO_CLASS_IN_YEAR, refused: true };
   }
 }
 

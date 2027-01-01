@@ -856,10 +856,22 @@ export default function PeoplePage() {
     try {
       let userId = editing?.id ?? null;
       if (editing) {
+        // Only what was changed in the dialog is sent: a field left as it was when the dialog opened must not undo what
+        // somebody else has written since (a class move above all: it takes the halves with it).
+        const opened: Partial<Record<keyof typeof body, unknown>> = {
+          firstName: editing.firstName,
+          lastName: editing.lastName,
+          phone: editing.phone ?? null,
+          role: editing.role,
+          studentGroupId: editing.studentGroupId ?? null,
+        };
+        const changed = Object.fromEntries(
+          Object.entries(body).filter(([key, value]) => !(key in opened) || opened[key as keyof typeof body] !== value),
+        );
         // An address given to a person who has none, or corrected on one who was never invited (the gateway refuses it for an
         // invited person, whose login has the address it has); the dialog leaves the field alone for those.
         const addressChanged = address !== "" && address !== (editing.email ?? "");
-        await mutations.update.mutateAsync({ id: editing.id, ...body, ...(addressChanged ? { email: address } : {}) });
+        await mutations.update.mutateAsync({ id: editing.id, ...changed, ...(addressChanged ? { email: address } : {}) });
         if (invite && editing.invitedAt === null) {
           await invitations.inviteOne.mutateAsync(editing.id);
           said(t("addressGivenAndInvited"));
@@ -1565,7 +1577,8 @@ export default function PeoplePage() {
                 {(control) => (
                   <Select
                     value={form.studentGroupId}
-                    onValueChange={(value) => setForm({ ...form, studentGroupId: value })}
+                    // Radix reports "" when the value has no item: that is no choice.
+                    onValueChange={(value) => value !== "" && setForm({ ...form, studentGroupId: value })}
                   >
                     <SelectTrigger {...control}>
                       <SelectValue />

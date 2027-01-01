@@ -1,4 +1,4 @@
-import { Controller, Get, Param, ParseUUIDPipe, UseGuards } from '@nestjs/common';
+import { Controller, Get, Param, ParseUUIDPipe, Query, UseGuards } from '@nestjs/common';
 import { AnyAdministrator } from '../auth/decorators/area.decorator';
 import { CurrentUser } from '../auth/decorators/current-user.decorator';
 import { Roles } from '../auth/decorators/roles.decorator';
@@ -21,7 +21,9 @@ export class PupilOnboardingController {
   read(
     @Param('studentId', new ParseUUIDPipe({ version: '4' })) studentId: string,
     @CurrentUser() user: AuthenticatedUser,
+    /** The läsår of the halves and groups: the active one or the one that follows it. Without it, the class's own. */
+    @Query('academicYearId', new ParseUUIDPipe({ version: '4', optional: true })) academicYearId?: string,
   ): Promise<PupilOnboarding> {
-    return this.onboarding.read(studentId, user);
+    return this.onboarding.read(studentId, user, academicYearId);
   }
 }

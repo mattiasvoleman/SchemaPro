@@ -34,7 +34,7 @@ describe('Ny elev (e2e)', () => {
       adultDate: null,
       studentGroup: null,
     });
-    harness.tx['academicYear']!['findFirst']!.mockResolvedValue(null);
+    harness.tx['academicYear']!['findMany']!.mockResolvedValue([]);
     harness.tx['guardianStudent']!['findMany']!.mockResolvedValue([]);
     harness.tx['studentGroup']!['findUnique']!.mockResolvedValue({ halfOfId: null, halfOf: null });
     harness.tx['user']!['findMany']!.mockResolvedValue([{ id: PUPIL }]);
@@ -59,6 +59,18 @@ describe('Ny elev (e2e)', () => {
     it('refuses no token, and an id that is none', async () => {
       await http().get(path).expect(401);
       await http().get('/api/v1/pupil-onboarding/elsa').set('x-test-user', asUser({})).expect(400);
+    });
+
+    it('takes a läsår the page switches between, and answers 404 for another and 400 for no id', async () => {
+      const YEAR = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa';
+      harness.tx['academicYear']!['findMany']!.mockResolvedValue([
+        { id: YEAR, name: '2026/2027', isActive: true, startDate: new Date('2026-08-17'), predecessorId: null },
+      ]);
+      harness.tx['user']!['findMany']!.mockResolvedValue([{ id: PUPIL, studentGroupId: null }]);
+      const response = await http().get(`${path}?academicYearId=${YEAR}`).set('x-test-user', asUser({})).expect(200);
+      expect(response.body.year).toEqual({ id: YEAR, name: '2026/2027', isActive: true });
+      await http().get(`${path}?academicYearId=cccccccc-cccc-4ccc-8ccc-cccccccccccc`).set('x-test-user', asUser({})).expect(404);
+      await http().get(`${path}?academicYearId=inte-ett-id`).set('x-test-user', asUser({})).expect(400);
     });
   });
 

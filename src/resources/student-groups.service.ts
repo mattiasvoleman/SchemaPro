@@ -826,7 +826,7 @@ export class StudentGroupsService {
    * other pupil's row touched. The same refusals, and the same rules of the
    * database. A half takes the pupil out of the class's other half in the
    * same transaction, as placeHalves does, so its class and halves are held
-   * as placeHalves holds them.
+   * as placeHalves holds them. Answers whether the pupil has the row after it.
    */
   async setMember(groupId: string, studentId: string, member: boolean, user: AuthenticatedUser): Promise<{ member: boolean }> {
     const schoolId = requireSchoolId(user);
@@ -854,11 +854,20 @@ export class StudentGroupsService {
         }
         await holdPupils(tx, [studentId]);
         // A half's list is its class's pupils': setMembers leaves anyone else's row where it is, and so does this.
-        if (!member && classPupils && !classPupils.has(studentId)) return { member: false };
+        if (!member && classPupils && !classPupils.has(studentId)) {
+          return { member: (await tx.studentGroupMember.count({ where: { studentGroupId: groupId, studentId } })) > 0 };
+        }
         if (member) {
           const others = group.halfOf?.halves.map((half) => half.id).filter((id) => id !== groupId) ?? [];
           if (others.length > 0) await tx.studentGroupMember.deleteMany({ where: { studentGroupId: { in: others }, studentId } });
-          await tx.studentGroupMember.createMany({ data: [{ schoolId, studentGroupId: groupId, studentId }], skipDuplicates: true });
+          const data = [{ schoolId, studentGroupId: groupId, studentId }];
+          if (!group.halfOf) {
+            await tx.studentGroupMember.createMany({ data, skipDuplicates: true });
+          } else if ((await tx.studentGroupMember.count({ where: { studentGroupId: groupId, studentId } })) === 0) {
+            // With no skipDuplicates: it would also swallow the one-half index, and the answer would say a row that is not
+            // there. A list saved for the other half at the same time is answered 409 HALF_MEMBER_IN_OTHER_HALF.
+            await tx.studentGroupMember.createMany({ data });
+          }
         } else {
           await tx.studentGroupMember.deleteMany({ where: { studentGroupId: groupId, studentId } });
         }

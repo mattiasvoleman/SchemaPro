@@ -17,17 +17,28 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { ApiError } from "@/lib/api";
 import { usePupilOnboarding } from "@/lib/pupil-onboarding-queries";
 
+/** The page's own address, kept to what it shows. */
+function writeAddress(studentId: string, yearId: string | null) {
+  const search = new URLSearchParams(yearId === null ? { id: studentId } : { id: studentId, lasar: yearId });
+  window.history.replaceState(window.history.state, "", `${window.location.pathname}?${search.toString()}`);
+}
+
 /**
  * Ny elev, and what is left for one pupil: one page that saves each section as it is done. `?id=` names the pupil, so that
- * the page can be sent to whoever does the rest; without it the page starts a new one. Nothing else of the pupil is in the
- * address.
+ * the page can be sent to whoever does the rest; without it the page starts a new one. `?lasar=` says which läsår's halves
+ * and groups are shown, for a link from another year. Nothing else of the pupil is in the address.
  */
 export default function PupilPage() {
   const t = useTranslations("pupilOnboarding");
   // undefined until the address is read: a server render has none, and the new pupil's form must not flash on a pupil's page.
   const [id, setId] = useState<string | null | undefined>(undefined);
-  useEffect(() => setId(new URLSearchParams(window.location.search).get("id")), []);
-  const onboarding = usePupilOnboarding(id ?? null);
+  const [year, setYear] = useState<string | null>(null);
+  useEffect(() => {
+    const address = new URLSearchParams(window.location.search);
+    setId(address.get("id"));
+    setYear(address.get("lasar"));
+  }, []);
+  const onboarding = usePupilOnboarding(id ?? null, year);
   const data = onboarding.data;
   const created = useRef(false);
 
@@ -40,11 +51,23 @@ export default function PupilPage() {
 
   const onCreated = (studentId: string) => {
     created.current = true;
-    window.history.replaceState(window.history.state, "", `${window.location.pathname}?id=${encodeURIComponent(studentId)}`);
+    writeAddress(studentId, null);
     setId(studentId);
   };
+  const showYear = (yearId: string) => {
+    writeAddress(id!, yearId);
+    setYear(yearId);
+  };
 
-  const notFound = onboarding.error instanceof ApiError && (onboarding.error.status === 404 || onboarding.error.status === 400);
+  const noSuch = onboarding.error instanceof ApiError && (onboarding.error.status === 404 || onboarding.error.status === 400);
+  // A year the page cannot show (an old link, a year that is over) is left out, and the pupil is shown as without it.
+  const staleYear = noSuch && year !== null;
+  useEffect(() => {
+    if (!staleYear || !id) return;
+    writeAddress(id, null);
+    setYear(null);
+  }, [staleYear, id]);
+  const notFound = noSuch && year === null;
   const title = data ? `${data.pupil.firstName} ${data.pupil.lastName}` : id === null ? t("newTitle") : t("pageTitle");
 
   return (
@@ -56,6 +79,8 @@ export default function PupilPage() {
         <DetailsSection data={null} onCreated={onCreated} />
       ) : notFound ? (
         <EmptyState icon={UserX} headingLevel={2} title={t("notFound")} description={t("notFoundHint")} />
+      ) : staleYear ? (
+        <Skeleton className="h-48 w-full" />
       ) : onboarding.isError ? (
         <LoadError title={t("loadFailed")} headingLevel={2} />
       ) : !data ? (
@@ -67,7 +92,7 @@ export default function PupilPage() {
           <RemainingSection data={data} />
           <DetailsSection key={`details-${data.pupil.id}`} data={data} onCreated={onCreated} />
           <GuardiansSection key={`guardians-${data.pupil.id}`} data={data} />
-          <GroupsSection key={`groups-${data.pupil.id}`} data={data} />
+          <GroupsSection key={`groups-${data.pupil.id}-${data.year?.id ?? ""}`} data={data} onYear={showYear} />
           <InvitationsSection data={data} />
         </>
       )}

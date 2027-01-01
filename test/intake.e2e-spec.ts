@@ -83,9 +83,7 @@ describe('/api/v1/intake (e2e)', () => {
       expect(Object.keys(area).sort()).toEqual(['area', 'found', 'gaps', 'waitsForYear']);
       expect(typeof area.found).toBe('object');
       for (const gap of area.gaps) {
-        // The two gaps about pupils also say which pupil each item is.
-        const ofPupils = gap.code === 'PUPILS_WITHOUT_HALF' || gap.code === 'PUPILS_OUTSIDE_PARALLEL_GROUPS';
-        expect(Object.keys(gap).sort()).toEqual(['code', 'count', 'items', 'level', 'more', ...(ofPupils ? ['pupilIds'] : [])]);
+        expect(Object.keys(gap).sort()).toEqual(['code', 'count', 'items', 'level', 'more']);
       }
     }
   });
@@ -103,6 +101,31 @@ describe('/api/v1/intake (e2e)', () => {
     await http().get(`/api/v1/intake?academicYearId=${YEAR}`).set('x-test-user', asUser({})).expect(200);
     await http().get('/api/v1/intake?academicYearId=cccccccc-cccc-4ccc-8ccc-cccccccccccc').set('x-test-user', asUser({})).expect(404);
     await http().get('/api/v1/intake?academicYearId=inte-ett-id').set('x-test-user', asUser({})).expect(400);
+  });
+
+  describe('/api/v1/intake/pupils', () => {
+    const path = '/api/v1/intake/pupils?gap=PUPILS_WITHOUT_HALF';
+
+    it('is read by every administrator profile, and answers a list of pupils', async () => {
+      for (const adminProfile of ADMIN_PROFILES) {
+        const response = await http().get(path).set('x-test-user', asUser({ adminProfile: adminProfile as never })).expect(200);
+        expect(response.body).toEqual({ pupils: [] });
+      }
+    });
+
+    it.each(['TEACHER', 'STUDENT', 'GUARDIAN'])('refuses %s', async (role) => {
+      await http().get(path).set('x-test-user', asUser({ role: role as never })).expect(403);
+      expect(harness.tx['academicYear']!['findMany']).not.toHaveBeenCalled();
+    });
+
+    it('refuses no token, no gap, a gap that is not about pupils, a year that is no id and a year that is not open', async () => {
+      await http().get(path).expect(401);
+      await http().get('/api/v1/intake/pupils').set('x-test-user', asUser({})).expect(400);
+      await http().get('/api/v1/intake/pupils?gap=NO_ROOMS').set('x-test-user', asUser({})).expect(400);
+      await http().get(`${path}&academicYearId=inte-ett-id`).set('x-test-user', asUser({})).expect(400);
+      await http().get(`${path}&academicYearId=cccccccc-cccc-4ccc-8ccc-cccccccccccc`).set('x-test-user', asUser({})).expect(404);
+      await http().get(`${path}&academicYearId=${YEAR}`).set('x-test-user', asUser({})).expect(200);
+    });
   });
 
   it('has no write: every other verb is refused as no route', async () => {

@@ -12,15 +12,23 @@ import type { Person } from "@/lib/types";
 /** Ny elev's reads and what a save does afterwards. A module of its own, as lib/pupil-onboarding.ts says. */
 export const ONBOARDING_KEY = ["pupilOnboarding"] as const;
 
-/** Read again whenever the window is looked at: a row goes when somebody else has done it, and the page must say so. */
-export function usePupilOnboarding(studentId: string | null) {
+/**
+ * Read again whenever the window is looked at: a row goes when somebody else has done it, and the page must say so.
+ * `yearId` is the läsår the halves and groups are asked of (null: the gateway chooses). While another year of the same
+ * pupil is read, the one before stands, so that nothing on the page is thrown away by the switch.
+ */
+export function usePupilOnboarding(studentId: string | null, yearId: string | null) {
   return useQuery({
-    queryKey: [...ONBOARDING_KEY, studentId],
+    queryKey: [...ONBOARDING_KEY, studentId, yearId],
     enabled: studentId !== null,
     staleTime: 0,
     refetchOnMount: "always",
     refetchOnWindowFocus: "always",
-    queryFn: () => api.get<PupilOnboarding>(`/api/v1/pupil-onboarding/${encodeURIComponent(studentId!)}`),
+    placeholderData: (before: PupilOnboarding | undefined) => (before && before.pupil.id === studentId ? before : undefined),
+    queryFn: () =>
+      api.get<PupilOnboarding>(
+        `/api/v1/pupil-onboarding/${encodeURIComponent(studentId!)}${yearId === null ? "" : `?academicYearId=${encodeURIComponent(yearId)}`}`,
+      ),
   });
 }
 

@@ -15002,6 +15002,76 @@
         ]
       }
     },
+    "/api/v1/intake/pupils": {
+      "get": {
+        "tags": [
+          "Intake"
+        ],
+        "operationId": "IntakeController_pupils",
+        "parameters": [
+          {
+            "name": "gap",
+            "required": true,
+            "in": "query",
+            "schema": {
+              "type": "string",
+              "enum": [
+                "PUPILS_OUTSIDE_PARALLEL_GROUPS",
+                "PUPILS_WITHOUT_HALF"
+              ]
+            }
+          },
+          {
+            "name": "academicYearId",
+            "required": false,
+            "in": "query",
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "$ref": "#/components/parameters/SchoolId"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
+          },
+          "429": {
+            "$ref": "#/components/responses/TooManyRequests"
+          },
+          "503": {
+            "$ref": "#/components/responses/ServiceUnavailable"
+          }
+        },
+        "x-roles": [
+          "SCHOOL_ADMIN"
+        ]
+      }
+    },
     "/api/v1/integration-keys": {
       "get": {
         "tags": [
@@ -22445,6 +22515,15 @@
             "name": "studentId",
             "required": true,
             "in": "path",
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "academicYearId",
+            "required": false,
+            "in": "query",
             "schema": {
               "type": "string",
               "format": "uuid"

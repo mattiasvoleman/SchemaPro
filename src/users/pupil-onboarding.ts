@@ -32,8 +32,16 @@ export interface OnboardingPlacement {
 export interface OnboardingDivision {
   key: string;
   groups: GroupRef[];
-  /** The pupil is in a group of the block or subject. */
+  /** The pupil is in one of the groups. */
   member: boolean;
+  /** Few enough of the class are outside them for the ones who are to be asked about (pupil-gaps.ts). */
+  asked: boolean;
+}
+
+export interface OnboardingYear {
+  id: string;
+  name: string;
+  isActive: boolean;
 }
 
 export interface OnboardingFacts {
@@ -49,14 +57,21 @@ export interface OnboardingFacts {
     /** Null where no day of age is set: the school does not know. */
     ofAge: boolean | null;
   };
+  /** The class the register holds for the pupil today, whichever läsår the page shows. */
   placement: OnboardingPlacement | null;
-  /** The läsår whose teaching groups the pupil goes in: the class's, or the active one for a pupil with no class. */
-  groupYearId: string | null;
+  /** The läsår the halves, groups and divisions below are of; null in a school with none to show. */
+  year: OnboardingYear | null;
+  /** What the page may switch between: the active läsår, the one that follows it, and the class's own. */
+  years: OnboardingYear[];
+  /** The pupil's class in `year`: for a year not yet active, as its activation would leave them. */
+  yearClass: GroupRef | null;
+  /** The class lists of `year` cannot be counted yet: the year before it is not activated. */
+  classListsRefused: boolean;
   guardians: OnboardingGuardian[];
-  /** The halves of the pupil's class; empty where it has none. */
+  /** The halves of `yearClass`; empty where it has none. */
   halves: GroupRef[];
   halfId: string | null;
-  /** The teaching groups of the class's year the pupil is in, halves not among them. */
+  /** The teaching groups of `year` the pupil is in, halves not among them. */
   groups: GroupRef[];
   divisions: OnboardingDivision[];
   /** The class's open consent lists on which the pupil has no answer and no request that waits. */
@@ -65,13 +80,16 @@ export interface OnboardingFacts {
 
 export type RemainingRow =
   | { code: 'NO_CLASS'; area: 'PERSONAL' }
-  | { code: 'NO_GUARDIAN'; area: 'PERSONAL' }
+  /** No active guardian; `ended` when somebody who has left is still linked. */
+  | { code: 'NO_GUARDIAN'; area: 'PERSONAL'; ended: boolean }
   | { code: 'NO_HALF'; area: 'PLANERING'; groups: string[] }
   /** A question, never an error: the class is divided and the pupil is in none of the groups. */
   | { code: 'PARALLEL_GROUP'; area: 'PLANERING'; key: string; groups: string[] }
   | { code: 'PUPIL_NOT_INVITED'; area: 'PERSONAL' }
   | { code: 'GUARDIAN_NOT_INVITED'; area: 'PERSONAL'; guardianId: string; name: string }
-  | { code: 'CONSENT_NOT_ASKED'; area: 'DRIFT'; listId: string; title: string };
+  | { code: 'CONSENT_NOT_ASKED'; area: 'DRIFT'; listId: string; title: string }
+  /** A pupil of age answers for themself and is not asked: the answer is written down in Checklistor. */
+  | { code: 'CONSENT_NOT_RECORDED'; area: 'DRIFT'; listId: string; title: string };
 
 export interface PupilOnboarding extends OnboardingFacts {
   remaining: RemainingRow[];
@@ -84,12 +102,14 @@ export function remainingOf(facts: OnboardingFacts): RemainingRow[] {
   const rows: RemainingRow[] = [];
   if (!facts.placement) rows.push({ code: 'NO_CLASS', area: 'PERSONAL' });
   // A pupil of age needs none. One whose age the school does not know is asked for one.
-  if (pupil.ofAge !== true && facts.guardians.length === 0) rows.push({ code: 'NO_GUARDIAN', area: 'PERSONAL' });
+  if (pupil.ofAge !== true && !facts.guardians.some((guardian) => guardian.isActive)) {
+    rows.push({ code: 'NO_GUARDIAN', area: 'PERSONAL', ended: facts.guardians.length > 0 });
+  }
   if (facts.halves.length > 0 && facts.halfId === null) {
     rows.push({ code: 'NO_HALF', area: 'PLANERING', groups: facts.halves.map((half) => half.name) });
   }
   for (const division of facts.divisions) {
-    if (!division.member) {
+    if (division.asked && !division.member) {
       rows.push({ code: 'PARALLEL_GROUP', area: 'PLANERING', key: division.key, groups: division.groups.map((group) => group.name) });
     }
   }
@@ -104,6 +124,7 @@ export function remainingOf(facts: OnboardingFacts): RemainingRow[] {
       });
     }
   }
-  for (const list of facts.consents) rows.push({ code: 'CONSENT_NOT_ASKED', area: 'DRIFT', listId: list.listId, title: list.title });
+  const consent = pupil.ofAge === true ? 'CONSENT_NOT_RECORDED' : 'CONSENT_NOT_ASKED';
+  for (const list of facts.consents) rows.push({ code: consent, area: 'DRIFT', listId: list.listId, title: list.title });
   return rows;
 }

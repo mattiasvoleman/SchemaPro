@@ -17,10 +17,11 @@ import { useGroups } from "@/lib/queries";
 const NO_HALF = "";
 
 /**
- * Halva och grupper: the halves of the class, one of them; the teaching groups of the class's läsår, any of them. Each
- * change is one row written (PUT or DELETE of that pupil in that group), never the group's whole list.
+ * Halva och grupper of one läsår, which the section always names: the halves of the pupil's class that year, one of them;
+ * the teaching groups of the year, any of them. Each change is one row written (PUT or DELETE of that pupil in that group),
+ * never the group's whole list.
  */
-export function GroupsSection({ data }: { data: PupilOnboarding }) {
+export function GroupsSection({ data, onYear }: { data: PupilOnboarding; onYear: (yearId: string) => void }) {
   const t = useTranslations("pupilOnboarding");
   const tCommon = useTranslations("common");
   const locale = useLocale();
@@ -35,9 +36,12 @@ export function GroupsSection({ data }: { data: PupilOnboarding }) {
   const chosenHalf = half ?? data.halfId ?? NO_HALF;
   const inGroups = new Set(data.groups.map((group) => group.id));
   const offered = (groups ?? []).filter(
-    (group) => group.academicYearId === data.groupYearId && group.kind === "TEACHING_GROUP" && group.halfOfId === null && !inGroups.has(group.id),
+    (group) => group.academicYearId === data.year?.id && group.kind === "TEACHING_GROUP" && group.halfOfId === null && !inGroups.has(group.id),
   );
-  const open = data.divisions.filter((division) => !division.member);
+  // Asked about: a box with the ways in. Too many outside for a question: the division is only said.
+  const open = data.divisions.filter((division) => division.asked && !division.member);
+  const divided = data.divisions.filter((division) => !division.asked);
+  const className = data.yearClass?.name ?? "";
   const list = (names: string[]) => new Intl.ListFormat(locale, { type: "conjunction" }).format(names);
 
   const member = (groupId: string) => `/api/v1/student-groups/${groupId}/members/${data.pupil.id}`;
@@ -70,11 +74,36 @@ export function GroupsSection({ data }: { data: PupilOnboarding }) {
   const write = writes("PLANERING");
 
   return (
-    <SectionCard id={SECTIONS.groups} tabIndex={-1} className="scroll-mt-20" title={t("groupsTitle")}>
+    <SectionCard
+      id={SECTIONS.groups}
+      tabIndex={-1}
+      className="scroll-mt-20"
+      title={data.year ? t("groupsTitleOfYear", { year: data.year.name }) : t("groupsTitle")}
+    >
+      {data.year && data.years.length > 1 ? (
+        <div role="group" aria-label={t("yearChoice")} className="flex flex-wrap gap-2">
+          {data.years.map((year) => (
+            <Button key={year.id} size="sm" variant={year.id === data.year!.id ? "default" : "outline"} aria-pressed={year.id === data.year!.id} onClick={() => onYear(year.id)}>
+              {year.name}
+            </Button>
+          ))}
+        </div>
+      ) : null}
+      {data.year && !data.year.isActive && data.placement?.isActive && data.placement.academicYearId !== data.year.id ? (
+        <p className="text-sm">
+          {t("classNow", { className: data.placement.className })}{" "}
+          {data.classListsRefused
+            ? null
+            : data.yearClass
+              ? t("classOfYear", { year: data.year.name, className: data.yearClass.name })
+              : t("noClassOfYear", { year: data.year.name })}
+        </p>
+      ) : null}
+      {data.classListsRefused && data.year ? <p className="text-sm">{t("classListsRefused", { year: data.year.name })}</p> : null}
       {data.halves.length > 0 ? (
         write ? (
           <fieldset className="space-y-2 text-sm">
-            <legend className="font-medium">{t("half", { className: data.placement?.className ?? "" })}</legend>
+            <legend className="font-medium">{t("half", { className })}</legend>
             {[...data.halves, { id: NO_HALF, name: t("noHalf") }].map((entry) => (
               <label key={entry.id} className="flex min-h-6 items-center gap-2">
                 <input type="radio" name="pupil-half" value={entry.id} checked={chosenHalf === entry.id} onChange={() => setHalf(entry.id)} />
@@ -87,7 +116,7 @@ export function GroupsSection({ data }: { data: PupilOnboarding }) {
           </fieldset>
         ) : (
           <p className="text-sm">
-            {t("half", { className: data.placement?.className ?? "" })}: {data.halves.find((entry) => entry.id === data.halfId)?.name ?? t("noHalf")}
+            {t("half", { className })}: {data.halves.find((entry) => entry.id === data.halfId)?.name ?? t("noHalf")}
           </p>
         )
       ) : null}
@@ -131,6 +160,12 @@ export function GroupsSection({ data }: { data: PupilOnboarding }) {
             </div>
           ) : null}
         </div>
+      ))}
+
+      {divided.map((division) => (
+        <p key={division.key} className="text-sm text-muted-foreground">
+          {t("dividedInto", { groups: list(division.groups.map((group) => group.name)) })}
+        </p>
       ))}
 
       {write && offered.length > 0 ? (

@@ -1,16 +1,23 @@
 /**
  * Which groups a pupil's classmates are divided into, and which of them the pupil is in (Ny elev). PURE: the reader
- * hands it the rows, and both the pupil's page (pupil-onboarding.service.ts) and *Vad kom in* ask here, so that a row on
- * the one is a pupil listed on the other.
+ * hands it the rows, and both the pupil's page (pupil-onboarding.service.ts) and *Vad kom in* ask here, for the same
+ * läsår, so that a row on the one is a pupil listed on the other.
  *
  * HALVES are the class's own (Halvklasser): a pupil of a class that has them belongs in one.
  *
- * PARALLEL GROUPS are read off the school's own rows and are a QUESTION, never an error: the teaching groups of one
- * parallel block, or of one subject, that the class is divided into. DIVIDED means two things at once: at least two of
- * the groups hold a pupil of the class, and together they hold more than half of the class. Two support groups that
- * take a pupil each out of a class of thirty divide nothing, and a class whose pupils all go in one group is not
- * divided.
+ * PARALLEL GROUPS are read off the school's own rows and are a QUESTION, never an error. A group that replaces a
+ * subject (SvA) is no part of them: whoever is not in it reads the subject with the class. Of the rest, the teaching
+ * groups that hold a pupil of the class and share a parallel block or a subject, directly or through one another, are
+ * ONE division. A class is DIVIDED when a division has at least two groups and they hold more than half of the class:
+ * two support groups that take a pupil each out of a class of thirty divide nothing.
+ *
+ * The ones outside a divided class's groups are ASKED about only when they are at most ASKED_AT_MOST: that is what a
+ * new pupil looks like. Where many are outside it is how the school has set it up (modersmål, a course only some
+ * take), and a question about them could never be answered.
  */
+
+/** The most pupils of a class that can be outside a division for them to be asked about. */
+export const ASKED_AT_MOST = 3;
 
 export interface TeachingGroupFacts {
   id: string;
@@ -19,6 +26,8 @@ export interface TeachingGroupFacts {
   blockIds: readonly string[];
   /** The subjects the group has posts in. */
   subjectIds: readonly string[];
+  /** Whether the group reads a subject in place of another (StudentGroups.replacesSubjectId). */
+  replaces: boolean;
   /** The pupils in the group (StudentGroupMembers). */
   memberIds: ReadonlySet<string>;
 }
@@ -28,47 +37,53 @@ export interface GroupRef {
   name: string;
 }
 
-/** One division of a class: the groups it is divided into, and the classmates and others it is asked about. */
+/** One division of a class: the groups it is divided into. */
 export interface Division {
-  /** `block:<id>` or `subject:<id>`, the same on every read of the same rows. */
+  /** The groups' ids, the same on every read of the same groups. */
   key: string;
-  /** The groups that hold a classmate, by name. */
+  /** The groups that hold a pupil of the class, by name. */
   groups: GroupRef[];
-  /** Whoever is in one of these, or in any other group of the block or subject, is not asked about. */
+  /** Whoever is in one of these. */
   covered: ReadonlySet<string>;
+  /** Whether the pupils of the class outside them are asked about. */
+  asked: boolean;
 }
 
 const byName = new Intl.Collator('sv', { numeric: true });
 
-/**
- * The divisions of one class, whose pupils are `pupilIds`. A subject's groups that a block already names are the block's
- * division and are not asked about twice.
- */
+const namesOf = (division: Division) => division.groups.map((group) => group.name).join('\n');
+
+/** The divisions of one class, whose pupils are `pupilIds`, in the order of their groups' names. */
 export function divisionsOf(pupilIds: readonly string[], groups: readonly TeachingGroupFacts[]): Division[] {
   const pupils = new Set(pupilIds);
-  const sets = new Map<string, TeachingGroupFacts[]>();
-  const add = (key: string, group: TeachingGroupFacts) => sets.set(key, [...(sets.get(key) ?? []), group]);
-  for (const group of groups) {
-    for (const blockId of new Set(group.blockIds)) add(`block:${blockId}`, group);
-    for (const subjectId of new Set(group.subjectIds)) add(`subject:${subjectId}`, group);
+  const held = groups.filter((group) => !group.replaces && [...group.memberIds].some((id) => pupils.has(id)));
+
+  // Each group joins the sets it shares a block or a subject with, and makes them one.
+  let sets: { shared: ReadonlySet<string>; groups: TeachingGroupFacts[] }[] = [];
+  for (const group of held) {
+    const own = [...group.blockIds.map((id) => `block:${id}`), ...group.subjectIds.map((id) => `subject:${id}`)];
+    const touching = sets.filter((set) => own.some((key) => set.shared.has(key)));
+    sets = [
+      ...sets.filter((set) => !touching.includes(set)),
+      { shared: new Set([...own, ...touching.flatMap((set) => [...set.shared])]), groups: [...touching.flatMap((set) => set.groups), group] },
+    ];
   }
 
-  const divisions: Division[] = [];
-  // Blocks first, so that the subject of a block's groups is dropped and not the block; by key within each.
-  for (const key of [...sets.keys()].sort()) {
-    const all = sets.get(key)!;
-    const held = all.filter((group) => [...group.memberIds].some((id) => pupils.has(id)));
-    if (held.length < 2) continue;
-    const covered = new Set(all.flatMap((group) => [...group.memberIds]));
-    const classmatesIn = pupilIds.filter((id) => covered.has(id)).length;
-    if (classmatesIn * 2 <= pupils.size) continue;
-    const ids = new Set(held.map((group) => group.id));
-    if (divisions.some((division) => [...ids].every((id) => division.groups.some((group) => group.id === id)))) continue;
-    divisions.push({
-      key,
-      groups: held.map(({ id, name }) => ({ id, name })).sort((a, b) => byName.compare(a.name, b.name) || (a.id < b.id ? -1 : 1)),
-      covered,
-    });
-  }
-  return divisions;
+  return sets
+    .flatMap((set): Division[] => {
+      if (set.groups.length < 2) return [];
+      const covered = new Set(set.groups.flatMap((group) => [...group.memberIds]));
+      const inside = [...pupils].filter((id) => covered.has(id)).length;
+      if (inside * 2 <= pupils.size) return [];
+      const named = set.groups.map(({ id, name }) => ({ id, name })).sort((a, b) => byName.compare(a.name, b.name) || (a.id < b.id ? -1 : 1));
+      return [
+        {
+          key: named.map((group) => group.id).sort().join(','),
+          groups: named,
+          covered,
+          asked: pupils.size - inside <= ASKED_AT_MOST,
+        },
+      ];
+    })
+    .sort((a, b) => byName.compare(namesOf(a), namesOf(b)) || (a.key < b.key ? -1 : 1));
 }
