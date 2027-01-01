@@ -2842,7 +2842,7 @@ describe('UsersService', () => {
       it('asks once whether the class is a class, and refuses a teaching group for the whole call, writing nothing', async () => {
         await service.bulkUpdateStudents({ ids: [P1, P2, P3], changes: { studentGroupId: CLASS_A }, dryRun: false }, user);
         expect(tx.studentGroup.findUnique).toHaveBeenCalledTimes(1);
-        expect(tx.studentGroup.findUnique).toHaveBeenCalledWith({ where: { id: CLASS_A }, select: { kind: true } });
+        expect(tx.studentGroup.findUnique).toHaveBeenCalledWith({ where: { id: CLASS_A }, select: { kind: true, academicYearId: true } });
 
         tx.user.updateMany.mockClear();
         queryRaw.mockClear();
