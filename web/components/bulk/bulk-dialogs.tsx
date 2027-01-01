@@ -48,6 +48,9 @@ const KNOWN_REFUSALS = [
   "USER_IS_PSEUDONYMISED",
   "USER_HAS_BOOKED_PASS_COVERS",
   "STUDENT_HOME_GROUP_NOT_A_CLASS",
+  "PUPIL_CHANGE_NEEDS_AN_ACTIVE_PUPIL",
+  "PUPIL_CHANGE_NEEDS_A_CLASS_NOW",
+  "PUPIL_CHANGE_ENDS_BEFORE_IT_STARTS",
   "BULK_TIMED_OUT",
   "BULK_BUSY",
 ] as const;
@@ -356,6 +359,8 @@ export interface BulkSelectFieldProps {
   onChange: (value: string | null) => void;
   /** Ticked rows, for "Sätts på alla 12". */
   count: number;
+  /** Why the field cannot be set with what else is chosen; the select is off while it is said. */
+  refused?: string;
 }
 
 /**
@@ -364,13 +369,14 @@ export interface BulkSelectFieldProps {
  * again, or the value every row already has, leaves it again. Below it, what
  * a save does with the field.
  */
-export function BulkSelectField({ id, label, hint, options, shared, value, onChange, count }: BulkSelectFieldProps) {
+export function BulkSelectField({ id, label, hint, options, shared, value, onChange, count, refused }: BulkSelectFieldProps) {
   const t = useTranslations("bulk");
   const status = value !== null ? t("fieldSets", { count }) : shared === null ? t("fieldMixed") : t("fieldSame");
   return (
-    <FormField id={id} label={label} hint={hint ? `${hint} ${status}` : status}>
+    <FormField id={id} label={label} hint={refused ?? (hint ? `${hint} ${status}` : status)}>
       {(control) => (
         <Select
+          disabled={refused !== undefined}
           value={value ?? shared ?? KEEP}
           onValueChange={(next) => onChange(next === KEEP || next === shared ? null : next)}
         >
@@ -402,6 +408,8 @@ export interface BulkEditDialogProps<Changes> {
   children: ReactNode;
   onClose: () => void;
   onSaved: (count: number) => void;
+  /** The save button's words where the change is not made now: `others` for the save of the rest after a refusal. */
+  saveLabel?: (count: number, others: boolean) => string;
 }
 
 /**
@@ -418,6 +426,7 @@ export function BulkEditDialog<Changes>({
   children,
   onClose,
   onSaved,
+  saveLabel,
 }: BulkEditDialogProps<Changes>) {
   const t = useTranslations("bulk");
   const tCommon = useTranslations("common");
@@ -483,12 +492,12 @@ export function BulkEditDialog<Changes>({
           {refusal ? (
             others.length > 0 ? (
               <Button onClick={() => void save(others)} disabled={saving}>
-                {t("saveOthers", { count: others.length })}
+                {saveLabel ? saveLabel(others.length, true) : t("saveOthers", { count: others.length })}
               </Button>
             ) : null
           ) : (
             <Button onClick={() => void save(ids)} disabled={saving || changes === null}>
-              {t("saveCount", { count: ids.length })}
+              {saveLabel ? saveLabel(ids.length, false) : t("saveCount", { count: ids.length })}
             </Button>
           )}
         </DialogFooter>

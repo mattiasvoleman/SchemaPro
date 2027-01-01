@@ -41,13 +41,15 @@ describe('the routes of planned changes', () => {
 });
 
 describe('PlanPupilChangeDto', () => {
-  it('takes a move with its class and an end with none', async () => {
+  it('takes a start or a move with its class, and an end with none', async () => {
+    await expect(failing({ kind: 'START', date: '2027-02-01', studentGroupId: CLASS })).resolves.toEqual([]);
     await expect(failing({ kind: 'MOVE', date: '2027-02-01', studentGroupId: CLASS })).resolves.toEqual([]);
     await expect(failing({ kind: 'END', date: '2027-02-01' })).resolves.toEqual([]);
   });
 
   it.each([
-    ['a start, which is not planned here', { kind: 'START', date: '2027-02-01' }, ['kind']],
+    ['a start with no class', { kind: 'START', date: '2027-02-01' }, ['studentGroupId']],
+    ['a kind there is none of', { kind: 'REPEAT', date: '2027-02-01', studentGroupId: '5d0d4f3a-7d58-4a6a-9f2a-9c1b7a6e0001' }, ['kind']],
     ['a move with no class', { kind: 'MOVE', date: '2027-02-01' }, ['studentGroupId']],
     ['a day that is none', { kind: 'END', date: '2027-02-30' }, ['date']],
     ['a day with a time', { kind: 'END', date: '2027-02-01T00:00:00Z' }, ['date']],

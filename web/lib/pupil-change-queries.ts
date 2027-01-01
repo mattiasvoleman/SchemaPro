@@ -2,6 +2,7 @@
 
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { api } from "@/lib/api";
+import type { BulkResult } from "@/lib/bulk-api";
 
 /** One waiting change (PupilChangeView in the gateway). MOVE: the date is the first day in the class. END: the last day at school. */
 export interface PupilChange {
@@ -16,9 +17,16 @@ export interface PupilChange {
 
 export interface PlanPupilChange {
   studentId: string;
-  kind: "MOVE" | "END";
+  kind: "START" | "MOVE" | "END";
   date: string;
   studentGroupId?: string;
+}
+
+export interface PlanPupilMoves {
+  ids: string[];
+  studentGroupId: string;
+  date: string;
+  dryRun: boolean;
 }
 
 export const PUPIL_CHANGES_KEY = ["pupilChanges"] as const;
@@ -63,5 +71,12 @@ export function usePupilChangeWrites() {
       api.post<PupilChange[]>(`/api/v1/users/${studentId}/changes/${changeId}/apply`),
     onSuccess: invalidate,
   });
-  return { plan, remove, applyNow };
+  /** Moves several pupils from one day, all of them or none; a dry run writes nothing. */
+  const planMoves = useMutation({
+    mutationFn: (body: PlanPupilMoves) => api.post<BulkResult<never>>("/api/v1/pupil-changes/bulk", body),
+    onSuccess: (result) => {
+      if (result.applied) invalidate();
+    },
+  });
+  return { plan, planMoves, remove, applyNow };
 }
