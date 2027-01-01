@@ -42,7 +42,7 @@ function Probe(): null {
   return null;
 }
 
-const app = (
+const app = () => (
   <SyncProvider>
     <Probe />
   </SyncProvider>
@@ -51,24 +51,41 @@ const app = (
 it('hands an opened lesson to its opener only, and keeps where it was opened from through an update', async () => {
   let tree!: TestRenderer.ReactTestRenderer;
   await act(async () => {
-    tree = TestRenderer.create(app);
+    tree = TestRenderer.create(app());
   });
-  await act(async () => sync.setActiveLesson(lesson, { fromCache: true, fromList: true }));
-  expect([sync.activeLesson?.id, sync.activeLessonFromCache, sync.activeLessonFromList]).toEqual(['l-1', true, true]);
+  try {
+    await act(async () => sync.setActiveLesson(lesson, { fromCache: true, fromList: true }));
+    expect([sync.activeLesson?.id, sync.activeLessonFromCache, sync.activeLessonFromList]).toEqual(['l-1', true, true]);
 
-  const updatedLesson = { ...lesson, subjectName: 'Svenska' };
-  await act(async () => mockBroadcast!({ lessonId: 'l-1', updatedLesson } as unknown as CalendarLessonUpdatedPayload));
-  await act(async () => new Promise<void>((resolve) => setTimeout(resolve, 0)));
-  expect([sync.activeLesson?.subjectName, sync.activeLessonFromCache, sync.activeLessonFromList]).toEqual(['Svenska', false, true]);
+    const updatedLesson = { ...lesson, subjectName: 'Svenska' };
+    await act(async () => mockBroadcast!({ lessonId: 'l-1', updatedLesson } as unknown as CalendarLessonUpdatedPayload));
+    await act(async () => new Promise<void>((resolve) => setTimeout(resolve, 0)));
+    expect([sync.activeLesson?.subjectName, sync.activeLessonFromCache, sync.activeLessonFromList]).toEqual(['Svenska', false, true]);
 
-  for (const next of [null, 'u2']) {
-    mockWho = next;
-    await act(async () => tree.update(
-      <SyncProvider>
-        <Probe />
-      </SyncProvider>,
-    ));
-    expect([next, sync.activeLesson, sync.activeLessonFromList]).toEqual([next, null, false]);
+    for (const next of [null, 'u2']) {
+      mockWho = next;
+      await act(async () => tree.update(app()));
+      expect([next, sync.activeLesson, sync.activeLessonFromList]).toEqual([next, null, false]);
+    }
+  } finally {
+    await act(async () => tree.unmount());
   }
-  await act(async () => tree.unmount());
+});
+
+it('lets whoever signs in next open a lesson of their own', async () => {
+  let tree!: TestRenderer.ReactTestRenderer;
+  mockWho = 'u1';
+  await act(async () => {
+    tree = TestRenderer.create(app());
+  });
+  try {
+    for (const next of [null, 'u2']) {
+      mockWho = next;
+      await act(async () => tree.update(app()));
+    }
+    await act(async () => sync.setActiveLesson(lesson));
+    expect(sync.activeLesson?.id).toBe('l-1');
+  } finally {
+    await act(async () => tree.unmount());
+  }
 });

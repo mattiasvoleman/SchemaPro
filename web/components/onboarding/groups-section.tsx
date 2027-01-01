@@ -19,7 +19,7 @@ const NO_HALF = "";
 /**
  * Halva och grupper of one läsår, which the section always names: the halves of the pupil's class that year, one of them;
  * the teaching groups of the year, any of them. Each change is one row written (PUT or DELETE of that pupil in that group),
- * never the group's whole list. A pupil with a planned start is offered no group of the active läsår before the day; one the
+ * never the group's whole list. A pupil whose start is still to come is offered no group of the active läsår; one the
  * register has put them in is listed as any other.
  */
 export function GroupsSection({ data, onYear }: { data: PupilOnboarding; onYear: (yearId: string) => void }) {
@@ -43,7 +43,8 @@ export function GroupsSection({ data, onYear }: { data: PupilOnboarding; onYear:
   }
 
   const chosenHalf = half ?? data.halfId ?? NO_HALF;
-  const notStarted = !!data.start && data.year?.isActive === true;
+  // A start whose day has passed unmade counts as none, here as at the gateway.
+  const notStarted = !!data.start && !data.start.overdue && data.year?.isActive === true;
   const inGroups = new Set(data.groups.map((group) => group.id));
   const offered = (groups ?? []).filter(
     (group) => group.academicYearId === data.year?.id && group.kind === "TEACHING_GROUP" && group.halfOfId === null && !inGroups.has(group.id),
