@@ -86,6 +86,8 @@ describe('loadConfiguration', () => {
       mealLetter: { background: true },
       // Unset: the nightly reporting rate ticks (it counts every school; only the reminders and the weekly notice are switches).
       reportingRate: { background: true },
+      // Unset: Kommande's daily summary ticks (and tells nobody until a school turns it on).
+      comingDigest: { background: true },
       absenceStats: { background: true },
       // Unset: the reminder pass of Kvittens ticks.
       ack: { background: true },
@@ -95,6 +97,8 @@ describe('loadConfiguration', () => {
       candidates: { maxSeconds: 30, runsMax: 2, solverWorkers: 4, background: true },
       // Unset: a search may run 15 minutes and asks the engine for one count at a time (the engine counts one at a time for every school).
       staffingSearch: { budgetSeconds: 900, concurrency: 1 },
+      // Unset: Lägg ett första schema does not ask the engine first.
+      firstSchedule: { engine: false },
     });
   });
 

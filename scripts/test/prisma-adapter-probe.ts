@@ -135,6 +135,7 @@ import { ss12000ProviderChecks } from './probe-ss12000-provider';
 import { gallringChecks, sweepGallringSchool } from './probe-gallring';
 import { lasloggChecks, sweepLasloggSchool } from './probe-laslogg';
 import { guardianAttendanceChecks, sweepGuardianAttendanceSchool } from './probe-franvaro-vardnadshavare';
+import { ownAttendanceChecks, sweepOwnAttendanceSchool } from './probe-elevens-narvaro';
 import { absenceWatchChecks, sweepAbsenceWatchSchool } from './probe-franvarobevakning';
 import { reportingRateChecks, sweepReportingRateSchool } from './probe-rapporteringsgrad';
 import { absenceStatsChecks, sweepAbsenceStatsSchool } from './probe-franvarostatistik';
@@ -6566,6 +6567,7 @@ async function runChecks(
   await gallringChecks(owner, api, MARKER, check);
   await lasloggChecks(owner, api, MARKER, check);
   await guardianAttendanceChecks(owner, api, MARKER, check);
+  await ownAttendanceChecks(owner, api, MARKER, check);
   await absenceWatchChecks(owner, api, MARKER, check);
   await reportingRateChecks(owner, api, MARKER, check);
   await absenceStatsChecks(owner, api, MARKER, check);
@@ -7087,6 +7089,7 @@ async function sweep(owner: Client, schoolId: string): Promise<void> {
   // The läslogg's school, likewise.
   await sweepLasloggSchool(owner, MARKER);
   await sweepGuardianAttendanceSchool(owner, MARKER);
+  await sweepOwnAttendanceSchool(owner, MARKER);
   // Frånvarobevakning's school, likewise.
   await sweepAbsenceWatchSchool(owner, MARKER);
   await sweepReportingRateSchool(owner, MARKER);
@@ -8195,6 +8198,43 @@ async function coverChecks(owner: Client, api: PrismaService, open: (url: string
         }),
       );
       assert.ok(Math.abs(withdrawn.withdrawnAt!.getTime() - Date.now()) < 60_000, `withdrawnAt stored as ${withdrawn.withdrawnAt?.toISOString()}`);
+    });
+
+    // Last in the section: it adds administrators to the school.
+    await check('(æ15) an administrator’s own report is told to the other active administrators under the reporter’s own rules; a registration of somebody else tells nobody', async () => {
+      const adminRow = async (name: string, profile: 'FULL' | 'EXPEDITION', active: boolean) =>
+        (
+          await owner.query<{ id: string; authId: string }>(
+            `INSERT INTO "Users" ("schoolId", email, "firstName", "lastName", role, "adminProfile", "authId", "isActive", "updatedAt")
+             VALUES ($1, $2, 'Probe', $3, 'SCHOOL_ADMIN', $4::"AdminProfile", gen_random_uuid(), $5, now()) RETURNING id, "authId"`,
+            [school.schoolId, `${MARKER}-vik-${name}@example.invalid`, name, profile, active],
+          )
+        ).rows[0]!;
+      // The reporter teaches and is of the office, a profile that writes drift and no planering.
+      const office = await adminRow('expedition', 'EXPEDITION', true);
+      const other = await adminRow('admin-tva', 'FULL', true);
+      await adminRow('slutat', 'FULL', false);
+      await owner.query(
+        `INSERT INTO "TeacherEmployments" ("schoolId", "userId", "academicYearId", "employmentPercent", "updatedAt") VALUES ($1, $2, $3, 20, now())`,
+        [school.schoolId, office.id, school.yearId],
+      );
+      await owner.query(`UPDATE "Users" SET "teaches" = true WHERE id = $1`, [office.id]);
+      const reporter: AuthenticatedUser = { authId: office.authId, userId: office.id, schoolId: school.schoolId, role: Role.SCHOOL_ADMIN, adminProfile: 'EXPEDITION', teaches: true };
+      const toldOf = async (absence: string) =>
+        (
+          await owner.query<{ userId: string }>(
+            `SELECT "userId" FROM "Notifications" WHERE type = 'TEACHER_ABSENCE_REPORTED' AND meta->>'absenceId' = $1`,
+            [absence],
+          )
+        ).rows
+          .map((row) => row.userId)
+          .sort();
+      const dayAfter = (days: number) => new Date(Date.parse(`${school.day}T00:00:00.000Z`) + days * 86_400_000).toISOString().slice(0, 10);
+
+      const own = await absences.create({ userId: office.id, from: dayAfter(21), to: dayAfter(21) }, reporter);
+      assert.deepEqual(await toldOf(own.id), [school.admin.userId, other.id].sort());
+      const forAnother = await absences.create({ userId: school.a.id, from: dayAfter(28), to: dayAfter(28) }, reporter);
+      assert.deepEqual(await toldOf(forAnother.id), []);
     });
   } finally {
     await owner.query(`DELETE FROM "Schools" WHERE slug = $1 || '-vikarie'`, [MARKER]);

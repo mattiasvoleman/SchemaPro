@@ -29,7 +29,8 @@ jest.mock('expo-system-ui', () => ({ setBackgroundColorAsync: jest.fn(async () =
 jest.mock('react-native-safe-area-context', () => require('react-native-safe-area-context/jest/mock').default);
 jest.mock('expo-router', () => ({
   ...jest.requireActual('expo-router'),
-  useRouter: () => ({ push: jest.fn(), replace: jest.fn(), back: jest.fn() }),
+  useRouter: () => ({ push: jest.fn(), replace: jest.fn(), back: jest.fn(), navigate: jest.fn(), setParams: jest.fn() }),
+  useLocalSearchParams: () => ({}),
   // As a focused tab: the Vikarie screen reads its list when it is shown.
   useFocusEffect: (effect: () => void | (() => void)) => {
     // eslint-disable-next-line @typescript-eslint/no-require-imports
@@ -145,6 +146,29 @@ jest.mock('../services/leaveRequests', () => ({
   }),
   fetchLeavePolicy: jest.fn(async () => ({ requireAllGuardians: true, minDaysAhead: 7, shortNotice: 'FLAG', contact: 'OPTIONAL' })),
   requestLeave: jest.fn(),
+}));
+// A child's attendance (N1): a month with a sum and one without, and a lesson of each mark, so every part is drawn.
+jest.mock('../services/childAttendance', () => ({
+  ...jest.requireActual('../services/childAttendance'),
+  fetchChildAttendance: jest.fn(async () => ({
+    state: 'SHARED', today: '2026-10-14', from: '2026-08-18', to: '2027-06-11', yearName: '2026/27', cutByRetention: true,
+    months: [
+      {
+        month: '2026-10', lessons: 40, unreported: 2, sums: { excusedMinutes: 90, unexcusedMinutes: 45, lateCount: 1 },
+        days: [{
+          date: '2026-10-14', sums: { excusedMinutes: 45, unexcusedMinutes: 45, lateCount: 1 },
+          lessons: [
+            { start: '08:10', end: '08:55', subject: 'Matematik', mark: 'ABSENT', cover: null },
+            { start: '09:05', end: '09:50', subject: 'Svenska', mark: 'EXCUSED', cover: 'REPORTED' },
+            { start: '10:00', end: '10:45', subject: 'Engelska', mark: 'LATE', cover: null },
+            { start: '10:55', end: '11:40', subject: 'Slöjd', mark: 'NOT_REPORTED', cover: 'LEAVE' },
+            { start: '12:30', end: '13:15', subject: 'Idrott', mark: 'NOT_REPORTED_YET', cover: null },
+          ],
+        }],
+      },
+      { month: '2026-09', lessons: 80, unreported: 60, sums: null, days: [] },
+    ],
+  })),
 }));
 // The teacher's cover requests (Vikariefrågan): one question to answer, one that
 // a colleague took, and a pass to confirm, so every card is drawn.
@@ -300,6 +324,7 @@ import { StudentScheduleScreen } from './student/StudentScheduleScreen';
 import { GuardianHomeScreen } from './guardian/GuardianHomeScreen';
 import { ChildScheduleScreen } from './guardian/ChildScheduleScreen';
 import { LeaveRequestsScreen } from './guardian/LeaveRequestsScreen';
+import { ChildAttendanceScreen } from './guardian/ChildAttendanceScreen';
 import { CoverRequestsScreen } from './cover/CoverRequestsScreen';
 import { CrisisScreen } from './crisis/CrisisScreen';
 // A route file outside jest's roots; importing it from here is fine.
@@ -424,6 +449,7 @@ const SCREENS: ReadonlyArray<[string, React.ComponentType, string, 'list' | 'col
   ['guardian home', GuardianHomeScreen, 'GUARDIAN', 'split'],
   ['child schedule', ChildScheduleScreen, 'GUARDIAN', 'column'],
   ['leave requests', LeaveRequestsScreen, 'GUARDIAN', 'split'],
+  ['child attendance', ChildAttendanceScreen, 'GUARDIAN', 'column'],
 ];
 
 describe.each(['light', 'dark'] as const)('in %s', (scheme) => {

@@ -46,6 +46,7 @@ import type { NotificationKind } from './notifications.service';
  * not how many, which or when, and the weekly notice to rektor
  * (REPORTING_RATE_DIGEST) says that there is one, with no figure. A figure is
  * about the teachers, and the lock screen is not the place for it.
+ * Kommande's daily summary (COMING_DIGEST) says that it has changed, and not for which child, in which subject or when.
  *
  * Within one transaction a person gets one push per kind; with more than one
  * notice the body is the plural ("3 lektioner är inställda.").
@@ -330,6 +331,12 @@ const SV: Record<PushKind, Template> = {
     bare: 'Du har ett nytt veckobesked om rapporteringsgraden. Öppna appen för att se mer.',
     many: 'Du har ett nytt veckobesked om rapporteringsgraden. Öppna appen för att se mer.',
   },
+  COMING_DIGEST: {
+    title: 'Kommande',
+    one: 'Kommande har ändrats. Öppna appen för att se mer.',
+    bare: 'Kommande har ändrats. Öppna appen för att se mer.',
+    many: 'Kommande har ändrats. Öppna appen för att se mer.',
+  },
   CANCELLATION_DIGEST_REVERSED: {
     title: 'Lektioner blir av',
     one: ({ lessons }) =>
@@ -574,6 +581,12 @@ const EN: Record<PushKind, Template> = {
     one: 'You have a new weekly summary of the reporting rate. Open the app to see more.',
     bare: 'You have a new weekly summary of the reporting rate. Open the app to see more.',
     many: 'You have a new weekly summary of the reporting rate. Open the app to see more.',
+  },
+  COMING_DIGEST: {
+    title: 'Coming up',
+    one: 'Coming up has changed. Open the app to see more.',
+    bare: 'Coming up has changed. Open the app to see more.',
+    many: 'Coming up has changed. Open the app to see more.',
   },
   CANCELLATION_DIGEST_REVERSED: {
     title: 'Lessons back on',

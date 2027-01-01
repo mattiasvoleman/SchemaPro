@@ -2,21 +2,11 @@
 
 import { lazy, Suspense, useMemo, useState } from "react";
 import { useTranslations } from "next-intl";
-import {
-  useCalendarLessons,
-  useCalendarLunches,
-  useCalendarRasts,
-  useGroups,
-  useRooms,
-  useSubjects,
-} from "@/lib/queries";
-import {
-  calendarLessonToGrid,
-  calendarLunchToBand,
-  calendarRastToBand,
-} from "@/lib/lesson-mapper";
+import type { FamilySchedule } from "@/lib/family-schedule";
+import { useFamilySchedule } from "@/lib/guardian-schedule-queries";
+import { pupilWeekGrid } from "@/lib/pupil-week";
 import { sheetFromGrid } from "@/lib/print-sheet";
-import { addDays, startOfIsoWeek, toDateString } from "@/lib/utils";
+import { startOfIsoWeek, toDateString } from "@/lib/utils";
 import { Page } from "@/components/layout/page";
 import { PageHeader } from "@/components/layout/page-header";
 import { useProfile } from "@/components/profile-context";
@@ -73,83 +63,32 @@ const AdultPupilLeave = lazy<React.ComponentType<AdultPupilLeaveProps>>(() =>
   ),
 );
 
-/*
- * Lärare och vikarie on the pupil's lessons, as the school names them: the
- * family's week read with the pupil's own id, in its own file (see there).
- */
-type PupilWeekStaffProps = React.ComponentProps<typeof import("@/components/student/week-staff").PupilWeekStaff>;
-const PupilWeekStaff = lazy<React.ComponentType<PupilWeekStaffProps>>(() =>
-  import("@/components/student/week-staff").then(
-    (module) => ({ default: module.PupilWeekStaff }),
-    () => ({ default: () => null }),
-  ),
-);
-
 export default function StudentSchedulePage() {
   const t = useTranslations("schedule");
   const tLunch = useTranslations("lunch");
   const { profile, school } = useProfile();
   const [weekStart, setWeekStart] = useState(() => startOfIsoWeek(new Date()));
-
   const fromDate = toDateString(weekStart);
-  const toDate = toDateString(addDays(weekStart, 6));
-  const [staffByLesson, setStaffByLesson] = useState<ReadonlyMap<string, string>>(() => new Map());
 
-  // RLS scopes this to the student's own group automatically.
-  const { data: lessons, isLoading, isError } = useCalendarLessons(fromDate, toDate);
-  const { data: lunches } = useCalendarLunches(fromDate, toDate);
-  const { data: rasts } = useCalendarRasts(fromDate, toDate);
-  const { data: subjects } = useSubjects();
-  const { data: groups } = useGroups();
-  const { data: rooms } = useRooms();
+  // The pupil's own published week, the read the app makes (GET
+  // family/schedule): the class history, the day's moves, the replacing groups,
+  // how teachers are named and how far back the arrows go are the gateway's.
+  const { data, isError } = useFamilySchedule(profile.id, fromDate);
+  // The hook keeps the last week while the next is asked for. That week's
+  // lessons are not this one's, so they are not drawn.
+  const week = data?.week.from === fromDate ? data : undefined;
+  // How far the arrows go, as last heard: they stand still until the first
+  // answer, and a read that fails later does not open them.
+  const [bounds, setBounds] = useState<FamilySchedule["bounds"] | null>(null);
+  if (data && (bounds?.earliest !== data.bounds.earliest || bounds.latest !== data.bounds.latest)) {
+    setBounds(data.bounds);
+  }
 
-  const subjectById = useMemo(
-    () => new Map((subjects ?? []).map((subject) => [subject.id, subject])),
-    [subjects],
-  );
-  const groupById = useMemo(
-    () => new Map((groups ?? []).map((group) => [group.id, group])),
-    [groups],
-  );
-  const roomById = useMemo(
-    () => new Map((rooms ?? []).map((room) => [room.id, room])),
-    [rooms],
-  );
-
-  const gridLessons = useMemo(
-    () =>
-      (lessons ?? []).map((lesson) => {
-        const grid = calendarLessonToGrid(lesson, subjectById, groupById, roomById);
-        const staff = staffByLesson.get(lesson.id);
-        return staff ? { ...grid, subtitle: grid.subtitle ? `${grid.subtitle} · ${staff}` : staff } : grid;
-      }),
-    [lessons, subjectById, groupById, roomById, staffByLesson],
-  );
-
-  /**
-   * The meal of the class whose week this is.
-   *
-   * Filtered here as well as in the policy, and not as belt and braces: a
-   * guardian reading this page has more than one child's class in reach, and a
-   * teacher or an administrator has the whole school's. The policy decides what
-   * may be read; this decides whose week is on screen. Two comments used to
-   * stand here claiming RLS made a filter unnecessary — they were written
-   * against a policy that matched the entire school.
-   */
-  const lunchBands = useMemo(
-    () => [
-      ...(lunches ?? [])
-        .filter((lunch) => lunch.studentGroupId === profile.studentGroupId)
-        .map((lunch) => calendarLunchToBand(lunch, tLunch("bandLabel"))),
-      // The rasts read the same way, filtered by the same rule and for the same
-      // reason: a guardian opening this page has more than one child's class in
-      // reach.
-      ...(rasts ?? [])
-        .filter((rast) => rast.studentGroupId === profile.studentGroupId)
-        .map(calendarRastToBand),
-    ],
-    [lunches, rasts, profile.studentGroupId, tLunch],
-  );
+  const substitute = t("substituteMarker");
+  const meal = tLunch("bandLabel");
+  const grid = useMemo(() => (week ? pupilWeekGrid(week, { substitute, meal }) : null), [week, substitute, meal]);
+  const lessons = grid?.lessons ?? [];
+  const bands = useMemo(() => (grid ? [...grid.meals, ...grid.rasts] : []), [grid]);
 
   return (
     <Page>
@@ -159,55 +98,30 @@ export default function StudentSchedulePage() {
       <WeekSchedule
         weekStart={weekStart}
         onWeekChange={setWeekStart}
-        lessons={gridLessons}
-        isLoading={isLoading}
+        bounds={bounds}
+        lessons={lessons}
+        isLoading={!week && !isError}
         isError={isError}
-        bands={lunchBands}
-        // The pupil's own week only: any role may open this page, and a
-        // teacher's or an admin's view of it is no pupil's week.
-        printSheet={
-          profile.role === "STUDENT"
-            ? () =>
-                sheetFromGrid({
-                  kind: "PUPIL",
-                  title: `${profile.firstName} ${profile.lastName}`,
-                  school: school?.name ?? "",
-                  weekStart,
-                  lessons: gridLessons,
-                  meals: (lunches ?? [])
-                    .filter((lunch) => lunch.studentGroupId === profile.studentGroupId)
-                    .map((lunch) => calendarLunchToBand(lunch, tLunch("bandLabel"))),
-                })
-            : undefined
+        bands={bands}
+        printSheet={() =>
+          sheetFromGrid({
+            kind: "PUPIL",
+            title: `${profile.firstName} ${profile.lastName}`,
+            school: school?.name ?? "",
+            weekStart,
+            lessons,
+            meals: grid?.meals ?? [],
+          })
         }
       />
-      {profile.role === "STUDENT" ? (
-        <Suspense fallback={null}>
-          <FamilyComing childList={[{ id: profile.id, firstName: profile.firstName }]} />
-        </Suspense>
-      ) : null}
-      {/* A pupil's own cards only: any role may open this page, and the
-          gateway answers a STUDENT with their own statement and their own
-          lessons' logs whatever is asked. A teacher is refused the route,
-          so nobody else asks. */}
-      {profile.role === "STUDENT" ? (
-        <Suspense fallback={null}>
-          <PupilWeekStaff
-            studentId={profile.id}
-            week={fromDate}
-            substituteMarker={t("substituteMarker")}
-            onStaff={setStaffByLesson}
-          />
-          <StudentLessonLog
-            from={fromDate}
-            to={toDate}
-            lessons={lessons ?? []}
-            subjectName={new Map((subjects ?? []).map((subject) => [subject.id, subject.name]))}
-          />
-          <TeachingTimeCard studentId={profile.id} />
-        </Suspense>
-      ) : null}
-      {profile.role === "STUDENT" && profile.ofAge ? (
+      <Suspense fallback={null}>
+        <FamilyComing childList={[{ id: profile.id, firstName: profile.firstName }]} />
+      </Suspense>
+      <Suspense fallback={null}>
+        <StudentLessonLog lessons={week?.lessons} isError={isError} />
+        <TeachingTimeCard studentId={profile.id} />
+      </Suspense>
+      {profile.ofAge ? (
         <Suspense fallback={null}>
           <AdultPupilLeave pupilId={profile.id} name={`${profile.firstName} ${profile.lastName}`} school={school ?? null} />
         </Suspense>

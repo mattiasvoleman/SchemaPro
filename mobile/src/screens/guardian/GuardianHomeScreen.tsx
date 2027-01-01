@@ -105,6 +105,8 @@ export function GuardianHomeScreen(): React.JSX.Element {
   const router = useRouter();
   // A child of age applies for their own leave: no way there from their report.
   const mayApplyForLeave = children.some((child) => child.id === selectedChild && !child.ofAge);
+  // Also a child of age: the screen says why it shows nothing. Not a pupil who has left, about whom the gateway answers nothing.
+  const attendanceOf = children.find((child) => child.id === selectedChild && child.isActive);
   const toLeave = useCallback(() => router.push('/(guardian)/leave'), [router]);
 
   const submit = useCallback(async () => {
@@ -232,6 +234,15 @@ export function GuardianHomeScreen(): React.JSX.Element {
                   </TouchableOpacity>
                 ))}
               </View>
+              {attendanceOf ? (
+                <TouchableOpacity
+                  accessibilityRole="link"
+                  style={styles.link}
+                  onPress={() => router.push({ pathname: '/(guardian)/attendance', params: { studentId: attendanceOf.id } })}
+                >
+                  <Text style={styles.linkText}>{t('childAttendance.forChild', { name: attendanceOf.firstName })}</Text>
+                </TouchableOpacity>
+              ) : null}
 
               <DateButton label={t('guardian.from')} value={reportDate} min={todayFor(selectedChild)} onChange={pickFirstDay} />
               <DateButton label={t('guardian.until')} value={reportUntil} min={reportDate} onChange={setUntil} />

@@ -7,7 +7,7 @@ import { api } from "@/lib/api";
  */
 
 export type RunStatus = "PENDING" | "RUNNING" | "STOPPING" | "SUCCEEDED" | "STOPPED" | "FAILED";
-export type RunPhase = "ROUNDS" | "PASSES" | "ROOM" | "AGAIN" | "CLASSROOMS";
+export type RunPhase = "ENGINE" | "ROUNDS" | "PASSES" | "ROOM" | "AGAIN" | "CLASSROOMS";
 
 export interface Leftover {
   postId: string;

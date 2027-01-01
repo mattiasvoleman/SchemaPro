@@ -44,7 +44,8 @@ export interface NotificationRow {
     | "CRISIS_GUARDIAN_AFTER"
     | "LESSON_REPORT_REMINDER"
     | "REPORTING_RATE_DIGEST"
-    | "FIXED_CLEANINGS_PAUSE";
+    | "FIXED_CLEANINGS_PAUSE"
+    | "COMING_DIGEST";
   meta: Record<string, unknown> | null;
   readAt: string | null;
   createdAt: string;
@@ -167,6 +168,8 @@ export function noticeText(entry: NotificationRow, t: NoticeTranslator): string 
     case "FIXED_CLEANINGS_PAUSE":
       // Which of the two notices it is (ahead of 1 January 2027, or paused since it) and nothing else: the date is the rule's, the page has what is held back.
       return t("fixedCleaningsPause", { phase: str("phase") === "STARTED" ? "STARTED" : "AHEAD" });
+    case "COMING_DIGEST":
+      return t("comingDigest");
     case "REPORTING_RATE_DIGEST":
       // Last week's lessons held and reported for the school as a whole and the
       // week's dates, never a teacher.
@@ -291,5 +294,7 @@ export function noticeHref(entry: NotificationRow, role?: UserRole, teaches?: bo
     return role === "SCHOOL_ADMIN" && teaches !== true ? CRISIS_HREF.SCHOOL_ADMIN : CRISIS_HREF.TEACHER;
   }
   if (entry.type === "LEAVE_CONSENT_REFUSED" && role) return LEAVE_REFUSED_HREF[role];
+  // Kommande's daily summary: the start page that lists it.
+  if (entry.type === "COMING_DIGEST") return role === "STUDENT" ? "/student" : "/guardian";
   return entry.meta?.reason === "UNANSWERED" ? "/admin/cover" : HREF[entry.type];
 }

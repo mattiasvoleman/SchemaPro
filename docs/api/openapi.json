@@ -289,6 +289,9 @@
       "name": "StaffingWeek"
     },
     {
+      "name": "StudentAttendance"
+    },
+    {
       "name": "StudentGroups"
     },
     {
@@ -3570,6 +3573,49 @@
         "x-roles": [
           "TEACHER",
           "SCHOOL_ADMIN"
+        ]
+      }
+    },
+    "/api/v1/attendance/mine": {
+      "get": {
+        "tags": [
+          "StudentAttendance"
+        ],
+        "operationId": "StudentAttendanceController_mine",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/SchoolId"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "429": {
+            "$ref": "#/components/responses/TooManyRequests"
+          },
+          "503": {
+            "$ref": "#/components/responses/ServiceUnavailable"
+          }
+        },
+        "x-roles": [
+          "STUDENT"
         ]
       }
     },
@@ -7888,7 +7934,14 @@
         ],
         "responses": {
           "200": {
-            "description": "OK"
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
           },
           "400": {
             "$ref": "#/components/responses/BadRequest"
@@ -7933,7 +7986,14 @@
         },
         "responses": {
           "200": {
-            "description": "OK"
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
           },
           "400": {
             "$ref": "#/components/responses/BadRequest"
@@ -42252,6 +42312,7 @@
                 "ACK_REMINDER",
                 "ACK_REQUESTED",
                 "CANCELLATION_DIGEST",
+                "COMING_DIGEST",
                 "COVER_REQUESTED",
                 "COVER_REQUEST_ACCEPTED",
                 "COVER_REQUEST_CLOSED",
@@ -42957,11 +43018,11 @@
             "nullable": true,
             "minimum": 1,
             "maximum": 20
+          },
+          "dailyDigest": {
+            "type": "boolean"
           }
-        },
-        "required": [
-          "weeklyLimit"
-        ]
+        }
       },
       "PutLessonLogDto": {
         "type": "object",

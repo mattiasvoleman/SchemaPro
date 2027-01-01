@@ -15,7 +15,7 @@ import { grundschemaState } from '../calendar/grundschema-state';
 import { ScheduleVersionsService } from '../calendar/schedule-versions.service';
 import { requireSchoolId } from '../common/utils/request-context';
 import { recordRead } from '../access-log/access-log';
-import { createBreather, type Breathe } from '../common/breather';
+import { createBreather, stoppable, type Breathe } from '../common/breather';
 import { outOfTime } from '../common/bulk';
 import { isWriteConflict, writeConflict } from '../common/utils/prisma-errors';
 import { PrismaService } from '../database/prisma.service';
@@ -367,7 +367,7 @@ export class BoardFillService {
     {
       {
         // One for the whole proposal: the API is one process, and every other request of it waits while this one counts (common/breather.ts).
-        const breathe = createBreather();
+        const breathe = run?.stopAsked ? stoppable(createBreather(), run.stopAsked) : createBreather();
         // The time the proposal is given: a run of F1's own where it asks, the request's else.
         const budget = run?.budgetMs ?? this.budgetMs;
         const trayOfYear = await this.tray.trayIn(tx, dto.academicYearId, undefined);
@@ -383,7 +383,7 @@ export class BoardFillService {
         // Ta in takes in at most FILL_MAX_BRICKS lessons (its DTO and its transaction are sized to it), so a proposal longer than that could never be taken in: a school
         // that fills a year from nothing would be given 700 lessons and refused 400 "items must contain no more than 600 elements" when it said yes.
         const placeable = asked.filter(layable).length;
-        if (placeable > FILL_MAX_BRICKS) {
+        if (placeable > FILL_MAX_BRICKS && run?.countOnly !== true) {
           throw new BadRequestException({
             message: `Det är ${placeable} brickor att lägga, och ett förslag rymmer högst ${FILL_MAX_BRICKS}: Ta in skriver allt i ett steg som måste hinna före tidsgränsen. Fyll en klass eller en årskurs i taget.`,
             code: BOARD_FILL_TOO_MANY,
@@ -508,7 +508,8 @@ export class BoardFillService {
         // A sentence under a brick, not part of what the proposal lays: it has its own short time after the proposal's, and a fault in it leaves the sentences out and not the proposal.
         let inTheWay = new Map<string, FillBlockedTime[]>();
         let stoppedBy = new Map<string, FillStoppingRule[]>();
-        try {
+        // Only counted: nobody reads why a brick was left, and each of the two questions may take its whole time.
+        if (run?.countOnly !== true) try {
           // Each question has its own deadline. The rule that stopped a brick takes tens of milliseconds on a school of 724 bricks, but the search for what stands in the way
           // of them takes the whole of its time on such a school, and Lägg ett första schema makes room by what it finds (Gör plats): none of it is the rules' to use.
           stoppedBy = await rulesThatShut(

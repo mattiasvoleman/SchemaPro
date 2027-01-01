@@ -617,6 +617,8 @@ export interface PreparedSchedule {
    * which has real ids to translate and sends the engine nothing but the payload's own ids. It never leaves the gateway.
    */
   teacherAnonMap: ReadonlyMap<string, string>;
+  /** Every id of the payload, real → anon (the maps the basis is turned back through). It never leaves the gateway. */
+  idMaps: ReadonlyArray<ReadonlyMap<string, string>>;
   /** Every free-day wish of the school's teachers, in real ids, for Generera's notes. Never sent. */
   freeDayWishes: FreeDayWish[];
   /** The nights two locked lessons already leave short of a teacher's rest, said after the run (locked-rest-notes.ts). */
@@ -1254,7 +1256,7 @@ function mirroredRowsOf(
  * kept, so the guard counts it — and an unknown room no room, as persist has
  * always read it.
  */
-function resolveLessons(
+export function resolveLessons(
   lessons: readonly AiEngineLesson[],
   requirementAnonMap: ReadonlyMap<string, string>,
   roomAnonMap: ReadonlyMap<string, string>,
@@ -2154,7 +2156,8 @@ export class OptimizationProxyService {
       /**
        * Master lessons the engine is told to keep exactly where they stand although Generera would replace them (E7b, Fråga motorn): the lessons of the week that stand and
        * that the question cannot hold as a pin of their post (posts with a teacher for each lesson, posts with the school's own pins, lessons the week has no post or no place
-       * for). They are sent as fixed lessons and taken off their posts' demand as any kept lesson is. Never set by a run.
+       * for). They are sent as fixed lessons and taken off their posts' demand as any kept lesson is. Never set by a run of Generera.
+       * Lägg ett första schema's engine step (M15 B) keeps every lesson that stands by it.
        */
       alsoKeepLessonIds?: readonly string[];
       /**
@@ -2417,24 +2420,26 @@ export class OptimizationProxyService {
     // Over the payload turned back to real ids — the teacher's and the
     // subject's maps too, which leave this method no further — so two reads of
     // an unchanged school agree although every anonymous id differs.
+    // Every id of the payload, real → anon: what turns it back, for the basis below and for a reader that asks in the school's own order (lay-what-fits.ts).
+    const idMaps = [
+      data.requirementAnonMap,
+      data.subjectAnonMap,
+      data.groupAnonMap,
+      data.teacherAnonMap,
+      data.roomAnonMap,
+      data.roomTypeAnonMap,
+      data.constraintAnonMap,
+      data.workRuleAnonMap,
+      data.blockAnonMap,
+      data.dayLimitAnonMap,
+      data.siteAnonMap,
+      data.buildingAnonMap,
+      data.fixedIdByLesson,
+    ];
     const basisParts = basisPartsOf(
       basisInputsOf({
         payload,
-        maps: [
-          data.requirementAnonMap,
-          data.subjectAnonMap,
-          data.groupAnonMap,
-          data.teacherAnonMap,
-          data.roomAnonMap,
-          data.roomTypeAnonMap,
-          data.constraintAnonMap,
-          data.workRuleAnonMap,
-          data.blockAnonMap,
-          data.dayLimitAnonMap,
-          data.siteAnonMap,
-          data.buildingAnonMap,
-          data.fixedIdByLesson,
-        ],
+        maps: idMaps,
         storedRules: data.storedRules,
         draftLessons,
         mirrors: mirroredRowsOf(data.mirrors, data.requirementRows),
@@ -2462,6 +2467,7 @@ export class OptimizationProxyService {
       storedRules: data.storedRules,
       anonMaps,
       teacherAnonMap: data.teacherAnonMap,
+      idMaps,
       freeDayWishes: data.freeDayWishes,
       lockedRestNights: data.lockedRestNights,
       besidePosts: data.besidePosts,

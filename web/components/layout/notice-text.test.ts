@@ -261,3 +261,18 @@ describe("a colleague's yes, when the colleague is also at another school then",
     expect(say("en", none)).toBe(`Anna Lind said yes to the lesson from ${when}.`);
   });
 });
+
+describe("the daily summary of Kommande (COMING_DIGEST)", () => {
+  const meta = { day: "2027-01-12" };
+
+  it("leads a pupil to the pupil's own page and a guardian to the guardian's", () => {
+    expect(noticeHref(row("COMING_DIGEST", meta), "STUDENT")).toBe("/student");
+    expect(noticeHref(row("COMING_DIGEST", meta), "GUARDIAN")).toBe("/guardian");
+  });
+
+  it("says that something changed, and nothing of which child, subject or day", () => {
+    expect(say("sv", row("COMING_DIGEST", meta))).toBe("Något i Kommande har lagts till, flyttats, strukits eller tagits bort.");
+    expect(say("en", row("COMING_DIGEST", meta))).not.toMatch(/\d/);
+    expect(say("en", row("COMING_DIGEST", meta))).toMatch(/Coming up/);
+  });
+});

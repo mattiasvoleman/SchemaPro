@@ -70,6 +70,8 @@ export default function AppLayout(): React.JSX.Element {
           tabBarIcon: ({ color, focused }) => <TabGlyph glyph="⚠" color={color} focused={focused} />,
         }}
       />
+      {/* Jag är sjuk: reached from the schedule, never a tab of its own. */}
+      <Tabs.Screen name="absence" options={{ href: null }} />
       <Tabs.Screen
         name="notifications"
         options={{

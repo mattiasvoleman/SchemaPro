@@ -6,19 +6,21 @@ import { bricksOfRound, planRounds, type FillRound } from '../board-fill/fill-ro
 import type { FillProposal } from '../board-fill/board-fill.service';
 import { FILL_MAX_BRICKS } from '../board-fill/dto/fill.dto';
 import type { TrayBrick } from '../board-tray/board-tray.service';
+import type { LaidLesson } from '../optimization/lay-what-fits';
 import type { SwapProposalView } from '../swaps/swaps.service';
+import { chunksOf, ENGINE_REFUSALS_MAX, halvesOf, piecesOf, type EnginePiece } from './first-schedule.engine';
 
 /*
  * LÄGG ETT FÖRSTA SCHEMA: THE ORDER (F1b). The board's own way through a week that is empty or half laid, as a person presses it and as the measurement runs it
  * (scripts/bench/first-schedule-judge.ts): the whole school in rounds, a year at a time with the highest first; then *Föreslå det som blev över*, pass over pass, with *Får flytta*;
  * then *Gör plats*, one brick at a time, on the times the proposals said were in the way; then the passes once more over what the hand left; and last, a room for what the run
- * laid with a time and none.
+ * laid with a time and none. Before all of them, where the engine's step is switched on, the engine is asked to lay as many of the tray's lessons as go (M15 B, first-schedule.engine.ts).
  *
  * It chooses, judges and writes nothing itself. Every question and every write goes through the doors it is handed, which are the board's own services (first-schedule.writer.ts).
  */
 
 /** The steps of a run, in the order they are taken, as the row's `phase` names them. */
-export type FirstSchedulePhase = 'ROUNDS' | 'PASSES' | 'ROOM' | 'AGAIN' | 'CLASSROOMS';
+export type FirstSchedulePhase = 'ENGINE' | 'ROUNDS' | 'PASSES' | 'ROOM' | 'AGAIN' | 'CLASSROOMS';
 
 /** Why a run that finished did: everything is laid, nothing more could be, or the school said stop. */
 export type FirstScheduleEnd = 'ALL_LAID' | 'NOTHING_MORE' | 'ASKED';
@@ -64,8 +66,29 @@ export interface StepAt {
   grade: number | null;
 }
 
+/** The doors of the engine's step (M15 B). */
+export interface EngineDoors {
+  /** Every lesson that stands held fixed, the engine asked to lay as many of the rest as go. Null: the run takes nothing of it, and the door has said why in the log. */
+  ask(): Promise<readonly LaidLesson[] | null>;
+  /** How many of the tray's bricks *Lägg det som går*'s own first proposal of them all lays. Null: that cannot be said. */
+  fillCount(): Promise<number | null>;
+  /** *Ta in* of lessons the engine laid, on the bricks of the tray as it stands. */
+  take(pieces: readonly EnginePiece[]): Promise<StepWritten>;
+  /** The answer is not used: it lays fewer than the fill's proposal does, or that could not be said. */
+  setAside(counts: { engine: number; fill: number | null }): void;
+  /**
+   * What became of an answer that was not set aside, in lessons, said once when the step ends, however it ends: `offered` had a brick; `laid` were written; `refused` were given up
+   * because the judge said no; `left` are the rest (no brick any more, a board that kept changing, a stop, a failure). The steps after lay what was not written.
+   */
+  written(counts: { offered: number; laid: number; refused: number; left: number }): void;
+  /** Whether a failure of a write that no refusal stands behind only ends the step. False: it ends the run, as in any other step. */
+  leave(failure: unknown): boolean;
+}
+
 /** The doors of a run. Each call is one question or one write of the board. */
 export interface FirstScheduleDoors {
+  /** Absent: the run has no engine step (it is switched off, or the run has written before). */
+  engine?: EngineDoors;
   read(): Promise<BoardView>;
   /** The fill's proposal for these bricks; `mayMove`: with *Får flytta*. */
   propose(bricks: readonly TrayBrick[], mayMove: boolean): Promise<FillProposal>;
@@ -342,6 +365,64 @@ async function passes(doors: FirstScheduleDoors, learnt: Learnt, phase: FirstSch
 }
 
 /**
+ * THE ENGINE'S STEP (first-schedule.engine.ts). Asked once, of the whole tray. Its answer is written in parts of at most what one *Ta in* lays. A part the judge refuses is halved,
+ * and what is refused alone is left; a part the board changed under is keyed anew and written again, CHANGED_PASSES times; whatever is left, the steps after lay as they would
+ * have. A stop is read between every question and write.
+ */
+async function engineFirst(doors: FirstScheduleDoors, engine: EngineDoors): Promise<void> {
+  const tray = async () => layableOf((await doors.read()).bricks);
+  await doors.step({ phase: 'ENGINE', pass: 1, round: 0, rounds: 0, grade: null });
+  const lessons = await engine.ask();
+  if (lessons === null || doors.stopAsked()) return;
+
+  const bricks = await tray();
+  const pieces = piecesOf(lessons, bricks);
+  // Every brick of the tray: no proposal can lay more, and none is asked.
+  if (pieces.length < bricks.length) {
+    const fill = await engine.fillCount();
+    // Stop may have come while the tray was counted: nothing is compared, and nothing is said of the engine's answer.
+    if (doors.stopAsked()) return;
+    if (fill === null || pieces.length < fill) return engine.setAside({ engine: pieces.length, fill });
+  }
+
+  const chunks = chunksOf(pieces);
+  let refusals = 0;
+  const lessonsOf = { laid: 0, refused: 0 };
+  try {
+    for (const [index, chunk] of chunks.entries()) {
+      const queue = [chunk];
+      for (let part = queue.shift(); part !== undefined; part = queue.shift()) {
+        for (let tries = 0; tries <= CHANGED_PASSES; tries += 1) {
+          if (doors.stopAsked()) return;
+          // Keyed anew each time: the tray numbers a post's bricks again when one of them is laid, and a lesson somebody has laid meanwhile has no brick.
+          const now = piecesOf(part.map((piece) => piece.lesson), await tray());
+          if (now.length === 0) break;
+          await doors.step({ phase: 'ENGINE', pass: 1, round: index + 1, rounds: chunks.length, grade: null });
+          try {
+            lessonsOf.laid += (await engine.take(now)).laid;
+            break;
+          } catch (failure) {
+            const kind = doors.recover(failure);
+            if (kind === null) {
+              if (!engine.leave(failure)) throw failure;
+              return;
+            }
+            if (kind === 'CHANGED') continue;
+            refusals += 1;
+            const halves = refusals <= ENGINE_REFUSALS_MAX ? halvesOf(now) : null;
+            if (halves) queue.unshift(...halves);
+            else lessonsOf.refused += now.length;
+            break;
+          }
+        }
+      }
+    }
+  } finally {
+    engine.written({ offered: pieces.length, ...lessonsOf, left: pieces.length - lessonsOf.laid - lessonsOf.refused });
+  }
+}
+
+/**
  * *Gör plats* on what is left, one brick at a time, as a person does it: the first of the times the proposal named, and the next if that gave nothing. A part that gave
  * nothing at either is left; a locked lesson in the way is never unlocked.
  */
@@ -434,7 +515,9 @@ export function leftoverOf(bricks: readonly TrayBrick[], learnt: Pick<Learnt, 'r
 export async function runFirstSchedule(doors: FirstScheduleDoors, options: { passCap?: number; makeRoomMs?: number; giveRoomsMs?: number } = {}): Promise<FirstScheduleOutcome> {
   const passCap = options.passCap ?? FILL_PASSES_MAX;
   const learnt: Learnt = { reasons: new Map(), stoppedBy: new Map(), times: new Map(), locked: new Set(), standing: new Set(), changed: new Set(), changedRoom: new Set() };
+  const engine = doors.engine;
   const phases: Array<() => Promise<void>> = [
+    ...(engine ? [() => engineFirst(doors, engine)] : []),
     () => passes(doors, learnt, 'ROUNDS', false, 1),
     () => passes(doors, learnt, 'PASSES', true, passCap),
     () => makeRoom(doors, learnt, doors.now() + (options.makeRoomMs ?? MAKE_ROOM_MS)),

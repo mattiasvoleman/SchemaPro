@@ -190,8 +190,8 @@ def unbuilt_rules(request: OptimizeScheduleRequest) -> list[str]:
 
 class UnplacedRuleNotBuilt(InvalidScheduleInputError):
     """A week with a rule that laying what fits does not build. A rast that asks for a lesson before
-    it has a code of its own; the others have none yet: nothing calls this, and the route that will
-    (M15 B) gives each of them its sentence.
+    it has a code of its own; the others have none: no school reads them, the caller of the route goes
+    on without the answer.
     """
 
     def __init__(self, rules: list[str]) -> None:

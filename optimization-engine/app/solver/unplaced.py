@@ -9,7 +9,8 @@ Budgets are counted in rounds and CP-SAT's deterministic time, so that the same 
 one worker give the same answer, and the clock only stops a run that overruns. Where a count of
 rooms by class is not exact, the search runs first with it (far faster from nothing) and then with
 the exact one. No answer is given that the engine does not accept with every placed lesson pinned
-(check_answer). Nothing calls this yet (M15 B). See docs/DEPLOYMENT.md §35.27.
+(check_answer). POST /api/v1/lay-what-fits runs it (app/api/v1/lay_what_fits.py); its one caller is the
+engine step of Lägg ett första schema, which is off unless switched on. See docs/DEPLOYMENT.md §35.27.
 
 All of it rests on one property of the rules held (unplaced_fields.py): A VALID WEEK STAYS VALID
 WHEN A LESSON IS TAKEN AWAY, a block's lessons together. The search begins from the pinned lessons
@@ -70,10 +71,13 @@ POOLED_SHARE = 2 / 3
 #: The longest the engine may take to check an answer.
 CHECK_SECONDS = 60.0
 #: Left of the clock for that check, so that it fits inside it when it can: about 4 ms a lesson and
-#: a second, and never more than a quarter of the clock.
+#: a second, and more for each closed time of a room, and never more than a quarter of the clock.
 CHECK_RESERVE_SHARE = 0.25
 CHECK_RESERVE_SECONDS = 1.0
 CHECK_RESERVE_PER_LESSON = 0.004
+#: The check's model says for every lesson whether it is in the room, and on which side of the
+#: closed time it lies, once for each closed time of a room.
+CHECK_RESERVE_PER_LESSON_AND_CLOSED_ROOM_TIME = 0.0001
 #: The engine's refusals that say no more than that not everything fits: here that is what is left
 #: out.
 WEEK_TOO_SMALL = frozenset({"ROOM_LOCK_WEEK_TOO_SMALL"})
@@ -750,9 +754,10 @@ def _as_laid(
 
 def check_answer(
     settings: Settings, request: OptimizeScheduleRequest, lessons: list[ScheduledLesson],
+    *, workers: int = DEFAULT_WORKERS,
 ) -> list[str]:
     """The engine's answer to exactly these lessons, every one pinned where it is: no codes when it
-    accepts them.
+    accepts them. The number of workers is said, as to the search (DEFAULT_WORKERS).
     """
     if _blocks_half(request, lessons):
         return ["UNPLACED_BLOCK_HALF"]
@@ -769,6 +774,7 @@ def check_answer(
     pinned = OptimizeScheduleRequest.model_validate({
         **request.model_dump(by_alias=True, exclude=set(NOT_CHECKED)),
         "requirements": [requirement.model_dump(by_alias=True) for requirement in kept],
+        "search": {"workers": workers},
     })
     checking = settings.model_copy(update={
         "solver_probe_seconds": 0.0,
@@ -786,6 +792,19 @@ def check_answer(
 
 
 # ---- the whole ----------------------------------------------------------------------------------
+
+
+def _closed_room_times(request: OptimizeScheduleRequest, days: int) -> int:
+    """How many weekly closed times the request's rooms have, as the engine's check reads them: a row
+    on no weekday is one on each of the `days` teaching days (time_grid.window_to_absolute_range), and
+    a row on one date acts at publishing and is not among them.
+    """
+    rooms = {room.id for room in request.rooms}
+    return sum(
+        days if constraint.day_of_week is None else 1 for constraint in request.constraints
+        if constraint.kind == "UNAVAILABLE" and constraint.date is None
+        and constraint.resource_kind == "ROOM" and constraint.resource_id in rooms
+    )
 
 
 def _without_spread(request: OptimizeScheduleRequest) -> OptimizeScheduleRequest:
@@ -833,7 +852,10 @@ def lay_what_fits(
         seconds = min(seconds, request.deadline_seconds)
     # The search ends early enough for the engine's check of its answer to fit inside the clock.
     lessons_asked = sum(requirement.lessons_per_week for requirement in request.requirements)
-    reserve = CHECK_RESERVE_SECONDS + CHECK_RESERVE_PER_LESSON * lessons_asked
+    per_lesson = CHECK_RESERVE_PER_LESSON
+    closed = _closed_room_times(request, len(settings.schedule_days))
+    per_lesson += CHECK_RESERVE_PER_LESSON_AND_CLOSED_ROOM_TIME * closed
+    reserve = CHECK_RESERVE_SECONDS + per_lesson * lessons_asked
     seconds -= min(seconds * CHECK_RESERVE_SHARE, reserve)
     deadline = began + seconds
 
@@ -910,7 +932,9 @@ def lay_what_fits(
     lost = any(
         lesson.pin is not None and i not in given_rooms for i, lesson in enumerate(exact.lessons)
     )
-    codes = ["UNPLACED_PIN_MISSING"] if lost else check_answer(settings, request, lessons)
+    codes = ["UNPLACED_PIN_MISSING"] if lost else check_answer(
+        settings, request, lessons, workers=workers,
+    )
     if codes:
         logger.error(
             "laying what fits: the engine does not accept the answer [requestId=%s, codes=%s]",

@@ -673,7 +673,18 @@
       "failed": "Inloggningen med skolkonto blev inte klar. Försök igen, eller logga in med lösenord."
     },
     "noProfileSchoolAccount": "Du loggade in med skolkontot {email}, men ingen på din skola har bjudit in den adressen till Rastra Schema. Be skolans administratör bjuda in dig med just den adressen. Finns du redan i Rastra Schema med en annan adress kopplar administratören dig till skolkontot du nyss loggade in med: Rastra Schema behöver få den här adressen, och sedan skickar administratören inbjudan igen. Då loggar du in med skolkontot. Din gamla inloggning tas bort med sitt lösenord, eller tas om hand av den som driftar Rastra Schema.",
-    "linkNeedsSchoolAccount": "Din skola kräver att personal loggar in med skolkonto, så länken kan inte användas för att välja lösenord. Gå till inloggningen och välj Logga in med skolkonto."
+    "linkNeedsSchoolAccount": "Din skola kräver att personal loggar in med skolkonto, så länken kan inte användas för att välja lösenord. Gå till inloggningen och välj Logga in med skolkonto.",
+    "linkOld": "Länken är för gammal eller redan använd. Begär en ny med Glömt lösenordet? Det går också om länken var en inbjudan.",
+    "linkSpent": "Inloggningen svarade inte, och länken går bara att använda en gång. Begär en ny återställning.",
+    "linkOtherBrowser": "Länken gäller bara i den webbläsare där återställningen begärdes, och går bara att öppna en gång. Begär en ny här med Glömt lösenordet? och öppna den i den här webbläsaren.",
+    "noPasswordLink": "Lösenord väljs via länken i ett mejl. Öppna länken därifrån. Har du ingen länk får du en genom Glömt lösenordet?",
+    "passwordFor": "Lösenordet gäller {email}.",
+    "passwordNotReached": "Inloggningen svarade inte, så det går inte att säga att lösenordet sparades. Försök igen om en stund.",
+    "passwordWeak": "Lösenordet är för lätt att gissa. Välj ett längre eller mer ovanligt.",
+    "passwordCharacters": "Lösenordet saknar en teckentyp som krävs. Blanda små och stora bokstäver, siffror och tecken.",
+    "passwordTooLong": "Lösenordet är för långt. Välj ett kortare.",
+    "passwordSame": "Det är samma lösenord som förut. Välj ett annat.",
+    "passwordNotSaved": "Lösenordet sparades inte. Försök igen."
   },
   "schoolSwitcher": {
     "label": "Dina skolor",
@@ -5149,6 +5160,7 @@
     "lessonReportReminder": "{count, plural, one {# ny lektion hölls} other {# nya lektioner hölls}} för minst {limitDays, plural, one {# dag} other {# dagar}} sedan och saknar sparat register. Äldre öppna lektioner kan finnas kvar. Se Min rapportering.",
     "fixedCleaningsPause": "{phase, select, STARTED {Sedan 1 januari 2027 är de fasta städningarna pausade för en skola som inte har beslutat. Besluta under Dataskydd.} other {Från 1 januari 2027 pausas de fasta städningarna för en skola som inte har beslutat före dess. Besluta under Dataskydd.}}",
     "reportingRateDigest": "Rapporteringsgrad {from} – {to}: {reported, number} av {held, plural, one {# hållen lektion} other {# hållna lektioner}} hade ett sparat register. Se Rapporteringsgrad.",
+    "comingDigest": "Något i Kommande har lagts till, flyttats, strukits eller tagits bort.",
     "cover": {
       "COVER_REQUESTED": "Kan du vikariera? {count, plural, one {En lektion} other {# lektioner}} från {when}.",
       "COVER_REQUEST_CLOSED": "{reason, select, TAKEN {Förfrågan om vikariepass från {when} är tillsatt: en kollega tackade ja först.} NOT_NEEDED {Förfrågan om vikariepass från {when} behövs inte längre. Du behöver inte svara.} UNANSWERED {Ingen har tackat ja till vikariefrågan från {when}. {count, plural, one {Passet behöver} other {Passen behöver}} fortfarande en vikarie.} other {Förfrågan om vikariepass från {when} är tillbakadragen. Du behöver inte svara.}}",
@@ -9521,6 +9533,7 @@
       "LEAVE_CONSENT_REFUSED": "Besked om att en ledighetsansökan har avslutats",
       "LESSON_REPORT_REMINDER": "Påminnelser om öppna lektioner",
       "REPORTING_RATE_DIGEST": "Veckobesked om rapporteringsgrad",
+      "COMING_DIGEST": "Daglig sammanfattning av Kommande",
       "EXTERNAL_BOOKING_CLASH": "Externa bokningar som krockar med en lektion",
       "CRISIS_GUARDIAN_AFTER": "Besked efter ett larm på skolan"
     },
@@ -14374,13 +14387,16 @@
     "starting": "Körningen börjar.",
     "waiting": "Väntar på att börja. Högst två körningar går samtidigt, och en publicering väntas ut.",
     "stopping": "Stoppar. Steget som skriver blir klart först, och det som redan lagts står kvar.",
+    "stoppingNothing": "Stoppar. Inget har lagts än.",
     "spoken": {
+      "ENGINE": "Körningen söker tider för hela veckans lektioner på en gång.",
       "ROUNDS": "Körningen lägger timplanens lektioner.",
       "PASSES": "Körningen lägger det som blev över.",
       "ROOM": "Körningen gör plats för det som inte fick plats.",
       "AGAIN": "Körningen lägger det som blev över en sista gång.",
       "CLASSROOMS": "Körningen söker sal åt de lektioner som saknar en."
     },
+    "phaseEngine": "{round, plural, =0 {Söker tider för hela veckans lektioner på en gång. Det tar några minuter.} other {Lägger det som hittades: {round} av {rounds}.}}",
     "phaseRounds": "Lägger omgång {round} av {rounds}{grade, select, none {} 0 {, förskoleklass} other {, årskurs {grade}}}.",
     "phasePasses": "Lägger det som blev över, varv {pass}: omgång {round} av {rounds}{grade, select, none {} 0 {, förskoleklass} other {, årskurs {grade}}}.",
     "phaseRoom": "Gör plats för det som inte fick plats: {round} av {rounds}.",
@@ -14796,7 +14812,11 @@
     "limitField": "Högst per elev och vecka",
     "limitHint": "Lämna tomt för ingen varning.",
     "limitRange": "Ett heltal från {min, number} till {max, number}, eller tomt.",
-    "limitSaved": "Gränsen sparad"
+    "limitSaved": "Gränsen sparad",
+    "digestTitle": "Daglig sammanfattning",
+    "digestDescription": "De dagar något i Kommande har ändrats får elever och vårdnadshavare ett besked klockan 17. Den som inte får push från appen får det som e-post. Beskedet nämner inget barn, ämne eller datum. Var och en kan stänga av det i sina notisinställningar.",
+    "digestField": "Skicka en daglig sammanfattning",
+    "digestSaved": "Inställningen sparad"
   },
   "childAttendance": {
     "title": "Närvaro",

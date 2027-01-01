@@ -451,3 +451,53 @@ describe('the guardian’s schedule screen', () => {
     await act(async () => tree.unmount());
   });
 });
+
+describe('a tap on the notice of the daily summary (comingAsked)', () => {
+  const asked = (count: number) => <FamilyWeek studentId="ella" title="Schema" subtitle="Veckan" comingAsked={count} />;
+
+  it('shows Kommande, reads it anew at the next tap, and shows it again after the week was chosen', async () => {
+    const tree = await draw(asked(0));
+    expect(read).not.toHaveBeenCalled();
+    const tap = async (count: number) => {
+      await act(async () => tree.update(<AppThemeProvider>{asked(count)}</AppThemeProvider>));
+      await settle();
+    };
+
+    await tap(1);
+    expect(texts(tree)).toContain('Rubrik ella-a');
+    expect(read).toHaveBeenCalledTimes(1);
+
+    // Already on screen: read again, since the notice says it has changed.
+    read.mockResolvedValue(listOf('ella', [item('ny', '2026-10-23')]));
+    await tap(2);
+    expect(read).toHaveBeenCalledTimes(2);
+    expect(texts(tree)).toContain('Rubrik ny');
+
+    await press(tree, t('childSchedule.week'));
+    expect(texts(tree)).not.toContain('Rubrik ny');
+    await tap(3);
+    expect(texts(tree)).toContain('Rubrik ny');
+    expect(read).toHaveBeenCalledTimes(3);
+    await act(async () => tree.unmount());
+  });
+
+  it('opens on Kommande when the tap came before the screen was drawn, and asks nothing for a child of age', async () => {
+    const tree = await draw(asked(1));
+    expect(texts(tree)).toContain('Rubrik ella-a');
+    expect(read).toHaveBeenCalledTimes(1);
+    await act(async () => tree.unmount());
+
+    read.mockClear();
+    const ofAge = await draw(<FamilyWeek studentId="liam" title="Schema" subtitle="Veckan" ofAgeName="Liam" comingAsked={1} />);
+    expect(texts(ofAge)).toContain(t('coming.ofAge', { name: 'Liam' }));
+    expect(read).not.toHaveBeenCalled();
+    await act(async () => ofAge.unmount());
+  });
+
+  it('is passed on by the guardian’s schedule screen', async () => {
+    jest.mocked(fetchChildren).mockResolvedValue([{ linkId: 'k1', id: 'ella', firstName: 'Ella', lastName: 'Nord', isActive: true }]);
+    const tree = await draw(<ChildScheduleScreen comingAsked={1} />);
+    expect(texts(tree)).toContain('Rubrik ella-a');
+    await act(async () => tree.unmount());
+  });
+});
