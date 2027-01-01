@@ -275,8 +275,8 @@ export class BulkDto {
  * Vikarie till markerade: at most so many rows at a time. The write reads and writes as sets (cover-substitute.service.ts), so what its transaction sends to the
  * database grows with the DATES of the rows, not with the rows: at this cap, sixty rows over five days are fifty calls, as many as five rows, the notices
  * aside (cover-substitute.service.spec.ts). Over thirty lessons the notices are written after the commit (NOTICES_IN_THE_DECISION_MAX).
- * scripts/test/probe-fordela-dagen.ts (fd-i) counts the statements against a database and holds them under 400, which at 20 ms a statement is 8 s of the
- * transaction's 60.
+ * scripts/test/probe-fordela-dagen.ts (fd-i) counts the statements against a database, 126 at thirty-five rows and at sixty (2.5 s of the transaction's 60 at
+ * 20 ms a statement), and holds them under 200.
  */
 export const SUBSTITUTE_ROWS_MAX = 60;
 

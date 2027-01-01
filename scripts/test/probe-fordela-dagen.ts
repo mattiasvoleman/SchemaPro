@@ -1294,7 +1294,7 @@ async function main(): Promise<void> {
       }
       console.log(`     35 rader: ${counts[0]} satser, 60 rader: ${counts[1]} satser (${((counts[1]! * 20) / 1000).toFixed(1)} s vid 20 ms per sats, transaktionen får 60 s)`);
       assert.ok(counts[1]! - counts[0]! <= 10, `${counts[1]! - counts[0]!} statements more for 25 rows more`);
-      assert.ok(counts[1]! <= 400, `${counts[1]} statements at the cap`);
+      assert.ok(counts[1]! <= 200, `${counts[1]} statements at the cap`);
     });
 
     await check('(fd-c) beslutets transaktion växer inte med lektionerna', async () => {
