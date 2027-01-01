@@ -235,9 +235,10 @@ export function CancellationFormCard({
             <legend className="text-sm font-medium">{t("groups")}</legend>
             <div className="grid max-h-48 grid-cols-2 gap-1 overflow-y-auto rounded-md border p-2 sm:grid-cols-4">
               {yearGroups.map((group) => (
-                <label key={group.id} className="flex items-center gap-2">
+                <label key={group.id} className="flex min-h-6 items-center gap-2">
                   <input
                     type="checkbox"
+                    className="size-4"
                     checked={form.groupIds.includes(group.id)}
                     onChange={(event) =>
                       update({

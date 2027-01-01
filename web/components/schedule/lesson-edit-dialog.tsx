@@ -214,10 +214,14 @@ export function LessonEditDialog({
   const tSwaps = useTranslations("swaps");
   const locale = useLocale();
 
+  // A LESSON ON THE TRAY is laid on the timetable here, as by a drag (WCAG 2.5.7): the button says so and is pressed with or without a change, the
+  // judge is asked of a placement, and what only a lesson that stands can do (set it aside, swap it, change it from a week) is not offered.
+  const place = lesson?.isParked === true;
+
   // From a week: the weeks the lesson runs, from the second on (a change from its first week is the whole lesson). The judge is asked of the lesson as it
   // will stand from that week: its days and its change, with the first day the week's Monday.
   const from = draft.from ?? "";
-  const cutWeeks = lesson && year ? weeksOfYear(year.startDate, year.endDate).filter((week) => runsInWeek(lesson, lesson.dayOfWeek, week.monday)).slice(1) : [];
+  const cutWeeks = lesson && year && !place ? weeksOfYear(year.startDate, year.endDate).filter((week) => runsInWeek(lesson, lesson.dayOfWeek, week.monday)).slice(1) : [];
   const halves = useMergeCandidates(open && onMerge ? lesson : null);
   const judged = useLessonJudgement(open ? lesson : null, from ? { ...draft, startDate: from } : draft, none);
   const verdict = judged.status === "done" ? judged.judgement : null;
@@ -265,7 +269,8 @@ export function LessonEditDialog({
   // Låst eller fri för motorn (E4): the lesson with the lock as the switch shows it (a held lock is on), asked of the gateway's own rule.
   // Read off what Spara would do and not only what is stored (granskaren g511, L-3): other weeks hand the lesson to the school, and a move locks a
   // lesson that was not locked (one the reader unlocks in the same save stays free: the gateway's `locksByMove` is for a lesson that was not).
-  const owner = lesson ? motorOwner({ ...lesson, isLocked: draft.isLocked || holdsLock }, { weeks: !atOwnWeeks(lesson, draft), moves: !atOwnPlace(lesson, draft) && !lesson.isLocked }) : null;
+  // Laid from the tray is a move, wherever it is laid.
+  const owner = lesson ? motorOwner({ ...lesson, isLocked: draft.isLocked || holdsLock }, { weeks: !atOwnWeeks(lesson, draft), moves: (place || !atOwnPlace(lesson, draft)) && !lesson.isLocked }) : null;
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
@@ -431,11 +436,11 @@ export function LessonEditDialog({
                 {t("judgeChecking")}
               </p>
             ) : null}
-            {judged.status === "failed" ? <p className="text-xs text-muted-foreground">{t("judgeFailed")}</p> : null}
+            {judged.status === "failed" ? <p className="text-xs text-muted-foreground">{t(place ? "judgeFailedPlace" : "judgeFailed")}</p> : null}
             {verdict?.placed ? <p className="rounded-md border border-destructive/60 px-3 py-2 text-destructive">{t("lessonIsPlaced")}</p> : null}
             {verdict && !verdict.placed && refusals.length > 0 ? (
               <div className="rounded-md border border-destructive/60 px-3 py-2 text-destructive">
-                <p className="font-medium">{t("judgeRefused")}</p>
+                <p className="font-medium">{t(place ? "judgeRefusedPlace" : "judgeRefused")}</p>
                 <ul className="mt-1 list-disc space-y-1 pl-5">
                   {refusals.map((refusal, index) => (
                     <li key={`${refusal.reason}-${index}`}>
@@ -495,7 +500,7 @@ export function LessonEditDialog({
                 <div id="edit-lock-hint" className="text-xs text-muted-foreground">
                   {holdsLock ? t("lockHintExempt") : t("lockHint")}
                   {/* Låst eller fri för motorn (E4): what the next Generera does with the lesson as the switch beside it leaves it. */}
-                  {owner !== null ? <span className="mt-0.5 block">{t(`motor.${keptByMotor(owner) ? "kept" : "free"}.${owner}`)}</span> : null}
+                  {owner !== null ? <span className="mt-0.5 block">{t(`motor.${keptByMotor(owner) ? "kept" : "free"}.${place && owner === "MOVED" ? "PLACING" : owner}`)}</span> : null}
                 </div>
               </div>
             </div>
@@ -523,14 +528,18 @@ export function LessonEditDialog({
               <Copy />
               {t("duplicateLesson")}
             </Button>
-            <Button variant="outline" size="sm" onClick={onPark}>
-              <ParkingSquare />
-              {t("park")}
-            </Button>
-            <Button variant="outline" size="sm" onClick={onSuggestSwaps}>
-              <ArrowLeftRight />
-              {tSwaps("openButton")}
-            </Button>
+            {place ? null : (
+              <>
+                <Button variant="outline" size="sm" onClick={onPark}>
+                  <ParkingSquare />
+                  {t("park")}
+                </Button>
+                <Button variant="outline" size="sm" onClick={onSuggestSwaps}>
+                  <ArrowLeftRight />
+                  {tSwaps("openButton")}
+                </Button>
+              </>
+            )}
             <Button variant="outline" size="sm" onClick={onShowBeside}>
               <PanelRight />
               {t("besideShow")}
@@ -556,6 +565,8 @@ export function LessonEditDialog({
                   <Loader2 className="animate-spin" />
                   {tCommon("saving")}
                 </>
+              ) : place ? (
+                t("placeLesson")
               ) : (
                 tCommon("save")
               )}

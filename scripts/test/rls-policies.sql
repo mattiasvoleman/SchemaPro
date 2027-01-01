@@ -20641,6 +20641,7 @@ INSERT INTO area_gates (tbl, ins, upd, del, rd) VALUES
   ('ScheduleChangeLogs', '{SCHEMALAGGNING}', '{}', '{}', '{}'),
   ('ScheduleVersions', '{SCHEMALAGGNING}', '{SCHEMALAGGNING}', '{SCHEMALAGGNING}', '{}'),
   ('SchoolBreaks', '{PLANERING}', '{PLANERING}', '{PLANERING}', '{}'),
+  ('SchoolContacts', '{DRIFT}', '{DRIFT}', '{}', '{}'),
   ('SchoolDaySettings', '{DECIDES}', '{DECIDES}', '{}', '{}'),
   ('SchoolExportChunks', '{}', '{}', '{}', '{DECIDES}'),
   ('SchoolExports', '{DECIDES}', '{}', '{DECIDES}', '{DECIDES}'),
@@ -73889,7 +73890,8 @@ END $$;
 ROLLBACK;
 
 -- ---------------------------------------------------------------------------
--- Elevens egen närvaro genom en funktion (20270427090000), section 690: app.pupil_own_attendance().
+-- Elevens egen närvaro genom en funktion (20270427090000, 20270505090000), section 690: app.pupil_own_attendance() and
+-- app.pupil_own_attendance_between(from, to).
 --
 -- In the matrix school, on a year of its own that the section rolls back:
 --   * a pupil gets their own marks with the lesson's day, times and subject, also for a class and a teaching group they
@@ -73899,7 +73901,9 @@ ROLLBACK;
 --   * a guardian, a teacher and an administrator (each with a mark that names them), the huvudman's reader, a deactivated
 --     pupil, a pupil of another school and no principal get nothing;
 --   * PostgREST's role may not call it and reads nothing of the table; no arm of the table is the pupil's (20270429090000);
---   * the function: no argument, five columns, SECURITY DEFINER with a pinned search_path, the API role's to execute.
+--   * the function: no argument, five columns, SECURITY DEFINER with a pinned search_path, the API role's to execute;
+--   * the one of a period answers the same pupil all of their marks on the lessons held in it, both days counted, in the order of the
+--     lessons, without the marks never taken and the lessons that were not held; and everybody else nothing.
 -- ---------------------------------------------------------------------------
 
 BEGIN;
@@ -73939,6 +73943,12 @@ CREATE FUNCTION pg_temp.e690_mine() RETURNS text LANGUAGE sql AS $f$
                                     to_char(t.ends_at AT TIME ZONE 'UTC', 'HH24:MI'), replace(t.subject, 'e690 ', '')), ' | ' ORDER BY t.n), '-')
     FROM app.pupil_own_attendance() WITH ORDINALITY AS t(status, day, starts_at, ends_at, subject, n);
 $f$;
+-- The same of a period.
+CREATE FUNCTION pg_temp.e690_between(p_from date, p_to date) RETURNS text LANGUAGE sql AS $f$
+  SELECT coalesce(string_agg(format('%s %s %s-%s %s', t.status, t.day, to_char(t.starts_at AT TIME ZONE 'UTC', 'HH24:MI'),
+                                    to_char(t.ends_at AT TIME ZONE 'UTC', 'HH24:MI'), replace(t.subject, 'e690 ', '')), ' | ' ORDER BY t.n), '-')
+    FROM app.pupil_own_attendance_between(p_from, p_to) WITH ORDINALITY AS t(status, day, starts_at, ends_at, subject, n);
+$f$;
 
 DO $$
 DECLARE
@@ -73959,6 +73969,7 @@ DECLARE
   l_grp uuid;
   l_now uuid;
   l_unsaved uuid;
+  l_off uuid;
   got text;
   want text;
   n bigint;
@@ -74006,6 +74017,27 @@ BEGIN
   PERFORM pg_temp.vo_expect('690 the classmate', pg_temp.e690_mine(),
     'EXCUSED 2071-08-18 13:00-14:00 ämne | EXCUSED 2071-08-17 10:00-11:00 språk | EXCUSED 2071-08-16 08:00-09:00 ämne');
 
+  -- The one of a period: by the lessons, not by the saving; neither the mark never taken nor one on a lesson that was not held.
+  PERFORM pg_temp.vo_as(full_admin);
+  l_off := pg_temp.e690_lesson(s, subj, now_in, DATE '2071-08-17', TIME '08:00');
+  PERFORM pg_temp.e690_mark(s, l_off, (pupil ->> 'id')::uuid, 'ABSENT', t0 - interval '5 hours');
+  UPDATE "CalendarLessons" SET status = 'CANCELLED' WHERE id = l_off;
+  -- A lesson marked completed was held too: it stays in the answer below.
+  UPDATE "CalendarLessons" SET status = 'COMPLETED' WHERE id = l_now;
+  PERFORM pg_temp.vo_as(pupil ->> 'sub');
+  PERFORM pg_temp.vo_expect('690 the pupil, a period', pg_temp.e690_between('2071-08-01', '2071-08-31'),
+    'LATE 2071-08-16 08:00-09:00 ämne | ABSENT 2071-08-17 10:00-11:00 språk | PRESENT 2071-08-18 13:00-14:00 ämne');
+  PERFORM pg_temp.vo_expect('690 both days of the period count', pg_temp.e690_between('2071-08-17', '2071-08-18'),
+    'ABSENT 2071-08-17 10:00-11:00 språk | PRESENT 2071-08-18 13:00-14:00 ämne');
+  PERFORM pg_temp.vo_expect('690 a period without a lesson', pg_temp.e690_between('2071-08-20', '2071-08-31'), '-');
+  PERFORM pg_temp.vo_expect('690 a period backwards, and half of one',
+    pg_temp.e690_between('2071-08-31', '2071-08-01') || pg_temp.e690_between(NULL, '2071-08-31') || pg_temp.e690_between('2071-08-01', NULL), '---');
+  PERFORM pg_temp.vo_as(mate ->> 'sub');
+  PERFORM pg_temp.vo_expect('690 the classmate, a period', pg_temp.e690_between('2071-08-01', '2071-08-31'),
+    'EXCUSED 2071-08-16 08:00-09:00 ämne | EXCUSED 2071-08-17 10:00-11:00 språk | EXCUSED 2071-08-18 13:00-14:00 ämne');
+  PERFORM pg_temp.vo_as(full_admin);
+  DELETE FROM "CalendarLessons" WHERE id = l_off;
+
   -- 205 marks, the lesson of day k saved k minutes before t0: the latest saved is the earliest lesson. Days 10-14 are saved at one
   -- instant, with ids in neither the order of the days nor its reverse; days 200 and 201 at one instant too, so that the id decides
   -- which of them is the 200th.
@@ -74035,6 +74067,9 @@ BEGIN
   SELECT string_agg((t.day - DATE '2071-09-01')::text, ',' ORDER BY t.n) INTO got
     FROM app.pupil_own_attendance() WITH ORDINALITY AS t(status, day, starts_at, ends_at, subject, n);
   PERFORM pg_temp.vo_expect('690 the 200 latest saved, ties by id', got, want);
+  SELECT format('%s, in order %s', count(*), bool_and(t.day = DATE '2071-09-01' + t.n::int)) INTO got
+    FROM app.pupil_own_attendance_between('2071-09-01', '2072-06-30') WITH ORDINALITY AS t(status, day, starts_at, ends_at, subject, n);
+  PERFORM pg_temp.vo_expect('690 a period has no limit of 200', got, '205, in order t');
 
   -- Who gets nothing. The guardian, the teacher and the administrator are each named by a mark, so that the role is what answers.
   PERFORM pg_temp.vo_as(full_admin);
@@ -74055,15 +74090,16 @@ BEGIN
       ('no principal', NULL)) v(label, sub)
   LOOP
     PERFORM pg_temp.vo_as(who.sub);
-    PERFORM pg_temp.vo_expect('690 nothing: ' || who.label, pg_temp.e690_mine(), '-');
+    PERFORM pg_temp.vo_expect('690 nothing: ' || who.label, pg_temp.e690_mine() || pg_temp.e690_between('2071-08-01', '2071-08-31'), '--');
   END LOOP;
   PERFORM pg_temp.vo_as(other_pupil);
-  SELECT count(*) INTO n FROM app.pupil_own_attendance() WHERE subject LIKE 'e690 %';
+  SELECT (SELECT count(*) FROM app.pupil_own_attendance() WHERE subject LIKE 'e690 %')
+       + (SELECT count(*) FROM app.pupil_own_attendance_between('2071-08-01', '2071-08-31')) INTO n;
   PERFORM pg_temp.vo_expect('690 nothing of this school: another school''s pupil', n::text, '0');
   PERFORM set_config('request.jwt.claims', json_build_object('sub', huvudman_reader)::text, true);
   PERFORM set_config('request.headers', json_build_object('x-school-id', s)::text, true);
   PERFORM pg_temp.vo_expect('690 the huvudman''s reader is in the school', app.current_school_id()::text, s::text);
-  PERFORM pg_temp.vo_expect('690 nothing: the huvudman''s reader', pg_temp.e690_mine(), '-');
+  PERFORM pg_temp.vo_expect('690 nothing: the huvudman''s reader', pg_temp.e690_mine() || pg_temp.e690_between('2071-08-01', '2071-08-31'), '--');
 
   -- PostgREST's role: no right to call, and no arm on the table. Nor has the API's role an arm for a pupil (20270429090000): the function is the one way.
   PERFORM pg_temp.vo_as(pupil ->> 'sub');
@@ -74074,9 +74110,15 @@ BEGIN
   EXCEPTION WHEN insufficient_privilege THEN
     got := '42501';
   END;
+  BEGIN
+    PERFORM count(*) FROM app.pupil_own_attendance_between('2071-08-01', '2071-08-31');
+    got := got || ' called';
+  EXCEPTION WHEN insufficient_privilege THEN
+    got := got || ' 42501';
+  END;
   SELECT count(*) INTO n FROM "AttendanceRecords";
   RESET ROLE;
-  PERFORM pg_temp.vo_expect('690 PostgREST''s role calls', got, '42501');
+  PERFORM pg_temp.vo_expect('690 PostgREST''s role calls', got, '42501 42501');
   PERFORM pg_temp.vo_expect('690 PostgREST''s role reads the table', n::text, '0');
   SELECT count(*) INTO n FROM "AttendanceRecords";
   PERFORM pg_temp.vo_expect('690 the API''s role reads the table for the pupil', n::text, '0');
@@ -74094,6 +74136,14 @@ BEGIN
        FROM pg_proc p CROSS JOIN LATERAL aclexplode(p.proacl) a LEFT JOIN pg_roles r ON r.oid = a.grantee
       WHERE p.oid = 'app.pupil_own_attendance()'::regprocedure AND a.grantee <> p.proowner),
     'app_authenticated');
+  PERFORM pg_temp.vo_expect('690 the one of a period, as the first: two days and no person',
+    (SELECT format('(%s) %s %s %s %s %s', pg_get_function_identity_arguments(p.oid), pg_get_function_result(p.oid), p.prosecdef, p.provolatile,
+                   (SELECT string_agg(regexp_replace(c, '[" ]', '', 'g'), ';') FROM unnest(p.proconfig) c),
+                   (SELECT coalesce(string_agg(coalesce(r.rolname, 'PUBLIC'), ',' ORDER BY r.rolname), '-')
+                      FROM aclexplode(p.proacl) a LEFT JOIN pg_roles r ON r.oid = a.grantee WHERE a.grantee <> p.proowner))
+       FROM pg_proc p WHERE p.oid = 'app.pupil_own_attendance_between(date, date)'::regprocedure),
+    '(p_from date, p_to date) TABLE(status text, day date, starts_at timestamp with time zone, ends_at timestamp with time zone, subject text) '
+    't s search_path=public,pg_temp app_authenticated');
   -- The whole list of read arms: a condition can be written in more ways than a pattern finds.
   PERFORM pg_temp.vo_expect('690 no arm is the pupil''s',
     (SELECT coalesce(string_agg(policyname, ', ' ORDER BY policyname), '-') FROM pg_policies

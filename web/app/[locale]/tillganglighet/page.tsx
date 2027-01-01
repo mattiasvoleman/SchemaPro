@@ -5,7 +5,7 @@ import { localePath } from "@/i18n/paths";
 import { contactFromEnv, statement, TITLE, type Block, type Inline } from "./statement";
 
 /**
- * The tillgänglighetsredogörelse, public: Digg's guidance is that nobody
+ * The tillgänglighetsredogörelse, public: after the supervising authority's guidance, nobody
  * should have to sign in to read it, so proxy.ts lets it through and it is
  * linked from the sign-in pages' footer and from the app's menu.
  *

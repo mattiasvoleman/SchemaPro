@@ -1,15 +1,16 @@
 import AxeBuilder from "@axe-core/playwright";
 import { expect, type Page } from "@playwright/test";
+import { WCAG_AA_TAGS } from "../lib/wcag-tags";
 
 /**
- * The axe scan every browser suite runs: WCAG 2.1 A and AA, which is what
- * PRODUCT.md promises and what the tillgänglighetsredogörelse says is
- * checked. axe is the automated half of that claim — contrast, names,
- * landmarks, ARIA — and a green run means "no automated violations", not
- * full conformance.
+ * The axe scan every browser suite runs: WCAG 2.2 A and AA, which is more than
+ * the law asks today (2.1 AA, as the tillgänglighetsredogörelse says) and what
+ * the statement says is checked. axe is the automated half of that claim —
+ * contrast, names, landmarks, ARIA, the size of a target — and a green run
+ * means "no automated violations", not full conformance.
  */
 
-export const WCAG_AA_TAGS = ["wcag2a", "wcag2aa", "wcag21a", "wcag21aa"];
+export { WCAG_AA_TAGS };
 
 /**
  * Waits for every finite animation to end. A menu fading in measured its

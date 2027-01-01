@@ -42,12 +42,15 @@ vi.mock("@/components/lesson-log/student-lesson-log", () => ({
     </p>
   ),
 }));
+vi.mock("@/components/student/own-absence", () => ({
+  OwnAbsence: ({ pupilId }: { pupilId: string }) => <p>own-absence {pupilId}</p>,
+}));
 vi.mock("@/components/student/adult-leave", () => ({
   AdultPupilLeave: ({ pupilId }: { pupilId: string }) => <p>own-leave {pupilId}</p>,
 }));
 vi.mock("@/components/coming/family-coming-card", () => ({
-  FamilyComingCard: ({ childList }: { childList: { id: string; firstName: string }[] }) => (
-    <p>coming {childList.map((child) => `${child.id} ${child.firstName}`).join(",")}</p>
+  FamilyComingCard: ({ childList }: { childList: { id: string; name: string }[] }) => (
+    <p>coming {childList.map((child) => `${child.id} ${child.name}`).join(",")}</p>
   ),
 }));
 vi.mock("@/components/teaching-time-card", () => ({
@@ -239,12 +242,16 @@ describe("the cards under the week", () => {
     expect(await screen.findByText("teaching-time p-1")).toBeInTheDocument();
     expect(await screen.findByText("coming p-1 Alva")).toBeInTheDocument();
     expect(screen.queryByText("own-leave p-1")).not.toBeInTheDocument();
+    expect(screen.queryByText("own-absence p-1")).not.toBeInTheDocument();
   });
 
   it("offer a pupil the database says is of age their own leave (K6b)", async () => {
     state.ofAge = true;
     render(<StudentSchedulePage />);
     expect(await screen.findByText("own-leave p-1")).toBeInTheDocument();
+    // And their own absence report, above it.
+    const absence = await screen.findByText("own-absence p-1");
+    expect(absence.compareDocumentPosition(screen.getByText("own-leave p-1")) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
   });
 
   it("offer the week on paper", async () => {

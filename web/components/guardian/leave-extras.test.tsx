@@ -411,4 +411,11 @@ describe("the list's part: taking a request back (K6)", () => {
     expect(screen.getByText("Withdraw the request?")).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Yes, withdraw, Ella Nord, 19–21 okt 2026" })).toBeInTheDocument();
   });
+
+  it("saves a decision under the pupil's name, not the name the page tells two children apart by", async () => {
+    window.print = vi.fn();
+    render(intl("sv", <LeaveRowExtras leave={leave({ status: "APPROVED" })} name="Ella Nord (2)" pupil="Ella Nord" span="19–21 okt 2026" />));
+    await userEvent.click(screen.getByRole("button", { name: /^Spara beslutet för Ella Nord \(2\)/ }));
+    expect(await screen.findByText("Ella Nord", { selector: "dd" })).toBeInTheDocument();
+  });
 });

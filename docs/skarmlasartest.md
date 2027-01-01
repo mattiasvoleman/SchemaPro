@@ -140,8 +140,10 @@ Pilarna flyttar fokus och flyttar ingenting. En lektion tas först upp (Mellansl
 | Steg | Gör | Ska höra |
 | :-- | :-- | :-- |
 | 3.1 | Öppna Mitt schema | Som för läraren (2.1–2.3), med klassens lektioner |
-| 3.2 | Öppna Min närvaro | Rubrik nivå 1 "Min närvaro", ett meddelande om vad som är gallrat, närvarograden och en tabell "Din närvaro per lektion: dag, tid, ämne och status" |
-| 3.3 | Gå igenom tabellen | Kolumnrubrikerna Datum, Tid, Ämne och Status läses med varje cell |
+| 3.2 | Öppna Min närvaro | Rubrik nivå 1 "Min närvaro", läsåret med datum, ett meddelande om vad som är gallrat och närvarograden med antalet registrerade lektioner |
+| 3.3 | Gå mellan rubrikerna på nivå 2 | En rubrik per månad ("Oktober 2026"). Under den läses giltig och ogiltig frånvaro i minuter, sena ankomster och "Du var med på 38 av 40 registrerade lektioner." |
+| 3.4 | Gå till "Visa lektionerna i …" i den nyaste månaden | Att den redan är utfälld, sedan en rubrik nivå 3 per dag och varje lektion med tid, ämne och till exempel "Sen ankomst" |
+| 3.5 | Har eleven mer än ett läsår: gå till gruppen "Välj läsår" och tryck på ett tidigare | Att knappen blir nedtryckt och att raden "Läsåret …" därefter namnger det valda |
 
 ## 4. Vårdnadshavare
 
@@ -165,7 +167,7 @@ Gör det här med VoiceOver på iPhone, eller i en smal webbläsare.
 | 5.1 | Välj "Öppna meny" i sidhuvudet | En dialog "Huvudmeny" öppnas, och fokus står på "Stäng". Svep eller Tabb stannar i dialogen. |
 | 5.2 | Tryck Escape eller välj "Stäng" | Dialogen stängs, och fokus går tillbaka till "Öppna meny" |
 | 5.3 | Öppna en tabell som är bredare än skärmen (till exempel Personer) | Tabellen går att nå med Tabb, och piltangenterna rullar den i sidled |
-| 5.4 | Öppna Tillgänglighetsredogörelse | Rubrik nivå 1 "Tillgänglighetsredogörelse för Rastra Schema", rubriker nivå 2 och 3 i den ordning Diggs mall har dem, och länken "göra en anmälan till Digg" |
+| 5.4 | Öppna Tillgänglighetsredogörelse | Rubrik nivå 1 "Tillgänglighetsredogörelse för Rastra Schema", rubriker nivå 2 och 3 i den ordning Diggs mall har dem, och länken "göra en anmälan till Digitaliseringsmyndigheten" |
 
 ## 6. Utan inloggning: Pseudonymisera en fil
 

@@ -22,8 +22,8 @@
     - heading "Anmäl frånvaro" [level=2]
     - text: Skolan och berörda lärare ser anmälan direkt. Barn
     - combobox "Barn":
-      - option "Ella Nord" [selected]
-      - option "Hugo Nord"
+      - option "Ella" [selected]
+      - option "Hugo"
     - text: Datum
     - textbox "Datum":
       - /placeholder: åååå-mm-dd
@@ -88,8 +88,8 @@
     - heading "Ansök om ledighet" [level=2]
     - text: Rektor beslutar, eller elevens mentor när rektor har delegerat beslut om kortare ledighet. Barn
     - combobox "Barn":
-      - option "Ella Nord" [selected]
-      - option "Hugo Nord"
+      - option "Ella" [selected]
+      - option "Hugo"
     - text: Från
     - textbox "Från":
       - /placeholder: åååå-mm-dd
@@ -252,3 +252,13 @@
     - paragraph: Åk 7 och 8 ingår inte i siffrorna, eftersom tiden inte finns registrerad i Rastra Schema.
     - paragraph: Timplanens timmar gäller hela stadiet och visas när alla årskurser i stadiet finns i Rastra Schema.
     - paragraph: Undervisningstid är den tid skolan erbjuder; frånvaro dras inte av. Hittills är genomförd och tillgodoräknad tid, och för dagar då skolan inte har publicerat något schema den planerade tiden. Planerat är skolans timplan för stadiet, eller för de årskurser kolumnen anger. Timplanens timmar är Rastra Schemas referensdata (SFS <år>:945 B1).
+  - region "Kontakta skolan":
+    - text: "Anmäl frånvaro på telefon:"
+    - link "010-123 45 67":
+      - /url: tel:0101234567
+    - text: "Expeditionen:"
+    - link "010-123 45 00":
+      - /url: tel:0101234500
+    - text: "Skolans e-post:"
+    - link "skolan@example.com":
+      - /url: mailto:skolan@example.com
