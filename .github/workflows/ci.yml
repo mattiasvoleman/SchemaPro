@@ -1792,6 +1792,14 @@ jobs:
           PROBE_OWNER_URL: postgresql://postgres:postgres_local@localhost:5432/schemapro
         run: npx ts-node --transpile-only scripts/test/probe-kommande-sammanfattning.ts
 
+      # Frånvarons räkningar utan statistik (20270429100000): the pages that the nightly watch, the month's sums, a class's pupils and a pupil's months read in a school of
+      # 1 000 pupils when the database has no statistics of the tables, and the same answers as with them. Pages, not seconds: a slow runner does not change them. As the
+      # owner, in one transaction that is rolled back (the school, and the statistics it takes away).
+      - name: Frånvaro utan statistik probe
+        env:
+          PROBE_OWNER_URL: postgresql://postgres:postgres_local@localhost:5432/schemapro
+        run: npx ts-node --transpile-only scripts/test/probe-franvaro-utan-statistik.ts
+
       # Also when the job is cut at its time limit (cancelled), which is when the database's own log says the most.
       - name: Database logs
         if: failure() || cancelled()

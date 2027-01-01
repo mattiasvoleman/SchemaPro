@@ -11060,3 +11060,148 @@ BEGIN
   RAISE NOTICE 'ut 680o: % checks', current_setting('ut.checks');
 END $$;
 ROLLBACK;
+
+-- 710o ----------------------------------------------------------------------
+-- ---------------------------------------------------------------------------
+-- Section 710: the school's telephone and e-mail (20270501090000). The owner plants, the roles ask.
+--   * everybody signed in at the school reads them, and nobody of another school or without a login;
+--   * an administrator with Drift writes them, every other administrator and every other role nothing; nobody removes the row;
+--   * the row says who changed it and when, whatever it was sent with, and keeps the contact when that person is removed;
+--   * the database holds the gateway's rule for a number and an address;
+--   * PostgREST's roles reach nothing, and the service role reads alone.
+-- ---------------------------------------------------------------------------
+BEGIN;
+DO $$
+DECLARE
+  a uuid; b uuid; c uuid;
+  subs jsonb := '{}'::jsonb;
+  ids jsonb := '{}'::jsonb;
+  who text;
+  bad text;
+BEGIN
+  PERFORM set_config('request.jwt.claims', '', true);
+  PERFORM set_config('request.jwt.claim.sub', '', true);
+  INSERT INTO "Schools" (name, slug, "updatedAt") VALUES ('RLS 710 A', 'rls-710-a', now()) RETURNING id INTO a;
+  INSERT INTO "Schools" (name, slug, "updatedAt") VALUES ('RLS 710 B', 'rls-710-b', now()) RETURNING id INTO b;
+  FOR who IN SELECT unnest(ARRAY['full', 'rektor', 'planner', 'office', 'reader', 'teacher', 'pupil', 'guardian', 'left', 'admin_b', 'pupil_b']) LOOP
+    subs := subs || jsonb_build_object(who, gen_random_uuid());
+    INSERT INTO "Users" ("schoolId", email, "firstName", "lastName", role, "adminProfile", "authId", "isActive", "updatedAt")
+    VALUES (CASE WHEN who LIKE '%\_b' THEN b ELSE a END, 'rls-710-' || who || '@example.invalid', 'O', who,
+            (CASE who WHEN 'teacher' THEN 'TEACHER' WHEN 'pupil' THEN 'STUDENT' WHEN 'pupil_b' THEN 'STUDENT' WHEN 'left' THEN 'STUDENT'
+                      WHEN 'guardian' THEN 'GUARDIAN' ELSE 'SCHOOL_ADMIN' END)::"UserRole",
+            (CASE who WHEN 'full' THEN 'FULL' WHEN 'admin_b' THEN 'FULL' WHEN 'rektor' THEN 'REKTOR' WHEN 'planner' THEN 'SCHEMALAGGARE'
+                      WHEN 'office' THEN 'EXPEDITION' WHEN 'reader' THEN 'LASARE' END)::"AdminProfile",
+            (subs ->> who)::uuid, true, now());
+    ids := ids || jsonb_build_object(who, (SELECT id FROM "Users" WHERE "authId" = (subs ->> who)::uuid));
+  END LOOP;
+  UPDATE "Users" SET "isActive" = false WHERE id = (ids ->> 'left')::uuid;
+
+  SET LOCAL ROLE app_authenticated;
+  PERFORM pg_temp.ut_expect('710o expected to act as app_authenticated', current_user::text, 'app_authenticated');
+
+  -- 1. Who writes the first row.
+  FOREACH who IN ARRAY ARRAY['reader', 'teacher', 'pupil', 'guardian', 'left', 'admin_b'] LOOP
+    PERFORM set_config('request.jwt.claims', json_build_object('sub', subs ->> who)::text, true);
+    PERFORM pg_temp.ut_expect('710o ' || who || ' fills in nothing for the school',
+      pg_temp.ut_try(format('INSERT INTO "SchoolContacts" ("schoolId", phone) VALUES (%L, ''010-710 00 00'')', a)), '42501');
+  END LOOP;
+  PERFORM set_config('request.jwt.claims', json_build_object('sub', subs ->> 'office')::text, true);
+  INSERT INTO "SchoolContacts" ("schoolId", "absencePhone", phone, email, "updatedById", "createdAt", "updatedAt")
+  VALUES (a, '010-710 00 01', '+46 (0)10 710 00 00', 'skolan@example.com', (ids ->> 'full')::uuid, now() - interval '1 year', now() - interval '1 year');
+  PERFORM pg_temp.ut_expect('710o the office fills it in, and the row names who did and when, whatever it was sent with',
+    (SELECT concat_ws('/', ("updatedById" = (ids ->> 'office')::uuid)::text, ("updatedAt" = now())::text, ("createdAt" = now())::text) FROM "SchoolContacts" WHERE "schoolId" = a), 'true/true/true');
+  PERFORM pg_temp.ut_expect('710o a school has one row',
+    pg_temp.ut_try(format('INSERT INTO "SchoolContacts" ("schoolId") VALUES (%L)', a)), '23505 SchoolContacts_pkey');
+
+  -- 2. Who reads it: everybody at the school.
+  FOREACH who IN ARRAY ARRAY['full', 'rektor', 'planner', 'office', 'reader', 'teacher', 'pupil', 'guardian'] LOOP
+    PERFORM set_config('request.jwt.claims', json_build_object('sub', subs ->> who)::text, true);
+    PERFORM pg_temp.ut_expect('710o ' || who || ' reads how the school is reached',
+      (SELECT concat_ws(' | ', "absencePhone", phone, email) FROM "SchoolContacts"), '010-710 00 01 | +46 (0)10 710 00 00 | skolan@example.com');
+  END LOOP;
+  FOREACH who IN ARRAY ARRAY['left', 'admin_b', 'pupil_b'] LOOP
+    PERFORM set_config('request.jwt.claims', json_build_object('sub', subs ->> who)::text, true);
+    PERFORM pg_temp.ut_expect('710o ' || who || ' reads nothing of it', (SELECT count(*)::text FROM "SchoolContacts"), '0');
+  END LOOP;
+  PERFORM set_config('request.jwt.claims', '', true);
+  PERFORM pg_temp.ut_expect('710o no login reads nothing', (SELECT count(*)::text FROM "SchoolContacts"), '0');
+
+  -- 3. Who changes it: the profiles with Drift. A change that is none leaves who and when.
+  FOREACH who IN ARRAY ARRAY['full', 'rektor', 'planner', 'office'] LOOP
+    PERFORM set_config('request.jwt.claims', json_build_object('sub', subs ->> who)::text, true);
+    UPDATE "SchoolContacts" SET phone = '010-710 00 ' || (20 + length(who)) WHERE "schoolId" = a;
+    PERFORM pg_temp.ut_expect('710o ' || who || ' changes it, in their name',
+      (SELECT concat_ws('/', phone, ("updatedById" = (ids ->> who)::uuid)::text) FROM "SchoolContacts" WHERE "schoolId" = a), '010-710 00 ' || (20 + length(who)) || '/true');
+  END LOOP;
+  PERFORM set_config('request.jwt.claims', json_build_object('sub', subs ->> 'full')::text, true);
+  UPDATE "SchoolContacts" SET phone = phone, "updatedById" = (ids ->> 'full')::uuid, "updatedAt" = now() + interval '1 year' WHERE "schoolId" = a;
+  PERFORM pg_temp.ut_expect('710o a save that changes nothing rewrites neither who nor when',
+    (SELECT concat_ws('/', ("updatedById" = (ids ->> 'office')::uuid)::text, ("updatedAt" = now())::text) FROM "SchoolContacts" WHERE "schoolId" = a), 'true/true');
+  UPDATE "SchoolContacts" SET "updatedById" = NULL, "createdAt" = '1999-01-01', "updatedAt" = '1999-01-01' WHERE "schoolId" = a;
+  PERFORM pg_temp.ut_expect('710o nor does one that says it was nobody, long ago',
+    (SELECT concat_ws('/', ("updatedById" = (ids ->> 'office')::uuid)::text, ("createdAt" = now())::text, ("updatedAt" = now())::text) FROM "SchoolContacts" WHERE "schoolId" = a), 'true/true/true');
+  FOREACH bad IN ARRAY ARRAY['absencePhone', 'phone', 'email'] LOOP
+    who := CASE bad WHEN 'phone' THEN 'rektor' ELSE 'full' END;
+    PERFORM set_config('request.jwt.claims', json_build_object('sub', subs ->> who)::text, true);
+    EXECUTE format('UPDATE "SchoolContacts" SET %I = %L, "createdAt" = ''1999-01-01'' WHERE "schoolId" = %L', bad, CASE bad WHEN 'email' THEN 'ny@example.com' ELSE '010-710 11 11' END, a);
+    PERFORM pg_temp.ut_expect('710o a change of ' || bad || ' alone is in the name of who made it',
+      (SELECT concat_ws('/', ("updatedById" = (ids ->> who)::uuid)::text, ("createdAt" = now())::text) FROM "SchoolContacts" WHERE "schoolId" = a), 'true/true');
+  END LOOP;
+  PERFORM set_config('request.jwt.claims', json_build_object('sub', subs ->> 'reader')::text, true);
+  PERFORM pg_temp.ut_expect('710o the reader changes nothing',
+    pg_temp.ut_try(format('UPDATE "SchoolContacts" SET phone = NULL WHERE "schoolId" = %L', a)), '42501');
+  FOREACH who IN ARRAY ARRAY['teacher', 'pupil', 'guardian', 'left', 'admin_b'] LOOP
+    PERFORM set_config('request.jwt.claims', json_build_object('sub', subs ->> who)::text, true);
+    PERFORM pg_temp.ut_expect('710o ' || who || '''s change meets no row',
+      pg_temp.ut_try(format('DO $x$ BEGIN UPDATE "SchoolContacts" SET phone = NULL WHERE "schoolId" = %L; IF FOUND THEN RAISE EXCEPTION ''changed''; END IF; END $x$', a)), 'ok');
+  END LOOP;
+  PERFORM set_config('request.jwt.claims', json_build_object('sub', subs ->> 'full')::text, true);
+  PERFORM pg_temp.ut_expect('710o nor does anybody move it to another school',
+    pg_temp.ut_try(format('UPDATE "SchoolContacts" SET "schoolId" = %L WHERE "schoolId" = %L', b, a)), '42501');
+  PERFORM pg_temp.ut_expect('710o nor remove it', pg_temp.ut_try(format('DELETE FROM "SchoolContacts" WHERE "schoolId" = %L', a)), '42501');
+
+  -- 4. What a number and an address are. Every field may be empty.
+  FOREACH bad IN ARRAY ARRAY['', ' ', '1234', ' 010-710 00 00', '010-710 00 00 ', '(----)', '010-710 00 00 ankn 5', '010' || chr(10) || '7100000', repeat('1', 31)] LOOP
+    PERFORM pg_temp.ut_expect(format('710o no number: %L', bad),
+      pg_temp.ut_try(format('UPDATE "SchoolContacts" SET phone = %L WHERE "schoolId" = %L', bad, a)), '23514 SchoolContacts_phone_is_a_number');
+    PERFORM pg_temp.ut_expect(format('710o no number for absence: %L', bad),
+      pg_temp.ut_try(format('UPDATE "SchoolContacts" SET "absencePhone" = %L WHERE "schoolId" = %L', bad, a)), '23514 SchoolContacts_absencePhone_is_a_number');
+  END LOOP;
+  FOREACH bad IN ARRAY ARRAY['', 'skolan', 'skolan@example', '@example.com', 'a b@example.com', 'a@b@example.com', repeat('a', 243) || '@example.com'] LOOP
+    PERFORM pg_temp.ut_expect(format('710o no address: %L', left(bad, 20)),
+      pg_temp.ut_try(format('UPDATE "SchoolContacts" SET email = %L WHERE "schoolId" = %L', bad, a)), '23514 SchoolContacts_email_is_an_address');
+  END LOOP;
+  PERFORM pg_temp.ut_expect('710o the shortest, the longest and the empty',
+    concat_ws('/', pg_temp.ut_try(format('UPDATE "SchoolContacts" SET phone = ''11313'' WHERE "schoolId" = %L', a)),
+                   pg_temp.ut_try(format('UPDATE "SchoolContacts" SET phone = %L WHERE "schoolId" = %L', repeat('1', 30), a)),
+                   pg_temp.ut_try(format('UPDATE "SchoolContacts" SET email = %L WHERE "schoolId" = %L', repeat('a', 242) || '@example.com', a)),
+                   pg_temp.ut_try(format('UPDATE "SchoolContacts" SET phone = NULL, "absencePhone" = NULL, email = NULL WHERE "schoolId" = %L', a))), 'ok/ok/ok/ok');
+
+  -- 5. PostgREST's roles reach nothing; the service role reads alone.
+  FOREACH who IN ARRAY ARRAY['authenticated', 'anon', 'service_role'] LOOP
+    RESET ROLE;
+    EXECUTE format('SET LOCAL ROLE %I', who);
+    PERFORM pg_temp.ut_expect('710o ' || who || ' on the table',
+      concat_ws('/', pg_temp.ut_try('SELECT 1 FROM "SchoolContacts"'), pg_temp.ut_try('UPDATE "SchoolContacts" SET phone = NULL'),
+                     pg_temp.ut_try(format('INSERT INTO "SchoolContacts" ("schoolId") VALUES (%L)', b)), pg_temp.ut_try('DELETE FROM "SchoolContacts"')),
+      CASE who WHEN 'service_role' THEN 'ok/42501/42501/42501' ELSE '42501/42501/42501/42501' END);
+  END LOOP;
+
+  -- 6. Whoever changed it is removed: the contact stands, with nobody's name and its day.
+  RESET ROLE;
+  SET LOCAL ROLE app_authenticated;
+  PERFORM set_config('request.jwt.claims', json_build_object('sub', subs ->> 'office')::text, true);
+  UPDATE "SchoolContacts" SET phone = '010-710 00 99' WHERE "schoolId" = a;
+  RESET ROLE;
+  PERFORM set_config('request.jwt.claims', '', true);
+  DELETE FROM "Users" WHERE id = (ids ->> 'office')::uuid;
+  PERFORM pg_temp.ut_expect('710o the contact outlives who wrote it',
+    (SELECT concat_ws('/', phone, ("updatedById" IS NULL)::text, ("updatedAt" = now())::text) FROM "SchoolContacts" WHERE "schoolId" = a), '010-710 00 99/true/true');
+  INSERT INTO "Schools" (name, slug, "updatedAt") VALUES ('RLS 710 C', 'rls-710-c', now()) RETURNING id INTO c;
+  INSERT INTO "SchoolContacts" ("schoolId", phone) VALUES (c, '010-710 00 03');
+  DELETE FROM "Schools" WHERE id = c;
+  PERFORM pg_temp.ut_expect('710o and goes with its school', (SELECT count(*)::text FROM "SchoolContacts" WHERE "schoolId" = c), '0');
+
+  RAISE NOTICE 'ut 710o: % checks', current_setting('ut.checks');
+END $$;
+ROLLBACK;
