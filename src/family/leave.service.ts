@@ -200,6 +200,15 @@ const nameOf = (person: { firstName: string; lastName: string } | null | undefin
   person ? `${person.firstName} ${person.lastName}` : null;
 
 /**
+ * Of the waiting requests given, those whose decision nobody is told of. app.leave_decision_recipient holds the rule, and
+ * answers the school's staff alone: for anybody else every id given comes back.
+ */
+export async function requestsNobodyIsToldOf(tx: PrismaClient, ids: string[]): Promise<string[]> {
+  const rows = await tx.$queryRaw<Array<{ id: string }>>`SELECT r."id" FROM unnest(${ids}::uuid[]) AS r("id") WHERE app.leave_decision_recipient(r."id") IS NULL`;
+  return rows.map((row) => row.id);
+}
+
+/**
  * A request's consent as the view tells it. The facts answer for every row the caller reads; a row
  * without them (decided in between) is told from the row itself, and a request that asked for consent
  * is then told as waiting, which no one acts on.
@@ -686,15 +695,9 @@ export class LeaveService {
       const nameOfId = (id: string | null) => (id ? nameOf(byId.get(id)) : null);
       const mentorsOf = (ids: readonly string[]) => ids.map((id) => ({ id, name: nameOfId(id) ?? '—' }));
 
-      // Which waiting requests have nobody to tell: app.leave_decision_recipient holds the rule, and only a request that names no requester can be one.
+      // Only a waiting request that names no requester can have nobody to tell, so only those are asked about.
       const unnamed = staff ? answered.filter((row) => row.status === 'PENDING' && row.requestedById === null).map((row) => row.id) : [];
-      const untold = new Set(
-        unnamed.length === 0
-          ? []
-          : (await tx.$queryRaw<Array<{ id: string }>>`SELECT r."id" FROM unnest(${unnamed}::uuid[]) AS r("id") WHERE app.leave_decision_recipient(r."id") IS NULL`).map(
-              (row) => row.id,
-            ),
-      );
+      const untold = new Set(unnamed.length === 0 ? [] : await requestsNobodyIsToldOf(tx, unnamed));
 
       const requests: LeaveRequestView[] = answered.map((row) => {
         const fact = factsById.get(row.id);
