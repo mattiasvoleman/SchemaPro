@@ -110,6 +110,24 @@ describe('Portal and platform surfaces (e2e)', () => {
       }
     });
 
+    it('refuses a guardian whose child is of age, and writes nothing', async () => {
+      harness.tx['guardianStudent']!['findFirst']!.mockResolvedValue({ id: RECORD_ID, guardianId: GUARDIAN_ID, studentId: STUDENT_ID });
+      harness.tx['user']!['findUnique']!.mockResolvedValue({ schoolId: SCHOOL_ID, isActive: true });
+      harness.tx['absenceReport']!['create']!.mockClear();
+      const earlier = harness.tx.$queryRaw.getMockImplementation();
+      harness.tx.$queryRaw.mockImplementation(() => Promise.resolve([{ ofAge: true }]));
+
+      const refused = await request(http())
+        .post('/api/v1/absence-reports')
+        .set('x-test-user', guardian())
+        .send({ studentId: STUDENT_ID, date: dateOnly(1), type: 'SICK' })
+        .expect(403);
+      expect(refused.body).toMatchObject({ code: 'ABSENCE_PUPIL_IS_OF_AGE' });
+      expect(harness.tx['absenceReport']!['create']).not.toHaveBeenCalled();
+
+      if (earlier) harness.tx.$queryRaw.mockImplementation(earlier);
+    });
+
     it('takes a report of several days with endDate, a row for each school day, and no endDate that is not a date', async () => {
       harness.tx['guardianStudent']!['findFirst']!.mockResolvedValue({ id: RECORD_ID, guardianId: GUARDIAN_ID, studentId: STUDENT_ID });
       harness.tx['user']!['findUnique']!.mockResolvedValue({ schoolId: SCHOOL_ID, isActive: true });
@@ -140,11 +158,14 @@ describe('Portal and platform surfaces (e2e)', () => {
       harness.tx['user']!['findUnique']!.mockResolvedValue({ schoolId: SCHOOL_ID, isActive: true });
       harness.tx['absenceReport']!['create']!.mockResolvedValue({ id: RECORD_ID });
       const earlier = harness.tx.$queryRaw.getMockImplementation();
-      harness.tx.$queryRaw.mockImplementation(() => Promise.resolve([{ ofAge: true }]));
+      // The pupil of age reports for themselves; the guardian's child is not of age.
+      let ofAge = false;
+      harness.tx.$queryRaw.mockImplementation(() => Promise.resolve([{ ofAge }]));
       // Yesterday by UTC is a passed day in Stockholm at any hour.
       const send = (as: string) => request(http()).post('/api/v1/absence-reports').set('x-test-user', as).send({ studentId: STUDENT_ID, date: dateOnly(-1), type: 'SICK' });
 
       for (const who of [guardian(), asUser({ role: 'STUDENT' as never, userId: STUDENT_ID, schoolId: SCHOOL_ID })]) {
+        ofAge = who !== guardian();
         const refused = await send(who).expect(400);
         expect(refused.body).toMatchObject({ code: 'ABSENCE_REPORT_PAST' });
       }

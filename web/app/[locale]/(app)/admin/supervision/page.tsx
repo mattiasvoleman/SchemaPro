@@ -1,6 +1,6 @@
 "use client";
 
-import { useMemo, useRef, useState } from "react";
+import { lazy, Suspense, useMemo, useRef, useState } from "react";
 import { useTranslations } from "next-intl";
 import { toast } from "sonner";
 import { CalendarClock, Pencil, Plus, ShieldCheck, Trash2 } from "lucide-react";
@@ -48,6 +48,9 @@ import {
 } from "./use-supervision";
 import { apiErrorText } from "@/lib/api-error-text";
 
+// The proposal and its batch are fetched when the button is first pressed.
+const ProposalPanel = lazy(() => import("./proposal-panel").then((module) => ({ default: module.ProposalPanel })));
+
 /**
  * Rastvaktsschema (migration 20261207090000): the places the school watches
  * during the pupils' breaks, who watches which break where, and the breaks
@@ -93,6 +96,8 @@ export default function SupervisionPage() {
   const [deletingArea, setDeletingArea] = useState<SupervisionArea | null>(null);
   const [shiftDialog, setShiftDialog] = useState<ShiftDialogState | null>(null);
   const [deletingShift, setDeletingShift] = useState<SupervisionShift | null>(null);
+  /** Null until the button is first pressed; then the panel stays, with what it made. */
+  const [proposal, setProposal] = useState<{ open: boolean } | null>(null);
 
   const rota = rotaQuery.data;
   // The list of areas from the rota when it has come, so the grid and the
@@ -250,8 +255,28 @@ export default function SupervisionPage() {
           {rotaQuery.isError ? <LoadError variant="inline" title={t("loadFailed")} hint={tCommon("refetchFailedHint")} /> : null}
           {peopleQuery.isError ? <LoadError variant="inline" title={t("peopleFailed")} /> : null}
 
+          {proposal ? (
+            <Suspense fallback={null}>
+              <ProposalPanel
+                key={scope.yearId}
+                yearId={scope.yearId}
+                open={proposal.open}
+                onOpenChange={(open) => setProposal({ open })}
+                nameOf={nameOf}
+                areaName={areaName}
+                dayName={dayName}
+              />
+            </Suspense>
+          ) : null}
+
           {rota && areas.length > 0 ? (
-            <GapsCard rota={rota} areaName={areaName} dayName={dayName} onAdd={(gap) => openNewShift(seedOfGap(gap))} />
+            <GapsCard
+              rota={rota}
+              areaName={areaName}
+              dayName={dayName}
+              onAdd={(gap) => openNewShift(seedOfGap(gap))}
+              onPropose={readOnly ? undefined : () => setProposal({ open: true })}
+            />
           ) : null}
 
           {rota && areas.length === 0 ? (
@@ -579,11 +604,14 @@ function GapsCard({
   areaName,
   dayName,
   onAdd,
+  onPropose,
 }: {
   rota: SupervisionRota;
   areaName: (id: string) => string;
   dayName: (day: number) => string;
   onAdd: (gap: SupervisionGap) => void;
+  /** Absent for a läsare. */
+  onPropose?: () => void;
 }) {
   const tGaps = useTranslations("supervision.gaps");
   // Nothing to say when no break needs anybody: no rast yet, or every area at 0.
@@ -604,7 +632,18 @@ function GapsCard({
       a.from.localeCompare(b.from),
   );
   return (
-    <SectionCard id="supervision-gaps" title={tGaps("count", { count: brokenBreakCount(gaps) })} description={tGaps("description")}>
+    <SectionCard
+      id="supervision-gaps"
+      title={tGaps("count", { count: brokenBreakCount(gaps) })}
+      description={tGaps("description")}
+      action={
+        onPropose ? (
+          <Button type="button" variant="outline" size="sm" data-writes="PLANERING" onClick={onPropose}>
+            {tGaps("propose")}
+          </Button>
+        ) : undefined
+      }
+    >
       <ul className="divide-y">
         {gaps.map((gap) => {
           const where = tGaps("where", {

@@ -66,7 +66,7 @@
 // has met a real screen reader or axe: the route is behind a Supabase session
 // and e2e/a11y.spec.ts scans public routes only.
 
-import { lazy, Suspense, useEffect, useMemo, useRef, useState } from "react";
+import { lazy, Suspense, useDeferredValue, useEffect, useMemo, useRef, useState } from "react";
 import { useTranslations } from "next-intl";
 import { CalendarRange, CalendarSearch, Hourglass, NotebookPen, UserSearch } from "lucide-react";
 import { Link } from "@/i18n/navigation";
@@ -95,11 +95,12 @@ import {
   type IdleGap,
   type ScheduleData,
 } from "@/lib/gaps";
+import { dateOfWeekday, inYear, lessonsOfWeek, localDay, mondayOf, parsedDay, startWeek } from "@/lib/week-choice";
 import { IDLE_MINIMUM_MINUTES, pupilMinutesOf } from "@/lib/candidates/idle";
 import { usePlanningYear } from "@/lib/planning-year";
 import { isProjectable, withProjectedHomes } from "@/lib/projected-rosters";
 import type { LessonRecurrence } from "@/lib/types";
-import { cn, timeToMinutes } from "@/lib/utils";
+import { cn, isoWeek, timeToMinutes } from "@/lib/utils";
 import { NextStep } from "@/components/layout/next-step";
 import { Page } from "@/components/layout/page";
 import { PageHeader } from "@/components/layout/page-header";
@@ -289,6 +290,22 @@ function BodyPicker({
         </ul>
       )}
     </fieldset>
+  );
+}
+
+/** "Bara vecka 38": a search asks about the whole year unless this is ticked. */
+function OneWeek({ label, checked, onChange, describedBy }: { label: string; checked: boolean; onChange: (checked: boolean) => void; describedBy?: string }) {
+  return (
+    <label className="flex h-11 cursor-pointer items-center gap-3 text-sm text-foreground">
+      <input
+        type="checkbox"
+        className="h-5 w-5 shrink-0 accent-primary ring-offset-background focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2"
+        checked={checked}
+        aria-describedby={describedBy}
+        onChange={(event) => onChange(event.target.checked)}
+      />
+      <span>{label}</span>
+    </label>
   );
 }
 
@@ -511,6 +528,51 @@ export default function GapsPage() {
     ],
   );
 
+  /*
+   * ONE WEEK (lib/week-choice.ts). A läsår cut into periods has lessons that never share a week, and laid on top of each other they fill each other's
+   * håltimmar. So the håltimmar are counted for one week, and the two searches can be: they read the whole year unless asked, and a time they then call free
+   * is free every week. A schedule with no dated lesson is the same every week, draws no choice and is asked as before.
+   */
+  const dated = useMemo(() => placements.some((placement) => placement.startDate || placement.endDate), [placements]);
+  const [pickedDay, setPickedDay] = useState<string | null>(null);
+  // A day picked in one läsår is not a day of the next: the other year starts at a week of its own.
+  const [pickedFor, setPickedFor] = useState(year?.id);
+  if (pickedFor !== year?.id) {
+    setPickedFor(year?.id);
+    setPickedDay(null);
+  }
+  const weekDay = pickedDay ?? (dated && year ? startWeek(year, localDay(new Date())) : null);
+  const monday = weekDay ? mondayOf(weekDay) : null;
+  const weekNumber = monday ? isoWeek(parsedDay(monday)) : 0;
+  // The field keeps what is written. A day that is not of the year has no week to count, and an empty count must not read as no håltimmar.
+  const weekOutside = Boolean(dated && year && weekDay && !inYear(weekDay, year));
+  // The report of the whole school is counted a step behind the field, so that the field does not wait for it. Its figures, its week and its sentences are all of this one day.
+  const shown = useMemo(() => ({ year: year?.id, day: weekDay }), [year?.id, weekDay]);
+  const behind = useDeferredValue(shown);
+  // Only a day of the same läsår may lag: at the first read and at a change of year there is no earlier week to show.
+  const reportDay = behind.year === shown.year && behind.day ? behind.day : weekDay;
+  const reportMonday = reportDay ? mondayOf(reportDay) : null;
+  const reportWeek = reportMonday ? isoWeek(parsedDay(reportMonday)) : 0;
+  const reportOutside = Boolean(dated && year && reportDay && !inYear(reportDay, year));
+  const weekData: ScheduleData = useMemo(
+    () => (dated && year && reportMonday ? { ...scheduleData, placements: lessonsOfWeek(placements, reportMonday, year) } : scheduleData),
+    [dated, year, reportMonday, placements, scheduleData],
+  );
+  // The håltimmar list odd and even weeks apart, and the generator's figure is their average: both are said only where the week has such lessons.
+  const oddOrEven = weekData.placements.some((lesson) => lesson.recurrence && lesson.recurrence !== "ALL_WEEKS");
+
+  // A week is odd or even: a search asked of one week reads no lesson of the other parity, and what is left goes that week like any other.
+  const searchData: ScheduleData = useMemo(() => {
+    if (!dated || !year || !monday) return scheduleData;
+    const parity = weekNumber % 2 === 1 ? "ODD_WEEKS" : "EVEN_WEEKS";
+    return {
+      ...scheduleData,
+      placements: lessonsOfWeek(placements, monday, year)
+        .filter((lesson) => [undefined, null, "ALL_WEEKS", parity].includes(lesson.recurrence))
+        .map((lesson) => ({ ...lesson, recurrence: "ALL_WEEKS" as const })),
+    };
+  }, [dated, year, monday, weekNumber, placements, scheduleData]);
+
   /** The shown year's groups: the schedule searched is that year's (see the timetable). */
   const yearGroups = useMemo(
     () => (groups ?? []).filter((group) => group.academicYearId === year?.id),
@@ -550,6 +612,12 @@ export default function GapsPage() {
     [placements],
   );
 
+  // Asked of one week, a weekday of it that is no day of the läsår is not free: nothing is taught then because there is no school.
+  const weekDays = useMemo(
+    () => (dated && year && monday ? searchDays.filter((day) => inYear(dateOfWeekday(monday, day), year)) : searchDays),
+    [dated, year, monday, searchDays],
+  );
+
   /**
    * The school day, widened to hold every lesson. findFreeWindows defaults to
    * 08:00–17:00; a school with a 07:30 first period would otherwise be told its
@@ -579,26 +647,30 @@ export default function GapsPage() {
    * measures 2ms — but because the result count is announced out loud, and a
    * live region that fires on every keystroke is noise rather than help.
    */
+  const [freeOneWeek, setFreeOneWeek] = useState(false);
   const [freeQuery, setFreeQuery] = useState<{
     groupIds: string[];
     teacherIds: string[];
     roomIds: string[];
     minimumMinutes: number;
+    oneWeek: boolean;
   } | null>(null);
 
   const freeWindows = useMemo(() => {
-    if (!freeQuery) return null;
+    if (!freeQuery || (freeQuery.oneWeek && (weekOutside || weekDays.length === 0))) return null;
     return findFreeWindows({
-      ...scheduleData,
+      ...(freeQuery.oneWeek ? searchData : scheduleData),
       studentGroupIds: freeQuery.groupIds,
       teacherIds: freeQuery.teacherIds,
       roomIds: freeQuery.roomIds,
       minimumMinutes: freeQuery.minimumMinutes,
-      days: searchDays,
+      days: freeQuery.oneWeek ? weekDays : searchDays,
       dayStartMinutes: daySpan.start,
       dayEndMinutes: daySpan.end,
     });
-  }, [freeQuery, scheduleData, searchDays, daySpan]);
+  }, [freeQuery, weekOutside, scheduleData, searchData, searchDays, weekDays, daySpan]);
+  // A week whose every weekday is outside the läsår, asked from a weekend inside it: no list, and not "no free time".
+  const freeNoDays = Boolean(freeQuery?.oneWeek && !weekOutside && weekDays.length === 0);
 
   const freeWho = freeQuery
     ? [...freeQuery.groupIds, ...freeQuery.teacherIds, ...freeQuery.roomIds]
@@ -614,6 +686,8 @@ export default function GapsPage() {
       teacherIds: [...pickedTeachers],
       roomIds: [...pickedRooms],
       minimumMinutes: Number(freeLength),
+      // The box is kept over a change of year; a year with no dated lesson draws none and has no week to ask about.
+      oneWeek: dated && freeOneWeek,
     });
   };
 
@@ -669,15 +743,17 @@ export default function GapsPage() {
   // render: the whole school at once measures ~50ms.
   const gapReports = useMemo(
     () =>
-      findIdleGaps({
-        ...scheduleData,
-        studentGroupIds: classIds,
-        teacherIds: teacherOptions.map((option) => option.id),
-        lunch: lunchSettings ?? null,
-        minimumMinutes: Number(gapMinimum),
-        groups: yearGroups,
-      }),
-    [scheduleData, classIds, teacherOptions, lunchSettings, gapMinimum, yearGroups],
+      reportOutside
+        ? []
+        : findIdleGaps({
+            ...weekData,
+            studentGroupIds: classIds,
+            teacherIds: teacherOptions.map((option) => option.id),
+            lunch: lunchSettings ?? null,
+            minimumMinutes: Number(gapMinimum),
+            groups: yearGroups,
+          }),
+    [reportOutside, weekData, classIds, teacherOptions, lunchSettings, gapMinimum, yearGroups],
   );
 
   /*
@@ -695,14 +771,14 @@ export default function GapsPage() {
       Number(gapMinimum) === IDLE_MINIMUM_MINUTES
         ? gapReports
         : findIdleGaps({
-            ...scheduleData,
+            ...weekData,
             studentGroupIds: classIds,
             lunch: lunchSettings ?? null,
             minimumMinutes: IDLE_MINIMUM_MINUTES,
             groups: yearGroups,
           });
     return Math.round(pupilMinutesOf(reports));
-  }, [gapMinimum, gapReports, scheduleData, classIds, lunchSettings, yearGroups]);
+  }, [gapMinimum, gapReports, weekData, classIds, lunchSettings, yearGroups]);
   const classPupils = useMemo(() => {
     const classes = new Set(classIds);
     return students.filter((student) => student.studentGroupId && classes.has(student.studentGroupId)).length;
@@ -727,27 +803,32 @@ export default function GapsPage() {
   const [whoStart, setWhoStart] = useState("10:00");
   const [whoEnd, setWhoEnd] = useState("11:00");
   const [whoWeeks, setWhoWeeks] = useState<LessonRecurrence>("ALL_WEEKS");
+  const [whoOneWeek, setWhoOneWeek] = useState(false);
   const [whoQuery, setWhoQuery] = useState<{
     dayOfWeek: number;
     startMinutes: number;
     endMinutes: number;
     weeks: LessonRecurrence;
+    oneWeek: boolean;
   } | null>(null);
   const [whoInvalid, setWhoInvalid] = useState(false);
 
+  // The weekday asked about can be outside the läsår though the field's day is inside it: then nobody is free, and nobody is listed.
+  const whoDayOutside = Boolean(dated && year && monday && whoQuery?.oneWeek && !weekOutside && !inYear(dateOfWeekday(monday, whoQuery.dayOfWeek), year));
+
   const whoResult = useMemo(() => {
-    if (!whoQuery) return null;
+    if (!whoQuery || (whoQuery.oneWeek && weekOutside) || whoDayOutside) return null;
     return whoIsFree({
-      ...scheduleData,
+      ...(whoQuery.oneWeek ? searchData : scheduleData),
       dayOfWeek: whoQuery.dayOfWeek,
       startMinutes: whoQuery.startMinutes,
       endMinutes: whoQuery.endMinutes,
-      weeks: whoQuery.weeks,
+      weeks: whoQuery.oneWeek ? "ALL_WEEKS" : whoQuery.weeks,
       studentGroupIds: groupOptions.map((option) => option.id),
       teacherIds: teacherOptions.map((option) => option.id),
       roomIds: roomOptions.map((option) => option.id),
     });
-  }, [whoQuery, scheduleData, groupOptions, teacherOptions, roomOptions]);
+  }, [whoQuery, weekOutside, whoDayOutside, scheduleData, searchData, groupOptions, teacherOptions, roomOptions]);
 
   const submitWho = (event: React.FormEvent) => {
     event.preventDefault();
@@ -766,6 +847,7 @@ export default function GapsPage() {
       startMinutes,
       endMinutes,
       weeks: whoWeeks,
+      oneWeek: dated && whoOneWeek,
     });
   };
 
@@ -823,6 +905,16 @@ export default function GapsPage() {
     setRevealedFrom(null);
     planning.choose(yearId);
   };
+
+  /** The week's one choice, made at the top of the page or at the planning time: the list starts over either way. */
+  const chooseDay = (day: string) => {
+    setPickedDay(day);
+    setGapLimit(IDLE_PAGE_SIZE);
+    setRevealedFrom(null);
+  };
+  const oneWeekLabel = weekOutside ? t("week.onlyChosen") : t("week.only", { week: weekNumber });
+  const whoSingle = dated && whoOneWeek;
+  const whoParity: LessonRecurrence | null = whoSingle && !weekOutside ? (weekNumber % 2 === 1 ? "ODD_WEEKS" : "EVEN_WEEKS") : null;
 
   /*
    * One header for every state, so the page does not change shape when the
@@ -955,6 +1047,38 @@ export default function GapsPage() {
         failed={planning.rostersFailed}
       />
 
+      {dated && year && weekDay ? (
+        <div className="space-y-2">
+          <FilterBar>
+            <FilterField id="gaps-week" label={t("week.label")} className="w-64">
+              <Input
+                id="gaps-week"
+                type="date"
+                className={`${CONTROL} tabular-nums`}
+                min={year.startDate.slice(0, 10)}
+                max={year.endDate.slice(0, 10)}
+                value={weekDay}
+                aria-describedby={weekOutside ? "gaps-week-outside" : "gaps-week-number"}
+                onChange={(event) => {
+                  if (event.target.value) chooseDay(event.target.value);
+                }}
+              />
+            </FilterField>
+          </FilterBar>
+          <p className={cn("text-sm", PROSE)}>
+            {/* The one place that says the day is outside the läsår aloud. */}
+            <span id="gaps-week-outside" role="status" aria-live="polite" aria-atomic="true">
+              {weekOutside ? t("planning.outsideYear") : ""}
+            </span>
+            {weekOutside ? null : (
+              <>
+                <span id="gaps-week-number">{t("week.number", { week: weekNumber })}</span> {t("week.hint", { week: weekNumber, parity: oddOrEven ? "yes" : "no" })}
+              </>
+            )}
+          </p>
+        </div>
+      ) : null}
+
       {/*
         The three questions, each a section of its own with its h2 — the
         region a screen reader lists and a test finds by name. The card edges
@@ -1012,6 +1136,7 @@ export default function GapsPage() {
                 </SelectContent>
               </Select>
             </FilterField>
+            {dated ? <OneWeek label={oneWeekLabel} checked={freeOneWeek} onChange={setFreeOneWeek} /> : null}
             <Button type="submit" className="h-11">
               {t("freeSearch")}
             </Button>
@@ -1031,8 +1156,12 @@ export default function GapsPage() {
           screen readers — only a change inside an existing one is.
         */}
         <p role="status" aria-live="polite" aria-atomic="true" className="text-sm font-medium text-foreground">
-          {freeEmptySelection
+          {freeQuery?.oneWeek && weekOutside
+            ? ""
+            : freeEmptySelection
             ? t("freeNobody")
+            : freeNoDays
+              ? t("week.noDays", { week: weekNumber })
             : freeWindows === null
               ? ""
               : freeWindows.length === 0
@@ -1041,7 +1170,9 @@ export default function GapsPage() {
                     who: freeWho,
                   })
                 : t("freeCount", { count: freeWindows.length, who: freeWho })}
+          {dated && freeQuery?.oneWeek && freeWindows !== null ? ` ${t("week.inAnswer", { week: weekNumber })}` : ""}
         </p>
+        {freeQuery?.oneWeek && weekOutside ? <p className="text-sm font-medium text-foreground">{t("planning.outsideYear")}</p> : null}
 
         {freeWindows !== null && freeWindows.length > 0 ? (
           /*
@@ -1087,7 +1218,7 @@ export default function GapsPage() {
                     </TableCell>
                     <TableCell className={cn(TD, "pr-0")}>
                       <Tag emphasis={window.weeks !== "ALL_WEEKS"}>
-                        {tTimetable(RECURRENCE_KEY[window.weeks])}
+                        {freeQuery?.oneWeek ? t("week.only", { week: weekNumber }) : tTimetable(RECURRENCE_KEY[window.weeks])}
                       </Tag>
                     </TableCell>
                   </TableRow>
@@ -1128,12 +1259,13 @@ export default function GapsPage() {
           {pupilBuffers !== undefined && pupilBuffers.size > 0 && <p>{t("idlePupilTime")}</p>}
           <p>{t("lengthLegend")}</p>
           {/* The generator's number, and whether Generera is held to it. */}
-          <p data-testid="generator-pupil-minutes">
+          <p data-testid="generator-pupil-minutes" hidden={reportOutside}>
             {t("generatorFigure", {
               minutes: generatorMinutes,
               perPupil: classPupils > 0 ? Math.round((generatorMinutes / classPupils) * 10) / 10 : 0,
             })}{" "}
             {lunchSettings?.generatorKeepsPupilGapsDown ? t("generatorFigureOn") : t("generatorFigureOff")}
+            {dated ? ` ${t(oddOrEven ? "week.generatorNoteParity" : "week.generatorNote", { week: reportWeek })}` : ""}
           </p>
         </div>
 
@@ -1194,7 +1326,9 @@ export default function GapsPage() {
           with four reports is not told it is seeing all four.
         */}
         <p role="status" aria-live="polite" aria-atomic="true" className="text-sm font-medium text-foreground">
-          {visibleReports.length === 0
+          {reportOutside
+            ? ""
+            : visibleReports.length === 0
             ? t("idleNone", { minutes: duration(t, Number(gapMinimum)) })
             : visibleReports.length > IDLE_PAGE_SIZE
               ? `${t("idleCount", { count: visibleReports.length })} ${
@@ -1203,7 +1337,11 @@ export default function GapsPage() {
                     : t("idleShowingAll", { count: visibleReports.length })
                 }`
               : t("idleCount", { count: visibleReports.length })}
+          {/* The week is in the sentence, so that another week with the same count is heard too. */}
+          {dated && !reportOutside ? ` ${t("week.inAnswer", { week: reportWeek })}` : ""}
         </p>
+        {/* Seen here and said once, at the field: these are no live regions. */}
+        {reportOutside ? <p className="text-sm font-medium text-foreground">{t("planning.outsideYear")}</p> : null}
 
         {shownReports.length > 0 ? (
           <div className="space-y-4">
@@ -1331,11 +1469,13 @@ export default function GapsPage() {
             />
           </FilterField>
           <FilterField id="who-weeks" label={t("whoWeeks")} className="w-48">
+            {/* With one week asked of, the weeks are that week's own: shown, and not a choice. */}
             <Select
-              value={whoWeeks}
+              value={whoParity ?? whoWeeks}
+              disabled={whoSingle}
               onValueChange={(next) => setWhoWeeks(next as LessonRecurrence)}
             >
-              <SelectTrigger id="who-weeks" className={CONTROL}>
+              <SelectTrigger id="who-weeks" className={CONTROL} aria-describedby={whoParity ? "who-parity" : undefined}>
                 <SelectValue />
               </SelectTrigger>
               <SelectContent>
@@ -1347,14 +1487,24 @@ export default function GapsPage() {
               </SelectContent>
             </Select>
           </FilterField>
+          {dated ? <OneWeek label={oneWeekLabel} checked={whoOneWeek} onChange={setWhoOneWeek} describedBy={whoParity ? "who-parity" : undefined} /> : null}
+          {whoParity ? (
+            <p id="who-parity" className="flex h-11 items-center text-sm text-foreground">
+              {t(whoParity === "ODD_WEEKS" ? "week.parityOdd" : "week.parityEven", { week: weekNumber })}
+            </p>
+          ) : null}
           <Button type="submit" className="h-11">
             {t("whoSearch")}
           </Button>
         </form>
 
         <p role="status" aria-live="polite" aria-atomic="true" className="text-sm font-medium text-foreground">
-          {whoInvalid
+          {whoQuery?.oneWeek && weekOutside
+            ? ""
+            : whoInvalid
             ? t("whoInvalid")
+            : whoDayOutside && whoQuery
+              ? t("week.dayOutside", { day: tDays(String(whoQuery.dayOfWeek)), week: weekNumber })
             : whoResult === null || whoQuery === null
               ? ""
               : t("whoCount", {
@@ -1365,7 +1515,9 @@ export default function GapsPage() {
                   start: clock(whoQuery.startMinutes),
                   end: clock(whoQuery.endMinutes),
                 })}
+          {dated && whoQuery?.oneWeek && whoResult !== null ? ` ${t("week.inAnswer", { week: weekNumber })}` : ""}
         </p>
+        {whoQuery?.oneWeek && weekOutside ? <p className="text-sm font-medium text-foreground">{t("planning.outsideYear")}</p> : null}
 
         {whoResult !== null ? (
           <div className="grid gap-3 md:grid-cols-3">
@@ -1403,7 +1555,7 @@ export default function GapsPage() {
           {planningShown ? (
             <div ref={planningPart} tabIndex={-1}>
               <Suspense fallback={<p className={cn("text-sm", PROSE)} aria-busy="true">{t("planning.reading")}</p>}>
-                <PlanningTime key={year.id} year={year} lessons={lessons ?? []} constraints={constraints ?? []} lunch={lunchWindow} teachers={teacherOptions} />
+                <PlanningTime key={year.id} year={year} lessons={lessons ?? []} constraints={constraints ?? []} lunch={lunchWindow} teachers={teacherOptions} day={weekDay ?? undefined} onDay={dated ? chooseDay : setPickedDay} shared={dated} />
               </Suspense>
             </div>
           ) : (

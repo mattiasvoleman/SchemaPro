@@ -190,6 +190,30 @@ describe('FamilyReadsService', () => {
       ]);
     });
 
+    it('marks for a pupil of age their own and a guardian\'s current reports, not the school\'s and no granted leave', async () => {
+      tx.$queryRaw.mockImplementation((strings: TemplateStringsArray) =>
+        Promise.resolve(strings.join('?').includes('current_pupil_guardian_reporter_ids') ? [{ ids: [GUARDIAN_ID] }] : [{ ofAge: true }]),
+      );
+      tx.absenceReport.findMany.mockResolvedValue([
+        report('own', today, CHILD_A),
+        report('guardians', today, GUARDIAN_ID),
+        { ...report('leave', today, GUARDIAN_ID), grantedLeave: true },
+        report('schools', today, ADMIN_ID),
+        report('past', yesterday, GUARDIAN_ID),
+      ]);
+      const rows = await service.absenceReports({}, testUser({ role: Role.STUDENT, userId: CHILD_A }));
+      expect(rows.map((row) => [row.id, row.removable])).toEqual([
+        ['own', true],
+        ['guardians', true],
+        ['leave', false],
+        ['schools', false],
+        ['past', false],
+      ]);
+      // Asked once for the page, and the leave mark is not handed out.
+      expect(tx.$queryRaw).toHaveBeenCalledTimes(2);
+      expect(rows.some((row) => 'grantedLeave' in row)).toBe(false);
+    });
+
     it('marks any of the school\'s current reports removable for the administrator, and no past one', async () => {
       tx.absenceReport.findMany.mockResolvedValue([report('theirs', today, OTHER_GUARDIAN), report('past', yesterday, OTHER_GUARDIAN)]);
       const rows = await service.absenceReports({}, testUser({ role: Role.SCHOOL_ADMIN, userId: ADMIN_ID }));

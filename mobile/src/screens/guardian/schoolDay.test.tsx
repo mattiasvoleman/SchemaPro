@@ -59,7 +59,7 @@ import { DateButton } from '../../components/DateButton';
 import { TimeButton } from '../../components/TimeButton';
 import { ApiError } from '../../services/api';
 import { fetchChildren } from '../../services/children';
-import { fetchAbsenceReports, reportAbsence } from '../../services/absenceReports';
+import { fetchAbsenceReports, removeAbsenceReport, reportAbsence } from '../../services/absenceReports';
 import { DEFAULT_LEAVE_POLICY, fetchLeavePolicy, fetchLeaveRequests, requestLeave } from '../../services/leaveRequests';
 import { GuardianHomeScreen } from './GuardianHomeScreen';
 import { LeaveRequestsScreen } from './LeaveRequestsScreen';
@@ -217,7 +217,7 @@ describe('GuardianHomeScreen', () => {
     /** The date of each report that has a button to take it back, as the row shows it. */
     function withdrawableDates(root: Tree): string[] {
       const meta = /^(\d{4}-\d{2}-\d{2}) · /;
-      const buttons = root.root.findAll((n) => isHost(n) && n.props.accessibilityLabel === t('guardian.deleteA11y'));
+      const buttons = root.root.findAll((n) => isHost(n) && /^Ta bort anmälan för /.test(n.props.accessibilityLabel ?? ''));
       return buttons.map((button) => {
         const row = ancestors(button).find((a) => a.findAll((n) => isHostOf(n, 'Text') && meta.test(textOf(n))).length > 0)!;
         return meta.exec(textOf(row.find((n) => isHostOf(n, 'Text') && meta.test(textOf(n)))))![1]!;
@@ -253,6 +253,21 @@ describe('GuardianHomeScreen', () => {
       // Once as a chip of the form, once on the report.
       expect(words.filter((word) => word === 'Ella Svensson, 7B')).toHaveLength(2);
       expect(words.filter((word) => word === 'Ella Svensson, 7A')).toHaveLength(1);
+      // The button, and the question before anything is taken back, say which child and day.
+      const button = tree.root.find((n) => isHost(n) && n.props.accessibilityLabel === 'Ta bort anmälan för Ella Svensson, 7B, 1 januari 2099');
+      await act(async () => [button, ...ancestors(button)].find((n) => typeof n.props.onPress === 'function')!.props.onPress());
+      expect(Alert.alert).toHaveBeenLastCalledWith('Ta bort anmälan för Ella Svensson, 7B, 1 januari 2099?', t('guardian.deleteBody'), expect.anything());
+      expect(removeAbsenceReport).not.toHaveBeenCalled();
+    });
+
+    it('asks about the row that was pressed, with its child and day, and not about the first', async () => {
+      jest.mocked(fetchAbsenceReports).mockResolvedValue([report('r1', 'c1', '2099-01-02'), report('r2', 'c2', '2000-01-03')]);
+      tree = await render(GuardianHomeScreen);
+      const label = 'Ta bort anmälan för Liam Svensson, 3 januari 2000';
+      const button = tree.root.find((n) => isHost(n) && n.props.accessibilityLabel === label);
+      await act(async () => [button, ...ancestors(button)].find((n) => typeof n.props.onPress === 'function')!.props.onPress());
+      expect(Alert.alert).toHaveBeenLastCalledWith(`${label}?`, t('guardian.deleteBody'), expect.anything());
+      expect(removeAbsenceReport).not.toHaveBeenCalled();
     });
 
     it("follows the gateway's removable over the day when it has said one, whichever way it points", async () => {
@@ -334,13 +349,23 @@ describe('GuardianHomeScreen', () => {
       expect(dayField(tree, UNTIL).props.min).toBe('2099-03-02');
     });
 
-    it('offers a child of age no button to the leave form when the gateway refuses the span', async () => {
-      jest.mocked(fetchChildren).mockResolvedValue([{ ...ELLA, ofAge: true }]);
-      jest.mocked(reportAbsence).mockRejectedValue(new ApiError(400, 'refused', 'ABSENCE_REPORT_TOO_LONG', { max: 5 }));
+    it('starts on the child who can be reported for, and has a line and no form for the one of age', async () => {
+      jest.mocked(fetchChildren).mockResolvedValue([{ ...ELLA, ofAge: true }, LIAM]);
       tree = await render(GuardianHomeScreen);
-      await pick(tree, UNTIL, '2099-01-20');
       await press(tree, t('guardian.submit'));
-      expect(Alert.alert).toHaveBeenLastCalledWith(t('guardian.alertTitle'), t('guardian.tooLong'), undefined);
+      expect(reportAbsence).toHaveBeenLastCalledWith(expect.objectContaining({ studentId: LIAM.id }));
+      await press(tree, 'Ella');
+      expect(textNode(tree, t('guardian.childOfAge', { name: 'Ella' }))).toBeTruthy();
+      expect(tree.root.findAll((n) => isHostOf(n, 'Text') && textOf(n) === t('guardian.submit'))).toHaveLength(0);
+    });
+
+    it('reads the children again when the gateway says that the child has come of age', async () => {
+      jest.mocked(reportAbsence).mockRejectedValue(new ApiError(403, 'refused', 'ABSENCE_PUPIL_IS_OF_AGE'));
+      tree = await render(GuardianHomeScreen);
+      jest.mocked(fetchChildren).mockResolvedValue([{ ...ELLA, ofAge: true }, LIAM]);
+      await press(tree, t('guardian.submit'));
+      expect(Alert.alert).toHaveBeenLastCalledWith(t('guardian.alertTitle'), t('guardian.childCameOfAge'), undefined);
+      expect(textNode(tree, t('guardian.childOfAge', { name: 'Ella' }))).toBeTruthy();
     });
 
     it('takes the last day along when the first is moved past it', async () => {
@@ -411,10 +436,11 @@ describe('GuardianHomeScreen', () => {
       expect(dayOf(tree, DATE)).toBe('2099-02-03');
     });
 
-    it('offers a child of age no way to the leave form from here', async () => {
+    it('offers a child of age no form and no way to the leave form from here', async () => {
       jest.mocked(fetchChildren).mockResolvedValue([{ ...ELLA, ofAge: true }]);
       tree = await render(GuardianHomeScreen);
-      expect(textNode(tree, t('guardian.spanHint'))).toBeTruthy();
+      expect(textNode(tree, t('guardian.childOfAge', { name: 'Ella' }))).toBeTruthy();
+      expect(tree.root.findAll((n) => isHostOf(n, 'Text') && textOf(n) === t('guardian.submit'))).toHaveLength(0);
       expect(tree.root.findAll((n) => isHostOf(n, 'Text') && textOf(n) === t('guardian.applyLeave'))).toHaveLength(0);
     });
   });

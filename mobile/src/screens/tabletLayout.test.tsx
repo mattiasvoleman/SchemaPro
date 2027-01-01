@@ -148,6 +148,22 @@ jest.mock('../services/leaveRequests', () => ({
   fetchLeavePolicy: jest.fn(async () => ({ requireAllGuardians: true, minDaysAhead: 7, shortNotice: 'FLAG', contact: 'OPTIONAL' })),
   requestLeave: jest.fn(),
 }));
+// A pupil's own attendance: two läsår to choose between, a purge, and a month with a lesson away.
+jest.mock('../services/ownAttendance', () => ({
+  ...jest.requireActual('../services/ownAttendance'),
+  fetchOwnAttendanceYear: jest.fn(async () => ({
+    year: { id: 'y2', name: '2026/27', from: '2026-08-18', to: '2026-10-14' },
+    years: [{ id: 'y2', name: '2026/27' }, { id: 'y1', name: '2025/26' }],
+    purgedBefore: '2026-09-01', marked: 120, attended: 118,
+    months: [{
+      month: '2026-10', lessons: 60, unreported: 0, sums: { excusedMinutes: 45, unexcusedMinutes: 45, lateCount: 1 },
+      days: [{
+        date: '2026-10-14', sums: { excusedMinutes: 45, unexcusedMinutes: 45, lateCount: 1 },
+        lessons: [{ start: '08:10', end: '08:55', subject: 'Matematik', mark: 'ABSENT', cover: null }],
+      }],
+    }],
+  })),
+}));
 // A child's attendance (N1): a month with a sum and one without, and a lesson of each mark, so every part is drawn.
 jest.mock('../services/childAttendance', () => ({
   ...jest.requireActual('../services/childAttendance'),
@@ -323,6 +339,7 @@ import { NotificationsScreen } from './notifications/NotificationsScreen';
 import { SettingsScreen } from './settings/SettingsScreen';
 import { StudentScheduleScreen } from './student/StudentScheduleScreen';
 import { StudentAbsenceScreen } from './student/StudentAbsenceScreen';
+import { StudentAttendanceScreen } from './student/StudentAttendanceScreen';
 import { GuardianHomeScreen } from './guardian/GuardianHomeScreen';
 import { ChildScheduleScreen } from './guardian/ChildScheduleScreen';
 import { LeaveRequestsScreen } from './guardian/LeaveRequestsScreen';
@@ -449,6 +466,7 @@ const SCREENS: ReadonlyArray<[string, React.ComponentType, string, 'list' | 'col
   ['settings', SettingsScreen, 'TEACHER', 'column'],
   ['student schedule', StudentScheduleScreen, 'STUDENT', 'column'],
   ['student absence', StudentAbsenceScreen, 'STUDENT', 'split'],
+  ['student attendance', StudentAttendanceScreen, 'STUDENT', 'column'],
   ['guardian home', GuardianHomeScreen, 'GUARDIAN', 'split'],
   ['child schedule', ChildScheduleScreen, 'GUARDIAN', 'column'],
   ['leave requests', LeaveRequestsScreen, 'GUARDIAN', 'split'],
