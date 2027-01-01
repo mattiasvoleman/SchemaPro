@@ -10274,10 +10274,30 @@ Merge as usual; the API and the web deploy from the same merge. A web that is ah
 
 ### 76.3 What is not done
 
-- The pupil's row policy on `AttendanceRecords` is unchanged; moving it to the API's role is a migration of its own, after this is in production.
 - The pupil's direct read of `CalendarLessons` is unchanged.
-- A mark on a lesson of a class or a teaching group the pupil has left has no day, time or subject (*—*).
 
 ### 76.4 Tests
 
-`src/attendance/student-attendance.service.spec.ts`, `test/student-attendance.e2e-spec.ts`, `src/family/family-schedule.service.spec.ts`, `test/family-schedule.e2e-spec.ts`, `web/app/[locale]/(app)/student/page.test.tsx`, `web/app/[locale]/(app)/student/attendance/page.test.tsx`, `web/app/[locale]/(app)/student/layout.test.tsx`, `web/lib/pupil-week.test.ts`, `web/lib/own-attendance.contract.test.ts` and `web/lib/direct-reads.test.ts`. On a real database: `scripts/test/probe-elevens-narvaro.ts`, run by the adapter probe (the pupil's own marks and nobody else's, no row in the read log, and after a change of class which lessons still have day, time and subject).
+`src/attendance/student-attendance.service.spec.ts`, `test/student-attendance.e2e-spec.ts`, `src/family/family-schedule.service.spec.ts`, `test/family-schedule.e2e-spec.ts`, `web/app/[locale]/(app)/student/page.test.tsx`, `web/app/[locale]/(app)/student/attendance/page.test.tsx`, `web/app/[locale]/(app)/student/layout.test.tsx`, `web/lib/pupil-week.test.ts`, `web/lib/own-attendance.contract.test.ts` and `web/lib/direct-reads.test.ts`. On a real database: `scripts/test/probe-elevens-narvaro.ts`, run by the adapter probe (the pupil's own marks and nobody else's, no row in the read log, every mark with its lesson after a change of class, and the purge cutoff).
+
+## 77. A pupil reads their attendance through a database function
+
+Migration `20270427090000_eleven_laser_sin_narvaro_genom_en_funktion`.
+
+### 77.1 The rule
+
+`app.pupil_own_attendance()` answers a signed-in, active pupil their own latest 200 marks, the latest saved first, each with the lesson's day, start, end and subject, also for a class or a teaching group they have left, and nothing else of the mark. It takes no argument and is the API role's to execute. `GET /api/v1/attendance/mine` reads it, and its answer has the shape of the section on the pupil's own pages. The pupil's arm on `AttendanceRecords` (`attendance_student_select`) is the API role's: no arm reads the table for PostgREST's role.
+
+### 77.2 Order
+
+Apply the migration before merging, and only once the release of *The pupil's own pages read through the API* is live. A web from before that release reads the table itself: after the migration its attendance page shows no marks until it is reloaded. The API running before the merge reads as before.
+
+The migration waits at most 30 s for `AttendanceRecords` without queueing for it; teachers write there, and an autovacuum can hold it past that, so run it in a quiet moment. It is one transaction: if it gives up nothing is changed (`prisma migrate resolve --rolled-back 20270427090000_eleven_laser_sin_narvaro_genom_en_funktion`, then deploy again).
+
+### 77.3 Rollback
+
+The migration stays. Revert the code of the merge (`student-attendance.service.ts`, its spec and e2e spec, and `probe-elevens-narvaro.ts`), not the migration or the sections of `rls-policies.sql`: the API reads the table through the pupil's arm again, which the API's role has, and the function stays unused. No SQL is needed. If the pupil's pages are reverted to reading the database directly as well, the arm must go back to PostgREST's role in a new migration (`ALTER POLICY "attendance_student_select" ON "AttendanceRecords" TO "authenticated";`).
+
+### 77.4 Tests
+
+`src/attendance/student-attendance.service.spec.ts` and `test/student-attendance.e2e-spec.ts`. On a real database: section 690 of `scripts/test/rls-policies.sql` (who gets what, the 200 latest and their order, PostgREST's role) with sections 126 and 127, and `scripts/test/probe-elevens-narvaro.ts`, run by the adapter probe.
