@@ -1419,7 +1419,7 @@ describe('CoverSuggestionsService', () => {
         [WED, LW, S],
         [THU, LT, T],
       ]);
-      expect(answer).toMatchObject({ from: MON, to: '2026-10-18', rows: 2, cap: 200, asked: [], unassigned: [] });
+      expect(answer).toMatchObject({ from: MON, to: '2026-10-18', rows: 2, cap: 100, asked: [], unassigned: [] });
       expect(answer.basis.map((entry) => entry.date)).toEqual([WED, THU, '2026-10-16', '2026-10-17', '2026-10-18']);
       // Each is what the day proposal's own basis for that date is.
       for (const entry of answer.basis) {
@@ -1513,21 +1513,21 @@ describe('CoverSuggestionsService', () => {
       });
     });
 
-    it('proposes nothing above 200 rows, and says how many there are', async () => {
+    it('proposes nothing above 100 rows, and says how many there are', async () => {
       const many = (count: number) =>
         Array.from({ length: count }, (_, n) => ({
           id: `00000000-0000-4000-8000-${String(n).padStart(12, '0')}`,
           date: THU,
           teachers: [B],
         }));
-      lessons = many(201);
+      lessons = many(101);
       const over = await week([A, B]);
-      expect(over).toMatchObject({ rows: 201, cap: 200, items: [], unassigned: [], basis: [] });
+      expect(over).toMatchObject({ rows: 101, cap: 100, items: [], unassigned: [], basis: [] });
       expect(tx.calendarLessonTeacher.findMany).not.toHaveBeenCalled();
-      lessons = many(200);
+      lessons = many(100);
       const at_ = await week([A, B]);
-      expect(at_.rows).toBe(200);
-      expect(at_.items.length + at_.unassigned.length).toBe(200);
+      expect(at_.rows).toBe(100);
+      expect(at_.items.length + at_.unassigned.length).toBe(100);
     });
 
     it('has nothing to look at in a week that has gone by, and nothing to fingerprint in one with no open row', async () => {

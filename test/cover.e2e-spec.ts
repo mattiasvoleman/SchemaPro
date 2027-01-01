@@ -305,7 +305,7 @@ describe('Vikarieplanering (e2e)', () => {
         .set('x-test-user', admin())
         .send({ basis: 'a'.repeat(64), substituteId: SUB_ID, items: [{ lessonId: LESSON, absenceId: ABSENCE }] })
         .expect(400);
-      // Fördela veckan: a date that is one, a basis per day (seven at most, each a fingerprint) and two hundred rows at most.
+      // Fördela veckan: a date that is one, a basis per day (seven at most, each a fingerprint) and a hundred rows at most.
       await request(http()).post('/api/v1/cover/weeks/not-a-day/proposal').set('x-test-user', admin()).send({}).expect(400);
       const item = { lessonId: LESSON, absenceId: ABSENCE, userId: SUB_ID };
       const line = { date: FUTURE, basis: 'a'.repeat(64) };
@@ -315,7 +315,7 @@ describe('Vikarieplanering (e2e)', () => {
         { basis: Array.from({ length: 8 }, () => line), items: [item] },
         { basis: [{ date: FUTURE, basis: 'short' }], items: [item] },
         { basis: [line], items: [] },
-        { basis: [line], items: Array.from({ length: 201 }, () => item) },
+        { basis: [line], items: Array.from({ length: 101 }, () => item) },
       ]) {
         await request(http()).post(`/api/v1/cover/weeks/${FUTURE}/apply`).set('x-test-user', admin()).send(body).expect(400);
       }

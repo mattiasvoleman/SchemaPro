@@ -413,7 +413,8 @@ export class ApplyWeekDto {
 
   @IsArray()
   @ArrayMinSize(1)
-  @ArrayMaxSize(200)
+  /** WEEK_PROPOSAL_CAP (week-proposal.ts), written out: the OpenAPI plugin reads no constant, and week-proposal.spec.ts holds the two together. */
+  @ArrayMaxSize(100)
   @ValidateNested({ each: true })
   @Type(() => ApplyItemDto)
   items!: ApplyItemDto[];

@@ -9399,7 +9399,7 @@
       "itemsLabel": "Föreslagna vikarier, {day}",
       "askedTitle": "Frågade ({count})",
       "asked": "frågan är ute till {names}",
-      "writing": "Vikarierna skrivs och får sina besked. För en hel vecka kan det ta en minut.",
+      "writing": "Vikarierna skrivs och får sina besked. För en hel vecka kan det ta en halv minut.",
       "staleDay": "Något har ändrats {day} sedan förslaget gjordes, så ingen vikarie tillsattes. Veckan räknas om.",
       "staleRow": "{lesson} {day} går inte längre ihop med resten, så ingen vikarie tillsattes. Veckan räknas om.",
       "stale": "Veckan har ändrats sedan förslaget gjordes, så ingen vikarie tillsattes. Veckan räknas om."

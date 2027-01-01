@@ -51,6 +51,7 @@ import { createPgAdapter } from '../../src/database/pool-config';
 import { PrismaService } from '../../src/database/prisma.service';
 import { CoverService } from '../../src/cover/cover.service';
 import { basisOf, CoverSuggestionsService } from '../../src/cover/cover-suggestions.service';
+import { WEEK_PROPOSAL_CAP } from '../../src/cover/week-proposal';
 import { TeacherAbsencesService } from '../../src/cover/teacher-absences.service';
 import { CoverRequestsService } from '../../src/cover/cover-requests.service';
 import { UsersService } from '../../src/users/users.service';
@@ -1065,8 +1066,8 @@ async function main(): Promise<void> {
   }
 
   /**
-   * Two hundred open rows over five days, in a school of the size that fills them: ten teachers away all week with four lessons a day, fifty others with three, each
-   * with a post and a behörighet, and a class per lesson of an hour.
+   * As many open rows over five days as a week's apply takes, in a school of the size that fills them: a teacher away all week for every twenty of them, with four
+   * lessons a day, the others of the sixty with three, each with a post and a behörighet, and a class per lesson of an hour.
    */
   async function capWeek(database: string) {
     const owner = new PrismaClient({ adapter: createPgAdapter(urlOf(ownerUrl, database)) });
@@ -1101,15 +1102,16 @@ async function main(): Promise<void> {
         await owner.teachingRequirement.create({ data: { schoolId: S, academicYearId: year.id, studentGroupId: groups[i % groups.length]!, subjectId: subjects[i % subjects.length]!, teacherId: teacher.id, minutesPerWeek: 60 } as never }).catch(() => undefined);
       }
       await owner.staffingPolicy.create({ data: { schoolId: S, qualificationMode: 'WARN' } });
-      const absent = teachers.slice(0, 10);
+      const away = WEEK_PROPOSAL_CAP / 20;
+      const absent = teachers.slice(0, away);
       const absences = new Map<string, string>();
       for (const userId of absent) {
         absences.set(userId, (await owner.teacherAbsence.create({ data: { schoolId: S, userId, startsAt: at(1), endsAt: at(23, 0, WEEK[4]), wholeDays: false, status: 'ACTIVE' } })).id);
       }
       for (const day of WEEK) {
         const lessons: Array<{ id: string; teacherId: string; hour: number; i: number }> = [];
-        for (let i = 0; i < 10; i += 1) for (let k = 0; k < 4; k += 1) lessons.push({ id: randomUUID(), teacherId: absent[i]!, hour: 8 + ((i + k * 2) % 8), i: i + k });
-        for (let i = 10; i < 60; i += 1) for (let k = 0; k < 3; k += 1) lessons.push({ id: randomUUID(), teacherId: teachers[i]!, hour: 8 + ((i + k * 3) % 8), i: i + k });
+        for (let i = 0; i < away; i += 1) for (let k = 0; k < 4; k += 1) lessons.push({ id: randomUUID(), teacherId: absent[i]!, hour: 8 + ((i + k * 2) % 8), i: i + k });
+        for (let i = away; i < 60; i += 1) for (let k = 0; k < 3; k += 1) lessons.push({ id: randomUUID(), teacherId: teachers[i]!, hour: 8 + ((i + k * 3) % 8), i: i + k });
         await owner.calendarLesson.createMany({
           data: lessons.map((lesson) => ({ id: lesson.id, schoolId: S, subjectId: subjects[lesson.i % subjects.length]!, studentGroupId: groups[lesson.i % groups.length]!, date: new Date(`${day}T00:00:00.000Z`), startsAt: at(lesson.hour, 0, day), endsAt: at(lesson.hour + 1, 0, day), status: 'SCHEDULED' as const })),
         });
@@ -1581,7 +1583,7 @@ async function main(): Promise<void> {
       }
     });
 
-    await check('(fd-l) Fördela veckan vid taket: 200 rader över fem dagar', async () => {
+    await check(`(fd-l) Fördela veckan vid taket: ${WEEK_PROPOSAL_CAP} rader över fem dagar`, async () => {
       await clone('probe_fd_w', TEMPLATE);
       const w = await capWeek('probe_fd_w');
       const branch = await services('probe_fd_w', 'branch');
@@ -1590,8 +1592,8 @@ async function main(): Promise<void> {
         const proposed = await counted(() => branch.suggestions.weekProposal(DAY, [], w.admin));
         const proposalMs = Date.now() - started;
         const proposal = proposed.answer;
-        assert.equal(proposal.rows, 200);
-        assert.equal(proposal.items.length, 200, `${proposal.unassigned.length} rows without anybody`);
+        assert.equal(proposal.rows, WEEK_PROPOSAL_CAP);
+        assert.equal(proposal.items.length, WEEK_PROPOSAL_CAP, `${proposal.unassigned.length} rows without anybody`);
         const items = proposal.items.map(({ lessonId, absenceId, userId }) => ({ lessonId, absenceId, userId }));
         // The transaction that decides, and the whole call: over thirty lessons the notices are written after its commit.
         let committed = 0;
@@ -1612,7 +1614,7 @@ async function main(): Promise<void> {
           prototype.query = query;
         }
         const total = Date.now() - started;
-        assert.equal(written.answer.applied, 200);
+        assert.equal(written.answer.applied, WEEK_PROPOSAL_CAP);
         console.log(
           `     förslaget: ${proposed.sent} satser, ${proposalMs} ms; skrivningen: ${written.sent} satser i beslutets transaktion, ${committed - started} ms till commit; hela anropet ${whole} satser, ${total} ms med beskeden`,
         );
