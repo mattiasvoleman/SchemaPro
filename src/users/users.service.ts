@@ -47,7 +47,7 @@ import {
 import { STUDENT_KEYS, countByKind, grownSince, type StudentKeyKind } from '../common/removal-inventory';
 import { holdTheSchoolsPeople, lockGroups } from '../common/lock-order';
 import type { BulkUpdateStudentsDto, CreateUserDto, UpdateUserDto } from './dto/user.dto';
-import { moveRefusal, readPlacementYears, startedBy, yearRefusal } from './placement';
+import { moveRefusal, PLANNED_START, readPlacementYears, startedBy, yearRefusal } from './placement';
 import { insertInPieces } from '../common/insert-pieces';
 import { followReleasedPasses, forgetPersonInPasses, passesHeldByVikaries } from '../publication/held-passes';
 import { INVITATIONS_NOT_CONFIGURED, INVITATION_EMAIL_FAILED, PERSON_HAS_STAFF_ROWS, PERSON_RECORDED_TIMPLAN_DECISION, REQUEST_NOT_VALID, STUDENT_GROUP_NOT_FOUND } from '../common/problems';
@@ -184,6 +184,8 @@ function describeStaffingRows(
 
 /** A person as the administrator's register lists them (GET /api/v1/users). */
 export interface PersonView {
+  /** A pupil in no class whose first day is planned (a waiting START): the day and the class. */
+  start?: { date: string; className: string };
   id: string;
   role: UserRole;
   firstName: string;
@@ -348,12 +350,18 @@ export class UsersService {
           teaches: true,
           // Read by an administrator alone (PupilAdultDates): this route is the administrators'.
           adultDate: { select: { adultFrom: true } },
+          // A pupil's planned start, said where the list would say no class (read by an administrator alone, too).
+          pupilChanges: { where: PLANNED_START, select: { date: true, studentGroup: { select: { name: true } } } },
         },
         orderBy: [{ lastName: 'asc' }, { firstName: 'asc' }, { id: 'asc' }],
       });
       await recordRead(tx, 'PEOPLE', people.map((person) => person.id), user.channel);
-      return people.map(({ adultDate, ...person }) => ({
+      return people.map(({ adultDate, pupilChanges, ...person }) => ({
         ...person,
+        // Only where there is one to say.
+        ...(person.studentGroupId === null && pupilChanges?.[0]?.studentGroup
+          ? { start: { date: toDateString(pupilChanges[0].date), className: pupilChanges[0].studentGroup.name } }
+          : {}),
         invitedAt: person.invitedAt ? person.invitedAt.toISOString() : null,
         adultFrom: adultDate ? toDateString(adultDate.adultFrom) : null,
       }));

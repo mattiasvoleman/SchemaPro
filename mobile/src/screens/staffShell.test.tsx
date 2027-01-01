@@ -53,7 +53,7 @@ function tabsOnTheBar(role: string | null, teaches: boolean): string[] {
 
 const ALL = ['schedule', 'attendance', 'cover-requests', 'crisis', 'notifications', 'settings'];
 /** Every route of the shell: the bar's, and the ones reached from a screen. */
-const ROUTES = ['schedule', 'attendance', 'cover-requests', 'crisis', 'absence', 'lesson-log', 'notifications', 'settings'];
+const ROUTES = ['schedule', 'attendance', 'cover-requests', 'crisis', 'absence', 'open-lessons', 'lesson-log', 'notifications', 'settings'];
 
 describe('the staff shell’s tab bar', () => {
   it('gives a teacher every tab, Vikarie and Larm among them', () => {

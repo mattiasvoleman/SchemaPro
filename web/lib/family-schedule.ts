@@ -59,6 +59,8 @@ export interface FamilySchedule {
   student: { id: string; firstName: string };
   /** The class a pupil is placed in before they start in it (next year's intake), and its first day. Absent from an older gateway. */
   upcomingClass?: { name: string; from: string } | null;
+  /** A class change or a start planned for a later day; only where there is one. Never a last day. */
+  classChange?: { kind: "START" | "MOVE"; date: string; className: string; currentClassName: string | null };
   week: { from: string; to: string; isoWeek: string };
   /** The school's today. */
   today: string;

@@ -28,6 +28,7 @@ function done(over: Partial<Omit<OnboardingFacts, 'pupil'>> & { pupil?: Partial<
       ...pupil,
     },
     placement: { classId: 'c7a', className: '7A', academicYearId: 'y1', academicYearName: '2026/27', isActive: true, starts: null },
+    start: null,
     year: { id: 'y1', name: '2026/27', isActive: true },
     years: [{ id: 'y1', name: '2026/27', isActive: true }],
     yearClass: { id: 'c7a', name: '7A' },
@@ -50,6 +51,10 @@ describe('what is left to do for a pupil', () => {
 
   it('asks for a class', () => {
     expect(codes(done({ placement: null }))).toEqual(['NO_CLASS:PERSONAL']);
+  });
+
+  it('asks for none of a pupil whose start is planned into one', () => {
+    expect(codes(done({ placement: null, start: { date: '2027-03-15', classId: 'c7b', className: '7B' } }))).toEqual([]);
   });
 
   it('asks for a guardian of a pupil under age, and of one whose age is not known, and not of one of age', () => {

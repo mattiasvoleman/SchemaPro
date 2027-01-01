@@ -72,6 +72,8 @@ export default function AppLayout(): React.JSX.Element {
       />
       {/* Jag är sjuk: reached from the schedule, never a tab of its own. */}
       <Tabs.Screen name="absence" options={{ href: null }} />
+      {/* Öppna lektioner: reached from the schedule and from the reminder's push. */}
+      <Tabs.Screen name="open-lessons" options={{ href: null }} />
       {/* Ämne och läxa: reached from the register of a lesson. */}
       <Tabs.Screen name="lesson-log" options={{ href: null }} />
       <Tabs.Screen

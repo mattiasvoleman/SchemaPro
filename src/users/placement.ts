@@ -53,11 +53,34 @@ export async function readPlacementYears(tx: Prisma.TransactionClient, schoolId:
 }
 
 /**
+ * The waiting start of a pupil whose first day is after `day` (PupilChanges, 20270508090000): they are at the school in the
+ * register, in no class, and have not started. Readable by an administrator alone, as every reader of startedBy is.
+ */
+export function startsAfter(day: Date): Prisma.PupilChangeWhereInput {
+  return { kind: 'START', doneAt: null, date: { gt: day } };
+}
+
+/** A waiting start that will be made: no rule has refused it and its class is there. Its pupil is not "utan klass". */
+export const PLANNED_START = { kind: 'START', doneAt: null, refusedAt: null, studentGroupId: { not: null } } satisfies Prisma.PupilChangeWhereInput;
+
+/**
+ * A planned start that is still to come on `day`, the school's today: one whose day has passed with the change unmade (the
+ * job stood, or failed) counts as no start, and its pupil is "utan klass" again.
+ */
+export function plannedStartFrom(day: Date): Prisma.PupilChangeWhereInput {
+  return { ...PLANNED_START, date: { gte: day } };
+}
+
+/**
  * The pupils who have started by `day`, for a reader that takes every pupil of the school: not one who is only placed,
- * whose class is in a läsår that is not the active one and starts after the day. Spread into a `where` with no OR of its own.
+ * whose class is in a läsår that is not the active one and starts after the day, and not one whose start is planned for a
+ * later day. Spread into a `where` with no OR or NOT of its own.
  */
 export function startedBy(day: Date): Prisma.UserWhereInput {
-  return { OR: [{ studentGroupId: null }, { studentGroup: { academicYear: { OR: [{ isActive: true }, { startDate: { lte: day } }] } } }] };
+  return {
+    OR: [{ studentGroupId: null }, { studentGroup: { academicYear: { OR: [{ isActive: true }, { startDate: { lte: day } }] } } }],
+    NOT: { pupilChanges: { some: startsAfter(day) } },
+  };
 }
 
 /** What to select of a pupil's class for `classLabel`. */

@@ -28,7 +28,7 @@ export function StudentScheduleScreen({ comingAsked }: { readonly comingAsked?: 
     </TouchableOpacity>
   ) : undefined;
   return (
-    <FamilyWeek studentId={authState.teacherId} title={t('studentSchedule.title')} subtitle={t('childSchedule.body')} selector={absence} comingAsked={comingAsked} />
+    <FamilyWeek studentId={authState.teacherId} own title={t('studentSchedule.title')} subtitle={t('childSchedule.body')} selector={absence} comingAsked={comingAsked} />
   );
 }
 

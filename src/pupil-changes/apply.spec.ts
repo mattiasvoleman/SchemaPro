@@ -70,6 +70,13 @@ describe('applyPupilChange', () => {
     expect(tx.user!.update).not.toHaveBeenCalled();
   });
 
+  // A start is for a pupil in no class: one given a class by hand since (next year's keeps a plan) is not moved back.
+  it('refuses a start for a pupil who has a class', async () => {
+    const { tx, apply } = world();
+    await expect(apply({ ...move, kind: 'START' })).resolves.toEqual({ refused: 'PUPIL_CHANGE_START_HAS_A_CLASS' });
+    expect(tx.user!.update).not.toHaveBeenCalled();
+  });
+
   it.each([
     ['a move', 'MOVE' as const, pupil],
     ['a start', 'START' as const, { ...pupil, studentGroupId: null }],
