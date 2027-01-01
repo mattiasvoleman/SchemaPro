@@ -319,7 +319,7 @@ Det mesta i push är minimerat, men **e-posten är det inte**. Brödtexten skriv
 | Brevtyp | Mottagare | Innehåll | Källa |
 |---|---|---|---|
 | Oanmäld frånvaro (`ABSENCE_UNREPORTED`) | Barnets vårdnadshavare, inte om en myndig elev, vilket prövas igen vid utskicket (`docs/DEPLOYMENT.md` avsnitt 72 och 75) | **Barnets fullständiga namn**, ämnets namn och datum: "… markerades frånvarande från … den … utan föranmäld frånvaro". Går fram oavsett vårdnadshavarens val av notiser. | `src/attendance/attendance.service.ts:384-415`, `src/notifications/notification-types.ts:181-191` |
-| Beslut om ledighet (`LEAVE_DECIDED`) | Den som ansökte | **Barnets fullständiga namn**, datum, beviljad eller avslagen, och beslutsanteckningen (fri text). | `src/family/leave.service.ts:466-492` |
+| Beslut om ledighet (`LEAVE_DECIDED`) | Den som ansökte, om hen är barnets vårdnadshavare eller administratör vid skolan; för en myndig elev eleven, utom när en administratör lade in ansökan; annars ingen (`docs/DEPLOYMENT.md` avsnitt 84) | **Barnets fullständiga namn**, datum, beviljad eller avslagen, och beslutsanteckningen (fri text). | `src/family/leave.service.ts:520-540` |
 | Ny ledighetsansökan (`LEAVE_REQUESTED`) | Barnets mentor | **Barnets namn**, datum, antal skoldagar. Anledningen lämnas medvetet ur: "The reason stays in SchemaPro". | `src/family/leave-notices.ts:36-52` |
 | Samtycke till ledighet | Vårdnadshavare | Fast text. Inget namn, inga datum. | `src/family/leave-notices.ts:125-143` |
 | Lektion inställd, vikarie, sal, självstudier | Elever, vårdnadshavare, lärare | Ämne och tid. Vid inställd lektion även administratörens fria *anledning*. Aldrig grupp, sal eller lärare. | `src/calendar/lesson-notices.ts:22-46` |

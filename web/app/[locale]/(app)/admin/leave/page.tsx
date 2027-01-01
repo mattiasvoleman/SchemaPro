@@ -100,6 +100,8 @@ export default function LeaveRequestsPage() {
     try {
       const result = await actions.decide.mutateAsync({ id, status, note });
       toast.success(status === "APPROVED" ? t("approved", { count: result.absenceDays }) : t("rejected"));
+      // The row is gone from the waiting ones with its warning, so the answer says it: nobody was told.
+      if (result.decisionNoticeReachesNobody) toast.warning(tInbox(result.decisionNoticePupilOfAge ? "nobodyToldPupil" : "nobodyTold"), { duration: 20_000 });
     } catch (error) {
       toast.error(
         leaveActionError(error, "admin", {
@@ -129,7 +131,7 @@ export default function LeaveRequestsPage() {
       labels={{ approve: t("approve"), reject: t("reject"), note: t("noteLabel") }}
       rejectCopy={(request) => {
         const leave = rows.find((candidate) => candidate.id === request.id);
-        const body = leave?.decisionNoticeReachesNobody ? tInbox("rejectBodyNobodyTold") : t("rejectBody");
+        const body = leave?.decisionNoticeReachesNobody ? tInbox(leave.decisionNoticePupilOfAge ? "rejectBodyNobodyToldPupil" : "rejectBodyNobodyTold") : t("rejectBody");
         return { title: t("rejectTitle", { name: leave?.student.name ?? "—" }), body };
       }}
       deciding={actions.decide.isPending ? (actions.decide.variables?.id ?? null) : null}
