@@ -4916,6 +4916,12 @@
     "noLessons": "Inga lektioner denna vecka.",
     "cancelled": "Inställd",
     "substituteMarker": "Vikarie",
+    "mark": {
+      "moved": "Flyttad",
+      "movedFrom": "Flyttad från {when}",
+      "study": "Självstudier",
+      "otherGroup": "Annan grupp"
+    },
     "subtitleTeacher": "Dina lektioner och rastvaktspass vecka för vecka, också de du tar som vikarie",
     "subtitleStudent": "Dina lektioner, lunch och raster vecka för vecka",
     "loadFailed": "Veckans lektioner kunde inte hämtas",

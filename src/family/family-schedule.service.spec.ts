@@ -489,7 +489,7 @@ describe('FamilyScheduleService', () => {
         'timezone',
         'lessons', 'lessons.id', 'lessons.date', 'lessons.start', 'lessons.end', 'lessons.startsAt', 'lessons.endsAt',
         'lessons.subjectId', 'lessons.subject', 'lessons.subjectColor', 'lessons.room', 'lessons.teachers', 'lessons.status',
-        'lessons.substitute', 'lessons.topic', 'lessons.homework', 'lessons.movedHere',
+        'lessons.substitute', 'lessons.topic', 'lessons.homework', 'lessons.movedHere', 'lessons.movedFrom', 'lessons.supervisedStudy',
         'lunches', 'lunches.id', 'lunches.date', 'lunches.start', 'lunches.end',
         'rasts', 'rasts.id', 'rasts.date', 'rasts.start', 'rasts.end', 'rasts.name',
       ]),
@@ -498,6 +498,54 @@ describe('FamilyScheduleService', () => {
     expect(result.lessons[0]).toMatchObject({ status: 'CANCELLED', teachers: [], substitute: false });
     expect(result.lunches).toEqual([{ id: 'm-1', date: '2026-10-13', start: '11:20', end: '11:50' }]);
     expect(result.rasts).toEqual([{ id: 'r-1', date: '2026-10-13', start: '09:40', end: '10:00', name: 'Förmiddagsrast' }]);
+  });
+
+  describe('what a lesson is marked with', () => {
+    const STUDY = 'Självstudier under tillsyn';
+    /** The week's read, and the read of which lessons carry the note of supervised study. */
+    const answer = (rows: Array<Record<string, unknown>>) => {
+      tx.calendarLesson.findMany.mockImplementation((args: { where: { note?: string; id?: { in: string[] } } }) =>
+        Promise.resolve(args.where.note === undefined ? rows : rows.filter((row) => args.where.id!.in.includes(row.id as string) && row.note === args.where.note)),
+      );
+    };
+    const marked = (overrides: Record<string, unknown>, id = 'l-1') => ({ ...lesson(id, '2026-10-14'), ...overrides });
+
+    it('says where a moved lesson stood, on the school’s clock, and nothing else of the move', async () => {
+      answer([
+        marked({ movedFromDate: day('2026-10-13'), movedFromStartsAt: at('2026-10-13', '08:15'), movedFromEndsAt: at('2026-10-13', '09:00') }),
+        marked({ movedFromDate: null, movedFromStartsAt: null }, 'l-2'),
+      ]);
+      const result = await run('2026-10-13');
+      expect(result.lessons.map((l) => [l.id, l.movedFrom])).toEqual([
+        ['l-1', { date: '2026-10-13', start: '10:15' }],
+        ['l-2', null],
+      ]);
+    });
+
+    it('says a lesson is held as supervised study where its note says exactly that, and sends no note', async () => {
+      answer([marked({ note: STUDY }), marked({ note: `${STUDY} i B12` }, 'l-2'), marked({}, 'l-3')]);
+      const result = await run('2026-10-13');
+      expect(result.lessons.map((l) => [l.id, l.supervisedStudy])).toEqual([
+        ['l-1', true],
+        ['l-2', false],
+        ['l-3', false],
+      ]);
+      expect(JSON.stringify(result)).not.toContain(STUDY);
+      // Only the note of supervised study is asked for, of the week's own lessons.
+      expect(tx.calendarLesson.findMany).toHaveBeenLastCalledWith({
+        where: { id: { in: ['l-1', 'l-2', 'l-3'] }, note: STUDY },
+        select: { id: true, note: true },
+      });
+    });
+
+    it('marks a cancelled lesson with neither', async () => {
+      answer([
+        marked({ status: 'CANCELLED', note: STUDY, movedFromDate: day('2026-10-13'), movedFromStartsAt: at('2026-10-13', '08:15') }),
+      ]);
+      const result = await run('2026-10-13');
+      expect(result.lessons[0]).toMatchObject({ status: 'CANCELLED', movedFrom: null, supervisedStudy: false });
+      expect(tx.calendarLesson.findMany).toHaveBeenCalledTimes(1);
+    });
   });
 
   it('carries each lesson’s topic and homework as its log says, null without one, and reads the log only for the shown lessons', async () => {

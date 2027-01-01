@@ -19,7 +19,12 @@ export interface PupilWeekGrid {
 
 export function pupilWeekGrid(
   schedule: Pick<FamilySchedule, "lessons" | "lunches" | "rasts">,
-  words: { substitute: string; meal: string },
+  words: {
+    substitute: string;
+    meal: string;
+    /** What a lesson is marked with (lessonMarks): the first word stands in the card's corner, and all are said. */
+    marks?: (lesson: FamilySchedule["lessons"][number]) => Array<{ word: string; text: string }>;
+  },
 ): PupilWeekGrid {
   const at = (entry: { id: string; date: string; start: string; end: string }) => ({
     id: entry.id,
@@ -28,15 +33,19 @@ export function pupilWeekGrid(
     endMinutes: minutes(entry.end),
   });
   return {
-    lessons: schedule.lessons.map((lesson) => ({
-      ...at(lesson),
-      title: lesson.subject,
-      // Who holds it, as the school names them to the family; a substituted lesson is marked and names nobody.
-      subtitle: (lesson.substitute ? words.substitute : lesson.teachers.join(", ")) || undefined,
-      room: lesson.room ?? undefined,
-      color: subjectColor(lesson.subjectId, lesson.subjectColor),
-      cancelled: lesson.status === "CANCELLED",
-    })),
+    lessons: schedule.lessons.map((lesson) => {
+      const marks = words.marks?.(lesson) ?? [];
+      return {
+        ...at(lesson),
+        ...(marks.length > 0 ? { mark: marks[0]!.word, markLabel: marks.map((mark) => mark.text).join(", ") } : {}),
+        title: lesson.subject,
+        // Who holds it, as the school names them to the family; a substituted lesson is marked and names nobody.
+        subtitle: (lesson.substitute ? words.substitute : lesson.teachers.join(", ")) || undefined,
+        room: lesson.room ?? undefined,
+        color: subjectColor(lesson.subjectId, lesson.subjectColor),
+        cancelled: lesson.status === "CANCELLED",
+      };
+    }),
     meals: schedule.lunches.map((meal) => ({ ...at(meal), label: words.meal })),
     rasts: schedule.rasts.map((rast) => ({ ...at(rast), label: rast.name })),
   };

@@ -47,6 +47,21 @@ describe("sheetFromGrid", () => {
     expect(sheet.days[1]!.lessons[0]).not.toHaveProperty("relieved");
   });
 
+  it("writes what the page marks a lesson with, and no note on one without a mark", () => {
+    const sheet = sheetFromGrid({
+      kind: "TEACHER",
+      title: "Anna Lind",
+      school: "Skolan",
+      weekStart: new Date(2026, 9, 12),
+      lessons: [
+        { dayOfWeek: 1, startMinutes: 480, endMinutes: 530, title: "Engelska", markLabel: "Flyttad från tis 13:00" },
+        { dayOfWeek: 1, startMinutes: 540, endMinutes: 590, title: "Svenska" },
+      ],
+    });
+    expect(sheet.days[0]!.lessons[0]).toMatchObject({ note: "Flyttad från tis 13:00" });
+    expect(sheet.days[0]!.lessons[1]).not.toHaveProperty("note");
+  });
+
   it("lays a page's lessons and meals into the week's seven days, sorted, with the line the page draws", () => {
     const sheet = sheetFromGrid({
       kind: "TEACHER",
@@ -107,6 +122,11 @@ describe("sheetFromFamily", () => {
     lunches: [{ id: "m", date: "2026-10-13", start: "11:20", end: "11:45" }],
     rasts: [{ id: "r", date: "2026-10-13", start: "09:40", end: "10:00", name: "Rast" }],
   };
+
+  it("writes a lesson's marks on the paper beside Vikarie", () => {
+    const sheet = sheetFromFamily(schedule, "Skolan i Exempelby", "Vikarie", "Alva", (lesson) => (lesson.id === "l-2" ? ["Flyttad från tis 13:00"] : []));
+    expect(sheet.days[1]!.lessons.map((lesson) => lesson.note)).toEqual([null, "Vikarie, Flyttad från tis 13:00"]);
+  });
 
   it("keeps the school's clock, names teachers as the family's page does, says Vikarie, and leaves the rasts off paper", () => {
     const sheet = sheetFromFamily(schedule, "Skolan i Exempelby", "Vikarie");

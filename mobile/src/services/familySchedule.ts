@@ -1,5 +1,6 @@
 import { apiRequest } from './api';
-import { shiftDate } from '../i18n/format';
+import type { Locale, Translate } from '../i18n';
+import { movedFromWhen, shiftDate } from '../i18n/format';
 
 /**
  * One pupil's PUBLISHED week, as the school shows it to the family and to the
@@ -36,6 +37,12 @@ export interface FamilyLesson {
   /** Lektionslogg: what the teacher wrote for this lesson. An older gateway sends neither. */
   readonly topic?: string | null;
   readonly homework?: string | null;
+  /** The pupil is on this lesson because they were moved to it for the day. */
+  readonly movedHere?: boolean;
+  /** Where the lesson stood before it was moved for its day; null where it was not. An older gateway sends none of the three. */
+  readonly movedFrom?: { readonly date: string; readonly start: string } | null;
+  /** Held as supervised study: the teacher is away and nobody stands in. */
+  readonly supervisedStudy?: boolean;
 }
 
 export interface FamilyMeal {
@@ -118,6 +125,15 @@ export function lessonState(lesson: FamilyLesson): 'cancelled' | 'substitute' | 
   if (lesson.status === 'CANCELLED') return 'cancelled';
   if (lesson.substitute) return 'substitute';
   return 'scheduled';
+}
+
+/** What a lesson is marked with, as the web's lessonMarks: supervised study, the move in time, the other group. */
+export function lessonMarks(lesson: FamilyLesson, t: Translate, locale: Locale): string[] {
+  return [
+    lesson.supervisedStudy ? t('marks.study') : null,
+    lesson.movedFrom ? t('marks.movedFrom', { when: movedFromWhen(lesson.movedFrom, lesson.date, locale) }) : null,
+    lesson.movedHere ? t('marks.otherGroup') : null,
+  ].filter((mark): mark is string => mark !== null);
 }
 
 /** Whether the week before / after the shown one is one the gateway answers. */

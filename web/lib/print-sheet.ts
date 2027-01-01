@@ -98,6 +98,8 @@ export interface GridLessonLike {
   cancelled?: boolean;
   duty?: boolean;
   relieved?: boolean;
+  /** What the page says about a marked lesson ("Flyttad från tis 10:15"): the paper says it too. */
+  markLabel?: string;
 }
 
 export interface GridBandLike {
@@ -134,6 +136,7 @@ export function sheetFromGrid(input: {
       room: lesson.room ?? null,
       teachers: [],
       cancelled: lesson.cancelled ?? false,
+      ...(lesson.markLabel ? { note: lesson.markLabel } : {}),
       ...(lesson.duty ? { duty: true } : {}),
       ...(lesson.relieved ? { relieved: true } : {}),
     });
@@ -158,7 +161,14 @@ export function sheetFromGrid(input: {
  * where the page says so, and the class's lunch. `name` heads the sheet: what
  * the page calls the child, which is more than the first name where two share it.
  */
-export function sheetFromFamily(schedule: FamilySchedule, school: string, substitute: string, name = schedule.student.firstName): SheetDocument {
+export function sheetFromFamily(
+  schedule: FamilySchedule,
+  school: string,
+  substitute: string,
+  name = schedule.student.firstName,
+  /** What the lesson is marked with, as the page says it (lessonMarks). */
+  marksOf: (lesson: FamilySchedule["lessons"][number]) => string[] = () => [],
+): SheetDocument {
   const days = emptyWeek(schedule.week.from);
   const dayAt = new Map(days.map((day) => [day.date, day]));
   for (const lesson of schedule.lessons) {
@@ -172,7 +182,7 @@ export function sheetFromFamily(schedule: FamilySchedule, school: string, substi
       room: lesson.room,
       teachers: lesson.teachers,
       cancelled: lesson.status === "CANCELLED",
-      note: lesson.substitute && lesson.status !== "CANCELLED" ? substitute : null,
+      note: [...(lesson.substitute && lesson.status !== "CANCELLED" ? [substitute] : []), ...marksOf(lesson)].join(", ") || null,
     });
   }
   for (const lunch of schedule.lunches) {

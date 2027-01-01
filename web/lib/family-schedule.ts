@@ -42,6 +42,10 @@ export interface FamilyLesson {
   homework?: string | null;
   /** The child is on this lesson because they were moved to it for the day (Elevens lektion för dagen). */
   movedHere?: boolean;
+  /** Where the lesson stood before it was moved for its day; null where it was not, absent from an older gateway. */
+  movedFrom?: { date: string; start: string } | null;
+  /** Held as supervised study: the teacher is away and nobody stands in. */
+  supervisedStudy?: boolean;
 }
 
 export interface FamilyMeal {
@@ -150,6 +154,36 @@ export function lessonState(lesson: FamilyLesson): "cancelled" | "substitute" | 
   if (lesson.status === "CANCELLED") return "cancelled";
   if (lesson.substitute) return "substitute";
   return "scheduled";
+}
+
+/** "tis 10:15": where a moved lesson stood, with the date when that was another week than the one it is held in. */
+export function movedFromWhen(from: { date: string; start: string }, on: string, locale: string): string {
+  const day = new Intl.DateTimeFormat(locale, {
+    timeZone: "UTC",
+    weekday: "short",
+    ...(mondayOf(from.date) !== mondayOf(on) ? { day: "numeric", month: "short" } : {}),
+  });
+  return `${day.format(new Date(`${from.date}T00:00:00Z`))} ${from.start}`;
+}
+
+/** The words of the marks, from the catalogue (schedule.mark). */
+export interface MarkWords {
+  moved: string;
+  movedFrom: (when: string) => string;
+  study: string;
+  otherGroup: string;
+}
+
+/**
+ * What a lesson is marked with: a short word for a card's corner and the sentence a list, a screen reader and the paper say.
+ * Supervised study first, then the move in time, then the other group. Nothing of why, or by whom.
+ */
+export function lessonMarks(lesson: FamilyLesson, locale: string, words: MarkWords): Array<{ word: string; text: string }> {
+  const marks: Array<{ word: string; text: string }> = [];
+  if (lesson.supervisedStudy) marks.push({ word: words.study, text: words.study });
+  if (lesson.movedFrom) marks.push({ word: words.moved, text: words.movedFrom(movedFromWhen(lesson.movedFrom, lesson.date, locale)) });
+  if (lesson.movedHere) marks.push({ word: words.otherGroup, text: words.otherGroup });
+  return marks;
 }
 
 /** Whether the week before / after the shown one may be asked for. */

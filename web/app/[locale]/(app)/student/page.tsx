@@ -1,8 +1,8 @@
 "use client";
 
-import { lazy, Suspense, useMemo, useState } from "react";
+import { lazy, Suspense, useCallback, useMemo, useState } from "react";
 import { useLocale, useTranslations } from "next-intl";
-import { dayWithYear, type FamilySchedule } from "@/lib/family-schedule";
+import { dayWithYear, lessonMarks, type FamilySchedule } from "@/lib/family-schedule";
 import { Notice } from "@/components/ui/notice";
 import { useFamilySchedule } from "@/lib/guardian-schedule-queries";
 import { pupilWeekGrid } from "@/lib/pupil-week";
@@ -109,7 +109,14 @@ export default function StudentSchedulePage() {
 
   const substitute = t("substituteMarker");
   const meal = tLunch("bandLabel");
-  const grid = useMemo(() => (week ? pupilWeekGrid(week, { substitute, meal }) : null), [week, substitute, meal]);
+  const moved = t("mark.moved");
+  const study = t("mark.study");
+  const otherGroup = t("mark.otherGroup");
+  const movedFrom = useCallback((when: string) => t("mark.movedFrom", { when }), [t]);
+  const grid = useMemo(
+    () => (week ? pupilWeekGrid(week, { substitute, meal, marks: (lesson) => lessonMarks(lesson, locale, { moved, movedFrom, study, otherGroup }) }) : null),
+    [week, substitute, meal, locale, moved, movedFrom, study, otherGroup],
+  );
   const lessons = grid?.lessons ?? [];
   const bands = useMemo(() => (grid ? [...grid.meals, ...grid.rasts] : []), [grid]);
 

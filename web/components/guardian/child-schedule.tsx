@@ -24,7 +24,7 @@ import { ChevronLeft, ChevronRight } from "lucide-react";
 import { ApiError } from "@/lib/api";
 import {
   canStep,
-  dayWithYear, familyDays,
+  dayWithYear, familyDays, lessonMarks,
   lessonState,
   shiftDate,
   weekNumber,
@@ -67,8 +67,16 @@ function DayList({ day, label, empty }: { day: FamilyDay; label: string; empty: 
   );
 }
 
+/** The marks' words (schedule.mark), which the pupil's own week says too. */
+function useMarkWords() {
+  const t = useTranslations("schedule.mark");
+  return { moved: t("moved"), movedFrom: (when: string) => t("movedFrom", { when }), study: t("study"), otherGroup: t("otherGroup") };
+}
+
 function EntryRow({ entry, lunch }: { entry: FamilyEntry; lunch: string }) {
   const t = useTranslations("guardian.schedule");
+  const locale = useLocale();
+  const words = useMarkWords();
   const time = (
     <span className="w-24 shrink-0 tabular-nums text-muted-foreground">
       {entry.start}–{entry.end}
@@ -85,6 +93,7 @@ function EntryRow({ entry, lunch }: { entry: FamilyEntry; lunch: string }) {
   const { lesson } = entry;
   const state = lessonState(lesson);
   const details = [lesson.room, ...lesson.teachers].filter((part): part is string => Boolean(part));
+  const marks = lessonMarks(lesson, locale, words);
   return (
     <li className="flex flex-wrap gap-x-3 rounded-md border px-3 py-2 text-sm">
       {time}
@@ -105,6 +114,8 @@ function EntryRow({ entry, lunch }: { entry: FamilyEntry; lunch: string }) {
         {details.length > 0 ? (
           <span className="block truncate text-muted-foreground">{details.join(" · ")}</span>
         ) : null}
+        {/* Moved, supervised study, another group: words, never a colour alone. */}
+        {marks.length > 0 ? <span className="block font-medium">{marks.map((mark) => mark.text).join(" · ")}</span> : null}
         {/* Lektionslogg: what the teacher chose to write for the lesson. */}
         {lesson.topic ? (
           <span className="mt-1 block">
@@ -126,6 +137,8 @@ export function ChildSchedule({ childList, school = "" }: { childList: ChildSche
   const t = useTranslations("guardian.schedule");
   const tDays = useTranslations("days");
   const locale = useLocale();
+  const markWords = useMarkWords();
+  const marksOf = (lesson: Parameters<typeof lessonMarks>[0]) => lessonMarks(lesson, locale, markWords).map((mark) => mark.text);
   const [childId, setChildId] = useState<string | null>(null);
   const [view, setView] = useState<View>("today");
   // null: the school's own current week (the gateway's default).
@@ -207,7 +220,7 @@ export function ChildSchedule({ childList, school = "" }: { childList: ChildSche
       {shown && view === "today" ? (
         <div className="flex justify-end">
           {/* The whole week on paper, the child's as the page read it (recorded then). */}
-          <PrintWeekButton build={() => sheetFromFamily(shown, school, t("substitute"), nameAmong(selected, childList))} disabled={isFetching} />
+          <PrintWeekButton build={() => sheetFromFamily(shown, school, t("substitute"), nameAmong(selected, childList), marksOf)} disabled={isFetching} />
         </div>
       ) : null}
 
@@ -237,7 +250,7 @@ export function ChildSchedule({ childList, school = "" }: { childList: ChildSche
             <ChevronRight aria-hidden="true" />
           </Button>
           <div className="ml-auto">
-            <PrintWeekButton build={() => sheetFromFamily(shown, school, t("substitute"), nameAmong(selected, childList))} disabled={isFetching} />
+            <PrintWeekButton build={() => sheetFromFamily(shown, school, t("substitute"), nameAmong(selected, childList), marksOf)} disabled={isFetching} />
           </div>
         </div>
       ) : null}

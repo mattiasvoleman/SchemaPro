@@ -43,6 +43,9 @@ vi.mock("@/lib/queries", () => ({
         status: "SCHEDULED",
         note: null,
         assignmentRole: "SUBSTITUTE",
+        // Moved for its day, from the Friday before at 11:15 on the school's clock.
+        movedFromDate: "2026-09-04",
+        movedFromStartsAt: "2026-09-04T09:15:00.000Z",
       },
     ],
     isLoading: false,
@@ -117,6 +120,13 @@ beforeEach(() => {
 });
 
 describe("the teacher's week", () => {
+  it("says on a moved lesson where it stood, and nothing on one that stands where it was laid", () => {
+    render(<TeacherSchedulePage />);
+    const moved = document.querySelector<HTMLElement>('[data-lesson-id="l-cover"]')!;
+    expect(moved.textContent).toMatch(/schedule\.mark\.movedFrom\(fre 4 sep\.? 11:15\)/);
+    expect(document.querySelector<HTMLElement>('[data-lesson-id="l-own"]')!.textContent).not.toContain("schedule.mark");
+  });
+
   it("opens a lesson's page when the lesson is chosen, a covered one too", async () => {
     const user = userEvent.setup();
     render(<TeacherSchedulePage />);

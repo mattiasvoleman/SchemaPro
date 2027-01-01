@@ -57,3 +57,20 @@ describe("pupilWeekGrid", () => {
     ]);
   });
 });
+
+describe("pupilWeekGrid, a lesson's marks", () => {
+  it("puts the first mark's word on the card and all of them in what is said of it, and nothing on a plain lesson", () => {
+    const { lessons } = pupilWeekGrid(
+      { lessons: [lesson({ id: "marked" }), lesson({ id: "plain" })], lunches: [], rasts: [] },
+      {
+        ...words,
+        marks: (entry) => (entry.id === "marked" ? [{ word: "Flyttad", text: "Flyttad från tis 10:15" }, { word: "Annan grupp", text: "Annan grupp" }] : []),
+      },
+    );
+    expect(lessons.map((l) => [l.id, l.mark, l.markLabel])).toEqual([
+      ["marked", "Flyttad", "Flyttad från tis 10:15, Annan grupp"],
+      ["plain", undefined, undefined],
+    ]);
+    expect(lessons[1]).not.toHaveProperty("mark");
+  });
+});

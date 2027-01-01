@@ -1,8 +1,10 @@
 import { apiRequest } from './api';
+import { translatorFor } from '../i18n';
 import {
   canStep,
   familyDays,
   fetchFamilySchedule,
+  lessonMarks,
   lessonState,
   weekNumber,
   type FamilyLesson,
@@ -95,5 +97,25 @@ describe('lessonState, canStep, weekNumber', () => {
 
   it('reads the week number', () => {
     expect(weekNumber('2026-W43')).toBe(43);
+  });
+});
+
+describe('lessonMarks', () => {
+  const t = translatorFor('sv');
+
+  it('marks nothing on a lesson as it was laid, nor on one from a gateway that says nothing', () => {
+    expect(lessonMarks(lesson('a', '2026-10-20', '08:00'), t, 'sv')).toEqual([]);
+    expect(lessonMarks(lesson('a', '2026-10-20', '08:00', { movedFrom: null, movedHere: false, supervisedStudy: false }), t, 'sv')).toEqual([]);
+  });
+
+  it('says supervised study, then where the lesson stood, then the other group, in words', () => {
+    const marked = lesson('a', '2026-10-20', '08:00', { movedHere: true, supervisedStudy: true, movedFrom: { date: '2026-10-20', start: '13:00' } });
+    expect(lessonMarks(marked, t, 'sv')).toEqual(['Självstudier', 'Flyttad från tis 13:00', 'Annan grupp']);
+  });
+
+  it('says the date as well when the lesson was moved from another week', () => {
+    const marked = lesson('a', '2026-10-20', '08:00', { movedFrom: { date: '2026-10-16', start: '10:15' } });
+    expect(lessonMarks(marked, t, 'sv')).toEqual(['Flyttad från fre 16 okt 10:15']);
+    expect(lessonMarks(marked, translatorFor('en'), 'en')).toEqual(['Moved from Fri 16 Oct 10:15']);
   });
 });

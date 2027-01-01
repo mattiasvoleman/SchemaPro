@@ -357,6 +357,11 @@ export const en: Messages = {
   studentSchedule: {
     title: 'My schedule',
   },
+  marks: {
+    movedFrom: 'Moved from {when}',
+    study: 'Supervised study',
+    otherGroup: 'Another group',
+  },
   childSchedule: {
     title: 'Schedule for {name}',
     body: "The week the school has published, in the school's times.",

@@ -4916,6 +4916,12 @@
     "noLessons": "No lessons this week.",
     "cancelled": "Cancelled",
     "substituteMarker": "Cover",
+    "mark": {
+      "moved": "Moved",
+      "movedFrom": "Moved from {when}",
+      "study": "Supervised study",
+      "otherGroup": "Another group"
+    },
     "subtitleTeacher": "Your lessons and break duties week by week, including the ones you cover",
     "subtitleStudent": "Your lessons, lunch and breaks week by week",
     "loadFailed": "This week's lessons could not be loaded",

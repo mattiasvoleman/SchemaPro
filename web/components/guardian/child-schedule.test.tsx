@@ -164,6 +164,27 @@ describe("the guardian's Schema card", () => {
     expect(row.textContent).not.toContain("ANLI");
   });
 
+  it("says in words that a lesson was moved, is supervised study or is another group's", async () => {
+    const read = state.answer;
+    state.answer = async (path) => {
+      const shown = (await read(path)) as FamilySchedule;
+      return {
+        ...shown,
+        lessons: shown.lessons.map((lesson) => {
+          if (lesson.subject === "Matematik Alva") return { ...lesson, movedFrom: { date: "2026-10-16", start: "10:15" }, movedHere: true };
+          if (lesson.subject === "Svenska") return { ...lesson, substitute: false, supervisedStudy: true, movedFrom: { date: "2026-10-20", start: "13:00" } };
+          return lesson;
+        }),
+      };
+    };
+    renderCard();
+    const moved = (await screen.findByText("Matematik Alva")).closest("li")!;
+    expect(within(moved).getByText(/schedule\.mark\.movedFrom\(fre 16 okt\.? 10:15\) · schedule\.mark\.otherGroup/)).toBeInTheDocument();
+    const study = screen.getByText("Svenska").closest("li")!;
+    expect(within(study).getByText("schedule.mark.study · schedule.mark.movedFrom(tis 13:00)")).toBeInTheDocument();
+    expect(screen.getByText("guardian.schedule.lunch").closest("li")!.textContent).not.toContain("schedule.mark");
+  });
+
   it("shows the whole week with the cancelled lesson marked", async () => {
     const user = userEvent.setup();
     renderCard();

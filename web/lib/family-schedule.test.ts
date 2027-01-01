@@ -2,8 +2,10 @@ import { describe, expect, it } from "vitest";
 import {
   canStep,
   familyDays,
+  lessonMarks,
   lessonState,
   mondayOf,
+  movedFromWhen,
   shiftDate,
   weekdayOf,
   weekNumber,
@@ -117,5 +119,28 @@ describe("canStep", () => {
 
   it("has no last week without an active year", () => {
     expect(canStep(schedule({ bounds: { earliest: "2026-10-12", latest: null } }), 1)).toBe(true);
+  });
+});
+
+describe("lessonMarks", () => {
+  const words = { moved: "Flyttad", movedFrom: (when: string) => `Flyttad från ${when}`, study: "Självstudier", otherGroup: "Annan grupp" };
+
+  it("says the weekday and the time a lesson was moved from, and the date when that was another week", () => {
+    expect(movedFromWhen({ date: "2026-10-20", start: "10:15" }, "2026-10-22", "sv")).toBe("tis 10:15");
+    expect(movedFromWhen({ date: "2026-10-16", start: "10:15" }, "2026-10-20", "sv")).toMatch(/^fre 16 okt\.? 10:15$/);
+  });
+
+  it("marks nothing on a lesson as it was laid, nor on one from a gateway that says nothing", () => {
+    expect(lessonMarks(lesson("a", "2026-10-20", "08:00"), "sv", words)).toEqual([]);
+    expect(lessonMarks(lesson("a", "2026-10-20", "08:00", { movedFrom: null, movedHere: false, supervisedStudy: false }), "sv", words)).toEqual([]);
+  });
+
+  it("puts supervised study first, then the move, then the other group, each as a word and a sentence", () => {
+    const marked = lesson("a", "2026-10-20", "08:00", { movedHere: true, supervisedStudy: true, movedFrom: { date: "2026-10-20", start: "13:00" } });
+    expect(lessonMarks(marked, "sv", words)).toEqual([
+      { word: "Självstudier", text: "Självstudier" },
+      { word: "Flyttad", text: "Flyttad från tis 13:00" },
+      { word: "Annan grupp", text: "Annan grupp" },
+    ]);
   });
 });
