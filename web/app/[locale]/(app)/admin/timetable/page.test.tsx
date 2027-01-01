@@ -2714,6 +2714,22 @@ describe("the tray", () => {
   const parkedSlojd = () =>
     LESSONS.map((l) => (l.id === "l-slojd" ? { ...l, isParked: true } : l));
 
+  it("gives a reader a card that does not point as if it could be pressed or dragged, on the board and in the list", async () => {
+    const user = userEvent.setup();
+    state.lessons = parkedSlojd();
+    render(
+      <ProfileProvider profile={{} as Profile} school={null} readOnly>
+        <TimetablePage />
+      </ProfileProvider>,
+    );
+    const card = () => screen.getByRole("button", { name: "timetable.dragToPlace(Slöjd · 5.1 · K. Ek)" });
+    expect(card().className).toContain("cursor-default");
+
+    await user.click(screen.getByRole("combobox", { name: "timetable.viewLabel" }));
+    await user.click(await screen.findByRole("option", { name: "timetable.viewList" }));
+    expect(card().className).toContain("cursor-default");
+  });
+
   it("holds a parked lesson, and the grid does not", () => {
     state.lessons = parkedSlojd();
     render(<TimetablePage />);

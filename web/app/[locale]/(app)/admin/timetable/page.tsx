@@ -2013,7 +2013,7 @@ export default function TimetablePage() {
                   data-writes-inert="SCHEMALAGGNING DRIFT"
                   className={cn(
                     "text-left",
-                    shownView === "board" ? "cursor-grab" : "cursor-pointer",
+                    readOnly ? "cursor-default" : shownView === "board" ? "cursor-grab" : "cursor-pointer",
                   )}
                   // A press opens the lesson: its day and time are changed there without dragging (WCAG 2.5.7), and Sätt tillbaka places it.
                   onClick={

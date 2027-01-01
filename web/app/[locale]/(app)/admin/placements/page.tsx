@@ -1540,7 +1540,7 @@ export default function PlacementsPage() {
           ) : null}
 
           <div className="flex flex-col gap-4 lg:flex-row lg:items-start">
-            {/* Pinned below the header (4rem), and its list no taller than what is left of the window: a brick under either could not be seen, nor scrolled to. */}
+            {/* Pinned below the header (h-16, 4rem) with a rem of air, and its list no taller than what is left of the window: a brick under either could not be seen, nor scrolled to. */}
             <div data-writes="PLANERING" className="lg:sticky lg:top-20 lg:w-72 lg:shrink-0">
               <SectionCard id="placement-to-lay" title={t("toLayTitle")} description={t("toLayDescription")}>
                 <div className="max-h-72 overflow-y-auto p-0.5 pr-1 lg:max-h-[min(32rem,calc(100dvh-16rem))]">
