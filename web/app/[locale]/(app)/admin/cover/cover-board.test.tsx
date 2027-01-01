@@ -5,7 +5,7 @@ import { NextIntlClientProvider } from "next-intl";
 import { beforeEach, describe, expect, it, vi, type Mock } from "vitest";
 import sv from "@/messages/sv.json";
 import { ApiError, api } from "@/lib/api";
-import type { Board, BoardItem, Candidates, DayProposal } from "@/lib/cover-types";
+import type { Board, BoardItem, Candidates, DayProposal, SubstitutePreview, SubstituteRow } from "@/lib/cover-types";
 import { CoverBoard } from "./cover-board";
 import { REFETCHED_ON_EVENT, shouldRefetch } from "./use-cover-realtime";
 
@@ -875,5 +875,203 @@ describe("the board's realtime", () => {
     expect(shouldRefetch("master_timetable_updated", {}, window)).toBe(true);
     expect(shouldRefetch("cover_board_updated", null, window)).toBe(true);
     expect(shouldRefetch("timetable_presence", {}, window)).toBe(false);
+  });
+});
+
+describe("Vikarie till markerade", () => {
+  const ITEMS = [
+    { lessonId: "l-ma", absenceId: "a-anna" },
+    { lessonId: "l-en", absenceId: "a-anna" },
+  ];
+  const ranking = (): SubstitutePreview => ({
+    basis: "a".repeat(64),
+    rows: null,
+    candidates: [
+      { userId: "t-bo", kind: "STAFF", rows: 2, clean: 1, counter: { weekLessons: 1, termLessons: 3 } },
+      { userId: "t-cia", kind: "POOL", rows: 1, clean: 1, counter: { weekLessons: 0, termLessons: 0 } },
+    ],
+    outOfReach: 2,
+  });
+  const row = (lessonId: string, overrides: Partial<SubstituteRow>): SubstituteRow => ({
+    lessonId,
+    absenceId: "a-anna",
+    take: true,
+    verdict: "OK",
+    warnings: [],
+    refusal: null,
+    current: null,
+    ...overrides,
+  });
+  /** The preview of the two ticked lessons: the English one warns, and is ticked only when the ticks say so. */
+  const judged = (body: { items: { lessonId: string; take?: boolean }[] }): SubstitutePreview => {
+    const english = body.items.find((item) => item.lessonId === "l-en")?.take === true;
+    return {
+      basis: (english ? "c" : "b").repeat(64),
+      candidates: null,
+      outOfReach: 0,
+      rows: [
+        row("l-ma", {}),
+        row("l-en", { take: english, verdict: "WARNING", warnings: [{ code: "COVER_BREAKS_LUNCH", params: { minutes: 30 } }] }),
+      ],
+    };
+  };
+
+  /** Ticks the two open lessons and opens the dialog. */
+  async function open(user: ReturnType<typeof userEvent.setup>) {
+    renderBoard();
+    await screen.findByRole("cell", { name: "Matematik" });
+    await user.click(within(rowOf("Matematik")).getByRole("checkbox"));
+    await user.click(within(rowOf("Engelska")).getByRole("checkbox"));
+    const button = screen.getByRole("button", { name: "Vikarie … (2)" });
+    expect(button).toHaveAttribute("data-writes", "DRIFT");
+    await user.click(button);
+    return screen.findByRole("dialog");
+  }
+
+  it("ranks the people, counts the rows for the one chosen, and writes the ticked rows with their warnings approved", async () => {
+    post.mockImplementation(async (path: string, body: { substituteId?: string; items: { lessonId: string; take?: boolean }[] }) => {
+      if (path.endsWith("/substitute/preview")) return body.substituteId ? judged(body) : ranking();
+      if (path === "/api/v1/cover/bulk/substitute") return { applied: 2 };
+      throw new Error(`unexpected POST ${path}`);
+    });
+    const user = userEvent.setup();
+    const dialog = await open(user);
+    const bo = await within(dialog).findByRole("button", { name: /Bo Ek/ });
+    expect(bo).toHaveTextContent("kan ta 2 av 2");
+    expect(bo).toHaveTextContent("1 vikarielektion den här veckan, 3 den här terminen");
+    expect(within(dialog).getByRole("button", { name: /Cia Holm/ })).toHaveTextContent("Vikarie i poolen");
+    expect(within(dialog).getByText("2 personer kan inte ta någon av lektionerna.")).toBeInTheDocument();
+    expect(post).toHaveBeenCalledWith("/api/v1/cover/bulk/substitute/preview", { items: ITEMS });
+
+    await user.click(bo);
+    expect(await within(dialog).findByText("1 av 2 lektioner är ibockade.")).toBeInTheDocument();
+    expect(post).toHaveBeenCalledWith("/api/v1/cover/bulk/substitute/preview", { substituteId: "t-bo", items: ITEMS });
+    const [maths, english] = within(dialog).getAllByRole("checkbox");
+    expect(maths).toBeChecked();
+    expect(english).not.toBeChecked();
+    expect(english).toHaveAccessibleDescription("Varning: Vikarien förlorar sin lunch på 30 min.");
+
+    // Ticked by the person: counted again, with every tick sent.
+    await user.click(english!);
+    expect(await within(dialog).findByText("2 av 2 lektioner är ibockade.")).toBeInTheDocument();
+    expect(post).toHaveBeenCalledWith("/api/v1/cover/bulk/substitute/preview", {
+      substituteId: "t-bo",
+      items: [{ ...ITEMS[0], take: true }, { ...ITEMS[1], take: true }],
+    });
+    await user.click(within(dialog).getByRole("button", { name: "Tillsätt på 2 lektioner" }));
+    await waitFor(() =>
+      expect(post).toHaveBeenCalledWith("/api/v1/cover/bulk/substitute", {
+        substituteId: "t-bo",
+        basis: "c".repeat(64),
+        items: [
+          { ...ITEMS[0], take: true, approved: [] },
+          { ...ITEMS[1], take: true, approved: ["COVER_BREAKS_LUNCH"] },
+        ],
+      }),
+    );
+    expect(toast.success).toHaveBeenCalledWith("Bo Ek är tillsatt på 2 lektioner.");
+    await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
+    expect(screen.queryByText("2 valda")).not.toBeInTheDocument();
+  });
+
+  it.each([
+    [new ApiError(409, "New warning.", "COVER_NEW_WARNING", { lessonId: "l-en" }), /^.*Engelska · 8B: Det har tillkommit en varning sedan du såg raderna\./],
+    [new ApiError(409, "Stale.", "COVER_PROPOSAL_STALE"), /^Något har ändrats sedan raderna räknades fram\. Ingenting sparades; raderna räknas om\.$/],
+  ])("keeps the dialog and counts again when the write is refused (%#)", async (refusal, sentence) => {
+    let previews = 0;
+    post.mockImplementation(async (path: string, body: { substituteId?: string; items: { lessonId: string; take?: boolean }[] }) => {
+      if (path.endsWith("/substitute/preview")) {
+        if (!body.substituteId) return ranking();
+        previews += 1;
+        return judged(body);
+      }
+      throw refusal;
+    });
+    const user = userEvent.setup();
+    const dialog = await open(user);
+    await user.click(await within(dialog).findByRole("button", { name: /Bo Ek/ }));
+    await user.click(await within(dialog).findByRole("button", { name: "Tillsätt på 1 lektion" }));
+    await waitFor(() => expect(toast.error).toHaveBeenCalledWith(expect.stringMatching(sentence)));
+    await waitFor(() => expect(previews).toBe(2));
+    expect(within(dialog).getByRole("checkbox", { name: /Matematik/ })).toBeChecked();
+  });
+
+  it("says what a decided row has today and leaves it unticked and shut, and an open question on a row that can be ticked", async () => {
+    post.mockImplementation(async (_path: string, body: { substituteId?: string }) =>
+      body.substituteId
+        ? {
+            basis: "d".repeat(64),
+            candidates: null,
+            outOfReach: 0,
+            rows: [
+              row("l-ma", { take: false, verdict: "DECIDED", current: { status: "COVERED", decision: "SUBSTITUTE", substituteId: "t-dan", stale: false, asked: 0 } }),
+              row("l-en", { take: false, current: { status: "OPEN", decision: null, substituteId: null, stale: false, asked: 2 } }),
+            ],
+          }
+        : ranking(),
+    );
+    const user = userEvent.setup();
+    const dialog = await open(user);
+    await user.click(await within(dialog).findByRole("button", { name: /Bo Ek/ }));
+    const [maths, english] = await within(dialog).findAllByRole("checkbox");
+    expect(maths).toBeDisabled();
+    expect(maths).toHaveAccessibleDescription("Har redan en vikarie: Dan Ström. Ångra beslutet först om den ska bytas ut.");
+    expect(english).toBeEnabled();
+    expect(english).toHaveAccessibleDescription("Förfrågan ute till 2 personer. Tillsätter du här tas den tillbaka. Går.");
+    expect(within(dialog).getByRole("button", { name: "Tillsätt på 0 lektioner" })).toBeDisabled();
+  });
+
+  it("says how many of the absent teacher's rastvaktspass are open in the week, with the way to them", async () => {
+    const passes = [
+      { shiftId: "p1", status: "OPEN", passed: false, absentTeacherId: "t-anna" },
+      { shiftId: "p2", status: "COVERED", passed: false, absentTeacherId: "t-anna" },
+      { shiftId: "p3", status: "OPEN", passed: false, absentTeacherId: "t-eva" },
+    ].map((pass) => ({
+      ...pass,
+      date: DATE,
+      absenceId: "a-anna",
+      areaId: "yard",
+      areaName: "Skolgården",
+      startsAt: `${DATE}T08:00:00.000Z`,
+      endsAt: `${DATE}T08:20:00.000Z`,
+      decision: null,
+      decidedAt: null,
+      substituteId: null,
+      decisionStale: false,
+      outsideAbsence: false,
+    }));
+    get.mockImplementation(async (path: string) => {
+      if (path.startsWith("/api/v1/cover/board")) return { ...BOARD, supervision: passes };
+      if (path.startsWith("/api/v1/cover/counter")) return { date: DATE, rows: [] };
+      if (path.startsWith("/api/v1/cover/fairness")) return { from: DATE, to: DATE, rows: [] };
+      if (path === "/api/v1/retention/purged-before") return [];
+      throw new Error(`unexpected GET ${path}`);
+    });
+    post.mockResolvedValue(ranking());
+    const user = userEvent.setup();
+    const dialog = await open(user);
+    expect(
+      await within(dialog).findByText("Ett rastvaktspass hos de frånvarande är öppet den här veckan. Vikarien tar lektionerna, inte passen."),
+    ).toBeInTheDocument();
+    await user.click(within(dialog).getByRole("button", { name: "Visa passen" }));
+    await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
+    expect(screen.getByRole("tab", { name: "Vecka" })).toHaveAttribute("aria-selected", "true");
+  });
+
+  it("does not take more than sixty ticked lessons, and says why", async () => {
+    const many = Array.from({ length: 61 }, (_, i) => pair({ lessonId: `l-${i}` }));
+    get.mockImplementation(async (path: string) => {
+      if (path.startsWith("/api/v1/cover/board")) return { ...BOARD, items: many };
+      if (path.startsWith("/api/v1/cover/counter")) return { date: DATE, rows: [] };
+      if (path.startsWith("/api/v1/cover/fairness")) return { from: DATE, to: DATE, rows: [] };
+      if (path === "/api/v1/retention/purged-before") return [];
+      throw new Error(`unexpected GET ${path}`);
+    });
+    const user = userEvent.setup({ delay: null });
+    renderBoard();
+    await screen.findAllByRole("cell", { name: "Matematik" });
+    for (const box of within(table()).getAllByRole("checkbox")) await user.click(box);
+    expect(screen.getByRole("button", { name: "Vikarie … (61)" })).toBeDisabled();
+    expect(screen.getByText("Högst 60 lektioner åt gången för en vikarie.")).toBeInTheDocument();
   });
 });

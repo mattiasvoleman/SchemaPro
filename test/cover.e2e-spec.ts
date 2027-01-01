@@ -110,6 +110,8 @@ describe('Vikarieplanering (e2e)', () => {
       ['post', `/api/v1/cover/lessons/${LESSON}/decision`, { absenceId: ABSENCE, kind: 'CANCELLED', expected: 'OPEN' }],
       ['delete', `/api/v1/cover/lessons/${LESSON}/decision?absenceId=${ABSENCE}`],
       ['post', '/api/v1/cover/bulk', { action: 'UNDO', items: [{ lessonId: LESSON, absenceId: ABSENCE, expected: 'COVERED' }] }],
+      ['post', '/api/v1/cover/bulk/substitute/preview', { items: [{ lessonId: LESSON, absenceId: ABSENCE }] }],
+      ['post', '/api/v1/cover/bulk/substitute', { basis: 'a'.repeat(64), substituteId: SUB_ID, items: [{ lessonId: LESSON, absenceId: ABSENCE, take: true, approved: [] }] }],
       ['post', `/api/v1/cover/days/${FUTURE}/proposal`, {}],
       ['post', `/api/v1/cover/days/${FUTURE}/apply`, { basis: 'a'.repeat(64), items: [{ lessonId: LESSON, absenceId: ABSENCE, userId: SUB_ID }] }],
       ['get', `/api/v1/cover/counter?date=${FUTURE}`],
@@ -293,6 +295,14 @@ describe('Vikarieplanering (e2e)', () => {
       expect(board.body.code).toBe('COVER_RANGE');
       await request(http()).get(`/api/v1/cover/hours?from=${isoDay(-100)}&to=${isoDay(0)}`).set('x-test-user', admin()).expect(400);
       await request(http()).post('/api/v1/cover/days/not-a-day/proposal').set('x-test-user', admin()).send({}).expect(400);
+      // Vikarie till markerade: sixty rows and no more, and a write says which rows were ticked.
+      const rows = Array.from({ length: 61 }, () => ({ lessonId: LESSON, absenceId: ABSENCE }));
+      await request(http()).post('/api/v1/cover/bulk/substitute/preview').set('x-test-user', admin()).send({ items: rows }).expect(400);
+      await request(http())
+        .post('/api/v1/cover/bulk/substitute')
+        .set('x-test-user', admin())
+        .send({ basis: 'a'.repeat(64), substituteId: SUB_ID, items: [{ lessonId: LESSON, absenceId: ABSENCE }] })
+        .expect(400);
     });
   });
 
