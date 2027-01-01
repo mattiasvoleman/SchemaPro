@@ -83,6 +83,9 @@ export type MassEditCapKind = keyof typeof MASS_EDIT_CAPS;
  * L1b (g789): a change that puts hours where a lesson did not have them reads the board's lunch before and after itself, about 23 statements once for the request (the days asked in one statement, what a change
  * of lessons does not write read once), and no more per lesson: a move, the undo of a setting aside and the undo of a Byt lärare. The table of the caps above is from before it; what holds now is what (mg-ao)
  * counts at each cap: a move of 12 is 546, the undo of 14 set aside 574, the undo of 7 from a week 575.
+ *
+ * A write that tells the lessons' teachers (teacher-notices.ts) sends two statements for it however many lessons it changes, one read and one insert of their notices, and with them the dearest such
+ * write is 578 of 585 (a new teacher from a week on 7 lessons with pupils named on them).
  */
 export const MASS_EDIT_MIXED_CAP = 11;
 /**

@@ -21,6 +21,7 @@ import {
   ScheduleVersionsService,
   type VersionLesson,
 } from './schedule-versions.service';
+import * as teacherNotices from './teacher-notices';
 
 const YEAR_ID = '44444444-4444-4444-8444-444444444444';
 const VERSION_ID = '55555555-5555-4555-8555-555555555555';
@@ -1696,6 +1697,7 @@ describe('ScheduleVersionsService', () => {
         };
 
         it('tells each person once, by the first lesson of the week that reaches them: a lesson that went by the place it had, a moved lesson by its place now', async () => {
+          const teachers = jest.spyOn(teacherNotices, 'tellTeachers');
           reaching();
           given({ rows: fridayRows(), swept: 6, answered: true });
           // In the order the lessons are asked: Tuesday's (the one that went), then Thursday's (the one that moved). p1 is on both.
@@ -1727,6 +1729,13 @@ describe('ScheduleVersionsService', () => {
             },
           ]);
           expect(result.calendar).toMatchObject({ moved: 2, removed: 6, told: 3 });
+          // The teachers of the lessons that moved or went are told by one call, and not the one who restores (teacher-notices.ts).
+          expect(teachers).toHaveBeenCalledTimes(1);
+          expect(teachers).toHaveBeenCalledWith(tx, notifications, expect.objectContaining({ schoolId: SCHOOL_ID, actorId: testUser().userId }));
+          const changes = teachers.mock.calls[0]![2].changes;
+          expect(changes.map((change) => change.subjectId)).toEqual(expect.arrayContaining([SUBJECT_ID, OTHER_SUBJECT]));
+          expect(changes.every((change) => change.teacherIds.includes(TEACHER_ID))).toBe(true);
+          teachers.mockRestore();
         });
 
         it('is written in the restore\'s own transaction, after the lessons are written and the rows moved and taken, and is what the log of the restore says', async () => {

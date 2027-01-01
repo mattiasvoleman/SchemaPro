@@ -42,12 +42,14 @@ describe("a change to the template that takes upcoming lessons out of the calend
 });
 
 describe("the question about reaching families straight away says that a removal sends no notice (g502 L-1)", () => {
-  // master-lessons.service.ts remove() sends no SCHEDULE_CHANGED; a move does.
+  // master-lessons.service.ts remove() sends no SCHEDULE_CHANGED; a move does, to the families and to the lesson's teachers (teacher-notices.ts).
   it("in both languages, beside the notice a move sends", () => {
-    expect(t("sv", "directReach")("who")).toContain("När en lektion flyttas får eleverna i den och deras vårdnadshavare en notis");
-    expect(t("sv", "directReach")("who")).toContain("När du tar bort en hel lektion ur schemat skickas ingen notis.");
-    expect(t("en", "directReach")("who")).toContain("When a lesson is moved, the pupils in it and their guardians get a notice");
-    expect(t("en", "directReach")("who")).toContain("When you remove a whole lesson from the timetable, no notice is sent.");
+    expect(t("sv", "directReach")("who")).toContain("När en lektion flyttas får eleverna i den, deras vårdnadshavare och lektionens lärare en notis");
+    expect(t("sv", "directReach")("who")).toContain("men inte den som gör ändringen.");
+    expect(t("sv", "directReach")("who")).toContain("När du tar bort en hel lektion ur schemat skickas ingen notis, varken till familjerna eller till lärarna.");
+    expect(t("en", "directReach")("who")).toContain("When a lesson is moved, the pupils in it, their guardians and the lesson's teachers get a notice");
+    expect(t("en", "directReach")("who")).toContain("but not the person who makes the change.");
+    expect(t("en", "directReach")("who")).toContain("When you remove a whole lesson from the timetable, no notice is sent, to families or to teachers.");
   });
 });
 

@@ -17,6 +17,7 @@ import type {
   CounterRow,
   CoverSettings,
   DayProposal,
+  WeekProposal,
   DecisionInput,
   Hours,
   PassCandidates,
@@ -368,6 +369,33 @@ export function useApplyProposal() {
       basis: string;
       items: { lessonId: string; absenceId: string; userId: string }[];
     }) => api.post<ApplyDayAnswer>(`/api/v1/cover/days/${date}/apply`, { basis, items }),
+    onSuccess: warn,
+    onSettled: () => invalidate(),
+  });
+}
+
+/** Fördela veckan: `date` is any day of the week. Writes nothing. */
+export function useWeekProposal() {
+  return useMutation({
+    mutationFn: ({ date, excludeUserIds }: { date: string; excludeUserIds?: string[] }) =>
+      api.post<WeekProposal>(`/api/v1/cover/weeks/${date}/proposal`, excludeUserIds?.length ? { excludeUserIds } : {}),
+  });
+}
+
+/** The week's apply answers as the day's does (cover-apply.contract.test.ts). */
+export function useApplyWeek() {
+  const invalidate = useInvalidate();
+  const warn = useCoverAnswerWarnings();
+  return useMutation({
+    mutationFn: ({
+      date,
+      basis,
+      items,
+    }: {
+      date: string;
+      basis: WeekProposal["basis"];
+      items: { lessonId: string; absenceId: string; userId: string }[];
+    }) => api.post<ApplyDayAnswer>(`/api/v1/cover/weeks/${date}/apply`, { basis, items }),
     onSuccess: warn,
     onSettled: () => invalidate(),
   });

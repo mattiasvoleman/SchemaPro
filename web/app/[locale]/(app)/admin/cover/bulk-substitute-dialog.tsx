@@ -5,14 +5,13 @@ import { useTranslations } from "next-intl";
 import { toast } from "sonner";
 import { Loader2, OctagonX, TriangleAlert, UserPlus } from "lucide-react";
 import { engineMessage, type MessageLookup } from "@/lib/engine-message";
-import { useCoverBoard, useSubstituteApply, useSubstitutePreview } from "@/lib/cover-queries";
+import { useSubstituteApply, useSubstitutePreview } from "@/lib/cover-queries";
 import type { BoardItem, SubstitutePreview, SubstitutePreviewInput, SubstituteRow } from "@/lib/cover-types";
-import { coverErrorText, errorCode, errorParams, pairKey, weekOf } from "@/lib/cover-view";
+import { coverErrorText, errorCode, errorParams, pairKey } from "@/lib/cover-view";
 import { cn } from "@/lib/utils";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { LoadError } from "@/components/ui/load-error";
-import { Notice } from "@/components/ui/notice";
 import { Skeleton } from "@/components/ui/skeleton";
 import {
   Dialog,
@@ -22,6 +21,7 @@ import {
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog";
+import { OpenPasses } from "./open-passes";
 
 export interface BulkSubstituteDialogProps {
   /** The ticked pairs of the board, those with a decision included; null when closed. */
@@ -55,28 +55,6 @@ function useCurrentText(nameOf: (userId: string) => string) {
     if (current.asked > 0) lines.push(t("current.asked", { count: current.asked }));
     return lines;
   };
-}
-
-/**
- * The substitute takes lessons, not rastvaktspass: how many of the absent teachers' passes are open this week, with the way to them. Rendered with
- * the dialog's content, so the week is read only while it is open (the board's own read, when a week is shown).
- */
-function OpenPasses({ date, absent, onShowPasses }: { date: string; absent: ReadonlySet<string>; onShowPasses: () => void }) {
-  const t = useTranslations("coverBulkSubstitute");
-  const week = weekOf(date);
-  const board = useCoverBoard(week.from, week.to);
-  const count = (board.data?.supervision ?? []).filter(
-    (pass) => pass.status === "OPEN" && !pass.passed && pass.runs !== false && pass.absenceActive !== false && absent.has(pass.absentTeacherId),
-  ).length;
-  if (count === 0) return null;
-  return (
-    <Notice>
-      <span>{t("passes", { count })}</span>{" "}
-      <button type="button" className="font-medium underline underline-offset-2" onClick={onShowPasses}>
-        {t("showPasses")}
-      </button>
-    </Notice>
-  );
 }
 
 /**

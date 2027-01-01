@@ -53,6 +53,72 @@ function deps(people: PersonDay[], scores: Record<string, Record<string, number>
 const assignment = (proposal: ReturnType<typeof proposeDay>) =>
   Object.fromEntries(proposal.items.map((item) => [item.lessonId, item.userId]));
 
+describe('Fördela veckan: the picks of the days before', () => {
+  const EVE = '2026-10-13';
+  /** A lesson they were given yesterday evening, 20:00–21:00. */
+  const evening: PersonLesson = { ...busy('eve', -4, -3), date: EVE };
+  const carried = (people: PersonDay[], scores: Record<string, Record<string, number>>, given: Record<string, PersonLesson[]>, perPick = 0): ProposalDeps => ({
+    ...deps(people, scores, perPick),
+    already: (userId) => given[userId] ?? [],
+  });
+
+  it('counts them in the rest over the night: whoever was given last evening does not get this morning', () => {
+    // 21:00 to 07:00 is ten hours, and eleven are needed.
+    const rested = person('A', { minDailyRestMinutes: 11 * 60 });
+    const lessons = [lesson('L1', 7, 8, ['A', 'B'])];
+    const scores = { L1: { A: 50, B: 10 } };
+    expect(assignment(proposeDay(lessons, deps([rested, person('B')], scores)))).toEqual({ L1: 'A' });
+    expect(assignment(proposeDay(lessons, carried([rested, person('B')], scores, { A: [evening] })))).toEqual({ L1: 'B' });
+  });
+
+  it('counts them in the teaching days of the week', () => {
+    const oneDay = person('A', { maxTeachingDaysPerWeek: 1, weekTeachingDates: [] });
+    const lessons = [lesson('L1', 9, 10, ['A', 'B'])];
+    const scores = { L1: { A: 50, B: 10 } };
+    expect(assignment(proposeDay(lessons, deps([oneDay, person('B')], scores)))).toEqual({ L1: 'A' });
+    expect(assignment(proposeDay(lessons, carried([oneDay, person('B')], scores, { A: [evening] })))).toEqual({ L1: 'B' });
+  });
+
+  it('hands them to the score, so that who was given something yesterday ranks behind an equal', () => {
+    const lessons = [lesson('L1', 9, 10, ['A', 'B'])];
+    const scores = { L1: { A: 50, B: 50 } };
+    expect(assignment(proposeDay(lessons, deps([person('A'), person('B')], scores, 5)))).toEqual({ L1: 'A' });
+    expect(assignment(proposeDay(lessons, carried([person('A'), person('B')], scores, { A: [evening] }, 5)))).toEqual({ L1: 'B' });
+  });
+
+  it('counts who could take a lesson with them, so the lesson they leave one person for is decided first', () => {
+    // A teaches 14:00–15:00 by what they were given before: L2 has B alone, and L1, which starts earlier, still has two.
+    const afternoon = busy('given', 14, 15);
+    const order: string[] = [];
+    const base = carried([person('A'), person('B'), person('C')], {}, { A: [afternoon] });
+    const proposal = proposeDay([lesson('L1', 9, 10, ['B', 'C']), lesson('L2', 14, 15, ['A', 'B'])], {
+      ...base,
+      score: (entry, userId, picked) => {
+        order.push(entry.lessonId);
+        return base.score(entry, userId, picked);
+      },
+    });
+    expect(order[0]).toBe('L2');
+    // Of the two for L1, C: B has one pick now.
+    expect(assignment(proposal)).toEqual({ L1: 'C', L2: 'B' });
+  });
+
+  it('is not moved by the swap, which still sees it', () => {
+    // C and E get the lessons only they can take, so L2 finds nobody. The swap would move A from L1 to B and give A L2, but A was given 14:00–15:00 before.
+    const given = busy('given', 14, 15);
+    const lessons = [
+      lesson('L1', 9, 10, ['A', 'B']),
+      lesson('L2', 14.5, 15.5, ['A', 'C', 'E']),
+      lesson('L3', 14.5, 15.5, ['C']),
+      lesson('L4', 14.5, 15.5, ['E']),
+    ];
+    const people = ['A', 'B', 'C', 'E'].map((id) => person(id));
+    const proposal = proposeDay(lessons, carried(people, { L1: { A: 90, B: 10 } }, { A: [given] }));
+    expect(assignment(proposal)).toEqual({ L1: 'A', L3: 'C', L4: 'E' });
+    expect(proposal.unassigned.map((item) => item.lessonId)).toEqual(['L2']);
+  });
+});
+
 describe('Fördela dagen (greedy proposal)', () => {
   it('most constrained first: the lesson only A can take gets A, though A scores higher elsewhere', () => {
     const people = [person('A'), person('B')];

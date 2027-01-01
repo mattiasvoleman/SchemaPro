@@ -1166,8 +1166,13 @@ export class UsersService {
    * Answers ids only, so it reads nobody in the läslogg's sense: update()
    * records its echo of the whole row (PEOPLE), and the register the page
    * reads again afterwards records its own read.
+   *
+   * A class change or an end takes pupils' planned ones with it (the
+   * database's own trigger, 20270508090000). A dry run says for how many:
+   * it writes and rolls back, so the count follows that rule and no copy
+   * of it.
    */
-  async bulkUpdateStudents(dto: BulkUpdateStudentsDto, user: AuthenticatedUser): Promise<BulkResult> {
+  async bulkUpdateStudents(dto: BulkUpdateStudentsDto, user: AuthenticatedUser): Promise<BulkResult<{ plannedChanges: number }>> {
     assertSomeChange(dto.changes);
     const schoolId = requireSchoolId(user);
     const ids = uniqueIds(dto.ids);
@@ -1258,10 +1263,15 @@ export class UsersService {
             refused.push(...closed);
             held = new Set([...held, ...closed.map((refusal) => refusal.id)]);
           }
+          const writing = moving.map((row) => row.id).filter((id) => !held.has(id));
+          const planned =
+            dryRun && writing.length > 0
+              ? await tx.pupilChange.findMany({ where: { studentId: { in: writing }, doneAt: null }, select: { id: true, studentId: true } })
+              : [];
           refused.push(
             ...(await writeAll(
               tx,
-              moving.map((row) => row.id).filter((id) => !held.has(id)),
+              writing,
               (rows) => tx.user.updateMany({ where: { id: { in: rows } }, data }),
               (id) => tx.user.update({ where: { id }, data }),
             )),
@@ -1269,8 +1279,18 @@ export class UsersService {
           if (this.notifications && moving.length > 0 && !dryRun && refused.length === 0) {
             await tellNewMentors(this.notifications, tx, schoolId);
           }
+          let lose = 0;
+          if (planned.length > 0) {
+            const left = await tx.pupilChange.findMany({ where: { id: { in: planned.map((plan) => plan.id) } }, select: { id: true } });
+            const kept = new Set(left.map((plan) => plan.id));
+            lose = new Set(planned.filter((plan) => !kept.has(plan.id)).map((plan) => plan.studentId)).size;
+          }
           const refusedIds = new Set(refused.map((refusal) => refusal.id));
-          return { done: judged.map((row) => row.id).filter((id) => !refusedIds.has(id)), refused };
+          return {
+            done: judged.map((row) => row.id).filter((id) => !refusedIds.has(id)),
+            refused,
+            ...(lose > 0 ? { consequences: { plannedChanges: lose } } : {}),
+          };
         },
       );
     } catch (error) {
@@ -2045,8 +2065,10 @@ export const STUDENT_HOME_GROUP_NOT_A_CLASS = 'STUDENT_HOME_GROUP_NOT_A_CLASS';
  *
  * `current` is the person's row before the write, or null for a person who is
  * made by it. Their class's läsår is read only when the answer turns on it.
+ *
+ * Exported: a planned class change (src/pupil-changes) asks the same.
  */
-async function assertPlaceable(
+export async function assertPlaceable(
   tx: PrismaClient,
   schoolId: string,
   groupId: string,

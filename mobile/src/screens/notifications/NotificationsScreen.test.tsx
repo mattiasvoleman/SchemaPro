@@ -29,7 +29,7 @@ jest.mock('expo-router', () => ({
   },
 }));
 jest.mock('../../context/AuthContext', () => ({
-  useAuth: () => ({ authState: { isAuthenticated: true, teacherId: 'u1', role: mockRole }, isLoading: false }),
+  useAuth: () => ({ authState: { isAuthenticated: true, teacherId: 'u1', role: mockRole, teaches: false }, isLoading: false }),
 }));
 jest.mock('../../context/LocaleContext', () => {
   // One object, built in the factory: a new t per render would reload the screen without end.
@@ -273,5 +273,28 @@ describe('NotificationsScreen', () => {
     read([ASKED]);
     tree = await render();
     expect(pressableAt(tree, 'Skolan ber dig bekräfta: Utflykten är på torsdag')).toBeNull();
+  });
+
+  it('opens a teacher’s own schedule from the row that says it has changed, and no family’s row goes anywhere', async () => {
+    const changed: NotificationRow = {
+      id: 'n-changed',
+      type: 'SCHEDULE_CHANGED',
+      meta: { subjectName: 'Svenska', dayOfWeek: 2, startTime: '08:10', endTime: '09:00', date: '2027-03-09' },
+      readAt: null,
+      createdAt: '2026-10-13T05:00:00.000Z',
+    };
+    mockRole = 'TEACHER';
+    read([changed]);
+    const teacher = await render();
+    const button = teacher.root.findAll((n) => n.props.accessibilityHint === t('schedule.openHint'))[0]!;
+    await act(async () => {
+      button.props.onPress();
+    });
+    expect(mockPush).toHaveBeenCalledWith('/(app)/schedule?notice=n-changed');
+    act(() => teacher.unmount());
+
+    mockRole = 'GUARDIAN';
+    tree = await render();
+    expect(tree.root.findAll((n) => n.props.accessibilityHint === t('schedule.openHint'))).toHaveLength(0);
   });
 });

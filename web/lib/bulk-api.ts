@@ -56,6 +56,7 @@ export interface GroupRemovalConsequences {
   mentorDuties: number;
   classTeacher: number;
   comingTasks: number;
+  plannedArrivals: number;
   consentLists: number;
   fromSource: number;
 }

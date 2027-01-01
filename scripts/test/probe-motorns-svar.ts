@@ -1059,7 +1059,9 @@ export async function motornsSvarChecks(owner: Client, api: PrismaService, check
       (await one<{ n: number }>(`SELECT count(*)::int AS n FROM "CalendarLessons" WHERE "masterLessonId" = $1 AND "roomId" = $2`, [moved.id, moved.to])).n,
       (await one<{ n: number }>(`SELECT count(*)::int AS n FROM "ScheduleVersions" WHERE "schoolId" = $1`, [w.school])).n,
     ];
-    const told = async () => (await all<{ userId: string }>(`SELECT "userId" FROM "Notifications" WHERE "schoolId" = $1 AND type = 'SCHEDULE_CHANGED'`, [w.school])).map((row) => row.userId).sort();
+    // The families: the lessons' teachers are told too (teacher-notices.ts) and are not counted here.
+    const told = async () =>
+      (await all<{ userId: string }>(`SELECT n."userId" FROM "Notifications" n JOIN "Users" u ON u.id = n."userId" WHERE n."schoolId" = $1 AND n.type = 'SCHEDULE_CHANGED' AND u.role <> 'TEACHER'`, [w.school])).map((row) => row.userId).sort();
     const inTheLesson = (
       await all<{ id: string }>(`SELECT u.id FROM "Users" u JOIN "MasterLessons" m ON m."studentGroupId" = u."studentGroupId" WHERE m.id = $1 AND u.role = 'STUDENT'`, [moved.id])
     ).map((row) => row.id);

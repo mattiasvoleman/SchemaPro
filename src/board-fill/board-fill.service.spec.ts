@@ -981,7 +981,7 @@ describe('BoardFillService', () => {
         const list = [...lists][0];
         expect(Array.isArray(list)).toBe(true);
         expect(masters.tellOnce).toHaveBeenCalledTimes(1);
-        expect(masters.tellOnce).toHaveBeenCalledWith(tx, asAdmin.schoolId, list);
+        expect(masters.tellOnce).toHaveBeenCalledWith(tx, asAdmin.schoolId, list, asAdmin.userId);
         expect(masters.tellOnce.mock.invocationCallOrder[0]!).toBeGreaterThan(Math.max(...tray.writeBrick.mock.invocationCallOrder));
         expect(result.told).toBe(7);
       });

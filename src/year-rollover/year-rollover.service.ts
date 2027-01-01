@@ -50,7 +50,13 @@ const ROLLOVER_TIMEOUT_MS = 60_000;
 export const ACTIVATION_TIME_ZONE = 'Europe/Stockholm';
 
 export type RolloverPreview = Omit<RolloverPlan, 'writes'>;
-export type ActivationPreview = Omit<ActivationPlan, 'writes'>;
+export type ActivationPreview = Omit<ActivationPlan, 'writes'> & {
+  /**
+   * Planned changes that wait (20270508090000). The class changes are not made once this year is active, and wait for a
+   * person; the ends stay and are made on their day. Not part of the plan, nor of its hash.
+   */
+  plannedChanges: { classChanges: number; ends: number };
+};
 
 export interface RolloverResult {
   academicYear: {
@@ -280,13 +286,16 @@ export class YearRolloverService {
     user: AuthenticatedUser,
     options: { today?: string } = {},
   ): Promise<ActivationPreview> {
-    requireSchoolId(user);
+    const schoolId = requireSchoolId(user);
     const today = options.today ?? todayInStockholm();
     try {
       return await this.prisma.withRls(user, async (tx) => {
         const source = await readActivationSource(tx, yearId);
         if (!source) throw yearNotFound();
-        const { writes: _writes, ...preview } = planActivation(source, today);
+        const { writes: _writes, ...plan } = planActivation(source, today);
+        const waiting = await tx.pupilChange.findMany({ where: { schoolId, doneAt: null }, select: { kind: true } });
+        const ends = waiting.filter((change) => change.kind === 'END').length;
+        const preview = { ...plan, plannedChanges: { classChanges: waiting.length - ends, ends } };
         // Who moves to which class, who graduates and who is left unplaced:
         // next year's class lists, pupil by pupil (ROSTER).
         await recordRead(

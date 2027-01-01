@@ -13,7 +13,7 @@ import { TAB_SCREEN_EDGES } from '../tabScreenEdges';
 import { makeStyles, useAppTheme } from '../../theme/ThemeContext';
 import { fetchNotifications, markAllRead as markOwnRead } from '../../services/notifications';
 import { notificationText } from '../../services/notificationText';
-import { ackTarget, comingTarget, leaveConsentTarget, openLessonsTarget } from '../../services/auth/appGate';
+import { ackTarget, comingTarget, leaveConsentTarget, openLessonsTarget, scheduleTarget } from '../../services/auth/appGate';
 import { useAuth } from '../../context/AuthContext';
 import { useI18n } from '../../context/LocaleContext';
 import { formatDateTime } from '../../i18n/format';
@@ -32,7 +32,8 @@ import type { NotificationRow } from '../../types';
  * guardian's row about consent to a leave request (LEAVE_CONSENT_REQUESTED, its
  * reminder LEAVE_CONSENT_REMINDER, and LEAVE_CONSENT_REFUSED, Ledighetspolicy):
  * it opens the Ledighet tab, where the request is answered or its end is read.
- * No other row goes anywhere.
+ * A row that says the schedule has changed (SCHEDULE_CHANGED) opens the schedule
+ * of one who teaches, on the week it names. No other row goes anywhere.
  *
  * READ AGAIN WHEN THE TAB IS SEEN. A tab stays mounted once opened, and the
  * inbox changes without it: confirming a message in Meddelanden reads that
@@ -112,8 +113,9 @@ export function NotificationsScreen(): React.JSX.Element {
         renderItem={({ item }) => {
           const ack = ackTarget(role, item.type);
           const coming = comingTarget(role, item.type);
+          const schedule = scheduleTarget(role, item.type, authState.teaches, item.id);
           const openList = openLessonsTarget(role, item.type, authState.teaches);
-          const target = ack ?? leaveConsentTarget(role, item.type) ?? coming ?? openList;
+          const target = ack ?? leaveConsentTarget(role, item.type) ?? coming ?? schedule ?? openList;
           const cardStyle = [styles.card, item.readAt === null && styles.cardUnread];
           const words = (
             <>
@@ -127,7 +129,17 @@ export function NotificationsScreen(): React.JSX.Element {
             <TouchableOpacity
               style={cardStyle}
               accessibilityRole="button"
-              accessibilityHint={t(ack !== null ? 'acks.openHint' : coming !== null ? 'coming.openHint' : openList !== null ? 'openLessons.openHint' : 'leave.openHint')}
+              accessibilityHint={t(
+                ack !== null
+                  ? 'acks.openHint'
+                  : coming !== null
+                    ? 'coming.openHint'
+                    : schedule !== null
+                      ? 'schedule.openHint'
+                      : openList !== null
+                        ? 'openLessons.openHint'
+                        : 'leave.openHint',
+              )}
               onPress={() => router.push(target)}
             >
               {words}

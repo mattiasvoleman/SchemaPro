@@ -81,7 +81,7 @@ function view(school: School, gaps: Record<string, IntakeGap>): IntakeView {
       area: "PEOPLE",
       waitsForYear: false,
       found: { teachers: school.teachers, students: school.students },
-      gaps: [presence("NO_TEACHERS", "HARD", school.teachers === 0), presence("NO_STUDENTS", "SOFT", school.students === 0), g("STUDENTS_WITHOUT_CLASS", "INFO"), g("PUPILS_WITHOUT_PLACE", "INFO")],
+      gaps: [presence("NO_TEACHERS", "HARD", school.teachers === 0), presence("NO_STUDENTS", "SOFT", school.students === 0), g("STUDENTS_WITHOUT_CLASS", "INFO"), g("PUPILS_WITHOUT_PLACE", "INFO"), g("PLANNED_CHANGES_REFUSED", "INFO")],
     },
     { area: "TIMPLAN", found: { gradesWithTimplan: school.gradesWithTimplan }, waitsForYear: waits, gaps: [g("TIMPLAN_MISSING", "INFO"), g("TIMPLAN_NOT_DECIDED", "INFO")] },
     {
@@ -449,6 +449,13 @@ const DEMO_SCHOOL: IntakeView = {
         },
         {
           code: "PUPILS_WITHOUT_PLACE",
+          level: "INFO",
+          count: 0,
+          items: [],
+          more: 0
+        },
+        {
+          code: "PLANNED_CHANGES_REFUSED",
           level: "INFO",
           count: 0,
           items: [],

@@ -24,6 +24,7 @@ import {
 import * as movedClashes from './moved-clashes';
 import * as parkedClashes from './parked-clashes';
 import { DEFAULT_GATE_POLICY } from './publication-gates';
+import * as teacherNotices from '../calendar/teacher-notices';
 
 const YEAR_ID = '44444444-4444-4444-8444-444444444444';
 const SCHOOL_ID = '33333333-3333-4333-8333-333333333333';
@@ -147,6 +148,102 @@ describe('PublicationsService (DIRECT)', () => {
       [['ada', 'ada-guardian'], 'Matematik'],
       [['eli'], 'Bild'],
     ]);
+  });
+
+  it('tells the teachers of a changed lesson, those it had and those it has, from the publication’s first day, and says who publishes', async () => {
+    const teachers = jest.spyOn(teacherNotices, 'tellTeachers').mockResolvedValue(undefined);
+    const tell = (service as unknown as { tellClasses: (...args: unknown[]) => Promise<void> }).tellClasses.bind(service);
+    const now = lesson({ id: 'm1', teacherId: 'new', coTeacherId: 'second' });
+
+    await tell(tx, SCHOOL_ID, [now], ['m1'], undefined, [lesson({ id: 'm1', teacherId: 'old' })], { from: '2026-10-19', to: '2026-12-18' }, 'me');
+
+    expect(teachers).toHaveBeenCalledWith(tx, notifications, {
+      schoolId: SCHOOL_ID,
+      actorId: 'me',
+      from: '2026-10-19',
+      changes: [{ lessonId: 'm1', teacherIds: ['old', null, 'new', 'second'], subjectId: 'sub', dayOfWeek: 1, startTime: '08:00', endTime: '09:00' }],
+    });
+    teachers.mockRestore();
+  });
+
+  it('tells the teachers of every period the lesson was published in, of one that stays and of one that went', async () => {
+    const teachers = jest.spyOn(teacherNotices, 'tellTeachers').mockResolvedValue(undefined);
+    const tell = (service as unknown as { tellClasses: (...args: unknown[]) => Promise<void> }).tellClasses.bind(service);
+    const now = lesson({ id: 'm1', teacherId: 'b' });
+    const went = lesson({ id: 'm2', teacherId: 'b', dayOfWeek: 2 });
+    const asLaid = (master: ReturnType<typeof lesson>) => ({ ...master, extraGroupIds: [], studentIds: [] });
+    // Both were A's in the first period and are B's in the last, which is the one publishedBefore holds.
+    const taughtBefore = new Map([['m1', new Set(['a', 'b'])], ['m2', new Set(['a', 'b'])]]);
+
+    await tell(tx, SCHOOL_ID, [now], ['m1'], undefined, [asLaid(now), asLaid(went)], { from: '2026-10-19', to: '2026-12-18' }, 'me', { taughtBefore, newToWeeks: new Set() });
+
+    const changes = teachers.mock.calls[0]![2].changes;
+    expect(changes.map((change) => [change.lessonId, [...new Set(change.teacherIds.filter((id) => id !== null))].sort()])).toEqual([
+      ['m1', ['a', 'b']],
+      ['m2', ['a', 'b']],
+    ]);
+    teachers.mockRestore();
+  });
+
+  it('tells the teachers, and no family, of a lesson a published year has not had before', async () => {
+    const teachers = jest.spyOn(teacherNotices, 'tellTeachers').mockResolvedValue(undefined);
+    const tell = (service as unknown as { tellClasses: (...args: unknown[]) => Promise<void> }).tellClasses.bind(service);
+    const kept = lesson({ id: 'm1' });
+    const added = lesson({ id: 'new', teacherId: 'd', coTeacherId: 'e', dayOfWeek: 2 });
+    // Laid before outside the periods this publication covers: no news.
+    const old = lesson({ id: 'old', teacherId: 'f', dayOfWeek: 3 });
+    const published = [{ ...kept, extraGroupIds: [], studentIds: [] }];
+
+    await tell(tx, SCHOOL_ID, [kept, added, old], [], undefined, published, { from: '2026-10-19', to: '2026-12-18' }, 'me', { taughtBefore: new Map(), newToWeeks: new Set(['new']) });
+
+    expect(teachers.mock.calls[0]![2].changes.map((change) => [change.lessonId, change.teacherIds])).toEqual([['new', ['d', 'e']]]);
+    expect(notifications.notifyUsers).not.toHaveBeenCalled();
+    teachers.mockRestore();
+  });
+
+  it('tells the families and the teachers of a lesson deleted from the tray, whose rows the publication took', async () => {
+    const teachers = jest.spyOn(teacherNotices, 'tellTeachers').mockResolvedValue(undefined);
+    notifications.recipientsPerLesson.mockResolvedValueOnce([['ada', 'ada-guardian']]);
+    tx.subject.findMany.mockResolvedValue([{ id: 'art', name: 'Bild' }]);
+    const tell = (service as unknown as { tellClasses: (...args: unknown[]) => Promise<void> }).tellClasses.bind(service);
+    const kept = lesson({ id: 'm1' });
+    const taken = lesson({ id: 'tray', subjectId: 'art', teacherId: null, dayOfWeek: 1, startTime: time(13), endTime: time(13, 45), extraGroupIds: ['Ma7'], studentIds: ['eli'] });
+    // Published on the tray and gone from the draft: neither of the two lists of rearranged-lessons.ts.
+    const published = [{ ...kept, extraGroupIds: [], studentIds: [] }, { ...taken, teacherId: 'p', isParked: true }];
+
+    await tell(tx, SCHOOL_ID, [kept], [], undefined, published, { from: '2026-10-19', to: '2026-12-18' }, 'me', {
+      taughtBefore: new Map(),
+      newToWeeks: new Set(),
+      takenFromTray: [{ lesson: taken, teacherIds: ['t1', 't2'] }],
+    });
+
+    expect(notifications.recipientsPerLesson.mock.calls[0]![1]).toEqual([{ subjectId: 'art', groupIds: ['grp', 'Ma7'], participantIds: ['eli'] }]);
+    expect(notifications.notifyUsers.mock.calls.map(([, options]) => [options.userIds, options.meta])).toEqual([
+      [['ada', 'ada-guardian'], { subjectName: 'Bild', dayOfWeek: 1, startTime: '13:00', endTime: '13:45' }],
+    ]);
+    expect(teachers.mock.calls[0]![2].changes).toEqual([
+      { lessonId: 'tray', teacherIds: ['t1', 't2', null, null], subjectId: 'art', dayOfWeek: 1, startTime: '13:00', endTime: '13:45' },
+    ]);
+    teachers.mockRestore();
+  });
+
+  it('tells whoever was taken off a pass that a lesson made again took over, and nobody else of it for that', async () => {
+    const teachers = jest.spyOn(teacherNotices, 'tellTeachers').mockResolvedValue(undefined);
+    const tell = (service as unknown as { tellClasses: (...args: unknown[]) => Promise<void> }).tellClasses.bind(service);
+    const again = lesson({ id: 'new', teacherId: 'b' });
+
+    await tell(tx, SCHOOL_ID, [again], [], undefined, [{ ...again, extraGroupIds: [], studentIds: [] }], { from: '2026-10-19', to: '2026-12-18' }, 'me', {
+      taughtBefore: new Map(),
+      newToWeeks: new Set(),
+      takenFromTray: [],
+      exchanged: [{ lessonId: 'new', teacherIds: ['a'] }],
+    });
+
+    expect(teachers.mock.calls[0]![2].changes).toEqual([
+      { lessonId: 'new', teacherIds: ['a', null, null], subjectId: 'sub', dayOfWeek: 1, startTime: '08:00', endTime: '09:00' },
+    ]);
+    expect(notifications.notifyUsers).not.toHaveBeenCalled();
+    teachers.mockRestore();
   });
 
   it('tells a lesson whose audience changed to those it had and those it has, and reads every changed lesson’s recipients at once, each lesson’s own', async () => {

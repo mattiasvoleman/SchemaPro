@@ -47,6 +47,7 @@ import { SwapsModule } from '../../src/swaps/swaps.module';
 import { FirstScheduleModule } from '../../src/first-schedule/first-schedule.module';
 import { TeacherHandoverModule } from '../../src/teacher-handover/teacher-handover.module';
 import { UsersModule } from '../../src/users/users.module';
+import { PupilChangesModule } from '../../src/pupil-changes/pupil-changes.module';
 import { ImportModule } from '../../src/import/import.module';
 import { ImportTemplatesModule } from '../../src/import-templates/import-templates.module';
 import { ScheduleExchangeModule } from '../../src/schedule-exchange/exchange.module';
@@ -199,6 +200,7 @@ export const FEATURE_MODULES = [
   BoardTrayModule,
   BoardFillModule,
   UsersModule,
+  PupilChangesModule,
   CalendarModule,
   SwapsModule,
   FirstScheduleModule,

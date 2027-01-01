@@ -160,7 +160,7 @@ describe("Registerutdrag", () => {
     });
   });
 
-  const answer = (patch: object = {}) => ({ filename: "registerutdrag.zip", contentType: "application/zip", contentBase64: "UEs=", subjectIsMarked: false, relatedIncluded: 1, relatedHeldOut: 0, ...patch });
+  const answer = (patch: object = {}) => ({ filename: "registerutdrag.zip", contentType: "application/zip", contentBase64: "UEs=", subjectIsMarked: false, relatedIncluded: 1, relatedHeldOut: 0, plannedLastDay: false, ...patch });
 
   async function ask(user: ReturnType<typeof userEvent.setup>) {
     renderCard();
@@ -185,6 +185,21 @@ describe("Registerutdrag", () => {
     await ask(user);
     expect(await screen.findByText(/Personen har skyddad identitet\. Utdraget innehåller bara personens egna uppgifter/)).toBeInTheDocument();
     expect(screen.getByText("1 närstående med skyddad identitet är utelämnad.")).toBeInTheDocument();
+  });
+
+  it("says that the extract holds a planned last day before it is handed over", async () => {
+    const user = userEvent.setup();
+    post.mockResolvedValue(answer({ plannedLastDay: true }));
+    await ask(user);
+    expect(await screen.findByText(/Utdraget innehåller en planerad sista skoldag som familjen inte ser i Rastra/)).toBeInTheDocument();
+  });
+
+  it("says nothing of a last day where none is planned", async () => {
+    const user = userEvent.setup();
+    post.mockResolvedValue(answer());
+    await ask(user);
+    await screen.findByText("Utdraget är hämtat, med 1 närstående.");
+    expect(screen.queryByText(/sista skoldag/)).toBeNull();
   });
 
   it("says so when the extract could not be built", async () => {

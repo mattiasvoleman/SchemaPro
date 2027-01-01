@@ -587,7 +587,7 @@ describe('ClassTeacherEngine.publishOne', () => {
     claims(tx, draft);
     tx['calendarLesson']!['findUnique']!.mockResolvedValue(null);
     await engine.publishOne(actor, draft);
-    expect(dated.changeRoomIn).toHaveBeenCalledWith(tx, 'lesson-1', { roomId: 'room-2' }, { broadcastLesson: false });
+    expect(dated.changeRoomIn).toHaveBeenCalledWith(tx, 'lesson-1', { roomId: 'room-2' }, { broadcastLesson: false, actorId: actor.userId });
   });
 
   it('says the cover board changed after the commit, not in the transaction: what a service leaves for after its commit is said when the transaction is over', async () => {
@@ -910,6 +910,16 @@ describe('ClassTeacherEngine.publishOne', () => {
         expect.objectContaining({ children, meta: expect.objectContaining({ fromStartsAt: '2027-03-22T08:30:00.000Z', startsAt: '2027-03-23T09:00:00.000Z' }) }),
       );
       expect(realtime.notifyCoverBoardChanged).toHaveBeenCalledWith('school-1', '2027-03-22', '2027-03-23');
+    });
+
+    it('does not tell the one who publishes the move when they are the lesson’s teacher', async () => {
+      const { engine, tx, notifications } = setup();
+      claims(tx, moved);
+      tx['calendarLesson']!['findUnique']!.mockImplementation(async (args: { select: Record<string, unknown> }) =>
+        args.select['status'] ? lessonRow : { ...lessonRow, roomId: 'room-1', endsAt: new Date('2027-03-22T09:30:00.000Z') },
+      );
+      await engine.publishOne({ ...actor, userId: 'teacher-1' }, moved);
+      expect(notifications.notifyUsers).toHaveBeenCalledWith(tx, expect.objectContaining({ userIds: ['pupil-1', 'guardian-1'], type: 'SCHEDULE_CHANGED' }));
     });
 
     it('does not tell a pupil moved off the lesson for the day that it has moved, as the day operations do not', async () => {
