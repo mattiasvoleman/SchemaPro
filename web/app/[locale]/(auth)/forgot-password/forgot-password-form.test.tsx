@@ -142,7 +142,13 @@ describe("ForgotPasswordForm", () => {
     await act(async () => answer({ error: null }));
 
     expect(await screen.findByText(labels.resetSent)).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "Skicka länk" })).toBeEnabled();
+    const button = screen.getByRole("button", { name: "Skicka länk" });
+    expect(button).toBeEnabled();
+    const held = (screen.getByLabelText("E-post") as HTMLInputElement).value;
+    await user.click(button);
+    expect(authMocks.resetPasswordForEmail).toHaveBeenCalledTimes(2);
+    expect(authMocks.resetPasswordForEmail).toHaveBeenLastCalledWith(held, expect.anything());
+    expect(held.endsWith("x")).toBe(true);
   });
 
   it("does not ask for the same address again for a minute", async () => {

@@ -114,12 +114,12 @@ All in the Supabase dashboard:
 
    and the same with `type=recovery` in *Reset password*. `{{ .RedirectTo }}`
    is the address the invitation or the reset asked for: `/update-password` on
-   your web origin, with the language for a reset asked for on the web. It has
-   to be under the Redirect URLs of step 2, and the first administrator's
-   invitation needs `--web-url` (§7). Supabase's documentation does not say what
-   the variable holds when a call names no address, or one that is not allowed,
-   so do not invite from Supabase's dashboard with this template, and try both
-   mails after a change (§9).
+   your web origin, with the language for a reset asked for on the web or in the
+   apps. It has to be under the Redirect URLs of step 2, and the first
+   administrator's invitation needs `--web-url` (§7). Supabase's documentation
+   does not say what the variable holds when a call names no address, or one
+   that is not allowed, so do not invite from Supabase's dashboard with this
+   template, and try both mails after a change (§9).
 
    For real deliverability, configure custom SMTP (Authentication → SMTP):
    Supabase's built-in sender is rate-limited to a handful of emails per hour,
@@ -879,6 +879,7 @@ to the same API and the same Supabase project.
 | --- | --- | --- |
 | `EXPO_PUBLIC_API_BASE_URL` | the API origin, `https://`; plain `http://` only to localhost, in a development build | nothing loads; a preview or production build on EAS stops before it builds |
 | `EXPO_PUBLIC_SUPABASE_URL`, `EXPO_PUBLIC_SUPABASE_PUBLISHABLE_KEY` | from step 1 | no sign-in; a preview or production build on EAS stops before it builds |
+| `EXPO_PUBLIC_WEB_URL` | your web origin, the Site URL of §1, `https://`; plain `http://` only to localhost, in a development build | no *Glömt lösenordet?* in the apps; a preview or production build on EAS stops before it builds, also for an `http://` address |
 | `EXPO_PUBLIC_WS_BASE_URL` | the API origin, `wss://` | no live schedule updates; the schedule still loads |
 | `EXPO_PUBLIC_SCHOOL_ACCOUNTS` | `on` | no *Logga in med skolkonto* in Rastra (§11.1). Rastra vårdnadshavare never offers it, whatever the value |
 
@@ -4403,10 +4404,11 @@ password manager, never in this repository: the repository is public.
 
    On EAS, a preview or production build stops while it reads the app
    config, before anything is compiled, unless its environment has
-   `EXPO_PUBLIC_API_BASE_URL`, `EXPO_PUBLIC_SUPABASE_URL` and
-   `EXPO_PUBLIC_SUPABASE_PUBLISHABLE_KEY`, and for Android also
-   `GOOGLE_SERVICES_JSON` (§15.3): without them it would install and then
-   fail at the sign-in screen, or never receive a push. The error names what
+   `EXPO_PUBLIC_API_BASE_URL`, `EXPO_PUBLIC_SUPABASE_URL`,
+   `EXPO_PUBLIC_SUPABASE_PUBLISHABLE_KEY` and `EXPO_PUBLIC_WEB_URL`, and for
+   Android also `GOOGLE_SERVICES_JSON` (§15.3): without them it would install
+   and then fail at the sign-in screen, leave somebody who has forgotten a
+   password without a way in, or never receive a push. The error names what
    is missing. A development build is not checked. Its JavaScript comes from
    the developer's own `npm start`, which reads `mobile/.env.local`;
    `eas env:pull --environment development` writes one from the development
