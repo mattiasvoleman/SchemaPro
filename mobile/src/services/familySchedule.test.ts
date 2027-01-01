@@ -113,6 +113,13 @@ describe('lessonMarks', () => {
     expect(lessonMarks(marked, t, 'sv')).toEqual(['Självstudier', 'Flyttad från tis 13:00', 'Bytt lektion']);
   });
 
+  it('says a new room after the move and before the switched lesson', () => {
+    const marked = lesson('a', '2026-10-20', '08:00', { movedHere: true, newRoom: true, movedFrom: { date: '2026-10-20', start: '13:00' } });
+    expect(lessonMarks(marked, t, 'sv')).toEqual(['Flyttad från tis 13:00', 'Ny sal', 'Bytt lektion']);
+    expect(lessonMarks(lesson('b', '2026-10-20', '08:00', { newRoom: true }), translatorFor('en'), 'en')).toEqual(['New room']);
+    expect(lessonMarks(lesson('c', '2026-10-20', '08:00', { newRoom: false }), t, 'sv')).toEqual([]);
+  });
+
   it('says the date as well when the lesson was moved from another week', () => {
     const marked = lesson('a', '2026-10-20', '08:00', { movedFrom: { date: '2026-10-16', start: '10:15' } });
     expect(lessonMarks(marked, t, 'sv')).toEqual(['Flyttad från fre 16 okt 10:15']);

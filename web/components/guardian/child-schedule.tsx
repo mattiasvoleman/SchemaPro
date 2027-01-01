@@ -70,7 +70,7 @@ function DayList({ day, label, empty }: { day: FamilyDay; label: string; empty: 
 /** The marks' words (schedule.mark), which the pupil's own week says too. */
 function useMarkWords() {
   const tMark = useTranslations("schedule.mark");
-  return { moved: tMark("moved"), movedFrom: (when: string) => tMark("movedFrom", { when }), study: tMark("study"), otherGroup: tMark("otherGroup") };
+  return { moved: tMark("moved"), movedFrom: (when: string) => tMark("movedFrom", { when }), study: tMark("study"), otherGroup: tMark("otherGroup"), newRoom: tMark("newRoom") };
 }
 
 function EntryRow({ entry, lunch }: { entry: FamilyEntry; lunch: string }) {

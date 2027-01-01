@@ -4981,6 +4981,7 @@
       "movedFrom": "Moved from {when}",
       "study": "Supervised study",
       "otherGroup": "Switched lesson",
+      "newRoom": "New room",
       "changedThisWeek": "Changed lessons this week"
     },
     "subtitleTeacher": "Your lessons and break duties week by week, including the ones you cover",

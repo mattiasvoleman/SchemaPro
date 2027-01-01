@@ -20,6 +20,7 @@ import type { GateEntry } from './publication-gates';
 import { effectiveSegments, type ValiditySegment } from './publication-validity';
 import { decidePendingRows, matchPendingRows, movedAsks, type PendingMatch, type PendingRow, type StandingRow } from './pending-rows';
 import { PART_DAY, partDayOf, schoolDayFor } from '../calendar/moved-from';
+import { roomChangedWhen } from '../calendar/room-change';
 import { timeOfDayInZone, todayInZone } from '../common/utils/time';
 import { readDraftMasters, slotChanged, snapshotRanges, type PublishedMaster } from './published-grundschema';
 import { bandedHalves, daysOfHalf, lessonsWithRowsOutsideTheirWeeks, mergedBackHalves, moveBandRows, takeBackHalfRows } from './split-band';
@@ -1111,6 +1112,7 @@ export async function adoptedRowsFollowTheirLesson(
       tx.$executeRaw(Prisma.sql`
         UPDATE "CalendarLessons" c
            SET "roomId" = CASE WHEN c."roomId" IS NOT DISTINCT FROM NULLIF(v."was", '')::uuid THEN NULLIF(v."now", '')::uuid ELSE c."roomId" END,
+               ${roomChangedWhen(Prisma.sql`CASE WHEN c."roomId" IS NOT DISTINCT FROM NULLIF(v."was", '')::uuid THEN NULLIF(v."now", '')::uuid ELSE c."roomId" END`, Prisma.sql`NULLIF(v."now", '')::uuid`)},
                "movedFromRoomId" = CASE WHEN c."movedFromDate" IS NOT NULL AND c."movedFromRoomId" IS NOT DISTINCT FROM NULLIF(v."was", '')::uuid THEN NULLIF(v."now", '')::uuid ELSE c."movedFromRoomId" END,
                "updatedAt" = ${stamp}::timestamptz
           FROM unnest(${chunk.map((item) => item.id)}::uuid[], ${chunk.map((item) => item.was.roomId ?? '')}::text[], ${chunk.map((item) => item.now.roomId ?? '')}::text[]) AS v("id", "was", "now")

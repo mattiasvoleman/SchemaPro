@@ -8,6 +8,7 @@ import { requireSchoolId } from '../common/utils/request-context';
 import { asDay, dayDate, isoWeekOf, localDateOf, schoolTimezone, shiftDay } from '../cover/cover-context';
 import { PrismaService } from '../database/prisma.service';
 import { SUPERVISED_STUDY_NOTE } from '../cover/cover-decisions';
+import { hasNewRoom } from '../calendar/room-change';
 import type { FamilyScheduleQueryDto } from './dto/family-schedule.dto';
 import { STUDENT_NOT_FOUND } from '../common/problems';
 import { FAMILY_WEEK_INVALID } from '../common/kept-sentences';
@@ -42,8 +43,9 @@ import { FAMILY_WEEK_INVALID } from '../common/kept-sentences';
  *   * the whitelist. No note (it carries "Inställd: <aktivitet>" and
  *     "Självstudier under tillsyn"), no cancel cause, no teacher id, no other
  *     pupil, no roster. What a lesson is marked with is a fact and not the
- *     text it was read from: that it is held as supervised study, and the day
- *     and start it had before it was moved. The lesson's topic and homework (Lektionslogg) are
+ *     text it was read from: that it is held as supervised study, that it has
+ *     another room for the day, and the day and start it had before it was
+ *     moved. The lesson's topic and homework (Lektionslogg) are
  *     the teacher's, written for the class; the note to the substitute is
  *     never read here. Teachers are named only by app.family_lesson_staff,
  *     the SECURITY DEFINER function that applies the school's
@@ -95,6 +97,8 @@ export interface FamilyLesson {
   movedFrom: { date: string; start: string } | null;
   /** The lesson is held as supervised study: its teacher is away and nobody stands in. Never true of a cancelled one. */
   supervisedStudy: boolean;
+  /** Somebody gave the lesson another room for this day (CalendarLessons.roomChangedFromId). Never true of a cancelled one, and nothing of the room it left. */
+  newRoom: boolean;
 }
 
 export interface FamilyMeal {
@@ -271,6 +275,8 @@ export async function childLessonsAmong(
         endsAt: true,
         movedFromDate: true,
         movedFromStartsAt: true,
+        roomId: true,
+        roomChangedFromId: true,
         status: true,
         subjectId: true,
         studentGroupId: true,
@@ -493,6 +499,7 @@ export class FamilyScheduleService {
                 : null,
             // The note stays where a vikarie is put in afterwards (assignSubstitute writes a note only when one is sent): then somebody does stand in.
             supervisedStudy: study.has(row.id) && !said?.substitute,
+            newRoom: hasNewRoom(row),
           };
         }),
         lunches: (lunches ?? [])

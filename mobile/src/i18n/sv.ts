@@ -408,6 +408,7 @@ export const sv = {
     movedFrom: 'Flyttad från {when}',
     study: 'Självstudier',
     otherGroup: 'Bytt lektion',
+    newRoom: 'Ny sal',
   },
   childSchedule: {
     title: 'Schema för {name}',

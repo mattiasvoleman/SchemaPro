@@ -876,7 +876,7 @@ describe('ExamPlannerService', () => {
       expect(order).toEqual(['removal begins', 'bookings cancelled', 'rooms taken off the replacement lessons', 'plan read, lessons put back']);
       expect(tx.roomBooking.updateMany).toHaveBeenCalledWith({ where: { id: { in: ['b1'] }, status: { in: ['PENDING', 'APPROVED'] } }, data: { status: 'CANCELLED' } });
       const [update] = tx.calendarLesson.updateMany.mock.calls[0];
-      expect(update.data).toEqual({ roomId: null });
+      expect(update.data).toEqual({ roomId: null, roomChangedFromId: null });
       // Only the replacement lessons of this activity, and none that has begun or carries a register (those are history and keep their room).
       expect(update.where).toEqual({ id: { in: ['cl-1', 'cl-2'] }, roomId: { not: null }, startsAt: { gt: expect.any(Date) }, attendanceRecords: { none: {} } });
     });

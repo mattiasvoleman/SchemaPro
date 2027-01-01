@@ -61,6 +61,8 @@ interface ScheduleRow {
   readonly substitute: boolean;
   /** Where it stood before it was moved for its day, on the phone's clock as the times are; null where it was not. */
   readonly movedFrom: { readonly date: string; readonly start: string } | null;
+  /** Somebody gave it another room for this day. */
+  readonly newRoom: boolean;
 }
 
 interface RawLessonRow {
@@ -74,6 +76,8 @@ interface RawLessonRow {
     readonly studentGroupId?: string | null;
     readonly movedFromDate?: string | null;
     readonly movedFromStartsAt?: string | null;
+    readonly roomId?: string | null;
+    readonly roomChangedFromId?: string | null;
     readonly subject: { readonly name: string } | null;
     readonly room: { readonly name: string } | null;
   } | null;
@@ -117,7 +121,8 @@ async function fetchSchedule(teacherId: string, { from, to }: { from: string; to
   const { data, error } = await getSupabase()
     .from('CalendarLessonTeachers')
     .select(
-      'role, lesson:CalendarLessons!inner(id, date, startsAt, endsAt, status, studentGroupId, movedFromDate, movedFromStartsAt, subject:Subjects(name), room:Rooms(name))',
+      // Rooms is reached by three keys of the lesson, so the embed names the one: the room it stands in.
+      'role, lesson:CalendarLessons!inner(id, date, startsAt, endsAt, status, studentGroupId, movedFromDate, movedFromStartsAt, roomId, roomChangedFromId, subject:Subjects(name), room:Rooms!CalendarLessons_roomId_schoolId_fkey(name))',
     )
     .eq('teacherId', teacherId)
     .gte('lesson.date', from)
@@ -142,6 +147,7 @@ async function fetchSchedule(teacherId: string, { from, to }: { from: string; to
         lesson.status !== 'CANCELLED' && lesson.movedFromDate && lesson.movedFromStartsAt
           ? { date: lesson.movedFromDate.slice(0, 10), start: formatTime(lesson.movedFromStartsAt) }
           : null,
+      newRoom: lesson.status !== 'CANCELLED' && !!lesson.roomId && !!lesson.roomChangedFromId && lesson.roomId !== lesson.roomChangedFromId,
     }))
     .sort((a, b) => a.startsAt.localeCompare(b.startsAt));
 }
@@ -374,11 +380,12 @@ export function ScheduleScreen(): React.JSX.Element {
           const cancelled = item.status === 'CANCELLED';
           const subject = item.subjectName ?? t('common.lesson');
           const moved = item.movedFrom ? t('marks.movedFrom', { when: movedFromWhen(item.movedFrom, item.date, locale) }) : null;
+          const marks = [moved, item.newRoom ? t('marks.newRoom') : null].filter(Boolean);
           const spoken = [
             cancelled ? `${subject}, ${t('common.cancelled')}` : t('schedule.openA11y', { subject }),
             item.groupName,
             item.substitute ? t('schedule.substitute') : null,
-            moved,
+            ...marks,
           ]
             .filter(Boolean)
             .join(', ');
@@ -407,7 +414,7 @@ export function ScheduleScreen(): React.JSX.Element {
                 <Text style={styles.cardMeta} numberOfLines={1}>
                   {[item.groupName, item.roomName ?? t('common.noValue')].filter(Boolean).join('  ·  ')}
                 </Text>
-                {moved ? <Text style={styles.cardMoved}>{moved}</Text> : null}
+                {marks.length > 0 ? <Text style={styles.cardMoved}>{marks.join(' · ')}</Text> : null}
               </View>
               {openingId === item.id ? (
                 <ActivityIndicator color={colors.primary} />

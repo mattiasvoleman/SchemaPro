@@ -318,6 +318,16 @@ describe('planMoves: where the rows of a lesson that was moved go', () => {
     expect(plan.writes).toEqual([expect.objectContaining({ date: '2026-11-11' })]);
   });
 
+  // A room given for a day (A4b) that the restored lesson has as its own is not a new room any more, though the row stands where it stood.
+  it.each([
+    ['is the restored lesson’s: written, for the mark to be taken off', 'room-2', 1],
+    ['is not: left as it is', 'room-3', 0],
+  ])('writes a row that keeps its place when the room it was given for the day %s', (_what, roomId, written) => {
+    const row = monday('r1', '2026-11-09', { roomId, roomChangedFromId: 'room-9' });
+    const plan = planMoves([row], moved({}, { roomId: 'room-2' }), STOCKHOLM, NOW);
+    expect(plan.writes.map((write) => write.roomId)).toEqual(written ? ['room-2'] : []);
+  });
+
   describe('NO TWIN: a row that changes day is not carried beside a row of the lesson that stays (propagateTemplateChange does the same)', () => {
     const thursday = (id: string, date: string) => monday(id, date, { startsAt: new Date(`${date}T14:00:00Z`), endsAt: new Date(`${date}T15:00:00Z`) });
     // The lesson is restored from Thursday to Wednesday: Thursday 12 November lands on Wednesday 11 November, and so does Thursday 19 on the 18th.

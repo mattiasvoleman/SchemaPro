@@ -660,6 +660,8 @@ export interface TeacherLessonRow extends CalendarLessonRow {
   /** Where the lesson stood before it was first moved for its day (V1a); null on one that stands where it was laid. */
   movedFromDate?: string | null;
   movedFromStartsAt?: string | null;
+  /** The room it stood in before somebody changed it for the day (A4b); null on one whose room nobody changed. */
+  roomChangedFromId?: string | null;
 }
 
 export function useTeacherLessons(teacherId: string, fromDate: string, toDate: string) {
@@ -670,7 +672,7 @@ export function useTeacherLessons(teacherId: string, fromDate: string, toDate: s
       const { data, error } = await supabase
         .from("CalendarLessonTeachers")
         .select(
-          "role, lesson:CalendarLessons!inner(id, subjectId, studentGroupId, roomId, date, startsAt, endsAt, status, note, movedFromDate, movedFromStartsAt)",
+          "role, lesson:CalendarLessons!inner(id, subjectId, studentGroupId, roomId, date, startsAt, endsAt, status, note, movedFromDate, movedFromStartsAt, roomChangedFromId)",
         )
         .eq("teacherId", teacherId)
         .gte("lesson.date", fromDate)

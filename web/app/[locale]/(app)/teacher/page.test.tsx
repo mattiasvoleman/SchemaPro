@@ -40,29 +40,45 @@ vi.mock("@/lib/queries", () => ({
         id: "l-cover",
         subjectId: "s-sv",
         studentGroupId: "g-8b",
-        roomId: null,
         date: MONDAY,
         startsAt: `${MONDAY}T10:00:00.000Z`,
         endsAt: `${MONDAY}T11:00:00.000Z`,
         status: "SCHEDULED",
         note: null,
         assignmentRole: "SUBSTITUTE",
-        // Moved for its day, from the Friday before.
+        // Moved for its day, from the Friday before, and into another room.
+        roomId: "r-2",
+        roomChangedFromId: "r-1",
         movedFromDate: "2026-09-04",
         movedFromStartsAt: "2026-09-04T09:15:00.000Z",
       },
       {
-        // Moved and then cancelled: nothing is said of the move.
+        // Only its room is another for the day.
+        id: "l-room",
+        subjectId: "s-ma",
+        studentGroupId: "g-7a",
+        roomId: "r-2",
+        roomChangedFromId: "r-1",
+        date: "2026-09-08",
+        startsAt: "2026-09-08T08:00:00.000Z",
+        endsAt: "2026-09-08T09:00:00.000Z",
+        status: "SCHEDULED",
+        note: null,
+        assignmentRole: "LEAD",
+      },
+      {
+        // Moved, given another room and then cancelled: nothing is said of either.
         id: "l-off",
         subjectId: "s-ma",
         studentGroupId: "g-7a",
-        roomId: null,
+        roomId: "r-2",
         date: MONDAY,
         startsAt: `${MONDAY}T13:00:00.000Z`,
         endsAt: `${MONDAY}T14:00:00.000Z`,
         status: "CANCELLED",
         note: null,
         assignmentRole: "LEAD",
+        roomChangedFromId: "r-1",
         movedFromDate: "2026-09-04",
         movedFromStartsAt: "2026-09-04T09:15:00.000Z",
       },
@@ -149,8 +165,18 @@ describe("the teacher's week", () => {
     }
     const list = screen.getByRole("region", { name: "schedule.mark.changedThisWeek" });
     expect(within(list).getAllByRole("listitem").map((item) => item.textContent)).toEqual([
-      expect.stringMatching(/^Svenska, mån 10:00–11:00\. schedule\.mark\.movedFrom\(fre 4 sep\.? 09:15\)$/),
+      expect.stringMatching(/^Svenska, mån 10:00–11:00\. schedule\.mark\.movedFrom\(fre 4 sep\.? 09:15\)\. schedule\.mark\.newRoom$/),
+      "Matematik, tis 08:00–09:00. schedule.mark.newRoom",
     ]);
+  });
+
+  it("says a new room in the card's corner, and on its line where the lesson was moved as well", () => {
+    render(<TeacherSchedulePage />);
+    const card = (id: string) => document.querySelector<HTMLElement>(`[data-lesson-id="${id}"]`)!;
+    expect(card("l-room").querySelector("[data-lesson-mark]")!.textContent).toContain("schedule.mark.newRoom");
+    const both = card("l-cover");
+    expect(both.querySelector("[data-lesson-mark]")!.textContent).toContain("schedule.mark.moved");
+    expect(both.textContent).toContain("schedule.mark.newRoom · 8B · schedule.substituteMarker");
   });
 
   it("opens a lesson's page when the lesson is chosen, a covered one too", async () => {

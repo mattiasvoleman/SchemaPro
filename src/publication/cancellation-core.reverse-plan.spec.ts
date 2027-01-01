@@ -583,6 +583,7 @@ describe('reversePlan and a template that moved', () => {
           startsAt: new Date('2026-08-14T10:00:00.000Z'),
           endsAt: new Date('2026-08-14T11:00:00.000Z'),
           roomId: 'room-new',
+          roomChangedFromId: null,
           status: 'SCHEDULED',
           cancelCause: null,
           note: 'Tidigare anteckning',

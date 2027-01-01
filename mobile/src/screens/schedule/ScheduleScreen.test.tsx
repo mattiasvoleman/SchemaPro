@@ -28,6 +28,7 @@ const mockGroupAsked: string[][] = [];
 /** The meta of the notice a screen opened by one reads, and the days each lesson read asked for. */
 let mockNoticeMeta: Record<string, unknown> | null = null;
 const mockAsked: string[] = [];
+const mockSelected: string[] = [];
 
 jest.mock('react-native-safe-area-context', () => require('react-native-safe-area-context/jest/mock').default);
 const mockPush = jest.fn();
@@ -70,7 +71,11 @@ jest.mock('../../services/roster', () => ({ openLessonForAttendance: jest.fn() }
 jest.mock('../../services/supabase', () => {
   const answering = (answer: () => unknown) => {
     const query: Record<string, unknown> = { then: (resolve: (value: unknown) => unknown) => resolve(answer()) };
-    for (const step of ['select', 'eq']) query[step] = () => query;
+    query.eq = () => query;
+    query.select = (columns: string) => {
+      mockSelected.push(columns);
+      return query;
+    };
     for (const step of ['gte', 'lte']) {
       query[step] = (_column: string, day: string) => {
         mockAsked.push(`${step} ${day}`);
@@ -400,6 +405,30 @@ describe('ScheduleScreen', () => {
       const marked = cardOf(`${t('schedule.openA11y', { subject: 'Svenska' })}, ${words}`);
       expect(textsIn(marked)).toContain(words);
       expect(textsIn(cardOf(t('schedule.openA11y', { subject: 'Matematik' })))).not.toContain(words);
+    });
+
+    it('says a lesson has a new room, beside a move where there is one, on the card and aloud', async () => {
+      const both = lessonOf('a', 'LEAD', null, 'Svenska');
+      const room = lessonOf('b', 'LEAD', null, 'Matematik');
+      const same = lessonOf('c', 'LEAD', null, 'Engelska');
+      const other = { roomId: 'r-2', roomChangedFromId: 'r-1' };
+      mockLessonRows = [
+        { ...both, lesson: { ...both.lesson, ...other, movedFromDate: '2026-10-16', movedFromStartsAt: '2026-10-16T10:15:00+00:00' } },
+        { ...room, lesson: { ...room.lesson, ...other } },
+        { ...same, lesson: { ...same.lesson, roomId: 'r-1', roomChangedFromId: 'r-1' } },
+      ];
+      tree = await render();
+      const newRoom = t('marks.newRoom');
+      const moved = t('marks.movedFrom', { when: 'fre 16 okt 10:15' });
+      expect(textsIn(cardOf(`${t('schedule.openA11y', { subject: 'Svenska' })}, ${moved}, ${newRoom}`))).toContain(`${moved} · ${newRoom}`);
+      expect(textsIn(cardOf(`${t('schedule.openA11y', { subject: 'Matematik' })}, ${newRoom}`))).toContain(newRoom);
+      expect(textsIn(cardOf(t('schedule.openA11y', { subject: 'Engelska' })))).not.toContain(newRoom);
+    });
+
+    it('reads the room by the key the lesson stands in, which is one of three to Rooms', async () => {
+      tree = await render();
+      const select = mockSelected.find((text) => text.includes('CalendarLessons'));
+      expect(select).toContain('room:Rooms!CalendarLessons_roomId_schoolId_fkey(name)');
     });
 
     it('says nothing of a move on a cancelled lesson', async () => {
