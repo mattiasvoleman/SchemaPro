@@ -130,9 +130,10 @@ export const LIST_WITHIN_MS = 15_000;
 
 /**
  * What became of a filing that got no answer of the gateway's own: nothing at all, or a 5xx, which a server on the way may have
- * given. The request may have reached the school, so the list is read before anything is said, and a second click does not file it
- * twice. "arrived": the list holds a waiting request with the same pupil, days and reason. "notListed": it does not. "unknown": the
- * list could not be read either. Null: the gateway did answer, and the answer is worded as usual (leaveRequestError).
+ * given. The request may have reached the school, so the list is read before anything is said. "arrived": the list holds a waiting
+ * request with the same pupil, days and reason, filed by `me`. "notListed": it does not. "unknown": the list could not be read
+ * either, or it does not hold the request and a server on the way gave up waiting (502, 504), where it may still be on its way in.
+ * Null: the gateway did answer, and the answer is worded as usual (leaveRequestError).
  */
 export async function lostLeaveAnswer(
   error: unknown,
@@ -161,5 +162,7 @@ export async function lostLeaveAnswer(
       leave.endDate.slice(0, 10) === sent.endDate &&
       leave.reason === sent.reason,
   );
-  return listed ? "arrived" : "notListed";
+  if (listed) return "arrived";
+  // The gateway may still be at work: a list without the request settles nothing, and nobody is asked to try again.
+  return error instanceof ApiError && (error.status === 502 || error.status === 504) ? "unknown" : "notListed";
 }

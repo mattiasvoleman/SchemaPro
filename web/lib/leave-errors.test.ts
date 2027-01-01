@@ -139,12 +139,18 @@ describe("lostLeaveAnswer", () => {
   it.each([
     ["nothing at all", lost],
     ["a 500", new ApiError(500, "HTTP 500")],
-    ["a 502 from a server on the way", new ApiError(502, "HTTP 502")],
+    ["a 503 from a server on the way", new ApiError(503, "HTTP 503")],
     ["an answer whose body broke off", new TypeError("network error")],
     ["an answer that cannot be read", new SyntaxError("Unexpected token <")],
   ])("says what the list shows after %s", async (_what, error) => {
     expect(await lostLeaveAnswer(error, sent, "g-1", holding(row()))).toBe("arrived");
     expect(await lostLeaveAnswer(error, sent, "g-1", holding())).toBe("notListed");
+  });
+
+  it.each([502, 504])("after a %i says the list where it holds the request, and never that it is missing", async (status) => {
+    const gaveUpOnTheWay = new ApiError(status, `HTTP ${status}`);
+    expect(await lostLeaveAnswer(gaveUpOnTheWay, sent, "g-1", holding(row()))).toBe("arrived");
+    expect(await lostLeaveAnswer(gaveUpOnTheWay, sent, "g-1", holding())).toBe("unknown");
   });
 
   it("takes dates with a time in the list for the days that were sent", async () => {
