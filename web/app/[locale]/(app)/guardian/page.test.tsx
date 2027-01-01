@@ -79,6 +79,7 @@ vi.mock("@/lib/guardian-queries", () => ({
     return { data: state.reports };
   },
   useLeaveRequests: () => ({ data: state.leaves, refetch: state.refetchLeaves }),
+  useRereadLeaveRequests: () => (refetch: () => unknown) => refetch(),
   useAbsenceReportActions: () => ({ report: { isPending: false, mutateAsync: state.reportAbsence }, remove: { isPending: false } }),
   useLeaveRequestActions: () => ({ request: { isPending: false, mutateAsync: state.requestLeave } }),
 }));

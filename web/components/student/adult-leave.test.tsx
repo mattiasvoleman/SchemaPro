@@ -21,6 +21,7 @@ const state = vi.hoisted(() => ({
 const request = vi.hoisted(() => ({ mutateAsync: vi.fn(), isPending: false }));
 vi.mock("@/lib/guardian-queries", () => ({
   useLeaveRequests: () => ({ ...state.leaves, refetch: state.refetch }),
+  useRereadLeaveRequests: () => (refetch: () => unknown) => refetch(),
   useLeaveRequestActions: () => ({ request }),
 }));
 vi.mock("@/lib/leave-policy-queries", () => ({ useLeavePolicy: () => state.policy }));

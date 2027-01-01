@@ -14,7 +14,7 @@ import { LoadError } from "@/components/ui/load-error";
 import { SectionCard } from "@/components/ui/section-card";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Textarea } from "@/components/ui/textarea";
-import { useLeaveRequestActions, useLeaveRequests } from "@/lib/guardian-queries";
+import { useLeaveRequestActions, useLeaveRequests, useRereadLeaveRequests } from "@/lib/guardian-queries";
 import { lastLeaveDay, leaveRequestError, lostLeaveAnswer } from "@/lib/leave-errors";
 import { EMPTY_CONTACT, contactFields, contactProblem, hasLeaveExtras, policyAsks } from "@/lib/leave-policy";
 import { useLeavePolicy } from "@/lib/leave-policy-queries";
@@ -34,6 +34,7 @@ export function AdultPupilLeave({ pupilId, name, school }: { pupilId: string; na
   const tCommon = useTranslations("common");
   const locale = useLocale();
   const leavesQuery = useLeaveRequests();
+  const rereadLeaves = useRereadLeaveRequests();
   const policy = useLeavePolicy().data;
   const { request } = useLeaveRequestActions();
 
@@ -73,7 +74,7 @@ export function AdultPupilLeave({ pupilId, name, school }: { pupilId: string; na
       empty();
     } catch (error) {
       setChecking(true);
-      const lost = await lostLeaveAnswer(error, sent, pupilId, () => leavesQuery.refetch());
+      const lost = await lostLeaveAnswer(error, sent, pupilId, () => rereadLeaves(() => leavesQuery.refetch()));
       setChecking(false);
       if (lost === "arrived") {
         toast.success(t("leaveArrived"));

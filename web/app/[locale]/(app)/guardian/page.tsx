@@ -8,6 +8,7 @@ import { useProfile } from "@/components/profile-context";
 import {
   useLeaveRequestActions,
   useLeaveRequests,
+  useRereadLeaveRequests,
   useMyChildren,
   type GuardianChild,
 } from "@/lib/guardian-queries";
@@ -138,6 +139,7 @@ export default function GuardianPage() {
   // Here and not in the cards: it outlives the skeleton and the load error below, and the reports are asked for at once.
   const absenceForm = useAbsenceForm();
   const leavesQuery = useLeaveRequests();
+  const rereadLeaves = useRereadLeaveRequests();
   const policyQuery = useLeavePolicy();
   const leaveActions = useLeaveRequestActions();
   const leaves = leavesQuery.data ?? [];
@@ -214,7 +216,7 @@ export default function GuardianPage() {
       empty();
     } catch (error) {
       setLeaveChecking(true);
-      const lost = await lostLeaveAnswer(error, body, profile.id, () => leavesQuery.refetch());
+      const lost = await lostLeaveAnswer(error, body, profile.id, () => rereadLeaves(() => leavesQuery.refetch()));
       setLeaveChecking(false);
       if (lost === "arrived") {
         toast.success(t("leaveArrived"));
