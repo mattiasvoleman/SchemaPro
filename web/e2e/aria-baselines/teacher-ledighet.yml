@@ -17,8 +17,8 @@
         - paragraph: "Läsåret <läsår>: ingen ledighet beviljad, 1 ansökan till väntar"
         - paragraph: Familjeresa till mormor
         - paragraph: Ansökt av Sara Nord · <datum>
-        - text: Kommentar till familjen , Ella Nord, <datum>–<datum> (valfritt)
-        - textbox "Kommentar till familjen , Ella Nord, <datum>–<datum> (valfritt)"
+        - text: Kommentar till beslutet , Ella Nord, <datum>–<datum> (valfritt)
+        - textbox "Kommentar till beslutet , Ella Nord, <datum>–<datum> (valfritt)"
         - button "Bevilja Ella Nord, <datum>–<datum>": Bevilja
         - button "Avslå Ella Nord, <datum>–<datum>": Avslå
         - button "Skicka till rektor Ella Nord, <datum>–<datum>": Skicka till rektor

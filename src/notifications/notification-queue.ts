@@ -107,7 +107,7 @@ export interface OutboundStore {
   addresses(schoolId: string, userIds: readonly string[]): Promise<Map<string, string>>;
   /** The leave requests among `requestIds` that no longer wait for a decision: decided, taken back, ended or gone. */
   closedLeaveRequests(schoolId: string, requestIds: readonly string[]): Promise<Set<string>>;
-  /** The notifications among `notificationIds` that are a guardian's about the leave of a pupil of age: not to be sent. */
+  /** The notifications among `notificationIds` about leave that go to a guardian of a pupil of age, or to one whose link to the pupil is gone: not to be sent. */
   hiddenLeaveNotices(schoolId: string, notificationIds: readonly string[]): Promise<Set<string>>;
   /** The notifications among `notificationIds` that are a guardian's about the absence of a pupil of age: not to be sent. */
   withheldAbsenceNotices(schoolId: string, notificationIds: readonly string[]): Promise<Set<string>>;
