@@ -15,7 +15,7 @@ import { cpuMillis, strykerSize, timeBound } from '../test/utils/stryker-bound';
 const SRC = __dirname;
 
 /** The ways a spec in this repo measures how long a call took, and compares it with a bound. */
-const MEASURES = /cpuMillis\(|process\.hrtime|performance\.now\(|process\.cpuUsage\(|Date\.now\(\) - [A-Za-z_]\w*\)\.toBeLessThan/;
+const MEASURES = /cpuMillis\(|process\.hrtime|performance\.now\(|process\.cpuUsage\(|Date\.now\(\) - [A-Za-z_]\w*\)\.toBeLessThan|(?:const|let) \w+ = Date\.now\(\) - [A-Za-z_]\w*;/;
 
 /**
  * Specs that wait on a real timer of tens of milliseconds (a server that never answers, a lane that gives up after 25 or 80 ms) and
@@ -106,6 +106,11 @@ describe('the time bounds the specs hold, under Stryker', () => {
     it('measures again when the first is not, and gives the least', () => {
       expect(cpuMillis(1500, costing([1600, 400, 1]))).toEqual({ result: 2, ms: 400 });
       expect(cpuMillis(1500, costing([1500, 1700, 1600, 1]))).toEqual({ result: 1, ms: 1500 });
+    });
+
+    it('takes three measurements and no more, and again when the first is the bound itself', () => {
+      expect(cpuMillis(1500, costing([1600, 1700, 400, 1]))).toEqual({ result: 3, ms: 400 });
+      expect(cpuMillis(1500, costing([1500, 400]))).toEqual({ result: 2, ms: 400 });
     });
 
     it('counts the time of the process’s own system calls too', () => {

@@ -11,7 +11,7 @@
 //   cm-g  gränsen: dag 56 (i dag + 55) säger till, dag 57 inte, varken som ny eller struken, och inte när den senare glidit in
 //   cm-h  körningar äldre än 60 dagar tas bort av nästa körning
 //   cm-i  två samtidiga körningar ger en notis var och en
-//   cm-f  en stor skola (1 000 elever): körningen tar under 6 sekunder, nära tre gånger det längsta som setts i CI (1,1–2,1)
+//   cm-f  en stor skola (1 000 elever): körningen tar under 2 sekunder
 //
 // Körs som de andra: DATABASE_URL (app_authenticated) och PROBE_OWNER_URL (ägaren). Skapar egna skolor (probe-sammanfattning-*) och tar bort dem. Dagens
 // lektioner och prov ligger i dag och framåt, läxorna också på förflutna lektioner (klasshistoriken flyttas då till läsårets start, som för en elev som
@@ -472,7 +472,7 @@ async function main(): Promise<void> {
       assert.ok(told.length > 0 && new Set(told).size === told.length, `${told.length} notices`);
     });
 
-    await check('(cm-f) a school of 1 000 pupils is run in under 6 seconds', async () => {
+    await check('(cm-f) a school of 1 000 pupils is run in under 2 seconds', async () => {
       const rng = random(7003);
       const w = await world('stor', rng, { pupils: 1000, guardians: 1500 });
       for (let i = 2; i < 30; i += 1) {
@@ -496,8 +496,7 @@ async function main(): Promise<void> {
       const ms = done.getTime() - started.getTime();
       console.log(`     ${notices} notices in ${ms} ms`);
       assert.ok(notices > 1000, `${notices} notices`);
-      // The same code took from 1.1 to 2.1 seconds on CI's runners: the limit leaves room for a slow one.
-      assert.ok(ms < 6000, `${ms} ms`);
+      assert.ok(ms < 2000, `${ms} ms`);
     });
   } finally {
     await sweep();
