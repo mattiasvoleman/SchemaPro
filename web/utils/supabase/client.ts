@@ -33,13 +33,18 @@ export const createClient = () =>
   createBrowserClient(supabaseUrl!, supabaseKey!, { global: { fetch: fetchNamingTheSchool } });
 
 /**
- * A client for one password link and nothing else (/update-password). Its
- * session is kept in memory, never in the cookies the browser's own client
- * reads, so what it changes can only be the person's the link signed it in as:
- * whoever else was signed in here, and whatever another tab writes meanwhile.
+ * A client for one password link (/update-password), or one request for the
+ * mail that carries it (/forgot-password), and nothing else. Its session is
+ * kept in memory, never in the cookies the browser's own client reads, so what
+ * it changes can only be the person's the link signed it in as: whoever else
+ * was signed in here, and whatever another tab writes meanwhile.
+ *
+ * No PKCE: a reset asked for through it leaves no verifier in the browser, so
+ * nothing there can be lost to a second request, and the link is not bound to
+ * this browser.
  */
 export const createLinkClient = () =>
   createMemoryClient(supabaseUrl!, supabaseKey!, {
     global: { fetch: fetchNamingTheSchool },
-    auth: { persistSession: false, autoRefreshToken: false, detectSessionInUrl: false, storageKey: "rastra-password-link" },
+    auth: { flowType: "implicit", persistSession: false, autoRefreshToken: false, detectSessionInUrl: false, storageKey: "rastra-password-link" },
   });
