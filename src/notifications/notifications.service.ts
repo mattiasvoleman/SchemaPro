@@ -296,8 +296,8 @@ export class NotificationsService {
   /**
    * The children to name in a notice about lessons, by guardian: each of `userIds` with more than one child at school, and those of the children that are
    * among `concerned`, each called as the guardian's own pages call them (family/child-name.ts). A lesson's recipients hold its pupils beside their
-   * guardians, so they are `concerned` unless the caller says otherwise. One statement however many are asked about: a caller that tells lesson by lesson
-   * asks once for them all.
+   * guardians, so they are `concerned` unless the caller says otherwise. One statement a call, however many are asked about; some paths call once for
+   * each lesson they tell about.
    */
   async childrenToName(tx: PrismaClient, userIds: readonly string[], concerned: readonly string[] = userIds): Promise<NoticeChildren> {
     const named = new Map<string, NoticeChild[]>();

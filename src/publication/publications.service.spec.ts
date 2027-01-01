@@ -215,6 +215,8 @@ describe('PublicationsService (DIRECT)', () => {
       { subjectId: 'sub', groupIds: ['7a'], participantIds: [] },
       { subjectId: 'gone-subject', groupIds: ['8b'], participantIds: [] },
     ]]);
+    // The names are read for everybody these lessons reach too, not only those of the changed ones (N3).
+    expect(notifications.childrenToName.mock.calls).toEqual([[tx, ['ada', 'ada-guardian', 'eli']]]);
     expect(notifications.notifyUsers.mock.calls.map(([, options]) => [options.userIds, options.meta.subjectName, options.meta.dayOfWeek])).toEqual([
       [['ada', 'ada-guardian'], 'Matematik', 2],
       [['eli'], 'Slöjd', 4],
