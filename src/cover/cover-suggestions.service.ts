@@ -337,7 +337,7 @@ export class CoverSuggestionsService {
             const pair = theirs.find((row) => row.lessonId === item.lessonId && row.absenceId === item.absenceId)!;
             picks.set(item.userId, [...(picks.get(item.userId) ?? []), pickOf(targetOf(lesson))]);
             taken.push(takenBy(pair, lesson));
-            addHeld(held, pair.absentTeacherId, item.userId);
+            for (const absent of [pair.absentTeacherId, ...pair.alsoFor]) addHeld(held, absent, item.userId);
           }
           answer.items.push(...proposal.items.map((item) => ({ ...item, date: day })));
           answer.unassigned.push(...proposal.unassigned.map((item) => ({ ...item, date: day })));
@@ -529,7 +529,7 @@ export class CoverSuggestionsService {
    * The week `from` and `to` lie in, read once: the open, not yet held pairs of those dates, which a proposal decides, and who has each absent person's
    * lessons that week already, on any of its days (the förtur, day-proposal.ts).
    */
-  private async weekPairs(tx: PrismaClient, schoolId: string, from: string, to: string, timezone: string): Promise<{ open: BoardItem[]; held: Held }> {
+  private async weekPairs(tx: PrismaClient, schoolId: string, from: string, to: string, timezone: string): Promise<{ open: OpenPair[]; held: Held }> {
     const week = isoWeekOf(from);
     const window = { winFrom: dayBounds(week.from, timezone).start, winTo: dayBounds(week.to, timezone).end };
     const rows = (await tx.$queryRaw<PairRow[]>(pairsStatement({ schoolId, kind: 'window', from: week.from, to: week.to, ...window }))) ?? [];
@@ -539,12 +539,12 @@ export class CoverSuggestionsService {
     const held = heldBy(
       items.map((item, at) => ({ ...item, decidedSubstituteId: rows[at]!.decidedSubstituteId, coveringSubstituteIds: rows[at]!.coveringSubstituteIds })),
     );
-    return { open: coveredTogether(open), held };
+    return { open: withThoseCovered(open), held };
   }
 
   /** One day's proposal from what was read for it; `already` are the picks of the days before (none for a day alone). */
   private proposeFrom(
-    open: readonly BoardItem[],
+    open: readonly OpenPair[],
     lessons: ReadonlyMap<string, LessonInfo>,
     read: DayRead,
     context: RankContext,
@@ -557,7 +557,7 @@ export class CoverSuggestionsService {
     const proposalLessons: ProposalLesson[] = open.flatMap((item) => {
       const lesson = lessons.get(item.lessonId);
       return lesson
-        ? [{ lessonId: lesson.id, absenceId: item.absenceId, absentTeacherId: item.absentTeacherId, target: targetOf(lesson), candidates }]
+        ? [{ lessonId: lesson.id, absenceId: item.absenceId, absentTeacherId: item.absentTeacherId, alsoFor: item.alsoFor, target: targetOf(lesson), candidates }]
         : [];
     });
     return proposeDay(proposalLessons, {
@@ -1061,6 +1061,25 @@ export function coveredTogether<T extends { lessonId: string; absentTeacherId: s
         )
       ),
   );
+}
+
+/** A pair a proposal decides, and the others it covers by the same assignment. */
+export type OpenPair = BoardItem & { alsoFor: string[] };
+
+/**
+ * `coveredTogether`, each pair it keeps saying whose lessons its assignment
+ * covers besides the absent person's own: those of the pairs left out for it.
+ * The förtur counts the lesson for them too, as the board does once written.
+ */
+export function withThoseCovered(open: readonly BoardItem[]): OpenPair[] {
+  const kept = coveredTogether(open);
+  const left = open.filter((item) => !kept.includes(item));
+  return kept.map((item) => ({
+    ...item,
+    alsoFor: left
+      .filter((other) => other.lessonId === item.lessonId && other.teachers.some((t) => t.teacherId === item.absentTeacherId && t.role === 'SUBSTITUTE'))
+      .map((other) => other.absentTeacherId),
+  }));
 }
 
 /** The load policy a candidate's target is read with: the school's two figures, the rest as the ranking has always read them. */

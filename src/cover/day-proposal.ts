@@ -54,6 +54,8 @@ export interface ProposalLesson {
   absenceId: string;
   /** Whose absence it is: the förtur is counted per absent person, not per absence. */
   absentTeacherId: string;
+  /** Others whose lesson the same assignment covers: those the absent one stood in for (cover-suggestions.service.ts withThoseCovered). */
+  alsoFor?: readonly string[];
   target: CoverTarget;
   /** Who may be asked at all (active teachers, the excluded left out). */
   candidates: readonly string[];
@@ -162,7 +164,7 @@ export function proposeDay(lessons: readonly ProposalLesson[], deps: ProposalDep
   /** The lessons of this one's absent person that `userId` has besides it: those outside the proposal, and those picked in it. */
   function holds(lesson: ProposalLesson, userId: string): number {
     const picked = (picks.get(userId) ?? []).filter(
-      (entry) => entry.absentTeacherId === lesson.absentTeacherId && keyOf(entry) !== keyOf(lesson),
+      (entry) => [entry.absentTeacherId, ...(entry.alsoFor ?? [])].includes(lesson.absentTeacherId) && keyOf(entry) !== keyOf(lesson),
     );
     return (deps.held?.(lesson.absentTeacherId, userId) ?? 0) + picked.length;
   }

@@ -1447,6 +1447,37 @@ describe('CoverSuggestionsService', () => {
       expect((await service.proposal(WED, [A, B], testUser())).items.map((item) => item.userId)).toEqual([T]);
     });
 
+    it('counts a lesson for both when the one who stood in for the absent person is away too', async () => {
+      // S stood in for A on Wednesday and is away: the row proposed is S's, and the assignment covers A's stale one as well. B gets it by id, and then has a
+      // lesson of A's, so A's Thursday is B's too, although B has one cover by then and S none.
+      lessons = [
+        { id: LW, date: WED, teachers: [S] },
+        { id: LT, date: THU, teachers: [A] },
+      ];
+      absences = [
+        { id: ABS_A, userId: A, date: WED },
+        { id: ABS_B, userId: S, date: WED },
+        { id: '88888888-8888-4888-8888-888888888888', userId: A, date: THU },
+      ];
+      const rowsOf = tx.$queryRaw.getMockImplementation()!;
+      tx.$queryRaw.mockImplementation(async (statement: unknown) => {
+        const rows = (await rowsOf(statement)) as ({ lessonId: string } & Record<string, unknown>)[];
+        const onWednesday = rows.filter((row) => row.lessonId === LW).map((row) => ({ ...row, teachers: [{ teacherId: S, role: 'SUBSTITUTE' }] }));
+        if (onWednesday.length === 0) return rows;
+        return [
+          ...onWednesday,
+          { ...onWednesday[0]!, absenceId: ABS_A, absentTeacherId: A, isLive: false, decisionId: 'd', decision: 'SUBSTITUTE', decidedSubstituteId: S, removedTeachers: [{ teacherId: A, role: 'LEAD' }] },
+          ...rows.filter((row) => row.lessonId !== LW),
+        ];
+      });
+      const answer = await week();
+      expect(picked(answer)).toEqual([
+        [WED, LW, B],
+        [THU, LT, B],
+      ]);
+      expect(answer.items[1]!.reasons[0]).toEqual({ code: 'HAS_ABSENT_LESSONS', params: { count: 1 }, points: 0 });
+    });
+
     it('carries a pick of an earlier day to the same person’s later ones', async () => {
       // A is away Wednesday and Thursday: S gets Wednesday by id, and then Thursday although S has one cover by then.
       lessons = [

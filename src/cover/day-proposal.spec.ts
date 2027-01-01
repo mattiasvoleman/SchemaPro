@@ -120,6 +120,14 @@ describe('förtur for who has the absent teacher’s other lessons', () => {
     expect(assignment(apart)).toEqual({ L1: 'A', L2: 'B' });
     expect(apart.items.flatMap((item) => item.reasons)).toEqual([]);
   });
+
+  it('counts a pick that covers the absent person’s lesson through the one who stood in for them', () => {
+    // L1 is the row of somebody who stood in for 'absent' and is away: whoever takes it has that lesson of 'absent' too.
+    const two = [{ ...lesson('L1', 8, 9, ['A', 'B']), absentTeacherId: 'stand-in', alsoFor: ['absent'] }, lesson('L2', 9, 10, ['A', 'B'])];
+    const proposal = proposeDay(two, holding({ L1: { A: 10, B: 50 }, L2: { A: 50, B: 10 } }, {}));
+    expect(assignment(proposal)).toEqual({ L1: 'B', L2: 'B' });
+    expect(proposal.items[1]!.reasons[0]?.params).toEqual({ count: 1 });
+  });
 });
 
 describe('Fördela veckan: the picks of the days before', () => {
