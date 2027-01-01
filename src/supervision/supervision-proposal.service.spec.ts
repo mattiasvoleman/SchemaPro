@@ -3,6 +3,7 @@ import { createPrismaMock, createTxMock, testUser, type TxMock } from '../../tes
 import { recordedReads } from '../../test/utils/recorded-reads';
 import type { PrismaService } from '../database/prisma.service';
 import { constraintsOfYear } from '../staffing/duty-slot-year';
+import * as rules from './supervision-proposal';
 import { SUPERVISION_GAP_FILLED, SUPERVISION_PROPOSAL_STALE, SupervisionProposalService } from './supervision-proposal.service';
 
 /**
@@ -454,6 +455,59 @@ describe('SupervisionProposalService', () => {
       await taken(result);
       expect(tx.supervisionShift.create).toHaveBeenCalledTimes(1);
       expect(tx.supervisionShift.create).toHaveBeenCalledWith({ data: expect.objectContaining({ validFrom: null, validTo: null }) });
+    });
+
+    /* Joining parts only changes how it is said: the oracle is the same proposal with every part a row of its own. */
+    it('names the same teachers on the same dates, and misses as many, as the parts said one by one', async () => {
+      const terms = [
+        [null, null],
+        [null, '2026-10-23'],
+        ['2026-11-02', '2026-12-31'],
+        ['2027-01-01', null],
+        [null, '2026-12-31'],
+        ['2026-11-02', null],
+      ] as const;
+      const dates = (from: string, to: string) => {
+        const out: string[] = [];
+        for (let date = from; date <= to; date = new Date(day(date).getTime() + 7 * 86_400_000).toISOString().slice(0, 10)) out.push(date);
+        return out;
+      };
+      const said = (result: Awaited<ReturnType<typeof proposed>>) => ({
+        shifts: result.shifts.flatMap((entry) => dates(entry.from, entry.to).map((date) => `${date} ${entry.startTime}-${entry.endTime} ${entry.userId}`)).sort(),
+        unfilled: result.unfilled
+          .flatMap((left) => dates(left.from, left.to).map((date) => `${date} ${left.startTime} ${left.missing} ${JSON.stringify(Object.entries(left.reasons).sort())}`))
+          .sort(),
+      });
+      tx.user.findMany.mockResolvedValue([person(ANNA, 'Anna'), person(BO, 'Bo')]);
+      let joined = 0;
+      for (let seed = 1; seed <= 120; seed += 1) {
+        let state = seed;
+        const pick = (count: number) => (state = (state * 48271) % 2147483647) % count;
+        const days = [1, 2, 3, 4, 5].filter(() => pick(2) === 0);
+        rasts(days.length ? days : [1]);
+        tx.teacherDuty.findMany.mockResolvedValue(
+          [ANNA, BO].flatMap((userId) =>
+            Array.from({ length: 1 + pick(2) }, () => {
+              const [from, to] = terms[pick(terms.length)]!;
+              return rastvakt(userId, [5, 20, 40, 100][pick(4)]!, from, to);
+            }),
+          ),
+        );
+        tx.schoolBreak.findMany.mockResolvedValue(
+          pick(2) ? [{ startDate: day('2026-10-26'), endDate: day('2026-10-30'), minGradeLevel: null, maxGradeLevel: null }] : [],
+        );
+        tx.masterLesson.findMany.mockResolvedValue(pick(3) ? [] : [lesson(ANNA, '10:00', '11:00', { startDate: day('2027-02-01') })]);
+
+        const result = await proposed();
+        const apart = jest.spyOn(rules, 'inRuns').mockImplementation(<T,>(items: readonly T[]) => items.map((item) => [item]));
+        const oneByOne = await proposed();
+        apart.mockRestore();
+        expect({ seed, ...said(result) }).toEqual({ seed, ...said(oneByOne) });
+        await taken(result);
+        joined += oneByOne.shifts.length + oneByOne.unfilled.length - result.shifts.length - result.unfilled.length;
+      }
+      // Or the comparison would be of two unjoined lists.
+      expect(joined).toBeGreaterThan(50);
     });
 
     it('asks every part of such a pass when it is written', async () => {
