@@ -57,6 +57,7 @@ import { CoverRequestsService } from '../../src/cover/cover-requests.service';
 import { UsersService } from '../../src/users/users.service';
 import { enterPublication } from '../../src/publication/publish-mode';
 import { NotificationsService } from '../../src/notifications/notifications.service';
+import { weekOf } from '../../src/common/notice-weeks';
 import { CoverSubstituteService, warningsFingerprint } from '../../src/cover/cover-substitute.service';
 
 const DAY = '2096-11-05'; // a Monday
@@ -222,9 +223,16 @@ async function main(): Promise<void> {
       return value.replace(/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/g, (id) => (known.has(id) ? id : 'NEW'));
     }
     if (Array.isArray(value)) return value.map((v) => settle(v, known));
-    if (value && typeof value === 'object') return Object.fromEntries(Object.entries(value).map(([k, v]) => [k, settle(v, known)]));
+    if (value && typeof value === 'object') return Object.fromEntries(Object.entries(value).sort(([a], [b]) => a.localeCompare(b)).map(([k, v]) => [k, settle(v, known)]));
     return value;
   };
+  /** A week told as one (G5c) read back lesson by lesson, so that what each person learns is compared, however many notices said it. */
+  const perLesson = (rows: Array<Record<string, unknown>>) =>
+    rows.flatMap((row) => {
+      const meta = row['meta'] as { cover?: boolean; lessons?: Array<Record<string, unknown>> };
+      if (!meta.lessons) return [row];
+      return meta.lessons.map((lesson) => ({ ...row, meta: { ...(meta.cover ? { cover: true } : {}), ...lesson } }));
+    });
   /** The order the decisions of each lesson were made in, which Ångra follows (ties as they are). */
   const decisionOrder = (rows: Array<Record<string, unknown>>) => {
     const byLesson = new Map<string, Array<Record<string, unknown>>>();
@@ -241,7 +249,8 @@ async function main(): Promise<void> {
     for (const rows of before.values()) strings(rows, known);
     const canon = (rows: Array<Record<string, unknown>>) => rows.map((row) => JSON.stringify(settle(row, known))).sort();
     for (const table of before.keys()) {
-      assert.deepEqual(canon(branch.get(table)!), canon(facit.get(table)!), `table ${table}`);
+      const read = table === 'Notifications' ? perLesson : (rows: Array<Record<string, unknown>>) => rows;
+      assert.deepEqual(canon(read(branch.get(table)!)), canon(read(facit.get(table)!)), `table ${table}`);
     }
     assert.deepEqual(decisionOrder(branch.get('TeacherAbsenceCovers')!), decisionOrder(facit.get('TeacherAbsenceCovers')!), 'the order of the decisions');
   }
@@ -713,7 +722,7 @@ async function main(): Promise<void> {
   // ---- Vikarie till markerade ----------------------------------------------
 
   const WEEK = [DAY, '2096-11-06', '2096-11-07', '2096-11-08', '2096-11-09'];
-  const marked = { weeks: 0, worlds: 0, rows: 0, written: 0, applied: 0, multiDate: 0, warnings: 0, undone: 0, dropped: 0, refused: new Map<string, number>() };
+  const marked = { weeks: 0, worlds: 0, rows: 0, written: 0, applied: 0, multiDate: 0, warnings: 0, undone: 0, dropped: 0, gathered: 0, refused: new Map<string, number>() };
 
   /** The statements of the first transaction a call commits (the write's), with its answer. */
   async function counted<T>(call: () => Promise<T>): Promise<{ sent: number; answer: T }> {
@@ -867,8 +876,20 @@ async function main(): Promise<void> {
       const facitAfter = await snapshot('probe_fd_a', w.S);
       // Taken here: the tables compared below are emptied of what is compared apart.
       const teachersBefore = [...(before.get('CalendarLessonTeachers') ?? [])];
-      const told = (rows_: Array<Record<string, unknown>>) => rows_.map((row) => JSON.stringify([row['userId'], row['type'], row['meta']])).sort();
+      const told = (rows_: Array<Record<string, unknown>>) =>
+        perLesson(rows_).map((row) => JSON.stringify([row['userId'], row['type'], Object.entries(row['meta'] as object).sort(([a], [b]) => a.localeCompare(b))])).sort();
       assert.deepEqual(told(branchAfter.get('Notifications') ?? []), told(facitAfter.get('Notifications') ?? []), `the notices (seed ${seed})`);
+      // The write tells each person once for a week's substitute lessons (G5c), the vikarie's own bookings apart from what the others are told.
+      const earlier = new Set((before.get('Notifications') ?? []).map((row) => row['id']));
+      const weeks = new Set<string>();
+      for (const row of branchAfter.get('Notifications') ?? []) {
+        if (row['type'] !== 'LESSON_SUBSTITUTE' || earlier.has(row['id'])) continue;
+        const meta = row['meta'] as { startsAt: string; cover?: boolean; lessons?: unknown[] };
+        const week = `${String(row['userId'])} ${meta.cover === true} ${weekOf(new Date(meta.startsAt), TZ).monday}`;
+        assert.ok(!weeks.has(week), `one notice for each person and week (seed ${seed})`);
+        weeks.add(week);
+        if (meta.lessons) marked.gathered += 1;
+      }
       for (const tables of [before, facitAfter, branchAfter]) {
         tables.delete('Notifications');
         tables.delete('PersonalDataAccess');
@@ -1502,9 +1523,10 @@ async function main(): Promise<void> {
       // The case made to happen, whatever the random weeks did: a lesson ticked before another gives that one a warning it did not have.
       await capped();
       console.log(`     ${marked.dropped} rader urbockade av en tidigare rad`);
-      console.log(`     ${marked.weeks} veckor (${marked.worlds} med kryss), ${marked.rows} rader, ${marked.written} skrivna i ${marked.applied} skrivningar över flera dagar ${marked.multiDate}, ${marked.warnings} varningar, ${marked.undone} ångrade, nekade ${JSON.stringify(Object.fromEntries(marked.refused))}`);
+      console.log(`     ${marked.weeks} veckor (${marked.worlds} med kryss), ${marked.rows} rader, ${marked.written} skrivna i ${marked.applied} skrivningar över flera dagar ${marked.multiDate}, ${marked.warnings} varningar, ${marked.undone} ångrade, ${marked.gathered} veckobesked, nekade ${JSON.stringify(Object.fromEntries(marked.refused))}`);
       assert.ok(marked.applied > 0 && marked.refused.size > 0 && marked.warnings > 0 && marked.multiDate > 0 && marked.undone > 0, 'applies over several days, refusals, warnings and undos among them');
       assert.ok(marked.dropped > 0, 'a row unticked by an earlier one');
+      assert.ok(marked.gathered > 0, 'a week told as one among them');
       assert.ok(marked.applied * 2 >= marked.weeks, `only ${marked.applied} of ${marked.weeks} weeks ended in a write`);
     });
 
