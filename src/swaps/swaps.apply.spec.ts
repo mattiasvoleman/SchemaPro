@@ -233,7 +233,7 @@ describe('SwapsService.apply', () => {
     expect(notifications.notifyUsers).toHaveBeenCalledTimes(2);
     // The lessons' teachers are told once for the swap, and not the one who makes it (teacher-notices.ts).
     expect(teachers).toHaveBeenCalledTimes(1);
-    expect(teachers).toHaveBeenCalledWith(tx, notifications, expect.objectContaining({ schoolId: SCHOOL, actorId: user.userId }));
+    expect(teachers).toHaveBeenCalledWith(tx, notifications, expect.objectContaining({ schoolId: SCHOOL, actorId: 'u1' }));
     expect(teachers.mock.calls[0]![2].changes.map((change) => change.lessonId).sort()).toEqual(swap.moves.map((move) => move.lessonId).sort());
     teachers.mockRestore();
     // Each lesson's notice names a guardian's children (N3).
