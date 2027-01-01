@@ -97,9 +97,16 @@ All in the Supabase dashboard:
    templates send, so they work unchanged. A link to the page itself is
    recommended instead: it is used up only when somebody presses Save, while
    the default one is used up by whoever opens it first, which a mail scanner
-   that follows links does before the person. It also works on any device,
-   where a reset asked for on the web works with the default template only in
-   the browser that asked. In *Invite user*:
+   that follows links does before the person. The default templates also open
+   an address with a session in it: the page ends that session when it is left,
+   unless the browser has become signed in with it, but where the whole browser
+   is closed, or the page has stood open longer than the session's access token
+   lives (an hour as Supabase comes), the session can stay live in the browser's
+   history. A link to the page itself names no
+   address, so unless its person is the one already signed in, the page says
+   whose password it is at the first press and changes it at the second. It does
+   the same, whatever the link, wherever somebody else is signed in. In
+   *Invite user*:
 
    ```html
    <a href="{{ .RedirectTo }}?token_hash={{ .TokenHash }}&type=invite">Choose your password</a>
@@ -8941,6 +8948,7 @@ K6 is made in parts, each its own release; this section grows with them.
 A teacher who reports their own absence (`TeacherAbsencesService.tellAdmins`) has always written an inbox notice, `TEACHER_ABSENCE_REPORTED`, to the school's active administrators. It could not leave the inbox: a `CHECK` on `NotificationOptOuts` (`NotificationOptOuts_absence_report_is_never_a_type`, 20261013100000) kept an opt-out row for it from existing, and the gateway kept the type out of every list and out of the delivery (`NEVER_EXTERNAL`). It now can go as a **mail**, and never as a push:
 
 - **The mail says that a teacher has reported an absence, and nothing more**: no name, no day, no reason (`ABSENCE_REPORTED_MAIL_BODY`, bilingual like the other fixed letters). A mail is read on any screen; the notice in the inbox keeps who and when, behind the login, as before. Never why.
+- **Who is told**: the school's other active administrators, of a person's own report, a teacher's or an administrator's. A registration of somebody else's tells nobody, and nobody is told of their own.
 - **It goes to the same administrators as the inbox notice, through the queue of §40**, and only where `RESEND_API_KEY` is set (production today: it is not, so nothing is sent and nothing is queued; §40.3).
 - **An administrator can switch it off** under their notification settings, like any other type (`TYPES_BY_ROLE.SCHOOL_ADMIN`, the label *Lärarfrånvaro* was already in both apps' lists): the opt-out is read by user when the row is planned. A teacher, a guardian and a pupil are not offered the switch (`NOTIFICATION_TYPE_NOT_OFFERED`).
 - **It is never pushed**: `NEVER_PUSHED` replaces `NEVER_EXTERNAL`, and `app.push_targets` still answers nothing for the type, so the database says the same behind the gateway.
@@ -10211,6 +10219,8 @@ Two more limits:
 
 `20270425090000_kommandes_sammanfattning_ar_en_notistyp` adds the notice type. `20270425100000_kommandes_dagliga_sammanfattning` adds the column `ComingTaskSettings.dailyDigest` (false), the two tables, the job's two functions and a trigger on the settings that drops the picture when the school turns the summary on or off; it waits at most 30 s for `Schools` and `ComingTaskSettings` and changes nothing if they are not free. It is then recorded as failed (P3018): run `prisma migrate resolve --rolled-back 20270425100000_kommandes_dagliga_sammanfattning` and then `prisma migrate deploy` again. Run both **before** the pull request is merged: the new API reads the column, and without it the school's Kommande settings and the job fail. The API before it does not know the column or the type and keeps working.
 
+`20270428090000_kommandes_sammanfattning_raknas_utan_nastlade_loopar` makes the run's function join without nested loops where the planner has a choice, and turns JIT off in it (the penalty on the loops that stay would have it compiled at every run). Before it, a school of 1 000 pupils with 500 changed items took 0.2 s with statistics and about 9 s or more, the time the job gives it, on tables never analysed; now it takes about 0.2 s in both. It changes no rows, locks no table, and may run before or after the API.
+
 The job runs with the API (`COMING_DIGEST_BACKGROUND=off` stops it). It reads every coming item of the school once a day and writes one notice to each person told. A school's rows of its runs (`ComingDigests`: the day, the time and two counts) older than 60 days are removed by the next run.
 
 ### 74.4 Rollback
@@ -10273,10 +10283,30 @@ Merge as usual; the API and the web deploy from the same merge. A web that is ah
 
 ### 76.3 What is not done
 
-- The pupil's row policy on `AttendanceRecords` is unchanged; moving it to the API's role is a migration of its own, after this is in production.
 - The pupil's direct read of `CalendarLessons` is unchanged.
-- A mark on a lesson of a class or a teaching group the pupil has left has no day, time or subject (*—*).
 
 ### 76.4 Tests
 
-`src/attendance/student-attendance.service.spec.ts`, `test/student-attendance.e2e-spec.ts`, `src/family/family-schedule.service.spec.ts`, `test/family-schedule.e2e-spec.ts`, `web/app/[locale]/(app)/student/page.test.tsx`, `web/app/[locale]/(app)/student/attendance/page.test.tsx`, `web/app/[locale]/(app)/student/layout.test.tsx`, `web/lib/pupil-week.test.ts`, `web/lib/own-attendance.contract.test.ts` and `web/lib/direct-reads.test.ts`. On a real database: `scripts/test/probe-elevens-narvaro.ts`, run by the adapter probe (the pupil's own marks and nobody else's, no row in the read log, and after a change of class which lessons still have day, time and subject).
+`src/attendance/student-attendance.service.spec.ts`, `test/student-attendance.e2e-spec.ts`, `src/family/family-schedule.service.spec.ts`, `test/family-schedule.e2e-spec.ts`, `web/app/[locale]/(app)/student/page.test.tsx`, `web/app/[locale]/(app)/student/attendance/page.test.tsx`, `web/app/[locale]/(app)/student/layout.test.tsx`, `web/lib/pupil-week.test.ts`, `web/lib/own-attendance.contract.test.ts` and `web/lib/direct-reads.test.ts`. On a real database: `scripts/test/probe-elevens-narvaro.ts`, run by the adapter probe (the pupil's own marks and nobody else's, no row in the read log, every mark with its lesson after a change of class, and the purge cutoff).
+
+## 77. A pupil reads their attendance through a database function
+
+Migration `20270427090000_eleven_laser_sin_narvaro_genom_en_funktion`.
+
+### 77.1 The rule
+
+`app.pupil_own_attendance()` answers a signed-in, active pupil their own latest 200 marks, the latest saved first, each with the lesson's day, start, end and subject, also for a class or a teaching group they have left, and nothing else of the mark. It takes no argument and is the API role's to execute. `GET /api/v1/attendance/mine` reads it, and its answer has the shape of the section on the pupil's own pages. The pupil's arm on `AttendanceRecords` (`attendance_student_select`) is the API role's: no arm reads the table for PostgREST's role.
+
+### 77.2 Order
+
+Apply the migration before merging, and only once the release of *The pupil's own pages read through the API* is live. A web from before that release reads the table itself: after the migration its attendance page shows no marks until it is reloaded. The API running before the merge reads as before.
+
+The migration waits at most 30 s for `AttendanceRecords` without queueing for it; teachers write there, and an autovacuum can hold it past that, so run it in a quiet moment. It is one transaction: if it gives up nothing is changed (`prisma migrate resolve --rolled-back 20270427090000_eleven_laser_sin_narvaro_genom_en_funktion`, then deploy again).
+
+### 77.3 Rollback
+
+The migration stays. Revert the code of the merge (`student-attendance.service.ts`, its spec and e2e spec, and `probe-elevens-narvaro.ts`), not the migration or the sections of `rls-policies.sql`: the API reads the table through the pupil's arm again, which the API's role has, and the function stays unused. No SQL is needed. If the pupil's pages are reverted to reading the database directly as well, the arm must go back to PostgREST's role in a new migration (`ALTER POLICY "attendance_student_select" ON "AttendanceRecords" TO "authenticated";`).
+
+### 77.4 Tests
+
+`src/attendance/student-attendance.service.spec.ts` and `test/student-attendance.e2e-spec.ts`. On a real database: section 690 of `scripts/test/rls-policies.sql` (who gets what, the 200 latest and their order, PostgREST's role) with sections 126 and 127, and `scripts/test/probe-elevens-narvaro.ts`, run by the adapter probe.

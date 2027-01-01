@@ -7,12 +7,18 @@ import { asDay, schoolTimezone } from '../cover/cover-context';
 import { PrismaService } from '../database/prisma.service';
 import { schoolClock } from '../family/family-schedule.service';
 
-/** The pupil's page lists this many marks, the latest saved first. */
-export const OWN_ATTENDANCE_LIMIT = 200;
+/** A row of app.pupil_own_attendance: a mark, with its lesson. */
+interface OwnMark {
+  status: AttendanceStatus;
+  day: Date;
+  startsAt: Date;
+  endsAt: Date;
+  subject: string;
+}
 
 export interface OwnAttendanceRecord {
   status: AttendanceStatus;
-  /** HH:MM on the school's clock. Null where the pupil no longer reads the lesson: one of a class or a teaching group they have left. */
+  /** HH:MM on the school's clock. Every mark comes with its lesson; the web reads the field as one that may be null. */
   lesson: { date: string; start: string; end: string; subject: string } | null;
 }
 
@@ -27,8 +33,10 @@ export interface OwnAttendance {
  * time (on the school's clock, as the pupil's week says it), its subject and
  * the mark, and nothing else of the row.
  *
- * Read under the pupil's own row security: their own marks
- * (attendance_student_select) and the lessons they read today.
+ * The database decides whose marks and which (app.pupil_own_attendance,
+ * 20270427090000): it takes no argument and answers an active pupil their own
+ * latest 200, the latest saved first, each with its lesson, also one of a
+ * class or a teaching group they have left.
  */
 @Injectable()
 export class StudentAttendanceService {
@@ -37,21 +45,8 @@ export class StudentAttendanceService {
   async own(user: AuthenticatedUser): Promise<OwnAttendance> {
     const schoolId = requireSchoolId(user);
     return this.prisma.withRls(user, async (tx) => {
-      const marks = await tx.attendanceRecord.findMany({
-        where: { schoolId, studentId: user.userId },
-        select: { calendarLessonId: true, status: true },
-        orderBy: [{ recordedAt: 'desc' }, { id: 'desc' }],
-        take: OWN_ATTENDANCE_LIMIT,
-      });
-      // The lessons apart from the marks: the relation is required, and row security may hide the lesson.
-      const lessons =
-        marks.length === 0
-          ? []
-          : await tx.calendarLesson.findMany({
-              where: { schoolId, id: { in: marks.map((mark) => mark.calendarLessonId) } },
-              select: { id: true, date: true, startsAt: true, endsAt: true, subject: { select: { name: true } } },
-            });
-      const lessonById = new Map(lessons.map((lesson) => [lesson.id, lesson]));
+      const marks = await tx.$queryRaw<OwnMark[]>`
+        SELECT status, day, starts_at AS "startsAt", ends_at AS "endsAt", subject FROM app.pupil_own_attendance()`;
       const timezone = await schoolTimezone(tx, schoolId);
       const purged = await tx.$queryRaw<Array<{ purged_before: Date }>>(
         Prisma.sql`SELECT purged_before FROM app.retention_purged_before() WHERE data_type = 'ATTENDANCE'`,
@@ -60,20 +55,15 @@ export class StudentAttendanceService {
       await recordRead(tx, 'ATTENDANCE', [user.userId], user.channel);
       return {
         purgedBefore: purged[0] ? asDay(purged[0].purged_before) : null,
-        records: marks.map((mark) => {
-          const lesson = lessonById.get(mark.calendarLessonId);
-          return {
-            status: mark.status,
-            lesson: lesson
-              ? {
-                  date: asDay(lesson.date),
-                  start: schoolClock(lesson.startsAt, timezone),
-                  end: schoolClock(lesson.endsAt, timezone),
-                  subject: lesson.subject.name,
-                }
-              : null,
-          };
-        }),
+        records: marks.map((mark) => ({
+          status: mark.status,
+          lesson: {
+            date: asDay(mark.day),
+            start: schoolClock(mark.startsAt, timezone),
+            end: schoolClock(mark.endsAt, timezone),
+            subject: mark.subject,
+          },
+        })),
       };
     });
   }

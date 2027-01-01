@@ -167,7 +167,7 @@ export function FoundHerePicker({
           returnKeyType="search"
         />
 
-        <View accessibilityLiveRegion="polite">
+        <View accessibilityLiveRegion="polite" collapsable={false}>
           {search.kind === 'IDLE' ? <Text style={styles.note}>{t('crisis.foundHere.hint')}</Text> : null}
           {search.kind === 'SEARCHING' ? <Text style={styles.note}>{t('crisis.foundHere.searching')}</Text> : null}
           {search.kind === 'OFFLINE' ? <Text style={[styles.note, { color: colors.warning, fontWeight: '700' }]}>{t('crisis.foundHere.needsNetwork')}</Text> : null}

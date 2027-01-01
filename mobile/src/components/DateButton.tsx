@@ -12,11 +12,13 @@ interface Props {
   /** The first and the last day that can be chosen. */
   readonly min?: string;
   readonly max?: string;
+  /** While what holds the date is on its way. */
+  readonly disabled?: boolean;
   readonly onChange: (date: string) => void;
 }
 
 /** A date chosen by tapping: the field opens a month, Monday first. Nothing is typed. */
-export function DateButton({ label, value, min, max, onChange }: Props): React.JSX.Element {
+export function DateButton({ label, value, min, max, disabled, onChange }: Props): React.JSX.Element {
   const { t, locale } = useI18n();
   const styles = usePickerStyles();
   const [open, setOpen] = useState(false);
@@ -27,13 +29,15 @@ export function DateButton({ label, value, min, max, onChange }: Props): React.J
         accessibilityRole="button"
         accessibilityLabel={t('picker.fieldA11y', { label, value: formatFullDay(value, locale) })}
         accessibilityHint={t('picker.openCalendar')}
+        accessibilityState={{ disabled: disabled === true }}
+        disabled={disabled === true}
         style={styles.field}
         onPress={() => setOpen(true)}
       >
         <Text style={styles.fieldText}>{formatPickedDay(value, locale)}</Text>
       </TouchableOpacity>
       {/* Mounted when opened, so that the calendar starts on the value's month each time. */}
-      {open ? (
+      {open && disabled !== true ? (
         <Calendar
           title={label}
           value={value}

@@ -16885,8 +16885,9 @@ ROLLBACK;
 -- The catalogue. On Users, AttendanceRecords, AbsenceReports, LeaveRequests,
 -- GuardianStudents and StudentGroupMembers, the arms that show rows to
 -- authenticated (FOR SELECT or FOR ALL, TO authenticated or PUBLIC) are
--- exactly the six own-row arms the migration names; every other is the
--- API's role's. A later migration that recreates an arm TO authenticated, or
+-- exactly five own-row arms: the six the migration names, less the pupil's
+-- arm on AttendanceRecords, which is the API role's since 20270427090000
+-- (section 690). Every other is the API's role's. A later migration that recreates an arm TO authenticated, or
 -- adds one (a mentor's read of a leave request, say), fails here, so the
 -- read goes through the gateway and its log instead. And every function a
 -- signed-in user may execute that reads the six tables is SECURITY DEFINER:
@@ -16897,7 +16898,7 @@ ROLLBACK;
 DO $$
 DECLARE
   got text;
-  want text := 'AbsenceReports.absence_reports_student_select AttendanceRecords.attendance_student_select '
+  want text := 'AbsenceReports.absence_reports_student_select '
             || 'GuardianStudents.guardian_students_own_select LeaveRequests.leave_requests_student_select '
             || 'StudentGroupMembers.student_group_members_own_select Users.users_self_select';
   bad text;
@@ -16938,8 +16939,8 @@ END $$;
 --
 -- In the läslogg school, each person in turn, first as authenticated and
 -- then as app_authenticated: the admin, a teacher, the guardian and the
--- pupil. Directly each sees their own row and their own rows of the six
--- tables and nothing of anyone else; through the API's role the admin and
+-- pupil. Directly each sees their own row and their own rows of five of the
+-- six tables (not their marks: section 690) and nothing of anyone else; through the API's role the admin and
 -- the teacher see the school, the guardian their child. The policies on
 -- other tables that read the six as the reader still work directly: the pupil
 -- reads their teaching group's lesson (calendar_lessons_teaching_group_select
@@ -17032,7 +17033,7 @@ BEGIN
   SELECT count(*) INTO n FROM "Users";
   IF n <> 1 THEN RAISE EXCEPTION 'direct reads: the pupil reads % Users rows directly', n; END IF;
   SELECT count(*) INTO n FROM "AttendanceRecords";
-  IF n <> 1 THEN RAISE EXCEPTION 'direct reads: the pupil lost their own mark (% read)', n; END IF;
+  IF n <> 0 THEN RAISE EXCEPTION 'direct reads: the pupil reads % marks directly', n; END IF;
   SELECT (SELECT count(*) FROM "AbsenceReports") INTO n;
   IF n < 1 THEN RAISE EXCEPTION 'direct reads: the pupil lost their own absence report'; END IF;
   SELECT count(*) INTO n FROM "LeaveRequests";
@@ -17044,6 +17045,8 @@ BEGIN
     JOIN "StudentGroupMembers" m ON m."studentGroupId" = l."studentGroupId";
   IF n < 1 THEN RAISE EXCEPTION 'direct reads: the pupil no longer reads their teaching group''s lesson'; END IF;
   SET LOCAL ROLE app_authenticated;
+  SELECT count(*) INTO n FROM "AttendanceRecords";
+  IF n <> 1 THEN RAISE EXCEPTION 'direct reads: the pupil reads % of their own marks through the API', n; END IF;
 END $$;
 ROLLBACK;
 
@@ -73880,5 +73883,223 @@ BEGIN
   PERFORM pg_temp.vo_expect('670 a school that does not exist', pg_temp.vo_val(format('SELECT count(*)::text FROM app.coming_digest(gen_random_uuid(), %L)', today)), 'E:KM404');
 
   RAISE NOTICE 'ut 670: % checks', current_setting('vo.checks');
+END $$;
+ROLLBACK;
+
+-- ---------------------------------------------------------------------------
+-- Elevens egen närvaro genom en funktion (20270427090000), section 690: app.pupil_own_attendance().
+--
+-- In the matrix school, on a year of its own that the section rolls back:
+--   * a pupil gets their own marks with the lesson's day, times and subject, also for a class and a teaching group they
+--     have left, whose lessons their own arms do not show; a classmate's mark on the same lessons is not theirs;
+--   * past 200 marks they get the 200 latest saved, whatever day the lesson was held, and marks saved at the same instant
+--     come by id, at the cut too;
+--   * a guardian, a teacher and an administrator (each with a mark that names them), the huvudman's reader, a deactivated
+--     pupil, a pupil of another school and no principal get nothing;
+--   * PostgREST's role may not call it and reads nothing of the table; the pupil's arm is the API role's;
+--   * the function: no argument, five columns, SECURITY DEFINER with a pinned search_path, the API role's to execute.
+-- ---------------------------------------------------------------------------
+
+BEGIN;
+SELECT set_config('vo.checks', '0', true);
+CREATE FUNCTION pg_temp.e690_user(p_school uuid, p_name text, p_role text, p_class uuid DEFAULT NULL) RETURNS jsonb LANGUAGE plpgsql AS $f$
+DECLARE
+  sub uuid := gen_random_uuid();
+  made uuid;
+BEGIN
+  INSERT INTO "Users" ("schoolId", email, "firstName", "lastName", role, "authId", "isActive", "studentGroupId", "updatedAt")
+  VALUES (p_school, format('e690-%s@example.invalid', p_name), 'E690', p_name, p_role::"UserRole", sub, true, p_class, now()) RETURNING id INTO made;
+  RETURN jsonb_build_object('id', made, 'sub', sub);
+END $f$;
+CREATE FUNCTION pg_temp.e690_group(p_school uuid, p_year uuid, p_name text, p_kind text) RETURNS uuid LANGUAGE plpgsql AS $f$
+DECLARE made uuid;
+BEGIN
+  INSERT INTO "StudentGroups" ("schoolId", "academicYearId", name, kind, "updatedAt")
+  VALUES (p_school, p_year, 'e690 ' || p_name, p_kind::"StudentGroupKind", now()) RETURNING id INTO made;
+  RETURN made;
+END $f$;
+-- One hour of a group, from a time of day in UTC.
+CREATE FUNCTION pg_temp.e690_lesson(p_school uuid, p_subject uuid, p_group uuid, p_day date, p_from time) RETURNS uuid LANGUAGE plpgsql AS $f$
+DECLARE made uuid;
+BEGIN
+  INSERT INTO "CalendarLessons" ("schoolId", "subjectId", "studentGroupId", date, "startsAt", "endsAt", "updatedAt")
+  VALUES (p_school, p_subject, p_group, p_day, (p_day + p_from) AT TIME ZONE 'UTC', (p_day + p_from + interval '1 hour') AT TIME ZONE 'UTC', now())
+  RETURNING id INTO made;
+  RETURN made;
+END $f$;
+CREATE FUNCTION pg_temp.e690_mark(p_school uuid, p_lesson uuid, p_student uuid, p_status text, p_saved timestamptz) RETURNS void LANGUAGE sql AS $f$
+  INSERT INTO "AttendanceRecords" ("schoolId", "calendarLessonId", "studentId", status, "recordedAt", note, "updatedAt")
+  VALUES (p_school, p_lesson, p_student, p_status::"AttendanceStatus", p_saved, 'e690 anteckning', now());
+$f$;
+-- What the function answers its caller, row by row in its own order.
+CREATE FUNCTION pg_temp.e690_mine() RETURNS text LANGUAGE sql AS $f$
+  SELECT coalesce(string_agg(format('%s %s %s-%s %s', t.status, t.day, to_char(t.starts_at AT TIME ZONE 'UTC', 'HH24:MI'),
+                                    to_char(t.ends_at AT TIME ZONE 'UTC', 'HH24:MI'), replace(t.subject, 'e690 ', '')), ' | ' ORDER BY t.n), '-')
+    FROM app.pupil_own_attendance() WITH ORDINALITY AS t(status, day, starts_at, ends_at, subject, n);
+$f$;
+
+DO $$
+DECLARE
+  full_admin constant text := '00000000-0000-4000-8000-000000000105';
+  huvudman_reader constant text := 'fe000000-0000-4000-8000-000000000260';
+  other_pupil constant text := '00000000-0000-4000-8000-000000000002';
+  t0 constant timestamptz := '2071-06-01 12:00:00+00';
+  s uuid;
+  y uuid;
+  subj uuid;
+  lang uuid;
+  was uuid;
+  now_in uuid;
+  grp uuid;
+  pupil jsonb; mate jsonb; many jsonb; leaver jsonb; guardian jsonb; teacher jsonb;
+  admin_id uuid;
+  l_was uuid;
+  l_grp uuid;
+  l_now uuid;
+  l_unsaved uuid;
+  got text;
+  want text;
+  n bigint;
+  who record;
+BEGIN
+  PERFORM pg_temp.vo_as(full_admin);
+  s := app.current_school_id();
+  admin_id := app.current_user_id();
+  y := pg_temp.vo_year('690');
+  INSERT INTO "Subjects" ("schoolId", name, code, "updatedAt") VALUES (s, 'e690 ämne', 'E690A', now()) RETURNING id INTO subj;
+  INSERT INTO "Subjects" ("schoolId", name, code, "updatedAt") VALUES (s, 'e690 språk', 'E690B', now()) RETURNING id INTO lang;
+  was := pg_temp.e690_group(s, y, 'förr', 'CLASS');
+  now_in := pg_temp.e690_group(s, y, 'nu', 'CLASS');
+  grp := pg_temp.e690_group(s, y, 'grupp', 'TEACHING_GROUP');
+  pupil := pg_temp.e690_user(s, 'pupil', 'STUDENT', now_in);
+  mate := pg_temp.e690_user(s, 'mate', 'STUDENT', now_in);
+  many := pg_temp.e690_user(s, 'many', 'STUDENT', now_in);
+  leaver := pg_temp.e690_user(s, 'leaver', 'STUDENT', now_in);
+  guardian := pg_temp.e690_user(s, 'guardian', 'GUARDIAN');
+  teacher := pg_temp.e690_user(s, 'teacher', 'TEACHER');
+  INSERT INTO "GuardianStudents" ("schoolId", "guardianId", "studentId") VALUES (s, (guardian ->> 'id')::uuid, (pupil ->> 'id')::uuid);
+
+  -- A class the pupil has left, a teaching group they are not in, and their own class: one mark on each, and one never saved.
+  l_was := pg_temp.e690_lesson(s, subj, was, DATE '2071-08-16', TIME '08:00');
+  l_grp := pg_temp.e690_lesson(s, lang, grp, DATE '2071-08-17', TIME '10:00');
+  l_now := pg_temp.e690_lesson(s, subj, now_in, DATE '2071-08-18', TIME '13:00');
+  l_unsaved := pg_temp.e690_lesson(s, subj, now_in, DATE '2071-08-19', TIME '08:00');
+  PERFORM pg_temp.e690_mark(s, l_was, (pupil ->> 'id')::uuid, 'LATE', t0 - interval '3 hours');
+  PERFORM pg_temp.e690_mark(s, l_grp, (pupil ->> 'id')::uuid, 'ABSENT', t0 - interval '2 hours');
+  PERFORM pg_temp.e690_mark(s, l_now, (pupil ->> 'id')::uuid, 'PRESENT', t0 - interval '1 hour');
+  PERFORM pg_temp.e690_mark(s, l_unsaved, (pupil ->> 'id')::uuid, 'UNKNOWN', NULL);
+  -- The classmate's, saved later than any of the pupil's: a read that forgot whose marks would put them first.
+  PERFORM pg_temp.e690_mark(s, l_was, (mate ->> 'id')::uuid, 'EXCUSED', t0);
+  PERFORM pg_temp.e690_mark(s, l_grp, (mate ->> 'id')::uuid, 'EXCUSED', t0 + interval '1 minute');
+  PERFORM pg_temp.e690_mark(s, l_now, (mate ->> 'id')::uuid, 'EXCUSED', t0 + interval '2 minutes');
+
+  -- The function's four values for each, and nothing of the classmate's. A mark never saved sorts first, as DESC does.
+  PERFORM pg_temp.vo_as(pupil ->> 'sub');
+  SELECT count(*) INTO n FROM "CalendarLessons" WHERE id IN (l_was, l_grp);
+  PERFORM pg_temp.vo_expect('690 their own arms show neither left lesson', n::text, '0');
+  PERFORM pg_temp.vo_expect('690 the pupil', pg_temp.e690_mine(),
+    'UNKNOWN 2071-08-19 08:00-09:00 ämne | PRESENT 2071-08-18 13:00-14:00 ämne | '
+    'ABSENT 2071-08-17 10:00-11:00 språk | LATE 2071-08-16 08:00-09:00 ämne');
+  PERFORM pg_temp.vo_as(mate ->> 'sub');
+  PERFORM pg_temp.vo_expect('690 the classmate', pg_temp.e690_mine(),
+    'EXCUSED 2071-08-18 13:00-14:00 ämne | EXCUSED 2071-08-17 10:00-11:00 språk | EXCUSED 2071-08-16 08:00-09:00 ämne');
+
+  -- 205 marks, the lesson of day k saved k minutes before t0: the latest saved is the earliest lesson. Days 10-14 are saved at one
+  -- instant, with ids in neither the order of the days nor its reverse; days 200 and 201 at one instant too, so that the id decides
+  -- which of them is the 200th.
+  PERFORM pg_temp.vo_as(full_admin);
+  WITH made AS (
+    INSERT INTO "CalendarLessons" ("schoolId", "subjectId", "studentGroupId", date, "startsAt", "endsAt", "updatedAt")
+    SELECT s, subj, now_in, DATE '2071-09-01' + k, (DATE '2071-09-01' + k + TIME '08:00') AT TIME ZONE 'UTC',
+           (DATE '2071-09-01' + k + TIME '09:00') AT TIME ZONE 'UTC', now()
+      FROM generate_series(1, 205) k
+    RETURNING id, "date"
+  )
+  INSERT INTO "AttendanceRecords" (id, "schoolId", "calendarLessonId", "studentId", status, "recordedAt", "updatedAt")
+  SELECT coalesce(('{"10": "69000000-0000-4000-8000-000000000003", "11": "69000000-0000-4000-8000-000000000005",
+                     "12": "69000000-0000-4000-8000-000000000001", "13": "69000000-0000-4000-8000-000000000004",
+                     "14": "69000000-0000-4000-8000-000000000002", "200": "69000000-0000-4000-8000-000000000006",
+                     "201": "69000000-0000-4000-8000-000000000007"}'::jsonb ->> m.k::text)::uuid, gen_random_uuid()),
+         s, m.id, (many ->> 'id')::uuid, 'PRESENT',
+         t0 - make_interval(mins => CASE WHEN m.k BETWEEN 10 AND 14 THEN 10 WHEN m.k = 201 THEN 200 ELSE m.k END), now()
+    FROM (SELECT id, "date" - DATE '2071-09-01' AS k FROM made) m
+   ORDER BY m.k;
+  SELECT string_agg(x.k::text, ',' ORDER BY x.place) INTO want
+    FROM (SELECT k, k AS place FROM generate_series(1, 9) k
+          UNION ALL SELECT k, place FROM (VALUES (11, 10), (13, 11), (10, 12), (14, 13), (12, 14)) v(k, place)
+          UNION ALL SELECT k, k FROM generate_series(15, 199) k
+          UNION ALL SELECT 201, 200) x;
+  PERFORM pg_temp.vo_as(many ->> 'sub');
+  SELECT string_agg((t.day - DATE '2071-09-01')::text, ',' ORDER BY t.n) INTO got
+    FROM app.pupil_own_attendance() WITH ORDINALITY AS t(status, day, starts_at, ends_at, subject, n);
+  PERFORM pg_temp.vo_expect('690 the 200 latest saved, ties by id', got, want);
+
+  -- Who gets nothing. The guardian, the teacher and the administrator are each named by a mark, so that the role is what answers.
+  PERFORM pg_temp.vo_as(full_admin);
+  PERFORM pg_temp.e690_mark(s, l_now, (guardian ->> 'id')::uuid, 'PRESENT', t0);
+  PERFORM pg_temp.e690_mark(s, l_now, (teacher ->> 'id')::uuid, 'PRESENT', t0);
+  PERFORM pg_temp.e690_mark(s, l_now, admin_id, 'PRESENT', t0);
+  PERFORM pg_temp.e690_mark(s, l_now, (leaver ->> 'id')::uuid, 'PRESENT', t0);
+  PERFORM pg_temp.vo_as(leaver ->> 'sub');
+  PERFORM pg_temp.vo_expect('690 the leaver while active', pg_temp.e690_mine(), 'PRESENT 2071-08-18 13:00-14:00 ämne');
+  PERFORM pg_temp.vo_as(full_admin);
+  UPDATE "Users" SET "isActive" = false WHERE id = (leaver ->> 'id')::uuid;
+  FOR who IN
+    SELECT * FROM (VALUES
+      ('the pupil''s guardian', guardian ->> 'sub'),
+      ('a teacher', teacher ->> 'sub'),
+      ('an administrator', full_admin),
+      ('a deactivated pupil', leaver ->> 'sub'),
+      ('no principal', NULL)) v(label, sub)
+  LOOP
+    PERFORM pg_temp.vo_as(who.sub);
+    PERFORM pg_temp.vo_expect('690 nothing: ' || who.label, pg_temp.e690_mine(), '-');
+  END LOOP;
+  PERFORM pg_temp.vo_as(other_pupil);
+  SELECT count(*) INTO n FROM app.pupil_own_attendance() WHERE subject LIKE 'e690 %';
+  PERFORM pg_temp.vo_expect('690 nothing of this school: another school''s pupil', n::text, '0');
+  PERFORM set_config('request.jwt.claims', json_build_object('sub', huvudman_reader)::text, true);
+  PERFORM set_config('request.headers', json_build_object('x-school-id', s)::text, true);
+  PERFORM pg_temp.vo_expect('690 the huvudman''s reader is in the school', app.current_school_id()::text, s::text);
+  PERFORM pg_temp.vo_expect('690 nothing: the huvudman''s reader', pg_temp.e690_mine(), '-');
+
+  -- PostgREST's role: no right to call, and no arm on the table. The API's role reads the pupil's rows through the arm as before.
+  PERFORM pg_temp.vo_as(pupil ->> 'sub');
+  SET LOCAL ROLE authenticated;
+  BEGIN
+    PERFORM count(*) FROM app.pupil_own_attendance();
+    got := 'called';
+  EXCEPTION WHEN insufficient_privilege THEN
+    got := '42501';
+  END;
+  SELECT count(*) INTO n FROM "AttendanceRecords";
+  RESET ROLE;
+  PERFORM pg_temp.vo_expect('690 PostgREST''s role calls', got, '42501');
+  PERFORM pg_temp.vo_expect('690 PostgREST''s role reads the table', n::text, '0');
+  SELECT count(*) INTO n FROM "AttendanceRecords";
+  PERFORM pg_temp.vo_expect('690 the API''s role reads the pupil''s own rows', n::text, '4');
+
+  -- The catalogue.
+  PERFORM pg_temp.vo_expect('690 no argument, five columns, a definer',
+    (SELECT format('(%s) %s %s %s', pg_get_function_identity_arguments(p.oid), pg_get_function_result(p.oid), p.prosecdef, p.provolatile)
+       FROM pg_proc p WHERE p.oid = 'app.pupil_own_attendance()'::regprocedure),
+    '() TABLE(status text, day date, starts_at timestamp with time zone, ends_at timestamp with time zone, subject text) t s');
+  PERFORM pg_temp.vo_true('690 a pinned search_path',
+    (SELECT 'search_path="public", "pg_temp"' = ANY (proconfig) OR 'search_path=public, pg_temp' = ANY (proconfig)
+       FROM pg_proc WHERE oid = 'app.pupil_own_attendance()'::regprocedure));
+  PERFORM pg_temp.vo_expect('690 who may execute it',
+    (SELECT coalesce(string_agg(coalesce(r.rolname, 'PUBLIC'), ',' ORDER BY r.rolname), '-')
+       FROM pg_proc p CROSS JOIN LATERAL aclexplode(p.proacl) a LEFT JOIN pg_roles r ON r.oid = a.grantee
+      WHERE p.oid = 'app.pupil_own_attendance()'::regprocedure AND a.grantee <> p.proowner),
+    'app_authenticated');
+  PERFORM pg_temp.vo_expect('690 the pupil''s arm',
+    (SELECT roles::text FROM pg_policies WHERE schemaname = 'public' AND tablename = 'AttendanceRecords' AND policyname = 'attendance_student_select'),
+    '{app_authenticated}');
+  PERFORM pg_temp.vo_expect('690 no arm reads the table outside the API',
+    (SELECT coalesce(string_agg(policyname, ', ' ORDER BY policyname), '-') FROM pg_policies
+      WHERE schemaname = 'public' AND tablename = 'AttendanceRecords' AND cmd IN ('SELECT', 'ALL') AND roles && ARRAY['authenticated', 'anon', 'public']::name[]),
+    '-');
+
+  RAISE NOTICE 'ut 690: % checks', current_setting('vo.checks');
 END $$;
 ROLLBACK;
