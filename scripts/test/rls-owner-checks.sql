@@ -11205,3 +11205,89 @@ BEGIN
   RAISE NOTICE 'ut 710o: % checks', current_setting('ut.checks');
 END $$;
 ROLLBACK;
+
+-- 750o ----------------------------------------------------------------------
+-- ---------------------------------------------------------------------------
+-- Section 750: the pupils of the year that is activated get a new Person version (20270507090000). The owner plants and writes.
+--   * the pupils placed in the year get one when its flag goes up, all in one statement;
+--   * a pupil of the year that was active, and a pupil whose row in the year is closed, get none;
+--   * a change of a year's dates gives no pupil one;
+--   * the year that stops being given out raises its pupils, whether the statement that takes the flag away sees it or not.
+-- ---------------------------------------------------------------------------
+BEGIN;
+-- The closed row below is planted by hand; the guard comes back with the rollback.
+ALTER TABLE "StudentEnrollments" DISABLE TRIGGER "StudentEnrollments_written_by_trigger";
+CREATE FUNCTION pg_temp.ylv_count() RETURNS trigger LANGUAGE plpgsql AS $f$
+BEGIN
+  IF EXISTS (SELECT 1 FROM n WHERE n."resource" = 'Person') THEN
+    PERFORM set_config('ut.raises', (coalesce(nullif(current_setting('ut.raises', true), ''), '0')::integer + 1)::text, true);
+  END IF;
+  RETURN NULL;
+END $f$;
+CREATE TRIGGER rls750_count AFTER INSERT ON "Ss12000EntityVersions" REFERENCING NEW TABLE AS n FOR EACH STATEMENT EXECUTE FUNCTION pg_temp.ylv_count();
+-- The pupils whose Person has been raised since the last look, by name, and in how many statements; then the versions are taken away again.
+CREATE FUNCTION pg_temp.ylv_raised(p_school uuid) RETURNS text LANGUAGE plpgsql AS $f$
+DECLARE
+  found text;
+BEGIN
+  SELECT coalesce(string_agg(u."lastName", ',' ORDER BY u."lastName"), '-') INTO found
+    FROM "Ss12000EntityVersions" v JOIN "Users" u ON u."id" = v."entityId"
+   WHERE v."schoolId" = p_school AND v."resource" = 'Person';
+  found := found || ' in ' || coalesce(nullif(current_setting('ut.raises', true), ''), '0');
+  PERFORM set_config('app.ss12000_housekeeping', 'on', true);
+  DELETE FROM "Ss12000EntityVersions" WHERE "schoolId" = p_school AND "resource" = 'Person';
+  PERFORM set_config('app.ss12000_housekeeping', 'off', true);
+  PERFORM set_config('ut.raises', '0', true);
+  RETURN found;
+END $f$;
+DO $$
+DECLARE
+  s uuid; y_now uuid; y_next uuid; c_now uuid; c_next uuid; p_closed uuid;
+  who text;
+BEGIN
+  PERFORM set_config('request.jwt.claims', '', true);
+  PERFORM set_config('request.jwt.claim.sub', '', true);
+  INSERT INTO "Schools" (name, slug, "updatedAt") VALUES ('RLS 750', 'rls-750', now()) RETURNING id INTO s;
+  INSERT INTO "AcademicYears" ("schoolId", name, "startDate", "endDate", "isActive", "updatedAt")
+  VALUES (s, 'RLS 750 now', current_date - 400, current_date - 20, true, now()) RETURNING id INTO y_now;
+  INSERT INTO "AcademicYears" ("schoolId", name, "startDate", "endDate", "isActive", "predecessorId", "updatedAt")
+  VALUES (s, 'RLS 750 next', current_date - 10, current_date + 300, false, y_now, now()) RETURNING id INTO y_next;
+  INSERT INTO "StudentGroups" ("schoolId", "academicYearId", name, "updatedAt") VALUES (s, y_now, 'RLS 750 7A', now()) RETURNING id INTO c_now;
+  INSERT INTO "StudentGroups" ("schoolId", "academicYearId", name, "updatedAt") VALUES (s, y_next, 'RLS 750 7A', now()) RETURNING id INTO c_next;
+  FOREACH who IN ARRAY ARRAY['now', 'newa', 'newb', 'closed', 'none'] LOOP
+    INSERT INTO "Users" ("schoolId", email, "firstName", "lastName", role, "studentGroupId", "updatedAt")
+    VALUES (s, 'rls-750-' || who || '@example.invalid', 'E', who, 'STUDENT',
+            CASE who WHEN 'now' THEN c_now WHEN 'newa' THEN c_next WHEN 'newb' THEN c_next END, now());
+  END LOOP;
+  SELECT id INTO p_closed FROM "Users" WHERE "schoolId" = s AND "lastName" = 'closed';
+  INSERT INTO "StudentEnrollments" ("schoolId", "studentId", "academicYearId", "studentGroupId", "validFrom", "validTo", "updatedAt")
+  VALUES (s, p_closed, y_next, c_next, current_date - 10, current_date - 5, now());
+  PERFORM pg_temp.ylv_raised(s);
+
+  -- The activation, in the gateway's two statements.
+  UPDATE "AcademicYears" SET "isActive" = false WHERE "schoolId" = s AND "isActive";
+  UPDATE "AcademicYears" SET "isActive" = true WHERE id = y_next;
+  PERFORM pg_temp.ut_expect('750o the activation raises the pupils placed in the year, in one statement', pg_temp.ylv_raised(s), 'newa,newb in 1');
+
+  UPDATE "AcademicYears" SET "endDate" = "endDate" + 1 WHERE "schoolId" = s;
+  UPDATE "AcademicYears" SET "startDate" = "startDate" - 1 WHERE "schoolId" = s;
+  PERFORM pg_temp.ut_expect('750o dates alone raise nobody', pg_temp.ylv_raised(s), '- in 0');
+
+  -- The earlier year again. After the first statement the school has no active year and the later one, which has begun, is still given out.
+  UPDATE "AcademicYears" SET "isActive" = false WHERE "schoolId" = s AND "isActive";
+  PERFORM pg_temp.ut_expect('750o a begun year is still given out without an active year', pg_temp.ylv_raised(s), '- in 0');
+  UPDATE "AcademicYears" SET "isActive" = true WHERE id = y_now;
+  PERFORM pg_temp.ut_expect('750o the earlier year activated raises its pupils and those of the years no longer given out',
+    pg_temp.ylv_raised(s), 'newa,newb,now in 1');
+
+  -- A year that has not begun, activated early and then switched off: its classes stop being given out at once.
+  UPDATE "AcademicYears" SET "isActive" = false WHERE "schoolId" = s AND "isActive";
+  UPDATE "AcademicYears" SET "startDate" = current_date + 30 WHERE id = y_next;
+  UPDATE "AcademicYears" SET "isActive" = true WHERE id = y_next;
+  PERFORM pg_temp.ylv_raised(s);
+  UPDATE "AcademicYears" SET "isActive" = false WHERE id = y_next;
+  PERFORM pg_temp.ut_expect('750o a year that stops being given out raises its pupils', pg_temp.ylv_raised(s), 'newa,newb in 1');
+
+  RAISE NOTICE 'ut 750o: % checks', current_setting('ut.checks');
+END $$;
+ROLLBACK;
