@@ -1028,6 +1028,26 @@ describe('taking a request back', () => {
     await answerYes();
     expect(jest.mocked(withdrawLeaveRequest).mock.calls).toHaveLength(2);
   });
+
+  it('shows the request as taken back at once, also where the list cannot be read after', async () => {
+    read([own()]);
+    tree = await render();
+    await press(buttonsLabelled(tree, TAKE)[0]!);
+    jest.mocked(fetchLeaveRequests).mockRejectedValue(new TypeError('Network request failed'));
+    await answerYes();
+    expect(hasText(tree, sv('leave.status.WITHDRAWN'))).toBe(true);
+    expect(buttonsLabelled(tree, TAKE)).toHaveLength(0);
+  });
+
+  it('reads the list before it speaks after a 500 too', async () => {
+    jest.mocked(withdrawLeaveRequest).mockRejectedValue(new ApiError(500, 'HTTP 500'));
+    read([own()]);
+    tree = await render();
+    await press(buttonsLabelled(tree, TAKE)[0]!);
+    read([own({ status: 'WITHDRAWN' })]);
+    await answerYes();
+    expect(lastSaid()).toEqual([sv('leave.alertTitle'), sv('leave.withdraw.done')]);
+  });
 });
 
 describe('reading again', () => {

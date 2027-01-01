@@ -160,6 +160,8 @@ jest.mock('../services/leaveRequests', () => ({
       },
       // The signed-in person's own, still waiting: the button that takes it back.
       { ...row, id: 'l3', status: 'PENDING', requestedById: 'u1' },
+      // About the signed-in person: a pupil of age's own list, where every row that waits can be taken back.
+      { ...row, id: 'l4', studentId: 'u1', status: 'PENDING' },
     ];
   }),
   fetchLeavePolicy: jest.fn(async () => ({ requireAllGuardians: true, minDaysAhead: 7, shortNotice: 'FLAG', contact: 'OPTIONAL' })),
@@ -357,6 +359,7 @@ import { NotificationsScreen } from './notifications/NotificationsScreen';
 import { SettingsScreen } from './settings/SettingsScreen';
 import { StudentScheduleScreen } from './student/StudentScheduleScreen';
 import { StudentAbsenceScreen } from './student/StudentAbsenceScreen';
+import { StudentLeaveScreen } from './student/StudentLeaveScreen';
 import { StudentAttendanceScreen } from './student/StudentAttendanceScreen';
 import { GuardianHomeScreen } from './guardian/GuardianHomeScreen';
 import { ChildScheduleScreen } from './guardian/ChildScheduleScreen';
@@ -485,6 +488,7 @@ const SCREENS: ReadonlyArray<[string, React.ComponentType, string, 'list' | 'col
   ['settings', SettingsScreen, 'TEACHER', 'column'],
   ['student schedule', StudentScheduleScreen, 'STUDENT', 'column'],
   ['student absence', StudentAbsenceScreen, 'STUDENT', 'split'],
+  ['student leave', StudentLeaveScreen, 'STUDENT', 'split'],
   ['student attendance', StudentAttendanceScreen, 'STUDENT', 'column'],
   ['guardian home', GuardianHomeScreen, 'GUARDIAN', 'split'],
   ['child schedule', ChildScheduleScreen, 'GUARDIAN', 'column'],
@@ -541,8 +545,9 @@ describe('two columns only where they help', () => {
     ['guardian home', GuardianHomeScreen],
     ['leave requests', LeaveRequestsScreen],
     ['student absence', StudentAbsenceScreen],
+    ['student leave', StudentLeaveScreen],
   ] as const)('puts the %s form beside its list when the window is expanded, above it below that', async (name, Screen) => {
-    mockRole = name === 'student absence' ? 'STUDENT' : 'GUARDIAN';
+    mockRole = name.startsWith('student') ? 'STUDENT' : 'GUARDIAN';
     const narrow = await renderAt(820, 1180, Screen);
     expect(splitRows(narrow)).toHaveLength(0);
     await act(async () => narrow.unmount());
@@ -900,6 +905,17 @@ describe('what a screen reader and a locked switch are told', () => {
         t('leave.fieldOptional', { label: t('leave.contactName') }),
         t('leave.fieldOptional', { label: t('leave.contactPhone') }),
         t('leave.fieldOptional', { label: t('leave.contactRelation') }),
+      ],
+    ],
+    [
+      'student leave',
+      StudentLeaveScreen,
+      'STUDENT',
+      [
+        t('leave.reason'),
+        t('leave.fieldOptional', { label: t('leave.contactName') }),
+        t('leave.fieldOptional', { label: t('leave.contactPhone') }),
+        t('leave.fieldOptional', { label: t('studentLeave.contactRelation') }),
       ],
     ],
   ] as const)('%s names every field it draws', async (_name, Screen, role, labels) => {
