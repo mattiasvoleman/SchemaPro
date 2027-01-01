@@ -201,6 +201,54 @@ describe("ProposalPanel", () => {
     await user.click(screen.getByRole("button", { name: "öppna" }));
   };
 
+  it("takes out one row for one pass when the break is cut and somebody else has the later part", async () => {
+    const autumn = row("anna", 1, { to: "2027-02-22" });
+    const spring = row("bo", 1, { from: "2027-03-01", validFrom: "2027-03-01" });
+    server.get.mockResolvedValueOnce({ ...TWO, shifts: [row("anna", 1)] }).mockResolvedValue({ ...TWO, shifts: [autumn, spring] });
+    const user = userEvent.setup();
+    render(<Harness />);
+    await user.click(await box(/Anna Lind/));
+    await user.click(screen.getByRole("button", { name: "Avbryt" }));
+    await reopen(user);
+    expect(await box(/Bo Ek/)).toBeChecked();
+    expect(await box(/Anna Lind/)).not.toBeChecked();
+  });
+
+  it("takes out the pass of one rast, not the same teacher’s pass on another", async () => {
+    server.get.mockResolvedValue({ ...TWO, shifts: [row("anna", 1), row("anna", 2)] });
+    const user = userEvent.setup();
+    render(<Harness />);
+    const both = () => screen.findAllByRole("checkbox", { name: /Anna Lind/ });
+    await user.click((await both())[0]!);
+    expect((await both())[0]).not.toBeChecked();
+    expect((await both())[1]).toBeChecked();
+  });
+
+  it("keeps both parts of a pass taken out when another row is clicked afterwards", async () => {
+    const whole = [row("anna", 1), row("bo", 2)];
+    // Neither part ends where the whole did.
+    const parts = [row("anna", 1, { to: "2027-02-22" }), row("anna", 1, { from: "2027-03-01", validFrom: "2027-03-01", to: "2027-05-31" }), row("bo", 2)];
+    server.get.mockResolvedValueOnce({ ...TWO, shifts: whole }).mockResolvedValue({ ...TWO, shifts: parts });
+    const user = userEvent.setup();
+    render(<Harness />);
+    await user.click(await box(/Anna Lind/));
+    await user.click(screen.getByRole("button", { name: "Avbryt" }));
+    await reopen(user);
+    await user.click(await box(/Bo Ek/));
+    for (const part of await screen.findAllByRole("checkbox", { name: /Anna Lind/ })) expect(part).not.toBeChecked();
+    expect(screen.getByRole("button", { name: "Skapa 0 pass" })).toBeDisabled();
+  });
+
+  it("says the dates of a gap nobody can take, which part of the läsår it is", async () => {
+    const part = PROPOSAL.unfilled[0]!;
+    server.get.mockResolvedValue({ ...PROPOSAL, unfilled: [{ ...part, to: "2027-02-24" }, { ...part, from: "2027-03-03" }] });
+    render(<Harness />);
+    const text = await dialog();
+    await within(text).findByRole("list", { name: "Föreslagna pass" });
+    expect(text).toHaveTextContent("2027-01-06 – 2027-02-24");
+    expect(text).toHaveTextContent("2027-03-03 – 2027-06-09");
+  });
+
   it("keeps a pass taken out of a stretch taken out after the other was created", async () => {
     server.get.mockResolvedValueOnce(TWO).mockResolvedValue({ ...TWO, shifts: [row("bo", 1)] });
     server.post.mockResolvedValueOnce({ shifts: [created("new-1", "anna", 1)] });

@@ -107,7 +107,8 @@ function untickedRows(rows: readonly ProposedShift[], out: readonly TakenOut[]):
   const elsewhere = out.filter((entry) => stretches.has(entry.stretch)).filter((entry) => {
     const at = rows.findIndex((row, index) => !unticked.has(index) && row.userId === entry.userId && stretchOf(row) === entry.stretch);
     if (at >= 0) unticked.add(at);
-    return at < 0;
+    // Only where it stands for no row elsewhere: one pass taken out is not also somebody else's row.
+    return at < 0 && !rows.some((row) => standsFor(row, entry));
   });
   for (const entry of elsewhere) {
     for (let index = rows.length - 1; index >= 0; index -= 1) {
@@ -345,6 +346,8 @@ export function ProposalPanel({ yearId, open, onOpenChange, nameOf, areaName, da
                         <span className="text-muted-foreground">
                           {reasonsOf(row.reasons) ? t("stopped", { list: reasonsOf(row.reasons) }) : t("noTeachers")}
                         </span>
+                        {/* A break can stand here once for each part of the läsår: the dates say which. */}
+                        <span className="block text-muted-foreground">{t("dates", { from: row.from, to: row.to })}</span>
                       </li>
                     ))}
                   </ul>

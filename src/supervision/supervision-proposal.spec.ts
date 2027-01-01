@@ -300,6 +300,17 @@ describe('uppdragCuts and cutGap: where a gap is cut in parts', () => {
     ]);
   });
 
+  it('cuts on the läsår’s last day too, and a gap on its last date', () => {
+    // One that starts that day, and one that ended the day before.
+    expect(cuts(['2027-06-11', '2027-06-30'])).toEqual(['2027-06-11']);
+    expect(cuts(['2026-08-17', '2027-06-10'])).toEqual(['2027-06-11']);
+    // The gap's last Monday is a part of its own.
+    expect(parts(gap('10:00', '10:20'), ['2027-01-25'])).toEqual([
+      [MONDAYS[0], MONDAYS[2], 3],
+      [MONDAYS[3], MONDAYS[3], 1],
+    ]);
+  });
+
   it('gives each part the weekday’s dates it runs on, from the first date on or after the cut', () => {
     const wanted = gap('10:00', '10:20');
     expect(parts(wanted, [])).toEqual([['2027-01-04', '2027-01-25', 4]]);
