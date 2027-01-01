@@ -1576,6 +1576,19 @@ describe("CsvImportDialog: next year's intake", () => {
     expect(mockPost.mock.calls[0]![1]).toMatchObject({ academicYearId: "y-1" });
   });
 
+  it("forgets the chosen year when the kind of file is changed", async () => {
+    const user = userEvent.setup();
+    renderDialog();
+    await user.click(await screen.findByRole("combobox", { name: "yearLabel" }));
+    await user.click(screen.getByRole("option", { name: "26/27" }));
+    await switchKind(user, "teachers");
+    await switchKind(user, "students");
+    await uploadCsv(user, STUDENTS_CSV);
+    await user.click(importButton());
+    await waitFor(() => expect(mockPost).toHaveBeenCalled());
+    expect(mockPost.mock.calls[0]![1]).toMatchObject({ academicYearId: "y-1" });
+  });
+
   it("offers no year for a teacher file, or to a school with one year", async () => {
     const user = userEvent.setup();
     renderDialog();
