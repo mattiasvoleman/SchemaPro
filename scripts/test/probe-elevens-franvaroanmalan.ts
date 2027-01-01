@@ -1,0 +1,192 @@
+/**
+ * The adapter probe's checks for a pupil of age who reports their own absence
+ * (POST, GET and DELETE /api/v1/absence-reports), through the real services on
+ * the API's role and real Postgres as CI runs it. In a school of its own (slug
+ * <marker>-egen-anmalan), swept whole before and after:
+ *
+ *   ea1  a pupil of age reports a whole day and part of a day of their own;
+ *   ea2  several days are a row per school day, by the läsår, the lov and the
+ *        enrollments as the pupil's own rows show them: the lov is skipped and
+ *        a day already reported is named;
+ *   ea3  they read every report about them, a guardian's too, and take back
+ *        their own alone;
+ *   ea4  a day that has passed is refused;
+ *   ea5  a classmate's reports are neither written, read nor taken back;
+ *   ea6  a pupil who is not of age writes nothing.
+ *
+ * Imported by prisma-adapter-probe.ts, which hands in its `check`.
+ */
+import { strict as assert } from 'node:assert';
+import { randomUUID } from 'node:crypto';
+import type { Client } from 'pg';
+import { Role } from '../../src/auth/enums/role.enum';
+import type { AuthenticatedUser } from '../../src/auth/interfaces/authenticated-user.interface';
+import type { PrismaService } from '../../src/database/prisma.service';
+import { FamilyReadsService } from '../../src/family/family-reads.service';
+import { FamilyService } from '../../src/family/family.service';
+
+type Check = (label: string, body: () => Promise<void>) => Promise<void>;
+
+const slugOf = (marker: string): string => `${marker}-egen-anmalan`;
+
+const codeOf = (error: unknown): unknown => (error as { getResponse?: () => { code?: unknown } }).getResponse?.().code;
+
+export async function sweepOwnAbsenceSchool(owner: Client, marker: string): Promise<void> {
+  await owner.query(`DELETE FROM "Schools" WHERE slug = $1`, [slugOf(marker)]);
+}
+
+export async function ownAbsenceChecks(owner: Client, api: PrismaService, marker: string, check: Check): Promise<void> {
+  await sweepOwnAbsenceSchool(owner, marker);
+  const one = async <T extends object>(sql: string, params: unknown[] = []): Promise<T> => (await owner.query<T>(sql, params)).rows[0]!;
+  const id = async (sql: string, params: unknown[]): Promise<string> => (await one<{ id: string }>(sql, params)).id;
+
+  const today = (await one<{ d: string }>(`SELECT ((now() AT TIME ZONE 'Europe/Stockholm')::date)::text AS d`)).d;
+  const plus = async (date: string, days: number): Promise<string> => (await one<{ d: string }>(`SELECT ($1::date + $2::int)::text AS d`, [date, days])).d;
+  // The Monday of the week two weeks on: a whole week ahead of today, whatever weekday the probe runs.
+  const monday = (await one<{ d: string }>(`SELECT date_trunc('week', $1::date + 14)::date::text AS d`, [today])).d;
+  const [tuesday, wednesday, thursday, friday, nextMonday] = [
+    await plus(monday, 1),
+    await plus(monday, 2),
+    await plus(monday, 3),
+    await plus(monday, 4),
+    await plus(monday, 7),
+  ];
+
+  const s = await id(`INSERT INTO "Schools" (name, slug, timezone, "updatedAt") VALUES ($1, $2, 'Europe/Stockholm', now()) RETURNING id`, [
+    `${marker} egen anmälan`,
+    slugOf(marker),
+  ]);
+  const year = await id(
+    `INSERT INTO "AcademicYears" ("schoolId", name, "startDate", "endDate", "isActive", "gradeNumbering", "updatedAt")
+     VALUES ($1, 'probe egen anmälan', $2::date - 100, $2::date + 200, true, 'NIOARIG', now()) RETURNING id`,
+    [s, today],
+  );
+  await owner.query(
+    `INSERT INTO "SchoolBreaks" ("schoolId", "academicYearId", name, "startDate", "endDate", "updatedAt") VALUES ($1, $2, 'probe lov', $3, $4, now())`,
+    [s, year, wednesday, thursday],
+  );
+  const home = await id(`INSERT INTO "StudentGroups" ("schoolId", "academicYearId", name, "updatedAt") VALUES ($1, $2, '3C', now()) RETURNING id`, [s, year]);
+  const person = async (role: 'STUDENT' | 'GUARDIAN', label: string) => {
+    const authId = randomUUID();
+    const userId = await id(
+      `INSERT INTO "Users" ("schoolId", email, "firstName", "lastName", role, "authId", "isActive", "studentGroupId", "updatedAt")
+       VALUES ($1, $2, $3, 'Probe', $4, $5, true, $6, now()) RETURNING id`,
+      [s, `${marker}-egen-anmalan-${label}@example.invalid`, label, role, authId, role === 'STUDENT' ? home : null],
+    );
+    return { id: userId, authId, role };
+  };
+  const grown = await person('STUDENT', 'Myndig');
+  const classmate = await person('STUDENT', 'Klasskamrat');
+  const young = await person('STUDENT', 'Omyndig');
+  const guardian = await person('GUARDIAN', 'Förälder');
+  await owner.query(`INSERT INTO "PupilAdultDates" ("userId", "schoolId", "adultFrom") VALUES ($1, $2, $3), ($4, $2, $3)`, [
+    grown.id,
+    s,
+    await plus(today, -1),
+    classmate.id,
+  ]);
+  await owner.query(`INSERT INTO "GuardianStudents" ("schoolId", "guardianId", "studentId") VALUES ($1, $2, $3)`, [s, guardian.id, grown.id]);
+  /** A report already there, written by the owner: nothing here asks which of these a role may still write. */
+  const stored = (studentId: string, reportedById: string, date: string): Promise<string> =>
+    id(`INSERT INTO "AbsenceReports" ("schoolId", "studentId", "reportedById", date, type) VALUES ($1, $2, $3, $4, 'OTHER') RETURNING id`, [
+      s,
+      studentId,
+      reportedById,
+      date,
+    ]);
+  const byGuardian = await stored(grown.id, guardian.id, nextMonday);
+  const ofClassmate = await stored(classmate.id, classmate.id, nextMonday);
+
+  const service = new FamilyService(api);
+  const reads = new FamilyReadsService(api);
+  const as = (who: { id: string; authId: string; role: 'STUDENT' | 'GUARDIAN' }): AuthenticatedUser => ({
+    schoolId: s,
+    channel: 'WEB',
+    authId: who.authId,
+    userId: who.id,
+    role: who.role === 'STUDENT' ? Role.STUDENT : Role.GUARDIAN,
+  });
+  /** A pupil's rows as they lie, by day and time. */
+  const rowsOf = async (studentId: string): Promise<Array<{ date: string; start: string | null; end: string | null; own: boolean; type: string }>> =>
+    (
+      await owner.query<{ date: string; start: string | null; end: string | null; own: boolean; type: string }>(
+        `SELECT date::text AS date, left("startTime"::text, 5) AS start, left("endTime"::text, 5) AS "end", "reportedById" = "studentId" AS own, type::text AS type
+         FROM "AbsenceReports" WHERE "studentId" = $1 ORDER BY date, "startTime" NULLS FIRST`,
+        [studentId],
+      )
+    ).rows;
+
+  try {
+    await check('(ea1) a pupil of age reports a whole day and part of a day of their own', async () => {
+      await service.createAbsenceReport({ studentId: grown.id, date: monday, type: 'SICK' } as never, as(grown));
+      await service.createAbsenceReport({ studentId: grown.id, date: tuesday, startTime: '08:00', endTime: '10:00', type: 'APPOINTMENT' } as never, as(grown));
+      assert.deepEqual(await rowsOf(grown.id), [
+        { date: monday, start: null, end: null, own: true, type: 'SICK' },
+        { date: tuesday, start: '08:00', end: '10:00', own: true, type: 'APPOINTMENT' },
+        { date: nextMonday, start: null, end: null, own: false, type: 'OTHER' },
+      ]);
+    });
+
+    await check('(ea2) several days are a row per school day: the lov is skipped and a day already reported is named', async () => {
+      const answer = (await service.createAbsenceReport({ studentId: grown.id, date: monday, endDate: friday, type: 'SICK' } as never, as(grown))) as {
+        dates?: string[];
+        alreadyReported?: string[];
+      };
+      assert.deepEqual([answer.dates, answer.alreadyReported], [[tuesday, friday], [monday]]);
+      assert.deepEqual(
+        (await rowsOf(grown.id)).filter((row) => row.start === null && row.own).map((row) => row.date),
+        [monday, tuesday, friday],
+      );
+    });
+
+    await check('(ea3) they read every report about them, a guardian’s too, and take back their own alone', async () => {
+      const listed = await reads.absenceReports({} as never, as(grown));
+      assert.deepEqual(
+        listed.map((row) => [row.date, row.startTime === null ? null : row.startTime.slice(0, 5), row.studentId === grown.id, row.removable]).sort(),
+        [
+          [monday, null, true, true],
+          [tuesday, null, true, true],
+          [tuesday, '08:00', true, true],
+          [friday, null, true, true],
+          [nextMonday, null, true, false],
+        ].sort(),
+      );
+      await assert.rejects(service.removeAbsenceReport(byGuardian, as(grown)), (error: unknown) => codeOf(error) === 'ABSENCE_ONLY_REPORTER');
+      const mine = listed.find((row) => row.date === friday)!;
+      await service.removeAbsenceReport(mine.id, as(grown));
+      assert.deepEqual(
+        (await rowsOf(grown.id)).map((row) => row.date),
+        [monday, tuesday, tuesday, nextMonday],
+      );
+    });
+
+    await check('(ea4) a day that has passed is refused', async () => {
+      await assert.rejects(
+        service.createAbsenceReport({ studentId: grown.id, date: await plus(today, -1), type: 'SICK' } as never, as(grown)),
+        (error: unknown) => codeOf(error) === 'ABSENCE_REPORT_PAST',
+      );
+    });
+
+    await check('(ea5) a classmate’s reports are neither written, read nor taken back', async () => {
+      await assert.rejects(
+        service.createAbsenceReport({ studentId: classmate.id, date: tuesday, type: 'SICK' } as never, as(grown)),
+        (error: unknown) => codeOf(error) === 'FAMILY_STUDENT_ONLY_SELF',
+      );
+      assert.deepEqual((await reads.absenceReports({ studentId: classmate.id } as never, as(grown))).length, 0);
+      await assert.rejects(service.removeAbsenceReport(ofClassmate, as(grown)), (error: unknown) => codeOf(error) === 'ABSENCE_REPORT_NOT_FOUND');
+      assert.equal((await rowsOf(classmate.id)).length, 1);
+    });
+
+    await check('(ea6) a pupil who is not of age writes nothing, one day or several', async () => {
+      for (const dto of [
+        { studentId: young.id, date: monday, type: 'SICK' },
+        { studentId: young.id, date: monday, endDate: friday, type: 'SICK' },
+      ]) {
+        await assert.rejects(service.createAbsenceReport(dto as never, as(young)), (error: unknown) => codeOf(error) === 'FAMILY_PUPIL_NOT_OF_AGE');
+      }
+      assert.deepEqual(await rowsOf(young.id), []);
+    });
+  } finally {
+    await sweepOwnAbsenceSchool(owner, marker);
+  }
+}

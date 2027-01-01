@@ -36,7 +36,7 @@ Design work optimises for this person first (decided 2026-10-11).
   - leave applications the school decides, which a family can take back while one waits;
   - notices;
   - the *Undervisningstid* card.
-- **Elever** are children in F–9 and see their own schedule and attendance. Adult students may report their own absence and, from the day in *Myndig från*, apply for their own leave on the web (the app has no form for it); their guardians no longer reach it, and are told nothing of their absence: no notice of an unreported absence and nothing from the absence watch.
+- **Elever** are children in F–9 and see their own schedule and attendance. From the day in *Myndig från*, adult students report their own absence and apply for their own leave on the web (the app has no form for either); their guardians no longer reach it, and are told nothing of their absence: no notice of an unreported absence and nothing from the absence watch.
 - **Anyone with a link or a code** can open *Schemavisaren*, the login-free published week for a class, teaching group, teacher, pupil or room, when the school has chosen so: the viewer is for signed-in staff only until it says otherwise, and each kind of schedule is off, a list, or Fritext-ID (shown only to the holder of the exact code, drawn and handed out by the school). A pupil's schedule is only ever behind a code, and a person with a protected identity is never shown. The school creates the code, and it typically reaches families on a phone.
 
 **What the roles are, and what is not modelled yet:**

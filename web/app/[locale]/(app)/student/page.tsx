@@ -63,6 +63,17 @@ const AdultPupilLeave = lazy<React.ComponentType<AdultPupilLeaveProps>>(() =>
   ),
 );
 
+/*
+ * A pupil of age reports their own absence. Offered to them alone, and downloaded by them alone, as the leave above.
+ */
+type OwnAbsenceProps = React.ComponentProps<typeof import("@/components/student/own-absence").OwnAbsence>;
+const OwnAbsence = lazy<React.ComponentType<OwnAbsenceProps>>(() =>
+  import("@/components/student/own-absence").then(
+    (module) => ({ default: module.OwnAbsence }),
+    () => ({ default: () => null }),
+  ),
+);
+
 export default function StudentSchedulePage() {
   const t = useTranslations("schedule");
   const tLunch = useTranslations("lunch");
@@ -121,6 +132,11 @@ export default function StudentSchedulePage() {
         <StudentLessonLog lessons={week?.lessons} isError={isError} />
         <TeachingTimeCard studentId={profile.id} />
       </Suspense>
+      {profile.ofAge ? (
+        <Suspense fallback={null}>
+          <OwnAbsence pupilId={profile.id} school={school ?? null} />
+        </Suspense>
+      ) : null}
       {profile.ofAge ? (
         <Suspense fallback={null}>
           <AdultPupilLeave pupilId={profile.id} name={`${profile.firstName} ${profile.lastName}`} school={school ?? null} />

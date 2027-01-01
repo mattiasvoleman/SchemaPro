@@ -655,12 +655,14 @@ describe("a report of several days (A1)", () => {
       state.children = [{ ...state.children[0]!, schoolToday: "2099-03-05" }, state.children[1]!];
       return { isSuccess: true };
     });
-    render(<GuardianPage />);
+    const page = render(<GuardianPage />);
     // The day the form held when it was sent: the school has moved past it since the page was drawn.
     fireEvent.change(field("absence-date"), { target: { value: "2099-03-03" } });
     await send();
     await waitFor(() => expect(toast.error).toHaveBeenLastCalledWith("guardian.passedDayReset"));
     expect(state.refetchChildren).toHaveBeenCalledTimes(1);
+    // The query draws the page again with what it read; the mock does not of itself.
+    page.rerender(<GuardianPage />);
     expect([field("absence-date").value, field("absence-date").dataset["min"]]).toEqual(["2099-03-05", "2099-03-05"]);
   });
 
