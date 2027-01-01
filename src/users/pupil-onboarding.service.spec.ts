@@ -113,6 +113,22 @@ describe('PupilOnboardingService.read', () => {
     expect(reads(tx)).toEqual([]);
   });
 
+  it.each([
+    ['2099-03-15', false],
+    ['2020-03-15', true],
+  ])('says the first day %s of a pupil in no class, and counts them without a class once it has passed', async (date, overdue) => {
+    const { tx, service } = setup({
+      pupil: { id: PUPIL, firstName: 'Elsa', lastName: 'Ek', email: null, phone: null, isActive: true, invitedAt: null, adultDate: null, studentGroup: null },
+    });
+    tx['pupilChange']!['findFirst']!.mockResolvedValue({ date: new Date(`${date}T00:00:00Z`), studentGroup: { id: 'c7b', name: '7B' } });
+    const view = await service.read(PUPIL, admin);
+    expect(view.start).toEqual({ date, classId: 'c7b', className: '7B', ...(overdue ? { overdue: true } : {}) });
+    expect(view.remaining.map((row) => row.code).includes('NO_CLASS')).toBe(overdue);
+    expect(tx['pupilChange']!['findFirst']!.mock.calls[0]![0].where).toEqual({
+      schoolId: 'school-1', studentId: PUPIL, kind: 'START', doneAt: null, refusedAt: null, studentGroupId: { not: null },
+    });
+  });
+
   it('says which half and which divisions the pupil is not in', async () => {
     const { service } = setup({
       halves: [{ id: 'h1', name: '7A-1' }],

@@ -22,8 +22,9 @@
  * leaves a pupil the same way; a change and a last day the job makes are the
  * planner's and never the register's, the next night holds them for changed
  * and ended by hand, and the history carries the planned day (ss-l and ss-m,
- * 20270508090000). In a school of its own (slug <marker>-ss12000), swept
- * whole before and after.
+ * 20270508090000). A massflytt from a day is planned for all or for none,
+ * counts those in the class already, and is made by the job (ss-n). In a
+ * school of its own (slug <marker>-ss12000), swept whole before and after.
  *
  * Imported by prisma-adapter-probe.ts, which hands in its `check`.
  */
@@ -795,6 +796,60 @@ export async function ss12000SyncChecks(owner: Client, api: PrismaService, marke
       await api.withRls(admin, (tx) => tx.studentGroup.delete({ where: { id: doomed } }));
       await api.withRls(admin, (tx) => tx.user.delete({ where: { id: planner } }));
       assert.deepEqual(await one(`SELECT "studentGroupId", "createdById" FROM "PupilChanges" WHERE id = $1`, [row]), { studentGroupId: null, createdById: null });
+    });
+
+    await check('(ss-n) a massflytt from a day is planned for all or for none, says who is there already and keeps what they have, and the job makes it', async () => {
+      const planned = new PupilChangesService(api, notifications);
+      const job = new PupilChangesJob(api, undefined, undefined, notifications);
+      const year = await one<{ id: string }>(`SELECT id FROM "AcademicYears" WHERE "schoolId" = $1 AND "isActive"`, [school.id]);
+      const newClass = async (name: string) =>
+        (await one<{ id: string }>(`INSERT INTO "StudentGroups" ("schoolId", "academicYearId", name, "gradeLevel", "updatedAt") VALUES ($1, $2, $3, 7, now()) RETURNING id`, [school.id, year.id, name])).id;
+      const [a, b, c] = [await newClass('m 7A'), await newClass('m 7B'), await newClass('m 7C')];
+      let made = 0;
+      const pupil = async (classId: string | null) =>
+        (
+          await one<{ id: string }>(
+            `INSERT INTO "Users" ("schoolId", email, "firstName", "lastName", role, "authId", "isActive", "studentGroupId", "updatedAt") VALUES ($1, $2, 'Massa', 'Provelev', 'STUDENT', gen_random_uuid(), true, $3, now()) RETURNING id`,
+            [school.id, `massflytt-${(made += 1)}@ekskolan.example`, classId],
+          )
+        ).id;
+      const [plain, replacing, there, classless] = [await pupil(a), await pupil(a), await pupil(b), await pupil(null)];
+      // Days of the school's time zone, as the rows are read below (isoDay is the UTC day, a day behind for an hour or two).
+      const inDays = async (days: number) => (await one<{ d: string }>(`SELECT ((now() AT TIME ZONE 'Europe/Stockholm')::date + $1::int)::text AS d`, [days])).d;
+      const [soon, later] = [await inDays(3), await inDays(9)];
+      await planned.plan(replacing, { kind: 'MOVE', date: later, studentGroupId: c }, admin);
+      await planned.plan(there, { kind: 'MOVE', date: later, studentGroupId: c }, admin);
+      const waitingNow = async () =>
+        (
+          await all<{ k: string }>(
+            `SELECT concat_ws(' ', "studentId", right(g.name, 2), date - (now() AT TIME ZONE 'Europe/Stockholm')::date) AS k
+               FROM "PupilChanges" p JOIN "StudentGroups" g ON g.id = p."studentGroupId" WHERE p."studentId" = ANY($1::uuid[]) AND p."doneAt" IS NULL ORDER BY 1`,
+            [[plain, replacing, there, classless]],
+          )
+        ).map((row) => row.k);
+      const before = await waitingNow();
+      const move = (ids: string[], dryRun: boolean) => planned.planMoves({ ids, studentGroupId: b, date: soon, dryRun }, admin);
+
+      // One pupil the rules say no to: the answer names them, and nothing is written for the others either.
+      const refused = await move([plain, replacing, there, classless], false);
+      assert.equal(refused.applied, false);
+      assert.deepEqual(refused.refused.map((row) => [row.id, row.code]), [[classless, 'PUPIL_CHANGE_NEEDS_A_CLASS_NOW']]);
+      assert.deepEqual(await waitingNow(), before, 'a refused massflytt wrote a plan');
+
+      const dry = await move([plain, replacing, there], true);
+      assert.deepEqual(dry.consequences, { plannedChanges: 1, alreadyThere: 1, keptChanges: 1 });
+      assert.deepEqual(await waitingNow(), before, 'a dry run wrote a plan');
+
+      const done = await move([plain, replacing, there], false);
+      assert.equal(done.applied, true);
+      assert.deepEqual(done.consequences, { plannedChanges: 1, alreadyThere: 1, keptChanges: 1 });
+      assert.deepEqual(await waitingNow(), [`${plain} 7B 3`, `${replacing} 7B 3`, `${there} 7C 9`].sort());
+
+      await owner.query(`UPDATE "PupilChanges" SET date = (now() AT TIME ZONE 'Europe/Stockholm')::date WHERE "studentId" = ANY($1::uuid[]) AND "doneAt" IS NULL`, [[plain, replacing]]);
+      await job.tick();
+      const homes = await all<{ id: string; c: string | null }>(`SELECT id, "studentGroupId" AS c FROM "Users" WHERE id = ANY($1::uuid[])`, [[plain, replacing, there]]);
+      assert.deepEqual(new Map(homes.map((row) => [row.id, row.c])), new Map([[plain, b], [replacing, b], [there, b]]));
+      assert.deepEqual(await waitingNow(), [`${there} 7C 9`], 'the move of the pupil who was there already did not stay');
     });
 
     await check('(ss-h) no credential in any row but the sealed one, and none in a log line', async () => {

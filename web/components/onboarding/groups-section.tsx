@@ -19,7 +19,8 @@ const NO_HALF = "";
 /**
  * Halva och grupper of one läsår, which the section always names: the halves of the pupil's class that year, one of them;
  * the teaching groups of the year, any of them. Each change is one row written (PUT or DELETE of that pupil in that group),
- * never the group's whole list.
+ * never the group's whole list. A pupil with a planned start is offered no group of the active läsår before the day; one the
+ * register has put them in is listed as any other.
  */
 export function GroupsSection({ data, onYear }: { data: PupilOnboarding; onYear: (yearId: string) => void }) {
   const t = useTranslations("pupilOnboarding");
@@ -42,6 +43,7 @@ export function GroupsSection({ data, onYear }: { data: PupilOnboarding; onYear:
   }
 
   const chosenHalf = half ?? data.halfId ?? NO_HALF;
+  const notStarted = !!data.start && data.year?.isActive === true;
   const inGroups = new Set(data.groups.map((group) => group.id));
   const offered = (groups ?? []).filter(
     (group) => group.academicYearId === data.year?.id && group.kind === "TEACHING_GROUP" && group.halfOfId === null && !inGroups.has(group.id),
@@ -133,8 +135,9 @@ export function GroupsSection({ data, onYear }: { data: PupilOnboarding; onYear:
 
       <div className="space-y-2">
         <h3 className="text-sm font-medium">{t("teachingGroups")}</h3>
+        {notStarted ? <p className="text-sm text-muted-foreground">{t("groupsFromStart")}</p> : null}
         {data.groups.length === 0 ? (
-          <p className="text-sm text-muted-foreground">{t("noGroups")}</p>
+          notStarted ? null : <p className="text-sm text-muted-foreground">{t("noGroups")}</p>
         ) : (
           <ul className="divide-y text-sm">
             {data.groups.map((group) => (
@@ -178,7 +181,7 @@ export function GroupsSection({ data, onYear }: { data: PupilOnboarding; onYear:
         </p>
       ))}
 
-      {write && offered.length > 0 ? (
+      {write && !notStarted && offered.length > 0 ? (
         <div className="flex flex-wrap items-end gap-2">
           <FormField id="pupil-add-group" label={t("addGroup")} className="min-w-0 grow sm:max-w-xs">
             {(control) => (

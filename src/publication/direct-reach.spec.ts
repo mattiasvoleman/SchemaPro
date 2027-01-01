@@ -140,8 +140,17 @@ describe('DirectReachService', () => {
     });
     // Only active pupils are counted, by role: no list, no name.
     expect(tx['user']!['count']).toHaveBeenCalledWith({
-      where: { role: 'STUDENT', isActive: true, email: { not: null }, OR: [{ studentGroupId: null }, { studentGroup: { academicYear: { OR: [{ isActive: true }, { startDate: { lte: expect.any(Date) } }] } } }] },
+      where: { role: 'STUDENT', isActive: true, email: { not: null }, OR: [{ studentGroupId: null }, { studentGroup: { academicYear: { OR: [{ isActive: true }, { startDate: { lte: expect.any(Date) } }] } } }], NOT: { pupilChanges: { some: { kind: 'START', doneAt: null, date: { gt: expect.any(Date) } } } } },
     });
+  });
+
+  it('leaves out the guardians of a pupil whose first day is planned ahead', async () => {
+    answers('DIRECT', [row()], 1);
+    await service.read(testUser({ schoolId: SCHOOL }));
+    const guardians = tx.$queryRaw.mock.calls.map((call) => (call[0] as { sql?: string }).sql ?? '').find((sql) => /GuardianStudents/.test(sql));
+    expect(guardians).toMatch(
+      /NOT EXISTS \(SELECT 1 FROM "PupilChanges" p WHERE p\."studentId" = s\."id" AND p\."kind" = 'START' AND p\."doneAt" IS NULL AND p\."date" > CURRENT_DATE\)/,
+    );
   });
 
   it('does not ask, and counts nobody, once the school has answered', async () => {
@@ -183,7 +192,7 @@ describe('DirectReachService', () => {
     answers('DIRECT', [row()], 5);
     await service.read(testUser({ schoolId: SCHOOL }));
     expect(tx['user']!['count']).toHaveBeenCalledWith({
-      where: { role: 'STUDENT', isActive: true, email: { not: null }, OR: [{ studentGroupId: null }, { studentGroup: { academicYear: { OR: [{ isActive: true }, { startDate: { lte: expect.any(Date) } }] } } }] },
+      where: { role: 'STUDENT', isActive: true, email: { not: null }, OR: [{ studentGroupId: null }, { studentGroup: { academicYear: { OR: [{ isActive: true }, { startDate: { lte: expect.any(Date) } }] } } }], NOT: { pupilChanges: { some: { kind: 'START', doneAt: null, date: { gt: expect.any(Date) } } } } },
     });
     const guardians = (tx.$queryRaw.mock.calls as Array<[{ sql?: string }]>).map(([query]) => query.sql ?? '').find((text) => /GuardianStudents/.test(text));
     expect(guardians).toMatch(/g\."email" IS NOT NULL/);
