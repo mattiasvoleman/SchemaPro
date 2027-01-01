@@ -2236,7 +2236,7 @@ Clearing all nine starlette advisories needs **≥1.3.1**, which is a major-line
 jump from 0.41. It was viable because modern `fastapi` declares
 `starlette>=0.46.0` with no upper bound. Verified in a `python:3.12-slim`
 container matching CI — 23/23 engine tests pass on starlette 1.4.1 — and again
-by rebuilding the production image, which runs `python:3.11-slim`, and
+by rebuilding the production image, then on `python:3.11-slim`, and
 confirming `/health` responds.
 
 One advisory was self-inflicted along the way: an arbitrarily chosen

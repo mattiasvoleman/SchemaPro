@@ -641,7 +641,7 @@ function PreviewBody({ preview, edits, classCount, length, yearName, planName, o
       ) : null}
 
       {preview.rows.length > 0 ? (
-        <div className="max-h-[45vh] overflow-auto rounded-md border">
+        <div className="max-h-[45vh] scroll-pt-10 overflow-auto rounded-md border">
           <table ref={tableRef} className="w-full text-sm">
             <caption className="sr-only">{t("tableCaption")}</caption>
             <thead className="sticky top-0 bg-card">

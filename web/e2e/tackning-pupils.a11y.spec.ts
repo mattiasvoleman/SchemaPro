@@ -55,7 +55,7 @@ test("admin Täckning: every pupil of an opened class", async ({ page, context, 
   await page.setViewportSize(PHONE);
   await settle(page);
   results.push(...(await scanDrillDown(page, "mobile")));
-  expect(results.join("\n"), "WCAG 2.1 AA violations").toBe("");
+  expect(results.join("\n"), "WCAG 2.2 AA violations").toBe("");
   // Not wider than the phone: the tables scroll in their boxes, the page does not.
   const overflow = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
   expect(overflow, "the page scrolls sideways on a phone").toBeLessThanOrEqual(0);

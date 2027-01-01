@@ -114,12 +114,12 @@ All in the Supabase dashboard:
 
    and the same with `type=recovery` in *Reset password*. `{{ .RedirectTo }}`
    is the address the invitation or the reset asked for: `/update-password` on
-   your web origin, with the language for a reset asked for on the web. It has
-   to be under the Redirect URLs of step 2, and the first administrator's
-   invitation needs `--web-url` (§7). Supabase's documentation does not say what
-   the variable holds when a call names no address, or one that is not allowed,
-   so do not invite from Supabase's dashboard with this template, and try both
-   mails after a change (§9).
+   your web origin, with the language for a reset asked for on the web or in the
+   apps. It has to be under the Redirect URLs of step 2, and the first
+   administrator's invitation needs `--web-url` (§7). Supabase's documentation
+   does not say what the variable holds when a call names no address, or one
+   that is not allowed, so do not invite from Supabase's dashboard with this
+   template, and try both mails after a change (§9).
 
    For real deliverability, configure custom SMTP (Authentication → SMTP):
    Supabase's built-in sender is rate-limited to a handful of emails per hour,
@@ -879,6 +879,7 @@ to the same API and the same Supabase project.
 | --- | --- | --- |
 | `EXPO_PUBLIC_API_BASE_URL` | the API origin, `https://`; plain `http://` only to localhost, in a development build | nothing loads; a preview or production build on EAS stops before it builds |
 | `EXPO_PUBLIC_SUPABASE_URL`, `EXPO_PUBLIC_SUPABASE_PUBLISHABLE_KEY` | from step 1 | no sign-in; a preview or production build on EAS stops before it builds |
+| `EXPO_PUBLIC_WEB_URL` | your web origin, the Site URL of §1, `https://`; plain `http://` only to localhost, in a development build | no *Glömt lösenordet?* in the apps; a preview or production build on EAS stops before it builds, also for an `http://` address |
 | `EXPO_PUBLIC_WS_BASE_URL` | the API origin, `wss://` | no live schedule updates; the schedule still loads |
 | `EXPO_PUBLIC_SCHOOL_ACCOUNTS` | `on` | no *Logga in med skolkonto* in Rastra (§11.1). Rastra vårdnadshavare never offers it, whatever the value |
 
@@ -3425,6 +3426,8 @@ The three packages with a lockfile (the API at the root, `web/` and `mobile/`) e
 
   While a version the lockfile holds is younger than seven days, a bare `npm update` in that package can stop with `ETARGET`; that is the rule working. From npm 11.18.0, when `npm audit fix` meets the rule it keeps the vulnerable version, says so and exits non-zero. Waiting is the other way: until the fix is seven days old, an entry with an end date in `scripts/security/audit-allowlist.json` keeps the security job green, which is the owner's decision and not a step of the fix. Dependabot's security updates run with `--min-release-age=0` (read in `dependabot-core`, 2026-12-23), so this file does not hold them back: check the publish time of what such a pull request brings in.
 
+**The engine** has no lockfile. `optimization-engine/requirements.txt` names an exact version of every package its image installs, also of those the others bring with them, and the Dockerfile names pip's: Railway builds the image anew on every merge, and an unnamed one would be whatever PyPI held that minute. Nothing here holds pip to an age (pip 26.1 and later has `--uploaded-prior-to P7D`, which the build does not pass), so whoever changes a version reads its upload date on PyPI and takes one at least seven days old (a security fix that cannot wait: alone, with the reason in the pull request). `optimization-engine/tests/test_requirements_pinned.py` fails when a package comes along that the file does not name. The tools CI alone uses (`requirements-dev.txt`) are not pinned, and not in the image.
+
 ## 11. School-account sign-in ("Logga in med skolkonto")
 
 Staff sign in with the account they already have in their organisation's
@@ -4403,10 +4406,11 @@ password manager, never in this repository: the repository is public.
 
    On EAS, a preview or production build stops while it reads the app
    config, before anything is compiled, unless its environment has
-   `EXPO_PUBLIC_API_BASE_URL`, `EXPO_PUBLIC_SUPABASE_URL` and
-   `EXPO_PUBLIC_SUPABASE_PUBLISHABLE_KEY`, and for Android also
-   `GOOGLE_SERVICES_JSON` (§15.3): without them it would install and then
-   fail at the sign-in screen, or never receive a push. The error names what
+   `EXPO_PUBLIC_API_BASE_URL`, `EXPO_PUBLIC_SUPABASE_URL`,
+   `EXPO_PUBLIC_SUPABASE_PUBLISHABLE_KEY` and `EXPO_PUBLIC_WEB_URL`, and for
+   Android also `GOOGLE_SERVICES_JSON` (§15.3): without them it would install
+   and then fail at the sign-in screen, leave somebody who has forgotten a
+   password without a way in, or never receive a push. The error names what
    is missing. A development build is not checked. Its JavaScript comes from
    the developer's own `npm start`, which reads `mobile/.env.local`;
    `eas env:pull --environment development` writes one from the development
@@ -10310,6 +10314,26 @@ The migration stays. Revert the code of the merge (`student-attendance.service.t
 ### 77.4 Tests
 
 `src/attendance/student-attendance.service.spec.ts` and `test/student-attendance.e2e-spec.ts`. On a real database: section 690 of `scripts/test/rls-policies.sql` (who gets what, the 200 latest and their order, PostgREST's role) with sections 126 and 127, and `scripts/test/probe-elevens-narvaro.ts`, run by the adapter probe.
+
+## 78. The absence counts keep their time without statistics
+
+Migration `20270429100000_franvarons_rakningar_haller_tiden_utan_statistik`.
+
+### 78.1 What changes
+
+Four functions count a school's attendance marks: `app.absence_watch_evaluate` (the nightly watch), `app.absence_stats_month` (the month's sums), `app.absence_stats_class_pupils` (a class's pupils) and `app.absence_stats_pupil` (a pupil's months). When the database has no statistics of the tables, or statistics from when they were nearly empty, it read the school's whole index for every lesson or mark, and paired every lesson with every pupil: 13 to 18 seconds for three of them in a school of 1 000 pupils, where the job gives a count 9 and the page 2. They now take half a second at the most in the same school, with or without statistics, and answer the same.
+
+Where a row is already found by its own key, the school is a test of the row (`IS NOT DISTINCT FROM`, which no index answers) and not a way to it. Whoever replaces one of the functions keeps that form. The migration changes named places in the text the catalogue holds, all four functions in one statement (Prisma sends a file without a `DO` block one statement at a time and without a transaction), and changes none of them if one is not as it expects, so the settings, the owner and the grants are as they were.
+
+### 78.2 Order and rollback
+
+The migration touches no row and locks no table, and may run before or after the merge. To go back, read the four functions with `pg_get_functiondef` on a database at the migration before this one, and run what it answers: no migration file holds all of them in the form they had. `scripts/prod-checks/jobbdorrar-aterstallning.sql` restores an older text of `app.absence_stats_month` and of the watch, and takes this change away from them.
+
+After a restore, run `ANALYZE`: `app.absence_stats_patterns` takes some seconds for a class without statistics, and other queries have not been measured without them. Tables that were emptied and not shrunk (`reltuples` 0 with pages left in `pg_class`) still send the month and the class past their limit until `ANALYZE` has run.
+
+### 78.3 Tests
+
+`scripts/test/probe-franvaro-utan-statistik.ts`, in CI: a school of 1 000 pupils in a transaction that is rolled back, the pages each function reads without statistics (pages, not seconds: a slow machine does not change them), and the same answers as with them. That the sums are right is the adapter probe's (`probe-franvarostatistik.ts`, `probe-franvarobevakning.ts`) and sections 392o and 513o of `rls-owner-checks.sql`.
 
 ## 79. A report and a request stay when whoever filed them is removed
 

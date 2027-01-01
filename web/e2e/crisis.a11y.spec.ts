@@ -42,7 +42,7 @@ test("admin Krisläge: a live alarm, a group opened, and the end dialog", async 
   await expect(away).toContainText("jag har inte sett eleven");
   await settle(page);
   const confirm = await scanBothSchemes(page, "away dialog", true);
-  expect(confirm.join("\n"), "WCAG 2.1 AA violations").toBe("");
+  expect(confirm.join("\n"), "WCAG 2.2 AA violations").toBe("");
   await away.getByRole("button", { name: "Avbryt" }).click();
   await expect(away).toBeHidden();
   await page.getByRole("button", { name: "9C" }).click();
@@ -54,7 +54,7 @@ test("admin Krisläge: a live alarm, a group opened, and the end dialog", async 
   await page.setViewportSize(PHONE);
   await settle(page);
   results.push(...(await scanBothSchemes(page, "phone", true)));
-  expect(results.join("\n"), "WCAG 2.1 AA violations").toBe("");
+  expect(results.join("\n"), "WCAG 2.2 AA violations").toBe("");
   const overflow = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
   expect(overflow, "the page scrolls sideways on a phone").toBeLessThanOrEqual(0);
 
@@ -63,7 +63,7 @@ test("admin Krisläge: a live alarm, a group opened, and the end dialog", async 
   await page.getByRole("button", { name: "Avsluta larmet" }).click();
   await expect(page.getByRole("dialog", { name: "Avsluta det skarpa larmet?" })).toBeVisible();
   await settle(page);
-  expect((await scanBothSchemes(page, "end dialog", true)).join("\n"), "WCAG 2.1 AA violations").toBe("");
+  expect((await scanBothSchemes(page, "end dialog", true)).join("\n"), "WCAG 2.2 AA violations").toBe("");
 });
 
 test("admin Krisläge: the start panel and the question before a live alarm", async ({ page, context, baseURL }) => {
@@ -85,7 +85,7 @@ test("admin Krisläge: the start panel and the question before a live alarm", as
   await page.setViewportSize(PHONE);
   await settle(page);
   results.push(...(await scanBothSchemes(page, "phone", true)));
-  expect(results.join("\n"), "WCAG 2.1 AA violations").toBe("");
+  expect(results.join("\n"), "WCAG 2.2 AA violations").toBe("");
 });
 
 test("teacher Larm: the groups of a live alarm, with pupils marked, missing and absent beforehand", async ({ page, context, baseURL }) => {
@@ -116,7 +116,7 @@ test("teacher Larm: the groups of a live alarm, with pupils marked, missing and 
   await page.setViewportSize(DESKTOP);
   await settle(page);
   results.push(...(await scanBothSchemes(page, "desktop", true)));
-  expect(results.join("\n"), "WCAG 2.1 AA violations").toBe("");
+  expect(results.join("\n"), "WCAG 2.2 AA violations").toBe("");
   const overflow = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
   expect(overflow, "the page scrolls sideways").toBeLessThanOrEqual(0);
 
@@ -129,7 +129,7 @@ test("teacher Larm: the groups of a live alarm, with pupils marked, missing and 
   await expect(page.getByRole("button", { name: "Finns: Wilmer Ek (9A)" })).toBeVisible();
   await settle(page);
   const picker = await scanBothSchemes(page, "picker", true);
-  expect(picker.join("\n"), "WCAG 2.1 AA violations").toBe("");
+  expect(picker.join("\n"), "WCAG 2.2 AA violations").toBe("");
   const pickerOverflow = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
   expect(pickerOverflow, "the picker scrolls the page sideways on a phone").toBeLessThanOrEqual(0);
 });

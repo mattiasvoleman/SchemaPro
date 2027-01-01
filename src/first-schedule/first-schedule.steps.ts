@@ -125,6 +125,8 @@ export interface Leftover {
   count: number;
   /** With the reason NO_FREE_START: the rules that shut the times the teacher and the classes are free at, as the last proposal named them (FillLeft.stoppedBy). */
   stoppedBy?: string[];
+  /** Every lesson of the line is of a block's card: none has a brick of its own to lay, and the panel leads to the block instead. Absent where one has. */
+  card?: boolean;
 }
 
 export interface FirstScheduleOutcome {
@@ -503,7 +505,9 @@ export function leftoverOf(bricks: readonly TrayBrick[], learnt: Pick<Learnt, 'r
     const key = `${brick.postId}|${brick.studentGroupId}|${brick.subjectId}|${reason}`;
     let line = lines.get(key);
     if (line) line.count += 1;
-    else lines.set(key, (line = { postId: brick.postId, studentGroupId: brick.studentGroupId, subjectId: brick.subjectId, reason, count: 1 }));
+    else lines.set(key, (line = { postId: brick.postId, studentGroupId: brick.studentGroupId, subjectId: brick.subjectId, reason, count: 1, ...(brick.card !== undefined ? { card: true } : {}) }));
+    // A post may have lessons in a block and outside it: with one brick to open, the line is not a block's.
+    if (brick.card === undefined) delete line.card;
     // The rules belong to the proposal's "no free start", and to no other reason said instead of it.
     const rules = reason === 'NO_FREE_START' ? (learnt.stoppedBy.get(part) ?? []) : [];
     if (rules.length > 0) line.stoppedBy = [...new Set([...(line.stoppedBy ?? []), ...rules])];

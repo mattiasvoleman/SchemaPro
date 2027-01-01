@@ -1,5 +1,6 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import {
+  AccessibilityInfo,
   ActivityIndicator,
   Image,
   KeyboardAvoidingView,
@@ -11,8 +12,10 @@ import {
   TouchableOpacity,
   View,
 } from 'react-native';
+import { useRouter } from 'expo-router';
 import { useAuth } from '../../src/context/AuthContext';
 import { schoolAccountsOffered } from '../../src/services/auth/schoolAccount';
+import { webAddress } from '../../src/services/auth/passwordReset';
 import { currentApp } from '../../src/config/appIdentity';
 import { useI18n } from '../../src/context/LocaleContext';
 import { DISABLED_OPACITY } from '../../src/theme/tokens';
@@ -32,6 +35,13 @@ export default function LoginScreen(): React.JSX.Element {
   const styles = useStyles();
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
+  const router = useRouter();
+
+  // iOS has no live regions and does not read an alert that appears: it is told why the sign-in failed. `error` is
+  // cleared while the next attempt runs, so the same reason twice is said twice.
+  useEffect(() => {
+    if (error !== null && Platform.OS === 'ios') AccessibilityInfo.announceForAccessibility(t(`authErrors.${error}`));
+  }, [error, t]);
 
   const canSubmit = email.trim().length > 0 && password.length > 0 && !isLoading;
 
@@ -78,6 +88,7 @@ export default function LoginScreen(): React.JSX.Element {
               autoCapitalize="none"
               autoCorrect={false}
               keyboardType="email-address"
+              autoComplete="email"
               textContentType="emailAddress"
               returnKeyType="next"
             />
@@ -89,6 +100,7 @@ export default function LoginScreen(): React.JSX.Element {
               value={password}
               onChangeText={setPassword}
               secureTextEntry
+              autoComplete="current-password"
               textContentType="password"
               returnKeyType="done"
               onSubmitEditing={() => {
@@ -115,6 +127,17 @@ export default function LoginScreen(): React.JSX.Element {
                 <Text style={styles.loginBtnText}>{t('login.submit')}</Text>
               )}
             </TouchableOpacity>
+
+            {/* The mail's link opens the web's page: a build without the web's address cannot ask for one. */}
+            {webAddress() !== null ? (
+              <TouchableOpacity
+                style={styles.forgotBtn}
+                accessibilityRole="button"
+                onPress={() => router.push({ pathname: '/(auth)/forgot-password', params: { email: email.trim() } })}
+              >
+                <Text style={styles.forgotText}>{t('login.forgotPassword')}</Text>
+              </TouchableOpacity>
+            ) : null}
 
             {schoolAccountsOffered() ? (
               <>
@@ -228,6 +251,17 @@ const useStyles = makeStyles((c) => ({
     color: c.onPrimary,
     fontSize: 16,
     fontWeight: '700',
+  },
+  forgotBtn: {
+    alignSelf: 'center',
+    minHeight: 44,
+    justifyContent: 'center',
+    paddingHorizontal: 12,
+  },
+  forgotText: {
+    fontSize: 14,
+    color: c.primary,
+    fontWeight: '600',
   },
   divider: {
     flexDirection: 'row',

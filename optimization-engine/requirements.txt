@@ -20,5 +20,30 @@ uvloop==0.22.1
 # Utilities
 python-dotenv==1.2.2
 
+# What the packages above bring with them. Pinned too: every merge builds the image
+# anew, and an unpinned one is whatever PyPI held that minute. A version is at least
+# seven days old when it is taken in (docs/DEPLOYMENT.md §10), and
+# tests/test_requirements_pinned.py fails when a package is missing here.
+absl-py==2.5.1
+annotated-doc==0.0.7
+annotated-types==0.8.0
+anyio==4.16.0
+click==8.5.1
+h11==0.16.0
+idna==3.22
+immutabledict==4.3.1
+numpy==2.4.6
+pandas==3.1.2
+protobuf==6.33.6
+pydantic-core==2.46.4
+python-dateutil==4.0.0
+pyyaml==6.0.5
+starlette==1.11.2
+typing-extensions==4.16.0
+typing-inspection==0.4.5
+tzdata==2026.6
+watchfiles==1.3.0
+websockets==17.4
+
 # Testing dependencies live in requirements-dev.txt (dev/CI only —
 # omitted from the Docker runtime image).

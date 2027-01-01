@@ -45,6 +45,8 @@ export interface LessonJudgement {
 /** One lesson's tänkta drag, the way the PATCH says it. */
 export interface JudgeMove {
   lessonId: string;
+  /** Only of a lesson on the tray, and only `false`: where it would stand once laid on the timetable. */
+  isParked?: false;
   dayOfWeek?: number;
   startTime?: string;
   endTime?: string;
@@ -75,12 +77,17 @@ const CLOCK = /^([01]\d|2[0-3]):[0-5]\d$/;
 
 /**
  * What the fields have moved, or null when nothing is to be asked: the lesson stands as it is, or the clock is not one the gateway would
- * read (an emptied time input, a start that is not before its end), which the dialog's own Spara has no answer for either.
+ * read (an emptied time input, a start that is not before its end), which the dialog's own Spara has no answer for either. A lesson on the
+ * tray is asked always, with `isParked: false`: the dialog lays it on the timetable, and the lunch and the ramtid hold that as they hold a drag.
  */
 export function moveOf(lesson: MasterLesson, draft: JudgedDraft, none: string): JudgeMove | null {
   if (!CLOCK.test(draft.startTime) || !CLOCK.test(draft.endTime) || draft.startTime >= draft.endTime) return null;
   const move: JudgeMove = { lessonId: lesson.id };
   let moved = false;
+  if (lesson.isParked) {
+    move.isParked = false;
+    moved = true;
+  }
   const set = <K extends keyof JudgeMove>(key: K, value: JudgeMove[K], stands: unknown) => {
     if (value === stands) return;
     move[key] = value;

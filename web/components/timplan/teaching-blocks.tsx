@@ -472,7 +472,7 @@ export function BlocksHost({ academicYearId, requirements, groups, subjects }: B
                         : null;
                     return (
                       <li key={requirement.id}>
-                        <label className="flex items-start gap-2 text-sm">
+                        <label className="flex min-h-6 items-start gap-2 text-sm">
                           <input
                             type="checkbox"
                             className="mt-0.5 size-4 accent-primary"

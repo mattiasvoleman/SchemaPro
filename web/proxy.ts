@@ -9,8 +9,8 @@ import { handbookReturn } from "@/lib/handbook";
 
 const intlMiddleware = createIntlMiddleware(routing);
 
-// /tillganglighet: the tillgänglighetsredogörelse, which Digg says nobody
-// should have to sign in to read. /pseudonymisera: the tool a school that is not
+// /tillganglighet: the tillgänglighetsredogörelse, which after the supervising authority's guidance
+// nobody should have to sign in to read. /pseudonymisera: the tool a school that is not
 // a customer yet uses to take the personal data out of a file before it is sent
 // to us (Pseudonymiseraren, X1); it makes no request, and says so to the
 // browser with a policy of its own, below.
