@@ -22,6 +22,25 @@ const nextTurn = (): Promise<void> => (queue = queue.then(() => new Promise<void
 /** The stretch a caller holds the loop before it gives it back: a quarter of the limit, so that one unit of work after the last check still ends inside it. */
 export const BREATHE_SLICE_MS = 50;
 
+/** What a stretch of work ends with once whoever asked for it has said stop (`stoppable`). */
+export class WorkStopped extends Error {
+  constructor() {
+    super('stopped');
+    this.name = 'WorkStopped';
+  }
+}
+
+/** A breather that also ends the work it breathes for once its caller has said stop: the unit of work after the check is not begun. */
+export function stoppable(breathe: Breathe, stopped: () => boolean): Breathe {
+  return Object.assign(
+    async (): Promise<void> => {
+      await breathe();
+      if (stopped()) throw new WorkStopped();
+    },
+    { away: breathe.away },
+  );
+}
+
 export function createBreather(sliceMs: number = BREATHE_SLICE_MS, now: () => number = () => performance.now()): Breathe {
   let since = now();
   let away = 0;

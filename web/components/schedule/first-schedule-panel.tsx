@@ -317,7 +317,8 @@ function StartForm({ mayMove, onMayMove, onStart, onBack, busy, writable, before
 
 type Words = ReturnType<typeof useTranslations>;
 
-const PHASES: Record<RunPhase, "phaseRounds" | "phasePasses" | "phaseRoom" | "phaseAgain" | "phaseClassrooms"> = {
+const PHASES: Record<RunPhase, "phaseEngine" | "phaseRounds" | "phasePasses" | "phaseRoom" | "phaseAgain" | "phaseClassrooms"> = {
+  ENGINE: "phaseEngine",
   ROUNDS: "phaseRounds",
   PASSES: "phasePasses",
   ROOM: "phaseRoom",
@@ -327,7 +328,8 @@ const PHASES: Record<RunPhase, "phaseRounds" | "phasePasses" | "phaseRoom" | "ph
 
 /** Where a going run is, in one sentence. */
 function phaseText(t: Words, run: FirstScheduleRun): string {
-  if (run.status === "STOPPING") return t("stopping");
+  // Only while the engine searches (and the fill's proposal is counted) is nothing being written. A first write that is open has not reached the row's counts, and finishes all the same.
+  if (run.status === "STOPPING") return t(run.phase === "ENGINE" && run.round === 0 && run.placed === 0 && run.moved === 0 ? "stoppingNothing" : "stopping");
   if (run.status === "PENDING") return t("waiting");
   // A phase this page does not know (the API is newer than the open tab) says what no phase says, never a key of the catalogue.
   if (run.phase === null || !(run.phase in PHASES)) return t("starting");
