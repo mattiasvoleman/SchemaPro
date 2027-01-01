@@ -66,9 +66,9 @@
 // has met a real screen reader or axe: the route is behind a Supabase session
 // and e2e/a11y.spec.ts scans public routes only.
 
-import { useEffect, useMemo, useRef, useState } from "react";
+import { lazy, Suspense, useEffect, useMemo, useRef, useState } from "react";
 import { useTranslations } from "next-intl";
-import { CalendarRange, CalendarSearch, Hourglass, UserSearch } from "lucide-react";
+import { CalendarRange, CalendarSearch, Hourglass, NotebookPen, UserSearch } from "lucide-react";
 import { Link } from "@/i18n/navigation";
 import {
   useAcademicYears,
@@ -316,6 +316,9 @@ function Tag({
   );
 }
 
+/* G3: its own lazy part, with its own reads (rastvakt, versions), made only when it is asked for. */
+const PlanningTime = lazy(() => import("./planning-time"));
+
 export default function GapsPage() {
   const t = useTranslations("gaps");
   const tDays = useTranslations("days");
@@ -335,6 +338,12 @@ export default function GapsPage() {
    */
   const planning = usePlanningYear();
   const year = planning.year;
+  const [planningShown, setPlanningShown] = useState(false);
+  // The button that opens the part goes with the click: the focus goes to the part, and only then.
+  const planningPart = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (planningShown) planningPart.current?.focus();
+  }, [planningShown]);
   // For the state ladder only: usePlanningYear reads the same cached query.
   const years = useAcademicYears();
   const { data: lessons, isLoading, isError: lessonsFailed } = useMasterLessons(year?.id ?? null);
@@ -1388,6 +1397,22 @@ export default function GapsPage() {
           </div>
         ) : null}
       </SectionCard>
+
+      {year ? (
+        <SectionCard id="gaps-planning" title={t("planning.title")} icon={NotebookPen} description={t("planning.hint")} descriptionClassName={PROSE}>
+          {planningShown ? (
+            <div ref={planningPart} tabIndex={-1}>
+              <Suspense fallback={<p className={cn("text-sm", PROSE)} aria-busy="true">{t("planning.reading")}</p>}>
+                <PlanningTime key={year.id} year={year} lessons={lessons ?? []} constraints={constraints ?? []} lunch={lunchWindow} teachers={teacherOptions} />
+              </Suspense>
+            </div>
+          ) : (
+            <Button type="button" variant="outline" className={CONTROL} onClick={() => setPlanningShown(true)}>
+              {t("planning.show")}
+            </Button>
+          )}
+        </SectionCard>
+      ) : null}
 
       {/* The manual's next step after the luckor. 44px like every control here. */}
       <div className="flex justify-end">
