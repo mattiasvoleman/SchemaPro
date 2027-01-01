@@ -198,6 +198,8 @@ describe('SwapsService.apply', () => {
       calls.push('snapshot');
       return { id: 'version-1' };
     });
+    const children = new Map([['guardian-1', [{ id: 'pupil-1', name: 'Ada' }]]]);
+    notifications.childrenToName.mockResolvedValue(children);
 
     const result = await swaps.apply(
       {
@@ -234,6 +236,9 @@ describe('SwapsService.apply', () => {
     expect(teachers).toHaveBeenCalledWith(tx, notifications, expect.objectContaining({ schoolId: SCHOOL, actorId: user.userId }));
     expect(teachers.mock.calls[0]![2].changes.map((change) => change.lessonId).sort()).toEqual(swap.moves.map((move) => move.lessonId).sort());
     teachers.mockRestore();
+    // Each lesson's notice names a guardian's children (N3).
+    expect(notifications.childrenToName).toHaveBeenCalledWith(tx, ['pupil-1']);
+    expect(notifications.notifyUsers.mock.calls.map(([, options]) => (options as { children?: unknown }).children)).toEqual([children, children]);
     expect(result.versionId).toBe('version-1');
     expect(result.propagatedLessons).toBe(2);
     // The undo is the same moves reversed.

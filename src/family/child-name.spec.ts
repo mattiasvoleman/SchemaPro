@@ -35,8 +35,10 @@ describe("the name of a child in a guardian's notice", () => {
       const from = text.indexOf('const same = ');
       const to = text.indexOf('return `${whole} (${order.findIndex');
       expect([from > 0, to > from]).toEqual([true, true]);
-      return text.slice(from, text.indexOf('\n}\n', to)).replace(/"/g, "'");
+      // The app's copy says the helper's return type; the other two leave it to be inferred.
+      return text.slice(from, text.indexOf('\n}\n', to)).replace(/"/g, "'").replace('): boolean =>', ') =>');
     };
     expect(rule('src/family/child-name.ts')).toBe(rule('web/lib/child-name.ts'));
+    expect(rule('mobile/src/utils/childName.ts')).toBe(rule('web/lib/child-name.ts'));
   });
 });
